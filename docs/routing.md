@@ -9,9 +9,9 @@ To message a role, send to its session name in this table. When a session is rec
 |---|---|---|---|
 | owner | - | - | direction, look approvals, architecture, formats, constitution, scope, milestone exit lists, moves from the parking list |
 | lead (the owner's main contact) | `opus-architect` | Opus | what, how and when: the milestone exit list, the queue in `docs/status.md`, lane orders, IDs, perf windows, the gate ledger, gate verdicts, ADRs, the contract, reviews, the daily digest |
-| production lane | `sonnet-explorer` | Sonnet | engine and production PRs |
-| production lane | `sonnet-crusader` | Sonnet | production PRs when the milestone has independent work; idle otherwise |
-| exploration lane | `sonnet-spikes` | Sonnet unless the brief says otherwise | spikes and look experiments as spike code with picture sheets; one at a time |
+| production lane | `lane-explorer` (until 2026-11-28 `sonnet-explorer`) | Sonnet | engine and production PRs |
+| production lane | `lane-crusader` (until 2026-11-28 `sonnet-crusader`) | Sonnet | production PRs when the milestone has independent work; idle otherwise |
+| exploration lane | `lane-spikes` (until 2026-11-28 `sonnet-spikes`) | Sonnet unless the brief says otherwise | spikes and look experiments as spike code with picture sheets; one at a time |
 | companion lane | `ag2-antigravity` | Antigravity | isolated cold-zone UI/editor, ahead-of-milestone prep, and OpenSpec/analysis PRs (proposed ADR 0128) |
 
 ## Communication (owner, 2026-11-14)
@@ -62,3 +62,4 @@ Each rule names the check that enforces it, or `judgement` (ADR 0120 point 10; s
 | 12 | A geometric gate metric or look column is registered only after it passes TEST-155's calibration (BUILD-069): synthetic valleys at five angles and the start surface. Its value is set before any candidate row runs; a floor never comes from the candidate's own output (CON-31). | the calibration test fails a registered entry that misses its band (BUILD-069, TEST-155); setting the value before any row is judgement |
 | 13 | When three or more owner decisions block a track, its lanes do tier A/B infrastructure work only, and the lead caps the queue rather than the lanes' speed. | partly `cargo xtask plan`: at most three open decisions, a fourth refused (BUILD-074); the lanes' A/B-only work while capped is judgement |
 | 14 | Before an exit goes `look-pending`, the lead runs every command of the owner's sheet once on main, in a real window, past the world's open and without `--smoke`, and writes the result into the sheet. The sheet starts with `cargo xtask quiet on`: during the owner's run, lanes start no prepush, `heavy` job or window test (owner, 2026-11-28). | judgement |
+| 15 | The lead starts the lane sessions and clears them itself (owner, 2026-11-28). It clears a lane only when the lane is idle, with no PR in CI and no running job, and its state file was rewritten that turn. That happens at a sprint close, at the lane's `ready for a clear` (about 75 % context), or between two exit rows. Right after a clear, the lead sends the lane its restart: read the state file, then run the loop skill with the lane's loop line from its order file. Every clear gets a line in the lane's order file. | judgement |
