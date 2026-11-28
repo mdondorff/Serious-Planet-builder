@@ -450,3 +450,36 @@ fn the_fixtures_bytes_do_not_move_unless_a_stage_version_does() {
         );
     }
 }
+
+// spec: GEN-177, WDEF-019, TEST-168
+#[test]
+fn a_baked_commit_is_ready_for_its_own_rivers_mode_only() {
+    use planet_cache::regions_file::{region_state, region_state_for, RegionEntry, RegionLayout, RegionState};
+    let w = world();
+    // The fixture as a regions-file box: 64 regional cells, tiles of 64 local cells (8 regional), the box the fixture's region covers.
+    let layout = RegionLayout { regional: 64, tile: 64, halo: 24, margin: 6, rounds: 2, res: 64 };
+    let entry = RegionEntry { name: "land".into(), face: 2, tiles_per_edge: layout.tiles_per_edge(), i0: 2, j0: 2, i1: 4, j1: 4 };
+    let root = Dir::new("region-modes");
+    let regions = root.path().join("regions.toml");
+    let dir = planet_cache::regions_file::commit_dir(&regions, "land");
+    let inputs = spec(2).inputs_id;
+    for (rivers, other) in [(true, false), (false, true)] {
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        bake_region(&w, &RegionSpec { rivers, ..spec(2) }, &base, &climate, &dir).unwrap();
+        assert_eq!(
+            region_state_for(&entry, &layout, &regions, inputs, rivers),
+            RegionState::Ready,
+            "rivers {rivers}: ready for its own mode"
+        );
+        assert_eq!(
+            region_state_for(&entry, &layout, &regions, inputs, other),
+            RegionState::Stale,
+            "rivers {rivers}: stale for the other mode"
+        );
+        assert_eq!(
+            region_state(&entry, &layout, &regions, inputs) == RegionState::Ready,
+            rivers == planet_cache::regions_file::RIVERS_DEFAULT
+        );
+    }
+}
