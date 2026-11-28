@@ -38,6 +38,12 @@ pub const REGION_TILE: usize = 256;
 /// K5's catchments in flight, as a share of the region's cells that are not outlets (GEN-192 holds the value).
 pub const INFLIGHT_SHARE: f64 = 0.06;
 
+/// Version of the region bake's own glue (`solve_region` and `region_front`: the carve settings of the regional solve, the outlets, the climate's casts, the local-cell mapping, the land-tile test): part of a region commit's identity (`region_inputs_id`, WDEF-019). Raise it with any change of that code that moves a result. History: 1 = as the S-Erosion-1 sprint found it.
+pub const REGION_FRONT_VERSION: u32 = 1;
+
+/// The word a spec without rivers adds to its identity ("norivers" in ASCII).
+const NO_RIVERS_WORD: u64 = 0x6e6f_7269_7665_7273;
+
 /// The runoff, open-water evaporation (both m/s) and discharge weight at a direction of land.
 pub type Climate<'a> = &'a (dyn Fn(Vec3) -> (f64, f64, f64) + Sync);
 
@@ -67,6 +73,9 @@ pub struct RegionSpec {
     pub height_bounds: (f64, f64),
     /// Keep the channels the bake burnt in the report (a test's: they are millions on a real region).
     pub keep_channels: bool,
+    /// Whether the bake burns channels (GEN-177). Off: K7 gets no channels (no trench burn), no channel graph is written; the ocean, the lakes and the basin tables stay. Part of [`RegionSpec::effective_inputs_id`], so a commit
+    /// without rivers never reads as one with them.
+    pub rivers: bool,
 }
 
 impl RegionSpec {
@@ -102,6 +111,10 @@ impl RegionSpec {
             self.height_bounds.1.to_bits(),
         ] {
             put(v);
+        }
+        // Rivers on adds nothing, so a commit with rivers keeps the identity (and the bytes) it had before the flag (GEN-177); off adds a word, so it is another commit.
+        if !self.rivers {
+            put(NO_RIVERS_WORD);
         }
         h
     }
@@ -304,7 +317,9 @@ pub fn region_front(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync), clim
             (LOCAL_PER_REGIONAL * (rj0 + c / rw)) as f64 + (LOCAL_PER_REGIONAL as f64 - 1.0) / 2.0,
         )
     };
-    let feed = MemoryFeed { face: spec.face, channels: channels_from_graph(&graph, grid, &to_local), discharge: true };
+    // GEN-177: without rivers K7 gets no channels, so no trench is burnt; the graph is kept in the front only for the lakes' and the report's sake and is not written.
+    let channels = if spec.rivers { channels_from_graph(&graph, grid, &to_local) } else { Vec::new() };
+    let feed = MemoryFeed { face: spec.face, channels, discharge: true };
     let _ = rh;
     Ok(RegionFront { solve, regional_field, hydro_stats: hydro.stats.clone(), lakes, graph, segment_ids, feed })
 }
@@ -396,7 +411,13 @@ pub fn bake_region_progress(
         h1_cell: &h1_cell,
         face_of: &|_| face,
         threads: spec.threads,
-        graph: Some(GraphInput { spec: graph_spec, graph: &graph, segment_ids: &segment_ids, grid: &grid, cell_xy: &cell_xy }),
+        graph: spec.rivers.then_some(GraphInput {
+            spec: graph_spec,
+            graph: &graph,
+            segment_ids: &segment_ids,
+            grid: &grid,
+            cell_xy: &cell_xy,
+        }),
     };
     let commit = bake_l_progress(dir, &b, &tiles, &mut |done, total| progress(RegionStage::Tiles { done, total }))?;
     let report = RegionReport {
@@ -576,6 +597,7 @@ fn fixture_spec(threads: usize) -> RegionSpec {
         inputs_id: 11,
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
+        rivers: true,
     }
 }
 

@@ -12,6 +12,9 @@ use super::k7::Channel;
 use super::route::{Routing, NONE};
 use super::{Grid, Heights};
 
+/// Version of the construction of the channel graph from H1 (`ChannelGraph::from_hydro`, `channels_from_graph`: the chains, their order and merging, the discharge and bed codes): part of a region commit's identity (`region_inputs_id`, WDEF-019); `graph_store::GRAPH_VERSION` versions the stored layout. Raise it with any change that moves a graph. History: 1 = as the S-Erosion-1 sprint found it.
+pub const GRAPH_BUILD_VERSION: u32 = 1;
+
 /// The discharge of code 1, m3/s (a discharge below it reads as it).
 pub const Q_CODE_MIN: f64 = 1.0e-4;
 /// The discharge of code 65535, m3/s (a discharge above it reads as it).

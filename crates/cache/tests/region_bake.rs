@@ -30,6 +30,7 @@ fn spec(threads: usize) -> RegionSpec {
         inputs_id: 11,
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: true,
+        rivers: true,
     }
 }
 
@@ -175,6 +176,7 @@ fn the_production_constants_of_the_example_pass_the_checks_and_tiles_of_1024_do_
         inputs_id: 2,
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
+        rivers: true,
     };
     prod.check().expect("the example's defaults are a bakeable spec");
     assert_eq!(prod.tiles_per_edge(), 128);
@@ -353,6 +355,131 @@ fn the_region_front_on_the_lean_paths_is_the_resident_pipeline() {
             front.segment_ids,
             hydro.segments.iter().map(|g| g.id).collect::<Vec<u64>>(),
             "{regional} cells a face edge, {threads} threads: the segment ids"
+        );
+    }
+}
+
+// spec: GEN-177, TEST-168
+#[test]
+fn without_rivers_no_trench_is_burnt_and_no_graph_is_written() {
+    let w = world();
+    let (on, off, off8) = (Dir::new("region-rv-on"), Dir::new("region-rv-off"), Dir::new("region-rv-off8"));
+    let (con, ron) = bake_region(&w, &spec(2), &base, &climate, on.path()).unwrap();
+    let no_rivers = |threads| RegionSpec { rivers: false, ..spec(threads) };
+    let (coff, roff) = bake_region(&w, &no_rivers(1), &base, &climate, off.path()).unwrap();
+    bake_region(&w, &no_rivers(8), &base, &climate, off8.path()).unwrap();
+    assert!(!ron.channels.is_empty() && !con.graph.is_empty(), "the fixture's on-bake has channels and a graph");
+    assert!(roff.channels.is_empty(), "K7 gets no channel");
+    assert!(coff.graph.is_empty() && coff.graph_h1_cells == 0, "no channel graph is written");
+    assert_eq!(coff.tiles.len(), con.tiles.len(), "the land tiles are the same ones");
+    assert_ne!(spec(2).effective_inputs_id(), no_rivers(1).effective_inputs_id(), "the flag is in the commit's identity");
+    assert_ne!(con.spec.inputs_id, coff.spec.inputs_id);
+    let (son, soff, soff8) = (snapshot(on.path()), snapshot(off.path()), snapshot(off8.path()));
+    assert_ne!(son, soff, "the burn changes the bytes");
+    assert_eq!(soff, soff8, "the bake without rivers is the same bytes at any thread count");
+    assert!(
+        !soff.iter().any(|(path, _)| path.contains("graph")),
+        "no graph block file is written: {:?}",
+        soff.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>()
+    );
+}
+
+// spec: GEN-177, TEST-168
+#[test]
+fn with_rivers_on_the_commit_keeps_the_identity_it_had_before_the_flag() {
+    // The identity of S-Region-Authoring's last build (60a29ef48): the same fields in the same order, no flag.
+    let s = spec(2);
+    let mut h = s.inputs_id ^ 0xcbf2_9ce4_8422_2325;
+    for v in [
+        u64::from(s.face.0),
+        s.regional as u64,
+        s.region.0 as u64,
+        s.region.1 as u64,
+        s.region.2 as u64,
+        s.region.3 as u64,
+        s.margin as u64,
+        s.rounds as u64,
+        s.tile as u64,
+        s.halo as u64,
+        s.seed,
+        s.radius_m.to_bits(),
+        s.height_bounds.0.to_bits(),
+        s.height_bounds.1.to_bits(),
+    ] {
+        h = (h ^ v).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    assert_eq!(s.effective_inputs_id(), h, "rivers on is the commit of before the flag");
+    assert_ne!(RegionSpec { rivers: false, ..s }.effective_inputs_id(), h);
+    // The same fixture's commit folder was measured byte-equal to the build before the flag (60a29ef48); `the_fixtures_bytes_do_not_move_unless_a_stage_version_does` pins it from here on.
+}
+
+/// FNV-1a over every file of a commit folder (path, then bytes, in path order).
+fn folder_hash(dir: &Path) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for (p, b) in snapshot(dir) {
+        for x in p.bytes().chain(b) {
+            h = (h ^ u64::from(x)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    h
+}
+
+/// The stage versions the pinned hashes below were measured with, and the hashes of the fixture's commit folder with rivers on and off (2026-11-28, S-Erosion-1 E1).
+const PINNED_VERSIONS: [u32; 13] = [8, 1, 1, 10, 1, 1, 2, 4, 1, 9, 3, 3, 1];
+const PINNED_ON: u64 = 0x98f5_13fc_0c89_797e;
+const PINNED_OFF: u64 = 0x200a_6220_e9e3_4ff5;
+
+// spec: WDEF-019, TEST-168
+#[test]
+fn the_fixtures_bytes_do_not_move_unless_a_stage_version_does() {
+    let w = world();
+    let (on, off) = (Dir::new("region-pin-on"), Dir::new("region-pin-off"));
+    bake_region(&w, &spec(2), &base, &climate, on.path()).unwrap();
+    bake_region(&w, &RegionSpec { rivers: false, ..spec(2) }, &base, &climate, off.path()).unwrap();
+    let (hon, hoff) = (folder_hash(on.path()), folder_hash(off.path()));
+    let versions: Vec<u32> = planet_cache::regions_file::region_stage_versions().iter().map(|(_, v)| *v).collect();
+    if versions == PINNED_VERSIONS {
+        // A change that moves bytes without raising a stage version would leave every commit reading `ready` (WDEF-019): raise the version of the stage that changed, then pin again.
+        assert_eq!(
+            hon, PINNED_ON,
+            "the bake with rivers moved its bytes with every stage version as it was: raise the version of the stage that changed"
+        );
+        assert_eq!(
+            hoff, PINNED_OFF,
+            "the bake without rivers moved its bytes with every stage version as it was: raise the version of the stage that changed"
+        );
+    }
+}
+
+// spec: GEN-177, WDEF-019, TEST-168
+#[test]
+fn a_baked_commit_is_ready_for_its_own_rivers_mode_only() {
+    use planet_cache::regions_file::{region_state, region_state_for, RegionEntry, RegionLayout, RegionState};
+    let w = world();
+    // The fixture as a regions-file box: 64 regional cells, tiles of 64 local cells (8 regional), the box the fixture's region covers.
+    let layout = RegionLayout { regional: 64, tile: 64, halo: 24, margin: 6, rounds: 2, res: 64 };
+    let entry = RegionEntry { name: "land".into(), face: 2, tiles_per_edge: layout.tiles_per_edge(), i0: 2, j0: 2, i1: 4, j1: 4 };
+    let root = Dir::new("region-modes");
+    let regions = root.path().join("regions.toml");
+    let dir = planet_cache::regions_file::commit_dir(&regions, "land");
+    let inputs = spec(2).inputs_id;
+    for (rivers, other) in [(true, false), (false, true)] {
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        bake_region(&w, &RegionSpec { rivers, ..spec(2) }, &base, &climate, &dir).unwrap();
+        assert_eq!(
+            region_state_for(&entry, &layout, &regions, inputs, rivers),
+            RegionState::Ready,
+            "rivers {rivers}: ready for its own mode"
+        );
+        assert_eq!(
+            region_state_for(&entry, &layout, &regions, inputs, other),
+            RegionState::Stale,
+            "rivers {rivers}: stale for the other mode"
+        );
+        assert_eq!(
+            region_state(&entry, &layout, &regions, inputs) == RegionState::Ready,
+            rivers == planet_cache::regions_file::RIVERS_DEFAULT
         );
     }
 }

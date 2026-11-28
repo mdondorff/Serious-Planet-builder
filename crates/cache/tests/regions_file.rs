@@ -83,7 +83,7 @@ fn every_box_the_shared_rule_accepts_passes_region_spec_check_and_its_neighbours
                     check_box(&l, face, 128, i0, j0, i1, j1).unwrap_or_else(|e| panic!("({i0}, {j0}) {w}x{h}: {e}"));
                     let e = entry("r", face, (i0, j0, i1, j1));
                     e.check(&l).unwrap();
-                    e.region_spec(&l, 14, 6_371_000.0, 4, 9).check().unwrap();
+                    e.region_spec(&l, 14, 6_371_000.0, 4, 9, true).check().unwrap();
                     accepted += 1;
                     // One tile further out on any side is refused, and so is RegionSpec::check where the margin leaves the face.
                     for (a, b, c, d) in
@@ -100,7 +100,7 @@ fn every_box_the_shared_rule_accepts_passes_region_spec_check_and_its_neighbours
     }
     assert_eq!(accepted, 6 * 9 * 4);
     // The tile just outside the band also fails RegionSpec::check itself: the band is the spec's, not stricter by a tile.
-    let outside = entry("r", 0, (lo - 1, lo, lo, lo + 1)).region_spec(&l, 14, 6_371_000.0, 4, 9);
+    let outside = entry("r", 0, (lo - 1, lo, lo, lo + 1)).region_spec(&l, 14, 6_371_000.0, 4, 9, true);
     assert!(outside.check().is_err(), "tile {} is outside the margin", lo - 1);
     for (b, want) in [((10, 10, 10, 11), "1 x 2"), ((10, 10, 14, 11), "5 x 2"), ((11, 10, 10, 11), "empty")] {
         let err = check_box(&l, 0, 128, b.0, b.1, b.2, b.3).unwrap_err();
@@ -123,7 +123,7 @@ fn the_box_rule_equals_region_spec_check_at_every_position_of_both_layouts() {
                 for i0 in 0..=n - side {
                     let (i1, j1) = (i0 + side - 1, j0 + side - 1);
                     let rule = check_box(&l, 1, n, i0, j0, i1, j1).is_ok();
-                    let spec = entry("r", 1, (i0, j0, i1, j1)).region_spec(&l, 14, 6_371_000.0, 2, 9).check().is_ok();
+                    let spec = entry("r", 1, (i0, j0, i1, j1)).region_spec(&l, 14, 6_371_000.0, 2, 9, true).check().is_ok();
                     assert_eq!(rule, spec, "{l:?}: box ({i0}, {j0}) side {side}");
                     accepted += usize::from(rule);
                 }
@@ -262,4 +262,73 @@ fn progress_lines_come_at_most_once_every_ten_seconds_with_the_step_percent_and_
     assert!(q.tick(10.0).unwrap().contains("base lattice, 0 % done, time left unknown (10 s so far)"));
     assert_eq!(q.tick(19.0), None);
     assert_eq!(BakeStep::Tiles { done: 16, total: 16 }.done_fraction(), 1.0);
+}
+
+// spec: WDEF-019, TEST-168
+#[test]
+fn the_inputs_id_holds_every_stage_version_and_moves_with_each() {
+    use planet_cache::regions_file::{region_inputs_id, region_inputs_id_for, region_stage_versions};
+    use planet_generators::bake::{hydro::H1_HYDRO_VERSION, BAKE_KERNEL_VERSION, PASS2_KERNEL_VERSION};
+    let def = planet_world_def::WorldDefinition::single_planet(6_371_000.0, 14);
+    let seed = 14;
+    let versions = region_stage_versions();
+    assert_eq!(region_inputs_id(&def, seed), region_inputs_id_for(&def, seed, &versions));
+    let find =
+        |name: &str| versions.iter().find(|(n, _)| n.starts_with(name)).unwrap_or_else(|| panic!("no stage {name} in {versions:?}")).1;
+    assert_eq!(find("K5"), BAKE_KERNEL_VERSION, "K5 is the pass-1 kernels' version");
+    assert_eq!(find("H1"), H1_HYDRO_VERSION);
+    assert_eq!(find("K7"), PASS2_KERNEL_VERSION, "K7 is pass 2's version");
+    assert_eq!(find("lakes"), planet_generators::bake::lakes::LAKES_VERSION);
+    assert_eq!(find("region front"), planet_cache::region_bake::REGION_FRONT_VERSION);
+    assert_eq!(find("graph build"), planet_generators::bake::channel_graph::GRAPH_BUILD_VERSION);
+    assert_eq!(find("graph layout"), planet_cache::graph_store::GRAPH_VERSION);
+    assert_eq!(find("channel lines"), planet_cache::layer_channels::CHANNELS_VERSION);
+    assert_eq!(find("C1 reader"), planet_generators::global::READER_C1_VERSION);
+    assert_eq!(find("coarse generator"), planet_generators::global::GLOBAL_VERSION);
+    assert_eq!(find("L codec"), u32::from(planet_cache::layer_l::L_CODEC_VERSION));
+    assert_eq!(find("commit format"), planet_cache::l_writer::COMMIT_VERSION);
+    assert_eq!(find("region lattice"), planet_cache::regions_file::REGION_LATTICE_VERSION);
+    assert_eq!(versions.len(), 13, "a stage added to the list needs its line here");
+    let base = region_inputs_id_for(&def, seed, &versions);
+    for k in 0..versions.len() {
+        let mut raised: Vec<(&str, u32)> = versions.to_vec();
+        raised[k].1 += 1;
+        assert_ne!(region_inputs_id_for(&def, seed, &raised), base, "raising the version of '{}' leaves the id as it was", versions[k].0);
+    }
+    let ids: std::collections::HashSet<u64> = (0..versions.len())
+        .map(|k| {
+            let mut raised: Vec<(&str, u32)> = versions.to_vec();
+            raised[k].1 += 1;
+            region_inputs_id_for(&def, seed, &raised)
+        })
+        .collect();
+    assert_eq!(ids.len(), versions.len(), "two stages' bumps give the same id");
+}
+
+// spec: BUILD-078, TEST-168
+#[test]
+fn bake_region_takes_rivers_on_or_off() {
+    use planet_cache::regions_file::RIVERS_DEFAULT;
+    let a = |extra: &[&str]| {
+        let mut v: Vec<String> = ["--seed", "14", "--regions", "r.toml"].iter().map(|s| s.to_string()).collect();
+        v.extend(extra.iter().map(|s| s.to_string()));
+        BakeArgs::parse(&v)
+    };
+    assert_eq!(a(&[]).unwrap().rivers, RIVERS_DEFAULT);
+    assert!(a(&["--rivers", "on"]).unwrap().rivers);
+    assert!(!a(&["--rivers", "off"]).unwrap().rivers);
+    let e = a(&["--rivers", "maybe"]).unwrap_err();
+    assert!(e.contains("on or off") && e.contains("usage:"), "{e}");
+    assert!(a(&["--rivers"]).unwrap_err().contains("--rivers needs"));
+}
+
+// spec: WDEF-019, GEN-177, TEST-168
+#[test]
+fn a_commit_without_rivers_never_reads_as_one_with_them() {
+    let l = RegionLayout::PRODUCTION;
+    let e = entry("r", 0, (60, 61, 61, 62));
+    let (on, off) = (e.region_spec(&l, 14, 6_371_000.0, 1, 9, true), e.region_spec(&l, 14, 6_371_000.0, 1, 9, false));
+    assert!(on.rivers && !off.rivers);
+    assert_ne!(on.effective_inputs_id(), off.effective_inputs_id(), "the commit's key identity holds the flag");
+    assert_eq!(on.effective_inputs_id(), e.region_spec(&l, 14, 6_371_000.0, 4, 9, true).effective_inputs_id(), "the threads do not enter");
 }
