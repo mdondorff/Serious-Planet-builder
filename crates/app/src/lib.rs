@@ -2505,6 +2505,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // spec: GEN-177, TEST-168
+    #[test]
+    fn a_region_baked_without_rivers_is_ready_for_that_mode_only() {
+        use planet_cache::regions_file::*;
+        let root = std::env::temp_dir().join(format!("planet-test168-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // A small layout of the same shape as the production one: 128 regional cells, 16 L tiles of 64 local cells a face edge, a margin of 6, the 1,024-node lattice.
+        let layout = RegionLayout { regional: 128, tile: 64, halo: 24, margin: 6, rounds: 2, res: 1024 };
+        let seed = 14;
+        let def = planet_world_def::WorldDefinition::single_planet(SEED_WORLD_RADIUS_M, seed);
+        // The first 2x2 box of face 1 whose four tile centres are land on the production base (deterministic: the same box every run).
+        let inputs = planet_cache::global_store::class_inputs(&def, seed, 2);
+        let (lo, hi) = layout.allowed_tiles();
+        let n = layout.tiles_per_edge() as usize;
+        let centre = |t: u32, u: u32| {
+            let c = |k: u32| (k as usize * 64 + 32) * layout.res as usize / (n * 64);
+            inputs.base(planet_cache::region_bake::lattice_direction(planet_core::Face(1), layout.res as usize, c(t), c(u)))
+        };
+        let (i0, j0) = (lo..hi)
+            .flat_map(|j| (lo..hi).map(move |i| (i, j)))
+            .find(|&(i, j)| [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)].iter().all(|&(a, b)| centre(a, b) > 50.0))
+            .expect("a land box on face 1 of seed 14");
+        let regions = default_path(&root.join("world"));
+        let file = RegionsFile {
+            regions: vec![RegionEntry {
+                name: "land".into(),
+                face: 1,
+                tiles_per_edge: layout.tiles_per_edge(),
+                i0,
+                j0,
+                i1: i0 + 1,
+                j1: j0 + 1,
+            }],
+        };
+        file.write(&regions).unwrap();
+        let file = RegionsFile::read(&regions).unwrap();
+        let entry = &file.regions[0];
+        let id = region_inputs_id(&def, seed);
+        let dir = commit_dir(&regions, "land");
+        let (commit, _) = bake_entry_progress(&def, entry, &layout, &dir, 2, false, &mut |_| {}).expect("the region bakes without rivers");
+        assert!(commit.graph.is_empty(), "no channel graph is written");
+        assert_eq!(region_state_for(entry, &layout, &regions, id, false), RegionState::Ready);
+        assert_eq!(region_state_for(entry, &layout, &regions, id, true), RegionState::Stale);
+        assert_eq!(region_state(entry, &layout, &regions, id), RegionState::Stale, "the editor reads the default mode (E4 flips it)");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // spec: VIEW-079
     // spec: TEST-166
     #[test]

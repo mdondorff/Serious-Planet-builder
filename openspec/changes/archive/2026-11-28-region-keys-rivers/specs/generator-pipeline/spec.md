@@ -6,7 +6,6 @@ A region bake SHALL take a rectangle of regional cells of one face, a base, a cl
 - The bytes are the same at any thread count and on a second run.
 - Every flood epsilon and the f32 choice come from the world's precision (GEN-175); a height beyond its radius R is refused.
 - A world whose epsilon is not the profile's is refused before any work (the commit spec records none).
-- A bake with `rivers` off (`RegionSpec::rivers`) gives K7 no channels (no trench burn) and writes no channel graph; the ocean, the lakes and the basin tables stay. One with rivers on is the bake of before the flag, byte for byte.
 - No store format changes.
 
 Verify: A
@@ -19,5 +18,9 @@ Source: Architect 2026-11-12 (item 15, G-RT fixture), STRM-084, GEN-170
 
 #### Scenario: Rivers off
 - **WHEN** the same region is baked with `rivers` off
-- **THEN** the commit has no graph, no channel is burnt, the land tiles are the same ones and the bytes are the same at any thread count; its identity differs from the bake with rivers
+- **THEN** K7 gets no channel (no trench burn), the commit has no graph, the ocean, the lakes and the basin tables stay, the land tiles are the same ones, the bytes are the same at any thread count, and its identity differs from the bake with rivers
+
+#### Scenario: Rivers on
+- **WHEN** a region is baked with `rivers` on (`RegionSpec::rivers`, the default)
+- **THEN** its identity and bytes are those of the bake before the flag
 

@@ -6,6 +6,8 @@
 //! [`field_chain_erosion`](crate::chain::field_chain_erosion).
 
 use crate::arid::ARID_RULES_VERSION;
+use crate::bake::channel_graph::GRAPH_BUILD_VERSION;
+use crate::bake::hydro::H1_HYDRO_VERSION;
 use crate::bake::lakes::LAKES_VERSION;
 use crate::bake::probe::Stage;
 use crate::bake::tile::TileGrid;
@@ -307,6 +309,18 @@ pub fn version_pins() -> Vec<VersionPin> {
             value: PASS2_KERNEL_VERSION,
             const_path: "planet_generators::bake::PASS2_KERNEL_VERSION",
             spec_ids: &["GEN-101", "GEN-176"],
+        },
+        VersionPin {
+            key: "h1_hydrology",
+            value: H1_HYDRO_VERSION,
+            const_path: "planet_generators::bake::hydro::H1_HYDRO_VERSION",
+            spec_ids: &["GEN-145"],
+        },
+        VersionPin {
+            key: "channel_graph_build",
+            value: GRAPH_BUILD_VERSION,
+            const_path: "planet_generators::bake::channel_graph::GRAPH_BUILD_VERSION",
+            spec_ids: &["GEN-177"],
         },
         VersionPin {
             key: "lakes",

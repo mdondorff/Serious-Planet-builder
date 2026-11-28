@@ -1,9 +1,8 @@
 ## ADDED Requirements
 
 ### Requirement: TEST-168 A region's identity holds the stage versions and the rivers flag
-Tier-A tests SHALL check that `region_inputs_id` is the class inputs' key, the definition's hash and the version constants `region_stage_versions` lists, that its K5, H1 and K7 entries are the stages' own constants, and that raising any one entry moves the id to a value no other entry's raise gives.
-They SHALL bake the fixture region of TEST-125 with `rivers` off and see no graph, no channel and the same bytes at one and eight threads, and see its identity and bytes differ from the bake with rivers.
-They SHALL check that a spec with rivers on has the identity it had before the flag, that `bake-region` takes `--rivers on|off` (BUILD-078), and that a commit of one mode is not `ready` for the other.
+Tier-A tests SHALL check that `region_inputs_id` holds the version constants `region_stage_versions` lists (each equal to its stage's own), that raising any one moves the id, and that the fixture commit's bytes stay pinned while every version is as measured.
+They SHALL bake the TEST-125 fixture with `rivers` off and check the scenario below, that rivers on keeps the identity it had before the flag, that `bake-region` takes `--rivers on|off` (BUILD-078), and that a commit of one mode is not `ready` for the other.
 
 Verify: A
 Status: active

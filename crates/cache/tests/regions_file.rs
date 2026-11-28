@@ -278,6 +278,17 @@ fn the_inputs_id_holds_every_stage_version_and_moves_with_each() {
     assert_eq!(find("K5"), BAKE_KERNEL_VERSION, "K5 is the pass-1 kernels' version");
     assert_eq!(find("H1"), H1_HYDRO_VERSION);
     assert_eq!(find("K7"), PASS2_KERNEL_VERSION, "K7 is pass 2's version");
+    assert_eq!(find("lakes"), planet_generators::bake::lakes::LAKES_VERSION);
+    assert_eq!(find("region front"), planet_cache::region_bake::REGION_FRONT_VERSION);
+    assert_eq!(find("graph build"), planet_generators::bake::channel_graph::GRAPH_BUILD_VERSION);
+    assert_eq!(find("graph layout"), planet_cache::graph_store::GRAPH_VERSION);
+    assert_eq!(find("channel lines"), planet_cache::layer_channels::CHANNELS_VERSION);
+    assert_eq!(find("C1 reader"), planet_generators::global::READER_C1_VERSION);
+    assert_eq!(find("coarse generator"), planet_generators::global::GLOBAL_VERSION);
+    assert_eq!(find("L codec"), u32::from(planet_cache::layer_l::L_CODEC_VERSION));
+    assert_eq!(find("commit format"), planet_cache::l_writer::COMMIT_VERSION);
+    assert_eq!(find("region lattice"), planet_cache::regions_file::REGION_LATTICE_VERSION);
+    assert_eq!(versions.len(), 13, "a stage added to the list needs its line here");
     let base = region_inputs_id_for(&def, seed, &versions);
     for k in 0..versions.len() {
         let mut raised: Vec<(&str, u32)> = versions.to_vec();

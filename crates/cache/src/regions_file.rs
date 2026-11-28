@@ -313,7 +313,7 @@ pub fn commit_dir(regions_path: &Path, name: &str) -> PathBuf {
 
 /// The identity of a world's inputs for its region commits: the class inputs' key (the seed, the base and climate versions, the definition's nodes) with the definition's hash, which holds its
 /// items (CON-05), so an edit makes every commit of the world stale.
-/// The stages' own version constants are in it too ([`region_stage_versions`]: K5, H1, the lakes, K7, the channel graph, the C1 reader, the coarse generator, the L codec, the commit format, this file's lattice):
+/// The stages' own version constants are in it too ([`region_stage_versions`]: K5, H1, the lakes, K7, the region front's glue, the channel graph's construction and layout, the C1 reader, the coarse generator, the L codec, the commit format, this file's lattice):
 /// a commit of an older stage reads `stale`, not `ready`, with no hand-bumped number (WDEF-019). Whether the commit has rivers is not in it: the spec's `effective_inputs_id` carries that.
 pub fn region_inputs_id(def: &WorldDefinition, seed: u64) -> u64 {
     region_inputs_id_for(def, seed, &region_stage_versions())
@@ -328,15 +328,16 @@ pub fn region_inputs_id_for(def: &WorldDefinition, seed: u64, versions: &[(&str,
     h
 }
 
-/// The version constants a region commit depends on, by stage name, in the order they are hashed: the pass-1 kernels of the regional solve and H1's routing (K5), H1's hydrology, the lakes, pass 2 (K7), the
-/// channel graph's layout and the channel lines' format, the C1 reader and the coarse generator, the L codec and the commit format, and this file's lattice.
-pub fn region_stage_versions() -> [(&'static str, u32); 11] {
+/// The version constants a region commit depends on, by stage name, in the order they are hashed: the pass-1 kernels of the regional solve and H1's routing (K5), H1's hydrology, the lakes, pass 2 (K7), the region bake's glue, the channel graph's construction, its layout and the channel lines' format, the C1 reader and the coarse generator, the L codec and the commit format, and this file's lattice.
+pub fn region_stage_versions() -> [(&'static str, u32); 13] {
     [
         ("K5 pass-1 kernels", planet_generators::bake::BAKE_KERNEL_VERSION),
         ("H1 hydrology", planet_generators::bake::hydro::H1_HYDRO_VERSION),
         ("lakes", planet_generators::bake::lakes::LAKES_VERSION),
         ("K7 pass-2 kernels", planet_generators::bake::PASS2_KERNEL_VERSION),
-        ("channel graph", crate::graph_store::GRAPH_VERSION),
+        ("region front", crate::region_bake::REGION_FRONT_VERSION),
+        ("graph build", planet_generators::bake::channel_graph::GRAPH_BUILD_VERSION),
+        ("graph layout", crate::graph_store::GRAPH_VERSION),
         ("channel lines", crate::layer_channels::CHANNELS_VERSION),
         ("C1 reader", planet_generators::global::READER_C1_VERSION),
         ("coarse generator", planet_generators::global::GLOBAL_VERSION),
@@ -349,7 +350,7 @@ pub fn region_stage_versions() -> [(&'static str, u32); 11] {
 /// The version of this file's base lattice (the nodes a region bake samples, [`base_lattice`]): raise it when the lattice's content changes.
 pub const REGION_LATTICE_VERSION: u32 = 1;
 
-/// Whether a region's rivers are baked when `--rivers` is not given (GEN-177); E4 of S-Erosion-1 changes it after ADR 0132.
+/// Whether a region's rivers are baked when `--rivers` is not given (GEN-177); E4 of S-Erosion-1 changes it.
 pub const RIVERS_DEFAULT: bool = true;
 
 /// A region's state, derived from its commit folder.
