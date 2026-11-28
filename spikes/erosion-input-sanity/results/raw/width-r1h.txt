@@ -1,0 +1,38 @@
+$ cargo run --release -p planet-cache --example width_stats -- r1h C:/DEV/SeriousPlanetData/tmp/explorer-e2/width-r1h --threads 8
+   Compiling planet-cache v0.0.0 (C:\DEV\Serious-Planet-Builder\.claude\worktrees\agitated-cohen-5190bf\crates\cache)
+warning: unused import: `LOCAL_PER_REGIONAL`
+  --> crates\cache\examples\width_stats.rs:11:78
+   |
+11 | use planet_cache::region_bake::{lattice_direction, region_front, RegionSpec, LOCAL_PER_REGIONAL};
+   |                                                                              ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `out`
+  --> crates\cache\examples\width_stats.rs:61:9
+   |
+61 |     let out = PathBuf::from(args.get(1).expect("OUT_DIR"));
+   |         ^^^ help: if this is intentional, prefix it with an underscore: `_out`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `variant`
+  --> crates\cache\examples\width_stats.rs:65:9
+   |
+65 |     let variant = get("--variant").unwrap_or_else(|| "main".to_string());
+   |         ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_variant`
+
+warning: `planet-cache` (example "width_stats") generated 3 warnings (run `cargo fix --example "width_stats" -p planet-cache` to apply 3 suggestions)
+    Finished `release` profile [optimized] target(s) in 0.83s
+     Running `target\release\examples\width_stats.exe r1h 'C:/DEV/SeriousPlanetData/tmp/explorer-e2/width-r1h' --threads 8`
+r1h: lattice 1366 x 1366 nodes (17.5 s)
+r1h: 11349 channels, 43887 steps (20768 diagonal), 42747 km of channel line
+r1h: width     < 25 m:  78.6 % of channel length
+r1h: width    25-50 m:  12.4 % of channel length
+r1h: width   50-102 m:   6.5 % of channel length
+r1h: width  102-200 m:   1.6 % of channel length
+r1h: width  200-300 m:   1.0 % of channel length
+r1h: width  300-600 m:   0.0 % of channel length
+r1h: width   >= 600 m:   0.0 % of channel length
+r1h: width under one local cell (102 m), drawn and burnt as one cell: 97.5 % of channel length
+done

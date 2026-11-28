@@ -1,0 +1,2 @@
+main-r1h base: 5 km relief CV 1.100; closed basins 33.36 % of land, depth p50 39 m p95 484 m; 10 km relief p50 211 m p95 1296 m; land 69.6 %
+main-r1h s0: 5 km relief CV 0.880; closed basins 6.58 % of land, depth p50 19 m p95 156 m; 10 km relief p50 432 m p95 1277 m; land 68.9 %
