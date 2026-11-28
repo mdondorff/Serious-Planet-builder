@@ -9,9 +9,9 @@ To message a role, send to its session name in this table. When a session is rec
 |---|---|---|---|
 | owner | - | - | direction, look approvals, architecture, formats, constitution, scope, milestone exit lists, moves from the parking list |
 | lead (the owner's main contact) | `opus-architect` | Opus | what, how and when: the milestone exit list, the queue in `docs/status.md`, lane orders, IDs, perf windows, the gate ledger, gate verdicts, ADRs, the contract, reviews, the daily digest |
-| production lane | `lane-explorer` (until 2026-11-28 `sonnet-explorer`) | Sonnet | engine and production PRs |
-| production lane | `lane-crusader` (until 2026-11-28 `sonnet-crusader`) | Sonnet | production PRs when the milestone has independent work; idle otherwise |
-| exploration lane | `lane-spikes` (until 2026-11-28 `sonnet-spikes`) | Sonnet unless the brief says otherwise | spikes and look experiments as spike code with picture sheets; one at a time |
+| production lane | `sonnet-explorer` (started by the lead, rule 15) | Sonnet | engine and production PRs |
+| production lane | `sonnet-crusader` (started by the lead, rule 15) | Sonnet | production PRs when the milestone has independent work; idle otherwise |
+| exploration lane | `sonnet-spikes` (started by the lead, rule 15) | Sonnet unless the brief says otherwise | spikes and look experiments as spike code with picture sheets; one at a time |
 | companion lane | `ag2-antigravity` | Antigravity | isolated cold-zone UI/editor, ahead-of-milestone prep, and OpenSpec/analysis PRs (proposed ADR 0128) |
 
 ## Communication (owner, 2026-11-14)
