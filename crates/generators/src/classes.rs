@@ -53,6 +53,38 @@ const GRADIENT_STEP: f64 = 0.004;
 /// The land depth of the coastal line the Andean arcs follow (GEN-094).
 const COAST_LINE_DEPTH: f64 = 0.10;
 /// The belt term's amplitude in metres (GEN-096; 5500 m in the first start values, raised because the belts are now cut into segments of lower height).
+/// SPIKE (E2, spike/erosion-input-sanity, never merged): `PLANET_SPIKE_BELT_LO` (belt amplitude modulation at 25-100 km, the lowest factor; 1 = off), `PLANET_SPIKE_BELT_HI` (the highest factor, default 1) and `PLANET_SPIKE_STRIKE_S` (the ridged band's
+/// stretch along the strike; 1 = off).
+fn spike_params() -> (f64, f64, f64) {
+    static P: std::sync::OnceLock<(f64, f64, f64)> = std::sync::OnceLock::new();
+    *P.get_or_init(|| {
+        let g = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
+        (g("PLANET_SPIKE_BELT_LO"), g("PLANET_SPIKE_STRIKE_S"), g("PLANET_SPIKE_BELT_HI"))
+    })
+}
+
+const LAYER_BELTMOD: u64 = 0x474c_00e2;
+
+/// The belt modulation factor in `[lo, 1]` at `d`: three octaves from 100 km down to 25 km (frequencies 64, 128, 256), a smoothstep of the fBm so that ranges stand beside lower country.
+fn belt_modulation(seed: u64, d: Vec3) -> f64 {
+    let (lo, _, hi) = spike_params();
+    if lo >= 1.0 && hi <= 1.0 {
+        return 1.0;
+    }
+    let c = 0.5 + 0.5 * fbm(seed, LAYER_BELTMOD, d, 64.0, 3);
+    lo + (hi - lo) * smoothstep(0.30, 0.70, c)
+}
+
+/// The warped direction with its component off the bisector plane's normal `n` scaled by `1 / s`: the noise's features grow `s` times along the strike (the margin runs in the bisector plane).
+fn stretched(w: Vec3, n: Vec3) -> Vec3 {
+    let s = spike_params().1;
+    if s <= 1.0 {
+        return w;
+    }
+    let a = n * w.dot(n);
+    a + (w - a) * (1.0 / s)
+}
+
 const BELT_AMPLITUDE_M: f64 = 7800.0;
 /// The plateau field's uplift in metres (GEN-096).
 const PLATEAU_UPLIFT_M: f64 = 600.0;
@@ -166,6 +198,8 @@ pub struct MaskTerms {
     pub strike: f64,
     /// Index of the plate the direction lies on.
     pub plate: usize,
+    /// SPIKE (E2): the normal of the bisector plane of the two nearest plates, the axis of the strike stretch.
+    pub strike_axis: Vec3,
 }
 
 /// Everything the default source says about one direction.
@@ -521,7 +555,8 @@ impl ClassSource {
         let hilly = smoothstep(0.50, 0.76, 0.5 + 0.5 * fbm(self.seed, LAYER_HILLY, d, 2.2, 3))
             * smoothstep(0.1, 0.4, smooth)
             * smoothstep(0.0, TRUE_COAST_RAMP, land_depth);
-        MaskTerms { margin_km, convergence, core, flank, old_margin, back_arc, plateau_field, hilly, strike, plate: idx[0] }
+        let strike_axis = (self.plates[idx[0]].centre - self.plates[idx[1]].centre).normalized();
+        MaskTerms { margin_km, convergence, core, flank, old_margin, back_arc, plateau_field, hilly, strike, plate: idx[0], strike_axis }
     }
 
     /// The default source at the unit direction `d`: the mask, the base elevation without the hill band (GEN-096), and the class weights (GEN-095).
@@ -535,7 +570,7 @@ impl ClassSource {
         };
         let ridge = ridge_at(self.seed, t.warped);
         let e0 = (coast
-            + BELT_AMPLITUDE_M * terms.core * (0.5 + 0.5 * ridge)
+            + BELT_AMPLITUDE_M * terms.core * belt_modulation(self.seed, d) * (0.5 + 0.5 * ridge)
             + 2000.0 * terms.back_arc
             + 200.0 * terms.old_margin.max(0.5 * terms.flank)
             + PLATEAU_UPLIFT_M * terms.plateau_field)
@@ -569,7 +604,7 @@ impl ClassSource {
 
     /// The band's noise under the rules of GEN-179 (the slope cap and the weight of the 8 km hill octave): the mountain share `wm` of the ridged band and the rest of the hill band, each
     /// octave capped by what the slope of e0 can drain, with the wavelengths scaled to the body's radius.
-    fn band_noise_ruled(&self, d: Vec3, t: &Terrain, turned: bool, amp: f64, wm: f64, rules: &BandRules) -> f64 {
+    fn band_noise_ruled(&self, d: Vec3, t: &Terrain, turned: bool, amp: f64, wm: f64, rules: &BandRules, axis: Vec3) -> f64 {
         let c = rules.slope_cap_c;
         let slope = if c > 0.0 { self.e0_slope(d) } else { 0.0 };
         let scale = self.radius_m / EARTH_RADIUS_M;
@@ -579,7 +614,7 @@ impl ClassSource {
         let wh = HILL_WAVELENGTHS_M.map(|l| l * scale);
         let kept = capped_band_noise(&[1.0; 5], &wr, &[1.0; 5], amp, slope, c);
         let centre = MOUNTAIN_BAND_CENTRE * kept;
-        let ridged = capped_band_noise(&ridged_octave_signals(self.seed, t, turned), &wr, &[1.0; 5], amp, slope, c);
+        let ridged = capped_band_noise(&ridged_octave_signals(self.seed, t, turned, axis), &wr, &[1.0; 5], amp, slope, c);
         let hill = capped_band_noise(&hill_octave_signals(self.seed, t, turned), &wh, &[rules.hill8_weight, 1.0, 1.0], amp, slope, c);
         wm * ridged + (1.0 - wm) * hill - wm * centre
     }
@@ -597,12 +632,12 @@ impl ClassSource {
             0.0
         } else {
             // On the mountain classes (blended by their weight) the band is x4.5 as high, ridged, and centred on its mean (GEN-098, SPIKE-101).
-            let amp = hill_amplitude_for_k(k) * (1.0 + (MOUNTAIN_BAND_SCALE - 1.0) * wm);
+            let amp = hill_amplitude_for_k(k) * (1.0 + (MOUNTAIN_BAND_SCALE - 1.0) * wm) * (1.0 + (belt_modulation(self.seed, d) - 1.0) * wm);
             let turned = turned_noise();
             let noise = if rules.is_on() {
-                self.band_noise_ruled(d, &t, turned, amp, wm, rules)
+                self.band_noise_ruled(d, &t, turned, amp, wm, rules, point.terms.strike_axis)
             } else {
-                wm * ridged_octaves(self.seed, &t, turned) + (1.0 - wm) * hill_octaves_with(self.seed, &t, turned)
+                wm * ridged_octaves(self.seed, &t, turned, point.terms.strike_axis) + (1.0 - wm) * hill_octaves_with(self.seed, &t, turned)
                     - MOUNTAIN_BAND_CENTRE * wm
             };
             amp * noise * smoothstep(0.0, 0.1, t.land_depth)
@@ -634,10 +669,10 @@ pub const MOUNTAIN_BAND_CENTRE: f64 = 0.45;
 
 /// The mountain band's noise in `[0, 1]`: a ridged multifractal of five octaves at 16, 8, 4, 2 and 1 km on the warped direction, each octave weighted by the
 /// previous one's ridge so that the ridges stay connected (Musgrave).
-fn ridged_octaves(seed: u64, t: &Terrain, turned: bool) -> f64 {
+fn ridged_octaves(seed: u64, t: &Terrain, turned: bool, axis: Vec3) -> f64 {
     let (mut sum, mut amp, mut norm, mut freq, mut weight) = (0.0, 1.0, 0.0, 398.0, 1.0);
     for o in 0..5u32 {
-        let n = layer_noise_t(turned, seed, LAYER_RIDGED, o, t.warped * freq);
+        let n = layer_noise_t(turned, seed, LAYER_RIDGED, o, stretched(t.warped, axis) * freq);
         let r = (1.0 - libm::fabs(n)).max(0.0);
         let sig = r * r * weight;
         sum += amp * sig;
@@ -651,7 +686,7 @@ fn ridged_octaves(seed: u64, t: &Terrain, turned: bool) -> f64 {
 
 /// The mountain band's noise in `[0, 1]` at the unit direction `d`, on the lattices turned per octave when `turned` (GEN-140).
 pub fn ridged_octaves_at(seed: u64, d: Vec3, turned: bool) -> f64 {
-    ridged_octaves(seed, &terrain(seed, d), turned)
+    ridged_octaves(seed, &terrain(seed, d), turned, Vec3::new(0.0, 0.0, 1.0))
 }
 
 /// The hill band's amplitude in metres for the untapered blended `k` (GEN-098).
@@ -998,11 +1033,11 @@ pub fn capped_band_noise(signals: &[f64], wavelengths_m: &[f64], weights: &[f64]
 }
 
 /// The signal `r^2 x weight` of each of the five ridged octaves (the terms [`ridged_octaves`] sums), the weight of an octave following the previous one's ridge.
-fn ridged_octave_signals(seed: u64, t: &Terrain, turned: bool) -> [f64; 5] {
+fn ridged_octave_signals(seed: u64, t: &Terrain, turned: bool, axis: Vec3) -> [f64; 5] {
     let (mut weight, mut freq) = (1.0, 398.0);
     let mut out = [0.0; 5];
     for (o, s) in out.iter_mut().enumerate() {
-        let n = layer_noise_t(turned, seed, LAYER_RIDGED, o as u32, t.warped * freq);
+        let n = layer_noise_t(turned, seed, LAYER_RIDGED, o as u32, stretched(t.warped, axis) * freq);
         let r = (1.0 - libm::fabs(n)).max(0.0);
         let sig = r * r * weight;
         *s = sig;

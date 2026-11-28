@@ -1,13 +1,14 @@
 //! SPIKE (S-Erosion-1 E2, spike/erosion-input-sanity): dumps a window's base and S0 on the L grid, the inputs of SPIKE-140's measures (`base.f32` the C1 read of the base lattice at L, `s0.f32` the base plus
 //! the regional solve's change read at L, little-endian f32, row-major, the regional solve's window of `(region + 2 margin) x 8` cells a side, 8,160 for a 620-cell window with margin 200).
 //! Usage: `window_dump WINDOW OUT_DIR [--margin M] [--threads T] [--variant NAME]`, WINDOW one of r1h, r3a, r3b, m1, f1 (`planet_cache::window_draw::FIVE`).
-//! The variants change only the base closure (spike code, never merged); `main` is today's base.
+//! The variants are the generators' spike switches PLANET_SPIKE_BELT_LO and PLANET_SPIKE_STRIKE_S (spike code, never merged); the label only names the run, `main` is today's base.
 #![allow(clippy::too_many_arguments)]
 
 use std::path::PathBuf;
 use std::time::Instant;
 
 use planet_cache::global_store::{class_inputs, class_inputs_key};
+use planet_cache::look_sheet::{Crop, CropWriter};
 use planet_cache::region_bake::{lattice_direction, region_front, RegionSpec, LOCAL_PER_REGIONAL};
 use planet_cache::window_draw::FIVE;
 use planet_core::{Face, TangentWarp, Vec3};
@@ -77,7 +78,6 @@ fn main() {
     let (nw, nh) = (to_node(ri1) + 4 - ni0, to_node(rj1) + 4 - nj0);
     let mut nodes = vec![0f32; nw * nh];
     par_fill_f32(&mut nodes, nw, threads, &|p| inputs.base(lattice_direction(face, LATTICE, ni0 + p % nw, nj0 + p / nw)));
-    assert_eq!(variant, "main", "variant {variant}: not implemented yet");
     let lattice = Lattice { face, i0: ni0, j0: nj0, w: nw, h: nh, z: nodes };
     let base = |d: Vec3| -> f64 { f64::from(read_elevation_c1(&lattice, &TangentWarp, d).expect("a node of the sampled rectangle")) };
     println!("{name}: lattice {nw} x {nh} nodes ({:.1} s)", t0.elapsed().as_secs_f64());
@@ -126,5 +126,60 @@ fn main() {
     std::fs::write(out.join("s0.f32"), bytes(&s0)).expect("s0.f32");
     std::fs::write(out.join("window.txt"), format!("window {name} face {} region {region:?} margin {margin} L window {w} x {h} origin ({x0}, {y0}) variant {variant}\n", face.0))
         .expect("window.txt");
+    // The crop store of the look sheets (BUILD-067, BUILD-071): three 128-cell crops chosen on the reference run's S0 (`--ref DIR`, default this run's own), so a variant and main show the same places.
+    let ref_s0: Vec<f32> = match get("--ref") {
+        Some(dir) => std::fs::read(format!("{dir}/s0.f32"))
+            .expect("the reference s0.f32")
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect(),
+        None => s0.clone(),
+    };
+    assert_eq!(ref_s0.len(), w * h, "the reference dump has this window's size");
+    let side = 128usize;
+    let margin_l = margin * l;
+    let mut squares: Vec<(f32, usize, usize)> = Vec::new();
+    let mut yy = margin_l;
+    while yy + side <= h - margin_l {
+        let mut xx = margin_l;
+        while xx + side <= w - margin_l {
+            let (mut lo, mut hi, mut land) = (f32::INFINITY, f32::NEG_INFINITY, true);
+            for y in (yy..yy + side).step_by(2) {
+                for x in (xx..xx + side).step_by(2) {
+                    let v = ref_s0[y * w + x];
+                    land &= v > 0.0;
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+            }
+            if land {
+                squares.push((hi - lo, xx, yy));
+            }
+            xx += side;
+        }
+        yy += side;
+    }
+    squares.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    if !squares.is_empty() {
+        let at = |q: f64| squares[((squares.len() - 1) as f64 * q) as usize];
+        let crops: Vec<Crop> = [("peak", 1.0), ("mid", 0.5), ("low", 0.25)]
+            .iter()
+            .map(|(n, q)| {
+                let (_, x, y) = at(*q);
+                Crop { name: (*n).to_string(), x, y, size: side }
+            })
+            .collect();
+        let mut writer = CropWriter::new(&out.join("crops"), w, h, l, &crops).expect("the crop store");
+        writer.stage("base", "base", &base_l).expect("stage base");
+        writer.stage("s0", "S0", &s0).expect("stage s0");
+        let chain = format!("stage-chain 1
+window {x0} {y0} {w} {h}
+coarse {l}
+cell_m 101.8
+sea_m 0
+label {name}-{variant}
+");
+        writer.manifest(&chain).expect("the crops' manifests");
+    }
     println!("{name}: wrote base.f32 and s0.f32, {w} x {h} L cells, variant {variant} ({:.1} s)", t0.elapsed().as_secs_f64());
 }
