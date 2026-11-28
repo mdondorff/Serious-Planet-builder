@@ -1,10 +1,14 @@
 Opened: 2026-11-28
-Question: does a belt amplitude modulation at 25-100 km plus a strike stretch of the ridged band give M1's mountain base ranges and valleys (5 km relief CV >= 0.30, closed basins <= 10 %, p95 depth <= 200 m) without losing 10 km relief on R1h, R3b, R3a and F1 (within 10 %)?
-Why it matters: S-Erosion-1 E2, landform-erosion outcome O1; rivers-off bakes make the base the only source of mountain structure.
-Time box: 2 rounds or 2.5 lane-days.
-Success criteria: the three num bars of the E2 row, on the five windows, S0 level.
-Fallback if it fails: report the bars missed and the stage that causes them.
-Code location: `spike/erosion-input-sanity`: `crates/cache/examples/window_dump.rs` (base and S0 on the L grid, crop stores), `crates/cache/examples/width_stats.rs`, the switches `PLANET_SPIKE_BELT_LO`, `PLANET_SPIKE_BELT_HI`, `PLANET_SPIKE_STRIKE_S` in `crates/generators/src/classes.rs`; measures `raw/measure.py` (SPIKE-140's rules).
+Exit: S-Erosion-1 E2 (mode P)
+Question: does a belt amplitude modulation at 25-100 km plus a strike stretch of the ridged band give M1's mountain base ranges and valleys without losing 10 km relief elsewhere?
+Hypothesis: modulating the belt and band amplitude at 25-100 km and stretching the ridged band along the margin raises M1's 5 km relief CV to at least 0.30, lowers its S0 closed basins to at most 10 % (p95 depth at most 200 m), and leaves R1h, R3b, R3a and F1's 10 km relief within 10 % of main
+Constraints: spike branch only (`spike/erosion-input-sanity`); no change on main; two rounds; windows M1, R1h, R3b, R3a, F1; S0 level (no final surface)
+Out of scope: rivers on against off (needs E1's `--rivers`), tectonics, C2 upsampling, the K5 drainage fix
+Evaluation (quantitative): M1 5 km relief CV, M1 S0 closed-basin share and p95 depth, 10 km relief p50 and p95 on R1h, R3b, R3a, F1 (`raw/measure.py`, SPIKE-140's rules)
+Evaluation (visual): `look-sheet --against` and `--steps` on the crop stores (peak, mid, low), `images/`
+Falsifier: M1 closed basins above 10 % or p95 depth above 200 m in every round, or R1h's 10 km relief more than 10 % under main
+Code location: `spike/erosion-input-sanity` (tip 534f84ab9): `crates/cache/examples/window_dump.rs` (base and S0 on the L grid, crop stores), `crates/cache/examples/width_stats.rs`, the switches `PLANET_SPIKE_BELT_LO`, `PLANET_SPIKE_BELT_HI`, `PLANET_SPIKE_STRIKE_S` in `crates/generators/src/classes.rs`; measures in `raw/measure.py`
+Time box: 2 rounds or 2.5 lane-days
 
 # E2: mountain input sanity, rounds 1 and 2 (parked at the two-round cap, 2026-11-29)
 Status: parked at 2 rounds (lead, DEC explorer-1: A). No variant is named the winner: the owner picks at E3, and the pick may be main with rivers off. A third round (the modulation alone, or a drained base) is the owner's order, not the lane's.
