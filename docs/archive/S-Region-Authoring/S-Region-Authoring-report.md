@@ -1,12 +1,12 @@
 # S-Region-Authoring report
-Sprint: S-Region-Authoring (2026-11-28 to 2026-11-28)   Signed off: pending
+Sprint: S-Region-Authoring (2026-11-28 to 2026-11-28)   Signed off: owner, 2026-11-28 (in chat)
 ## Exits
 | # | Item | Mode | Final state | Gate result | Record |
 |---|---|---|---|---|---|
 | E1 | `regions.toml` and `bake-region` | X | done 2026-11-28 | TEST-165 passes; a production 4x4 box bakes in 89 s, a 2x2 in about 32 s, with a progress line | #1698, #1706 |
 | E2 | Editor regions, several reopened together | X | done 2026-11-28 | TEST-166 passes, incl. two regions baked one after the other opening together | #1700, #1705, #1707 |
 | E3 | The owner's end-to-end smoke | X | done 2026-11-28 | `look: E3 pass` (owner, 2026-11-28, run 2); run 1 had one region, under 4 min | smoke sheet in the lanes digest |
-| E4 | The process up to the close | M | look-pending: this report | the owner's sign-off | - |
+| E4 | The process up to the close | M | done 2026-11-28 | this report, signed off | - |
 | E5 | P3's leftovers | M | done 2026-11-28 | spec-lint passes | #1694, #1696 |
 - Named limits, not narrowed Done-when clauses:
   - E1 loads `--items` (CON-05), but the base reads none; items enter the commit identity only, so an item edit makes every region stale (WDEF-019).
@@ -45,4 +45,4 @@ Sprint: S-Region-Authoring (2026-11-28 to 2026-11-28)   Signed off: pending
 5. The sprint closed in one day against a three-day plan. Size the next one closer to the plan's lane-days, or open it earlier.
 
 ## Next sprint
-none: the owner picks the topic. Candidates: M-Erosion (draft `lanes/digest/review/m-erosion-plan-draft-2026-11-27.md`); the parked region items (Sites tab UX, face edges, `REGION_BAKE_VERSION` wiring before K7 changes).
+`docs/milestones/M-E1.md` (draft, lead, 2026-11-28; the owner picks the topic and opens it). Candidates: M-Erosion (draft `lanes/digest/review/m-erosion-plan-draft-2026-11-27.md`); the parked region items (Sites tab UX, face edges, `REGION_BAKE_VERSION` wiring before K7 changes).
