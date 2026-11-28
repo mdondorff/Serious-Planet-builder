@@ -1490,6 +1490,7 @@ A region bake SHALL take a rectangle of regional cells of one face, a base, a cl
 - The bytes are the same at any thread count and on a second run.
 - Every flood epsilon and the f32 choice come from the world's precision (GEN-175); a height beyond its radius R is refused.
 - A world whose epsilon is not the profile's is refused before any work (the commit spec records none).
+- A bake with `rivers` off (`RegionSpec::rivers`) gives K7 no channels (no trench burn) and writes no channel graph; the ocean, the lakes and the basin tables stay. One with rivers on is the bake of before the flag, byte for byte.
 - No store format changes.
 
 Verify: A
@@ -1499,6 +1500,10 @@ Source: Architect 2026-11-12 (item 15, G-RT fixture), STRM-084, GEN-170
 #### Scenario: A fixture region
 - **WHEN** a region of a small fixture face is baked
 - **THEN** the commit holds a graph, its channels read back through the reader and its tiles are present
+
+#### Scenario: Rivers off
+- **WHEN** the same region is baked with `rivers` off
+- **THEN** the commit has no graph, no channel is burnt, the land tiles are the same ones and the bytes are the same at any thread count; its identity differs from the bake with rivers
 
 ### Requirement: GEN-168 The burnt channel matches the width law
 `burn_channels_wide` SHALL lower every cell of a channel's 8-connected line to the channel's level there, SHALL raise no cell, and SHALL burn a trench whose mean width across the line (burnt cells per cell of arc length, the line's ends left out) is within 0.5 cell of max(1, w) on a line off the cell rows and columns, within 0.71 cell on a diagonal or curved line, and within 1.05 cells on a line on a cell row or column; at every column across an axis-parallel line at least floor(max(1, w)) cells SHALL be burnt.

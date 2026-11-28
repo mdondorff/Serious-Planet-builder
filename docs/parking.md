@@ -92,5 +92,4 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 ## From the owner's S-Region-Authoring smoke and its external review (2026-11-28)
 - Sites tab layout: the panel gets cluttered with regions beside bookmarks; a UX sprint, not a fix now (owner, 2026-11-28).
 - Cube face edges: regions at or across a face edge stay refused and untested (REND-063, out of the sprint's scope; owner, 2026-11-28).
-- Region identity: `REGION_BAKE_VERSION` is bumped by hand for K5, K7 and H1 changes; wire the stages' version constants into `region_inputs_id` before an erosion sprint touches K7 (review F5, 2026-11-28). Trigger: the first M-Erosion exit that changes K5, K7 or H1.
 - Disk: the 42.1 GB of river-graph `*graph*.txt` in `tmp/g1*`, `tmp/g2*` stay (DEC-62); compress or delete them if C: drops below 80 GB free (review F6).

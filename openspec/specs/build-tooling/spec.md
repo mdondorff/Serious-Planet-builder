@@ -1481,7 +1481,8 @@ Detail:
 - **THEN** the check fails naming the path and the numerics-reviewer agent; with `Numerics: PASS <sha>` of a commit of the PR it passes
 
 ### Requirement: BUILD-078 One command bakes the region boxes of a world
-`cargo xtask bake-region (--world F [--regions FILE] | --seed N --regions FILE) [--items DIR] [--name NAME] [--force] [--threads T]` SHALL bake the boxes of a regions file (WDEF-019) with the region bake (GEN-177).
+`cargo xtask bake-region (--world F [--regions FILE] | --seed N --regions FILE) [--items DIR] [--name NAME] [--force] [--rivers on|off] [--threads T]` SHALL bake the boxes of a regions file (WDEF-019) with the region bake (GEN-177).
+`--rivers on|off` (default `on`) SHALL be passed to the region bake (GEN-177), and a region is `ready` only for the mode asked.
 It SHALL load the world's `WorldDefinition` (`--world`, or the viewer's single planet of `--seed`) with its `--items` (CON-05), check every box before the first bake, bake each box that is not `ready` (all with `--force`, one with `--name`) into its commit folder over the production base, and print once the editor command that opens every ready region of the file (VIEW-077).
 While baking it SHALL print at most one progress line every 10 s: the region, the step, the percent done and the time left.
 
@@ -1492,6 +1493,10 @@ Source: owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; the smoke's feedback
 #### Scenario: The options
 - **WHEN** the command is given `--world` alone, `--world` with `--regions`, `--seed` with `--regions`, `--seed` alone, both, neither, or an unknown option
 - **THEN** the regions file is `regions.toml` beside the definition, the given file, the given file, or an error with the usage line naming the problem
+
+#### Scenario: Rivers
+- **WHEN** the command is given `--rivers off`, `--rivers on`, none, or another word
+- **THEN** the bake has rivers off, on, on, or the command fails with the usage line; a region baked with the other mode is `stale` and is baked again
 
 #### Scenario: The plan
 - **WHEN** the file is empty, names no region of `--name`, or holds a box `check_box` refuses anywhere in it (also with `--name` naming another box)

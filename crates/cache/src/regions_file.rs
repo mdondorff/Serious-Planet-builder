@@ -137,9 +137,10 @@ pub fn check_box(layout: &RegionLayout, face: u8, tiles_per_edge: u32, i0: u32, 
             layout.margin
         ));
     }
-    spec_of(layout, Face(face), (i0, j0, i1, j1), 0, 1.0, 1, 0).check()
+    spec_of(layout, Face(face), (i0, j0, i1, j1), 0, 1.0, 1, 0, RIVERS_DEFAULT).check()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spec_of(
     layout: &RegionLayout,
     face: Face,
@@ -148,6 +149,7 @@ fn spec_of(
     radius_m: f64,
     threads: usize,
     inputs_id: u64,
+    rivers: bool,
 ) -> RegionSpec {
     let per = layout.regional_per_tile();
     let (i0, j0, i1, j1) = (b.0 as usize, b.1 as usize, b.2 as usize, b.3 as usize);
@@ -167,6 +169,7 @@ fn spec_of(
         inputs_id,
         height_bounds: HEIGHT_BOUNDS,
         keep_channels: false,
+        rivers,
     }
 }
 
@@ -179,8 +182,8 @@ impl RegionEntry {
     }
 
     /// The region bake's spec of this box for a world of `seed` and `radius_m` whose inputs are `inputs_id` ([`region_inputs_id`]).
-    pub fn region_spec(&self, layout: &RegionLayout, seed: u64, radius_m: f64, threads: usize, inputs_id: u64) -> RegionSpec {
-        spec_of(layout, Face(self.face), (self.i0, self.j0, self.i1, self.j1), seed, radius_m, threads, inputs_id)
+    pub fn region_spec(&self, layout: &RegionLayout, seed: u64, radius_m: f64, threads: usize, inputs_id: u64, rivers: bool) -> RegionSpec {
+        spec_of(layout, Face(self.face), (self.i0, self.j0, self.i1, self.j1), seed, radius_m, threads, inputs_id, rivers)
     }
 }
 
@@ -310,24 +313,44 @@ pub fn commit_dir(regions_path: &Path, name: &str) -> PathBuf {
 
 /// The identity of a world's inputs for its region commits: the class inputs' key (the seed, the base and climate versions, the definition's nodes) with the definition's hash, which holds its
 /// items (CON-05), so an edit makes every commit of the world stale.
-/// The code versions are in it too ([`REGION_BAKE_VERSION`], the C1 reader, the coarse generator, the L codec, the commit format): a commit of an older bake reads `stale`, not `ready`.
+/// The stages' own version constants are in it too ([`region_stage_versions`]: K5, H1, the lakes, K7, the channel graph, the C1 reader, the coarse generator, the L codec, the commit format, this file's lattice):
+/// a commit of an older stage reads `stale`, not `ready`, with no hand-bumped number (WDEF-019). Whether the commit has rivers is not in it: the spec's `effective_inputs_id` carries that.
 pub fn region_inputs_id(def: &WorldDefinition, seed: u64) -> u64 {
+    region_inputs_id_for(def, seed, &region_stage_versions())
+}
+
+/// [`region_inputs_id`] with the given stage versions (a test raises one and sees the id move).
+pub fn region_inputs_id_for(def: &WorldDefinition, seed: u64, versions: &[(&str, u32)]) -> u64 {
     let mut h = class_inputs_key(def, seed) ^ def.hash();
-    for v in [
-        u64::from(REGION_BAKE_VERSION),
-        u64::from(planet_generators::global::READER_C1_VERSION),
-        u64::from(planet_generators::global::GLOBAL_VERSION),
-        u64::from(crate::layer_l::L_CODEC_VERSION),
-        u64::from(crate::l_writer::COMMIT_VERSION),
-    ] {
-        h = (h ^ v).wrapping_mul(0x0000_0100_0000_01b3);
+    for (_, v) in versions {
+        h = (h ^ u64::from(*v)).wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
 }
 
-/// The version of the region bake's stages that no key carries (the regional solve, H1's hydrology, the lakes, the channel graph, this file's lattice): raise it when one of them changes
-/// its result, so every region commit reads `stale`.
-pub const REGION_BAKE_VERSION: u32 = 1;
+/// The version constants a region commit depends on, by stage name, in the order they are hashed: the pass-1 kernels of the regional solve and H1's routing (K5), H1's hydrology, the lakes, pass 2 (K7), the
+/// channel graph's layout and the channel lines' format, the C1 reader and the coarse generator, the L codec and the commit format, and this file's lattice.
+pub fn region_stage_versions() -> [(&'static str, u32); 11] {
+    [
+        ("K5 pass-1 kernels", planet_generators::bake::BAKE_KERNEL_VERSION),
+        ("H1 hydrology", planet_generators::bake::hydro::H1_HYDRO_VERSION),
+        ("lakes", planet_generators::bake::lakes::LAKES_VERSION),
+        ("K7 pass-2 kernels", planet_generators::bake::PASS2_KERNEL_VERSION),
+        ("channel graph", crate::graph_store::GRAPH_VERSION),
+        ("channel lines", crate::layer_channels::CHANNELS_VERSION),
+        ("C1 reader", planet_generators::global::READER_C1_VERSION),
+        ("coarse generator", planet_generators::global::GLOBAL_VERSION),
+        ("L codec", u32::from(crate::layer_l::L_CODEC_VERSION)),
+        ("commit format", crate::l_writer::COMMIT_VERSION),
+        ("region lattice", REGION_LATTICE_VERSION),
+    ]
+}
+
+/// The version of this file's base lattice (the nodes a region bake samples, [`base_lattice`]): raise it when the lattice's content changes.
+pub const REGION_LATTICE_VERSION: u32 = 1;
+
+/// Whether a region's rivers are baked when `--rivers` is not given (GEN-177); E4 of S-Erosion-1 changes it after ADR 0132.
+pub const RIVERS_DEFAULT: bool = true;
 
 /// A region's state, derived from its commit folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -353,13 +376,18 @@ impl RegionState {
 /// The state of `entry` in `layout` for a world whose inputs are `inputs_id` ([`region_inputs_id`]): the commit's key identity is the spec's `effective_inputs_id`, which holds the box, the layout and
 /// the inputs (the seed and the radius are in the definition, so in `inputs_id`); the lattice resolution and the tile are compared too.
 pub fn region_state(entry: &RegionEntry, layout: &RegionLayout, regions_path: &Path, inputs_id: u64) -> RegionState {
+    region_state_for(entry, layout, regions_path, inputs_id, RIVERS_DEFAULT)
+}
+
+/// [`region_state`] for commits made with `rivers` on or off (GEN-177): a commit of the other mode is `stale`.
+pub fn region_state_for(entry: &RegionEntry, layout: &RegionLayout, regions_path: &Path, inputs_id: u64, rivers: bool) -> RegionState {
     let commit = match Commit::read(&commit_dir(regions_path, &entry.name)) {
         Ok(Some(c)) => c,
         Ok(None) => return RegionState::Unbaked,
         Err(_) => return RegionState::Stale,
     };
     let c = commit.spec;
-    let want = entry.region_spec(layout, c.seed, c.radius_m, 1, inputs_id);
+    let want = entry.region_spec(layout, c.seed, c.radius_m, 1, inputs_id, rivers);
     if c.inputs_id == want.effective_inputs_id() && c.res == layout.res && c.tile as usize == layout.tile {
         RegionState::Ready
     } else {
@@ -448,16 +476,17 @@ pub fn bake_entry(
     dir: &Path,
     threads: usize,
 ) -> Result<(Commit, RegionReport), String> {
-    bake_entry_progress(def, entry, layout, dir, threads, &mut |_| {})
+    bake_entry_progress(def, entry, layout, dir, threads, RIVERS_DEFAULT, &mut |_| {})
 }
 
-/// [`bake_entry`], calling `progress` at each step: the base lattice, the front (solve, hydrology, lakes, graph) and around every L tile.
+/// [`bake_entry`] with `rivers` on or off (GEN-177), calling `progress` at each step: the base lattice, the front (solve, hydrology, lakes, graph) and around every L tile.
 pub fn bake_entry_progress(
     def: &WorldDefinition,
     entry: &RegionEntry,
     layout: &RegionLayout,
     dir: &Path,
     threads: usize,
+    rivers: bool,
     progress: &mut dyn FnMut(BakeStep),
 ) -> Result<(Commit, RegionReport), String> {
     entry.check(layout)?;
@@ -465,7 +494,7 @@ pub fn bake_entry_progress(
     let seed = ctx.body_seed(BodyId::PLANET).map_err(|e| format!("the definition has no body seed: {e}"))?;
     let radius_m = ctx.body_radius_m(BodyId::PLANET).map_err(|e| format!("the definition has no body radius: {e}"))?;
     let threads = threads.max(1);
-    let spec = entry.region_spec(layout, seed, radius_m, threads, region_inputs_id(def, seed));
+    let spec = entry.region_spec(layout, seed, radius_m, threads, region_inputs_id(def, seed), rivers);
     spec.check()?;
     let world = GlobalWorld::from_definition(def).map_err(|e| format!("the world of the definition: {e}"))?;
     let inputs = class_inputs(def, seed, threads);
@@ -607,16 +636,19 @@ pub struct BakeArgs {
     pub force: bool,
     /// `--threads T` (0: the topology's bake count).
     pub threads: usize,
+    /// `--rivers on|off`: whether the bake burns channels and writes the channel graph (GEN-177); [`RIVERS_DEFAULT`] when absent.
+    pub rivers: bool,
 }
 
 /// The usage line of `bake-region`.
 pub const BAKE_USAGE: &str =
-    "usage: cargo xtask bake-region (--world F [--regions FILE] | --seed N --regions FILE) [--items DIR] [--name NAME] [--force] [--threads T]";
+    "usage: cargo xtask bake-region (--world F [--regions FILE] | --seed N --regions FILE) [--items DIR] [--name NAME] [--force] [--rivers on|off] [--threads T]";
 
 impl BakeArgs {
     /// Parses the options; `--world` and `--seed` exclude each other, `--seed` needs `--regions` (as the editor's `--bookmarks`).
     pub fn parse(args: &[String]) -> Result<BakeArgs, String> {
-        let (mut world, mut seed, mut regions, mut items, mut name, mut force, mut threads) = (None, None, None, None, None, false, 0usize);
+        let (mut world, mut seed, mut regions, mut items, mut name, mut force, mut threads, mut rivers) =
+            (None, None, None, None, None, false, 0usize, RIVERS_DEFAULT);
         let mut it = args.iter();
         while let Some(a) = it.next() {
             let mut value = |what: &str| it.next().cloned().ok_or_else(|| format!("{a} needs {what}\n{BAKE_USAGE}"));
@@ -628,6 +660,13 @@ impl BakeArgs {
                 "--name" => name = Some(value("a region name")?),
                 "--threads" => threads = value("a number")?.parse::<usize>().map_err(|e| format!("--threads: {e}"))?,
                 "--force" => force = true,
+                "--rivers" => {
+                    rivers = match value("on or off")?.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        other => return Err(format!("--rivers takes on or off, not '{other}'\n{BAKE_USAGE}")),
+                    }
+                }
                 other => return Err(format!("unknown option '{other}'\n{BAKE_USAGE}")),
             }
         }
@@ -638,7 +677,7 @@ impl BakeArgs {
             (None, Some(_), None) => return Err(format!("--seed needs --regions FILE (a seed has no world folder)\n{BAKE_USAGE}")),
             (None, None, _) => return Err(format!("give --world F or --seed N\n{BAKE_USAGE}")),
         };
-        Ok(BakeArgs { world, seed, regions, items, name, force, threads })
+        Ok(BakeArgs { world, seed, regions, items, name, force, threads, rivers })
     }
 
     /// The definition the options name, with its items, its seed and radius.
@@ -701,7 +740,7 @@ pub fn bake_plan(
         .iter()
         .filter(|r| args.name.as_ref().is_none_or(|n| &r.name == n))
         .map(|r| {
-            let state = region_state(r, layout, &args.regions, inputs_id);
+            let state = region_state_for(r, layout, &args.regions, inputs_id, args.rivers);
             Ok((r.clone(), state, args.force || state != RegionState::Ready))
         })
         .collect()

@@ -30,6 +30,7 @@ fn spec(threads: usize) -> RegionSpec {
         inputs_id: 11,
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: true,
+        rivers: true,
     }
 }
 
@@ -175,6 +176,7 @@ fn the_production_constants_of_the_example_pass_the_checks_and_tiles_of_1024_do_
         inputs_id: 2,
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
+        rivers: true,
     };
     prod.check().expect("the example's defaults are a bakeable spec");
     assert_eq!(prod.tiles_per_edge(), 128);
@@ -355,4 +357,58 @@ fn the_region_front_on_the_lean_paths_is_the_resident_pipeline() {
             "{regional} cells a face edge, {threads} threads: the segment ids"
         );
     }
+}
+
+// spec: GEN-177, TEST-168
+#[test]
+fn without_rivers_no_trench_is_burnt_and_no_graph_is_written() {
+    let w = world();
+    let (on, off, off8) = (Dir::new("region-rv-on"), Dir::new("region-rv-off"), Dir::new("region-rv-off8"));
+    let (con, ron) = bake_region(&w, &spec(2), &base, &climate, on.path()).unwrap();
+    let no_rivers = |threads| RegionSpec { rivers: false, ..spec(threads) };
+    let (coff, roff) = bake_region(&w, &no_rivers(2), &base, &climate, off.path()).unwrap();
+    bake_region(&w, &no_rivers(8), &base, &climate, off8.path()).unwrap();
+    assert!(!ron.channels.is_empty() && !con.graph.is_empty(), "the fixture's on-bake has channels and a graph");
+    assert!(roff.channels.is_empty(), "K7 gets no channel");
+    assert!(coff.graph.is_empty() && coff.graph_h1_cells == 0, "no channel graph is written");
+    assert_eq!(coff.tiles.len(), con.tiles.len(), "the land tiles are the same ones");
+    assert_ne!(spec(2).effective_inputs_id(), no_rivers(2).effective_inputs_id(), "the flag is in the commit's identity");
+    assert_ne!(con.spec.inputs_id, coff.spec.inputs_id);
+    let (son, soff, soff8) = (snapshot(on.path()), snapshot(off.path()), snapshot(off8.path()));
+    assert_ne!(son, soff, "the burn changes the bytes");
+    assert_eq!(soff, soff8, "the bake without rivers is the same bytes at any thread count");
+    assert!(
+        !soff.iter().any(|(path, _)| path.contains("graph")),
+        "no graph block file is written: {:?}",
+        soff.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>()
+    );
+}
+
+// spec: GEN-177, TEST-168
+#[test]
+fn with_rivers_on_the_commit_keeps_the_identity_it_had_before_the_flag() {
+    // The identity of S-Region-Authoring's last build (60a29ef48): the same fields in the same order, no flag.
+    let s = spec(2);
+    let mut h = s.inputs_id ^ 0xcbf2_9ce4_8422_2325;
+    for v in [
+        u64::from(s.face.0),
+        s.regional as u64,
+        s.region.0 as u64,
+        s.region.1 as u64,
+        s.region.2 as u64,
+        s.region.3 as u64,
+        s.margin as u64,
+        s.rounds as u64,
+        s.tile as u64,
+        s.halo as u64,
+        s.seed,
+        s.radius_m.to_bits(),
+        s.height_bounds.0.to_bits(),
+        s.height_bounds.1.to_bits(),
+    ] {
+        h = (h ^ v).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    assert_eq!(s.effective_inputs_id(), h, "rivers on is the commit of before the flag");
+    assert_ne!(RegionSpec { rivers: false, ..s }.effective_inputs_id(), h);
+    // On the fixture the whole commit folder's bytes were measured equal to the build before the flag (FNV-1a of every file: 01c21d54633c3ddd on 60a29ef48 and with this change).
 }
