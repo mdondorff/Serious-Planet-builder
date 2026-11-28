@@ -9,9 +9,14 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-11-28: no active sprint; S-Region-Authoring closed, owner, 2026-11-28; draft `docs/milestones/M-E1.md` waits for the owner)
+## Queue (2026-11-28, sprint S-Erosion-1: `docs/milestones/S-Erosion-1.md`; epic `docs/epics/landform-erosion.md` O1)
 | Exit | Step | Lane |
 |---|---|---|
+| E1 | Region staleness keys in `region_inputs_id` (WDEF-019), `--rivers on` or `off` on `region_bake` and `bake-region` (GEN-177), the 4-region seed 14 bench (VIEW-079) | crusader |
+| E2 | Mountain input sanity on `spike/erosion-input-sanity`, rivers off, 2 rounds at most; ADR 0132 proposed from the two-grid rivers brief | explorer |
+| E3 | The owner's look on 2026-12-03, a sheet dry-run by the lead first (routing rule 14) | lead |
+| E4 | Promote E3's base and rivers off to main (after D2) | explorer |
+| E5 | Epic checks in `spec-lint`, `plan`, `archive-milestone` (BUILD-079, TEST-167) | crusader |
 
 ## Tracked
 - **Editor close is slow at times** (owner, 2026-11-28, S-Region-Authoring smoke): closing the window sometimes takes a long while. Track only; no fix now. On a recurrence, note the run's command line and the seconds to exit.

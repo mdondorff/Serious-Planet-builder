@@ -17,7 +17,7 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
   - the full rewrite of `docs/routing.md` and the `CLAUDE.md` folding (plan item 9);
   - the skills `/record` and `/defect-ladder`;
   - `plan`'s checks left out of BUILD-074: a criterion's date set against the exit's first ledger row, A2 (unprefixed owner messages change nothing), the capped-row limit while three decisions are open, a closed spike without a `Decision:` line.
-- M-Erosion: sprint files M-E1 onwards after S-Region-Authoring; the draft is lanes digest `review/m-erosion-plan-draft-2026-11-27.md` (M1 in or out decided at its open).
+- M-Erosion: superseded by the epic `docs/epics/landform-erosion.md` (ADR 0131, owner, 2026-11-28); the plan draft stays in the lanes digest `review/m-erosion-plan-draft-2026-11-27.md` as reference.
 
 ## River graphs and hydrology (parked 2026-11-26, ADR 0129)
 - Rivers after erosion (proposed project): terrain-assisted river and lake authoring above erosion (ADR 0113 point 2, ADR 0072, WDEF-012) over B's stabilized rivers; design sketch and seam rules in `docs/design/rivers-after-erosion.md` (ADR 0129). Trigger: after the landform erosion sign-off.
@@ -92,5 +92,4 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 ## From the owner's S-Region-Authoring smoke and its external review (2026-11-28)
 - Sites tab layout: the panel gets cluttered with regions beside bookmarks; a UX sprint, not a fix now (owner, 2026-11-28).
 - Cube face edges: regions at or across a face edge stay refused and untested (REND-063, out of the sprint's scope; owner, 2026-11-28).
-- Region identity: `REGION_BAKE_VERSION` is bumped by hand for K5, K7 and H1 changes; wire the stages' version constants into `region_inputs_id` before an erosion sprint touches K7 (review F5, 2026-11-28). Trigger: the first M-Erosion exit that changes K5, K7 or H1.
 - Disk: the 42.1 GB of river-graph `*graph*.txt` in `tmp/g1*`, `tmp/g2*` stay (DEC-62); compress or delete them if C: drops below 80 GB free (review F6).
