@@ -93,7 +93,9 @@ fn sprint_moves(root: &Path, m: &str) -> Res<SprintMoves> {
 fn stale_pointers(root: &Path, m: &str, moves: &[(String, String)]) -> Vec<String> {
     let names = [format!("docs/milestones/{m}.md"), format!("docs/milestones/{m}-report.md"), format!("docs/milestones/{m}/")];
     let moved: Vec<&str> = moves.iter().map(|(f, _)| f.as_str()).collect();
-    let names: Vec<&String> = names.iter().filter(|n| moved.iter().any(|f| f.starts_with(n.as_str()))).collect();
+    let mut names: Vec<String> = names.iter().filter(|n| moved.iter().any(|f| f.starts_with(n.as_str()))).cloned().collect();
+    // a moved epic is named by its own path (BUILD-079)
+    names.extend(moved.iter().filter(|f| f.starts_with("docs/epics/")).map(|f| (*f).to_string()));
     let mut files: Vec<String> = LIVE.iter().flat_map(|d| files_under(root, d)).collect();
     if let Ok(rd) = std::fs::read_dir(root) {
         files.extend(
@@ -239,7 +241,6 @@ pub fn plan(root: &Path, m: &str, before: Option<&str>) -> Res<Plan> {
             ));
         }
     }
-    out.stale = stale_pointers(root, m, &moves);
     let mut moves = moves;
     // BUILD-079: epics whose status is done or dropped leave docs/epics/
     for (from, to) in crate::epiclint::archive_moves(root) {
@@ -248,6 +249,7 @@ pub fn plan(root: &Path, m: &str, before: Option<&str>) -> Res<Plan> {
         }
         moves.push((from, to));
     }
+    out.stale = stale_pointers(root, m, &moves);
     out.moves = moves;
     out.kept = kept;
     Ok(out)
@@ -672,6 +674,27 @@ SPIKE-11 was archived by hand: | SPIKE-11 | Eleven | closed 01-25: no | w |
         assert!(d.join("docs/archive/S1/E1-record.md").exists() && !d.join("docs/milestones/S1").exists());
         let again = plan(&d, "S1", None).unwrap();
         assert!(again.moves.is_empty() && again.writes.is_empty() && again.deletes.is_empty(), "{again:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // spec: BUILD-079, TEST-167
+    #[test]
+    fn a_finished_epic_moves_to_the_epic_archive_with_its_live_pointers_named_and_an_existing_target_is_refused() {
+        let d = tmp("epics");
+        fixture(&d);
+        put(&d, "docs/epics/old.md", "# Epic: old\nStatus: done (owner, 2026-02-10)\n");
+        put(&d, "docs/epics/live.md", "# Epic: live\nStatus: active (owner, 2026-02-10)\n");
+        put(&d, "docs/roadmap.md", "The epic `docs/epics/old.md` finished.\n");
+        let p = plan(&d, "S1", Some("2026-01-01")).unwrap();
+        assert_eq!(p.moves, vec![("docs/epics/old.md".to_string(), "docs/archive/epics/old.md".to_string())]);
+        assert_eq!(p.stale, vec!["docs/roadmap.md: docs/epics/old.md".to_string()]);
+        apply(&d, &p).unwrap();
+        assert!(d.join("docs/archive/epics/old.md").is_file() && !d.join("docs/epics/old.md").exists());
+        assert!(d.join("docs/epics/live.md").is_file(), "an active epic stays");
+        // a second finished epic of the same name cannot overwrite the archived one
+        put(&d, "docs/epics/old.md", "# Epic: old again\nStatus: dropped (owner, 2026-02-11)\n");
+        let e = plan(&d, "S1", Some("2026-01-01")).unwrap_err();
+        assert!(e.contains("would move onto the existing docs/archive/epics/old.md"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
