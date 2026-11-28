@@ -1,0 +1,8 @@
+main-m1 base: 5 km relief CV 0.132; closed basins 61.69 % of land, depth p50 698 m p95 1733 m; 10 km relief p50 2328 m p95 3187 m; land 100.0 %
+main-m1 s0: 5 km relief CV 0.136; closed basins 25.19 % of land, depth p50 225 m p95 584 m; 10 km relief p50 2399 m p95 3046 m; land 100.0 %
+main-r3a base: 5 km relief CV 1.366; closed basins 25.82 % of land, depth p50 4 m p95 16 m; 10 km relief p50 25 m p95 387 m; land 83.7 %
+main-r3a s0: 5 km relief CV 1.217; closed basins 2.99 % of land, depth p50 3 m p95 12 m; 10 km relief p50 44 m p95 420 m; land 81.4 %
+main-r3b base: 5 km relief CV 0.718; closed basins 22.52 % of land, depth p50 4 m p95 44 m; 10 km relief p50 28 m p95 107 m; land 89.2 %
+main-r3b s0: 5 km relief CV 0.820; closed basins 5.31 % of land, depth p50 7 m p95 56 m; 10 km relief p50 79 m p95 298 m; land 88.7 %
+main-f1 base: 5 km relief CV 0.080; closed basins 44.46 % of land, depth p50 5 m p95 18 m; 10 km relief p50 27 m p95 38 m; land 100.0 %
+main-f1 s0: 5 km relief CV 0.564; closed basins 8.56 % of land, depth p50 4 m p95 29 m; 10 km relief p50 64 m p95 204 m; land 99.9 %
