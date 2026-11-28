@@ -2282,6 +2282,7 @@ mod tests {
             inputs_id: 11,
             height_bounds: (-11_000.0, 9_000.0),
             keep_channels: false,
+            rivers: true,
         };
         let base = |d: planet_core::Vec3| 500.0 - 2400.0 * (d.x - 0.1) + 120.0 * libm::sin(40.0 * d.z);
         let climate = |_: planet_core::Vec3| (1.0e-8, 0.0, 1.0);
@@ -2352,6 +2353,7 @@ mod tests {
             inputs_id: 11,
             height_bounds: (-11_000.0, 9_000.0),
             keep_channels: false,
+            rivers: true,
         };
         let base = |d: planet_core::Vec3| 500.0 - 2400.0 * (d.x - 0.1) + 120.0 * libm::sin(40.0 * d.z);
         let climate = |_: planet_core::Vec3| (1.0e-8, 0.0, 1.0);
@@ -2430,6 +2432,9 @@ mod tests {
         let (commit, report) = bake_entry(&def, entry, &layout, &dir, 2).expect("the region bakes");
         assert!(report.tiles >= 1 && commit.tiles.len() == report.tiles, "{} tiles", report.tiles);
         assert_eq!(region_state(entry, &layout, &regions, id), RegionState::Ready);
+        // spec: GEN-177, TEST-168: the commit has rivers (the default), so it is not ready for a bake without them
+        assert_eq!(planet_cache::regions_file::region_state_for(entry, &layout, &regions, id, true), RegionState::Ready);
+        assert_eq!(planet_cache::regions_file::region_state_for(entry, &layout, &regions, id, false), RegionState::Stale);
         // The commit opens over the in-memory production base of the same definition (VIEW-069), with the bake's base (VIEW-072).
         let opened = worldfield::WorldTerrain::open_commit_in_memory(def.clone(), &dir, 2).expect("the commit opens in memory");
         let (read, base_id) = opened.bake_base().expect("a commit base");
@@ -2441,7 +2446,7 @@ mod tests {
             "outside its margin the commit lies on the class source's coarse globe (VIEW-069)"
         );
         // The viewer's base is the bake's B bit for bit (VIEW-072) at points of the box's regional cells.
-        let spec = entry.region_spec(&layout, seed, SEED_WORLD_RADIUS_M, 2, id);
+        let spec = entry.region_spec(&layout, seed, SEED_WORLD_RADIUS_M, 2, id, true);
         let lattice = base_lattice(&def, &spec, 2);
         let n = layout.regional as f64;
         let mut compared = 0;
@@ -2578,7 +2583,7 @@ mod tests {
         let joint_layer = planet_generators::erosion_layer::ErosionLayer::new(joint.clone()).unwrap();
         let id = region_inputs_id(&def, seed);
         for (entry, dir) in [(&a, &dirs[0]), (&b, &dirs[1])] {
-            let lattice = base_lattice(&def, &entry.region_spec(&layout, seed, SEED_WORLD_RADIUS_M, 2, id), 2);
+            let lattice = base_lattice(&def, &entry.region_spec(&layout, seed, SEED_WORLD_RADIUS_M, 2, id, true), 2);
             let alone = planet_generators::erosion_layer::ErosionLayer::new(std::sync::Arc::new(
                 planet_cache::l_layer::CommitLayer::open(dir, stored.clone(), 4).unwrap(),
             ))

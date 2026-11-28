@@ -363,7 +363,7 @@ Source: owner 2026-11-28 (S-Region-Authoring D1, the format; E1 and E2 Done when
 
 #### Scenario: The derived state
 - **WHEN** a box has no commit, a commit of exactly its box, layout and inputs, a commit of another box, layout or definition (its items included), or a commit file that cannot be read
-- **THEN** its state is `unbaked`, `ready`, `stale` or `stale`; the inputs id is the class inputs' key with the definition's hash, which holds the seed, the radius and the items, and the bake's code versions that no key carries
+- **THEN** its state is `unbaked`, `ready`, `stale` or `stale`; the inputs id is the class inputs' key with the definition's hash, which holds the seed, the radius and the items, and the version constants of the stages the bake runs (K5, H1, the lakes, K7, the channel graph and lines, the C1 reader, the coarse generator, the L codec, the commit format, the lattice); a commit made with `--rivers off` never reads as one with rivers (the flag is in the spec's identity)
 
 #### Scenario: The limit on items
 - **WHEN** a world with items is baked

@@ -48,7 +48,7 @@ fn main() {
         // At most one progress line every 10 s (BUILD-078), and the time of each step at the end.
         let mut paced = BakeProgress::new(&entry.name);
         let (mut front_at, mut tiles_at) = (None, None);
-        let (commit, report) = bake_entry_progress(&def, &entry, &layout, &dir, threads, &mut |step| {
+        let (commit, report) = bake_entry_progress(&def, &entry, &layout, &dir, threads, a.rivers, &mut |step| {
             let t = t0.elapsed().as_secs_f64();
             match step {
                 BakeStep::Front => front_at = Some(t),
