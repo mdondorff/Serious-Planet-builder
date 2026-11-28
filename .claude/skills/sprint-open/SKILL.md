@@ -26,12 +26,14 @@ Out of scope: <one line each; everything else goes to docs/parking.md>
 - **State:** `open`, `running`, `look-pending`, `waiting-owner`, `done <date>`, `promoted <record>`, `parked <record>`, `carried <M>`.
 - **Decisions:** each has a recommendation, a default and a `By` date. Only park, keep-off or keep-today's defaults fire on silence; a scope, bar, trade-off or promotion decision pauses its row (`waiting-owner`) until the owner answers. No irreversible action is a default.
 - Rows come from the owner's topic and the top of `docs/parking.md`; a row a lane can't finish in the sprint is split or left out.
+- **Epics (ADR 0131, BUILD-079):** also read the live epics: `cargo xtask plan` prints one line per file of `docs/epics/`, and their `open` outcomes come before `docs/parking.md`. A sprint takes one or two outcomes from one or more epics, or none. An exit row that advances an outcome starts its Item cell with `[<epic> O<n>]`.
 - Carried rows of the previous sprint come first.
 
 **2. Show the owner one page:** the draft plus the top of the parking list. The owner sets the topic, each gate value (or `look`), the out-of-scope lines, the look date and the R&D lane, and may answer decision rows now.
 
 **3. Open** on the owner's `decision: open <M>` line (only `decision:` and `look:` lines change a sprint file):
 - set `Status: active (owner, <date>)` and `Opened:` to that date, and fold the owner's answers into the cells;
+- set each linked outcome's State in its epic file to `in <M>` and add a line to the epic's steering log (`- <date> | <M> | opened on O<n>`); `spec-lint` checks the link both ways;
 - run `cargo xtask plan` and `cargo xtask spec-lint`; both green means the sprint is open, and no row starts before that;
 - one docs-only PR, merged by the lead;
 - tell each lane its rows in its order file.

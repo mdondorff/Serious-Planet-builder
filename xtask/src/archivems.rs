@@ -240,6 +240,14 @@ pub fn plan(root: &Path, m: &str, before: Option<&str>) -> Res<Plan> {
         }
     }
     out.stale = stale_pointers(root, m, &moves);
+    let mut moves = moves;
+    // BUILD-079: epics whose status is done or dropped leave docs/epics/
+    for (from, to) in crate::epiclint::archive_moves(root) {
+        if root.join(&to).exists() {
+            return Err(format!("archive-milestone: {from} would move onto the existing {to}; move or remove {to} first (BUILD-079)"));
+        }
+        moves.push((from, to));
+    }
     out.moves = moves;
     out.kept = kept;
     Ok(out)
