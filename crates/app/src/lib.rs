@@ -2546,7 +2546,8 @@ mod tests {
         assert_eq!((names(&ready), not.len()), (vec!["west".to_string(), "east".to_string()], 0));
         // Both open together over one base: each region's ground is what it is opened alone, the camera starts over the first.
         let dirs: Vec<_> = ready.iter().map(|(_, d)| d.clone()).collect();
-        let (both, seconds) = worldfield::WorldTerrain::open_regions_in_memory(def.clone(), &dirs, 2).expect("the regions open together");
+        // Over a coarse globe of 64 cells (the production one is 1,024: the same code at a test's cost; what is checked lies over the regions' exact lattice).
+        let (both, seconds) = worldfield::WorldTerrain::open_regions_over(def.clone(), &dirs, 2, 64).expect("the regions open together");
         assert_eq!(seconds.len(), 2);
         assert!(seconds.iter().all(|s| s.is_finite() && *s >= 0.0));
         assert_eq!(both.field_source_name(), "class source");
@@ -2631,7 +2632,7 @@ mod tests {
         assert!(ready.is_empty(), "an edit makes every region stale");
         assert_eq!(not.iter().map(|(_, s)| *s).collect::<Vec<_>>(), vec![RegionState::Stale, RegionState::Stale]);
         // Overlapping boxes cannot open together.
-        assert!(worldfield::WorldTerrain::open_regions_in_memory(def.clone(), &[dirs[0].clone(), dirs[0].clone()], 2).is_err());
+        assert!(worldfield::WorldTerrain::open_regions_over(def.clone(), &[dirs[0].clone(), dirs[0].clone()], 2, 64).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 

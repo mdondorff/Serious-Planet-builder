@@ -933,6 +933,16 @@ impl WorldTerrain {
         dirs: &[std::path::PathBuf],
         threads: usize,
     ) -> Result<(WorldTerrain, Vec<f64>), String> {
+        WorldTerrain::open_regions_over(def, dirs, threads, MAX_RUN_BAKE_RES)
+    }
+
+    /// [`open_regions_in_memory`](WorldTerrain::open_regions_in_memory) over a coarse globe of `coarse_res` cells, a divisor of the commits' lattice (a test's smaller globe).
+    pub fn open_regions_over(
+        def: WorldDefinition,
+        dirs: &[std::path::PathBuf],
+        threads: usize,
+        coarse_res: u32,
+    ) -> Result<(WorldTerrain, Vec<f64>), String> {
         let started = std::time::Instant::now();
         if let [one] = dirs {
             let world = WorldTerrain::open_commit_in_memory(def, one, threads)?;
@@ -960,7 +970,7 @@ impl WorldTerrain {
             ));
         }
         let res = spec.res;
-        let mut world = WorldTerrain::open_class(def.clone(), MAX_RUN_BAKE_RES)?;
+        let mut world = WorldTerrain::open_class(def.clone(), coarse_res)?;
         let coarse: Arc<dyn LatticeSource + Send> = Arc::from(std::mem::replace(&mut world.src, Box::new(NoBake)));
         world.water_src = Some(coarse.clone());
         let inputs = planet_cache::global_store::class_inputs(&def, seed, threads);
@@ -1023,7 +1033,7 @@ impl WorldTerrain {
         world.start_region = Some(CommitRegion::new(spec.cells, spec.tile, commits[0].tiles.keys().copied()));
         world.commit_region = Some(CommitRegion::new(spec.cells, spec.tile, commits.iter().flat_map(|c| c.tiles.keys().copied())));
         world.fixture_note = format!(
-            "base: computed in memory, not read from a stored bake (the production base on the exact {res}-node lattice over the tiles of {n} regions and one tile of margin each, the class source's {MAX_RUN_BAKE_RES}-cell in-memory bake elsewhere; {:.1} s on {threads} threads)",
+            "base: computed in memory, not read from a stored bake (the production base on the exact {res}-node lattice over the tiles of {n} regions and one tile of margin each, the class source's {coarse_res}-cell in-memory bake elsewhere; {:.1} s on {threads} threads)",
             started.elapsed().as_secs_f64()
         );
         Ok((world, seconds))
