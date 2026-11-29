@@ -1,5 +1,5 @@
 # S-Erosion-2: 814 m de-faceting, look-compare and the side-track route
-Status: draft (lead, 2026-11-29)
+Status: active (owner, 2026-11-29)
 Opened: 2026-11-29   Closes by: 2026-12-04   Owner look: 2026-12-02   R&D lane: explorer
 Objective: the region bake's 814 m stage (K5 and its upsampling) shows no pyramids or 45-degree valleys on the 4-region bench and the measured windows, 10 km relief within 10 %, judged on look-compare sheets.
 Out of scope:
@@ -17,8 +17,9 @@ Out of scope:
 ## Decisions (at most 3 open)
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
-| D1 | E4's bars (X8 0.10, angle band, relief 10 %, 2 rounds) | accept | pauses E4 | 2026-11-30 | open |
+| D1 | E4's bars (X8 0.10, angle band, relief 10 %, 2 rounds) | accept | pauses E4 | 2026-11-30 | decided 2026-11-29 (owner) |
 | D2 | Promote E4's pick (E5) | the variant passing E4's gate and look | keep-off on main | 2026-12-04 | open |
 ## Changes
+- 2026-11-29 | Status | draft -> active; D1 accepted | owner
 ## Close
 - report: docs/milestones/S-Erosion-2-report.md; signed off: -

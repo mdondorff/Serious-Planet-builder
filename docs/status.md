@@ -9,7 +9,15 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-11-29)
-S-Erosion-1 closed 2026-11-29 (owner; `docs/archive/S-Erosion-1/`, the report there). S-Erosion-2 opens next on the epic's O2 (owner, 2026-11-29).
+S-Erosion-1 closed 2026-11-29 (owner; `docs/archive/S-Erosion-1/`, the report there). S-Erosion-2 is open on the epic's O2 (owner, 2026-11-29): `docs/milestones/S-Erosion-2.md`.
+
+| Exit | Step | Lane |
+|---|---|---|
+| E1 | look-compare tool (BUILD-085, TEST-175) | crusader |
+| E2 | the firewall's side-track route (BUILD-086, TEST-176), then the process-ADR sweep | crusader |
+| E3 | X8 and the valley-angle bias calibrated (TEST-177) | spikes |
+| E4 | de-faceting spike (SPIKE-145), after E3 | explorer |
+| E5 | promote the pick (GEN-200..202), after the look and D2 | explorer |
 
 Held side-track branches (firewall intact, owner 2026-11-29): they go in as S-Erosion-2 side-track items, at most 3 open, once its E2 (the side-track route) lands:
 - crusader: `change/preflight-out-first` (TEST-174), `change/f9-off-frame-thread` (TEST-173); the static memos (DEC crusader-1).
