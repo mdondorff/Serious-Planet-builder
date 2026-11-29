@@ -2680,7 +2680,7 @@ mod tests {
         }
     }
 
-    // spec: VIEW-054
+    // spec: VIEW-054, VIEW-080
     #[test]
     fn the_title_names_the_shade_view_and_the_moved_sun() {
         use planet_frame::look::shading::{sun_direction, ShadeView};
@@ -2785,7 +2785,7 @@ mod tests {
         ]
     }
 
-    // spec: VIEW-055
+    // spec: VIEW-055, VIEW-081
     #[test]
     fn a_key_the_window_handles_is_in_the_key_table_and_a_key_the_table_lists_is_handled() {
         use planet_frame::keytable::{Action, KEYS};

@@ -385,7 +385,7 @@ mod tests {
         all.to_vec()
     }
 
-    // spec: VIEW-055
+    // spec: VIEW-055, VIEW-081
     #[test]
     fn every_command_and_every_editor_key_has_an_entry_and_every_entry_is_found_by_its_own_lookup() {
         for c in every_command() {

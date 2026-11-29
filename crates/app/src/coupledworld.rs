@@ -544,6 +544,20 @@ mod tests {
         assert!(load_or_run(&def(), None, &Unread(RES), 2 * RES, 2).is_err(), "a run finer than the bake");
     }
 
+    // spec: VIEW-078
+    #[test]
+    fn the_title_words_name_the_lens_and_say_where_the_run_stands() {
+        use planet_generators::coupled::CoupledLens::{Area, Height};
+        for (lens, what) in [(Height, "coupled heights"), (Area, "coupled drainage area")] {
+            for standing in [Standing::Idle, Standing::Working] {
+                let s = lens_status(lens, &standing);
+                assert!(s.starts_with(what) && s.ends_with("the run is working"), "{s}");
+            }
+            let s = lens_status(lens, &Standing::Failed("no bake".into()));
+            assert!(s.starts_with(what) && s.ends_with("no run: no bake"), "{s}");
+        }
+    }
+
     // spec: STRM-044
     #[test]
     fn a_world_without_a_store_runs_in_memory() {
