@@ -852,42 +852,53 @@ impl GeometricMetric for StraightRunShare {
 }
 
 /// SPIKE-143's lattice excess X_P of period `p` cells over `mask` on a `w` x `h` grid (a cell counts when it and both its neighbours along the axis are in the mask): the share of
-/// the squared second differences `d_xx` held by the two adjacent phases `(x + ox) mod p` that hold most (cyclic), and the same for `d_yy` against `(y + oy) mod p`; X_P = the
-/// mean of the two over `2 / p`, minus 1. `(ox, oy)` is the index of the grid's cell (0, 0) on the lattice's own grid (global L cell indices, so that the phase is the lattice's).
-/// A lattice-free surface reads about 0; a surface whose kinks sit on the lattice lines reads high. No energy at all (a flat surface) reads 0.
-pub fn lattice_excess_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize, (ox, oy): (usize, usize)) -> f64 {
+/// the squared second differences `d_xx` held by the two adjacent phases `x mod p` that hold most (cyclic), and the same for `d_yy` against `y mod p`; X_P = the mean of the two
+/// over `2 / p`, minus 1. The phase of the lattice does not enter (the two adjacent phases that hold most are searched at every offset): any `p`-periodic line structure scores
+/// alike, where it sits on the grid does not matter. A lattice-free surface reads about 0; a surface whose kinks sit on lattice lines reads high. A flat surface (cells counted,
+/// no energy) reads 0; no cell counted, or a non-finite height under the mask, reads NaN (outside every band: a gate window that measured nothing does not pass).
+pub fn lattice_excess_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize) -> f64 {
     assert!(z.len() == w * h && mask.len() == w * h && p >= 2, "a grid of w x h cells and a period of at least 2");
     let (mut hx, mut hy) = (vec![0.0f64; p], vec![0.0f64; p]);
+    let (mut counted_x, mut counted_y) = (0usize, 0usize);
     for y in 1..h.saturating_sub(1) {
         for x in 1..w.saturating_sub(1) {
             let c = y * w + x;
             if mask[c - 1] && mask[c] && mask[c + 1] {
                 let d = z[c + 1] - 2.0 * z[c] + z[c - 1];
-                hx[(x + ox) % p] += d * d;
+                hx[x % p] += d * d;
+                counted_x += 1;
             }
             if mask[c - w] && mask[c] && mask[c + w] {
                 let d = z[c + w] - 2.0 * z[c] + z[c - w];
-                hy[(y + oy) % p] += d * d;
+                hy[y % p] += d * d;
+                counted_y += 1;
             }
         }
     }
-    let share = |h: &[f64]| {
+    if counted_x == 0 && counted_y == 0 {
+        return f64::NAN;
+    }
+    let share = |h: &[f64]| -> Option<f64> {
         let t: f64 = h.iter().sum();
+        if t.is_nan() || t.is_infinite() {
+            return Some(f64::NAN);
+        }
         if t <= 0.0 {
             return None;
         }
         Some((0..p).map(|i| (h[i] + h[(i + 1) % p]) / t).fold(0.0, f64::max))
     };
+    let per_p = 2.0 / p as f64;
     match (share(&hx), share(&hy)) {
-        (Some(a), Some(b)) => (a + b) / 2.0 / (2.0 / p as f64) - 1.0,
-        (Some(a), None) | (None, Some(a)) => a / (2.0 / p as f64) - 1.0,
+        (Some(a), Some(b)) => (a + b) / 2.0 / per_p - 1.0,
+        (Some(a), None) | (None, Some(a)) => a / per_p - 1.0,
         (None, None) => 0.0,
     }
 }
 
-/// [`lattice_excess_at`] on the harness's `N` x `N` grid, whose origin is a multiple of `p` (TEST-155's backgrounds are).
+/// [`lattice_excess_at`] on the harness's `N` x `N` grid.
 pub fn lattice_excess(z: &[f64], mask: &[bool], p: usize) -> f64 {
-    lattice_excess_at(z, N, N, mask, p, (0, 0))
+    lattice_excess_at(z, N, N, mask, p)
 }
 
 /// TEST-177's X8: SPIKE-143's lattice excess at the 814 m lattice (8 cells), over the box's land cells outside the valley's zone (a straight valley along an axis puts all
@@ -939,7 +950,12 @@ fn lattice_cos(z: &[f64], cx: usize, cy: usize, radius: usize) -> f64 {
     if pxx + pyy <= 0.0 {
         return 0.0;
     }
-    let phi = 0.5 * libm::atan2(2.0 * pxy, pxx - pyy);
+    // a round window (a bowl, a pit, isotropic noise) has no axis: atan2(0, 0) = 0 would read it as lattice-aligned, so it reads 0
+    let (diff, trace) = (pxx - pyy, pxx + pyy);
+    if diff * diff + 4.0 * pxy * pxy <= 1e-18 * trace * trace {
+        return 0.0;
+    }
+    let phi = 0.5 * libm::atan2(2.0 * pxy, diff);
     libm::cos(8.0 * phi)
 }
 

@@ -2264,7 +2264,7 @@ Verify: A
 Status: active
 Source: Lead 2026-11-29 (S-Erosion-2 E3; owner: E4's gate X8 <= 0.10 on M1 and R1h), BUILD-069, TEST-155, SPIKE-143, SPIKE-108
 Detail:
-- X8 = `lattice_excess_at(z, w, h, mask, 8, (ox, oy))`: the share of the squared second differences `d_xx` held by the two adjacent phases `(x + ox) mod 8` that hold most (cyclic), the same for `d_yy` against `(y + oy) mod 8`, their mean over `2 / 8`, minus 1; a cell counts when it and its two neighbours along the axis are in the mask; no energy reads 0. `(ox, oy)` are the global L cell indices of the grid's cell (0, 0), so that a gate window reads the lattice's own phase.
+- X8 = `lattice_excess_at(z, w, h, mask, 8)`: the share of the squared second differences `d_xx` held by the two adjacent phases `x mod 8` that hold most (cyclic), the same for `d_yy` against `y mod 8`, their mean over `2 / 8`, minus 1; a cell counts when it and its two neighbours along the axis are in the mask. The phase of the lattice does not enter (any 8-periodic line structure scores alike, up to the grid edge's partial period). A flat surface (cells counted, no energy) reads 0; no cell counted, or a non-finite height under the mask, reads NaN, outside every band, so that a gate window that measured nothing does not pass.
 - the mask: the box's land cells outside the zone. A straight valley along an axis puts all its kink energy on one phase of the other axis (it would read as a lattice line), so the zone is left out and X8 judges the surface the valley sits in; the valley's angle and profile then change nothing inside the mask.
 - the facet floor: the smooth surface plus `4 m x tent(x) x tent(y)`, `tent(i) = 1 - |2 (i mod 8) / 8 - 1|`, on every cell (creases on the lines whose index is 0 and 4 mod 8). The floors X8 reads are smooth and facet; the sawtooth and the staircases are not its defects.
 - readings (256 x 256, 101.802 m): flat 0.000; fBm 0.026 to 0.047 (the lattice-free noise); facet 1.01 to 1.04 on flat and 0.90 to 0.92 on fBm; S0 1.03 to 1.05, smooth floors included (SPIKE-143: S0 reads X8 0.74 to 1.07 on the windows, GLO-30 at most 0.019). 0.10 is 2 times the largest lattice-free reading of the smallest grid and 9 times below the facet; a gate window has more cells, so less noise.
@@ -2279,8 +2279,8 @@ Detail:
 - **THEN** it passes: every smooth case on flat and fBm reads inside -1 to 0.10, every facet case and every S0 case reads outside it
 
 #### Scenario: A pyramid on the lattice
-- **WHEN** a pyramid of 4 m on the 8-cell lattice is read, and the same grid with its origin shifted by 3 and 5 cells and its phase offsets shifted with it
-- **THEN** both read above 0.9 and the same value, and a flat surface reads 0
+- **WHEN** a pyramid of 4 m on the 8-cell lattice is read, and the same pyramid with its creases moved by 3 and 5 cells, and a flat surface, an empty mask and a surface with one NaN height
+- **THEN** the pyramids read above 0.9 and within 0.05 of each other, the flat surface reads 0, and the empty mask and the NaN height read NaN
 
 #### Scenario: The lattice pull on S0
 - **WHEN** the lattice pull is calibrated on the flat and fBm backgrounds, and on S0
