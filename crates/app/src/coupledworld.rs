@@ -426,7 +426,7 @@ mod tests {
     }
 
     // spec: GEN-043
-    // spec: STRM-044
+    // spec: STRM-044, STRM-087
     #[test]
     fn the_lens_shows_the_run_once_it_is_ready_and_leaves_the_heights_alone() {
         use crate::worldfield::WorldTerrain;
@@ -552,7 +552,7 @@ mod tests {
         assert_eq!((r.origin, r.store_error), (Origin::Ran, None));
     }
 
-    // spec: STRM-044
+    // spec: STRM-044, STRM-087
     #[test]
     fn the_slot_works_once_and_reports_what_it_made() {
         let slot = CoupledSlot::default();
