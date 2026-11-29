@@ -219,7 +219,14 @@ fn the_judge_passes_a_control_and_fails_a_constant_and_an_angle_reading() {
         assert_eq!(c.readings.len(), PROFILES.len() * FLOORS.len() * ANGLES_DEG.len());
     }
     // a NaN reading is outside every band
-    let r = |floor, value| Reading { background: "none".into(), profile: Profile::V, floor, angle_deg: 22.5, value };
+    let r = |floor, value| Reading {
+        background: "none".into(),
+        profile: Profile::V,
+        floor,
+        angle_deg: 22.5,
+        value,
+        defect: floor.is_defect_at(22.5),
+    };
     assert!(matches!(judge(Some((0.0, 1.0)), &[r(Floor::Smooth, f64::NAN)]), Verdict::NotAngleInvariant(_)));
     // numerics review L2: a NaN on a defect is not a detection
     assert!(matches!(judge(Some((0.0, 1.0)), &[r(Floor::Smooth, 0.5), r(Floor::Stair4, f64::NAN)]), Verdict::MissesItsDefect(_)));
@@ -250,8 +257,9 @@ fn registered_metrics_pass_and_reported_ones_write_their_tables() {
     let metrics: Vec<&dyn GeometricMetric> = reg.iter().chain(rep.iter()).map(|m| m.as_ref()).collect();
     let cal = calibrate(&metrics, &backgrounds());
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/review/metric-calibration");
-    for c in &cal {
-        assert_eq!(c.readings.len(), 3 * PROFILES.len() * FLOORS.len() * ANGLES_DEG.len(), "{}", c.name);
+    for (c, m) in cal.iter().zip(&metrics) {
+        // a metric reads the floors it declares: TEST-155's four unless its own requirement says otherwise (TEST-177)
+        assert_eq!(c.readings.len(), 3 * PROFILES.len() * m.floors().len() * ANGLES_DEG.len(), "{}", c.name);
         let p = c.write(&dir).expect("write the table");
         println!("{}: {} ({})", c.name, c.verdict.describe(), p.display());
     }

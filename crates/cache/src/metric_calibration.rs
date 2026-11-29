@@ -34,6 +34,13 @@ pub const FLAT_M: f64 = 200.0;
 pub const FBM_SPACINGS: [usize; 4] = [37, 19, 11, 7];
 pub const FBM_AMP_M: f64 = 20.0;
 pub const FBM_SEED: u64 = 155;
+/// The 814 m facet defect (TEST-177): a pyramid `FACET_M` high on the lattice of `SAW_PERIOD` cells (creases on the lines whose index is 0 and 4 mod 8), added everywhere.
+pub const FACET_M: f64 = 4.0;
+/// The windows (radius, cells) the lattice pull compares (TEST-177): 3 x 3 and 17 x 17.
+pub const PULL_SMALL: usize = 1;
+pub const PULL_LARGE: usize = 8;
+/// The chord of the reported absolute share spans this many steps of the channel path (TEST-177).
+pub const CHORD_SHORT: usize = 8;
 /// The straight-run measure counts runs longer than this (m).
 pub const STRAIGHT_RUN_M: f64 = 2000.0;
 /// M4 reads the cells within this many cells of the channel path.
@@ -59,10 +66,16 @@ pub enum Floor {
     Stair8,
     /// The smooth floor plus a lattice-locked sawtooth.
     Sawtooth,
+    /// The smooth floor plus a pyramid on the 814 m lattice (TEST-177's facet defect).
+    Facet814,
 }
 
 pub const PROFILES: [Profile; 2] = [Profile::V, Profile::Round];
 pub const FLOORS: [Floor; 4] = [Floor::Smooth, Floor::Stair4, Floor::Stair8, Floor::Sawtooth];
+/// The floors X8 is calibrated on (TEST-177): the smooth floor and the facet.
+pub const FLOORS_X8: [Floor; 2] = [Floor::Smooth, Floor::Facet814];
+/// The floors the lattice pull is calibrated on (TEST-177): the smooth floor and the two staircases.
+pub const FLOORS_PULL: [Floor; 3] = [Floor::Smooth, Floor::Stair4, Floor::Stair8];
 
 impl Profile {
     pub fn name(self) -> &'static str {
@@ -80,6 +93,7 @@ impl Floor {
             Floor::Stair4 => "stair4",
             Floor::Stair8 => "stair8",
             Floor::Sawtooth => "sawtooth",
+            Floor::Facet814 => "facet814",
         }
     }
 
@@ -90,7 +104,7 @@ impl Floor {
         match self {
             Floor::Smooth => false,
             Floor::Stair4 | Floor::Stair8 => !lattice,
-            Floor::Sawtooth => true,
+            Floor::Sawtooth | Floor::Facet814 => true,
         }
     }
 }
@@ -295,7 +309,7 @@ impl AngleFloors {
 pub fn floor_distance(angle_deg: f64, floor: Floor) -> Vec<f64> {
     let af = AngleFloors::new(angle_deg);
     match floor {
-        Floor::Smooth | Floor::Sawtooth => af.smooth,
+        Floor::Smooth | Floor::Sawtooth | Floor::Facet814 => af.smooth,
         Floor::Stair4 => af.stair4,
         Floor::Stair8 => af.stair8,
     }
@@ -312,10 +326,16 @@ pub fn carve(profile: Profile, s: f64, d: f64) -> f64 {
     (WALL * reach).min(depth) - depth
 }
 
+/// The facet's profile along one axis: 0 at index 0 mod `SAW_PERIOD`, 1 at half the period, linear between (creases at both).
+fn facet_tent(i: usize) -> f64 {
+    let u = (i % SAW_PERIOD) as f64 / SAW_PERIOD as f64;
+    1.0 - (2.0 * u - 1.0).abs()
+}
+
 fn build_case(af: &AngleFloors, angle_deg: f64, profile: Profile, floor: Floor, bg: &Background) -> Case {
     let axis = &af.axis;
     let dist = match floor {
-        Floor::Smooth | Floor::Sawtooth => &af.smooth,
+        Floor::Smooth | Floor::Sawtooth | Floor::Facet814 => &af.smooth,
         Floor::Stair4 => &af.stair4,
         Floor::Stair8 => &af.stair8,
     };
@@ -329,6 +349,9 @@ fn build_case(af: &AngleFloors, angle_deg: f64, profile: Profile, floor: Floor, 
         let mut v = zb + carve(profile, s, fd);
         if floor == Floor::Sawtooth && d.abs() <= SAW_HALF_WIDTH {
             v += SAW_M * (x % SAW_PERIOD) as f64 / SAW_PERIOD as f64;
+        }
+        if floor == Floor::Facet814 {
+            v += FACET_M * facet_tent(x) * facet_tent(y);
         }
         surface.push(v);
         zone.push(d.abs() <= ZONE_CELLS);
@@ -385,12 +408,17 @@ fn channel_path(z: &[f64], zone: &[bool], inside: &[bool], along: &[f64], axis: 
     }
 }
 
-/// Every case, in the order backgrounds, profiles, floors, angles; `visit` sees each once (the cases are built one at a time).
-pub fn for_each_case(backgrounds: &[Background], mut visit: impl FnMut(&Case)) {
+/// Every case of TEST-155's floors, in the order backgrounds, profiles, floors, angles; `visit` sees each once (the cases are built one at a time).
+pub fn for_each_case(backgrounds: &[Background], visit: impl FnMut(&Case)) {
+    for_each_case_on(&FLOORS, backgrounds, visit)
+}
+
+/// The same on the given floors (TEST-177 adds the facet).
+pub fn for_each_case_on(on_floors: &[Floor], backgrounds: &[Background], mut visit: impl FnMut(&Case)) {
     let floors: Vec<AngleFloors> = ANGLES_DEG.iter().map(|&a| AngleFloors::new(a)).collect();
     for bg in backgrounds {
         for &profile in &PROFILES {
-            for &floor in &FLOORS {
+            for &floor in on_floors {
                 for (ai, &a) in ANGLES_DEG.iter().enumerate() {
                     visit(&build_case(&floors[ai], a, profile, floor, bg));
                 }
@@ -407,6 +435,14 @@ pub trait GeometricMetric {
     fn band(&self) -> Option<(f64, f64)>;
     /// The metric's reading on one case.
     fn measure(&self, grid: &Grid, case: &Case) -> f64;
+    /// The floors the metric is calibrated on (TEST-155's four unless the metric's own requirement says otherwise: TEST-177).
+    fn floors(&self) -> &'static [Floor] {
+        &FLOORS
+    }
+    /// Whether every case on this background is a defect for the metric (TEST-177: S0 carries the 814 m facets X8 exists to find).
+    fn defect_background(&self, _background: &str) -> bool {
+        false
+    }
 }
 
 /// One case's reading.
@@ -417,6 +453,8 @@ pub struct Reading {
     pub floor: Floor,
     pub angle_deg: f64,
     pub value: f64,
+    /// Whether the case is a defect for the metric: its floor at its angle ([`Floor::is_defect_at`]) or a background the metric declares a defect.
+    pub defect: bool,
 }
 
 impl Reading {
@@ -471,11 +509,11 @@ pub fn judge(band: Option<(f64, f64)>, readings: &[Reading]) -> Verdict {
     let Some(b) = band else {
         return Verdict::ReportOnly;
     };
-    if let Some(r) = readings.iter().find(|r| r.floor == Floor::Smooth && !in_band(b, r.value)) {
+    if let Some(r) = readings.iter().find(|r| r.floor == Floor::Smooth && !r.defect && !in_band(b, r.value)) {
         return Verdict::NotAngleInvariant(r.label());
     }
     // numerics review L2: a NaN on a defect is not a detection
-    if let Some(r) = readings.iter().find(|r| r.floor.is_defect_at(r.angle_deg) && (in_band(b, r.value) || r.value.is_nan())) {
+    if let Some(r) = readings.iter().find(|r| r.defect && (in_band(b, r.value) || r.value.is_nan())) {
         return Verdict::MissesItsDefect(r.label());
     }
     Verdict::Pass
@@ -485,14 +523,27 @@ pub fn judge(band: Option<(f64, f64)>, readings: &[Reading]) -> Verdict {
 pub fn calibrate(metrics: &[&dyn GeometricMetric], backgrounds: &[Background]) -> Vec<Calibration> {
     let g = grid();
     let mut readings: Vec<Vec<Reading>> = vec![Vec::new(); metrics.len()];
-    for_each_case(backgrounds, |case| {
+    // every metric's floors, TEST-155's first: a case is built once and read by the metrics that declare its floor
+    let mut union: Vec<Floor> = FLOORS.to_vec();
+    for m in metrics {
+        for f in m.floors() {
+            if !union.contains(f) {
+                union.push(*f);
+            }
+        }
+    }
+    for_each_case_on(&union, backgrounds, |case| {
         for (m, out) in metrics.iter().zip(readings.iter_mut()) {
+            if !m.floors().contains(&case.floor) {
+                continue;
+            }
             out.push(Reading {
                 background: case.background.clone(),
                 profile: case.profile,
                 floor: case.floor,
                 angle_deg: case.angle_deg,
                 value: m.measure(&g, case),
+                defect: case.is_defect() || m.defect_background(&case.background),
             });
         }
     });
@@ -529,7 +580,7 @@ impl Calibration {
                     Some(_) => "out",
                     None => "",
                 };
-                let star = if r.floor.is_defect_at(r.angle_deg) { "*" } else { " " };
+                let star = if r.defect { "*" } else { " " };
                 let _ = write!(s, " {:>13.4} {mark:>3}{star}", r.value);
             }
             s.push('\n');
@@ -800,9 +851,174 @@ impl GeometricMetric for StraightRunShare {
     }
 }
 
-/// The entries registered under BUILD-069: each must pass its calibration (none yet).
+/// SPIKE-143's lattice excess X_P of period `p` cells over `mask` on a `w` x `h` grid (a cell counts when it and both its neighbours along the axis are in the mask): the share of
+/// the squared second differences `d_xx` held by the two adjacent phases `(x + ox) mod p` that hold most (cyclic), and the same for `d_yy` against `(y + oy) mod p`; X_P = the
+/// mean of the two over `2 / p`, minus 1. `(ox, oy)` is the index of the grid's cell (0, 0) on the lattice's own grid (global L cell indices, so that the phase is the lattice's).
+/// A lattice-free surface reads about 0; a surface whose kinks sit on the lattice lines reads high. No energy at all (a flat surface) reads 0.
+pub fn lattice_excess_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize, (ox, oy): (usize, usize)) -> f64 {
+    assert!(z.len() == w * h && mask.len() == w * h && p >= 2, "a grid of w x h cells and a period of at least 2");
+    let (mut hx, mut hy) = (vec![0.0f64; p], vec![0.0f64; p]);
+    for y in 1..h.saturating_sub(1) {
+        for x in 1..w.saturating_sub(1) {
+            let c = y * w + x;
+            if mask[c - 1] && mask[c] && mask[c + 1] {
+                let d = z[c + 1] - 2.0 * z[c] + z[c - 1];
+                hx[(x + ox) % p] += d * d;
+            }
+            if mask[c - w] && mask[c] && mask[c + w] {
+                let d = z[c + w] - 2.0 * z[c] + z[c - w];
+                hy[(y + oy) % p] += d * d;
+            }
+        }
+    }
+    let share = |h: &[f64]| {
+        let t: f64 = h.iter().sum();
+        if t <= 0.0 {
+            return None;
+        }
+        Some((0..p).map(|i| (h[i] + h[(i + 1) % p]) / t).fold(0.0, f64::max))
+    };
+    match (share(&hx), share(&hy)) {
+        (Some(a), Some(b)) => (a + b) / 2.0 / (2.0 / p as f64) - 1.0,
+        (Some(a), None) | (None, Some(a)) => a / (2.0 / p as f64) - 1.0,
+        (None, None) => 0.0,
+    }
+}
+
+/// [`lattice_excess_at`] on the harness's `N` x `N` grid, whose origin is a multiple of `p` (TEST-155's backgrounds are).
+pub fn lattice_excess(z: &[f64], mask: &[bool], p: usize) -> f64 {
+    lattice_excess_at(z, N, N, mask, p, (0, 0))
+}
+
+/// TEST-177's X8: SPIKE-143's lattice excess at the 814 m lattice (8 cells), over the box's land cells outside the valley's zone (a straight valley along an axis puts all
+/// its kink energy on one phase of the other axis and would read as a lattice line: the zone is left out, the surface the valley sits in is judged).
+pub struct X8;
+
+impl GeometricMetric for X8 {
+    fn name(&self) -> &str {
+        "x8"
+    }
+    fn band(&self) -> Option<(f64, f64)> {
+        Some((-1.0, 0.10))
+    }
+    fn measure(&self, _g: &Grid, c: &Case) -> f64 {
+        let mask: Vec<bool> = (0..N * N).map(|k| c.inside[k] && !c.zone[k]).collect();
+        lattice_excess(&c.surface, &mask, SAW_PERIOD)
+    }
+    fn floors(&self) -> &'static [Floor] {
+        &FLOORS_X8
+    }
+    fn defect_background(&self, background: &str) -> bool {
+        background == "s0"
+    }
+}
+
+/// The orientation (radians, in `(-pi, pi]`) of the channel path's chord from step `i` to step `i + k`, or `None` past the path's end.
+fn chord_angle(c: &Case, i: usize, k: usize) -> Option<f64> {
+    let (a, b) = (*c.channel.get(i)?, *c.channel.get(i + k)?);
+    let (dx, dy) = ((b % N) as f64 - (a % N) as f64, (b / N) as f64 - (a / N) as f64);
+    Some(libm::atan2(dy, dx))
+}
+
+/// The orientation measure of the lattice pull: `cos(8 phi)` of the principal axis `phi` of the curvature in the square window of `radius` cells round `(cx, cy)`: the tensor
+/// `H H` of the second-difference matrix `H` (xx, xy, yy; unit cells), summed over the window (positive: the floor's and the wall tops' curvatures add instead of cancelling).
+/// A valley's curvature acts across it, so `phi` is its normal and `cos(8 phi)` is the same for its axis: 1 along a multiple of 45 degrees, -1 halfway between. 0 for a flat window.
+fn lattice_cos(z: &[f64], cx: usize, cy: usize, radius: usize) -> f64 {
+    let (mut pxx, mut pyy, mut pxy) = (0.0, 0.0, 0.0);
+    for y in cy - radius..=cy + radius {
+        for x in cx - radius..=cx + radius {
+            let c = y * N + x;
+            let a = z[c + 1] - 2.0 * z[c] + z[c - 1];
+            let d = z[c + N] - 2.0 * z[c] + z[c - N];
+            let b = (z[c + N + 1] - z[c + N - 1] - z[c - N + 1] + z[c - N - 1]) / 4.0;
+            pxx += a * a + b * b;
+            pyy += d * d + b * b;
+            pxy += b * (a + d);
+        }
+    }
+    if pxx + pyy <= 0.0 {
+        return 0.0;
+    }
+    let phi = 0.5 * libm::atan2(2.0 * pxy, pxx - pyy);
+    libm::cos(8.0 * phi)
+}
+
+/// TEST-177's lattice pull: over the cells of the channel path with the large window inside the grid, the mean of `lattice_cos` at `PULL_SMALL` cells minus `lattice_cos` at
+/// `PULL_LARGE` cells, both on the surface. It is 0 where the valley's direction at 3 cells is as lattice-bound as at 17 (a smooth valley at any angle) and positive where the
+/// small window leans towards the lattice directions more than the large one (a floor locked to the D8 directions, SPIKE-108: a staircase floor at 22.5 degrees runs along 0 and
+/// 45 degrees in the small window and along 22.5 in the large one). NaN without a cell. The path alone cannot tell a smooth valley from a staircase one (the steepest-descent
+/// path of a smooth valley is the staircase's cells), so the reading is the surface's.
+pub struct LatticePull;
+
+impl GeometricMetric for LatticePull {
+    fn name(&self) -> &str {
+        "lattice-pull"
+    }
+    fn band(&self) -> Option<(f64, f64)> {
+        Some((-0.15, 0.15))
+    }
+    fn measure(&self, _g: &Grid, c: &Case) -> f64 {
+        let (mut sum, mut n) = (0.0, 0usize);
+        for &k in &c.channel {
+            let (x, y) = (k % N, k / N);
+            if x < PULL_LARGE + 1 || y < PULL_LARGE + 1 || x + PULL_LARGE + 1 >= N || y + PULL_LARGE + 1 >= N {
+                continue;
+            }
+            sum += lattice_cos(&c.surface, x, y, PULL_SMALL) - lattice_cos(&c.surface, x, y, PULL_LARGE);
+            n += 1;
+        }
+        if n == 0 {
+            f64::NAN
+        } else {
+            sum / n as f64
+        }
+    }
+    fn floors(&self) -> &'static [Floor] {
+        &FLOORS_PULL
+    }
+}
+
+/// SPIKE-108's absolute share, reported only (TEST-177): the share of the channel path's chords of `CHORD_SHORT` steps within 2.5 degrees of 0, 45, 90 or 135 degrees (uniform
+/// 0.0889, GLO-30 0.139). A valley along a lattice direction reads 1 and one between two reads 0, so it has no angle-invariant band.
+pub struct ChordLatticeShare;
+
+impl GeometricMetric for ChordLatticeShare {
+    fn name(&self) -> &str {
+        "chord-lattice-share"
+    }
+    fn band(&self) -> Option<(f64, f64)> {
+        None
+    }
+    fn measure(&self, _g: &Grid, c: &Case) -> f64 {
+        let (mut near, mut n) = (0usize, 0usize);
+        for i in 0..c.channel.len() {
+            let Some(t) = chord_angle(c, i, CHORD_SHORT) else { continue };
+            let deg = t * 180.0 / std::f64::consts::PI;
+            let off = (deg.rem_euclid(45.0)).min(45.0 - deg.rem_euclid(45.0));
+            near += usize::from(off <= 2.5);
+            n += 1;
+        }
+        if n == 0 {
+            f64::NAN
+        } else {
+            near as f64 / n as f64
+        }
+    }
+    fn floors(&self) -> &'static [Floor] {
+        &FLOORS_PULL
+    }
+}
+
+/// The entries registered under BUILD-069: each must pass its calibration (X8, TEST-177).
 pub fn registered() -> Vec<Box<dyn GeometricMetric>> {
-    Vec::new()
+    vec![Box::new(X8)]
+}
+
+/// The TEST-177 entries that failed their calibration or have no band: calibrated and reported, never a gate or a look column (BUILD-069). The lattice pull reads 0 on smooth
+/// valleys and 0.27 to 0.67 on staircase ones over a flat or fBm background, but S0's own relief puts its smooth readings at -0.13 to 0.13 and two staircase cases inside
+/// them, so no band passes TEST-155 on S0; the absolute share cannot be angle-invariant.
+pub fn unregistered() -> Vec<Box<dyn GeometricMetric>> {
+    vec![Box::new(LatticePull), Box::new(ChordLatticeShare)]
 }
 
 /// The entries that predate BUILD-069: calibrated and reported, their verdicts printed, not asserted (CON-31: a failing one goes to the owner).
