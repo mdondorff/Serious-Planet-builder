@@ -1124,6 +1124,8 @@ fn test_render(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     }
     check_flight_options(o)?;
     worldfield::check_options(o)?;
+    // A preflight with a bad `--out` is refused here, before the adapter (TEST-174).
+    preflightperf::early_refusal(o)?;
     let policy = o.adapter.unwrap_or_else(AdapterPolicy::from_env);
     let ctx = GpuContext::new(policy).map_err(|e| e.to_string())?;
     // Hybrid-graphics rule (report §8): always log which adapter we got.
