@@ -348,7 +348,7 @@ fn the_open_line_names_a_rivers_mode_other_than_the_default() {
 #[test]
 fn a_command_that_names_no_rivers_bakes_without_them_and_prints_the_mode_only_when_it_is_on() {
     use planet_cache::regions_file::RIVERS_DEFAULT;
-    assert!(!RIVERS_DEFAULT, "ADR 0132: rivers are off unless asked for");
+    assert!(!std::hint::black_box(RIVERS_DEFAULT), "ADR 0132: rivers are off unless asked for");
     let none = BakeArgs::parse(&s(&["--seed", "14", "--regions", "r.toml"])).unwrap();
     assert!(!none.rivers, "no --rivers: off");
     assert!(!none.open_command().contains("--rivers"), "the default mode is not named: {}", none.open_command());
