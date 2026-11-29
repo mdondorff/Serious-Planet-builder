@@ -2177,6 +2177,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
                             &planet_cache::regions_file::RegionLayout::PRODUCTION,
                             &def,
                             o.items.as_deref(),
+                            o.rivers,
                         )?;
                         for (name, state) in &not {
                             let _ = writeln!(out, "region {name}: {} (not opened)", state.id());
@@ -2294,7 +2295,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         ),
         regions: if o.smoke { None } else { crate::regionedit::resolve_path(o.regions.as_ref(), o.world.as_ref()) },
         regions_given: o.regions.is_some(),
-        world_args: crate::regionedit::WorldArgs { world: o.world.clone(), seed: o.seed, items: o.items.clone() },
+        world_args: crate::regionedit::WorldArgs { world: o.world.clone(), seed: o.seed, items: o.items.clone(), rivers: o.rivers },
         layout: match &o.editor_layout {
             Some(p) => Layout::from_toml(&std::fs::read_to_string(p).map_err(|e| format!("--editor-layout {}: {e}", p.display()))?)
                 .map_err(|e| format!("--editor-layout {}: {e}", p.display()))?,

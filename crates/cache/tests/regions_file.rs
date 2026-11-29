@@ -332,3 +332,14 @@ fn a_commit_without_rivers_never_reads_as_one_with_them() {
     assert_ne!(on.effective_inputs_id(), off.effective_inputs_id(), "the commit's key identity holds the flag");
     assert_eq!(on.effective_inputs_id(), e.region_spec(&l, 14, 6_371_000.0, 4, 9, true).effective_inputs_id(), "the threads do not enter");
 }
+
+// spec: BUILD-078, VIEW-079, TEST-168
+#[test]
+fn the_open_line_names_a_rivers_mode_other_than_the_default() {
+    let on_default = BakeArgs::parse(&s(&["--seed", "14", "--regions", "r.toml"])).unwrap();
+    assert!(!on_default.open_command().contains("--rivers"), "the default mode is not named: {}", on_default.open_command());
+    let other =
+        BakeArgs::parse(&s(&["--seed", "14", "--regions", "r.toml", "--rivers", if RIVERS_DEFAULT { "off" } else { "on" }])).unwrap();
+    let want = format!(" --rivers {}", if RIVERS_DEFAULT { "off" } else { "on" });
+    assert!(other.open_command().ends_with(&want), "{}", other.open_command());
+}
