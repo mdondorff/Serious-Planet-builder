@@ -1543,6 +1543,10 @@ Verify: A
 Status: active
 Source: owner 2026-11-28 (S-Region-Authoring D2: regions bake one at a time, the editor shows every ready one), lead 2026-11-28 (the 14:45 order), VIEW-052, VIEW-069, VIEW-077, WDEF-019
 
+#### Scenario: Rivers mode
+- **WHEN** the editor starts with `--rivers on` (the default) or `--rivers off` over commits baked with rivers, or with rivers off
+- **THEN** only the commits of the named mode are `ready` and open (the others read `stale`), and the open line adds `--rivers <mode>` when the mode is not the default, as `bake-region` prints it
+
 #### Scenario: Two regions baked one after the other
 - **WHEN** two adjacent boxes of a file are baked one after the other and the file is opened
 - **THEN** both open over one base, each region's ground is what it is when opened alone, the union of their tiles is the region, and the camera starts over the first

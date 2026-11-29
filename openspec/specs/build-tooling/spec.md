@@ -1503,7 +1503,7 @@ Source: owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; the smoke's feedback
 
 #### Scenario: The printed command
 - **WHEN** the last region is baked or skipped
-- **THEN** one line is printed: `editor` with the world (`--world F` or `--seed N`), `--items` when given and `--regions FILE`, without `--commit`, each path quoted when it holds a space
+- **THEN** one line is printed: `editor` with the world (`--world F` or `--seed N`), `--items` when given and `--regions FILE`, without `--commit`, each path quoted when it holds a space, and `--rivers` with its mode when the mode is not the default
 
 #### Scenario: Progress
 - **WHEN** a bake reports its steps (the base lattice, the solve and hydrology, each L tile)

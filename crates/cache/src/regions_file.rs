@@ -713,7 +713,10 @@ impl BakeArgs {
             (_, s) => format!("--seed {}", s.unwrap_or(0)),
         };
         let items = self.items.as_ref().map_or(String::new(), |d| format!(" --items {}", shell_path(d)));
-        format!("cargo run --release -p planet -- editor {world}{items} --regions {}", shell_path(&self.regions))
+        // a mode other than the default is named, so the editor opens the commits this run baked (VIEW-077)
+        let rivers =
+            if self.rivers == RIVERS_DEFAULT { String::new() } else { format!(" --rivers {}", if self.rivers { "on" } else { "off" }) };
+        format!("cargo run --release -p planet -- editor {world}{items} --regions {}{rivers}", shell_path(&self.regions))
     }
 }
 
