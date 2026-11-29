@@ -22,6 +22,7 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 ## Look faults from S-Erosion-1's flight (owner, 2026-11-29; next-sprint candidates, the epic placement decided at the next sprint's open)
 - Coarse ground-colour blocks at about 300 km: large green and grey blocks with straight edges (owner image: lanes digest `review/2026-11-29-coarse-ground-blocks-300km.png`; seen before, never tracked). Candidates: GEN-074's 9 x 9 climate texels per tile (moisture, soil depth) drawn per texel, or a region-box edge (local against coarse). Long-standing (owner, 2026-11-29); a sprint look fault that traces back to it is not counted against the sprint.
 - Pixelated gullies: K7's single-cell D8 trenches with one-cell levees (`k7.rs:745-751`); fix in K7 with a width law (a 2-3 cell V) that keeps the multi-layered flank streams (lanes digest `look-S-Erosion-1-E3-attribution.md`).
+- Retired term `chunk_stage`: the world-definition setting (hashed, WDEF-018) and the M8 envelope log field still carry it (14 spec-lint warnings); renaming them is a format change for the owner, with the next store-version change (crusader, 2026-11-29).
 - Lakes cut off at node edges: the water pass samples the lake mask on a coarse node's 32 x 32 grid (REND-065); fix in the renderer (mask at the commit's cell size, or a minimum lake node level); same note.
 
 ## River graphs and hydrology (parked 2026-11-26, ADR 0129)
