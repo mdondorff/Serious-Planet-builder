@@ -100,10 +100,8 @@ mod tests {
     // spec: TEST-174, TEST-040
     #[test]
     fn a_report_path_that_is_not_a_directory_is_refused_and_one_that_is_gets_made_without_any_adapter() {
-        let started = std::time::Instant::now();
         let e = report_path(&options(Some(std::path::Path::new("report.json")))).unwrap_err();
         assert!(e.contains("give a directory"), "{e}");
-        assert!(started.elapsed().as_millis() < 500, "the refusal is a path check, not a setup: {:?}", started.elapsed());
         assert_eq!(report_path(&options(None)).unwrap(), None, "no --out, no report file");
         let dir = std::env::temp_dir().join(format!("planet-preflight-path-{}", std::process::id())).join("made");
         let p = report_path(&options(Some(&dir))).unwrap().expect("a directory gives the report's path");
@@ -115,7 +113,7 @@ mod tests {
     // spec: TEST-174
     #[test]
     fn the_preflight_scene_refuses_a_bad_out_before_the_adapter_is_asked_for() {
-        // `test_render` asks for the adapter only after the options are checked: with an adapter policy that no machine can satisfy the bad `--out` is still the error that comes back.
+        // `test_render` calls `early_refusal` before it asks for the adapter (lib.rs, before `GpuContext::new`); the tier-C test of TEST-040 keeps the 8 s bound that guards the order.
         let a: Vec<String> = ["test-render", "--perf-smoke", "--scene", "preflight", "--adapter", "software", "--out", "report.json"]
             .iter()
             .map(|s| s.to_string())

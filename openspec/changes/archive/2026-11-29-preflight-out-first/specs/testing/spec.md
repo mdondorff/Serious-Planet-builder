@@ -10,4 +10,4 @@ Source: lead 2026-11-29 (side track 2; status Tracked "Local test gpu worse": th
 
 #### Scenario: A bad path
 - **WHEN** a preflight run is given `--out report.json`
-- **THEN** the run returns the refusal within 500 ms of the check, before the adapter is asked for, and the test of TEST-040 keeps its 8 s limit
+- **THEN** the run returns the refusal before the adapter is asked for, and the test of TEST-040 keeps its 8 s limit
