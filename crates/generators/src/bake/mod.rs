@@ -17,6 +17,7 @@ pub mod carve;
 pub mod channel_graph;
 pub mod compact;
 pub mod cube;
+pub mod defacet;
 pub mod deposit;
 pub mod face;
 pub mod fillgeom;

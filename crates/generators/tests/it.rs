@@ -98,6 +98,8 @@ mod coupled_fill;
 mod coupled_lens;
 #[path = "crease_band.rs"]
 mod crease_band;
+#[path = "defacet.rs"]
+mod defacet;
 #[path = "descriptors.rs"]
 mod descriptors;
 #[path = "driver_channels.rs"]

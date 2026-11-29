@@ -247,9 +247,26 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
     // GEN-192: the partitioned rounds (GEN-143, the resident rounds' bits) with the catchments in flight capped and nothing kept, so the solve holds about a share of the land's carved heights
     let land = outlet.iter().filter(|&&o| !o).count();
     let cap = ((land as f64 * INFLIGHT_SHARE) as usize).max(1);
+    // SPIKE-145: a K5 lever (diffusion, D-infinity) runs the serial carve, which has the round solver's bits when the levers are off (G-ROUND).
+    carve.defacet = planet_generators::bake::defacet::switches().carve;
     let solved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut cache = RoundCache::without_memory().with_inflight_cap(cap);
-        solve_rounds_memo(&grid, &mut zs, &outlet, &carve, spec.rounds, &spec.threads, stream, &Drivers::default(), REGION_TILE, &mut cache)
+        if carve.defacet.is_off() {
+            let mut cache = RoundCache::without_memory().with_inflight_cap(cap);
+            solve_rounds_memo(
+                &grid,
+                &mut zs,
+                &outlet,
+                &carve,
+                spec.rounds,
+                &spec.threads,
+                stream,
+                &Drivers::default(),
+                REGION_TILE,
+                &mut cache,
+            );
+        } else {
+            planet_generators::bake::carve::carve(&grid, &mut zs, &outlet, &carve, None, stream);
+        }
     }));
     if let Err(panic) = solved {
         let why =
@@ -280,6 +297,8 @@ pub fn region_front(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync), clim
     let dir_of = |c: usize| face_spec.halo_direction((ri0 + c % rw) as i64, (rj0 + c / rw) as i64);
     let change: Vec<f32> = zs.iter().zip(zb).map(|(s, b)| (s - b) as f32).collect();
     let regional_field = RegionField::new(spec.face, spec.regional, (ri0 as i64, rj0 as i64), rw, rh, change);
+    // SPIKE-145: the C2 read of K5's change, behind its switch.
+    let regional_field = if planet_generators::bake::defacet::switches().c2 { regional_field.with_c2() } else { regional_field };
     let (mut weight, mut runoff, mut evap) = (vec![1.0f32; n], vec![0.0f32; n], vec![0.0f32; n]);
     for c in (0..n).filter(|&c| zs[c] > 0.0) {
         let (ro, ev, w) = climate(dir_of(c));

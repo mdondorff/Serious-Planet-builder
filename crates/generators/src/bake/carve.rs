@@ -48,6 +48,8 @@ pub struct CarveParams {
     pub pre_breach: Option<super::breach::PreBreach>,
     /// How a round visits the cells (GEN-141): execution only, the result is the same bits (a sweep reads a cell and its receiver, which share a catchment); not part of any key.
     pub schedule: Schedule,
+    /// SPIKE-145 (branch `spike/k5-defacet` only): the diffusion and the D-infinity pull of the carve; off by default, and then the carve is main's bit for bit.
+    pub defacet: super::defacet::Defacet,
 }
 
 /// The order in which a round's breach and sweeps visit the cells.
@@ -95,6 +97,7 @@ impl Default for CarveParams {
             round_f32: false,
             pre_breach: None,
             schedule: Schedule::Region,
+            defacet: super::defacet::Defacet::default(),
         }
     }
 }
@@ -220,6 +223,8 @@ pub fn carve_rock_fixed(
     let mut k: Vec<f32> = if rock.k.is_some() { vec![1.0; z.len()] } else { Vec::new() };
     let mut room: Vec<u16> = if rock.k.is_some() { vec![ROOM_NONE; z.len()] } else { Vec::new() };
     let mut routing: Option<Routing> = None;
+    // SPIKE-145: the second receivers of the D-infinity pull, made with each routing.
+    let mut dinf: Vec<(u32, f64, f64)> = Vec::new();
     // The cells grouped by catchment when the schedule asks for it (empty: the region order).
     let mut grouped: Vec<u32> = Vec::new();
     for step in 0..p.steps {
@@ -269,9 +274,12 @@ pub fn carve_rock_fixed(
                     z[rec] = want.max(z[rec] - breach_limit(p, z[rec])).max(start - breach_limit(p, start));
                 }
             }
+            dinf = if p.defacet.dinf { super::defacet::second_receivers(grid, z, &r.receiver, NONE) } else { Vec::new() };
             routing = Some(r);
         }
         let r = routing.as_ref().expect("routed at the first step");
+        // SPIKE-145: the second receiver is read at its height at the start of the step.
+        let zprev: Vec<f64> = if p.defacet.dinf { z.to_vec() } else { Vec::new() };
         if let Some(kf) = rock.k {
             // The erodibility of every cell at its height at the start of the step: the sweep changes a cell's own height only when it reaches the cell, after its erodibility is read.
             let (w, zr) = (grid.w(), &*z);
@@ -308,15 +316,22 @@ pub fn carve_rock_fixed(
             }
             let class = factor.map_or(1.0, |f| f[c]);
             let scale = class * if rock.k.is_some() { f64::from(k[c]) } else { 1.0 };
-            let f = p.k_dt * scale * libm::sqrt(r.area[c]) / distance(grid, c, rec);
-            let hr = z[rec];
+            let (q2, w2, d2) = if p.defacet.dinf { dinf[c] } else { (u32::MAX, 0.0, 1.0) };
+            let (f, hr, hbound) = if q2 == u32::MAX {
+                (p.k_dt * scale * libm::sqrt(r.area[c]) / distance(grid, c, rec), z[rec], z[rec])
+            } else {
+                let (a1, a2) = ((1.0 - w2) / distance(grid, c, rec), w2 / (grid.dx() * d2));
+                let h2 = zprev[q2 as usize];
+                (p.k_dt * scale * libm::sqrt(r.area[c]) * (a1 + a2), (a1 * z[rec] + a2 * h2) / (a1 + a2), z[rec].max(h2))
+            };
             let t = taper.as_ref().map_or(1.0, |t| f64::from(t[c]));
             let up = match rock.uplift {
                 Some(u) => p.k_dt * f64::from(u[c]) * t,
                 None => uplift * class * t,
             };
             let hn = (z[c] + up + f * hr) / (1.0 + f);
-            let new = if p.keep_pits && !p.incise_only && z[c] < hr { (z[c] + up).max(floor) } else { hn.max(hr + p.epsilon).max(floor) };
+            let new =
+                if p.keep_pits && !p.incise_only && z[c] < z[rec] { (z[c] + up).max(floor) } else { hn.max(hbound + p.epsilon).max(floor) };
             // A step does not lower a cell past the lower edge of its layer: a trunk lowered by more than a band is thick would skip a caprock (the rest is carried to the next step).
             let new = if rock.k.is_some() && new < z[c] {
                 if room[c] == ROOM_NONE {
@@ -328,6 +343,9 @@ pub fn carve_rock_fixed(
                 new
             };
             z[c] = if p.incise_only { new.min(z[c]) } else { new };
+        }
+        if p.defacet.diffusion > 0.0 {
+            super::defacet::diffuse(grid, z, outlet, fixed, p.defacet.diffusion, floor);
         }
     }
     if p.round_f32 {

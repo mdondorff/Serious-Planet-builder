@@ -16,6 +16,33 @@ use super::tile::{sample_window, window_grid, Pass2Params, TileGrid, TileId, QUA
 use planet_core::cube::{face_to_direction, TangentWarp};
 use planet_core::{Face, Vec3};
 
+/// SPIKE-145: the weights of the four coefficients `i - 1 ..= i + 2` of the cubic B-spline at the fraction `t` of the cell `i`.
+pub fn bspline_weights(t: f64) -> [f64; 4] {
+    let (t2, t3) = (t * t, t * t * t);
+    [(1.0 - t) * (1.0 - t) * (1.0 - t) / 6.0, (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0, (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0, t3 / 6.0]
+}
+
+/// SPIKE-145: turns the values of a line into the coefficients of the interpolating cubic B-spline (`c[i - 1] + 4 c[i] + c[i + 1] = 6 v[i]`, the ends mirrored), by the tridiagonal sweep.
+pub fn bspline_prefilter(line: &mut [f64]) {
+    let n = line.len();
+    if n < 2 {
+        return;
+    }
+    let (mut cp, mut dp) = (vec![0.0f64; n], vec![0.0f64; n]);
+    cp[0] = (2.0 / 6.0) / (4.0 / 6.0);
+    dp[0] = line[0] / (4.0 / 6.0);
+    for i in 1..n {
+        let (a, c) = (if i == n - 1 { 2.0 / 6.0 } else { 1.0 / 6.0 }, if i == n - 1 { 0.0 } else { 1.0 / 6.0 });
+        let den = 4.0 / 6.0 - a * cp[i - 1];
+        cp[i] = c / den;
+        dp[i] = (line[i] - a * dp[i - 1]) / den;
+    }
+    line[n - 1] = dp[n - 1];
+    for i in (0..n - 1).rev() {
+        line[i] = dp[i] - cp[i] * line[i + 1];
+    }
+}
+
 /// A field on a window of a face's grid (the regional grid at 814 m): the Catmull-Rom (C1) read of the cells' values, clamped to the four cells around the point as `map::change_in_face` is, the
 /// window's edge clamped.
 pub struct RegionField {
@@ -26,13 +53,37 @@ pub struct RegionField {
     w: usize,
     h: usize,
     data: Vec<f32>,
+    /// SPIKE-145: the cubic B-spline coefficients of the cells' values (the C2 read), when [`RegionField::with_c2`] was called.
+    coef: Option<Vec<f64>>,
 }
 
 impl RegionField {
     /// `data` row-major, `w x h`, cell `(0, 0)` the cell `(i0, j0)` of the face's grid of `cells` cells an edge.
     pub fn new(face: Face, cells: usize, (i0, j0): (i64, i64), w: usize, h: usize, data: Vec<f32>) -> RegionField {
         assert!(w >= 4 && h >= 4 && data.len() == w * h, "a window of at least 4 x 4 cells");
-        RegionField { face, cells, i0, j0, w, h, data }
+        RegionField { face, cells, i0, j0, w, h, data, coef: None }
+    }
+
+    /// SPIKE-145: reads the field as the interpolating cubic B-spline of the cells' values (C2: its second derivative is continuous across the cells' lines), the window's edge mirrored,
+    /// instead of the clamped Catmull-Rom (C1).
+    pub fn with_c2(mut self) -> RegionField {
+        let mut c: Vec<f64> = self.data.iter().map(|&v| f64::from(v)).collect();
+        let (w, h) = (self.w, self.h);
+        for row in c.chunks_mut(w) {
+            bspline_prefilter(row);
+        }
+        let mut col = vec![0.0f64; h];
+        for x in 0..w {
+            for y in 0..h {
+                col[y] = c[y * w + x];
+            }
+            bspline_prefilter(&mut col);
+            for y in 0..h {
+                c[y * w + x] = col[y];
+            }
+        }
+        self.coef = Some(c);
+        self
     }
 
     /// The value at a direction on this face's plane.
@@ -46,6 +97,29 @@ impl RegionField {
         let y = ((t + 1.0) * 0.5 * n - 0.5 - self.j0 as f64).clamp(0.0, (self.h - 1) as f64);
         let (i, j) = ((x as usize).min(self.w - 2), (y as usize).min(self.h - 2));
         let (fx, fy) = (x - i as f64, y - j as f64);
+        if let Some(c) = &self.coef {
+            let (wx, wy) = (bspline_weights(fx), bspline_weights(fy));
+            let mirror = |k: i64, n: usize| -> usize {
+                let n = n as i64;
+                (if k < 0 {
+                    -k
+                } else if k >= n {
+                    2 * (n - 1) - k
+                } else {
+                    k
+                }) as usize
+            };
+            let mut v = 0.0;
+            for (b, wb) in wy.iter().enumerate() {
+                let row = mirror(j as i64 + b as i64 - 1, self.h) * self.w;
+                let mut r = 0.0;
+                for (a, wa) in wx.iter().enumerate() {
+                    r += wa * c[row + mirror(i as i64 + a as i64 - 1, self.w)];
+                }
+                v += wb * r;
+            }
+            return v;
+        }
         let at =
             |a: i64, b: i64| f64::from(self.data[b.clamp(0, self.h as i64 - 1) as usize * self.w + a.clamp(0, self.w as i64 - 1) as usize]);
         let (ii, jj) = (i as i64, j as i64);

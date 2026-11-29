@@ -1,0 +1,157 @@
+//! SPIKE-145 (S-Erosion-2 E4, branch `spike/k5-defacet`, never merged as it is): the K5 de-faceting levers, each on its own switch, default off and bit-identical to main when off.
+//! - C2 upsampling of K5's change in [`RegionField`](super::k7::RegionField) (a cubic B-spline of the cells' values, interpolating, in place of the clamped Catmull-Rom);
+//! - isotropic 8-neighbour hillslope diffusion after every sweep of the K5 carve (`diffusion` is `D dt / dx^2`, at most [`MAX_DIFFUSION`]);
+//! - a 2-receiver D-infinity stream-power pull in the K5 carve (Tarboton's facet angle between the D8 receiver and its better neighbour, both strictly lower).
+//!
+//! The env switches are PLANET_SPIKE_C2 (1), PLANET_SPIKE_DIFF (a number) and PLANET_SPIKE_DINF (1); the tests set the parameters directly. [`identity`] is part of the region identity.
+//! A lever that changes K5 runs the serial carve in the region solve (the round solver's catchment partition has no second receiver; the serial carve is its bits, G-ROUND).
+
+use super::{Grid, NEIGHBOURS};
+
+/// The largest `D dt / dx^2` of the explicit 9-point diffusion that stays stable (its stencil's largest eigenvalue is 16/3).
+pub const MAX_DIFFUSION: f64 = 0.3;
+
+/// The K5 levers of the carve (SPIKE-145): hillslope diffusion and D-infinity.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Defacet {
+    /// `D dt / dx^2` per step of the isotropic diffusion (0: off).
+    pub diffusion: f64,
+    /// The 2-receiver D-infinity pull (false: the single D8 receiver).
+    pub dinf: bool,
+}
+
+impl Defacet {
+    pub fn is_off(&self) -> bool {
+        self.diffusion == 0.0 && !self.dinf
+    }
+}
+
+/// The three switches as read from the environment.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Switches {
+    pub c2: bool,
+    pub carve: Defacet,
+}
+
+impl Switches {
+    pub fn from_env() -> Switches {
+        let get = |k: &str| std::env::var(k).ok().and_then(|v| v.trim().parse::<f64>().ok());
+        let diffusion = get("PLANET_SPIKE_DIFF").unwrap_or(0.0).clamp(0.0, MAX_DIFFUSION);
+        Switches {
+            c2: get("PLANET_SPIKE_C2").is_some_and(|v| v > 0.0),
+            carve: Defacet { diffusion, dinf: get("PLANET_SPIKE_DINF").is_some_and(|v| v > 0.0) },
+        }
+    }
+
+    /// The switches as one word: 0 while every one is off (no key moves), a hash of the values while any is on.
+    pub fn identity(&self) -> u64 {
+        if !self.c2 && self.carve.is_off() {
+            return 0;
+        }
+        let mut h = 0x5eed_145a_c0de_0001u64;
+        for v in [f64::from(u8::from(self.c2)), self.carve.diffusion, f64::from(u8::from(self.carve.dinf))] {
+            h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h | 1
+    }
+}
+
+/// The switches of this process (read once).
+pub fn switches() -> Switches {
+    static S: std::sync::OnceLock<Switches> = std::sync::OnceLock::new();
+    *S.get_or_init(Switches::from_env)
+}
+
+/// [`Switches::identity`] of this process.
+pub fn identity() -> u64 {
+    switches().identity()
+}
+
+/// The 8 neighbours in the order of their angle, as indices into [`NEIGHBOURS`]: E, SE, S, SW, W, NW, N, NE (the rows grow with `j`).
+pub const RING: [usize; 8] = [1, 7, 3, 6, 0, 4, 2, 5];
+
+/// One explicit step of the isotropic 9-point Laplacian (`4/6` on the axis neighbours, `1/6` on the diagonals, `-20/6` on the cell) on every cell that has all eight neighbours, is no outlet and is
+/// not fixed; the heights read are those at the start of the step (Jacobi), so the result does not depend on the visiting order. A cell never falls below `floor`.
+pub fn diffuse(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], kappa: f64, floor: f64) {
+    assert!((0.0..=MAX_DIFFUSION).contains(&kappa), "the diffusion number {kappa} is within 0 and {MAX_DIFFUSION}");
+    let old = z.to_vec();
+    for c in 0..grid.len() {
+        if outlet[c] || (!fixed.is_empty() && fixed[c]) {
+            continue;
+        }
+        let mut ring = [0.0f64; 8];
+        let mut all = true;
+        for (d, v) in ring.iter_mut().enumerate() {
+            match grid.neighbour(c, d) {
+                Some(q) => *v = old[q],
+                None => {
+                    all = false;
+                    break;
+                }
+            }
+        }
+        if !all {
+            continue;
+        }
+        // NEIGHBOURS order: the four axis neighbours first, then the diagonals.
+        let lap = (4.0 * (ring[0] + ring[1] + ring[2] + ring[3]) + (ring[4] + ring[5] + ring[6] + ring[7]) - 20.0 * old[c]) / 6.0;
+        z[c] = (old[c] + kappa * lap).max(floor);
+    }
+}
+
+fn wrap(x: f64) -> f64 {
+    let mut x = x;
+    while x > core::f64::consts::PI {
+        x -= 2.0 * core::f64::consts::PI;
+    }
+    while x < -core::f64::consts::PI {
+        x += 2.0 * core::f64::consts::PI;
+    }
+    x
+}
+
+/// The second receiver of every cell for the D-infinity pull: `(q2, w2, d2)` with `q2` a neighbour strictly lower than the cell and adjacent in angle to the cell's D8 receiver, `w2` in `(0, 1]` its
+/// share (the D8 receiver keeps `1 - w2`) and `d2` its distance in cells; `q2 = u32::MAX` where the cell keeps its D8 receiver alone (an outlet, a pit, no lower neighbour beside it, or a flow
+/// direction on the receiver's side). The facet is the plane through the cell and the two neighbours; its steepest descent direction splits the flow by angle (Tarboton, 1997). The geometry is
+/// that of unit cells (the metric's few percent are not in it).
+pub fn second_receivers(grid: &Grid, z: &[f64], receiver: &[u32], none: u32) -> Vec<(u32, f64, f64)> {
+    let mut out = vec![(u32::MAX, 0.0, 1.0); grid.len()];
+    for c in 0..grid.len() {
+        let rec = receiver[c];
+        if rec == none {
+            continue;
+        }
+        let rec = rec as usize;
+        if z[rec] >= z[c] {
+            continue; // a pit of the unfilled surface: the receiver is on the filled one
+        }
+        let Some(a) = (0..8).find(|&d| grid.neighbour(c, d) == Some(rec)) else { continue };
+        let ring_at = RING.iter().position(|&d| d == a).expect("a direction is on the ring");
+        let (pa, sa) = (NEIGHBOURS[a], z[c] - z[rec]);
+        let mut best: Option<(f64, usize, f64)> = None; // (steepness, neighbour cell, share)
+        for side in [1usize, 7] {
+            let b = RING[(ring_at + side) % 8];
+            let Some(q) = grid.neighbour(c, b) else { continue };
+            let sb = z[c] - z[q];
+            if sb <= 0.0 {
+                continue;
+            }
+            let pb = NEIGHBOURS[b];
+            let (ax, ay, bx, by) = (pa.0 as f64, pa.1 as f64, pb.0 as f64, pb.1 as f64);
+            let det = ax * by - ay * bx;
+            let (gx, gy) = ((sa * by - sb * ay) / det, (ax * sb - bx * sa) / det);
+            let steep = libm::sqrt(gx * gx + gy * gy);
+            // the angle of the descent direction from the receiver's direction, as a share of the angle between the two neighbours
+            let (phi, pha, phb) = (libm::atan2(gy, gx), libm::atan2(ay, ax), libm::atan2(by, bx));
+            let t = wrap(phi - pha) / wrap(phb - pha);
+            if t > 0.0 && steep > best.map_or(0.0, |x| x.0) {
+                best = Some((steep, q, t.min(1.0)));
+            }
+        }
+        if let Some((_, q, t)) = best {
+            let d = (0..8).find(|&d| grid.neighbour(c, d) == Some(q)).expect("a neighbour");
+            out[c] = (q as u32, t, if d < 4 { 1.0 } else { core::f64::consts::SQRT_2 });
+        }
+    }
+    out
+}

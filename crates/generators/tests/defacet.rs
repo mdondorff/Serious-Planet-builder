@@ -1,0 +1,177 @@
+//! SPIKE-145 (spike/k5-defacet): the switches of the K5 de-faceting levers, tier A. Not a requirement of main; these tests run on the spike branch only.
+
+use planet_generators::bake::carve::{carve, CarveParams};
+use planet_generators::bake::defacet::{diffuse, second_receivers, Defacet, Switches, MAX_DIFFUSION};
+use planet_generators::bake::k7::{bspline_prefilter, bspline_weights};
+use planet_generators::bake::route::NONE;
+use planet_generators::bake::Grid;
+
+/// The cubic B-spline of a line at `x` (the ends mirrored).
+fn spline(coef: &[f64], x: f64) -> f64 {
+    let n = coef.len() as i64;
+    let i = (x.floor() as i64).clamp(0, n - 2);
+    let w = bspline_weights(x - i as f64);
+    let m = |k: i64| {
+        (if k < 0 {
+            -k
+        } else if k >= n {
+            2 * (n - 1) - k
+        } else {
+            k
+        }) as usize
+    };
+    (0..4).map(|a| w[a] * coef[m(i + a as i64 - 1)]).sum()
+}
+
+fn catmull(p: [f64; 4], t: f64) -> f64 {
+    0.5 * (2.0 * p[1]
+        + (p[2] - p[0]) * t
+        + (2.0 * p[0] - 5.0 * p[1] + 4.0 * p[2] - p[3]) * t * t
+        + (3.0 * (p[1] - p[2]) + p[3] - p[0]) * t * t * t)
+}
+
+fn data(n: usize) -> Vec<f64> {
+    (0..n).map(|i| 100.0 * libm::sin(0.9 * i as f64) + 30.0 * libm::cos(2.3 * i as f64 + 1.0)).collect()
+}
+
+// spec: none (SPIKE-145)
+#[test]
+fn the_c2_read_interpolates_the_cells_and_has_a_continuous_second_derivative_where_catmull_rom_jumps() {
+    let v = data(24);
+    let mut c = v.clone();
+    bspline_prefilter(&mut c);
+    for (i, &want) in v.iter().enumerate() {
+        assert!((spline(&c, i as f64) - want).abs() < 1e-9, "node {i}");
+    }
+    // the second difference at a knot, read from the two sides (one-sided samples, step h): the jump of the second derivative is O(h) for a C2 curve and O(1) for a C1 one
+    let h = 1e-4;
+    let (mut worst_c2, mut worst_cr) = (0.0f64, 0.0f64);
+    for k in 3..20usize {
+        let x = k as f64;
+        let s = |t: f64| spline(&c, t);
+        worst_c2 = worst_c2.max(((s(x) - 2.0 * s(x - h) + s(x - 2.0 * h)) - (s(x + 2.0 * h) - 2.0 * s(x + h) + s(x))).abs() / (h * h));
+        let left = |t: f64| catmull([v[k - 2], v[k - 1], v[k], v[k + 1]], t - (k as f64 - 1.0));
+        let right = |t: f64| catmull([v[k - 1], v[k], v[k + 1], v[k + 2]], t - x);
+        worst_cr = worst_cr.max(
+            ((left(x) - 2.0 * left(x - h) + left(x - 2.0 * h)) - (right(x + 2.0 * h) - 2.0 * right(x + h) + right(x))).abs() / (h * h),
+        );
+    }
+    assert!(worst_c2 < 1.0, "the B-spline's second derivative jumps by {worst_c2} at a knot");
+    assert!(
+        worst_cr > 20.0 * worst_c2.max(0.05),
+        "Catmull-Rom's second derivative jumps by {worst_cr} against the B-spline's {worst_c2}: the test can fail"
+    );
+}
+
+// spec: none (SPIKE-145)
+#[test]
+fn diffusion_of_a_spike_conserves_the_mass_spreads_it_in_the_weights_of_the_isotropic_stencil_and_leaves_outlets_and_the_edge() {
+    let (w, h) = (9usize, 9usize);
+    let grid = Grid::new(w, h, 100.0);
+    let mut z = vec![0.0f64; w * h];
+    z[4 * w + 4] = 1.0;
+    let outlet = vec![false; w * h];
+    let kappa = 0.2;
+    diffuse(&grid, &mut z, &outlet, &[], kappa, -1.0e9);
+    let at = |x: usize, y: usize| z[y * w + x];
+    assert!((z.iter().sum::<f64>() - 1.0).abs() < 1e-15, "mass");
+    assert!((at(4, 4) - (1.0 - kappa * 20.0 / 6.0)).abs() < 1e-15);
+    assert!((at(5, 4) - kappa * 4.0 / 6.0).abs() < 1e-15 && (at(4, 5) - at(5, 4)).abs() < 1e-18, "axis neighbours");
+    assert!((at(5, 5) - kappa / 6.0).abs() < 1e-15 && (at(3, 3) - at(5, 5)).abs() < 1e-18, "diagonals");
+    // an outlet and a fixed cell stay
+    let mut z2 = vec![0.0f64; w * h];
+    z2[4 * w + 4] = 1.0;
+    let mut out2 = vec![false; w * h];
+    out2[4 * w + 5] = true;
+    let mut fixed = vec![false; w * h];
+    fixed[5 * w + 4] = true;
+    diffuse(&grid, &mut z2, &out2, &fixed, kappa, -1.0e9);
+    assert_eq!((z2[4 * w + 5], z2[5 * w + 4]), (0.0, 0.0));
+    // the stable range is refused beyond
+    assert!(
+        std::panic::catch_unwind(|| diffuse(&Grid::new(3, 3, 1.0), &mut [0.0; 9], &[false; 9], &[], MAX_DIFFUSION + 0.01, 0.0)).is_err()
+    );
+}
+
+fn plane(w: usize, h: usize, theta_deg: f64, drop_per_cell: f64) -> Vec<f64> {
+    let (c, s) = (libm::cos(theta_deg.to_radians()), libm::sin(theta_deg.to_radians()));
+    (0..w * h).map(|p| 1000.0 - drop_per_cell * ((p % w) as f64 * c + (p / w) as f64 * s)).collect()
+}
+
+// spec: none (SPIKE-145)
+#[test]
+fn the_second_receiver_splits_the_flow_by_the_angle_of_the_facet_and_both_receivers_are_lower() {
+    let (w, h) = (11usize, 11usize);
+    let grid = Grid::new(w, h, 100.0);
+    let z = plane(w, h, 27.0, 5.0);
+    let c = 5 * w + 5;
+    // the D8 receiver is east (index 1): the facet east-south-east takes 27/45 of the flow
+    let mut receiver = vec![NONE; w * h];
+    receiver[c] = (c + 1) as u32;
+    let t = second_receivers(&grid, &z, &receiver, NONE);
+    assert_eq!(t[c].0 as usize, c + w + 1, "the second receiver is the south-east neighbour");
+    assert!((t[c].1 - 27.0 / 45.0).abs() < 1e-9, "share {}", t[c].1);
+    assert!((t[c].2 - core::f64::consts::SQRT_2).abs() < 1e-12);
+    assert!(z[t[c].0 as usize] < z[c] && z[c + 1] < z[c], "both receivers are strictly lower");
+    // the D8 receiver is south-east: the share of the east neighbour is 18/45
+    receiver[c] = (c + w + 1) as u32;
+    let t = second_receivers(&grid, &z, &receiver, NONE);
+    assert_eq!(t[c].0 as usize, c + 1);
+    assert!((t[c].1 - 18.0 / 45.0).abs() < 1e-9, "share {}", t[c].1);
+    // an axis-aligned slope has no second receiver
+    let z0 = plane(w, h, 0.0, 5.0);
+    receiver[c] = (c + 1) as u32;
+    assert_eq!(second_receivers(&grid, &z0, &receiver, NONE)[c].0, u32::MAX);
+    // a pit (the receiver is not lower) keeps its D8 receiver
+    let mut zp = z.clone();
+    zp[c] = 0.0;
+    assert_eq!(second_receivers(&grid, &zp, &receiver, NONE)[c].0, u32::MAX);
+}
+
+fn carve_params(defacet: Defacet) -> CarveParams {
+    CarveParams { steps: 10, reroute_every: 5, defacet, ..CarveParams::default() }
+}
+
+fn run(z0: &[f64], w: usize, h: usize, defacet: Defacet) -> Vec<f64> {
+    let grid = Grid::new(w, h, 814.0);
+    let mut outlet = vec![false; w * h];
+    for j in 0..h {
+        outlet[j * w + w - 1] = true;
+    }
+    let mut z = z0.to_vec();
+    carve(&grid, &mut z, &outlet, &carve_params(defacet), None, 7);
+    z
+}
+
+// spec: none (SPIKE-145)
+#[test]
+fn the_levers_are_deterministic_and_each_changes_the_carve() {
+    let (w, h) = (24usize, 24usize);
+    let rough: Vec<f64> = plane(w, h, 0.0, 6.0)
+        .iter()
+        .enumerate()
+        .map(|(p, &v)| v + 4.0 * libm::sin(0.37 * p as f64) + 3.0 * libm::cos(1.1 * (p % w) as f64 + 0.3 * (p / w) as f64))
+        .collect();
+    let off = run(&rough, w, h, Defacet::default());
+    let on = Defacet { diffusion: 0.1, dinf: true };
+    let a = run(&rough, w, h, on);
+    let b = run(&rough, w, h, on);
+    assert_eq!(a.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), b.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "the same bits twice");
+    assert!(a.iter().all(|v| v.is_finite()));
+    assert!(a.iter().zip(&off).any(|(x, y)| x != y), "the levers change the result");
+    // diffusion alone changes it too
+    let diff_only = run(&rough, w, h, Defacet { diffusion: 0.1, dinf: false });
+    assert!(diff_only.iter().zip(&off).any(|(x, y)| x != y));
+}
+
+// spec: none (SPIKE-145)
+#[test]
+fn the_switches_are_part_of_the_identity_only_when_one_is_on() {
+    assert_eq!(Switches::default().identity(), 0);
+    let c2 = Switches { c2: true, ..Switches::default() };
+    let diff = Switches { carve: Defacet { diffusion: 0.1, dinf: false }, ..Switches::default() };
+    let dinf = Switches { carve: Defacet { diffusion: 0.0, dinf: true }, ..Switches::default() };
+    let ids = [c2.identity(), diff.identity(), dinf.identity()];
+    assert!(ids.iter().all(|&i| i != 0) && ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
+    assert_ne!(diff.identity(), Switches { carve: Defacet { diffusion: 0.2, dinf: false }, ..Switches::default() }.identity());
+}
