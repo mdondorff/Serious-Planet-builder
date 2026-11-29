@@ -1,0 +1,1 @@
+- 2026-11-29 lake-mask-footprint (S-Erosion-1 side track): a lake node's mask sample is wet where any cell of its footprint is the lake's (REND-069, REND-065, TEST-170); coarse nodes draw the narrow lakes they cover
