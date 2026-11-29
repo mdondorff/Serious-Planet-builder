@@ -12,11 +12,8 @@ Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 ## Queue (2026-11-28, sprint S-Erosion-1: `docs/milestones/S-Erosion-1.md`; epic `docs/epics/landform-erosion.md` O1)
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | Keys and `--rivers` merged (#1717); next: `editor --regions FILE --rivers on` or `off`, so E3 opens rivers-off regions; the bench `lanes/digest/sprints/S-Erosion-1-regions.toml` is baked before E3 | crusader |
-| E2 | Parked at 2 rounds (`docs/milestones/S-Erosion-1/E2-record.md`; ADR 0132 proposed, #1720); the R1h rivers on/off crop goes into the record | explorer |
-| E3 | The owner's look on 2026-12-03 (main or b1, rivers off), a sheet dry-run by the lead first (routing rule 14) | lead |
+| E3 | The owner's look on 2026-12-03: main against b1, both rivers off, on the baked 4-region bench (`lanes/digest/sprints/S-Erosion-1-regions.toml`, `S-Erosion-1-b1/`); the lead's sheet dry-run first (routing rule 14) | lead |
 | E4 | Promote E3's base and rivers off to main (after D2) | explorer |
-| E5 | Epic checks in `spec-lint`, `plan`, `archive-milestone` (BUILD-079, TEST-167) | crusader |
 
 ## Tracked
 - **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill hit on main 8d870687b and on #1717 under E2's five-window dumps; 72-84 s alone. Each further hit adds to the count, with no limit change.
