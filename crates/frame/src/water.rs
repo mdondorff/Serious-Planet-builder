@@ -94,7 +94,7 @@ pub struct WaterNode {
 /// Slots of the lake mask atlas a frame holds (REND-065): a lake node takes one; past it the plan counts the rest in [`WaterPlan::mask_dropped`] (drawn without the mask, never silent).
 pub const LAKE_MASK_SLOTS: usize = 256;
 
-/// The lake mask of one water node (REND-065): `size * size` codes (row-major, `size = cells + 1`, one a sample of the node), 255 where the commit's mask has the node's lake at the sample's nearest cell, 0 elsewhere.
+/// The lake mask of one water node (REND-065): `size * size` codes (row-major, `size = cells + 1`, one a sample of the node), 255 where a cell of the sample's footprint holds the node's lake (REND-069: probed, up to 8 x 8 cells; the nearest cell for samples at most a cell apart).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WaterMask {
     pub size: u32,

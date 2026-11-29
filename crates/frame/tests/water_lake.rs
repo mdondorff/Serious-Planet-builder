@@ -1,4 +1,4 @@
-//! Tier A, REND-065: the lake masks of the water plan. A node's mask is its samples read at their nearest cell of the commit's lake grid; a lake node is drawn only with its mask (none of
+//! Tier A, REND-065 and REND-069: the lake masks of the water plan. A node's mask is its samples read over their footprints of the commit's lake grid (the nearest cell where samples are at most a cell apart); a lake node is drawn only with its mask (none of
 //! whose samples is the lake's: no water), the sea keeps none; the masks survive the plan's text form and a mask index the plan does not hold is refused.
 
 use planet_core::cube::TangentWarp;
@@ -202,11 +202,11 @@ fn a_lake_narrower_than_a_coarse_nodes_sample_spacing_is_drawn_at_that_node() {
     assert_eq!(m.len(), size * size);
     let wet_columns: Vec<usize> = (0..size).filter(|&a| m[a] == 255).collect();
     assert_eq!(wet_columns, vec![0, 1], "the two samples whose 32-cell footprints hold cells 10..20 are wet");
-    // The shore agrees with a finer neighbour's within one sample spacing of the coarse node: no wet sample lies farther than a footprint (half a spacing, 16 cells)
+    // The shore agrees with a finer neighbour's within one sample spacing of the coarse node: no wet sample lies farther than the probes reach (half a spacing less a sixteenth, 14 cells)
     // from a lake cell, and every lake cell lies inside a wet sample's footprint.
     for (a, &code) in m.iter().enumerate().take(size) {
         let x = -0.5 + 32.0 * a as f64;
-        let near_lake = (10.0 - 16.0..=19.0 + 16.0).contains(&x);
+        let near_lake = (10.0 - 14.0..=19.0 + 14.0).contains(&x);
         assert_eq!(code == 255, near_lake, "sample column {a} at x = {x}");
     }
     // A node whose samples are at most a cell apart reads exactly as before: each sample at its nearest cell.

@@ -20,7 +20,7 @@ Source: Architect 2026-11-11 (item 15 PR 4 decisions), lead 2026-11-13 (E1), REN
 ## ADDED Requirements
 
 ### Requirement: REND-069 A lake node's mask covers the footprint of each sample
-A lake node's mask sample SHALL be wet where any cell of its footprint is the lake's: the square of one sample spacing round it, probed at up to 8 x 8 cells, each read at its nearest cell clamped to the face.
+A lake node's mask sample SHALL be wet where a probe of its footprint finds the lake: the footprint is the square of one sample spacing round it, probed at up to 8 x 8 cells spaced by an eighth of it, each read at its nearest cell clamped to the face. A lake narrower than the probe spacing can still be missed.
 A node whose samples are at most one cell apart SHALL probe the one nearest cell.
 A wet sample only widens the area the water pass may draw: it still draws water where the lake's level stands above the terrain (REND-065).
 

@@ -3,7 +3,7 @@ The owner's E3 run A (2026-11-29, frame 32364): lakes end in straight lines at n
 
 ## What Changes
 - `planet_frame::water::node_lake_mask`: a sample is wet where any cell of its footprint (one sample spacing round it, up to 8 x 8 probes, each at its nearest cell) is the lake's; a node with samples at most one cell apart reads as before. The terrain height test still bounds the drawn water (REND-069).
-- Cost: at most 64 `lake_at` reads a sample, 70,000 a node mask, only for nodes whose samples are more than a cell apart; the mask is memoised per node and lake (`WaterTileCache`). Lakes narrower than the probe spacing (footprint / 8) at the coarsest nodes can still be missed.
+- Cost: at most 64 `lake_at` reads a sample, 70,000 a node mask, only for nodes whose samples are more than a cell apart; memoised per node and lake (`WaterTileCache`). Measured on the alpine bench commit (release, lake at 5.0 m): 9.5 to 13 ms a node mask at levels 6 to 9, 7 ms at level 9, under 2 ms from level 10, 0.2 ms at the finest, plus 65 to 325 ms the first time a node needs an undecoded L tile. A frame that first meets 10 coarse lake nodes spends about 100 to 130 ms on the plan thread; if a perf window shows hitches, probes of 4 x 4 cut it by about 4. Lakes narrower than the probe spacing (footprint / 8) at the coarsest nodes can still be missed.
 - No new GPU interface: the mask atlas, its slots and the shader are unchanged.
 
 ## Impact
