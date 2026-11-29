@@ -15,7 +15,7 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 ## Target outcomes
 | ID | Outcome | Why it matters | Acceptance signal | State |
 |---|---|---|---|---|
-| O1 | Rivers-off bakes and the kept base | H1 burns scar valley floors | `--rivers off` default (lakes on, ADR 0132); base A kept (owner's look, 2026-11-29) | in S-Erosion-1 |
+| O1 | Rivers-off bakes and the kept base | H1 burns scar valley floors | `--rivers off` default (lakes on, ADR 0132); base A kept (owner's look, 2026-11-29) | done (S-Erosion-1) |
 | O2 | 814 m de-faceting: no pyramids or 45-degree valleys | the C1 upsampling and K5's diffusion-free D8 stamp 814 m pyramids and ribs | bake-side: C2 upsampling, K5 isotropic diffusion, 2-receiver D-infinity; calibrated facet and angle metrics (TEST-155) pass; 10 km relief loss <= 10 %; the owner's look | open |
 | O3 | 102 m gullies without pixel steps | K7's D8 cuts 1-cell staircases with levees (frame 24270) | K7 2-receiver D-infinity and a 2.5-3 cell V stencil: no 1-cell trench; GEN-109 keeps the feathery detail | open |
 | O4 | 300 km belt variance keeping the base's detail | belt height repeats at 300 km | an additive range spine breaks the repetition, close-up features kept | open |
@@ -34,3 +34,4 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 - 2026-11-29 | S-Erosion-1 | E3 flight: A keeps feathery flanks, B (b1) the better 300 km structure; E2 round 3 (C1, C2: no stretch, split amp and e0 ranges); ADR 0132 accepted. Next sprint's alternative for O1: an additive range-spine field (Fable's review) (owner)
 - 2026-11-29 | S-Erosion-1 | look: E3 keeps the base (A): C1 and C2 add global variance but lose the base's local detail; E2 parked. Next sprint's O1: global variance that keeps local detail (range spine) (owner)
 - 2026-11-29 | S-Erosion-1 | grid artifacts first (Carbon's brief, 2026-11-29): outcomes re-cut to O1-O8; O2 then O3 before the range spine (O4); O7 added (owner)
+- 2026-11-29 | S-Erosion-1 | O1 done: rivers off by default (#1743), the base kept (owner)

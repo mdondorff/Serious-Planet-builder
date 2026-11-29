@@ -1,1 +1,0 @@
-- 2026-11-29 epic-checks (S-Erosion-1 E5): spec-lint checks docs/epics/*.md (size, labels, outcome states, the [epic On] link both ways, an open outcome left, no finished epic live); plan prints a line per epic; archive-milestone moves finished epics; the sprint skills name the epic steps (BUILD-079, TEST-167)

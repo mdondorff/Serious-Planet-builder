@@ -1,1 +1,0 @@
-- 2026-11-28 region-keys-rivers (S-Erosion-1 E1): region_inputs_id hashes the K5, H1, lakes, K7, graph and format version constants (REGION_BAKE_VERSION removed); bake-region --rivers on|off (default on; off: no K7 burn, no graph; on byte-equal to before) (WDEF-019, GEN-177, BUILD-078, TEST-168)
