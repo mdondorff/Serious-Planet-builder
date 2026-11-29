@@ -1,1 +1,0 @@
-- 2026-11-29 rivers-off-default: rivers off is the region bake's default (GEN-193, TEST-169; ADR 0132, E4 of S-Erosion-1)

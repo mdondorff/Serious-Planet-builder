@@ -8,17 +8,13 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-11-28, sprint S-Erosion-1: `docs/milestones/S-Erosion-1.md`; epic `docs/epics/landform-erosion.md` O1)
-| Exit | Step | Lane |
-|---|---|---|
-| E2 | Parked (owner's look 2026-11-29: the base kept; record `docs/milestones/S-Erosion-1/E2-record.md`) | explorer |
-| E3 | Look done: the base kept, ADR 0132 accepted (owner, 2026-11-29); left: the flight's cut lakes (REND-069, #1737), the owner's bless given 2026-11-29, push after the flight | lead, crusader |
-| E4 | The rivers-off default to main (D2 promote, owner, 2026-11-29; the base unchanged) | explorer |
+## Queue (2026-11-29)
+S-Erosion-1 closed 2026-11-29 (owner; `docs/archive/S-Erosion-1/`, the report there). S-Erosion-2 opens next on the epic's O2 (owner, 2026-11-29).
 
-Side track while E3 waits (owner, 2026-11-29; not an exit row; no K5, K7, H1 or class-source change before the owner's flight). The sprint firewall (`plan --pr`) stays: its PRs are held on pushed branches and opened right after S-Erosion-1 closes (owner, 2026-11-29):
-- crusader: F9's repro write off the frame thread (TEST-173); `gpu_preflight`'s early refusal (TEST-174). The lake fix moved into E3 (owner, 2026-11-29); the retired terms stay a warning count and the static memos wait for the close.
-- explorer: the relevance check of the tracked and parked defects (lanes digest `tracked-relevance-2026-11-29.md`), read-only.
-- spikes: `oracle_stream_smoke`'s precondition (TEST-172); then BUILD-027's 10 detail blocks.
+Held side-track branches (firewall intact, owner 2026-11-29): they go in as S-Erosion-2 side-track items, at most 3 open, once its E2 (the side-track route) lands:
+- crusader: `change/preflight-out-first` (TEST-174), `change/f9-off-frame-thread` (TEST-173); the static memos (DEC crusader-1).
+- explorer: `change/nextest-region-bake-tests` (the two region-bake tests into BUILD-070's group).
+- spikes: `change/stream-smoke-precondition` (TEST-172); BUILD-027's 10 detail blocks.
 
 ## Tracked
 - **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill hit on main 8d870687b and on #1717 under E2's five-window dumps; 72-84 s alone. Each further hit adds to the count, with no limit change. It and `two_regions_baked_one_after_the_other...` (`lib.rs:2521`) are missing from BUILD-070's limited-thread nextest group; adding them is in side track 2 (explorer, 2026-11-29).
