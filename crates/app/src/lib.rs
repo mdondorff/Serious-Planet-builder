@@ -2551,17 +2551,18 @@ mod tests {
         let (a, b) = (entry("west", i0), entry("east", i0 + 2));
         RegionsFile { regions: vec![a.clone(), b.clone()] }.write(&regions).unwrap();
         let names = |v: &[(String, std::path::PathBuf)]| v.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+        // spec: VIEW-079, TEST-168: the regions are baked without rivers (the owner's E3 flight mode), so the open path over graph-less commits runs here, and an editor of the default mode sees none of them
+        let rivers = false;
         // Baked one after the other: the later bake keeps the earlier ready one.
-        let (ready, not) = regionedit::ready_commits(&regions, &layout, &def, None, true).unwrap();
+        let (ready, not) = regionedit::ready_commits(&regions, &layout, &def, None, rivers).unwrap();
         assert!(ready.is_empty() && not.len() == 2);
-        bake_entry(&def, &a, &layout, &commit_dir(&regions, "west"), 2).expect("west bakes");
-        assert_eq!(names(&regionedit::ready_commits(&regions, &layout, &def, None, true).unwrap().0), vec!["west"]);
-        bake_entry(&def, &b, &layout, &commit_dir(&regions, "east"), 2).expect("east bakes");
-        let (ready, not) = regionedit::ready_commits(&regions, &layout, &def, None, true).unwrap();
+        bake_entry_progress(&def, &a, &layout, &commit_dir(&regions, "west"), 2, rivers, &mut |_| {}).expect("west bakes");
+        assert_eq!(names(&regionedit::ready_commits(&regions, &layout, &def, None, rivers).unwrap().0), vec!["west"]);
+        bake_entry_progress(&def, &b, &layout, &commit_dir(&regions, "east"), 2, rivers, &mut |_| {}).expect("east bakes");
+        let (ready, not) = regionedit::ready_commits(&regions, &layout, &def, None, rivers).unwrap();
         assert_eq!((names(&ready), not.len()), (vec!["west".to_string(), "east".to_string()], 0));
-        // spec: VIEW-077, TEST-168: both commits have rivers, so none is ready for an editor started with `--rivers off`
-        let (ready_off, not_off) = regionedit::ready_commits(&regions, &layout, &def, None, false).unwrap();
-        assert!(ready_off.is_empty() && not_off.len() == 2, "{not_off:?}");
+        let (ready_default, not_default) = regionedit::ready_commits(&regions, &layout, &def, None, !rivers).unwrap();
+        assert!(ready_default.is_empty() && not_default.len() == 2, "{not_default:?}");
         // Both open together over one base: each region's ground is what it is opened alone, the camera starts over the first.
         let dirs: Vec<_> = ready.iter().map(|(_, d)| d.clone()).collect();
         // Over a coarse globe of 64 cells (the production one is 1,024: the same code at a test's cost; what is checked lies over the regions' exact lattice).
@@ -2646,7 +2647,7 @@ mod tests {
             strokes: Vec::new(),
         };
         planet_world_def::item_store::ItemStore::put(&mut store, &item).unwrap();
-        let (ready, not) = regionedit::ready_commits(&regions, &layout, &def, Some(&items), true).unwrap();
+        let (ready, not) = regionedit::ready_commits(&regions, &layout, &def, Some(&items), rivers).unwrap();
         assert!(ready.is_empty(), "an edit makes every region stale");
         assert_eq!(not.iter().map(|(_, s)| *s).collect::<Vec<_>>(), vec![RegionState::Stale, RegionState::Stale]);
         // Overlapping boxes cannot open together.
@@ -3224,7 +3225,7 @@ mod tests {
         assert_eq!(opts.regions, Some(PathBuf::from("w/regions.toml")));
         assert!(run(&["generate".into(), "--regions".into(), "x.toml".into()], &mut std::io::sink()).unwrap_err().contains("--regions"));
         assert!(parse_args(&["editor".into(), "--regions".into()]).is_err());
-        // spec: VIEW-077, TEST-168: `--rivers on|off` is read, on by default, and refuses another word
+        // spec: VIEW-079, TEST-168: `--rivers on|off` is read, on by default, and refuses another word
         assert_eq!(opts.rivers, planet_cache::regions_file::RIVERS_DEFAULT);
         assert!(parse_args(&["editor".into(), "--rivers".into(), "on".into()]).unwrap().rivers);
         assert!(!parse_args(&["editor".into(), "--rivers".into(), "off".into()]).unwrap().rivers);

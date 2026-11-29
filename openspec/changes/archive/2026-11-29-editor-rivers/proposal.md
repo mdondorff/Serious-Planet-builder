@@ -6,5 +6,5 @@ The owner's E3 flight (2026-12-03) is rivers off and comes before E4 flips the d
 - The open line (`BakeArgs::open_command`, the editor's per-box Open) adds `--rivers <mode>` when the mode is not the default, so the line `bake-region --rivers off` prints reopens its commits.
 
 ## Impact
-- Specs: VIEW-079 (a scenario), BUILD-078 (the printed command's scenario).
-- Code: `crates/app/src/{lib,window,regionedit}.rs`, `crates/cache/src/regions_file.rs`; tier-A tests in `crates/app/src/{lib,regionedit}.rs` and `crates/cache/tests/regions_file.rs` (TEST-168, TEST-166 extended).
+- Specs: VIEW-079 (a scenario), BUILD-078 (the printed command scenario), TEST-168 (the editor clause).
+- Code: `crates/app/src/{lib,window,regionedit}.rs`, `crates/cache/src/regions_file.rs`; tier-A tests in `crates/app/src/{lib,regionedit}.rs` and `crates/cache/tests/regions_file.rs` (TEST-168).

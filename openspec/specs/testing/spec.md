@@ -2418,6 +2418,8 @@ Source: owner 2026-11-28 (S-Region-Authoring E2 gate; D2), VIEW-077, VIEW-079, T
 ### Requirement: TEST-168 A region's identity holds the stage versions and the rivers flag
 Tier-A tests SHALL check that `region_inputs_id` holds the version constants `region_stage_versions` lists (each equal to its stage's own), that raising any one moves the id, and that the fixture commit's bytes stay pinned while every version is as measured.
 They SHALL bake the TEST-125 fixture with `rivers` off and check the scenario below, that rivers on keeps the identity it had before the flag, that `bake-region` takes `--rivers on|off` (BUILD-078), and that a commit of one mode is not `ready` for the other.
+The editor tests SHALL bake two regions without rivers, open them together (VIEW-079) and see an editor of the default mode open none.
+
 
 Verify: A
 Status: active

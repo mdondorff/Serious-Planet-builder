@@ -695,7 +695,7 @@ mod tests {
             "the agreed open line: no --commit"
         );
         assert!(r.open_command("none").is_err());
-        // spec: VIEW-077, TEST-168: the editor started with `--rivers off` reads a commit made with rivers as stale, and its open line names the mode
+        // spec: VIEW-079, TEST-168: the editor started with `--rivers off` reads a commit made with rivers as stale, and its open line names the mode
         r.world.rivers = false;
         r.refresh_states();
         assert_eq!(r.state_of("land", id), Some(RegionState::Stale));
