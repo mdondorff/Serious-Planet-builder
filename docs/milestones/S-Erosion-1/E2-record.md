@@ -1,22 +1,24 @@
-# S-Erosion-1 E2: park record (2 rounds, 2026-11-29)
-Mode P, parked at the two-round cap (lead, DEC explorer-1: A). No variant is named the winner: the owner picks at E3, and the pick may be main with rivers off. Research: `spikes/erosion-input-sanity/results/results.md`, branch `spike/erosion-input-sanity` (tip 534f84ab9).
+# S-Erosion-1 E2: record (3 rounds, hard stop, 2026-11-29)
+Mode P at its hard stop (3 rounds). No candidate is named the winner: the owner picks at E3, and the pick may be main with rivers off. Research: `spikes/erosion-input-sanity/results/results.md`, branch `spike/erosion-input-sanity` (tip 6a173f81f; round 3's code, identity switches and measures).
+Candidates, strike stretch off: C1 `amp` [0.5, 1.5], `e0` [0.9, 1.1]; C2 `amp` [0.5, 1.5], `e0` [0.75, 1.2] (the 25-100 km field scales the ridged band's amplitude and e0's belt term separately).
 
-| Criterion | Class | Value and date set | Result | Verdict |
-|---|---|---|---|---|
-| M1 5 km CV | num | >= 0.30 (owner, 2026-11-28) | main 0.136; b1 0.383; b2 0.427 | b1 pass; b2 pass |
-| M1 S0 closed basins | num | <= 10 % (owner, 2026-11-28) | main 25.2 %; b1 17.7 %; b2 36.2 % | b1 fail; b2 fail |
-| M1 S0 basin depth p95 | num | <= 200 m (owner, 2026-11-28) | main 584 m; b1 1283 m; b2 1533 m | b1 fail; b2 fail |
-| R1h 10 km relief p50 / p95 | num | within 10 % of main (owner, 2026-11-28) | main 432 / 1277 m; b1 329 / 810 m (-24 / -37 %); b2 361 / 1012 m (-16 / -21 %) | b1 fail; b2 fail |
-| R3a, R3b, F1 10 km relief | num | within 10 % of main (owner, 2026-11-28) | identical to main (no belt) | pass |
-| look: sheets and flight | look | the owner's sheets and flight (2026-12-02) | not judged | open |
+| Criterion | Class | Value and date set | main | C1 | C2 | Verdict C1 / C2 |
+|---|---|---|---|---|---|---|
+| M1 5 km CV | num | >= 0.30 (2026-11-28) | 0.136 | 0.307 | 0.351 | pass / pass |
+| M1 S0 closed basins | num | <= 25.2 % (2026-11-29) | 25.2 % | 27.9 % | 19.6 % | fail / pass |
+| M1 S0 basin depth p95 | num | <= 600 m (2026-11-29) | 584 m | 1193 m | 534 m | fail / pass |
+| 10 km relief R3a, R3b, F1 | num | within 10 % of main (2026-11-29) | - | identical | identical | pass / pass |
+| 10 km relief p95, M1 | num | >= 0.9 x main (2026-11-29) | 3046 m | 3714 m | 3738 m | pass / pass |
+| 10 km relief p95, R1h | num | >= 0.9 x main (2026-11-29) | 1277 m | 1233 m (0.97) | 1218 m (0.95) | pass / pass |
+| 10 km relief p50, R1h | num | >= 0.85 x main (2026-11-29) | 432 m | 428 m (0.99) | 423 m (0.98) | pass / pass |
+| look: sheets and flight | look | the owner's sheets and flight (2026-12-02) | - | not judged | not judged | open |
 
-## Reading
-- Main misses the closed-basin bars by itself (25.2 %, 584 m).
-- b1's p95 basin depth is 1283 m against main's 584 m; b2's is 1533 m. Both variants lose R1h relief (16 to 37 %).
-- The base has 62-64 % closed land in every variant, so the basin bars depend on the base's drainage, not on the two levers.
+- M1 10 km relief p50, reported only: main 2399 m, C1 2212 m (-8 %), C2 2110 m (-12 %).
+- Rounds 1 and 2 (b1, b2, strike stretch on) under the earlier bars: CV passed; closed basins (17.7 % and 36.2 %) and R1h relief (-16 to -37 %) missed; b1's p95 basin depth was 1283 m.
+- Look attribution: the crops (`images/round3-*`, hillshade of S0, 128 cells) carry no ground colour, so none of their differences traces to the parked coarse ground-colour blocks; the 300 km colour look is not in them. In M1's C1 and C2 crops faint horizontal banding shows that main's lacks; not measured.
 - Windows: only R1h is seed 14; M1, R3a, R3b and F1 are seed 15, so the seed 14 flight sees R1h only.
+- Measures are S0 on the five windows (the final surface after K7 is not measured).
 
 ## What stays on the tag
-- The switches `PLANET_SPIKE_BELT_LO`, `PLANET_SPIKE_BELT_HI`, `PLANET_SPIKE_STRIKE_S`, `window_dump` and `width_stats` stay on `spike/erosion-input-sanity`; nothing is ported to main.
-- Not measured: rivers on against off (waits for `--rivers`), the final surface after K7, the modulation or the stretch alone.
-- A third round is the owner's order (the modulation alone, or a drained base).
+- The spike switches (`PLANET_SPIKE_AMP_LO/HI`, `_E0_LO/HI`, `_STRIKE_S`, in the region identity), `window_dump`, `width_stats`, `commit_ground`; nothing is ported to main.
+- Benches baked rivers off: `digest/sprints/S-Erosion-1-c1/` and `-c2/` from the pinned build `e2-round3`.

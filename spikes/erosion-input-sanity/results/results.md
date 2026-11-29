@@ -7,11 +7,11 @@ Out of scope: rivers on against off (needs E1's `--rivers`), tectonics, C2 upsam
 Evaluation (quantitative): M1 5 km relief CV, M1 S0 closed-basin share and p95 depth, 10 km relief p50 and p95 on R1h, R3b, R3a, F1 (`raw/measure.py`, SPIKE-140's rules)
 Evaluation (visual): `look-sheet --against` and `--steps` on the crop stores (peak, mid, low), `images/`
 Falsifier: M1 closed basins above 10 % or p95 depth above 200 m in every round, or R1h's 10 km relief more than 10 % under main
-Code location: `spike/erosion-input-sanity` (tip 534f84ab9): `crates/cache/examples/window_dump.rs` (base and S0 on the L grid, crop stores), `crates/cache/examples/width_stats.rs`, the switches `PLANET_SPIKE_BELT_LO`, `PLANET_SPIKE_BELT_HI`, `PLANET_SPIKE_STRIKE_S` in `crates/generators/src/classes.rs`; measures in `raw/measure.py`
+Code location: `spike/erosion-input-sanity` (round 3 tip 6a173f81f; rounds 1 and 2 at 534f84ab9): `crates/cache/examples/window_dump.rs` (base and S0 on the L grid, crop stores), `crates/cache/examples/width_stats.rs`, the switches `PLANET_SPIKE_BELT_LO`, `PLANET_SPIKE_BELT_HI`, `PLANET_SPIKE_STRIKE_S` in `crates/generators/src/classes.rs`; measures in `raw/measure.py`
 Time box: 2 rounds or 2.5 lane-days
 
 # E2: mountain input sanity, rounds 1 and 2 (parked at the two-round cap, 2026-11-29)
-Status: parked at 2 rounds (lead, DEC explorer-1: A). No variant is named the winner: the owner picks at E3, and the pick may be main with rivers off. A third round (the modulation alone, or a drained base) is the owner's order, not the lane's.
+Status: round 3 done (hard stop, owner 2026-11-29); rounds 1 and 2 parked at the two-round cap (DEC explorer-1: A). No candidate is named the winner: the owner picks at E3, and the pick may be main with rivers off.
 
 ## Method
 - Windows: R1h (face 1, seed 14), M1, R3a, R3b, F1 (seed 15; `xtask/src/rivergate.rs`), margin 200, 8,160 x 8,160 L cells of 101.8 m, counted over the inner 4,960 cells.
@@ -68,3 +68,23 @@ Status: parked at 2 rounds (lead, DEC explorer-1: A). No variant is named the wi
 - Rivers on against off on R1h and the valley crop: after E1's `--rivers` (#1717).
 - Not measured: the final surface after K7 (the 10 km relief bar reads S0 here).
 - Channel widths (ADR 0132's claim 3): `raw/width-r1h.txt`.
+
+## Round 3 (owner, 2026-11-29): C1 and C2, the ranges split, no stretch
+- The 25-100 km field scales the ridged band's amplitude by `[amp_lo, amp_hi]` and e0's belt term by `[e0_lo, e0_hi]`; the strike stretch is off. C1: amp [0.5, 1.5], e0 [0.9, 1.1]. C2: amp [0.5, 1.5], e0 [0.75, 1.2].
+- The spike switches are part of the region identity (`classes::spike_identity` mixed into `region_inputs_id_for`): a commit baked with other values reads `stale`.
+- Gates re-set by the owner for round 3 (2026-11-29), S0 on the five windows (`raw/round-c1.txt`, `raw/round-c2.txt`):
+
+| Gate | main | C1 | C2 |
+|---|---|---|---|
+| M1 5 km CV >= 0.30 | 0.136 | 0.307 pass | 0.351 pass |
+| M1 closed basins <= 25.2 % | 25.2 % | 27.9 % fail | 19.6 % pass |
+| M1 basin depth p95 <= 600 m | 584 m | 1193 m fail | 534 m pass |
+| R3a, R3b, F1 10 km relief within 10 % | - | identical, pass | identical, pass |
+| M1 10 km relief p95 >= 0.9 x main | 3046 m | 3714 m pass | 3738 m pass |
+| R1h 10 km relief p95 >= 0.9 x main | 1277 m | 1233 m (0.97) pass | 1218 m (0.95) pass |
+| R1h 10 km relief p50 >= 0.85 x main | 432 m | 428 m (0.99) pass | 423 m (0.98) pass |
+| M1 10 km relief p50 (reported only) | 2399 m | 2212 m (-8 %) | 2110 m (-12 %) |
+
+- Closed basins: the base has 65.6 % (C1) and the S0 27.9 %; C2's S0 19.6 %. The gates pass or fail as listed; no candidate is named the winner.
+- Sheets: `images/round3-m1-peak-main-c1-c2.png`, `images/round3-r1h-peak-main-c1-c2.png` (peak crop, hillshade of S0, main / C1 / C2). The crops carry no ground colour, so no difference in them traces to the parked coarse ground-colour blocks. M1's C1 and C2 crops show faint horizontal banding that main's lacks; not measured, not isolated.
+- Benches baked rivers off: `digest/sprints/S-Erosion-1-c1/` and `-c2/` (commits: alpine 8377deceb9bdbf17 and 93efc4bd4a4a40e9, hills 48806b0fa9709270 and 24ce984096b32836, piedmont 20628f45df2033f1 and febb4837eb7399ad, coast 0924880f9217c96a and 901653e809f38e83), from the pinned build of tip 6a173f81f.
