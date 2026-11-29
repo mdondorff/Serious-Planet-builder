@@ -25,10 +25,11 @@ Exit signal: the full seed 14 planet store bakes within 12 GB RAM (bit-exact) an
 | O5 | Store schema, the edit model and the planet sign-off | stores on disk are stale; older ADRs promise live multi-hour re-solves | the store schema is final, the edit ADR is updated (local re-grade live, erosion offline), the planet bakes in 12 GB, the 20-minute flight is signed | open |
 
 ## Open tensions and guardrails
-- O1's base: at most 2 rounds (2.5 lane-days); freeze as soon as ranges and valleys read in 3D.
+- O1's base: at most 3 rounds (owner, 2026-11-29); freeze as soon as ranges and valleys read in 3D.
 - Regional washboard (K5 parity coupling): optional, at most 3 lane-days if still visible after O2 and O3; never blocks O5.
 - Between sprints the next sprint is picked from the open outcomes; rows are adjusted or dropped in the log below.
 
 ## Sprint steering log
 - 2026-11-28 | draft | from the M-Erosion plan draft: rivers off, ocean and lakes on; O1 first; O4 added (owner, Carbon's draft)
 - 2026-11-28 | S-Erosion-1 | opened on O1 (owner)
+- 2026-11-29 | S-Erosion-1 | E3 flight: A keeps feathery flanks, B (b1) the better 300 km structure; E2 round 3 (C1, C2: no stretch, split amp and e0 ranges); ADR 0132 accepted. Next sprint's alternative for O1: an additive range-spine field (Fable's review) (owner)
