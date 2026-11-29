@@ -437,7 +437,7 @@ R  a.md -> docs/b.md
         assert_eq!(bad, "prepush FAILED at test fast after 29 s: check ok 20 s, test fast FAILED 9 s");
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-080
     #[test]
     fn a_docs_only_prepush_needs_no_heavy_slot_and_any_crate_or_k7_path_does() {
         assert!(!needs_slot(&paths(&["docs/status.md", "openspec/specs/build-tooling/spec.md", "spikes/x/results/results.md"])));

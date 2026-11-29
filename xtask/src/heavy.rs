@@ -585,7 +585,7 @@ mod tests {
         d
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-080
     #[test]
     fn the_state_directory_is_the_data_roots_heavy_folder_for_the_checkout_and_every_worktree() {
         let base = dir("data-root");
@@ -630,7 +630,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-083
     #[test]
     fn the_owners_quiet_flag_holds_every_heavy_command_until_it_is_removed() {
         let d = dir("quiet");
@@ -666,7 +666,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-084
     #[test]
     fn a_child_of_the_holder_does_not_wait_for_its_parents_lock() {
         let d = dir("child");
@@ -693,7 +693,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-083
     #[test]
     fn a_quiet_flag_older_than_an_hour_is_ignored_and_quiet_on_renews_it() {
         let d = dir("expiry");
@@ -716,7 +716,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-081
     #[test]
     fn waiters_go_in_arrival_order_and_a_newcomer_never_jumps_the_queue() {
         let d = dir("order");
@@ -760,7 +760,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-082
     #[test]
     fn a_dead_waiters_ticket_is_removed_and_a_young_one_is_kept() {
         let d = dir("dead");
@@ -787,7 +787,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-082
     #[test]
     fn a_holder_past_the_limit_is_named_overdue_and_the_lock_is_never_broken() {
         let limit = Duration::from_secs(90 * 60);
@@ -856,7 +856,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-081
     #[test]
     fn a_queued_exclusive_run_blocks_later_ordinary_jobs_so_it_is_not_starved() {
         let d = dir("starve");
@@ -891,7 +891,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-082
     #[test]
     fn the_overdue_warning_names_each_overdue_holder() {
         let (now, limit) = (1_000_000u64, Duration::from_secs(90 * 60));
@@ -916,7 +916,7 @@ mod tests {
         assert!((1..=MAX_SLOTS).contains(&slot_count()));
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-083
     #[test]
     fn the_quiet_command_raises_and_lowers_the_flag() {
         let d = dir("cmd");
@@ -931,7 +931,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-081
     #[test]
     fn a_ticket_that_cannot_be_opened_still_queues_its_waiter_and_a_removed_one_does_not() {
         let d = dir("unopenable");
@@ -957,7 +957,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-082
     #[test]
     fn a_holder_note_without_a_slot_is_named_as_an_xtask_older_than_the_queue() {
         let old = "test gpu (process 8008, in w, since 1794748947 s after the epoch)";
