@@ -1507,6 +1507,7 @@ Source: Architect 2026-11-12 (item 15, G-RT fixture), STRM-084, GEN-170, ADR 013
 #### Scenario: Rivers on
 - **WHEN** a region is baked with `rivers` on (`RegionSpec::rivers` true; `--rivers on`; GEN-193 makes off the default)
 - **THEN** its identity and bytes are those of the bake before the flag
+
 ### Requirement: GEN-168 The burnt channel matches the width law
 `burn_channels_wide` SHALL lower every cell of a channel's 8-connected line to the channel's level there, SHALL raise no cell, and SHALL burn a trench whose mean width across the line (burnt cells per cell of arc length, the line's ends left out) is within 0.5 cell of max(1, w) on a line off the cell rows and columns, within 0.71 cell on a diagonal or curved line, and within 1.05 cells on a line on a cell row or column; at every column across an axis-parallel line at least floor(max(1, w)) cells SHALL be burnt.
 

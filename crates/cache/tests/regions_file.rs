@@ -359,8 +359,8 @@ fn a_command_that_names_no_rivers_bakes_without_them_and_prints_the_mode_only_wh
     // a regions file names no rivers (the format has no such key), so its entries take the default
     let e = entry("r", 0, (60, 61, 61, 62));
     let l = RegionLayout::PRODUCTION;
-    let spec = e.region_spec(&l, 14, 6_371_000.0, 1, 9, RIVERS_DEFAULT);
+    let spec = e.region_spec(&l, 14, 6_371_000.0, 1, 9, none.rivers);
     assert!(!spec.rivers);
-    assert_eq!(spec.effective_inputs_id(), e.region_spec(&l, 14, 6_371_000.0, 1, 9, false).effective_inputs_id());
+    assert_eq!(spec.effective_inputs_id(), e.region_spec(&l, 14, 6_371_000.0, 1, 9, off.rivers).effective_inputs_id(), "a flagless bake is a `--rivers off` bake");
     assert_ne!(spec.effective_inputs_id(), e.region_spec(&l, 14, 6_371_000.0, 1, 9, true).effective_inputs_id(), "rivers on keeps its own identity");
 }

@@ -1508,6 +1508,7 @@ Source: ADR 0132, GEN-193, owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; t
 #### Scenario: Progress
 - **WHEN** a bake reports its steps (the base lattice, the solve and hydrology, each L tile)
 - **THEN** no line comes in the first 10 s or within 10 s of the last; a line names the region, the step (`L tiles k/n`), the percent done (the steps weighted by their measured shares) and the time left (the tiles' rate once a tile is done, else the elapsed time over the done fraction, else `unknown`)
+
 ### Requirement: BUILD-079 spec-lint checks the epic files
 `spec-lint` SHALL check every `docs/epics/*.md` (ADR 0131): at most 4,096 bytes; the labels `Created`, `Status`, `Vision`, `Unlocks`, `Directions`, `Non-goals` and `Exit signal`; a `Status` starting `draft`, `active`, `done` or `dropped`; a `## Target outcomes` table whose `State` is `open`, `in <M>`, `done (<M>)` or `dropped (<why>)`.
 An exit row of the active sprint whose Item starts `[<epic> O<n>]` SHALL name an active epic whose outcome is `in <M>`, and an outcome `in <M>` SHALL have the active sprint `<M>` with that link.
