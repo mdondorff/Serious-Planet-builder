@@ -17,6 +17,10 @@ Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 | E3 | The owner's look: A against C1 and C2 on the 4-region bench (dry-run done, 2026-11-29) | lead |
 | E4 | Promote E3's base and rivers off to main (after D2) | explorer |
 
+Side track while E3 waits (owner, 2026-11-29; not an exit row; no K5, K7, H1 or class-source change before the owner's flight):
+- crusader: lakes cut off at node edges, the water pass reads the lake mask at the commit's cell size (REND-069, TEST-170; the owner's water `/bless`); then the 14 retired-term mentions and the static memos (CON-06, TEST-171).
+- spikes: `oracle_stream_smoke`'s precondition (TEST-172); then BUILD-027's 10 detail blocks.
+
 ## Tracked
 - **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill hit on main 8d870687b and on #1717 under E2's five-window dumps; 72-84 s alone. Each further hit adds to the count, with no limit change.
 - **Editor close is slow at times** (owner, 2026-11-28, S-Region-Authoring smoke): closing the window sometimes takes a long while. Track only; no fix now. On a recurrence, note the run's command line and the seconds to exit.
