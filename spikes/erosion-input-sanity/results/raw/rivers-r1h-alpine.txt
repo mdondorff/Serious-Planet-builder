@@ -1,0 +1,4 @@
+cells changed (|diff| > 0.01 m): 16.83 % of the box; lowered by rivers on: 6.70 %, raised: 10.13 %
+diff p50 / p95 / p99 / max lowering over changed cells: 1.8 / 21.5 / 50.8 / 349.5 m
+crop 384 x 384 L cells at box cell (1920, 1152); mean |diff| 6.48 m
+written C:/DEV/SeriousPlanetData/tmp/explorer-e2/rivers/r1h-valley-on-off.png left to right: rivers off, rivers on, difference (red lower with rivers on, full at 10 m)

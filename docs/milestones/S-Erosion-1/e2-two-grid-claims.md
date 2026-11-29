@@ -12,4 +12,8 @@ Measured with `spike/erosion-input-sanity` (534f84ab9): `crates/cache/examples/w
 
 ## Other findings
 - ADR 0129 point 4 requires the base to be signed off with rivers off; this record's claim 1 says K5's straight valleys survive rivers off, so that sign-off is on the base's flats and pits, not on the burn.
-- Pending: the R1h valley crop with rivers on against off (needs `--rivers`, E1).
+- R1h valley, rivers on against off (2026-11-29, `bake-region --seed 14 --rivers on|off` on main 429525324, the `alpine` box of seed 14: face 1, tiles 87-90 by 7-10, inside R1h; ground B + L of both commits, `spikes/erosion-input-sanity/results/raw/rivers_crop.py`, numbers in `raw/rivers-r1h-alpine.txt`):
+  - the two commits differ (the rivers flag is part of their identity); both report 37,987 H1 channel cells and 48 lakes;
+  - 16.8 % of the box's cells differ by more than 0.01 m: 6.7 % are lower with rivers on, 10.1 % higher; over the lowered cells the lowering is p50 1.8 m, p95 21.5 m, p99 50.8 m, largest 349.5 m;
+  - the crop (`e2-r1h-valley-rivers-on-off.png`: rivers off, rivers on, difference; 384 L cells of 101.8 m, the place where the two differ most): rivers off keeps a crinkled valley floor, rivers on a smoother floor with thin straight diagonal lines in it;
+  - reading, not isolated: rivers off drops the burn's lines and shows the valley texture K5 leaves (SPIKE-143 puts the washboard in S0); the owner judges this at the look.
