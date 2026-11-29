@@ -317,12 +317,15 @@ pub fn carve_rock_fixed(
             let class = factor.map_or(1.0, |f| f[c]);
             let scale = class * if rock.k.is_some() { f64::from(k[c]) } else { 1.0 };
             let (q2, w2, d2) = if p.defacet.dinf { dinf[c] } else { (u32::MAX, 0.0, 1.0) };
+            // The second receiver counts only while it is still below the cell at the start of the step (numerics review: a stale one would lift the cell, against keep_pits).
+            let q2 = if q2 != u32::MAX && zprev[q2 as usize] < z[c] { q2 } else { u32::MAX };
             let (f, hr, hbound) = if q2 == u32::MAX {
                 (p.k_dt * scale * libm::sqrt(r.area[c]) / distance(grid, c, rec), z[rec], z[rec])
             } else {
                 let (a1, a2) = ((1.0 - w2) / distance(grid, c, rec), w2 / (grid.dx() * d2));
                 let h2 = zprev[q2 as usize];
-                (p.k_dt * scale * libm::sqrt(r.area[c]) * (a1 + a2), (a1 * z[rec] + a2 * h2) / (a1 + a2), z[rec].max(h2))
+                // The lower bound is the D8 receiver's alone, as main's: a small share to a higher side neighbour does not hold the cell up (numerics review).
+                (p.k_dt * scale * libm::sqrt(r.area[c]) * (a1 + a2), (a1 * z[rec] + a2 * h2) / (a1 + a2), z[rec])
             };
             let t = taper.as_ref().map_or(1.0, |t| f64::from(t[c]));
             let up = match rock.uplift {

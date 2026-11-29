@@ -8,7 +8,8 @@
 
 use super::{Grid, NEIGHBOURS};
 
-/// The largest `D dt / dx^2` of the explicit 9-point diffusion that stays stable (its stencil's largest eigenvalue is 16/3).
+/// The largest `D dt / dx^2` of the explicit 9-point diffusion that makes no new extreme (the cell's own weight `1 - 20 kappa / 6` stays above 0); the scheme is stable up to 3/8 (the stencil's
+/// largest eigenvalue is 16/3). The stencil is that of unit cells: the cell metric (a few percent across a window) is not in it.
 pub const MAX_DIFFUSION: f64 = 0.3;
 
 /// The K5 levers of the carve (SPIKE-145): hillslope diffusion and D-infinity.
@@ -36,7 +37,7 @@ pub struct Switches {
 impl Switches {
     pub fn from_env() -> Switches {
         let get = |k: &str| std::env::var(k).ok().and_then(|v| v.trim().parse::<f64>().ok());
-        let diffusion = get("PLANET_SPIKE_DIFF").unwrap_or(0.0).clamp(0.0, MAX_DIFFUSION);
+        let diffusion = get("PLANET_SPIKE_DIFF").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, MAX_DIFFUSION);
         Switches {
             c2: get("PLANET_SPIKE_C2").is_some_and(|v| v > 0.0),
             carve: Defacet { diffusion, dinf: get("PLANET_SPIKE_DINF").is_some_and(|v| v > 0.0) },
@@ -125,6 +126,7 @@ pub fn second_receivers(grid: &Grid, z: &[f64], receiver: &[u32], none: u32) -> 
         if z[rec] >= z[c] {
             continue; // a pit of the unfilled surface: the receiver is on the filled one
         }
+        // a neighbour that drains into this cell (its own receiver is this cell) is no second receiver (numerics review: the two would lift each other)
         let Some(a) = (0..8).find(|&d| grid.neighbour(c, d) == Some(rec)) else { continue };
         let ring_at = RING.iter().position(|&d| d == a).expect("a direction is on the ring");
         let (pa, sa) = (NEIGHBOURS[a], z[c] - z[rec]);
@@ -133,7 +135,7 @@ pub fn second_receivers(grid: &Grid, z: &[f64], receiver: &[u32], none: u32) -> 
             let b = RING[(ring_at + side) % 8];
             let Some(q) = grid.neighbour(c, b) else { continue };
             let sb = z[c] - z[q];
-            if sb <= 0.0 {
+            if sb <= 0.0 || receiver[q] as usize == c {
                 continue;
             }
             let pb = NEIGHBOURS[b];

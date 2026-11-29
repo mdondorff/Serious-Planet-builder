@@ -118,6 +118,11 @@ fn the_second_receiver_splits_the_flow_by_the_angle_of_the_facet_and_both_receiv
     let t = second_receivers(&grid, &z, &receiver, NONE);
     assert_eq!(t[c].0 as usize, c + 1);
     assert!((t[c].1 - 18.0 / 45.0).abs() < 1e-9, "share {}", t[c].1);
+    // a neighbour that drains into the cell is no second receiver
+    receiver[c] = (c + 1) as u32;
+    let mut rec_back = receiver.clone();
+    rec_back[c + w + 1] = c as u32;
+    assert_eq!(second_receivers(&grid, &z, &rec_back, NONE)[c].0, u32::MAX, "the south-east neighbour drains into the cell");
     // an axis-aligned slope has no second receiver
     let z0 = plane(w, h, 0.0, 5.0);
     receiver[c] = (c + 1) as u32;
