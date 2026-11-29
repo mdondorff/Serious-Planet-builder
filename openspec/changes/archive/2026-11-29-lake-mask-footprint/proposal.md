@@ -10,8 +10,8 @@ The owner's E3 run A (2026-11-29, frame 32364): lakes end in straight lines at n
 - Specs: REND-065 modified (the reading rule and the mask scenario), REND-069 and TEST-170 added.
 - Code: `crates/frame/src/water.rs`; tier-A tests in `crates/frame/tests/water_lake.rs`.
 
-Expected golden changes:
+## Expected golden changes:
 - water_class_lake_mask_stripes: the stripes (8 cells wide, about 1.2 km) are narrower than the coarse nodes' sample spacing, so their masks now hold every sample whose footprint touches a stripe: the water ends at the stripe edges plus up to half a sample spacing (REND-069), under the terrain's own height test.
 
-Bound tests:
+## Bound tests:
 - water_class_lake_mask_stripes: gpu_water::a_lake_node_draws_its_water_only_where_its_mask_is_wet
