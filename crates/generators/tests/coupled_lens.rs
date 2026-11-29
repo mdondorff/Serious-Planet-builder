@@ -75,7 +75,7 @@ fn the_area_lens_shows_a_river_a_coarse_tile_cannot_resolve() {
     assert!(fine.iter().any(|&p| p < max), "{fine:?}");
 }
 
-// spec: GEN-043, GEN-194
+// spec: GEN-043, GEN-194, GEN-195
 #[test]
 fn the_lens_is_a_pure_function_of_the_run_the_lens_and_the_tile() {
     let (a, b) = (maps(1), maps(1));

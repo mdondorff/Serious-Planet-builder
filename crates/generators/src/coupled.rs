@@ -754,7 +754,7 @@ mod tests {
         CoupledInput { uplift: vec![1.0e-3; z.len()], erodibility: vec![2.0e-5; z.len()], z }
     }
 
-    // spec: GEN-063
+    // spec: GEN-063, GEN-196
     #[test]
     fn a_run_on_the_stationary_uplift_keeps_the_relief_of_its_input_and_a_constant_uplift_does_not() {
         let lat = Lattice::new(24, R);
