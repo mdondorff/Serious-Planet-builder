@@ -7,8 +7,8 @@ The tool composes pictures and numbers. It picks nothing: the lead views every s
 **1. Poses.** One TOML file for all variants (the `capture-stills` format, TEST-048). Use three poses unless the item names others:
 - high: 300 km, nadir (`altitude_m = 300000`, `pitch_deg = 90`), over the item's place;
 - mid: 30 km, oblique, 30 degrees below the horizon, the camera `back_m = 51962` behind the place (heading toward it);
-- low: an owner frame (read its path file, do not round), the owner's pose in the sprint file or the item.
-The sun is fixed in the file (10 degrees elevation from azimuth 315, the fly1126 convention); the same file serves every variant.
+- low: an owner frame: its place, altitude, heading and pitch as read from the owner's frame (path file or sprint file; do not round).
+The sun is fixed in the file by `sun_local_hours` and `sun_declination_deg`, solved for the anchor so that it stands 10 degrees up from azimuth 315 (the fly1126 convention; copy the pair from `poses-top300.toml` of the E3 compare and change it only with the place); the same file serves every variant.
 
 **2. Variants.** The first is the reference (main's code, no switches); every sheet's diff panel is against it.
 ```
@@ -18,7 +18,7 @@ cargo xtask look-compare --poses poses.toml --size 2560x1440 --seed 14 \
 ```
 - Name a binary for every variant (the pinned build) when the switches live in one binary; leave `--bin` out to build this checkout's.
 - `--crops DIR` adds the step rows of that variant's crop store (peak, mid and low crops: the same cells for every variant); `--scale M` sets the metres at which the step tint saturates (200 for a base-to-S0 step, 50 for a final-to-S0 step).
-- One heavy job at a time (the command takes the slot); not while the owner has `cargo xtask quiet` on.
+- One heavy job at a time (the command takes the slot); not while the owner has `cargo xtask quiet` on; a switch row gets `look-compare` once per generation (routing rule 11 caps unreviewed generations at two per look item)
 
 **3. Report.** Output: `target/review/look-compare/<run>/` with `sheet-<pose>.png`, `index.md`, `steps/<variant>/`. Open every sheet before you send it.
 - Write what you see as readings ("my reading, not measured"); state the index's numbers as numbers.

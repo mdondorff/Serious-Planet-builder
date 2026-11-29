@@ -81,7 +81,12 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
                 let cur = o.variants.last_mut().ok_or(format!("{a} comes before any --variant ({USAGE})"))?;
                 match a.as_str() {
                     "--bin" => cur.bin = v,
-                    "--what" => cur.what = v,
+                    "--what" => {
+                        if v.chars().any(char::is_control) {
+                            return Err(format!("--what is one line ({USAGE})"));
+                        }
+                        cur.what = v;
+                    }
                     "--crops" => cur.crops = v,
                     "--env" => {
                         let (k, val) = v.split_once('=').ok_or(format!("--env wants KEY=VALUE, not `{v}` ({USAGE})"))?;
@@ -192,18 +197,36 @@ fn exe_name() -> &'static str {
     }
 }
 
-/// Runs the command: the stills of each variant one after another (one heavy slot for the whole run, taken by `main`), the step rows, then the sheets and `index.md`.
-pub fn run_cmd(root: &Path, args: &[String]) -> Res {
-    let o = parse(args)?;
+/// The files the command names, relative paths read from `root` (the commands run there): the pose file and each named binary must exist.
+pub fn check_files(root: &Path, o: &Opts) -> Res {
     for v in &o.variants {
-        if !v.bin.is_empty() && !Path::new(&v.bin).is_file() {
+        if !v.bin.is_empty() && !root.join(&v.bin).is_file() {
             return Err(format!("variant {}: the binary {} does not exist", v.name, v.bin));
         }
     }
-    if !Path::new(&o.poses).is_file() {
+    if !root.join(&o.poses).is_file() {
         return Err(format!("--poses {}: no such file", o.poses));
     }
+    Ok(())
+}
+
+/// Runs the command: the stills of each variant one after another (one heavy slot for the whole run, taken by `main`), the step rows, then the sheets and `index.md`.
+pub fn run_cmd(root: &Path, args: &[String]) -> Res {
+    let o = parse(args)?;
+    check_files(root, &o)?;
     let out = run_dir(root, &o);
+    // a rerun into the same folder draws every picture again: nothing of an earlier run stays in a sheet
+    for sub in ["stills", "steps"] {
+        let d = out.join(sub);
+        if d.is_dir() {
+            std::fs::remove_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(&out) {
+        for e in rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("sheet-")) {
+            std::fs::remove_file(e.path()).map_err(|er| format!("{}: {er}", e.path().display()))?;
+        }
+    }
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     std::fs::write(out.join("variants.txt"), variants_text(&o)).map_err(|e| format!("{}: {e}", out.join("variants.txt").display()))?;
     let own = root.join("target/release").join(exe_name());
@@ -325,6 +348,21 @@ mod tests {
 
     // spec: BUILD-085, TEST-175
     #[test]
+    fn a_missing_binary_or_poses_file_is_refused_before_anything_runs() {
+        let root = std::env::temp_dir().join(format!("look-compare-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let o = parse(&two()).unwrap();
+        assert!(check_files(&root, &o).unwrap_err().contains("variant A: the binary old.exe does not exist"));
+        std::fs::write(root.join("old.exe"), b"x").unwrap();
+        assert!(check_files(&root, &o).unwrap_err().contains("--poses p.toml: no such file"));
+        std::fs::write(root.join("p.toml"), b"x").unwrap();
+        assert!(check_files(&root, &o).is_ok(), "relative paths are read from the root the commands run in");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: BUILD-085, TEST-175
+    #[test]
     fn what_cannot_be_compared_is_refused_with_the_reason() {
         let e = |a: &[&str]| parse(&s(a)).unwrap_err();
         assert!(e(&["--variant", "A", "--commit", "c"]).contains("--poses FILE is required"));
@@ -344,5 +382,6 @@ mod tests {
         assert!(e(&["--poses", "p", "--adapter", "gpu"]).contains("software or hardware"));
         assert!(e(&["--poses", "p", "--colour", "red"]).contains("unknown option '--colour'"));
         assert!(e(&["--poses"]).contains("needs a value"));
+        assert!(e(&["--poses", "p", "--variant", "A", "--what", "a\u{0a}b"]).contains("one line"));
     }
 }

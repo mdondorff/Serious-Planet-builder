@@ -375,7 +375,13 @@ mod tests {
             text.contains("| B | spike | - | - | `K=1` |") && text.contains("## Step sheets") && text.contains("| B | c/B |"),
             "{text}"
         );
-        assert!(text.contains("| top300 |") && text.contains("B: 100.00 % / 40.00 / 40") && text.contains("pick nothing"), "{text}");
+        assert!(
+            text.contains("| top300 |")
+                && text.contains("B: 100.00 % / 40.00 / 40")
+                && text.contains("pick nothing")
+                && !text.contains("better than"),
+            "{text}"
+        );
         assert!(write_sheets(&run, &[]).is_err());
         assert!(write_sheets(&run, &["A".to_string(), "Z".to_string()]).is_err(), "a variant with no stills folder is refused");
         let _ = std::fs::remove_dir_all(&run);

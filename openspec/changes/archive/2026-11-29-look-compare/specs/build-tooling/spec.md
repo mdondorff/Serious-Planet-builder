@@ -13,10 +13,9 @@ Detail:
 - `--adapter hardware` by default, `--size`, `--seed` and `--scale` (default 2 m) optional;
 - the step rows go to `steps/<name>/`;
 - `index.md` says how each variant was drawn and gives, per sheet and variant, the share of pixels over 8 counts, the mean and the largest difference against the first;
-- one `cargo xtask heavy` slot for the whole run, the stills one after another;
 - `variants.txt` in the run folder records each variant (what, world, binary, switches, crops);
 - a binary left out is this checkout's release build of `planet`;
-- refused, naming it: fewer than two variants, a variant with neither `--commit` nor `--store`, both of them, a name given twice, an option before the first `--variant`, `--scale` with no crops, a missing binary or poses file;
+- refused, naming it: fewer than two variants, a variant with neither `--commit` nor `--store`, both of them, a name given twice, an option before the first `--variant`, `--scale` with no crops, a missing binary or poses file, an unknown option or a malformed value;
 - the sheets and the pictures of the tool are for the lead's and the owner's eyes.
 
 #### Scenario: Two variants
