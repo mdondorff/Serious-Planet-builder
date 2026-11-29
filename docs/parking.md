@@ -20,7 +20,7 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 - M-Erosion: superseded by the epic `docs/epics/landform-erosion.md` (ADR 0131, owner, 2026-11-28); the plan draft stays in the lanes digest `review/m-erosion-plan-draft-2026-11-27.md` as reference.
 
 ## Look faults from S-Erosion-1's flight (owner, 2026-11-29; next-sprint candidates, the epic placement decided at the next sprint's open)
-- Coarse ground-colour blocks at about 300 km: large green and grey blocks with straight edges (owner image: lanes digest `review/2026-11-29-coarse-ground-blocks-300km.png`; seen before, never tracked). Candidates: GEN-074's 9 x 9 climate texels per tile (moisture, soil depth) drawn per texel, or a region-box edge (local against coarse). Read-only attribution ordered 2026-11-29.
+- Coarse ground-colour blocks at about 300 km: large green and grey blocks with straight edges (owner image: lanes digest `review/2026-11-29-coarse-ground-blocks-300km.png`; seen before, never tracked). Candidates: GEN-074's 9 x 9 climate texels per tile (moisture, soil depth) drawn per texel, or a region-box edge (local against coarse). Long-standing (owner, 2026-11-29); a sprint look fault that traces back to it is not counted against the sprint.
 - Pixelated gullies: K7's single-cell D8 trenches with one-cell levees (`k7.rs:745-751`); fix in K7 with a width law (a 2-3 cell V) that keeps the multi-layered flank streams (lanes digest `look-S-Erosion-1-E3-attribution.md`).
 - Lakes cut off at node edges: the water pass samples the lake mask on a coarse node's 32 x 32 grid (REND-065); fix in the renderer (mask at the commit's cell size, or a minimum lake node level); same note.
 

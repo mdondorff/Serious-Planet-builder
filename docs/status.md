@@ -3,7 +3,7 @@
 Forward state only (owner, 2026-10-16): open owner items, the current queue's open items, the current unanswered stop report, tracked items and quarantines. History goes to the log (`cargo xtask log`). When a change is archived the coder deletes its queue item's text (the log line is the record); when the architect answers a stop report it deletes it. A Tracked entry has at most 3 lines; a finished one is deleted (ADR 0075). Cap: 15 KB. Earlier states: git history (the M4 and M6 snapshots were deleted in #1683, owner, 2026-11-27). M8 closed 2026-10-30: `docs/archive/M8/M8-report.md`. New requirement IDs, ADR and SPIKE numbers are reserved through the lead (ADR 0120).
 
 ## Waiting for the owner
-- **S-Erosion-1 E3, your look** (by 2026-12-03): A and B flown (notes: lanes digest `look-S-Erosion-1-E3-notes-2026-11-29.md`); ADR 0132 accepted. Next: fly A against round 3's C1 and C2 once they are baked and dry-run, then answer with the base to freeze and D2.
+- **S-Erosion-1 E3, your look** (by 2026-12-03): A and B flown (notes: lanes digest `look-S-Erosion-1-E3-notes-2026-11-29.md`); ADR 0132 accepted. Round 3 is baked and dry-run (C2 passes every re-set gate, C1 fails the M1 basin gates): fly A against C1 and C2 (the sheet's round-3 section), then answer `look: E3 <A|C1|C2|neither>` and D2.
 - **Your flight on the fly1126 stores** (optional; lanes digest `flight-playbook-fly1126-2026-11-27.md`; stores and stills in `C:/DEV/SeriousPlanetData/flights/fly1126/`).
 - **/bless: `water_class_lake_mask_stripes`** (TEST-133, #1459): the first lake golden; nothing waits on it.
 - **A new global store for the default world, seed 14**: every store on disk is refused by its keys; E1 ran on the in-memory production base (VIEW-069). Its format waits for ADR 0117, which is still proposed.
@@ -13,8 +13,8 @@ Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 ## Queue (2026-11-28, sprint S-Erosion-1: `docs/milestones/S-Erosion-1.md`; epic `docs/epics/landform-erosion.md` O1)
 | Exit | Step | Lane |
 |---|---|---|
-| E2 | Round 3, then a hard stop (owner, 2026-11-29): C1 and C2, both with no strike stretch, `amp` [0.5, 1.5], `e0` [0.9, 1.1] (C1) or [0.75, 1.2] (C2); switch values in the region identity; both benches baked rivers off | explorer |
-| E3 | The owner's look: A against C1 and C2 on the 4-region bench, after the lead's dry run (routing rule 14); crusader's read-only attribution of the pixelated steps and cut-off lakes runs alongside | lead |
+| E2 | Hard stop reached after round 3 (#1731); waits for the owner's look | explorer |
+| E3 | The owner's look: A against C1 and C2 on the 4-region bench (dry-run done, 2026-11-29) | lead |
 | E4 | Promote E3's base and rivers off to main (after D2) | explorer |
 
 ## Tracked
