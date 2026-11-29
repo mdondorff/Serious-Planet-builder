@@ -14,11 +14,12 @@ Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 | Exit | Step | Lane |
 |---|---|---|
 | E2 | Hard stop reached after round 3 (#1731); waits for the owner's look | explorer |
-| E3 | The owner's look: A against C1 and C2 on the 4-region bench (dry-run done, 2026-11-29) | lead |
+| E3 | The owner's look: A against C1 and C2 on the 4-region bench (dry-run done, 2026-11-29); the flight's cut lakes, fixed in the water pass (REND-069, TEST-170, branch change/lake-mask-node), with the owner's water `/bless` | lead, crusader |
 | E4 | Promote E3's base and rivers off to main (after D2) | explorer |
 
 Side track while E3 waits (owner, 2026-11-29; not an exit row; no K5, K7, H1 or class-source change before the owner's flight). The sprint firewall (`plan --pr`) stays: its PRs are held on pushed branches and opened right after S-Erosion-1 closes (owner, 2026-11-29):
-- crusader: lakes cut off at node edges, the water pass reads the lake mask at the commit's cell size (REND-069, TEST-170; the owner's water `/bless`); then the 14 retired-term mentions and the static memos (CON-06, TEST-171).
+- crusader: F9's repro write off the frame thread (TEST-173); `gpu_preflight`'s early refusal (TEST-174). The lake fix moved into E3 (owner, 2026-11-29); the retired terms stay a warning count and the static memos wait for the close.
+- explorer: the relevance check of the tracked and parked defects (lanes digest `tracked-relevance-2026-11-29.md`), read-only.
 - spikes: `oracle_stream_smoke`'s precondition (TEST-172); then BUILD-027's 10 detail blocks.
 
 ## Tracked
