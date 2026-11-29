@@ -322,6 +322,11 @@ pub fn region_inputs_id(def: &WorldDefinition, seed: u64) -> u64 {
 /// [`region_inputs_id`] with the given stage versions (a test raises one and sees the id move).
 pub fn region_inputs_id_for(def: &WorldDefinition, seed: u64, versions: &[(&str, u32)]) -> u64 {
     let mut h = class_inputs_key(def, seed) ^ def.hash();
+    // SPIKE (E2 round 3): the spike switches of the base are part of the identity (0 while they are off)
+    let spike = planet_generators::classes::spike_identity();
+    if spike != 0 {
+        h = (h ^ spike).wrapping_mul(0x0000_0100_0000_01b3);
+    }
     for (_, v) in versions {
         h = (h ^ u64::from(*v)).wrapping_mul(0x0000_0100_0000_01b3);
     }

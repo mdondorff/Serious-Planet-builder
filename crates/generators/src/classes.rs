@@ -53,31 +53,70 @@ const GRADIENT_STEP: f64 = 0.004;
 /// The land depth of the coastal line the Andean arcs follow (GEN-094).
 const COAST_LINE_DEPTH: f64 = 0.10;
 /// The belt term's amplitude in metres (GEN-096; 5500 m in the first start values, raised because the belts are now cut into segments of lower height).
-/// SPIKE (E2, spike/erosion-input-sanity, never merged): `PLANET_SPIKE_BELT_LO` (belt amplitude modulation at 25-100 km, the lowest factor; 1 = off), `PLANET_SPIKE_BELT_HI` (the highest factor, default 1) and `PLANET_SPIKE_STRIKE_S` (the ridged band's
-/// stretch along the strike; 1 = off).
-fn spike_params() -> (f64, f64, f64) {
-    static P: std::sync::OnceLock<(f64, f64, f64)> = std::sync::OnceLock::new();
+/// SPIKE (E2, spike/erosion-input-sanity, never merged). The belt modulation field (25-100 km) scales two terms by separate ranges: the ridged band's amplitude by `[amp_lo, amp_hi]` and the belt
+/// term of e0 by `[e0_lo, e0_hi]`; the strike stretch of the ridged band is `s`. Env: `PLANET_SPIKE_AMP_LO` and `_HI`, `PLANET_SPIKE_E0_LO` and `_HI` (each falls back to `PLANET_SPIKE_BELT_LO` and `_HI`,
+/// round 1 and 2's single range, then to 1) and `PLANET_SPIKE_STRIKE_S` (1 = off). All 1: the code is today's main.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpikeParams {
+    pub amp: (f64, f64),
+    pub e0: (f64, f64),
+    pub stretch: f64,
+}
+
+fn spike_params() -> SpikeParams {
+    static P: std::sync::OnceLock<SpikeParams> = std::sync::OnceLock::new();
     *P.get_or_init(|| {
-        let g = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
-        (g("PLANET_SPIKE_BELT_LO"), g("PLANET_SPIKE_STRIKE_S"), g("PLANET_SPIKE_BELT_HI"))
+        let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok());
+        let either = |a: &str, b: &str| get(a).or_else(|| get(b)).unwrap_or(1.0);
+        SpikeParams {
+            amp: (either("PLANET_SPIKE_AMP_LO", "PLANET_SPIKE_BELT_LO"), either("PLANET_SPIKE_AMP_HI", "PLANET_SPIKE_BELT_HI")),
+            e0: (either("PLANET_SPIKE_E0_LO", "PLANET_SPIKE_BELT_LO"), either("PLANET_SPIKE_E0_HI", "PLANET_SPIKE_BELT_HI")),
+            stretch: get("PLANET_SPIKE_STRIKE_S").unwrap_or(1.0),
+        }
     })
+}
+
+/// The identity word of the spike switches: 0 while every switch is off (so no key moves), a hash of the values while any is on. The region identity mixes it in, so a commit baked with other values reads
+/// `stale`, not `ready` (E2 round 3, owner 2026-11-29).
+pub fn spike_identity() -> u64 {
+    let p = spike_params();
+    if p.amp == (1.0, 1.0) && p.e0 == (1.0, 1.0) && p.stretch <= 1.0 {
+        return 0;
+    }
+    let mut h = 0x9e37_79b9_7f4a_7c15u64;
+    for v in [p.amp.0, p.amp.1, p.e0.0, p.e0.1, p.stretch] {
+        h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h | 1
 }
 
 const LAYER_BELTMOD: u64 = 0x474c_00e2;
 
-/// The belt modulation factor in `[lo, 1]` at `d`: three octaves from 100 km down to 25 km (frequencies 64, 128, 256), a smoothstep of the fBm so that ranges stand beside lower country.
-fn belt_modulation(seed: u64, d: Vec3) -> f64 {
-    let (lo, _, hi) = spike_params();
-    if lo >= 1.0 && hi <= 1.0 {
+/// The belt modulation field in `[0, 1]` at `d`: three octaves from 100 km down to 25 km (frequencies 64, 128, 256), a smoothstep of the fBm so that ranges stand beside lower country.
+fn belt_field(seed: u64, d: Vec3) -> f64 {
+    smoothstep(0.30, 0.70, 0.5 + 0.5 * fbm(seed, LAYER_BELTMOD, d, 64.0, 3))
+}
+
+fn modulation((lo, hi): (f64, f64), seed: u64, d: Vec3) -> f64 {
+    if lo == 1.0 && hi == 1.0 {
         return 1.0;
     }
-    let c = 0.5 + 0.5 * fbm(seed, LAYER_BELTMOD, d, 64.0, 3);
-    lo + (hi - lo) * smoothstep(0.30, 0.70, c)
+    lo + (hi - lo) * belt_field(seed, d)
+}
+
+/// The factor on the ridged band's amplitude.
+fn amp_modulation(seed: u64, d: Vec3) -> f64 {
+    modulation(spike_params().amp, seed, d)
+}
+
+/// The factor on the belt term of e0.
+fn e0_modulation(seed: u64, d: Vec3) -> f64 {
+    modulation(spike_params().e0, seed, d)
 }
 
 /// The warped direction with its component off the bisector plane's normal `n` scaled by `1 / s`: the noise's features grow `s` times along the strike (the margin runs in the bisector plane).
 fn stretched(w: Vec3, n: Vec3) -> Vec3 {
-    let s = spike_params().1;
+    let s = spike_params().stretch;
     if s <= 1.0 {
         return w;
     }
@@ -570,7 +609,7 @@ impl ClassSource {
         };
         let ridge = ridge_at(self.seed, t.warped);
         let e0 = (coast
-            + BELT_AMPLITUDE_M * terms.core * belt_modulation(self.seed, d) * (0.5 + 0.5 * ridge)
+            + BELT_AMPLITUDE_M * terms.core * e0_modulation(self.seed, d) * (0.5 + 0.5 * ridge)
             + 2000.0 * terms.back_arc
             + 200.0 * terms.old_margin.max(0.5 * terms.flank)
             + PLATEAU_UPLIFT_M * terms.plateau_field)
@@ -632,7 +671,7 @@ impl ClassSource {
             0.0
         } else {
             // On the mountain classes (blended by their weight) the band is x4.5 as high, ridged, and centred on its mean (GEN-098, SPIKE-101).
-            let amp = hill_amplitude_for_k(k) * (1.0 + (MOUNTAIN_BAND_SCALE - 1.0) * wm) * (1.0 + (belt_modulation(self.seed, d) - 1.0) * wm);
+            let amp = hill_amplitude_for_k(k) * (1.0 + (MOUNTAIN_BAND_SCALE - 1.0) * wm) * (1.0 + (amp_modulation(self.seed, d) - 1.0) * wm);
             let turned = turned_noise();
             let noise = if rules.is_on() {
                 self.band_noise_ruled(d, &t, turned, amp, wm, rules, point.terms.strike_axis)
