@@ -1487,7 +1487,7 @@ While baking it SHALL print at most one progress line every 10 s: the region, th
 
 Verify: A
 Status: active
-Source: owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; the smoke's feedback: progress, one `--regions` line), GEN-177, VIEW-069, CON-05
+Source: ADR 0132, GEN-193, owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; the smoke's feedback: progress, one `--regions` line), GEN-177, VIEW-069, CON-05
 
 #### Scenario: The options
 - **WHEN** the command is given `--world` alone, `--world` with `--regions`, `--seed` with `--regions`, `--seed` alone, both, neither, or an unknown option
@@ -1495,7 +1495,7 @@ Source: owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; the smoke's feedback
 
 #### Scenario: Rivers
 - **WHEN** the command is given `--rivers off`, `--rivers on`, none, or another word
-- **THEN** the bake (GEN-177) has rivers off, on, on, or the command fails with the usage line; a region is `ready` only for the mode asked, so one baked with the other mode is `stale` and is baked again
+- **THEN** the bake (GEN-177) has rivers off, on, off (GEN-193), or the command fails with the usage line; a region is `ready` only for the mode asked, so one baked with the other mode is `stale` and is baked again
 
 #### Scenario: The plan
 - **WHEN** the file is empty, names no region of `--name`, or holds a box `check_box` refuses anywhere in it (also with `--name` naming another box)
@@ -1503,12 +1503,11 @@ Source: owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; the smoke's feedback
 
 #### Scenario: The printed command
 - **WHEN** the last region is baked or skipped
-- **THEN** one line is printed: `editor` with the world (`--world F` or `--seed N`), `--items` when given and `--regions FILE`, without `--commit`, each path quoted when it holds a space, and `--rivers` with its mode when the mode is not the default
+- **THEN** one line is printed: `editor` with the world (`--world F` or `--seed N`), `--items` when given and `--regions FILE`, without `--commit`, each path quoted when it holds a space, and `--rivers on` when the mode is on (off is the default)
 
 #### Scenario: Progress
 - **WHEN** a bake reports its steps (the base lattice, the solve and hydrology, each L tile)
 - **THEN** no line comes in the first 10 s or within 10 s of the last; a line names the region, the step (`L tiles k/n`), the percent done (the steps weighted by their measured shares) and the time left (the tiles' rate once a tile is done, else the elapsed time over the done fraction, else `unknown`)
-
 ### Requirement: BUILD-079 spec-lint checks the epic files
 `spec-lint` SHALL check every `docs/epics/*.md` (ADR 0131): at most 4,096 bytes; the labels `Created`, `Status`, `Vision`, `Unlocks`, `Directions`, `Non-goals` and `Exit signal`; a `Status` starting `draft`, `active`, `done` or `dropped`; a `## Target outcomes` table whose `State` is `open`, `in <M>`, `done (<M>)` or `dropped (<why>)`.
 An exit row of the active sprint whose Item starts `[<epic> O<n>]` SHALL name an active epic whose outcome is `in <M>`, and an outcome `in <M>` SHALL have the active sprint `<M>` with that link.

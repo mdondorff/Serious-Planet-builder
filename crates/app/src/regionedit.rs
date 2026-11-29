@@ -695,11 +695,11 @@ mod tests {
             "the agreed open line: no --commit"
         );
         assert!(r.open_command("none").is_err());
-        // spec: VIEW-079, TEST-168: the editor started with `--rivers off` reads a commit made with rivers as stale, and its open line names the mode
-        r.world.rivers = false;
+        // spec: VIEW-079, TEST-168, TEST-169: the editor started with `--rivers on` reads a commit made in the default mode (rivers off) as stale, and its open line names the mode
+        r.world.rivers = true;
         r.refresh_states();
         assert_eq!(r.state_of("land", id), Some(RegionState::Stale));
-        assert!(r.open_command("land").unwrap().ends_with(" --rivers off"), "{}", r.open_command("land").unwrap());
+        assert!(r.open_command("land").unwrap().ends_with(" --rivers on"), "{}", r.open_command("land").unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
