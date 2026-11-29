@@ -343,14 +343,17 @@ pub fn body_exits(body: &str) -> String {
     body.lines().filter_map(|l| l.trim().strip_prefix("Exit:")).map(str::trim).collect::<Vec<_>>().join(" ")
 }
 
-/// The arguments of `--pr`: the title (plus the exits a `--body-file` names on `Exit:` lines), the branch and the changed paths (given, or one per line of `--files`).
-pub fn parse_pr_args(args: &[String], read: &dyn Fn(&str) -> Res<String>) -> Res<(String, Option<String>, Vec<String>)> {
+/// The arguments of `--pr`: the title (plus the exits a `--body-file` names on `Exit:` lines), the branch, the changed paths (given, or one per line of `--files`)
+/// and the unified diff of the PR's Rust files (`--diff-file`, empty without it; the side-track route reads the constants it changes, BUILD-086).
+pub fn parse_pr_args(args: &[String], read: &dyn Fn(&str) -> Res<String>) -> Res<(String, Option<String>, Vec<String>, String)> {
     let mut it = args.iter();
     let mut title = it.next().ok_or("--pr needs the PR title")?.clone();
     let mut branch = None;
     let mut paths = Vec::new();
+    let mut diff = String::new();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--diff-file" => diff = read(it.next().ok_or("--diff-file needs a file")?)?,
             "--branch" => branch = Some(it.next().ok_or("--branch needs a name")?.clone()),
             "--body-file" => {
                 let exits = body_exits(&read(it.next().ok_or("--body-file needs a file")?)?);
@@ -366,19 +369,19 @@ pub fn parse_pr_args(args: &[String], read: &dyn Fn(&str) -> Res<String>) -> Res
             p => paths.push(p.to_string()),
         }
     }
-    Ok((title, branch, paths))
+    Ok((title, branch, paths, diff))
 }
 
 /// `plan --pr TITLE [--branch B] [--body-file F] [--files F] [--] PATH...`: the R/P firewall and the overdue rule for one PR (BUILD-074); without an active sprint file (the old form, a draft) it checks nothing.
 pub fn pr_check(root: &Path, args: &[String]) -> Res {
-    let (title, branch, paths) = parse_pr_args(args, &|f| std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}")))?;
+    let (title, branch, paths, diff) = parse_pr_args(args, &|f| std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}")))?;
     let cur = pick_current(milestone_files(root)?)?;
     let Some((name, text)) = cur.active.filter(|(_, t)| sprintfile::is_sprint_file(t)) else {
         println!("plan --pr: no active sprint file (the old milestone form, or a draft): no firewall check");
         return Ok(());
     };
     let s = sprintfile::parse(&text).map_err(|e| format!("docs/milestones/{name}.md: {e}"))?;
-    let errs = sprintfile::pr_errors(&name, &s, &title, branch.as_deref(), &paths, sprintfile::today());
+    let errs = sprintfile::pr_errors(&name, &s, &title, branch.as_deref(), &paths, &diff, sprintfile::today());
     if errs.is_empty() {
         println!("plan --pr: `{title}` passes {name}'s firewall ({} paths)", paths.len());
         Ok(())
@@ -391,11 +394,9 @@ pub fn pr_check(root: &Path, args: &[String]) -> Res {
 pub fn run(root: &Path, args: &[String]) -> Res {
     match args.first().map(String::as_str) {
         Some("--pr") => return pr_check(root, &args[1..]),
-        Some(other) => {
-            return Err(format!(
-                "plan: unknown argument `{other}` (usage: plan [--pr TITLE [--branch B] [--body-file F] [--files F] PATH...])"
-            ))
-        }
+        Some(other) => return Err(format!(
+            "plan: unknown argument `{other}` (usage: plan [--pr TITLE [--branch B] [--body-file F] [--files F] [--diff-file F] PATH...])"
+        )),
         None => {}
     }
     let cur = pick_current(milestone_files(root)?)?;
@@ -577,7 +578,7 @@ mod tests {
                 other => Err(format!("{other}: not found")),
             }
         };
-        let (t, b, p) = parse_pr_args(
+        let (t, b, p, _) = parse_pr_args(
             &a(&["tidy", "--branch", "change/x", "--body-file", "body.md", "--files", "paths.txt", "--", "docs/y.md"]),
             &files,
         )
