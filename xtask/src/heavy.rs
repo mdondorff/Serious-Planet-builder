@@ -856,7 +856,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // spec: BUILD-081
+    // spec: BUILD-081, BUILD-026
     #[test]
     fn a_queued_exclusive_run_blocks_later_ordinary_jobs_so_it_is_not_starved() {
         let d = dir("starve");
