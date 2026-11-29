@@ -809,7 +809,7 @@ mod tests {
         assert!(checked > lat.len() / 5, "the check covers the land: {checked} cells");
     }
 
-    // spec: GEN-063
+    // spec: GEN-063, GEN-196
     #[test]
     fn a_world_without_sea_has_one_outlet_and_it_and_the_pits_get_no_uplift() {
         let lat = Lattice::new(12, R);
@@ -833,7 +833,7 @@ mod tests {
         }
     }
 
-    // spec: GEN-063
+    // spec: GEN-063, GEN-196
     #[test]
     fn the_stationary_uplift_is_deterministic_and_zero_at_sea_and_outlets() {
         let lat = Lattice::new(12, R);

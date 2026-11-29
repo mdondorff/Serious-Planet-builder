@@ -60,7 +60,7 @@ fn the_height_lens_puts_sea_at_the_cold_end_and_land_by_height() {
     assert!(land.iter().any(|&v| v > -20.0), "land is lifted off the cold end by its height");
 }
 
-// spec: GEN-043
+// spec: GEN-043, GEN-194
 #[test]
 fn the_area_lens_shows_a_river_a_coarse_tile_cannot_resolve() {
     let m = maps(1);
@@ -75,7 +75,7 @@ fn the_area_lens_shows_a_river_a_coarse_tile_cannot_resolve() {
     assert!(fine.iter().any(|&p| p < max), "{fine:?}");
 }
 
-// spec: GEN-043
+// spec: GEN-043, GEN-194
 #[test]
 fn the_lens_is_a_pure_function_of_the_run_the_lens_and_the_tile() {
     let (a, b) = (maps(1), maps(1));
@@ -87,7 +87,7 @@ fn the_lens_is_a_pure_function_of_the_run_the_lens_and_the_tile() {
     assert_ne!(lens_version_word(&a, CoupledLens::Height), lens_version_word(&maps(2), CoupledLens::Height));
 }
 
-// spec: GEN-043
+// spec: GEN-043, GEN-195
 #[test]
 fn the_lens_field_changes_only_the_climate_and_the_mesh_key() {
     let m = maps(7);
@@ -111,7 +111,7 @@ fn the_lens_field_changes_only_the_climate_and_the_mesh_key() {
     assert_ne!(mesh_key_field(&lensed, &TangentWarp, t, 8, R), mesh_key_field(&other, &TangentWarp, t, 8, R));
 }
 
-// spec: GEN-043
+// spec: GEN-043, GEN-195
 #[test]
 fn a_stamp_stage_that_passes_a_tile_through_does_not_hide_the_lens_from_the_mesh_key() {
     use planet_generators::chain::with_stamps;

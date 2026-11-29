@@ -426,7 +426,7 @@ fn spread(n: usize) -> Vec<Vec3> {
         .collect()
 }
 
-// spec: GEN-064
+// spec: GEN-064, GEN-198
 #[test]
 fn the_hill_band_only_lifts_land_stays_within_its_largest_amplitude_and_is_zero_at_the_coast() {
     let (mut land, mut lifted) = (0, 0);
@@ -448,7 +448,7 @@ fn the_hill_band_only_lifts_land_stays_within_its_largest_amplitude_and_is_zero_
     assert!(std::hint::black_box(highest) <= MAX_ELEVATION_M, "the clamp needs no raising");
 }
 
-// spec: GEN-064
+// spec: GEN-064, GEN-197
 #[test]
 fn the_hill_band_is_larger_in_mountain_country_than_on_the_plains() {
     let (mut plains, mut np, mut ranges, mut nr) = (0.0f64, 0usize, 0.0f64, 0usize);
@@ -501,7 +501,7 @@ fn the_hill_band_moves_gently_over_a_hundred_metres_which_a_finer_octave_would_n
 }
 
 // spec: GEN-104
-// spec: GEN-064
+// spec: GEN-064, GEN-197
 #[test]
 fn the_landform_driver_is_the_range_zone_strength_and_pinned() {
     let dirs = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.36, -0.48, 0.8), Vec3::new(-0.6, 0.64, 0.48)];
