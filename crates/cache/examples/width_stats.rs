@@ -102,6 +102,7 @@ fn main() {
         inputs_id: class_inputs_key(&def, seed),
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
+        rivers: true,
     };
     let front = region_front(&spec, &base, &climate).unwrap_or_else(|e| panic!("the region front: {e}"));
     // The burnt line is the channel's points in L cells; each step's length is its metres, its width the law's `7.2 sqrt(Q)` at the discharge of the step's first point (m3/s).

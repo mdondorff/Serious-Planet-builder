@@ -103,6 +103,7 @@ fn main() {
         inputs_id: class_inputs_key(&def, seed),
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
+        rivers: true,
     };
     let front = region_front(&spec, &base, &climate).unwrap_or_else(|e| panic!("the region front: {e}"));
     println!("{name}: regional solve and H1 done ({:.1} s)", t0.elapsed().as_secs_f64());
