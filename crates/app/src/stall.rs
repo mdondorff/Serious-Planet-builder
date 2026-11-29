@@ -370,6 +370,11 @@ mod tests {
         p.exclude(Duration::from_millis(1_100));
         let s = p.end_at(now).expect("1,000 ms of real frame work is a stall whatever the capture took");
         assert_eq!(s.frame, Duration::from_millis(1_000));
+        assert!(
+            s.phases.iter().any(|(name, d)| name.contains("repro files") && *d == Duration::from_millis(1_100)),
+            "the report still names the capture's phase with its time: {:?}",
+            s.phases
+        );
         // The next frame starts clean: nothing stays excluded.
         p.begin();
         let (mut q, now) = probe_with(&[("plan", 1_200)], 1_200);
