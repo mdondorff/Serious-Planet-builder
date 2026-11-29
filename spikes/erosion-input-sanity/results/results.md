@@ -10,7 +10,7 @@ Falsifier: M1 closed basins above 10 % or p95 depth above 200 m in every round, 
 Code location: `spike/erosion-input-sanity` (round 3 tip 6a173f81f; rounds 1 and 2 at 534f84ab9): `crates/cache/examples/window_dump.rs` (base and S0 on the L grid, crop stores), `crates/cache/examples/width_stats.rs`, the switches `PLANET_SPIKE_BELT_LO`, `PLANET_SPIKE_BELT_HI`, `PLANET_SPIKE_STRIKE_S` in `crates/generators/src/classes.rs`; measures in `raw/measure.py`
 Time box: 2 rounds or 2.5 lane-days
 
-# E2: mountain input sanity, rounds 1 and 2 (parked at the two-round cap, 2026-11-29)
+# E2: mountain input sanity, rounds 1 to 3 (round 3 is the hard stop, 2026-11-29)
 Status: round 3 done (hard stop, owner 2026-11-29); rounds 1 and 2 parked at the two-round cap (DEC explorer-1: A). No candidate is named the winner: the owner picks at E3, and the pick may be main with rivers off.
 
 ## Method
@@ -65,7 +65,7 @@ Status: round 3 done (hard stop, owner 2026-11-29); rounds 1 and 2 parked at the
 `cargo xtask look-sheet RUN --against DEFAULTS` and `--steps` on the crop stores (`peak`, `mid`, `low` of 128 L cells, chosen on main's S0): `target/review/look/b1-*` and `b2-*` of the lane's worktree; the base and S0 stages only (the chain's later stages do not exist on main). `images/` holds the M1 and R1h peak crops of both rounds against main.
 
 ## Open
-- Rivers on against off on R1h and the valley crop: after E1's `--rivers` (#1717).
+- Rivers on against off on R1h: done, `docs/milestones/S-Erosion-1/e2-r1h-valley-rivers-on-off.png` and `raw/rivers-r1h-alpine.txt` (merged 0a4f6fd68).
 - Not measured: the final surface after K7 (the 10 km relief bar reads S0 here).
 - Channel widths (ADR 0132's claim 3): `raw/width-r1h.txt`.
 

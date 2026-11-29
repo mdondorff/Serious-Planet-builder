@@ -14,11 +14,11 @@ Candidates, strike stretch off: C1 `amp` [0.5, 1.5], `e0` [0.9, 1.1]; C2 `amp` [
 | look: sheets and flight | look | the owner's sheets and flight (2026-12-02) | - | not judged | not judged | open |
 
 - M1 10 km relief p50, reported only: main 2399 m, C1 2212 m (-8 %), C2 2110 m (-12 %).
-- Rounds 1 and 2 (b1, b2, strike stretch on) under the earlier bars: CV passed; closed basins (17.7 % and 36.2 %) and R1h relief (-16 to -37 %) missed; b1's p95 basin depth was 1283 m.
+- Rounds 1 and 2 (b1, b2, strike stretch on) under the earlier bars: CV passed; closed basins (17.7 % and 36.2 %) and R1h relief (-16 to -37 %) missed; b1's p95 basin depth was 1283 m. Under the re-set gates they also fail p95 basin depth and R1h relief.
 - Look attribution: the crops (`images/round3-*`, hillshade of S0, 128 cells) carry no ground colour, so none of their differences traces to the parked coarse ground-colour blocks; the 300 km colour look is not in them. In M1's C1 and C2 crops faint horizontal banding shows that main's lacks; not measured.
 - Windows: only R1h is seed 14; M1, R3a, R3b and F1 are seed 15, so the seed 14 flight sees R1h only.
 - Measures are S0 on the five windows (the final surface after K7 is not measured).
 
-## What stays on the tag
+## What stays on the spike branch
 - The spike switches (`PLANET_SPIKE_AMP_LO/HI`, `_E0_LO/HI`, `_STRIKE_S`, in the region identity), `window_dump`, `width_stats`, `commit_ground`; nothing is ported to main.
-- Benches baked rivers off: `digest/sprints/S-Erosion-1-c1/` and `-c2/` from the pinned build `e2-round3`.
+- Benches baked rivers off: `digest/sprints/S-Erosion-1-c1/` and `-c2/` from the pinned build in the worktree `.claude/worktrees/e2-round3`; do not prune it before the owner's look.
