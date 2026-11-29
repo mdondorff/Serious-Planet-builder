@@ -17,6 +17,7 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
   - the full rewrite of `docs/routing.md` and the `CLAUDE.md` folding (plan item 9);
   - the skills `/record` and `/defect-ladder`;
   - `plan`'s checks left out of BUILD-074: a criterion's date set against the exit's first ledger row, A2 (unprefixed owner messages change nothing), the capped-row limit while three decisions are open, a closed spike without a `Decision:` line.
+- Look-compare tool (owner, 2026-11-29: keep explorer's E3 compare as a repeatable tool; lanes digest `look-S-Erosion-1-E3-compare/index.md`): an xtask command (the lead's recommendation) that renders the same pose files for N variants (binary, commit, switches) through `test-render --scene capture-stills`, composes one side-by-side sheet per scene (high: 300 km nadir; mid: 30 km oblique; low: an owner frame) with a diff panel against the first variant, and step sheets per variant with a scale option on `look-sheet`; plus a short skill for picking poses and writing the index (readings only, no pick, the colour-block rule). Replaces the lane's ad-hoc scripts. Trigger: the next sprint's open (a `change/*` PR, held by the firewall now).
 - M-Erosion: superseded by the epic `docs/epics/landform-erosion.md` (ADR 0131, owner, 2026-11-28); the plan draft stays in the lanes digest `review/m-erosion-plan-draft-2026-11-27.md` as reference.
 
 ## Look faults from S-Erosion-1's flight (owner, 2026-11-29; next-sprint candidates, the epic placement decided at the next sprint's open)
