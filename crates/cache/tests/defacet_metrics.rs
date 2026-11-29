@@ -167,7 +167,12 @@ fn the_absolute_chord_share_cannot_be_angle_invariant_and_is_reported_only() {
 #[test]
 fn a_round_window_has_no_axis_and_the_lattice_pull_reads_it_zero() {
     // numerics review: atan2(0, 0) = 0 would read a bowl as lattice-aligned
-    let bowl: Vec<f64> = (0..N * N).map(|k| ((k % N) as f64 - 128.0).powi(2) + ((k / N) as f64 - 128.0).powi(2)).collect();
+    let bowl: Vec<f64> = (0..N * N)
+        .map(|k| {
+            let (dx, dy) = ((k % N) as f64 - 128.0, (k / N) as f64 - 128.0);
+            dx * dx + dy * dy
+        })
+        .collect();
     let case = Case {
         angle_deg: 0.0,
         profile: Profile::V,
