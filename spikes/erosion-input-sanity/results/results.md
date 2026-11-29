@@ -1,12 +1,17 @@
 Opened: 2026-11-28
-Question: does a belt amplitude modulation at 25-100 km plus a strike stretch of the ridged band give M1's mountain base ranges and valleys (5 km relief CV >= 0.30, closed basins <= 10 %, p95 depth <= 200 m) without losing 10 km relief on R1h, R3b, R3a and F1 (within 10 %)?
-Why it matters: S-Erosion-1 E2, landform-erosion outcome O1; rivers-off bakes make the base the only source of mountain structure.
-Time box: 2 rounds or 2.5 lane-days.
-Success criteria: the three num bars of the E2 row, on the five windows, S0 level.
-Fallback if it fails: report the bars missed and the stage that causes them.
-Code location: `spike/erosion-input-sanity`: `crates/cache/examples/window_dump.rs` (base and S0 on the L grid, crop stores), `crates/cache/examples/width_stats.rs`, the switches `PLANET_SPIKE_BELT_LO`, `PLANET_SPIKE_BELT_HI`, `PLANET_SPIKE_STRIKE_S` in `crates/generators/src/classes.rs`; measures `raw/measure.py` (SPIKE-140's rules).
+Exit: S-Erosion-1 E2 (mode P)
+Question: does a belt amplitude modulation at 25-100 km plus a strike stretch of the ridged band give M1's mountain base ranges and valleys without losing 10 km relief elsewhere?
+Hypothesis: modulating the belt and band amplitude at 25-100 km and stretching the ridged band along the margin raises M1's 5 km relief CV to at least 0.30, lowers its S0 closed basins to at most 10 % (p95 depth at most 200 m), and leaves R1h, R3b, R3a and F1's 10 km relief within 10 % of main
+Constraints: spike branch only (`spike/erosion-input-sanity`); no change on main; two rounds; windows M1, R1h, R3b, R3a, F1; S0 level (no final surface)
+Out of scope: rivers on against off (needs E1's `--rivers`), tectonics, C2 upsampling, the K5 drainage fix
+Evaluation (quantitative): M1 5 km relief CV, M1 S0 closed-basin share and p95 depth, 10 km relief p50 and p95 on R1h, R3b, R3a, F1 (`raw/measure.py`, SPIKE-140's rules)
+Evaluation (visual): `look-sheet --against` and `--steps` on the crop stores (peak, mid, low), `images/`
+Falsifier: M1 closed basins above 10 % or p95 depth above 200 m in every round, or R1h's 10 km relief more than 10 % under main
+Code location: `spike/erosion-input-sanity` (tip 534f84ab9): `crates/cache/examples/window_dump.rs` (base and S0 on the L grid, crop stores), `crates/cache/examples/width_stats.rs`, the switches `PLANET_SPIKE_BELT_LO`, `PLANET_SPIKE_BELT_HI`, `PLANET_SPIKE_STRIKE_S` in `crates/generators/src/classes.rs`; measures in `raw/measure.py`
+Time box: 2 rounds or 2.5 lane-days
 
-# E2: mountain input sanity, rounds 1 and 2 (status 2026-11-29)
+# E2: mountain input sanity, rounds 1 and 2 (parked at the two-round cap, 2026-11-29)
+Status: parked at 2 rounds (lead, DEC explorer-1: A). No variant is named the winner: the owner picks at E3, and the pick may be main with rivers off. A third round (the modulation alone, or a drained base) is the owner's order, not the lane's.
 
 ## Method
 - Windows: R1h (face 1, seed 14), M1, R3a, R3b, F1 (seed 15; `xtask/src/rivergate.rs`), margin 200, 8,160 x 8,160 L cells of 101.8 m, counted over the inner 4,960 cells.
@@ -33,27 +38,33 @@ Code location: `spike/erosion-input-sanity`: `crates/cache/examples/window_dump.
 - The gate cell states 0.11, 22.3 %, 536 m for M1 (SPIKE-140: three 100 km squares, GEN-140 off, an older chain run); this run is the whole 505 km box on today's main. The gate stays as written (D1).
 - The CV is only meaningful for windows without sea (M1, F1): in R1h, R3a and R3b the sea cells have zero relief.
 
-## Rounds
-| Window | Variant | CV (S0) | Closed basins | Depth p95 | 10 km relief p50 / p95 | against main |
+## Rounds, side by side with main (S0)
+| Bar (E2 row) | Window | main | b1 | b2 | b1 result | b2 result |
 |---|---|---|---|---|---|---|
-| M1 | b1 | 0.383 | 17.7 % | 1283 m | 1416 / 2581 m | p50 -41 % |
-| M1 | b2 | 0.427 | 36.2 % | 1533 m | 1812 / 3513 m | p50 -24 % |
-| R1h | b1 | 0.758 | 6.3 % | 126 m | 329 / 810 m | p50 -24 %, p95 -37 % |
-| R1h | b2 | 0.807 | 5.9 % | 111 m | 361 / 1012 m | p50 -16 %, p95 -21 % |
-| R3a, R3b, F1 | b1, b2 | = main | = main | = main | = main | 0 (no belt in these windows) |
+| 5 km relief CV >= 0.30 | M1 | 0.136 | 0.383 | 0.427 | pass | pass |
+| closed basins <= 10 % of land | M1 | 25.2 % | 17.7 % | 36.2 % | miss | miss |
+| p95 basin depth <= 200 m | M1 | 584 m | 1283 m | 1533 m | miss | miss |
+| 10 km relief within 10 % of main | R1h p50 | 432 m | 329 m (-24 %) | 361 m (-16 %) | miss | miss |
+| 10 km relief within 10 % of main | R1h p95 | 1277 m | 810 m (-37 %) | 1012 m (-21 %) | miss | miss |
+| 10 km relief within 10 % of main | R3a, R3b, F1 | 44 / 79 / 64 m p50 | = main | = main | pass | pass |
 
-Bars (E2 row): CV >= 0.30 passes in b1 and b2. Closed basins <= 10 % and p95 <= 200 m fail in both (b1 17.7 % and 1283 m, b2 36.2 % and 1533 m; main 25.2 % and 584 m). R1h's relief within 10 % of main fails in both (p50 -24 and -16 %).
+- Main misses the first two bars by itself (0.136, 25.2 %, 584 m); that is what E2 was opened on.
+- b1's p95 basin depth is 1283 m against main's 584 m, and b2's 1533 m: the variants deepen the worst basins on M1.
+- R1h loses 10 km relief in both variants, 16 to 37 %.
+- The missed bars: closed basins and p95 depth in both variants; R1h relief in both.
+- b1: factor 0.35 to 1 (mean about 0.67), stretch 2.5. b2: factor 0.55 to 1.45, stretch 4.
+- R3a, R3b and F1 have no belt, so every number is identical to main.
 
-## Reading
-- The modulation gives the hierarchy (CV 0.13 to 0.38-0.43) and the stretch aligns the ridges (the sheets' B rows, `images/`).
-- Closed basins get worse with the amplitude and the stretch: b2 (higher peaks, stronger stretch) 36 % against main's 25 %. A likely cause (not isolated: no run with the modulation or the stretch alone): ridges lengthened along the strike close their valleys at the ends, and M1 has no sea in its window, so every enclosed low is a basin.
-- Neither lever drains the base: 62-64 % of M1's base is closed land in every variant (main 61.7 %). K5 and the drains remove 59 % of that area on main, 72 % in b1 and 42 % in b2 (SPIKE-140: 64 %).
-- R1h's relief falls in both variants although b2's factor is meant to average 1 (b1's averages 0.67): the factor reaches R1h's belt through the amplitude, and the cause of the remaining 16 % loss is not isolated.
-- The stage that makes the pits is the base (routing rule 10): a variant that changes only the amplitude and the planform cannot reach <= 10 % basins; that needs the base to drain (carve time or uplift in belt cores, or a conditioned base) and is not in E2's two levers.
+## Upstream finding
+- 62-64 % of M1's base land is in closed basins in every variant (main 61.7 %, b1 64.0 %, b2 62.4 %), so the basin bars depend on the base's drainage, not on the two levers.
+- The basin share in S0 is what K5 and the drains leave of the base's pits: they remove 59 % of the basin area on main, 72 % in b1 and 42 % in b2 (SPIKE-140: 64 %).
+- A fix belongs at the stage that makes the pits (the base's noise, or K5's carve and uplift in belt cores), not in the amplitude or the planform of the ridges.
+- Not isolated (no run with the modulation or the stretch alone): which of the two raises the basin share and the depth in b2.
 
 ## Sheets
-`cargo xtask look-sheet RUN --against DEFAULTS` and `--steps` on the crop stores (`peak`, `mid`, `low` of 128 L cells, chosen on main's S0): `target/review/look/b1-*`, `b2-*`; the base and S0 stages only (the chain's later stages do not exist on main). `images/` holds the M1 and R1h peak crops of both rounds against main.
+`cargo xtask look-sheet RUN --against DEFAULTS` and `--steps` on the crop stores (`peak`, `mid`, `low` of 128 L cells, chosen on main's S0): `target/review/look/b1-*` and `b2-*` of the lane's worktree; the base and S0 stages only (the chain's later stages do not exist on main). `images/` holds the M1 and R1h peak crops of both rounds against main.
 
 ## Open
-- Rivers on against off on R1h and the valley crop: after E1's `--rivers`.
+- Rivers on against off on R1h and the valley crop: after E1's `--rivers` (#1717).
 - Not measured: the final surface after K7 (the 10 km relief bar reads S0 here).
+- Channel widths (ADR 0132's claim 3): `raw/width-r1h.txt`.

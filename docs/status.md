@@ -9,11 +9,17 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-11-28: no active sprint; S-Region-Authoring closed, owner, 2026-11-28; draft `docs/milestones/M-E1.md` waits for the owner)
+## Queue (2026-11-28, sprint S-Erosion-1: `docs/milestones/S-Erosion-1.md`; epic `docs/epics/landform-erosion.md` O1)
 | Exit | Step | Lane |
 |---|---|---|
+| E1 | Keys and `--rivers` merged (#1717); next: `editor --regions FILE --rivers on` or `off`, so E3 opens rivers-off regions; the bench `lanes/digest/sprints/S-Erosion-1-regions.toml` is baked before E3 | crusader |
+| E2 | Parked at 2 rounds (`docs/milestones/S-Erosion-1/E2-record.md`; ADR 0132 proposed, #1720); the R1h rivers on/off crop goes into the record | explorer |
+| E3 | The owner's look on 2026-12-03 (main or b1, rivers off), a sheet dry-run by the lead first (routing rule 14) | lead |
+| E4 | Promote E3's base and rivers off to main (after D2) | explorer |
+| E5 | Epic checks in `spec-lint`, `plan`, `archive-milestone` (BUILD-079, TEST-167) | crusader |
 
 ## Tracked
+- **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill hit on main 8d870687b and on #1717 under E2's five-window dumps; 72-84 s alone. Each further hit adds to the count, with no limit change.
 - **Editor close is slow at times** (owner, 2026-11-28, S-Region-Authoring smoke): closing the window sometimes takes a long while. Track only; no fix now. On a recurrence, note the run's command line and the seconds to exit.
 - **Sea not meeting the coast; a coastal fade at river mouths** (owner, 2026-11-15; seen on a flight about 2026-11-13, not reported then): the sea did not start where the terrain ended. Candidate cause: the runtime fades the erosion change toward 0 within 3 m above sea level (`COAST_FADE_M`, `erosion_layer.rs`), so the drawn coast and river mouths differ from the store (adversarial review F3). Owner re-tests on a flight; the fade is decided with the next river or coast work (D-2 is parked, ADR 0129).
 - **Runtime read of L flattens trenches** (quarantine, lead 2026-11-15): up to 2.9 m from the bake between centres near channels (G-SURF-I, review F3); fix at the source, the runtime read (GEN-188); owner decides the look. Quarantined: `bake_k7::the_runtime_surface_is_the_bake_surface_at_the_centres_and_within_a_step_at_the_lattice_nodes`, assertions unchanged.

@@ -1481,7 +1481,7 @@ Detail:
 - **THEN** the check fails naming the path and the numerics-reviewer agent; with `Numerics: PASS <sha>` of a commit of the PR it passes
 
 ### Requirement: BUILD-078 One command bakes the region boxes of a world
-`cargo xtask bake-region (--world F [--regions FILE] | --seed N --regions FILE) [--items DIR] [--name NAME] [--force] [--threads T]` SHALL bake the boxes of a regions file (WDEF-019) with the region bake (GEN-177).
+`cargo xtask bake-region (--world F [--regions FILE] | --seed N --regions FILE) [--items DIR] [--name NAME] [--force] [--rivers on|off] [--threads T]` SHALL bake the boxes of a regions file (WDEF-019) with the region bake (GEN-177).
 It SHALL load the world's `WorldDefinition` (`--world`, or the viewer's single planet of `--seed`) with its `--items` (CON-05), check every box before the first bake, bake each box that is not `ready` (all with `--force`, one with `--name`) into its commit folder over the production base, and print once the editor command that opens every ready region of the file (VIEW-077).
 While baking it SHALL print at most one progress line every 10 s: the region, the step, the percent done and the time left.
 
@@ -1492,6 +1492,10 @@ Source: owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; the smoke's feedback
 #### Scenario: The options
 - **WHEN** the command is given `--world` alone, `--world` with `--regions`, `--seed` with `--regions`, `--seed` alone, both, neither, or an unknown option
 - **THEN** the regions file is `regions.toml` beside the definition, the given file, the given file, or an error with the usage line naming the problem
+
+#### Scenario: Rivers
+- **WHEN** the command is given `--rivers off`, `--rivers on`, none, or another word
+- **THEN** the bake (GEN-177) has rivers off, on, on, or the command fails with the usage line; a region is `ready` only for the mode asked, so one baked with the other mode is `stale` and is baked again
 
 #### Scenario: The plan
 - **WHEN** the file is empty, names no region of `--name`, or holds a box `check_box` refuses anywhere in it (also with `--name` naming another box)
@@ -1504,3 +1508,24 @@ Source: owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; the smoke's feedback
 #### Scenario: Progress
 - **WHEN** a bake reports its steps (the base lattice, the solve and hydrology, each L tile)
 - **THEN** no line comes in the first 10 s or within 10 s of the last; a line names the region, the step (`L tiles k/n`), the percent done (the steps weighted by their measured shares) and the time left (the tiles' rate once a tile is done, else the elapsed time over the done fraction, else `unknown`)
+
+### Requirement: BUILD-079 spec-lint checks the epic files
+`spec-lint` SHALL check every `docs/epics/*.md` (ADR 0131): at most 4,096 bytes; the labels `Created`, `Status`, `Vision`, `Unlocks`, `Directions`, `Non-goals` and `Exit signal`; a `Status` starting `draft`, `active`, `done` or `dropped`; a `## Target outcomes` table whose `State` is `open`, `in <M>`, `done (<M>)` or `dropped (<why>)`.
+An exit row of the active sprint whose Item starts `[<epic> O<n>]` SHALL name an active epic whose outcome is `in <M>`, and an outcome `in <M>` SHALL have the active sprint `<M>` with that link.
+An active epic SHALL keep an `open` or `in <M>` outcome; a `done` or `dropped` epic SHALL not stay in `docs/epics/`.
+
+Verify: A
+Status: active
+Source: ADR 0131 (owner 2026-11-28), lead 2026-11-28 (S-Erosion-1 E5), BUILD-076
+
+#### Scenario: Shape
+- **WHEN** an epic is over 4,096 bytes, lacks a label, has an unknown status word or an outcome state outside the four forms
+- **THEN** spec-lint fails naming the file, the label or the outcome
+
+#### Scenario: The link both ways
+- **WHEN** the active sprint links an outcome that is not `in <M>`, an outcome is `in <M>` and `<M>` is closed, not active or lacks the link, or the epic is missing or not active
+- **THEN** spec-lint fails naming the exit or the outcome, so `/sprint-close` leaves the outcome to be set to `done (<M>)`, `open` or `dropped (<why>)` before the archive
+
+#### Scenario: Between sprints
+- **WHEN** `cargo xtask plan` runs, `archive-milestone` runs, or `/sprint-open` or `/sprint-close` is read
+- **THEN** `plan` prints a line per epic (status, outcomes done of all, the sprint an outcome is in, the last steering-log date), `archive-milestone` moves each `done` or `dropped` epic to `docs/archive/epics/`, and the skills name the epic steps

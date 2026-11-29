@@ -22,6 +22,10 @@ use std::collections::HashMap;
 /// The number of level steps of a basin's area curve.
 pub const CURVE_STEPS: usize = 16;
 
+/// Version of H1's behaviour on a routed grid (channel initiation, discharge, segments and ids, basins and their classes; the routing and flood under it are [`super::BAKE_KERNEL_VERSION`]): part of a region commit's identity
+/// (`region_inputs_id`, WDEF-019). Raise it with any change of this file that moves a result. History: 1 = H1 as the S-Erosion-1 sprint found it (the stage had no constant before).
+pub const H1_HYDRO_VERSION: u32 = 1;
+
 /// The parameters of H1 (presets in the sense of ADR 0108; the values are the prototype's).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HydroParams {

@@ -435,6 +435,7 @@ pub fn open_line(world: &WorldArgs, regions: &Path) -> String {
         name: None,
         force: false,
         threads: 0,
+        rivers: rf::RIVERS_DEFAULT,
     }
     .open_command()
 }

@@ -2414,3 +2414,31 @@ Source: owner 2026-11-28 (S-Region-Authoring E2 gate; D2), VIEW-077, VIEW-079, T
 #### Scenario: End to end headless
 - **WHEN** the tests run on the software adapter's tier A
 - **THEN** every box the editor put passes `check_box`, the states follow the bake and the edit, and the editor's and the bake's inputs ids agree
+
+### Requirement: TEST-167 The epic checks are tested on files and on the repository
+Tier-A tests of `xtask/src/epiclint.rs` SHALL cover the shape (size, labels with and without a note, status words, the four outcome states and the refused ones), the Item link, the lifecycle both ways with an active, a closed and a draft sprint, an active epic with nothing left, a finished epic in `docs/epics/`, `plan`'s line per epic and `archive-milestone`'s moves.
+A test SHALL run the checks on this repository's epics and sprints and see none, so `docs/epics/landform-erosion.md` passes as it is.
+
+Verify: A
+Status: active
+Source: lead 2026-11-28 (S-Erosion-1 E5), BUILD-079, ADR 0131
+
+#### Scenario: The repository's epic
+- **WHEN** the checks and `plan` run on the repository
+- **THEN** `landform-erosion` passes and `plan` prints its line
+
+### Requirement: TEST-168 A region's identity holds the stage versions and the rivers flag
+Tier-A tests SHALL check that `region_inputs_id` holds the version constants `region_stage_versions` lists (each equal to its stage's own), that raising any one moves the id, and that the fixture commit's bytes stay pinned while every version is as measured.
+They SHALL bake the TEST-125 fixture with `rivers` off and check the scenario below, that rivers on keeps the identity it had before the flag, that `bake-region` takes `--rivers on|off` (BUILD-078), and that a commit of one mode is not `ready` for the other.
+
+Verify: A
+Status: active
+Source: lead 2026-11-28 (S-Erosion-1 E1), WDEF-019, GEN-177, BUILD-078, TEST-125, TEST-165
+
+#### Scenario: A stage changes
+- **WHEN** one of the K5, H1 or K7 version constants is raised
+- **THEN** every region commit of the world reads `stale` with no other edit
+
+#### Scenario: Rivers off
+- **WHEN** the fixture region is baked with `rivers` off and with it on
+- **THEN** the first has no graph and no burnt channel, both are the same bytes at any thread count, and each commit is `stale` for the other mode

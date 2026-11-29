@@ -16,6 +16,7 @@ The documentation strategy (owner, 2026-11-27): a fixed set of live entries at t
 | `roadmap.md` | where the milestones may go after the current one (non-binding) | plan |
 | `adr/` | why something was decided (index: `adr/README.md`) | decision |
 | `milestones/` | the current milestone's plan, reports and evidence | milestone |
+| `epics/` | multi-sprint epics: vision, directions, target outcomes (ADR 0131; a closed one in `archive/epics/`) | plan |
 | `design/` | proposed designs and reviews until built or superseded | design |
 | `tools/` | files tools own: the gate ledger (`tools/gates/`), the stage manifest (`tools/stages/`), the CI history (`tools/perf/`), the lanes (`tools/lanes.txt`) | tool |
 | `archive/<M>/` | a finished milestone's log, spikes, learnings, briefings, designs and perf verdicts | history |
