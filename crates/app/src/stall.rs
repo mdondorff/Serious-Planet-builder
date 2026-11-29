@@ -116,6 +116,8 @@ pub struct StallProbe {
     /// The time the main thread spent getting bake blocks in each phase (lock, another thread's decode, its own decode; parallel to `phases`).
     phase_block_wait: Vec<Duration>,
     last_block_wait_ns: u64,
+    /// The time this frame spent on work that is no frame work: an F9 press writes the repro files and the screenshot on the frame thread (VIEW-024); it is taken off the frame's clock ([`exclude`](StallProbe::exclude), TEST-173).
+    excluded: Duration,
     last_report: Option<Instant>,
     /// Frames at or over [`STALL`] so far.
     pub stalls: u64,
@@ -156,6 +158,7 @@ impl Default for StallProbe {
             last_decodes: 0,
             phase_block_wait: Vec::new(),
             last_block_wait_ns: 0,
+            excluded: Duration::ZERO,
             last_report: None,
             stalls: 0,
             totals: Vec::new(),
@@ -189,6 +192,7 @@ impl StallProbe {
         self.last_decodes = planet_cache::global_store::thread_block_decodes();
         self.phase_block_wait.clear();
         self.last_block_wait_ns = planet_cache::global_store::thread_block_wait_ns();
+        self.excluded = Duration::ZERO;
         WAITS.with(|w| w.borrow_mut().clear());
     }
 
@@ -200,6 +204,12 @@ impl StallProbe {
     /// The blocks the main thread decoded in each phase of the frame that ended last, phases with none left out.
     pub fn main_decodes(&self) -> Vec<(&'static str, u64)> {
         self.phases.iter().zip(&self.phase_decodes).filter(|(_, d)| **d > 0).map(|((n, _), d)| (*n, *d)).collect()
+    }
+
+    /// `spent` of this frame is no frame work and does not count towards the stall limit: an F9 capture (VIEW-024) writes files and reads the screenshot back, about a second, and a pressed key is no
+    /// stall of the frame (TEST-173). The phase it ran in keeps its time in the report; only the frame's total is shortened.
+    pub fn exclude(&mut self, spent: Duration) {
+        self.excluded += spent;
     }
 
     /// The phase `name` ended now: the time since the last mark is its.
@@ -221,7 +231,7 @@ impl StallProbe {
     }
 
     fn end_at(&mut self, now: Instant) -> Option<Stall> {
-        let frame = now - self.began;
+        let frame = (now - self.began).saturating_sub(self.excluded);
         self.frames += 1;
         self.print_totals(now);
         for (name, d) in &self.phases {
@@ -345,6 +355,25 @@ mod tests {
         assert!(text.contains("a frame took 1300 ms") && text.contains("chunks: 900 ms") && text.contains("jobs in flight: 3"), "{text}");
         assert!(text.contains("locks the main thread waited on (2 ms or more): none"), "{text}");
         assert!(s.notice().contains("most of it in chunks"), "{}", s.notice());
+    }
+
+    // spec: TEST-173, VIEW-056
+    #[test]
+    fn the_time_of_an_f9_capture_is_left_out_of_the_stall_clock_and_the_rest_of_the_frame_still_counts() {
+        // A frame of 1,300 ms of which 1,100 ms is an F9 capture (the owner's 1,051 ms phase) is no stall; the same capture beside 1,000 ms of frame work is.
+        let (mut p, now) =
+            probe_with(&[("plan", 150), ("plan refusals, sweep, repro files and the preview end", 1_100), ("render", 50)], 1_300);
+        p.exclude(Duration::from_millis(1_100));
+        assert_eq!(p.end_at(now), None, "a capture is no frame work");
+        assert_eq!(p.stalls, 0);
+        let (mut p, now) = probe_with(&[("plan", 1_000), ("plan refusals, sweep, repro files and the preview end", 1_100)], 2_100);
+        p.exclude(Duration::from_millis(1_100));
+        let s = p.end_at(now).expect("1,000 ms of real frame work is a stall whatever the capture took");
+        assert_eq!(s.frame, Duration::from_millis(1_000));
+        // The next frame starts clean: nothing stays excluded.
+        p.begin();
+        let (mut q, now) = probe_with(&[("plan", 1_200)], 1_200);
+        assert!(q.end_at(now).is_some(), "an exclusion does not carry over to the next frame");
     }
 
     // spec: VIEW-061

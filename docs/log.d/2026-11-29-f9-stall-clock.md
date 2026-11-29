@@ -1,0 +1,1 @@
+- 2026-11-29 f9-stall-clock (side track 2): an F9 capture is taken off the stall clock (no stall report per press); the capture still runs on the frame thread (TEST-173, VIEW-056, VIEW-024)
