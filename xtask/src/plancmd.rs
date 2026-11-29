@@ -320,6 +320,8 @@ fn plan(root: &Path, cur: &Current, queue: &[QueueRow], prs: &[(u32, String)], t
             errs.push(format!("docs/milestones/{name}.md: a draft is a sprint file (an `Opened:` line, BUILD-074)"));
         }
     }
+    // BUILD-079: one line per epic (ADR 0131)
+    out.push_str(&crate::epiclint::plan_lines(root));
     (out, errs)
 }
 

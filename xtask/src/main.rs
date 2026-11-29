@@ -9,6 +9,7 @@ mod cistats;
 mod cockpit;
 mod detdiff;
 mod disk;
+mod epiclint;
 mod gate;
 mod gates;
 mod heavy;
