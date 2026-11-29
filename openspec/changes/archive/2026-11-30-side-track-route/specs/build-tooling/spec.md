@@ -7,8 +7,10 @@ Verify: A
 Status: active
 Source: owner 2026-11-29 (routing rules 17 and 18), lead 2026-11-29 (S-Erosion-2 E2), BUILD-074, BUILD-076, BUILD-048
 Detail:
-- the pr-gate gives the PR's Rust diff (`git diff -U0`) to `plan --pr` (`--diff-file`); a declaration is a changed line that starts, after its visibility, with `const NAME:`; no diff reads as no change;
-- a title that names a done, dropped or vetoed item, an unlisted `S<n>` or nothing is refused as before: a `change/*` PR names an X or M exit, a promoted P exit or an open side-track item;
+- the pr-gate gives `plan --pr` the PR's Rust diff (`git diff -U0`, `--diff-file`; a git error fails the check) and the sprint file as the merge base has it (`--base-sprint-file`), so a PR cannot admit itself or empty the two lists; a base without the section admits nothing, and a local run without the option reads the working tree;
+- a declaration is a changed line that starts, after its visibility, with `const NAME:`;
+- every item the title names must be open and is checked;
+- a title that names an unlisted `S<n>` or nothing is refused as before: a `change/*` PR names an X or M exit, a promoted P exit or an open side-track item;
 - the overdue rule (BUILD-074) and the R and P firewall still apply to a side-track PR;
 - a golden is named by its file stem, on any adapter.
 
@@ -38,7 +40,7 @@ Status: active
 Source: ADR 0130 point 6 (proposed, applied while proposed; owner 2026-11-27); ADR 0120 point 10; lead 2026-11-27 (the core build's item 4)
 
 #### Scenario: The byte caps
-- **WHEN** a sprint file (active, draft or closed) is over 4,096 bytes, a record `docs/milestones/<M>/<E>-record.md` of a sprint over 4,096, or a sprint's `docs/milestones/<M>-report.md` over 6,144
+- **WHEN** a sprint file (active, draft or closed) is over 4,096 bytes without its `## Side track` section, that section is over 1,536 bytes, a record `docs/milestones/<M>/<E>-record.md` of a sprint over 4,096, or a sprint's `docs/milestones/<M>-report.md` over 6,144
 - **THEN** spec-lint names the file and its bytes and fails
 
 #### Scenario: A closed sprint outside the archive
@@ -58,5 +60,5 @@ Source: ADR 0130 point 6 (proposed, applied while proposed; owner 2026-11-27); A
 - **THEN** spec-lint names the exit and fails; a malformed added line fails; State and Result move without a line; a draft and a sprint file not at the base are not checked
 
 #### Scenario: The side-track section
-- **WHEN** a sprint file's `## Side track` section lacks the `Stage versions:` or `Sprint views:` line, lists more than three open items, gives an item no source or a cell other than `no, because ...` on whether it affects the sprint's work, repeats an ID or takes an `S<n>` state other than open, done, dropped or vetoed, or is over 1,536 bytes
+- **WHEN** a sprint file's `## Side track` section lacks the `Stage versions:` or `Sprint views:` line, lists more than three open items, gives an item no source, repeats an ID, uses an ID that is not `S<n>`, has a state other than open, done, dropped or vetoed, or gives an open item a cell other than `no, because ...` on whether it affects the sprint's work
 - **THEN** spec-lint and `plan` fail, naming the item or the section

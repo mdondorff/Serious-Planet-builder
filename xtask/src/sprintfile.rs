@@ -318,6 +318,19 @@ fn parse_side_track(text: &str) -> Result<Option<SideTrack>, String> {
     Ok(Some(st))
 }
 
+/// The section of a sprint file's text, as far as it reads (`None` for no section or text that is not a sprint file's): the merge base's copy decides what a PR may take (BUILD-086).
+pub fn side_track_of(text: &str) -> Option<SideTrack> {
+    parse_side_track(text).ok().flatten()
+}
+
+/// The sprint with its side track as the merge base has it (`base` is the base's sprint file text; `None`: a local run, the working tree's section stays). A PR that adds its own `S<n>` row or edits the two lists is judged by the section it started from (BUILD-086).
+pub fn with_base_side_track(s: Sprint, base: Option<&str>) -> Sprint {
+    match base {
+        Some(text) => Sprint { side_track: side_track_of(text), ..s },
+        None => s,
+    }
+}
+
 /// The checks of the `## Side track` section (BUILD-076, routing rule 17): the two lists, unique `S<n>` IDs, at most [`MAX_OPEN_SIDE`] open, a source on every item
 /// and, on an open one, `affects the sprint's work: no, because ...`; a state of `open`, `done`, `dropped` or `vetoed`.
 pub fn side_track_errors(s: &Sprint, name: &str) -> Vec<String> {
@@ -656,12 +669,17 @@ pub fn pr_errors(name: &str, s: &Sprint, title: &str, branch: Option<&str>, path
     {
         let side: Vec<&SideItem> =
             s.side_track.iter().flat_map(|st| st.items.iter()).filter(|i| crate::plancmd::names(title, &i.id)).collect();
-        match side.first() {
-            None => e.push(format!(
+        if side.is_empty() {
+            e.push(format!(
                 "a change/* PR names an X or M exit, a promoted P exit or a side-track item of {name}; the title `{title}` names none"
-            )),
-            Some(i) if !i.is_open() => e.push(format!("side-track item {} is `{}`: only an open item takes a PR", i.id, i.state)),
-            Some(i) => e.extend(side_output_errors(s, &i.id, paths, diff)),
+            ));
+        }
+        for i in side {
+            if i.is_open() {
+                e.extend(side_output_errors(s, &i.id, paths, diff));
+            } else {
+                e.push(format!("side-track item {} is `{}`: only an open item takes a PR", i.id, i.state));
+            }
         }
     }
     if is_overdue(s, today) {
@@ -1025,5 +1043,54 @@ mod tests {
         let d = "--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-pub const A_VERSION: u32 = 1;\n+pub const A_VERSION: u32 = 2;\n+const B: &str = \"x\";\n let const_ok = 1;\n+let c = 1; // const D: not a declaration\n-    pub(crate) const E_V: u8 = 0;\n";
         assert_eq!(changed_consts(d), vec!["A_VERSION".to_string(), "B".to_string(), "E_V".to_string()]);
         assert!(changed_consts("").is_empty());
+    }
+
+    // spec: BUILD-086, TEST-176
+    #[test]
+    fn the_side_track_is_read_as_the_merge_base_has_it_so_a_pr_cannot_admit_itself() {
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let t = day("2026-12-02");
+        // the head adds S9 and empties the stage-version list; the base has only S1
+        let base = format!("{GOOD}{SIDE}");
+        let head_text = base
+            .replace(
+                "| S2 | Old fix | Tracked 2026-11-20 | no, because it changed docs only | done (PR 1) |",
+                "| S9 | Sneak | Tracked | no, because x | open |",
+            )
+            .replace("Stage versions: EROSION_VERSION, `H1_HYDRO_VERSION`", "Stage versions: none");
+        let head = parse(&head_text).unwrap();
+        let own = pr_errors("S-Test", &head, "S9: sneak in", Some("change/x"), &p(&["crates/g.rs"]), "", t);
+        assert!(own.is_empty(), "the head's own section would admit S9: {own:?}");
+        let judged = with_base_side_track(head.clone(), Some(&base));
+        let e = pr_errors("S-Test", &judged, "S9: sneak in", Some("change/x"), &p(&["crates/g.rs"]), "", t);
+        assert!(e.iter().any(|m| m.contains("names none")), "the base lacks S9: {e:?}");
+        let bump = "-pub const EROSION_VERSION: u32 = 3;\n+pub const EROSION_VERSION: u32 = 4;\n";
+        let e = pr_errors("S-Test", &judged, "S1: x", Some("change/x"), &p(&["crates/g.rs"]), bump, t);
+        assert!(e.iter().any(|m| m.contains("EROSION_VERSION")), "the base's list still names the constant: {e:?}");
+        let e = pr_errors("S-Test", &with_base_side_track(head.clone(), Some("")), "S1: x", Some("change/x"), &p(&["crates/g.rs"]), "", t);
+        assert!(e.iter().any(|m| m.contains("names none")), "a base with no sprint file text has no side track: {e:?}");
+        assert_eq!(with_base_side_track(head.clone(), None), head, "a local run keeps the working tree's section");
+    }
+
+    // spec: BUILD-086, TEST-176
+    #[test]
+    fn every_named_item_is_checked_a_golden_is_its_stem_on_any_adapter_and_an_exit_row_keeps_its_firewall() {
+        let s = with_side();
+        let t = day("2026-12-02");
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let go = |title: &str, paths: &[&str]| pr_errors("S-Test", &s, title, Some("change/side"), &p(paths), "", t);
+        for title in ["S1, S2: two items", "S2, S1: two items"] {
+            let e = go(title, &["xtask/src/x.rs"]);
+            assert!(e.iter().any(|m| m.contains("S2") && m.contains("only an open item")), "{title}: {e:?}");
+        }
+        for path in
+            ["tests/goldens/dx12-microsoft-basic-render-driver/water_lake_stripes.png", r"tests\goldens\llvmpipe\water_lake_stripes.png"]
+        {
+            let e = go("S1: x", &[path]);
+            assert!(e.iter().any(|m| m.contains("water_lake_stripes")), "{path}: {e:?}");
+        }
+        // an R exit named beside the item keeps its firewall: E3 is mode R and may not touch code
+        let e = go("S1, E3: both", &["xtask/src/x.rs"]);
+        assert!(e.iter().any(|m| m.contains("exit E3 is mode R")), "{e:?}");
     }
 }

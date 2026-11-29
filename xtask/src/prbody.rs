@@ -189,9 +189,12 @@ pub fn run(root: &Path) -> Res {
     }
     let read = |p: &str| capture(root, "git", &["show", &format!("{head}:{p}")]).ok();
     let branch = std::env::var("HEAD_REF").ok();
-    // the Rust lines a side-track PR changes (BUILD-086 reads the constants among them); empty when git cannot say
-    let rs_diff = capture(root, "git", &["diff", "-U0", "--no-renames", &format!("{base}...{head}"), "--", "*.rs"]).unwrap_or_default();
-    let problems = problems(root, &body, &commits, &changed, &title, branch.as_deref(), &rs_diff, &read)?;
+    // what the side-track route reads (BUILD-086): the Rust lines the PR changes (a git error fails the check, it does not read as no change) and the sprint file as the merge base has it
+    let rs_diff = capture(root, "git", &["diff", "-U0", "--no-renames", &format!("{base}...{head}"), "--", "*.rs"])?;
+    let base_sprint =
+        active_sprint(root).map(|m| capture(root, "git", &["show", &format!("{base}:docs/milestones/{m}.md")]).unwrap_or_default());
+    let facts = PrFacts { rs_diff, base_sprint };
+    let problems = problems(root, &body, &commits, &changed, &title, branch.as_deref(), &facts, &read)?;
     if problems.is_empty() {
         let sprint = active_sprint(root);
         println!("pr-body-check: review lines ok ({})", sprint.map_or("no active sprint".to_string(), |m| format!("sprint {m}")));
@@ -203,7 +206,14 @@ pub fn run(root: &Path) -> Res {
 
 /// Every problem of a PR, one line each: the verifier line (BUILD-044), the review lines (BUILD-075), then the active sprint's R/P firewall
 /// (`plan --pr`, BUILD-074) on the title, the branch, the body and the changed paths.
-#[allow(clippy::too_many_arguments)] // one PR is title, branch, body, commits, paths and diff: the check reads them all
+/// What `plan --pr` reads besides the PR's title, body and paths (BUILD-086): the Rust diff, and the sprint file as the merge base has it (empty text when the base has none; `None` for a local run).
+#[derive(Debug, Default)]
+pub struct PrFacts {
+    pub rs_diff: String,
+    pub base_sprint: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)] // one PR is title, branch, body, commits, paths and facts: the check reads them all
 pub fn problems(
     root: &Path,
     body: &str,
@@ -211,7 +221,7 @@ pub fn problems(
     changed: &[String],
     title: &str,
     branch: Option<&str>,
-    rs_diff: &str,
+    facts: &PrFacts,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Res<Vec<String>> {
     let mut problems = Vec::new();
@@ -225,7 +235,7 @@ pub fn problems(
     let tmp = std::env::temp_dir();
     let (body_file, files_file) = (tmp.join(format!("pr-body-{tag}.md")), tmp.join(format!("pr-files-{tag}.txt")));
     let diff_file = tmp.join(format!("pr-diff-{tag}.diff"));
-    std::fs::write(&diff_file, rs_diff).map_err(|e| format!("{}: {e}", diff_file.display()))?;
+    std::fs::write(&diff_file, &facts.rs_diff).map_err(|e| format!("{}: {e}", diff_file.display()))?;
     std::fs::write(&body_file, body).map_err(|e| format!("{}: {e}", body_file.display()))?;
     std::fs::write(&files_file, changed.join("\n")).map_err(|e| format!("{}: {e}", files_file.display()))?;
     let mut args = vec![title.to_string()];
@@ -240,8 +250,18 @@ pub fn problems(
         "--diff-file".to_string(),
         diff_file.display().to_string(),
     ]);
+    let base_file = tmp.join(format!("pr-base-sprint-{tag}.md"));
+    if let Some(base) = &facts.base_sprint {
+        std::fs::write(&base_file, base).map_err(|e| format!("{}: {e}", base_file.display()))?;
+        args.extend(["--base-sprint-file".to_string(), base_file.display().to_string()]);
+    }
     let firewall = crate::plancmd::pr_check(root, &args);
-    let _ = (std::fs::remove_file(&body_file), std::fs::remove_file(&files_file), std::fs::remove_file(&diff_file));
+    let _ = (
+        std::fs::remove_file(&body_file),
+        std::fs::remove_file(&files_file),
+        std::fs::remove_file(&diff_file),
+        std::fs::remove_file(&base_file),
+    );
     if let Err(e) = firewall {
         problems.push(e);
     }
@@ -425,7 +445,7 @@ mod tests {
         let live = |v: Vec<String>| v.into_iter().filter(|e| !e.contains("overdue")).collect::<Vec<_>>();
         // an R exit's PR touching a crate: the firewall refuses it, beside the missing verifier, numerics and sprint lines
         let gen = paths(&["crates/generators/src/a.rs"]);
-        let p = live(problems(&d, "", &commits, &gen, "E3: hump survey", Some("spike/hump"), "", &none).unwrap());
+        let p = live(problems(&d, "", &commits, &gen, "E3: hump survey", Some("spike/hump"), &PrFacts::default(), &none).unwrap());
         assert_eq!(p.len(), 4, "{p:?}");
         assert!(
             p[0].contains("Verifier: PASS <sha>") && p[1].contains("Numerics: PASS <sha>") && p[2].contains("`Sprint: S-Test`"),
@@ -434,14 +454,19 @@ mod tests {
         assert!(p[3].contains("exit E3 is mode R") && p[3].contains("crates/generators/src/a.rs"), "{p:?}");
         // an X exit's change PR with every line passes
         let body = format!("Sprint: S-Test\nVerifier: PASS {}\n", &B[..8]);
-        let p = live(problems(&d, &body, &commits, &paths(&["xtask/src/x.rs"]), "E1: region file", Some("change/e1"), "", &none).unwrap());
+        let p = live(
+            problems(&d, &body, &commits, &paths(&["xtask/src/x.rs"]), "E1: region file", Some("change/e1"), &PrFacts::default(), &none)
+                .unwrap(),
+        );
         assert!(p.is_empty(), "{p:?}");
         // a change/* PR that names no X or M exit is refused by the firewall
-        let p = live(problems(&d, &body, &commits, &paths(&["xtask/src/x.rs"]), "tidy", Some("change/tidy"), "", &none).unwrap());
+        let p = live(
+            problems(&d, &body, &commits, &paths(&["xtask/src/x.rs"]), "tidy", Some("change/tidy"), &PrFacts::default(), &none).unwrap(),
+        );
         assert!(p.len() == 1 && p[0].contains("names none"), "{p:?}");
         // no milestone file at all: the firewall's own error is listed
         std::fs::remove_file(d.join("docs/milestones/S-Test.md")).unwrap();
-        let p = problems(&d, "", &commits, &paths(&["docs/a.md"]), "docs", None, "", &none).unwrap();
+        let p = problems(&d, "", &commits, &paths(&["docs/a.md"]), "docs", None, &PrFacts::default(), &none).unwrap();
         assert!(p.len() == 1 && p[0].contains("no milestone file"), "{p:?}");
         let _ = std::fs::remove_dir_all(&d);
     }

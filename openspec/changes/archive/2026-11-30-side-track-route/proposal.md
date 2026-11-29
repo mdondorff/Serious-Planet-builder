@@ -15,3 +15,7 @@ While a lane's exit work waits on the owner, finished no-regret fixes sat on hel
 - Specs: BUILD-086 and TEST-176 added, BUILD-076 modified.
 - Code: `xtask/src/{sprintfile,sprintlint,plancmd,prbody}.rs`; tests in those files.
 - No change in the renderer, the generators, a stage version or a golden.
+
+## Limits of the output check
+- It matches exact names: a `const NAME:` line in a Rust file for `Stage versions:`, a golden's file stem (`.png` under `tests/goldens/`) for `Sprint views:`, the path of the stage manifest. A version held as a static, an enum or a macro, a generator change that bumps nothing, and a golden outside `tests/goldens/` are not seen; the lead names every constant and view when drafting the section (`/sprint-open`).
+- The section is read from the merge base (`--base-sprint-file`), so a PR cannot add its own item or empty the lists; the lead's edit of the section is a docs-only PR.
