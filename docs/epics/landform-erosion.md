@@ -33,3 +33,4 @@ Exit signal: the full seed 14 planet store bakes within 12 GB RAM (bit-exact) an
 - 2026-11-28 | draft | from the M-Erosion plan draft: rivers off, ocean and lakes on; O1 first; O4 added (owner, Carbon's draft)
 - 2026-11-28 | S-Erosion-1 | opened on O1 (owner)
 - 2026-11-29 | S-Erosion-1 | E3 flight: A keeps feathery flanks, B (b1) the better 300 km structure; E2 round 3 (C1, C2: no stretch, split amp and e0 ranges); ADR 0132 accepted. Next sprint's alternative for O1: an additive range-spine field (Fable's review) (owner)
+- 2026-11-29 | S-Erosion-1 | look: E3 keeps the base (A): C1 and C2 add global variance but lose the base's local detail; E2 parked. Next sprint's O1: global variance that keeps local detail (range spine) (owner)
