@@ -361,7 +361,7 @@ impl CoupledSlot {
     }
 }
 
-/// The words the window title carries while a lens is on (VIEW-053): what is shown and where the run stands.
+/// The words the window title carries while a lens is on (VIEW-078): what is shown and where the run stands.
 pub fn lens_status(lens: planet_generators::coupled::CoupledLens, standing: &Standing) -> String {
     use planet_generators::coupled::CoupledLens;
     let what = match lens {

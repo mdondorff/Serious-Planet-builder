@@ -1895,7 +1895,7 @@ mod tests {
         assert!(!v.editing_light);
     }
 
-    // spec: VIEW-054, VIEW-080
+    // spec: VIEW-054
     #[test]
     fn j_cycles_the_shade_view_and_the_bracket_keys_move_the_sun_half_an_hour_until_reset() {
         use crate::look::shading::ShadeView::{Insolation, Lit, Moisture, Shadow, SoilDepth};
