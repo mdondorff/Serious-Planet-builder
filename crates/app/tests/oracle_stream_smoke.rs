@@ -9,7 +9,7 @@
 //! Tiles have 16 cells (the roots cost a quarter of cells 32 at start-up; on the CI runner 384 roots at cells 32 took 58 s and used the whole liveness cap).
 //! The start at floor 3 has its own test (LOD-011, STRM-001).
 
-use planet_perf::smoke::{liveness_met, streaming_smoke_findings};
+use planet_perf::smoke::{concurrency_precondition, liveness_met, streaming_smoke_findings};
 use std::time::{Duration, Instant};
 
 const WORKERS: usize = 6;
@@ -63,26 +63,35 @@ fn dive_log_at(name: &str, workers: usize, frames: usize, floor: &str) -> String
     log
 }
 
-/// The dive run until the streamer is alive ([`liveness_met`]): 48 frames, then twice as many while it has finished fewer than 3 jobs or
-/// made fewer than 3 slots resident, until [`CAP`] runs out. The expiry is not hidden: the last log goes to the findings, which name the
-/// missing jobs. The software renderer paces the dive, so a loaded runner can finish 2 jobs in 48 frames; the test judges liveness,
-/// not speed (a determinism fix: the condition is the same, only the stopping rule changed).
-fn dive_until_alive(name: &str, workers: usize) -> String {
+/// The dive run until the streamer is alive ([`liveness_met`]) and its pool ran its jobs as a pool ([`concurrency_precondition`]): 48 frames,
+/// then twice as many while it has finished fewer than 3 jobs or made fewer than 3 slots resident, and the same number again while the
+/// machine did not schedule the workers (a median queue wait of seconds against run times of milliseconds, where two jobs cannot
+/// overlap), until [`CAP`] runs out. The expiry is not hidden: the last log goes to the test, and a pool that never ran fails it with the
+/// readings, never as a finding about the streamer. The software renderer paces the dive, so a loaded runner can finish 2 jobs in 48
+/// frames; the test judges liveness, not speed (a determinism fix: the condition is the same, only the stopping rule changed).
+/// Returns the last log and why its concurrency cannot be judged, if it cannot.
+fn dive_until_judgeable(name: &str, workers: usize) -> (String, Option<String>) {
     let started = Instant::now();
     let mut frames = FRAMES;
     loop {
         let log = dive_log(name, workers, frames);
-        if liveness_met(&log) || started.elapsed() > CAP {
-            return log;
+        let alive = liveness_met(&log);
+        let precondition = concurrency_precondition(&log);
+        if (alive && precondition.is_ok()) || started.elapsed() > CAP {
+            return (log, precondition.err());
         }
-        frames *= 2;
+        if !alive {
+            frames *= 2;
+        }
     }
 }
 
-// spec: TEST-035
+// spec: TEST-035, TEST-172
 #[test]
 fn the_streamer_and_the_pool_of_a_short_dive_show_no_configuration_cap() {
-    let log = dive_until_alive("default", WORKERS);
+    let (log, starved) = dive_until_judgeable("default", WORKERS);
+    // The precondition of `load_running_max`: the dive's pool ran. When it did not after the whole cap, the case was not run: fail by name.
+    assert!(starved.is_none(), "the concurrency of the dive cannot be judged (TEST-172): {}\n{log}", starved.unwrap_or_default());
     let findings = streaming_smoke_findings(&log, WORKERS);
     assert!(findings.is_empty(), "{findings:#?}\n{log}");
 }
