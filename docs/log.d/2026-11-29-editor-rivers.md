@@ -1,0 +1,1 @@
+- 2026-11-29 editor-rivers (S-Erosion-1 E1 follow-up): editor --rivers on|off (default on) reads the commits of that bake mode as ready; the open line names a non-default mode (VIEW-079, BUILD-078, TEST-168)

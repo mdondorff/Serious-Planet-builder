@@ -2,7 +2,7 @@
 //! and kept valid by `check_box`, the rule `bake-region` bakes by (BUILD-078). GPU-free; the window draws the outlines this module gives.
 
 use planet_cache::regions_file::{
-    self as rf, check_box, commit_dir, region_state, RegionEntry, RegionLayout, RegionState, RegionsFile, MAX_TILES, MIN_TILES,
+    self as rf, check_box, commit_dir, region_state_for, RegionEntry, RegionLayout, RegionState, RegionsFile, MAX_TILES, MIN_TILES,
 };
 use planet_core::cube::{direction_to_face, face_to_direction};
 use planet_core::{Face, TangentWarp, Vec3};
@@ -24,11 +24,19 @@ pub enum Placing {
 }
 
 /// How the editor names the world in the command that opens a box: the options it was started with.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorldArgs {
     pub world: Option<PathBuf>,
     pub seed: u64,
     pub items: Option<PathBuf>,
+    /// `--rivers on|off`: which bake mode of the region commits the editor opens as ready (GEN-177, VIEW-077); [`rf::RIVERS_DEFAULT`] when absent.
+    pub rivers: bool,
+}
+
+impl Default for WorldArgs {
+    fn default() -> WorldArgs {
+        WorldArgs { world: None, seed: 0, items: None, rivers: rf::RIVERS_DEFAULT }
+    }
 }
 
 /// One row of the Regions section.
@@ -345,7 +353,7 @@ impl RegionEditor {
             .states
             .borrow_mut()
             .entry((e.name.clone(), e.face, [e.i0, e.j0, e.i1, e.j1], id))
-            .or_insert_with(|| region_state(e, &self.layout, p, id))
+            .or_insert_with(|| region_state_for(e, &self.layout, p, id, self.world.rivers))
     }
 
     /// Forgets the kept states: the next read looks at the commits again (a bake that finished meanwhile shows).
@@ -435,7 +443,7 @@ pub fn open_line(world: &WorldArgs, regions: &Path) -> String {
         name: None,
         force: false,
         threads: 0,
-        rivers: rf::RIVERS_DEFAULT,
+        rivers: world.rivers,
     }
     .open_command()
 }
@@ -447,13 +455,14 @@ pub fn ready_commits(
     layout: &RegionLayout,
     def: &WorldDefinition,
     items: Option<&Path>,
+    rivers: bool,
 ) -> Result<(Vec<(String, PathBuf)>, Vec<(String, RegionState)>), String> {
     let file = RegionsFile::read(path)?;
     let (with_items, seed, _) = rf::world_with_items(def.clone(), items)?;
     let id = rf::region_inputs_id(&with_items, seed);
     let (mut ready, mut not) = (Vec::new(), Vec::new());
     for e in &file.regions {
-        match region_state(e, layout, path, id) {
+        match region_state_for(e, layout, path, id, rivers) {
             RegionState::Ready => ready.push((e.name.clone(), commit_dir(path, &e.name))),
             other => not.push((e.name.clone(), other)),
         }
@@ -686,6 +695,11 @@ mod tests {
             "the agreed open line: no --commit"
         );
         assert!(r.open_command("none").is_err());
+        // spec: VIEW-077, TEST-168: the editor started with `--rivers off` reads a commit made with rivers as stale, and its open line names the mode
+        r.world.rivers = false;
+        r.refresh_states();
+        assert_eq!(r.state_of("land", id), Some(RegionState::Stale));
+        assert!(r.open_command("land").unwrap().ends_with(" --rivers off"), "{}", r.open_command("land").unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
