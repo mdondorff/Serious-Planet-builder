@@ -3,6 +3,7 @@
 Forward state only (owner, 2026-10-16): open owner items, the current queue's open items, the current unanswered stop report, tracked items and quarantines. History goes to the log (`cargo xtask log`). When a change is archived the coder deletes its queue item's text (the log line is the record); when the architect answers a stop report it deletes it. A Tracked entry has at most 3 lines; a finished one is deleted (ADR 0075). Cap: 15 KB. Earlier states: git history (the M4 and M6 snapshots were deleted in #1683, owner, 2026-11-27). M8 closed 2026-10-30: `docs/archive/M8/M8-report.md`. New requirement IDs, ADR and SPIKE numbers are reserved through the lead (ADR 0120).
 
 ## Waiting for the owner
+- **S-Erosion-1 E3, your look** (by 2026-12-03, 20 minutes; dry-run done): lanes digest `look-S-Erosion-1-E3-2026-12-03.md`. Flight over the 4 seed 14 regions, today's base (A) against b1 (B), rivers off. Answer: the base to freeze, ADR 0132, D2, optionally an E2 round 3.
 - **Your flight on the fly1126 stores** (optional; lanes digest `flight-playbook-fly1126-2026-11-27.md`; stores and stills in `C:/DEV/SeriousPlanetData/flights/fly1126/`).
 - **/bless: `water_class_lake_mask_stripes`** (TEST-133, #1459): the first lake golden; nothing waits on it.
 - **A new global store for the default world, seed 14**: every store on disk is refused by its keys; E1 ran on the in-memory production base (VIEW-069). Its format waits for ADR 0117, which is still proposed.
@@ -12,11 +13,8 @@ Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 ## Queue (2026-11-28, sprint S-Erosion-1: `docs/milestones/S-Erosion-1.md`; epic `docs/epics/landform-erosion.md` O1)
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | Keys and `--rivers` merged (#1717); next: `editor --regions FILE --rivers on` or `off`, so E3 opens rivers-off regions; the bench `lanes/digest/sprints/S-Erosion-1-regions.toml` is baked before E3 | crusader |
-| E2 | Parked at 2 rounds (`docs/milestones/S-Erosion-1/E2-record.md`; ADR 0132 proposed, #1720); the R1h rivers on/off crop goes into the record | explorer |
-| E3 | The owner's look on 2026-12-03 (main or b1, rivers off), a sheet dry-run by the lead first (routing rule 14) | lead |
+| E3 | The owner's look on 2026-12-03: main against b1, both rivers off, on the baked 4-region bench (`lanes/digest/sprints/S-Erosion-1-regions.toml`, `S-Erosion-1-b1/`); the lead's sheet dry-run first (routing rule 14) | lead |
 | E4 | Promote E3's base and rivers off to main (after D2) | explorer |
-| E5 | Epic checks in `spec-lint`, `plan`, `archive-milestone` (BUILD-079, TEST-167) | crusader |
 
 ## Tracked
 - **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill hit on main 8d870687b and on #1717 under E2's five-window dumps; 72-84 s alone. Each further hit adds to the count, with no limit change.
