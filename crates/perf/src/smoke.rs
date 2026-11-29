@@ -221,7 +221,7 @@ mod tests {
         // The limit is inclusive: exactly `ahead` run times passes, one microsecond more does not.
         assert!(concurrency_precondition(&log_with_queue(6, 6_000, 1_000)).is_ok());
         let e = concurrency_precondition(&log_with_queue(6, 6_001, 1_000)).unwrap_err();
-        assert!(e.contains("6001") && e.contains("6000 us") && e.contains("load_running_max"), "{e}");
+        assert!(e.contains("6001") && e.contains("1000 us") && e.contains("6000 us") && e.contains("load_running_max"), "{e}");
         // The loaded runner of 2026-11-26: a median wait of 4.7 s against run times of a millisecond.
         let e = concurrency_precondition(&log_with_queue(6, 4_700_000, 1_100)).unwrap_err();
         assert!(e.contains("4700000") && e.contains("did not run its jobs as a pool"), "{e}");

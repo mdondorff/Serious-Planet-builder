@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: TEST-172 The streaming smoke judges concurrency only over a pool that ran
-The streaming smoke (TEST-035) SHALL judge `load_running_max` only over a dive whose pool ran its jobs as a pool: the median queue wait of a finished job (`load_wait_us_median`) at most `ahead` times the median run time (`load_run_us_median`), `ahead` read from the log's `protocol.gen` (`planet_perf::smoke::concurrency_precondition`). A dive that fails this SHALL be run again at the same frame count until it holds or the wall-time cap of TEST-035 runs out, and at the cap the test SHALL fail with the readings and without a finding about the streamer. A log without a run, `ahead` or a median SHALL fail it, naming the gap. The limits of TEST-035 are unchanged: the precondition passes a pool of one worker, which `load_running_max` still finds.
+The streaming smoke (TEST-035) SHALL judge `load_running_max` only over a dive whose pool ran its jobs as a pool: the median queue wait of a finished job (`load_wait_us_median`) at most `ahead` times the median run time (`load_run_us_median`), `ahead` from the log's `protocol.gen` (`planet_perf::smoke::concurrency_precondition`). This adds to TEST-035's stop rule: a dive that fails it SHALL be run again until the cap runs out, with twice the frames only while TEST-035's liveness also fails; at the cap the test SHALL fail with the readings, not with a finding. A log without a run, `ahead` or a median SHALL fail it, naming the gap. The other limits of TEST-035 are unchanged; a one-worker pool passes it and is still found.
 
 Verify: A, B
 Status: active
