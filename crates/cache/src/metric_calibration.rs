@@ -1031,7 +1031,7 @@ pub fn registered() -> Vec<Box<dyn GeometricMetric>> {
 }
 
 /// The TEST-177 entries that failed their calibration or have no band: calibrated and reported, never a gate or a look column (BUILD-069). The lattice pull reads 0 on smooth
-/// valleys and 0.27 to 0.67 on staircase ones over a flat or fBm background, but S0's own relief puts its smooth readings at -0.13 to 0.13 and two staircase cases inside
+/// valleys and 0.27 to 0.67 on staircase ones over a flat or fBm background, but S0's own relief puts its smooth readings at -0.13 to 0.13 and three round-profile staircase cases (stair8 at 22.5 degrees, stair4 and stair8 at 67.5) inside
 /// them, so no band passes TEST-155 on S0; the absolute share cannot be angle-invariant.
 pub fn unregistered() -> Vec<Box<dyn GeometricMetric>> {
     vec![Box::new(LatticePull), Box::new(ChordLatticeShare)]

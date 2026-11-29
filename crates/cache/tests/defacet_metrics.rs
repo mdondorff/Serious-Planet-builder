@@ -1,8 +1,8 @@
 //! TEST-177: X8 and the lattice pull, calibrated through TEST-155's harness (S-Erosion-2 E3, BUILD-069).
 use planet_cache::crc32c::crc32c;
 use planet_cache::metric_calibration::{
-    calibrate, for_each_case_on, lattice_excess, lattice_excess_at, registered, unregistered, Background, Calibration, Case, Floor,
-    GeometricMetric, LatticePull, Profile, Verdict, ANGLES_DEG, FACET_M, FLOORS_X8, N, SAW_PERIOD, X8,
+    calibrate, for_each_case_on, judge, lattice_excess, lattice_excess_at, registered, unregistered, Background, Calibration, Case, Floor,
+    GeometricMetric, LatticePull, Profile, Reading, Verdict, ANGLES_DEG, FACET_M, FLOORS_X8, N, SAW_PERIOD, X8,
 };
 
 /// R1h's S0 crop (TEST-155's Detail).
@@ -110,7 +110,7 @@ fn the_lattice_excess_reads_a_flat_surface_zero_a_lattice_free_one_near_zero_and
     // the lattice's phase does not enter: the same pyramid with its creases moved by 3 and 5 cells reads the same (to the grid edge's partial period)
     let moved: Vec<f64> = (0..N * N).map(|k| 4.0 * tent(k % N + 3) * tent(k / N + 5)).collect();
     let b = lattice_excess(&moved, &mask, 8);
-    assert!((b - a).abs() < 0.05, "moved {b} against {a}");
+    assert!(b > 0.9 && (b - a).abs() < 0.05, "moved {b} against {a}");
     // a measurement that counted nothing, or met a NaN, is not a pass (numerics review)
     assert!(lattice_excess(&pyramid, &vec![false; N * N], 8).is_nan(), "an empty mask");
     assert!(lattice_excess_at(&[1.0, 2.0], 2, 1, &[true; 2], 8).is_nan(), "a grid too small for a second difference");
@@ -134,10 +134,10 @@ fn the_lattice_pull_separates_staircase_floors_on_flat_and_fbm_but_not_on_s0_so_
     let cal = read(&LatticePull, &flat_fbm);
     assert_eq!(cal.band, Some((-0.15, 0.15)));
     assert_eq!(cal.verdict, Verdict::Pass, "{}", cal.table());
-    // the margins: smooth at most 0.03 in size (the round profile at 22.5 degrees), staircases at least 0.25
+    // the margins: smooth at most 0.03 in size (the round profile at 22.5 degrees), staircases at least 0.27
     for r in &cal.readings {
         if r.defect {
-            assert!(r.value > 0.25, "{} {} at {}: {}", r.background, r.floor.name(), r.angle_deg, r.value);
+            assert!(r.value > 0.27, "{} {} at {}: {}", r.background, r.floor.name(), r.angle_deg, r.value);
         } else if r.floor == Floor::Smooth {
             assert!(r.value.abs() < 0.03, "{} at {}: {}", r.background, r.angle_deg, r.value);
         }
@@ -145,6 +145,16 @@ fn the_lattice_pull_separates_staircase_floors_on_flat_and_fbm_but_not_on_s0_so_
     // S0's own relief: its smooth valleys read -0.13 to 0.13 and a round staircase reads inside the band at 67.5 degrees: no band passes, so TEST-155 refuses the registration
     let on_s0 = read(&LatticePull, &[s0()]);
     assert!(matches!(on_s0.verdict, Verdict::MissesItsDefect(_)), "{}", on_s0.table());
+    // pinned: S0's smooth readings stay within 0.14 in size, and the round staircases at 22.5 (stair8) and 67.5 degrees read inside the band
+    let (lo, hi) = (-0.15, 0.15);
+    let on_s0_round = |floor: Floor, angle: f64| {
+        on_s0.readings.iter().find(|r| r.profile == Profile::Round && r.floor == floor && r.angle_deg == angle).expect("a reading").value
+    };
+    assert!(on_s0.readings.iter().filter(|r| r.floor == Floor::Smooth).all(|r| r.value.abs() < 0.14), "{}", on_s0.table());
+    for (floor, angle) in [(Floor::Stair8, 22.5), (Floor::Stair4, 67.5), (Floor::Stair8, 67.5)] {
+        let v = on_s0_round(floor, angle);
+        assert!(lo <= v && v <= hi, "s0 round {} at {angle}: {v}", floor.name());
+    }
     assert!(unregistered().iter().any(|m| m.name() == "lattice-pull"));
     assert!(registered().iter().all(|m| m.name() != "lattice-pull"));
 }
@@ -185,4 +195,22 @@ fn a_round_window_has_no_axis_and_the_lattice_pull_reads_it_zero() {
         channel: vec![128 * N + 128],
     };
     assert_eq!(LatticePull.measure(&planet_cache::metric_calibration::grid(), &case), 0.0);
+}
+
+// spec: TEST-177
+#[test]
+fn a_smooth_case_on_a_defect_background_is_judged_on_detection_only() {
+    let r = |value: f64, defect: bool| Reading {
+        background: "s0".into(),
+        profile: Profile::V,
+        floor: Floor::Smooth,
+        angle_deg: 22.5,
+        value,
+        defect,
+    };
+    // a smooth reading flagged as a defect (a defect background) inside the band is a miss, outside it a detection
+    assert!(matches!(judge(Some((0.0, 1.0)), &[r(0.5, true)]), Verdict::MissesItsDefect(_)));
+    assert_eq!(judge(Some((0.0, 1.0)), &[r(5.0, true)]), Verdict::Pass);
+    // and the same reading unflagged is judged for angle-invariance
+    assert!(matches!(judge(Some((0.0, 1.0)), &[r(5.0, false)]), Verdict::NotAngleInvariant(_)));
 }

@@ -254,7 +254,8 @@ fn a_calibration_gives_the_same_bits_twice() {
 fn registered_metrics_pass_and_reported_ones_write_their_tables() {
     let reg = registered();
     let rep = reported();
-    let metrics: Vec<&dyn GeometricMetric> = reg.iter().chain(rep.iter()).map(|m| m.as_ref()).collect();
+    let un = planet_cache::metric_calibration::unregistered();
+    let metrics: Vec<&dyn GeometricMetric> = reg.iter().chain(rep.iter()).chain(un.iter()).map(|m| m.as_ref()).collect();
     let cal = calibrate(&metrics, &backgrounds());
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/review/metric-calibration");
     for (c, m) in cal.iter().zip(&metrics) {
