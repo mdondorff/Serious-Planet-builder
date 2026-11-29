@@ -3,7 +3,7 @@
 Forward state only (owner, 2026-10-16): open owner items, the current queue's open items, the current unanswered stop report, tracked items and quarantines. History goes to the log (`cargo xtask log`). When a change is archived the coder deletes its queue item's text (the log line is the record); when the architect answers a stop report it deletes it. A Tracked entry has at most 3 lines; a finished one is deleted (ADR 0075). Cap: 15 KB. Earlier states: git history (the M4 and M6 snapshots were deleted in #1683, owner, 2026-11-27). M8 closed 2026-10-30: `docs/archive/M8/M8-report.md`. New requirement IDs, ADR and SPIKE numbers are reserved through the lead (ADR 0120).
 
 ## Waiting for the owner
-- **S-Erosion-1 E3, your look** (by 2026-12-03): A and B flown (notes: lanes digest `look-S-Erosion-1-E3-notes-2026-11-29.md`); ADR 0132 accepted. Round 3 is baked and dry-run (C2 passes every re-set gate, C1 fails the M1 basin gates): fly A against C1 and C2 (the sheet's round-3 section), then answer `look: E3 <A|C1|C2|neither>` and D2.
+- **S-Erosion-1 D2** (by 2026-12-03): the base stays (look, owner, 2026-11-29); `decision: D2 promote` makes E4 land the rivers-off default alone (no base change, no version bump), `keep-off` (the default) leaves main as it is.
 - **Your flight on the fly1126 stores** (optional; lanes digest `flight-playbook-fly1126-2026-11-27.md`; stores and stills in `C:/DEV/SeriousPlanetData/flights/fly1126/`).
 - **/bless: `water_class_lake_mask_stripes`** (TEST-133, #1459): the first lake golden; nothing waits on it.
 - **A new global store for the default world, seed 14**: every store on disk is refused by its keys; E1 ran on the in-memory production base (VIEW-069). Its format waits for ADR 0117, which is still proposed.
@@ -13,9 +13,9 @@ Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 ## Queue (2026-11-28, sprint S-Erosion-1: `docs/milestones/S-Erosion-1.md`; epic `docs/epics/landform-erosion.md` O1)
 | Exit | Step | Lane |
 |---|---|---|
-| E2 | Hard stop reached after round 3 (#1731); waits for the owner's look | explorer |
-| E3 | The owner's look: A against C1 and C2 on the 4-region bench (dry-run done, 2026-11-29); the flight's cut lakes, fixed in the water pass (REND-069, TEST-170, branch change/lake-mask-node), with the owner's water `/bless` | lead, crusader |
-| E4 | Promote E3's base and rivers off to main (after D2) | explorer |
+| E2 | Parked (owner's look 2026-11-29: the base kept; record `docs/milestones/S-Erosion-1/E2-record.md`) | explorer |
+| E3 | Look done: the base kept, ADR 0132 accepted (owner, 2026-11-29); left: the flight's cut lakes (REND-069, #1737), the owner's bless given 2026-11-29, push after the flight | lead, crusader |
+| E4 | The rivers-off default to main (after D2; the base unchanged) | explorer |
 
 Side track while E3 waits (owner, 2026-11-29; not an exit row; no K5, K7, H1 or class-source change before the owner's flight). The sprint firewall (`plan --pr`) stays: its PRs are held on pushed branches and opened right after S-Erosion-1 closes (owner, 2026-11-29):
 - crusader: F9's repro write off the frame thread (TEST-173); `gpu_preflight`'s early refusal (TEST-174). The lake fix moved into E3 (owner, 2026-11-29); the retired terms stay a warning count and the static memos wait for the close.
