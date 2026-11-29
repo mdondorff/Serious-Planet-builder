@@ -1,0 +1,1 @@
+- 2026-11-29 look-compare (S-Erosion-2 E1): `cargo xtask look-compare` (BUILD-085, TEST-175): N variants of one pose file through `capture-stills` (RTX by default), a sheet a pose with a diff panel against the first variant, `index.md` with the numbers, per-variant step rows (`look-sheet --steps --scale M`); the skill parked
