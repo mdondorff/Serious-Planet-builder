@@ -34,7 +34,7 @@ impl LakeMaskSource for Lakes {
     }
 }
 
-// spec: REND-065
+// spec: REND-065, TEST-170
 #[test]
 fn a_nodes_mask_reads_each_sample_at_its_nearest_cell_of_the_lake_grid() {
     let lakes = Lakes { cells: 64, wet_below: 32, everywhere: false };
@@ -204,10 +204,10 @@ fn a_lake_narrower_than_a_coarse_nodes_sample_spacing_is_drawn_at_that_node() {
     assert_eq!(wet_columns, vec![0, 1], "the two samples whose 32-cell footprints hold cells 10..20 are wet");
     // The shore agrees with a finer neighbour's within one sample spacing of the coarse node: no wet sample lies farther than a footprint (half a spacing, 16 cells)
     // from a lake cell, and every lake cell lies inside a wet sample's footprint.
-    for a in 0..size {
+    for (a, &code) in m.iter().enumerate().take(size) {
         let x = -0.5 + 32.0 * a as f64;
         let near_lake = (10.0 - 16.0..=19.0 + 16.0).contains(&x);
-        assert_eq!(m[a] == 255, near_lake, "sample column {a} at x = {x}");
+        assert_eq!(code == 255, near_lake, "sample column {a} at x = {x}");
     }
     // A node whose samples are at most a cell apart reads exactly as before: each sample at its nearest cell.
     let fine = TileId::new(Face(2), 9, 0, 0).unwrap();
