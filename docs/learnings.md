@@ -156,3 +156,10 @@ Scope: project (window and region stages; CON-30)
 Scope: project (viewer bases; VIEW-052, VIEW-069)
 - The legacy `GlobalCoarseGenerator` bake differed from the class source's B by p95 1.3 km at a commit's margin (seed 14, grt-4x4). A base outside a region must be the same world, coarser: correct at each resolution, a step at the edge is fine.
 - Obsolete when: the legacy generator is retired.
+
+## 2026-11-29 Process gotchas from S-Erosion-1's side track
+Scope: process
+- The firewall (`plan --pr`) refused fixes that touched nothing the sprint measured: a code PR could only name an exit, so blocked lanes held finished branches until the close. Follow-up: routing rule 17's side-track route. Obsolete when it lands.
+- A file list is no measure of interference: a change high in the pipeline reaches every later stage. Rule 17 checks outputs (version bumps, the stage manifest, goldens) instead (owner, 2026-11-29).
+- `gh run rerun` replays the original event: a PR body edited after the run still fails the rerun; rerun the run that the `edited` event started.
+- A process rule written as an ADR costs an ADR, a spec delta and code for one paragraph; process now lives in `docs/routing.md` (owner, 2026-11-29).
