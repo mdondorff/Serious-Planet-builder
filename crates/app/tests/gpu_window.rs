@@ -251,7 +251,7 @@ fn a_world_with_a_bake_has_an_ocean_and_the_window_draws_its_water_through_the_w
     assert!(count_before(&stdout, " with the atmosphere") >= planet_frame::viewer::SMOKE_MIN_LIT_FRAMES, "{stdout}");
 }
 
-// spec: VIEW-022, VIEW-023, VIEW-024, VIEW-026
+// spec: VIEW-022, VIEW-023, VIEW-024, VIEW-026, VIEW-084, TEST-180
 #[test]
 fn the_editor_mode_places_drags_types_undoes_and_deletes_in_the_real_window_and_writes_the_item_file() {
     let dir = std::env::temp_dir().join(format!("planet-editor-smoke-{}", std::process::id()));
@@ -306,6 +306,12 @@ fn the_editor_mode_places_drags_types_undoes_and_deletes_in_the_real_window_and_
     let bundle = std::fs::read_to_string(repro.join(&bundle_name)).unwrap();
     assert!(bundle.starts_with("planet-terrain-repro "), "{}", &bundle[..bundle.len().min(60)]);
     assert!(bundle.contains("world_toml "), "the bundle records the world, edits included");
+    let sun = path.sun().expect("the path file carries the sun of the lit frames");
+    assert!(
+        bundle.contains(&format!("\n{}\n", sun.to_line())),
+        "the bundle carries the same sun line as the path file ({}): {bundle}",
+        sun.to_line()
+    );
     // spec: VIEW-026
     let replay_dir = repro.join("replay");
     let replay = Command::new(planet_exe())

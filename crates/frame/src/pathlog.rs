@@ -3,7 +3,7 @@
 
 use crate::camera::Camera;
 
-/// First line of a path file; the number is the format version.
+/// First line of a path file; the number is the format version. The optional `sun` line (VIEW-084) is no new version: a file without it reads as before.
 pub const PATH_HEADER: &str = "planet-path 1";
 /// How much history is kept, in milliseconds of the injected clock.
 pub const WINDOW_MS: u64 = 60_000;
@@ -39,6 +39,8 @@ impl PathSample {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PathLog {
     samples: std::collections::VecDeque<PathSample>,
+    /// The sun of the frames the log holds (VIEW-084): set by the window as it records, written as the `sun` line.
+    sun: Option<crate::sunrecord::SunRecord>,
 }
 
 impl PathLog {
@@ -67,6 +69,15 @@ impl PathLog {
         true
     }
 
+    /// The sun the window lights the frames with now (VIEW-084); the path file and the bundle of an F9 press carry it.
+    pub fn set_sun(&mut self, sun: crate::sunrecord::SunRecord) {
+        self.sun = Some(sun);
+    }
+
+    pub fn sun(&self) -> Option<crate::sunrecord::SunRecord> {
+        self.sun
+    }
+
     pub fn len(&self) -> usize {
         self.samples.len()
     }
@@ -83,7 +94,8 @@ impl PathLog {
     /// (`t_ms x y z fx fy fz ux uy uz altitude_m frame_ms`). Floats are written in Rust's shortest round-trip form, so reading restores them
     /// bit for bit.
     pub fn to_text(&self) -> String {
-        let mut s = format!("{PATH_HEADER}\nwindow_ms {WINDOW_MS}\nperiod_ms {PERIOD_MS}\nsamples {}\n", self.samples.len());
+        let sun = self.sun.map_or(String::new(), |r| format!("{}\n", r.to_line()));
+        let mut s = format!("{PATH_HEADER}\nwindow_ms {WINDOW_MS}\nperiod_ms {PERIOD_MS}\n{sun}samples {}\n", self.samples.len());
         for p in &self.samples {
             s += &format!(
                 "{} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}\n",
@@ -111,16 +123,22 @@ impl PathLog {
         if first != PATH_HEADER {
             return Err(format!("unsupported path header '{first}' (this build reads '{PATH_HEADER}')"));
         }
-        let mut keyed = |key: &str| -> Result<u64, String> {
+        fn keyed(lines: &mut std::str::Lines, key: &str) -> Result<u64, String> {
             let line = lines.next().ok_or(format!("the path file ends before '{key}'"))?;
             line.strip_prefix(key).and_then(|r| r.trim().parse::<u64>().ok()).ok_or(format!("expected '{key} <number>', found '{line}'"))
-        };
-        keyed("window_ms")?;
-        keyed("period_ms")?;
-        let count = keyed("samples")? as usize;
+        }
+        keyed(&mut lines, "window_ms")?;
+        keyed(&mut lines, "period_ms")?;
         let mut log = PathLog::new();
+        // The optional sun line (VIEW-084) stands before the sample count; every line after it is one line further down.
+        let mut offset = 0;
+        if lines.clone().next().is_some_and(|l| l.split_whitespace().next() == Some(crate::sunrecord::SUN_KEY)) {
+            log.sun = Some(crate::sunrecord::SunRecord::from_line(lines.next().unwrap_or(""))?);
+            offset = 1;
+        }
+        let count = keyed(&mut lines, "samples")? as usize;
         for (k, line) in lines.enumerate() {
-            let n = k + 5;
+            let n = k + 5 + offset;
             let mut f = line.split_whitespace();
             let t_ms: u64 = f.next().and_then(|t| t.parse().ok()).ok_or(format!("line {n}: no time in '{line}'"))?;
             let mut v = [0.0f64; 11];
@@ -274,5 +292,24 @@ mod tests {
         assert!(s.contains("3 samples over 4.0 s (t 0 to 4000 ms)"), "{s}");
         assert!(s.contains("lowest altitude 3.5 m, slowest frame 40.0 ms"), "{s}");
         assert!(s.contains("from (1.0, 0.5, -3.2) m") || s.contains("from (1.0, 0.5, -3.3) m"), "{s}");
+    }
+
+    // spec: VIEW-084, TEST-180
+    #[test]
+    fn the_sun_line_stands_before_the_sample_count_and_comes_back_and_a_file_without_it_reads_as_before() {
+        let mut log = PathLog::new();
+        log.record(10, &camera(1.0), 5.0, 16.0);
+        assert!(!log.to_text().contains("sun "), "no sun is set: the old text");
+        let sun = crate::sunrecord::SunRecord { local_hours: 13.0, declination_deg: 38.44, offset_h: 1.5 };
+        log.set_sun(sun);
+        let text = log.to_text();
+        assert!(text.starts_with("planet-path 1\nwindow_ms 60000\nperiod_ms 100\nsun 13.0 38.44 1.5\nsamples 1\n10 "), "{text}");
+        let back = PathLog::from_text(&text).unwrap();
+        assert_eq!((back.sun(), back.len()), (Some(sun), 1));
+        assert_eq!(back, log);
+        // a malformed sun line is refused with its text, and a bad sample line is still numbered by its place in the file
+        assert!(PathLog::from_text(&text.replace("sun 13.0 38.44 1.5", "sun 13.0 x 1.5")).unwrap_err().contains("sun 13.0 x 1.5"));
+        let e = PathLog::from_text("planet-path 1\nwindow_ms 60000\nperiod_ms 100\nsun 13.0 38.44 1.5\nsamples 1\n5 1 2 3\n").unwrap_err();
+        assert!(e.contains("line 6"), "{e}");
     }
 }

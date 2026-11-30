@@ -31,6 +31,7 @@ pub mod river;
 pub mod scalerefs;
 pub mod scenes;
 pub mod shadowview;
+pub mod sunrecord;
 pub mod terrain;
 pub mod terrain_text;
 pub mod upload;
