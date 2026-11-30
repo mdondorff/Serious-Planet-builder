@@ -28,9 +28,12 @@ Sprint views: none
 
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
-| S1 | the two region-bake tests into BUILD-070's limited-thread group (explorer, `change/nextest-region-bake-tests`) | status Tracked, the near-limit region-bake test (5 hits on 2026-11-29/30) | no, because it changes `.config/nextest.toml` only, no stage, golden or manifest | done 2026-11-30 (#1755) |
-| S2 | `gpu_preflight` refuses a bad `--out` first (TEST-174, crusader, `change/preflight-out-first`) | status Tracked, the `gpu_preflight` smoke | no, because it touches the preflight path only | open |
-| S3 | F9's repro write off the frame thread (TEST-173, crusader, `change/f9-off-frame-thread`) | the E3 flight's 1 s F9 stall (owner, 2026-11-29) | no, because it touches the editor's capture path only | open |
-| S4 | the slow region-bake tests run alone (nextest `threads-required = "num-test-threads"`; explorer) | S1 did not cure the 180 s kill (#1755; 2 more hits, 2026-11-30) | no, because it changes `.config/nextest.toml` only | open |
+| S1 | region-bake tests grouped (explorer) | Tracked | no | done 2026-11-30 (#1755) |
+| S2 | `gpu_preflight` early refusal (crusader) | Tracked | no | done 2026-11-30 (#1757) |
+| S3 | F9 write off the frame thread (crusader) | E3 flight | no | done 2026-11-30 (#1759) |
+| S4 | slow region-bake tests run alone (explorer) | S1 | no | done 2026-11-30 (#1758) |
+| S5 | `oracle_stream_smoke`'s precondition (TEST-172, spikes, `change/stream-smoke-precondition`) | status Tracked, the older flakes | no, because it tightens a test's precondition only | open |
+| S6 | GEN-197 and GEN-198 state the code's `GLOBAL_VERSION` 9 (spikes) | spikes' spec read, 2026-11-29 | no, because it changes spec text only, no constant | open |
+| S7 | `gpu_skeleton` upload-flag timeout into `xtask/known-tier-c.txt` (crusader) | 3 hits under load, 14 s alone (2026-11-30) | no, because it changes the known-class list only | open |
 ## Close
 - report: docs/milestones/S-Erosion-2-report.md; signed off: -
