@@ -40,5 +40,16 @@ Time box: 2 rounds (S-Erosion-2 E4 park cell)
 - Closed basins in M1 S0 rise with the diffusion (31.5 %, 40.3 % against 25.2 %) and the basin depth p95 (773, 1067 m against 584 m): a side effect on a number E2 gated; D-infinity alone leaves it near main (27.3 %, 559 m).
 - Under the Falsifier as written (relief more than 10 % under main on any window in the best combination after two rounds) the hypothesis is rejected for these two rows; whether a third, weaker row is allowed is the lead's call.
 
+## Round 3 (2026-11-30; the operator fixed at the source, Carbon's review; owner's authorization, the hard stop)
+- Operator: the change-diffusion moved to the top of each step (before the routing and the stream-power sweep), the channel-filling part (positive Laplacian of the change) divided by `1 + area / (4 dx^2)`, the D-infinity second receiver read at its new height when the sweep has reached it (the ascending-height sweep was dropped after the numerics review: a cell of a capped-breach depression would be visited before its receiver). Rows r3a kappa 0.05, r3b kappa 0.08, unclamped C2 and D-infinity on. Labels: a net sink of the change; one diffusion fewer than round 2; area up to 5 steps old; serial carve.
+| Row | X8 M1 / R1h / R3a / R3b / F1 | p50 relief against main M1 / R1h / R3a / R3b / F1 | p95 relief against main | M1 basins, depth p95 | lakes alpine / hills / piedmont / coast |
+|---|---|---|---|---|---|
+| main | 0.61 / 0.74 / 1.02 / 1.11 / 1.05 | 2399 / 432 / 44 / 79 / 64 m | 3046 / 1277 / 420 / 298 / 204 m | 25.2 %, 584 m | 48 / 33 / 62 / 57 |
+| r3a | 0.108 / 0.206 / 0.44 / 0.68 / 0.47 | 1.01 / 0.99 / 0.98 / 0.97 / 0.97 | 1.00 / 1.01 / 0.99 / 1.00 / 0.99 | 15.2 %, 786 m | 630 / 37 / 450 / 66 |
+| r3b | 0.088 / 0.159 / 0.40 / 0.65 / 0.41 | 1.02 / 0.99 / 0.95 / 0.97 / 0.95 | 1.02 / 1.01 / 0.98 / 0.98 / 0.97 | 14.0 %, 859 m | 906 / 37 / 611 / 67 |
+- Gates: relief within 10 % on all five windows passes (round 2: lowland p50 0.58-0.89); M1 closed basins <= 25.2 % passes; X8 <= 0.10 on M1 and R1h fails in both (r3b passes M1 at 0.088, R1h 0.159); M1 basin depth p95 <= 600 m fails in both (786, 859 m); lakes are main's ballpark in the hills and the coast and 7 to 19 times main's in the alpine and piedmont boxes (round 2: 63 to 90 times).
+- Reading: the operator fix repairs relief and basin share; it does not remove the 814 m lattice at S0 on the lowland windows (X8 0.16-0.21 on R1h, 0.40-0.68 at R3a, R3b, F1) and leaves deeper basins. On the final surface (B + L + CreaseBand) at 1.8 km over a terrace slope in the alpine box, main's regular terrace rows are gone in both rows and the lowland reads smooth with fine wrinkles; one stepped edge of about 1 km is left in r3a (look item for the owner; `look-S-Erosion-2-E4-r3/`).
+- The Falsifier as written (X8 above 0.10 on M1 or R1h, or relief more than 10 % under main) holds on X8 for both rows after the last round; the lead's park follows unless the owner reads the look differently.
+
 ## Visuals
-None yet (no sheet has run).
+The sheets and stage sheets of rounds 2 and 3 are in `lanes/digest/look-S-Erosion-2-E4-r2/` and `look-S-Erosion-2-E4-r3/` (outside the repository; the owner's images are in `lanes/digest/review/images/`, `e4-r2-*` and `e4-r3-*`).
