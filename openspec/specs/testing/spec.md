@@ -2291,11 +2291,11 @@ Detail:
 - **THEN** it reads 1, 0, 1 and 0, and it has no band
 
 ### Requirement: TEST-156 The planet bake tests' slot rule is checked
-A tier-A test SHALL check BUILD-070's override: `threads-required = 4`, no slow-timeout, no test group, at least 20 names, no name twice, and each name's function a `#[test]` function of `crates/app/src`.
+A tier-A test SHALL check BUILD-070's overrides: the 4-slot one (`threads-required = 4`, no slow-timeout, no test group, at least 20 names, no name twice, and each name's function a `#[test]` function of `crates/app/src`) and the run-alone one, which comes before it in the file (`threads-required = "num-test-threads"`, no slow-timeout, no retries, no test group, at least 3 names, each a `#[test]` function of `crates/app/src`).
 
 Verify: A
 Status: active
-Source: Lead 2026-11-26, BUILD-070
+Source: Lead 2026-11-26, lead 2026-11-30 (S4), BUILD-070
 
 #### Scenario: A renamed test
 - **WHEN** a name in the override is not a function of `crates/app/src`
@@ -2490,6 +2490,18 @@ Source: lead 2026-11-29 (side track 2; the owner's F9 reports: "plan refusals, s
 #### Scenario: The capture in a frame
 - **WHEN** a frame holds a 1,100 ms F9 capture and 200 ms of other work
 - **THEN** the probe reports no stall, and the phase list of a stall still names the capture's phase with its time
+
+### Requirement: TEST-174 A bad preflight report path is refused before any setup
+A preflight run (`test-render --scene preflight`, smoke or measured) SHALL check its `--out` before it asks for an adapter or sets up a world: a path that is not a directory is refused with `give a directory`, the directory is made, and `--out` absent writes no file.
+The check SHALL be a pure option and file-system check, so the refusal does not depend on the machine's load.
+
+Verify: A, C
+Status: active
+Source: lead 2026-11-29 (side track 2; status Tracked "Local test gpu worse": the refusal took 47 s under load against its 8 s limit), TEST-040
+
+#### Scenario: A bad path
+- **WHEN** a preflight run is given `--out report.json`
+- **THEN** the run returns the refusal before the adapter is asked for, and the test of TEST-040 keeps its 8 s limit
 
 ### Requirement: TEST-169 The rivers default is checked
 Tier-A tests SHALL check GEN-193: `RIVERS_DEFAULT` is false, a `bake-region` and an editor option set that name no mode have rivers off, the printed open line names `--rivers on` and no other mode, a region of a regions file baked with no mode has no channel graph and reads `ready` for off and `stale` for on, and a spec with rivers off keeps the identity of one baked with `--rivers off`.

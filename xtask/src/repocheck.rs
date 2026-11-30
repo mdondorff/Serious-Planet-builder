@@ -306,26 +306,9 @@ mod tests {
         assert!(!block.contains("slow-timeout"), "the limit stays the default's: {block}");
     }
 
-    // spec: BUILD-070, TEST-156
-    #[test]
-    fn the_planet_bake_tests_take_four_slots_keep_the_default_limit_and_each_names_a_test_of_the_app() {
-        let toml = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).expect(".config/nextest.toml");
-        let at = toml.find("package(=planet) and kind(lib) and (").expect("an override for the planet library's bake tests");
-        let block = &toml[at..];
-        let block = &block[..block
-            .find(
-                "
-
-",
-            )
-            .unwrap_or(block.len())];
-        assert!(block.contains("threads-required = 4"), "the override takes 4 slots: {block}");
-        assert!(!block.contains("slow-timeout"), "the limit stays the default's: {block}");
-        assert!(!block.contains("test-group"), "tier A takes no test group (BUILD-003): {block}");
-        let names: Vec<&str> = block.match_indices("test(=").map(|(i, _)| block[i + 6..].split(')').next().unwrap()).collect();
-        assert!(names.len() >= 20, "the bake tests of 10 s or more: {names:?}");
+    /// Every name is `module::...::function` of a `#[test]` function of the app's library (a renamed test would silently lose its slots); no name twice.
+    fn assert_names_are_app_tests(names: Vec<&str>) {
         let mut seen = std::collections::BTreeSet::new();
-        // every name is `module::...::function` of a test function of the app's library (a renamed test would silently lose its slots)
         let mut sources = String::new();
         let mut dirs = vec![repo_root().join("crates/app/src")];
         while let Some(d) = dirs.pop() {
@@ -355,6 +338,51 @@ mod tests {
             });
             assert!(is_test, "{name} is not a #[test] function of crates/app/src");
         }
+    }
+
+    // spec: BUILD-070, TEST-156
+    #[test]
+    fn the_planet_bake_tests_take_four_slots_keep_the_default_limit_and_each_names_a_test_of_the_app() {
+        let toml = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).expect(".config/nextest.toml");
+        let at = toml.find("package(=planet) and kind(lib) and (").expect("an override for the planet library's bake tests");
+        let block = &toml[at..];
+        let block = &block[..block
+            .find(
+                "
+
+",
+            )
+            .unwrap_or(block.len())];
+        assert!(block.contains("threads-required = 4"), "the override takes 4 slots: {block}");
+        assert!(!block.contains("slow-timeout"), "the limit stays the default's: {block}");
+        assert!(!block.contains("test-group"), "tier A takes no test group (BUILD-003): {block}");
+        let names: Vec<&str> = block.match_indices("test(=").map(|(i, _)| block[i + 6..].split(')').next().unwrap()).collect();
+        assert!(names.len() >= 20, "the bake tests of 10 s or more: {names:?}");
+        assert_names_are_app_tests(names);
+    }
+
+    // spec: BUILD-070, TEST-156
+    #[test]
+    fn the_slowest_region_bake_tests_run_alone_before_the_four_slot_override_and_keep_the_default_limit() {
+        let toml = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).expect(".config/nextest.toml");
+        let at = toml.find("kind(lib) and package(=planet) and (").expect("an override for the slowest region-bake tests");
+        let block = &toml[at..];
+        let block = &block[..block
+            .find(
+                "
+
+",
+            )
+            .unwrap_or(block.len())];
+        assert!(block.contains("threads-required = \"num-test-threads\""), "each runs alone: {block}");
+        assert!(!block.contains("slow-timeout") && !block.contains("retries"), "the limit stays the default's: {block}");
+        assert!(!block.contains("test-group"), "tier A takes no test group (BUILD-003): {block}");
+        let names: Vec<&str> = block.match_indices("test(=").map(|(i, _)| block[i + 6..].split(')').next().unwrap()).collect();
+        assert!(names.len() >= 3, "the region-bake tests that hit the 180 s kill: {names:?}");
+        // nextest takes the first matching override for a setting: this one must come before the 4-slot override that also names them
+        let four = toml.find("package(=planet) and kind(lib) and (").expect("the 4-slot override");
+        assert!(at < four, "the run-alone override comes first, or the 4 slots win");
+        assert_names_are_app_tests(names);
     }
 
     // spec: BUILD-049
