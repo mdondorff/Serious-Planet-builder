@@ -1120,7 +1120,11 @@ impl App<'_> {
             }
             // F9: the camera path of the last minute and the repro bundle of this frame (VIEW-024).
             if st.viewer.take_repro_request() {
-                match self.save_repro(&st, camera, view) {
+                // The capture writes files and reads the screenshot back: about a second that is no frame work, so the stall clock leaves it out (TEST-173).
+                let captured = std::time::Instant::now();
+                let saved = self.save_repro(&st, camera, view);
+                st.stall.exclude(captured.elapsed());
+                match saved {
                     Ok(text) => {
                         st.repro_files += 1;
                         eprintln!(
