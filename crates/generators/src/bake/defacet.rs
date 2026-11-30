@@ -19,6 +19,8 @@ pub struct Defacet {
     pub diffusion: f64,
     /// The 2-receiver D-infinity pull (false: the single D8 receiver).
     pub dinf: bool,
+    /// The diffusion acts on the change since the start of the carve (the surface minus the start surface), so the start's own relief is not smoothed (round 2).
+    pub on_change: bool,
 }
 
 impl Defacet {
@@ -40,7 +42,11 @@ impl Switches {
         let diffusion = get("PLANET_SPIKE_DIFF").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, MAX_DIFFUSION);
         Switches {
             c2: get("PLANET_SPIKE_C2").is_some_and(|v| v > 0.0),
-            carve: Defacet { diffusion, dinf: get("PLANET_SPIKE_DINF").is_some_and(|v| v > 0.0) },
+            carve: Defacet {
+                diffusion,
+                dinf: get("PLANET_SPIKE_DINF").is_some_and(|v| v > 0.0),
+                on_change: get("PLANET_SPIKE_DIFF_CHANGE").is_some_and(|v| v > 0.0),
+            },
         }
     }
 
@@ -50,7 +56,7 @@ impl Switches {
             return 0;
         }
         let mut h = 0x5eed_145a_c0de_0001u64;
-        for v in [f64::from(u8::from(self.c2)), self.carve.diffusion, f64::from(u8::from(self.carve.dinf))] {
+        for v in [f64::from(u8::from(self.c2)), self.carve.diffusion, f64::from(u8::from(self.carve.dinf)), f64::from(u8::from(self.carve.on_change))] {
             h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
         }
         h | 1
@@ -97,6 +103,17 @@ pub fn diffuse(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], kapp
         // NEIGHBOURS order: the four axis neighbours first, then the diagonals.
         let lap = (4.0 * (ring[0] + ring[1] + ring[2] + ring[3]) + (ring[4] + ring[5] + ring[6] + ring[7]) - 20.0 * old[c]) / 6.0;
         z[c] = (old[c] + kappa * lap).max(floor);
+    }
+}
+
+/// [`diffuse`] of the change `z - start` (the start surface is kept): the cells keep `start` plus the diffused change, never below `floor`; outlets and fixed cells stay.
+pub fn diffuse_change(grid: &Grid, z: &mut [f64], start: &[f64], outlet: &[bool], fixed: &[bool], kappa: f64, floor: f64) {
+    let mut d: Vec<f64> = z.iter().zip(start).map(|(a, b)| a - b).collect();
+    diffuse(grid, &mut d, outlet, fixed, kappa, f64::NEG_INFINITY);
+    for c in 0..grid.len() {
+        if !(outlet[c] || (!fixed.is_empty() && fixed[c])) {
+            z[c] = (start[c] + d[c]).max(floor);
+        }
     }
 }
 

@@ -225,6 +225,8 @@ pub fn carve_rock_fixed(
     let mut routing: Option<Routing> = None;
     // SPIKE-145: the second receivers of the D-infinity pull, made with each routing.
     let mut dinf: Vec<(u32, f64, f64)> = Vec::new();
+    // SPIKE-145 round 2: the start surface, when the diffusion acts on the change (the surface minus the start) and not on the surface.
+    let zstart: Vec<f64> = if p.defacet.diffusion > 0.0 && p.defacet.on_change { z.to_vec() } else { Vec::new() };
     // The cells grouped by catchment when the schedule asks for it (empty: the region order).
     let mut grouped: Vec<u32> = Vec::new();
     for step in 0..p.steps {
@@ -348,7 +350,11 @@ pub fn carve_rock_fixed(
             z[c] = if p.incise_only { new.min(z[c]) } else { new };
         }
         if p.defacet.diffusion > 0.0 {
-            super::defacet::diffuse(grid, z, outlet, fixed, p.defacet.diffusion, floor);
+            if zstart.is_empty() {
+                super::defacet::diffuse(grid, z, outlet, fixed, p.defacet.diffusion, floor);
+            } else {
+                super::defacet::diffuse_change(grid, z, &zstart, outlet, fixed, p.defacet.diffusion, floor);
+            }
         }
     }
     if p.round_f32 {

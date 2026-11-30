@@ -1,7 +1,7 @@
 //! SPIKE-145 (spike/k5-defacet): the switches of the K5 de-faceting levers, tier A. Not a requirement of main; these tests run on the spike branch only.
 
 use planet_generators::bake::carve::{carve, CarveParams};
-use planet_generators::bake::defacet::{diffuse, second_receivers, Defacet, Switches, MAX_DIFFUSION};
+use planet_generators::bake::defacet::{diffuse, diffuse_change, second_receivers, Defacet, Switches, MAX_DIFFUSION};
 use planet_generators::bake::k7::{bspline_prefilter, bspline_weights};
 use planet_generators::bake::route::NONE;
 use planet_generators::bake::Grid;
@@ -158,14 +158,14 @@ fn the_levers_are_deterministic_and_each_changes_the_carve() {
         .map(|(p, &v)| v + 4.0 * libm::sin(0.37 * p as f64) + 3.0 * libm::cos(1.1 * (p % w) as f64 + 0.3 * (p / w) as f64))
         .collect();
     let off = run(&rough, w, h, Defacet::default());
-    let on = Defacet { diffusion: 0.1, dinf: true };
+    let on = Defacet { diffusion: 0.1, dinf: true, on_change: false };
     let a = run(&rough, w, h, on);
     let b = run(&rough, w, h, on);
     assert_eq!(a.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), b.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "the same bits twice");
     assert!(a.iter().all(|v| v.is_finite()));
     assert!(a.iter().zip(&off).any(|(x, y)| x != y), "the levers change the result");
     // diffusion alone changes it too
-    let diff_only = run(&rough, w, h, Defacet { diffusion: 0.1, dinf: false });
+    let diff_only = run(&rough, w, h, Defacet { diffusion: 0.1, dinf: false, on_change: false });
     assert!(diff_only.iter().zip(&off).any(|(x, y)| x != y));
 }
 
@@ -174,9 +174,33 @@ fn the_levers_are_deterministic_and_each_changes_the_carve() {
 fn the_switches_are_part_of_the_identity_only_when_one_is_on() {
     assert_eq!(Switches::default().identity(), 0);
     let c2 = Switches { c2: true, ..Switches::default() };
-    let diff = Switches { carve: Defacet { diffusion: 0.1, dinf: false }, ..Switches::default() };
-    let dinf = Switches { carve: Defacet { diffusion: 0.0, dinf: true }, ..Switches::default() };
+    let diff = Switches { carve: Defacet { diffusion: 0.1, dinf: false, on_change: false }, ..Switches::default() };
+    let dinf = Switches { carve: Defacet { diffusion: 0.0, dinf: true, on_change: false }, ..Switches::default() };
     let ids = [c2.identity(), diff.identity(), dinf.identity()];
     assert!(ids.iter().all(|&i| i != 0) && ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
-    assert_ne!(diff.identity(), Switches { carve: Defacet { diffusion: 0.2, dinf: false }, ..Switches::default() }.identity());
+    assert_ne!(diff.identity(), Switches { carve: Defacet { diffusion: 0.2, dinf: false, on_change: false }, ..Switches::default() }.identity());
+}
+
+// spec: none (SPIKE-145)
+#[test]
+fn diffusing_the_change_leaves_the_start_surface_and_spreads_only_the_change() {
+    let (w, h) = (9usize, 9usize);
+    let grid = Grid::new(w, h, 100.0);
+    // a rough start surface: diffusing the surface would round it; diffusing the change must not
+    let start: Vec<f64> = (0..w * h).map(|p| 50.0 * libm::sin(1.7 * p as f64)).collect();
+    let mut z = start.clone();
+    z[4 * w + 4] -= 1.0;
+    let (outlet, kappa) = (vec![false; w * h], 0.2);
+    diffuse_change(&grid, &mut z, &start, &outlet, &[], kappa, -1.0e9);
+    let d: Vec<f64> = z.iter().zip(&start).map(|(a, b)| a - b).collect();
+    assert!((d.iter().sum::<f64>() + 1.0).abs() < 1e-12, "the change keeps its mass");
+    assert!((d[4 * w + 4] + (1.0 - kappa * 20.0 / 6.0)).abs() < 1e-12 && (d[4 * w + 5] + kappa * 4.0 / 6.0).abs() < 1e-12);
+    // the floor and an outlet
+    let mut z2 = start.clone();
+    z2[4 * w + 4] -= 1.0;
+    let mut out2 = vec![false; w * h];
+    out2[4 * w + 5] = true;
+    diffuse_change(&grid, &mut z2, &start, &out2, &[], kappa, start[4 * w + 4]);
+    assert_eq!(z2[4 * w + 5], start[4 * w + 5]);
+    assert!(z2[4 * w + 4] >= start[4 * w + 4]);
 }
