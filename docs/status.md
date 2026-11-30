@@ -9,7 +9,15 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-11-30)
-S-Erosion-2 closed 2026-11-30 (owner; `docs/archive/S-Erosion-2/`, the report there): E1-E3 done, E4 parked after 3 rounds, E5 not run. S-Erosion-3 is drafted (`docs/milestones/S-Erosion-3.md`) and waits for the owner's `decision: open S-Erosion-3`.
+S-Erosion-2 closed 2026-11-30 (owner; `docs/archive/S-Erosion-2/`, the report there): E1-E3 done, E4 parked after 3 rounds, E5 not run. S-Erosion-3 is open on O2 from r3b (owner, 2026-11-30): `docs/milestones/S-Erosion-3.md`.
+
+| Exit | Step | Lane |
+|---|---|---|
+| E1 | stage attribution at spot 3555 (S0 against B + L) | spikes |
+| E2 | X8 convex calibrated (TEST-179) | spikes |
+| E3 | K5 round from r3b (SPIKE-146), after E2 | explorer |
+| E4 | promote the pick (GEN-200..202), after the look and D2 | explorer |
+| E5 | F9 bundles record the sun (VIEW-084, TEST-180) | crusader |
 
 Side track: S1-S11 all done in S-Erosion-2. Left for a later side track: the static memos (DEC crusader-1); spikes' untested BUILD-080/081/084 and VIEW-078/080 clauses (outbox candidates).
 
