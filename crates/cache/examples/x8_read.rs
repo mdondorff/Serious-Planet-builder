@@ -21,6 +21,7 @@ fn main() {
     let words: Vec<&str> = text.split_whitespace().collect();
     let at = words.windows(2).position(|w| w == ["L", "window"]).expect("`L window` in window.txt");
     let (w, h): (usize, usize) = (words[at + 2].parse().expect("width"), words[at + 4].parse().expect("height"));
+    assert!(2 * margin < w && 2 * margin < h, "the margin leaves a box");
     let bytes = std::fs::read(format!("{dir}/{file}")).expect("the dump");
     assert_eq!(bytes.len(), w * h * 4, "{file} is {w} x {h} f32");
     let z: Vec<f64> = bytes.as_chunks::<4>().0.iter().map(|b| f64::from(f32::from_le_bytes(*b))).collect();

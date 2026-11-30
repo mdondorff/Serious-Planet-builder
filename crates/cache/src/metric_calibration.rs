@@ -862,8 +862,8 @@ pub fn lattice_excess_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize)
 
 /// TEST-179's convex part of X_P: the same measure over the convex second differences only (`d < 0`: ridges, terrace edges, lips), apart from the banks of a one-cell valley floor.
 /// A cell is such a bank when its neighbour along the axis is a strict local minimum along the axis (lower than both its own neighbours): a trench one cell wide has a
-/// positive second difference at its floor and a negative one at each bank, which is the trench, not a ridge. A cell whose test would need a height outside the grid is not
-/// excluded. A NaN height poisons the reading (NaN) and zero energy reads 0, as in [`lattice_excess_at`].
+/// positive second difference at its floor and a negative one at each bank, which is the trench, not a ridge. A cell whose test would need a height outside the grid or the mask is not
+/// excluded. A non-finite height poisons the reading (NaN) and zero energy reads 0, as in [`lattice_excess_at`].
 pub fn lattice_excess_convex_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize) -> f64 {
     lattice_excess_impl(z, w, h, mask, p, true)
 }
@@ -878,14 +878,14 @@ fn lattice_excess_impl(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize, c
             if mask[c - 1] && mask[c] && mask[c + 1] {
                 let d = z[c + 1] - 2.0 * z[c] + z[c - 1];
                 counted_x += 1;
-                if !convex || d.is_nan() || (d < 0.0 && !trench_bank(z, c, 1, x, w)) {
+                if !convex || !d.is_finite() || (d < 0.0 && !trench_bank(z, mask, c, 1, x, w)) {
                     hx[x % p] += d * d;
                 }
             }
             if mask[c - w] && mask[c] && mask[c + w] {
                 let d = z[c + w] - 2.0 * z[c] + z[c - w];
                 counted_y += 1;
-                if !convex || d.is_nan() || (d < 0.0 && !trench_bank(z, c, w, y, h)) {
+                if !convex || !d.is_finite() || (d < 0.0 && !trench_bank(z, mask, c, w, y, h)) {
                     hy[y % p] += d * d;
                 }
             }
@@ -913,10 +913,10 @@ fn lattice_excess_impl(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize, c
 }
 
 /// Whether the cell `c` (at index `i` of `len` along the axis whose step in `z` is `step`) is a bank of a one-cell valley floor: a neighbour along the axis is a strict local
-/// minimum along the axis. A neighbour whose own neighbour lies outside the grid is not tested.
-fn trench_bank(z: &[f64], c: usize, step: usize, i: usize, len: usize) -> bool {
-    let below = i >= 2 && z[c - step] < z[c] && z[c - step] < z[c - 2 * step];
-    let above = i + 2 < len && z[c + step] < z[c] && z[c + step] < z[c + 2 * step];
+/// minimum along the axis. A neighbour whose own neighbour lies outside the grid or outside the mask is not tested (a cell outside the measured set does not decide a bank).
+fn trench_bank(z: &[f64], mask: &[bool], c: usize, step: usize, i: usize, len: usize) -> bool {
+    let below = i >= 2 && mask[c - 2 * step] && z[c - step] < z[c] && z[c - step] < z[c - 2 * step];
+    let above = i + 2 < len && mask[c + 2 * step] && z[c + step] < z[c] && z[c + step] < z[c + 2 * step];
     below || above
 }
 

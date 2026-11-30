@@ -8,9 +8,9 @@ use planet_cache::metric_calibration::{
 
 /// R1h's S0 crop (TEST-155's Detail).
 const S0: &[u8] = include_bytes!("support/s0-r1h-river-256.f32");
-/// Pinned CRC32C of X8's readings on the fBm background (little-endian f64 bits).
 /// Pinned CRC32C of X8 convex's readings on the fBm background.
-const X8C_FBM_CRC32C: u32 = 0xb224_9c6f;
+const X8C_FBM_CRC32C: u32 = 0x2550_a111;
+/// Pinned CRC32C of X8's readings on the fBm background (little-endian f64 bits).
 const X8_FBM_CRC32C: u32 = 0x3a6c_a3e8;
 
 fn s0() -> Background {
@@ -275,6 +275,18 @@ fn the_convex_excess_leaves_out_valley_floors_and_their_banks_and_keeps_ridges()
     let mut nan = both.clone();
     nan[50 * n + 50] = f64::NAN;
     assert!(lattice_excess_convex(&nan, &mask, 8).is_nan(), "a NaN height");
+    // a -inf height poisons the reading like a NaN (the second difference at the cell is +inf, at its neighbours -inf)
+    let mut inf = both.clone();
+    inf[50 * n + 50] = f64::NEG_INFINITY;
+    assert!(lattice_excess_convex(&inf, &mask, 8).is_nan(), "a -inf height");
+    // a cell outside the mask does not decide a bank: with column 99 masked out the bank at 101 cannot be tested against the floor (it needs the cell two over), so its
+    // convex second difference counts, at its one phase
+    let mut outside = mask.clone();
+    for y in 0..n {
+        outside[y * n + 99] = false;
+    }
+    let v = lattice_excess_convex(&trench, &outside, 8);
+    assert!((v - 3.0).abs() < 1e-9, "the untested bank counts: {v}");
     // a pure valley (concave everywhere) has no convex energy at all
     let bowl: Vec<f64> = (0..n * n)
         .map(|k| {
