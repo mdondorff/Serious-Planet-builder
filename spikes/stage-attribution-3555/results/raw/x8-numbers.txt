@@ -1,0 +1,40 @@
+## spot main centre (69383,7450)
+size  128 at (69383, 7450) land   16384 X8: base 0.080 S0 0.501 final 0.098 | d5 (S0-B) 1.089 d7 (final-S0) 0.116 | range m: S0 1481 final 1475
+size  256 at (69383, 7450) land   65314 X8: base 0.115 S0 0.525 final 0.066 | d5 (S0-B) 1.097 d7 (final-S0) 0.046 | range m: S0 1646 final 1639
+size  512 at (69383, 7450) land  258447 X8: base 0.024 S0 0.605 final 0.077 | d5 (S0-B) 1.131 d7 (final-S0) 0.025 | range m: S0 1930 final 1921
+## p1 main centre (65920,8960)
+size  128 at (65920, 8960) land   16359 X8: base 0.082 S0 1.400 final 0.197 | d5 (S0-B) 1.406 d7 (final-S0) 0.328 | range m: S0 416 final 414
+size  256 at (65920, 8960) land   65511 X8: base 0.091 S0 1.219 final 0.061 | d5 (S0-B) 1.227 d7 (final-S0) 0.136 | range m: S0 521 final 519
+size  512 at (65920, 8960) land  262061 X8: base 0.028 S0 1.123 final 0.055 | d5 (S0-B) 1.132 d7 (final-S0) 0.092 | range m: S0 663 final 663
+## s143 main centre (66072,8184)
+size  128 at (66072, 8184) land   16384 X8: base 0.177 S0 1.026 final 0.185 | d5 (S0-B) 1.037 d7 (final-S0) 0.192 | range m: S0 594 final 594
+size  256 at (66072, 8184) land   65536 X8: base 0.049 S0 1.050 final 0.252 | d5 (S0-B) 1.064 d7 (final-S0) 0.301 | range m: S0 641 final 643
+size  512 at (66072, 8184) land  262144 X8: base 0.024 S0 1.042 final 0.198 | d5 (S0-B) 1.087 d7 (final-S0) 0.248 | range m: S0 741 final 746
+## p2 main centre (64640,10752)
+size  128 at (64640, 10752) land   16384 X8: base 0.065 S0 1.371 final 0.173 | d5 (S0-B) 1.407 d7 (final-S0) 0.097 | range m: S0 314 final 331
+size  256 at (64640, 10752) land   65536 X8: base 0.072 S0 1.219 final 0.078 | d5 (S0-B) 1.271 d7 (final-S0) 0.032 | range m: S0 509 final 516
+size  512 at (64640, 10752) land  262144 X8: base 0.020 S0 1.122 final 0.064 | d5 (S0-B) 1.163 d7 (final-S0) 0.098 | range m: S0 594 final 595
+## p3 main centre (53120,86400)
+size  128 at (53120, 86400) land   16384 X8: base 0.328 S0 1.187 final 0.321 | d5 (S0-B) 1.267 d7 (final-S0) 0.276 | range m: S0 934 final 802
+size  256 at (53120, 86400) land   65536 X8: base 0.082 S0 0.822 final 0.052 | d5 (S0-B) 1.204 d7 (final-S0) 0.051 | range m: S0 3274 final 3232
+size  512 at (53120, 86400) land  262144 X8: base 0.045 S0 0.692 final 0.059 | d5 (S0-B) 1.130 d7 (final-S0) 0.063 | range m: S0 3637 final 3623
+## spot r3b centre (69383,7450)
+size  128 at (69383, 7450) land   16384 X8: base 0.080 S0 0.150 final 0.161 | d5 (S0-B) 0.819 d7 (final-S0) 0.159 | range m: S0 1467 final 1486
+size  256 at (69383, 7450) land   65316 X8: base 0.115 S0 0.150 final 0.034 | d5 (S0-B) 0.674 d7 (final-S0) 0.036 | range m: S0 1639 final 1634
+size  512 at (69383, 7450) land  257273 X8: base 0.022 S0 0.068 final 0.029 | d5 (S0-B) 0.618 d7 (final-S0) 0.036 | range m: S0 1891 final 1884
+## p1 r3b centre (65920,8960)
+size  128 at (65920, 8960) land   16365 X8: base 0.081 S0 0.556 final 0.098 | d5 (S0-B) 0.581 d7 (final-S0) 0.097 | range m: S0 404 final 401
+size  256 at (65920, 8960) land   65517 X8: base 0.091 S0 0.479 final 0.025 | d5 (S0-B) 0.497 d7 (final-S0) 0.023 | range m: S0 515 final 513
+size  512 at (65920, 8960) land  262019 X8: base 0.028 S0 0.599 final 0.042 | d5 (S0-B) 0.622 d7 (final-S0) 0.039 | range m: S0 664 final 664
+## s143 r3b centre (66072,8184)
+size  128 at (66072, 8184) land   16384 X8: base 0.177 S0 0.737 final 0.115 | d5 (S0-B) 0.755 d7 (final-S0) 0.107 | range m: S0 613 final 615
+size  256 at (66072, 8184) land   65536 X8: base 0.049 S0 0.714 final 0.193 | d5 (S0-B) 0.747 d7 (final-S0) 0.189 | range m: S0 652 final 656
+size  512 at (66072, 8184) land  262114 X8: base 0.024 S0 0.618 final 0.145 | d5 (S0-B) 0.727 d7 (final-S0) 0.144 | range m: S0 754 final 752
+## p2 r3b centre (64640,10752)
+size  128 at (64640, 10752) land   16384 X8: base 0.065 S0 0.372 final 0.103 | d5 (S0-B) 0.488 d7 (final-S0) 0.101 | range m: S0 316 final 331
+size  256 at (64640, 10752) land   65536 X8: base 0.072 S0 0.353 final 0.045 | d5 (S0-B) 0.512 d7 (final-S0) 0.045 | range m: S0 510 final 516
+size  512 at (64640, 10752) land  262142 X8: base 0.020 S0 0.607 final 0.030 | d5 (S0-B) 0.683 d7 (final-S0) 0.036 | range m: S0 593 final 593
+## p3 r3b centre (53120,86400)
+size  128 at (53120, 86400) land   16384 X8: base 0.328 S0 0.635 final 0.246 | d5 (S0-B) 0.831 d7 (final-S0) 0.245 | range m: S0 725 final 720
+size  256 at (53120, 86400) land   65536 X8: base 0.082 S0 0.159 final 0.049 | d5 (S0-B) 0.682 d7 (final-S0) 0.045 | range m: S0 3177 final 3109
+size  512 at (53120, 86400) land  262144 X8: base 0.045 S0 0.103 final 0.014 | d5 (S0-B) 0.672 d7 (final-S0) 0.016 | range m: S0 3508 final 3501
