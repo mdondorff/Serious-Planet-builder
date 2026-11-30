@@ -26,7 +26,7 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 
 ## Open tensions and guardrails
 - Order: O2 before O3 (K7 routes over O2's surface); O6 and O7 are polish before the O8 bake.
-- At most 1 sprint and 2 rounds each for O2 and O3; viewer frame time unchanged.
+- At most 1 sprint and 2 rounds each for O2 and O3 (O2: 3 rounds, owner 2026-11-30); viewer frame time unchanged.
 
 ## Sprint steering log
 - 2026-11-28 | draft | from the M-Erosion plan draft: rivers off, ocean and lakes on; O1 first; O4 added (owner, Carbon's draft)
