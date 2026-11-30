@@ -1276,7 +1276,7 @@ Detail:
 - **THEN** the test passes, the table and verdict are written for the owner, and the gate's column is unchanged
 
 ### Requirement: BUILD-070 The planet library's bake tests take slots in proportion to their work
-The nextest profile SHALL give each of the planet library's bake tests that take 10 s or more in `test fast` (named one by one in one override, filter `package(=planet) and kind(lib)`) `threads-required = 4`. It SHALL NOT give them a test group, change their slow-timeout (the default's 180 s) or change any test body.
+The nextest profile SHALL give each of the planet library's bake tests that take 10 s or more in `test fast` (named one by one in one override, filter `package(=planet) and kind(lib)`) `threads-required = 4`, and each of them that still hits the slow-timeout when other work runs (named one by one in a second override that comes first, filter `kind(lib) and package(=planet)`) `threads-required = "num-test-threads"`, so it runs alone. It SHALL NOT give them a test group, change their slow-timeout (the default's 180 s) or change any test body.
 
 Verify: A
 Status: active
@@ -1289,10 +1289,13 @@ Detail:
 - Before, with other work on the machine, two to four of them ran past 180 s (2026-11-25).
 - A test group is not used: BUILD-003's software GPU tier rule keeps every test group to `gpu_all` tests, so tier A and B are not capped by groups.
 - The list is the planet tests of 10 s or more in the before run; a new heavy bake test joins it.
+- The 4 slots did not stop the 180 s kill of the region-bake tests (61-75 s alone, over 180 s in a full `test fast` beside other work; the tracked entry in `docs/status.md`, #1755 and two more hits on 2026-11-30): `a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`, `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` and `two_regions_baked_one_after_the_other_open_together_and_drop_out_when_an_edit_makes_them_stale` run alone.
+- For a setting nextest takes the first override that matches a test, so the run-alone override comes before the 4-slot one, which still names the same tests.
 
 #### Scenario: The override
 - **WHEN** `.config/nextest.toml` is read
 - **THEN** one override names the bake tests, sets `threads-required = 4`, and sets no slow-timeout and no test group
+- **AND** an override before it names the region-bake tests that hit the kill, sets `threads-required = "num-test-threads"`, and sets no slow-timeout and no test group
 
 ### Requirement: BUILD-071 The look sheet's step rows: each stage beside its step from the previous stage
 `cargo xtask look-sheet RUN --steps [--az A,B] [--out DIR]` SHALL render, for each crop of a crop store (BUILD-067) and each azimuth, one sheet `<crop>-step-azNNN.png` with one row per stage of the run in the run's order. Each row SHALL show the stage under the chain sheet's fixed-sun shade at one L cell a pixel, beside that shade tinted by the stage's difference to the previous stage. The command SHALL also write `steps.txt`. The stages SHALL be the store's own list.
