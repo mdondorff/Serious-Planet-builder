@@ -1,1 +1,0 @@
-- 2026-11-29 defacet-metrics (S-Erosion-2 E3): X8 registered under BUILD-069 (band -1 to 0.10, facet floor, S0 a defect background); the lattice pull and the chord share calibrated and unregistered (the pull fails on S0, the share is not angle-invariant); lattice_excess_at for gate windows (phase-free, NaN when it measured nothing) (TEST-177)

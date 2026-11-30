@@ -1,1 +1,0 @@
-- 2026-11-30 bake-tests-alone (S-Erosion-2 S4): the three slowest region-bake tests of the planet library run alone (`threads-required = "num-test-threads"`, an override before BUILD-070's 4-slot one); BUILD-070 and TEST-156 modified, no limit changed.
