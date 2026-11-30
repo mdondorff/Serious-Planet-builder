@@ -857,6 +857,18 @@ impl GeometricMetric for StraightRunShare {
 /// alike, where it sits on the grid does not matter. A lattice-free surface reads about 0; a surface whose kinks sit on lattice lines reads high. A flat surface (cells counted,
 /// no energy) reads 0; no cell counted, or a non-finite height under the mask, reads NaN (outside every band: a gate window that measured nothing does not pass).
 pub fn lattice_excess_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize) -> f64 {
+    lattice_excess_impl(z, w, h, mask, p, false)
+}
+
+/// TEST-179's convex part of X_P: the same measure over the convex second differences only (`d < 0`: ridges, terrace edges, lips), apart from the banks of a one-cell valley floor.
+/// A cell is such a bank when its neighbour along the axis is a strict local minimum along the axis (lower than both its own neighbours): a trench one cell wide has a
+/// positive second difference at its floor and a negative one at each bank, which is the trench, not a ridge. A cell whose test would need a height outside the grid is not
+/// excluded. A NaN height poisons the reading (NaN) and zero energy reads 0, as in [`lattice_excess_at`].
+pub fn lattice_excess_convex_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize) -> f64 {
+    lattice_excess_impl(z, w, h, mask, p, true)
+}
+
+fn lattice_excess_impl(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize, convex: bool) -> f64 {
     assert!(z.len() == w * h && mask.len() == w * h && p >= 2, "a grid of w x h cells and a period of at least 2");
     let (mut hx, mut hy) = (vec![0.0f64; p], vec![0.0f64; p]);
     let (mut counted_x, mut counted_y) = (0usize, 0usize);
@@ -865,13 +877,17 @@ pub fn lattice_excess_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize)
             let c = y * w + x;
             if mask[c - 1] && mask[c] && mask[c + 1] {
                 let d = z[c + 1] - 2.0 * z[c] + z[c - 1];
-                hx[x % p] += d * d;
                 counted_x += 1;
+                if !convex || d.is_nan() || (d < 0.0 && !trench_bank(z, c, 1, x, w)) {
+                    hx[x % p] += d * d;
+                }
             }
             if mask[c - w] && mask[c] && mask[c + w] {
                 let d = z[c + w] - 2.0 * z[c] + z[c - w];
-                hy[y % p] += d * d;
                 counted_y += 1;
+                if !convex || d.is_nan() || (d < 0.0 && !trench_bank(z, c, w, y, h)) {
+                    hy[y % p] += d * d;
+                }
             }
         }
     }
@@ -896,6 +912,19 @@ pub fn lattice_excess_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize)
     }
 }
 
+/// Whether the cell `c` (at index `i` of `len` along the axis whose step in `z` is `step`) is a bank of a one-cell valley floor: a neighbour along the axis is a strict local
+/// minimum along the axis. A neighbour whose own neighbour lies outside the grid is not tested.
+fn trench_bank(z: &[f64], c: usize, step: usize, i: usize, len: usize) -> bool {
+    let below = i >= 2 && z[c - step] < z[c] && z[c - step] < z[c - 2 * step];
+    let above = i + 2 < len && z[c + step] < z[c] && z[c + step] < z[c + 2 * step];
+    below || above
+}
+
+/// [`lattice_excess_convex_at`] on the harness's `N` x `N` grid.
+pub fn lattice_excess_convex(z: &[f64], mask: &[bool], p: usize) -> f64 {
+    lattice_excess_convex_at(z, N, N, mask, p)
+}
+
 /// [`lattice_excess_at`] on the harness's `N` x `N` grid.
 pub fn lattice_excess(z: &[f64], mask: &[bool], p: usize) -> f64 {
     lattice_excess_at(z, N, N, mask, p)
@@ -915,6 +944,29 @@ impl GeometricMetric for X8 {
     fn measure(&self, _g: &Grid, c: &Case) -> f64 {
         let mask: Vec<bool> = (0..N * N).map(|k| c.inside[k] && !c.zone[k]).collect();
         lattice_excess(&c.surface, &mask, SAW_PERIOD)
+    }
+    fn floors(&self) -> &'static [Floor] {
+        &FLOORS_X8
+    }
+    fn defect_background(&self, background: &str) -> bool {
+        background == "s0"
+    }
+}
+
+/// TEST-179's X8 convex: the lattice excess at the 814 m lattice of the convex second differences only ([`lattice_excess_convex_at`]), over the same cells as X8. It sees the
+/// ridges and terrace edges of the pyramid look and not the valleys (the incision's lattice is the channel graph's, not the surface's).
+pub struct X8Convex;
+
+impl GeometricMetric for X8Convex {
+    fn name(&self) -> &str {
+        "x8-convex"
+    }
+    fn band(&self) -> Option<(f64, f64)> {
+        Some((-1.0, 0.30))
+    }
+    fn measure(&self, _g: &Grid, c: &Case) -> f64 {
+        let mask: Vec<bool> = (0..N * N).map(|k| c.inside[k] && !c.zone[k]).collect();
+        lattice_excess_convex(&c.surface, &mask, SAW_PERIOD)
     }
     fn floors(&self) -> &'static [Floor] {
         &FLOORS_X8
@@ -1025,9 +1077,9 @@ impl GeometricMetric for ChordLatticeShare {
     }
 }
 
-/// The entries registered under BUILD-069: each must pass its calibration (X8, TEST-177).
+/// The entries registered under BUILD-069: each must pass its calibration (X8, TEST-177; X8 convex, TEST-179).
 pub fn registered() -> Vec<Box<dyn GeometricMetric>> {
-    vec![Box::new(X8)]
+    vec![Box::new(X8), Box::new(X8Convex)]
 }
 
 /// The TEST-177 entries that failed their calibration or have no band: calibrated and reported, never a gate or a look column (BUILD-069). The lattice pull reads 0 on smooth
