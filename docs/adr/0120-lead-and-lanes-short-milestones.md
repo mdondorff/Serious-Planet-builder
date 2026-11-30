@@ -52,3 +52,5 @@ Source: owner, 2026-11-12; supersedes ADR 0118 point 1 and point 5's bulldozer c
   - dropped items;
   - the lead's context clears.
 - Fallback if the lead's context cannot carry the load: a thin executor that runs the lead's queue and owns nothing.
+
+Maintained: 2026-11-30, terms: process: current rules in docs/routing.md (S-Erosion-2 E2; owner, 2026-11-29, routing rules 17 and 18).

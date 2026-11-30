@@ -550,6 +550,14 @@ pub fn read_stages(root: &Path, crops: &[StoredCrop]) -> Result<Vec<(String, Str
 /// [`STEP_M`]; the first row's step panel grey). `steps.txt` holds per crop and step the cells, the signed mean, the RMS and the largest absolute step (m). A sheet over
 /// [`SHEET_LIMIT`] bytes is refused, naming it, and is not written.
 pub fn write_steps(run: &Path, azimuths: &[f64], out: &Path) -> Result<Written, String> {
+    write_steps_scaled(run, azimuths, out, STEP_M)
+}
+
+/// [`write_steps`] with the step tint saturating at `scale_m` metres (BUILD-085, `look-sheet --steps --scale M`); the numbers of `steps.txt` do not depend on it.
+pub fn write_steps_scaled(run: &Path, azimuths: &[f64], out: &Path, scale_m: f64) -> Result<Written, String> {
+    if !(scale_m.is_finite() && scale_m > 0.0) {
+        return Err(format!("--scale {scale_m}: a positive number of metres"));
+    }
     let crops = read_store(run)?;
     let stages = read_stages(run, &crops)?;
     if stages.len() < 2 {
@@ -597,14 +605,14 @@ pub fn write_steps(run: &Path, azimuths: &[f64], out: &Path) -> Result<Written, 
                     let rgb = shaded(zi, c, az);
                     let step = (i > 0).then(|| {
                         let mut t = rgb.clone();
-                        tint_change(&mut t, &cells_f64(&steps[i - 1], c), STEP_M);
+                        tint_change(&mut t, &cells_f64(&steps[i - 1], c), scale_m);
                         t
                     });
                     Row { label: stages[i].1.clone(), panels: vec![Some(rgb), step] }
                 })
                 .collect();
             // two columns are narrow, so the titles are short: the crop's place is in the store, the sun's altitude and the scale are BUILD-071's fixed ones
-            let title = vec![format!("{run_label} {}", c.crop.name), format!("AZ {az:.0} RED- BLUE+ {STEP_M:.0}M")];
+            let title = vec![format!("{run_label} {}", c.crop.name), format!("AZ {az:.0} RED- BLUE+ {scale_m}M")];
             emit_sheet(
                 &out.join(format!("{}-step-az{az:03.0}.png", c.crop.name)),
                 &title,

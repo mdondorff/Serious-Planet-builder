@@ -343,42 +343,59 @@ pub fn body_exits(body: &str) -> String {
     body.lines().filter_map(|l| l.trim().strip_prefix("Exit:")).map(str::trim).collect::<Vec<_>>().join(" ")
 }
 
-/// The arguments of `--pr`: the title (plus the exits a `--body-file` names on `Exit:` lines), the branch and the changed paths (given, or one per line of `--files`).
-pub fn parse_pr_args(args: &[String], read: &dyn Fn(&str) -> Res<String>) -> Res<(String, Option<String>, Vec<String>)> {
+/// The parsed arguments of `--pr`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PrArgs {
+    /// The title, plus the exits a `--body-file` names on `Exit:` lines.
+    pub title: String,
+    pub branch: Option<String>,
+    /// The changed paths (given, or one per line of `--files`).
+    pub paths: Vec<String>,
+    /// The unified diff of the PR's Rust files (`--diff-file`; empty without it): the side-track route reads the constants it changes (BUILD-086).
+    pub diff: String,
+    /// The sprint file as the merge base has it (`--base-sprint-file`; empty text when the base has none): the side-track route reads its section from there, so a PR cannot admit itself (BUILD-086).
+    pub base_sprint: Option<String>,
+}
+
+/// The arguments of `--pr`: the title, `--branch`, `--body-file`, `--files`, `--diff-file`, `--base-sprint-file` and the paths.
+pub fn parse_pr_args(args: &[String], read: &dyn Fn(&str) -> Res<String>) -> Res<PrArgs> {
     let mut it = args.iter();
-    let mut title = it.next().ok_or("--pr needs the PR title")?.clone();
-    let mut branch = None;
-    let mut paths = Vec::new();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--branch" => branch = Some(it.next().ok_or("--branch needs a name")?.clone()),
+    let mut a = PrArgs { title: it.next().ok_or("--pr needs the PR title")?.clone(), ..PrArgs::default() };
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--diff-file" => a.diff = read(it.next().ok_or("--diff-file needs a file")?)?,
+            "--base-sprint-file" => a.base_sprint = Some(read(it.next().ok_or("--base-sprint-file needs a file")?)?),
+            "--branch" => a.branch = Some(it.next().ok_or("--branch needs a name")?.clone()),
             "--body-file" => {
                 let exits = body_exits(&read(it.next().ok_or("--body-file needs a file")?)?);
                 if !exits.is_empty() {
-                    title = format!("{title} ({exits})");
+                    a.title = format!("{} ({exits})", a.title);
                 }
             }
             "--files" => {
                 let text = read(it.next().ok_or("--files needs a file")?)?;
-                paths.extend(text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from));
+                a.paths.extend(text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from));
             }
             "--" => {}
-            p => paths.push(p.to_string()),
+            p => a.paths.push(p.to_string()),
         }
     }
-    Ok((title, branch, paths))
+    Ok(a)
 }
 
 /// `plan --pr TITLE [--branch B] [--body-file F] [--files F] [--] PATH...`: the R/P firewall and the overdue rule for one PR (BUILD-074); without an active sprint file (the old form, a draft) it checks nothing.
 pub fn pr_check(root: &Path, args: &[String]) -> Res {
-    let (title, branch, paths) = parse_pr_args(args, &|f| std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}")))?;
+    let PrArgs { title, branch, paths, diff, base_sprint } =
+        parse_pr_args(args, &|f| std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}")))?;
     let cur = pick_current(milestone_files(root)?)?;
     let Some((name, text)) = cur.active.filter(|(_, t)| sprintfile::is_sprint_file(t)) else {
         println!("plan --pr: no active sprint file (the old milestone form, or a draft): no firewall check");
         return Ok(());
     };
     let s = sprintfile::parse(&text).map_err(|e| format!("docs/milestones/{name}.md: {e}"))?;
-    let errs = sprintfile::pr_errors(&name, &s, &title, branch.as_deref(), &paths, sprintfile::today());
+    // the side track is read as the merge base has it, or the working tree's when no base is given (a local run)
+    let s = sprintfile::with_base_side_track(s, base_sprint.as_deref());
+    let errs = sprintfile::pr_errors(&name, &s, &title, branch.as_deref(), &paths, &diff, sprintfile::today());
     if errs.is_empty() {
         println!("plan --pr: `{title}` passes {name}'s firewall ({} paths)", paths.len());
         Ok(())
@@ -393,8 +410,8 @@ pub fn run(root: &Path, args: &[String]) -> Res {
         Some("--pr") => return pr_check(root, &args[1..]),
         Some(other) => {
             return Err(format!(
-                "plan: unknown argument `{other}` (usage: plan [--pr TITLE [--branch B] [--body-file F] [--files F] PATH...])"
-            ))
+            "plan: unknown argument `{other}` (usage: plan [--pr TITLE [--branch B] [--body-file F] [--files F] [--diff-file F] PATH...])"
+        ))
         }
         None => {}
     }
@@ -574,14 +591,35 @@ mod tests {
             match f {
                 "body.md" => Ok("Sprint: S-Test\nExit: E2, E3\nVerifier: PASS abc\n".into()),
                 "paths.txt" => Ok("crates/a.rs\n\nspikes/x/results/r.md\n".into()),
+                "diff.txt" => Ok("+pub const X_VERSION: u32 = 2;\n".into()),
+                "base.md" => Ok("## Side track\nStage versions: none\n".into()),
                 other => Err(format!("{other}: not found")),
             }
         };
-        let (t, b, p) = parse_pr_args(
-            &a(&["tidy", "--branch", "change/x", "--body-file", "body.md", "--files", "paths.txt", "--", "docs/y.md"]),
+        let pa = parse_pr_args(
+            &a(&[
+                "tidy",
+                "--branch",
+                "change/x",
+                "--body-file",
+                "body.md",
+                "--files",
+                "paths.txt",
+                "--diff-file",
+                "diff.txt",
+                "--base-sprint-file",
+                "base.md",
+                "--",
+                "docs/y.md",
+            ]),
             &files,
         )
         .unwrap();
+        let (t, b, p) = (pa.title.clone(), pa.branch.clone(), pa.paths.clone());
+        // spec: BUILD-086, TEST-176
+        assert_eq!(pa.diff, "+pub const X_VERSION: u32 = 2;\n", "--diff-file is read");
+        assert_eq!(pa.base_sprint.as_deref(), Some("## Side track\nStage versions: none\n"), "--base-sprint-file is read");
+        assert!(parse_pr_args(&a(&["t"]), &files).unwrap().base_sprint.is_none(), "no base file: the working tree's section decides");
         assert_eq!((t.as_str(), b.as_deref()), ("tidy (E2, E3)", Some("change/x")));
         assert_eq!(p, ["crates/a.rs", "spikes/x/results/r.md", "docs/y.md"]);
         assert!(names(&t, "E3") && !names(&t, "E1"));

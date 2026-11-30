@@ -4,7 +4,7 @@
 use crate::util::{run, Res};
 use std::path::Path;
 
-const USAGE: &str = "usage: cargo xtask look-sheet RUN [--against DEFAULTS | --steps] [--az A,B] [--out DIR]";
+const USAGE: &str = "usage: cargo xtask look-sheet RUN [--against DEFAULTS | --steps [--scale M]] [--az A,B] [--out DIR]";
 
 /// The `cargo` arguments of the command.
 pub fn plan(args: &[String]) -> Result<Vec<String>, String> {
@@ -13,7 +13,7 @@ pub fn plan(args: &[String]) -> Result<Vec<String>, String> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--against" | "--az" | "--out" => {
+            "--against" | "--az" | "--out" | "--scale" => {
                 let v = it.next().filter(|v| !v.starts_with("--")).ok_or(format!("{a} needs a value ({USAGE})"))?;
                 if tail.contains(a) {
                     return Err(format!("{a} given twice ({USAGE})"));
@@ -29,6 +29,9 @@ pub fn plan(args: &[String]) -> Result<Vec<String>, String> {
             other if other.starts_with("--") => return Err(format!("unknown option '{other}' ({USAGE})")),
             other => runs.push(other.to_string()),
         }
+    }
+    if tail.iter().any(|a| a == "--scale") && !tail.iter().any(|a| a == "--steps") {
+        return Err(format!("--scale sets the step column's scale: it needs --steps ({USAGE})"));
     }
     if tail.iter().any(|a| a == "--steps") && tail.iter().any(|a| a == "--against") {
         return Err(format!("--steps draws one run's stages; a pair is --against's, not both ({USAGE})"));
@@ -81,5 +84,14 @@ mod tests {
         assert_eq!(&c[8..], &s(&["runs/b", "--steps", "--az", "315"])[..]);
         assert!(plan(&s(&["runs/b", "--steps", "--against", "runs/def"])).unwrap_err().contains("not both"));
         assert!(plan(&s(&["runs/b", "--steps", "--steps"])).unwrap_err().contains("twice"));
+    }
+
+    // spec: BUILD-085, TEST-175
+    #[test]
+    fn the_step_scale_goes_to_the_example_and_needs_the_step_rows() {
+        let c = plan(&s(&["runs/b", "--steps", "--scale", "200"])).unwrap();
+        assert_eq!(&c[8..], &s(&["runs/b", "--steps", "--scale", "200"])[..]);
+        assert!(plan(&s(&["runs/b", "--scale", "200"])).unwrap_err().contains("it needs --steps"));
+        assert!(plan(&s(&["runs/b", "--steps", "--scale"])).unwrap_err().contains("needs a value"));
     }
 }
