@@ -1235,6 +1235,7 @@ pub fn render_terrain(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Res
             adapter: ctx.adapter_key(),
             commit: crate::crash::bundle_commit(),
             world: world_section,
+            sun: None,
             request,
             plan,
         };
@@ -2271,6 +2272,7 @@ mod tests {
             adapter: "a".into(),
             commit: None,
             world: Some(world.clone()),
+            sun: None,
             request,
             plan,
         };
@@ -2301,6 +2303,7 @@ mod tests {
                 adapter: "a".into(),
                 commit: commit.map(str::to_string),
                 world: None,
+                sun: None,
                 request: request.clone(),
                 plan: plan.clone(),
             }
@@ -2336,6 +2339,7 @@ mod tests {
                 adapter: "a".into(),
                 commit: None,
                 world: Some(world.clone()),
+                sun: None,
                 request: request.clone(),
                 plan: plan.clone(),
             };

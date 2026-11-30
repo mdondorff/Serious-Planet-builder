@@ -324,6 +324,8 @@ pub struct TerrainBundle {
     pub commit: Option<String>,
     /// The world the field came from; `None`: the seed-only reference field of `request.seed`.
     pub world: Option<BundleWorld>,
+    /// The sun the frame was lit by (VIEW-084); `None` for a bundle made before it. `capture-stills` reads it back (`sun_from`).
+    pub sun: Option<crate::sunrecord::SunRecord>,
     pub request: TerrainRequest,
     pub plan: TerrainPlan,
 }
@@ -340,6 +342,9 @@ impl TerrainBundle {
         s += &format!("definition_hash {:016x}\nadapter {}\n", self.definition_hash, self.adapter);
         if let Some(c) = &self.commit {
             s += &format!("commit {c}\n");
+        }
+        if let Some(sun) = &self.sun {
+            s += &format!("{}\n", sun.to_line());
         }
         if let Some(w) = &self.world {
             s += &format!("height_field {}\nglobal_res {}\nworld_toml {}\n", w.height_field, w.global_res, escape_line(&w.definition_toml));
@@ -401,6 +406,7 @@ impl TerrainBundle {
         let plan = TerrainPlan::from_text(plan_text)?;
         let (mut gv, mut imp, mut mv, mut seed, mut dh, mut adapter) = (None, None, None, None, 0u64, String::new());
         let mut commit = None;
+        let mut sun = None;
         let (mut mapping, mut view, mut size, mut camera, mut lod, mut recorded) = (None, None, None, None, None, None);
         for line in lines {
             let t: Vec<&str> = line.split_whitespace().collect();
@@ -412,6 +418,7 @@ impl TerrainBundle {
                 ["seed", v] => seed = Some(v.parse::<u64>().map_err(bad)?),
                 ["definition_hash", v] => dh = u64::from_str_radix(v, 16).map_err(bad)?,
                 ["adapter", v] => adapter = v.to_string(),
+                ["sun", ..] => sun = Some(crate::sunrecord::SunRecord::from_line(line)?),
                 ["commit", v] => commit = Some(v.to_string()),
                 ["height_field", v] => field_id = Some(v.to_string()),
                 ["global_res", v] => global_res = Some(v.parse::<u32>().map_err(bad)?),
@@ -482,6 +489,7 @@ impl TerrainBundle {
             adapter,
             commit,
             world,
+            sun,
             request: TerrainRequest {
                 camera: camera.ok_or("bundle has no camera")?,
                 size: size.ok_or("bundle has no size")?,

@@ -571,6 +571,7 @@ impl App<'_> {
             definition_hash: definition.hash(),
             adapter: st.ctx.adapter_key(),
             commit: crate::crash::bundle_commit(),
+            sun: st.path.sun(),
             world: Some(planet_frame::BundleWorld {
                 height_field: self.world.id().to_string(),
                 global_res: self.world.global_res(),
@@ -1055,6 +1056,10 @@ impl App<'_> {
             st.altitude_m = height(camera.position);
             st.camera_position = camera.position.0;
             st.path.record(now_ms, &camera, st.altitude_m, dt * 1000.0);
+            // The sun the lit frames are drawn with, as the F9 path file and bundle record it (VIEW-084): the previous frame's, which is the one the pose is seen by.
+            if st.viewer.lit {
+                st.path.set_sun(planet_frame::sunrecord::SunRecord::of(st.sun_dir, camera.position.0, st.viewer.sun_offset_h));
+            }
             let view = TerrainView::ALL[st.viewer.view_index];
             let ctx = &st.ctx;
             // The coarse view's error bound may not fit the terrain here (a steep neighbourhood leaves no morph room, the plan worker
