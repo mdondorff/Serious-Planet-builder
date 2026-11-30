@@ -309,7 +309,6 @@ mod tests {
     /// Every name is `module::...::function` of a `#[test]` function of the app's library (a renamed test would silently lose its slots); no name twice.
     fn assert_names_are_app_tests(names: Vec<&str>) {
         let mut seen = std::collections::BTreeSet::new();
-        // every name is `module::...::function` of a test function of the app's library (a renamed test would silently lose its slots)
         let mut sources = String::new();
         let mut dirs = vec![repo_root().join("crates/app/src")];
         while let Some(d) = dirs.pop() {

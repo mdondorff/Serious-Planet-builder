@@ -12,4 +12,4 @@ S1 (#1755) gave four more planet bake tests 4 nextest slots each (BUILD-070). It
 ## Impact
 - Specs: BUILD-070 and TEST-156 modified.
 - Code: `.config/nextest.toml`, `xtask/src/repocheck.rs`. No renderer, generator, stage, golden or manifest change.
-- Cost: a full `test fast` serialises these three, each 61-75 s alone, so it can take up to about 3.5 minutes longer in the worst case on an idle machine (the other tests wait while one runs).
+- Cost: a full `test fast` serialises these three, each 61-75 s alone, so it can take up to about 4 minutes longer in the worst case on an idle machine (the other tests wait while one runs).

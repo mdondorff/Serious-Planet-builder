@@ -1,11 +1,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: BUILD-070 The planet library's bake tests take slots in proportion to their work
-The nextest profile SHALL give each of the planet library's bake tests that take 10 s or more in `test fast` (named one by one in one override, filter `package(=planet) and kind(lib)`) `threads-required = 4`, and each of them that still hits the slow-timeout when other work runs (named one by one in a second override that comes first, filter `kind(lib) and package(=planet)`) `threads-required = "num-test-threads"`, so it runs alone. It SHALL NOT give them a test group, change their slow-timeout (the default's 180 s) or change any test body.
+The nextest profile SHALL give each of the planet library's bake tests that take 10 s or more in `test fast` (named one by one in one override, filter `package(=planet) and kind(lib)`) `threads-required = 4`, and each of them that still hits the slow-timeout when other work runs (named one by one in a second override that comes first, filter `kind(lib) and package(=planet)`) `threads-required = "num-test-threads"`, so it runs alone. It SHALL NOT give them a test group, a retry, a changed slow-timeout (the default's 180 s) or a changed test body.
 
 Verify: A
 Status: active
-Source: Lead 2026-11-26 (after four prepushes of #1662 timed them out; tracked in #1666), BUILD-003, BUILD-045
+Source: Lead 2026-11-26 (after four prepushes of #1662 timed them out; tracked in #1666), lead 2026-11-30 (S4), BUILD-003, BUILD-045
 Detail:
 | Run (`planet-render`, `planet-editor`, `planet`, `xtask`; 816 tests; idle machine) | Total | Slowest bake test |
 |---|---|---|
@@ -20,4 +20,4 @@ Detail:
 #### Scenario: The override
 - **WHEN** `.config/nextest.toml` is read
 - **THEN** one override names the bake tests, sets `threads-required = 4`, and sets no slow-timeout and no test group
-- **AND** an override before it names the region-bake tests that hit the kill, sets `threads-required = "num-test-threads"`, and sets no slow-timeout and no test group
+- **AND** an override before it names the region-bake tests that hit the kill, sets `threads-required = "num-test-threads"`, and sets no slow-timeout, no retries and no test group
