@@ -331,7 +331,7 @@ mod tests {
         (p, now)
     }
 
-    // spec: VIEW-056
+    // spec: VIEW-056, VIEW-082
     #[test]
     fn a_phase_made_at_run_time_is_in_the_report_in_order() {
         phase_mark_owned("lit/test-view start".to_string());
@@ -342,7 +342,7 @@ mod tests {
         assert!(a.is_some() && b.is_some() && c.is_some() && a < b && b < c, "{r}");
     }
 
-    // spec: VIEW-056
+    // spec: VIEW-056, VIEW-082
     #[test]
     fn a_frame_under_a_second_is_no_stall_and_a_longer_one_lists_its_phases_longest_first() {
         let (mut p, now) = probe_with(&[("plan", 20), ("chunks", 900), ("render", 300)], 400);
@@ -357,7 +357,7 @@ mod tests {
         assert!(s.notice().contains("most of it in chunks"), "{}", s.notice());
     }
 
-    // spec: TEST-173, VIEW-056
+    // spec: TEST-173, VIEW-056, VIEW-082
     #[test]
     fn the_time_of_an_f9_capture_is_left_out_of_the_stall_clock_and_the_rest_of_the_frame_still_counts() {
         // A frame of 1,300 ms of which 1,100 ms is an F9 capture (the owner's 1,051 ms phase) is no stall; the same capture beside 1,000 ms of frame work is.
@@ -468,7 +468,7 @@ mod tests {
         drop(write(&rw, "w"));
     }
 
-    // spec: VIEW-056
+    // spec: VIEW-056, VIEW-082
     #[test]
     fn at_most_one_report_in_ten_seconds() {
         let mut p = StallProbe::default();
