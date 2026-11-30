@@ -17,3 +17,5 @@ Source: Carbon's epic draft (lanes digest `sprints/S-Erosion-1-epic-draft.md`), 
 ## Consequences
 - Between sprints the lead drafts the next sprint from open outcomes; the epic's steering log records how outcomes moved.
 - `docs/roadmap.md` stays non-binding; epics are the multi-sprint layer the tools check.
+
+Maintained: 2026-11-30, terms: process: current rules in docs/routing.md (S-Erosion-2 E2; owner, 2026-11-29, routing rules 17 and 18).

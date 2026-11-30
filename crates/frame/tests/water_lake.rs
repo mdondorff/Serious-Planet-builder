@@ -1,4 +1,4 @@
-//! Tier A, REND-065: the lake masks of the water plan. A node's mask is its samples read at their nearest cell of the commit's lake grid; a lake node is drawn only with its mask (none of
+//! Tier A, REND-065 and REND-069: the lake masks of the water plan. A node's mask is its samples read over their footprints of the commit's lake grid (the nearest cell where samples are at most a cell apart); a lake node is drawn only with its mask (none of
 //! whose samples is the lake's: no water), the sea keeps none; the masks survive the plan's text form and a mask index the plan does not hold is refused.
 
 use planet_core::cube::TangentWarp;
@@ -34,14 +34,13 @@ impl LakeMaskSource for Lakes {
     }
 }
 
-// spec: REND-065
+// spec: REND-065, TEST-170
 #[test]
 fn a_nodes_mask_reads_each_sample_at_its_nearest_cell_of_the_lake_grid() {
     let lakes = Lakes { cells: 64, wet_below: 32, everywhere: false };
     let body = lake_body(Face(2), 3);
-    // Level 1, tile (0, 0) of face 2 spans cells 0..32: with 8 cells a node its samples lie at x = -0.5 + 4a; a = 0 lies on the face's edge and reads the border cell 0 (wet), a = 8 (x = 31.5)
-    // rounds to cell 32 (dry).
-    let t = TileId::new(Face(2), 1, 0, 0).unwrap();
+    // Level 3, tile (3, 0) of face 2 spans cells 24..32: with 8 cells a node its samples lie one cell apart at x = 23.5 + a and read cells 24 to 31 (wet); a = 8 (x = 31.5) rounds to cell 32 (dry).
+    let t = TileId::new(Face(2), 3, 3, 0).unwrap();
     let m = node_lake_mask(&lakes, t, 8, body).unwrap().expect("the tile holds the lake");
     assert_eq!(m.len(), 81);
     for b in 0..9 {
@@ -49,10 +48,13 @@ fn a_nodes_mask_reads_each_sample_at_its_nearest_cell_of_the_lake_grid() {
             assert_eq!(m[b * 9 + a], if a < 8 { 255 } else { 0 }, "sample ({a}, {b})");
         }
     }
+    // A sample on the face's outer edge (tile (0, 0), x = -0.5) reads the border cell 0 of its own face.
+    let edge = node_lake_mask(&lakes, TileId::new(Face(2), 3, 0, 0).unwrap(), 8, body).unwrap().expect("the first tile is wet");
+    assert!(edge.iter().all(|&c| c == 255));
     // The other half of the face holds no sample of the lake; another lake's body reads dry everywhere.
-    assert_eq!(node_lake_mask(&lakes, TileId::new(Face(2), 1, 1, 0).unwrap(), 8, body).unwrap(), None);
+    assert_eq!(node_lake_mask(&lakes, TileId::new(Face(2), 3, 4, 0).unwrap(), 8, body).unwrap(), None);
     assert_eq!(node_lake_mask(&lakes, t, 8, lake_body(Face(2), 4)).unwrap(), None);
-    assert_eq!(node_lake_mask(&lakes, TileId::new(Face(1), 1, 0, 0).unwrap(), 8, body).unwrap(), None);
+    assert_eq!(node_lake_mask(&lakes, TileId::new(Face(1), 3, 3, 0).unwrap(), 8, body).unwrap(), None);
 }
 
 /// The lake (face 2, index 3) everywhere, or the sea everywhere.
@@ -167,4 +169,54 @@ fn one_cache_planned_at_two_node_sizes_keeps_a_mask_per_size() {
         p.validate().unwrap_or_else(|e| panic!("cells {cells}: {e}"));
         assert!(p.masks.iter().all(|m| m.size == cells + 1));
     }
+}
+
+/// A lake (face 2, index 3) that covers the columns `lo <= i < hi` of face 2, in every row.
+struct Strip {
+    cells: usize,
+    lo: i64,
+    hi: i64,
+}
+
+impl LakeMaskSource for Strip {
+    fn cells(&self) -> usize {
+        self.cells
+    }
+    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        let n = self.cells as i64;
+        let wet = face == Face(2) && (0..n).contains(&j) && (self.lo..self.hi).contains(&i);
+        Ok(wet.then_some(LakeCell { face: Face(2), index: 3, level_m: 100.0 }))
+    }
+}
+
+// spec: REND-069, TEST-170
+#[test]
+fn a_lake_narrower_than_a_coarse_nodes_sample_spacing_is_drawn_at_that_node() {
+    // Face 2 of 16,384 cells; the node is level 4, tile (0, 0): 1,024 cells, 32 cells an edge, so its samples are 32 cells apart at x = -0.5 + 32 a.
+    // The lake is the 10 columns 10..20: no sample's nearest cell (-0.5 -> 0, 31.5 -> 32) is one of them.
+    let lakes = Strip { cells: 1 << 14, lo: 10, hi: 20 };
+    let body = lake_body(Face(2), 3);
+    let t = TileId::new(Face(2), 4, 0, 0).unwrap();
+    let m = node_lake_mask(&lakes, t, 32, body).unwrap().expect("the coarse node draws the lake it covers");
+    let size = 33;
+    assert_eq!(m.len(), size * size);
+    let wet_columns: Vec<usize> = (0..size).filter(|&a| m[a] == 255).collect();
+    assert_eq!(wet_columns, vec![0, 1], "the two samples whose 32-cell footprints hold cells 10..20 are wet");
+    // The shore agrees with a finer neighbour's within one sample spacing of the coarse node: no wet sample lies farther than the probes reach (half a spacing less a sixteenth, 14 cells)
+    // from a lake cell, and every lake cell lies inside a wet sample's footprint.
+    for (a, &code) in m.iter().enumerate().take(size) {
+        let x = -0.5 + 32.0 * a as f64;
+        let near_lake = (10.0 - 14.0..=19.0 + 14.0).contains(&x);
+        assert_eq!(code == 255, near_lake, "sample column {a} at x = {x}");
+    }
+    // A node whose samples are at most a cell apart reads exactly as before: each sample at its nearest cell.
+    let fine = TileId::new(Face(2), 9, 0, 0).unwrap();
+    let narrow = Strip { cells: 1 << 14, lo: 3, hi: 5 };
+    let f = node_lake_mask(&narrow, fine, 32, body).unwrap().expect("a fine node over the strip");
+    let cols: Vec<usize> = (0..size).filter(|&a| f[a] == 255).collect();
+    assert_eq!(
+        cols,
+        vec![3, 4],
+        "a level-9 node (32 cells, one cell a sample) reads the samples at x = 2.5 and 3.5 at cells 3 and 4: {cols:?}"
+    );
 }
