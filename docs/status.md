@@ -13,13 +13,10 @@ S-Erosion-1 closed 2026-11-29 (owner; `docs/archive/S-Erosion-1/`, the report th
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | look-compare tool (BUILD-085, TEST-175) | crusader |
-| E2 | the firewall's side-track route (BUILD-086, TEST-176), then the process-ADR sweep | crusader |
-| E3 | X8 and the valley-angle bias calibrated (TEST-177) | spikes |
-| E4 | de-faceting spike (SPIKE-145), after E3 | explorer |
+| E4 | de-faceting spike (SPIKE-145): round 1 measuring (E1, E2, E3 done 2026-11-30: #1751, #1752, #1753, #1749) | explorer |
 | E5 | promote the pick (GEN-200..202), after the look and D2 | explorer |
 
-Held side-track branches (firewall intact, owner 2026-11-29): they go in as S-Erosion-2 side-track items, at most 3 open, once its E2 (the side-track route) lands:
+Side track: S1-S3 are open in the sprint file (E2's route landed, #1752); the other held branches go in as those close:
 - crusader: `change/preflight-out-first` (TEST-174), `change/f9-off-frame-thread` (TEST-173); the static memos (DEC crusader-1).
 - explorer: `change/nextest-region-bake-tests` (the two region-bake tests into BUILD-070's group).
 - spikes: `change/stream-smoke-precondition` (TEST-172); BUILD-027's 10 detail blocks.
