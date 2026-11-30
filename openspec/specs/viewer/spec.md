@@ -1213,7 +1213,7 @@ Status: active
 Source: opus-planner (2026-10-25), owner: the editor stalls and Windows reports it not responding, one unnamed thread busy; VIEW-037
 
 #### Detail
-A frame that takes at least one second SHALL be a stall: the report `stall (the window went on)` SHALL be written with the crash report's means (at most one in ten seconds, the others one log line) and SHALL list the phases longest first, the locks waited on longest first, the tile streamer's jobs in flight and queued and the chunk and horizon job counts, and, when a report is written, the title SHALL carry a notice with the frame time and the longest phase (a stall the limit leaves to one log line leaves the title as it was, so it does not flicker). The probe SHALL read only the clock. Every thread the program starts for the frame, the streaming pool and the scoped workers of the generators SHALL have a name.
+A frame that takes at least one second, less the time of an F9 capture (TEST-173), SHALL be a stall: the report `stall (the window went on)` SHALL be written with the crash report's means (at most one in ten seconds, the others one log line) and SHALL list the phases longest first, the locks waited on longest first, the tile streamer's jobs in flight and queued and the chunk and horizon job counts, and, when a report is written, the title SHALL carry a notice with the frame time and the longest phase (a stall the limit leaves to one log line leaves the title as it was, so it does not flicker). The probe SHALL read only the clock. Every thread the program starts for the frame, the streaming pool and the scoped workers of the generators SHALL have a name.
 
 #### Scenario: A frame over a second
 - **WHEN** a frame has phases of 20, 900 and 300 ms and took 1.3 s, and another took 0.4 s
@@ -1544,8 +1544,8 @@ Status: active
 Source: owner 2026-11-28 (S-Region-Authoring D2: regions bake one at a time, the editor shows every ready one), lead 2026-11-28 (the 14:45 order), VIEW-052, VIEW-069, VIEW-077, WDEF-019
 
 #### Scenario: Rivers mode
-- **WHEN** the editor starts with `--rivers on` (the default) or `--rivers off` over commits baked with rivers, or with rivers off
-- **THEN** only the commits of the named mode are `ready` and open (the others read `stale`), and the open line adds `--rivers <mode>` when the mode is not the default, as `bake-region` prints it
+- **WHEN** the editor starts with `--rivers off` (the default) or `--rivers on` over commits baked with rivers off, or with rivers
+- **THEN** only the commits of the named mode are `ready` and open (the others read `stale`), and the open line adds `--rivers on` when the mode is on, as `bake-region` prints it
 
 #### Scenario: Two regions baked one after the other
 - **WHEN** two adjacent boxes of a file are baked one after the other and the file is opened

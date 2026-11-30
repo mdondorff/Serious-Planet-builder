@@ -1250,6 +1250,7 @@ Status: active
 Source: Lead 2026-11-25 (the lead's rule after the owner's caution and the external process review; look bars included, the owner's visual sign-off not, lead's review of #1665), TEST-155, CON-31
 Detail:
 - `metric_calibration::registered()` lists the entries registered under this rule; the tier-A test fails if one of them fails its calibration; an entry without a band (report only) cannot be registered;
+- `metric_calibration::unregistered()` lists the entries calibrated since this rule that failed or have no band (TEST-177): they are never a gate or a look column, and their tables are written;
 - `metric_calibration::reported()` lists the entries that predate it; their calibration runs and writes its table, and its verdict is printed, not asserted;
 - the first reported entries and their bands (a band holds a defect-free valley's reading):
 
@@ -1275,11 +1276,11 @@ Detail:
 - **THEN** the test passes, the table and verdict are written for the owner, and the gate's column is unchanged
 
 ### Requirement: BUILD-070 The planet library's bake tests take slots in proportion to their work
-The nextest profile SHALL give each of the planet library's bake tests that take 10 s or more in `test fast` (named one by one in one override, filter `package(=planet) and kind(lib)`) `threads-required = 4`. It SHALL NOT give them a test group, change their slow-timeout (the default's 180 s) or change any test body.
+The nextest profile SHALL give each of the planet library's bake tests that take 10 s or more in `test fast` (named one by one in one override, filter `package(=planet) and kind(lib)`) `threads-required = 4`, and each of them that still hits the slow-timeout when other work runs (named one by one in a second override that comes first, filter `kind(lib) and package(=planet)`) `threads-required = "num-test-threads"`, so it runs alone. It SHALL NOT give them a test group, a retry, a changed slow-timeout (the default's 180 s) or a changed test body.
 
 Verify: A
 Status: active
-Source: Lead 2026-11-26 (after four prepushes of #1662 timed them out; tracked in #1666), BUILD-003, BUILD-045
+Source: Lead 2026-11-26 (after four prepushes of #1662 timed them out; tracked in #1666), lead 2026-11-30 (S4), BUILD-003, BUILD-045
 Detail:
 | Run (`planet-render`, `planet-editor`, `planet`, `xtask`; 816 tests; idle machine) | Total | Slowest bake test |
 |---|---|---|
@@ -1288,10 +1289,13 @@ Detail:
 - Before, with other work on the machine, two to four of them ran past 180 s (2026-11-25).
 - A test group is not used: BUILD-003's software GPU tier rule keeps every test group to `gpu_all` tests, so tier A and B are not capped by groups.
 - The list is the planet tests of 10 s or more in the before run; a new heavy bake test joins it.
+- The 4 slots did not stop the 180 s kill of the region-bake tests (61-75 s alone, over 180 s in a full `test fast` beside other work; the tracked entry in `docs/status.md`, #1755 and two more hits on 2026-11-30): `a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`, `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` and `two_regions_baked_one_after_the_other_open_together_and_drop_out_when_an_edit_makes_them_stale` run alone.
+- For a setting nextest takes the first override that matches a test, so the run-alone override comes before the 4-slot one, which still names the same tests.
 
 #### Scenario: The override
 - **WHEN** `.config/nextest.toml` is read
 - **THEN** one override names the bake tests, sets `threads-required = 4`, and sets no slow-timeout and no test group
+- **AND** an override before it names the region-bake tests that hit the kill, sets `threads-required = "num-test-threads"`, and sets no slow-timeout, no retries and no test group
 
 ### Requirement: BUILD-071 The look sheet's step rows: each stage beside its step from the previous stage
 `cargo xtask look-sheet RUN --steps [--az A,B] [--out DIR]` SHALL render, for each crop of a crop store (BUILD-067) and each azimuth, one sheet `<crop>-step-azNNN.png` with one row per stage of the run in the run's order. Each row SHALL show the stage under the chain sheet's fixed-sun shade at one L cell a pixel, beside that shade tinted by the stage's difference to the previous stage. The command SHALL also write `steps.txt`. The stages SHALL be the store's own list.
@@ -1408,6 +1412,7 @@ Source: ADR 0130 points 1-6 (proposed, applied while proposed; owner 2026-11-27)
 ### Requirement: BUILD-076 Spec-lint checks the sprint process's files
 `cargo xtask spec-lint` SHALL fail the sprint process's files (ADR 0130) where they break the caps, the archive rule, the routing table, the research package header or the exit-cell diff check of the scenarios below.
 A sprint file is a milestone file with an `Opened:` line (BUILD-074); an older milestone file and its folder keep no cap.
+A sprint file's `## Side track` section (BUILD-086) stays out of the 4,096 bytes and has a cap of its own, 1,536.
 The diff check SHALL run against the merge base with `origin/main`, as BUILD-040 does, and SHALL check nothing without git or a base.
 
 Verify: A
@@ -1415,7 +1420,7 @@ Status: active
 Source: ADR 0130 point 6 (proposed, applied while proposed; owner 2026-11-27); ADR 0120 point 10; lead 2026-11-27 (the core build's item 4)
 
 #### Scenario: The byte caps
-- **WHEN** a sprint file (active, draft or closed) is over 4,096 bytes, a record `docs/milestones/<M>/<E>-record.md` of a sprint over 4,096, or a sprint's `docs/milestones/<M>-report.md` over 6,144
+- **WHEN** a sprint file (active, draft or closed) is over 4,096 bytes without its `## Side track` section, that section is over 1,536 bytes, a record `docs/milestones/<M>/<E>-record.md` of a sprint over 4,096, or a sprint's `docs/milestones/<M>-report.md` over 6,144
 - **THEN** spec-lint names the file and its bytes and fails
 
 #### Scenario: A closed sprint outside the archive
@@ -1433,6 +1438,10 @@ Source: ADR 0130 point 6 (proposed, applied while proposed; owner 2026-11-27); A
 #### Scenario: The exit-cell diff check
 - **WHEN** an exit row of the active sprint file was added, removed or changed in its Item, Mode, Done when, Gate, Park or Lane cell since the merge base, and no added `## Changes` line `- YYYY-MM-DD | <cell> | <old -> new> | <who decided>` names its exit ID
 - **THEN** spec-lint names the exit and fails; a malformed added line fails; State and Result move without a line; a draft and a sprint file not at the base are not checked
+
+#### Scenario: The side-track section
+- **WHEN** a sprint file's `## Side track` section lacks the `Stage versions:` or `Sprint views:` line, lists more than three open items, gives an item no source, repeats an ID, uses an ID that is not `S<n>`, has a state other than open, done, dropped or vetoed, or gives an open item a cell other than `no, because ...` on whether it affects the sprint's work
+- **THEN** spec-lint and `plan` fail, naming the item or the section
 
 ### Requirement: BUILD-077 The milestone archive command also moves a closed sprint's file, report and records
 `cargo xtask archive-milestone <M>` (BUILD-072) SHALL also move the sprint file `docs/milestones/<M>.md`, when its first `Status:` line starts with `closed`, together with its report `docs/milestones/<M>-report.md` and the files of its records folder `docs/milestones/<M>/`, into `docs/archive/<M>/`.
@@ -1487,7 +1496,7 @@ While baking it SHALL print at most one progress line every 10 s: the region, th
 
 Verify: A
 Status: active
-Source: owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; the smoke's feedback: progress, one `--regions` line), GEN-177, VIEW-069, CON-05
+Source: ADR 0132, GEN-193, owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; the smoke's feedback: progress, one `--regions` line), GEN-177, VIEW-069, CON-05
 
 #### Scenario: The options
 - **WHEN** the command is given `--world` alone, `--world` with `--regions`, `--seed` with `--regions`, `--seed` alone, both, neither, or an unknown option
@@ -1495,7 +1504,7 @@ Source: owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; the smoke's feedback
 
 #### Scenario: Rivers
 - **WHEN** the command is given `--rivers off`, `--rivers on`, none, or another word
-- **THEN** the bake (GEN-177) has rivers off, on, on, or the command fails with the usage line; a region is `ready` only for the mode asked, so one baked with the other mode is `stale` and is baked again
+- **THEN** the bake (GEN-177) has rivers off, on, off (GEN-193), or the command fails with the usage line; a region is `ready` only for the mode asked, so one baked with the other mode is `stale` and is baked again
 
 #### Scenario: The plan
 - **WHEN** the file is empty, names no region of `--name`, or holds a box `check_box` refuses anywhere in it (also with `--name` naming another box)
@@ -1503,7 +1512,7 @@ Source: owner 2026-11-28 (S-Region-Authoring D1, D2 and E1; the smoke's feedback
 
 #### Scenario: The printed command
 - **WHEN** the last region is baked or skipped
-- **THEN** one line is printed: `editor` with the world (`--world F` or `--seed N`), `--items` when given and `--regions FILE`, without `--commit`, each path quoted when it holds a space, and `--rivers` with its mode when the mode is not the default
+- **THEN** one line is printed: `editor` with the world (`--world F` or `--seed N`), `--items` when given and `--regions FILE`, without `--commit`, each path quoted when it holds a space, and `--rivers on` when the mode is on (off is the default)
 
 #### Scenario: Progress
 - **WHEN** a bake reports its steps (the base lattice, the solve and hydrology, each L tile)
@@ -1529,3 +1538,59 @@ Source: ADR 0131 (owner 2026-11-28), lead 2026-11-28 (S-Erosion-1 E5), BUILD-076
 #### Scenario: Between sprints
 - **WHEN** `cargo xtask plan` runs, `archive-milestone` runs, or `/sprint-open` or `/sprint-close` is read
 - **THEN** `plan` prints a line per epic (status, outcomes done of all, the sprint an outcome is in, the last steering-log date), `archive-milestone` moves each `done` or `dropped` epic to `docs/archive/epics/`, and the skills name the epic steps
+
+### Requirement: BUILD-085 One command draws the look-compare sheets
+`cargo xtask look-compare --poses FILE --variant NAME ... --variant NAME ...` SHALL draw the pose file for two or more variants through `test-render --scene capture-stills` and write, under `target/review/look-compare/<run>/`, a sheet `sheet-<pose>.png` a pose and an `index.md`.
+A sheet SHALL show the variants' stills side by side, then each later variant's difference against the first. The command SHALL name no variant better.
+A variant with `--crops DIR` SHALL also get its step rows (BUILD-071); `look-sheet --steps --scale M` SHALL set the metres at which the step tint saturates.
+
+Verify: A
+Status: active
+Source: lead 2026-11-29 (S-Erosion-2 E1), explorer's E3 compare (`look-S-Erosion-1-E3-compare`), BUILD-067, BUILD-071, TEST-048
+Detail:
+- a variant: a name, `--commit DIR` or `--store DIR`, and optionally `--bin EXE`, `--env KEY=VALUE`, `--what TEXT` and `--crops DIR` (a crop store, BUILD-067); the options after a `--variant` are that variant's;
+- `--adapter hardware` by default, `--size`, `--seed` and `--scale` (default 2 m) optional;
+- the step rows go to `steps/<name>/`;
+- `index.md` says how each variant was drawn and gives, per sheet and variant, the share of pixels over 8 counts, the mean and the largest difference against the first;
+- `variants.txt` in the run folder records each variant (what, world, binary, switches, crops);
+- a binary left out is this checkout's release build of `planet`;
+- refused, naming it: fewer than two variants, a variant with neither `--commit` nor `--store`, both of them, a name given twice, an option before the first `--variant`, `--scale` with no crops, a missing binary or poses file, an unknown option or a malformed value;
+- the sheets and the pictures of the tool are for the lead's and the owner's eyes.
+
+#### Scenario: Two variants
+- **WHEN** the command runs with two variants and a pose file
+- **THEN** each variant's stills are drawn by `capture-stills` with its commit, binary and switches, and a sheet per pose holds the two stills and their difference
+
+#### Scenario: Numbers beside the picture
+- **WHEN** a sheet is written
+- **THEN** `index.md` lists the pixel share over 8 counts, the mean and the largest difference of each later variant against the first, and calls none better
+
+#### Scenario: The step scale
+- **WHEN** `look-sheet --steps --scale 200` runs
+- **THEN** the step panels saturate at 200 m and `steps.txt` is unchanged
+
+### Requirement: BUILD-086 A side-track PR lands during a sprint when it moves nothing the sprint measures
+`cargo xtask plan --pr` SHALL admit a `change/*` PR whose title names an open item `S<n>` of the active sprint file's `## Side track` section (routing rule 17), as it admits one that names an X or M exit. It SHALL refuse that PR when it changes `docs/tools/stages/manifest.txt`, a golden named on the section's `Sprint views:` line, or the declaration of a constant named on its `Stage versions:` line.
+
+Verify: A
+Status: active
+Source: owner 2026-11-29 (routing rules 17 and 18), lead 2026-11-29 (S-Erosion-2 E2), BUILD-074, BUILD-076, BUILD-048
+Detail:
+- the pr-gate gives `plan --pr` the PR's Rust diff (`git diff -U0`, `--diff-file`; a git error fails the check) and the sprint file as the merge base has it (`--base-sprint-file`), so a PR cannot admit itself or empty the two lists; a base without the section admits nothing, and a local run without the option reads the working tree;
+- a declaration is a changed line that starts, after its visibility, with `const NAME:`;
+- every item the title names must be open and is checked;
+- a title that names an unlisted `S<n>` or nothing is refused as before: a `change/*` PR names an X or M exit, a promoted P exit or an open side-track item;
+- the overdue rule (BUILD-074) and the R and P firewall still apply to a side-track PR;
+- a golden is named by its file stem, on any adapter.
+
+#### Scenario: An open item
+- **WHEN** a `change/*` PR is titled `S1: ...`, S1 is open in the section, and the PR changes no manifest, no named golden and no named constant
+- **THEN** `plan --pr` passes it
+
+#### Scenario: Output the sprint measures
+- **WHEN** such a PR changes the stage manifest, a golden named on `Sprint views:` or a constant named on `Stage versions:`
+- **THEN** `plan --pr` refuses it, naming the item and the path or constant
+
+#### Scenario: Not a side-track item
+- **WHEN** a `change/*` PR is titled with a done, dropped or vetoed item, an `S<n>` the section does not list, or no exit and no item
+- **THEN** `plan --pr` refuses it as before

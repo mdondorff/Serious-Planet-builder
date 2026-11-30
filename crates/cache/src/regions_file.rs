@@ -350,8 +350,8 @@ pub fn region_stage_versions() -> [(&'static str, u32); 13] {
 /// The version of this file's base lattice (the nodes a region bake samples, [`base_lattice`]): raise it when the lattice's content changes.
 pub const REGION_LATTICE_VERSION: u32 = 1;
 
-/// Whether a region's rivers are baked when `--rivers` is not given (GEN-177); E4 of S-Erosion-1 changes it.
-pub const RIVERS_DEFAULT: bool = true;
+/// Whether a region's rivers are baked when `--rivers` is not given (GEN-193, ADR 0132): off. `--rivers on` bakes the H1 channels and the graph (GEN-177).
+pub const RIVERS_DEFAULT: bool = false;
 
 /// A region's state, derived from its commit folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
