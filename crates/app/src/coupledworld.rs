@@ -544,6 +544,12 @@ mod tests {
         assert!(load_or_run(&def(), None, &Unread(RES), 2 * RES, 2).is_err(), "a run finer than the bake");
     }
 
+    // spec: GEN-199
+    #[test]
+    fn a_worlds_run_has_erosion_off() {
+        assert!(!run_params().erode, "a world's run keeps the relief of its input (GEN-065)");
+    }
+
     // spec: VIEW-078
     #[test]
     fn the_title_words_name_the_lens_and_say_where_the_run_stands() {
