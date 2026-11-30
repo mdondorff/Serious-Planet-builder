@@ -38,6 +38,6 @@ Sprint views: none
 | S8 | BUILD-026 split (spikes) | BUILD-027 | no | done 2026-11-30 (#1765) |
 | S9 | VIEW-053..056 split (spikes) | BUILD-027 | no | done 2026-11-30 (#1766) |
 | S10 | GEN-043, 063..065 split (spikes) | BUILD-027 | no | done 2026-11-30 (#1767) |
-| S11 | STRM-044 split into STRM-087 (spikes) | BUILD-027 detail blocks | no, because it moves spec text and test citations only | open |
+| S11 | STRM-044 split (spikes) | BUILD-027 | no | done 2026-11-30 (#1769) |
 ## Close
 - report: docs/milestones/S-Erosion-2-report.md; signed off: -
