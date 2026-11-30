@@ -18,6 +18,7 @@ mod knowntierc;
 mod lanes;
 mod layering;
 mod logcmd;
+mod lookcompare;
 mod looksheet;
 mod nextid;
 mod package;
@@ -102,13 +103,14 @@ const USAGE: &str = "cargo xtask <command>
   stages [--update]    the stage manifest (BUILD-047): runs the stage probe's fixture and checks docs/tools/stages/manifest.txt against it (a stale manifest fails naming the stage, field and column); --update rewrites it from the run; the sheets go to target/review/stages/ci/
   stages --chain DIR [--step S] [--view X,Y,SX,SY] [--out FILE]   the chain sheet (BUILD-060): one PNG of a chain directory's twelve stage panels (base, z_s, H1 rivers, S0, KH, KS, trunks, tributaries and basins, KV, KC, final, final - S0) at a 10-degree sun and one fixed scale; default the whole window at 12 L cells per pixel to target/review/stages/chain/<label>.png
   look-sheet RUN [--against DEFAULTS] [--az A,B] [--out DIR]   the look sheet (BUILD-067): a chain run's crop store (--probe-crops) at one L cell a pixel under a fixed 10-degree sun, beside the defaults run and their difference; target/review/look/<run>/
-  look-sheet RUN --steps [--az A,B] [--out DIR]   the step rows (BUILD-071): per crop, each stage of the store's stages.txt (or the chain columns it holds) beside its step from the previous stage, red lower, blue higher, full at 2 m; <crop>-step-azNNN.png and steps.txt
+  look-sheet RUN --steps [--scale M] [--az A,B] [--out DIR]   the step rows (BUILD-071): per crop, each stage of the store's stages.txt (or the chain columns it holds) beside its step from the previous stage, red lower, blue higher, full at 2 m; <crop>-step-azNNN.png and steps.txt
+  look-compare --poses FILE --variant NAME [--bin EXE] [--commit DIR | --store DIR] [--env K=V]... [--what TEXT] [--crops DIR] --variant NAME ... [--size WxH] [--seed N] [--adapter software|hardware] [--run NAME] [--scale M]   the look-compare sheets (BUILD-085): the stills of N variants of one pose file through `test-render --scene capture-stills` (RTX by default), one sheet a pose with the variants side by side and a diff panel of each against the first, per-variant step rows for a variant with --crops, and an index.md; target/review/look-compare/<run>/
   transects --chain DIR [--face F] [--out FILE]   the cross-section sheet (BUILD-061): per SPIKE-119 river transect inside a chain directory's window, S0, the final surface and the matched GLO-30 valley on one vertical scale, with each profile's valley depth and its width at 10 m and 50 m above the river; to target/review/stages/transects/<label>.png and a .txt table (the face from chain.txt's `switch window`, or --face)
   windows-draw [--out FILE] [--threads N]   G3-8's out-of-sample windows (BUILD-066): a seeded stratified draw of 10 windows over the seed-14 world's coarse field (cube edges and a corner, flat coasts, high mountains, arid or endorheic land, mixed mid-latitude), none overlapping the five windows; written as data to crates/cache/data/g3-windows.toml
   cockpit [--seed N | --world F] [--erosion on|off [--channels on|off] | --commit DIR] [--pipeline-json F] [--run <world|drivers|stages|all>] [--compare-seed N] [--chain DIR [--face F]] [--km N] [--threads N] [--out-dir DIR]   assemble the offline pipeline DAG, switch simulator, Global Authoring preview inspector, and pin/probe ledger under target/review/cockpit/index.html (BUILD-064)
   gates                the gate ledger (BUILD-041): per gate of A3 12.1 the newest verdict, rows and lanes from docs/tools/gates/ledger.md; spec-lint rejects a gate with no row
   worktrees [--prune] [--no-size]   every git worktree with size, branch, uncommitted count, last commit and merged PR (BUILD-039); --prune removes with `git worktree remove` (never --force) only the clean ones whose PR is merged or that are detached at an ancestor of origin/main, never the current one or the root; prepush warns above 12 worktrees; prepush, store and bake refuse below 20 GB free on the drive and warn below 50 GB
-  quiet on|off|status   the owner's flag file: while it is up every heavy command (test, prepush, perf, capture, accept, store, heavy) waits (BUILD-026)
+  quiet on|off|status   the owner's flag file: while it is up every heavy command (test, prepush, perf, capture, accept, store, heavy) waits (BUILD-083)
   det-diff <a> <b>    compare two determinism manifests (GEN-003; CI diffs Windows against Linux)
   golden-review [--proposal <file>] [--extra <dir>]... [--tests <junit.xml>]... [--apply]   classify golden candidates under ADR 0017, and ADR 0037 for first goldens of M5 classes (auto-bless or escalate)
   bless [--extra <dir>]... [--apply <name>[,<name>]... --approved-by <who>]   list candidate goldens of every adapter (agents promote under ADR 0017 via golden-review; the rest is the owner's /bless, which applies what the owner approved with --apply; --apply runs only after the owner's /bless approval in the same session and --approved-by names the owner, never on an agent's own judgement)
@@ -149,7 +151,7 @@ fn main() -> ExitCode {
                                 .and_then(|_| prepush::run(&root, declared.as_deref()))
                         })
                     } else {
-                        // A docs-only diff runs spec-lint alone, in seconds: it takes no heavy slot and waits for no bake (BUILD-026; lead #156). It does not
+                        // A docs-only diff runs spec-lint alone, in seconds: it takes no heavy slot and waits for no bake (BUILD-080; lead #156). It does not
                         // prepare the scratch folder either: that empties `target/test-tmp`, which a heavy test of this worktree may be using.
                         eprintln!("prepush: spec-lint only, so no heavy slot is taken");
                         disk::check(&root, "prepush").and_then(|_| prepush::run(&root, declared.as_deref()))
@@ -196,6 +198,7 @@ fn main() -> ExitCode {
         Some("plan") => plancmd::run(&root, &args[1..]),
         Some("gates") => gates::run(&root),
         Some("stages") => heavy::with(&format!("stages {}", args[1..].join(" ")), || stages::run_cmd(&root, &args[1..])),
+        Some("look-compare") => heavy::with(&format!("look-compare {}", args[1..].join(" ")), || lookcompare::run_cmd(&root, &args[1..])),
         Some("look-sheet") => heavy::with(&format!("look-sheet {}", args[1..].join(" ")), || looksheet::run_cmd(&root, &args[1..])),
         Some("transects") => heavy::with(&format!("transects {}", args[1..].join(" ")), || transects::run_cmd(&root, &args[1..])),
         Some("windows-draw") => heavy::with(&format!("windows-draw {}", args[1..].join(" ")), || windowsdraw::run_cmd(&root, &args[1..])),

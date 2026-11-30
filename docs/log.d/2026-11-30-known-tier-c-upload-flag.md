@@ -1,0 +1,1 @@
+- 2026-11-30 known-tier-c-upload-flag (S-Erosion-2 side track S7): `gpu_skeleton::the_upload_flag_...` (300 s timeout under load, 10-14 s alone, 3 hits) joins `xtask/known-tier-c.txt` under the existing Tracked entry; TEST-174's 8 s limit stays (CON-31) and its load sensitivity (11.6 s in a full tier) is noted in `docs/status.md`

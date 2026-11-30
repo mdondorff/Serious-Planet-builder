@@ -1165,9 +1165,6 @@ Verify: A
 Status: active
 Source: opus-planner (2026-10-24, M8-1 part c)
 
-#### Detail
-The window title names the lens and where the run stands (working, stored run, run just made, or why there is none); the keys help and the editor's help name K.
-
 #### Scenario: The key
 - **WHEN** K is pressed four times in a viewer
 - **THEN** the lens is the heights, the area, off and the heights again, no other switch changes, and the help text and the editor's help name K
@@ -1176,6 +1173,17 @@ The window title names the lens and where the run stands (working, stored run, r
 - **WHEN** the lens is asked for on a world, and again switched off
 - **THEN** the fields the world builds carry the lens (its climate and mesh key, the base heights) only once the run is ready, and are the plain fields again with the lens off
 
+### Requirement: VIEW-078 The title names the coupled lens and where its run stands
+The window title names the lens and where the run stands (working, stored run, run just made, or why there is none); the keys help and the editor's help name K.
+
+Verify: A
+Status: active
+Source: VIEW-053 (split out of its Detail block, BUILD-027, lead 2026-11-29)
+
+#### Scenario: The title words
+- **WHEN** the lens status is made for the height lens and the area lens while the run is idle, working and failed
+- **THEN** each names what is shown, says the run is working, or gives the cause of the failure
+
 ### Requirement: VIEW-055 One key table
 `planet_frame::keytable::KEYS` SHALL be the only list of the keys the window takes: each entry has the `Debug` names of its `KeyCode`s (none for a chord or the mouse), its label, its action (a viewer command, a key of the editor mode, a held key or other), its group (editing, camera and movement, view and debug), the mode that accepts it (either, editor off, editor on), its help text and, where it has one, the state shown beside it.
 
@@ -1183,16 +1191,20 @@ Verify: A
 Status: active
 Source: opus-planner (2026-10-25), owner: the keys visible in the app at all times and always current; VIEW-003, VIEW-022, VIEW-042, VIEW-054
 
-#### Detail
+#### Scenario: The modes
+- **WHEN** the entries of the editor off and the editor on are listed
+- **THEN** the viewer lists Esc (quit) and no editing key, the editor lists the tools, Ctrl+Z, F1 or ? and Esc (step back), each help text and row come from the same entries, and a row with a state shows it (vsync on, the shade view, the sun)
+
+### Requirement: VIEW-081 The key table answers every lookup
 `command_for`, `edit_key_for` and `held_for` SHALL answer from it, the window's `key_command`, `edit_key` and `set_held` SHALL call them, and the usage text (`KEYS_HELP`, `EDIT_KEYS_HELP`), the F1 list and `rows` (the rows of the panel, with their state) SHALL be made from it. Every viewer command and every key of the editor mode SHALL have an entry, no code SHALL be listed twice for the same kind of action, a key the window handles SHALL be in the table and a key the table lists SHALL be handled, and a mode SHALL list exactly the entries it accepts.
+
+Verify: A
+Status: active
+Source: VIEW-055 (split out of its Detail block, BUILD-027, lead 2026-11-29)
 
 #### Scenario: Handled and listed
 - **WHEN** every key a person can press that the window might bind is looked up in the handling and in the table
 - **THEN** a key is handled exactly when it is listed, a command's keys are the ones the lookup finds, and a misspelt name in the table is caught
-
-#### Scenario: The modes
-- **WHEN** the entries of the editor off and the editor on are listed
-- **THEN** the viewer lists Esc (quit) and no editing key, the editor lists the tools, Ctrl+Z, F1 or ? and Esc (step back), each help text and row come from the same entries, and a row with a state shows it (vsync on, the shade view, the sun)
 
 ### Requirement: VIEW-057 The Keys tab
 The editor's left panel SHALL have a tab `Keys` (last in the default layout, named `keys` in the layout file) that lists the keys the window accepts in the editor mode, the rows of `frame::keytable::rows`, which the window SHALL give it each frame: grouped under the table's group titles, each key once with its label, the state it is in in brackets when it has one (shade view, ground detail, sun time, and the like) and its help line.
@@ -1212,13 +1224,6 @@ Verify: A
 Status: active
 Source: opus-planner (2026-10-25), owner: the editor stalls and Windows reports it not responding, one unnamed thread busy; VIEW-037
 
-#### Detail
-A frame that takes at least one second SHALL be a stall: the report `stall (the window went on)` SHALL be written with the crash report's means (at most one in ten seconds, the others one log line) and SHALL list the phases longest first, the locks waited on longest first, the tile streamer's jobs in flight and queued and the chunk and horizon job counts, and, when a report is written, the title SHALL carry a notice with the frame time and the longest phase (a stall the limit leaves to one log line leaves the title as it was, so it does not flicker). The probe SHALL read only the clock. Every thread the program starts for the frame, the streaming pool and the scoped workers of the generators SHALL have a name.
-
-#### Scenario: A frame over a second
-- **WHEN** a frame has phases of 20, 900 and 300 ms and took 1.3 s, and another took 0.4 s
-- **THEN** the first is a stall listing the phases longest first and the second is none, and a report is due at most once in ten seconds
-
 #### Scenario: A lock waited on
 - **WHEN** the timed acquires report waits of 40 ms, 2 ms and 1.999 ms under three names in a frame that is a stall
 - **THEN** the 40 ms and 2 ms waits are recorded with their names, longest first, the shorter one is not, and the next frame starts with no waits
@@ -1226,6 +1231,24 @@ A frame that takes at least one second SHALL be a stall: the report `stall (the 
 #### Scenario: A lock waited on, real threads
 - **WHEN** `cargo xtask perf wallclock` runs, another thread holds a mutex for 40 ms while the main thread acquires it through the timed acquire, and an uncontended acquire is made too
 - **THEN** only the held lock is recorded, with its name and a wait of at least 20 ms, and the next frame starts with no waits; a wall-clock check (BUILD-003), not tier A
+
+### Requirement: VIEW-082 A frame of a second or more is a stall with a report
+A frame that takes at least one second, less the time of an F9 capture (TEST-173), SHALL be a stall: the report `stall (the window went on)` SHALL be written with the crash report's means (at most one in ten seconds, the others one log line) and SHALL list the phases longest first, the locks waited on longest first, the tile streamer's jobs in flight and queued and the chunk and horizon job counts, and, when a report is written, the title SHALL carry a notice with the frame time and the longest phase (a stall the limit leaves to one log line leaves the title as it was, so it does not flicker).
+
+Verify: A
+Status: active
+Source: VIEW-056 (split out of its Detail block, BUILD-027, lead 2026-11-29)
+
+#### Scenario: A frame over a second
+- **WHEN** a frame has phases of 20, 900 and 300 ms and took 1.3 s, and another took 0.4 s
+- **THEN** the first is a stall listing the phases longest first and the second is none, and a report is due at most once in ten seconds
+
+### Requirement: VIEW-083 The stall probe reads only the clock and every frame thread has a name
+The probe SHALL read only the clock. Every thread the program starts for the frame, the streaming pool and the scoped workers of the generators SHALL have a name.
+
+Verify: A
+Status: active
+Source: VIEW-056 (split out of its Detail block, BUILD-027, lead 2026-11-29)
 
 #### Scenario: Named workers
 - **WHEN** a scoped worker is started with `spawn_named`
@@ -1238,9 +1261,6 @@ Verify: A
 Status: active
 Source: opus-planner (2026-10-25), owner: horizon shadows cannot be seen in the viewer; VIEW-042, ADR 0085, REND-051
 
-#### Detail
-The title SHALL name a shade view other than normal, and the local solar time at the camera of a moved sun (`local_solar_hours`: 12 when the sun is on the camera's meridian) while the editing light is off. The usage and editor help texts SHALL name J, `[`, `]` and Backslash.
-
 #### Scenario: Keys and sun
 - **WHEN** J is pressed six times, then `]` twice and `[` once, then `[` twice more, then Backslash
 - **THEN** the shade view goes shadow, soil depth, moisture, insolation, normal, shadow; the offset is 0.5, then 23.5 hours, then 0
@@ -1248,6 +1268,13 @@ The title SHALL name a shade view other than normal, and the local solar time at
 #### Scenario: A known pose
 - **WHEN** the look's sun is noon on the equator at longitude 0 and a camera is at longitude 0
 - **THEN** the camera reads 12:00; six hours later the sun is on the -y axis and the camera reads 18:00; a camera 90 degrees west of the first reads 12:00 for that sun; a sun of another declination keeps it
+
+### Requirement: VIEW-080 The title and the help name the shade view and the sun
+The title SHALL name a shade view other than normal, and the local solar time at the camera of a moved sun (`local_solar_hours`: 12 when the sun is on the camera's meridian) while the editing light is off. The usage and editor help texts SHALL name J, `[`, `]` and Backslash.
+
+Verify: A
+Status: active
+Source: VIEW-054 (split out of its Detail block, BUILD-027, lead 2026-11-29)
 
 #### Scenario: The title
 - **WHEN** the title is made at the start, and with the shadow view and a sun six hours later
@@ -1544,8 +1571,8 @@ Status: active
 Source: owner 2026-11-28 (S-Region-Authoring D2: regions bake one at a time, the editor shows every ready one), lead 2026-11-28 (the 14:45 order), VIEW-052, VIEW-069, VIEW-077, WDEF-019
 
 #### Scenario: Rivers mode
-- **WHEN** the editor starts with `--rivers on` (the default) or `--rivers off` over commits baked with rivers, or with rivers off
-- **THEN** only the commits of the named mode are `ready` and open (the others read `stale`), and the open line adds `--rivers <mode>` when the mode is not the default, as `bake-region` prints it
+- **WHEN** the editor starts with `--rivers off` (the default) or `--rivers on` over commits baked with rivers off, or with rivers
+- **THEN** only the commits of the named mode are `ready` and open (the others read `stale`), and the open line adds `--rivers on` when the mode is on, as `bake-region` prints it
 
 #### Scenario: Two regions baked one after the other
 - **WHEN** two adjacent boxes of a file are baked one after the other and the file is opened

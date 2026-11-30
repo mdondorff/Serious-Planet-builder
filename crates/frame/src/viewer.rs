@@ -1434,7 +1434,7 @@ mod tests {
         }
     }
 
-    // spec: VIEW-053
+    // spec: VIEW-053, VIEW-078
     #[test]
     fn k_cycles_the_coupled_lens_climate_heights_area_and_the_help_names_it() {
         use planet_generators::coupled::CoupledLens::{Area, Height};
@@ -1928,7 +1928,7 @@ mod tests {
         assert_eq!(v.sun_offset_h, 0.0);
     }
 
-    // spec: VIEW-054
+    // spec: VIEW-054, VIEW-080
     #[test]
     fn the_sun_override_moves_the_sun_west_fifteen_degrees_an_hour_and_reads_as_local_solar_time() {
         // Noon at longitude 0 on the equator: the sun on +x. A camera on +x reads 12:00.

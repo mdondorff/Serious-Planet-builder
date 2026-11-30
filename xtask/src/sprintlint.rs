@@ -38,8 +38,16 @@ pub fn file_errors(files: &[(String, String)]) -> Vec<String> {
         let at = format!("docs/milestones/{p}");
         let n = t.len();
         if !p.contains('/') && p.ends_with(".md") && is_sprint_file(t) {
-            if n > SPRINT_MAX_BYTES {
-                e.push(format!("{at}: {n} bytes, a sprint file is at most {SPRINT_MAX_BYTES} (BUILD-076)"));
+            // the `## Side track` section has a cap of its own and stays out of the file's 4 KB (BUILD-076, routing rule 17)
+            let side = crate::sprintfile::side_track_text(t).map_or(0, |s| s.len());
+            if n - side > SPRINT_MAX_BYTES {
+                e.push(format!(
+                    "{at}: {} bytes without its side-track section, a sprint file is at most {SPRINT_MAX_BYTES} (BUILD-076)",
+                    n - side
+                ));
+            }
+            if side > crate::sprintfile::SIDE_MAX_BYTES {
+                e.push(format!("{at}: the side-track section is {side} bytes, at most {} (BUILD-076)", crate::sprintfile::SIDE_MAX_BYTES));
             }
             if crate::plancmd::milestone_status(t).is_some_and(|s| s.to_lowercase().starts_with("closed")) {
                 let m = p.trim_end_matches(".md");
@@ -385,5 +393,18 @@ mod tests {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let real = std::fs::read_to_string(repo.join("docs").join("routing.md")).unwrap();
         assert!(routing_errors(&real).is_empty(), "{:?}", routing_errors(&real));
+    }
+
+    // spec: BUILD-086, BUILD-076, TEST-176
+    #[test]
+    fn the_side_track_section_has_a_cap_of_its_own_outside_the_sprint_files() {
+        let pad = |n: usize| format!("{SPRINT}\n{}\n", "x".repeat(n - SPRINT.len() - 2));
+        let section = |n: usize| format!("\n## Side track\nStage versions: none\nSprint views: none\n{}\n", "y".repeat(n));
+        let e = file_errors(&[f("S-Test.md", &format!("{}{}", pad(4095), section(1400)))]);
+        assert!(e.is_empty(), "a file at its 4 KB plus a side-track section within 1,536 passes: {e:?}");
+        let e = file_errors(&[f("S-Test.md", &format!("{}{}", pad(4095), section(1600)))]);
+        assert!(e.iter().any(|m| m.contains("side-track section") && m.contains("at most 1536")), "{e:?}");
+        let e = file_errors(&[f("S-Test.md", &format!("{}{}", pad(4200), section(10)))]);
+        assert!(e.iter().any(|m| m.contains("without its side-track section") && m.contains("at most 4096")), "{e:?}");
     }
 }

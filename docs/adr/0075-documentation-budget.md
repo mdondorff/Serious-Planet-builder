@@ -28,3 +28,5 @@ Source: owner's approval of the documentation budget (2026-10-21)
 
 ## Licences of adopted code or techniques
 None.
+
+Maintained: 2026-11-30, terms: process: current rules in docs/routing.md (S-Erosion-2 E2; owner, 2026-11-29, routing rules 17 and 18).

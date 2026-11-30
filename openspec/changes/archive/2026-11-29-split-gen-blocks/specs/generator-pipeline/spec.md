@@ -104,10 +104,10 @@ Source: GEN-064 (split out of its Detail block, BUILD-027, lead 2026-11-29)
 
 #### Scenario: Known answers
 - **WHEN** the landform driver is read at four fixed directions
-- **THEN** its bits are the pinned ones (GLOBAL_VERSION 5)
+- **THEN** its bits are the pinned ones (GLOBAL_VERSION 9, the version of the recorded answers)
 
 ### Requirement: GEN-198 The hill band's clamp, driver and version
-The bake's elevation clamp and the field's `max_abs_height_m` SHALL stay as they are while the highest base and range (6200 m) plus `HILL_BAND_MAX_M` stay below the clamp. The hill band's mountain strength SHALL read the same driver. `GLOBAL_VERSION` SHALL be 6 (the continent stage, GEN-104).
+The bake's elevation clamp and the field's `max_abs_height_m` SHALL stay as they are while the highest base and range (6200 m) plus `HILL_BAND_MAX_M` stay below the clamp. The hill band's mountain strength SHALL read the same driver. `GLOBAL_VERSION` SHALL be 9, the code's current value (6 was the continent stage, GEN-104; ADR 0006: the constant's own comment keeps the history of the bumps).
 
 Verify: A
 Status: active
