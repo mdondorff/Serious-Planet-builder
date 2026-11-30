@@ -163,6 +163,7 @@ Scope: process
 - A file list is no measure of interference: a change high in the pipeline reaches every later stage. Rule 17 checks outputs (version bumps, the stage manifest, goldens) instead (owner, 2026-11-29).
 - `gh run rerun` replays the original event: a PR body edited after the run still fails the rerun; rerun the run that the `edited` event started.
 - A process rule written as an ADR costs an ADR, a spec delta and code for one paragraph; process now lives in `docs/routing.md` (owner, 2026-11-29).
+- pr-gate asks for a `Numerics:` line on any change under `crates/core/`, also a comment-only citation change (S9, #1766): run the numerics-reviewer or keep citation moves out of core in one PR.
 
 Scope: metric calibration (TEST-155, TEST-177)
 - A curvature-orientation metric (the lattice pull) separates staircase floors from smooth valleys on flat and fBm but not on S0: S0's own relief puts its smooth readings at -0.13 to 0.13. A metric must be calibrated on S0 before it is trusted on a real surface.
