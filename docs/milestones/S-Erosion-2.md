@@ -32,8 +32,11 @@ Sprint views: none
 | S2 | `gpu_preflight` early refusal (crusader) | Tracked | no | done 2026-11-30 (#1757) |
 | S3 | F9 write off the frame thread (crusader) | E3 flight | no | done 2026-11-30 (#1759) |
 | S4 | slow region-bake tests run alone (explorer) | S1 | no | done 2026-11-30 (#1758) |
-| S5 | `oracle_stream_smoke`'s precondition (TEST-172, spikes, `change/stream-smoke-precondition`) | status Tracked, the older flakes | no, because it tightens a test's precondition only | open |
-| S6 | GEN-197 and GEN-198 state the code's `GLOBAL_VERSION` 9 (spikes) | spikes' spec read, 2026-11-29 | no, because it changes spec text only, no constant | open |
-| S7 | `gpu_skeleton` upload-flag timeout into `xtask/known-tier-c.txt` (crusader) | 3 hits under load, 14 s alone (2026-11-30) | no, because it changes the known-class list only | open |
+| S5 | stream-smoke precondition (spikes) | Tracked | no | done 2026-11-30 (#1762) |
+| S6 | GEN-064 states `GLOBAL_VERSION` 9 (spikes) | spec read | no | done 2026-11-30 (#1763) |
+| S7 | `gpu_skeleton` known class (crusader) | Tracked | no | done 2026-11-30 (#1761) |
+| S8 | BUILD-026 split into BUILD-080..084 (spikes) | BUILD-027 detail blocks | no, because it moves spec text and test citations only | open |
+| S9 | VIEW-053..056 split into VIEW-078, 080..083 (spikes) | the same | no, because it moves spec text and test citations only | open |
+| S10 | GEN-043, 063..065 split into GEN-194..199 (spikes) | the same | no, because it moves spec text and test citations only | open |
 ## Close
 - report: docs/milestones/S-Erosion-2-report.md; signed off: -
