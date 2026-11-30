@@ -200,7 +200,9 @@ pub fn diffuse_change_local(
 
 /// After a diffusion step: no cell that the step raised stands above a donor of the routing (a cell whose receiver it is) less `eps`, unless it stood so before the step (`before`). A sill that the diffusion lifts
 /// would otherwise dam the valley above it (the sweep then raises the donors to it, and a lake or a pit remains). Visits the cells donor-first (the reverse of the topological order), so a donor's own height is final
-/// when its receiver is reached; a cell that the step lowered, or left, is not touched. Catchment-local (a donor and its receiver share a catchment).
+/// when its receiver is reached. A second pass, receiver-first, holds a cell that the step lowered at `min(before, z[receiver] + eps)` at least: a donor that diffusion lowered below its receiver would
+/// otherwise be lifted back by the sweep (a lift without a breach) or kept as a pit (numerics review of SPIKE-146, N1). A cell that stood below its receiver before (a pit) is not deepened by the step: it goes back to its height before.
+/// Catchment-local (a donor and its receiver share a catchment).
 pub fn monotone_guard(z: &mut [f64], before: &[f64], receiver: &[u32], order: &[u32], eps: f64, none: u32) {
     let mut bound = vec![f64::INFINITY; z.len()];
     for &c in order.iter().rev() {
@@ -212,6 +214,16 @@ pub fn monotone_guard(z: &mut [f64], before: &[f64], receiver: &[u32], order: &[
         if r != none {
             let b = &mut bound[r as usize];
             *b = b.min(z[c] - eps);
+        }
+    }
+    for &c in order {
+        let c = c as usize;
+        let r = receiver[c];
+        if r != none {
+            let hold = before[c].min(z[r as usize] + eps);
+            if z[c] < hold {
+                z[c] = hold;
+            }
         }
     }
 }

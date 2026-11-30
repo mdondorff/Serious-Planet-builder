@@ -337,9 +337,12 @@ fn the_local_stencil_has_no_flux_across_a_catchment_divide_and_a_catchment_depen
     // the mass of catchment 0 is kept (the interior cells all have the same step)
     let left_sum = |v: &[f64]| (0..w * h).filter(|p| p % w < 6).map(|p| v[p]).sum::<f64>();
     assert!((left_sum(&local) - 10.0).abs() < 1e-12, "{}", left_sum(&local));
-    // a change in catchment 1 changes nothing in catchment 0
+    // a change in catchment 1, beside the divide, changes nothing in catchment 0
     let mut z2 = z.clone();
-    z2[3 * w + 8] = 50.0;
+    z2[4 * w + 6] = 50.0;
+    let mut open2 = z2.clone();
+    diffuse_with(&grid, &mut open2, &outlet, &[], kappa, f64::NEG_INFINITY, None);
+    assert!(open[4 * w + 5] != open2[4 * w + 5], "the open stencil carries it across the divide: the test can fail");
     let mut local2 = z2.clone();
     diffuse_local(&grid, &mut local2, &outlet, &[], kappa, f64::NEG_INFINITY, None, &Local { labels: &labels, full: &[] });
     for p in 0..w * h {
@@ -400,6 +403,16 @@ fn the_monotone_guard_keeps_a_sill_that_the_step_raised_under_its_donor_and_leav
     let mut z2 = [5.0, 7.0, 0.0];
     monotone_guard(&mut z2, &before2, &receiver, &order, 0.001, NONE);
     assert_eq!(z2[1], 6.0);
+    // a donor that the step lowered (and a sill that it raised a little) does not end under its receiver (numerics review N1)
+    let before3 = [100.001, 100.000, 0.0];
+    let mut z3 = [100.001 - 0.01, 100.000 + 0.005, 0.0];
+    monotone_guard(&mut z3, &before3, &receiver, &order, 0.001, NONE);
+    assert!(z3[0] > z3[1], "the donor stands over its receiver: {z3:?}");
+    // a donor that stood under its receiver before (a pit) is not deepened by the step: it goes back to its height before
+    let before4 = [5.0, 6.0, 0.0];
+    let mut z4 = [4.5, 6.0, 0.0];
+    monotone_guard(&mut z4, &before4, &receiver, &order, 0.001, NONE);
+    assert_eq!(z4[0], 5.0);
 }
 
 // spec: none (SPIKE-146)
@@ -462,4 +475,19 @@ fn the_round_four_operator_is_deterministic_makes_no_pit_the_carve_alone_does_no
     let r4_empty = Defacet { r4: true, ..r3 };
     let (x, y) = (run(&z0, w, h, r3), run(&z0, w, h, r4_empty));
     assert!(x.iter().zip(&y).any(|(p, q)| p != q), "the local operator is not the round-three one");
+}
+
+// spec: none (SPIKE-146)
+#[test]
+fn the_cutoff_stops_the_diffusion_after_the_last_re_routing_step_and_does_nothing_without_one() {
+    let (w, h) = (32usize, 25usize);
+    let z0 = valley(w, h);
+    let r3 = Defacet { diffusion: 0.08, dinf: false, on_change: true, round3: true, ..Defacet::default() };
+    let with = run(&z0, w, h, Defacet { cutoff: true, ..r3 });
+    let without = run(&z0, w, h, r3);
+    assert!(with.iter().zip(&without).any(|(a, b)| a != b), "the cutoff changes the carve: the test can fail");
+    // no diffusion at all: the cutoff changes nothing
+    let off = run(&z0, w, h, Defacet::default());
+    let off_cut = run(&z0, w, h, Defacet { cutoff: true, ..Defacet::default() });
+    assert_eq!(off.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), off_cut.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
 }
