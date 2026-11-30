@@ -20,5 +20,8 @@ fn main() {
     }
     let mask: Vec<bool> = z.iter().map(|&v| v > 0.0).collect();
     let n = mask.iter().filter(|&&m| m).count();
-    println!("{label}: X8 {:.4} over {n} land cells of the {w} x {w} box (the registered lattice_excess_at, period 8)", lattice_excess_at(&z, w, w, &mask, 8));
+    println!(
+        "{label}: X8 {:.4} over {n} land cells of the {w} x {w} box (the registered lattice_excess_at, period 8)",
+        lattice_excess_at(&z, w, w, &mask, 8)
+    );
 }

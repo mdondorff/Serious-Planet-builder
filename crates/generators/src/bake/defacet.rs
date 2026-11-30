@@ -21,6 +21,9 @@ pub struct Defacet {
     pub dinf: bool,
     /// The diffusion acts on the change since the start of the carve (the surface minus the start surface), so the start's own relief is not smoothed (round 2).
     pub on_change: bool,
+    /// Round 3 (the operator fixed at the source): the change-diffusion runs before the step's stream-power sweep (every step ends with the sweep), steps up the channel-filling part of it in
+    /// proportion to the drainage area (`1 / (1 + area / (4 dx^2))` where the Laplacian is positive, full where it is not), and D-infinity's sweep runs in ascending start height so the second receiver is read at its new height.
+    pub round3: bool,
 }
 
 impl Defacet {
@@ -46,6 +49,7 @@ impl Switches {
                 diffusion,
                 dinf: get("PLANET_SPIKE_DINF").is_some_and(|v| v > 0.0),
                 on_change: get("PLANET_SPIKE_DIFF_CHANGE").is_some_and(|v| v > 0.0),
+                round3: get("PLANET_SPIKE_R3").is_some_and(|v| v > 0.0),
             },
         }
     }
@@ -56,7 +60,13 @@ impl Switches {
             return 0;
         }
         let mut h = 0x5eed_145a_c0de_0001u64;
-        for v in [f64::from(u8::from(self.c2)), self.carve.diffusion, f64::from(u8::from(self.carve.dinf)), f64::from(u8::from(self.carve.on_change))] {
+        for v in [
+            f64::from(u8::from(self.c2)),
+            self.carve.diffusion,
+            f64::from(u8::from(self.carve.dinf)),
+            f64::from(u8::from(self.carve.on_change)),
+            f64::from(u8::from(self.carve.round3)),
+        ] {
             h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
         }
         h | 1
@@ -80,6 +90,11 @@ pub const RING: [usize; 8] = [1, 7, 3, 6, 0, 4, 2, 5];
 /// One explicit step of the isotropic 9-point Laplacian (`4/6` on the axis neighbours, `1/6` on the diagonals, `-20/6` on the cell) on every cell that has all eight neighbours, is no outlet and is
 /// not fixed; the heights read are those at the start of the step (Jacobi), so the result does not depend on the visiting order. A cell never falls below `floor`.
 pub fn diffuse(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], kappa: f64, floor: f64) {
+    diffuse_with(grid, z, outlet, fixed, kappa, floor, None);
+}
+
+/// [`diffuse`] with the round-3 damping: `damp = Some((area, a_hill))` divides the step of a cell whose Laplacian is positive (it would rise) by `1 + area[c] / a_hill`; a cell that would fall keeps the full step.
+pub fn diffuse_with(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], kappa: f64, floor: f64, damp: Option<(&[f64], f64)>) {
     assert!((0.0..=MAX_DIFFUSION).contains(&kappa), "the diffusion number {kappa} is within 0 and {MAX_DIFFUSION}");
     let old = z.to_vec();
     for c in 0..grid.len() {
@@ -102,14 +117,27 @@ pub fn diffuse(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], kapp
         }
         // NEIGHBOURS order: the four axis neighbours first, then the diagonals.
         let lap = (4.0 * (ring[0] + ring[1] + ring[2] + ring[3]) + (ring[4] + ring[5] + ring[6] + ring[7]) - 20.0 * old[c]) / 6.0;
-        z[c] = (old[c] + kappa * lap).max(floor);
+        let k = match damp {
+            Some((area, a_hill)) if lap > 0.0 => kappa / (1.0 + area[c] / a_hill),
+            _ => kappa,
+        };
+        z[c] = (old[c] + k * lap).max(floor);
     }
 }
 
 /// [`diffuse`] of the change `z - start` (the start surface is kept): the cells keep `start` plus the diffused change, never below `floor`; outlets and fixed cells stay.
-pub fn diffuse_change(grid: &Grid, z: &mut [f64], start: &[f64], outlet: &[bool], fixed: &[bool], kappa: f64, floor: f64) {
+pub fn diffuse_change(
+    grid: &Grid,
+    z: &mut [f64],
+    start: &[f64],
+    outlet: &[bool],
+    fixed: &[bool],
+    kappa: f64,
+    floor: f64,
+    damp: Option<(&[f64], f64)>,
+) {
     let mut d: Vec<f64> = z.iter().zip(start).map(|(a, b)| a - b).collect();
-    diffuse(grid, &mut d, outlet, fixed, kappa, f64::NEG_INFINITY);
+    diffuse_with(grid, &mut d, outlet, fixed, kappa, f64::NEG_INFINITY, damp);
     for c in 0..grid.len() {
         if !(outlet[c] || (!fixed.is_empty() && fixed[c])) {
             z[c] = (start[c] + d[c]).max(floor);

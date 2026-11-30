@@ -1,7 +1,7 @@
 //! SPIKE-145 (spike/k5-defacet): the switches of the K5 de-faceting levers, tier A. Not a requirement of main; these tests run on the spike branch only.
 
 use planet_generators::bake::carve::{carve, CarveParams};
-use planet_generators::bake::defacet::{diffuse, diffuse_change, second_receivers, Defacet, Switches, MAX_DIFFUSION};
+use planet_generators::bake::defacet::{diffuse, diffuse_change, diffuse_with, second_receivers, Defacet, Switches, MAX_DIFFUSION};
 use planet_generators::bake::k7::{bspline_prefilter, bspline_weights};
 use planet_generators::bake::route::NONE;
 use planet_generators::bake::Grid;
@@ -134,7 +134,7 @@ fn the_second_receiver_splits_the_flow_by_the_angle_of_the_facet_and_both_receiv
 }
 
 fn carve_params(defacet: Defacet) -> CarveParams {
-    CarveParams { steps: 10, reroute_every: 5, defacet, ..CarveParams::default() }
+    CarveParams { steps: 20, reroute_every: 5, defacet, k_dt: 0.5, ..CarveParams::default() }
 }
 
 fn run(z0: &[f64], w: usize, h: usize, defacet: Defacet) -> Vec<f64> {
@@ -158,14 +158,14 @@ fn the_levers_are_deterministic_and_each_changes_the_carve() {
         .map(|(p, &v)| v + 4.0 * libm::sin(0.37 * p as f64) + 3.0 * libm::cos(1.1 * (p % w) as f64 + 0.3 * (p / w) as f64))
         .collect();
     let off = run(&rough, w, h, Defacet::default());
-    let on = Defacet { diffusion: 0.1, dinf: true, on_change: false };
+    let on = Defacet { diffusion: 0.1, dinf: true, on_change: false, round3: false };
     let a = run(&rough, w, h, on);
     let b = run(&rough, w, h, on);
     assert_eq!(a.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), b.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "the same bits twice");
     assert!(a.iter().all(|v| v.is_finite()));
     assert!(a.iter().zip(&off).any(|(x, y)| x != y), "the levers change the result");
     // diffusion alone changes it too
-    let diff_only = run(&rough, w, h, Defacet { diffusion: 0.1, dinf: false, on_change: false });
+    let diff_only = run(&rough, w, h, Defacet { diffusion: 0.1, dinf: false, on_change: false, round3: false });
     assert!(diff_only.iter().zip(&off).any(|(x, y)| x != y));
 }
 
@@ -174,11 +174,14 @@ fn the_levers_are_deterministic_and_each_changes_the_carve() {
 fn the_switches_are_part_of_the_identity_only_when_one_is_on() {
     assert_eq!(Switches::default().identity(), 0);
     let c2 = Switches { c2: true, ..Switches::default() };
-    let diff = Switches { carve: Defacet { diffusion: 0.1, dinf: false, on_change: false }, ..Switches::default() };
-    let dinf = Switches { carve: Defacet { diffusion: 0.0, dinf: true, on_change: false }, ..Switches::default() };
+    let diff = Switches { carve: Defacet { diffusion: 0.1, dinf: false, on_change: false, round3: false }, ..Switches::default() };
+    let dinf = Switches { carve: Defacet { diffusion: 0.0, dinf: true, on_change: false, round3: false }, ..Switches::default() };
     let ids = [c2.identity(), diff.identity(), dinf.identity()];
     assert!(ids.iter().all(|&i| i != 0) && ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
-    assert_ne!(diff.identity(), Switches { carve: Defacet { diffusion: 0.2, dinf: false, on_change: false }, ..Switches::default() }.identity());
+    assert_ne!(
+        diff.identity(),
+        Switches { carve: Defacet { diffusion: 0.2, dinf: false, on_change: false, round3: false }, ..Switches::default() }.identity()
+    );
 }
 
 // spec: none (SPIKE-145)
@@ -191,7 +194,7 @@ fn diffusing_the_change_leaves_the_start_surface_and_spreads_only_the_change() {
     let mut z = start.clone();
     z[4 * w + 4] -= 1.0;
     let (outlet, kappa) = (vec![false; w * h], 0.2);
-    diffuse_change(&grid, &mut z, &start, &outlet, &[], kappa, -1.0e9);
+    diffuse_change(&grid, &mut z, &start, &outlet, &[], kappa, -1.0e9, None);
     let d: Vec<f64> = z.iter().zip(&start).map(|(a, b)| a - b).collect();
     assert!((d.iter().sum::<f64>() + 1.0).abs() < 1e-12, "the change keeps its mass");
     assert!((d[4 * w + 4] + (1.0 - kappa * 20.0 / 6.0)).abs() < 1e-12 && (d[4 * w + 5] + kappa * 4.0 / 6.0).abs() < 1e-12);
@@ -200,7 +203,102 @@ fn diffusing_the_change_leaves_the_start_surface_and_spreads_only_the_change() {
     z2[4 * w + 4] -= 1.0;
     let mut out2 = vec![false; w * h];
     out2[4 * w + 5] = true;
-    diffuse_change(&grid, &mut z2, &start, &out2, &[], kappa, start[4 * w + 4]);
+    diffuse_change(&grid, &mut z2, &start, &out2, &[], kappa, start[4 * w + 4], None);
     assert_eq!(z2[4 * w + 5], start[4 * w + 5]);
     assert!(z2[4 * w + 4] >= start[4 * w + 4]);
+}
+
+// spec: none (SPIKE-145)
+#[test]
+fn the_damping_leaves_a_draining_channel_and_rounds_a_convex_spike_at_the_full_step() {
+    let (w, h) = (11usize, 11usize);
+    let grid = Grid::new(w, h, 814.0);
+    let outlet = vec![false; w * h];
+    let kappa = 0.2;
+    // a channel: one row of cells 60 m under their plain, a large drainage area
+    let mut channel = vec![0.0f64; w * h];
+    for x in 0..w {
+        channel[5 * w + x] = -60.0;
+    }
+    let area = vec![1.0e9; w * h];
+    let a_hill = 4.0 * 814.0 * 814.0;
+    let mut damped = channel.clone();
+    diffuse_with(&grid, &mut damped, &outlet, &[], kappa, f64::NEG_INFINITY, Some((&area, a_hill)));
+    let mut plain = channel.clone();
+    diffuse_with(&grid, &mut plain, &outlet, &[], kappa, f64::NEG_INFINITY, None);
+    let mid = 5 * w + 5;
+    assert!(damped[mid] < -59.9, "the damped step keeps the channel: {}", damped[mid]);
+    assert!(plain[mid] > -50.0, "the undamped step fills it: {}: the test can fail", plain[mid]);
+    // a convex spike (the Laplacian is negative): the full step, whatever the area
+    let mut spike = vec![0.0f64; w * h];
+    spike[mid] = 30.0;
+    let mut a = spike.clone();
+    diffuse_with(&grid, &mut a, &outlet, &[], kappa, f64::NEG_INFINITY, Some((&area, a_hill)));
+    let mut b = spike.clone();
+    diffuse_with(&grid, &mut b, &outlet, &[], kappa, f64::NEG_INFINITY, None);
+    assert_eq!(a[mid], b[mid], "a falling cell takes the full step");
+    assert!(a[mid] < 30.0 * (1.0 - kappa * 20.0 / 6.0) + 1e-9);
+}
+
+fn valley(w: usize, h: usize) -> Vec<f64> {
+    // a plane falling east with a valley (a V, 5 m a row) along the row h / 2 and a few rough cells so the routing is not a perfect plane
+    let mut z = plane(w, h, 0.0, 6.0);
+    for y in 0..h {
+        for x in 0..w - 1 {
+            z[y * w + x] += 5.0 * ((y as f64 - (h / 2) as f64).abs());
+        }
+    }
+    for (p, v) in z.iter_mut().enumerate() {
+        *v += 0.4 * libm::sin(2.9 * p as f64);
+    }
+    z
+}
+
+fn interior_pits(z: &[f64], w: usize, h: usize) -> usize {
+    let mut n = 0;
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let c = y * w + x;
+            let mut lowest = true;
+            for dy in -1i64..=1 {
+                for dx in -1i64..=1 {
+                    if (dx, dy) != (0, 0) && z[((y as i64 + dy) as usize) * w + (x as i64 + dx) as usize] <= z[c] {
+                        lowest = false;
+                    }
+                }
+            }
+            if lowest {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+// spec: none (SPIKE-145)
+#[test]
+fn the_round_three_operator_keeps_the_incised_channel_and_makes_no_pit_where_the_post_step_diffusion_fills_it() {
+    let (w, h) = (32usize, 25usize);
+    let z0 = valley(w, h);
+    let base = Defacet { diffusion: 0.08, dinf: true, on_change: true, round3: false };
+    let r3 = Defacet { round3: true, ..base };
+    let none = run(&z0, w, h, Defacet::default());
+    let post = run(&z0, w, h, base);
+    let pre = run(&z0, w, h, r3);
+    let twice = run(&z0, w, h, r3);
+    assert_eq!(
+        pre.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        twice.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        "the same bits twice"
+    );
+    assert!(pre.iter().all(|v| v.is_finite()));
+    // the thalweg's change since the start (the incision the post-step diffusion spreads onto the banks and back into the channel)
+    let thalweg = |z: &[f64]| (4..w - 4).map(|x| z[(h / 2) * w + x] - z0[(h / 2) * w + x]).sum::<f64>() / (w - 8) as f64;
+    let (c_none, c_post, c_pre) = (thalweg(&none), thalweg(&post), thalweg(&pre));
+    assert!(c_pre <= 0.99 * c_none, "the channel keeps its incision: {c_pre} m against {c_none} m without diffusion");
+    assert!(
+        c_pre < c_post,
+        "the post-step diffusion fills the thalweg more ({c_post} m) than the round-three one ({c_pre} m): the test can fail"
+    );
+    assert!(interior_pits(&pre, w, h) <= interior_pits(&none, w, h), "no pit beyond those of the carve alone");
 }

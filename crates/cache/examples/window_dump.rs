@@ -39,7 +39,12 @@ impl LatticeSource for Lattice {
         if face != self.face || i < self.i0 || j < self.j0 || i >= self.i0 + self.w || j >= self.j0 + self.h {
             return Err(ReadError::Source(format!("node ({}, {i}, {j}) is outside the sampled rectangle", face.0)));
         }
-        Ok(GlobalSample { continent: 0.0, elevation_m: self.z[(j - self.j0) * self.w + (i - self.i0)], temperature_c: 0.0, precipitation_mm: 0.0 })
+        Ok(GlobalSample {
+            continent: 0.0,
+            elevation_m: self.z[(j - self.j0) * self.w + (i - self.i0)],
+            temperature_c: 0.0,
+            precipitation_mm: 0.0,
+        })
     }
 }
 
@@ -125,8 +130,14 @@ fn main() {
     let bytes = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
     std::fs::write(out.join("base.f32"), bytes(&base_l)).expect("base.f32");
     std::fs::write(out.join("s0.f32"), bytes(&s0)).expect("s0.f32");
-    std::fs::write(out.join("window.txt"), format!("window {name} face {} region {region:?} margin {margin} L window {w} x {h} origin ({x0}, {y0}) variant {variant}\n", face.0))
-        .expect("window.txt");
+    std::fs::write(
+        out.join("window.txt"),
+        format!(
+            "window {name} face {} region {region:?} margin {margin} L window {w} x {h} origin ({x0}, {y0}) variant {variant}\n",
+            face.0
+        ),
+    )
+    .expect("window.txt");
     // The crop store of the look sheets (BUILD-067, BUILD-071): three 128-cell crops chosen on the reference run's S0 (`--ref DIR`, default this run's own), so a variant and main show the same places.
     let ref_s0: Vec<f32> = match get("--ref") {
         Some(dir) => std::fs::read(format!("{dir}/s0.f32"))
@@ -173,13 +184,15 @@ fn main() {
         let mut writer = CropWriter::new(&out.join("crops"), w, h, l, &crops).expect("the crop store");
         writer.stage("base", "base", &base_l).expect("stage base");
         writer.stage("s0", "S0", &s0).expect("stage s0");
-        let chain = format!("stage-chain 1
+        let chain = format!(
+            "stage-chain 1
 window {x0} {y0} {w} {h}
 coarse {l}
 cell_m 101.8
 sea_m 0
 label {name}-{variant}
-");
+"
+        );
         writer.manifest(&chain).expect("the crops' manifests");
     }
     println!("{name}: wrote base.f32 and s0.f32, {w} x {h} L cells, variant {variant} ({:.1} s)", t0.elapsed().as_secs_f64());

@@ -230,6 +230,13 @@ pub fn carve_rock_fixed(
     // The cells grouped by catchment when the schedule asks for it (empty: the region order).
     let mut grouped: Vec<u32> = Vec::new();
     for step in 0..p.steps {
+        // SPIKE-145 round 3: the change-diffusion before the step's routing and sweep (every step ends with stream power), the channel-filling part damped by the drainage area of the last routing.
+        if p.defacet.round3 && p.defacet.diffusion > 0.0 && !zstart.is_empty() {
+            if let Some(r) = routing.as_ref() {
+                let a_hill = 4.0 * grid.dx() * grid.dx();
+                super::defacet::diffuse_change(grid, z, &zstart, outlet, fixed, p.defacet.diffusion, floor, Some((&r.area, a_hill)));
+            }
+        }
         if step % p.reroute_every == 0 {
             // GEN-166: the heights of the round that ended are narrowed before the next routing reads them.
             if p.round_f32 && step > 0 {
@@ -306,6 +313,17 @@ pub fn carve_rock_fixed(
             assert!(k.iter().all(|v| v.is_finite() && *v >= 0.0), "the erodibilities are finite and not negative");
         }
         let visit: &[u32] = if grouped.is_empty() { &r.order } else { &grouped };
+        // SPIKE-145 round 3: with D-infinity the sweep runs in ascending height at the start of the step (a stable sort of the topological order, so equal heights keep it): the cell's receivers are
+        // strictly lower or its own pit, so both are already at their new height when the cell is reached.
+        let sorted: Vec<u32>;
+        let visit: &[u32] = if p.defacet.round3 && p.defacet.dinf {
+            let mut o = visit.to_vec();
+            o.sort_by(|&a, &b| zprev[a as usize].total_cmp(&zprev[b as usize]));
+            sorted = o;
+            &sorted
+        } else {
+            visit
+        };
         for &c in visit {
             let c = c as usize;
             let rec = r.receiver[c];
@@ -325,7 +343,7 @@ pub fn carve_rock_fixed(
                 (p.k_dt * scale * libm::sqrt(r.area[c]) / distance(grid, c, rec), z[rec], z[rec])
             } else {
                 let (a1, a2) = ((1.0 - w2) / distance(grid, c, rec), w2 / (grid.dx() * d2));
-                let h2 = zprev[q2 as usize];
+                let h2 = if p.defacet.round3 { z[q2 as usize] } else { zprev[q2 as usize] };
                 // The lower bound is the D8 receiver's alone, as main's: a small share to a higher side neighbour does not hold the cell up (numerics review).
                 (p.k_dt * scale * libm::sqrt(r.area[c]) * (a1 + a2), (a1 * z[rec] + a2 * h2) / (a1 + a2), z[rec])
             };
@@ -349,11 +367,11 @@ pub fn carve_rock_fixed(
             };
             z[c] = if p.incise_only { new.min(z[c]) } else { new };
         }
-        if p.defacet.diffusion > 0.0 {
+        if p.defacet.diffusion > 0.0 && !(p.defacet.round3 && !zstart.is_empty()) {
             if zstart.is_empty() {
                 super::defacet::diffuse(grid, z, outlet, fixed, p.defacet.diffusion, floor);
             } else {
-                super::defacet::diffuse_change(grid, z, &zstart, outlet, fixed, p.defacet.diffusion, floor);
+                super::defacet::diffuse_change(grid, z, &zstart, outlet, fixed, p.defacet.diffusion, floor, None);
             }
         }
     }
