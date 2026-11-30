@@ -1,7 +1,8 @@
 # 0132 Two-grid river limits: B's rivers are off by default
 Status: accepted (owner, 2026-11-29)
 Date: 2026-11-29
-Source: `docs/milestones/S-Erosion-1/e2-two-grid-claims.md` (the claims checked on main, 2026-11-29); ADR 0129 points 2 to 4; SPIKE-108, SPIKE-143, `docs/archive/P3/river-graph/attribution-184w-2026-11-25.md`
+Maintained: 2026-11-29, links: the archived source path (S-Erosion-1 closed).
+Source: `docs/archive/S-Erosion-1/e2-two-grid-claims.md` (the claims checked on main, 2026-11-29); ADR 0129 points 2 to 4; SPIKE-108, SPIKE-143, `docs/archive/P3/river-graph/attribution-184w-2026-11-25.md`
 
 ## Context
 - ADR 0129 keeps B (`region_bake`) as the production chain and records why the multi-scale river graph stopped. It does not record why B's own rivers look poor.

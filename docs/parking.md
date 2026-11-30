@@ -17,11 +17,13 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
   - the full rewrite of `docs/routing.md` and the `CLAUDE.md` folding (plan item 9);
   - the skills `/record` and `/defect-ladder`;
   - `plan`'s checks left out of BUILD-074: a criterion's date set against the exit's first ledger row, A2 (unprefixed owner messages change nothing), the capped-row limit while three decisions are open, a closed spike without a `Decision:` line.
+- Look-compare tool (owner, 2026-11-29: keep explorer's E3 compare as a repeatable tool; lanes digest `look-S-Erosion-1-E3-compare/index.md`): an xtask command (the lead's recommendation) that renders the same pose files for N variants (binary, commit, switches) through `test-render --scene capture-stills`, composes one side-by-side sheet per scene (high: 300 km nadir; mid: 30 km oblique; low: an owner frame) with a diff panel against the first variant, and step sheets per variant with a scale option on `look-sheet`; plus a short skill for picking poses and writing the index (readings only, no pick, the colour-block rule). Replaces the lane's ad-hoc scripts. Trigger: the next sprint's open (a `change/*` PR, held by the firewall now).
+- Process sweep (owner, 2026-11-29; routing rules 17 and 18; the side-track route itself landed in S-Erosion-2 E2, BUILD-086): one sweep adds to the process ADRs (0055, 0075, 0120, 0130, 0131) the status note `process: current rules in docs/routing.md`; the `CLAUDE.md` line "a new decision -> /adr" gets "(process decisions: docs/routing.md)" on the owner's word. Trigger: the next sprint's open.
 - M-Erosion: superseded by the epic `docs/epics/landform-erosion.md` (ADR 0131, owner, 2026-11-28); the plan draft stays in the lanes digest `review/m-erosion-plan-draft-2026-11-27.md` as reference.
 
 ## Look faults from S-Erosion-1's flight (owner, 2026-11-29; next-sprint candidates, the epic placement decided at the next sprint's open)
-- Coarse ground-colour blocks at about 300 km: large green and grey blocks with straight edges (owner image: lanes digest `review/2026-11-29-coarse-ground-blocks-300km.png`; seen before, never tracked). Candidates: GEN-074's 9 x 9 climate texels per tile (moisture, soil depth) drawn per texel, or a region-box edge (local against coarse). Long-standing (owner, 2026-11-29); a sprint look fault that traces back to it is not counted against the sprint.
-- Pixelated gullies: K7's single-cell D8 trenches with one-cell levees (`k7.rs:745-751`); fix in K7 with a width law (a 2-3 cell V) that keeps the multi-layered flank streams (lanes digest `look-S-Erosion-1-E3-attribution.md`).
+- Coarse ground-colour blocks at about 300 km: large green and grey blocks with straight edges (owner image: lanes digest `review/2026-11-29-coarse-ground-blocks-300km.png`; seen before, never tracked). The per-texel reading is refuted (`render/src/compact.rs:454-467` reads the 9 x 9 climate block bilinearly); a straight edge where baked driver values meet neutral ones (`generators/src/compact.rs:379-400`) fits better. Cheapest check: the J soil and moisture views at the owner's 300 km pose (explorer, 2026-11-29). Long-standing (owner, 2026-11-29); a sprint look fault that traces back to it is not counted against the sprint.
+- Pixelated gullies: single-cell D8 trenches with one-cell levees in K7's stored cells (crusader's attribution; the line cite is to be corrected: `k7.rs:745-751` is the stats path, the burn's one-cell line `k7.rs:471-479` runs only with rivers on); fix in K7 with a width law (a 2-3 cell V) that keeps the multi-layered flank streams (lanes digest `look-S-Erosion-1-E3-attribution.md`).
 - Retired term `chunk_stage`: the world-definition setting (hashed, WDEF-018) and the M8 envelope log field still carry it (14 spec-lint warnings); renaming them is a format change for the owner, with the next store-version change (crusader, 2026-11-29).
 - Lakes cut off at node edges: the water pass samples the lake mask on a coarse node's 32 x 32 grid (REND-065); fix in the renderer (mask at the commit's cell size, or a minimum lake node level); same note.
 
@@ -48,8 +50,7 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 - Briefing item 16: editor path and preview levels E1-E6.
 - Briefing item 17: noise of the base bands (gradient noise, crease filter or turned lattice), decided at the gate.
 - Per-round convergence indicators (spikes).
-- GEN-175 follow-ups: the narrowed-fill refusal; remove `PlanParams::standard`.
-- GEN-173 spec text: define how a flat and its rim are found and the grade order, so the flood can be checked independently (E2 trace, 2026-11-13).
+- GEN-173: an independent flood check is still unwritten (the spec text is done, #1508, #1683).
 - K7 carves below sea level inland: R3a, 4,764 cells 3.5-42 m below 0 m, 1-23 km from the sea (p50 14 km); the starting surface and the rounds leave them at or above 0 m; the coastal band (ADR 0056) floods them as sea ponds. Fix at the source: a carve never goes below its outlet level (E1 stills, 2026-11-13).
 - Ledger row for the k=4 memory pair (10,565 against 11,136 MiB, hashes equal; #1447).
 
@@ -58,7 +59,6 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
   - band slope cap GEN-179 (merged, off);
   - monotone plateau GEN-183 (PR #1449, verified, parked as draft);
   - the valley network, candidate C (SPIKE-111, finishing its time-box).
-- The coast tilt GEN-180 is dropped (2026-11-12): it does not drain the plains. Its switch and tests are removed (2026-11-14), and the change is archived without a sync.
 - Flag PR GEN-181/TEST-129 (`--band-cap`, `--coast-tilt`, plateau switch on generate and test-render) and the production-path picture sheet (R1h, R3b, switches off against on, DEM reference beside it).
 - Starting-surface bars (z0 basins over 30 cells at most 7 % of land, depth p95 at most 270 m) and the switch-on, after the owner's look approval.
 - The valley-network decision brief: a world-level stored lattice (format, CON-10) and a new starting-surface design.

@@ -156,3 +156,16 @@ Scope: project (window and region stages; CON-30)
 Scope: project (viewer bases; VIEW-052, VIEW-069)
 - The legacy `GlobalCoarseGenerator` bake differed from the class source's B by p95 1.3 km at a commit's margin (seed 14, grt-4x4). A base outside a region must be the same world, coarser: correct at each resolution, a step at the edge is fine.
 - Obsolete when: the legacy generator is retired.
+
+## 2026-11-29 Process gotchas from S-Erosion-1's side track
+Scope: process
+- The firewall (`plan --pr`) refused fixes that touched nothing the sprint measured: a code PR could only name an exit, so blocked lanes held finished branches until the close. The route landed (BUILD-086, #1752, 2026-11-30): rule 17.
+- A file list is no measure of interference: a change high in the pipeline reaches every later stage. Rule 17 checks outputs (version bumps, the stage manifest, goldens) instead (owner, 2026-11-29).
+- `gh run rerun` replays the original event: a PR body edited after the run still fails the rerun; rerun the run that the `edited` event started.
+- A process rule written as an ADR costs an ADR, a spec delta and code for one paragraph; process now lives in `docs/routing.md` (owner, 2026-11-29).
+
+Scope: metric calibration (TEST-155, TEST-177)
+- A curvature-orientation metric (the lattice pull) separates staircase floors from smooth valleys on flat and fBm but not on S0: S0's own relief puts its smooth readings at -0.13 to 0.13. A metric must be calibrated on S0 before it is trusted on a real surface.
+- An absolute share of channel chords near 0, 45, 90 and 135 degrees cannot be angle-invariant on one valley (a smooth valley along a lattice direction reads 1); it measures a population of valleys.
+- A channel path cannot tell a smooth valley from a D8 staircase one: the steepest-descent path of a smooth valley is the staircase's cells. Read the surface.
+- A lattice excess over a zone that holds a straight valley reads the valley, not the lattice (a valley along x puts all its kink energy on one y phase): read outside the zone.

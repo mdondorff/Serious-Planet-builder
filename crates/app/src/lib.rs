@@ -2444,9 +2444,10 @@ mod tests {
         let (commit, report) = bake_entry(&def, entry, &layout, &dir, 2).expect("the region bakes");
         assert!(report.tiles >= 1 && commit.tiles.len() == report.tiles, "{} tiles", report.tiles);
         assert_eq!(region_state(entry, &layout, &regions, id), RegionState::Ready);
-        // spec: GEN-177, TEST-168: the commit has rivers (the default), so it is not ready for a bake without them
-        assert_eq!(planet_cache::regions_file::region_state_for(entry, &layout, &regions, id, true), RegionState::Ready);
-        assert_eq!(planet_cache::regions_file::region_state_for(entry, &layout, &regions, id, false), RegionState::Stale);
+        // spec: GEN-193, TEST-169, TEST-168: a bake that names no rivers has none (the default is off, ADR 0132): no channel graph, ready for the default and not for a bake with rivers
+        assert!(commit.graph.is_empty(), "no rivers: no channel graph blocks");
+        assert_eq!(planet_cache::regions_file::region_state_for(entry, &layout, &regions, id, false), RegionState::Ready);
+        assert_eq!(planet_cache::regions_file::region_state_for(entry, &layout, &regions, id, true), RegionState::Stale);
         // The commit opens over the in-memory production base of the same definition (VIEW-069), with the bake's base (VIEW-072).
         let opened = worldfield::WorldTerrain::open_commit_in_memory(def.clone(), &dir, 2).expect("the commit opens in memory");
         let (read, base_id) = opened.bake_base().expect("a commit base");
@@ -2553,8 +2554,9 @@ mod tests {
         let (a, b) = (entry("west", i0), entry("east", i0 + 2));
         RegionsFile { regions: vec![a.clone(), b.clone()] }.write(&regions).unwrap();
         let names = |v: &[(String, std::path::PathBuf)]| v.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
-        // spec: VIEW-079, TEST-168: the regions are baked without rivers (the owner's E3 flight mode), so the open path over graph-less commits runs here, and an editor of the default mode sees none of them
-        let rivers = false;
+        // spec: VIEW-079, TEST-168, TEST-169: the regions are baked in the default mode (rivers off, ADR 0132), so the open path over graph-less commits runs here, and an editor asked for rivers sees none of them
+        let rivers = planet_cache::regions_file::RIVERS_DEFAULT;
+        assert!(!rivers);
         // Baked one after the other: the later bake keeps the earlier ready one.
         let (ready, not) = regionedit::ready_commits(&regions, &layout, &def, None, rivers).unwrap();
         assert!(ready.is_empty() && not.len() == 2);
@@ -3227,7 +3229,8 @@ mod tests {
         assert_eq!(opts.regions, Some(PathBuf::from("w/regions.toml")));
         assert!(run(&["generate".into(), "--regions".into(), "x.toml".into()], &mut std::io::sink()).unwrap_err().contains("--regions"));
         assert!(parse_args(&["editor".into(), "--regions".into()]).is_err());
-        // spec: VIEW-079, TEST-168: `--rivers on|off` is read, on by default, and refuses another word
+        // spec: VIEW-079, TEST-168, TEST-169: `--rivers on|off` is read, off by default, and refuses another word
+        assert!(!opts.rivers);
         assert_eq!(opts.rivers, planet_cache::regions_file::RIVERS_DEFAULT);
         assert!(parse_args(&["editor".into(), "--rivers".into(), "on".into()]).unwrap().rivers);
         assert!(!parse_args(&["editor".into(), "--rivers".into(), "off".into()]).unwrap().rivers);
