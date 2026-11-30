@@ -12,6 +12,8 @@ mod concurrent_source;
 mod coupled_store;
 #[path = "crc_reference.rs"]
 mod crc_reference;
+#[path = "defacet_metrics.rs"]
+mod defacet_metrics;
 #[path = "global_store.rs"]
 mod global_store;
 #[path = "graph_store.rs"]
