@@ -130,7 +130,7 @@ impl PathLog {
         keyed(&mut lines, "window_ms")?;
         keyed(&mut lines, "period_ms")?;
         let mut log = PathLog::new();
-        // The sun line of version 2 (VIEW-084) stands before the sample count; every line after it is one line further down.
+        // The optional sun line (VIEW-084) stands before the sample count; every line after it is one line further down.
         let mut offset = 0;
         if lines.clone().next().is_some_and(|l| l.split_whitespace().next() == Some(crate::sunrecord::SUN_KEY)) {
             log.sun = Some(crate::sunrecord::SunRecord::from_line(lines.next().unwrap_or(""))?);

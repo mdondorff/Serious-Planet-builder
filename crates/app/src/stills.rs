@@ -44,7 +44,7 @@ pub enum Anchor {
 }
 
 /// One still: the eye `back_m` before the anchor against the heading, `altitude_m` above the ground there, looking along the heading
-/// pitched down by `pitch_deg`, with the sun at `sun_local_hours` of local solar time at the anchor.
+/// pitched down by `pitch_deg`, with the sun at `sun_local_hours` of local solar time at the eye.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pose {
     pub name: String,
@@ -156,10 +156,10 @@ fn sun_of(t: &toml::Table, whose: &str, read: &dyn Fn(&str) -> Result<String, St
     let Some(from) = t.get("sun_from") else {
         return Ok((required(t, "sun_local_hours", whose)?, number(t, "sun_declination_deg", whose)?.unwrap_or(0.0)));
     };
-    if t.contains_key("sun_local_hours") || t.contains_key("sun_declination_deg") {
-        return Err(format!("{whose}: sun_from replaces sun_local_hours and sun_declination_deg: give one or the other"));
-    }
     let file = from.as_str().ok_or_else(|| format!("{whose}: sun_from {} is not a file name", show(from)))?;
+    if t.contains_key("sun_local_hours") || t.contains_key("sun_declination_deg") {
+        return Err(format!("{whose}: sun_from {file} replaces sun_local_hours and sun_declination_deg: give one or the other"));
+    }
     let text = read(file).map_err(|e| format!("{whose}: sun_from {file}: {e}"))?;
     match planet_frame::sunrecord::SunRecord::find(&text).map_err(|e| format!("{whose}: sun_from {file}: {e}"))? {
         Some(r) => Ok((r.local_hours, r.declination_deg)),
@@ -1759,6 +1759,7 @@ min_area_m2 = 1e9",
         let files = |name: &str| match name {
             "frame-3555-path.txt" => Ok("planet-path 1\nwindow_ms 60000\nperiod_ms 100\nsun 13.0 38.44 0.0\nsamples 0\n".to_string()),
             "frame-3555.bundle" => Ok("planet-terrain-repro 2\nseed 1\nsun 15.5 -10.0 2.5\ncamera 1 2 3\n---\nplan\n".to_string()),
+            "bad-path.txt" => Ok("planet-path 1\nwindow_ms 60000\nperiod_ms 100\nsun 13 x 0\nsamples 0\n".to_string()),
             "old-path.txt" => Ok("planet-path 1\nwindow_ms 60000\nperiod_ms 100\nsamples 0\n".to_string()),
             other => Err(format!("{other}: not found")),
         };
@@ -1770,7 +1771,8 @@ min_area_m2 = 1e9",
         let c = parse_config_with(&poses("sun_local_hours = 9\nsun_declination_deg = 5"), &files).unwrap();
         assert_eq!((c.poses[0].sun_local_hours, c.poses[0].sun_declination_deg), (9.0, 5.0));
         for (tail, want) in [
-            ("sun_from = \"frame-3555-path.txt\"\nsun_local_hours = 9", "replaces sun_local_hours"),
+            ("sun_from = \"frame-3555-path.txt\"\nsun_local_hours = 9", "frame-3555-path.txt replaces sun_local_hours"),
+            ("sun_from = \"bad-path.txt\"", "sun 13 x 0"),
             ("sun_from = \"old-path.txt\"", "no `sun` line"),
             ("sun_from = \"nope.txt\"", "nope.txt: not found"),
             ("sun_from = 3", "is not a file name"),

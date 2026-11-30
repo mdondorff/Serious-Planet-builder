@@ -1042,7 +1042,7 @@ Source: opus-planner (2026-10-24), M8-4 and M8-8 look reviews, TEST-027, ADR 008
 - **THEN** the run is refused before it draws
 
 ### Requirement: TEST-050 Poses file
-The poses file (TOML) SHALL hold the keys of the table; a bad value SHALL be refused naming the key and the value. A key the table does not list (`chunk_timeout_s`, `horizon_cell_m` and `coarse_horizon` of older files) SHALL be ignored.
+The poses file (TOML) SHALL hold the keys of the table; a bad value SHALL be refused naming the key and the value. A key the table does not list (`chunk_timeout_s`, `horizon_cell_m`, `coarse_horizon`) SHALL be ignored.
 
 | Key | Meaning | Default |
 |---|---|---|
@@ -1050,7 +1050,7 @@ The poses file (TOML) SHALL hold the keys of the table; a bad value SHALL be ref
 | `[[pose]]` `name` | names the PNG | required |
 | `altitude_m`, `back_m` | eye over the ground; behind the anchor | required |
 | `heading_deg`, `pitch_deg` | clockwise from north; down | required |
-| `sun_local_hours` | local solar time | required |
+| `sun_local_hours` | local solar time, or `sun_from` an F9 file (VIEW-084) | required |
 | `sun_declination_deg` | degrees | 0 |
 
 Verify: A

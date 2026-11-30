@@ -435,6 +435,8 @@ struct Running {
     gate: Option<GateRun>,
     /// The sun of the last lit plan before the editing light, for the title's local solar time (VIEW-054).
     sun_dir: [f32; 3],
+    /// Whether a lit plan has set `sun_dir` yet: until then it is a placeholder the F9 files must not record (VIEW-084).
+    sun_seen: bool,
     /// Where the camera was on the last frame, planet-fixed.
     camera_position: planet_core::Vec3,
     /// The clipmap shadow pass's planner and last plan (`--shadow-march`).
@@ -719,6 +721,7 @@ impl App<'_> {
             coupled_shown: None,
             gate: GateRun::from_env()?,
             sun_dir: [0.0, 0.0, 1.0],
+            sun_seen: false,
             camera_position: planet_core::Vec3::new(1.0, 0.0, 0.0),
             shadow,
             coupled_standing: Standing::Idle,
@@ -1057,7 +1060,7 @@ impl App<'_> {
             st.camera_position = camera.position.0;
             st.path.record(now_ms, &camera, st.altitude_m, dt * 1000.0);
             // The sun the lit frames are drawn with, as the F9 path file and bundle record it (VIEW-084): the previous frame's, which is the one the pose is seen by.
-            if st.viewer.lit {
+            if st.viewer.lit && st.sun_seen {
                 st.path.set_sun(planet_frame::sunrecord::SunRecord::of(st.sun_dir, camera.position.0, st.viewer.sun_offset_h));
             }
             let view = TerrainView::ALL[st.viewer.view_index];
@@ -1201,6 +1204,7 @@ impl App<'_> {
                 // The sun moved in local solar time (VIEW-054); the editing light below wins over it.
                 lit.sun_dir = planet_frame::viewer::sun_with_offset(lit.sun_dir, st.viewer.sun_offset_h);
                 st.sun_dir = lit.sun_dir;
+                st.sun_seen = true;
                 // The editing light (VIEW-042): one sun for the terrain shading, the atmosphere and the sky, fixed in camera space.
                 if st.viewer.editing_light {
                     lit.sun_dir = planet_frame::viewer::editing_sun_dir(&draw.plan.camera);

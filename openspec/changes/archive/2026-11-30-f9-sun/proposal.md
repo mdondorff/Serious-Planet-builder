@@ -3,7 +3,7 @@ The owner's F9 files (path file and bundle) say where the camera was and what th
 
 ## What Changes
 - `planet_frame::sunrecord::SunRecord` (`crates/frame/src/sunrecord.rs`): the sun of a frame as one line `sun <local_hours> <declination_deg> <offset_h>`: the local solar time at the camera, the declination, and the hours the viewer's sun keys had moved the look's sun (VIEW-054). `libm`, round-trip floats.
-- The path file (`PathLog::set_sun`, the line before `samples`) and the terrain bundle (`TerrainBundle::sun`, the line after the adapter) carry it; the window sets it from the frame's sun every lit frame (`window.rs`). No format version changes: a file without the line reads as before.
+- The path file (`PathLog::set_sun`, the line before `samples`) and the terrain bundle (`TerrainBundle::sun`, the line after the adapter and the commit, before the world lines) carry it; the window sets it from the frame's sun every lit frame (`window.rs`). No format version changes: a file without the line reads as before.
 - `capture-stills`: a pose takes `sun_from = "<file>"` (an F9 path file or bundle beside the poses file, or an absolute path) in place of `sun_local_hours` and `sun_declination_deg` (`stills::parse_config_with`).
 - VIEW-084, TEST-180.
 

@@ -22,7 +22,9 @@ impl SunRecord {
     /// The record of the frame lit by `sun` (planet-fixed unit direction) seen from `position`, after the viewer moved the look's sun by `offset_h`.
     pub fn of(sun: [f32; 3], position: Vec3, offset_h: f64) -> SunRecord {
         let z = f64::from(sun[2]).clamp(-1.0, 1.0);
-        SunRecord { local_hours: crate::viewer::local_solar_hours(sun, position), declination_deg: libm::asin(z).to_degrees(), offset_h }
+        // `rem_euclid` can return exactly 24.0 for a value a hair below 0: that is hour 0, which the reader accepts.
+        let hours = crate::viewer::local_solar_hours(sun, position);
+        SunRecord { local_hours: if hours >= 24.0 { 0.0 } else { hours }, declination_deg: libm::asin(z).to_degrees(), offset_h }
     }
 
     /// The text line, floats in Rust's shortest round-trip form.
@@ -98,7 +100,7 @@ mod tests {
     fn the_record_is_found_in_a_path_file_head_and_a_bundle_head_and_a_file_without_one_has_none() {
         let path = "planet-path 2\nwindow_ms 60000\nperiod_ms 100\nsun 13.0 38.44 0.0\nsamples 0\n";
         assert_eq!(SunRecord::find(path).unwrap().unwrap().declination_deg, 38.44);
-        let bundle = "planet-terrain-repro 3\nseed 1\nsun 15.5 -10.0 2.5\ncamera 1 2 3\n---\nsun 1 2 3\n";
+        let bundle = "planet-terrain-repro 2\nseed 1\nsun 15.5 -10.0 2.5\ncamera 1 2 3\n---\nsun 1 2 3\n";
         let r = SunRecord::find(bundle).unwrap().unwrap();
         assert_eq!((r.local_hours, r.declination_deg, r.offset_h), (15.5, -10.0, 2.5), "the plan after --- is not read");
         assert_eq!(SunRecord::find("planet-path 1\nwindow_ms 60000\nperiod_ms 100\nsamples 0\n").unwrap(), None);
