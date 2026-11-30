@@ -1250,6 +1250,7 @@ Status: active
 Source: Lead 2026-11-25 (the lead's rule after the owner's caution and the external process review; look bars included, the owner's visual sign-off not, lead's review of #1665), TEST-155, CON-31
 Detail:
 - `metric_calibration::registered()` lists the entries registered under this rule; the tier-A test fails if one of them fails its calibration; an entry without a band (report only) cannot be registered;
+- `metric_calibration::unregistered()` lists the entries calibrated since this rule that failed or have no band (TEST-177): they are never a gate or a look column, and their tables are written;
 - `metric_calibration::reported()` lists the entries that predate it; their calibration runs and writes its table, and its verdict is printed, not asserted;
 - the first reported entries and their bands (a band holds a defect-free valley's reading):
 
