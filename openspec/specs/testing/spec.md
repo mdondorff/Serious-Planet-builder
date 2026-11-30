@@ -2478,6 +2478,18 @@ Source: lead 2026-11-28 (S-Erosion-1 E1), GEN-193, WDEF-019, GEN-177, BUILD-078,
 - **WHEN** the fixture region is baked with `rivers` off and with it on
 - **THEN** the first has no graph and no burnt channel, both are the same bytes at any thread count, and each commit is `stale` for the other mode
 
+### Requirement: TEST-174 A bad preflight report path is refused before any setup
+A preflight run (`test-render --scene preflight`, smoke or measured) SHALL check its `--out` before it asks for an adapter or sets up a world: a path that is not a directory is refused with `give a directory`, the directory is made, and `--out` absent writes no file.
+The check SHALL be a pure option and file-system check, so the refusal does not depend on the machine's load.
+
+Verify: A, C
+Status: active
+Source: lead 2026-11-29 (side track 2; status Tracked "Local test gpu worse": the refusal took 47 s under load against its 8 s limit), TEST-040
+
+#### Scenario: A bad path
+- **WHEN** a preflight run is given `--out report.json`
+- **THEN** the run returns the refusal before the adapter is asked for, and the test of TEST-040 keeps its 8 s limit
+
 ### Requirement: TEST-169 The rivers default is checked
 Tier-A tests SHALL check GEN-193: `RIVERS_DEFAULT` is false, a `bake-region` and an editor option set that name no mode have rivers off, the printed open line names `--rivers on` and no other mode, a region of a regions file baked with no mode has no channel graph and reads `ready` for off and `stale` for on, and a spec with rivers off keeps the identity of one baked with `--rivers off`.
 
@@ -2499,3 +2511,25 @@ Source: lead 2026-11-29 (S-Erosion-1 side track), REND-065, REND-069
 #### Scenario: The narrow lake
 - **WHEN** a 10-column lake lies between the samples of a 32-cells-apart node
 - **THEN** the coarse node's mask is wet at the two samples whose footprints hold it, where the nearest-cell read made it dry
+
+### Requirement: TEST-175 The look-compare tool on fixtures
+Tier-A tests SHALL cover the command line (a variant's options, the refusals of BUILD-085, the `capture-stills` arguments, `variants.txt` and the step-row arguments), the difference panel and its numbers on synthetic stills, the composed sheet's layout, the sheets of the poses every variant has, `index.md`, and the step scale of `look-sheet --steps` on a crop store.
+
+Verify: A
+Status: active
+Source: lead 2026-11-29 (S-Erosion-2 E1), BUILD-085, TEST-158
+
+#### Scenario: Fixtures
+- **WHEN** the tests run
+- **THEN** each statement of BUILD-085 has an assertion that cites BUILD-085 and TEST-175, and no test needs a GPU
+
+### Requirement: TEST-176 The side-track route and its section on fixtures
+Tier-A tests SHALL cover the section's reading and its checks (the two lists, `none`, unique `S<n>` IDs, at most three open, a source and `no, because ...`, the states), the route (an open item admitted; a done, unlisted or missing one refused; the manifest, a named golden and a named constant refused; an unnamed golden and constant allowed), the constants a diff changes, `--diff-file`, and the section's cap outside the sprint file's 4,096 bytes.
+
+Verify: A
+Status: active
+Source: lead 2026-11-29 (S-Erosion-2 E2), BUILD-086, BUILD-076
+
+#### Scenario: Fixtures
+- **WHEN** the tests run
+- **THEN** each statement of BUILD-086 and of BUILD-076's side-track scenario has an assertion that cites its ID and TEST-176

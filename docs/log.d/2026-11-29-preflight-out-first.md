@@ -1,0 +1,1 @@
+- 2026-11-29 preflight-out-first (side track 2): a preflight run refuses a bad --out before the adapter is asked for, a pure path check (TEST-174, TEST-040)
