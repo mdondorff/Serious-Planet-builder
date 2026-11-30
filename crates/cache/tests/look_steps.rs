@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use planet_cache::look_sheet::{
-    read_stages, read_store, step_sheet_px, write_steps, Crop, CropWriter, LABEL_CHARS, MAX_CROP, SHEET_LIMIT, STEP_M,
+    read_stages, read_store, step_sheet_px, write_steps, write_steps_scaled, Crop, CropWriter, LABEL_CHARS, MAX_CROP, SHEET_LIMIT, STEP_M,
 };
 use planet_cache::stage_sheet::{Manifest, LOWER, RAISE};
 use planet_generators::preview::{TEXT_CELL_W, TEXT_ROW_H};
@@ -246,4 +246,32 @@ fn a_step_sheet_over_the_per_sheet_cap_is_refused_and_not_written() {
     assert!(!out.join("n-step-az315.png").exists(), "a sheet over the cap is not written");
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&out);
+}
+
+// spec: BUILD-085, TEST-175
+#[test]
+fn the_step_scale_sets_where_the_tint_saturates_and_leaves_the_numbers_alone() {
+    let root = dir("scale");
+    store(&root);
+    let (full, wide) = (dir("scale-full"), dir("scale-wide"));
+    write_steps(&root, &[315.0], &full).unwrap();
+    // the default scale is STEP_M and a 5 m step passes it: full red; at 20 m the same step is a quarter of the way, so the panel is not full red
+    write_steps_scaled(&root, &[315.0], &wide, 20.0).unwrap();
+    let (pw, _) = step_sheet_px(64, 3);
+    let (x, y) = panel(64, 1, 1);
+    let (_, _, a) = png_rgb(&full.join("hill-step-az315.png"));
+    let (_, _, b) = png_rgb(&wide.join("hill-step-az315.png"));
+    assert!(near(rgb_at(&a, pw, x + 30, y + 30), LOWER));
+    assert!(!near(rgb_at(&b, pw, x + 30, y + 30), LOWER), "a 5 m step at a 20 m scale is not full: {:?}", rgb_at(&b, pw, x + 30, y + 30));
+    assert_eq!(
+        std::fs::read_to_string(full.join("steps.txt")).unwrap(),
+        std::fs::read_to_string(wide.join("steps.txt")).unwrap(),
+        "the table does not depend on the tint's scale"
+    );
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert!(write_steps_scaled(&root, &[315.0], &wide, bad).unwrap_err().contains("a positive number of metres"), "{bad}");
+    }
+    for d in [&root, &full, &wide] {
+        let _ = std::fs::remove_dir_all(d);
+    }
 }
