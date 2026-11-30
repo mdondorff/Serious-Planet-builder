@@ -385,7 +385,7 @@ mod tests {
         all.to_vec()
     }
 
-    // spec: VIEW-055
+    // spec: VIEW-055, VIEW-081
     #[test]
     fn every_command_and_every_editor_key_has_an_entry_and_every_entry_is_found_by_its_own_lookup() {
         for c in every_command() {
@@ -427,7 +427,7 @@ mod tests {
         }
     }
 
-    // spec: VIEW-055
+    // spec: VIEW-055, VIEW-081
     #[test]
     fn the_modes_list_exactly_what_they_accept_and_the_help_and_the_rows_come_from_the_same_entries() {
         let viewer: Vec<&str> = accepted(false).map(|d| d.label).collect();

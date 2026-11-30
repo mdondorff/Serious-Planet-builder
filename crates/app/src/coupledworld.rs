@@ -361,7 +361,7 @@ impl CoupledSlot {
     }
 }
 
-/// The words the window title carries while a lens is on (VIEW-053): what is shown and where the run stands.
+/// The words the window title carries while a lens is on (VIEW-078): what is shown and where the run stands.
 pub fn lens_status(lens: planet_generators::coupled::CoupledLens, standing: &Standing) -> String {
     use planet_generators::coupled::CoupledLens;
     let what = match lens {
@@ -426,7 +426,7 @@ mod tests {
     }
 
     // spec: GEN-043
-    // spec: STRM-044
+    // spec: STRM-044, STRM-087
     #[test]
     fn the_lens_shows_the_run_once_it_is_ready_and_leaves_the_heights_alone() {
         use crate::worldfield::WorldTerrain;
@@ -544,6 +544,26 @@ mod tests {
         assert!(load_or_run(&def(), None, &Unread(RES), 2 * RES, 2).is_err(), "a run finer than the bake");
     }
 
+    // spec: GEN-199
+    #[test]
+    fn a_worlds_run_has_erosion_off() {
+        assert!(!run_params().erode, "a world's run keeps the relief of its input (GEN-065)");
+    }
+
+    // spec: VIEW-078
+    #[test]
+    fn the_title_words_name_the_lens_and_say_where_the_run_stands() {
+        use planet_generators::coupled::CoupledLens::{Area, Height};
+        for (lens, what) in [(Height, "coupled heights"), (Area, "coupled drainage area")] {
+            for standing in [Standing::Idle, Standing::Working] {
+                let s = lens_status(lens, &standing);
+                assert!(s.starts_with(what) && s.ends_with("the run is working"), "{s}");
+            }
+            let s = lens_status(lens, &Standing::Failed("no bake".into()));
+            assert!(s.starts_with(what) && s.ends_with("no run: no bake"), "{s}");
+        }
+    }
+
     // spec: STRM-044
     #[test]
     fn a_world_without_a_store_runs_in_memory() {
@@ -552,7 +572,7 @@ mod tests {
         assert_eq!((r.origin, r.store_error), (Origin::Ran, None));
     }
 
-    // spec: STRM-044
+    // spec: STRM-044, STRM-087
     #[test]
     fn the_slot_works_once_and_reports_what_it_made() {
         let slot = CoupledSlot::default();

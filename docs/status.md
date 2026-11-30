@@ -8,18 +8,18 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-11-29)
-S-Erosion-1 closed 2026-11-29 (owner; `docs/archive/S-Erosion-1/`, the report there). S-Erosion-2 is open on the epic's O2 (owner, 2026-11-29): `docs/milestones/S-Erosion-2.md`.
+## Queue (2026-11-30)
+S-Erosion-2 closed 2026-11-30 (owner; `docs/archive/S-Erosion-2/`, the report there): E1-E3 done, E4 parked after 3 rounds, E5 not run. S-Erosion-3 is open on O2 from r3b (owner, 2026-11-30): `docs/milestones/S-Erosion-3.md`.
 
 | Exit | Step | Lane |
 |---|---|---|
-| E4 | de-faceting spike (SPIKE-145): round 1 measuring (E1, E2, E3 done 2026-11-30: #1751, #1752, #1753, #1749) | explorer |
-| E5 | promote the pick (GEN-200..202), after the look and D2 | explorer |
+| E1 | stage attribution at spot 3555 (S0 against B + L) | spikes |
+| E2 | X8 convex calibrated (TEST-179) | spikes |
+| E3 | K5 round from r3b (SPIKE-146), after E2 | explorer |
+| E4 | promote the pick (GEN-200..202), after the look and D2 | explorer |
+| E5 | F9 bundles record the sun (VIEW-084, TEST-180) | crusader |
 
-Side track: S1-S3 are open in the sprint file (E2's route landed, #1752); the other held branches go in as those close:
-- crusader: `change/preflight-out-first` (TEST-174), `change/f9-off-frame-thread` (TEST-173); the static memos (DEC crusader-1).
-- explorer: `change/nextest-region-bake-tests` (the two region-bake tests into BUILD-070's group).
-- spikes: `change/stream-smoke-precondition` (TEST-172); BUILD-027's 10 detail blocks.
+Side track: S1-S11 all done in S-Erosion-2. Left for a later side track: the static memos (DEC crusader-1); spikes' untested BUILD-080/081/084 and VIEW-078/080 clauses (outbox candidates).
 
 ## Tracked
 - **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill hit on main 8d870687b and on #1717 under E2's five-window dumps; 72-84 s alone. Each further hit adds to the count, with no limit change. Hits: 2026-11-29 23:49, E1 prepush beside another lane's: it and `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` (same family) both at 180 s. It and `two_regions_baked_one_after_the_other...` (`lib.rs:2521`) are missing from BUILD-070's limited-thread nextest group; adding them is in side track 2 (explorer, 2026-11-29).
@@ -33,12 +33,12 @@ Side track: S1-S3 are open in the sprint file (E2's route landed, #1752); the ot
 - **Near-limit `water_cut::the_exact_minimum_cuts_a_node_at_its_bound`** (planet-frame, 2026-11-27, spikes #1684): 180 s timeout hit in two full-thread local prepushes; 3 s alone, 9.8 s at 10 test threads. Each further hit adds to the count, with no limit change.
 - **Flake `gpu_lit_stream_flicker`** (2026-11-24): the 300 s settle limit was hit three times in local prepushes under three lanes' load (crusader #195; spikes #1674, 2026-11-27; crusader change/lake-mask-node, 2026-11-29, 301 s). It passed on the reruns. Each further hit adds to the count, with no limit change.
 - **Load timeout `gpu_world_field` streamed against sync** (2026-11-27, spikes #1674): 300 s in a local prepush under three lanes' load; 24 s alone. Not a known class yet; on a recurrence keep the full output.
-- **Older flakes** (WARP, loaded runner): `oracle_stream_smoke` (`load_running_max` 1, at least 2 expected, once; tighten its precondition, never weaken); `gpu_window` flight test (once, 7.5 s). On a recurrence keep the full output.
+- **Older flakes** (WARP, loaded runner): `gpu_window` flight test (once, 7.5 s). On a recurrence keep the full output.
 - **Fill depth across a mountain cube edge** (keep-pits-seams, #1201): the seam gate passed on a tile seam; no mountain cube edge was in the stored faces. Blocks the planet bake (I6); run with the integrated-preview re-run.
 - **`test fast` 220-330 s** (BUILD-014): 320-329 s measured 2026-11-10 after the restart, machine busy.
 - **The WARP known-answer pins check nothing** (explorer, 2026-11-29): `gpu_water.rs:258` and `gpu_compact_blocks.rs:73` key their hash on WARP 10.0.26100.9711; CI's 33648 and this laptop's 9818 print "no hash recorded" and skip the comparison. Re-key per driver or compare against the recorded golden; the owner's `/bless` covers new hashes.
 - **Local WARP driver changed** (2026-11-29, crusader): 10.0.26100.9818 here against the recorded 10.0.26100.33648; 16 of the 18 local RTX candidates are byte-identical on main and on change/lake-mask-node, so it is drift, not a change's. Goes through golden-review at the close (driver changes escalate to the owner's `/bless`).
-- **Local `test gpu` worse since the display changes** (2026-11-09): solo on main 956-1,400 s: 2 WARP pins (`gpu_compact_blocks`, `gpu_water` lit frames), WARP aborts 0xc0000005 (intermittent), `gpu_skeleton` timeouts (diagnosed #1442: slow only under CPU oversubscription in the two pipelined loops), `gpu_preflight` smoke (its refusal of a bad `--out` must come under 8 s, `gpu_preflight.rs:24`; the test took 47 s under load on 2026-11-13). A `gpu_skeleton` timeout on CI goes to the architect. CI judges tier C.
+- **Local `test gpu` worse since the display changes** (2026-11-09): solo on main 956-1,400 s: 2 WARP pins (`gpu_compact_blocks`, `gpu_water` lit frames), WARP aborts 0xc0000005 (intermittent), `gpu_skeleton` timeouts (diagnosed #1442: slow only under CPU oversubscription in the pipelined loops; the upload-flag loop too: 300 s under load, 10-14 s alone, 3 hits to 2026-11-30), `gpu_preflight` smoke (its refusal of a bad `--out` must come under 8 s, `gpu_preflight.rs:24`; the test took 47 s under load on 2026-11-13 and 11.6 s in a full tier on 2026-11-30, after S2 (#1757) moved the refusal first: the 8 s limit stays (CON-31), its load sensitivity is tracked here). A `gpu_skeleton` timeout on CI goes to the architect. CI judges tier C.
 - **Ocean square at orbit** (owner, 2026-11-03): at 12,767 km over 20 N 30 E after 240 s of flight, a light square in a ring of dark blotches on the sea; not reproduced headless. Hypotheses: clipmap shadow on water (`--no-shadow-march`, J view), the water-node cut or never-evicted WaterBook, the shadow's temporal history; needs the owner's F9 bundle.
 - **Fine-level bound looseness** (SPIKE-86): below 1 km over steep land 5.5 % of real-store poses cap leaves at levels 16-21; tile bounds are 5-37x the sampled range. Fix with M9 R4's bounds pyramid (SPIKE-83) or a per-octave tile bound, with a tier-A bound-vs-sampled test.
 - **Window checks need an unlocked desktop** (2026-10-30): on the RTX, present stalls 1.3-2.7 s or the device is lost while the session is locked or in modern standby; unlocked the dense sweep takes 26 s. The device losses since 10-18 most likely had this cause. NR handles it. Display off after 2 h (owner, 2026-10-31); the owner unlocks remotely for a batch, which the planner requests 07:00-22:00.

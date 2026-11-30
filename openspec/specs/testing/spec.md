@@ -1614,6 +1614,21 @@ Source: oracle_stream_smoke failures on #1078, #1072 and #1180 (docs/status.md),
 - **WHEN** the findings are read from logs with a scheduler median of 1.516 ms and a frame of 132.7 ms, of 0.10 ms and 2.5 ms, of 1.0 ms and 2.5 ms, of 14 ms and 132.7 ms, and of exactly 13.27 ms and 132.7 ms, and from a log without a frame median at 0.6 ms
 - **THEN** the first, second and fifth give no finding, the third, fourth and last each give one finding naming `scheduler_ms`
 
+### Requirement: TEST-172 The streaming smoke judges concurrency only over a pool that ran
+The streaming smoke (TEST-035) SHALL judge `load_running_max` only over a dive whose pool ran its jobs as a pool: the median queue wait of a finished job (`load_wait_us_median`) at most `ahead` times the median run time (`load_run_us_median`), `ahead` from the log's `protocol.gen` (`planet_perf::smoke::concurrency_precondition`). This adds to TEST-035's stop rule: a dive that fails it SHALL be run again until the cap runs out, with twice the frames only while TEST-035's liveness also fails; at the cap the test SHALL fail with the readings, not with a finding. A log without a run, `ahead` or a median SHALL fail it, naming the gap. The other limits of TEST-035 are unchanged; a one-worker pool passes it and is still found.
+
+Verify: A, B
+Status: active
+Source: oracle_stream_smoke on #1229 (`load_running_max` 1, 2 expected; median queue wait 4.7 s against run times of milliseconds), lead 2026-11-29, TEST-035
+
+#### Scenario: A starved dive and a pool that ran
+- **WHEN** the precondition is read from logs with `ahead` 6 and a median wait of 855 us against a run of 902 us, of 5,000 us against 1,000 us, of exactly 6,000 us against 1,000 us, of 6,001 us against 1,000 us, and of 4,700,000 us against 1,100 us
+- **THEN** the first three pass, the fourth and the fifth fail naming the wait, the run and the limit, and `ahead` 18 and 2 move the limit with it
+
+#### Scenario: A log that cannot be read
+- **WHEN** the precondition is read from text that is not JSON, from a log without a run, without `ahead` and without a median wait
+- **THEN** each fails and names what it lacks
+
 ### Requirement: TEST-098 The preview's tests run on small planets in tier A
 The tier-A tests of the level-1 preview (AUTH-007 to AUTH-010, GEN-157) SHALL run on planets of at most 32 cells a face edge, cite their requirement and need no store and no GPU.
 
@@ -2291,11 +2306,11 @@ Detail:
 - **THEN** it reads 1, 0, 1 and 0, and it has no band
 
 ### Requirement: TEST-156 The planet bake tests' slot rule is checked
-A tier-A test SHALL check BUILD-070's override: `threads-required = 4`, no slow-timeout, no test group, at least 20 names, no name twice, and each name's function a `#[test]` function of `crates/app/src`.
+A tier-A test SHALL check BUILD-070's overrides: the 4-slot one (`threads-required = 4`, no slow-timeout, no test group, at least 20 names, no name twice, and each name's function a `#[test]` function of `crates/app/src`) and the run-alone one, which comes before it in the file (`threads-required = "num-test-threads"`, no slow-timeout, no retries, no test group, at least 3 names, each a `#[test]` function of `crates/app/src`).
 
 Verify: A
 Status: active
-Source: Lead 2026-11-26, BUILD-070
+Source: Lead 2026-11-26, lead 2026-11-30 (S4), BUILD-070
 
 #### Scenario: A renamed test
 - **WHEN** a name in the override is not a function of `crates/app/src`
@@ -2477,6 +2492,19 @@ Source: lead 2026-11-28 (S-Erosion-1 E1), GEN-193, WDEF-019, GEN-177, BUILD-078,
 #### Scenario: Rivers off
 - **WHEN** the fixture region is baked with `rivers` off and with it on
 - **THEN** the first has no graph and no burnt channel, both are the same bytes at any thread count, and each commit is `stale` for the other mode
+
+### Requirement: TEST-173 An F9 capture is no stall
+The stall probe (VIEW-056) SHALL take the time an F9 capture spends writing the repro files and the screenshot (VIEW-024) off the frame's clock: a frame is a stall when its time without the capture reaches the limit, and the capture's phase keeps its time in the report.
+Tier-A tests SHALL show a frame of 1,300 ms with a 1,100 ms capture is no stall, a capture beside 1,000 ms of frame work is, and nothing stays excluded in the next frame.
+The files still are written (VIEW-024, its smoke test).
+
+Verify: A
+Status: active
+Source: lead 2026-11-29 (side track 2; the owner's F9 reports: "plan refusals, sweep, repro files and the preview end" 1,051 ms), VIEW-056, VIEW-024
+
+#### Scenario: The capture in a frame
+- **WHEN** a frame holds a 1,100 ms F9 capture and 200 ms of other work
+- **THEN** the probe reports no stall, and the phase list of a stall still names the capture's phase with its time
 
 ### Requirement: TEST-174 A bad preflight report path is refused before any setup
 A preflight run (`test-render --scene preflight`, smoke or measured) SHALL check its `--out` before it asks for an adapter or sets up a world: a path that is not a directory is refused with `give a directory`, the directory is made, and `--out` absent writes no file.

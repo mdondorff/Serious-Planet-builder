@@ -16,7 +16,7 @@ where
 mod tests {
     use super::*;
 
-    // spec: VIEW-056
+    // spec: VIEW-056, VIEW-083
     #[test]
     fn a_scoped_worker_has_the_name_it_was_given_and_returns_its_value() {
         let got = std::thread::scope(|s| {

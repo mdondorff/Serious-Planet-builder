@@ -1115,12 +1115,20 @@ Verify: A
 Status: active
 Source: opus-planner (2026-10-24, M8-1 part c), ADR 0077
 
-#### Detail
-The load or run SHALL happen once on a thread, never in a frame (CON-22); until it is ready the fields stay plain, and a failure is a message naming the cause, never a default.
-
 #### Scenario: Made once, then loaded
 - **WHEN** the run of a small world is asked for twice from a store directory, then once with another step count
 - **THEN** the first call makes and stores it, the second reads it back with identical maps, the third makes another run with another identifier, and a world without a store makes the run in memory
+
+### Requirement: STRM-087 The coupled run is made once on a thread
+The load or run SHALL happen once on a thread, never in a frame (CON-22); until it is ready the fields stay plain, and a failure is a message naming the cause, never a default.
+
+Verify: A
+Status: active
+Source: STRM-044 (split out of its Detail block, BUILD-027, lead 2026-11-29)
+
+#### Scenario: Once, and plain until ready
+- **WHEN** the run's slot is worked twice, and the lens is asked for before the run is ready
+- **THEN** the run is made once and reported, and the fields stay plain until it is ready
 
 ### Requirement: STRM-051 The coupled run is made by an explicit command with progress
 `planet generate --coupled-run <store dir> --global-res N [--world F | --seed S]` SHALL make the coupled run of the bake stored in the directory (the viewer's `load_or_run`: the stored channel is read when it is there, else the run is made and stored) and print the stages and the wall time. The reduction of the bake onto the run's lattice SHALL report the bands it has done (`reduce_bake_with`, called once per band with the count done and the total, from any thread); the run SHALL print a line at most every 10 s with the share done, the seconds so far and the projected total. The reduced heights SHALL NOT depend on the reporting or the thread count (CON-14).

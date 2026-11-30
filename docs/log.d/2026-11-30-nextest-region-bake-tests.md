@@ -1,1 +1,0 @@
-- 2026-11-30 nextest-region-bake-tests (S-Erosion-2 S1): four more planet bake tests (E1's and E2's region-bake tests, the class globe, the placed-box test) take 4 nextest slots under BUILD-070 and TEST-156; no limit changed, and the 180 s kill of `a_region_of_a_regions_file...` under load stays a Tracked item (the grouping does not cure it).

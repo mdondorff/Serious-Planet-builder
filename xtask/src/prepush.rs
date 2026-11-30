@@ -145,7 +145,7 @@ fn sweep_stale_worktrees(root: &Path) {
 
 /// The steps `prepush` runs for a diff, in order (BUILD-016, BUILD-021): `spec-lint` alone when no changed path is a crate path, else
 /// `check` and `test fast`; `test gpu` after them when a golden-producing path changed.
-/// Whether a pre-push run of `changed` needs a heavy slot (BUILD-026): a plan of spec-lint alone (a docs-only diff, no K7 file) runs in seconds and takes none.
+/// Whether a pre-push run of `changed` needs a heavy slot (BUILD-080): a plan of spec-lint alone (a docs-only diff, no K7 file) runs in seconds and takes none.
 pub fn needs_slot(changed: &[String]) -> bool {
     plan_steps(changed).iter().any(|s| !s.ends_with("spec-lint")) || changed.iter().any(|p| crate::k7layout::touches_k7(p))
 }
@@ -437,7 +437,7 @@ R  a.md -> docs/b.md
         assert_eq!(bad, "prepush FAILED at test fast after 29 s: check ok 20 s, test fast FAILED 9 s");
     }
 
-    // spec: BUILD-026
+    // spec: BUILD-080
     #[test]
     fn a_docs_only_prepush_needs_no_heavy_slot_and_any_crate_or_k7_path_does() {
         assert!(!needs_slot(&paths(&["docs/status.md", "openspec/specs/build-tooling/spec.md", "spikes/x/results/results.md"])));
