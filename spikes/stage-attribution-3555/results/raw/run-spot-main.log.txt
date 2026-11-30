@@ -1,0 +1,23 @@
+$ ./target/release/examples/stage_attr.exe box 1 87,7,90,10 C:/DEV/SeriousPlanetData/tmp/stage-attr-3555/spot-main --threads 8 --check C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-2-main/regions/alpine
+base lattice done (44.1 s)
+regional solve done (97.7 s)
+tile 87/7 done (122.3 s)
+tile 88/7 done (132.4 s)
+tile 89/7 done (167.6 s)
+tile 90/7 done (188.2 s)
+tile 87/8 done (202.3 s)
+tile 88/8 done (210.7 s)
+tile 89/8 done (223.8 s)
+tile 90/8 done (232.6 s)
+tile 87/9 done (247.4 s)
+tile 88/9 done (263.2 s)
+tile 89/9 done (271.5 s)
+tile 90/9 done (285.2 s)
+tile 87/10 done (290.7 s)
+tile 88/10 done (294.8 s)
+tile 89/10 done (299.7 s)
+tile 90/10 done (304.3 s)
+check: 16 tiles compared with the commit, largest |L difference| 0.0000 m
+wrote base.f32, s0.f32, final.f32, 3072 x 3072 L cells (305.2 s)
+
+[exited with code 0]

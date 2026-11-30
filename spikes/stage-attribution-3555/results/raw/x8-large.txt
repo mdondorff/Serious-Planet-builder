@@ -1,0 +1,7 @@
+# X8 over large crops at the spot (centre (69383, 7450)) and the whole alpine box (centre (68352, 6912), 3072)
+## main
+size  960 at (69383, 7450) land  913819 X8: base 0.013 S0 0.585 final 0.066 | d5 (S0-B) 1.106 d7 (final-S0) 0.020 | range m: S0 1987 final 1983
+size 3072 at (68352, 6912) land 9395134 X8: base 0.008 S0 0.586 final 0.035 | d5 (S0-B) 1.107 d7 (final-S0) 0.034 | range m: S0 2639 final 2633
+## r3b
+size  960 at (69383, 7450) land  908982 X8: base 0.013 S0 0.076 final 0.024 | d5 (S0-B) 0.646 d7 (final-S0) 0.031 | range m: S0 1949 final 1946
+size 3072 at (68352, 6912) land 9365976 X8: base 0.008 S0 0.079 final 0.021 | d5 (S0-B) 0.635 d7 (final-S0) 0.025 | range m: S0 2626 final 2615
