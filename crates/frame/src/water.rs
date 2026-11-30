@@ -94,7 +94,7 @@ pub struct WaterNode {
 /// Slots of the lake mask atlas a frame holds (REND-065): a lake node takes one; past it the plan counts the rest in [`WaterPlan::mask_dropped`] (drawn without the mask, never silent).
 pub const LAKE_MASK_SLOTS: usize = 256;
 
-/// The lake mask of one water node (REND-065): `size * size` codes (row-major, `size = cells + 1`, one a sample of the node), 255 where the commit's mask has the node's lake at the sample's nearest cell, 0 elsewhere.
+/// The lake mask of one water node (REND-065): `size * size` codes (row-major, `size = cells + 1`, one a sample of the node), 255 where a cell of the sample's footprint holds the node's lake (REND-069: probed, up to 8 x 8 cells; the nearest cell for samples at most a cell apart).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WaterMask {
     pub size: u32,
@@ -575,21 +575,38 @@ pub struct WaterRequest<'a> {
     pub lakes: Option<&'a dyn LakeMaskSource>,
 }
 
-/// The lake mask of a node (REND-065): the samples of node `tile` (`cells` cells an edge, `cells + 1` samples a side) placed on the lake grid by [`crate::river::node_window`], each read at its nearest
-/// cell (clamped to the face: a sample on the face's edge reads the face's border cell): 255 where that cell is the lake `body`'s, 0 elsewhere. `None` when no sample is the lake's.
+/// The lake mask of a node (REND-065, REND-069): the samples of node `tile` (`cells` cells an edge, `cells + 1` samples a side) placed on the lake grid by [`crate::river::node_window`]; a sample is 255 where
+/// a cell of its footprint (the square of one sample spacing round it, probed at up to [`MASK_PROBES`] x [`MASK_PROBES`] cells, each at its nearest cell, clamped to the face: a probe on the face's edge reads the
+/// face's border cell) is the lake `body`'s, 0 elsewhere. A node whose samples are at most a cell apart probes one cell (the sample's own nearest cell), as before. `None` when no sample is the lake's.
 pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body: WaterBodyId) -> Result<Option<Vec<u8>>, WaterError> {
     let ((x0, y0), step) = crate::river::node_window(tile, cells, lakes.cells() as u32);
     let size = cells as usize + 1;
     let mut codes = vec![0u8; size * size];
     let mut any = false;
-    // A sample on the face's outer edge lies half a cell outside the first or last cell: it reads that border cell of its own face.
     let last = lakes.cells() as i64 - 1;
+    let probes = (libm::ceil(step) as usize).clamp(1, MASK_PROBES);
+    // The probes' offsets from the sample, in cells: the centres of `probes` equal parts of the footprint.
+    let offsets: Vec<f64> = (0..probes).map(|p| (p as f64 + 0.5) / probes as f64 * step - step / 2.0).collect();
+    let lake_cell = |x: f64, y: f64| -> Result<bool, WaterError> {
+        let i = (libm::round(x) as i64).clamp(0, last);
+        let j = (libm::round(y) as i64).clamp(0, last);
+        let c = lakes.lake_at(tile.face(), i, j).map_err(|e| WaterError::Read(e.to_string()))?;
+        Ok(c.is_some_and(|c| lake_body(c.face, c.index) == body))
+    };
     for b in 0..size {
-        let j = (libm::round(y0 + b as f64 * step) as i64).clamp(0, last);
+        let y = y0 + b as f64 * step;
         for a in 0..size {
-            let i = (libm::round(x0 + a as f64 * step) as i64).clamp(0, last);
-            let c = lakes.lake_at(tile.face(), i, j).map_err(|e| WaterError::Read(e.to_string()))?;
-            if c.is_some_and(|c| lake_body(c.face, c.index) == body) {
+            let x = x0 + a as f64 * step;
+            let mut wet = false;
+            'probe: for &dy in &offsets {
+                for &dx in &offsets {
+                    if lake_cell(x + dx, y + dy)? {
+                        wet = true;
+                        break 'probe;
+                    }
+                }
+            }
+            if wet {
                 codes[b * size + a] = 255;
                 any = true;
             }
@@ -597,6 +614,9 @@ pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body
     }
     Ok(any.then_some(codes))
 }
+
+/// The probes a sample makes along each axis of its footprint at most (REND-069): a node of 32 cells whose samples are 8 or more cells apart looks at 64 cells of each footprint.
+pub const MASK_PROBES: usize = 8;
 
 /// The distance (m) from a camera `height_m` above the level `level_m` out to which a surface that rises `rise_m` above that level
 /// can be seen over the sphere of radius `radius_m + level_m`: the tangent length of the camera plus that of the raised surface.

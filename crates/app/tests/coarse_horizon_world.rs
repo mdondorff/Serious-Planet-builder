@@ -124,7 +124,7 @@ fn generate_coarse_horizon_makes_the_stored_horizon_from_the_stored_coupled_run_
     }
 }
 
-// spec: GEN-043
+// spec: GEN-043, GEN-195
 #[test]
 fn the_coupled_views_key_every_tile_of_a_store_backed_world_with_and_without_the_lens() {
     use planet_core::cube::TangentWarp;

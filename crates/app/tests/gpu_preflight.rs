@@ -1,6 +1,6 @@
 //! Tier C, TEST-040: the preflight scene runs on the software adapter in smoke mode, prints its report and does not refuse.
 
-// spec: TEST-040
+// spec: TEST-040, TEST-174
 #[test]
 fn the_preflight_smoke_prints_the_host_facts_and_a_reading_and_never_refuses() {
     let dir = std::env::temp_dir().join(format!("planet-preflight-{}", std::process::id())).join("made-by-the-scene");

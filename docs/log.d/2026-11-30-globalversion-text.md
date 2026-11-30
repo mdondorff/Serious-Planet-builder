@@ -1,0 +1,1 @@
+- 2026-11-30 globalversion-text (S-Erosion-2 side track S6): GEN-064's text states GLOBAL_VERSION 9 and the known answers of version 9, as the code and its recorded answers have it; spec text only

@@ -1,0 +1,1 @@
+- 2026-11-29 stream-smoke-precondition (S-Erosion-1 side track): oracle_stream_smoke judges load_running_max only over a dive whose pool ran (median queue wait at most `ahead` run times), reruns a starved dive up to the 60 s cap and then fails with the readings; the assertion is unchanged (TEST-172)

@@ -408,7 +408,8 @@ mod tests {
     #[test]
     fn the_tracked_list_parses_and_every_line_names_its_tracked_entry() {
         let l = list();
-        assert_eq!(l.len(), 4);
+        assert_eq!(l.len(), 5);
+        assert_eq!(l[4].outcome, Outcome::Timeout, "the upload-flag loop (S7)");
         assert!(l.iter().all(|k| k.tracked == "Local `test gpu` worse since the display changes"));
         assert_eq!(l[0].outcome, Outcome::Abort("0xc0000005".into()));
         assert_eq!(l[2].outcome, Outcome::PanicAt("gpu_preflight.rs:24".into()));
