@@ -51,6 +51,41 @@ pub fn liveness_met(log: &str) -> bool {
     })
 }
 
+/// Whether the pool of a smoke log ran its jobs as a pool, the precondition of the concurrency check (TEST-172): `Ok` when the median
+/// queue wait of a finished job (`load_wait_us_median`) is at most `ahead` times the median run time (`load_run_us_median`), `ahead` read
+/// from the log's `protocol.gen`. A job waits behind at most `ahead - 1` others, so on a pool that runs, a worker one job at a time included,
+/// the wait is below `ahead` run times (about 1 on a quiet machine, below 5 for one worker); a median wait of seconds against run times of
+/// milliseconds (the loaded runner of 2026-11-26: 4.7 s) means the machine did not schedule the workers, two jobs could not overlap, and
+/// `load_running_max` says nothing about the streamer. `Err` names the readings; a log without them is `Err` too. It never judges a
+/// configuration cap: a one-worker pool passes it and is found by `load_running_max`.
+pub fn concurrency_precondition(log: &str) -> Result<(), String> {
+    let root = parse(log.as_bytes()).map_err(|e| format!("the log is not readable JSON: {e}"))?;
+    let counts = match root.get("runs") {
+        Some(Json::Arr(a)) => a.first().and_then(|r| r.get("counts")),
+        _ => None,
+    }
+    .ok_or("the log has no run with counts")?;
+    let ahead = root
+        .get("protocol")
+        .and_then(|p| p.get("gen"))
+        .and_then(|g| g.get("ahead"))
+        .and_then(Json::num)
+        .filter(|a| *a >= 1.0)
+        .ok_or("the log does not name the streamer's `ahead` (protocol.gen.ahead)")? as u64;
+    let (Some(wait), Some(run)) = (count(counts, "load_wait_us_median"), count(counts, "load_run_us_median")) else {
+        return Err("`load_wait_us_median` or `load_run_us_median` is missing from the log".to_string());
+    };
+    let limit = ahead * run.max(1);
+    if wait > limit {
+        return Err(format!(
+            "the pool did not run its jobs as a pool: the median job waited {wait} us in the queue against a median run of {run} us, \
+             more than the {ahead} runs ({limit} us) a queue of at most {ahead} jobs can cost on workers that get a CPU; the machine held \
+             the dive back, so `load_running_max` cannot be judged"
+        ));
+    }
+    Ok(())
+}
+
 /// The findings of a smoke log of a streaming scene run with `workers` generation workers; empty means every check holds. Each
 /// finding names the measure, the value and the limit.
 pub fn streaming_smoke_findings(log: &str, workers: usize) -> Vec<String> {
@@ -166,6 +201,41 @@ mod tests {
         // No log, no run, no counts, missing counters: not alive.
         assert!(!liveness_met("not json") && !liveness_met("{\"runs\":[]}") && !liveness_met("{\"runs\":[{\"counts\":{}}]}"));
         assert!(!liveness_met("{\"runs\":[{\"counts\":{\"load_jobs\":9}}]}"), "both counters are needed");
+    }
+
+    /// A log with the queue wait and run time medians of a dive (microseconds) and the streamer's `ahead`.
+    fn log_with_queue(ahead: u64, wait_us: u64, run_us: u64) -> String {
+        format!(
+            "{{\"protocol\":{{\"gen\":{{\"workers\":6,\"ahead\":{ahead}}}}},\"runs\":[{{\"counts\":{{\"load_running_max\":1,\"load_wait_us_median\":{wait_us},\"load_run_us_median\":{run_us}}},\"metrics\":{{}}}}]}}"
+        )
+    }
+
+    // spec: TEST-172
+    #[test]
+    fn a_dive_whose_pool_did_not_run_cannot_judge_the_concurrency_and_a_pool_that_ran_can() {
+        // The quiet-machine dives (2026-11-29, 6 workers, ahead 6): the wait is about one run time.
+        assert!(concurrency_precondition(&log_with_queue(6, 855, 902)).is_ok());
+        assert!(concurrency_precondition(&log_with_queue(6, 1068, 1541)).is_ok());
+        // One worker behind six jobs in flight: five run times at most, which is a configuration cap for `load_running_max`, not for this.
+        assert!(concurrency_precondition(&log_with_queue(6, 5_000, 1_000)).is_ok());
+        // The limit is inclusive: exactly `ahead` run times passes, one microsecond more does not.
+        assert!(concurrency_precondition(&log_with_queue(6, 6_000, 1_000)).is_ok());
+        let e = concurrency_precondition(&log_with_queue(6, 6_001, 1_000)).unwrap_err();
+        assert!(e.contains("6001") && e.contains("1000 us") && e.contains("6000 us") && e.contains("load_running_max"), "{e}");
+        // The loaded runner of 2026-11-26: a median wait of 4.7 s against run times of a millisecond.
+        let e = concurrency_precondition(&log_with_queue(6, 4_700_000, 1_100)).unwrap_err();
+        assert!(e.contains("4700000") && e.contains("did not run its jobs as a pool"), "{e}");
+        // The limit follows `ahead`, and a zero run time does not divide or multiply to nothing.
+        assert!(concurrency_precondition(&log_with_queue(18, 17_000, 1_000)).is_ok());
+        assert!(concurrency_precondition(&log_with_queue(2, 17_000, 1_000)).is_err());
+        assert!(concurrency_precondition(&log_with_queue(6, 7, 0)).is_err() && concurrency_precondition(&log_with_queue(6, 6, 0)).is_ok());
+        // An unreadable log, a log without a run, without `ahead` or without a median is not judgeable, and says what is missing.
+        assert!(concurrency_precondition("not json").unwrap_err().contains("not readable"));
+        assert!(concurrency_precondition("{\"runs\":[]}").unwrap_err().contains("no run"));
+        let no_ahead = "{\"runs\":[{\"counts\":{\"load_wait_us_median\":1,\"load_run_us_median\":1},\"metrics\":{}}]}";
+        assert!(concurrency_precondition(no_ahead).unwrap_err().contains("ahead"));
+        let no_median = "{\"protocol\":{\"gen\":{\"ahead\":6}},\"runs\":[{\"counts\":{\"load_run_us_median\":1},\"metrics\":{}}]}";
+        assert!(concurrency_precondition(no_median).unwrap_err().contains("missing"));
     }
 
     // spec: TEST-035

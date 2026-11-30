@@ -343,3 +343,32 @@ fn the_open_line_names_a_rivers_mode_other_than_the_default() {
     let want = format!(" --rivers {}", if RIVERS_DEFAULT { "off" } else { "on" });
     assert!(other.open_command().ends_with(&want), "{}", other.open_command());
 }
+
+// spec: GEN-193, BUILD-078, TEST-169
+#[test]
+fn a_command_that_names_no_rivers_bakes_without_them_and_prints_the_mode_only_when_it_is_on() {
+    use planet_cache::regions_file::RIVERS_DEFAULT;
+    assert!(!std::hint::black_box(RIVERS_DEFAULT), "ADR 0132: rivers are off unless asked for");
+    let none = BakeArgs::parse(&s(&["--seed", "14", "--regions", "r.toml"])).unwrap();
+    assert!(!none.rivers, "no --rivers: off");
+    assert!(!none.open_command().contains("--rivers"), "the default mode is not named: {}", none.open_command());
+    let on = BakeArgs::parse(&s(&["--seed", "14", "--regions", "r.toml", "--rivers", "on"])).unwrap();
+    assert!(on.rivers && on.open_command().ends_with(" --rivers on"), "{}", on.open_command());
+    let off = BakeArgs::parse(&s(&["--seed", "14", "--regions", "r.toml", "--rivers", "off"])).unwrap();
+    assert!(!off.rivers && !off.open_command().contains("--rivers"), "{}", off.open_command());
+    // a regions file names no rivers (the format has no such key), so its entries take the default
+    let e = entry("r", 0, (60, 61, 61, 62));
+    let l = RegionLayout::PRODUCTION;
+    let spec = e.region_spec(&l, 14, 6_371_000.0, 1, 9, none.rivers);
+    assert!(!spec.rivers);
+    assert_eq!(
+        spec.effective_inputs_id(),
+        e.region_spec(&l, 14, 6_371_000.0, 1, 9, off.rivers).effective_inputs_id(),
+        "a flagless bake is a `--rivers off` bake"
+    );
+    assert_ne!(
+        spec.effective_inputs_id(),
+        e.region_spec(&l, 14, 6_371_000.0, 1, 9, true).effective_inputs_id(),
+        "rivers on keeps its own identity"
+    );
+}

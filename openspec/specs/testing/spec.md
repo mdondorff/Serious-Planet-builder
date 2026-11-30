@@ -1614,6 +1614,21 @@ Source: oracle_stream_smoke failures on #1078, #1072 and #1180 (docs/status.md),
 - **WHEN** the findings are read from logs with a scheduler median of 1.516 ms and a frame of 132.7 ms, of 0.10 ms and 2.5 ms, of 1.0 ms and 2.5 ms, of 14 ms and 132.7 ms, and of exactly 13.27 ms and 132.7 ms, and from a log without a frame median at 0.6 ms
 - **THEN** the first, second and fifth give no finding, the third, fourth and last each give one finding naming `scheduler_ms`
 
+### Requirement: TEST-172 The streaming smoke judges concurrency only over a pool that ran
+The streaming smoke (TEST-035) SHALL judge `load_running_max` only over a dive whose pool ran its jobs as a pool: the median queue wait of a finished job (`load_wait_us_median`) at most `ahead` times the median run time (`load_run_us_median`), `ahead` from the log's `protocol.gen` (`planet_perf::smoke::concurrency_precondition`). This adds to TEST-035's stop rule: a dive that fails it SHALL be run again until the cap runs out, with twice the frames only while TEST-035's liveness also fails; at the cap the test SHALL fail with the readings, not with a finding. A log without a run, `ahead` or a median SHALL fail it, naming the gap. The other limits of TEST-035 are unchanged; a one-worker pool passes it and is still found.
+
+Verify: A, B
+Status: active
+Source: oracle_stream_smoke on #1229 (`load_running_max` 1, 2 expected; median queue wait 4.7 s against run times of milliseconds), lead 2026-11-29, TEST-035
+
+#### Scenario: A starved dive and a pool that ran
+- **WHEN** the precondition is read from logs with `ahead` 6 and a median wait of 855 us against a run of 902 us, of 5,000 us against 1,000 us, of exactly 6,000 us against 1,000 us, of 6,001 us against 1,000 us, and of 4,700,000 us against 1,100 us
+- **THEN** the first three pass, the fourth and the fifth fail naming the wait, the run and the limit, and `ahead` 18 and 2 move the limit with it
+
+#### Scenario: A log that cannot be read
+- **WHEN** the precondition is read from text that is not JSON, from a log without a run, without `ahead` and without a median wait
+- **THEN** each fails and names what it lacks
+
 ### Requirement: TEST-098 The preview's tests run on small planets in tier A
 The tier-A tests of the level-1 preview (AUTH-007 to AUTH-010, GEN-157) SHALL run on planets of at most 32 cells a face edge, cite their requirement and need no store and no GPU.
 
@@ -2257,12 +2272,45 @@ Detail:
 - **WHEN** a metric with a declared band runs on the case grid
 - **THEN** it passes only if every smooth case is in the band and every defect case is out of it, and its table names each case's value and the first case that breaks the rule
 
-### Requirement: TEST-156 The planet bake tests' slot rule is checked
-A tier-A test SHALL check BUILD-070's override: `threads-required = 4`, no slow-timeout, no test group, at least 20 names, no name twice, and each name's function a `#[test]` function of `crates/app/src`.
+### Requirement: TEST-177 X8 is registered under BUILD-069; the lattice pull and the chord share are not
+`planet_cache::metric_calibration` SHALL register X8, SPIKE-143's lattice excess of the 8-cell lattice (814 m), read over the box's land cells outside the valley's zone, with the band -1 to 0.10. It SHALL be calibrated on TEST-155's smooth floors and on a facet floor (a 4 m pyramid on the 8-cell lattice, a defect at every angle); S0 SHALL count as a defect background for it. A metric MAY declare its own floors. The lattice pull and SPIKE-108's chord share SHALL stay unregistered, each with its table.
 
 Verify: A
 Status: active
-Source: Lead 2026-11-26, BUILD-070
+Source: Lead 2026-11-29 (S-Erosion-2 E3; owner: E4's gate X8 <= 0.10 on M1 and R1h), BUILD-069, TEST-155, SPIKE-143, SPIKE-108
+Detail:
+- X8 = `lattice_excess_at(z, w, h, mask, 8)`: the share of the squared second differences `d_xx` held by the two adjacent phases `x mod 8` that hold most (cyclic), the same for `d_yy` against `y mod 8`, their mean over `2 / 8`, minus 1; a cell counts when it and its two neighbours along the axis are in the mask. The phase of the lattice does not enter (any 8-periodic line structure scores alike, up to the grid edge's partial period). A flat surface (cells counted, no energy) reads 0; no cell counted, or a non-finite height in a counted cell's stencil, reads NaN, outside every band, so that a gate window that measured nothing does not pass.
+- the mask: the box's land cells outside the zone. A straight valley along an axis puts all its kink energy on one phase of the other axis (it would read as a lattice line), so the zone is left out and X8 judges the surface the valley sits in: the profile changes nothing inside the mask, the angle only through the zone's own edge.
+- the facet floor: the smooth surface plus `4 m x tent(x) x tent(y)`, `tent(i) = 1 - |2 (i mod 8) / 8 - 1|`, on every cell (creases on the lines whose index is 0 and 4 mod 8). The floors X8 reads are smooth and facet; the sawtooth and the staircases are not its defects.
+- readings (256 x 256, 101.802 m): flat 0.000; fBm 0.026 to 0.047 (the lattice-free noise); facet 1.01 to 1.04 on flat and 0.90 to 0.92 on fBm; S0 1.03 to 1.05, smooth floors included (SPIKE-143: S0 reads X8 0.74 to 1.07 on the windows, GLO-30 at most 0.019). 0.10 is 2 times the largest lattice-free reading of the smallest grid and 9 times below the facet; a gate window has more cells, so less noise.
+- the lattice pull (`lattice-pull`, band -0.15 to 0.15 in its table): over the channel path's cells, `cos(8 phi_small) - cos(8 phi_large)`, `phi` the principal axis of the curvature tensor `H H` summed over 3 x 3 and 17 x 17 cells of the surface (`cos(8 phi)` is 1 along a multiple of 45 degrees and -1 halfway between); a round window (no axis) reads 0, no path cell reads NaN. Over flat and fBm backgrounds smooth floors read below 0.03 in size and staircases at least 0.27. Over S0 smooth floors read -0.13 to 0.13 and three round-profile staircase cases (stair8 at 22.5 degrees, stair4 and stair8 at 67.5) read inside the band: this band fails, and a narrower one fails S0's smooth cases (no band was swept). The pull does not meet the sanity condition (a metric reads outside its band on main's S0), so it stays unregistered, an owner item: E4's lattice-lock judgement is the look.
+- the chord share (`chord-lattice-share`, no band): the share of the channel path's 8-step chords within 2.5 degrees of 0, 45, 90 or 135 degrees (SPIKE-108: uniform 0.089, GLO-30 0.139). A smooth valley along a lattice direction reads 1 and one between two reads 0, so it has no angle-invariant band.
+- the path alone cannot tell a smooth valley from a staircase one: the steepest-descent path of a smooth valley is the staircase's cells.
+- the harness extends TEST-155: a metric's `floors()` default is TEST-155's four and the harness builds the union, each metric reading its own; a metric may declare a defect background (all its cases are defects, judged on detection only), and only on an independent measurement that the background carries the defect (S0: SPIKE-143's X8 0.74 to 1.07) and with the metric passing on the backgrounds that remain; the tables of the unregistered entries are written beside the others; the S0 fixture and the pins of TEST-155 are unchanged.
+- determinism: integer hashing; `libm`; the test pins the CRC32C of X8's readings on the fBm background.
+
+#### Scenario: X8's calibration
+- **WHEN** X8 is calibrated on the flat, fBm and S0 backgrounds
+- **THEN** it passes: every smooth case on flat and fBm reads inside -1 to 0.10, every facet case and every S0 case reads outside it
+
+#### Scenario: A pyramid on the lattice
+- **WHEN** a pyramid of 4 m on the 8-cell lattice is read, and the same pyramid with its creases moved by 3 and 5 cells, and a flat surface, an empty mask and a surface with one NaN height
+- **THEN** the pyramids read above 0.9 and within 0.05 of each other, the flat surface reads 0, and the empty mask and the NaN height read NaN
+
+#### Scenario: The lattice pull on S0
+- **WHEN** the lattice pull is calibrated on the flat and fBm backgrounds, and on S0
+- **THEN** the first passes with band -0.15 to 0.15, the second fails (a staircase reads inside the band) and the pull is not registered
+
+#### Scenario: The chord share's angle
+- **WHEN** the chord share is read on smooth valleys at 0, 22.5, 45 and 67.5 degrees
+- **THEN** it reads 1, 0, 1 and 0, and it has no band
+
+### Requirement: TEST-156 The planet bake tests' slot rule is checked
+A tier-A test SHALL check BUILD-070's overrides: the 4-slot one (`threads-required = 4`, no slow-timeout, no test group, at least 20 names, no name twice, and each name's function a `#[test]` function of `crates/app/src`) and the run-alone one, which comes before it in the file (`threads-required = "num-test-threads"`, no slow-timeout, no retries, no test group, at least 3 names, each a `#[test]` function of `crates/app/src`).
+
+Verify: A
+Status: active
+Source: Lead 2026-11-26, lead 2026-11-30 (S4), BUILD-070
 
 #### Scenario: A renamed test
 - **WHEN** a name in the override is not a function of `crates/app/src`
@@ -2430,12 +2478,12 @@ Source: lead 2026-11-28 (S-Erosion-1 E5), BUILD-079, ADR 0131
 ### Requirement: TEST-168 A region's identity holds the stage versions and the rivers flag
 Tier-A tests SHALL check that `region_inputs_id` holds the version constants `region_stage_versions` lists (each equal to its stage's own), that raising any one moves the id, and that the fixture commit's bytes stay pinned while every version is as measured.
 They SHALL bake the TEST-125 fixture with `rivers` off and check the scenario below, that rivers on keeps the identity it had before the flag, that `bake-region` takes `--rivers on|off` (BUILD-078), and that a commit of one mode is not `ready` for the other.
-The editor tests SHALL bake two regions without rivers, open them together (VIEW-079) and see an editor of the default mode open none.
+The editor tests SHALL bake two regions in the default mode (rivers off), open them together (VIEW-079) and see an editor asked for rivers open none.
 
 
 Verify: A
 Status: active
-Source: lead 2026-11-28 (S-Erosion-1 E1), WDEF-019, GEN-177, BUILD-078, TEST-125, TEST-165
+Source: lead 2026-11-28 (S-Erosion-1 E1), GEN-193, WDEF-019, GEN-177, BUILD-078, TEST-125, TEST-165
 
 #### Scenario: A stage changes
 - **WHEN** one of the K5, H1 or K7 version constants is raised
@@ -2444,3 +2492,72 @@ Source: lead 2026-11-28 (S-Erosion-1 E1), WDEF-019, GEN-177, BUILD-078, TEST-125
 #### Scenario: Rivers off
 - **WHEN** the fixture region is baked with `rivers` off and with it on
 - **THEN** the first has no graph and no burnt channel, both are the same bytes at any thread count, and each commit is `stale` for the other mode
+
+### Requirement: TEST-173 An F9 capture is no stall
+The stall probe (VIEW-056) SHALL take the time an F9 capture spends writing the repro files and the screenshot (VIEW-024) off the frame's clock: a frame is a stall when its time without the capture reaches the limit, and the capture's phase keeps its time in the report.
+Tier-A tests SHALL show a frame of 1,300 ms with a 1,100 ms capture is no stall, a capture beside 1,000 ms of frame work is, and nothing stays excluded in the next frame.
+The files still are written (VIEW-024, its smoke test).
+
+Verify: A
+Status: active
+Source: lead 2026-11-29 (side track 2; the owner's F9 reports: "plan refusals, sweep, repro files and the preview end" 1,051 ms), VIEW-056, VIEW-024
+
+#### Scenario: The capture in a frame
+- **WHEN** a frame holds a 1,100 ms F9 capture and 200 ms of other work
+- **THEN** the probe reports no stall, and the phase list of a stall still names the capture's phase with its time
+
+### Requirement: TEST-174 A bad preflight report path is refused before any setup
+A preflight run (`test-render --scene preflight`, smoke or measured) SHALL check its `--out` before it asks for an adapter or sets up a world: a path that is not a directory is refused with `give a directory`, the directory is made, and `--out` absent writes no file.
+The check SHALL be a pure option and file-system check, so the refusal does not depend on the machine's load.
+
+Verify: A, C
+Status: active
+Source: lead 2026-11-29 (side track 2; status Tracked "Local test gpu worse": the refusal took 47 s under load against its 8 s limit), TEST-040
+
+#### Scenario: A bad path
+- **WHEN** a preflight run is given `--out report.json`
+- **THEN** the run returns the refusal before the adapter is asked for, and the test of TEST-040 keeps its 8 s limit
+
+### Requirement: TEST-169 The rivers default is checked
+Tier-A tests SHALL check GEN-193: `RIVERS_DEFAULT` is false, a `bake-region` and an editor option set that name no mode have rivers off, the printed open line names `--rivers on` and no other mode, a region of a regions file baked with no mode has no channel graph and reads `ready` for off and `stale` for on, and a spec with rivers off keeps the identity of one baked with `--rivers off`.
+
+Verify: A
+Status: active
+Source: owner 2026-11-29 (S-Erosion-1 D2), GEN-193, TEST-168
+
+#### Scenario: The default
+- **WHEN** the tests run
+- **THEN** each statement of the requirement holds, and the editor test opens two regions baked with no mode without a flag
+
+### Requirement: TEST-170 A coarse node draws the lake it covers
+Tier-A tests of the water plan's lake masks SHALL cover a lake narrower than a coarse node's sample spacing (the samples whose footprints hold it are wet, none farther than half a spacing is), a node whose samples are one cell apart (read at their nearest cells as before), the face's outer edge, another lake's body and a dry node.
+
+Verify: A
+Status: active
+Source: lead 2026-11-29 (S-Erosion-1 side track), REND-065, REND-069
+
+#### Scenario: The narrow lake
+- **WHEN** a 10-column lake lies between the samples of a 32-cells-apart node
+- **THEN** the coarse node's mask is wet at the two samples whose footprints hold it, where the nearest-cell read made it dry
+
+### Requirement: TEST-175 The look-compare tool on fixtures
+Tier-A tests SHALL cover the command line (a variant's options, the refusals of BUILD-085, the `capture-stills` arguments, `variants.txt` and the step-row arguments), the difference panel and its numbers on synthetic stills, the composed sheet's layout, the sheets of the poses every variant has, `index.md`, and the step scale of `look-sheet --steps` on a crop store.
+
+Verify: A
+Status: active
+Source: lead 2026-11-29 (S-Erosion-2 E1), BUILD-085, TEST-158
+
+#### Scenario: Fixtures
+- **WHEN** the tests run
+- **THEN** each statement of BUILD-085 has an assertion that cites BUILD-085 and TEST-175, and no test needs a GPU
+
+### Requirement: TEST-176 The side-track route and its section on fixtures
+Tier-A tests SHALL cover the section's reading and its checks (the two lists, `none`, unique `S<n>` IDs, at most three open, a source and `no, because ...`, the states), the route (an open item admitted; a done, unlisted or missing one refused; the manifest, a named golden and a named constant refused; an unnamed golden and constant allowed), the constants a diff changes, `--diff-file`, and the section's cap outside the sprint file's 4,096 bytes.
+
+Verify: A
+Status: active
+Source: lead 2026-11-29 (S-Erosion-2 E2), BUILD-086, BUILD-076
+
+#### Scenario: Fixtures
+- **WHEN** the tests run
+- **THEN** each statement of BUILD-086 and of BUILD-076's side-track scenario has an assertion that cites its ID and TEST-176

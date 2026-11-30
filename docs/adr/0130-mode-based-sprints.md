@@ -31,3 +31,5 @@ Source: lanes digest `review/sprint-process-plan-combined-2026-11-27.md` (Fable'
 ## Consequences
 - Lanes have freedom inside a row. The boundaries (modes, scope, records, decisions, the close) are checked by tools.
 - The owner's part per sprint is about 20-30 minutes to open, one dated look, at most three decisions with defaults, and about 15 minutes to close.
+
+Maintained: 2026-11-30, terms: process: current rules in docs/routing.md (S-Erosion-2 E2; owner, 2026-11-29, routing rules 17 and 18).
