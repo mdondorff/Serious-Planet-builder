@@ -108,6 +108,20 @@ priority = 50
 filter = 'package(=planet-cache) and binary(it) and test(/^class_source_store::/)'
 threads-required = 4
 
+# The slowest region-bake tests of the planet library run alone (BUILD-070's second rule; the lead's order S4, 2026-11-30). S1's 4 slots each did not stop the 180 s kill: each runs a
+# multi-threaded region bake, 61-75 s alone and over 180 s in a full `test fast` beside other work (the tracked entry in docs/status.md; two more hits on 2026-11-30 after #1755).
+# `threads-required = "num-test-threads"` takes every slot, so nothing else runs while one of them does. The slow-timeout stays 180 s; no test is skipped, retried or changed.
+# This override comes before the 4-slot one below, which still names them: for a setting, nextest takes the first override that matches.
+[[profile.default.overrides]]
+filter = '''
+kind(lib) and package(=planet) and (
+test(=tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit)
+or test(=tests::the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id)
+or test(=tests::two_regions_baked_one_after_the_other_open_together_and_drop_out_when_an_edit_makes_them_stale)
+)
+'''
+threads-required = "num-test-threads"
+
 # The planet library's bake tests take 4 slots each (BUILD-070; the lead's order, 2026-11-26; BUILD-045's form, since tier A and B take no test group). Each runs a
 # multi-threaded bake: 31-40 s alone, 94-96 s beside each other in the 816-test set of a render, editor and app change on an idle machine, over 180 s with other
 # work on the machine (#1662, 2026-11-25). BUILD-070's Detail has the before and after. The slow-timeout stays 180 s; no test is skipped, retried or changed.
