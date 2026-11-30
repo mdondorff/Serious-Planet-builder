@@ -229,12 +229,34 @@ pub fn carve_rock_fixed(
     let zstart: Vec<f64> = if p.defacet.diffusion > 0.0 && p.defacet.on_change { z.to_vec() } else { Vec::new() };
     // The cells grouped by catchment when the schedule asks for it (empty: the region order).
     let mut grouped: Vec<u32> = Vec::new();
+    // SPIKE-146: the catchment of each cell under the last routing, and the last step that re-routes.
+    let mut roots: Vec<u32> = Vec::new();
+    let last_reroute = (p.steps - 1) / p.reroute_every * p.reroute_every;
     for step in 0..p.steps {
         // SPIKE-145 round 3: the change-diffusion before the step's routing and sweep (every step ends with stream power), the channel-filling part damped by the drainage area of the last routing.
-        if p.defacet.round3 && p.defacet.diffusion > 0.0 && !zstart.is_empty() {
+        // SPIKE-146 (`r4`): catchment-local (no flux across a divide), closed pits filled at the full step, no cell lifted above a donor, and none after the last re-routing step with `cutoff`.
+        if p.defacet.round3 && p.defacet.diffusion > 0.0 && !zstart.is_empty() && !(p.defacet.cutoff && step > last_reroute) {
             if let Some(r) = routing.as_ref() {
                 let a_hill = 4.0 * grid.dx() * grid.dx();
-                super::defacet::diffuse_change(grid, z, &zstart, outlet, fixed, p.defacet.diffusion, floor, Some((&r.area, a_hill)));
+                if p.defacet.r4 {
+                    let before = z.to_vec();
+                    let full: Vec<bool> = (0..z.len()).map(|c| r.receiver[c] != NONE && z[c] < z[r.receiver[c] as usize]).collect();
+                    let local = super::defacet::Local { labels: &roots, full: &full };
+                    super::defacet::diffuse_change_local(
+                        grid,
+                        z,
+                        &zstart,
+                        outlet,
+                        fixed,
+                        p.defacet.diffusion,
+                        floor,
+                        Some((&r.area, a_hill)),
+                        &local,
+                    );
+                    super::defacet::monotone_guard(z, &before, &r.receiver, &r.order, p.epsilon, NONE);
+                } else {
+                    super::defacet::diffuse_change(grid, z, &zstart, outlet, fixed, p.defacet.diffusion, floor, Some((&r.area, a_hill)));
+                }
             }
         }
         if step % p.reroute_every == 0 {
@@ -283,7 +305,8 @@ pub fn carve_rock_fixed(
                     z[rec] = want.max(z[rec] - breach_limit(p, z[rec])).max(start - breach_limit(p, start));
                 }
             }
-            dinf = if p.defacet.dinf { super::defacet::second_receivers(grid, z, &r.receiver, NONE) } else { Vec::new() };
+            roots = if p.defacet.r4 { catchment_roots(&r.receiver, &r.order) } else { Vec::new() };
+            dinf = if p.defacet.dinf { super::defacet::second_receivers_in(grid, z, &r.receiver, NONE, &roots) } else { Vec::new() };
             routing = Some(r);
         }
         let r = routing.as_ref().expect("routed at the first step");
@@ -339,6 +362,8 @@ pub fn carve_rock_fixed(
                 // The lower bound is the D8 receiver's alone, as main's: a small share to a higher side neighbour does not hold the cell up (numerics review).
                 (p.k_dt * scale * libm::sqrt(r.area[c]) * (a1 + a2), (a1 * z[rec] + a2 * h2) / (a1 + a2), z[rec])
             };
+            // SPIKE-146: the headwater ramp, `A / (A + acrit dx^2)`, on the stream-power factor.
+            let f = if p.defacet.acrit > 0.0 { f * r.area[c] / (r.area[c] + p.defacet.acrit * grid.dx() * grid.dx()) } else { f };
             let t = taper.as_ref().map_or(1.0, |t| f64::from(t[c]));
             let up = match rock.uplift {
                 Some(u) => p.k_dt * f64::from(u[c]) * t,

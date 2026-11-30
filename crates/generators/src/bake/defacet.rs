@@ -25,11 +25,19 @@ pub struct Defacet {
     /// sweep, so every step ends with the sweep; the channel-filling part (positive Laplacian of the change) is divided by `1 + area / (4 dx^2)` (the operator is then a net sink of the change: it is not
     /// conservative); and D-infinity reads its second receiver at its new height when the sweep has reached it.
     pub round3: bool,
+    /// SPIKE-146 (S-Erosion-3 E3), from r3b: the catchment-local operator. The diffusion's stencil has no flux across a catchment divide (a neighbour of another catchment counts as the cell itself),
+    /// a closed pit (`z[c] < z[receiver]`) is filled at the full step (the damping is off there), the diffusion never lifts a cell above the height of a donor of the routing (a sill: `monotone_guard`),
+    /// and D-infinity's second receiver lies in the cell's own catchment. Needs `round3` and `on_change`.
+    pub r4: bool,
+    /// SPIKE-146: no change-diffusion after the last re-routing step (the sweeps after the last breach lift no sill).
+    pub cutoff: bool,
+    /// SPIKE-146: the headwater ramp `A / (A + acrit dx^2)` on K5's stream-power factor, `acrit` in cells (0: off), so a one- or two-cell catchment cuts no steep 814 m terrace.
+    pub acrit: f64,
 }
 
 impl Defacet {
     pub fn is_off(&self) -> bool {
-        self.diffusion == 0.0 && !self.dinf
+        self.diffusion == 0.0 && !self.dinf && self.acrit == 0.0
     }
 }
 
@@ -51,6 +59,9 @@ impl Switches {
                 dinf: get("PLANET_SPIKE_DINF").is_some_and(|v| v > 0.0),
                 on_change: get("PLANET_SPIKE_DIFF_CHANGE").is_some_and(|v| v > 0.0),
                 round3: get("PLANET_SPIKE_R3").is_some_and(|v| v > 0.0),
+                r4: get("PLANET_SPIKE_R4").is_some_and(|v| v > 0.0),
+                cutoff: get("PLANET_SPIKE_CUTOFF").is_some_and(|v| v > 0.0),
+                acrit: get("PLANET_SPIKE_ACRIT").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1000.0),
             },
         }
     }
@@ -67,6 +78,9 @@ impl Switches {
             f64::from(u8::from(self.carve.dinf)),
             f64::from(u8::from(self.carve.on_change)),
             f64::from(u8::from(self.carve.round3)),
+            f64::from(u8::from(self.carve.r4)),
+            f64::from(u8::from(self.carve.cutoff)),
+            self.carve.acrit,
         ] {
             h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
         }
@@ -96,6 +110,28 @@ pub fn diffuse(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], kapp
 
 /// [`diffuse`] with the round-3 damping: `damp = Some((area, a_hill))` divides the step of a cell whose Laplacian is positive (it would rise) by `1 + area[c] / a_hill`; a cell that would fall keeps the full step.
 pub fn diffuse_with(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], kappa: f64, floor: f64, damp: Option<(&[f64], f64)>) {
+    diffuse_local(grid, z, outlet, fixed, kappa, floor, damp, &Local::default());
+}
+
+/// The catchment-local parts of [`diffuse_with`] (SPIKE-146): `labels` (one per cell, or empty) gives the catchment of each cell, and a neighbour of another catchment counts as the cell itself (no flux across
+/// a divide, so a catchment's result depends on its own cells alone: the partition changes nothing); `full` (one flag per cell, or empty) marks the cells whose step is never damped (the closed pits).
+#[derive(Clone, Copy, Default)]
+pub struct Local<'a> {
+    pub labels: &'a [u32],
+    pub full: &'a [bool],
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn diffuse_local(
+    grid: &Grid,
+    z: &mut [f64],
+    outlet: &[bool],
+    fixed: &[bool],
+    kappa: f64,
+    floor: f64,
+    damp: Option<(&[f64], f64)>,
+    local: &Local,
+) {
     assert!((0.0..=MAX_DIFFUSION).contains(&kappa), "the diffusion number {kappa} is within 0 and {MAX_DIFFUSION}");
     let old = z.to_vec();
     for c in 0..grid.len() {
@@ -106,7 +142,7 @@ pub fn diffuse_with(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool],
         let mut all = true;
         for (d, v) in ring.iter_mut().enumerate() {
             match grid.neighbour(c, d) {
-                Some(q) => *v = old[q],
+                Some(q) => *v = if !local.labels.is_empty() && local.labels[q] != local.labels[c] { old[c] } else { old[q] },
                 None => {
                     all = false;
                     break;
@@ -119,7 +155,7 @@ pub fn diffuse_with(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool],
         // NEIGHBOURS order: the four axis neighbours first, then the diagonals.
         let lap = (4.0 * (ring[0] + ring[1] + ring[2] + ring[3]) + (ring[4] + ring[5] + ring[6] + ring[7]) - 20.0 * old[c]) / 6.0;
         let k = match damp {
-            Some((area, a_hill)) if lap > 0.0 => kappa / (1.0 + area[c] / a_hill),
+            Some((area, a_hill)) if lap > 0.0 && !(!local.full.is_empty() && local.full[c]) => kappa / (1.0 + area[c] / a_hill),
             _ => kappa,
         };
         z[c] = (old[c] + k * lap).max(floor);
@@ -137,11 +173,45 @@ pub fn diffuse_change(
     floor: f64,
     damp: Option<(&[f64], f64)>,
 ) {
+    diffuse_change_local(grid, z, start, outlet, fixed, kappa, floor, damp, &Local::default());
+}
+
+/// [`diffuse_change`] with the catchment-local parts of [`diffuse_local`].
+#[allow(clippy::too_many_arguments)]
+pub fn diffuse_change_local(
+    grid: &Grid,
+    z: &mut [f64],
+    start: &[f64],
+    outlet: &[bool],
+    fixed: &[bool],
+    kappa: f64,
+    floor: f64,
+    damp: Option<(&[f64], f64)>,
+    local: &Local,
+) {
     let mut d: Vec<f64> = z.iter().zip(start).map(|(a, b)| a - b).collect();
-    diffuse_with(grid, &mut d, outlet, fixed, kappa, f64::NEG_INFINITY, damp);
+    diffuse_local(grid, &mut d, outlet, fixed, kappa, f64::NEG_INFINITY, damp, local);
     for c in 0..grid.len() {
         if !(outlet[c] || (!fixed.is_empty() && fixed[c])) {
             z[c] = (start[c] + d[c]).max(floor);
+        }
+    }
+}
+
+/// After a diffusion step: no cell that the step raised stands above a donor of the routing (a cell whose receiver it is) less `eps`, unless it stood so before the step (`before`). A sill that the diffusion lifts
+/// would otherwise dam the valley above it (the sweep then raises the donors to it, and a lake or a pit remains). Visits the cells donor-first (the reverse of the topological order), so a donor's own height is final
+/// when its receiver is reached; a cell that the step lowered, or left, is not touched. Catchment-local (a donor and its receiver share a catchment).
+pub fn monotone_guard(z: &mut [f64], before: &[f64], receiver: &[u32], order: &[u32], eps: f64, none: u32) {
+    let mut bound = vec![f64::INFINITY; z.len()];
+    for &c in order.iter().rev() {
+        let c = c as usize;
+        if z[c] > before[c] && z[c] > bound[c] {
+            z[c] = bound[c].max(before[c]);
+        }
+        let r = receiver[c];
+        if r != none {
+            let b = &mut bound[r as usize];
+            *b = b.min(z[c] - eps);
         }
     }
 }
@@ -162,6 +232,11 @@ fn wrap(x: f64) -> f64 {
 /// direction on the receiver's side). The facet is the plane through the cell and the two neighbours; its steepest descent direction splits the flow by angle (Tarboton, 1997). The geometry is
 /// that of unit cells (the metric's few percent are not in it).
 pub fn second_receivers(grid: &Grid, z: &[f64], receiver: &[u32], none: u32) -> Vec<(u32, f64, f64)> {
+    second_receivers_in(grid, z, receiver, none, &[])
+}
+
+/// [`second_receivers`] with the second receiver in the cell's own catchment (`labels`, one per cell, or empty for any).
+pub fn second_receivers_in(grid: &Grid, z: &[f64], receiver: &[u32], none: u32, labels: &[u32]) -> Vec<(u32, f64, f64)> {
     let mut out = vec![(u32::MAX, 0.0, 1.0); grid.len()];
     for c in 0..grid.len() {
         let rec = receiver[c];
@@ -181,7 +256,7 @@ pub fn second_receivers(grid: &Grid, z: &[f64], receiver: &[u32], none: u32) -> 
             let b = RING[(ring_at + side) % 8];
             let Some(q) = grid.neighbour(c, b) else { continue };
             let sb = z[c] - z[q];
-            if sb <= 0.0 || receiver[q] as usize == c {
+            if sb <= 0.0 || receiver[q] as usize == c || (!labels.is_empty() && labels[q] != labels[c]) {
                 continue;
             }
             let pb = NEIGHBOURS[b];

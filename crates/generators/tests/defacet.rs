@@ -1,7 +1,10 @@
 //! SPIKE-145 (spike/k5-defacet): the switches of the K5 de-faceting levers, tier A. Not a requirement of main; these tests run on the spike branch only.
 
 use planet_generators::bake::carve::{carve, CarveParams};
-use planet_generators::bake::defacet::{diffuse, diffuse_change, diffuse_with, second_receivers, Defacet, Switches, MAX_DIFFUSION};
+use planet_generators::bake::defacet::{
+    diffuse, diffuse_change, diffuse_local, diffuse_with, monotone_guard, second_receivers, second_receivers_in, Defacet, Local, Switches,
+    MAX_DIFFUSION,
+};
 use planet_generators::bake::k7::{bspline_prefilter, bspline_weights};
 use planet_generators::bake::route::NONE;
 use planet_generators::bake::Grid;
@@ -158,14 +161,14 @@ fn the_levers_are_deterministic_and_each_changes_the_carve() {
         .map(|(p, &v)| v + 4.0 * libm::sin(0.37 * p as f64) + 3.0 * libm::cos(1.1 * (p % w) as f64 + 0.3 * (p / w) as f64))
         .collect();
     let off = run(&rough, w, h, Defacet::default());
-    let on = Defacet { diffusion: 0.1, dinf: true, on_change: false, round3: false };
+    let on = Defacet { diffusion: 0.1, dinf: true, on_change: false, round3: false, ..Defacet::default() };
     let a = run(&rough, w, h, on);
     let b = run(&rough, w, h, on);
     assert_eq!(a.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), b.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "the same bits twice");
     assert!(a.iter().all(|v| v.is_finite()));
     assert!(a.iter().zip(&off).any(|(x, y)| x != y), "the levers change the result");
     // diffusion alone changes it too
-    let diff_only = run(&rough, w, h, Defacet { diffusion: 0.1, dinf: false, on_change: false, round3: false });
+    let diff_only = run(&rough, w, h, Defacet { diffusion: 0.1, dinf: false, on_change: false, round3: false, ..Defacet::default() });
     assert!(diff_only.iter().zip(&off).any(|(x, y)| x != y));
 }
 
@@ -174,13 +177,23 @@ fn the_levers_are_deterministic_and_each_changes_the_carve() {
 fn the_switches_are_part_of_the_identity_only_when_one_is_on() {
     assert_eq!(Switches::default().identity(), 0);
     let c2 = Switches { c2: true, ..Switches::default() };
-    let diff = Switches { carve: Defacet { diffusion: 0.1, dinf: false, on_change: false, round3: false }, ..Switches::default() };
-    let dinf = Switches { carve: Defacet { diffusion: 0.0, dinf: true, on_change: false, round3: false }, ..Switches::default() };
+    let diff = Switches {
+        carve: Defacet { diffusion: 0.1, dinf: false, on_change: false, round3: false, ..Defacet::default() },
+        ..Switches::default()
+    };
+    let dinf = Switches {
+        carve: Defacet { diffusion: 0.0, dinf: true, on_change: false, round3: false, ..Defacet::default() },
+        ..Switches::default()
+    };
     let ids = [c2.identity(), diff.identity(), dinf.identity()];
     assert!(ids.iter().all(|&i| i != 0) && ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
     assert_ne!(
         diff.identity(),
-        Switches { carve: Defacet { diffusion: 0.2, dinf: false, on_change: false, round3: false }, ..Switches::default() }.identity()
+        Switches {
+            carve: Defacet { diffusion: 0.2, dinf: false, on_change: false, round3: false, ..Defacet::default() },
+            ..Switches::default()
+        }
+        .identity()
     );
 }
 
@@ -280,7 +293,7 @@ fn interior_pits(z: &[f64], w: usize, h: usize) -> usize {
 fn the_round_three_operator_keeps_the_incised_channel_and_makes_no_pit_where_the_post_step_diffusion_fills_it() {
     let (w, h) = (32usize, 25usize);
     let z0 = valley(w, h);
-    let base = Defacet { diffusion: 0.08, dinf: true, on_change: true, round3: false };
+    let base = Defacet { diffusion: 0.08, dinf: true, on_change: true, round3: false, ..Defacet::default() };
     let r3 = Defacet { round3: true, ..base };
     let none = run(&z0, w, h, Defacet::default());
     let post = run(&z0, w, h, base);
@@ -301,4 +314,152 @@ fn the_round_three_operator_keeps_the_incised_channel_and_makes_no_pit_where_the
         "the post-step diffusion fills the thalweg more ({c_post} m) than the round-three one ({c_pre} m): the test can fail"
     );
     assert!(interior_pits(&pre, w, h) <= interior_pits(&none, w, h), "no pit beyond those of the carve alone");
+}
+
+// spec: none (SPIKE-146)
+#[test]
+fn the_local_stencil_has_no_flux_across_a_catchment_divide_and_a_catchment_depends_on_its_own_cells_alone() {
+    let (w, h) = (12usize, 9usize);
+    let grid = Grid::new(w, h, 814.0);
+    let outlet = vec![false; w * h];
+    let labels: Vec<u32> = (0..w * h).map(|p| u32::from(p % w >= 6)).collect();
+    let kappa = 0.2;
+    // a spike beside the divide, in catchment 0
+    let mut z = vec![0.0f64; w * h];
+    z[4 * w + 5] = 10.0;
+    let mut local = z.clone();
+    diffuse_local(&grid, &mut local, &outlet, &[], kappa, f64::NEG_INFINITY, None, &Local { labels: &labels, full: &[] });
+    let mut open = z.clone();
+    diffuse_with(&grid, &mut open, &outlet, &[], kappa, f64::NEG_INFINITY, None);
+    let right_sum = |v: &[f64]| (0..w * h).filter(|p| p % w >= 6).map(|p| v[p]).sum::<f64>();
+    assert_eq!(right_sum(&local), 0.0, "nothing crosses the divide");
+    assert!(right_sum(&open) > 0.1, "the open stencil does cross it: the test can fail");
+    // the mass of catchment 0 is kept (the interior cells all have the same step)
+    let left_sum = |v: &[f64]| (0..w * h).filter(|p| p % w < 6).map(|p| v[p]).sum::<f64>();
+    assert!((left_sum(&local) - 10.0).abs() < 1e-12, "{}", left_sum(&local));
+    // a change in catchment 1 changes nothing in catchment 0
+    let mut z2 = z.clone();
+    z2[3 * w + 8] = 50.0;
+    let mut local2 = z2.clone();
+    diffuse_local(&grid, &mut local2, &outlet, &[], kappa, f64::NEG_INFINITY, None, &Local { labels: &labels, full: &[] });
+    for p in 0..w * h {
+        if p % w < 6 {
+            assert_eq!(local[p].to_bits(), local2[p].to_bits(), "cell {p} of catchment 0 reads catchment 1");
+        }
+    }
+}
+
+// spec: none (SPIKE-146)
+#[test]
+fn a_closed_pit_is_filled_at_the_full_step_where_the_damping_would_keep_it() {
+    let (w, h) = (9usize, 9usize);
+    let grid = Grid::new(w, h, 814.0);
+    let outlet = vec![false; w * h];
+    let mut d = vec![0.0f64; w * h];
+    d[4 * w + 4] = -500.0;
+    let area = vec![1.0e9; w * h];
+    let a_hill = 4.0 * 814.0 * 814.0;
+    let mut damped = d.clone();
+    diffuse_local(&grid, &mut damped, &outlet, &[], 0.2, f64::NEG_INFINITY, Some((&area, a_hill)), &Local::default());
+    let mut full_flags = vec![false; w * h];
+    full_flags[4 * w + 4] = true;
+    let mut filled = d.clone();
+    diffuse_local(
+        &grid,
+        &mut filled,
+        &outlet,
+        &[],
+        0.2,
+        f64::NEG_INFINITY,
+        Some((&area, a_hill)),
+        &Local { labels: &[], full: &full_flags },
+    );
+    assert!(damped[4 * w + 4] < -499.0, "the damping keeps the pit: {}", damped[4 * w + 4]);
+    assert!(filled[4 * w + 4] > -500.0 + 500.0 * 0.2 * 20.0 / 6.0 - 1e-9, "the pit takes the full step: {}", filled[4 * w + 4]);
+}
+
+// spec: none (SPIKE-146)
+#[test]
+fn the_monotone_guard_keeps_a_sill_that_the_step_raised_under_its_donor_and_leaves_the_rest() {
+    // a chain 0 -> 1 -> 2 (cell 2 the outlet), visited receivers first: [2, 1, 0]
+    let (receiver, order) = ([1u32, 2, NONE], [2u32, 1, 0]);
+    let before = [10.0, 6.0, 0.0];
+    // the step raised the middle cell above its donor
+    let mut z = [10.0, 11.0, 0.0];
+    monotone_guard(&mut z, &before, &receiver, &order, 0.001, NONE);
+    assert!((z[1] - (10.0 - 0.001)).abs() < 1e-12, "the sill stands under its donor: {}", z[1]);
+    // a step that lowered a cell, and one that raised a cell that stays under its donor, are left
+    let mut ok = [10.0, 8.0, 0.5];
+    monotone_guard(&mut ok, &before, &receiver, &order, 0.001, NONE);
+    assert_eq!(ok, [10.0, 8.0, 0.5]);
+    let mut lowered = [9.0, 5.0, 0.0];
+    monotone_guard(&mut lowered, &before, &receiver, &order, 0.001, NONE);
+    assert_eq!(lowered, [9.0, 5.0, 0.0]);
+    // a cell that stood above its donor before (a pit) is not raised further
+    let before2 = [5.0, 6.0, 0.0];
+    let mut z2 = [5.0, 7.0, 0.0];
+    monotone_guard(&mut z2, &before2, &receiver, &order, 0.001, NONE);
+    assert_eq!(z2[1], 6.0);
+}
+
+// spec: none (SPIKE-146)
+#[test]
+fn the_second_receiver_lies_in_the_cells_own_catchment_when_labels_are_given() {
+    let (w, h) = (11usize, 11usize);
+    let grid = Grid::new(w, h, 100.0);
+    let z = plane(w, h, 27.0, 5.0);
+    let c = 5 * w + 5;
+    let mut receiver = vec![NONE; w * h];
+    receiver[c] = (c + 1) as u32;
+    let any = second_receivers_in(&grid, &z, &receiver, NONE, &[]);
+    assert_eq!(any[c].0 as usize, c + w + 1);
+    // the south-east neighbour belongs to another catchment: no second receiver
+    let mut labels = vec![0u32; w * h];
+    labels[c + w + 1] = 1;
+    let own = second_receivers_in(&grid, &z, &receiver, NONE, &labels);
+    assert_eq!(own[c].0, u32::MAX);
+    assert_eq!(second_receivers(&grid, &z, &receiver, NONE)[c], any[c], "without labels it is the old function");
+}
+
+// spec: none (SPIKE-146)
+#[test]
+fn the_headwater_ramp_cuts_less_where_the_drainage_area_is_small_and_leaves_the_trunk() {
+    let (w, h) = (32usize, 25usize);
+    let z0 = valley(w, h);
+    let none = run(&z0, w, h, Defacet::default());
+    let ramp = run(&z0, w, h, Defacet { acrit: 8.0, ..Defacet::default() });
+    // the incision (the surface under its start) over the banks, far from the thalweg (a small drainage area), and along the thalweg of the trunk (a large one)
+    let incision = |z: &[f64], rows: std::ops::Range<usize>, cols: std::ops::Range<usize>| {
+        let mut s = 0.0;
+        for y in rows.clone() {
+            for x in cols.clone() {
+                s += z0[y * w + x] - z[y * w + x];
+            }
+        }
+        s / (rows.len() * cols.len()) as f64
+    };
+    let (banks_none, banks_ramp) = (incision(&none, 1..5, 2..14), incision(&ramp, 1..5, 2..14));
+    let (trunk_none, trunk_ramp) = (incision(&none, 12..13, 14..28), incision(&ramp, 12..13, 14..28));
+    println!("RAMP banks {banks_none} -> {banks_ramp}; trunk {trunk_none} -> {trunk_ramp}");
+    assert!(banks_ramp < 0.8 * banks_none, "the headwaters are cut less: {banks_ramp} against {banks_none}");
+    assert!(trunk_ramp > 0.9 * trunk_none, "the trunk is cut as before: {trunk_ramp} against {trunk_none}");
+    assert!(ramp.iter().all(|v| v.is_finite()));
+}
+
+// spec: none (SPIKE-146)
+#[test]
+fn the_round_four_operator_is_deterministic_makes_no_pit_the_carve_alone_does_not_and_is_not_the_round_three_one() {
+    let (w, h) = (32usize, 25usize);
+    let z0 = valley(w, h);
+    let none = run(&z0, w, h, Defacet::default());
+    let r4 = Defacet { diffusion: 0.08, dinf: true, on_change: true, round3: true, r4: true, cutoff: true, acrit: 4.0 };
+    let a = run(&z0, w, h, r4);
+    let b = run(&z0, w, h, r4);
+    assert_eq!(a.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), b.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "the same bits twice");
+    assert!(a.iter().all(|v| v.is_finite()));
+    assert!(interior_pits(&a, w, h) <= interior_pits(&none, w, h), "no pit beyond those of the carve alone");
+    let r3 = Defacet { diffusion: 0.08, dinf: true, on_change: true, round3: true, ..Defacet::default() };
+    let r4_empty = Defacet { r4: true, ..r3 };
+    let (x, y) = (run(&z0, w, h, r3), run(&z0, w, h, r4_empty));
+    assert!(x.iter().zip(&y).any(|(p, q)| p != q), "the local operator is not the round-three one");
 }
