@@ -21,8 +21,9 @@ pub struct Defacet {
     pub dinf: bool,
     /// The diffusion acts on the change since the start of the carve (the surface minus the start surface), so the start's own relief is not smoothed (round 2).
     pub on_change: bool,
-    /// Round 3 (the operator fixed at the source): the change-diffusion runs before the step's stream-power sweep (every step ends with the sweep), steps up the channel-filling part of it in
-    /// proportion to the drainage area (`1 / (1 + area / (4 dx^2))` where the Laplacian is positive, full where it is not), and D-infinity's sweep runs in ascending start height so the second receiver is read at its new height.
+    /// Round 3 (the operator fixed at the source): the change-diffusion (needs `on_change`; without it the flag changes only the second receiver's read) runs before the step's routing and its stream-power
+    /// sweep, so every step ends with the sweep; the channel-filling part (positive Laplacian of the change) is divided by `1 + area / (4 dx^2)` (the operator is then a net sink of the change: it is not
+    /// conservative); and D-infinity reads its second receiver at its new height when the sweep has reached it.
     pub round3: bool,
 }
 

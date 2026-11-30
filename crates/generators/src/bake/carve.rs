@@ -313,17 +313,9 @@ pub fn carve_rock_fixed(
             assert!(k.iter().all(|v| v.is_finite() && *v >= 0.0), "the erodibilities are finite and not negative");
         }
         let visit: &[u32] = if grouped.is_empty() { &r.order } else { &grouped };
-        // SPIKE-145 round 3: with D-infinity the sweep runs in ascending height at the start of the step (a stable sort of the topological order, so equal heights keep it): the cell's receivers are
-        // strictly lower or its own pit, so both are already at their new height when the cell is reached.
-        let sorted: Vec<u32>;
-        let visit: &[u32] = if p.defacet.round3 && p.defacet.dinf {
-            let mut o = visit.to_vec();
-            o.sort_by(|&a, &b| zprev[a as usize].total_cmp(&zprev[b as usize]));
-            sorted = o;
-            &sorted
-        } else {
-            visit
-        };
+        // SPIKE-145 round 3: the second receiver is read at its new height when the sweep has already reached it, at its height at the start of the step otherwise (the order stays the topological one,
+        // so the D8 receiver is always updated first, as main's; a sort by height would visit a cell of a depression before its receiver, numerics review).
+        let mut swept: Vec<bool> = if p.defacet.round3 && p.defacet.dinf { vec![false; grid.len()] } else { Vec::new() };
         for &c in visit {
             let c = c as usize;
             let rec = r.receiver[c];
@@ -343,7 +335,7 @@ pub fn carve_rock_fixed(
                 (p.k_dt * scale * libm::sqrt(r.area[c]) / distance(grid, c, rec), z[rec], z[rec])
             } else {
                 let (a1, a2) = ((1.0 - w2) / distance(grid, c, rec), w2 / (grid.dx() * d2));
-                let h2 = if p.defacet.round3 { z[q2 as usize] } else { zprev[q2 as usize] };
+                let h2 = if p.defacet.round3 && swept[q2 as usize] { z[q2 as usize].min(z[c]) } else { zprev[q2 as usize] };
                 // The lower bound is the D8 receiver's alone, as main's: a small share to a higher side neighbour does not hold the cell up (numerics review).
                 (p.k_dt * scale * libm::sqrt(r.area[c]) * (a1 + a2), (a1 * z[rec] + a2 * h2) / (a1 + a2), z[rec])
             };
@@ -366,6 +358,9 @@ pub fn carve_rock_fixed(
                 new
             };
             z[c] = if p.incise_only { new.min(z[c]) } else { new };
+            if !swept.is_empty() {
+                swept[c] = true;
+            }
         }
         if p.defacet.diffusion > 0.0 && !(p.defacet.round3 && !zstart.is_empty()) {
             if zstart.is_empty() {
