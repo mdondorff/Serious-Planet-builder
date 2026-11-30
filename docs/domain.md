@@ -146,7 +146,7 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | job system | the one worker pool with priority classes that every background job runs on (ADR 0083, BUDG-004) | streaming | accepted |
 | P-thread capacity | the machine's logical threads on performance cores, detected from the CPU topology (BUDG-013); core shares are fractions of it (ADR 0092, BUDG-003) | streaming, perf | accepted |
 | perf window | a measurement on Rasierklinge with the other lanes stopped, authorised by the architect (ADR 0020) | perf | accepted |
-| heavy lock, quiet flag | one machine-wide lock that heavy xtask commands (test, prepush, perf, capture, accept, store) queue on; the owner's quiet flag file holds them until it is removed (BUILD-026) | xtask | accepted |
+| heavy lock, quiet flag | one machine-wide lock that heavy xtask commands (test, prepush, perf, capture, accept, store) queue on; the owner's quiet flag file holds them until it is removed (BUILD-026, BUILD-083) | xtask | accepted |
 | no-degradation gate | `cargo xtask gate`: counters on the real store (frames over 100 ms, held-back tiles, steps between levels, panics), `gate --small` in CI (TEST-061 to TEST-063) | xtask, app | accepted |
 | loaded pass | a perf verdict taken while other work runs, valid only as a pass with margin (SPIKE-58) | perf | proposed |
 | driver map | a physical field (soil depth, wetness, drainage) that materials and plants read through suitability rules (ADR 0076); the chunk stage's driver channels leave with it, M9 re-adds drivers from the stored bake | generators, render | proposed |
