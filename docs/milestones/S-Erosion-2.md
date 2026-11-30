@@ -35,8 +35,9 @@ Sprint views: none
 | S5 | stream-smoke precondition (spikes) | Tracked | no | done 2026-11-30 (#1762) |
 | S6 | GEN-064 states `GLOBAL_VERSION` 9 (spikes) | spec read | no | done 2026-11-30 (#1763) |
 | S7 | `gpu_skeleton` known class (crusader) | Tracked | no | done 2026-11-30 (#1761) |
-| S8 | BUILD-026 split into BUILD-080..084 (spikes) | BUILD-027 detail blocks | no, because it moves spec text and test citations only | open |
-| S9 | VIEW-053..056 split into VIEW-078, 080..083 (spikes) | the same | no, because it moves spec text and test citations only | open |
-| S10 | GEN-043, 063..065 split into GEN-194..199 (spikes) | the same | no, because it moves spec text and test citations only | open |
+| S8 | BUILD-026 split (spikes) | BUILD-027 | no | done 2026-11-30 (#1765) |
+| S9 | VIEW-053..056 split (spikes) | BUILD-027 | no | done 2026-11-30 (#1766) |
+| S10 | GEN-043, 063..065 split (spikes) | BUILD-027 | no | done 2026-11-30 (#1767) |
+| S11 | STRM-044 split into STRM-087 (spikes) | BUILD-027 detail blocks | no, because it moves spec text and test citations only | open |
 ## Close
 - report: docs/milestones/S-Erosion-2-report.md; signed off: -
