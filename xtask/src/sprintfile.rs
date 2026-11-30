@@ -17,6 +17,11 @@ pub const MAX_DAYS: i64 = 7;
 pub const MAX_EXITS: usize = 5;
 /// At most this many open decisions.
 pub const MAX_OPEN_DECISIONS: usize = 3;
+/// At most this many open side-track items (routing rule 17).
+pub const MAX_OPEN_SIDE: usize = 3;
+/// The side-track section's heading and its own byte cap (BUILD-076; the sprint file's 4 KB cap leaves the section out).
+pub const SIDE_HEADING: &str = "## Side track";
+pub const SIDE_MAX_BYTES: usize = 1536;
 /// Whether a path is docs-only in CLAUDE.md's sense: `docs/`, `openspec/`, `.claude/`, a root `*.md`, `spikes/**/results/**` or `spikes/README.md`.
 pub fn is_docs_path(p: &str) -> bool {
     let p = p.replace('\\', "/");
@@ -91,6 +96,36 @@ impl Decision {
     }
 }
 
+/// One row of the side-track table (routing rule 17).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideItem {
+    pub id: String,
+    pub item: String,
+    pub source: String,
+    pub affects: String,
+    pub state: String,
+}
+
+impl SideItem {
+    /// The first word of the state, lower case.
+    pub fn state_word(&self) -> String {
+        self.state.split_whitespace().next().unwrap_or("").to_lowercase()
+    }
+    /// Open while the state is `open` (or empty).
+    pub fn is_open(&self) -> bool {
+        matches!(self.state_word().as_str(), "" | "open")
+    }
+}
+
+/// The `## Side track` section of a sprint file: the version constants the exits use (`Stage versions:`), the goldens of the sprint's views
+/// (`Sprint views:`; `none` for an empty list) and the items.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SideTrack {
+    pub stage_versions: Option<Vec<String>>,
+    pub views: Option<Vec<String>>,
+    pub items: Vec<SideItem>,
+}
+
 /// A parsed sprint file.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Sprint {
@@ -103,6 +138,7 @@ pub struct Sprint {
     pub out_of_scope: Vec<String>,
     pub exits: Vec<Exit>,
     pub decisions: Vec<Decision>,
+    pub side_track: Option<SideTrack>,
 }
 
 /// Whether a milestone file is in the sprint form: it has an `Opened:` line.
@@ -241,7 +277,142 @@ pub fn parse(text: &str) -> Result<Sprint, String> {
             c.try_into().map_err(|_| "the decisions table: a short row")?;
         s.decisions.push(Decision { id, decision, recommendation, default, by, state });
     }
+    s.side_track = parse_side_track(text)?;
     Ok(s)
+}
+
+/// The comma-separated names of a `Name:` line inside a section; `none` is the empty list. `None` when the line is missing.
+fn name_list(section: &str, name: &str) -> Option<Vec<String>> {
+    let v = line_value(section, name)?;
+    let v = v.trim().trim_matches('`');
+    Some(if v.eq_ignore_ascii_case("none") {
+        Vec::new()
+    } else {
+        v.split(',').map(|x| x.trim().trim_matches('`').to_string()).filter(|x| !x.is_empty()).collect()
+    })
+}
+
+/// The text of the `## Side track` section (up to the next `## `), if the file has one.
+pub fn side_track_text(text: &str) -> Option<String> {
+    let mut lines = text.lines().skip_while(|l| !l.starts_with(SIDE_HEADING));
+    lines.next()?;
+    let body: Vec<&str> = lines.take_while(|l| !l.starts_with("## ")).collect();
+    Some(format!("{SIDE_HEADING}\n{}\n", body.join("\n")))
+}
+
+/// Reads the section: `Stage versions:`, `Sprint views:` and the table of items (columns #, item, source, affects the sprint's work, state).
+fn parse_side_track(text: &str) -> Result<Option<SideTrack>, String> {
+    let Some(section) = side_track_text(text) else { return Ok(None) };
+    let mut st = SideTrack {
+        stage_versions: name_list(&section, "Stage versions:"),
+        views: name_list(&section, "Sprint views:"),
+        items: Vec::new(),
+    };
+    if let Some((head, rows)) = section_table(&section, SIDE_HEADING) {
+        let cols: [&[&str]; 5] = [&["#"], &["item"], &["source"], &["affects the sprint's work", "affects"], &["state"]];
+        for c in by_columns(&head, &rows, &cols, "the side-track table")? {
+            let [id, item, source, affects, state]: [String; 5] = c.try_into().map_err(|_| "the side-track table: a short row")?;
+            st.items.push(SideItem { id, item, source, affects, state });
+        }
+    }
+    Ok(Some(st))
+}
+
+/// The section of a sprint file's text, as far as it reads (`None` for no section or text that is not a sprint file's): the merge base's copy decides what a PR may take (BUILD-086).
+pub fn side_track_of(text: &str) -> Option<SideTrack> {
+    parse_side_track(text).ok().flatten()
+}
+
+/// The sprint with its side track as the merge base has it (`base` is the base's sprint file text; `None`: a local run, the working tree's section stays). A PR that adds its own `S<n>` row or edits the two lists is judged by the section it started from (BUILD-086).
+pub fn with_base_side_track(s: Sprint, base: Option<&str>) -> Sprint {
+    match base {
+        Some(text) => Sprint { side_track: side_track_of(text), ..s },
+        None => s,
+    }
+}
+
+/// The checks of the `## Side track` section (BUILD-076, routing rule 17): the two lists, unique `S<n>` IDs, at most [`MAX_OPEN_SIDE`] open, a source on every item
+/// and, on an open one, `affects the sprint's work: no, because ...`; a state of `open`, `done`, `dropped` or `vetoed`.
+pub fn side_track_errors(s: &Sprint, name: &str) -> Vec<String> {
+    let Some(st) = &s.side_track else { return Vec::new() };
+    let file = format!("docs/milestones/{name}.md");
+    let mut e = Vec::new();
+    if st.stage_versions.is_none() {
+        e.push(format!("{file}: the side track needs a `Stage versions:` line (the version constants the exits use; `none` for none)"));
+    }
+    if st.views.is_none() {
+        e.push(format!("{file}: the side track needs a `Sprint views:` line (the golden names the exits' views use; `none` for none)"));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for x in &st.items {
+        let at = format!("{file} side track {}", x.id);
+        let n = x.id.strip_prefix('S').filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        if n.is_none() {
+            e.push(format!("{at}: the ID is S<n>"));
+        }
+        if !seen.insert(x.id.clone()) {
+            e.push(format!("{at}: the ID appears twice"));
+        }
+        if blank(&x.item) || blank(&x.source) {
+            e.push(format!("{at}: the Item and Source cells are required (a Tracked or parking item after a relevance check)"));
+        }
+        if !["open", "done", "dropped", "vetoed"].contains(&x.state_word().as_str()) && !x.state.trim().is_empty() {
+            e.push(format!("{at}: the state is open, done, dropped or vetoed, not `{}`", x.state));
+        }
+        let why = x.affects.trim().to_lowercase();
+        if x.is_open() && !why.strip_prefix("no, because").is_some_and(|r| !r.trim().is_empty()) {
+            e.push(format!("{at}: an open item says `no, because ...` in the cell that asks whether it affects the sprint's work"));
+        }
+    }
+    let open = st.items.iter().filter(|x| x.is_open()).count();
+    if open > MAX_OPEN_SIDE {
+        e.push(format!("{file}: {open} open side-track items, at most {MAX_OPEN_SIDE} (routing rule 17)"));
+    }
+    e
+}
+
+/// The refusals of a side-track PR (routing rule 17, BUILD-086): it changes no output the sprint measures.
+pub fn side_output_errors(s: &Sprint, id: &str, paths: &[String], diff: &str) -> Vec<String> {
+    let mut e = Vec::new();
+    let Some(st) = &s.side_track else { return e };
+    for p in paths.iter().map(|p| p.replace(char::from(92), "/")) {
+        if p == "docs/tools/stages/manifest.txt" {
+            e.push(format!("side-track item {id} changes the stage manifest ({p}): the sprint's stage output moves, so it waits for the close or goes into an exit by the owner's `decision:` line"));
+        }
+        if let Some(g) = p.strip_prefix("tests/goldens/").filter(|r| r.ends_with(".png")) {
+            let stem = g.rsplit('/').next().unwrap_or("").trim_end_matches(".png");
+            if st.views.iter().flatten().any(|v| v == stem) {
+                e.push(format!("side-track item {id} changes the golden {stem} ({p}), which a sprint view names"));
+            }
+        }
+    }
+    let used = st.stage_versions.clone().unwrap_or_default();
+    for c in changed_consts(diff).into_iter().filter(|c| used.contains(c)) {
+        e.push(format!("side-track item {id} changes the version constant {c}, which a stage the exits use carries"));
+    }
+    e
+}
+
+/// The names of the constants whose declaration a unified diff changes (a `+` or `-` line holding `const NAME:`).
+pub fn changed_consts(diff: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in diff.lines() {
+        if (l.starts_with('+') && !l.starts_with("+++")) || (l.starts_with('-') && !l.starts_with("---")) {
+            // a declaration: the line starts (after its visibility) with `const`, not a comment or an expression that holds the word
+            let body = l[1..].trim_start();
+            let body = body.strip_prefix("pub").map_or(body, |r| {
+                r.trim_start().strip_prefix(|c: char| c == '(').map_or(r, |q| q.split_once(')').map_or(q, |x| x.1)).trim_start()
+            });
+            if let Some(rest) = body.strip_prefix("const ") {
+                let at = l.len() - rest.len() - 6;
+                let name: String = l[at + 6..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+                if !name.is_empty() && l[at + 6 + name.len()..].trim_start().starts_with(':') && !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Whether a cell counts as empty (blank).
@@ -387,6 +558,7 @@ pub fn errors(s: &Sprint, name: &str, read: &dyn Fn(&str) -> Option<String>) -> 
             ));
         }
     }
+    e.extend(side_track_errors(s, name));
     e
 }
 
@@ -476,10 +648,12 @@ pub fn render(name: &str, s: &Sprint, today: i64) -> String {
 
 /// `plan --pr`: the R/P firewall and, past `Closes by`, the closing-PRs-only rule, for a PR's title, branch and changed paths.
 /// - A PR whose title names an R or P exit (not promoted) may touch only docs-only paths ([`is_docs_path`]) and `spikes/`.
-/// - A `change/*` PR names an X or M exit, or a promoted P exit (its promotion record).
+/// - A `change/*` PR names an X or M exit, or a promoted P exit (its promotion record), or an open item `S<n>` of the sprint file's `## Side track` section
+///   (routing rule 17, BUILD-086): then it may not change `docs/tools/stages/manifest.txt` (BUILD-048), a golden named in `Sprint views:`, or the declaration of a
+///   constant named in `Stage versions:` (`diff`: the unified diff of the PR's Rust files, `-U0`).
 /// - Past `Closes by`, a PR that is not docs-only must also change the sprint file: changing it is the mechanical stand-in for closing,
 ///   carrying or parking an exit (ADR 0130 point 6). A docs-only PR never fails.
-pub fn pr_errors(name: &str, s: &Sprint, title: &str, branch: Option<&str>, paths: &[String], today: i64) -> Vec<String> {
+pub fn pr_errors(name: &str, s: &Sprint, title: &str, branch: Option<&str>, paths: &[String], diff: &str, today: i64) -> Vec<String> {
     let mut e = Vec::new();
     let named: Vec<&Exit> = s.exits.iter().filter(|x| crate::plancmd::names(title, &x.id)).collect();
     let promoted = |x: &Exit| x.state_word() == "promoted";
@@ -493,7 +667,20 @@ pub fn pr_errors(name: &str, s: &Sprint, title: &str, branch: Option<&str>, path
     if branch.is_some_and(|b| b.starts_with("change/"))
         && !named.iter().any(|x| matches!(x.mode.trim(), "X" | "M") || (x.mode.trim() == "P" && promoted(x)))
     {
-        e.push(format!("a change/* PR names an X or M exit, or a promoted P exit, of {name}; the title `{title}` names none"));
+        let side: Vec<&SideItem> =
+            s.side_track.iter().flat_map(|st| st.items.iter()).filter(|i| crate::plancmd::names(title, &i.id)).collect();
+        if side.is_empty() {
+            e.push(format!(
+                "a change/* PR names an X or M exit, a promoted P exit or a side-track item of {name}; the title `{title}` names none"
+            ));
+        }
+        for i in side {
+            if i.is_open() {
+                e.extend(side_output_errors(s, &i.id, paths, diff));
+            } else {
+                e.push(format!("side-track item {} is `{}`: only an open item takes a PR", i.id, i.state));
+            }
+        }
     }
     if is_overdue(s, today) {
         let sprint_file = format!("docs/milestones/{name}.md");
@@ -734,27 +921,176 @@ mod tests {
             "E3: hump survey",
             Some("spike/e3"),
             &p(&["crates/cache/src/x.rs", "spikes/hump/results/results.md"]),
+            "",
             t,
         );
         assert!(
             e.iter().any(|m| m.contains("exit E3 is mode R") && m.contains("crates/cache/src/x.rs") && !m.contains("spikes/hump")),
             "{e:?}"
         );
-        assert!(pr_errors("S-Test", &s, "E3: results", None, &p(&["spikes/hump/results/results.md", "docs/spikes.md"]), t).is_empty());
-        let on = pr_errors("S-Test", &s, "E2: switch on (record)", Some("change/e2-on"), &p(&["crates/cache/src/x.rs"]), t);
+        assert!(pr_errors("S-Test", &s, "E3: results", None, &p(&["spikes/hump/results/results.md", "docs/spikes.md"]), "", t).is_empty());
+        let on = pr_errors("S-Test", &s, "E2: switch on (record)", Some("change/e2-on"), &p(&["crates/cache/src/x.rs"]), "", t);
         assert!(on.is_empty(), "a promoted P row may land: {on:?}");
-        assert!(pr_errors("S-Test", &s, "E1: region file", Some("change/region-file"), &p(&["xtask/src/x.rs"]), t).is_empty());
-        let none = pr_errors("S-Test", &s, "tidy imports", Some("change/tidy"), &p(&["xtask/src/x.rs"]), t);
+        assert!(pr_errors("S-Test", &s, "E1: region file", Some("change/region-file"), &p(&["xtask/src/x.rs"]), "", t).is_empty());
+        let none = pr_errors("S-Test", &s, "tidy imports", Some("change/tidy"), &p(&["xtask/src/x.rs"]), "", t);
         assert!(none.iter().any(|m| m.contains("names none")), "{none:?}");
-        let r_change = pr_errors("S-Test", &s, "E3: hump", Some("change/hump"), &p(&["docs/x.md"]), t);
+        let r_change = pr_errors("S-Test", &s, "E3: hump", Some("change/hump"), &p(&["docs/x.md"]), "", t);
         assert!(r_change.iter().any(|m| m.contains("names none")), "an R row does not open a change: {r_change:?}");
-        assert!(pr_errors("S-Test", &s, "docs: typo", None, &p(&["docs/x.md"]), t).is_empty());
+        assert!(pr_errors("S-Test", &s, "docs: typo", None, &p(&["docs/x.md"]), "", t).is_empty());
         let late = day("2026-12-06");
-        assert!(pr_errors("S-Test", &s, "docs: typo", None, &p(&["docs/x.md"]), late).is_empty(), "a docs-only PR never fails");
-        let code = pr_errors("S-Test", &s, "E1: more", Some("change/region-file"), &p(&["xtask/src/x.rs"]), late);
+        assert!(pr_errors("S-Test", &s, "docs: typo", None, &p(&["docs/x.md"]), "", late).is_empty(), "a docs-only PR never fails");
+        let code = pr_errors("S-Test", &s, "E1: more", Some("change/region-file"), &p(&["xtask/src/x.rs"]), "", late);
         assert!(code.iter().any(|m| m.contains("overdue")), "{code:?}");
-        let closing =
-            pr_errors("S-Test", &s, "E1: close", Some("change/region-file"), &p(&["xtask/src/x.rs", "docs/milestones/S-Test.md"]), late);
+        let closing = pr_errors(
+            "S-Test",
+            &s,
+            "E1: close",
+            Some("change/region-file"),
+            &p(&["xtask/src/x.rs", "docs/milestones/S-Test.md"]),
+            "",
+            late,
+        );
         assert!(closing.is_empty(), "{closing:?}");
+    }
+
+    const SIDE: &str = "\n## Side track\nStage versions: EROSION_VERSION, `H1_HYDRO_VERSION`\nSprint views: water_lake_stripes\n| # | Item | Source | Affects the sprint's work | State |\n|---|---|---|---|---|\n| S1 | Near-limit tests | Tracked 2026-11-29 | no, because it edits only the nextest config | open |\n| S2 | Old fix | Tracked 2026-11-20 | no, because it changed docs only | done (PR 1) |\n";
+
+    fn with_side() -> Sprint {
+        parse(&format!("{GOOD}{SIDE}")).unwrap()
+    }
+
+    // spec: BUILD-086, BUILD-076, TEST-176
+    #[test]
+    fn the_side_track_section_is_read_and_a_sprint_without_one_has_none() {
+        assert!(parse(GOOD).unwrap().side_track.is_none());
+        let st = with_side().side_track.unwrap();
+        assert_eq!(st.stage_versions, Some(vec!["EROSION_VERSION".to_string(), "H1_HYDRO_VERSION".to_string()]));
+        assert_eq!(st.views, Some(vec!["water_lake_stripes".to_string()]));
+        assert_eq!(st.items.iter().map(|i| (i.id.as_str(), i.is_open())).collect::<Vec<_>>(), [("S1", true), ("S2", false)]);
+        assert!(errs(&format!("{GOOD}{SIDE}"), &PASS).is_empty(), "{:?}", errs(&format!("{GOOD}{SIDE}"), &PASS));
+        let none = SIDE.replace("EROSION_VERSION, `H1_HYDRO_VERSION`", "none");
+        assert_eq!(
+            parse(&format!("{GOOD}{none}")).unwrap().side_track.unwrap().stage_versions,
+            Some(Vec::new()),
+            "`none` is the empty list"
+        );
+    }
+
+    // spec: BUILD-086, BUILD-076, TEST-176
+    #[test]
+    fn the_side_track_section_keeps_its_shape_at_most_three_open_and_a_reason_on_each() {
+        let bad = |from: &str, to: &str| errs(&format!("{GOOD}{}", SIDE.replace(from, to)), &PASS);
+        assert!(bad("Stage versions: EROSION_VERSION, `H1_HYDRO_VERSION`\n", "").iter().any(|m| m.contains("`Stage versions:` line")));
+        assert!(bad("Sprint views: water_lake_stripes\n", "").iter().any(|m| m.contains("`Sprint views:` line")));
+        assert!(bad("no, because it edits only the nextest config", "yes").iter().any(|m| m.contains("S1") && m.contains("no, because")));
+        assert!(bad("no, because it edits only the nextest config", "no, because")
+            .iter()
+            .any(|m| m.contains("S1") && m.contains("no, because")));
+        assert!(bad("| S2 |", "| S1 |").iter().any(|m| m.contains("appears twice")));
+        assert!(bad("| S2 |", "| X2 |").iter().any(|m| m.contains("the ID is S<n>")));
+        assert!(bad("| Tracked 2026-11-29 |", "|  |").iter().any(|m| m.contains("Item and Source")));
+        assert!(bad("done (PR 1)", "finished").iter().any(|m| m.contains("open, done, dropped or vetoed")));
+        let four = format!(
+            "{SIDE}| S3 | a | b | no, because c | open |\n| S4 | a | b | no, because c | open |\n| S5 | a | b | no, because c | open |\n"
+        );
+        assert!(errs(&format!("{GOOD}{four}"), &PASS).iter().any(|m| m.contains("4 open side-track items, at most 3")));
+        let three = format!("{SIDE}| S3 | a | b | no, because c | open |\n| S4 | a | b | no, because c | open |\n");
+        assert!(errs(&format!("{GOOD}{three}"), &PASS).is_empty(), "three open is the limit");
+    }
+
+    // spec: BUILD-086, TEST-176
+    #[test]
+    fn a_change_pr_naming_an_open_side_track_item_is_admitted_unless_it_moves_what_the_sprint_measures() {
+        let s = with_side();
+        let t = day("2026-12-02");
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let go = |title: &str, paths: &[&str], diff: &str| pr_errors("S-Test", &s, title, Some("change/side"), &p(paths), diff, t);
+        assert!(go("S1: more bake tests take 4 slots", &[".config/nextest.toml", "docs/status.md"], "").is_empty());
+        let named = go("tidy imports", &["xtask/src/x.rs"], "");
+        assert!(named.iter().any(|m| m.contains("names none")), "a title that names nothing is refused as before: {named:?}");
+        let ghost = go("S9: not listed", &["xtask/src/x.rs"], "");
+        assert!(ghost.iter().any(|m| m.contains("names none")), "{ghost:?}");
+        let done = go("S2: old fix", &["xtask/src/x.rs"], "");
+        assert!(done.iter().any(|m| m.contains("S2") && m.contains("only an open item")), "{done:?}");
+        let manifest = go("S1: x", &["docs/tools/stages/manifest.txt"], "");
+        assert!(manifest.iter().any(|m| m.contains("S1") && m.contains("stage manifest")), "{manifest:?}");
+        let golden = go("S1: x", &["tests/goldens/vulkan-nvidia/water_lake_stripes.png"], "");
+        assert!(golden.iter().any(|m| m.contains("water_lake_stripes") && m.contains("sprint view")), "{golden:?}");
+        assert!(go("S1: x", &["tests/goldens/vulkan-nvidia/other_view.png"], "").is_empty(), "a golden no sprint view names may change");
+        let bump = go(
+            "S1: x",
+            &["crates/generators/src/erosion.rs"],
+            "+++ b/e.rs\n-pub const EROSION_VERSION: u32 = 3;\n+pub const EROSION_VERSION: u32 = 4;\n",
+        );
+        assert!(bump.iter().any(|m| m.contains("EROSION_VERSION") && m.contains("exits use")), "{bump:?}");
+        assert!(
+            go("S1: x", &["crates/generators/src/stamp.rs"], "+pub const STAMP_STAGE_VERSION: u32 = 5;\n").is_empty(),
+            "a stage no exit uses may bump"
+        );
+        // a PR that names an exit is checked as before, and a sprint with no section has no side track
+        assert!(go("E1: region file", &["xtask/src/x.rs"], "").is_empty());
+        let plain = parse(GOOD).unwrap();
+        let e = pr_errors("S-Test", &plain, "S1: x", Some("change/side"), &p(&["xtask/src/x.rs"]), "", t);
+        assert!(e.iter().any(|m| m.contains("names none")), "{e:?}");
+        // an R or P exit's firewall and the overdue rule still hold for a side-track PR
+        let late = pr_errors("S-Test", &s, "S1: x", Some("change/side"), &p(&["xtask/src/x.rs"]), "", day("2026-12-06"));
+        assert!(late.iter().any(|m| m.contains("overdue")), "{late:?}");
+    }
+
+    // spec: BUILD-086, TEST-176
+    #[test]
+    fn the_constants_a_diff_changes_are_read_from_its_added_and_removed_lines() {
+        let d = "--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-pub const A_VERSION: u32 = 1;\n+pub const A_VERSION: u32 = 2;\n+const B: &str = \"x\";\n let const_ok = 1;\n+let c = 1; // const D: not a declaration\n-    pub(crate) const E_V: u8 = 0;\n";
+        assert_eq!(changed_consts(d), vec!["A_VERSION".to_string(), "B".to_string(), "E_V".to_string()]);
+        assert!(changed_consts("").is_empty());
+    }
+
+    // spec: BUILD-086, TEST-176
+    #[test]
+    fn the_side_track_is_read_as_the_merge_base_has_it_so_a_pr_cannot_admit_itself() {
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let t = day("2026-12-02");
+        // the head adds S9 and empties the stage-version list; the base has only S1
+        let base = format!("{GOOD}{SIDE}");
+        let head_text = base
+            .replace(
+                "| S2 | Old fix | Tracked 2026-11-20 | no, because it changed docs only | done (PR 1) |",
+                "| S9 | Sneak | Tracked | no, because x | open |",
+            )
+            .replace("Stage versions: EROSION_VERSION, `H1_HYDRO_VERSION`", "Stage versions: none");
+        let head = parse(&head_text).unwrap();
+        let own = pr_errors("S-Test", &head, "S9: sneak in", Some("change/x"), &p(&["crates/g.rs"]), "", t);
+        assert!(own.is_empty(), "the head's own section would admit S9: {own:?}");
+        let judged = with_base_side_track(head.clone(), Some(&base));
+        let e = pr_errors("S-Test", &judged, "S9: sneak in", Some("change/x"), &p(&["crates/g.rs"]), "", t);
+        assert!(e.iter().any(|m| m.contains("names none")), "the base lacks S9: {e:?}");
+        let bump = "-pub const EROSION_VERSION: u32 = 3;\n+pub const EROSION_VERSION: u32 = 4;\n";
+        let e = pr_errors("S-Test", &judged, "S1: x", Some("change/x"), &p(&["crates/g.rs"]), bump, t);
+        assert!(e.iter().any(|m| m.contains("EROSION_VERSION")), "the base's list still names the constant: {e:?}");
+        let e = pr_errors("S-Test", &with_base_side_track(head.clone(), Some("")), "S1: x", Some("change/x"), &p(&["crates/g.rs"]), "", t);
+        assert!(e.iter().any(|m| m.contains("names none")), "a base with no sprint file text has no side track: {e:?}");
+        assert_eq!(with_base_side_track(head.clone(), None), head, "a local run keeps the working tree's section");
+    }
+
+    // spec: BUILD-086, TEST-176
+    #[test]
+    fn every_named_item_is_checked_a_golden_is_its_stem_on_any_adapter_and_an_exit_row_keeps_its_firewall() {
+        let s = with_side();
+        let t = day("2026-12-02");
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let go = |title: &str, paths: &[&str]| pr_errors("S-Test", &s, title, Some("change/side"), &p(paths), "", t);
+        for title in ["S1, S2: two items", "S2, S1: two items"] {
+            let e = go(title, &["xtask/src/x.rs"]);
+            assert!(e.iter().any(|m| m.contains("S2") && m.contains("only an open item")), "{title}: {e:?}");
+        }
+        for path in
+            ["tests/goldens/dx12-microsoft-basic-render-driver/water_lake_stripes.png", r"tests\goldens\llvmpipe\water_lake_stripes.png"]
+        {
+            let e = go("S1: x", &[path]);
+            assert!(e.iter().any(|m| m.contains("water_lake_stripes")), "{path}: {e:?}");
+        }
+        // an R exit named beside the item keeps its firewall: E3 is mode R and may not touch code
+        let e = go("S1, E3: both", &["xtask/src/x.rs"]);
+        assert!(e.iter().any(|m| m.contains("exit E3 is mode R")), "{e:?}");
     }
 }
