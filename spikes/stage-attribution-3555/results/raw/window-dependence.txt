@@ -1,0 +1,9 @@
+# S0 at a place against the solve window: tile boxes (margin 200 around a tile box, run-boxes) against the explorer's windows (val-*), 128-cell crops
+main p1 (tile box 85..86 x 10..12): s0 over 128 x 128 at (65920, 8960): max |diff| 96.2694 m, rms 16.0799 m
+main s143 (same box): s0 over 128 x 128 at (66072, 8184): max |diff| 0.0247 m, rms 0.0039 m
+main p2 (tile box 83..84 x 13..14): s0 over 128 x 128 at (64640, 10752): max |diff| 0.0000 m, rms 0.0000 m
+main p3 (tile box 68..69 x 111..112, seed 15): s0 over 128 x 128 at (53120, 86400): max |diff| 516.3193 m, rms 135.4508 m
+r3b p1 (tile box 85..86 x 10..12): s0 over 128 x 128 at (65920, 8960): max |diff| 58.7501 m, rms 13.2441 m
+r3b s143 (same box): s0 over 128 x 128 at (66072, 8184): max |diff| 0.0038 m, rms 0.0008 m
+r3b p2 (tile box 83..84 x 13..14): s0 over 128 x 128 at (64640, 10752): max |diff| 0.0000 m, rms 0.0000 m
+r3b p3 (tile box 68..69 x 111..112, seed 15): s0 over 128 x 128 at (53120, 86400): max |diff| 537.6023 m, rms 173.4130 m

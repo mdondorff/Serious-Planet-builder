@@ -1,0 +1,9 @@
+wrote base.f32, s0.f32, final.f32, 2304 x 3072 L cells (261.7 s)
+== r1h-main done 23:15:51
+wrote base.f32, s0.f32, final.f32, 1536 x 1536 L cells (251.4 s)
+== m1-main done 23:20:12
+wrote base.f32, s0.f32, final.f32, 2304 x 3072 L cells (140.4 s)
+== r1h-r3b done 23:22:33
+wrote base.f32, s0.f32, final.f32, 1536 x 1536 L cells (323.9 s)
+== m1-r3b done 23:27:58
+ALLDONE

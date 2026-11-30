@@ -1,0 +1,11 @@
+# Anisotropy figures at the spot (from anisotropy-raw.txt, 256-cell square at (69383, 7450))
+align main (512 cells) s0 cos2 0.712
+align main (512 cells) final cos2 0.656
+align main (512 cells) d7 cos2 0.621
+align main (512 cells) d5 cos2 0.682
+align r3b (512 cells) s0 cos2 0.755
+align r3b (512 cells) final cos2 0.688
+align r3b (512 cells) d7 cos2 0.620
+align r3b (512 cells) d5 cos2 0.754
+main: fine band (2.5-6.5 cells) B+L energy share within 20 deg of bearing 43.5 = 36.6 % (isotropic: 40/180 = 22.2 %); within 20 deg of compass east-west (bearing 90) = 14.4 %
+r3b: fine band (2.5-6.5 cells) B+L energy share within 20 deg of bearing 43.5 = 42.8 % (isotropic: 40/180 = 22.2 %); within 20 deg of compass east-west (bearing 90) = 12.5 %
