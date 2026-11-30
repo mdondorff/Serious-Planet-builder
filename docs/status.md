@@ -8,18 +8,10 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-11-29)
-S-Erosion-1 closed 2026-11-29 (owner; `docs/archive/S-Erosion-1/`, the report there). S-Erosion-2 is open on the epic's O2 (owner, 2026-11-29): `docs/milestones/S-Erosion-2.md`.
+## Queue (2026-11-30)
+S-Erosion-2 closed 2026-11-30 (owner; `docs/archive/S-Erosion-2/`, the report there): E1-E3 done, E4 parked after 3 rounds, E5 not run. S-Erosion-3 is drafted (`docs/milestones/S-Erosion-3.md`) and waits for the owner's `decision: open S-Erosion-3`.
 
-| Exit | Step | Lane |
-|---|---|---|
-| E4 | de-faceting spike (SPIKE-145): round 1 measuring (E1, E2, E3 done 2026-11-30: #1751, #1752, #1753, #1749) | explorer |
-| E5 | promote the pick (GEN-200..202), after the look and D2 | explorer |
-
-Side track: S1-S3 are open in the sprint file (E2's route landed, #1752); the other held branches go in as those close:
-- crusader: `change/preflight-out-first` (TEST-174), `change/f9-off-frame-thread` (TEST-173); the static memos (DEC crusader-1).
-- explorer: `change/nextest-region-bake-tests` (the two region-bake tests into BUILD-070's group).
-- spikes: `change/stream-smoke-precondition` (TEST-172); BUILD-027's 10 detail blocks.
+Side track: S1-S11 all done in S-Erosion-2. Left for a later side track: the static memos (DEC crusader-1); spikes' untested BUILD-080/081/084 and VIEW-078/080 clauses (outbox candidates).
 
 ## Tracked
 - **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill hit on main 8d870687b and on #1717 under E2's five-window dumps; 72-84 s alone. Each further hit adds to the count, with no limit change. Hits: 2026-11-29 23:49, E1 prepush beside another lane's: it and `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` (same family) both at 180 s. It and `two_regions_baked_one_after_the_other...` (`lib.rs:2521`) are missing from BUILD-070's limited-thread nextest group; adding them is in side track 2 (explorer, 2026-11-29).

@@ -1,1 +1,0 @@
-- 2026-11-29 split-gen-blocks (S-Erosion-1 side track): the Detail blocks of GEN-043, GEN-063, GEN-064 and GEN-065 split into GEN-194 to GEN-199 with scenarios and test citations; they leave detail_blocks.txt (BUILD-027)

@@ -1,1 +1,0 @@
-- 2026-11-29 split-view-blocks (S-Erosion-1 side track): the Detail blocks of VIEW-053 to VIEW-056 split into VIEW-078 and VIEW-080 to VIEW-083 with scenarios and test citations; they leave detail_blocks.txt (BUILD-027)
