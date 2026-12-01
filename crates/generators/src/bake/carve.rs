@@ -305,8 +305,12 @@ pub fn carve_rock_fixed(
                     z[rec] = want.max(z[rec] - breach_limit(p, z[rec])).max(start - breach_limit(p, start));
                 }
             }
-            roots = if p.defacet.r4 { catchment_roots(&r.receiver, &r.order) } else { Vec::new() };
-            dinf = if p.defacet.dinf { super::defacet::second_receivers_in(grid, z, &r.receiver, NONE, &roots) } else { Vec::new() };
+            roots = if p.defacet.r4 || p.defacet.bevel > 0.0 { catchment_roots(&r.receiver, &r.order) } else { Vec::new() };
+            dinf = if p.defacet.dinf {
+                super::defacet::second_receivers_in(grid, z, &r.receiver, NONE, if p.defacet.r4 { &roots } else { &[] })
+            } else {
+                Vec::new()
+            };
             routing = Some(r);
         }
         let r = routing.as_ref().expect("routed at the first step");
@@ -401,7 +405,7 @@ pub fn carve_rock_fixed(
         }
     }
     // SPIKE-147: change-diffusion steps after the last sweep, with the round-4 parts, on the last routing.
-    if p.defacet.tail > 0 && p.defacet.round3 && p.defacet.r4 && p.defacet.diffusion > 0.0 && !zstart.is_empty() {
+    if p.defacet.tail > 0 && p.defacet.round3 && p.defacet.r4 && !p.defacet.cutoff && p.defacet.diffusion > 0.0 && !zstart.is_empty() {
         if let Some(r) = routing.as_ref() {
             let a_hill = 4.0 * grid.dx() * grid.dx();
             for _ in 0..p.defacet.tail {

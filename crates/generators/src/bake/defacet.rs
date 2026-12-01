@@ -13,7 +13,7 @@ use super::{Grid, NEIGHBOURS};
 pub const MAX_DIFFUSION: f64 = 0.3;
 
 /// The K5 levers of the carve (SPIKE-145): hillslope diffusion and D-infinity.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Defacet {
     /// `D dt / dx^2` per step of the isotropic diffusion (0: off).
     pub diffusion: f64,
@@ -35,13 +35,33 @@ pub struct Defacet {
     pub acrit: f64,
     /// SPIKE-147: the diffusion's stencil has no catchment labels (it crosses the divides) while the pit fill and the guard stay: the read of `local.labels` on R3b.
     pub nolabels: bool,
-    /// SPIKE-147: change-diffusion steps after the last sweep (the step-19 groove is otherwise undiffused), with the round-4 parts (needs `r4`); 0: none.
+    /// SPIKE-147: change-diffusion steps after the last sweep (the step-19 groove is otherwise undiffused), with the round-4 parts (needs `r4`; not after the cutoff); 0: none. The damping divides the
+    /// filling step of a trunk by `1 + A / (4 dx^2)`, so the tail mostly lowers the lips of the banks: a null result of the tail alone does not clear the undiffused last step.
     pub tail: u32,
     /// SPIKE-147: the bank bevel: next to a trunk (a cell of drainage area at least `bevel_a` cells) a bank cell stands at most `bevel` (a slope) times the distance above the trunk cell, and not below its own
     /// receiver; applied after every sweep; 0: off.
     pub bevel: f64,
     /// SPIKE-147: the trunk area of the bevel, in cells (`n dx^2`).
     pub bevel_a: f64,
+}
+
+impl Default for Defacet {
+    /// Everything off; the bevel's trunk area is 64 cells (the environment default), so a `bevel` set alone is not a no-op (numerics review of SPIKE-147).
+    fn default() -> Defacet {
+        Defacet {
+            diffusion: 0.0,
+            dinf: false,
+            on_change: false,
+            round3: false,
+            r4: false,
+            cutoff: false,
+            acrit: 0.0,
+            nolabels: false,
+            tail: 0,
+            bevel: 0.0,
+            bevel_a: 64.0,
+        }
+    }
 }
 
 impl Defacet {

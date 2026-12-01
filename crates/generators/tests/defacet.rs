@@ -523,6 +523,25 @@ fn the_bank_bevel_holds_the_cells_beside_a_trunk_at_a_slope_and_touches_nothing_
     let mut c = zr.clone();
     bevel_banks(&grid, &mut c, &area, &with_receiver, &[], &outlet, &[], 1.0e6, 0.2, 0.001, NONE);
     assert!((c[2 * w + 3] - 50.001).abs() < 1e-9, "the bank stops over its receiver: {}", c[2 * w + 3]);
+    // a receiver that is itself a bank cell lowered in the same call: the cell stops over the receiver's height at the start of the call, whatever the order
+    let mut chain = receiver.clone();
+    chain[3 * w + 3] = (4 * w + 3) as u32; // (3,3) drains into (3,4): both banks of the trunk column 4
+    let mut e = z.clone();
+    bevel_banks(&grid, &mut e, &area, &chain, &[], &outlet, &[], 1.0e6, 0.2, 0.001, NONE);
+    // the receiver stands at 100 at the start of the call, so the cell may not go below 100.001: it is left (the receiver's own lowering in the same call does not pull it down)
+    assert_eq!(e[3 * w + 3], 100.0, "a bank over a receiver that is a bank is left, whatever the order");
+    assert!((e[4 * w + 3] - 20.0).abs() < 1e-9, "the receiver itself is lowered to the cap: {}", e[4 * w + 3]);
+    // an outlet and a fixed bank are left
+    let mut out2 = outlet.clone();
+    out2[3 * w + 3] = true;
+    let mut f = z.clone();
+    bevel_banks(&grid, &mut f, &area, &receiver, &[], &out2, &[], 1.0e6, 0.2, 0.001, NONE);
+    assert_eq!(f[3 * w + 3], 100.0, "an outlet bank is left");
+    let mut fixed = vec![false; n];
+    fixed[3 * w + 5] = true;
+    let mut g = z.clone();
+    bevel_banks(&grid, &mut g, &area, &receiver, &[], &outlet, &fixed, 1.0e6, 0.2, 0.001, NONE);
+    assert_eq!(g[3 * w + 5], 100.0, "a fixed bank is left");
     // a bank of another catchment is left
     let labels: Vec<u32> = (0..n).map(|p| u32::from(p % w >= 5)).collect();
     let mut d = z.clone();
