@@ -315,7 +315,7 @@ pub fn bevel_banks(
 
 /// The change bevel (SPIKE-147 round 2): every cell `n` beside a channel cell `c` (drainage area `area[c] >= a_channel`, `n` itself below it, the same catchment when `labels` are given, neither an outlet nor fixed) takes
 /// at least the share `gamma` of the channel's change since the start (`z[c] - start[c]`, taken where it is negative): `z[n]` is held at most at `start[n] + gamma * (z[c] - start[c])`, never below its own receiver
-/// plus `eps` or `floor`, and never raised; a closed pit (`z[n] < z[receiver[n]]`) is left. The lowest of the targets of the channels around a cell wins, so the result does not depend on the order; the heights read are
+/// plus `eps` or `floor`, never below the channel cell plus `eps`, and never raised (a closed pit stands under its receiver, so the clamp leaves it). The lowest of the targets of the channels around a cell wins, so the result does not depend on the order; the heights read are
 /// those at the start of the call. A groove that is `D` deep gets banks that are `gamma D` lower: a valley of two to three cells in a lowland and in a mountain alike.
 #[allow(clippy::too_many_arguments)]
 pub fn bevel_change(
@@ -339,7 +339,8 @@ pub fn bevel_change(
             continue;
         }
         let dc = old[c] - start[c];
-        if dc >= 0.0 {
+        // a channel that has not been incised by more than `eps` is no groove (a narrowed f32 start can differ by an ulp)
+        if dc >= -eps {
             continue;
         }
         for d in 0..8 {
@@ -348,11 +349,10 @@ pub fn bevel_change(
                 continue;
             }
             let rec = receiver[n];
-            if rec != none && old[n] < old[rec as usize] {
-                continue;
-            }
+            // a closed pit (lower than its receiver) is never lowered: the receiver's height plus eps is above it
             let low = if rec != none { old[rec as usize] + eps } else { f64::NEG_INFINITY };
-            let target = (start[n] + gamma * dc).max(low).max(floor);
+            // and a bank is never taken below the channel (a cell that started lower than the channel, a hillside neighbour, is no bank of its valley)
+            let target = (start[n] + gamma * dc).max(low).max(floor).max(old[c] + eps);
             if target < z[n] {
                 z[n] = target;
             }

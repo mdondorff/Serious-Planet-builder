@@ -643,6 +643,49 @@ fn the_change_bevel_gives_the_banks_a_share_of_the_channels_incision_and_nothing
     let mut f = z.clone();
     bevel_change(&grid, &mut f, &start, &area, &receiver, &[], &out2, &[], 1.0e6, 0.3, 0.001, -1.0e9, NONE);
     assert_eq!(f[3 * w + 3], 10.0, "an outlet bank is left");
+    // a bank that started lower than the channel is no bank of its valley: it is not taken under the channel (numerics review N1)
+    let mut start2 = start.clone();
+    start2[3 * w + 3] = -100.0;
+    let mut z2 = start2.clone();
+    for y in 0..h {
+        z2[y * w + 4] = -40.0;
+    }
+    let mut g2 = z2.clone();
+    bevel_change(&grid, &mut g2, &start2, &area, &receiver, &[], &outlet, &[], 1.0e6, 0.3, 0.001, -1.0e9, NONE);
+    assert_eq!(g2[3 * w + 3], -100.0, "a bank that is under the channel is left");
+    // the floor holds
+    let mut fl = z.clone();
+    bevel_change(&grid, &mut fl, &start, &area, &receiver, &[], &outlet, &[], 1.0e6, 0.3, 0.001, 8.0, NONE);
+    assert_eq!(fl[3 * w + 3], 8.0, "the floor stops the bank");
+    // a cell between two channels takes the lowest target
+    let mut two_area = vec![1.0e4; n];
+    let mut two = start.clone();
+    for y in 0..h {
+        two_area[y * w + 2] = 1.0e9;
+        two[y * w + 2] = -40.0; // 50 m deep
+        two_area[y * w + 4] = 1.0e9;
+        two[y * w + 4] = -10.0; // 20 m deep
+    }
+    let mut t = two.clone();
+    bevel_change(&grid, &mut t, &start, &two_area, &receiver, &[], &outlet, &[], 1.0e6, 0.3, 0.001, -1.0e9, NONE);
+    assert!((t[3 * w + 3] - (10.0 - 15.0)).abs() < 1e-9, "the deeper channel's target wins: {}", t[3 * w + 3]);
+    // a chain of banks stays in order
+    let mut chain = receiver.clone();
+    chain[3 * w + 3] = (2 * w + 3) as u32;
+    let mut ch = z.clone();
+    bevel_change(&grid, &mut ch, &start, &area, &chain, &[], &outlet, &[], 1.0e6, 0.3, 0.001, -1.0e9, NONE);
+    assert!(
+        ch[3 * w + 3] >= ch[2 * w + 3] + 0.001 - 1e-9 || (ch[3 * w + 3] - 10.0).abs() < 1e-9,
+        "{} over {}",
+        ch[3 * w + 3],
+        ch[2 * w + 3]
+    );
+    // a fixed bank is left
+    let mut fixed = vec![false; n];
+    fixed[3 * w + 3] = true;
+    let mut fx = z.clone();
+    bevel_change(&grid, &mut fx, &start, &area, &receiver, &[], &outlet, &fixed, 1.0e6, 0.3, 0.001, -1.0e9, NONE);
+    assert_eq!(fx[3 * w + 3], 10.0, "a fixed bank is left");
     let mut low = z.clone();
     low[3 * w + 3] = -20.0;
     bevel_change(&grid, &mut low, &start, &area, &receiver, &[], &outlet, &[], 1.0e6, 0.3, 0.001, -1.0e9, NONE);
@@ -666,8 +709,11 @@ fn the_change_bevel_in_the_carve_is_deterministic_lowers_banks_and_makes_no_pit(
     assert!(bev.iter().all(|v| v.is_finite()));
     assert!(bev.iter().zip(&plain).any(|(a, b)| a != b), "the change bevel changes the carve: the test can fail");
     assert!(interior_pits(&bev, w, h) <= interior_pits(&plain, w, h), "the change bevel makes no pit");
-    // without a start surface (no change diffusion) the change bevel does nothing
+    // it lowers: the sum of the heights is under the plain carve's
+    assert!(bev.iter().sum::<f64>() < plain.iter().sum::<f64>(), "the banks are lowered");
+    // the change bevel alone (no change diffusion) reads the start of the carve and is no no-op (numerics review B2)
     let none = run(&z0, w, h, Defacet::default());
-    let off = run(&z0, w, h, Defacet { cbevel: 0.3, ..Defacet::default() });
-    assert_eq!(none.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), off.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
+    let alone = run(&z0, w, h, Defacet { cbevel: 0.3, cbevel_a: 8.0, ..Defacet::default() });
+    assert!(none.iter().zip(&alone).any(|(a, b)| a != b), "the switch alone changes the carve");
+    assert!(alone.iter().sum::<f64>() < none.iter().sum::<f64>());
 }

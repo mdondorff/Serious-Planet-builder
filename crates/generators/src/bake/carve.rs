@@ -227,6 +227,8 @@ pub fn carve_rock_fixed(
     let mut dinf: Vec<(u32, f64, f64)> = Vec::new();
     // SPIKE-145 round 2: the start surface, when the diffusion acts on the change (the surface minus the start) and not on the surface.
     let zstart: Vec<f64> = if p.defacet.diffusion > 0.0 && p.defacet.on_change { z.to_vec() } else { Vec::new() };
+    // SPIKE-147 round 2: the change bevel reads the start of the carve even without the change-diffusion (a switch alone is not a no-op under a new key).
+    let zstart_cb: Vec<f64> = if p.defacet.cbevel > 0.0 && zstart.is_empty() { z.to_vec() } else { Vec::new() };
     // The cells grouped by catchment when the schedule asks for it (empty: the region order).
     let mut grouped: Vec<u32> = Vec::new();
     // SPIKE-146: the catchment of each cell under the last routing, and the last step that re-routes.
@@ -400,12 +402,12 @@ pub fn carve_rock_fixed(
             let a_trunk = p.defacet.bevel_a * grid.dx() * grid.dx();
             super::defacet::bevel_banks(grid, z, &r.area, &r.receiver, &roots, outlet, fixed, a_trunk, p.defacet.bevel, p.epsilon, NONE);
         }
-        if p.defacet.cbevel > 0.0 && !zstart.is_empty() {
+        if p.defacet.cbevel > 0.0 {
             let a_channel = p.defacet.cbevel_a * grid.dx() * grid.dx();
             super::defacet::bevel_change(
                 grid,
                 z,
-                &zstart,
+                if zstart.is_empty() { &zstart_cb } else { &zstart },
                 &r.area,
                 &r.receiver,
                 &roots,
