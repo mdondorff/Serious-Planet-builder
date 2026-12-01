@@ -1,0 +1,9 @@
+== cut on 08:37:44
+rect 6040,7239,10200,11399 (ref): 1600 x 1600 cells, 98 s
+rect 6600,7219,10200,10819: 1020 x 1020 cells 30 s; place 16x16 max 20.479 m rms 4.084 m over1m 58/256; crop 161x161 max 241.799 m rms 8.299 m over1m 4069/25921
+rect 6528,6719,10656,10847: 592 x 592 cells 11 s; place 16x16 max 501.594 m rms 142.126 m over1m 227/256; crop 161x161 max 901.974 m rms 62.042 m over1m 10528/25921
+== cut off 08:40:05
+rect 6040,7239,10200,11399 (ref): 1600 x 1600 cells, 95 s
+rect 6600,7219,10200,10819: 1020 x 1020 cells 27 s; place 16x16 max 17.558 m rms 3.519 m over1m 57/256; crop 161x161 max 241.799 m rms 7.348 m over1m 4018/25921
+rect 6528,6719,10656,10847: 592 x 592 cells 9 s; place 16x16 max 501.579 m rms 142.184 m over1m 227/256; crop 161x161 max 902.179 m rms 61.266 m over1m 10732/25921
+== done 08:42:16

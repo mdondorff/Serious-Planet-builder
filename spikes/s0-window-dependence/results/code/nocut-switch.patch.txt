@@ -1,0 +1,13 @@
+diff --git a/crates/cache/src/region_bake.rs b/crates/cache/src/region_bake.rs
+index f356f34ea..b5f5253d5 100644
+--- a/crates/cache/src/region_bake.rs
++++ b/crates/cache/src/region_bake.rs
+@@ -237,7 +237,7 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
+         reroute_every: 5,
+         round_rules: RoundRules::ROUND,
+         cell_metric: true,
+-        window_cut: true,
++        window_cut: std::env::var_os("PLANET_SPIKE_NOCUT").is_none(),
+         ..CarveParams::default()
+     };
+     precision.apply(&mut carve);

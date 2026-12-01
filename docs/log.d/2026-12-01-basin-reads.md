@@ -1,0 +1,1 @@
+- 2026-12-01 basin-reads: basin reads over all land and the deepened-basin check (planet_cache::basin_reads), X8 concave registered on a lattice-registered valley field (TEST-181; S-Erosion-4 E1)
