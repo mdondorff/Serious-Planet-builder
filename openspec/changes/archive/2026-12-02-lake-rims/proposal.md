@@ -10,3 +10,7 @@ S-Erosion-5 moves K5's b121 onto the surface the lakes are made from, so the lak
 - Specs: TEST-183 added.
 - Code: `crates/cache/src/lake_rims.rs`, `crates/cache/src/lake_read.rs`, `crates/cache/src/lib.rs`, `crates/cache/examples/lake_rims.rs`, `crates/cache/tests/lake_rims.rs`.
 - No pixels, no stage versions.
+
+## Not met
+- E2's clause "main passes it on the 4-region bench" does not hold: main fails on every region (numbers in TEST-183 and `docs/status.md` Tracked). Only the owner changes the clause (lead's D1, by 2026-12-03); the lead's recommendation is E3's lake bar "no region worse than main in cells under and worst depth, and no lake under its level that main does not have". The row stays open until the owner's line.
+- The tests are synthetic; none pins main's bench counts.
