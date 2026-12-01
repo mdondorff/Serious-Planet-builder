@@ -13,8 +13,7 @@ S-Erosion-3 closed 2026-12-01 (owner; `docs/archive/S-Erosion-3/`, the report th
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | gate corrections: basin reads over all land, the X8 valley-floor case (TEST-181) | spikes |
-| E3 | K5 round from r4e (SPIKE-147), after E1 | explorer |
+| E3 | K5 round from r4e (SPIKE-147): measured rows may run (E1 #1785, E2 #1783 done) | explorer |
 | E4 | promote the pick (GEN-200..202), after the look and D2 | explorer |
 
 ## Tracked

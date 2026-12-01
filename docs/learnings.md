@@ -170,3 +170,9 @@ Scope: metric calibration (TEST-155, TEST-177)
 - An absolute share of channel chords near 0, 45, 90 and 135 degrees cannot be angle-invariant on one valley (a smooth valley along a lattice direction reads 1); it measures a population of valleys.
 - A channel path cannot tell a smooth valley from a D8 staircase one: the steepest-descent path of a smooth valley is the staircase's cells. Read the surface.
 - A lattice excess over a zone that holds a straight valley reads the valley, not the lattice (a valley along x puts all its kink energy on one y phase): read outside the zone.
+
+## 2026-12-01 Gate statistics need a check that removing a defect cannot worsen them
+Scope: generators (spike gates)
+- A p95 over the cells in closed basins rose when shallow basins were removed (main 584 m, r4e 722 m, while r4e's mean fill depth over land fell from 64.5 to 25.1 m and its basins deeper than 500 m from 152 to 4; TEST-181's synthetic case: 50 -> 700 m when 20 shallow pits are removed). Read basins over all land (`planet_cache::basin_reads`).
+- X8 reads a smooth valley field registered to the 814 m lattice at 0.93-1.88 (other angles 0.010-0.019): grid-registered valley floors are a lattice defect, so X8 is read by sign (convex band 0.30, concave band 0.19, TEST-181).
+- Follow-up: every new num or dom bar gets such a case before it gates (S-Erosion-3 report). Obsolete when BUILD-069's calibration asks for it.
