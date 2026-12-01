@@ -43,6 +43,11 @@ pub struct Defacet {
     pub bevel: f64,
     /// SPIKE-147: the trunk area of the bevel, in cells (`n dx^2`).
     pub bevel_a: f64,
+    /// SPIKE-147 round 2: the change bevel: a bank cell beside a channel (area at least `cbevel_a` cells) takes at least this share of the channel's change since the start of the carve (its incision), so the
+    /// valley widens in proportion to the groove, a few metres in a lowland and a hundred in a mountain; 0: off.
+    pub cbevel: f64,
+    /// SPIKE-147: the channel area of the change bevel, in cells.
+    pub cbevel_a: f64,
 }
 
 impl Default for Defacet {
@@ -60,13 +65,15 @@ impl Default for Defacet {
             tail: 0,
             bevel: 0.0,
             bevel_a: 64.0,
+            cbevel: 0.0,
+            cbevel_a: 4.0,
         }
     }
 }
 
 impl Defacet {
     pub fn is_off(&self) -> bool {
-        self.diffusion == 0.0 && !self.dinf && self.acrit == 0.0 && self.bevel == 0.0
+        self.diffusion == 0.0 && !self.dinf && self.acrit == 0.0 && self.bevel == 0.0 && self.cbevel == 0.0
     }
 }
 
@@ -95,6 +102,8 @@ impl Switches {
                 tail: get("PLANET_SPIKE_TAIL").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 8.0) as u32,
                 bevel: get("PLANET_SPIKE_BEVEL").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 2.0),
                 bevel_a: get("PLANET_SPIKE_BEVELA").filter(|v| v.is_finite()).unwrap_or(64.0).clamp(1.0, 1.0e6),
+                cbevel: get("PLANET_SPIKE_CBEVEL").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0),
+                cbevel_a: get("PLANET_SPIKE_CBEVELA").filter(|v| v.is_finite()).unwrap_or(4.0).clamp(1.0, 1.0e6),
             },
         }
     }
@@ -118,6 +127,8 @@ impl Switches {
             f64::from(self.carve.tail),
             self.carve.bevel,
             self.carve.bevel_a,
+            self.carve.cbevel,
+            self.carve.cbevel_a,
         ] {
             h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
         }
@@ -295,6 +306,53 @@ pub fn bevel_banks(
             let cap = old[c] + slope * grid.distance_at(c, d);
             let low = if receiver[n] != none { old[receiver[n] as usize] + eps } else { f64::NEG_INFINITY };
             let target = cap.max(low);
+            if target < z[n] {
+                z[n] = target;
+            }
+        }
+    }
+}
+
+/// The change bevel (SPIKE-147 round 2): every cell `n` beside a channel cell `c` (drainage area `area[c] >= a_channel`, `n` itself below it, the same catchment when `labels` are given, neither an outlet nor fixed) takes
+/// at least the share `gamma` of the channel's change since the start (`z[c] - start[c]`, taken where it is negative): `z[n]` is held at most at `start[n] + gamma * (z[c] - start[c])`, never below its own receiver
+/// plus `eps` or `floor`, and never raised; a closed pit (`z[n] < z[receiver[n]]`) is left. The lowest of the targets of the channels around a cell wins, so the result does not depend on the order; the heights read are
+/// those at the start of the call. A groove that is `D` deep gets banks that are `gamma D` lower: a valley of two to three cells in a lowland and in a mountain alike.
+#[allow(clippy::too_many_arguments)]
+pub fn bevel_change(
+    grid: &Grid,
+    z: &mut [f64],
+    start: &[f64],
+    area: &[f64],
+    receiver: &[u32],
+    labels: &[u32],
+    outlet: &[bool],
+    fixed: &[bool],
+    a_channel: f64,
+    gamma: f64,
+    eps: f64,
+    floor: f64,
+    none: u32,
+) {
+    let old = z.to_vec();
+    for c in 0..grid.len() {
+        if area[c] < a_channel {
+            continue;
+        }
+        let dc = old[c] - start[c];
+        if dc >= 0.0 {
+            continue;
+        }
+        for d in 0..8 {
+            let Some(n) = grid.neighbour(c, d) else { continue };
+            if area[n] >= a_channel || outlet[n] || (!fixed.is_empty() && fixed[n]) || (!labels.is_empty() && labels[n] != labels[c]) {
+                continue;
+            }
+            let rec = receiver[n];
+            if rec != none && old[n] < old[rec as usize] {
+                continue;
+            }
+            let low = if rec != none { old[rec as usize] + eps } else { f64::NEG_INFINITY };
+            let target = (start[n] + gamma * dc).max(low).max(floor);
             if target < z[n] {
                 z[n] = target;
             }

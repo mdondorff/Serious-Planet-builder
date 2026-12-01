@@ -305,7 +305,11 @@ pub fn carve_rock_fixed(
                     z[rec] = want.max(z[rec] - breach_limit(p, z[rec])).max(start - breach_limit(p, start));
                 }
             }
-            roots = if p.defacet.r4 || p.defacet.bevel > 0.0 { catchment_roots(&r.receiver, &r.order) } else { Vec::new() };
+            roots = if p.defacet.r4 || p.defacet.bevel > 0.0 || p.defacet.cbevel > 0.0 {
+                catchment_roots(&r.receiver, &r.order)
+            } else {
+                Vec::new()
+            };
             dinf = if p.defacet.dinf {
                 super::defacet::second_receivers_in(grid, z, &r.receiver, NONE, if p.defacet.r4 { &roots } else { &[] })
             } else {
@@ -395,6 +399,24 @@ pub fn carve_rock_fixed(
         if p.defacet.bevel > 0.0 {
             let a_trunk = p.defacet.bevel_a * grid.dx() * grid.dx();
             super::defacet::bevel_banks(grid, z, &r.area, &r.receiver, &roots, outlet, fixed, a_trunk, p.defacet.bevel, p.epsilon, NONE);
+        }
+        if p.defacet.cbevel > 0.0 && !zstart.is_empty() {
+            let a_channel = p.defacet.cbevel_a * grid.dx() * grid.dx();
+            super::defacet::bevel_change(
+                grid,
+                z,
+                &zstart,
+                &r.area,
+                &r.receiver,
+                &roots,
+                outlet,
+                fixed,
+                a_channel,
+                p.defacet.cbevel,
+                p.epsilon,
+                floor,
+                NONE,
+            );
         }
         if p.defacet.diffusion > 0.0 && !(p.defacet.round3 && !zstart.is_empty()) {
             if zstart.is_empty() {

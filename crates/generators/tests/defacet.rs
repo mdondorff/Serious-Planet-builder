@@ -2,8 +2,8 @@
 
 use planet_generators::bake::carve::{carve, CarveParams};
 use planet_generators::bake::defacet::{
-    bevel_banks, diffuse, diffuse_change, diffuse_local, diffuse_with, monotone_guard, second_receivers, second_receivers_in, Defacet,
-    Local, Switches, MAX_DIFFUSION,
+    bevel_banks, bevel_change, diffuse, diffuse_change, diffuse_local, diffuse_with, monotone_guard, second_receivers, second_receivers_in,
+    Defacet, Local, Switches, MAX_DIFFUSION,
 };
 use planet_generators::bake::k7::{bspline_prefilter, bspline_weights};
 use planet_generators::bake::route::NONE;
@@ -587,4 +587,87 @@ fn the_tail_diffusion_and_the_bevel_are_deterministic_make_no_pit_and_do_nothing
     assert!(lowered > 0, "the bevel lowers some cell beside the trunk: the test can fail");
     let bev2 = run(&z0, w, h, Defacet { bevel: 0.002, bevel_a: 20.0, ..Defacet::default() });
     assert_eq!(bev.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), bev2.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
+}
+
+// spec: none (SPIKE-147)
+#[test]
+fn the_change_bevel_gives_the_banks_a_share_of_the_channels_incision_and_nothing_else() {
+    let (w, h) = (9usize, 7usize);
+    let grid = Grid::new(w, h, 100.0);
+    let n = w * h;
+    let mut area = vec![1.0e4; n];
+    let start = vec![10.0f64; n];
+    let mut z = start.clone();
+    for y in 0..h {
+        area[y * w + 4] = 1.0e9;
+        z[y * w + 4] = -40.0; // a groove of 50 m under its start
+    }
+    let receiver = vec![NONE; n];
+    let outlet = vec![false; n];
+    let mut b = z.clone();
+    bevel_change(&grid, &mut b, &start, &area, &receiver, &[], &outlet, &[], 1.0e6, 0.3, 0.001, -1.0e9, NONE);
+    for y in 1..h - 1 {
+        assert_eq!(b[y * w + 4], -40.0, "the channel stays");
+        // the banks take 0.3 of the 50 m: 10 - 15 = -5
+        assert!((b[y * w + 3] + 5.0).abs() < 1e-9 && (b[y * w + 5] + 5.0).abs() < 1e-9, "the bank: {}", b[y * w + 3]);
+        assert_eq!((b[y * w + 2], b[y * w + 6]), (10.0, 10.0), "two cells out are not touched");
+    }
+    // the same share of a shallow groove (a lowland) is a few metres
+    let mut shallow = start.clone();
+    for y in 0..h {
+        shallow[y * w + 4] = 10.0 - 8.0;
+    }
+    bevel_change(&grid, &mut shallow, &start, &area, &receiver, &[], &outlet, &[], 1.0e6, 0.3, 0.001, -1.0e9, NONE);
+    assert!((shallow[3 * w + 3] - (10.0 - 2.4)).abs() < 1e-9, "{}", shallow[3 * w + 3]);
+    // a bank over a receiver stops over it; a pit (lower than its receiver) is left; another catchment is left; an outlet is left; nothing is raised
+    let mut with_receiver = receiver.clone();
+    with_receiver[3 * w + 3] = (3 * w + 2) as u32;
+    let mut zr = z.clone();
+    zr[3 * w + 2] = 8.0;
+    let mut c = zr.clone();
+    bevel_change(&grid, &mut c, &start, &area, &with_receiver, &[], &outlet, &[], 1.0e6, 0.3, 0.001, -1.0e9, NONE);
+    assert!((c[3 * w + 3] - 8.001).abs() < 1e-9, "the bank stops over its receiver: {}", c[3 * w + 3]);
+    let mut pit = z.clone();
+    pit[3 * w + 3] = 0.0; // lower than its receiver at 10
+    let mut with_pit_receiver = receiver.clone();
+    with_pit_receiver[3 * w + 3] = (3 * w + 2) as u32;
+    let mut d = pit.clone();
+    bevel_change(&grid, &mut d, &start, &area, &with_pit_receiver, &[], &outlet, &[], 1.0e6, 0.3, 0.001, -1.0e9, NONE);
+    assert_eq!(d[3 * w + 3], 0.0, "a pit is left");
+    let labels: Vec<u32> = (0..n).map(|p| u32::from(p % w >= 5)).collect();
+    let mut e = z.clone();
+    bevel_change(&grid, &mut e, &start, &area, &receiver, &labels, &outlet, &[], 1.0e6, 0.3, 0.001, -1.0e9, NONE);
+    assert!((e[3 * w + 3] + 5.0).abs() < 1e-9 && e[3 * w + 5] == 10.0, "the east bank belongs to another catchment");
+    let mut out2 = outlet.clone();
+    out2[3 * w + 3] = true;
+    let mut f = z.clone();
+    bevel_change(&grid, &mut f, &start, &area, &receiver, &[], &out2, &[], 1.0e6, 0.3, 0.001, -1.0e9, NONE);
+    assert_eq!(f[3 * w + 3], 10.0, "an outlet bank is left");
+    let mut low = z.clone();
+    low[3 * w + 3] = -20.0;
+    bevel_change(&grid, &mut low, &start, &area, &receiver, &[], &outlet, &[], 1.0e6, 0.3, 0.001, -1.0e9, NONE);
+    assert_eq!(low[3 * w + 3], -20.0, "a bank that is lower than the target is not raised");
+}
+
+// spec: none (SPIKE-147)
+#[test]
+fn the_change_bevel_in_the_carve_is_deterministic_lowers_banks_and_makes_no_pit() {
+    let (w, h) = (32usize, 25usize);
+    let z0 = valley(w, h);
+    let base = Defacet { diffusion: 0.08, dinf: true, on_change: true, round3: true, r4: true, ..Defacet::default() };
+    let plain = run(&z0, w, h, base);
+    let bev = run(&z0, w, h, Defacet { cbevel: 0.3, cbevel_a: 8.0, ..base });
+    let bev2 = run(&z0, w, h, Defacet { cbevel: 0.3, cbevel_a: 8.0, ..base });
+    assert_eq!(
+        bev.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        bev2.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        "the same bits twice"
+    );
+    assert!(bev.iter().all(|v| v.is_finite()));
+    assert!(bev.iter().zip(&plain).any(|(a, b)| a != b), "the change bevel changes the carve: the test can fail");
+    assert!(interior_pits(&bev, w, h) <= interior_pits(&plain, w, h), "the change bevel makes no pit");
+    // without a start surface (no change diffusion) the change bevel does nothing
+    let none = run(&z0, w, h, Defacet::default());
+    let off = run(&z0, w, h, Defacet { cbevel: 0.3, ..Defacet::default() });
+    assert_eq!(none.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), off.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
 }
