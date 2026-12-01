@@ -10,5 +10,6 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | Id | Title | Status | Results |
 |---|---|---|---|
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
+| SPIKE-148 | K5 and K7 coupled on B + L, from r4e (S-Erosion-5 E3) | open 2026-12-02 (2 rounds; switches built, no measured row before D1) | `spikes/k5k7-coupled/results/results.md` |
 
 Every exploration gets a `SPIKE-NN` entry.
