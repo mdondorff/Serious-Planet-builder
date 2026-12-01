@@ -13,7 +13,7 @@ Time box: 2 rounds.
 # SPIKE-146: the K5 round from r3b
 
 ## Status (2026-11-30)
-- Opened with S-Erosion-3. Until spikes' E2 lands only the design below, the operator and its tier-A tests exist; no measured row has run.
+- Opened with S-Erosion-3. E2 landed (#1775); rounds 1 and 2 are run (below).
 - Background to check, not to trust: Carbon's review `review/s-erosion-2-e4-round3-review-2026-11-30.md` section 3; E4's record `docs/archive/S-Erosion-2/E4-record.md`; SPIKE-145's results.
 
 ## Design: the operator, part by part (switch; what it changes; why catchment-local)
@@ -34,8 +34,21 @@ Time box: 2 rounds.
 ## Tier-A tests (on the branch; not a requirement of main)
 The local stencil has no flux across a divide and a catchment depends on its own cells alone; a closed pit fills at the full step where the damping would keep it; the monotone guard keeps a raised sill under its donor and leaves the rest; the second receiver lies in the cell's own catchment; the ramp cuts the headwaters less and leaves the trunk; the round-4 operator is deterministic, makes no pit the carve alone does not and differs from round three.
 
-## Rounds
-None run (waits for E2, TEST-179). Planned round 1: r4 = r3b + `_R4 _CUTOFF`, kappa 0.08; r4+ramp = r4 + `_ACRIT` 4 and 8 (three rows over the five windows, then the bench, the sheets, the close pose and spot 3555).
+## Rounds (2026-12-01; E2's X8 convex landed with #1775; rows on the five windows' S0, X8 and X8 convex the registered functions)
+| Row | X8 M1 / R1h | X8 convex M1 / R1h | relief p50 share of main M1 / R1h / R3a / R3b / F1 | p95 share M1 / R1h | M1 basins, depth p95 | lakes alpine / hills / piedmont / coast |
+|---|---|---|---|---|---|---|
+| main | 0.61 / 0.74 | 0.53 / 0.67 | 2399 / 432 / 44 / 79 / 64 m | 3046 / 1277 m | 25.2 %, 584 m | 48 / 33 / 62 / 57 |
+| r3b | 0.088 / 0.159 | 0.04 / 0.08 | 1.02 / 0.99 / 0.95 / 0.97 / 0.95 | 1.02 / 1.01 | 14.0 %, 859 m | 906 / 37 / 611 / 67 |
+| r4a: r3b + guard, local stencil, pit fill, cutoff | 0.111 / 0.228 | 0.061 / 0.147 | 0.98 / 0.98 / 0.98 / 0.97 / 0.97 | 0.98 / 0.99 | 16.2 %, 700 m | - |
+| r4b: r4a + ramp A_crit 4 | 0.260 / 0.375 | 0.176 / 0.282 | 1.12 / 1.05 / 1.09 / 1.03 / - | 1.11 / 1.14 | 19.3 %, 593 m | - |
+| r4c: r4a + ramp A_crit 8 | 0.289 / 0.408 | 0.198 / 0.313 | M1 1.14, R1h 1.06 | 1.12 / 1.15 | 19.2 %, 581 m | - |
+| r4d: r3b + guard, local stencil, pit fill, kappa 0.08 | 0.070 / 0.158 | 0.029 / 0.082 | 0.97 / 0.97 / 0.95 / 0.97 / 0.95 | 0.97 / 0.98 | 16.2 %, 711 m | - |
+| r4e: the same at kappa 0.12 | 0.057 / 0.126 | 0.022 / 0.060 | 0.97 / 0.96 / 0.93 / 0.96 / 0.92 | 0.97 / 0.98 | 16.3 %, 722 m | 53 / 32 / 59 / 53 |
+- Round 1 = r4a, r4b, r4c; round 2 = r4d, r4e (the time box).
+- The cutoff and the headwater ramp cost X8 and relief (r4a, r4b, r4c): not part of the pick. The guard, the local stencil and the pit fill remove the pass lakes (906 -> 53 in the alpine bake), take 150 m off the M1 basin depth (859 -> 722 m), lower M1 X8 (0.088 -> 0.057) and keep relief within 8 % and the convex band; the diffusion strength lowers R1h X8 by about 0.03 per 0.04 of kappa (r4d 0.158, r4e 0.126).
+- Gates after two rounds: X8 <= 0.10 on M1 passes and on R1h fails (0.126); X8 convex in its band passes on M1 and R1h; relief within 10 % on all five passes; M1 basins <= 25.2 % passes (16.3 %); M1 basin depth p95 <= 600 m fails (722 m); the bench lakes (bars 96 / 66 / 124 / 114) pass (53 / 32 / 59 / 53). The residual on R1h is mostly the concave side (X8 0.126 against convex 0.060: the one-cell valley floors, E2's finding).
+- Look (the owner's, 2026-12-04): `lanes/digest/look-S-Erosion-3-E3/` (sheets main | r3b | r4e on top300, oblique30, flank7, the 1.8 km close pose and spot 3555 under the recovered sun). On the final surface r4e removes main's terrace rows like r3b without r3b's extra lakes.
+- Operator labels: net sink of the change (damping, guard and the floor clamp move mass); `A_crit` in cells; the K5 levers run on the serial carve; the port into `catchment_round` needs `zstart`, the 8-ring neighbour positions and the outlet and fixed flags in `CatchmentInputs` and the memo key.
 
 ## Visuals
-None yet (no row has run).
+The sheets and stage sheets are in `lanes/digest/look-S-Erosion-3-E3/` (outside the repository; the owner's images are in `lanes/digest/review/images/e5-r1-*`).
