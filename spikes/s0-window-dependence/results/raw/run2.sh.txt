@@ -1,0 +1,8 @@
+cd /c/DEV/Serious-Planet-Builder/.claude/worktrees/great-tu-e165e9
+O=C:/DEV/SeriousPlanetData/tmp/s4-e2
+EXE=./target/release/examples/s0_window.exe
+h() { echo "$((6640-$1)),$((6640+$1)),$((10800-$1)),$((10800+$1))"; }
+RECTS="$(h 1000) $(h 150) $(h 250) $(h 350) $(h 500) $(h 700)"
+echo "== nested $(date +%H:%M:%S) $RECTS"
+cargo xtask heavy $EXE 4 15 6640,10800 80 $O/nest $RECTS 2>&1 | grep -E "^rect|panick|rror"
+echo "== done $(date +%H:%M:%S)"
