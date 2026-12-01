@@ -48,6 +48,9 @@ pub struct Defacet {
     pub cbevel: f64,
     /// SPIKE-147: the channel area of the change bevel, in cells.
     pub cbevel_a: f64,
+    /// SPIKE-148: the breach bevel: the banks of a cell that a breach lowered stand at most `bbevel` (a slope) times the distance above it, and not below their own receiver; 0: off. The breach cuts a slot of one
+    /// cell, up to `breach_max_m` deep; the bevel makes it a V.
+    pub bbevel: f64,
 }
 
 impl Default for Defacet {
@@ -67,13 +70,49 @@ impl Default for Defacet {
             bevel_a: 64.0,
             cbevel: 0.0,
             cbevel_a: 4.0,
+            bbevel: 0.0,
         }
     }
 }
 
 impl Defacet {
     pub fn is_off(&self) -> bool {
-        self.diffusion == 0.0 && !self.dinf && self.acrit == 0.0 && self.bevel == 0.0 && self.cbevel == 0.0
+        self.diffusion == 0.0 && !self.dinf && self.acrit == 0.0 && self.bevel == 0.0 && self.cbevel == 0.0 && self.bbevel == 0.0
+    }
+}
+
+/// SPIKE-148: the levers of K7's local stages (the incision, the deposition, the breach), each on its own switch, default off; they are applied by `K7Params::standard`, so the pass-2 parameters (and with them the
+/// tile keys) carry the ones that live in the carve, and the region identity carries all.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct K7Levers {
+    /// The local carve's incision pulls on two receivers (D-infinity, read at the new height when swept, in the cell's own catchment).
+    pub dinf: bool,
+    /// The V stencil of the incision: a bank beside an incised cell (drainage area at least `va` cells) takes this share of the cell's incision (the change bevel, 0: off); a share of 0.5 over the eight neighbours
+    /// makes a V of about three cells.
+    pub vshare: f64,
+    /// The V stencil's channel area, in cells.
+    pub va: f64,
+    /// The deposition sweep passes what it carries on to two receivers (the same second receiver as the incision's).
+    pub dep_dinf: bool,
+    /// The local carve's breach limit in metres (`< 0`: the standard 500 m; 0: no breach).
+    pub breach_m: f64,
+    /// The breach bevel (a slope, [`Defacet::bbevel`]).
+    pub bbevel: f64,
+    /// The local carve's catchment cap in cells (0: the standard 96).
+    pub area_cells: f64,
+    /// A factor on the local carve's `k_dt` (1: the standard), against cutting twice the valleys K5 cut.
+    pub kdt: f64,
+}
+
+impl Default for K7Levers {
+    fn default() -> K7Levers {
+        K7Levers { dinf: false, vshare: 0.0, va: 4.0, dep_dinf: false, breach_m: -1.0, bbevel: 0.0, area_cells: 0.0, kdt: 1.0 }
+    }
+}
+
+impl K7Levers {
+    pub fn is_off(&self) -> bool {
+        *self == K7Levers::default()
     }
 }
 
@@ -82,6 +121,10 @@ impl Defacet {
 pub struct Switches {
     pub c2: bool,
     pub carve: Defacet,
+    /// SPIKE-148: the 3 x 3 binomial of K5's regional result before H1 and the lakes, with the guard of the final routing after it: 1 on the surface `zs`, 2 on K5's change `zs - zb` only (B's own relief is not smoothed); 0: off.
+    pub b121: u8,
+    /// SPIKE-148: K7's local stages.
+    pub k7: K7Levers,
 }
 
 impl Switches {
@@ -104,13 +147,25 @@ impl Switches {
                 bevel_a: get("PLANET_SPIKE_BEVELA").filter(|v| v.is_finite()).unwrap_or(64.0).clamp(1.0, 1.0e6),
                 cbevel: get("PLANET_SPIKE_CBEVEL").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0),
                 cbevel_a: get("PLANET_SPIKE_CBEVELA").filter(|v| v.is_finite()).unwrap_or(4.0).clamp(1.0, 1.0e6),
+                bbevel: 0.0,
+            },
+            b121: get("PLANET_SPIKE_B121").filter(|v| v.is_finite()).map_or(0, |v| v.clamp(0.0, 2.0) as u8),
+            k7: K7Levers {
+                dinf: get("PLANET_SPIKE_K7_DINF").is_some_and(|v| v > 0.0),
+                vshare: get("PLANET_SPIKE_K7_V").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0),
+                va: get("PLANET_SPIKE_K7_VA").filter(|v| v.is_finite()).unwrap_or(4.0).clamp(1.0, 1.0e6),
+                dep_dinf: get("PLANET_SPIKE_K7_DEPDINF").is_some_and(|v| v > 0.0),
+                breach_m: get("PLANET_SPIKE_K7_BREACH").filter(|v| v.is_finite()).map_or(-1.0, |v| v.clamp(0.0, 10000.0)),
+                bbevel: get("PLANET_SPIKE_K7_BBEVEL").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 2.0),
+                area_cells: get("PLANET_SPIKE_K7_AREA").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 100000.0),
+                kdt: get("PLANET_SPIKE_K7_KDT").filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.0).clamp(0.01, 10.0),
             },
         }
     }
 
     /// The switches as one word: 0 while every one is off (no key moves), a hash of the values while any is on.
     pub fn identity(&self) -> u64 {
-        if !self.c2 && self.carve.is_off() {
+        if !self.c2 && self.carve.is_off() && self.b121 == 0 && self.k7.is_off() {
             return 0;
         }
         let mut h = 0x5eed_145a_c0de_0001u64;
@@ -129,6 +184,16 @@ impl Switches {
             self.carve.bevel_a,
             self.carve.cbevel,
             self.carve.cbevel_a,
+            self.carve.bbevel,
+            f64::from(self.b121),
+            f64::from(u8::from(self.k7.dinf)),
+            self.k7.vshare,
+            self.k7.va,
+            f64::from(u8::from(self.k7.dep_dinf)),
+            self.k7.breach_m,
+            self.k7.bbevel,
+            self.k7.area_cells,
+            self.k7.kdt,
         ] {
             h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
         }
@@ -353,6 +418,66 @@ pub fn bevel_change(
             let low = if rec != none { old[rec as usize] + eps } else { f64::NEG_INFINITY };
             // and a bank is never taken below the channel (a cell that started lower than the channel, a hillside neighbour, is no bank of its valley)
             let target = (start[n] + gamma * dc).max(low).max(floor).max(old[c] + eps);
+            if target < z[n] {
+                z[n] = target;
+            }
+        }
+    }
+}
+
+/// The 3 x 3 binomial (1 2 1 / 2 4 2 / 1 2 1, over 16) of the heights on every cell that has all eight neighbours and is neither an outlet nor fixed (SPIKE-148, K5 band-limited to what 814 m resolves); the heights read are
+/// those at the start of the call (Jacobi). A cell never falls below `floor`; a constant surface and a plane are kept, a one-cell spike is cut to `4/16` of its height above the ground.
+pub fn smooth_b121(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], floor: f64) {
+    let old = z.to_vec();
+    for c in 0..grid.len() {
+        if outlet[c] || (!fixed.is_empty() && fixed[c]) {
+            continue;
+        }
+        let mut sum = 4.0 * old[c];
+        let mut all = true;
+        for d in 0..8 {
+            let Some(n) = grid.neighbour(c, d) else {
+                all = false;
+                break;
+            };
+            sum += if d < 4 { 2.0 } else { 1.0 } * old[n];
+        }
+        if all {
+            z[c] = (sum / 16.0).max(floor);
+        }
+    }
+}
+
+/// The breach bevel (SPIKE-148): every cell `n` beside a cell in `cells` (the cells a breach lowered) is held at most at `z[c] + slope * distance(c, n)` and never below its own receiver plus `eps`; `n` is no outlet, not fixed,
+/// in the same catchment when `labels` are given, and not itself in `cells`. A cell is only lowered, the lowest of the caps around it wins (the heights read are those at the start of the call), so the result does not
+/// depend on the order of `cells`. The one-cell slot of a breach gets banks that stand at a slope: a V.
+#[allow(clippy::too_many_arguments)]
+pub fn bevel_cells(
+    grid: &Grid,
+    z: &mut [f64],
+    cells: &[usize],
+    receiver: &[u32],
+    labels: &[u32],
+    outlet: &[bool],
+    fixed: &[bool],
+    slope: f64,
+    eps: f64,
+    none: u32,
+) {
+    let old = z.to_vec();
+    let mut is_cell = vec![false; grid.len()];
+    for &c in cells {
+        is_cell[c] = true;
+    }
+    for &c in cells {
+        for d in 0..8 {
+            let Some(n) = grid.neighbour(c, d) else { continue };
+            if is_cell[n] || outlet[n] || (!fixed.is_empty() && fixed[n]) || (!labels.is_empty() && labels[n] != labels[c]) {
+                continue;
+            }
+            let cap = old[c] + slope * grid.distance_at(c, d);
+            let low = if receiver[n] != none { old[receiver[n] as usize] + eps } else { f64::NEG_INFINITY };
+            let target = cap.max(low);
             if target < z[n] {
                 z[n] = target;
             }

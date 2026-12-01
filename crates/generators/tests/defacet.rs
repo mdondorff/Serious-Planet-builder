@@ -1,12 +1,15 @@
 //! SPIKE-145 (spike/k5-defacet): the switches of the K5 de-faceting levers, tier A. Not a requirement of main; these tests run on the spike branch only.
 
+use planet_core::{Face, Vec3};
 use planet_generators::bake::carve::{carve, CarveParams};
 use planet_generators::bake::defacet::{
-    bevel_banks, bevel_change, diffuse, diffuse_change, diffuse_local, diffuse_with, monotone_guard, second_receivers, second_receivers_in,
-    Defacet, Local, Switches, MAX_DIFFUSION,
+    bevel_banks, bevel_cells, bevel_change, diffuse, diffuse_change, diffuse_local, diffuse_with, monotone_guard, second_receivers,
+    second_receivers_in, smooth_b121, Defacet, K7Levers, Local, Switches, MAX_DIFFUSION,
 };
-use planet_generators::bake::k7::{bspline_prefilter, bspline_weights};
+use planet_generators::bake::deposit::{deposit_on_own_route_fixed, deposit_on_own_route_fixed_dinf, DepositParams, Kc};
+use planet_generators::bake::k7::{bspline_prefilter, bspline_weights, k7_tile, K7Params};
 use planet_generators::bake::route::NONE;
+use planet_generators::bake::tile::{TileGrid, TileId};
 use planet_generators::bake::Grid;
 
 /// The cubic B-spline of a line at `x` (the ends mirrored).
@@ -716,4 +719,360 @@ fn the_change_bevel_in_the_carve_is_deterministic_lowers_banks_and_makes_no_pit(
     let alone = run(&z0, w, h, Defacet { cbevel: 0.3, cbevel_a: 8.0, ..Defacet::default() });
     assert!(none.iter().zip(&alone).any(|(a, b)| a != b), "the switch alone changes the carve");
     assert!(alone.iter().sum::<f64>() < none.iter().sum::<f64>());
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// SPIKE-148 (S-Erosion-5 E3): K5 band limit (b121) and K7's levers.
+
+// spec: none (SPIKE-148)
+#[test]
+fn the_binomial_keeps_a_constant_and_a_plane_cuts_a_spike_to_a_quarter_and_leaves_outlets_the_edge_and_fixed_cells() {
+    let (w, h) = (9usize, 9usize);
+    let grid = Grid::new(w, h, 814.0);
+    let mut outlet = vec![false; w * h];
+    outlet[4 * w + 8] = true;
+    let flat = vec![50.0; w * h];
+    let mut a = flat.clone();
+    smooth_b121(&grid, &mut a, &outlet, &[], f64::NEG_INFINITY);
+    assert!(a.iter().zip(&flat).all(|(x, y)| (x - y).abs() < 1e-12), "a constant is kept");
+    // a plane falling east and south is kept in the interior (the weights are symmetric)
+    let plane2: Vec<f64> = (0..w * h).map(|p| 1000.0 - 7.0 * (p % w) as f64 - 3.0 * (p / w) as f64).collect();
+    let mut b = plane2.clone();
+    smooth_b121(&grid, &mut b, &outlet, &[], f64::NEG_INFINITY);
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let c = y * w + x;
+            if !outlet[c] {
+                assert!((b[c] - plane2[c]).abs() < 1e-9, "the plane at {c}: {} against {}", b[c], plane2[c]);
+            }
+        }
+    }
+    // the edge cells and the outlet keep their heights
+    for c in 0..w * h {
+        if c % w == 0 || c % w == w - 1 || c / w == 0 || c / w == h - 1 || outlet[c] {
+            assert_eq!(b[c], plane2[c], "the edge and the outlet are not touched ({c})");
+        }
+    }
+    // a spike of 160 on a flat: 4/16 stays, the axis neighbours take 2/16, the diagonals 1/16; the mass is kept
+    let mut s = vec![0.0; w * h];
+    let c0 = 4 * w + 3;
+    s[c0] = 160.0;
+    let mut sm = s.clone();
+    smooth_b121(&grid, &mut sm, &vec![false; w * h], &[], f64::NEG_INFINITY);
+    assert!(
+        (sm[c0] - 40.0).abs() < 1e-12 && (sm[c0 + 1] - 20.0).abs() < 1e-12 && (sm[c0 + w + 1] - 10.0).abs() < 1e-12,
+        "weights {} {} {}",
+        sm[c0],
+        sm[c0 + 1],
+        sm[c0 + w + 1]
+    );
+    assert!((sm.iter().sum::<f64>() - 160.0).abs() < 1e-9, "the mass is kept");
+    // a fixed cell is not smoothed, and the floor holds
+    let mut f = s.clone();
+    let mut fixed = vec![false; w * h];
+    fixed[c0] = true;
+    smooth_b121(&grid, &mut f, &vec![false; w * h], &fixed, 5.0);
+    assert_eq!(f[c0], 160.0, "a fixed cell keeps its height");
+    assert!(
+        f.iter().enumerate().all(|(c, &v)| v >= 5.0 || c % w == 0 || c % w == w - 1 || c / w == 0 || c / w == h - 1),
+        "the floor holds"
+    );
+}
+
+// spec: none (SPIKE-148)
+#[test]
+fn the_binomial_and_the_guard_of_the_final_routing_lift_no_cell_above_a_donor_of_it() {
+    let (w, h) = (32usize, 25usize);
+    let z0 = valley(w, h);
+    let grid = Grid::new(w, h, 814.0);
+    let mut outlet = vec![false; w * h];
+    for j in 0..h {
+        outlet[j * w + w - 1] = true;
+    }
+    let mut z = z0.clone();
+    let routing = carve(
+        &grid,
+        &mut z,
+        &outlet,
+        &carve_params(Defacet { diffusion: 0.08, dinf: true, on_change: true, round3: true, r4: true, ..Defacet::default() }),
+        None,
+        7,
+    );
+    let before = z.clone();
+    smooth_b121(&grid, &mut z, &outlet, &[], f64::NEG_INFINITY);
+    let raised_before_guard = (0..w * h).filter(|&c| z[c] > before[c]).count();
+    monotone_guard(&mut z, &before, &routing.receiver, &routing.order, 1e-3, NONE);
+    assert!(raised_before_guard > 0, "the binomial lifts some cell of the carved valley: the test can fail");
+    for c in 0..w * h {
+        let r = routing.receiver[c];
+        if r == NONE {
+            continue;
+        }
+        let (c, r) = (c, r as usize);
+        // a donor that was above its receiver stays above it unless the cell began below it; a raised receiver stands under its donor
+        if z[r] > before[r] {
+            assert!(z[r] < z[c] || before[c] <= before[r], "cell {r} was raised to {} and stands over its donor {c} at {}", z[r], z[c]);
+        }
+    }
+    assert!(z.iter().all(|v| v.is_finite()));
+}
+
+// spec: none (SPIKE-148)
+#[test]
+fn the_breach_bevel_holds_the_banks_of_a_breached_cell_at_a_slope_and_touches_nothing_else() {
+    let (w, h) = (9usize, 7usize);
+    let grid = Grid::new(w, h, 100.0);
+    let n = w * h;
+    let outlet = vec![false; n];
+    let receiver = vec![NONE; n];
+    let mut z = vec![100.0f64; n];
+    let c0 = 3 * w + 4;
+    z[c0] = 0.0; // a breached slot: 100 m under its banks
+    let mut a = z.clone();
+    bevel_cells(&grid, &mut a, &[c0], &receiver, &[], &outlet, &[], 0.5, 0.001, NONE);
+    for d in 0..8 {
+        let nb = grid.neighbour(c0, d).unwrap();
+        let dist = grid.distance_at(c0, d);
+        assert!((a[nb] - 0.5 * dist).abs() < 1e-9, "the bank {nb}: {} against {}", a[nb], 0.5 * dist);
+    }
+    assert_eq!(a[c0], 0.0, "the breached cell stays");
+    assert_eq!(a[3 * w + 6], 100.0, "two cells out are not touched");
+    // never raised: a bank already lower stays
+    let mut low = z.clone();
+    low[c0 + 1] = 10.0;
+    bevel_cells(&grid, &mut low, &[c0], &receiver, &[], &outlet, &[], 0.5, 0.001, NONE);
+    assert_eq!(low[c0 + 1], 10.0);
+    // not below the bank's own receiver plus eps
+    let mut with_rec = receiver.clone();
+    with_rec[c0 + 1] = (c0 + 2) as u32;
+    let mut zr = z.clone();
+    zr[c0 + 2] = 80.0;
+    bevel_cells(&grid, &mut zr, &[c0], &with_rec, &[], &outlet, &[], 0.5, 0.001, NONE);
+    assert!((zr[c0 + 1] - 80.001).abs() < 1e-9, "the bank stops over its receiver: {}", zr[c0 + 1]);
+    // another catchment, an outlet and a fixed cell are left; two breached cells in any order give the same bits
+    let labels: Vec<u32> = (0..n).map(|p| u32::from(p % w >= 5)).collect();
+    let mut l = z.clone();
+    bevel_cells(&grid, &mut l, &[c0], &receiver, &labels, &outlet, &[], 0.5, 0.001, NONE);
+    assert_eq!(l[c0 + 1], 100.0, "the east bank belongs to another catchment");
+    let mut o = z.clone();
+    let mut out2 = outlet.clone();
+    out2[c0 - 1] = true;
+    let mut fx = vec![false; n];
+    fx[c0 + w] = true;
+    bevel_cells(&grid, &mut o, &[c0], &receiver, &[], &out2, &fx, 0.5, 0.001, NONE);
+    assert!(o[c0 - 1] == 100.0 && o[c0 + w] == 100.0, "an outlet and a fixed cell are left");
+    let mut z2 = z.clone();
+    z2[c0 + 2] = 0.0;
+    let (mut p1, mut p2) = (z2.clone(), z2.clone());
+    bevel_cells(&grid, &mut p1, &[c0, c0 + 2], &receiver, &[], &outlet, &[], 0.5, 0.001, NONE);
+    bevel_cells(&grid, &mut p2, &[c0 + 2, c0], &receiver, &[], &outlet, &[], 0.5, 0.001, NONE);
+    assert_eq!(
+        p1.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        p2.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        "the order of the cells does not matter"
+    );
+}
+
+// spec: none (SPIKE-148)
+#[test]
+fn the_breach_bevel_in_the_carve_is_deterministic_never_raises_and_does_nothing_where_there_is_no_breach() {
+    let (w, h) = (32usize, 25usize);
+    // a ridge across the valley that the breach must cut
+    let mut z0 = valley(w, h);
+    for y in 0..h {
+        z0[y * w + 14] += 60.0;
+    }
+    let grid = Grid::new(w, h, 814.0);
+    let mut outlet = vec![false; w * h];
+    for j in 0..h {
+        outlet[j * w + w - 1] = true;
+    }
+    let breaching = |bb: f64| {
+        let mut z = z0.clone();
+        let p =
+            CarveParams { breach_max_m: 500.0, defacet: Defacet { bbevel: bb, ..Defacet::default() }, ..carve_params(Defacet::default()) };
+        carve(&grid, &mut z, &outlet, &p, None, 7);
+        z
+    };
+    let plain = breaching(0.0);
+    let bev = breaching(0.01);
+    let bev2 = breaching(0.01);
+    assert_eq!(
+        bev.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        bev2.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        "the same bits twice"
+    );
+    assert!(bev.iter().all(|v| v.is_finite()));
+    assert!(bev.iter().zip(&plain).any(|(a, b)| a != b), "the breach bevel changes a carve with a breach: the test can fail");
+    assert!(bev.iter().sum::<f64>() < plain.iter().sum::<f64>(), "the bevel lowers banks");
+    // a slope that can never bind (the cap stands far above every bank) leaves the bits of the carve as they are: the bevel acts only where its cap binds
+    let steep = breaching(1.0e6);
+    assert_eq!(
+        steep.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        plain.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        "a cap that never binds changes no bit"
+    );
+}
+
+// spec: none (SPIKE-148)
+#[test]
+fn the_deposition_on_two_receivers_keeps_the_mass_is_deterministic_and_off_is_the_plain_sweep() {
+    let (w, h) = (24usize, 20usize);
+    let grid = Grid::new(w, h, 100.0);
+    // a slope of 22 degrees (the D8 receiver is east or south-east, the second one beside it), with a groove that was cut 8 m deep along a row
+    let original: Vec<f64> = plane(w, h, 22.0, 5.0).iter().map(|v| v + 200.0).collect();
+    let mut carved = original.clone();
+    for x in 2..w - 2 {
+        carved[8 * w + x] -= 8.0;
+        carved[9 * w + x] -= 3.0;
+    }
+    let params = DepositParams { kc: Kc::Uniform(1.0e3), zeta: 0.5, sea_level: 0.0 };
+    let run_dep = |second: bool| {
+        let mut z = carved.clone();
+        let rep = deposit_on_own_route_fixed_dinf(&grid, &mut z, &original, 1e-3, 5, &params, true, &[], second);
+        (z, rep)
+    };
+    let (plain, rp) = run_dep(false);
+    let (off, _) = {
+        let mut z = carved.clone();
+        let rep = deposit_on_own_route_fixed(&grid, &mut z, &original, 1e-3, 5, &params, true, &[]);
+        (z, rep)
+    };
+    assert_eq!(
+        plain.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        off.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        "second off is the plain sweep, bit for bit"
+    );
+    let (two, r2) = run_dep(true);
+    let (two2, _) = run_dep(true);
+    assert_eq!(
+        two.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        two2.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        "the same bits twice"
+    );
+    assert!(two.iter().all(|v| v.is_finite()));
+    for (name, r) in [("one receiver", rp), ("two receivers", r2)] {
+        let gap = (r.eroded - (r.deposited + r.exported)).abs();
+        assert!(gap <= 1e-6 * r.eroded.max(1.0), "{name}: eroded {} against deposited {} + exported {}", r.eroded, r.deposited, r.exported);
+    }
+    assert!(two.iter().zip(&plain).any(|(a, b)| a != b), "two receivers spread the load another way: the test can fail");
+}
+
+// spec: none (SPIKE-148)
+#[test]
+fn the_k7_levers_are_in_the_identity_only_when_one_is_on_and_set_the_pass_two_parameters_the_keys_carry() {
+    assert_eq!(Switches::default().identity(), 0);
+    assert!(K7Levers::default().is_off());
+    let mut ids = vec![Switches { b121: 1, ..Switches::default() }.identity(), Switches { b121: 2, ..Switches::default() }.identity()];
+    let lever = |l: K7Levers| Switches { k7: l, ..Switches::default() }.identity();
+    for l in [
+        K7Levers { dinf: true, ..K7Levers::default() },
+        K7Levers { vshare: 0.5, ..K7Levers::default() },
+        K7Levers { dep_dinf: true, ..K7Levers::default() },
+        K7Levers { breach_m: 0.0, ..K7Levers::default() },
+        K7Levers { bbevel: 0.3, ..K7Levers::default() },
+        K7Levers { area_cells: 600.0, ..K7Levers::default() },
+        K7Levers { kdt: 0.5, ..K7Levers::default() },
+    ] {
+        ids.push(lever(l));
+    }
+    assert!(ids.iter().all(|&i| i != 0), "each lever moves the identity");
+    let mut sorted = ids.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), ids.len(), "each lever has its own identity");
+    // the standard parameters carry the levers; all off is the parameters of before
+    let base = K7Params::standard(5, 0.0);
+    let mut same = base;
+    same.apply_levers(&K7Levers::default());
+    assert_eq!(same, base, "all levers off change nothing");
+    let mut on = base;
+    on.apply_levers(&K7Levers {
+        dinf: true,
+        vshare: 0.5,
+        va: 6.0,
+        dep_dinf: true,
+        breach_m: 0.0,
+        bbevel: 0.3,
+        area_cells: 600.0,
+        kdt: 0.5,
+    });
+    assert!(on.pass2.carve.defacet.dinf && on.pass2.carve.defacet.round3 && on.pass2.carve.defacet.r4);
+    assert_eq!((on.pass2.carve.defacet.cbevel, on.pass2.carve.defacet.cbevel_a, on.pass2.carve.defacet.bbevel), (0.5, 6.0, 0.3));
+    assert_eq!((on.pass2.carve.breach_max_m, on.pass2.local_area_cells, on.dep_dinf), (0.0, 600.0, true));
+    assert_eq!(on.pass2.carve.k_dt, base.pass2.carve.k_dt * 0.5);
+}
+
+/// A tiny planet for K7: 384 cells a face edge of about 100 m (the fixture of the K7 tests).
+fn k7_grid() -> TileGrid {
+    TileGrid { cells: 384, tile: 96, halo: 24, radius_m: 100.0 * 384.0 * 2.0 / core::f64::consts::PI }
+}
+
+fn k7_id() -> TileId {
+    TileId { face: Face(1), ti: 1, tj: 2 }
+}
+
+fn k7_base(d: Vec3) -> f64 {
+    let g = k7_grid();
+    let n = g.cells as f64;
+    let face = k7_id().face;
+    let wgt = d.dot(face.normal());
+    let plane = |u: f64| libm::atan(u) / core::f64::consts::FRAC_PI_4;
+    let (s, t) = (plane(d.dot(face.u_axis()) / wgt), plane(d.dot(face.v_axis()) / wgt));
+    let (x, y) = ((s + 1.0) * 0.5 * n - 0.5, (t + 1.0) * 0.5 * n - 0.5);
+    400.0 - 0.8 * (x - 150.0) + 0.05 * (y - 212.0) * (y - 212.0) + 3.0 * libm::sin(0.03 * x) + 1.5 * libm::sin(0.9 * x + 0.4 * y)
+}
+
+fn k7_digest(r: &planet_generators::bake::k7::K7Result) -> u64 {
+    let words = r.z.iter().map(|v| v.to_bits()).chain(r.change.iter().map(|v| u64::from(v.to_bits())));
+    words.fold(0xcbf2_9ce4_8422_2325u64, |h, w| (h ^ w).wrapping_mul(0x0100_0000_01b3))
+}
+
+// spec: none (SPIKE-148)
+#[test]
+fn k7_with_every_lever_on_is_the_same_bits_on_one_and_two_threads_finite_and_another_surface_than_k7_without() {
+    let g = k7_grid();
+    let smooth = |d: Vec3| 6.0 * libm::sin(0.5 * d.x) - 4.0 * libm::cos(0.7 * d.y);
+    let off_p = K7Params::standard(5, 0.0);
+    let mut on_p = off_p;
+    on_p.apply_levers(&K7Levers {
+        dinf: true,
+        vshare: 0.5,
+        va: 4.0,
+        dep_dinf: true,
+        breach_m: 500.0,
+        bbevel: 0.3,
+        area_cells: 600.0,
+        kdt: 0.5,
+    });
+    let off = k7_tile(&g, k7_id(), &k7_base, &smooth, &[], &off_p, 2);
+    let on1 = k7_tile(&g, k7_id(), &k7_base, &smooth, &[], &on_p, 1);
+    let on2 = k7_tile(&g, k7_id(), &k7_base, &smooth, &[], &on_p, 2);
+    assert_eq!(k7_digest(&on1), k7_digest(&on2), "the same bits on 1 and 2 threads (CON-14)");
+    assert!(on2.z.iter().all(|v| v.is_finite()) && on2.change.iter().all(|v| v.is_finite()));
+    assert_ne!(k7_digest(&on2), k7_digest(&off), "the levers change the surface: the test can fail");
+    // the ledger of the deposition closes with two receivers: what was eroded is deposited or exported
+    let s = &on2.sediment;
+    assert!(
+        (s.eroded - (s.deposited + s.exported)).abs() <= 1e-6 * s.eroded.max(1.0),
+        "eroded {} deposited {} exported {}",
+        s.eroded,
+        s.deposited,
+        s.exported
+    );
+    // each lever alone also runs and moves the surface
+    for l in [
+        K7Levers { dinf: true, ..K7Levers::default() },
+        K7Levers { vshare: 0.5, ..K7Levers::default() },
+        K7Levers { dep_dinf: true, ..K7Levers::default() },
+        K7Levers { breach_m: 0.0, ..K7Levers::default() },
+        K7Levers { area_cells: 1000.0, ..K7Levers::default() },
+        K7Levers { kdt: 0.25, ..K7Levers::default() },
+    ] {
+        let mut p = off_p;
+        p.apply_levers(&l);
+        let r = k7_tile(&g, k7_id(), &k7_base, &smooth, &[], &p, 2);
+        assert!(r.z.iter().all(|v| v.is_finite()));
+        assert_ne!(k7_digest(&r), k7_digest(&off), "{l:?} changes the surface");
+    }
 }

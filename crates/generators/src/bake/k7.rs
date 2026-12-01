@@ -5,7 +5,7 @@
 //! with the bake's surface at the lattice nodes.
 
 use super::carve::{carve_fixed, CarveParams};
-use super::deposit::{deposit_on_own_route_fixed, spread_pits_fixed, DepositParams, DepositReport, Kc};
+use super::deposit::{deposit_on_own_route_fixed_dinf, spread_pits_fixed, DepositParams, DepositReport, Kc};
 use super::flood::priority_flood_with;
 use super::hydro::Hydro;
 pub use super::hydro::QUnit;
@@ -720,6 +720,8 @@ pub struct K7Params {
     pub canonical_flood: bool,
     /// The river width law of the burn-in (and of the drawing): a bake parameter, part of the key.
     pub width: WidthLaw,
+    /// SPIKE-148: the deposition passes its load on to two receivers (the region identity carries the switch; off: the bits of K7 before).
+    pub dep_dinf: bool,
 }
 
 impl K7Params {
@@ -727,7 +729,32 @@ impl K7Params {
     pub fn standard(seed: u64, sea_level: f64) -> K7Params {
         let mut pass2 = Pass2Params::standard(seed, sea_level);
         pass2.carve.breach_max_m = CarveParams::default().breach_max_m;
-        K7Params { pass2, canonical_flood: true, width: WidthLaw::STANDARD }
+        let mut k7 = K7Params { pass2, canonical_flood: true, width: WidthLaw::STANDARD, dep_dinf: false };
+        k7.apply_levers(&super::defacet::switches().k7);
+        k7
+    }
+
+    /// SPIKE-148: K7's levers of the local stages, set on the pass-2 parameters (so that the keys carry them) and `dep_dinf`; the standard levers (all off) change nothing.
+    pub fn apply_levers(&mut self, l: &super::defacet::K7Levers) {
+        let c = &mut self.pass2.carve;
+        if l.dinf {
+            c.defacet.dinf = true;
+            c.defacet.round3 = true;
+            c.defacet.r4 = true;
+        }
+        if l.vshare > 0.0 {
+            c.defacet.cbevel = l.vshare;
+            c.defacet.cbevel_a = l.va;
+        }
+        if l.breach_m >= 0.0 {
+            c.breach_max_m = l.breach_m;
+        }
+        c.defacet.bbevel = l.bbevel;
+        if l.area_cells > 0.0 {
+            self.pass2.local_area_cells = l.area_cells;
+        }
+        c.k_dt *= l.kdt;
+        self.dep_dinf = l.dep_dinf;
     }
 }
 
@@ -822,7 +849,7 @@ pub fn k7_tile(
     let _ = carve_fixed(&grid, &mut z, &outlet, &local, None, stream, &fixed);
     pits.push(("breach and incision", stats(&z)));
     let thermal_report = thermal_fixed(&grid, &mut z, &q.thermal, threads, &fixed);
-    let mut sediment = deposit_on_own_route_fixed(
+    let mut sediment = deposit_on_own_route_fixed_dinf(
         &grid,
         &mut z,
         &z_burned,
@@ -831,6 +858,7 @@ pub fn k7_tile(
         &DepositParams { kc: Kc::Uniform(q.kc), zeta: q.zeta, sea_level: q.sea_level },
         p.canonical_flood,
         &fixed,
+        p.dep_dinf,
     );
     // What thermal gave to the fixed cells left the tile with the sediment: reported in `thermal_exported_m3` (GEN-176).
     // (Not booked in the ledger: the deposition sweep reads the givers' loss as eroded column against `z_burned` already.)

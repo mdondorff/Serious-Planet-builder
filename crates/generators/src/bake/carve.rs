@@ -307,11 +307,17 @@ pub fn carve_rock_fixed(
                     z[rec] = want.max(z[rec] - breach_limit(p, z[rec])).max(start - breach_limit(p, start));
                 }
             }
-            roots = if p.defacet.r4 || p.defacet.bevel > 0.0 || p.defacet.cbevel > 0.0 {
+            roots = if p.defacet.r4 || p.defacet.bevel > 0.0 || p.defacet.cbevel > 0.0 || p.defacet.bbevel > 0.0 {
                 catchment_roots(&r.receiver, &r.order)
             } else {
                 Vec::new()
             };
+            // SPIKE-148: the breach bevel: the banks of the cells this round's breach lowered stand at a slope (the slot becomes a V).
+            if p.defacet.bbevel > 0.0 && !round_start.is_empty() {
+                let mut cells: Vec<usize> = round_start.keys().copied().collect();
+                cells.sort_unstable();
+                super::defacet::bevel_cells(grid, z, &cells, &r.receiver, &roots, outlet, fixed, p.defacet.bbevel, p.epsilon, NONE);
+            }
             dinf = if p.defacet.dinf {
                 super::defacet::second_receivers_in(grid, z, &r.receiver, NONE, if p.defacet.r4 { &roots } else { &[] })
             } else {

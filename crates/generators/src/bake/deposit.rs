@@ -44,7 +44,7 @@ pub struct DepositReport {
 /// the eroded column of a cell is `original - z` where positive. `area` is the routing's drainage area. Refused: arrays of another length, a `zeta` outside [0, 1], a `kc` that is
 /// negative or not finite, a height that is not finite.
 pub fn deposit(grid: &Grid, z: &mut [f64], original: &[f64], filled: &[f64], routing: &Routing, params: &DepositParams) -> DepositReport {
-    deposit_core(grid, z, original, filled, routing, params, None, &[])
+    deposit_core(grid, z, original, filled, routing, params, None, &[], false)
 }
 
 /// [`deposit`] that also writes, for the cell where a route leaves (a cell with no receiver), the load that leaves there in cubic metres (`exports`, one entry per cell, set to 0 first): the per-catchment export of G-SED (GEN-152).
@@ -59,7 +59,7 @@ pub fn deposit_exports(
 ) -> DepositReport {
     assert_eq!(exports.len(), grid.len(), "one export per cell");
     exports.fill(0.0);
-    deposit_core(grid, z, original, filled, routing, params, Some(exports), &[])
+    deposit_core(grid, z, original, filled, routing, params, Some(exports), &[], false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -72,6 +72,7 @@ fn deposit_core(
     params: &DepositParams,
     mut exports: Option<&mut [f64]>,
     fixed: &[bool],
+    second: bool,
 ) -> DepositReport {
     assert!(fixed.is_empty() || fixed.len() == grid.len(), "one fixed flag per cell, or none");
     let n = grid.len();
@@ -91,6 +92,18 @@ fn deposit_core(
     let mut carried = vec![0.0f64; n];
     let mut ceiling = vec![f64::INFINITY; n];
     let mut report = DepositReport { eroded: 0.0, deposited: 0.0, exported: 0.0, exported_to_fixed: 0.0 };
+    // SPIKE-148: what a cell passes on goes to two receivers (the D-infinity facet's, in the cell's own catchment) where the second one is downstream in the order (it is visited after the cell, so it still collects); the
+    // settling stays on the D8 route.
+    let (sec, pos): (Vec<(u32, f64, f64)>, Vec<u32>) = if second && !cube {
+        let roots = super::route::catchment_roots(&routing.receiver, &routing.order);
+        let mut pos = vec![0u32; n];
+        for (i, &c) in routing.order.iter().enumerate() {
+            pos[c as usize] = i as u32;
+        }
+        (super::defacet::second_receivers_in(grid, z, &routing.receiver, NONE, &roots), pos)
+    } else {
+        (Vec::new(), Vec::new())
+    };
     for &p in routing.order.iter().rev() {
         let p = p as usize;
         let land = z[p] > params.sea_level;
@@ -153,7 +166,14 @@ fn deposit_core(
         }
         z[p] = zp + rise;
         report.deposited += rise * ca;
-        carried[r] += load;
+        let (q2, w2, _) = if sec.is_empty() { (u32::MAX, 0.0, 1.0) } else { sec[p] };
+        if q2 != u32::MAX && pos[q2 as usize] < pos[p] {
+            carried[r] += load * (1.0 - w2);
+            carried[q2 as usize] += load * w2;
+            ceiling[q2 as usize] = ceiling[q2 as usize].min(z[p]);
+        } else {
+            carried[r] += load;
+        }
         ceiling[r] = ceiling[r].min(z[p]);
     }
     report
@@ -197,6 +217,22 @@ pub fn deposit_on_own_route_fixed(
     canonical: bool,
     fixed: &[bool],
 ) -> DepositReport {
+    deposit_on_own_route_fixed_dinf(grid, z, original, epsilon, seed, params, canonical, fixed, false)
+}
+
+/// [`deposit_on_own_route_fixed`] with the second receiver of the D-infinity pull for the load that moves on (SPIKE-148); `second` false is the same bits as without.
+#[allow(clippy::too_many_arguments)]
+pub fn deposit_on_own_route_fixed_dinf(
+    grid: &Grid,
+    z: &mut [f64],
+    original: &[f64],
+    epsilon: f64,
+    seed: u64,
+    params: &DepositParams,
+    canonical: bool,
+    fixed: &[bool],
+    second: bool,
+) -> DepositReport {
     let outlet = grid.outlets(z, params.sea_level);
     let (filled, routing) = if canonical {
         let filled = priority_flood_with(grid, z, &outlet, epsilon, true);
@@ -205,7 +241,7 @@ pub fn deposit_on_own_route_fixed(
     } else {
         (priority_flood(grid, z, &outlet, epsilon), route(grid, z, &outlet, epsilon, seed, 0.0))
     };
-    deposit_core(grid, z, original, &filled, &routing, params, None, fixed)
+    deposit_core(grid, z, original, &filled, &routing, params, None, fixed, second)
 }
 
 /// Spreads the one-cell pits of `z` over their neighbours, keeping the volume (GEN-101): a land cell whose 8 neighbours are inside the grid's border (the border cells only receive and are never lowered), that is lower than all its 8 neighbours by more than
