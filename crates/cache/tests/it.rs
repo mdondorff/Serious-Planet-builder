@@ -40,6 +40,8 @@ mod l_layer;
 mod l_writer;
 #[path = "lake_read.rs"]
 mod lake_read;
+#[path = "lake_rims.rs"]
+mod lake_rims;
 #[path = "layer_channels.rs"]
 mod layer_channels;
 #[path = "layer_fill.rs"]

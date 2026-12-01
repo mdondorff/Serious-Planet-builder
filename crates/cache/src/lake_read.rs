@@ -112,6 +112,16 @@ impl CommitLakes {
         Ok(m)
     }
 
+    /// The stored L tile of `id` (`None` when the commit does not hold it), read under the key the commit names: the change `L` of its core, for a reader of `B + L` (TEST-183).
+    pub fn l_tile(&self, id: PassTile) -> Result<Option<crate::layer_l::LTile>, String> {
+        read_l_tile(&self.store, &self.world, self.commit.spec.res, &self.spec, &self.commit, id).map_err(|e| e.to_string())
+    }
+
+    /// The L tile spec of the commit (its grid names the tile and the local cells of a face).
+    pub fn l_spec(&self) -> &LTileSpec {
+        &self.spec
+    }
+
     /// Masks held now (a tile without lake water holds none).
     pub fn masks_held(&self) -> usize {
         self.masks.lock().expect("mask lock").0.values().filter(|m| m.is_some()).count()
