@@ -37,7 +37,7 @@ pub struct BasinReads {
     pub basins: usize,
     /// The share of the land that lies in a basin.
     pub basin_share: f64,
-    /// The fill depth averaged over all land of the box (0 outside a basin), metres.
+    /// The fill depth averaged over all land of the box (0 outside a basin: a pit of fewer than 16 cells or of 0.5 m or less is none), metres.
     pub mean_fill_depth: f64,
     /// Basins whose deepest land cell in the box is deeper than [`DEEP_BASIN_M`], and the share of the land they hold.
     pub deep_basins: usize,
@@ -73,6 +73,7 @@ impl Ord for Level {
 /// A non-finite height gives an empty vector (no read is made of such a grid).
 pub fn fill_depths(z: &[f64], w: usize, h: usize) -> Vec<f64> {
     assert!(z.len() == w * h && w > 0 && h > 0, "a grid of w x h cells");
+    assert!(w * h <= u32::MAX as usize, "cell indices are u32");
     if z.iter().any(|v| !v.is_finite()) {
         return Vec::new();
     }
@@ -174,10 +175,10 @@ pub fn basin_reads(z: &[f64], w: usize, h: usize, b: BasinBox) -> BasinReads {
     let mut top = vec![0.0f64; count + 1];
     for c in land_in_box(z, w, b) {
         land += 1;
-        sum += depth[c];
-        deepest = deepest.max(depth[c]);
         let l = label[c] as usize;
         if l > 0 {
+            sum += depth[c];
+            deepest = deepest.max(depth[c]);
             in_basin += 1;
             cells[l] += 1;
             top[l] = top[l].max(depth[c]);
@@ -215,15 +216,21 @@ pub fn deepened_basins(cand: &[f64], main: &[f64], w: usize, h: usize, b: BasinB
     if dc.is_empty() || dm.is_empty() {
         return Deepened { basins: 0, worst_excess: f64::NAN };
     }
+    assert!(b.x0 <= b.x1 && b.x1 <= w && b.y0 <= b.y1 && b.y1 <= h, "a box inside the grid");
     let (label, count) = basin_labels(&dc, w, h);
     let mut top_c = vec![0.0f64; count + 1];
     let mut top_m = vec![0.0f64; count + 1];
+    let mut land = 0usize;
     for c in land_in_box(cand, w, b) {
+        land += 1;
         let l = label[c] as usize;
         if l > 0 {
             top_c[l] = top_c[l].max(dc[c]);
             top_m[l] = top_m[l].max(dm[c]);
         }
+    }
+    if land == 0 {
+        return Deepened { basins: 0, worst_excess: f64::NAN };
     }
     let (mut basins, mut worst) = (0usize, 0.0f64);
     for l in 1..=count {

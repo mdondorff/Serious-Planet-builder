@@ -161,3 +161,31 @@ fn a_basin_deeper_than_the_reference_by_more_than_the_limit_is_deepened_and_one_
     // the candidate against itself
     assert_eq!(deepened_basins(&main, &main, W, H, boxed(), 0.0).basins, 0);
 }
+
+// spec: TEST-181
+#[test]
+fn a_pit_that_is_no_basin_adds_nothing_and_a_check_that_measured_nothing_reads_nan() {
+    // a 3 x 3 pit of 100 m (9 cells) and a 5 x 5 pit of 0.4 m (25 cells) are no basin: no read moves
+    let z = landscape(&[(40, 40, 100.0)], 3);
+    let mut z = z;
+    for y in 70..75 {
+        for x in 70..75 {
+            z[y * W + x] = PLAIN - 0.4;
+        }
+    }
+    let r = basin_reads(&z, W, H, boxed());
+    assert_eq!((r.basins, r.basin_share, r.mean_fill_depth, r.deepest, r.deep_basins), (0, 0.0, 0.0, 0.0, 0));
+    // the deepened check over a box with no land, and over an empty box, measured nothing
+    let main = landscape(&pits(), 7);
+    assert!(deepened_basins(&vec![-5.0; W * H], &main, W, H, boxed(), 500.0).worst_excess.is_nan(), "a sea grid");
+    let flat = BasinBox { x0: 20, x1: 20, y0: 4, y1: 100 };
+    assert!(deepened_basins(&main, &main, W, H, flat, 500.0).worst_excess.is_nan(), "an empty box");
+}
+
+// spec: TEST-181
+#[test]
+#[should_panic(expected = "a box inside the grid")]
+fn the_deepened_check_refuses_a_box_outside_the_grid() {
+    let main = landscape(&pits(), 7);
+    deepened_basins(&main, &main, W, H, BasinBox { x0: 4, x1: W + 5, y0: 4, y1: 100 }, 500.0);
+}

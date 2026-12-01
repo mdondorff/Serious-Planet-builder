@@ -363,3 +363,39 @@ fn x8_reads_a_smooth_valley_field_registered_to_the_lattice_above_its_bar_and_th
         "the field off the lattice: {other:?}"
     );
 }
+
+// spec: TEST-181
+#[test]
+fn the_concave_excess_counts_valley_floors_and_nothing_else_and_nothing_measured_reads_nan() {
+    use planet_cache::metric_calibration::lattice_excess_concave;
+    let n = planet_cache::metric_calibration::N;
+    let mask = vec![true; n * n];
+    // a flat surface has no energy; a one-cell ridge has concave flanks at two phases 2 apart, which no adjacent pair holds together: the pair holds half
+    let flat = vec![100.0; n * n];
+    assert_eq!(lattice_excess_concave(&flat, &mask, 8), 0.0);
+    let ridge: Vec<f64> = (0..n * n).map(|k| if k % n == 57 { 105.0 } else { 100.0 }).collect();
+    let v = lattice_excess_concave(&ridge, &mask, 8);
+    assert!((v - 1.0).abs() < 1e-9, "the two flanks hold a half each: {v}");
+    // a one-cell trench: its floor is concave at one phase and its banks are not counted
+    let trench: Vec<f64> = (0..n * n).map(|k| if k % n == 100 { 90.0 } else { 100.0 }).collect();
+    assert!((lattice_excess_concave(&trench, &mask, 8) - 3.0).abs() < 1e-9, "one floor phase reads 3");
+    // a bowl is concave everywhere and reads alike at every phase
+    let bowl: Vec<f64> = (0..n * n)
+        .map(|k| {
+            let (dx, dy) = ((k % n) as f64 - 128.0, (k / n) as f64 - 128.0);
+            dx * dx + dy * dy
+        })
+        .collect();
+    assert!(lattice_excess_concave(&bowl, &mask, 8).abs() < 0.2, "a bowl has no lattice");
+    // a pure dome (convex everywhere) has no concave energy
+    let dome: Vec<f64> = bowl.iter().map(|v| -v).collect();
+    assert_eq!(lattice_excess_concave(&dome, &mask, 8), 0.0);
+    // nothing measured: an empty mask, a NaN height, a -inf height
+    assert!(lattice_excess_concave(&trench, &vec![false; n * n], 8).is_nan(), "an empty mask");
+    let mut nan = trench.clone();
+    nan[50 * n + 50] = f64::NAN;
+    assert!(lattice_excess_concave(&nan, &mask, 8).is_nan(), "a NaN height");
+    let mut inf = trench.clone();
+    inf[50 * n + 50] = f64::NEG_INFINITY;
+    assert!(lattice_excess_concave(&inf, &mask, 8).is_nan(), "a -inf height");
+}
