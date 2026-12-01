@@ -387,11 +387,39 @@ pub fn carve_rock_fixed(
                 swept[c] = true;
             }
         }
+        // SPIKE-147: the bank bevel next to the trunks, after the sweep.
+        if p.defacet.bevel > 0.0 {
+            let a_trunk = p.defacet.bevel_a * grid.dx() * grid.dx();
+            super::defacet::bevel_banks(grid, z, &r.area, &r.receiver, &roots, outlet, fixed, a_trunk, p.defacet.bevel, p.epsilon, NONE);
+        }
         if p.defacet.diffusion > 0.0 && !(p.defacet.round3 && !zstart.is_empty()) {
             if zstart.is_empty() {
                 super::defacet::diffuse(grid, z, outlet, fixed, p.defacet.diffusion, floor);
             } else {
                 super::defacet::diffuse_change(grid, z, &zstart, outlet, fixed, p.defacet.diffusion, floor, None);
+            }
+        }
+    }
+    // SPIKE-147: change-diffusion steps after the last sweep, with the round-4 parts, on the last routing.
+    if p.defacet.tail > 0 && p.defacet.round3 && p.defacet.r4 && p.defacet.diffusion > 0.0 && !zstart.is_empty() {
+        if let Some(r) = routing.as_ref() {
+            let a_hill = 4.0 * grid.dx() * grid.dx();
+            for _ in 0..p.defacet.tail {
+                let before = z.to_vec();
+                let full: Vec<bool> = (0..z.len()).map(|c| r.receiver[c] != NONE && z[c] < z[r.receiver[c] as usize]).collect();
+                let local = super::defacet::Local { labels: if p.defacet.nolabels { &[] } else { &roots }, full: &full };
+                super::defacet::diffuse_change_local(
+                    grid,
+                    z,
+                    &zstart,
+                    outlet,
+                    fixed,
+                    p.defacet.diffusion,
+                    floor,
+                    Some((&r.area, a_hill)),
+                    &local,
+                );
+                super::defacet::monotone_guard(z, &before, &r.receiver, &r.order, p.epsilon, NONE);
             }
         }
     }

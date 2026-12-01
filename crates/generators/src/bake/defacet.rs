@@ -35,11 +35,18 @@ pub struct Defacet {
     pub acrit: f64,
     /// SPIKE-147: the diffusion's stencil has no catchment labels (it crosses the divides) while the pit fill and the guard stay: the read of `local.labels` on R3b.
     pub nolabels: bool,
+    /// SPIKE-147: change-diffusion steps after the last sweep (the step-19 groove is otherwise undiffused), with the round-4 parts (needs `r4`); 0: none.
+    pub tail: u32,
+    /// SPIKE-147: the bank bevel: next to a trunk (a cell of drainage area at least `bevel_a` cells) a bank cell stands at most `bevel` (a slope) times the distance above the trunk cell, and not below its own
+    /// receiver; applied after every sweep; 0: off.
+    pub bevel: f64,
+    /// SPIKE-147: the trunk area of the bevel, in cells (`n dx^2`).
+    pub bevel_a: f64,
 }
 
 impl Defacet {
     pub fn is_off(&self) -> bool {
-        self.diffusion == 0.0 && !self.dinf && self.acrit == 0.0
+        self.diffusion == 0.0 && !self.dinf && self.acrit == 0.0 && self.bevel == 0.0
     }
 }
 
@@ -65,6 +72,9 @@ impl Switches {
                 cutoff: get("PLANET_SPIKE_CUTOFF").is_some_and(|v| v > 0.0),
                 acrit: get("PLANET_SPIKE_ACRIT").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1000.0),
                 nolabels: get("PLANET_SPIKE_NOLABELS").is_some_and(|v| v > 0.0),
+                tail: get("PLANET_SPIKE_TAIL").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 8.0) as u32,
+                bevel: get("PLANET_SPIKE_BEVEL").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 2.0),
+                bevel_a: get("PLANET_SPIKE_BEVELA").filter(|v| v.is_finite()).unwrap_or(64.0).clamp(1.0, 1.0e6),
             },
         }
     }
@@ -85,6 +95,9 @@ impl Switches {
             f64::from(u8::from(self.carve.cutoff)),
             self.carve.acrit,
             f64::from(u8::from(self.carve.nolabels)),
+            f64::from(self.carve.tail),
+            self.carve.bevel,
+            self.carve.bevel_a,
         ] {
             h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
         }
@@ -227,6 +240,43 @@ pub fn monotone_guard(z: &mut [f64], before: &[f64], receiver: &[u32], order: &[
             let hold = before[c].min(z[r as usize] + eps);
             if z[c] < hold {
                 z[c] = hold;
+            }
+        }
+    }
+}
+
+/// The bank bevel (SPIKE-147): every cell `n` beside a trunk cell `c` (drainage area `area[c] >= a_trunk`, `n` itself below it, the same catchment when `labels` are given, neither an outlet nor fixed) is held at most at
+/// `z[c] + slope * distance(c, n)`, and never below its own receiver plus `eps`; a cell is only ever lowered, and the result is the lowest of the caps of the trunks around it, so it does not depend on the order. The
+/// heights read are those at the start of the call (Jacobi). A groove of one cell (814 m) gets banks that stand at a slope, a valley of about two to three cells.
+#[allow(clippy::too_many_arguments)]
+pub fn bevel_banks(
+    grid: &Grid,
+    z: &mut [f64],
+    area: &[f64],
+    receiver: &[u32],
+    labels: &[u32],
+    outlet: &[bool],
+    fixed: &[bool],
+    a_trunk: f64,
+    slope: f64,
+    eps: f64,
+    none: u32,
+) {
+    let old = z.to_vec();
+    for c in 0..grid.len() {
+        if area[c] < a_trunk {
+            continue;
+        }
+        for d in 0..8 {
+            let Some(n) = grid.neighbour(c, d) else { continue };
+            if area[n] >= a_trunk || outlet[n] || (!fixed.is_empty() && fixed[n]) || (!labels.is_empty() && labels[n] != labels[c]) {
+                continue;
+            }
+            let cap = old[c] + slope * grid.distance_at(c, d);
+            let low = if receiver[n] != none { old[receiver[n] as usize] + eps } else { f64::NEG_INFINITY };
+            let target = cap.max(low);
+            if target < z[n] {
+                z[n] = target;
             }
         }
     }
