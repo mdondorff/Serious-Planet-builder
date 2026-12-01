@@ -12,5 +12,6 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
 | SPIKE-145 | The K5 de-faceting levers: C2 upsampling, isotropic diffusion, 2-receiver D-infinity (S-Erosion-2 E4, mode P) | open 2026-11-29 (no measured row before E3's metrics land) | `spikes/k5-defacet/results/results.md` |
 | SPIKE-146 | The K5 round from r3b: no sill lifting, pit fill, headwater ramp, catchment-local (S-Erosion-3 E3, mode P) | open 2026-11-30 (no measured row before spikes' E2, TEST-179) | `spikes/k5-sills/results/results.md` |
+| SPIKE-147 | The K5 round from r4e: trunk groove and divide wall (S-Erosion-4 E3, mode P) | open 2026-12-01 (no measured row of a new lever before spikes' E1, TEST-181) | `spikes/k5-trunks/results/results.md` |
 
 Every exploration gets a `SPIKE-NN` entry.
