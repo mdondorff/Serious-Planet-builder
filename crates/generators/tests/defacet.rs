@@ -465,7 +465,8 @@ fn the_round_four_operator_is_deterministic_makes_no_pit_the_carve_alone_does_no
     let (w, h) = (32usize, 25usize);
     let z0 = valley(w, h);
     let none = run(&z0, w, h, Defacet::default());
-    let r4 = Defacet { diffusion: 0.08, dinf: true, on_change: true, round3: true, r4: true, cutoff: true, acrit: 4.0 };
+    let r4 =
+        Defacet { diffusion: 0.08, dinf: true, on_change: true, round3: true, r4: true, cutoff: true, acrit: 4.0, ..Defacet::default() };
     let a = run(&z0, w, h, r4);
     let b = run(&z0, w, h, r4);
     assert_eq!(a.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), b.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "the same bits twice");

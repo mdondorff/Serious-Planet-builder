@@ -241,7 +241,7 @@ pub fn carve_rock_fixed(
                 if p.defacet.r4 {
                     let before = z.to_vec();
                     let full: Vec<bool> = (0..z.len()).map(|c| r.receiver[c] != NONE && z[c] < z[r.receiver[c] as usize]).collect();
-                    let local = super::defacet::Local { labels: &roots, full: &full };
+                    let local = super::defacet::Local { labels: if p.defacet.nolabels { &[] } else { &roots }, full: &full };
                     super::defacet::diffuse_change_local(
                         grid,
                         z,

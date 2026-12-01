@@ -33,6 +33,8 @@ pub struct Defacet {
     pub cutoff: bool,
     /// SPIKE-146: the headwater ramp `A / (A + acrit dx^2)` on K5's stream-power factor, `acrit` in cells (0: off), so a one- or two-cell catchment cuts no steep 814 m terrace.
     pub acrit: f64,
+    /// SPIKE-147: the diffusion's stencil has no catchment labels (it crosses the divides) while the pit fill and the guard stay: the read of `local.labels` on R3b.
+    pub nolabels: bool,
 }
 
 impl Defacet {
@@ -62,6 +64,7 @@ impl Switches {
                 r4: get("PLANET_SPIKE_R4").is_some_and(|v| v > 0.0),
                 cutoff: get("PLANET_SPIKE_CUTOFF").is_some_and(|v| v > 0.0),
                 acrit: get("PLANET_SPIKE_ACRIT").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1000.0),
+                nolabels: get("PLANET_SPIKE_NOLABELS").is_some_and(|v| v > 0.0),
             },
         }
     }
@@ -81,6 +84,7 @@ impl Switches {
             f64::from(u8::from(self.carve.r4)),
             f64::from(u8::from(self.carve.cutoff)),
             self.carve.acrit,
+            f64::from(u8::from(self.carve.nolabels)),
         ] {
             h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
         }
