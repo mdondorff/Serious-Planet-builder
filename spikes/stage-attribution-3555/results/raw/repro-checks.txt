@@ -1,0 +1,20 @@
+# Reproduction checks (stage_attr_view diff, x8). L against the bench commits was printed by stage_attr --check at run time (spot-main, spot-r3b).
+stage_attr --check (run log 2026-11-30 22:58 main, 23:01 r3b): 16 tiles compared with the commit, largest |L difference| 0.0000 m (both)
+## S0 against the explorer's window dumps (val-* are copies of explorer-e2/pyr-*), 128-cell crops
+r1h-main p1: s0 over 128 x 128 at (65920, 8960): max |diff| 0.0000 m, rms 0.0000 m
+r1h-main s143: s0 over 128 x 128 at (66072, 8184): max |diff| 0.0000 m, rms 0.0000 m
+p2-main p2: s0 over 128 x 128 at (64640, 10752): max |diff| 0.0000 m, rms 0.0000 m
+m1-main p3: s0 over 128 x 128 at (53120, 86400): max |diff| 0.0000 m, rms 0.0000 m
+r1h-r3b p1: s0 over 128 x 128 at (65920, 8960): max |diff| 0.0000 m, rms 0.0000 m
+r1h-r3b s143: s0 over 128 x 128 at (66072, 8184): max |diff| 0.0000 m, rms 0.0000 m
+p2-r3b p2: s0 over 128 x 128 at (64640, 10752): max |diff| 0.0000 m, rms 0.0000 m
+m1-r3b p3: s0 over 128 x 128 at (53120, 86400): max |diff| 0.0000 m, rms 0.0000 m
+## base against the explorer's dumps
+r1h-main p1 base: base over 128 x 128 at (65920, 8960): max |diff| 0.0000 m, rms 0.0000 m
+## X8 (128-cell crop) of this run's S0 against the explorer's E4 index table (main / r3b)
+## X8 (128-cell crop, S0) of this run against the explorer's E4 index table (main / r3b)
+explorer table: p1 1.397 / 0.527; p2 1.368 / 0.367; p3 1.176 / 0.612; s143 1.021 / 0.726
+this run: p1 1.400 / 0.556
+this run: p2 1.371 / 0.372
+this run: p3 1.187 / 0.635
+this run: s143 1.026 / 0.737

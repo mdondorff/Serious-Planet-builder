@@ -44,7 +44,7 @@ pub enum Anchor {
 }
 
 /// One still: the eye `back_m` before the anchor against the heading, `altitude_m` above the ground there, looking along the heading
-/// pitched down by `pitch_deg`, with the sun at `sun_local_hours` of local solar time at the anchor.
+/// pitched down by `pitch_deg`, with the sun at `sun_local_hours` of local solar time at the eye.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pose {
     pub name: String,
@@ -151,14 +151,36 @@ fn number(t: &toml::Table, key: &str, whose: &str) -> Result<Option<f64>, String
     }
 }
 
+/// The sun of a pose: `sun_local_hours` and `sun_declination_deg`, or `sun_from` a file's `sun` line (VIEW-084), never both.
+fn sun_of(t: &toml::Table, whose: &str, read: &dyn Fn(&str) -> Result<String, String>) -> Result<(f64, f64), String> {
+    let Some(from) = t.get("sun_from") else {
+        return Ok((required(t, "sun_local_hours", whose)?, number(t, "sun_declination_deg", whose)?.unwrap_or(0.0)));
+    };
+    let file = from.as_str().ok_or_else(|| format!("{whose}: sun_from {} is not a file name", show(from)))?;
+    if t.contains_key("sun_local_hours") || t.contains_key("sun_declination_deg") {
+        return Err(format!("{whose}: sun_from {file} replaces sun_local_hours and sun_declination_deg: give one or the other"));
+    }
+    let text = read(file).map_err(|e| format!("{whose}: sun_from {file}: {e}"))?;
+    match planet_frame::sunrecord::SunRecord::find(&text).map_err(|e| format!("{whose}: sun_from {file}: {e}"))? {
+        Some(r) => Ok((r.local_hours, r.declination_deg)),
+        None => Err(format!("{whose}: sun_from {file} holds no `sun` line (an F9 file written before VIEW-084)")),
+    }
+}
+
 fn required(t: &toml::Table, key: &str, whose: &str) -> Result<f64, String> {
     number(t, key, whose)?.ok_or_else(|| format!("{whose}: '{key}' is missing"))
 }
 
 /// Read the poses file: `[place]` (`anchor = "largest-river"`, or `lat` and `lon` in degrees) and one
 /// `[[pose]]` per still with `name`, `altitude_m`, `back_m`, `heading_deg`, `pitch_deg` and `sun_local_hours` (`sun_declination_deg`
-/// defaults to 0). A bad file is refused naming the key and the value.
+/// defaults to 0), or `sun_from` (VIEW-084: an F9 path file or bundle whose `sun` line gives both). A bad file is refused naming the key and the value.
+/// A `sun_from` is refused here: a file of poses read from text names no folder to look in; [`parse_config_with`] reads it.
 pub fn parse_config(text: &str) -> Result<StillsConfig, String> {
+    parse_config_with(text, &|f| Err(format!("sun_from {f}: the poses were read from text, not from a file")))
+}
+
+/// [`parse_config`] with `read`, which gives the text of the file a pose's `sun_from` names (the caller resolves the name against the poses file's folder).
+pub fn parse_config_with(text: &str, read: &dyn Fn(&str) -> Result<String, String>) -> Result<StillsConfig, String> {
     let root: toml::Table = text.parse().map_err(|e| format!("the poses file: {e}"))?;
     let place = root.get("place").and_then(|v| v.as_table()).ok_or("the poses file: [place] is missing")?;
     let anchor = match (place.get("anchor"), place.get("lat"), place.get("lon")) {
@@ -213,13 +235,14 @@ pub fn parse_config(text: &str) -> Result<StillsConfig, String> {
             return Err(format!("[[pose]] '{name}' is given twice"));
         }
         let whose = format!("pose '{name}'");
+        let sun = sun_of(t, &whose, read)?;
         let pose = Pose {
             altitude_m: required(t, "altitude_m", &whose)?,
             back_m: required(t, "back_m", &whose)?,
             heading_deg: required(t, "heading_deg", &whose)?,
             pitch_deg: required(t, "pitch_deg", &whose)?,
-            sun_local_hours: required(t, "sun_local_hours", &whose)?,
-            sun_declination_deg: number(t, "sun_declination_deg", &whose)?.unwrap_or(0.0),
+            sun_local_hours: sun.0,
+            sun_declination_deg: sun.1,
             view: match t.get("view") {
                 None => None,
                 Some(v) => Some(v.as_str().and_then(planet_frame::look::shading::ShadeView::parse).ok_or_else(|| {
@@ -652,7 +675,10 @@ fn run_stills(
     let dir = o.out_dir.clone().ok_or("capture-stills needs --out-dir")?;
     let file = o.poses.clone().ok_or("capture-stills needs --poses FILE")?;
     let text = std::fs::read_to_string(&file).map_err(|e| format!("--poses {}: {e}", file.display()))?;
-    let mut config = parse_config(&text).map_err(|e| format!("--poses {}: {e}", file.display()))?;
+    // A pose's `sun_from` names a file beside the poses file (or an absolute path): an F9 path file or bundle (VIEW-084).
+    let base = file.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let read_sun = |name: &str| std::fs::read_to_string(base.join(name)).map_err(|e| e.to_string());
+    let mut config = parse_config_with(&text, &read_sun).map_err(|e| format!("--poses {}: {e}", file.display()))?;
     if let Some(names) = &o.views {
         if let Some(bad) = names.iter().find(|n| !config.poses.iter().any(|p| &p.name == *n)) {
             let known: Vec<&str> = config.poses.iter().map(|p| p.name.as_str()).collect();
@@ -1722,5 +1748,40 @@ min_area_m2 = 1e9",
             "{label:?}"
         );
         assert!(pose_label(&up, &|_| 100.0, r, 0.0).pitch_deg < 0.0);
+    }
+
+    // spec: VIEW-084, TEST-180
+    #[test]
+    fn a_pose_takes_its_sun_from_the_sun_line_of_an_f9_file_and_refuses_what_cannot_give_one() {
+        let poses = |pose_tail: &str| {
+            format!("[place]\nlat = 10.0\nlon = 20.0\n\n[[pose]]\nname = \"owner\"\naltitude_m = 100\nback_m = 0\nheading_deg = 0\npitch_deg = 10\n{pose_tail}\n")
+        };
+        let files = |name: &str| match name {
+            "frame-3555-path.txt" => Ok("planet-path 1\nwindow_ms 60000\nperiod_ms 100\nsun 13.0 38.44 0.0\nsamples 0\n".to_string()),
+            "frame-3555.bundle" => Ok("planet-terrain-repro 2\nseed 1\nsun 15.5 -10.0 2.5\ncamera 1 2 3\n---\nplan\n".to_string()),
+            "bad-path.txt" => Ok("planet-path 1\nwindow_ms 60000\nperiod_ms 100\nsun 13 x 0\nsamples 0\n".to_string()),
+            "old-path.txt" => Ok("planet-path 1\nwindow_ms 60000\nperiod_ms 100\nsamples 0\n".to_string()),
+            other => Err(format!("{other}: not found")),
+        };
+        let c = parse_config_with(&poses("sun_from = \"frame-3555-path.txt\""), &files).unwrap();
+        assert_eq!((c.poses[0].sun_local_hours, c.poses[0].sun_declination_deg), (13.0, 38.44), "the path file's sun");
+        let c = parse_config_with(&poses("sun_from = \"frame-3555.bundle\""), &files).unwrap();
+        assert_eq!((c.poses[0].sun_local_hours, c.poses[0].sun_declination_deg), (15.5, -10.0), "the bundle's sun");
+        // the keys of a pose without sun_from are read as before
+        let c = parse_config_with(&poses("sun_local_hours = 9\nsun_declination_deg = 5"), &files).unwrap();
+        assert_eq!((c.poses[0].sun_local_hours, c.poses[0].sun_declination_deg), (9.0, 5.0));
+        for (tail, want) in [
+            ("sun_from = \"frame-3555-path.txt\"\nsun_local_hours = 9", "frame-3555-path.txt replaces sun_local_hours"),
+            ("sun_from = \"bad-path.txt\"", "sun 13 x 0"),
+            ("sun_from = \"old-path.txt\"", "no `sun` line"),
+            ("sun_from = \"nope.txt\"", "nope.txt: not found"),
+            ("sun_from = 3", "is not a file name"),
+            ("", "'sun_local_hours' is missing"),
+        ] {
+            let e = parse_config_with(&poses(tail), &files).unwrap_err();
+            assert!(e.contains(want) && e.contains("pose 'owner'"), "{tail}: {e}");
+        }
+        // read from text alone, a sun_from names no folder
+        assert!(parse_config(&poses("sun_from = \"frame-3555-path.txt\"")).unwrap_err().contains("not from a file"));
     }
 }

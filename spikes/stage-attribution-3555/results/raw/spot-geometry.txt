@@ -1,0 +1,4 @@
+# grid axes at the spot (stage_attr_view bearing 1 69383 7450); stage_attr where -36.7087 -161.4778:
+face 1 L cell (69383.18, 7449.72), tile (90, 9)
++x: bearing 78.7 deg
++y (image down): bearing 0.0 deg

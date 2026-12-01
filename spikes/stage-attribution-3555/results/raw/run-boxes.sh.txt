@@ -1,0 +1,19 @@
+set -o pipefail
+cd /c/DEV/Serious-Planet-Builder/.claude/worktrees/attr-build
+O=C:/DEV/SeriousPlanetData/tmp/stage-attr-3555
+EXE=./target/release/examples/stage_attr.exe
+B=C:/DEV/SeriousPlanetData/lanes/digest/sprints
+R3B="PLANET_SPIKE_C2=1 PLANET_SPIKE_DINF=1 PLANET_SPIKE_DIFF=0.08 PLANET_SPIKE_DIFF_CHANGE=1 PLANET_SPIKE_R3=1"
+run() { name=$1; shift; echo "== $name $(date +%H:%M:%S)"; cargo xtask heavy "$@" 2>&1 | grep -E "wrote|check|panick|rror" ; }
+env $R3B cargo xtask heavy $EXE box 1 87,7,90,10 $O/spot-r3b --threads 8 --check $B/S-Erosion-2-r3b/regions/alpine 2>&1 | grep -E "wrote|check|panick|rror"
+echo "== spot-r3b done $(date +%H:%M:%S)"
+for v in main r3b; do
+  if [ $v = r3b ]; then E="$R3B"; else E=""; fi
+  env $E cargo xtask heavy $EXE box 1 85,10,86,12 $O/p1s143-$v --threads 8 2>&1 | grep -E "wrote|panick|rror"
+  echo "== p1s143-$v done $(date +%H:%M:%S)"
+  env $E cargo xtask heavy $EXE box 1 83,13,84,14 $O/p2-$v --threads 8 2>&1 | grep -E "wrote|panick|rror"
+  echo "== p2-$v done $(date +%H:%M:%S)"
+  env $E cargo xtask heavy $EXE box 4 68,111,69,112 $O/p3-$v --threads 8 --seed 15 2>&1 | grep -E "wrote|panick|rror"
+  echo "== p3-$v done $(date +%H:%M:%S)"
+done
+echo ALLDONE

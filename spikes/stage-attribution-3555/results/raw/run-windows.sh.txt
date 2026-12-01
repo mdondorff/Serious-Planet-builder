@@ -1,0 +1,12 @@
+cd /c/DEV/Serious-Planet-Builder/.claude/worktrees/attr-build
+O=C:/DEV/SeriousPlanetData/tmp/stage-attr-3555
+EXE=./target/release/examples/stage_attr.exe
+R3B="PLANET_SPIKE_C2=1 PLANET_SPIKE_DINF=1 PLANET_SPIKE_DIFF=0.08 PLANET_SPIKE_DIFF_CHANGE=1 PLANET_SPIKE_R3=1"
+for v in main r3b; do
+  if [ $v = r3b ]; then E="$R3B"; else E="X=1"; fi
+  env $E cargo xtask heavy $EXE win 1 8056,8675,760,1379 84,10,86,13 $O/r1h-$v --threads 8 2>&1 | grep -E "wrote|panick|rror"
+  echo "== r1h-$v done $(date +%H:%M:%S)"
+  env $E cargo xtask heavy $EXE win 4 6600,7219,10200,10819 68,111,69,112 $O/m1-$v --threads 8 --seed 15 2>&1 | grep -E "wrote|panick|rror"
+  echo "== m1-$v done $(date +%H:%M:%S)"
+done
+echo ALLDONE
