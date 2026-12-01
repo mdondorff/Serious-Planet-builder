@@ -819,6 +819,20 @@ fn the_binomial_and_the_guard_of_the_final_routing_lift_no_cell_above_a_donor_of
 
 // spec: none (SPIKE-148)
 #[test]
+fn the_binomial_keeps_a_sea_cliff_the_ocean_floor_is_not_averaged_into_the_coast() {
+    let (w, h) = (9usize, 9usize);
+    let grid = Grid::new(w, h, 814.0);
+    let outlet: Vec<bool> = (0..w * h).map(|c| c % w < 3).collect();
+    let z0: Vec<f64> = (0..w * h).map(|c| if c % w < 3 { -4000.0 } else { 500.0 }).collect();
+    let mut z = z0.clone();
+    smooth_b121(&grid, &mut z, &outlet, &[], 0.001);
+    for y in 1..h - 1 {
+        assert!(z[y * w + 3] >= 0.75 * 500.0, "the coastal cell {y}: {} m of 500", z[y * w + 3]);
+    }
+}
+
+// spec: none (SPIKE-148)
+#[test]
 fn the_breach_bevel_holds_the_banks_of_a_breached_cell_at_a_slope_and_touches_nothing_else() {
     let (w, h) = (9usize, 7usize);
     let grid = Grid::new(w, h, 100.0);
@@ -905,6 +919,25 @@ fn the_breach_bevel_in_the_carve_is_deterministic_never_raises_and_does_nothing_
     assert!(bev.iter().all(|v| v.is_finite()));
     assert!(bev.iter().zip(&plain).any(|(a, b)| a != b), "the breach bevel changes a carve with a breach: the test can fail");
     assert!(bev.iter().sum::<f64>() < plain.iter().sum::<f64>(), "the bevel lowers banks");
+    // with no breach allowed (limit 0) no cell is lowered, so no bank is bevelled
+    let nobreach = |bb: f64| {
+        let mut z = z0.clone();
+        let p = CarveParams {
+            breach_max_m: 0.0,
+            k_dt: 0.0,
+            steps: 1,
+            reroute_every: 1,
+            defacet: Defacet { bbevel: bb, ..Defacet::default() },
+            ..CarveParams::default()
+        };
+        carve(&grid, &mut z, &outlet, &p, None, 7);
+        z
+    };
+    assert_eq!(
+        nobreach(0.3).iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        nobreach(0.0).iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        "a breach that lowers nothing bevels nothing"
+    );
     // a slope that can never bind (the cap stands far above every bank) leaves the bits of the carve as they are: the bevel acts only where its cap binds
     let steep = breaching(1.0e6);
     assert_eq!(
@@ -956,6 +989,22 @@ fn the_deposition_on_two_receivers_keeps_the_mass_is_deterministic_and_off_is_th
         assert!(gap <= 1e-6 * r.eroded.max(1.0), "{name}: eroded {} against deposited {} + exported {}", r.eroded, r.deposited, r.exported);
     }
     assert!(two.iter().zip(&plain).any(|(a, b)| a != b), "two receivers spread the load another way: the test can fail");
+    // fixed cells on the way (a run of the groove): they keep their height, what would settle on them leaves, and the ledger still closes
+    let mut fixed = vec![false; w * h];
+    for x in 10..15 {
+        fixed[8 * w + x] = true;
+        fixed[9 * w + x] = true;
+    }
+    let mut zf = carved.clone();
+    let rf = deposit_on_own_route_fixed_dinf(&grid, &mut zf, &original, 1e-3, 5, &params, true, &fixed, true);
+    assert!(
+        (rf.eroded - (rf.deposited + rf.exported)).abs() <= 1e-6 * rf.eroded.max(1.0),
+        "with fixed cells: eroded {} deposited {} exported {}",
+        rf.eroded,
+        rf.deposited,
+        rf.exported
+    );
+    assert!((0..w * h).filter(|&c| fixed[c]).all(|c| zf[c] == carved[c]), "a fixed cell keeps its height");
 }
 
 // spec: none (SPIKE-148)

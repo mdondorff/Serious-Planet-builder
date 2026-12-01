@@ -314,7 +314,8 @@ pub fn carve_rock_fixed(
             };
             // SPIKE-148: the breach bevel: the banks of the cells this round's breach lowered stand at a slope (the slot becomes a V).
             if p.defacet.bbevel > 0.0 && !round_start.is_empty() {
-                let mut cells: Vec<usize> = round_start.keys().copied().collect();
+                // only the cells the breach did lower (with a limit of 0 a cell enters the map and keeps its height: its banks are left)
+                let mut cells: Vec<usize> = round_start.iter().filter(|&(&c, &start)| z[c] < start).map(|(&c, _)| c).collect();
                 cells.sort_unstable();
                 super::defacet::bevel_cells(grid, z, &cells, &r.receiver, &roots, outlet, fixed, p.defacet.bbevel, p.epsilon, NONE);
             }

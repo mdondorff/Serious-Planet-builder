@@ -426,7 +426,7 @@ pub fn bevel_change(
 }
 
 /// The 3 x 3 binomial (1 2 1 / 2 4 2 / 1 2 1, over 16) of the heights on every cell that has all eight neighbours and is neither an outlet nor fixed (SPIKE-148, K5 band-limited to what 814 m resolves); the heights read are
-/// those at the start of the call (Jacobi). A cell never falls below `floor`; a constant surface and a plane are kept, a one-cell spike is cut to `4/16` of its height above the ground.
+/// those at the start of the call (Jacobi). A cell never falls below `floor`, and an outlet neighbour is read at `floor` at the lowest (so a sea cliff stays); a constant surface and a plane are kept, a one-cell spike is cut to `4/16` of its height above the ground.
 pub fn smooth_b121(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], floor: f64) {
     let old = z.to_vec();
     for c in 0..grid.len() {
@@ -440,7 +440,9 @@ pub fn smooth_b121(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], 
                 all = false;
                 break;
             };
-            sum += if d < 4 { 2.0 } else { 1.0 } * old[n];
+            // an outlet neighbour (the sea, a window edge) is read at `floor` at the lowest: the ocean floor of B must not be averaged into the coast (review of SPIKE-148, F1)
+            let h = if outlet[n] { old[n].max(floor) } else { old[n] };
+            sum += if d < 4 { 2.0 } else { 1.0 } * h;
         }
         if all {
             z[c] = (sum / 16.0).max(floor);
