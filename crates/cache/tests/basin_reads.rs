@@ -189,3 +189,13 @@ fn the_deepened_check_refuses_a_box_outside_the_grid() {
     let main = landscape(&pits(), 7);
     deepened_basins(&main, &main, W, H, BasinBox { x0: 4, x1: W + 5, y0: 4, y1: 100 }, 500.0);
 }
+
+// spec: TEST-181
+#[test]
+fn a_pit_of_the_reference_that_is_no_basin_still_counts_as_its_depth() {
+    // main has a 3 x 3 pit of 600 m (9 cells: no basin); the candidate widens it to 7 x 7 at 1,000 m: 400 m deeper than main's fill over the same cells, not 1,000 m
+    let main = landscape(&[(40, 40, 600.0)], 3);
+    let cand = landscape(&[(40, 40, 1000.0)], 7);
+    let d = deepened_basins(&cand, &main, W, H, boxed(), 500.0);
+    assert_eq!((d.basins, d.worst_excess), (0, 400.0));
+}

@@ -212,11 +212,11 @@ pub fn basin_reads(z: &[f64], w: usize, h: usize, b: BasinBox) -> BasinReads {
 /// The deepened-basin check: of the candidate's basins (their land cells in the box), those whose deepest depth exceeds `main`'s deepest depth over the same cells by more than `limit_m`.
 /// A basin the reference does not have reads as its whole depth. Both grids are `w` x `h`; a non-finite height of either gives NaN `worst_excess`.
 pub fn deepened_basins(cand: &[f64], main: &[f64], w: usize, h: usize, b: BasinBox, limit_m: f64) -> Deepened {
+    assert!(b.x0 <= b.x1 && b.x1 <= w && b.y0 <= b.y1 && b.y1 <= h, "a box inside the grid");
     let (dc, dm) = (fill_depths(cand, w, h), fill_depths(main, w, h));
     if dc.is_empty() || dm.is_empty() {
         return Deepened { basins: 0, worst_excess: f64::NAN };
     }
-    assert!(b.x0 <= b.x1 && b.x1 <= w && b.y0 <= b.y1 && b.y1 <= h, "a box inside the grid");
     let (label, count) = basin_labels(&dc, w, h);
     let mut top_c = vec![0.0f64; count + 1];
     let mut top_m = vec![0.0f64; count + 1];
