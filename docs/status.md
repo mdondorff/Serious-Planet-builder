@@ -9,7 +9,14 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-01)
-S-Erosion-4 closed 2026-12-01 (owner; `docs/archive/S-Erosion-4/`, the report there): E1, E2 done, E3 parked after 2 rounds (r4e leads, not r5c), E4 not run. No sprint is active; S-Erosion-5 is being drafted: K5 and K7 coupled on B + L on a spike branch, flown before any port (owner, 2026-12-01).
+S-Erosion-4 closed 2026-12-01 (owner; `docs/archive/S-Erosion-4/`, the report there): E1, E2 done, E3 parked after 2 rounds (r4e leads, not r5c), E4 not run. S-Erosion-5 is open (owner, 2026-12-01): K5 and K7 coupled on B + L on a spike branch, flown before any port: `docs/milestones/S-Erosion-5.md`.
+
+| Exit | Step | Lane |
+|---|---|---|
+| E1 | B + L reads (TEST-182): X8 by sign on B + L, the 102 m trench read, relief, GLO-30; main's values for D1 | spikes |
+| E2 | lake rims against their levels (TEST-183), spill cells excepted | crusader |
+| E3 | coupled K5-K7 round (SPIKE-148): switches now, measured rows after D1 | explorer |
+| E4 | the owner's flight on the spike build, 2026-12-05 | lead |
 
 ## Tracked
 - **S0 depends on the solve window until the window holds the place's catchment** (S-Erosion-4 E2, spikes 2026-12-01): at p3 S0 differs by 501.6 m (tile box, 592 cells) and 20.5 m (M1 window) from a converged one; windows of 1,401 cells or more agree to 0.002 m; GEN-172's window cut is not the cause (off: 501.6 m, 17.6 m). Absolute S0 reads (M1 basin depth) carry it; rows on one window compare. Package: `spikes/s0-window-dependence/results/results.md`; p1 and a fix not measured.
