@@ -1,3 +1,5 @@
+#[path = "basin_reads.rs"]
+mod basin_reads;
 #[path = "basin_table.rs"]
 mod basin_table;
 #[path = "class_inputs.rs"]

@@ -68,12 +68,20 @@ pub enum Floor {
     Sawtooth,
     /// The smooth floor plus a pyramid on the 814 m lattice (TEST-177's facet defect).
     Facet814,
+    /// A smooth valley field registered to the 814 m lattice (TEST-181): parallel valleys `FIELD_SPACING_CELLS` apart, their floors at cell centres of the 8-cell lattice at 0 degrees.
+    LatticeValleys,
 }
 
 pub const PROFILES: [Profile; 2] = [Profile::V, Profile::Round];
 pub const FLOORS: [Floor; 4] = [Floor::Smooth, Floor::Stair4, Floor::Stair8, Floor::Sawtooth];
 /// The floors X8 is calibrated on (TEST-177): the smooth floor and the facet.
 pub const FLOORS_X8: [Floor; 2] = [Floor::Smooth, Floor::Facet814];
+/// The floors the concave X8 is calibrated on (TEST-181): the smooth floor, the facet and the smooth valley field registered to the lattice.
+pub const FLOORS_X8_CONCAVE: [Floor; 3] = [Floor::Smooth, Floor::Facet814, Floor::LatticeValleys];
+/// The valley field's spacing across the valleys (cells): three lattice cells, so that every floor line of the field has the same phase of the 8-cell lattice.
+pub const FIELD_SPACING_CELLS: f64 = 24.0;
+/// The lattice cell centre in cell indices (the centre of the 8 cells 0..7): where the field's floor lines lie at 0 degrees.
+pub const CELL_CENTRE: f64 = 3.5;
 /// The floors the lattice pull is calibrated on (TEST-177): the smooth floor and the two staircases.
 pub const FLOORS_PULL: [Floor; 3] = [Floor::Smooth, Floor::Stair4, Floor::Stair8];
 
@@ -94,6 +102,7 @@ impl Floor {
             Floor::Stair8 => "stair8",
             Floor::Sawtooth => "sawtooth",
             Floor::Facet814 => "facet814",
+            Floor::LatticeValleys => "lattice-valleys",
         }
     }
 
@@ -105,6 +114,8 @@ impl Floor {
             Floor::Smooth => false,
             Floor::Stair4 | Floor::Stair8 => !lattice,
             Floor::Sawtooth | Floor::Facet814 => true,
+            // the field's floor lines are lattice lines only when the valleys run along an axis; at the other angles they cross every phase
+            Floor::LatticeValleys => (angle_deg / 90.0).fract() == 0.0,
         }
     }
 }
@@ -293,6 +304,8 @@ struct AngleFloors {
     smooth: Vec<f64>,
     stair4: Vec<f64>,
     stair8: Vec<f64>,
+    /// The distance to the nearest valley of the field (cells).
+    field: Vec<f64>,
 }
 
 impl AngleFloors {
@@ -301,7 +314,15 @@ impl AngleFloors {
         let smooth = (0..N * N).map(|c| axis.coords((c % N) as f64, (c / N) as f64).1.abs()).collect();
         let stair4 = raster_distance(&axis, &axis.raster(true));
         let stair8 = raster_distance(&axis, &axis.raster(false));
-        AngleFloors { axis, smooth, stair4, stair8 }
+        // the field's floor lines: across-coordinates `d0 + k FIELD_SPACING_CELLS`, `d0` putting a line at the lattice cell centre (phase `CELL_CENTRE` of 8) when the valleys run along x
+        let d0 = axis.nx * (CELL_CENTRE - axis.cx) + axis.ny * (CELL_CENTRE - axis.cy);
+        let field = (0..N * N)
+            .map(|c| {
+                let r = (axis.coords((c % N) as f64, (c / N) as f64).1 - d0).rem_euclid(FIELD_SPACING_CELLS);
+                r.min(FIELD_SPACING_CELLS - r)
+            })
+            .collect();
+        AngleFloors { axis, smooth, stair4, stair8, field }
     }
 }
 
@@ -312,6 +333,7 @@ pub fn floor_distance(angle_deg: f64, floor: Floor) -> Vec<f64> {
         Floor::Smooth | Floor::Sawtooth | Floor::Facet814 => af.smooth,
         Floor::Stair4 => af.stair4,
         Floor::Stair8 => af.stair8,
+        Floor::LatticeValleys => af.field,
     }
 }
 
@@ -338,6 +360,7 @@ fn build_case(af: &AngleFloors, angle_deg: f64, profile: Profile, floor: Floor, 
         Floor::Smooth | Floor::Sawtooth | Floor::Facet814 => &af.smooth,
         Floor::Stair4 => &af.stair4,
         Floor::Stair8 => &af.stair8,
+        Floor::LatticeValleys => &af.field,
     };
     let mut surface = Vec::with_capacity(N * N);
     let mut zone = Vec::with_capacity(N * N);
@@ -354,7 +377,8 @@ fn build_case(af: &AngleFloors, angle_deg: f64, profile: Profile, floor: Floor, 
             v += FACET_M * facet_tent(x) * facet_tent(y);
         }
         surface.push(v);
-        zone.push(d.abs() <= ZONE_CELLS);
+        // the field is the surface under read: no zone is left out
+        zone.push(floor != Floor::LatticeValleys && d.abs() <= ZONE_CELLS);
         let in_box = x >= BOX_MARGIN && y >= BOX_MARGIN && x < N - BOX_MARGIN && y < N - BOX_MARGIN;
         inside.push(in_box && zb > 0.0);
         along.push(s);
@@ -857,7 +881,7 @@ impl GeometricMetric for StraightRunShare {
 /// alike, where it sits on the grid does not matter. A lattice-free surface reads about 0; a surface whose kinks sit on lattice lines reads high. A flat surface (cells counted,
 /// no energy) reads 0; no cell counted, or a non-finite height under the mask, reads NaN (outside every band: a gate window that measured nothing does not pass).
 pub fn lattice_excess_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize) -> f64 {
-    lattice_excess_impl(z, w, h, mask, p, false)
+    lattice_excess_impl(z, w, h, mask, p, Sign::Both)
 }
 
 /// TEST-179's convex part of X_P: the same measure over the convex second differences only (`d < 0`: ridges, terrace edges, lips), apart from the banks of a one-cell valley floor.
@@ -865,10 +889,24 @@ pub fn lattice_excess_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize)
 /// positive second difference at its floor and a negative one at each bank, which is the trench, not a ridge. A cell whose test would need a height outside the grid or the mask is not
 /// excluded. A non-finite height poisons the reading (NaN) and zero energy reads 0, as in [`lattice_excess_at`].
 pub fn lattice_excess_convex_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize) -> f64 {
-    lattice_excess_impl(z, w, h, mask, p, true)
+    lattice_excess_impl(z, w, h, mask, p, Sign::Convex)
 }
 
-fn lattice_excess_impl(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize, convex: bool) -> f64 {
+/// TEST-181's concave part of X_P: the same measure over the concave second differences only (`d > 0`: valley floors, hollows), over the cells [`lattice_excess_at`] counts. It sees the
+/// valley floors a stage cuts along its own grid; a one-cell trench's floor counts (it is the concave part). A non-finite height poisons the reading (NaN) and zero energy reads 0.
+pub fn lattice_excess_concave_at(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize) -> f64 {
+    lattice_excess_impl(z, w, h, mask, p, Sign::Concave)
+}
+
+/// Which second differences a lattice excess counts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sign {
+    Both,
+    Convex,
+    Concave,
+}
+
+fn lattice_excess_impl(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize, sign: Sign) -> f64 {
     assert!(z.len() == w * h && mask.len() == w * h && p >= 2, "a grid of w x h cells and a period of at least 2");
     let (mut hx, mut hy) = (vec![0.0f64; p], vec![0.0f64; p]);
     let (mut counted_x, mut counted_y) = (0usize, 0usize);
@@ -878,14 +916,14 @@ fn lattice_excess_impl(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize, c
             if mask[c - 1] && mask[c] && mask[c + 1] {
                 let d = z[c + 1] - 2.0 * z[c] + z[c - 1];
                 counted_x += 1;
-                if !convex || !d.is_finite() || (d < 0.0 && !trench_bank(z, mask, c, 1, x, w)) {
+                if counts(sign, d, || trench_bank(z, mask, c, 1, x, w)) {
                     hx[x % p] += d * d;
                 }
             }
             if mask[c - w] && mask[c] && mask[c + w] {
                 let d = z[c + w] - 2.0 * z[c] + z[c - w];
                 counted_y += 1;
-                if !convex || !d.is_finite() || (d < 0.0 && !trench_bank(z, mask, c, w, y, h)) {
+                if counts(sign, d, || trench_bank(z, mask, c, w, y, h)) {
                     hy[y % p] += d * d;
                 }
             }
@@ -912,12 +950,26 @@ fn lattice_excess_impl(z: &[f64], w: usize, h: usize, mask: &[bool], p: usize, c
     }
 }
 
+/// Whether a second difference `d` counts for `sign`; a non-finite one always does (it poisons the reading). The bank test is asked only for a convex difference.
+fn counts(sign: Sign, d: f64, bank: impl FnOnce() -> bool) -> bool {
+    match sign {
+        Sign::Both => true,
+        Sign::Convex => !d.is_finite() || (d < 0.0 && !bank()),
+        Sign::Concave => !d.is_finite() || d > 0.0,
+    }
+}
+
 /// Whether the cell `c` (at index `i` of `len` along the axis whose step in `z` is `step`) is a bank of a one-cell valley floor: a neighbour along the axis is a strict local
 /// minimum along the axis. A neighbour whose own neighbour lies outside the grid or outside the mask is not tested (a cell outside the measured set does not decide a bank).
 fn trench_bank(z: &[f64], mask: &[bool], c: usize, step: usize, i: usize, len: usize) -> bool {
     let below = i >= 2 && mask[c - 2 * step] && z[c - step] < z[c] && z[c - step] < z[c - 2 * step];
     let above = i + 2 < len && mask[c + 2 * step] && z[c + step] < z[c] && z[c + step] < z[c + 2 * step];
     below || above
+}
+
+/// [`lattice_excess_concave_at`] on the harness's `N` x `N` grid.
+pub fn lattice_excess_concave(z: &[f64], mask: &[bool], p: usize) -> f64 {
+    lattice_excess_concave_at(z, N, N, mask, p)
 }
 
 /// [`lattice_excess_convex_at`] on the harness's `N` x `N` grid.
@@ -970,6 +1022,30 @@ impl GeometricMetric for X8Convex {
     }
     fn floors(&self) -> &'static [Floor] {
         &FLOORS_X8
+    }
+    fn defect_background(&self, background: &str) -> bool {
+        background == "s0"
+    }
+}
+
+/// TEST-181's X8 concave: the lattice excess at the 814 m lattice of the concave second differences only ([`lattice_excess_concave_at`]), over the same cells as X8. It sees the
+/// valley floors a stage cuts along its own grid (a smooth valley field registered to the lattice reads high) and the facet, and not the ridges. X8 reads that field above its bar, so the
+/// valley-floor part is read apart from the terrace part (X8 convex).
+pub struct X8Concave;
+
+impl GeometricMetric for X8Concave {
+    fn name(&self) -> &str {
+        "x8-concave"
+    }
+    fn band(&self) -> Option<(f64, f64)> {
+        Some((-1.0, 0.19))
+    }
+    fn measure(&self, _g: &Grid, c: &Case) -> f64 {
+        let mask: Vec<bool> = (0..N * N).map(|k| c.inside[k] && !c.zone[k]).collect();
+        lattice_excess_concave(&c.surface, &mask, SAW_PERIOD)
+    }
+    fn floors(&self) -> &'static [Floor] {
+        &FLOORS_X8_CONCAVE
     }
     fn defect_background(&self, background: &str) -> bool {
         background == "s0"
@@ -1077,9 +1153,9 @@ impl GeometricMetric for ChordLatticeShare {
     }
 }
 
-/// The entries registered under BUILD-069: each must pass its calibration (X8, TEST-177; X8 convex, TEST-179).
+/// The entries registered under BUILD-069: each must pass its calibration (X8, TEST-177; X8 convex, TEST-179; X8 concave, TEST-181).
 pub fn registered() -> Vec<Box<dyn GeometricMetric>> {
-    vec![Box::new(X8), Box::new(X8Convex)]
+    vec![Box::new(X8), Box::new(X8Convex), Box::new(X8Concave)]
 }
 
 /// The TEST-177 entries that failed their calibration or have no band: calibrated and reported, never a gate or a look column (BUILD-069). The lattice pull reads 0 on smooth

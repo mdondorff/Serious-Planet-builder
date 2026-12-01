@@ -2,14 +2,16 @@
 use planet_cache::crc32c::crc32c;
 use planet_cache::metric_calibration::{
     calibrate, for_each_case_on, judge, lattice_excess, lattice_excess_at, lattice_excess_convex, registered, unregistered, Background,
-    Calibration, Case, Floor, GeometricMetric, LatticePull, Profile, Reading, Verdict, X8Convex, ANGLES_DEG, FACET_M, FLOORS_X8, N,
-    SAW_PERIOD, X8,
+    Calibration, Case, Floor, GeometricMetric, LatticePull, Profile, Reading, Verdict, X8Concave, X8Convex, ANGLES_DEG, FACET_M, FLOORS_X8,
+    N, SAW_PERIOD, X8,
 };
 
 /// R1h's S0 crop (TEST-155's Detail).
 const S0: &[u8] = include_bytes!("support/s0-r1h-river-256.f32");
 /// Pinned CRC32C of X8 convex's readings on the fBm background.
 const X8C_FBM_CRC32C: u32 = 0x2550_a111;
+/// Pinned CRC32C of X8 concave's readings on the fBm background.
+const X8CC_FBM_CRC32C: u32 = 0x71ca_76ac;
 /// Pinned CRC32C of X8's readings on the fBm background (little-endian f64 bits).
 const X8_FBM_CRC32C: u32 = 0x3a6c_a3e8;
 
@@ -295,4 +297,105 @@ fn the_convex_excess_leaves_out_valley_floors_and_their_banks_and_keeps_ridges()
         })
         .collect();
     assert_eq!(lattice_excess_convex(&bowl, &mask, 8), 0.0);
+}
+
+// spec: TEST-181
+#[test]
+fn x8_concave_passes_its_calibration_with_a_band_of_twice_the_lattice_free_noise() {
+    let cal = read(&X8Concave, &[Background::flat(), Background::fbm(), s0()]);
+    assert_eq!(cal.verdict, Verdict::Pass, "{}", cal.table());
+    assert_eq!(cal.band, Some((-1.0, 0.19)));
+    assert!(registered().iter().any(|m| m.name() == "x8-concave"), "BUILD-069: X8 concave is registered");
+    let (mut smooth_max, mut facet_min, mut field_min, mut s0_min) = (0.0f64, f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    for r in &cal.readings {
+        match (r.background.as_str(), r.floor, r.defect) {
+            ("s0", _, _) => s0_min = s0_min.min(r.value),
+            (_, Floor::Facet814, _) => facet_min = facet_min.min(r.value),
+            (_, Floor::LatticeValleys, true) => field_min = field_min.min(r.value),
+            (_, _, false) => smooth_max = smooth_max.max(r.value),
+            _ => {}
+        }
+    }
+    // the band's rule: about twice the largest lattice-free reading of the 256 x 256 grid (0.095 on fBm)
+    assert!((0.09..0.10).contains(&smooth_max), "the lattice-free surfaces read up to {smooth_max}");
+    assert!(0.19 / smooth_max > 1.9 && 0.19 / smooth_max < 2.1, "the band is about twice the noise");
+    assert!(facet_min > 2.7, "the facet's creases are all at one phase: {facet_min}");
+    assert!(field_min > 1.3, "a valley field registered to the lattice puts its floors on one phase: {field_min}");
+    assert!(s0_min > 0.19, "S0 carries the valley floors on its cells and reads out: {s0_min}");
+    // pinned across platforms (CON-14)
+    let fbm = read(&X8Concave, &[Background::fbm()]);
+    let bits: Vec<u8> = fbm.readings.iter().flat_map(|r| r.value.to_bits().to_le_bytes()).collect();
+    assert_eq!(crc32c(&bits), X8CC_FBM_CRC32C, "X8 concave's readings on fBm");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/review/metric-calibration");
+    cal.write(&dir).expect("the table");
+}
+
+// spec: TEST-181
+#[test]
+fn x8_reads_a_smooth_valley_field_registered_to_the_lattice_above_its_bar_and_the_same_field_at_other_angles_inside_it() {
+    use planet_cache::metric_calibration::{for_each_case_on, lattice_excess_concave, SAW_PERIOD};
+    let n = planet_cache::metric_calibration::N;
+    let (mut reg, mut other) = (Vec::new(), Vec::new());
+    for_each_case_on(&[Floor::LatticeValleys], &[Background::flat(), Background::fbm()], |c| {
+        let mask: Vec<bool> = (0..n * n).map(|k| c.inside[k] && !c.zone[k]).collect();
+        assert!(c.zone.iter().all(|&z| !z), "the field is the surface under read: no zone is left out");
+        let row = (
+            lattice_excess(&c.surface, &mask, SAW_PERIOD),
+            lattice_excess_convex(&c.surface, &mask, SAW_PERIOD),
+            lattice_excess_concave(&c.surface, &mask, SAW_PERIOD),
+        );
+        if c.is_defect() {
+            assert_eq!(c.angle_deg, 0.0, "only the valleys along an axis put their floors on one phase");
+            reg.push(row);
+        } else {
+            other.push(row);
+        }
+    });
+    assert_eq!((reg.len(), other.len()), (4, 16), "two backgrounds, two profiles; one angle registered, four not");
+    let min = |v: &[(f64, f64, f64)], f: fn(&(f64, f64, f64)) -> f64| v.iter().map(f).fold(f64::INFINITY, f64::min);
+    let max = |v: &[(f64, f64, f64)], f: fn(&(f64, f64, f64)) -> f64| v.iter().map(f).fold(0.0, f64::max);
+    // X8 reads the registered field above its bar of 0.10, as both signs do; the same valleys at the other angles read at the lattice-free level
+    assert!(min(&reg, |r| r.0) > 0.9, "X8 on the registered field: {reg:?}");
+    assert!(min(&reg, |r| r.1) > 0.3, "X8 convex on the registered field: {reg:?}");
+    assert!(min(&reg, |r| r.2) > 1.3, "X8 concave on the registered field: {reg:?}");
+    assert!(
+        max(&other, |r| r.0) < 0.02 && max(&other, |r| r.1) < 0.02 && max(&other, |r| r.2) < 0.02,
+        "the field off the lattice: {other:?}"
+    );
+}
+
+// spec: TEST-181
+#[test]
+fn the_concave_excess_counts_valley_floors_and_nothing_else_and_nothing_measured_reads_nan() {
+    use planet_cache::metric_calibration::lattice_excess_concave;
+    let n = planet_cache::metric_calibration::N;
+    let mask = vec![true; n * n];
+    // a flat surface has no energy; a one-cell ridge has concave flanks at two phases 2 apart, which no adjacent pair holds together: the pair holds half
+    let flat = vec![100.0; n * n];
+    assert_eq!(lattice_excess_concave(&flat, &mask, 8), 0.0);
+    let ridge: Vec<f64> = (0..n * n).map(|k| if k % n == 57 { 105.0 } else { 100.0 }).collect();
+    let v = lattice_excess_concave(&ridge, &mask, 8);
+    assert!((v - 1.0).abs() < 1e-9, "the two flanks hold a half each: {v}");
+    // a one-cell trench: its floor is concave at one phase and its banks are not counted
+    let trench: Vec<f64> = (0..n * n).map(|k| if k % n == 100 { 90.0 } else { 100.0 }).collect();
+    assert!((lattice_excess_concave(&trench, &mask, 8) - 3.0).abs() < 1e-9, "one floor phase reads 3");
+    // a bowl is concave everywhere and reads alike at every phase
+    let bowl: Vec<f64> = (0..n * n)
+        .map(|k| {
+            let (dx, dy) = ((k % n) as f64 - 128.0, (k / n) as f64 - 128.0);
+            dx * dx + dy * dy
+        })
+        .collect();
+    assert!(lattice_excess_concave(&bowl, &mask, 8).abs() < 0.2, "a bowl has no lattice");
+    // a pure dome (convex everywhere) has no concave energy
+    let dome: Vec<f64> = bowl.iter().map(|v| -v).collect();
+    assert_eq!(lattice_excess_concave(&dome, &mask, 8), 0.0);
+    // nothing measured: an empty mask, a NaN height, a -inf height
+    assert!(lattice_excess_concave(&trench, &vec![false; n * n], 8).is_nan(), "an empty mask");
+    let mut nan = trench.clone();
+    nan[50 * n + 50] = f64::NAN;
+    assert!(lattice_excess_concave(&nan, &mask, 8).is_nan(), "a NaN height");
+    let mut inf = trench.clone();
+    inf[50 * n + 50] = f64::NEG_INFINITY;
+    assert!(lattice_excess_concave(&inf, &mask, 8).is_nan(), "a -inf height");
 }

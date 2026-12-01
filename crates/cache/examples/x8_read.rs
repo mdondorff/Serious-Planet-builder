@@ -1,8 +1,8 @@
-//! TEST-179 / S-Erosion-3 E2: reads X8 and X8 convex of a window dump (`window_dump`'s `s0.f32`, or `base.f32`) over the land cells of the box (the dump's window less its margin),
+//! TEST-179 / S-Erosion-3 E2: reads X8, X8 convex and X8 concave (TEST-181) of a window dump (`window_dump`'s `s0.f32`, or `base.f32`) over the land cells of the box (the dump's window less its margin),
 //! the sanity read of a gate window (a measure, not a gate: the gate's own rules are in the sprint file).
 //! Usage: `x8_read DIR [--file s0.f32] [--margin-cells 1600]`. `DIR/window.txt` names the L window (`L window 8160 x 8160`); the grid is little-endian f32, row-major;
 //! land is a height above 0 m; the phases are local (the origin of a dump is a multiple of 8).
-use planet_cache::metric_calibration::{lattice_excess_at, lattice_excess_convex_at};
+use planet_cache::metric_calibration::{lattice_excess_at, lattice_excess_concave_at, lattice_excess_convex_at};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -33,8 +33,9 @@ fn main() {
         .collect();
     let land = mask.iter().filter(|&&m| m).count();
     println!(
-        "{dir} {file}: {w} x {h}, margin {margin}, land cells {land}: X8 {:.4}, X8 convex {:.4}",
+        "{dir} {file}: {w} x {h}, margin {margin}, land cells {land}: X8 {:.4}, X8 convex {:.4}, X8 concave {:.4}",
         lattice_excess_at(&z, w, h, &mask, 8),
-        lattice_excess_convex_at(&z, w, h, &mask, 8)
+        lattice_excess_convex_at(&z, w, h, &mask, 8),
+        lattice_excess_concave_at(&z, w, h, &mask, 8)
     );
 }
