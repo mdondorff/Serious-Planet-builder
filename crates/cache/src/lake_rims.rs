@@ -40,7 +40,8 @@ pub struct RimLake {
     pub spill: Option<(i64, i64)>,
 }
 
-/// The rim lakes of a basin table: the spill H1 cell is read from the global cell id (row in the high half, column in the low half) of a lake that overflows only.
+/// The rim lakes of a basin table: the spill H1 cell is read from the global cell id (row in the high half, column in the low half) of a lake that overflows only. That is the id of the plane grid of a region
+/// bake (`Grid::with_origin`, the face's own H1 coordinates); a compact cube grid files another id and is not read here.
 pub fn rim_lakes(lakes: &[Lake]) -> Vec<RimLake> {
     lakes
         .iter()

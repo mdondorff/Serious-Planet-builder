@@ -205,3 +205,24 @@ fn a_baked_commit_whose_lake_floats_on_a_hill_fails_with_the_lake_id_and_the_dep
     let e = r.check().unwrap_err();
     assert!(e.contains(&format!("lake {}", lake().id)), "{e}");
 }
+
+// spec: TEST-183
+#[test]
+fn a_tile_the_commit_lacks_inside_the_box_reads_as_no_height_and_no_water() {
+    use crate::l_writer::{bake_tiles, base, lakes, spec, tiles, world, Dir, Feed};
+    use planet_cache::lake_read::CommitLakes;
+    use planet_cache::lake_rims::commit_rims;
+    use planet_cache::pack::TileStore;
+    use planet_core::Face;
+    use std::sync::Arc;
+    // The lake lies in tile (3, 3); the commit holds eight of the nine tiles, without (2, 2), and the read is given all nine.
+    let (d, w) = (Dir::new("lake-rims-missing"), world());
+    let held: Vec<_> = tiles().into_iter().filter(|t| (t.ti, t.tj) != (2, 2)).collect();
+    let c = bake_tiles(&d, &w, spec(7), &Feed(true), &lakes(), 2, &held).expect("the bake");
+    let store = Arc::new(TileStore::open(d.path(), w.params()).unwrap());
+    let l = CommitLakes::new(store, Arc::new(w), c, 4).expect("the lakes of the commit");
+    let missing = commit_rims(&l, &base, Face(2), &tiles(), 8).expect("the read of nine tiles");
+    let eight = commit_rims(&l, &base, Face(2), &held, 8).expect("the read of eight tiles");
+    assert_eq!(missing, eight, "the absent tile adds nothing to the read");
+    assert!(missing.lakes == 1 && missing.violations.len() == 1, "{missing:?}");
+}
