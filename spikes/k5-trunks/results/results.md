@@ -13,7 +13,7 @@ Time box: 2 rounds.
 # SPIKE-147: the K5 round from r4e
 
 ## Status (2026-12-01)
-- Opened with S-Erosion-4. Until spikes' E1 lands only the read of r4e on R3b with and without `local.labels`, the design below, the operators and their tier-A tests exist; no measured row of a new lever has run.
+- Opened with S-Erosion-4. E1 landed (#1785, #1786); rounds 1 and 2 are run (below).
 - Background to check, not to trust: `docs/archive/S-Erosion-3/E3-record.md`, SPIKE-146's results (`spikes/k5-sills/results/results.md`), the lanes digest reviews of 2026-12-01.
 
 ## The read of r4e on R3b with and without `local.labels` (before any new lever)
@@ -28,8 +28,23 @@ Run 2026-12-01 on the saved row `r4e` (kappa 0.12, with the labels) against `r4e
 ## Design
 Not yet written.
 
-## Rounds
-None run.
+## Rounds (2026-12-01; windows: the E2 dumps, 8,160 x 8,160 L cells of 101.8 m, margin 200, counted box L 1600-6560; X8 by sign `x8_read`, basin reads `basin_read`, relief `measure.py`)
+| Row | X8 convex / concave M1 | R1h | R3b | M1 mean fill depth, basins > 500 m, deepening | relief p50 share M1 / R1h / R3a / R3b / F1 |
+|---|---|---|---|---|---|
+| main | 0.53 / 0.68 | 0.67 / 0.79 | 1.14 / 1.07 | 64.5 m, 152 | - |
+| r4e | 0.022 / 0.105 | 0.060 / 0.208 | 0.584 / 0.635 | 25.1 m, 4, 327 m | 0.97 / 0.96 / 0.93 / 0.96 / 0.92 |
+| r5a: r4e + tail 1 | 0.022 / 0.099 | 0.051 / 0.189 | 0.533 / 0.610 | 25.8 m, 4, 339 m | same |
+| r5b: + slope bevel 0.10 (trunk 64 cells) | 0.020 / 0.076 | 0.037 / 0.115 | 0.571 / 0.628 | 18.9 m, 2, 329 m | 0.94 / 0.96 / 0.93 / 0.96 / 0.92 |
+| r5c: tail + slope bevel | 0.014 / 0.035 | 0.029 / 0.086 | 0.508 / 0.599 | 19.8 m, 2, 336 m | 0.94 / 0.96 / 0.93 / 0.96 / 0.92 |
+| r6a: r5b + change bevel 0.2 | 0.020 / 0.076 | 0.037 / 0.114 | 0.575 / 0.631 | 18.9 m, 2, 328 m | 0.94 / 0.96 / 0.91 / 0.95 / 0.91 |
+| r6b: r5b + change bevel 0.4 | 0.020 / 0.075 | 0.036 / 0.111 | 0.582 / 0.634 | 18.9 m, 2, 328 m | 0.94 / 0.96 / 0.91 / 0.95 / 0.89 |
+| r6c: change bevel 0.3, channels of 16 cells | 0.022 / 0.103 | 0.058 / 0.204 | 0.587 / 0.636 | 25.0 m, 4, - | 0.97 / 0.96 / 0.93 / 0.95 / 0.91 |
+- Round 1 = r5a, r5b, r5c; round 2 = r6a, r6b, r6c (the time box). Bench lakes of r5c (alpine / hills / piedmont / coast): 53 / 32 / 58 / 54 (bars 96 / 66 / 124 / 114; main 48 / 33 / 62 / 57).
+- Culprit (b), the zero-flux wall at the divides: not a cause (R3b 0.6192 with the labels, 0.6189 without).
+- Culprit (a), the trunk groove: right for M1 and R1h (the slope bevel; r5c M1 0.035, R1h 0.086 concave, inside the sign gates), not for R3b (0.51-0.62 convex, 0.60-0.64 concave in every row, gates 0.30 and 0.19): R3b has no trunk to bevel, its base has no lattice (X8 0.002), so the lattice is in K5's regional change at the 814 m cell centres. The tail alone does nothing (the damping); the change bevel does nothing (a lowland cell has a drainage area over the channel threshold everywhere, so there is no bank).
+- Gates after two rounds: X8 by sign on M1 and R1h passes in the slope-bevel rows; **R3b fails every row**; relief within 10 % passes (F1 0.89-0.92 is the closest); the basin reads and the bench lakes pass.
+- Next candidates, not run (rounds used): a pre-smoothing of K5's regional change before the C2 read (a 3 x 3 binomial pass in `RegionField`), or a diffusion confined to low-relief cells; both trade relief.
+- Look (the owner's, 2026-12-05): `lanes/digest/look-S-Erosion-4-E3/` (main | r4e | r5c on the lowland pose over the piedmont box, the close pose, spot 3555, the alpine bench poses and the stage sheets of M1's p3 and the R1h places). In the lowland pose the hills read flatter than main's with a fine ripple on the slopes in r4e and r5c alike.
 
 ## Visuals
-None yet.
+The sheets and stage sheets are in `lanes/digest/look-S-Erosion-4-E3/` (outside the repository; the owner's images are in `lanes/digest/review/images/e6-r2-*`).
