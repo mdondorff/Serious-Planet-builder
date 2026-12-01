@@ -1,0 +1,9 @@
+cd /c/DEV/Serious-Planet-Builder/.claude/worktrees/great-tu-e165e9
+O=C:/DEV/SeriousPlanetData/tmp/s4-e2
+EXE=./target/release/examples/s0_window.exe
+RECTS="6040,7239,10200,11399 6600,7219,10200,10819 6528,6719,10656,10847"
+echo "== cut on $(date +%H:%M:%S)"
+cargo xtask heavy $EXE 4 15 6640,10800 80 $O/cut $RECTS 2>&1 | grep -E "^rect|panick|rror"
+echo "== cut off $(date +%H:%M:%S)"
+PLANET_SPIKE_NOCUT=1 cargo xtask heavy $EXE 4 15 6640,10800 80 $O/nocut $RECTS 2>&1 | grep -E "^rect|panick|rror"
+echo "== done $(date +%H:%M:%S)"
