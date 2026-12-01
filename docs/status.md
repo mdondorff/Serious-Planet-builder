@@ -9,7 +9,14 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-01)
-S-Erosion-3 closed 2026-12-01 (owner; `docs/archive/S-Erosion-3/`, the report there): E1, E2, E5 done, E3 parked after 2 rounds (r4e leads), E4 not run. S-Erosion-4 opens next on O2 from r4e (owner, 2026-12-01).
+S-Erosion-3 closed 2026-12-01 (owner; `docs/archive/S-Erosion-3/`, the report there): E1, E2, E5 done, E3 parked after 2 rounds (r4e leads), E4 not run. S-Erosion-4 is open on O2 from r4e (owner, 2026-12-01): `docs/milestones/S-Erosion-4.md`.
+
+| Exit | Step | Lane |
+|---|---|---|
+| E1 | gate corrections: basin reads over all land, the X8 valley-floor case (TEST-181) | spikes |
+| E2 | S0's window dependence, 30 minutes | spikes |
+| E3 | K5 round from r4e (SPIKE-147), after E1 | explorer |
+| E4 | promote the pick (GEN-200..202), after the look and D2 | explorer |
 
 ## Tracked
 - **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill hit on main 8d870687b and on #1717 under E2's five-window dumps; 72-84 s alone. Each further hit adds to the count, with no limit change. Hits: 2026-11-29 23:49, E1 prepush beside another lane's: it and `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` (same family) both at 180 s. It and `two_regions_baked_one_after_the_other...` (`lib.rs:2521`) are missing from BUILD-070's limited-thread nextest group; adding them is in side track 2 (explorer, 2026-11-29).

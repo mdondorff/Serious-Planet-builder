@@ -1,5 +1,5 @@
 # S-Erosion-4: 814 m de-faceting from r4e, gates corrected, lowland gated
-Status: draft (lead, 2026-12-01)
+Status: active (owner, 2026-12-01)
 Opened: 2026-12-01   Closes by: 2026-12-08   Owner look: 2026-12-05   R&D lane: explorer
 Objective: starting from S-Erosion-3's r4e, K5 leaves no 814 m terraces, knob lines or grid-registered valley floors on the mountain and lowland windows (M1, R1h, R3b), with relief within 10 % and no basin deeper than main's, judged on look-compare sheets with a lowland pose.
 Out of scope:
@@ -16,8 +16,9 @@ Out of scope:
 ## Decisions (at most 3 open)
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
-| D1 | E3's bars (main-anchored basin reads, X8 on R3b, the lowland pose) | accept | pauses E3 | 2026-12-01 | open |
+| D1 | E3's bars (main-anchored basin reads, X8 on R3b, the lowland pose) | accept | pauses E3 | 2026-12-01 | decided 2026-12-01 (owner) |
 | D2 | Promote E3's pick (E4) | the variant passing E3's gate and look | keep-off on main | 2026-12-08 | open |
 ## Changes
+- 2026-12-01 | Status | draft -> active; D1 accepted | owner
 ## Close
 - report: docs/milestones/S-Erosion-4-report.md; signed off: -
