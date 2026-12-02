@@ -108,3 +108,13 @@ fn the_floor_sharpness_is_zero_across_a_v_negative_across_a_round_floor_and_the_
     nan[5 * w + 5] = f64::NAN;
     assert!(floor_sharpness_at(&nan, w, h, &mask).is_nan());
 }
+
+// spec: TEST-182
+#[test]
+fn a_kink_off_the_cell_centre_reads_the_walls_rise_times_the_offset_below_zero() {
+    let (w, h) = (40usize, 40usize);
+    let mask = vec![true; w * h];
+    // a V of 12 m a cell whose kink lies half a cell below row 20: S = -12 x 0.5 = -6 on both rows beside the kink
+    let z: Vec<f64> = (0..w * h).map(|c| 500.0 + 12.0 * ((c / w) as f64 - 20.5).abs()).collect();
+    assert_eq!(floor_sharpness_at(&z, w, h, &mask), -6.0);
+}

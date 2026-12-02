@@ -1067,8 +1067,8 @@ impl GeometricMetric for X8Concave {
 
 /// TEST-182's floor sharpness: the median over the floor cells of `mask` of `S = 2 g1 - g2`, where for the grid direction of the largest `g1` (the four directions; the step is one cell, or
 /// the diagonal's two-component step) `g1` is the mean of the heights one step either side minus the cell's, and `g2` the same two steps either side. A floor cell is one whose `g1` exceeds
-/// [`FLOOR_RISE_M`] (a floor line, not a slope). `S` is 0 across a V with linear walls whatever its slope, negative across a rounded floor and positive across a groove narrower than the walls' kink
-/// (a one-cell trench); the median is the groove's excess over the walls. NaN when no floor cell is counted or a height is not finite; a cell whose two-step neighbours leave the grid is not read.
+/// [`FLOOR_RISE_M`] (a floor line, not a slope). `S` is, for a V with linear walls of `a` metres a cell, the notch minus `a` times the kink's offset from the cell centre (0 for a kink on the cell and no
+/// notch: whatever the slope); a rounded floor reads negative (about twice as much across a diagonal step as along an axis) and a groove narrower than the walls' kink positive (a one-cell trench). NaN when no floor cell is counted or a height is not finite; a cell whose two-step neighbours leave the grid is not read.
 pub fn floor_sharpness_at(z: &[f64], w: usize, h: usize, mask: &[bool]) -> f64 {
     assert!(z.len() == w * h && mask.len() == w * h, "a grid of w x h cells");
     if z.iter().any(|v| !v.is_finite()) {

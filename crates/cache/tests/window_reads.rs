@@ -76,7 +76,9 @@ fn the_rib_band_reads_a_wave_of_the_band_at_its_rms_and_nothing_outside_it() {
         let v = rms(4.0, 3.0, ax);
         assert!((v - want).abs() / want < 0.02, "a 4-cell wave of 3 m amplitude reads {v}, want {want}");
         assert!(rms(16.0, 3.0, ax) < 0.05, "a 16-cell wave is outside the band");
-        assert!(rms(1.0e9, 3.0, ax) < 0.05, "a flat ramp is outside the band");
+        assert!(rms(1.0e9, 3.0, ax) < 0.05, "an almost flat wave is outside the band");
+        let ramp: Vec<f64> = (0..N * N).map(|c| 10.0 * (if ax { c % N } else { c / N }) as f64).collect();
+        assert!(band_rms(&ramp, N, 2.5, 6.5) < 0.05, "a ramp of 10 m a cell (2,560 m over the crop) leaks less than 0.05 m into the band");
     }
     // two waves of the band add in quadrature; the mean level does not matter
     let a = wave(4.0, 3.0, true);
@@ -99,6 +101,7 @@ fn a_crop_is_centred_on_a_cell_and_refused_when_it_leaves_the_grid() {
     assert_eq!(c[0], (22 * w + 22) as f64, "the corner is the centre less half the side");
     assert!(crop_centred(&z, w, h, 100, 150, 256).is_none());
     assert!(crop_centred(&z, w, h, 150, 200, 256).is_none());
+    assert!(crop_centred(&z, w, h, usize::MAX - 5, 150, 256).is_none(), "a cell far outside must not wrap into the grid");
 }
 
 // spec: TEST-182

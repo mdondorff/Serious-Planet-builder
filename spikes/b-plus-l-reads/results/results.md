@@ -12,7 +12,7 @@ Decision: the reads exist (`window_read`, `bl_dump`; TEST-182) and main's table 
 - **Outside references.** `code/glo30_relief.py` (10, 2 and 1 km relief of the 22 GLO-30 samples at 100 m: `raw/glo30-relief.txt`) and `code/glo30_bands.py` (the rib bands per tile: `raw/glo30-bands.txt`; its numpy read equals `window_read` on the same crop to the digit).
 - **Correction to S-Erosion-3 E1.** `stage_attr_view ribs` divided the windowed power by n^4 x 3/8 (the energy of one 1D Hann window); the 2D window is the product, mean square (3/8)^2. Every absolute RMS of that package (the fine band 2.3 to 2.7 m, "2.72 m" B + L at the spot) reads 1.633 times too low (4.44 m); its shares, ratios and percentages, and the Decision, are unaffected (a note is added to that package).
 
-## Main's table (B + L, margin of the box = the region)
+## Main's table (B + L, the box = the region in the dump)
 | read | M1 | R1h | R3a | R3b | F1 | alpine | hills | piedmont | coast |
 |---|---|---|---|---|---|---|---|---|---|
 | X8 | 0.028 | 0.034 | 0.032 | 0.236 | 0.223 | 0.035 | 0.140 | 0.024 | 0.128 |
@@ -25,6 +25,8 @@ Decision: the reads exist (`window_read`, `bl_dump`; TEST-182) and main's table 
 | fine band at spot 3555 (m) | | | | | | 4.479 | | | |
 
 The spot's mid and coarse bands: 11.714 m and 47.790 m. X8 by sign gates: bars 0.10 (X8), 0.30 (convex), 0.19 (concave): main is inside all three on M1, R1h (concave 0.105), R3a and the alpine, piedmont boxes; outside on R3b, F1, hills, coast.
+
+Notes on the table: "margin" above is the regional solve margin, not cells of the dump around the box; F1 (box x0 = 0) and the four bench dumps (box = the whole dump) have their 10 km relief windows clipped at the dump's edge by up to 49 cells (about 6 % of a 3,072-cell box: p50 and p95 read slightly low; the bars are relative to main on the same window, the GLO-30 crops are clipped the same way). The floor sharpness of a rounded floor reads up to twice as negative across a diagonal step as along an axis, so its medians depend on the valleys' orientation as well as on their sharpness (a reported read).
 
 ## Outside references
 - 10 km relief p50 / p95 of GLO-30 plains (`raw/glo30-relief.txt`): Arkansas N33 W092 37 / 76 m, Nebraska N41 W096 81 / 118, Germany N52 E012 60 / 88, Amazon S04 W061 37 / 85, South Dakota N43 W102 138 / 204, Alaska N70 W154 31 / 42 (54 % land). Hills and mountains: Black Forest 412 / 823, Appalachia 449 / 536, Alps N47 E011 1,365 / 2,078, Himalaya 2,134 / 3,532. Main's lowland boxes (R3a 47 / 433, R3b 83 / 349, F1 66 / 205, coast 29.5 / 60) lie in the plains range at p50; R3a and R3b's p95 lie above it (hills in the box).

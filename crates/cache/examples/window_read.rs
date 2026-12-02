@@ -61,8 +61,8 @@ fn main() {
         println!("  {km} km relief ({} cells): p50 {:.3} m, p95 {:.3} m ({} samples)", r.k, r.p50, r.p95, r.samples);
     }
     if let Some((sx, sy)) = spot {
-        let (cx, cy) = (sx - origin.0, sy - origin.1);
-        match crop_centred(&z, w, h, cx, cy, 256) {
+        let crop = sx.checked_sub(origin.0).zip(sy.checked_sub(origin.1)).and_then(|(cx, cy)| crop_centred(&z, w, h, cx, cy, 256));
+        match crop {
             Some(c) => println!(
                 "  rib bands at ({sx}, {sy}) over 256 x 256: fine 2.5-6.5 cells (250-660 m) {:.3} m, mid 6.5-11 {:.3} m, coarse 11-30 {:.3} m",
                 band_rms(&c, 256, 2.5, 6.5),

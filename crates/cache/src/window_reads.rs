@@ -191,7 +191,7 @@ pub fn band_rms(z: &[f64], n: usize, lo: f64, hi: f64) -> f64 {
 
 /// The `n` x `n` crop of the grid centred on `(cx, cy)` (the cell `(cx - n / 2, cy - n / 2)` is its corner), or `None` when it leaves the grid.
 pub fn crop_centred(z: &[f64], w: usize, h: usize, cx: usize, cy: usize, n: usize) -> Option<Vec<f64>> {
-    if cx < n / 2 || cy < n / 2 || cx - n / 2 + n > w || cy - n / 2 + n > h {
+    if cx < n / 2 || cy < n / 2 || cx.saturating_add(n - n / 2) > w || cy.saturating_add(n - n / 2) > h {
         return None;
     }
     let (x0, y0) = (cx - n / 2, cy - n / 2);
