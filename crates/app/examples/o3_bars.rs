@@ -1,0 +1,146 @@
+//! SPIKE-149 (S-Erosion-6 D1 bars 1 to 6): the decoded surface of a bench commit under the process's `PLANET_SPIKE_O3_*` levers, as the viewer reads it (`WorldTerrain::open_commit_in_memory`, rivers off),
+//! on a few windows of 64 x 64 samples at half a local cell (about 51 m): the region's centre, the first lake found, and (where there is one) the first sea point.
+//! For each window: the heights on 1 thread and on N threads (bit equality, bar 1), the bounds of the window's cap (every sample inside, bar 3), the time per window on each (bar 6), and the heights written to
+//! `OUT/<window>.f64` with the distance in cells to the nearest lake cell (`<window>.lake` as u8, 255: none within 20) for the comparison with main's run (`o3_compare.py`: bars 4 and 5). The seams (bar 2):
+//! pairs of points 1e-9 rad apart across the first L tile edge of the region, `OUT/seam.f64`.
+//! `cargo run --release -p planet --example o3_bars -- COMMIT_DIR OUT_DIR [--seed 14] [--threads 8]`.
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use planet::worldfield::WorldTerrain;
+use planet_cache::l_writer::Commit;
+use planet_cache::regions_file::SEED_WORLD_RADIUS_M;
+use planet_core::cube::{face_to_direction, TangentWarp};
+use planet_core::{Face, Vec3};
+use planet_world_def::WorldDefinition;
+
+const WINDOW: usize = 64;
+/// Samples per local cell along an axis.
+const PER_CELL: f64 = 2.0;
+
+fn dir_of(face: Face, n: usize, x: f64, y: f64) -> Vec3 {
+    face_to_direction(&TangentWarp, face, 2.0 * x / n as f64 - 1.0, 2.0 * y / n as f64 - 1.0)
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let (commit_dir, out) = (PathBuf::from(&a[0]), PathBuf::from(&a[1]));
+    let (mut seed, mut threads) = (14u64, 8usize);
+    let mut it = a[2..].iter();
+    while let Some(k) = it.next() {
+        match k.as_str() {
+            "--seed" => seed = it.next().expect("a seed").parse().expect("a number"),
+            "--threads" => threads = it.next().expect("a count").parse().expect("a number"),
+            other => panic!("unknown argument {other}"),
+        }
+    }
+    std::fs::create_dir_all(&out).expect("the output folder");
+    let def = WorldDefinition::single_planet(SEED_WORLD_RADIUS_M, seed);
+    let commit = Commit::read(&commit_dir).expect("the commit").expect("a commit of the new chain");
+    let spec = commit.spec;
+    let (n, tile) = (spec.cells as usize, spec.tile as usize);
+    let tiles: Vec<(u8, u32, u32)> = commit.tiles.keys().copied().collect();
+    let face = Face(tiles[0].0);
+    let (ti0, ti1) = (tiles.iter().map(|t| t.1).min().unwrap() as usize, tiles.iter().map(|t| t.1).max().unwrap() as usize);
+    let (tj0, tj1) = (tiles.iter().map(|t| t.2).min().unwrap() as usize, tiles.iter().map(|t| t.2).max().unwrap() as usize);
+    let (x0, x1, y0, y1) = (ti0 * tile, (ti1 + 1) * tile, tj0 * tile, (tj1 + 1) * tile);
+    let started = Instant::now();
+    let world = WorldTerrain::open_commit_in_memory(def, &commit_dir, threads).expect("the commit opens in memory");
+    println!("opened in {:.1} s; region cells x {x0}..{x1}, y {y0}..{y1} of face {}", started.elapsed().as_secs_f64(), face.0);
+    let field = world.field().expect("the height field");
+    let lakes = world.lake_masks();
+
+    // windows: the centre of the region, the first lake, the first sea point
+    let mut windows: Vec<(String, f64, f64)> = vec![("centre".into(), (x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0)];
+    if let Some(l) = lakes {
+        'scan: for j in (y0..y1).step_by(48) {
+            for i in (x0..x1).step_by(48) {
+                if matches!(l.lake_at(face, i as i64, j as i64), Ok(Some(_))) {
+                    windows.push(("lake".into(), i as f64, j as f64));
+                    break 'scan;
+                }
+            }
+        }
+    }
+    'sea: for j in (y0..y1).step_by(96) {
+        for i in (x0..x1).step_by(96) {
+            if field.height(dir_of(face, n, i as f64 + 0.5, j as f64 + 0.5)) <= 0.0 {
+                windows.push(("sea".into(), i as f64, j as f64));
+                break 'sea;
+            }
+        }
+    }
+    let half = WINDOW as f64 / PER_CELL / 2.0;
+    let mut report = String::new();
+    for (name, cx, cy) in &windows {
+        let dirs: Vec<Vec3> = (0..WINDOW * WINDOW)
+            .map(|k| dir_of(face, n, cx - half + (k % WINDOW) as f64 / PER_CELL + 0.25, cy - half + (k / WINDOW) as f64 / PER_CELL + 0.25))
+            .collect();
+        let t = Instant::now();
+        let h1 = field.heights_threaded_until(&dirs, &|| false, &1usize);
+        let ms1 = t.elapsed().as_secs_f64() * 1e3;
+        let t = Instant::now();
+        let hn = field.heights_threaded_until(&dirs, &|| false, &threads);
+        let msn = t.elapsed().as_secs_f64() * 1e3;
+        let same = h1.iter().zip(&hn).all(|(a, b)| a.to_bits() == b.to_bits());
+        // a second, fresh evaluation of one point per sample on the single-read path: incremental (batch) equals fresh (single)
+        let fresh = dirs.iter().step_by(37).zip(h1.iter().step_by(37)).all(|(d, h)| field.height(*d).to_bits() == h.to_bits());
+        let centre_dir = dir_of(face, n, *cx, *cy);
+        let radius = half * core::f64::consts::FRAC_PI_2 / n as f64 * 1.5;
+        let (lo, hi) = field.height_bounds(centre_dir, radius);
+        let inside = h1.iter().all(|h| *h >= lo - 1e-6 && *h <= hi + 1e-6);
+        let finite = h1.iter().all(|h| h.is_finite());
+        let mut bytes = Vec::with_capacity(h1.len() * 8);
+        for h in &h1 {
+            bytes.extend_from_slice(&h.to_le_bytes());
+        }
+        std::fs::write(out.join(format!("{name}.f64")), bytes).expect("the heights");
+        // the distance in cells to the nearest lake cell (255: none within 20 cells)
+        let mut lake = vec![255u8; WINDOW * WINDOW];
+        if let Some(l) = lakes {
+            let wet = |i: i64, j: i64| matches!(l.lake_at(face, i, j), Ok(Some(_)));
+            let mut memo = std::collections::HashMap::new();
+            for (k, v) in lake.iter_mut().enumerate() {
+                let (ci, cj) = ((cx - half + (k % WINDOW) as f64 / PER_CELL).floor() as i64, (cy - half + (k / WINDOW) as f64 / PER_CELL).floor() as i64);
+                let mut best = f64::INFINITY;
+                for dj in -20..=20i64 {
+                    for di in -20..=20i64 {
+                        let d = ((di * di + dj * dj) as f64).sqrt();
+                        if d < best && d <= 20.0 && *memo.entry((ci + di, cj + dj)).or_insert_with(|| wet(ci + di, cj + dj)) {
+                            best = d;
+                        }
+                    }
+                }
+                if best.is_finite() {
+                    *v = best.round() as u8;
+                }
+            }
+        }
+        std::fs::write(out.join(format!("{name}.lake")), lake).expect("the lake distances");
+        let line = format!(
+            "window {name} at cell ({cx:.0}, {cy:.0}): bit-identical on 1 and {threads} threads {same}, batch equals single reads {fresh}, all finite {finite}, bounds [{lo:.2}, {hi:.2}] hold every sample {inside}, {ms1:.0} ms on 1 thread, {msn:.0} ms on {threads} ({:.2} ms per 1000 samples on 1)",
+            ms1 / (WINDOW * WINDOW) as f64 * 1000.0
+        );
+        println!("{line}");
+        report.push_str(&line);
+        report.push('\n');
+    }
+
+    // the seams: pairs 1e-9 rad apart across the first L tile edge inside the region (the line i = (ti0 + 1) * tile), along 64 samples
+    let edge_i = ((ti0 + ti1) / 2 + 1) as f64 * tile as f64;
+    let ncells = n as f64;
+    let mut seam = Vec::new();
+    for k in 0..64 {
+        let j = (y0 + y1) as f64 / 2.0 + k as f64 * 3.1;
+        let p = dir_of(face, n, edge_i, j);
+        let t = (dir_of(face, n, edge_i + 1.0, j) - p).normalized();
+        let (a, b) = ((p + t * 1e-9).normalized(), (p - t * 1e-9).normalized());
+        let (ha, hb) = (field.height(a), field.height(b));
+        seam.extend_from_slice(&ha.to_le_bytes());
+        seam.extend_from_slice(&hb.to_le_bytes());
+    }
+    let _ = ncells;
+    std::fs::write(out.join("seam.f64"), seam).expect("the seams");
+    std::fs::write(out.join("report.txt"), report).expect("the report");
+}
