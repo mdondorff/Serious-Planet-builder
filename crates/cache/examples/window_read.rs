@@ -69,7 +69,7 @@ fn main() {
         let mut x = b.x0;
         while x + 256 <= b.x1 {
             let crop: Vec<f64> = (0..256 * 256).map(|k| z[(y + k / 256) * w + x + k % 256]).collect();
-            if crop.iter().all(|&v| v > 0.0) {
+            if crop.iter().all(|&v| v.is_finite() && v > 0.0) {
                 shares.push(axis_share(&crop, 256, 2.5, 6.5));
                 lattice.push(lattice_share(&crop, 256, 2.5, 6.5));
             }

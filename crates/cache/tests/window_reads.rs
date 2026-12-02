@@ -161,6 +161,11 @@ fn the_direction_share_reads_where_the_ribs_run_in_the_grid_frame() {
     assert!(n.iter().all(|v| (0.19..0.26).contains(v)), "{n:?}");
     // no band energy reads 0, a NaN height reads NaN
     assert_eq!(axis_share(&vec![100.0; N * N], N, 2.5, 6.5), 0.0);
+    // a constant whose mean does not divide back exactly leaves round-off of about 1e-17 m: still no direction
+    for c in [0.1, 3.3, 517.29, 1234.567] {
+        assert_eq!(axis_share(&vec![c; N * N], N, 2.5, 6.5), 0.0, "constant {c}");
+        assert_eq!(lattice_share(&vec![c; N * N], N, 2.5, 6.5), 0.0, "constant {c}");
+    }
     let mut nan = along_x.clone();
     nan[5] = f64::NAN;
     assert!(direction_shares(&nan, N, 2.5, 6.5, &[0.0], 20.0)[0].is_nan());

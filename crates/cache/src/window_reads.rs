@@ -202,7 +202,7 @@ pub fn band_rms(z: &[f64], n: usize, lo: f64, hi: f64) -> f64 {
 }
 
 /// The share of the band's windowed power (wavelengths in `[lo, hi)` cells) whose ribs run within `tol` degrees of each of `centres` (degrees in the crop's grid frame: 0 is along +x, 90 along +y, y down).
-/// A rib runs across its wave vector: direction `(-ky, kx)`, angle `atan2(kx, -ky)` mod 180. An isotropic field puts `2 tol / 180` in each window. A band without energy reads 0 in every window; NaN when a height is not finite.
+/// A rib runs across its wave vector: direction `(-ky, kx)`, angle `atan2(kx, -ky)` mod 180. An isotropic field puts `2 tol / 180` in each window. A band holding less than 1e-9 m RMS (no energy, or the round-off of a constant's mean) reads 0 in every window; NaN when a height is not finite.
 pub fn direction_shares(z: &[f64], n: usize, lo: f64, hi: f64, centres: &[f64], tol: f64) -> Vec<f64> {
     assert!(z.len() == n * n && n.is_power_of_two() && n >= 4 && lo < hi && tol > 0.0 && tol < 90.0);
     if z.iter().any(|v| !v.is_finite()) {
@@ -231,7 +231,9 @@ pub fn direction_shares(z: &[f64], n: usize, lo: f64, hi: f64, centres: &[f64], 
             }
         }
     }
-    if total <= 0.0 {
+    // a band holding less than 1e-9 m RMS (round-off of a constant's mean, not a signal) has no direction
+    let nf = n as f64;
+    if total <= 1.0e-18 * nf * nf * nf * nf * (0.375 * 0.375) {
         return vec![0.0; centres.len()];
     }
     within.iter().map(|w| w / total).collect()
