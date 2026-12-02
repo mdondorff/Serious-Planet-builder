@@ -17,10 +17,11 @@ Out of scope:
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
 | D1 | E1-E3's bars before any row | determinism (CON-14, two thread counts); seams no worse than main across tiles and a face edge; LOD-008 containment; 0 change at water masks; lake rims (TEST-183) no worse than main; decode time reported | pauses E1-E3 | 2026-12-03 | open |
-| D2 | E2's training DEMs | USGS 3DEP 1 m lidar resampled to 6 m on a few mountain tiles (GLO-30 is 30 m: no truth below 30 m); download needs the owner's yes | pauses E2 | 2026-12-03 | open |
+| D2 | E2's training DEMs | USGS 3DEP 1 m lidar resampled to 6 m on a few mountain tiles (GLO-30 is 30 m: no truth below 30 m); download needs the owner's yes | pauses E2 | 2026-12-03 | decided 2026-12-03 (owner): 3DEP 1 m, `dem/3dep-1m/` |
 | D3 | O3's next step if no upscaler wins the flight | decide at the close from the flight's findings | O3 stays open | 2026-12-09 | open |
 ## Changes
 - 2026-12-02 | Status | draft -> active | owner
 - 2026-12-02 | D3 | close O3 on a loss -> O3 stays open | owner
+- 2026-12-03 | D2 | open -> 3DEP 1 m download (public domain) | owner (in chat)
 ## Close
 - report: docs/milestones/S-Erosion-6-report.md; signed off: -
