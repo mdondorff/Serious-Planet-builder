@@ -117,6 +117,11 @@ impl CommitLakes {
         read_l_tile(&self.store, &self.world, self.commit.spec.res, &self.spec, &self.commit, id).map_err(|e| e.to_string())
     }
 
+    /// The tile store the commit is read from.
+    pub fn store(&self) -> &Arc<TileStore> {
+        &self.store
+    }
+
     /// The L tile spec of the commit (its grid names the tile and the local cells of a face).
     pub fn l_spec(&self) -> &LTileSpec {
         &self.spec

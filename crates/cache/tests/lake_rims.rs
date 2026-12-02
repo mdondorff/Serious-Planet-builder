@@ -202,6 +202,7 @@ fn a_baked_commit_whose_lake_floats_on_a_hill_fails_with_the_lake_id_and_the_dep
     assert_eq!(v.lake, lake().id);
     // The surface is 300 + 100 z with z a direction component of about -1 to 1 near the lake, plus K7's change: the whole rim is far under the level.
     assert!(v.level_m == 450.0 && v.depth_m > 100.0 && v.depth_m < 400.0 && v.under_cells == v.judged_cells, "{v:?}");
+    assert_eq!(r.under_on_channel(), 0, "a commit with no channel graph has no cell on a channel");
     let e = r.check().unwrap_err();
     assert!(e.contains(&format!("lake {}", lake().id)), "{e}");
 }
@@ -225,4 +226,53 @@ fn a_tile_the_commit_lacks_inside_the_box_reads_as_no_height_and_no_water() {
     let eight = commit_rims(&l, &base, Face(2), &held, 8).expect("the read of eight tiles");
     assert_eq!(missing, eight, "the absent tile adds nothing to the read");
     assert!(missing.lakes == 1 && missing.violations.len() == 1, "{missing:?}");
+}
+
+fn channel(points: &[(f64, f64)], q: f64) -> planet_generators::bake::k7::Channel {
+    planet_generators::bake::k7::Channel {
+        points: points.to_vec(),
+        levels: vec![0.0; points.len()],
+        q: vec![q; points.len()],
+        q_unit: planet_generators::bake::k7::QUnit::Discharge,
+    }
+}
+
+// spec: TEST-183
+#[test]
+fn the_cells_under_the_level_on_a_channel_are_split_off_and_the_bar_is_not_moved() {
+    use planet_cache::lake_rims::{lake_rims_with, ChannelReach};
+    use planet_generators::bake::k7::WidthLaw;
+    let (mut z, label) = lake_on_plain(7, 10, 10, 10, 8.0);
+    // A river runs east from the lake along row 15; the cell at its mouth and the one beside it lie on it, the cell three rows up does not.
+    z[15 * W + 20] = 90.0;
+    z[14 * W + 20] = 91.0;
+    z[12 * W + 20] = 92.0;
+    let reach = ChannelReach::new(&[channel(&[(19.0, 15.0), (30.0, 15.0)], 1.0)], &WidthLaw::STANDARD, 100.0);
+    let on = |x: i64, y: i64| reach.near(x as f64, y as f64);
+    let g = grid(&z, &label);
+    let r = lake_rims_with(&g, &[plain_lake(7)], RIM_EPSILON_M, Some(&on));
+    let v = r.violations[0];
+    assert_eq!((v.under_cells, v.under_on_channel), (3, 2), "{v:?}");
+    assert_eq!(r.under_on_channel(), 2);
+    // The bar reads all cells under: the plain read, and the read with a predicate, report the same lowest cell and the same count.
+    let plain = lake_rims(&g, &[plain_lake(7)], RIM_EPSILON_M);
+    assert_eq!(plain.violations[0].under_on_channel, 0, "no channels given: nothing is split off");
+    assert_eq!((plain.violations[0].cell, plain.violations[0].under_cells), (v.cell, v.under_cells));
+    assert_eq!((plain.lakes, plain.rim_cells, plain.margin_m), (r.lakes, r.rim_cells, r.margin_m));
+}
+
+// spec: TEST-183
+#[test]
+fn a_channel_reaches_a_cell_within_one_cell_and_half_its_trench_width_and_a_bigger_river_reaches_further() {
+    use planet_cache::lake_rims::ChannelReach;
+    use planet_generators::bake::k7::WidthLaw;
+    let small = ChannelReach::new(&[channel(&[(10.0, 10.0), (20.0, 10.0)], 1.0)], &WidthLaw::STANDARD, 100.0);
+    let big = ChannelReach::new(&[channel(&[(10.0, 10.0), (20.0, 10.0)], 10_000.0)], &WidthLaw::STANDARD, 100.0);
+    // 1 m3/s is 7.2 m wide, under the one-cell floor: the reach is 1 + 0.5 cell. 10,000 m3/s is 720 m, 7.2 cells: 1 + 3.6.
+    assert!(small.near(15.0, 11.4) && !small.near(15.0, 11.6), "a small river reaches 1.5 cells");
+    assert!(big.near(15.0, 14.5) && !big.near(15.0, 14.7), "a big river reaches 4.6 cells");
+    assert!(small.near(9.0, 10.0) && !small.near(8.0, 10.0), "past the end of the line the reach is a disc");
+    assert!(!small.near(15.0, 200.0), "far away is not on it");
+    let point = ChannelReach::new(&[channel(&[(50.0, 50.0)], 1.0)], &WidthLaw::STANDARD, 100.0);
+    assert!(point.near(50.5, 50.5) && !point.near(53.0, 50.0));
 }
