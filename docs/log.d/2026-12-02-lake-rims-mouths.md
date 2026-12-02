@@ -1,1 +1,0 @@
-- 2026-12-02 E2 follow-up (TEST-183): the lake rim read reports the cells under the level that lie on a K7 channel apart (river mouths); the bar stays on all cells; bench numbers rivers off and rivers on.

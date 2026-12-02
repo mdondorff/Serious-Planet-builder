@@ -1,5 +1,5 @@
 # S-Erosion-5 report
-Sprint: S-Erosion-5 (2026-12-01 to 2026-12-02)   Signed off: pending
+Sprint: S-Erosion-5 (2026-12-01 to 2026-12-02)   Signed off: owner, 2026-12-02 (`decision: close S-Erosion-5; open S-Erosion-6`, in chat)
 ## Exits
 | # | Item | Mode | Final state | Gate result | Record |
 |---|---|---|---|---|---|

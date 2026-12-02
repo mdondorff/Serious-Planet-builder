@@ -1,5 +1,5 @@
 # S-Erosion-5: K5 and K7 coupled on B + L, flown before any port
-Status: active (owner, 2026-12-01)
+Status: closed (owner, 2026-12-02)
 Opened: 2026-12-01   Closes by: 2026-12-08   Owner look: 2026-12-05   R&D lane: explorer
 Objective: on a spike branch from r4e, K5 band-limited to what 814 m resolves and K7 owning 250 m to 2.5 km leave B + L without 814 m lattice, 102 m one-cell trenches or comb ribs, relief and lakes kept, judged in the owner's flight.
 Out of scope:
@@ -28,4 +28,4 @@ Out of scope:
 - 2026-12-02 | E3 Gate | -> D1's bars (`S-Erosion-5/D1-bars.md`) | owner (D1)
 - 2026-12-02 | D3 | added: flag at the close | owner (in chat)
 ## Close
-- report: docs/milestones/S-Erosion-5-report.md; signed off: -
+- report: docs/milestones/S-Erosion-5-report.md; signed off: owner, 2026-12-02
