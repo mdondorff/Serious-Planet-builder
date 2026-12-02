@@ -8,18 +8,19 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-01)
-S-Erosion-4 closed 2026-12-01 (owner; `docs/archive/S-Erosion-4/`, the report there): E1, E2 done, E3 parked after 2 rounds (r4e leads, not r5c), E4 not run. S-Erosion-5 is open (owner, 2026-12-01): K5 and K7 coupled on B + L on a spike branch, flown before any port: `docs/milestones/S-Erosion-5.md`.
+## Queue (2026-12-02)
+S-Erosion-5 closed 2026-12-02 (owner; `docs/archive/S-Erosion-5/`, the report there): E1, E2 done, E3 parked after 2 rounds, E4 not run; D2 keep-off, D3 no. S-Erosion-6 is open (owner, 2026-12-02): O3 runtime upscalers on main's bakes, O7 and O5 on main: `docs/milestones/S-Erosion-6.md`.
 
 | Exit | Step | Lane |
 |---|---|---|
-| E3 | coupled K5-K7 round (SPIKE-148): two K7 fixes, then round 1 on D1's bars (`S-Erosion-5/D1-bars.md`) | explorer |
-| E3 | for E3: the fine band's direction share with a TEST-155 comb case (TEST-182 extension) | spikes |
-| E4 | the owner's flight on the spike build, 2026-12-05 | lead |
+| E1 | edge-directed read and curl warp on `spike/o3-upscale`, after D1's bars | explorer |
+| E2 | RAISR fit after D2's data answer | spikes |
+| E3 | conditioned procedural detail, then the shootout sheets and a viewer build | explorer |
+| E4 | tight LOD bounds: today's looseness read first, then the change | spikes |
+| E5 | live lake shores: the bowl mask to the lake's label, shore wake-up | crusader |
 
 ## Tracked
 - **Cut lakes and floating shores on main** (crusader E2, 2026-12-02; the O5 and O6 family; TEST-183): the lake rim read fails main on the 4-region bench (lakes under their level of lakes with a rim, rim cells under, worst depth): alpine 3 of 4, 117, 14.5 m; hills 1 of 1, 168, 46.7 m (the water ends at a straight H1-block edge, ground 105 to 150 m beyond a 150.8 m level); piedmont 2 of 2, 90, 18.9 m; coast 25 of 28, 602, 3.5 m (baked rivers off, the default). Rivers on, with the cells on a K7 channel in brackets: alpine 3 of 4, 122 (34), 14.5 m; hills 1 of 1, 201 (66), 148.4 m; piedmont 2 of 2, 40 (17), 7.4 m; coast 25 of 28, 370 (135), 3.1 m.
-- E2's "main passes it" cannot hold; the owner decides (lead's D1, by 2026-12-03). Proposed E3 lake bar: no region worse than main in cells under and worst depth, and no lake under its level that main has not.
 - **S0 depends on the solve window until the window holds the place's catchment** (S-Erosion-4 E2, spikes 2026-12-01): at p3 S0 differs by 501.6 m (tile box, 592 cells) and 20.5 m (M1 window) from a converged one; windows of 1,401 cells or more agree to 0.002 m; GEN-172's window cut is not the cause (off: 501.6 m, 17.6 m). Absolute S0 reads (M1 basin depth) carry it; rows on one window compare. Package: `spikes/s0-window-dependence/results/results.md`; p1 and a fix not measured.
 - **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill hit on main 8d870687b and on #1717 under E2's five-window dumps; 72-84 s alone. Each further hit adds to the count, with no limit change. Hits: 2026-11-29 23:49, E1 prepush beside another lane's: it and `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` (same family) both at 180 s. It and `two_regions_baked_one_after_the_other...` (`lib.rs:2521`) are missing from BUILD-070's limited-thread nextest group; adding them is in side track 2 (explorer, 2026-11-29).
 - **Editor close is slow at times** (owner, 2026-11-28, S-Region-Authoring smoke): closing the window sometimes takes a long while. Track only; no fix now. On a recurrence, note the run's command line and the seconds to exit.

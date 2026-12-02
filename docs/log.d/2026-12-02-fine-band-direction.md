@@ -1,1 +1,0 @@
-- 2026-12-02 fine-band-direction: the fine band's direction share in window_reads and window_read (lattice share, 0.324 on main at spot 3555; the axis share 0.186 passes untouched); the comb calibration fails, so it is reported with the target 0.30 (TEST-182 extension; S-Erosion-5 bar 8)
