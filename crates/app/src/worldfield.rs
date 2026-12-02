@@ -843,6 +843,8 @@ impl WorldTerrain {
             layer.lakes(planet_cache::lake_read::DEFAULT_MASK_TILES).map_err(|e| format!("--erosion: the lakes of the commit: {e}"))?,
         );
         self.lakes = Some(lakes.clone());
+        // SPIKE-149: the O3 levers fade to main's read across a halo outside the lakes' water.
+        planet_generators::o3::set_lake_mask(Some(lakes.clone()));
         // The rivers end at the lakes' water (REND-065).
         if let (Some(r), Some(l)) = (self.rivers.take(), Some(lakes)) {
             let r = Arc::try_unwrap(r).map_err(|_| "--erosion: the river source is shared before the world is built".to_string())?;
@@ -1016,6 +1018,8 @@ impl WorldTerrain {
         let lakes = Arc::new(crate::multiregion::MultiLakes::new(lakes)?);
         world.rivers =
             if readers.is_empty() { None } else { Some(Arc::new(crate::rivers::ReaderRiverSource::join(readers, Some(lakes.clone()))?)) };
+        // SPIKE-149: the O3 levers fade to main's read across a halo outside the lakes' water.
+        planet_generators::o3::set_lake_mask(Some(lakes.clone()));
         world.lakes = Some(lakes);
         let layer = crate::multiregion::MultiLayer::new(layers, LAYER_CACHE_TILES)?;
         let layer = planet_generators::erosion_layer::ErosionLayer::new(Arc::new(layer)).map_err(|e| format!("the regions' layer: {e}"))?;

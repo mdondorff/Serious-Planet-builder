@@ -1177,3 +1177,120 @@ fn with_every_lever_on_a_batch_is_the_single_reads_the_bounds_hold_every_read_an
     assert!(batch.iter().zip(&off_h).any(|(a, b)| a != b), "the levers change the heights");
     set_switches_for_tests(None);
 }
+
+// spec: none (SPIKE-149)
+#[test]
+fn with_every_lever_on_a_gathered_batch_over_a_blocked_source_reads_as_single_reads_and_records_no_error() {
+    // The review's blocker: the crease lever and the water halo read the base beyond the pin's centres; they must be in the batch's footprint (sparse, dense, edge and two-face batches).
+    set_switches_for_tests(Some(all_levers()));
+    let g = grid();
+    let plain_src = GridSource(&g);
+    let src = Blocked(&plain_src);
+    let l = layer(1.0, 3);
+    let mut rng = SplitMix64(44);
+    let sparse: Vec<Vec3> = (0..200).map(|_| random_dir(&mut rng)).collect();
+    let dense: Vec<Vec3> = (0..200).map(|k| at_cell(2, 100.0 + (k % 20) as f64 * 0.37, 120.0 + (k / 20) as f64 * 0.41)).collect();
+    let edge: Vec<Vec3> = (0..200).map(|k| at_cell(1, 0.2 + (k % 4) as f64 * 0.3, 20.0 + k as f64 * 1.07)).collect();
+    let across: Vec<Vec3> = (0..200).map(|k| at_cell(3, -1.5 + (k % 10) as f64 * 0.31, 60.0 + (k / 10) as f64 * 0.5)).collect();
+    for c1 in [false, true] {
+        let on = plain(&src, c1).with_layer(l.clone(), 0.0).unwrap();
+        for (name, dirs) in [("sparse", &sparse), ("dense", &dense), ("edge", &edge), ("across", &across)] {
+            let batch = on.heights(dirs);
+            for (d, h) in dirs.iter().zip(&batch) {
+                assert!(h.is_finite(), "c1 {c1} {name}: a NaN height in the batch at {d:?}");
+                assert_eq!(on.height(*d).to_bits(), h.to_bits(), "c1 {c1} {name}: a batch reads as single reads");
+            }
+            assert!(on.error().is_none(), "c1 {c1} {name}: {:?}", on.error());
+        }
+    }
+    set_switches_for_tests(None);
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn with_the_pin_off_the_bounds_hold_every_read_of_small_caps() {
+    set_switches_for_tests(Some(O3 { nopin: true, ..O3::default() }));
+    let g = grid();
+    let src = GridSource(&g);
+    let f = layered(&src, true, 1.0);
+    let mut rng = SplitMix64(45);
+    for n in 0..200 {
+        let c = random_dir(&mut rng);
+        let r = 1e-7 + rng.next_f64() * 1e-4 * (f64::from(n % 4) + 0.2);
+        let (lo, hi) = f.height_bounds(c, r);
+        for _ in 0..20 {
+            let d = offset(c, r * rng.next_f64().sqrt(), rng.next_f64() * std::f64::consts::TAU);
+            let h = f.height(d);
+            assert!(h >= lo - 1e-6 && h <= hi + 1e-6, "height {h} outside [{lo}, {hi}] in a cap of {r}");
+        }
+    }
+    set_switches_for_tests(None);
+}
+
+/// A lake mask of one disc of wet cells on a face of the synthetic layer's grid.
+struct DiscLake {
+    face: Face,
+    ci: i64,
+    cj: i64,
+    r: i64,
+}
+
+impl planet_generators::lake_water::LakeMaskSource for DiscLake {
+    fn cells(&self) -> usize {
+        LAYER_CELLS
+    }
+    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<planet_generators::lake_water::LakeCell>, ReadError> {
+        let wet = face == self.face && (i - self.ci) * (i - self.ci) + (j - self.cj) * (j - self.cj) <= self.r * self.r;
+        Ok(wet.then_some(planet_generators::lake_water::LakeCell { face: self.face, index: 0, level_m: 100.0 }))
+    }
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn the_levers_fade_to_main_across_a_halo_of_four_cells_outside_a_lake_and_are_on_beyond_ten() {
+    use planet_generators::o3::{cell_weight, HALO_CELLS};
+    // the per-cell weight: 0 in and within 5.5 cells of a wet cell, rising to 1 at 9.5, monotone with the distance
+    let wet_at = |x: i64| move |i: i64, j: i64| i <= x && j >= -100 && j <= 100;
+    let mut last = 0.0;
+    for i in 1..16i64 {
+        let w = cell_weight(&mut wet_at(0), i, 0);
+        assert!(w >= last - 1e-12, "monotone with the distance: {w} after {last} at {i}");
+        if i as f64 - 0.71 <= 5.5 {
+            assert_eq!(w, 0.0, "cell {i} is inside the halo");
+        }
+        last = w;
+    }
+    assert_eq!(cell_weight(&mut wet_at(0), 15, 0), 1.0);
+    // the field: levers off is main; on, the heights equal main's within the halo of the lake and differ beyond it
+    let g = grid();
+    let src = GridSource(&g);
+    set_switches_for_tests(Some(O3::default()));
+    let main = layered(&src, true, 1.0);
+    let (face, ci, cj) = (Face(0), 120i64, 130i64);
+    let lake: std::sync::Arc<dyn planet_generators::lake_water::LakeMaskSource + Send + Sync> =
+        std::sync::Arc::new(DiscLake { face, ci, cj, r: 3 });
+    let cell_dir =
+        |x: f64, y: f64| face_to_direction(&TangentWarp, face, 2.0 * x / LAYER_CELLS as f64 - 1.0, 2.0 * y / LAYER_CELLS as f64 - 1.0);
+    let along: Vec<f64> = (0..60).map(|k| 3.0 + 0.25 * k as f64).collect();
+    let main_h: Vec<f64> = along.iter().map(|a| main.height(cell_dir(ci as f64 + 0.5 + a, cj as f64 + 0.5))).collect();
+    planet_generators::o3::set_lake_mask(Some(lake));
+    set_switches_for_tests(Some(O3 { icbi: true, warp: true, kernel4: false, nopin: true, crease_m: 5.0 }));
+    let on = layered(&src, true, 1.0);
+    let mut inside_differs = 0;
+    let mut beyond_differs = 0;
+    for (a, mh) in along.iter().zip(&main_h) {
+        let h = on.height(cell_dir(ci as f64 + 0.5 + a, cj as f64 + 0.5));
+        let dist_cells = a - 3.0;
+        if dist_cells <= HALO_CELLS {
+            if h.to_bits() != mh.to_bits() {
+                inside_differs += 1;
+            }
+        } else if dist_cells >= 8.0 && h != *mh {
+            beyond_differs += 1;
+        }
+    }
+    assert_eq!(inside_differs, 0, "within {HALO_CELLS} cells of the lake every lever is faded: the height is main's, bit for bit");
+    assert!(beyond_differs > 10, "beyond the halo the levers act ({beyond_differs} of the samples differ)");
+    planet_generators::o3::set_lake_mask(None);
+    set_switches_for_tests(None);
+}

@@ -32,6 +32,25 @@ thread_local! {
     static PIN_MEMO: std::cell::RefCell<PinMemo> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
 }
 
+thread_local! {
+    /// SPIKE-149: the water halo's per-cell memo of this thread (see [`ErosionField::water_weight`]).
+    static WATER: std::cell::RefCell<WaterMemo> = std::cell::RefCell::new(WaterMemo::default());
+}
+
+/// The water memo: valid for one field id and one lake-mask epoch.
+#[derive(Default)]
+struct WaterMemo {
+    key: (u64, u64),
+    weight: std::collections::HashMap<(u8, i32, i32), f32>,
+    wet: std::collections::HashMap<(u8, i32, i32), bool>,
+    elevation: std::collections::HashMap<(u8, i32, i32), f32>,
+}
+
+/// The most cells a thread keeps in each water memo before it starts over.
+const WATER_MEMO_CAP: usize = 1 << 21;
+/// A cell whose ground stands this far above the sea has no ocean within the halo's search (the ocean's wetness is not searched from it).
+const OCEAN_SKIP_M: f64 = 800.0;
+
 /// The field's id and the detail at the cells `(face, i, j)` of its centres.
 type PinMemo = (u64, std::collections::HashMap<(u8, u32, u32), f64>);
 
@@ -449,6 +468,7 @@ impl ErosionField<'_> {
             lo.abs().max(hi.abs())
         });
         layer
+            + crate::o3::switches().crease_m
             + match &self.relief_channels {
                 None => today,
                 // `m + k (e - m) + k detail = (1 - k) m + k (e + detail)`: with `|e + detail|` inside `today` and `k`, `m` inside the channels' planet range, `|1 - k| m + k today`.
@@ -531,6 +551,22 @@ impl ErosionField<'_> {
 }
 
 impl ErosionField<'_> {
+    /// SPIKE-149: the layer's change at `dir` with the O3 reads (the edge-directed or 4-cell read and the warped lookup of E1 and E3), blended with main's read by the water weight `w`.
+    fn layer_change(&self, layer: &crate::erosion_layer::ErosionLayer, sea: f64, dir: Vec3, e: f64, w: f64) -> Result<f64, String> {
+        let o3 = crate::o3::switches();
+        if !(o3.icbi || o3.kernel4 || o3.warp) {
+            return layer.change_at(dir);
+        }
+        let main = layer.change_main(dir)?;
+        if w <= 0.0 {
+            return Ok(main);
+        }
+        // E1: the lookup direction is warped, 0 at the sea and across the water halo
+        let look = if o3.warp { crate::o3::warp_direction(dir, self.radius_m, crate::erosion_layer::coast_fade(e, sea) * w) } else { dir };
+        let lever = layer.change_at(look)?;
+        Ok(if w >= 1.0 { lever } else { main + w * (lever - main) })
+    }
+
     /// [`HeightField::height`] reading the lattice through `src`.
     fn height_via(&self, src: &dyn LatticeSource, dir: Vec3) -> f64 {
         self.height_via_c(src, dir, false)
@@ -538,35 +574,185 @@ impl ErosionField<'_> {
 
     fn height_via_c(&self, src: &dyn LatticeSource, dir: Vec3, cached: bool) -> f64 {
         let (e, detail) = self.detail_via_c(src, dir, cached);
+        let o3 = crate::o3::switches();
+        // SPIKE-149 (D1 bar 4): the weight of the levers: 0 within the water halo (main's read), 1 away from water.
+        let w = if o3.is_off() || self.layer.is_none() { 1.0 } else { self.water_weight(src, dir, e, cached) };
         // GEN-187 (ADR 0122 point 1): where the layer is read the detail is pinned to the stored samples: minus its bilinear interpolant from the four
         // surrounding cell centres of the layer, so it is 0 at every centre and the ground there is the stored base plus the change.
         let detail = match &self.layer {
             None => detail,
-            // SPIKE-149 (E3): GEN-187's pin off.
-            Some(_) if crate::o3::switches().nopin => detail,
+            // SPIKE-149 (E3): GEN-187's pin off, faded back to the pin across the water halo.
+            Some(_) if o3.nopin && w >= 1.0 => detail,
             Some((layer, _)) => {
-                let stencil = layer.centres_around(dir);
-                if stencil.at_centre {
-                    0.0
+                let pinned = self.pinned_detail(src, layer, dir, detail, cached);
+                if o3.nopin {
+                    pinned + w * (detail - pinned)
                 } else {
-                    let mut interpolant = 0.0;
-                    for ((centre, w), cell) in stencil.centres.iter().zip(&stencil.cells) {
-                        if *w > 0.0 {
-                            // The centres' reads are in a gathered batch's footprint (`gather_footprint`). A centre's detail is a pure function of the field and
-                            // the cell, so this thread keeps it for the points around it (a neighbouring sample reads the same four).
-                            interpolant += w * self.centre_detail(src, *centre, *cell, cached);
-                        }
-                    }
-                    detail - interpolant
+                    pinned
                 }
             }
         };
-        let h = self.compose(dir, e, detail);
-        if crate::o3::switches().crease_m > 0.0 {
-            h + self.o3_creases(src, dir, e, cached)
+        let h = self.compose(dir, e, detail, w);
+        if o3.crease_m > 0.0 && w > 0.0 {
+            h + w * self.o3_creases(src, dir, e, cached)
         } else {
             h
         }
+    }
+
+    /// The detail pinned to the layer's stored samples (GEN-187): `detail` minus its bilinear interpolant from the four surrounding cell centres, 0 at a centre.
+    fn pinned_detail(
+        &self,
+        src: &dyn LatticeSource,
+        layer: &crate::erosion_layer::ErosionLayer,
+        dir: Vec3,
+        detail: f64,
+        cached: bool,
+    ) -> f64 {
+        let stencil = layer.centres_around(dir);
+        if stencil.at_centre {
+            return 0.0;
+        }
+        let mut interpolant = 0.0;
+        for ((centre, w), cell) in stencil.centres.iter().zip(&stencil.cells) {
+            if *w > 0.0 {
+                // The centres' reads are in a gathered batch's footprint (`gather_footprint`). A centre's detail is a pure function of the field and
+                // the cell, so this thread keeps it for the points around it (a neighbouring sample reads the same four).
+                interpolant += w * self.centre_detail(src, *centre, *cell, cached);
+            }
+        }
+        detail - interpolant
+    }
+
+    /// SPIKE-149 (D1 bar 4): the weight of the O3 levers at `dir`: a bilinear read of the per-cell weights of [`crate::o3::cell_weight`] over the four cell centres around the point, so it is 0 at
+    /// every point within [`crate::o3::HALO_CELLS`] cells of the ocean (the cell centre's ground at or under the sea level) or of a lake of the registered mask, rises to 1 within about 9.5 cells,
+    /// and is continuous. A pure function of the direction (the per-cell memo holds the same values wherever it is filled from). Away from any lake and more than [`OCEAN_SKIP_M`] above the sea it is 1.
+    fn water_weight(&self, src: &dyn LatticeSource, dir: Vec3, e: f64, cached: bool) -> f64 {
+        let Some((layer, sea)) = &self.layer else { return 1.0 };
+        let lakes = crate::o3::lake_mask();
+        if lakes.is_none() && e > *sea + OCEAN_SKIP_M {
+            return 1.0;
+        }
+        let n = lakes.as_ref().map_or(layer.cells(), |l| l.cells()) as i64;
+        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
+        let (x, y) = ((s + 1.0) * 0.5 * n as f64 - 0.5, (t + 1.0) * 0.5 * n as f64 - 0.5);
+        let (i0, j0) = (libm::floor(x), libm::floor(y));
+        let (fx, fy) = (x - i0, y - j0);
+        let (i0, j0) = (i0 as i64, j0 as i64);
+        let mut sum = 0.0;
+        for (di, dj, wt) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
+            if wt > 0.0 {
+                sum += wt * self.cell_water_weight(src, lakes.as_deref(), *sea, face, n, i0 + di, j0 + dj, cached);
+            }
+        }
+        sum
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cell_water_weight(
+        &self,
+        src: &dyn LatticeSource,
+        lakes: Option<&(dyn crate::lake_water::LakeMaskSource + Send + Sync)>,
+        sea: f64,
+        face: planet_core::Face,
+        n: i64,
+        i: i64,
+        j: i64,
+        cached: bool,
+    ) -> f64 {
+        let key = (face.0, i as i32, j as i32);
+        let memo_key = (self.id, crate::o3::lake_epoch());
+        let hit = WATER.with(|m| {
+            let m = m.borrow();
+            if m.key == memo_key {
+                m.weight.get(&key).copied()
+            } else {
+                None
+            }
+        });
+        if let Some(v) = hit {
+            return f64::from(v);
+        }
+        // the elevation of a cell's centre (memoised), and the wetness of a cell: lake of the mask, or ground at or under the sea at its centre
+        let centre_elevation = |a: i64, b: i64, this: &Self| -> f64 {
+            let k = (face.0, a as i32, b as i32);
+            if let Some(v) = WATER.with(|m| {
+                let m = m.borrow();
+                if m.key == memo_key {
+                    m.elevation.get(&k).copied()
+                } else {
+                    None
+                }
+            }) {
+                return f64::from(v);
+            }
+            let d = planet_core::cube::face_to_direction(
+                &TangentWarp,
+                face,
+                2.0 * (a as f64 + 0.5) / n as f64 - 1.0,
+                2.0 * (b as f64 + 0.5) / n as f64 - 1.0,
+            );
+            // the memo keeps f32: the value is rounded on a miss too, so a read is the same whether the memo held it or not
+            let v = f64::from(this.base_via_c(src, d, cached) as f32);
+            WATER.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.key != memo_key || m.elevation.len() >= WATER_MEMO_CAP {
+                    *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
+                }
+                m.elevation.insert(k, v as f32);
+            });
+            v
+        };
+        let mut wet = |a: i64, b: i64| -> bool {
+            if a < 0 || b < 0 || a >= n || b >= n {
+                return false;
+            }
+            let k = (face.0, a as i32, b as i32);
+            if let Some(v) = WATER.with(|m| {
+                let m = m.borrow();
+                if m.key == memo_key {
+                    m.wet.get(&k).copied()
+                } else {
+                    None
+                }
+            }) {
+                return v;
+            }
+            let lake = lakes.is_some_and(|l| matches!(l.lake_at(face, a, b), Ok(Some(_))));
+            // a cell whose centre stands high above the sea is not searched for ocean (a pure function of the cell)
+            let ocean = !lake && {
+                let el = centre_elevation(a, b, self);
+                el.is_finite() && el <= sea
+            };
+            let v = lake || ocean;
+            WATER.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.key != memo_key || m.wet.len() >= WATER_MEMO_CAP {
+                    *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
+                }
+                m.wet.insert(k, v);
+            });
+            v
+        };
+        // a cell high above the sea has no ocean near it: its weight comes from the lakes alone (cells of such a neighbourhood are never read for the ocean)
+        let skip_ocean = centre_elevation(i, j, self) > sea + OCEAN_SKIP_M;
+        let w = if skip_ocean {
+            crate::o3::cell_weight(
+                &mut |a, b| a >= 0 && b >= 0 && a < n && b < n && lakes.is_some_and(|l| matches!(l.lake_at(face, a, b), Ok(Some(_)))),
+                i,
+                j,
+            )
+        } else {
+            crate::o3::cell_weight(&mut wet, i, j)
+        };
+        WATER.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.key != memo_key || m.weight.len() >= WATER_MEMO_CAP {
+                *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
+            }
+            m.weight.insert(key, w as f32);
+        });
+        f64::from(w as f32)
     }
 
     /// SPIKE-149 (E3): GEN-109's band up to 450 m as slope- and curvature-conditioned downhill creases (see [`crate::o3`]): 0 on flat floors and at the sea.
@@ -632,8 +818,39 @@ impl ErosionField<'_> {
     /// The lattice reads of a height at `dir` for a gathered batch (GEN-020): the base and its gradient at the point and, where the detail is pinned (GEN-187), at the layer's
     /// cell centres the pin reads.
     fn gather_footprint(&self, g: &dyn LatticeSource, dir: Vec3) {
-        self.base_via(g, dir);
+        let e = self.base_via(g, dir);
         self.gradient_via(g, dir);
+        // SPIKE-149: the crease lever reads the base at `across` (any direction of the tangent plane), and the water halo reads the ground at the centres of cells within about 1.1 km:
+        // both are in the footprint (the recording source keeps no memo of its own, and the creases and the halo's weights are not evaluated here).
+        let o3 = crate::o3::switches();
+        if o3.crease_m > 0.0 {
+            let delta = self.delta();
+            let (t1, t2) = dir.tangent_basis();
+            // 32 azimuths: the 4 x 4 stencils of two reads 11 degrees apart at this radius overlap, so every direction of `across` is covered
+            for k in 0..32 {
+                let a = core::f64::consts::TAU * f64::from(k) / 32.0;
+                let v = t1 * libm::cos(a) + t2 * libm::sin(a);
+                self.base_via(g, (dir + v * delta).normalized());
+            }
+        }
+        if let (false, Some((layer, _))) = (o3.is_off(), &self.layer) {
+            let (t1, t2) = dir.tangent_basis();
+            // the halo's search reaches `HALO_SEARCH_CELLS + 1.5` layer cells from the point
+            let reach_m =
+                1.5 * (crate::o3::HALO_SEARCH_CELLS as f64 + 1.5) * self.radius_m * core::f64::consts::FRAC_PI_2 / layer.cells() as f64;
+            // a grid of reads over the disc, spaced at 0.7 of a lattice cell, so that every lattice cell the halo's cell-centre reads touch has a stencil in the footprint
+            let step_m = 0.7 * self.radius_m * core::f64::consts::FRAC_PI_2 / f64::from(self.src.res().max(1));
+            let n = ((reach_m / step_m).ceil() as i64).clamp(1, 64);
+            for a in -n..=n {
+                for b in -n..=n {
+                    let (x, y) = (a as f64 * step_m, b as f64 * step_m);
+                    if x * x + y * y <= reach_m * reach_m {
+                        self.base_via(g, (dir + (t1 * x + t2 * y) * (1.0 / self.radius_m)).normalized());
+                    }
+                }
+            }
+        }
+        let _ = e;
         if let Some((layer, _)) = &self.layer {
             let stencil = layer.centres_around(dir);
             if !stencil.at_centre {
@@ -682,7 +899,7 @@ impl ErosionField<'_> {
     }
 
     /// The height from the base elevation `e` and the detail term: the relief base, then the layer's change.
-    fn compose(&self, dir: Vec3, e: f64, detail: f64) -> f64 {
+    fn compose(&self, dir: Vec3, e: f64, detail: f64, w: f64) -> f64 {
         let base = match &self.relief_channels {
             None => e + detail,
             // GEN-099: each term one read at the point.
@@ -694,12 +911,7 @@ impl ErosionField<'_> {
         match &self.layer {
             None => base,
             // GEN-112: the layer's change, faded at the coast, added after the relief base (not scaled by `k`).
-            Some((layer, sea)) => match layer.change_at(if crate::o3::switches().warp {
-                // SPIKE-149 (E1): the lookup direction of the layer is warped, 0 at the sea.
-                crate::o3::warp_direction(dir, self.radius_m, crate::erosion_layer::coast_fade(e, *sea))
-            } else {
-                dir
-            }) {
+            Some((layer, sea)) => match self.layer_change(layer, *sea, dir, e, w) {
                 Ok(change) => base + crate::erosion_layer::coast_fade(e, *sea) * change,
                 Err(e) => {
                     self.fail_text(&e);
@@ -874,7 +1086,12 @@ impl HeightField for ErosionField<'_> {
                     Some((_, _, wlo, whi)) => (wlo, whi),
                     None => (-DETAIL_DOWN_M, 0.25 * AMPLITUDE_MAX_M),
                 };
-                (dlo - whi, dhi - wlo)
+                // SPIKE-149: with the pin off the detail is the unpinned one, so the interval is the union of the two (the pinned alone need not contain it).
+                if crate::o3::switches().nopin {
+                    ((dlo - whi).min(dlo), (dhi - wlo).max(dhi))
+                } else {
+                    (dlo - whi, dhi - wlo)
+                }
             }
         };
         let pad = |x: f64| 1e-6 + x.abs() * 1.2e-7;
@@ -898,7 +1115,8 @@ impl HeightField for ErosionField<'_> {
             Some((layer, sea)) => {
                 // SPIKE-149 (E1, LOD-008): the lookup is warped by up to the warp radius, so the layer is read over the cap widened by it.
                 let warp_rad = if crate::o3::switches().warp { crate::o3::WARP_MAX_M / self.radius_m } else { 0.0 };
-                let (clo, chi) = match layer.range_over_cap(centre, (angular_radius + warp_rad) * (1.0 + 1e-9)) {
+                let widened = if warp_rad > 0.0 { (angular_radius + warp_rad) * (1.0 + 1e-9) } else { angular_radius };
+                let (clo, chi) = match layer.range_over_cap(centre, widened) {
                     Ok(Some(r)) => r,
                     Ok(None) => layer.global_range(),
                     Err(e) => {

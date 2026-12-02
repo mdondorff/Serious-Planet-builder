@@ -107,6 +107,65 @@ pub fn identity() -> u64 {
     switches().identity()
 }
 
+/// The water halo (D1 bar 4): a lever's effect fades to main's read across a halo of at least [`HALO_CELLS`] layer cells (about 410 m) outside the ocean and the lakes, from 0 at
+/// [`HALO_START_CELLS`] cell centres from the nearest wet cell (4 cells and the corners' reach of a bilinear read) to 1 at [`HALO_END_CELLS`].
+pub const HALO_CELLS: f64 = 4.0;
+pub const HALO_START_CELLS: f64 = 5.5;
+pub const HALO_END_CELLS: f64 = 9.5;
+/// The search radius in cells around a cell for a wet cell.
+pub const HALO_SEARCH_CELLS: i64 = 10;
+
+static LAKE_MASK: std::sync::RwLock<Option<std::sync::Arc<dyn crate::lake_water::LakeMaskSource + Send + Sync>>> =
+    std::sync::RwLock::new(None);
+
+/// Registers the lake mask of the commit the viewer reads (the app calls it where it sets its lakes): the halo reads it. None: no lakes.
+pub fn set_lake_mask(m: Option<std::sync::Arc<dyn crate::lake_water::LakeMaskSource + Send + Sync>>) {
+    *LAKE_MASK.write().expect("the lake mask") = m;
+    LAKE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// A number that changes whenever the registered mask does: a cache of weights is valid for one epoch.
+pub fn lake_epoch() -> u64 {
+    LAKE_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+static LAKE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The registered lake mask, if any.
+pub fn lake_mask() -> Option<std::sync::Arc<dyn crate::lake_water::LakeMaskSource + Send + Sync>> {
+    LAKE_MASK.read().expect("the lake mask").clone()
+}
+
+/// The lever weight of a cell from its water: `wet(i, j)` says whether cell `(i, j)` is ocean or lake. 0 when a wet cell lies within [`HALO_START_CELLS`] (distance between centres less
+/// 0.71, the half diagonal of a cell), rising by a smoothstep to 1 at [`HALO_END_CELLS`], 1 when no wet cell lies within [`HALO_SEARCH_CELLS`]. A bilinear read of these weights at a
+/// point is 0 at every point within [`HALO_CELLS`] of a wet cell and continuous.
+pub fn cell_weight(wet: &mut dyn FnMut(i64, i64) -> bool, i: i64, j: i64) -> f64 {
+    if wet(i, j) {
+        return 0.0;
+    }
+    let mut nearest = f64::INFINITY;
+    let r = HALO_SEARCH_CELLS;
+    for dj in -r..=r {
+        for di in -r..=r {
+            let d2 = (di * di + dj * dj) as f64;
+            if d2 == 0.0 || d2 >= nearest * nearest || d2 > (r as f64 + 0.5) * (r as f64 + 0.5) {
+                continue;
+            }
+            if wet(i + di, j + dj) {
+                nearest = libm::sqrt(d2);
+                if nearest - 0.71 <= HALO_START_CELLS {
+                    return 0.0;
+                }
+            }
+        }
+    }
+    if !nearest.is_finite() {
+        return 1.0;
+    }
+    let t = ((nearest - 0.71 - HALO_START_CELLS) / (HALO_END_CELLS - HALO_START_CELLS)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// The cubic B-spline weights of the 4 samples around `t` in `[0, 1]` (between the second and third sample).
 fn bspline_weights(t: f64) -> [f64; 4] {
     let (t2, t3) = (t * t, t * t * t);
@@ -150,10 +209,14 @@ pub fn icbi_read(p: [[f64; 4]; 4], fx: f64, fy: f64) -> f64 {
     let (dx, dy) = (bil(&gx), bil(&gy));
     let norm = libm::sqrt(dx * dx + dy * dy);
     let (lo, hi) = p.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| (l.min(v), h.max(v)));
-    // A gradient under a thousandth of the stencil's range is no edge.
-    if !(norm > 1e-3 * (hi - lo).max(1e-12)) {
+    // The correction is weighted by `norm^2 / (norm^2 + eps^2)` (eps: a twentieth of the stencil's range), so it vanishes smoothly where the interpolated gradient does (no edge there: the direction
+    // of the isophote is undefined at a zero of the gradient, and a hard cut would step).
+    if !(norm > 0.0) {
         return mono;
     }
+    let eps = 0.05 * (hi - lo).max(1e-12);
+    let gate = norm * norm / (norm * norm + eps * eps);
+    let m = m * gate;
     let (ux, uy) = (-dy / norm, dx / norm);
     // the step along the isophote is half a cell, shortened so that both points stay in the cell (a plane then reads as itself: both points lie on its contour)
     let room = |x: f64, u: f64| {

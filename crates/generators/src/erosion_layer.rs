@@ -309,9 +309,19 @@ impl ErosionLayer {
     /// cross-faded with the neighbouring face's read of the same direction (weights as the bake's `change_at`: the own face 1, a neighbour `1 - smoothstep` of the distance to the edge, the
     /// sum normalised), so the two faces meet at the edge and around a corner.
     pub fn change_at(&self, d: Vec3) -> Result<f64, String> {
+        self.change_at_mode(d, true)
+    }
+
+    /// [`ErosionLayer::change_at`] as main reads it (the monotone cubic), whatever the SPIKE-149 levers: the water halo fades the levers to it.
+    pub fn change_main(&self, d: Vec3) -> Result<f64, String> {
+        self.change_at_mode(d, false)
+    }
+
+    /// The change at `d`, read with the SPIKE-149 levers (`lever`) or as main (not).
+    fn change_at_mode(&self, d: Vec3, lever: bool) -> Result<f64, String> {
         let n = self.src.grid().cells as f64;
         let (face, s, t) = direction_to_face(&TangentWarp, d);
-        let own = self.read_face(face, d)?;
+        let own = self.read_face(face, d, lever)?;
         let (x, y) = ((s + 1.0) * 0.5 * n, (t + 1.0) * 0.5 * n);
         let beyond = 1.0 + 2.0 / n;
         let neighbour = |so: f64, to: f64| direction_to_face(&TangentWarp, face_to_direction(&TangentWarp, face, so, to)).0;
@@ -323,19 +333,19 @@ impl ErosionLayer {
         let (dx, dy) = (x.min(n - x), y.min(n - y));
         if dx < EDGE_BLEND_CELLS {
             let w = weight(dx);
-            sum += w * self.read_face(neighbour(if x < n - x { -beyond } else { beyond }, t), d)?;
+            sum += w * self.read_face(neighbour(if x < n - x { -beyond } else { beyond }, t), d, lever)?;
             total += w;
         }
         if dy < EDGE_BLEND_CELLS {
             let w = weight(dy);
-            sum += w * self.read_face(neighbour(s, if y < n - y { -beyond } else { beyond }), d)?;
+            sum += w * self.read_face(neighbour(s, if y < n - y { -beyond } else { beyond }), d, lever)?;
             total += w;
         }
         Ok(sum / total)
     }
 
     /// The change of one face read at a direction on the plane of that face (a direction of a neighbouring face reads at the plane's continuation, clamped to the face's cells).
-    fn read_face(&self, face: Face, d: Vec3) -> Result<f64, String> {
+    fn read_face(&self, face: Face, d: Vec3, lever: bool) -> Result<f64, String> {
         let g = self.src.grid();
         let w = d.dot(face.normal());
         if w <= 0.0 || !w.is_finite() {
@@ -369,7 +379,9 @@ impl ErosionLayer {
         }
         // SPIKE-149: the O3 reads, behind their switches (off: GEN-188's monotone cubic).
         let o3 = crate::o3::switches();
-        Ok(if o3.kernel4 {
+        Ok(if !lever {
+            monotone_read(p, fx, fy)
+        } else if o3.kernel4 {
             crate::o3::kernel4_read(p, fx, fy)
         } else if o3.icbi {
             crate::o3::icbi_read(p, fx, fy)
