@@ -171,8 +171,9 @@ Scope: metric calibration (TEST-155, TEST-177)
 - A channel path cannot tell a smooth valley from a D8 staircase one: the steepest-descent path of a smooth valley is the staircase's cells. Read the surface.
 - A lattice excess over a zone that holds a straight valley reads the valley, not the lattice (a valley along x puts all its kink energy on one y phase): read outside the zone.
 
-## 2026-12-01 Gate statistics need a check that removing a defect cannot worsen them
+## 2026-12-01 Gate statistics need a check that removing a defect cannot worsen them, on the surface they gate
 Scope: generators (spike gates)
-- A p95 over the cells in closed basins rose when shallow basins were removed (main 584 m, r4e 722 m, while r4e's mean fill depth over land fell from 64.5 to 25.1 m and its basins deeper than 500 m from 152 to 4; TEST-181's synthetic case: 50 -> 700 m when 20 shallow pits are removed). Read basins over all land (`planet_cache::basin_reads`).
-- X8 reads a smooth valley field registered to the 814 m lattice at 0.93-1.88 (other angles 0.010-0.019): grid-registered valley floors are a lattice defect, so X8 is read by sign (convex band 0.30, concave band 0.19, TEST-181).
-- Follow-up: every new num or dom bar gets such a case before it gates (S-Erosion-3 report). Obsolete when BUILD-069's calibration asks for it.
+- A p95 over closed-basin cells rose when shallow basins went (main 584 m, r4e 722 m; r4e's mean fill depth over land 64.5 -> 25.1 m). Read basins over all land (TEST-181).
+- X8 reads a smooth valley field registered to the 814 m lattice at 0.93-1.88, so X8 is read by sign (convex 0.30, concave 0.19, TEST-181).
+- Calibrated on S0, X8 by sign and a one-cell trench read do not carry to B + L or real terrain: a 4 m facet shows on GLO-30 only from 16 m (TEST-182, 2026-12-02). Calibrate a read on the surface it gates.
+- A 2D Hann window's energy is (3/8)^2, not 3/8: S-Erosion-3 E1's absolute rib figures read 1.633 times too low; its ratios hold.

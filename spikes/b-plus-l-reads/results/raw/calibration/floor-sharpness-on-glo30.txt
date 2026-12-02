@@ -1,0 +1,8 @@
+metric floor-sharpness  band -1000 to 0
+verdict FAIL angle-invariant: a smooth valley reads outside the band (glo30 v smooth at 0 deg: 0.6102963450195489)
+a starred mark is a defect case (it must read out); an unstarred one is smooth or a shifted smooth floor
+background prof   floor                  0 deg           22.5 deg             45 deg           67.5 deg            135 deg
+glo30      v      smooth           0.6103 out         0.0957 out         0.1624 out         0.7304 out        -2.5738  in 
+glo30      v      trench1          2.0133 out*        1.4339 out*        1.9142 out*        2.0959 out*       -0.6679  in*
+glo30      round  smooth          -0.0934  in        -0.2941  in         0.0462 out         0.2517 out        -3.5593  in 
+glo30      round  trench1          2.0133 out*        1.4339 out*        1.9142 out*        2.0959 out*       -0.6679  in*

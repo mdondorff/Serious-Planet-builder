@@ -9,15 +9,16 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-01)
-S-Erosion-3 closed 2026-12-01 (owner; `docs/archive/S-Erosion-3/`, the report there): E1, E2, E5 done, E3 parked after 2 rounds (r4e leads), E4 not run. S-Erosion-4 is open on O2 from r4e (owner, 2026-12-01): `docs/milestones/S-Erosion-4.md`.
+S-Erosion-4 closed 2026-12-01 (owner; `docs/archive/S-Erosion-4/`, the report there): E1, E2 done, E3 parked after 2 rounds (r4e leads, not r5c), E4 not run. S-Erosion-5 is open (owner, 2026-12-01): K5 and K7 coupled on B + L on a spike branch, flown before any port: `docs/milestones/S-Erosion-5.md`.
 
 | Exit | Step | Lane |
 |---|---|---|
-| E3 | K5 round from r4e (SPIKE-147): measured rows may run (E1 #1785, E2 #1783 done) | explorer |
-| E4 | promote the pick (GEN-200..202), after the look and D2 | explorer |
+| E2 | lake rims against their levels (TEST-183), spill cells excepted | crusader |
+| E3 | coupled K5-K7 round (SPIKE-148): switches now, measured rows after D1 | explorer |
+| E4 | the owner's flight on the spike build, 2026-12-05 | lead |
 
 ## Tracked
-- **S0 depends on the solve window until the window holds the place's catchment** (S-Erosion-4 E2, spikes 2026-12-01): at p3 S0 differs by 501.6 m (tile box, 592 cells) and 20.5 m (M1 window) from a converged one; windows of 1,401 cells or more agree to 0.002 m; GEN-172's window cut is not the cause (off: 501.6 m, 17.6 m). Absolute S0 reads (M1 basin depth) carry it; rows on one window compare. Package: ; p1 and a fix not measured.
+- **S0 depends on the solve window until the window holds the place's catchment** (S-Erosion-4 E2, spikes 2026-12-01): at p3 S0 differs by 501.6 m (tile box, 592 cells) and 20.5 m (M1 window) from a converged one; windows of 1,401 cells or more agree to 0.002 m; GEN-172's window cut is not the cause (off: 501.6 m, 17.6 m). Absolute S0 reads (M1 basin depth) carry it; rows on one window compare. Package: `spikes/s0-window-dependence/results/results.md`; p1 and a fix not measured.
 - **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill hit on main 8d870687b and on #1717 under E2's five-window dumps; 72-84 s alone. Each further hit adds to the count, with no limit change. Hits: 2026-11-29 23:49, E1 prepush beside another lane's: it and `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` (same family) both at 180 s. It and `two_regions_baked_one_after_the_other...` (`lib.rs:2521`) are missing from BUILD-070's limited-thread nextest group; adding them is in side track 2 (explorer, 2026-11-29).
 - **Editor close is slow at times** (owner, 2026-11-28, S-Region-Authoring smoke): closing the window sometimes takes a long while. Track only; no fix now. On a recurrence, note the run's command line and the seconds to exit.
 - **Sea not meeting the coast; a coastal fade at river mouths** (owner, 2026-11-15; seen on a flight about 2026-11-13, not reported then): the sea did not start where the terrain ended. Candidate cause: the runtime fades the erosion change toward 0 within 3 m above sea level (`COAST_FADE_M`, `erosion_layer.rs`), so the drawn coast and river mouths differ from the store (adversarial review F3). Owner re-tests on a flight; the fade is decided with the next river or coast work (D-2 is parked, ADR 0129).

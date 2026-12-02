@@ -1,0 +1,36 @@
+== m1 start 00:18:00
+regional solve done (77.4 s)
+wrote final.f32, 6144 x 5376 L cells, box (576, 192) to (5536, 5152) (1431.1 s)
+== m1 done 00:41:51
+== r1h start 00:41:51
+regional solve done (57.4 s)
+wrote final.f32, 6144 x 6144 L cells, box (704, 704) to (5664, 5664) (267.8 s)
+== r1h done 00:46:19
+== f1 start 00:46:19
+regional solve done (70.1 s)
+wrote final.f32, 5376 x 5376 L cells, box (0, 288) to (4960, 5248) (261.4 s)
+== f1 done 00:50:41
+== r3b start 00:50:41
+regional solve done (62.8 s)
+wrote final.f32, 6144 x 5376 L cells, box (640, 384) to (5600, 5344) (250.4 s)
+== r3b done 00:54:52
+== r3a start 00:54:52
+thread 'main' (38216) panicked at crates\cache\examples\bl_dump.rs:60:114:
+== r3a done 00:55:14
+== alpine start 00:55:14
+regional solve done (61.3 s)
+wrote final.f32, 3072 x 3072 L cells, box (0, 0) to (3072, 3072) (139.5 s)
+== alpine done 00:57:34
+== hills start 00:57:34
+regional solve done (73.6 s)
+wrote final.f32, 3072 x 3072 L cells, box (0, 0) to (3072, 3072) (134.5 s)
+== hills done 00:59:49
+== piedmont start 00:59:49
+regional solve done (61.1 s)
+wrote final.f32, 3072 x 3072 L cells, box (0, 0) to (3072, 3072) (147.2 s)
+== piedmont done 01:02:16
+== coast start 01:02:16
+regional solve done (38.3 s)
+wrote final.f32, 3072 x 3072 L cells, box (0, 0) to (3072, 3072) (91.5 s)
+== coast done 01:03:48
+ALLDONE

@@ -1,0 +1,6 @@
+C:/DEV/SeriousPlanetData/tmp/explorer-e2/main-m1 s0.f32: 8160 x 8160, origin (51200, 80000), box (1600, 1600) to (6560, 6560), land cells 24601600
+  X8 0.6097, X8 convex 0.5323, X8 concave 0.6750
+  floor sharpness (median S over the box's floor cells, TEST-182): -10.424 m
+  10 km relief (98 cells): p50 2398.526 m, p95 3045.593 m (3514515 samples)
+  2 km relief (20 cells): p50 734.574 m, p95 1593.857 m (3514515 samples)
+  1 km relief (10 cells): p50 367.852 m, p95 919.576 m (3514515 samples)
