@@ -91,6 +91,8 @@ fn deposit_core(
     assert!(routing.area.iter().all(|a| a.is_finite() && *a >= 0.0), "the drainage areas are finite and not negative");
     let mut carried = vec![0.0f64; n];
     let mut ceiling = vec![f64::INFINITY; n];
+    // SPIKE-148: the volume the donors' two-receiver splits hand to a cell, taken up when the cell is visited (under its final ceiling), so the cell's own eroded column is read from its carved height
+    let mut pending = if second && !cube { vec![0.0f64; n] } else { Vec::new() };
     let mut report = DepositReport { eroded: 0.0, deposited: 0.0, exported: 0.0, exported_to_fixed: 0.0 };
     // SPIKE-148: what a cell passes on goes to two receivers (the D-infinity facet's, in the cell's own catchment) where the second one is downstream in the order (it is visited after the cell, so it still collects); the
     // settling stays on the D8 route.
@@ -164,26 +166,26 @@ fn deposit_core(
             report.exported_to_fixed += rise * ca;
             rise = 0.0;
         }
+        if !pending.is_empty() && pending[p] > 0.0 {
+            let extra = pending[p] / ca;
+            let take = extra.min((ceiling[p] - zp - rise).max(0.0));
+            rise += take;
+            load += (extra - take) * ca;
+        }
         let (q2, w2, _) = if sec.is_empty() { (u32::MAX, 0.0, 1.0) } else { sec[p] };
         let two = q2 != u32::MAX && pos[q2 as usize] < pos[p];
-        // SPIKE-148 (S-Erosion-5, review): with two receivers the rise settles half on the cell and a quarter on each of its two receivers, each held under the ceiling (the cell's own final height and the
-        // lowest final height of the receiver's other donors); what a receiver cannot take (an outlet, a fixed cell, no room under the ceiling) moves on with the load, so the ledger closes.
+        // SPIKE-148 (S-Erosion-5, review): with two receivers the rise settles half on the cell and a quarter on each of its two receivers; a receiver takes its quarter up when it is visited, under its final
+        // ceiling (so it never ends above a donor), what it cannot take moves on with its load, and an outlet or a fixed receiver's quarter moves on with the donor's load: the ledger closes.
         if two && rise > 0.0 && !(!fixed.is_empty() && fixed[p]) {
             let keep = 0.5 * rise;
-            let each = 0.5 * (rise - keep) * ca;
-            let top = zp + keep;
-            let mut placed = 0.0;
+            let each = 0.25 * rise * ca;
             for t in [r, q2 as usize] {
                 if routing.receiver[t] == NONE || (!fixed.is_empty() && fixed[t]) {
-                    continue;
+                    load += each;
+                } else {
+                    pending[t] += each;
                 }
-                let at = area_of(t);
-                let dh = (each / at).min((ceiling[t].min(top) - z[t]).max(0.0));
-                z[t] += dh;
-                placed += dh * at;
             }
-            load += 2.0 * each - placed;
-            report.deposited += placed;
             rise = keep;
         }
         z[p] = zp + rise;

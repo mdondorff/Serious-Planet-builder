@@ -1017,6 +1017,12 @@ fn the_deposition_on_two_receivers_keeps_the_mass_is_deterministic_and_off_is_th
     // the settled rise is split (half on the cell, a quarter on each receiver): the deposit is less concentrated (the sum of the squared rises is lower) for about the same volume
     let conc = |z: &[f64]| (0..w * h).map(|c| (z[c] - carved[c]).powi(2)).sum::<f64>();
     assert!(conc(&two) < conc(&plain), "the squared rises: {} with two receivers against {} with one", conc(&two), conc(&plain));
+    // the report's eroded volume is the carve's (read from the carved heights, not from heights a donor has already raised), the deposit equals the change of the heights, and no pit is made
+    let eroded_in: f64 = (0..w * h).filter(|&c| carved[c] > 0.0).map(|c| (original[c] - carved[c]).max(0.0) * 100.0 * 100.0).sum();
+    assert!((r2.eroded - eroded_in).abs() <= 1e-9 * eroded_in.max(1.0), "eroded {} against the carve's {}", r2.eroded, eroded_in);
+    let dz: f64 = (0..w * h).map(|c| (two[c] - carved[c]) * 100.0 * 100.0).sum();
+    assert!((dz - r2.deposited).abs() <= 1e-9 * r2.deposited.max(1.0), "the heights gained {dz} m3, the report says {}", r2.deposited);
+    assert!(interior_pits(&two, w, h) <= interior_pits(&carved, w, h), "the two-receiver sweep makes no pit");
     // fixed cells on the way (a run of the groove): they keep their height, what would settle on them leaves, and the ledger still closes
     let mut fixed = vec![false; w * h];
     for x in 10..15 {
