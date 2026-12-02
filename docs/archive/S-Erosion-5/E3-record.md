@@ -17,7 +17,7 @@ Mode P at its round limit. Parked on the owner's word (2026-12-02, in chat): E4 
 - With every lever off the spike build equals main bit for bit on all nine windows.
 - The comb is K7's own D8 incision (a diagnosis, unverified: incision off read share 0.296 and fine band 1.66 m; the dumps are gone). D-infinity enters only K7's target height (`carve.rs:371-383`); the incision strength reads the D8 area (Fable).
 - Bar 11 is failed by r4e already, on K5's side: the hills lake changed (rim 77 k -> 29 k cells). Candidates: C2's read ringing at the shore step (`region_bake.rs:320`), or D-infinity with diffusion reshaping the fill; not attributed.
-- Bar 12: K7's levers alone (p99 0.0205 m) fail the strict bar; Fable reads it as noise (max 3.6 m under main's 4.1 m). The area-cap row's CON-30 dependence: the local carve's catchment is bounded by the cap, not the halo (`k7.rs:852-864`).
+- Bar 12: K7's levers (p99 0.0205 m, max 14.2 m) fail; D-infinity alone (p99 0.0175 m, max 3.6 m) fails on p99, a ratio artifact in Fable's reading. The area-cap row's CON-30 dependence: the local carve's catchment is bounded by the cap, not the halo (`k7.rs:852-864`).
 - D3, the grid-relative core (D-infinity, cell-scaled widths) to main switched off: answered no (owner, 2026-12-02); main stays as it is.
 - Why park (owner, 2026-12-02): no row passes (CON-31); b121 over-blurs the lowland ridges and r4e worsens the lake rims; the 102 m gully look at close range (frame 24270) dominates, so O3 moves to a runtime decode.
 
