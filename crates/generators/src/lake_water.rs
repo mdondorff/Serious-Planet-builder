@@ -38,6 +38,11 @@ pub trait LakeMaskSource: Sync {
     fn cells(&self) -> usize;
     /// The lake whose water the mask has at local cell `(i, j)` of `face`, if any (a cell outside the face or of a tile the commit does not hold is dry).
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError>;
+    /// The lake whose bowl holds local cell `(i, j)` of `face`, if any (REND-065): its water or a cell of its basin above the water, up to the spill rim, bounded by the lake's own label. A source with no bowl
+    /// (a mask made before the bowl) answers the water: the bowl is the wet mask.
+    fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        self.lake_at(face, i, j)
+    }
 }
 
 /// The lakes of a commit as water: W is the lake's level where the mask is wet.

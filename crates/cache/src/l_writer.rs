@@ -420,6 +420,8 @@ fn status_of(lakes: &Lakes, cell: Option<usize>) -> Status {
         Status::Water(lakes.lakes[lakes.water[k].1 as usize].id)
     } else if let Ok(k) = lakes.ring.binary_search_by_key(&c, |e| e.0) {
         Status::Ring(lakes.lakes[lakes.ring[k].1 as usize].id)
+    } else if let Ok(k) = lakes.bowl.binary_search_by_key(&c, |e| e.0) {
+        Status::Bowl(lakes.lakes[lakes.bowl[k].1 as usize].id)
     } else {
         Status::Dry
     }
@@ -459,7 +461,8 @@ fn l_tile(b: &LBake, id: PassTile) -> Result<crate::pack::Record, String> {
             Err(_) => f64::NEG_INFINITY,
         };
         let labels = water_mask::lake_mask(&Window { zl: &zl, w, origin: (i0, j0), ratio }, h, t, &status, &level);
-        water_mask::encode(&labels, t).map_err(|e| format!("tile {}/{}/{}: {e}", id.face.0, id.ti, id.tj))?
+        let bowl = water_mask::lake_bowl((i0, j0), ratio, h, t, &status);
+        water_mask::encode_with_bowl(&labels, &bowl, t).map_err(|e| format!("tile {}/{}/{}: {e}", id.face.0, id.ti, id.tj))?
     } else {
         Vec::new()
     };

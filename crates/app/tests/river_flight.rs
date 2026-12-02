@@ -88,7 +88,7 @@ fn baked(tag: &str, cache_bound: usize) -> (Scratch, ReaderRiverSource, Vec<Chan
         base_id: 7,
         inputs_id: 11,
     };
-    let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new() };
+    let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
     let xy = |c: u32| (2u8, i64::from(c) % W as i64, i64::from(c) / W as i64);
     let feed = Memory(channels.clone());
     let zero = |_: Vec3| 0.0;

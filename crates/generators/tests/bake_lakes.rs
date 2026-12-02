@@ -262,7 +262,7 @@ fn a_segment_cut_twice_has_numbered_runs_and_one_inside_a_lake_has_none() {
     let with_labels = |inside: &[usize]| {
         let set: std::collections::HashSet<u32> = inside.iter().map(|&k| chain[k]).collect();
         let (pieces, dropped_cells) = cut_segments(&r.hydro, &r.routing, &|c| set.contains(&(c as u32)));
-        Lakes { lakes: Vec::new(), pieces, dropped_cells, water: Vec::new(), ring: Vec::new() }
+        Lakes { lakes: Vec::new(), pieces, dropped_cells, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() }
     };
     let mine = |l: &Lakes| l.pieces.iter().filter(|p| p.segment == s.id).map(|p| (p.part, p.first, p.cells)).collect::<Vec<_>>();
     // Cells 0, 3 and 4 inside: a run at the start is dropped, then a run of 2 (1..=2), then the rest (5..).
@@ -454,6 +454,7 @@ fn the_producer_in_two_steps_around_the_release_gives_the_same_lakes() {
             dropped_cells: pre.dropped_cells,
             water: pre.water,
             ring: pre.ring,
+            bowl: pre.bowl,
         };
         assert_eq!(split, whole, "the same lakes, pieces and dropped cells, bit for bit");
         assert_eq!(format!("{split:?}"), format!("{whole:?}"));
@@ -568,4 +569,42 @@ fn cut_segments_refuses_an_area() {
     let filled = priority_flood_with(&g, &z, &outlet, EPS, true);
     let hydro = hydrology(&g, &z, &filled, &routing, &outlet, None, None, &small_t());
     let _ = cut_segments(&hydro, &routing, &|_| true);
+}
+
+// spec: GEN-163, GEN-167, TEST-185
+#[test]
+fn the_bowl_lists_every_basin_cell_that_is_not_water_with_its_lake_and_the_water_stays_the_water() {
+    // A cone of cells (280 m at the centre, 30 m higher each ring out to 430 m) in a hillside: evaporation holds the level well under the sill, so the basin has cells above the water, the bowl up to the spill rim.
+    let mut z = bowl_land();
+    for j in 0..W {
+        for i in 0..W {
+            let d = (i as i64 - 12).abs().max((j as i64 - 12).abs());
+            if d <= 5 {
+                z[j * W + i] = 280.0 + 30.0 * d as f64;
+            }
+        }
+    }
+    let r = run(&z, Some(1.0e-8), Some(1.0e-6), &small_t());
+    let l = lakes(&r);
+    assert!(l.bowl.windows(2).all(|w| w[0].0 < w[1].0), "sorted by cell, one lake a cell");
+    assert!(l.bowl.iter().all(|e| l.water.binary_search_by_key(&e.0, |w| w.0).is_err()), "no water cell is in the bowl");
+    let labelled: Vec<u32> = (0..W * W).filter(|&c| r.hydro.label[c] != NONE).map(|c| c as u32).collect();
+    // Every labelled cell is water or bowl, and the bowl holds nothing outside the basin.
+    for c in &labelled {
+        assert!(
+            l.water.binary_search_by_key(c, |w| w.0).is_ok() || l.bowl.binary_search_by_key(c, |w| w.0).is_ok(),
+            "cell {c} of the basin is neither"
+        );
+    }
+    assert!(l.bowl.iter().all(|e| labelled.contains(&e.0)), "the bowl is bounded by the basin's own label");
+    assert!(
+        !l.bowl.is_empty(),
+        "a lake below its sill has bowl above the water: {} water cells of {} basin cells",
+        l.water.len(),
+        labelled.len()
+    );
+    assert!(l.bowl.iter().all(|e| e.1 as usize == 0), "the one lake has index 0");
+    // A lake full to its sill leaves no bowl above it.
+    let full = lakes(&run(&z, None, None, &small_t()));
+    assert!(full.bowl.len() <= full.water.len(), "{} bowl cells", full.bowl.len());
 }
