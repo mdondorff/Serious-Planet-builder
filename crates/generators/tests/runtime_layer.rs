@@ -990,3 +990,190 @@ fn the_pinned_detail_meets_itself_across_every_cube_edge_and_corner() {
     assert!(worst < 1e-3, "the pinned detail steps by {worst} m across a cube edge");
     assert!(on.error().is_none());
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// SPIKE-149 (S-Erosion-6 E1 and E3): the O3 runtime decode. Process-wide levers: nextest runs each test in its own process.
+
+use planet_generators::erosion_layer::monotone_read;
+use planet_generators::o3::{
+    crease_curvature_weight, crease_pattern, crease_slope_weight, icbi_read, kernel4_read, set_switches_for_tests, warp_direction,
+    warp_offset_m, O3, WARP_MAX_M,
+};
+
+fn stencil(f: &dyn Fn(f64, f64) -> f64) -> [[f64; 4]; 4] {
+    let mut p = [[0.0; 4]; 4];
+    for (r, row) in p.iter_mut().enumerate() {
+        for (c, v) in row.iter_mut().enumerate() {
+            *v = f(c as f64 - 1.0, r as f64 - 1.0);
+        }
+    }
+    p
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn the_4_cell_kernel_reproduces_a_constant_and_a_plane_smooths_a_spike_and_stays_in_the_range_of_the_cells() {
+    let flat = stencil(&|_, _| 7.5);
+    let ramp = stencil(&|x, y| 3.0 + 2.0 * x - 5.0 * y);
+    let mut rng = SplitMix64(5);
+    for _ in 0..200 {
+        let (fx, fy) = (rng.next_f64(), rng.next_f64());
+        assert!((kernel4_read(flat, fx, fy) - 7.5).abs() < 1e-12);
+        let want = 3.0 + 2.0 * fx - 5.0 * fy;
+        assert!((kernel4_read(ramp, fx, fy) - want).abs() < 1e-9, "a plane is reproduced: {} against {want}", kernel4_read(ramp, fx, fy));
+    }
+    // a spike of 36 at the cell (1, 1): its own centre reads 16 of the 36 ((1 4 1) x (1 4 1) / 36), so it is smoothed and not read bit for bit
+    let mut spike = [[0.0; 4]; 4];
+    spike[1][1] = 36.0;
+    assert!((kernel4_read(spike, 0.0, 0.0) - 16.0).abs() < 1e-12, "{}", kernel4_read(spike, 0.0, 0.0));
+    let noisy = stencil(&|x, y| libm::sin(17.0 * x + 3.0 * y) * 20.0);
+    let (lo, hi) = noisy.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| (l.min(v), h.max(v)));
+    for _ in 0..300 {
+        let v = kernel4_read(noisy, rng.next_f64(), rng.next_f64());
+        assert!(v >= lo - 1e-12 && v <= hi + 1e-12);
+    }
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn the_edge_directed_read_is_the_monotone_read_on_the_cell_lines_exact_at_the_centres_reproduces_a_plane_and_turns_along_a_diagonal_edge() {
+    let mut rng = SplitMix64(6);
+    // exact at the centres, and the monotone cubic's value on the lines (no step beside them): the correction vanishes to second order there
+    for _ in 0..200 {
+        let jitter: Vec<f64> = (0..16).map(|_| (rng.next_f64() - 0.5) * 8.0).collect();
+        let img = stencil(&|x, y| {
+            30.0 * libm::sin(2.3 * x + 0.7 * y) + 12.0 * libm::cos(1.9 * y) + jitter[((x + 1.0) + 4.0 * (y + 1.0)) as usize]
+        });
+        for (fx, fy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+            assert_eq!(icbi_read(img, fx, fy).to_bits(), monotone_read(img, fx, fy).to_bits());
+        }
+        let t = rng.next_f64();
+        assert!((icbi_read(img, t, 0.0) - monotone_read(img, t, 0.0)).abs() < 1e-12, "on a cell-centre row");
+        assert!((icbi_read(img, 0.0, t) - monotone_read(img, 0.0, t)).abs() < 1e-12, "on a cell-centre column");
+        for e in [1e-4, 1e-3] {
+            assert!((icbi_read(img, e, t) - icbi_read(img, 0.0, t)).abs() < 40.0 * 20.0 * e, "no step beside the line");
+        }
+        let (lo, hi) = img.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| (l.min(v), h.max(v)));
+        let v = icbi_read(img, rng.next_f64(), rng.next_f64());
+        assert!(v >= lo && v <= hi, "within the range of the 16 cells");
+    }
+    // a plane is reproduced
+    let ramp = stencil(&|x, y| 3.0 + 2.0 * x - 5.0 * y);
+    for _ in 0..100 {
+        let (fx, fy) = (rng.next_f64(), rng.next_f64());
+        assert!((icbi_read(ramp, fx, fy) - (3.0 + 2.0 * fx - 5.0 * fy)).abs() < 1e-9);
+    }
+    // a diagonal edge: along the contour x - y = 0.15 through the cell the directed read varies no more than the monotone cubic
+    let edge = stencil(&|x, y| 50.0 * libm::tanh(1.6 * (x - y - 0.15)));
+    let (mut dir_range, mut mono_range) = ((f64::INFINITY, f64::NEG_INFINITY), (f64::INFINITY, f64::NEG_INFINITY));
+    for k in 1..40 {
+        let s = k as f64 / 40.0;
+        let (fx, fy) = (s, s - 0.15);
+        if !(0.0..=1.0).contains(&fy) {
+            continue;
+        }
+        let (d, m) = (icbi_read(edge, fx, fy), monotone_read(edge, fx, fy));
+        dir_range = (dir_range.0.min(d), dir_range.1.max(d));
+        mono_range = (mono_range.0.min(m), mono_range.1.max(m));
+    }
+    assert!(
+        dir_range.1 - dir_range.0 <= mono_range.1 - mono_range.0 + 1e-12,
+        "along the contour the directed read varies {} m, the monotone cubic {} m",
+        dir_range.1 - dir_range.0,
+        mono_range.1 - mono_range.0
+    );
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn the_warp_is_a_tangent_displacement_below_70_m_continuous_across_cube_edges_and_zero_where_faded() {
+    let mut rng = SplitMix64(7);
+    let mut seen_max = 0.0f64;
+    for _ in 0..500 {
+        let d = random_dir(&mut rng);
+        let off = warp_offset_m(d, R, 1.0);
+        let len = off.length();
+        assert!(len < WARP_MAX_M, "the offset {len} m is under the radius");
+        assert!(off.dot(d).abs() < 1e-6 * len.max(1.0), "tangent to the sphere");
+        seen_max = seen_max.max(len);
+        assert_eq!(warp_offset_m(d, R, 1.0), off, "a pure function of the direction");
+        let half = warp_offset_m(d, R, 0.5);
+        assert!((half.length() - 0.5 * len).abs() < 1e-9, "the fade scales it");
+        assert_eq!(warp_direction(d, R, 0.0), d, "no warp where faded");
+        assert_eq!(warp_offset_m(d, R, 0.0).length(), 0.0);
+        let moved = warp_direction(d, R, 1.0);
+        assert!((moved.distance(d) * R - len).abs() < 1e-3 * len.max(1.0), "the lookup moves by the offset");
+    }
+    assert!(seen_max > 20.0, "the warp is felt: the largest of 500 is {seen_max} m");
+    // continuity across every cube edge: two points a hair apart read nearly the same offset
+    for face in 0..6u8 {
+        for k in 0..64 {
+            let (a, b) = (-1.0 + 2.0 * k as f64 / 63.0, 1.0);
+            let p = face_to_direction(&TangentWarp, Face(face), a, b);
+            let q = face_to_direction(&TangentWarp, Face(face), a, b + 1e-10);
+            assert!((warp_offset_m(p, R, 1.0) - warp_offset_m(q, R, 1.0)).length() < 1e-3, "no step across the edge of face {face}");
+        }
+    }
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn the_crease_weights_are_zero_on_flat_floors_follow_the_curvature_and_the_pattern_is_bounded_and_continuous() {
+    assert_eq!(crease_slope_weight(0.0), 0.0);
+    assert_eq!(crease_slope_weight(0.10), 0.0);
+    assert_eq!(crease_slope_weight(0.35), 1.0);
+    assert!(crease_slope_weight(0.2) > 0.0 && crease_slope_weight(0.2) < 1.0);
+    assert!(crease_curvature_weight(-5.0) < crease_curvature_weight(0.0) && crease_curvature_weight(0.0) < crease_curvature_weight(5.0));
+    assert!((crease_curvature_weight(-50.0) - 0.25).abs() < 1e-6 && (crease_curvature_weight(50.0) - 1.0).abs() < 1e-6);
+    let mut rng = SplitMix64(8);
+    let along = Vec3::new(0.0, 0.0, 1.0);
+    for _ in 0..300 {
+        let d = random_dir(&mut rng);
+        let a = d.cross(along).normalized();
+        let v = crease_pattern(d, R, a);
+        assert!((-1.0..=1.0).contains(&v));
+        assert_eq!(crease_pattern(d, R, a).to_bits(), v.to_bits());
+        let nearby = offset(d, 1e-9, 0.3);
+        assert!((crease_pattern(nearby, R, a) - v).abs() < 1e-3, "continuous in the direction");
+    }
+}
+
+fn all_levers() -> O3 {
+    O3 { icbi: true, warp: true, kernel4: false, nopin: true, crease_m: 5.0 }
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn with_every_lever_on_a_batch_is_the_single_reads_the_bounds_hold_every_read_and_the_keys_move_only_when_a_lever_is_on() {
+    let g = grid();
+    let src = GridSource(&g);
+    set_switches_for_tests(Some(O3::default()));
+    let off_key = layered(&src, true, 1.0).inputs_hash();
+    assert_eq!(O3::default().identity(), 0, "no lever, no identity");
+    let base = layered(&src, true, 1.0);
+    let mut rng = SplitMix64(21);
+    let dirs: Vec<Vec3> = (0..300).map(|_| random_dir(&mut rng)).collect();
+    let off_h: Vec<f64> = dirs.iter().map(|d| base.height(*d)).collect();
+    set_switches_for_tests(Some(all_levers()));
+    let f = layered(&src, true, 1.0);
+    assert_ne!(f.inputs_hash(), off_key, "the levers are part of the key");
+    let batch = f.heights(&dirs);
+    for (d, h) in dirs.iter().zip(&batch) {
+        assert_eq!(f.height(*d).to_bits(), h.to_bits(), "a batch reads as single reads");
+        assert!(h.is_finite());
+    }
+    assert!(f.error().is_none());
+    // the bounds hold every read of a cap (the warp widens the layer's cap, the creases add their amplitude)
+    for n in 0..120 {
+        let c = random_dir(&mut rng);
+        let r = 2e-5 + rng.next_f64() * 0.02 * (f64::from(n % 3) + 0.3);
+        let (lo, hi) = f.height_bounds(c, r);
+        for _ in 0..25 {
+            let d = offset(c, r * rng.next_f64().sqrt(), rng.next_f64() * std::f64::consts::TAU);
+            let h = f.height(d);
+            assert!(h >= lo - 1e-6 && h <= hi + 1e-6, "height {h} outside [{lo}, {hi}] in a cap of {r}");
+        }
+    }
+    assert!(batch.iter().zip(&off_h).any(|(a, b)| a != b), "the levers change the heights");
+    set_switches_for_tests(None);
+}

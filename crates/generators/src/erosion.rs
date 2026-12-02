@@ -384,6 +384,10 @@ impl ErosionField<'_> {
                 u64::from(PINNED_DETAIL_VERSION),
             ],
         );
+        // SPIKE-149: the O3 levers enter the keys while any is on (the field of main is unchanged while they are off).
+        if crate::o3::identity() != 0 {
+            f.inputs = hash_u64s(0x0300_0149, &[f.inputs, crate::o3::identity()]);
+        }
         f.layer = Some((layer, sea_level_m));
         Ok(f)
     }
@@ -538,6 +542,8 @@ impl ErosionField<'_> {
         // surrounding cell centres of the layer, so it is 0 at every centre and the ground there is the stored base plus the change.
         let detail = match &self.layer {
             None => detail,
+            // SPIKE-149 (E3): GEN-187's pin off.
+            Some(_) if crate::o3::switches().nopin => detail,
             Some((layer, _)) => {
                 let stencil = layer.centres_around(dir);
                 if stencil.at_centre {
@@ -555,7 +561,45 @@ impl ErosionField<'_> {
                 }
             }
         };
-        self.compose(dir, e, detail)
+        let h = self.compose(dir, e, detail);
+        if crate::o3::switches().crease_m > 0.0 {
+            h + self.o3_creases(src, dir, e, cached)
+        } else {
+            h
+        }
+    }
+
+    /// SPIKE-149 (E3): GEN-109's band up to 450 m as slope- and curvature-conditioned downhill creases (see [`crate::o3`]): 0 on flat floors and at the sea.
+    fn o3_creases(&self, src: &dyn LatticeSource, dir: Vec3, e: f64, cached: bool) -> f64 {
+        let o3 = crate::o3::switches();
+        let Some((_, sea)) = &self.layer else { return 0.0 };
+        let fade = crate::erosion_layer::coast_fade(e, *sea);
+        if fade <= 0.0 {
+            return 0.0;
+        }
+        let delta = self.delta();
+        let mut g = Vec3::new(0.0, 0.0, 0.0);
+        for a in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)] {
+            let t = a - dir * a.dot(dir);
+            let rise =
+                self.base_via_c(src, (dir + t * delta).normalized(), cached) - self.base_via_c(src, (dir - t * delta).normalized(), cached);
+            g = g + t * (rise / (2.0 * delta));
+        }
+        let norm = g.length();
+        let slope = norm / self.radius_m;
+        let sw = crate::o3::crease_slope_weight(slope);
+        if sw <= 0.0 || !norm.is_finite() {
+            return 0.0;
+        }
+        let up = g * (1.0 / norm);
+        let across = dir.cross(up).normalized();
+        let (ep, em) = (
+            self.base_via_c(src, (dir + across * delta).normalized(), cached),
+            self.base_via_c(src, (dir - across * delta).normalized(), cached),
+        );
+        let cn = (ep + em - 2.0 * e) / (2.0 * delta * self.radius_m * slope);
+        let w = crate::o3::crease_curvature_weight(cn);
+        -o3.crease_m * sw * w * fade * crate::o3::crease_pattern(dir, self.radius_m, up)
     }
 
     /// The unpinned detail at a layer cell centre, from this thread's memo of the field's centres (GEN-187): the same value as evaluating it, bit for bit.
@@ -650,7 +694,12 @@ impl ErosionField<'_> {
         match &self.layer {
             None => base,
             // GEN-112: the layer's change, faded at the coast, added after the relief base (not scaled by `k`).
-            Some((layer, sea)) => match layer.change_at(dir) {
+            Some((layer, sea)) => match layer.change_at(if crate::o3::switches().warp {
+                // SPIKE-149 (E1): the lookup direction of the layer is warped, 0 at the sea.
+                crate::o3::warp_direction(dir, self.radius_m, crate::erosion_layer::coast_fade(e, *sea))
+            } else {
+                dir
+            }) {
                 Ok(change) => base + crate::erosion_layer::coast_fade(e, *sea) * change,
                 Err(e) => {
                     self.fail_text(&e);
@@ -847,7 +896,9 @@ impl HeightField for ErosionField<'_> {
         let (l, h) = match &self.layer {
             None => (l, h),
             Some((layer, sea)) => {
-                let (clo, chi) = match layer.range_over_cap(centre, angular_radius) {
+                // SPIKE-149 (E1, LOD-008): the lookup is warped by up to the warp radius, so the layer is read over the cap widened by it.
+                let warp_rad = if crate::o3::switches().warp { crate::o3::WARP_MAX_M / self.radius_m } else { 0.0 };
+                let (clo, chi) = match layer.range_over_cap(centre, (angular_radius + warp_rad) * (1.0 + 1e-9)) {
                     Ok(Some(r)) => r,
                     Ok(None) => layer.global_range(),
                     Err(e) => {
@@ -860,6 +911,9 @@ impl HeightField for ErosionField<'_> {
                 (l + p.iter().cloned().fold(f64::INFINITY, f64::min), h + p.iter().cloned().fold(f64::NEG_INFINITY, f64::max))
             }
         };
+        // SPIKE-149 (E3): the creases add at most their amplitude either way.
+        let amp = crate::o3::switches().crease_m;
+        let (l, h) = (l - amp, h + amp);
         ((l - pad(l)).max(global.0), (h + pad(h)).min(global.1))
     }
 }

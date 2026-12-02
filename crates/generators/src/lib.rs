@@ -37,6 +37,7 @@ pub mod lithology_preview;
 pub mod manifest;
 pub mod mesh;
 pub mod normals;
+pub mod o3;
 pub mod ocean;
 pub mod orography;
 pub mod orography_preview;

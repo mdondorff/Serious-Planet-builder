@@ -367,7 +367,15 @@ impl ErosionLayer {
         for (row, dj) in p.iter_mut().zip(-1..=2) {
             *row = [cell(ii - 1, jj + dj)?, cell(ii, jj + dj)?, cell(ii + 1, jj + dj)?, cell(ii + 2, jj + dj)?];
         }
-        Ok(monotone_read(p, fx, fy))
+        // SPIKE-149: the O3 reads, behind their switches (off: GEN-188's monotone cubic).
+        let o3 = crate::o3::switches();
+        Ok(if o3.kernel4 {
+            crate::o3::kernel4_read(p, fx, fy)
+        } else if o3.icbi {
+            crate::o3::icbi_read(p, fx, fy)
+        } else {
+            monotone_read(p, fx, fy)
+        })
     }
 
     /// The range `(lowest, highest)` that holds the change at every direction within `angular_radius` of `centre` (GEN-102): the union of the ranges of the pyramid nodes (and of the

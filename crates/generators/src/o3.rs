@@ -1,0 +1,263 @@
+//! SPIKE-149 (S-Erosion-6 E1 and E3; branch `spike/o3-upscale`, never merged as it is): the runtime decode of the erosion layer's stored `L` (102 m) with the O3 levers, each on its own switch,
+//! default off and then main's bits (the field's keys carry [`identity`], 0 while everything is off).
+//!
+//! The environment switches (the runtime's, read once):
+//! - `PLANET_SPIKE_O3_ICBI` (1): an edge-directed read in place of GEN-188's monotone cubic: the monotone cubic plus a correction that is the same read averaged along the isophote (the contour of the
+//!   stored change through the point), weighted by a bump that vanishes to second order on every cell-centre line, so the read keeps GEN-188's exactness at the centres and its C1 across the lines and
+//!   only the cell interiors turn along the gullies. It is isophote-directed averaging in the spirit of ICBI (edge-directed, curvature-minimising), not Giachetti and Asuni's iteration: a point read has
+//!   no 2x grid to iterate on.
+//! - `PLANET_SPIKE_O3_WARP` (1): a continuous `f64` curl-noise warp of the lookup direction of the layer, 35 to 70 m, made from the 3D direction (no face seam), faded to 0 at the sea over
+//!   [`crate::erosion_layer::COAST_FADE_M`] (the lake masks are not known to the field: the spike reports the lake rims instead). The bounds over a cap widen by the warp radius (LOD-008).
+//! - `PLANET_SPIKE_O3_KERNEL4` (1): the layer read through a 4-cell kernel (the cubic B-spline over the 4 x 4 cells around the point, smoothing: not exact at the centres) and, with it, GEN-187's pin
+//!   off (`PLANET_SPIKE_O3_NOPIN` 1 alone switches the pin off without the kernel).
+//! - `PLANET_SPIKE_O3_CREASE` (metres, 0: off): GEN-109's band up to 450 m as slope- and curvature-conditioned downhill creases of that amplitude: ridged noise of 120 and 240 m averaged along the
+//!   downhill direction over 450 m, strongest in concave places on slopes, 0 on flat floors (slope under 0.10) and at the sea.
+//!
+//! Everything is `f64` and `libm`, a pure function of the direction and the stored layer (CON-14).
+
+use planet_core::hash::{hash_u64s, unit_f64};
+use planet_core::Vec3;
+
+use crate::erosion_layer::monotone_read;
+
+/// The warp's radius and its smallest amplitude in metres (35 to 70 m).
+pub const WARP_MAX_M: f64 = 70.0;
+pub const WARP_MIN_M: f64 = 35.0;
+/// The wavelength of the warp's noise in metres.
+const WARP_WAVELENGTH_M: f64 = 1500.0;
+/// The slope (rise over run) under which the creases are 0 (a flat floor) and the slope at which they are full.
+pub const CREASE_FLAT_SLOPE: f64 = 0.10;
+pub const CREASE_FULL_SLOPE: f64 = 0.35;
+/// The wavelengths of the crease noise in metres, and the length over which it is averaged along the downhill direction (450 m).
+pub const CREASE_WAVELENGTHS_M: [f64; 2] = [120.0, 240.0];
+pub const CREASE_ALONG_M: f64 = 450.0;
+
+/// The levers of the O3 runtime decode.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct O3 {
+    pub icbi: bool,
+    pub warp: bool,
+    pub kernel4: bool,
+    pub nopin: bool,
+    /// The crease amplitude in metres (0: off).
+    pub crease_m: f64,
+}
+
+impl Default for O3 {
+    fn default() -> O3 {
+        O3 { icbi: false, warp: false, kernel4: false, nopin: false, crease_m: 0.0 }
+    }
+}
+
+impl O3 {
+    pub fn from_env() -> O3 {
+        let get = |k: &str| std::env::var(k).ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite());
+        let on = |k: &str| get(k).is_some_and(|v| v > 0.0);
+        let kernel4 = on("PLANET_SPIKE_O3_KERNEL4");
+        O3 {
+            icbi: on("PLANET_SPIKE_O3_ICBI") && !kernel4,
+            warp: on("PLANET_SPIKE_O3_WARP"),
+            kernel4,
+            nopin: kernel4 || on("PLANET_SPIKE_O3_NOPIN"),
+            crease_m: get("PLANET_SPIKE_O3_CREASE").unwrap_or(0.0).clamp(0.0, 50.0),
+        }
+    }
+
+    pub fn is_off(&self) -> bool {
+        *self == O3::default()
+    }
+
+    /// The levers as one word: 0 while every one is off, a hash of the values while any is on (it enters the field's keys).
+    pub fn identity(&self) -> u64 {
+        if self.is_off() {
+            return 0;
+        }
+        hash_u64s(
+            0x5e1e_0003_0149,
+            &[u64::from(self.icbi), u64::from(self.warp), u64::from(self.kernel4), u64::from(self.nopin), self.crease_m.to_bits()],
+        ) | 1
+    }
+}
+
+static OVERRIDE_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static OVERRIDE: std::sync::Mutex<O3> = std::sync::Mutex::new(O3 { icbi: false, warp: false, kernel4: false, nopin: false, crease_m: 0.0 });
+
+/// For tests only (nextest runs each test in its own process): the levers a process uses in place of the environment's; `None` goes back to the environment.
+pub fn set_switches_for_tests(o: Option<O3>) {
+    match o {
+        Some(v) => {
+            *OVERRIDE.lock().expect("the override") = v;
+            OVERRIDE_SET.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        None => OVERRIDE_SET.store(false, std::sync::atomic::Ordering::SeqCst),
+    }
+}
+
+/// The levers of this process (read once from the environment, or a test's override).
+pub fn switches() -> O3 {
+    if OVERRIDE_SET.load(std::sync::atomic::Ordering::Relaxed) {
+        return *OVERRIDE.lock().expect("the override");
+    }
+    static S: std::sync::OnceLock<O3> = std::sync::OnceLock::new();
+    *S.get_or_init(O3::from_env)
+}
+
+/// [`O3::identity`] of this process.
+pub fn identity() -> u64 {
+    switches().identity()
+}
+
+/// The cubic B-spline weights of the 4 samples around `t` in `[0, 1]` (between the second and third sample).
+fn bspline_weights(t: f64) -> [f64; 4] {
+    let (t2, t3) = (t * t, t * t * t);
+    [(1.0 - t) * (1.0 - t) * (1.0 - t) / 6.0, (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0, (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0, t3 / 6.0]
+}
+
+/// The 4-cell kernel read (E3): the tensor product of the cubic B-spline over the 4 x 4 cells `p[row][column]` around the point (`p[1][1]` the cell at the floor, `fx` and `fy` the offsets from it).
+/// It is smoothing (the kernel is 4 cells wide and does not interpolate: a centre reads `(1 4 1)` of its row and column), C2, and lies within the range of the 16 cells.
+pub fn kernel4_read(p: [[f64; 4]; 4], fx: f64, fy: f64) -> f64 {
+    let (wx, wy) = (bspline_weights(fx), bspline_weights(fy));
+    let mut v = 0.0;
+    for (row, wr) in p.iter().zip(wy) {
+        for (c, wc) in row.iter().zip(wx) {
+            v += wr * wc * c;
+        }
+    }
+    v
+}
+
+/// The bump that weights the edge-directed correction: `(4 fx (1 - fx))^2 (4 fy (1 - fy))^2`, 0 to second order on every cell-centre line (so the read is the monotone cubic's value and slope there)
+/// and 1 at the middle of the cell.
+fn bump(fx: f64, fy: f64) -> f64 {
+    let (a, b) = (4.0 * fx * (1.0 - fx), 4.0 * fy * (1.0 - fy));
+    a * a * b * b
+}
+
+/// The edge-directed read (E1): `mono + bump * (along - mono)` where `mono` is GEN-188's [`monotone_read`] and `along` its average at the point and at `+-0.5` cell along the isophote through it
+/// (the direction perpendicular to the gradient of the stored change, from the central differences at the four corners of the cell, bilinear), weights `1 2 1`. The offset points stay in the
+/// cell (clamped), and the result stays within the range of the 16 cells. Where the gradient vanishes the read is the monotone cubic.
+pub fn icbi_read(p: [[f64; 4]; 4], fx: f64, fy: f64) -> f64 {
+    let mono = monotone_read(p, fx, fy);
+    let m = bump(fx, fy);
+    if m <= 0.0 {
+        return mono;
+    }
+    // The central differences of the four corners of the cell (p[1][1], p[1][2], p[2][1], p[2][2]).
+    let gx = |r: usize, c: usize| 0.5 * (p[r][c + 1] - p[r][c - 1]);
+    let gy = |r: usize, c: usize| 0.5 * (p[r + 1][c] - p[r - 1][c]);
+    let bil =
+        |f: &dyn Fn(usize, usize) -> f64| (1.0 - fy) * ((1.0 - fx) * f(1, 1) + fx * f(1, 2)) + fy * ((1.0 - fx) * f(2, 1) + fx * f(2, 2));
+    let (dx, dy) = (bil(&gx), bil(&gy));
+    let norm = libm::sqrt(dx * dx + dy * dy);
+    let (lo, hi) = p.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| (l.min(v), h.max(v)));
+    // A gradient under a thousandth of the stencil's range is no edge.
+    if !(norm > 1e-3 * (hi - lo).max(1e-12)) {
+        return mono;
+    }
+    let (ux, uy) = (-dy / norm, dx / norm);
+    // the step along the isophote is half a cell, shortened so that both points stay in the cell (a plane then reads as itself: both points lie on its contour)
+    let room = |x: f64, u: f64| {
+        if u > 1e-12 {
+            (1.0 - x) / u
+        } else if u < -1e-12 {
+            x / -u
+        } else {
+            f64::INFINITY
+        }
+    };
+    let h = 0.5f64.min(room(fx, ux)).min(room(fy, uy)).min(room(fx, -ux)).min(room(fy, -uy));
+    let at = |s: f64| monotone_read(p, (fx + s * ux).clamp(0.0, 1.0), (fy + s * uy).clamp(0.0, 1.0));
+    let along = 0.25 * at(-h) + 0.5 * mono + 0.25 * at(h);
+    (mono + m * (along - mono)).clamp(lo, hi)
+}
+
+fn quintic(t: f64) -> f64 {
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+/// Value noise in `[-1, 1]` of lattice `layer` at `p`, C2 (quintic interpolation), a pure function of the lattice hash.
+fn vnoise(layer: u64, p: Vec3) -> f64 {
+    let (fx, fy, fz) = (libm::floor(p.x), libm::floor(p.y), libm::floor(p.z));
+    let (tx, ty, tz) = (quintic(p.x - fx), quintic(p.y - fy), quintic(p.z - fz));
+    let (ix, iy, iz) = (fx as i64, fy as i64, fz as i64);
+    let c = |dx: i64, dy: i64, dz: i64| {
+        unit_f64(hash_u64s(0x0300_0149, &[layer, (ix + dx) as u64, (iy + dy) as u64, (iz + dz) as u64])) * 2.0 - 1.0
+    };
+    let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+    let x00 = lerp(c(0, 0, 0), c(1, 0, 0), tx);
+    let x10 = lerp(c(0, 1, 0), c(1, 1, 0), tx);
+    let x01 = lerp(c(0, 0, 1), c(1, 0, 1), tx);
+    let x11 = lerp(c(0, 1, 1), c(1, 1, 1), tx);
+    lerp(lerp(x00, x10, ty), lerp(x01, x11, ty), tz)
+}
+
+/// The curl of a vector potential of three noises at `q`: divergence-free in 3D, by central differences.
+fn curl3(q: Vec3) -> Vec3 {
+    let h = 0.01;
+    let d = |layer: u64, ax: Vec3| (vnoise(layer, q + ax * h) - vnoise(layer, q - ax * h)) / (2.0 * h);
+    let (ex, ey, ez) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0));
+    Vec3::new(d(3, ey) - d(2, ez), d(1, ez) - d(3, ex), d(2, ex) - d(1, ey))
+}
+
+/// The displacement in metres, a tangent vector of the unit direction `d` on a body of radius `radius_m`, of the warp of the layer's lookup (E1): curl noise of wavelength 1.5 km from the 3D position
+/// (continuous across cube faces), tangent to the sphere, its magnitude below 70 m everywhere (35 to 70 m times a smooth gain, `x / sqrt(1 + x^2)` of the curl), times `fade` in `[0, 1]`.
+pub fn warp_offset_m(d: Vec3, radius_m: f64, fade: f64) -> Vec3 {
+    if fade <= 0.0 {
+        return Vec3::new(0.0, 0.0, 0.0);
+    }
+    let q = d * (radius_m / WARP_WAVELENGTH_M);
+    let c = curl3(q);
+    let tangent = c - d * c.dot(d);
+    let v = tangent * 0.7;
+    let mag = v.length();
+    let unit = v * (1.0 / libm::sqrt(1.0 + mag * mag));
+    let amplitude = WARP_MIN_M + (WARP_MAX_M - WARP_MIN_M) * (0.5 + 0.5 * vnoise(9, q * (1.0 / 3.0)));
+    unit * (amplitude * fade)
+}
+
+/// The direction the layer is looked up at: `d` moved by the warp (`fade` 0 at the sea: `d` itself).
+pub fn warp_direction(d: Vec3, radius_m: f64, fade: f64) -> Vec3 {
+    let off = warp_offset_m(d, radius_m, fade);
+    if off.length() == 0.0 {
+        return d;
+    }
+    (d + off * (1.0 / radius_m)).normalized()
+}
+
+/// The smoothstep of `x` between `a` and `b`.
+fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The weight of the creases from the slope (rise over run): 0 on flat floors, 1 on steep ground.
+pub fn crease_slope_weight(slope: f64) -> f64 {
+    smoothstep(CREASE_FLAT_SLOPE, CREASE_FULL_SLOPE, slope)
+}
+
+/// The weight of the creases from the curvature across the slope, `cn = (e+ + e- - 2 e) / (2 h slope)` (about 1 in a valley whose sides rise at the slope, 0 on a planar slope, negative on a ridge):
+/// `0.25 + 0.75 (0.5 + 0.5 tanh(2 cn))`, so a ridge keeps a quarter and a valley all.
+pub fn crease_curvature_weight(cn: f64) -> f64 {
+    0.25 + 0.75 * (0.5 + 0.5 * libm::tanh(2.0 * cn))
+}
+
+/// The crease pattern at `d` in `[-1, 1]`: ridged noise of two wavelengths (120 and 240 m) of the 3D position averaged over 450 m along the unit tangent `along` (the downhill direction) in five
+/// samples, so the grooves run down the slope; positive where a groove lies. Zero-mean-ish and continuous in `d` and `along`.
+pub fn crease_pattern(d: Vec3, radius_m: f64, along: Vec3) -> f64 {
+    let ridged = |p: Vec3| {
+        let mut v = 0.0;
+        for (k, (wl, w)) in CREASE_WAVELENGTHS_M.iter().zip([0.65, 0.35]).enumerate() {
+            let n = vnoise(20 + k as u64, p * (radius_m / wl));
+            let r = 1.0 - n.abs();
+            v += w * (r * r * r);
+        }
+        v
+    };
+    let mut acc = 0.0;
+    for (k, w) in [(-2.0, 0.1), (-1.0, 0.2), (0.0, 0.4), (1.0, 0.2), (2.0, 0.1)] {
+        let off = along * (k * 0.5 * CREASE_ALONG_M / radius_m);
+        acc += w * ridged((d + off).normalized());
+    }
+    // The ridged value lies in [0, 1] with mean about 0.2 after averaging; centre it and scale to [-1, 1].
+    ((acc - 0.2) * 2.5).clamp(-1.0, 1.0)
+}
