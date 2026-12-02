@@ -13,8 +13,8 @@ S-Erosion-4 closed 2026-12-01 (owner; `docs/archive/S-Erosion-4/`, the report th
 
 | Exit | Step | Lane |
 |---|---|---|
-| E2 | lake rims against their levels (TEST-183), spill cells excepted | crusader |
-| E3 | coupled K5-K7 round (SPIKE-148): switches now, measured rows after D1 | explorer |
+| E3 | coupled K5-K7 round (SPIKE-148): two K7 fixes, then round 1 on D1's bars (`S-Erosion-5/D1-bars.md`) | explorer |
+| E3 | for E3: the fine band's direction share with a TEST-155 comb case (TEST-182 extension) | spikes |
 | E4 | the owner's flight on the spike build, 2026-12-05 | lead |
 
 ## Tracked
