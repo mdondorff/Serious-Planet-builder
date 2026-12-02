@@ -49,7 +49,7 @@ struct WaterMemo {
 /// The most cells a thread keeps in each water memo before it starts over.
 const WATER_MEMO_CAP: usize = 1 << 21;
 /// A cell whose ground stands this far above the sea has no ocean within the halo's search (the ocean's wetness is not searched from it).
-const OCEAN_SKIP_M: f64 = 800.0;
+const OCEAN_SKIP_M: f64 = 2500.0;
 
 /// The field's id and the detail at the cells `(face, i, j)` of its centres.
 type PinMemo = (u64, std::collections::HashMap<(u8, u32, u32), f64>);
@@ -552,8 +552,15 @@ impl ErosionField<'_> {
 
 impl ErosionField<'_> {
     /// SPIKE-149: the layer's change at `dir` with the O3 reads (the edge-directed or 4-cell read and the warped lookup of E1 and E3), blended with main's read by the water weight `w`.
-    fn layer_change(&self, layer: &crate::erosion_layer::ErosionLayer, sea: f64, dir: Vec3, e: f64, w: f64) -> Result<f64, String> {
-        let o3 = crate::o3::switches();
+    fn layer_change(
+        &self,
+        layer: &crate::erosion_layer::ErosionLayer,
+        sea: f64,
+        dir: Vec3,
+        e: f64,
+        w: f64,
+        o3: crate::o3::O3,
+    ) -> Result<f64, String> {
         if !(o3.icbi || o3.kernel4 || o3.warp) {
             return layer.change_at(dir);
         }
@@ -573,8 +580,13 @@ impl ErosionField<'_> {
     }
 
     fn height_via_c(&self, src: &dyn LatticeSource, dir: Vec3, cached: bool) -> f64 {
+        self.height_lv(src, dir, cached, true)
+    }
+
+    /// The height with the O3 levers (`levers`) or as main reads it (not): the water halo asks for main's surface at the cell centres to find the ocean.
+    fn height_lv(&self, src: &dyn LatticeSource, dir: Vec3, cached: bool, levers: bool) -> f64 {
         let (e, detail) = self.detail_via_c(src, dir, cached);
-        let o3 = crate::o3::switches();
+        let o3 = if levers { crate::o3::switches() } else { crate::o3::O3::default() };
         // SPIKE-149 (D1 bar 4): the weight of the levers: 0 within the water halo (main's read), 1 away from water.
         let w = if o3.is_off() || self.layer.is_none() { 1.0 } else { self.water_weight(src, dir, e, cached) };
         // GEN-187 (ADR 0122 point 1): where the layer is read the detail is pinned to the stored samples: minus its bilinear interpolant from the four
@@ -592,7 +604,7 @@ impl ErosionField<'_> {
                 }
             }
         };
-        let h = self.compose(dir, e, detail, w);
+        let h = self.compose(dir, e, detail, w, o3);
         if o3.crease_m > 0.0 && w > 0.0 {
             h + w * self.o3_creases(src, dir, e, cached)
         } else {
@@ -725,7 +737,8 @@ impl ErosionField<'_> {
                 2.0 * (b as f64 + 0.5) / n as f64 - 1.0,
             );
             // the memo keeps f32: the value is rounded on a miss too, so a read is the same whether the memo held it or not
-            let v = f64::from(this.base_via_c(src, d, cached) as f32);
+            // the ocean is where main's surface (the stored change and the detail included) stands at or under the sea: the viewer's water is the final ground's
+            let v = f64::from(this.height_lv(src, d, cached, false) as f32);
             WATER.with(|m| {
                 let mut m = m.borrow_mut();
                 if m.key != memo_key || m.elevation.len() >= WATER_MEMO_CAP {
@@ -868,10 +881,13 @@ impl ErosionField<'_> {
         if let (false, Some((layer, _))) = (o3.is_off(), &self.layer) {
             let (t1, t2) = dir.tangent_basis();
             // the halo's search reaches `HALO_SEARCH_CELLS + 1.5` layer cells from the point
-            let reach_m =
-                1.5 * (crate::o3::HALO_SEARCH_CELLS as f64 + 1.5) * self.radius_m * core::f64::consts::FRAC_PI_2 / layer.cells() as f64;
+            // the halo reads main's surface at cell centres (the base, its gradient stencil of SLOPE_CELLS and the pin's centres): 10 lattice cells beyond the search disc
+            let lattice_m = self.radius_m * core::f64::consts::FRAC_PI_2 / f64::from(self.src.res().max(1));
+            let reach_m = 1.5 * (crate::o3::HALO_SEARCH_CELLS as f64 + 1.5) * self.radius_m * core::f64::consts::FRAC_PI_2
+                / layer.cells() as f64
+                + 10.0 * lattice_m;
             // a grid of reads over the disc, spaced at 0.7 of a lattice cell, so that every lattice cell the halo's cell-centre reads touch has a stencil in the footprint
-            let step_m = 0.7 * self.radius_m * core::f64::consts::FRAC_PI_2 / f64::from(self.src.res().max(1));
+            let step_m = 0.7 * lattice_m;
             let n = ((reach_m / step_m).ceil() as i64).clamp(1, 64);
             for a in -n..=n {
                 for b in -n..=n {
@@ -902,7 +918,8 @@ impl ErosionField<'_> {
             None => GRADIENT_REACH_CELLS,
             Some((layer, _)) => {
                 let pin = libm::ceil(PIN_REACH_CELLS * f64::from(self.src.res()) / layer.cells() as f64) as u32;
-                GRADIENT_REACH_CELLS + pin
+                // SPIKE-149: the water halo's cell-centre surfaces reach further (see `gather_footprint`)
+                GRADIENT_REACH_CELLS + pin + if crate::o3::switches().is_off() { 0 } else { 6 }
             }
         }
     }
@@ -931,7 +948,7 @@ impl ErosionField<'_> {
     }
 
     /// The height from the base elevation `e` and the detail term: the relief base, then the layer's change.
-    fn compose(&self, dir: Vec3, e: f64, detail: f64, w: f64) -> f64 {
+    fn compose(&self, dir: Vec3, e: f64, detail: f64, w: f64, o3: crate::o3::O3) -> f64 {
         let base = match &self.relief_channels {
             None => e + detail,
             // GEN-099: each term one read at the point.
@@ -943,7 +960,7 @@ impl ErosionField<'_> {
         match &self.layer {
             None => base,
             // GEN-112: the layer's change, faded at the coast, added after the relief base (not scaled by `k`).
-            Some((layer, sea)) => match self.layer_change(layer, *sea, dir, e, w) {
+            Some((layer, sea)) => match self.layer_change(layer, *sea, dir, e, w, o3) {
                 Ok(change) => base + crate::erosion_layer::coast_fade(e, *sea) * change,
                 Err(e) => {
                     self.fail_text(&e);
