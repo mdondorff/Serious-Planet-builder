@@ -1,7 +1,7 @@
 //! TEST-182: the gate's lattice reads (X8 by sign) on real terrain and on main's B + L, and the one-cell trench's floor sharpness.
 use planet_cache::metric_calibration::{
     calibrate, floor_sharpness_at, lattice_excess, lattice_excess_concave, lattice_excess_convex, registered, unregistered, Background,
-    FloorSharpness, GeometricMetric, Verdict, X8Concave, X8Convex, N, X8,
+    FloorSharpness, GeometricMetric, LatticeShare, Verdict, X8Concave, X8Convex, N, X8,
 };
 
 /// Main's B + L at the S0 fixture's place (R1h, global L (65936, 8056) on face 1): `bl_dump r1h 1 14 8056,8675,760,1379 --margin 391`.
@@ -127,4 +127,32 @@ fn a_kink_off_the_cell_centre_reads_the_walls_rise_times_the_offset_below_zero()
     // a V of 12 m a cell whose kink lies half a cell below row 20: S = -12 x 0.5 = -6 on both rows beside the kink
     let z: Vec<f64> = (0..w * h).map(|c| 500.0 + 12.0 * ((c / w) as f64 - 20.5).abs()).collect();
     assert_eq!(floor_sharpness_at(&z, w, h, &mask), -6.0);
+}
+
+// spec: TEST-182
+#[test]
+fn the_fine_bands_lattice_share_reads_a_comb_on_flat_and_fbm_but_no_band_holds_on_real_terrain_so_it_is_reported() {
+    let s0 = Background::from_f32_le("s0", include_bytes!("support/s0-r1h-river-256.f32")).expect("the S0 fixture");
+    let c = calibrate(&[&LatticeShare], &[Background::flat(), Background::fbm(), s0, glo30()]).remove(0);
+    assert_eq!(c.band, Some((0.0, 0.30)));
+    assert!(matches!(c.verdict, Verdict::NotAngleInvariant(_)), "{:?}", c.verdict);
+    write_table("flat-fbm-s0-glo30", &c.name, &c.table());
+    let read = |bg: &str, defect: bool| -> (f64, f64) {
+        let v: Vec<f64> = c.readings.iter().filter(|r| r.background == bg && r.defect == defect).map(|r| r.value).collect();
+        (v.iter().copied().fold(f64::INFINITY, f64::min), v.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+    };
+    // no band energy reads 0 (the flat's smooth cases); a comb of 6 m reads 1 where the background is quiet
+    assert_eq!(read("none", false), (0.0, 0.0));
+    assert!(read("none", true).0 > 0.99 && read("fbm", true).0 > 0.99, "a comb on flat and fBm");
+    assert!(read("s0", true).0 > 0.9, "a comb on S0");
+    // the smooth cases of fBm, S0 and real terrain read from 0.32 to 0.67: the backgrounds' own ribs are not isotropic at 64 cells
+    assert!(
+        read("fbm", false).0 > 0.40 && read("s0", false).0 > 0.38 && read("glo30", false).0 > 0.32,
+        "smooth readings above the target 0.30"
+    );
+    // and a comb of the size of real terrain's fine band hides in it: 0.37 to 0.47 on the GLO-30 crop
+    let (lo, hi) = read("glo30", true);
+    assert!(lo > 0.36 && hi < 0.48, "the comb on real terrain reads {lo} to {hi}");
+    assert!(unregistered().iter().any(|m| m.name() == "fine-band-lattice-share"));
+    assert!(registered().iter().all(|m| m.name() != "fine-band-lattice-share"));
 }
