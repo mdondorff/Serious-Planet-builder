@@ -378,7 +378,7 @@ pub fn bevel_banks(
     }
 }
 
-/// The change bevel (SPIKE-147 round 2): every cell `n` beside a channel cell `c` (drainage area `area[c] >= a_channel`, `n` itself below it, the same catchment when `labels` are given, neither an outlet nor fixed) takes
+/// The change bevel (SPIKE-147 round 2; S-Erosion-5: the bank test is `area[n] < area[c]`): every cell `n` beside a channel cell `c` (drainage area `area[c] >= a_channel`, `n` itself drained less, the same catchment when `labels` are given, neither an outlet nor fixed) takes
 /// at least the share `gamma` of the channel's change since the start (`z[c] - start[c]`, taken where it is negative): `z[n]` is held at most at `start[n] + gamma * (z[c] - start[c])`, never below its own receiver
 /// plus `eps` or `floor`, never below the channel cell plus `eps`, and never raised (a closed pit stands under its receiver, so the clamp leaves it). The lowest of the targets of the channels around a cell wins, so the result does not depend on the order; the heights read are
 /// those at the start of the call. A groove that is `D` deep gets banks that are `gamma D` lower: a valley of two to three cells in a lowland and in a mountain alike.
@@ -410,7 +410,8 @@ pub fn bevel_change(
         }
         for d in 0..8 {
             let Some(n) = grid.neighbour(c, d) else { continue };
-            if area[n] >= a_channel || outlet[n] || (!fixed.is_empty() && fixed[n]) || (!labels.is_empty() && labels[n] != labels[c]) {
+            // a neighbour that is equally or more drained than the channel cell is no bank of it (S-Erosion-5: a hillside gully's bank that sheet flow has drained past `a_channel` is still a bank)
+            if area[n] >= area[c] || outlet[n] || (!fixed.is_empty() && fixed[n]) || (!labels.is_empty() && labels[n] != labels[c]) {
                 continue;
             }
             let rec = receiver[n];

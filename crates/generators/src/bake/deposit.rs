@@ -164,10 +164,31 @@ fn deposit_core(
             report.exported_to_fixed += rise * ca;
             rise = 0.0;
         }
+        let (q2, w2, _) = if sec.is_empty() { (u32::MAX, 0.0, 1.0) } else { sec[p] };
+        let two = q2 != u32::MAX && pos[q2 as usize] < pos[p];
+        // SPIKE-148 (S-Erosion-5, review): with two receivers the rise settles half on the cell and a quarter on each of its two receivers, each held under the ceiling (the cell's own final height and the
+        // lowest final height of the receiver's other donors); what a receiver cannot take (an outlet, a fixed cell, no room under the ceiling) moves on with the load, so the ledger closes.
+        if two && rise > 0.0 && !(!fixed.is_empty() && fixed[p]) {
+            let keep = 0.5 * rise;
+            let each = 0.5 * (rise - keep) * ca;
+            let top = zp + keep;
+            let mut placed = 0.0;
+            for t in [r, q2 as usize] {
+                if routing.receiver[t] == NONE || (!fixed.is_empty() && fixed[t]) {
+                    continue;
+                }
+                let at = area_of(t);
+                let dh = (each / at).min((ceiling[t].min(top) - z[t]).max(0.0));
+                z[t] += dh;
+                placed += dh * at;
+            }
+            load += 2.0 * each - placed;
+            report.deposited += placed;
+            rise = keep;
+        }
         z[p] = zp + rise;
         report.deposited += rise * ca;
-        let (q2, w2, _) = if sec.is_empty() { (u32::MAX, 0.0, 1.0) } else { sec[p] };
-        if q2 != u32::MAX && pos[q2 as usize] < pos[p] {
+        if two {
             carried[r] += load * (1.0 - w2);
             carried[q2 as usize] += load * w2;
             ceiling[q2 as usize] = ceiling[q2 as usize].min(z[p]);

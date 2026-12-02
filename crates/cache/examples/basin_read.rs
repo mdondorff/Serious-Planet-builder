@@ -32,7 +32,7 @@ fn main() {
         }
     }
     let (z, w, h) = load(dir, &file);
-        // SPIKE-148: a `bl_dump` window.txt names the region's box in the dump (`box (bx0, by0, bx1, by1)`, half open): read it when it is there and no margin was given
+    // SPIKE-148: a `bl_dump` window.txt names the region's box in the dump (`box (bx0, by0, bx1, by1)`, half open): read it when it is there and no margin was given
     let text = std::fs::read_to_string(format!("{dir}/window.txt")).expect("window.txt");
     let boxed = text.find("box (").and_then(|at| {
         let rest = &text[at + 5..];
