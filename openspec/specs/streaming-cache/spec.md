@@ -1263,19 +1263,19 @@ Source: Architect 2026-11-10, GEN-163, item 15
 - **THEN** the lakes come back in id order, another spec reads as absent, and every damaged or foreign record is refused with the found value in the message
 
 ### Requirement: STRM-081 The local change L is a kind 13 record of layer version 3
-The local change L of the new chain SHALL be stored as one record of kind 13 per tile: layer version 3, codec byte 3, the core's change in 0.25 m counts with K7's stats block, and no fill channel.
-- The key covers the base's identity, K7's other inputs, the tile grid, K7's parameters and the kernel versions.
-- A record of the previous layer version, of another key or damaged is refused naming what was found; a tile of another key is never mixed in.
-- An optional water section (empty for a tile without a lake) is outside the key, returned as stored and capped, for the lake water mask.
+The local change L of the new chain SHALL be stored as one record of kind 13 per tile: layer version 3, codec byte 4, the core's change in 0.25 m counts with K7's stats block, and no fill channel. An optional water section (empty for a tile without a lake) is outside the key, for the lake water mask and the lakes' bowl (GEN-167); a record of another codec is refused naming both.
 
 Verify: A
 Status: planned
-Source: Architect 2026-11-10, item 14 (GEN-156), item 15
+Source: Architect 2026-11-10, item 14 (GEN-156), item 15; lead 2026-12-02 (S-Erosion-6 E5: the bowl in the water section, lakes version 2)
+Detail:
+- the key covers the base's identity, K7's other inputs, the tile grid, K7's parameters and the kernel versions
+- a record of the previous layer version, of another key or damaged is refused naming what was found; a tile of another key is never mixed in
+- the water section is returned as stored and capped; codec 4 holds the bowl, and a record of codec 3 is refused
 
 #### Scenario: Round trip and refusals
 - **WHEN** a tile of L is written and read, and read under another base, parameters or version, and a payload is damaged
 - **THEN** the core is within half a quantisation step with the stats equal and the clamped cells counted, a previous-layer record is refused with both versions in the message, and every other mismatch is refused or reads as absent as stated
-
 ### Requirement: STRM-082 The bake writer commits the L tiles and the basin tables together
 The bake writer SHALL write L tiles (each with its lake water mask), the six basin tables and then a commit record; a reader SHALL read them only through that commit.
 - The commit record is a text file beside the layer manifest, written last and atomically: the L spec, the id and the key of every tile and table.
