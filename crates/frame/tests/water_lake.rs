@@ -220,3 +220,174 @@ fn a_lake_narrower_than_a_coarse_nodes_sample_spacing_is_drawn_at_that_node() {
         "a level-9 node (32 cells, one cell a sample) reads the samples at x = 2.5 and 3.5 at cells 3 and 4: {cols:?}"
     );
 }
+
+/// A lake whose water is nowhere (the baked mask is dry) and whose bowl is every cell of face 2: a lake as the commit holds it where the basin is above the level.
+struct BowlOnly {
+    cells: usize,
+}
+
+impl LakeMaskSource for BowlOnly {
+    fn cells(&self) -> usize {
+        self.cells
+    }
+    fn lake_at(&self, _: Face, _: i64, _: i64) -> Result<Option<LakeCell>, ReadError> {
+        Ok(None)
+    }
+    fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        let n = self.cells as i64;
+        let inside = (0..n).contains(&i) && (0..n).contains(&j);
+        Ok((inside && face == Face(2)).then_some(LakeCell { face: Face(2), index: 3, level_m: 100.0 }))
+    }
+}
+
+/// The water field of a commit whose mask is dry: no sample is the lake's.
+struct NoWater;
+
+impl WaterSource for NoWater {
+    fn water_at(&self, _dir: Vec3) -> Result<Option<WaterSample>, ReadError> {
+        Ok(None)
+    }
+}
+
+// spec: REND-065, TEST-185
+#[test]
+fn a_lake_node_over_the_bowl_is_planned_where_no_sample_is_wet_and_its_mask_is_the_bowl() {
+    let bowl = BowlOnly { cells: 1 << 14 };
+    let p = plan(&NoWater, Some(&bowl));
+    assert!(!p.nodes.is_empty(), "the bowl's nodes carry the lake though the baked water is nowhere");
+    assert!(p.nodes.iter().all(|n| n.mask.is_some()) && p.masks.iter().all(|m| m.codes.iter().all(|&c| c == 255)), "the mask is the bowl");
+    assert!(p.nodes.iter().all(|n| n.level_m == 100.0), "the lake's level");
+    // A source with no bowl of its own answers the water for it: a dry mask has no node, as before.
+    let dry = Lakes { cells: 1 << 14, wet_below: 0, everywhere: false };
+    assert!(plan(&NoWater, Some(&dry)).nodes.is_empty());
+    // Without lake masks, no lake node.
+    assert!(plan(&NoWater, None).nodes.is_empty());
+}
+
+// spec: REND-065, TEST-185
+#[test]
+fn a_nodes_mask_reads_the_bowl_and_the_wet_mask_is_not_the_bowl() {
+    // The wet mask is the half of the face under cell 32; the bowl is every cell of the face.
+    struct Both;
+    impl LakeMaskSource for Both {
+        fn cells(&self) -> usize {
+            64
+        }
+        fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok((face == Face(2) && (0..64).contains(&i) && (0..64).contains(&j) && i < 32).then_some(LakeCell {
+                face: Face(2),
+                index: 3,
+                level_m: 100.0,
+            }))
+        }
+        fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok((face == Face(2) && (0..64).contains(&i) && (0..64).contains(&j)).then_some(LakeCell {
+                face: Face(2),
+                index: 3,
+                level_m: 100.0,
+            }))
+        }
+    }
+    let body = lake_body(Face(2), 3);
+    // Tile (4, 0) of level 3 spans cells 32..40: dry in the wet mask, in the bowl.
+    let t = TileId::new(Face(2), 3, 4, 0).unwrap();
+    let m = node_lake_mask(&Both, t, 8, body).unwrap().expect("the bowl holds the tile");
+    assert!(m.iter().all(|&c| c == 255), "every sample of the tile is in the bowl");
+    // A source of the old kind (water only) gives the mask it gave.
+    let old = Lakes { cells: 64, wet_below: 32, everywhere: false };
+    assert_eq!(node_lake_mask(&old, t, 8, body).unwrap(), None);
+}
+
+/// A height field whose lowest terrain is one number that a test lowers, as an edit does.
+struct Lowest(std::sync::atomic::AtomicU64);
+
+impl Lowest {
+    fn set(&self, m: f64) {
+        self.0.store(m.to_bits(), std::sync::atomic::Ordering::SeqCst);
+    }
+    fn get(&self) -> f64 {
+        f64::from_bits(self.0.load(std::sync::atomic::Ordering::SeqCst))
+    }
+}
+
+impl planet_generators::height::HeightField for Lowest {
+    fn height(&self, _: Vec3) -> f64 {
+        self.get()
+    }
+    fn seed(&self) -> u64 {
+        0
+    }
+    fn implementation_id(&self) -> &'static str {
+        "lowest"
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn max_abs_height_m(&self) -> f64 {
+        self.get().abs()
+    }
+    fn height_bounds(&self, _: Vec3, _: f64) -> (f64, f64) {
+        (self.get(), self.get())
+    }
+    fn bounds_monotone(&self) -> bool {
+        true
+    }
+}
+
+// spec: REND-065, TEST-185
+#[test]
+fn an_edit_wakes_the_water_of_the_tiles_it_changed_a_dug_bay_is_planned_again_and_the_others_are_not_asked_again() {
+    let (_, camera) = scripted_views(R, 4.0 / 3.0, 1)[0];
+    let lod = LodParams { cells: 16, viewport_h_px: 96.0, tau_px: 2.5, max_level: 26, ..LodParams::earth_1080p() };
+    let terrain = plan_terrain(&TerrainRequest {
+        camera,
+        size: (128, 96),
+        view: TerrainView::Level,
+        lod: lod.clone(),
+        face_mapping: "tangent-v1".into(),
+        seed: 1,
+    })
+    .unwrap();
+    let (table, look) = (LiquidTable::earth(), WaterLook::EARTH);
+    let (lake, wet) = (Everywhere(lake_body(Face(2), 3)), Lakes { cells: 1 << 14, wet_below: 0, everywhere: true });
+    let field = Lowest(std::sync::atomic::AtomicU64::new(0.0f64.to_bits()));
+    let run = |cache: &mut WaterTileCache| {
+        let req = WaterRequest {
+            source: &lake,
+            map: &TangentWarp,
+            liquids: &table,
+            look: &look,
+            lod: &lod,
+            time_s: 1.0,
+            view: WaterView::Lit,
+            cut: Some(&field),
+            lakes: Some(&wet),
+        };
+        plan_water(&req, cache, &terrain).unwrap()
+    };
+    let tiles: Vec<TileId> = terrain.nodes.iter().map(|n| n.tile).collect();
+    // The baseline: with the bay dug and every tile asked, the nodes that carry water (the horizon cuts some of the view's tiles whatever the ground does).
+    field.set(50.0);
+    let all = run(&mut WaterTileCache::new());
+    assert!(all.nodes.len() > 2, "the scene has water nodes to wake: {}", all.nodes.len());
+    let mut cache = WaterTileCache::new();
+    // The ground lies 1,000 m over the lake's level of 100 m everywhere: every node is cut by the height test.
+    field.set(1100.0);
+    assert!(run(&mut cache).nodes.is_empty(), "the terrain over the level draws no water");
+    // A bay is dug under the level; the cache holds the old lowest bound of the tiles and cuts them still.
+    field.set(50.0);
+    assert!(run(&mut cache).nodes.is_empty(), "the memoised bound of the tiles has not seen the edit");
+    // The edit names the tiles it changed: their water is asked again and the bay floods; a tile it did not name keeps its memo.
+    let keep = tiles[0];
+    cache.forget(&tiles[1..]);
+    let p = run(&mut cache);
+    let want = all.nodes.iter().filter(|n| terrain.nodes[n.node as usize].tile != keep).count();
+    assert_eq!(p.nodes.len(), want, "the named tiles carry water again, the one not named is still cut");
+    cache.forget(&[keep]);
+    assert_eq!(run(&mut cache).nodes.len(), all.nodes.len());
+    // The ground rises again over the level: the tiles are cut once they are named again.
+    field.set(1100.0);
+    assert_eq!(run(&mut cache).nodes.len(), all.nodes.len(), "an unnamed tile keeps its memo");
+    cache.forget(&tiles);
+    assert!(run(&mut cache).nodes.is_empty(), "a raised island dries the tiles it covers");
+}

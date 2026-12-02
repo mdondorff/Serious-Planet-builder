@@ -427,6 +427,8 @@ pub struct WaterTileCache {
     extents: HashMap<TileId, (TileExtent, Option<f64>)>,
     /// The lake masks of the tiles (REND-065), by tile, node size and body: a pure function of those and the lake source (one source a cache: the viewer's world sets it once). `None`: no sample of the tile is the lake's.
     masks: HashMap<(TileId, u32, u64), LakeMaskMemo>,
+    /// The lake of the bowl each tile lies in (REND-065), for a tile with no wet sample: a pure function of the tile and the lake source.
+    bowl_tiles: HashMap<TileId, Option<WaterSample>>,
 }
 
 impl WaterTileCache {
@@ -456,6 +458,7 @@ impl WaterTileCache {
         self.tiles.clear();
         self.extents.clear();
         self.masks.clear();
+        self.bowl_tiles.clear();
     }
 
     /// The lake mask of `tile` for the lake `body` on nodes of `cells` cells (REND-065), memoised ([`node_lake_mask`]).
@@ -558,6 +561,50 @@ impl WaterTileCache {
     }
 }
 
+impl WaterTileCache {
+    /// The lake of the bowl a tile lies in when no sample of it is the lake's water (REND-065): the water field answers the baked wet mask, which is dry where the basin lies above the level, so a bay dug into
+    /// the bowl would find no lake. The tile's samples are read against the lake source's bowl (`bowl_at`) and the tile carries the most frequent lake (ties to the lower body id), at the lake's level, as the
+    /// sea's liquid; `None` when no sample is in a bowl. Memoised by tile; a pure function of the tile and the source (one source a cache), so an edit does not change it.
+    fn bowl_water(&mut self, lakes: &dyn LakeMaskSource, map: &dyn FaceMapping, tile: TileId) -> Result<Option<WaterSample>, WaterError> {
+        if let Some(w) = self.bowl_tiles.get(&tile) {
+            return Ok(*w);
+        }
+        let n = TILE_SAMPLES;
+        let cells = lakes.cells() as f64;
+        let to = |x: f64| libm::floor((x + 1.0) * 0.5 * cells).clamp(0.0, cells - 1.0) as i64;
+        let mut found: Vec<(WaterSample, u32)> = Vec::new();
+        for l in 0..=n {
+            for k in 0..=n {
+                let (face, u, v) = planet_core::cube::direction_to_face(map, tile.sample_direction(map, n, k, l));
+                if let Some(c) = lakes.bowl_at(face, to(u), to(v)).map_err(|e| WaterError::Read(e.to_string()))? {
+                    let w = WaterSample { level_m: c.level_m, body: lake_body(c.face, c.index), kind: LiquidKindId::WATER };
+                    match found.iter_mut().find(|(s, _)| s.body == w.body) {
+                        Some((_, c)) => *c += 1,
+                        None => found.push((w, 1)),
+                    }
+                }
+            }
+        }
+        let best = found.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.body.cmp(&a.0.body))).map(|(w, _)| w);
+        if self.bowl_tiles.len() >= WATER_BOOK_CAP {
+            self.bowl_tiles.clear();
+        }
+        self.bowl_tiles.insert(tile, best);
+        Ok(best)
+    }
+
+    /// An edit changed the terrain of `tiles` (REND-065, the live shore): what the cache holds of their height (the lowest bound of the cut) and their water answer and masks is forgotten, so the next plan asks
+    /// again and a dug bay is planned and a raised island cut. The answers of the other tiles stay.
+    pub fn forget(&mut self, tiles: &[TileId]) {
+        for t in tiles {
+            self.tiles.remove(t);
+            self.extents.remove(t);
+            self.bowl_tiles.remove(t);
+        }
+        self.masks.retain(|k, _| !tiles.contains(&k.0));
+    }
+}
+
 /// What the water plan is made from.
 pub struct WaterRequest<'a> {
     pub source: &'a dyn WaterSource,
@@ -590,7 +637,7 @@ pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body
     let lake_cell = |x: f64, y: f64| -> Result<bool, WaterError> {
         let i = (libm::round(x) as i64).clamp(0, last);
         let j = (libm::round(y) as i64).clamp(0, last);
-        let c = lakes.lake_at(tile.face(), i, j).map_err(|e| WaterError::Read(e.to_string()))?;
+        let c = lakes.bowl_at(tile.face(), i, j).map_err(|e| WaterError::Read(e.to_string()))?;
         Ok(c.is_some_and(|c| lake_body(c.face, c.index) == body))
     };
     for b in 0..size {
@@ -676,7 +723,13 @@ pub fn plan_water(req: &WaterRequest<'_>, cache: &mut WaterTileCache, terrain: &
     (cache.cut_horizon, cache.cut_height, cache.cut_exact, cache.no_minimum) = (0, 0, 0, 0);
     let camera = terrain.camera.position.0;
     for (i, n) in terrain.nodes.iter().enumerate() {
-        let Some(w) = cache.tile_water(req.source, req.map, n.tile, req.lod.radius_m)? else { continue };
+        // A tile with no water of its own may lie in a lake's bowl (REND-065): the baked wet mask is dry where the basin is above the level, and an edit can dig under it.
+        let own = cache.tile_water(req.source, req.map, n.tile, req.lod.radius_m)?;
+        let bowl = match (own, req.lakes) {
+            (None, Some(lakes)) => cache.bowl_water(lakes, req.map, n.tile)?,
+            _ => None,
+        };
+        let Some(w) = own.or(bowl) else { continue };
         if !w.level_m.is_finite() || w.level_m.abs() > 1.0e5 {
             return Err(WaterError::BadLevel { tile: n.tile, level_m: w.level_m });
         }
