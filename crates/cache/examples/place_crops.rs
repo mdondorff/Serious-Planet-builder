@@ -23,14 +23,17 @@ fn main() {
     let window = std::fs::read_to_string(dump.join("window.txt")).expect("window.txt");
     let at = window.find("origin (").expect("the window's origin") + 8;
     let origin: Vec<i64> = window[at..].split(')').next().unwrap().split(',').map(|v| v.trim().parse().unwrap()).collect();
-    const N: usize = 8160;
-    let base = read(&dump.join("base.f32"), N * N);
-    let s0 = read(&dump.join("s0.f32"), N * N);
+    // the window's size from window.txt (`L window W x H`; 8,160 x 8,160 for the older window dumps)
+    let words: Vec<&str> = window.split_whitespace().collect();
+    let lw = words.windows(2).position(|w| w == ["L", "window"]).expect("`L window` in window.txt");
+    let (nw, nh): (usize, usize) = (words[lw + 2].parse().unwrap(), words[lw + 4].parse().unwrap());
+    let base = read(&dump.join("base.f32"), nw * nh);
+    let s0 = read(&dump.join("s0.f32"), nw * nh);
     std::fs::create_dir_all(out).unwrap();
-    let mut w = CropWriter::new(out, N, N, 8, &crops).expect("the crop store");
+    let mut w = CropWriter::new(out, nw, nh, 8, &crops).expect("the crop store");
     w.stage("base", "base", &base).unwrap();
     w.stage("s0", "S0", &s0).unwrap();
-    let chain = format!("stage-chain 1\nwindow {} {} {N} {N}\ncoarse 8\ncell_m 101.8\nsea_m 0\nlabel {label}\n", origin[0], origin[1]);
+    let chain = format!("stage-chain 1\nwindow {} {} {nw} {nh}\ncoarse 8\ncell_m 101.8\nsea_m 0\nlabel {label}\n", origin[0], origin[1]);
     w.manifest(&chain).unwrap();
     println!("place_crops {label}: {} crops, stages base s0", crops.len());
 }

@@ -13,14 +13,21 @@ Time box: 2 rounds.
 # SPIKE-148: K5 and K7 coupled, from r4e
 
 ## Status (2026-12-02)
-- Opened with S-Erosion-5 (PR #1788). The switches are built and tested first (tier A); no measured row before D1.
-- Background to check, not to trust: SPIKE-147's results (`spikes/k5-trunks/results/results.md`: R3b's lattice survives the slope and change bevels and the tail), `docs/archive/S-Erosion-4/`.
+- Opened with S-Erosion-5 (#1789). Rounds 1 and 2 are read on spikes' nine 1,402-cell windows against D1's 15 bars; **no row passes every bar**; the review material is `lanes/digest/look-S-Erosion-5-E3/index.md` (sheets, tables, readings). The owner's look and flight 2026-12-05 decide; the park is "keep today's".
+- Background: SPIKE-147's results (`spikes/k5-trunks/results/results.md`), D1 (`docs/milestones/S-Erosion-5/D1-bars.md`), E1 (`spikes/b-plus-l-reads/results/results.md`), E2 (TEST-183).
 
 ## Design
-Not yet written.
+Switches on `spike/k5k7-coupled` (default off = main's bits, in the region identity; 29 tier-A tests; numerics review three times, defects fixed):
+- K5: `PLANET_SPIKE_B121=1|2` (3 x 3 binomial on `zs`, or on K5's change `zs - zb`; outlet neighbours read at the floor) then `monotone_guard` on the final routing of the serial carve, before H1 and the lakes; `_B121S` the strength.
+- K7 (applied by `K7Params::standard`, so the pass-2 parameters and the tile keys carry them): `_K7_DINF` (two-receiver D-infinity in the local incision, catchment-local), `_K7_V` and `_K7_VA` (the V stencil = the change bevel: 8 neighbours take a share of the incision; a bank is a neighbour drained less than the channel cell), `_K7_DEPDINF` (the deposition passes its load on to two receivers; the settled rise goes 1/2 on the cell and 1/4 on each receiver under the ceiling, taken up when the receiver is visited), `_K7_BREACH`, `_K7_BBEVEL` (banks of breached cells at a slope), `_K7_AREA`, `_K7_KDT`, `_K7_DIFF` (change-diffusion on the incision), and diagnostic switches `_K7_THERMAL`, `_K7_ZETA`, `_K7_PITS`.
+- Non-local reads named for a port (CON-30): the binomial reads 8 neighbours across divides and the coast (a post-pass after all catchments with a 1-cell halo, the guard after it, an edit dirties the 1-cell ring); the K7 levers are catchment-local but not tile-independent (bar 12).
 
 ## Rounds
-None run.
+Round 1 (r4e reference, k5, k7, both, k5m1) and round 2 (`_K7_DIFF` 0.08 and 0.15, local area 600 and 1,000 with and without `k_dt` x 0.5, the binomial at 0.6): all tables in `lanes/digest/look-S-Erosion-5-E3/bars-round12.txt` and its `index.md` (the bar-by-row table). Findings:
+- Levers off equal main bit for bit on all nine windows. K5 alone: b121 mode 2 passes bar 1 on seven of nine S0 windows (hills 0.319 / 0.408, R3b concave 0.203 fail) and costs 1-2 km relief (bars 4 and 5 miss at piedmont, R1h, R3a, coast; hills 10 km p50 0.840). Mode 1 smooths B itself (relief 0.64-0.81). The strength 0.6 loses bar 1 without regaining relief.
+- The comb is K7's incision: at spot 3555 the S0 fine band is 0.75 m (main) and the B + L 4.48 m; incision off gives 1.66 m and a lattice share of 0.296; thermal, deposition `zeta` and pit spreading change nothing. D-infinity, V stencil, breach bevel and two-receiver deposition change relief by under 0.005; a K7 change-diffusion thins the band and raises the share (0.414, 0.426); the local area 600 and 1,000 return the band (4.72, 5.04 m) and 1-2 km relief and keep the share (0.384-0.388). Bar 8 (lattice share <= 0.30; main 0.324): no row (0.371-0.426).
+- Bar 11 (lake rims) is failed by r4e itself (hills 93 m against main's 46.7 m, alpine 298 cells against 117), and so by every row. Bar 12 (tile seams): r4e ok; the K7 levers REVIEW (p99 0.0205 m, max 14.2 m; D-infinity alone p99 0.0175 m), `both` p99 0.181 m, max 23.8 m, `both` + area 1,000 p99 2.62 m, max 54.0 m (baseline 0.0057 m and 4.1 m, bar 2 x).
+- Bars 9, 10, 13 pass (basins, bench lakes 53 / 32 / 59 / 47-53 against 48 / 33 / 62 / 57, coast `final.f32` identical on 1 and 8 threads).
 
 ## Visuals
-None yet.
+The sheets main | r4e | k5 | k7 | both (flank7, close, spot 3555 under its sun, lowland) and the M1 and R3b step crops are in `lanes/digest/look-S-Erosion-5-E3/` (images `lanes/digest/review/images/e8-r1-*`, outside the repository: 236 MB of stills); the readings are in its `index.md`.
