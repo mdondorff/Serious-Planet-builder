@@ -1,0 +1,1 @@
+- 2026-12-02 b-plus-l-reads: B + L window dump (bl_dump), relief and rib-band reads (planet_cache::window_reads), X8 by sign on real terrain and B + L calibrated (it does not hold there), the one-cell trench floor sharpness reported (TEST-182; S-Erosion-5 E1)

@@ -16,3 +16,4 @@ perf/logs/teleport-*.json
 perf/logs/teleport-*.frames.txt
 perf/logs/look-*.json
 perf/logs/look-*.frames.txt
+__pycache__/

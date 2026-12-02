@@ -1,0 +1,1 @@
+window piedmont face 0 seed 14 region (6048, 6431, 8640, 9023) margin 509 solve 1402 x 1402 regional cells L window 3072 x 3072 origin (48384, 69120) box (0, 0, 3072, 3072) variant main sea tiles skipped 0

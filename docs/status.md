@@ -13,7 +13,6 @@ S-Erosion-4 closed 2026-12-01 (owner; `docs/archive/S-Erosion-4/`, the report th
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | B + L reads (TEST-182): X8 by sign on B + L, the 102 m trench read, relief, GLO-30; main's values for D1 | spikes |
 | E2 | lake rims against their levels (TEST-183), spill cells excepted | crusader |
 | E3 | coupled K5-K7 round (SPIKE-148): switches now, measured rows after D1 | explorer |
 | E4 | the owner's flight on the spike build, 2026-12-05 | lead |
