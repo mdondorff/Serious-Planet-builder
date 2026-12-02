@@ -212,33 +212,15 @@ pub fn commit_rims(
     let (w, h) = ((ti1 - ti0 + 1) as usize * t, (tj1 - tj0 + 1) as usize * t);
     let mut z = vec![f32::NAN; w * h];
     let mut label = vec![NO_LAKE; w * h];
-    // One tile at a time: its stored change, its mask and the base under every cell, the base on one thread a tile.
-    let read: Vec<(PassTile, Option<crate::layer_l::LTile>)> =
-        on_face.iter().map(|&id| lakes.l_tile(id).map(|l| (id, l))).collect::<Result<_, _>>()?;
-    let heights: Vec<Vec<f32>> = std::thread::scope(|s| {
-        let jobs: Vec<_> = read
-            .iter()
-            .map(|(id, tile)| {
-                s.spawn(move || {
-                    let Some(tile) = tile else { return Vec::new() };
-                    let (i0, j0) = (i64::from(id.ti) * t as i64, i64::from(id.tj) * t as i64);
-                    (0..t * t)
-                        .map(|k| (base(g.direction(face, i0 + (k % t) as i64, j0 + (k / t) as i64)) + f64::from(tile.core[k])) as f32)
-                        .collect::<Vec<f32>>()
-                })
-            })
-            .collect();
-        jobs.into_iter().map(|j| j.join().expect("a base read")).collect()
-    });
-    for ((id, tile), heights) in read.iter().zip(&heights) {
-        if tile.is_none() {
-            continue;
-        }
-        let mask = lakes.mask(*id)?;
+    // One tile at a time: its stored change, its mask and the base under every cell (a measure's read, on the calling thread).
+    for &id in &on_face {
+        let Some(tile) = lakes.l_tile(id)? else { continue };
+        let mask = lakes.mask(id)?;
+        let (i0, j0) = (i64::from(id.ti) * t as i64, i64::from(id.tj) * t as i64);
         let (x0, y0) = ((id.ti - ti0) as usize * t, (id.tj - tj0) as usize * t);
         for k in 0..t * t {
             let at = (y0 + k / t) * w + x0 + k % t;
-            z[at] = heights[k];
+            z[at] = (base(g.direction(face, i0 + (k % t) as i64, j0 + (k / t) as i64)) + f64::from(tile.core[k])) as f32;
             if let Some(m) = &mask {
                 label[at] = m[k];
             }
