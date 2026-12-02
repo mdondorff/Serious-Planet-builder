@@ -23,7 +23,7 @@ use crate::layer_tiles::{layer_tile_id, pack_counts, unpack_counts, TileLayerSpe
 use crate::pack::{Record, TileStore};
 
 /// The codec byte of an L record.
-pub const L_CODEC_VERSION: u8 = 3;
+pub const L_CODEC_VERSION: u8 = 4;
 /// The codec byte of the previous layer's records (kept to name it in a refusal).
 const PREVIOUS_CODEC_VERSION: u8 = 2;
 const IMPLEMENTATION_ID: &str = "layer-l-tile";

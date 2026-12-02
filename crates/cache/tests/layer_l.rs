@@ -1,4 +1,4 @@
-//! Tier A, STRM-081 (TEST-108): the local change L of the new chain as kind 13 records, layer version 3, codec 3. A round trip within half a quantisation step with K7's stats, the key following the base
+//! Tier A, STRM-081 (TEST-108): the local change L of the new chain as kind 13 records, layer version 3, codec 4. A round trip within half a quantisation step with K7's stats, the key following the base
 //! and every input, a record of the previous layer version refused naming both versions, a tile under another key refused (never mixed), a damaged record an error, the clamped cells counted.
 //! Small tiles; no planet bake.
 
@@ -126,7 +126,7 @@ fn the_key_follows_the_base_every_input_and_the_layer_version_and_a_tile_under_a
     let store = store_of(&d, &w, &[l_tile_record(&w, RES, &LTileSpec { base_id: 8, ..s }, id(), &core(), &stats(), &[]).unwrap()]);
     let e = load_l_tile(&store, &w, RES, &s, id()).expect_err("another base is refused").0;
     assert!(
-        e.contains("made for another base") && e.contains("codec 3") && e.contains("layer version 3") && e.contains("not mixed"),
+        e.contains("made for another base") && e.contains("codec 4") && e.contains("layer version 3") && e.contains("not mixed"),
         "{e}"
     );
 }
@@ -152,7 +152,7 @@ fn a_record_of_the_previous_layer_version_is_refused_naming_both_versions_and_a_
     assert!(
         e.contains("codec 2")
             && e.contains("layer version 2")
-            && e.contains("codec 3")
+            && e.contains("codec 4")
             && e.contains("layer version 3")
             && e.contains("rebuild the layer"),
         "{e}"
@@ -167,12 +167,12 @@ fn a_record_of_the_previous_layer_version_is_refused_naming_both_versions_and_a_
         let store = store_of(&d, &w, &[r]);
         load_l_tile(&store, &w, RES, &s, id()).expect_err("refused").0
     };
-    assert!(damaged(&|p| p[0] = 9).contains("codec 9") && damaged(&|p| p[0] = 9).contains("this build reads codec 3"));
+    assert!(damaged(&|p| p[0] = 9).contains("codec 9") && damaged(&|p| p[0] = 9).contains("this build reads codec 4"));
     assert!(damaged(&|p| p[1..5].copy_from_slice(&48u32.to_le_bytes())).contains("48 cells a side"));
     assert!(damaged(&|p| p[61] ^= 1).contains("another key than its record"));
     assert!(damaged(&|p| p[37..45].copy_from_slice(&f64::NAN.to_bits().to_le_bytes())).contains("not finite"));
     assert!(damaged(&|p| p[21..29].copy_from_slice(&u64::MAX.to_le_bytes())).contains("exceeds the tile"));
-    assert!(damaged(&|p| p.truncate(60)).contains("codec 3"), "a payload shorter than the header");
+    assert!(damaged(&|p| p.truncate(60)).contains("codec 4"), "a payload shorter than the header");
     let m = damaged(&|p| p.truncate(p.len() - 6));
     assert!(m.contains("do not decompress") || m.contains("bytes of counts"), "{m}");
     let _ = TileId::new(Face(0), 0, 0, 0);
