@@ -29,6 +29,8 @@ pub enum Status {
     Water(u64),
     /// A cell next to the lake's water that drains into the lake and is in no other basin.
     Ring(u64),
+    /// A basin cell of the lake that is not water: the bowl above the level, up to the spill rim (the lake's own label). It is no wet cell and no ring; the bowl mask (`lake_bowl`) holds it.
+    Bowl(u64),
 }
 
 /// The window the rule reads: `zl` is `w x w` heights of the final surface, cell `(0, 0)` is the face's local cell `origin`; `ratio` local cells make one H1 cell.
@@ -127,6 +129,24 @@ impl std::fmt::Display for MaskError {
     }
 }
 
+/// The bowl of the lakes over the core of a tile: the label of every cell whose H1 parent is a water cell, a ring cell or a basin cell of a lake ([`Status::Water`], [`Status::Ring`], [`Status::Bowl`]),
+/// [`NO_LAKE`] elsewhere, whatever the surface does there. It is bounded by the lake's own label (a cell of another basin or of none is no bowl) and holds the wet cells of [`lake_mask`] with the same label.
+/// A pure function of the statuses, so tiles agree in any order (CON-14).
+pub fn lake_bowl(origin: (i64, i64), ratio: i64, halo: usize, core: usize, status: &dyn Fn(i64, i64) -> Status) -> Vec<u64> {
+    assert!(ratio > 0, "local cells per H1 cell is positive, it is {ratio}");
+    let mut out = Vec::with_capacity(core * core);
+    for y in 0..core {
+        for x in 0..core {
+            let (gi, gj) = (origin.0 + (halo + x) as i64, origin.1 + (halo + y) as i64);
+            out.push(match status(gi.div_euclid(ratio), gj.div_euclid(ratio)) {
+                Status::Water(l) | Status::Ring(l) | Status::Bowl(l) => l,
+                Status::Dry => NO_LAKE,
+            });
+        }
+    }
+    out
+}
+
 /// The water section of a tile: empty when no cell is wet, else the runs of the mask (`labels` is `core x core`). Refused above [`MAX_LAKES_PER_TILE`] lakes or for a core wider than a `u16` run.
 pub fn encode(labels: &[u64], core: usize) -> Result<Vec<u8>, MaskError> {
     assert_eq!(labels.len(), core * core, "a mask is core x core");
@@ -134,6 +154,36 @@ pub fn encode(labels: &[u64], core: usize) -> Result<Vec<u8>, MaskError> {
     if lakes.is_empty() {
         return Ok(Vec::new());
     }
+    let mut out = list_bytes(&lakes, core)?;
+    encode_rows(labels, core, &lakes, &mut out);
+    Ok(out)
+}
+
+/// The water section with the bowl: the layout of [`encode`] (the lake list of the bowl, then the rows of the wet cells), followed by the rows of the bowl labels in the same form. A tile whose bowl is its
+/// water has the form of [`encode`] alone (the reader takes the bowl for the water); a tile with no bowl cell has an empty section. A wet cell must lie in the bowl with its own label.
+pub fn encode_with_bowl(wet: &[u64], bowl: &[u64], core: usize) -> Result<Vec<u8>, MaskError> {
+    assert!(wet.len() == core * core && bowl.len() == core * core, "a mask is core x core");
+    if let Some(k) = (0..wet.len()).find(|&k| wet[k] != NO_LAKE && bowl[k] != wet[k]) {
+        return Err(MaskError(format!(
+            "the wet cell {k} of lake {:016x} is not in its lake's bowl (the bowl has {:016x})",
+            wet[k], bowl[k]
+        )));
+    }
+    if wet == bowl {
+        return encode(wet, core);
+    }
+    let lakes = lakes_of(bowl);
+    if lakes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = list_bytes(&lakes, core)?;
+    encode_rows(wet, core, &lakes, &mut out);
+    encode_rows(bowl, core, &lakes, &mut out);
+    Ok(out)
+}
+
+/// The lake list of a section: the count and the ids, after the checks every encoding makes.
+fn list_bytes(lakes: &[u64], core: usize) -> Result<Vec<u8>, MaskError> {
     if lakes.len() > MAX_LAKES_PER_TILE {
         return Err(MaskError(format!("the tile lists {} lakes, at most {MAX_LAKES_PER_TILE} (a run label is a byte)", lakes.len())));
     }
@@ -141,9 +191,14 @@ pub fn encode(labels: &[u64], core: usize) -> Result<Vec<u8>, MaskError> {
         return Err(MaskError(format!("a core of {core} cells a side does not fit the u16 run starts")));
     }
     let mut out = vec![lakes.len() as u8];
-    for l in &lakes {
+    for l in lakes {
         out.extend(l.to_le_bytes());
     }
+    Ok(out)
+}
+
+/// The rows of a mask as runs: per row the run count (u16 LE) and the runs (start u16, length u16, lake index u8).
+fn encode_rows(labels: &[u64], core: usize, lakes: &[u64], out: &mut Vec<u8>) {
     for row in labels.chunks(core) {
         let mut runs: Vec<(u16, u16, u8)> = Vec::new();
         let mut x = 0;
@@ -167,19 +222,56 @@ pub fn encode(labels: &[u64], core: usize) -> Result<Vec<u8>, MaskError> {
             out.push(i);
         }
     }
-    Ok(out)
 }
 
-/// The mask of a stored water section (`core x core` labels): an empty section is all dry. A section that does not fit the layout is an error naming what was found.
+/// The mask of a stored water section (`core x core` labels): an empty section is all dry. A section that does not fit the layout is an error naming what was found. A section with a bowl is refused here:
+/// read it with [`decode_with_bowl`].
 pub fn decode(bytes: &[u8], core: usize) -> Result<Vec<u64>, MaskError> {
     let mut labels = vec![NO_LAKE; core * core];
     if bytes.is_empty() {
         return Ok(labels);
     }
+    let (lakes, at) = read_list(bytes)?;
+    let at = decode_rows(bytes, at, core, &lakes, &mut labels)?;
+    if at != bytes.len() {
+        return Err(MaskError(format!("water section of {} bytes: {} bytes follow the last row", bytes.len(), bytes.len() - at)));
+    }
+    Ok(labels)
+}
+
+/// The wet mask and the bowl of a stored water section: an empty section is dry; a section with the rows of the wet cells only has the bowl of its water.
+pub fn decode_with_bowl(bytes: &[u8], core: usize) -> Result<(Vec<u64>, Vec<u64>), MaskError> {
+    let mut wet = vec![NO_LAKE; core * core];
+    if bytes.is_empty() {
+        return Ok((wet.clone(), wet));
+    }
+    let (lakes, at) = read_list(bytes)?;
+    let at = decode_rows(bytes, at, core, &lakes, &mut wet)?;
+    if at == bytes.len() {
+        let bowl = wet.clone();
+        return Ok((wet, bowl));
+    }
+    let mut bowl = vec![NO_LAKE; core * core];
+    let at = decode_rows(bytes, at, core, &lakes, &mut bowl)?;
+    if at != bytes.len() {
+        return Err(MaskError(format!(
+            "water section of {} bytes: {} bytes follow the last row of the bowl",
+            bytes.len(),
+            bytes.len() - at
+        )));
+    }
+    if (0..wet.len()).any(|k| wet[k] != NO_LAKE && bowl[k] != wet[k]) {
+        return Err(MaskError(format!("water section of {} bytes: a wet cell is not in its lake's bowl", bytes.len())));
+    }
+    Ok((wet, bowl))
+}
+
+/// The lake list at the start of a section and the offset of its first row.
+fn read_list(bytes: &[u8]) -> Result<(Vec<u64>, usize), MaskError> {
     // Canonical form only: the lake ids strictly increasing, the runs of a row in order, apart and not adjacent for one lake, so that a damaged section is not read as another valid mask.
     let bad = |why: String| MaskError(format!("water section of {} bytes: {why}", bytes.len()));
     let n = usize::from(bytes[0]);
-    let mut at = 1 + 8 * n;
+    let at = 1 + 8 * n;
     if n == 0 || bytes.len() < at {
         return Err(bad(format!("it lists {n} lakes but holds {} bytes", bytes.len())));
     }
@@ -187,6 +279,13 @@ pub fn decode(bytes: &[u8], core: usize) -> Result<Vec<u64>, MaskError> {
     if lakes.windows(2).any(|p| p[0] >= p[1]) || lakes.contains(&NO_LAKE) {
         return Err(bad("its lake list is not strictly increasing or holds the dry label".into()));
     }
+    Ok((lakes, at))
+}
+
+/// Reads the `core` rows at `at` into `labels` and returns the offset after them.
+fn decode_rows(bytes: &[u8], mut at: usize, core: usize, lakes: &[u64], labels: &mut [u64]) -> Result<usize, MaskError> {
+    let bad = |why: String| MaskError(format!("water section of {} bytes: {why}", bytes.len()));
+    let n = lakes.len();
     for y in 0..core {
         if at + 2 > bytes.len() {
             return Err(bad(format!("row {y} has no run count")));
@@ -214,10 +313,7 @@ pub fn decode(bytes: &[u8], core: usize) -> Result<Vec<u64>, MaskError> {
             labels[y * core + s..y * core + s + len].fill(lakes[idx]);
         }
     }
-    if at != bytes.len() {
-        return Err(bad(format!("{} bytes follow the last row", bytes.len() - at)));
-    }
-    Ok(labels)
+    Ok(at)
 }
 
 /// The diagnostic of design section 13 (D20 point 2), reported and not gated: the wet cells of each lake that are not 8-connected, inside the tile, to the lake's largest wet component, as
