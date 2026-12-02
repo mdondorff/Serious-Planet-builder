@@ -112,7 +112,7 @@ pub fn identity() -> u64 {
 /// out from the water (about 450 m). The weight is read bilinearly from per-cell weights at the cell centres: a cell weighs 0 up to [`HALO_START_CELLS`] centre distances from a wet cell (the shore ring's
 /// cells, 1.41 centre distances, and the corners' reach of a bilinear read inside them) and 1 from [`HALO_END_CELLS`] (5 cells out from the water's edge).
 pub const HALO_CELLS: f64 = 1.0;
-pub const HALO_START_CELLS: f64 = 2.5;
+pub const HALO_START_CELLS: f64 = 3.0;
 pub const HALO_END_CELLS: f64 = 6.0;
 /// The search radius in cells around a cell for a wet cell.
 pub const HALO_SEARCH_CELLS: i64 = 7;

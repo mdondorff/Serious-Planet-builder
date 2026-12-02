@@ -1255,7 +1255,7 @@ fn the_levers_fade_to_main_across_a_halo_of_four_cells_outside_a_lake_and_are_on
     for i in 1..16i64 {
         let w = cell_weight(&mut wet_at(0), i, 0);
         assert!(w >= last - 1e-12, "monotone with the distance: {w} after {last} at {i}");
-        if i as f64 <= 2.5 {
+        if i as f64 <= 3.0 {
             assert_eq!(w, 0.0, "cell {i} is on the shore ring or beside it");
         }
         last = w;
