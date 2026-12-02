@@ -42,12 +42,15 @@ fn zl(x: i64, y: i64) -> f64 {
 }
 
 fn tile(ci: i64, cj: i64, core: usize) -> (Vec<u64>, Vec<u64>) {
+    tile_on(&zl, ci, cj, core)
+}
+
+fn tile_on(surface: &dyn Fn(i64, i64) -> f64, ci: i64, cj: i64, core: usize) -> (Vec<u64>, Vec<u64>) {
     let w = core + 2 * HALO;
     let origin = (ci - HALO as i64, cj - HALO as i64);
-    let z: Vec<f64> = (0..w * w).map(|k| zl(origin.0 + (k % w) as i64, origin.1 + (k / w) as i64)).collect();
-    let wet = lake_mask(&Window { zl: &z, w, origin, ratio: RATIO }, HALO, core, &status, &level);
-    let bowl = lake_bowl(origin, RATIO, HALO, core, &status);
-    (wet, bowl)
+    let z: Vec<f64> = (0..w * w).map(|k| surface(origin.0 + (k % w) as i64, origin.1 + (k / w) as i64)).collect();
+    let win = Window { zl: &z, w, origin, ratio: RATIO };
+    (lake_mask(&win, HALO, core, &status, &level), lake_bowl(&win, HALO, core, &status, &level))
 }
 
 // spec: GEN-167, TEST-185
@@ -140,4 +143,74 @@ fn a_section_with_a_bowl_that_does_not_hold_the_water_or_is_not_canonical_is_ref
     let mut labels = vec![NO_LAKE; 16 * 16];
     labels[..many.len()].copy_from_slice(&many);
     assert!(encode_with_bowl(&vec![NO_LAKE; 256], &labels, 16).unwrap_err().0.contains("lists 256 lakes"));
+}
+
+/// The hillside of the shore fixture: 130 m everywhere, a notch under the level (90 m) beyond the west edge of the bowl, a cell exactly at the level, a bank at 100 m.
+fn shore(x: i64, y: i64) -> f64 {
+    if (26..30).contains(&x) && (60..64).contains(&y) {
+        90.0
+    } else if (x, y) == (29, 70) {
+        LEVEL
+    } else {
+        130.0
+    }
+}
+
+// spec: GEN-167, TEST-185
+#[test]
+fn a_dry_shore_margin_reaches_one_h1_cell_past_the_label_across_the_edge_and_a_notch_under_the_level_stays_out() {
+    let (wet, bowl) = tile_on(&shore, 0, 0, N);
+    let at = |m: &[u64], x: usize, y: usize| m[y * N + x];
+    // The bowl's H1 cells are 32..112 a side; the margin is 8 cells round them.
+    assert_eq!(at(&bowl, 28, 50), LAKE, "a dry bank 4 cells past the label is bowl: a bay dug across the edge floods there");
+    assert_eq!(at(&bowl, 24, 50), LAKE, "the margin reaches 8 cells");
+    assert_eq!(at(&bowl, 23, 50), NO_LAKE, "and not 9");
+    assert_eq!(at(&bowl, 26, 26), LAKE, "the corner is within 8 cells either axis");
+    assert_eq!(at(&bowl, 29, 70), LAKE, "a cell at the level is dry shore (at or above)");
+    // A rim notch under the level beyond the label is masked out, whatever lies round it.
+    for y in 60..64 {
+        for x in 26..30 {
+            assert_eq!(at(&bowl, x, y), NO_LAKE, "the notch cell ({x}, {y}) is under the level");
+        }
+    }
+    assert_eq!(at(&bowl, 30, 62), LAKE, "the bank beside the notch is still bowl");
+    // The wet mask is what it was: no margin cell is wet, and every wet cell is in the bowl.
+    assert_eq!(at(&wet, 28, 50), NO_LAKE);
+    assert!((0..N * N).all(|k| wet[k] == NO_LAKE || bowl[k] == wet[k]));
+    // Where two lakes reach a cell the lower id takes it: (116, 116) is 5 cells from lake 7's bowl and 4 from lake 9's water.
+    assert_eq!(at(&bowl, 116, 116), LAKE);
+    assert_eq!(at(&bowl, 118, 130), OTHER, "a cell only the other lake reaches is its own");
+}
+
+// spec: GEN-167, TEST-185, CON-14
+#[test]
+fn the_shore_margin_gives_the_same_bowl_in_every_tile_of_a_partition() {
+    let (_, whole) = tile_on(&shore, 0, 0, N);
+    let core = 40;
+    for tj in 0..N / core {
+        for ti in 0..N / core {
+            let (_, b) = tile_on(&shore, (ti * core) as i64, (tj * core) as i64, core);
+            for y in 0..core {
+                for x in 0..core {
+                    assert_eq!(b[y * core + x], whole[(tj * core + y) * N + ti * core + x], "tile ({ti}, {tj}) cell ({x}, {y})");
+                }
+            }
+        }
+    }
+}
+
+// spec: GEN-167, TEST-185
+#[test]
+fn a_section_whose_bowl_rows_repeat_the_water_rows_is_not_canonical_and_is_refused() {
+    let core = 80;
+    let (wet, _) = tile(32, 32, core);
+    let one = encode(&wet, core).unwrap();
+    let rows = one[1 + 8 * lakes_in(&one)..].to_vec();
+    let mut two = one.clone();
+    two.extend(rows);
+    assert!(decode_with_bowl(&two, core).unwrap_err().0.contains("equal the rows of the water"));
+}
+
+fn lakes_in(section: &[u8]) -> usize {
+    usize::from(section[0])
 }

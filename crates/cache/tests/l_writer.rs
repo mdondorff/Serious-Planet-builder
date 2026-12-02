@@ -370,3 +370,20 @@ pub fn expected_bowl(ti: u32, tj: u32) -> Vec<u64> {
         })
         .collect()
 }
+
+// spec: STRM-082, GEN-167, TEST-185
+#[test]
+fn a_bake_refuses_a_bowl_list_that_is_unsorted_or_holds_a_water_or_ring_cell() {
+    let (w, d) = (world(), Dir::new("bowl-refused"));
+    let mut unsorted = lakes_with_bowl();
+    unsorted.bowl.reverse();
+    let e = bake(&d, &w, spec(7), &Feed(true), &unsorted, 2).expect_err("an unsorted bowl is refused");
+    assert!(e.contains("bowl list is not sorted"), "{e}");
+    let mut with_water = lakes_with_bowl();
+    let water_cell = with_water.water[0].0;
+    with_water.bowl.push((water_cell, 0));
+    with_water.bowl.sort_unstable();
+    let e = bake(&d, &w, spec(7), &Feed(true), &with_water, 2).expect_err("a water cell in the bowl is refused");
+    assert!(e.contains("bowl list and in its water or ring list"), "{e}");
+    assert_eq!(Commit::read(d.path()).unwrap(), None, "a refused bake leaves no commit");
+}

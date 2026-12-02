@@ -129,19 +129,48 @@ impl std::fmt::Display for MaskError {
     }
 }
 
-/// The bowl of the lakes over the core of a tile: the label of every cell whose H1 parent is a water cell, a ring cell or a basin cell of a lake ([`Status::Water`], [`Status::Ring`], [`Status::Bowl`]),
-/// [`NO_LAKE`] elsewhere, whatever the surface does there. It is bounded by the lake's own label (a cell of another basin or of none is no bowl) and holds the wet cells of [`lake_mask`] with the same label.
-/// A pure function of the statuses, so tiles agree in any order (CON-14).
-pub fn lake_bowl(origin: (i64, i64), ratio: i64, halo: usize, core: usize, status: &dyn Fn(i64, i64) -> Status) -> Vec<u64> {
-    assert!(ratio > 0, "local cells per H1 cell is positive, it is {ratio}");
+/// How far beyond the bowl's H1 cells the dry shore reaches, in local cells: one H1 cell (the ring's depth). A bay dug into a bank across the basin's label edge floods inside it.
+pub const SHORE_MARGIN_CELLS: usize = RING_STEPS as usize;
+
+/// The bowl of the lakes over the core of a tile (REND-065, GEN-167): the label of every cell whose H1 parent is a water cell, a ring cell or a basin cell of a lake ([`Status::Water`], [`Status::Ring`],
+/// [`Status::Bowl`]), whatever the surface does there, and the dry shore beyond them: a cell within [`SHORE_MARGIN_CELLS`] of such a cell (8 neighbours, either axis) whose height is at or above that lake's
+/// level, so a bay dug across the edge of the basin's label into a bank floods. A cell under the level beyond the label (a rim notch) is no bowl: it stays masked out. [`NO_LAKE`] elsewhere. The bowl holds
+/// the wet cells of [`lake_mask`] with the same label. Where two lakes reach a cell the lower id is taken; a pure function of the window, so tiles agree in any order (CON-14).
+pub fn lake_bowl(win: &Window, halo: usize, core: usize, status: &dyn Fn(i64, i64) -> Status, level: &dyn Fn(u64) -> f64) -> Vec<u64> {
+    let w = win.w;
+    assert_eq!(win.zl.len(), w * w, "the window is w x w");
+    assert!(win.ratio > 0, "local cells per H1 cell is positive, it is {}", win.ratio);
+    assert!(halo + core + halo == w, "a window is the core with a halo around it");
+    let m = SHORE_MARGIN_CELLS;
+    assert!(halo >= m, "the halo reaches at least the shore margin ({m} cells), it is {halo}");
+    let (lo, side) = (halo - m, core + 2 * m);
+    // The labels of the H1 blocks over the core and the margin round it.
+    let mut base = vec![NO_LAKE; side * side];
+    for y in 0..side {
+        for x in 0..side {
+            let (gi, gj) = (win.origin.0 + (lo + x) as i64, win.origin.1 + (lo + y) as i64);
+            if let Status::Water(l) | Status::Ring(l) | Status::Bowl(l) = status(gi.div_euclid(win.ratio), gj.div_euclid(win.ratio)) {
+                base[y * side + x] = l;
+            }
+        }
+    }
+    // The lowest label within the margin of each core cell: along the rows over the core's columns, then down the columns.
+    let mut rows = vec![NO_LAKE; side * core];
+    for y in 0..side {
+        for x in 0..core {
+            rows[y * core + x] = (x..=x + 2 * m).map(|k| base[y * side + k]).min().unwrap_or(NO_LAKE);
+        }
+    }
     let mut out = Vec::with_capacity(core * core);
     for y in 0..core {
         for x in 0..core {
-            let (gi, gj) = (origin.0 + (halo + x) as i64, origin.1 + (halo + y) as i64);
-            out.push(match status(gi.div_euclid(ratio), gj.div_euclid(ratio)) {
-                Status::Water(l) | Status::Ring(l) | Status::Bowl(l) => l,
-                Status::Dry => NO_LAKE,
-            });
+            let inside = base[(y + m) * side + x + m];
+            if inside != NO_LAKE {
+                out.push(inside);
+                continue;
+            }
+            let near = (y..=y + 2 * m).map(|k| rows[k * core + x]).min().unwrap_or(NO_LAKE);
+            out.push(if near != NO_LAKE && win.zl[(halo + y) * w + halo + x] >= level(near) { near } else { NO_LAKE });
         }
     }
     out
@@ -258,6 +287,12 @@ pub fn decode_with_bowl(bytes: &[u8], core: usize) -> Result<(Vec<u64>, Vec<u64>
             "water section of {} bytes: {} bytes follow the last row of the bowl",
             bytes.len(),
             bytes.len() - at
+        )));
+    }
+    if bowl == wet {
+        return Err(MaskError(format!(
+            "water section of {} bytes: the rows of the bowl equal the rows of the water (the one-part form is the canonical one)",
+            bytes.len()
         )));
     }
     if (0..wet.len()).any(|k| wet[k] != NO_LAKE && bowl[k] != wet[k]) {

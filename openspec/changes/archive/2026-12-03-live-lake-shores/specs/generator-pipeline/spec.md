@@ -9,7 +9,7 @@ Source: Architect 2026-11-10, design section 13; lead 2026-12-02 (S-Erosion-6 E5
 Detail:
 - core wet: the cell's H1 parent is a water cell of a lake and its height is under the lake's level
 - ring wet: under the level, within 8 steps of a core wet cell, entering only cells whose H1 parent drains into the lake
-- bowl: every cell whose H1 parent is a water cell, a ring cell or a basin cell of the lake (the basin above the level, up to the spill rim), whatever the surface does there; bounded by the lake's own label, and holding the wet cells with their label
+- bowl: every cell whose H1 parent is a water cell, a ring cell or a basin cell of the lake (the basin above the level, up to the spill rim), whatever the surface does there, and the dry shore beyond them: a cell within 8 cells (one H1 cell) of those whose height is at or above the lake's level, so a bay dug across the label edge into a bank floods; a cell under the level beyond the label (a rim notch) is no bowl; the lower lake id takes a cell two lakes reach; the bowl holds the wet cells with their label
 - the window reaches 8 cells beyond the core, so tiles agree at their edges in any order (CON-14); the bowl reads only the cell's H1 parent
 - the section holds the lake list, the rows of the wet cells and, when the bowl is more than the water, the rows of the bowl; a tile with no lake cell has an empty section
 

@@ -589,11 +589,13 @@ fn the_bowl_lists_every_basin_cell_that_is_not_water_with_its_lake_and_the_water
     assert!(l.bowl.windows(2).all(|w| w[0].0 < w[1].0), "sorted by cell, one lake a cell");
     assert!(l.bowl.iter().all(|e| l.water.binary_search_by_key(&e.0, |w| w.0).is_err()), "no water cell is in the bowl");
     let labelled: Vec<u32> = (0..W * W).filter(|&c| r.hydro.label[c] != NONE).map(|c| c as u32).collect();
-    // Every labelled cell is water or bowl, and the bowl holds nothing outside the basin.
+    // Every labelled cell is water, ring or bowl, and the bowl holds nothing outside the basin.
     for c in &labelled {
         assert!(
-            l.water.binary_search_by_key(c, |w| w.0).is_ok() || l.bowl.binary_search_by_key(c, |w| w.0).is_ok(),
-            "cell {c} of the basin is neither"
+            l.water.binary_search_by_key(c, |w| w.0).is_ok()
+                || l.ring.binary_search_by_key(c, |w| w.0).is_ok()
+                || l.bowl.binary_search_by_key(c, |w| w.0).is_ok(),
+            "cell {c} of the basin is none of the three"
         );
     }
     assert!(l.bowl.iter().all(|e| labelled.contains(&e.0)), "the bowl is bounded by the basin's own label");
@@ -604,6 +606,13 @@ fn the_bowl_lists_every_basin_cell_that_is_not_water_with_its_lake_and_the_water
         labelled.len()
     );
     assert!(l.bowl.iter().all(|e| e.1 as usize == 0), "the one lake has index 0");
+    assert!(
+        l.bowl.iter().all(|e| l.ring.binary_search_by_key(&e.0, |r| r.0).is_err()),
+        "a ring cell is listed as ring only: the bowl and the ring share no cell"
+    );
+    // A basin nothing drains into (no runoff) has no water surface and no bowl.
+    let dry = lakes(&run(&z, Some(0.0), Some(0.0), &small_t()));
+    assert!(dry.bowl.is_empty(), "a playa has no bowl: {} cells", dry.bowl.len());
     // A lake full to its sill leaves no bowl above it.
     let full = lakes(&run(&z, None, None, &small_t()));
     assert!(full.bowl.len() <= full.water.len(), "{} bowl cells", full.bowl.len());

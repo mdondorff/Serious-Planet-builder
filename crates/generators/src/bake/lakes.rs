@@ -328,17 +328,20 @@ pub fn river_pieces(grid: &Grid, routing: &Routing, hydro: &Hydro, z: &(impl Hei
     let cells = water.lake_cells(&rank);
     let ring = ring_cells(grid, routing, hydro, &rank, &cells);
     let cuts = lake_cut_ranges(hydro, routing, &|c| water.contains(c));
-    let bowl = bowl_cells(hydro, &rank, &cells);
+    let bowl = bowl_cells(hydro, &rank, &cells, &ring);
     PreRelease { pieces, dropped_cells, water: cells, ring, bowl, cuts }
 }
 
-/// The bowl of every lake (GEN-167): the cells of each kept basin that are not water, with the lake's rank. The basin is the cells H1 labelled (its fill below the spill rim), so the bowl never leaves the lake's own label.
-fn bowl_cells(hydro: &Hydro, rank: &[u32], water: &[(u32, u32)]) -> Vec<(u32, u32)> {
+/// The bowl of every wet lake (GEN-167): the cells of each kept basin that are neither water nor ring, with the lake's rank. The basin is the cells H1 labelled (its fill below the spill rim), so the bowl never
+/// leaves the lake's own label. A basin nothing drains into (a playa, `q_in = 0`) has no water surface and no bowl; a ring cell is listed as ring, so no cell is in two lists.
+fn bowl_cells(hydro: &Hydro, rank: &[u32], water: &[(u32, u32)], ring: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let listed = |list: &[(u32, u32)], c: usize| list.binary_search_by_key(&(c as u32), |e| e.0).is_ok();
     (0..hydro.label.len())
-        .filter(|&c| hydro.label[c] != NONE && water.binary_search_by_key(&(c as u32), |e| e.0).is_err())
+        .filter(|&c| hydro.label[c] != NONE && hydro.basins[hydro.label[c] as usize].q_in > 0.0 && !listed(water, c) && !listed(ring, c))
         .map(|c| (c as u32, rank[hydro.label[c] as usize]))
         .collect()
 }
+
 /// The place of each basin of the hydrology among the basins by id (the index of its lake in [`Lakes::lakes`]).
 fn basin_ranks(hydro: &Hydro) -> Vec<u32> {
     let mut order: Vec<usize> = (0..hydro.basins.len()).collect();
@@ -450,6 +453,6 @@ fn produce(
     let rank = basin_ranks(hydro);
     let cells = water.lake_cells(&rank);
     let ring = ring_cells(grid, routing, hydro, &rank, &cells);
-    let bowl = bowl_cells(hydro, &rank, &cells);
+    let bowl = bowl_cells(hydro, &rank, &cells, &ring);
     Lakes { lakes, pieces, dropped_cells, water: cells, ring, bowl }
 }
