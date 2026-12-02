@@ -12,6 +12,8 @@ Time box: 2 rounds.
 
 2026-12-02 (explorer, on the lead's order of 23:10, D1 of S-Erosion-6, owner 2026-12-02): the Constraints line read "rivers on"; it is rivers off. Main's four bench commits (`sprints/S-Erosion-2-main`) were checked rivers off: `bake-region --rivers off` skips each as ready (the staleness key carries the rivers mode), so they are rivers-off bakes. D1's bars (`docs/milestones/S-Erosion-6/D1-bars.md`): determinism on 1 and 8 threads, seams within main's gap + 1 mm, LOD-008 containment, 0 change in water and across a 4-cell halo outside it, lake rims no worse than main, decode time reported, then the look. E1 and E3 fade to raw `L` across the halo (the water weight of `ErosionField::water_weight`).
 
+2026-12-02 (explorer, on the lead's order of 23:25, D1 final #1802): the water halo built on the 23:10 line (weight 0 within 5.5 cell centres of a wet cell, 1 beyond 9.5) is replaced by D1's final bar 4: delta_h 0 on wet ocean and lake cells and their 1-cell shore ring, every lever fading 0 -> 1 across cells 1 to 5 out (cell weight 0 up to 2.5 centre distances from a wet cell, 1 from 6; a bilinear read of the weights); the weight cross-fades across cube edges as the layer's own read does (a seam found by the cube-edge test); relief gates (10 km p50 +-10 %, 2 km p50 -20 % to +15 %) are read on the decoded surface. The earlier halo's rows were not read.
+
 # SPIKE-149: O3 upscalers on main's `L`
 
 ## Status (2026-12-02)
