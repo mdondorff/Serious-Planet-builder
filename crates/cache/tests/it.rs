@@ -2,6 +2,8 @@
 mod basin_reads;
 #[path = "basin_table.rs"]
 mod basin_table;
+#[path = "bl_metrics.rs"]
+mod bl_metrics;
 #[path = "class_inputs.rs"]
 mod class_inputs;
 #[path = "class_source_store.rs"]
@@ -92,3 +94,5 @@ mod water_summary_store;
 mod wet_floor_store;
 #[path = "window_draw.rs"]
 mod window_draw;
+#[path = "window_reads.rs"]
+mod window_reads;

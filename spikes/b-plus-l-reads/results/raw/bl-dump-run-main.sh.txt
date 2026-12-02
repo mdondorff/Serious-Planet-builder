@@ -1,0 +1,18 @@
+cd /c/DEV/Serious-Planet-Builder/.claude/worktrees/great-tu-e165e9
+O=C:/DEV/SeriousPlanetData/tmp/s5-e1
+EXE=$O/bl_dump.exe
+run() { # name face seed region margin
+  echo "== $1 start $(date +%H:%M:%S)"
+  cargo xtask heavy $EXE $1 $2 $3 $4 $O/main-$1 --margin $5 2>&1 | grep -E "solve done|wrote|panick|rror" 
+  echo "== $1 done $(date +%H:%M:%S)"
+}
+run m1 4 15 6600,7219,10200,10819 391
+run r1h 1 14 8056,8675,760,1379 391
+run f1 4 15 4800,5419,3300,3919 391
+run r3b 2 15 9968,10587,8304,8923 391
+run r3a 4 15 410,1029,4720,5339 391
+run alpine 1 14 8352,8735,672,1055 509
+run hills 0 14 2592,2975,9504,9887 509
+run piedmont 0 14 6048,6431,8640,9023 509
+run coast 0 14 6912,7295,5760,6143 509
+echo ALLDONE

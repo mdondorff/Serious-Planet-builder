@@ -70,6 +70,8 @@ pub enum Floor {
     Facet814,
     /// A smooth valley field registered to the 814 m lattice (TEST-181): parallel valleys `FIELD_SPACING_CELLS` apart, their floors at cell centres of the 8-cell lattice at 0 degrees.
     LatticeValleys,
+    /// A one-cell D8 trench (TEST-182): the sharp V floor and a notch of `NOTCH_M` along the axis's 8-connected raster cells, whatever the profile; a defect at every angle.
+    Trench1,
 }
 
 pub const PROFILES: [Profile; 2] = [Profile::V, Profile::Round];
@@ -78,6 +80,11 @@ pub const FLOORS: [Floor; 4] = [Floor::Smooth, Floor::Stair4, Floor::Stair8, Flo
 pub const FLOORS_X8: [Floor; 2] = [Floor::Smooth, Floor::Facet814];
 /// The floors the concave X8 is calibrated on (TEST-181): the smooth floor, the facet and the smooth valley field registered to the lattice.
 pub const FLOORS_X8_CONCAVE: [Floor; 3] = [Floor::Smooth, Floor::Facet814, Floor::LatticeValleys];
+/// The floors the floor sharpness is calibrated on (TEST-182): the smooth floor and the one-cell trench.
+pub const FLOORS_TRENCH: [Floor; 2] = [Floor::Smooth, Floor::Trench1];
+/// The one-cell trench's notch below the sharp V floor (m), and the rise over one step that makes a cell a floor cell for the floor sharpness (m).
+pub const NOTCH_M: f64 = 6.0;
+pub const FLOOR_RISE_M: f64 = 3.0;
 /// The valley field's spacing across the valleys (cells): three lattice cells, so that every floor line of the field has the same phase of the 8-cell lattice.
 pub const FIELD_SPACING_CELLS: f64 = 24.0;
 /// The lattice cell centre in cell indices (the centre of the 8 cells 0..7): where the field's floor lines lie at 0 degrees.
@@ -103,6 +110,7 @@ impl Floor {
             Floor::Sawtooth => "sawtooth",
             Floor::Facet814 => "facet814",
             Floor::LatticeValleys => "lattice-valleys",
+            Floor::Trench1 => "trench1",
         }
     }
 
@@ -116,6 +124,7 @@ impl Floor {
             Floor::Sawtooth | Floor::Facet814 => true,
             // the field's floor lines are lattice lines only when the valleys run along an axis; at the other angles they cross every phase
             Floor::LatticeValleys => (angle_deg / 90.0).fract() == 0.0,
+            Floor::Trench1 => true,
         }
     }
 }
@@ -330,7 +339,7 @@ impl AngleFloors {
 pub fn floor_distance(angle_deg: f64, floor: Floor) -> Vec<f64> {
     let af = AngleFloors::new(angle_deg);
     match floor {
-        Floor::Smooth | Floor::Sawtooth | Floor::Facet814 => af.smooth,
+        Floor::Smooth | Floor::Sawtooth | Floor::Facet814 | Floor::Trench1 => af.smooth,
         Floor::Stair4 => af.stair4,
         Floor::Stair8 => af.stair8,
         Floor::LatticeValleys => af.field,
@@ -357,7 +366,7 @@ fn facet_tent(i: usize) -> f64 {
 fn build_case(af: &AngleFloors, angle_deg: f64, profile: Profile, floor: Floor, bg: &Background) -> Case {
     let axis = &af.axis;
     let dist = match floor {
-        Floor::Smooth | Floor::Sawtooth | Floor::Facet814 => &af.smooth,
+        Floor::Smooth | Floor::Sawtooth | Floor::Facet814 | Floor::Trench1 => &af.smooth,
         Floor::Stair4 => &af.stair4,
         Floor::Stair8 => &af.stair8,
         Floor::LatticeValleys => &af.field,
@@ -369,7 +378,11 @@ fn build_case(af: &AngleFloors, angle_deg: f64, profile: Profile, floor: Floor, 
     for (c, (&zb, &fd)) in bg.z.iter().zip(dist.iter()).enumerate() {
         let (x, y) = (c % N, c / N);
         let (s, d) = axis.coords(x as f64, y as f64);
-        let mut v = zb + carve(profile, s, fd);
+        // the one-cell trench is the sharp V floor with a notch on the axis's raster cells, whatever the case's profile
+        let mut v = zb + carve(if floor == Floor::Trench1 { Profile::V } else { profile }, s, fd);
+        if floor == Floor::Trench1 && af.stair8[c] < 0.5 {
+            v -= NOTCH_M;
+        }
         if floor == Floor::Sawtooth && d.abs() <= SAW_HALF_WIDTH {
             v += SAW_M * (x % SAW_PERIOD) as f64 / SAW_PERIOD as f64;
         }
@@ -1052,6 +1065,75 @@ impl GeometricMetric for X8Concave {
     }
 }
 
+/// TEST-182's floor sharpness: the median over the floor cells of `mask` of `S = 2 g1 - g2`, where for the grid direction of the largest `g1` (the four directions; the step is one cell, or
+/// the diagonal's two-component step) `g1` is the mean of the heights one step either side minus the cell's, and `g2` the same two steps either side. A floor cell is one whose `g1` exceeds
+/// [`FLOOR_RISE_M`] (a floor line, not a slope). `S` is, for a V with linear walls of `a` metres a cell, the notch minus `a` times the kink's offset from the cell centre (0 for a kink on the cell and no
+/// notch: whatever the slope); a rounded floor reads negative (about twice as much across a diagonal step as along an axis) and a groove narrower than the walls' kink positive (a one-cell trench). NaN when no floor cell is counted or a height is not finite; a cell whose two-step neighbours leave the grid is not read.
+pub fn floor_sharpness_at(z: &[f64], w: usize, h: usize, mask: &[bool]) -> f64 {
+    assert!(z.len() == w * h && mask.len() == w * h, "a grid of w x h cells");
+    if z.iter().any(|v| !v.is_finite()) {
+        return f64::NAN;
+    }
+    let dirs: [(i64, i64); 4] = [(1, 0), (0, 1), (1, 1), (1, -1)];
+    let mut s: Vec<f64> = Vec::new();
+    for y in 2..h.saturating_sub(2) {
+        for x in 2..w.saturating_sub(2) {
+            let c = y * w + x;
+            if !mask[c] {
+                continue;
+            }
+            let at = |dx: i64, dy: i64| z[((y as i64 + dy) as usize) * w + (x as i64 + dx) as usize];
+            let mut best: Option<(f64, f64)> = None;
+            for &(dx, dy) in &dirs {
+                let g1 = (at(dx, dy) + at(-dx, -dy)) / 2.0 - z[c];
+                let g2 = (at(2 * dx, 2 * dy) + at(-2 * dx, -2 * dy)) / 2.0 - z[c];
+                if best.is_none_or(|(b, _)| g1 > b) {
+                    best = Some((g1, 2.0 * g1 - g2));
+                }
+            }
+            if let Some((g1, sharp)) = best {
+                if g1 > FLOOR_RISE_M {
+                    s.push(sharp);
+                }
+            }
+        }
+    }
+    if s.is_empty() {
+        return f64::NAN;
+    }
+    s.sort_by(f64::total_cmp);
+    let m = s.len();
+    if m % 2 == 1 {
+        s[m / 2]
+    } else {
+        (s[m / 2 - 1] + s[m / 2]) / 2.0
+    }
+}
+
+/// [`floor_sharpness_at`] on the harness's `N` x `N` grid.
+pub fn floor_sharpness(z: &[f64], mask: &[bool]) -> f64 {
+    floor_sharpness_at(z, N, N, mask)
+}
+
+/// TEST-182's floor sharpness over the valley's zone and the box's land: 0 across a V, negative across a rounded floor, positive across a one-cell trench.
+pub struct FloorSharpness;
+
+impl GeometricMetric for FloorSharpness {
+    fn name(&self) -> &str {
+        "floor-sharpness"
+    }
+    fn band(&self) -> Option<(f64, f64)> {
+        Some((-1000.0, 0.0))
+    }
+    fn measure(&self, _g: &Grid, c: &Case) -> f64 {
+        let mask: Vec<bool> = (0..N * N).map(|k| c.inside[k] && c.zone[k]).collect();
+        floor_sharpness(&c.surface, &mask)
+    }
+    fn floors(&self) -> &'static [Floor] {
+        &FLOORS_TRENCH
+    }
+}
+
 /// The orientation (radians, in `(-pi, pi]`) of the channel path's chord from step `i` to step `i + k`, or `None` past the path's end.
 fn chord_angle(c: &Case, i: usize, k: usize) -> Option<f64> {
     let (a, b) = (*c.channel.get(i)?, *c.channel.get(i + k)?);
@@ -1162,7 +1244,7 @@ pub fn registered() -> Vec<Box<dyn GeometricMetric>> {
 /// valleys and 0.27 to 0.67 on staircase ones over a flat or fBm background, but S0's own relief puts its smooth readings at -0.13 to 0.13 and three round-profile staircase cases (stair8 at 22.5 degrees, stair4 and stair8 at 67.5) inside
 /// them, so no band passes TEST-155 on S0; the absolute share cannot be angle-invariant.
 pub fn unregistered() -> Vec<Box<dyn GeometricMetric>> {
-    vec![Box::new(LatticePull), Box::new(ChordLatticeShare)]
+    vec![Box::new(LatticePull), Box::new(ChordLatticeShare), Box::new(FloorSharpness)]
 }
 
 /// The entries that predate BUILD-069: calibrated and reported, their verdicts printed, not asserted (CON-31: a failing one goes to the owner).

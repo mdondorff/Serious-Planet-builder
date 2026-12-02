@@ -1,0 +1,8 @@
+metric x8-convex  band -1 to 0.3
+verdict FAIL detects its defect: a defect reads inside the band (glo30 v facet814 at 0 deg: 0.1103602024187591)
+a starred mark is a defect case (it must read out); an unstarred one is smooth or a shifted smooth floor
+background prof   floor                  0 deg           22.5 deg             45 deg           67.5 deg            135 deg
+glo30      v      smooth           0.0905  in         0.0779  in         0.0869  in         0.0850  in         0.0898  in 
+glo30      v      facet814         0.1104  in*        0.1133  in*        0.1206  in*        0.1227  in*        0.1378  in*
+glo30      round  smooth           0.0905  in         0.0779  in         0.0869  in         0.0850  in         0.0898  in 
+glo30      round  facet814         0.1104  in*        0.1133  in*        0.1206  in*        0.1227  in*        0.1378  in*
