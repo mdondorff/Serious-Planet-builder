@@ -730,15 +730,19 @@ impl ErosionField<'_> {
             }) {
                 return f64::from(v);
             }
-            let d = planet_core::cube::face_to_direction(
-                &TangentWarp,
-                face,
-                2.0 * (a as f64 + 0.5) / n as f64 - 1.0,
-                2.0 * (b as f64 + 0.5) / n as f64 - 1.0,
-            );
-            // the memo keeps f32: the value is rounded on a miss too, so a read is the same whether the memo held it or not
-            // the ocean is where main's surface (the stored change and the detail included) stands at or under the sea: the viewer's water is the final ground's
-            let v = f64::from(this.height_lv(src, d, cached, false) as f32);
+            // the memo keeps f32: the value is rounded on a miss too, so a read is the same whether the memo held it or not.
+            // The ocean is where main's surface (the stored change and the detail included) stands at or under the sea: the viewer's water is the final ground's. A cell is wet when its centre or
+            // any of the four points at a quarter cell from it (the half-cell sample grid of the bars) is: the lowest of the five is kept.
+            let mut v = f64::INFINITY;
+            for (qa, qb) in [(0.0, 0.0), (-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)] {
+                let d = planet_core::cube::face_to_direction(
+                    &TangentWarp,
+                    face,
+                    2.0 * (a as f64 + 0.5 + qa) / n as f64 - 1.0,
+                    2.0 * (b as f64 + 0.5 + qb) / n as f64 - 1.0,
+                );
+                v = v.min(f64::from(this.height_lv(src, d, cached, false) as f32));
+            }
             WATER.with(|m| {
                 let mut m = m.borrow_mut();
                 if m.key != memo_key || m.elevation.len() >= WATER_MEMO_CAP {

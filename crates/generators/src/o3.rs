@@ -58,7 +58,8 @@ impl O3 {
             icbi: on("PLANET_SPIKE_O3_ICBI") && !kernel4,
             warp: on("PLANET_SPIKE_O3_WARP"),
             kernel4,
-            nopin: kernel4 || on("PLANET_SPIKE_O3_NOPIN"),
+            // the 4-cell kernel switches the pin off (E3 as ordered) unless `PLANET_SPIKE_O3_PIN` keeps it (the unpinned detail's negative mean shifts a flat plain by metres: the coast)
+            nopin: (kernel4 && !on("PLANET_SPIKE_O3_PIN")) || on("PLANET_SPIKE_O3_NOPIN"),
             crease_m: get("PLANET_SPIKE_O3_CREASE").unwrap_or(0.0).clamp(0.0, 50.0),
         }
     }
