@@ -168,6 +168,12 @@ impl LakeMaskSource for MultiLakes {
         let cell = self.parts[k].lake_at(face, i, j)?;
         Ok(cell.map(|c| LakeCell { index: c.index + self.offset[k][usize::from(c.face.0)], ..c }))
     }
+
+    fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        let Some(k) = self.part(face, i, j) else { return Ok(None) };
+        let cell = self.parts[k].bowl_at(face, i, j)?;
+        Ok(cell.map(|c| LakeCell { index: c.index + self.offset[k][usize::from(c.face.0)], ..c }))
+    }
 }
 
 #[cfg(test)]

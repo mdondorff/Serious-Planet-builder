@@ -1456,3 +1456,150 @@ fn a_lake_node_draws_its_water_only_where_its_mask_is_wet() {
     goldens.check("water_class_lake_mask_stripes", &image_of(&r, &ctx), Tolerance::Exact);
     goldens.finish();
 }
+
+/// The reference terrain with a disc of it moved `delta_m` metres: an edit as the viewer takes it (a dug bay, a raised island).
+struct Moved<'a> {
+    base: &'a Reference,
+    centre: Vec3,
+    radius_m: f64,
+    delta_m: f64,
+}
+
+impl HeightField for Moved<'_> {
+    fn height(&self, dir: Vec3) -> f64 {
+        let inside = R * libm::acos(self.centre.dot(dir).clamp(-1.0, 1.0)) <= self.radius_m;
+        self.base.height(dir) + if inside { self.delta_m } else { 0.0 }
+    }
+    fn seed(&self) -> u64 {
+        self.base.seed()
+    }
+    fn implementation_id(&self) -> &'static str {
+        // The key of the reference terrain: the plan is made once, from the unedited field, and the tiles of each edit are uploaded under its keys.
+        self.base.implementation_id()
+    }
+    fn version(&self) -> u32 {
+        self.base.version()
+    }
+    fn max_abs_height_m(&self) -> f64 {
+        self.base.max_abs_height_m()
+    }
+}
+
+/// The lake of a commit whose mask was baked on the unedited terrain: its water is where that terrain lay at or under the level, its bowl is that water and, when `bay` is given, the disc round the
+/// bay (the basin above the level, up to the spill rim). Cells are about 600 m.
+struct BakedLake<'a> {
+    baked: &'a dyn HeightField,
+    face: planet_core::Face,
+    bay: Option<(Vec3, f64)>,
+}
+
+impl BakedLake<'_> {
+    const CELLS: usize = 1 << 14;
+    fn dir(&self, i: i64, j: i64) -> Vec3 {
+        let n = Self::CELLS as f64;
+        planet_core::cube::face_to_direction(&TangentWarp, self.face, 2.0 * (i as f64 + 0.5) / n - 1.0, 2.0 * (j as f64 + 0.5) / n - 1.0)
+    }
+    fn cell(&self) -> planet_generators::lake_water::LakeCell {
+        planet_generators::lake_water::LakeCell { face: self.face, index: 0, level_m: 0.0 }
+    }
+}
+
+impl planet_generators::lake_water::LakeMaskSource for BakedLake<'_> {
+    fn cells(&self) -> usize {
+        Self::CELLS
+    }
+    fn lake_at(&self, face: planet_core::Face, i: i64, j: i64) -> Result<Option<planet_generators::lake_water::LakeCell>, ReadError> {
+        let n = Self::CELLS as i64;
+        let inside = face == self.face && (0..n).contains(&i) && (0..n).contains(&j);
+        Ok((inside && self.baked.height(self.dir(i, j)) <= 0.0).then(|| self.cell()))
+    }
+    fn bowl_at(&self, face: planet_core::Face, i: i64, j: i64) -> Result<Option<planet_generators::lake_water::LakeCell>, ReadError> {
+        if let Some(c) = self.lake_at(face, i, j)? {
+            return Ok(Some(c));
+        }
+        let n = Self::CELLS as i64;
+        let inside = face == self.face && (0..n).contains(&i) && (0..n).contains(&j);
+        Ok(match self.bay {
+            Some((centre, radius_m)) if inside && R * libm::acos(centre.dot(self.dir(i, j)).clamp(-1.0, 1.0)) <= radius_m => {
+                Some(self.cell())
+            }
+            _ => None,
+        })
+    }
+}
+
+// spec: REND-065, TEST-185
+#[test]
+fn a_dug_bay_floods_inside_the_lakes_bowl_and_a_raised_island_dries() {
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let field = Reference(1);
+    let size = (256, 160);
+    let aspect = f64::from(size.0) / f64::from(size.1);
+    let (c, heading) = coast(&field, 0.0);
+    let (face, _, _) = planet_core::cube::direction_to_face(&TangentWarp, c);
+    let table = LiquidTable::earth();
+    let at = |along_m: f64| (c + heading * (along_m / R)).normalized();
+    let scene = Scene { camera: coast_camera(c, heading, 0.0, 2000.0, 4000.0, 0.0, 25.0, aspect), size, field: &field };
+    let plan = scene.terrain();
+    let body = planet_generators::lake_water::lake_body(face, 0);
+    let wet_pixels = |edited: &dyn HeightField, mask: &dyn planet_generators::lake_water::LakeMaskSource| -> Vec<bool> {
+        let lake = HeightLake { sea: HeightSea { field: edited, level: 0.0 }, body };
+        let look = LookParams::default();
+        let wplan = plan_water(
+            &WaterRequest {
+                source: &lake,
+                map: &TangentWarp,
+                liquids: &table,
+                look: &look.water,
+                lod: &lod_for(size),
+                time_s: 0.0,
+                view: WaterView::Class,
+                cut: None,
+                lakes: Some(mask),
+            },
+            &mut WaterTileCache::new(),
+            &plan,
+        )
+        .unwrap();
+        let mut r = new_renderer(&ctx, size);
+        upload_all(&ctx, &mut r, &plan, edited);
+        r.enable_water(&ctx);
+        let base = frame(&ctx, &mut r, &plan, None, false);
+        let with = frame(&ctx, &mut r, &plan, Some(&wplan), false);
+        class_map(&base, &with, size).class.iter().map(|c| *c != 0).collect()
+    };
+    let count = |v: &[bool]| v.iter().filter(|w| **w).count();
+    // The commit as baked: its water is where the unedited terrain lies at or under the level.
+    let before = wet_pixels(&field, &BakedLake { baked: &field, face, bay: None });
+    assert!(count(&before) > 200, "the scene has water to start with: {} px", count(&before));
+    // A bay is dug 2 km inland into the hillside: 1.5 km wide, 1,500 m deep, far under the level. A mask that holds only the baked water leaves it dry; a mask that holds the lake's bowl floods it.
+    let bay = Moved { base: &field, centre: at(2000.0), radius_m: 1500.0, delta_m: -1500.0 };
+    let only_water = wet_pixels(&bay, &BakedLake { baked: &field, face, bay: None });
+    let with_bowl = wet_pixels(&bay, &BakedLake { baked: &field, face, bay: Some((at(2000.0), 2500.0)) });
+    assert_eq!(only_water, before, "a bay outside the baked water stays dry under the wet mask");
+    assert!(with_bowl.iter().zip(&before).all(|(b, w)| !*w || *b), "the water of the bake stays");
+    assert!(
+        count(&with_bowl) > count(&before) + 40,
+        "the dug bay floods inside the bowl: {} px against {}",
+        count(&with_bowl),
+        count(&before)
+    );
+    // The bowl bounds it: a bay dug outside the bowl (the bowl is the disc round the first one) changes nothing the unedited terrain would show under the same mask.
+    let far = Moved { base: &field, centre: at(9000.0), radius_m: 1500.0, delta_m: -1500.0 };
+    let outside = wet_pixels(&far, &BakedLake { baked: &field, face, bay: Some((at(2000.0), 2500.0)) });
+    assert_eq!(
+        outside,
+        wet_pixels(&field, &BakedLake { baked: &field, face, bay: Some((at(2000.0), 2500.0)) }),
+        "a bay outside the lake's bowl does not flood"
+    );
+    // A raised island in the water dries what it covers; the rest of the water stays.
+    let island = Moved { base: &field, centre: at(-1500.0), radius_m: 900.0, delta_m: 4000.0 };
+    let dried = wet_pixels(&island, &BakedLake { baked: &field, face, bay: None });
+    assert!(dried.iter().zip(&before).all(|(d, w)| !*d || *w), "an island adds no water");
+    assert!(
+        count(&dried) + 40 < count(&before),
+        "the raised island dries the water it covers: {} px against {}",
+        count(&dried),
+        count(&before)
+    );
+}
