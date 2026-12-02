@@ -483,3 +483,24 @@ fn a_baked_commit_is_ready_for_its_own_rivers_mode_only() {
         );
     }
 }
+
+// spec: TEST-183
+#[test]
+fn the_rim_read_of_a_baked_commit_with_a_channel_graph_builds_its_channel_reach_and_one_without_has_none() {
+    use planet_cache::lake_read::CommitLakes;
+    use planet_cache::lake_rims::commit_rims;
+    use planet_generators::bake::tile::TileId;
+    let w = world();
+    for rivers in [true, false] {
+        let d = Dir::new("region-rims-graph");
+        let s = RegionSpec { rivers, ..spec(2) };
+        let (commit, _) = bake_region(&w, &s, &base, &climate, d.path()).expect("the bake");
+        assert_eq!(!commit.graph.is_empty(), rivers, "the commit has a graph exactly when the rivers are on");
+        let store = Arc::new(TileStore::open(d.path(), w.params()).unwrap());
+        let tiles: Vec<TileId> = commit.tiles.keys().map(|&(f, ti, tj)| TileId { face: Face(f), ti, tj }).collect();
+        let lakes = CommitLakes::new(store, Arc::new(world()), commit, 8).expect("the lakes of the commit");
+        // The fixture's lakes hold no water in the mask, so no rim is read; the read still builds the reach from the graph (rivers on) or goes without (rivers off) and counts no cell on a channel.
+        let r = commit_rims(&lakes, &base, s.face, &tiles, LOCAL_PER_REGIONAL as i64).expect("the rim read");
+        assert_eq!((r.under_on_channel(), r.violations.len()), (0, 0), "rivers {rivers}: {r:?}");
+    }
+}

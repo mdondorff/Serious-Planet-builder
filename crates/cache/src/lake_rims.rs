@@ -297,7 +297,7 @@ pub fn commit_rims(
     }
     let table: Vec<Lake> = (0..6u8).flat_map(|f| lakes.table(Face(f)).iter().cloned()).collect();
     let grid = RimGrid { w, h, z: &z, label: &label, origin: (i64::from(ti0) * t as i64, i64::from(tj0) * t as i64), ratio };
-    // The K7 channels of a commit that has a graph: the cells under the level on one are a river mouth, counted apart.
+    // The K7 channels of a commit that has a graph: the cells under the level on one are a river mouth, counted apart. The channels of every tile of the box are taken; tiles overlap, so a segment may be listed twice (memory, not a different answer).
     let reach = if lakes.commit().graph.is_empty() {
         None
     } else {

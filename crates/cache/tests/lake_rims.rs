@@ -202,6 +202,7 @@ fn a_baked_commit_whose_lake_floats_on_a_hill_fails_with_the_lake_id_and_the_dep
     assert_eq!(v.lake, lake().id);
     // The surface is 300 + 100 z with z a direction component of about -1 to 1 near the lake, plus K7's change: the whole rim is far under the level.
     assert!(v.level_m == 450.0 && v.depth_m > 100.0 && v.depth_m < 400.0 && v.under_cells == v.judged_cells, "{v:?}");
+    assert_eq!(r.under_on_channel(), 0, "a commit with no channel graph has no cell on a channel");
     let e = r.check().unwrap_err();
     assert!(e.contains(&format!("lake {}", lake().id)), "{e}");
 }

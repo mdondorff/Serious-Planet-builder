@@ -10,3 +10,4 @@ E2's lake rim read (TEST-183) fails main on every bench region. E3's K7 rows cha
 - Specs: TEST-183 modified.
 - Code: `crates/cache/src/lake_rims.rs`, `crates/cache/src/lake_read.rs`, `crates/cache/examples/lake_rims.rs`, `crates/cache/tests/lake_rims.rs`.
 - E2's "main passes it" clause stays not met; the row stays open for the owner's D1 line.
+- The graph branch of `commit_rims` (the reach from the commit's channels) is exercised by the region-bake fixture without a lake rim to count; its count of cells on a channel is read on the bench only.
