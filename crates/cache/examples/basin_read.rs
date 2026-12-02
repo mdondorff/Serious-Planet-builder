@@ -17,19 +17,32 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let dir = args.first().expect("DIR");
     let (mut file, mut margin, mut main_dir, mut limit) = ("s0.f32".to_string(), 1600usize, None, 500.0f64);
+    let mut margin_given = false;
     let mut it = args[1..].iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--file" => file = it.next().expect("a file name").clone(),
-            "--margin-cells" => margin = it.next().expect("a number").parse().expect("a number"),
+            "--margin-cells" => {
+                margin = it.next().expect("a number").parse().expect("a number");
+                margin_given = true;
+            }
             "--main" => main_dir = Some(it.next().expect("a folder").clone()),
             "--limit" => limit = it.next().expect("a number").parse().expect("a number"),
             other => panic!("unknown argument {other}"),
         }
     }
     let (z, w, h) = load(dir, &file);
-    assert!(2 * margin < w && 2 * margin < h, "the margin of {margin} cells leaves no box in {w} x {h}");
-    let b = BasinBox::inside(w, h, margin);
+        // SPIKE-148: a `bl_dump` window.txt names the region's box in the dump (`box (bx0, by0, bx1, by1)`, half open): read it when it is there and no margin was given
+    let text = std::fs::read_to_string(format!("{dir}/window.txt")).expect("window.txt");
+    let boxed = text.find("box (").and_then(|at| {
+        let rest = &text[at + 5..];
+        let v: Vec<usize> = rest[..rest.find(')')?].split(',').filter_map(|t| t.trim().parse().ok()).collect();
+        (v.len() == 4).then(|| BasinBox { x0: v[0], y0: v[1], x1: v[2], y1: v[3] })
+    });
+    let b = match (boxed, margin_given) {
+        (Some(b), false) => b,
+        _ => BasinBox::inside(w, h, margin),
+    };
     let r = basin_reads(&z, w, h, b);
     println!(
         "{dir} {file}: {w} x {h}, margin {margin}, land {}: basins {}, land in basins {:.2} %, mean fill depth {:.2} m, deeper than 500 m: {} basins on {:.2} % of land, deepest {:.0} m",
