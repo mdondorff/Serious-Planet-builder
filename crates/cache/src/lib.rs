@@ -13,6 +13,7 @@ pub mod key;
 pub mod l_layer;
 pub mod l_writer;
 pub mod lake_read;
+pub mod lake_rims;
 pub mod layer_channels;
 pub mod layer_fill;
 pub mod layer_fillpass;

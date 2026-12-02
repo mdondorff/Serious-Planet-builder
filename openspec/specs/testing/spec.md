@@ -2665,3 +2665,33 @@ Detail:
 #### Scenario: The floor sharpness
 - **WHEN** the floor sharpness is read on a V of 12 m a cell, the same V with a 6 m notch, a rounded floor, and on flat and fBm and on real terrain
 - **THEN** it reads 0, 6 and about -5, passes on flat and fBm with the band -1000 to 0, does not pass on S0, B + L or real terrain, and is in `unregistered()` and not in `registered()`
+
+### Requirement: TEST-183 The lake rim read finds a lake whose rim lies under its level
+`planet_cache::lake_rims` SHALL read, over a grid of `B + L` and a lake label per cell, the rim of each lake (the dry cells with a wet cell of the lake among their 8 neighbours) and report each lake whose lowest rim cell is more than `RIM_EPSILON_M` under its `level_m`, with the lake id, the cell and the depth below the level. The rim cells in the H1 cell of `spill_id` of a lake that overflows are excepted. `commit_rims` reads a commit's box.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-01 (S-Erosion-5 E2: lake rims against their levels; K5 and K7 see one surface), REND-069, GEN-167
+Detail:
+- the epsilon is 0.25 m, one step of the stored L's grid; the mask is decided on the stored surface and the read sees it rounded to that grid
+- the rim is the neighbourhood of the water mask's ring (8 neighbours); a cell between two lakes is a rim cell of both and is judged against each level; a cell outside the grid is not read; a height that is not finite is counted, not judged
+- a label the lake table does not list fails the read, naming the lake; the spill cell is read from the global cell id of a region commit's plane grid (row in the high half, column in the low half)
+- one report entry per lake (its lowest judged rim cell), in the order of the lake ids; the report also counts the judged rim cells under the level, the excepted cells and the tightest rim less its level
+- `commit_rims(lakes, base, face, tiles, ratio)` builds the grid from the tiles' stored change plus `base` at the cell centre, the tiles' lake masks and the six basin tables; a tile the commit lacks reads as no height and no water
+- sanity read on the 4-region bench (`cargo xtask bake-region --seed 14 --regions FILE`, then `cargo run --release -p planet-cache --example lake_rims -- --seed 14 --regions FILE`; main 77231386a, baked 2026-12-02): lakes under their level of lakes with a rim, rim cells under, worst depth: alpine 3 of 4, 117, 14.54 m; hills 1 of 1, 168, 46.74 m; piedmont 2 of 2, 90, 18.93 m; coast 25 of 28, 602, 3.53 m. Main does not pass: its lakes are cut at a block edge (hills: the water ends at a straight line with ground 105 to 150 m beyond a level of 150.77 m) or float above the sea. These numbers are the baseline a candidate is read against; they are a measurement, not a test.
+
+#### Scenario: A lake whose rim stands at its level
+- **WHEN** a lake of 10 x 10 cells lies in a plain at its level
+- **THEN** its rim is the 44 cells round it and the read reports nothing
+
+#### Scenario: A lowered rim
+- **WHEN** one rim cell is lowered 3.5 m under the level, or several by different depths
+- **THEN** the read reports the lake once, with its id, the lowest cell and the depth below the level; at 0.25 m under the level it passes and 0.0625 m more fails
+
+#### Scenario: A spill cell
+- **WHEN** the lowered rim cell lies in the H1 cell of the spill of a lake that overflows
+- **THEN** it is excepted and counted; a lowered cell elsewhere, or in the spill cell of a lake that does not overflow, fails
+
+#### Scenario: A baked commit
+- **WHEN** the writer's fixture is baked, whose lake of 450 m lies over land of 300 m or less
+- **THEN** `commit_rims` reports that lake by its id with a depth of 100 m or more, and every judged rim cell is under the level
