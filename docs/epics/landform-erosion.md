@@ -16,8 +16,8 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 | ID | Outcome | Why it matters | Acceptance signal | State |
 |---|---|---|---|---|
 | O1 | Rivers-off bakes and the kept base | H1 burns scar valley floors | `--rivers off` default (lakes on, ADR 0132); base A kept (owner's look, 2026-11-29) | done (S-Erosion-1) |
-| O2 | 814 m de-faceting: no pyramids or 45-degree valleys | the C1 upsampling and K5's diffusion-free D8 stamp 814 m pyramids and ribs | bake-side: C2 upsampling, K5 isotropic diffusion, 2-receiver D-infinity; calibrated facet and angle metrics (TEST-155) pass; 10 km relief within 10 % in the mountains, 0.85-1.15 of main in the lowlands; the owner's look | in S-Erosion-5 |
-| O3 | 102 m gullies without pixel steps | K7's D8 cuts 1-cell staircases with levees (frame 24270) | K7 2-receiver D-infinity and a 2.5-3 cell V stencil: no 1-cell trench; GEN-109 keeps the feathery detail | in S-Erosion-5 |
+| O2 | 814 m de-faceting: no pyramids or 45-degree valleys | the C1 upsampling and K5's diffusion-free D8 stamp 814 m pyramids and ribs | bake-side: C2 upsampling, K5 isotropic diffusion, 2-receiver D-infinity; calibrated facet and angle metrics (TEST-155) pass; 10 km relief within 10 % in the mountains, 0.85-1.15 of main in the lowlands; the owner's look | open (paused, owner, 2026-12-02) |
+| O3 | 102 m gullies without pixel steps | K7's D8 cuts 1-cell staircases with levees (frame 24270) | K7 2-receiver D-infinity and a 2.5-3 cell V stencil: no 1-cell trench; GEN-109 keeps the feathery detail | open |
 | O4 | 300 km belt variance keeping the base's detail | belt height repeats at 300 km | an additive range spine breaks the repetition, close-up features kept | open |
 | O5 | Live-editable lake shores | REND-065's frozen wet mask leaves dug bays dry | a bowl mask to the rim and shore wake-up: islands and bays update live | open |
 | O6 | Flat dry bowls, rim notches, fake `z <= 0` seas | K5's fill and breach | no inland sub-sea outlet, flat dry lake or sharp rim cut | open |
@@ -31,9 +31,9 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 ## Sprint steering log
 - 2026-11-28 | draft | from the M-Erosion plan draft: rivers off, ocean and lakes on; O1 first; O4 added (owner, Carbon's draft)
 - 2026-11-28 | S-Erosion-1 | opened on O1 (owner); 11-29: the base (A) kept, E2 parked, ADR 0132 accepted
-- 2026-11-29 | S-Erosion-1 | outcomes re-cut to O1-O8, grid artifacts first (Carbon's brief); O1 done: rivers off (#1743) (owner)
+- 2026-11-29 | S-Erosion-1 | outcomes re-cut to O1-O8; O1 done: rivers off (#1743) (owner)
 - 2026-11-29 | S-Erosion-2 | opened on O2; 11-30: E4 parked after 3 rounds; r3b leads (owner)
-- 2026-11-30 | S-Erosion-3 | opened on O2 from r3b; 12-01: E3 parked after 2 rounds, the comb ribs K7's (O3), r4e leads (owner)
-- 2026-12-01 | S-Erosion-4 | opened on O2 from r4e (owner)
-- 2026-12-01 | S-Erosion-4 | O2 open: E3 parked after 2 rounds; r4e leads; O2's 3-round guardrail spent (7 run); next: K5 and K7 coupled on B + L (owner)
+- 2026-11-30 | S-Erosion-3 | opened on O2 from r3b; 12-01: E3 parked, the ribs K7's (O3), r4e leads (owner)
+- 2026-12-01 | S-Erosion-4 | opened on O2 from r4e; E3 parked after 2 rounds, r4e leads; O2's 3 rounds spent (7 run); next K5 and K7 coupled (owner)
 - 2026-12-01 | S-Erosion-5 | opened on O2 and O3 coupled on B + L from r4e, flown before any port (owner)
+- 2026-12-02 | S-Erosion-5 | E3 parked, nothing ported; O2 paused on main's base; O3 next as a runtime decode (owner)
