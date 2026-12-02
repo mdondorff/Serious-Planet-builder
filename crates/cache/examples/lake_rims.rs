@@ -47,7 +47,7 @@ fn main() {
         let r = commit_rims(&lakes, &base, Face(entry.face), &tiles, LOCAL_PER_REGIONAL as i64)
             .unwrap_or_else(|e| fail(&format!("region {}: {e}", entry.name)));
         println!(
-            "region {}: {} tiles, {} lakes with a rim, {} rim cells ({} at a spill, {} unread), tightest rim {} m against its level, {} lakes under (epsilon {RIM_EPSILON_M} m) with {} rim cells under, worst depth {:.2} m, {} unlisted labels",
+            "region {}: {} tiles, {} lakes with a rim, {} rim cells ({} at a spill, {} unread), tightest rim {} m against its level, {} lakes under (epsilon {RIM_EPSILON_M} m) with {} rim cells under ({} of them on a K7 channel), worst depth {:.2} m, {} unlisted labels",
             entry.name,
             tiles.len(),
             r.lakes,
@@ -57,6 +57,7 @@ fn main() {
             r.margin_m.map_or("none".into(), |m| format!("{m:+.2}")),
             r.violations.len(),
             r.violations.iter().map(|v| v.under_cells).sum::<usize>(),
+            r.under_on_channel(),
             r.violations.iter().map(|v| v.depth_m).fold(0.0, f64::max),
             r.unknown.len()
         );

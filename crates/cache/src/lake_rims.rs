@@ -9,9 +9,13 @@
 
 use std::collections::HashMap;
 
+use std::sync::Arc;
+
 use crate::lake_read::CommitLakes;
+use crate::river_read::RiverReader;
 
 use planet_core::{Face, Vec3};
+use planet_generators::bake::k7::{trench_width_cells, Channel, WidthLaw};
 use planet_generators::bake::lakes::Lake;
 use planet_generators::bake::tile::TileId as PassTile;
 use planet_generators::bake::tile::QUANT_STEP_M;
@@ -66,6 +70,8 @@ pub struct RimViolation {
     /// The judged rim cells of the lake, and those more than the epsilon under its level.
     pub judged_cells: usize,
     pub under_cells: usize,
+    /// Of the cells under the level, those on a K7 channel (the predicate of [`lake_rims_with`]; zero without one): a river mouth cut below the level. A split of the count, not a change of the bar.
+    pub under_on_channel: usize,
 }
 
 /// The result of a read. Violations are one per lake (its lowest rim cell), in the order of the lake ids.
@@ -85,6 +91,11 @@ pub struct RimReport {
 }
 
 impl RimReport {
+    /// The cells under their level that lie on a K7 channel, over all lakes (a river mouth cut below the level); zero when the read had no channels.
+    pub fn under_on_channel(&self) -> usize {
+        self.violations.iter().map(|v| v.under_on_channel).sum()
+    }
+
     /// `Ok` when no lake has a rim under its level and every label is a listed lake; else one line per finding, naming the lake and the depth below its level.
     pub fn check(&self) -> Result<(), String> {
         let mut lines: Vec<String> = self
@@ -106,6 +117,54 @@ impl RimReport {
     }
 }
 
+/// The segments (`x0, y0, x1, y1`) and their reach in cells, by bucket.
+type ReachBuckets = HashMap<(i64, i64), Vec<([f64; 4], f64)>>;
+
+/// The cells a channel's trench reaches: each segment of each channel with the reach of its trench, for the question "is this cell on a K7 channel". A cell is on a channel when it is within one cell and
+/// half the trench's width of a segment; the width is the burn's ([`trench_width_cells`] at the larger discharge of the segment's ends, at least one cell). A channel point is in the face's cell-index space.
+pub struct ChannelReach {
+    buckets: ReachBuckets,
+}
+
+/// Cells a side of the lookup buckets.
+const REACH_BUCKET: f64 = 32.0;
+
+impl ChannelReach {
+    /// The reach of `channels` under the width law `law` on cells of `cell_m` metres.
+    pub fn new(channels: &[Channel], law: &WidthLaw, cell_m: f64) -> ChannelReach {
+        let mut buckets = ReachBuckets::new();
+        for c in channels {
+            let q = |k: usize| c.q.get(k).copied().unwrap_or(0.0);
+            for k in 0..c.points.len() {
+                let (a, b) = (c.points[k], c.points[(k + 1).min(c.points.len() - 1)]);
+                let reach = 1.0 + 0.5 * trench_width_cells(law, cell_m, q(k).max(q((k + 1).min(c.points.len() - 1)))).max(1.0);
+                let (x0, x1) = ((a.0.min(b.0) - reach) / REACH_BUCKET, (a.0.max(b.0) + reach) / REACH_BUCKET);
+                let (y0, y1) = ((a.1.min(b.1) - reach) / REACH_BUCKET, (a.1.max(b.1) + reach) / REACH_BUCKET);
+                for by in libm::floor(y0) as i64..=libm::floor(y1) as i64 {
+                    for bx in libm::floor(x0) as i64..=libm::floor(x1) as i64 {
+                        buckets.entry((bx, by)).or_default().push(([a.0, a.1, b.0, b.1], reach));
+                    }
+                }
+            }
+        }
+        ChannelReach { buckets }
+    }
+
+    /// Whether the point `(x, y)` (cell-index space) is within the reach of a channel segment.
+    pub fn near(&self, x: f64, y: f64) -> bool {
+        let key = (libm::floor(x / REACH_BUCKET) as i64, libm::floor(y / REACH_BUCKET) as i64);
+        self.buckets.get(&key).is_some_and(|segs| {
+            segs.iter().any(|&([x0, y0, x1, y1], reach)| {
+                let (dx, dy) = (x1 - x0, y1 - y0);
+                let len2 = dx * dx + dy * dy;
+                let t = if len2 > 0.0 { (((x - x0) * dx + (y - y0) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+                let (px, py) = (x0 + t * dx - x, y0 + t * dy - y);
+                px * px + py * py <= reach * reach
+            })
+        })
+    }
+}
+
 /// The lowest judged rim cell of one lake so far.
 #[derive(Clone, Copy)]
 struct Low {
@@ -115,10 +174,17 @@ struct Low {
     /// Judged rim cells, and those of them more than the epsilon under the level.
     judged: usize,
     under: usize,
+    under_channel: usize,
 }
 
 /// Reads the rim of every lake of the grid against its level: a lake's lowest judged rim cell more than `epsilon` under the level is a violation.
 pub fn lake_rims(g: &RimGrid, lakes: &[RimLake], epsilon: f64) -> RimReport {
+    lake_rims_with(g, lakes, epsilon, None)
+}
+
+/// [`lake_rims`] with a predicate on cells of the face (`on_channel(x, y)`): the cells under the level that lie on a K7 channel are counted apart in each violation (`under_on_channel`). The bar, the lowest
+/// cell and every other number are the ones of [`lake_rims`].
+pub fn lake_rims_with(g: &RimGrid, lakes: &[RimLake], epsilon: f64, on_channel: Option<&dyn Fn(i64, i64) -> bool>) -> RimReport {
     assert!(g.z.len() == g.w * g.h && g.label.len() == g.w * g.h, "one height and one label per cell of the {} x {} grid", g.w, g.h);
     assert!(g.ratio > 0, "local cells per H1 cell is positive, it is {}", g.ratio);
     let by_id: HashMap<u64, &RimLake> = lakes.iter().map(|l| (l.id, l)).collect();
@@ -153,7 +219,7 @@ pub fn lake_rims(g: &RimGrid, lakes: &[RimLake], epsilon: f64) -> RimReport {
                 };
                 rim_cells += 1;
                 // The lake is read from its first rim cell on, even when no cell of its rim is judged.
-                let e = low.entry(id).or_insert(Low { height: f64::INFINITY, x, y, judged: 0, under: 0 });
+                let e = low.entry(id).or_insert(Low { height: f64::INFINITY, x, y, judged: 0, under: 0, under_channel: 0 });
                 let z = f64::from(g.z[y * g.w + x]);
                 if !z.is_finite() {
                     unread_cells += 1;
@@ -164,7 +230,9 @@ pub fn lake_rims(g: &RimGrid, lakes: &[RimLake], epsilon: f64) -> RimReport {
                     exempt_cells += 1;
                 } else {
                     e.judged += 1;
-                    e.under += usize::from(lake.level_m - z > epsilon);
+                    let under = lake.level_m - z > epsilon;
+                    e.under += usize::from(under);
+                    e.under_channel += usize::from(under && on_channel.is_some_and(|f| f(g.origin.0 + x as i64, g.origin.1 + y as i64)));
                     if z < e.height {
                         (e.height, e.x, e.y) = (z, x, y);
                     }
@@ -185,6 +253,7 @@ pub fn lake_rims(g: &RimGrid, lakes: &[RimLake], epsilon: f64) -> RimReport {
                 depth_m: level - l.height,
                 judged_cells: l.judged,
                 under_cells: l.under,
+                under_on_channel: l.under_channel,
             })
         })
         .collect();
@@ -228,5 +297,17 @@ pub fn commit_rims(
     }
     let table: Vec<Lake> = (0..6u8).flat_map(|f| lakes.table(Face(f)).iter().cloned()).collect();
     let grid = RimGrid { w, h, z: &z, label: &label, origin: (i64::from(ti0) * t as i64, i64::from(tj0) * t as i64), ratio };
-    Ok(lake_rims(&grid, &rim_lakes(&table), RIM_EPSILON_M))
+    // The K7 channels of a commit that has a graph: the cells under the level on one are a river mouth, counted apart.
+    let reach = if lakes.commit().graph.is_empty() {
+        None
+    } else {
+        let reader = RiverReader::new(Arc::clone(lakes.store()), lakes.commit().clone(), crate::river_read::DEFAULT_CACHE_BYTES)?;
+        let mut channels: Vec<Channel> = Vec::new();
+        for id in &on_face {
+            channels.extend(reader.tile_channels(face, id.ti, id.tj)?.iter().cloned());
+        }
+        Some(ChannelReach::new(&channels, &lakes.l_spec().k7.width, g.dx()))
+    };
+    let on = |x: i64, y: i64| reach.as_ref().is_some_and(|r| r.near(x as f64, y as f64));
+    Ok(lake_rims_with(&grid, &rim_lakes(&table), RIM_EPSILON_M, Some(&on)))
 }
