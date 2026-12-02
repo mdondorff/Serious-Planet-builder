@@ -1,0 +1,1 @@
+- 2026-12-02 fine-band-direction: the fine band's direction share (axes and diagonals) in window_reads and window_read, the comb floor calibrates it (it does not: reported, target 0.30) (TEST-182 extension; S-Erosion-5 bar 8)

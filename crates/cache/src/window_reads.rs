@@ -144,13 +144,8 @@ fn fft(re: &mut [f64], im: &mut [f64]) {
     }
 }
 
-/// The RMS (m) of the part of an `n` x `n` crop (`n` a power of two) whose wavelength lies in `[lo, hi)` cells: the crop's mean removed, a 2D Hann window (the product of two 1D ones: mean square (3/8)^2 = 9/64), the 2D power spectrum, the band's share
-/// of the windowed power by Parseval. Wavelength of a wave vector `(kx, ky)` is `n / |k|` cells; the zero vector is outside every band. NaN when a height is not finite.
-pub fn band_rms(z: &[f64], n: usize, lo: f64, hi: f64) -> f64 {
-    assert!(z.len() == n * n && n.is_power_of_two() && n >= 4 && lo < hi);
-    if z.iter().any(|v| !v.is_finite()) {
-        return f64::NAN;
-    }
+/// The power spectrum (`re^2 + im^2`, row-major, fftshift not applied) of an `n` x `n` crop (`n` a power of two) with its mean removed under a 2D Hann window (the product of two 1D ones: mean square (3/8)^2 = 9/64).
+fn power_spectrum(z: &[f64], n: usize) -> Vec<f64> {
     let m = z.iter().sum::<f64>() / z.len() as f64;
     let hann = |i: usize| 0.5 - 0.5 * libm::cos(2.0 * std::f64::consts::PI * (i as f64 + 0.5) / n as f64);
     let mut re: Vec<f64> = (0..n * n).map(|c| (z[c] - m) * hann(c % n) * hann(c / n)).collect();
@@ -170,23 +165,88 @@ pub fn band_rms(z: &[f64], n: usize, lo: f64, hi: f64) -> f64 {
             im[r * n + c] = ci[r];
         }
     }
+    (0..n * n).map(|c| re[c] * re[c] + im[c] * im[c]).collect()
+}
+
+/// The wave vector `(kx, ky)` of the bin of row `r`, column `c` of an `n` x `n` spectrum (cycles over the crop; negative past the Nyquist bin).
+fn wave_vector(r: usize, c: usize, n: usize) -> (f64, f64) {
+    let kx = if c <= n / 2 { c as f64 } else { c as f64 - n as f64 };
+    let ky = if r <= n / 2 { r as f64 } else { r as f64 - n as f64 };
+    (kx, ky)
+}
+
+/// The RMS (m) of the part of an `n` x `n` crop (`n` a power of two) whose wavelength lies in `[lo, hi)` cells: the crop's mean removed, a 2D Hann window (the product of two 1D ones: mean square (3/8)^2 = 9/64), the 2D power spectrum, the band's share
+/// of the windowed power by Parseval. Wavelength of a wave vector `(kx, ky)` is `n / |k|` cells; the zero vector is outside every band. NaN when a height is not finite.
+pub fn band_rms(z: &[f64], n: usize, lo: f64, hi: f64) -> f64 {
+    assert!(z.len() == n * n && n.is_power_of_two() && n >= 4 && lo < hi);
+    if z.iter().any(|v| !v.is_finite()) {
+        return f64::NAN;
+    }
+    let p = power_spectrum(z, n);
     let mut band = 0.0;
     for r in 0..n {
         for c in 0..n {
-            let kx = if c <= n / 2 { c as f64 } else { c as f64 - n as f64 };
-            let ky = if r <= n / 2 { r as f64 } else { r as f64 - n as f64 };
+            let (kx, ky) = wave_vector(r, c, n);
             let k = libm::sqrt(kx * kx + ky * ky);
             if k == 0.0 {
                 continue;
             }
             let lam = n as f64 / k;
             if lam >= lo && lam < hi {
-                band += re[r * n + c] * re[r * n + c] + im[r * n + c] * im[r * n + c];
+                band += p[r * n + c];
             }
         }
     }
     let nf = n as f64;
     libm::sqrt(band / (nf * nf * nf * nf * (0.375 * 0.375)))
+}
+
+/// The share of the band's windowed power (wavelengths in `[lo, hi)` cells) whose ribs run within `tol` degrees of each of `centres` (degrees in the crop's grid frame: 0 is along +x, 90 along +y, y down).
+/// A rib runs across its wave vector: direction `(-ky, kx)`, angle `atan2(kx, -ky)` mod 180. An isotropic field puts `2 tol / 180` in each window. A band without energy reads 0 in every window; NaN when a height is not finite.
+pub fn direction_shares(z: &[f64], n: usize, lo: f64, hi: f64, centres: &[f64], tol: f64) -> Vec<f64> {
+    assert!(z.len() == n * n && n.is_power_of_two() && n >= 4 && lo < hi && tol > 0.0 && tol < 90.0);
+    if z.iter().any(|v| !v.is_finite()) {
+        return vec![f64::NAN; centres.len()];
+    }
+    let p = power_spectrum(z, n);
+    let (mut total, mut within) = (0.0f64, vec![0.0f64; centres.len()]);
+    for r in 0..n {
+        for c in 0..n {
+            let (kx, ky) = wave_vector(r, c, n);
+            let k = libm::sqrt(kx * kx + ky * ky);
+            if k == 0.0 {
+                continue;
+            }
+            let lam = n as f64 / k;
+            if lam < lo || lam >= hi {
+                continue;
+            }
+            let theta = (libm::atan2(kx, -ky).to_degrees()).rem_euclid(180.0);
+            total += p[r * n + c];
+            for (w, &c0) in within.iter_mut().zip(centres) {
+                let d = (theta - c0).rem_euclid(180.0);
+                if d.min(180.0 - d) <= tol {
+                    *w += p[r * n + c];
+                }
+            }
+        }
+    }
+    if total <= 0.0 {
+        return vec![0.0; centres.len()];
+    }
+    within.iter().map(|w| w / total).collect()
+}
+
+/// The dominant grid axis' share of the band (TEST-182): the larger of the shares within 20 degrees of the two grid axes (ribs along x, ribs along y); 0.222 for an isotropic field, 1 for a comb along an axis.
+pub fn axis_share(z: &[f64], n: usize, lo: f64, hi: f64) -> f64 {
+    let s = direction_shares(z, n, lo, hi, &[0.0, 90.0], 20.0);
+    s[0].max(s[1])
+}
+
+/// The lattice directions' share of the band (TEST-182): the largest of the shares within 20 degrees of the grid's axes (0, 90) and diagonals (45, 135): ribs along any direction of the lattice a grid
+/// stage can print. 0.222 for an isotropic field (the expectation: the maximum of four windows reads a little more), 1 for a comb along an axis or a diagonal.
+pub fn lattice_share(z: &[f64], n: usize, lo: f64, hi: f64) -> f64 {
+    direction_shares(z, n, lo, hi, &[0.0, 45.0, 90.0, 135.0], 20.0).into_iter().fold(0.0, f64::max)
 }
 
 /// The `n` x `n` crop of the grid centred on `(cx, cy)` (the cell `(cx - n / 2, cy - n / 2)` is its corner), or `None` when it leaves the grid.

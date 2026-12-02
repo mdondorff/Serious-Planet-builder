@@ -1,6 +1,9 @@
 //! TEST-182: the reads of a B + L window dump: relief percentiles in floats and the rib band of a crop.
 use planet_cache::crc32c::crc32c;
-use planet_cache::window_reads::{band_rms, crop_centred, percentile, relief_grid, relief_percentiles, square_cells, ReadBox, CELL_M};
+use planet_cache::window_reads::{
+    axis_share, band_rms, crop_centred, direction_shares, lattice_share, percentile, relief_grid, relief_percentiles, square_cells,
+    ReadBox, CELL_M,
+};
 
 const N: usize = 256;
 
@@ -126,3 +129,39 @@ fn the_band_reading_is_pinned_across_platforms() {
 }
 
 const BAND_CRC32C: u32 = 0x8869_10b6;
+
+// spec: TEST-182
+#[test]
+fn the_direction_share_reads_where_the_ribs_run_in_the_grid_frame() {
+    // a sinusoid varying along x (wave vector along x) has ribs along y: 90 degrees; along y: 0 degrees
+    let along_x = wave(4.0, 3.0, true);
+    let s = direction_shares(&along_x, N, 2.5, 6.5, &[0.0, 45.0, 90.0, 135.0], 20.0);
+    assert!(s[2] > 0.99 && s[0] < 0.01 && s[1] < 0.01 && s[3] < 0.01, "{s:?}");
+    assert!(axis_share(&along_x, N, 2.5, 6.5) > 0.99 && lattice_share(&along_x, N, 2.5, 6.5) > 0.99);
+    let along_y = wave(4.0, 3.0, false);
+    assert!(direction_shares(&along_y, N, 2.5, 6.5, &[0.0], 20.0)[0] > 0.99);
+    // a sinusoid with wave vector (40, 40) cycles over the crop (wavelength 4.5 cells) has ribs along the diagonal (-40, 40): 135 degrees; no grid axis holds it
+    let diag: Vec<f64> =
+        (0..N * N).map(|c| 500.0 + 3.0 * libm::sin(2.0 * std::f64::consts::PI * 40.0 * ((c % N) + (c / N)) as f64 / N as f64)).collect();
+    let d = direction_shares(&diag, N, 2.5, 6.5, &[0.0, 90.0, 135.0], 20.0);
+    assert!(d[2] > 0.99 && d[0] < 0.01 && d[1] < 0.01, "{d:?}");
+    assert!(axis_share(&diag, N, 2.5, 6.5) < 0.01, "the diagonal comb is not an axis comb");
+    assert!(lattice_share(&diag, N, 2.5, 6.5) > 0.99, "but it is a lattice direction");
+    // integer-hashed noise has no direction: each window of 40 degrees holds about 40 / 180 of the band
+    let noise: Vec<f64> = (0..N * N)
+        .map(|c| {
+            let mut h = ((c % N) as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ ((c / N) as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            h ^= h >> 31;
+            h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+            h ^= h >> 29;
+            (h % 1000) as f64 / 100.0
+        })
+        .collect();
+    let n = direction_shares(&noise, N, 2.5, 6.5, &[0.0, 45.0, 90.0, 135.0], 20.0);
+    assert!(n.iter().all(|v| (0.19..0.26).contains(v)), "{n:?}");
+    // no band energy reads 0, a NaN height reads NaN
+    assert_eq!(axis_share(&vec![100.0; N * N], N, 2.5, 6.5), 0.0);
+    let mut nan = along_x.clone();
+    nan[5] = f64::NAN;
+    assert!(direction_shares(&nan, N, 2.5, 6.5, &[0.0], 20.0)[0].is_nan());
+}
