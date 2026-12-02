@@ -102,7 +102,10 @@ fn main() {
             let wet = |i: i64, j: i64| matches!(l.lake_at(face, i, j), Ok(Some(_)));
             let mut memo = std::collections::HashMap::new();
             for (k, v) in lake.iter_mut().enumerate() {
-                let (ci, cj) = ((cx - half + (k % WINDOW) as f64 / PER_CELL).floor() as i64, (cy - half + (k / WINDOW) as f64 / PER_CELL).floor() as i64);
+                let (ci, cj) = (
+                    (cx - half + (k % WINDOW) as f64 / PER_CELL).floor() as i64,
+                    (cy - half + (k / WINDOW) as f64 / PER_CELL).floor() as i64,
+                );
                 let mut best = f64::INFINITY;
                 for dj in -20..=20i64 {
                     for di in -20..=20i64 {
@@ -125,6 +128,61 @@ fn main() {
         println!("{line}");
         report.push_str(&line);
         report.push('\n');
+    }
+
+    // bar 6: 10 km and 2 km relief p50 of the decoded surface (a window of 512 x 512 samples at half a cell, 26 km, decimated to 102 m cells; the windows move by 7 cells, land centres only)
+    {
+        let big = 512usize;
+        let (ccx, ccy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+        let dirs: Vec<Vec3> = (0..big * big)
+            .map(|k| dir_of(face, n, ccx - 128.0 + (k % big) as f64 / PER_CELL + 0.25, ccy - 128.0 + (k / big) as f64 / PER_CELL + 0.25))
+            .collect();
+        let t = Instant::now();
+        let h = field.heights_threaded_until(&dirs, &|| false, &threads);
+        let secs = t.elapsed().as_secs_f64();
+        let cells = big / 2;
+        let g = |x: usize, y: usize| h[(2 * y) * big + 2 * x];
+        let relief_p50 = |win: usize| {
+            let mut v = Vec::new();
+            let mut y = 0;
+            while y + win <= cells {
+                let mut x = 0;
+                while x + win <= cells {
+                    if g(x + win / 2, y + win / 2) > 0.0 {
+                        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                        for yy in y..y + win {
+                            for xx in x..x + win {
+                                let z = g(xx, yy);
+                                lo = lo.min(z);
+                                hi = hi.max(z);
+                            }
+                        }
+                        v.push(hi - lo);
+                    }
+                    x += 7;
+                }
+                y += 7;
+            }
+            v.sort_by(|a, b| a.total_cmp(b));
+            if v.is_empty() {
+                f64::NAN
+            } else {
+                v[v.len() / 2]
+            }
+        };
+        let line = format!(
+            "relief 10 km p50 {:.3} m, 2 km p50 {:.3} m ({:.1} s for {} samples on {threads} threads)",
+            relief_p50(98),
+            relief_p50(20),
+            secs,
+            big * big
+        );
+        println!("{line}");
+        report.push_str(&line);
+        report.push_str(
+            "
+",
+        );
     }
 
     // the seams: pairs 1e-9 rad apart across the first L tile edge inside the region (the line i = (ti0 + 1) * tile), along 64 samples

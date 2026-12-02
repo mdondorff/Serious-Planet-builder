@@ -634,18 +634,50 @@ impl ErosionField<'_> {
             return 1.0;
         }
         let n = lakes.as_ref().map_or(layer.cells(), |l| l.cells()) as i64;
-        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
-        let (x, y) = ((s + 1.0) * 0.5 * n as f64 - 0.5, (t + 1.0) * 0.5 * n as f64 - 0.5);
-        let (i0, j0) = (libm::floor(x), libm::floor(y));
-        let (fx, fy) = (x - i0, y - j0);
-        let (i0, j0) = (i0 as i64, j0 as i64);
-        let mut sum = 0.0;
-        for (di, dj, wt) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
-            if wt > 0.0 {
-                sum += wt * self.cell_water_weight(src, lakes.as_deref(), *sea, face, n, i0 + di, j0 + dj, cached);
+        let nf = n as f64;
+        // the weights of one face at `dir`, read on the plane of that face (a direction of a neighbouring face at the plane's continuation, clamped to the face's cells, as the layer's own read)
+        let on_face = |face: planet_core::Face, this: &Self| -> f64 {
+            let w = dir.dot(face.normal());
+            let plane = |u: f64| libm::atan(u) / core::f64::consts::FRAC_PI_4;
+            let (s, t) = (plane(dir.dot(face.u_axis()) / w), plane(dir.dot(face.v_axis()) / w));
+            let top = nf - 1.0;
+            let (x, y) = (((s + 1.0) * 0.5 * nf - 0.5).clamp(0.0, top), ((t + 1.0) * 0.5 * nf - 0.5).clamp(0.0, top));
+            let (i0, j0) = ((x as i64).min(n - 2), (y as i64).min(n - 2));
+            let (fx, fy) = (x - i0 as f64, y - j0 as f64);
+            let mut sum = 0.0;
+            for (di, dj, wt) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
+                if wt > 0.0 {
+                    sum += wt * this.cell_water_weight(src, lakes.as_deref(), *sea, face, n, i0 + di, j0 + dj, cached);
+                }
             }
+            sum
+        };
+        // across a cube edge the faces cross-fade as the layer's read does (`ErosionLayer::change_at`): the own face 1, a neighbour `1 - smoothstep` of the distance to the edge in cells
+        // (within [`crate::erosion_layer::EDGE_BLEND_CELLS`]), the sum normalised, so the weight meets itself across the edge
+        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
+        let own = on_face(face, self);
+        let (x, y) = ((s + 1.0) * 0.5 * nf, (t + 1.0) * 0.5 * nf);
+        let beyond = 1.0 + 2.0 / nf;
+        let neighbour = |so: f64, to: f64| {
+            planet_core::cube::direction_to_face(&TangentWarp, planet_core::cube::face_to_direction(&TangentWarp, face, so, to)).0
+        };
+        let blend = |dist: f64| {
+            let u = (dist / crate::erosion_layer::EDGE_BLEND_CELLS).min(1.0);
+            1.0 - u * u * (3.0 - 2.0 * u)
+        };
+        let (mut sum, mut total) = (own, 1.0);
+        let (dx, dy) = (x.min(nf - x), y.min(nf - y));
+        if dx < crate::erosion_layer::EDGE_BLEND_CELLS {
+            let wb = blend(dx);
+            sum += wb * on_face(neighbour(if x < nf - x { -beyond } else { beyond }, t), self);
+            total += wb;
         }
-        sum
+        if dy < crate::erosion_layer::EDGE_BLEND_CELLS {
+            let wb = blend(dy);
+            sum += wb * on_face(neighbour(s, if y < nf - y { -beyond } else { beyond }), self);
+            total += wb;
+        }
+        sum / total
     }
 
     #[allow(clippy::too_many_arguments)]

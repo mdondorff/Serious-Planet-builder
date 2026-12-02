@@ -107,13 +107,14 @@ pub fn identity() -> u64 {
     switches().identity()
 }
 
-/// The water halo (D1 bar 4): a lever's effect fades to main's read across a halo of at least [`HALO_CELLS`] layer cells (about 410 m) outside the ocean and the lakes, from 0 at
-/// [`HALO_START_CELLS`] cell centres from the nearest wet cell (4 cells and the corners' reach of a bilinear read) to 1 at [`HALO_END_CELLS`].
-pub const HALO_CELLS: f64 = 4.0;
-pub const HALO_START_CELLS: f64 = 5.5;
-pub const HALO_END_CELLS: f64 = 9.5;
+/// The water and its shore (D1 bar 4, final): a lever's change against main is 0 on every wet cell (ocean or lake) and on the 1-cell shore ring around them, and fades in from 0 to 1 across the cells 1 to 5
+/// out from the water (about 450 m). The weight is read bilinearly from per-cell weights at the cell centres: a cell weighs 0 up to [`HALO_START_CELLS`] centre distances from a wet cell (the shore ring's
+/// cells, 1.41 centre distances, and the corners' reach of a bilinear read inside them) and 1 from [`HALO_END_CELLS`] (5 cells out from the water's edge).
+pub const HALO_CELLS: f64 = 1.0;
+pub const HALO_START_CELLS: f64 = 2.5;
+pub const HALO_END_CELLS: f64 = 6.0;
 /// The search radius in cells around a cell for a wet cell.
-pub const HALO_SEARCH_CELLS: i64 = 10;
+pub const HALO_SEARCH_CELLS: i64 = 7;
 
 static LAKE_MASK: std::sync::RwLock<Option<std::sync::Arc<dyn crate::lake_water::LakeMaskSource + Send + Sync>>> =
     std::sync::RwLock::new(None);
@@ -136,9 +137,8 @@ pub fn lake_mask() -> Option<std::sync::Arc<dyn crate::lake_water::LakeMaskSourc
     LAKE_MASK.read().expect("the lake mask").clone()
 }
 
-/// The lever weight of a cell from its water: `wet(i, j)` says whether cell `(i, j)` is ocean or lake. 0 when a wet cell lies within [`HALO_START_CELLS`] (distance between centres less
-/// 0.71, the half diagonal of a cell), rising by a smoothstep to 1 at [`HALO_END_CELLS`], 1 when no wet cell lies within [`HALO_SEARCH_CELLS`]. A bilinear read of these weights at a
-/// point is 0 at every point within [`HALO_CELLS`] of a wet cell and continuous.
+/// The lever weight of a cell from its water: `wet(i, j)` says whether cell `(i, j)` is ocean or lake. 0 when a wet cell lies within [`HALO_START_CELLS`] centre distances, rising by a smoothstep
+/// to 1 at [`HALO_END_CELLS`], 1 when no wet cell lies within [`HALO_SEARCH_CELLS`]. A bilinear read of these weights at a point is 0 on every wet cell and on the 1-cell ring around them, and continuous.
 pub fn cell_weight(wet: &mut dyn FnMut(i64, i64) -> bool, i: i64, j: i64) -> f64 {
     if wet(i, j) {
         return 0.0;
@@ -153,7 +153,7 @@ pub fn cell_weight(wet: &mut dyn FnMut(i64, i64) -> bool, i: i64, j: i64) -> f64
             }
             if wet(i + di, j + dj) {
                 nearest = libm::sqrt(d2);
-                if nearest - 0.71 <= HALO_START_CELLS {
+                if nearest <= HALO_START_CELLS {
                     return 0.0;
                 }
             }
@@ -162,7 +162,7 @@ pub fn cell_weight(wet: &mut dyn FnMut(i64, i64) -> bool, i: i64, j: i64) -> f64
     if !nearest.is_finite() {
         return 1.0;
     }
-    let t = ((nearest - 0.71 - HALO_START_CELLS) / (HALO_END_CELLS - HALO_START_CELLS)).clamp(0.0, 1.0);
+    let t = ((nearest - HALO_START_CELLS) / (HALO_END_CELLS - HALO_START_CELLS)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 

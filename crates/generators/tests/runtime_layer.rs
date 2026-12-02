@@ -1255,12 +1255,13 @@ fn the_levers_fade_to_main_across_a_halo_of_four_cells_outside_a_lake_and_are_on
     for i in 1..16i64 {
         let w = cell_weight(&mut wet_at(0), i, 0);
         assert!(w >= last - 1e-12, "monotone with the distance: {w} after {last} at {i}");
-        if i as f64 - 0.71 <= 5.5 {
-            assert_eq!(w, 0.0, "cell {i} is inside the halo");
+        if i as f64 <= 2.5 {
+            assert_eq!(w, 0.0, "cell {i} is on the shore ring or beside it");
         }
         last = w;
     }
     assert_eq!(cell_weight(&mut wet_at(0), 15, 0), 1.0);
+    assert!(cell_weight(&mut wet_at(0), 5, 0) > 0.0 && cell_weight(&mut wet_at(0), 5, 0) < 1.0, "the fade is under way at 5 cells");
     // the field: levers off is main; on, the heights equal main's within the halo of the lake and differ beyond it
     let g = grid();
     let src = GridSource(&g);
@@ -1281,16 +1282,62 @@ fn the_levers_fade_to_main_across_a_halo_of_four_cells_outside_a_lake_and_are_on
     for (a, mh) in along.iter().zip(&main_h) {
         let h = on.height(cell_dir(ci as f64 + 0.5 + a, cj as f64 + 0.5));
         let dist_cells = a - 3.0;
-        if dist_cells <= HALO_CELLS {
+        if dist_cells <= HALO_CELLS + 0.5 {
             if h.to_bits() != mh.to_bits() {
                 inside_differs += 1;
             }
-        } else if dist_cells >= 8.0 && h != *mh {
+        } else if dist_cells >= 7.0 && h != *mh {
             beyond_differs += 1;
         }
     }
-    assert_eq!(inside_differs, 0, "within {HALO_CELLS} cells of the lake every lever is faded: the height is main's, bit for bit");
+    assert_eq!(
+        inside_differs, 0,
+        "on the lake and its {HALO_CELLS}-cell shore ring every lever is faded: the height is main's, bit for bit"
+    );
     assert!(beyond_differs > 10, "beyond the halo the levers act ({beyond_differs} of the samples differ)");
     planet_generators::o3::set_lake_mask(None);
+    set_switches_for_tests(None);
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn with_every_lever_on_the_bounds_of_nested_caps_nest_and_the_surface_meets_itself_across_every_cube_edge_within_mains_gap_and_a_millimetre(
+) {
+    let g = grid();
+    let src = GridSource(&g);
+    // LOD-012: the bounds of a nested cap lie within the outer cap's
+    set_switches_for_tests(Some(all_levers()));
+    let f = layered(&src, true, 1.0);
+    let mut rng = SplitMix64(51);
+    for n in 0..150 {
+        let c = random_dir(&mut rng);
+        let r = 1e-5 + rng.next_f64() * 0.03 * (f64::from(n % 3) + 0.2);
+        let (lo, hi) = f.height_bounds(c, r);
+        let (ir, ic) = (r * 0.3, offset(c, 0.6 * r, rng.next_f64() * std::f64::consts::TAU));
+        let (ilo, ihi) = f.height_bounds(ic, ir);
+        assert!(ilo >= lo - 1e-6 && ihi <= hi + 1e-6, "inner [{ilo}, {ihi}] not within outer [{lo}, {hi}] (cap {r})");
+    }
+    // bar 2, the cube-face edge: a layer with non-zero L across it; pairs 0.13 mm apart across every edge and corner read within main's gap + 1 mm
+    let gap = |f: &dyn HeightField| {
+        let mut worst = 0.0f64;
+        for face in 0..6u8 {
+            for k in 0..48 {
+                let along = -0.99 + 1.98 * f64::from(k) / 47.0;
+                for (s, t) in [(1.0, along), (-1.0, along), (along, 1.0), (along, -1.0), (1.0, 1.0), (-1.0, -1.0)] {
+                    let e = face_to_direction(&TangentWarp, Face(face), s, t);
+                    let inward = face_to_direction(&TangentWarp, Face(face), 0.0, 0.0);
+                    let across = (e - inward * e.dot(inward)).normalized();
+                    let tangent = (across - e * across.dot(e)).normalized();
+                    let (a, b) = ((e + tangent * 1e-11).normalized(), (e - tangent * 1e-11).normalized());
+                    worst = worst.max((f.height(a) - f.height(b)).abs());
+                }
+            }
+        }
+        worst
+    };
+    let on_gap = gap(&f);
+    set_switches_for_tests(Some(O3::default()));
+    let main_gap = gap(&layered(&src, true, 1.0));
+    assert!(on_gap <= main_gap + 1e-3, "across a cube edge the levers step {on_gap} m against main's {main_gap} m");
     set_switches_for_tests(None);
 }
