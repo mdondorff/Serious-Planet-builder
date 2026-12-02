@@ -755,6 +755,15 @@ impl K7Params {
         }
         c.k_dt *= l.kdt;
         self.dep_dinf = l.dep_dinf;
+        if l.thermal_passes >= 0.0 {
+            self.pass2.thermal.passes = l.thermal_passes as usize;
+        }
+        if l.zeta >= 0.0 {
+            self.pass2.zeta = l.zeta;
+        }
+        if l.pit_passes >= 0.0 {
+            self.pass2.pit_passes = l.pit_passes as usize;
+        }
     }
 }
 

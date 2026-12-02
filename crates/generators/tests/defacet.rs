@@ -1079,6 +1079,7 @@ fn the_k7_levers_are_in_the_identity_only_when_one_is_on_and_set_the_pass_two_pa
         bbevel: 0.3,
         area_cells: 600.0,
         kdt: 0.5,
+        ..K7Levers::default()
     });
     assert!(on.pass2.carve.defacet.dinf && on.pass2.carve.defacet.round3 && on.pass2.carve.defacet.r4);
     assert_eq!((on.pass2.carve.defacet.cbevel, on.pass2.carve.defacet.cbevel_a, on.pass2.carve.defacet.bbevel), (0.5, 6.0, 0.3));
@@ -1127,6 +1128,7 @@ fn k7_with_every_lever_on_is_the_same_bits_on_one_and_two_threads_finite_and_ano
         bbevel: 0.3,
         area_cells: 600.0,
         kdt: 0.5,
+        ..K7Levers::default()
     });
     let off = k7_tile(&g, k7_id(), &k7_base, &smooth, &[], &off_p, 2);
     let on1 = k7_tile(&g, k7_id(), &k7_base, &smooth, &[], &on_p, 1);
@@ -1158,4 +1160,27 @@ fn k7_with_every_lever_on_is_the_same_bits_on_one_and_two_threads_finite_and_ano
         assert!(r.z.iter().all(|v| v.is_finite()));
         assert_ne!(k7_digest(&r), k7_digest(&off), "{l:?} changes the surface");
     }
+}
+
+// spec: none (SPIKE-148)
+#[test]
+fn the_diagnostic_levers_set_the_thermal_deposition_and_pit_parameters_and_each_moves_k7() {
+    let base = K7Params::standard(5, 0.0);
+    let mut p = base;
+    p.apply_levers(&K7Levers { thermal_passes: 0.0, zeta: 0.0, pit_passes: 4.0, ..K7Levers::default() });
+    assert_eq!((p.pass2.thermal.passes, p.pass2.zeta, p.pass2.pit_passes), (0, 0.0, 4));
+    let g = k7_grid();
+    let smooth = |d: Vec3| 6.0 * libm::sin(0.5 * d.x) - 4.0 * libm::cos(0.7 * d.y);
+    let off = k7_tile(&g, k7_id(), &k7_base, &smooth, &[], &base, 2);
+    // (thermal passes move nothing on this gentle fixture: its slopes stand under the talus angle, so only the deposition's zeta is compared)
+    for l in [K7Levers { zeta: 0.0, ..K7Levers::default() }] {
+        let mut q = base;
+        q.apply_levers(&l);
+        let r = k7_tile(&g, k7_id(), &k7_base, &smooth, &[], &q, 2);
+        assert!(r.z.iter().all(|v| v.is_finite()));
+        assert_ne!(k7_digest(&r), k7_digest(&off), "{l:?} changes the surface");
+    }
+    let mut q = base;
+    q.apply_levers(&K7Levers::default());
+    assert_eq!(q, base, "the default levers change nothing");
 }

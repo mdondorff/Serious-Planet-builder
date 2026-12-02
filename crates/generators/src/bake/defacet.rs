@@ -102,11 +102,27 @@ pub struct K7Levers {
     pub area_cells: f64,
     /// A factor on the local carve's `k_dt` (1: the standard), against cutting twice the valleys K5 cut.
     pub kdt: f64,
+    /// Diagnosis (which stage makes the comb): thermal passes (`< 0`: the standard 300), the deposition's `zeta` (`< 0`: the standard 0.5), the pit spreading's passes (`< 0`: the standard 32).
+    pub thermal_passes: f64,
+    pub zeta: f64,
+    pub pit_passes: f64,
 }
 
 impl Default for K7Levers {
     fn default() -> K7Levers {
-        K7Levers { dinf: false, vshare: 0.0, va: 4.0, dep_dinf: false, breach_m: -1.0, bbevel: 0.0, area_cells: 0.0, kdt: 1.0 }
+        K7Levers {
+            dinf: false,
+            vshare: 0.0,
+            va: 4.0,
+            dep_dinf: false,
+            breach_m: -1.0,
+            bbevel: 0.0,
+            area_cells: 0.0,
+            kdt: 1.0,
+            thermal_passes: -1.0,
+            zeta: -1.0,
+            pit_passes: -1.0,
+        }
     }
 }
 
@@ -159,6 +175,9 @@ impl Switches {
                 bbevel: get("PLANET_SPIKE_K7_BBEVEL").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 2.0),
                 area_cells: get("PLANET_SPIKE_K7_AREA").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 100000.0),
                 kdt: get("PLANET_SPIKE_K7_KDT").filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.0).clamp(0.01, 10.0),
+                thermal_passes: get("PLANET_SPIKE_K7_THERMAL").filter(|v| v.is_finite()).map_or(-1.0, |v| v.clamp(0.0, 1000.0).floor()),
+                zeta: get("PLANET_SPIKE_K7_ZETA").filter(|v| v.is_finite()).map_or(-1.0, |v| v.clamp(0.0, 1.0)),
+                pit_passes: get("PLANET_SPIKE_K7_PITS").filter(|v| v.is_finite()).map_or(-1.0, |v| v.clamp(0.0, 1000.0).floor()),
             },
         }
     }
@@ -194,6 +213,9 @@ impl Switches {
             self.k7.bbevel,
             self.k7.area_cells,
             self.k7.kdt,
+            self.k7.thermal_passes,
+            self.k7.zeta,
+            self.k7.pit_passes,
         ] {
             h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
         }
