@@ -86,7 +86,7 @@ fn the_floor_sharpness_reads_a_one_cell_trench_on_flat_and_fbm_but_not_on_rough_
     let smooth_max = flat_fbm.readings.iter().filter(|r| !r.defect).map(|r| r.value).fold(f64::NEG_INFINITY, f64::max);
     let trench_min = flat_fbm.readings.iter().filter(|r| r.defect).map(|r| r.value).fold(f64::INFINITY, f64::min);
     assert!(smooth_max < -1.5 && trench_min > 1.0, "smooth up to {smooth_max}, the 6 m trench from {trench_min}");
-    // on S0, B + L and real terrain the smooth valleys read above the trench's reading at some angle: no band separates them
+    // on S0 the trench reads inside the smooth band; on B + L it reads above the smooth valleys but they read outside the band at some angles; on real terrain a smooth valley reads above it: no one band passes
     for bg in [glo30(), bl(), Background::from_f32_le("s0", include_bytes!("support/s0-r1h-river-256.f32")).unwrap()] {
         let c = calibrate(&[&FloorSharpness], std::slice::from_ref(&bg)).remove(0);
         write_table(&bg.name, &c.name, &c.table());
