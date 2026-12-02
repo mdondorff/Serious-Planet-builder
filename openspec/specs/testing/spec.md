@@ -2720,7 +2720,7 @@ Detail:
 - the shore margin (owner, 2026-12-02): the bowl reaches 8 cells (one H1 cell) past the label over dry cells at or above the level, so a bay dug across the label edge floods; a rim notch under the level beyond the label stays out of the bowl and dry; the margin is the same in every tile of a partition
 - rivers off only (the raster burn is deprecated, owner 2026-12-02): the bench and the tests of this change bake and read without rivers; the existing rivers-on tests stay green, none is added
 - the lakes' version is 2 and the L codec 4 (every commit baked before is stale and is refused naming both); `PINNED_VERSIONS` of the region-bake fixture and its two hashes are measured again with them
-- the rim read (TEST-183) reads the wet mask and the basin tables only: its numbers on the 4-region bench are the baseline's before and after the bowl (see the PR)
+- the rim read (TEST-183) reads the wet mask and the basin tables only: on the 4-region bench baked rivers off with the bowl its numbers equal the baseline: alpine 3 of 4 lakes, 117 cells, 14.54 m; hills 1 of 1, 168, 46.74 m; piedmont 2 of 2, 90, 18.93 m; coast 25 of 28, 602, 3.53 m. The bowl adds 2.4 KB (alpine) to 7.9 KB (hills) to a lake tile's water section (2 % of a hills tile record), nothing to a tile with no lake
 
 #### Scenario: The bowl bake
 - **WHEN** a region is baked with the bowl

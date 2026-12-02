@@ -391,3 +391,45 @@ fn an_edit_wakes_the_water_of_the_tiles_it_changed_a_dug_bay_is_planned_again_an
     cache.forget(&tiles);
     assert!(run(&mut cache).nodes.is_empty(), "a raised island dries the tiles it covers");
 }
+
+// spec: REND-065, TEST-185
+#[test]
+fn an_edit_drops_the_height_bounds_of_every_tile_so_a_tile_that_was_not_resident_is_read_again() {
+    let (_, camera) = scripted_views(R, 4.0 / 3.0, 1)[0];
+    let lod = LodParams { cells: 16, viewport_h_px: 96.0, tau_px: 2.5, max_level: 26, ..LodParams::earth_1080p() };
+    let terrain = plan_terrain(&TerrainRequest {
+        camera,
+        size: (128, 96),
+        view: TerrainView::Level,
+        lod: lod.clone(),
+        face_mapping: "tangent-v1".into(),
+        seed: 1,
+    })
+    .unwrap();
+    let (table, look) = (LiquidTable::earth(), WaterLook::EARTH);
+    let (lake, wet) = (Everywhere(lake_body(Face(2), 3)), Lakes { cells: 1 << 14, wet_below: 0, everywhere: true });
+    let field = Lowest(std::sync::atomic::AtomicU64::new(1100.0f64.to_bits()));
+    let run = |cache: &mut WaterTileCache| {
+        let req = WaterRequest {
+            source: &lake,
+            map: &TangentWarp,
+            liquids: &table,
+            look: &look,
+            lod: &lod,
+            time_s: 1.0,
+            view: WaterView::Lit,
+            cut: Some(&field),
+            lakes: Some(&wet),
+        };
+        plan_water(&req, cache, &terrain).unwrap()
+    };
+    let mut cache = WaterTileCache::new();
+    assert!(run(&mut cache).nodes.is_empty(), "the ground over the level cuts every node");
+    field.set(50.0);
+    assert!(run(&mut cache).nodes.is_empty(), "the memoised bounds have not seen the edit");
+    // The edit names no tile (the ones it changed are not resident): the bounds of all are read again, and the bay's tiles carry water.
+    cache.forget_heights();
+    let after = run(&mut cache);
+    assert!(!after.nodes.is_empty(), "the bounds are read again from the edited field");
+    assert_eq!(after.nodes.len(), run(&mut WaterTileCache::new()).nodes.len(), "the plan is the fresh plan's");
+}

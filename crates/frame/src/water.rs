@@ -603,6 +603,14 @@ impl WaterTileCache {
         }
         self.masks.retain(|k, _| !tiles.contains(&k.0));
     }
+
+    /// An edit changed the height field (REND-065): the lowest bound of every tile's cut was read from the field before it, and a tile the edit changed may no longer be resident to be named in [`WaterTileCache::forget`],
+    /// so every memoised bound is dropped and read again from the field on the next plan. The geometry of the tiles and their answers stay.
+    pub fn forget_heights(&mut self) {
+        for e in self.extents.values_mut() {
+            e.1 = None;
+        }
+    }
 }
 
 /// What the water plan is made from.

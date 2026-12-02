@@ -885,7 +885,9 @@ Source: Architect 2026-11-11 (item 15 PR 4 decisions), lead 2026-11-13 (E1), lea
 Detail:
 - the masks share the river coverage atlas (REND-061 layout), in the slots after the rivers'; a mask with no slot left is drawn without it and counted in the frame stats; the masks are part of the plan's text form
 - an item edit (STRM-026) makes the water plan forget what it holds of the tiles it changed (the lowest bound of the height cut, the water answer, the masks), so the next plan asks again: a dug bay is planned and floods, a raised island is cut and dries; the other tiles keep their answers
+- an edit also drops every memoised lowest height bound (`forget_heights`): a tile the edit changed may no longer be resident to be named
 - rivers end at the wet mask, not at the bowl: a river is drawn up to the water
+- the CPU water field W keeps answering the baked wet mask; the flooding of the bowl is display only (nothing authoritative reads it), as a raised island already was
 - a source with no bowl of its own (a mask made before the bowl) gives the water for the bowl
 
 #### Scenario: A mask
@@ -899,6 +901,7 @@ Detail:
 #### Scenario: A bay in the bowl
 - **WHEN** the baked water is dry where the basin lies above the level, and the lake's bowl covers the basin
 - **THEN** a tile over the bowl carries the lake though no sample of it is wet, and its mask is the bowl
+
 ### Requirement: REND-069 A lake node's mask covers the footprint of each sample
 A lake node's mask sample SHALL be wet where a probe of its footprint finds the lake: the footprint is the square of one sample spacing round it, probed at up to 8 x 8 cells spaced by an eighth of it, each read at its nearest cell clamped to the face. A lake narrower than the probe spacing can still be missed.
 A node whose samples are at most one cell apart SHALL probe the one nearest cell.

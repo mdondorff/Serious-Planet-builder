@@ -438,7 +438,6 @@ fn the_fixtures_bytes_do_not_move_unless_a_stage_version_does() {
     bake_region(&w, &RegionSpec { rivers: false, ..spec(2) }, &base, &climate, off.path()).unwrap();
     let (hon, hoff) = (folder_hash(on.path()), folder_hash(off.path()));
     let versions: Vec<u32> = planet_cache::regions_file::region_stage_versions().iter().map(|(_, v)| *v).collect();
-    println!("pin measured: versions {versions:?}, rivers on {hon:#018x}, rivers off {hoff:#018x}");
     if versions == PINNED_VERSIONS {
         // A change that moves bytes without raising a stage version would leave every commit reading `ready` (WDEF-019): raise the version of the stage that changed, then pin again.
         assert_eq!(

@@ -29,8 +29,8 @@ use crate::pack::{PackWriter, Record, TileStore, DEFAULT_MAX_PACK_BYTES};
 
 /// The kind byte of a tile's pass-2 change.
 pub const KIND_LAYER_TILE: u8 = Kind::LayerTile as u8;
-/// Version of the tile record's layout and of the meaning of its key. History: 1 = counts in an lz4 block; 2 = row-delta counts in a brotli stream (codec 2); 3 = the new chain's local change L (codec 3,
-/// [`crate::layer_l`]: K7's stats block, a key with the base's identity, no fill channel; architect D16).
+/// Version of the tile record's layout and of the meaning of its key. History: 1 = counts in an lz4 block; 2 = row-delta counts in a brotli stream (codec 2); 3 = the new chain's local change L (codec
+/// 3, [`crate::layer_l`]: K7's stats block, a key with the base's identity, no fill channel; architect D16; codec 4 adds the lakes' bowl to the water section, GEN-167).
 pub const TILE_LAYER_VERSION: u32 = 3;
 const IMPLEMENTATION_ID: &str = "erosion-layer-tile";
 /// The codec byte of the payload: 2 = row-delta `i16` counts, brotli quality 5. (1, an lz4 block, was never a released layer.)

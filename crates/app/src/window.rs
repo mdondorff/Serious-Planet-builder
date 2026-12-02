@@ -863,6 +863,7 @@ impl App<'_> {
                 let tiles = st.rig.managed.edit_candidates();
                 st.rig.managed.edit(&tiles);
                 st.water_cache.forget(&tiles);
+                st.water_cache.forget_heights();
             }
         }
         if let Some(st) = self.state.as_mut() {
@@ -889,6 +890,7 @@ impl App<'_> {
                             st.rig.managed.edit(&tiles);
                             // The live shore (REND-065): the water of the tiles the edit changed is asked again, so a dug bay floods and a raised island dries.
                             st.water_cache.forget(&tiles);
+                            st.water_cache.forget_heights();
                             // The edit in flight is drawn at once from the stale tiles, displaced by the change (VIEW-023).
                             e.preview_begin(&def);
                             let list = e.preview_list(st.last_camera.position.0);

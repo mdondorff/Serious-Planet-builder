@@ -46,11 +46,15 @@ fn tile(ci: i64, cj: i64, core: usize) -> (Vec<u64>, Vec<u64>) {
 }
 
 fn tile_on(surface: &dyn Fn(i64, i64) -> f64, ci: i64, cj: i64, core: usize) -> (Vec<u64>, Vec<u64>) {
-    let w = core + 2 * HALO;
-    let origin = (ci - HALO as i64, cj - HALO as i64);
+    tile_with_halo(surface, HALO, ci, cj, core)
+}
+
+fn tile_with_halo(surface: &dyn Fn(i64, i64) -> f64, halo: usize, ci: i64, cj: i64, core: usize) -> (Vec<u64>, Vec<u64>) {
+    let w = core + 2 * halo;
+    let origin = (ci - halo as i64, cj - halo as i64);
     let z: Vec<f64> = (0..w * w).map(|k| surface(origin.0 + (k % w) as i64, origin.1 + (k / w) as i64)).collect();
     let win = Window { zl: &z, w, origin, ratio: RATIO };
-    (lake_mask(&win, HALO, core, &status, &level), lake_bowl(&win, HALO, core, &status, &level))
+    (lake_mask(&win, halo, core, &status, &level), lake_bowl(&win, halo, core, &status, &level))
 }
 
 // spec: GEN-167, TEST-185
@@ -213,4 +217,22 @@ fn a_section_whose_bowl_rows_repeat_the_water_rows_is_not_canonical_and_is_refus
 
 fn lakes_in(section: &[u8]) -> usize {
     usize::from(section[0])
+}
+
+// spec: GEN-167, TEST-185, CON-14
+#[test]
+fn the_shore_margin_is_the_same_with_the_smallest_halo_the_writer_allows() {
+    // The writer's grid guarantees a halo of 8 cells (the ring's reach), which is exactly the margin: the whole margin lies in the halo.
+    let (_, whole) = tile_with_halo(&shore, 16, 0, 0, N);
+    let core = 40;
+    for tj in 0..N / core {
+        for ti in 0..N / core {
+            let (_, b) = tile_with_halo(&shore, 8, (ti * core) as i64, (tj * core) as i64, core);
+            for y in 0..core {
+                for x in 0..core {
+                    assert_eq!(b[y * core + x], whole[(tj * core + y) * N + ti * core + x], "tile ({ti}, {tj}) cell ({x}, {y})");
+                }
+            }
+        }
+    }
 }

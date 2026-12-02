@@ -1490,6 +1490,7 @@ Source: Architect 2026-11-10, item 13 finding 2, briefing item 15; lead 2026-12-
 Detail:
 - the record holds the level of the steady balance (A3 section 5.5), class, overflow flag, `q_in`, `q_out` and area at the level; a dry basin has its floor as level and no water surface
 - the water of a lake is its basin's cells and the cells draining into them with `z` under the level; the bowl is the basin above the level, up to the spill rim
+- a basin nothing drains into (`q_in = 0`, a playa) has no water surface and no bowl; a ring cell is listed as ring only, so no cell is in two lists
 - a segment under water ends before it and resumes at the first cell out, `Q_w` carrying `q_out` at an overflowing lake's spill
 
 #### Scenario: Bowl with a river
@@ -1502,7 +1503,8 @@ Detail:
 
 #### Scenario: The bowl list
 - **WHEN** a lake stands below its sill
-- **THEN** every cell of its basin is water or bowl, the bowl holds nothing outside the basin, and no water cell is in it
+- **THEN** every cell of its basin is water, ring or bowl, the bowl holds nothing outside the basin, and no water or ring cell is in it
+
 ### Requirement: GEN-165 One river width law
 The width of a river SHALL be `w = a * Q_w^b` metres for a routed discharge `Q_w` in m3/s, one law for the burn-in and for the drawing, with `a` and `b` bake parameters in the key (standard `a = 7.2`, `b = 0.5`). K7's burn-in SHALL cut a trench of `max(1 cell, w)`: every cell whose centre lies within `w / 2` of the line, lowered to the line's level and never raised; a channel without discharges or narrower than a cell SHALL burn as the one-cell line, bit for bit.
 - The width distribution of the channel cells of a region (p50, p95, maximum, the share wider than one cell) SHALL be reported.
@@ -1528,7 +1530,7 @@ Source: Architect 2026-11-10, design section 13; lead 2026-12-02 (S-Erosion-6 E5
 Detail:
 - core wet: the cell's H1 parent is a water cell of a lake and its height is under the lake's level
 - ring wet: under the level, within 8 steps of a core wet cell, entering only cells whose H1 parent drains into the lake
-- bowl: every cell whose H1 parent is a water cell, a ring cell or a basin cell of the lake (the basin above the level, up to the spill rim), whatever the surface does there, and the dry shore beyond them: a cell within 8 cells (one H1 cell) of those whose height is at or above the lake's level, so a bay dug across the label edge into a bank floods; a cell under the level beyond the label (a rim notch) is no bowl; the lower lake id takes a cell two lakes reach; the bowl holds the wet cells with their label
+- bowl: every cell whose H1 parent is a water cell, a ring cell or a basin cell of the lake (the basin above the level, up to the spill rim), whatever the surface does there, and the dry shore beyond them: a cell within 8 cells (one H1 cell) of those whose height is at or above the lake's level, so a bay dug across the label edge into a bank floods; a cell under the level beyond the label (a rim notch) is no bowl; a cell whose H1 parent is a water, ring or basin cell keeps its own lake's label; the margin goes to the lowest id among the lakes within reach and is judged against that lake's level alone; the bowl holds the wet cells with their label
 - the window reaches 8 cells beyond the core, so tiles agree at their edges in any order (CON-14); the bowl reads only the cell's H1 parent
 - the section holds the lake list, the rows of the wet cells and, when the bowl is more than the water, the rows of the bowl; a tile with no lake cell has an empty section
 
