@@ -16,14 +16,16 @@ Out of scope:
 ## Decisions (at most 3 open)
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
-| D1 | E3's bars, from E1's reads before any row | as E1 reports, each with a case that passes it | pauses E3 | 2026-12-03 | decided 2026-12-02 (owner): `S-Erosion-5/D1-bars.md` |
+| D1 | E3's bars, from E1's reads before any row | as E1 reports, each with a case that passes it | pauses E3 | 2026-12-03 | decided 2026-12-02 (owner) |
 | D2 | Port the flown pick (the next sprint) | the flight's pick | keep-off | 2026-12-05 | open |
+| D3 | Grid-relative core (D-infinity, cell-scaled widths, per-grid levers) to main, off, whatever the look | decide at the close | pauses the next open | 2026-12-08 | open |
 ## Changes
 - 2026-12-01 | Status | draft -> active | owner
-- 2026-12-01 | E2 Done when | + an overflowing lake's spill cells excepted | owner
-- 2026-12-01 | E3 Done when | + r4e's D-infinity kept, the guard after b121, K7's D8 stages (incision, deposition, pre-breach), a `k_dt` switch | owner
-- 2026-12-02 | E2 Done when | "main passes it" -> "main's rim numbers recorded as the baseline" | owner (D1)
-- 2026-12-02 | E3 Done when | b121 on `zs` -> on K5's change (mode 2); + the two K7 fixes before round 1 | owner (D1)
+- 2026-12-01 | E2 Done when | + spill cells excepted | owner
+- 2026-12-01 | E3 Done when | + r4e's D-infinity, the guard after b121, K7's D8 stages, `k_dt` | owner
+- 2026-12-02 | E2 Done when | main passes -> main's numbers the baseline | owner (D1)
+- 2026-12-02 | E3 Done when | b121 mode 2; + two K7 fixes | owner (D1)
 - 2026-12-02 | E3 Gate | -> D1's bars (`S-Erosion-5/D1-bars.md`) | owner (D1)
+- 2026-12-02 | D3 | added: flag at the close | owner (in chat)
 ## Close
 - report: docs/milestones/S-Erosion-5-report.md; signed off: -
