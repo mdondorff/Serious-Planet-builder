@@ -1,0 +1,20 @@
+metric fine-band-lattice-share  band 0 to 0.3
+verdict FAIL angle-invariant: a smooth valley reads outside the band (fbm v smooth at 0 deg: 0.5057188250379959)
+a starred mark is a defect case (it must read out); an unstarred one is smooth or a shifted smooth floor
+background prof   floor                  0 deg           22.5 deg             45 deg           67.5 deg            135 deg
+none       v      smooth           0.0000  in         0.0000  in         0.0000  in         0.0000  in         0.0000  in 
+none       v      comb             1.0000 out*        1.0000 out*        1.0000 out*        1.0000 out*        1.0000 out*
+none       round  smooth           0.0000  in         0.0000  in         0.0000  in         0.0000  in         0.0000  in 
+none       round  comb             1.0000 out*        1.0000 out*        1.0000 out*        1.0000 out*        1.0000 out*
+fbm        v      smooth           0.5057 out         0.4775 out         0.5661 out         0.4058 out         0.4949 out 
+fbm        v      comb             0.9997 out*        0.9997 out*        0.9999 out*        0.9998 out*        0.9998 out*
+fbm        round  smooth           0.5057 out         0.4775 out         0.5661 out         0.4058 out         0.4949 out 
+fbm        round  comb             0.9997 out*        0.9997 out*        0.9999 out*        0.9998 out*        0.9998 out*
+s0         v      smooth           0.4539 out         0.5253 out         0.4133 out         0.4397 out         0.3892 out 
+s0         v      comb             0.9914 out*        0.9730 out*        0.9886 out*        0.9927 out*        0.9158 out*
+s0         round  smooth           0.4539 out         0.5253 out         0.4133 out         0.4397 out         0.3892 out 
+s0         round  comb             0.9914 out*        0.9730 out*        0.9886 out*        0.9927 out*        0.9158 out*
+glo30      v      smooth           0.4894 out         0.5880 out         0.6748 out         0.3217 out         0.6023 out 
+glo30      v      comb             0.4657 out*        0.4506 out*        0.4700 out*        0.3709 out*        0.4314 out*
+glo30      round  smooth           0.4894 out         0.5880 out         0.6748 out         0.3217 out         0.6023 out 
+glo30      round  comb             0.4657 out*        0.4506 out*        0.4700 out*        0.3709 out*        0.4314 out*

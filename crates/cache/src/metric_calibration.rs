@@ -72,6 +72,8 @@ pub enum Floor {
     LatticeValleys,
     /// A one-cell D8 trench (TEST-182): the sharp V floor and a notch of `NOTCH_M` along the axis's 8-connected raster cells, whatever the profile; a defect at every angle.
     Trench1,
+    /// A comb floor (TEST-182): the smooth floor plus a sinusoid of `COMB_PERIOD_CELLS` cells and `COMB_M` metres amplitude along the grid's x axis, added everywhere (ribs along y); a defect at every angle.
+    Comb,
 }
 
 pub const PROFILES: [Profile; 2] = [Profile::V, Profile::Round];
@@ -80,6 +82,13 @@ pub const FLOORS: [Floor; 4] = [Floor::Smooth, Floor::Stair4, Floor::Stair8, Flo
 pub const FLOORS_X8: [Floor; 2] = [Floor::Smooth, Floor::Facet814];
 /// The floors the concave X8 is calibrated on (TEST-181): the smooth floor, the facet and the smooth valley field registered to the lattice.
 pub const FLOORS_X8_CONCAVE: [Floor; 3] = [Floor::Smooth, Floor::Facet814, Floor::LatticeValleys];
+/// The floors the fine band's direction share is calibrated on (TEST-182): the smooth floor and the comb.
+pub const FLOORS_COMB: [Floor; 2] = [Floor::Smooth, Floor::Comb];
+/// The comb: its period (cells) and amplitude (m); the read crop's side (cells) and its distance from the valley's axis (cells).
+pub const COMB_PERIOD_CELLS: f64 = 4.0;
+pub const COMB_M: f64 = 6.0;
+pub const COMB_CROP: usize = 64;
+pub const COMB_OFFSET_CELLS: f64 = 70.0;
 /// The floors the floor sharpness is calibrated on (TEST-182): the smooth floor and the one-cell trench.
 pub const FLOORS_TRENCH: [Floor; 2] = [Floor::Smooth, Floor::Trench1];
 /// The one-cell trench's notch below the sharp V floor (m), and the rise over one step that makes a cell a floor cell for the floor sharpness (m).
@@ -111,6 +120,7 @@ impl Floor {
             Floor::Facet814 => "facet814",
             Floor::LatticeValleys => "lattice-valleys",
             Floor::Trench1 => "trench1",
+            Floor::Comb => "comb",
         }
     }
 
@@ -124,7 +134,7 @@ impl Floor {
             Floor::Sawtooth | Floor::Facet814 => true,
             // the field's floor lines are lattice lines only when the valleys run along an axis; at the other angles they cross every phase
             Floor::LatticeValleys => (angle_deg / 90.0).fract() == 0.0,
-            Floor::Trench1 => true,
+            Floor::Trench1 | Floor::Comb => true,
         }
     }
 }
@@ -339,7 +349,7 @@ impl AngleFloors {
 pub fn floor_distance(angle_deg: f64, floor: Floor) -> Vec<f64> {
     let af = AngleFloors::new(angle_deg);
     match floor {
-        Floor::Smooth | Floor::Sawtooth | Floor::Facet814 | Floor::Trench1 => af.smooth,
+        Floor::Smooth | Floor::Sawtooth | Floor::Facet814 | Floor::Trench1 | Floor::Comb => af.smooth,
         Floor::Stair4 => af.stair4,
         Floor::Stair8 => af.stair8,
         Floor::LatticeValleys => af.field,
@@ -366,7 +376,7 @@ fn facet_tent(i: usize) -> f64 {
 fn build_case(af: &AngleFloors, angle_deg: f64, profile: Profile, floor: Floor, bg: &Background) -> Case {
     let axis = &af.axis;
     let dist = match floor {
-        Floor::Smooth | Floor::Sawtooth | Floor::Facet814 | Floor::Trench1 => &af.smooth,
+        Floor::Smooth | Floor::Sawtooth | Floor::Facet814 | Floor::Trench1 | Floor::Comb => &af.smooth,
         Floor::Stair4 => &af.stair4,
         Floor::Stair8 => &af.stair8,
         Floor::LatticeValleys => &af.field,
@@ -388,6 +398,9 @@ fn build_case(af: &AngleFloors, angle_deg: f64, profile: Profile, floor: Floor, 
         }
         if floor == Floor::Facet814 {
             v += FACET_M * facet_tent(x) * facet_tent(y);
+        }
+        if floor == Floor::Comb {
+            v += COMB_M * libm::sin(2.0 * std::f64::consts::PI * x as f64 / COMB_PERIOD_CELLS);
         }
         surface.push(v);
         // the field is the surface under read: no zone is left out
@@ -1134,6 +1147,34 @@ impl GeometricMetric for FloorSharpness {
     }
 }
 
+/// TEST-182's direction share of the fine band: the lattice directions' share ([`lattice_share`](crate::window_reads::lattice_share): the axes and the diagonals) of the 250 to 660 m band (2.5 to 6.5 cells) of a `COMB_CROP` square of the surface, cut where
+/// the valley's zone is not: `COMB_OFFSET_CELLS` cells from the axis, across it (the axis's normal from the grid's centre), clipped to the grid. 0.222 for an isotropic field, 1 for a comb along an axis;
+/// a field without band energy reads 0.
+pub struct LatticeShare;
+
+impl GeometricMetric for LatticeShare {
+    fn name(&self) -> &str {
+        "fine-band-lattice-share"
+    }
+    fn band(&self) -> Option<(f64, f64)> {
+        Some((0.0, 0.30))
+    }
+    fn measure(&self, _g: &Grid, c: &Case) -> f64 {
+        let t = c.angle_deg * std::f64::consts::PI / 180.0;
+        let (nx, ny) = (-libm::sin(t), libm::cos(t));
+        let mid = (N as f64 - 1.0) / 2.0;
+        let (cx, cy) = (mid + COMB_OFFSET_CELLS * nx, mid + COMB_OFFSET_CELLS * ny);
+        let half = (COMB_CROP / 2) as f64;
+        let x0 = ((cx - half).round().max(0.0) as usize).min(N - COMB_CROP);
+        let y0 = ((cy - half).round().max(0.0) as usize).min(N - COMB_CROP);
+        let crop: Vec<f64> = (0..COMB_CROP * COMB_CROP).map(|k| c.surface[(y0 + k / COMB_CROP) * N + x0 + k % COMB_CROP]).collect();
+        crate::window_reads::lattice_share(&crop, COMB_CROP, 2.5, 6.5)
+    }
+    fn floors(&self) -> &'static [Floor] {
+        &FLOORS_COMB
+    }
+}
+
 /// The orientation (radians, in `(-pi, pi]`) of the channel path's chord from step `i` to step `i + k`, or `None` past the path's end.
 fn chord_angle(c: &Case, i: usize, k: usize) -> Option<f64> {
     let (a, b) = (*c.channel.get(i)?, *c.channel.get(i + k)?);
@@ -1244,7 +1285,7 @@ pub fn registered() -> Vec<Box<dyn GeometricMetric>> {
 /// valleys and 0.27 to 0.67 on staircase ones over a flat or fBm background, but S0's own relief puts its smooth readings at -0.13 to 0.13 and three round-profile staircase cases (stair8 at 22.5 degrees, stair4 and stair8 at 67.5) inside
 /// them, so no band passes TEST-155 on S0; the absolute share cannot be angle-invariant.
 pub fn unregistered() -> Vec<Box<dyn GeometricMetric>> {
-    vec![Box::new(LatticePull), Box::new(ChordLatticeShare), Box::new(FloorSharpness)]
+    vec![Box::new(LatticePull), Box::new(ChordLatticeShare), Box::new(FloorSharpness), Box::new(LatticeShare)]
 }
 
 /// The entries that predate BUILD-069: calibrated and reported, their verdicts printed, not asserted (CON-31: a failing one goes to the owner).

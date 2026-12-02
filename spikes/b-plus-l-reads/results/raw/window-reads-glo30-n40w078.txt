@@ -4,4 +4,7 @@ C:/DEV/SeriousPlanetData/tmp/s5-e1/glo30chk final.f32: 256 x 256, origin (0, 0),
   10 km relief (98 cells): p50 478.847 m, p95 542.879 m (9363 samples)
   2 km relief (20 cells): p50 191.287 m, p95 425.643 m (9363 samples)
   1 km relief (10 cells): p50 110.283 m, p95 304.697 m (9363 samples)
+  fine band axis share (dominant grid axis, within 20 degrees) over 1 land crops of 256 cells: median 0.209, p10 0.209, p90 0.209
+  fine band lattice-direction share (axes and diagonals) over the same crops: median 0.355, p10 0.355, p90 0.355
+  fine band direction share at (128, 128) (rib angle in the grid frame, 0 = along +x, y down; within 20 degrees; isotropic 0.222): dominant grid axis 0.209, lattice directions (axes and diagonals) 0.355; 0: 0.209, 22.5: 0.196, 40: 0.241, 45: 0.241, 67.5: 0.152, 90: 0.061, 112.5: 0.057, 135: 0.355, 157.5: 0.525
   rib bands at (128, 128) over 256 x 256: fine 2.5-6.5 cells (250-660 m) 6.347 m, mid 6.5-11 12.832 m, coarse 11-30 43.881 m
