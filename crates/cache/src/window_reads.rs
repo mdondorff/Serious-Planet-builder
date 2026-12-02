@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 /// The L cell of the seed worlds' region layout (m): the cell the harness and the relief reads use.
-pub const CELL_M: f64 = 101.802;
+pub use crate::metric_calibration::CELL_M;
 
 /// A box of cells of the dump: `x0..x1` by `y0..y1` (half open).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

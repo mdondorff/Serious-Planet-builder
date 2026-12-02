@@ -17,6 +17,13 @@ fn glo30() -> Background {
     Background::from_f32_le("glo30", GLO30).expect("the GLO-30 fixture")
 }
 
+/// The table of one metric on one fixture, beside the harness's own (`target/review/metric-calibration/`).
+fn write_table(background: &str, metric: &str, table: &str) {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/review/metric-calibration");
+    std::fs::create_dir_all(&dir).expect("the folder");
+    std::fs::write(dir.join(format!("{metric}-on-{background}.txt")), table).expect("the table");
+}
+
 fn tent(i: usize) -> f64 {
     let u = (i % 8) as f64 / 8.0;
     1.0 - (2.0 * u - 1.0).abs()
@@ -34,6 +41,7 @@ fn x8_by_sign_cannot_be_calibrated_on_real_terrain_where_the_4_m_facet_is_inside
     let ms: [&dyn GeometricMetric; 3] = [&X8, &X8Convex, &X8Concave];
     let cals = calibrate(&ms, &[glo30()]);
     for c in &cals {
+        write_table("glo30", &c.name, &c.table());
         // the smooth valleys read inside (real terrain is lattice-free) and the facet of TEST-177 (4 m) is read as well: it misses its defect
         assert!(matches!(c.verdict, Verdict::MissesItsDefect(_)), "{}: {:?}", c.name, c.verdict);
         let smooth_max = c.readings.iter().filter(|r| !r.defect).map(|r| r.value).fold(0.0, f64::max);
@@ -58,6 +66,7 @@ fn x8_by_sign_cannot_be_calibrated_on_real_terrain_where_the_4_m_facet_is_inside
 fn main_b_plus_l_at_the_river_carries_the_lattice_so_every_smooth_case_on_it_reads_outside_the_bands() {
     let ms: [&dyn GeometricMetric; 3] = [&X8, &X8Convex, &X8Concave];
     for c in calibrate(&ms, &[bl()]) {
+        write_table("bl", &c.name, &c.table());
         assert!(matches!(c.verdict, Verdict::NotAngleInvariant(_)), "{}: {:?}", c.name, c.verdict);
         let smooth_min = c.readings.iter().filter(|r| !r.defect).map(|r| r.value).fold(f64::INFINITY, f64::min);
         let band = c.band.expect("a band").1;
@@ -80,6 +89,7 @@ fn the_floor_sharpness_reads_a_one_cell_trench_on_flat_and_fbm_but_not_on_rough_
     // on S0, B + L and real terrain the smooth valleys read above the trench's reading at some angle: no band separates them
     for bg in [glo30(), bl(), Background::from_f32_le("s0", include_bytes!("support/s0-r1h-river-256.f32")).unwrap()] {
         let c = calibrate(&[&FloorSharpness], std::slice::from_ref(&bg)).remove(0);
+        write_table(&bg.name, &c.name, &c.table());
         assert_ne!(c.verdict, Verdict::Pass, "{}: {}", bg.name, c.table());
     }
     assert!(unregistered().iter().any(|m| m.name() == "floor-sharpness"));

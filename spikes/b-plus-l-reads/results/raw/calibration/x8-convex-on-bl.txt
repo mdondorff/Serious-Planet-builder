@@ -1,0 +1,8 @@
+metric x8-convex  band -1 to 0.3
+verdict FAIL angle-invariant: a smooth valley reads outside the band (bl v smooth at 0 deg: 0.5178614500917773)
+a starred mark is a defect case (it must read out); an unstarred one is smooth or a shifted smooth floor
+background prof   floor                  0 deg           22.5 deg             45 deg           67.5 deg            135 deg
+bl         v      smooth           0.5179 out         0.5236 out         0.5387 out         0.4846 out         0.5451 out 
+bl         v      facet814         0.6385 out*        0.6438 out*        0.6656 out*        0.6187 out*        0.6676 out*
+bl         round  smooth           0.5179 out         0.5236 out         0.5387 out         0.4846 out         0.5451 out 
+bl         round  facet814         0.6385 out*        0.6438 out*        0.6656 out*        0.6187 out*        0.6676 out*

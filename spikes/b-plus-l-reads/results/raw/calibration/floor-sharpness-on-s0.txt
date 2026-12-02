@@ -1,0 +1,8 @@
+metric floor-sharpness  band -1000 to 0
+verdict FAIL detects its defect: a defect reads inside the band (s0 v trench1 at 0 deg: -5.728935241699247)
+a starred mark is a defect case (it must read out); an unstarred one is smooth or a shifted smooth floor
+background prof   floor                  0 deg           22.5 deg             45 deg           67.5 deg            135 deg
+s0         v      smooth          -6.3851  in        -8.1660  in       -11.5758  in       -11.9332  in       -10.9251  in 
+s0         v      trench1         -5.7289  in*       -6.4929  in*      -10.0073  in*      -11.4270  in*       -7.5124  in*
+s0         round  smooth          -6.7826  in        -8.0587  in       -10.6983  in       -11.9170  in        -9.1192  in 
+s0         round  trench1         -5.7289  in*       -6.4929  in*      -10.0073  in*      -11.4270  in*       -7.5124  in*
