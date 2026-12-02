@@ -1,0 +1,1 @@
+window f1 face 4 seed 15 region (4800, 5419, 3300, 3919) margin 391 solve 1402 x 1402 regional cells L window 5376 x 5376 origin (38400, 26112) box (0, 288, 4960, 5248) variant main sea tiles skipped 0

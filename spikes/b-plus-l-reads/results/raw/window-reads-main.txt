@@ -1,0 +1,55 @@
+C:/DEV/SeriousPlanetData/tmp/s5-e1/main-m1 final.f32: 6144 x 5376, origin (52224, 81408), box (576, 192) to (5536, 5152), land cells 24601600
+  X8 0.0280, X8 convex 0.0721, X8 concave 0.0198
+  floor sharpness (median S over the box's floor cells, TEST-182): 8.885 m
+  10 km relief (98 cells): p50 2339.272 m, p95 2986.692 m (3514515 samples)
+  2 km relief (20 cells): p50 748.924 m, p95 1476.590 m (3514515 samples)
+  1 km relief (10 cells): p50 392.590 m, p95 803.170 m (3514515 samples)
+C:/DEV/SeriousPlanetData/tmp/s5-e1/main-r1h final.f32: 6144 x 6144, origin (63744, 5376), box (704, 704) to (5664, 5664), land cells 16845621
+  X8 0.0343, X8 convex 0.2330, X8 concave 0.1051
+  floor sharpness (median S over the box's floor cells, TEST-182): 2.304 m
+  10 km relief (98 cells): p50 442.415 m, p95 1283.908 m (2406518 samples)
+  2 km relief (20 cells): p50 114.590 m, p95 583.194 m (2406518 samples)
+  1 km relief (10 cells): p50 58.290 m, p95 341.836 m (2406518 samples)
+C:/DEV/SeriousPlanetData/tmp/s5-e1/main-r3a final.f32: 5376 x 5376, origin (3072, 37632), box (208, 128) to (5168, 5088), land cells 20509381
+  X8 0.0324, X8 convex 0.1204, X8 concave 0.0939
+  floor sharpness (median S over the box's floor cells, TEST-182): 2.958 m
+  10 km relief (98 cells): p50 46.707 m, p95 433.319 m (2929912 samples)
+  2 km relief (20 cells): p50 18.190 m, p95 117.603 m (2929912 samples)
+  1 km relief (10 cells): p50 9.780 m, p95 60.022 m (2929912 samples)
+C:/DEV/SeriousPlanetData/tmp/s5-e1/main-r3b final.f32: 6144 x 5376, origin (79104, 66048), box (640, 384) to (5600, 5344), land cells 21727622
+  X8 0.2364, X8 convex 0.3160, X8 concave 0.4474
+  floor sharpness (median S over the box's floor cells, TEST-182): 1.057 m
+  10 km relief (98 cells): p50 83.215 m, p95 349.029 m (3103946 samples)
+  2 km relief (20 cells): p50 22.380 m, p95 159.909 m (3103946 samples)
+  1 km relief (10 cells): p50 11.623 m, p95 92.105 m (3103946 samples)
+C:/DEV/SeriousPlanetData/tmp/s5-e1/main-f1 final.f32: 5376 x 5376, origin (38400, 26112), box (0, 288) to (4960, 5248), land cells 24551959
+  X8 0.2230, X8 convex 0.3128, X8 concave 0.4155
+  floor sharpness (median S over the box's floor cells, TEST-182): 1.381 m
+  10 km relief (98 cells): p50 65.771 m, p95 205.397 m (3507423 samples)
+  2 km relief (20 cells): p50 24.826 m, p95 107.517 m (3507423 samples)
+  1 km relief (10 cells): p50 13.398 m, p95 62.945 m (3507423 samples)
+C:/DEV/SeriousPlanetData/tmp/s5-e1/main-alpine final.f32: 3072 x 3072, origin (66816, 5376), box (0, 0) to (3072, 3072), land cells 9370816
+  X8 0.0345, X8 convex 0.1693, X8 concave 0.0453
+  floor sharpness (median S over the box's floor cells, TEST-182): 2.868 m
+  10 km relief (98 cells): p50 948.259 m, p95 1490.404 m (1338688 samples)
+  2 km relief (20 cells): p50 276.429 m, p95 753.561 m (1338688 samples)
+  1 km relief (10 cells): p50 141.418 m, p95 440.174 m (1338688 samples)
+  rib bands at (69383, 7450) over 256 x 256: fine 2.5-6.5 cells (250-660 m) 4.479 m, mid 6.5-11 11.714 m, coarse 11-30 47.790 m
+C:/DEV/SeriousPlanetData/tmp/s5-e1/main-hills final.f32: 3072 x 3072, origin (20736, 76032), box (0, 0) to (3072, 3072), land cells 9430218
+  X8 0.1401, X8 convex 0.4033, X8 concave 0.3329
+  floor sharpness (median S over the box's floor cells, TEST-182): 0.795 m
+  10 km relief (98 cells): p50 133.561 m, p95 396.175 m (1347174 samples)
+  2 km relief (20 cells): p50 28.016 m, p95 238.212 m (1347174 samples)
+  1 km relief (10 cells): p50 14.169 m, p95 148.805 m (1347174 samples)
+C:/DEV/SeriousPlanetData/tmp/s5-e1/main-piedmont final.f32: 3072 x 3072, origin (48384, 69120), box (0, 0) to (3072, 3072), land cells 9436092
+  X8 0.0236, X8 convex 0.2281, X8 concave 0.0854
+  floor sharpness (median S over the box's floor cells, TEST-182): 2.967 m
+  10 km relief (98 cells): p50 521.418 m, p95 1437.286 m (1348014 samples)
+  2 km relief (20 cells): p50 159.031 m, p95 639.673 m (1348014 samples)
+  1 km relief (10 cells): p50 82.884 m, p95 366.102 m (1348014 samples)
+C:/DEV/SeriousPlanetData/tmp/s5-e1/main-coast final.f32: 3072 x 3072, origin (55296, 46080), box (0, 0) to (3072, 3072), land cells 5295732
+  X8 0.1277, X8 convex 0.2162, X8 concave 0.2498
+  floor sharpness (median S over the box's floor cells, TEST-182): 1.860 m
+  10 km relief (98 cells): p50 29.498 m, p95 59.988 m (756534 samples)
+  2 km relief (20 cells): p50 11.080 m, p95 31.707 m (756534 samples)
+  1 km relief (10 cells): p50 5.812 m, p95 18.783 m (756534 samples)
