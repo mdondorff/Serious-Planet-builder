@@ -106,6 +106,8 @@ pub struct K7Levers {
     pub thermal_passes: f64,
     pub zeta: f64,
     pub pit_passes: f64,
+    /// Round 2: the incision's change-diffusion (`D dt / dx^2` per step on the change since the start of the local carve, damped on channels, catchment-local, with r4e's guard): it rounds the comb the 8-neighbour incision cuts; 0: off.
+    pub diffusion: f64,
 }
 
 impl Default for K7Levers {
@@ -122,6 +124,7 @@ impl Default for K7Levers {
             thermal_passes: -1.0,
             zeta: -1.0,
             pit_passes: -1.0,
+            diffusion: 0.0,
         }
     }
 }
@@ -139,6 +142,8 @@ pub struct Switches {
     pub carve: Defacet,
     /// SPIKE-148: the 3 x 3 binomial of K5's regional result before H1 and the lakes, with the guard of the final routing after it: 1 on the surface `zs`, 2 on K5's change `zs - zb` only (B's own relief is not smoothed); 0: off.
     pub b121: u8,
+    /// Round 2: the share of the binomial in the smoothed result (1: the binomial, 0.5: half of it, the rest the unsmoothed value).
+    pub b121s: f64,
     /// SPIKE-148: K7's local stages.
     pub k7: K7Levers,
 }
@@ -166,6 +171,7 @@ impl Switches {
                 bbevel: 0.0,
             },
             b121: get("PLANET_SPIKE_B121").filter(|v| v.is_finite()).map_or(0, |v| v.clamp(0.0, 2.0) as u8),
+            b121s: get("PLANET_SPIKE_B121S").filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.0).clamp(0.05, 1.0),
             k7: K7Levers {
                 dinf: get("PLANET_SPIKE_K7_DINF").is_some_and(|v| v > 0.0),
                 vshare: get("PLANET_SPIKE_K7_V").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0),
@@ -178,6 +184,7 @@ impl Switches {
                 thermal_passes: get("PLANET_SPIKE_K7_THERMAL").filter(|v| v.is_finite()).map_or(-1.0, |v| v.clamp(0.0, 1000.0).floor()),
                 zeta: get("PLANET_SPIKE_K7_ZETA").filter(|v| v.is_finite()).map_or(-1.0, |v| v.clamp(0.0, 1.0)),
                 pit_passes: get("PLANET_SPIKE_K7_PITS").filter(|v| v.is_finite()).map_or(-1.0, |v| v.clamp(0.0, 1000.0).floor()),
+                diffusion: get("PLANET_SPIKE_K7_DIFF").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, MAX_DIFFUSION),
             },
         }
     }
@@ -216,6 +223,8 @@ impl Switches {
             self.k7.thermal_passes,
             self.k7.zeta,
             self.k7.pit_passes,
+            self.k7.diffusion,
+            self.b121s,
         ] {
             h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
         }
@@ -451,6 +460,11 @@ pub fn bevel_change(
 /// The 3 x 3 binomial (1 2 1 / 2 4 2 / 1 2 1, over 16) of the heights on every cell that has all eight neighbours and is neither an outlet nor fixed (SPIKE-148, K5 band-limited to what 814 m resolves); the heights read are
 /// those at the start of the call (Jacobi). A cell never falls below `floor`, and an outlet neighbour is read at `floor` at the lowest (so a sea cliff stays); a constant surface and a plane are kept, a one-cell spike is cut to `4/16` of its height above the ground.
 pub fn smooth_b121(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], floor: f64) {
+    smooth_b121_s(grid, z, outlet, fixed, floor, 1.0);
+}
+
+/// [`smooth_b121`] with a strength: `z = (1 - s) z + s binomial(z)`, `s` in (0, 1]; 1 is the binomial.
+pub fn smooth_b121_s(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], floor: f64, strength: f64) {
     let old = z.to_vec();
     for c in 0..grid.len() {
         if outlet[c] || (!fixed.is_empty() && fixed[c]) {
@@ -468,7 +482,7 @@ pub fn smooth_b121(grid: &Grid, z: &mut [f64], outlet: &[bool], fixed: &[bool], 
             sum += if d < 4 { 2.0 } else { 1.0 } * h;
         }
         if all {
-            z[c] = (sum / 16.0).max(floor);
+            z[c] = if strength >= 1.0 { (sum / 16.0).max(floor) } else { ((1.0 - strength) * old[c] + strength * (sum / 16.0)).max(floor) };
         }
     }
 }

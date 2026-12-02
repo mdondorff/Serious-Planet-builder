@@ -269,14 +269,14 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
             let routing = planet_generators::bake::carve::carve(&grid, &mut zs, &outlet, &carve, None, stream);
             // SPIKE-148: K5 band-limited to what 814 m resolves: the 3 x 3 binomial (on the surface, or on K5's change alone), then the guard of the final routing (no cell lifted above a donor).
             if sw.b121 != 0 {
-                use planet_generators::bake::defacet::{monotone_guard, smooth_b121};
+                use planet_generators::bake::defacet::{monotone_guard, smooth_b121_s};
                 let before = zs.clone();
                 let floor = carve.sea_level + carve.epsilon;
                 if sw.b121 == 1 {
-                    smooth_b121(&grid, &mut zs, &outlet, &[], floor);
+                    smooth_b121_s(&grid, &mut zs, &outlet, &[], floor, sw.b121s);
                 } else {
                     let mut d: Vec<f64> = zs.iter().zip(&zb).map(|(s, b)| s - b).collect();
-                    smooth_b121(&grid, &mut d, &outlet, &[], f64::NEG_INFINITY);
+                    smooth_b121_s(&grid, &mut d, &outlet, &[], f64::NEG_INFINITY, sw.b121s);
                     for c in 0..zs.len() {
                         if !outlet[c] {
                             zs[c] = (zb[c] + d[c]).max(floor);

@@ -755,6 +755,12 @@ impl K7Params {
         }
         c.k_dt *= l.kdt;
         self.dep_dinf = l.dep_dinf;
+        if l.diffusion > 0.0 {
+            c.defacet.diffusion = l.diffusion;
+            c.defacet.on_change = true;
+            c.defacet.round3 = true;
+            c.defacet.r4 = true;
+        }
         if l.thermal_passes >= 0.0 {
             self.pass2.thermal.passes = l.thermal_passes as usize;
         }

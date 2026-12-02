@@ -1184,3 +1184,35 @@ fn the_diagnostic_levers_set_the_thermal_deposition_and_pit_parameters_and_each_
     q.apply_levers(&K7Levers::default());
     assert_eq!(q, base, "the default levers change nothing");
 }
+
+// spec: none (SPIKE-148)
+#[test]
+fn the_binomial_strength_blends_the_unsmoothed_value_and_the_k7_diffusion_lever_rounds_the_incision() {
+    use planet_generators::bake::defacet::smooth_b121_s;
+    let (w, h) = (9usize, 9usize);
+    let grid = Grid::new(w, h, 814.0);
+    let mut spike = vec![0.0; w * h];
+    let c0 = 4 * w + 4;
+    spike[c0] = 160.0;
+    let (mut full, mut half, mut one) = (spike.clone(), spike.clone(), spike.clone());
+    let none = vec![false; w * h];
+    smooth_b121(&grid, &mut full, &none, &[], f64::NEG_INFINITY);
+    smooth_b121_s(&grid, &mut half, &none, &[], f64::NEG_INFINITY, 0.5);
+    smooth_b121_s(&grid, &mut one, &none, &[], f64::NEG_INFINITY, 1.0);
+    assert_eq!(full, one, "strength 1 is the binomial");
+    assert!((half[c0] - 0.5 * (160.0 + full[c0])).abs() < 1e-12, "half the binomial: {}", half[c0]);
+    assert!((half.iter().sum::<f64>() - 160.0).abs() < 1e-9, "the mass is kept");
+    // the K7 diffusion lever sets the change-diffusion of the local carve and moves the surface
+    let base = K7Params::standard(5, 0.0);
+    let mut p = base;
+    p.apply_levers(&K7Levers { diffusion: 0.08, ..K7Levers::default() });
+    let d = p.pass2.carve.defacet;
+    assert!(d.diffusion == 0.08 && d.on_change && d.round3 && d.r4);
+    let g = k7_grid();
+    let smooth = |d: Vec3| 6.0 * libm::sin(0.5 * d.x) - 4.0 * libm::cos(0.7 * d.y);
+    let off = k7_tile(&g, k7_id(), &k7_base, &smooth, &[], &base, 2);
+    let a = k7_tile(&g, k7_id(), &k7_base, &smooth, &[], &p, 1);
+    let b = k7_tile(&g, k7_id(), &k7_base, &smooth, &[], &p, 2);
+    assert_eq!(k7_digest(&a), k7_digest(&b), "the same bits on 1 and 2 threads");
+    assert_ne!(k7_digest(&a), k7_digest(&off), "the diffusion changes the surface");
+}
