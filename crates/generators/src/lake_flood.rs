@@ -125,7 +125,7 @@ pub fn flood_edited_capped(
     }
     let n = base.cells() as i64;
     let cell_m = radius_m * std::f64::consts::FRAC_PI_2 / n as f64;
-    // A cell is near the edits when it lies within a disc's reach, a cell and a half beyond it.
+    // A cell is near the edits when it lies within a disc's reach, two cells beyond it.
     let near = |dir: Vec3| discs.iter().any(|d| d.dir.angle_to(dir) * radius_m <= d.reach_m + 2.0 * cell_m);
     // The box of each disc on each face it reaches, in cells (a cell is at least 0.6 of the nominal width on the equal-angle grid).
     let mut boxes: Vec<(u8, i64, i64, i64, i64)> = Vec::new();

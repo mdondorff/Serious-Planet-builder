@@ -745,8 +745,12 @@ impl WorldTerrain {
         }
         *current = def;
         drop(current);
-        // The lakes grow over the ground the items touch (REND-065, GEN-204): the flood is part of the definition's state, so an edit, an undo and a world that opens with items all give the same lakes (CON-29).
-        self.refresh_flood()
+        // The lakes grow over the ground the items touch (REND-065, GEN-204): the flood is part of the definition's state, so an edit, an undo and a world that opens with items all give the same lakes (CON-29). The
+        // definition is swapped either way: a flood that cannot be made (a failed read) is reported and the lakes keep the flood they had, the edit is not refused.
+        if let Err(why) = self.refresh_flood() {
+            eprintln!("warning: {why}");
+        }
+        Ok(())
     }
 
     /// Cells per face edge of the bake the field reads (the requested size even for a field that reads none).
@@ -897,7 +901,6 @@ impl WorldTerrain {
                 .with_liquid(sea_liquid),
         );
         self.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes.clone())));
-        self.refresh_flood()?;
         // The rivers end at the lakes' water (REND-065).
         if let (Some(r), Some(l)) = (self.rivers.take(), Some(lakes)) {
             let r = Arc::try_unwrap(r).map_err(|_| "--erosion: the river source is shared before the world is built".to_string())?;
@@ -915,6 +918,8 @@ impl WorldTerrain {
         self.source = format!("{} + {}", self.source, self.erosion_note);
         self.erosion =
             Some(planet_generators::height_fields::ErosionSwitch { relief: None, layer: Arc::new(layer), sea_level_m, channels: None });
+        // The lakes flood over the items the definition already holds, on the surface with the erosion layer in it (REND-065, CON-29): after the layer is installed.
+        self.refresh_flood()?;
         Ok(self)
     }
 
@@ -1073,7 +1078,6 @@ impl WorldTerrain {
         world.rivers =
             if readers.is_empty() { None } else { Some(Arc::new(crate::rivers::ReaderRiverSource::join(readers, Some(lakes.clone()))?)) };
         world.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes)));
-        world.refresh_flood()?;
         let layer = crate::multiregion::MultiLayer::new(layers, LAYER_CACHE_TILES)?;
         let layer = planet_generators::erosion_layer::ErosionLayer::new(Arc::new(layer)).map_err(|e| format!("the regions' layer: {e}"))?;
         let sea_level_m = def.sea(BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.level_m;
@@ -1093,6 +1097,8 @@ impl WorldTerrain {
             "base: computed in memory, not read from a stored bake (the production base on the exact {res}-node lattice over the tiles of {n} regions and one tile of margin each, the class source's {coarse_res}-cell in-memory bake elsewhere; {:.1} s on {threads} threads)",
             started.elapsed().as_secs_f64()
         );
+        // The lakes flood over the items the definition already holds, on the surface with the erosion layer in it (REND-065, CON-29): after the layer is installed.
+        world.refresh_flood()?;
         Ok((world, seconds))
     }
 
