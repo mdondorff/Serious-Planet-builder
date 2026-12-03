@@ -829,7 +829,7 @@ impl ErosionField<'_> {
         let (jx, jy) = (p(x + 0.5, y) - p(x - 0.5, y), p(x, y + 0.5) - p(x, y - 0.5));
         let (a, b, c) = (jx.dot(jx), jx.dot(jy), jy.dot(jy));
         let det = a * c - b * b;
-        if !(det > 0.0) {
+        if det.is_nan() || det <= 0.0 {
             return None;
         }
         let (u, v) = ((c * g.0 - b * g.1) / det, (a * g.1 - b * g.0) / det);
