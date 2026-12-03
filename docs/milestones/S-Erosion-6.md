@@ -35,6 +35,7 @@ Sprint views: none
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
 | S1 | look-compare prints each variant's name and `--what` on its stills (crusader) | owner, 2026-12-03 | no, because it adds one printed line to stills and changes no stage, manifest or golden | done 2026-12-03 (#1809) |
+| S2 | viewer debug overlay: the variant label, build commit and branch, fps and the title's status in a small overlay outside the editor, on by default, in F9 stills (a clean scene PNG kept) and in F9 bundles (crusader) | owner, 2026-12-03 | no, because it changes the viewer's panels only; no stage, manifest or golden of a sprint view | open |
 
 ## Close
 - report: docs/milestones/S-Erosion-6-report.md; signed off: -
