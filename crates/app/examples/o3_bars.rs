@@ -179,10 +179,113 @@ fn main() {
         );
         println!("{line}");
         report.push_str(&line);
-        report.push_str(
-            "
-",
-        );
+        report.push('\n');
+    }
+
+    // a viewer-like tile batch: 129 x 129 points over `TILE_CELLS` cells, in tiles side by side (the time of the first and of the next, on 1 thread and on N)
+    if std::env::var("O3_TILES").is_ok() {
+        let cells_per_tile = 24.0;
+        let (ccx, ccy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+        for t in 0..4 {
+            let (ox, oy) = (ccx + (t % 2) as f64 * cells_per_tile, ccy + (t / 2) as f64 * cells_per_tile);
+            let dirs: Vec<Vec3> = (0..129 * 129)
+                .map(|k| dir_of(face, n, ox + (k % 129) as f64 * cells_per_tile / 128.0, oy + (k / 129) as f64 * cells_per_tile / 128.0))
+                .collect();
+            let th = if t < 2 { 1usize } else { threads };
+            let started = Instant::now();
+            let h = field.heights_threaded_until(&dirs, &|| false, &th);
+            println!("tile {t} on {th} threads: {:.0} ms (first height {:.3})", started.elapsed().as_secs_f64() * 1e3, h[0]);
+        }
+    }
+
+    if std::env::var("O3_TILES").is_ok() {
+        let (ccx, ccy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+        for km in [1.2f64, 5.0, 20.0, 80.0] {
+            let r = km * 1000.0 / 6.4e6;
+            let started = Instant::now();
+            let mut last = (0.0, 0.0);
+            for k in 0..20 {
+                last = field.height_bounds(dir_of(face, n, ccx + k as f64 * 3.0, ccy), r);
+            }
+            println!("bounds cap {km} km: {:.1} ms per call ({:.1}, {:.1})", started.elapsed().as_secs_f64() * 1e3 / 20.0, last.0, last.1);
+        }
+    }
+
+    // O3_SCAN: an incised hillside: a 10 km window with a relief of 70 to 120 m whose steepest 2 km window has a relief of at least 45 m (heights every 4 cells, about 400 m); prints the middle of that 2 km window
+    if std::env::var("O3_SCAN").is_ok() {
+        let step = 4usize;
+        let (nx, ny) = ((x1 - x0) / step, (y1 - y0) / step);
+        let dirs: Vec<Vec3> =
+            (0..nx * ny).map(|k| dir_of(face, n, (x0 + (k % nx) * step) as f64 + 0.5, (y0 + (k / nx) * step) as f64 + 0.5)).collect();
+        let h = field.heights_threaded_until(&dirs, &|| false, &threads);
+        let (big, small) = (25usize, 5usize);
+        // O3_SCAN_NEAR=lat,lon,km: only windows within km of that place (any 10 km relief from 20 m)
+        let near: Option<(Vec3, f64)> = std::env::var("O3_SCAN_NEAR").ok().and_then(|v| {
+            let p: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            (p.len() == 3).then(|| (Vec3::from_lat_lon(p[0].to_radians(), p[1].to_radians()), p[2]))
+        });
+        let relief = |x: usize, y: usize, w: usize| {
+            let (mut lo, mut hi, mut land) = (f64::INFINITY, f64::NEG_INFINITY, true);
+            for yy in y..y + w {
+                for xx in x..x + w {
+                    let z = h[yy * nx + xx];
+                    land &= z > 60.0;
+                    lo = lo.min(z);
+                    hi = hi.max(z);
+                }
+            }
+            (hi - lo, land)
+        };
+        let mut found: Vec<(f64, f64, usize, usize, f64)> = Vec::new();
+        let mut y = 0;
+        while y + big <= ny {
+            let mut x = 0;
+            while x + big <= nx {
+                let (r10, land) = relief(x, y, big);
+                let near_ok = near.is_none_or(|(c, km)| {
+                    let mid = dirs[(y + big / 2) * nx + x + big / 2];
+                    mid.dot(c).clamp(-1.0, 1.0).acos() * SEED_WORLD_RADIUS_M / 1000.0 <= km
+                });
+                if land && near_ok && (if near.is_some() { (20.0..=400.0).contains(&r10) } else { (70.0..=120.0).contains(&r10) }) {
+                    let mut best = (0.0, 0, 0);
+                    for yy in (y..=y + big - small).step_by(2) {
+                        for xx in (x..=x + big - small).step_by(2) {
+                            let (r2, _) = relief(xx, yy, small);
+                            if r2 > best.0 {
+                                best = (r2, xx, yy);
+                            }
+                        }
+                    }
+                    if best.0 >= 45.0 {
+                        // the curvature of the ground in that 2 km window: the rms of the Laplacian of the heights 400 m apart (incision: valleys and ridges, not a plain slope)
+                        let (mut sum, mut cnt) = (0.0, 0.0);
+                        for yy in best.2.max(1)..(best.2 + small).min(ny - 1) {
+                            for xx in best.1.max(1)..(best.1 + small).min(nx - 1) {
+                                let l = h[yy * nx + xx + 1] + h[yy * nx + xx - 1] + h[(yy + 1) * nx + xx] + h[(yy - 1) * nx + xx]
+                                    - 4.0 * h[yy * nx + xx];
+                                sum += l * l;
+                                cnt += 1.0;
+                            }
+                        }
+                        found.push((r10, best.0, best.1, best.2, libm::sqrt(sum / cnt)));
+                    }
+                }
+                x += 6;
+            }
+            y += 6;
+        }
+        println!("scan: {} windows of 10 km with a relief of 70 to 120 m and a 2 km window of 45 m or more", found.len());
+        found.sort_by(|a, b| b.4.total_cmp(&a.4));
+        for (r10, r2, xs, ys, curv) in found.iter().take(10) {
+            let (cx, cy) = (xs + small / 2, ys + small / 2);
+            let (lat, lon) = dirs[cy * nx + cx].lat_lon();
+            println!(
+                "scan: 10 km relief {r10:.0} m, steepest 2 km relief {r2:.0} m, curvature rms {curv:.1} m, at lat {:.4} lon {:.4}, height {:.0} m",
+                lat.to_degrees(),
+                lon.to_degrees(),
+                h[cy * nx + cx]
+            );
+        }
     }
 
     // the seams: pairs 1e-9 rad apart across the first L tile edge inside the region (the line i = (ti0 + 1) * tile), along 64 samples
@@ -199,6 +302,30 @@ fn main() {
         seam.extend_from_slice(&hb.to_le_bytes());
     }
     let _ = ncells;
+    // D1 bar 2 at identical boundary points: the point of the tile edge read in the batch of the tile on one side and in the batch of the tile on the other (the points of two tiles' meshes
+    // around the edge), and by a single read; and pairs 1 mm apart (+-0.5 mm) across the edge
+    {
+        let (mut worst_identical, mut bit_identical, mut worst_probe) = (0.0f64, true, 0.0f64);
+        let probe_rad = 0.5e-3 / SEED_WORLD_RADIUS_M;
+        for k in 0..64 {
+            let j = (y0 + y1) as f64 / 2.0 + k as f64 * 3.1;
+            let p = dir_of(face, n, edge_i, j);
+            let left: Vec<Vec3> = (0..33).map(|m| dir_of(face, n, edge_i - m as f64 * 0.5, j)).collect();
+            let right: Vec<Vec3> = (0..33).map(|m| dir_of(face, n, edge_i + m as f64 * 0.5, j)).collect();
+            let (hl, hr) =
+                (field.heights_threaded_until(&left, &|| false, &1usize), field.heights_threaded_until(&right, &|| false, &1usize));
+            let single = field.height(p);
+            worst_identical = worst_identical.max((hl[0] - hr[0]).abs()).max((hl[0] - single).abs());
+            bit_identical &= hl[0].to_bits() == hr[0].to_bits() && hl[0].to_bits() == single.to_bits();
+            let t = (dir_of(face, n, edge_i + 1.0, j) - p).normalized();
+            let (a, b) = ((p + t * probe_rad).normalized(), (p - t * probe_rad).normalized());
+            worst_probe = worst_probe.max((field.height(a) - field.height(b)).abs());
+        }
+        let line = format!("seam identical points (the tile edge read in each side's batch and singly): 64 points, bit-identical {bit_identical}, largest gap {worst_identical:.3e} m; pairs +-0.5 mm: largest gap {worst_probe:.3e} m");
+        println!("{line}");
+        report.push_str(&line);
+        report.push('\n');
+    }
     std::fs::write(out.join("seam.f64"), seam).expect("the seams");
     std::fs::write(out.join("report.txt"), report).expect("the report");
 }

@@ -32,9 +32,19 @@ thread_local! {
     static PIN_MEMO: std::cell::RefCell<PinMemo> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
 }
 
-thread_local! {
-    /// SPIKE-149: the water halo's per-cell memo of this thread (see [`ErosionField::water_weight`]).
-    static WATER: std::cell::RefCell<WaterMemo> = std::cell::RefCell::new(WaterMemo::default());
+/// SPIKE-149: the water halo's per-cell memo, shared by the threads in shards by cell (see [`ErosionField::water_weight`]): a weight is a pure function of the cell, so every thread
+/// reads the value the first one made, bit for bit, and a cell is computed once.
+static WATER: std::sync::LazyLock<Vec<std::sync::Mutex<WaterMemo>>> =
+    std::sync::LazyLock::new(|| (0..WATER_SHARDS).map(|_| std::sync::Mutex::new(WaterMemo::default())).collect());
+const WATER_SHARDS: usize = 64;
+
+/// Runs `f` on the shard of the water memo that holds the cell `key`.
+fn water_with<R>(key: (u8, i32, i32), f: impl FnOnce(&mut WaterMemo) -> R) -> R {
+    let h = (u64::from(key.0).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (key.1 as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
+        ^ (key.2 as u64).wrapping_mul(0x1656_67b1_9e37_79f9))
+        >> 20;
+    f(&mut WATER[(h as usize) % WATER_SHARDS].lock().expect("the water memo"))
 }
 
 /// The water memo: valid for one field id and one lake-mask epoch.
@@ -46,10 +56,12 @@ struct WaterMemo {
     elevation: std::collections::HashMap<(u8, i32, i32), f32>,
 }
 
-/// The most cells a thread keeps in each water memo before it starts over.
-const WATER_MEMO_CAP: usize = 1 << 21;
+/// The most cells a shard keeps in each water memo before it starts over.
+const WATER_MEMO_CAP: usize = 1 << 16;
 /// A cell whose ground stands this far above the sea has no ocean within the halo's search (the ocean's wetness is not searched from it).
 const OCEAN_SKIP_M: f64 = 2500.0;
+/// A cell whose centre stands this far above the sea is dry at its quarter points too (they are not read).
+const QUARTER_MARGIN_M: f64 = 80.0;
 
 /// The field's id and the detail at the cells `(face, i, j)` of its centres.
 type PinMemo = (u64, std::collections::HashMap<(u8, u32, u32), f64>);
@@ -705,11 +717,15 @@ impl ErosionField<'_> {
         j: i64,
         cached: bool,
     ) -> f64 {
+        let t_weight = crate::o3::stats::on().then(|| {
+            crate::o3::stats::start();
+            std::time::Instant::now()
+        });
         let key = (face.0, i as i32, j as i32);
         // keyed by the field's content (its inputs hash: the layer, the sea, the versions and the levers), not by the instance: the viewer builds a field per tile job, and the weights are a pure function of both
         let memo_key = (self.inputs, crate::o3::lake_epoch());
-        let hit = WATER.with(|m| {
-            let m = m.borrow();
+        let hit = water_with(key, |m| {
+            let m = &*m;
             if m.key == memo_key {
                 m.weight.get(&key).copied()
             } else {
@@ -722,8 +738,8 @@ impl ErosionField<'_> {
         // the elevation of a cell's centre (memoised), and the wetness of a cell: lake of the mask, or ground at or under the sea at its centre
         let centre_elevation = |a: i64, b: i64, this: &Self| -> f64 {
             let k = (face.0, a as i32, b as i32);
-            if let Some(v) = WATER.with(|m| {
-                let m = m.borrow();
+            if let Some(v) = water_with(k, |m| {
+                let m = &*m;
                 if m.key == memo_key {
                     m.elevation.get(&k).copied()
                 } else {
@@ -736,6 +752,35 @@ impl ErosionField<'_> {
             // The ocean is where main's surface (the stored change and the detail included) stands at or under the sea: the viewer's water is the final ground's. A cell is wet when its centre or
             // any of the four points at a quarter cell from it (the half-cell sample grid of the bars) is: the lowest of the five is kept.
             let mut v = f64::INFINITY;
+            // a cell whose base and stored change stand well above the sea (more than the detail of the ground there, twice over, and a margin for the base's variation across the cell) is dry
+            // at all five points: its elevation is that cheap estimate (a pure function of the cell), and the five full reads are made for the cells near the sea only
+            {
+                let d = planet_core::cube::face_to_direction(
+                    &TangentWarp,
+                    face,
+                    2.0 * (a as f64 + 0.5) / n as f64 - 1.0,
+                    2.0 * (b as f64 + 0.5) / n as f64 - 1.0,
+                );
+                if let Some((layer, _)) = &this.layer {
+                    let e0 = this.base_via_c(src, d, cached);
+                    if let Ok(ch) = layer.change_main(d) {
+                        let est = e0 + crate::erosion_layer::coast_fade(e0, sea) * ch;
+                        let margin = 3.0 * crate::terrain::detail_amplitude_m(e0.max(est)) + 60.0;
+                        if est > sea + margin {
+                            let est = f64::from(est as f32);
+                            water_with(k, |m| {
+                                let m = &mut *m;
+                                if m.key != memo_key || m.elevation.len() >= WATER_MEMO_CAP {
+                                    crate::o3::stats::RESETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
+                                }
+                                m.elevation.insert(k, est as f32);
+                            });
+                            return est;
+                        }
+                    }
+                }
+            }
             for (qa, qb) in [(0.0, 0.0), (-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)] {
                 let d = planet_core::cube::face_to_direction(
                     &TangentWarp,
@@ -743,12 +788,22 @@ impl ErosionField<'_> {
                     2.0 * (a as f64 + 0.5 + qa) / n as f64 - 1.0,
                     2.0 * (b as f64 + 0.5 + qb) / n as f64 - 1.0,
                 );
+                let t = crate::o3::stats::on().then(std::time::Instant::now);
                 let hh = f64::from(this.height_lv(src, d, cached, false) as f32);
+                if let Some(t) = t {
+                    crate::o3::stats::ELEV.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    crate::o3::stats::ELEV_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+                }
                 v = v.min(hh);
+                // a centre that stands well above the sea has no quarter point under it (the ground changes by its slope over a quarter cell, 25 m, and the detail's variation there): a pure function of the cell
+                if v > sea + QUARTER_MARGIN_M {
+                    break;
+                }
             }
-            WATER.with(|m| {
-                let mut m = m.borrow_mut();
+            water_with(k, |m| {
+                let m = &mut *m;
                 if m.key != memo_key || m.elevation.len() >= WATER_MEMO_CAP {
+                    crate::o3::stats::RESETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
                 }
                 m.elevation.insert(k, v as f32);
@@ -760,8 +815,8 @@ impl ErosionField<'_> {
                 return false;
             }
             let k = (face.0, a as i32, b as i32);
-            if let Some(v) = WATER.with(|m| {
-                let m = m.borrow();
+            if let Some(v) = water_with(k, |m| {
+                let m = &*m;
                 if m.key == memo_key {
                     m.wet.get(&k).copied()
                 } else {
@@ -770,16 +825,22 @@ impl ErosionField<'_> {
             }) {
                 return v;
             }
+            let t = crate::o3::stats::on().then(std::time::Instant::now);
             let lake = lakes.is_some_and(|l| matches!(l.lake_at(face, a, b), Ok(Some(_))));
+            if let Some(t) = t {
+                crate::o3::stats::LAKE_AT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                crate::o3::stats::LAKE_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
             // a cell whose centre stands high above the sea is not searched for ocean (a pure function of the cell)
             let ocean = !lake && {
                 let el = centre_elevation(a, b, self);
                 el.is_finite() && el <= sea
             };
             let v = lake || ocean;
-            WATER.with(|m| {
-                let mut m = m.borrow_mut();
+            water_with(k, |m| {
+                let m = &mut *m;
                 if m.key != memo_key || m.wet.len() >= WATER_MEMO_CAP {
+                    crate::o3::stats::RESETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
                 }
                 m.wet.insert(k, v);
@@ -797,30 +858,44 @@ impl ErosionField<'_> {
         } else {
             crate::o3::cell_weight(&mut wet, i, j)
         };
-        WATER.with(|m| {
-            let mut m = m.borrow_mut();
+        water_with(key, |m| {
+            let m = &mut *m;
             if m.key != memo_key || m.weight.len() >= WATER_MEMO_CAP {
+                crate::o3::stats::RESETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
             }
             m.weight.insert(key, w as f32);
         });
+        if let Some(t) = t_weight {
+            crate::o3::stats::WEIGHTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::o3::stats::WEIGHT_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
         f64::from(w as f32)
     }
 
     /// SPIKE-149 (E3): GEN-109's band up to 450 m as slope- and curvature-conditioned downhill creases (see [`crate::o3`]): 0 on flat floors and at the sea.
     fn o3_creases(&self, src: &dyn LatticeSource, dir: Vec3, e: f64, cached: bool) -> f64 {
         let o3 = crate::o3::switches();
-        let Some((_, sea)) = &self.layer else { return 0.0 };
+        let Some((layer, sea)) = &self.layer else { return 0.0 };
         let fade = crate::erosion_layer::coast_fade(e, *sea);
         if fade <= 0.0 {
             return 0.0;
         }
         let delta = self.delta();
+        // round 2: the grooves are steered by the surface the viewer shows (the base and the smoothed stored change), not the base alone
+        let surf = |d: Vec3| -> f64 {
+            let b = self.base_via_c(src, d, cached);
+            if o3.steer_l {
+                b + crate::erosion_layer::coast_fade(b, *sea) * layer.change_at(d).unwrap_or(0.0)
+            } else {
+                b
+            }
+        };
+        let e = if o3.steer_l { surf(dir) } else { e };
         let mut g = Vec3::new(0.0, 0.0, 0.0);
         for a in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)] {
             let t = a - dir * a.dot(dir);
-            let rise =
-                self.base_via_c(src, (dir + t * delta).normalized(), cached) - self.base_via_c(src, (dir - t * delta).normalized(), cached);
+            let rise = surf((dir + t * delta).normalized()) - surf((dir - t * delta).normalized());
             g = g + t * (rise / (2.0 * delta));
         }
         let norm = g.length();
@@ -831,10 +906,7 @@ impl ErosionField<'_> {
         }
         let up = g * (1.0 / norm);
         let across = dir.cross(up).normalized();
-        let (ep, em) = (
-            self.base_via_c(src, (dir + across * delta).normalized(), cached),
-            self.base_via_c(src, (dir - across * delta).normalized(), cached),
-        );
+        let (ep, em) = (surf((dir + across * delta).normalized()), surf((dir - across * delta).normalized()));
         let cn = (ep + em - 2.0 * e) / (2.0 * delta * self.radius_m * slope);
         let w = crate::o3::crease_curvature_weight(cn);
         -o3.crease_m * sw * w * fade * crate::o3::crease_pattern(dir, self.radius_m, up)
@@ -886,22 +958,36 @@ impl ErosionField<'_> {
             }
         }
         if let (false, Some((layer, _))) = (o3.is_off(), &self.layer) {
-            let (t1, t2) = dir.tangent_basis();
-            // the halo's search reaches `HALO_SEARCH_CELLS + 1.5` layer cells from the point
-            // the halo reads main's surface at cell centres (the base, its gradient stencil of SLOPE_CELLS and the pin's centres): 10 lattice cells beyond the search disc
-            let lattice_m = self.radius_m * core::f64::consts::FRAC_PI_2 / f64::from(self.src.res().max(1));
-            let reach_m = 1.5 * (crate::o3::HALO_SEARCH_CELLS as f64 + 1.5) * self.radius_m * core::f64::consts::FRAC_PI_2
-                / layer.cells() as f64
-                + 8.0 * lattice_m;
-            // a grid of reads over the disc, spaced at 0.7 of a lattice cell, so that every lattice cell the halo's cell-centre reads touch has a stencil in the footprint
-            // (a C1 read has a 4 x 4 stencil: reads 2.5 lattice cells apart leave no lattice cell uncovered; a bilinear read has 2 x 2: 0.7)
-            let step_m = if self.c1 { 1.5 } else { 0.7 } * lattice_m;
-            let n = ((reach_m / step_m).ceil() as i64).clamp(1, 64);
-            for a in -n..=n {
-                for b in -n..=n {
-                    let (x, y) = (a as f64 * step_m, b as f64 * step_m);
-                    if x * x + y * y <= reach_m * reach_m {
-                        self.base_via(g, (dir + (t1 * x + t2 * y) * (1.0 / self.radius_m)).normalized());
+            // the halo's weights of a point are those of the four layer cells around it: the reads are made once per layer cell (the anchor, the middle of the four centres) with a reach
+            // that holds every point of the cell; a point near a cube edge (a stencil of more cells) is taken on its own
+            let stencil = layer.centres_around(dir);
+            let (anchor_dir, anchor_key, slack_cells) = if stencil.cells.len() == 4 {
+                let (f, i, j) = stencil.cells[0];
+                (
+                    (stencil.centres[0].0 + stencil.centres[3].0).normalized(),
+                    Some(u64::from(f) << 40 | u64::from(i) << 20 | u64::from(j)),
+                    1.0,
+                )
+            } else {
+                (dir, None, 0.0)
+            };
+            if anchor_key.is_none_or(|k| g.first_anchor(k)) {
+                let (t1, t2) = anchor_dir.tangent_basis();
+                // the halo's search reaches `HALO_SEARCH_CELLS + 1.5` layer cells from the point
+                // the halo reads main's surface at cell centres (the base, its gradient stencil of SLOPE_CELLS and the pin's centres): 10 lattice cells beyond the search disc
+                let lattice_m = self.radius_m * core::f64::consts::FRAC_PI_2 / f64::from(self.src.res().max(1));
+                let layer_m = self.radius_m * core::f64::consts::FRAC_PI_2 / layer.cells() as f64;
+                let reach_m = 1.5 * (crate::o3::HALO_SEARCH_CELLS as f64 + 1.5 + slack_cells) * layer_m + 8.0 * lattice_m;
+                // a grid of reads over the disc, spaced at 0.7 of a lattice cell, so that every lattice cell the halo's cell-centre reads touch has a stencil in the footprint
+                // (a C1 read has a 4 x 4 stencil: reads 2.5 lattice cells apart leave no lattice cell uncovered; a bilinear read has 2 x 2: 0.7)
+                let step_m = if self.c1 { 1.5 } else { 0.7 } * lattice_m;
+                let n = ((reach_m / step_m).ceil() as i64).clamp(1, 64);
+                for a in -n..=n {
+                    for b in -n..=n {
+                        let (x, y) = (a as f64 * step_m, b as f64 * step_m);
+                        if x * x + y * y <= reach_m * reach_m {
+                            self.base_via(g, (anchor_dir + (t1 * x + t2 * y) * (1.0 / self.radius_m)).normalized());
+                        }
                     }
                 }
             }
@@ -1130,9 +1216,11 @@ impl HeightField for ErosionField<'_> {
     /// over the intervals of the four terms (the range of the channels over the cap from [`crate::relief_lattice::ReliefLattice::range_over_cap`]).
     fn height_bounds(&self, centre: Vec3, angular_radius: f64) -> (f64, f64) {
         let global = (-self.max_abs_height(), self.max_abs_height());
-        let Some((blo, bhi, dlo, dhi)) = self.base_and_detail_range(centre, angular_radius) else {
+        let Some(ctx) = self.detail_context(centre, angular_radius) else {
             return global;
         };
+        let (blo, bhi) = (ctx.blo, ctx.bhi);
+        let (dlo, dhi) = self.detail_over(&ctx, centre, angular_radius);
         // GEN-187: where the layer is read the detail is pinned: the detail at the point minus its interpolant from the layer's cell centres around it, which lie within
         // `PIN_REACH_CELLS` cells of the point; the interpolant is a convex combination of the detail over the cap widened by that reach.
         let (dlo, dhi) = match &self.layer {
@@ -1143,11 +1231,22 @@ impl HeightField for ErosionField<'_> {
                     Some((_, _, wlo, whi)) => (wlo, whi),
                     None => (-DETAIL_DOWN_M, 0.25 * AMPLITUDE_MAX_M),
                 };
+                // A small cap well inside a face: the interpolant is the bilinear blend of the detail at the cell centres around the cap, so it lies between the values at the centres
+                // themselves (their details are read, not bounded over a cap widened by the reach), and within a cell between the blend's values at the corners of the cap's box.
+                let (ilo, ihi) =
+                    self.pin_interpolant_range(layer, centre, angular_radius).map_or((wlo, whi), |(a, b)| (a.max(wlo), b.min(whi)));
+                let (plo, phi) = (dlo - ihi, dhi - ilo);
+                // The detail and its interpolant vary together over a cap: bounded one square of a fixed grid at a time (the detail's noise over the square, the interpolant at its corners) the
+                // pinned term's range is far narrower than the two ranges over the whole cap; every grid the cap's box is narrow enough for is taken, and the narrowest range wins.
+                let (plo, phi) = match self.pinned_range_by_squares(layer, &ctx, centre, angular_radius) {
+                    Some((slo, shi)) => (plo.max(slo), phi.min(shi)),
+                    None => (plo, phi),
+                };
                 // SPIKE-149: with the pin off the detail is the unpinned one, so the interval is the union of the two (the pinned alone need not contain it).
                 if crate::o3::switches().nopin {
-                    ((dlo - whi).min(dlo), (dhi - wlo).max(dhi))
+                    (plo.min(dlo), phi.max(dhi))
                 } else {
-                    (dlo - whi, dhi - wlo)
+                    (plo, phi)
                 }
             }
         };
@@ -1171,17 +1270,36 @@ impl HeightField for ErosionField<'_> {
             None => (l, h),
             Some((layer, sea)) => {
                 // SPIKE-149 (E1, LOD-008): the lookup is warped by up to the warp radius, so the layer is read over the cap widened by it.
-                let warp_rad = if crate::o3::switches().warp { crate::o3::WARP_MAX_M / self.radius_m } else { 0.0 };
-                // SPIKE-149 (E2): the learned read's patches reach 4 cells and a node 3 nodes either side of it: 2 cells more than the pyramid's own margin.
-                let raisr = crate::o3::switches().raisr;
-                let raisr_rad = if raisr { 2.0 * core::f64::consts::FRAC_PI_2 / layer.cells() as f64 } else { 0.0 };
-                let widened = if warp_rad > 0.0 || raisr { (angular_radius + warp_rad + raisr_rad) * (1.0 + 1e-9) } else { angular_radius };
+                let o3 = crate::o3::switches();
+                let warp_rad = if o3.warp { o3.warp_amp_m / self.radius_m } else { 0.0 };
+                // SPIKE-149 (E2): the learned read's patches reach 4 cells and a node 3 nodes either side of it: 2 cells more than the pyramid's own margin; round 2's edge-directed read
+                // on a 6 x 6 stencil reaches 2 cells beyond the 4 x 4 of GEN-188 too.
+                let raisr = o3.raisr;
+                let wide_read = raisr || o3.icbi2;
+                let raisr_rad = if wide_read { 2.0 * core::f64::consts::FRAC_PI_2 / layer.cells() as f64 } else { 0.0 };
+                let widened =
+                    if warp_rad > 0.0 || wide_read { (angular_radius + warp_rad + raisr_rad) * (1.0 + 1e-9) } else { angular_radius };
                 let (clo, chi) = match layer.range_over_cap(centre, widened) {
                     Ok(Some(r)) => r,
                     Ok(None) => layer.global_range(),
                     Err(e) => {
                         self.fail_text(&e);
                         return global;
+                    }
+                };
+                // A small cap well inside a face: the cells it reads and the read's slope bound the change tighter than the pyramid's nodes (LOD-008 height bounds, TEST-184).
+                // SPIKE-149: the tight range is for the stored cubic read at the point; a read that widens it (the edge-directed reads, the 4-cell kernel, the learned read, the warped lookup) takes
+                // the pyramid's range over the widened cap, which holds every cell the read touches and is monotone in the cap (LOD-012).
+                let (clo, chi) = if o3.icbi || o3.icbi2 || o3.kernel4 || o3.warp || raisr {
+                    (clo, chi)
+                } else {
+                    match layer.tight_range_over_cap(centre, angular_radius) {
+                        Ok(Some((a, b))) if a <= b => (a.max(clo), b.min(chi)),
+                        Ok(_) => (clo, chi),
+                        Err(e) => {
+                            self.fail_text(&e);
+                            return global;
+                        }
                     }
                 };
                 // SPIKE-149 (E2, D1 bar 3): a node is its plain upsample plus a filter's response to the patch, so it lies within the filters' largest L1 norm times the patch's range (itself within the
@@ -1204,10 +1322,110 @@ impl HeightField for ErosionField<'_> {
     }
 }
 
+/// The grid spacings, in layer cells, of [`ErosionField::pinned_range_by_squares`].
+const PIECE_SPACINGS: [f64; 5] = [1.0 / 8.0, 1.0 / 16.0, 1.0 / 32.0, 1.0 / 64.0, 1.0 / 128.0];
+
+/// The intervals of a cap's detail that every part of the cap shares ([`ErosionField::detail_context`]).
+#[derive(Clone, Copy)]
+struct DetailContext {
+    blo: f64,
+    bhi: f64,
+    a_lo: f64,
+    a_hi: f64,
+    fa_lo: f64,
+    fa_hi: f64,
+}
+
 impl ErosionField<'_> {
+    /// The range of the pinned term's interpolant over a cap (GEN-187) from the detail read at the cell centres around it, or `None` where the cap is not small and well inside a face
+    /// or a centre's read failed (the caller takes the range over the cap widened by the reach). The interpolant at a point is the bilinear blend of four centres' details: within one cell it takes
+    /// its extremes over a box at the box's corners, over a few cells it lies between the least and greatest centre.
+    fn pin_interpolant_range(&self, layer: &crate::erosion_layer::ErosionLayer, centre: Vec3, angular_radius: f64) -> Option<(f64, f64)> {
+        let st = layer.cap_stencil(centre, angular_radius)?;
+        let mut vals = Vec::with_capacity(st.centres.len());
+        for (cell, dir) in &st.centres {
+            let v = self.centre_detail(&self.src, *dir, *cell, false);
+            if !v.is_finite() {
+                return None;
+            }
+            vals.push(v);
+        }
+        let (vmin, vmax) = vals.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
+        // The weights of a point within 1e-9 cells of a centre are snapped to it (`CENTRE_SNAP_CELLS`), and the sum and the blend round: a margin of a part in 1e6 of the spread.
+        let pad = 1e-9 + 1e-6 * (vmax - vmin);
+        let (lo, hi) = match st.corners {
+            Some(corners) => corners.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), w| {
+                let i: f64 = w.iter().zip(&vals).map(|(w, v)| w * v).sum();
+                (a.min(i), b.max(i))
+            }),
+            None => (vmin, vmax),
+        };
+        Some((lo - pad, hi + pad))
+    }
+
+    /// The range of the pinned term (the detail minus its interpolant, GEN-187) over a cap whose box meets at most 2 x 2 cells of the interpolant and a few squares of a grid of fixed squares (the
+    /// multiples of 1/8, 1/16, 1/32, 1/64 and 1/128 cell, `ErosionLayer::cap_pieces`), or `None`. A square's range is the detail's range over the cap that holds it (the cap's own amplitude intervals, the
+    /// noise bounds over the square's cap) less the interpolant's range over the square (its extremes at the corners); the range over the cap is the union over the squares, and the ranges of the
+    /// grids the cap is narrow enough for intersect. Each grid's range is monotone in the cap (the squares and the amplitude intervals only grow), so the intersection nests (LOD-012).
+    fn pinned_range_by_squares(
+        &self,
+        layer: &crate::erosion_layer::ErosionLayer,
+        ctx: &DetailContext,
+        centre: Vec3,
+        angular_radius: f64,
+    ) -> Option<(f64, f64)> {
+        let mut out: Option<(f64, f64)> = None;
+        let mut vals: Option<(Vec<f64>, f64)> = None;
+        for spacing in PIECE_SPACINGS {
+            let Some((pieces, stencil)) = layer.cap_pieces(centre, angular_radius, spacing) else { continue };
+            if vals.is_none() {
+                let mut v = Vec::with_capacity(stencil.centres.len());
+                for (cell, dir) in &stencil.centres {
+                    let d = self.centre_detail(&self.src, *dir, *cell, false);
+                    if !d.is_finite() {
+                        return None;
+                    }
+                    v.push(d);
+                }
+                let (vmin, vmax) = v.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
+                // The weights snap to a centre within 1e-9 cells and the blend rounds: a margin of a part in 1e6 of the spread, as the interpolant's range over the cap takes.
+                vals = Some((v, 1e-9 + 1e-6 * (vmax - vmin)));
+            }
+            let (v, pad) = vals.as_ref().expect("the centres' details");
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for piece in &pieces {
+                let (dlo, dhi) = self.detail_over(ctx, piece.centre, piece.radius);
+                // a range that is not a number is no range: `min` and `max` would drop it from the union
+                if !(dlo.is_finite() && dhi.is_finite()) {
+                    return None;
+                }
+                let (mut ilo, mut ihi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for w in &piece.corners {
+                    let i: f64 = w.iter().zip(v).map(|(w, x)| w * x).sum();
+                    ilo = ilo.min(i);
+                    ihi = ihi.max(i);
+                }
+                lo = lo.min(dlo - (ihi + pad));
+                hi = hi.max(dhi - (ilo - pad));
+            }
+            out = Some(match out {
+                Some((a, b)) => (a.max(lo), b.min(hi)),
+                None => (lo, hi),
+            });
+        }
+        out
+    }
+
     /// The base range `(blo, bhi)` over a cap and the range `(dlo, dhi)` of the unpinned detail term over it (the parts of [`HeightField::height_bounds`] before the relief channels and the
     /// layer), or `None` where the cap takes the global range (a cap too wide for the scan, or a read error, recorded).
     fn base_and_detail_range(&self, centre: Vec3, angular_radius: f64) -> Option<(f64, f64, f64, f64)> {
+        let ctx = self.detail_context(centre, angular_radius)?;
+        let (dlo, dhi) = self.detail_over(&ctx, centre, angular_radius);
+        Some((ctx.blo, ctx.bhi, dlo, dhi))
+    }
+
+    /// What the detail's range over a cap takes from the cap as a whole: the base interval and the amplitude intervals (the slope's, the landform's), which any part of the cap shares.
+    fn detail_context(&self, centre: Vec3, angular_radius: f64) -> Option<DetailContext> {
         let base = match scan_base(&self.src, centre, angular_radius, self.c1) {
             Ok(Some(s)) => s,
             Ok(None) => return None,
@@ -1256,6 +1474,12 @@ impl ErosionField<'_> {
         let (f_lo, f_hi) = (fine_carve(carve_lo, l_lo), fine_carve(carve_hi, l_hi));
         let (a_lo, a_hi) = (amplitude_m(blo, carve_lo), amplitude_m(bhi, carve_hi));
         let (fa_lo, fa_hi) = (amplitude_m(blo, f_lo), amplitude_m(bhi, f_hi));
+        Some(DetailContext { blo, bhi, a_lo, a_hi, fa_lo, fa_hi })
+    }
+
+    /// The range of the unpinned detail over a part of the cap (a cap `(centre, angular_radius)` inside the context's): the context's intervals times the noise bounds over the part.
+    fn detail_over(&self, ctx: &DetailContext, centre: Vec3, angular_radius: f64) -> (f64, f64) {
+        let DetailContext { blo, bhi, a_lo, a_hi, fa_lo, fa_hi } = *ctx;
         // The two parts of the crease sum, each from its octaves' noise bounds (over the band's octaves and weights when the band applies).
         let turned = turned_noise();
         let crease_bounds = |weights: Option<&[f64; OCTAVES as usize]>| {
@@ -1297,13 +1521,27 @@ impl ErosionField<'_> {
                 } else if blo >= band.sea_level_m + band.blend_m {
                     detail_range(Some(weights))
                 } else {
+                    // The detail is `(1 - s) a + s b` of the plain detail `a`, the banded one `b` and the share `s` of the elevation (nondecreasing: the base interval gives its
+                    // interval): multilinear in `(s, a, b)`, so over their intervals it takes its extremes at the box's corners (a point of a flat coast is not at both ends of the blend).
                     let (a, b) = (detail_range(None), detail_range(Some(weights)));
-                    (a.0.min(b.0), a.1.max(b.1))
+                    let (s0, s1) = (band.share(blo), band.share(bhi));
+                    let mut mixed = (f64::INFINITY, f64::NEG_INFINITY);
+                    for s in [s0, s1] {
+                        for x in [a.0, a.1] {
+                            for y in [b.0, b.1] {
+                                let v = (1.0 - s) * x + s * y;
+                                mixed = (mixed.0.min(v), mixed.1.max(v));
+                            }
+                        }
+                    }
+                    // the sums round: a margin of a part in 1e9 of the intervals' extent
+                    let pad = 1e-9 * (a.0.abs().max(a.1.abs()).max(b.0.abs()).max(b.1.abs())) + 1e-9;
+                    ((mixed.0 - pad).max(a.0.min(b.0)), (mixed.1 + pad).min(a.1.max(b.1)))
                 }
             }
             None => detail_range(None),
         };
-        Some((blo, bhi, dlo, dhi))
+        (dlo, dhi)
     }
 }
 

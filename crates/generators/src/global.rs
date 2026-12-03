@@ -763,6 +763,11 @@ pub trait LatticeSource: Sync {
     fn records_reads(&self) -> bool {
         false
     }
+    /// SPIKE-149: whether `key` is new to this recording source (true on the first call, false after): a footprint that is the same for many directions (a window of cells around a layer
+    /// cell) is recorded once. A source that does not record answers true always, so the caller records.
+    fn first_anchor(&self, _key: u64) -> bool {
+        true
+    }
     /// The class source the bake behind this source sampled (GEN-115), or none for the legacy generator's bake. A stored result made from the source (the coupled run, the coarse horizon)
     /// is keyed through a world that carries it, so a result of one field source is never read as another's (STRM-073).
     fn class_source(&self) -> Option<Arc<crate::bake::inputs::BakeInputs>> {
@@ -807,6 +812,10 @@ impl LatticeSource for ScaledLattice<'_> {
 
     fn records_reads(&self) -> bool {
         self.inner.records_reads()
+    }
+
+    fn first_anchor(&self, key: u64) -> bool {
+        self.inner.first_anchor(key)
     }
 }
 
@@ -943,9 +952,14 @@ pub const C1_OVERSHOOT: f64 = 0.28125;
 /// step over every scanned face, the neighbour's included.
 pub const C1_SLOPE_FACTOR: f64 = 2.25;
 
+/// [`C1_SLOPE_FACTOR`] within a face, away from the ghosts of a face edge: 1.875 = 1.5 x 1.25, the derivative of the separable Catmull-Rom blend, per axis, in units of the largest difference of
+/// adjacent samples along that axis in its stencil. Along the rows the derivative is `c1 d(-1) + c2 d(0) + c3 d(1)` with `c1 = (3 t^2 - 4 t + 1) / 2`, `c2 = (-6 t^2 + 6 t + 1) / 2`,
+/// `c3 = (3 t^2 - 2 t) / 2`: the sum of their absolute values is at most 1.5 (at `t = 1/2`); the four rows' weights sum to 1 and their absolute values to at most `1 + t (1 - t)`, 1.25.
+pub const C1_SLOPE_IN_FACE: f64 = 1.875;
+
 /// The four Catmull-Rom weights at `t` in `[0, 1]` for the samples at `-1, 0, 1, 2`. They sum to 1; at `t = 0` they are exactly `(0, 1, 0, 0)` and at
 /// `t = 1` exactly `(0, 0, 1, 0)`, so a lattice point is its own sample.
-fn catmull_rom(t: f64) -> [f64; 4] {
+pub(crate) fn catmull_rom(t: f64) -> [f64; 4] {
     let (t2, t3) = (t * t, t * t * t);
     [0.5 * (-t3 + 2.0 * t2 - t), 0.5 * (3.0 * t3 - 5.0 * t2 + 2.0), 0.5 * (-3.0 * t3 + 4.0 * t2 + t), 0.5 * (t3 - t2)]
 }
@@ -1161,6 +1175,7 @@ fn cell_key(face: u8, i: u32, j: u32) -> u64 {
 struct Gather {
     res: u32,
     seen: Mutex<Vec<u64>>,
+    anchors: Mutex<std::collections::HashSet<u64>>,
 }
 
 impl LatticeSource for Gather {
@@ -1169,6 +1184,9 @@ impl LatticeSource for Gather {
     }
     fn records_reads(&self) -> bool {
         true
+    }
+    fn first_anchor(&self, key: u64) -> bool {
+        self.anchors.lock().expect("gather mutex").insert(key)
     }
     fn at(&self, face: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
         self.seen.lock().expect("gather mutex").push(cell_key(face.0, i, j));
@@ -1217,7 +1235,7 @@ fn footprint_by_block(
             Hinted::Done(mut keys) => {
                 // The reads of `extra` (a tile's climate) join the hinted ones, taken exactly.
                 if let Some(extra) = extra {
-                    let gather = Gather { res: src.res(), seen: Mutex::new(Vec::new()) };
+                    let gather = Gather { res: src.res(), seen: Mutex::new(Vec::new()), anchors: Mutex::new(Default::default()) };
                     extra(&gather);
                     keys.extend(gather.seen.into_inner().expect("gather mutex"));
                 }
@@ -1228,7 +1246,7 @@ fn footprint_by_block(
         }
     }
     let (res, bc) = (src.res(), src.block_cells());
-    let gather = Gather { res, seen: Mutex::new(Vec::new()) };
+    let gather = Gather { res, seen: Mutex::new(Vec::new()), anchors: Mutex::new(Default::default()) };
     for (k, &d) in dirs.iter().enumerate() {
         if k % 64 == 0 && stop() {
             return None;
@@ -1667,4 +1685,80 @@ pub fn equirect_product(seed: u64, width: u32, channel: Channel) -> crate::dump:
         }
     }
     crate::dump::Rgba { width, height, data }
+}
+
+#[cfg(test)]
+mod c1_slope_tests {
+    use super::{catmull_rom, C1_SLOPE_IN_FACE};
+    use planet_core::hash::SplitMix64;
+
+    /// The separable Catmull-Rom blend of a 4 x 4 stencil, as `c1_blend` takes it (rows by `wv`, columns by `wu`).
+    fn blend(p: &[[f64; 4]; 4], tu: f64, tv: f64) -> f64 {
+        let (wu, wv) = (catmull_rom(tu), catmull_rom(tv));
+        (0..4).map(|r| wv[r] * (0..4).map(|c| wu[c] * p[r][c]).sum::<f64>()).sum()
+    }
+
+    // spec: GEN-203
+    #[test]
+    fn the_c1_blend_slopes_stay_within_the_in_face_factor_of_the_adjacent_differences() {
+        let mut rng = SplitMix64(203);
+        let mut worst = 0.0f64;
+        for round in 0..6000 {
+            let mut p = [[0.0; 4]; 4];
+            for (r, row) in p.iter_mut().enumerate() {
+                for (c, v) in row.iter_mut().enumerate() {
+                    *v = match round % 4 {
+                        0 => 100.0 * rng.next_f64(),
+                        1 => {
+                            if (r + c) % 2 == 0 {
+                                100.0
+                            } else {
+                                0.0
+                            }
+                        }
+                        2 => {
+                            if c >= 2 {
+                                100.0
+                            } else {
+                                0.0
+                            }
+                        }
+                        _ => {
+                            if r == 1 && c == 1 {
+                                100.0
+                            } else {
+                                0.0
+                            }
+                        }
+                    };
+                }
+            }
+            // the largest difference of adjacent samples along each axis of the stencil
+            let (mut du, mut dv) = (0.0f64, 0.0f64);
+            for r in 0..4 {
+                for c in 0..4 {
+                    if c < 3 {
+                        du = du.max((p[r][c + 1] - p[r][c]).abs());
+                    }
+                    if r < 3 {
+                        dv = dv.max((p[r + 1][c] - p[r][c]).abs());
+                    }
+                }
+            }
+            let (tu, tv, h) = (rng.next_f64(), rng.next_f64(), 1e-6);
+            let sx = (blend(&p, (tu + h).min(1.0), tv) - blend(&p, (tu - h).max(0.0), tv)).abs() / (2.0 * h);
+            let sy = (blend(&p, tu, (tv + h).min(1.0)) - blend(&p, tu, (tv - h).max(0.0))).abs() / (2.0 * h);
+            if du > 0.0 {
+                worst = worst.max(sx / du);
+            }
+            if dv > 0.0 {
+                worst = worst.max(sy / dv);
+            }
+        }
+        assert!(
+            worst <= C1_SLOPE_IN_FACE,
+            "the blend's slope reaches {worst} times the largest adjacent difference along its axis, the constant says {C1_SLOPE_IN_FACE}"
+        );
+        assert!(worst > 1.0, "the sweep reaches steep stencils ({worst})");
+    }
 }

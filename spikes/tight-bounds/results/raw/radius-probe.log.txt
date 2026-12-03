@@ -1,0 +1,38 @@
+heavy-run lock: waiting for cargo nextest run --no-tests=pass -p planet-generators --no-fail-fast -E binary(it) and (test(/bake_lake_bowl/) or test(/bake_water_mask/)) (process 47512, in quizzical-tu-e8397c, since 1796250412 s after the epoch, slot 1 of 2) | bake-region --seed 14 --regions target/e5-bench-on/regions.toml --rivers on (process 14868, in quizzical-tu-e8397c, since 1796249907 s after the epoch, slot 2 of 2); `C:/DEV/SeriousPlanetData/tmp/s6-e4/bound_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-2-main/regions.toml --tiles 150 --poses 0 --levels 20 --radius-probe 20` is queued
+heavy-run lock: waiting for cargo nextest run --no-tests=pass -p planet-generators --no-fail-fast -E binary(it) and (test(/bake_lake_bowl/) or test(/bake_water_mask/)) (process 47512, in quizzical-tu-e8397c, since 1796250412 s after the epoch, slot 1 of 2) | bake-region --seed 14 --regions target/e5-bench-on/regions.toml --rivers on (process 14868, in quizzical-tu-e8397c, since 1796249907 s after the epoch, slot 2 of 2); `C:/DEV/SeriousPlanetData/tmp/s6-e4/bound_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-2-main/regions.toml --tiles 150 --poses 0 --levels 20 --radius-probe 20` is queued
+heavy-run lock: waiting for cargo nextest run --no-tests=pass -p planet-generators --no-fail-fast -E binary(it) and (test(/bake_lake_bowl/) or test(/bake_water_mask/)) (process 47512, in quizzical-tu-e8397c, since 1796250412 s after the epoch, slot 1 of 2) | bake-region --seed 14 --regions target/e5-bench-on/regions.toml --rivers on (process 14868, in quizzical-tu-e8397c, since 1796249907 s after the epoch, slot 2 of 2); `C:/DEV/SeriousPlanetData/tmp/s6-e4/bound_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-2-main/regions.toml --tiles 150 --poses 0 --levels 20 --radius-probe 20` is queued
+heavy-run lock: waiting for cargo nextest run --no-tests=pass -p planet-generators --no-fail-fast -E binary(it) and (test(/bake_lake_bowl/) or test(/bake_water_mask/)) (process 47512, in quizzical-tu-e8397c, since 1796250412 s after the epoch, slot 1 of 2) | bake-region --seed 14 --regions target/e5-bench-on/regions.toml --rivers on (process 14868, in quizzical-tu-e8397c, since 1796249907 s after the epoch, slot 2 of 2); `C:/DEV/SeriousPlanetData/tmp/s6-e4/bound_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-2-main/regions.toml --tiles 150 --poses 0 --levels 20 --radius-probe 20` is queued
+heavy-run lock: the machine is free after 107 s: running `C:/DEV/SeriousPlanetData/tmp/s6-e4/bound_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-2-main/regions.toml --tiles 150 --poses 0 --levels 20 --radius-probe 20`
+$ C:/DEV/SeriousPlanetData/tmp/s6-e4/bound_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-2-main/regions.toml --tiles 150 --poses 0 --levels 20 --radius-probe 20
+opened 4 regions ([9.6814302, 6.1366378, 6.1454989, 8.1572341] s per lattice) in 159 s
+source: regions ["alpine", "hills", "piedmont", "coast"], seed 14, finest level 22, tau 3.00, 150 tiles per level and region, 0 poses per region at 2-1000 m
+region | level | tiles | bound range m p50 / p95 / max | sampled range m p50 / p95 / max | ratio p50 / p95 / max | bound above the sampled max m p50 / p95 | bound below the sampled min m p50 / p95
+alpine | 20 | 149 | 194.4 / 581.0 / 1030.8 | 1.7 / 5.4 / 12.3 | 81.51 / 265.50 / 485.35 | 104.3 / 461.2 | 70.4 / 206.7
+alpine radius probe: level 20, cap radius x 1: 149 tiles, bound range p50 186.3 m, p95 576.3 m; sampled range of the tile p50 1.94 m
+alpine radius probe: level 20, cap radius x 0.1: 150 tiles, bound range p50 164.7 m, p95 551.9 m; sampled range of the tile p50 1.62 m
+alpine radius probe: level 20, cap radius x 0.01: 150 tiles, bound range p50 166.9 m, p95 566.0 m; sampled range of the tile p50 1.92 m
+alpine radius probe: level 20, cap radius x 0.001: 150 tiles, bound range p50 162.6 m, p95 524.1 m; sampled range of the tile p50 1.70 m
+alpine radius probe: level 20, cap radius x 0.0001: 150 tiles, bound range p50 156.2 m, p95 515.6 m; sampled range of the tile p50 1.83 m
+alpine held back: 0 of 0 poses with a capped leaf (0.0 %), 0 capped leaves by level {}
+hills | 20 | 150 | 20.3 / 181.5 / 298.6 | 0.3 / 2.0 / 3.3 | 74.68 / 117.35 / 128.09 | 8.4 / 110.0 | 10.9 / 82.4
+hills radius probe: level 20, cap radius x 1: 149 tiles, bound range p50 19.6 m, p95 190.2 m; sampled range of the tile p50 0.27 m
+hills radius probe: level 20, cap radius x 0.1: 150 tiles, bound range p50 17.9 m, p95 216.1 m; sampled range of the tile p50 0.26 m
+hills radius probe: level 20, cap radius x 0.01: 150 tiles, bound range p50 16.6 m, p95 154.8 m; sampled range of the tile p50 0.26 m
+hills radius probe: level 20, cap radius x 0.001: 150 tiles, bound range p50 17.8 m, p95 174.9 m; sampled range of the tile p50 0.28 m
+hills radius probe: level 20, cap radius x 0.0001: 149 tiles, bound range p50 15.8 m, p95 195.2 m; sampled range of the tile p50 0.26 m
+hills held back: 0 of 0 poses with a capped leaf (0.0 %), 0 capped leaves by level {}
+piedmont | 20 | 150 | 109.8 / 453.4 / 945.2 | 1.2 / 5.5 / 11.9 | 75.62 / 180.83 / 312.80 | 53.0 / 318.1 | 51.2 / 161.6
+piedmont radius probe: level 20, cap radius x 1: 150 tiles, bound range p50 95.5 m, p95 334.3 m; sampled range of the tile p50 0.96 m
+piedmont radius probe: level 20, cap radius x 0.1: 150 tiles, bound range p50 84.9 m, p95 332.7 m; sampled range of the tile p50 1.01 m
+piedmont radius probe: level 20, cap radius x 0.01: 150 tiles, bound range p50 86.6 m, p95 370.8 m; sampled range of the tile p50 1.02 m
+piedmont radius probe: level 20, cap radius x 0.001: 150 tiles, bound range p50 79.5 m, p95 320.5 m; sampled range of the tile p50 0.85 m
+piedmont radius probe: level 20, cap radius x 0.0001: 150 tiles, bound range p50 77.3 m, p95 333.9 m; sampled range of the tile p50 0.91 m
+piedmont held back: 0 of 0 poses with a capped leaf (0.0 %), 0 capped leaves by level {}
+coast | 20 | 83 | 40.2 / 70.3 / 99.5 | 0.1 / 0.3 / 0.4 | NaN / NaN / -inf | 25.2 / 44.2 | 15.6 / 28.6
+coast radius probe: level 20, cap radius x 1: 84 tiles, bound range p50 48.5 m, p95 92.4 m; sampled range of the tile p50 0.10 m
+coast radius probe: level 20, cap radius x 0.1: 86 tiles, bound range p50 36.7 m, p95 93.0 m; sampled range of the tile p50 0.11 m
+coast radius probe: level 20, cap radius x 0.01: 80 tiles, bound range p50 39.7 m, p95 84.5 m; sampled range of the tile p50 0.11 m
+coast radius probe: level 20, cap radius x 0.001: 83 tiles, bound range p50 38.8 m, p95 78.2 m; sampled range of the tile p50 0.12 m
+coast radius probe: level 20, cap radius x 0.0001: 89 tiles, bound range p50 40.2 m, p95 82.0 m; sampled range of the tile p50 0.12 m
+coast held back: 0 of 0 poses with a capped leaf (0.0 %), 0 capped leaves by level {}
+done in 172 s
