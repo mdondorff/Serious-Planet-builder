@@ -1,15 +1,15 @@
 {
-  "tool": "raisr_fit (crates/app/examples), code revision 7b66c9176",
+  "tool": "raisr_fit (crates/app/examples), code revision 21f1159ed",
   "source": "U.S. Geological Survey, 3D Elevation Program 1 meter Digital Elevation Model (public domain), see C:/DEV/SeriousPlanetData/dem/3dep-1m/NOTES.md",
   "inputs": [{"file": "USGS_1M_10_x59y518_WA_CentralWildfire_D22.tif", "bytes": 209777271, "fnv1a64": "6e7e64ddfc5d8f36"}, {"file": "USGS_1M_12_x39y401_AZ_GrandCanyonNP_2019_B19.tif", "bytes": 159444002, "fnv1a64": "37768af0e38bc8c3"}, {"file": "USGS_1M_15_x63y371_AR_Eastern_D23.tif", "bytes": 348705719, "fnv1a64": "efa9831772af246d"}, {"file": "USGS_one_meter_x26y395_TN_Eastern_2_16_B16_Del2_2016.tif", "bytes": 501573381, "fnv1a64": "4d0f986db3d37174"}, {"file": "USGS_one_meter_x27y450_PA_South_Central_B1_2017.tif", "bytes": 503287910, "fnv1a64": "01ea2cbc04cba72a"}],
   "train": ["USGS_1M_10_x59y518_WA_CentralWildfire_D22.tif", "USGS_1M_12_x39y401_AZ_GrandCanyonNP_2019_B19.tif", "USGS_1M_15_x63y371_AR_Eastern_D23.tif", "USGS_one_meter_x26y395_TN_Eastern_2_16_B16_Del2_2016.tif", "USGS_one_meter_x27y450_PA_South_Central_B1_2017.tif"],
   "holdout": [],
-  "parameters": {"truth_m": 6, "cell_m": 102, "up": 4, "taps": 5, "phases": 16, "angles": 24, "strengths": 3, "coherences": 3, "trench_m": 3, "carve_cells": 15, "ridge": 2, "min_samples": 150, "shifts_per_axis": 4},
-  "cuts": {"strength": [0.46847131885607857, 1.2735528471457545], "coherence": [0.2663590427406945, 0.4363715003518406]},
-  "training_nodes": 8186242,
+  "parameters": {"truth_m": 6, "cell_m": 102, "up": 4, "taps": 5, "phases": 16, "angles": 24, "strengths": 3, "coherences": 3, "degradation": "k7", "trench_m": 3, "carve_cells": 15, "ridge": 10, "min_samples": 150, "shifts_per_axis": 4},
+  "cuts": {"strength": [0.41586894715996064, 1.7882826558893368], "coherence": [0.36289650825031866, 0.5495949144188091]},
+  "training_nodes": 7179072,
   "filters_fitted": 3240,
   "filters_plain": 0,
-  "max_l1": 1.7311023692891467,
+  "max_l1": 2.548878410132602,
   "table_bytes": 331820,
-  "table_hash_fnv1a64": "7e31dc351a38eb59"
+  "table_hash_fnv1a64": "b5d89f0a389b1fd2"
 }

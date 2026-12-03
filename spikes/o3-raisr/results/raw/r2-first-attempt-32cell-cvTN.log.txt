@@ -1,0 +1,14 @@
+inputs hashed in 3 s
+USGS_1M_10_x59y518_WA_CentralWildfire_D22.tif: 644160 usable nodes over 16 phases of the degradation
+USGS_1M_12_x39y401_AZ_GrandCanyonNP_2019_B19.tif: 0 usable nodes over 16 phases of the degradation
+USGS_1M_15_x63y371_AR_Eastern_D23.tif: 2143296 usable nodes over 16 phases of the degradation
+USGS_one_meter_x27y450_PA_South_Central_B1_2017.tif: 2143296 usable nodes over 16 phases of the degradation
+cuts: strength [0.2027847249134026, 0.8551693410968935], coherence [0.3726886235913953, 0.5598076025978918]
+4618688 training nodes, 3240 filters fitted, 0 left as the plain upsample (under 150 samples or singular), max L1 norm 5.309
+train USGS_1M_10_x59y518_WA_CentralWildfire_D22.tif: all 602944 nodes: plain upsample RMSE 57.0679 m, learned 55.2770 m (-3.1 %); slope under 0.1: 155273 nodes: plain upsample RMSE 41.3447 m, learned 41.1567 m (-0.5 %); slope 0.1 and over: 447671 nodes: plain upsample RMSE 61.5909 m, learned 59.3956 m (-3.6 %)
+train USGS_1M_12_x39y401_AZ_GrandCanyonNP_2019_B19.tif: all 0 nodes: plain upsample RMSE 0.0000 m, learned 0.0000 m (-100.0 %); slope under 0.1: 0 nodes: plain upsample RMSE 0.0000 m, learned 0.0000 m (-100.0 %); slope 0.1 and over: 0 nodes: plain upsample RMSE 0.0000 m, learned 0.0000 m (-100.0 %)
+train USGS_1M_15_x63y371_AR_Eastern_D23.tif: all 2007872 nodes: plain upsample RMSE 1.5934 m, learned 1.5358 m (-3.6 %); slope under 0.1: 2007872 nodes: plain upsample RMSE 1.5934 m, learned 1.5358 m (-3.6 %); slope 0.1 and over: 0 nodes: plain upsample RMSE 0.0000 m, learned 0.0000 m (-100.0 %)
+train USGS_one_meter_x27y450_PA_South_Central_B1_2017.tif: all 2007872 nodes: plain upsample RMSE 14.8243 m, learned 14.5705 m (-1.7 %); slope under 0.1: 1912623 nodes: plain upsample RMSE 13.6584 m, learned 13.4578 m (-1.5 %); slope 0.1 and over: 95249 nodes: plain upsample RMSE 29.7758 m, learned 28.9576 m (-2.7 %)
+USGS_one_meter_x26y395_TN_Eastern_2_16_B16_Del2_2016.tif: 2143296 usable nodes over 16 phases of the degradation
+held out USGS_one_meter_x26y395_TN_Eastern_2_16_B16_Del2_2016.tif: all 2007872 nodes: plain upsample RMSE 35.7948 m, learned 35.3427 m (-1.3 %); slope under 0.1: 1176794 nodes: plain upsample RMSE 31.5726 m, learned 31.5049 m (-0.2 %); slope 0.1 and over: 831078 nodes: plain upsample RMSE 41.0369 m, learned 40.1542 m (-2.2 %)
+done in 385 s

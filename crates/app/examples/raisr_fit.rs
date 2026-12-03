@@ -12,6 +12,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use planet_core::{Face, EARTH_RADIUS_M};
+use planet_generators::bake::k7::{k7_tile, K7Params, RegionField};
+use planet_generators::bake::tile::{dequantise, quantise, TileGrid, TileId};
 use planet_generators::o3_raisr::{self as raisr, Patch, Tables, BUCKETS, FREE, PATCH, PHASES, UP};
 use planet_testkit::dem3dep;
 
@@ -78,7 +81,7 @@ fn load(path: &Path) -> Truth {
 }
 
 /// The 102 m grid of a truth whose first block starts at the 6 m pixel `off` (row, column): a phase of the degradation.
-fn lr_grid(tr: &Truth, off: (usize, usize), trench: f64, carve_cells: f64) -> Prepared {
+fn lr_grid(tr: &Truth, off: (usize, usize), degrade: Degrade) -> Prepared {
     let lr = (N6 - off.0.max(off.1)) / BLOCK;
     let mut bc = vec![f64::NAN; lr * lr];
     let mut point = vec![f64::NAN; lr * lr];
@@ -100,9 +103,92 @@ fn lr_grid(tr: &Truth, off: (usize, usize), trench: f64, carve_cells: f64) -> Pr
             }
         }
     }
-    let trench_depth = d8_trench(&point, lr, carve_cells, trench);
-    let l: Vec<f64> = (0..lr * lr).map(|k| point[k] - bc[k] - trench_depth[k]).collect();
+    let l: Vec<f64> = match degrade {
+        Degrade::Trench(trench, carve_cells) => {
+            let depth = d8_trench(&point, lr, carve_cells, trench);
+            (0..lr * lr).map(|k| point[k] - bc[k] - depth[k]).collect()
+        }
+        Degrade::K7 => k7_change(&bc, lr),
+    };
     Prepared { lr, off, bc, l }
+}
+
+/// How the 102 m grid's change `L` is made from a truth tile.
+#[derive(Clone, Copy)]
+enum Degrade {
+    /// The point-sampled surface less the block mean less a one-cell D8 trench (round 1): the trench's depth in metres and the flow accumulation, in cells, it begins at.
+    Trench(f64, f64),
+    /// K7 as main runs it (`bake::k7::k7_tile`, `K7Params::standard`, no channels: the H1 raster burn is the deprecated rivers mode) on the box-sampled surface, `L` the stored change (0.25 m steps).
+    K7,
+}
+
+/// The cells a K7 tile's core and halo are in this tool's small grid: the face's 102 m lattice (98,304 cells an edge, as main's), tiles of 16 cells with a halo of 7 (K7 without channels needs none).
+const K7_FACE_CELLS: usize = 98_304;
+const K7_TILE: usize = 16;
+const K7_HALO: usize = 7;
+const K7_TI0: usize = 1500;
+
+/// `L` of K7 on the box-sampled 102 m surface `bc` (`lr x lr`, NaN where a block had no-data): the surface is both K7's base `B` and its start (the regional change 0), the window of each 16-cell
+/// tile reads the surface mirrored beyond the grid's edge, a no-data cell takes its nearest valid cell's value in a halo; a tile with a no-data cell within 3 cells of its core is not run (NaN).
+fn k7_change(bc: &[f64], lr: usize) -> Vec<f64> {
+    let mut filled = bc.to_vec();
+    // nearest valid cell, by growing rings (a halo's cells only)
+    for k in 0..lr * lr {
+        if filled[k].is_nan() {
+            let (i, j) = ((k % lr) as i64, (k / lr) as i64);
+            'rings: for r in 1..=lr as i64 {
+                for (dj, di) in (-r..=r).flat_map(|a| [(-r, a), (r, a), (a, -r), (a, r)]) {
+                    let (ni, nj) = (i + di, j + dj);
+                    if ni >= 0 && nj >= 0 && ni < lr as i64 && nj < lr as i64 && !bc[nj as usize * lr + ni as usize].is_nan() {
+                        filled[k] = bc[nj as usize * lr + ni as usize];
+                        break 'rings;
+                    }
+                }
+            }
+        }
+    }
+    let mirror = |k: i64| -> usize {
+        let period = 2 * (lr as i64 - 1);
+        let m = k.rem_euclid(period);
+        (if m < lr as i64 { m } else { period - m }) as usize
+    };
+    let g = TileGrid { cells: K7_FACE_CELLS, tile: K7_TILE, halo: K7_HALO, radius_m: EARTH_RADIUS_M };
+    let k7p = K7Params::standard(14, 0.0);
+    let w = g.window();
+    let mut l = vec![f64::NAN; lr * lr];
+    for cy in (0..lr - K7_TILE + 1).step_by(K7_TILE) {
+        for cx in (0..lr - K7_TILE + 1).step_by(K7_TILE) {
+            let near_nodata = (cy.saturating_sub(3)..(cy + K7_TILE + 3).min(lr))
+                .any(|j| (cx.saturating_sub(3)..(cx + K7_TILE + 3).min(lr)).any(|i| bc[j * lr + i].is_nan()));
+            if near_nodata {
+                continue;
+            }
+            let (ti, tj) = (K7_TI0 + cx / K7_TILE, K7_TI0 + cy / K7_TILE);
+            let (i0, j0) = ((ti * K7_TILE - K7_HALO) as i64, (tj * K7_TILE - K7_HALO) as i64);
+            let mut data = vec![0f32; w * w];
+            for wy in 0..w {
+                for wx in 0..w {
+                    data[wy * w + wx] =
+                        filled[mirror(cy as i64 + wy as i64 - K7_HALO as i64) * lr + mirror(cx as i64 + wx as i64 - K7_HALO as i64)] as f32;
+                }
+            }
+            let field = RegionField::new(Face(0), K7_FACE_CELLS, (i0, j0), w, w, data);
+            let base = |d: planet_core::Vec3| field.at(d);
+            let zero = |_: planet_core::Vec3| 0.0;
+            let res = k7_tile(&g, TileId { face: Face(0), ti: ti as u32, tj: tj as u32 }, &base, &zero, &[], &k7p, 1);
+            let stored = dequantise(&quantise(&res.change));
+            for y in 0..K7_TILE {
+                for x in 0..K7_TILE {
+                    l[(cy + y) * lr + cx + x] = f64::from(stored[y * K7_TILE + x]);
+                }
+            }
+        }
+    }
+    if std::env::var_os("RAISR_DEBUG").is_some() {
+        let valid_blocks = bc.iter().filter(|v| !v.is_nan()).count();
+        eprintln!("k7: {} of {} cells have a change ({} blocks valid)", l.iter().filter(|v| !v.is_nan()).count(), lr * lr, valid_blocks);
+    }
+    l
 }
 
 /// The depth of the one-cell D8 trench at every cell of the point-sampled surface: where the D8 flow accumulation reaches `carve_cells` cells, `trench` metres, else 0.
@@ -318,7 +404,7 @@ struct Group {
     nodes: Vec<Nodes>,
 }
 
-fn groups(files: &[PathBuf], shifts: usize, trench: f64, carve: f64) -> Vec<Group> {
+fn groups(files: &[PathBuf], shifts: usize, degrade: Degrade) -> Vec<Group> {
     files
         .iter()
         .map(|f| {
@@ -326,7 +412,7 @@ fn groups(files: &[PathBuf], shifts: usize, trench: f64, carve: f64) -> Vec<Grou
             let nodes_: Vec<Nodes> = (0..shifts * shifts)
                 .map(|k| {
                     let off = ((k / shifts) * BLOCK / shifts, (k % shifts) * BLOCK / shifts);
-                    nodes(&lr_grid(&tr, off, trench, carve), &tr.s6)
+                    nodes(&lr_grid(&tr, off, degrade), &tr.s6)
                 })
                 .collect();
             println!(
@@ -350,6 +436,12 @@ fn fit(args: &[String]) {
         (num("--trench", 3.0), num("--carve-cells", 15.0), num("--ridge", 0.02), num("--min-samples", 72.0) as u64);
     let shifts = num("--shifts", 4.0) as usize;
     let rev = arg(args, "--code-rev").unwrap_or("unknown").to_string();
+    let degrade = match arg(args, "--degrade").unwrap_or("k7") {
+        "k7" => Degrade::K7,
+        "trench" => Degrade::Trench(trench, carve),
+        other => panic!("--degrade k7 or trench, not {other}"),
+    };
+    let degrade_name = if matches!(degrade, Degrade::K7) { "k7" } else { "trench" };
     assert!(!train.is_empty() && shifts >= 1 && shifts <= BLOCK, "--train, --shifts 1..17");
     std::fs::create_dir_all(&out).expect("the output directory");
     let t0 = Instant::now();
@@ -359,7 +451,7 @@ fn fit(args: &[String]) {
         inputs.push((p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()), bytes.len(), fnv(&bytes)));
     }
     println!("inputs hashed in {:.0} s", t0.elapsed().as_secs_f64());
-    let tn = groups(&train, shifts, trench, carve);
+    let tn = groups(&train, shifts, degrade);
     // the cuts: terciles of the strength (over nodes with any) and of the coherence of the training nodes
     let (mut strengths, mut coherences) = (Vec::new(), Vec::new());
     for nd in tn.iter().flat_map(|g| &g.nodes) {
@@ -466,7 +558,7 @@ fn fit(args: &[String]) {
         eval("train", g);
     }
     drop(tn);
-    for g in groups(&hold, shifts, trench, carve) {
+    for g in groups(&hold, shifts, degrade) {
         eval("held out", &g);
     }
     let bytes = tables.to_bytes();
@@ -478,7 +570,7 @@ fn fit(args: &[String]) {
             .join(", ")
     };
     let json = format!(
-        "{{\n  \"tool\": \"raisr_fit (crates/app/examples), code revision {rev}\",\n  \"source\": \"U.S. Geological Survey, 3D Elevation Program 1 meter Digital Elevation Model (public domain), see C:/DEV/SeriousPlanetData/dem/3dep-1m/NOTES.md\",\n  \"inputs\": [{}],\n  \"train\": [{}],\n  \"holdout\": [{}],\n  \"parameters\": {{\"truth_m\": 6, \"cell_m\": 102, \"up\": {UP}, \"taps\": 5, \"phases\": {PHASES}, \"angles\": {}, \"strengths\": {}, \"coherences\": {}, \"trench_m\": {trench}, \"carve_cells\": {carve}, \"ridge\": {ridge}, \"min_samples\": {min_samples}, \"shifts_per_axis\": {shifts}}},\n  \"cuts\": {{\"strength\": [{}, {}], \"coherence\": [{}, {}]}},\n  \"training_nodes\": {samples},\n  \"filters_fitted\": {fitted},\n  \"filters_plain\": {sparse},\n  \"max_l1\": {},\n  \"table_bytes\": {},\n  \"table_hash_fnv1a64\": \"{:016x}\"\n}}\n",
+        "{{\n  \"tool\": \"raisr_fit (crates/app/examples), code revision {rev}\",\n  \"source\": \"U.S. Geological Survey, 3D Elevation Program 1 meter Digital Elevation Model (public domain), see C:/DEV/SeriousPlanetData/dem/3dep-1m/NOTES.md\",\n  \"inputs\": [{}],\n  \"train\": [{}],\n  \"holdout\": [{}],\n  \"parameters\": {{\"truth_m\": 6, \"cell_m\": 102, \"up\": {UP}, \"taps\": 5, \"phases\": {PHASES}, \"angles\": {}, \"strengths\": {}, \"coherences\": {}, \"degradation\": \"{degrade_name}\", \"trench_m\": {trench}, \"carve_cells\": {carve}, \"ridge\": {ridge}, \"min_samples\": {min_samples}, \"shifts_per_axis\": {shifts}}},\n  \"cuts\": {{\"strength\": [{}, {}], \"coherence\": [{}, {}]}},\n  \"training_nodes\": {samples},\n  \"filters_fitted\": {fitted},\n  \"filters_plain\": {sparse},\n  \"max_l1\": {},\n  \"table_bytes\": {},\n  \"table_hash_fnv1a64\": \"{:016x}\"\n}}\n",
         inputs.iter().map(|(n, s, h)| format!("{{\"file\": \"{n}\", \"bytes\": {s}, \"fnv1a64\": \"{h:016x}\"}}")).collect::<Vec<_>>().join(", "),
         names(&train),
         names(&hold),
