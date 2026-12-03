@@ -1228,7 +1228,9 @@ impl App<'_> {
                 let coarse_lod = planet_frame::viewer::effective_lod(&self.lod, st.viewer.coarse_lod);
                 let (look, liquids, lod) = (&cfg.look.water, &cfg.liquids, &coarse_lod);
                 let cache = &mut st.water_cache;
-                let water = self.world.with_water(|wf| {
+                // The lakes answer their bowl under the live surface (REND-065): the CPU water is what the pass draws.
+                let surface = |d: planet_core::Vec3| field.height(d);
+                let water = self.world.with_water_over(Some(&surface), |wf| {
                     let req = WaterRequest {
                         source: wf,
                         map: &planet_core::cube::TangentWarp,

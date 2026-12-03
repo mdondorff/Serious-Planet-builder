@@ -11,7 +11,7 @@ Detail:
 - an item edit (STRM-026) makes the water plan forget what it holds of the tiles it changed (the lowest bound of the height cut, the water answer, the masks), so the next plan asks again: a dug bay is planned and floods, a raised island is cut and dries; the other tiles keep their answers
 - an edit also drops every memoised lowest height bound (`forget_heights`): a tile the edit changed may no longer be resident to be named
 - rivers end at the wet mask, not at the bowl: a river is drawn up to the water
-- the CPU water field W keeps answering the baked wet mask; the flooding of the bowl is display only (nothing authoritative reads it), as a raised island already was
+- the CPU water field is the water the pass draws (CON-28): the lake producer, given the live surface `B + L` (the viewer's plan gives it the frame's field, edits included), answers wet where the lake's bowl holds and the surface is under the lake's level, so a dug bay is wet and a raised island dry on the CPU too; without a surface it answers the baked wet mask. The tiles' water books, filled by the tile jobs, keep the baked answers
 - a source with no bowl of its own (a mask made before the bowl) gives the water for the bowl
 
 #### Scenario: A mask

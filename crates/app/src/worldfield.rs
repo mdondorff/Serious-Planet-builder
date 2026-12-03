@@ -1254,6 +1254,16 @@ impl WorldTerrain {
     /// Run `f` with the water field W of this world (the sea of the definition over the bake's ocean channel), `None` when the world
     /// has no water. The field is cheap to assemble, so it is built per call and borrows the bake.
     pub fn with_water<R>(&self, f: impl FnOnce(&WaterField<'_>) -> R) -> Result<Option<R>, String> {
+        self.with_water_over(None, f)
+    }
+
+    /// [`WorldTerrain::with_water`] with the live surface `B + L` (edits included): the lakes of the commit answer their bowl under it, wet where the surface lies under the lake's level (REND-065, CON-28),
+    /// so the CPU field is the water the pass draws. `None` reads the baked wet mask.
+    pub fn with_water_over<R>(
+        &self,
+        surface: Option<&(dyn Fn(planet_core::Vec3) -> f64 + Sync)>,
+        f: impl FnOnce(&WaterField<'_>) -> R,
+    ) -> Result<Option<R>, String> {
         let Some(ocean) = self.ocean.as_deref() else { return Ok(None) };
         let sea = self.definition().sea(BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?;
         let mut producer = SeaProducer::new(ocean, sea);
@@ -1265,7 +1275,13 @@ impl WorldTerrain {
         }
         let src: &dyn LatticeSource = self.water_src.as_deref().unwrap_or(self.src.as_ref());
         // The lakes of the commit come after the sea: the sea wins where both answer (REND-058).
-        let lakes = self.lakes.as_deref().map(|l| planet_generators::lake_water::LakeProducer::new(&TangentWarp, l, sea.liquid));
+        let lakes = self.lakes.as_deref().map(|l| {
+            let p = planet_generators::lake_water::LakeProducer::new(&TangentWarp, l, sea.liquid);
+            match surface {
+                Some(s) => p.with_surface(s),
+                None => p,
+            }
+        });
         let mut producers: Vec<&dyn planet_generators::water::WaterProducer> = vec![&producer];
         if let Some(l) = lakes.as_ref() {
             producers.push(l);
