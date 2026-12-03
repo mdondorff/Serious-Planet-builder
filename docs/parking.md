@@ -28,6 +28,7 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 - Lakes cut off at node edges: the water pass samples the lake mask on a coarse node's 32 x 32 grid (REND-065); fix in the renderer (mask at the commit's cell size, or a minimum lake node level); same note.
 
 ## River graphs and hydrology (parked 2026-11-26, ADR 0129)
+- `--rivers on` deprecated (owner, 2026-12-02): the H1 -> K7 raster burn is never measured or gated in new lake or erosion work. Plan: an ADR 0132 amendment removes the `--rivers` bake switch (GEN-193, BUILD-078's flag, the `rivers` staleness key of TEST-168), keeping `frame/river.rs`, `render/graph.rs` and `graph_store` for post-erosion vector rivers; in O8 with the store schema (lead's recommendation) or alongside S-Erosion-6 E5 (owner's choice).
 - Rivers after erosion (proposed project): terrain-assisted river and lake authoring above erosion (ADR 0113 point 2, ADR 0072, WDEF-012) over B's stabilized rivers; design sketch and seam rules in `docs/design/rivers-after-erosion.md` (ADR 0129). Trigger: after the landform erosion sign-off.
 - River graphs (RG): the chain on tag `archive/rg-parked-2026-11-26`; the record in `docs/archive/P3/river-graph/`. Restart only under ADR 0129 point 4.
 - K5's diagonal washboard: a hillslope term coupling the two cell parities, calibrated against GLO-30 (4-7 lane-days, open-ended; `o16-base-fixes-scoping` fix 2).
