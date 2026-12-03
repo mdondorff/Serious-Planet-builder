@@ -943,9 +943,13 @@ pub const C1_OVERSHOOT: f64 = 0.28125;
 /// step over every scanned face, the neighbour's included.
 pub const C1_SLOPE_FACTOR: f64 = 2.25;
 
+/// [`C1_SLOPE_FACTOR`] within a face, away from the ghosts of a face edge: 1.875 (the derivative of the separable Catmull-Rom blend, per axis, in units of the largest difference of adjacent
+/// samples along that axis in its stencil).
+pub const C1_SLOPE_IN_FACE: f64 = 1.875;
+
 /// The four Catmull-Rom weights at `t` in `[0, 1]` for the samples at `-1, 0, 1, 2`. They sum to 1; at `t = 0` they are exactly `(0, 1, 0, 0)` and at
 /// `t = 1` exactly `(0, 0, 1, 0)`, so a lattice point is its own sample.
-fn catmull_rom(t: f64) -> [f64; 4] {
+pub(crate) fn catmull_rom(t: f64) -> [f64; 4] {
     let (t2, t3) = (t * t, t * t * t);
     [0.5 * (-t3 + 2.0 * t2 - t), 0.5 * (3.0 * t3 - 5.0 * t2 + 2.0), 0.5 * (-3.0 * t3 + 4.0 * t2 + t), 0.5 * (t3 - t2)]
 }

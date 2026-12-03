@@ -1,0 +1,12 @@
+opened 4 regions ([3.3320443, 3.2876063, 3.2699751, 2.5081822000000003] s per lattice) in 51 s
+source: regions ["alpine", "hills", "piedmont", "coast"], seed 14, finest level 22, tau 3.00, 20 tiles per level and region, 100 poses per region at 2-1000 m
+region | level | tiles | bound range m p50 / p95 / max | sampled range m p50 / p95 / max | ratio p50 / p95 / max | bound above the sampled max m p50 / p95 | bound below the sampled min m p50 / p95
+alpine | 20 | 20 | 16.7 / 47.4 / 48.5 | 1.6 / 4.1 / 5.2 | 9.72 / 15.66 / 16.21 | 7.3 / 21.8 | 8.4 / 22.1
+alpine held back: 19 of 100 poses with a capped leaf (19.0 %), 954 capped leaves by level {13: 29, 14: 10, 15: 228, 16: 138, 17: 88, 18: 132, 19: 216, 20: 106, 21: 7}
+hills | 20 | 20 | 1.5 / 2.9 / 3.2 | 0.2 / 0.4 / 0.4 | NaN / NaN / -inf | 0.6 / 1.2 | 0.7 / 1.3
+hills held back: 0 of 100 poses with a capped leaf (0.0 %), 0 capped leaves by level {}
+piedmont | 20 | 20 | 9.2 / 32.9 / 37.2 | 0.9 / 3.3 / 5.5 | 9.31 / 12.47 / 13.08 | 4.0 / 14.4 | 4.2 / 15.3
+piedmont held back: 8 of 100 poses with a capped leaf (8.0 %), 429 capped leaves by level {14: 2, 15: 199, 16: 69, 17: 63, 18: 75, 19: 8, 20: 5, 21: 8}
+coast | 20 | 10 | 1.2 / 1.9 / 2.2 | 0.1 / 0.3 / 0.3 | NaN / NaN / -inf | 0.5 / 0.8 | 0.5 / 0.9
+coast held back: 0 of 100 poses with a capped leaf (0.0 %), 0 capped leaves by level {}
+done in 1437 s

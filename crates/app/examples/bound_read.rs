@@ -1,7 +1,8 @@
 //! S-Erosion-6 E4 / TEST-184: how loose are the terrain tiles' height bounds on the bench? Opens the bench regions as the viewer does (`WorldTerrain::open_regions_in_memory`, `.bounding_water()`) and reads, for
 //! random tiles inside each region at each quadtree level, the field's bound range over the tile's cap (exactly the cap the plan builder asks: `planet_frame::tile_extent`) against the height range actually
 //! sampled over the tile (17 x 17 samples), and counts the leaves the plan holds back (`capped`, ADR 0074) over random near-ground poses of each region (2 m to 1 km above the ground, the window's LOD parameters).
-//! Usage: `bound_read REGIONS_TOML [--seed 14] [--levels 10,12,14,16,18,20] [--tiles 300] [--poses 200] [--alt 2,1000] [--threads 8]`; `REGIONS_TOML` is a `regions.toml` with `regions/<name>` commits beside it.
+//! Usage: `bound_read REGIONS_TOML [--seed 14] [--levels 10,12,14,16,18,20] [--tiles 300] [--poses 200] [--alt 2,1000] [--threads 8] [--contain N] [--radius-probe LEVEL]`; `REGIONS_TOML` is a `regions.toml` with `regions/<name>` commits beside it.
+//! `--contain N` also checks a 33 x 33 grid and N random points of every tile's cap against its bound (0 outside is the bar); `--radius-probe LEVEL` shrinks the cap of that level by 1, 0.1 ... 1e-4 and reads the bound's width (the floor a term that does not shrink with the cap sets).
 //! CPU only, read only. A correctness read, not a measurement of time.
 use std::path::PathBuf;
 
@@ -87,11 +88,15 @@ fn main() {
         for &level in &levels {
             let (mut bound, mut sampled, mut ratio, mut above, mut below) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
             let mut kept = 0usize;
+            let mut bound_ns = 0u128;
             for _ in 0..tiles_n {
                 let dir = random_dir(&mut rng);
                 let tile = TileId::from_direction(&map, dir, level);
                 let ext = tile_extent(&map, tile, &lod);
+                let _ = field.height_bounds(ext.dir, ext.angular_radius); // warms the lattice reads: the timed call below is the warm cost
+                let started = std::time::Instant::now();
                 let (lo, hi) = field.height_bounds(ext.dir, ext.angular_radius);
+                bound_ns += started.elapsed().as_nanos();
                 let dirs: Vec<Vec3> = (0..17 * 17).map(|k| tile.sample_direction(&map, 16, k % 17, k / 17)).collect();
                 let hs = field.heights(&dirs);
                 let (smin, smax) = hs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &h| (a.min(h), b.max(h)));
@@ -107,6 +112,7 @@ fn main() {
                 above.push(hi - smax);
                 below.push(smin - lo);
             }
+            eprintln!("{} | {level}: {:.1} us a warm height_bounds call", e.name, bound_ns as f64 / 1000.0 / tiles_n as f64);
             println!(
                 "{} | {level} | {kept} | {:.1} / {:.1} / {:.1} | {:.1} / {:.1} / {:.1} | {:.2} / {:.2} / {:.2} | {:.1} / {:.1} | {:.1} / {:.1}",
                 e.name,
@@ -124,6 +130,38 @@ fn main() {
                 pct(&mut below.clone(), 50.0),
                 pct(&mut below.clone(), 95.0),
             );
+        }
+        // containment: the bound holds every height of the cap (a dense grid over the tile and random points in the whole cap, TEST-184)
+        if let Some(per) = get("--contain").and_then(|s| s.parse::<usize>().ok()) {
+            for &level in &levels {
+                let (mut tiles, mut points, mut violations, mut worst) = (0usize, 0usize, 0usize, 0.0f64);
+                for _ in 0..tiles_n {
+                    let dir = random_dir(&mut rng);
+                    let tile = TileId::from_direction(&map, dir, level);
+                    let ext = tile_extent(&map, tile, &lod);
+                    let (lo, hi) = field.height_bounds(ext.dir, ext.angular_radius);
+                    let mut dirs: Vec<Vec3> = (0..33 * 33).map(|k| tile.sample_direction(&map, 32, k % 33, k / 33)).collect();
+                    // random points of the cap: uniform in the disc of the angular radius about the extent's centre
+                    let up = if ext.dir.z.abs() < 0.9 { Vec3::new(0.0, 0.0, 1.0) } else { Vec3::new(1.0, 0.0, 0.0) };
+                    let e1 = ext.dir.cross(up).normalized();
+                    let e2 = ext.dir.cross(e1).normalized();
+                    for _ in 0..per {
+                        let (a, rr) = (std::f64::consts::TAU * rng.next(), ext.angular_radius * libm::sqrt(rng.next()));
+                        dirs.push((ext.dir * libm::cos(rr) + (e1 * libm::cos(a) + e2 * libm::sin(a)) * libm::sin(rr)).normalized());
+                    }
+                    let hs = field.heights(&dirs);
+                    tiles += 1;
+                    points += hs.len();
+                    for &h in &hs {
+                        let excess = (lo - h).max(h - hi);
+                        if excess > 0.0 {
+                            violations += 1;
+                            worst = worst.max(excess);
+                        }
+                    }
+                }
+                println!("{} containment: level {level}: {tiles} tiles, {points} points, {violations} outside the bound, worst excess {worst:.4} m", e.name);
+            }
         }
         // where does the bound's floor come from? The same tiles with a cap shrunk by a factor: a bound that stays wide at a thousandth of the cap is granularity (the lattice's cells, the pin's reach), not the cap
         if let Some(level) = get("--radius-probe").and_then(|s| s.parse::<u8>().ok()) {

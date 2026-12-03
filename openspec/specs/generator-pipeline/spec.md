@@ -2233,6 +2233,28 @@ Because each pyramid level holds the range of the levels below and of the nodes,
 - **WHEN** 20,000 random caps of radius 1e-6 to 0.01 rad over a synthetic layer are bounded, rims and face edges included, each with a nested cap inside it
 - **THEN** every sampled height lies in its cap's bounds, and each inner cap's bounds lie within its outer cap's (within LOD-012's slack)
 
+### Requirement: GEN-203 Cap bounds over a small cap are tight
+Over a cap well inside one face whose box is a few cells wide, the eroded field's height bounds SHALL take the base, the layer's change and the pinned term (GEN-187) from the reads themselves, each intersected with its earlier range (GEN-016, GEN-102, GEN-187): the C1 base read and the monotone layer read (GEN-188) at the points of fixed grids over the box, plus and minus the read's slope bound times the spacing; the pinned term square by square of fixed grids, the detail's noise bounds over a square less the interpolant at its corners. Every grid the box is narrow enough for SHALL be taken, so the bounds hold and nest (LOD-012). Another cap takes the earlier ranges.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-02 (S-Erosion-6 E4: tight LOD height bounds, owner 2026-12-02), ADR 0028 point 3, ADR 0074, GEN-102, GEN-187, LOD-008, LOD-012
+
+Detail:
+- the box is the cap's face coordinates widened by 2 per radian (`FACE_LIPSCHITZ`) in cells; interior means 3.5 cells of the layer from the face's edge, and 3 lattice cells at the low edge and 4 at the high edge for the bake (no cross-fade, no ghost, no clamp);
+- the grids are the multiples of a spacing in cells (not grids of the cap): the base 1/8, 1/32, 1/128 and 1/512 (a box of at most 12 spacings), the layer 1/8, 1/32 and 1/128, and for a box of at most 3 cells the range of the layer cells the reads lie between; the read's slope is at most 1.875 (base, per axis) times the largest difference of adjacent samples of its window, or `READ_SLOPE_FACTOR` 4 times the largest of two touching cells of the layer's window (a monotone cubic's slope is at most 2 times its segment's difference; the slope of the slopes' harmonic mean has partials summing to at most 1.6, peak 1.5908: 2 + 2 (4 / 27) 4 1.6 = 3.9);
+- the pinned term over a box that meets at most 2 x 2 layer cells and at most 8 squares of a grid of 1/8, 1/16, 1/32, 1/64 or 1/128 cell: per square the detail's range (the cap's amplitude intervals times the noise bounds over the cap that holds the square, radius `(pi / 4)(1 + w^2) sqrt(2) s / n`, `w` the tangent of the far corner's face angle) less the bilinear interpolant's extremes at the square's corners, the union over the squares, the grids' ranges intersected; the centre details are read as the field reads them (GEN-187); a box meeting 3 x 3 centres without squares takes the least and greatest centre of the interpolant;
+- the crease band's blend `(1 - s) a + s b` takes the extremes at the corners of the intervals of its share, the plain and the banded detail;
+- on the 4-region bench (TEST-184) the level-20 bound is 6 to 8.5 times the sampled range at the median where today's is 74 to 80 times.
+
+#### Scenario: Small caps
+- **WHEN** random caps of 1e-7 to 1e-3 rad, on face edges and at a cube corner too, are bounded over a synthetic bake and layer, each with caps inside it
+- **THEN** every sampled height lies in the bounds, the inner bounds lie in the outer's within `MONOTONE_SLACK_M`, and the median bound of a 6 m cap is under 5 m wide
+
+#### Scenario: The slope constants
+- **WHEN** the partials of the harmonic slope are swept and the cubic read's slope is taken over adversarial 4 x 4 stencils
+- **THEN** the partials sum to at most 1.6 and the slope is at most `READ_SLOPE_FACTOR` times the largest touching difference
+
 ### Requirement: GEN-112 The runtime read of the erosion layer
 `ErosionField::with_layer(layer, sea_level)` MAY add the stored layer (STRM-065) to a relief field; without the call the field is today's, bit for bit:
 - it switches the crease band of the bake on (GEN-109) and needs no relief channels (without them the base is the lattice read at `k` 1, `m` unread);

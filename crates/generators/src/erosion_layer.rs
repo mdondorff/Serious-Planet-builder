@@ -24,6 +24,21 @@ const MIN_NODE_CELLS: usize = 2;
 pub const EDGE_BLEND_CELLS: f64 = 2.0;
 /// A cap whose angular radius is at most this many cells takes its range from the cells below the blocks; a larger one from the blocks (its rim would be tens of thousands of nodes).
 const FINE_CAP_CELLS: f64 = 8.0;
+/// The most squares a side of a grid a cap's box may meet for [`ErosionLayer::cap_pieces`] (a square is 1 / this of the box's width at least).
+const PIECE_SQUARES: f64 = 8.0;
+/// The widest box of cell-centre coordinates, in cells, [`ErosionLayer::tight_range_over_cap`] and [`ErosionLayer::cap_stencil`] take a cap for.
+const TIGHT_BOX_CELLS: f64 = 3.0;
+/// The grid spacings, in cells, of the tight range: a box of at most [`TIGHT_GRID_POINTS`] spacings a side takes the grid of that spacing.
+const TIGHT_SPACINGS: [f64; 3] = [1.0 / 8.0, 1.0 / 32.0, 1.0 / 128.0];
+/// The widest box, in spacings, a grid takes.
+const TIGHT_GRID_POINTS: f64 = 12.0;
+/// Face coordinates per radian (`terrain.rs`).
+const FACE_LIPSCHITZ: f64 = 2.0;
+/// The sum of the absolute partial derivatives of [`harmonic_slope`] `(a, b)` over `a`, `b` of one sign, at most: with `r = a / b` they are `|phi'(r)|` and `|phi(r) - r phi'(r)|` for
+/// `phi(r) = 4 r^2 / ((r + 1)(r^2 + 1))`, whose sum peaks at 1.5908 (checked by a sweep in `tests/runtime_layer.rs`); rounded up.
+pub const HARMONIC_SLOPE_PARTIALS: f64 = 1.6;
+/// The largest slope of [`monotone_read`] per cell along an axis, in units of the largest difference of two touching cells of its stencils: `2 + 2 (4 / 27) 4 HARMONIC_SLOPE_PARTIALS` = 3.9, rounded up.
+pub const READ_SLOPE_FACTOR: f64 = 4.0;
 /// A cap that reaches more tiles than this takes the layer's global range (a coarse render tile; the pyramids of a hundred tiles are not read for it).
 pub const MAX_CAP_TILES: usize = 36;
 
@@ -185,6 +200,24 @@ pub trait LayerSource: Send + Sync {
     fn global_range(&self) -> (f64, f64);
     /// An identity of the layer's content (its key in the store, or a hash of a synthetic layer): the keys of a field that reads it follow it.
     fn id(&self) -> u64;
+}
+
+/// The cell centres a cap's reads of the pinned term's interpolant lie between ([`ErosionLayer::cap_stencil`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CapStencil {
+    /// The cell `(face, i, j)` and direction of each centre.
+    pub centres: Vec<((u8, u32, u32), Vec3)>,
+    /// With a box inside one cell of the interpolant: the weights of the first four centres at each corner of the box.
+    pub corners: Option<[[f64; 4]; 4]>,
+}
+
+/// A square of a fixed grid over a cap's box (see [`ErosionLayer::cap_pieces`]): the cap that holds it and the pin's interpolant weights at its corners.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CapPiece {
+    pub centre: Vec3,
+    pub radius: f64,
+    /// The weights of the centres of [`CapStencil::centres`] (at most 9; the rest 0) at each corner of the square.
+    pub corners: [[f64; 9]; 4],
 }
 
 /// The layer read at directions and over caps.
@@ -395,6 +428,224 @@ impl ErosionLayer {
             return Ok(Some((0.0, 0.0)));
         }
         Ok(Some((acc[0], acc[1])))
+    }
+
+    /// The box of cell-centre coordinates `(face, x_lo, x_hi, y_lo, y_hi)` that holds every read of a cap (`x` and `y` count cells from the first cell centre of `face`: the cell
+    /// `i` is at `x = i`), for a cap well inside one face (no cross-fade at a cube edge, no clamp at the face's border, at most [`TIGHT_BOX_CELLS`] cells a side). A face
+    /// coordinate changes by at most `FACE_LIPSCHITZ` per radian (`terrain.rs`: the gradient of `(4 / pi) atan(x / z)` has magnitude `(4 / pi) / sqrt(1 - y^2)`, at most 1.8 in the face), so
+    /// the box of a cap holds the box of a cap inside it.
+    fn interior_box(&self, centre: Vec3, angular_radius: f64) -> Option<(Face, f64, f64, f64, f64)> {
+        let n = self.src.grid().cells as f64;
+        if !(angular_radius.is_finite() && angular_radius >= 0.0)
+            || n < 8.0
+            || !(centre.x.is_finite() && centre.y.is_finite() && centre.z.is_finite())
+            || centre.length() == 0.0
+        {
+            return None;
+        }
+        let (face, s, t) = direction_to_face(&TangentWarp, centre);
+        // One rate for every cap, so that the box of a cap holds the box of a cap inside it (LOD-012): `FACE_LIPSCHITZ` face coordinates a radian, `n / 2` cells a face coordinate.
+        let rho = 0.5 * self.box_width(angular_radius);
+        let (rho_x, rho_y) = (rho, rho);
+        if self.box_width(angular_radius) > TIGHT_BOX_CELLS {
+            return None;
+        }
+        let (xc, yc) = ((s + 1.0) * 0.5 * n - 0.5, (t + 1.0) * 0.5 * n - 0.5);
+        let (x_lo, x_hi, y_lo, y_hi) = (xc - rho_x, xc + rho_x, yc - rho_y, yc + rho_y);
+        // `x + 0.5` is the distance from the face's edge: past the cross-fade and the stencil's cells (one below, two above) inside the face.
+        let edge = EDGE_BLEND_CELLS + 1.5;
+        if x_lo + 0.5 < edge || y_lo + 0.5 < edge || x_hi + 0.5 > n - edge || y_hi + 0.5 > n - edge {
+            return None;
+        }
+        Some((face, x_lo, x_hi, y_lo, y_hi))
+    }
+
+    /// The width of the box of a cap, in cells, from the cap alone (a difference of the box's computed edges would round with the centre's coordinates, and the grids a box is narrow enough for
+    /// must follow the cap's size exactly, LOD-012).
+    fn box_width(&self, angular_radius: f64) -> f64 {
+        let n = self.src.grid().cells as f64;
+        let r = angular_radius * (1.0 + 1e-9) + 1e-12;
+        2.0 * (0.5 * n * FACE_LIPSCHITZ * r * (1.0 + 1e-9) + 1e-9)
+    }
+
+    /// The change of the cells `[i0, i1] x [j0, j1]` of `face` (row-major, `j` the row), a cell of a tile the layer does not hold being 0.
+    fn cell_window(&self, face: Face, (i0, j0, i1, j1): (i64, i64, i64, i64)) -> Result<Vec<f64>, String> {
+        let g = self.src.grid();
+        let mut held: Vec<HeldTile> = Vec::with_capacity(4);
+        let mut out = Vec::with_capacity(((i1 - i0 + 1) * (j1 - j0 + 1)) as usize);
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let (a, b) = (i as usize, j as usize);
+                let key = ((a / g.tile) as u32, (b / g.tile) as u32);
+                let pos = match held.iter().position(|(k, _)| *k == key) {
+                    Some(p) => p,
+                    None => {
+                        held.push((key, self.src.tile(face, key.0, key.1)?));
+                        held.len() - 1
+                    }
+                };
+                out.push(held[pos].1.as_ref().map_or(0.0, |tile| f64::from(tile.cell(a % g.tile, b % g.tile))));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The range that holds the change at every direction within `angular_radius` of `centre`, tighter than [`ErosionLayer::range_over_cap`] for a cap that lies well inside a face and
+    /// spans few cells (`None` otherwise: the caller takes `range_over_cap`). Two bounds, the narrower of them:
+    /// - the range of the cells the cap's reads lie between (the read stays within the range of the four cells that surround its point), no cells beyond them;
+    /// - the read taken at a grid over the cap's box, plus and minus the read's slope times the grid's half spacing. Along an axis the read is a monotone cubic of the rows' monotone
+    ///   cubics ([`monotone_read`]). A segment's cubic has the slopes `m1`, `m2` of [`harmonic_slope`], each between 0 and `2 d` for the segment's difference `d` and of its sign, so its
+    ///   derivative, affine in `(m1, m2)`, is at most `2 |d|` (its corners: `6 t (1 - t) d`, `2 (1 - t) d`, `2 t d`, `(6 t^2 - 6 t + 2) d`). The slope across the rows is then at most `2 D`, `D`
+    ///   the largest difference between two cells that touch (also at a corner). Along the rows the rows' own slopes are at most `2 D`, a slope's change at most `4 D` of the two it
+    ///   takes the difference of, the slope function's partial derivatives sum to at most [`HARMONIC_SLOPE_PARTIALS`], and the Hermite weights of a slope are at most `4 / 27`: in all
+    ///   `2 D + 2 (4 / 27) 4 D HARMONIC_SLOPE_PARTIALS`, at most [`READ_SLOPE_FACTOR`] `D` (the face's edge blend is not in the box).
+    pub fn tight_range_over_cap(&self, centre: Vec3, angular_radius: f64) -> Result<Option<(f64, f64)>, String> {
+        let Some((face, x_lo, x_hi, y_lo, y_hi)) = self.interior_box(centre, angular_radius) else {
+            return Ok(None);
+        };
+        let (ia, ib, ja, jb) = (libm::floor(x_lo) as i64, libm::floor(x_hi) as i64, libm::floor(y_lo) as i64, libm::floor(y_hi) as i64);
+        // The stencil of a point reaches one cell below its cell and two above, and a grid point just outside the box can lie one cell beyond it.
+        let width = self.box_width(angular_radius);
+        let (w0i, w0j, w1i, w1j) = (ia - 2, ja - 2, ib + 3, jb + 3);
+        let ww = (w1i - w0i + 1) as usize;
+        let vals = self.cell_window(face, (w0i, w0j, w1i, w1j))?;
+        let at = |i: i64, j: i64| vals[(j - w0j) as usize * ww + (i - w0i) as usize];
+        // The cells the reads lie between.
+        let (mut hull_lo, mut hull_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for j in ja..=jb + 1 {
+            for i in ia..=ib + 1 {
+                hull_lo = hull_lo.min(at(i, j));
+                hull_hi = hull_hi.max(at(i, j));
+            }
+        }
+        // The largest difference between two cells that touch, over every cell of the stencils.
+        let mut d = 0.0f64;
+        for j in w0j..=w1j {
+            for i in w0i..=w1i {
+                let v = at(i, j);
+                if i < w1i {
+                    d = d.max((at(i + 1, j) - v).abs());
+                }
+                if j < w1j {
+                    d = d.max((at(i, j + 1) - v).abs());
+                    if i < w1i {
+                        d = d.max((at(i + 1, j + 1) - v).abs());
+                    }
+                    if i > w0i {
+                        d = d.max((at(i - 1, j + 1) - v).abs());
+                    }
+                }
+            }
+        }
+        let scale = vals.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let pad = 1e-9 + 1e-9 * scale;
+        // Each grid whose spacing the box is narrow enough for, and the cells' own range: every one is sound and nests with the cap (LOD-012), so their intersection does. The grids are the
+        // multiples of the spacing (the cells' lattice refined), not grids of the cap: the points of a cap are among those of a cap that holds it.
+        let (mut lo, mut hi) = (hull_lo - pad, hull_hi + pad);
+        for h in TIGHT_SPACINGS {
+            if width > TIGHT_GRID_POINTS * h {
+                continue;
+            }
+            let (kx0, kx1, ky0, ky1) =
+                (libm::floor(x_lo / h) as i64, libm::ceil(x_hi / h) as i64, libm::floor(y_lo / h) as i64, libm::ceil(y_hi / h) as i64);
+            let (mut g_lo, mut g_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for ky in ky0..=ky1 {
+                let y = ky as f64 * h;
+                let j = libm::floor(y) as i64;
+                for kx in kx0..=kx1 {
+                    let x = kx as f64 * h;
+                    let i = libm::floor(x) as i64;
+                    let mut p = [[0.0; 4]; 4];
+                    for (dj, row) in p.iter_mut().enumerate() {
+                        for (di, v) in row.iter_mut().enumerate() {
+                            *v = at(i - 1 + di as i64, j - 1 + dj as i64);
+                        }
+                    }
+                    let f = monotone_read(p, x - i as f64, y - j as f64);
+                    g_lo = g_lo.min(f);
+                    g_hi = g_hi.max(f);
+                }
+            }
+            // Every point of the box has a grid point within half a spacing along each axis.
+            let slack = READ_SLOPE_FACTOR * d * h * (1.0 + 1e-9);
+            lo = lo.max(g_lo - slack - pad);
+            hi = hi.min(g_hi + slack + pad);
+        }
+        Ok(Some((lo, hi)))
+    }
+
+    /// The cell centres a cap's reads of the stencil's bilinear interpolant lie between (GEN-187, the pinned term's `I`), for a cap well inside a face spanning few cells; `None` otherwise.
+    /// `corners` is the weights of the four centres `(i, j)`, `(i + 1, j)`, `(i, j + 1)`, `(i + 1, j + 1)` at each corner of the cap's box when the box lies in one cell of the interpolant
+    /// (a bilinear function takes its extremes over a box at the box's corners); without it the interpolant lies between the least and the greatest of the centres.
+    pub fn cap_stencil(&self, centre: Vec3, angular_radius: f64) -> Option<CapStencil> {
+        let (face, x_lo, x_hi, y_lo, y_hi) = self.interior_box(centre, angular_radius)?;
+        let n = self.src.grid().cells as f64;
+        let (ia, ib, ja, jb) = (libm::floor(x_lo) as i64, libm::floor(x_hi) as i64, libm::floor(y_lo) as i64, libm::floor(y_hi) as i64);
+        if ib - ia > 1 || jb - ja > 1 {
+            return None;
+        }
+        let one_cell = ia == ib && ja == jb;
+        let (i1, j1) = if one_cell { (ia + 1, ja + 1) } else { (ib + 1, jb + 1) };
+        let centres: Vec<((u8, u32, u32), Vec3)> = (ja..=j1)
+            .flat_map(|j| (ia..=i1).map(move |i| (i, j)))
+            .map(|(i, j)| {
+                let dir = face_to_direction(&TangentWarp, face, 2.0 * (i as f64 + 0.5) / n - 1.0, 2.0 * (j as f64 + 0.5) / n - 1.0);
+                ((face.0, i as u32, j as u32), dir)
+            })
+            .collect();
+        let corners = one_cell.then(|| {
+            let mut w = [[0.0; 4]; 4];
+            for (c, (x, y)) in [(x_lo, y_lo), (x_hi, y_lo), (x_lo, y_hi), (x_hi, y_hi)].into_iter().enumerate() {
+                let (fx, fy) = (x - ia as f64, y - ja as f64);
+                w[c] = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
+            }
+            w
+        });
+        Some(CapStencil { centres, corners })
+    }
+
+    /// The squares of side `spacing` cells of the grid of multiples of `spacing` (a power of two at most 1, so no square crosses a cell line) that a cap's box meets, each as the cap that holds
+    /// it and the weights of the pin's centres at its corners, for a box of at most `PIECE_SQUARES` squares wide that meets at most 2 x 2 cells of the interpolant; `None` otherwise. The cap of a square
+    /// holds it: a point of the square is within half its diagonal, in face coordinates, of its centre, and an angle is at most `(pi / 4) (1 + w^2)` times a displacement of face coordinates,
+    /// `w` the larger of `tan (pi s / 4)` and `tan (pi t / 4)` at the square's far corner (the gnomonic map's two singular values are at most 1, and `d tan(pi s / 4) / ds = (pi / 4)(1 + tan^2)`).
+    pub fn cap_pieces(&self, centre: Vec3, angular_radius: f64, spacing: f64) -> Option<(Vec<CapPiece>, CapStencil)> {
+        if self.box_width(angular_radius) > PIECE_SQUARES * spacing {
+            return None;
+        }
+        let stencil = self.cap_stencil(centre, angular_radius)?;
+        let (face, x_lo, x_hi, y_lo, y_hi) = self.interior_box(centre, angular_radius)?;
+        let n = self.src.grid().cells as f64;
+        let (ia, ja) = (libm::floor(x_lo), libm::floor(y_lo));
+        // the centres are the block of cells from `(ia, ja)`, a row at a time
+        let width = libm::floor(x_hi) - ia + 2.0;
+        let (kx0, kx1) = (libm::floor(x_lo / spacing) as i64, libm::floor(x_hi / spacing) as i64);
+        let (ky0, ky1) = (libm::floor(y_lo / spacing) as i64, libm::floor(y_hi / spacing) as i64);
+        let to_face = |x: f64| 2.0 * (x + 0.5) / n - 1.0;
+        let mut pieces = Vec::with_capacity(((kx1 - kx0 + 1) * (ky1 - ky0 + 1)) as usize);
+        for ky in ky0..=ky1 {
+            for kx in kx0..=kx1 {
+                let (xa, xb, ya, yb) = (kx as f64 * spacing, (kx + 1) as f64 * spacing, ky as f64 * spacing, (ky + 1) as f64 * spacing);
+                let (xc, yc) = (0.5 * (xa + xb), 0.5 * (ya + yb));
+                let dir = face_to_direction(&TangentWarp, face, to_face(xc), to_face(yc));
+                let far = |a: f64, b: f64| to_face(a).abs().max(to_face(b).abs());
+                let w = libm::tan(core::f64::consts::FRAC_PI_4 * far(xa, xb).max(far(ya, yb)).min(1.0));
+                let radius =
+                    core::f64::consts::FRAC_PI_4 * (1.0 + w * w) * (core::f64::consts::SQRT_2 * spacing / n) * (1.0 + 1e-9) + 1e-12;
+                // the square lies in the cell of its lower corner (a square does not cross a cell line)
+                let (ci, cj) = (libm::floor(xa) - ia, libm::floor(ya) - ja);
+                let at = (cj * width + ci) as usize;
+                let mut corners = [[0.0; 9]; 4];
+                for (c, (x, y)) in [(xa, ya), (xb, ya), (xa, yb), (xb, yb)].into_iter().enumerate() {
+                    let (fx, fy) = (x - ia - ci, y - ja - cj);
+                    let w = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
+                    for (k, off) in [0, 1, width as usize, width as usize + 1].into_iter().enumerate() {
+                        corners[c][at + off] = w[k];
+                    }
+                }
+                pieces.push(CapPiece { centre: dir, radius, corners });
+            }
+        }
+        Some((pieces, stencil))
     }
 
     /// Whether a cap of `radius` around `centre` can reach face `face` (the face's corners are 54.74 degrees from its normal).
