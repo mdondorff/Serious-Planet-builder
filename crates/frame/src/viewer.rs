@@ -139,6 +139,8 @@ pub enum Command {
     /// F9: write the camera path of the last minute and the repro bundle of this frame (VIEW-024). Changes nothing in the viewer; the window
     /// takes the request with [`ViewerState::take_repro_request`].
     SaveRepro,
+    /// F2: the debug overlay (the variant label, the build, the frame statistics; VIEW-085), on at the start.
+    ToggleDebugOverlay,
     Quit,
 }
 
@@ -305,6 +307,8 @@ pub struct ViewerState {
     /// The scale references are asked for (VIEW-050): the window drops them where the camera is when this turns on and removes them when it
     /// turns off. Off at the start.
     pub scale_refs: bool,
+    /// The debug overlay of the variant label, the build and the frame statistics is drawn (VIEW-085); on at the start, F2 toggles it.
+    pub debug_overlay: bool,
     /// What the climate views show (VIEW-053): the climate (`None`, at the start), the global coupled run's heights or its drainage area. The window
     /// hands it to the world, which re-keys the tiles; K cycles it.
     pub coupled_lens: Option<planet_generators::coupled::CoupledLens>,
@@ -339,6 +343,7 @@ impl ViewerState {
             ground_detail: crate::look::materials::GroundDetailMode::default(),
             look_choice: crate::look::materials::LookChoice::default(),
             scale_refs: false,
+            debug_overlay: true,
             coupled_lens: None,
             globe: None,
             radius_m: planet_core::EARTH_RADIUS_M,
@@ -419,6 +424,7 @@ impl ViewerState {
             Command::CycleGroundDetail => self.ground_detail = self.ground_detail.next(),
             Command::CycleLook => self.look_choice = self.look_choice.next(),
             Command::ToggleScaleRefs => self.scale_refs = !self.scale_refs,
+            Command::ToggleDebugOverlay => self.debug_overlay = !self.debug_overlay,
             Command::CycleCoupledLens => {
                 use planet_generators::coupled::CoupledLens::{Area, Height};
                 self.coupled_lens = match self.coupled_lens {
@@ -670,26 +676,42 @@ pub struct TitleInfo {
     pub readiness: Readiness,
 }
 
-pub fn title(i: &TitleInfo) -> String {
-    let gpu = i.gpu_ms.map_or("gpu n/a".to_string(), |g| format!("gpu {g:.2} ms"));
-    let camera = if i.free {
+/// The camera part of the title: free, or the flight's time and whether it is paused.
+fn camera_text(i: &TitleInfo) -> String {
+    if i.free {
         "free camera".to_string()
     } else if i.paused {
         format!("flight {:.1} s (paused)", i.flight_s)
     } else {
         format!("flight {:.1} s", i.flight_s)
-    };
+    }
+}
+
+/// The view part of the title: the view's name and the exposure of a lit frame.
+fn view_text(i: &TitleInfo) -> String {
     let exposure = i.exposure.map_or(String::new(), |e| format!(" | {}", exposure_text(&e)));
-    let alt = if i.altitude_m >= 10_000.0 { format!("{:.0} km", i.altitude_m / 1000.0) } else { format!("{:.1} m", i.altitude_m) };
+    format!("{}{exposure}", i.view)
+}
+
+pub fn title(i: &TitleInfo) -> String {
+    let gpu = i.gpu_ms.map_or("gpu n/a".to_string(), |g| format!("gpu {g:.2} ms"));
+    let alt = crate::overlay::altitude_text(i.altitude_m);
     format!(
-        "planet | {:.0} fps | cpu {:.2} ms | {gpu} | vsync {} ({}) | {}{exposure} | {camera} | alt {alt} | {}",
+        "planet | {:.0} fps | cpu {:.2} ms | {gpu} | vsync {} ({}) | {} | {} | alt {alt} | {}",
         i.fps,
         i.cpu_ms,
         if i.vsync { "on" } else { "off" },
         i.present_mode,
-        i.view,
+        view_text(i),
+        camera_text(i),
         i.readiness.summary()
     )
+}
+
+/// What the title carried besides the frame statistics, the altitude and the readiness (VIEW-085): the presentation, the view and its
+/// exposure, the camera. The debug overlay shows it with them.
+pub fn title_status(i: &TitleInfo) -> String {
+    format!("vsync {} ({}) | {} | {}", if i.vsync { "on" } else { "off" }, i.present_mode, view_text(i), camera_text(i))
 }
 
 // -------------------------------------------------------------------------------------------------------------------------
@@ -1240,6 +1262,30 @@ mod tests {
         assert!((r.fps - 10.0).abs() < 1e-9);
     }
 
+    // spec: VIEW-085, TEST-186
+    #[test]
+    fn the_title_status_is_what_the_title_carries_besides_the_statistics_the_altitude_and_the_readiness() {
+        let i = TitleInfo {
+            fps: 60.0,
+            cpu_ms: 4.0,
+            gpu_ms: None,
+            vsync: true,
+            present_mode: "Fifo".into(),
+            view: "lit".into(),
+            free: true,
+            paused: false,
+            flight_s: 1.0,
+            altitude_m: 10.0,
+            exposure: Some(ExposureReading { ev100: 12.0, target_ev100: 14.0 }),
+            readiness: Readiness::default(),
+        };
+        let status = title_status(&i);
+        assert_eq!(status, format!("vsync on (Fifo) | lit | {} | free camera", exposure_text(&i.exposure.unwrap())));
+        // The title is the statistics, the status, the altitude and the readiness, in that order: nothing is lost by the split.
+        let t = title(&i);
+        assert!(t.contains(&status.replace(" | free camera", "")) && t.contains("free camera") && t.contains("alt 10.0 m"), "{t}");
+    }
+
     // spec: VIEW-003
     #[test]
     fn the_title_shows_the_rate_the_times_the_state_and_the_readiness() {
@@ -1466,6 +1512,24 @@ mod tests {
         v.command(Command::ToggleScaleRefs, 20, &c);
         assert!(!v.scale_refs, "the second press takes them away");
         for word in ["F7", "scale references"] {
+            assert!(KEYS_HELP.contains(word), "the help names {word}: {}", *KEYS_HELP);
+        }
+    }
+
+    // spec: VIEW-085, TEST-186
+    #[test]
+    fn f2_toggles_the_debug_overlay_and_nothing_else_and_the_help_names_it() {
+        let c = camera_for_tests();
+        let mut v = ViewerState::new(0, 3, 0, true).with_lit(true);
+        assert!(v.debug_overlay, "on at the start");
+        let (lit, overlay, scale_refs, paused) = (v.lit, v.overlay, v.scale_refs, v.clock.is_paused());
+        assert!(!v.command(Command::ToggleDebugOverlay, 10, &c), "F2 does not quit");
+        assert!(!v.debug_overlay);
+        assert_eq!((v.lit, v.overlay, v.scale_refs, v.clock.is_paused()), (lit, overlay, scale_refs, paused), "no other switch moves");
+        assert!(!v.take_repro_request(), "F2 asks for no capture");
+        v.command(Command::ToggleDebugOverlay, 20, &c);
+        assert!(v.debug_overlay, "the second press shows it again");
+        for word in ["F2", "debug overlay"] {
             assert!(KEYS_HELP.contains(word), "the help names {word}: {}", *KEYS_HELP);
         }
     }
