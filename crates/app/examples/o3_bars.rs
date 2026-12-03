@@ -185,6 +185,33 @@ fn main() {
         );
     }
 
+    // a viewer-like tile batch: 129 x 129 points over `TILE_CELLS` cells, in tiles side by side (the time of the first and of the next, on 1 thread and on N)
+    if std::env::var("O3_TILES").is_ok() {
+        let cells_per_tile = 24.0;
+        let (ccx, ccy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+        for t in 0..4 {
+            let (ox, oy) = (ccx + (t % 2) as f64 * cells_per_tile, ccy + (t / 2) as f64 * cells_per_tile);
+            let dirs: Vec<Vec3> = (0..129 * 129).map(|k| dir_of(face, n, ox + (k % 129) as f64 * cells_per_tile / 128.0, oy + (k / 129) as f64 * cells_per_tile / 128.0)).collect();
+            let th = if t < 2 { 1usize } else { threads };
+            let started = Instant::now();
+            let h = field.heights_threaded_until(&dirs, &|| false, &th);
+            println!("tile {t} on {th} threads: {:.0} ms (first height {:.3})", started.elapsed().as_secs_f64() * 1e3, h[0]);
+        }
+    }
+
+    if std::env::var("O3_TILES").is_ok() {
+        let (ccx, ccy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+        for km in [1.2f64, 5.0, 20.0, 80.0] {
+            let r = km * 1000.0 / 6.4e6;
+            let started = Instant::now();
+            let mut last = (0.0, 0.0);
+            for k in 0..20 {
+                last = field.height_bounds(dir_of(face, n, ccx + k as f64 * 3.0, ccy), r);
+            }
+            println!("bounds cap {km} km: {:.1} ms per call ({:.1}, {:.1})", started.elapsed().as_secs_f64() * 1e3 / 20.0, last.0, last.1);
+        }
+    }
+
     // the seams: pairs 1e-9 rad apart across the first L tile edge inside the region (the line i = (ti0 + 1) * tile), along 64 samples
     let edge_i = ((ti0 + ti1) / 2 + 1) as f64 * tile as f64;
     let ncells = n as f64;

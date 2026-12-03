@@ -763,6 +763,11 @@ pub trait LatticeSource: Sync {
     fn records_reads(&self) -> bool {
         false
     }
+    /// SPIKE-149: whether `key` is new to this recording source (true on the first call, false after): a footprint that is the same for many directions (a window of cells around a layer
+    /// cell) is recorded once. A source that does not record answers true always, so the caller records.
+    fn first_anchor(&self, _key: u64) -> bool {
+        true
+    }
     /// The class source the bake behind this source sampled (GEN-115), or none for the legacy generator's bake. A stored result made from the source (the coupled run, the coarse horizon)
     /// is keyed through a world that carries it, so a result of one field source is never read as another's (STRM-073).
     fn class_source(&self) -> Option<Arc<crate::bake::inputs::BakeInputs>> {
@@ -807,6 +812,10 @@ impl LatticeSource for ScaledLattice<'_> {
 
     fn records_reads(&self) -> bool {
         self.inner.records_reads()
+    }
+
+    fn first_anchor(&self, key: u64) -> bool {
+        self.inner.first_anchor(key)
     }
 }
 
@@ -1161,6 +1170,7 @@ fn cell_key(face: u8, i: u32, j: u32) -> u64 {
 struct Gather {
     res: u32,
     seen: Mutex<Vec<u64>>,
+    anchors: Mutex<std::collections::HashSet<u64>>,
 }
 
 impl LatticeSource for Gather {
@@ -1169,6 +1179,9 @@ impl LatticeSource for Gather {
     }
     fn records_reads(&self) -> bool {
         true
+    }
+    fn first_anchor(&self, key: u64) -> bool {
+        self.anchors.lock().expect("gather mutex").insert(key)
     }
     fn at(&self, face: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
         self.seen.lock().expect("gather mutex").push(cell_key(face.0, i, j));
@@ -1217,7 +1230,7 @@ fn footprint_by_block(
             Hinted::Done(mut keys) => {
                 // The reads of `extra` (a tile's climate) join the hinted ones, taken exactly.
                 if let Some(extra) = extra {
-                    let gather = Gather { res: src.res(), seen: Mutex::new(Vec::new()) };
+                    let gather = Gather { res: src.res(), seen: Mutex::new(Vec::new()), anchors: Mutex::new(Default::default()) };
                     extra(&gather);
                     keys.extend(gather.seen.into_inner().expect("gather mutex"));
                 }
@@ -1228,7 +1241,7 @@ fn footprint_by_block(
         }
     }
     let (res, bc) = (src.res(), src.block_cells());
-    let gather = Gather { res, seen: Mutex::new(Vec::new()) };
+    let gather = Gather { res, seen: Mutex::new(Vec::new()), anchors: Mutex::new(Default::default()) };
     for (k, &d) in dirs.iter().enumerate() {
         if k % 64 == 0 && stop() {
             return None;

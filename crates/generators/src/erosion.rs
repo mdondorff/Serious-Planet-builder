@@ -32,9 +32,16 @@ thread_local! {
     static PIN_MEMO: std::cell::RefCell<PinMemo> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
 }
 
-thread_local! {
-    /// SPIKE-149: the water halo's per-cell memo of this thread (see [`ErosionField::water_weight`]).
-    static WATER: std::cell::RefCell<WaterMemo> = std::cell::RefCell::new(WaterMemo::default());
+/// SPIKE-149: the water halo's per-cell memo, shared by the threads in shards by cell (see [`ErosionField::water_weight`]): a weight is a pure function of the cell, so every thread
+/// reads the value the first one made, bit for bit, and a cell is computed once.
+static WATER: std::sync::LazyLock<Vec<std::sync::Mutex<WaterMemo>>> =
+    std::sync::LazyLock::new(|| (0..WATER_SHARDS).map(|_| std::sync::Mutex::new(WaterMemo::default())).collect());
+const WATER_SHARDS: usize = 64;
+
+/// Runs `f` on the shard of the water memo that holds the cell `key`.
+fn water_with<R>(key: (u8, i32, i32), f: impl FnOnce(&mut WaterMemo) -> R) -> R {
+    let h = (u64::from(key.0).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (key.1 as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f) ^ (key.2 as u64).wrapping_mul(0x1656_67b1_9e37_79f9)) >> 20;
+    f(&mut WATER[(h as usize) % WATER_SHARDS].lock().expect("the water memo"))
 }
 
 /// The water memo: valid for one field id and one lake-mask epoch.
@@ -46,10 +53,12 @@ struct WaterMemo {
     elevation: std::collections::HashMap<(u8, i32, i32), f32>,
 }
 
-/// The most cells a thread keeps in each water memo before it starts over.
-const WATER_MEMO_CAP: usize = 1 << 21;
+/// The most cells a shard keeps in each water memo before it starts over.
+const WATER_MEMO_CAP: usize = 1 << 16;
 /// A cell whose ground stands this far above the sea has no ocean within the halo's search (the ocean's wetness is not searched from it).
 const OCEAN_SKIP_M: f64 = 2500.0;
+/// A cell whose centre stands this far above the sea is dry at its quarter points too (they are not read).
+const QUARTER_MARGIN_M: f64 = 80.0;
 
 /// The field's id and the detail at the cells `(face, i, j)` of its centres.
 type PinMemo = (u64, std::collections::HashMap<(u8, u32, u32), f64>);
@@ -705,11 +714,15 @@ impl ErosionField<'_> {
         j: i64,
         cached: bool,
     ) -> f64 {
+        let t_weight = crate::o3::stats::on().then(|| {
+            crate::o3::stats::start();
+            std::time::Instant::now()
+        });
         let key = (face.0, i as i32, j as i32);
         // keyed by the field's content (its inputs hash: the layer, the sea, the versions and the levers), not by the instance: the viewer builds a field per tile job, and the weights are a pure function of both
         let memo_key = (self.inputs, crate::o3::lake_epoch());
-        let hit = WATER.with(|m| {
-            let m = m.borrow();
+        let hit = water_with(key, |m| {
+            let m = &*m;
             if m.key == memo_key {
                 m.weight.get(&key).copied()
             } else {
@@ -722,8 +735,8 @@ impl ErosionField<'_> {
         // the elevation of a cell's centre (memoised), and the wetness of a cell: lake of the mask, or ground at or under the sea at its centre
         let centre_elevation = |a: i64, b: i64, this: &Self| -> f64 {
             let k = (face.0, a as i32, b as i32);
-            if let Some(v) = WATER.with(|m| {
-                let m = m.borrow();
+            if let Some(v) = water_with(k, |m| {
+                let m = &*m;
                 if m.key == memo_key {
                     m.elevation.get(&k).copied()
                 } else {
@@ -736,6 +749,29 @@ impl ErosionField<'_> {
             // The ocean is where main's surface (the stored change and the detail included) stands at or under the sea: the viewer's water is the final ground's. A cell is wet when its centre or
             // any of the four points at a quarter cell from it (the half-cell sample grid of the bars) is: the lowest of the five is kept.
             let mut v = f64::INFINITY;
+            // a cell whose base and stored change stand well above the sea (more than the detail of the ground there, twice over, and a margin for the base's variation across the cell) is dry
+            // at all five points: its elevation is that cheap estimate (a pure function of the cell), and the five full reads are made for the cells near the sea only
+            {
+                let d = planet_core::cube::face_to_direction(&TangentWarp, face, 2.0 * (a as f64 + 0.5) / n as f64 - 1.0, 2.0 * (b as f64 + 0.5) / n as f64 - 1.0);
+                if let Some((layer, _)) = &this.layer {
+                    let e0 = this.base_via_c(src, d, cached);
+                    if let Ok(ch) = layer.change_main(d) {
+                        let est = e0 + crate::erosion_layer::coast_fade(e0, sea) * ch;
+                        let margin = 3.0 * crate::terrain::detail_amplitude_m(e0.max(est)) + 60.0;
+                        if est > sea + margin {
+                            let est = f64::from(est as f32);
+                            water_with(k, |m| {
+                                let m = &mut *m;
+                                if m.key != memo_key || m.elevation.len() >= WATER_MEMO_CAP {
+                                    *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
+                                }
+                                m.elevation.insert(k, est as f32);
+                            });
+                            return est;
+                        }
+                    }
+                }
+            }
             for (qa, qb) in [(0.0, 0.0), (-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)] {
                 let d = planet_core::cube::face_to_direction(
                     &TangentWarp,
@@ -743,11 +779,20 @@ impl ErosionField<'_> {
                     2.0 * (a as f64 + 0.5 + qa) / n as f64 - 1.0,
                     2.0 * (b as f64 + 0.5 + qb) / n as f64 - 1.0,
                 );
+                let t = crate::o3::stats::on().then(std::time::Instant::now);
                 let hh = f64::from(this.height_lv(src, d, cached, false) as f32);
+                if let Some(t) = t {
+                    crate::o3::stats::ELEV.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    crate::o3::stats::ELEV_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+                }
                 v = v.min(hh);
+                // a centre that stands well above the sea has no quarter point under it (the ground changes by its slope over a quarter cell, 25 m, and the detail's variation there): a pure function of the cell
+                if v > sea + QUARTER_MARGIN_M {
+                    break;
+                }
             }
-            WATER.with(|m| {
-                let mut m = m.borrow_mut();
+            water_with(k, |m| {
+                let m = &mut *m;
                 if m.key != memo_key || m.elevation.len() >= WATER_MEMO_CAP {
                     *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
                 }
@@ -760,8 +805,8 @@ impl ErosionField<'_> {
                 return false;
             }
             let k = (face.0, a as i32, b as i32);
-            if let Some(v) = WATER.with(|m| {
-                let m = m.borrow();
+            if let Some(v) = water_with(k, |m| {
+                let m = &*m;
                 if m.key == memo_key {
                     m.wet.get(&k).copied()
                 } else {
@@ -770,15 +815,20 @@ impl ErosionField<'_> {
             }) {
                 return v;
             }
+            let t = crate::o3::stats::on().then(std::time::Instant::now);
             let lake = lakes.is_some_and(|l| matches!(l.lake_at(face, a, b), Ok(Some(_))));
+            if let Some(t) = t {
+                crate::o3::stats::LAKE_AT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                crate::o3::stats::LAKE_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
             // a cell whose centre stands high above the sea is not searched for ocean (a pure function of the cell)
             let ocean = !lake && {
                 let el = centre_elevation(a, b, self);
                 el.is_finite() && el <= sea
             };
             let v = lake || ocean;
-            WATER.with(|m| {
-                let mut m = m.borrow_mut();
+            water_with(k, |m| {
+                let m = &mut *m;
                 if m.key != memo_key || m.wet.len() >= WATER_MEMO_CAP {
                     *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
                 }
@@ -797,13 +847,17 @@ impl ErosionField<'_> {
         } else {
             crate::o3::cell_weight(&mut wet, i, j)
         };
-        WATER.with(|m| {
-            let mut m = m.borrow_mut();
+        water_with(key, |m| {
+            let m = &mut *m;
             if m.key != memo_key || m.weight.len() >= WATER_MEMO_CAP {
                 *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
             }
             m.weight.insert(key, w as f32);
         });
+        if let Some(t) = t_weight {
+            crate::o3::stats::WEIGHTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::o3::stats::WEIGHT_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
         f64::from(w as f32)
     }
 
@@ -886,22 +940,32 @@ impl ErosionField<'_> {
             }
         }
         if let (false, Some((layer, _))) = (o3.is_off(), &self.layer) {
-            let (t1, t2) = dir.tangent_basis();
-            // the halo's search reaches `HALO_SEARCH_CELLS + 1.5` layer cells from the point
-            // the halo reads main's surface at cell centres (the base, its gradient stencil of SLOPE_CELLS and the pin's centres): 10 lattice cells beyond the search disc
-            let lattice_m = self.radius_m * core::f64::consts::FRAC_PI_2 / f64::from(self.src.res().max(1));
-            let reach_m = 1.5 * (crate::o3::HALO_SEARCH_CELLS as f64 + 1.5) * self.radius_m * core::f64::consts::FRAC_PI_2
-                / layer.cells() as f64
-                + 8.0 * lattice_m;
-            // a grid of reads over the disc, spaced at 0.7 of a lattice cell, so that every lattice cell the halo's cell-centre reads touch has a stencil in the footprint
-            // (a C1 read has a 4 x 4 stencil: reads 2.5 lattice cells apart leave no lattice cell uncovered; a bilinear read has 2 x 2: 0.7)
-            let step_m = if self.c1 { 1.5 } else { 0.7 } * lattice_m;
-            let n = ((reach_m / step_m).ceil() as i64).clamp(1, 64);
-            for a in -n..=n {
-                for b in -n..=n {
-                    let (x, y) = (a as f64 * step_m, b as f64 * step_m);
-                    if x * x + y * y <= reach_m * reach_m {
-                        self.base_via(g, (dir + (t1 * x + t2 * y) * (1.0 / self.radius_m)).normalized());
+            // the halo's weights of a point are those of the four layer cells around it: the reads are made once per layer cell (the anchor, the middle of the four centres) with a reach
+            // that holds every point of the cell; a point near a cube edge (a stencil of more cells) is taken on its own
+            let stencil = layer.centres_around(dir);
+            let (anchor_dir, anchor_key, slack_cells) = if stencil.cells.len() == 4 {
+                let (f, i, j) = stencil.cells[0];
+                ((stencil.centres[0].0 + stencil.centres[3].0).normalized(), Some(u64::from(f) << 40 | u64::from(i) << 20 | u64::from(j)), 1.0)
+            } else {
+                (dir, None, 0.0)
+            };
+            if anchor_key.map_or(true, |k| g.first_anchor(k)) {
+                let (t1, t2) = anchor_dir.tangent_basis();
+                // the halo's search reaches `HALO_SEARCH_CELLS + 1.5` layer cells from the point
+                // the halo reads main's surface at cell centres (the base, its gradient stencil of SLOPE_CELLS and the pin's centres): 10 lattice cells beyond the search disc
+                let lattice_m = self.radius_m * core::f64::consts::FRAC_PI_2 / f64::from(self.src.res().max(1));
+                let layer_m = self.radius_m * core::f64::consts::FRAC_PI_2 / layer.cells() as f64;
+                let reach_m = 1.5 * (crate::o3::HALO_SEARCH_CELLS as f64 + 1.5 + slack_cells) * layer_m + 8.0 * lattice_m;
+                // a grid of reads over the disc, spaced at 0.7 of a lattice cell, so that every lattice cell the halo's cell-centre reads touch has a stencil in the footprint
+                // (a C1 read has a 4 x 4 stencil: reads 2.5 lattice cells apart leave no lattice cell uncovered; a bilinear read has 2 x 2: 0.7)
+                let step_m = if self.c1 { 1.5 } else { 0.7 } * lattice_m;
+                let n = ((reach_m / step_m).ceil() as i64).clamp(1, 64);
+                for a in -n..=n {
+                    for b in -n..=n {
+                        let (x, y) = (a as f64 * step_m, b as f64 * step_m);
+                        if x * x + y * y <= reach_m * reach_m {
+                            self.base_via(g, (anchor_dir + (t1 * x + t2 * y) * (1.0 / self.radius_m)).normalized());
+                        }
                     }
                 }
             }

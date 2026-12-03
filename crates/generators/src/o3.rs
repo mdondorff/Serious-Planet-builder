@@ -325,3 +325,37 @@ pub fn crease_pattern(d: Vec3, radius_m: f64, along: Vec3) -> f64 {
     // The ridged value lies in [0, 1] with mean about 0.2 after averaging; centre it and scale to [-1, 1].
     ((acc - 0.2) * 2.5).clamp(-1.0, 1.0)
 }
+
+/// SPIKE-149 diagnostics (PLANET_SPIKE_O3_STATS=1): counters of the water weights, printed every 5 s by a thread started with the first weight.
+pub mod stats {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    pub static WEIGHTS: AtomicU64 = AtomicU64::new(0);
+    pub static LAKE_AT: AtomicU64 = AtomicU64::new(0);
+    pub static LAKE_NS: AtomicU64 = AtomicU64::new(0);
+    pub static ELEV: AtomicU64 = AtomicU64::new(0);
+    pub static ELEV_NS: AtomicU64 = AtomicU64::new(0);
+    pub static RESETS: AtomicU64 = AtomicU64::new(0);
+    pub static WEIGHT_NS: AtomicU64 = AtomicU64::new(0);
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    pub fn on() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var("PLANET_SPIKE_O3_STATS").is_ok())
+    }
+    pub fn start() {
+        STARTED.call_once(|| {
+            std::thread::spawn(|| loop {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                eprintln!(
+                    "o3 stats: weights {} ({:.1} s), lake_at {} ({:.1} s), elevations {} ({:.1} s), memo resets {}",
+                    WEIGHTS.load(Relaxed),
+                    WEIGHT_NS.load(Relaxed) as f64 * 1e-9,
+                    LAKE_AT.load(Relaxed),
+                    LAKE_NS.load(Relaxed) as f64 * 1e-9,
+                    ELEV.load(Relaxed),
+                    ELEV_NS.load(Relaxed) as f64 * 1e-9,
+                    RESETS.load(Relaxed)
+                );
+            });
+        });
+    }
+}
