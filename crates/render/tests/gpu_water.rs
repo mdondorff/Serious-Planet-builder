@@ -3,6 +3,8 @@
 //! the depth; the synthetic lava lake through the same pass (the retrofit, ADR 0041 point 7); the coastal-flight flicker metric; nothing
 //! created per frame; the frame targets equal to the compiled graph's count; goldens of the discrete shoreline views.
 
+use std::sync::Arc;
+
 use planet_core::cube::TangentWarp;
 use planet_core::{PlanetFixed, TileId, Vec3};
 use planet_frame::look::atmosphere::Atmosphere;
@@ -211,6 +213,18 @@ fn class_map(base: &[[f32; 4]], with: &[[f32; 4]], size: (u32, u32)) -> ClassMap
     for (i, (a, b)) in base.iter().zip(with).enumerate() {
         if a != b {
             c[i] = decode(b).unwrap_or_else(|| panic!("pixel {i} of the class view is no palette colour: {b:?}")) as u8;
+        }
+    }
+    ClassMap::new(size, c)
+}
+
+/// [`class_map`] for a frame whose terrain differs from the frame without water outside the water too: a lake node tints only the ground its water covers (REND-065), so the ground of a dry mask looks as it does
+/// with no tint at all, while the frame without a water plan tints it by the sea's level. A differing pixel that is no palette colour is ground, not water.
+fn class_map_of_water(base: &[[f32; 4]], with: &[[f32; 4]], size: (u32, u32)) -> ClassMap {
+    let mut c = vec![0u8; (size.0 * size.1) as usize];
+    for (i, (a, b)) in base.iter().zip(with).enumerate() {
+        if a != b {
+            c[i] = decode(b).map_or(0, |k| k as u8);
         }
     }
     ClassMap::new(size, c)
@@ -1436,7 +1450,7 @@ fn a_lake_node_draws_its_water_only_where_its_mask_is_wet() {
     let base = frame(&ctx, &mut r, &plan, None, false);
     let wet_pixels = |w: &WaterPlan, r: &mut TerrainRenderer| -> Vec<bool> {
         let with = frame(&ctx, r, &plan, Some(w), false);
-        class_map(&base, &with, size).class.iter().map(|c| *c != 0).collect()
+        class_map_of_water(&base, &with, size).class.iter().map(|c| *c != 0).collect()
     };
     let sea_wet = wet_pixels(&wplan(&sea, None), &mut r);
     write_inspection("lake_mask_sea_class", &image_of(&r, &ctx));
@@ -1485,15 +1499,13 @@ impl HeightField for Moved<'_> {
     }
 }
 
-/// The lake of a commit whose mask was baked on the unedited terrain: its water is where that terrain lay at or under the level, its bowl is that water and, when `bay` is given, the disc round the
-/// bay (the basin above the level, up to the spill rim). Cells are about 600 m.
-struct BakedLake<'a> {
-    baked: &'a dyn HeightField,
+/// The lake of a commit whose mask was baked on the unedited terrain: its water is where that terrain lay at or under the level. Cells are about 600 m.
+struct BakedLake {
+    baked: Reference,
     face: planet_core::Face,
-    bay: Option<(Vec3, f64)>,
 }
 
-impl BakedLake<'_> {
+impl BakedLake {
     const CELLS: usize = 1 << 14;
     fn dir(&self, i: i64, j: i64) -> Vec3 {
         let n = Self::CELLS as f64;
@@ -1504,7 +1516,7 @@ impl BakedLake<'_> {
     }
 }
 
-impl planet_generators::lake_water::LakeMaskSource for BakedLake<'_> {
+impl planet_generators::lake_water::LakeMaskSource for BakedLake {
     fn cells(&self) -> usize {
         Self::CELLS
     }
@@ -1513,24 +1525,12 @@ impl planet_generators::lake_water::LakeMaskSource for BakedLake<'_> {
         let inside = face == self.face && (0..n).contains(&i) && (0..n).contains(&j);
         Ok((inside && self.baked.height(self.dir(i, j)) <= 0.0).then(|| self.cell()))
     }
-    fn bowl_at(&self, face: planet_core::Face, i: i64, j: i64) -> Result<Option<planet_generators::lake_water::LakeCell>, ReadError> {
-        if let Some(c) = self.lake_at(face, i, j)? {
-            return Ok(Some(c));
-        }
-        let n = Self::CELLS as i64;
-        let inside = face == self.face && (0..n).contains(&i) && (0..n).contains(&j);
-        Ok(match self.bay {
-            Some((centre, radius_m)) if inside && R * libm::acos(centre.dot(self.dir(i, j)).clamp(-1.0, 1.0)) <= radius_m => {
-                Some(self.cell())
-            }
-            _ => None,
-        })
-    }
 }
 
-// spec: REND-065, TEST-185
+// spec: REND-065, TEST-185, TEST-187
 #[test]
-fn a_dug_bay_floods_inside_the_lakes_bowl_and_a_raised_island_dries() {
+fn a_dug_bay_floods_from_the_lake_through_the_edited_cells_and_a_raised_island_dries() {
+    use planet_generators::lake_flood::{flood_edited, FloodDisc, LiveLakes};
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
     let field = Reference(1);
     let size = (256, 160);
@@ -1542,7 +1542,12 @@ fn a_dug_bay_floods_inside_the_lakes_bowl_and_a_raised_island_dries() {
     let scene = Scene { camera: coast_camera(c, heading, 0.0, 2000.0, 4000.0, 0.0, 25.0, aspect), size, field: &field };
     let plan = scene.terrain();
     let body = planet_generators::lake_water::lake_body(face, 0);
-    let wet_pixels = |edited: &dyn HeightField, mask: &dyn planet_generators::lake_water::LakeMaskSource| -> Vec<bool> {
+    // The lakes the viewer reads: the commit's baked water, and the flood the edits made over it (the live flood of REND-065).
+    let baked = BakedLake { baked: Reference(1), face };
+    let wet_pixels = |edited: &dyn HeightField, discs: &[FloodDisc]| -> Vec<bool> {
+        let lakes = LiveLakes::new(Arc::new(BakedLake { baked: Reference(1), face }));
+        let (live, below) = (|d: Vec3| edited.height(d), |d: Vec3| field.height(d));
+        lakes.set_flood(Arc::new(flood_edited(&baked, &TangentWarp, R, &live, &below, discs).unwrap()));
         let lake = HeightLake { sea: HeightSea { field: edited, level: 0.0 }, body };
         let look = LookParams::default();
         let wplan = plan_water(
@@ -1555,7 +1560,7 @@ fn a_dug_bay_floods_inside_the_lakes_bowl_and_a_raised_island_dries() {
                 time_s: 0.0,
                 view: WaterView::Class,
                 cut: None,
-                lakes: Some(mask),
+                lakes: Some(&lakes),
             },
             &mut WaterTileCache::new(),
             &plan,
@@ -1566,35 +1571,26 @@ fn a_dug_bay_floods_inside_the_lakes_bowl_and_a_raised_island_dries() {
         r.enable_water(&ctx);
         let base = frame(&ctx, &mut r, &plan, None, false);
         let with = frame(&ctx, &mut r, &plan, Some(&wplan), false);
-        class_map(&base, &with, size).class.iter().map(|c| *c != 0).collect()
+        class_map_of_water(&base, &with, size).class.iter().map(|c| *c != 0).collect()
     };
     let count = |v: &[bool]| v.iter().filter(|w| **w).count();
     // The commit as baked: its water is where the unedited terrain lies at or under the level.
-    let before = wet_pixels(&field, &BakedLake { baked: &field, face, bay: None });
+    let before = wet_pixels(&field, &[]);
     assert!(count(&before) > 200, "the scene has water to start with: {} px", count(&before));
-    // A bay is dug 2 km inland into the hillside: 1.5 km wide, 1,500 m deep, far under the level. A mask that holds only the baked water leaves it dry; a mask that holds the lake's bowl floods it.
-    let bay = Moved { base: &field, centre: at(2000.0), radius_m: 1500.0, delta_m: -1500.0 };
-    let only_water = wet_pixels(&bay, &BakedLake { baked: &field, face, bay: None });
-    let with_bowl = wet_pixels(&bay, &BakedLake { baked: &field, face, bay: Some((at(2000.0), 2500.0)) });
-    assert_eq!(only_water, before, "a bay outside the baked water stays dry under the wet mask");
-    assert!(with_bowl.iter().zip(&before).all(|(b, w)| !*w || *b), "the water of the bake stays");
-    assert!(
-        count(&with_bowl) > count(&before) + 40,
-        "the dug bay floods inside the bowl: {} px against {}",
-        count(&with_bowl),
-        count(&before)
-    );
-    // The bowl bounds it: a bay dug outside the bowl (the bowl is the disc round the first one) changes nothing the unedited terrain would show under the same mask.
+    // A bay is dug into the hillside, its 1.5 km disc reaching the shore, 1,500 m deep, far under the level: with no edit in the list it stays dry, with the edit the lake floods it through the edited cells.
+    let bay = Moved { base: &field, centre: at(1300.0), radius_m: 1500.0, delta_m: -1500.0 };
+    let disc = |along_m: f64| FloodDisc { dir: at(along_m), reach_m: 1700.0 };
+    let unflooded = wet_pixels(&bay, &[]);
+    let flooded = wet_pixels(&bay, &[disc(1300.0)]);
+    assert_eq!(unflooded, before, "the baked water alone leaves the bay dry");
+    assert!(flooded.iter().zip(&before).all(|(b, w)| !*w || *b), "the water of the bake stays");
+    assert!(count(&flooded) > count(&before) + 40, "the dug bay floods from the lake: {} px against {}", count(&flooded), count(&before));
+    // A bay dug far from the lake is not connected to its water: dry, as the unedited terrain shows.
     let far = Moved { base: &field, centre: at(9000.0), radius_m: 1500.0, delta_m: -1500.0 };
-    let outside = wet_pixels(&far, &BakedLake { baked: &field, face, bay: Some((at(2000.0), 2500.0)) });
-    assert_eq!(
-        outside,
-        wet_pixels(&field, &BakedLake { baked: &field, face, bay: Some((at(2000.0), 2500.0)) }),
-        "a bay outside the lake's bowl does not flood"
-    );
+    assert_eq!(wet_pixels(&far, &[disc(9000.0)]), before, "a bay the lake does not reach does not flood");
     // A raised island in the water dries what it covers; the rest of the water stays.
     let island = Moved { base: &field, centre: at(-1500.0), radius_m: 900.0, delta_m: 4000.0 };
-    let dried = wet_pixels(&island, &BakedLake { baked: &field, face, bay: None });
+    let dried = wet_pixels(&island, &[disc(-1500.0)]);
     assert!(dried.iter().zip(&before).all(|(d, w)| !*d || *w), "an island adds no water");
     assert!(
         count(&dried) + 40 < count(&before),
@@ -1602,4 +1598,72 @@ fn a_dug_bay_floods_inside_the_lakes_bowl_and_a_raised_island_dries() {
         count(&dried),
         count(&before)
     );
+}
+
+/// [`frame`] with the lit plan's sea level at `level_m` (the level the terrain shader tints against where no lake node says otherwise).
+fn frame_at_level(ctx: &GpuContext, r: &mut TerrainRenderer, plan: &TerrainPlan, water: Option<&WaterPlan>, level_m: f64) -> Vec<[f32; 4]> {
+    let mut p = plan.clone();
+    p.lit = Some(lit_plan(false).with_water_level(level_m));
+    p.water = water.cloned();
+    r.render(ctx, &p, false).unwrap();
+    r.lit_path().unwrap().read_hdr(ctx)
+}
+
+// spec: REND-070, REND-065, REND-030, TEST-187
+#[test]
+fn the_ground_of_a_lake_is_tinted_only_where_the_water_pass_draws_its_water() {
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let field = Reference(1);
+    let size = (256, 160);
+    let aspect = f64::from(size.0) / f64::from(size.1);
+    let (c, heading) = coast(&field, 0.0);
+    let (face, _, _) = planet_core::cube::direction_to_face(&TangentWarp, c);
+    let table = LiquidTable::earth();
+    let scene = Scene { camera: coast_camera(c, heading, 0.0, 2000.0, 4000.0, 0.0, 25.0, aspect), size, field: &field };
+    let plan = scene.terrain();
+    let lake = HeightLake { sea: HeightSea { field: &field, level: 0.0 }, body: planet_generators::lake_water::lake_body(face, 0) };
+    // Diagonal stripes of wet mask about 1.2 km wide: the lake's water is drawn on the stripes, and the ground between them lies under the level too.
+    let stripes = HalfLake { face, stripe: 8 };
+    let look = LookParams::default();
+    let wplan = |view: WaterView| {
+        let req = WaterRequest {
+            source: &lake,
+            map: &TangentWarp,
+            liquids: &table,
+            look: &look.water,
+            lod: &lod_for(size),
+            time_s: 0.0,
+            view,
+            cut: None,
+            lakes: Some(&stripes),
+        };
+        plan_water(&req, &mut WaterTileCache::new(), &plan).unwrap()
+    };
+    let mut r = new_renderer(&ctx, size);
+    upload_all(&ctx, &mut r, &plan, &field);
+    r.enable_water(&ctx);
+    // The pixels the water pass draws water on (the class view against the frame without water).
+    let no_water = frame(&ctx, &mut r, &plan, None, false);
+    let class = frame(&ctx, &mut r, &plan, Some(&wplan(WaterView::Class)), false);
+    let wet: Vec<bool> = class_map_of_water(&no_water, &class, size).class.iter().map(|c| *c != 0).collect();
+    assert!(wet.iter().filter(|w| **w).count() > 200, "the stripes draw water");
+    // The lit frame with the lake against the ground alone under the sea's rule (a level of 0 m, no water plan): the sea's rule gives the seabed's colour to every pixel of ground under 0 m, water or not.
+    let lit = frame_at_level(&ctx, &mut r, &plan, Some(&wplan(WaterView::Lit)), 0.0);
+    let sea_rule = frame_at_level(&ctx, &mut r, &plan, None, 0.0);
+    let luma = |p: &[f32; 4]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    let changed: Vec<usize> = (0..lit.len()).filter(|&i| !wet[i] && lit[i] != sea_rule[i]).collect();
+    assert!(
+        changed.len() > 20,
+        "the ground between the stripes lies under the level and was given the seabed's colour by the sea's rule: {} px changed",
+        changed.len()
+    );
+    let brighter = changed.iter().filter(|&&i| luma(&lit[i]) > luma(&sea_rule[i])).count();
+    assert!(
+        brighter * 10 >= changed.len() * 9,
+        "ground the water pass draws no water on loses the seabed's dark tint: {brighter} of {} changed pixels are brighter",
+        changed.len()
+    );
+    // Ground above the sea's level is not touched by the lake's rule: the pixels of a dry mask over ground at or over 0 m are the sea rule's.
+    let kept = (0..lit.len()).filter(|&i| !wet[i] && lit[i] == sea_rule[i]).count();
+    assert!(kept > 200, "the rest of the dry ground is shaded as before: {kept} px");
 }

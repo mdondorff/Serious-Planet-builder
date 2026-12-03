@@ -64,6 +64,8 @@ pub struct StillsConfig {
     pub anchor: Anchor,
     /// `[place] slope_table_stride`: write `slopes.txt` ([`slope_table`]) over every this-many-th cell of the coupled lattice before the poses.
     pub slope_table_stride: Option<usize>,
+    /// `[place] items_from = "FILE"`: an F9 bundle (beside the poses file or absolute) whose recorded edits are put into the world before the poses, so the stills show the owner's edited world and the lakes flood over it (REND-065).
+    pub items_from: Option<String>,
     pub poses: Vec<Pose>,
     /// `[look]`: the strength of the ground detail and curves of the ground materials that replace the look's (a sample look for the owner's review;
     /// nothing here is stored or keyed, ADR 0035).
@@ -270,7 +272,11 @@ pub fn parse_config_with(text: &str, read: &dyn Fn(&str) -> Result<String, Strin
         Some(k) if k >= 1.0 && k.fract() == 0.0 => Some(k as usize),
         Some(k) => return Err(format!("[place]: slope_table_stride {k} must be a whole number of at least 1")),
     };
-    Ok(StillsConfig { anchor, slope_table_stride, poses, look: parse_look(&root)? })
+    let items_from = place
+        .get("items_from")
+        .map(|v| v.as_str().map(str::to_string).ok_or("[place]: items_from must be the name of an F9 bundle"))
+        .transpose()?;
+    Ok(StillsConfig { anchor, slope_table_stride, items_from, poses, look: parse_look(&root)? })
 }
 
 /// The unit vector towards the sun when it stands at `local_hours` of local solar time (12 is noon) at longitude `lon_deg`, with
@@ -690,6 +696,16 @@ fn run_stills(
     let world = Arc::new(crate::streamperf::open_world(o, false)?.with_erosion_if(o)?.bounding_water());
     if !world.has_bake() {
         return Err("the stills need a world with a bake (--store DIR, or --allow-memory-bake with --global-res N): the anchor reads the coupled run".into());
+    }
+    // The edits of an F9 bundle go into the world as the editor holds them: the definition swaps and the lakes flood over the touched ground (REND-065).
+    if let Some(name) = &config.items_from {
+        let text = std::fs::read_to_string(base.join(name)).map_err(|e| format!("items_from {name}: {e}"))?;
+        let bundle = planet_frame::TerrainBundle::from_text(&text).map_err(|e| format!("items_from {name}: {e}"))?;
+        let recorded = bundle.world.ok_or_else(|| format!("items_from {name}: the bundle records no world"))?;
+        let def = crate::reproworld::rebuild_world(&recorded.definition_toml, &recorded.items)?;
+        world.set_definition(Arc::new(def)).map_err(|e| format!("items_from {name}: {e}"))?;
+        world.refresh_flood()?;
+        writeln!(out, "items: {} edits of {name} put into the world", recorded.items.len()).map_err(err)?;
     }
     let size = o.size.unwrap_or((2560, 1440));
     let aspect = f64::from(size.0) / f64::from(size.1);

@@ -303,8 +303,8 @@ pub struct WorldTerrain {
     erosion_note: String,
     /// The river source of the new chain's commit when it holds a channel graph (STRM-086): the frame's river plan reads the channels through it.
     rivers: Option<Arc<crate::rivers::ReaderRiverSource>>,
-    /// The lakes of the same commit (REND-058): the water field answers a lake's level where the commit's lake mask is wet.
-    lakes: Option<Arc<dyn planet_generators::lake_water::LakeMaskSource + Send + Sync>>,
+    /// The lakes of the same commit (REND-058): the water field answers a lake's level where the commit's lake mask is wet, and over the ground the edits touched, where the live flood reaches (REND-065).
+    lakes: Option<Arc<planet_generators::lake_flood::LiveLakes>>,
     /// The region the camera starts over when several are open (VIEW-079): the first; `commit_region` is all of them.
     start_region: Option<CommitRegion>,
     /// What the base is, for a world opened by `open_commit_in_memory` or `open_fixture` (empty otherwise).
@@ -823,6 +823,39 @@ impl WorldTerrain {
         self.lakes.as_deref().map(|l| l as &dyn planet_generators::lake_water::LakeMaskSource)
     }
 
+    /// This world with `lakes` as its lakes (REND-058): a commit's lake masks, or any other source of them (the stub of a test). The water field answers them, and the live flood grows them over the edited ground (REND-065).
+    pub fn with_lake_masks(mut self, lakes: Arc<dyn planet_generators::lake_water::LakeMaskSource + Send + Sync>) -> WorldTerrain {
+        self.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes)));
+        self
+    }
+
+    /// The live flood of the lakes over the edited ground (REND-065): the lakes grow from their baked water over the cells the items of the definition touched, under the live surface. Call it after the
+    /// definition changed ([`WorldTerrain::set_definition`]) and when a world opens with items, before the next water plan; the plan forgets the tiles the edit changed. A world with no lakes does nothing.
+    pub fn refresh_flood(&self) -> Result<(), String> {
+        use planet_generators::lake_flood::{field_below_items, flood_edited, FloodDisc, FloodOverlay};
+        let Some(lakes) = self.lakes.as_ref() else { return Ok(()) };
+        let def = self.definition();
+        let discs: Vec<FloodDisc> = def
+            .item_ids(BodyId::PLANET)
+            .into_iter()
+            .filter_map(|id| def.item_anchor(BodyId::PLANET, id))
+            .map(|(dir, reach_m)| FloodDisc { dir, reach_m })
+            .collect();
+        if discs.is_empty() {
+            if !lakes.flood().is_empty() {
+                lakes.set_flood(Arc::new(FloodOverlay::empty()));
+            }
+            return Ok(());
+        }
+        let field = self.field()?;
+        let baked = field_below_items(field.as_ref());
+        let (live, below) = (|d: planet_core::Vec3| field.height(d), |d: planet_core::Vec3| baked.height(d));
+        let overlay = flood_edited(lakes.base().as_ref(), &TangentWarp, self.radius_m, &live, &below, &discs)
+            .map_err(|e| format!("the live flood of the lakes: {e}"))?;
+        lakes.set_flood(Arc::new(overlay));
+        Ok(())
+    }
+
     /// The river source of the commit the layer is read under, when the commit holds a channel graph (STRM-086).
     pub fn rivers(&self) -> Option<&Arc<crate::rivers::ReaderRiverSource>> {
         self.rivers.as_ref()
@@ -846,7 +879,7 @@ impl WorldTerrain {
                 .map_err(|e| format!("--erosion: the lakes of the commit: {e}"))?
                 .with_liquid(sea_liquid),
         );
-        self.lakes = Some(lakes.clone());
+        self.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes.clone())));
         // The rivers end at the lakes' water (REND-065).
         if let (Some(r), Some(l)) = (self.rivers.take(), Some(lakes)) {
             let r = Arc::try_unwrap(r).map_err(|_| "--erosion: the river source is shared before the world is built".to_string())?;
@@ -1021,7 +1054,7 @@ impl WorldTerrain {
         let lakes = Arc::new(crate::multiregion::MultiLakes::new(lakes)?.with_liquid(sea_liquid));
         world.rivers =
             if readers.is_empty() { None } else { Some(Arc::new(crate::rivers::ReaderRiverSource::join(readers, Some(lakes.clone()))?)) };
-        world.lakes = Some(lakes);
+        world.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes)));
         let layer = crate::multiregion::MultiLayer::new(layers, LAYER_CACHE_TILES)?;
         let layer = planet_generators::erosion_layer::ErosionLayer::new(Arc::new(layer)).map_err(|e| format!("the regions' layer: {e}"))?;
         let sea_level_m = def.sea(BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.level_m;

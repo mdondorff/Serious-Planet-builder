@@ -673,6 +673,10 @@ impl App<'_> {
         let ground_world = self.world.clone();
         let ground = crate::cameraground::CameraGround::new(std::sync::Arc::new(move |d| ground_world.ground_pinned(d)));
         let gpu_start = crate::gpumem::line(&ctx, "at the start");
+        // A world that opens with items already in its definition floods its lakes over them (REND-065).
+        if let Err(why) = self.world.refresh_flood() {
+            eprintln!("warning: {why}");
+        }
         self.state = Some(Running {
             ground,
             ui,
@@ -875,6 +879,10 @@ impl App<'_> {
                     let (old_def, old_revision) = (self.world.definition(), self.field.item_revision());
                     match self.world.set_definition(Arc::clone(&def)) {
                         Ok(()) => {
+                            // The lakes grow over the ground the items touched (REND-065), before the water plan asks again.
+                            if let Err(why) = self.world.refresh_flood() {
+                                eprintln!("warning: {why}");
+                            }
                             // The plan cache is told where the items changed, so that it keeps what the change cannot reach (STRM-034).
                             if let Ok(new_field) = self.world.field() {
                                 let changes = def
