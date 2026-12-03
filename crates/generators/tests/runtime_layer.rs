@@ -1011,12 +1011,13 @@ fn the_slope_factors_of_the_cubic_read_hold_on_every_stencil() {
         "the partials of the harmonic slope sum to at most {worst}, the constant says {HARMONIC_SLOPE_PARTIALS}"
     );
     assert!(
-        READ_SLOPE_FACTOR >= 2.0 + 2.0 * (4.0 / 27.0) * 4.0 * HARMONIC_SLOPE_PARTIALS - 1e-12,
+        std::hint::black_box(READ_SLOPE_FACTOR) >= 2.0 + 2.0 * (4.0 / 27.0) * 4.0 * std::hint::black_box(HARMONIC_SLOPE_PARTIALS) - 1e-12,
         "READ_SLOPE_FACTOR follows from the partials"
     );
     // The read's slope against the largest difference of touching cells over 4 x 4 stencils of adversarial shapes: steps, ridges, alternating signs, random.
     let mut rng = SplitMix64(184);
-    let shapes: [&dyn Fn(usize, usize, &mut SplitMix64) -> f64; 6] = [
+    type Shape = dyn Fn(usize, usize, &mut SplitMix64) -> f64;
+    let shapes: [&Shape; 6] = [
         &|_, _, r| r.next_f64() * 100.0,
         &|i, _, _| if i >= 2 { 100.0 } else { 0.0 },
         &|i, j, _| if (i + j) % 2 == 0 { 100.0 } else { 0.0 },
