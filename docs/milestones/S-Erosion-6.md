@@ -34,7 +34,7 @@ Sprint views: none
 
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
-| S1 | look-compare prints each variant's name and `--what` on its stills (crusader) | owner, 2026-12-03 | no, because it adds one printed line to stills and changes no stage, manifest or golden | open |
+| S1 | look-compare prints each variant's name and `--what` on its stills (crusader) | owner, 2026-12-03 | no, because it adds one printed line to stills and changes no stage, manifest or golden | done 2026-12-03 (#1809) |
 
 ## Close
 - report: docs/milestones/S-Erosion-6-report.md; signed off: -
