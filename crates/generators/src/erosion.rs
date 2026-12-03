@@ -591,7 +591,7 @@ impl ErosionField<'_> {
         sea: f64,
         dir: Vec3,
         e: f64,
-        w: f64,
+        weight: &dyn Fn() -> f64,
         o3: crate::o3::O3,
     ) -> Result<f64, String> {
         if !(o3.icbi || o3.kernel4 || o3.warp || o3.raisr) {
@@ -599,12 +599,25 @@ impl ErosionField<'_> {
             return layer.change_main(dir);
         }
         let main = layer.change_main(dir)?;
+        // the weight is made only when it can matter: where the lever's read is main's bit for bit (outside the layer's tiles, on ground where the stored change is flat) it does not
+        let (w, lever) = if o3.warp {
+            // E1: the lookup direction is warped, 0 at the sea and across the water halo
+            let w = weight();
+            if w <= 0.0 {
+                return Ok(main);
+            }
+            let look = crate::o3::warp_direction(dir, self.radius_m, crate::erosion_layer::coast_fade(e, sea) * w);
+            (w, layer.change_at(look)?)
+        } else {
+            let lever = layer.change_at(dir)?;
+            if lever.to_bits() == main.to_bits() {
+                return Ok(main);
+            }
+            (weight(), lever)
+        };
         if w <= 0.0 {
             return Ok(main);
         }
-        // E1: the lookup direction is warped, 0 at the sea and across the water halo
-        let look = if o3.warp { crate::o3::warp_direction(dir, self.radius_m, crate::erosion_layer::coast_fade(e, sea) * w) } else { dir };
-        let lever = layer.change_at(look)?;
         Ok(if w >= 1.0 { lever } else { main + w * (lever - main) })
     }
 
@@ -621,26 +634,38 @@ impl ErosionField<'_> {
     fn height_lv(&self, src: &dyn LatticeSource, dir: Vec3, cached: bool, levers: bool) -> f64 {
         let (e, detail) = self.detail_via_c(src, dir, cached);
         let o3 = if levers { crate::o3::switches() } else { crate::o3::O3::default() };
-        // SPIKE-149 (D1 bar 4): the weight of the levers: 0 within the water halo (main's read), 1 away from water.
-        let w = if o3.is_off() || self.layer.is_none() { 1.0 } else { self.water_weight(src, dir, e, cached) };
+        // SPIKE-149 (D1 bar 4): the weight of the levers: 0 within the water halo (main's read), 1 away from water. Made on demand, once: a point where no lever acts never asks for it.
+        let w_cell = std::cell::OnceCell::new();
+        let w = || *w_cell.get_or_init(|| if o3.is_off() || self.layer.is_none() { 1.0 } else { self.water_weight(src, dir, e, cached) });
         // GEN-187 (ADR 0122 point 1): where the layer is read the detail is pinned to the stored samples: minus its bilinear interpolant from the four
         // surrounding cell centres of the layer, so it is 0 at every centre and the ground there is the stored base plus the change.
         let detail = match &self.layer {
             None => detail,
             // SPIKE-149 (E3): GEN-187's pin off, faded back to the pin across the water halo.
-            Some(_) if o3.nopin && w >= 1.0 => detail,
+            Some(_) if o3.nopin && w() >= 1.0 => detail,
             Some((layer, _)) => {
                 let pinned = self.pinned_detail(src, layer, dir, detail, cached);
                 if o3.nopin {
-                    pinned + w * (detail - pinned)
+                    pinned + w() * (detail - pinned)
                 } else {
                     pinned
                 }
             }
         };
-        let h = self.compose(dir, e, detail, w, o3);
-        if o3.crease_m > 0.0 && w > 0.0 {
-            h + w * self.o3_creases(src, dir, e, cached)
+        let h = self.compose(dir, e, detail, &w, o3);
+        if o3.crease_m > 0.0 {
+            // the creases are 0 on flat ground and at the sea: the weight is asked for only where they are not
+            let c = self.o3_creases(src, dir, e, cached);
+            if c == 0.0 {
+                h
+            } else {
+                let w = w();
+                if w > 0.0 {
+                    h + w * c
+                } else {
+                    h
+                }
+            }
         } else {
             h
         }
@@ -1284,7 +1309,7 @@ impl ErosionField<'_> {
     }
 
     /// The height from the base elevation `e` and the detail term: the relief base, then the layer's change.
-    fn compose(&self, dir: Vec3, e: f64, detail: f64, w: f64, o3: crate::o3::O3) -> f64 {
+    fn compose(&self, dir: Vec3, e: f64, detail: f64, w: &dyn Fn() -> f64, o3: crate::o3::O3) -> f64 {
         let base = match &self.relief_channels {
             None => e + detail,
             // GEN-099: each term one read at the point.
