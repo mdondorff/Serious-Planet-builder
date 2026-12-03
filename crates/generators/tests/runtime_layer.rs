@@ -1141,7 +1141,7 @@ fn the_crease_weights_are_zero_on_flat_floors_follow_the_curvature_and_the_patte
 }
 
 fn all_levers() -> O3 {
-    O3 { icbi: true, warp: true, kernel4: false, nopin: true, crease_m: 5.0 }
+    O3 { icbi: true, warp: true, kernel4: false, nopin: true, crease_m: 5.0, ..O3::default() }
 }
 
 // spec: none (SPIKE-149)
@@ -1310,7 +1310,7 @@ fn the_levers_fade_to_main_across_a_halo_of_four_cells_outside_a_lake_and_are_on
     let along: Vec<f64> = (0..60).map(|k| 3.0 + 0.25 * k as f64).collect();
     let main_h: Vec<f64> = along.iter().map(|a| main.height(cell_dir(ci as f64 + 0.5 + a, cj as f64 + 0.5))).collect();
     planet_generators::o3::set_lake_mask(Some(lake));
-    set_switches_for_tests(Some(O3 { icbi: true, warp: true, kernel4: false, nopin: true, crease_m: 5.0 }));
+    set_switches_for_tests(Some(O3 { icbi: true, warp: true, kernel4: false, nopin: true, crease_m: 5.0, ..O3::default() }));
     let on = layered(&src, true, 1.0);
     let mut inside_differs = 0;
     let mut beyond_differs = 0;
@@ -1635,4 +1635,169 @@ fn the_squares_of_a_cap_hold_it_carry_the_interpolants_weights_and_nest_across_a
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// SPIKE-149 round 2: the second edge-directed read, the tighter kernel, the warp's wavelength and amplitude, the crease taps and the steering by the smoothed change.
+
+// spec: none (SPIKE-149)
+#[test]
+fn a_mix_of_the_kernel_and_the_monotone_read_reproduces_a_plane_and_keeps_more_of_a_peak_the_less_kernel_it_has() {
+    use planet_generators::o3::kmix_read;
+    let mut rng = SplitMix64(71);
+    for mix in [1.0, 0.7, 0.5, 0.3, 0.0] {
+        for _ in 0..100 {
+            let (fx, fy) = (rng.next_f64(), rng.next_f64());
+            let flat = [[7.5; 4]; 4];
+            assert!((kmix_read(flat, fx, fy, mix) - 7.5).abs() < 1e-12, "mix {mix}: a constant");
+            let mut ramp = [[0.0; 4]; 4];
+            for (r, row) in ramp.iter_mut().enumerate() {
+                for (c, v) in row.iter_mut().enumerate() {
+                    *v = 3.0 + 2.0 * (c as f64 - 1.0) - 5.0 * (r as f64 - 1.0);
+                }
+            }
+            let want = 3.0 + 2.0 * fx - 5.0 * fy;
+            assert!((kmix_read(ramp, fx, fy, mix) - want).abs() < 1e-9, "mix {mix}: a plane");
+        }
+    }
+    let mut peak = [[0.0; 4]; 4];
+    peak[1][1] = 16.0;
+    let kept: Vec<f64> = [1.0, 0.7, 0.5, 0.3, 0.0].iter().map(|m| kmix_read(peak, 0.0, 0.0, *m)).collect();
+    assert!(kept.windows(2).all(|w| w[1] > w[0]), "a peak is kept more the lower the mix: {kept:?}");
+    assert_eq!(kmix_read(peak, 0.0, 0.0, 0.0).to_bits(), 16.0f64.to_bits(), "mix 0 is GEN-188, exact at the centre");
+}
+
+fn stencil6(f: &dyn Fn(f64, f64) -> f64, ii: i64, jj: i64) -> [[f64; 6]; 6] {
+    let mut p = [[0.0; 6]; 6];
+    for (r, row) in p.iter_mut().enumerate() {
+        for (c, v) in row.iter_mut().enumerate() {
+            *v = f((ii + c as i64 - 2) as f64, (jj + r as i64 - 2) as f64);
+        }
+    }
+    p
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn the_second_edge_directed_read_is_continuous_across_every_cell_line_stays_in_range_and_reproduces_a_plane() {
+    use planet_generators::o3::icbi2_read;
+    let mut rng = SplitMix64(72);
+    for _ in 0..60 {
+        let jitter: Vec<f64> = (0..400).map(|_| (rng.next_f64() - 0.5) * 8.0).collect();
+        let f = |x: f64, y: f64| {
+            30.0 * libm::sin(0.9 * x + 0.4 * y)
+                + 12.0 * libm::cos(0.7 * y)
+                + jitter[(((x + 100.0) as i64).rem_euclid(20) + 20 * ((y + 100.0) as i64).rem_euclid(20)) as usize]
+        };
+        let (ii, jj) = ((rng.next_f64() * 5.0) as i64, (rng.next_f64() * 5.0) as i64);
+        // across the line fx = 1 of the cell (ii, jj) and fx = 0 of the cell (ii + 1, jj): the same points
+        for _ in 0..8 {
+            let t = rng.next_f64();
+            let left = icbi2_read(stencil6(&f, ii, jj), 1.0, t);
+            let right = icbi2_read(stencil6(&f, ii + 1, jj), 0.0, t);
+            assert!((left - right).abs() < 1e-9 * 40.0, "a step of {} across a column line", (left - right).abs());
+            let below = icbi2_read(stencil6(&f, ii, jj), t, 1.0);
+            let above = icbi2_read(stencil6(&f, ii, jj + 1), t, 0.0);
+            assert!((below - above).abs() < 1e-9 * 40.0, "a step of {} across a row line", (below - above).abs());
+        }
+        // within the range of the 36 cells of the stencil
+        let p = stencil6(&f, ii, jj);
+        let (lo, hi) = p.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| (l.min(v), h.max(v)));
+        let v = icbi2_read(p, rng.next_f64(), rng.next_f64());
+        assert!(v >= lo && v <= hi, "within the range of the 36 cells");
+    }
+    // a plane is reproduced
+    let ramp = |x: f64, y: f64| 3.0 + 2.0 * x - 5.0 * y;
+    for _ in 0..100 {
+        let (fx, fy) = (rng.next_f64(), rng.next_f64());
+        assert!((icbi2_read(stencil6(&ramp, 4, 4), fx, fy) - (3.0 + 2.0 * (4.0 + fx) - 5.0 * (4.0 + fy))).abs() < 1e-8);
+    }
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn a_warp_of_a_short_wavelength_folds_nothing_and_stays_within_its_amplitude() {
+    // the Jacobian of the displacement (metres of offset per metre) in the tangent plane: under 0.5 everywhere sampled means the warped lookup is one to one (no fold)
+    const RM: f64 = 6.4e6;
+    for (wl, amp) in [(1500.0, 70.0), (400.0, 32.0), (300.0, 26.0), (220.0, 18.0)] {
+        set_switches_for_tests(Some(O3 { warp: true, warp_wl_m: wl, warp_amp_m: amp, ..O3::default() }));
+        let mut rng = SplitMix64(73);
+        let mut worst = 0.0f64;
+        for _ in 0..400 {
+            let d = random_dir(&mut rng);
+            let (t1, t2) = d.tangent_basis();
+            let h = 2.0 / RM; // 2 m each way
+            let off = |v: Vec3| warp_offset_m((d + v * h).normalized(), RM, 1.0);
+            let (dx1, dx2) = ((off(t1) - off(t1 * -1.0)) * (1.0 / 4.0), (off(t2) - off(t2 * -1.0)) * (1.0 / 4.0));
+            let m = [[dx1.dot(t1), dx2.dot(t1)], [dx1.dot(t2), dx2.dot(t2)]];
+            worst = worst.max(libm::sqrt(m[0][0] * m[0][0] + m[0][1] * m[0][1] + m[1][0] * m[1][0] + m[1][1] * m[1][1]));
+            assert!(warp_offset_m(d, RM, 1.0).length() <= amp + 1e-9, "within the amplitude {amp}");
+        }
+        eprintln!("warp wavelength {wl} m, amplitude {amp} m: the largest Jacobian norm {worst:.3}");
+        assert!(worst < 0.5, "wavelength {wl}, amplitude {amp}: the Jacobian norm {worst} folds");
+    }
+    set_switches_for_tests(None);
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn the_crease_taps_of_round_two_are_a_continuous_pure_function_in_range() {
+    const RM: f64 = 6.4e6;
+    set_switches_for_tests(Some(O3 { crease_m: 6.0, tap_m: 30.0, ..O3::default() }));
+    let mut rng = SplitMix64(74);
+    for _ in 0..200 {
+        let d = random_dir(&mut rng);
+        let a = offset(d, 1e-9, 0.3);
+        let (t1, _) = d.tangent_basis();
+        let along = (t1 - d * t1.dot(d)).normalized();
+        let v = crease_pattern(d, RM, along);
+        assert!((-1.0..=1.0).contains(&v));
+        assert_eq!(crease_pattern(d, RM, along).to_bits(), v.to_bits());
+        assert!((crease_pattern(a, RM, along) - v).abs() < 1e-3, "continuous in the direction");
+    }
+    set_switches_for_tests(None);
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn with_the_round_two_levers_batches_are_single_reads_and_the_bounds_hold_and_nest() {
+    let g = grid();
+    let plain_src = GridSource(&g);
+    let src = Blocked(&plain_src);
+    let rows = [
+        O3 { icbi2: true, warp: true, warp_wl_m: 300.0, warp_amp_m: 20.0, ..O3::default() },
+        O3 { kernel4: true, kmix: 0.5, crease_m: 6.0, tap_m: 30.0, steer_l: true, nopin: false, ..O3::default() },
+    ];
+    let l = layer(1.0, 3);
+    for levers in rows {
+        set_switches_for_tests(Some(levers));
+        let mut rng = SplitMix64(75);
+        let sparse: Vec<Vec3> = (0..120).map(|_| random_dir(&mut rng)).collect();
+        let dense: Vec<Vec3> = (0..120).map(|k| at_cell(2, 100.0 + (k % 20) as f64 * 0.37, 120.0 + (k / 20) as f64 * 0.41)).collect();
+        let on = plain(&src, true).with_layer(l.clone(), 0.0).unwrap();
+        for (name, dirs) in [("sparse", &sparse), ("dense", &dense)] {
+            let batch = on.heights(dirs);
+            for (d, h) in dirs.iter().zip(&batch) {
+                assert!(h.is_finite(), "{levers:?} {name}: a NaN height in the batch at {d:?}");
+                assert_eq!(on.height(*d).to_bits(), h.to_bits(), "{levers:?} {name}: a batch reads as single reads");
+            }
+            assert!(on.error().is_none(), "{levers:?} {name}: {:?}", on.error());
+        }
+        let gs = GridSource(&g);
+        let f = layered(&gs, true, 1.0);
+        for n in 0..80 {
+            let c = random_dir(&mut rng);
+            let r = 1e-7 + rng.next_f64() * 1e-4 * (f64::from(n % 4) + 0.2);
+            let (lo, hi) = f.height_bounds(c, r);
+            for _ in 0..12 {
+                let d = offset(c, r * rng.next_f64().sqrt(), rng.next_f64() * std::f64::consts::TAU);
+                let h = f.height(d);
+                assert!(h >= lo - 1e-6 && h <= hi + 1e-6, "{levers:?}: height {h} outside [{lo}, {hi}] in a cap of {r}");
+            }
+            let (ir, ic) = (r * 0.4, offset(c, 0.5 * r, rng.next_f64() * std::f64::consts::TAU));
+            let (ilo, ihi) = f.height_bounds(ic, ir);
+            assert!(ilo >= lo - 1e-6 && ihi <= hi + 1e-6, "{levers:?}: inner [{ilo}, {ihi}] not within outer [{lo}, {hi}]");
+        }
+    }
+    set_switches_for_tests(None);
 }

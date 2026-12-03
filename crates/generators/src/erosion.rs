@@ -876,17 +876,26 @@ impl ErosionField<'_> {
     /// SPIKE-149 (E3): GEN-109's band up to 450 m as slope- and curvature-conditioned downhill creases (see [`crate::o3`]): 0 on flat floors and at the sea.
     fn o3_creases(&self, src: &dyn LatticeSource, dir: Vec3, e: f64, cached: bool) -> f64 {
         let o3 = crate::o3::switches();
-        let Some((_, sea)) = &self.layer else { return 0.0 };
+        let Some((layer, sea)) = &self.layer else { return 0.0 };
         let fade = crate::erosion_layer::coast_fade(e, *sea);
         if fade <= 0.0 {
             return 0.0;
         }
         let delta = self.delta();
+        // round 2: the grooves are steered by the surface the viewer shows (the base and the smoothed stored change), not the base alone
+        let surf = |d: Vec3| -> f64 {
+            let b = self.base_via_c(src, d, cached);
+            if o3.steer_l {
+                b + crate::erosion_layer::coast_fade(b, *sea) * layer.change_at(d).unwrap_or(0.0)
+            } else {
+                b
+            }
+        };
+        let e = if o3.steer_l { surf(dir) } else { e };
         let mut g = Vec3::new(0.0, 0.0, 0.0);
         for a in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)] {
             let t = a - dir * a.dot(dir);
-            let rise =
-                self.base_via_c(src, (dir + t * delta).normalized(), cached) - self.base_via_c(src, (dir - t * delta).normalized(), cached);
+            let rise = surf((dir + t * delta).normalized()) - surf((dir - t * delta).normalized());
             g = g + t * (rise / (2.0 * delta));
         }
         let norm = g.length();
@@ -897,10 +906,7 @@ impl ErosionField<'_> {
         }
         let up = g * (1.0 / norm);
         let across = dir.cross(up).normalized();
-        let (ep, em) = (
-            self.base_via_c(src, (dir + across * delta).normalized(), cached),
-            self.base_via_c(src, (dir - across * delta).normalized(), cached),
-        );
+        let (ep, em) = (surf((dir + across * delta).normalized()), surf((dir - across * delta).normalized()));
         let cn = (ep + em - 2.0 * e) / (2.0 * delta * self.radius_m * slope);
         let w = crate::o3::crease_curvature_weight(cn);
         -o3.crease_m * sw * w * fade * crate::o3::crease_pattern(dir, self.radius_m, up)
@@ -1265,7 +1271,7 @@ impl HeightField for ErosionField<'_> {
             Some((layer, sea)) => {
                 // SPIKE-149 (E1, LOD-008): the lookup is warped by up to the warp radius, so the layer is read over the cap widened by it.
                 let o3 = crate::o3::switches();
-                let warp_rad = if o3.warp { crate::o3::WARP_MAX_M / self.radius_m } else { 0.0 };
+                let warp_rad = if o3.warp { o3.warp_amp_m / self.radius_m } else { 0.0 };
                 let widened = if warp_rad > 0.0 { (angular_radius + warp_rad) * (1.0 + 1e-9) } else { angular_radius };
                 let (clo, chi) = match layer.range_over_cap(centre, widened) {
                     Ok(Some(r)) => r,

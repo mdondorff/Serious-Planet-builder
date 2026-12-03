@@ -412,10 +412,19 @@ impl ErosionLayer {
         }
         // SPIKE-149: the O3 reads, behind their switches (off: GEN-188's monotone cubic).
         let o3 = crate::o3::switches();
+        if lever && o3.icbi2 {
+            let mut p6 = [[0.0; 6]; 6];
+            for (row, dj) in p6.iter_mut().zip(-2..=3) {
+                for (v, di) in row.iter_mut().zip(-2..=3) {
+                    *v = cell(ii + di, jj + dj)?;
+                }
+            }
+            return Ok(crate::o3::icbi2_read(p6, fx, fy));
+        }
         Ok(if !lever {
             monotone_read(p, fx, fy)
         } else if o3.kernel4 {
-            crate::o3::kernel4_read(p, fx, fy)
+            crate::o3::kmix_read(p, fx, fy, o3.kmix)
         } else if o3.icbi {
             crate::o3::icbi_read(p, fx, fy)
         } else {

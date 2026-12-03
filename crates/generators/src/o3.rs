@@ -24,7 +24,7 @@ use crate::erosion_layer::monotone_read;
 pub const WARP_MAX_M: f64 = 70.0;
 pub const WARP_MIN_M: f64 = 35.0;
 /// The wavelength of the warp's noise in metres.
-const WARP_WAVELENGTH_M: f64 = 1500.0;
+pub const WARP_WAVELENGTH_M: f64 = 1500.0;
 /// The slope (rise over run) under which the creases are 0 (a flat floor) and the slope at which they are full.
 pub const CREASE_FLAT_SLOPE: f64 = 0.10;
 pub const CREASE_FULL_SLOPE: f64 = 0.35;
@@ -41,11 +41,35 @@ pub struct O3 {
     pub nopin: bool,
     /// The crease amplitude in metres (0: off).
     pub crease_m: f64,
+    /// Round 2 (E1): the edge-directed read on a 6 x 6 stencil that relaxes the cell-centre lines too (no bump; not exact at the centres).
+    pub icbi2: bool,
+    /// Round 2 (E1): the warp's wavelength and its largest displacement in metres (its smallest is half).
+    pub warp_wl_m: f64,
+    pub warp_amp_m: f64,
+    /// Round 2 (E3): the share of the 4-cell kernel in the layer read, the rest being GEN-188's monotone cubic (1: the first round's kernel; less shaves 200 to 400 m ridges less, and every
+    /// mix reproduces a plane, which a narrower normalised kernel does not).
+    pub kmix: f64,
+    /// Round 2 (E3): the spacing in metres of the crease taps along the downhill line (0: the first round's five taps over 450 m), zig-zagged at +-18 degrees.
+    pub tap_m: f64,
+    /// Round 2 (E3): the creases are steered by the gradient of the base plus the smoothed change, not the base alone.
+    pub steer_l: bool,
 }
 
 impl Default for O3 {
     fn default() -> O3 {
-        O3 { icbi: false, warp: false, kernel4: false, nopin: false, crease_m: 0.0 }
+        O3 {
+            icbi: false,
+            warp: false,
+            kernel4: false,
+            nopin: false,
+            crease_m: 0.0,
+            icbi2: false,
+            warp_wl_m: WARP_WAVELENGTH_M,
+            warp_amp_m: WARP_MAX_M,
+            kmix: 1.0,
+            tap_m: 0.0,
+            steer_l: false,
+        }
     }
 }
 
@@ -54,8 +78,15 @@ impl O3 {
         let get = |k: &str| std::env::var(k).ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite());
         let on = |k: &str| get(k).is_some_and(|v| v > 0.0);
         let kernel4 = on("PLANET_SPIKE_O3_KERNEL4");
+        let icbi2 = on("PLANET_SPIKE_O3_ICBI2");
         O3 {
-            icbi: on("PLANET_SPIKE_O3_ICBI") && !kernel4,
+            icbi: on("PLANET_SPIKE_O3_ICBI") && !kernel4 && !icbi2,
+            icbi2: icbi2 && !kernel4,
+            warp_wl_m: get("PLANET_SPIKE_O3_WARP_WL").unwrap_or(WARP_WAVELENGTH_M).clamp(100.0, 5000.0),
+            warp_amp_m: get("PLANET_SPIKE_O3_WARP_AMP").unwrap_or(WARP_MAX_M).clamp(1.0, 200.0),
+            kmix: get("PLANET_SPIKE_O3_KMIX").unwrap_or(1.0).clamp(0.0, 1.0),
+            tap_m: get("PLANET_SPIKE_O3_TAP").unwrap_or(0.0).clamp(0.0, 112.5),
+            steer_l: on("PLANET_SPIKE_O3_STEER_L"),
             warp: on("PLANET_SPIKE_O3_WARP"),
             kernel4,
             // the 4-cell kernel switches the pin off (E3 as ordered) unless `PLANET_SPIKE_O3_PIN` keeps it (the unpinned detail's negative mean shifts a flat plain by metres: the coast)
@@ -75,13 +106,37 @@ impl O3 {
         }
         hash_u64s(
             0x5e1e_0003_0149,
-            &[u64::from(self.icbi), u64::from(self.warp), u64::from(self.kernel4), u64::from(self.nopin), self.crease_m.to_bits()],
+            &[
+                u64::from(self.icbi),
+                u64::from(self.warp),
+                u64::from(self.kernel4),
+                u64::from(self.nopin),
+                self.crease_m.to_bits(),
+                u64::from(self.icbi2),
+                self.warp_wl_m.to_bits(),
+                self.warp_amp_m.to_bits(),
+                self.kmix.to_bits(),
+                self.tap_m.to_bits(),
+                u64::from(self.steer_l),
+            ],
         ) | 1
     }
 }
 
 static OVERRIDE_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static OVERRIDE: std::sync::Mutex<O3> = std::sync::Mutex::new(O3 { icbi: false, warp: false, kernel4: false, nopin: false, crease_m: 0.0 });
+static OVERRIDE: std::sync::Mutex<O3> = std::sync::Mutex::new(O3 {
+    icbi: false,
+    warp: false,
+    kernel4: false,
+    nopin: false,
+    crease_m: 0.0,
+    icbi2: false,
+    warp_wl_m: WARP_WAVELENGTH_M,
+    warp_amp_m: WARP_MAX_M,
+    kmix: 1.0,
+    tap_m: 0.0,
+    steer_l: false,
+});
 
 /// For tests only (nextest runs each test in its own process): the levers a process uses in place of the environment's; `None` goes back to the environment.
 pub fn set_switches_for_tests(o: Option<O3>) {
@@ -173,6 +228,15 @@ fn bspline_weights(t: f64) -> [f64; 4] {
     [(1.0 - t) * (1.0 - t) * (1.0 - t) / 6.0, (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0, (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0, t3 / 6.0]
 }
 
+/// The share-weighted 4-cell kernel read (E3): `mono + mix * (kernel4 - mono)`, `mix` 1 the kernel itself, 0 GEN-188.
+pub fn kmix_read(p: [[f64; 4]; 4], fx: f64, fy: f64, mix: f64) -> f64 {
+    let mono = monotone_read(p, fx, fy);
+    if mix >= 1.0 {
+        return kernel4_read(p, fx, fy);
+    }
+    mono + mix * (kernel4_read(p, fx, fy) - mono)
+}
+
 /// The 4-cell kernel read (E3): the tensor product of the cubic B-spline over the 4 x 4 cells `p[row][column]` around the point (`p[1][1]` the cell at the floor, `fx` and `fy` the offsets from it).
 /// It is smoothing (the kernel is 4 cells wide and does not interpolate: a centre reads `(1 4 1)` of its row and column), C2, and lies within the range of the 16 cells.
 pub fn kernel4_read(p: [[f64; 4]; 4], fx: f64, fy: f64) -> f64 {
@@ -235,6 +299,39 @@ pub fn icbi_read(p: [[f64; 4]; 4], fx: f64, fy: f64) -> f64 {
     (mono + m * (along - mono)).clamp(lo, hi)
 }
 
+/// Round 2's edge-directed read (E1): GEN-188's monotone cubic `F` made continuous over a 6 x 6 stencil `p[row][col]` (cells `-2..=3` around the cell `(ii, jj)` at index 2; the point at
+/// `(fx, fy)` in that cell), `F + gate * (along - F)` where `along` is the average of `F` at the point and at `+-0.5` cell along the contour through it (perpendicular to `F`'s gradient there, by
+/// central differences). There is no bump: the contour reads cross the cell-centre lines, where the tabletops and the saddle pinches of the stored change sit, so the read is not exact at the centres
+/// (the first round's was); it is continuous (`F` is, the direction is, the gate vanishes where the gradient does, and nothing in it depends on the cell the stencil was taken for). It is an average of
+/// values of `F`, so it stays within the range of the cells those values come from.
+pub fn icbi2_read(p: [[f64; 6]; 6], fx: f64, fy: f64) -> f64 {
+    // F at (x, y) in cell units relative to the cell `(ii, jj)`, x and y in [-0.5, 1.5]
+    let f = |x: f64, y: f64| -> f64 {
+        let (cx, cy) = ((libm::floor(x) as i64).clamp(-1, 1), (libm::floor(y) as i64).clamp(-1, 1));
+        let mut q = [[0.0; 4]; 4];
+        for (r, row) in q.iter_mut().enumerate() {
+            for (c, v) in row.iter_mut().enumerate() {
+                *v = p[(cy + 1) as usize + r][(cx + 1) as usize + c];
+            }
+        }
+        monotone_read(q, (x - cx as f64).clamp(0.0, 1.0), (y - cy as f64).clamp(0.0, 1.0))
+    };
+    let here = f(fx, fy);
+    let d = 0.05;
+    let (gx, gy) = ((f(fx + d, fy) - f(fx - d, fy)) / (2.0 * d), (f(fx, fy + d) - f(fx, fy - d)) / (2.0 * d));
+    let norm = libm::sqrt(gx * gx + gy * gy);
+    if norm.is_nan() || norm <= 0.0 {
+        return here;
+    }
+    // the gate's scale is a constant (0.1 m of the stored change per cell), not the stencil's range: the read must not depend on which cell's stencil it was made from
+    let eps = 0.1;
+    let gate = norm * norm / (norm * norm + eps * eps);
+    let (ux, uy) = (-gy / norm, gx / norm);
+    let h = 0.5;
+    let along = 0.25 * f(fx - h * ux, fy - h * uy) + 0.5 * here + 0.25 * f(fx + h * ux, fy + h * uy);
+    here + gate * (along - here)
+}
+
 fn quintic(t: f64) -> f64 {
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
@@ -269,13 +366,14 @@ pub fn warp_offset_m(d: Vec3, radius_m: f64, fade: f64) -> Vec3 {
     if fade <= 0.0 {
         return Vec3::new(0.0, 0.0, 0.0);
     }
-    let q = d * (radius_m / WARP_WAVELENGTH_M);
+    let o3 = switches();
+    let q = d * (radius_m / o3.warp_wl_m);
     let c = curl3(q);
     let tangent = c - d * c.dot(d);
     let v = tangent * 0.7;
     let mag = v.length();
     let unit = v * (1.0 / libm::sqrt(1.0 + mag * mag));
-    let amplitude = WARP_MIN_M + (WARP_MAX_M - WARP_MIN_M) * (0.5 + 0.5 * vnoise(9, q * (1.0 / 3.0)));
+    let amplitude = 0.5 * o3.warp_amp_m + 0.5 * o3.warp_amp_m * (0.5 + 0.5 * vnoise(9, q * (1.0 / 3.0)));
     unit * (amplitude * fade)
 }
 
@@ -308,6 +406,7 @@ pub fn crease_curvature_weight(cn: f64) -> f64 {
 /// The crease pattern at `d` in `[-1, 1]`: ridged noise of two wavelengths (120 and 240 m) of the 3D position averaged over 450 m along the unit tangent `along` (the downhill direction) in five
 /// samples, so the grooves run down the slope; positive where a groove lies. Zero-mean-ish and continuous in `d` and `along`.
 pub fn crease_pattern(d: Vec3, radius_m: f64, along: Vec3) -> f64 {
+    let tap = switches().tap_m;
     let ridged = |p: Vec3| {
         let mut v = 0.0;
         for (k, (wl, w)) in CREASE_WAVELENGTHS_M.iter().zip([0.65, 0.35]).enumerate() {
@@ -318,9 +417,25 @@ pub fn crease_pattern(d: Vec3, radius_m: f64, along: Vec3) -> f64 {
         v
     };
     let mut acc = 0.0;
-    for (k, w) in [(-2.0, 0.1), (-1.0, 0.2), (0.0, 0.4), (1.0, 0.2), (2.0, 0.1)] {
-        let off = along * (k * 0.5 * CREASE_ALONG_M / radius_m);
-        acc += w * ridged((d + off).normalized());
+    if tap > 0.0 {
+        // round 2: taps `tap` m apart over 450 m along the line, each tap's direction turned by +-18 degrees from it in turn (a herring-bone), triangular weights
+        let half = (0.5 * CREASE_ALONG_M / tap).floor() as i64;
+        let across = d.cross(along).normalized();
+        let (c18, s18) = (libm::cos(0.1 * core::f64::consts::PI), libm::sin(0.1 * core::f64::consts::PI));
+        let mut total = 0.0;
+        for k in -half..=half {
+            let w = (half + 1 - k.abs()) as f64;
+            let side = if k.rem_euclid(2) == 0 { 1.0 } else { -1.0 };
+            let off = (along * c18 + across * (side * s18)) * (k as f64 * tap / radius_m);
+            acc += w * ridged((d + off).normalized());
+            total += w;
+        }
+        acc /= total;
+    } else {
+        for (k, w) in [(-2.0, 0.1), (-1.0, 0.2), (0.0, 0.4), (1.0, 0.2), (2.0, 0.1)] {
+            let off = along * (k * 0.5 * CREASE_ALONG_M / radius_m);
+            acc += w * ridged((d + off).normalized());
+        }
     }
     // The ridged value lies in [0, 1] with mean about 0.2 after averaging; centre it and scale to [-1, 1].
     ((acc - 0.2) * 2.5).clamp(-1.0, 1.0)
