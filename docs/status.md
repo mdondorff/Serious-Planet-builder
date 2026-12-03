@@ -14,10 +14,10 @@ S-Erosion-5 closed 2026-12-02 (owner; `docs/archive/S-Erosion-5/`, the report th
 | Exit | Step | Lane |
 |---|---|---|
 | E1 | edge-directed read and curl warp on `spike/o3-upscale`, after D1's bars | explorer |
-| E2 | RAISR fit: the 3DEP download waits for the owner's yes in the spikes session | spikes |
+| E2 | RAISR fit on the 3DEP 1 m tiles (`dem/3dep-1m/`, downloaded 2026-12-03) | spikes |
 | E3 | conditioned procedural detail, then the shootout sheets and a viewer build | explorer |
 | E4 | look-pending: #1803 merged (GEN-203, TEST-184); the owner's flight 2026-12-08 | lead |
-| E5 | live lake shores built; the codec 4 store route waits for the owner (C, A or B) | crusader |
+| E5 | live lake shores: codec 4 with a codec-3 reader (owner, 2026-12-03: C); PR next | crusader |
 
 ## Tracked
 - **Cut lakes and floating shores on main** (crusader E2, 2026-12-02; the O5 and O6 family; TEST-183): the lake rim read fails main on the 4-region bench (lakes under their level of lakes with a rim, rim cells under, worst depth): alpine 3 of 4, 117, 14.5 m; hills 1 of 1, 168, 46.7 m (the water ends at a straight H1-block edge, ground 105 to 150 m beyond a 150.8 m level); piedmont 2 of 2, 90, 18.9 m; coast 25 of 28, 602, 3.5 m (baked rivers off, the default). Rivers on, with the cells on a K7 channel in brackets: alpine 3 of 4, 122 (34), 14.5 m; hills 1 of 1, 201 (66), 148.4 m; piedmont 2 of 2, 40 (17), 7.4 m; coast 25 of 28, 370 (135), 3.1 m.
