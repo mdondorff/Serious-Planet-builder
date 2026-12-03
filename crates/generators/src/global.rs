@@ -943,8 +943,9 @@ pub const C1_OVERSHOOT: f64 = 0.28125;
 /// step over every scanned face, the neighbour's included.
 pub const C1_SLOPE_FACTOR: f64 = 2.25;
 
-/// [`C1_SLOPE_FACTOR`] within a face, away from the ghosts of a face edge: 1.875 (the derivative of the separable Catmull-Rom blend, per axis, in units of the largest difference of adjacent
-/// samples along that axis in its stencil).
+/// [`C1_SLOPE_FACTOR`] within a face, away from the ghosts of a face edge: 1.875 = 1.5 x 1.25, the derivative of the separable Catmull-Rom blend, per axis, in units of the largest difference of
+/// adjacent samples along that axis in its stencil. Along the rows the derivative is `c1 d(-1) + c2 d(0) + c3 d(1)` with `c1 = (3 t^2 - 4 t + 1) / 2`, `c2 = (-6 t^2 + 6 t + 1) / 2`,
+/// `c3 = (3 t^2 - 2 t) / 2`: the sum of their absolute values is at most 1.5 (at `t = 1/2`); the four rows' weights sum to 1 and their absolute values to at most `1 + t (1 - t)`, 1.25.
 pub const C1_SLOPE_IN_FACE: f64 = 1.875;
 
 /// The four Catmull-Rom weights at `t` in `[0, 1]` for the samples at `-1, 0, 1, 2`. They sum to 1; at `t = 0` they are exactly `(0, 1, 0, 0)` and at

@@ -1182,7 +1182,8 @@ fn bounds_over_small_caps_hold_every_height_nest_and_hug_the_ground_with_the_lay
                 continue;
             }
             in_blend += 1;
-            for r in [3e-7, 3e-6, 3e-5] {
+            // small caps (the tight regimes) and wide ones (the corners of the share's interval apply to every cap that reaches the blend)
+            for r in [3e-7, 3e-6, 3e-5, 4e-4, 3e-3, 2e-2] {
                 let (lo, hi) = f.height_bounds(c, r);
                 for k in 0..60 {
                     let d = offset(c, if k < 30 { r * rng.next_f64().sqrt() } else { r }, rng.next_f64() * std::f64::consts::TAU);

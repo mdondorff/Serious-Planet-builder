@@ -119,3 +119,9 @@ Even a layer margin of 1 cell left 45 m: the cells' hull is too coarse, so the c
 ## Not measured
 - A bake of main later than the S-Erosion-2 bench; relief channels (the bench has none; their lattice nodes are a cell wide and keep a floor); the production viewer's plan time with the tighter bounds (the held-back share falls, the cost of a bound is the same order); a perf window (no `cargo xtask perf` run, rivers on never read).
 - Levels 10 and 12 after the change (the baseline read has them; the change does not touch caps wider than 3 layer cells).
+
+## Open after the change
+- Alpine (19 %) and piedmont (8 %) poses still hold a leaf back (levels 13 to 20): the sprint row's look criterion (no unedited held-back tile on the 4-region flight) is not met by the bounds alone; the leaves left are tiles whose real relief is steep (alpine tiles of 150 m to 1.2 km at levels 15 to 18 have sampled ranges of 25 to 100 m).
+- The `bound_read` bench bars are a recorded read (TEST-184), not a test in CI.
+- A learnings entry (docs/learnings.md is at its cap, 20,480 B, so left to the housekeeping run): bounds had a floor the cap did not set (the layer's pyramid nodes, the pin's reach, the base's slope scan); a bound from the read at fixed grids plus a proven slope shrinks with the cap and nests when every grid the box is narrow enough for is intersected; terms that vary together (the detail and its interpolant) overlap when bounded independently, and bounding their difference square by square took the coast's p95 from 3.2 m to 2.0 m.
+- Plan time with the tighter bounds and the tier-C plan goldens are not measured here (no perf window).

@@ -1198,7 +1198,7 @@ Verify: A
 Status: active
 Source: ADR 0098 (owner, 2026-11-03), ADR 0088 points 2 and 5, GEN-099; the channels optional: planner 2026-11-04 (the layer sits on the lattice read at `k` 1)
 
-Detail: - the bounds take the weighted octaves, and today's where a cap reaches the blend;
+Detail: - the bounds take the weighted octaves, and where a cap reaches the blend the extremes at the corners of the intervals of the share, the plain and the banded detail (a convex blend, for every cap, GEN-203);
 - the band enters the keys and the implementation id, not the field version.
 
 #### Scenario: Off
@@ -2213,7 +2213,7 @@ It serves the viewer's ground materials (soil and scree where deposited, rock wh
 - **THEN** the plane holds deposits in places and none elsewhere, the codes are 0 for 0 m, 12 for 1 m, 255 from 449.8 m (decoding to 451.56 m), strictly increasing with a step of at most 0.11 m at 0.3 m, 0.12 m at 0.5 m, 0.18 m at 1 m and 0.56 m at 10 m, the round trip is within half a step in the square root, and the depth removed that is derived from a cell's deposited depth and change is never negative and is at most the pass-1 raise (zero where pass 1 did not raise) away from deposited minus change, within the code's step
 
 ### Requirement: GEN-102 Cap bounds read the layer's pyramid
-The field's height bounds over a cap SHALL take the layer's part from the layer's min/max pyramid (STRM-066):
+The field's height bounds over a cap SHALL take the layer's part from the layer's min/max pyramid (STRM-066), narrowed over a small cap by GEN-203:
 - the nodes the cap reaches, widened by 4 cells (2 for the stencil, 2 for the cross-fade at a cube edge), on every face it touches; a node wholly inside is taken whole;
 - below the 32-cell blocks only for a cap of at most 8 cells' radius, down to nodes of 2 cells;
 - a cap that reaches more than 36 tiles takes the layer's global range;
@@ -2234,7 +2234,7 @@ Because each pyramid level holds the range of the levels below and of the nodes,
 - **THEN** every sampled height lies in its cap's bounds, and each inner cap's bounds lie within its outer cap's (within LOD-012's slack)
 
 ### Requirement: GEN-203 Cap bounds over a small cap are tight
-Over a cap well inside one face whose box is a few cells wide, the eroded field's height bounds SHALL take the base, the layer's change and the pinned term (GEN-187) from the reads themselves, each intersected with its earlier range (GEN-016, GEN-102, GEN-187): the C1 base read and the monotone layer read (GEN-188) at the points of fixed grids over the box, plus and minus the read's slope bound times the spacing; the pinned term square by square of fixed grids, the detail's noise bounds over a square less the interpolant at its corners. Every grid the box is narrow enough for SHALL be taken, so the bounds hold and nest (LOD-012). Another cap takes the earlier ranges.
+Over a cap well inside one face whose box is a few cells wide, the eroded field's height bounds SHALL take the base, the layer's change and the pinned term (GEN-187), each intersected with its earlier range (GEN-016, GEN-102, GEN-187): the C1 base read and the monotone layer read at the points of fixed grids over the box, plus and minus the read's slope bound times the spacing; the pinned term square by square of fixed grids, the detail's noise bounds over a square less the interpolant at its corners. Every grid the box is narrow enough for SHALL be taken, so the bounds hold and nest (LOD-012). Another cap keeps the earlier ranges, save the crease band's blend (Detail).
 
 Verify: A
 Status: active
@@ -2243,11 +2243,10 @@ Source: Lead 2026-12-02 (S-Erosion-6 E4: tight LOD height bounds, owner 2026-12-
 Detail:
 - the box is the cap's face coordinates widened by 2 per radian (`FACE_LIPSCHITZ`) in cells; interior means 3.5 cells of the layer from the face's edge, and 3 lattice cells at the low edge and 4 at the high edge for the bake (no cross-fade, no ghost, no clamp);
 - the grids are the multiples of a spacing in cells (not grids of the cap): the base 1/8, 1/32, 1/128 and 1/512 (a box of at most 12 spacings), the layer 1/8, 1/32 and 1/128 (the same), and for a box of at most 3 cells the range of the layer cells the reads lie between;
-- the base read's slope is at most `C1_SLOPE_IN_FACE` (1.875) times the largest difference of adjacent samples along each axis in its window;
+- the base read's slope is at most `C1_SLOPE_IN_FACE` (1.875: 1.5, the largest sum of the Catmull-Rom derivative's weights, times 1.25, the largest sum of the row weights) times the largest difference of adjacent samples along each axis in its window; only the C1 base (the eroded field's) takes the grids, the terrain field's bilinear base keeps its range;
 - the layer read's slope is at most `READ_SLOPE_FACTOR` (4) times the largest difference of two touching cells of its window: a monotone cubic's slope is at most 2 times its segment's difference, the harmonic slope's partials sum to at most 1.6 (peak 1.5908), and 2 + 2 (4 / 27) 4 1.6 = 3.9;
 - the pinned term over a box that meets at most 2 x 2 layer cells and at most 8 squares of a grid of 1/8, 1/16, 1/32, 1/64 or 1/128 cell: per square the detail's range (the cap's amplitude intervals times the noise bounds over the cap that holds the square, radius `(pi / 4)(1 + w^2) sqrt(2) s / n`, `w` the tangent of the far corner's face angle) less the bilinear interpolant's extremes at the square's corners, the union over the squares, the grids' ranges intersected; the centre details are read as the field reads them (GEN-187); a box meeting 3 x 3 centres without squares takes the least and greatest centre of the interpolant;
-- the crease band's blend `(1 - s) a + s b` takes the extremes at the corners of the intervals of its share, the plain and the banded detail;
-- on the 4-region bench (TEST-184) the level-20 bound is 6 to 8.5 times the sampled range at the median where today's is 74 to 80 times.
+- the crease band's blend `(1 - s) a + s b` takes the extremes at the corners of the intervals of its share, the plain and the banded detail, for every cap that reaches the blend (the share is nondecreasing in the base elevation);
 
 #### Scenario: Small caps
 - **WHEN** random caps of 1e-7 to 1e-3 rad, on face edges and at a cube corner too, are bounded over a synthetic bake and layer, each with caps inside it

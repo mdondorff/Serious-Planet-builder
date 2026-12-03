@@ -1,3 +1,5 @@
+$ target/release/examples/bound_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-2-main/regions.toml --tiles 1000 --poses 0 --levels 14,16,18,20,22 --threads 8
+# built from the tree committed as 61a3a92c5 (the later commits change a NaN guard, tests and text); bench: lanes/digest/sprints/S-Erosion-2-main (rivers off, seed 14); 2026-12-03
 opened 4 regions ([3.2069728, 8.5174299, 7.9395319, 7.1471149] s per lattice) in 63 s
 source: regions ["alpine", "hills", "piedmont", "coast"], seed 14, finest level 22, tau 3.00, 1000 tiles per level and region, 0 poses per region at 2-1000 m
 region | level | tiles | bound range m p50 / p95 / max | sampled range m p50 / p95 / max | ratio p50 / p95 / max | bound above the sampled max m p50 / p95 | bound below the sampled min m p50 / p95
