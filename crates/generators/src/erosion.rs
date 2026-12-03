@@ -706,7 +706,8 @@ impl ErosionField<'_> {
         cached: bool,
     ) -> f64 {
         let key = (face.0, i as i32, j as i32);
-        let memo_key = (self.id, crate::o3::lake_epoch());
+        // keyed by the field's content (its inputs hash: the layer, the sea, the versions and the levers), not by the instance: the viewer builds a field per tile job, and the weights are a pure function of both
+        let memo_key = (self.inputs, crate::o3::lake_epoch());
         let hit = WATER.with(|m| {
             let m = m.borrow();
             if m.key == memo_key {
@@ -891,9 +892,10 @@ impl ErosionField<'_> {
             let lattice_m = self.radius_m * core::f64::consts::FRAC_PI_2 / f64::from(self.src.res().max(1));
             let reach_m = 1.5 * (crate::o3::HALO_SEARCH_CELLS as f64 + 1.5) * self.radius_m * core::f64::consts::FRAC_PI_2
                 / layer.cells() as f64
-                + 10.0 * lattice_m;
+                + 8.0 * lattice_m;
             // a grid of reads over the disc, spaced at 0.7 of a lattice cell, so that every lattice cell the halo's cell-centre reads touch has a stencil in the footprint
-            let step_m = 0.7 * lattice_m;
+            // (a C1 read has a 4 x 4 stencil: reads 2.5 lattice cells apart leave no lattice cell uncovered; a bilinear read has 2 x 2: 0.7)
+            let step_m = if self.c1 { 1.5 } else { 0.7 } * lattice_m;
             let n = ((reach_m / step_m).ceil() as i64).clamp(1, 64);
             for a in -n..=n {
                 for b in -n..=n {
