@@ -191,7 +191,9 @@ fn main() {
         let (ccx, ccy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
         for t in 0..4 {
             let (ox, oy) = (ccx + (t % 2) as f64 * cells_per_tile, ccy + (t / 2) as f64 * cells_per_tile);
-            let dirs: Vec<Vec3> = (0..129 * 129).map(|k| dir_of(face, n, ox + (k % 129) as f64 * cells_per_tile / 128.0, oy + (k / 129) as f64 * cells_per_tile / 128.0)).collect();
+            let dirs: Vec<Vec3> = (0..129 * 129)
+                .map(|k| dir_of(face, n, ox + (k % 129) as f64 * cells_per_tile / 128.0, oy + (k / 129) as f64 * cells_per_tile / 128.0))
+                .collect();
             let th = if t < 2 { 1usize } else { threads };
             let started = Instant::now();
             let h = field.heights_threaded_until(&dirs, &|| false, &th);

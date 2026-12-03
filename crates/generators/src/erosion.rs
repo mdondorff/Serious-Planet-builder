@@ -40,7 +40,10 @@ const WATER_SHARDS: usize = 64;
 
 /// Runs `f` on the shard of the water memo that holds the cell `key`.
 fn water_with<R>(key: (u8, i32, i32), f: impl FnOnce(&mut WaterMemo) -> R) -> R {
-    let h = (u64::from(key.0).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (key.1 as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f) ^ (key.2 as u64).wrapping_mul(0x1656_67b1_9e37_79f9)) >> 20;
+    let h = (u64::from(key.0).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (key.1 as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
+        ^ (key.2 as u64).wrapping_mul(0x1656_67b1_9e37_79f9))
+        >> 20;
     f(&mut WATER[(h as usize) % WATER_SHARDS].lock().expect("the water memo"))
 }
 
@@ -752,7 +755,12 @@ impl ErosionField<'_> {
             // a cell whose base and stored change stand well above the sea (more than the detail of the ground there, twice over, and a margin for the base's variation across the cell) is dry
             // at all five points: its elevation is that cheap estimate (a pure function of the cell), and the five full reads are made for the cells near the sea only
             {
-                let d = planet_core::cube::face_to_direction(&TangentWarp, face, 2.0 * (a as f64 + 0.5) / n as f64 - 1.0, 2.0 * (b as f64 + 0.5) / n as f64 - 1.0);
+                let d = planet_core::cube::face_to_direction(
+                    &TangentWarp,
+                    face,
+                    2.0 * (a as f64 + 0.5) / n as f64 - 1.0,
+                    2.0 * (b as f64 + 0.5) / n as f64 - 1.0,
+                );
                 if let Some((layer, _)) = &this.layer {
                     let e0 = this.base_via_c(src, d, cached);
                     if let Ok(ch) = layer.change_main(d) {
@@ -764,7 +772,7 @@ impl ErosionField<'_> {
                                 let m = &mut *m;
                                 if m.key != memo_key || m.elevation.len() >= WATER_MEMO_CAP {
                                     crate::o3::stats::RESETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
+                                    *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
                                 }
                                 m.elevation.insert(k, est as f32);
                             });
@@ -796,7 +804,7 @@ impl ErosionField<'_> {
                 let m = &mut *m;
                 if m.key != memo_key || m.elevation.len() >= WATER_MEMO_CAP {
                     crate::o3::stats::RESETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
+                    *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
                 }
                 m.elevation.insert(k, v as f32);
             });
@@ -833,7 +841,7 @@ impl ErosionField<'_> {
                 let m = &mut *m;
                 if m.key != memo_key || m.wet.len() >= WATER_MEMO_CAP {
                     crate::o3::stats::RESETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
+                    *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
                 }
                 m.wet.insert(k, v);
             });
@@ -854,7 +862,7 @@ impl ErosionField<'_> {
             let m = &mut *m;
             if m.key != memo_key || m.weight.len() >= WATER_MEMO_CAP {
                 crate::o3::stats::RESETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
+                *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
             }
             m.weight.insert(key, w as f32);
         });
@@ -949,7 +957,11 @@ impl ErosionField<'_> {
             let stencil = layer.centres_around(dir);
             let (anchor_dir, anchor_key, slack_cells) = if stencil.cells.len() == 4 {
                 let (f, i, j) = stencil.cells[0];
-                ((stencil.centres[0].0 + stencil.centres[3].0).normalized(), Some(u64::from(f) << 40 | u64::from(i) << 20 | u64::from(j)), 1.0)
+                (
+                    (stencil.centres[0].0 + stencil.centres[3].0).normalized(),
+                    Some(u64::from(f) << 40 | u64::from(i) << 20 | u64::from(j)),
+                    1.0,
+                )
             } else {
                 (dir, None, 0.0)
             };

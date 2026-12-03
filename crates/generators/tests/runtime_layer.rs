@@ -1235,7 +1235,13 @@ fn with_every_lever_on_the_bounds_of_small_caps_hold_every_read_and_nest() {
     // the warp radius, the kernel's reach and the crease margin are in the terms of `height_bounds` that the levers widen; the tight layer range is not taken while a read lever is on
     let g = grid();
     let src = GridSource(&g);
-    for levers in [all_levers(), O3 { icbi: true, ..O3::default() }, O3 { warp: true, ..O3::default() }, O3 { kernel4: true, nopin: true, ..O3::default() }, O3 { crease_m: 6.0, ..O3::default() }] {
+    for levers in [
+        all_levers(),
+        O3 { icbi: true, ..O3::default() },
+        O3 { warp: true, ..O3::default() },
+        O3 { kernel4: true, nopin: true, ..O3::default() },
+        O3 { crease_m: 6.0, ..O3::default() },
+    ] {
         set_switches_for_tests(Some(levers));
         let f = layered(&src, true, 1.0);
         let mut rng = SplitMix64(61);
