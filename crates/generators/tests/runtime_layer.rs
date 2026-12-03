@@ -8,9 +8,12 @@ use planet_core::hash::{hash_u64s, SplitMix64};
 use planet_core::{Face, Vec3};
 use planet_generators::bake::tile::{TileGrid, TileId as PassTile, TileResult, TileStats};
 use planet_generators::erosion::{ErosionField, ErosionGenerator, EROSION_C1_LAYER_IMPLEMENTATION_ID, EROSION_LAYER_IMPLEMENTATION_ID};
-use planet_generators::erosion_layer::{coast_fade, ErosionLayer, LayerSource, LayerTile, COAST_FADE_M, MAX_CAP_TILES};
+use planet_generators::erosion_layer::{
+    coast_fade, monotone_read, ErosionLayer, LayerSource, LayerTile, COAST_FADE_M, HARMONIC_SLOPE_PARTIALS, MAX_CAP_TILES,
+    READ_SLOPE_FACTOR,
+};
 use planet_generators::global::{bake, GlobalGrid, GlobalSample, GridSource, LatticeSource, ReadError};
-use planet_generators::height::HeightField;
+use planet_generators::height::{HeightField, MONOTONE_SLACK_M};
 use planet_generators::relief_channels::ReliefChannels;
 use planet_generators::relief_lattice::ReliefLattice;
 use planet_world_def::{BodyId, GenContext, WorldDefinition};
@@ -989,4 +992,264 @@ fn the_pinned_detail_meets_itself_across_every_cube_edge_and_corner() {
     assert!(pairs > 2000);
     assert!(worst < 1e-3, "the pinned detail steps by {worst} m across a cube edge");
     assert!(on.error().is_none());
+}
+
+// spec: GEN-203, TEST-184
+#[test]
+fn the_slope_factors_of_the_cubic_read_hold_on_every_stencil() {
+    // `HARMONIC_SLOPE_PARTIALS`: with `r = a / b`, the partial derivatives of `harmonic_slope` are `phi'(r)` and `phi(r) - r phi'(r)` for `phi(r) = 4 r^2 / ((r + 1)(r^2 + 1))`.
+    let phi = |r: f64| 4.0 * r * r / ((r + 1.0) * (r * r + 1.0));
+    // phi' = phi (2 / r - 1 / (r + 1) - 2 r / (r^2 + 1))
+    let dphi = |r: f64| phi(r) * (2.0 / r - 1.0 / (r + 1.0) - 2.0 * r / (r * r + 1.0));
+    let mut worst = 0.0f64;
+    for k in 1..400_000 {
+        let r = libm::exp((f64::from(k) / 400_000.0 - 0.5) * 60.0);
+        worst = worst.max(dphi(r).abs() + (phi(r) - r * dphi(r)).abs());
+    }
+    assert!(
+        worst <= HARMONIC_SLOPE_PARTIALS && worst > 1.5,
+        "the partials of the harmonic slope sum to at most {worst}, the constant says {HARMONIC_SLOPE_PARTIALS}"
+    );
+    assert!(
+        std::hint::black_box(READ_SLOPE_FACTOR) >= 2.0 + 2.0 * (4.0 / 27.0) * 4.0 * std::hint::black_box(HARMONIC_SLOPE_PARTIALS) - 1e-12,
+        "READ_SLOPE_FACTOR follows from the partials"
+    );
+    // The read's slope against the largest difference of touching cells over 4 x 4 stencils of adversarial shapes: steps, ridges, alternating signs, random.
+    let mut rng = SplitMix64(184);
+    type Shape = dyn Fn(usize, usize, &mut SplitMix64) -> f64;
+    let shapes: [&Shape; 6] = [
+        &|_, _, r| r.next_f64() * 100.0,
+        &|i, _, _| if i >= 2 { 100.0 } else { 0.0 },
+        &|i, j, _| if (i + j) % 2 == 0 { 100.0 } else { 0.0 },
+        &|i, j, _| if i == 1 && j == 1 { 100.0 } else { 0.0 },
+        &|i, j, r| (i as f64 * 30.0 + j as f64 * 10.0) * (1.0 + 0.1 * r.next_f64()),
+        &|i, _, r| if i == 1 || i == 2 { 0.0 } else { 50.0 * r.next_f64() },
+    ];
+    let mut worst_ratio = 0.0f64;
+    for _ in 0..4000 {
+        let shape = shapes[(rng.next_u64() % 6) as usize];
+        let mut p = [[0.0; 4]; 4];
+        for (j, row) in p.iter_mut().enumerate() {
+            for (i, v) in row.iter_mut().enumerate() {
+                *v = shape(i, j, &mut rng);
+            }
+        }
+        let mut d = 0.0f64;
+        for j in 0..4 {
+            for i in 0..4 {
+                if i < 3 {
+                    d = d.max((p[j][i + 1] - p[j][i]).abs());
+                }
+                if j < 3 {
+                    d = d.max((p[j + 1][i] - p[j][i]).abs());
+                    if i < 3 {
+                        d = d.max((p[j + 1][i + 1] - p[j][i]).abs());
+                    }
+                    if i > 0 {
+                        d = d.max((p[j + 1][i - 1] - p[j][i]).abs());
+                    }
+                }
+            }
+        }
+        if d == 0.0 {
+            continue;
+        }
+        let (fx, fy, h) = (rng.next_f64(), rng.next_f64(), 1e-6);
+        let f = monotone_read(p, fx, fy);
+        let sx = (monotone_read(p, (fx + h).min(1.0), fy) - monotone_read(p, (fx - h).max(0.0), fy)).abs() / (2.0 * h);
+        let sy = (monotone_read(p, fx, (fy + h).min(1.0)) - monotone_read(p, fx, (fy - h).max(0.0))).abs() / (2.0 * h);
+        worst_ratio = worst_ratio.max(sx / d).max(sy / d);
+        assert!(f.is_finite());
+    }
+    assert!(
+        worst_ratio <= READ_SLOPE_FACTOR,
+        "the read's slope reaches {worst_ratio} times the largest touching difference, the constant says {READ_SLOPE_FACTOR}"
+    );
+}
+
+// spec: GEN-203, TEST-184
+#[test]
+fn the_tight_range_over_a_small_cap_holds_every_read_nests_and_is_narrow() {
+    // the noisy synthetic layer, and a checkerboard of +-100 m cells (the steepest the read can be asked)
+    let checker: Value = Arc::new(|_, i, j| if (i + j) % 2 == 0 { 100.0 } else { -100.0 });
+    let checker = Arc::new(ErosionLayer::new(Arc::new(MemoryLayer::of(checker, false, 79))).unwrap());
+    for (k, l) in [layer(1.0, 3), checker].iter().enumerate() {
+        let mut rng = SplitMix64(1840 + k as u64);
+        let (mut taken, mut narrow, mut tiny) = (0, 0, 0);
+        for n in 0..400 {
+            let c = random_dir(&mut rng);
+            // from a hundredth of a cell to a few cells (a cell is 0.006 rad)
+            let r = 1e-6 * libm::pow(10.0, 4.5 * rng.next_f64()) * (1.0 + f64::from(n % 3));
+            let Some((lo, hi)) = l.tight_range_over_cap(c, r).unwrap() else { continue };
+            taken += 1;
+            let (wlo, whi) = l.range_over_cap(c, r).unwrap().unwrap_or(l.global_range());
+            assert!(
+                lo >= wlo - 1e-6 && hi <= whi + 1e-6,
+                "layer {k}: tight [{lo}, {hi}] not within the pyramid's [{wlo}, {whi}] (cap {r} at {c:?})"
+            );
+            for q in 0..80 {
+                // inside the cap, and on its rim (where the box's and the half spacing's arguments are tightest)
+                let theta = if q < 40 { r * rng.next_f64().sqrt() } else { r };
+                let d = offset(c, theta, rng.next_f64() * std::f64::consts::TAU);
+                let v = l.change_at(d).unwrap();
+                assert!(v >= lo && v <= hi, "layer {k}: read {v} outside [{lo}, {hi}] in a cap of {r} at {c:?}");
+            }
+            // an inner cap, anywhere in the outer one (the last touching its rim from inside), has a range inside the outer's (LOD-012)
+            for q in 0..4 {
+                let ir = r * rng.next_f64() * 0.5;
+                let away = if q == 3 { (r - ir) * (1.0 - 1e-12) } else { r * 0.5 * rng.next_f64() };
+                let ic = offset(c, away, rng.next_f64() * std::f64::consts::TAU);
+                let (ilo, ihi) = l
+                    .tight_range_over_cap(ic, ir)
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("an inner cap of a taken cap is taken (cap {r} at {c:?})"));
+                assert!(
+                    ilo >= lo - 1e-9 && ihi <= hi + 1e-9,
+                    "layer {k}: inner [{ilo}, {ihi}] not within outer [{lo}, {hi}] ({ir} in {r} at {c:?})"
+                );
+            }
+            narrow += usize::from(hi - lo < 0.5 * (whi - wlo).max(1.0));
+            if r < 2e-5 {
+                tiny += 1;
+                // a cap of a thirtieth of a cell: the change varies by the slope times its width, 25 m a cell on the noisy layer, 200 m on the checkerboard
+                assert!(hi - lo < if k == 0 { 3.0 } else { 60.0 }, "layer {k}: a cap of {r} rad reads [{lo}, {hi}]: not narrow");
+            }
+        }
+        assert!(taken > 200 && tiny > 20, "layer {k}: most caps are small enough for the tight range ({taken}, {tiny})");
+        assert!(narrow * 2 > taken || k == 1, "layer {k}: the tight range is under half the pyramid's for most caps ({narrow} of {taken})");
+    }
+}
+
+// spec: GEN-203, TEST-184
+#[test]
+fn bounds_over_small_caps_hold_every_height_nest_and_hug_the_ground_with_the_layer_on() {
+    let g = grid();
+    let src = GridSource(&g);
+    for c1 in [false, true] {
+        // the bench's field: the lattice's base with the band and the layer, no relief channels (their lattice's nodes are a cell wide)
+        let f = plain(&src, c1).with_layer(layer(1.0, 3), 0.0).unwrap();
+        let mut rng = SplitMix64(1841);
+        let mut widths: Vec<f64> = Vec::new();
+        for n in 0..250 {
+            let c = random_dir(&mut rng);
+            let r = 1e-7 * libm::pow(10.0, 4.0 * rng.next_f64()) * (1.0 + f64::from(n % 3));
+            let (lo, hi) = f.height_bounds(c, r);
+            for _ in 0..40 {
+                let d = offset(c, r * rng.next_f64().sqrt(), rng.next_f64() * std::f64::consts::TAU);
+                let h = f.height(d);
+                let h32 = f64::from(h as f32);
+                assert!(h >= lo && h <= hi && h32 >= lo && h32 <= hi, "c1 {c1}: height {h} outside [{lo}, {hi}] (cap {r} at {c:?})");
+            }
+            for _ in 0..3 {
+                let (ir, ic) = (r * rng.next_f64() * 0.5, offset(c, r * 0.5 * rng.next_f64(), rng.next_f64() * std::f64::consts::TAU));
+                let (ilo, ihi) = f.height_bounds(ic, ir);
+                assert!(
+                    ilo >= lo - MONOTONE_SLACK_M && ihi <= hi + MONOTONE_SLACK_M,
+                    "c1 {c1}: inner [{ilo}, {ihi}] not within outer [{lo}, {hi}] ({ir} in {r} at {c:?})"
+                );
+            }
+            if r < 1e-6 {
+                widths.push(hi - lo);
+            }
+        }
+        // caps on a face edge, at a cube corner and within a few cells of them (the cross-fade and the ghosts: no tight range there)
+        for centre in [
+            Vec3::new(1.0, 1.0, 1.0),
+            Vec3::new(1.0, 0.0, 1.0),
+            Vec3::new(0.0, -1.0, 1.0),
+            Vec3::new(1.0, 0.3, 1.0),
+            Vec3::new(1.0, 0.0, 0.97),
+            Vec3::new(1.0, 0.02, 1.0),
+        ] {
+            let c = centre.normalized();
+            for r in [1e-7, 3e-6, 1e-4, 2e-3] {
+                let (lo, hi) = f.height_bounds(c, r);
+                for _ in 0..60 {
+                    let d = offset(c, r * rng.next_f64().sqrt(), rng.next_f64() * std::f64::consts::TAU);
+                    let h = f.height(d);
+                    assert!(h >= lo && h <= hi, "c1 {c1}: height {h} outside [{lo}, {hi}] (cap {r} at {c:?})");
+                }
+            }
+        }
+        // caps in the crease band's blend (the base a few metres above the sea): the share of the banded detail is between 0 and 1 over the cap
+        let mut in_blend = 0;
+        for _ in 0..40_000 {
+            if in_blend >= 12 {
+                break;
+            }
+            let c = random_dir(&mut rng);
+            if !(0.05..20.0).contains(&f.base_elevation(c)) {
+                continue;
+            }
+            in_blend += 1;
+            // small caps (the tight regimes) and wide ones (the corners of the share's interval apply to every cap that reaches the blend)
+            for r in [3e-7, 3e-6, 3e-5, 4e-4, 3e-3, 2e-2] {
+                let (lo, hi) = f.height_bounds(c, r);
+                for k in 0..60 {
+                    let d = offset(c, if k < 30 { r * rng.next_f64().sqrt() } else { r }, rng.next_f64() * std::f64::consts::TAU);
+                    let h = f.height(d);
+                    assert!(h >= lo && h <= hi, "c1 {c1}: height {h} outside [{lo}, {hi}] in the blend (cap {r} at {c:?})");
+                }
+            }
+        }
+        assert!(in_blend >= 3, "c1 {c1}: the synthetic world has ground in the blend ({in_blend})");
+        assert!(f.error().is_none());
+        // a cap of 6 m: the bound's width is the ground's relief over it and the margins, tens of metres on this synthetic world at the worst (the pyramid's alone were hundreds)
+        widths.sort_by(f64::total_cmp);
+        let median = widths[widths.len() / 2];
+        println!("c1 {c1}: tiny caps bounds: median {median} m wide of {}, p90 {}", widths.len(), widths[widths.len() * 9 / 10]);
+        assert!(widths.len() > 20 && median < 5.0, "c1 {c1}: tiny caps' bounds are {median} m wide at the median");
+    }
+}
+
+// spec: GEN-203, TEST-184
+#[test]
+fn the_squares_of_a_cap_hold_it_carry_the_interpolants_weights_and_nest_across_a_cell_line() {
+    let l = layer(1.0, 3);
+    let mut rng = SplitMix64(1843);
+    // boxes that straddle a cell-centre line in x only, y only, both, and neither (a cell's centre is at its integer coordinates)
+    let cases: [((f64, f64), usize); 4] = [((100.0, 100.3), 6), ((100.3, 100.0), 6), ((100.0, 100.0), 9), ((100.3, 100.3), 4)];
+    for ((x, y), want) in cases {
+        let c = at_cell(0, x, y);
+        let r = 1.0e-3;
+        let (pieces, stencil) = l.cap_pieces(c, r, 1.0 / 8.0).unwrap_or_else(|| panic!("squares for the cap at ({x}, {y})"));
+        assert_eq!(stencil.centres.len(), want, "the centres of the box at ({x}, {y})");
+        // every point of the cap is within some square's cap
+        for _ in 0..400 {
+            let p = offset(c, r * rng.next_f64().sqrt(), rng.next_f64() * std::f64::consts::TAU);
+            assert!(pieces.iter().any(|q| q.centre.angle_to(p) <= q.radius), "a point of the cap at ({x}, {y}) lies in no square's cap");
+        }
+        // the weights at a square's corners are a blend (non-negative, summing to 1) of the stencil's centres, and their mean over the corners is the interpolant at its centre
+        for q in &pieces {
+            for w in &q.corners {
+                assert!(w.iter().all(|&v| v >= 0.0) && (w.iter().sum::<f64>() - 1.0).abs() < 1e-12, "weights {w:?}");
+                assert!(w[want..].iter().all(|&v| v == 0.0), "weights beyond the centres: {w:?}");
+            }
+            let at = l.centres_around(q.centre);
+            for (k, (cell, _)) in stencil.centres.iter().enumerate() {
+                let mean = q.corners.iter().map(|w| w[k]).sum::<f64>() / 4.0;
+                let theirs: f64 = at.cells.iter().zip(&at.centres).filter(|(c2, _)| *c2 == cell).map(|(_, (_, w))| *w).sum();
+                assert!((mean - theirs).abs() < 1e-9, "centre {cell:?} of the square at {:?}: {mean} against {theirs}", q.centre);
+            }
+        }
+    }
+    // an outer cap whose box straddles x = 100 and an inner cap wholly inside the cell: the inner bounds lie inside the outer's (LOD-012)
+    let g = grid();
+    let src = GridSource(&g);
+    for c1 in [false, true] {
+        let f = plain(&src, c1).with_layer(layer(1.0, 3), 0.0).unwrap();
+        for dy in [0.0, 0.2, 0.45] {
+            let (outer, inner) = ((at_cell(0, 100.0, 100.0 + dy), 1.9e-3), (at_cell(0, 100.2, 100.0 + dy), 5.0e-4));
+            let ((olo, ohi), (ilo, ihi)) = (f.height_bounds(outer.0, outer.1), f.height_bounds(inner.0, inner.1));
+            assert!(outer.0.angle_to(inner.0) + inner.1 <= outer.1, "the inner cap is inside the outer");
+            assert!(
+                ilo >= olo - MONOTONE_SLACK_M && ihi <= ohi + MONOTONE_SLACK_M,
+                "c1 {c1}: inner [{ilo}, {ihi}] not within outer [{olo}, {ohi}] (dy {dy})"
+            );
+            for _ in 0..80 {
+                let h = f.height(offset(inner.0, inner.1 * rng.next_f64().sqrt(), rng.next_f64() * std::f64::consts::TAU));
+                assert!(h >= ilo && h <= ihi, "c1 {c1}: height {h} outside the inner [{ilo}, {ihi}]");
+            }
+        }
+    }
 }
