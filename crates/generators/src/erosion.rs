@@ -60,6 +60,12 @@ struct WaterMemo {
     lgrad: std::collections::HashMap<(u8, i32, i32), (f32, f32)>,
 }
 
+thread_local! {
+    /// While set on this thread, a failed read is noted in `QUIET_FAILED` and not recorded as the field's error (the certificate's wide bounds call: a failure there only means "not certified").
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static QUIET_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Cells a side of a block of the water halo's certificate.
 const CERT_BLOCK: i64 = 32;
 
@@ -462,6 +468,10 @@ impl ErosionField<'_> {
     }
 
     fn fail_text(&self, e: &str) {
+        if QUIET.with(std::cell::Cell::get) {
+            QUIET_FAILED.with(|q| q.set(true));
+            return;
+        }
         let mut slot = self.error.lock().expect("erosion error mutex");
         if slot.is_none() {
             *slot = Some(e.to_string());
@@ -469,6 +479,10 @@ impl ErosionField<'_> {
     }
 
     fn fail(&self, e: &crate::global::ReadError) {
+        if QUIET.with(std::cell::Cell::get) {
+            QUIET_FAILED.with(|q| q.set(true));
+            return;
+        }
         let mut slot = self.error.lock().expect("erosion error mutex");
         if slot.is_none() {
             *slot = Some(e.to_string());
@@ -752,7 +766,14 @@ impl ErosionField<'_> {
             // the block's half diagonal, the reach and the cell's own size, with 1.5 for the cube mapping's stretch of a cell
             let cells = half * core::f64::consts::SQRT_2 + f64::from(reach as i32) + 2.0;
             let radius = 1.5 * cells * core::f64::consts::FRAC_PI_2 / n as f64;
+            QUIET.with(|q| q.set(true));
+            QUIET_FAILED.with(|q| q.set(false));
             let (lo, _) = self.height_bounds_with(centre, radius, crate::o3::O3::default());
+            QUIET.with(|q| q.set(false));
+            if QUIET_FAILED.with(|q| q.replace(false)) {
+                // a read failed inside the wide cap: not certified, nothing stored, no error recorded (the search reads fewer cells and decides for itself)
+                return false;
+            }
             lo.is_finite() && lo > sea + 1.0
         };
         let counter = if dry { &crate::o3::stats::CERT_YES } else { &crate::o3::stats::CERT_NO };
@@ -770,14 +791,18 @@ impl ErosionField<'_> {
     /// SPIKE-149 (E3, speed): the gradient of the smoothed change at `dir` in metres per radian, a tangent vector, from the memo of per-cell gradients ([`ErosionLayer::lever_gradient_cell`], bilinear
     /// between the four cell centres around the point, through the metric of the face's cell grid). `None` within two cells of a cube edge (the layer's read cross-fades faces there) or when a read fails:
     /// the caller then reads the layer eight times as the exact steering does.
-    fn lever_gradient(&self, layer: &crate::erosion_layer::ErosionLayer, dir: Vec3) -> Option<Vec3> {
+    fn lever_gradient(&self, layer: &crate::erosion_layer::ErosionLayer, dir: Vec3) -> Option<(Vec3, f64)> {
         let n = layer.cells() as f64;
         let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
         let (x, y) = ((s + 1.0) * 0.5 * n - 0.5, (t + 1.0) * 0.5 * n - 0.5);
-        if !(x >= 2.0 && y >= 2.0 && x <= n - 3.0 && y <= n - 3.0) {
+        // the weight of the memo's gradient: 0 within two cells of a face edge, rising smoothly to 1 at four (the caller blends it with the exact read, so there is no step between the two)
+        let edge = x.min(y).min(n - 1.0 - x).min(n - 1.0 - y);
+        if edge.is_nan() || edge < 2.0 {
             crate::o3::stats::LG_NONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return None;
         }
+        let u = ((edge - 2.0) * 0.5).clamp(0.0, 1.0);
+        let blend = u * u * (3.0 - 2.0 * u);
         let memo_key = (self.inputs, crate::o3::lake_epoch());
         let (i0, j0) = (libm::floor(x) as i64, libm::floor(y) as i64);
         let (fx, fy) = (x - i0 as f64, y - j0 as f64);
@@ -801,8 +826,9 @@ impl ErosionField<'_> {
                     crate::o3::stats::LG_MISS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let (a, b) = match layer.lever_gradient_cell(face, i0 + di, j0 + dj) {
                         Ok(v) => v,
-                        Err(_) => {
+                        Err(e) => {
                             crate::o3::stats::LG_NONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            self.fail_text(&e);
                             return None;
                         }
                     };
@@ -833,7 +859,7 @@ impl ErosionField<'_> {
             return None;
         }
         let (u, v) = ((c * g.0 - b * g.1) / det, (a * g.1 - b * g.0) / det);
-        Some((jx * u + jy * v) * self.radius_m)
+        Some(((jx * u + jy * v) * self.radius_m, blend))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1061,31 +1087,50 @@ impl ErosionField<'_> {
         }
         let delta = self.delta();
         // round 2: the grooves are steered by the surface the viewer shows (the base and the smoothed stored change), not the base alone
+        let fast_mode = o3.steer_l && o3.steer_fast;
+        let change_at = |d: Vec3| -> f64 {
+            match layer.change_at(d) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.fail_text(&e);
+                    0.0
+                }
+            }
+        };
+        // the fast steering: the base's gradient by its own reads and the curvature weight from the base alone; the smoothed change's gradient from the per-cell memo inside the face and by the
+        // layer's own reads near a cube edge, the two blended over a band so that nothing steps
         let surf = |d: Vec3| -> f64 {
             let b = self.base_via_c(src, d, cached);
-            if o3.steer_l {
-                b + crate::erosion_layer::coast_fade(b, *sea) * layer.change_at(d).unwrap_or(0.0)
+            if o3.steer_l && !fast_mode {
+                b + crate::erosion_layer::coast_fade(b, *sea) * change_at(d)
             } else {
                 b
             }
         };
-        // the fast steering: the base's gradient by its own reads, the smoothed change's from the per-cell memo; the curvature weight then comes from the base alone
-        let fast_l = if o3.steer_fast { self.lever_gradient(layer, dir) } else { None };
-        let surf = |d: Vec3| -> f64 {
-            if fast_l.is_some() {
-                self.base_via_c(src, d, cached)
-            } else {
-                surf(d)
-            }
-        };
-        let e = if o3.steer_l && fast_l.is_none() { surf(dir) } else { e };
+        let e = if o3.steer_l && !fast_mode { surf(dir) } else { e };
+        let axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)];
         let mut g = Vec3::new(0.0, 0.0, 0.0);
-        for a in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)] {
+        for a in axes {
             let t = a - dir * a.dot(dir);
             let rise = surf((dir + t * delta).normalized()) - surf((dir - t * delta).normalized());
             g = g + t * (rise / (2.0 * delta));
         }
-        if let Some(gl) = fast_l {
+        if fast_mode {
+            let fast = self.lever_gradient(layer, dir);
+            let weight = fast.map_or(0.0, |f| f.1);
+            let mut gl = Vec3::new(0.0, 0.0, 0.0);
+            if let Some((v, w)) = fast {
+                gl = gl + v * w;
+            }
+            if weight < 1.0 {
+                let mut ge = Vec3::new(0.0, 0.0, 0.0);
+                for a in axes {
+                    let t = a - dir * a.dot(dir);
+                    let rise = change_at((dir + t * delta).normalized()) - change_at((dir - t * delta).normalized());
+                    ge = ge + t * (rise / (2.0 * delta));
+                }
+                gl = gl + ge * (1.0 - weight);
+            }
             g = g + gl * crate::erosion_layer::coast_fade(e, *sea);
         }
         let norm = g.length();
