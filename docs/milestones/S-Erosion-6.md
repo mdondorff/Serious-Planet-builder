@@ -17,8 +17,8 @@ Out of scope:
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
 | D1 | E1-E3's bars before any row | six sanity bars and the look | pauses E1-E3 | 2026-12-03 | decided 2026-12-02 (owner): `S-Erosion-6/D1-bars.md` |
-| D2 | E2's training DEMs | USGS 3DEP 1 m lidar at 6 m (GLO-30 is 30 m) | pauses E2 | 2026-12-03 | decided 2026-12-02 (owner): 3DEP 1 m, `dem/3dep-1m/` |
-| D3 | O3's next step if no upscaler wins the flight | decide at the close | O3 stays open | 2026-12-09 | open |
+| D2 | E2's training DEMs | USGS 3DEP 1 m lidar at 6 m (GLO-30 is 30 m) | pauses E2 | 2026-12-03 | 3DEP 1 m (owner, 12-02) |
+| D3 | O3's next step if no upscaler wins | at the close | O3 stays open | 2026-12-09 | C+ (owner, 12-03) |
 ## Changes
 - 2026-12-02 | Status | draft -> active | owner
 - 2026-12-02 | D3 | -> O3 stays open | owner
@@ -28,6 +28,7 @@ Out of scope:
 - 2026-12-02 | E5 Done when | + dry margin | owner (in chat)
 - 2026-12-02 | E1, E2, E3 Gate | num 5 -> 6 | owner (D1)
 - 2026-12-02 | E1, E3 Done when | -> bar 4 | owner (D1)
+- 2026-12-03 | D3 | -> C+ | owner
 ## Side track
 Stage versions: BAKE_KERNEL_VERSION, PASS2_KERNEL_VERSION, EROSION_VERSION, EROSION_C1_VERSION, READER_C1_VERSION, GLOBAL_VERSION, CLASS_SOURCE_VERSION, H1_HYDRO_VERSION, LAKES_VERSION
 Sprint views: none
