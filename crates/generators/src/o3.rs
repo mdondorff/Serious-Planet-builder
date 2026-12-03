@@ -489,29 +489,28 @@ pub mod stats {
     pub static LG_HIT: AtomicU64 = AtomicU64::new(0);
     pub static LG_MISS: AtomicU64 = AtomicU64::new(0);
     pub static LG_NONE: AtomicU64 = AtomicU64::new(0);
-    static STARTED: std::sync::Once = std::sync::Once::new();
     pub fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| std::env::var("PLANET_SPIKE_O3_STATS").is_ok())
     }
-    pub fn start() {
-        STARTED.call_once(|| {
-            std::thread::spawn(|| loop {
-                std::thread::sleep(std::time::Duration::from_secs(5));
-                eprintln!(
-                    "o3 stats: weights {} ({:.1} s), lake_at {} ({:.1} s), elevations {} ({:.1} s), memo resets {}, blocks dry {} not {}",
-                    WEIGHTS.load(Relaxed),
-                    WEIGHT_NS.load(Relaxed) as f64 * 1e-9,
-                    LAKE_AT.load(Relaxed),
-                    LAKE_NS.load(Relaxed) as f64 * 1e-9,
-                    ELEV.load(Relaxed),
-                    ELEV_NS.load(Relaxed) as f64 * 1e-9,
-                    RESETS.load(Relaxed),
-                    CERT_YES.load(Relaxed),
-                    CERT_NO.load(Relaxed)
-                );
-            });
-        });
+    /// Called by the water halo after each weight when the diagnostics are on: a line of the counters every 100 000 weights (from the thread that made it: no thread of its own).
+    pub fn start() {}
+
+    pub fn tick() {
+        if WEIGHTS.load(Relaxed) % 100_000 == 99_999 {
+            eprintln!(
+                "o3 stats: weights {} ({:.1} s), lake_at {} ({:.1} s), elevations {} ({:.1} s), memo resets {}, blocks dry {} not {}",
+                WEIGHTS.load(Relaxed),
+                WEIGHT_NS.load(Relaxed) as f64 * 1e-9,
+                LAKE_AT.load(Relaxed),
+                LAKE_NS.load(Relaxed) as f64 * 1e-9,
+                ELEV.load(Relaxed),
+                ELEV_NS.load(Relaxed) as f64 * 1e-9,
+                RESETS.load(Relaxed),
+                CERT_YES.load(Relaxed),
+                CERT_NO.load(Relaxed)
+            );
+        }
     }
 }
 

@@ -1098,6 +1098,7 @@ impl ErosionField<'_> {
         if let Some(t) = t_weight {
             crate::o3::stats::WEIGHTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             crate::o3::stats::WEIGHT_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+            crate::o3::stats::tick();
         }
         f64::from(w as f32)
     }
