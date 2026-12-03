@@ -45,6 +45,8 @@ pub struct O3 {
     pub crease_m: f64,
     /// Round 2 (E1): the edge-directed read on a 6 x 6 stencil that relaxes the cell-centre lines too (no bump; not exact at the centres).
     pub icbi2: bool,
+    /// Round 2 (E1): the share of the edge-directed correction the second read applies (1: all of it).
+    pub icbi2_mix: f64,
     /// Round 2 (E1): the warp's wavelength and its largest displacement in metres (its smallest is half).
     pub warp_wl_m: f64,
     pub warp_amp_m: f64,
@@ -66,6 +68,7 @@ impl Default for O3 {
             nopin: false,
             crease_m: 0.0,
             icbi2: false,
+            icbi2_mix: 1.0,
             raisr: false,
             warp_wl_m: WARP_WAVELENGTH_M,
             warp_amp_m: WARP_MAX_M,
@@ -85,6 +88,7 @@ impl O3 {
         O3 {
             icbi: on("PLANET_SPIKE_O3_ICBI") && !kernel4 && !icbi2,
             icbi2: icbi2 && !kernel4,
+            icbi2_mix: get("PLANET_SPIKE_O3_ICBI2_MIX").unwrap_or(1.0).clamp(0.0, 1.0),
             raisr: on("PLANET_SPIKE_O3_RAISR") && !kernel4 && !on("PLANET_SPIKE_O3_ICBI") && !icbi2,
             warp_wl_m: get("PLANET_SPIKE_O3_WARP_WL").unwrap_or(WARP_WAVELENGTH_M).clamp(100.0, 5000.0),
             warp_amp_m: get("PLANET_SPIKE_O3_WARP_AMP").unwrap_or(WARP_MAX_M).clamp(1.0, 200.0),
@@ -117,6 +121,7 @@ impl O3 {
                 u64::from(self.nopin),
                 self.crease_m.to_bits(),
                 u64::from(self.icbi2),
+                self.icbi2_mix.to_bits(),
                 self.warp_wl_m.to_bits(),
                 self.warp_amp_m.to_bits(),
                 self.kmix.to_bits(),
@@ -136,6 +141,7 @@ static OVERRIDE: std::sync::Mutex<O3> = std::sync::Mutex::new(O3 {
     nopin: false,
     crease_m: 0.0,
     icbi2: false,
+    icbi2_mix: 1.0,
     raisr: false,
     warp_wl_m: WARP_WAVELENGTH_M,
     warp_amp_m: WARP_MAX_M,
@@ -311,6 +317,11 @@ pub fn icbi_read(p: [[f64; 4]; 4], fx: f64, fy: f64) -> f64 {
 /// (the first round's was); it is continuous (`F` is, the direction is, the gate vanishes where the gradient does, and nothing in it depends on the cell the stencil was taken for). It is an average of
 /// values of `F`, so it stays within the range of the cells those values come from.
 pub fn icbi2_read(p: [[f64; 6]; 6], fx: f64, fy: f64) -> f64 {
+    icbi2_mix_read(p, fx, fy, switches().icbi2_mix)
+}
+
+/// [`icbi2_read`] with the share of the correction.
+pub fn icbi2_mix_read(p: [[f64; 6]; 6], fx: f64, fy: f64, mix: f64) -> f64 {
     // F at (x, y) in cell units relative to the cell `(ii, jj)`, x and y in [-0.5, 1.5]
     let f = |x: f64, y: f64| -> f64 {
         let (cx, cy) = ((libm::floor(x) as i64).clamp(-1, 1), (libm::floor(y) as i64).clamp(-1, 1));
@@ -335,7 +346,7 @@ pub fn icbi2_read(p: [[f64; 6]; 6], fx: f64, fy: f64) -> f64 {
     let (ux, uy) = (-gy / norm, gx / norm);
     let h = 0.5;
     let along = 0.25 * f(fx - h * ux, fy - h * uy) + 0.5 * here + 0.25 * f(fx + h * ux, fy + h * uy);
-    here + gate * (along - here)
+    here + mix * gate * (along - here)
 }
 
 fn quintic(t: f64) -> f64 {
