@@ -839,8 +839,12 @@ impl WorldTerrain {
             .ok()
             .map(|r| Arc::new(crate::rivers::ReaderRiverSource::new(Arc::new(r))));
         // The lakes are read under the same commit (CON-22): its basin tables and the tiles' lake masks.
+        let sea_liquid = def.sea(BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.liquid;
         let lakes = Arc::new(
-            layer.lakes(planet_cache::lake_read::DEFAULT_MASK_TILES).map_err(|e| format!("--erosion: the lakes of the commit: {e}"))?,
+            layer
+                .lakes(planet_cache::lake_read::DEFAULT_MASK_TILES)
+                .map_err(|e| format!("--erosion: the lakes of the commit: {e}"))?
+                .with_liquid(sea_liquid),
         );
         self.lakes = Some(lakes.clone());
         // The rivers end at the lakes' water (REND-065).
@@ -1013,7 +1017,8 @@ impl WorldTerrain {
             layers.push(layer);
         }
         let ids: Vec<String> = layers.iter().map(|l| format!("{:016x}", l.commit().id)).collect();
-        let lakes = Arc::new(crate::multiregion::MultiLakes::new(lakes)?);
+        let sea_liquid = def.sea(BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.liquid;
+        let lakes = Arc::new(crate::multiregion::MultiLakes::new(lakes)?.with_liquid(sea_liquid));
         world.rivers =
             if readers.is_empty() { None } else { Some(Arc::new(crate::rivers::ReaderRiverSource::join(readers, Some(lakes.clone()))?)) };
         world.lakes = Some(lakes);

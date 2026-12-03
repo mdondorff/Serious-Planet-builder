@@ -75,6 +75,15 @@ fn plan_cut(
     lakes: Option<&dyn LakeMaskSource>,
     cut: Option<&dyn planet_generators::height::HeightField>,
 ) -> WaterPlan {
+    plan_liquids(src, lakes, cut, &LiquidTable::earth()).unwrap()
+}
+
+fn plan_liquids(
+    src: &dyn WaterSource,
+    lakes: Option<&dyn LakeMaskSource>,
+    cut: Option<&dyn planet_generators::height::HeightField>,
+    table: &LiquidTable,
+) -> Result<WaterPlan, planet_frame::water::WaterError> {
     let (_, camera) = scripted_views(R, 4.0 / 3.0, 1)[0];
     let lod = LodParams { cells: 16, viewport_h_px: 96.0, tau_px: 2.5, max_level: 26, ..LodParams::earth_1080p() };
     let terrain = plan_terrain(&TerrainRequest {
@@ -86,11 +95,11 @@ fn plan_cut(
         seed: 1,
     })
     .unwrap();
-    let (table, look) = (LiquidTable::earth(), WaterLook::EARTH);
+    let look = WaterLook::EARTH;
     let req = WaterRequest {
         source: src,
         map: &TangentWarp,
-        liquids: &table,
+        liquids: table,
         look: &look,
         lod: &lod,
         time_s: 1.0,
@@ -98,9 +107,9 @@ fn plan_cut(
         cut,
         lakes,
     };
-    let p = plan_water(&req, &mut WaterTileCache::new(), &terrain).unwrap();
+    let p = plan_water(&req, &mut WaterTileCache::new(), &terrain)?;
     p.validate().unwrap();
-    p
+    Ok(p)
 }
 
 // spec: REND-065
@@ -447,4 +456,41 @@ fn an_edit_drops_the_height_bounds_of_every_tile_so_a_tile_that_was_not_resident
     let after = run(&mut cache);
     assert!(!after.nodes.is_empty(), "the bounds are read again from the edited field");
     assert_eq!(after.nodes.len(), run(&mut WaterTileCache::new()).nodes.len(), "the plan is the fresh plan's");
+}
+
+/// A bowl whose lake holds the liquid of a world whose sea is not water (id 3): the Earth table's id 0 is not there.
+struct BowlOfLiquid(BowlOnly, LiquidKindId);
+
+impl LakeMaskSource for BowlOfLiquid {
+    fn cells(&self) -> usize {
+        self.0.cells()
+    }
+    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        self.0.lake_at(face, i, j)
+    }
+    fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        self.0.bowl_at(face, i, j)
+    }
+    fn liquid(&self) -> LiquidKindId {
+        self.1
+    }
+}
+
+// spec: REND-065, TEST-185, WDEF-006
+#[test]
+fn a_tile_planned_from_the_bowl_holds_the_liquid_of_the_source_not_the_earth_waters() {
+    use planet_world_def::{LiquidKind, WorldDefinition};
+    // A world whose only liquid is id 3 and whose sea is it: the table has no id 0.
+    let mut def = WorldDefinition::single_planet(R, 1);
+    def.set_liquid(LiquidKindId(3), &LiquidKind::WATER).unwrap();
+    let table = def.liquids().unwrap();
+    assert!(table.get(LiquidKindId::WATER).is_none());
+    let low = Lowest(std::sync::atomic::AtomicU64::new(50.0f64.to_bits()));
+    let bowl = BowlOfLiquid(BowlOnly { cells: 1 << 14 }, LiquidKindId(3));
+    let p = plan_liquids(&NoWater, Some(&bowl), Some(&low), &table).expect("the plan does not look the Earth's water up");
+    assert!(!p.nodes.is_empty(), "the bowl's nodes are planned");
+    assert!(p.liquids.iter().all(|l| l.kind == 3) && !p.liquids.is_empty(), "every node is drawn in the source's liquid");
+    // A source that does not know a liquid answers the Earth table's water, as before.
+    let earth = plan_liquids(&NoWater, Some(&BowlOnly { cells: 1 << 14 }), Some(&low), &LiquidTable::earth()).unwrap();
+    assert!(earth.liquids.iter().all(|l| l.kind == 0));
 }

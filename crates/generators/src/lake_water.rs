@@ -43,6 +43,10 @@ pub trait LakeMaskSource: Sync {
     fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         self.lake_at(face, i, j)
     }
+    /// The liquid of the lakes: the sea's (`body.<n>.sea.liquid`, WDEF-006), which the viewer gives its source; the water of the Earth table for a source that does not know one (a test source).
+    fn liquid(&self) -> LiquidKindId {
+        LiquidKindId::WATER
+    }
 }
 
 /// The lakes of a commit as water: W is the lake's level where the mask is wet. With a live surface ([`LakeProducer::with_surface`], REND-065) it is the level where the lake's bowl holds and the surface

@@ -563,8 +563,8 @@ impl WaterTileCache {
 
 impl WaterTileCache {
     /// The lake of the bowl a tile lies in when no sample of it is the lake's water (REND-065): the water field answers the baked wet mask, which is dry where the basin lies above the level, so a bay dug into
-    /// the bowl would find no lake. The tile's samples are read against the lake source's bowl (`bowl_at`) and the tile carries the most frequent lake (ties to the lower body id), at the lake's level, as the
-    /// sea's liquid; `None` when no sample is in a bowl. Memoised by tile; a pure function of the tile and the source (one source a cache), so an edit does not change it.
+    /// the bowl would find no lake. The tile's samples are read against the lake source's bowl (`bowl_at`) and the tile carries the most frequent lake (ties to the lower body id), at the lake's level, in the
+    /// source's liquid (`LakeMaskSource::liquid`, the sea's); `None` when no sample is in a bowl. Memoised by tile; a pure function of the tile and the source (one source a cache), so an edit does not change it.
     fn bowl_water(&mut self, lakes: &dyn LakeMaskSource, map: &dyn FaceMapping, tile: TileId) -> Result<Option<WaterSample>, WaterError> {
         if let Some(w) = self.bowl_tiles.get(&tile) {
             return Ok(*w);
@@ -577,7 +577,7 @@ impl WaterTileCache {
             for k in 0..=n {
                 let (face, u, v) = planet_core::cube::direction_to_face(map, tile.sample_direction(map, n, k, l));
                 if let Some(c) = lakes.bowl_at(face, to(u), to(v)).map_err(|e| WaterError::Read(e.to_string()))? {
-                    let w = WaterSample { level_m: c.level_m, body: lake_body(c.face, c.index), kind: LiquidKindId::WATER };
+                    let w = WaterSample { level_m: c.level_m, body: lake_body(c.face, c.index), kind: lakes.liquid() };
                     match found.iter_mut().find(|(s, _)| s.body == w.body) {
                         Some((_, c)) => *c += 1,
                         None => found.push((w, 1)),

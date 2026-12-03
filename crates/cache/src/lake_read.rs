@@ -36,6 +36,8 @@ pub struct CommitLakes {
     tables: [Vec<Lake>; 6],
     masks: Mutex<Masks>,
     capacity: usize,
+    /// The liquid of the lakes: the sea's (REND-065); the water of the Earth table until [`CommitLakes::with_liquid`].
+    liquid: planet_world_def::LiquidKindId,
 }
 
 impl CommitLakes {
@@ -66,7 +68,14 @@ impl CommitLakes {
             tables,
             masks: Mutex::new((HashMap::new(), VecDeque::new())),
             capacity: capacity.max(1),
+            liquid: planet_world_def::LiquidKindId::WATER,
         })
+    }
+
+    /// The same lakes holding `liquid`, the sea's (`body.<n>.sea.liquid`, WDEF-006).
+    pub fn with_liquid(mut self, liquid: planet_world_def::LiquidKindId) -> CommitLakes {
+        self.liquid = liquid;
+        self
     }
 
     /// The commit these lakes are read under.
@@ -191,6 +200,10 @@ impl CommitLakes {
 impl LakeMaskSource for CommitLakes {
     fn cells(&self) -> usize {
         self.spec.grid.cells
+    }
+
+    fn liquid(&self) -> planet_world_def::LiquidKindId {
+        self.liquid
     }
 
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {

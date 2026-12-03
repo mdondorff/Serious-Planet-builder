@@ -889,6 +889,7 @@ Detail:
 - rivers end at the wet mask, not at the bowl: a river is drawn up to the water
 - the CPU water field is the water the pass draws (CON-28): the lake producer, given the live surface `B + L` (the viewer's plan gives it the frame's field, edits included), answers wet where the lake's bowl holds and the surface is under the lake's level, so a dug bay is wet and a raised island dry on the CPU too; without a surface it answers the baked wet mask. The tiles' water books, filled by the tile jobs, keep the baked answers
 - a source with no bowl of its own (a mask made before the bowl) gives the water for the bowl
+- a tile planned from the bowl holds the source's liquid (`LakeMaskSource::liquid`, the sea's `body.<n>.sea.liquid`, WDEF-006; the water of the Earth table for a source that gives none), so a world whose table has no id 0 plans
 
 #### Scenario: A mask
 - **WHEN** a node of 8 cells, one cell a sample, over the cells 24 to 32 of a 64-cell face is masked for a lake whose bowl holds the first half
