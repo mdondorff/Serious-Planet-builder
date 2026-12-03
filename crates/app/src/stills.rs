@@ -670,6 +670,14 @@ pub fn capture_stills(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Res
     run_stills(o, ctx, out, None, None)
 }
 
+/// The definition an F9 bundle recorded (its world and every edit put into it, `[place] items_from`) and the number of edits.
+fn definition_of_bundle(text: &str) -> Result<(planet_world_def::WorldDefinition, usize), String> {
+    let bundle = planet_frame::TerrainBundle::from_text(text)?;
+    let recorded = bundle.world.ok_or("the bundle records no world")?;
+    let def = crate::reproworld::rebuild_world(&recorded.definition_toml, &recorded.items)?;
+    Ok((def, recorded.items.len()))
+}
+
 /// The poses of `capture-stills`; with `cost` the terrain pass is timed at each settled pose in four variants (REND-044, the `shadow-cost` scene).
 fn run_stills(
     o: &Options,
@@ -700,12 +708,9 @@ fn run_stills(
     // The edits of an F9 bundle go into the world as the editor holds them: the definition swaps and the lakes flood over the touched ground (REND-065).
     if let Some(name) = &config.items_from {
         let text = std::fs::read_to_string(base.join(name)).map_err(|e| format!("items_from {name}: {e}"))?;
-        let bundle = planet_frame::TerrainBundle::from_text(&text).map_err(|e| format!("items_from {name}: {e}"))?;
-        let recorded = bundle.world.ok_or_else(|| format!("items_from {name}: the bundle records no world"))?;
-        let def = crate::reproworld::rebuild_world(&recorded.definition_toml, &recorded.items)?;
+        let (def, edits) = definition_of_bundle(&text).map_err(|e| format!("items_from {name}: {e}"))?;
         world.set_definition(Arc::new(def)).map_err(|e| format!("items_from {name}: {e}"))?;
-        world.refresh_flood()?;
-        writeln!(out, "items: {} edits of {name} put into the world", recorded.items.len()).map_err(err)?;
+        writeln!(out, "items: {edits} edits of {name} put into the world").map_err(err)?;
     }
     let size = o.size.unwrap_or((2560, 1440));
     let aspect = f64::from(size.0) / f64::from(size.1);
@@ -1764,6 +1769,42 @@ min_area_m2 = 1e9",
             "{label:?}"
         );
         assert!(pose_label(&up, &|_| 100.0, r, 0.0).pitch_deg < 0.0);
+    }
+
+    // spec: TEST-048, TEST-050, TEST-187
+    #[test]
+    fn a_poses_file_names_the_f9_bundle_whose_edits_go_into_the_world_and_refuses_what_cannot_give_them() {
+        let poses = |place_tail: &str| {
+            format!(
+                "[place]
+lat = 10.0
+lon = 20.0
+{place_tail}
+[[pose]]
+name = \"owner\"
+altitude_m = 100
+back_m = 0
+heading_deg = 0
+pitch_deg = 10
+sun_local_hours = 12
+"
+            )
+        };
+        assert_eq!(parse_config(&poses("")).unwrap().items_from, None, "no bundle by default");
+        assert_eq!(parse_config(&poses("items_from = \"frame-4604.bundle\"")).unwrap().items_from.as_deref(), Some("frame-4604.bundle"));
+        let e = parse_config(&poses("items_from = 3")).unwrap_err();
+        assert!(e.contains("items_from must be the name of an F9 bundle"), "{e}");
+        // The bundle's text: one that is no bundle, and one that records no world, are refused naming why.
+        assert!(definition_of_bundle("not a bundle").is_err());
+        let no_world = "planet-terrain-repro 2
+seed 1
+sun 15.5 -10.0 2.5
+camera 1 2 3
+---
+plan
+";
+        let e = definition_of_bundle(no_world).unwrap_err();
+        assert!(!e.is_empty(), "{e}");
     }
 
     // spec: VIEW-084, TEST-180

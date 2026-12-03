@@ -12,4 +12,12 @@ The owner's early flight of 2026-12-03 (frames 27391, 4604, 11912, 19035, 25415)
 - Specs: REND-065 modified, REND-070 and GEN-204 added; TEST-185 modified, TEST-187 added.
 - Code: `crates/generators/src/lake_flood.rs`, `crates/app/src/{worldfield,window,stills}.rs`, `crates/render/src/{terrain,atmosphere,water}.rs`.
 - Goldens: the lake class-view golden `water_class_lake_mask_stripes` moves (the dry mask's ground is no longer tinted); water goldens escalate to the owner's `/bless`.
+- `class_map_of_water` (`gpu_water`, the lake tests) reads a frame whose terrain differs outside the water too: a lake node tints only the ground its water covers, so the class view differs from the frame without a plan on ground that is no palette colour; the strict `class_map` stays for every other test (recorded in TEST-187).
+- Known limits: floods are recomputed over all items at each edit (bounded by the caps); the drag preview of an edit in flight is not flooded; rivers end at the baked water, not at a flooded bay; the lit tint of a lake whose mask slot was dropped keeps the sea's rule.
 - The 25415 sawtooth (the 32 x 32 node mask at one L cell) is not changed here; parking item "lakes cut off at node edges".
+
+Expected golden changes:
+- water_class_lake_mask_stripes: the class view of a lake node whose mask is wet on stripes; the ground of the dry mask is no longer tinted by the sea's rule, so the terrain pixels beside the water change (REND-070)
+
+Bound tests:
+- water_class_lake_mask_stripes: a_lake_node_draws_its_water_only_where_its_mask_is_wet, the_ground_of_a_lake_is_tinted_only_where_the_water_pass_draws_its_water

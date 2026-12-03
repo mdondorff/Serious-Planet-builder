@@ -1,10 +1,11 @@
-//! The live flood of a lake over edited ground (REND-065, E5's follow-up): the lake's baked water is the cells of the commit's wet mask; an edit that digs a bay or a channel into its bank adds cells the bake never
+//! The live flood of a lake over edited ground (REND-065, GEN-204, E5's follow-up): the lake's baked water is the cells of the commit's wet mask; an edit that digs a bay or a channel into its bank adds cells the bake never
 //! saw. [`flood_edited`] grows the lake from its baked water over the live surface `B + L` (the edits included) through the cells an edit touched (`|live - baked| > TOUCH_EPSILON_M`) that lie under the lake's level,
-//! 4-connected, at the mask's local-cell resolution. Unedited ground is never flooded, so main's sub-level rim notches (GEN-167) stay dry; an island raised in the water needs no cell here (the water producer
-//! tests the live surface against the level). The flood is a pure function of its inputs, walked in a fixed order (CON-14). [`LiveLakes`] is the mask source the water plan and the water producer read: the baked
-//! water and the flood, never the baked bowl.
+//! 4-connected (across the edges of the cube's faces too), at the mask's local-cell resolution. Unedited ground is never flooded, so main's sub-level rim notches (GEN-167) stay dry; an island raised in the water needs no
+//! cell here (the water producer tests the live surface against the level). The flood is a pure function of its inputs, walked in a fixed order (CON-14). [`LiveLakes`] is the mask source the water plan and the water
+//! producer read: the baked water and the flood, never the baked bowl.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use planet_core::cube::{direction_to_face, face_to_direction, FaceMapping};
@@ -17,8 +18,8 @@ use crate::lake_water::{LakeCell, LakeMaskSource};
 pub const TOUCH_EPSILON_M: f64 = 0.01;
 /// The most cells one flood adds; a flood that reaches it stops and says so ([`FloodOverlay::truncated`]).
 pub const FLOOD_CELL_CAP: usize = 1 << 20;
-/// The most surface reads one flood makes (two a cell: the live and the baked surface).
-pub const FLOOD_READ_CAP: usize = 1 << 22;
+/// The most reads one flood makes (a read of the lake mask, or of the live or the baked surface); a flood that reaches it stops and says so.
+pub const FLOOD_READ_CAP: usize = 1 << 23;
 
 /// Where an edit may have changed the ground: a unit direction and the distance in metres its change reaches.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,12 +29,12 @@ pub struct FloodDisc {
 }
 
 /// The cells a flood added, each with the lake it belongs to.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FloodOverlay {
     cells: HashMap<(u8, i64, i64), LakeCell>,
     /// The flood stopped at a cap: the lake is not flooded as far as the edits allow.
     pub truncated: bool,
-    /// The surface reads the flood made.
+    /// The reads the flood made.
     pub reads: usize,
 }
 
@@ -75,7 +76,8 @@ pub fn field_below_items(mut f: &dyn crate::height::HeightField) -> &dyn crate::
     f
 }
 
-/// The unit direction of local cell `(i, j)` of `face` on a grid of `n` cells an edge (the cell's centre; the cell under a direction is [`LakeProducer::cell_of`](crate::lake_water::LakeProducer::cell_of)).
+/// The unit direction of local cell `(i, j)` of `face` on a grid of `n` cells an edge (the cell's centre; the cell under a direction is [`LakeProducer::cell_of`](crate::lake_water::LakeProducer::cell_of)). A cell
+/// just outside the face (an index of -1 or `n`) gives the direction of the neighbouring face's cell beyond the edge.
 pub fn cell_direction(map: &dyn FaceMapping, n: i64, face: Face, i: i64, j: i64) -> Vec3 {
     face_to_direction(map, face, 2.0 * (i as f64 + 0.5) / n as f64 - 1.0, 2.0 * (j as f64 + 0.5) / n as f64 - 1.0)
 }
@@ -87,9 +89,9 @@ pub fn direction_cell(map: &dyn FaceMapping, n: i64, dir: Vec3) -> (Face, i64, i
     (face, to(u), to(v))
 }
 
-/// Grow the lakes of `base` over the cells the edits of `discs` touched. `live` is the surface `B + L` with the edits, `baked` the same without them (the field below the stamp stages), both in metres at a unit
-/// direction; `radius_m` is the planet's radius, for the size of a cell. Seeds are the baked wet cells that border a cell inside a disc's box; a cell is added when it is under the lake's level on `live`, was
-/// touched, and is 4-connected to the lake's water through added cells. The lowest face, then row, then column among the seeds goes first (CON-14), and a cell reached by two lakes keeps the first.
+type Key = (u8, i64, i64);
+
+/// [`flood_edited_capped`] at the caps of the viewer ([`FLOOD_CELL_CAP`], [`FLOOD_READ_CAP`]).
 pub fn flood_edited(
     base: &dyn LakeMaskSource,
     map: &dyn FaceMapping,
@@ -98,68 +100,117 @@ pub fn flood_edited(
     baked: &(dyn Fn(Vec3) -> f64 + Sync),
     discs: &[FloodDisc],
 ) -> Result<FloodOverlay, ReadError> {
+    flood_edited_capped(base, map, radius_m, live, baked, discs, FLOOD_CELL_CAP, FLOOD_READ_CAP)
+}
+
+/// Grow the lakes of `base` over the cells the edits of `discs` touched. `live` is the surface `B + L` with the edits, `baked` the same without them (the field below the stamp stages), both in metres at a unit
+/// direction; `radius_m` is the planet's radius, for the size of a cell. Seeds are the baked wet cells inside a disc's box with a dry 4-neighbour; a cell is added when it is under the lake's level on `live`, was
+/// touched, and is 4-connected to the lake's water through added cells (a step over the edge of a face goes to the neighbouring face's cell). The seeds are walked in (face, row, column, lake) order (CON-14); a cell
+/// takes the first lake that reaches it, and a lake that rejects a cell (above its level) does not keep another lake from taking it. The flood stops at `cap_cells` cells or `cap_reads` reads and says so.
+#[allow(clippy::too_many_arguments)]
+pub fn flood_edited_capped(
+    base: &dyn LakeMaskSource,
+    map: &dyn FaceMapping,
+    radius_m: f64,
+    live: &(dyn Fn(Vec3) -> f64 + Sync),
+    baked: &(dyn Fn(Vec3) -> f64 + Sync),
+    discs: &[FloodDisc],
+    cap_cells: usize,
+    cap_reads: usize,
+) -> Result<FloodOverlay, ReadError> {
     let mut overlay = FloodOverlay::empty();
+    let discs: Vec<FloodDisc> = discs.iter().copied().filter(|d| d.reach_m.is_finite() && d.reach_m >= 0.0).collect();
     if discs.is_empty() {
         return Ok(overlay);
     }
     let n = base.cells() as i64;
     let cell_m = radius_m * std::f64::consts::FRAC_PI_2 / n as f64;
-    // The box of each disc on its face, in cells, a cell wider than the reach.
+    // A cell is near the edits when it lies within a disc's reach, a cell and a half beyond it.
+    let near = |dir: Vec3| discs.iter().any(|d| d.dir.angle_to(dir) * radius_m <= d.reach_m + 2.0 * cell_m);
+    // The box of each disc on each face it reaches, in cells (a cell is at least 0.6 of the nominal width on the equal-angle grid).
     let mut boxes: Vec<(u8, i64, i64, i64, i64)> = Vec::new();
-    for d in discs {
-        if !(d.reach_m.is_finite() && d.reach_m >= 0.0) {
-            continue;
+    for d in &discs {
+        let r = libm::ceil(d.reach_m / (cell_m * 0.6)) as i64 + 2;
+        for f in 0..6u8 {
+            let face = Face(f);
+            let w = d.dir.dot(face.normal());
+            if w < 0.2 {
+                continue;
+            }
+            let (s, t) = (map.plane_to_face(d.dir.dot(face.u_axis()) / w), map.plane_to_face(d.dir.dot(face.v_axis()) / w));
+            let to = |x: f64| libm::floor((x + 1.0) * 0.5 * n as f64).clamp(-1.0e12, 1.0e12) as i64;
+            let (ci, cj) = (to(s), to(t));
+            let (i0, i1, j0, j1) = ((ci - r).max(0), (ci + r).min(n - 1), (cj - r).max(0), (cj + r).min(n - 1));
+            if i0 <= i1 && j0 <= j1 {
+                boxes.push((f, i0, i1, j0, j1));
+            }
         }
-        let (face, ci, cj) = direction_cell(map, n, d.dir);
-        let r = libm::ceil(d.reach_m / cell_m) as i64 + 2;
-        boxes.push((face.0, (ci - r).max(0), (ci + r).min(n - 1), (cj - r).max(0), (cj + r).min(n - 1)));
     }
-    let in_box =
-        |f: u8, i: i64, j: i64| boxes.iter().any(|&(bf, i0, i1, j0, j1)| bf == f && (i0..=i1).contains(&i) && (j0..=j1).contains(&j));
-    let on_face = |i: i64, j: i64| (0..n).contains(&i) && (0..n).contains(&j);
     const NEIGHBOURS: [(i64, i64); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
-    // The seeds: baked wet cells in a box with a dry 4-neighbour in a box; the dry cell is the first candidate of the flood, with the wet cell's lake.
-    let mut scanned: HashSet<(u8, i64, i64)> = HashSet::new();
-    let mut candidates: Vec<((u8, i64, i64), LakeCell)> = Vec::new();
-    for &(f, i0, i1, j0, j1) in &boxes {
+    // The cell a step reaches: on the face, or the neighbouring face's cell beyond its edge.
+    let step = |(f, i, j): Key, (di, dj): (i64, i64)| -> Key {
+        let (ni, nj) = (i + di, j + dj);
+        if (0..n).contains(&ni) && (0..n).contains(&nj) {
+            (f, ni, nj)
+        } else {
+            let (face, ci, cj) = direction_cell(map, n, cell_direction(map, n, Face(f), ni, nj));
+            (face.0, ci, cj)
+        }
+    };
+    let dir_of = |(f, i, j): Key| cell_direction(map, n, Face(f), i, j);
+    // The seeds: baked wet cells in a box with a dry neighbour near the edits; the dry cell is the first candidate of the flood, with the wet cell's lake.
+    let mut scanned: HashSet<Key> = HashSet::new();
+    let mut candidates: Vec<(Key, LakeCell)> = Vec::new();
+    'scan: for &(f, i0, i1, j0, j1) in &boxes {
         for j in j0..=j1 {
             for i in i0..=i1 {
                 if !scanned.insert((f, i, j)) {
                     continue;
                 }
+                overlay.reads += 1;
+                if overlay.reads > cap_reads {
+                    overlay.truncated = true;
+                    break 'scan;
+                }
                 let Some(lake) = base.lake_at(Face(f), i, j)? else { continue };
-                for (di, dj) in NEIGHBOURS {
-                    let (ni, nj) = (i + di, j + dj);
-                    if on_face(ni, nj) && in_box(f, ni, nj) && base.lake_at(Face(f), ni, nj)?.is_none() {
-                        candidates.push(((f, ni, nj), lake));
+                for nb in NEIGHBOURS {
+                    let k = step((f, i, j), nb);
+                    overlay.reads += 1;
+                    if base.lake_at(Face(k.0), k.1, k.2)?.is_none() && near(dir_of(k)) {
+                        candidates.push((k, lake));
                     }
                 }
             }
         }
     }
-    candidates.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.index.cmp(&b.1.index)));
-    let mut queue: VecDeque<((u8, i64, i64), LakeCell)> = candidates.into();
-    let mut visited: HashSet<(u8, i64, i64)> = HashSet::new();
+    candidates.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then(a.1.face.0.cmp(&b.1.face.0))
+            .then(a.1.index.cmp(&b.1.index))
+            .then(a.1.level_m.to_bits().cmp(&b.1.level_m.to_bits()))
+    });
+    let mut queue: VecDeque<(Key, LakeCell)> = candidates.into();
+    // A lake that rejects a cell does not keep another lake from taking it: a cell is visited once per lake.
+    let mut visited: HashSet<(Key, u8, u32)> = HashSet::new();
     while let Some((key, lake)) = queue.pop_front() {
-        if !visited.insert(key) {
+        if overlay.cells.contains_key(&key) || !visited.insert((key, lake.face.0, lake.index)) {
             continue;
         }
-        if overlay.cells.len() >= FLOOD_CELL_CAP || overlay.reads + 2 > FLOOD_READ_CAP {
+        if overlay.cells.len() >= cap_cells || overlay.reads + 2 > cap_reads {
             overlay.truncated = true;
             break;
         }
-        let (f, i, j) = key;
-        let dir = cell_direction(map, n, Face(f), i, j);
-        let (l, b) = (live(dir), baked(dir));
+        let (l, b) = (live(dir_of(key)), baked(dir_of(key)));
         overlay.reads += 2;
         if !(l < lake.level_m) || !((l - b).abs() > TOUCH_EPSILON_M) {
             continue;
         }
         overlay.cells.insert(key, lake);
-        for (di, dj) in NEIGHBOURS {
-            let (ni, nj) = (i + di, j + dj);
-            if on_face(ni, nj) && in_box(f, ni, nj) && !visited.contains(&(f, ni, nj)) && base.lake_at(Face(f), ni, nj)?.is_none() {
-                queue.push_back(((f, ni, nj), lake));
+        for nb in NEIGHBOURS {
+            let k = step(key, nb);
+            overlay.reads += 1;
+            if !overlay.cells.contains_key(&k) && base.lake_at(Face(k.0), k.1, k.2)?.is_none() && near(dir_of(k)) {
+                queue.push_back((k, lake));
             }
         }
     }
@@ -171,11 +222,12 @@ pub fn flood_edited(
 pub struct LiveLakes {
     base: Arc<dyn LakeMaskSource + Send + Sync>,
     flood: RwLock<Arc<FloodOverlay>>,
+    revision: AtomicU64,
 }
 
 impl LiveLakes {
     pub fn new(base: Arc<dyn LakeMaskSource + Send + Sync>) -> LiveLakes {
-        LiveLakes { base, flood: RwLock::new(Arc::new(FloodOverlay::empty())) }
+        LiveLakes { base, flood: RwLock::new(Arc::new(FloodOverlay::empty())), revision: AtomicU64::new(0) }
     }
 
     /// The commit's own lakes.
@@ -183,14 +235,23 @@ impl LiveLakes {
         &self.base
     }
 
-    /// Replace the flood (after an edit); the water plan forgets the tiles the edit changed, so the next plan reads it.
+    /// Replace the flood (after an edit); the revision moves when the cells differ, so a caller that keeps answers of the lakes (the water plan) knows to ask again.
     pub fn set_flood(&self, flood: Arc<FloodOverlay>) {
-        *self.flood.write().unwrap_or_else(|p| p.into_inner()) = flood;
+        let mut held = self.flood.write().unwrap_or_else(|p| p.into_inner());
+        if held.cells != flood.cells {
+            self.revision.fetch_add(1, Ordering::Relaxed);
+        }
+        *held = flood;
     }
 
     /// The flood now in force.
     pub fn flood(&self) -> Arc<FloodOverlay> {
         Arc::clone(&self.flood.read().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// A number that moves whenever the flooded cells change.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Relaxed)
     }
 }
 
@@ -312,26 +373,124 @@ mod tests {
         let two = flood_edited(&Lake, &TangentWarp, R, &live, &baked, &[b, a]).unwrap();
         assert_eq!(one.sorted(), two.sorted());
         assert_eq!(one.len(), BAY.len());
-        // Ground dug everywhere floods the whole face outside the lake, from the lake's edge, and is not cut short.
+        // Ground dug everywhere floods the whole face outside the lake, from the lake's edge, and is not cut short; the flood goes on over the edges of the face.
         let all_dug = |_: Vec3| 60.0;
         let flat = |_: Vec3| 150.0;
         let o = flood_edited(&Lake, &TangentWarp, R, &all_dug, &flat, &[disc(32, 32, 1.0e7)]).unwrap();
-        assert_eq!(o.len() as i64, N * N - 8 * N);
         assert!(!o.truncated && o.reads <= FLOOD_READ_CAP);
+        assert!(o.len() as i64 >= N * N - 8 * N, "at least the face outside the lake: {}", o.len());
     }
 
     // spec: REND-065, GEN-204, TEST-187
     #[test]
-    fn the_live_lakes_read_the_baked_water_and_the_flood_and_pass_the_liquid_on() {
+    fn a_flood_that_reaches_a_cap_stops_and_says_so() {
+        let (all_dug, flat) = (|_: Vec3| 60.0, |_: Vec3| 150.0);
+        let o = flood_edited_capped(&Lake, &TangentWarp, R, &all_dug, &flat, &[disc(32, 32, 1.0e7)], 5, FLOOD_READ_CAP).unwrap();
+        assert!(o.truncated && o.len() <= 5, "five cells at most: {}", o.len());
+        let o = flood_edited_capped(&Lake, &TangentWarp, R, &all_dug, &flat, &[disc(32, 32, 1.0e7)], FLOOD_CELL_CAP, 200).unwrap();
+        assert!(
+            o.truncated && o.reads <= 208,
+            "the reads are bounded too, the scan of the box included (a cell's neighbour reads finish after the check): {}",
+            o.reads
+        );
+    }
+
+    /// Face 2's lake on its edge columns (the last four), and the face beyond that edge.
+    struct EdgeLake;
+    impl LakeMaskSource for EdgeLake {
+        fn cells(&self) -> usize {
+            N as usize
+        }
+        fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok((face == Face(2) && (0..N).contains(&j) && (N - 4..N).contains(&i)).then_some(LakeCell {
+                face: Face(2),
+                index: 0,
+                level_m: LEVEL,
+            }))
+        }
+    }
+
+    // spec: REND-065, GEN-204, TEST-187
+    #[test]
+    fn a_bay_dug_across_the_edge_of_a_face_floods_on_the_neighbouring_face_too() {
+        // The cell beyond the edge at row 30, and the 3 by 3 cells round it on the other face.
+        let (beyond, bi, bj) = direction_cell(&TangentWarp, N, cell_direction(&TangentWarp, N, Face(2), N, 30));
+        assert_ne!(beyond, Face(2), "the edge leads to another face");
+        let centre = cell_direction(&TangentWarp, N, beyond, bi, bj);
+        let on_bay = move |d: Vec3| {
+            let (f, i, j) = direction_cell(&TangentWarp, N, d);
+            f == beyond && (bi - 1..=bi + 1).contains(&i) && (bj - 1..=bj + 1).contains(&j)
+        };
+        let baked = |d: Vec3| if direction_cell(&TangentWarp, N, d).0 == Face(2) && cell_of(d).0 >= N - 4 { 50.0 } else { 150.0 };
+        let live = move |d: Vec3| if on_bay(d) { 60.0 } else { baked(d) };
+        let o = flood_edited(&EdgeLake, &TangentWarp, R, &live, &baked, &[FloodDisc { dir: centre, reach_m: 600.0 }]).unwrap();
+        assert!(!o.is_empty(), "the bay on the other face floods from the lake over the edge");
+        assert!(
+            o.sorted().iter().all(|((f, _, _), c)| *f == beyond.0 && c.index == 0),
+            "every flooded cell is on the neighbouring face, the lake's own"
+        );
+        assert!(o.get(beyond, bi, bj).is_some(), "the cell of the bay's centre is flooded");
+    }
+
+    /// Two lakes on face 2: the lower one (index 0, 100 m) holds `i < 8`, the higher one (index 1, 120 m) the last eight columns.
+    struct TwoLakes;
+    impl LakeMaskSource for TwoLakes {
+        fn cells(&self) -> usize {
+            N as usize
+        }
+        fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            if face != Face(2) || !(0..N).contains(&j) {
+                return Ok(None);
+            }
+            Ok(match i {
+                0..=7 => Some(LakeCell { face: Face(2), index: 0, level_m: 100.0 }),
+                56..=63 => Some(LakeCell { face: Face(2), index: 1, level_m: 120.0 }),
+                _ => None,
+            })
+        }
+    }
+
+    // spec: REND-065, GEN-204, TEST-187
+    #[test]
+    fn a_lower_lake_does_not_keep_a_higher_one_from_flooding_a_channel_that_lies_above_its_own_level() {
+        // The channel (row 20, cells 8 to 55) is at 110 m: under the higher lake's level (120 m), over the lower one's (100 m).
+        let baked = |d: Vec3| if cell_of(d).0 < 8 || cell_of(d).0 >= 56 { 50.0 } else { 150.0 };
+        let live = move |d: Vec3| {
+            let (i, j) = cell_of(d);
+            if j == 20 && (8..56).contains(&i) {
+                110.0
+            } else {
+                baked(d)
+            }
+        };
+        let o = flood_edited(&TwoLakes, &TangentWarp, R, &live, &baked, &[disc(32, 20, 8_000.0)]).unwrap();
+        for i in 8..56 {
+            assert_eq!(
+                o.get(Face(2), i, 20).map(|c| c.index),
+                Some(1),
+                "cell {i} of the channel is the higher lake's: the lower lake's rejection of cell 8 did not take it"
+            );
+        }
+        assert_eq!(o.len(), 48);
+    }
+
+    // spec: REND-065, GEN-204, TEST-187
+    #[test]
+    fn the_live_lakes_read_the_baked_water_and_the_flood_and_pass_the_liquid_on_and_count_the_changes_of_the_flood() {
         let live = LiveLakes::new(Arc::new(Lake));
         assert!(live.lake_at(Face(2), 3, 3).unwrap().is_some() && live.lake_at(Face(2), 9, 20).unwrap().is_none());
+        assert_eq!(live.revision(), 0);
         let (l, b) = ground(&BAY, &[]);
         live.set_flood(Arc::new(flood_edited(&Lake, &TangentWarp, R, &l, &b, &[disc(9, 21, 1_000.0)]).unwrap()));
         assert_eq!(live.lake_at(Face(2), 9, 20).unwrap().map(|c| c.index), Some(0), "the flooded cell is the lake's");
         assert!(live.bowl_at(Face(2), 9, 20).unwrap().is_some(), "the bowl of the source is its water");
         assert!(live.lake_at(Face(2), 20, 20).unwrap().is_none() && live.lake_at(Face(3), 9, 20).unwrap().is_none());
         assert_eq!(live.cells(), N as usize);
+        assert_eq!(live.revision(), 1, "a flood that differs moves the revision");
+        live.set_flood(live.flood());
+        assert_eq!(live.revision(), 1, "the same flood does not");
         live.set_flood(Arc::new(FloodOverlay::empty()));
         assert!(live.lake_at(Face(2), 9, 20).unwrap().is_none(), "an undone edit dries the bay");
+        assert_eq!(live.revision(), 2);
     }
 }

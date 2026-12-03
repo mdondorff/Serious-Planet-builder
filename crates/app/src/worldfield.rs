@@ -744,7 +744,9 @@ impl WorldTerrain {
             ));
         }
         *current = def;
-        Ok(())
+        drop(current);
+        // The lakes grow over the ground the items touch (REND-065, GEN-204): the flood is part of the definition's state, so an edit, an undo and a world that opens with items all give the same lakes (CON-29).
+        self.refresh_flood()
     }
 
     /// Cells per face edge of the bake the field reads (the requested size even for a field that reads none).
@@ -826,6 +828,9 @@ impl WorldTerrain {
     /// This world with `lakes` as its lakes (REND-058): a commit's lake masks, or any other source of them (the stub of a test). The water field answers them, and the live flood grows them over the edited ground (REND-065).
     pub fn with_lake_masks(mut self, lakes: Arc<dyn planet_generators::lake_water::LakeMaskSource + Send + Sync>) -> WorldTerrain {
         self.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes)));
+        if let Err(why) = self.refresh_flood() {
+            eprintln!("warning: {why}");
+        }
         self
     }
 
@@ -852,8 +857,20 @@ impl WorldTerrain {
         let (live, below) = (|d: planet_core::Vec3| field.height(d), |d: planet_core::Vec3| baked.height(d));
         let overlay = flood_edited(lakes.base().as_ref(), &TangentWarp, self.radius_m, &live, &below, &discs)
             .map_err(|e| format!("the live flood of the lakes: {e}"))?;
+        if overlay.truncated {
+            eprintln!(
+                "warning: the live flood of the lakes stopped at its cap ({} cells, {} reads): a lake is not flooded as far as the edits allow",
+                overlay.len(),
+                overlay.reads
+            );
+        }
         lakes.set_flood(Arc::new(overlay));
         Ok(())
+    }
+
+    /// A number that moves whenever the live flood of the lakes changes (0 for a world with no lakes): a plan that keeps the water answers of tiles asks again when it moves.
+    pub fn flood_revision(&self) -> u64 {
+        self.lakes.as_ref().map_or(0, |l| l.revision())
     }
 
     /// The river source of the commit the layer is read under, when the commit holds a channel graph (STRM-086).
@@ -880,6 +897,7 @@ impl WorldTerrain {
                 .with_liquid(sea_liquid),
         );
         self.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes.clone())));
+        self.refresh_flood()?;
         // The rivers end at the lakes' water (REND-065).
         if let (Some(r), Some(l)) = (self.rivers.take(), Some(lakes)) {
             let r = Arc::try_unwrap(r).map_err(|_| "--erosion: the river source is shared before the world is built".to_string())?;
@@ -1055,6 +1073,7 @@ impl WorldTerrain {
         world.rivers =
             if readers.is_empty() { None } else { Some(Arc::new(crate::rivers::ReaderRiverSource::join(readers, Some(lakes.clone()))?)) };
         world.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes)));
+        world.refresh_flood()?;
         let layer = crate::multiregion::MultiLayer::new(layers, LAYER_CACHE_TILES)?;
         let layer = planet_generators::erosion_layer::ErosionLayer::new(Arc::new(layer)).map_err(|e| format!("the regions' layer: {e}"))?;
         let sea_level_m = def.sea(BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.level_m;
@@ -1295,7 +1314,7 @@ impl WorldTerrain {
         self.with_water_over(None, f)
     }
 
-    /// [`WorldTerrain::with_water`] with the live surface `B + L` (edits included): the lakes of the commit answer their bowl under it, wet where the surface lies under the lake's level (REND-065, CON-28),
+    /// [`WorldTerrain::with_water`] with the live surface `B + L` (edits included): the lakes (the commit's baked water and the live flood) answer under it, wet where the surface lies under the lake's level (REND-065, CON-28),
     /// so the CPU field is the water the pass draws. `None` reads the baked wet mask.
     pub fn with_water_over<R>(
         &self,

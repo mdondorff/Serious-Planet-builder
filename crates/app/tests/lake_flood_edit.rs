@@ -124,6 +124,15 @@ fn plan(w: &WorldTerrain, p: Vec3, cache: &mut WaterTileCache) -> (WaterPlan, Ve
     (water, tiles)
 }
 
+/// What the viewer does after an edit: swap the definition (`set_definition` grows the lakes over the touched ground), and a plan that kept water answers asks again when the flood moved.
+fn edit(w: &WorldTerrain, def: WorldDefinition, cache: &mut WaterTileCache) {
+    let before = w.flood_revision();
+    w.set_definition(Arc::new(def)).unwrap();
+    if w.flood_revision() != before {
+        cache.forget_answers();
+    }
+}
+
 // spec: REND-065, GEN-204, TEST-187
 #[test]
 fn a_bay_dug_into_the_bank_floods_through_the_real_edit_path_and_untouched_ground_beside_it_and_an_island_do_not() {
@@ -133,7 +142,6 @@ fn a_bay_dug_into_the_bank_floods_through_the_real_edit_path_and_untouched_groun
     let (e, e2) = (offset(p, 1_650.0, 0.0), offset(p, 2_150.0, 0.0)); // outside the disc, on the bank
     let (far, ring) = (offset(p, 3_800.0, 0.0), offset(p, -1_900.0, 0.0)); // far from any edit; untouched ground under the level
                                                                            // Before an edit: the lake is its disc, the bank and the untouched ring are dry (the unedited world floods nothing).
-    w.refresh_flood().unwrap();
     assert_eq!(water_at(&w, p), Some(level), "the baked water is the lake's");
     for d in [e, e2, far, ring] {
         assert_eq!(water_at(&w, d), None, "dry before the edit");
@@ -143,13 +151,14 @@ fn a_bay_dug_into_the_bank_floods_through_the_real_edit_path_and_untouched_groun
     let wet_before = wet_samples(&before);
     assert!(wet_before > 0, "the lake's nodes carry a mask");
 
-    // The editor digs a bay: a hollow of 1.2 km reach at the bank, as `set_definition` then the flood then the plan's forget.
+    // The editor digs a bay: a hollow of 1.2 km reach at the bank: the definition swaps, the lakes flood, the plan forgets what the edit changed.
     let mut dug = (*w.definition()).clone();
     dug.put_item_spec(BodyId::PLANET, stamp(1, offset(p, 1_900.0, 0.0), 1_200.0, -80.0)).unwrap();
-    w.set_definition(Arc::new(dug.clone())).unwrap();
-    w.refresh_flood().unwrap();
+    edit(&w, dug.clone(), &mut cache);
     assert_eq!(water_at(&w, e), Some(level), "the bay beside the lake floods");
     assert_eq!(water_at(&w, e2), Some(level), "and further in, through the edited cells");
+    let e3 = offset(p, 2_800.0, 0.0); // the far end of the bay
+    assert_eq!(water_at(&w, e3), Some(level), "to the far end of the bay");
     for d in [far, ring] {
         assert_eq!(water_at(&w, d), None, "ground the edit did not touch stays dry though it lies under the level");
     }
@@ -157,22 +166,51 @@ fn a_bay_dug_into_the_bank_floods_through_the_real_edit_path_and_untouched_groun
     cache.forget(&tiles);
     cache.forget_heights();
     let (after, _) = plan(&w, p, &mut cache);
-    assert!(wet_samples(&after) > wet_before, "the plan's masks follow the bay: {} wet samples against {wet_before}", wet_samples(&after));
+    let wet_dug = wet_samples(&after);
+    assert!(wet_dug > wet_before, "the plan's masks follow the bay: {wet_dug} wet samples against {wet_before}");
+
+    // A ridge raised over the bay and its contact with the lake (a hill of 3 km reach and 900 m, over the level): the flood shrinks and the plan asks again.
+    let mut cut = dug.clone();
+    cut.put_item_spec(BodyId::PLANET, stamp(3, offset(p, 1_700.0, 0.0), 3_000.0, 900.0)).unwrap();
+    edit(&w, cut, &mut cache);
+    assert_eq!(water_at(&w, e2), None, "the ground the ridge raised dries");
+    assert_eq!(water_at(&w, e3), None, "and the far end of the bay with it");
+    let _ = plan(&w, p, &mut cache); // the plan over the world after the second edit runs (`forget_answers` is checked in `water_lake`)
+    edit(&w, dug.clone(), &mut cache);
+    assert_eq!(water_at(&w, e3), Some(level), "taking the ridge back floods the bay again");
 
     // An island raised in the water: the ground over the level dries, the lake around it stays.
     let inside = offset(p, -600.0, 0.0);
     let mut both = dug;
     both.put_item_spec(BodyId::PLANET, stamp(2, p, 500.0, 400.0)).unwrap();
-    w.set_definition(Arc::new(both)).unwrap();
-    w.refresh_flood().unwrap();
+    edit(&w, both, &mut cache);
     assert_eq!(water_at(&w, p), None, "the island dries");
     assert_eq!(water_at(&w, inside), Some(level), "the lake round it stays");
     assert_eq!(water_at(&w, e), Some(level), "the bay is still flooded");
     // Taking the edits back dries the bay.
-    w.set_definition(Arc::new(WorldDefinition::single_planet(R, 5))).unwrap();
-    w.refresh_flood().unwrap();
+    edit(&w, WorldDefinition::single_planet(R, 5), &mut cache);
     assert_eq!(water_at(&w, e), None, "an undone edit dries the bay");
     assert_eq!(water_at(&w, p), Some(level));
+}
+
+// spec: REND-065, GEN-204, TEST-187, CON-29
+#[test]
+fn a_world_that_opens_with_the_items_in_its_definition_floods_as_an_edited_one_does() {
+    let (p, level) = site(&world());
+    let mut with_items = WorldDefinition::single_planet(R, 5);
+    with_items.put_item_spec(BodyId::PLANET, stamp(1, offset(p, 1_900.0, 0.0), 1_200.0, -80.0)).unwrap();
+    let opened = WorldTerrain::open(with_items.clone(), RES).unwrap().with_lake_masks(Arc::new(Disc {
+        centre: p,
+        radius_m: 1_500.0,
+        level_m: level,
+    }));
+    let edited = world().with_lake_masks(Arc::new(Disc { centre: p, radius_m: 1_500.0, level_m: level }));
+    edited.set_definition(Arc::new(with_items)).unwrap();
+    for d in [offset(p, 1_650.0, 0.0), offset(p, 2_150.0, 0.0), offset(p, 3_800.0, 0.0), offset(p, -1_900.0, 0.0), p] {
+        assert_eq!(water_at(&opened, d), water_at(&edited, d), "a fresh world and an edited one give the same lakes");
+    }
+    assert_eq!(water_at(&opened, offset(p, 1_650.0, 0.0)), Some(level), "the bay is flooded in the world that opened with it");
+    assert_eq!(opened.flood_revision(), edited.flood_revision());
 }
 
 // spec: REND-065, GEN-204, TEST-187
