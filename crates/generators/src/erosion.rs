@@ -562,7 +562,8 @@ impl ErosionField<'_> {
         o3: crate::o3::O3,
     ) -> Result<f64, String> {
         if !(o3.icbi || o3.kernel4 || o3.warp) {
-            return layer.change_at(dir);
+            // no read lever here (the levers are off, or this is main's surface asked for by the water halo): main's read, whatever the process-wide switches say
+            return layer.change_main(dir);
         }
         let main = layer.change_main(dir)?;
         if w <= 0.0 {
@@ -741,7 +742,8 @@ impl ErosionField<'_> {
                     2.0 * (a as f64 + 0.5 + qa) / n as f64 - 1.0,
                     2.0 * (b as f64 + 0.5 + qb) / n as f64 - 1.0,
                 );
-                v = v.min(f64::from(this.height_lv(src, d, cached, false) as f32));
+                let hh = f64::from(this.height_lv(src, d, cached, false) as f32);
+                v = v.min(hh);
             }
             WATER.with(|m| {
                 let mut m = m.borrow_mut();
