@@ -6,13 +6,13 @@ Tool: `crates/app/examples/step_read.rs` (`cargo xtask heavy target/release/exam
 |---|---|---|---|---|
 | main | 39.1 / 6.6 (5) | 13.8 / 9.2 (5) | 80.5 / 29.0 (5) | 19.2 / 92.2 (2) |
 | E1: ICBI + warp (round 1) | 26.9 / 7.2 (5) | 12.7 / 6.3 (5) | 69.6 / 17.0 (5) | 12.9 / 86.2 (2) |
-| E3p: kernel4 + creases 6 + pin (round 1) | 7.3 / 4.2 (5) | 5.5 / 4.8 (5) | 11.5 / 9.2 (5) | 9.9 / 85.0 (2) |
+| E3p: kernel4 + creases 6 + pin (round 1; flown) | 7.3 / 4.2 (5) | 5.5 / 4.8 (5) | 11.5 / 9.2 (5) | 9.9 / 85.0 (2) |
 | E2: learned read (RAISR, K7 round) | 53.9 / 8.2 (5) | 59.8 / 15.4 (5) | 73.1 / 35.2 (5) | 115.7 / 79.3 (2) |
 | E2c: E2 + creases 6 | 54.0 / 8.4 (5) | 59.8 / 15.4 (5) | 73.1 / 35.2 (5) | 115.7 / 79.3 (2) |
 | E1 round 2: ICBI2 + warp 300 m / 26 m | 13.2 / 3.8 (5) | 8.7 / 5.1 (5) | 14.9 / 9.4 (5) | 14.5 / 82.8 (2) |
 | E3 round 2: kernel4 mix 0.5 + creases 6 tap 30 steered + pin | 16.2 / 3.9 (5) | 8.9 / 6.6 (5) | 52.1 / 16.4 (5) | 14.0 / 88.7 (2) |
-| E3p + fast steering (STEER_L=2; the flown set) | 7.0 / 4.0 (5) | 5.5 / 4.8 (5) | 9.4 / 5.3 (5) | 9.9 / 85.0 (2) |
-| E3 round 2 + fast steering (STEER_L=2; the flown set) | 18.7 / 4.0 (5) | 8.9 / 6.6 (5) | 52.4 / 16.7 (5) | 14.0 / 88.7 (2) |
+| E3p + fast steering (STEER_L=2; not flown) | 7.0 / 4.0 (5) | 5.5 / 4.8 (5) | 9.4 / 5.3 (5) | 9.9 / 85.0 (2) |
+| E3 round 2 + fast steering (STEER_L=2; flown) | 18.7 / 4.0 (5) | 8.9 / 6.6 (5) | 52.4 / 16.7 (5) | 14.0 / 88.7 (2) |
 
 ## The peak's own power (the 102 m peak, `P` units of (m/m)^2), per window
 | region | window | rms slope main | 102 m peak power main / E1 / E3p / E2 / E2c |
