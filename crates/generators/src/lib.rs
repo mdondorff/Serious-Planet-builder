@@ -38,6 +38,7 @@ pub mod manifest;
 pub mod mesh;
 pub mod normals;
 pub mod o3;
+pub mod o3_raisr;
 pub mod ocean;
 pub mod orography;
 pub mod orography_preview;

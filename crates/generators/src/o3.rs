@@ -39,6 +39,8 @@ pub struct O3 {
     pub warp: bool,
     pub kernel4: bool,
     pub nopin: bool,
+    /// E2 (`PLANET_SPIKE_O3_RAISR`): the learned directional read of [`crate::o3_raisr`] in place of GEN-188's monotone cubic.
+    pub raisr: bool,
     /// The crease amplitude in metres (0: off).
     pub crease_m: f64,
     /// Round 2 (E1): the edge-directed read on a 6 x 6 stencil that relaxes the cell-centre lines too (no bump; not exact at the centres).
@@ -64,6 +66,7 @@ impl Default for O3 {
             nopin: false,
             crease_m: 0.0,
             icbi2: false,
+            raisr: false,
             warp_wl_m: WARP_WAVELENGTH_M,
             warp_amp_m: WARP_MAX_M,
             kmix: 1.0,
@@ -82,6 +85,7 @@ impl O3 {
         O3 {
             icbi: on("PLANET_SPIKE_O3_ICBI") && !kernel4 && !icbi2,
             icbi2: icbi2 && !kernel4,
+            raisr: on("PLANET_SPIKE_O3_RAISR") && !kernel4 && !on("PLANET_SPIKE_O3_ICBI") && !icbi2,
             warp_wl_m: get("PLANET_SPIKE_O3_WARP_WL").unwrap_or(WARP_WAVELENGTH_M).clamp(100.0, 5000.0),
             warp_amp_m: get("PLANET_SPIKE_O3_WARP_AMP").unwrap_or(WARP_MAX_M).clamp(1.0, 200.0),
             kmix: get("PLANET_SPIKE_O3_KMIX").unwrap_or(1.0).clamp(0.0, 1.0),
@@ -118,6 +122,7 @@ impl O3 {
                 self.kmix.to_bits(),
                 self.tap_m.to_bits(),
                 u64::from(self.steer_l),
+                if self.raisr { crate::o3_raisr::table_id() } else { 0 },
             ],
         ) | 1
     }
@@ -131,6 +136,7 @@ static OVERRIDE: std::sync::Mutex<O3> = std::sync::Mutex::new(O3 {
     nopin: false,
     crease_m: 0.0,
     icbi2: false,
+    raisr: false,
     warp_wl_m: WARP_WAVELENGTH_M,
     warp_amp_m: WARP_MAX_M,
     kmix: 1.0,

@@ -1,0 +1,42 @@
+== main alpine 07:24:58
+window centre at cell (68352, 6912): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-1737.60, 2655.00] hold every sample true, 387 ms on 1 thread, 133 ms on 8 (94.43 ms per 1000 samples on 1)
+window lake at cell (68304, 7056): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-1701.50, 2207.86] hold every sample true, 192 ms on 1 thread, 170 ms on 8 (46.89 ms per 1000 samples on 1)
+window sea at cell (67296, 6720): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-225.50, 1212.04] hold every sample true, 139 ms on 1 thread, 108 ms on 8 (33.94 ms per 1000 samples on 1)
+== main hills 07:27:34
+window centre at cell (22272, 77568): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [248.82, 415.71] hold every sample true, 55 ms on 1 thread, 53 ms on 8 (13.39 ms per 1000 samples on 1)
+window lake at cell (21552, 76176): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [60.27, 438.93] hold every sample true, 63 ms on 1 thread, 47 ms on 8 (15.44 ms per 1000 samples on 1)
+== main piedmont 07:29:26
+window centre at cell (49920, 70656): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [237.72, 878.62] hold every sample true, 25 ms on 1 thread, 6 ms on 8 (6.20 ms per 1000 samples on 1)
+window lake at cell (51216, 69744): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-28.59, 292.79] hold every sample true, 17 ms on 1 thread, 7 ms on 8 (4.13 ms per 1000 samples on 1)
+== main coast 07:31:22
+window centre at cell (56832, 47616): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-111.23, 153.88] hold every sample true, 52 ms on 1 thread, 8 ms on 8 (12.61 ms per 1000 samples on 1)
+window lake at cell (57696, 46128): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-249.99, 285.29] hold every sample true, 28 ms on 1 thread, 6 ms on 8 (6.82 ms per 1000 samples on 1)
+window sea at cell (55296, 46080): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-138.48, -48.25] hold every sample true, 17 ms on 1 thread, 5 ms on 8 (4.06 ms per 1000 samples on 1)
+== e2 alpine 07:32:14
+window centre at cell (68352, 6912): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-3623.64, 4541.03] hold every sample true, 216 ms on 1 thread, 55 ms on 8 (52.62 ms per 1000 samples on 1)
+window lake at cell (68304, 7056): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-3030.12, 3506.99] hold every sample true, 103 ms on 1 thread, 33 ms on 8 (25.11 ms per 1000 samples on 1)
+window sea at cell (67296, 6720): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-871.63, 1858.17] hold every sample true, 119 ms on 1 thread, 37 ms on 8 (29.11 ms per 1000 samples on 1)
+== e2 hills 07:33:24
+window centre at cell (22272, 77568): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [118.12, 546.41] hold every sample true, 228 ms on 1 thread, 99 ms on 8 (55.58 ms per 1000 samples on 1)
+window lake at cell (21552, 76176): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-471.18, 970.38] hold every sample true, 135 ms on 1 thread, 54 ms on 8 (32.98 ms per 1000 samples on 1)
+== e2 piedmont 07:34:27
+window centre at cell (49920, 70656): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-749.33, 1670.16] hold every sample true, 408 ms on 1 thread, 156 ms on 8 (99.67 ms per 1000 samples on 1)
+window lake at cell (51216, 69744): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-473.91, 738.11] hold every sample true, 272 ms on 1 thread, 118 ms on 8 (66.36 ms per 1000 samples on 1)
+== e2 coast 07:36:27
+window centre at cell (56832, 47616): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-130.27, 172.67] hold every sample true, 929 ms on 1 thread, 155 ms on 8 (226.76 ms per 1000 samples on 1)
+window lake at cell (57696, 46128): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-323.13, 358.43] hold every sample true, 364 ms on 1 thread, 141 ms on 8 (88.79 ms per 1000 samples on 1)
+window sea at cell (55296, 46080): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-138.48, -48.25] hold every sample true, 153 ms on 1 thread, 62 ms on 8 (37.31 ms per 1000 samples on 1)
+== e2c alpine 07:37:56
+window centre at cell (68352, 6912): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-3629.64, 4547.03] hold every sample true, 680 ms on 1 thread, 194 ms on 8 (166.04 ms per 1000 samples on 1)
+window lake at cell (68304, 7056): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-3036.12, 3512.99] hold every sample true, 376 ms on 1 thread, 141 ms on 8 (91.76 ms per 1000 samples on 1)
+window sea at cell (67296, 6720): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-877.63, 1864.17] hold every sample true, 536 ms on 1 thread, 183 ms on 8 (130.96 ms per 1000 samples on 1)
+== e2c hills 07:40:24
+window centre at cell (22272, 77568): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [112.12, 552.41] hold every sample true, 120 ms on 1 thread, 35 ms on 8 (29.18 ms per 1000 samples on 1)
+window lake at cell (21552, 76176): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-477.18, 976.38] hold every sample true, 79 ms on 1 thread, 27 ms on 8 (19.34 ms per 1000 samples on 1)
+== e2c piedmont 07:42:09
+window centre at cell (49920, 70656): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-755.33, 1676.16] hold every sample true, 132 ms on 1 thread, 43 ms on 8 (32.25 ms per 1000 samples on 1)
+window lake at cell (51216, 69744): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-479.91, 744.11] hold every sample true, 96 ms on 1 thread, 31 ms on 8 (23.48 ms per 1000 samples on 1)
+== e2c coast 07:43:04
+window centre at cell (56832, 47616): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-136.27, 178.67] hold every sample true, 1068 ms on 1 thread, 405 ms on 8 (260.64 ms per 1000 samples on 1)
+window lake at cell (57696, 46128): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-329.13, 364.43] hold every sample true, 610 ms on 1 thread, 211 ms on 8 (149.01 ms per 1000 samples on 1)
+window sea at cell (55296, 46080): bit-identical on 1 and 8 threads true, batch equals single reads true, all finite true, bounds [-144.48, -42.25] hold every sample true, 242 ms on 1 thread, 111 ms on 8 (58.97 ms per 1000 samples on 1)
