@@ -1364,7 +1364,11 @@ impl App<'_> {
                 st.report = Some(report);
                 let wanted: Vec<_> = frame.pipeline.wanted.iter().map(|w| w.0).collect();
                 st.readiness.view = view_coverage(&wanted, &DrawnSet::of_plan(&draw.plan));
-                let text = title_text(&st, now_ms);
+                let mut text = title_text(&st, now_ms);
+                // SPIKE-149: the variant of a spike flight (`PLANET_SPIKE_O3_LABEL`, the name the sheets use) leads the title
+                if let Ok(label) = std::env::var("PLANET_SPIKE_O3_LABEL") {
+                    text = format!("[{label}] {text}");
+                }
                 st.window.set_title(&text);
                 st.last_title = text;
             }
