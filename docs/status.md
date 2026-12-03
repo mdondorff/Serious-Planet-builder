@@ -13,9 +13,9 @@ S-Erosion-5 closed 2026-12-02 (owner; `docs/archive/S-Erosion-5/`, the report th
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | edge-directed read and curl warp on `spike/o3-upscale`, after D1's bars | explorer |
+| E1 | 2 rounds used; out of the flight (round 2's sub-tile read leaves ledges on slopes) | lead |
 | E2 | look-pending: 2 rounds; sanity bars hold; bar 7 (102 m peak) raised against main (hills x4, coast x6) | lead |
-| E3 | conditioned procedural detail, then the shootout sheets and a viewer build | explorer |
+| E3 | flown 2026-12-08: e3p and e3r2-fast from the pinned spike build 685a6d5fb (`lanes/digest/look-S-Erosion-6-flight.md`) | lead |
 | E4 | look-pending: #1803 merged (GEN-203, TEST-184); the owner's flight 2026-12-08 | lead |
 | E5 | look-pending: #1808 merged (codec 4, codec-3 reader; CPU water = the bowl); flight 2026-12-08 | lead |
 
