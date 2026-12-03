@@ -2209,7 +2209,8 @@ mod tests {
             base_id: 1,
             inputs_id: 2,
         };
-        let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new() };
+        let lakes =
+            Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
         let b = LBake {
             world: &world,
             res: 64,

@@ -119,6 +119,8 @@ pub struct MultiLakes {
     tile: i64,
     /// `offset[k][face]`: the lakes of commits `0..k` on that face.
     offset: Vec<[u32; 6]>,
+    /// The liquid of the lakes: the sea's (REND-065); the water of the Earth table until the viewer sets it.
+    liquid: planet_world_def::LiquidKindId,
 }
 
 impl MultiLakes {
@@ -137,7 +139,13 @@ impl MultiLakes {
                 sum[usize::from(f)] += p.table(Face(f)).len() as u32;
             }
         }
-        Ok(MultiLakes { parts, owner, cells, tile, offset })
+        Ok(MultiLakes { parts, owner, cells, tile, offset, liquid: planet_world_def::LiquidKindId::WATER })
+    }
+
+    /// The liquid the lakes hold, the sea's (`body.<n>.sea.liquid`, WDEF-006).
+    pub fn with_liquid(mut self, liquid: planet_world_def::LiquidKindId) -> MultiLakes {
+        self.liquid = liquid;
+        self
     }
 
     /// The commit's lakes that hold cell `(i, j)` of `face`, with its index.
@@ -163,9 +171,19 @@ impl LakeMaskSource for MultiLakes {
         self.cells
     }
 
+    fn liquid(&self) -> planet_world_def::LiquidKindId {
+        self.liquid
+    }
+
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         let Some(k) = self.part(face, i, j) else { return Ok(None) };
         let cell = self.parts[k].lake_at(face, i, j)?;
+        Ok(cell.map(|c| LakeCell { index: c.index + self.offset[k][usize::from(c.face.0)], ..c }))
+    }
+
+    fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        let Some(k) = self.part(face, i, j) else { return Ok(None) };
+        let cell = self.parts[k].bowl_at(face, i, j)?;
         Ok(cell.map(|c| LakeCell { index: c.index + self.offset[k][usize::from(c.face.0)], ..c }))
     }
 }

@@ -92,7 +92,7 @@ pub fn lakes() -> Lakes {
     let cell = |i: usize, j: usize| (j * H1 + i) as u32;
     let mut water: Vec<(u32, u32)> = [(10, 10), (11, 10), (10, 11), (11, 11)].iter().map(|&(i, j)| (cell(i, j), 0)).collect();
     water.sort_unstable();
-    Lakes { lakes: vec![lake()], pieces: Vec::new(), dropped_cells: 0, water, ring: vec![(cell(9, 10), 0)] }
+    Lakes { lakes: vec![lake()], pieces: Vec::new(), dropped_cells: 0, water, ring: vec![(cell(9, 10), 0)], bowl: Vec::new() }
 }
 
 pub fn h1_cell(face: u8, i: i64, j: i64) -> Option<usize> {
@@ -334,4 +334,56 @@ fn a_channel_in_area_units_is_refused_even_when_the_feed_claims_discharges() {
     let e = bake_l(d.path(), &b, &tiles()).unwrap_err();
     assert!(e.contains("area") && e.contains("m3/s"), "{e}");
     assert_eq!(Commit::read(d.path()).unwrap(), None, "no commit after the refusal");
+}
+
+/// [`lakes`] with a bowl: the H1 cells 8..=13 x 8..=13 that are neither the water nor the ring, the basin above the lake's level up to its spill rim (the fixture's surface lies under the level everywhere, so the
+/// bowl cells are wet where the rule lets them: the block of the water and the ring are the only cells the water and the ring lists name).
+pub fn lakes_with_bowl() -> Lakes {
+    let mut l = lakes();
+    let cell = |i: usize, j: usize| (j * H1 + i) as u32;
+    for j in 8..=13usize {
+        for i in 8..=13usize {
+            let c = cell(i, j);
+            if l.water.iter().all(|e| e.0 != c) && l.ring.iter().all(|e| e.0 != c) {
+                l.bowl.push((c, 0));
+            }
+        }
+    }
+    l.bowl.sort_unstable();
+    l
+}
+
+/// The bowl the writer gives on [`lakes_with_bowl`]: a cell is in it when its H1 parent is in the water, the ring or the bowl list.
+pub fn expected_bowl(ti: u32, tj: u32) -> Vec<u64> {
+    let l = lakes_with_bowl();
+    let in_set = |i: i64, j: i64| {
+        h1_cell(2, i, j).is_some_and(|c| l.water.iter().chain(l.ring.iter()).chain(l.bowl.iter()).any(|e| e.0 as usize == c))
+    };
+    (0..T * T)
+        .map(|k| {
+            let (x, y) = (i64::from(ti) * T as i64 + (k % T) as i64, i64::from(tj) * T as i64 + (k / T) as i64);
+            if in_set(x.div_euclid(8), y.div_euclid(8)) {
+                LAKE
+            } else {
+                NO_LAKE
+            }
+        })
+        .collect()
+}
+
+// spec: STRM-082, GEN-167, TEST-185
+#[test]
+fn a_bake_refuses_a_bowl_list_that_is_unsorted_or_holds_a_water_or_ring_cell() {
+    let (w, d) = (world(), Dir::new("bowl-refused"));
+    let mut unsorted = lakes_with_bowl();
+    unsorted.bowl.reverse();
+    let e = bake(&d, &w, spec(7), &Feed(true), &unsorted, 2).expect_err("an unsorted bowl is refused");
+    assert!(e.contains("bowl list is not sorted"), "{e}");
+    let mut with_water = lakes_with_bowl();
+    let water_cell = with_water.water[0].0;
+    with_water.bowl.push((water_cell, 0));
+    with_water.bowl.sort_unstable();
+    let e = bake(&d, &w, spec(7), &Feed(true), &with_water, 2).expect_err("a water cell in the bowl is refused");
+    assert!(e.contains("bowl list and in its water or ring list"), "{e}");
+    assert_eq!(Commit::read(d.path()).unwrap(), None, "a refused bake leaves no commit");
 }

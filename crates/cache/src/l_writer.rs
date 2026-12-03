@@ -420,6 +420,8 @@ fn status_of(lakes: &Lakes, cell: Option<usize>) -> Status {
         Status::Water(lakes.lakes[lakes.water[k].1 as usize].id)
     } else if let Ok(k) = lakes.ring.binary_search_by_key(&c, |e| e.0) {
         Status::Ring(lakes.lakes[lakes.ring[k].1 as usize].id)
+    } else if let Ok(k) = lakes.bowl.binary_search_by_key(&c, |e| e.0) {
+        Status::Bowl(lakes.lakes[lakes.bowl[k].1 as usize].id)
     } else {
         Status::Dry
     }
@@ -459,7 +461,8 @@ fn l_tile(b: &LBake, id: PassTile) -> Result<crate::pack::Record, String> {
             Err(_) => f64::NEG_INFINITY,
         };
         let labels = water_mask::lake_mask(&Window { zl: &zl, w, origin: (i0, j0), ratio }, h, t, &status, &level);
-        water_mask::encode(&labels, t).map_err(|e| format!("tile {}/{}/{}: {e}", id.face.0, id.ti, id.tj))?
+        let bowl = water_mask::lake_bowl(&Window { zl: &zl, w, origin: (i0, j0), ratio }, h, t, &status, &level);
+        water_mask::encode_with_bowl(&labels, &bowl, t).map_err(|e| format!("tile {}/{}/{}: {e}", id.face.0, id.ti, id.tj))?
     } else {
         Vec::new()
     };
@@ -498,6 +501,16 @@ pub fn bake_l_progress(dir: &Path, b: &LBake, tiles: &[PassTile], progress: &mut
     }
     if b.lakes.ring.iter().any(|r| b.lakes.water.binary_search_by_key(&r.0, |e| e.0).is_ok()) {
         return Err("a cell is in the producer's water list and in its ring list".into());
+    }
+    if !b.lakes.bowl.windows(2).all(|w| w[0].0 < w[1].0) {
+        return Err("the producer's bowl list is not sorted with one lake a cell".into());
+    }
+    if b.lakes
+        .bowl
+        .iter()
+        .any(|c| b.lakes.water.binary_search_by_key(&c.0, |e| e.0).is_ok() || b.lakes.ring.binary_search_by_key(&c.0, |e| e.0).is_ok())
+    {
+        return Err("a cell is in the producer's bowl list and in its water or ring list".into());
     }
     let mut ids: Vec<PassTile> = tiles.to_vec();
     ids.sort_unstable_by_key(|t| (t.face.0, t.ti, t.tj));
