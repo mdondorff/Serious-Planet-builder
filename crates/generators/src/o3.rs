@@ -93,7 +93,7 @@ impl O3 {
             warp_wl_m: get("PLANET_SPIKE_O3_WARP_WL").unwrap_or(WARP_WAVELENGTH_M).clamp(100.0, 5000.0),
             warp_amp_m: get("PLANET_SPIKE_O3_WARP_AMP").unwrap_or(WARP_MAX_M).clamp(1.0, 200.0),
             kmix: get("PLANET_SPIKE_O3_KMIX").unwrap_or(1.0).clamp(0.0, 1.0),
-            tap_m: get("PLANET_SPIKE_O3_TAP").unwrap_or(0.0).clamp(0.0, 112.5),
+            tap_m: get("PLANET_SPIKE_O3_TAP").map_or(0.0, |t| if t > 0.0 { t.clamp(5.0, 112.5) } else { 0.0 }),
             steer_l: on("PLANET_SPIKE_O3_STEER_L"),
             warp: on("PLANET_SPIKE_O3_WARP"),
             kernel4,
@@ -184,25 +184,32 @@ pub const HALO_END_CELLS: f64 = 6.0;
 /// The search radius in cells around a cell for a wet cell.
 pub const HALO_SEARCH_CELLS: i64 = 7;
 
-static LAKE_MASK: std::sync::RwLock<Option<std::sync::Arc<dyn crate::lake_water::LakeMaskSource + Send + Sync>>> =
-    std::sync::RwLock::new(None);
+type LakeMask = std::sync::Arc<dyn crate::lake_water::LakeMaskSource + Send + Sync>;
+
+/// The registered mask and its epoch, always read and written together under one lock.
+static LAKE_STATE: std::sync::RwLock<(Option<LakeMask>, u64)> = std::sync::RwLock::new((None, 0));
 
 /// Registers the lake mask of the commit the viewer reads (the app calls it where it sets its lakes): the halo reads it. None: no lakes.
-pub fn set_lake_mask(m: Option<std::sync::Arc<dyn crate::lake_water::LakeMaskSource + Send + Sync>>) {
-    *LAKE_MASK.write().expect("the lake mask") = m;
-    LAKE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+pub fn set_lake_mask(m: Option<LakeMask>) {
+    let mut state = LAKE_STATE.write().expect("the lake mask");
+    state.0 = m;
+    state.1 += 1;
 }
 
 /// A number that changes whenever the registered mask does: a cache of weights is valid for one epoch.
 pub fn lake_epoch() -> u64 {
-    LAKE_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
+    LAKE_STATE.read().expect("the lake mask").1
 }
 
-static LAKE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 /// The registered lake mask, if any.
-pub fn lake_mask() -> Option<std::sync::Arc<dyn crate::lake_water::LakeMaskSource + Send + Sync>> {
-    LAKE_MASK.read().expect("the lake mask").clone()
+pub fn lake_mask() -> Option<LakeMask> {
+    LAKE_STATE.read().expect("the lake mask").0.clone()
+}
+
+/// The registered mask and the epoch it was registered at, read together (a weight computed from the mask is cached under that epoch).
+pub fn lake_mask_and_epoch() -> (Option<LakeMask>, u64) {
+    let state = LAKE_STATE.read().expect("the lake mask");
+    (state.0.clone(), state.1)
 }
 
 /// The lever weight of a cell from its water: `wet(i, j)` says whether cell `(i, j)` is ocean or lake. 0 when a wet cell lies within [`HALO_START_CELLS`] centre distances, rising by a smoothstep
@@ -380,7 +387,8 @@ fn curl3(q: Vec3) -> Vec3 {
 /// The displacement in metres, a tangent vector of the unit direction `d` on a body of radius `radius_m`, of the warp of the layer's lookup (E1): curl noise of wavelength 1.5 km from the 3D position
 /// (continuous across cube faces), tangent to the sphere, its magnitude below 70 m everywhere (35 to 70 m times a smooth gain, `x / sqrt(1 + x^2)` of the curl), times `fade` in `[0, 1]`.
 pub fn warp_offset_m(d: Vec3, radius_m: f64, fade: f64) -> Vec3 {
-    if fade <= 0.0 {
+    // (a NaN fade, from a failed read of the base, is no warp: the height is NaN by the read itself, and the field records the error)
+    if fade.is_nan() || fade <= 0.0 {
         return Vec3::new(0.0, 0.0, 0.0);
     }
     let o3 = switches();
@@ -436,7 +444,7 @@ pub fn crease_pattern(d: Vec3, radius_m: f64, along: Vec3) -> f64 {
     let mut acc = 0.0;
     if tap > 0.0 {
         // round 2: taps `tap` m apart over 450 m along the line, each tap's direction turned by +-18 degrees from it in turn (a herring-bone), triangular weights
-        let half = (0.5 * CREASE_ALONG_M / tap).floor() as i64;
+        let half = libm::floor(0.5 * CREASE_ALONG_M / tap) as i64;
         let across = d.cross(along).normalized();
         let (c18, s18) = (libm::cos(0.1 * core::f64::consts::PI), libm::sin(0.1 * core::f64::consts::PI));
         let mut total = 0.0;

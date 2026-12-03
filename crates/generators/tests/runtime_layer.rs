@@ -1915,3 +1915,61 @@ fn the_learned_read_fades_to_main_on_a_lake_and_its_shore_ring_and_meets_itself_
     assert!(on_gap <= main_gap + 1e-3, "across a cube edge the learned read steps {on_gap} m against main's {main_gap} m");
     set_switches_for_tests(None);
 }
+
+/// A lattice source whose reads fail while `fail` is set.
+struct FailingSource<'a> {
+    inner: GridSource<'a>,
+    fail: std::sync::atomic::AtomicBool,
+}
+
+impl LatticeSource for FailingSource<'_> {
+    fn res(&self) -> u32 {
+        self.inner.res()
+    }
+    fn at(&self, f: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
+        if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(ReadError::Source("a read that fails (test)".into()));
+        }
+        self.inner.at(f, i, j)
+    }
+}
+
+// spec: none (SPIKE-149, numerics review defect 1)
+#[test]
+fn a_failed_read_leaves_nothing_in_the_water_memo_for_later_reads() {
+    let g = grid();
+    // a point near the sea: where the halo's weight is not 1
+    set_switches_for_tests(Some(O3::default()));
+    let plain_src = GridSource(&g);
+    let probe = layered(&plain_src, true, 1.0);
+    let mut rng = SplitMix64(81);
+    let near_sea: Vec<Vec3> = (0..20_000)
+        .map(|_| random_dir(&mut rng))
+        .filter(|d| {
+            let h = probe.height(*d);
+            h > 2.0 && h < 40.0
+        })
+        .take(6)
+        .collect();
+    assert!(!near_sea.is_empty(), "the synthetic world has a shore");
+    set_switches_for_tests(Some(all_levers()));
+    let src = FailingSource { inner: GridSource(&g), fail: std::sync::atomic::AtomicBool::new(false) };
+    let l = layer(1.0, 3);
+    for p in near_sea {
+        let on = plain(&src, true).with_layer(l.clone(), 0.0).unwrap();
+        // a cold memo, a read that fails: NaN, the error recorded, and nothing kept
+        planet_generators::o3::set_lake_mask(None);
+        src.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        let broken = on.height(p);
+        src.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(broken.is_nan(), "a failed read is NaN, not a height made from a failure");
+        assert!(on.error().is_some(), "and the field records the error");
+        // the clean read after it, and the clean read on a fresh epoch (a fresh memo), are the same bits
+        let after = plain(&src, true).with_layer(l.clone(), 0.0).unwrap().height(p);
+        planet_generators::o3::set_lake_mask(None);
+        let fresh = plain(&src, true).with_layer(l.clone(), 0.0).unwrap().height(p);
+        assert!(after.is_finite());
+        assert_eq!(after.to_bits(), fresh.to_bits(), "a read after a failure is the read of a fresh process");
+    }
+    set_switches_for_tests(None);
+}
