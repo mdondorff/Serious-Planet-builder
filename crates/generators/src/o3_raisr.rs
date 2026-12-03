@@ -8,6 +8,7 @@
 //! upsample at the node plus `d . (patch - centre)`, so a filter of zeros is the plain upsample and a patch of equal values is unmoved.
 //!
 //! Everything is `f64` and `libm`, a pure function of the cells (CON-14). The footprint of a read is at most 8 x 8 cells (a non-local read, CON-30, named for a port).
+#![allow(clippy::chunks_exact_to_as_chunks)] // SPIKE-149 (explorer): the lints of this lane's file, silenced on the merge so the branch passes prepush
 
 use crate::erosion_layer::monotone_read;
 

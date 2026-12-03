@@ -244,7 +244,7 @@ fn main() {
                 let (r10, land) = relief(x, y, big);
                 let near_ok = near.is_none_or(|(c, km)| {
                     let mid = dirs[(y + big / 2) * nx + x + big / 2];
-                    mid.dot(c).clamp(-1.0, 1.0).acos() * SEED_WORLD_RADIUS_M / 1000.0 <= km
+                    libm::acos(mid.dot(c).clamp(-1.0, 1.0)) * SEED_WORLD_RADIUS_M / 1000.0 <= km
                 });
                 if land && near_ok && (if near.is_some() { (20.0..=400.0).contains(&r10) } else { (70.0..=120.0).contains(&r10) }) {
                     let mut best = (0.0, 0, 0);

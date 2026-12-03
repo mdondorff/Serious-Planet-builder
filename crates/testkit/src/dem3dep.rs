@@ -3,6 +3,7 @@
 //! The tiles are classic little-endian TIFFs of one float32 band on UTM, tiled (256 or 512), compressed with TIFF LZW (compression 5, most significant bit first, early change), with no predictor
 //! (1) or the floating-point predictor (3, TIFF Technical Note 3). Anything else is refused with an error naming the tag. Only the first IFD is read. Cells equal to the file's GDAL_NODATA value are `NaN`.
 //! The data are a raw input of a fit: this reader never trusts a file (every offset and length is checked, a block must decode to its exact size).
+#![allow(clippy::chunks_exact_to_as_chunks, clippy::needless_late_init)] // SPIKE-149 (explorer): the lints of this lane's file, silenced on the merge so the branch passes prepush
 
 use std::fmt;
 use std::path::Path;

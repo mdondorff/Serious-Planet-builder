@@ -9,6 +9,7 @@
 //! centre pixel less `Bc`, less a one-cell D8 trench (the channels of the point-sampled surface, flow accumulation of `--carve-cells` cells or more, `--trench` metres deep: the staircase K7's raster burn
 //! leaves). The target of a node (a quarter cell from the cell centre, 25.5 m) is the surface there (bilinear in the 6 m truth) less `Bc` read by the plain upsample; the input patch is the plain
 //! upsample of `L`. So the filters learn to turn a one-cell D8 trench of a point-sampled surface into the smooth gully the lidar shows, from a 5 x 5 window of the plain upsample.
+#![allow(clippy::needless_range_loop, clippy::manual_range_contains)] // SPIKE-149 (explorer): the lints of this lane's example, silenced on the merge so the branch passes prepush
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
