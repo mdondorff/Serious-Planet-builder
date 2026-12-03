@@ -926,8 +926,8 @@ impl ErosionField<'_> {
         Some((lo - pad, hi + pad))
     }
 
-    /// The range of the pinned term (the detail minus its interpolant, GEN-187) over a cap that lies in one cell of the interpolant and is a few squares wide of a grid of fixed squares (the
-    /// multiples of 1/8, 1/16, 1/32 and 1/64 cell, `ErosionLayer::cap_pieces`), or `None`. A square's range is the detail's range over the cap that holds it (the cap's own amplitude intervals, the
+    /// The range of the pinned term (the detail minus its interpolant, GEN-187) over a cap whose box meets at most 2 x 2 cells of the interpolant and a few squares of a grid of fixed squares (the
+    /// multiples of 1/8, 1/16, 1/32, 1/64 and 1/128 cell, `ErosionLayer::cap_pieces`), or `None`. A square's range is the detail's range over the cap that holds it (the cap's own amplitude intervals, the
     /// noise bounds over the square's cap) less the interpolant's range over the square (its extremes at the corners); the range over the cap is the union over the squares, and the ranges of the
     /// grids the cap is narrow enough for intersect. Each grid's range is monotone in the cap (the squares and the amplitude intervals only grow), so the intersection nests (LOD-012).
     fn pinned_range_by_squares(
@@ -958,6 +958,10 @@ impl ErosionField<'_> {
             let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
             for piece in &pieces {
                 let (dlo, dhi) = self.detail_over(ctx, piece.centre, piece.radius);
+                // a range that is not a number is no range: `min` and `max` would drop it from the union
+                if !(dlo.is_finite() && dhi.is_finite()) {
+                    return None;
+                }
                 let (mut ilo, mut ihi) = (f64::INFINITY, f64::NEG_INFINITY);
                 for w in &piece.corners {
                     let i: f64 = w.iter().zip(v).map(|(w, x)| w * x).sum();

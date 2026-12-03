@@ -1672,3 +1672,79 @@ pub fn equirect_product(seed: u64, width: u32, channel: Channel) -> crate::dump:
     }
     crate::dump::Rgba { width, height, data }
 }
+
+#[cfg(test)]
+mod c1_slope_tests {
+    use super::{catmull_rom, C1_SLOPE_IN_FACE};
+    use planet_core::hash::SplitMix64;
+
+    /// The separable Catmull-Rom blend of a 4 x 4 stencil, as `c1_blend` takes it (rows by `wv`, columns by `wu`).
+    fn blend(p: &[[f64; 4]; 4], tu: f64, tv: f64) -> f64 {
+        let (wu, wv) = (catmull_rom(tu), catmull_rom(tv));
+        (0..4).map(|r| wv[r] * (0..4).map(|c| wu[c] * p[r][c]).sum::<f64>()).sum()
+    }
+
+    // spec: GEN-203
+    #[test]
+    fn the_c1_blend_slopes_stay_within_the_in_face_factor_of_the_adjacent_differences() {
+        let mut rng = SplitMix64(203);
+        let mut worst = 0.0f64;
+        for round in 0..6000 {
+            let mut p = [[0.0; 4]; 4];
+            for (r, row) in p.iter_mut().enumerate() {
+                for (c, v) in row.iter_mut().enumerate() {
+                    *v = match round % 4 {
+                        0 => 100.0 * rng.next_f64(),
+                        1 => {
+                            if (r + c) % 2 == 0 {
+                                100.0
+                            } else {
+                                0.0
+                            }
+                        }
+                        2 => {
+                            if c >= 2 {
+                                100.0
+                            } else {
+                                0.0
+                            }
+                        }
+                        _ => {
+                            if r == 1 && c == 1 {
+                                100.0
+                            } else {
+                                0.0
+                            }
+                        }
+                    };
+                }
+            }
+            // the largest difference of adjacent samples along each axis of the stencil
+            let (mut du, mut dv) = (0.0f64, 0.0f64);
+            for r in 0..4 {
+                for c in 0..4 {
+                    if c < 3 {
+                        du = du.max((p[r][c + 1] - p[r][c]).abs());
+                    }
+                    if r < 3 {
+                        dv = dv.max((p[r + 1][c] - p[r][c]).abs());
+                    }
+                }
+            }
+            let (tu, tv, h) = (rng.next_f64(), rng.next_f64(), 1e-6);
+            let sx = (blend(&p, (tu + h).min(1.0), tv) - blend(&p, (tu - h).max(0.0), tv)).abs() / (2.0 * h);
+            let sy = (blend(&p, tu, (tv + h).min(1.0)) - blend(&p, tu, (tv - h).max(0.0))).abs() / (2.0 * h);
+            if du > 0.0 {
+                worst = worst.max(sx / du);
+            }
+            if dv > 0.0 {
+                worst = worst.max(sy / dv);
+            }
+        }
+        assert!(
+            worst <= C1_SLOPE_IN_FACE,
+            "the blend's slope reaches {worst} times the largest adjacent difference along its axis, the constant says {C1_SLOPE_IN_FACE}"
+        );
+        assert!(worst > 1.0, "the sweep reaches steep stencils ({worst})");
+    }
+}

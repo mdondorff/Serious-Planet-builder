@@ -1199,3 +1199,55 @@ fn bounds_over_small_caps_hold_every_height_nest_and_hug_the_ground_with_the_lay
         assert!(widths.len() > 20 && median < 5.0, "c1 {c1}: tiny caps' bounds are {median} m wide at the median");
     }
 }
+
+// spec: GEN-203, TEST-184
+#[test]
+fn the_squares_of_a_cap_hold_it_carry_the_interpolants_weights_and_nest_across_a_cell_line() {
+    let l = layer(1.0, 3);
+    let mut rng = SplitMix64(1843);
+    // boxes that straddle a cell-centre line in x only, y only, both, and neither (a cell's centre is at its integer coordinates)
+    let cases: [((f64, f64), usize); 4] = [((100.0, 100.3), 6), ((100.3, 100.0), 6), ((100.0, 100.0), 9), ((100.3, 100.3), 4)];
+    for ((x, y), want) in cases {
+        let c = at_cell(0, x, y);
+        let r = 1.0e-3;
+        let (pieces, stencil) = l.cap_pieces(c, r, 1.0 / 8.0).unwrap_or_else(|| panic!("squares for the cap at ({x}, {y})"));
+        assert_eq!(stencil.centres.len(), want, "the centres of the box at ({x}, {y})");
+        // every point of the cap is within some square's cap
+        for _ in 0..400 {
+            let p = offset(c, r * rng.next_f64().sqrt(), rng.next_f64() * std::f64::consts::TAU);
+            assert!(pieces.iter().any(|q| q.centre.angle_to(p) <= q.radius), "a point of the cap at ({x}, {y}) lies in no square's cap");
+        }
+        // the weights at a square's corners are a blend (non-negative, summing to 1) of the stencil's centres, and their mean over the corners is the interpolant at its centre
+        for q in &pieces {
+            for w in &q.corners {
+                assert!(w.iter().all(|&v| v >= 0.0) && (w.iter().sum::<f64>() - 1.0).abs() < 1e-12, "weights {w:?}");
+                assert!(w[want..].iter().all(|&v| v == 0.0), "weights beyond the centres: {w:?}");
+            }
+            let at = l.centres_around(q.centre);
+            for (k, (cell, _)) in stencil.centres.iter().enumerate() {
+                let mean = q.corners.iter().map(|w| w[k]).sum::<f64>() / 4.0;
+                let theirs: f64 = at.cells.iter().zip(&at.centres).filter(|(c2, _)| *c2 == cell).map(|(_, (_, w))| *w).sum();
+                assert!((mean - theirs).abs() < 1e-9, "centre {cell:?} of the square at {:?}: {mean} against {theirs}", q.centre);
+            }
+        }
+    }
+    // an outer cap whose box straddles x = 100 and an inner cap wholly inside the cell: the inner bounds lie inside the outer's (LOD-012)
+    let g = grid();
+    let src = GridSource(&g);
+    for c1 in [false, true] {
+        let f = plain(&src, c1).with_layer(layer(1.0, 3), 0.0).unwrap();
+        for dy in [0.0, 0.2, 0.45] {
+            let (outer, inner) = ((at_cell(0, 100.0, 100.0 + dy), 1.9e-3), (at_cell(0, 100.2, 100.0 + dy), 5.0e-4));
+            let ((olo, ohi), (ilo, ihi)) = (f.height_bounds(outer.0, outer.1), f.height_bounds(inner.0, inner.1));
+            assert!(outer.0.angle_to(inner.0) + inner.1 <= outer.1, "the inner cap is inside the outer");
+            assert!(
+                ilo >= olo - MONOTONE_SLACK_M && ihi <= ohi + MONOTONE_SLACK_M,
+                "c1 {c1}: inner [{ilo}, {ihi}] not within outer [{olo}, {ohi}] (dy {dy})"
+            );
+            for _ in 0..80 {
+                let h = f.height(offset(inner.0, inner.1 * rng.next_f64().sqrt(), rng.next_f64() * std::f64::consts::TAU));
+                assert!(h >= ilo && h <= ihi, "c1 {c1}: height {h} outside the inner [{ilo}, {ihi}]");
+            }
+        }
+    }
+}
