@@ -307,6 +307,8 @@ pub(crate) fn scan_base(
     let pad = if c1 { C1_PAD_CELLS } else { 0.0 };
     // Per scanned face: its sample range, its largest steps, the anchor and the clamped anchor's lattice position.
     let mut scanned: Vec<(f64, f64, f64, f64, f64)> = Vec::new();
+    // The face and lattice position of the one face a C1 cap lies well inside, for the tight range.
+    let mut interior: Option<(Face, f64, f64)> = None;
     let mut cells = 0u64;
     for f in 0..6u8 {
         let face = Face(f);
@@ -372,6 +374,9 @@ pub(crate) fn scan_base(
             f64::from(blend_cell(src, face, ci, cj, au - f64::from(ci), av - f64::from(cj))?.elevation_m)
         };
         scanned.push((flo, fhi, du, dv, anchor));
+        if c1 && !near_edge {
+            interior = Some((face, pu, pv));
+        }
     }
     // Bilinear: each face's interval from its own samples. C1: a stencil beside a face edge reads ghost nodes of the neighbour face, so the range and the
     // steps are taken over every scanned face together (the neighbour's window covers the ghosts' cells) and widened for the blend's overshoot and slope.
@@ -402,10 +407,102 @@ pub(crate) fn scan_base(
         lo = lo.min(flo.max(anchor - spread));
         hi = hi.max(fhi.min(anchor + spread));
     }
+    // A cap well inside one face, small beside the lattice's cells: the read taken at fixed grids over its box, plus and minus the read's slope times the spacing (the intersection with the
+    // range above: each is sound, and each nests with the cap, LOD-012).
+    if let (true, [_], Some((face, pu, pv))) = (c1, scanned.as_slice(), interior) {
+        if let Some((tlo, thi)) = tight_c1_range(src, face, pu, pv, reach)? {
+            lo = lo.max(tlo);
+            hi = hi.min(thi);
+        }
+    }
     if lo > hi {
         return Ok(None);
     }
     Ok(Some(BaseScan { lo, hi, max_du, max_dv }))
+}
+
+/// The grid spacings, in lattice cells, of [`tight_c1_range`]: a box of at most [`TIGHT_GRID_POINTS`] spacings takes the grid of that spacing.
+const TIGHT_SPACINGS: [f64; 4] = [1.0 / 8.0, 1.0 / 32.0, 1.0 / 128.0, 1.0 / 512.0];
+/// The widest box, in spacings, a grid takes.
+const TIGHT_GRID_POINTS: f64 = 12.0;
+
+/// The range of the C1 read ([`crate::global::read_elevation_c1`]) over the box `[pu - reach, pu + reach] x [pv - reach, pv + reach]` of lattice positions of `face` (the cap's: `reach` as
+/// [`scan_base`] has it), from the read at the points of fixed grids, plus and minus the read's slope times the spacing: the blend's slope along an axis is at most
+/// [`crate::global::C1_SLOPE_IN_FACE`] times the largest difference of adjacent samples along it in the window of samples its stencils read, and a point of the box is within half a spacing of a
+/// grid point along each axis. The grids are the multiples of each spacing (not grids of the cap), so the points of a cap are points of a cap that holds it, and every spacing whose grid the
+/// cap's box is narrow enough for is taken (the intersection of nesting ranges nests). `None` where the box is too wide for the coarsest grid, or lies within the stencil's reach of a face's border.
+fn tight_c1_range(
+    src: &dyn LatticeSource,
+    face: Face,
+    pu: f64,
+    pv: f64,
+    reach: f64,
+) -> Result<Option<(f64, f64)>, crate::global::ReadError> {
+    let res = f64::from(src.res());
+    let (u_lo, u_hi, v_lo, v_hi) = (pu - reach, pu + reach, pv - reach, pv + reach);
+    let width = 2.0 * reach;
+    if !(width.is_finite()) || u_lo < 3.0 || v_lo < 3.0 || u_hi > res - 4.0 || v_hi > res - 4.0 {
+        return Ok(None);
+    }
+    let spacings: Vec<f64> = TIGHT_SPACINGS.iter().copied().filter(|h| width <= TIGHT_GRID_POINTS * h).collect();
+    if spacings.is_empty() {
+        return Ok(None);
+    }
+    // The samples the stencils of the points of the grids read: one below a point's cell and two above, and a grid point just outside the box can lie one cell beyond it.
+    let (i0, j0, i1, j1) =
+        (libm::floor(u_lo) as i64 - 2, libm::floor(v_lo) as i64 - 2, libm::floor(u_hi) as i64 + 3, libm::floor(v_hi) as i64 + 3);
+    let w = (i1 - i0 + 1) as usize;
+    let mut e = Vec::with_capacity(w * (j1 - j0 + 1) as usize);
+    for j in j0..=j1 {
+        for i in i0..=i1 {
+            e.push(f64::from(src.at(face, i as u32, j as u32)?.elevation_m));
+        }
+    }
+    let at = |i: i64, j: i64| e[(j - j0) as usize * w + (i - i0) as usize];
+    let (mut dx, mut dy) = (0.0f64, 0.0f64);
+    for j in j0..=j1 {
+        for i in i0..=i1 {
+            if i < i1 {
+                dx = dx.max((at(i + 1, j) - at(i, j)).abs());
+            }
+            if j < j1 {
+                dy = dy.max((at(i, j + 1) - at(i, j)).abs());
+            }
+        }
+    }
+    let scale = e.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    // The value is rounded to f32 (once, at the end of the blend), and the sums round: a margin as [`scan_base`]'s.
+    let pad = 1e-6 + 2.4e-7 * scale;
+    let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+    for h in spacings {
+        let (ku0, ku1, kv0, kv1) =
+            (libm::floor(u_lo / h) as i64, libm::ceil(u_hi / h) as i64, libm::floor(v_lo / h) as i64, libm::ceil(v_hi / h) as i64);
+        let (mut g_lo, mut g_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for kv in kv0..=kv1 {
+            let y = kv as f64 * h;
+            let j = libm::floor(y) as i64;
+            let wv = crate::global::catmull_rom(y - j as f64);
+            for ku in ku0..=ku1 {
+                let x = ku as f64 * h;
+                let i = libm::floor(x) as i64;
+                let wu = crate::global::catmull_rom(x - i as f64);
+                let mut rows = 0.0;
+                for (r, &w_row) in wv.iter().enumerate() {
+                    let mut cols = 0.0;
+                    for (c, &w_col) in wu.iter().enumerate() {
+                        cols += w_col * at(i - 1 + c as i64, j - 1 + r as i64);
+                    }
+                    rows += w_row * cols;
+                }
+                g_lo = g_lo.min(rows);
+                g_hi = g_hi.max(rows);
+            }
+        }
+        let slack = crate::global::C1_SLOPE_IN_FACE * (dx + dy) * 0.5 * h * (1.0 + 1e-9);
+        lo = lo.max(g_lo - slack - pad);
+        hi = hi.min(g_hi + slack + pad);
+    }
+    Ok(Some((lo, hi)))
 }
 
 /// Builds the [`TerrainField`] of a body from a definition and a baked grid.

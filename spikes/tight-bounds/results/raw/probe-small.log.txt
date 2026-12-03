@@ -1,0 +1,21 @@
+$ C:/DEV/SeriousPlanetData/tmp/s6-e4/bound_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-2-main/regions.toml --tiles 30 --poses 6 --levels 12,16,20
+opened 4 regions ([5.169738, 3.5581797, 3.5801264, 2.6297129] s per lattice) in 60 s
+source: regions ["alpine", "hills", "piedmont", "coast"], seed 14, finest level 22, tau 3.00, 30 tiles per level and region, 6 poses per region at 2-1000 m
+region | level | tiles | bound range m p50 / p95 / max | sampled range m p50 / p95 / max | ratio p50 / p95 / max | bound above the sampled max m p50 / p95 | bound below the sampled min m p50 / p95
+alpine | 12 | 30 | 2110.6 / 4211.3 / 4391.2 | 312.7 / 921.5 / 1267.4 | 6.19 / 32.16 / 45.55 | 959.6 / 1629.8 | 897.3 / 1826.2
+alpine | 16 | 30 | 446.9 / 1012.6 / 1196.0 | 20.6 / 73.1 / 107.3 | 16.58 / 138.59 / 200.45 | 256.1 / 509.3 | 191.5 / 432.4
+alpine | 20 | 30 | 206.1 / 555.5 / 610.7 | 2.1 / 5.8 / 7.1 | 77.06 / 260.71 / 304.29 | 112.7 / 487.9 | 95.3 / 205.6
+alpine held back: 6 of 6 poses with a capped leaf (100.0 %), 679 capped leaves by level {13: 8, 14: 30, 15: 145, 16: 228, 17: 100, 18: 133, 19: 35}
+hills | 12 | 30 | 177.2 / 1053.0 / 1591.1 | 47.0 / 195.0 / 284.2 | 4.13 / 17.37 / 19.15 | 34.1 / 449.3 | 48.9 / 537.2
+hills | 16 | 30 | 42.3 / 209.7 / 224.9 | 3.5 / 36.0 / 43.0 | 11.03 / 24.87 / 114.42 | 16.7 / 143.5 | 14.5 / 57.3
+hills | 20 | 30 | 26.2 / 207.1 / 229.2 | 0.3 / 2.8 / 3.3 | 73.04 / 137.40 / 151.84 | 11.6 / 124.3 | 12.6 / 78.7
+hills held back: 2 of 6 poses with a capped leaf (33.3 %), 223 capped leaves by level {18: 12, 19: 102, 21: 109}
+piedmont | 12 | 30 | 731.2 / 2506.5 / 2802.8 | 136.8 / 887.3 / 1253.0 | 4.34 / 18.46 / 44.14 | 247.1 / 863.8 | 230.9 / 860.6
+piedmont | 16 | 30 | 178.9 / 593.9 / 847.6 | 11.4 / 53.3 / 53.7 | 15.94 / 78.99 / 148.10 | 109.9 / 318.6 | 76.7 / 243.5
+piedmont | 20 | 30 | 91.8 / 272.0 / 500.6 | 0.7 / 4.1 / 6.1 | 82.53 / 151.37 / 164.00 | 34.7 / 202.8 | 37.8 / 115.6
+piedmont held back: 2 of 6 poses with a capped leaf (33.3 %), 130 capped leaves by level {19: 12, 20: 118}
+coast | 12 | 11 | 468.0 / 769.0 / 819.4 | 10.8 / 26.3 / 26.3 | 38.54 / 71.77 / 82.97 | 225.6 / 392.1 | 225.2 / 365.9
+coast | 16 | 19 | 50.9 / 117.7 / 118.8 | 1.1 / 3.3 / 3.4 | 43.80 / 78.62 / 81.81 | 27.5 / 76.7 | 21.5 / 38.5
+coast | 20 | 14 | 52.5 / 69.7 / 75.1 | 0.1 / 0.2 / 0.2 | NaN / NaN / -inf | 32.2 / 48.7 | 18.9 / 26.4
+coast held back: 1 of 6 poses with a capped leaf (16.7 %), 37 capped leaves by level {19: 37}
+done in 125 s
