@@ -1,0 +1,14 @@
+inputs hashed in 6 s
+USGS_1M_10_x59y518_WA_CentralWildfire_D22.tif: 1313712 usable nodes over 16 phases of the degradation
+USGS_one_meter_x26y395_TN_Eastern_2_16_B16_Del2_2016.tif: 2193376 usable nodes over 16 phases of the degradation
+USGS_1M_15_x63y371_AR_Eastern_D23.tif: 2193376 usable nodes over 16 phases of the degradation
+USGS_one_meter_x27y450_PA_South_Central_B1_2017.tif: 2193376 usable nodes over 16 phases of the degradation
+cuts: strength [0.4118328880520328, 1.138895109141187], coherence [0.2678822404929733, 0.43882560052410985]
+7394815 training nodes, 3240 filters fitted, 0 left as the plain upsample (under 150 samples or singular), max L1 norm 4.102
+train USGS_1M_10_x59y518_WA_CentralWildfire_D22.tif: all 1230400 nodes: plain upsample RMSE 6.0336 m, learned 5.8614 m (-2.9 %); slope under 0.1: 1109930 nodes: plain upsample RMSE 5.5068 m, learned 5.3997 m (-1.9 %); slope 0.1 and over: 120470 nodes: plain upsample RMSE 9.6132 m, learned 9.0693 m (-5.7 %)
+train USGS_one_meter_x26y395_TN_Eastern_2_16_B16_Del2_2016.tif: all 2054805 nodes: plain upsample RMSE 7.3554 m, learned 7.2044 m (-2.1 %); slope under 0.1: 1703238 nodes: plain upsample RMSE 7.2433 m, learned 7.1170 m (-1.7 %); slope 0.1 and over: 351567 nodes: plain upsample RMSE 7.8758 m, learned 7.6138 m (-3.3 %)
+train USGS_1M_15_x63y371_AR_Eastern_D23.tif: all 2054805 nodes: plain upsample RMSE 0.9594 m, learned 0.8347 m (-13.0 %); slope under 0.1: 2054805 nodes: plain upsample RMSE 0.9594 m, learned 0.8347 m (-13.0 %); slope 0.1 and over: 0 nodes: plain upsample RMSE 0.0000 m, learned 0.0000 m (-100.0 %)
+train USGS_one_meter_x27y450_PA_South_Central_B1_2017.tif: all 2054805 nodes: plain upsample RMSE 2.3554 m, learned 2.2317 m (-5.3 %); slope under 0.1: 2049202 nodes: plain upsample RMSE 2.3265 m, learned 2.2059 m (-5.2 %); slope 0.1 and over: 5603 nodes: plain upsample RMSE 7.4197 m, learned 6.8368 m (-7.9 %)
+USGS_1M_12_x39y401_AZ_GrandCanyonNP_2019_B19.tif: 846152 usable nodes over 16 phases of the degradation
+held out USGS_1M_12_x39y401_AZ_GrandCanyonNP_2019_B19.tif: all 791427 nodes: plain upsample RMSE 14.1273 m, learned 13.6360 m (-3.5 %); slope under 0.1: 441364 nodes: plain upsample RMSE 7.2875 m, learned 7.2639 m (-0.3 %); slope 0.1 and over: 350063 nodes: plain upsample RMSE 19.6024 m, learned 18.8110 m (-4.0 %)
+done in 240 s

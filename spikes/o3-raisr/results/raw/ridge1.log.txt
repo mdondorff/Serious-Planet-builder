@@ -1,0 +1,13 @@
+inputs hashed in 3 s
+train USGS_1M_10_x59y518_WA_CentralWildfire_D22.tif: 83740 usable nodes
+train USGS_1M_12_x39y401_AZ_GrandCanyonNP_2019_B19.tif: 54396 usable nodes
+train USGS_one_meter_x26y395_TN_Eastern_2_16_B16_Del2_2016.tif: 139876 usable nodes
+train USGS_1M_15_x63y371_AR_Eastern_D23.tif: 139876 usable nodes
+cuts: strength [0.582404738069281, 1.5605299475583578], coherence [0.27492792360063356, 0.4517651503566322]
+391390 training nodes, 311 filters fitted, 2929 left as the plain upsample (under 200 samples or singular), max L1 norm 3.482
+train USGS_1M_10_x59y518_WA_CentralWildfire_D22.tif: all 78430 nodes: plain upsample RMSE 6.0194 m, learned 5.9889 m (-0.5 %); slope under 0.1: 70939 nodes: plain upsample RMSE 5.4768 m, learned 5.4591 m (-0.3 %); slope 0.1 and over: 7491 nodes: plain upsample RMSE 9.7623 m, learned 9.6595 m (-1.1 %)
+train USGS_1M_12_x39y401_AZ_GrandCanyonNP_2019_B19.tif: all 50880 nodes: plain upsample RMSE 14.2182 m, learned 14.0496 m (-1.2 %); slope under 0.1: 28617 nodes: plain upsample RMSE 7.3081 m, learned 7.2988 m (-0.1 %); slope 0.1 and over: 22263 nodes: plain upsample RMSE 19.8334 m, learned 19.5612 m (-1.4 %)
+train USGS_one_meter_x26y395_TN_Eastern_2_16_B16_Del2_2016.tif: all 131040 nodes: plain upsample RMSE 7.3320 m, learned 7.3048 m (-0.4 %); slope under 0.1: 108981 nodes: plain upsample RMSE 7.2245 m, learned 7.2060 m (-0.3 %); slope 0.1 and over: 22059 nodes: plain upsample RMSE 7.8413 m, learned 7.7744 m (-0.9 %)
+train USGS_1M_15_x63y371_AR_Eastern_D23.tif: all 131040 nodes: plain upsample RMSE 0.9527 m, learned 0.9047 m (-5.0 %); slope under 0.1: 131040 nodes: plain upsample RMSE 0.9527 m, learned 0.9047 m (-5.0 %); slope 0.1 and over: 0 nodes: plain upsample RMSE 0.0000 m, learned 0.0000 m (-100.0 %)
+held out USGS_one_meter_x27y450_PA_South_Central_B1_2017.tif: all 131040 nodes: plain upsample RMSE 2.3669 m, learned 2.3468 m (-0.8 %); slope under 0.1: 130643 nodes: plain upsample RMSE 2.3341 m, learned 2.3145 m (-0.8 %); slope 0.1 and over: 397 nodes: plain upsample RMSE 7.5081 m, learned 7.4187 m (-1.2 %)
+done in 81 s
