@@ -786,11 +786,15 @@ fn lake_mask_at(word: u32, aux: vec2<f32>) -> f32 {
 }
 
 // The height above the water the ground is tinted against (REND-030, REND-065, CON-28): at a lake node with a mask, the lake's own level where the water pass draws the lake (the mask is wet there); where it does not, the ground's
-// height above the sea's level (`g.extra.x`) but never under it, so dry ground is never given the seabed's colour. Everywhere else the sea's level as before. A node with no water record (spacing 0) holds zeros and takes the sea's rule.
+// height above the sea's level (`g.extra.x`) but never under it, so dry ground is never given the seabed's colour. A node with no water record (spacing 0) in a frame with the water pass (`g.range.w` is 1) has no water drawn over
+// it, so its ground is given the same height: ground under the sea's level that no water covers is land. Everywhere else (the sea's nodes, a frame without the water pass) the sea's level as before.
 fn tint_height(in: VsOut) -> f32 {
     let rec = water_nodes[in.node_index];
     if (rec.a.z > 0.0 && rec.mask != 0xffffffffu) {
         return select(max(in.height - g.extra.x, 0.0), in.height - rec.a.x, lake_mask_at(rec.mask, in.aux) >= 0.5);
+    }
+    if (rec.a.z <= 0.0 && g.range.w > 0.5) {
+        return max(in.height - g.extra.x, 0.0);
     }
     return in.height - g.extra.x;
 }
@@ -2713,7 +2717,7 @@ impl TerrainRenderer {
             // water level in extra.x and the albedo table of the look, all decided by the plan.
             Some(lit) => {
                 let factor = planet_frame::look::pre_exposure_factor_with(&lit.units, f64::from(lit.exposure.pre_ev100())) as f32;
-                globals.extend(f32_bytes(&[lo, hi, factor, 0.0]));
+                globals.extend(f32_bytes(&[lo, hi, factor, if water_frame { 1.0 } else { 0.0 }]));
                 globals.extend(
                     [lit.view.index(), lit.sun_dir[0].to_bits(), lit.sun_dir[1].to_bits(), lit.sun_dir[2].to_bits()]
                         .iter()
@@ -3245,8 +3249,8 @@ mod one_shot_tests {
         }
         assert_eq!(
             tail.matches("g.extra.x").count(),
-            3,
-            "the sea's level is named by `tint_height` (its comment, the dry ground of a lake node and the fallback) and nowhere else: {}",
+            4,
+            "the sea's level is named by `tint_height` (its comment, the dry ground of a lake node, a node with no water and the fallback) and nowhere else: {}",
             tail.matches("g.extra.x").count()
         );
         assert_eq!(atmo.matches("g.extra.x").count(), 0, "the atmosphere fragment reads no level of its own");

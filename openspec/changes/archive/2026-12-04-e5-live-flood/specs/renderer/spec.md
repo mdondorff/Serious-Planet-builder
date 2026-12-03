@@ -30,13 +30,13 @@ Detail:
 ## ADDED Requirements
 
 ### Requirement: REND-070 The terrain tint follows the water pass
-The terrain pass SHALL tint the ground of a lake node that has a mask by the lake's own level where the water pass draws the lake, the same record, mask and threshold of one half, and SHALL give the ground of a dry mask its height above the sea's level, never under it. Every other node SHALL keep the sea's level as the rule. Ground is never given the seabed's colour where the water pass draws no water over a lake.
+The terrain pass SHALL tint the ground of a lake node that has a mask by the lake's own level where the water pass draws the lake, the same record, mask and threshold of one half, and SHALL give the ground of a dry mask its height above the sea's level, never under it. A node with no water record in a frame with the water pass has no water over it and takes the same height; the sea's nodes, and every node of a frame without the water pass, keep the sea's level as the rule. Ground is never given the seabed's colour where no water is drawn over it.
 
 Verify: A, C
 Status: active
 Source: Lead 2026-12-03 (E5 follow-up, option D; owner's frames 4604 and 11912), REND-030, REND-065, CON-07, CON-28
 Detail:
-- the terrain shader reads the water pass's per-node record (binding 2, the level, the sample spacing and the mask word) and the lake mask atlas; one function, `tint_height`, gives the height both lit fragments (both lighting paths) shade with; a record of spacing 0 is no water node
+- the terrain shader reads the water pass's per-node record (binding 2, the level, the sample spacing and the mask word) and the lake mask atlas; one function, `tint_height`, gives the height both lit fragments (both lighting paths) shade with; a record of spacing 0 is no water node; `range.w` of the globals is 1 in a frame with the water pass
 - a frame without the water pass clears the records, so a lake's tint of an earlier frame is not read
 - unchanged: the sea's nodes and the nodes with no water keep the sea's level; a lake node with no mask slot keeps it too
 
