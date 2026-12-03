@@ -39,13 +39,15 @@ pub struct O3 {
     pub warp: bool,
     pub kernel4: bool,
     pub nopin: bool,
+    /// E2 (`PLANET_SPIKE_O3_RAISR`): the learned directional read of [`crate::o3_raisr`] in place of GEN-188's monotone cubic.
+    pub raisr: bool,
     /// The crease amplitude in metres (0: off).
     pub crease_m: f64,
 }
 
 impl Default for O3 {
     fn default() -> O3 {
-        O3 { icbi: false, warp: false, kernel4: false, nopin: false, crease_m: 0.0 }
+        O3 { icbi: false, warp: false, kernel4: false, nopin: false, raisr: false, crease_m: 0.0 }
     }
 }
 
@@ -56,6 +58,7 @@ impl O3 {
         let kernel4 = on("PLANET_SPIKE_O3_KERNEL4");
         O3 {
             icbi: on("PLANET_SPIKE_O3_ICBI") && !kernel4,
+            raisr: on("PLANET_SPIKE_O3_RAISR") && !kernel4 && !on("PLANET_SPIKE_O3_ICBI"),
             warp: on("PLANET_SPIKE_O3_WARP"),
             kernel4,
             // the 4-cell kernel switches the pin off (E3 as ordered) unless `PLANET_SPIKE_O3_PIN` keeps it (the unpinned detail's negative mean shifts a flat plain by metres: the coast)
@@ -75,13 +78,21 @@ impl O3 {
         }
         hash_u64s(
             0x5e1e_0003_0149,
-            &[u64::from(self.icbi), u64::from(self.warp), u64::from(self.kernel4), u64::from(self.nopin), self.crease_m.to_bits()],
+            &[
+                u64::from(self.icbi),
+                u64::from(self.warp),
+                u64::from(self.kernel4),
+                u64::from(self.nopin),
+                self.crease_m.to_bits(),
+                if self.raisr { crate::o3_raisr::table_id() } else { 0 },
+            ],
         ) | 1
     }
 }
 
 static OVERRIDE_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static OVERRIDE: std::sync::Mutex<O3> = std::sync::Mutex::new(O3 { icbi: false, warp: false, kernel4: false, nopin: false, crease_m: 0.0 });
+static OVERRIDE: std::sync::Mutex<O3> =
+    std::sync::Mutex::new(O3 { icbi: false, warp: false, kernel4: false, nopin: false, raisr: false, crease_m: 0.0 });
 
 /// For tests only (nextest runs each test in its own process): the levers a process uses in place of the environment's; `None` goes back to the environment.
 pub fn set_switches_for_tests(o: Option<O3>) {

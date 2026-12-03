@@ -1139,7 +1139,7 @@ fn the_crease_weights_are_zero_on_flat_floors_follow_the_curvature_and_the_patte
 }
 
 fn all_levers() -> O3 {
-    O3 { icbi: true, warp: true, kernel4: false, nopin: true, crease_m: 5.0 }
+    O3 { icbi: true, warp: true, kernel4: false, nopin: true, raisr: false, crease_m: 5.0 }
 }
 
 // spec: none (SPIKE-149)
@@ -1275,7 +1275,7 @@ fn the_levers_fade_to_main_across_a_halo_of_four_cells_outside_a_lake_and_are_on
     let along: Vec<f64> = (0..60).map(|k| 3.0 + 0.25 * k as f64).collect();
     let main_h: Vec<f64> = along.iter().map(|a| main.height(cell_dir(ci as f64 + 0.5 + a, cj as f64 + 0.5))).collect();
     planet_generators::o3::set_lake_mask(Some(lake));
-    set_switches_for_tests(Some(O3 { icbi: true, warp: true, kernel4: false, nopin: true, crease_m: 5.0 }));
+    set_switches_for_tests(Some(all_levers()));
     let on = layered(&src, true, 1.0);
     let mut inside_differs = 0;
     let mut beyond_differs = 0;
@@ -1339,5 +1339,119 @@ fn with_every_lever_on_the_bounds_of_nested_caps_nest_and_the_surface_meets_itse
     set_switches_for_tests(Some(O3::default()));
     let main_gap = gap(&layered(&src, true, 1.0));
     assert!(on_gap <= main_gap + 1e-3, "across a cube edge the levers step {on_gap} m against main's {main_gap} m");
+    set_switches_for_tests(None);
+}
+
+// ---- SPIKE-149 E2: the learned directional read (`PLANET_SPIKE_O3_RAISR`) ----
+
+/// The learned read alone, and with E1's warp, E3p's creases and the pin off.
+fn raisr_only() -> O3 {
+    O3 { raisr: true, ..O3::default() }
+}
+
+fn raisr_with_levers() -> O3 {
+    O3 { raisr: true, warp: true, nopin: true, crease_m: 5.0, ..O3::default() }
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn the_learned_read_is_main_at_every_cell_centre_a_batch_is_the_single_reads_and_the_bounds_hold_every_read_of_nested_caps() {
+    let g = grid();
+    let src = GridSource(&g);
+    set_switches_for_tests(Some(O3::default()));
+    let off_key = layered(&src, true, 1.0).inputs_hash();
+    let l = layer(1.0, 3);
+    // bar 1 and the pin's exactness: at a cell centre away from a cube edge the read is the stored sample, whatever the tables
+    set_switches_for_tests(Some(raisr_only()));
+    for (face, i, j) in [(0u8, 100usize, 120usize), (3, 64, 200), (5, 30, 30)] {
+        let d = cell_dir(face, i, j);
+        assert_eq!(l.change_at(d).unwrap().to_bits(), l.change_main(d).unwrap().to_bits(), "face {face} cell ({i}, {j})");
+    }
+    for levers in [raisr_only(), raisr_with_levers()] {
+        set_switches_for_tests(Some(levers));
+        let f = layered(&src, true, 1.0);
+        assert_ne!(f.inputs_hash(), off_key, "the learned read is part of the field's key");
+        let mut rng = SplitMix64(61);
+        let dirs: Vec<Vec3> = (0..200).map(|_| random_dir(&mut rng)).collect();
+        let batch = f.heights(&dirs);
+        for (d, h) in dirs.iter().zip(&batch) {
+            assert_eq!(f.height(*d).to_bits(), h.to_bits(), "a batch reads as single reads");
+            assert!(h.is_finite());
+        }
+        // LOD-008 containment over every read of a cap (the cells' range widened by the filters' L1 overshoot) and LOD-012 nesting
+        for n in 0..120 {
+            let c = random_dir(&mut rng);
+            let r = 2e-5 + rng.next_f64() * 0.02 * (f64::from(n % 3) + 0.3);
+            let (lo, hi) = f.height_bounds(c, r);
+            for _ in 0..25 {
+                let d = offset(c, r * rng.next_f64().sqrt(), rng.next_f64() * std::f64::consts::TAU);
+                let h = f.height(d);
+                assert!(h >= lo - 1e-6 && h <= hi + 1e-6, "height {h} outside [{lo}, {hi}] in a cap of {r}");
+            }
+            let (ir, ic) = (r * 0.3, offset(c, 0.6 * r, rng.next_f64() * std::f64::consts::TAU));
+            let (ilo, ihi) = f.height_bounds(ic, ir);
+            assert!(ilo >= lo - 1e-6 && ihi <= hi + 1e-6, "inner [{ilo}, {ihi}] not within outer [{lo}, {hi}] (cap {r})");
+        }
+        assert!(f.error().is_none());
+    }
+    set_switches_for_tests(None);
+}
+
+// spec: none (SPIKE-149)
+#[test]
+fn the_learned_read_fades_to_main_on_a_lake_and_its_shore_ring_and_meets_itself_across_every_cube_edge() {
+    use planet_generators::o3::HALO_CELLS;
+    let g = grid();
+    let src = GridSource(&g);
+    set_switches_for_tests(Some(O3::default()));
+    let main = layered(&src, true, 1.0);
+    let (face, ci, cj) = (Face(0), 120i64, 130i64);
+    let lake: std::sync::Arc<dyn planet_generators::lake_water::LakeMaskSource + Send + Sync> =
+        std::sync::Arc::new(DiscLake { face, ci, cj, r: 3 });
+    let cell_at =
+        |x: f64, y: f64| face_to_direction(&TangentWarp, face, 2.0 * x / LAYER_CELLS as f64 - 1.0, 2.0 * y / LAYER_CELLS as f64 - 1.0);
+    let along: Vec<f64> = (0..60).map(|k| 3.0 + 0.25 * k as f64).collect();
+    let main_h: Vec<f64> = along.iter().map(|a| main.height(cell_at(ci as f64 + 0.5 + a, cj as f64 + 0.5))).collect();
+    planet_generators::o3::set_lake_mask(Some(lake));
+    set_switches_for_tests(Some(raisr_only()));
+    let on = layered(&src, true, 1.0);
+    let (mut inside_differs, mut beyond_differs) = (0, 0);
+    for (a, mh) in along.iter().zip(&main_h) {
+        let h = on.height(cell_at(ci as f64 + 0.5 + a, cj as f64 + 0.5));
+        let dist_cells = a - 3.0;
+        if dist_cells <= HALO_CELLS + 0.5 {
+            inside_differs += usize::from(h.to_bits() != mh.to_bits());
+        } else if dist_cells >= 7.0 && h != *mh {
+            beyond_differs += 1;
+        }
+    }
+    assert_eq!(
+        inside_differs, 0,
+        "on the lake and its {HALO_CELLS}-cell shore ring the learned read is faded to main's height, bit for bit"
+    );
+    assert!(beyond_differs > 10, "beyond the halo the learned read acts ({beyond_differs} of the samples differ)");
+    planet_generators::o3::set_lake_mask(None);
+    // bar 2, the cube-face edge: pairs 0.02 mm apart across every edge and corner read within main's gap + 1 mm
+    let gap = |f: &dyn HeightField| {
+        let mut worst = 0.0f64;
+        for fc in 0..6u8 {
+            for k in 0..48 {
+                let along = -0.99 + 1.98 * f64::from(k) / 47.0;
+                for (s, t) in [(1.0, along), (-1.0, along), (along, 1.0), (along, -1.0), (1.0, 1.0), (-1.0, -1.0)] {
+                    let e = face_to_direction(&TangentWarp, Face(fc), s, t);
+                    let inward = face_to_direction(&TangentWarp, Face(fc), 0.0, 0.0);
+                    let across = (e - inward * e.dot(inward)).normalized();
+                    let tangent = (across - e * across.dot(e)).normalized();
+                    let (a, b) = ((e + tangent * 1e-11).normalized(), (e - tangent * 1e-11).normalized());
+                    worst = worst.max((f.height(a) - f.height(b)).abs());
+                }
+            }
+        }
+        worst
+    };
+    let on_gap = gap(&on);
+    set_switches_for_tests(Some(O3::default()));
+    let main_gap = gap(&layered(&src, true, 1.0));
+    assert!(on_gap <= main_gap + 1e-3, "across a cube edge the learned read steps {on_gap} m against main's {main_gap} m");
     set_switches_for_tests(None);
 }

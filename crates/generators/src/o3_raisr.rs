@@ -109,6 +109,22 @@ impl Tables {
     }
 }
 
+/// The fitted tables of this build (`data/o3_raisr_tables.bin`, the fit's provenance beside the spike's results), parsed once.
+pub fn tables() -> &'static Tables {
+    static T: std::sync::OnceLock<Tables> = std::sync::OnceLock::new();
+    T.get_or_init(|| Tables::from_bytes(include_bytes!("../data/o3_raisr_tables.bin")).expect("the shipped RAISR tables"))
+}
+
+/// A word of the shipped tables' bytes: it enters the keys of a field that reads with them.
+pub fn table_id() -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in include_bytes!("../data/o3_raisr_tables.bin") {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h | 1
+}
+
 /// The patch of the plain upsample around a node: `patch[row][col]`, the node at `(3, 3)`.
 pub type Patch = [[f64; PATCH]; PATCH];
 

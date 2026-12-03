@@ -561,7 +561,7 @@ impl ErosionField<'_> {
         w: f64,
         o3: crate::o3::O3,
     ) -> Result<f64, String> {
-        if !(o3.icbi || o3.kernel4 || o3.warp) {
+        if !(o3.icbi || o3.kernel4 || o3.warp || o3.raisr) {
             // no read lever here (the levers are off, or this is main's surface asked for by the water halo): main's read, whatever the process-wide switches say
             return layer.change_main(dir);
         }
@@ -1172,7 +1172,10 @@ impl HeightField for ErosionField<'_> {
             Some((layer, sea)) => {
                 // SPIKE-149 (E1, LOD-008): the lookup is warped by up to the warp radius, so the layer is read over the cap widened by it.
                 let warp_rad = if crate::o3::switches().warp { crate::o3::WARP_MAX_M / self.radius_m } else { 0.0 };
-                let widened = if warp_rad > 0.0 { (angular_radius + warp_rad) * (1.0 + 1e-9) } else { angular_radius };
+                // SPIKE-149 (E2): the learned read's patches reach 4 cells and a node 3 nodes either side of it: 2 cells more than the pyramid's own margin.
+                let raisr = crate::o3::switches().raisr;
+                let raisr_rad = if raisr { 2.0 * core::f64::consts::FRAC_PI_2 / layer.cells() as f64 } else { 0.0 };
+                let widened = if warp_rad > 0.0 || raisr { (angular_radius + warp_rad + raisr_rad) * (1.0 + 1e-9) } else { angular_radius };
                 let (clo, chi) = match layer.range_over_cap(centre, widened) {
                     Ok(Some(r)) => r,
                     Ok(None) => layer.global_range(),
@@ -1180,6 +1183,14 @@ impl HeightField for ErosionField<'_> {
                         self.fail_text(&e);
                         return global;
                     }
+                };
+                // SPIKE-149 (E2, D1 bar 3): a node is its plain upsample plus a filter's response to the patch, so it lies within the filters' largest L1 norm times the patch's range (itself within the
+                // cells' range) of the range of the cells; the cubic over the nodes stays between them.
+                let (clo, chi) = if raisr {
+                    let m = crate::o3_raisr::tables().max_l1() * (chi - clo);
+                    (clo - m, chi + m)
+                } else {
+                    (clo, chi)
                 };
                 let (flo, fhi) = (crate::erosion_layer::coast_fade(blo, *sea), crate::erosion_layer::coast_fade(bhi, *sea));
                 let p = [flo * clo, flo * chi, fhi * clo, fhi * chi];

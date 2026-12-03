@@ -385,6 +385,9 @@ impl ErosionLayer {
             crate::o3::kernel4_read(p, fx, fy)
         } else if o3.icbi {
             crate::o3::icbi_read(p, fx, fy)
+        } else if o3.raisr {
+            // E2: the learned read, over the cells the filters' patches reach (a read of up to 8 x 8 cells, clamped at the face's border as the monotone cubic's are)
+            crate::o3_raisr::read(&mut |a, b| cell(a, b), x, y, crate::o3_raisr::tables())?
         } else {
             monotone_read(p, fx, fy)
         })
