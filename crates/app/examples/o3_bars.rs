@@ -219,6 +219,11 @@ fn main() {
             (0..nx * ny).map(|k| dir_of(face, n, (x0 + (k % nx) * step) as f64 + 0.5, (y0 + (k / nx) * step) as f64 + 0.5)).collect();
         let h = field.heights_threaded_until(&dirs, &|| false, &threads);
         let (big, small) = (25usize, 5usize);
+        // O3_SCAN_NEAR=lat,lon,km: only windows within km of that place (any 10 km relief from 20 m)
+        let near: Option<(Vec3, f64)> = std::env::var("O3_SCAN_NEAR").ok().and_then(|v| {
+            let p: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            (p.len() == 3).then(|| (Vec3::from_lat_lon(p[0].to_radians(), p[1].to_radians()), p[2]))
+        });
         let relief = |x: usize, y: usize, w: usize| {
             let (mut lo, mut hi, mut land) = (f64::INFINITY, f64::NEG_INFINITY, true);
             for yy in y..y + w {
@@ -231,13 +236,17 @@ fn main() {
             }
             (hi - lo, land)
         };
-        let mut found: Vec<(f64, f64, usize, usize)> = Vec::new();
+        let mut found: Vec<(f64, f64, usize, usize, f64)> = Vec::new();
         let mut y = 0;
         while y + big <= ny {
             let mut x = 0;
             while x + big <= nx {
                 let (r10, land) = relief(x, y, big);
-                if land && (70.0..=120.0).contains(&r10) {
+                let near_ok = near.is_none_or(|(c, km)| {
+                    let mid = dirs[(y + big / 2) * nx + x + big / 2];
+                    mid.dot(c).clamp(-1.0, 1.0).acos() * SEED_WORLD_RADIUS_M / 1000.0 <= km
+                });
+                if land && near_ok && (if near.is_some() { (20.0..=400.0).contains(&r10) } else { (70.0..=120.0).contains(&r10) }) {
                     let mut best = (0.0, 0, 0);
                     for yy in (y..=y + big - small).step_by(2) {
                         for xx in (x..=x + big - small).step_by(2) {
@@ -248,7 +257,17 @@ fn main() {
                         }
                     }
                     if best.0 >= 45.0 {
-                        found.push((r10, best.0, best.1, best.2));
+                        // the curvature of the ground in that 2 km window: the rms of the Laplacian of the heights 400 m apart (incision: valleys and ridges, not a plain slope)
+                        let (mut sum, mut cnt) = (0.0, 0.0);
+                        for yy in best.2.max(1)..(best.2 + small).min(ny - 1) {
+                            for xx in best.1.max(1)..(best.1 + small).min(nx - 1) {
+                                let l = h[yy * nx + xx + 1] + h[yy * nx + xx - 1] + h[(yy + 1) * nx + xx] + h[(yy - 1) * nx + xx]
+                                    - 4.0 * h[yy * nx + xx];
+                                sum += l * l;
+                                cnt += 1.0;
+                            }
+                        }
+                        found.push((r10, best.0, best.1, best.2, libm::sqrt(sum / cnt)));
                     }
                 }
                 x += 6;
@@ -256,11 +275,12 @@ fn main() {
             y += 6;
         }
         println!("scan: {} windows of 10 km with a relief of 70 to 120 m and a 2 km window of 45 m or more", found.len());
-        for (r10, r2, xs, ys) in found.iter().step_by((found.len() / 10).max(1)).take(10) {
+        found.sort_by(|a, b| b.4.total_cmp(&a.4));
+        for (r10, r2, xs, ys, curv) in found.iter().take(10) {
             let (cx, cy) = (xs + small / 2, ys + small / 2);
             let (lat, lon) = dirs[cy * nx + cx].lat_lon();
             println!(
-                "scan: 10 km relief {r10:.0} m, steepest 2 km relief {r2:.0} m, at lat {:.4} lon {:.4}, height {:.0} m",
+                "scan: 10 km relief {r10:.0} m, steepest 2 km relief {r2:.0} m, curvature rms {curv:.1} m, at lat {:.4} lon {:.4}, height {:.0} m",
                 lat.to_degrees(),
                 lon.to_degrees(),
                 h[cy * nx + cx]
