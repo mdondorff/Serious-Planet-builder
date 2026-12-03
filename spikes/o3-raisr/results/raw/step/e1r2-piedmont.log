@@ -1,0 +1,8 @@
+$ target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-2-main/regions/piedmont --threads 8
+variant PLANET_SPIKE_O3_ICBI2=1 PLANET_SPIKE_O3_WARP=1 PLANET_SPIKE_O3_WARP_AMP=26 PLANET_SPIKE_O3_WARP_WL=300
+window centre at cell (49920, 70656): rms slope 0.117; 102 m peak 2.172e2 over background 1.459e1: ratio 14.89; 51 m harmonic 1.726e1 over 1.402e0: ratio 12.31
+window nw at cell (49152, 69888): rms slope 0.190; 102 m peak 4.765e2 over background 3.737e1: ratio 12.75; 51 m harmonic 5.367e1 over 6.057e0: ratio 8.86
+window ne at cell (50688, 69888): rms slope 0.188; 102 m peak 2.274e3 over background 2.681e1: ratio 84.80; 51 m harmonic 5.472e1 over 1.755e0: ratio 31.19
+window sw at cell (49152, 71424): rms slope 0.371; 102 m peak 1.180e3 over background 1.082e2: ratio 10.91; 51 m harmonic 1.020e2 over 2.208e1: ratio 4.62
+window se at cell (50688, 71424): rms slope 0.071; 102 m peak 3.225e2 over background 6.874e0: ratio 46.91; 51 m harmonic 1.195e1 over 1.269e0: ratio 9.41
+summary: windows read 5, median ratio at 102 m 14.89, at 51 m 9.41
