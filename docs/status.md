@@ -17,7 +17,7 @@ S-Erosion-5 closed 2026-12-02 (owner; `docs/archive/S-Erosion-5/`, the report th
 | E2 | look-pending: 2 rounds; sanity bars hold; bar 7 (102 m peak) raised against main (hills x4, coast x6) | lead |
 | E3 | conditioned procedural detail, then the shootout sheets and a viewer build | explorer |
 | E4 | look-pending: #1803 merged (GEN-203, TEST-184); the owner's flight 2026-12-08 | lead |
-| E5 | live lake shores: codec 4 with a codec-3 reader (owner, 2026-12-03: C); PR next | crusader |
+| E5 | look-pending: #1808 merged (codec 4, codec-3 reader; CPU water = the bowl); flight 2026-12-08 | lead |
 
 ## Tracked
 - **Near-limit `planet-cache` `class_source_store::the_class_source_is_part_of_every_key_and_the_legacy_keys_are_untouched`** (2026-12-03, crusader E5 prepush): 180 s kill under other lanes' load, 82.6 s alone. Each further hit adds to the count, no limit change.
