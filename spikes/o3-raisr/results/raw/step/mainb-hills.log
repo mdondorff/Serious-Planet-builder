@@ -1,0 +1,8 @@
+$ target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-2-main/regions/hills --threads 8
+variant PLANET_SPIKE_O3_NONE=0
+window centre at cell (22272, 77568): rms slope 0.016; 102 m peak 1.732e1 over background 3.902e0: ratio 4.44; 51 m harmonic 7.164e0 over 9.006e-1: ratio 7.96
+window nw at cell (21504, 76800): rms slope 0.016; 102 m peak 5.191e1 over background 3.766e0: ratio 13.78; 51 m harmonic 8.211e0 over 8.967e-1: ratio 9.16
+window ne at cell (23040, 76800): rms slope 0.076; 102 m peak 4.962e2 over background 5.885e0: ratio 84.32; 51 m harmonic 3.537e1 over 9.128e-1: ratio 38.75
+window sw at cell (21504, 78336): rms slope 0.023; 102 m peak 5.008e1 over background 4.528e0: ratio 11.06; 51 m harmonic 3.406e0 over 9.017e-1: ratio 3.78
+window se at cell (23040, 78336): rms slope 0.148; 102 m peak 2.633e3 over background 7.341e0: ratio 358.65; 51 m harmonic 9.697e1 over 9.014e-1: ratio 107.58
+summary: windows read 5, median ratio at 102 m 13.78, at 51 m 9.16
