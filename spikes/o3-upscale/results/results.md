@@ -16,14 +16,25 @@ Time box: 2 rounds.
 
 # SPIKE-149: O3 upscalers on main's `L`
 
-## Status (2026-12-02)
-- Opened with S-Erosion-6 (#1797). Switches are built and tested (tier A) first; no measured row before D1.
+## Status (2026-12-03)
+- Opened with S-Erosion-6 (#1799). D1 final (#1802). E1, E3 and the water halo are built and tested (tier A, numerics review); round 1's bars are read on main's four bench bakes (rivers off); the shootout sheets for the owner's look 2026-12-08 are in `lanes/digest/look-S-Erosion-6-E3/` (index there). E2 (spikes' filters) is not on this branch yet.
 
 ## Design
-Not yet written.
+Runtime switches on `spike/o3-upscale` (default off = main bit for bit; the field's keys carry `o3::identity()`; the layer is read with the levers only where `layer_change` is asked for them):
+- E1: `PLANET_SPIKE_O3_ICBI=1` an edge-directed read (the monotone cubic plus its average along the isophote through the point, weighted by a bump that vanishes to second order on the cell-centre lines: exact at the centres, C1 across the lines; isophote-directed averaging in the spirit of ICBI, not Giachetti and Asuni's iteration); `_O3_WARP=1` a curl-noise warp of the layer's lookup (3D, f64, libm, wavelength 1.5 km, 35 to 70 m, strictly under 70 m; the bounds widen by the warp radius).
+- E3: `_O3_KERNEL4=1` the cubic B-spline over the 4 x 4 cells (and the pin off: GEN-187), `_O3_NOPIN=1` the pin off alone, `_O3_PIN=1` keeps the pin with the kernel (E3p), `_O3_CREASE=<m>` downhill creases of that amplitude (ridged noise of 120 and 240 m averaged along the downhill direction over 450 m; slope weight 0 under 0.10, full at 0.35; curvature weight valley 1, ridge 0.25).
+- Water and shores (D1 bar 4): the lake mask of the commit is registered by the viewer (`o3::set_lake_mask`); a lever weight 0 on every wet cell (a lake of the mask, or ocean: main's surface at the cell centre or one of four quarter-cell points at or under the sea) and on the 1-cell ring around them (cell weight 0 up to 3 centre distances from a wet cell), rising to 1 at 6, read bilinearly, cross-faded across cube edges as the layer's read is; every lever (the read, the warp, the pin-off, the creases) is blended with main's value by it.
+- Non-local reads named for a port (CON-30): none of the levers reads beyond the layer's 4 x 4 cells except the water weight (its search reaches 7 cells and main's surface at those cells); the warp moves the lookup by under 70 m. With the warp and the pin both on, the pin's interpolant uses the unwarped centres (GEN-187's exactness at the centres is lost).
 
 ## Rounds
-None run.
+Round 1 (E1, E3, E3p) on main's bench bakes, windows of 64 x 64 samples at half a local cell (the region's centre, the first lake, the first sea point) and a 26 km window for relief; `tmp/explorer-e2/s6/o3_compare.py`, table `lanes/digest/look-S-Erosion-6-E3/bars-s6.txt`:
+- Bar 1 (determinism: 1 and 8 threads bit-identical, batch = single reads): yes for all three on every window. Bar 3 (every sample inside the bounds of its cap; nesting): yes; tier A with every lever on (nesting, the warp radius, the crease amplitude, the pin-off interval).
+- Bar 2 (seams): across an L tile edge the largest gap is within main's + 1 mm on the bench (alpine 7.6e-3 m main, 8.7e-3 E1, 7.8e-3 E3, 7.6e-3 E3p; the others as small); the cube-face edge: a tier-A test with non-zero `L` across the edge, the levers within main's gap + 1 mm.
+- Bar 4 (water and shores): 0 samples of the wet cells and their 1-cell ring differ from main on the bench windows (lake windows 1,412 to 2,440 ring and lake samples, sea samples 916 to 4,096), for all three; a tier-A test asserts it on a lake and its ring and the fade beyond. Bar 5 holds by construction.
+- Bar 6 (relief, 10 km p50 within +-10 %, 2 km p50 -20 % to +15 %): E1 0.994-1.011 and 1.002-1.005 of main; E3p 0.995-0.997 and 0.995-0.998; **E3 as ordered fails on the coast (1.779 and 1.712)**: with the pin off the unpinned detail (mean about a quarter of its amplitude below 0) shifts the flat coastal plain by about 9 m (p50 of the change 8.8 m); the alpine, hills and piedmont windows are within 0.5 % of main.
+- Bar 8 (decode time, reported, measured while builds and renders ran beside it, so indicative): ms per 1000 samples on one thread, main against E1 / E3 / E3p: alpine centre 14 against 52 / 55 / 34, hills centre 21 against 18 / 26 / 21, piedmont centre 6 against 24 / 20 / 18, coast centre 29 against 59 / 38 / 35. A perf window is needed before any port.
+- The shootout (main | E1 | E3 | E3p at frame 24270 and one slant pose per bench region): `lanes/digest/look-S-Erosion-6-E3/index.md`.
+- Defects of the spike found by the bars and fixed: the ocean of the weight from the base lattice (ground the change lowers below the sea was in the levers' reach), the ring not exactly main, the surface the weight asks for read with the process-wide read lever, a 70 m step of the weight across a cube edge, the gathered-batch footprint (a review blocker).
 
 ## Visuals
-None yet.
+See the index in `lanes/digest/look-S-Erosion-6-E3/` (sheets and stills; images `lanes/digest/review/images/e9-*`, outside the repository).
