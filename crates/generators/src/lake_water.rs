@@ -38,6 +38,11 @@ pub trait LakeMaskSource: Sync {
     fn cells(&self) -> usize;
     /// The lake whose water the mask has at local cell `(i, j)` of `face`, if any (a cell outside the face or of a tile the commit does not hold is dry).
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError>;
+    /// SPIKE-149: whether the mask certainly has no lake cell in the box `i0..=i1` x `j0..=j1` of `face` (true only when it knows: a source that does not answers false). A cheap test (a
+    /// tile without lake water is one lookup), so a place far from any lake is known to be so without a cell-by-cell scan.
+    fn lake_free_box(&self, _face: Face, _i0: i64, _j0: i64, _i1: i64, _j1: i64) -> bool {
+        false
+    }
 }
 
 /// The lakes of a commit as water: W is the lake's level where the mask is wet.

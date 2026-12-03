@@ -57,6 +57,8 @@ pub struct O3 {
     pub tap_m: f64,
     /// Round 2 (E3): the creases are steered by the gradient of the base plus the smoothed change, not the base alone.
     pub steer_l: bool,
+    /// Round 2 (E3, speed): with `steer_l`, the smoothed change's gradient comes from a memo of per-cell gradients (bilinear between four cell centres) instead of eight reads of the layer a vertex.
+    pub steer_fast: bool,
 }
 
 impl Default for O3 {
@@ -75,6 +77,7 @@ impl Default for O3 {
             kmix: 1.0,
             tap_m: 0.0,
             steer_l: false,
+            steer_fast: false,
         }
     }
 }
@@ -95,6 +98,7 @@ impl O3 {
             kmix: get("PLANET_SPIKE_O3_KMIX").unwrap_or(1.0).clamp(0.0, 1.0),
             tap_m: get("PLANET_SPIKE_O3_TAP").map_or(0.0, |t| if t > 0.0 { t.clamp(5.0, 112.5) } else { 0.0 }),
             steer_l: on("PLANET_SPIKE_O3_STEER_L"),
+            steer_fast: get("PLANET_SPIKE_O3_STEER_L").is_some_and(|v| v >= 2.0),
             warp: on("PLANET_SPIKE_O3_WARP"),
             kernel4,
             // the 4-cell kernel switches the pin off (E3 as ordered) unless `PLANET_SPIKE_O3_PIN` keeps it (the unpinned detail's negative mean shifts a flat plain by metres: the coast)
@@ -127,6 +131,7 @@ impl O3 {
                 self.kmix.to_bits(),
                 self.tap_m.to_bits(),
                 u64::from(self.steer_l),
+                u64::from(self.steer_fast),
                 if self.raisr { crate::o3_raisr::table_id() } else { 0 },
             ],
         ) | 1
@@ -148,6 +153,7 @@ static OVERRIDE: std::sync::Mutex<O3> = std::sync::Mutex::new(O3 {
     kmix: 1.0,
     tap_m: 0.0,
     steer_l: false,
+    steer_fast: false,
 });
 
 /// For tests only (nextest runs each test in its own process): the levers a process uses in place of the environment's; `None` goes back to the environment.
@@ -476,6 +482,13 @@ pub mod stats {
     pub static ELEV_NS: AtomicU64 = AtomicU64::new(0);
     pub static RESETS: AtomicU64 = AtomicU64::new(0);
     pub static WEIGHT_NS: AtomicU64 = AtomicU64::new(0);
+    /// Blocks the water halo certified free of water, and blocks it tried and could not (computed, not memo hits).
+    pub static CERT_YES: AtomicU64 = AtomicU64::new(0);
+    pub static CERT_NO: AtomicU64 = AtomicU64::new(0);
+    /// The fast steering: gradients read from the memo, computed, and the points that fell back to the exact steering.
+    pub static LG_HIT: AtomicU64 = AtomicU64::new(0);
+    pub static LG_MISS: AtomicU64 = AtomicU64::new(0);
+    pub static LG_NONE: AtomicU64 = AtomicU64::new(0);
     static STARTED: std::sync::Once = std::sync::Once::new();
     pub fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -486,16 +499,41 @@ pub mod stats {
             std::thread::spawn(|| loop {
                 std::thread::sleep(std::time::Duration::from_secs(5));
                 eprintln!(
-                    "o3 stats: weights {} ({:.1} s), lake_at {} ({:.1} s), elevations {} ({:.1} s), memo resets {}",
+                    "o3 stats: weights {} ({:.1} s), lake_at {} ({:.1} s), elevations {} ({:.1} s), memo resets {}, blocks dry {} not {}",
                     WEIGHTS.load(Relaxed),
                     WEIGHT_NS.load(Relaxed) as f64 * 1e-9,
                     LAKE_AT.load(Relaxed),
                     LAKE_NS.load(Relaxed) as f64 * 1e-9,
                     ELEV.load(Relaxed),
                     ELEV_NS.load(Relaxed) as f64 * 1e-9,
-                    RESETS.load(Relaxed)
+                    RESETS.load(Relaxed),
+                    CERT_YES.load(Relaxed),
+                    CERT_NO.load(Relaxed)
                 );
             });
         });
+    }
+}
+
+static CERT_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CERT_FORCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the water halo's block certificate is off (`PLANET_SPIKE_O3_NOCERT=1`, or a test's override): the certificate only skips work, so the heights are the same bits either way.
+pub fn cert_off() -> bool {
+    if CERT_FORCED.load(std::sync::atomic::Ordering::Relaxed) {
+        return CERT_OFF.load(std::sync::atomic::Ordering::Relaxed);
+    }
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("PLANET_SPIKE_O3_NOCERT").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// For tests only: the certificate off (`Some(true)`), on (`Some(false)`), or the environment's (`None`).
+pub fn set_cert_off_for_tests(v: Option<bool>) {
+    match v {
+        Some(b) => {
+            CERT_OFF.store(b, std::sync::atomic::Ordering::SeqCst);
+            CERT_FORCED.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        None => CERT_FORCED.store(false, std::sync::atomic::Ordering::SeqCst),
     }
 }

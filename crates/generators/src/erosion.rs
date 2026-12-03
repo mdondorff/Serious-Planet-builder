@@ -54,7 +54,14 @@ struct WaterMemo {
     weight: std::collections::HashMap<(u8, i32, i32), f32>,
     wet: std::collections::HashMap<(u8, i32, i32), bool>,
     elevation: std::collections::HashMap<(u8, i32, i32), f32>,
+    /// Blocks of [`CERT_BLOCK`] cells certified free of water in their neighbourhood (key: face, block column, block row).
+    dry: std::collections::HashMap<(u8, i32, i32), bool>,
+    /// The gradient of the lever read at a cell centre, metres per cell along the face's axes (f32).
+    lgrad: std::collections::HashMap<(u8, i32, i32), (f32, f32)>,
 }
+
+/// Cells a side of a block of the water halo's certificate.
+const CERT_BLOCK: i64 = 32;
 
 /// The most cells a shard keeps in each water memo before it starts over.
 const WATER_MEMO_CAP: usize = 1 << 16;
@@ -705,6 +712,130 @@ impl ErosionField<'_> {
         sum / total
     }
 
+    /// SPIKE-149: whether the block of [`CERT_BLOCK`] cells holding cell `(i, j)`, with the 9 cells around it (the halo's search reaches 7 and a bilinear read 1 more), certainly has no water: no lake
+    /// (the lake mask's tiles there are empty) and no ocean (main's surface over a cap round the block, by its bounds, stands above the sea). Memoised by block.
+    #[allow(clippy::too_many_arguments)]
+    fn block_dry(
+        &self,
+        lakes: Option<&(dyn crate::lake_water::LakeMaskSource + Send + Sync)>,
+        sea: f64,
+        face: planet_core::Face,
+        n: i64,
+        i: i64,
+        j: i64,
+        memo_key: (u64, u64),
+    ) -> bool {
+        let (bi, bj) = (i.div_euclid(CERT_BLOCK), j.div_euclid(CERT_BLOCK));
+        let k = (face.0, bi as i32, bj as i32);
+        if let Some(v) = water_with(k, |m| {
+            let m = &*m;
+            if m.key == memo_key {
+                m.dry.get(&k).copied()
+            } else {
+                None
+            }
+        }) {
+            return v;
+        }
+        let (i0, j0) = (bi * CERT_BLOCK, bj * CERT_BLOCK);
+        let reach = 9;
+        let lake_free =
+            lakes.is_none_or(|l| l.lake_free_box(face, i0 - reach, j0 - reach, i0 + CERT_BLOCK - 1 + reach, j0 + CERT_BLOCK - 1 + reach));
+        let dry = lake_free && {
+            let half = 0.5 * CERT_BLOCK as f64;
+            let centre = planet_core::cube::face_to_direction(
+                &TangentWarp,
+                face,
+                2.0 * (i0 as f64 + half) / n as f64 - 1.0,
+                2.0 * (j0 as f64 + half) / n as f64 - 1.0,
+            );
+            // the block's half diagonal, the reach and the cell's own size, with 1.5 for the cube mapping's stretch of a cell
+            let cells = half * core::f64::consts::SQRT_2 + f64::from(reach as i32) + 2.0;
+            let radius = 1.5 * cells * core::f64::consts::FRAC_PI_2 / n as f64;
+            let (lo, _) = self.height_bounds_with(centre, radius, crate::o3::O3::default());
+            lo.is_finite() && lo > sea + 1.0
+        };
+        let counter = if dry { &crate::o3::stats::CERT_YES } else { &crate::o3::stats::CERT_NO };
+        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        water_with(k, |m| {
+            let m = &mut *m;
+            if m.key != memo_key || m.dry.len() >= WATER_MEMO_CAP {
+                *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
+            }
+            m.dry.insert(k, dry);
+        });
+        dry
+    }
+
+    /// SPIKE-149 (E3, speed): the gradient of the smoothed change at `dir` in metres per radian, a tangent vector, from the memo of per-cell gradients ([`ErosionLayer::lever_gradient_cell`], bilinear
+    /// between the four cell centres around the point, through the metric of the face's cell grid). `None` within two cells of a cube edge (the layer's read cross-fades faces there) or when a read fails:
+    /// the caller then reads the layer eight times as the exact steering does.
+    fn lever_gradient(&self, layer: &crate::erosion_layer::ErosionLayer, dir: Vec3) -> Option<Vec3> {
+        let n = layer.cells() as f64;
+        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
+        let (x, y) = ((s + 1.0) * 0.5 * n - 0.5, (t + 1.0) * 0.5 * n - 0.5);
+        if !(x >= 2.0 && y >= 2.0 && x <= n - 3.0 && y <= n - 3.0) {
+            crate::o3::stats::LG_NONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return None;
+        }
+        let memo_key = (self.inputs, crate::o3::lake_epoch());
+        let (i0, j0) = (libm::floor(x) as i64, libm::floor(y) as i64);
+        let (fx, fy) = (x - i0 as f64, y - j0 as f64);
+        let mut g = (0.0, 0.0);
+        for (di, dj, w) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
+            let k = (face.0, (i0 + di) as i32, (j0 + dj) as i32);
+            let hit = water_with(k, |m| {
+                let m = &*m;
+                if m.key == memo_key {
+                    m.lgrad.get(&k).copied()
+                } else {
+                    None
+                }
+            });
+            let (gx, gy) = match hit {
+                Some((a, b)) => {
+                    crate::o3::stats::LG_HIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    (f64::from(a), f64::from(b))
+                }
+                None => {
+                    crate::o3::stats::LG_MISS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let (a, b) = match layer.lever_gradient_cell(face, i0 + di, j0 + dj) {
+                        Ok(v) => v,
+                        Err(_) => {
+                            crate::o3::stats::LG_NONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            return None;
+                        }
+                    };
+                    let (a, b) = (a as f32, b as f32);
+                    if !(a.is_finite() && b.is_finite()) {
+                        return None;
+                    }
+                    water_with(k, |m| {
+                        let m = &mut *m;
+                        if m.key != memo_key || m.lgrad.len() >= WATER_MEMO_CAP {
+                            *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
+                        }
+                        m.lgrad.insert(k, (a, b));
+                    });
+                    (f64::from(a), f64::from(b))
+                }
+            };
+            g = (g.0 + w * gx, g.1 + w * gy);
+        }
+        // metres along the two axes of the cell grid at the point (a cell either side of half a cell), and the gradient in the tangent plane: G = J (J^T J)^-1 g
+        let p = |xx: f64, yy: f64| {
+            planet_core::cube::face_to_direction(&TangentWarp, face, 2.0 * (xx + 0.5) / n - 1.0, 2.0 * (yy + 0.5) / n - 1.0) * self.radius_m
+        };
+        let (jx, jy) = (p(x + 0.5, y) - p(x - 0.5, y), p(x, y + 0.5) - p(x, y - 0.5));
+        let (a, b, c) = (jx.dot(jx), jx.dot(jy), jy.dot(jy));
+        let det = a * c - b * b;
+        if !(det > 0.0) {
+            return None;
+        }
+        let (u, v) = ((c * g.0 - b * g.1) / det, (a * g.1 - b * g.0) / det);
+        Some((jx * u + jy * v) * self.radius_m)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn cell_water_weight(
         &self,
@@ -737,6 +868,17 @@ impl ErosionField<'_> {
         });
         if let Some(v) = hit {
             return f64::from(v);
+        }
+        // a block whose neighbourhood certainly holds no water has the weight 1 at every cell: no search (a pure function of the block, so the same bits as the search gives)
+        if !crate::o3::cert_off() && self.block_dry(lakes, sea, face, n, i, j, memo_key) {
+            water_with(key, |m| {
+                let m = &mut *m;
+                if m.key != memo_key || m.weight.len() >= WATER_MEMO_CAP {
+                    *m = WaterMemo { key: memo_key, ..WaterMemo::default() };
+                }
+                m.weight.insert(key, 1.0);
+            });
+            return 1.0;
         }
         // the elevation of a cell's centre (memoised), and the wetness of a cell: lake of the mask, or ground at or under the sea at its centre
         let centre_elevation = |a: i64, b: i64, this: &Self| -> f64 {
@@ -927,12 +1069,24 @@ impl ErosionField<'_> {
                 b
             }
         };
-        let e = if o3.steer_l { surf(dir) } else { e };
+        // the fast steering: the base's gradient by its own reads, the smoothed change's from the per-cell memo; the curvature weight then comes from the base alone
+        let fast_l = if o3.steer_fast { self.lever_gradient(layer, dir) } else { None };
+        let surf = |d: Vec3| -> f64 {
+            if fast_l.is_some() {
+                self.base_via_c(src, d, cached)
+            } else {
+                surf(d)
+            }
+        };
+        let e = if o3.steer_l && fast_l.is_none() { surf(dir) } else { e };
         let mut g = Vec3::new(0.0, 0.0, 0.0);
         for a in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)] {
             let t = a - dir * a.dot(dir);
             let rise = surf((dir + t * delta).normalized()) - surf((dir - t * delta).normalized());
             g = g + t * (rise / (2.0 * delta));
+        }
+        if let Some(gl) = fast_l {
+            g = g + gl * crate::erosion_layer::coast_fade(e, *sea);
         }
         let norm = g.length();
         let slope = norm / self.radius_m;
@@ -1258,6 +1412,13 @@ impl HeightField for ErosionField<'_> {
     /// bounds), and the detail is the product of the last two. A cap too wide for the scan takes the global range. With the relief channels on, the base is `m + k (e - m) + k detail`
     /// over the intervals of the four terms (the range of the channels over the cap from [`crate::relief_lattice::ReliefLattice::range_over_cap`]).
     fn height_bounds(&self, centre: Vec3, angular_radius: f64) -> (f64, f64) {
+        self.height_bounds_with(centre, angular_radius, crate::o3::switches())
+    }
+}
+
+impl ErosionField<'_> {
+    /// [`HeightField::height_bounds`] for the levers `o3` (the field's own are the process's: the water certificate asks for main's, the levers off).
+    fn height_bounds_with(&self, centre: Vec3, angular_radius: f64, o3: crate::o3::O3) -> (f64, f64) {
         let global = (-self.max_abs_height(), self.max_abs_height());
         let Some(ctx) = self.detail_context(centre, angular_radius) else {
             return global;
@@ -1286,7 +1447,7 @@ impl HeightField for ErosionField<'_> {
                     None => (plo, phi),
                 };
                 // SPIKE-149: with the pin off the detail is the unpinned one, so the interval is the union of the two (the pinned alone need not contain it).
-                if crate::o3::switches().nopin {
+                if o3.nopin {
                     (plo.min(dlo), phi.max(dhi))
                 } else {
                     (plo, phi)
@@ -1313,7 +1474,6 @@ impl HeightField for ErosionField<'_> {
             None => (l, h),
             Some((layer, sea)) => {
                 // SPIKE-149 (E1, LOD-008): the lookup is warped by up to the warp radius, so the layer is read over the cap widened by it.
-                let o3 = crate::o3::switches();
                 let warp_rad = if o3.warp { o3.warp_amp_m / self.radius_m } else { 0.0 };
                 // SPIKE-149 (E2): the learned read's patches reach 4 cells and a node 3 nodes either side of it: 2 cells more than the pyramid's own margin; round 2's edge-directed read
                 // on a 6 x 6 stencil reaches 2 cells beyond the 4 x 4 of GEN-188 too.
@@ -1359,7 +1519,7 @@ impl HeightField for ErosionField<'_> {
             }
         };
         // SPIKE-149 (E3): the creases add at most their amplitude either way.
-        let amp = crate::o3::switches().crease_m;
+        let amp = o3.crease_m;
         let (l, h) = (l - amp, h + amp);
         ((l - pad(l)).max(global.0), (h + pad(h)).min(global.1))
     }

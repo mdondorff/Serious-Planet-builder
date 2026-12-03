@@ -327,5 +327,15 @@ fn main() {
         report.push('\n');
     }
     std::fs::write(out.join("seam.f64"), seam).expect("the seams");
+    {
+        use planet_generators::o3::stats::{LG_HIT, LG_MISS, LG_NONE};
+        use std::sync::atomic::Ordering::Relaxed;
+        println!(
+            "fast steering: memo hits {}, computed {}, fell back {}",
+            LG_HIT.load(Relaxed),
+            LG_MISS.load(Relaxed),
+            LG_NONE.load(Relaxed)
+        );
+    }
     std::fs::write(out.join("report.txt"), report).expect("the report");
 }

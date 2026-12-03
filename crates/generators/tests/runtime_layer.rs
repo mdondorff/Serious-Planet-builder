@@ -1767,6 +1767,7 @@ fn with_the_round_two_levers_batches_are_single_reads_and_the_bounds_hold_and_ne
     let rows = [
         O3 { icbi2: true, warp: true, warp_wl_m: 300.0, warp_amp_m: 20.0, ..O3::default() },
         O3 { kernel4: true, kmix: 0.5, crease_m: 6.0, tap_m: 30.0, steer_l: true, nopin: false, ..O3::default() },
+        O3 { kernel4: true, kmix: 0.5, crease_m: 6.0, tap_m: 30.0, steer_l: true, steer_fast: true, nopin: false, ..O3::default() },
     ];
     let l = layer(1.0, 3);
     for levers in rows {
@@ -1971,5 +1972,51 @@ fn a_failed_read_leaves_nothing_in_the_water_memo_for_later_reads() {
         assert!(after.is_finite());
         assert_eq!(after.to_bits(), fresh.to_bits(), "a read after a failure is the read of a fresh process");
     }
+    set_switches_for_tests(None);
+}
+
+// spec: none (SPIKE-149, the water halo's block certificate)
+#[test]
+fn the_water_halos_block_certificate_changes_no_height() {
+    let g = grid();
+    let gs = GridSource(&g);
+    set_switches_for_tests(Some(O3::default()));
+    let probe = layered(&gs, true, 1.0);
+    let mut rng = SplitMix64(91);
+    let mut dirs: Vec<Vec3> = (0..1500).map(|_| random_dir(&mut rng)).collect();
+    // points near the sea and around them, where the weight is not 1, and a dense run inside one block
+    let near_sea: Vec<Vec3> = (0..30_000).map(|_| random_dir(&mut rng)).filter(|d| probe.height(*d) < 60.0).take(40).collect();
+    for d in &near_sea {
+        for k in 0..6 {
+            dirs.push(offset(*d, 2e-5 * f64::from(k), 0.7 * f64::from(k)));
+        }
+    }
+    dirs.extend((0..200).map(|k| at_cell(2, 100.0 + (k % 20) as f64 * 0.37, 120.0 + (k / 20) as f64 * 0.41)));
+    for levers in [all_levers(), O3 { kernel4: true, kmix: 0.5, crease_m: 6.0, tap_m: 30.0, steer_l: true, ..O3::default() }] {
+        set_switches_for_tests(Some(levers));
+        let f = layered(&gs, true, 1.0);
+        planet_generators::o3::set_lake_mask(None); // a new epoch: an empty memo
+        planet_generators::o3::set_cert_off_for_tests(Some(true));
+        let without: Vec<f64> = dirs.iter().map(|d| f.height(*d)).collect();
+        planet_generators::o3::set_lake_mask(None);
+        planet_generators::o3::set_cert_off_for_tests(Some(false));
+        let with: Vec<f64> = dirs.iter().map(|d| f.height(*d)).collect();
+        // a batch (the gathered path, with the memo cold again) too
+        planet_generators::o3::set_lake_mask(None);
+        let batch = f.heights(&dirs);
+        for (k, d) in dirs.iter().enumerate() {
+            assert!(without[k].is_finite());
+            assert_eq!(with[k].to_bits(), without[k].to_bits(), "{levers:?}: the certificate changes the height at {d:?}");
+            assert_eq!(batch[k].to_bits(), without[k].to_bits(), "{levers:?}: a batch with the certificate reads as the search");
+        }
+    }
+    let (yes, no) = (
+        planet_generators::o3::stats::CERT_YES.load(std::sync::atomic::Ordering::Relaxed),
+        planet_generators::o3::stats::CERT_NO.load(std::sync::atomic::Ordering::Relaxed),
+    );
+    eprintln!("blocks certified dry {yes}, not {no}");
+    // (the synthetic layer has 256 cells over the planet: a block of 32 is 800 km, its bounds never clear the sea; the real bench's cells are 102 m, and `o3_bars` compares the two on its decoded windows)
+    assert!(no > 0, "the test reaches the search ({no} blocks not certified, {yes} certified)");
+    planet_generators::o3::set_cert_off_for_tests(None);
     set_switches_for_tests(None);
 }

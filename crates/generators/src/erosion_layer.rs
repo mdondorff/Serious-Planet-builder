@@ -351,6 +351,18 @@ impl ErosionLayer {
     }
 
     /// The change at `d`, read with the SPIKE-149 levers (`lever`) or as main (not).
+    /// SPIKE-149: the gradient of the lever read (the smoothed change) at the centre of cell `(i, j)` of `face`, in metres per cell along the face's two axes: central differences of the read
+    /// over one cell either side (one side at the face's edge), so a pure function of the cell and the layer.
+    pub fn lever_gradient_cell(&self, face: Face, i: i64, j: i64) -> Result<(f64, f64), String> {
+        let n = self.src.grid().cells as i64;
+        let at = |a: i64, b: i64| -> Result<f64, String> {
+            let d = face_to_direction(&TangentWarp, face, 2.0 * (a as f64 + 0.5) / n as f64 - 1.0, 2.0 * (b as f64 + 0.5) / n as f64 - 1.0);
+            self.read_face(face, d, true)
+        };
+        let (i0, i1, j0, j1) = ((i - 1).max(0), (i + 1).min(n - 1), (j - 1).max(0), (j + 1).min(n - 1));
+        Ok(((at(i1, j)? - at(i0, j)?) / (i1 - i0) as f64, (at(i, j1)? - at(i, j0)?) / (j1 - j0) as f64))
+    }
+
     fn change_at_mode(&self, d: Vec3, lever: bool) -> Result<f64, String> {
         let n = self.src.grid().cells as f64;
         let (face, s, t) = direction_to_face(&TangentWarp, d);
