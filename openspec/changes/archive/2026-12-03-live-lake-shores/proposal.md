@@ -6,7 +6,7 @@ The water pass draws a lake only where the commit's wet mask is wet (REND-065), 
 - The reader: `CommitLakes::bowl_at` and `LakeMaskSource::bowl_at` (default: the wet mask); `lake_at`, rivers and the rim read keep the wet mask.
 - The water plan reads each node's mask over the bowl, plans a tile that lies in a bowl though no sample of it is wet (`WaterTileCache::bowl_water`), and forgets the water, masks and height bound of the tiles an edit changed (`WaterTileCache::forget`, called by the viewer at an item edit and a lens change). Rivers end at the wet mask.
 - Tests: TEST-185 (tier A and tier C `gpu_water`): the bowl from the bake to the plan; a dug bay inside the bowl floods, one outside does not, a raised island dries.
-- Stage version: the L codec 3 to 4 (lakes stays 1). The reader also reads codec 3, so every commit baked before still opens and reads its bowl as its water; only `bake-region`'s input hash moves (a commit baked before reads stale there). The region-bake fixture's pins are measured again.
+- Decision (owner, 2026-12-03: `decision: e5 codec c`): option C, codec 4 with the bowl rows and a reader that also reads codec 3 (a store-format change is the owner's). Stage version: the L codec 3 to 4 (lakes stays 1). The reader also reads codec 3, so every commit baked before still opens and reads its bowl as its water; only `bake-region`'s input hash moves (a commit baked before reads stale there). The region-bake fixture's pins are measured again.
 
 ## Impact
 - Specs: REND-065, GEN-163, GEN-167 and STRM-081 modified; TEST-185 added.

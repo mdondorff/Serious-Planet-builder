@@ -1267,7 +1267,7 @@ The local change L of the new chain SHALL be stored as one record of kind 13 per
 
 Verify: A
 Status: planned
-Source: Architect 2026-11-10, item 14 (GEN-156), item 15; lead 2026-12-02 (S-Erosion-6 E5: the bowl in the water section; codec 3 still read)
+Source: Architect 2026-11-10, item 14 (GEN-156), item 15; lead 2026-12-02 (S-Erosion-6 E5: the bowl in the water section; codec 3 still read; owner 2026-12-03 `decision: e5 codec c`)
 Detail:
 - the key covers the base's identity, K7's other inputs, the tile grid, K7's parameters and the kernel versions
 - a record of the previous layer version, of another key or damaged is refused naming what was found; a tile of another key is never mixed in
