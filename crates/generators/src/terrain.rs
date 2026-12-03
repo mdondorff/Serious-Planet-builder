@@ -422,9 +422,9 @@ pub(crate) fn scan_base(
 }
 
 /// The grid spacings, in lattice cells, of [`tight_c1_range`]: a box of at most [`TIGHT_GRID_POINTS`] spacings takes the grid of that spacing.
-const TIGHT_SPACINGS: [f64; 4] = [1.0 / 8.0, 1.0 / 32.0, 1.0 / 128.0, 1.0 / 512.0];
+const TIGHT_SPACINGS: [f64; 5] = [1.0 / 4.0, 1.0 / 8.0, 1.0 / 32.0, 1.0 / 128.0, 1.0 / 512.0];
 /// The widest box, in spacings, a grid takes.
-const TIGHT_GRID_POINTS: f64 = 12.0;
+const TIGHT_GRID_POINTS: f64 = 24.0;
 
 /// The range of the C1 read ([`crate::global::read_elevation_c1`]) over the box `[pu - reach, pu + reach] x [pv - reach, pv + reach]` of lattice positions of `face` (the cap's: `reach` as
 /// [`scan_base`] has it), from the read at the points of fixed grids, plus and minus the read's slope times the spacing: the blend's slope along an axis is at most

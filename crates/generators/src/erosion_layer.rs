@@ -26,12 +26,12 @@ pub const EDGE_BLEND_CELLS: f64 = 2.0;
 const FINE_CAP_CELLS: f64 = 8.0;
 /// The most squares a side of a grid a cap's box may meet for [`ErosionLayer::cap_pieces`] (a square is 1 / this of the box's width at least).
 const PIECE_SQUARES: f64 = 8.0;
-/// The widest box of cell-centre coordinates, in cells, [`ErosionLayer::tight_range_over_cap`] and [`ErosionLayer::cap_stencil`] take a cap for.
-const TIGHT_BOX_CELLS: f64 = 3.0;
+/// The widest box of cell-centre coordinates, in cells, [`ErosionLayer::tight_range_over_cap`], [`ErosionLayer::cap_stencil`] and [`ErosionLayer::cap_hull`] take a cap for (a tile of level 16 on a bake of 102 m cells: 3.9).
+const TIGHT_BOX_CELLS: f64 = 4.0;
 /// The grid spacings, in cells, of the tight range: a box of at most [`TIGHT_GRID_POINTS`] spacings a side takes the grid of that spacing.
-const TIGHT_SPACINGS: [f64; 3] = [1.0 / 8.0, 1.0 / 32.0, 1.0 / 128.0];
+const TIGHT_SPACINGS: [f64; 4] = [1.0 / 4.0, 1.0 / 8.0, 1.0 / 32.0, 1.0 / 128.0];
 /// The widest box, in spacings, a grid takes.
-const TIGHT_GRID_POINTS: f64 = 12.0;
+const TIGHT_GRID_POINTS: f64 = 24.0;
 /// Face coordinates per radian (`terrain.rs`).
 const FACE_LIPSCHITZ: f64 = 2.0;
 /// The sum of the absolute partial derivatives of [`harmonic_slope`] `(a, b)` over `a`, `b` of one sign, at most: with `r = a / b` they are `|phi'(r)|` and `|phi(r) - r phi'(r)|` for
@@ -578,10 +578,20 @@ impl ErosionLayer {
     /// `corners` is the weights of the four centres `(i, j)`, `(i + 1, j)`, `(i, j + 1)`, `(i + 1, j + 1)` at each corner of the cap's box when the box lies in one cell of the interpolant
     /// (a bilinear function takes its extremes over a box at the box's corners); without it the interpolant lies between the least and the greatest of the centres.
     pub fn cap_stencil(&self, centre: Vec3, angular_radius: f64) -> Option<CapStencil> {
+        self.stencil_of(centre, angular_radius, 1)
+    }
+
+    /// The centres of [`ErosionLayer::cap_stencil`] for any box [`TIGHT_BOX_CELLS`] takes, not only one that meets 3 x 3 centres (GEN-203): the interpolant of a point is a convex blend of the four centres around it,
+    /// so over a box it lies between the least and the greatest of the centres of the cells the box meets and the cells beyond them (`corners` is `None` where the box meets more than one cell).
+    pub fn cap_hull(&self, centre: Vec3, angular_radius: f64) -> Option<CapStencil> {
+        self.stencil_of(centre, angular_radius, i64::MAX)
+    }
+
+    fn stencil_of(&self, centre: Vec3, angular_radius: f64, span: i64) -> Option<CapStencil> {
         let (face, x_lo, x_hi, y_lo, y_hi) = self.interior_box(centre, angular_radius)?;
         let n = self.src.grid().cells as f64;
         let (ia, ib, ja, jb) = (libm::floor(x_lo) as i64, libm::floor(x_hi) as i64, libm::floor(y_lo) as i64, libm::floor(y_hi) as i64);
-        if ib - ia > 1 || jb - ja > 1 {
+        if ib - ia > span || jb - ja > span {
             return None;
         }
         let one_cell = ia == ib && ja == jb;

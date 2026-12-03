@@ -3,6 +3,7 @@
 //! sampled over the tile (17 x 17 samples), and counts the leaves the plan holds back (`capped`, ADR 0074) over random near-ground poses of each region (2 m to 1 km above the ground, the window's LOD parameters).
 //! Usage: `bound_read REGIONS_TOML [--seed 14] [--levels 10,12,14,16,18,20] [--tiles 300] [--poses 200] [--alt 2,1000] [--threads 8] [--contain N] [--radius-probe LEVEL]`; `REGIONS_TOML` is a `regions.toml` with `regions/<name>` commits beside it.
 //! `--contain N` also checks a 33 x 33 grid and N random points of every tile's cap against its bound (0 outside is the bar); `--radius-probe LEVEL` shrinks the cap of that level by 1, 0.1 ... 1e-4 and reads the bound's width (the floor a term that does not shrink with the cap sets).
+//! `--replay BUNDLE[,BUNDLE...]` plans each repro bundle's pose over the same field (the owner's F9 bundles of a flight over these regions) and prints the plan hash recorded against the replayed one, the nodes and the capped leaves by level: a pose with no capped leaf holds back no tile (TEST-184).
 //! CPU only, read only. A correctness read, not a measurement of time.
 use std::path::PathBuf;
 
@@ -12,7 +13,7 @@ use planet_core::cube::{face_to_direction, TangentWarp};
 use planet_core::tile::TileId;
 use planet_core::{Face, PlanetFixed, Vec3, EARTH_RADIUS_M as R};
 use planet_frame::lod::tile_extent;
-use planet_frame::{plan_terrain_field, production_finest_level, Camera, LodParams, TerrainRequest, TerrainView};
+use planet_frame::{plan_terrain_field, production_finest_level, Camera, LodParams, TerrainBundle, TerrainRequest, TerrainView};
 use planet_generators::height::HeightField;
 use planet_world_def::WorldDefinition;
 
@@ -74,6 +75,30 @@ fn main() {
         ..LodParams::earth_1080p()
     };
     lod.validate().expect("the LOD parameters");
+    // the poses of repro bundles: the plan of each over this field
+    if let Some(list) = get("--replay") {
+        for path in list.split(',') {
+            let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("bundle {path}: {e}"));
+            let bundle = TerrainBundle::from_text(&text).unwrap_or_else(|e| panic!("bundle {path}: {e}"));
+            let plan = plan_terrain_field(&bundle.request, field).unwrap_or_else(|e| panic!("plan of {path}: {e:?}"));
+            let mut capped: std::collections::BTreeMap<u8, usize> = Default::default();
+            for n in plan.nodes.iter().filter(|n| n.capped) {
+                *capped.entry(n.level).or_default() += 1;
+            }
+            println!(
+                "replay {path}: plan hash recorded {:016x} replayed {:016x} ({}); nodes recorded {} replayed {}; capped leaves {} by level {capped:?}",
+                bundle.plan.plan_hash(),
+                plan.plan_hash(),
+                if bundle.plan.plan_hash() == plan.plan_hash() { "the recorded plan" } else { "a different plan: the field or the code changed" },
+                bundle.plan.nodes.len(),
+                plan.nodes.len(),
+                capped.values().sum::<usize>()
+            );
+        }
+        if get("--levels").is_none() && get("--contain").is_none() {
+            return;
+        }
+    }
     let nloc = (layout.regional * planet_cache::region_bake::LOCAL_PER_REGIONAL) as f64;
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ seed);
     println!("source: regions {:?}, seed {seed}, finest level {}, tau {tau:.2}, {tiles_n} tiles per level and region, {poses_n} poses per region at {alt_lo}-{alt_hi} m", file.regions.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), lod.max_level);
