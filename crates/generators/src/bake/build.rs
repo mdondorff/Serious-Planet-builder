@@ -253,8 +253,14 @@ fn h1_stage<Z: Heights + ?Sized>(
     hy.qw = Vec::new();
     mark("H1 result kept, discharges released");
     // The lake records come after the release: they read the basins only, and the working set has its headroom here (D22).
-    let lakes =
-        Lakes { lakes: lake_records(grid, &hy), pieces: pre.pieces, dropped_cells: pre.dropped_cells, water: pre.water, ring: pre.ring };
+    let lakes = Lakes {
+        lakes: lake_records(grid, &hy),
+        pieces: pre.pieces,
+        dropped_cells: pre.dropped_cells,
+        water: pre.water,
+        ring: pre.ring,
+        bowl: pre.bowl,
+    };
     lap("lakes");
     mark("lakes");
     H1Stage { hy, lakes, graph, h1, g_con, sum_q, sum_qw }

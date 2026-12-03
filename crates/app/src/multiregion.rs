@@ -119,6 +119,8 @@ pub struct MultiLakes {
     tile: i64,
     /// `offset[k][face]`: the lakes of commits `0..k` on that face.
     offset: Vec<[u32; 6]>,
+    /// The liquid of the lakes: the sea's (REND-065); the water of the Earth table until the viewer sets it.
+    liquid: planet_world_def::LiquidKindId,
 }
 
 impl MultiLakes {
@@ -137,7 +139,13 @@ impl MultiLakes {
                 sum[usize::from(f)] += p.table(Face(f)).len() as u32;
             }
         }
-        Ok(MultiLakes { parts, owner, cells, tile, offset })
+        Ok(MultiLakes { parts, owner, cells, tile, offset, liquid: planet_world_def::LiquidKindId::WATER })
+    }
+
+    /// The liquid the lakes hold, the sea's (`body.<n>.sea.liquid`, WDEF-006).
+    pub fn with_liquid(mut self, liquid: planet_world_def::LiquidKindId) -> MultiLakes {
+        self.liquid = liquid;
+        self
     }
 
     /// The commit's lakes that hold cell `(i, j)` of `face`, with its index.
@@ -163,9 +171,37 @@ impl LakeMaskSource for MultiLakes {
         self.cells
     }
 
+    fn liquid(&self) -> planet_world_def::LiquidKindId {
+        self.liquid
+    }
+
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         let Some(k) = self.part(face, i, j) else { return Ok(None) };
         let cell = self.parts[k].lake_at(face, i, j)?;
+        Ok(cell.map(|c| LakeCell { index: c.index + self.offset[k][usize::from(c.face.0)], ..c }))
+    }
+
+    fn lake_free_box(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> bool {
+        let n = self.cells as i64;
+        let (i0, j0, i1, j1) = (i0.max(0), j0.max(0), i1.min(n - 1), j1.min(n - 1));
+        if i0 > i1 || j0 > j1 {
+            return true;
+        }
+        // each tile of the box: no commit holds it (dry), or the commit that does has no lake water in it
+        for tj in j0 / self.tile..=j1 / self.tile {
+            for ti in i0 / self.tile..=i1 / self.tile {
+                let Some(&k) = self.owner.get(&(face.0, ti as u32, tj as u32)) else { continue };
+                if !self.parts[k].lake_free_box(face, ti * self.tile, tj * self.tile, (ti + 1) * self.tile - 1, (tj + 1) * self.tile - 1) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        let Some(k) = self.part(face, i, j) else { return Ok(None) };
+        let cell = self.parts[k].bowl_at(face, i, j)?;
         Ok(cell.map(|c| LakeCell { index: c.index + self.offset[k][usize::from(c.face.0)], ..c }))
     }
 }

@@ -154,6 +154,8 @@ pub fn still_args(o: &Opts, v: &Variant, out: &Path) -> Vec<String> {
     if let Some(s) = &o.seed {
         a.extend(["--seed".to_string(), s.clone()]);
     }
+    // Every still prints its variant (VIEW-069's `--note`): `<name> - <what>`, or the name alone when the variant says nothing of itself.
+    a.extend(["--note".to_string(), if v.what.is_empty() { v.name.clone() } else { format!("{} - {}", v.name, v.what) }]);
     a
 }
 
@@ -323,9 +325,14 @@ mod tests {
                 "--size",
                 "2560x1440",
                 "--seed",
-                "14"
+                "14",
+                "--note",
+                "B"
             ])
         );
+        // Each still names its variant: the label is the name, and the name and what the variant is when it says (BUILD-085).
+        let a = still_args(&o, &o.variants[0], out);
+        assert_eq!(a[a.len() - 2..], s(&["--note", "A - main"]), "{a:?}");
         let t = variants_text(&o);
         assert!(t.starts_with("look-variants 1\nvariant A\nwhat main\nworld c/a\nbin old.exe\nvariant B\nworld c/b\nbin target/release/planet (this checkout)\nenv K=1\nenv L=a=b\n"), "{t}");
         assert_eq!(run_dir(Path::new("/r"), &o), Path::new("/r/target/review/look-compare/p"), "the run is named after the poses file");

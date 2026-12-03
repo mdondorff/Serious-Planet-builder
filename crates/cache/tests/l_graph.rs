@@ -76,7 +76,7 @@ fn run(
     feed: &dyn planet_cache::l_writer::ChannelFeed,
     with_graph: Option<&H1>,
 ) -> Result<planet_cache::l_writer::Commit, String> {
-    let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new() };
+    let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
     let gi = with_graph.map(|h| GraphInput {
         spec: GraphSpec { basin: basin(), h1_cells: W as u32, margin_h1: 4 },
         graph: &h.graph,
@@ -153,7 +153,7 @@ fn a_graph_made_for_another_grid_than_the_bake_is_refused_naming_both() {
     let w = world();
     let h = h1(true);
     let d = Dir::new("graph-mismatch");
-    let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new() };
+    let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
     let b = LBake {
         world: &w,
         res: RES,
@@ -185,7 +185,7 @@ fn a_graph_whose_margin_is_smaller_than_the_tile_halo_needs_is_refused_naming_bo
     let w = world();
     let h = h1(true);
     let d = Dir::new("graph-margin");
-    let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new() };
+    let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
     let b = LBake {
         world: &w,
         res: RES,
@@ -217,7 +217,7 @@ fn baked(name: &str, regional: &(dyn Fn(planet_core::Vec3) -> f64 + Sync)) -> (D
     let to_local = |c: u32| (8.0 * f64::from(c % W as u32) + 3.5, 8.0 * f64::from(c / W as u32) + 3.5);
     let memory = MemoryFeed { face: Face(2), channels: channels_from_graph(&h.graph, &h.g, &to_local), discharge: true };
     let d = Dir::new(name);
-    let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new() };
+    let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
     let b = LBake {
         world: &w,
         res: RES,
@@ -326,7 +326,7 @@ fn bake_with(
     let to_local = |c: u32| (8.0 * f64::from(c % W as u32) + 3.5, 8.0 * f64::from(c / W as u32) + 3.5);
     let memory = MemoryFeed { face: Face(2), channels: channels_from_graph(&h.graph, &h.g, &to_local), discharge: true };
     let d = Dir::new(name);
-    let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new() };
+    let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
     let b = LBake {
         world: &w,
         res: RES,

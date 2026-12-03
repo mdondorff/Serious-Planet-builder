@@ -44,6 +44,24 @@ fn main() {
         let tiles: Vec<TileId> = commit.tiles.keys().map(|&(f, ti, tj)| TileId { face: Face(f), ti, tj }).collect();
         let lakes =
             CommitLakes::new(store, Arc::clone(&world), commit, 16).unwrap_or_else(|e| fail(&format!("region {}: {e}", entry.name)));
+        // The size of the water sections (GEN-167): the whole section of each tile, and the part of the water rows alone (the form before the bowl).
+        let (mut whole, mut water_only, mut with_lakes, mut largest) = (0usize, 0usize, 0usize, 0usize);
+        for id in &tiles {
+            let section = lakes.l_tile(*id).unwrap_or_else(|e| fail(&e)).map_or(Vec::new(), |t| t.water);
+            if section.is_empty() {
+                continue;
+            }
+            let core = lakes.l_spec().grid.tile;
+            let (wet, _) = planet_generators::bake::water_mask::decode_with_bowl(&section, core).unwrap_or_else(|e| fail(&e.to_string()));
+            let only = planet_generators::bake::water_mask::encode(&wet, core).unwrap_or_else(|e| fail(&e.to_string())).len();
+            (whole, water_only, with_lakes, largest) =
+                (whole + section.len(), water_only + only, with_lakes + 1, largest.max(section.len()));
+        }
+        println!(
+            "region {}: water sections: {with_lakes} of {} tiles hold lakes, {whole} B in all (largest {largest} B), {water_only} B of them water rows alone (the form before the bowl)",
+            entry.name,
+            tiles.len()
+        );
         let r = commit_rims(&lakes, &base, Face(entry.face), &tiles, LOCAL_PER_REGIONAL as i64)
             .unwrap_or_else(|e| fail(&format!("region {}: {e}", entry.name)));
         println!(

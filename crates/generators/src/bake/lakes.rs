@@ -18,7 +18,8 @@ use super::route::{Routing, NONE};
 use super::{Grid, Heights};
 use std::collections::HashSet;
 
-/// Version of the producer behaviour (the level rule, the water rule, the lake record): part of the key of a stored basin table, bumped with any change of what a lake is.
+/// Version of the producer behaviour (the level rule, the water rule, the lake record): part of the key of a stored basin table, bumped with any change of what a lake is. The bowl list (GEN-167) is not part
+/// of the table (it is written into the L tiles' water sections), so adding it did not bump this.
 pub const LAKES_VERSION: u32 = 1;
 
 /// A tile of a tile grid: the face and the tile's column and row on it.
@@ -83,6 +84,8 @@ pub struct Lakes {
     pub water: Vec<(u32, u32)>,
     /// The ring of each lake: the H1 cells next to its water that drain into it and belong to no other basin, sorted by cell (GEN-167; the mask's ring, D20).
     pub ring: Vec<(u32, u32)>,
+    /// The bowl of each lake (GEN-167, TEST-185): the H1 cells of its kept basin that are not water (the basin above the level, up to the spill rim), sorted by cell, with the lake's index in `lakes`; the mask's bowl, bounded by the lake's own label.
+    pub bowl: Vec<(u32, u32)>,
 }
 
 /// What the producer reads the discharges and the routing for (D22, GEN-167): the river pieces and the lists of the water and the ring. Made before the release; the records follow after it.
@@ -92,6 +95,7 @@ pub struct PreRelease {
     pub dropped_cells: usize,
     pub water: Vec<(u32, u32)>,
     pub ring: Vec<(u32, u32)>,
+    pub bowl: Vec<(u32, u32)>,
     /// Where the segments go under water (D54): `(segment index, first vertex, end vertex)`, vertices `first..end` of the segment's chain are under a lake's water (or its dead ground); the vertex before `first` is the
     /// lake entry and the one at `end` is the spill cell, where the river continues. Sorted by segment and vertex.
     pub cuts: Vec<(u32, u32, u32)>,
@@ -325,7 +329,18 @@ pub fn river_pieces(grid: &Grid, routing: &Routing, hydro: &Hydro, z: &(impl Hei
     let cells = water.lake_cells(&rank);
     let ring = ring_cells(grid, routing, hydro, &rank, &cells);
     let cuts = lake_cut_ranges(hydro, routing, &|c| water.contains(c));
-    PreRelease { pieces, dropped_cells, water: cells, ring, cuts }
+    let bowl = bowl_cells(hydro, &rank, &cells, &ring);
+    PreRelease { pieces, dropped_cells, water: cells, ring, bowl, cuts }
+}
+
+/// The bowl of every wet lake (GEN-167): the cells of each kept basin that are neither water nor ring, with the lake's rank. The basin is the cells H1 labelled (its fill below the spill rim), so the bowl never
+/// leaves the lake's own label. A basin nothing drains into (a playa, `q_in = 0`) has no water surface and no bowl; a ring cell is listed as ring, so no cell is in two lists.
+fn bowl_cells(hydro: &Hydro, rank: &[u32], water: &[(u32, u32)], ring: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let listed = |list: &[(u32, u32)], c: usize| list.binary_search_by_key(&(c as u32), |e| e.0).is_ok();
+    (0..hydro.label.len())
+        .filter(|&c| hydro.label[c] != NONE && hydro.basins[hydro.label[c] as usize].q_in > 0.0 && !listed(water, c) && !listed(ring, c))
+        .map(|c| (c as u32, rank[hydro.label[c] as usize]))
+        .collect()
 }
 
 /// The place of each basin of the hydrology among the basins by id (the index of its lake in [`Lakes::lakes`]).
@@ -439,5 +454,6 @@ fn produce(
     let rank = basin_ranks(hydro);
     let cells = water.lake_cells(&rank);
     let ring = ring_cells(grid, routing, hydro, &rank, &cells);
-    Lakes { lakes, pieces, dropped_cells, water: cells, ring }
+    let bowl = bowl_cells(hydro, &rank, &cells, &ring);
+    Lakes { lakes, pieces, dropped_cells, water: cells, ring, bowl }
 }

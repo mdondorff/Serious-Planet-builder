@@ -424,10 +424,10 @@ fn folder_hash(dir: &Path) -> u64 {
     h
 }
 
-/// The stage versions the pinned hashes below were measured with, and the hashes of the fixture's commit folder with rivers on and off (2026-11-28, S-Erosion-1 E1).
-const PINNED_VERSIONS: [u32; 13] = [8, 1, 1, 10, 1, 1, 2, 4, 1, 9, 3, 3, 1];
-const PINNED_ON: u64 = 0x98f5_13fc_0c89_797e;
-const PINNED_OFF: u64 = 0x200a_6220_e9e3_4ff5;
+/// The stage versions the pinned hashes below were measured with, and the hashes of the fixture's commit folder with rivers on and off (2026-12-03, S-Erosion-6 E5: the L codec 4 for the bowl in the water section, codec 3 still read; before: 2026-11-28, S-Erosion-1 E1).
+const PINNED_VERSIONS: [u32; 13] = [8, 1, 1, 10, 1, 1, 2, 4, 1, 9, 4, 3, 1];
+const PINNED_ON: u64 = 0x6e7c_85b4_db9f_0d9f;
+const PINNED_OFF: u64 = 0xde1d_6177_b7a6_081d;
 
 // spec: WDEF-019, TEST-168
 #[test]

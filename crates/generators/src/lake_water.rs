@@ -43,19 +43,36 @@ pub trait LakeMaskSource: Sync {
     fn lake_free_box(&self, _face: Face, _i0: i64, _j0: i64, _i1: i64, _j1: i64) -> bool {
         false
     }
+    /// The lake whose bowl holds local cell `(i, j)` of `face`, if any (REND-065): its water or a cell of its basin above the water, up to the spill rim, bounded by the lake's own label. A source with no bowl
+    /// (a mask made before the bowl) answers the water: the bowl is the wet mask.
+    fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        self.lake_at(face, i, j)
+    }
+    /// The liquid of the lakes: the sea's (`body.<n>.sea.liquid`, WDEF-006), which the viewer gives its source; the water of the Earth table for a source that does not know one (a test source).
+    fn liquid(&self) -> LiquidKindId {
+        LiquidKindId::WATER
+    }
 }
 
-/// The lakes of a commit as water: W is the lake's level where the mask is wet.
+/// The lakes of a commit as water: W is the lake's level where the mask is wet. With a live surface ([`LakeProducer::with_surface`], REND-065) it is the level where the lake's bowl holds and the surface
+/// (`B + L`, edits included) lies under the level: a bay dug into the bowl is wet and an island raised in the water is dry, so the CPU answer is the one the water pass draws (CON-28).
 pub struct LakeProducer<'a> {
     map: &'a (dyn FaceMapping + Sync),
     mask: &'a dyn LakeMaskSource,
     liquid: LiquidKindId,
+    /// The live surface `B + L` at a unit direction, in metres: none reads the baked wet mask.
+    surface: Option<&'a (dyn Fn(planet_core::Vec3) -> f64 + Sync)>,
 }
 
 impl<'a> LakeProducer<'a> {
     /// The liquid is the sea's for now (architect, 2026-11-11: a fresh or saline liquid is a schema change of its own).
     pub fn new(map: &'a (dyn FaceMapping + Sync), mask: &'a dyn LakeMaskSource, liquid: LiquidKindId) -> LakeProducer<'a> {
-        LakeProducer { map, mask, liquid }
+        LakeProducer { map, mask, liquid, surface: None }
+    }
+    /// Answers the bowl under the live surface instead of the baked wet mask: wet where the lake's bowl holds and `surface(dir)` is under the lake's level.
+    pub fn with_surface(mut self, surface: &'a (dyn Fn(planet_core::Vec3) -> f64 + Sync)) -> LakeProducer<'a> {
+        self.surface = Some(surface);
+        self
     }
 
     /// The local cell of the mask grid under a unit direction.
@@ -70,7 +87,11 @@ impl<'a> LakeProducer<'a> {
 impl WaterProducer for LakeProducer<'_> {
     fn water_at(&self, q: &WaterQuery) -> Result<Option<WaterSample>, ReadError> {
         let (face, i, j) = self.cell_of(q.dir);
-        Ok(self.mask.lake_at(face, i, j)?.map(|l| WaterSample { level_m: l.level_m, body: lake_body(l.face, l.index), kind: self.liquid }))
+        let cell = match self.surface {
+            Some(surface) => self.mask.bowl_at(face, i, j)?.filter(|l| surface(q.dir) < l.level_m),
+            None => self.mask.lake_at(face, i, j)?,
+        };
+        Ok(cell.map(|l| WaterSample { level_m: l.level_m, body: lake_body(l.face, l.index), kind: self.liquid }))
     }
 }
 
@@ -92,6 +113,82 @@ mod tests {
         assert_eq!(lake_of_body(WaterBodyId::SEA), None);
         assert_eq!(lake_of_body(WaterBodyId(WaterBodyId::LABEL_BIT | 5)), None);
         assert_ne!(lake_body(Face(0), 1), lake_body(Face(1), 1), "the face is part of the body");
+    }
+
+    /// A lake grid of 64 cells a face edge on face 2: the baked water is the cells `i < 8`, the bowl the cells `i < 24`; the level is 100 m.
+    struct Basin;
+    impl LakeMaskSource for Basin {
+        fn cells(&self) -> usize {
+            64
+        }
+        fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok((face == Face(2) && (0..64).contains(&j) && (0..8).contains(&i)).then_some(LakeCell {
+                face: Face(2),
+                index: 0,
+                level_m: 100.0,
+            }))
+        }
+        fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok((face == Face(2) && (0..64).contains(&j) && (0..24).contains(&i)).then_some(LakeCell {
+                face: Face(2),
+                index: 0,
+                level_m: 100.0,
+            }))
+        }
+    }
+
+    fn query_at(map: &dyn planet_core::cube::FaceMapping, face: Face, i: f64, j: f64) -> WaterQuery {
+        use crate::global::{locate_direction, GlobalSample};
+        let dir = planet_core::cube::face_to_direction(map, face, 2.0 * (i + 0.5) / 64.0 - 1.0, 2.0 * (j + 0.5) / 64.0 - 1.0);
+        let ground = GlobalSample { continent: 1.0, elevation_m: 0.0, temperature_c: 0.0, precipitation_mm: 0.0 };
+        WaterQuery { dir, pos: locate_direction(64, map, dir).expect("a position"), ground }
+    }
+
+    // spec: REND-058, REND-065, TEST-185
+    #[test]
+    fn the_cpu_water_field_answers_the_bowl_under_the_live_surface_a_dug_bay_is_wet_and_a_raised_island_dry() {
+        use planet_core::TangentWarp;
+        let p_plain = LakeProducer::new(&TangentWarp, &Basin, LiquidKindId::WATER);
+        let wet = |p: &LakeProducer, i: f64, j: f64| p.water_at(&query_at(&TangentWarp, Face(2), i, j)).unwrap().is_some();
+        // The baked mask, with no surface: the water of the bake (REND-058), as before the bowl.
+        assert!(wet(&p_plain, 3.0, 30.0) && !wet(&p_plain, 15.0, 30.0) && !wet(&p_plain, 40.0, 30.0));
+        // A surface that is the unedited ground: 90 m under the baked water, 130 m on the bank, 90 m again outside the bowl.
+        let ground = |d: planet_core::Vec3| {
+            let (_, u, _) = planet_core::cube::direction_to_face(&TangentWarp, d);
+            let i = (u + 1.0) * 32.0;
+            if i < 8.0 || i >= 24.0 {
+                90.0
+            } else {
+                130.0
+            }
+        };
+        let live = LakeProducer::new(&TangentWarp, &Basin, LiquidKindId::WATER).with_surface(&ground);
+        assert!(wet(&live, 3.0, 30.0), "the baked water stays wet under the level");
+        assert!(!wet(&live, 15.0, 30.0), "a bank above the level is dry");
+        assert!(!wet(&live, 40.0, 30.0), "ground under the level outside the bowl is not the lake's");
+        // A bay dug into the bank (the surface drops under the level inside the bowl): wet on the CPU, as the pass draws it.
+        let bay = |d: planet_core::Vec3| {
+            if (12.0..18.0).contains(&((planet_core::cube::direction_to_face(&TangentWarp, d).1 + 1.0) * 32.0)) {
+                60.0
+            } else {
+                ground(d)
+            }
+        };
+        let dug = LakeProducer::new(&TangentWarp, &Basin, LiquidKindId::WATER).with_surface(&bay);
+        assert!(wet(&dug, 15.0, 30.0), "the dug bay is wet");
+        assert!(!wet(&dug, 20.0, 30.0), "the bank beside it is dry");
+        let a_level = dug.water_at(&query_at(&TangentWarp, Face(2), 15.0, 30.0)).unwrap().unwrap();
+        assert_eq!((a_level.level_m, a_level.body), (100.0, lake_body(Face(2), 0)));
+        // An island raised in the baked water (the surface over the level): dry.
+        let island = |d: planet_core::Vec3| {
+            if (2.0..5.0).contains(&((planet_core::cube::direction_to_face(&TangentWarp, d).1 + 1.0) * 32.0)) {
+                140.0
+            } else {
+                ground(d)
+            }
+        };
+        let isle = LakeProducer::new(&TangentWarp, &Basin, LiquidKindId::WATER).with_surface(&island);
+        assert!(!wet(&isle, 3.0, 30.0) && wet(&isle, 6.5, 30.0), "the island is dry, the water round it is wet");
     }
 
     struct Dry(usize);

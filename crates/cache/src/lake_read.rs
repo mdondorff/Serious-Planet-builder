@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use planet_core::Face;
 use planet_generators::bake::lakes::Lake;
 use planet_generators::bake::tile::TileId as PassTile;
-use planet_generators::bake::water_mask::{decode, NO_LAKE};
+use planet_generators::bake::water_mask::{decode_with_bowl, NO_LAKE};
 use planet_generators::global::ReadError;
 use planet_generators::lake_water::{LakeCell, LakeMaskSource};
 
@@ -22,7 +22,9 @@ pub const DEFAULT_MASK_TILES: usize = 32;
 
 /// A tile's decoded mask: `None` for a tile whose water section is empty (no lake: nothing is decoded or kept but the entry).
 type Mask = Option<Arc<Vec<u64>>>;
-type Masks = (HashMap<PassTile, Mask>, VecDeque<PassTile>);
+/// A tile's wet mask and its bowl (REND-065): `None` for the bowl when it is the water.
+type Entry = Option<(Arc<Vec<u64>>, Option<Arc<Vec<u64>>>)>;
+type Masks = (HashMap<PassTile, Entry>, VecDeque<PassTile>);
 
 /// The lakes of one commit.
 pub struct CommitLakes {
@@ -34,6 +36,8 @@ pub struct CommitLakes {
     tables: [Vec<Lake>; 6],
     masks: Mutex<Masks>,
     capacity: usize,
+    /// The liquid of the lakes: the sea's (REND-065); the water of the Earth table until [`CommitLakes::with_liquid`].
+    liquid: planet_world_def::LiquidKindId,
 }
 
 impl CommitLakes {
@@ -64,7 +68,14 @@ impl CommitLakes {
             tables,
             masks: Mutex::new((HashMap::new(), VecDeque::new())),
             capacity: capacity.max(1),
+            liquid: planet_world_def::LiquidKindId::WATER,
         })
+    }
+
+    /// The same lakes holding `liquid`, the sea's (`body.<n>.sea.liquid`, WDEF-006).
+    pub fn with_liquid(mut self, liquid: planet_world_def::LiquidKindId) -> CommitLakes {
+        self.liquid = liquid;
+        self
     }
 
     /// The commit these lakes are read under.
@@ -79,6 +90,16 @@ impl CommitLakes {
 
     /// The decoded mask of a tile (`tile x tile` lake ids, [`NO_LAKE`] for a dry cell); `None` when the commit does not hold the tile or the tile holds no lake water (an empty section).
     pub fn mask(&self, id: PassTile) -> Result<Mask, String> {
+        Ok(self.entry(id)?.map(|e| e.0))
+    }
+
+    /// The decoded bowl of a tile (`tile x tile` lake ids): every cell of the lakes' bowls, wet or not (GEN-167, REND-065), [`NO_LAKE`] elsewhere; the mask itself when the tile's bowl is its water.
+    /// `None` when the commit does not hold the tile or the tile has no lake.
+    pub fn bowl(&self, id: PassTile) -> Result<Mask, String> {
+        Ok(self.entry(id)?.map(|e| e.1.unwrap_or(e.0)))
+    }
+
+    fn entry(&self, id: PassTile) -> Result<Entry, String> {
         {
             let mut g = self.masks.lock().expect("mask lock");
             if let Some(m) = g.0.get(&id).cloned() {
@@ -92,13 +113,13 @@ impl CommitLakes {
         else {
             return Ok(None);
         };
-        let m = if tile.water.is_empty() {
+        let m: Entry = if tile.water.is_empty() {
             None
         } else {
-            Some(Arc::new(
-                decode(&tile.water, self.spec.grid.tile)
-                    .map_err(|e| format!("L tile {}/{}/{} of commit {:016x}: {e}", id.face.0, id.ti, id.tj, self.commit.id))?,
-            ))
+            let (wet, bowl) = decode_with_bowl(&tile.water, self.spec.grid.tile)
+                .map_err(|e| format!("L tile {}/{}/{} of commit {:016x}: {e}", id.face.0, id.ti, id.tj, self.commit.id))?;
+            let bowl = (bowl != wet).then(|| Arc::new(bowl));
+            Some((Arc::new(wet), bowl))
         };
         let mut g = self.masks.lock().expect("mask lock");
         if g.0.insert(id, m.clone()).is_none() {
@@ -146,20 +167,29 @@ impl CommitLakes {
 
     /// The lake under local cell `(i, j)` of `face` with the face whose table holds it.
     pub fn lake_cell(&self, face: Face, i: i64, j: i64) -> Result<Option<(Face, LakeCell)>, String> {
+        self.cell_in(face, i, j, false)
+    }
+
+    /// The lake whose bowl holds local cell `(i, j)` of `face` (REND-065): the water or the cell of the lake's basin above it, up to the spill rim.
+    pub fn bowl_cell(&self, face: Face, i: i64, j: i64) -> Result<Option<(Face, LakeCell)>, String> {
+        self.cell_in(face, i, j, true)
+    }
+
+    fn cell_in(&self, face: Face, i: i64, j: i64, bowl: bool) -> Result<Option<(Face, LakeCell)>, String> {
         let g = &self.spec.grid;
         let (n, t) = (g.cells as i64, g.tile as i64);
         if i < 0 || j < 0 || i >= n || j >= n {
             return Ok(None);
         }
         let id = PassTile { face, ti: (i / t) as u32, tj: (j / t) as u32 };
-        let Some(mask) = self.mask(id)? else { return Ok(None) };
+        let Some(mask) = (if bowl { self.bowl(id)? } else { self.mask(id)? }) else { return Ok(None) };
         let lake = mask[((j % t) * t + i % t) as usize];
         if lake == NO_LAKE {
             return Ok(None);
         }
         let (f, index, level_m) = self.find(face, lake).ok_or_else(|| {
             format!(
-                "L tile {}/{}/{} of commit {:016x} marks cell ({i}, {j}) wet with lake {lake:016x}, which no basin table of the commit lists",
+                "L tile {}/{}/{} of commit {:016x} marks cell ({i}, {j}) as lake {lake:016x}, which no basin table of the commit lists",
                 face.0, id.ti, id.tj, self.commit.id
             )
         })?;
@@ -170,6 +200,10 @@ impl CommitLakes {
 impl LakeMaskSource for CommitLakes {
     fn cells(&self) -> usize {
         self.spec.grid.cells
+    }
+
+    fn liquid(&self) -> planet_world_def::LiquidKindId {
+        self.liquid
     }
 
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
@@ -192,5 +226,9 @@ impl LakeMaskSource for CommitLakes {
             }
         }
         true
+    }
+
+    fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        self.bowl_cell(face, i, j).map(|c| c.map(|(_, l)| l)).map_err(ReadError::Source)
     }
 }

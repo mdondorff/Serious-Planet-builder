@@ -8,21 +8,22 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-02)
+## Queue (2026-12-03)
 S-Erosion-5 closed 2026-12-02 (owner; `docs/archive/S-Erosion-5/`, the report there): E1, E2 done, E3 parked after 2 rounds, E4 not run; D2 keep-off, D3 no. S-Erosion-6 is open (owner, 2026-12-02): O3 runtime upscalers on main's bakes, O7 and O5 on main: `docs/milestones/S-Erosion-6.md`.
 
 | Exit | Step | Lane |
 |---|---|---|
 | E1 | edge-directed read and curl warp on `spike/o3-upscale`, after D1's bars | explorer |
-| E2 | RAISR fit after D2's data answer | spikes |
+| E2 | look-pending: 2 rounds; sanity bars hold; bar 7 (102 m peak) raised against main (hills x4, coast x6) | lead |
 | E3 | conditioned procedural detail, then the shootout sheets and a viewer build | explorer |
-| E4 | tight LOD bounds: today's looseness read first, then the change | spikes |
-| E5 | live lake shores: the bowl mask to the lake's label, shore wake-up | crusader |
+| E4 | look-pending: #1803 merged (GEN-203, TEST-184); the owner's flight 2026-12-08 | lead |
+| E5 | look-pending: #1808 merged (codec 4, codec-3 reader; CPU water = the bowl); flight 2026-12-08 | lead |
 
 ## Tracked
+- **Near-limit `planet-cache` `class_source_store::the_class_source_is_part_of_every_key_and_the_legacy_keys_are_untouched`** (2026-12-03, crusader E5 prepush): 180 s kill under other lanes' load, 82.6 s alone. Each further hit adds to the count, no limit change.
 - **Cut lakes and floating shores on main** (crusader E2, 2026-12-02; the O5 and O6 family; TEST-183): the lake rim read fails main on the 4-region bench (lakes under their level of lakes with a rim, rim cells under, worst depth): alpine 3 of 4, 117, 14.5 m; hills 1 of 1, 168, 46.7 m (the water ends at a straight H1-block edge, ground 105 to 150 m beyond a 150.8 m level); piedmont 2 of 2, 90, 18.9 m; coast 25 of 28, 602, 3.5 m (baked rivers off, the default). Rivers on, with the cells on a K7 channel in brackets: alpine 3 of 4, 122 (34), 14.5 m; hills 1 of 1, 201 (66), 148.4 m; piedmont 2 of 2, 40 (17), 7.4 m; coast 25 of 28, 370 (135), 3.1 m.
 - **S0 depends on the solve window until the window holds the place's catchment** (S-Erosion-4 E2, spikes 2026-12-01): at p3 S0 differs by 501.6 m (tile box, 592 cells) and 20.5 m (M1 window) from a converged one; windows of 1,401 cells or more agree to 0.002 m; GEN-172's window cut is not the cause (off: 501.6 m, 17.6 m). Absolute S0 reads (M1 basin depth) carry it; rows on one window compare. Package: `spikes/s0-window-dependence/results/results.md`; p1 and a fix not measured.
-- **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill hit on main 8d870687b and on #1717 under E2's five-window dumps; 72-84 s alone. Each further hit adds to the count, with no limit change. Hits: 2026-11-29 23:49, E1 prepush beside another lane's: it and `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` (same family) both at 180 s. It and `two_regions_baked_one_after_the_other...` (`lib.rs:2521`) are missing from BUILD-070's limited-thread nextest group; adding them is in side track 2 (explorer, 2026-11-29).
+- **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill hit on main 8d870687b and on #1717 under E2's five-window dumps; 72-84 s alone. Each further hit adds to the count, with no limit change. Hits: 2026-12-03 07:25, E5 prepush (crusader), also on main 1135b3c18 without E5, other lanes building (43 % CPU utility, processor performance 100 %: no throttle latch); cleared for E5's push only by the lead, CI judges. 2026-11-29 23:49, E1 prepush beside another lane's: it and `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` (same family) both at 180 s. It and `two_regions_baked_one_after_the_other...` (`lib.rs:2521`) are missing from BUILD-070's limited-thread nextest group; adding them is in side track 2 (explorer, 2026-11-29).
 - **Editor close is slow at times** (owner, 2026-11-28, S-Region-Authoring smoke): closing the window sometimes takes a long while. Track only; no fix now. On a recurrence, note the run's command line and the seconds to exit.
 - **Sea not meeting the coast; a coastal fade at river mouths** (owner, 2026-11-15; seen on a flight about 2026-11-13, not reported then): the sea did not start where the terrain ended. Candidate cause: the runtime fades the erosion change toward 0 within 3 m above sea level (`COAST_FADE_M`, `erosion_layer.rs`), so the drawn coast and river mouths differ from the store (adversarial review F3). Owner re-tests on a flight; the fade is decided with the next river or coast work (D-2 is parked, ADR 0129).
 - **Runtime read of L flattens trenches** (quarantine, lead 2026-11-15): up to 2.9 m from the bake between centres near channels (G-SURF-I, review F3); fix at the source, the runtime read (GEN-188); owner decides the look. Quarantined: `bake_k7::the_runtime_surface_is_the_bake_surface_at_the_centres_and_within_a_step_at_the_lattice_nodes`, assertions unchanged.

@@ -81,3 +81,42 @@ fn a_tile_without_lake_water_keeps_no_mask() {
     l.lake_at(Face(2), i64::from(wet.ti) * T as i64, i64::from(wet.tj) * T as i64).unwrap();
     assert_eq!(l.masks_held(), 1);
 }
+
+// spec: REND-065, GEN-167, TEST-185
+#[test]
+fn the_bowl_of_a_commit_holds_the_water_and_the_dry_cells_of_the_basin_and_the_wet_mask_is_what_it_was() {
+    use crate::l_writer::{expected_bowl, lakes_with_bowl};
+    let (d, w) = (Dir::new("lake-bowl"), world());
+    let c = bake(&d, &w, spec(7), &Feed(true), &lakes_with_bowl(), 2).expect("the bake");
+    let store = TileStore::open(d.path(), w.params()).unwrap();
+    let l = CommitLakes::new(Arc::new(store), Arc::new(w), c, 4).expect("the lakes of the commit");
+    let (mut bowl_only, mut wet) = (0usize, 0usize);
+    for id in tiles() {
+        let (want_wet, want_bowl) = (expected(id.ti, id.tj), expected_bowl(id.ti, id.tj));
+        for k in 0..T * T {
+            let (i, j) = (i64::from(id.ti) * T as i64 + (k % T) as i64, i64::from(id.tj) * T as i64 + (k / T) as i64);
+            let (got_wet, got_bowl) = (l.lake_at(Face(2), i, j).unwrap(), l.bowl_at(Face(2), i, j).unwrap());
+            assert_eq!(got_wet.is_some(), want_wet[k] != NO_LAKE, "wet cell ({i}, {j}) as before the bowl");
+            assert_eq!(got_bowl.is_some(), want_bowl[k] != NO_LAKE, "bowl cell ({i}, {j})");
+            if let Some(b) = got_bowl {
+                assert_eq!((b.face, b.index, b.level_m), (Face(2), 0, lake().level_m));
+                if got_wet.is_none() {
+                    bowl_only += 1;
+                } else {
+                    wet += 1;
+                }
+            }
+        }
+    }
+    assert!(wet > 0 && bowl_only > wet, "the bowl is more than the water: {bowl_only} dry cells, {wet} wet");
+    // A commit without a bowl answers the water for the bowl.
+    let (d, w) = (Dir::new("lake-nobowl"), world());
+    let c = bake(&d, &w, spec(7), &Feed(true), &lakes(), 2).expect("the bake");
+    let l = CommitLakes::new(Arc::new(TileStore::open(d.path(), w.params()).unwrap()), Arc::new(w), c, 4).unwrap();
+    for id in tiles() {
+        for k in (0..T * T).step_by(7) {
+            let (i, j) = (i64::from(id.ti) * T as i64 + (k % T) as i64, i64::from(id.tj) * T as i64 + (k / T) as i64);
+            assert_eq!(l.bowl_at(Face(2), i, j).unwrap(), l.lake_at(Face(2), i, j).unwrap(), "cell ({i}, {j})");
+        }
+    }
+}
