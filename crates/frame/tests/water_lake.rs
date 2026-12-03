@@ -67,6 +67,14 @@ impl WaterSource for Everywhere {
 }
 
 fn plan(src: &dyn WaterSource, lakes: Option<&dyn LakeMaskSource>) -> WaterPlan {
+    plan_cut(src, lakes, None)
+}
+
+fn plan_cut(
+    src: &dyn WaterSource,
+    lakes: Option<&dyn LakeMaskSource>,
+    cut: Option<&dyn planet_generators::height::HeightField>,
+) -> WaterPlan {
     let (_, camera) = scripted_views(R, 4.0 / 3.0, 1)[0];
     let lod = LodParams { cells: 16, viewport_h_px: 96.0, tau_px: 2.5, max_level: 26, ..LodParams::earth_1080p() };
     let terrain = plan_terrain(&TerrainRequest {
@@ -87,7 +95,7 @@ fn plan(src: &dyn WaterSource, lakes: Option<&dyn LakeMaskSource>) -> WaterPlan 
         lod: &lod,
         time_s: 1.0,
         view: WaterView::Lit,
-        cut: None,
+        cut,
         lakes,
     };
     let p = plan_water(&req, &mut WaterTileCache::new(), &terrain).unwrap();
@@ -253,15 +261,22 @@ impl WaterSource for NoWater {
 #[test]
 fn a_lake_node_over_the_bowl_is_planned_where_no_sample_is_wet_and_its_mask_is_the_bowl() {
     let bowl = BowlOnly { cells: 1 << 14 };
-    let p = plan(&NoWater, Some(&bowl));
+    // The height field says the ground is under the level (50 m under 100 m): the bowl's water can show.
+    let low = Lowest(std::sync::atomic::AtomicU64::new(50.0f64.to_bits()));
+    let p = plan_cut(&NoWater, Some(&bowl), Some(&low));
     assert!(!p.nodes.is_empty(), "the bowl's nodes carry the lake though the baked water is nowhere");
     assert!(p.nodes.iter().all(|n| n.mask.is_some()) && p.masks.iter().all(|m| m.codes.iter().all(|&c| c == 255)), "the mask is the bowl");
     assert!(p.nodes.iter().all(|n| n.level_m == 100.0), "the lake's level");
+    // Ground over the level: the height cut drops the bowl's tiles, as it does a lake's own.
+    let high = Lowest(std::sync::atomic::AtomicU64::new(1100.0f64.to_bits()));
+    assert!(plan_cut(&NoWater, Some(&bowl), Some(&high)).nodes.is_empty());
+    // Without the height field a bowl's tile is not planned (every tile of a large bowl would take a mask slot).
+    assert!(plan(&NoWater, Some(&bowl)).nodes.is_empty());
     // A source with no bowl of its own answers the water for it: a dry mask has no node, as before.
     let dry = Lakes { cells: 1 << 14, wet_below: 0, everywhere: false };
-    assert!(plan(&NoWater, Some(&dry)).nodes.is_empty());
+    assert!(plan_cut(&NoWater, Some(&dry), Some(&low)).nodes.is_empty());
     // Without lake masks, no lake node.
-    assert!(plan(&NoWater, None).nodes.is_empty());
+    assert!(plan_cut(&NoWater, None, Some(&low)).nodes.is_empty());
 }
 
 // spec: REND-065, TEST-185

@@ -733,8 +733,9 @@ pub fn plan_water(req: &WaterRequest<'_>, cache: &mut WaterTileCache, terrain: &
     for (i, n) in terrain.nodes.iter().enumerate() {
         // A tile with no water of its own may lie in a lake's bowl (REND-065): the baked wet mask is dry where the basin is above the level, and an edit can dig under it.
         let own = cache.tile_water(req.source, req.map, n.tile, req.lod.radius_m)?;
-        let bowl = match (own, req.lakes) {
-            (None, Some(lakes)) => cache.bowl_water(lakes, req.map, n.tile)?,
+        // Only with the height field (`cut`): the tile's terrain then tells whether the bowl's water can show; without it every tile of a large bowl would take a mask slot.
+        let bowl = match (own, req.lakes, req.cut) {
+            (None, Some(lakes), Some(_)) => cache.bowl_water(lakes, req.map, n.tile)?,
             _ => None,
         };
         let Some(w) = own.or(bowl) else { continue };
