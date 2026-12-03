@@ -110,40 +110,16 @@ fn noun(survived: bool) -> &'static str {
     }
 }
 
-/// The build commit: `git rev-parse HEAD` of the working directory, best effort.
+/// The commit of the build (VIEW-085): the one `build.rs` recorded where the binary was compiled, with `+dirty` where tracked files of the
+/// build differed from it; `unknown` without git. Never asked of git at run time, so a binary run from another checkout names its own commit.
 pub(crate) fn commit() -> String {
-    // Asked once per run: a flight over steep ground writes many reports, and each must not start a process.
-    static COMMIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    COMMIT
-        .get_or_init(|| {
-            std::process::Command::new("git")
-                .args(["rev-parse", "HEAD"])
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map_or_else(|| "unknown".to_string(), |o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        })
-        .clone()
+    crate::buildinfo::info().commit
 }
 
-/// The commit a bundle records (TEST-071): [`commit`], with `+dirty` when the working tree has uncommitted changes (the commit then does
-/// not reproduce the build), `None` when git cannot say.
+/// The commit a bundle records (TEST-071): [`commit`], `None` when the build had no git.
 pub(crate) fn bundle_commit() -> Option<String> {
-    static ID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    ID.get_or_init(|| {
-        let c = commit();
-        if c == "unknown" {
-            return None;
-        }
-        let dirty = std::process::Command::new("git")
-            .args(["status", "--porcelain", "--untracked-files=no"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .is_some_and(|o| !o.stdout.iter().all(u8::is_ascii_whitespace));
-        Some(if dirty { format!("{c}+dirty") } else { c })
-    })
-    .clone()
+    let c = commit();
+    (c != "unknown").then_some(c)
 }
 
 pub struct Input<'a> {
@@ -217,6 +193,13 @@ pub fn file_stamp(secs: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    // spec: VIEW-085, TEST-186
+    #[test]
+    fn the_crash_and_bundle_commit_is_the_one_compiled_in() {
+        assert_eq!(commit(), crate::buildinfo::info().commit);
+        assert_eq!(bundle_commit(), (commit() != "unknown").then(commit));
+    }
+
     use super::*;
 
     // spec: VIEW-037

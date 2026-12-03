@@ -135,6 +135,16 @@ fn glyph(c: char) -> [u8; 7] {
         's' => [0, 0, 0b01111, 0b10000, 0b01110, 0b00001, 0b11110],
         't' => [0b01000, 0b01000, 0b11100, 0b01000, 0b01000, 0b01001, 0b00110],
         'u' => [0, 0, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101],
+        '_' => [0, 0, 0, 0, 0, 0, 0b11111],
+        '+' => [0, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0],
+        '|' => [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+        '%' => [0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011],
+        '=' => [0, 0, 0b11111, 0, 0b11111, 0, 0],
+        '[' => [0b01110, 0b01000, 0b01000, 0b01000, 0b01000, 0b01000, 0b01110],
+        ']' => [0b01110, 0b00010, 0b00010, 0b00010, 0b00010, 0b00010, 0b01110],
+        '<' => [0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010],
+        '>' => [0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000],
+        '^' => [0b00100, 0b01010, 0b10001, 0, 0, 0, 0],
         'v' => [0, 0, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
         'w' => [0, 0, 0b10001, 0b10001, 0b10101, 0b10101, 0b01010],
         'x' => [0, 0, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001],
@@ -362,6 +372,15 @@ mod tests {
         let mut noted = noted;
         annotate_with_note(&mut noted, &pose, Some("too many lakes; cause: basins of the starting surface (SPIKE-109)"));
         noted.write_png(&dir.join("annotate-sample-note.png")).unwrap();
+    }
+
+    // spec: VIEW-085, TEST-186
+    #[test]
+    fn the_font_has_the_glyphs_of_an_overlay_line_the_label_the_build_and_the_status() {
+        let line = "e3r2-fast_x [build 012345678+dirty on spike/o3-upscale] 60 fps | cpu 4.26 ms | share 100% = ok <>^ (a): b, c; d?";
+        for c in line.chars().filter(|c| *c != ' ') {
+            assert_ne!(glyph(c.to_ascii_lowercase()), [0; 7], "the font has no glyph for '{c}'");
+        }
     }
 
     // spec: TEST-128

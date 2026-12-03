@@ -126,6 +126,7 @@ pub enum StateKey {
     GroundDetail,
     Look,
     ScaleRefs,
+    DebugOverlay,
     EditingLight,
     CoupledLens,
     ShadeView,
@@ -211,11 +212,12 @@ pub static KEYS: &[KeyDef] = &[
     k(&["KeyL"], "L", View(Command::ToggleLit), V, Both, "lit path (with the atmosphere) or debug path", Some(StateKey::Lit)),
     k(&["KeyV"], "V", View(Command::NextView), V, Both, "next debug view (debug path)", None),
     k(&["KeyJ"], "J", View(Command::CycleShadeView), V, Both, "shade view (normal, shadow, soil, moisture, insolation: the sun's shadow, and the tile's soil depth, moisture and insolation; lit path; the drivers need a chunk stage)", Some(StateKey::ShadeView)),
-    k(&["BracketLeft"], "[", View(Command::SunEarlier), V, Both, "the sun half an hour earlier in local solar time at the camera (the title shows the time)", Some(StateKey::SunTime)),
+    k(&["BracketLeft"], "[", View(Command::SunEarlier), V, Both, "the sun half an hour earlier in local solar time at the camera (the overlay shows the time)", Some(StateKey::SunTime)),
     k(&["BracketRight"], "]", View(Command::SunLater), V, Both, "the sun half an hour later in local solar time at the camera", Some(StateKey::SunTime)),
     k(&["Backslash"], "Backslash", View(Command::SunReset), V, Both, "back to the look's sun", Some(StateKey::SunTime)),
     k(&["KeyH"], "H", View(Command::ToggleEditingLight), V, Both, "editing light (a sun fixed over your shoulder, 35 degrees up, so no slope is black; off by default)", Some(StateKey::EditingLight)),
-    k(&["KeyK"], "K", View(Command::CycleCoupledLens), V, Both, "what the climate shows (the climate, the coupled run's heights, its drainage area: the global river network; lit path; the run loads or is made once, the title says when it is ready)", Some(StateKey::CoupledLens)),
+    k(&["KeyK"], "K", View(Command::CycleCoupledLens), V, Both, "what the climate shows (the climate, the coupled run's heights, its drainage area: the global river network; lit path; the run loads or is made once, the overlay says when it is ready)", Some(StateKey::CoupledLens)),
+    k(&["F2"], "F2", View(Command::ToggleDebugOverlay), V, Both, "debug overlay (the variant label, the build commit and branch, the frame rate and times, the altitude and the stream status; on at the start; F9's picture carries the lines too)", Some(StateKey::DebugOverlay)),
     k(&["F3"], "F3", View(Command::CycleOverlay), V, Both, "cycles the overlay (off, tiles, mesh, regions, stale tiles; lit path)", Some(StateKey::Overlay)),
     k(&["F4"], "F4", View(Command::ToggleCoarseLod), V, Both, "coarse LOD (error bound x4)", Some(StateKey::CoarseLod)),
     k(&["F6"], "F6", View(Command::CycleGroundDetail), V, Both, "ground detail (natural, full, off; the procedural detail and gloss of the ground, on at the start)", Some(StateKey::GroundDetail)),
@@ -298,6 +300,7 @@ pub fn state_text(key: StateKey, v: &crate::viewer::ViewerState, sun_time: Optio
         StateKey::GroundDetail => v.ground_detail.name().to_string(),
         StateKey::Look => v.look_choice.name().to_string(),
         StateKey::ScaleRefs => on(v.scale_refs),
+        StateKey::DebugOverlay => on(v.debug_overlay),
         StateKey::EditingLight => on(v.editing_light),
         StateKey::CoupledLens => match v.coupled_lens {
             None => "climate".to_string(),
@@ -348,6 +351,7 @@ mod tests {
             Command::CycleGroundDetail,
             Command::CycleLook,
             Command::ToggleScaleRefs,
+            Command::ToggleDebugOverlay,
             Command::CycleCoupledLens,
             Command::ToggleEditingLight,
             Command::CycleShadeView,
@@ -371,6 +375,7 @@ mod tests {
                 | Command::CycleGroundDetail
                 | Command::CycleLook
                 | Command::ToggleScaleRefs
+                | Command::ToggleDebugOverlay
                 | Command::CycleCoupledLens
                 | Command::ToggleEditingLight
                 | Command::CycleShadeView

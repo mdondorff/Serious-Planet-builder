@@ -69,6 +69,7 @@ fn synthetic_terrain_bundle(
         definition_hash,
         adapter: "test-adapter".to_string(),
         commit: Some("deadbeef".to_string()),
+        build: None,
         sun: None,
         world: Some(BundleWorld {
             height_field: "test-field".to_string(),

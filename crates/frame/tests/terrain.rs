@@ -394,6 +394,7 @@ fn a_terrain_bundle_records_its_commit_and_an_older_one_reads_without() {
         definition_hash: 0,
         adapter: "test-adapter".into(),
         commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+        build: None,
         world: None,
         sun: None,
         request,
@@ -424,6 +425,7 @@ fn a_terrain_bundle_round_trips_and_detects_corruption() {
         definition_hash: 0,
         adapter: "test-adapter".into(),
         commit: None,
+        build: None,
         world: None,
         sun: None,
         request: request.clone(),
@@ -473,6 +475,7 @@ fn a_bundle_records_the_render_floor_and_one_without_min_level_replays_as_floor_
             definition_hash: 0,
             adapter: "test-adapter".into(),
             commit: None,
+            build: None,
             world: None,
             sun: None,
             request,
@@ -526,6 +529,7 @@ fn a_world_bundle_records_the_definition_and_bake_and_a_version_one_bundle_still
         definition_hash: 0xabc,
         adapter: "test-adapter".into(),
         commit: None,
+        build: None,
         world: Some(world.clone()),
         sun: None,
         request,
@@ -571,6 +575,7 @@ fn a_bundle_records_the_sun_of_its_frame_and_one_without_the_line_reads_as_befor
         definition_hash: 0xabc,
         adapter: "test-adapter".into(),
         commit: None,
+        build: None,
         world: None,
         sun: Some(sun),
         request,
@@ -588,6 +593,43 @@ fn a_bundle_records_the_sun_of_its_frame_and_one_without_the_line_reads_as_befor
     // A damaged sun line is refused with its text.
     let bad = text.replace("sun 13.0 38.44 1.5", "sun 13.0 oops 1.5");
     assert!(TerrainBundle::from_text(&bad).unwrap_err().contains("sun 13.0 oops 1.5"));
+}
+
+// spec: VIEW-085, TEST-186
+#[test]
+fn a_bundle_records_the_label_and_branch_of_its_build_and_one_without_the_lines_reads_as_before() {
+    use planet_frame::overlay::BuildStamp;
+    use planet_frame::TerrainBundle;
+    let (_, camera) = scripted_views(R, 4.0 / 3.0, 1)[4];
+    let request =
+        TerrainRequest { camera, size: (128, 96), view: TerrainView::Level, lod: lod(), face_mapping: "tangent-v1".into(), seed: 7 };
+    let plan = plan_terrain(&request).unwrap();
+    let bundle = TerrainBundle {
+        generator_version: 2,
+        implementation_id: "cpu-ref-height-v2".into(),
+        mesh_version: planet_generators::mesh::MESH_VERSION,
+        definition_hash: 0xabc,
+        adapter: "test-adapter".into(),
+        commit: Some("0123456789abcdef0123456789abcdef01234567+dirty".into()),
+        build: Some(BuildStamp { label: "e3p".into(), branch: "spike/o3-upscale".into() }),
+        world: None,
+        sun: None,
+        request,
+        plan,
+    };
+    let text = bundle.to_text();
+    assert!(text.contains("+dirty\nlabel e3p\nbranch spike/o3-upscale\n"), "the lines follow the commit line: {text}");
+    assert_eq!(TerrainBundle::from_text(&text).unwrap(), bundle, "the label and the branch survive the text");
+    // A bundle without the lines (made before VIEW-085) reads with no stamp, and writes none.
+    let plain = TerrainBundle { build: None, ..bundle.clone() };
+    let plain_text = plain.to_text();
+    assert!(!plain_text.contains("\nlabel ") && !plain_text.contains("\nbranch "), "{plain_text}");
+    assert_eq!(TerrainBundle::from_text(&plain_text).unwrap().build, None);
+    // Half a stamp, and a line with no value, are refused.
+    let half = text.replace("branch spike/o3-upscale\n", "");
+    assert!(TerrainBundle::from_text(&half).unwrap_err().contains("label and branch come together"));
+    let bad = text.replace("label e3p", "label");
+    assert!(TerrainBundle::from_text(&bad).unwrap_err().contains("cannot parse bundle line 'label'"));
 }
 
 // spec: TEST-011

@@ -322,6 +322,8 @@ pub struct TerrainBundle {
     /// The commit (`git rev-parse HEAD`) of the build that recorded the bundle; `None` for a bundle made before the commit was recorded
     /// (TEST-071), which cannot be replayed at its commit.
     pub commit: Option<String>,
+    /// The variant label and the branch of the build that recorded the bundle (VIEW-085); `None` for a bundle made before they were recorded.
+    pub build: Option<crate::overlay::BuildStamp>,
     /// The world the field came from; `None`: the seed-only reference field of `request.seed`.
     pub world: Option<BundleWorld>,
     /// The sun the frame was lit by (VIEW-084); `None` for a bundle made before it. `capture-stills` reads it back (`sun_from`).
@@ -342,6 +344,9 @@ impl TerrainBundle {
         s += &format!("definition_hash {:016x}\nadapter {}\n", self.definition_hash, self.adapter);
         if let Some(c) = &self.commit {
             s += &format!("commit {c}\n");
+        }
+        if let Some(b) = &self.build {
+            s += &format!("label {}\nbranch {}\n", b.label, b.branch);
         }
         if let Some(sun) = &self.sun {
             s += &format!("{}\n", sun.to_line());
@@ -406,6 +411,7 @@ impl TerrainBundle {
         let plan = TerrainPlan::from_text(plan_text)?;
         let (mut gv, mut imp, mut mv, mut seed, mut dh, mut adapter) = (None, None, None, None, 0u64, String::new());
         let mut commit = None;
+        let (mut label, mut branch) = (None, None);
         let mut sun = None;
         let (mut mapping, mut view, mut size, mut camera, mut lod, mut recorded) = (None, None, None, None, None, None);
         for line in lines {
@@ -420,6 +426,8 @@ impl TerrainBundle {
                 ["adapter", v] => adapter = v.to_string(),
                 ["sun", ..] => sun = Some(crate::sunrecord::SunRecord::from_line(line)?),
                 ["commit", v] => commit = Some(v.to_string()),
+                ["label", v] => label = Some(v.to_string()),
+                ["branch", v] => branch = Some(v.to_string()),
                 ["height_field", v] => field_id = Some(v.to_string()),
                 ["global_res", v] => global_res = Some(v.parse::<u32>().map_err(bad)?),
                 ["world_toml", ..] => world_toml = Some(unescape_line(line.strip_prefix("world_toml ").unwrap_or(""))?),
@@ -474,6 +482,11 @@ impl TerrainBundle {
             }
             _ => return Err("bundle records a half of its world: height_field, global_res and world_toml come together".into()),
         };
+        let build = match (label, branch) {
+            (None, None) => None,
+            (Some(label), Some(branch)) => Some(crate::overlay::BuildStamp { label, branch }),
+            _ => return Err("bundle records half of its build stamp: label and branch come together".into()),
+        };
         let recorded = recorded.ok_or("bundle has no plan_hash")?;
         if recorded != plan.plan_hash() {
             return Err(format!(
@@ -488,6 +501,7 @@ impl TerrainBundle {
             definition_hash: dh,
             adapter,
             commit,
+            build,
             world,
             sun,
             request: TerrainRequest {
