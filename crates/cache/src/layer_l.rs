@@ -24,6 +24,8 @@ use crate::pack::{Record, TileStore};
 
 /// The codec byte of an L record.
 pub const L_CODEC_VERSION: u8 = 4;
+/// The codec a commit baked before the lakes' bowl holds (GEN-167): the layout of codec 4 with a water section of the water rows alone, which codec 4 reads as a section whose bowl is its water. Read, never written.
+pub const L_CODEC_COMPAT: u8 = 3;
 /// The codec byte of the previous layer's records (kept to name it in a refusal).
 const PREVIOUS_CODEC_VERSION: u8 = 2;
 const IMPLEMENTATION_ID: &str = "layer-l-tile";
@@ -187,10 +189,10 @@ pub fn load_l_tile_keyed(store: &TileStore, spec: &LTileSpec, id: PassTile, key:
     let Some(r) = store.get(KIND_LAYER_TILE, tile, key).map_err(|e| what(e.to_string()))? else { return Ok(None) };
     let p = &r.payload;
     let t = spec.grid.tile;
-    if p.len() < HEADER_LEN || p[0] != L_CODEC_VERSION {
+    if p.len() < HEADER_LEN || (p[0] != L_CODEC_VERSION && p[0] != L_CODEC_COMPAT) {
         let found = p.first().map_or("an empty payload".to_string(), |c| format!("codec {c}"));
         return Err(what(format!(
-            "a payload of {} bytes with {found}; this build reads codec {L_CODEC_VERSION} (layer version {TILE_LAYER_VERSION})",
+            "a payload of {} bytes with {found}; this build reads codec {L_CODEC_VERSION}, and codec {L_CODEC_COMPAT} (a commit baked before the bowl) (layer version {TILE_LAYER_VERSION})",
             p.len()
         )));
     }

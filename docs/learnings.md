@@ -177,9 +177,3 @@ Scope: generators (spike gates)
 - X8 reads a smooth valley field registered to the 814 m lattice at 0.93-1.88, so X8 is read by sign (convex 0.30, concave 0.19, TEST-181).
 - Calibrated on S0, X8 by sign and a one-cell trench read do not carry to B + L or real terrain: a 4 m facet shows on GLO-30 only from 16 m (TEST-182, 2026-12-02). Calibrate a read on the surface it gates.
 - A 2D Hann window's energy is (3/8)^2, not 3/8: S-Erosion-3 E1's absolute rib figures read 1.633 times too low; its ratios hold.
-
-## 2026-12-03 The water plan's memoised height bound outlives an edit of a tile that is not resident
-Scope: frame water plan (`WaterTileCache`, REND-065)
-- The cut by the lowest terrain of a tile is memoised by tile and is a pure function of the tile and the height field; an edit changes the field, and the tiles it changed may no longer be resident to be named, so naming the edit's tiles is not enough (spec-guardian, E5).
-- `forget_heights` drops every bound at an edit; a tile keyed by the field's revision would let the cache keep the bounds the edit did not change.
-- Obsolete when the plan keys its memo by the field revision.

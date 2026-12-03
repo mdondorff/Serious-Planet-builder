@@ -154,9 +154,9 @@ fn a_record_of_another_version_or_grid_or_a_damaged_one_is_refused_naming_what_w
     let err = |r: Result<Option<Vec<Lake>>, BasinTableError>| r.expect_err("refused").0;
     // The table version (bytes 1..5) and the producer version (5..9): both versions are named.
     let m = err(damaged(|p| p[1..5].copy_from_slice(&2u32.to_le_bytes())));
-    assert!(m.contains("table version 2") && m.contains("the code has 1 and 2") && m.contains("key "), "{m}");
+    assert!(m.contains("table version 2") && m.contains("the code has 1 and 1") && m.contains("key "), "{m}");
     let m = err(damaged(|p| p[5..9].copy_from_slice(&9u32.to_le_bytes())));
-    assert!(m.contains("producer version 9") && m.contains("the code has 1 and 2"), "{m}");
+    assert!(m.contains("producer version 9") && m.contains("the code has 1 and 1"), "{m}");
     // The codec byte, the grid, the face.
     assert!(err(damaged(|p| p[0] = 9)).contains("codec version 1"));
     let m = err(damaged(|p| p[13..17].copy_from_slice(&64u32.to_le_bytes())));

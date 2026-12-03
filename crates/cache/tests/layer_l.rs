@@ -209,3 +209,27 @@ fn the_water_section_is_reserved_empty_carried_opaque_and_bounded() {
         assert!(e.contains("water section claims"), "{e}");
     }
 }
+
+// spec: STRM-081, GEN-167, TEST-185
+#[test]
+fn a_record_of_codec_3_a_commit_baked_before_the_bowl_is_read_and_a_codec_of_no_build_is_refused() {
+    let (w, s) = (world(), spec());
+    let mask: Vec<u8> = (0..300u32).map(|k| (k * 7 % 251) as u8).collect();
+    let now = l_tile_record(&w, RES, &s, id(), &core(), &stats(), &mask).unwrap();
+    assert_eq!(now.payload[0], L_CODEC_VERSION, "the build writes codec 4");
+    // Codec 3 is codec 4's layout with the water rows alone in its section: the same bytes with the codec byte of the time, under the same key.
+    let mut old = now.clone();
+    old.payload[0] = L_CODEC_COMPAT;
+    let d = Dir::new("codec3");
+    let store = store_of(&d, &w, &[old]);
+    let got = load_l_tile(&store, &w, RES, &s, id()).unwrap().expect("a record of codec 3 is read");
+    assert_eq!(got.water, mask, "its water section is returned as stored");
+    assert_eq!(got.core.len(), T * T);
+    // A codec no build wrote is refused naming what was found.
+    let mut other = now.clone();
+    other.payload[0] = 5;
+    let d = Dir::new("codec5");
+    let store = store_of(&d, &w, &[other]);
+    let e = load_l_tile(&store, &w, RES, &s, id()).expect_err("codec 5 is refused").0;
+    assert!(e.contains("codec 5") && e.contains("this build reads codec 4"), "{e}");
+}
