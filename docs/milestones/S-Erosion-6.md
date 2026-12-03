@@ -28,5 +28,13 @@ Out of scope:
 - 2026-12-02 | E5 Done when | + dry margin | owner (in chat)
 - 2026-12-02 | E1, E2, E3 Gate | num 5 -> 6 | owner (D1)
 - 2026-12-02 | E1, E3 Done when | -> bar 4 | owner (D1)
+## Side track
+Stage versions: BAKE_KERNEL_VERSION, PASS2_KERNEL_VERSION, EROSION_VERSION, EROSION_C1_VERSION, READER_C1_VERSION, GLOBAL_VERSION, CLASS_SOURCE_VERSION, H1_HYDRO_VERSION, LAKES_VERSION
+Sprint views: none
+
+| # | Item | Source | Affects the sprint's work | State |
+|---|---|---|---|---|
+| S1 | look-compare prints each variant's name and `--what` on its stills (crusader) | owner, 2026-12-03 | no, because it adds one printed line to stills and changes no stage, manifest or golden | open |
+
 ## Close
 - report: docs/milestones/S-Erosion-6-report.md; signed off: -
