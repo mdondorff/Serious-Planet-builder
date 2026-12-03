@@ -965,7 +965,7 @@ impl ErosionField<'_> {
             } else {
                 (dir, None, 0.0)
             };
-            if anchor_key.map_or(true, |k| g.first_anchor(k)) {
+            if anchor_key.is_none_or(|k| g.first_anchor(k)) {
                 let (t1, t2) = anchor_dir.tangent_basis();
                 // the halo's search reaches `HALO_SEARCH_CELLS + 1.5` layer cells from the point
                 // the halo reads main's surface at cell centres (the base, its gradient stencil of SLOPE_CELLS and the pin's centres): 10 lattice cells beyond the search disc

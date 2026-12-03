@@ -1285,7 +1285,7 @@ impl planet_generators::lake_water::LakeMaskSource for DiscLake {
 fn the_levers_fade_to_main_across_a_halo_of_four_cells_outside_a_lake_and_are_on_beyond_ten() {
     use planet_generators::o3::{cell_weight, HALO_CELLS};
     // the per-cell weight: 0 in and within 5.5 cells of a wet cell, rising to 1 at 9.5, monotone with the distance
-    let wet_at = |x: i64| move |i: i64, j: i64| i <= x && j >= -100 && j <= 100;
+    let wet_at = |x: i64| move |i: i64, j: i64| i <= x && (-100..=100).contains(&j);
     let mut last = 0.0;
     for i in 1..16i64 {
         let w = cell_weight(&mut wet_at(0), i, 0);

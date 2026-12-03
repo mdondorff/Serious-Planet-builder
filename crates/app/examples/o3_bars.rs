@@ -179,10 +179,7 @@ fn main() {
         );
         println!("{line}");
         report.push_str(&line);
-        report.push_str(
-            "
-",
-        );
+        report.push('\n');
     }
 
     // a viewer-like tile batch: 129 x 129 points over `TILE_CELLS` cells, in tiles side by side (the time of the first and of the next, on 1 thread and on N)

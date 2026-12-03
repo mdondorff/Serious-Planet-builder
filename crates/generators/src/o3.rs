@@ -212,7 +212,7 @@ pub fn icbi_read(p: [[f64; 4]; 4], fx: f64, fy: f64) -> f64 {
     let (lo, hi) = p.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| (l.min(v), h.max(v)));
     // The correction is weighted by `norm^2 / (norm^2 + eps^2)` (eps: a twentieth of the stencil's range), so it vanishes smoothly where the interpolated gradient does (no edge there: the direction
     // of the isophote is undefined at a zero of the gradient, and a hard cut would step).
-    if !(norm > 0.0) {
+    if norm.is_nan() || norm <= 0.0 {
         return mono;
     }
     let eps = 0.05 * (hi - lo).max(1e-12);
