@@ -1,0 +1,8 @@
+$ target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-2-main/regions/coast --threads 8
+variant PLANET_SPIKE_O3_NONE=0
+window centre at cell (56832, 47616): sea 14 %, not read
+window nw at cell (56064, 46848): sea 65 %, not read
+window ne at cell (57600, 46848): rms slope 0.023; 102 m peak 3.299e1 over background 1.719e0: ratio 19.20; 51 m harmonic 1.385e1 over 3.397e-1: ratio 40.75
+window sw at cell (56064, 48384): sea 100 %, not read
+window se at cell (57600, 48384): rms slope 0.009; 102 m peak 1.041e1 over background 9.449e-1: ratio 11.02; 51 m harmonic 1.904e1 over 2.065e-1: ratio 92.23
+summary: windows read 2, median ratio at 102 m 19.20, at 51 m 92.23

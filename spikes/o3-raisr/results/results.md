@@ -40,7 +40,7 @@ Round 1 (the trench degradation, ridge 2): Smokies -0.3 %, Grand Canyon -2.9 % o
 | 3 LOD bounds | every sample inside the bounds in every window; nesting: tier A (the bound is loose: the layer's range widened by 2.55 times its width) |
 | 4 water and shores | 0 samples of the lake and its 1-cell ring, and of the sea and its ring, differ from main (lake windows 1,412 to 2,440 samples, sea 916 to 4,096); a tier-A test with a disc lake |
 | 6 relief | 10 km relief p50 against main 0.999 / 0.998 / 0.998 / 0.997 (alpine, hills, piedmont, coast), 2 km 1.000 / 1.002 / 1.004 / 0.995: inside the gates |
-| 7 102 m step read | not run (reported only; the slope-spectrum read of `window_read` was not made on the decoded surface) |
+| 7 102 m step read | read, see `bar7.md`: main shows a 102 m peak 14 to 80 times its neighbourhood; E3p lowers it to 6 to 12, E1 by a third, **E2 raises it** (alpine 39 to 54, hills 14 to 60, coast 19 to 116) |
 | 8 decode time | indicative only (other builds ran beside it): the learned read costs about 3 to 8 times main's per sample on one thread (ms per 1000 samples main / row: hills 13 / 106, piedmont 6 / 45, coast 13 / 42; the alpine rows, 94 / 75, were read cold); a perf window before any port |
 | change against main | p50 0.02 to 1.5 m, max 0.19 to 29.8 m beyond the halo (alpine centre 1.50 / 29.8, hills 0.09 / 1.3, piedmont 0.77 / 10.6, coast 0.02 / 0.19): larger than round 1's (0.83 / 17.4 alpine) |
 | 9 look | the owner's flight, 2026-12-08: the shootout sheets (explorer): E2 differs from main by about a metre at the median on the mountains |
