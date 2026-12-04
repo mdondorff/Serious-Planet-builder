@@ -38,8 +38,9 @@ thread_local! {
 /// What names a block of halo weights: the halo, the field's content, the face and the block's indices.
 type HaloKey = (u64, u64, u8, i32, i32);
 
-/// A cell is wet for the water halo (GEN-205) where the base and the faded plain change at its centre stand at or under the sea plus this many times the ground's detail amplitude there: a pixel
-/// of the cell can then lie at or under the sea (the detail of the ground there is within the amplitude), and the pixels that do lie within a cell of a wet centre, inside the halo's zero zone.
+/// A cell is wet for the water halo (GEN-205) where the base and the faded plain change at its centre stand at or under the sea plus this many times the ground's detail amplitude there (times the
+/// relief factor `k` where the relief channels scale the detail, GEN-099): a pixel of the cell can then lie at or under the sea (the detail of the ground there is within the amplitude), and the pixels
+/// that do lie within a cell of a wet centre, inside the halo's zero zone.
 const HALO_WET_AMPLITUDES: f64 = 2.0;
 
 /// The field's id and the detail at the cells `(face, i, j)` of its centres.
@@ -791,7 +792,7 @@ impl ErosionField<'_> {
     }
 
     /// Whether cell `(i, j)` of `face` is water for the halo (GEN-205): a lake of the baked mask at its centre (the mask is read at the cell's centre direction, whatever its own grid), or the base and the
-    /// faded plain change at the centre at or under the sea plus twice the ground's detail amplitude (a read of the base and one of the layer, no surface). A cell beyond the face's edge is read where
+    /// faded plain change at the centre at or under the sea plus twice the ground's detail amplitude, times `max(k, 1)` with the relief channels on (a read of the base and one of the layer, no surface). A cell beyond the face's edge is read where
     /// its centre lies, on the neighbouring face. `None` when a read fails (recorded as the field's error).
     fn halo_wet(&self, halo: &crate::water_halo::WaterHalo, face: planet_core::Face, n: i64, i: i64, j: i64) -> Option<bool> {
         let (_, sea) = self.layer.as_ref()?;
