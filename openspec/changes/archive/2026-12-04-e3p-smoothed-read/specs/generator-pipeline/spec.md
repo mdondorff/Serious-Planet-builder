@@ -115,7 +115,7 @@ Detail:
 `ErosionField::with_layer(layer, sea_level)` MAY add the stored layer (STRM-065) to a relief field; without the call the field is today's, bit for bit:
 - it switches the crease band of the bake on (GEN-109) and needs no relief channels (without them the base is the lattice read at `k` 1, `m` unread);
 - the layer's change is the stored change with the pit depth added back (GEN-120, until lake water and a pit-tolerance rule exist), and the pyramid (GEN-102) and the range of the manifest hold that sum;
-- the height is the base (the relief base with the channels) plus the layer's change (read as GEN-205 sets: GEN-188's read blended with the smoothed one) times the coast fade (GEN-113), not scaled by `k`;
+- the height is the base (the relief base with the channels) plus the layer's change (read as GEN-205 sets) times the coast fade (GEN-113), not scaled by `k`;
 
 Verify: A
 Status: active
