@@ -399,6 +399,7 @@ pub fn bake_region_progress(
         return Err("the region holds no land tile".into());
     }
     let b = LBake {
+        rim_floors: true,
         world,
         res: spec.res,
         spec: l_spec,

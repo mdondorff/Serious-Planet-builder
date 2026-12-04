@@ -260,10 +260,11 @@ fn m4b_every_tile_offset_gives_the_whole_grids_mask() {
     }
 }
 
-// spec: GEN-167, TEST-109
+// spec: GEN-167, GEN-206, TEST-109
 #[test]
-fn m4c_the_ring_stops_after_eight_steps_and_tiles_agree_on_it() {
-    // A ring two H1 cells deep around a one-cell block, everything under the level: the wet set is the cells within 8 steps (8-neighbours) of the block, not the whole ring.
+fn m4c_a_ring_cell_under_the_level_is_wet_at_any_distance_from_the_water_and_tiles_agree_on_it() {
+    // A ring two H1 cells deep around a one-cell block, everything under the level: every cell of the ring and the block is wet, not only the cells within 8 steps (the breadth-first pass of before GEN-206 stopped there and left
+    // cells of the ring under the level dry beside wet ones); one cell above the level in the ring stays dry.
     let st = |i: i64, j: i64| {
         if (i, j) == (10, 10) {
             Status::Water(LAKE)
@@ -273,20 +274,23 @@ fn m4c_the_ring_stops_after_eight_steps_and_tiles_agree_on_it() {
             Status::Dry
         }
     };
-    let flat = |_: i64, _: i64| 90.0;
+    let flat = |x: i64, y: i64| if (x, y) == (66, 90) { 130.0 } else { 90.0 };
     let m = mask_with(&flat, &st, 0, 0, N);
     let wet = |x: i64, y: i64| m[y as usize * N + x as usize] == LAKE;
     for (x, y, want) in [
-        (72, 84, true),
-        (71, 84, false),
-        (95, 84, true),
-        (96, 84, false),
-        (84, 72, true),
-        (84, 71, false),
-        (72, 72, true),
-        (71, 71, false),
-        (95, 95, true),
-        (96, 96, false),
+        (64, 84, true),
+        (63, 84, false),
+        (71, 84, true),
+        (103, 84, true),
+        (104, 84, false),
+        (84, 64, true),
+        (84, 63, false),
+        (64, 64, true),
+        (63, 63, false),
+        (103, 103, true),
+        (104, 104, false),
+        (66, 90, false),
+        (65, 90, true),
     ] {
         assert_eq!(wet(x, y), want, "cell ({x}, {y})");
     }
@@ -375,4 +379,47 @@ fn m6b_a_section_that_is_not_canonical_or_not_in_the_tile_is_refused() {
         dup.extend([0, 0]);
     }
     assert!(decode(&dup, core).unwrap_err().0.contains("increasing"));
+}
+
+// spec: GEN-206, TEST-190
+#[test]
+fn m7_a_bowl_cell_under_the_level_is_wet_and_one_above_it_is_dry_in_any_partition() {
+    // The lake's bowl is the H1 ring of cells round the water block (Bowl status instead of Ring), the surface under the level over the west half of the bowl and above it over the east half.
+    let st = |i: i64, j: i64| {
+        if (10..14).contains(&i) && (10..14).contains(&j) {
+            Status::Water(LAKE)
+        } else if (8..16).contains(&i) && (8..16).contains(&j) {
+            Status::Bowl(LAKE)
+        } else {
+            Status::Dry
+        }
+    };
+    let z = |x: i64, _y: i64| if x < 112 { 95.0 } else { 130.0 };
+    let whole = mask_with(&z, &st, 0, 0, N);
+    let (mut bowl_wet, mut bowl_dry) = (0, 0);
+    for y in 0..N {
+        for x in 0..N {
+            let (i, j) = (x as i64 / RATIO, y as i64 / RATIO);
+            let in_bowl = matches!(st(i, j), Status::Bowl(_));
+            let want = match st(i, j) {
+                Status::Water(_) | Status::Bowl(_) if z(x as i64, y as i64) < LEVEL => LAKE,
+                _ => DRY,
+            };
+            assert_eq!(whole[y * N + x], want, "cell ({x}, {y})");
+            if in_bowl {
+                bowl_wet += usize::from(want == LAKE);
+                bowl_dry += usize::from(want == DRY);
+            }
+        }
+    }
+    assert!(bowl_wet > 100 && bowl_dry > 100, "the bowl has wet and dry cells ({bowl_wet}, {bowl_dry})");
+    // every partition into tiles gives the same cells
+    for (ci, cj, core) in [(0i64, 0i64, 64usize), (64, 64, 64), (128, 64, 64), (96, 96, 32)] {
+        let tile = mask_with(&z, &st, ci, cj, core);
+        for y in 0..core {
+            for x in 0..core {
+                assert_eq!(tile[y * core + x], whole[(cj as usize + y) * N + ci as usize + x], "tile ({ci}, {cj}) cell ({x}, {y})");
+            }
+        }
+    }
 }

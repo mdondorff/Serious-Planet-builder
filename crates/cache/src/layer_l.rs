@@ -49,6 +49,9 @@ pub struct LTileSpec {
     pub inputs_id: u64,
 }
 
+/// The version of the lake rim rules of the tile (GEN-206), part of the key.
+pub const RIM_FLOORS_VERSION: u8 = 1;
+
 impl LTileSpec {
     fn bytes(&self) -> Vec<u8> {
         // The pass-2 parameters and the grid are written as the previous layer wrote them (the same `TileLayerSpec::bytes`, with the version of this layer in front), then what is new.
@@ -66,6 +69,8 @@ impl LTileSpec {
         b.extend(self.k7.width.a.to_bits().to_le_bytes());
         b.extend(self.k7.width.b.to_bits().to_le_bytes());
         b.extend(self.base_id.to_le_bytes());
+        // The lake rims (GEN-206): K7 floors the rims of the lakes and the mask takes the bowl cells under the level; a tile made before them is another tile.
+        b.push(RIM_FLOORS_VERSION);
         b
     }
 }

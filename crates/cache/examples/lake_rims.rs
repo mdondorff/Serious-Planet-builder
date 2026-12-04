@@ -79,6 +79,10 @@ fn main() {
             r.violations.iter().map(|v| v.depth_m).fold(0.0, f64::max),
             r.unknown.len()
         );
+        println!(
+            "region {}: flat-dry guard: {} rim cells and {} dry bowl cells within {RIM_EPSILON_M} m of their lake's level",
+            entry.name, r.flat_rim_cells, r.flat_bowl_cells
+        );
         if let Err(e) = r.check() {
             failed += 1;
             for line in e.lines() {
