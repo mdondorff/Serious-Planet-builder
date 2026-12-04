@@ -220,10 +220,6 @@ Source: ADR 0074, LOD-008, perf window 22
 - **WHEN** random caps and random caps inside them are asked of every field that says its bounds nest
 - **THEN** the bounds of the inner cap lie inside those of the outer within the slack, and a field that does not say so, or a stage over one, does not say so
 
-#### Scenario: Nested water level
-- **WHEN** random caps and random caps inside them are asked for the cut level of a field with lakes
-- **THEN** the level of the inner cap is at most that of the outer cap
-
 #### Scenario: The same selection
 - **WHEN** random steep and gentle spike fields are selected from random cameras over a field that says its bounds nest and over the same field without saying so
 - **THEN** the nodes and the ceiling are equal, and over gentle ground the first visits fewer tiles

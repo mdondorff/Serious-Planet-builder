@@ -190,6 +190,13 @@ impl HeightField for Flooding {
     fn water_cull_revision(&self) -> u64 {
         self.revision.load(std::sync::atomic::Ordering::Relaxed)
     }
+    // The field reads authored items (STRM-034): the cache tracks the footprint hash of each tile it visits.
+    fn item_revision(&self) -> u64 {
+        7
+    }
+    fn inputs_hash_for(&self, _tile: planet_core::tile::TileId, _map: &dyn planet_core::cube::FaceMapping) -> u64 {
+        11
+    }
 }
 
 // spec: REND-071, STRM-034
@@ -204,16 +211,29 @@ fn a_cut_level_that_changes_drops_the_cached_volumes_when_its_revision_moves_and
     let before = planet_frame::lod::select_nodes_in_view_cached(&TangentWarp, &camera, &field, &lod, &mut cache);
     let (_, missing_before) = uncovered(&camera, &before);
     assert!(missing_before > 0, "no flood: the bottom rows lose water nodes");
+    // The cache holds what a plan builder keeps beside the volumes: an origin height and the footprint hashes of the visited tiles (STRM-034).
+    let tile = before.nodes[0].tile;
+    cache.origin_height_for_test(tile, 12.5);
+    let hashes = cache.hashes_computed();
+    assert!(hashes > 0, "the field reads items, so the cache hashes the footprint of every tile it visits");
+    // The revision moves while the levels are the same: the volumes are made again, the plan is the same, and what is not a volume stays:
+    // the origin height, and every footprint hash (none is made again for the tiles the plan visits).
+    field.revision.store(1, Ordering::Relaxed);
+    let moved = planet_frame::lod::select_nodes_in_view_cached(&TangentWarp, &camera, &field, &lod, &mut cache);
+    assert_eq!(moved, before, "the same levels give the same plan after a revision");
+    assert!(cache.has_origin_for_test(tile), "a revision of the cut levels drops no origin height");
+    assert_eq!(cache.hashes_computed(), hashes, "a revision of the cut levels makes no footprint hash again");
     // The flood grows but the revision does not move: the cached volumes are the old ones (what the revision is for).
     field.flooded.store(true, Ordering::Relaxed);
     let stale = planet_frame::lod::select_nodes_in_view_cached(&TangentWarp, &camera, &field, &lod, &mut cache);
     assert_eq!(stale, before, "without a revision the cache keeps its volumes");
     // The revision moves: the volumes are made again and the plan is the one a fresh cache gives.
-    field.revision.store(1, Ordering::Relaxed);
+    field.revision.store(2, Ordering::Relaxed);
     let kept = planet_frame::lod::select_nodes_in_view_cached(&TangentWarp, &camera, &field, &lod, &mut cache);
     let fresh =
         planet_frame::lod::select_nodes_in_view_cached(&TangentWarp, &camera, &field, &lod, &mut planet_frame::SelectionCache::new());
     assert_eq!(kept, fresh, "incremental equals fresh (CON-28)");
     assert_eq!(uncovered(&camera, &kept).1, 0, "with the flood every pixel that sees the water is in a selected tile");
+    assert!(cache.has_origin_for_test(tile), "the origin height survives the flood too");
     assert!(kept.nodes.len() > before.nodes.len(), "the flood keeps more nodes: {} against {}", kept.nodes.len(), before.nodes.len());
 }
