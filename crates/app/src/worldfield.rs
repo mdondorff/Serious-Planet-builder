@@ -831,6 +831,10 @@ impl WorldTerrain {
 
     /// This world with `lakes` as its lakes (REND-058): a commit's lake masks, or any other source of them (the stub of a test). The water field answers them, and the live flood grows them over the edited ground (REND-065).
     pub fn with_lake_masks(mut self, lakes: Arc<dyn planet_generators::lake_water::LakeMaskSource + Send + Sync>) -> WorldTerrain {
+        if let Some(e) = self.erosion.as_mut() {
+            // the smoothed layer read fades back to the plain one around these lakes' water (GEN-205)
+            e.halo = Arc::new(planet_generators::water_halo::WaterHalo::new(Some(lakes.clone())));
+        }
         self.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes)));
         if let Err(why) = self.refresh_flood() {
             eprintln!("warning: {why}");
@@ -901,6 +905,8 @@ impl WorldTerrain {
                 .with_liquid(sea_liquid),
         );
         self.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes.clone())));
+        // The smoothed layer read fades back to the plain one around the commit's baked water (GEN-205).
+        let halo = Arc::new(planet_generators::water_halo::WaterHalo::new(Some(lakes.clone())));
         // The rivers end at the lakes' water (REND-065).
         if let (Some(r), Some(l)) = (self.rivers.take(), Some(lakes)) {
             let r = Arc::try_unwrap(r).map_err(|_| "--erosion: the river source is shared before the world is built".to_string())?;
@@ -916,8 +922,13 @@ impl WorldTerrain {
             planet_generators::erosion_layer::COAST_FADE_M
         );
         self.source = format!("{} + {}", self.source, self.erosion_note);
-        self.erosion =
-            Some(planet_generators::height_fields::ErosionSwitch { relief: None, layer: Arc::new(layer), sea_level_m, channels: None });
+        self.erosion = Some(planet_generators::height_fields::ErosionSwitch {
+            relief: None,
+            layer: Arc::new(layer),
+            sea_level_m,
+            channels: None,
+            halo,
+        });
         // The lakes flood over the items the definition already holds, on the surface with the erosion layer in it (REND-065, CON-29): after the layer is installed.
         self.refresh_flood()?;
         Ok(self)
@@ -1077,6 +1088,7 @@ impl WorldTerrain {
         let lakes = Arc::new(crate::multiregion::MultiLakes::new(lakes)?.with_liquid(sea_liquid));
         world.rivers =
             if readers.is_empty() { None } else { Some(Arc::new(crate::rivers::ReaderRiverSource::join(readers, Some(lakes.clone()))?)) };
+        let halo = Arc::new(planet_generators::water_halo::WaterHalo::new(Some(lakes.clone())));
         world.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes)));
         let layer = crate::multiregion::MultiLayer::new(layers, LAYER_CACHE_TILES)?;
         let layer = planet_generators::erosion_layer::ErosionLayer::new(Arc::new(layer)).map_err(|e| format!("the regions' layer: {e}"))?;
@@ -1089,8 +1101,13 @@ impl WorldTerrain {
             if no_graph.is_empty() { String::new() } else { format!("; no channel graph, so no river: {}", no_graph.join(", ")) }
         );
         world.source = format!("{} + {}", world.source, world.erosion_note);
-        world.erosion =
-            Some(planet_generators::height_fields::ErosionSwitch { relief: None, layer: Arc::new(layer), sea_level_m, channels: None });
+        world.erosion = Some(planet_generators::height_fields::ErosionSwitch {
+            relief: None,
+            layer: Arc::new(layer),
+            sea_level_m,
+            channels: None,
+            halo,
+        });
         world.start_region = Some(CommitRegion::new(spec.cells, spec.tile, commits[0].tiles.keys().copied()));
         world.commit_region = Some(CommitRegion::new(spec.cells, spec.tile, commits.iter().flat_map(|c| c.tiles.keys().copied())));
         world.fixture_note = format!(
@@ -1241,8 +1258,13 @@ impl WorldTerrain {
             self.erosion_note.push_str("; the driver block from the layer's channels (drainage area, deposited depth)");
         }
         self.source = format!("{} + {}", self.source, self.erosion_note);
-        self.erosion =
-            Some(planet_generators::height_fields::ErosionSwitch { relief: None, layer: Arc::new(layer), sea_level_m, channels });
+        self.erosion = Some(planet_generators::height_fields::ErosionSwitch {
+            relief: None,
+            layer: Arc::new(layer),
+            sea_level_m,
+            channels,
+            halo: Arc::new(planet_generators::water_halo::WaterHalo::sea_only()),
+        });
         Ok(self)
     }
 

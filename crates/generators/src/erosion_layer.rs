@@ -12,7 +12,7 @@ use planet_core::{smoothstep, Face, Vec3};
 use std::sync::Arc;
 
 /// Version of the runtime read (the C1 read, the fade and the range): part of the keys of a field that reads a layer.
-pub const LAYER_READ_VERSION: u32 = 2;
+pub const LAYER_READ_VERSION: u32 = 3;
 /// The height above the sea level, in metres, within which the layer's change is faded to 0 (the owner's coast remedy: a coastal plain keeps its sea level).
 pub const COAST_FADE_M: f64 = 3.0;
 /// Cells a side of a block of the pyramid's finest level.
@@ -38,6 +38,7 @@ const FACE_LIPSCHITZ: f64 = 2.0;
 /// `phi(r) = 4 r^2 / ((r + 1)(r^2 + 1))`, whose sum peaks at 1.5908 (checked by a sweep in `tests/runtime_layer.rs`); rounded up.
 pub const HARMONIC_SLOPE_PARTIALS: f64 = 1.6;
 /// The largest slope of [`monotone_read`] per cell along an axis, in units of the largest difference of two touching cells of its stencils: `2 + 2 (4 / 27) 4 HARMONIC_SLOPE_PARTIALS` = 3.9, rounded up.
+/// [`kernel_read`]'s is at most 1 (its derivative is a convex combination of the differences of touching cells), so this bounds the blend of the two too (GEN-205).
 pub const READ_SLOPE_FACTOR: f64 = 4.0;
 /// A cap that reaches more tiles than this takes the layer's global range (a coarse render tile; the pyramids of a hundred tiles are not read for it).
 pub const MAX_CAP_TILES: usize = 36;
@@ -91,6 +92,26 @@ pub fn monotone_read(p: [[f64; 4]; 4], fx: f64, fy: f64) -> f64 {
         *r = monotone_cubic(row, fx);
     }
     monotone_cubic(rows, fy)
+}
+
+/// The cubic B-spline weights of the four samples around `t` in `[0, 1]` (between the second and the third sample).
+fn bspline_weights(t: f64) -> [f64; 4] {
+    let (t2, t3) = (t * t, t * t * t);
+    [(1.0 - t) * (1.0 - t) * (1.0 - t) / 6.0, (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0, (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0, t3 / 6.0]
+}
+
+/// The smoothed read of a field on a grid of cell centres (GEN-205): the tensor product of the cubic B-spline over the 4 x 4 stencil `p[row][column]`, laid out as [`monotone_read`]'s. The
+/// kernel is four cells wide and does not interpolate (a centre reads `1 4 1` of its row and of its column), it is C2, its weights are positive and sum to 1, so it lies within the range of the
+/// 16 cells, and its slope along an axis is at most the largest difference of two touching cells of the stencil.
+pub fn kernel_read(p: [[f64; 4]; 4], fx: f64, fy: f64) -> f64 {
+    let (wx, wy) = (bspline_weights(fx), bspline_weights(fy));
+    let mut v = 0.0;
+    for (row, wr) in p.iter().zip(wy) {
+        for (c, wc) in row.iter().zip(wx) {
+            v += wr * wc * c;
+        }
+    }
+    v
 }
 
 /// The fade of the change at a point whose bake elevation is `e` over a sea at `sea_level_m`: 0 at the sea level and below, 1 from [`COAST_FADE_M`] above it, a smoothstep between.
@@ -342,6 +363,16 @@ impl ErosionLayer {
     /// cross-faded with the neighbouring face's read of the same direction (weights as the bake's `change_at`: the own face 1, a neighbour `1 - smoothstep` of the distance to the edge, the
     /// sum normalised), so the two faces meet at the edge and around a corner.
     pub fn change_at(&self, d: Vec3) -> Result<f64, String> {
+        self.change_pair(d).map(|(plain, _)| plain)
+    }
+
+    /// The smoothed change at `d` (GEN-205): [`kernel_read`] over the same stencils, cross-faded across a cube edge as [`ErosionLayer::change_at`] is.
+    pub fn change_smoothed(&self, d: Vec3) -> Result<f64, String> {
+        self.change_pair(d).map(|(_, smooth)| smooth)
+    }
+
+    /// The plain read of GEN-188 and the smoothed read of GEN-205 at `d`, from the same stencils (one lookup of the tiles).
+    pub fn change_pair(&self, d: Vec3) -> Result<(f64, f64), String> {
         let n = self.src.grid().cells as f64;
         let (face, s, t) = direction_to_face(&TangentWarp, d);
         let own = self.read_face(face, d)?;
@@ -352,23 +383,25 @@ impl ErosionLayer {
             let u = (dist / EDGE_BLEND_CELLS).min(1.0);
             1.0 - u * u * (3.0 - 2.0 * u)
         };
-        let (mut sum, mut total) = (own, 1.0);
+        let (mut sum, mut total) = ((own.0, own.1), 1.0);
         let (dx, dy) = (x.min(n - x), y.min(n - y));
         if dx < EDGE_BLEND_CELLS {
             let w = weight(dx);
-            sum += w * self.read_face(neighbour(if x < n - x { -beyond } else { beyond }, t), d)?;
+            let r = self.read_face(neighbour(if x < n - x { -beyond } else { beyond }, t), d)?;
+            sum = (sum.0 + w * r.0, sum.1 + w * r.1);
             total += w;
         }
         if dy < EDGE_BLEND_CELLS {
             let w = weight(dy);
-            sum += w * self.read_face(neighbour(s, if y < n - y { -beyond } else { beyond }), d)?;
+            let r = self.read_face(neighbour(s, if y < n - y { -beyond } else { beyond }), d)?;
+            sum = (sum.0 + w * r.0, sum.1 + w * r.1);
             total += w;
         }
-        Ok(sum / total)
+        Ok((sum.0 / total, sum.1 / total))
     }
 
     /// The change of one face read at a direction on the plane of that face (a direction of a neighbouring face reads at the plane's continuation, clamped to the face's cells).
-    fn read_face(&self, face: Face, d: Vec3) -> Result<f64, String> {
+    fn read_face(&self, face: Face, d: Vec3) -> Result<(f64, f64), String> {
         let g = self.src.grid();
         let w = d.dot(face.normal());
         if w <= 0.0 || !w.is_finite() {
@@ -400,7 +433,7 @@ impl ErosionLayer {
         for (row, dj) in p.iter_mut().zip(-1..=2) {
             *row = [cell(ii - 1, jj + dj)?, cell(ii, jj + dj)?, cell(ii + 1, jj + dj)?, cell(ii + 2, jj + dj)?];
         }
-        Ok(monotone_read(p, fx, fy))
+        Ok((monotone_read(p, fx, fy), kernel_read(p, fx, fy)))
     }
 
     /// The range `(lowest, highest)` that holds the change at every direction within `angular_radius` of `centre` (GEN-102): the union of the ranges of the pyramid nodes (and of the
@@ -510,10 +543,11 @@ impl ErosionLayer {
         let ww = (w1i - w0i + 1) as usize;
         let vals = self.cell_window(face, (w0i, w0j, w1i, w1j))?;
         let at = |i: i64, j: i64| vals[(j - w0j) as usize * ww + (i - w0i) as usize];
-        // The cells the reads lie between.
+        // The cells the reads lie between: the plain read stays within the four cells around its point, the smoothed one (GEN-205) within the 4 x 4 cells of its window (one cell below the
+        // point's and two above), and the field's blend of the two within the union of both.
         let (mut hull_lo, mut hull_hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for j in ja..=jb + 1 {
-            for i in ia..=ib + 1 {
+        for j in ja - 1..=jb + 2 {
+            for i in ia - 1..=ib + 2 {
                 hull_lo = hull_lo.min(at(i, j));
                 hull_hi = hull_hi.max(at(i, j));
             }
@@ -561,9 +595,12 @@ impl ErosionLayer {
                             *v = at(i - 1 + di as i64, j - 1 + dj as i64);
                         }
                     }
+                    // the field's change is the plain read and the smoothed one blended by a weight in [0, 1] (GEN-205): at every point it lies between the two, and the slope of both is at most the
+                    // factor, so the grid's extremes of the two, widened by the slack, bound it
                     let f = monotone_read(p, x - i as f64, y - j as f64);
-                    g_lo = g_lo.min(f);
-                    g_hi = g_hi.max(f);
+                    let k = kernel_read(p, x - i as f64, y - j as f64);
+                    g_lo = g_lo.min(f).min(k);
+                    g_hi = g_hi.max(f).max(k);
                 }
             }
             // Every point of the box has a grid point within half a spacing along each axis.

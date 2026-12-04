@@ -1292,5 +1292,11 @@ pub fn metadata_erosion_switch(radius_m: f64, sea_level_m: f64, relief: bool, ch
         None
     };
     let channels_src: Option<Arc<dyn ChannelSource>> = channels.then(|| Arc::new(MetadataChannelSource) as Arc<dyn ChannelSource>);
-    Ok(ErosionSwitch { relief: relief_lattice, layer, sea_level_m, channels: channels_src })
+    Ok(ErosionSwitch {
+        relief: relief_lattice,
+        layer,
+        sea_level_m,
+        channels: channels_src,
+        halo: Arc::new(crate::water_halo::WaterHalo::sea_only()),
+    })
 }
