@@ -1,0 +1,72 @@
+$ target/release/examples/lake_rims.exe --seed 14 --regions C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions.toml
+region alpine: water sections: 6 of 16 tiles hold lakes, 24447 B in all (largest 5406 B), 10313 B of them water rows alone (the form before the bowl)
+region alpine: 16 tiles, 4 lakes with a rim, 1893 rim cells (20 at a spill, 0 unread), tightest rim -14.54 m against its level, 3 lakes under (epsilon 0.25 m) with 117 rim cells under (0 of them on a K7 channel), worst depth 14.54 m, 0 unlisted labels
+  lake 1989620763975034218: the lowest rim cell (68991, 7673) stands at -9.53 m, 14.54 m below the level 5.00 m (epsilon 0.25 m); 48 of 630 rim cells are under it
+  lake 16268999000309072161: the lowest rim cell (67268, 7071) stands at 1.71 m, 3.34 m below the level 5.06 m (epsilon 0.25 m); 4 of 301 rim cells are under it
+  lake 17639914455470976651: the lowest rim cell (68231, 7107) stands at -6.31 m, 11.32 m below the level 5.01 m (epsilon 0.25 m); 65 of 802 rim cells are under it
+    lake 1989620763975034218: overflows true, wet true, level 5.00 m, floor 0.00 m, spill 5.00 m at local cell (69120, 7632), 79 H1 cells
+    lake 16268999000309072161: overflows true, wet true, level 5.06 m, floor 0.00 m, spill 5.06 m at local cell (67288, 7064), 21 H1 cells
+    lake 17639914455470976651: overflows true, wet true, level 5.01 m, floor 0.00 m, spill 5.01 m at local cell (68224, 7144), 77 H1 cells
+region hills: water sections: 16 of 16 tiles hold lakes, 263101 B in all (largest 31011 B), 135685 B of them water rows alone (the form before the bowl)
+region hills: 16 tiles, 1 lakes with a rim, 77127 rim cells (0 at a spill, 0 unread), tightest rim -46.74 m against its level, 1 lakes under (epsilon 0.25 m) with 168 rim cells under (0 of them on a K7 channel), worst depth 46.74 m, 0 unlisted labels
+  lake 17135643033019237967: the lowest rim cell (23728, 78141) stands at 104.03 m, 46.74 m below the level 150.77 m (epsilon 0.25 m); 168 of 77127 rim cells are under it
+    lake 17135643033019237967: overflows false, wet true, level 150.77 m, floor 5.00 m, spill 190.98 m at local cell (20984, 80696), 70571 H1 cells
+region piedmont: water sections: 6 of 16 tiles hold lakes, 49774 B in all (largest 18386 B), 27143 B of them water rows alone (the form before the bowl)
+region piedmont: 16 tiles, 2 lakes with a rim, 15626 rim cells (0 at a spill, 0 unread), tightest rim -18.93 m against its level, 2 lakes under (epsilon 0.25 m) with 90 rim cells under (0 of them on a K7 channel), worst depth 18.93 m, 0 unlisted labels
+  lake 6776428520426281240: the lowest rim cell (50511, 69942) stands at 6.62 m, 18.58 m below the level 25.20 m (epsilon 0.25 m); 23 of 5537 rim cells are under it
+  lake 10109900433379497421: the lowest rim cell (50919, 71079) stands at 14.95 m, 18.93 m below the level 33.88 m (epsilon 0.25 m); 67 of 10089 rim cells are under it
+    lake 6776428520426281240: overflows true, wet true, level 25.20 m, floor 1.33 m, spill 25.20 m at local cell (53048, 69080), 1492 H1 cells
+    lake 10109900433379497421: overflows true, wet true, level 33.88 m, floor 3.21 m, spill 33.88 m at local cell (53048, 70472), 2329 H1 cells
+region coast: water sections: 6 of 14 tiles hold lakes, 65528 B in all (largest 23532 B), 33276 B of them water rows alone (the form before the bowl)
+region coast: 14 tiles, 28 lakes with a rim, 16151 rim cells (93 at a spill, 0 unread), tightest rim -3.53 m against its level, 25 lakes under (epsilon 0.25 m) with 602 rim cells under (0 of them on a K7 channel), worst depth 3.53 m, 0 unlisted labels
+  lake 373152378804338830: the lowest rim cell (58168, 46279) stands at 0.41 m, 3.17 m below the level 3.58 m (epsilon 0.25 m); 10 of 456 rim cells are under it
+  lake 1000466061247543039: the lowest rim cell (58017, 46239) stands at 0.32 m, 3.25 m below the level 3.57 m (epsilon 0.25 m); 10 of 704 rim cells are under it
+  lake 1097224896986348245: the lowest rim cell (58214, 46161) stands at 1.76 m, 1.83 m below the level 3.59 m (epsilon 0.25 m); 5 of 344 rim cells are under it
+  lake 1145015388522044741: the lowest rim cell (57345, 46744) stands at 0.03 m, 2.81 m below the level 2.84 m (epsilon 0.25 m); 11 of 597 rim cells are under it
+  lake 1343955207669626881: the lowest rim cell (57152, 46443) stands at -0.10 m, 1.15 m below the level 1.04 m (epsilon 0.25 m); 32 of 415 rim cells are under it
+  lake 3464607320215054179: the lowest rim cell (58109, 46335) stands at 0.24 m, 3.34 m below the level 3.58 m (epsilon 0.25 m); 16 of 404 rim cells are under it
+  lake 3775814011193163901: the lowest rim cell (57800, 46568) stands at 0.46 m, 3.07 m below the level 3.53 m (epsilon 0.25 m); 3 of 353 rim cells are under it
+  lake 4653745285915677767: the lowest rim cell (56919, 46865) stands at -0.96 m, 2.11 m below the level 1.15 m (epsilon 0.25 m); 67 of 311 rim cells are under it
+  lake 5076297302320935393: the lowest rim cell (57640, 48112) stands at 0.18 m, 2.24 m below the level 2.41 m (epsilon 0.25 m); 13 of 798 rim cells are under it
+  lake 5290940896218097285: the lowest rim cell (57207, 46909) stands at 0.08 m, 2.75 m below the level 2.83 m (epsilon 0.25 m); 25 of 697 rim cells are under it
+  lake 5302966846448512213: the lowest rim cell (57818, 47009) stands at 0.20 m, 3.11 m below the level 3.31 m (epsilon 0.25 m); 12 of 668 rim cells are under it
+  lake 6526838771984300605: the lowest rim cell (57058, 47232) stands at 0.12 m, 2.37 m below the level 2.49 m (epsilon 0.25 m); 45 of 430 rim cells are under it
+  lake 7180129048404915016: the lowest rim cell (57610, 46968) stands at 1.56 m, 1.74 m below the level 3.30 m (epsilon 0.25 m); 9 of 471 rim cells are under it
+  lake 7627621111995834183: the lowest rim cell (57079, 47712) stands at -0.01 m, 1.29 m below the level 1.29 m (epsilon 0.25 m); 12 of 420 rim cells are under it
+  lake 8270910696826120940: the lowest rim cell (58048, 46565) stands at 0.02 m, 3.53 m below the level 3.56 m (epsilon 0.25 m); 17 of 1976 rim cells are under it
+  lake 8640127366562569363: the lowest rim cell (57655, 46319) stands at 0.45 m, 2.91 m below the level 3.36 m (epsilon 0.25 m); 24 of 325 rim cells are under it
+  lake 9404611446060811908: the lowest rim cell (57711, 46192) stands at 0.12 m, 2.56 m below the level 2.68 m (epsilon 0.25 m); 48 of 369 rim cells are under it
+  lake 10175271017690085007: the lowest rim cell (57728, 46866) stands at 1.20 m, 2.10 m below the level 3.29 m (epsilon 0.25 m); 20 of 836 rim cells are under it
+  lake 10420682849615395795: the lowest rim cell (57706, 47695) stands at 0.08 m, 3.27 m below the level 3.35 m (epsilon 0.25 m); 14 of 672 rim cells are under it
+  lake 10973671823937112021: the lowest rim cell (57104, 47534) stands at -0.45 m, 1.87 m below the level 1.42 m (epsilon 0.25 m); 26 of 324 rim cells are under it
+  lake 13630510970414765600: the lowest rim cell (56948, 46903) stands at -0.12 m, 1.28 m below the level 1.16 m (epsilon 0.25 m); 32 of 579 rim cells are under it
+  lake 16005672575386822927: the lowest rim cell (57687, 46669) stands at -0.04 m, 3.32 m below the level 3.28 m (epsilon 0.25 m); 77 of 1730 rim cells are under it
+  lake 16778503757854684452: the lowest rim cell (57739, 47112) stands at 1.61 m, 1.72 m below the level 3.32 m (epsilon 0.25 m); 11 of 229 rim cells are under it
+  lake 16914250463600569206: the lowest rim cell (57136, 46990) stands at 0.04 m, 2.29 m below the level 2.33 m (epsilon 0.25 m); 54 of 305 rim cells are under it
+  lake 17877860919403167670: the lowest rim cell (57556, 46439) stands at 0.40 m, 2.47 m below the level 2.87 m (epsilon 0.25 m); 9 of 199 rim cells are under it
+    lake 373152378804338830: overflows true, wet true, level 3.58 m, floor 2.69 m, spill 3.58 m at local cell (58144, 46328), 5 H1 cells
+    lake 1000466061247543039: overflows true, wet true, level 3.57 m, floor 2.10 m, spill 3.57 m at local cell (57952, 46376), 10 H1 cells
+    lake 1097224896986348245: overflows true, wet true, level 3.59 m, floor 1.92 m, spill 3.59 m at local cell (58136, 46224), 9 H1 cells
+    lake 1145015388522044741: overflows true, wet true, level 2.84 m, floor 1.92 m, spill 2.84 m at local cell (57328, 46744), 8 H1 cells
+    lake 1343955207669626881: overflows true, wet true, level 1.04 m, floor 0.36 m, spill 1.04 m at local cell (57072, 46464), 7 H1 cells
+    lake 3464607320215054179: overflows true, wet true, level 3.58 m, floor 1.80 m, spill 3.58 m at local cell (58064, 46368), 10 H1 cells
+    lake 3775814011193163901: overflows true, wet true, level 3.53 m, floor 1.82 m, spill 3.53 m at local cell (57792, 46568), 13 H1 cells
+    lake 4653745285915677767: overflows true, wet true, level 1.15 m, floor 0.45 m, spill 1.15 m at local cell (56904, 46816), 12 H1 cells
+    lake 5076297302320935393: overflows true, wet true, level 2.41 m, floor 1.30 m, spill 2.41 m at local cell (57632, 48112), 15 H1 cells
+    lake 5290940896218097285: overflows true, wet true, level 2.83 m, floor 0.95 m, spill 2.83 m at local cell (57200, 46912), 37 H1 cells
+    lake 5302966846448512213: overflows true, wet true, level 3.31 m, floor 1.43 m, spill 3.31 m at local cell (57728, 46880), 12 H1 cells
+    lake 6526838771984300605: overflows true, wet true, level 2.49 m, floor 1.48 m, spill 2.49 m at local cell (57064, 47240), 5 H1 cells
+    lake 7180129048404915016: overflows true, wet true, level 3.30 m, floor 2.39 m, spill 3.30 m at local cell (57648, 46840), 10 H1 cells
+    lake 7627621111995834183: overflows true, wet true, level 1.29 m, floor 0.57 m, spill 1.29 m at local cell (57072, 47720), 5 H1 cells
+    lake 8270910696826120940: overflows true, wet true, level 3.56 m, floor 1.59 m, spill 3.56 m at local cell (57872, 46504), 52 H1 cells
+    lake 8640127366562569363: overflows true, wet true, level 3.36 m, floor 2.63 m, spill 3.36 m at local cell (57656, 46312), 5 H1 cells
+    lake 9404611446060811908: overflows true, wet true, level 2.68 m, floor 1.62 m, spill 2.68 m at local cell (57696, 46096), 8 H1 cells
+    lake 10175271017690085007: overflows true, wet true, level 3.29 m, floor 1.84 m, spill 3.29 m at local cell (57656, 46744), 15 H1 cells
+    lake 10420682849615395795: overflows true, wet true, level 3.35 m, floor 1.68 m, spill 3.35 m at local cell (57656, 47840), 19 H1 cells
+    lake 10973671823937112021: overflows true, wet true, level 1.42 m, floor 0.62 m, spill 1.42 m at local cell (57104, 47544), 4 H1 cells
+    lake 13630510970414765600: overflows true, wet true, level 1.16 m, floor 0.46 m, spill 1.16 m at local cell (56936, 46896), 10 H1 cells
+    lake 16005672575386822927: overflows true, wet true, level 3.28 m, floor 1.85 m, spill 3.28 m at local cell (57672, 46608), 32 H1 cells
+    lake 16778503757854684452: overflows true, wet true, level 3.32 m, floor 1.83 m, spill 3.32 m at local cell (57776, 47056), 6 H1 cells
+    lake 16914250463600569206: overflows true, wet true, level 2.33 m, floor 1.71 m, spill 2.33 m at local cell (57120, 46976), 4 H1 cells
+    lake 17877860919403167670: overflows true, wet true, level 2.87 m, floor 2.02 m, spill 2.87 m at local cell (57520, 46496), 4 H1 cells
+xtask: `target/release/examples/lake_rims.exe --seed 14 --regions C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions.toml` failed with exit code: 1
