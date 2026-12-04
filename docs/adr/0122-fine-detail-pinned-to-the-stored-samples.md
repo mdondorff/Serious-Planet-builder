@@ -1,6 +1,5 @@
 # 0122 Fine detail pinned to the stored samples and off on river lines
 Status: accepted (owner, 2026-11-13: "this reads as acceptable"; the risk is the cost per node; watch for a 100 m lattice at low sun); point 1 amended by ADR 0133
-Maintained: 2026-12-04, status: point 1 amended by ADR 0133 (the plain read holds only on water and its shore; S-Erosion-7 E1; the owner accepts 0133).
 Date: 2026-11-13
 Source: SPIKE-113 (#1471, #1474); explorer's commit-base probe (#135, 2026-11-13); amends ADR 0098 point 2
 
@@ -20,3 +19,5 @@ Source: SPIKE-113 (#1471, #1474); explorer's commit-base probe (#135, 2026-11-13
 - The pinning costs about 5 times the unpinned term per node (SPIKE-113, an upper bound from a loaded machine).
 - Point 2 depends on the line placement at read time (REND-067); until it lands, point 1 ships alone.
 - Lit goldens over the layer move; they go through golden-review as a declared change.
+
+Maintained: 2026-12-04, links: the amendment of point 1 by ADR 0133 (S-Erosion-7 E1).
