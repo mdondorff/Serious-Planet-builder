@@ -808,6 +808,10 @@ impl LatticeSource for ScaledLattice<'_> {
     fn records_reads(&self) -> bool {
         self.inner.records_reads()
     }
+
+    fn class_source(&self) -> Option<Arc<crate::bake::inputs::BakeInputs>> {
+        self.inner.class_source()
+    }
 }
 
 /// A [`GlobalGrid`] as a lattice source.

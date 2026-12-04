@@ -45,6 +45,7 @@ pub mod pipeline_catalog;
 pub mod preview;
 pub mod relief_channels;
 pub mod relief_lattice;
+pub mod rough;
 pub mod runoff;
 pub mod shape;
 pub mod shelf;

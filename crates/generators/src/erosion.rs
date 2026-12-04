@@ -402,6 +402,11 @@ impl ErosionField<'_> {
         );
         f.layer = Some((layer, sea_level_m));
         f.halo = Some(Arc::new(crate::water_halo::WaterHalo::sea_only()));
+        // SPIKE-150: the roughness lever enters the keys while it is on (the field of E1 is unchanged while it is off).
+        let rough = crate::rough::switches();
+        if !rough.is_off() {
+            f.inputs = hash_u64s(0x726f_7567, &[f.inputs, rough.identity()]);
+        }
         Ok(f)
     }
 
@@ -483,6 +488,7 @@ impl ErosionField<'_> {
             lo.abs().max(hi.abs())
         });
         layer
+            + crate::rough::switches().max_move_m()
             + match &self.relief_channels {
                 None => today,
                 // `m + k (e - m) + k detail = (1 - k) m + k (e + detail)`: with `|e + detail|` inside `today` and `k`, `m` inside the channels' planet range, `|1 - k| m + k today`.
@@ -704,7 +710,7 @@ impl ErosionField<'_> {
                             plain + w * (smoothed - plain)
                         }
                     };
-                    base + fade * change
+                    base + fade * change + self.rough_term(dir, e)
                 }
                 Err(e) => {
                     self.fail_text(&e);
@@ -712,6 +718,67 @@ impl ErosionField<'_> {
                 }
             },
         }
+    }
+
+    /// SPIKE-150: the roughness pass at `dir` (E2): grooves cut into the ground, steered by the gradient of the shown surface `B + L_smooth`, weighted by slope, curvature, hardness, climate, the coast
+    /// fade and the water halo ([`crate::rough`]). 0 while the lever is off. The reads go through the field's own source, not a batch's.
+    fn rough_term(&self, dir: Vec3, e: f64) -> f64 {
+        let rough = crate::rough::switches();
+        if rough.is_off() {
+            return 0.0;
+        }
+        let Some((layer, sea)) = &self.layer else { return 0.0 };
+        let fade = crate::erosion_layer::coast_fade(e, *sea);
+        if fade <= 0.0 {
+            return 0.0;
+        }
+        let delta = crate::rough::STEP_M / self.radius_m;
+        let surf = |d: Vec3| -> f64 {
+            let b = self.base_via_c(&self.src, d, false);
+            let ch = match layer.change_smoothed(d) {
+                Ok(c) => c,
+                Err(m) => {
+                    self.fail_text(&m);
+                    f64::NAN
+                }
+            };
+            b + crate::erosion_layer::coast_fade(b, *sea) * ch
+        };
+        let here = surf(dir);
+        let mut g = Vec3::new(0.0, 0.0, 0.0);
+        for a in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)] {
+            let t = a - dir * a.dot(dir);
+            let rise = surf((dir + t * delta).normalized()) - surf((dir - t * delta).normalized());
+            g = g + t * (rise / (2.0 * delta));
+        }
+        let norm = g.length();
+        let slope = norm / self.radius_m;
+        let sw = crate::rough::slope_weight(slope);
+        if sw <= 0.0 || !norm.is_finite() {
+            return 0.0;
+        }
+        let wh = self.halo_weight(dir);
+        if wh <= 0.0 || wh.is_nan() {
+            return 0.0;
+        }
+        let up = g * (1.0 / norm);
+        let across = dir.cross(up).normalized();
+        let (ep, em) = (surf((dir + across * delta).normalized()), surf((dir - across * delta).normalized()));
+        let wc = crate::rough::curvature_weight((ep + em - 2.0 * here) / (2.0 * delta * self.radius_m * slope));
+        let hard = if rough.hard {
+            self.src.class_source().map_or(1.0, |b| crate::rough::hardness_weight(b.lithology().hardness(dir)))
+        } else {
+            1.0
+        };
+        let clim = if rough.clim {
+            match read_direction(&self.src, &TangentWarp, dir) {
+                Ok(s) => crate::rough::climate_weight(f64::from(s.precipitation_mm), f64::from(s.temperature_c)),
+                Err(_) => 1.0,
+            }
+        } else {
+            1.0
+        };
+        -rough.amp_m * sw * wc * hard * clim * fade * wh * crate::rough::pattern(dir, self.radius_m, up)
     }
 
     /// The weight of the smoothed read at `dir` (GEN-205). For tests.
@@ -1065,7 +1132,9 @@ impl HeightField for ErosionField<'_> {
                 (l + p.iter().cloned().fold(f64::INFINITY, f64::min), h + p.iter().cloned().fold(f64::NEG_INFINITY, f64::max))
             }
         };
-        ((l - pad(l)).max(global.0), (h + pad(h)).min(global.1))
+        // SPIKE-150: the roughness lever moves a height by at most its largest amplitude
+        let m = crate::rough::switches().max_move_m();
+        ((l - pad(l) - m).max(global.0), (h + pad(h) + m).min(global.1))
     }
 }
 
