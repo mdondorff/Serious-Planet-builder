@@ -495,6 +495,16 @@ pub trait HeightField: Send + Sync {
     fn water_cull_level(&self) -> Option<f64> {
         None
     }
+    /// The water level the frustum cut keeps in view for the tile whose cap has the centre direction `centre` and the angular radius `angular_radius` (REND-071): the level
+    /// of the sea, and a lake's level where the tile lies in the lake's neighbourhood, the highest of them. A lake's water stands above its bed up to the lake's level, so a
+    /// tile whose bed lies under the view's lower edge can still have water in view. The default is [`water_cull_level`](HeightField::water_cull_level).
+    fn water_cull_level_at(&self, _centre: Vec3, _angular_radius: f64) -> Option<f64> {
+        self.water_cull_level()
+    }
+    /// What [`water_cull_level_at`](HeightField::water_cull_level_at) depends on besides the field's inputs (the lakes a field names): the node selection's cached tile volumes are keyed by it (REND-071). 0: nothing.
+    fn water_cull_key(&self) -> u64 {
+        0
+    }
 }
 
 /// The reference generator ([`height_at`]) with a seed.
@@ -828,6 +838,12 @@ impl<T: HeightField + ?Sized> HeightField for Box<T> {
     }
     fn water_cull_level(&self) -> Option<f64> {
         (**self).water_cull_level()
+    }
+    fn water_cull_level_at(&self, centre: Vec3, angular_radius: f64) -> Option<f64> {
+        (**self).water_cull_level_at(centre, angular_radius)
+    }
+    fn water_cull_key(&self) -> u64 {
+        (**self).water_cull_key()
     }
 }
 /// A height generator (CON-06): it reads the definition only through a [`GenContext`] and returns the pure field it

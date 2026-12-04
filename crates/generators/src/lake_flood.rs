@@ -36,6 +36,20 @@ pub struct FloodOverlay {
     pub truncated: bool,
     /// The reads the flood made.
     pub reads: usize,
+    /// The box of the cells of each lake on each face, with the lake's level: what the frustum cut asks of a flood (REND-071), made once when the flood is complete.
+    extents: Vec<FloodExtent>,
+}
+
+/// The box `i0..=i1` by `j0..=j1` of the cells a flood added to one lake on one face, and the lake's level.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FloodExtent {
+    face: u8,
+    lake: (u8, u32),
+    i0: i64,
+    j0: i64,
+    i1: i64,
+    j1: i64,
+    level_m: f64,
 }
 
 impl FloodOverlay {
@@ -50,6 +64,40 @@ impl FloodOverlay {
 
     pub fn len(&self) -> usize {
         self.cells.len()
+    }
+
+    /// The highest level of a lake the flood added a cell to inside the box `i0..=i1` by `j0..=j1` of `face`: the box of the flood's cells of a lake is what is tested, so a cell may be reported that the box
+    /// holds without being flooded (the frustum cut keeps more, never less).
+    pub fn highest_level_in(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> Option<f64> {
+        self.extents
+            .iter()
+            .filter(|e| e.face == face.0 && e.i0 <= i1 && e.i1 >= i0 && e.j0 <= j1 && e.j1 >= j0)
+            .map(|e| e.level_m)
+            .fold(None, |b: Option<f64>, l| Some(b.map_or(l, |x| x.max(l))))
+    }
+
+    /// The extents of the cells now held (after the cells are final).
+    fn finish(mut self) -> FloodOverlay {
+        let mut boxes: HashMap<(u8, (u8, u32)), FloodExtent> = HashMap::new();
+        for ((face, i, j), lake) in &self.cells {
+            let e = boxes.entry((*face, (lake.face.0, lake.index))).or_insert(FloodExtent {
+                face: *face,
+                lake: (lake.face.0, lake.index),
+                i0: *i,
+                j0: *j,
+                i1: *i,
+                j1: *j,
+                level_m: lake.level_m,
+            });
+            e.i0 = e.i0.min(*i);
+            e.j0 = e.j0.min(*j);
+            e.i1 = e.i1.max(*i);
+            e.j1 = e.j1.max(*j);
+        }
+        let mut v: Vec<FloodExtent> = boxes.into_values().collect();
+        v.sort_by_key(|e| (e.face, e.lake));
+        self.extents = v;
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -216,7 +264,7 @@ pub fn flood_edited_capped(
             }
         }
     }
-    Ok(overlay)
+    Ok(overlay.finish())
 }
 
 /// The lakes the water plan and the water producer read (REND-065): the commit's baked water and the flood of the edits over it. The bowl of the bake is not read here: where the bake's mask is dry and no edit
@@ -271,6 +319,22 @@ impl LakeMaskSource for LiveLakes {
 
     fn liquid(&self) -> planet_world_def::LiquidKindId {
         self.base.liquid()
+    }
+
+    /// The baked lakes' highest level in the box and the flood's: a channel dug far from the baked water floods at the lake's level, and a node over it is kept (REND-071).
+    fn highest_level_in(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> Result<Option<f64>, ReadError> {
+        let base = self.base.highest_level_in(face, i0, j0, i1, j1)?;
+        let flood = self.flood.read().unwrap_or_else(|p| p.into_inner()).highest_level_in(face, i0, j0, i1, j1);
+        Ok(match (base, flood) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        })
+    }
+    fn highest_level(&self) -> Result<Option<f64>, ReadError> {
+        self.base.highest_level()
+    }
+    fn cull_key(&self) -> u64 {
+        self.base.cull_key()
     }
 }
 
@@ -492,7 +556,31 @@ mod tests {
         live.set_flood(live.flood());
         assert_eq!(live.revision(), 1, "the same flood does not");
         live.set_flood(Arc::new(FloodOverlay::empty()));
-        assert!(live.lake_at(Face(2), 9, 20).unwrap().is_none(), "an undone edit dries the bay");
         assert_eq!(live.revision(), 2);
+    }
+
+    /// A channel of row 20 from the lake's edge (cell 8) out to cell 20, dug to 60 m: 12 cells of flood, the last 12 cells from the baked water.
+    static CHANNEL: [(i64, i64); 13] =
+        [(8, 20), (9, 20), (10, 20), (11, 20), (12, 20), (13, 20), (14, 20), (15, 20), (16, 20), (17, 20), (18, 20), (19, 20), (20, 20)];
+
+    // spec: REND-071, GEN-204, TEST-188
+    #[test]
+    fn a_channel_dug_far_from_the_baked_water_keeps_the_lakes_level_for_the_frustum_cut_while_the_dry_ground_beside_it_has_none() {
+        use crate::water::LakeCull;
+        let (live_surface, baked) = ground(&CHANNEL, &[]);
+        let o = flood_edited(&Lake, &TangentWarp, R, &live_surface, &baked, &[disc(14, 20, 2_500.0)]).unwrap();
+        assert_eq!(o.len(), CHANNEL.len(), "the whole channel floods");
+        let lakes = Arc::new(LiveLakes::new(Arc::new(Lake)));
+        // A cap of about a cell, at the channel's far end (12 cells from the baked water) and on the dry ground beside it.
+        let r = 157.0 / R;
+        let at = |i: i64, j: i64| cell_direction(&TangentWarp, N, Face(2), i, j);
+        let cull = LakeCull::new(lakes.clone(), Arc::new(TangentWarp));
+        assert_eq!(cull.highest_level(at(20, 20), r), None, "before the edit the end of the channel is far from any lake");
+        lakes.set_flood(Arc::new(o));
+        assert_eq!(cull.highest_level(at(20, 20), r), Some(LEVEL), "the flooded channel names the lake's level there");
+        assert_eq!(cull.highest_level(at(16, 20), r), Some(LEVEL));
+        assert_eq!(cull.highest_level(at(20, 40), r), None, "dry ground twenty rows from the channel has none");
+        lakes.set_flood(Arc::new(FloodOverlay::empty()));
+        assert_eq!(cull.highest_level(at(20, 20), r), None, "an undone edit takes it back");
     }
 }

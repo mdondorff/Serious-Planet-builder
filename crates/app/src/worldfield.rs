@@ -12,7 +12,7 @@ use planet_cache::global_store::{GlobalWorld, StoreSource};
 use planet_cache::meshpack::TileSpec;
 use planet_core::cube::TangentWarp;
 use planet_core::{Face, TileId};
-use planet_generators::chain::{field_chain_erosion, CoupledLensField, NoBake, OwnedBake, OwnedOcean};
+use planet_generators::chain::{field_chain_lakes, CoupledLensField, NoBake, OwnedBake, OwnedOcean};
 use planet_generators::coupled::CoupledLens;
 use planet_generators::global::{GlobalCoarseGenerator, GlobalSample, LatticeSource, ReadError};
 use planet_generators::height::{HeightField, IMPLEMENTATION_ID as REFERENCE_ID};
@@ -1502,7 +1502,14 @@ impl WorldTerrain {
     pub fn field(&self) -> Result<Box<dyn HeightField + '_>, String> {
         let started = std::time::Instant::now();
         let def = self.definition();
-        let built = field_chain_erosion(self.kind, &def, self.src.as_ref(), self.bake_key, self.bound_water, self.erosion.as_ref());
+        // The frustum cut keeps the water of the lakes in view (REND-071): the viewer's lakes name their levels to the water-level bound.
+        let lakes = self.lakes.as_ref().map(|l| {
+            planet_generators::water::LakeCull::new(
+                l.clone() as Arc<dyn planet_generators::lake_water::LakeMaskSource + Send + Sync>,
+                Arc::new(planet_core::cube::TangentWarp),
+            )
+        });
+        let built = field_chain_lakes(self.kind, &def, self.src.as_ref(), self.bake_key, self.bound_water, self.erosion.as_ref(), lakes);
         // The lens over the whole chain (GEN-043); while the run is not ready the field is the plain one.
         let built = match (self.coupled_lens(), self.coupled.standing()) {
             (Some(lens), Standing::Ready(maps, _)) => {

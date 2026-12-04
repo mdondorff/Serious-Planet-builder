@@ -176,3 +176,81 @@ fn a_field_that_does_not_say_so_is_not_monotone_and_a_stage_over_one_is_not_eith
     let stage = stage_over(Arc::new(Plain), items_near(dir(1.0, 0.2, 0.1)));
     assert!(!stage.bounds_monotone(), "a stage says yes only over a base that does");
 }
+
+/// Lakes as discs on a 256-cell grid: every cell whose centre lies within the disc's angle is the disc's lake; the box query reads every cell (a source that answers exactly).
+struct Discs {
+    discs: Vec<(Vec3, f64, f64)>,
+}
+
+const LAKE_CELLS: i64 = 256;
+
+impl planet_generators::lake_water::LakeMaskSource for Discs {
+    fn cells(&self) -> usize {
+        LAKE_CELLS as usize
+    }
+    fn lake_at(
+        &self,
+        face: planet_core::Face,
+        i: i64,
+        j: i64,
+    ) -> Result<Option<planet_generators::lake_water::LakeCell>, planet_generators::global::ReadError> {
+        let d = planet_generators::lake_flood::cell_direction(&TangentWarp, LAKE_CELLS, face, i, j);
+        let best =
+            self.discs.iter().enumerate().filter(|(_, (c, r, _))| angle_between(*c, d) <= *r).max_by(|a, b| a.1 .2.total_cmp(&b.1 .2));
+        Ok(best.map(|(k, (_, _, level))| planet_generators::lake_water::LakeCell { face, index: k as u32, level_m: *level }))
+    }
+    fn highest_level_in(
+        &self,
+        face: planet_core::Face,
+        i0: i64,
+        j0: i64,
+        i1: i64,
+        j1: i64,
+    ) -> Result<Option<f64>, planet_generators::global::ReadError> {
+        let mut best: Option<f64> = None;
+        for j in j0.max(0)..=j1.min(LAKE_CELLS - 1) {
+            for i in i0.max(0)..=i1.min(LAKE_CELLS - 1) {
+                if let Some(c) = self.lake_at(face, i, j)? {
+                    best = Some(best.map_or(c.level_m, |b| b.max(c.level_m)));
+                }
+            }
+        }
+        Ok(best)
+    }
+}
+
+// spec: LOD-012, REND-071
+#[test]
+fn the_water_cull_level_of_a_field_with_lakes_nests_in_the_cap_like_the_bounds_do() {
+    // Lakes of several levels near the anchor, and the sea at 0 m; the caps run from a tenth of a cell to far beyond the lookup's reach.
+    let anchor = dir(0.3, 0.8, 0.5);
+    let discs = vec![
+        (anchor, 0.004, 120.0),
+        (around(anchor, 1.0, 0.03), 0.006, 310.0),
+        (around(anchor, 4.0, 0.2), 0.01, 40.0),
+        (dir(1.0, 0.02, 0.02), 0.01, 900.0),
+    ];
+    let cull = planet_generators::water::LakeCull::new(Arc::new(Discs { discs }), Arc::new(TangentWarp));
+    let base = Reference(7);
+    let field = planet_generators::water::WaterBounded::borrowed(&base, 0.0).with_lakes(cull);
+    let mut rng = SplitMix64(11);
+    let (mut worst, mut at) = (0.0f64, String::new());
+    let (mut lakes_seen, mut sea_seen) = (0, 0);
+    for _ in 0..400 {
+        let theta = libm::pow(10.0, -4.0 + 4.0 * rng.next_f64());
+        let c = around(anchor, rng.next_f64() * std::f64::consts::TAU, 0.3 * rng.next_f64() * rng.next_f64());
+        let inner = theta * rng.next_f64();
+        let d = (theta - inner) * rng.next_f64();
+        let c2 = around(c, rng.next_f64() * std::f64::consts::TAU, d);
+        let (outer_level, inner_level) = (field.water_cull_level_at(c, theta), field.water_cull_level_at(c2, inner));
+        let ex = inner_level.unwrap_or(f64::NEG_INFINITY) - outer_level.unwrap_or(f64::NEG_INFINITY);
+        lakes_seen += usize::from(outer_level.is_some_and(|l| l > 0.0));
+        sea_seen += usize::from(outer_level == Some(0.0));
+        if ex > worst {
+            worst = ex;
+            at = format!("outer {c:?} {theta:e} -> {outer_level:?}, inner {c2:?} {inner:e} -> {inner_level:?}");
+        }
+    }
+    assert!(worst <= 0.0, "an inner cap's cull level exceeds its outer cap's by {worst} m: {at}");
+    assert!(lakes_seen > 20 && sea_seen > 20, "the caps meet lakes ({lakes_seen}) and open ground ({sea_seen})");
+}

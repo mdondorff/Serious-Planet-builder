@@ -36,6 +36,8 @@ pub struct CommitLakes {
     tables: [Vec<Lake>; 6],
     masks: Mutex<Masks>,
     capacity: usize,
+    /// The highest lake level of each tile's water mask, kept once read (REND-071: the frustum cut asks for it per tile every frame; a tile with no lake water holds `None`).
+    levels: Mutex<HashMap<PassTile, Option<f64>>>,
     /// The liquid of the lakes: the sea's (REND-065); the water of the Earth table until [`CommitLakes::with_liquid`].
     liquid: planet_world_def::LiquidKindId,
 }
@@ -68,6 +70,7 @@ impl CommitLakes {
             tables,
             masks: Mutex::new((HashMap::new(), VecDeque::new())),
             capacity: capacity.max(1),
+            levels: Mutex::new(HashMap::new()),
             liquid: planet_world_def::LiquidKindId::WATER,
         })
     }
@@ -97,6 +100,34 @@ impl CommitLakes {
     /// `None` when the commit does not hold the tile or the tile has no lake.
     pub fn bowl(&self, id: PassTile) -> Result<Mask, String> {
         Ok(self.entry(id)?.map(|e| e.1.unwrap_or(e.0)))
+    }
+
+    /// The highest level of the lakes with water in tile `id` (`None` for a tile with no lake water or one the commit does not hold), read from the mask once.
+    pub fn tile_highest_level(&self, id: PassTile) -> Result<Option<f64>, String> {
+        if let Some(l) = self.levels.lock().expect("level lock").get(&id) {
+            return Ok(*l);
+        }
+        let best = match self.mask(id)? {
+            None => None,
+            Some(mask) => {
+                let mut ids: Vec<u64> = mask.iter().copied().filter(|l| *l != NO_LAKE).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                let mut best: Option<f64> = None;
+                for lake in ids {
+                    let (_, _, level) = self.find(id.face, lake).ok_or_else(|| {
+                        format!(
+                            "L tile {}/{}/{} of commit {:016x} marks a cell as lake {lake:016x}, which no basin table of the commit lists",
+                            id.face.0, id.ti, id.tj, self.commit.id
+                        )
+                    })?;
+                    best = Some(best.map_or(level, |b| b.max(level)));
+                }
+                best
+            }
+        };
+        self.levels.lock().expect("level lock").insert(id, best);
+        Ok(best)
     }
 
     fn entry(&self, id: PassTile) -> Result<Entry, String> {
@@ -211,5 +242,29 @@ impl LakeMaskSource for CommitLakes {
     }
     fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         self.bowl_cell(face, i, j).map(|c| c.map(|(_, l)| l)).map_err(ReadError::Source)
+    }
+    fn highest_level(&self) -> Result<Option<f64>, ReadError> {
+        Ok(self.tables.iter().flatten().map(|l| l.level_m).fold(None, |b: Option<f64>, l| Some(b.map_or(l, |x| x.max(l)))))
+    }
+    fn cull_key(&self) -> u64 {
+        self.commit.id
+    }
+    fn highest_level_in(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> Result<Option<f64>, ReadError> {
+        let g = &self.spec.grid;
+        let (n, t) = (g.cells as i64, g.tile as i64);
+        let (i0, j0, i1, j1) = (i0.max(0), j0.max(0), i1.min(n - 1), j1.min(n - 1));
+        if i0 > i1 || j0 > j1 {
+            return Ok(None);
+        }
+        let mut best: Option<f64> = None;
+        for tj in j0 / t..=j1 / t {
+            for ti in i0 / t..=i1 / t {
+                let id = PassTile { face, ti: ti as u32, tj: tj as u32 };
+                if let Some(l) = self.tile_highest_level(id).map_err(ReadError::Source)? {
+                    best = Some(best.map_or(l, |b| b.max(l)));
+                }
+            }
+        }
+        Ok(best)
     }
 }
