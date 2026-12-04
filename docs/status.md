@@ -3,6 +3,7 @@
 Forward state only (owner, 2026-10-16): open owner items, the current queue's open items, the current unanswered stop report, tracked items and quarantines. History goes to the log (`cargo xtask log`). When a change is archived the coder deletes its queue item's text (the log line is the record); when the architect answers a stop report it deletes it. A Tracked entry has at most 3 lines; a finished one is deleted (ADR 0075). Cap: 15 KB. Earlier states: git history (the M4 and M6 snapshots were deleted in #1683, owner, 2026-11-27). M8 closed 2026-10-30: `docs/archive/M8/M8-report.md`. New requirement IDs, ADR and SPIKE numbers are reserved through the lead (ADR 0120).
 
 ## Waiting for the owner
+- **S-Erosion-7 looks**: E4's flight (lanes digest `look-S-Erosion-7-E4.md`, dry-run passed 2026-12-04); E3's replay of frame-25415 (`look-S-Erosion-7-e3-shore/fix/`); ADR 0133 (E1, #1822) after its challenge fixes.
 - **Your flight on the fly1126 stores** (optional; lanes digest `flight-playbook-fly1126-2026-11-27.md`; stores and stills in `C:/DEV/SeriousPlanetData/flights/fly1126/`).
 - **A new global store for the default world, seed 14**: every store on disk is refused by its keys; E1 ran on the in-memory production base (VIEW-069). Its format waits for ADR 0117, which is still proposed.
 
@@ -13,11 +14,11 @@ S-Erosion-6 closed 2026-12-04 (owner; `docs/archive/S-Erosion-6/`, the report th
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | e3p's smoothed read to main (OpenSpec change) | explorer |
-| E2 | the roughness pass on a spike over E1 | explorer |
-| E3 | lake shores without the node sawtooth | crusader |
-| E4 | day-1 attribution of TEST-183's rim cells, then the fix at that stage | spikes |
-| E5 | the additive 300 km belt spine on a spike | spikes after E4 |
+| E1 | #1822: the challenge fixes of ADR 0133 (rims kept plain, the sea margin named an estimate), then the owner's acceptance | explorer |
+| E2 | round 1 weak (8 m nearly invisible, 16 m ripple): the record as parked (park cell) | explorer |
+| E3 | done (#1826, ADR 0134 accepted by the lead); the owner's look at the replay | crusader |
+| E4 | done (#1823); the owner's flight | spikes |
+| E5 | round 1: the additive range spine (D2 = look only) | spikes |
 
 ## Tracked
 - **Near-limit `planet-cache` `class_source_store::the_class_source_is_part_of_every_key_and_the_legacy_keys_are_untouched`** (2026-12-03, crusader E5 prepush): 180 s kill under other lanes' load, 82.6 s alone. Each further hit adds to the count, no limit change.
