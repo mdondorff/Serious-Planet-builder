@@ -45,7 +45,7 @@ pub trait LakeMaskSource: Sync {
     }
     /// The lake whose bowl holds local cell `(i, j)` of `face` under the live surface `surface` (`B + L`, edits included; a unit direction to metres), the one of `token` (REND-065): a source that reads the surface
     /// answers the bowl's water AND the cells of the bowl that stand under the lake's level and are 4-connected to its water through such cells; the default is [`LakeMaskSource::bowl_at`]. `token` names the
-    /// surface (it differs after every change of the surface: the definition's item revision), so an answer memoised under one token is never read under another.
+    /// surface (it differs after every change of the surface: the definition's item revision; 0 for a surface that never changes), so an answer memoised under one token is never read under another.
     fn bowl_under(
         &self,
         _map: &dyn FaceMapping,

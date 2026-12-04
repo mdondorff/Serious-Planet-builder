@@ -300,16 +300,27 @@ fn a_bowl_cell_under_the_live_surface_that_joins_the_lake_is_wet_through_the_rea
     // A hill raised over one bowl cell above the level (the 27391 case): the cell is dry, the others are unchanged.
     let mut raised = (*w.definition()).clone();
     raised.put_item_spec(BodyId::PLANET, stamp(1, bowl_a, 600.0, 900.0)).unwrap();
+    let r0 = w.flood_revision();
     w.set_definition(Arc::new(raised.clone())).unwrap();
+    // The plan keeps its answers until the revision moves (`forget_answers`): an edit that holds cells of the bowl moves it though nothing is flooded.
+    let r1 = w.flood_revision();
+    assert_ne!(r1, r0, "an edit over a bowl moves the revision though it floods nothing");
     assert_eq!(water_at(&w, bowl_a), None, "a bowl cell the edit raised above the level is dry");
     assert_eq!(water_at(&w, bowl_b), Some(level), "the other cells of the bowl are unchanged");
     assert_eq!(water_at(&w, p), Some(level));
     // A world that opens with the hill gives the lakes of the edited one (CON-29), and taking the hill back gives the bowl cell back.
-    let opened = WorldTerrain::open(raised, RES).unwrap().with_lake_masks(Arc::new(source()));
+    let opened = WorldTerrain::open(raised.clone(), RES).unwrap().with_lake_masks(Arc::new(source()));
     for k in 0..24 {
         let d = offset(p, f64::from(k) * 311.0 - 3_600.0, f64::from(k) * 137.0 - 1_500.0);
         assert_eq!(water_at(&opened, d), water_at(&w, d), "a fresh world and an edited one give the same lakes at probe {k}");
     }
+    // The same item with another amount (the same anchor and reach) is another surface: the revision moves again.
+    let mut weaker = raised.clone();
+    weaker.put_item_spec(BodyId::PLANET, stamp(1, bowl_a, 600.0, 500.0)).unwrap();
+    w.set_definition(Arc::new(weaker)).unwrap();
+    let r2 = w.flood_revision();
+    assert_ne!(r2, r1, "an item changed in place moves the revision");
     w.set_definition(Arc::new(WorldDefinition::single_planet(R, 5))).unwrap();
+    assert_ne!(w.flood_revision(), r2, "taking the last item away moves it too, though no cell was flooded");
     assert_eq!(water_at(&w, bowl_a), Some(level), "an undone edit gives the bowl cell back");
 }

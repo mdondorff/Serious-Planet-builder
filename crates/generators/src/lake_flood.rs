@@ -78,6 +78,15 @@ impl FloodOverlay {
             .fold(None, |b: Option<f64>, l| Some(b.map_or(l, |x| x.max(l))))
     }
 
+    /// This flood with the revision of the definition mixed into its bowl stamp when an edit holds a cell of a bowl: an item changed in place (the same anchor and reach, another amount) moves the stamp too, so a
+    /// caller that keeps answers read under the live surface asks again (`LiveLakes::set_flood`). A flood no edit's bowl touches keeps stamp 0.
+    pub fn with_definition_revision(mut self, revision: u64) -> FloodOverlay {
+        if self.bowl_stamp != 0 {
+            self.bowl_stamp = planet_core::hash::hash_u64s(0x0062_6f78, &[self.bowl_stamp, revision]) | 1;
+        }
+        self
+    }
+
     /// The extents of the cells now held (after the cells are final).
     fn finish(mut self) -> FloodOverlay {
         let mut boxes: HashMap<(u8, (u8, u32)), FloodExtent> = HashMap::new();
@@ -213,7 +222,8 @@ pub fn flood_edited_capped(
     let mut candidates: Vec<(Key, LakeCell)> = Vec::new();
     // The discs whose box holds a cell of a lake's bowl that is not baked water: an edit there may cut or join the bowl's connected cells (`LiveLakes::bowl_under`), whatever the flood.
     let mut touches_bowl = vec![false; discs.len()];
-    'scan: for &(f, i0, i1, j0, j1, di) in &boxes {
+    let mut bowl_dry: HashSet<Key> = HashSet::new();
+    'scan: for &(f, i0, i1, j0, j1, _) in &boxes {
         for j in j0..=j1 {
             for i in i0..=i1 {
                 if !scanned.insert((f, i, j)) {
@@ -225,8 +235,8 @@ pub fn flood_edited_capped(
                     break 'scan;
                 }
                 let Some(lake) = base.lake_at(Face(f), i, j)? else {
-                    if !touches_bowl[di] && base.bowl_at(Face(f), i, j)?.is_some() {
-                        touches_bowl[di] = true;
+                    if base.bowl_at(Face(f), i, j)?.is_some() {
+                        bowl_dry.insert((f, i, j));
                     }
                     continue;
                 };
@@ -238,6 +248,16 @@ pub fn flood_edited_capped(
                     }
                 }
             }
+        }
+    }
+    // Every disc whose box holds a bowl cell is marked, also one a disc before it already scanned (the stamp does not depend on the discs' order); a scan that stopped at its read cap saw no cell of the
+    // discs after it, so every disc counts as touching (the stamp keeps more, never less).
+    if overlay.truncated {
+        touches_bowl.fill(true);
+    }
+    for &(f, i0, i1, j0, j1, di) in &boxes {
+        if !touches_bowl[di] {
+            touches_bowl[di] = (j0..=j1).any(|j| (i0..=i1).any(|i| bowl_dry.contains(&(f, i, j))));
         }
     }
     candidates.sort_by(|a, b| {
@@ -273,13 +293,15 @@ pub fn flood_edited_capped(
             }
         }
     }
-    // The stamp of the edits that touch a bowl, in the discs' order (CON-14): it moves when such an edit moves or changes.
-    let stamp: Vec<u64> = discs
+    // The stamp of the edits that touch a bowl, the discs sorted (the same for the discs in any order, CON-14): it moves when such an edit moves or changes its reach.
+    let mut touching: Vec<[u64; 4]> = discs
         .iter()
         .zip(&touches_bowl)
         .filter(|(_, t)| **t)
-        .flat_map(|(d, _)| [d.dir.x.to_bits(), d.dir.y.to_bits(), d.dir.z.to_bits(), d.reach_m.to_bits()])
+        .map(|(d, _)| [d.dir.x.to_bits(), d.dir.y.to_bits(), d.dir.z.to_bits(), d.reach_m.to_bits()])
         .collect();
+    touching.sort_unstable();
+    let stamp: Vec<u64> = touching.into_iter().flatten().collect();
     overlay.bowl_stamp = if stamp.is_empty() { 0 } else { planet_core::hash::hash_u64s(0x0062_6f77, &stamp) | 1 };
     Ok(overlay.finish())
 }
@@ -459,8 +481,9 @@ impl LakeMaskSource for LiveLakes {
         if !(surface(cell_direction(map, n, face, i, j)) < lake.level_m) {
             return Ok(None);
         }
-        let flood = self.flood();
+        // The revision is read before the flood: a `set_flood` between the two reads leaves the answers under the old revision with the new flood, and the next call drops them.
         let revision = self.revision();
+        let flood = self.flood();
         let mut memo = self.memo.lock().unwrap_or_else(|p| p.into_inner());
         if memo.revision != revision {
             memo.cells.clear();
@@ -922,6 +945,125 @@ mod tests {
                 assert_eq!(wet(&shared, &s, 1, i, j), wet_part, "cap {cap}, one source, asked at ({i}, {j})");
             }
         }
+    }
+
+    /// A lake whose baked water is the cells of face 2 within `water_r` radians of `p` (the middle of the face's `+i` edge) and whose bowl is every cell of every face within `bowl_r` of it.
+    struct Belt {
+        p: Vec3,
+        water_r: f64,
+        bowl_r: f64,
+    }
+    impl Belt {
+        fn angle(&self, face: Face, i: i64, j: i64) -> f64 {
+            cell_direction(&TangentWarp, N, face, i, j).angle_to(self.p)
+        }
+    }
+    impl LakeMaskSource for Belt {
+        fn cells(&self) -> usize {
+            N as usize
+        }
+        fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok((face == Face(2) && (0..N).contains(&i) && (0..N).contains(&j) && self.angle(face, i, j) < self.water_r)
+                .then_some(LakeCell { face: Face(2), index: 0, level_m: LEVEL }))
+        }
+        fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok(((0..N).contains(&i) && (0..N).contains(&j) && self.angle(face, i, j) < self.bowl_r).then_some(LakeCell { face: Face(2), index: 0, level_m: LEVEL }))
+        }
+    }
+
+    // spec: REND-065, GEN-207, TEST-194
+    #[test]
+    fn a_bowl_joins_the_water_across_the_edge_of_a_cube_face_and_a_ridge_across_the_band_cuts_it_off() {
+        let p = planet_core::cube::face_to_direction(&TangentWarp, Face(2), 1.0, 0.0);
+        let lake = || LiveLakes::new(Arc::new(Belt { p, water_r: 0.06, bowl_r: 0.18 }));
+        let belt = Belt { p, water_r: 0.06, bowl_r: 0.18 };
+        // The surface is 60 m under the level in the bowl and 50 m in the water; `ridge` raises the band between 0.065 and 0.11 radians of `p` to 150 m.
+        let ground = |ridge: bool| {
+            move |d: Vec3| {
+                let a = d.angle_to(p);
+                if ridge && (0.065..0.11).contains(&a) {
+                    150.0
+                } else if a < 0.06 {
+                    50.0
+                } else {
+                    60.0
+                }
+            }
+        };
+        // The cells of the other faces whose centre lies 0.12 to 0.16 radians from `p`: beyond the face's edge, in the bowl, away from the water of face 2.
+        let across: Vec<(Face, i64, i64)> = (0..6u8)
+            .filter(|&f| f != 2)
+            .flat_map(|f| (0..N).flat_map(move |j| (0..N).map(move |i| (Face(f), i, j))))
+            .filter(|&(f, i, j)| (0.12..0.16).contains(&belt.angle(f, i, j)))
+            .collect();
+        assert!(across.len() > 15, "the bowl reaches cells of the neighbouring face: {}", across.len());
+        let (open, ridged) = (ground(false), ground(true));
+        let (a, b) = (lake(), lake());
+        for &(f, i, j) in &across {
+            assert!(a.bowl_under(&TangentWarp, f, i, j, &open, 1).unwrap().is_some(), "cell ({i}, {j}) of {f:?} joins the water of face 2 across the edge");
+            assert!(b.bowl_under(&TangentWarp, f, i, j, &ridged, 2).unwrap().is_none(), "cell ({i}, {j}) of {f:?} is cut off by the ridge");
+        }
+    }
+
+    // spec: REND-065, GEN-207, TEST-194
+    #[test]
+    fn a_bowl_cell_joins_the_water_through_a_flooded_cell_and_does_not_without_the_flood() {
+        // The baked water is the cells i < 8 of face 2; the bowl only the cells 16 to 23; a channel of the cells 8 to 15 of row 20 is dug (60 m on the live surface, 150 m baked), the bowl cells stand at 60 m.
+        struct Detached;
+        impl LakeMaskSource for Detached {
+            fn cells(&self) -> usize {
+                N as usize
+            }
+            fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+                Lake.lake_at(face, i, j)
+            }
+            fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+                Ok((face == Face(2) && (0..N).contains(&j) && (16..24).contains(&i)).then_some(LakeCell { face: Face(2), index: 0, level_m: LEVEL }))
+            }
+        }
+        let baked = |d: Vec3| {
+            let (i, _) = cell_of(d);
+            if i < 8 {
+                50.0
+            } else if (16..24).contains(&i) {
+                60.0
+            } else {
+                150.0
+            }
+        };
+        let live = |d: Vec3| {
+            let (i, j) = cell_of(d);
+            if (8..16).contains(&i) && j == 20 {
+                60.0
+            } else {
+                baked(d)
+            }
+        };
+        let flooded = LiveLakes::new(Arc::new(Detached));
+        flooded.set_flood(Arc::new(flood_edited(&Detached, &TangentWarp, R, &live, &baked, &[disc(12, 20, 1_500.0)]).unwrap()));
+        assert!(flooded.lake_at(Face(2), 15, 20).unwrap().is_some() && flooded.lake_at(Face(2), 16, 20).unwrap().is_none(), "the channel is flooded up to the bowl");
+        assert!(wet(&flooded, &live, 1, 18, 20), "a bowl cell beside the flooded channel joins the water through it");
+        assert!(wet(&flooded, &live, 1, 23, 21), "and so does the rest of that part of the bowl");
+        let alone = LiveLakes::new(Arc::new(Detached));
+        assert!(!wet(&alone, &live, 1, 18, 20), "without the flood the same cells are a pocket the bowl holds apart from the water");
+    }
+
+    // spec: REND-065, GEN-207, TEST-194, CON-14
+    #[test]
+    fn the_stamp_of_the_edits_that_touch_a_bowl_is_the_same_for_the_discs_in_any_order_and_for_overlapping_boxes() {
+        let (l, b) = ground(&[], &[]);
+        let (d1, d2) = (disc(12, 40, 400.0), disc(14, 40, 400.0)); // overlapping boxes, both over cells of the bowl
+        let ab = flood_edited(&BowlLake, &TangentWarp, R, &l, &b, &[d1, d2]).unwrap();
+        let ba = flood_edited(&BowlLake, &TangentWarp, R, &l, &b, &[d2, d1]).unwrap();
+        assert_ne!(ab.bowl_stamp, 0, "the discs hold cells of the bowl");
+        assert_eq!(ab.bowl_stamp, ba.bowl_stamp, "the discs' order does not change the stamp");
+        let only_second = flood_edited(&BowlLake, &TangentWarp, R, &l, &b, &[disc(50, 40, 300.0), d2]).unwrap();
+        let only_second_alone = flood_edited(&BowlLake, &TangentWarp, R, &l, &b, &[d2]).unwrap();
+        assert_eq!(only_second.bowl_stamp, only_second_alone.bowl_stamp, "a disc far from every bowl does not enter it, one over a bowl does, whichever disc scanned the cells first");
+        // The definition's revision moves it: an item changed in place (the same anchor and reach) is a new revision.
+        assert_ne!(ab.clone().with_definition_revision(1).bowl_stamp, ab.clone().with_definition_revision(2).bowl_stamp);
+        let none = flood_edited(&BowlLake, &TangentWarp, R, &l, &b, &[disc(50, 40, 300.0)]).unwrap();
+        assert_eq!(none.with_definition_revision(7).bowl_stamp, 0, "a flood no bowl touches keeps stamp 0");
     }
 
     // spec: REND-065, GEN-207, TEST-194

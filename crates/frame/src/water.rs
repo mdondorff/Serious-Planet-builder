@@ -425,7 +425,7 @@ pub struct WaterTileCache {
     pub no_minimum: u64,
     /// The extent and the lowest terrain bound of the tiles the cut has looked at (pure functions of the tile and the height field).
     extents: HashMap<TileId, (TileExtent, Option<f64>)>,
-    /// The lake masks of the tiles (REND-065), by tile, node size and body: a pure function of those and the lake source (one source a cache: the viewer's world sets it once). `None`: no sample of the tile is the lake's.
+    /// The lake masks of the tiles (REND-065), by tile, node size and body: a function of those, the lake source (one source a cache: the viewer's world sets it once) and, for a source that reads its bowl under the live surface, that surface: `forget` and `forget_answers` drop them when it changes. `None`: no sample of the tile is the lake's.
     masks: HashMap<(TileId, u32, u64), LakeMaskMemo>,
     /// The lake each tile lies in by the source's `bowl_at` (REND-065; the viewer's source answers its water there, the baked cells and the flood, GEN-204), for a tile with no baked wet sample: a pure function of the tile and the lake source.
     bowl_tiles: HashMap<TileId, Option<WaterSample>>,

@@ -851,9 +851,8 @@ impl WorldTerrain {
             .map(|(dir, reach_m)| FloodDisc { dir, reach_m })
             .collect();
         if discs.is_empty() {
-            if !lakes.flood().is_empty() {
-                lakes.set_flood(Arc::new(FloodOverlay::empty()));
-            }
+            // The last item taken away: the flood is empty and so is its bowl stamp; `set_flood` moves the revision when either differed (a raised hill that flooded nothing touched a bowl).
+            lakes.set_flood(Arc::new(FloodOverlay::empty()));
             return Ok(());
         }
         let field = self.field()?;
@@ -868,7 +867,7 @@ impl WorldTerrain {
                 overlay.reads
             );
         }
-        lakes.set_flood(Arc::new(overlay));
+        lakes.set_flood(Arc::new(overlay.with_definition_revision(def.revision())));
         Ok(())
     }
 

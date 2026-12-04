@@ -10,7 +10,8 @@ Detail:
 - without a surface the bowl is the water (`bowl_at`: the baked cells and the flood); `bowl_under` takes the surface and its token (the definition's revision), so an answer kept under one token is never read under another; the answers are dropped when the flood's revision moves
 - the search is a breadth-first walk from the asked cell through cells of the same lake's bowl (or its water) whose surface is under the level, in the order (-1, 0), (1, 0), (0, -1), (0, 1); it stops at the lake's water (baked or flooded), at `BOWL_SEARCH_CAP` visited cells (wet) or when the part is exhausted (dry); every cell it visits shares the answer and is kept
 - an isolated depression of the bowl, a pocket under the level that no cell under the level joins to the water, is dry: the foam-edged pockets of frame-27391 stay away; a part of the bowl an edit cut off (a ridge raised across it) is dry and the undone edit gives it back
-- the revision of `LiveLakes` also moves for an edit whose reach holds a cell of a bowl that is not baked water (`FloodOverlay::bowl_stamp`), whether or not a cell floods, so the water plan forgets its answers when an edit may cut or join a bowl
+- `BOWL_SEARCH_CAP` is 65,536 cells (2^16); the answers are kept for the four latest surfaces (`BOWL_MEMO_TOKENS`)
+- the revision of `LiveLakes` also moves for an edit whose reach holds a cell of a bowl that is not baked water (`FloodOverlay::bowl_stamp`: the touching discs sorted, mixed with the definition's revision so an item changed in place counts), whether or not a cell floods, and when the last such edit is taken away, so the water plan forgets its answers when an edit may cut or join a bowl
 - the producer, the plan's bowl tiles and the nodes' lake masks read the bowl through `bowl_under` under the frame's field; E1's halo reads the baked source only
 
 #### Scenario: Joined and cut off
