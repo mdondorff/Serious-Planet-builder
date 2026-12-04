@@ -1,1 +1,0 @@
-- 2026-12-03 E5 live lake shores (REND-065, TEST-185): the lake's bowl (water, ring, basin above the level, dry shore margin) in the L tile's water section (L codec 4, codec 3 still read); the water plan reads and plans the bowl and forgets an edit's tiles, so a dug bay floods and a raised island dries; the wet mask, rivers and TEST-183 rims are unchanged.

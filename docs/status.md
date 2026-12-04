@@ -8,16 +8,16 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-03)
-S-Erosion-5 closed 2026-12-02 (owner; `docs/archive/S-Erosion-5/`, the report there): E1, E2 done, E3 parked after 2 rounds, E4 not run; D2 keep-off, D3 no. S-Erosion-6 is open (owner, 2026-12-02): O3 runtime upscalers on main's bakes, O7 and O5 on main: `docs/milestones/S-Erosion-6.md`.
+## Queue (2026-12-04)
+S-Erosion-6 closed 2026-12-04 (owner; `docs/archive/S-Erosion-6/`, the report there): E1, E2 parked; E3 promoted (e3p, ported in the next sprint); E4 done (#1803, #1817); E5 done (#1808, #1818); S1, S2 done. S-Erosion-7 is open (owner, 2026-12-04): `docs/milestones/S-Erosion-7.md`.
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | 2 rounds used; out of the flight (round 2's sub-tile read leaves ledges on slopes) | lead |
-| E2 | look-pending: 2 rounds; sanity bars hold; bar 7 (102 m peak) raised against main (hills x4, coast x6) | lead |
-| E3 | flown 2026-12-08: e3p and e3r2-fast from the pinned spike build 685a6d5fb (`lanes/digest/look-S-Erosion-6-flight.md`) | lead |
-| E4 | look-pending: #1803 merged (GEN-203, TEST-184); the owner's flight 2026-12-08 | lead |
-| E5 | look-pending: #1808 merged (codec 4, codec-3 reader; CPU water = the bowl); flight 2026-12-08 | lead |
+| E1 | e3p's smoothed read to main (OpenSpec change) | explorer |
+| E2 | the roughness pass on a spike over E1 | explorer |
+| E3 | lake shores without the node sawtooth | crusader |
+| E4 | day-1 attribution of TEST-183's rim cells, then the fix at that stage | spikes |
+| E5 | the additive 300 km belt spine on a spike | spikes after E4 |
 
 ## Tracked
 - **Near-limit `planet-cache` `class_source_store::the_class_source_is_part_of_every_key_and_the_legacy_keys_are_untouched`** (2026-12-03, crusader E5 prepush): 180 s kill under other lanes' load, 82.6 s alone. Each further hit adds to the count, no limit change.

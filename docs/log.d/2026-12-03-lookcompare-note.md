@@ -1,1 +1,0 @@
-- 2026-12-03 S1 look-compare: every still names its variant (`--note "<name> - <what>"` to capture-stills; BUILD-085).
