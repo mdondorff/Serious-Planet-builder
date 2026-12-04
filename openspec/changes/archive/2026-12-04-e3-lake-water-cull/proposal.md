@@ -13,7 +13,7 @@ The owner's frame-25415 showed the water of a lake cut along node-aligned edges 
 - Specs: REND-071 and TEST-188 added; LOD-012 gains a scenario.
 - Code: `crates/generators/src/{height,water,lake_water,lake_flood,chain,stamp}.rs`, `crates/cache/src/lake_read.rs`, `crates/frame/src/lod.rs`, `crates/app/src/{worldfield,multiregion,editscale}.rs`.
 - Plans: a camera over a lake plans a few more nodes (the tiles whose bed lies under the view and whose water lies in it); a world with no lake plans as before.
-- Known limits: a flood's box is tested, not its cells (the cut keeps more, never less); a lake with no baked water in a mask tile and no flood there names no level (such a tile has no lake node either); a read error keeps more: the cap takes the source's highest level and the error is printed once.
+- Known limits: a flood's box is tested, not its cells (the cut keeps more, never less); a lake with no baked water in a mask tile and no flood there names no level (such a tile has no lake node either); a read error keeps more: the field names water up to its greatest height for that cap and the error is printed once.
 - Performance: the selection asks the cut level once per tile volume (cached with it); `CommitLakes` reads a mask tile once for its level; no measurement (a perf window is the lead's call).
 
 Expected golden changes:

@@ -13,7 +13,7 @@ Source: ADR 0053 point 3 (now the sentence on the water level in ATMO-016); the 
 1. A field names the water level the frustum cut keeps per tile: `HeightField::water_cull_level_at(centre, angular_radius)`, by default `water_cull_level()`. The volume of a tile whose terrain lies below that level reaches up to it, for the frustum test only.
 2. The viewer's world names the highest of the sea's level and the levels of the lakes that have water within the cap (`LakeMaskSource::highest_level_in`, `LakeCull`). A cap of 0.05 rad or more takes the highest level of any lake of the source, so the level nests with the cap (LOD-012).
 3. The baked lakes answer per mask tile from a memo read once; the live flood (GEN-204) answers from the box of its cells of each lake, so a node over a channel dug far from the baked water is kept.
-4. The selection cache is keyed by the lakes' identity (`HeightField::water_cull_key`: the commit's id and the live flood's revision), so its tile volumes are dropped when the flooded cells change. A read error keeps more (the cap takes the source's highest level).
+4. The selection cache is keyed by the lakes' identity (`HeightField::water_cull_key`: the commit's id and the live flood's revision), so its tile volumes are dropped when the flooded cells change. A read error keeps more (water up to the field's greatest height for that cap).
 
 ## Consequences
 - ADR 0053 point 3 stands for the sea; its single level is the floor of the per-tile level.
