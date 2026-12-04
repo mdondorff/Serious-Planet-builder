@@ -7,7 +7,7 @@ Sprint: S-Erosion-6 (2026-12-02 to 2026-12-04)   Signed off: owner, 2026-12-04 (
 | E2 | O3: learned directional read (RAISR, 3DEP 1 m) | P | parked E2-record.md | 2 rounds; sanity bars pass; held-out gain 0.9-1.6 %; bar 7 rises (hills x4, coast x6): a sharpener of K7's steps | `S-Erosion-6/E2-record.md` |
 | E3 | O3: conditioned smoothing and creases, the shootout | P | promoted E3-record.md (e3p; the port is S-Erosion-7's) | sanity bars pass; bar 7 7.3 / 5.5 / 11.5 / 9.9 against main's 39 / 14 / 80 / 19; the owner's flight (2026-12-03): e3p the pick, "in essence just blurring main" | `S-Erosion-6/E3-record.md` |
 | E4 | O7: tight LOD height bounds | X | done 2026-12-04 (#1803, #1817, merged on the owner's word) | bars met; the owner's flight found gentle ground held back; the follow-up widened the tight paths: 0 held back on the owner's poses (replay rule) | - |
-| E5 | O5: live-editable lake shores | X | carried S-Erosion-7 | #1808 merged (codec C, owner); the owner's flight found edits outside the bowl dry and a sea-level tint; the follow-up #1818 floods through edited cells and tints by the lake (the owner's bay and channel flood, replay rule), its merge waits for the owner's `/bless` of one water golden | - |
+| E5 | O5: live-editable lake shores | X | done 2026-12-04 (#1808, #1818) | codec C (owner); the owner's flight found edits outside the bowl dry and a sea-level tint; the follow-up #1818 floods through edited cells and tints by the lake (the owner's bay and channel flood, replay rule); one water golden blessed by the owner | - |
 - Side track: S1 done (#1809, variant labels on look-compare stills); S2 done (#1816, the viewer debug overlay with label and build).
 - Named limits: e3p's 6 m creases barely show (the S-Erosion-7 roughness pass); frame-27391's straight baked shore cut and frame-25415's sawtooth (the 32 x 32 node mask) predate E4 and E5 and stay parking items; E5's codec 4 still writes unread bowl rows (dropped with O8's schema).
 
@@ -32,7 +32,7 @@ Sprint: S-Erosion-6 (2026-12-02 to 2026-12-04)   Signed off: owner, 2026-12-04 (
 | Records for every closed P row | all | 3 of 3 | 1 of 1 |
 | Planned against used lane-days | - | planned about 12; used about 12 in two and a half days | 5 against 3 |
 | Merged or run work `plan` did not see | 0 | 0 | 0 |
-- PRs merged in the sprint: 20 (#1798-#1817; 5 code: #1803, #1808, #1809, #1816, #1817; 15 docs and spike), 0 reverted.
+- PRs merged in the sprint: 21 (#1798-#1818; 6 code: #1803, #1808, #1809, #1816, #1817, #1818; 15 docs and spike), 0 reverted.
 - Sources: the sprint file, `cargo xtask plan`, the lanes' outboxes, `gh pr list`, the flight sheet `look-S-Erosion-6-flight.md`.
 
 ## What the lead would change

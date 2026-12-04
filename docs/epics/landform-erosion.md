@@ -19,7 +19,7 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 | O2 | 814 m de-faceting: no pyramids or 45-degree valleys | the C1 upsampling and K5's diffusion-free D8 stamp 814 m pyramids and ribs | bake-side: C2 upsampling, K5 isotropic diffusion, 2-receiver D-infinity; calibrated facet and angle metrics (TEST-155) pass; 10 km relief within 10 % in the mountains, 0.85-1.15 of main in the lowlands; the owner's look | dropped (infeasible in this epic; main's erosion kept) |
 | O3 | 102 m gullies without pixel steps | K7's D8 cuts 1-cell staircases with levees (frame 24270) | a runtime decode of main's `L` (no re-bake): no 102 m square steps at 400 m-1 km in the owner's flight | open |
 | O4 | 300 km belt variance keeping the base's detail | belt height repeats at 300 km | an additive range spine breaks the repetition, close-up features kept | open |
-| O5 | Live-editable lake shores | REND-065's frozen wet mask leaves dug bays dry | a bowl mask to the rim and shore wake-up: islands and bays update live | open |
+| O5 | Live-editable lake shores | REND-065's frozen wet mask leaves dug bays dry | a bowl mask to the rim and shore wake-up: islands and bays update live | done (S-Erosion-6) |
 | O6 | Flat dry bowls, rim notches, fake `z <= 0` seas | K5's fill and breach | no inland sub-sea outlet, flat dry lake or sharp rim cut | open |
 | O7 | Tight LOD bounds | the 408 m `L` and pin intervals and the `B + L` sum cap gentle ground | no unedited held-back tile on the 4-region flight | done (S-Erosion-6) |
 | O8 | Store schema, edit model, planet sign-off | disk stores are stale | schema final, edit ADR updated, 12 GB bake, 20-minute flight signed | open |
@@ -36,4 +36,4 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 - 2026-12-01 | S-Erosion-5 | O2 and O3 coupled on B + L; 12-02: E3 parked, nothing ported; O3 next as a runtime decode (owner)
 - 2026-12-02 | S-Erosion-6 | opened on O3 (runtime upscalers on main's bakes), O7 and O5; O3 stays open on a loss (owner)
 - 2026-12-03 | S-Erosion-6 | O2 dropped: infeasible in this epic, main's erosion kept; O3 look pick e3p (owner)
-- 2026-12-04 | S-Erosion-6 | O7 done (#1817); O3 open, e3p to port; O5 open, the flood carried (owner)
+- 2026-12-04 | S-Erosion-6 | O7 done (#1817); O5 done (#1818); O3 open, e3p to port (owner)

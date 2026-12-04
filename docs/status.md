@@ -9,11 +9,7 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-04)
-S-Erosion-6 closed 2026-12-04 (owner; `docs/archive/S-Erosion-6/`, the report there): E1, E2 parked; E3 promoted (e3p, ported in the next sprint); E4 done (#1803, #1817); E5 carried (#1818 waits for the owner's `/bless`); S1, S2 done. The next sprint's draft: lanes digest `sprints/S-Erosion-7-draft.md`, waiting for the owner's `decision: open`.
-
-| Exit | Step | Lane |
-|---|---|---|
-| E5 | #1818 (the live flood and the lake tint) merges after the owner's `/bless` of `water_class_lake_mask_stripes` | crusader |
+S-Erosion-6 closed 2026-12-04 (owner; `docs/archive/S-Erosion-6/`, the report there): E1, E2 parked; E3 promoted (e3p, ported in the next sprint); E4 done (#1803, #1817); E5 done (#1808, #1818); S1, S2 done. The next sprint: S-Erosion-7.
 
 ## Tracked
 - **Near-limit `planet-cache` `class_source_store::the_class_source_is_part_of_every_key_and_the_legacy_keys_are_untouched`** (2026-12-03, crusader E5 prepush): 180 s kill under other lanes' load, 82.6 s alone. Each further hit adds to the count, no limit change.
