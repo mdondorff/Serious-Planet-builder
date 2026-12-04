@@ -22,7 +22,7 @@ use planet_world_def::{BodyId, ItemSpec, WorldDefinition};
 const R: f64 = 6_371_000.0;
 const RES: u32 = 128;
 /// The lake grid: 65,536 cells a face edge, about 153 m a cell.
-const N: i64 = 65_536;
+const N: i64 = 98_304;
 /// The layer's grid: the production face of 98,304 cells, about 102 m a cell.
 const LAYER_CELLS: usize = 98_304;
 

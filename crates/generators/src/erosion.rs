@@ -440,8 +440,18 @@ impl ErosionField<'_> {
     /// This field with the halo `halo` (GEN-205): the baked lakes the smoothed read fades back to the plain one around, and the memo of the weights the fields built over the same halo share. A field
     /// with the layer on has the sea alone until this is called. A halo with lakes enters the keys; one without leaves them as the sea alone has them. An error naming the problem where the layer is off.
     pub fn with_water_halo(mut self, halo: Arc<crate::water_halo::WaterHalo>) -> Result<Self, String> {
-        if self.layer.is_none() {
+        let Some((layer, _)) = &self.layer else {
             return Err("the water halo belongs to the erosion layer: call with_layer first".into());
+        };
+        // the halo reads the lake mask at the layer's cells (GEN-205): one grid, or a one-cell line of water could cover no cell centre
+        if let Some(l) = halo.lakes() {
+            if l.cells() != layer.cells() {
+                return Err(format!(
+                    "the lake mask has {} cells a face edge and the layer {}: the water halo reads both on one grid",
+                    l.cells(),
+                    layer.cells()
+                ));
+            }
         }
         // the lakes enter the key only where the halo is read: a plain field ignores it, and one halo with no lakes is the sea alone
         self.halo_key = if !self.smooth_read {
@@ -899,12 +909,22 @@ impl ErosionField<'_> {
             let m = lakes.cells() as i64;
             let (lf, s, t) = planet_core::cube::direction_to_face(&TangentWarp, centre);
             let cell = |u: f64| (((u + 1.0) * 0.5 * m as f64) as i64).clamp(0, m - 1);
-            match lakes.lake_at(lf, cell(s), cell(t)) {
-                Ok(Some(_)) => return Some(true),
-                Ok(None) => {}
-                Err(e) => {
-                    self.fail(&e);
-                    return None;
+            let (ci, cj) = (cell(s), cell(t));
+            // wet: the cell is lake water, or a cell of a lake's bowl, or the rim of a bowl (a cell with a bowl cell among its 8 neighbours): the baked data the K7 floor of the rim lives in (GEN-206)
+            // (the mask and the layer share their grid, `with_water_halo`); a source with no bowl answers the water for the bowl, so the rim is the shore ring
+            if matches!(lakes.lake_at(lf, ci, cj), Ok(Some(_))) {
+                return Some(true);
+            }
+            for dj in -1..=1i64 {
+                for di in -1..=1i64 {
+                    match lakes.bowl_at(lf, ci + di, cj + dj) {
+                        Ok(Some(_)) => return Some(true),
+                        Ok(None) => {}
+                        Err(e) => {
+                            self.fail(&e);
+                            return None;
+                        }
+                    }
                 }
             }
         }

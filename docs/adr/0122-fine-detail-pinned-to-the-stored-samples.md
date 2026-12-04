@@ -20,4 +20,3 @@ Source: SPIKE-113 (#1471, #1474); explorer's commit-base probe (#135, 2026-11-13
 - Point 2 depends on the line placement at read time (REND-067); until it lands, point 1 ships alone.
 - Lit goldens over the layer move; they go through golden-review as a declared change.
 
-Maintained: 2026-12-04, links: the amendment of point 1 by ADR 0133 (S-Erosion-7 E1).
