@@ -180,7 +180,8 @@ mod tests {
         })
         .unwrap();
         assert!(dry.iter().all(|w| *w == 1.0) && dry.len() == 1024);
-        assert_eq!(calls.get(), (32 + 14) * (32 + 14), "each cell of the window is asked once");
+        let side = (BLOCK_CELLS + 2 * HALO_SEARCH_CELLS) as usize;
+        assert_eq!(calls.get(), side * side, "each cell of the window is asked once");
         let lake = |i: i64, j: i64| (70..=74).contains(&i) && (100..=104).contains(&j);
         let w = block_weights(64, 96, &mut |i, j| Some(lake(i, j))).unwrap();
         for b in 0..32i64 {
