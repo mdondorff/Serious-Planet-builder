@@ -181,3 +181,8 @@ Scope: generators (spike gates)
 ## 2026-12-03 Plan height bounds outlive an edit
 Scope: frame water plan (REND-065)
 - An edit may change tiles not resident to be named: `forget_heights` drops all bounds. Obsolete when the memo keys by field revision.
+
+## 2026-12-05 A floor that freezes its start surface builds ledges
+Scope: GEN-206 (K7 lake rim floors)
+- Version 1 started a floored cell at max(surface, floor) and fixed it through every stage: where the floor did not bind it still held the start surface while K7 carved its neighbours, a band of one to three cells up to 53 m high (frame-1675). TEST-183's gate (no rim cell under its level) could not see it; only the owner's flight did.
+- A floor binds after the pass (max of K7's result and the floor); a bound on a surface needs a read of how far it lifts, not only of what stands under it.

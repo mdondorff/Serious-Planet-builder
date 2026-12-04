@@ -697,9 +697,9 @@ pub fn k7_tile(
     k7_tile_floored(g, id, base, regional, channels, p, threads, &|_, _| None)
 }
 
-/// [`k7_tile`] with floors (GEN-206, lake rims): `floor(i, j)` answers, for a cell of the face's local grid, the lowest height K7 may leave there, or `None`. A floored cell starts at the greater of `B` plus the
-/// regional change and its floor, and is fixed for every stage (it is neither lowered nor raised by the carve's breach and sweeps, the thermal pass, the deposition sweep or the pit spreading, as a channel cell is, GEN-176): the cells
-/// upstream of it carve down to just above it. A pure function of the cell makes the result of the core independent of the tile layout (CON-30). With no floor the result is [`k7_tile`]'s, bit for bit.
+/// [`k7_tile`] with floors (GEN-206, lake rims): `floor(i, j)` answers, for a cell of the face's local grid, the lowest height K7 may leave there, or `None`. K7 runs as [`k7_tile`] does, the rim carved as any
+/// cell is, and the floor binds at the end: a floored cell whose result is under its floor is raised to it, one at or above it is K7's, bit for bit. The floor changes no stage, no cell off the floored ones and
+/// no floored cell above it; a channel cell keeps the burn's cut. A pure function of the cell and K7's result makes the core independent of the tile layout (CON-30). With no floor the result is [`k7_tile`]'s, bit for bit.
 #[allow(clippy::too_many_arguments)]
 pub fn k7_tile_floored(
     g: &TileGrid,
@@ -722,19 +722,11 @@ pub fn k7_tile_floored(
     let dr = sample_window(g, id, regional, threads);
     let mut z: Vec<f64> = b.iter().zip(&dr).map(|(b, c)| b + c).collect();
     drop(dr);
-    // The floored cells (GEN-206): the start surface lifted to the floor; they are fixed below, with the channel cells.
+    // The floors (GEN-206) of the window's cells: they bind after the pass, nothing before it reads them.
     let (wn, tt, hh) = (g.window(), g.tile as i64, g.halo as i64);
     let origin0 = (i64::from(id.ti) * tt - hh, i64::from(id.tj) * tt - hh);
-    let mut floored = vec![false; z.len()];
-    for (c, zc) in z.iter_mut().enumerate() {
-        if let Some(f) = floor(origin0.0 + (c % wn) as i64, origin0.1 + (c / wn) as i64) {
-            assert!(f.is_finite(), "a floor is a finite height");
-            floored[c] = true;
-            if *zc < f {
-                *zc = f;
-            }
-        }
-    }
+    let floors: Vec<Option<f64>> = (0..z.len()).map(|c| floor(origin0.0 + (c % wn) as i64, origin0.1 + (c / wn) as i64)).collect();
+    assert!(floors.iter().flatten().all(|f| f.is_finite()), "a floor is a finite height");
     let eps = q.carve.epsilon;
     let stats = |z: &[f64]| pit_stats_with(&grid, z, q.sea_level, eps, q.pit_min_m, g.halo, p.canonical_flood);
     let mut pits = vec![("base + regional change", stats(&z))];
@@ -755,9 +747,6 @@ pub fn k7_tile_floored(
     let burn_mask: Vec<bool> = z.iter().zip(&z_start).map(|(a, b)| a != b).collect();
     // The channel cells are fixed for every stage after the burn that is not the final pass (GEN-176): the cells the burn lowered and the cells of the lines in the window.
     let mut fixed = burn_mask.clone();
-    for (f, &fl) in fixed.iter_mut().zip(&floored) {
-        *f |= fl;
-    }
     for ch in channels {
         for (x, y) in line_cells(ch) {
             if x >= origin.0 && y >= origin.1 && x < origin.0 + w as i64 && y < origin.1 + w as i64 {
@@ -797,6 +786,15 @@ pub fn k7_tile_floored(
     let final_pass = final_channel_pass(&mut z, w, origin, channels, q.sea_level, g.dx() * g.dx(), g.halo);
     sediment.eroded += final_pass.removed_m3;
     sediment.exported += final_pass.removed_m3;
+    // The floors bind (GEN-206): a floored cell under its floor is raised to it; K7's result elsewhere and above the floors is untouched. A channel cell (the cells the burn lowered and the cells of the lines,
+    // `fixed` now) keeps the burn's cut: a river that enters a lake through its rim is not dammed (rivers on; the river mouth of TEST-183's split).
+    for ((zc, f), &channel) in z.iter_mut().zip(&floors).zip(&fixed) {
+        if let (Some(f), false) = (f, channel) {
+            if *zc < *f {
+                *zc = *f;
+            }
+        }
+    }
     pits.push(("the whole pass", stats(&z)));
     // The stage probe (GEN-161) reads the finished window: off by default, read only.
     super::probe::emit(super::probe::Stage::K7 { face: id.face.0, ti: id.ti, tj: id.tj }, |s| {
