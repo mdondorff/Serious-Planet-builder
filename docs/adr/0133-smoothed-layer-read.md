@@ -18,6 +18,7 @@ Source: S-Erosion-6 D3 (owner, 2026-12-03: C+, e3p to main); SPIKE-149 (`spikes/
 ## Consequences
 - Every height tile over a layer re-keys through the specs' read and halo versions; lit goldens over the layer move as a declared change (ADR 0017).
 - Gates and tests that verify the stored `B + L` read the plain surface; the viewer reads the smoothed one away from water.
+- The wet test that places the transition at the sea is an estimate checked by a tier-A and a bench falsifier (GEN-205, TEST-189), not a bound: a wet cell it misses would draw smoothed ground under water.
 - Roughness the smoothing removes is for a separate bounded pass, not for the 102 m grid.
 
 ## Licences of adopted code or techniques

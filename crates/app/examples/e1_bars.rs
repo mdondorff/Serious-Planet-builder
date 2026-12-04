@@ -200,4 +200,36 @@ fn main() {
             by_distance.iter().take(4).map(|(n, d)| (*n, (d * 1000.0).round() / 1000.0)).collect::<Vec<_>>()
         );
     }
+    // the falsifier of the wet estimate (GEN-205, TEST-189): over the whole region, samples that are wet by a direct read (the plain surface at or under the sea, or a lake cell of the baked mask) and have a smoothed
+    // height that is not the plain one, i.e. a halo weight over 0 under water; it must be 0
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let probe: Vec<(Vec3, i64, i64)> = (0..524_288)
+        .map(|_| {
+            let (x, y) = (x0 as f64 + next() * (x1 - x0) as f64, y0 as f64 + next() * (y1 - y0) as f64);
+            (dir_of(face, n, x, y), x.floor() as i64, y.floor() as i64)
+        })
+        .collect();
+    let dirs: Vec<Vec3> = probe.iter().map(|(d, _, _)| *d).collect();
+    let hp = plain.heights_threaded_until(&dirs, &|| false, &threads);
+    drop(plain);
+    world.set_plain_read(false);
+    let smooth = world.field().expect("the smoothed height field");
+    let hs = smooth.heights_threaded_until(&dirs, &|| false, &threads);
+    let (mut wet, mut moved, mut sea_wet) = (0usize, 0usize, 0usize);
+    for (((_, ci, cj), s), p) in probe.iter().zip(&hs).zip(&hp) {
+        let lake = world.lake_masks().is_some_and(|l| matches!(l.lake_at(face, *ci, *cj), Ok(Some(_))));
+        let sea = *p <= 0.0;
+        if sea || lake {
+            wet += 1;
+            sea_wet += usize::from(sea);
+            moved += usize::from(s.to_bits() != p.to_bits());
+        }
+    }
+    println!("falsifier: {} random samples over the region, {wet} wet by a direct read ({sea_wet} at the sea, the rest lake cells), {moved} of them with a halo weight over 0 (smoothed height not the plain one): must be 0", probe.len());
 }
