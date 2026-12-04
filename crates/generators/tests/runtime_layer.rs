@@ -1460,12 +1460,34 @@ impl LakeMaskSource for SquareLake {
     fn identity(&self) -> u64 {
         hash_u64s(0x5141_4c4b, &[u64::from(self.face.0), self.i0 as u64, self.j0 as u64, self.i1 as u64, self.j1 as u64])
     }
+    fn lake_free_box(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> bool {
+        // only a source that says so certifies (the trait's default is no)
+        face != self.face || i1 < self.i0 || i0 > self.i1 || j1 < self.j0 || j0 > self.j1
+    }
+}
+
+/// A source of the same lake that does not certify anything (the trait's default for `lake_free_box`).
+struct UncertifiedLake(SquareLake);
+
+impl LakeMaskSource for UncertifiedLake {
+    fn cells(&self) -> usize {
+        self.0.cells()
+    }
+    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        self.0.lake_at(face, i, j)
+    }
+    fn identity(&self) -> u64 {
+        self.0.identity()
+    }
 }
 
 /// A lake mask that cannot be read.
 struct BrokenLake;
 
 impl LakeMaskSource for BrokenLake {
+    fn identity(&self) -> u64 {
+        0 // a source with no identity (a test source)
+    }
     fn cells(&self) -> usize {
         LAYER_CELLS
     }
@@ -1947,4 +1969,125 @@ fn with_the_relief_channels_on_the_height_on_the_sea_is_still_the_plain_reads() 
     assert!(shores >= 3 && wet > 150, "the bench has shores to read ({shores} places, {wet} wet samples)");
     assert_eq!(off, 0, "delta_h is 0 on wet ground at the sea with the relief channels on ({off} of {wet} wet samples differ)");
     assert!(smooth.error().is_none());
+}
+
+/// A layer at the production face geometry of noise of `amp` metres.
+fn production_layer(amp: f64) -> Arc<ErosionLayer> {
+    Arc::new(
+        ErosionLayer::new(Arc::new(NoisyProduction {
+            grid: TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R },
+            amp,
+            held: Default::default(),
+        }))
+        .unwrap(),
+    )
+}
+
+/// The bench grid with every elevation set to one height: a plain (the base is smooth, its slope 0).
+struct Plain<'a>(&'a GridSource<'a>, f32);
+
+impl LatticeSource for Plain<'_> {
+    fn res(&self) -> u32 {
+        self.0.res()
+    }
+    fn at(&self, f: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
+        let mut s = self.0.at(f, i, j)?;
+        s.elevation_m = self.1;
+        Ok(s)
+    }
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn a_dry_coastal_plain_above_the_sea_weighs_1_whatever_the_sea_level_is() {
+    // F1 of the review of #1822: the wet margin is the field's own pinned detail below the ground (about 10 m on flat ground at the coast), not the old terrain's 60 m over land, so a plain 30 m or more above the sea
+    // is dry and smoothed, at a sea of 0 and at one of -200 m; a plain at the sea is wet (weight 0). The layer's cell noise (+-6 m) is not the ground's slope.
+    let g = grid();
+    let inner = GridSource(&g);
+    for sea in [0.0f64, -200.0] {
+        for (above, want) in [(40.0f64, 1.0f64), (30.0, 1.0), (0.0, 0.0), (-20.0, 0.0)] {
+            let src = Plain(&inner, (sea + above) as f32);
+            let f = plain(&src, true).with_layer(production_layer(6.0), sea).unwrap();
+            let mut rng = SplitMix64(2060);
+            for _ in 0..40 {
+                let d = random_dir(&mut rng);
+                assert_eq!(f.halo_weight_at(d), want, "sea {sea}, a plain {above} m above it");
+            }
+            assert!(f.error().is_none());
+        }
+    }
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn the_keys_of_a_plain_field_do_not_follow_the_halo_or_the_order_of_the_calls() {
+    // F3 of the review of #1822: a plain field ignores the halo, so every order of the calls gives one key; a smoothed field's key follows the lakes
+    let g = grid();
+    let src = GridSource(&g);
+    let l = layer(1.0, 3);
+    let lake = Arc::new(SquareLake { face: Face(1), i0: 100, j0: 100, i1: 109, j1: 109 });
+    let halo = || Arc::new(WaterHalo::new(Some(lake.clone())));
+    let base = || plain(&src, true).with_layer(l.clone(), NO_SEA_M).unwrap();
+    let a = base().with_water_halo(halo()).unwrap().with_plain_read();
+    let b = base().with_plain_read();
+    let c = base().with_plain_read().with_water_halo(halo()).unwrap();
+    assert_eq!(a.inputs_hash(), b.inputs_hash(), "halo then plain read is the plain read");
+    assert_eq!(c.inputs_hash(), b.inputs_hash(), "plain read then halo is the plain read");
+    let smooth_with = base().with_water_halo(halo()).unwrap();
+    assert_ne!(smooth_with.inputs_hash(), b.inputs_hash(), "the smoothed read is not the plain read");
+    assert_ne!(smooth_with.inputs_hash(), base().inputs_hash(), "the lakes are in the smoothed read's key");
+    assert_eq!(
+        base().inputs_hash(),
+        base().with_water_halo(Arc::new(WaterHalo::sea_only())).unwrap().inputs_hash(),
+        "the sea alone is the default"
+    );
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn a_block_far_above_the_sea_with_no_lake_is_settled_by_the_certificate_and_weighs_1_without_the_window_s_reads() {
+    // F5 of the review of #1822: a cold block of highland used to cost the window's 44 x 44 wet tests (a base read and a layer read each); with no lake near and the ground well above the sea it costs one bounds query
+    let g = grid();
+    let src = GridSource(&g);
+    let f = |lake: Option<Arc<dyn LakeMaskSource + Send + Sync>>| {
+        let halo = Arc::new(WaterHalo::new(lake));
+        let field = plain(&src, true).with_layer(production_layer(6.0), 0.0).unwrap().with_water_halo(halo.clone()).unwrap();
+        (field, halo)
+    };
+    let far: Arc<dyn LakeMaskSource + Send + Sync> = Arc::new(SquareLake { face: Face(5), i0: 100, j0: 100, i1: 109, j1: 109 });
+    let uncertified: Arc<dyn LakeMaskSource + Send + Sync> =
+        Arc::new(UncertifiedLake(SquareLake { face: Face(5), i0: 100, j0: 100, i1: 109, j1: 109 }));
+    let (certified, halo_c) = f(Some(far));
+    let (blind, halo_b) = f(Some(uncertified));
+    let (sea_only, halo_s) = f(None);
+    let mut rng = SplitMix64(2061);
+    let mut places = 0;
+    for _ in 0..2_000_000 {
+        let d = random_dir(&mut rng);
+        let (face, _, _) = planet_core::cube::direction_to_face(&TangentWarp, d);
+        if face == Face(5) || certified.base_elevation(d) < 600.0 {
+            continue;
+        }
+        places += 1;
+        let (a, b, c) = (certified.halo_weight_at(d), blind.halo_weight_at(d), sea_only.halo_weight_at(d));
+        assert_eq!((a, b, c), (1.0, 1.0, 1.0), "a highland place far from water weighs 1 with and without the certificate");
+        if places == 8 {
+            break;
+        }
+    }
+    assert!(places >= 4, "the bench has highland ({places} places)");
+    assert_eq!(halo_c.wet_reads(), 0, "the certificate settles every block: no wet test ran");
+    assert_eq!(halo_s.wet_reads(), 0, "the sea alone certifies too");
+    assert!(halo_b.wet_reads() >= places * 40 * 40, "a source that cannot certify is read in full ({} wet tests)", halo_b.wet_reads());
+    // a shore is never certified
+    let mut rng = SplitMix64(2062);
+    for _ in 0..400_000 {
+        let d = random_dir(&mut rng);
+        if sea_only.base_elevation(d).abs() < 8.0 {
+            let before = halo_s.wet_reads();
+            let _ = sea_only.halo_weight_at(d);
+            assert!(halo_s.wet_reads() > before, "a shore block is made from the wet tests");
+            break;
+        }
+    }
 }

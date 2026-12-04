@@ -213,6 +213,24 @@ impl LakeMaskSource for CommitLakes {
     fn identity(&self) -> u64 {
         self.commit.id
     }
+
+    fn lake_free_box(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> bool {
+        let g = &self.spec.grid;
+        let (n, t) = (g.cells as i64, g.tile as i64);
+        let (i0, j0, i1, j1) = (i0.max(0), j0.max(0), i1.min(n - 1), j1.min(n - 1));
+        if i0 > i1 || j0 > j1 {
+            return true;
+        }
+        for tj in j0 / t..=j1 / t {
+            for ti in i0 / t..=i1 / t {
+                // a tile whose water section is empty has no lake; any other tile (or one that cannot be read) may
+                if !matches!(self.mask(PassTile { face, ti: ti as u32, tj: tj as u32 }), Ok(None)) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
     fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         self.bowl_cell(face, i, j).map(|c| c.map(|(_, l)| l)).map_err(ReadError::Source)
     }

@@ -1,5 +1,6 @@
 # 0122 Fine detail pinned to the stored samples and off on river lines
-Status: accepted (owner, 2026-11-13: "this reads as acceptable"; the risk is the cost per node; watch for a 100 m lattice at low sun)
+Status: accepted (owner, 2026-11-13: "this reads as acceptable"; the risk is the cost per node; watch for a 100 m lattice at low sun); point 1 amended by ADR 0133
+Maintained: 2026-12-04, status: point 1 amended by ADR 0133 (the plain read holds only on water and its shore; S-Erosion-7 E1; the owner accepts 0133).
 Date: 2026-11-13
 Source: SPIKE-113 (#1471, #1474); explorer's commit-base probe (#135, 2026-11-13); amends ADR 0098 point 2
 

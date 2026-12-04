@@ -34,6 +34,9 @@ struct Disc {
 }
 
 impl LakeMaskSource for Disc {
+    fn identity(&self) -> u64 {
+        0 // a source with no identity (a test source)
+    }
     fn cells(&self) -> usize {
         N as usize
     }

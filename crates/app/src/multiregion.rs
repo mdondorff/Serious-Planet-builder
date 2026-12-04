@@ -180,6 +180,11 @@ impl LakeMaskSource for MultiLakes {
         planet_core::hash::hash_u64s(0x6d6c_616b, &ids)
     }
 
+    fn lake_free_box(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> bool {
+        // a commit that does not hold a tile has no lake there, so the box is free where every commit says so
+        self.parts.iter().all(|p| p.lake_free_box(face, i0, j0, i1, j1))
+    }
+
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         let Some(k) = self.part(face, i, j) else { return Ok(None) };
         let cell = self.parts[k].lake_at(face, i, j)?;

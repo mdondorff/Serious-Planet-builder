@@ -258,6 +258,10 @@ impl LiveLakes {
 }
 
 impl LakeMaskSource for LiveLakes {
+    fn identity(&self) -> u64 {
+        // the baked mask's: the live flood is not part of what a halo reads (GEN-204, GEN-205)
+        self.base.identity()
+    }
     fn cells(&self) -> usize {
         self.base.cells()
     }
@@ -286,6 +290,9 @@ mod tests {
     /// Face 2, 64 cells an edge (157 m a cell on a planet of 6.4 km): the lake (index 0, level 100 m) holds the cells `i < 8`, every row.
     struct Lake;
     impl LakeMaskSource for Lake {
+        fn identity(&self) -> u64 {
+            0 // a source with no identity (a test source)
+        }
         fn cells(&self) -> usize {
             N as usize
         }
@@ -400,6 +407,9 @@ mod tests {
     /// Face 2's lake on its edge columns (the last four), and the face beyond that edge.
     struct EdgeLake;
     impl LakeMaskSource for EdgeLake {
+        fn identity(&self) -> u64 {
+            0 // a source with no identity (a test source)
+        }
         fn cells(&self) -> usize {
             N as usize
         }
@@ -437,6 +447,9 @@ mod tests {
     /// Two lakes on face 2: the lower one (index 0, 100 m) holds `i < 8`, the higher one (index 1, 120 m) the last eight columns.
     struct TwoLakes;
     impl LakeMaskSource for TwoLakes {
+        fn identity(&self) -> u64 {
+            0 // a source with no identity (a test source)
+        }
         fn cells(&self) -> usize {
             N as usize
         }

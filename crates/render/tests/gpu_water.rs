@@ -1404,6 +1404,9 @@ struct HalfLake {
 }
 
 impl planet_generators::lake_water::LakeMaskSource for HalfLake {
+    fn identity(&self) -> u64 {
+        0 // a source with no identity (a test source)
+    }
     fn cells(&self) -> usize {
         1 << 16
     }
@@ -1517,6 +1520,9 @@ impl BakedLake {
 }
 
 impl planet_generators::lake_water::LakeMaskSource for BakedLake {
+    fn identity(&self) -> u64 {
+        0 // a source with no identity (a test source)
+    }
     fn cells(&self) -> usize {
         Self::CELLS
     }

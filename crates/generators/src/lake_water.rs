@@ -47,9 +47,14 @@ pub trait LakeMaskSource: Sync {
     fn liquid(&self) -> LiquidKindId {
         LiquidKindId::WATER
     }
-    /// An identity of the mask's content (a commit's id, a hash of the commits'): 0 for a source that has none (a test source). The keys of a field whose water halo reads the mask follow it (GEN-205).
-    fn identity(&self) -> u64 {
-        0
+    /// An identity of the mask's content (a commit's id, a hash of the commits'; 0 only for a source that has none, a test source). Every source answers it, with no default: the keys of a field whose
+    /// water halo reads the mask follow it (GEN-205), so a mask that forgot it would share a cache key with another.
+    fn identity(&self) -> u64;
+
+    /// Whether the box of cells `i0..=i1`, `j0..=j1` of `face` certainly holds no lake water (cells beyond the face are not asked about). A source that cannot tell says `false`: the answer is a certificate, never a guess
+    /// (GEN-205's dry-block certificate).
+    fn lake_free_box(&self, _face: Face, _i0: i64, _j0: i64, _i1: i64, _j1: i64) -> bool {
+        false
     }
 }
 
@@ -117,6 +122,9 @@ mod tests {
     /// A lake grid of 64 cells a face edge on face 2: the baked water is the cells `i < 8`, the bowl the cells `i < 24`; the level is 100 m.
     struct Basin;
     impl LakeMaskSource for Basin {
+        fn identity(&self) -> u64 {
+            0 // a source with no identity (a test source)
+        }
         fn cells(&self) -> usize {
             64
         }
@@ -192,6 +200,9 @@ mod tests {
 
     struct Dry(usize);
     impl LakeMaskSource for Dry {
+        fn identity(&self) -> u64 {
+            0 // a source with no identity (a test source)
+        }
         fn cells(&self) -> usize {
             self.0
         }

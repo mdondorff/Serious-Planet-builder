@@ -23,7 +23,7 @@ pub const HALO_SEARCH_CELLS: i64 = 6;
 /// Cells a side of the blocks the weights are made and kept in.
 pub const BLOCK_CELLS: i64 = 32;
 /// The version of the halo's rules (the wet test, the distances, the blocks): it enters the keys of every field that reads it.
-pub const WATER_HALO_VERSION: u32 = 1;
+pub const WATER_HALO_VERSION: u32 = 2;
 /// The most blocks a shard of the memo keeps before it starts over.
 const SHARD_BLOCKS: usize = 96;
 const SHARDS: usize = 32;
@@ -40,6 +40,8 @@ pub struct WaterHalo {
     id: u64,
     lakes: Option<Arc<dyn LakeMaskSource + Send + Sync>>,
     memo: Vec<Mutex<HashMap<Key, BlockWeights>>>,
+    /// Cells the wet test was asked about (a test's counter of the work a block costs; no value depends on it).
+    wet_reads: std::sync::atomic::AtomicU64,
 }
 
 static NEXT_HALO_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -51,7 +53,19 @@ impl WaterHalo {
             id: NEXT_HALO_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             lakes,
             memo: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            wet_reads: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+
+    /// Counts one ask of the wet test.
+    pub fn count_wet_read(&self) {
+        self.wet_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How many cells the wet test was asked about since the halo was built: 0 for blocks the dry certificate settled (a test's evidence).
+    #[doc(hidden)]
+    pub fn wet_reads(&self) -> u64 {
+        self.wet_reads.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The halo's own number: what a thread's last-block cache names it by.
