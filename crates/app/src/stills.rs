@@ -64,6 +64,8 @@ pub struct StillsConfig {
     pub anchor: Anchor,
     /// `[place] slope_table_stride`: write `slopes.txt` ([`slope_table`]) over every this-many-th cell of the coupled lattice before the poses.
     pub slope_table_stride: Option<usize>,
+    /// `[place] items_from = "FILE"`: an F9 bundle (beside the poses file or absolute) whose recorded edits are put into the world before the poses, so the stills show the owner's edited world and the lakes flood over it (REND-065).
+    pub items_from: Option<String>,
     pub poses: Vec<Pose>,
     /// `[look]`: the strength of the ground detail and curves of the ground materials that replace the look's (a sample look for the owner's review;
     /// nothing here is stored or keyed, ADR 0035).
@@ -270,7 +272,11 @@ pub fn parse_config_with(text: &str, read: &dyn Fn(&str) -> Result<String, Strin
         Some(k) if k >= 1.0 && k.fract() == 0.0 => Some(k as usize),
         Some(k) => return Err(format!("[place]: slope_table_stride {k} must be a whole number of at least 1")),
     };
-    Ok(StillsConfig { anchor, slope_table_stride, poses, look: parse_look(&root)? })
+    let items_from = place
+        .get("items_from")
+        .map(|v| v.as_str().map(str::to_string).ok_or("[place]: items_from must be the name of an F9 bundle"))
+        .transpose()?;
+    Ok(StillsConfig { anchor, slope_table_stride, items_from, poses, look: parse_look(&root)? })
 }
 
 /// The unit vector towards the sun when it stands at `local_hours` of local solar time (12 is noon) at longitude `lon_deg`, with
@@ -664,6 +670,14 @@ pub fn capture_stills(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Res
     run_stills(o, ctx, out, None, None)
 }
 
+/// The definition an F9 bundle recorded (its world and every edit put into it, `[place] items_from`) and the number of edits.
+fn definition_of_bundle(text: &str) -> Result<(planet_world_def::WorldDefinition, usize), String> {
+    let bundle = planet_frame::TerrainBundle::from_text(text)?;
+    let recorded = bundle.world.ok_or("the bundle records no world")?;
+    let def = crate::reproworld::rebuild_world(&recorded.definition_toml, &recorded.items)?;
+    Ok((def, recorded.items.len()))
+}
+
 /// The poses of `capture-stills`; with `cost` the terrain pass is timed at each settled pose in four variants (REND-044, the `shadow-cost` scene).
 fn run_stills(
     o: &Options,
@@ -690,6 +704,13 @@ fn run_stills(
     let world = Arc::new(crate::streamperf::open_world(o, false)?.with_erosion_if(o)?.bounding_water());
     if !world.has_bake() {
         return Err("the stills need a world with a bake (--store DIR, or --allow-memory-bake with --global-res N): the anchor reads the coupled run".into());
+    }
+    // The edits of an F9 bundle go into the world as the editor holds them: the definition swaps and the lakes flood over the touched ground (REND-065).
+    if let Some(name) = &config.items_from {
+        let text = std::fs::read_to_string(base.join(name)).map_err(|e| format!("items_from {name}: {e}"))?;
+        let (def, edits) = definition_of_bundle(&text).map_err(|e| format!("items_from {name}: {e}"))?;
+        world.set_definition(Arc::new(def)).map_err(|e| format!("items_from {name}: {e}"))?;
+        writeln!(out, "items: {edits} edits of {name} put into the world").map_err(err)?;
     }
     let size = o.size.unwrap_or((2560, 1440));
     let aspect = f64::from(size.0) / f64::from(size.1);
@@ -1748,6 +1769,42 @@ min_area_m2 = 1e9",
             "{label:?}"
         );
         assert!(pose_label(&up, &|_| 100.0, r, 0.0).pitch_deg < 0.0);
+    }
+
+    // spec: TEST-048, TEST-050, TEST-187
+    #[test]
+    fn a_poses_file_names_the_f9_bundle_whose_edits_go_into_the_world_and_refuses_what_cannot_give_them() {
+        let poses = |place_tail: &str| {
+            format!(
+                "[place]
+lat = 10.0
+lon = 20.0
+{place_tail}
+[[pose]]
+name = \"owner\"
+altitude_m = 100
+back_m = 0
+heading_deg = 0
+pitch_deg = 10
+sun_local_hours = 12
+"
+            )
+        };
+        assert_eq!(parse_config(&poses("")).unwrap().items_from, None, "no bundle by default");
+        assert_eq!(parse_config(&poses("items_from = \"frame-4604.bundle\"")).unwrap().items_from.as_deref(), Some("frame-4604.bundle"));
+        let e = parse_config(&poses("items_from = 3")).unwrap_err();
+        assert!(e.contains("items_from must be the name of an F9 bundle"), "{e}");
+        // The bundle's text: one that is no bundle, and one that records no world, are refused naming why.
+        assert!(definition_of_bundle("not a bundle").is_err());
+        let no_world = "planet-terrain-repro 2
+seed 1
+sun 15.5 -10.0 2.5
+camera 1 2 3
+---
+plan
+";
+        let e = definition_of_bundle(no_world).unwrap_err();
+        assert!(!e.is_empty(), "{e}");
     }
 
     // spec: VIEW-084, TEST-180

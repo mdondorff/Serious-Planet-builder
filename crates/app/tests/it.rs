@@ -6,6 +6,8 @@ mod coupled_remake;
 mod edit_keys;
 #[path = "horizon_world.rs"]
 mod horizon_world;
+#[path = "lake_flood_edit.rs"]
+mod lake_flood_edit;
 #[path = "live_definition.rs"]
 mod live_definition;
 #[path = "real_store.rs"]

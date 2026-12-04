@@ -266,7 +266,7 @@ impl WaterSource for NoWater {
     }
 }
 
-// spec: REND-065, TEST-185
+// spec: REND-065, TEST-187
 #[test]
 fn a_lake_node_over_the_bowl_is_planned_where_no_sample_is_wet_and_its_mask_is_the_bowl() {
     let bowl = BowlOnly { cells: 1 << 14 };
@@ -288,7 +288,7 @@ fn a_lake_node_over_the_bowl_is_planned_where_no_sample_is_wet_and_its_mask_is_t
     assert!(plan_cut(&NoWater, None, Some(&low)).nodes.is_empty());
 }
 
-// spec: REND-065, TEST-185
+// spec: REND-065, TEST-187
 #[test]
 fn a_nodes_mask_reads_the_bowl_and_the_wet_mask_is_not_the_bowl() {
     // The wet mask is the half of the face under cell 32; the bowl is every cell of the face.
@@ -358,7 +358,7 @@ impl planet_generators::height::HeightField for Lowest {
     }
 }
 
-// spec: REND-065, TEST-185
+// spec: REND-065, TEST-187
 #[test]
 fn an_edit_wakes_the_water_of_the_tiles_it_changed_a_dug_bay_is_planned_again_and_the_others_are_not_asked_again() {
     let (_, camera) = scripted_views(R, 4.0 / 3.0, 1)[0];
@@ -416,7 +416,7 @@ fn an_edit_wakes_the_water_of_the_tiles_it_changed_a_dug_bay_is_planned_again_an
     assert!(run(&mut cache).nodes.is_empty(), "a raised island dries the tiles it covers");
 }
 
-// spec: REND-065, TEST-185
+// spec: REND-065, TEST-187
 #[test]
 fn an_edit_drops_the_height_bounds_of_every_tile_so_a_tile_that_was_not_resident_is_read_again() {
     let (_, camera) = scripted_views(R, 4.0 / 3.0, 1)[0];
@@ -476,7 +476,7 @@ impl LakeMaskSource for BowlOfLiquid {
     }
 }
 
-// spec: REND-065, TEST-185, WDEF-006
+// spec: REND-065, TEST-187, WDEF-006
 #[test]
 fn a_tile_planned_from_the_bowl_holds_the_liquid_of_the_source_not_the_earth_waters() {
     use planet_world_def::{LiquidKind, WorldDefinition};
@@ -493,4 +493,58 @@ fn a_tile_planned_from_the_bowl_holds_the_liquid_of_the_source_not_the_earth_wat
     // A source that does not know a liquid answers the Earth table's water, as before.
     let earth = plan_liquids(&NoWater, Some(&BowlOnly { cells: 1 << 14 }), Some(&low), &LiquidTable::earth()).unwrap();
     assert!(earth.liquids.iter().all(|l| l.kind == 0));
+}
+
+/// A lake source whose water is everywhere while its switch is on: the lakes of a world whose flood changed under a plan that kept its answers.
+struct Switch(std::sync::atomic::AtomicBool);
+
+impl LakeMaskSource for Switch {
+    fn cells(&self) -> usize {
+        1 << 14
+    }
+    fn lake_at(&self, _: Face, _: i64, _: i64) -> Result<Option<LakeCell>, ReadError> {
+        Ok(self.0.load(std::sync::atomic::Ordering::SeqCst).then_some(LakeCell { face: Face(2), index: 3, level_m: 100.0 }))
+    }
+}
+
+// spec: REND-065, TEST-187
+#[test]
+fn a_flood_that_changed_makes_the_plan_ask_every_tile_again_while_forget_alone_keeps_the_answers_of_the_tiles_it_is_not_given() {
+    use std::sync::atomic::Ordering;
+    let switch = Switch(std::sync::atomic::AtomicBool::new(true));
+    let (_, camera) = scripted_views(R, 4.0 / 3.0, 1)[0];
+    let lod = LodParams { cells: 16, viewport_h_px: 96.0, tau_px: 2.5, max_level: 26, ..LodParams::earth_1080p() };
+    let terrain = plan_terrain(&TerrainRequest {
+        camera,
+        size: (128, 96),
+        view: TerrainView::Level,
+        lod: lod.clone(),
+        face_mapping: "tangent-v1".into(),
+        seed: 1,
+    })
+    .unwrap();
+    let (table, look) = (LiquidTable::earth(), WaterLook::EARTH);
+    let src = Everywhere(lake_body(Face(2), 3));
+    let mut cache = WaterTileCache::new();
+    let count = |cache: &mut WaterTileCache| {
+        let req = WaterRequest {
+            source: &src,
+            map: &TangentWarp,
+            liquids: &table,
+            look: &look,
+            lod: &lod,
+            time_s: 1.0,
+            view: WaterView::Lit,
+            cut: None,
+            lakes: Some(&switch),
+        };
+        plan_water(&req, cache, &terrain).unwrap().nodes.len()
+    };
+    let wet = count(&mut cache);
+    assert!(wet > 0, "the lake has nodes while its water is on");
+    // The lake dries (an undone dig, a ridge across a channel): a plan that kept its masks and answers still draws it until it is told.
+    switch.0.store(false, Ordering::SeqCst);
+    assert_eq!(count(&mut cache), wet, "the masks of the tiles are memoised: forget names tiles, and none was named");
+    cache.forget_answers();
+    assert_eq!(count(&mut cache), 0, "told that the flood changed, the plan asks every tile again and draws no lake");
 }

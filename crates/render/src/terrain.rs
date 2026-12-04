@@ -132,6 +132,17 @@ struct Node {
 @group(0) @binding(4) var<storage, read> river_layers: array<u32>;
 @group(0) @binding(5) var river_cov: texture_2d<f32>;
 @group(0) @binding(6) var river_samp: sampler;
+// The water pass's record of each node (binding 2 of the group, written by frames with water): the lit fragment reads it to tint only the ground the water pass draws water over (REND-065, CON-28).
+struct WaterNodeRec {
+    // x: the water level W, y: the liquid slot (as a float), z: the tile's sample spacing in metres.
+    a: vec3<f32>,
+    // The lake mask word (REND-065): the slot of the coverage atlas in the low 16 bits, the samples a side in the top 8; 0xffffffff: no mask, the node is drawn
+    // wherever W - h_morph > 0. A u32 of its own at byte 12 (a flag carried as float bits could meet a NaN-canonicalising backend).
+    mask: u32,
+    phases: vec4<f32>,
+};
+
+@group(0) @binding(2) var<storage, read> water_nodes: array<WaterNodeRec>;
 "#,
     r#"
 struct VsOut {
@@ -761,6 +772,33 @@ fn fs_lit(in: VsOut) -> LitOut {
     return c;
 }
 
+// The lake mask of a node at its position `aux` (0 to 1 over the tile): a slot of the coverage atlas the rivers use (REND-061 layout, the slots after the rivers'), 1 wet, 0 dry.
+fn lake_mask_at(word: u32, aux: vec2<f32>) -> f32 {
+    let slot = word & 0xffffu;
+    let size = max((word >> 24u) & 0xffu, 2u);
+    let dims = textureDimensions(river_cov);
+    let edge = f32(size - 1u);
+    let stride = size + 2u;
+    let cols = max(dims.x / stride, 1u);
+    let origin = vec2<f32>(f32((slot % cols) * stride + 1u), f32((slot / cols) * stride + 1u));
+    let uv = (origin + clamp(aux, vec2<f32>(0.0), vec2<f32>(1.0)) * edge + 0.5) / vec2<f32>(dims);
+    return textureSampleLevel(river_cov, river_samp, uv, 0.0).r;
+}
+
+// The height above the water the ground is tinted against (REND-030, REND-065, CON-28): at a lake node with a mask, the lake's own level where the water pass draws the lake (the mask is wet there); where it does not, the ground's
+// height above the sea's level (`g.extra.x`) but never under it, so dry ground is never given the seabed's colour. A node with no water record (spacing 0) in a frame with the water pass (`g.range.w` is 1) has no water drawn over
+// it, so its ground is given the same height: ground under the sea's level that no water covers is land. Everywhere else (the sea's nodes, a frame without the water pass) the sea's level as before.
+fn tint_height(in: VsOut) -> f32 {
+    let rec = water_nodes[in.node_index];
+    if (rec.a.z > 0.0 && rec.mask != 0xffffffffu) {
+        return select(max(in.height - g.extra.x, 0.0), in.height - rec.a.x, lake_mask_at(rec.mask, in.aux) >= 0.5);
+    }
+    if (rec.a.z <= 0.0 && g.range.w > 0.5) {
+        return max(in.height - g.extra.x, 0.0);
+    }
+    return in.height - g.extra.x;
+}
+
 // The share of the fragment that is river water (REND-059): the coverage code of its node's layer, interpolated over the node's samples (the code is `128 + 32 d`, `d` the signed distance in cells to the river's edge, so water
 // where it is at or under 128), with the edge smoothed over one code step of the screen (no cell staircase). The scale of the code is in cells, not metres (CON-11). Derivatives are taken in uniform control flow.
 fn river_wet(node_index: u32, aux: vec2<f32>) -> f32 {
@@ -790,15 +828,16 @@ fn river_tint(rgb: vec3<f32>, wet: f32) -> vec3<f32> {
 
 fn fs_lit_view(in: VsOut) -> LitOut {
     let wet = river_wet(in.node_index, in.aux);
+    let tint_h = tint_height(in);
     let sun = vec3<f32>(bitcast<f32>(g.mode.y), bitcast<f32>(g.mode.z), bitcast<f32>(g.mode.w));
     let up = up_at(nodes[in.node_index].up, in.local);
     let climate = tile_climate(in);
     let drv = tile_drivers(in);
     let chn = tile_channels(in);
     // REND-068: the lit paths shade with the cell's bilinear texel normal, so the triangulation does not show
-    let gd = ground_detail(in.node_index, in.local, tile_normal(in), up, climate.x, climate.y, in.height - g.extra.x, drv, chn);
+    let gd = ground_detail(in.node_index, in.local, tile_normal(in), up, climate.x, climate.y, tint_h, drv, chn);
     // The direct sun term is unshadowed here: the shadow of the march applies to `sun-direct` in the shadow-apply pass (REND-051).
-    var rgb = shade_lit(g.mode.x, g.albedo, gd.normal, up, climate.x, climate.y, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)), sun, g.range.z) * detail_mul(gd, g.mode.x, g.albedo, climate.x, climate.y, clamp(dot(normalize(gd.normal), up), 0.0, 1.0), in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)));
+    var rgb = shade_lit(g.mode.x, g.albedo, gd.normal, up, climate.x, climate.y, tint_h, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)), sun, g.range.z) * detail_mul(gd, g.mode.x, g.albedo, climate.x, climate.y, clamp(dot(normalize(gd.normal), up), 0.0, 1.0), tint_h, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)));
     // The sum is clamped like the rest of the lit radiance: the scene target is f16.
     rgb = min(rgb + vec3<f32>(ground_gloss(in.node_index, in.local, gd, sun) * g.range.z), vec3<f32>(60000.0));
     rgb = river_tint(rgb, wet);
@@ -1068,6 +1107,8 @@ struct FrameSet {
     river_array: wgpu::Texture,
     /// Whether this set's layer buffer holds layers of an earlier frame (it is cleared by the next frame without rivers, so that a plan without rivers draws as before).
     rivers_live: std::cell::Cell<bool>,
+    /// Whether this set's water records hold nodes of an earlier frame: the lit fragment reads them (the tint of a lake's ground), so a frame without the water pass clears them.
+    water_live: std::cell::Cell<bool>,
 }
 
 /// The columns and rows of the river coverage atlas: [`RIVER_SLOTS`] slots in a near-square grid.
@@ -1824,6 +1865,7 @@ impl TerrainRenderer {
                     river_layers,
                     river_array,
                     rivers_live: std::cell::Cell::new(false),
+                    water_live: std::cell::Cell::new(false),
                 }
             })
             .collect()
@@ -2675,7 +2717,7 @@ impl TerrainRenderer {
             // water level in extra.x and the albedo table of the look, all decided by the plan.
             Some(lit) => {
                 let factor = planet_frame::look::pre_exposure_factor_with(&lit.units, f64::from(lit.exposure.pre_ev100())) as f32;
-                globals.extend(f32_bytes(&[lo, hi, factor, 0.0]));
+                globals.extend(f32_bytes(&[lo, hi, factor, if water_frame { 1.0 } else { 0.0 }]));
                 globals.extend(
                     [lit.view.index(), lit.sun_dir[0].to_bits(), lit.sun_dir[1].to_bits(), lit.sun_dir[2].to_bits()]
                         .iter()
@@ -2753,6 +2795,15 @@ impl TerrainRenderer {
             }
             ctx.queue.write_buffer(&set.water_globals, 0, &crate::water::globals_bytes(w));
             ctx.queue.write_buffer(&set.water_nodes, 0, &crate::water::node_records(w, plan.nodes.len(), &words));
+            set.water_live.set(true);
+        } else if set.water_live.get() {
+            // A frame without the water pass: the records of an earlier frame must not tint this frame's ground (a record of spacing 0 is no water node).
+            ctx.queue.write_buffer(
+                &set.water_nodes,
+                0,
+                &vec![0u8; (planet_frame::look::water::NODE_RECORD_BYTES * self.node_capacity.max(1) as u64) as usize],
+            );
+            set.water_live.set(false);
         }
         let phase = std::time::Instant::now();
         let nodes = node_record_bytes(plan);
@@ -3179,6 +3230,36 @@ pub fn execute_terrain_tiles_preview_split(
 #[cfg(test)]
 mod one_shot_tests {
     use super::*;
+
+    // spec: REND-070, REND-065, REND-030, CON-28
+    #[test]
+    fn the_lit_fragments_tint_by_the_water_pass_records_and_never_by_the_sea_level_alone_and_the_water_module_declares_them_once() {
+        // One rule: a lake node with a mask tints the ground by its own level where the water pass draws it, by the same function and threshold the water pass discards with.
+        let tail = SHADER_TAIL;
+        assert!(tail.contains("fn tint_height(in: VsOut) -> f32"));
+        assert!(
+            tail.contains("lake_mask_at(rec.mask, in.aux) >= 0.5"),
+            "the water pass discards a lake fragment where this is under one half"
+        );
+        assert!(tail.contains("in.height - rec.a.x"), "the lake's own level");
+        // The sea's level is read in that one place only: the lit fragments of both lighting paths take the height from it.
+        let atmo = crate::atmosphere::terrain_atmosphere_source();
+        for (name, text) in [("terrain", tail), ("atmosphere", atmo.as_str())] {
+            assert!(text.contains("let tint_h = tint_height(in);"), "{name}: the lit fragment asks the one function");
+        }
+        assert_eq!(
+            tail.matches("g.extra.x").count(),
+            4,
+            "the sea's level is named by `tint_height` (its comment, the dry ground of a lake node, a node with no water and the fallback) and nowhere else: {}",
+            tail.matches("g.extra.x").count()
+        );
+        assert_eq!(atmo.matches("g.extra.x").count(), 0, "the atmosphere fragment reads no level of its own");
+        // The water module is the terrain's own declarations plus the pass: the record and its binding are declared once.
+        let water = crate::water::water_compact_source(32, false);
+        assert_eq!(water.matches("var<storage, read> water_nodes").count(), 1);
+        assert_eq!(water.matches("struct WaterNodeRec").count(), 1);
+        assert_eq!(water.matches("fn lake_mask_at(").count(), 1);
+    }
 
     // spec: REND-057
     #[test]

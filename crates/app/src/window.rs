@@ -876,8 +876,13 @@ impl App<'_> {
             if let Some(e) = st.edit.as_mut() {
                 if let Some(def) = e.take_changed_definition() {
                     let (old_def, old_revision) = (self.world.definition(), self.field.item_revision());
+                    let flood_before = self.world.flood_revision();
                     match self.world.set_definition(Arc::clone(&def)) {
                         Ok(()) => {
+                            // `set_definition` grew the lakes over the ground the items touched (REND-065); a plan that kept answers of the lakes asks again when they changed.
+                            if self.world.flood_revision() != flood_before {
+                                st.water_cache.forget_answers();
+                            }
                             // The plan cache is told where the items changed, so that it keeps what the change cannot reach (STRM-034).
                             if let Ok(new_field) = self.world.field() {
                                 let changes = def
@@ -1231,7 +1236,7 @@ impl App<'_> {
                 let coarse_lod = planet_frame::viewer::effective_lod(&self.lod, st.viewer.coarse_lod);
                 let (look, liquids, lod) = (&cfg.look.water, &cfg.liquids, &coarse_lod);
                 let cache = &mut st.water_cache;
-                // The lakes answer their bowl under the live surface (REND-065): the CPU water is what the pass draws.
+                // The lakes (the baked water and the live flood) answer under the live surface (REND-065): the CPU water is what the pass draws.
                 let surface = |d: planet_core::Vec3| field.height(d);
                 let water = self.world.with_water_over(Some(&surface), |wf| {
                     let req = WaterRequest {

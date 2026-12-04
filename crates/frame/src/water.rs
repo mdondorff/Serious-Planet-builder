@@ -427,7 +427,7 @@ pub struct WaterTileCache {
     extents: HashMap<TileId, (TileExtent, Option<f64>)>,
     /// The lake masks of the tiles (REND-065), by tile, node size and body: a pure function of those and the lake source (one source a cache: the viewer's world sets it once). `None`: no sample of the tile is the lake's.
     masks: HashMap<(TileId, u32, u64), LakeMaskMemo>,
-    /// The lake of the bowl each tile lies in (REND-065), for a tile with no wet sample: a pure function of the tile and the lake source.
+    /// The lake each tile lies in by the source's `bowl_at` (REND-065; the viewer's source answers its water there, the baked cells and the flood, GEN-204), for a tile with no baked wet sample: a pure function of the tile and the lake source.
     bowl_tiles: HashMap<TileId, Option<WaterSample>>,
 }
 
@@ -562,7 +562,7 @@ impl WaterTileCache {
 }
 
 impl WaterTileCache {
-    /// The lake of the bowl a tile lies in when no sample of it is the lake's water (REND-065): the water field answers the baked wet mask, which is dry where the basin lies above the level, so a bay dug into
+    /// The lake of the source's `bowl_at` a tile lies in when no sample of it is the lake's baked water (REND-065; for the viewer's source that is a cell the live flood added, GEN-204): the water field answers the baked wet mask, which is dry where the basin lies above the level, so a bay dug into
     /// the bowl would find no lake. The tile's samples are read against the lake source's bowl (`bowl_at`) and the tile carries the most frequent lake (ties to the lower body id), at the lake's level, in the
     /// source's liquid (`LakeMaskSource::liquid`, the sea's); `None` when no sample is in a bowl. Memoised by tile; a pure function of the tile and the source (one source a cache), so an edit does not change it.
     fn bowl_water(&mut self, lakes: &dyn LakeMaskSource, map: &dyn FaceMapping, tile: TileId) -> Result<Option<WaterSample>, WaterError> {
@@ -602,6 +602,14 @@ impl WaterTileCache {
             self.bowl_tiles.remove(t);
         }
         self.masks.retain(|k, _| !tiles.contains(&k.0));
+    }
+
+    /// The lakes changed (their live flood grew or shrank, REND-065, GEN-204): the water answer, the bowl memo and the masks of every tile are forgotten, so the next plan asks again; the geometry and the height bounds stay. The
+    /// flood is not tile-aligned, so a cell that dried may lie in a tile no edit changed.
+    pub fn forget_answers(&mut self) {
+        self.tiles.clear();
+        self.bowl_tiles.clear();
+        self.masks.clear();
     }
 
     /// An edit changed the height field (REND-065): the lowest bound of every tile's cut was read from the field before it, and a tile the edit changed may no longer be resident to be named in [`WaterTileCache::forget`],
@@ -731,7 +739,7 @@ pub fn plan_water(req: &WaterRequest<'_>, cache: &mut WaterTileCache, terrain: &
     (cache.cut_horizon, cache.cut_height, cache.cut_exact, cache.no_minimum) = (0, 0, 0, 0);
     let camera = terrain.camera.position.0;
     for (i, n) in terrain.nodes.iter().enumerate() {
-        // A tile with no water of its own may lie in a lake's bowl (REND-065): the baked wet mask is dry where the basin is above the level, and an edit can dig under it.
+        // A tile with no water of its own may lie over ground the live flood added to a lake (REND-065, GEN-204): the baked wet mask is dry there, and an edit dug it.
         let own = cache.tile_water(req.source, req.map, n.tile, req.lod.radius_m)?;
         // Only with the height field (`cut`): the tile's terrain then tells whether the bowl's water can show; without it every tile of a large bowl would take a mask slot.
         let bowl = match (own, req.lakes, req.cut) {

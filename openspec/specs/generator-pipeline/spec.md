@@ -1530,7 +1530,7 @@ Source: Architect 2026-11-10, design section 13; lead 2026-12-02 (S-Erosion-6 E5
 Detail:
 - core wet: the cell's H1 parent is a water cell of a lake and its height is under the lake's level
 - ring wet: under the level, within 8 steps of a core wet cell, entering only cells whose H1 parent drains into the lake
-- bowl: every cell whose H1 parent is a water cell, a ring cell or a basin cell of the lake (the basin above the level, up to the spill rim), whatever the surface does there, and the dry shore beyond them: a cell within 8 cells (one H1 cell) of those whose height is at or above the lake's level, so a bay dug across the label edge into a bank floods; a cell under the level beyond the label (a rim notch) is no bowl; a cell whose H1 parent is a water, ring or basin cell keeps its own lake's label; the margin goes to the lowest id among the lakes within reach and is judged against that lake's level alone; the bowl holds the wet cells with their label
+- bowl: every cell whose H1 parent is a water cell, a ring cell or a basin cell of the lake (the basin above the level, up to the spill rim), whatever the surface does there, and the dry shore beyond them: a cell within 8 cells (one H1 cell) of those whose height is at or above the lake's level (stored data: the water pass does not read the bowl since E5's follow-up, REND-065, GEN-204); a cell under the level beyond the label (a rim notch) is no bowl; a cell whose H1 parent is a water, ring or basin cell keeps its own lake's label; the margin goes to the lowest id among the lakes within reach and is judged against that lake's level alone; the bowl holds the wet cells with their label
 - the window reaches 8 cells beyond the core, so tiles agree at their edges in any order (CON-14); the bowl reads only the cell's H1 parent
 - the section holds the lake list, the rows of the wet cells and, when the bowl is more than the water, the rows of the bowl; a tile with no lake cell has an empty section
 
@@ -2271,6 +2271,22 @@ Detail:
 #### Scenario: The slope constants
 - **WHEN** the partials of the harmonic slope are swept and the cubic read's slope is taken over adversarial 4 x 4 stencils
 - **THEN** the partials sum to at most 1.6 and the slope is at most `READ_SLOPE_FACTOR` times the largest touching difference
+
+### Requirement: GEN-204 The live flood of a lake over edited ground
+`flood_edited` SHALL add to a lake the local cells of the mask grid that are under the lake's level on the live surface `B + L`, were touched by an edit (the live and the baked surface differ by more than 0.01 m), and are 4-connected to the lake's baked water through added cells, within the box of each edit's reach, across the edge of a cube face too. Ground no edit touched SHALL never be added, so sub-level rim notches stay dry. The flood SHALL be a pure function of its inputs in a fixed order (CON-14), and stop at 2^20 cells or 2^23 reads saying so (`FloodOverlay::truncated`, a warning of `refresh_flood`).
+
+Verify: A
+Status: active
+Source: Lead 2026-12-03 (E5 follow-up, option A2), REND-065, GEN-167, CON-14
+Detail:
+- the surface below the stamp stages is `field_below_items` (the walk of `upstream` while `item_revision` is not 0); the live surface is the field with the items
+- seeds are the baked wet cells with a dry 4-neighbour inside a box, walked in (face, row, column, lake) order; a cell takes the first lake that reaches it in that walk, and a lake that rejects a cell (above its level) does not keep another lake from taking it (a cell is visited once per lake)
+- a step over the edge of a face goes to the neighbouring face's cell (the cell centre's direction, mapped back); a box is made on every face the disc reaches; the reads of the scan of the boxes and of the surfaces count against the cap
+- `LiveLakes` serves the baked water and the flood as one `LakeMaskSource`; replacing the flood drops it, so an undone edit dries the bay
+
+#### Scenario: A bay and a notch
+- **WHEN** a bay is dug beside a lake and an unedited sub-level notch lies next to it
+- **THEN** the bay is flooded from the lake's edge, the notch stays dry, and a pit the lake does not reach through edited cells stays dry
 
 ### Requirement: GEN-112 The runtime read of the erosion layer
 `ErosionField::with_layer(layer, sea_level)` MAY add the stored layer (STRM-065) to a relief field; without the call the field is today's, bit for bit:
