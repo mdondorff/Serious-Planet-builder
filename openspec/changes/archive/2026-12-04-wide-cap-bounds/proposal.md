@@ -7,7 +7,7 @@ The owner's flight of 2026-12-03 (bundles `frame-5545` at 216-545 m and `frame-1
 ## What Changes
 - `ErosionLayer::cap_hull` (the pin's interpolant over any box `TIGHT_BOX_CELLS` takes, the least and greatest centre of the cells it meets and the cells beyond them); the pinned term uses it where `cap_stencil` (at most 2 x 2 cells, for the squares) refused.
 - `TIGHT_BOX_CELLS` 3 -> 4; the layer's and the base's grids take up to 24 spacings (were 12) and gain a 1/4 grid.
-- `bound_read --replay BUNDLE,...` (the owner's bundles over the bench regions); tier A tests for the hull and the caps of 0.35 to 1.27 cells.
+- `bound_read --replay BUNDLE,...` (the owner's bundles over the bench regions); tier A tests for the hull and the caps of 0.35 to 1.9 cells.
 - GEN-203 modified (the limits); TEST-184 modified (the replay bar).
 
 ## Impact
