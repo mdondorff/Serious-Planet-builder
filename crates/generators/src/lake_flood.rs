@@ -267,6 +267,11 @@ pub fn flood_edited_capped(
     Ok(overlay.finish())
 }
 
+/// The key of the cut levels of a lake source and a flood revision.
+fn hash_cull(base: u64, revision: u64) -> u64 {
+    planet_core::hash::hash_u64s(17, &[base, revision])
+}
+
 /// The lakes the water plan and the water producer read (REND-065): the commit's baked water and the flood of the edits over it. The bowl of the bake is not read here: where the bake's mask is dry and no edit
 /// touched the ground, the ground is dry.
 pub struct LiveLakes {
@@ -333,8 +338,9 @@ impl LakeMaskSource for LiveLakes {
     fn highest_level(&self) -> Result<Option<f64>, ReadError> {
         self.base.highest_level()
     }
+    /// The commit's key and the flood's revision: the cached volumes of the node selection are dropped when the flooded cells change, whatever the edits' reach (REND-071).
     fn cull_key(&self) -> u64 {
-        self.base.cull_key()
+        hash_cull(self.base.cull_key(), self.revision())
     }
 }
 
@@ -556,6 +562,7 @@ mod tests {
         live.set_flood(live.flood());
         assert_eq!(live.revision(), 1, "the same flood does not");
         live.set_flood(Arc::new(FloodOverlay::empty()));
+        assert!(live.lake_at(Face(2), 9, 20).unwrap().is_none(), "an undone edit dries the bay");
         assert_eq!(live.revision(), 2);
     }
 
@@ -570,6 +577,12 @@ mod tests {
         let (live_surface, baked) = ground(&CHANNEL, &[]);
         let o = flood_edited(&Lake, &TangentWarp, R, &live_surface, &baked, &[disc(14, 20, 2_500.0)]).unwrap();
         assert_eq!(o.len(), CHANNEL.len(), "the whole channel floods");
+        // The overlay's own box query: the channel's box answers inside it and on its border, none outside it or on another face.
+        assert_eq!(o.highest_level_in(Face(2), 18, 19, 22, 21), Some(LEVEL));
+        assert_eq!(o.highest_level_in(Face(2), 20, 20, 30, 30), Some(LEVEL), "a box that holds the last flooded cell");
+        assert_eq!(o.highest_level_in(Face(2), 21, 0, 40, 40), None, "a box past the last cell");
+        assert_eq!(o.highest_level_in(Face(2), 0, 30, 40, 40), None, "a box over other rows");
+        assert_eq!(o.highest_level_in(Face(3), 8, 20, 20, 20), None, "another face");
         let lakes = Arc::new(LiveLakes::new(Arc::new(Lake)));
         // A cap of about a cell, at the channel's far end (12 cells from the baked water) and on the dry ground beside it.
         let r = 157.0 / R;

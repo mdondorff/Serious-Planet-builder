@@ -22,7 +22,7 @@
 
 use std::sync::Arc;
 
-use planet_core::cube::{direction_to_face, FaceMapping};
+use planet_core::cube::FaceMapping;
 use planet_core::Vec3;
 use planet_world_def::{LiquidKindId, SeaParams};
 
@@ -346,14 +346,16 @@ pub struct LakeCull {
     map: Arc<dyn FaceMapping + Send + Sync>,
     /// The highest level of any lake of the source, read once: the level of a cap too wide to look up.
     highest: Arc<std::sync::OnceLock<Option<f64>>>,
+    /// Whether a read error was printed (once for the lakes of a field).
+    warned: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl LakeCull {
-    /// The widest cap, in radians (about 320 km), a lake is looked up for: over a larger one the rise of a lake over its bed is small against the tile and the cut keeps the sea's level alone.
+    /// The widest cap, in radians (an angle: about 320 km on the Earth), a lake is looked up for. A wider cap takes the highest level of any lake of the source: the rise of a lake over its bed is small against such a tile, and the one level keeps the levels nested.
     pub const MAX_CAP_RAD: f64 = 0.05;
 
     pub fn new(source: Arc<dyn crate::lake_water::LakeMaskSource + Send + Sync>, map: Arc<dyn FaceMapping + Send + Sync>) -> LakeCull {
-        LakeCull { source, map, highest: Arc::new(std::sync::OnceLock::new()) }
+        LakeCull { source, map, highest: Arc::new(std::sync::OnceLock::new()), warned: Arc::new(std::sync::atomic::AtomicBool::new(false)) }
     }
 
     /// What the cut's levels depend on besides the cells ([`LakeMaskSource::cull_key`](crate::lake_water::LakeMaskSource::cull_key)).
@@ -361,50 +363,63 @@ impl LakeCull {
         self.source.cull_key()
     }
 
-    /// The highest level of a lake with water in the cap of the unit direction `centre` and the angular radius `angular_radius`, `None` where there is none (or the cap is wider than
-    /// [`MAX_CAP_RAD`](Self::MAX_CAP_RAD)); a read error is no lake here, the water plan that reads the same source reports it. The cap is covered by the cells of its centre and eight rim
-    /// points on each face they fall on, widened by the cap's radius in cells (a cell of the equiangular grid spans at most the angle of its width at the face's centre) and a cell.
+    /// The highest level of a lake with water in the cap of the unit direction `centre` and the angular radius `angular_radius`, `None` where there is none (REND-071). A cap of
+    /// [`MAX_CAP_RAD`](Self::MAX_CAP_RAD) or more takes the highest level of any lake of the source, so the levels nest in the cap (LOD-012). Else every face the cap can meet is asked
+    /// for the box of cells round the cap's centre projected on its plane (the plane's own extended coordinates, so a cap that crosses a face edge is covered on both faces), as wide as the
+    /// cap's radius in cells where a cell spans at least half the nominal angle (the equal-angle grid on the faces a cap meets, whose cells are at most 1.75 times narrower than at a face's
+    /// centre) and a cell. A box of an inner cap lies inside that of an outer one. A read error keeps more, never less: the cap then takes the highest level of the source, and the error is
+    /// printed once (the water plan that reads the same source reports it as well).
     pub fn highest_level(&self, centre: Vec3, angular_radius: f64) -> Option<f64> {
         if !(angular_radius >= 0.0) {
             return None;
         }
         if angular_radius >= Self::MAX_CAP_RAD {
-            // Too wide to look up: the highest lake of the source bounds every cap inside it, so the levels nest (LOD-012).
-            return *self.highest.get_or_init(|| self.source.highest_level().ok().flatten());
+            return self.highest_of_source();
         }
         let n = self.source.cells() as f64;
-        let reach = (angular_radius * 2.0 * n / core::f64::consts::PI * 1.5).ceil() as i64 + 1;
-        let cell = |x: f64| ((x + 1.0) * 0.5 * n).floor().clamp(0.0, n - 1.0) as i64;
-        let a = if centre.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
-        let e1 = (a - centre * centre.dot(a)).normalized();
-        let e2 = centre.cross(e1);
-        let mut boxes: [Option<(i64, i64, i64, i64)>; 6] = [None; 6];
-        for k in 0..9 {
-            let dir = if k == 0 {
-                centre
-            } else {
-                let t = f64::from(k - 1) * core::f64::consts::FRAC_PI_4;
-                (centre * libm::cos(angular_radius) + (e1 * libm::cos(t) + e2 * libm::sin(t)) * libm::sin(angular_radius)).normalized()
-            };
-            let (face, u, v) = direction_to_face(self.map.as_ref(), dir);
-            let (i, j) = (cell(u), cell(v));
-            let b = &mut boxes[usize::from(face.0)];
-            *b = Some(match *b {
-                None => (i, j, i, j),
-                Some((i0, j0, i1, j1)) => (i0.min(i), j0.min(j), i1.max(i), j1.max(j)),
-            });
-        }
+        let reach = angular_radius / (0.5 * core::f64::consts::FRAC_PI_2 / n) + 1.0;
+        let to_cell = |x: f64| (libm::floor(x)).clamp(-1.0e12, 1.0e12) as i64;
         let mut best: Option<f64> = None;
-        for (f, b) in boxes.iter().enumerate() {
-            let Some((i0, j0, i1, j1)) = *b else { continue };
-            let found =
-                self.source.highest_level_in(planet_core::Face(f as u8), i0 - reach, j0 - reach, i1 + reach, j1 + reach).ok().flatten();
-            best = match (best, found) {
-                (Some(x), Some(y)) => Some(x.max(y)),
-                (x, y) => x.or(y),
-            };
+        for f in 0..6u8 {
+            let face = planet_core::Face(f);
+            let w = centre.dot(face.normal());
+            if w < 0.2 {
+                continue;
+            }
+            let s = self.map.plane_to_face(centre.dot(face.u_axis()) / w);
+            let t = self.map.plane_to_face(centre.dot(face.v_axis()) / w);
+            let (ci, cj) = ((s + 1.0) * 0.5 * n, (t + 1.0) * 0.5 * n);
+            match self.source.highest_level_in(face, to_cell(ci - reach), to_cell(cj - reach), to_cell(ci + reach), to_cell(cj + reach)) {
+                Ok(found) => {
+                    best = match (best, found) {
+                        (Some(x), Some(y)) => Some(x.max(y)),
+                        (x, y) => x.or(y),
+                    }
+                }
+                Err(why) => {
+                    self.warn_once(&why.to_string());
+                    return self.highest_of_source();
+                }
+            }
         }
         best
+    }
+
+    /// The highest level of any lake of the source (read once); `None` for a source with none or one that cannot say.
+    fn highest_of_source(&self) -> Option<f64> {
+        *self.highest.get_or_init(|| match self.source.highest_level() {
+            Ok(l) => l,
+            Err(why) => {
+                self.warn_once(&why.to_string());
+                None
+            }
+        })
+    }
+
+    fn warn_once(&self, why: &str) {
+        if !self.warned.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("warning: the frustum cut could not read the lakes ({why}); it keeps the highest level of the source for the cap");
+        }
     }
 }
 

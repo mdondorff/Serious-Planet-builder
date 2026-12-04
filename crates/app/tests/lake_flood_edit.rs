@@ -39,6 +39,10 @@ impl LakeMaskSource for Disc {
         let d = cell_direction(&TangentWarp, N, face, i, j);
         Ok((d.angle_to(self.centre) * R <= self.radius_m).then_some(LakeCell { face: Face(0), index: 7, level_m: self.level_m }))
     }
+    /// The one lake of the stub (exact, as every source of the viewer answers).
+    fn highest_level(&self) -> Result<Option<f64>, ReadError> {
+        Ok(Some(self.level_m))
+    }
 }
 
 fn world() -> WorldTerrain {
@@ -247,8 +251,9 @@ fn the_frustum_cut_of_the_viewers_world_keeps_a_lakes_level_near_the_lake_and_th
     // Five kilometres from it, and a tile of the same size over nothing: the sea's level alone.
     assert_eq!(field.water_cull_level_at(offset(p, 5_000.0, 0.0), 100.0 / R), Some(sea), "away from the lake");
     assert_eq!(field.water_cull_level_at(offset(p, 0.0, -300_000.0), 100.0 / R), Some(sea), "far from the lake");
-    // A cap wider than the lookup's reach keeps the sea's level alone: a lake's rise is small against such a tile.
-    assert_eq!(field.water_cull_level_at(p, 0.1), Some(sea), "a coarse tile");
+    // A cap wider than the lookup's reach takes the highest level of the source, so the levels nest: the inner caps above name the lake's level too.
+    assert_eq!(field.water_cull_level_at(p, 0.1), Some(level), "a coarse tile");
+    assert_eq!(field.water_cull_level_at(offset(p, 0.0, -300_000.0), 0.1), Some(level), "a coarse tile far from the lake");
     // A world without lakes names the sea's level everywhere.
     let plain = world().bounding_water();
     let f = plain.field().unwrap();

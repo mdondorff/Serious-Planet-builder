@@ -180,13 +180,13 @@ fn a_field_that_does_not_say_so_is_not_monotone_and_a_stage_over_one_is_not_eith
 /// Lakes as discs on a 256-cell grid: every cell whose centre lies within the disc's angle is the disc's lake; the box query reads every cell (a source that answers exactly).
 struct Discs {
     discs: Vec<(Vec3, f64, f64)>,
+    /// Cells a face edge.
+    n: i64,
 }
-
-const LAKE_CELLS: i64 = 256;
 
 impl planet_generators::lake_water::LakeMaskSource for Discs {
     fn cells(&self) -> usize {
-        LAKE_CELLS as usize
+        self.n as usize
     }
     fn lake_at(
         &self,
@@ -194,7 +194,7 @@ impl planet_generators::lake_water::LakeMaskSource for Discs {
         i: i64,
         j: i64,
     ) -> Result<Option<planet_generators::lake_water::LakeCell>, planet_generators::global::ReadError> {
-        let d = planet_generators::lake_flood::cell_direction(&TangentWarp, LAKE_CELLS, face, i, j);
+        let d = planet_generators::lake_flood::cell_direction(&TangentWarp, self.n, face, i, j);
         let best =
             self.discs.iter().enumerate().filter(|(_, (c, r, _))| angle_between(*c, d) <= *r).max_by(|a, b| a.1 .2.total_cmp(&b.1 .2));
         Ok(best.map(|(k, (_, _, level))| planet_generators::lake_water::LakeCell { face, index: k as u32, level_m: *level }))
@@ -208,14 +208,17 @@ impl planet_generators::lake_water::LakeMaskSource for Discs {
         j1: i64,
     ) -> Result<Option<f64>, planet_generators::global::ReadError> {
         let mut best: Option<f64> = None;
-        for j in j0.max(0)..=j1.min(LAKE_CELLS - 1) {
-            for i in i0.max(0)..=i1.min(LAKE_CELLS - 1) {
+        for j in j0.max(0)..=j1.min(self.n - 1) {
+            for i in i0.max(0)..=i1.min(self.n - 1) {
                 if let Some(c) = self.lake_at(face, i, j)? {
                     best = Some(best.map_or(c.level_m, |b| b.max(c.level_m)));
                 }
             }
         }
         Ok(best)
+    }
+    fn highest_level(&self) -> Result<Option<f64>, planet_generators::global::ReadError> {
+        Ok(self.discs.iter().map(|d| d.2).fold(None, |b: Option<f64>, l| Some(b.map_or(l, |x| x.max(l)))))
     }
 }
 
@@ -230,7 +233,7 @@ fn the_water_cull_level_of_a_field_with_lakes_nests_in_the_cap_like_the_bounds_d
         (around(anchor, 4.0, 0.2), 0.01, 40.0),
         (dir(1.0, 0.02, 0.02), 0.01, 900.0),
     ];
-    let cull = planet_generators::water::LakeCull::new(Arc::new(Discs { discs }), Arc::new(TangentWarp));
+    let cull = planet_generators::water::LakeCull::new(Arc::new(Discs { discs, n: 256 }), Arc::new(TangentWarp));
     let base = Reference(7);
     let field = planet_generators::water::WaterBounded::borrowed(&base, 0.0).with_lakes(cull);
     let mut rng = SplitMix64(11);
@@ -253,4 +256,36 @@ fn the_water_cull_level_of_a_field_with_lakes_nests_in_the_cap_like_the_bounds_d
     }
     assert!(worst <= 0.0, "an inner cap's cull level exceeds its outer cap's by {worst} m: {at}");
     assert!(lakes_seen > 20 && sea_seen > 20, "the caps meet lakes ({lakes_seen}) and open ground ({sea_seen})");
+}
+
+// spec: LOD-012, REND-071
+#[test]
+fn a_cap_across_a_face_edge_finds_the_lake_in_the_sliver_between_two_of_its_rim_points_and_the_level_nests_there_too() {
+    // The edge x = y between the faces +X and +Y; a small lake on the +Y side, 0.0006 rad past the edge. A cap of 0.04 rad whose centre lies 0.039 rad from the edge on the +X side reaches the
+    // lake only in the sliver of the cap beyond the edge, between two of the cap's rim points: a cover made of the faces those points fall on misses it.
+    let edge = dir(1.0, 1.0, 0.6);
+    let toward_x = dir(1.0, -1.0, 0.0);
+    let turn = |from: Vec3, to: Vec3, a: f64| (from * libm::cos(a) + to * libm::sin(a)).normalized();
+    let lake = turn(edge, toward_x, -0.0006);
+    let level = 77.0;
+    let cull =
+        planet_generators::water::LakeCull::new(Arc::new(Discs { discs: vec![(lake, 0.0004, level)], n: 8192 }), Arc::new(TangentWarp));
+    let c = turn(edge, toward_x, 0.039);
+    assert_eq!(cull.highest_level(c, 0.04), Some(level), "the lake in the sliver beyond the edge is found");
+    assert_eq!(cull.highest_level(turn(edge, toward_x, 0.0396), 0.0001), Some(level), "a cap of the lake's own size finds it");
+    // Random nested caps round the edge: the inner level is at most the outer's.
+    let mut rng = SplitMix64(23);
+    let mut worst = f64::NEG_INFINITY;
+    let mut found = 0;
+    for _ in 0..300 {
+        let theta = libm::pow(10.0, -4.0 + 2.6 * rng.next_f64());
+        let c = around(edge, rng.next_f64() * std::f64::consts::TAU, 0.06 * rng.next_f64());
+        let inner = theta * rng.next_f64();
+        let c2 = around(c, rng.next_f64() * std::f64::consts::TAU, (theta - inner) * rng.next_f64());
+        let (o, i) = (cull.highest_level(c, theta), cull.highest_level(c2, inner));
+        found += usize::from(o.is_some());
+        worst = worst.max(i.unwrap_or(f64::NEG_INFINITY) - o.unwrap_or(f64::NEG_INFINITY));
+    }
+    assert!(worst <= 0.0, "an inner cap's cut level exceeds its outer cap's by {worst}");
+    assert!(found > 30, "the caps meet the lake: {found}");
 }

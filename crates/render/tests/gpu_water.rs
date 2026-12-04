@@ -1708,7 +1708,14 @@ fn a_deep_lake_seen_from_above_has_water_over_every_pixel_that_sees_it_only_when
     let table = LiquidTable::earth();
     let over = Vec3::new(0.3, 0.8, 0.5).normalized();
     // 170 m over the lake, 12 degrees down: the bottom rows see water 190 m ahead whose bed (140 m under it) lies far under the image.
-    let camera = Camera::at_surface_point(PlanetFixed(over * (R + 170.0)), Vec3::new(0.0, 0.0, 1.0), 12f64.to_radians(), FOV.to_radians(), 16.0 / 9.0, 0.1);
+    let camera = Camera::at_surface_point(
+        PlanetFixed(over * (R + 170.0)),
+        Vec3::new(0.0, 0.0, 1.0),
+        12f64.to_radians(),
+        FOV.to_radians(),
+        16.0 / 9.0,
+        0.1,
+    );
     let mut missing = [0usize; 2];
     let mut seen = [0usize; 2];
     for (k, named) in [false, true].into_iter().enumerate() {
@@ -1738,6 +1745,9 @@ fn a_deep_lake_seen_from_above_has_water_over_every_pixel_that_sees_it_only_when
         }
     }
     assert!(seen[0] > 2000 && seen[0] == seen[1], "the bottom rows see the lake: {seen:?}");
-    assert!(missing[0] > 0, "a cut that keeps no lake level loses the water of the bottom rows (the defect this test pins): {missing:?} of {seen:?}");
+    assert!(
+        missing[0] > 0,
+        "a cut that keeps no lake level loses the water of the bottom rows (the defect this test pins): {missing:?} of {seen:?}"
+    );
     assert_eq!(missing[1], 0, "a cut that keeps the lake's level draws water over every pixel that sees it: {missing:?} of {seen:?}");
 }

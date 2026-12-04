@@ -120,3 +120,51 @@ fn the_bowl_of_a_commit_holds_the_water_and_the_dry_cells_of_the_basin_and_the_w
         }
     }
 }
+
+// spec: REND-071, TEST-188, CON-30
+#[test]
+fn the_levels_of_the_mask_tiles_and_the_box_queries_equal_a_scan_of_the_cells_and_the_source_names_its_highest_lake() {
+    let d = Dir::new("lake-level-memo");
+    let l = lakes_of(&d);
+    let n = l.cells() as i64;
+    let level = lake().level_m;
+    // The reference: the highest level over a box by reading its cells one by one.
+    let scan = |i0: i64, j0: i64, i1: i64, j1: i64| -> Option<f64> {
+        let mut best: Option<f64> = None;
+        for j in j0.max(0)..=j1.min(n - 1) {
+            for i in i0.max(0)..=i1.min(n - 1) {
+                if let Some(c) = l.lake_at(Face(2), i, j).unwrap() {
+                    best = Some(best.map_or(c.level_m, |b| b.max(c.level_m)));
+                }
+            }
+        }
+        best
+    };
+    let boxes = [
+        (0, 0, n - 1, n - 1),
+        (0, 0, 40, 40),
+        (3 * T as i64, 3 * T as i64, 4 * T as i64 - 1, 4 * T as i64 - 1),
+        (-50, 20, 5, 60),
+        (100, 100, 101, 101),
+    ];
+    // Twice: the second answers are the memo's, and they are the first ones.
+    for pass in 0..2 {
+        for &(i0, j0, i1, j1) in &boxes {
+            assert_eq!(
+                l.highest_level_in(Face(2), i0, j0, i1, j1).unwrap(),
+                scan(i0, j0, i1, j1),
+                "pass {pass}, box ({i0}, {j0})..({i1}, {j1})"
+            );
+        }
+    }
+    for id in tiles() {
+        let (i0, j0) = (i64::from(id.ti) * T as i64, i64::from(id.tj) * T as i64);
+        let want = scan(i0, j0, i0 + T as i64 - 1, j0 + T as i64 - 1);
+        assert_eq!(l.tile_highest_level(id).unwrap(), want, "tile ({}, {})", id.ti, id.tj);
+    }
+    assert_eq!(l.highest_level_in(Face(2), 0, 0, n - 1, n - 1).unwrap(), Some(level), "the fixture's lake");
+    assert_eq!(l.highest_level_in(Face(1), 0, 0, n - 1, n - 1).unwrap(), None, "another face holds none");
+    assert_eq!(l.highest_level_in(Face(2), 5, 5, 2, 9).unwrap(), None, "an empty box");
+    assert_eq!(l.highest_level().unwrap(), Some(level), "the source's highest level is its table's");
+    assert_ne!(l.cull_key(), 0, "the commit's id keys the cut");
+}
