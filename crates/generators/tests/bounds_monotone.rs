@@ -261,17 +261,17 @@ fn the_water_cull_level_of_a_field_with_lakes_nests_in_the_cap_like_the_bounds_d
 // spec: LOD-012, REND-071
 #[test]
 fn a_cap_across_a_face_edge_finds_the_lake_in_the_sliver_between_two_of_its_rim_points_and_the_level_nests_there_too() {
-    // The edge x = y between the faces +X and +Y; a small lake on the +Y side, 0.0006 rad past the edge. A cap of 0.04 rad whose centre lies 0.039 rad from the edge on the +X side reaches the
+    // The edge x = y between the faces +X and +Y; a small lake on the +Y side, 0.0003 rad past the edge. A cap of 0.009 rad whose centre lies 0.0085 rad from the edge on the +X side reaches the
     // lake only in the sliver of the cap beyond the edge, between two of the cap's rim points: a cover made of the faces those points fall on misses it.
     let edge = dir(1.0, 1.0, 0.6);
     let toward_x = dir(1.0, -1.0, 0.0);
     let turn = |from: Vec3, to: Vec3, a: f64| (from * libm::cos(a) + to * libm::sin(a)).normalized();
-    let lake = turn(edge, toward_x, -0.0006);
+    let lake = turn(edge, toward_x, -0.0003);
     let level = 77.0;
     let cull =
         planet_generators::water::LakeCull::new(Arc::new(Discs { discs: vec![(lake, 0.0004, level)], n: 8192 }), Arc::new(TangentWarp));
-    let c = turn(edge, toward_x, 0.039);
-    assert_eq!(cull.highest_level(c, 0.04), Some(level), "the lake in the sliver beyond the edge is found");
+    let c = turn(edge, toward_x, 0.0085);
+    assert_eq!(cull.highest_level(c, 0.009), Some(level), "the lake in the sliver beyond the edge is found");
     assert_eq!(cull.highest_level(lake, 0.0004), Some(level), "a cap of the lake's own size on the lake finds it");
     assert_eq!(cull.highest_level(turn(edge, toward_x, 0.0396), 0.0001), None, "a small cap 0.04 rad away finds none");
     // Random nested caps round the edge: the inner level is at most the outer's.
@@ -279,7 +279,7 @@ fn a_cap_across_a_face_edge_finds_the_lake_in_the_sliver_between_two_of_its_rim_
     let mut worst = f64::NEG_INFINITY;
     let mut found = 0;
     for _ in 0..300 {
-        let theta = libm::pow(10.0, -4.0 + 2.6 * rng.next_f64());
+        let theta = libm::pow(10.0, -4.0 + 2.0 * rng.next_f64());
         let c = around(edge, rng.next_f64() * std::f64::consts::TAU, 0.06 * rng.next_f64());
         let inner = theta * rng.next_f64();
         let c2 = around(c, rng.next_f64() * std::f64::consts::TAU, (theta - inner) * rng.next_f64());
@@ -299,8 +299,8 @@ fn the_faces_a_cap_asks_for_are_the_faces_it_can_meet_so_the_cut_level_nests_ove
     let cull =
         planet_generators::water::LakeCull::new(Arc::new(Discs { discs: vec![(lake, 0.0004, 77.0)], n: 8192 }), Arc::new(TangentWarp));
     let at = |sin_a: f64| Vec3::new(libm::sqrt(1.0 - sin_a * sin_a), sin_a, 0.0);
-    let outer = cull.highest_level(at(0.199), 0.04);
-    let inner = cull.highest_level(at(0.2005), 0.02);
+    let outer = cull.highest_level(at(0.199), 0.009);
+    let inner = cull.highest_level(at(0.2005), 0.004);
     assert!(inner.unwrap_or(f64::NEG_INFINITY) <= outer.unwrap_or(f64::NEG_INFINITY), "inner {inner:?} above outer {outer:?}");
     assert_eq!(inner, None, "a cap 78 degrees from the lake finds none");
     // A sweep over the whole sphere with lakes on edges and at corners.
@@ -326,7 +326,7 @@ fn the_faces_a_cap_asks_for_are_the_faces_it_can_meet_so_the_cut_level_nests_ove
                 0.3 * rng.next_f64(),
             )
         };
-        let theta = libm::pow(10.0, -3.0 + 1.69 * rng.next_f64());
+        let theta = libm::pow(10.0, -3.0 + 1.0 * rng.next_f64());
         let inner = theta * rng.next_f64();
         let c2 = around(c, rng.next_f64() * std::f64::consts::TAU, (theta - inner) * rng.next_f64());
         let (o, i) = (cull.highest_level(c, theta), cull.highest_level(c2, inner));

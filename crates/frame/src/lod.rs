@@ -439,6 +439,8 @@ type IdMap<V> = std::collections::HashMap<TileId, V, std::hash::BuildHasherDefau
 #[derive(Default)]
 pub struct SelectionCache {
     key: u64,
+    /// The revision of the field's cut levels the cached volumes were made under (`HeightField::water_cull_revision`, REND-071): when it moves, the volumes are dropped and nothing else.
+    cull_revision: u64,
     misses: u64,
     tiles: IdMap<TileGeom>,
     volumes: IdMap<Volume>,
@@ -782,6 +784,12 @@ impl SelectionCache {
             ],
         );
         let (previous, revision) = (self.hashes.revision, field.item_revision());
+        // The cut levels moved (a live flood grew or shrank): the volumes' cull spheres are stale, nothing else is.
+        let cull_revision = field.water_cull_revision();
+        if cull_revision != self.cull_revision {
+            self.volumes.clear();
+            self.cull_revision = cull_revision;
+        }
         self.hashes.revision = revision;
         if key != self.key
             || self.tiles.len() > Self::MAX_TILES

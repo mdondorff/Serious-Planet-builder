@@ -872,6 +872,12 @@ impl WorldTerrain {
         Ok(())
     }
 
+    /// The lakes' identity and the revision of their cut levels, as the node selection's fields name them (`HeightField::water_cull_key`, `water_cull_revision`; REND-071): (0, 0) for a world with no lakes.
+    pub fn water_cull_state(&self) -> (u64, u64) {
+        use planet_generators::lake_water::LakeMaskSource;
+        self.lakes.as_ref().map_or((0, 0), |l| (l.cull_key(), l.cull_revision()))
+    }
+
     /// A number that moves whenever the live flood of the lakes changes (0 for a world with no lakes): a plan that keeps the water answers of tiles asks again when it moves.
     pub fn flood_revision(&self) -> u64 {
         self.lakes.as_ref().map_or(0, |l| l.revision())

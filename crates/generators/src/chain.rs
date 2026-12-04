@@ -248,4 +248,7 @@ impl HeightField for CoupledLensField<'_> {
     fn water_cull_key(&self) -> u64 {
         self.f().water_cull_key()
     }
+    fn water_cull_revision(&self) -> u64 {
+        self.f().water_cull_revision()
+    }
 }

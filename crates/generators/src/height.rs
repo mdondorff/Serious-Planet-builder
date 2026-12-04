@@ -495,14 +495,20 @@ pub trait HeightField: Send + Sync {
     fn water_cull_level(&self) -> Option<f64> {
         None
     }
-    /// The water level the frustum cut keeps in view for the tile whose cap has the centre direction `centre` and the angular radius `angular_radius` (REND-071): the level
+    /// The water level the frustum cut keeps in view for the tile whose cap has the centre direction `centre` and the angular radius `angular_radius` (REND-071; the level SHALL nest in the cap like the bounds of
+    /// [`bounds_monotone`](HeightField::bounds_monotone), LOD-012: the level of a cap inside another is at most the outer's): the level
     /// of the sea, and a lake's level where the tile lies in the lake's neighbourhood, the highest of them. A lake's water stands above its bed up to the lake's level, so a
     /// tile whose bed lies under the view's lower edge can still have water in view. The default is [`water_cull_level`](HeightField::water_cull_level).
     fn water_cull_level_at(&self, _centre: Vec3, _angular_radius: f64) -> Option<f64> {
         self.water_cull_level()
     }
-    /// What [`water_cull_level_at`](HeightField::water_cull_level_at) depends on besides the field's inputs (the lakes a field names): the node selection's cached tile volumes are keyed by it (REND-071). 0: nothing.
+    /// What [`water_cull_level_at`](HeightField::water_cull_level_at) depends on besides the field's inputs (the lakes a field names): the node selection's cache is keyed by it (REND-071). 0: nothing.
     fn water_cull_key(&self) -> u64 {
+        0
+    }
+    /// A number that moves whenever the levels [`water_cull_level_at`](HeightField::water_cull_level_at) answers change within one [`water_cull_key`](HeightField::water_cull_key) (the live flood of the
+    /// lakes grows or shrinks): the node selection then drops its cached tile volumes and nothing else, and the residency set is made again (REND-071). 0: the levels never change.
+    fn water_cull_revision(&self) -> u64 {
         0
     }
 }
@@ -844,6 +850,9 @@ impl<T: HeightField + ?Sized> HeightField for Box<T> {
     }
     fn water_cull_key(&self) -> u64 {
         (**self).water_cull_key()
+    }
+    fn water_cull_revision(&self) -> u64 {
+        (**self).water_cull_revision()
     }
 }
 /// A height generator (CON-06): it reads the definition only through a [`GenContext`] and returns the pure field it

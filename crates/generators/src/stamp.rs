@@ -713,6 +713,9 @@ impl HeightField for StampStage<'_> {
     fn water_cull_key(&self) -> u64 {
         self.base.water_cull_key()
     }
+    fn water_cull_revision(&self) -> u64 {
+        self.base.water_cull_revision()
+    }
 
     fn source_key(&self) -> Option<[u8; 16]> {
         None

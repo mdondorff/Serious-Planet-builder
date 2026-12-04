@@ -89,6 +89,11 @@ pub trait LakeMaskSource: Sync {
     fn cull_key(&self) -> u64 {
         0
     }
+    /// A number that moves when the levels the source names to the frustum cut change within one [`cull_key`](LakeMaskSource::cull_key) (a live flood grows or shrinks): the selection then drops its
+    /// cached tile volumes (REND-071). 0 for a source that never changes.
+    fn cull_revision(&self) -> u64 {
+        0
+    }
 }
 
 /// The lakes of a commit as water: W is the lake's level where the mask is wet. With a live surface ([`LakeProducer::with_surface`], REND-065) it is the level where the lake's bowl holds and the surface

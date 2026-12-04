@@ -444,6 +444,9 @@ impl HeightField for Timed<'_> {
     fn water_cull_key(&self) -> u64 {
         self.inner.water_cull_key()
     }
+    fn water_cull_revision(&self) -> u64 {
+        self.inner.water_cull_revision()
+    }
 }
 
 /// `perf`-free entry of the scene.

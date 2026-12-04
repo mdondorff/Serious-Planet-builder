@@ -267,11 +267,6 @@ pub fn flood_edited_capped(
     Ok(overlay.finish())
 }
 
-/// The key of the cut levels of a lake source and a flood revision.
-fn hash_cull(base: u64, revision: u64) -> u64 {
-    planet_core::hash::hash_u64s(17, &[base, revision])
-}
-
 /// The lakes the water plan and the water producer read (REND-065): the commit's baked water and the flood of the edits over it. The bowl of the bake is not read here: where the bake's mask is dry and no edit
 /// touched the ground, the ground is dry.
 pub struct LiveLakes {
@@ -338,9 +333,12 @@ impl LakeMaskSource for LiveLakes {
     fn highest_level(&self) -> Result<Option<f64>, ReadError> {
         self.base.highest_level()
     }
-    /// The commit's key and the flood's revision: the cached volumes of the node selection are dropped when the flooded cells change, whatever the edits' reach (REND-071).
     fn cull_key(&self) -> u64 {
-        hash_cull(self.base.cull_key(), self.revision())
+        self.base.cull_key()
+    }
+    /// The flood's revision: the cached volumes of the node selection are dropped when the flooded cells change, whatever the edits' reach (REND-071).
+    fn cull_revision(&self) -> u64 {
+        self.revision()
     }
 }
 
@@ -559,11 +557,12 @@ mod tests {
         assert!(live.lake_at(Face(2), 20, 20).unwrap().is_none() && live.lake_at(Face(3), 9, 20).unwrap().is_none());
         assert_eq!(live.cells(), N as usize);
         assert_eq!(live.revision(), 1, "a flood that differs moves the revision");
-        let key = live.cull_key();
-        assert_ne!(key, LiveLakes::new(Arc::new(Lake)).cull_key(), "the flood's revision is in the key of the cut (REND-071)");
+        let revision = live.cull_revision();
+        assert_ne!(revision, LiveLakes::new(Arc::new(Lake)).cull_revision(), "the flood's revision is the cut's revision (REND-071)");
         live.set_flood(live.flood());
         assert_eq!(live.revision(), 1, "the same flood does not");
-        assert_eq!(live.cull_key(), key, "nor does it move the key");
+        assert_eq!(live.cull_revision(), revision, "nor does it move the cut's revision");
+        assert_eq!(live.cull_key(), LiveLakes::new(Arc::new(Lake)).cull_key(), "the key is the source's, not the flood's");
         live.set_flood(Arc::new(FloodOverlay::empty()));
         assert!(live.lake_at(Face(2), 9, 20).unwrap().is_none(), "an undone edit dries the bay");
         assert_eq!(live.revision(), 2);
@@ -588,7 +587,8 @@ mod tests {
         assert_eq!(o.highest_level_in(Face(3), 8, 20, 20, 20), None, "another face");
         let lakes = Arc::new(LiveLakes::new(Arc::new(Lake)));
         // A cap of about a cell, at the channel's far end (12 cells from the baked water) and on the dry ground beside it.
-        let r = 157.0 / R;
+        // (A cap under the lookup's reach: 0.2 of a cell.)
+        let r = 0.2 * 157.0 / R;
         let at = |i: i64, j: i64| cell_direction(&TangentWarp, N, Face(2), i, j);
         let cull = LakeCull::new(lakes.clone(), Arc::new(TangentWarp));
         assert_eq!(cull.highest_level(at(20, 20), r), None, "before the edit the end of the channel is far from any lake");

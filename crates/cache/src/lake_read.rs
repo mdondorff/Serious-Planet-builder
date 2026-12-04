@@ -102,6 +102,32 @@ impl CommitLakes {
         Ok(self.entry(id)?.map(|e| e.1.unwrap_or(e.0)))
     }
 
+    /// The highest level of the lakes with water in the cells `(i0, j0)..=(i1, j1)` of tile `id` (tile-local cell coordinates inside the tile), read from the tile's mask.
+    fn part_highest_level(&self, id: PassTile, (i0, j0, i1, j1): (i64, i64, i64, i64)) -> Result<Option<f64>, String> {
+        let Some(mask) = self.mask(id)? else { return Ok(None) };
+        let t = self.spec.grid.tile as i64;
+        let mut ids: Vec<u64> = Vec::new();
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let lake = mask[(j * t + i) as usize];
+                if lake != NO_LAKE && !ids.contains(&lake) {
+                    ids.push(lake);
+                }
+            }
+        }
+        let mut best: Option<f64> = None;
+        for lake in ids {
+            let (_, _, level) = self.find(id.face, lake).ok_or_else(|| {
+                format!(
+                    "L tile {}/{}/{} of commit {:016x} marks a cell as lake {lake:016x}, which no basin table of the commit lists",
+                    id.face.0, id.ti, id.tj, self.commit.id
+                )
+            })?;
+            best = Some(best.map_or(level, |b| b.max(level)));
+        }
+        Ok(best)
+    }
+
     /// The highest level of the lakes with water in tile `id` (`None` for a tile with no lake water or one the commit does not hold), read from the mask once.
     pub fn tile_highest_level(&self, id: PassTile) -> Result<Option<f64>, String> {
         if let Some(l) = self.levels.lock().expect("level lock").get(&id) {
@@ -260,7 +286,16 @@ impl LakeMaskSource for CommitLakes {
         for tj in j0 / t..=j1 / t {
             for ti in i0 / t..=i1 / t {
                 let id = PassTile { face, ti: ti as u32, tj: tj as u32 };
-                if let Some(l) = self.tile_highest_level(id).map_err(ReadError::Source)? {
+                // The part of the box in this tile: a box that holds the whole tile asks the memo of its level; a part of one reads the cells of the part, so a lake far off inside a large
+                // tile does not raise the level of the ground beside the box (REND-071).
+                let (a, b, c, d) = ((ti * t).max(i0), (tj * t).max(j0), ((ti + 1) * t - 1).min(i1), ((tj + 1) * t - 1).min(j1));
+                let level = if (a, b, c, d) == (ti * t, tj * t, (ti + 1) * t - 1, (tj + 1) * t - 1) {
+                    self.tile_highest_level(id)
+                } else {
+                    self.part_highest_level(id, (a - ti * t, b - tj * t, c - ti * t, d - tj * t))
+                }
+                .map_err(ReadError::Source)?;
+                if let Some(l) = level {
                     best = Some(best.map_or(l, |b| b.max(l)));
                 }
             }

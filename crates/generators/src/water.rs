@@ -351,8 +351,8 @@ pub struct LakeCull {
 }
 
 impl LakeCull {
-    /// The widest cap, in radians (an angle: about 320 km on the Earth), a lake is looked up for. A wider cap takes the highest level of any lake of the source: the rise of a lake over its bed is small against such a tile, and the one level keeps the levels nested.
-    pub const MAX_CAP_RAD: f64 = 0.05;
+    /// The widest cap, in radians (an angle: about 64 km on the Earth), a lake is looked up for. A wider cap takes the highest level of any lake of the source: the rise of a lake over its bed is small against such a tile, and the one level keeps the levels nested.
+    pub const MAX_CAP_RAD: f64 = 0.01;
 
     pub fn new(source: Arc<dyn crate::lake_water::LakeMaskSource + Send + Sync>, map: Arc<dyn FaceMapping + Send + Sync>) -> LakeCull {
         LakeCull { source, map, highest: Arc::new(std::sync::OnceLock::new()), warned: Arc::new(std::sync::atomic::AtomicBool::new(false)) }
@@ -361,6 +361,11 @@ impl LakeCull {
     /// What the cut's levels depend on besides the cells ([`LakeMaskSource::cull_key`](crate::lake_water::LakeMaskSource::cull_key)).
     pub fn key(&self) -> u64 {
         self.source.cull_key()
+    }
+
+    /// A number that moves when the levels change within one key ([`LakeMaskSource::cull_revision`](crate::lake_water::LakeMaskSource::cull_revision)).
+    pub fn revision(&self) -> u64 {
+        self.source.cull_revision()
     }
 
     /// The highest level of a lake with water in the cap of the unit direction `centre` and the angular radius `angular_radius`, `None` where there is none or the source cannot be
@@ -572,5 +577,8 @@ impl crate::height::HeightField for WaterBounded<'_> {
     }
     fn water_cull_key(&self) -> u64 {
         self.lakes.as_ref().map_or(0, |l| planet_core::hash::hash_u64s(13, &[l.key()]) | 1)
+    }
+    fn water_cull_revision(&self) -> u64 {
+        self.lakes.as_ref().map_or(0, LakeCull::revision)
     }
 }

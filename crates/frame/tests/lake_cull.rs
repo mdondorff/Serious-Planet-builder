@@ -148,3 +148,72 @@ fn a_lake_far_from_the_view_changes_nothing_and_a_wide_cap_keeps_the_sea_alone()
     assert_eq!(a.water_cull_level_at(over, 0.01), None);
     assert_eq!(a.water_cull_level_at(far, 0.0005), Some(LEVEL_M));
 }
+
+/// A deep lake whose cut level changes while the selection cache is kept: a live flood that grows (`flooded`) and the revision of the levels (`revision`).
+struct Flooding {
+    at: Vec3,
+    radius: f64,
+    flooded: std::sync::atomic::AtomicBool,
+    revision: std::sync::atomic::AtomicU64,
+}
+
+impl HeightField for Flooding {
+    fn height(&self, _dir: Vec3) -> f64 {
+        BED_M
+    }
+    fn seed(&self) -> u64 {
+        1
+    }
+    fn implementation_id(&self) -> &'static str {
+        "test-flooding-lake"
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn max_abs_height_m(&self) -> f64 {
+        BED_M.abs()
+    }
+    fn height_bounds(&self, _centre: Vec3, _angular_radius: f64) -> (f64, f64) {
+        (BED_M, BED_M)
+    }
+    fn bounds_monotone(&self) -> bool {
+        true
+    }
+    fn inputs_hash(&self) -> u64 {
+        7
+    }
+    fn water_cull_level_at(&self, centre: Vec3, angular_radius: f64) -> Option<f64> {
+        (self.flooded.load(std::sync::atomic::Ordering::Relaxed)
+            && libm::acos(self.at.dot(centre).clamp(-1.0, 1.0)) - angular_radius < self.radius)
+            .then_some(LEVEL_M)
+    }
+    fn water_cull_revision(&self) -> u64 {
+        self.revision.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+// spec: REND-071, STRM-034
+#[test]
+fn a_cut_level_that_changes_drops_the_cached_volumes_when_its_revision_moves_and_the_plan_is_the_one_of_a_fresh_cache() {
+    use std::sync::atomic::Ordering;
+    let over = Vec3::new(0.3, 0.8, 0.5).normalized();
+    let lod = lod();
+    let camera = camera_over(over, 170.0, 12.0f64.to_radians());
+    let field = Flooding { at: over, radius: 0.01, flooded: false.into(), revision: 0.into() };
+    let mut cache = planet_frame::SelectionCache::new();
+    let before = planet_frame::lod::select_nodes_in_view_cached(&TangentWarp, &camera, &field, &lod, &mut cache);
+    let (_, missing_before) = uncovered(&camera, &before);
+    assert!(missing_before > 0, "no flood: the bottom rows lose water nodes");
+    // The flood grows but the revision does not move: the cached volumes are the old ones (what the revision is for).
+    field.flooded.store(true, Ordering::Relaxed);
+    let stale = planet_frame::lod::select_nodes_in_view_cached(&TangentWarp, &camera, &field, &lod, &mut cache);
+    assert_eq!(stale, before, "without a revision the cache keeps its volumes");
+    // The revision moves: the volumes are made again and the plan is the one a fresh cache gives.
+    field.revision.store(1, Ordering::Relaxed);
+    let kept = planet_frame::lod::select_nodes_in_view_cached(&TangentWarp, &camera, &field, &lod, &mut cache);
+    let fresh =
+        planet_frame::lod::select_nodes_in_view_cached(&TangentWarp, &camera, &field, &lod, &mut planet_frame::SelectionCache::new());
+    assert_eq!(kept, fresh, "incremental equals fresh (CON-28)");
+    assert_eq!(uncovered(&camera, &kept).1, 0, "with the flood every pixel that sees the water is in a selected tile");
+    assert!(kept.nodes.len() > before.nodes.len(), "the flood keeps more nodes: {} against {}", kept.nodes.len(), before.nodes.len());
+}
