@@ -10,6 +10,6 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | Id | Title | Status | Results |
 |---|---|---|---|
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
-| SPIKE-149 | O3 upscalers on main's `L`: ICBI read and lookup warp, 4-cell kernel and crease band (S-Erosion-6 E1, E3) | open 2026-12-02 (2 rounds; switches built, no measured row before D1) | `spikes/o3-upscale/results/results.md` |
+| SPIKE-149 | O3 upscalers on main's `L`: ICBI read and lookup warp, 4-cell kernel and crease band (S-Erosion-6 E1, E3) | closed 2026-12-04: E3's e3p promoted (port in S-Erosion-7), E1 and E2 parked (`docs/archive/S-Erosion-6/E1-record.md`, `E2-record.md`, `E3-record.md`); package on `spike/o3-upscale` | `spikes/o3-upscale/results/results.md` |
 
 Every exploration gets a `SPIKE-NN` entry.
