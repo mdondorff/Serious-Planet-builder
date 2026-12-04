@@ -280,7 +280,7 @@ fn a_cap_across_a_face_edge_finds_the_lake_in_the_sliver_between_two_of_its_rim_
     let mut found = 0;
     for _ in 0..300 {
         let theta = libm::pow(10.0, -4.0 + 2.0 * rng.next_f64());
-        let c = around(edge, rng.next_f64() * std::f64::consts::TAU, 0.06 * rng.next_f64());
+        let c = around(edge, rng.next_f64() * std::f64::consts::TAU, 0.012 * rng.next_f64());
         let inner = theta * rng.next_f64();
         let c2 = around(c, rng.next_f64() * std::f64::consts::TAU, (theta - inner) * rng.next_f64());
         let (o, i) = (cull.highest_level(c, theta), cull.highest_level(c2, inner));
