@@ -120,3 +120,34 @@ fn the_bowl_of_a_commit_holds_the_water_and_the_dry_cells_of_the_basin_and_the_w
         }
     }
 }
+
+// spec: GEN-205, TEST-189
+#[test]
+fn a_box_is_certified_lake_free_only_where_every_cell_of_it_is_dry() {
+    let d = Dir::new("lake-free-box");
+    let l = lakes_of(&d);
+    let t = T as i64;
+    let (mut free, mut held) = (0, 0);
+    // boxes of every size from 1 to 70 cells on every tile corner of the fixture's face and of a face it lacks: a certificate is never given over a wet cell (the soundness the halo's dry block relies on)
+    for face in [Face(2), Face(1)] {
+        for a in (-8..200i64).step_by(13) {
+            for b in (-8..200i64).step_by(17) {
+                for size in [1i64, 9, 33, 70] {
+                    let (i1, j1) = (a + size - 1, b + size - 1);
+                    let wet = (a.max(0)..=i1.min(191)).any(|i| (b.max(0)..=j1.min(191)).any(|j| l.lake_at(face, i, j).unwrap().is_some()));
+                    let says_free = l.lake_free_box(face, a, b, i1, j1);
+                    assert!(!(says_free && wet), "face {} box ({a}, {b}) size {size}: certified free over a wet cell", face.0);
+                    free += usize::from(says_free);
+                    held += usize::from(wet);
+                }
+            }
+        }
+    }
+    assert!(free > 100 && held > 5, "the probes include certified boxes ({free}) and boxes over water ({held})");
+    // a tile the commit does not hold, and a box wholly outside the face, are free; the lake's own tile is not
+    assert!(l.lake_free_box(Face(2), 6 * t, 6 * t, 6 * t + 5, 6 * t + 5));
+    assert!(l.lake_free_box(Face(2), -20, -20, -2, -2));
+    let wet = tiles().into_iter().find(|id| expected(id.ti, id.tj).iter().any(|&x| x != NO_LAKE)).unwrap();
+    let (i0, j0) = (i64::from(wet.ti) * t, i64::from(wet.tj) * t);
+    assert!(!l.lake_free_box(Face(2), i0, j0, i0 + t - 1, j0 + t - 1));
+}

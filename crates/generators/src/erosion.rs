@@ -42,7 +42,7 @@ type HaloKey = (u64, u64, u8, i32, i32);
 /// own pinned fine detail below the ground ([`pinned_detail_down_m`], times the relief factor `k` where the relief channels scale the detail, GEN-099): a pixel of the cell can then lie at or under the sea,
 /// and the pixels that do lie within a cell of a wet centre, inside the halo's zero zone.
 const HALO_WET_AMPLITUDES: f64 = 2.0;
-/// The face coordinate the halo reads a cell at, at most: a cell beyond a face's edge by more than half the face (only on faces under 14 cells an edge, a test's) is read at the clamp, not on the far side of the cube mapping's pole.
+/// The face coordinate the halo reads a cell at, at most: a point beyond a face's edge by more than half a face (face coordinate 1.5; only on faces under 24 cells an edge, a test's) is read at the clamp, not on the far side of the cube mapping's pole.
 const HALO_FACE_REACH: f64 = 1.5;
 /// The tag of the key of a field that reads the layer plain: with no smoothing the halo (and its lakes) does not matter, so every plain field of one content has one key whatever it was given.
 const PLAIN_READ_KEY: u64 = 0x706c_6169_6e72_6561;
@@ -1677,7 +1677,7 @@ mod tests {
         assert!(inside > 10_000, "{inside} caps with a range under [0, 1]");
     }
 
-    // spec: GEN-205
+    // spec: GEN-205, TEST-189
     #[test]
     fn the_halo_reads_a_cell_beyond_a_small_face_at_the_clamp_and_never_past_the_poles() {
         use planet_core::cube::face_to_direction;
@@ -1703,7 +1703,7 @@ mod tests {
         assert_eq!((d.x.to_bits(), d.y.to_bits(), d.z.to_bits()), (want.x.to_bits(), want.y.to_bits(), want.z.to_bits()));
     }
 
-    // spec: GEN-205
+    // spec: GEN-205, TEST-189
     #[test]
     fn the_pinned_detail_bound_is_a_tenth_of_the_amplitude_and_follows_the_elevation() {
         let share = pinned_detail_down_share();
@@ -1712,6 +1712,10 @@ mod tests {
         let at_coast = pinned_detail_down_m(0.0, carve(0.0));
         assert!((4.0..7.0).contains(&at_coast), "{at_coast} m below flat ground at the coast");
         assert!(pinned_detail_down_m(500.0, 1.0) > pinned_detail_down_m(0.0, 1.0));
-        assert!(pinned_detail_down_m(-1000.0, 1.0) < at_coast * 8.0);
+        assert!(
+            pinned_detail_down_m(-1000.0, 1.0) <= pinned_detail_down_m(0.0, 1.0),
+            "the amplitude does not fall with the elevation going up"
+        );
+        assert!(pinned_detail_down_m(5000.0, 1.0) >= pinned_detail_down_m(500.0, 1.0));
     }
 }
