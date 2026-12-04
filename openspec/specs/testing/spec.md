@@ -2742,21 +2742,22 @@ Detail:
 - **WHEN** `bound_read` runs over the four regions at levels 13 to 22
 - **THEN** no point of a cap lies outside its bound and the level-20 ratios and the held-back shares are those above
 
-### Requirement: TEST-190 Lake rims are sound and no bowl is flat on the bench
-On the four-region bench baked rivers off, TEST-183's read SHALL report no rim cell under its level (spill cells excepted), the 10 km relief SHALL stay within 5 % of main's, and the dry cells of each lake's bowl within 0.25 m of its level SHALL be at most 1.1 times main's.
+### Requirement: TEST-190 Lake rims are sound on the bench and no floored cell is below its floor
+On the four-region bench baked rivers off, TEST-183's read SHALL report no rim cell under its level (spill cells excepted), every cell K7 floored (GEN-206) SHALL stand at least 0.25 m above its lake's level, and the 10 km relief SHALL stay within 5 % of main's.
 
 Verify: A
 Status: active
-Source: Lead 2026-12-04 (S-Erosion-7 E4: no flat dry bowl, no sub-level rim notch), GEN-206, TEST-183
+Source: Lead 2026-12-04 (S-Erosion-7 E4: no sub-level rim notch; no bar on the flat-dry count, 08:26), GEN-206, TEST-183
 Detail:
 - the bench is the S-Erosion-6 one (`regions.toml`, `cargo xtask bake-region --seed 14 --regions FILE --rivers off`); main is its bake before GEN-206 (`lake_rims` and `relief_read` read both)
 - the 10 km relief is the p50 of the height range of the 98 x 98 cell blocks of the region's box whose cells are all land (`relief_read`; 805, 890, 935 and 181 blocks): main alpine 941.0 m, hills 108.1, piedmont 543.4, coast 48.9; with GEN-206 941.0, 106.4, 543.4, 49.0 (hills -1.6 %)
-- the flat-dry cells (`flat_bowl_cells`: a cell of the bowl mask that is not wet, within the epsilon of its bowl's lake level; `flat_rim_cells`: a judged rim cell within the epsilon): main rim / bowl alpine 176 / 224, hills 1,331 / 1,538, piedmont 262 / 274, coast 2,928 / 3,571; with GEN-206 170 / 205, 1,387 / 1,400, 286 / 293, 2,855 / 3,385. The rim count is reported, not barred: the shore cells of gentle ground stand within 0.25 m above the level whatever the rim is, and the longer wet shore (the bowl cells under the level are water) lengthens it
-- tier A: `tests/bake_k7.rs` (floors through every stage, none is K7's bits, two tilings), `tests/bake_water_mask.rs` (the wet rule of the cell alone, any partition), `tests/lake_rims.rs` and `tests/l_writer.rs` (the fixture baked with and without floors)
+- the floored cells (a diagnostic read, not a test: the cells in no lake's zone beside a zone cell, the spill cell excepted): alpine 1,488, hills 66,290, piedmont 11,350, coast 11,423; the lowest stands 0.252 m above its level, none under level + 0.25 m. The levee read (cells lifted by more than 0.25 m above K7's start surface `B` + regional change): alpine 94 cells (6.3 %), median lift 3.49 m, max 14.96 m (40 cells over 5 m); hills 0; piedmont 11 (0.1 %), median 3.01 m, max 4.44 m; coast 287 (2.5 %), median 0.99 m, max 3.49 m; none over 20 m. A lifted cell is a levee only where the ground beside it is lower: the owner's flight judges it
+- the flat-dry cells are reported, not barred (`flat_rim_cells`: a judged rim cell within the epsilon of its lake's level; `flat_bowl_cells`: a cell of the bowl mask that is not wet, within the epsilon of its bowl's lake level): main rim / bowl alpine 176 / 224, hills 1,331 / 1,538, piedmont 262 / 274, coast 2,928 / 3,571; with GEN-206 170 / 205, 1,387 / 1,400, 286 / 293, 2,853 / 3,383. All the flat rim cells lie in a lake's zone, 0.000 to 0.250 m above the level: the shore of gentle ground, which the longer wet shore (the bowl cells under the level are water) lengthens
+- tier A: `tests/bake_k7.rs` (floors through every stage, none is K7's bits, two tilings), `tests/bake_water_mask.rs` (the wet rule of the cell alone, any partition), `tests/lake_rims.rs` (the fixture baked with floors: no rim under the level, the tightest rim 0.25 m or more above it; baked without, the lake is reported) and `tests/l_writer.rs`
 
 #### Scenario: The bench
 - **WHEN** the bench is re-baked with GEN-206 and read with `lake_rims` and `relief_read`
-- **THEN** the rim cells under the level are 0 in every region, the 10 km relief p50 is within 5 % of main's and the dry bowl cells within 0.25 m of the level are at most 1.1 times main's
+- **THEN** the rim cells under the level are 0 in every region, every floored cell is at least 0.25 m above its level and the 10 km relief p50 is within 5 % of main's
 
 ### Requirement: TEST-185 The bowl is stored with the lake mask and the CPU field answers it under the live surface
 Tier-A tests SHALL cover the bowl from the bake to the commit's reader (GEN-163, GEN-167, STRM-081): the producer's list, the tile's footprint, the section's round trip and refusals, and the reader's `bowl_at`. The water pass no longer reads the bowl (REND-065, TEST-187); the bowl stays in the codec-4 store.

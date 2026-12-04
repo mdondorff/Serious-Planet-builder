@@ -16,7 +16,7 @@ use planet_generators::bake::hydro::{BasinClass, HydroParams};
 use planet_generators::bake::k7::{Channel, K7Params};
 use planet_generators::bake::lakes::{Lake, Lakes};
 use planet_generators::bake::tile::{TileGrid, TileId as PassTile};
-use planet_generators::bake::water_mask::{decode, decode_with_bowl, NO_LAKE};
+use planet_generators::bake::water_mask::{decode_with_bowl, NO_LAKE};
 use planet_world_def::WorldDefinition;
 
 const R: f64 = 6_371_000.0;
@@ -393,24 +393,6 @@ pub fn lakes_with_bowl() -> Lakes {
     }
     l.bowl.sort_unstable();
     l
-}
-
-/// The bowl the writer gives on [`lakes_with_bowl`]: a cell is in it when its H1 parent is in the water, the ring or the bowl list.
-pub fn expected_bowl(ti: u32, tj: u32) -> Vec<u64> {
-    let l = lakes_with_bowl();
-    let in_set = |i: i64, j: i64| {
-        h1_cell(2, i, j).is_some_and(|c| l.water.iter().chain(l.ring.iter()).chain(l.bowl.iter()).any(|e| e.0 as usize == c))
-    };
-    (0..T * T)
-        .map(|k| {
-            let (x, y) = (i64::from(ti) * T as i64 + (k % T) as i64, i64::from(tj) * T as i64 + (k / T) as i64);
-            if in_set(x.div_euclid(8), y.div_euclid(8)) {
-                LAKE
-            } else {
-                NO_LAKE
-            }
-        })
-        .collect()
 }
 
 /// The cells of the zone of [`lakes_with_bowl`] (the water, the ring and the bowl of the lake: GEN-206) and, with `rim`, the cells beside it that K7 floors above the level.

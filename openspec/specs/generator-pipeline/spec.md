@@ -2292,13 +2292,13 @@ Detail:
 - **THEN** the bay is flooded from the lake's edge, the notch stays dry, and a pit the lake does not reach through edited cells stays dry
 
 ### Requirement: GEN-206 K7 keeps the rim of a lake above its level
-K7 SHALL keep the rim of each lake above its level: a cell in no lake's zone (an H1 cell that is a lake's water, ring or bowl) with a cell of lake l's zone among its 8 neighbours starts at the greater of its surface and l's level plus 0.375 m and is fixed for every stage (GEN-176), except in the H1 cell of the spill of an overflowing l. The floor is a function of the cell and the lakes alone, so tiles agree (CON-30). After the 0.25 m rounding of the stored change no rim cell stands under its lake's level.
+K7 SHALL keep the rim of each lake above its level: a cell in no lake's zone (an H1 cell that is a lake's water, ring or bowl) with a cell of lake l's zone among its 8 neighbours starts at the greater of its surface and l's level plus 0.376 m and is fixed for every stage (GEN-176), except in the H1 cell of the spill of an overflowing l. The floor is a function of the cell and the lakes alone, so tiles agree (CON-30). After the 0.25 m rounding of the stored change no rim cell stands under its lake's level.
 
 Verify: A
 Status: active
 Source: Lead 2026-12-04 (S-Erosion-7 E4: bowls and rims; the day-1 attribution put 66 % of the rim cells under their level in K7's carve), owner 2026-12-02 (deep cuts are a fault), GEN-167, GEN-176, TEST-183, TEST-190
 Detail:
-- the floor is the level + 0.25 m (the epsilon of TEST-183) + 0.125 m (half the 0.25 m rounding of the stored change), so the stored surface is at least 0.25 m above the level; a cell beside two lakes takes the greater floor
+- the floor is the level + 0.25 m (the epsilon of TEST-183) + 0.125 m (half the 0.25 m rounding of the stored change) + 1 mm (the f32 error and the tie of the rounding), so the stored surface is more than 0.25 m above the level; a cell beside two lakes takes the greater floor
 - no floor on a cell of a zone: water, ring and bowl cells keep their surface, so a bowl is not lifted to its level (the flat-dry guard of TEST-190)
 - a floored cell is fixed as a channel cell is: the carve's breach, the sweeps, thermal, the deposition sweep and the pit spreading leave it, and the cells upstream carve down to just above it; `k7_tile_floored` takes the floor as a function of the face's local cell, `k7_tile` has none and gives the bits of before
 - the zones and levels are the producer's (`lakes_from_hydro`); a tile whose window and the cells round it touch no zone has no floor; the L tile's key carries the version of these rules (`RIM_FLOORS_VERSION`), so a store made before them is refused

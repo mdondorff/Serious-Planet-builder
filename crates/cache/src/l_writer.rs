@@ -415,8 +415,11 @@ pub fn read_basin_table(
 }
 
 /// How far above a lake's level K7 leaves its rim, in metres (GEN-206): the rim's surface stays at least `RIM_ABOVE_LEVEL_M` above the level after the 0.25 m rounding of the stored change, so the floor is
-/// `level + RIM_ABOVE_LEVEL_M + QUANT_STEP_M / 2`.
+/// `level + RIM_ABOVE_LEVEL_M + QUANT_STEP_M / 2 + RIM_FLOOR_SLACK_M`.
 pub const RIM_ABOVE_LEVEL_M: f64 = 0.25;
+
+/// A millimetre over the rounding bound, so that a stored rim cell is above `level + RIM_ABOVE_LEVEL_M` strictly whatever the f32 error of the change and the tie of the rounding (GEN-206).
+pub const RIM_FLOOR_SLACK_M: f64 = 0.001;
 
 /// The floor of a cell of the face's local grid under the lakes' rims (GEN-206): the cell is in no lake's zone (an H1 cell that is the lake's water, ring or bowl) and has one of a lake's zone cells among its 8
 /// neighbours: the lowest height K7 leaves there is that lake's level plus [`RIM_ABOVE_LEVEL_M`] and half a quantisation step (the greatest over the lakes it touches). A cell in the H1 cell of the spill of a lake that
@@ -447,7 +450,7 @@ fn rim_floor(lakes: &Lakes, ratio: i64, status: &dyn Fn(i64, i64) -> Status, gi:
         {
             continue;
         }
-        let f = lake.level_m + RIM_ABOVE_LEVEL_M + f64::from(planet_generators::bake::tile::QUANT_STEP_M) / 2.0;
+        let f = lake.level_m + RIM_ABOVE_LEVEL_M + f64::from(planet_generators::bake::tile::QUANT_STEP_M) / 2.0 + RIM_FLOOR_SLACK_M;
         floor = Some(floor.map_or(f, |g| g.max(f)));
     }
     floor

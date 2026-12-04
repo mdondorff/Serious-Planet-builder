@@ -394,7 +394,7 @@ fn m7_a_bowl_cell_under_the_level_is_wet_and_one_above_it_is_dry_in_any_partitio
             Status::Dry
         }
     };
-    let z = |x: i64, y: i64| if x < 112 { 95.0 } else { 130.0 };
+    let z = |x: i64, _y: i64| if x < 112 { 95.0 } else { 130.0 };
     let whole = mask_with(&z, &st, 0, 0, N);
     let (mut bowl_wet, mut bowl_dry) = (0, 0);
     for y in 0..N {
