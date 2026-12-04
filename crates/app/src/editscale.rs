@@ -438,6 +438,15 @@ impl HeightField for Timed<'_> {
     fn water_cull_level(&self) -> Option<f64> {
         self.inner.water_cull_level()
     }
+    fn water_cull_level_at(&self, centre: Vec3, angular_radius: f64) -> Option<f64> {
+        self.inner.water_cull_level_at(centre, angular_radius)
+    }
+    fn water_cull_key(&self) -> u64 {
+        self.inner.water_cull_key()
+    }
+    fn water_cull_revision(&self) -> u64 {
+        self.inner.water_cull_revision()
+    }
 }
 
 /// `perf`-free entry of the scene.

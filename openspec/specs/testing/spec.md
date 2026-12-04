@@ -2816,6 +2816,23 @@ Detail:
 - **WHEN** a bay is dug into the bank next to a lake and an island is raised in the water
 - **THEN** the bay floods from the lake, ground the lake does not reach stays dry, the island dries, and the tint agrees with the water drawn
 
+### Requirement: TEST-188 The frustum cut keeps the water of a deep lake in view
+Tests SHALL cover REND-071: the node selection over a field that names a lake's level and over one that does not, the world's cut level over its lakes and its flood, and the lit water pass over a deep lake seen from above.
+
+Verify: A, C
+Status: active
+Source: Lead 2026-12-04 (E3: the owner's `decision: E3 = water over masked ground`), REND-071, LOD-012, GEN-204
+Detail:
+- tier A, the selection (`frame/tests/lake_cull.rs`): a camera 170 m over a lake whose bed lies 140 m under it looks 12 degrees down: every pixel of the lowest rows whose ray meets the water lies in a selected tile when the field names the lake's level, and some do not when it names none; a lake far from the view changes the selection by nothing
+- tier A, the lakes: a channel dug 12 cells out from a lake's edge names the lake's level at its far end and none beside it, and none again once the edit is undone (`lake_flood`); the cut level of a field with lakes nests over random nested caps, wide ones included, and over caps on a face edge, a cap that reaches a lake across the edge between two of its rim points included (`bounds_monotone`); the mask tile's level memo equals the cells' maximum and the box query equals a scan (`cache/tests/lake_read.rs`)
+- the world test (`app/tests/lake_flood_edit.rs`): the viewer's world names a lake's level at the lake's centre, inside and on its shore and for a cap wider than the lookup's reach, the sea's elsewhere, and a world with no lake names the sea's level everywhere
+- tier C (`gpu_water`): a deep lake seen from above with the class view: every pixel of the lowest quarter of the image whose ray meets the lake is water when the field names the level, and some are not when it names none
+- replay (the owner's look rule): frame-25415 over the bench shows water down to the bottom of the frame and no node-aligned edge
+
+#### Scenario: A deep lake from above
+- **WHEN** the frame of a camera over a deep lake is planned and drawn with the lake's level named and unnamed
+- **THEN** the named plan draws water over every pixel that sees the lake and the unnamed one does not
+
 ### Requirement: TEST-189 The smoothed read, its water halo and its bounds are asserted
 Tier-A tests SHALL cover GEN-205: the kernel read, the halo's weights and memo, the field away from water and beside a lake, its continuity, its bounds over steep ground and its batches.
 No golden image is made.
@@ -2836,3 +2853,25 @@ Detail:
 #### Scenario: Fixtures
 - **WHEN** the tests run
 - **THEN** each statement of GEN-205 that a test can reach has an assertion that cites GEN-205 and TEST-189
+
+### Requirement: TEST-192 The companion route (`ag2/*`) on fixtures
+Tier-A tests SHALL cover the companion route (BUILD-087): cold-zone `ag2/*` PRs admitted during an active sprint with or without a side-track section; hot engine crates, `*.wgsl`, `docs/status.md`, `docs/milestones/`, `docs/tools/stages/manifest.txt`, `tests/goldens/`, and `Stage versions:` constants refused; `Sprint: companion` accepted on `ag2/*` only while `change/*` rejects it; review stamps (`Verifier:`, `Spec-Guardian:`, `Numerics:`), R/P exits, open/closed side-track routing, `.agents/` docs parity, and the overdue rule preserved.
+
+Verify: A
+Status: active
+Source: owner 2026-12-04 (Option A; routing rule 20), BUILD-087, BUILD-074, BUILD-075
+
+#### Scenario: Fixtures
+- **WHEN** the tests run
+- **THEN** each statement of BUILD-087 has an assertion in `xtask/src/sprintfile.rs` or `xtask/src/prbody.rs` that cites BUILD-087 and TEST-192
+
+### Requirement: TEST-193 Per-cell and quadtree bound aggregates on mixed stamps and a 5,000-item cluster
+Tier-A tests in `crates/world-def/tests/cell_bounds.rs` SHALL cover WDEF-020: bit-identical `CellBound` values across insertion orders, remove/re-put, and radius `reindex`; exact non-summing ridge/channel and additive/seek containment over all stamp kinds and cross-face caps; `<= 64` visited quadtree nodes on a 5,000-item dense cluster; and error refusal for invalid angles, halos, or missing body radii plus conservative fallback on a zero centre.
+
+Verify: A
+Status: active
+Source: owner 2026-12-04 (1D / SPIKE-29), WDEF-020
+
+#### Scenario: Fixtures
+- **WHEN** `crates/world-def/tests/cell_bounds.rs` runs
+- **THEN** every clause of WDEF-020 has an assertion citing WDEF-020 and TEST-193

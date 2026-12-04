@@ -42,6 +42,10 @@ impl LakeMaskSource for Disc {
         let d = cell_direction(&TangentWarp, N, face, i, j);
         Ok((d.angle_to(self.centre) * R <= self.radius_m).then_some(LakeCell { face: Face(0), index: 7, level_m: self.level_m }))
     }
+    /// The one lake of the stub (exact, as every source of the viewer answers).
+    fn highest_level(&self) -> Result<Option<f64>, ReadError> {
+        Ok(Some(self.level_m))
+    }
 }
 
 fn world() -> WorldTerrain {
@@ -233,4 +237,28 @@ fn the_flood_reads_the_live_field_and_its_own_baked_field_so_an_item_free_world_
     let live = |d: Vec3| field.height(d);
     let o = flood_edited(lakes, &TangentWarp, R, &live, &live, &[disc]).unwrap();
     assert!(o.is_empty(), "no ground differs, so nothing is flooded");
+}
+
+// spec: REND-071, TEST-188
+#[test]
+fn the_frustum_cut_of_the_viewers_world_keeps_a_lakes_level_near_the_lake_and_the_seas_level_elsewhere() {
+    let (p, level) = site(&world());
+    let w = world().with_lake_masks(Arc::new(Disc { centre: p, radius_m: 1_500.0, level_m: level })).bounding_water();
+    let field = w.field().unwrap();
+    let sea = field.water_cull_level().expect("a world with water bounds the cut at the sea");
+    assert!(level > sea + 50.0, "the lake stands well over the sea: {level} against {sea}");
+    // A tile of a hundred metres over the lake, and one on its shore: the volume reaches up to the lake.
+    for (name, d) in [("centre", p), ("inside", offset(p, 1_000.0, 0.0)), ("shore", offset(p, 1_550.0, 0.0))] {
+        assert_eq!(field.water_cull_level_at(d, 100.0 / R), Some(level), "{name}");
+    }
+    // Five kilometres from it, and a tile of the same size over nothing: the sea's level alone.
+    assert_eq!(field.water_cull_level_at(offset(p, 5_000.0, 0.0), 100.0 / R), Some(sea), "away from the lake");
+    assert_eq!(field.water_cull_level_at(offset(p, 0.0, -300_000.0), 100.0 / R), Some(sea), "far from the lake");
+    // A cap wider than the lookup's reach takes the highest level of the source, so the levels nest: the inner caps above name the lake's level too.
+    assert_eq!(field.water_cull_level_at(p, 0.1), Some(level), "a coarse tile");
+    assert_eq!(field.water_cull_level_at(offset(p, 0.0, -300_000.0), 0.1), Some(level), "a coarse tile far from the lake");
+    // A world without lakes names the sea's level everywhere.
+    let plain = world().bounding_water();
+    let f = plain.field().unwrap();
+    assert_eq!(f.water_cull_level_at(p, 100.0 / R), f.water_cull_level());
 }

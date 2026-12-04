@@ -22,14 +22,18 @@ pub const MAX_OPEN_SIDE: usize = 3;
 /// The side-track section's heading and its own byte cap (BUILD-076; the sprint file's 4 KB cap leaves the section out).
 pub const SIDE_HEADING: &str = "## Side track";
 pub const SIDE_MAX_BYTES: usize = 1536;
-/// Whether a path is docs-only in CLAUDE.md's sense: `docs/`, `openspec/`, `.claude/`, a root `*.md`, `spikes/**/results/**` or `spikes/README.md`.
+/// Whether a path is docs-only in CLAUDE.md's sense: `docs/`, `openspec/`, `.claude/`, `.agents/`, a root `*.md`, `spikes/**/results/**` or `spikes/README.md`.
 pub fn is_docs_path(p: &str) -> bool {
     let p = p.replace('\\', "/");
-    ["docs/", "openspec/", ".claude/"].iter().any(|d| p.starts_with(d))
+    ["docs/", "openspec/", ".claude/", ".agents/"].iter().any(|d| p.starts_with(d))
         || (!p.contains('/') && p.ends_with(".md"))
         || p == "spikes/README.md"
         || (p.starts_with("spikes/") && p.split('/').nth(2) == Some("results"))
 }
+
+/// Hot engine crates, protected lead files and sprint outputs that an off-sprint `ag2/*` companion PR may not change (routing rule 20, BUILD-087).
+pub const COMPANION_BLOCKED_PREFIXES: [&str; 7] =
+    ["crates/core/", "crates/generators/", "crates/cache/", "crates/render/", "crates/frame/", "docs/milestones/", "tests/goldens/"];
 
 /// Whether an R or P exit's PR may touch a path: a docs-only path or anything under `spikes/` (never `crates/`, `xtask/` or other code on main).
 pub fn is_rp_path(p: &str) -> bool {
@@ -393,6 +397,29 @@ pub fn side_output_errors(s: &Sprint, id: &str, paths: &[String], diff: &str) ->
     e
 }
 
+/// The refusals of an off-sprint `ag2/*` companion PR (routing rule 20, BUILD-087): it stays in cold companion zones and moves nothing the sprint measures.
+pub fn companion_path_errors(s: &Sprint, paths: &[String], diff: &str) -> Vec<String> {
+    let mut e = Vec::new();
+    for p in paths.iter().map(|p| p.replace('\\', "/")) {
+        if COMPANION_BLOCKED_PREFIXES.iter().any(|pre| p.starts_with(pre))
+            || p.ends_with(".wgsl")
+            || p == "docs/status.md"
+            || p == "docs/tools/stages/manifest.txt"
+        {
+            e.push(format!(
+                "companion `ag2/*` PR may not change `{p}` without naming an active X/M exit, promoted P exit or open side-track item (routing rule 20, BUILD-087)"
+            ));
+        }
+    }
+    if let Some(st) = &s.side_track {
+        let used = st.stage_versions.clone().unwrap_or_default();
+        for c in changed_consts(diff).into_iter().filter(|c| used.contains(c)) {
+            e.push(format!("companion `ag2/*` PR changes the version constant {c}, which a stage the exits use carries (BUILD-087)"));
+        }
+    }
+    e
+}
+
 /// The names of the constants whose declaration a unified diff changes (a `+` or `-` line holding `const NAME:`).
 pub fn changed_consts(diff: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -651,6 +678,8 @@ pub fn render(name: &str, s: &Sprint, today: i64) -> String {
 /// - A `change/*` PR names an X or M exit, or a promoted P exit (its promotion record), or an open item `S<n>` of the sprint file's `## Side track` section
 ///   (routing rule 17, BUILD-086): then it may not change `docs/tools/stages/manifest.txt` (BUILD-048), a golden named in `Sprint views:`, or the declaration of a
 ///   constant named in `Stage versions:` (`diff`: the unified diff of the PR's Rust files, `-U0`).
+/// - An `ag2/*` companion PR (routing rule 20, BUILD-087) that names no X/M exit, promoted P exit or open side-track item is admitted in cold zones and refused on
+///   hot crates, `*.wgsl`, protected lead files, `docs/tools/stages/manifest.txt`, `tests/goldens/` and `Stage versions:` constants.
 /// - Past `Closes by`, a PR that is not docs-only must also change the sprint file: changing it is the mechanical stand-in for closing,
 ///   carrying or parking an exit (ADR 0130 point 6). A docs-only PR never fails.
 pub fn pr_errors(name: &str, s: &Sprint, title: &str, branch: Option<&str>, paths: &[String], diff: &str, today: i64) -> Vec<String> {
@@ -664,9 +693,8 @@ pub fn pr_errors(name: &str, s: &Sprint, title: &str, branch: Option<&str>, path
             e.push(format!("exit {} is mode {}: its PR may touch only docs-only paths and spikes/, not {}", x.id, x.mode, off.join(", ")));
         }
     }
-    if branch.is_some_and(|b| b.starts_with("change/"))
-        && !named.iter().any(|x| matches!(x.mode.trim(), "X" | "M") || (x.mode.trim() == "P" && promoted(x)))
-    {
+    let names_production_exit = named.iter().any(|x| matches!(x.mode.trim(), "X" | "M") || (x.mode.trim() == "P" && promoted(x)));
+    if branch.is_some_and(|b| b.starts_with("change/")) && !names_production_exit {
         let side: Vec<&SideItem> =
             s.side_track.iter().flat_map(|st| st.items.iter()).filter(|i| crate::plancmd::names(title, &i.id)).collect();
         if side.is_empty() {
@@ -680,6 +708,20 @@ pub fn pr_errors(name: &str, s: &Sprint, title: &str, branch: Option<&str>, path
             } else {
                 e.push(format!("side-track item {} is `{}`: only an open item takes a PR", i.id, i.state));
             }
+        }
+    } else if branch.is_some_and(|b| b.starts_with("ag2/")) && !names_production_exit {
+        let side: Vec<&SideItem> =
+            s.side_track.iter().flat_map(|st| st.items.iter()).filter(|i| crate::plancmd::names(title, &i.id)).collect();
+        if !side.is_empty() {
+            for i in side {
+                if i.is_open() {
+                    e.extend(side_output_errors(s, &i.id, paths, diff));
+                } else {
+                    e.push(format!("side-track item {} is `{}`: only an open item takes a PR", i.id, i.state));
+                }
+            }
+        } else {
+            e.extend(companion_path_errors(s, paths, diff));
         }
     }
     if is_overdue(s, today) {
@@ -1092,5 +1134,60 @@ mod tests {
         // an R exit named beside the item keeps its firewall: E3 is mode R and may not touch code
         let e = go("S1, E3: both", &["xtask/src/x.rs"]);
         assert!(e.iter().any(|m| m.contains("exit E3 is mode R")), "{e:?}");
+    }
+
+    // spec: BUILD-087, TEST-192
+    #[test]
+    fn an_ag2_companion_pr_lands_cold_zones_and_refuses_hot_crates_lead_files_and_sprint_outputs() {
+        let plain = parse(GOOD).unwrap();
+        let sided = with_side();
+        let t = day("2026-12-02");
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(is_docs_path(".agents/hooks.json"), ".agents/ matches .claude/ in docs-only paths");
+        // cold companion zones pass without naming an exit or side-track item
+        let cold = &[
+            "crates/editor/src/ruler.rs",
+            "crates/app/src/panels.rs",
+            "crates/world-def/src/lib.rs",
+            "xtask/src/cockpit.rs",
+            "openspec/specs/viewer/spec.md",
+            ".agents/hooks.json",
+            "GEMINI.md",
+        ];
+        assert!(pr_errors("S-Test", &plain, "editor: ruler panel", Some("ag2/ruler"), &p(cold), "", t).is_empty());
+        assert!(pr_errors("S-Test", &sided, "editor: ruler panel", Some("ag2/ruler"), &p(cold), "", t).is_empty());
+        // hot engine crates, wgsl shaders, protected lead files, stage manifest and goldens are refused even with no side-track section
+        for bad in [
+            "crates/core/src/coord.rs",
+            "crates/generators/src/erosion.rs",
+            r"crates\generators\src\erosion.rs",
+            "crates/cache/src/region_bake.rs",
+            "crates/render/src/terrain.rs",
+            "crates/frame/src/plan.rs",
+            "crates/app/src/overlay.wgsl",
+            "docs/status.md",
+            "docs/milestones/S-Test.md",
+            "docs/tools/stages/manifest.txt",
+            "tests/goldens/vulkan-nvidia/any_view.png",
+        ] {
+            let e = pr_errors("S-Test", &plain, "companion: sneak", Some("ag2/sneak"), &p(&[bad]), "", t);
+            assert!(e.iter().any(|m| m.contains("companion `ag2/*`") && m.contains(&bad.replace('\\', "/"))), "{bad}: {e:?}");
+        }
+        // a Stage versions: constant bump in the diff is refused when the sprint has a side-track section
+        let bump = "-pub const EROSION_VERSION: u32 = 3;\n+pub const EROSION_VERSION: u32 = 4;\n";
+        let e = pr_errors("S-Test", &sided, "companion: bump", Some("ag2/bump"), &p(&["xtask/src/x.rs"]), bump, t);
+        assert!(e.iter().any(|m| m.contains("EROSION_VERSION") && m.contains("BUILD-087")), "{e:?}");
+        // an ag2/* PR naming an X/M exit or open side-track item follows that route; an unpromoted R exit keeps its firewall
+        assert!(pr_errors("S-Test", &plain, "E1: region file", Some("ag2/e1"), &p(&["crates/cache/src/x.rs"]), "", t).is_empty());
+        assert!(pr_errors("S-Test", &sided, "S1: side fix", Some("ag2/s1"), &p(&["crates/cache/src/x.rs"]), "", t).is_empty());
+        let closed_side = pr_errors("S-Test", &sided, "S2: old fix", Some("ag2/s2"), &p(&["xtask/src/x.rs"]), "", t);
+        assert!(closed_side.iter().any(|m| m.contains("S2") && m.contains("only an open item")), "{closed_side:?}");
+        let rp = pr_errors("S-Test", &plain, "E3: hump", Some("ag2/hump"), &p(&["xtask/src/x.rs"]), "", t);
+        assert!(rp.iter().any(|m| m.contains("exit E3 is mode R")), "{rp:?}");
+        // overdue sprint still blocks non-docs ag2/* PRs, while docs-only ag2/* (including .agents/) passes
+        let late = day("2026-12-06");
+        let overdue_code = pr_errors("S-Test", &plain, "editor: tweak", Some("ag2/tweak"), &p(&["crates/editor/src/x.rs"]), "", late);
+        assert!(overdue_code.iter().any(|m| m.contains("overdue")), "{overdue_code:?}");
+        assert!(pr_errors("S-Test", &plain, "docs: sync", Some("ag2/docs"), &p(&[".agents/hooks.json", "GEMINI.md"]), "", late).is_empty());
     }
 }

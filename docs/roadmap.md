@@ -1,6 +1,6 @@
 # Roadmap (non-binding)
 
-Status: direction, not a plan (owner and opus-planner, 2026-10-23). Each milestone gets its own plan in `docs/briefings/` when it starts; order and content change with the look reviews. The original milestone table (background report §15) ended with M8 polish and M9 cloud tiles; M8 became the natural landscape (realism first), by the owner's choice.
+Status: direction, not a plan (owner and opus-planner, 2026-10-23). Each sprint gets its own plan in `docs/milestones/` (under multi-sprint epics in `docs/epics/`); order and content change with the look reviews. The original milestone table (background report §15) ended with M8 polish and M9 cloud tiles; M8 became the natural landscape (realism first), by the owner's choice.
 
 ## Milestones
 | # | Milestone | Content | Status |

@@ -196,6 +196,40 @@ impl LakeMaskSource for MultiLakes {
         let cell = self.parts[k].bowl_at(face, i, j)?;
         Ok(cell.map(|c| LakeCell { index: c.index + self.offset[k][usize::from(c.face.0)], ..c }))
     }
+
+    fn highest_level(&self) -> Result<Option<f64>, ReadError> {
+        let mut best: Option<f64> = None;
+        for p in &self.parts {
+            if let Some(l) = p.highest_level()? {
+                best = Some(best.map_or(l, |b| b.max(l)));
+            }
+        }
+        Ok(best)
+    }
+
+    fn cull_key(&self) -> u64 {
+        planet_core::hash::hash_u64s(11, &self.parts.iter().map(|p| p.cull_key()).collect::<Vec<_>>())
+    }
+
+    /// The highest level over the regions that own a tile of the box (REND-071); a tile no region holds has no lake.
+    fn highest_level_in(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> Result<Option<f64>, ReadError> {
+        let (n, t) = (self.cells as i64, self.tile);
+        let (i0, j0, i1, j1) = (i0.max(0), j0.max(0), i1.min(n - 1), j1.min(n - 1));
+        if i0 > i1 || j0 > j1 {
+            return Ok(None);
+        }
+        let mut best: Option<f64> = None;
+        for tj in j0 / t..=j1 / t {
+            for ti in i0 / t..=i1 / t {
+                let Some(k) = self.part(face, ti * t, tj * t) else { continue };
+                let (a, b, c, d) = ((ti * t).max(i0), (tj * t).max(j0), ((ti + 1) * t - 1).min(i1), ((tj + 1) * t - 1).min(j1));
+                if let Some(l) = self.parts[k].highest_level_in(face, a, b, c, d)? {
+                    best = Some(best.map_or(l, |x| x.max(l)));
+                }
+            }
+        }
+        Ok(best)
+    }
 }
 
 #[cfg(test)]

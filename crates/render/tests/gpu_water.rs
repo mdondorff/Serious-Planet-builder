@@ -1673,3 +1673,87 @@ fn the_ground_of_a_lake_is_tinted_only_where_the_water_pass_draws_its_water() {
     let kept = (0..lit.len()).filter(|&i| !wet[i] && lit[i] == sea_rule[i]).count();
     assert!(kept > 200, "the rest of the dry ground is shaded as before: {kept} px");
 }
+
+/// A flat bed 140 m under the lake's level (0 m); `named` makes the field name the lake's level to the frustum cut (REND-071). The sea of the world is elsewhere: no level is named for the whole field.
+struct DeepBed {
+    named: bool,
+}
+
+impl HeightField for DeepBed {
+    fn height(&self, _dir: Vec3) -> f64 {
+        -140.0
+    }
+    fn seed(&self) -> u64 {
+        1
+    }
+    fn implementation_id(&self) -> &'static str {
+        "test-deep-bed"
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn max_abs_height_m(&self) -> f64 {
+        140.0
+    }
+    fn height_bounds(&self, _centre: Vec3, _angular_radius: f64) -> (f64, f64) {
+        (-140.0, -140.0)
+    }
+    fn inputs_hash(&self) -> u64 {
+        u64::from(self.named)
+    }
+    fn water_cull_level_at(&self, _centre: Vec3, _angular_radius: f64) -> Option<f64> {
+        self.named.then_some(0.0)
+    }
+}
+
+// spec: REND-071, TEST-188
+#[test]
+fn a_deep_lake_seen_from_above_has_water_over_every_pixel_that_sees_it_only_when_the_cut_keeps_the_lakes_level() {
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let size = (256, 144);
+    let table = LiquidTable::earth();
+    let over = Vec3::new(0.3, 0.8, 0.5).normalized();
+    // 170 m over the lake, 12 degrees down: the bottom rows see water 190 m ahead whose bed (140 m under it) lies far under the image.
+    let camera = Camera::at_surface_point(
+        PlanetFixed(over * (R + 170.0)),
+        Vec3::new(0.0, 0.0, 1.0),
+        12f64.to_radians(),
+        FOV.to_radians(),
+        16.0 / 9.0,
+        0.1,
+    );
+    let mut missing = [0usize; 2];
+    let mut seen = [0usize; 2];
+    for (k, named) in [false, true].into_iter().enumerate() {
+        let field = DeepBed { named };
+        let src = HeightSea { field: &field, level: 0.0 };
+        let plan = plan_terrain_field(
+            &TerrainRequest { camera, size, view: TerrainView::Level, lod: lod_for(size), face_mapping: "tangent-v1".into(), seed: 1 },
+            &field,
+        )
+        .unwrap();
+        let wp = water_plan(&plan, &src, &table, size, 2.0, WaterView::Class);
+        let mut r = new_renderer(&ctx, size);
+        upload_all(&ctx, &mut r, &plan, &field);
+        r.enable_water(&ctx);
+        let base = frame(&ctx, &mut r, &plan, None, false);
+        let with = frame(&ctx, &mut r, &plan, Some(&wp), false);
+        let map = class_map(&base, &with, size);
+        // The rows of the lowest quarter of the image: every pixel whose ray meets the lake's surface must be drawn as water.
+        for y in size.1 * 3 / 4..size.1 {
+            for x in 0..size.0 {
+                if cpu_depth(&camera, size, x, y, &field, 0.0).is_none_or(|d| d < 1.0) {
+                    continue;
+                }
+                seen[k] += 1;
+                missing[k] += usize::from(map.class[(y * size.0 + x) as usize] == 0);
+            }
+        }
+    }
+    assert!(seen[0] > 2000 && seen[0] == seen[1], "the bottom rows see the lake: {seen:?}");
+    assert!(
+        missing[0] > 0,
+        "a cut that keeps no lake level loses the water of the bottom rows (the defect this test pins): {missing:?} of {seen:?}"
+    );
+    assert_eq!(missing[1], 0, "a cut that keeps the lake's level draws water over every pixel that sees it: {missing:?} of {seen:?}");
+}
