@@ -259,3 +259,57 @@ fn the_frustum_cut_of_the_viewers_world_keeps_a_lakes_level_near_the_lake_and_th
     let f = plain.field().unwrap();
     assert_eq!(f.water_cull_level_at(p, 100.0 / R), f.water_cull_level());
 }
+
+/// The baked water of [`Disc`] and a bowl round it: every cell within `bowl_m` of the centre is the lake's bowl (the basin above the baked water, up to the rim).
+struct BowlDisc {
+    disc: Disc,
+    bowl_m: f64,
+}
+
+impl LakeMaskSource for BowlDisc {
+    fn cells(&self) -> usize {
+        N as usize
+    }
+    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        self.disc.lake_at(face, i, j)
+    }
+    fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        if !(0..N).contains(&i) || !(0..N).contains(&j) {
+            return Ok(None);
+        }
+        let d = cell_direction(&TangentWarp, N, face, i, j);
+        Ok((d.angle_to(self.disc.centre) * R <= self.bowl_m).then_some(LakeCell { face: Face(0), index: 7, level_m: self.disc.level_m }))
+    }
+    fn highest_level(&self) -> Result<Option<f64>, ReadError> {
+        self.disc.highest_level()
+    }
+}
+
+// spec: REND-065, GEN-207, TEST-194, CON-29
+#[test]
+fn a_bowl_cell_under_the_live_surface_that_joins_the_lake_is_wet_through_the_real_edit_path_a_raised_one_is_dry_and_a_fresh_world_is_the_edited_one() {
+    let (p, level) = site(&world());
+    let source = || BowlDisc { disc: Disc { centre: p, radius_m: 1_500.0, level_m: level }, bowl_m: 4_000.0 };
+    let w = world().with_lake_masks(Arc::new(source()));
+    let (bowl_a, bowl_b, outside) = (offset(p, 2_600.0, 0.0), offset(p, -3_200.0, 900.0), offset(p, 4_400.0, 0.0));
+    // The baked wet mask is dry there, the bowl holds it and the ground stands under the level: the lake's (the regression of frame-55698: a lake whose water the baked mask lost).
+    assert_eq!(water_at(&w, p), Some(level), "the baked water");
+    assert_eq!(water_at(&w, bowl_a), Some(level), "a cell of the bowl under the level that joins the baked water");
+    assert_eq!(water_at(&w, bowl_b), Some(level), "and on the other side of the lake");
+    assert_eq!(water_at(&w, outside), None, "a cell outside the bowl is dry though it lies under the level");
+    // A hill raised over one bowl cell above the level (the 27391 case): the cell is dry, the others are unchanged.
+    let mut raised = (*w.definition()).clone();
+    raised.put_item_spec(BodyId::PLANET, stamp(1, bowl_a, 600.0, 900.0)).unwrap();
+    w.set_definition(Arc::new(raised.clone())).unwrap();
+    assert_eq!(water_at(&w, bowl_a), None, "a bowl cell the edit raised above the level is dry");
+    assert_eq!(water_at(&w, bowl_b), Some(level), "the other cells of the bowl are unchanged");
+    assert_eq!(water_at(&w, p), Some(level));
+    // A world that opens with the hill gives the lakes of the edited one (CON-29), and taking the hill back gives the bowl cell back.
+    let opened = WorldTerrain::open(raised, RES).unwrap().with_lake_masks(Arc::new(source()));
+    for k in 0..24 {
+        let d = offset(p, f64::from(k) * 311.0 - 3_600.0, f64::from(k) * 137.0 - 1_500.0);
+        assert_eq!(water_at(&opened, d), water_at(&w, d), "a fresh world and an edited one give the same lakes at probe {k}");
+    }
+    w.set_definition(Arc::new(WorldDefinition::single_planet(R, 5))).unwrap();
+    assert_eq!(water_at(&w, bowl_a), Some(level), "an undone edit gives the bowl cell back");
+}

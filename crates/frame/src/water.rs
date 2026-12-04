@@ -465,6 +465,8 @@ impl WaterTileCache {
     pub fn lake_mask(
         &mut self,
         lakes: &dyn LakeMaskSource,
+        map: &dyn FaceMapping,
+        surface: Option<LiveSurface<'_>>,
         tile: TileId,
         cells: u32,
         body: WaterBodyId,
@@ -472,7 +474,7 @@ impl WaterTileCache {
         if let Some(m) = self.masks.get(&(tile, cells, body.0)) {
             return Ok(m.clone());
         }
-        let m = node_lake_mask(lakes, tile, cells, body)?.map(std::sync::Arc::new);
+        let m = node_lake_mask_under(lakes, map, surface, tile, cells, body)?.map(std::sync::Arc::new);
         if self.masks.len() >= WATER_BOOK_CAP {
             self.masks.clear();
         }
@@ -565,7 +567,13 @@ impl WaterTileCache {
     /// The lake of the source's `bowl_at` a tile lies in when no sample of it is the lake's baked water (REND-065; for the viewer's source that is a cell the live flood added, GEN-204): the water field answers the baked wet mask, which is dry where the basin lies above the level, so a bay dug into
     /// the bowl would find no lake. The tile's samples are read against the lake source's bowl (`bowl_at`) and the tile carries the most frequent lake (ties to the lower body id), at the lake's level, in the
     /// source's liquid (`LakeMaskSource::liquid`, the sea's); `None` when no sample is in a bowl. Memoised by tile; a pure function of the tile and the source (one source a cache), so an edit does not change it.
-    fn bowl_water(&mut self, lakes: &dyn LakeMaskSource, map: &dyn FaceMapping, tile: TileId) -> Result<Option<WaterSample>, WaterError> {
+    fn bowl_water(
+        &mut self,
+        lakes: &dyn LakeMaskSource,
+        map: &dyn FaceMapping,
+        surface: Option<LiveSurface<'_>>,
+        tile: TileId,
+    ) -> Result<Option<WaterSample>, WaterError> {
         if let Some(w) = self.bowl_tiles.get(&tile) {
             return Ok(*w);
         }
@@ -576,7 +584,11 @@ impl WaterTileCache {
         for l in 0..=n {
             for k in 0..=n {
                 let (face, u, v) = planet_core::cube::direction_to_face(map, tile.sample_direction(map, n, k, l));
-                if let Some(c) = lakes.bowl_at(face, to(u), to(v)).map_err(|e| WaterError::Read(e.to_string()))? {
+                let at = match surface {
+                    Some(s) => lakes.bowl_under(map, face, to(u), to(v), s.height, s.token),
+                    None => lakes.bowl_at(face, to(u), to(v)),
+                };
+                if let Some(c) = at.map_err(|e| WaterError::Read(e.to_string()))? {
                     let w = WaterSample { level_m: c.level_m, body: lake_body(c.face, c.index), kind: lakes.liquid() };
                     match found.iter_mut().find(|(s, _)| s.body == w.body) {
                         Some((_, c)) => *c += 1,
@@ -642,6 +654,25 @@ pub struct WaterRequest<'a> {
 /// a cell of its footprint (the square of one sample spacing round it, probed at up to [`MASK_PROBES`] x [`MASK_PROBES`] cells, each at its nearest cell, clamped to the face: a probe on the face's edge reads the
 /// face's border cell) is the lake `body`'s, 0 elsewhere. A node whose samples are at most a cell apart probes one cell (the sample's own nearest cell), as before. `None` when no sample is the lake's.
 pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body: WaterBodyId) -> Result<Option<Vec<u8>>, WaterError> {
+    node_lake_mask_under(lakes, &planet_core::cube::TangentWarp, None, tile, cells, body)
+}
+
+/// The live surface `B + L` a lake source reads its bowl under ([`LakeMaskSource::bowl_under`], REND-065): the height at a unit direction and the token of the surface (the definition's item revision).
+#[derive(Clone, Copy)]
+pub struct LiveSurface<'a> {
+    pub height: &'a (dyn Fn(planet_core::Vec3) -> f64 + Sync),
+    pub token: u64,
+}
+
+/// [`node_lake_mask`] with the lakes' bowl read under a live surface: a cell of the bowl counts where it stands under its lake's level and joins the lake's water (`bowl_under`); with none the bowl is the water (`bowl_at`).
+pub fn node_lake_mask_under(
+    lakes: &dyn LakeMaskSource,
+    map: &dyn FaceMapping,
+    surface: Option<LiveSurface<'_>>,
+    tile: TileId,
+    cells: u32,
+    body: WaterBodyId,
+) -> Result<Option<Vec<u8>>, WaterError> {
     let ((x0, y0), step) = crate::river::node_window(tile, cells, lakes.cells() as u32);
     let size = cells as usize + 1;
     let mut codes = vec![0u8; size * size];
@@ -653,7 +684,11 @@ pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body
     let lake_cell = |x: f64, y: f64| -> Result<bool, WaterError> {
         let i = (libm::round(x) as i64).clamp(0, last);
         let j = (libm::round(y) as i64).clamp(0, last);
-        let c = lakes.bowl_at(tile.face(), i, j).map_err(|e| WaterError::Read(e.to_string()))?;
+        let c = match surface {
+            Some(s) => lakes.bowl_under(map, tile.face(), i, j, s.height, s.token),
+            None => lakes.bowl_at(tile.face(), i, j),
+        }
+        .map_err(|e| WaterError::Read(e.to_string()))?;
         Ok(c.is_some_and(|c| lake_body(c.face, c.index) == body))
     };
     for b in 0..size {
@@ -738,12 +773,18 @@ pub fn plan_water(req: &WaterRequest<'_>, cache: &mut WaterTileCache, terrain: &
     let (mut masks, mut mask_dropped): (Vec<WaterMask>, u32) = (Vec::new(), 0);
     (cache.cut_horizon, cache.cut_height, cache.cut_exact, cache.no_minimum) = (0, 0, 0, 0);
     let camera = terrain.camera.position.0;
+    // The lakes' bowl is read under the live surface of the cut's field (REND-065): its height and the token of its items.
+    let live_height = req.cut.map(|f| move |d: planet_core::Vec3| f.height(d));
+    let live: Option<LiveSurface<'_>> = match (&live_height, req.cut) {
+        (Some(h), Some(f)) => Some(LiveSurface { height: h, token: f.item_revision() }),
+        _ => None,
+    };
     for (i, n) in terrain.nodes.iter().enumerate() {
         // A tile with no water of its own may lie over ground the live flood added to a lake (REND-065, GEN-204): the baked wet mask is dry there, and an edit dug it.
         let own = cache.tile_water(req.source, req.map, n.tile, req.lod.radius_m)?;
         // Only with the height field (`cut`): the tile's terrain then tells whether the bowl's water can show; without it every tile of a large bowl would take a mask slot.
         let bowl = match (own, req.lakes, req.cut) {
-            (None, Some(lakes), Some(_)) => cache.bowl_water(lakes, req.map, n.tile)?,
+            (None, Some(lakes), Some(_)) => cache.bowl_water(lakes, req.map, live, n.tile)?,
             _ => None,
         };
         let Some(w) = own.or(bowl) else { continue };
@@ -802,7 +843,7 @@ pub fn plan_water(req: &WaterRequest<'_>, cache: &mut WaterTileCache, terrain: &
         // A lake node is drawn only where its lake's mask is wet (REND-065); a node none of whose samples is the lake's carries no water.
         let mut mask = None;
         if let (Some(lakes), true) = (req.lakes, lake_of_body(w.body).is_some()) {
-            let Some(codes) = cache.lake_mask(lakes, n.tile, req.lod.cells, w.body)? else { continue };
+            let Some(codes) = cache.lake_mask(lakes, req.map, live, n.tile, req.lod.cells, w.body)? else { continue };
             if masks.len() < LAKE_MASK_SLOTS {
                 mask = Some(masks.len() as u32);
                 masks.push(WaterMask { size: req.lod.cells + 1, codes: codes.as_ref().clone() });

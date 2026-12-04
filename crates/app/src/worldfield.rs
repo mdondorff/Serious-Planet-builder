@@ -1347,7 +1347,7 @@ impl WorldTerrain {
         let lakes = self.lakes.as_deref().map(|l| {
             let p = planet_generators::lake_water::LakeProducer::new(&TangentWarp, l, sea.liquid);
             match surface {
-                Some(s) => p.with_surface(s),
+                Some(s) => p.with_surface_token(s, self.definition().revision()),
                 None => p,
             }
         });

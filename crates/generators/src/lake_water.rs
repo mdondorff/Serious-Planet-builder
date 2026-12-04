@@ -43,6 +43,20 @@ pub trait LakeMaskSource: Sync {
     fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         self.lake_at(face, i, j)
     }
+    /// The lake whose bowl holds local cell `(i, j)` of `face` under the live surface `surface` (`B + L`, edits included; a unit direction to metres), the one of `token` (REND-065): a source that reads the surface
+    /// answers the bowl's water AND the cells of the bowl that stand under the lake's level and are 4-connected to its water through such cells; the default is [`LakeMaskSource::bowl_at`]. `token` names the
+    /// surface (it differs after every change of the surface: the definition's item revision), so an answer memoised under one token is never read under another.
+    fn bowl_under(
+        &self,
+        _map: &dyn FaceMapping,
+        face: Face,
+        i: i64,
+        j: i64,
+        _surface: &(dyn Fn(planet_core::Vec3) -> f64 + Sync),
+        _token: u64,
+    ) -> Result<Option<LakeCell>, ReadError> {
+        self.bowl_at(face, i, j)
+    }
     /// The liquid of the lakes: the sea's (`body.<n>.sea.liquid`, WDEF-006), which the viewer gives its source; the water of the Earth table for a source that does not know one (a test source).
     fn liquid(&self) -> LiquidKindId {
         LiquidKindId::WATER
@@ -104,16 +118,24 @@ pub struct LakeProducer<'a> {
     liquid: LiquidKindId,
     /// The live surface `B + L` at a unit direction, in metres: none reads the baked wet mask.
     surface: Option<&'a (dyn Fn(planet_core::Vec3) -> f64 + Sync)>,
+    /// The token of that surface ([`LakeMaskSource::bowl_under`]).
+    token: u64,
 }
 
 impl<'a> LakeProducer<'a> {
     /// The liquid is the sea's for now (architect, 2026-11-11: a fresh or saline liquid is a schema change of its own).
     pub fn new(map: &'a (dyn FaceMapping + Sync), mask: &'a dyn LakeMaskSource, liquid: LiquidKindId) -> LakeProducer<'a> {
-        LakeProducer { map, mask, liquid, surface: None }
+        LakeProducer { map, mask, liquid, surface: None, token: 0 }
     }
     /// Answers the bowl under the live surface instead of the baked wet mask: wet where the source's `bowl_at` holds and `surface(dir)` is under the lake's level.
     pub fn with_surface(mut self, surface: &'a (dyn Fn(planet_core::Vec3) -> f64 + Sync)) -> LakeProducer<'a> {
         self.surface = Some(surface);
+        self
+    }
+    /// [`LakeProducer::with_surface`] with the token of the surface: a source that memoises what it reads under the surface (the viewer's lakes) keys it by this number, which must differ after every change of the surface.
+    pub fn with_surface_token(mut self, surface: &'a (dyn Fn(planet_core::Vec3) -> f64 + Sync), token: u64) -> LakeProducer<'a> {
+        self.surface = Some(surface);
+        self.token = token;
         self
     }
 
@@ -130,7 +152,7 @@ impl WaterProducer for LakeProducer<'_> {
     fn water_at(&self, q: &WaterQuery) -> Result<Option<WaterSample>, ReadError> {
         let (face, i, j) = self.cell_of(q.dir);
         let cell = match self.surface {
-            Some(surface) => self.mask.bowl_at(face, i, j)?.filter(|l| surface(q.dir) < l.level_m),
+            Some(surface) => self.mask.bowl_under(self.map, face, i, j, surface, self.token)?.filter(|l| surface(q.dir) < l.level_m),
             None => self.mask.lake_at(face, i, j)?,
         };
         Ok(cell.map(|l| WaterSample { level_m: l.level_m, body: lake_body(l.face, l.index), kind: self.liquid }))

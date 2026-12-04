@@ -322,6 +322,49 @@ fn a_nodes_mask_reads_the_bowl_and_the_wet_mask_is_not_the_bowl() {
     assert_eq!(node_lake_mask(&old, t, 8, body).unwrap(), None);
 }
 
+// spec: REND-065, GEN-207, TEST-194
+#[test]
+fn a_nodes_mask_over_the_viewers_lakes_holds_the_bowl_cells_that_join_the_water_and_not_a_pocket() {
+    use planet_frame::water::{node_lake_mask_under, LiveSurface};
+    use planet_generators::lake_flood::{direction_cell, LiveLakes};
+    // The baked water is the cells under 32 of face 2; the bowl every cell under 56 (columns 32 to 55 are dry bowl cells).
+    struct BowlOfFace;
+    impl LakeMaskSource for BowlOfFace {
+        fn cells(&self) -> usize {
+            64
+        }
+        fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok((face == Face(2) && (0..64).contains(&j) && (0..32).contains(&i)).then_some(LakeCell { face: Face(2), index: 3, level_m: 100.0 }))
+        }
+        fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok((face == Face(2) && (0..64).contains(&j) && (0..56).contains(&i)).then_some(LakeCell { face: Face(2), index: 3, level_m: 100.0 }))
+        }
+    }
+    let lakes = LiveLakes::new(std::sync::Arc::new(BowlOfFace));
+    // The surface is 60 m (under the level) in the columns 32 to 39 (they join the water) and 44 to 51 (a pocket: columns 40 to 43 stand at 150 m between), 150 m elsewhere.
+    let surface = |d: Vec3| {
+        let (_, i, _) = direction_cell(&TangentWarp, 64, d);
+        if (32..40).contains(&i) || (44..52).contains(&i) {
+            60.0
+        } else {
+            150.0
+        }
+    };
+    let (body, live) = (lake_body(Face(2), 3), Some(LiveSurface { height: &surface, token: 1 }));
+    // Tile (4, 0) of level 3 spans the cells 32..40: dry in the wet mask, under the level and joined: every sample is in the mask.
+    let joined = node_lake_mask_under(&lakes, &TangentWarp, live, TileId::new(Face(2), 3, 4, 0).unwrap(), 8, body).unwrap().expect("the joined cells are the lake's");
+    for b in 0..9 {
+        for a in 0..9 {
+            // The samples lie at x = 31.5 + a: they read the cells 32 to 39 (joined) and, for a = 8, the cell 40 (150 m, above the level).
+            assert_eq!(joined[b * 9 + a], if a < 8 { 255 } else { 0 }, "sample ({a}, {b})");
+        }
+    }
+    // Tile (6, 0) spans the cells 48..56: the pocket (48 to 51) is under the level but cut off by the columns 40 to 43, and the rest is above the level: no sample is wet.
+    assert_eq!(node_lake_mask_under(&lakes, &TangentWarp, live, TileId::new(Face(2), 3, 6, 0).unwrap(), 8, body).unwrap(), None, "a pocket the bowl holds apart is not in the mask");
+    // Without a surface the viewer's lakes answer the water only (the source's bowl is not read).
+    assert_eq!(node_lake_mask_under(&lakes, &TangentWarp, None, TileId::new(Face(2), 3, 4, 0).unwrap(), 8, body).unwrap(), None);
+}
+
 /// A height field whose lowest terrain is one number that a test lowers, as an edit does.
 struct Lowest(std::sync::atomic::AtomicU64);
 
