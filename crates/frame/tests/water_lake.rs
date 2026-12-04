@@ -526,7 +526,7 @@ fn a_flood_that_changed_makes_the_plan_ask_every_tile_again_while_forget_alone_k
     let (table, look) = (LiquidTable::earth(), WaterLook::EARTH);
     let src = Everywhere(lake_body(Face(2), 3));
     let mut cache = WaterTileCache::new();
-    let mut count = |cache: &mut WaterTileCache| {
+    let count = |cache: &mut WaterTileCache| {
         let req = WaterRequest {
             source: &src,
             map: &TangentWarp,
