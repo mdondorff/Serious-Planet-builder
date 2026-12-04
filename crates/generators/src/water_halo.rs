@@ -3,12 +3,11 @@
 //!
 //! A cell of the layer weighs 0 within [`HALO_START_CELLS`] centre distances of a wet cell and 1 from [`HALO_END_CELLS`] (a smoothstep between); a point's weight
 //! is the bilinear read of the four cells around it, cross-faded across a cube edge as the layer's read is. A cell is wet where the baked lake mask has water or
-//! where the surface of the plain read (the base, the pinned detail and the faded change) stands at or under the sea at its centre or at one of the four points a
-//! quarter of a cell from it. The weights are made per [`BLOCK_CELLS`] x [`BLOCK_CELLS`] block of cells and kept in a memo shared by every field built over the
+//! where the base and the faded plain change at its centre stand at or under the sea plus twice the ground's detail amplitude there. The weights are made per [`BLOCK_CELLS`] x [`BLOCK_CELLS`] block of cells and kept in a memo shared by every field built over the
 //! same halo; a weight is a pure function of the block, so the memo changes no value (CON-14, CON-28 to CON-30).
 //!
-//! The lakes are the baked ones (the commit's mask), not the live flood of an edit (GEN-204): the flood reads the live surface `B + L`, and a halo made from the
-//! flood would be a cycle.
+//! The lakes are the baked ones (the commit's mask), not the live flood of an edit (GEN-204): a halo made from the flood would move drawn heights beyond the edit's
+//! footprint, where the tiles are neither refreshed nor re-keyed (CON-29); the flood is decided on the drawn surface.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -37,14 +36,27 @@ type Key = (u64, u8, i32, i32);
 
 /// The lake mask and the memo of the weights, shared by the fields of one world.
 pub struct WaterHalo {
+    /// Names this halo in a thread's last-block cache (one per built halo).
+    id: u64,
     lakes: Option<Arc<dyn LakeMaskSource + Send + Sync>>,
     memo: Vec<Mutex<HashMap<Key, BlockWeights>>>,
 }
 
+static NEXT_HALO_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 impl WaterHalo {
     /// A halo over the baked lakes `lakes` (none: the sea alone).
     pub fn new(lakes: Option<Arc<dyn LakeMaskSource + Send + Sync>>) -> WaterHalo {
-        WaterHalo { lakes, memo: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect() }
+        WaterHalo {
+            id: NEXT_HALO_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            lakes,
+            memo: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+        }
+    }
+
+    /// The halo's own number: what a thread's last-block cache names it by.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// The lakes' identity (0 with none): what a field's keys carry of the mask (GEN-205).

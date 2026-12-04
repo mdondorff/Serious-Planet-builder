@@ -11,9 +11,9 @@ Source: S-Erosion-6 D3 (owner, 2026-12-03: C+, e3p to main); SPIKE-149 (`spikes/
 - At water the bake set levels and rims on the plain read; D1 bar 4 asks for no change of height on wet cells and their 1-cell shore ring.
 
 ## Decision
-1. Point 1 of ADR 0122 holds where the plain read holds: on water and its 1-cell shore ring, and in the halo's zero zone (3 centre distances from a wet cell), the drawn ground equals the stored samples at the cell centres.
+1. Point 1 of ADR 0122 holds where the plain read holds: on water and its shore ring, and in the halo's zero zone (GEN-205), the drawn ground equals the stored samples at the cell centres.
 2. Away from water the layer's change is the smoothed read (GEN-205): the drawn ground at a centre is the base plus the smoothed change, not the stored sample. The fine detail stays pinned (0 at every centre).
-3. Between the two, a weight ramps from 0 at 3 centre distances to 1 at 6 (GEN-205). It reads the baked water and the sea only; the live flood stays decided on the drawn surface, so no edit moves a height beyond its footprint (CON-29).
+3. Between the two, a weight ramps from 0 to 1 over a few cells (GEN-205 has the numbers). It reads the baked water and the sea only; the live flood stays decided on the drawn surface, so no edit moves a height beyond its footprint (CON-29).
 4. Point 2 of ADR 0122 (the term is 0 on a river line) is not touched; rivers are out of scope.
 
 ## Consequences

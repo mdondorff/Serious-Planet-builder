@@ -837,7 +837,7 @@ impl WorldTerrain {
         self
     }
 
-    /// Reads the erosion layer as GEN-188's plain read alone (`true`) or smoothed (GEN-205, `false`, the default): for the bars that compare the two on one world. Does nothing without an erosion layer.
+    /// Reads the erosion layer as GEN-188's plain read alone (`true`) or smoothed (GEN-205, `false`, the default): for the bars that compare the two on one world. Does nothing without an erosion layer. The live flood keeps the lakes it was decided with (call `refresh_flood` to decide it again on this surface).
     #[doc(hidden)]
     pub fn set_plain_read(&mut self, plain: bool) {
         if let Some(e) = self.erosion.as_mut() {

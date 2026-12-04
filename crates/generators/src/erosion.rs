@@ -30,7 +30,13 @@ thread_local! {
     static STENCILS: std::cell::RefCell<StencilCache> = std::cell::RefCell::new(StencilCache::new());
     /// The unpinned detail at the layer cell centres this thread read, for one field (its id): the pin's memo (GEN-187).
     static PIN_MEMO: std::cell::RefCell<PinMemo> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
+    /// The last block of halo weights this thread read, with its key (halo, field content, face, block): the four cells of a point lie in one block almost always, so a thread meshing a tile
+    /// takes the memo's lock once for thousands of heights (GEN-205). The value is the memo's, so it changes no bit.
+    static HALO_LAST: std::cell::RefCell<Option<(HaloKey, crate::water_halo::BlockWeights)>> = const { std::cell::RefCell::new(None) };
 }
+
+/// What names a block of halo weights: the halo, the field's content, the face and the block's indices.
+type HaloKey = (u64, u64, u8, i32, i32);
 
 /// A cell is wet for the water halo (GEN-205) where the base and the faded plain change at its centre stand at or under the sea plus this many times the ground's detail amplitude there: a pixel
 /// of the cell can then lie at or under the sea (the detail of the ground there is within the amplitude), and the pixels that do lie within a cell of a wet centre, inside the halo's zero zone.
@@ -564,11 +570,6 @@ impl ErosionField<'_> {
     }
 
     fn height_via_c(&self, src: &dyn LatticeSource, dir: Vec3, cached: bool) -> f64 {
-        self.height_mode(src, dir, cached, true)
-    }
-
-    /// The height with the smoothed layer read (`smooth`, GEN-205) or with GEN-188's plain read alone (what the water halo asks for at the cell centres, to find the sea).
-    fn height_mode(&self, src: &dyn LatticeSource, dir: Vec3, cached: bool, smooth: bool) -> f64 {
         let (e, detail) = self.detail_via_c(src, dir, cached);
         // GEN-187 (ADR 0122 point 1): where the layer is read the detail is pinned to the stored samples: minus its bilinear interpolant from the four
         // surrounding cell centres of the layer, so it is 0 at every centre and the ground there is the stored base plus the change.
@@ -591,7 +592,7 @@ impl ErosionField<'_> {
                 }
             }
         };
-        self.compose(dir, e, detail, smooth)
+        self.compose(dir, e, detail)
     }
 
     /// The unpinned detail at a layer cell centre, from this thread's memo of the field's centres (GEN-187): the same value as evaluating it, bit for bit.
@@ -674,7 +675,7 @@ impl ErosionField<'_> {
     }
 
     /// The height from the base elevation `e` and the detail term: the relief base, then the layer's change.
-    fn compose(&self, dir: Vec3, e: f64, detail: f64, smooth: bool) -> f64 {
+    fn compose(&self, dir: Vec3, e: f64, detail: f64) -> f64 {
         let base = match &self.relief_channels {
             None => e + detail,
             // GEN-099: each term one read at the point.
@@ -690,7 +691,7 @@ impl ErosionField<'_> {
                 Ok((plain, smoothed)) => {
                     let fade = crate::erosion_layer::coast_fade(e, *sea);
                     // the weight is made only where it can matter: where the fade is 0 (the sea) and where the two reads agree bit for bit (outside the layer's tiles, on flat ground) it does not
-                    let change = if !smooth || !self.smooth_read || fade <= 0.0 || smoothed.to_bits() == plain.to_bits() {
+                    let change = if !self.smooth_read || fade <= 0.0 || smoothed.to_bits() == plain.to_bits() {
                         plain
                     } else {
                         let w = self.halo_weight(dir);
@@ -712,14 +713,14 @@ impl ErosionField<'_> {
         }
     }
 
-    /// The weight of the smoothed read at `dir` (GEN-205): the bilinear read of the halo's cell weights over the four cells around the point, cross-faded across a cube edge as the layer's read is (the
-    /// own face 1, a neighbour `1 - smoothstep` of the distance to the edge, the sum normalised), so it is 0 at and beside water, 1 away from it, and continuous. NaN when a read fails (recorded).
     /// The weight of the smoothed read at `dir` (GEN-205). For tests.
     #[doc(hidden)]
     pub fn halo_weight_at(&self, dir: Vec3) -> f64 {
         self.halo_weight(dir)
     }
 
+    /// The weight of the smoothed read at `dir` (GEN-205): the bilinear read of the halo's cell weights over the four cells around the point, cross-faded across a cube edge as the layer's read is (the
+    /// own face 1, a neighbour `1 - smoothstep` of the distance to the edge, the sum normalised), so it is 0 at and beside water, 1 away from it, and continuous. NaN when a read fails (recorded).
     fn halo_weight(&self, dir: Vec3) -> f64 {
         let (Some(halo), Some((layer, _))) = (&self.halo, &self.layer) else { return 1.0 };
         let n = layer.cells() as i64;
@@ -769,17 +770,29 @@ impl ErosionField<'_> {
     fn halo_cell(&self, halo: &crate::water_halo::WaterHalo, face: planet_core::Face, n: i64, i: i64, j: i64) -> f64 {
         use crate::water_halo::BLOCK_CELLS;
         let (bi, bj) = (i.div_euclid(BLOCK_CELLS), j.div_euclid(BLOCK_CELLS));
-        let made = halo.block(self.inputs, face.0, bi as i32, bj as i32, &mut |ci, cj| {
-            crate::water_halo::block_weights(ci, cj, &mut |a, b| self.halo_wet(halo, face, n, a, b))
-        });
+        let key: HaloKey = (halo.id(), self.inputs, face.0, bi as i32, bj as i32);
+        let last = HALO_LAST.with(|c| c.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, b)| Arc::clone(b)));
+        let made = match last {
+            Some(b) => Some(b),
+            None => {
+                let made = halo.block(self.inputs, face.0, bi as i32, bj as i32, &mut |ci, cj| {
+                    crate::water_halo::block_weights(ci, cj, &mut |a, b| self.halo_wet(halo, face, n, a, b))
+                });
+                if let Some(b) = &made {
+                    HALO_LAST.with(|c| *c.borrow_mut() = Some((key, Arc::clone(b))));
+                }
+                made
+            }
+        };
         match made {
             Some(w) => f64::from(w[((j - bj * BLOCK_CELLS) * BLOCK_CELLS + (i - bi * BLOCK_CELLS)) as usize]),
             None => f64::NAN,
         }
     }
 
-    /// Whether cell `(i, j)` of `face` is water for the halo (GEN-205): a lake of the baked mask at its centre, or the surface of the plain read at or under the sea at its centre or at one of the
-    /// four points a quarter of a cell from it. A cell beyond the face's edge is read where its centre lies, on the neighbouring face. `None` when a read fails (recorded as the field's error).
+    /// Whether cell `(i, j)` of `face` is water for the halo (GEN-205): a lake of the baked mask at its centre (the mask is read at the cell's centre direction, whatever its own grid), or the base and the
+    /// faded plain change at the centre at or under the sea plus twice the ground's detail amplitude (a read of the base and one of the layer, no surface). A cell beyond the face's edge is read where
+    /// its centre lies, on the neighbouring face. `None` when a read fails (recorded as the field's error).
     fn halo_wet(&self, halo: &crate::water_halo::WaterHalo, face: planet_core::Face, n: i64, i: i64, j: i64) -> Option<bool> {
         let (_, sea) = self.layer.as_ref()?;
         let nf = n as f64;
@@ -815,11 +828,19 @@ impl ErosionField<'_> {
                 return None;
             }
         };
-        let estimate = e0 + crate::erosion_layer::coast_fade(e0, *sea) * change;
+        // with the relief channels on the base is `m + k (e - m)` (GEN-099), as `compose` takes it
+        let base = match &self.relief_channels {
+            None => e0,
+            Some(r) => {
+                let (k, m) = r.at(centre);
+                m + k * (e0 - m)
+            }
+        };
+        let estimate = base + crate::erosion_layer::coast_fade(e0, *sea) * change;
         if !estimate.is_finite() {
             return None;
         }
-        Some(estimate <= *sea + HALO_WET_AMPLITUDES * crate::terrain::detail_amplitude_m(e0.max(estimate)))
+        Some(estimate <= *sea + HALO_WET_AMPLITUDES * crate::terrain::detail_amplitude_m(base.max(estimate)))
     }
 }
 
