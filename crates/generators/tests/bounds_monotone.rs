@@ -272,7 +272,8 @@ fn a_cap_across_a_face_edge_finds_the_lake_in_the_sliver_between_two_of_its_rim_
         planet_generators::water::LakeCull::new(Arc::new(Discs { discs: vec![(lake, 0.0004, level)], n: 8192 }), Arc::new(TangentWarp));
     let c = turn(edge, toward_x, 0.039);
     assert_eq!(cull.highest_level(c, 0.04), Some(level), "the lake in the sliver beyond the edge is found");
-    assert_eq!(cull.highest_level(turn(edge, toward_x, 0.0396), 0.0001), Some(level), "a cap of the lake's own size finds it");
+    assert_eq!(cull.highest_level(lake, 0.0004), Some(level), "a cap of the lake's own size on the lake finds it");
+    assert_eq!(cull.highest_level(turn(edge, toward_x, 0.0396), 0.0001), None, "a small cap 0.04 rad away finds none");
     // Random nested caps round the edge: the inner level is at most the outer's.
     let mut rng = SplitMix64(23);
     let mut worst = f64::NEG_INFINITY;
