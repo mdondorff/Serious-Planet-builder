@@ -1304,7 +1304,7 @@ fn bounds_over_caps_a_few_cells_wide_hold_every_height_nest_and_stay_narrow_with
         let mut rng = SplitMix64(1851);
         let global = 2.0 * f.max_abs_height_m();
         let mut widths: Vec<(f64, Vec<f64>)> = Vec::new();
-        for x in [0.35, 0.6, 0.9, 1.27] {
+        for x in [0.35, 0.6, 0.9, 1.27, 1.6, 1.9] {
             let r = x * cell_angle;
             let mut w = Vec::new();
             for _ in 0..60 {
