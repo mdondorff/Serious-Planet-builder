@@ -33,7 +33,7 @@ Until an xtask command exists, create it in `xtask/`, not a script. The shell is
 3. Run the `numerics-reviewer` agent for changes in `core`, `generators` or shaders, and the `spec-guardian` agent before archiving a change.
 4. Run the `verifier` agent before declaring any task done. Fix what it finds.
 5. Archive the change in OpenSpec when all its requirements pass; in the same PR delete the archived change's `design.md` and `tasks.md` (keep `proposal.md` and the spec deltas; ADR 0055). Then add a log fragment `docs/log.d/<YYYY-MM-DD>-<id>.md` holding one line (never edit `docs/log.md`; `cargo xtask log` prints both).
-6. A new decision → `/adr`. A time-boxed experiment → `/spike`. A surprise or a corrected assumption → `/learning`. How a decision was built goes in the change's design notes, not in a new ADR; write an ADR only for a new decision or a departure from an accepted one (ADR 0055).
+6. A new decision → `/adr` (process decisions: `docs/routing.md`). Time-boxed experiment → `/spike`. Surprise or wrong assumption → `/learning`. Implementation notes stay in the change's design notes; write an ADR only for a new or changed decision (ADR 0055).
 
 ## Writing (ADR 0055)
 Specs, ADRs and working files are read by agents and the owner. Write definitions, not narration:

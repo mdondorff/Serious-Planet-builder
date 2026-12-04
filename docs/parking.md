@@ -17,8 +17,6 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
   - the full rewrite of `docs/routing.md` and the `CLAUDE.md` folding (plan item 9);
   - the skills `/record` and `/defect-ladder`;
   - `plan`'s checks left out of BUILD-074: a criterion's date set against the exit's first ledger row, A2 (unprefixed owner messages change nothing), the capped-row limit while three decisions are open, a closed spike without a `Decision:` line.
-- Look-compare tool (owner, 2026-11-29: keep explorer's E3 compare as a repeatable tool; lanes digest `look-S-Erosion-1-E3-compare/index.md`): an xtask command (the lead's recommendation) that renders the same pose files for N variants (binary, commit, switches) through `test-render --scene capture-stills`, composes one side-by-side sheet per scene (high: 300 km nadir; mid: 30 km oblique; low: an owner frame) with a diff panel against the first variant, and step sheets per variant with a scale option on `look-sheet`; plus a short skill for picking poses and writing the index (readings only, no pick, the colour-block rule). Replaces the lane's ad-hoc scripts. Trigger: the next sprint's open (a `change/*` PR, held by the firewall now).
-- Process sweep (owner, 2026-11-29; routing rules 17 and 18; the side-track route itself landed in S-Erosion-2 E2, BUILD-086): one sweep adds to the process ADRs (0055, 0075, 0120, 0130, 0131) the status note `process: current rules in docs/routing.md`; the `CLAUDE.md` line "a new decision -> /adr" gets "(process decisions: docs/routing.md)" on the owner's word. Trigger: the next sprint's open.
 - M-Erosion: superseded by the epic `docs/epics/landform-erosion.md` (ADR 0131, owner, 2026-11-28); the plan draft stays in the lanes digest `review/m-erosion-plan-draft-2026-11-27.md` as reference.
 
 ## Look faults from S-Erosion-1's flight (owner, 2026-11-29; next-sprint candidates, the epic placement decided at the next sprint's open)
@@ -72,7 +70,6 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 ## Formats and owner decisions waiting
 - ADR 0117 schema, with two format questions: the flood epsilon in the commit spec; height bounds in the world definition.
 - River at a cube face edge, fix (B): overlapping runs, width in metres per face (store format; REND-063 reserved).
-- Audit batch C: sync specs from `spikes/audit-batch-c/results/open-changes-2026-11-12.md` (lead).
 - Audit batch E: waits on the owner's list.
 - Downstream (`M10`–`M13` and game Seam 1) producer invariants in `docs/design/hydrology-downstream-seams.md` (`kind 20` vector richness, no extra `G-STORE` rasters, `soil_m` source, unified commit query & mouth `coast_fade`). Trigger: `P3` `G3` production ADRs and `P4` move to production (owner, 2026-11-22).
 
@@ -92,7 +89,6 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 - Coarse-first refinement of an edit (owner, 2026-10-20). Trigger: a brush case missing its budget.
 - River floodplain bounded by the valley walls (SPIKE-113, 2026-11-13): a fixed-width floodplain on the level makes causeways and cuts canyon walls. Trigger: after the line placement (REND-067) lands.
 - Window-edge outlet never lowered (SPIKE-112, 2026-11-13): `Grid::outlets` marks window edges as outlets and the breach never lowers one, so a margin lake forms behind it. Trigger: the next region-solve change.
-- OpenSpec clean-up: 72 open changes, many M8/M9 work done, superseded or dropped; spikes audits (done, superseded, still wanted), owning lanes archive in batches (owner, 2026-11-13: P3's first item). Trigger: P3 starts.
 - Edit wash-out (SPIKE-112, 2026-11-13): a 400 m dome under the erosion ends about 200 m high; tune how strongly an edit holds against the rounds. Trigger: the editor work under ADR 0113.
 - River planform layer (meandering; external reviewer C, 2026-11-15): a reach-level vector model between H1 and the terrain (centreline, width, discharge profile, valley envelope, planform parameters); its slot is reserved in P3's D-2 contract. First a small experiment on three reaches (low-gradient, confined, steep): the drainage centreline against a procedural meander against a curvature-driven evolution; later Howard-type migration, cutoffs and floodplains. Trigger: after P3's D-1 has a winner.
 
