@@ -21,6 +21,7 @@ Length and style (ADR 0055): at most about one page. Definitions, not narration;
 
 Rules:
 - New ADRs written by Claude always start as `proposed`. Only the owner sets `accepted`.
+- Before a proposed ADR goes to the owner for acceptance, the lead or the author runs `/challenge-adr <NNNN>` as a first pass in a Fable subagent (Agent tool, model `fable`) and fixes or answers each finding; the escalation cites the review file (owner, 2026-12-04).
 - Link the ADR from the affected spec(s) in `openspec/specs/`.
 - If it supersedes an ADR, change only the old ADR's status line to `superseded by NNNN`. If it amends one point, the old status line says `point N amended by NNNN`, and the spec carries the new value in the same PR.
 - If it decides an open point of an earlier ADR ("accepted in part", "point N open"), update that earlier ADR's status line in the same PR (for example "point 5 decided by NNNN").
