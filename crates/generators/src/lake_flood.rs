@@ -351,7 +351,7 @@ impl LiveLakes {
         &self.base
     }
 
-    /// Replace the flood (after an edit); the revision moves when the cells differ, so a caller that keeps answers of the lakes (the water plan) knows to ask again.
+    /// Replace the flood (after an edit); the revision moves when the cells or the bowl stamp differ, so a caller that keeps answers of the lakes (the water plan) knows to ask again.
     pub fn set_flood(&self, flood: Arc<FloodOverlay>) {
         let mut held = self.flood.write().unwrap_or_else(|p| p.into_inner());
         if held.cells != flood.cells || held.bowl_stamp != flood.bowl_stamp {
@@ -1064,6 +1064,17 @@ mod tests {
         assert_ne!(ab.clone().with_definition_revision(1).bowl_stamp, ab.clone().with_definition_revision(2).bowl_stamp);
         let none = flood_edited(&BowlLake, &TangentWarp, R, &l, &b, &[disc(50, 40, 300.0)]).unwrap();
         assert_eq!(none.with_definition_revision(7).bowl_stamp, 0, "a flood no bowl touches keeps stamp 0");
+        // An edit whose box lies wholly inside another's box (nested): it counts whatever the order, so moving it moves the stamp.
+        let (outer, inner) = (disc(12, 40, 400.0), disc(12, 40, 100.0));
+        let stamp = |discs: &[FloodDisc]| flood_edited(&BowlLake, &TangentWarp, R, &l, &b, discs).unwrap().bowl_stamp;
+        assert_eq!(stamp(&[outer, inner]), stamp(&[inner, outer]), "a nested edit enters the stamp whichever disc scanned the cells first");
+        assert_ne!(stamp(&[outer, inner]), stamp(&[outer]), "the nested edit is in the stamp");
+        // A scan that stops at its read cap counts every edit (the stamp keeps more, never less), in any order.
+        let capped = |discs: &[FloodDisc]| flood_edited_capped(&BowlLake, &TangentWarp, R, &l, &b, discs, FLOOD_CELL_CAP, 50).unwrap();
+        let (c1, c2) = (capped(&[disc(50, 40, 300.0), outer]), capped(&[outer, disc(50, 40, 300.0)]));
+        assert!(c1.truncated && c2.truncated, "fifty reads do not cover the boxes");
+        assert_eq!(c1.bowl_stamp, c2.bowl_stamp, "the discs' order does not change a capped stamp");
+        assert_ne!(c1.bowl_stamp, stamp(&[disc(50, 40, 300.0), outer]), "a disc the capped scan never reached still counts");
     }
 
     // spec: REND-065, GEN-207, TEST-194
