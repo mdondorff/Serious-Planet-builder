@@ -815,8 +815,8 @@ impl ErosionField<'_> {
                     // the slope factor of the block's own ground, as the field takes it from the bake's stencil (a slope break a few bake cells away shows in it)
                     let block_carve = self.halo_block_carve(face, n, ci, cj);
                     // the probes of the block's cells (a corner is shared by four cells): the base and the faded plain change at a point, made once
-                    let mut probes: std::collections::HashMap<(i64, i64), Option<Probe>> = std::collections::HashMap::new();
-                    crate::water_halo::block_weights(ci, cj, &mut |a, b| self.halo_wet(halo, face, n, a, b, block_carve, &mut probes))
+                    let mut block = HaloBlock { carve: block_carve, probes: std::collections::HashMap::new() };
+                    crate::water_halo::block_weights(ci, cj, &mut |a, b| self.halo_wet(halo, face, n, a, b, &mut block))
                 });
                 if let Some(b) = &made {
                     HALO_LAST.with(|c| *c.borrow_mut() = Some((key, Arc::clone(b))));
@@ -883,7 +883,7 @@ impl ErosionField<'_> {
 
     /// Whether cell `(i, j)` of `face` is water for the halo (GEN-205): a lake of the baked mask at its centre (the mask is read at the cell's centre direction, whatever its own grid), or the lowest of the
     /// base and the faded plain change at the centre and the four corners at or under the sea plus [`HALO_WET_AMPLITUDES`] times how far the field's pinned fine detail can lie below the ground there (its
-    /// own amplitude, see [`HALO_WET_AMPLITUDES`], times `max(k, 1)` with the relief channels on). `probes` holds the block's points already read. `None` when a read fails.
+    /// own amplitude, see [`HALO_WET_AMPLITUDES`], times `max(k, 1)` with the relief channels on). `block` holds the block's slope factor and the points already read. `None` when a read fails.
     fn halo_wet(
         &self,
         halo: &crate::water_halo::WaterHalo,
@@ -891,8 +891,7 @@ impl ErosionField<'_> {
         n: i64,
         i: i64,
         j: i64,
-        block_carve: f64,
-        probes: &mut std::collections::HashMap<(i64, i64), Option<Probe>>,
+        block: &mut HaloBlock,
     ) -> Option<bool> {
         let (_, sea) = self.layer.as_ref()?;
         halo.count_wet_read();
@@ -911,7 +910,7 @@ impl ErosionField<'_> {
             }
         }
         let mut probe = |u2: i64, v2: i64| -> Option<Probe> {
-            *probes.entry((u2, v2)).or_insert_with(|| self.halo_probe(Self::halo_point(face, n, u2, v2)))
+            *block.probes.entry((u2, v2)).or_insert_with(|| self.halo_probe(Self::halo_point(face, n, u2, v2)))
         };
         let c = probe(2 * i + 1, 2 * j + 1)?;
         let (mut lo, mut elo, mut ehi) = (c.estimate, c.e0, c.e0);
@@ -924,7 +923,7 @@ impl ErosionField<'_> {
         // the field's own detail (ADR 0098) as it can lie below this cell: the amplitude at the highest base the cell and its neighbours' centres can have (one more rise over the cell), the slope factor of
         // the base's rise over the cell or of the block's stencil, whichever is steeper (the layer's own noise is not the ground's slope), lifted by the landform at the centre as the fine octaves are
         let cell_m = self.radius_m * core::f64::consts::FRAC_PI_2 / n as f64;
-        let slope_factor = carve((ehi - elo) / cell_m).max(block_carve);
+        let slope_factor = carve((ehi - elo) / cell_m).max(block.carve);
         let lifted = fine_carve(slope_factor, self.landform().at(centre));
         let margin = HALO_WET_AMPLITUDES * c.k * pinned_detail_down_m(ehi + (ehi - elo), lifted);
         Some(lo <= *sea + margin)
@@ -977,6 +976,12 @@ impl ErosionField<'_> {
         let margin_max = HALO_WET_AMPLITUDES * k_hi * pinned_detail_down_m(bhi, 1.0);
         lo.is_finite() && change_lo.is_finite() && lo + change_lo > *sea + margin_max
     }
+}
+
+/// What the wet tests of one block share: the slope factor of its ground and the points already read (a corner is shared by four cells).
+struct HaloBlock {
+    carve: f64,
+    probes: std::collections::HashMap<(i64, i64), Option<Probe>>,
 }
 
 /// A point the wet test reads: the base and the faded plain change there, the base elevation and the relief factor.

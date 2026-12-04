@@ -2290,7 +2290,7 @@ Detail:
 - **THEN** the bay is flooded from the lake's edge, the notch stays dry, and a pit the lake does not reach through edited cells stays dry
 
 ### Requirement: GEN-205 The layer is read smoothed away from water
-The erosion field SHALL read the layer's change as `plain + w (smoothed - plain)`: `plain` is GEN-188's read, `smoothed` the cubic B-spline over the same 4 x 4 stencil, both cross-faded across a cube edge. The weight `w` SHALL be 0 on water and its 1-cell shore ring and 1 away from it: the bilinear read of cell weights that are 0 within 3 centre distances of a wet cell and rise by a smoothstep to 1 at 6. A cell is wet where the baked lake mask has water or the lowest of its centre's and corners' base plus faded change lies at or under the sea plus the most the field's own pinned detail can lie below the ground there.
+The erosion field SHALL read the layer's change as `plain + w (smoothed - plain)`: `plain` is GEN-188's read, `smoothed` the cubic B-spline over the same 4 x 4 stencil, both cross-faded across a cube edge. The weight `w` SHALL be 0 on water and its 1-cell shore ring and 1 away from it: the bilinear read of cell weights that are 0 within 3 centre distances of a wet cell and rise by a smoothstep to 1 at 6. A cell is wet where the baked lake mask has water or the lowest of its centre's and corners' base plus faded change lies at or under the sea plus the field's pinned detail depth there.
 
 Verify: A
 Status: active
