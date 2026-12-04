@@ -1824,7 +1824,7 @@ fn a_lake_mask_that_cannot_be_read_gives_nan_and_the_fields_error_and_leaves_not
 
 // spec: GEN-205, TEST-189
 #[test]
-fn a_cold_halo_block_at_the_shore_costs_milliseconds_on_one_thread_and_on_eight() {
+fn a_cold_halo_block_at_the_shore_reads_the_same_on_one_thread_and_on_eight_and_its_cost_is_printed() {
     // Indicative (CON-20: no perf window; a loaded machine inflates it): the first weight read at a shore makes up to four blocks of 32 x 32 cells (the wet test of 44 x 44 cells each); the second read is the memo's.
     let g = grid();
     let src = GridSource(&g);
@@ -1902,4 +1902,49 @@ fn a_cold_halo_block_at_the_shore_costs_milliseconds_on_one_thread_and_on_eight(
         );
     }
     assert!(one.error().is_none() && eight.error().is_none());
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn with_the_relief_channels_on_the_height_on_the_sea_is_still_the_plain_reads() {
+    // the relief channels bend the base (`m + k (e - m)`, the detail times `k`): the shore is where the relief height crosses the sea, not the base, and the halo's wet test must follow it
+    let g = grid();
+    let src = GridSource(&g);
+    let l = Arc::new(
+        ErosionLayer::new(Arc::new(NoisyProduction {
+            grid: TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R },
+            amp: 6.0,
+            held: Default::default(),
+        }))
+        .unwrap(),
+    );
+    let smooth = relief(&src, true).with_layer(l.clone(), 0.0).unwrap();
+    let raw = relief(&src, true).with_layer(l, 0.0).unwrap().with_plain_read();
+    let mut rng = SplitMix64(2057);
+    let (mut shores, mut wet, mut off) = (0, 0usize, 0usize);
+    let cell_m = core::f64::consts::FRAC_PI_2 * R / 98_304.0;
+    for _ in 0..400_000 {
+        let c = random_dir(&mut rng);
+        if raw.height(c).abs() > 8.0 {
+            continue;
+        }
+        shores += 1;
+        for a in -10..=10 {
+            for b in -10..=10 {
+                let d = offset(c, f64::from(a) * 0.5 * cell_m, f64::from(b) * 0.5 * cell_m);
+                let (hs, hr) = (smooth.height(d), raw.height(d));
+                if hr <= 0.0 {
+                    wet += 1;
+                    off += usize::from(hs.to_bits() != hr.to_bits());
+                }
+            }
+        }
+        if shores == 4 {
+            break;
+        }
+    }
+    eprintln!("GEN-205 sea with the relief channels: {shores} shore places, {wet} wet samples, {off} of them off the plain read");
+    assert!(shores >= 3 && wet > 150, "the bench has shores to read ({shores} places, {wet} wet samples)");
+    assert_eq!(off, 0, "delta_h is 0 on wet ground at the sea with the relief channels on ({off} of {wet} wet samples differ)");
+    assert!(smooth.error().is_none());
 }

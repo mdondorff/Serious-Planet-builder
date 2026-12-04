@@ -828,19 +828,19 @@ impl ErosionField<'_> {
                 return None;
             }
         };
-        // with the relief channels on the base is `m + k (e - m)` (GEN-099), as `compose` takes it
-        let base = match &self.relief_channels {
-            None => e0,
+        // with the relief channels on the base is `m + k (e - m)` and the detail is scaled by `k` (GEN-099), as `compose` takes them
+        let (base, k) = match &self.relief_channels {
+            None => (e0, 1.0),
             Some(r) => {
                 let (k, m) = r.at(centre);
-                m + k * (e0 - m)
+                (m + k * (e0 - m), k.max(1.0))
             }
         };
         let estimate = base + crate::erosion_layer::coast_fade(e0, *sea) * change;
         if !estimate.is_finite() {
             return None;
         }
-        Some(estimate <= *sea + HALO_WET_AMPLITUDES * crate::terrain::detail_amplitude_m(base.max(estimate)))
+        Some(estimate <= *sea + HALO_WET_AMPLITUDES * k * crate::terrain::detail_amplitude_m(e0.max(estimate)))
     }
 }
 
