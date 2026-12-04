@@ -381,7 +381,7 @@ impl LakeCull {
     /// cell. A face is asked only when the cap can meet it: the centre lies within the cap's radius of each of the four half-spaces that bound the face, a test that is 1-Lipschitz in the
     /// centre, so the faces of an inner cap are faces of an outer one and the boxes nest.
     pub fn try_highest_level(&self, centre: Vec3, angular_radius: f64) -> Result<Option<f64>, String> {
-        if !(angular_radius >= 0.0) {
+        if angular_radius.is_nan() || angular_radius < 0.0 {
             return Ok(None);
         }
         if angular_radius >= Self::MAX_CAP_RAD {
