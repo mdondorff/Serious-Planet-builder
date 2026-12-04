@@ -88,6 +88,10 @@ pub struct RimReport {
     pub unknown: Vec<u64>,
     /// The lowest judged rim cell of any lake less that lake's level, metres (negative: under the level; `None` when no rim cell was judged).
     pub margin_m: Option<f64>,
+    /// The flat-dry guard (GEN-206): the judged rim cells within the epsilon of their lake's level (either side), and the dry cells of the lakes' bowls within the epsilon of the level of the bowl's lake ([`commit_rims`]
+    /// counts them from the bowl mask; zero from a grid alone). A rim or a bowl floored to the level is no better than one cut under it.
+    pub flat_rim_cells: usize,
+    pub flat_bowl_cells: usize,
 }
 
 impl RimReport {
@@ -189,7 +193,7 @@ pub fn lake_rims_with(g: &RimGrid, lakes: &[RimLake], epsilon: f64, on_channel: 
     assert!(g.ratio > 0, "local cells per H1 cell is positive, it is {}", g.ratio);
     let by_id: HashMap<u64, &RimLake> = lakes.iter().map(|l| (l.id, l)).collect();
     let mut low: HashMap<u64, Low> = HashMap::new();
-    let (mut rim_cells, mut exempt_cells, mut unread_cells) = (0usize, 0usize, 0usize);
+    let (mut rim_cells, mut exempt_cells, mut unread_cells, mut flat_rim_cells) = (0usize, 0usize, 0usize, 0usize);
     let mut unknown: Vec<u64> = Vec::new();
     for y in 0..g.h {
         for x in 0..g.w {
@@ -231,6 +235,7 @@ pub fn lake_rims_with(g: &RimGrid, lakes: &[RimLake], epsilon: f64, on_channel: 
                 } else {
                     e.judged += 1;
                     let under = lake.level_m - z > epsilon;
+                    flat_rim_cells += usize::from((lake.level_m - z).abs() <= epsilon);
                     e.under += usize::from(under);
                     e.under_channel += usize::from(under && on_channel.is_some_and(|f| f(g.origin.0 + x as i64, g.origin.1 + y as i64)));
                     if z < e.height {
@@ -260,7 +265,7 @@ pub fn lake_rims_with(g: &RimGrid, lakes: &[RimLake], epsilon: f64, on_channel: 
     violations.sort_unstable_by_key(|v| v.lake);
     // The tightest lake: its lowest judged rim cell less its level, positive when the rim stands above the level.
     let margin_m = low.iter().filter(|(_, l)| l.height.is_finite()).map(|(id, l)| l.height - by_id[id].level_m).min_by(f64::total_cmp);
-    RimReport { lakes: low.len(), rim_cells, exempt_cells, unread_cells, margin_m, violations, unknown }
+    RimReport { lakes: low.len(), rim_cells, exempt_cells, unread_cells, margin_m, violations, unknown, flat_rim_cells, flat_bowl_cells: 0 }
 }
 
 /// The rim read of a commit's box: the tiles `tiles` of `face` (any rectangle of the face's tiles; a tile the commit does not hold reads as no height and no water), `B + L` as the runtime reads it
@@ -297,6 +302,20 @@ pub fn commit_rims(
     }
     let table: Vec<Lake> = (0..6u8).flat_map(|f| lakes.table(Face(f)).iter().cloned()).collect();
     let grid = RimGrid { w, h, z: &z, label: &label, origin: (i64::from(ti0) * t as i64, i64::from(tj0) * t as i64), ratio };
+    // The dry cells of the bowls within the epsilon of their lake's level: the bowl mask labels every cell of the lakes' bowls, the wet mask the wet ones.
+    let level_of: HashMap<u64, f64> = table.iter().map(|l| (l.id, l.level_m)).collect();
+    let mut flat_bowl_cells = 0usize;
+    for &id in &on_face {
+        let (Some(bowl), Some(wet)) = (lakes.bowl(id)?, lakes.mask(id)?) else { continue };
+        let (x0, y0) = ((id.ti - ti0) as usize * t, (id.tj - tj0) as usize * t);
+        for k in 0..t * t {
+            if bowl[k] == NO_LAKE || wet[k] != NO_LAKE {
+                continue;
+            }
+            let zc = f64::from(z[(y0 + k / t) * w + x0 + k % t]);
+            flat_bowl_cells += usize::from(level_of.get(&bowl[k]).is_some_and(|l| zc.is_finite() && (l - zc).abs() <= RIM_EPSILON_M));
+        }
+    }
     // The K7 channels of a commit that has a graph: the cells under the level on one are a river mouth, counted apart. The channels of every tile of the box are taken; tiles overlap, so a segment may be listed twice (memory, not a different answer).
     let reach = if lakes.commit().graph.is_empty() {
         None
@@ -309,5 +328,7 @@ pub fn commit_rims(
         Some(ChannelReach::new(&channels, &lakes.l_spec().k7.width, g.dx()))
     };
     let on = |x: i64, y: i64| reach.as_ref().is_some_and(|r| r.near(x as f64, y as f64));
-    Ok(lake_rims_with(&grid, &rim_lakes(&table), RIM_EPSILON_M, Some(&on)))
+    let mut report = lake_rims_with(&grid, &rim_lakes(&table), RIM_EPSILON_M, Some(&on));
+    report.flat_bowl_cells = flat_bowl_cells;
+    Ok(report)
 }

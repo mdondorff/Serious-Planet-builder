@@ -287,8 +287,13 @@ fn the_inputs_id_holds_every_stage_version_and_moves_with_each() {
     assert_eq!(find("coarse generator"), planet_generators::global::GLOBAL_VERSION);
     assert_eq!(find("L codec"), u32::from(planet_cache::layer_l::L_CODEC_VERSION));
     assert_eq!(find("commit format"), planet_cache::l_writer::COMMIT_VERSION);
+    assert_eq!(
+        find("lake rims"),
+        u32::from(planet_cache::layer_l::RIM_FLOORS_VERSION),
+        "the lake rims stage is the L tile's rim version (GEN-206)"
+    );
     assert_eq!(find("region lattice"), planet_cache::regions_file::REGION_LATTICE_VERSION);
-    assert_eq!(versions.len(), 13, "a stage added to the list needs its line here");
+    assert_eq!(versions.len(), 14, "a stage added to the list needs its line here");
     let base = region_inputs_id_for(&def, seed, &versions);
     for k in 0..versions.len() {
         let mut raised: Vec<(&str, u32)> = versions.to_vec();
