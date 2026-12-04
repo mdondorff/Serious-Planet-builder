@@ -1298,5 +1298,6 @@ pub fn metadata_erosion_switch(radius_m: f64, sea_level_m: f64, relief: bool, ch
         sea_level_m,
         channels: channels_src,
         halo: Arc::new(crate::water_halo::WaterHalo::sea_only()),
+        plain_read: false,
     })
 }

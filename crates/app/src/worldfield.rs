@@ -829,6 +829,14 @@ impl WorldTerrain {
         self.lakes.as_deref().map(|l| l as &dyn planet_generators::lake_water::LakeMaskSource)
     }
 
+    /// This world with the erosion switch `switch` (a layer, the sea level, the halo): the world a test builds without a stored bake. Call it before [`WorldTerrain::with_lake_masks`], which gives the halo the lakes.
+    #[doc(hidden)]
+    pub fn with_erosion_switch(mut self, switch: planet_generators::height_fields::ErosionSwitch) -> WorldTerrain {
+        self.kind = HeightFieldKind::ErodedC1;
+        self.erosion = Some(switch);
+        self
+    }
+
     /// This world with `lakes` as its lakes (REND-058): a commit's lake masks, or any other source of them (the stub of a test). The water field answers them, and the live flood grows them over the edited ground (REND-065).
     pub fn with_lake_masks(mut self, lakes: Arc<dyn planet_generators::lake_water::LakeMaskSource + Send + Sync>) -> WorldTerrain {
         if let Some(e) = self.erosion.as_mut() {
@@ -928,6 +936,7 @@ impl WorldTerrain {
             sea_level_m,
             channels: None,
             halo,
+            plain_read: false,
         });
         // The lakes flood over the items the definition already holds, on the surface with the erosion layer in it (REND-065, CON-29): after the layer is installed.
         self.refresh_flood()?;
@@ -1107,6 +1116,7 @@ impl WorldTerrain {
             sea_level_m,
             channels: None,
             halo,
+            plain_read: false,
         });
         world.start_region = Some(CommitRegion::new(spec.cells, spec.tile, commits[0].tiles.keys().copied()));
         world.commit_region = Some(CommitRegion::new(spec.cells, spec.tile, commits.iter().flat_map(|c| c.tiles.keys().copied())));
@@ -1264,6 +1274,7 @@ impl WorldTerrain {
             sea_level_m,
             channels,
             halo: Arc::new(planet_generators::water_halo::WaterHalo::sea_only()),
+            plain_read: false,
         });
         Ok(self)
     }

@@ -20,6 +20,8 @@ mod river_flight;
 mod shadow_rig;
 #[path = "site_descent.rs"]
 mod site_descent;
+#[path = "smoothed_shore.rs"]
+mod smoothed_shore;
 #[path = "ts_reproduce.rs"]
 mod ts_reproduce;
 #[path = "water_reach.rs"]
