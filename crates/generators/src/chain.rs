@@ -78,6 +78,19 @@ pub fn field_chain_erosion<'a>(
     bound_water: bool,
     erosion: Option<&ErosionSwitch>,
 ) -> Result<Box<dyn HeightField + 'a>, String> {
+    field_chain_lakes(kind, def, src, bake_key, bound_water, erosion, None)
+}
+
+/// [`field_chain_erosion`] whose water-level bound also keeps the water of `lakes` in view of the frustum cut (REND-071); the lakes act only with `bound_water`.
+pub fn field_chain_lakes<'a>(
+    kind: HeightFieldKind,
+    def: &Arc<WorldDefinition>,
+    src: &'a dyn LatticeSource,
+    bake_key: [u8; 16],
+    bound_water: bool,
+    erosion: Option<&ErosionSwitch>,
+    lakes: Option<crate::water::LakeCull>,
+) -> Result<Box<dyn HeightField + 'a>, String> {
     let ctx = GenContext::new(def);
     let base = match erosion {
         None => build_field(kind, &ctx, BodyId::PLANET, src, bake_key).map_err(|e| format!("the definition cannot be generated: {e}")),
@@ -87,7 +100,11 @@ pub fn field_chain_erosion<'a>(
     match (built, bound_water) {
         (Ok(f), true) => {
             let level = def.sea(BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.level_m;
-            Ok(Box::new(WaterBounded::new(f, level)))
+            let bounded = WaterBounded::new(f, level);
+            Ok(Box::new(match lakes {
+                Some(l) => bounded.with_lakes(l),
+                None => bounded,
+            }))
         }
         (built, _) => built,
     }
@@ -224,5 +241,14 @@ impl HeightField for CoupledLensField<'_> {
     }
     fn water_cull_level(&self) -> Option<f64> {
         self.f().water_cull_level()
+    }
+    fn water_cull_level_at(&self, centre: Vec3, angular_radius: f64) -> Option<f64> {
+        self.f().water_cull_level_at(centre, angular_radius)
+    }
+    fn water_cull_key(&self) -> u64 {
+        self.f().water_cull_key()
+    }
+    fn water_cull_revision(&self) -> u64 {
+        self.f().water_cull_revision()
     }
 }

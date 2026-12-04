@@ -1,0 +1,1 @@
+- 2026-12-04 e3-lake-water-cull: the frustum cut keeps the water of lakes above a culled bed (REND-071, TEST-188, ADR 0134 proposed; `HeightField::water_cull_level_at`, `LakeCull`): the cut raised tiles to the sea's level only, so whole nodes of a lake had no water (the owner's frame-25415).
