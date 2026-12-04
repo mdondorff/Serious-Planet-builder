@@ -42,8 +42,8 @@ type HaloKey = (u64, u64, u8, i32, i32);
 /// cell: this many times the fine octaves' share ([`pinned_detail_down_share`]) of the field's largest fine amplitude over a cap round the block, which the field's own bounds give (the base's range, the
 /// slope factor's and the landform's intervals over the cap, GEN-017), times the relief factor `k` where the relief channels scale the detail (GEN-099). A pixel of the cell can then lie at or under the sea, and the
 /// pixels that do lie within a cell of a wet centre, inside the halo's zero zone. The fine octaves' bound takes the term's extreme and the interpolant's together; the factor above 1 is the slack for the
-/// coarse octaves' residual under the pin (the crease cusps, about a fifth of the fine bound at most).
-const HALO_WET_AMPLITUDES: f64 = 1.25;
+/// coarse octaves' residual under the pin (the crease cusps between two centres: about 0.1 to 0.35 of the fine bound at a layer cell of 100 m, growing in proportion to the cell's size, so a coarser layer needs more).
+const HALO_WET_AMPLITUDES: f64 = 1.5;
 /// Cells round a block that its margin's cap covers: the half cell of a corner probe, a neighbour's centre the pin reads, and the rest of the rounding.
 const HALO_MARGIN_REACH_CELLS: f64 = 3.0;
 /// The face coordinate the halo reads a cell at, at most: a point beyond a face's edge by more than half a face (face coordinate 1.5; only on faces under 24 cells an edge, a test's) is read at the clamp, not on the far side of the cube mapping's pole.
@@ -843,8 +843,8 @@ impl ErosionField<'_> {
         planet_core::cube::face_to_direction(&TangentWarp, face, at(u2), at(v2))
     }
 
-    /// The base and the faded plain change at `dir` (a read of the base and one of the layer, no surface), with the base elevation and the relief factor: what the wet test compares with the sea. With the relief
-    /// channels on the base is `m + k (e - m)` and `k` scales the detail, as `compose` takes them (GEN-099). `None` when a read fails (recorded as the field's error) or is not finite.
+    /// The base and the faded plain change at `dir` (a read of the base and one of the layer, no surface): what the wet test compares with the sea. With the relief
+    /// channels on the base is `m + k (e - m)`, as `compose` takes it (GEN-099). `None` when a read fails (recorded as the field's error) or is not finite.
     fn halo_probe(&self, dir: Vec3) -> Option<f64> {
         let (layer, sea) = self.layer.as_ref()?;
         let e0 = self.base_via_c(&self.src, dir, false);
@@ -855,15 +855,14 @@ impl ErosionField<'_> {
                 return None;
             }
         };
-        let (base, k) = match &self.relief_channels {
-            None => (e0, 1.0),
+        let base = match &self.relief_channels {
+            None => e0,
             Some(r) => {
                 let (k, m) = r.at(dir);
-                (m + k * (e0 - m), k.max(1.0))
+                m + k * (e0 - m)
             }
         };
         let estimate = base + crate::erosion_layer::coast_fade(e0, *sea) * change;
-        let _ = k;
         estimate.is_finite().then_some(estimate)
     }
 
@@ -876,10 +875,13 @@ impl ErosionField<'_> {
             let cells = (0.5 * BLOCK_CELLS as f64 + HALO_MARGIN_REACH_CELLS) * core::f64::consts::SQRT_2;
             let radius = 1.5 * cells * core::f64::consts::FRAC_PI_2 / n as f64;
             // a cap too wide for the scan (a layer of a few cells an edge, a test's) takes the field's largest fine amplitude; a read that failed is the field's error
-            let fa_hi = match self.detail_context(centre, radius) {
-                Some(ctx) => ctx.fa_hi,
-                None if self.error().is_some() => return None,
-                None => AMPLITUDE_MAX_M,
+            let fa_hi = match scan_base(&self.src, centre, radius, self.c1) {
+                Ok(None) => AMPLITUDE_MAX_M,
+                Ok(Some(_)) => self.detail_context(centre, radius)?.fa_hi,
+                Err(e) => {
+                    self.fail(&e);
+                    return None;
+                }
             };
             let k_hi = self.relief_channels.as_ref().map_or(1.0, |r| r.range_over_cap(centre, radius)[1].max(1.0));
             let margin = HALO_WET_AMPLITUDES * k_hi * pinned_detail_down_share() * fa_hi;
