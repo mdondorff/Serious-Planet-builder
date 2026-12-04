@@ -441,3 +441,51 @@ fn a_bake_refuses_a_bowl_list_that_is_unsorted_or_holds_a_water_or_ring_cell() {
     assert!(e.contains("bowl list and in its water or ring list"), "{e}");
     assert_eq!(Commit::read(d.path()).unwrap(), None, "a refused bake leaves no commit");
 }
+
+// spec: GEN-206
+#[test]
+fn the_rim_floor_is_the_level_plus_the_margin_beside_a_zone_not_in_it_not_at_a_spill_and_the_greater_beside_two() {
+    use planet_cache::l_writer::{rim_floor, RIM_ABOVE_LEVEL_M, RIM_FLOOR_SLACK_M};
+    use planet_generators::bake::water_mask::Status;
+    // H1 cells are local cells here (ratio 1): lake 1 (level 100, overflows at the H1 cell (3, 4)) has its water at (4, 4), lake 2 (level 120) its bowl at (6, 4), the cell (5, 4) lies between them.
+    let mut a = lake();
+    (a.id, a.level_m, a.overflows, a.spill_id) = (1, 100.0, true, (4u64 << 32) | 3);
+    let mut b = lake();
+    (b.id, b.level_m, b.overflows) = (2, 120.0, false);
+    let lakes = Lakes { lakes: vec![a, b], pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
+    let status = |i: i64, j: i64| match (i, j) {
+        (4, 4) => Status::Water(1),
+        (6, 4) => Status::Bowl(2),
+        _ => Status::Dry,
+    };
+    let margin = RIM_ABOVE_LEVEL_M + f64::from(planet_generators::bake::tile::QUANT_STEP_M) / 2.0 + RIM_FLOOR_SLACK_M;
+    let floor = |i: i64, j: i64| rim_floor(&lakes, 1, &status, i, j);
+    assert_eq!(floor(4, 4), None, "a cell of a zone keeps its surface");
+    assert_eq!(floor(6, 4), None, "a cell of another lake's zone keeps its surface");
+    assert_eq!(floor(4, 3), Some(100.0 + margin), "beside a zone: the level plus the margin");
+    assert_eq!(floor(3, 5), Some(100.0 + margin), "a diagonal neighbour counts");
+    assert_eq!(floor(7, 4), Some(120.0 + margin), "beside the bowl of the other lake");
+    assert_eq!(floor(5, 4), Some(120.0 + margin), "beside two lakes: the greater floor");
+    assert_eq!(
+        floor(3, 4),
+        None,
+        "the H1 cell of the spill of an overflowing lake has no floor for that lake: the outlet stays as K7 makes it"
+    );
+    assert_eq!(floor(2, 4), None, "two cells away from every zone");
+    assert!((margin - 0.376).abs() < 1e-12, "the margin of GEN-206: {margin}");
+}
+
+// spec: GEN-206
+#[test]
+fn a_bake_without_the_floors_is_under_other_keys_than_one_with_them() {
+    use planet_cache::l_writer::unfloored;
+    let (w, id) = (world(), PassTile { face: Face(2), ti: 3, tj: 3 });
+    let (with, without) = (l_tile_key(&w, RES, &spec(7), id).unwrap(), l_tile_key(&w, RES, &unfloored(spec(7)), id).unwrap());
+    assert_ne!(with, without, "CON-05: a tile made without the floors is not the tile made with them");
+    // the commit of a floors-off bake records its own spec, so its reader finds its keys
+    let d = Dir::new("unfloored-keys");
+    let c = bake_unfloored(&d, &w, spec(7), &Feed(true), &lakes(), 1).expect("the bake");
+    let store = TileStore::open(d.path(), w.params()).unwrap();
+    assert!(read_l_tile(&store, &w, RES, &unfloored(spec(7)), &c, id).unwrap().is_some());
+    assert!(read_l_tile(&store, &w, RES, &spec(7), &c, id).is_err(), "read with the floored spec the commit names other keys");
+}

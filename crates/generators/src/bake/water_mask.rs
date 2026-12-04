@@ -12,7 +12,7 @@
 //!
 //! The mask is stored as runs per row in the tile record's water section ([`encode`], [`decode`]): `n lakes (u8) | lake ids (u64 LE each) | per row: run count (u16 LE), runs (start u16, length u16, lake index u8)`.
 
-/// The ring's depth in local cells: one H1 cell is 8 local cells, so the lake's edge can lie one H1 cell beyond its blocks.
+/// One H1 cell in local cells at most: the reach of the bowl's dry shore ([`SHORE_MARGIN_CELLS`]) and the least halo of a window (before GEN-206 also the depth of the ring, which is now a rule of the cell).
 pub const RING_STEPS: u8 = 8;
 /// No lake: the label of a dry cell.
 pub const NO_LAKE: u64 = u64::MAX;
@@ -50,7 +50,7 @@ pub fn lake_mask(win: &Window, halo: usize, core: usize, status: &dyn Fn(i64, i6
     assert_eq!(win.zl.len(), w * w, "the window is w x w");
     assert!(win.ratio > 0, "local cells per H1 cell is positive, it is {}", win.ratio);
     assert!(halo + core + halo == w, "a window is the core with a halo around it");
-    assert!(halo >= usize::from(RING_STEPS), "the halo reaches at least the ring depth ({RING_STEPS} cells), it is {halo}");
+    assert!(halo >= usize::from(RING_STEPS), "the halo reaches at least the shore margin ({RING_STEPS} cells), it is {halo}");
     let mut out = Vec::with_capacity(core * core);
     for y in 0..core {
         for x in 0..core {

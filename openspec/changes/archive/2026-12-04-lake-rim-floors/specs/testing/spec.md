@@ -11,9 +11,9 @@ Detail:
 - the 10 km relief is the p50 of the height range of the 98 x 98 cell blocks of the region's box whose cells are all land (`relief_read`; 805, 890, 935 and 181 blocks): main alpine 941.0 m, hills 108.1, piedmont 543.4, coast 48.9; with GEN-206 941.0, 106.4, 543.4, 49.0 (hills -1.6 %)
 - the floored cells (a diagnostic read, not a test: the cells in no lake's zone beside a zone cell, the spill cell excepted): alpine 1,488, hills 66,290, piedmont 11,350, coast 11,423; the lowest stands 0.252 m above its level, none under level + 0.25 m. The levee read (cells lifted by more than 0.25 m above K7's start surface `B` + regional change): alpine 94 cells (6.3 %), median lift 3.49 m, max 14.96 m (40 cells over 5 m); hills 0; piedmont 11 (0.1 %), median 3.01 m, max 4.44 m; coast 287 (2.5 %), median 0.99 m, max 3.49 m; none over 20 m. A lifted cell is a levee only where the ground beside it is lower: the owner's flight judges it
 - the flat-dry cells are reported, not barred (`flat_rim_cells`: a judged rim cell within the epsilon of its lake's level; `flat_bowl_cells`: a cell of the bowl mask that is not wet, within the epsilon of its bowl's lake level): main rim / bowl alpine 176 / 224, hills 1,331 / 1,538, piedmont 262 / 274, coast 2,928 / 3,571; with GEN-206 170 / 205, 1,387 / 1,400, 286 / 293, 2,853 / 3,383. All the flat rim cells lie in a lake's zone, 0.000 to 0.250 m above the level: the shore of gentle ground, which the longer wet shore (the bowl cells under the level are water) lengthens
-- tier A: `tests/bake_k7.rs` (floors through every stage, none is K7's bits, two tilings), `tests/bake_water_mask.rs` (the wet rule of the cell alone, any partition), `tests/lake_rims.rs` (the fixture baked with floors: no rim under the level, the tightest rim 0.25 m or more above it; baked without, the lake is reported) and `tests/l_writer.rs`
+- tier A: `tests/bake_k7.rs` (floors through every stage, none is K7's bits, two tilings), `tests/bake_water_mask.rs` (the wet rule of the cell alone, any partition), `tests/lake_rims.rs` (the fixture baked with floors: no rim under the level, the tightest rim 0.25 m or more above it; baked without, the lake is reported) and `tests/l_writer.rs` (the floor of `rim_floor`: the margin, a zone cell, the spill cell, the greater of two lakes; a floors-off bake is under other keys)
 
-#### Scenario: The bench
+#### Scenario: The bench (a recorded read, not a test: it needs the baked bench under `SeriousPlanetData`)
 - **WHEN** the bench is re-baked with GEN-206 and read with `lake_rims` and `relief_read`
 - **THEN** the rim cells under the level are 0 in every region, every floored cell is at least 0.25 m above its level and the 10 km relief p50 is within 5 % of main's
 
@@ -54,3 +54,20 @@ Detail:
 #### Scenario: A baked commit with floors
 - **WHEN** the same fixture is baked with the floors (GEN-206)
 - **THEN** `commit_rims` reports no lake under its level and the tightest rim stands at least 0.25 m above it
+
+### Requirement: TEST-185 The bowl is stored with the lake mask and the CPU field answers it under the live surface
+Tier-A tests SHALL cover the bowl from the bake to the commit's reader (GEN-163, GEN-167, STRM-081): the producer's list, the tile's footprint, the section's round trip and refusals, and the reader's `bowl_at`. The water pass no longer reads the bowl (REND-065, TEST-187); the bowl stays in the codec-4 store.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-02 (S-Erosion-6 E5), lead 2026-12-03 (E5 follow-up: the render reads the live flood, TEST-187), GEN-163, GEN-167, STRM-081, TEST-183
+Detail:
+- tier A: the CPU water field answers a source's cells under the live surface: a dug bay is wet, a raised island dry, ground under the level outside the source is not the lake's, and with no surface the baked water; the bowl of a tile is the footprint of the lake's water, ring and basin H1 cells, the tiles of a partition agree, the wet cells lie in it; the section with a bowl round-trips and is refused when a wet cell is outside it or it is not canonical; the producer lists the basin cells that are not water with the lake's index; a commit answers `bowl_at` with the water and the dry basin cells and `lake_at` as before, and a commit without a bowl answers the water for the bowl
+- the shore margin (owner, 2026-12-02): the bowl reaches 8 cells (one H1 cell) past the label over dry cells at or above the level; a rim notch under the level beyond the label stays out of the bowl and dry; the margin is the same in every tile of a partition
+- rivers off only (the raster burn is deprecated, owner 2026-12-02): the bench and the tests bake and read without rivers; the existing rivers-on tests stay green, none is added
+- the L codec is 4 and the reader also reads codec 3 (a commit baked before the bowl opens and reads its bowl as its water); the lakes' version stays 1; `PINNED_VERSIONS` of the region-bake fixture and its two hashes were measured again with the codec
+- the rim read (TEST-183) reads the wet mask and the basin tables only: on the 4-region bench baked rivers off its numbers equalled the baseline before GEN-206 (alpine 3 of 4 lakes, 117 cells, 14.54 m; hills 1 of 1, 168, 46.74 m; piedmont 2 of 2, 90, 18.93 m; coast 25 of 28, 602, 3.53 m) and are 0 cells under the level with it (TEST-190)
+
+#### Scenario: The bowl bake
+- **WHEN** a region is baked with the bowl
+- **THEN** every wet cell lies in its lake's bowl with its label, `lake_at` answers what it answered before, and `bowl_at` answers the lake over the dry cells of its basin

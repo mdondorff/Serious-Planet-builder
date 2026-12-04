@@ -297,7 +297,11 @@ fn a_baked_commit_with_rim_floors_has_no_rim_under_its_level_and_the_zone_is_not
     let r = commit_rims(&l, &base, Face(2), &tiles(), 8).expect("the read");
     assert!(r.lakes == 1 && r.rim_cells > 0 && r.unknown.is_empty(), "{r:?}");
     assert!(r.violations.is_empty(), "no rim cell is under its level with the floors: {r:?}");
-    assert!(r.margin_m.is_some_and(|m| m >= 0.25 - 1e-6), "the tightest rim stands 0.25 m or more above the level: {:?}", r.margin_m);
+    assert!(
+        r.margin_m.is_some_and(|m| m > RIM_EPSILON_M),
+        "the tightest rim stands more than 0.25 m above the level (GEN-206): {:?}",
+        r.margin_m
+    );
     r.check().expect("the read passes");
     assert_eq!(r.flat_rim_cells, 0, "the floored rim is above the flat band: {r:?}");
     // the lake's own level is the fixture's

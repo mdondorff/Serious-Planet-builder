@@ -70,7 +70,7 @@ impl ChannelFeed for MemoryFeed {
 
 /// What the writer needs besides the tiles.
 pub struct LBake<'a> {
-    /// Whether K7 floors the lakes' rims (GEN-206). Always on in a bake; off only in a test of the rim read that needs a commit with a rim under its level (the keys do not tell the two apart).
+    /// Whether K7 floors the lakes' rims (GEN-206). Always on in a bake; off only in a test of the rim read that needs a commit with a rim under its level: its tiles and commit are written under [`unfloored`]'s spec, so no key is shared with a bake with floors (CON-05).
     pub rim_floors: bool,
     pub world: &'a GlobalWorld,
     pub res: u32,
@@ -414,9 +414,35 @@ pub fn read_basin_table(
     load_basin_table(store, world, res, spec, face).map_err(|e| e.to_string())
 }
 
+/// The mark a bake without K7's rim floors puts into the inputs id of its spec, so that its tiles and its commit are under other keys than a bake with them (CON-05, GEN-206).
+pub const UNFLOORED_INPUTS_MARK: u64 = 0x7f10_0f1e_0000_0001;
+
+/// The spec of a bake without K7's rim floors: `spec` with the mark in its inputs id. A test that reads a floors-off commit by its spec reads it with this.
+pub fn unfloored(spec: LTileSpec) -> LTileSpec {
+    LTileSpec { inputs_id: spec.inputs_id ^ UNFLOORED_INPUTS_MARK, ..spec }
+}
+
+/// The basin spec the tables are written under: the bake's own, with the same mark in its inputs id as [`written_spec`] gives the tiles when the floors are off (the reader makes the basin spec from the commit's).
+fn written_basin(b: &LBake) -> BasinSpec {
+    if b.rim_floors {
+        b.basin
+    } else {
+        BasinSpec { inputs_id: b.basin.inputs_id ^ UNFLOORED_INPUTS_MARK, ..b.basin }
+    }
+}
+
+/// The spec the tiles and the commit are written under: the bake's own with the floors, [`unfloored`] without.
+fn written_spec(b: &LBake) -> LTileSpec {
+    if b.rim_floors {
+        b.spec
+    } else {
+        unfloored(b.spec)
+    }
+}
+
 /// How far above a lake's level K7 leaves its rim, in metres (GEN-206): the rim's surface stays at least `RIM_ABOVE_LEVEL_M` above the level after the 0.25 m rounding of the stored change, so the floor is
 /// `level + RIM_ABOVE_LEVEL_M + QUANT_STEP_M / 2 + RIM_FLOOR_SLACK_M`.
-pub const RIM_ABOVE_LEVEL_M: f64 = 0.25;
+pub const RIM_ABOVE_LEVEL_M: f64 = crate::lake_rims::RIM_EPSILON_M;
 
 /// A millimetre over the rounding bound, so that a stored rim cell is above `level + RIM_ABOVE_LEVEL_M` strictly whatever the f32 error of the change and the tie of the rounding (GEN-206).
 pub const RIM_FLOOR_SLACK_M: f64 = 0.001;
@@ -424,7 +450,7 @@ pub const RIM_FLOOR_SLACK_M: f64 = 0.001;
 /// The floor of a cell of the face's local grid under the lakes' rims (GEN-206): the cell is in no lake's zone (an H1 cell that is the lake's water, ring or bowl) and has one of a lake's zone cells among its 8
 /// neighbours: the lowest height K7 leaves there is that lake's level plus [`RIM_ABOVE_LEVEL_M`] and half a quantisation step (the greatest over the lakes it touches). A cell in the H1 cell of the spill of a lake that
 /// overflows has no floor for that lake: the outlet stays as K7 makes it. A pure function of the cell and the lakes, so the floors of a window do not depend on the tile layout (CON-30).
-fn rim_floor(lakes: &Lakes, ratio: i64, status: &dyn Fn(i64, i64) -> Status, gi: i64, gj: i64) -> Option<f64> {
+pub fn rim_floor(lakes: &Lakes, ratio: i64, status: &dyn Fn(i64, i64) -> Status, gi: i64, gj: i64) -> Option<f64> {
     let zone = |i: i64, j: i64| match status(i.div_euclid(ratio), j.div_euclid(ratio)) {
         Status::Water(l) | Status::Ring(l) | Status::Bowl(l) => Some(l),
         Status::Dry => None,
@@ -511,7 +537,7 @@ fn l_tile(b: &LBake, id: PassTile) -> Result<crate::pack::Record, String> {
     } else {
         Vec::new()
     };
-    l_tile_record(b.world, b.res, &b.spec, id, &r.change, &stats, &water).map_err(|e| e.to_string())
+    l_tile_record(b.world, b.res, &written_spec(b), id, &r.change, &stats, &water).map_err(|e| e.to_string())
 }
 
 /// Bakes `tiles` into the store in `dir` and commits them: the basin tables of the six faces, the L tile records with their water sections, then the commit record, written last. A refusal or a failure
@@ -527,14 +553,14 @@ pub fn bake_l_progress(dir: &Path, b: &LBake, tiles: &[PassTile], progress: &mut
     }
     let g = &b.spec.grid;
     if g.halo < usize::from(RING_STEPS) {
-        return Err(format!("the halo is {} cells, the mask's ring needs at least {RING_STEPS}", g.halo));
+        return Err(format!("the halo is {} cells, the bowl's shore needs at least {RING_STEPS}", g.halo));
     }
     if b.h1_cells == 0 || !g.cells.is_multiple_of(b.h1_cells) {
         return Err(format!("{} local cells a face edge are not a whole number of the {} H1 cells", g.cells, b.h1_cells));
     }
     if g.cells / b.h1_cells > usize::from(RING_STEPS) {
         return Err(format!(
-            "{} local cells to an H1 cell: the ring reaches {RING_STEPS} steps, one H1 cell at most",
+            "{} local cells to an H1 cell: the bowl's shore reaches {RING_STEPS} cells, one H1 cell at most",
             g.cells / b.h1_cells
         ));
     }
@@ -562,7 +588,7 @@ pub fn bake_l_progress(dir: &Path, b: &LBake, tiles: &[PassTile], progress: &mut
     ids.dedup();
     let mut writer = PackWriter::open(dir, b.world.params(), DEFAULT_MAX_PACK_BYTES).map_err(|e| e.to_string())?;
     let mut tables = [CacheKey::NONE; 6];
-    for (f, r) in basin_table_records(b.world, b.res, &b.basin, &b.lakes.lakes, b.face_of).iter().enumerate() {
+    for (f, r) in basin_table_records(b.world, b.res, &written_basin(b), &b.lakes.lakes, b.face_of).iter().enumerate() {
         tables[f] = r.key;
         writer.append(r).map_err(|e| e.to_string())?;
     }
@@ -601,7 +627,7 @@ pub fn bake_l_progress(dir: &Path, b: &LBake, tiles: &[PassTile], progress: &mut
         }
     }
     writer.finish().map_err(|e| e.to_string())?;
-    let commit = Commit::new(CommitSpec::of(&b.spec, b.res)?, tables, keys, graph_cells, graph_keys);
+    let commit = Commit::new(CommitSpec::of(&written_spec(b), b.res)?, tables, keys, graph_cells, graph_keys);
     commit.write(dir)?;
     Ok(commit)
 }

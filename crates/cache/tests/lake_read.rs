@@ -84,7 +84,7 @@ fn a_tile_without_lake_water_keeps_no_mask() {
 
 // spec: REND-065, GEN-167, TEST-185
 #[test]
-fn the_bowl_of_a_commit_holds_the_water_and_the_dry_cells_of_the_basin_and_the_wet_mask_is_what_it_was() {
+fn the_bowl_of_a_commit_holds_the_water_the_bowl_under_the_level_and_the_dry_shore_round_it() {
     use crate::l_writer::{expected_bowl_floored, expected_wet_with_bowl, lakes_with_bowl};
     let (d, w) = (Dir::new("lake-bowl"), world());
     let c = bake(&d, &w, spec(7), &Feed(true), &lakes_with_bowl(), 2).expect("the bake");

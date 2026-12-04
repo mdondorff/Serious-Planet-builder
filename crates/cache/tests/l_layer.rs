@@ -33,7 +33,7 @@ fn t1_the_source_returns_the_stored_core_with_no_fill_and_t3_the_surface_is_b_pl
     assert_eq!(layer.grid().tile, T);
     assert_eq!(layer.id(), c.id, "the layer's identity is the commit's");
     let store = TileStore::open(d.path(), w.params()).unwrap();
-    let stored = read_l_tile(&store, &w, RES, &spec(7), &c, tile(3, 3)).unwrap().unwrap();
+    let stored = read_l_tile(&store, &w, RES, &planet_cache::l_writer::unfloored(spec(7)), &c, tile(3, 3)).unwrap().unwrap();
     let t = layer.tile(Face(2), 3, 3).unwrap().expect("a tile of the commit");
     for j in 0..T {
         for i in 0..T {
