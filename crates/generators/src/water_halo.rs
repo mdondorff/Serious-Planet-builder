@@ -27,6 +27,8 @@ pub const WATER_HALO_VERSION: u32 = 2;
 /// The most blocks a shard of the memo keeps before it starts over.
 const SHARD_BLOCKS: usize = 96;
 const SHARDS: usize = 32;
+/// The most block margins the halo keeps before it starts over.
+const MARGIN_BLOCKS: usize = 1 << 14;
 
 /// The weights of one block of cells, `BLOCK_CELLS` rows of `BLOCK_CELLS` columns, f32 (a read is the same whether the memo held the block or made it).
 pub type BlockWeights = Arc<Vec<f32>>;
@@ -42,6 +44,8 @@ pub struct WaterHalo {
     memo: Vec<Mutex<HashMap<Key, BlockWeights>>>,
     /// Cells the wet test was asked about (a test's counter of the work a block costs; no value depends on it).
     wet_reads: std::sync::atomic::AtomicU64,
+    /// The margins of the blocks (GEN-205): a pure function of the field's content and the block, kept so that the blocks round a block do not make them again.
+    margins: Mutex<HashMap<Key, f64>>,
 }
 
 static NEXT_HALO_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -54,7 +58,22 @@ impl WaterHalo {
             lakes,
             memo: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             wet_reads: std::sync::atomic::AtomicU64::new(0),
+            margins: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The margin of the block `(bi, bj)` of `face` for the field with content `id`: from the memo, or made by `make` and kept (`None`: it could not be made, nothing is kept).
+    pub fn margin(&self, id: u64, face: u8, bi: i32, bj: i32, make: &mut dyn FnMut() -> Option<f64>) -> Option<f64> {
+        let key = (id, face, bi, bj);
+        if let Some(m) = self.margins.lock().expect("the halo margins").get(&key) {
+            return Some(*m);
+        }
+        let m = make()?;
+        let mut held = self.margins.lock().expect("the halo margins");
+        if held.len() >= MARGIN_BLOCKS {
+            held.clear();
+        }
+        Some(*held.entry(key).or_insert(m))
     }
 
     /// Counts one ask of the wet test.

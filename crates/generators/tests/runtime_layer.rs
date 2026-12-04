@@ -2016,7 +2016,7 @@ fn a_dry_coastal_plain_above_the_sea_weighs_1_whatever_the_sea_level_is() {
             while places < 40 {
                 let d = random_dir(&mut rng);
                 // the fine detail is lifted by the landform (0 at a coast, up to 1 deep in a range): a coast is where it is low
-                if landform.at(d) > 0.05 {
+                if landform.bounds(d, 0.001).1 > 0.05 {
                     continue;
                 }
                 places += 1;
