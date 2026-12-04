@@ -4,6 +4,7 @@
       "path": ".claude/skills",
       "include_only": [
         "adr",
+        "challenge-adr",
         "spike",
         "learning",
         "openspec-explore",
