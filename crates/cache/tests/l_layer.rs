@@ -26,7 +26,8 @@ fn layer_of(dir: &Dir, w: &planet_cache::global_store::GlobalWorld, c: Commit, c
 #[test]
 fn t1_the_source_returns_the_stored_core_with_no_fill_and_t3_the_surface_is_b_plus_l_within_the_step() {
     let (w, d) = (world(), Dir::new("t1"));
-    let c = bake(&d, &w, spec(7), &Feed(true), &lakes(), 1).unwrap();
+    // baked without K7's rim floors (GEN-206): the surface below is compared with `k7_tile`'s own, which floors nothing
+    let c = crate::l_writer::bake_unfloored(&d, &w, spec(7), &Feed(true), &lakes(), 1).unwrap();
     let layer = CommitLayer::open(d.path(), Arc::new(world()), 4).expect("opens through the commit file");
     assert_eq!(layer.commit(), &c);
     assert_eq!(layer.grid().tile, T);
