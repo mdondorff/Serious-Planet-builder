@@ -369,7 +369,8 @@ impl LakeCull {
         self.try_highest_level(centre, angular_radius).unwrap_or(None)
     }
 
-    /// [`highest_level`](Self::highest_level) with a read error returned (the error is also printed once). A cap of [`MAX_CAP_RAD`](Self::MAX_CAP_RAD) or more takes the highest level of any lake
+    /// [`highest_level`](Self::highest_level) with a read error returned (the error is also printed once). The cell widths it relies on are those of the equal-angle face mapping (`TangentWarp`, the only
+    /// mapping of the viewer): the coverage bound below is derived for it. A cap of [`MAX_CAP_RAD`](Self::MAX_CAP_RAD) or more takes the highest level of any lake
     /// of the source, so the levels nest in the cap (LOD-012). Else every face the cap can meet is asked for the box of cells round the cap's centre in that face's plane, as wide as the cap's
     /// radius in cells where a cell spans at least half the nominal angle (the equal-angle grid; the plane coordinates are clamped to the face, which keeps the box on the cells inside it) and a
     /// cell. A face is asked only when the cap can meet it: the centre lies within the cap's radius of each of the four half-spaces that bound the face, a test that is 1-Lipschitz in the
@@ -565,7 +566,7 @@ impl crate::height::HeightField for WaterBounded<'_> {
             // A source that cannot be read keeps more, never less: water up to the field's greatest height (a lake lies within it), finite so the volume stays a number.
             Err(_) => {
                 let top = self.f().max_abs_height_m();
-                Some(if top.is_finite() { top.max(self.level_m) } else { self.level_m })
+                Some(if top.is_finite() { top.max(self.level_m) } else { 1.0e12 })
             }
         }
     }

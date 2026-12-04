@@ -383,3 +383,31 @@ fn a_lake_source_that_cannot_be_read_keeps_water_up_to_the_fields_greatest_heigh
         );
     }
 }
+
+// spec: REND-071
+#[test]
+fn an_unreadable_lake_source_over_a_field_with_no_finite_greatest_height_still_keeps_the_water_the_lake_could_have() {
+    struct Unbounded(Reference);
+    impl HeightField for Unbounded {
+        fn height(&self, d: Vec3) -> f64 {
+            self.0.height(d)
+        }
+        fn seed(&self) -> u64 {
+            1
+        }
+        fn implementation_id(&self) -> &'static str {
+            "test-unbounded"
+        }
+        fn version(&self) -> u32 {
+            1
+        }
+        fn max_abs_height_m(&self) -> f64 {
+            f64::INFINITY
+        }
+    }
+    let base = Unbounded(Reference(7));
+    let field = planet_generators::water::WaterBounded::borrowed(&base, 0.0)
+        .with_lakes(planet_generators::water::LakeCull::new(Arc::new(Unreadable), Arc::new(TangentWarp)));
+    let level = field.water_cull_level_at(dir(0.3, 0.8, 0.5), 0.01).expect("a level");
+    assert!(level.is_finite() && level >= 1.0e6, "a finite level above any lake's: {level}");
+}
