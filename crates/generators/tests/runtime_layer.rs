@@ -1253,3 +1253,100 @@ fn the_squares_of_a_cap_hold_it_carry_the_interpolants_weights_and_nest_across_a
         }
     }
 }
+
+// spec: GEN-203, TEST-184
+#[test]
+fn the_pins_hull_holds_every_centre_a_box_a_few_cells_wide_reads_and_stops_at_the_box_limit() {
+    let l = layer(1.0, 3);
+    let cell_angle = std::f64::consts::FRAC_PI_2 / LAYER_CELLS as f64;
+    let mut rng = SplitMix64(1850);
+    // a box is `pi x` cells wide for a cap of `x` cells of angle (box_width: `n * 2 * r`, `FACE_LIPSCHITZ` 2): 4 cells at x = 1.273
+    for x in [0.2, 0.35, 0.6, 0.9, 1.2, 1.27] {
+        let r = x * cell_angle;
+        let (mut taken, mut max_centres) = (0, 0);
+        for _ in 0..60 {
+            let c = at_cell(0, 20.0 + 200.0 * rng.next_f64(), 20.0 + 200.0 * rng.next_f64());
+            let Some(st) = l.cap_hull(c, r) else { continue };
+            taken += 1;
+            max_centres = max_centres.max(st.centres.len());
+            for q in 0..120 {
+                // inside the cap, and on its rim
+                let p = offset(c, if q < 60 { r * rng.next_f64().sqrt() } else { r }, rng.next_f64() * std::f64::consts::TAU);
+                let at = l.centres_around(p);
+                for cell in &at.cells {
+                    assert!(
+                        st.centres.iter().any(|(k, _)| k == cell),
+                        "cap {x} cells at {c:?}: the centre {cell:?} a read at {p:?} blends is not in the hull ({} centres)",
+                        st.centres.len()
+                    );
+                }
+            }
+        }
+        assert!(taken > 50, "a box of {:.1} cells is taken ({taken} of 60)", std::f64::consts::PI * x);
+        println!("x {x}: box {:.2} cells, up to {max_centres} centres", std::f64::consts::PI * x);
+    }
+    // wider than the box limit: no hull, no tight range
+    for x in [1.4, 2.0, 5.0] {
+        let c = at_cell(0, 128.0, 128.0);
+        assert!(l.cap_hull(c, x * cell_angle).is_none(), "a box of {:.1} cells is refused", std::f64::consts::PI * x);
+        assert!(l.tight_range_over_cap(c, x * cell_angle).unwrap().is_none());
+    }
+}
+
+// spec: GEN-203, TEST-184
+#[test]
+fn bounds_over_caps_a_few_cells_wide_hold_every_height_nest_and_stay_narrow_with_the_layer_on() {
+    let g = grid();
+    let src = GridSource(&g);
+    let cell_angle = std::f64::consts::FRAC_PI_2 / LAYER_CELLS as f64;
+    for c1 in [false, true] {
+        let f = plain(&src, c1).with_layer(layer(1.0, 3), 0.0).unwrap();
+        let mut rng = SplitMix64(1851);
+        let global = 2.0 * f.max_abs_height_m();
+        let mut widths: Vec<(f64, Vec<f64>)> = Vec::new();
+        for x in [0.35, 0.6, 0.9, 1.27, 1.6, 1.9] {
+            let r = x * cell_angle;
+            let mut w = Vec::new();
+            for _ in 0..60 {
+                let c = at_cell(0, 20.0 + 200.0 * rng.next_f64(), 20.0 + 200.0 * rng.next_f64());
+                let (lo, hi) = f.height_bounds(c, r);
+                for q in 0..60 {
+                    let d = offset(c, if q < 40 { r * rng.next_f64().sqrt() } else { r }, rng.next_f64() * std::f64::consts::TAU);
+                    let h = f.height(d);
+                    assert!(
+                        h >= lo && h <= hi && f64::from(h as f32) >= lo && f64::from(h as f32) <= hi,
+                        "c1 {c1}: height {h} outside [{lo}, {hi}] (cap {x} cells at {c:?})"
+                    );
+                }
+                // an inner cap anywhere in the outer one has a range inside the outer's (LOD-012)
+                for _ in 0..3 {
+                    let ir = r * rng.next_f64() * 0.5;
+                    let ic = offset(c, r * 0.5 * rng.next_f64(), rng.next_f64() * std::f64::consts::TAU);
+                    let (ilo, ihi) = f.height_bounds(ic, ir);
+                    assert!(
+                        ilo >= lo - MONOTONE_SLACK_M && ihi <= hi + MONOTONE_SLACK_M,
+                        "c1 {c1}: inner [{ilo}, {ihi}] not within outer [{lo}, {hi}] ({ir} in {r} at {c:?})"
+                    );
+                }
+                w.push(hi - lo);
+            }
+            w.sort_by(f64::total_cmp);
+            widths.push((x, w));
+        }
+        assert!(f.error().is_none());
+        for (x, w) in &widths {
+            let (median, p90) = (w[w.len() / 2], w[w.len() * 9 / 10]);
+            println!("c1 {c1}: cap {x} cells: bound width median {median:.1} m, p90 {p90:.1} m, of the global {global:.0} m");
+            assert!(median < 0.25 * global, "c1 {c1}: a cap of {x} cells bounds {median} m of {global} m at the median");
+            // the pin takes the hull of its centres, the layer and the base the grids of 24 spacings: against the widths of main before them (f04338221, this world, 60 caps) a cap of 0.6 cells or more is at most 0.8 of it
+            if let Some(before) = [(0.6, [931.2, 2139.2]), (0.9, [1279.8, 2520.9]), (1.27, [1353.0, 2771.6])].iter().find(|(bx, _)| bx == x)
+            {
+                let before = before.1[usize::from(c1)];
+                assert!(
+                    median <= 0.8 * before,
+                    "c1 {c1}: a cap of {x} cells bounds {median} m at the median, main before the change {before} m"
+                );
+            }
+        }
+    }
+}

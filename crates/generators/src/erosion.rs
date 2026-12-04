@@ -904,7 +904,7 @@ impl ErosionField<'_> {
     /// or a centre's read failed (the caller takes the range over the cap widened by the reach). The interpolant at a point is the bilinear blend of four centres' details: within one cell it takes
     /// its extremes over a box at the box's corners, over a few cells it lies between the least and greatest centre.
     fn pin_interpolant_range(&self, layer: &crate::erosion_layer::ErosionLayer, centre: Vec3, angular_radius: f64) -> Option<(f64, f64)> {
-        let st = layer.cap_stencil(centre, angular_radius)?;
+        let st = layer.cap_hull(centre, angular_radius)?;
         let mut vals = Vec::with_capacity(st.centres.len());
         for (cell, dir) in &st.centres {
             let v = self.centre_detail(&self.src, *dir, *cell, false);
