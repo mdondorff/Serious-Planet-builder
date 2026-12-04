@@ -1,0 +1,1 @@
+E3 (S-Erosion-7): the frustum cut keeps the water of lakes (REND-071, TEST-188, ADR 0134 proposed): the cut raised tiles to the sea's level only, so a lake's water above a culled bed was missing (frame-25415).

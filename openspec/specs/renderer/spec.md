@@ -932,6 +932,31 @@ Detail:
 - **WHEN** a lake's mask is wet on diagonal stripes over ground under the level
 - **THEN** the ground the water pass draws no water on has no seabed tint, and the ground it draws water over is tinted against the lake's level
 
+### Requirement: REND-071 The frustum cut keeps the water of a lake above a bed the view does not see
+The frustum cut of the node selection SHALL keep the water of a lake that stands above a bed the view does not see. A field names the water level the cut keeps per tile (`HeightField::water_cull_level_at`, by default its one level, ATMO-016): the volume of a tile whose terrain lies below it reaches up to it, for the frustum test only. The viewer's world names the highest of the sea's level and the levels of the lakes that have water within the tile's cap, the live flood (GEN-204) included; a cap wider than 0.05 rad names the highest level of any lake, so the level nests with the cap (LOD-012). A field with no lake keeps the sea's level.
+
+Verify: A, C
+Status: active
+Source: Lead 2026-12-04 (the design, four points); owner 2026-12-04 (`decision: E3 = water over masked ground`; frame-25415, "culling too aggressively"); ADR 0134 (proposed), ADR 0053 point 3, REND-065, GEN-204, LOD-012
+Detail:
+- a water node exists only for a terrain-plan node, so a node the cut drops has no water; a lake stands at its level up to hundreds of metres over its bed, and a camera over it sees that water in rows whose bed lies outside the view (frame-25415: 313 m over the bed, the level 142 m over it: whole nodes without water, the ground below the level showing along node-aligned edges)
+- `LakeMaskSource::highest_level_in(face, i0, j0, i1, j1)` gives the highest level of a lake with water in a box of cells; `LakeCull` turns a cap into the boxes of the faces its centre and eight rim points fall on, widened by the cap's radius in cells and a cell; a read error is no lake there (the water plan that reads the source reports it)
+- the commit's lakes (`CommitLakes`) answer per mask tile from a level read once; `MultiLakes` by the region that owns the tile; `LiveLakes` adds the box of the flood's cells of each lake (`FloodOverlay::highest_level_in`), so a node over a channel dug far from the baked water is kept; the highest level of the source (basin tables) bounds a cap too wide to look up
+- the selection cache is keyed by the lakes' identity (`HeightField::water_cull_key`, the commit's id); the flood is not in the key: it lies inside the edits' reach, which the cache drops tile by tile
+- the level is only for the frustum test: heights, bounds, distances and morph intervals are unchanged, and a field with no lake plans exactly as before
+
+#### Scenario: A deep lake under a camera looking down
+- **WHEN** a camera 170 m over a lake whose bed lies 140 m under its level looks 12 degrees down, with and without the lake's level named to the cut
+- **THEN** with it every pixel of the lowest rows whose ray meets the water is in a selected tile and is drawn as water, and without it some are not
+
+#### Scenario: A dug channel far from the baked water
+- **WHEN** a channel dug from a lake's edge floods 12 cells out
+- **THEN** a cap at the channel's far end names the lake's level, before the edit and after the edit is undone it names none, and ground beside the channel names none
+
+#### Scenario: Nesting
+- **WHEN** random caps and random caps inside them are asked for the cut level of a field with lakes
+- **THEN** the level of the inner cap is at most that of the outer cap
+
 ### Requirement: REND-068 The lit paths shade with the cell's bilinear texel normal
 The compact renderer's lit fragment stages (the lit and the lit-with-atmosphere views) SHALL shade a fragment with the bilinear interpolation, at the fragment's tile coordinates, of the stored normals of the 4 texels of its cell, normalised (`tile_normal`), so that the shading of the ground does not depend on the direction of the cell's triangulation (the `a-c` split of `grid_indices`).
 
