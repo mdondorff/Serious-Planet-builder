@@ -405,15 +405,21 @@ impl LakeCull {
         best
     }
 
-    /// The highest level of any lake of the source (read once); `None` for a source with none or one that cannot say.
+    /// The highest level of any lake of the source, read once when the source can say; `None` for a source with none or one that cannot say (an error is printed once and not kept: the next call asks again).
     fn highest_of_source(&self) -> Option<f64> {
-        *self.highest.get_or_init(|| match self.source.highest_level() {
-            Ok(l) => l,
+        if let Some(l) = self.highest.get() {
+            return *l;
+        }
+        match self.source.highest_level() {
+            Ok(l) => {
+                let _ = self.highest.set(l);
+                l
+            }
             Err(why) => {
                 self.warn_once(&why.to_string());
                 None
             }
-        })
+        }
     }
 
     fn warn_once(&self, why: &str) {

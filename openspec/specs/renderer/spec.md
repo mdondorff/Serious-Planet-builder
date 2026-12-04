@@ -933,7 +933,7 @@ Detail:
 - **THEN** the ground the water pass draws no water on has no seabed tint, and the ground it draws water over is tinted against the lake's level
 
 ### Requirement: REND-071 The frustum cut keeps the water of a lake above a bed the view does not see
-The frustum cut of the node selection SHALL keep the water of a lake that stands above a bed the view does not see. A field names the water level the cut keeps per tile (`HeightField::water_cull_level_at`, by default its one level, ATMO-016): the volume of a tile whose terrain lies below it reaches up to it, for the frustum test only. The viewer's world names the highest of the sea's level and the levels of the lakes that have water within the tile's cap, the live flood (GEN-204) included; a cap wider than 0.05 rad names the highest level of any lake, so the level nests with the cap (LOD-012). A field with no lake keeps the sea's level.
+The frustum cut of the node selection SHALL keep the water of a lake that stands above a bed the view does not see. A field names the water level the cut keeps per tile (`HeightField::water_cull_level_at`, by default its one level, ATMO-016): the volume of a tile whose terrain lies below it reaches up to it, for the frustum test only. The viewer's world names the highest of the sea's level and the levels of the lakes that have water within the tile's cap, the live flood (GEN-204) included; a cap of 0.05 rad or more names the highest level of any lake, so the level nests with the cap (LOD-012). A field with no lake keeps the sea's level.
 
 Verify: A, C
 Status: active

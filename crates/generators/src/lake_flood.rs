@@ -559,8 +559,11 @@ mod tests {
         assert!(live.lake_at(Face(2), 20, 20).unwrap().is_none() && live.lake_at(Face(3), 9, 20).unwrap().is_none());
         assert_eq!(live.cells(), N as usize);
         assert_eq!(live.revision(), 1, "a flood that differs moves the revision");
+        let key = live.cull_key();
+        assert_ne!(key, LiveLakes::new(Arc::new(Lake)).cull_key(), "the flood's revision is in the key of the cut (REND-071)");
         live.set_flood(live.flood());
         assert_eq!(live.revision(), 1, "the same flood does not");
+        assert_eq!(live.cull_key(), key, "nor does it move the key");
         live.set_flood(Arc::new(FloodOverlay::empty()));
         assert!(live.lake_at(Face(2), 9, 20).unwrap().is_none(), "an undone edit dries the bay");
         assert_eq!(live.revision(), 2);
