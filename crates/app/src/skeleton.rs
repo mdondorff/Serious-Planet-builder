@@ -1445,7 +1445,8 @@ pub(crate) struct CancelGuarded<'a> {
     pub(crate) cancel: &'a planet_streaming::CancelToken,
 }
 
-// Maintenance: a new `HeightField` method with a default body must be delegated here too, or a guarded tile would key differently.
+// Maintenance: a new `HeightField` method with a default body must be delegated here too, or a guarded tile would key differently. The frustum cut's methods (`water_cull_level`, `water_cull_level_at`,
+// `water_cull_key`, `water_cull_revision`) are not delegated: a guarded field builds tiles and never selects nodes.
 impl planet_generators::height::HeightField for CancelGuarded<'_> {
     fn height(&self, dir: Vec3) -> f64 {
         if self.cancel.is_cancelled() {

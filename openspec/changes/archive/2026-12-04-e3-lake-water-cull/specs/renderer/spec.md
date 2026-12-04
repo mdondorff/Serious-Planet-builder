@@ -5,7 +5,7 @@ The frustum cut of the node selection SHALL keep the water of a lake that stands
 
 Verify: A, C
 Status: active
-Source: Lead 2026-12-04 (the design, four points); owner 2026-12-04 (`decision: E3 = water over masked ground`; frame-25415, "culling too aggressively"); ADR 0134 (proposed), ADR 0053 point 3, REND-065, GEN-204, LOD-012
+Source: Lead 2026-12-04 (the design, four points); owner 2026-12-04 (`decision: E3 = water over masked ground`; frame-25415, "culling too aggressively"); ADR 0134, ADR 0053 point 3, REND-065, GEN-204, LOD-012
 Detail:
 - a water node exists only for a terrain-plan node, so a node the cut drops has no water; a lake stands at its level up to hundreds of metres over its bed, and a camera over it sees that water in rows whose bed lies outside the view (frame-25415: 313 m over the bed, the level 142 m over it: whole nodes without water, the ground below the level showing along node-aligned edges)
 - `LakeMaskSource::highest_level_in(face, i0, j0, i1, j1)` gives the highest level of a lake with water in a box of cells; `LakeCull` asks a face only when the cap can meet it (the centre lies within the cap's radius of each of the face's four bounding planes, so the faces of an inner cap are faces of an outer one and a cap across a face edge is covered on both faces) for the box of cells round the centre in that face's plane (clamped to the face), as wide as the cap's radius in cells where a cell spans half the nominal angle, and a cell; a box of an inner cap lies inside that of an outer one; the default `highest_level_in` and `highest_level` sample (a stub's may miss a narrow lake), every source of the viewer reads exactly

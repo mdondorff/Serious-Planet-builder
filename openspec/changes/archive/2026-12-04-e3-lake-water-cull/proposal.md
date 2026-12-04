@@ -6,7 +6,7 @@ The owner's frame-25415 showed the water of a lake cut along node-aligned edges 
 - `LakeMaskSource::highest_level_in` (box of cells), `highest_level` (the source's highest lake) and `cull_key`; `LakeCull` turns a cap into the boxes of its face cells; `WaterBounded::with_lakes` and `field_chain_lakes` give the viewer's field the lakes.
 - The baked lakes answer per mask tile from a level memo (`CommitLakes`), the regions by their owner (`MultiLakes`), and the live flood by the box of its cells of each lake (`FloodOverlay::highest_level_in`, GEN-204), so a node over a channel dug far from the baked water is kept.
 - A cap wider than 0.01 rad takes the source's highest lake level, so the cut level nests in the cap (LOD-012).
-- ADR 0134 (proposed) amends the sea-only level of ADR 0053 point 3.
+- ADR 0134 (proposed) extends the sea-only level of ADR 0053 point 3.
 - Tests (TEST-188): tier A (the selection over a deep lake, the dug channel, the nesting), a world test (the viewer's world over a stub lake), tier C (`gpu_water`: a deep lake from above).
 
 ## Impact
