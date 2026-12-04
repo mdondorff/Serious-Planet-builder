@@ -3,7 +3,7 @@
 //!
 //! A cell of the layer weighs 0 within [`HALO_START_CELLS`] centre distances of a wet cell and 1 from [`HALO_END_CELLS`] (a smoothstep between); a point's weight
 //! is the bilinear read of the four cells around it, cross-faded across a cube edge as the layer's read is. A cell is wet where the baked lake mask has water or
-//! where the base and the faded plain change at its centre stand at or under the sea plus twice the ground's detail amplitude there. The weights are made per [`BLOCK_CELLS`] x [`BLOCK_CELLS`] block of cells and kept in a memo shared by every field built over the
+//! where the lowest of the base and the faded plain change at its centre and corners stands at or under the sea plus the most the field's pinned detail can lie below the ground there. The weights are made per [`BLOCK_CELLS`] x [`BLOCK_CELLS`] block of cells and kept in a memo shared by every field built over the
 //! same halo; a weight is a pure function of the block, so the memo changes no value (CON-14, CON-28 to CON-30).
 //!
 //! The lakes are the baked ones (the commit's mask), not the live flood of an edit (GEN-204): a halo made from the flood would move drawn heights beyond the edit's

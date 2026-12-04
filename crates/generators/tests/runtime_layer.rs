@@ -2000,17 +2000,26 @@ impl LatticeSource for Plain<'_> {
 // spec: GEN-205, TEST-189
 #[test]
 fn a_dry_coastal_plain_above_the_sea_weighs_1_whatever_the_sea_level_is() {
-    // F1 of the review of #1822: the wet margin is the field's own pinned detail below the ground (about 10 m on flat ground at the coast), not the old terrain's 60 m over land, so a plain 30 m or more above the sea
+    // F1 of the review of #1822: the wet margin is the field's own pinned detail below the ground (about 10 m on flat ground at the coast), not the old terrain's 60 m over land, so a plain 30 m or more above the sea (where the landform lift is low, as at a coast)
     // is dry and smoothed, at a sea of 0 and at one of -200 m; a plain at the sea is wet (weight 0). The layer's cell noise (+-6 m) is not the ground's slope.
     let g = grid();
     let inner = GridSource(&g);
+    let landform = planet_generators::global::landform_lattice(
+        GenContext::new(&WorldDefinition::single_planet(R, SEED)).body_seed(BodyId::PLANET).unwrap(),
+    );
     for sea in [0.0f64, -200.0] {
         for (above, want) in [(40.0f64, 1.0f64), (30.0, 1.0), (0.0, 0.0), (-20.0, 0.0)] {
             let src = Plain(&inner, (sea + above) as f32);
             let f = plain(&src, true).with_layer(production_layer(6.0), sea).unwrap();
             let mut rng = SplitMix64(2060);
-            for _ in 0..40 {
+            let mut places = 0;
+            while places < 40 {
                 let d = random_dir(&mut rng);
+                // the fine detail is lifted by the landform (0 at a coast, up to 1 deep in a range): a coast is where it is low
+                if landform.at(d) > 0.05 {
+                    continue;
+                }
+                places += 1;
                 assert_eq!(f.halo_weight_at(d), want, "sea {sea}, a plain {above} m above it");
             }
             assert!(f.error().is_none());
@@ -2088,6 +2097,38 @@ fn a_block_far_above_the_sea_with_no_lake_is_settled_by_the_certificate_and_weig
             let _ = sea_only.halo_weight_at(d);
             assert!(halo_s.wet_reads() > before, "a shore block is made from the wet tests");
             break;
+        }
+    }
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn the_certificate_never_changes_a_weight_over_plains_from_the_sea_to_far_above_it() {
+    // the certificate may only say what the per-cell test would: over plains of every height round the threshold, with and without the relief channels, the weights with a source that certifies equal the weights
+    // with one that cannot, bit for bit, at random places (the landform lifts the margin where the seed has it)
+    let g = grid();
+    let inner = GridSource(&g);
+    let lake = || SquareLake { face: Face(5), i0: 100, j0: 100, i1: 109, j1: 109 };
+    for above in [0.0f64, 20.0, 60.0, 120.0, 180.0, 240.0, 320.0, 600.0] {
+        let src = Plain(&inner, above as f32);
+        for relief_on in [false, true] {
+            let make = |lakes: Arc<dyn LakeMaskSource + Send + Sync>| {
+                let f = if relief_on { relief(&src, true) } else { plain(&src, true) };
+                f.with_layer(production_layer(6.0), 0.0).unwrap().with_water_halo(Arc::new(WaterHalo::new(Some(lakes)))).unwrap()
+            };
+            let (certified, blind) = (make(Arc::new(lake())), make(Arc::new(UncertifiedLake(lake()))));
+            let mut rng = SplitMix64(2063);
+            let mut places = 0;
+            while places < 30 {
+                let d = random_dir(&mut rng);
+                if planet_core::cube::direction_to_face(&TangentWarp, d).0 == Face(5) {
+                    continue;
+                }
+                places += 1;
+                let (a, b) = (certified.halo_weight_at(d), blind.halo_weight_at(d));
+                assert_eq!(a.to_bits(), b.to_bits(), "a plain {above} m above the sea, relief {relief_on}: certified {a}, in full {b}");
+            }
+            assert!(certified.error().is_none() && blind.error().is_none());
         }
     }
 }
