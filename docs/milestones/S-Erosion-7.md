@@ -10,7 +10,7 @@ Out of scope:
 |---|---|---|---|---|---|---|---|---|
 | E1 | [landform-erosion O3] e3p's smoothed read to main | X | an OpenSpec change: the 4-cell B-spline read of `L` with the pin kept (GEN-187, GEN-188 amended), its margin in GEN-203's tight paths, the per-tile water halo (with #1818's live flood); e3p's 6 m creases stay off main (E2 replaces them) | func: S-Erosion-6 D1 bars 1-4, 6 on main; look: replay of the owner's e3p poses | lane-days 3 -> carried | explorer | open | - |
 | E2 | [landform-erosion O3] One bounded roughness pass | P | on a spike over E1: 30-180 m roughness on steep hard ground from lithology, climate and `B + L_smooth` steering, 0 on floors and water | func: D1; look: flight at 400 m-1 km | rounds 1 -> park, keep E1 | explorer | open | - |
-| E3 | Lake shores without the node sawtooth | X | REND-065's mask read finer than the 32 x 32 node grid (parking: "lakes cut off at node edges"; the owner's frame-25415) | func: a tier-C shore test; look: replay of frame-25415 | lane-days 2 -> carried | crusader | open | - |
+| E3 | Lake shores: the tint band | X | the wet-tint band follows the terrain contour (the mask read one cell dilated for the tint only; the water keeps the exact mask), REND-071; and frame-25415's 600-700 m sand wedges attributed to their layer (H1's surface or `L`) on main and on E4's bench | func: a tier-C shore test (TEST-188); look: replay of frame-25415 | lane-days 2 -> carried | crusader | open | - |
 | E4 | [landform-erosion O6] Bowls and rims | X | day 1: attribute TEST-183's rim cells under the level (K5's fill and breach, K7's carve after `lakes_from_hydro`, the H1 -> L resampling); then the fix at that stage: no flat dry bowl, no sub-level rim notch, no inland `z <= 0` sea; one bench re-bake | num: TEST-183 rims under the level 0 or listed, 10 km relief within 5 % of main; look: flight | lane-days 3 -> carried | spikes | open | - |
 | E5 | [landform-erosion O4] 300 km belt variance | P | on a spike, apart from E4's re-bake: a strictly additive range spine (no scaling down of detail under 25 km) that breaks the 300 km repetition | func: D2; look: sheets and flight | rounds 2 -> park, keep today's | spikes after E4, or explorer after E2 | open | - |
 ## Decisions (at most 3 open)
@@ -20,5 +20,6 @@ Out of scope:
 | D2 | E5's bars | a 300 km repetition read (belt height autocorrelation) against main with a calibrated case; detail under 25 km within 10 %; closed basins on M1 <= main, p95 depth <= 600 m | pauses E5 | 2026-12-06 | decided 2026-12-04 (owner) |
 ## Changes
 - 2026-12-04 | Status | draft -> active; D1, D2 decided as drafted | owner
+- 2026-12-04 | E3 Item, Done when | mask finer than the node grid -> the tint band; wedges attributed (the mask premise was false) | owner
 ## Close
 - report: docs/milestones/S-Erosion-7-report.md; signed off: -
