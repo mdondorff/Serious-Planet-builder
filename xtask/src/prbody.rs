@@ -85,12 +85,14 @@ pub fn sprint_line(body: &str) -> Option<&str> {
 }
 
 /// The review lines of BUILD-075 beyond the verifier line: the problems, one line each. `sprint` is the active sprint file's name (none in the
-/// old milestone form, a draft or between sprints); `read` gives a changed file's text at the PR's head.
+/// old milestone form, a draft or between sprints); `branch` is the PR head ref (`ag2/*` also accepts `Sprint: companion`, BUILD-087);
+/// `read` gives a changed file's text at the PR's head.
 pub fn review_errors(
     body: &str,
     commits: &[String],
     changed: &[String],
     sprint: Option<&str>,
+    branch: Option<&str>,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<String> {
     let mut errs = Vec::new();
@@ -121,10 +123,13 @@ pub fn review_errors(
         }
     }
     if let Some(m) = sprint {
+        let is_ag2 = branch.is_some_and(|b| b.starts_with("ag2/"));
         match sprint_line(body) {
+            None if is_ag2 => errs.push(format!("the sprint {m} is active, and the body has no `Sprint: {m}` or `Sprint: companion` line")),
             None => errs.push(format!("the sprint {m} is active, and the body has no `Sprint: {m}` line")),
-            Some(s) if s != m => errs.push(format!("`Sprint: {s}` is not the active sprint {m}")),
-            Some(_) => {}
+            Some(s) if s == m || (is_ag2 && s == "companion") => {}
+            Some(s) if is_ag2 => errs.push(format!("`Sprint: {s}` is not the active sprint {m} (or `companion` on an `ag2/*` branch)")),
+            Some(s) => errs.push(format!("`Sprint: {s}` is not the active sprint {m}")),
         }
     }
     errs
@@ -229,7 +234,7 @@ pub fn problems(
         Ok(note) => println!("pr-body-check: {note}"),
         Err(e) => problems.push(e),
     }
-    problems.extend(review_errors(body, commits, changed, active_sprint(root).as_deref(), read));
+    problems.extend(review_errors(body, commits, changed, active_sprint(root).as_deref(), branch, read));
     static CALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let tag = format!("{}-{}", std::process::id(), CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let tmp = std::env::temp_dir();
@@ -351,29 +356,29 @@ mod tests {
         let none = files("", &[]);
         // numerics: crates/core, crates/generators, any .wgsl
         for p in ["crates/core/src/coord.rs", "crates/generators/src/erosion.rs", "crates/render/src/terrain.wgsl"] {
-            let e = review_errors("", &commits, &paths(&[p]), None, &none);
+            let e = review_errors("", &commits, &paths(&[p]), None, None, &none);
             assert!(
                 e.len() == 1 && e[0].contains(p) && e[0].contains("Numerics: PASS <sha>") && e[0].contains("numerics-reviewer"),
                 "{e:?}"
             );
-            assert!(review_errors(&format!("Numerics: PASS {}", &A[..9]), &commits, &paths(&[p]), None, &none).is_empty());
+            assert!(review_errors(&format!("Numerics: PASS {}", &A[..9]), &commits, &paths(&[p]), None, None, &none).is_empty());
         }
-        let e = review_errors("Numerics: PASS cccccccc", &commits, &paths(&["crates/core/src/a.rs"]), None, &none);
+        let e = review_errors("Numerics: PASS cccccccc", &commits, &paths(&["crates/core/src/a.rs"]), None, None, &none);
         assert!(e.len() == 1 && e[0].contains("names no commit of this PR"), "{e:?}");
         // spec-guardian: openspec/ in a code PR
         let mixed = paths(&["xtask/src/x.rs", "openspec/specs/build-tooling/spec.md"]);
-        let e = review_errors("", &commits, &mixed, None, &none);
+        let e = review_errors("", &commits, &mixed, None, None, &none);
         assert!(
             e.len() == 1 && e[0].contains("openspec/specs/build-tooling/spec.md") && e[0].contains("Spec-Guardian: PASS <sha>"),
             "{e:?}"
         );
-        assert!(review_errors(&format!("Spec-Guardian: PASS {B}"), &commits, &mixed, None, &none).is_empty());
+        assert!(review_errors(&format!("Spec-Guardian: PASS {B}"), &commits, &mixed, None, None, &none).is_empty());
         // both at once; and other code paths need neither
         let both = paths(&["crates/generators/src/a.rs", "openspec/changes/x/proposal.md"]);
-        assert_eq!(review_errors("", &commits, &both, None, &none).len(), 2);
-        assert!(review_errors("", &commits, &paths(&["crates/render/src/lib.rs", "xtask/src/x.rs"]), None, &none).is_empty());
+        assert_eq!(review_errors("", &commits, &both, None, None, &none).len(), 2);
+        assert!(review_errors("", &commits, &paths(&["crates/render/src/lib.rs", "xtask/src/x.rs"]), None, None, &none).is_empty());
         // a docs-only PR needs no path stamp, openspec/ included (the light docs check, owner 2026-10-16)
-        assert!(review_errors("", &commits, &paths(&["openspec/specs/x/spec.md", "docs/a.md"]), None, &none).is_empty());
+        assert!(review_errors("", &commits, &paths(&["openspec/specs/x/spec.md", "docs/a.md"]), None, None, &none).is_empty());
     }
 
     // spec: BUILD-075, TEST-162
@@ -383,38 +388,56 @@ mod tests {
         let promote = "Question: q\nFinding: f\nDecision: promote: it holds\n";
         // a promotion or park record, in a docs-only PR
         let rec = paths(&["docs/milestones/S1/E1-record.md"]);
-        let e = review_errors("", &commits, &rec, None, &files("# E1 record", &[]));
+        let e = review_errors("", &commits, &rec, None, None, &files("# E1 record", &[]));
         assert!(e.len() == 2 && e[0].contains("Research-Review: READY <sha>") && e[1].contains("Owner-Look"), "{e:?}");
         let ok = format!("Research-Review: READY {}\nOwner-Look: yes (2026-12-01, sheet s1)", &B[..7]);
-        assert!(review_errors(&ok, &commits, &rec, None, &files("# E1 record", &[])).is_empty());
-        assert!(review_errors("Research-Review: READY cccccccc\nOwner-Look: no (2026-12-01)", &commits, &rec, None, &files("x", &[]))
-            .iter()
-            .any(|e| e.contains("names no commit")));
+        assert!(review_errors(&ok, &commits, &rec, None, None, &files("# E1 record", &[])).is_empty());
+        assert!(review_errors(
+            "Research-Review: READY cccccccc\nOwner-Look: no (2026-12-01)",
+            &commits,
+            &rec,
+            None,
+            None,
+            &files("x", &[])
+        )
+        .iter()
+        .any(|e| e.contains("names no commit")));
         assert!(
-            review_errors(&format!("Research-Review: READY {A}\nOwner-Look: maybe"), &commits, &rec, None, &files("x", &[])).len() == 1
+            review_errors(&format!("Research-Review: READY {A}\nOwner-Look: maybe"), &commits, &rec, None, None, &files("x", &[])).len()
+                == 1
         );
         assert_eq!(owner_look("Owner-Look: yesterday"), None, "the verdict is a whole word");
         assert_eq!(owner_look("Owner-Look: no: R1h faceted (2026-12-01)"), Some("no"));
         assert_eq!(owner_look("Owner-Look: yes"), Some("yes"));
         // a body with Windows line ends reads the same
         let crlf = format!("Sprint: S1\r\nResearch-Review: READY {}\r\nOwner-Look: yes (2026-12-01)\r\n", &B[..7]);
-        assert!(review_errors(&crlf, &commits, &rec, Some("S1"), &files("x", &[])).is_empty(), "CRLF body");
+        assert!(review_errors(&crlf, &commits, &rec, Some("S1"), None, &files("x", &[])).is_empty(), "CRLF body");
         // a research package that promotes is a record; one that rejects, a deleted record and an archived record are not
         let res = paths(&["spikes/s/results/results.md"]);
-        assert_eq!(review_errors("", &commits, &res, None, &files(promote, &[])).len(), 2);
-        assert!(review_errors("", &commits, &res, None, &files("Decision: reject: no", &[])).is_empty());
-        assert!(review_errors("", &commits, &rec, None, &files("x", &["docs/milestones/S1/E1-record.md"])).is_empty(), "deleted at head");
-        assert!(review_errors("", &commits, &paths(&["docs/archive/S1/E1-record.md"]), None, &files("x", &[])).is_empty());
+        assert_eq!(review_errors("", &commits, &res, None, None, &files(promote, &[])).len(), 2);
+        assert!(review_errors("", &commits, &res, None, None, &files("Decision: reject: no", &[])).is_empty());
+        assert!(
+            review_errors("", &commits, &rec, None, None, &files("x", &["docs/milestones/S1/E1-record.md"])).is_empty(),
+            "deleted at head"
+        );
+        assert!(review_errors("", &commits, &paths(&["docs/archive/S1/E1-record.md"]), None, None, &files("x", &[])).is_empty());
         assert!(!is_record("docs/milestones/S1-record.md", Some("x")) && is_record(r"docs\milestones\S1\E2-record.md", Some("x")));
         // the sprint line: required while a sprint is active, and it must name that sprint
         let docs = paths(&["docs/a.md"]);
-        assert!(review_errors("", &commits, &docs, None, &files("", &[])).is_empty(), "no active sprint: no line needed");
-        let e = review_errors("", &commits, &docs, Some("S-Region-Authoring"), &files("", &[]));
+        assert!(review_errors("", &commits, &docs, None, None, &files("", &[])).is_empty(), "no active sprint: no line needed");
+        let e = review_errors("", &commits, &docs, Some("S-Region-Authoring"), None, &files("", &[]));
         assert!(e.len() == 1 && e[0].contains("`Sprint: S-Region-Authoring`"), "{e:?}");
-        let e = review_errors("Sprint: M-E1", &commits, &docs, Some("S-Region-Authoring"), &files("", &[]));
+        let e = review_errors("Sprint: M-E1", &commits, &docs, Some("S-Region-Authoring"), None, &files("", &[]));
         assert!(e.len() == 1 && e[0].contains("is not the active sprint"), "{e:?}");
-        assert!(review_errors("text\nSprint: S-Region-Authoring (E2)\n", &commits, &docs, Some("S-Region-Authoring"), &files("", &[]))
-            .is_empty());
+        assert!(review_errors(
+            "text\nSprint: S-Region-Authoring (E2)\n",
+            &commits,
+            &docs,
+            Some("S-Region-Authoring"),
+            None,
+            &files("", &[])
+        )
+        .is_empty());
     }
 
     // spec: BUILD-075, TEST-162
@@ -468,6 +491,117 @@ mod tests {
         std::fs::remove_file(d.join("docs/milestones/S-Test.md")).unwrap();
         let p = problems(&d, "", &commits, &paths(&["docs/a.md"]), "docs", None, &PrFacts::default(), &none).unwrap();
         assert!(p.len() == 1 && p[0].contains("no milestone file"), "{p:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // spec: BUILD-087, TEST-192
+    #[test]
+    fn ag2_companion_branches_accept_sprint_companion_while_keeping_review_stamps_and_blocking_hot_crates() {
+        let d = std::env::temp_dir().join(format!("xtask-prbody-ag2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("docs/milestones")).unwrap();
+        std::fs::write(d.join("docs/milestones/S-Test.md"), include_str!("fixtures/sprint-good.md")).unwrap();
+        let commits = paths(&[B, A]);
+        let none = |_: &str| None;
+        let live = |v: Vec<String>| v.into_iter().filter(|e| !e.contains("overdue")).collect::<Vec<_>>();
+        // ag2/* accepts `Sprint: companion` or `Sprint: <M> (companion)`, and still enforces Verifier + Spec-Guardian
+        let ui_and_spec = paths(&["crates/editor/src/x.rs", "openspec/specs/viewer/spec.md"]);
+        let ok_body = format!("Sprint: companion\nVerifier: PASS {}\nSpec-Guardian: PASS {}\n", &B[..8], &B[..8]);
+        assert!(live(
+            problems(&d, &ok_body, &commits, &ui_and_spec, "editor: inspector", Some("ag2/ui"), &PrFacts::default(), &none).unwrap()
+        )
+        .is_empty());
+        let named_body = format!("Sprint: S-Test (companion)\nVerifier: PASS {}\nSpec-Guardian: PASS {}\n", &B[..8], &B[..8]);
+        assert!(live(
+            problems(&d, &named_body, &commits, &ui_and_spec, "editor: inspector", Some("ag2/ui"), &PrFacts::default(), &none).unwrap()
+        )
+        .is_empty());
+        let no_sg = format!("Sprint: companion\nVerifier: PASS {}\n", &B[..8]);
+        let p =
+            live(problems(&d, &no_sg, &commits, &ui_and_spec, "editor: inspector", Some("ag2/ui"), &PrFacts::default(), &none).unwrap());
+        assert!(p.len() == 1 && p[0].contains("Spec-Guardian: PASS <sha>"), "{p:?}");
+        // missing Verifier: stamp on a code ag2/* PR fails
+        let p = live(
+            problems(
+                &d,
+                "Sprint: companion\n",
+                &commits,
+                &paths(&["crates/editor/src/x.rs"]),
+                "editor: x",
+                Some("ag2/ui"),
+                &PrFacts::default(),
+                &none,
+            )
+            .unwrap(),
+        );
+        assert!(p.len() == 1 && p[0].contains("Verifier: PASS <sha>"), "{p:?}");
+        // missing or wrong Sprint: line on ag2/* fails
+        let no_sprint = format!("Verifier: PASS {}\n", &B[..8]);
+        let p = live(
+            problems(
+                &d,
+                &no_sprint,
+                &commits,
+                &paths(&["crates/editor/src/x.rs"]),
+                "editor: x",
+                Some("ag2/ui"),
+                &PrFacts::default(),
+                &none,
+            )
+            .unwrap(),
+        );
+        assert!(p.len() == 1 && p[0].contains("`Sprint: S-Test`") && p[0].contains("`Sprint: companion`"), "{p:?}");
+        let wrong_sprint = format!("Sprint: S-Old\nVerifier: PASS {}\n", &B[..8]);
+        let p = live(
+            problems(
+                &d,
+                &wrong_sprint,
+                &commits,
+                &paths(&["crates/editor/src/x.rs"]),
+                "editor: x",
+                Some("ag2/ui"),
+                &PrFacts::default(),
+                &none,
+            )
+            .unwrap(),
+        );
+        assert!(p.len() == 1 && p[0].contains("`companion`"), "{p:?}");
+        // non-ag2 branches still reject `Sprint: companion`
+        let p = live(
+            problems(&d, &no_sg, &commits, &paths(&["xtask/src/x.rs"]), "tidy", Some("change/tidy"), &PrFacts::default(), &none).unwrap(),
+        );
+        assert!(p.iter().any(|m| m.contains("is not the active sprint")) && p.iter().any(|m| m.contains("names none")), "{p:?}");
+        // missing Numerics: stamp on an ag2/* PR touching generators fails (even when serving an active X exit)
+        let p = live(
+            problems(
+                &d,
+                &no_sg,
+                &commits,
+                &paths(&["crates/generators/src/a.rs"]),
+                "E1: gen fix",
+                Some("ag2/e1"),
+                &PrFacts::default(),
+                &none,
+            )
+            .unwrap(),
+        );
+        assert!(p.len() == 1 && p[0].contains("Numerics: PASS <sha>"), "{p:?}");
+        // hot crates remain refused on off-sprint ag2/* even with Numerics + Verifier + Sprint: companion
+        let hot_body = format!("Sprint: companion\nVerifier: PASS {}\nNumerics: PASS {}\n", &B[..8], &B[..8]);
+        let p = live(
+            problems(
+                &d,
+                &hot_body,
+                &commits,
+                &paths(&["crates/generators/src/a.rs"]),
+                "gen: tweak",
+                Some("ag2/gen"),
+                &PrFacts::default(),
+                &none,
+            )
+            .unwrap(),
+        );
+        assert!(p.len() == 1 && p[0].contains("companion `ag2/*`") && p[0].contains("crates/generators/src/a.rs"), "{p:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

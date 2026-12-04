@@ -1,0 +1,1 @@
+- 2026-12-04 Added the `ag2/*` companion PR route (`BUILD-087`, `TEST-192`, routing rule 20) admitting off-sprint cold-zone `ag2/*` PRs with `Sprint: companion` while refusing hot crates, `*.wgsl`, protected lead files, `manifest.txt`, `tests/goldens/`, and `Stage versions:` constants; documented the 4-candidates-per-scope backlog replenishment invariant in `GEMINI.md`.
