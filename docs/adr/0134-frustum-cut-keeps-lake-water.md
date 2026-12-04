@@ -1,7 +1,7 @@
 # 0134 The frustum cut keeps the water of lakes, not only the sea's
 Status: proposed (crusader, 2026-12-04; the lead accepts it as a renderer culling rule that is easy to reverse)
 Date: 2026-12-04
-Source: ADR 0053 point 3 (the sea's level of the frustum cut; the rule lives in ATMO-016); the owner's frame-25415 ("culling too aggressively") and the parking item "lakes cut off at node edges"; the lead, 2026-12-04 (the design, four points); the challenge of 2026-12-04 (`lanes/digest/review/2026-12-04-challenge-adr-0134.md`); S-Erosion-7 E3
+Source: ADR 0053 point 3 (the sea's level of the frustum cut; the rule lives in ATMO-016); the owner's frame-25415 ("culling too aggressively") and the parking item "lakes cut off at node edges"; the lead, 2026-12-04 (the design, four points); the challenge review of 2026-12-04; S-Erosion-7 E3
 
 ## Context
 - A water node exists only for a terrain-plan node; a node the frustum cut drops has no water.
