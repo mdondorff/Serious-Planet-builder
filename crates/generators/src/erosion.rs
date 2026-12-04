@@ -38,14 +38,13 @@ thread_local! {
 /// What names a block of halo weights: the halo, the field's content, the face and the block's indices.
 type HaloKey = (u64, u64, u8, i32, i32);
 
-/// A cell is wet for the water halo (GEN-205) where the lowest of the base plus the faded plain change at its centre and its four corners stands at or under the sea plus the margin of the block that holds the
-/// cell: this many times the fine octaves' share ([`pinned_detail_down_share`]) of the field's largest fine amplitude over a cap round the block, which the field's own bounds give (the base's range, the
-/// slope factor's and the landform's intervals over the cap, GEN-017), times the relief factor `k` where the relief channels scale the detail (GEN-099). A pixel of the cell can then lie at or under the sea, and the
-/// pixels that do lie within a cell of a wet centre, inside the halo's zero zone. The fine octaves' bound takes the term's extreme and the interpolant's together; the factor above 1 is the slack for the
-/// coarse octaves' residual under the pin (the crease cusps between two centres: about 0.1 to 0.35 of the fine bound at a layer cell of 100 m, growing in proportion to the cell's size, so a coarser layer needs more).
+/// A cell is wet for the water halo (GEN-205) where the lowest of the base plus the faded plain change at its centre and its four corners stands at or under the sea plus this many times the field's own
+/// estimate of how far its pinned fine detail lies below the ground there: the fine octaves' share ([`pinned_detail_down_share`]) of the field's amplitude at the highest base the cell and its neighbours'
+/// centres can have (one more rise over the cell), at the slope factor of the base's rise over the cell or of the bake's stencil at the centre of the block that holds the cell (so the answer is the cell's,
+/// whichever block asks), lifted by the landform at the centre as the fine octaves are, times the relief factor `k` where the relief channels scale the detail (GEN-099). The factor above 1 is the slack for the coarse
+/// octaves' residual under the pin and for a slope break the stencils do not see. It is an estimate, not a bound: the bound over a cap (the field's bounds, GEN-017) takes the cap's highest base and steepest slope
+/// and reaches sea + 60 m on a coast (the bench's coast window was not smoothed at all), the dead zone that was the old rule's fault.
 const HALO_WET_AMPLITUDES: f64 = 1.5;
-/// Cells round a block that its margin's cap covers: the half cell of a corner probe, a neighbour's centre the pin reads, and the rest of the rounding.
-const HALO_MARGIN_REACH_CELLS: f64 = 3.0;
 /// The face coordinate the halo reads a cell at, at most: a point beyond a face's edge by more than half a face (face coordinate 1.5; only on faces under 24 cells an edge, a test's) is read at the clamp, not on the far side of the cube mapping's pole.
 const HALO_FACE_REACH: f64 = 1.5;
 /// The tag of the key of a field that reads the layer plain: with no smoothing the halo (and its lakes) does not matter, so every plain field of one content has one key whatever it was given.
@@ -811,7 +810,7 @@ impl ErosionField<'_> {
                         return Some(vec![1.0; (BLOCK_CELLS * BLOCK_CELLS) as usize]);
                     }
                     // the probes of the block's cells (a corner is shared by four cells): the base and the faded plain change at a point, made once
-                    let mut block = HaloBlock { margins: std::collections::HashMap::new(), probes: std::collections::HashMap::new() };
+                    let mut block = HaloBlock { carves: std::collections::HashMap::new(), probes: std::collections::HashMap::new() };
                     crate::water_halo::block_weights(ci, cj, &mut |a, b| self.halo_wet(halo, face, n, a, b, &mut block))
                 });
                 if let Some(b) = &made {
@@ -843,9 +842,9 @@ impl ErosionField<'_> {
         planet_core::cube::face_to_direction(&TangentWarp, face, at(u2), at(v2))
     }
 
-    /// The base and the faded plain change at `dir` (a read of the base and one of the layer, no surface): what the wet test compares with the sea. With the relief
-    /// channels on the base is `m + k (e - m)`, as `compose` takes it (GEN-099). `None` when a read fails (recorded as the field's error) or is not finite.
-    fn halo_probe(&self, dir: Vec3) -> Option<f64> {
+    /// The base and the faded plain change at `dir` (a read of the base and one of the layer, no surface): what the wet test compares with the sea, with the base elevation and the relief factor. With the relief
+    /// channels on the base is `m + k (e - m)` and `k` scales the detail, as `compose` takes them (GEN-099). `None` when a read fails (recorded as the field's error) or is not finite.
+    fn halo_probe(&self, dir: Vec3) -> Option<Probe> {
         let (layer, sea) = self.layer.as_ref()?;
         let e0 = self.base_via_c(&self.src, dir, false);
         let change = match layer.change_at(dir) {
@@ -855,43 +854,34 @@ impl ErosionField<'_> {
                 return None;
             }
         };
-        let base = match &self.relief_channels {
-            None => e0,
+        let (base, k) = match &self.relief_channels {
+            None => (e0, 1.0),
             Some(r) => {
                 let (k, m) = r.at(dir);
-                m + k * (e0 - m)
+                (m + k * (e0 - m), k.max(1.0))
             }
         };
         let estimate = base + crate::erosion_layer::coast_fade(e0, *sea) * change;
-        estimate.is_finite().then_some(estimate)
+        estimate.is_finite().then_some(Probe { estimate, e0, k })
     }
 
-    /// The margin of the block `(bi, bj)` of `face` (GEN-205, [`HALO_WET_AMPLITUDES`]): from the memo of the halo, or made from the bounds of a cap round the block and kept. `None` when a read fails (recorded).
-    fn halo_block_margin(&self, halo: &crate::water_halo::WaterHalo, face: planet_core::Face, n: i64, bi: i64, bj: i64) -> Option<f64> {
-        halo.margin(self.key_inputs(), face.0, bi as i32, bj as i32, &mut || {
-            use crate::water_halo::BLOCK_CELLS;
+    /// The slope factor the field takes at the centre of the block `(bi, bj)` of `face` (ADR 0098: the bake's gradient over its stencil), from the memo of the halo or made and kept: 1 where the gradient cannot be read.
+    fn halo_block_carve(&self, halo: &crate::water_halo::WaterHalo, face: planet_core::Face, n: i64, bi: i64, bj: i64) -> f64 {
+        use crate::water_halo::BLOCK_CELLS;
+        halo.block_carve(self.key_inputs(), face.0, bi as i32, bj as i32, &mut || {
             let centre = Self::halo_point(face, n, 2 * bi * BLOCK_CELLS + BLOCK_CELLS, 2 * bj * BLOCK_CELLS + BLOCK_CELLS);
-            // the block's half diagonal and the reach, with 1.5 for the cube mapping's stretch of a cell
-            let cells = (0.5 * BLOCK_CELLS as f64 + HALO_MARGIN_REACH_CELLS) * core::f64::consts::SQRT_2;
-            let radius = 1.5 * cells * core::f64::consts::FRAC_PI_2 / n as f64;
-            // a cap too wide for the scan (a layer of a few cells an edge, a test's) takes the field's largest fine amplitude; a read that failed is the field's error
-            let fa_hi = match scan_base(&self.src, centre, radius, self.c1) {
-                Ok(None) => AMPLITUDE_MAX_M,
-                Ok(Some(_)) => self.detail_context(centre, radius)?.fa_hi,
-                Err(e) => {
-                    self.fail(&e);
-                    return None;
-                }
-            };
-            let k_hi = self.relief_channels.as_ref().map_or(1.0, |r| r.range_over_cap(centre, radius)[1].max(1.0));
-            let margin = HALO_WET_AMPLITUDES * k_hi * pinned_detail_down_share() * fa_hi;
-            margin.is_finite().then_some(margin)
+            let g = self.gradient_via_c(&self.src, centre, false);
+            if g.is_finite() {
+                carve(g / self.radius_m)
+            } else {
+                1.0
+            }
         })
     }
 
     /// Whether cell `(i, j)` of `face` is water for the halo (GEN-205): a lake of the baked mask at its centre (the mask is read at the cell's centre direction, whatever its own grid), or the lowest of the
-    /// base and the faded plain change at the centre and the four corners at or under the sea plus the margin of the block that holds the cell (so the answer is the cell's, whichever block asks).
-    /// `block` holds the margins and the points already read. `None` when a read fails.
+    /// base and the faded plain change at the centre and the four corners at or under the sea plus the margin ([`HALO_WET_AMPLITUDES`]). `block` holds the blocks' slope factors and the points already read.
+    /// `None` when a read fails.
     fn halo_wet(
         &self,
         halo: &crate::water_halo::WaterHalo,
@@ -919,27 +909,28 @@ impl ErosionField<'_> {
             }
         }
         let own = (i.div_euclid(BLOCK_CELLS), j.div_euclid(BLOCK_CELLS));
-        let margin = match block.margins.get(&own) {
-            Some(m) => *m,
-            None => {
-                let m = self.halo_block_margin(halo, face, n, own.0, own.1);
-                block.margins.insert(own, m);
-                m
-            }
-        }?;
-        let mut probe = |u2: i64, v2: i64| -> Option<f64> {
+        let block_carve = *block.carves.entry(own).or_insert_with(|| self.halo_block_carve(halo, face, n, own.0, own.1));
+        let mut probe = |u2: i64, v2: i64| -> Option<Probe> {
             *block.probes.entry((u2, v2)).or_insert_with(|| self.halo_probe(Self::halo_point(face, n, u2, v2)))
         };
-        let mut lo = probe(2 * i + 1, 2 * j + 1)?;
+        let c = probe(2 * i + 1, 2 * j + 1)?;
+        let (mut lo, mut elo, mut ehi) = (c.estimate, c.e0, c.e0);
         for (du, dv) in [(0, 0), (2, 0), (0, 2), (2, 2)] {
-            lo = lo.min(probe(2 * i + du, 2 * j + dv)?);
+            let p = probe(2 * i + du, 2 * j + dv)?;
+            lo = lo.min(p.estimate);
+            elo = elo.min(p.e0);
+            ehi = ehi.max(p.e0);
         }
+        let cell_m = self.radius_m * core::f64::consts::FRAC_PI_2 / n as f64;
+        let slope_factor = carve((ehi - elo) / cell_m).max(block_carve);
+        let lifted = fine_carve(slope_factor, self.landform().at(centre));
+        let margin = HALO_WET_AMPLITUDES * c.k * pinned_detail_down_share() * amplitude_m(ehi + (ehi - elo), lifted);
         Some(lo <= *sea + margin)
     }
 
     /// Whether the block of cells whose first cell is `(i0, j0)`, with the window the halo searches (and a cell more for the corners the wet test probes), certainly holds no water: the window lies inside
     /// the face, the lake mask has no lake in it, and the lowest the base and the layer's change can be over a cap round it stands above the sea by more than the largest margin of the blocks the window
-    /// touches. A cold block with this certificate costs a few bounds queries, not the window's reads; it weighs 1 at every cell (GEN-205).
+    /// can have there (at the steepest slope factor). A cold block with this certificate costs one bounds query, not the window's reads; it weighs 1 at every cell (GEN-205).
     fn block_dry(&self, halo: &crate::water_halo::WaterHalo, face: planet_core::Face, n: i64, i0: i64, j0: i64) -> bool {
         use crate::water_halo::{BLOCK_CELLS, HALO_SEARCH_CELLS};
         let Some((layer, sea)) = &self.layer else { return false };
@@ -981,24 +972,25 @@ impl ErosionField<'_> {
         };
         let (flo, fhi) = (crate::erosion_layer::coast_fade(blo, *sea), crate::erosion_layer::coast_fade(bhi, *sea));
         let change_lo = [flo * clo, flo * chi, fhi * clo, fhi * chi].iter().cloned().fold(f64::INFINITY, f64::min);
-        // the largest margin of the blocks the window touches: a cell is judged with the margin of the block that holds it
-        let mut margin_max = f64::NEG_INFINITY;
-        for bj in wj0.div_euclid(BLOCK_CELLS)..=wj1.div_euclid(BLOCK_CELLS) {
-            for bi in wi0.div_euclid(BLOCK_CELLS)..=wi1.div_euclid(BLOCK_CELLS) {
-                match self.halo_block_margin(halo, face, n, bi, bj) {
-                    Some(m) => margin_max = margin_max.max(m),
-                    None => return false,
-                }
-            }
-        }
+        // the largest margin a cell of the window can have: the amplitude at the highest base a cell and its neighbours' centres can have, at the steepest slope factor
+        let k_hi = self.relief_channels.as_ref().map_or(1.0, |r| r.range_over_cap(centre, radius)[1].max(1.0));
+        let margin_max = HALO_WET_AMPLITUDES * k_hi * pinned_detail_down_share() * amplitude_m(bhi + (bhi - blo), 1.0);
         lo.is_finite() && change_lo.is_finite() && lo + change_lo > *sea + margin_max
     }
 }
 
-/// What the wet tests of one block share: the margins of the blocks its window touches and the points already read (a corner is shared by four cells).
+/// What the wet tests of one block share: the slope factors of the blocks its window touches and the points already read (a corner is shared by four cells).
 struct HaloBlock {
-    margins: std::collections::HashMap<(i64, i64), Option<f64>>,
-    probes: std::collections::HashMap<(i64, i64), Option<f64>>,
+    carves: std::collections::HashMap<(i64, i64), f64>,
+    probes: std::collections::HashMap<(i64, i64), Option<Probe>>,
+}
+
+/// A point the wet test reads: the base and the faded plain change there, the base elevation and the relief factor.
+#[derive(Clone, Copy)]
+struct Probe {
+    estimate: f64,
+    e0: f64,
+    k: f64,
 }
 
 impl HeightField for ErosionField<'_> {
