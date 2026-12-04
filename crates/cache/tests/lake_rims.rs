@@ -180,11 +180,12 @@ fn the_read_is_the_same_whatever_the_order_of_the_lake_table() {
     assert_eq!(a.violations.iter().map(|v| v.lake).collect::<Vec<_>>(), vec![3, 9], "by lake id");
 }
 
-/// The writer's fixture bakes one lake (level 450 m) whose water block sits on land of 300 to 400 m: the lake floats on a hill, which is the defect the read is for.
+/// The writer's fixture bakes one lake (level 450 m) whose water block sits on land of 300 to 400 m: the lake floats on a hill, which is the defect the read is for. K7 floors its rim above the level (GEN-206), so a
+/// bake that does not floor is the commit the read has to fail.
 // spec: TEST-183
 #[test]
 fn a_baked_commit_whose_lake_floats_on_a_hill_fails_with_the_lake_id_and_the_depth_below_its_level() {
-    use crate::l_writer::{bake, base, lake, lakes, spec, tiles, world, Dir, Feed};
+    use crate::l_writer::{bake_unfloored as bake, base, lake, lakes, spec, tiles, world, Dir, Feed};
     use planet_cache::lake_read::CommitLakes;
     use planet_cache::lake_rims::commit_rims;
     use planet_cache::pack::TileStore;
@@ -210,16 +211,16 @@ fn a_baked_commit_whose_lake_floats_on_a_hill_fails_with_the_lake_id_and_the_dep
 // spec: TEST-183
 #[test]
 fn a_tile_the_commit_lacks_inside_the_box_reads_as_no_height_and_no_water() {
-    use crate::l_writer::{bake_tiles, base, lakes, spec, tiles, world, Dir, Feed};
+    use crate::l_writer::{bake_tiles_unfloored, base, lakes, spec, tiles, world, Dir, Feed};
     use planet_cache::lake_read::CommitLakes;
     use planet_cache::lake_rims::commit_rims;
     use planet_cache::pack::TileStore;
     use planet_core::Face;
     use std::sync::Arc;
-    // The lake lies in tile (3, 3); the commit holds eight of the nine tiles, without (2, 2), and the read is given all nine.
+    // The lake lies in tile (3, 3); the commit holds eight of the nine tiles, without (2, 2), and the read is given all nine (a bake without floors: the rim under the level is what the two reads compare).
     let (d, w) = (Dir::new("lake-rims-missing"), world());
     let held: Vec<_> = tiles().into_iter().filter(|t| (t.ti, t.tj) != (2, 2)).collect();
-    let c = bake_tiles(&d, &w, spec(7), &Feed(true), &lakes(), 2, &held).expect("the bake");
+    let c = bake_tiles_unfloored(&d, &w, spec(7), &Feed(true), &lakes(), 2, &held).expect("the bake");
     let store = Arc::new(TileStore::open(d.path(), w.params()).unwrap());
     let l = CommitLakes::new(store, Arc::new(w), c, 4).expect("the lakes of the commit");
     let missing = commit_rims(&l, &base, Face(2), &tiles(), 8).expect("the read of nine tiles");
@@ -275,4 +276,30 @@ fn a_channel_reaches_a_cell_within_one_cell_and_half_its_trench_width_and_a_bigg
     assert!(!small.near(15.0, 200.0), "far away is not on it");
     let point = ChannelReach::new(&[channel(&[(50.0, 50.0)], 1.0)], &WidthLaw::STANDARD, 100.0);
     assert!(point.near(50.5, 50.5) && !point.near(53.0, 50.0));
+}
+
+/// The same fixture baked with K7's rim floors (GEN-206): the lake of 450 m over land of 300 to 400 m has its rim lifted above the level, so the read passes with a margin of at least 0.25 m, and no cell of the lake's zone
+/// is lifted (the wet cells are under the level, the bowl's flat-dry cells are few).
+// spec: TEST-183, GEN-206, TEST-190
+#[test]
+fn a_baked_commit_with_rim_floors_has_no_rim_under_its_level_and_the_zone_is_not_lifted() {
+    use crate::l_writer::{bake, base, lake, lakes_with_bowl, spec, tiles, world, Dir, Feed};
+    use planet_cache::lake_read::CommitLakes;
+    use planet_cache::lake_rims::commit_rims;
+    use planet_cache::pack::TileStore;
+    use planet_core::Face;
+    use std::sync::Arc;
+    let d = Dir::new("lake-rims-floored");
+    let w = world();
+    let c = bake(&d, &w, spec(7), &Feed(true), &lakes_with_bowl(), 2).expect("the bake");
+    let store = Arc::new(TileStore::open(d.path(), w.params()).unwrap());
+    let l = CommitLakes::new(store, Arc::new(w), c, 4).expect("the lakes of the commit");
+    let r = commit_rims(&l, &base, Face(2), &tiles(), 8).expect("the read");
+    assert!(r.lakes == 1 && r.rim_cells > 0 && r.unknown.is_empty(), "{r:?}");
+    assert!(r.violations.is_empty(), "no rim cell is under its level with the floors: {r:?}");
+    assert!(r.margin_m.is_some_and(|m| m >= 0.25 - 1e-6), "the tightest rim stands 0.25 m or more above the level: {:?}", r.margin_m);
+    r.check().expect("the read passes");
+    assert_eq!(r.flat_rim_cells, 0, "the floored rim is above the flat band: {r:?}");
+    // the lake's own level is the fixture's
+    assert_eq!(lake().level_m, 450.0);
 }

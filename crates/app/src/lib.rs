@@ -2213,6 +2213,7 @@ mod tests {
         let lakes =
             Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
         let b = LBake {
+            rim_floors: true,
             world: &world,
             res: 64,
             spec,

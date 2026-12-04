@@ -1,17 +1,16 @@
 //! The lake water mask of a tile of L (GEN-167, architect D17/D18/D20; design section 13): which cells of a tile's core are the water of which lake, decided at bake time on the final surface `zl = B + L`.
 //!
-//! The rule is a pure function of the window, with a reach of at most [`RING_STEPS`] local cells, so two tiles that meet at an edge or a corner decide the cells next to it the same way in any order and on any
-//! thread count (CON-14):
-//! 1. **Water blocks**: the local cells whose H1 parent is a water cell of a lake ([`Status::Water`]).
-//! 2. **Core wet**: a cell of a water block with `zl` under the lake's level.
-//! 3. **Ring wet**: a cell with `zl` under the level, reached from a core wet cell through at most [`RING_STEPS`] steps (8-neighbours) over such cells, entering only cells whose H1 parent is in the lake's ring
-//!    ([`Status::Ring`]: the H1 cells next to the water that drain into this lake and belong to no other basin).
+//! The rule is a function of the cell alone (GEN-206; before it the ring was reached by a breadth-first pass of at most [`RING_STEPS`] steps from the water, and a cell of the bowl was never wet), so two tiles that
+//! meet at an edge or a corner decide the cells next to it the same way in any order and on any thread count (CON-14): a cell is wet for a lake when its H1 parent is
+//! - a water cell of the lake ([`Status::Water`]),
+//! - a cell of its ring ([`Status::Ring`]: the H1 cells next to the water that drain into this lake and belong to no other basin), or
+//! - a basin cell of its bowl ([`Status::Bowl`]: the basin above the level at the producer's resolution, whose cells the 102 m surface can still put under it)
 //!
-//! A cell is in one lake's water or ring only (the producer's lists give a cell one lake), so one label per cell needs no tie-break.
+//! and `zl` is under the lake's level. A cell of the zone at or above the level is dry ground inside it; a cell outside the zone is dry (the lake's rim: K7 keeps it above the level, GEN-206).
+//!
+//! A cell is in one lake's zone only (the producer's lists give a cell one lake), so one label per cell needs no tie-break.
 //!
 //! The mask is stored as runs per row in the tile record's water section ([`encode`], [`decode`]): `n lakes (u8) | lake ids (u64 LE each) | per row: run count (u16 LE), runs (start u16, length u16, lake index u8)`.
-
-use std::collections::VecDeque;
 
 /// The ring's depth in local cells: one H1 cell is 8 local cells, so the lake's edge can lie one H1 cell beyond its blocks.
 pub const RING_STEPS: u8 = 8;
@@ -29,7 +28,7 @@ pub enum Status {
     Water(u64),
     /// A cell next to the lake's water that drains into the lake and is in no other basin.
     Ring(u64),
-    /// A basin cell of the lake that is not water: the bowl above the level, up to the spill rim (the lake's own label). It is no wet cell and no ring; the bowl mask (`lake_bowl`) holds it.
+    /// A basin cell of the lake that is not water: the bowl above the level, up to the spill rim (the lake's own label). It is no ring; a cell of it with `zl` under the level is wet (GEN-206), the rest is dry bowl; the bowl mask (`lake_bowl`) holds it.
     Bowl(u64),
 }
 
@@ -44,68 +43,23 @@ pub struct Window<'a> {
 }
 
 /// The mask of the core of a tile: the label of every cell of the core (`core x core` cells at `halo` in from the window's edge), [`NO_LAKE`] for a dry one.
-/// `status` answers for an H1 cell `(i, j)` (face cell-index space of the H1 grid), `level` for a lake id.
+/// `status` answers for an H1 cell `(i, j)` (face cell-index space of the H1 grid), `level` for a lake id. A cell is wet when its H1 parent is a water, ring or bowl cell of a lake (GEN-206) and its `zl` is under that
+/// lake's level: a rule of the cell alone, so the mask of a tile does not depend on the window round it (the halo is read by [`lake_bowl`], not here).
 pub fn lake_mask(win: &Window, halo: usize, core: usize, status: &dyn Fn(i64, i64) -> Status, level: &dyn Fn(u64) -> f64) -> Vec<u64> {
     let w = win.w;
     assert_eq!(win.zl.len(), w * w, "the window is w x w");
     assert!(win.ratio > 0, "local cells per H1 cell is positive, it is {}", win.ratio);
     assert!(halo + core + halo == w, "a window is the core with a halo around it");
     assert!(halo >= usize::from(RING_STEPS), "the halo reaches at least the ring depth ({RING_STEPS} cells), it is {halo}");
-    let reach = usize::from(RING_STEPS);
-    // The region the rule reads for the core: the core and the reach around it (the sources of a ring that ends in the core lie within the reach).
-    let (lo, hi) = (halo - reach, halo + core + reach);
-    let side = hi - lo;
-    let st = |x: usize, y: usize| {
-        let (gi, gj) = (win.origin.0 + x as i64, win.origin.1 + y as i64);
-        status(gi.div_euclid(win.ratio), gj.div_euclid(win.ratio))
-    };
-    // Per region cell: the lake it is wet for (NO_LAKE), and the ring depth for the breadth-first pass.
-    let mut label = vec![NO_LAKE; side * side];
-    let mut depth = vec![u8::MAX; side * side];
-    let mut frontier: VecDeque<(usize, usize)> = VecDeque::new();
-    for y in lo..hi {
-        for x in lo..hi {
-            if let Status::Water(l) = st(x, y) {
-                if win.zl[y * w + x] < level(l) {
-                    let r = (y - lo) * side + (x - lo);
-                    label[r] = l;
-                    depth[r] = 0;
-                    frontier.push_back((x, y));
-                }
-            }
-        }
-    }
-    // The ring: breadth-first from every core wet cell at once; a cell's depth is the least number of steps from any of them, so the result does not depend on the order.
-    while let Some((x, y)) = frontier.pop_front() {
-        let r = (y - lo) * side + (x - lo);
-        let (d, l) = (depth[r], label[r]);
-        if d >= RING_STEPS {
-            continue;
-        }
-        for dy in -1i64..=1 {
-            for dx in -1i64..=1 {
-                let (nx, ny) = (x as i64 + dx, y as i64 + dy);
-                if (dx, dy) == (0, 0) || nx < lo as i64 || ny < lo as i64 || nx >= hi as i64 || ny >= hi as i64 {
-                    continue;
-                }
-                let (nx, ny) = (nx as usize, ny as usize);
-                let nr = (ny - lo) * side + (nx - lo);
-                if depth[nr] != u8::MAX {
-                    continue;
-                }
-                if st(nx, ny) == Status::Ring(l) && win.zl[ny * w + nx] < level(l) {
-                    label[nr] = l;
-                    depth[nr] = d + 1;
-                    frontier.push_back((nx, ny));
-                }
-            }
-        }
-    }
-    let off = halo - lo;
     let mut out = Vec::with_capacity(core * core);
     for y in 0..core {
         for x in 0..core {
-            out.push(label[(y + off) * side + x + off]);
+            let (cx, cy) = (halo + x, halo + y);
+            let (gi, gj) = (win.origin.0 + cx as i64, win.origin.1 + cy as i64);
+            out.push(match status(gi.div_euclid(win.ratio), gj.div_euclid(win.ratio)) {
+                Status::Water(l) | Status::Ring(l) | Status::Bowl(l) if win.zl[cy * w + cx] < level(l) => l,
+                _ => NO_LAKE,
+            });
         }
     }
     out

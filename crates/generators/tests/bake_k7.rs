@@ -820,3 +820,80 @@ fn the_surface_gate_holds_at_the_cell_centres_with_and_without_a_burnt_channel()
         assert!(gate.max_centres_quantised_m <= 0.125 + 1e-9, "quantisation at the centres is at most half a step: {gate:?}");
     }
 }
+
+// spec: GEN-206, TEST-190
+#[test]
+fn floored_cells_keep_their_floor_through_every_stage_and_no_floor_is_k7_bit_for_bit() {
+    let g = tile_grid();
+    let regional = |_: Vec3| 0.0;
+    let p = K7Params::standard(5, 0.0);
+    let plain = k7_tile(&g, id(), &base, &regional, &[], &p, 2);
+    let w = g.window() as i64;
+    let origin = cell(&g, 0, 0);
+    let (ox, oy) = (origin.0 as i64, origin.1 as i64);
+    let none = planet_generators::bake::k7::k7_tile_floored(&g, id(), &base, &regional, &[], &p, 2, &|_, _| None);
+    assert_eq!(
+        plain.z.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        none.z.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        "no floor: the K7 of before, bit for bit"
+    );
+    assert_eq!(plain.fixed_cells, none.fixed_cells);
+    // A rim across the valley: the cells of one column over a band of rows, floored 25 m above the start surface (a dam the carve would breach), and a second column floored under the start surface (no effect).
+    let (x_rim, x_low) = (ox + w / 2, ox + w / 2 + 6);
+    let (y0, y1) = (oy + 10, oy + w - 10);
+    let floor_at = |gi: i64, gj: i64| -> Option<f64> {
+        if gj < y0 || gj >= y1 {
+            return None;
+        }
+        let d = face_to_direction(
+            &TangentWarp,
+            id().face,
+            2.0 * (gi as f64 + 0.5) / g.cells as f64 - 1.0,
+            2.0 * (gj as f64 + 0.5) / g.cells as f64 - 1.0,
+        );
+        if gi == x_rim {
+            Some(base(d) + 25.0)
+        } else if gi == x_low {
+            Some(base(d) - 40.0)
+        } else {
+            None
+        }
+    };
+    let r = planet_generators::bake::k7::k7_tile_floored(&g, id(), &base, &regional, &[], &p, 2, &floor_at);
+    let (mut rim_cells, mut low_cells) = (0, 0);
+    for gj in y0..y1 {
+        for (gi, lifted) in [(x_rim, true), (x_low, false)] {
+            let c = ((gj - oy) * w + (gi - ox)) as usize;
+            let start = r.b[c];
+            let want = if lifted { start + 25.0 } else { start };
+            assert!(
+                (r.z[c] - want).abs() < 1e-9,
+                "the floored cell ({gi}, {gj}) is its floor or its start after every stage: {} against {want}",
+                r.z[c]
+            );
+            rim_cells += usize::from(lifted);
+            low_cells += usize::from(!lifted);
+        }
+    }
+    assert!(rim_cells > 40 && low_cells > 40);
+    assert_eq!(r.fixed_cells, plain.fixed_cells + rim_cells + low_cells, "the floored cells are fixed cells");
+    // a pure function of the cell: another tiling floors the same cells the same way (the floors are by face cell), so a smaller tile whose window holds the rim reads the same floor
+    let gb = TileGrid { tile: 64, ..g };
+    let tid = TileId { face: id().face, ti: 2, tj: 3 };
+    let rb = planet_generators::bake::k7::k7_tile_floored(&gb, tid, &base, &regional, &[], &p, 2, &floor_at);
+    let ob = ((i64::from(tid.ti) * 64 - 24), (i64::from(tid.tj) * 64 - 24));
+    let wb = gb.window() as i64;
+    let mut checked = 0;
+    for gj in y0..y1 {
+        let (gi, lifted) = (x_rim, true);
+        let (bx, by) = (gi - ob.0, gj - ob.1);
+        if bx < 0 || by < 0 || bx >= wb || by >= wb {
+            continue;
+        }
+        let cb = (by * wb + bx) as usize;
+        assert!(lifted);
+        assert!((rb.z[cb] - (rb.b[cb] + 25.0)).abs() < 1e-9, "the rim cell ({gi}, {gj}) in the other tiling is its floor too");
+        checked += 1;
+    }
+    assert!(checked > 10, "the second window holds part of the rim ({checked})");
+}

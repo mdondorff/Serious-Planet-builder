@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use planet_core::{Face, Vec3};
-use planet_generators::bake::k7::{k7_tile, upstream_first, Channel, K7Params, WidthLaw};
+use planet_generators::bake::k7::{k7_tile_floored, upstream_first, Channel, K7Params, WidthLaw};
 use planet_generators::bake::lakes::{Lake, Lakes};
 use planet_generators::bake::tile::{dequantise, quantise, TileGrid, TileId as PassTile};
 use planet_generators::bake::water_mask::{self, Status, Window, RING_STEPS};
@@ -70,6 +70,8 @@ impl ChannelFeed for MemoryFeed {
 
 /// What the writer needs besides the tiles.
 pub struct LBake<'a> {
+    /// Whether K7 floors the lakes' rims (GEN-206). Always on in a bake; off only in a test of the rim read that needs a commit with a rim under its level (the keys do not tell the two apart).
+    pub rim_floors: bool,
     pub world: &'a GlobalWorld,
     pub res: u32,
     pub spec: LTileSpec,
@@ -412,6 +414,45 @@ pub fn read_basin_table(
     load_basin_table(store, world, res, spec, face).map_err(|e| e.to_string())
 }
 
+/// How far above a lake's level K7 leaves its rim, in metres (GEN-206): the rim's surface stays at least `RIM_ABOVE_LEVEL_M` above the level after the 0.25 m rounding of the stored change, so the floor is
+/// `level + RIM_ABOVE_LEVEL_M + QUANT_STEP_M / 2`.
+pub const RIM_ABOVE_LEVEL_M: f64 = 0.25;
+
+/// The floor of a cell of the face's local grid under the lakes' rims (GEN-206): the cell is in no lake's zone (an H1 cell that is the lake's water, ring or bowl) and has one of a lake's zone cells among its 8
+/// neighbours: the lowest height K7 leaves there is that lake's level plus [`RIM_ABOVE_LEVEL_M`] and half a quantisation step (the greatest over the lakes it touches). A cell in the H1 cell of the spill of a lake that
+/// overflows has no floor for that lake: the outlet stays as K7 makes it. A pure function of the cell and the lakes, so the floors of a window do not depend on the tile layout (CON-30).
+fn rim_floor(lakes: &Lakes, ratio: i64, status: &dyn Fn(i64, i64) -> Status, gi: i64, gj: i64) -> Option<f64> {
+    let zone = |i: i64, j: i64| match status(i.div_euclid(ratio), j.div_euclid(ratio)) {
+        Status::Water(l) | Status::Ring(l) | Status::Bowl(l) => Some(l),
+        Status::Dry => None,
+    };
+    if zone(gi, gj).is_some() {
+        return None;
+    }
+    let mut floor: Option<f64> = None;
+    let mut seen = [u64::MAX; 8];
+    let mut n = 0;
+    for (dx, dy) in [(-1i64, -1i64), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+        let Some(l) = zone(gi + dx, gj + dy) else { continue };
+        if seen[..n].contains(&l) {
+            continue;
+        }
+        seen[n] = l;
+        n += 1;
+        let Ok(k) = lakes.lakes.binary_search_by_key(&l, |x| x.id) else { continue };
+        let lake = &lakes.lakes[k];
+        // the spill cell: the H1 cell of the global cell id (row in the high half, column in the low half)
+        if lake.overflows
+            && ((lake.spill_id & 0xffff_ffff) as i64, (lake.spill_id >> 32) as i64) == (gi.div_euclid(ratio), gj.div_euclid(ratio))
+        {
+            continue;
+        }
+        let f = lake.level_m + RIM_ABOVE_LEVEL_M + f64::from(planet_generators::bake::tile::QUANT_STEP_M) / 2.0;
+        floor = Some(floor.map_or(f, |g| g.max(f)));
+    }
+    floor
+}
+
 /// The status of an H1 cell of a face for the mask: from the producer's sorted lists.
 fn status_of(lakes: &Lakes, cell: Option<usize>) -> Status {
     let Some(c) = cell else { return Status::Dry };
@@ -436,7 +477,13 @@ fn l_tile(b: &LBake, id: PassTile) -> Result<crate::pack::Record, String> {
     if channels.iter().any(|c| c.q_unit != planet_generators::bake::k7::QUnit::Discharge) {
         return Err(format!("tile {}/{}/{}: a channel carries Q_w as an area, not a discharge in m3/s (D33)", id.face.0, id.ti, id.tj));
     }
-    let r = k7_tile(g, id, b.base, b.regional, &channels, &b.spec.k7, b.threads);
+    let ratio = (g.cells / b.h1_cells) as i64;
+    let status = |i: i64, j: i64| status_of(b.lakes, (b.h1_cell)(id.face.0, i, j));
+    // A tile no lake touches takes the empty section without the mask: no H1 cell of its window (or of the ring of cells round it, which a floor reads) is water, ring or bowl.
+    let touches = ((i0 - 1).div_euclid(ratio)..=(i0 + w as i64).div_euclid(ratio))
+        .any(|i| ((j0 - 1).div_euclid(ratio)..=(j0 + w as i64).div_euclid(ratio)).any(|j| status(i, j) != Status::Dry));
+    let floor = |gi: i64, gj: i64| if touches && b.rim_floors { rim_floor(b.lakes, ratio, &status, gi, gj) } else { None };
+    let r = k7_tile_floored(g, id, b.base, b.regional, &channels, &b.spec.k7, b.threads, &floor);
     let last = &r.pits.last().expect("K7 reports the pits after the whole pass").1;
     let stats = LTileStats {
         land_cells: last.land_cells as u64,
@@ -446,11 +493,6 @@ fn l_tile(b: &LBake, id: PassTile) -> Result<crate::pack::Record, String> {
         pit_p99_m: last.p99_m,
         pit_max_m: last.max_m,
     };
-    let ratio = (g.cells / b.h1_cells) as i64;
-    let status = |i: i64, j: i64| status_of(b.lakes, (b.h1_cell)(id.face.0, i, j));
-    // A tile no lake touches takes the empty section without the mask: no H1 cell of its window is water or ring.
-    let touches = (i0.div_euclid(ratio)..=(i0 + w as i64 - 1).div_euclid(ratio))
-        .any(|i| (j0.div_euclid(ratio)..=(j0 + w as i64 - 1).div_euclid(ratio)).any(|j| status(i, j) != Status::Dry));
     let water = if touches {
         // `L` as the record stores it: f32 metres on the 0.25 m grid, so the mask is made on the surface the runtime reads.
         let change: Vec<f32> = r.z.iter().zip(&r.b).map(|(z, b)| (z - b) as f32).collect();

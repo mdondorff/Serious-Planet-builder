@@ -16,7 +16,7 @@ use planet_generators::bake::hydro::{BasinClass, HydroParams};
 use planet_generators::bake::k7::{Channel, K7Params};
 use planet_generators::bake::lakes::{Lake, Lakes};
 use planet_generators::bake::tile::{TileGrid, TileId as PassTile};
-use planet_generators::bake::water_mask::{decode, NO_LAKE};
+use planet_generators::bake::water_mask::{decode, decode_with_bowl, NO_LAKE};
 use planet_world_def::WorldDefinition;
 
 const R: f64 = 6_371_000.0;
@@ -125,7 +125,40 @@ pub fn bake_tiles(
     threads: usize,
     ts: &[PassTile],
 ) -> Result<Commit, String> {
+    bake_tiles_floors(dir, w, s, feed, l, threads, ts, true)
+}
+
+/// [`bake`] with K7's rim floors off (GEN-206): the commit the rim read's baked-commit tests need, whose rim lies under its level.
+pub fn bake_unfloored(dir: &Dir, w: &GlobalWorld, s: LTileSpec, feed: &Feed, l: &Lakes, threads: usize) -> Result<Commit, String> {
+    bake_tiles_floors(dir, w, s, feed, l, threads, &tiles(), false)
+}
+
+/// [`bake_unfloored`] over the given tiles.
+pub fn bake_tiles_unfloored(
+    dir: &Dir,
+    w: &GlobalWorld,
+    s: LTileSpec,
+    feed: &Feed,
+    l: &Lakes,
+    threads: usize,
+    ts: &[PassTile],
+) -> Result<Commit, String> {
+    bake_tiles_floors(dir, w, s, feed, l, threads, ts, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bake_tiles_floors(
+    dir: &Dir,
+    w: &GlobalWorld,
+    s: LTileSpec,
+    feed: &Feed,
+    l: &Lakes,
+    threads: usize,
+    ts: &[PassTile],
+    rim_floors: bool,
+) -> Result<Commit, String> {
     let b = LBake {
+        rim_floors,
         world: w,
         res: RES,
         spec: s,
@@ -171,8 +204,15 @@ fn a_bake_writes_tiles_with_their_masks_the_tables_and_a_commit_that_reads_back(
     for id in tiles() {
         let t = read_l_tile(&store, &w, RES, &spec(7), &c, id).unwrap().expect("a tile of the commit");
         let want = expected(id.ti, id.tj);
-        assert_eq!(decode(&t.water, T).unwrap(), want, "tile ({}, {}): the water section decodes to the mask", id.ti, id.tj);
-        assert_eq!(t.water.is_empty(), want.iter().all(|&l| l == NO_LAKE), "a tile no lake touches has the empty section");
+        // the section holds the wet mask and the bowl (the dry shore round the water: the floored rim lies above the level, GEN-206)
+        let (wet, bowl) = decode_with_bowl(&t.water, T).unwrap();
+        assert_eq!(wet, want, "tile ({}, {}): the water section decodes to the mask", id.ti, id.tj);
+        assert!(wet.iter().zip(&bowl).all(|(w, b)| *w == NO_LAKE || w == b), "a wet cell is in its lake's bowl");
+        assert_eq!(
+            t.water.is_empty(),
+            want.iter().all(|&l| l == NO_LAKE) && bowl.iter().all(|&l| l == NO_LAKE),
+            "a tile no lake touches (no water, no bowl: the dry shore counts) has the empty section"
+        );
         assert_eq!(t.core.len(), T * T);
     }
     // The lake is in tile (3, 3) and not in its neighbours' cores.
@@ -279,6 +319,7 @@ fn the_memory_feed_hands_out_the_segments_near_a_window() {
 fn a_grid_with_more_than_eight_local_cells_to_an_h1_cell_and_a_commit_naming_a_seventh_face_are_refused() {
     let (w, d) = (world(), Dir::new("ratio"));
     let b = LBake {
+        rim_floors: true,
         world: &w,
         res: RES,
         spec: spec(7),
@@ -317,6 +358,7 @@ fn a_channel_in_area_units_is_refused_even_when_the_feed_claims_discharges() {
         discharge: true,
     };
     let b = LBake {
+        rim_floors: true,
         world: &w,
         res: RES,
         spec: spec(7),
@@ -369,6 +411,36 @@ pub fn expected_bowl(ti: u32, tj: u32) -> Vec<u64> {
             }
         })
         .collect()
+}
+
+/// The cells of the zone of [`lakes_with_bowl`] (the water, the ring and the bowl of the lake: GEN-206) and, with `rim`, the cells beside it that K7 floors above the level.
+fn zone_cells(ti: u32, tj: u32, rim: bool) -> Vec<u64> {
+    let l = lakes_with_bowl();
+    let zone = |x: i64, y: i64| {
+        h1_cell(2, x.div_euclid(8), y.div_euclid(8))
+            .is_some_and(|c| l.water.iter().chain(l.ring.iter()).chain(l.bowl.iter()).any(|e| e.0 as usize == c))
+    };
+    (0..T * T)
+        .map(|k| {
+            let (x, y) = (i64::from(ti) * T as i64 + (k % T) as i64, i64::from(tj) * T as i64 + (k / T) as i64);
+            let near = || (-1i64..=1).any(|dy| (-1i64..=1).any(|dx| zone(x + dx, y + dy)));
+            if zone(x, y) || (rim && near()) {
+                LAKE
+            } else {
+                NO_LAKE
+            }
+        })
+        .collect()
+}
+
+/// The wet mask on [`lakes_with_bowl`] (GEN-206): the fixture's surface lies under the level everywhere, so every cell of the lake's zone, the bowl's too, is wet.
+pub fn expected_wet_with_bowl(ti: u32, tj: u32) -> Vec<u64> {
+    zone_cells(ti, tj, false)
+}
+
+/// The bowl on [`lakes_with_bowl`] with K7's rim floors (GEN-206): the zone and the dry shore, the floored cells beside it (above the level), which the bowl takes as the shore of its label.
+pub fn expected_bowl_floored(ti: u32, tj: u32) -> Vec<u64> {
+    zone_cells(ti, tj, true)
 }
 
 // spec: STRM-082, GEN-167, TEST-185

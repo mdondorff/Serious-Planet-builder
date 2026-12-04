@@ -694,6 +694,23 @@ pub fn k7_tile(
     p: &K7Params,
     threads: usize,
 ) -> K7Result {
+    k7_tile_floored(g, id, base, regional, channels, p, threads, &|_, _| None)
+}
+
+/// [`k7_tile`] with floors (GEN-206, lake rims): `floor(i, j)` answers, for a cell of the face's local grid, the lowest height K7 may leave there, or `None`. A floored cell starts at the greater of `B` plus the
+/// regional change and its floor, and is fixed for every stage (it is neither lowered nor raised by the carve's breach and sweeps, the thermal pass, the deposition sweep or the pit spreading, as a channel cell is, GEN-176): the cells
+/// upstream of it carve down to just above it. A pure function of the cell makes the result of the core independent of the tile layout (CON-30). With no floor the result is [`k7_tile`]'s, bit for bit.
+#[allow(clippy::too_many_arguments)]
+pub fn k7_tile_floored(
+    g: &TileGrid,
+    id: TileId,
+    base: &(dyn Fn(Vec3) -> f64 + Sync),
+    regional: &(dyn Fn(Vec3) -> f64 + Sync),
+    channels: &[Channel],
+    p: &K7Params,
+    threads: usize,
+    floor: &dyn Fn(i64, i64) -> Option<f64>,
+) -> K7Result {
     g.check().expect("a usable tile geometry");
     let q = &p.pass2;
     assert!(
@@ -705,6 +722,19 @@ pub fn k7_tile(
     let dr = sample_window(g, id, regional, threads);
     let mut z: Vec<f64> = b.iter().zip(&dr).map(|(b, c)| b + c).collect();
     drop(dr);
+    // The floored cells (GEN-206): the start surface lifted to the floor; they are fixed below, with the channel cells.
+    let (wn, tt, hh) = (g.window(), g.tile as i64, g.halo as i64);
+    let origin0 = (i64::from(id.ti) * tt - hh, i64::from(id.tj) * tt - hh);
+    let mut floored = vec![false; z.len()];
+    for (c, zc) in z.iter_mut().enumerate() {
+        if let Some(f) = floor(origin0.0 + (c % wn) as i64, origin0.1 + (c / wn) as i64) {
+            assert!(f.is_finite(), "a floor is a finite height");
+            floored[c] = true;
+            if *zc < f {
+                *zc = f;
+            }
+        }
+    }
     let eps = q.carve.epsilon;
     let stats = |z: &[f64]| pit_stats_with(&grid, z, q.sea_level, eps, q.pit_min_m, g.halo, p.canonical_flood);
     let mut pits = vec![("base + regional change", stats(&z))];
@@ -725,6 +755,9 @@ pub fn k7_tile(
     let burn_mask: Vec<bool> = z.iter().zip(&z_start).map(|(a, b)| a != b).collect();
     // The channel cells are fixed for every stage after the burn that is not the final pass (GEN-176): the cells the burn lowered and the cells of the lines in the window.
     let mut fixed = burn_mask.clone();
+    for (f, &fl) in fixed.iter_mut().zip(&floored) {
+        *f |= fl;
+    }
     for ch in channels {
         for (x, y) in line_cells(ch) {
             if x >= origin.0 && y >= origin.1 && x < origin.0 + w as i64 && y < origin.1 + w as i64 {
