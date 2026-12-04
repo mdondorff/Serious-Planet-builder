@@ -985,6 +985,7 @@ mod tests {
         let ctx = GuardContext::default();
         for allowed in [
             r"git push -u origin change/xtask-guard",
+            r"git push -u origin ag2/companion-pr-route",
             r"git push origin change/main-stem-fix",
             r"git push origin main-stem-fix",
             r"git push origin HEAD:change/feature",
