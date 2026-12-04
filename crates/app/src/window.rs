@@ -21,7 +21,7 @@ use planet_frame::pathlog::PathLog;
 use planet_frame::pick::PickLimits;
 use planet_frame::scenes::{build_script_at, DrawnSet, StreamScene, SITE_LAT_DEG, SITE_LON_DEG};
 use planet_frame::viewer::{
-    lit_warm_plan, mode_label, smoke_verdict, title, view_coverage, viewer_lit_plan, Command, ExposureReading, FrameStats, Held, Readiness,
+    lit_warm_plan, mode_label, smoke_verdict, view_coverage, viewer_lit_plan, Command, ExposureReading, FrameStats, Held, Readiness,
     SmokeCounts, TitleInfo, ViewCoverage, ViewerState, KEYS_HELP,
 };
 use planet_frame::water::{empty_water_plan, plan_water, WaterRequest, WaterTileCache, WaterView};
@@ -464,8 +464,11 @@ struct Running {
     capped_log: planet_frame::pipeline::CappedReporter,
     /// How many drawn nodes are in each tile state in the last frame drawn with the stale-tile overlay (VIEW-044), for the title.
     tile_states: [usize; 5],
-    /// The notice the title shows after F9 and the clock time it is shown until.
+    /// The notice the title and the overlay show after F9 and the clock time it is shown until.
     notice: Option<(String, u64)>,
+    /// The variant label of this run and the build it was compiled in (VIEW-085).
+    label: String,
+    build: planet_frame::overlay::BuildInfo,
     press: ClickTracker,
     globe_stats: GlobeStats,
     /// The item sweep (`PLANET_SWEEP`, `crate::sweep`): the camera goes to every item of `--items` and the run ends after the last stop.
@@ -548,12 +551,9 @@ impl App<'_> {
             self.repro_bundle(st, camera, view).map_err(|e| format!("{e} (the camera path was written to {})", path_path.display()))?;
         std::fs::write(&bundle_path, bundle.to_text()).map_err(|e| format!("writing {}: {e}", bundle_path.display()))?;
         // The last frame the renderer submitted, as the final tone-mapped colour target: without the egui panels (they are painted on the
-        // swapchain image only). A failed write is said in the notice, it does not lose the bundle.
-        let png_path = dir.join(format!("frame-{n}.png"));
-        let png = match st.rig.renderer.read_color(&st.ctx).write_png(&png_path) {
-            Ok(()) => format!("; frame-{n}.png (the scene without the panels)"),
-            Err(e) => format!("; the screenshot was not written: {e}"),
-        };
+        // swapchain image only). `frame-N-clean.png` is the scene alone; `frame-N.png` has the overlay's lines drawn in (VIEW-085), whether or
+        // not the overlay is shown. A failed write is said in the notice, it does not lose the bundle.
+        let png = write_frame_pictures(&dir, n, st.rig.renderer.read_color(&st.ctx), &overlay_lines_now(st, self.clock.now_ms(), false));
         Ok(format!("{}{png}", st.path.saved_notice(n, &dir.display().to_string())))
     }
 
@@ -573,6 +573,7 @@ impl App<'_> {
             definition_hash: definition.hash(),
             adapter: st.ctx.adapter_key(),
             commit: crate::crash::bundle_commit(),
+            build: Some(crate::buildinfo::stamp()),
             sun: st.path.sun(),
             world: Some(planet_frame::BundleWorld {
                 height_field: self.world.id().to_string(),
@@ -738,6 +739,8 @@ impl App<'_> {
             capped_log: Default::default(),
             tile_states: [0; 5],
             notice: None,
+            label: crate::buildinfo::label(),
+            build: crate::buildinfo::info(),
             press: ClickTracker::default(),
             globe_stats: GlobeStats::default(),
             sweep: crate::sweep::Sweep::from_env(cfg.items.as_deref())?,
@@ -1375,7 +1378,10 @@ impl App<'_> {
             }
             st.stall.mark("title, exposure readback");
             let mut panel_events: Vec<crate::panels::Event> = Vec::new();
+            // The debug overlay (VIEW-085): drawn where the shell is, so not while the editor mode's panels are.
+            let overlay_lines = overlay_shown(&st).then(|| overlay_lines_now(&st, now_ms, true));
             let presented = if let Some(ui) = st.ui.as_mut() {
+                ui.debug_overlay = overlay_lines.unwrap_or_default();
                 let factor = if st.viewer.coarse_lod { cfg.lod.coarse_factor() } else { 1.0 };
                 let status = planet_frame::viewer::overlay_status(st.viewer.overlay, factor);
                 let inner = st.window.inner_size();
@@ -1658,12 +1664,13 @@ pub fn lit_extras_text(v: &ViewerState, sun: [f32; 3], camera: planet_core::Vec3
     out
 }
 
-/// The text of the window title now.
-fn title_text(st: &Running, now_ms: u64) -> String {
-    let Some(r) = st.report else { return String::new() };
-    let info = TitleInfo {
-        fps: r.fps,
-        cpu_ms: r.cpu_ms,
+/// What the title carried before the overlay (VIEW-085): the statistics of the last report (zero before the first), the state and the
+/// readiness.
+fn title_info(st: &Running, now_ms: u64) -> TitleInfo {
+    let (fps, cpu_ms) = st.report.map_or((0.0, 0.0), |r| (r.fps, r.cpu_ms));
+    TitleInfo {
+        fps,
+        cpu_ms,
         gpu_ms: st.gpu_ms,
         vsync: st.viewer.vsync,
         present_mode: st.surface.present_mode_name(),
@@ -1674,7 +1681,11 @@ fn title_text(st: &Running, now_ms: u64) -> String {
         altitude_m: st.altitude_m,
         exposure: st.exposure.filter(|_| st.viewer.lit),
         readiness: st.readiness,
-    };
+    }
+}
+
+/// The rest of the former title: the input, the switches, the world, the lens and the hints. The overlay shows it.
+fn title_input(st: &Running) -> String {
     let mut input = planet_frame::viewer::input_text(&st.viewer.held, st.viewer.mouse.captured(), st.viewer.globe.is_some());
     let refused = st.rig.managed.pipeline().refused_plans();
     if refused > 0 {
@@ -1704,10 +1715,76 @@ fn title_text(st: &Running, now_ms: u64) -> String {
     if st.viewer.overlay == planet_frame::look::Overlay::Stale {
         input += &format!(" | {}", planet_frame::viewer::state_title(st.tile_states));
     }
-    match &st.notice {
-        Some((text, until)) if now_ms < *until => format!("{} | {input} | {text}", title(&info)),
-        _ => format!("{} | {input}", title(&info)),
+    input
+}
+
+/// The notice of an F9 capture while it is shown.
+fn live_notice(st: &Running, now_ms: u64) -> Option<&str> {
+    st.notice.as_ref().filter(|(_, until)| now_ms < *until).map(|(text, _)| text.as_str())
+}
+
+/// The debug overlay is on the screen: it is on, the shell's egui runs and the editor mode's panels are not in its place (VIEW-085).
+fn overlay_shown(st: &Running) -> bool {
+    st.viewer.debug_overlay && st.ui.is_some() && !st.edit.as_ref().is_some_and(|e| e.on)
+}
+
+/// The text of the window title now (VIEW-085): the variant label and the frame rate, and the notice of a capture while it is shown. Where no
+/// overlay is on the screen (`--no-ui`, the editor mode, F2 off) the rest of what the title carried follows ([`overlay_lines_now`] has it
+/// otherwise).
+fn title_text(st: &Running, now_ms: u64) -> String {
+    let Some(r) = st.report else { return String::new() };
+    let notice = live_notice(st, now_ms);
+    if overlay_shown(st) {
+        planet_frame::overlay::short_title(&st.label, r.fps, notice)
+    } else {
+        let full = planet_frame::viewer::title(&title_info(st, now_ms));
+        planet_frame::overlay::long_title(&st.label, &full, &title_input(st), notice)
     }
+}
+
+/// Writes F9's two pictures of frame `n` into `dir` (VIEW-085): `frame-<n>-clean.png`, the scene as read back, first, then `frame-<n>.png`
+/// with the overlay's `lines` drawn in. The notice says what was written; a failed write is said there and never loses the clean picture.
+fn write_frame_pictures(dir: &std::path::Path, n: u64, mut scene: planet_render::RgbaFrame, lines: &[String]) -> String {
+    let clean_path = dir.join(format!("frame-{n}-clean.png"));
+    let png_path = dir.join(format!("frame-{n}.png"));
+    if let Err(e) = scene.write_png(&clean_path) {
+        return format!("; the screenshot was not written: {e}");
+    }
+    draw_overlay_lines(&mut scene, lines);
+    match scene.write_png(&png_path) {
+        Ok(()) => format!("; frame-{n}.png (the scene with the overlay's lines), frame-{n}-clean.png (the scene without)"),
+        Err(e) => format!("; frame-{n}-clean.png (the scene without the overlay) but not frame-{n}.png: {e}"),
+    }
+}
+
+/// Draws the overlay's `lines` into the top left of `img` (VIEW-085): the label at twice the size of the others, white with a black outline
+/// (`planet_render::annotate::draw_text`). The glyph size grows with the picture so a line reads at 1440p and at 4k alike.
+fn draw_overlay_lines(img: &mut planet_render::RgbaFrame, lines: &[String]) {
+    let s = (img.height / 500).max(1);
+    let (x, mut y) = (i64::from(2 * s), i64::from(2 * s));
+    for (k, line) in lines.iter().enumerate() {
+        let scale = if k == 0 { 2 * s } else { s };
+        planet_render::annotate::draw_text(img, x, y, line, scale);
+        y += i64::from(10 * scale);
+    }
+}
+
+/// The lines of the debug overlay now (VIEW-085): the label, the build, the statistics, the altitude, the stream and bake status, what the
+/// title carried before and, with `with_notice`, the notice of a capture.
+fn overlay_lines_now(st: &Running, now_ms: u64, with_notice: bool) -> Vec<String> {
+    let info = title_info(st, now_ms);
+    let status = format!("{} | {}", planet_frame::viewer::title_status(&info), title_input(st));
+    let readiness = info.readiness.summary();
+    planet_frame::overlay::overlay_lines(&planet_frame::overlay::OverlayInfo {
+        label: &st.label,
+        build: &st.build,
+        stats: st.report,
+        gpu_ms: info.gpu_ms,
+        altitude_m: info.altitude_m,
+        readiness: &readiness,
+        status: &status,
+        notice: if with_notice { live_notice(st, now_ms) } else { None },
+    })
 }
 
 /// The keys the smoke run presses, by frame: the view cycle, vsync off and on, pause and resume, the free camera with W held,
@@ -2606,7 +2683,6 @@ mod tests {
             KeyCode::KeyX,
             KeyCode::KeyY,
             KeyCode::KeyZ,
-            KeyCode::F2,
             KeyCode::F5,
             KeyCode::F10,
             KeyCode::F11,
@@ -2653,6 +2729,60 @@ mod tests {
         assert!(!names_key("the 1280 pixels", "8") && names_key("8 raise", "8") && names_key("- flatten", "-"));
     }
 
+    // spec: VIEW-085, TEST-186
+    #[test]
+    fn f9s_overlay_lines_are_drawn_in_the_top_left_and_leave_the_rest_of_the_picture_alone() {
+        for (w, h) in [(640u32, 360u32), (2560, 1369)] {
+            let plain = planet_render::RgbaFrame { width: w, height: h, rgba: [40u8, 90, 60, 255].repeat((w * h) as usize) };
+            let mut img = planet_render::RgbaFrame { width: w, height: h, rgba: plain.rgba.clone() };
+            let lines =
+                vec!["e3p".to_string(), "build 012345678 on spike/o3-upscale".to_string(), "60 fps | cpu 4.26 ms | gpu n/a".to_string()];
+            draw_overlay_lines(&mut img, &lines);
+            let scale = (h / 500).max(1);
+            // Three lines: the label at twice the size, then two of the plain size, each ten glyph rows tall, from two glyph pixels in.
+            let bottom = 2 * scale + 10 * 2 * scale + 2 * 10 * scale + 2 * scale;
+            let right = 2 * scale + 6 * scale * 40;
+            let mut changed = 0usize;
+            for y in 0..h {
+                for x in 0..w {
+                    let i = 4 * (y * w + x) as usize;
+                    if img.rgba[i..i + 4] != plain.rgba[i..i + 4] {
+                        changed += 1;
+                        assert!(y < bottom && x < right, "({x}, {y}) is outside the top left block ({right} x {bottom}) at {w} x {h}");
+                    }
+                }
+            }
+            assert!(changed > 200, "{changed} pixels drawn at {w} x {h}");
+            // No lines draw nothing.
+            let mut none = planet_render::RgbaFrame { width: w, height: h, rgba: plain.rgba.clone() };
+            draw_overlay_lines(&mut none, &[]);
+            assert_eq!(none.rgba, plain.rgba);
+        }
+    }
+
+    // spec: VIEW-085, TEST-186
+    #[test]
+    fn f9_writes_the_clean_scene_and_the_scene_with_the_lines_and_the_notice_names_both() {
+        let dir = std::env::temp_dir().join(format!("planet-f9-pictures-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (w, h) = (320u32, 180u32);
+        let scene = planet_render::RgbaFrame { width: w, height: h, rgba: [40u8, 90, 60, 255].repeat((w * h) as usize) };
+        let lines = vec!["e3p".to_string(), "build 012345678 on main".to_string()];
+        let said = write_frame_pictures(&dir, 7, scene.clone(), &lines);
+        assert!(said.contains("frame-7.png") && said.contains("frame-7-clean.png"), "{said}");
+        let (clean, lined) = (std::fs::read(dir.join("frame-7-clean.png")).unwrap(), std::fs::read(dir.join("frame-7.png")).unwrap());
+        let alone = dir.join("alone.png");
+        scene.write_png(&alone).unwrap();
+        assert_eq!(clean, std::fs::read(&alone).unwrap(), "the clean file is the scene as it was read back");
+        assert_ne!(lined, clean, "the other file has the lines drawn in");
+        // A directory where the clean file should go: nothing is written and the notice says so.
+        std::fs::create_dir_all(dir.join("frame-9-clean.png")).unwrap();
+        let said = write_frame_pictures(&dir, 9, scene, &lines);
+        assert!(said.contains("not written") && !dir.join("frame-9.png").exists(), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // spec: VIEW-003
     #[test]
     fn every_documented_key_is_bound_and_nothing_else_is() {
@@ -2665,6 +2795,7 @@ mod tests {
             (KeyCode::KeyT, Command::ToggleVsync),
             (KeyCode::KeyC, Command::ToggleCamera),
             (KeyCode::KeyL, Command::ToggleLit),
+            (KeyCode::F2, Command::ToggleDebugOverlay),
             (KeyCode::F3, Command::CycleOverlay),
             (KeyCode::F4, Command::ToggleCoarseLod),
             (KeyCode::F6, Command::CycleGroundDetail),
@@ -2987,6 +3118,7 @@ mod tests {
             Command::CycleGroundDetail,
             Command::CycleLook,
             Command::ToggleScaleRefs,
+            Command::ToggleDebugOverlay,
             Command::ToggleEditingLight,
             Command::CycleShadeView,
             Command::SunEarlier,

@@ -106,10 +106,13 @@ impl Default for Shell {
     }
 }
 
+/// Where the shell window starts, points from the top: below the debug overlay's corner (VIEW-085).
+const SHELL_TOP: f32 = 190.0;
+
 /// The shell: a small floating window in the corner of the editor. The panels of M6 (U3) take its place; for now it proves the pass, the
 /// input routing and the pixels-per-point handling.
 pub fn shell(ui: &mut egui::Ui, st: &mut Shell) {
-    let r = egui::Window::new("Planet editor").default_pos(egui::pos2(12.0, 12.0)).resizable(false).show(ui.ctx(), |ui| {
+    let r = egui::Window::new("Planet editor").default_pos(egui::pos2(12.0, SHELL_TOP)).resizable(false).show(ui.ctx(), |ui| {
         ui.label("Planet editor");
         if !st.status.is_empty() {
             ui.label(&st.status);
@@ -124,6 +127,23 @@ pub struct MarkerLayer<'a> {
     pub markers: &'a [planet_frame::globe::ScreenMarker],
     pub hover: Option<u64>,
     pub labels: &'a std::collections::HashMap<u64, String>,
+}
+
+/// The debug overlay (VIEW-085) in the top left corner of the viewer: the variant label large, the build and the rest as small lines, on a
+/// translucent panel, never taking the pointer.
+pub fn draw_debug_overlay(ctx: &egui::Context, lines: &[String]) {
+    let Some((label, rest)) = lines.split_first() else { return };
+    egui::Area::new(egui::Id::new("debug-overlay")).anchor(egui::Align2::LEFT_TOP, egui::vec2(12.0, 12.0)).interactable(false).show(
+        ctx,
+        |ui| {
+            egui::Frame::popup(ui.style()).fill(egui::Color32::from_black_alpha(170)).show(ui, |ui| {
+                ui.label(egui::RichText::new(label).size(20.0).strong().color(egui::Color32::from_rgb(255, 230, 120)));
+                for line in rest {
+                    ui.label(egui::RichText::new(line).size(12.0).color(egui::Color32::WHITE));
+                }
+            });
+        },
+    );
 }
 
 /// The item markers of the globe overview (VIEW-013), drawn over the scene: a dot at each pixel (window pixels, origin top-left) with the
@@ -181,6 +201,9 @@ pub struct EditorUi {
     pub ui_pointer: u64,
     /// The legend drawn in the top right corner while the stale-tile overlay is on (VIEW-044): a colour and its words; empty draws nothing.
     pub legend: Vec<([u8; 3], String)>,
+    /// The lines of the debug overlay while it is shown (VIEW-085); empty draws nothing. Drawn only where the shell is (the editor mode's
+    /// panels take its place).
+    pub debug_overlay: Vec<String>,
 }
 
 /// The legend of the stale-tile overlay in the top right corner: a swatch and a line for each colour.
@@ -222,6 +245,7 @@ impl EditorUi {
             world_pointer: 0,
             ui_pointer: 0,
             legend: Vec::new(),
+            debug_overlay: Vec::new(),
         }
     }
 
@@ -295,12 +319,16 @@ impl EditorUi {
         let raw = self.winit.take_egui_input(window);
         let shell_state = &mut self.shell;
         let legend = &self.legend;
+        let debug_overlay = &self.debug_overlay;
         // The editor mode (VIEW-022) draws its panels in place of the shell window.
         let mut extra = extra;
         let out = self.ctx.run_ui(raw, |ui| {
             match extra.as_mut() {
                 Some(draw) => draw(ui),
-                None => shell(ui, shell_state),
+                None => {
+                    shell(ui, shell_state);
+                    draw_debug_overlay(ui.ctx(), debug_overlay);
+                }
             }
             draw_markers(ui, markers);
             draw_legend(ui.ctx(), legend);
