@@ -202,7 +202,9 @@ pub fn flood_edited_capped(
         }
         let (l, b) = (live(dir_of(key)), baked(dir_of(key)));
         overlay.reads += 2;
-        if !(l < lake.level_m) || !((l - b).abs() > TOUCH_EPSILON_M) {
+        // Under the level and touched by an edit; a NaN height is neither, so it never floods.
+        let floods = l < lake.level_m && (l - b).abs() > TOUCH_EPSILON_M;
+        if !floods {
             continue;
         }
         overlay.cells.insert(key, lake);
