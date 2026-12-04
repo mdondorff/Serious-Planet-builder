@@ -1,17 +1,21 @@
 ## ADDED Requirements
 
 ### Requirement: GEN-205 The layer is read smoothed away from water
-The erosion field SHALL read the layer's change as `plain + w (smoothed - plain)`: `plain` is GEN-188's read, `smoothed` the cubic B-spline over the same 4 x 4 stencil (`kernel_read`), both cross-faded across a cube edge. The weight `w` SHALL be 0 on water and its 1-cell shore ring and 1 away from it: the bilinear read of cell weights that are 0 within 3 centre distances of a wet cell and rise by a smoothstep to 1 at 6. A cell is wet where the baked lake mask has water or the plain surface lies at or under the sea at its centre or a quarter cell from it. `LAYER_READ_VERSION` 3 and the halo's version enter the keys.
+The erosion field SHALL read the layer's change as `plain + w (smoothed - plain)`: `plain` is GEN-188's read, `smoothed` the cubic B-spline over the same 4 x 4 stencil, both cross-faded across a cube edge. The weight `w` SHALL be 0 on water and its 1-cell shore ring and 1 away from it: the bilinear read of cell weights that are 0 within 3 centre distances of a wet cell and rise by a smoothstep to 1 at 6. A cell is wet where the baked lake mask has water or its centre's base plus faded plain change lies at or under the sea plus twice the ground's detail amplitude there. Both versions enter the keys.
 
 Verify: A
 Status: active
 Source: Lead 2026-12-04 (S-Erosion-7 E1), S-Erosion-6 D3 (owner, 2026-12-03: C+, e3p to main) and D1 bar 4, SPIKE-149 (e3p, the bench windows), GEN-187, GEN-188, GEN-203, CON-14, CON-28 to CON-30
 Detail:
 - `smoothed` is `kernel_read`: positive weights summing to 1 (it lies within the 16 cells' range and reproduces a plane), C2, a centre reads `1 4 1` of its row and column (not exact), its slope along an axis at most the largest difference of two touching cells (so `READ_SLOPE_FACTOR` bounds `w` blended reads); `ErosionLayer::change_pair` gives both reads from one stencil;
-- the cell weights are made per block of 32 x 32 cells from the wet cells of the block and 7 cells around it (a smoothstep of the nearest wet cell's centre distance between 3 and 6; adjacent cells differ by at most 0.5) and kept in a memo shared by the fields of one world (`WaterHalo`), stored as f32 so a read is the same whether the memo held it; a failed read stores nothing and gives NaN with the field's error;
-- a cell is wet at its centre by the baked lake mask (the commit's, `LiveLakes::base`; the live flood is not read, GEN-204: the flood is decided on the drawn surface, so flood, tint and water read one surface and a halo made from it would move heights beyond an edit's footprint, CON-29), or where the plain surface (the base, the pinned detail and the faded plain change) stands at or under the sea at the centre or at a point a quarter of a cell from it along a diagonal; a cell whose base and plain change stand above the sea by more than 3 times the ground's detail amplitude and 60 m is dry without the five reads;
+- the cell weights are made per block of 32 x 32 cells from the wet cells of the block and 6 cells around it (a smoothstep of the nearest wet cell's centre distance between 3 and 6; adjacent cells differ by at most 0.5) and kept in a memo shared by the fields of one world (`WaterHalo`), stored as f32 so a read is the same whether the memo held it; a failed read stores nothing and gives NaN with the field's error;
+- a cell is wet at its centre by the baked lake mask (the commit's, `LiveLakes::base`; the live flood is not read, GEN-204: the flood is decided on the drawn surface, so flood, tint and water read one surface and a halo made from it would move heights beyond an edit's footprint, CON-29), or where the base and the faded plain change at the centre stand at or under the sea plus twice the detail amplitude there (a read of the base and one of the layer, no surface): a pixel of the cell can then be under the sea, and the pixels that are lie within a cell of a wet centre, inside the zero zone;
 - the weight is made only where it can matter: not where the coast fade is 0, nor where the two reads agree bit for bit (outside the layer's tiles);
 - the height bounds hold the blend by holding both reads: the layer's range over a cap is the range of the cells the reads lie between, and the tight range takes the extremes of both reads at its grid points widened by the slope (GEN-203); no bound reads the halo;
+- the keys carry the layer read version, the halo's version, whether it has lakes and their identity (`LakeMaskSource::identity`: a commit's id), and the plain read; the halo's version is a version pin of the stage catalog (`water_halo`);
+- the memo holds at most 32 shards of 96 blocks of 1,024 f32 (about 12 MB) and starts a shard over when it is full; a block near the sea costs up to 44 x 44 cells of five full surface reads once, unmeasured (a perf window before it is a budget);
+- rivers are out of scope (`--rivers on` is deprecated): the smoothed read draws river beds away from water as it draws every other ground; the bake's G-SURF gate (GEN-154) keeps measuring the plain read;
+- the tests read the plain surface through `ErosionSwitch::plain_read` and `WorldTerrain::with_erosion_switch` (hidden test hooks; no world sets either);
 - `ErosionField::with_plain_read` reads GEN-188's read alone (no smoothing, no halo; its keys differ): the surface the tests of the stored samples are made on;
 - the bench's bake and `ErosionSwitch` carry the halo; a world with lakes gives it the baked mask, any other the sea alone; 6 m creases (SPIKE-149) are not ported, E2 is their replacement;
 
@@ -80,7 +84,7 @@ Source: S-Erosion-7 E1 (GEN-205), ADR 0122 point 1 (accepted, owner 2026-11-13),
 - **THEN** the detail is the unpinned detail minus its interpolant from the four centres, a batch reads as single reads, and the height lies within the bounds of every cap that holds the point
 
 ### Requirement: GEN-203 Cap bounds over a small cap are tight
-Over a cap inside a face whose box is at most 4 cells wide, the eroded field's height bounds SHALL take the base, the layer's change and the pinned term (GEN-187), each intersected with its earlier range (GEN-016, GEN-102, GEN-187): the C1 base read and both layer reads (plain and smoothed, GEN-205) at the points of fixed grids over the box, plus and minus the read's slope bound times the spacing; the pinned term square by square of fixed grids, the detail's noise bounds over a square less the interpolant at its corners. Every grid the box is narrow enough for SHALL be taken, so the bounds hold and nest (LOD-012). Another cap keeps the earlier ranges (Detail).
+Over a cap inside a face whose box is at most 4 cells wide, the eroded field's height bounds SHALL take the base, the layer's change and the pinned term (GEN-187), each intersected with its earlier range (GEN-016, GEN-102, GEN-187): the C1 base read and both layer reads (GEN-205) at the points of fixed grids over the box, plus and minus the read's slope bound times the spacing; the pinned term square by square of fixed grids, the detail's noise bounds over a square less the interpolant at its corners. Every grid the box is narrow enough for SHALL be taken, so the bounds hold and nest (LOD-012). Another cap keeps the earlier ranges, save the crease band's blend (Detail).
 
 Verify: A
 Status: active
@@ -106,3 +110,28 @@ Detail:
 #### Scenario: The slope constants
 - **WHEN** the partials of the harmonic slope are swept and the cubic read's slope is taken over adversarial 4 x 4 stencils
 - **THEN** the partials sum to at most 1.6 and the slope is at most `READ_SLOPE_FACTOR` times the largest touching difference
+
+### Requirement: GEN-112 The runtime read of the erosion layer
+`ErosionField::with_layer(layer, sea_level)` MAY add the stored layer (STRM-065) to a relief field; without the call the field is today's, bit for bit:
+- it switches the crease band of the bake on (GEN-109) and needs no relief channels (without them the base is the lattice read at `k` 1, `m` unread);
+- the layer's change is the stored change with the pit depth added back (GEN-120, until lake water and a pit-tolerance rule exist), and the pyramid (GEN-102) and the range of the manifest hold that sum;
+- the height is the base (the relief base with the channels) plus the layer's change (read as GEN-205 sets: GEN-188's read blended with the smoothed one) times the coast fade (GEN-113), not scaled by `k`;
+
+Verify: A
+Status: active
+Source: S-Erosion-7 E1 (GEN-205), ADR 0088 point 5 as amended by ADR 0100 (the runtime read is C1, with the coast fade and the cube-edge cross-fade; owner 2026-11-04), ADR 0098, ADR 0099; m9-bake PR 6
+
+Detail: - the change is the monotone C1 read of the cell centres (GEN-188), within the four cells around the point, reading the neighbouring tiles' cells, clamped at a face edge and cross-faded over 2 cells with the neighbouring face's read; a tile the layer lacks is 0;
+- the fine detail is pinned to the cell centres (GEN-187).
+
+#### Scenario: Off and zeros
+- **WHEN** the call is not made, or the layer holds only zeros
+- **THEN** without the call every height equals the relief field's to the bit; with zeros it is the band's field with the pinned detail (GEN-187), on both bases
+
+#### Scenario: The read
+- **WHEN** the change is read at cell centres, at random points, along cell lines and across tile seams, and a tile of the layer is absent
+- **THEN** a centre reads its stored value, every read lies within its four cells' range, the one-sided slopes at a knot agree, a cell of an absent tile counts as 0, the stencil reads the neighbouring tile's cells, and a batch of heights equals the single reads' bits
+
+#### Scenario: The cube edge
+- **WHEN** a layer that is a smooth function of the direction is read within 1e-9 rad either side of every cube edge and around every corner
+- **THEN** the reads differ by under a millimetre, where one face's clamped read alone steps by about a cell's change

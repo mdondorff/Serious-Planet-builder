@@ -32,8 +32,9 @@ thread_local! {
     static PIN_MEMO: std::cell::RefCell<PinMemo> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
 }
 
-/// A cell whose base and stored change stand this far above the sea, beyond three times the ground's detail there, is dry for the water halo (GEN-205).
-const HALO_DRY_MARGIN_M: f64 = 60.0;
+/// A cell is wet for the water halo (GEN-205) where the base and the faded plain change at its centre stand at or under the sea plus this many times the ground's detail amplitude there: a pixel
+/// of the cell can then lie at or under the sea (the detail of the ground there is within the amplitude), and the pixels that do lie within a cell of a wet centre, inside the halo's zero zone.
+const HALO_WET_AMPLITUDES: f64 = 2.0;
 
 /// The field's id and the detail at the cells `(face, i, j)` of its centres.
 type PinMemo = (u64, std::collections::HashMap<(u8, u32, u32), f64>);
@@ -397,7 +398,7 @@ impl ErosionField<'_> {
         Ok(f)
     }
 
-    /// This field reading the layer as GEN-188's plain read alone, with no smoothing and no halo (GEN-205): the surface the live flood and the tests of the stored samples are decided on. The keys change
+    /// This field reading the layer as GEN-188's plain read alone, with no smoothing and no halo (GEN-205): the surface the tests of the stored samples are made on (the live flood is decided on the drawn surface, GEN-204). The keys change
     /// (the flag enters them), so a tile made with it is never mixed with one made without.
     pub fn with_plain_read(mut self) -> Self {
         self.smooth_read = false;
@@ -412,7 +413,7 @@ impl ErosionField<'_> {
             return Err("the water halo belongs to the erosion layer: call with_layer first".into());
         }
         if halo.lakes().is_some() {
-            self.inputs = hash_u64s(0x6c61_6b65, &[self.inputs, 1]);
+            self.inputs = hash_u64s(0x6c61_6b65, &[self.inputs, 1, halo.identity()]);
         }
         self.halo = Some(halo);
         Ok(self)
@@ -713,6 +714,12 @@ impl ErosionField<'_> {
 
     /// The weight of the smoothed read at `dir` (GEN-205): the bilinear read of the halo's cell weights over the four cells around the point, cross-faded across a cube edge as the layer's read is (the
     /// own face 1, a neighbour `1 - smoothstep` of the distance to the edge, the sum normalised), so it is 0 at and beside water, 1 away from it, and continuous. NaN when a read fails (recorded).
+    /// The weight of the smoothed read at `dir` (GEN-205). For tests.
+    #[doc(hidden)]
+    pub fn halo_weight_at(&self, dir: Vec3) -> f64 {
+        self.halo_weight(dir)
+    }
+
     fn halo_weight(&self, dir: Vec3) -> f64 {
         let (Some(halo), Some((layer, _))) = (&self.halo, &self.layer) else { return 1.0 };
         let n = layer.cells() as i64;
@@ -726,13 +733,11 @@ impl ErosionField<'_> {
             let (x, y) = (((s + 1.0) * 0.5 * nf - 0.5).clamp(0.0, top), ((t + 1.0) * 0.5 * nf - 0.5).clamp(0.0, top));
             let (i0, j0) = ((x as i64).min(n - 2), (y as i64).min(n - 2));
             let (fx, fy) = (x - i0 as f64, y - j0 as f64);
-            let mut sum = 0.0;
-            for (di, dj, wt) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
-                if wt > 0.0 {
-                    sum += wt * self.halo_cell(halo, face, n, i0 + di, j0 + dj);
-                }
-            }
-            sum
+            // lerp form, so that four equal weights (all 1 away from water, all 0 beside it) give that weight exactly
+            let (w00, w10) = (self.halo_cell(halo, face, n, i0, j0), self.halo_cell(halo, face, n, i0 + 1, j0));
+            let (w01, w11) = (self.halo_cell(halo, face, n, i0, j0 + 1), self.halo_cell(halo, face, n, i0 + 1, j0 + 1));
+            let (r0, r1) = (w00 + fx * (w10 - w00), w01 + fx * (w11 - w01));
+            r0 + fy * (r1 - r0)
         };
         let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
         let own = on_face(face);
@@ -800,8 +805,7 @@ impl ErosionField<'_> {
                 }
             }
         }
-        // the sea: a cell whose base and stored change stand well above it (more than the detail there, three times over, and a margin for the base's variation across the cell) is dry at all
-        // five points, so only the cells near the sea read the surface
+        // the sea: where the base and the faded plain change at the centre stand within twice the ground's detail of it (a read of the base and one of the layer, no surface)
         let e0 = self.base_via_c(&self.src, centre, false);
         let (layer, _) = self.layer.as_ref()?;
         let change = match layer.change_at(centre) {
@@ -815,19 +819,7 @@ impl ErosionField<'_> {
         if !estimate.is_finite() {
             return None;
         }
-        if estimate > *sea + 3.0 * crate::terrain::detail_amplitude_m(e0.max(estimate)) + HALO_DRY_MARGIN_M {
-            return Some(false);
-        }
-        for (a, b) in [(0.0, 0.0), (-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)] {
-            let h = f64::from(self.height_mode(&self.src, at(a, b), false, false) as f32);
-            if !h.is_finite() {
-                return None;
-            }
-            if h <= *sea {
-                return Some(true);
-            }
-        }
-        Some(false)
+        Some(estimate <= *sea + HALO_WET_AMPLITUDES * crate::terrain::detail_amplitude_m(e0.max(estimate)))
     }
 }
 

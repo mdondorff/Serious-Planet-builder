@@ -175,6 +175,11 @@ impl LakeMaskSource for MultiLakes {
         self.liquid
     }
 
+    fn identity(&self) -> u64 {
+        let ids: Vec<u64> = self.parts.iter().map(|p| p.identity()).collect();
+        planet_core::hash::hash_u64s(0x6d6c_616b, &ids)
+    }
+
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         let Some(k) = self.part(face, i, j) else { return Ok(None) };
         let cell = self.parts[k].lake_at(face, i, j)?;

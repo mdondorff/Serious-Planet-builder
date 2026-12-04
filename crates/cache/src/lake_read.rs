@@ -209,6 +209,10 @@ impl LakeMaskSource for CommitLakes {
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         self.lake_cell(face, i, j).map(|c| c.map(|(_, l)| l)).map_err(ReadError::Source)
     }
+
+    fn identity(&self) -> u64 {
+        self.commit.id
+    }
     fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         self.bowl_cell(face, i, j).map(|c| c.map(|(_, l)| l)).map_err(ReadError::Source)
     }

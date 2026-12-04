@@ -49,6 +49,7 @@ impl LakeMaskSource for Disc {
 /// A layer of hashed cell noise of +-20 m at the production geometry, each tile made on demand: the smoothed read differs from the plain one by metres anywhere.
 struct SynthLayer {
     grid: TileGrid,
+    held: std::sync::Mutex<std::collections::HashMap<(u8, u32, u32), Arc<LayerTile>>>,
 }
 
 impl LayerSource for SynthLayer {
@@ -56,6 +57,9 @@ impl LayerSource for SynthLayer {
         &self.grid
     }
     fn tile(&self, face: Face, ti: u32, tj: u32) -> Result<Option<Arc<LayerTile>>, String> {
+        if let Some(t) = self.held.lock().unwrap().get(&(face.0, ti, tj)) {
+            return Ok(Some(Arc::clone(t)));
+        }
         let t = self.grid.tile;
         let value = |i: usize, j: usize| {
             let h = (hash_u64s(0x5e1e_189, &[u64::from(face.0), i as u64, j as u64]) >> 11) as f64 / (1u64 << 53) as f64;
@@ -79,7 +83,9 @@ impl LayerSource for SynthLayer {
             heights: Vec::new(),
             stats,
         });
-        Ok(Some(Arc::new(LayerTile::new(result, t)?)))
+        let made = Arc::new(LayerTile::new(result, t)?);
+        self.held.lock().unwrap().insert((face.0, ti, tj), Arc::clone(&made));
+        Ok(Some(made))
     }
     fn global_range(&self) -> (f64, f64) {
         (-20.0, 20.0)
@@ -91,7 +97,7 @@ impl LayerSource for SynthLayer {
 
 fn switch(plain_read: bool) -> ErosionSwitch {
     let grid = TileGrid { cells: LAYER_CELLS, tile: 64, halo: 8, radius_m: R };
-    let layer = Arc::new(ErosionLayer::new(Arc::new(SynthLayer { grid })).unwrap());
+    let layer = Arc::new(ErosionLayer::new(Arc::new(SynthLayer { grid, held: Default::default() })).unwrap());
     ErosionSwitch { relief: None, layer, sea_level_m: 0.0, channels: None, halo: Arc::new(WaterHalo::sea_only()), plain_read }
 }
 

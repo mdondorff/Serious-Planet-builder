@@ -525,13 +525,14 @@ impl ErosionLayer {
 
     /// The range that holds the change at every direction within `angular_radius` of `centre`, tighter than [`ErosionLayer::range_over_cap`] for a cap that lies well inside a face and
     /// spans few cells (`None` otherwise: the caller takes `range_over_cap`). Two bounds, the narrower of them:
-    /// - the range of the cells the cap's reads lie between (the read stays within the range of the four cells that surround its point), no cells beyond them;
+    /// - the range of the cells the cap's reads lie between (the plain read stays within the four cells that surround its point, the smoothed one within its 4 x 4 window), no cells beyond them;
     /// - the read taken at a grid over the cap's box, plus and minus the read's slope times the grid's half spacing. Along an axis the read is a monotone cubic of the rows' monotone
     ///   cubics ([`monotone_read`]). A segment's cubic has the slopes `m1`, `m2` of [`harmonic_slope`], each between 0 and `2 d` for the segment's difference `d` and of its sign, so its
     ///   derivative, affine in `(m1, m2)`, is at most `2 |d|` (its corners: `6 t (1 - t) d`, `2 (1 - t) d`, `2 t d`, `(6 t^2 - 6 t + 2) d`). The slope across the rows is then at most `2 D`, `D`
     ///   the largest difference between two cells that touch (also at a corner). Along the rows the rows' own slopes are at most `2 D`, a slope's change at most `4 D` of the two it
     ///   takes the difference of, the slope function's partial derivatives sum to at most [`HARMONIC_SLOPE_PARTIALS`], and the Hermite weights of a slope are at most `4 / 27`: in all
-    ///   `2 D + 2 (4 / 27) 4 D HARMONIC_SLOPE_PARTIALS`, at most [`READ_SLOPE_FACTOR`] `D` (the face's edge blend is not in the box).
+    ///   `2 D + 2 (4 / 27) 4 D HARMONIC_SLOPE_PARTIALS`, at most [`READ_SLOPE_FACTOR`] `D` (the face's edge blend is not in the box). The smoothed read of GEN-205 has a slope of at most `D`, and the
+    ///   field's change lies between the two reads, so the grid's extremes of both, widened the same way, hold the blend.
     pub fn tight_range_over_cap(&self, centre: Vec3, angular_radius: f64) -> Result<Option<(f64, f64)>, String> {
         let Some((face, x_lo, x_hi, y_lo, y_hi)) = self.interior_box(centre, angular_radius) else {
             return Ok(None);

@@ -47,6 +47,10 @@ pub trait LakeMaskSource: Sync {
     fn liquid(&self) -> LiquidKindId {
         LiquidKindId::WATER
     }
+    /// An identity of the mask's content (a commit's id, a hash of the commits'): 0 for a source that has none (a test source). The keys of a field whose water halo reads the mask follow it (GEN-205).
+    fn identity(&self) -> u64 {
+        0
+    }
 }
 
 /// The lakes of a commit as water: W is the lake's level where the mask is wet. With a live surface ([`LakeProducer::with_surface`], REND-065) it is the level where the lake's bowl holds and the surface

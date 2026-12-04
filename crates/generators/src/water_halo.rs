@@ -20,7 +20,7 @@ pub const HALO_START_CELLS: f64 = 3.0;
 /// A cell weighs 1 from this many centre distances from a wet cell.
 pub const HALO_END_CELLS: f64 = 6.0;
 /// The cells around a cell searched for a wet one.
-pub const HALO_SEARCH_CELLS: i64 = 7;
+pub const HALO_SEARCH_CELLS: i64 = 6;
 /// Cells a side of the blocks the weights are made and kept in.
 pub const BLOCK_CELLS: i64 = 32;
 /// The version of the halo's rules (the wet test, the distances, the blocks): it enters the keys of every field that reads it.
@@ -45,6 +45,11 @@ impl WaterHalo {
     /// A halo over the baked lakes `lakes` (none: the sea alone).
     pub fn new(lakes: Option<Arc<dyn LakeMaskSource + Send + Sync>>) -> WaterHalo {
         WaterHalo { lakes, memo: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect() }
+    }
+
+    /// The lakes' identity (0 with none): what a field's keys carry of the mask (GEN-205).
+    pub fn identity(&self) -> u64 {
+        self.lakes.as_ref().map_or(0, |l| l.identity())
     }
 
     /// A halo with no lakes: the sea alone.

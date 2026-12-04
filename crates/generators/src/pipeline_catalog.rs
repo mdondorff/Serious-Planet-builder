@@ -39,6 +39,7 @@ use crate::stamp::{STAMP_STAGE_ID, STAMP_STAGE_VERSION};
 use crate::terrain::TERRAIN_VERSION;
 use crate::uplift::UPLIFT_VERSION;
 use crate::water::WATER_VERSION;
+use crate::water_halo::WATER_HALO_VERSION;
 use planet_core::{Face, Vec3};
 use planet_world_def::item::{ITEM_SCHEMA_VERSION, ITEM_SCHEMA_VERSION_POINTS, ITEM_SCHEMA_VERSION_STROKES};
 use planet_world_def::toml_io::SCHEMA_VERSION;
@@ -332,7 +333,13 @@ pub fn version_pins() -> Vec<VersionPin> {
             key: "erosion_layer_read",
             value: LAYER_READ_VERSION,
             const_path: "planet_generators::erosion_layer::LAYER_READ_VERSION",
-            spec_ids: &["GEN-112", "GEN-188"],
+            spec_ids: &["GEN-112", "GEN-188", "GEN-205"],
+        },
+        VersionPin {
+            key: "water_halo",
+            value: WATER_HALO_VERSION,
+            const_path: "planet_generators::water_halo::WATER_HALO_VERSION",
+            spec_ids: &["GEN-205"],
         },
         VersionPin {
             key: "driver_map",
@@ -668,7 +675,7 @@ pub fn stages() -> Vec<StageDef> {
             summary: "Local tile carve (`bake_layer`, 98,304 cells/face default) with thermal diffusion, deposition sweep, pit spreading, kind-13 deltas, and driver channels.",
             reads: &["m9-pass1-face-carve", "global-bake-lattice"],
             outputs: &["ErosionLayer kind-13 delta tiles", "ChannelSource (soil_m, area_log2_cells, fill_m, erosion_m)"],
-            version_pins: &["pass2_kernel", "erosion_layer_read", "driver_map", "channel_block"],
+            version_pins: &["pass2_kernel", "erosion_layer_read", "water_halo", "driver_map", "channel_block"],
             probe_hooks: &[],
             active_when: "erosion_mode == m9-layer (--erosion on)",
             edit_preview_level: Some("L2"),
@@ -743,7 +750,7 @@ pub fn stages() -> Vec<StageDef> {
             summary: "Starts each L tile from `B + C1(dR)`, burns width-law K6 channels (`w = a Q_w^b`), breaches, carves, runs K7 sediment, and writes `L` + basin tables (`GEN-177`).",
             reads: &["global-bake-lattice", "k5-regional-rounds", "k6-h1-hydrology-and-lakes", "k6-regional-sediment"],
             outputs: &["Kind-13 L delta tiles", "Commit tables & channel graph", "docs/tools/stages/manifest.txt", "stage probe: k7/z"],
-            version_pins: &["pass2_kernel", "lakes", "erosion_layer_read", "pinned_detail"],
+            version_pins: &["pass2_kernel", "lakes", "erosion_layer_read", "water_halo", "pinned_detail"],
             probe_hooks: &HOOKS_K7,
             active_when: "erosion_mode == k5-k7-commit (--commit DIR)",
             edit_preview_level: Some("L2"),

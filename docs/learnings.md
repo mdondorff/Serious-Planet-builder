@@ -181,3 +181,8 @@ Scope: generators (spike gates)
 ## 2026-12-03 Plan height bounds outlive an edit
 Scope: frame water plan (REND-065)
 - An edit may change tiles not resident to be named: `forget_heights` drops all bounds. Obsolete when the memo keys by field revision.
+
+## 2026-12-04 The drawn ground at a layer cell centre is no longer the stored sample
+Scope: generators (the erosion layer's runtime read, GEN-205)
+- Away from water the field reads the smoothed `L` (a centre is `1 4 1` of its row and column), so `B + L` at a centre is the stored value only inside the water halo (ADR 0133). A test or a gate that compares the drawn ground with the stored samples reads the plain read (`ErosionField::with_plain_read`, `ErosionLayer::change_at`).
+- The halo's wet test reads the base and the layer at each cell centre, no surface: a cold shore place costs about 1.4 ms on one thread (up to 4 blocks of 32 x 32 cells, indicative, 2026-12-04), the memo makes the repeat free, and 1, 2, 4 and 8 threads cost the same on 8 places. The first height read of a process builds the landform lattice (about 0.5 s, once); a timing that includes it is not the halo's.

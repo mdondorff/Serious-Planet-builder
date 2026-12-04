@@ -136,5 +136,6 @@ Refreshed by the `adr` skill whenever an ADR is added or its status changes, and
 | 0130 | [Mode-based sprints: a mode on every exit row, records at mode changes, rules as checks](0130-mode-based-sprints.md) | accepted (owner, 2026-11-28) | amends 0120 points 3, 5, 6, 8, 9; BUILD-074 to BUILD-077 |
 | 0131 | [Epics above sprints](0131-epics-above-sprints.md) | accepted (owner, 2026-11-28) | process; `docs/epics/`, BUILD-079 |
 | 0132 | [Two-grid river limits: B's rivers are off by default](0132-two-grid-river-limits.md) | accepted (owner, 2026-11-29) | `bake-region --rivers`; extends 0129 points 2 and 3 |
+| 0133 | [The layer is read smoothed away from water](0133-smoothed-layer-read.md) | proposed (explorer, 2026-12-04) | amends 0122 point 1; GEN-205 |
 
 Numbers without a file in this folder: 0095 (a sunset-shadow draft that never reached the repo; the item is in `docs/parking.md`), 0123 (draft PR #1499, closed as superseded by 0129), 0124 (drainage at L in one scaled round: B's path, proposed, in the lanes digest), 0125-0127 (river hierarchy, regions, lakes and basins: drafts in the lanes digest `review-v4/`, parked by 0129).
