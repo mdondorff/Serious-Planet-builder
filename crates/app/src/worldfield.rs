@@ -837,6 +837,14 @@ impl WorldTerrain {
         self
     }
 
+    /// Reads the erosion layer as GEN-188's plain read alone (`true`) or smoothed (GEN-205, `false`, the default): for the bars that compare the two on one world. Does nothing without an erosion layer.
+    #[doc(hidden)]
+    pub fn set_plain_read(&mut self, plain: bool) {
+        if let Some(e) = self.erosion.as_mut() {
+            e.plain_read = plain;
+        }
+    }
+
     /// This world with `lakes` as its lakes (REND-058): a commit's lake masks, or any other source of them (the stub of a test). The water field answers them, and the live flood grows them over the edited ground (REND-065).
     pub fn with_lake_masks(mut self, lakes: Arc<dyn planet_generators::lake_water::LakeMaskSource + Send + Sync>) -> WorldTerrain {
         if let Some(e) = self.erosion.as_mut() {
