@@ -1565,8 +1565,8 @@ fn at_and_beside_a_lake_the_height_is_the_plain_reads_and_the_weight_ramps_to_th
     let raw = plain(&src, true).with_layer(l.clone(), NO_SEA_M).unwrap().with_plain_read();
     let smooth = plain(&src, true).with_layer(l.clone(), NO_SEA_M).unwrap();
     // the half-cell sample grid of the bars over cells 88..=122 of the lake's face, by the Chebyshev distance of the point's cell from the lake's (0: the water, 1: the shore ring)
-    let mut worst = vec![0.0f64; 16];
-    let mut counts = vec![0usize; 16];
+    let mut worst = [0.0f64; 16];
+    let mut counts = [0usize; 16];
     let (mut ramped, mut far_equal) = (0usize, 0usize);
     let mut y = 88.0;
     while y < 122.0 {

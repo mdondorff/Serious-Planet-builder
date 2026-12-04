@@ -62,7 +62,7 @@ impl LayerSource for SynthLayer {
         }
         let t = self.grid.tile;
         let value = |i: usize, j: usize| {
-            let h = (hash_u64s(0x5e1e_189, &[u64::from(face.0), i as u64, j as u64]) >> 11) as f64 / (1u64 << 53) as f64;
+            let h = (hash_u64s(0x05e1_e189, &[u64::from(face.0), i as u64, j as u64]) >> 11) as f64 / (1u64 << 53) as f64;
             (40.0 * h - 20.0) as f32
         };
         let core: Vec<f32> = (0..t * t).map(|k| value(ti as usize * t + k % t, tj as usize * t + k / t)).collect();
@@ -91,7 +91,7 @@ impl LayerSource for SynthLayer {
         (-20.0, 20.0)
     }
     fn id(&self) -> u64 {
-        0x5e1e_189
+        0x05e1_e189
     }
 }
 
