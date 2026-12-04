@@ -290,3 +290,96 @@ fn a_cap_across_a_face_edge_finds_the_lake_in_the_sliver_between_two_of_its_rim_
     assert!(worst <= 0.0, "an inner cap's cut level exceeds its outer cap's by {worst}");
     assert!(found > 30, "the caps meet the lake: {found}");
 }
+
+// spec: LOD-012, REND-071
+#[test]
+fn the_faces_a_cap_asks_for_are_the_faces_it_can_meet_so_the_cut_level_nests_over_the_whole_sphere() {
+    // The numerics review's counterexample: a lake on +Y at the +X edge (z = 0); caps whose centres lie 0.199 and 0.2005 from the +Y axis's plane (the old filter asked +Y for the second only).
+    let lake = dir(1.0, 1.001, 0.0);
+    let cull =
+        planet_generators::water::LakeCull::new(Arc::new(Discs { discs: vec![(lake, 0.0004, 77.0)], n: 8192 }), Arc::new(TangentWarp));
+    let at = |sin_a: f64| Vec3::new(libm::sqrt(1.0 - sin_a * sin_a), sin_a, 0.0);
+    let outer = cull.highest_level(at(0.199), 0.04);
+    let inner = cull.highest_level(at(0.2005), 0.02);
+    assert!(inner.unwrap_or(f64::NEG_INFINITY) <= outer.unwrap_or(f64::NEG_INFINITY), "inner {inner:?} above outer {outer:?}");
+    assert_eq!(inner, None, "a cap 78 degrees from the lake finds none");
+    // A sweep over the whole sphere with lakes on edges and at corners.
+    let discs = vec![
+        (dir(1.0, 1.0, 0.0), 0.02, 50.0),
+        (dir(1.0, 0.0, 1.0), 0.03, 120.0),
+        (dir(0.0, 1.0, -1.0), 0.02, 310.0),
+        (dir(1.0, 1.0, 1.0), 0.03, 20.0),
+        (dir(-1.0, -1.0, 1.0), 0.02, 700.0),
+        (dir(0.2, 0.3, 1.0), 0.04, 5.0),
+    ];
+    let cull = planet_generators::water::LakeCull::new(Arc::new(Discs { discs, n: 256 }), Arc::new(TangentWarp));
+    let mut rng = SplitMix64(41);
+    let (mut worst, mut found) = (f64::NEG_INFINITY, 0);
+    for _ in 0..600 {
+        let c = if rng.next_f64() < 0.5 {
+            dir(rng.next_f64() * 2.0 - 1.0, rng.next_f64() * 2.0 - 1.0, rng.next_f64() * 2.0 - 1.0)
+        } else {
+            // Near an edge or a corner of the cube, where the faces meet.
+            around(
+                dir(1.0, 1.0, if rng.next_f64() < 0.5 { 0.0 } else { 1.0 }),
+                rng.next_f64() * std::f64::consts::TAU,
+                0.3 * rng.next_f64(),
+            )
+        };
+        let theta = libm::pow(10.0, -3.0 + 1.69 * rng.next_f64());
+        let inner = theta * rng.next_f64();
+        let c2 = around(c, rng.next_f64() * std::f64::consts::TAU, (theta - inner) * rng.next_f64());
+        let (o, i) = (cull.highest_level(c, theta), cull.highest_level(c2, inner));
+        found += usize::from(o.is_some());
+        worst = worst.max(i.unwrap_or(f64::NEG_INFINITY) - o.unwrap_or(f64::NEG_INFINITY));
+    }
+    assert!(worst <= 0.0, "an inner cap's cut level exceeds its outer cap's by {worst}");
+    assert!(found > 40, "the caps meet lakes: {found}");
+}
+
+/// A lake source that cannot be read.
+struct Unreadable;
+
+impl planet_generators::lake_water::LakeMaskSource for Unreadable {
+    fn cells(&self) -> usize {
+        256
+    }
+    fn lake_at(
+        &self,
+        _: planet_core::Face,
+        _: i64,
+        _: i64,
+    ) -> Result<Option<planet_generators::lake_water::LakeCell>, planet_generators::global::ReadError> {
+        Err(planet_generators::global::ReadError::Source("the mask tile cannot be read".into()))
+    }
+    fn highest_level_in(
+        &self,
+        _: planet_core::Face,
+        _: i64,
+        _: i64,
+        _: i64,
+        _: i64,
+    ) -> Result<Option<f64>, planet_generators::global::ReadError> {
+        Err(planet_generators::global::ReadError::Source("the mask tile cannot be read".into()))
+    }
+    fn highest_level(&self) -> Result<Option<f64>, planet_generators::global::ReadError> {
+        Err(planet_generators::global::ReadError::Source("the basin tables cannot be read".into()))
+    }
+}
+
+// spec: REND-071
+#[test]
+fn a_lake_source_that_cannot_be_read_keeps_water_up_to_the_fields_greatest_height_for_the_cut() {
+    let base = Reference(7);
+    let field = planet_generators::water::WaterBounded::borrowed(&base, 0.0)
+        .with_lakes(planet_generators::water::LakeCull::new(Arc::new(Unreadable), Arc::new(TangentWarp)));
+    let top = base.max_abs_height_m();
+    assert!(top > 100.0);
+    for r in [0.001, 0.01, 0.2] {
+        assert_eq!(
+            field.water_cull_level_at(dir(0.3, 0.8, 0.5), r),
+            Some(top),
+            "cap {r}: a cap that cannot be read keeps more, never less"
+        );
+    }
+}

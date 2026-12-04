@@ -363,31 +363,41 @@ impl LakeCull {
         self.source.cull_key()
     }
 
-    /// The highest level of a lake with water in the cap of the unit direction `centre` and the angular radius `angular_radius`, `None` where there is none (REND-071). A cap of
-    /// [`MAX_CAP_RAD`](Self::MAX_CAP_RAD) or more takes the highest level of any lake of the source, so the levels nest in the cap (LOD-012). Else every face the cap can meet is asked
-    /// for the box of cells round the cap's centre projected on its plane (the plane's own extended coordinates, so a cap that crosses a face edge is covered on both faces), as wide as the
-    /// cap's radius in cells where a cell spans at least half the nominal angle (the equal-angle grid on the faces a cap meets, whose cells are at most 1.75 times narrower than at a face's
-    /// centre) and a cell. A box of an inner cap lies inside that of an outer one. A read error keeps more, never less: the cap then takes the highest level of the source, and the error is
-    /// printed once (the water plan that reads the same source reports it as well).
+    /// The highest level of a lake with water in the cap of the unit direction `centre` and the angular radius `angular_radius`, `None` where there is none or the source cannot be
+    /// read (see [`try_highest_level`](Self::try_highest_level)).
     pub fn highest_level(&self, centre: Vec3, angular_radius: f64) -> Option<f64> {
+        self.try_highest_level(centre, angular_radius).unwrap_or(None)
+    }
+
+    /// [`highest_level`](Self::highest_level) with a read error returned (the error is also printed once). A cap of [`MAX_CAP_RAD`](Self::MAX_CAP_RAD) or more takes the highest level of any lake
+    /// of the source, so the levels nest in the cap (LOD-012). Else every face the cap can meet is asked for the box of cells round the cap's centre in that face's plane, as wide as the cap's
+    /// radius in cells where a cell spans at least half the nominal angle (the equal-angle grid; the plane coordinates are clamped to the face, which keeps the box on the cells inside it) and a
+    /// cell. A face is asked only when the cap can meet it: the centre lies within the cap's radius of each of the four half-spaces that bound the face, a test that is 1-Lipschitz in the
+    /// centre, so the faces of an inner cap are faces of an outer one and the boxes nest.
+    pub fn try_highest_level(&self, centre: Vec3, angular_radius: f64) -> Result<Option<f64>, String> {
         if !(angular_radius >= 0.0) {
-            return None;
+            return Ok(None);
         }
         if angular_radius >= Self::MAX_CAP_RAD {
-            return self.highest_of_source();
+            return self.try_highest_of_source();
         }
         let n = self.source.cells() as f64;
         let reach = angular_radius / (0.5 * core::f64::consts::FRAC_PI_2 / n) + 1.0;
-        let to_cell = |x: f64| (libm::floor(x)).clamp(-1.0e12, 1.0e12) as i64;
+        let to_cell = |x: f64| libm::floor(x).clamp(-1.0e12, 1.0e12) as i64;
+        let inside = |m: Vec3| -libm::asin(centre.dot(m).clamp(-1.0, 1.0));
         let mut best: Option<f64> = None;
         for f in 0..6u8 {
             let face = planet_core::Face(f);
-            let w = centre.dot(face.normal());
-            if w < 0.2 {
+            let (nrm, u, v) = (face.normal(), face.u_axis(), face.v_axis());
+            let w = centre.dot(nrm);
+            // How far the centre lies outside the face's four bounding planes (the planes through the origin and the face's edges), the largest of them.
+            let h = core::f64::consts::FRAC_1_SQRT_2;
+            let out = [(nrm - u) * h, (nrm + u) * h, (nrm - v) * h, (nrm + v) * h].into_iter().map(inside).fold(0.0f64, f64::max);
+            if w < 0.2 || out > angular_radius {
                 continue;
             }
-            let s = self.map.plane_to_face(centre.dot(face.u_axis()) / w);
-            let t = self.map.plane_to_face(centre.dot(face.v_axis()) / w);
+            let s = self.map.plane_to_face(centre.dot(u) / w).clamp(-1.0, 1.0);
+            let t = self.map.plane_to_face(centre.dot(v) / w).clamp(-1.0, 1.0);
             let (ci, cj) = ((s + 1.0) * 0.5 * n, (t + 1.0) * 0.5 * n);
             match self.source.highest_level_in(face, to_cell(ci - reach), to_cell(cj - reach), to_cell(ci + reach), to_cell(cj + reach)) {
                 Ok(found) => {
@@ -397,34 +407,36 @@ impl LakeCull {
                     }
                 }
                 Err(why) => {
-                    self.warn_once(&why.to_string());
-                    return self.highest_of_source();
+                    let why = why.to_string();
+                    self.warn_once(&why);
+                    return Err(why);
                 }
             }
         }
-        best
+        Ok(best)
     }
 
-    /// The highest level of any lake of the source, read once when the source can say; `None` for a source with none or one that cannot say (an error is printed once and not kept: the next call asks again).
-    fn highest_of_source(&self) -> Option<f64> {
+    /// The highest level of any lake of the source, read once when the source can say (an error is printed once and not kept: the next call asks again).
+    fn try_highest_of_source(&self) -> Result<Option<f64>, String> {
         if let Some(l) = self.highest.get() {
-            return *l;
+            return Ok(*l);
         }
         match self.source.highest_level() {
             Ok(l) => {
                 let _ = self.highest.set(l);
-                l
+                Ok(l)
             }
             Err(why) => {
-                self.warn_once(&why.to_string());
-                None
+                let why = why.to_string();
+                self.warn_once(&why);
+                Err(why)
             }
         }
     }
 
     fn warn_once(&self, why: &str) {
         if !self.warned.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            eprintln!("warning: the frustum cut could not read the lakes ({why}); it keeps the highest level of the source for the cap");
+            eprintln!("warning: the frustum cut could not read the lakes ({why}); it keeps water up to the field's greatest height for the caps it cannot read");
         }
     }
 }
@@ -546,9 +558,15 @@ impl crate::height::HeightField for WaterBounded<'_> {
         Some(self.level_m)
     }
     fn water_cull_level_at(&self, centre: Vec3, angular_radius: f64) -> Option<f64> {
-        match self.lakes.as_ref().and_then(|l| l.highest_level(centre, angular_radius)) {
-            Some(lake) => Some(lake.max(self.level_m)),
-            None => Some(self.level_m),
+        let Some(lakes) = self.lakes.as_ref() else { return Some(self.level_m) };
+        match lakes.try_highest_level(centre, angular_radius) {
+            Ok(Some(lake)) => Some(lake.max(self.level_m)),
+            Ok(None) => Some(self.level_m),
+            // A source that cannot be read keeps more, never less: water up to the field's greatest height (a lake lies within it), finite so the volume stays a number.
+            Err(_) => {
+                let top = self.f().max_abs_height_m();
+                Some(if top.is_finite() { top.max(self.level_m) } else { self.level_m })
+            }
         }
     }
     fn water_cull_key(&self) -> u64 {
