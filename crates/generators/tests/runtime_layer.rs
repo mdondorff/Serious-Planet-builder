@@ -2579,7 +2579,7 @@ impl LayerSource for TrenchLayer {
         let t = self.grid.tile;
         let value = |i: usize, j: usize| {
             let h = (hash_u64s(0x7e4c, &[u64::from(face.0), i as u64, j as u64]) >> 11) as f64 / (1u64 << 53) as f64;
-            let step = if ((i / 6) + (j / 6)) % 3 == 0 { self.ledge } else { 0.0 };
+            let step = if ((i / 6) + (j / 6)).is_multiple_of(3) { self.ledge } else { 0.0 };
             (-self.depth + step + (2.0 * h - 1.0) * 3.0) as f32
         };
         let core: Vec<f32> = (0..t * t).map(|k| value(ti as usize * t + k % t, tj as usize * t + k / t)).collect();

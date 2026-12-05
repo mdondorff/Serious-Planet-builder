@@ -2324,7 +2324,7 @@ Detail:
 - a source that holds its lakes by tile (`CommitLakes`, `MultiLakes`) takes the lock of its mask cache once for each tile the window meets, and the default of the method reads the cells one by one;
 - a cell the window does not hold (beyond the face's edge, or a window that failed to read) is read one by one, as before, and fails where its read fails;
 - a cell beyond a face's edge is read where its centre lies on the neighbouring face, its face coordinate clamped to 1.5, half a face beyond the edge (only a face under 24 cells an edge, a test's, reaches it);
-- the memo holds at most 32 shards of 96 blocks of 1,024 f32 (about 12 MB) and starts a shard over when it is full, and a block made again has the same bits;
+- the memo holds at most 32 shards of 96 blocks of 1,024 f32 (about 12 MB), and the wet flags at most 384 blocks of 1,024 bytes a shard (about 12 MB more), and starts a shard over when it is full, and a block made again has the same bits;
 - a thread keeps its last block so that a tile takes the memo's lock once, not once a height;
 - the cost of a cold shore place is measured in a perf window (CON-20), not stated here;
 - rivers are out of scope (`--rivers on` is deprecated): the smoothed read draws river beds away from water as it draws every other ground; the bake's G-SURF gate (GEN-154) keeps measuring the plain read (GEN-188), the read the runtime draws on water;
