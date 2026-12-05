@@ -8,8 +8,8 @@ Evaluation (quantitative): detail under 25 km within 10 % of main (2, 5, 10 km r
 Evaluation (visual): `sheet-top300` (nadir, 300 km above -37.343, -162.421) and `flank7` of the S-Erosion-1 E3 compare poses, main against each round, through `cargo xtask look-compare`.
 Falsifier: a safety bar fails at every amplitude tried, or the sheets show no difference from main at 300 km.
 Code location: branch `spike/belt-spine` (the spine switch `PLANET_SPIKE_SPINE_M` in `crates/generators/src/classes.rs`, `bl_dump --no-k7`, `belt_repeat`; throwaway, never merged).
-Round 1 so far (the spike is open; no closing Finding yet; 1200 m and 2400 m): both safety bars pass (largest detail change +3.2 %; M1 closed basins 22.31 % and 20.13 % against 23.97 %, p95 depth 476 and 470 m against 499 m); the 5 km CV does not move (0.136 / 0.136 / 0.143); at 300 km the alpine box reads the same as main and the differences are broad tonal shifts, mostly in the coarse surround (my reading, `round1.md`).
-Next (the lead signs a Decision when the spike closes): the lead and the owner read the sheets; round 2 (the spine plus a gentle upward / basin relief contrast) only if round 1 still reads too uniform from 300 km.
+Finding: round 1 (1200 m, 2400 m) and round 2 (3000 m spine plus a 500 m basin lowering) both pass the safety bars (largest detail change +3.3 %; M1 closed basins 18.83 % to 22.31 % against 23.97 %; p95 depth 470 to 476 m against 499 m) and change how the far belt reads (pale massifs at the far right of the 30 km oblique and the 15 km horizon), but flank7's upper-right lake and the oblique frame's lake are absent (not diagnosed), the alpine box reads as main's at 300 km, and the owner's flights (2026-12-05) find round 2 not a clear win over main (`round1.md`, `round2.md`, `../../../docs/milestones/S-Erosion-7/E5-record.md`).
+Decision: reject: the owner's guardrail (the last round parks unless it is a clear visual win) is not met; E5 parks and main stays (lead, owner's look 2026-12-05). The calibrated null read of the 300 km repetition below stays as the record of the epic's misread premise.
 
 # S-Erosion-7 E5 (O4, belt variance): the 300 km repetition read on main, a calibrated null (spikes lane, 2026-12-04)
 Status: the 300 km read of the epic's item was a misreading (held 2026-12-04 15:30); the owner restated D2 as look only (2026-12-04 18:22) and round 1 of the additive spine was run: `round1.md`.
@@ -28,8 +28,8 @@ The read sees a repetition only from about 200 m (0.4 of the anomaly's std); a w
 ## Source of the item
 The epic's "belt height repeats at 300 km" misreads the owner's S-Erosion-1 E3 verdict ("at 300 km A is repetitive and artificial", `lanes/digest/look-S-Erosion-1-E3-notes-2026-11-29.md` line 15): 300 km is the altitude of the view (`sheet-top300.png`, nadir above -37.343, -162.421), not a period. The measure that read the look then was S-Erosion-1 E2's M1 5 km CV (main 0.136, C1 0.307, C2 0.351; bar >= 0.30). D2 waits for the owner to restate its bar.
 
-## Round 1 and Visuals
-The record of round 1 (mechanism, reads for main / 1200 m / 2400 m on M1 and R1h, the bars, the look) is `round1.md`; the tools `measure_e5.py` and the raw numbers are in `raw/`.
+## Rounds 1 and 2 and Visuals
+The records of rounds 1 and 2 (`round2.md` too; mechanism, reads for main / 1200 m / 2400 m on M1 and R1h, the bars, the look) is `round1.md`; the tools `measure_e5.py` and the raw numbers are in `raw/`.
 
 ![main | 1200 m | 2400 m, nadir at 300 km, with the diff of each against main (RTX, 2560 x 1440 stills, alpine commits baked with main 554944c1c; the grey and white straight-edged blocks of the coarse surround are the parked colour blocks)](images/sheet-top300-main-1200-2400.jpg)
 ![main | 1200 m | 2400 m at the owner's frame-24270 spot (flank7), with the diff of each against main](images/sheet-flank7-main-1200-2400.jpg)

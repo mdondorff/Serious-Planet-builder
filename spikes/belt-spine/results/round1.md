@@ -29,4 +29,4 @@ Branch `spike/belt-spine` (HEAD = my spike commit f95513bbf plus the merge of ma
 - Whether round 1 still reads too uniform from 300 km is for the lead and the owner; round 2 (the spine plus a gentle upward / basin relief contrast) only if it does. Not started.
 
 ## Files
-`spikes/belt-spine/results/raw/{measure_e5.py, m1-r1h-round1-s1200.txt}` (the 2400 m rows are in the table above), `tmp/s7-e5/` (dumps `main`, `s1200`, `s2400` of M1 and R1h; alpine bakes `r1-main`, `r1-s1200`, `r1-s2400`), `lanes/digest/look-S-Erosion-7-E5/` (sheets and their `index-*.md`).
+`spikes/belt-spine/results/raw/{measure_e5.py, m1-r1h-round1-s1200.txt}` (the 2400 m reads: `raw/m1-r1h-s2400.txt`; the look-compare numbers: `raw/look-index-top300.md`, `raw/look-index-flank7.md`), `tmp/s7-e5/` (dumps `main`, `s1200`, `s2400` of M1 and R1h; alpine bakes `r1-main`, `r1-s1200`, `r1-s2400`), `lanes/digest/look-S-Erosion-7-E5/` (sheets and their `index-*.md`).
