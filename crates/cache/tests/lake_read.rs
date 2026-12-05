@@ -82,7 +82,7 @@ fn a_tile_without_lake_water_keeps_no_mask() {
     assert_eq!(l.masks_held(), 1);
 }
 
-// spec: REND-065, GEN-167, TEST-185
+// spec: REND-065, GEN-167, GEN-205, TEST-185, TEST-189
 #[test]
 fn the_bowl_of_a_commit_holds_the_water_the_bowl_under_the_level_and_the_dry_shore_round_it() {
     use crate::l_writer::{expected_bowl_floored, expected_wet_with_bowl, lakes_with_bowl};
