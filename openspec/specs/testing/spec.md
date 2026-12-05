@@ -2851,6 +2851,8 @@ Detail:
 - the certificate's weights equal the per-cell test's bit for bit over plains from the sea to far above it, with and without the relief channels (the plain test picks places of low landform, as a coast is);
 - a commit's lake source never certifies a box that holds a wet cell, over every box of a probe grid;
 - a cell beyond a small face's edge is read at the clamp;
+- the rim of a bowl across a cube edge is wet: three cells in from it on the neighbouring face the weight is still 0;
+- a block within 7 cells of a face edge is made in full, and no weight is made under the sea or where the two reads agree bit for bit;
 - a full memo starts a shard over and a block made again has the same bits, and so does the slope factors' memo;
 - the water halo refuses `LiveLakes` in place of its base, and a tile that holds bowl cells is never certified lake free;
 - a floored rim beyond a bowl 2 cells wide is drawn at or above its lake's level (the bowl and its rim are wet), and the water halo refuses a lake mask on another grid than the layer's;

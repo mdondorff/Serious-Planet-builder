@@ -2351,3 +2351,107 @@ fn the_water_halo_refuses_a_lake_mask_on_another_grid_than_the_layers() {
     let err = f.with_water_halo(Arc::new(WaterHalo::new(Some(Arc::new(Fine))))).err().expect("a mask on another grid is refused");
     assert!(err.contains("512") && err.contains("256"), "{err}");
 }
+
+// spec: GEN-205, TEST-189
+#[test]
+fn a_block_within_7_cells_of_a_face_edge_is_made_in_full_and_the_weight_is_skipped_where_it_cannot_matter() {
+    // the certificate needs the whole window inside the face (GEN-205): a highland block at a face edge costs its wet tests, a block in the middle of the face costs none
+    let g = grid();
+    let src = GridSource(&g);
+    let n = 98_304i64;
+    let centre_of = |face: u8, i: i64, j: i64| {
+        face_to_direction(&TangentWarp, Face(face), 2.0 * (i as f64 + 0.5) / n as f64 - 1.0, 2.0 * (j as f64 + 0.5) / n as f64 - 1.0)
+    };
+    let field = |halo: Arc<WaterHalo>| plain(&src, true).with_layer(production_layer(6.0), 0.0).unwrap().with_water_halo(halo).unwrap();
+    let (mut edge_checked, mut mid_checked) = (0, 0);
+    'search: for face in 0..6u8 {
+        for k in 0..400i64 {
+            let j = 4_000 + k * 233;
+            let (edge, mid) = (centre_of(face, 3, j), centre_of(face, n / 2, j));
+            let probe = field(Arc::new(WaterHalo::sea_only()));
+            if probe.base_elevation(edge) < 600.0 || probe.base_elevation(mid) < 600.0 {
+                continue;
+            }
+            let halo = Arc::new(WaterHalo::sea_only());
+            let f = field(halo.clone());
+            assert_eq!(f.halo_weight_at(mid), 1.0, "highland weighs 1");
+            assert_eq!(halo.wet_reads(), 0, "the middle of the face is certified: no wet test ran");
+            mid_checked += 1;
+            assert_eq!(f.halo_weight_at(edge), 1.0, "highland at the edge weighs 1 too");
+            assert!(halo.wet_reads() >= 40 * 40, "a block within 7 cells of a face edge is made in full ({} wet tests)", halo.wet_reads());
+            edge_checked += 1;
+            break 'search;
+        }
+    }
+    assert!(edge_checked == 1 && mid_checked == 1, "the bench has a highland place at a face edge and in the middle of a face");
+    // where the coast fade is 0 (under the sea) and where the two reads agree bit for bit (a layer of zeros) the weight is not made
+    let deep = field(Arc::new(WaterHalo::sea_only()));
+    let mut rng = SplitMix64(4711);
+    let (mut sea_place, mut flat_place) = (None, None);
+    for _ in 0..400_000 {
+        let d = random_dir(&mut rng);
+        let e = deep.base_elevation(d);
+        if sea_place.is_none() && e < -200.0 {
+            sea_place = Some(d);
+        }
+        if flat_place.is_none() && e.abs() < 6.0 {
+            flat_place = Some(d);
+        }
+        if sea_place.is_some() && flat_place.is_some() {
+            break;
+        }
+    }
+    let (sea_place, flat_place) = (sea_place.expect("the bench has deep sea"), flat_place.expect("the bench has a shore"));
+    let halo = Arc::new(WaterHalo::sea_only());
+    let f = field(halo.clone());
+    assert!(f.height(sea_place).is_finite());
+    assert_eq!(halo.wet_reads(), 0, "under the sea the fade is 0 and no weight is made");
+    let halo = Arc::new(WaterHalo::sea_only());
+    let zero = plain(&src, true).with_layer(layer(0.0, 3), 0.0).unwrap().with_water_halo(halo.clone()).unwrap();
+    assert!(zero.height(flat_place).is_finite());
+    assert_eq!(halo.wet_reads(), 0, "a layer whose two reads agree bit for bit makes no weight");
+    let _ = zero.halo_weight_at(flat_place);
+    assert!(halo.wet_reads() > 0, "the weight itself is made from the wet tests at a shore");
+}
+
+// spec: GEN-205, GEN-206, TEST-189
+#[test]
+fn the_rim_of_a_bowl_across_a_cube_edge_is_wet_so_the_zero_zone_reaches_3_cells_across_it() {
+    let n = 98_304i64;
+    let g = grid();
+    let src = GridSource(&g);
+    let centre_of = |face: Face, i: i64, j: i64| {
+        face_to_direction(&TangentWarp, face, 2.0 * (i as f64 + 0.5) / n as f64 - 1.0, 2.0 * (j as f64 + 0.5) / n as f64 - 1.0)
+    };
+    let probe = plain(&src, true);
+    // a bowl in the first columns of a face (its edge at s = -1); the cell across the edge, then three steps in along the neighbouring face
+    let mut found = None;
+    'search: for f in 0..6u8 {
+        for k in 0..300i64 {
+            let j = 5_000 + k * 311;
+            let beyond = face_to_direction(&TangentWarp, Face(f), -1.0 - 1.0 / n as f64, 2.0 * (j as f64 + 0.5) / n as f64 - 1.0);
+            let (other, s, t) = planet_core::cube::direction_to_face(&TangentWarp, beyond);
+            let cell = |u: f64| (((u + 1.0) * 0.5 * n as f64) as i64).clamp(0, n - 1);
+            let (ci, cj) = (cell(s), cell(t));
+            let (step_i, step_j) = (i64::from(ci == 0) - i64::from(ci == n - 1), i64::from(cj == 0) - i64::from(cj == n - 1));
+            if step_i == 0 && step_j == 0 {
+                continue;
+            }
+            let (ti, tj) = (ci + 3 * step_i, cj + 3 * step_j);
+            if (0..n).contains(&ti)
+                && (0..n).contains(&tj)
+                && (0..6i64).all(|m| probe.base_elevation(centre_of(other, ci + m * step_i, cj + m * step_j)) > 300.0)
+                && (0..6i64).all(|m| probe.base_elevation(centre_of(Face(f), m, j)) > 300.0)
+            {
+                found = Some((f, j, other, ti, tj));
+                break 'search;
+            }
+        }
+    }
+    let (f, j, other, ti, tj) = found.expect("the bench has highland at a cube edge");
+    let lake: Arc<dyn LakeMaskSource + Send + Sync> = Arc::new(SquareLake { cells: 98_304, face: Face(f), i0: 0, j0: j, i1: 5, j1: j + 5 });
+    let field =
+        plain(&src, true).with_layer(production_layer(6.0), 0.0).unwrap().with_water_halo(Arc::new(WaterHalo::new(Some(lake)))).unwrap();
+    let w = field.halo_weight_at(centre_of(other, ti, tj));
+    assert_eq!(w, 0.0, "three cells in from the rim cell across the edge the weight is still 0 (it is {w})");
+}
