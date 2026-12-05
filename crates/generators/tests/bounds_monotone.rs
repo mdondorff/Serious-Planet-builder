@@ -185,6 +185,9 @@ struct Discs {
 }
 
 impl planet_generators::lake_water::LakeMaskSource for Discs {
+    fn identity(&self) -> u64 {
+        0
+    }
     fn cells(&self) -> usize {
         self.n as usize
     }
@@ -341,6 +344,9 @@ fn the_faces_a_cap_asks_for_are_the_faces_it_can_meet_so_the_cut_level_nests_ove
 struct Unreadable;
 
 impl planet_generators::lake_water::LakeMaskSource for Unreadable {
+    fn identity(&self) -> u64 {
+        0
+    }
     fn cells(&self) -> usize {
         256
     }

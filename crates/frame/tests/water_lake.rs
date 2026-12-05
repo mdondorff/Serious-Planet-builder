@@ -23,6 +23,9 @@ struct Lakes {
 }
 
 impl LakeMaskSource for Lakes {
+    fn identity(&self) -> u64 {
+        0 // a source with no identity (a test source)
+    }
     fn cells(&self) -> usize {
         self.cells
     }
@@ -196,6 +199,9 @@ struct Strip {
 }
 
 impl LakeMaskSource for Strip {
+    fn identity(&self) -> u64 {
+        0 // a source with no identity (a test source)
+    }
     fn cells(&self) -> usize {
         self.cells
     }
@@ -244,6 +250,9 @@ struct BowlOnly {
 }
 
 impl LakeMaskSource for BowlOnly {
+    fn identity(&self) -> u64 {
+        0 // a source with no identity (a test source)
+    }
     fn cells(&self) -> usize {
         self.cells
     }
@@ -294,6 +303,9 @@ fn a_nodes_mask_reads_the_bowl_and_the_wet_mask_is_not_the_bowl() {
     // The wet mask is the half of the face under cell 32; the bowl is every cell of the face.
     struct Both;
     impl LakeMaskSource for Both {
+        fn identity(&self) -> u64 {
+            0 // a source with no identity (a test source)
+        }
         fn cells(&self) -> usize {
             64
         }
@@ -462,6 +474,9 @@ fn an_edit_drops_the_height_bounds_of_every_tile_so_a_tile_that_was_not_resident
 struct BowlOfLiquid(BowlOnly, LiquidKindId);
 
 impl LakeMaskSource for BowlOfLiquid {
+    fn identity(&self) -> u64 {
+        0 // a source with no identity (a test source)
+    }
     fn cells(&self) -> usize {
         self.0.cells()
     }
@@ -499,6 +514,9 @@ fn a_tile_planned_from_the_bowl_holds_the_liquid_of_the_source_not_the_earth_wat
 struct Switch(std::sync::atomic::AtomicBool);
 
 impl LakeMaskSource for Switch {
+    fn identity(&self) -> u64 {
+        0 // a source with no identity (a test source)
+    }
     fn cells(&self) -> usize {
         1 << 14
     }

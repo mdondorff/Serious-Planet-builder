@@ -82,7 +82,7 @@ fn a_tile_without_lake_water_keeps_no_mask() {
     assert_eq!(l.masks_held(), 1);
 }
 
-// spec: REND-065, GEN-167, TEST-185
+// spec: REND-065, GEN-167, GEN-205, TEST-185, TEST-189
 #[test]
 fn the_bowl_of_a_commit_holds_the_water_the_bowl_under_the_level_and_the_dry_shore_round_it() {
     use crate::l_writer::{expected_bowl_floored, expected_wet_with_bowl, lakes_with_bowl};
@@ -92,6 +92,16 @@ fn the_bowl_of_a_commit_holds_the_water_the_bowl_under_the_level_and_the_dry_sho
     let l = CommitLakes::new(Arc::new(store), Arc::new(w), c, 4).expect("the lakes of the commit");
     let (mut bowl_only, mut wet) = (0usize, 0usize);
     for id in tiles() {
+        // GEN-205: a tile that holds a bowl cell is never certified lake free, wet or not (the halo's wet set reaches the bowl and its rim)
+        let (ti0, tj0) = (i64::from(id.ti) * T as i64, i64::from(id.tj) * T as i64);
+        if expected_bowl_floored(id.ti, id.tj).iter().any(|&x| x != NO_LAKE) {
+            assert!(
+                !l.lake_free_box(Face(2), ti0, tj0, ti0 + T as i64 - 1, tj0 + T as i64 - 1),
+                "tile ({}, {}) holds bowl cells",
+                id.ti,
+                id.tj
+            );
+        }
         // GEN-206: a cell of the bowl under the level is wet (the fixture's surface lies under the level everywhere), and the rim K7 floors above the level is the bowl's dry shore
         let (want_wet, want_bowl) = (expected_wet_with_bowl(id.ti, id.tj), expected_bowl_floored(id.ti, id.tj));
         for k in 0..T * T {
@@ -124,6 +134,37 @@ fn the_bowl_of_a_commit_holds_the_water_the_bowl_under_the_level_and_the_dry_sho
             assert_eq!(l.bowl_at(Face(2), i, j).unwrap(), l.lake_at(Face(2), i, j).unwrap(), "cell ({i}, {j})");
         }
     }
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn a_box_is_certified_lake_free_only_where_every_cell_of_it_is_dry() {
+    let d = Dir::new("lake-free-box");
+    let l = lakes_of(&d);
+    let t = T as i64;
+    let (mut free, mut held) = (0, 0);
+    // boxes of every size from 1 to 70 cells on every tile corner of the fixture's face and of a face it lacks: a certificate is never given over a wet cell (the soundness the halo's dry block relies on)
+    for face in [Face(2), Face(1)] {
+        for a in (-8..200i64).step_by(13) {
+            for b in (-8..200i64).step_by(17) {
+                for size in [1i64, 9, 33, 70] {
+                    let (i1, j1) = (a + size - 1, b + size - 1);
+                    let wet = (a.max(0)..=i1.min(191)).any(|i| (b.max(0)..=j1.min(191)).any(|j| l.lake_at(face, i, j).unwrap().is_some()));
+                    let says_free = l.lake_free_box(face, a, b, i1, j1);
+                    assert!(!(says_free && wet), "face {} box ({a}, {b}) size {size}: certified free over a wet cell", face.0);
+                    free += usize::from(says_free);
+                    held += usize::from(wet);
+                }
+            }
+        }
+    }
+    assert!(free > 100 && held > 5, "the probes include certified boxes ({free}) and boxes over water ({held})");
+    // a tile the commit does not hold, and a box wholly outside the face, are free; the lake's own tile is not
+    assert!(l.lake_free_box(Face(2), 6 * t, 6 * t, 6 * t + 5, 6 * t + 5));
+    assert!(l.lake_free_box(Face(2), -20, -20, -2, -2));
+    let wet = tiles().into_iter().find(|id| expected(id.ti, id.tj).iter().any(|&x| x != NO_LAKE)).unwrap();
+    let (i0, j0) = (i64::from(wet.ti) * t, i64::from(wet.tj) * t);
+    assert!(!l.lake_free_box(Face(2), i0, j0, i0 + t - 1, j0 + t - 1));
 }
 
 // spec: REND-071, TEST-188, CON-30

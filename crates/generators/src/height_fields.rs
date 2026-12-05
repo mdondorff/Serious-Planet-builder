@@ -71,6 +71,10 @@ pub struct ErosionSwitch {
     pub sea_level_m: f64,
     /// The baked channels the tiles' driver block is filled from (GEN-119); none: the neutral block.
     pub channels: Option<Arc<dyn crate::channels::ChannelSource>>,
+    /// The water halo of the smoothed layer read (GEN-205): the baked lakes and the memo of the weights, made once for the world and shared by every field built from it.
+    pub halo: Arc<crate::water_halo::WaterHalo>,
+    /// Read the layer as GEN-188's plain read alone (`ErosionField::with_plain_read`, GEN-205): for the tests that compare the smoothed ground with it. Off for every world.
+    pub plain_read: bool,
 }
 
 impl ErosionSwitch {
@@ -133,7 +137,8 @@ pub fn build_field_erosion<'a>(
         Some(r) => field.with_relief(r.clone())?,
         None => field,
     };
-    let field = field.with_layer(erosion.layer.clone(), erosion.sea_level_m)?;
+    let field = field.with_layer(erosion.layer.clone(), erosion.sea_level_m)?.with_water_halo(erosion.halo.clone())?;
+    let field = if erosion.plain_read { field.with_plain_read() } else { field };
     Ok(Box::new(match &erosion.channels {
         Some(c) => field.with_channels(c.clone()),
         None => field,

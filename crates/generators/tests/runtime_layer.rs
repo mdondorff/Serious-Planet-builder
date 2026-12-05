@@ -9,13 +9,15 @@ use planet_core::{Face, Vec3};
 use planet_generators::bake::tile::{TileGrid, TileId as PassTile, TileResult, TileStats};
 use planet_generators::erosion::{ErosionField, ErosionGenerator, EROSION_C1_LAYER_IMPLEMENTATION_ID, EROSION_LAYER_IMPLEMENTATION_ID};
 use planet_generators::erosion_layer::{
-    coast_fade, monotone_read, ErosionLayer, LayerSource, LayerTile, COAST_FADE_M, HARMONIC_SLOPE_PARTIALS, MAX_CAP_TILES,
+    coast_fade, kernel_read, monotone_read, ErosionLayer, LayerSource, LayerTile, COAST_FADE_M, HARMONIC_SLOPE_PARTIALS, MAX_CAP_TILES,
     READ_SLOPE_FACTOR,
 };
 use planet_generators::global::{bake, GlobalGrid, GlobalSample, GridSource, LatticeSource, ReadError};
 use planet_generators::height::{HeightField, MONOTONE_SLACK_M};
+use planet_generators::lake_water::{LakeCell, LakeMaskSource};
 use planet_generators::relief_channels::ReliefChannels;
 use planet_generators::relief_lattice::ReliefLattice;
+use planet_generators::water_halo::WaterHalo;
 use planet_world_def::{BodyId, GenContext, WorldDefinition};
 
 const R: f64 = 6_371_000.0;
@@ -332,7 +334,7 @@ fn the_coast_fade_is_zero_at_the_sea_and_one_three_metres_above_it() {
 }
 
 fn layered<'a>(src: &'a dyn LatticeSource, c1: bool, scale: f64) -> ErosionField<'a> {
-    relief(src, c1).with_layer(layer(scale, 3), 0.0).unwrap()
+    relief(src, c1).with_layer(layer(scale, 3), 0.0).unwrap().with_plain_read()
 }
 
 // spec: GEN-112, GEN-187
@@ -650,7 +652,7 @@ fn without_the_relief_channels_the_layer_is_added_to_the_lattice_read_with_the_b
     let src = GridSource(&g);
     let l = layer(1.0, 3);
     for c1 in [false, true] {
-        let on = plain(&src, c1).with_layer(l.clone(), 0.0).unwrap();
+        let on = plain(&src, c1).with_layer(l.clone(), 0.0).unwrap().with_plain_read();
         // A layer of zeros on the same grid: the band's field with the same pinned detail (GEN-187), no change.
         let band = plain(&src, c1).with_layer(layer(0.0, 3), 0.0).unwrap();
         assert!(on.layer_on() && on.crease_band_on() && !on.relief_on());
@@ -887,7 +889,8 @@ fn where_the_layer_is_read_the_ground_at_every_cell_centre_is_the_base_plus_the_
     let src = GridSource(&g);
     let l = layer(1.0, 3);
     for c1 in [false, true] {
-        let on = plain(&src, c1).with_layer(l.clone(), 0.0).unwrap();
+        // the plain read: the stored samples (the smoothed read's centres are `1 4 1` of them, GEN-205)
+        let on = plain(&src, c1).with_layer(l.clone(), 0.0).unwrap().with_plain_read();
         let mut rng = SplitMix64(41);
         // At the centres the detail is pinned to 0: the drawn ground is the stored base plus the faded change, bit for bit.
         // Within 2 cells of a cube edge the pin is cross-faded with the neighbouring face's (so it meets itself across the edge), and a centre there is not pinned to 0.
@@ -1091,8 +1094,11 @@ fn the_tight_range_over_a_small_cap_holds_every_read_nests_and_is_narrow() {
                 // inside the cap, and on its rim (where the box's and the half spacing's arguments are tightest)
                 let theta = if q < 40 { r * rng.next_f64().sqrt() } else { r };
                 let d = offset(c, theta, rng.next_f64() * std::f64::consts::TAU);
+                // the field's change is the plain read and the smoothed one blended by a weight in [0, 1] (GEN-205): both lie in the range, so every blend does
                 let v = l.change_at(d).unwrap();
+                let w = l.change_smoothed(d).unwrap();
                 assert!(v >= lo && v <= hi, "layer {k}: read {v} outside [{lo}, {hi}] in a cap of {r} at {c:?}");
+                assert!(w >= lo && w <= hi, "layer {k}: smoothed read {w} outside [{lo}, {hi}] in a cap of {r} at {c:?}");
             }
             // an inner cap, anywhere in the outer one (the last touching its rim from inside), has a range inside the outer's (LOD-012)
             for q in 0..4 {
@@ -1111,8 +1117,9 @@ fn the_tight_range_over_a_small_cap_holds_every_read_nests_and_is_narrow() {
             narrow += usize::from(hi - lo < 0.5 * (whi - wlo).max(1.0));
             if r < 2e-5 {
                 tiny += 1;
-                // a cap of a thirtieth of a cell: the change varies by the slope times its width, 25 m a cell on the noisy layer, 200 m on the checkerboard
-                assert!(hi - lo < if k == 0 { 3.0 } else { 60.0 }, "layer {k}: a cap of {r} rad reads [{lo}, {hi}]: not narrow");
+                // a cap of a thirtieth of a cell: the change varies by the slope times its width, 25 m a cell on the noisy layer, 200 m on the checkerboard, and the range holds both reads
+                // (the smoothed read of a 25 m cell noise differs from the plain one by some metres at a point)
+                assert!(hi - lo < if k == 0 { 14.0 } else { 120.0 }, "layer {k}: a cap of {r} rad reads [{lo}, {hi}]: not narrow");
             }
         }
         assert!(taken > 200 && tiny > 20, "layer {k}: most caps are small enough for the tight range ({taken}, {tiny})");
@@ -1349,4 +1356,998 @@ fn bounds_over_caps_a_few_cells_wide_hold_every_height_nest_and_stay_narrow_with
             }
         }
     }
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn the_kernel_read_reproduces_a_plane_stays_in_range_is_continuous_across_cell_lines_and_has_the_slope_the_bounds_assume() {
+    let mut rng = SplitMix64(205);
+    for _ in 0..2000 {
+        // a plane through the stencil is read as itself (the weights sum to 1 and have the mean of the point)
+        let (a, b, c) = (rng.next_f64() * 100.0 - 50.0, rng.next_f64() * 20.0 - 10.0, rng.next_f64() * 20.0 - 10.0);
+        let mut plane = [[0.0; 4]; 4];
+        for (r, row) in plane.iter_mut().enumerate() {
+            for (k, v) in row.iter_mut().enumerate() {
+                *v = a + b * (k as f64 - 1.0) + c * (r as f64 - 1.0);
+            }
+        }
+        let (fx, fy) = (rng.next_f64(), rng.next_f64());
+        let got = kernel_read(plane, fx, fy);
+        assert!((got - (a + b * fx + c * fy)).abs() < 1e-9, "a plane is read as itself: {got}");
+        // no overshoot: the read lies within the range of the 16 cells
+        let mut p = [[0.0; 4]; 4];
+        for row in p.iter_mut() {
+            for v in row.iter_mut() {
+                *v = rng.next_f64() * 200.0 - 100.0;
+            }
+        }
+        let (lo, hi) = p.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| (l.min(v), h.max(v)));
+        let v = kernel_read(p, fx, fy);
+        assert!(v >= lo - 1e-9 && v <= hi + 1e-9, "{v} outside {lo}..{hi}");
+    }
+    // continuous across a cell line: the stencil of the next cell is the same cells shifted by one, and the end of one cell is the start of the next
+    for _ in 0..2000 {
+        let mut wide = [[0.0; 5]; 4];
+        for row in wide.iter_mut() {
+            for v in row.iter_mut() {
+                *v = rng.next_f64() * 100.0;
+            }
+        }
+        let (mut left, mut right) = ([[0.0; 4]; 4], [[0.0; 4]; 4]);
+        for r in 0..4 {
+            for k in 0..4 {
+                left[r][k] = wide[r][k];
+                right[r][k] = wide[r][k + 1];
+            }
+        }
+        let fy = rng.next_f64();
+        let (a, b) = (kernel_read(left, 1.0, fy), kernel_read(right, 0.0, fy));
+        assert!((a - b).abs() < 1e-9, "a step of {} across a cell line", (a - b).abs());
+    }
+    // a centre reads (1 4 1) / 6 of its row and then of its column: smoothing, not exact
+    let mut spike = [[0.0; 4]; 4];
+    spike[1][1] = 6.0;
+    assert!((kernel_read(spike, 0.0, 0.0) - 6.0 * 4.0 / 6.0 * 4.0 / 6.0).abs() < 1e-12);
+    // the slope along an axis is at most the largest difference of two touching cells (and so under READ_SLOPE_FACTOR)
+    let mut worst = 0.0f64;
+    for _ in 0..4000 {
+        let mut p = [[0.0; 4]; 4];
+        for row in p.iter_mut() {
+            for v in row.iter_mut() {
+                *v = if rng.next_f64() < 0.5 { 100.0 * rng.next_f64() } else { 100.0 * f64::from(rng.next_u64() as u8 % 2) };
+            }
+        }
+        let mut d = 0.0f64;
+        for j in 0..4 {
+            for i in 0..4 {
+                if i < 3 {
+                    d = d.max((p[j][i + 1] - p[j][i]).abs());
+                }
+                if j < 3 {
+                    d = d.max((p[j + 1][i] - p[j][i]).abs());
+                }
+            }
+        }
+        if d == 0.0 {
+            continue;
+        }
+        let (fx, fy, h) = (rng.next_f64(), rng.next_f64(), 1e-6);
+        let sx = (kernel_read(p, (fx + h).min(1.0), fy) - kernel_read(p, (fx - h).max(0.0), fy)).abs() / (2.0 * h);
+        let sy = (kernel_read(p, fx, (fy + h).min(1.0)) - kernel_read(p, fx, (fy - h).max(0.0))).abs() / (2.0 * h);
+        worst = worst.max(sx / d).max(sy / d);
+    }
+    assert!(worst <= 1.0 + 1e-6, "the kernel's slope reaches {worst} times the largest touching difference, the argument says 1");
+    assert!(std::hint::black_box(READ_SLOPE_FACTOR) >= 1.0);
+}
+
+/// A lake of a square of the layer's cells on one face (the cells `i0..=i1` by `j0..=j1`), at level 0.
+struct SquareLake {
+    cells: usize,
+    face: Face,
+    i0: i64,
+    j0: i64,
+    i1: i64,
+    j1: i64,
+}
+
+impl LakeMaskSource for SquareLake {
+    fn cells(&self) -> usize {
+        self.cells
+    }
+    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        let inside = face == self.face && (self.i0..=self.i1).contains(&i) && (self.j0..=self.j1).contains(&j);
+        Ok(inside.then_some(LakeCell { face, index: 0, level_m: 0.0 }))
+    }
+    fn identity(&self) -> u64 {
+        hash_u64s(0x5141_4c4b, &[u64::from(self.face.0), self.i0 as u64, self.j0 as u64, self.i1 as u64, self.j1 as u64])
+    }
+    fn lake_free_box(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> bool {
+        // only a source that says so certifies (the trait's default is no)
+        face != self.face || i1 < self.i0 || i0 > self.i1 || j1 < self.j0 || j0 > self.j1
+    }
+}
+
+/// A source of the same lake that does not certify anything (the trait's default for `lake_free_box`).
+struct UncertifiedLake(SquareLake);
+
+impl LakeMaskSource for UncertifiedLake {
+    fn cells(&self) -> usize {
+        self.0.cells()
+    }
+    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        self.0.lake_at(face, i, j)
+    }
+    fn identity(&self) -> u64 {
+        self.0.identity()
+    }
+}
+
+/// A lake mask that cannot be read.
+struct BrokenLake;
+
+impl LakeMaskSource for BrokenLake {
+    fn identity(&self) -> u64 {
+        0 // a source with no identity (a test source)
+    }
+    fn cells(&self) -> usize {
+        LAYER_CELLS
+    }
+    fn lake_at(&self, _: Face, _: i64, _: i64) -> Result<Option<LakeCell>, ReadError> {
+        Err(ReadError::Source("the lake mask is unreadable".into()))
+    }
+    // a bowl that answers where the water cannot: the water's own read error must fail the height, not pass for dry
+    fn bowl_at(&self, _: Face, _: i64, _: i64) -> Result<Option<LakeCell>, ReadError> {
+        Ok(None)
+    }
+}
+
+/// A layer at the production face geometry (98,304 cells a face edge) of hashed cell noise of `amp` metres: the geometry the halo's cells and the sea's shore are made for.
+struct NoisyProduction {
+    grid: TileGrid,
+    amp: f64,
+    held: std::sync::Mutex<std::collections::HashMap<(u8, u32, u32), Arc<LayerTile>>>,
+}
+
+impl LayerSource for NoisyProduction {
+    fn grid(&self) -> &TileGrid {
+        &self.grid
+    }
+    fn tile(&self, face: Face, ti: u32, tj: u32) -> Result<Option<Arc<LayerTile>>, String> {
+        if let Some(t) = self.held.lock().unwrap().get(&(face.0, ti, tj)) {
+            return Ok(Some(Arc::clone(t)));
+        }
+        let t = self.grid.tile;
+        let value = |i: usize, j: usize| {
+            let h = (hash_u64s(0x0c0a, &[u64::from(face.0), i as u64, j as u64]) >> 11) as f64 / (1u64 << 53) as f64;
+            ((2.0 * h - 1.0) * self.amp) as f32
+        };
+        let core: Vec<f32> = (0..t * t).map(|k| value(ti as usize * t + k % t, tj as usize * t + k / t)).collect();
+        let result = Arc::new(TileResult {
+            id: PassTile { face, ti, tj },
+            core,
+            deposited: Vec::new(),
+            fill: Vec::new(),
+            heights: Vec::new(),
+            stats: zero_stats(),
+        });
+        let made = Arc::new(LayerTile::new(result, t)?);
+        self.held.lock().unwrap().insert((face.0, ti, tj), Arc::clone(&made));
+        Ok(Some(made))
+    }
+    fn global_range(&self) -> (f64, f64) {
+        (-self.amp, self.amp)
+    }
+    fn id(&self) -> u64 {
+        0x0c0a
+    }
+}
+
+/// The sea level of the tests that want no sea: below every ground the bake has.
+const NO_SEA_M: f64 = -30_000.0;
+
+// spec: GEN-205, TEST-189
+#[test]
+fn away_from_water_the_field_reads_the_smoothed_layer_and_at_a_cell_centre_the_ground_is_the_base_plus_the_smoothed_change() {
+    let g = grid();
+    let src = GridSource(&g);
+    let l = layer(1.0, 3);
+    for c1 in [false, true] {
+        let on = plain(&src, c1).with_layer(l.clone(), NO_SEA_M).unwrap();
+        // A layer of zeros on the same grid: the same band and pinned detail, no change.
+        let band = plain(&src, c1).with_layer(layer(0.0, 3), NO_SEA_M).unwrap();
+        let mut rng = SplitMix64(205);
+        let mut differs = 0;
+        for _ in 0..400 {
+            let d = random_dir(&mut rng);
+            let want = band.height(d) + coast_fade(on.base_elevation(d), NO_SEA_M) * l.change_smoothed(d).unwrap();
+            assert_eq!(on.height(d).to_bits(), want.to_bits(), "c1 {c1}: the band's height plus the smoothed change");
+            differs += usize::from((l.change_smoothed(d).unwrap() - l.change_at(d).unwrap()).abs() > 0.1);
+        }
+        assert!(differs > 100, "c1 {c1}: the two reads differ on the noisy layer ({differs} of 400 by more than 0.1 m)");
+        // At a centre the detail is pinned to 0 (GEN-187): the base plus the smoothed change, which is not the stored sample (GEN-188's read is).
+        let mut moved = 0;
+        for _ in 0..200 {
+            let inner = (LAYER_CELLS - 4) as u64;
+            let (f, i, j) = ((rng.next_u64() % 6) as u8, 2 + (rng.next_u64() % inner) as usize, 2 + (rng.next_u64() % inner) as usize);
+            let c = cell_dir(f, i, j);
+            let e = on.base_elevation(c);
+            let want = e + coast_fade(e, NO_SEA_M) * l.change_smoothed(c).unwrap();
+            assert_eq!(on.height(c).to_bits(), want.to_bits(), "c1 {c1}: cell ({f}, {i}, {j})");
+            moved += usize::from((l.change_smoothed(c).unwrap() - l.change_at(c).unwrap()).abs() > 0.1);
+        }
+        assert!(moved > 50, "c1 {c1}: the smoothed centre is not the stored sample ({moved} of 200)");
+        assert!(on.error().is_none());
+    }
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn at_and_beside_a_lake_the_height_is_the_plain_reads_and_the_weight_ramps_to_the_smoothed_read_away_from_it() {
+    let g = grid();
+    let src = GridSource(&g);
+    let l = layer(1.0, 3);
+    let lake = Arc::new(SquareLake { cells: LAYER_CELLS, face: Face(1), i0: 100, j0: 100, i1: 109, j1: 109 });
+    let halo = Arc::new(WaterHalo::new(Some(lake.clone())));
+    let with = plain(&src, true).with_layer(l.clone(), NO_SEA_M).unwrap().with_water_halo(halo).unwrap();
+    let raw = plain(&src, true).with_layer(l.clone(), NO_SEA_M).unwrap().with_plain_read();
+    let smooth = plain(&src, true).with_layer(l.clone(), NO_SEA_M).unwrap();
+    // the half-cell sample grid of the bars over cells 88..=122 of the lake's face, by the Chebyshev distance of the point's cell from the lake's (0: the water, 1: the shore ring)
+    let mut worst = [0.0f64; 16];
+    let mut counts = [0usize; 16];
+    let (mut ramped, mut far_equal) = (0usize, 0usize);
+    let mut y = 88.0;
+    while y < 122.0 {
+        let mut x = 88.0;
+        while x < 122.0 {
+            let d = at_cell(1, x, y);
+            let (ci, cj) = (libm::floor(x + 0.5) as i64, libm::floor(y + 0.5) as i64);
+            let r = ((lake.i0 - ci).max(ci - lake.i1)).max((lake.j0 - cj).max(cj - lake.j1)).max(0) as usize;
+            let (h, hr, hs) = (with.height(d), raw.height(d), smooth.height(d));
+            if r <= 1 {
+                assert_eq!(
+                    h.to_bits(),
+                    hr.to_bits(),
+                    "D1 bar 4: delta_h is 0 on the water and its 1-cell shore ring (cell distance {r} at ({x}, {y}))"
+                );
+            }
+            if r < worst.len() {
+                worst[r] = worst[r].max((h - hr).abs());
+                counts[r] += 1;
+            }
+            if r >= 8 {
+                assert_eq!(h.to_bits(), hs.to_bits(), "from 8 cells out the field reads the smoothed layer ({x}, {y})");
+                far_equal += 1;
+            } else if r >= 2 && (h - hr).abs() > 1e-9 {
+                ramped += 1;
+            }
+            x += 0.5;
+        }
+        y += 0.5;
+    }
+    eprintln!(
+        "GEN-205 bar-4 form, largest |height - plain read| by cell distance from the lake: {:?}",
+        worst.iter().take(10).map(|v| (v * 1000.0).round() / 1000.0).collect::<Vec<_>>()
+    );
+    assert!(ramped > 50 && far_equal > 100, "the weight ramps between the shore and 8 cells out ({ramped}, {far_equal})");
+    assert!(counts[0] > 100 && counts[1] > 100);
+    // a batch reads as single reads, on one thread and on eight (CON-14)
+    let dirs: Vec<Vec3> = (0..300).map(|k| at_cell(1, 90.0 + f64::from(k % 30) * 1.1, 90.0 + f64::from(k / 30) * 3.1)).collect();
+    let singles: Vec<u64> = dirs.iter().map(|d| with.height(*d).to_bits()).collect();
+    assert_eq!(with.heights(&dirs).iter().map(|h| h.to_bits()).collect::<Vec<_>>(), singles, "a batch is the single reads");
+    for threads in [1usize, 8] {
+        let got: Vec<u64> = with.heights_threaded(&dirs, &threads).iter().map(|h| h.to_bits()).collect();
+        assert_eq!(got, singles, "{threads} threads");
+    }
+    assert!(with.error().is_none());
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn the_height_has_no_step_across_the_weights_ramp_a_cell_line_or_a_cube_edge() {
+    let g = grid();
+    let src = GridSource(&g);
+    let l = layer(1.0, 3);
+    let lake = Arc::new(SquareLake { cells: LAYER_CELLS, face: Face(1), i0: 100, j0: 100, i1: 109, j1: 109 });
+    let f = plain(&src, true).with_layer(l, NO_SEA_M).unwrap().with_water_halo(Arc::new(WaterHalo::new(Some(lake)))).unwrap();
+    // along a row through the lake and out across the ramp, and along a row beside a cube edge: pairs 1e-7 cells apart
+    for (face, y, from, to) in [(1u8, 104.5, 96.0, 124.0), (1, 140.5, 0.0, 6.0), (1, 140.5, 250.0, 256.0)] {
+        let mut x = from;
+        let mut worst = 0.0f64;
+        while x < to {
+            let (a, b) = (f.height(at_cell(face, x, y)), f.height(at_cell(face, x + 1e-7, y)));
+            worst = worst.max((a - b).abs());
+            x += 0.173;
+        }
+        assert!(worst < 1e-3, "face {face} row {y}: a step of {worst} m between points 1e-7 cells apart");
+    }
+}
+
+// spec: GEN-205, GEN-203, TEST-189
+#[test]
+fn over_steep_ground_the_bounds_hold_every_height_of_the_smoothed_field_beside_a_lake() {
+    // the checkerboard of +-100 m cells (the steepest ground the layer can have) and a lake in it: the plain read, the smoothed read and every weight between them
+    let checker: Value = Arc::new(|_, i, j| if (i + j) % 2 == 0 { 100.0 } else { -100.0 });
+    let l = Arc::new(ErosionLayer::new(Arc::new(MemoryLayer::of(checker, false, 79))).unwrap());
+    let g = grid();
+    let src = GridSource(&g);
+    let lake = Arc::new(SquareLake { cells: LAYER_CELLS, face: Face(1), i0: 100, j0: 100, i1: 103, j1: 103 });
+    let f = plain(&src, true).with_layer(l, NO_SEA_M).unwrap().with_water_halo(Arc::new(WaterHalo::new(Some(lake)))).unwrap();
+    let mut rng = SplitMix64(2051);
+    let mut taken = 0;
+    for _ in 0..300 {
+        // a cap of a tenth of a cell to a few cells, over and around the lake and its ramp
+        let (cx, cy) = (92.0 + rng.next_f64() * 30.0, 92.0 + rng.next_f64() * 30.0);
+        let c = at_cell(1, cx, cy);
+        let r = 0.006 * (0.1 + rng.next_f64() * 2.5);
+        let (lo, hi) = f.height_bounds(c, r);
+        taken += 1;
+        for q in 0..60 {
+            let theta = if q < 30 { r * rng.next_f64().sqrt() } else { r };
+            let d = offset(c, theta, rng.next_f64() * std::f64::consts::TAU);
+            let h = f.height(d);
+            assert!(h >= lo - 1e-6 && h <= hi + 1e-6, "height {h} outside [{lo}, {hi}] in a cap of {r} rad at ({cx}, {cy})");
+        }
+    }
+    assert!(taken > 200);
+    assert!(f.error().is_none());
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn the_weight_is_exactly_1_away_from_water_and_exactly_0_on_the_shore_and_the_keys_follow_the_halo() {
+    let g = grid();
+    let src = GridSource(&g);
+    let l = layer(1.0, 3);
+    let lake = Arc::new(SquareLake { cells: LAYER_CELLS, face: Face(1), i0: 100, j0: 100, i1: 109, j1: 109 });
+    let f =
+        plain(&src, true).with_layer(l.clone(), NO_SEA_M).unwrap().with_water_halo(Arc::new(WaterHalo::new(Some(lake.clone())))).unwrap();
+    let mut rng = SplitMix64(2059);
+    let mut dry = 0;
+    for _ in 0..20_000 {
+        let d = random_dir(&mut rng);
+        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, d);
+        let near = face == Face(1)
+            && ((s + 1.0) * 0.5 * LAYER_CELLS as f64 - 105.0).abs() < 30.0
+            && ((t + 1.0) * 0.5 * LAYER_CELLS as f64 - 105.0).abs() < 30.0;
+        if !near {
+            assert_eq!(f.halo_weight_at(d), 1.0, "a point away from every lake weighs 1 exactly");
+            dry += 1;
+        }
+    }
+    assert!(dry > 19_000);
+    for k in 0..200 {
+        let d = at_cell(1, 99.0 + f64::from(k % 20) * 0.55, 99.0 + f64::from(k / 20) * 1.1);
+        assert_eq!(f.halo_weight_at(d), 0.0, "on the water and its ring the weight is 0 exactly ({k})");
+    }
+    // the keys: the layer's read version, the halo's lakes (their identity), the plain read and the sea alone each give another key; the sea alone is the default
+    let key = |field: &ErosionField| field.inputs_hash();
+    let default = plain(&src, true).with_layer(l.clone(), NO_SEA_M).unwrap();
+    let sea_only = plain(&src, true).with_layer(l.clone(), NO_SEA_M).unwrap().with_water_halo(Arc::new(WaterHalo::sea_only())).unwrap();
+    let other = Arc::new(SquareLake { cells: LAYER_CELLS, face: Face(1), i0: 100, j0: 100, i1: 110, j1: 109 });
+    let with_other =
+        plain(&src, true).with_layer(l.clone(), NO_SEA_M).unwrap().with_water_halo(Arc::new(WaterHalo::new(Some(other)))).unwrap();
+    let raw = plain(&src, true).with_layer(l, NO_SEA_M).unwrap().with_plain_read();
+    assert_eq!(key(&default), key(&sea_only), "the sea alone is the default");
+    let keys = [key(&default), key(&f), key(&with_other), key(&raw)];
+    for a in 0..4 {
+        for b in a + 1..4 {
+            assert_ne!(keys[a], keys[b], "keys {a} and {b} differ: the sea alone, two lakes, the plain read");
+        }
+    }
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn on_the_sea_and_its_shore_the_height_is_the_plain_reads_at_the_production_geometry() {
+    // the layer's cells are 102 m, the halo's rules are made for them: a quiet noise of 6 m, and the shore where the bench bake's ground crosses the sea (sea level 0)
+    let g = grid();
+    let src = GridSource(&g);
+    let l = Arc::new(
+        ErosionLayer::new(Arc::new(NoisyProduction {
+            grid: TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R },
+            amp: 6.0,
+            held: Default::default(),
+        }))
+        .unwrap(),
+    );
+    let smooth = plain(&src, true).with_layer(l.clone(), 0.0).unwrap();
+    let raw = plain(&src, true).with_layer(l, 0.0).unwrap().with_plain_read();
+    let mut rng = SplitMix64(2054);
+    let (mut shores, mut wet, mut off, mut dry_moved) = (0, 0usize, 0usize, 0usize);
+    let cell_m = core::f64::consts::FRAC_PI_2 * R / 98_304.0;
+    for _ in 0..400_000 {
+        let c = random_dir(&mut rng);
+        let e = smooth.base_elevation(c);
+        if e.abs() > 8.0 {
+            continue;
+        }
+        shores += 1;
+        // the half-cell grid over 12 cells round the shore point, on the tangent plane
+        for a in -12..=12 {
+            for b in -12..=12 {
+                let d = offset(c, f64::from(a) * 0.5 * cell_m, f64::from(b) * 0.5 * cell_m);
+                let (hs, hr) = (smooth.height(d), raw.height(d));
+                if hr <= 0.0 {
+                    wet += 1;
+                    off += usize::from(hs.to_bits() != hr.to_bits());
+                } else if hr > 120.0 {
+                    dry_moved += usize::from((hs - hr).abs() > 1e-6);
+                }
+            }
+        }
+        if shores == 12 {
+            break;
+        }
+    }
+    eprintln!(
+        "GEN-205 sea: {shores} shore places, {wet} wet samples, {off} of them off the plain read; {dry_moved} samples over 120 m moved"
+    );
+    assert!(shores >= 6 && wet > 500, "the bench has shores to read ({shores} places, {wet} wet samples)");
+    assert_eq!(off, 0, "D1 bar 4: delta_h is 0 on wet ground at the sea ({off} of {wet} wet samples differ)");
+    assert!(smooth.error().is_none());
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn the_height_beside_a_lake_has_no_step_across_a_cube_edge_or_a_layer_tile_seam_and_a_batch_over_a_blocked_source_equals_single_reads() {
+    let g = grid();
+    let plain_src = GridSource(&g);
+    let l = layer(1.0, 3);
+    // a lake at a cube edge (face 1, cells 0..9) and one on a tile seam (tiles of 64 cells: the seam lies between cells 63 and 64)
+    for lake in [
+        SquareLake { cells: LAYER_CELLS, face: Face(1), i0: 0, j0: 100, i1: 9, j1: 109 },
+        SquareLake { cells: LAYER_CELLS, face: Face(1), i0: 60, j0: 100, i1: 66, j1: 109 },
+    ] {
+        let f = plain(&plain_src, true)
+            .with_layer(l.clone(), NO_SEA_M)
+            .unwrap()
+            .with_water_halo(Arc::new(WaterHalo::new(Some(Arc::new(lake)))))
+            .unwrap();
+        let mut worst = 0.0f64;
+        let mut pairs = 0;
+        for k in 0..400 {
+            let t = 2.0 * (84.0 + f64::from(k) * 0.1) / LAYER_CELLS as f64 - 1.0;
+            // across the cube edge s = -1 (the neighbour's cells are read on its own face), 2e-11 rad apart
+            let e = face_to_direction(&TangentWarp, Face(1), -1.0, t);
+            let inward = face_to_direction(&TangentWarp, Face(1), 0.0, 0.0);
+            let across = (e - inward * e.dot(inward)).normalized();
+            let tangent = (across - e * across.dot(e)).normalized();
+            let (a, b) = ((e + tangent * 1e-11).normalized(), (e - tangent * 1e-11).normalized());
+            worst = worst.max((f.height(a) - f.height(b)).abs());
+            // across the tile seam
+            let (c, d) = (at_cell(1, 63.5 - 1e-9, 84.0 + f64::from(k) * 0.1), at_cell(1, 63.5 + 1e-9, 84.0 + f64::from(k) * 0.1));
+            worst = worst.max((f.height(c) - f.height(d)).abs());
+            pairs += 2;
+        }
+        assert!(pairs == 800 && worst < 1e-3, "a step of {worst} m across a cube edge or a tile seam beside a lake");
+        assert!(f.error().is_none());
+    }
+    // a gathered batch over a blocked source: the halo reads the lattice through the field's own source, not the batch's table
+    let src = Blocked(&plain_src);
+    let lake = Arc::new(SquareLake { cells: LAYER_CELLS, face: Face(1), i0: 100, j0: 100, i1: 109, j1: 109 });
+    let f = plain(&src, true).with_layer(l, NO_SEA_M).unwrap().with_water_halo(Arc::new(WaterHalo::new(Some(lake)))).unwrap();
+    let dirs: Vec<Vec3> = (0..300).map(|k| at_cell(1, 94.0 + f64::from(k % 30) * 0.5, 94.0 + f64::from(k / 30) * 1.7)).collect();
+    let singles: Vec<u64> = dirs.iter().map(|d| f.height(*d).to_bits()).collect();
+    assert!(dirs.iter().all(|d| f.height(*d).is_finite()));
+    assert_eq!(f.heights(&dirs).iter().map(|h| h.to_bits()).collect::<Vec<_>>(), singles, "a gathered batch is the single reads");
+    for threads in [1usize, 8] {
+        assert_eq!(f.heights_threaded(&dirs, &threads).iter().map(|h| h.to_bits()).collect::<Vec<_>>(), singles, "{threads} threads");
+    }
+    assert!(f.error().is_none(), "{:?}", f.error());
+}
+
+// spec: GEN-205, GEN-204, CON-29, TEST-189
+#[test]
+#[should_panic(expected = "never the live flood")]
+fn the_water_halo_refuses_the_live_flood_in_place_of_the_baked_lakes() {
+    let base = Arc::new(SquareLake { cells: LAYER_CELLS, face: Face(1), i0: 100, j0: 100, i1: 109, j1: 109 });
+    let live = planet_generators::lake_flood::LiveLakes::new(base.clone());
+    // the base is welcome, the live lakes are not
+    let _ = WaterHalo::new(Some(base));
+    let _ = WaterHalo::new(Some(Arc::new(live)));
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn a_lake_mask_that_cannot_be_read_gives_nan_and_the_fields_error_and_leaves_nothing_in_the_memo() {
+    let g = grid();
+    let src = GridSource(&g);
+    let l = layer(1.0, 3);
+    let halo = Arc::new(WaterHalo::new(Some(Arc::new(BrokenLake))));
+    let f = plain(&src, true).with_layer(l, NO_SEA_M).unwrap().with_water_halo(halo).unwrap();
+    let d = at_cell(1, 100.3, 100.7);
+    assert!(f.height(d).is_nan(), "a failed mask read is a NaN height");
+    assert!(f.error().is_some_and(|e| e.contains("unreadable")), "{:?}", f.error());
+    assert!(f.height(d).is_nan(), "and the next read fails again: nothing of the failure was kept");
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn a_cold_halo_block_at_the_shore_reads_the_same_on_one_thread_and_on_eight_and_its_cost_is_printed() {
+    // Indicative (CON-20: no perf window; a loaded machine inflates it): the first weight read at a shore makes up to four blocks of 32 x 32 cells (the wet test of 44 x 44 cells each); the second read is the memo's.
+    let g = grid();
+    let src = GridSource(&g);
+    let l = Arc::new(
+        ErosionLayer::new(Arc::new(NoisyProduction {
+            grid: TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R },
+            amp: 6.0,
+            held: Default::default(),
+        }))
+        .unwrap(),
+    );
+    let make = || plain(&src, true).with_layer(l.clone(), 0.0).unwrap();
+    let probe = make();
+    let mut rng = SplitMix64(2056);
+    let mut places: Vec<Vec3> = Vec::new();
+    while places.len() < 16 {
+        let c = random_dir(&mut rng);
+        // far from the others (a block is 3.3 km) and a metre or so from the sea
+        if probe.base_elevation(c).abs() < 8.0 && places.iter().all(|p| p.angle_to(c) * R > 20_000.0) {
+            places.push(c);
+        }
+    }
+    let places = &places[..8];
+    // the layer's tiles are warm for both (they are the layer source's: a store caches them), the field and its halo are fresh: the cost is the halo's
+    for c in places {
+        let _ = l.change_pair(*c).unwrap();
+    }
+    let _ = make().height(places[0]);
+    let one = make();
+    let t = std::time::Instant::now();
+    let w1: Vec<f64> = places.iter().map(|c| one.halo_weight_at(*c)).collect();
+    let cold = t.elapsed().as_secs_f64();
+    let t = std::time::Instant::now();
+    let again: Vec<f64> = places.iter().map(|c| one.halo_weight_at(*c)).collect();
+    let warm = t.elapsed().as_secs_f64();
+    assert_eq!(
+        w1.iter().map(|w| w.to_bits()).collect::<Vec<_>>(),
+        again.iter().map(|w| w.to_bits()).collect::<Vec<_>>(),
+        "the memo gives the bits the block made"
+    );
+    // the same places on eight threads through a batch of heights (a height at each asks for its blocks), on a fresh field and halo, and on one thread
+    let eight = make();
+    let dirs: Vec<Vec3> = places.to_vec();
+    let t = std::time::Instant::now();
+    let h8 = eight.heights_threaded(&dirs, &8);
+    let par = t.elapsed().as_secs_f64();
+    let serial = make();
+    let t = std::time::Instant::now();
+    let h1: Vec<f64> = dirs.iter().map(|d| serial.height(*d)).collect();
+    let ser = t.elapsed().as_secs_f64();
+    assert_eq!(
+        h8.iter().map(|h| h.to_bits()).collect::<Vec<_>>(),
+        h1.iter().map(|h| h.to_bits()).collect::<Vec<_>>(),
+        "8 threads and 1 thread give the same bits"
+    );
+    eprintln!(
+        "GEN-205 cold halo, layer tiles warm: 8 shore places on 1 thread {:.1} ms (about {:.1} ms a place, up to 4 blocks), the memo {:.3} ms; the heights of the same places on a fresh field: 1 thread {:.1} ms, 8 threads {:.1} ms; (the first height of a process builds the landform lattice, about 0.5 s, once)",
+        cold * 1e3,
+        cold * 1e3 / 8.0,
+        warm * 1e3,
+        ser * 1e3,
+        par * 1e3
+    );
+    for threads in [1usize, 2, 4, 8] {
+        let f = make();
+        let t = std::time::Instant::now();
+        let _ = f.heights_threaded(&dirs, &threads);
+        let first = t.elapsed().as_secs_f64();
+        let t = std::time::Instant::now();
+        let _ = f.heights_threaded(&dirs, &threads);
+        eprintln!(
+            "GEN-205 cold halo: {threads} threads, fresh field: {:.1} ms, again {:.2} ms",
+            first * 1e3,
+            t.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    assert!(one.error().is_none() && eight.error().is_none());
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn with_the_relief_channels_on_the_height_on_the_sea_is_still_the_plain_reads() {
+    // the relief channels bend the base (`m + k (e - m)`, the detail times `k`): the shore is where the relief height crosses the sea, not the base, and the halo's wet test must follow it
+    let g = grid();
+    let src = GridSource(&g);
+    let l = Arc::new(
+        ErosionLayer::new(Arc::new(NoisyProduction {
+            grid: TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R },
+            amp: 6.0,
+            held: Default::default(),
+        }))
+        .unwrap(),
+    );
+    let smooth = relief(&src, true).with_layer(l.clone(), 0.0).unwrap();
+    let raw = relief(&src, true).with_layer(l, 0.0).unwrap().with_plain_read();
+    let mut rng = SplitMix64(2057);
+    let (mut shores, mut wet, mut off) = (0, 0usize, 0usize);
+    let cell_m = core::f64::consts::FRAC_PI_2 * R / 98_304.0;
+    for _ in 0..400_000 {
+        let c = random_dir(&mut rng);
+        if raw.height(c).abs() > 8.0 {
+            continue;
+        }
+        shores += 1;
+        for a in -10..=10 {
+            for b in -10..=10 {
+                let d = offset(c, f64::from(a) * 0.5 * cell_m, f64::from(b) * 0.5 * cell_m);
+                let (hs, hr) = (smooth.height(d), raw.height(d));
+                if hr <= 0.0 {
+                    wet += 1;
+                    off += usize::from(hs.to_bits() != hr.to_bits());
+                }
+            }
+        }
+        if shores == 4 {
+            break;
+        }
+    }
+    eprintln!("GEN-205 sea with the relief channels: {shores} shore places, {wet} wet samples, {off} of them off the plain read");
+    assert!(shores >= 3 && wet > 150, "the bench has shores to read ({shores} places, {wet} wet samples)");
+    assert_eq!(off, 0, "delta_h is 0 on wet ground at the sea with the relief channels on ({off} of {wet} wet samples differ)");
+    assert!(smooth.error().is_none());
+}
+
+/// A layer at the production face geometry of noise of `amp` metres.
+fn production_layer(amp: f64) -> Arc<ErosionLayer> {
+    Arc::new(
+        ErosionLayer::new(Arc::new(NoisyProduction {
+            grid: TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R },
+            amp,
+            held: Default::default(),
+        }))
+        .unwrap(),
+    )
+}
+
+/// The bench grid with every elevation set to one height: a plain (the base is smooth, its slope 0).
+struct Plain<'a>(&'a GridSource<'a>, f32);
+
+impl LatticeSource for Plain<'_> {
+    fn res(&self) -> u32 {
+        self.0.res()
+    }
+    fn at(&self, f: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
+        let mut s = self.0.at(f, i, j)?;
+        s.elevation_m = self.1;
+        Ok(s)
+    }
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn a_dry_coastal_plain_above_the_sea_weighs_1_whatever_the_sea_level_is() {
+    // F1 of the review of #1822: the wet margin is the field's own pinned detail below the ground (about 10 m on flat ground at the coast), not the old terrain's 60 m over land, so a plain 30 m or more above the sea (where the landform lift is low, as at a coast)
+    // is dry and smoothed, at a sea of 0 and at one of -200 m; a plain at the sea is wet (weight 0). The layer's cell noise (+-6 m) is not the ground's slope.
+    let g = grid();
+    let inner = GridSource(&g);
+    let landform = planet_generators::global::landform_lattice(
+        GenContext::new(&WorldDefinition::single_planet(R, SEED)).body_seed(BodyId::PLANET).unwrap(),
+    );
+    for sea in [0.0f64, -200.0] {
+        for (above, want) in [(40.0f64, 1.0f64), (30.0, 1.0), (0.0, 0.0), (-20.0, 0.0)] {
+            let src = Plain(&inner, (sea + above) as f32);
+            let f = plain(&src, true).with_layer(production_layer(6.0), sea).unwrap();
+            let mut rng = SplitMix64(2060);
+            let mut places = 0;
+            while places < 40 {
+                let d = random_dir(&mut rng);
+                // the fine detail is lifted by the landform (0 at a coast, up to 1 deep in a range): a coast is where it is low
+                if landform.bounds(d, 0.001).1 > 0.05 {
+                    continue;
+                }
+                places += 1;
+                assert_eq!(f.halo_weight_at(d), want, "sea {sea}, a plain {above} m above it");
+            }
+            assert!(f.error().is_none());
+        }
+    }
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn the_keys_of_a_plain_field_do_not_follow_the_halo_or_the_order_of_the_calls() {
+    // F3 of the review of #1822: a plain field ignores the halo, so every order of the calls gives one key; a smoothed field's key follows the lakes
+    let g = grid();
+    let src = GridSource(&g);
+    let l = layer(1.0, 3);
+    let lake = Arc::new(SquareLake { cells: LAYER_CELLS, face: Face(1), i0: 100, j0: 100, i1: 109, j1: 109 });
+    let halo = || Arc::new(WaterHalo::new(Some(lake.clone())));
+    let base = || plain(&src, true).with_layer(l.clone(), NO_SEA_M).unwrap();
+    let a = base().with_water_halo(halo()).unwrap().with_plain_read();
+    let b = base().with_plain_read();
+    let c = base().with_plain_read().with_water_halo(halo()).unwrap();
+    assert_eq!(a.inputs_hash(), b.inputs_hash(), "halo then plain read is the plain read");
+    assert_eq!(c.inputs_hash(), b.inputs_hash(), "plain read then halo is the plain read");
+    let smooth_with = base().with_water_halo(halo()).unwrap();
+    assert_ne!(smooth_with.inputs_hash(), b.inputs_hash(), "the smoothed read is not the plain read");
+    assert_ne!(smooth_with.inputs_hash(), base().inputs_hash(), "the lakes are in the smoothed read's key");
+    assert_eq!(
+        base().inputs_hash(),
+        base().with_water_halo(Arc::new(WaterHalo::sea_only())).unwrap().inputs_hash(),
+        "the sea alone is the default"
+    );
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn a_block_far_above_the_sea_with_no_lake_is_settled_by_the_certificate_and_weighs_1_without_the_window_s_reads() {
+    // F5 of the review of #1822: a cold block of highland used to cost the window's 44 x 44 wet tests (a base read and a layer read each); with no lake near and the ground well above the sea it costs one bounds query
+    let g = grid();
+    let src = GridSource(&g);
+    let f = |lake: Option<Arc<dyn LakeMaskSource + Send + Sync>>| {
+        let halo = Arc::new(WaterHalo::new(lake));
+        let field = plain(&src, true).with_layer(production_layer(6.0), 0.0).unwrap().with_water_halo(halo.clone()).unwrap();
+        (field, halo)
+    };
+    let far: Arc<dyn LakeMaskSource + Send + Sync> =
+        Arc::new(SquareLake { cells: 98_304, face: Face(5), i0: 100, j0: 100, i1: 109, j1: 109 });
+    let uncertified: Arc<dyn LakeMaskSource + Send + Sync> =
+        Arc::new(UncertifiedLake(SquareLake { cells: 98_304, face: Face(5), i0: 100, j0: 100, i1: 109, j1: 109 }));
+    let (certified, halo_c) = f(Some(far));
+    let (blind, halo_b) = f(Some(uncertified));
+    let (sea_only, halo_s) = f(None);
+    let mut rng = SplitMix64(2061);
+    let mut places = 0;
+    for _ in 0..2_000_000 {
+        let d = random_dir(&mut rng);
+        let (face, _, _) = planet_core::cube::direction_to_face(&TangentWarp, d);
+        if face == Face(5) || certified.base_elevation(d) < 600.0 {
+            continue;
+        }
+        places += 1;
+        let (a, b, c) = (certified.halo_weight_at(d), blind.halo_weight_at(d), sea_only.halo_weight_at(d));
+        assert_eq!((a, b, c), (1.0, 1.0, 1.0), "a highland place far from water weighs 1 with and without the certificate");
+        if places == 8 {
+            break;
+        }
+    }
+    assert!(places >= 4, "the bench has highland ({places} places)");
+    assert_eq!(halo_c.wet_reads(), 0, "the certificate settles every block: no wet test ran");
+    assert_eq!(halo_s.wet_reads(), 0, "the sea alone certifies too");
+    assert!(halo_b.wet_reads() >= places * 40 * 40, "a source that cannot certify is read in full ({} wet tests)", halo_b.wet_reads());
+    // a shore is never certified
+    let mut rng = SplitMix64(2062);
+    for _ in 0..400_000 {
+        let d = random_dir(&mut rng);
+        if sea_only.base_elevation(d).abs() < 8.0 {
+            let before = halo_s.wet_reads();
+            let _ = sea_only.halo_weight_at(d);
+            assert!(halo_s.wet_reads() > before, "a shore block is made from the wet tests");
+            break;
+        }
+    }
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn the_certificate_never_changes_a_weight_over_plains_from_the_sea_to_far_above_it() {
+    // the certificate may only say what the per-cell test would: over plains of every height round the threshold, with and without the relief channels, the weights with a source that certifies equal the weights
+    // with one that cannot, bit for bit, at random places (the landform lifts the margin where the seed has it)
+    let g = grid();
+    let inner = GridSource(&g);
+    let lake = || SquareLake { cells: 98_304, face: Face(5), i0: 100, j0: 100, i1: 109, j1: 109 };
+    for above in [0.0f64, 20.0, 60.0, 120.0, 180.0, 240.0, 320.0, 600.0] {
+        let src = Plain(&inner, above as f32);
+        for relief_on in [false, true] {
+            let make = |lakes: Arc<dyn LakeMaskSource + Send + Sync>| {
+                let f = if relief_on { relief(&src, true) } else { plain(&src, true) };
+                f.with_layer(production_layer(6.0), 0.0).unwrap().with_water_halo(Arc::new(WaterHalo::new(Some(lakes)))).unwrap()
+            };
+            let (certified, blind) = (make(Arc::new(lake())), make(Arc::new(UncertifiedLake(lake()))));
+            let mut rng = SplitMix64(2063);
+            let mut places = 0;
+            while places < 30 {
+                let d = random_dir(&mut rng);
+                if planet_core::cube::direction_to_face(&TangentWarp, d).0 == Face(5) {
+                    continue;
+                }
+                places += 1;
+                let (a, b) = (certified.halo_weight_at(d), blind.halo_weight_at(d));
+                assert_eq!(a.to_bits(), b.to_bits(), "a plain {above} m above the sea, relief {relief_on}: certified {a}, in full {b}");
+            }
+            assert!(certified.error().is_none() && blind.error().is_none());
+        }
+    }
+}
+
+/// A layer at the production face geometry that is a wall: on face 1 a change of `land_m` from cell column `wall_i` up and `sea_m` below it (the cells of one tile column a side hold the step), 0 elsewhere.
+struct WallProduction {
+    grid: TileGrid,
+    wall_i: usize,
+    land_m: f64,
+    sea_m: f64,
+    held: std::sync::Mutex<std::collections::HashMap<(u8, u32, u32), Arc<LayerTile>>>,
+}
+
+impl LayerSource for WallProduction {
+    fn grid(&self) -> &TileGrid {
+        &self.grid
+    }
+    fn tile(&self, face: Face, ti: u32, tj: u32) -> Result<Option<Arc<LayerTile>>, String> {
+        if let Some(t) = self.held.lock().unwrap().get(&(face.0, ti, tj)) {
+            return Ok(Some(Arc::clone(t)));
+        }
+        let t = self.grid.tile;
+        let value = |i: usize| {
+            if face.0 != 1 {
+                0.0
+            } else if i >= self.wall_i {
+                self.land_m as f32
+            } else {
+                self.sea_m as f32
+            }
+        };
+        let core: Vec<f32> = (0..t * t).map(|k| value(ti as usize * t + k % t)).collect();
+        let result = Arc::new(TileResult {
+            id: PassTile { face, ti, tj },
+            core,
+            deposited: Vec::new(),
+            fill: Vec::new(),
+            heights: Vec::new(),
+            stats: zero_stats(),
+        });
+        let made = Arc::new(LayerTile::new(result, t)?);
+        self.held.lock().unwrap().insert((face.0, ti, tj), Arc::clone(&made));
+        Ok(Some(made))
+    }
+    fn global_range(&self) -> (f64, f64) {
+        (self.sea_m.min(0.0), self.land_m.max(0.0))
+    }
+    fn id(&self) -> u64 {
+        0x0a11
+    }
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn a_cliff_coast_never_draws_smoothed_ground_under_the_sea() {
+    // the lead's falsifier of the wet estimate (2026-12-04): a wall of 300 m straight into the sea (a base of 150 m, the change +150 m on the land side and -200 m on the sea side, so the ground is 300 m and -50 m
+    // with the sea at 0): every pixel that is under the sea by a direct read (the plain read) must have a halo weight of 0, i.e. draw the plain height. The count of wet pixels is printed; the count that
+    // is not the plain height must be 0. Walls of 100 and 20 m and one with a land side only just above the sea are read too (a smaller step is the harder case for a margin).
+    let g = grid();
+    let inner = GridSource(&g);
+    let wall_i = 49_152usize;
+    for (land_m, sea_m) in [
+        (150.0f64, -200.0f64),
+        (-50.0, -200.0),
+        (-120.0, -200.0),
+        (-125.0, -200.0),
+        (-130.0, -200.0),
+        (-135.0, -200.0),
+        (-138.0, -200.0),
+        (-140.0, -200.0),
+        (-145.0, -200.0),
+    ] {
+        // base 150 m, sea 0: ground 150 + land_m on the land side, 150 + sea_m on the sea side
+        let src = Plain(&inner, 150.0);
+        let layer = Arc::new(
+            ErosionLayer::new(Arc::new(WallProduction {
+                grid: TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R },
+                wall_i,
+                land_m,
+                sea_m,
+                held: Default::default(),
+            }))
+            .unwrap(),
+        );
+        let smooth = plain(&src, true).with_layer(layer.clone(), 0.0).unwrap();
+        let raw = plain(&src, true).with_layer(layer, 0.0).unwrap().with_plain_read();
+        let (mut wet, mut off) = (0usize, 0usize);
+        for jj in [30_000i64, 30_017, 30_033] {
+            for k in -48..=48 {
+                for sub in 0..8 {
+                    // quarter-cell steps across the wall (a pixel every 25 m), on the layer's cell columns
+                    let x = wall_i as f64 + f64::from(k) * 0.5 + f64::from(sub) * 0.0625 - 0.5;
+                    let d = face_to_direction(
+                        &TangentWarp,
+                        Face(1),
+                        2.0 * (x + 0.5) / 98_304.0 - 1.0,
+                        2.0 * (jj as f64 + 0.37 + 0.5) / 98_304.0 - 1.0,
+                    );
+                    let p = raw.height(d);
+                    if p <= 0.0 {
+                        wet += 1;
+                        off += usize::from(smooth.height(d).to_bits() != p.to_bits());
+                    }
+                }
+            }
+        }
+        eprintln!("GEN-205 cliff coast, land {} m and sea side {} m above the base: {wet} wet pixels by a direct read, {off} with a halo weight over 0", 150.0 + land_m, 150.0 + sea_m);
+        assert!(wet > 100, "the wall has water to read ({wet} wet pixels, land {land_m})");
+        assert_eq!(off, 0, "land {land_m}, sea side {sea_m}: {off} of {wet} wet pixels draw smoothed ground");
+        assert!(smooth.error().is_none());
+    }
+}
+
+/// A lake on face 1 whose water is the cells `i < water_i` and whose bowl (the basin up to the spill, GEN-167) is the cells `i < bowl_i`.
+struct BowlLake {
+    water_i: i64,
+    bowl_i: i64,
+}
+
+impl LakeMaskSource for BowlLake {
+    fn cells(&self) -> usize {
+        LAYER_CELLS
+    }
+    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        Ok((face == Face(1) && (0..LAYER_CELLS as i64).contains(&j) && (0..self.water_i).contains(&i)).then_some(LakeCell {
+            face,
+            index: 0,
+            level_m: 0.0,
+        }))
+    }
+    fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        Ok((face == Face(1) && (0..LAYER_CELLS as i64).contains(&j) && (0..self.bowl_i).contains(&i)).then_some(LakeCell {
+            face,
+            index: 0,
+            level_m: 0.0,
+        }))
+    }
+    fn identity(&self) -> u64 {
+        hash_u64s(0xb041, &[self.water_i as u64, self.bowl_i as u64])
+    }
+}
+
+// spec: GEN-205, GEN-206, TEST-189
+#[test]
+fn a_floored_rim_beyond_a_wide_bowl_is_drawn_at_or_above_its_lakes_level() {
+    // the challenge review's F1 (ADR 0133, 2026-12-04): the water is the cells i < 8, the bowl i < 20, the rim i = 20 at level + 0.376 m (GEN-206's floor), the shelf of the bowl at level + 0.5 m and outside the rim
+    // the ground falls 3 m a cell. The smoothed read alone (1 4 1 of the rim and its neighbours) would draw the rim 0.1 m under the level; the halo's wet set holds the bowl and its rim, so it draws the plain read.
+    let g = grid();
+    let src = GridSource(&g);
+    let value: Value = Arc::new(|f, i, _| {
+        if f != 1 {
+            0.0
+        } else if i < 20 {
+            0.5
+        } else {
+            0.376 - 3.0 * (i as f64 - 20.0)
+        }
+    });
+    let layer = Arc::new(ErosionLayer::new(Arc::new(MemoryLayer::of(value, false, 91))).unwrap());
+    let bowl = Arc::new(BowlLake { water_i: 8, bowl_i: 20 });
+    let field =
+        plain(&src, true).with_layer(layer.clone(), NO_SEA_M).unwrap().with_water_halo(Arc::new(WaterHalo::new(Some(bowl)))).unwrap();
+    let smooth_alone = plain(&src, true).with_layer(layer.clone(), NO_SEA_M).unwrap();
+    let base = |d: Vec3| field.base_elevation(d);
+    let mut worst = f64::INFINITY;
+    for j in [60usize, 100, 140, 180] {
+        let c = cell_dir(1, 20, j);
+        let drawn = field.height(c) - base(c);
+        worst = worst.min(drawn);
+        // the smoothed read without the halo is the fault the review names
+        assert!(
+            smooth_alone.height(c) - base(c) < 0.0,
+            "the unprotected smoothed read draws the rim under the level (it would be {})",
+            smooth_alone.height(c) - base(c)
+        );
+    }
+    assert!(worst >= 0.376 - 1e-6, "the rim is drawn at {worst} m over the base, the level is 0 m: the halo's weight at the rim is not 0");
+    // the cells outside the rim up to 3 cells away keep the plain read (the zero zone round the rim)
+    let out = cell_dir(1, 22, 100);
+    assert_eq!(field.halo_weight_at(out), 0.0);
+}
+
+// spec: GEN-205, TEST-189
+#[test]
+fn the_water_halo_refuses_a_lake_mask_on_another_grid_than_the_layers() {
+    // the challenge review's F3: a finer mask can hold a line of water that covers no layer cell centre
+    struct Fine;
+    impl LakeMaskSource for Fine {
+        fn cells(&self) -> usize {
+            2 * LAYER_CELLS
+        }
+        fn lake_at(&self, _: Face, _: i64, _: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok(None)
+        }
+        fn identity(&self) -> u64 {
+            0
+        }
+    }
+    let g = grid();
+    let src = GridSource(&g);
+    let f = plain(&src, true).with_layer(layer(1.0, 3), NO_SEA_M).unwrap();
+    let err = f.with_water_halo(Arc::new(WaterHalo::new(Some(Arc::new(Fine))))).err().expect("a mask on another grid is refused");
+    assert!(err.contains("512") && err.contains("256"), "{err}");
 }

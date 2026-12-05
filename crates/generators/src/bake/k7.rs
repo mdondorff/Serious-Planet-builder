@@ -895,7 +895,7 @@ pub fn gate_read(v: &[f64], w: usize, x: f64, y: f64) -> f64 {
     crate::erosion_layer::monotone_read(p, fx, fy)
 }
 
-/// G-SURF on a tile: the runtime's surface `B + R(L)` against the bake's `C1(z)`, `R` the runtime's read of the stored change ([`gate_read`], GEN-188) and `C1` the bake's clamped Catmull-Rom read of its
+/// G-SURF on a tile: the runtime's surface `B + R(L)` against the bake's `C1(z)`, `R` the plain read of the stored change ([`gate_read`], GEN-188; the runtime blends it with the smoothed read away from water, GEN-205, and the gate keeps measuring the plain one) and `C1` the bake's clamped Catmull-Rom read of its
 /// own window, at the lattice nodes (the vertices of the store lattice, every `lattice_step` local cells) inside the core, two cells in from its
 /// edge (the read needs its neighbours), with `L = z - B` as stored (quantised to `QUANT_STEP_M`) and unquantised; and at the centres of the same region's cells.
 pub fn surface_gate(g: &TileGrid, id: TileId, base: &(dyn Fn(Vec3) -> f64 + Sync), r: &K7Result, lattice_step: usize) -> SurfaceGate {
