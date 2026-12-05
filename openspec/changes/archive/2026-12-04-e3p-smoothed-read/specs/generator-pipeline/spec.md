@@ -5,7 +5,7 @@ The erosion field SHALL read the layer's change as `plain + w (smoothed - plain)
 
 Verify: A
 Status: active
-Source: Lead 2026-12-04 (S-Erosion-7 E1), S-Erosion-6 D3 (owner, 2026-12-03: C+, e3p to main) and D1 bar 4, ADR 0133 (proposed; amends ADR 0122 point 1), SPIKE-149 (e3p, the bench windows), GEN-187, GEN-188, GEN-203, CON-14, CON-28 to CON-30
+Source: Lead 2026-12-04 (S-Erosion-7 E1), S-Erosion-6 D3 (owner, 2026-12-03: C+, e3p to main) and D1 bar 4, ADR 0133 (accepted, owner 2026-12-05; amends ADR 0122 point 1), SPIKE-149 (e3p, the bench windows), GEN-187, GEN-188, GEN-203, CON-14, CON-28 to CON-30
 Detail:
 - `smoothed` is `kernel_read`: positive weights summing to 1 (it lies within the 16 cells' range and reproduces a plane), C2, a centre reads `1 4 1` of its row and column (not exact), its slope along an axis at most the largest difference of two touching cells (so `READ_SLOPE_FACTOR` bounds `w` blended reads); `ErosionLayer::change_pair` gives both reads from one stencil;
 - the cell weights are made per block of 32 x 32 cells from the wet cells of the block and 6 cells around it: a smoothstep of the nearest wet cell's centre distance between 3 and 6, adjacent cells differing by at most 0.5;
@@ -80,7 +80,7 @@ Where the erosion layer is read (GEN-112) the field's fine-detail term (ADR 0098
 
 Verify: A
 Status: active
-Source: S-Erosion-7 E1 (GEN-205, ADR 0133 proposed), ADR 0122 point 1 (accepted, owner 2026-11-13), SPIKE-113, VIEW-072's probe (the drawn ground minus B + L on R3a: p50 -2.1 m, all of it the detail)
+Source: S-Erosion-7 E1 (GEN-205, ADR 0133 accepted), ADR 0122 point 1 (accepted, owner 2026-11-13), SPIKE-113, VIEW-072's probe (the drawn ground minus B + L on R3a: p50 -2.1 m, all of it the detail)
 
 #### Scenario: A cell centre
 - **WHEN** the field with the layer is read at the centre of a layer cell more than two cells from a cube edge

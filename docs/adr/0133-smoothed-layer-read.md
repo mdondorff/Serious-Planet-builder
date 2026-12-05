@@ -1,5 +1,5 @@
 # 0133 The layer is read smoothed away from water (amends 0122 point 1)
-Status: proposed (explorer, 2026-12-04; for the owner's acceptance)
+Status: accepted (owner, 2026-12-05; drafted by the explorer, 2026-12-04)
 Date: 2026-12-04
 Source: S-Erosion-6 D3 (owner, 2026-12-03: C+, e3p to main); SPIKE-149 (`spikes/o3-upscale/results/results.md`); the owner's flight of main, e3p and e3r2, 2026-12-03; S-Erosion-7 E1; ADR 0122
 
