@@ -1,0 +1,9 @@
+after - nofloor (the rim floors of GEN-206 on E4 code): 2463 cells changed by more than 0.25 m; up 1997, down 466; max up 53.00, max down -8.50; p50 |dz| 1.50 m
+nofloor - before (everything else between 02ac58568 and E4 code: GEN-167 mask, other PRs): 0 cells changed by more than 0.25 m; up 0, down 0; max up 0.00, max down 0.00; p50 |dz| 0.00 m
+after - before (total): 2463 cells changed by more than 0.25 m; up 1997, down 466; max up 53.00, max down -8.50; p50 |dz| 1.50 m
+after - nofloor > 5 m: 475 cells; max 53.0 m; of the cells with floor lift > 5 m, share with the pre-floor ground already above level+1 m: 0.97
+largest floors lift 53.0 m at window cell (639,751); level 5.00, z nofloor 55.96, after 108.96, before 55.96
+wet cells: after 5819, nofloor 5823, before 5793; bowl: after 12140, nofloor 12070, before 12070
+after: dry bowl 6321, flat-dry |z-level|<=0.25: 78, dry bowl under level 0, wet above level+0.01 0
+nofloor: dry bowl 6247, flat-dry |z-level|<=0.25: 87, dry bowl under level 0, wet above level+0.01 0
+before: dry bowl 6277, flat-dry |z-level|<=0.25: 89, dry bowl under level 30, wet above level+0.01 0

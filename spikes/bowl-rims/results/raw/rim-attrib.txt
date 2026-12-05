@@ -1,0 +1,45 @@
+region alpine: 1873 judged rim cells, 117 under their level (eps 0.25 m)
+  k5: 12 cells, mean depth 4.13 m, max 5.12 m, mean K7 lowering of the start surface 0.77 m; H1 status of the cell: water 0, ring 0, bowl 0, dry 12, outside 0; lake overflows for 12 cells
+  k7: 37 cells, mean depth 1.89 m, max 4.76 m, mean K7 lowering of the start surface 4.59 m; H1 status of the cell: water 0, ring 3, bowl 0, dry 34, outside 0; lake overflows for 37 cells
+  resample: 68 cells, mean depth 6.05 m, max 14.54 m, mean K7 lowering of the start surface 0.87 m; H1 status of the cell: water 0, ring 7, bowl 0, dry 61, outside 0; lake overflows for 68 cells
+    lake 1989620763975034218: {"k7": 21, "resample": 27}
+    lake 16268999000309072161: {"k7": 4}
+    lake 17639914455470976651: {"k5": 12, "k7": 12, "resample": 41}
+region hills: 77127 judged rim cells, 168 under their level (eps 0.25 m)
+  k7: 131 cells, mean depth 8.04 m, max 42.94 m, mean K7 lowering of the start surface 22.23 m; H1 status of the cell: water 0, ring 26, bowl 88, dry 17, outside 0; lake overflows for 0 cells
+  resample: 37 cells, mean depth 19.38 m, max 46.74 m, mean K7 lowering of the start surface 16.81 m; H1 status of the cell: water 0, ring 0, bowl 37, dry 0, outside 0; lake overflows for 0 cells
+    lake 17135643033019237967: {"k7": 131, "resample": 37}
+region piedmont: 15626 judged rim cells, 90 under their level (eps 0.25 m)
+  k7: 78 cells, mean depth 6.91 m, max 18.93 m, mean K7 lowering of the start surface 33.42 m; H1 status of the cell: water 0, ring 9, bowl 0, dry 69, outside 0; lake overflows for 78 cells
+  resample: 12 cells, mean depth 6.34 m, max 14.46 m, mean K7 lowering of the start surface 3.95 m; H1 status of the cell: water 0, ring 2, bowl 0, dry 10, outside 0; lake overflows for 12 cells
+    lake 6776428520426281240: {"k7": 22, "resample": 1}
+    lake 10109900433379497421: {"k7": 56, "resample": 11}
+region coast: 16058 judged rim cells, 602 under their level (eps 0.25 m)
+  k5: 134 cells, mean depth 1.15 m, max 2.65 m, mean K7 lowering of the start surface 0.47 m; H1 status of the cell: water 0, ring 0, bowl 0, dry 134, outside 0; lake overflows for 134 cells
+  k7: 399 cells, mean depth 1.36 m, max 3.53 m, mean K7 lowering of the start surface 3.91 m; H1 status of the cell: water 0, ring 71, bowl 0, dry 328, outside 0; lake overflows for 399 cells
+  resample: 69 cells, mean depth 1.58 m, max 2.75 m, mean K7 lowering of the start surface 0.65 m; H1 status of the cell: water 0, ring 8, bowl 0, dry 61, outside 0; lake overflows for 69 cells
+    lake 373152378804338830: {"k7": 10}
+    lake 1000466061247543039: {"k7": 10}
+    lake 1097224896986348245: {"k7": 5}
+    lake 1145015388522044741: {"k7": 11}
+    lake 1343955207669626881: {"k5": 15, "k7": 12, "resample": 5}
+    lake 3464607320215054179: {"k7": 16}
+    lake 3775814011193163901: {"k7": 3}
+    lake 4653745285915677767: {"k5": 41, "k7": 11, "resample": 15}
+    lake 5076297302320935393: {"k7": 7, "resample": 6}
+    lake 5290940896218097285: {"k7": 15, "resample": 10}
+    lake 5302966846448512213: {"k7": 12}
+    lake 6526838771984300605: {"k7": 43, "resample": 2}
+    lake 7180129048404915016: {"k7": 8, "resample": 1}
+    lake 7627621111995834183: {"k5": 12}
+    lake 8270910696826120940: {"k7": 17}
+    lake 8640127366562569363: {"k7": 24}
+    lake 9404611446060811908: {"k5": 15, "k7": 33}
+    lake 10175271017690085007: {"k7": 20}
+    lake 10420682849615395795: {"k7": 13, "resample": 1}
+    lake 10973671823937112021: {"k5": 22, "k7": 4}
+    lake 13630510970414765600: {"k5": 10, "k7": 12, "resample": 10}
+    lake 16005672575386822927: {"k5": 19, "k7": 50, "resample": 8}
+    lake 16778503757854684452: {"k7": 11}
+    lake 16914250463600569206: {"k7": 45, "resample": 9}
+    lake 17877860919403167670: {"k7": 7, "resample": 2}

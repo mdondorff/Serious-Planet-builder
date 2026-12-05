@@ -1,0 +1,9 @@
+bowl outline: 333 vertical and 404 horizontal edge steps; on a multiple of 8 cells (an H1 cell edge): 68.8 % and 79.7 %
+wet outline: on 8-cell edges 23.1 % and 15.3 % (of 376 and 300 steps)
+lift cells > 0.25 m: 1997 (in the dry bowl 1846, wet 93, outside bowls 58)
+levee lift percentiles (m): p50 2.25, p90 10.75, p99 36.77, p100 53.00; cells over 5 m 475, over 15 m 104, over 30 m 28
+largest lift 53.0 m at window cell (639,751) = face cell (68991,7663); level 5.00, z after 108.96, before 55.96
+distance of lifted dry-bowl cells to the nearest wet cell (cells): p50 7, p90 13, p99 932; all dry bowl: p50 7, p90 16
+lifted dry-bowl cells within 2 cells of the bowl's outer edge: 7.4 %
+bowl edge cells 686; lifted among them 97 (14 %); lift p50 on edge cells 3.00 m
+flat-dry cells 78; the floored band (level+0.25..0.5) 111
