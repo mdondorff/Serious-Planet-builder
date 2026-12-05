@@ -95,10 +95,7 @@ Obsolete when: K7 reads region-wide inflow at the halo border.
 
 ## 2026-11-13 A push is gated on the prepush in the same command
 Scope: project
-What happened: a push to PR 1482 (68cb12a3, one golden PNG) went out although its prepush had failed (test gpu: 2 known WARP d3d10warp crashes, 3 gpu_skeleton timeouts of 300-450 s under load), because the push was a separate statement after the prepush. Again 2026-11-24, PR 1651: `prepush | tail && git push` returned tail's status.
-Assumption it changes: CLAUDE.md "Before every push to a PR branch run `cargo xtask prepush`" assumed the push follows only a passing prepush.
-Proposed follow-up: `cargo xtask prepush && git push`, with no pipe before `&&` (or `set -o pipefail`).
-Obsolete when: a git pre-push hook runs the prepush.
+- A push to PR 1482 went out after a failed prepush (a separate statement; again PR 1651: `prepush | tail && git push` returned tail's status). Run `set -o pipefail; cargo xtask prepush && git push`, no pipe before `&&`. Obsolete when a git pre-push hook runs the prepush.
 
 ## 2026-11-15 GLO-30 is a surface model: its basins and flat-ground relief are canopy
 Scope: project (the GLO-30 benchmark, SPIKE-108's frozen pools, P3 E1)
@@ -181,3 +178,7 @@ Scope: generators (spike gates)
 ## 2026-12-03 Plan height bounds outlive an edit
 Scope: frame water plan (REND-065)
 - An edit may change tiles not resident to be named: `forget_heights` drops all bounds. Obsolete when the memo keys by field revision.
+
+## 2026-12-05 Judge a lake-shore change against the last good build
+Scope: frame water plan and replays (REND-065, REND-070)
+- #1818 dropped the lake bowl and tinted against the lake's level: green land was cut along node edges; its replays compared only the flood. Judge against the bench render of the last good build, candidates built on the change's code.

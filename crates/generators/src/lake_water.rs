@@ -204,6 +204,32 @@ mod tests {
         WaterQuery { dir, pos: locate_direction(64, map, dir).expect("a position"), ground }
     }
 
+    // spec: REND-065, CON-28, TEST-194
+    #[test]
+    fn the_cpu_water_field_over_the_viewers_lakes_is_wet_in_the_whole_bowl_where_the_live_surface_is_under_the_level() {
+        use planet_core::TangentWarp;
+        let lakes = crate::lake_flood::LiveLakes::new(std::sync::Arc::new(Basin));
+        // The live surface is 90 m (under the level) in the cells 0 to 15 and outside the bowl, 130 m on the rest of the basin (cells 16 to 23): the baked water is dry there (the bake's surface lay above the level).
+        let surface = |d: planet_core::Vec3| {
+            let (_, u, _) = planet_core::cube::direction_to_face(&TangentWarp, d);
+            let i = (u + 1.0) * 32.0;
+            if !(16.0..24.0).contains(&i) {
+                90.0
+            } else {
+                130.0
+            }
+        };
+        let p = LakeProducer::new(&TangentWarp, &lakes, LiquidKindId::WATER).with_surface(&surface);
+        let wet = |i: f64, j: f64| p.water_at(&query_at(&TangentWarp, Face(2), i, j)).unwrap().is_some();
+        assert!(
+            wet(12.0, 30.0),
+            "a basin cell the bake left dry, under the level on the live surface, is the lake's water on the CPU as the pass draws it"
+        );
+        assert!(wet(3.0, 30.0), "the baked water stays wet");
+        assert!(!wet(20.0, 30.0), "a basin cell above the level on the live surface is dry");
+        assert!(!wet(40.0, 30.0), "ground under the level past the rim of the bowl is not the lake's");
+    }
+
     // spec: REND-058, REND-065, TEST-185
     #[test]
     fn the_cpu_water_field_answers_the_bowl_under_the_live_surface_a_dug_bay_is_wet_and_a_raised_island_dry() {

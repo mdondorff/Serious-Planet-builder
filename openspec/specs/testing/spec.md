@@ -2760,7 +2760,7 @@ Detail:
 - **THEN** the rim cells under the level are 0 in every region, every floored cell is at least 0.25 m above its level and the 10 km relief p50 is within 5 % of main's
 
 ### Requirement: TEST-185 The bowl is stored with the lake mask and the CPU field answers it under the live surface
-Tier-A tests SHALL cover the bowl from the bake to the commit's reader (GEN-163, GEN-167, STRM-081): the producer's list, the tile's footprint, the section's round trip and refusals, and the reader's `bowl_at`. The water pass no longer reads the bowl (REND-065, TEST-187); the bowl stays in the codec-4 store.
+Tier-A tests SHALL cover the bowl from the bake to the commit's reader (GEN-163, GEN-167, STRM-081): the producer's list, the tile's footprint, the section's round trip and refusals, and the reader's `bowl_at`. The viewer's `LiveLakes` serves the bowl whole to the water pass (REND-065, TEST-194); the bowl lives in the codec-4 store.
 
 Verify: A
 Status: active
@@ -2796,7 +2796,7 @@ Detail:
 - **WHEN** the tests run
 - **THEN** each statement of VIEW-085 that a test can reach has an assertion that cites VIEW-085 and TEST-186; the egui drawing and the real window's title are a look at the viewer
 
-### Requirement: TEST-187 A dug bay floods from the lake through the editor's edit path and the tint follows the water
+### Requirement: TEST-187 A dug bay floods from the lake through the editor's edit path and the tint is the sea's level
 Tier-A tests SHALL cover the live flood (GEN-204) on synthetic lakes and the terrain shader's one tint rule (REND-070); a world test (`tests/lake_flood_edit.rs`) SHALL take an edit through `WorldTerrain::set_definition`, `refresh_flood`, the water plan's `forget` and the next plan over the world's field; a tier-C test (`gpu_water`) SHALL render a bay and an island through the flood and the tint against the water pass.
 
 Verify: A, C
@@ -2808,13 +2808,12 @@ Detail:
 - tier A, the shader and the poses file: both lit fragments tint by the height above the sea's level and the terrain shader reads no water record or lake mask (REND-070); the water module declares the records once; `[place] items_from` is parsed and refused naming the key when it is not a file name
 - the world test: a world with a stub lake (a disc of baked water at a level over the ground): before an edit the bank, the bay's cells and the untouched ring are dry; after a dug hollow the bay is wet through the world's water field and the plan's masks gain wet samples, the untouched ring stays dry; a ridge raised across the bay's channel dries the bay and the plan's masks lose wet samples; taking the ridge back floods it again; an island raised in the water dries; taking the edits back dries the bay; a world that opens with the items in its definition gives the same lakes as an edited one; with no item the live and the baked surface agree and nothing floods
 - tier C, the flood: the unedited scene's water, then a bay of 1.5 km radius and 1,500 m depth whose disc reaches the shore: without the edit in the flood list the water is unchanged, with it the water grows by at least 40 px and keeps every pixel it had; a bay 9 km away is not reached; an island of 900 m radius raised 4,000 m removes at least 40 px and adds none
-- tier C, the tint: with the lake's mask wet on stripes, every pixel the water pass draws no water on is the pixel of the frame without the water plan (no cut along the stripes)
-- the lake tests of `gpu_water` read the class view with `class_map_of_water`: a pixel that differs from the frame without a water plan and is no palette colour is ground (a lake node tints only the ground its water covers, so the terrain differs outside the water), not an error; the other tests keep the strict `class_map`
-- replays (the owner's look rule, 2026-12-03: "Replay is enough"): `capture-stills` with `[place] items_from = "<F9 bundle>"` over the bench shows frames 4604 and 11912 flooded with the tint and the water agreeing, and 19035 as it was
+- tier C, the tint: see TEST-194 (every pixel the water pass draws no water on is the pixel of the frame without the water plan)
+- replays (the owner's look rule, 2026-12-03: "Replay is enough"): `capture-stills` with `[place] items_from = "<F9 bundle>"` over the bench shows frames 4604 and 11912 flooded with the sea-level tint (REND-070), and 19035 as it was
 
 #### Scenario: A dug bay and a raised island
 - **WHEN** a bay is dug into the bank next to a lake and an island is raised in the water
-- **THEN** the bay floods from the lake, ground the lake does not reach stays dry, the island dries, and the tint agrees with the water drawn
+- **THEN** the bay floods from the lake, ground the lake does not reach stays dry, the island dries, and the ground tint is the sea level's everywhere
 
 ### Requirement: TEST-188 The frustum cut keeps the water of a deep lake in view
 Tests SHALL cover REND-071: the node selection over a field that names a lake's level and over one that does not, the world's cut level over its lakes and its flood, and the lit water pass over a deep lake seen from above.
@@ -2893,6 +2892,7 @@ Source: Lead 2026-12-05 (the regression of #1818; the owner's frames 55698, 7317
 Detail:
 - tier A (`lake_flood`): `LiveLakes::bowl_at` answers the water and the flood first and the commit's bowl whole otherwise, none past its rim or on another face; `lake_at` stays the water
 - tier A (`water_lake`): a node over the bowl carries the lake and every sample over the bowl is in its mask, up to the rim and not beyond it
+- tier A (`lake_water`): the lake producer over `LiveLakes` with the live surface answers wet in a bowl cell the bake left dry where the surface is under the level, dry where it is above and past the rim (CON-28)
 - tier A (`terrain`): the lit fragments tint by `in.height - g.extra.x` and the terrain shader reads no water record
 - tier C (`gpu_water`): with the mask wet on stripes over ground under the level, no pixel the water pass draws no water on differs from the frame without the water plan
 - replays: `capture-stills` over the S6 bench (`items_from` is not read by builds before #1818, so the reference ignores the edits) shows 55698, 7317, 19035, 27391 and 11912 as the build before #1818 (3c70983f1) draws them, plus the water over the dug ground
