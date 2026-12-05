@@ -820,7 +820,11 @@ impl ErosionField<'_> {
                         return Some(vec![1.0; (BLOCK_CELLS * BLOCK_CELLS) as usize]);
                     }
                     // the probes of the block's cells (a corner is shared by four cells): the base and the faded plain change at a point, made once
-                    let mut block = HaloBlock { carves: std::collections::HashMap::new(), probes: std::collections::HashMap::new() };
+                    let mut block = HaloBlock {
+                        carves: std::collections::HashMap::new(),
+                        probes: std::collections::HashMap::new(),
+                        lake: self.halo_lake_window(halo, face, ci, cj),
+                    };
                     crate::water_halo::block_weights(ci, cj, &mut |a, b| self.halo_wet(halo, face, n, a, b, &mut block))
                 });
                 if let Some(b) = &made {
@@ -833,6 +837,18 @@ impl ErosionField<'_> {
             Some(w) => f64::from(w[((j - bj * BLOCK_CELLS) * BLOCK_CELLS + (i - bi * BLOCK_CELLS)) as usize]),
             None => f64::NAN,
         }
+    }
+
+    /// The baked lakes' water and bowl flags over the cells the wet tests of the block starting at `(ci, cj)` read: the block, [`HALO_SEARCH_CELLS`] round it and one more ring for a rim (GEN-205: one read of
+    /// each tile the window meets instead of ten locked lookups a cell). `None` without lakes or where the read fails: the wet test then reads the cells one by one.
+    fn halo_lake_window(&self, halo: &crate::water_halo::WaterHalo, face: planet_core::Face, ci: i64, cj: i64) -> Option<LakeWindow> {
+        use crate::water_halo::{BLOCK_CELLS, HALO_SEARCH_CELLS};
+        let lakes = halo.lakes()?;
+        let reach = HALO_SEARCH_CELLS + 1;
+        let side = BLOCK_CELLS + 2 * reach;
+        let (i0, j0) = (ci - reach, cj - reach);
+        let flags = lakes.window_flags(face, i0, j0, side as usize, side as usize).ok()?;
+        Some(LakeWindow { face, i0, j0, side, cells: lakes.cells() as i64, flags })
     }
 
     /// The inputs of the field's key (GEN-205): the content, and what the halo and the plain read add ([`ErosionField::halo_key`]) where they are set.
@@ -912,13 +928,20 @@ impl ErosionField<'_> {
             let (ci, cj) = (cell(s), cell(t));
             // wet: the cell is lake water, or a cell of a lake's bowl, or the rim of a bowl (a cell with a bowl cell among its 8 neighbours): the baked data the K7 floor of the rim lives in (GEN-206)
             // (the mask and the layer share their grid, `with_water_halo`); a source with no bowl answers the water for the bowl, so the rim is the shore ring
-            match lakes.lake_at(lf, ci, cj) {
-                Ok(Some(_)) => return Some(true),
-                Ok(None) => {}
-                Err(e) => {
-                    self.fail(&e);
-                    return None;
+            match block.lake.as_ref().and_then(|w| w.get(lf, ci, cj)) {
+                Some(f) => {
+                    if f & crate::lake_water::FLAG_WATER != 0 {
+                        return Some(true);
+                    }
                 }
+                None => match lakes.lake_at(lf, ci, cj) {
+                    Ok(Some(_)) => return Some(true),
+                    Ok(None) => {}
+                    Err(e) => {
+                        self.fail(&e);
+                        return None;
+                    }
+                },
             }
             for dj in -1..=1i64 {
                 for di in -1..=1i64 {
@@ -930,13 +953,20 @@ impl ErosionField<'_> {
                         let (f2, s2, t2) = planet_core::cube::direction_to_face(&TangentWarp, d);
                         (f2, cell(s2), cell(t2))
                     };
-                    match lakes.bowl_at(nf, ni, nj) {
-                        Ok(Some(_)) => return Some(true),
-                        Ok(None) => {}
-                        Err(e) => {
-                            self.fail(&e);
-                            return None;
+                    match block.lake.as_ref().and_then(|w| w.get(nf, ni, nj)) {
+                        Some(f) => {
+                            if f & crate::lake_water::FLAG_BOWL != 0 {
+                                return Some(true);
+                            }
                         }
+                        None => match lakes.bowl_at(nf, ni, nj) {
+                            Ok(Some(_)) => return Some(true),
+                            Ok(None) => {}
+                            Err(e) => {
+                                self.fail(&e);
+                                return None;
+                            }
+                        },
                     }
                 }
             }
@@ -1016,6 +1046,28 @@ impl ErosionField<'_> {
 struct HaloBlock {
     carves: std::collections::HashMap<(i64, i64), f64>,
     probes: std::collections::HashMap<(i64, i64), Option<Probe>>,
+    /// The baked lakes' flags over the block's window, read once for the block (`None`: no lakes, or the read failed and the cells are read one by one, which fails where they would).
+    lake: Option<LakeWindow>,
+}
+
+/// The water and bowl flags of a square of cells of one face ([`crate::lake_water::LakeMaskSource::window_flags`]).
+struct LakeWindow {
+    face: planet_core::Face,
+    i0: i64,
+    j0: i64,
+    side: i64,
+    /// The cells of the lake grid on a face edge: a cell outside the face is not in the window.
+    cells: i64,
+    flags: Vec<u8>,
+}
+
+impl LakeWindow {
+    /// The flags of cell `(i, j)` of `face`, `None` where the window does not hold it (another face, beyond the face's edge).
+    fn get(&self, face: planet_core::Face, i: i64, j: i64) -> Option<u8> {
+        let inside = |a: i64, a0: i64| (a0..a0 + self.side).contains(&a) && (0..self.cells).contains(&a);
+        (face == self.face && inside(i, self.i0) && inside(j, self.j0))
+            .then(|| self.flags[((j - self.j0) * self.side + (i - self.i0)) as usize])
+    }
 }
 
 /// A point the wet test reads: the base and the faded plain change there, the base elevation and the relief factor.

@@ -166,6 +166,31 @@ impl MultiLakes {
     }
 }
 
+/// What `window_from_tiles` asks of a tile: the cells of the window it holds, `(a, b, c, d)` inclusive, and answers their flags row by row (`None`: dry).
+type TileWindow<'a> = &'a mut dyn FnMut(i64, i64, (i64, i64, i64, i64)) -> Result<Option<Vec<u8>>, ReadError>;
+
+/// The flags of the window `i0..i0 + w` by `j0..j0 + h` made tile by tile: `part` is asked for each tile `(ti, tj)` the window meets inside the face with the cells of the window it holds, `(a, b, c, d)` inclusive,
+/// and answers their flags row by row (`None`: dry). A cell outside the face is dry. One call a tile, so a source that locks per call locks once a tile (GEN-205).
+fn window_from_tiles(cells: i64, tile: i64, i0: i64, j0: i64, w: usize, h: usize, part: TileWindow) -> Result<Vec<u8>, ReadError> {
+    let mut out = vec![0u8; w * h];
+    let (a0, b0, a1, b1) = (i0.max(0), j0.max(0), (i0 + w as i64 - 1).min(cells - 1), (j0 + h as i64 - 1).min(cells - 1));
+    if w == 0 || h == 0 || a0 > a1 || b0 > b1 {
+        return Ok(out);
+    }
+    for tj in b0 / tile..=b1 / tile {
+        for ti in a0 / tile..=a1 / tile {
+            let (a, b, c, d) = ((ti * tile).max(a0), (tj * tile).max(b0), ((ti + 1) * tile - 1).min(a1), ((tj + 1) * tile - 1).min(b1));
+            let Some(flags) = part(ti, tj, (a, b, c, d))? else { continue };
+            let sub_w = (c - a + 1) as usize;
+            for (r, row) in flags.chunks(sub_w).enumerate() {
+                let at = ((b - j0) as usize + r) * w + (a - i0) as usize;
+                out[at..at + sub_w].copy_from_slice(row);
+            }
+        }
+    }
+    Ok(out)
+}
+
 impl LakeMaskSource for MultiLakes {
     fn cells(&self) -> usize {
         self.cells
@@ -178,6 +203,14 @@ impl LakeMaskSource for MultiLakes {
     fn identity(&self) -> u64 {
         let ids: Vec<u64> = self.parts.iter().map(|p| p.identity()).collect();
         planet_core::hash::hash_u64s(0x6d6c_616b, &ids)
+    }
+
+    fn window_flags(&self, face: Face, i0: i64, j0: i64, w: usize, h: usize) -> Result<Vec<u8>, ReadError> {
+        window_from_tiles(self.cells as i64, self.tile, i0, j0, w, h, &mut |ti, tj, (a, b, c, d)| {
+            // a tile no region holds has no lake: dry
+            let Some(k) = self.part(face, ti * self.tile, tj * self.tile) else { return Ok(None) };
+            self.parts[k].window_flags(face, a, b, (c - a + 1) as usize, (d - b + 1) as usize).map(Some)
+        })
     }
 
     fn lake_free_box(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> bool {
@@ -235,6 +268,43 @@ impl LakeMaskSource for MultiLakes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: GEN-205, TEST-195
+    #[test]
+    fn a_window_made_tile_by_tile_equals_the_cell_by_cell_read_and_asks_each_tile_once() {
+        // a stub of 3 x 3 tiles of 4 cells with a rule per cell; the window reaches beyond the face on every side
+        let (cells, tile) = (12i64, 4i64);
+        let rule = |i: i64, j: i64| -> u8 { ((i * 7 + j * 3) % 5) as u8 };
+        for (i0, j0, w, h) in [(-3i64, -2i64, 18usize, 17usize), (2, 3, 5, 6), (4, 4, 4, 4), (0, 0, 12, 12), (9, 9, 9, 9), (5, 5, 0, 3)] {
+            let mut asked: Vec<(i64, i64)> = Vec::new();
+            let got = window_from_tiles(cells, tile, i0, j0, w, h, &mut |ti, tj, (a, b, c, d)| {
+                asked.push((ti, tj));
+                if (ti, tj) == (1, 2) {
+                    return Ok(None); // a tile no region holds
+                }
+                let mut v = Vec::new();
+                for j in b..=d {
+                    for i in a..=c {
+                        v.push(rule(i, j));
+                    }
+                }
+                Ok(Some(v))
+            })
+            .unwrap();
+            for j in 0..h as i64 {
+                for i in 0..w as i64 {
+                    let (ci, cj) = (i0 + i, j0 + j);
+                    let inside = (0..cells).contains(&ci) && (0..cells).contains(&cj);
+                    let want = if inside && (ci / tile, cj / tile) != (1, 2) { rule(ci, cj) } else { 0 };
+                    assert_eq!(got[(j as usize) * w + i as usize], want, "window ({i0}, {j0}) {w} x {h}, cell ({ci}, {cj})");
+                }
+            }
+            let mut once = asked.clone();
+            once.sort_unstable();
+            once.dedup();
+            assert_eq!(once.len(), asked.len(), "each tile is asked once ({asked:?})");
+        }
+    }
 
     // spec: VIEW-079
     #[test]
