@@ -1,1 +1,1 @@
-- 2026-12-06 S-Erosion-8 E2: the region bake writes the tiles' driver channels as a kind 21 record per L tile (deposit, drainage area, moisture at fixed scales; erosion depth is the net lowering of L; GEN-208, STRM-088, TEST-197; ADR 0135 proposed).
+- 2026-12-06 S-Erosion-8 E2: the region bake writes the tiles' driver channels as a kind 21 record per L tile (deposit, drainage area, moisture at fixed scales; the erosion depth is STRM-075's removal from the deposit and the change; GEN-208, STRM-088, TEST-197; ADR 0135 proposed).

@@ -254,10 +254,8 @@ pub const AREA_CODE_STEPS_PER_OCTAVE: f64 = 6.0;
 pub const AREA_CODE_LOG2_ZERO: f64 = 10.0;
 /// The annual runoff in millimetres that moisture code 255 stands for: above the runoff at which the hydrology's weight saturates (`WEIGHT_MAX` x `RUNOFF_REF_MM`, 2,400 mm), so the code resolves everything H1 tells apart.
 pub const MOISTURE_FULL_MM: f64 = 3000.0;
-/// Seconds of a Julian year, the conversion of the climate's runoff in m/s to a depth a year (the year the region bake's climate is made with: ADR 0108's body year is this Earth value until another is named).
-pub const SECONDS_PER_YEAR: f64 = 31_557_600.0;
 
-/// The drainage area in square metres as 8 bits: `round(6 (log2(area) - 10))` clamped to 0 and 255 (1,024 m2 to 2^52.5 m2, six steps an octave); 0 for an area under 1,024 m2 or not finite.
+/// The area of the routing in square metres as 8 bits (the discharge `Q` in m2 of reference runoff when the routing is weighted, GEN-129): `round(6 (log2(area) - 10))` clamped to 0 and 255 (1,024 m2 to 2^52.5 m2, six steps an octave); 0 for an area under 1,024 m2 or not finite.
 pub fn encode_area_m2(area_m2: f64) -> u8 {
     if !area_m2.is_finite() || area_m2 <= 1024.0 {
         return 0;
@@ -285,7 +283,7 @@ pub fn decode_moisture_mm(code: u8) -> f64 {
 
 /// The moisture code of a runoff in metres a second (the climate's unit in the region bake).
 pub fn encode_moisture_runoff_ms(runoff_m_s: f64) -> u8 {
-    encode_moisture_mm(runoff_m_s * 1000.0 * SECONDS_PER_YEAR)
+    encode_moisture_mm(runoff_m_s * 1000.0 * crate::runoff::SECONDS_PER_YEAR)
 }
 
 #[cfg(test)]

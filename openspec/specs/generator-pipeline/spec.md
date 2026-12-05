@@ -1866,7 +1866,7 @@ Both carves SHALL take an optional runoff weight per cell and a vegetation facto
 
 Verify: A
 Status: active
-Source: ADR 0104 point 3 (amended), ADR 0108, GEN-117, GEN-127, GEN-110
+Source: ADR 0104 point 3 (amended), ADR 0108, GEN-117, GEN-127, GEN-110; its bullet that the stored area channel holds Q is the legacy chain's and the one bake path's plane is the same quantity, coded by GEN-208
 
 Detail: - A routing given weights SHALL start each cell with the area `w dx^2` and share it by the multiple flow direction as before: the area it returns is the discharge `Q = sum(w dA)`, equal to the area for weights of 1; the total at the outlets SHALL be the sum of the weighted areas.
 - The carve's stream-power number SHALL be `k_dt K sqrt(Q) / dx`; a cell below a dry reach SHALL keep the discharge of the wet catchment above it. The area cap of pass 2 applies to `Q`. This amends GEN-110: the stored area channel of a bake with weights holds `round(8 log2(Q / cell area))`, an effective drainage area in cells of reference runoff; a cell whose `Q` is under one cell has code 0 (a desert cell reads as one cell) and a wet cell reads up to `log2(8)` = 3 steps of 8 (24 codes) above its area. Readers of the channel (the wetness driver of GEN-119, `drivers::AREA_LOG2_DRY` and `AREA_LOG2_WET`) read discharge; the channel is keyed through the `rock` byte, so no record of a bake without weights is read as one with them.
@@ -2205,7 +2205,7 @@ Pass 1 SHALL return, with the face's change, the drainage area of the face's own
 
 Verify: A
 Status: active
-Source: owner 2026-11-04 (planner inbox #58.3, M9 plan I5a(c)); GEN-100
+Source: owner 2026-11-04 (planner inbox #58.3, M9 plan I5a(c)); GEN-100; legacy chain: retires with the one bake path (ADR 0135, proposed), whose channels are GEN-208's and STRM-088's
 
 #### Scenario: The area codes
 - **WHEN** pass 1 runs on a synthetic face on 1 and on 2 threads, with and without the area
@@ -2216,7 +2216,7 @@ Pass 2 SHALL return, with the core's change, one byte plane over the core: the d
 
 Verify: A
 Status: active
-Source: owner 2026-11-04 (planner inbox #58.3, M9 plan I5a(c); the one-plane, 1 m form chosen on the sizes); GEN-101
+Source: owner 2026-11-04 (planner inbox #58.3, M9 plan I5a(c); the one-plane, 1 m form chosen on the sizes); GEN-101; legacy chain: retires with the one bake path (ADR 0135, proposed), whose channels are GEN-208's and STRM-088's
 
 Detail: - deposited is the deposition sweep's rise plus thermal's gain, `max(0, z_final - z_thermal) + max(0, z_thermal - ref)`, `ref` the base plus the pass-1 change where it is positive (a raise by uplift or a filled pit is not a deposit);
 - the depth removed is not stored: a reader derives it as `max(0, deposited - change)` with the layer's change at the cell (`removed_depth_m`); it is exact where pass 1 did not raise the cell, short by the raise where it did (15 % of mountain land and 35 % of hills in seed 14's samples), and clipped where the deposited depth is at the code's end (451.6 m); on a cell that only gained material the derived removal is at most half a step of the code plus half a step of the change (0.21 m at 1 m of deposit; the change is stored in steps of 0.25 m), so a rock or scree mask must threshold above that, not at `> 0`;
@@ -2935,12 +2935,12 @@ Verify: A
 Status: active
 Source: Owner 2026-12-05 (S-Erosion-8 D2: deposit, drainage_area, moisture; curvature none; lithology analytic at tile pack), ADR 0135 (proposed; the owner decides the moisture definition and the fill at acceptance), GEN-110, GEN-111, GEN-129, GEN-177
 Detail:
-- the deposited depth of a core cell is the surface after thermal and the deposition sweep minus the surface the incising carve left, clamped at 0, f32 metres; it is read before the pit spreading, the final channel pass and the rim floors, so those stages are not deposit; K7's heights and stored change do not depend on it (the GEN-160 digests hold); GEN-111's definition stays the legacy chain's;
+- the deposited depth of a core cell is the surface after thermal and the deposition sweep minus the surface the incising carve left, clamped at 0, f32 metres; it is read before the pit spreading, the final channel pass and the rim floors, so those stages are not deposit, and a cell they move afterwards keeps a deposit it no longer holds (the erosion depth overstates there); K7 keeps one more f64 window per tile in flight and returns `tile x tile` f32; its heights and stored change do not depend on it (the GEN-160 digests hold); GEN-111's definition stays the legacy chain's;
 - the deposit code is GEN-111's `round(12 sqrt(m))`, 0 to 451.56 m, on the local grid;
-- the drainage area code is `round(6 (log2(area in m2) - 10))` clamped to 0..255, of the regional routing's multiple-flow-direction area on the filled surface with every cell's own area (the runoff weight of GEN-129 is not applied: the plane is the area, not the discharge), one byte a regional cell; 0 is 1,024 m2 or less, a step is a sixth of an octave, and the floor is a format constant for any body (Earth's smallest regional cell is about 2^19 m2, code 56); it replaces GEN-110's code for the new chain;
-- the moisture code is `round(255 runoff / 3,000 mm a year)` clamped, of the runoff the region's hydrology ran with (the climate's m/s times the year of 31,557,600 s), one byte a regional cell; 3,000 mm lies above the runoff at which the hydrology's weight saturates (`WEIGHT_MAX` x `RUNOFF_REF_MM`, 2,400 mm), and a wetter cell reads 255;
+- the drainage area code is `round(6 (log2(area in m2) - 10))` clamped to 0..255, of the area of the regional routing on the filled surface as the one weighted route returns it, the discharge `Q` in m2 of reference runoff that the channels and the lakes were made from (GEN-129; readers read discharge), one byte a regional cell; 0 is 1,024 m2 or less, a step is a sixth of an octave, and the floor is a format constant for any body (Earth's smallest regional cell is about 2^19 m2, code 56); it replaces GEN-110's code for the new chain;
+- the moisture code is `round(255 runoff / 3,000 mm a year)` clamped, of the runoff the region's hydrology ran with (the climate's m/s times `generators::runoff::SECONDS_PER_YEAR`), one byte a regional cell; 3,000 mm lies above the runoff at which the hydrology's weight saturates (`WEIGHT_MAX` x `RUNOFF_REF_MM`, 2,400 mm), and a wetter cell reads 255;
 - the codes are constants of the format (`TILE_CHANNELS_VERSION`) and use `libm`; the planes are the same bytes on any thread count and tile baking order (CON-14, CON-30); the deposit shares K7's tile grid as part of its definition (GEN-182), while the area and moisture planes are functions of the region's window alone and do not depend on the L tiling;
-- the erosion depth is not stored: it is STRM-075's `max(0, deposited - (change + pit))` from the deposit plane and the tile's stored change after the coast fade (GEN-113), with no pit where the commit has no fill plane (`erosion_depth_m`); curvature is not stored; lithology is analytic at tile pack.
+- the erosion depth is not stored: it is STRM-075's `max(0, deposited - (change + pit))` from the deposit plane and the tile's decoded change (kind 13, before the coast fade and before overrides), with no pit where the commit has no fill plane (`erosion_depth_m`); curvature is not stored; lithology is analytic at tile pack.
 
 #### Scenario: The codes
 - **WHEN** an area, a runoff or a depth is coded and decoded

@@ -1,5 +1,5 @@
 //! Tier A, GEN-208, STRM-088, TEST-197 (ADR 0135): the driver channels of the one bake path. A fixture region (the ridge that falls to the sea, a constant runoff) is baked: every L tile has a channel record that the commit names,
-//! the planes hold the codes of the regional fields and K7's deposited depth, the commit without channels keeps its id and its text, a record under another key is refused naming both keys, and `erosion_depth` is the net lowering.
+//! the planes hold the codes of the regional fields and K7's deposited depth, the commit without channels keeps its id and its text, a record under another key is refused naming both keys, and the erosion depth is STRM-075's removal from the deposit and the change.
 
 use std::sync::Arc;
 
@@ -174,12 +174,14 @@ fn the_regional_codes_are_the_regions_own_and_the_same_bytes_on_one_and_eight_th
 
 // spec: GEN-208, STRM-088, TEST-197
 #[test]
-fn the_area_planes_do_not_read_the_runoff_weight_and_the_moisture_planes_do_not_read_it_either() {
-    // The routing the climate's weight enters is the discharge Q (GEN-129); the plane is the drainage area: a weight of 8 over every cell changes neither plane.
+fn the_area_plane_is_the_weighted_routes_discharge_and_the_moisture_plane_does_not_read_the_weight() {
+    // The area plane holds the discharge Q the channels and lakes were made from (GEN-129): a weight of 8 over every cell raises it; a weight of 1 is the area. The moisture is the runoff alone.
     let heavy = |_: Vec3| (RUNOFF, 0.0, 8.0);
     let (a, b) = (region_front(&spec(2), &base, &climate).expect("weight 1"), region_front(&spec(2), &base, &heavy).expect("weight 8"));
-    assert_eq!(a.area_codes, b.area_codes, "the area codes are the same for another runoff weight");
-    assert_eq!(a.moisture_codes, b.moisture_codes);
+    assert_eq!(a.moisture_codes, b.moisture_codes, "the moisture does not read the weight");
+    assert_ne!(a.area_codes, b.area_codes, "the area plane reads the weight");
+    let (wa, wb) = (a.area_codes.iter().map(|&c| u64::from(c)).sum::<u64>(), b.area_codes.iter().map(|&c| u64::from(c)).sum::<u64>());
+    assert!(wb > wa, "a weight over 1 raises the codes ({wa} against {wb})");
     assert!(a.area_codes.iter().any(|&c| c > 30), "the fixture has catchments of some size");
 }
 
