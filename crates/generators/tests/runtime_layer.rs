@@ -2542,7 +2542,7 @@ fn the_default_window_flags_read_the_cells_and_fail_where_a_cell_read_fails() {
     use planet_generators::lake_water::{FLAG_BOWL, FLAG_WATER};
     let n = 98_304usize;
     let lake = SquareLake { cells: n, face: Face(1), i0: 10, j0: 20, i1: 13, j1: 22 };
-    // a window beyond the face's edge and past the lake: water cells carry both flags (a source with no bowl answers the water for the bowl), every other cell is dry
+    // a window over and round the lake: water cells carry both flags (a source with no bowl answers the water for the bowl), every other cell is dry
     let flags = lake.window_flags(Face(1), 8, 18, 8, 7).unwrap();
     for j in 0..7i64 {
         for i in 0..8i64 {

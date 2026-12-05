@@ -8,4 +8,4 @@
 ## Impact
 - Specs: GEN-205 amended (generator-pipeline); TEST-195 added (testing).
 - Code: `generators` (`lake_water`, `erosion`), `cache` (`lake_read`), `app` (`multiregion`).
-- The tile streaming at the owner's pose reaches `view 100%` as the build before #1822 does (measured in the PR).
+- The tile streaming at the owner's pose ends its stall and reaches a stable `view 100%` (about 35 s after `ready`, against 5 s for the build before #1822: measured in the PR); the remaining lag is for a follow-up change.
