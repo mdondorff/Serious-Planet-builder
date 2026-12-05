@@ -1,1 +1,0 @@
-- 2026-12-04 Reconciled `docs/parking.md` (removed landed `look-compare`, `process sweep`, `audit-batch-c`, and `72 open changes` entries; applied the owner's 2026-11-29 `CLAUDE.md` process pointer) and refreshed `README.md`, `docs/README.md`, and `docs/roadmap.md` links (`3F`).

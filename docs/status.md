@@ -3,24 +3,24 @@
 Forward state only (owner, 2026-10-16): open owner items, the current queue's open items, the current unanswered stop report, tracked items and quarantines. History goes to the log (`cargo xtask log`). When a change is archived the coder deletes its queue item's text (the log line is the record); when the architect answers a stop report it deletes it. A Tracked entry has at most 3 lines; a finished one is deleted (ADR 0075). Cap: 15 KB. Earlier states: git history (the M4 and M6 snapshots were deleted in #1683, owner, 2026-11-27). M8 closed 2026-10-30: `docs/archive/M8/M8-report.md`. New requirement IDs, ADR and SPIKE numbers are reserved through the lead (ADR 0120).
 
 ## Waiting for the owner
-- **S-Erosion-7 looks**: E4's re-flight (lanes digest `look-S-Erosion-7-E4.md`, binary planet_main_43ddb635d.exe, dry-run passed 2026-12-05); 11912's dry basins under the lake level: parking or a connected flood rule.
 - **Your flight on the fly1126 stores** (optional; lanes digest `flight-playbook-fly1126-2026-11-27.md`; stores and stills in `C:/DEV/SeriousPlanetData/flights/fly1126/`).
 - **A new global store for the default world, seed 14**: every store on disk is refused by its keys; E1 ran on the in-memory production base (VIEW-069). Its format waits for ADR 0117, which is still proposed.
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-04)
-S-Erosion-6 closed 2026-12-04 (owner; `docs/archive/S-Erosion-6/`, the report there): E1, E2 parked; E3 promoted (e3p, ported in the next sprint); E4 done (#1803, #1817); E5 done (#1808, #1818); S1, S2 done. S-Erosion-7 is open (owner, 2026-12-04): `docs/milestones/S-Erosion-7.md`.
+## Queue (2026-12-05)
+S-Erosion-7 closed 2026-12-05 (owner; `docs/archive/S-Erosion-7/`, the report there): E1 done (#1822, #1842, #1851, #1853), E2 parked, E3 done (#1826), E4 done (#1823, #1832), E5 parked; the #1818 shore regression fixed (#1843). S-Erosion-8 is open (owner, 2026-12-05): `docs/milestones/S-Erosion-8.md`.
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | done 2026-12-05 (#1822, #1842; the owner's look ok except one spot: 11645's bead chain keeps its plain shape, explorer attributes it) | explorer |
-| E2 | parked (E2-record.md, #1839) | explorer |
-| E3 | done 2026-12-05 (#1826). The #1818 shore regression fixed by #1843 (owner's bless 2026-12-05); the owner's shore review: 11912 and 34611 attributed | crusader |
-| E4 | done (#1823); the owner's flight | spikes |
-| E5 | parked 2026-12-05 (E5-record.md, #1848; the owner's flight: round 2 not a clear win) | spikes |
+| E1 | attribute hills' -41 % (SPIKE-153), then the drivers with one global calibration constant, the arid-against-humid test | spikes |
+| E2 | the driver channels (D2) from the region bake; bytes per cell against the 40 GB budget | explorer |
+| E3 | one bake path, after E2 | explorer after E2 |
+| E4 | bowls without holes in the bake (23074, 34611; dry inland `z <= 0` cells) | crusader |
+| E5 | the halo profile, then same-bits cuts to <= +7.5 s | crusader after E4 |
 
 ## Tracked
+- **E1's residual streaming lag** (owner, 2026-12-05): ready-to-stable +14 s at the owner's pose against +5 s before #1822; addressed before O8's 20-minute flight (S-Erosion-8 E5, target <= +7.5 s).
 - **Near-limit `planet-cache` `class_source_store::the_class_source_is_part_of_every_key_and_the_legacy_keys_are_untouched`** (2026-12-03, crusader E5 prepush): 180 s kill under other lanes' load, 82.6 s alone. Each further hit adds to the count, no limit change.
 - **Cut lakes and floating shores on main** (crusader E2, 2026-12-02; the O5 and O6 family; TEST-183): the lake rim read fails main on the 4-region bench (lakes under their level of lakes with a rim, rim cells under, worst depth): alpine 3 of 4, 117, 14.5 m; hills 1 of 1, 168, 46.7 m (the water ends at a straight H1-block edge, ground 105 to 150 m beyond a 150.8 m level); piedmont 2 of 2, 90, 18.9 m; coast 25 of 28, 602, 3.5 m (baked rivers off, the default). Rivers on, with the cells on a K7 channel in brackets: alpine 3 of 4, 122 (34), 14.5 m; hills 1 of 1, 201 (66), 148.4 m; piedmont 2 of 2, 40 (17), 7.4 m; coast 25 of 28, 370 (135), 3.1 m.
 - **S0 depends on the solve window until the window holds the place's catchment** (S-Erosion-4 E2, spikes 2026-12-01): at p3 S0 differs by 501.6 m (tile box, 592 cells) and 20.5 m (M1 window) from a converged one; windows of 1,401 cells or more agree to 0.002 m; GEN-172's window cut is not the cause (off: 501.6 m, 17.6 m). Absolute S0 reads (M1 basin depth) carry it; rows on one window compare. Package: `spikes/s0-window-dependence/results/results.md`; p1 and a fix not measured.

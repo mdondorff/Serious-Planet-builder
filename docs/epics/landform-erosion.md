@@ -17,12 +17,12 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 |---|---|---|---|---|
 | O1 | Rivers-off bakes and the kept base | H1 burns scar valley floors | `--rivers off` default (ADR 0132); base A kept | done (S-Erosion-1) |
 | O2 | 814 m de-faceting: no pyramids or 45-degree valleys | K5's D8 stamps 814 m pyramids and ribs | calibrated facet and angle metrics (TEST-155) pass, relief kept; the owner's look | dropped (infeasible in this epic; main's erosion kept) |
-| O3 | 102 m gullies without pixel steps | K7's D8 cuts 1-cell staircases with levees (frame 24270) | a runtime decode of main's `L` (no re-bake): no 102 m square steps at 400 m-1 km in the owner's flight | in S-Erosion-7 |
-| O4 | 300 km belt variance keeping the base's detail | repetitive, uniform mountains seen from 300 km up | an additive range spine breaks the uniformity, close-up features kept | in S-Erosion-7 |
+| O3 | 102 m gullies without pixel steps | K7's D8 cuts 1-cell staircases with levees (frame 24270) | a runtime decode of main's `L` (no re-bake): no 102 m square steps at 400 m-1 km in the owner's flight | done (S-Erosion-7) |
+| O4 | 300 km belt variance keeping the base's detail | repetitive, uniform mountains seen from 300 km up | an additive range spine breaks the uniformity, close-up features kept | dropped (no clear win; main kept) |
 | O5 | Live-editable lake shores | REND-065's frozen wet mask leaves dug bays dry | a bowl mask to the rim and shore wake-up: islands and bays update live | done (S-Erosion-6) |
-| O6 | Flat dry bowls, rim notches, fake `z <= 0` seas | K5's fill and breach | no inland sub-sea outlet, flat dry lake or sharp rim cut | in S-Erosion-7 |
+| O6 | Flat dry bowls, rim notches, fake `z <= 0` seas | K5's fill and breach | no inland sub-sea outlet, flat dry lake or sharp rim cut | in S-Erosion-8 |
 | O7 | Tight LOD bounds | the 408 m `L` and pin intervals and the `B + L` sum cap gentle ground | no unedited held-back tile on the 4-region flight | done (S-Erosion-6) |
-| O9 | K2 drivers in the production bake; one bake path | K5 runs with `Drivers::default()` in `solve_region` (uniform K, U, runoff); legacy paths hid it | a K1-K8 wiring audit (`region_bake`, `l_writer`, `k7`) finds no silent default; lithology K, uplift U, Budyko runoff, vegetation in `solve_region` within BUDG-016; a tier-A/B test: arid erodes materially less than humid; relief, basin sanity; legacy bake paths and dead switches removed; the owner's flight | open |
+| O9 | K2 drivers in the production bake; one bake path | K5 runs with `Drivers::default()` in `solve_region` (uniform K, U, runoff); legacy paths hid it | a K1-K8 wiring audit (`region_bake`, `l_writer`, `k7`) finds no silent default; lithology K, uplift U, Budyko runoff, vegetation in `solve_region` within BUDG-016; a tier-A/B test: arid erodes materially less than humid; relief, basin sanity; legacy bake paths and dead switches removed; the owner's flight | in S-Erosion-8 |
 | O8 | Store schema, edit model, planet sign-off | disk stores are stale | schema final, edit ADR updated, 12 GB bake, 20-minute flight signed | open |
 
 ## Open tensions and guardrails
@@ -36,4 +36,4 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 - 2026-12-02 | S-Erosion-6 | opened on O3 (runtime upscalers), O7 and O5 (owner)
 - 2026-12-03 | S-Erosion-6 | O2 dropped (infeasible); O3 pick e3p; 12-04: O7, O5 done (owner)
 - 2026-12-04 | S-Erosion-7 | opened on O3 (e3p port, roughness), O6 and O4 (owner)
-- 2026-12-05 | S-Erosion-7 | O4: E5 parked after round 2, main kept; O9 added for S-Erosion-8, before O8's bake (owner, Carbon's draft)
+- 2026-12-05 | S-Erosion-7, 8 | O3 done; O4 dropped; O9 added; S-Erosion-8 on O9, O6 (owner)
