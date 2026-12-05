@@ -9,19 +9,20 @@ Directions:
 - the grid rule first: no grid stage (814 m K5, 102 m K7) carves 1-cell features or locks to D8 angles; detail under 200 m is runtime detail (GEN-109);
 - inland lakes follow shoreline edits live, like the ocean;
 - one R&D lane; looks judged on look-compare sheets and 4-region flights.
-Non-goals (in docs/parking.md): river ribbons and their tuning; tectonics, isostasy, glacial or coastal erosion, DEM-spectrum matching; post-erosion spline rivers and dam re-flooding.
+Non-goals (docs/parking.md): river ribbons; tectonics, isostasy, glacial or coastal erosion, DEM-spectrum matching; spline rivers, dam re-flooding.
 Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes a 20-minute flight with no grid pyramids, pixelated gullies or false held-back tiles.
 
 ## Target outcomes
 | ID | Outcome | Why it matters | Acceptance signal | State |
 |---|---|---|---|---|
-| O1 | Rivers-off bakes and the kept base | H1 burns scar valley floors | `--rivers off` default (lakes on, ADR 0132); base A kept (owner's look, 2026-11-29) | done (S-Erosion-1) |
-| O2 | 814 m de-faceting: no pyramids or 45-degree valleys | the C1 upsampling and K5's diffusion-free D8 stamp 814 m pyramids and ribs | bake-side: C2 upsampling, K5 isotropic diffusion, 2-receiver D-infinity; calibrated facet and angle metrics (TEST-155) pass; 10 km relief within 10 % in the mountains, 0.85-1.15 of main in the lowlands; the owner's look | dropped (infeasible in this epic; main's erosion kept) |
+| O1 | Rivers-off bakes and the kept base | H1 burns scar valley floors | `--rivers off` default (ADR 0132); base A kept | done (S-Erosion-1) |
+| O2 | 814 m de-faceting: no pyramids or 45-degree valleys | K5's D8 stamps 814 m pyramids and ribs | calibrated facet and angle metrics (TEST-155) pass, relief kept; the owner's look | dropped (infeasible in this epic; main's erosion kept) |
 | O3 | 102 m gullies without pixel steps | K7's D8 cuts 1-cell staircases with levees (frame 24270) | a runtime decode of main's `L` (no re-bake): no 102 m square steps at 400 m-1 km in the owner's flight | in S-Erosion-7 |
 | O4 | 300 km belt variance keeping the base's detail | repetitive, uniform mountains seen from 300 km up | an additive range spine breaks the uniformity, close-up features kept | in S-Erosion-7 |
 | O5 | Live-editable lake shores | REND-065's frozen wet mask leaves dug bays dry | a bowl mask to the rim and shore wake-up: islands and bays update live | done (S-Erosion-6) |
 | O6 | Flat dry bowls, rim notches, fake `z <= 0` seas | K5's fill and breach | no inland sub-sea outlet, flat dry lake or sharp rim cut | in S-Erosion-7 |
 | O7 | Tight LOD bounds | the 408 m `L` and pin intervals and the `B + L` sum cap gentle ground | no unedited held-back tile on the 4-region flight | done (S-Erosion-6) |
+| O9 | K2 drivers in the production bake; one bake path | K5 runs with `Drivers::default()` in `solve_region` (uniform K, U, runoff); legacy paths hid it | a K1-K8 wiring audit (`region_bake`, `l_writer`, `k7`) finds no silent default; lithology K, uplift U, Budyko runoff, vegetation in `solve_region` within BUDG-016; a tier-A/B test: arid erodes materially less than humid; relief, basin sanity; legacy bake paths and dead switches removed; the owner's flight | open |
 | O8 | Store schema, edit model, planet sign-off | disk stores are stale | schema final, edit ADR updated, 12 GB bake, 20-minute flight signed | open |
 
 ## Open tensions and guardrails
@@ -29,12 +30,10 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 - O3 judged at 400 m-1 km slant range; viewer frame time unchanged.
 
 ## Sprint steering log
-- 2026-11-28 | draft | from the M-Erosion plan: rivers off, ocean and lakes on; O4 added (owner)
-- 2026-11-28 | S-Erosion-1 | opened on O1 (owner); 11-29: the base (A) kept, E2 parked, ADR 0132 accepted
-- 2026-11-29 | S-Erosion-1 | outcomes re-cut to O1-O8; O1 done: rivers off (#1743) (owner)
-- 2026-11-29 | S-Erosion-2 to 4 | O2 rounds: each E parked (r3b, then r4e lead; the ribs K7's, O3) (owner)
-- 2026-12-01 | S-Erosion-5 | O2 and O3 coupled on B + L; 12-02: E3 parked, nothing ported; O3 next as a runtime decode (owner)
-- 2026-12-02 | S-Erosion-6 | opened on O3 (runtime upscalers on main's bakes), O7 and O5; O3 stays open on a loss (owner)
-- 2026-12-03 | S-Erosion-6 | O2 dropped: infeasible in this epic, main's erosion kept; O3 look pick e3p (owner)
-- 2026-12-04 | S-Erosion-6 | O7 done (#1817); O5 done (#1818); O3 open, e3p to port (owner)
+- 2026-11-28 | draft, S-Erosion-1 | rivers off, ocean and lakes on; O4 added; opened on O1; 11-29: base A kept, ADR 0132 (owner)
+- 2026-11-29 | S-Erosion-1 to 4 | outcomes O1-O8; O1 done (#1743); O2 rounds each parked (owner)
+- 2026-12-01 | S-Erosion-5 | O2 and O3 coupled on B + L: parked; O3 next as a runtime decode (owner)
+- 2026-12-02 | S-Erosion-6 | opened on O3 (runtime upscalers), O7 and O5 (owner)
+- 2026-12-03 | S-Erosion-6 | O2 dropped (infeasible); O3 pick e3p; 12-04: O7, O5 done (owner)
 - 2026-12-04 | S-Erosion-7 | opened on O3 (e3p port, roughness), O6 and O4 (owner)
+- 2026-12-05 | S-Erosion-7 | O4: E5 parked after round 2, main kept; O9 added for S-Erosion-8, before O8's bake (owner, Carbon's draft)
