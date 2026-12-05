@@ -2688,6 +2688,11 @@ pub fn class_inputs_key(def: &WorldDefinition, seed: u64) -> u64 {
     put(seed);
     put(BakeInputs::id());
     put(BakeInputs::climate_id());
+    // SPIKE (S-Erosion-7 E5): the spine switches key the lattices too (0 while off)
+    let spike = planet_generators::classes::spike_identity();
+    if spike != 0 {
+        put(spike);
+    }
     for (path, value) in def.nodes() {
         path.bytes().for_each(|b| put(u64::from(b)));
         format!("{value:?}").bytes().for_each(|b| put(u64::from(b)));

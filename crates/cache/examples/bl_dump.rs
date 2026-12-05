@@ -98,7 +98,9 @@ fn main() {
     let k7 = K7Params::standard(spec.seed, 0.0);
     let surface = |d: Vec3| base(d) + regional(d);
     let (mut done, mut skipped_sea) = (0usize, 0usize);
-    for id in &tiles {
+    // SPIKE (E5): `--no-k7` skips the K7 tiles (final.f32 equals s0.f32): the S0 reads need no K7 and the dump is minutes, not an hour.
+    let no_k7 = a.iter().any(|x| x == "--no-k7");
+    for id in tiles.iter().filter(|_| !no_k7) {
         if !tile_has_land(&grid, *id, &surface, 0.0, 8) {
             skipped_sea += 1;
             continue;

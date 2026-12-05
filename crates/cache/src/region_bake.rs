@@ -399,7 +399,7 @@ pub fn bake_region_progress(
         return Err("the region holds no land tile".into());
     }
     let b = LBake {
-        rim_floors: true,
+        rim_floors: std::env::var_os("PLANET_SPIKE_NO_FLOORS").is_none(), // SPIKE (E4 attribution): floors off by env, never merged
         world,
         res: spec.res,
         spec: l_spec,

@@ -52,6 +52,50 @@ const SHARE_POINTS: usize = 2048;
 const GRADIENT_STEP: f64 = 0.004;
 /// The land depth of the coastal line the Andean arcs follow (GEN-094).
 const COAST_LINE_DEPTH: f64 = 0.10;
+/// SPIKE (S-Erosion-7 E5, spike/belt-spine, never merged). The range spine: a strictly additive term of the base elevation e0, `SPINE_M * core * massif(d)`, where `core` is the belt membership and
+/// `massif` a field in `[0, 1]` of three octaves from the base frequency (32 = 200 km, then 100 and 50 km) shaped by a smoothstep so that massifs stand beside lower ranges. Nothing else changes: the
+/// class decision reads `e_smooth` (unchanged), so the class weights, k and the band's amplitude are today's. Env: `PLANET_SPIKE_SPINE_M` (metres, 0 = off), `PLANET_SPIKE_SPINE_F` (base frequency, 32),
+/// `PLANET_SPIKE_SPINE_LO` and `_HI` (the smoothstep edges, 0.35 and 0.75).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpineParams {
+    pub amp_m: f64,
+    pub freq: f64,
+    pub lo: f64,
+    pub hi: f64,
+}
+
+fn spine_params() -> SpineParams {
+    static P: std::sync::OnceLock<SpineParams> = std::sync::OnceLock::new();
+    *P.get_or_init(|| {
+        let get = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
+        SpineParams { amp_m: get("PLANET_SPIKE_SPINE_M", 0.0), freq: get("PLANET_SPIKE_SPINE_F", 32.0), lo: get("PLANET_SPIKE_SPINE_LO", 0.35), hi: get("PLANET_SPIKE_SPINE_HI", 0.75) }
+    })
+}
+
+/// The identity word of the spike switches: 0 while the spine is off (no key moves), a hash of the values while on. The region identity mixes it in, so a commit baked with other values reads `stale`.
+pub fn spike_identity() -> u64 {
+    let p = spine_params();
+    if p.amp_m == 0.0 {
+        return 0;
+    }
+    let mut h = 0x9e37_79b9_7f4a_7c15u64;
+    for v in [p.amp_m, p.freq, p.lo, p.hi] {
+        h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h | 1
+}
+
+const LAYER_SPINE: u64 = 0x474c_00e5;
+
+/// The spine's height in metres at `d` for the belt membership `core`.
+fn spine_m(seed: u64, d: Vec3, core: f64) -> f64 {
+    let p = spine_params();
+    if p.amp_m == 0.0 || core <= 0.0 {
+        return 0.0;
+    }
+    p.amp_m * core * smoothstep(p.lo, p.hi, 0.5 + 0.5 * fbm(seed, LAYER_SPINE, d, p.freq, 3))
+}
+
 /// The belt term's amplitude in metres (GEN-096; 5500 m in the first start values, raised because the belts are now cut into segments of lower height).
 const BELT_AMPLITUDE_M: f64 = 7800.0;
 /// The plateau field's uplift in metres (GEN-096).
@@ -538,7 +582,8 @@ impl ClassSource {
             + BELT_AMPLITUDE_M * terms.core * (0.5 + 0.5 * ridge)
             + 2000.0 * terms.back_arc
             + 200.0 * terms.old_margin.max(0.5 * terms.flank)
-            + PLATEAU_UPLIFT_M * terms.plateau_field)
+            + PLATEAU_UPLIFT_M * terms.plateau_field
+            + spine_m(self.seed, d, terms.core))
             .clamp(MIN_ELEVATION_M, MAX_ELEVATION_M);
         let rolling = smoothstep(0.45, 0.6, 0.5 + 0.5 * fbm(self.seed, LAYER_ROLLING, d, 3.0, 3));
         // The class decision reads the base elevation without the ridge term's fine structure, so that the weights change gently (GEN-097's step limit).
