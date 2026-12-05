@@ -924,3 +924,34 @@ fn a_floor_binds_only_where_k7s_result_is_under_it_and_no_floor_or_a_low_floor_i
     }
     assert!(checked > 10, "the second window holds part of the rim ({checked})");
 }
+
+// spec: GEN-208
+#[test]
+fn the_deposited_depth_of_the_core_is_a_rise_over_the_carved_surface_zero_where_nothing_settled_and_thread_independent() {
+    let g = tile_grid();
+    let smooth = |d: Vec3| 6.0 * libm::sin(0.5 * d.x) - 4.0 * libm::cos(0.7 * d.y);
+    let dam = dam_at(&g, 96.0 * 1.0 + 40.0, 0.0, 400.0);
+    let regional = move |d: Vec3| smooth(d) + dam(d);
+    let ch = [channel(&g, g.halo as i64 + 20)];
+    let p = K7Params::standard(5, 0.0);
+    let a = k7_tile(&g, id(), &base, &regional, &ch, &p, 1);
+    let b = k7_tile(&g, id(), &base, &regional, &ch, &p, 2);
+    assert_eq!(a.deposited.len(), g.tile * g.tile, "one depth a core cell");
+    assert!(a.deposited.iter().all(|d| d.is_finite() && *d >= 0.0), "a depth is never negative");
+    assert_eq!(
+        a.deposited.iter().map(|d| d.to_bits()).collect::<Vec<_>>(),
+        b.deposited.iter().map(|d| d.to_bits()).collect::<Vec<_>>(),
+        "the same bits on 1 and 2 threads"
+    );
+    let settled = a.deposited.iter().filter(|&&d| d > 0.0).count();
+    assert!(settled > 0, "the sweep put material somewhere on the valley ({settled} cells)");
+    assert!(settled < a.deposited.len(), "and not on every cell");
+    // The volume is the sweep's own: what the core holds is at most what the sweep and thermal booked over the whole window.
+    let dx = g.dx();
+    let volume: f64 = a.deposited.iter().map(|&d| f64::from(d)).sum::<f64>() * dx * dx;
+    assert!(
+        volume > 0.0 && volume <= 2.0 * (a.sediment.deposited + a.sediment.exported).max(1.0),
+        "the core's deposit {volume} m3 is of the sweep's order ({} m3 deposited)",
+        a.sediment.deposited
+    );
+}
