@@ -849,9 +849,7 @@ impl ErosionField<'_> {
                                 let core = halo.wet_core(self.key_inputs(), face.0, (bi + di) as i32, (bj + dj) as i32, &mut || {
                                     self.halo_wet_core(halo, face, n, bi + di, bj + dj)
                                 });
-                                if core.is_none() {
-                                    return None;
-                                }
+                                core.as_ref()?;
                                 cores.push(core);
                             }
                         }
