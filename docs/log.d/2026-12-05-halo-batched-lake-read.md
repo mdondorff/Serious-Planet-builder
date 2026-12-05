@@ -1,1 +1,0 @@
-- 2026-12-05 S-Erosion-7 E1: the halo reads the baked lakes a window at a time (`LakeMaskSource::window_flags`, one lock a tile; GEN-205, TEST-195): the tile-streaming stall of #1822 (view 0 %, lag 8.11 at the owner's pose) is gone and the view reaches a stable 100 % about 35 s after ready (5 s before #1822; the residual is a follow-up change); same bits, no version bump.

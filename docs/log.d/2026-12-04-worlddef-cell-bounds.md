@@ -1,1 +1,0 @@
-- 2026-12-04 Added per-cell and hierarchical quadtree height-delta bound aggregates (`CellBound`, `summary_bound`, `layer_bound`, `cap_bound`, `tile_bound`) in `crates/world-def` (`WDEF-020`, `TEST-193`, `1D-1` / `SPIKE-29`).
