@@ -10,5 +10,6 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | Id | Title | Status | Results |
 |---|---|---|---|
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
+| SPIKE-151 | S-Erosion-7 E5: an additive 50-200 km range spine for the belts' 300 km look | open (round 1 run 2026-12-05: both safety bars pass at 1200 m and 2400 m; the look is with the lead and the owner; round 2 only if round 1 reads too uniform from 300 km) | `spikes/belt-spine/results/results.md`, `round1.md`; branch `spike/belt-spine` |
 
 Every exploration gets a `SPIKE-NN` entry.

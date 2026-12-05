@@ -1,0 +1,4 @@
+seed 14, res 1024 (9.77 km a cell at a face centre), belt cells (B >= 1500 m) 125222 of 731682 land cells in the interior of the faces, anomaly std 486.1 m, synthetic 0 m
+autocorrelation of the belt anomaly (x and y lags): 0 km 1.000; 100 km 0.581; 200 km 0.178; 300 km -0.072; 400 km -0.124; 500 km -0.112; 600 km -0.064
+the 300 km bump: mean over 260-340 km -0.062 (max -0.012) against the neighbours' mean 0.038 (150-230 km 0.200, 370-450 km -0.125): bump -0.099
+exit 0
