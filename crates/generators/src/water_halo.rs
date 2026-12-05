@@ -23,7 +23,7 @@ pub const HALO_SEARCH_CELLS: i64 = 6;
 /// Cells a side of the blocks the weights are made and kept in.
 pub const BLOCK_CELLS: i64 = 32;
 /// The version of the halo's rules (the wet test, the distances, the blocks): it enters the keys of every field that reads it.
-pub const WATER_HALO_VERSION: u32 = 2;
+pub const WATER_HALO_VERSION: u32 = 3;
 /// The most blocks a shard of the memo keeps before it starts over.
 const SHARD_BLOCKS: usize = 96;
 const SHARDS: usize = 32;

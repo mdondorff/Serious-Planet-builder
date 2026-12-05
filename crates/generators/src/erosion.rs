@@ -922,7 +922,15 @@ impl ErosionField<'_> {
             }
             for dj in -1..=1i64 {
                 for di in -1..=1i64 {
-                    match lakes.bowl_at(lf, ci + di, cj + dj) {
+                    // a neighbour beyond the face's edge is the cell of the neighbouring face its centre lies on (a rim cell across a cube edge is wet too)
+                    let (nf, ni, nj) = if (0..m).contains(&(ci + di)) && (0..m).contains(&(cj + dj)) {
+                        (lf, ci + di, cj + dj)
+                    } else {
+                        let d = Self::halo_point(face, n, 2 * (i + di) + 1, 2 * (j + dj) + 1);
+                        let (f2, s2, t2) = planet_core::cube::direction_to_face(&TangentWarp, d);
+                        (f2, cell(s2), cell(t2))
+                    };
+                    match lakes.bowl_at(nf, ni, nj) {
                         Ok(Some(_)) => return Some(true),
                         Ok(None) => {}
                         Err(e) => {
