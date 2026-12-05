@@ -3,6 +3,7 @@
 Forward state only (owner, 2026-10-16): open owner items, the current queue's open items, the current unanswered stop report, tracked items and quarantines. History goes to the log (`cargo xtask log`). When a change is archived the coder deletes its queue item's text (the log line is the record); when the architect answers a stop report it deletes it. A Tracked entry has at most 3 lines; a finished one is deleted (ADR 0075). Cap: 15 KB. Earlier states: git history (the M4 and M6 snapshots were deleted in #1683, owner, 2026-11-27). M8 closed 2026-10-30: `docs/archive/M8/M8-report.md`. New requirement IDs, ADR and SPIKE numbers are reserved through the lead (ADR 0120).
 
 ## Waiting for the owner
+- **`/bless` of `water_class_lake_mask_stripes`** (dx12 WARP, vulkan-llvmpipe): back to its pre-#1818 file with the #1818 regression fix (#1843); golden-review escalates the water class; #1843 merges after it.
 - **S-Erosion-7 looks**: E4's flight (lanes digest `look-S-Erosion-7-E4.md`, dry-run passed 2026-12-04); E3's replay of frame-25415 (`look-S-Erosion-7-e3-shore/fix/`); ADR 0133 (E1, #1822) after its challenge fixes.
 - **Your flight on the fly1126 stores** (optional; lanes digest `flight-playbook-fly1126-2026-11-27.md`; stores and stills in `C:/DEV/SeriousPlanetData/flights/fly1126/`).
 - **A new global store for the default world, seed 14**: every store on disk is refused by its keys; E1 ran on the in-memory production base (VIEW-069). Its format waits for ADR 0117, which is still proposed.
@@ -15,7 +16,7 @@ S-Erosion-6 closed 2026-12-04 (owner; `docs/archive/S-Erosion-6/`, the report th
 | Exit | Step | Lane |
 |---|---|---|
 | E1 | done (#1822, ADR 0133 accepted); the owner's replay of the e3p poses on the next flight binary | explorer |
-| E2 | parked after round 1 (SPIKE-150, #1835); the E2 record for the sprint file | explorer |
+| E2 | parked (E2-record.md, #1839) | explorer |
 | E3 | done 2026-12-05 (#1826; the owner's look: the culling is correct). The #1818 shore regression: fix PR 1 (sea-level tint, full bowl), then the owner's shore replay | crusader |
 | E4 | done (#1823); the owner's flight | spikes |
 | E5 | round 1: the additive range spine (D2 = look only) | spikes |
