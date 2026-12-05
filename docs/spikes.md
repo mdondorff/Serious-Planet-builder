@@ -10,5 +10,6 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | Id | Title | Status | Results |
 |---|---|---|---|
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
+| SPIKE-150 | O3 roughness pass over E1's smoothed read (S-Erosion-7 E2, mode P) | closed 2026-12-05: parked after round 1 (the lever passes D1's bars at 8 m but reads weak, a ripple at 16 m; E1 stays as it is; the reopen note is in the results) | `spikes/o3-roughness/results/results.md`; branch `spike/o3-roughness` |
 
 Every exploration gets a `SPIKE-NN` entry.
