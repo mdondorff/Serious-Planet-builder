@@ -2764,7 +2764,7 @@ Tier-A tests SHALL cover the bowl from the bake to the commit's reader (GEN-163,
 
 Verify: A
 Status: active
-Source: Lead 2026-12-02 (S-Erosion-6 E5), lead 2026-12-03 (E5 follow-up: the render reads the live flood, TEST-187), GEN-163, GEN-167, STRM-081, TEST-183
+Source: Lead 2026-12-02 (S-Erosion-6 E5), lead 2026-12-03 (E5 follow-up: the render reads the live flood, TEST-187), lead 2026-12-05 (the regression of #1818: the bowl is served again, TEST-194), GEN-163, GEN-167, STRM-081, TEST-183
 Detail:
 - tier A: the CPU water field answers a source's cells under the live surface: a dug bay is wet, a raised island dry, ground under the level outside the source is not the lake's, and with no surface the baked water; the bowl of a tile is the footprint of the lake's water, ring and basin H1 cells, the tiles of a partition agree, the wet cells lie in it; the section with a bowl round-trips and is refused when a wet cell is outside it or it is not canonical; the producer lists the basin cells that are not water with the lake's index; a commit answers `bowl_at` with the water and the dry basin cells and `lake_at` as before, and a commit without a bowl answers the water for the bowl
 - the shore margin (owner, 2026-12-02): the bowl reaches 8 cells (one H1 cell) past the label over dry cells at or above the level; a rim notch under the level beyond the label stays out of the bowl and dry; the margin is the same in every tile of a partition
@@ -2801,7 +2801,7 @@ Tier-A tests SHALL cover the live flood (GEN-204) on synthetic lakes and the ter
 
 Verify: A, C
 Status: active
-Source: Lead 2026-12-03 (E5 follow-up; the owner's frames 4604, 11912, 19035), REND-065, REND-070, GEN-204, TEST-185
+Source: Lead 2026-12-03 (E5 follow-up; the owner's frames 4604, 11912, 19035), lead 2026-12-05 (the regression of #1818), REND-065, REND-070, GEN-204, TEST-185
 Detail:
 - tier A, the flood: a bay dug into the bank floods from the lake's edge through the edited cells and an unedited notch beside it stays dry; a pit the lake does not reach stays dry, and so does ground the edit left above the level; the flood is the same for the discs in any order and covers a face dug everywhere; a flood stops at its caps and says so; a bay dug across the edge of a face floods on the neighbouring face; a lower lake does not keep a higher one from flooding a channel above its own level; `LiveLakes` serves the baked water, the flood and the bowl whole, counts the changes of the flood, and drops it with the edit
 - tier A, the plan (`water_lake`): a lake node over the source is planned where no sample is baked wet and its mask is the source's cells; an edit makes the plan forget the named tiles only; the liquid of the source is the sea's

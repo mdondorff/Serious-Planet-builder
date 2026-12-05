@@ -21,7 +21,7 @@ Evidence (S6 bench, every candidate built on #1818's code, reference = #1817 `3c
 - Limits: the bowl is read whole, so basin cells whose live surface is under the level and no edit touched draw water (the pockets above).
 
 Expected golden changes:
-- water_class_lake_mask_stripes: the class view of a lake node whose mask is wet on stripes; the ground tint is the sea's rule again, so the terrain pixels beside the water return to the picture of #1817 (REND-070; the dx12 WARP and vulkan-llvmpipe goldens change back to their `3c70983f1` files; the RTX golden was never changed)
+- water_class_lake_mask_stripes: the class view of a lake node whose mask is wet on stripes; the ground tint is the sea's rule again, so the terrain pixels beside the water return to the picture of #1817 (REND-070; the dx12 WARP and vulkan-llvmpipe goldens change back to their `3c70983f1` files; the RTX golden was never changed; the water class escalates to the owner's `/bless` under ADR 0017 and ADR 0096: drift from the anchor `d5492373c`)
 
 Bound tests:
 - water_class_lake_mask_stripes: a_lake_node_draws_its_water_only_where_its_mask_is_wet, the_ground_tint_is_the_sea_levels_whatever_the_water_pass_draws_so_a_mask_edge_cuts_no_tint

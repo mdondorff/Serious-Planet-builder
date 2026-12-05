@@ -3202,6 +3202,7 @@ mod one_shot_tests {
         // The water module declares the record and the lake mask read itself (the water pass reads them; the terrain shader does not).
         let water = crate::water::water_compact_source(32, false);
         assert_eq!(water.matches("var<storage, read> water_nodes").count(), 1);
+        assert_eq!(water.matches("struct WaterNodeRec").count(), 1);
         assert_eq!(water.matches("fn lake_mask_at(").count(), 1);
     }
 
