@@ -38,8 +38,8 @@ pub const REGION_TILE: usize = 256;
 /// K5's catchments in flight, as a share of the region's cells that are not outlets (GEN-192 holds the value).
 pub const INFLIGHT_SHARE: f64 = 0.06;
 
-/// Version of the region bake's own glue (`solve_region` and `region_front`: the carve settings of the regional solve, the outlets, the climate's casts, the local-cell mapping, the land-tile test): part of a region commit's identity (`region_inputs_id`, WDEF-019). Raise it with any change of that code that moves a result. History: 1 = as the S-Erosion-1 sprint found it.
-pub const REGION_FRONT_VERSION: u32 = 1;
+/// Version of the region bake's own glue (`solve_region` and `region_front`: the carve settings of the regional solve, the outlets, the climate's casts, the local-cell mapping, the land-tile test): part of a region commit's identity (`region_inputs_id`, WDEF-019). Raise it with any change of that code that moves a result. History: 1 = as the S-Erosion-1 sprint found it; 2 = the front makes the codes of the regional area and moisture and the bake writes the tiles' channel records (GEN-208, STRM-088): a commit baked before is not this build's.
+pub const REGION_FRONT_VERSION: u32 = 2;
 
 /// The word a spec without rivers adds to its identity ("norivers" in ASCII).
 const NO_RIVERS_WORD: u64 = 0x6e6f_7269_7665_7273;
