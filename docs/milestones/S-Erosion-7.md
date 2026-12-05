@@ -1,7 +1,7 @@
 # S-Erosion-7: e3p on main, sound bowls, no belt repeat, clean lake shores
 Status: active (owner, 2026-12-04)
 Opened: 2026-12-04   Closes by: 2026-12-11   Owner look: 2026-12-10   R&D lane: explorer
-Objective: main reads `L` without 102 m steps (e3p, S-Erosion-6 D3) plus one bounded roughness pass, bowls and rims are sound at their source, the mountains seen from 300 km up are less uniform, and lake shores have no node sawtooth; then only O8 is left.
+Objective: main reads `L` without 102 m steps (e3p) plus one bounded roughness pass, bowls and rims are sound at their source, the mountains seen from 300 km up are less uniform, and lake shores have no node sawtooth; then only O8 is left.
 Out of scope:
 - O8 (store schema, edit model, 12 GB bake, 20-minute flight, the `--rivers` switch removal); rivers;
 - a K7 re-carve for O3 (S-Erosion-6 D3); a learned read (S-Erosion-6 E2 parked).
@@ -9,7 +9,7 @@ Out of scope:
 | # | Item | Mode | Done when | Gate | Park | Lane | State | Result |
 |---|---|---|---|---|---|---|---|---|
 | E1 | [landform-erosion O3] e3p's smoothed read to main | X | an OpenSpec change: the 4-cell B-spline read of `L` with the pin kept (GEN-187, GEN-188 amended), its margin in GEN-203's tight paths, the per-tile water halo (with #1818's live flood); e3p's 6 m creases stay off main (E2 replaces them) | func: S-Erosion-6 D1 bars 1-4, 6 on main; look: replay of the owner's e3p poses | lane-days 3 -> carried | explorer | look-pending | #1822 |
-| E2 | [landform-erosion O3] One bounded roughness pass | P | on a spike over E1: 30-180 m roughness on steep hard ground from lithology, climate and `B + L_smooth` steering, 0 on floors and water | func: D1; look: flight at 400 m-1 km | rounds 1 -> park, keep E1 | explorer | open | - |
+| E2 | [landform-erosion O3] One bounded roughness pass | P | on a spike over E1: 30-180 m roughness on steep hard ground from lithology, climate and `B + L_smooth` steering, 0 on floors and water | func: D1; look: flight at 400 m-1 km | rounds 1 -> park, keep E1 | explorer | parked E2-record.md | - |
 | E3 | Lake shores: water over masked ground | X | water is drawn over all masked ground below the lake level (frame-25415: the band more than 5 m under the level in the wet mask draws no water; find the discard and fix it), REND-071; the 600-700 m wedges attributed to their layer | func: a tier-C test of water over deep masked ground near a shore (TEST-188); look: replay of frame-25415 | lane-days 2 -> carried | crusader | done 2026-12-05 | #1826; look ok (owner) |
 | E4 | [landform-erosion O6] Bowls and rims | X | day 1: attribute TEST-183's rim cells under the level (K5's fill and breach, K7's carve after `lakes_from_hydro`, the H1 -> L resampling); then the fix at that stage: no flat dry bowl, no sub-level rim notch, no inland `z <= 0` sea; one bench re-bake | num: TEST-183 rims under the level 0 or listed, 10 km relief within 5 % of main; look: flight | lane-days 3 -> carried | spikes | look-pending | #1823 |
 | E5 | [landform-erosion O4] 300 km belt variance | P | on a spike, apart from E4's re-bake: a strictly additive range spine (no scaling down of detail under 25 km) that makes the mountains less uniform seen from 300 km up | func: D2; look: `sheet-top300`, `flank7`, a 15-40 km oblique, flight | round 2 last; no clear win or the rest closes first -> park, keep today's | spikes | running | - |
