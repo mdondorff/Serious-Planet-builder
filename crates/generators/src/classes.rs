@@ -62,24 +62,28 @@ pub struct SpineParams {
     pub freq: f64,
     pub lo: f64,
     pub hi: f64,
+    /// Round 2: the basin term in metres (0 = off): `- dn_m * core * (1 - smoothstep(dn_lo, dn_hi, field))`, a gentle lowering where the massif field is low (calmer passes and basins); additive, detail untouched.
+    pub dn_m: f64,
+    pub dn_lo: f64,
+    pub dn_hi: f64,
 }
 
 fn spine_params() -> SpineParams {
     static P: std::sync::OnceLock<SpineParams> = std::sync::OnceLock::new();
     *P.get_or_init(|| {
         let get = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
-        SpineParams { amp_m: get("PLANET_SPIKE_SPINE_M", 0.0), freq: get("PLANET_SPIKE_SPINE_F", 32.0), lo: get("PLANET_SPIKE_SPINE_LO", 0.35), hi: get("PLANET_SPIKE_SPINE_HI", 0.75) }
+        SpineParams { amp_m: get("PLANET_SPIKE_SPINE_M", 0.0), freq: get("PLANET_SPIKE_SPINE_F", 32.0), lo: get("PLANET_SPIKE_SPINE_LO", 0.35), hi: get("PLANET_SPIKE_SPINE_HI", 0.75), dn_m: get("PLANET_SPIKE_SPINE_DN", 0.0), dn_lo: get("PLANET_SPIKE_SPINE_DN_LO", 0.30), dn_hi: get("PLANET_SPIKE_SPINE_DN_HI", 0.55) }
     })
 }
 
 /// The identity word of the spike switches: 0 while the spine is off (no key moves), a hash of the values while on. The region identity mixes it in, so a commit baked with other values reads `stale`.
 pub fn spike_identity() -> u64 {
     let p = spine_params();
-    if p.amp_m == 0.0 {
+    if p.amp_m == 0.0 && p.dn_m == 0.0 {
         return 0;
     }
     let mut h = 0x9e37_79b9_7f4a_7c15u64;
-    for v in [p.amp_m, p.freq, p.lo, p.hi] {
+    for v in [p.amp_m, p.freq, p.lo, p.hi, p.dn_m, p.dn_lo, p.dn_hi] {
         h = (h ^ v.to_bits()).wrapping_mul(0x0000_0100_0000_01b3);
     }
     h | 1
@@ -90,10 +94,11 @@ const LAYER_SPINE: u64 = 0x474c_00e5;
 /// The spine's height in metres at `d` for the belt membership `core`.
 fn spine_m(seed: u64, d: Vec3, core: f64) -> f64 {
     let p = spine_params();
-    if p.amp_m == 0.0 || core <= 0.0 {
+    if (p.amp_m == 0.0 && p.dn_m == 0.0) || core <= 0.0 {
         return 0.0;
     }
-    p.amp_m * core * smoothstep(p.lo, p.hi, 0.5 + 0.5 * fbm(seed, LAYER_SPINE, d, p.freq, 3))
+    let field = 0.5 + 0.5 * fbm(seed, LAYER_SPINE, d, p.freq, 3);
+    p.amp_m * core * smoothstep(p.lo, p.hi, field) - p.dn_m * core * (1.0 - smoothstep(p.dn_lo, p.dn_hi, field))
 }
 
 /// The belt term's amplitude in metres (GEN-096; 5500 m in the first start values, raised because the belts are now cut into segments of lower height).
