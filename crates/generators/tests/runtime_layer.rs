@@ -2258,7 +2258,7 @@ fn a_cliff_coast_never_draws_smoothed_ground_under_the_sea() {
                 }
             }
             eprintln!("GEN-205 cliff coast, land {} m and sea side {} m above the base: {wet} wet pixels by a direct read, {off} with a halo weight over 0", 150.0 + land_m, 150.0 + sea_m);
-            assert!(wet > 20, "the wall has water to read ({wet} wet pixels, land {land_m}, wall at {wall_i})");
+            assert!(wet > 100, "the wall has water to read ({wet} wet pixels, land {land_m}, wall at {wall_i})");
             assert_eq!(off, 0, "wall at {wall_i}, land {land_m}, sea side {sea_m}: {off} of {wet} wet pixels draw smoothed ground");
             assert!(smooth.error().is_none());
         }
