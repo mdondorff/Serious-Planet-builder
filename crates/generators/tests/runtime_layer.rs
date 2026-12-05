@@ -2416,7 +2416,7 @@ fn a_block_within_7_cells_of_a_face_edge_is_made_in_full_and_the_weight_is_skipp
 
 // spec: GEN-205, GEN-206, TEST-189
 #[test]
-fn the_rim_of_a_bowl_across_a_cube_edge_is_wet_so_the_zero_zone_is_as_wide_on_both_sides() {
+fn the_rim_of_a_bowl_across_a_cube_edge_is_wet_so_the_zero_zone_reaches_3_cells_across_it() {
     let n = 98_304i64;
     let g = grid();
     let src = GridSource(&g);
