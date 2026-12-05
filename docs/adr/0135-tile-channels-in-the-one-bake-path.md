@@ -20,7 +20,7 @@ Fill (decided by the owner at acceptance):
 | Option | Effect | Cost |
 |---|---|---|
 | (a) K7's pits are filled into L by the region bake | no plane; L holds the filled look; GEN-120 amended; a window cannot know a basin wider than its halo, so the fill is a region-level flood of the stitched tiles | L's relief in basins is lost for good; kind 13 bytes change |
-| (b) a fill plane in kind 21 (u16, 0.25 m codes, GEN-120's code), the reader adds it back (recommended) | the owner's accepted behaviour (ADR 0101) holds on region-bake commits; L keeps the pits | a plane mostly zero (1.05 % of alpine land cells; bytes not measured); `CommitLayer` gains the add-back; the producer is a region-level flood of the final heights |
+| (b) a fill plane in kind 21 (u16, 0.25 m codes, GEN-120's code), the reader adds it back (recommended) | the owner's accepted behaviour (ADR 0101) holds on region-bake commits; L keeps the pits | a plane mostly zero: probe on the four bench regions (a region-level flood of the stitched final heights, 0.25 m codes) 0.011 to 0.048 B a land cell, 0.16 (coast) to 0.68 GB (piedmont) at Earth, 0.39 GB for the four together; cells filled 0.9 to 3.5 % of land (all cells under a spill level, not only the pit bottoms of crusader's count); `CommitLayer` gains the add-back; the producer is a region-level flood of the final heights |
 | (c) the pits stay open | nothing stored | dry holes up to 177 m deep unless a lake or playa reading covers them (E4's) |
 
 Moisture (decided by the owner at acceptance; the draft assumes the recommendation):
