@@ -8,8 +8,8 @@ Evaluation (quantitative): detail under 25 km within 10 % of main (2, 5, 10 km r
 Evaluation (visual): `sheet-top300` (nadir, 300 km above -37.343, -162.421) and `flank7` of the S-Erosion-1 E3 compare poses, main against each round, through `cargo xtask look-compare`.
 Falsifier: a safety bar fails at every amplitude tried, or the sheets show no difference from main at 300 km.
 Code location: branch `spike/belt-spine` (the spine switch `PLANET_SPIKE_SPINE_M` in `crates/generators/src/classes.rs`, `bl_dump --no-k7`, `belt_repeat`; throwaway, never merged).
-Finding (round 1, 1200 m and 2400 m): both safety bars pass (largest detail change +3.2 %; M1 closed basins 22.31 % and 20.13 % against 23.97 %, p95 depth 476 and 470 m against 499 m); the 5 km CV does not move (0.136 / 0.136 / 0.143); at 300 km the alpine box reads the same as main and the differences are broad tonal shifts, mostly in the coarse surround (my reading, `round1.md`).
-Decision: continue: the lead and the owner read the sheets; round 2 (the spine plus a gentle upward / basin relief contrast) only if round 1 still reads too uniform from 300 km.
+Round 1 so far (the spike is open; no closing Finding yet; 1200 m and 2400 m): both safety bars pass (largest detail change +3.2 %; M1 closed basins 22.31 % and 20.13 % against 23.97 %, p95 depth 476 and 470 m against 499 m); the 5 km CV does not move (0.136 / 0.136 / 0.143); at 300 km the alpine box reads the same as main and the differences are broad tonal shifts, mostly in the coarse surround (my reading, `round1.md`).
+Next (the lead signs a Decision when the spike closes): the lead and the owner read the sheets; round 2 (the spine plus a gentle upward / basin relief contrast) only if round 1 still reads too uniform from 300 km.
 
 # S-Erosion-7 E5 (O4, belt variance): the 300 km repetition read on main, a calibrated null (spikes lane, 2026-12-04)
 Status: the 300 km read of the epic's item was a misreading (held 2026-12-04 15:30); the owner restated D2 as look only (2026-12-04 18:22) and round 1 of the additive spine was run: `round1.md`.
