@@ -298,11 +298,11 @@ mod tests {
         let n = 140i32;
         assert!(n * n > CARVE_BLOCKS as i32, "the keys overfill the memo");
         let mut made = [0u32; 2];
-        for pass in 0..2 {
+        for (pass, count) in made.iter_mut().enumerate() {
             for bi in 0..n {
                 for bj in 0..n {
                     let got = halo.block_carve(3, 1, bi, bj, &mut || {
-                        made[pass] += 1;
+                        *count += 1;
                         carve(bi, bj)
                     });
                     assert_eq!(got.to_bits(), carve(bi, bj).to_bits(), "pass {pass}, block ({bi}, {bj})");
