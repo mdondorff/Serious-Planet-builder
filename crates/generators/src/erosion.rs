@@ -1062,7 +1062,19 @@ impl ErosionField<'_> {
         // the estimate cannot rule the cell out: the second test reads the ground itself (GEN-205): the plain surface at the five points, which is the estimate at the centre (the pinned detail is 0 at a
         // layer cell centre) and the estimate plus the pinned detail at a corner, read only where the corner's estimate lies within the margin
         let slack = HALO_EXACT_SLACK * margin;
-        if c.estimate <= *sea + slack {
+        // the surface at the centre is the estimate where the layer reads the cell centre alone; within the cross-fade of a cube edge the pinned detail is not 0 there, and the surface is read
+        let centre_surface = if i < 3 || j < 3 || i >= n - 3 || j >= n - 3 {
+            *block
+                .exact
+                .entry((2 * i + 1, 2 * j + 1))
+                .or_insert_with(|| self.plain_surface_at(Self::halo_point(face, n, 2 * i + 1, 2 * j + 1)))
+        } else {
+            c.estimate
+        };
+        if !centre_surface.is_finite() {
+            return None;
+        }
+        if centre_surface <= *sea + slack {
             return Some(true);
         }
         for (du, dv) in [(0, 0), (2, 0), (0, 2), (2, 2)] {

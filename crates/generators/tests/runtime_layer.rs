@@ -2207,56 +2207,61 @@ fn a_cliff_coast_never_draws_smoothed_ground_under_the_sea() {
     // is not the plain height must be 0. Walls of 100 and 20 m and one with a land side only just above the sea are read too (a smaller step is the harder case for a margin).
     let g = grid();
     let inner = GridSource(&g);
-    let wall_i = 49_152usize;
-    for (land_m, sea_m) in [
-        (150.0f64, -200.0f64),
-        (-50.0, -200.0),
-        (-120.0, -200.0),
-        (-125.0, -200.0),
-        (-130.0, -200.0),
-        (-135.0, -200.0),
-        (-138.0, -200.0),
-        (-140.0, -200.0),
-        (-145.0, -200.0),
-    ] {
-        // base 150 m, sea 0: ground 150 + land_m on the land side, 150 + sea_m on the sea side
-        let src = Plain(&inner, 150.0);
-        let layer = Arc::new(
-            ErosionLayer::new(Arc::new(WallProduction {
-                grid: TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R },
-                wall_i,
-                land_m,
-                sea_m,
-                held: Default::default(),
-            }))
-            .unwrap(),
-        );
-        let smooth = plain(&src, true).with_layer(layer.clone(), 0.0).unwrap();
-        let raw = plain(&src, true).with_layer(layer, 0.0).unwrap().with_plain_read();
-        let (mut wet, mut off) = (0usize, 0usize);
-        for jj in [30_000i64, 30_017, 30_033] {
-            for k in -48..=48 {
-                for sub in 0..8 {
-                    // quarter-cell steps across the wall (a pixel every 25 m), on the layer's cell columns
-                    let x = wall_i as f64 + f64::from(k) * 0.5 + f64::from(sub) * 0.0625 - 0.5;
-                    let d = face_to_direction(
-                        &TangentWarp,
-                        Face(1),
-                        2.0 * (x + 0.5) / 98_304.0 - 1.0,
-                        2.0 * (jj as f64 + 0.37 + 0.5) / 98_304.0 - 1.0,
-                    );
-                    let p = raw.height(d);
-                    if p <= 0.0 {
-                        wet += 1;
-                        off += usize::from(smooth.height(d).to_bits() != p.to_bits());
+    // the wall in the middle of a face, and 4 cells from a cube edge on either side (the layer's cross-fade there pins the detail differently: GEN-205's second test reads the centre's surface)
+    for wall_i in [49_152usize, 4, 98_300] {
+        for (land_m, sea_m) in [
+            (150.0f64, -200.0f64),
+            (-50.0, -200.0),
+            (-120.0, -200.0),
+            (-125.0, -200.0),
+            (-130.0, -200.0),
+            (-135.0, -200.0),
+            (-138.0, -200.0),
+            (-140.0, -200.0),
+            (-145.0, -200.0),
+        ] {
+            // base 150 m, sea 0: ground 150 + land_m on the land side, 150 + sea_m on the sea side
+            let src = Plain(&inner, 150.0);
+            let layer = Arc::new(
+                ErosionLayer::new(Arc::new(WallProduction {
+                    grid: TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R },
+                    wall_i,
+                    land_m,
+                    sea_m,
+                    held: Default::default(),
+                }))
+                .unwrap(),
+            );
+            let smooth = plain(&src, true).with_layer(layer.clone(), 0.0).unwrap();
+            let raw = plain(&src, true).with_layer(layer, 0.0).unwrap().with_plain_read();
+            let (mut wet, mut off) = (0usize, 0usize);
+            for jj in [30_000i64, 30_017, 30_033] {
+                for k in -48..=48 {
+                    for sub in 0..8 {
+                        // quarter-cell steps across the wall (a pixel every 25 m), on the layer's cell columns
+                        let x = wall_i as f64 + f64::from(k) * 0.5 + f64::from(sub) * 0.0625 - 0.5;
+                        if !(0.5..98_303.5).contains(&x) {
+                            continue;
+                        }
+                        let d = face_to_direction(
+                            &TangentWarp,
+                            Face(1),
+                            2.0 * (x + 0.5) / 98_304.0 - 1.0,
+                            2.0 * (jj as f64 + 0.37 + 0.5) / 98_304.0 - 1.0,
+                        );
+                        let p = raw.height(d);
+                        if p <= 0.0 {
+                            wet += 1;
+                            off += usize::from(smooth.height(d).to_bits() != p.to_bits());
+                        }
                     }
                 }
             }
+            eprintln!("GEN-205 cliff coast, land {} m and sea side {} m above the base: {wet} wet pixels by a direct read, {off} with a halo weight over 0", 150.0 + land_m, 150.0 + sea_m);
+            assert!(wet > 20, "the wall has water to read ({wet} wet pixels, land {land_m}, wall at {wall_i})");
+            assert_eq!(off, 0, "wall at {wall_i}, land {land_m}, sea side {sea_m}: {off} of {wet} wet pixels draw smoothed ground");
+            assert!(smooth.error().is_none());
         }
-        eprintln!("GEN-205 cliff coast, land {} m and sea side {} m above the base: {wet} wet pixels by a direct read, {off} with a halo weight over 0", 150.0 + land_m, 150.0 + sea_m);
-        assert!(wet > 100, "the wall has water to read ({wet} wet pixels, land {land_m})");
-        assert_eq!(off, 0, "land {land_m}, sea side {sea_m}: {off} of {wet} wet pixels draw smoothed ground");
-        assert!(smooth.error().is_none());
     }
 }
 
