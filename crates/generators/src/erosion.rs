@@ -922,11 +922,11 @@ impl ErosionField<'_> {
             }
             for dj in -1..=1i64 {
                 for di in -1..=1i64 {
-                    // a neighbour beyond the face's edge is the cell of the neighbouring face its centre lies on (a rim cell across a cube edge is wet too)
+                    // a neighbour beyond the edge of the face the cell's centre lies on is the cell of the next face its centre lies on, stepped in the cell's own frame (a rim cell across a cube edge or at a cube corner is wet too)
                     let (nf, ni, nj) = if (0..m).contains(&(ci + di)) && (0..m).contains(&(cj + dj)) {
                         (lf, ci + di, cj + dj)
                     } else {
-                        let d = Self::halo_point(face, n, 2 * (i + di) + 1, 2 * (j + dj) + 1);
+                        let d = Self::halo_point(lf, m, 2 * (ci + di) + 1, 2 * (cj + dj) + 1);
                         let (f2, s2, t2) = planet_core::cube::direction_to_face(&TangentWarp, d);
                         (f2, cell(s2), cell(t2))
                     };
