@@ -434,37 +434,8 @@ impl LiveLakes {
         Ok(connected)
     }
 
-    /// The flood now in force.
-    pub fn flood(&self) -> Arc<FloodOverlay> {
-        Arc::clone(&self.flood.read().unwrap_or_else(|p| p.into_inner()))
-    }
-
-    /// A number that moves whenever the flooded cells change.
-    pub fn revision(&self) -> u64 {
-        self.revision.load(Ordering::Relaxed)
-    }
-}
-
-impl LakeMaskSource for LiveLakes {
-    fn cells(&self) -> usize {
-        self.base.cells()
-    }
-
-    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
-        if let Some(c) = self.base.lake_at(face, i, j)? {
-            return Ok(Some(c));
-        }
-        Ok(self.flood.read().unwrap_or_else(|p| p.into_inner()).get(face, i, j))
-    }
-
-    fn liquid(&self) -> planet_world_def::LiquidKindId {
-        self.base.liquid()
-    }
-
-    /// The bowl under the live surface (REND-065): the water (baked or flooded), and the cells of the bake's bowl that stand under their lake's level on `surface` and are 4-connected to that lake's water through
-    /// such cells ([`LiveLakes::bowl_connected`]); a cell of the bowl that is cut off from the water (a hollow beside the lake, a part a raised edit separated) is dry. A pure function of the cell, the bowl, the flood and
-    /// the surface of `token`: the answers are kept per token and dropped when the flood moves.
-    fn bowl_under(
+    /// The lake a cell belongs to when it is water (baked or flooded) or a bowl cell under its lake's level on `surface` that is 4-connected to the water ([`LiveLakes::bowl_connected`]); the answers are kept per `token`.
+    fn bowl_joined(
         &self,
         map: &dyn FaceMapping,
         face: Face,
@@ -495,6 +466,71 @@ impl LakeMaskSource for LiveLakes {
         let cells = memo.cells.entry(token).or_default();
         let connected = self.bowl_connected(map, (face.0, i, j), lake, surface, cells, &flood)?;
         Ok(connected.then_some(lake))
+    }
+
+    /// The flood now in force.
+    pub fn flood(&self) -> Arc<FloodOverlay> {
+        Arc::clone(&self.flood.read().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// A number that moves whenever the flooded cells change.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Relaxed)
+    }
+}
+
+impl LakeMaskSource for LiveLakes {
+    fn cells(&self) -> usize {
+        self.base.cells()
+    }
+
+    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        if let Some(c) = self.base.lake_at(face, i, j)? {
+            return Ok(Some(c));
+        }
+        Ok(self.flood.read().unwrap_or_else(|p| p.into_inner()).get(face, i, j))
+    }
+
+    fn liquid(&self) -> planet_world_def::LiquidKindId {
+        self.base.liquid()
+    }
+
+    /// The bowl under the live surface (REND-065): the water (baked or flooded), and the cells of the bake's bowl that stand under their lake's level on `surface` and are 4-connected to that lake's water through
+    /// such cells ([`LiveLakes::bowl_connected`]), and the bowl cells beside those (the ring of 8 neighbours, so the mask holds every cell the water can reach in a fragment); a cell of the bowl that is cut off from the water
+    /// (a hollow beside the lake, a part a raised edit separated) is dry. A pure function of the cell, the bowl, the flood and the surface of `token`: the answers are kept per token and dropped when the flood moves.
+    fn bowl_under(
+        &self,
+        map: &dyn FaceMapping,
+        face: Face,
+        i: i64,
+        j: i64,
+        surface: &(dyn Fn(Vec3) -> f64 + Sync),
+        token: u64,
+    ) -> Result<Option<LakeCell>, ReadError> {
+        if let Some(c) = self.bowl_joined(map, face, i, j, surface, token)? {
+            return Ok(Some(c));
+        }
+        // The ring: a bowl cell beside (8 neighbours, across a face's edge too) a cell of its lake's water or a joined cell is in the mask as well. The GPU decides water per fragment inside the mask, so the mask is a
+        // superset of where water can show: a cell whose centre stands above the level but whose area is partly under it is read as wet.
+        let Some(lake) = self.base.bowl_at(face, i, j)? else { return Ok(None) };
+        let n = self.base.cells() as i64;
+        for di in -1i64..=1 {
+            for dj in -1i64..=1 {
+                if di == 0 && dj == 0 {
+                    continue;
+                }
+                let (ni, nj) = (i + di, j + dj);
+                let (nf, ni, nj) = if (0..n).contains(&ni) && (0..n).contains(&nj) {
+                    (face, ni, nj)
+                } else {
+                    direction_cell(map, n, cell_direction(map, n, face, ni, nj))
+                };
+                if self.bowl_joined(map, nf, ni, nj, surface, token)?.is_some_and(|c| c.face == lake.face && c.index == lake.index) {
+                    return Ok(Some(lake));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// The baked lakes' highest level in the box and the flood's: a channel dug far from the baked water floods at the lake's level, and a node over it is kept (REND-071).
@@ -828,7 +864,8 @@ mod tests {
         for &(i, j) in &CORRIDOR {
             assert!(wet(&lakes, &s, 1, i, j), "the bowl cell ({i}, {j}) stands under the level and joins the water through the cells beside it");
         }
-        assert!(!wet(&lakes, &s, 1, 15, 20), "the bowl cell beside the corridor stands at 150 m, above the level");
+        assert!(wet(&lakes, &s, 1, 15, 20), "the bowl cell beside the corridor stands above the level but is in the ring of a joined cell");
+        assert!(!wet(&lakes, &s, 1, 16, 20), "two cells from the last joined one, above the level, is dry");
         for &(i, j) in &POCKETS {
             assert!(!wet(&lakes, &s, 1, i, j), "the pocket ({i}, {j}) stands under the level but no cell of its neighbours does and the water is not beside it");
         }
@@ -839,12 +876,26 @@ mod tests {
 
     // spec: REND-065, GEN-207, TEST-194
     #[test]
+    fn a_bowl_cell_above_the_level_beside_the_water_or_a_joined_cell_is_in_the_mask_and_the_cell_two_away_is_not() {
+        static LOW: [(i64, i64); 1] = [(9, 40)];
+        let lakes = LiveLakes::new(Arc::new(BowlLake));
+        let s = bowl_ground(&LOW, &[]);
+        assert!(wet(&lakes, &s, 1, 8, 5), "beside the baked water (i < 8), above the level: the ring");
+        assert!(!wet(&lakes, &s, 1, 9, 5), "one cell further is dry");
+        assert!(wet(&lakes, &s, 1, 8, 41), "(8, 41) is beside the water (7, 41) and diagonal to the low cell (9, 40)");
+        // The low cell (9, 40) is separated from the water by the cells (8, 39 to 41), above the level: it is a pocket, and the ring (joined cells only) does not hold it.
+        assert!(!wet(&lakes, &s, 1, 9, 40), "a pocket of one cell two cells from the water stays dry");
+    }
+
+    // spec: REND-065, GEN-207, TEST-194
+    #[test]
     fn a_bowl_cell_an_edit_raised_above_the_level_is_dry_and_cuts_off_the_cells_behind_it_and_the_undone_edit_gives_them_back() {
         static RAISED: [(i64, i64); 1] = [(9, 20)];
         let lakes = LiveLakes::new(Arc::new(BowlLake));
         let (before, edited) = (bowl_ground(&CORRIDOR, &[]), bowl_ground(&CORRIDOR, &RAISED));
         assert!(wet(&lakes, &before, 1, 12, 20));
-        assert!(!wet(&lakes, &edited, 2, 9, 20), "the raised cell is above the level");
+        assert!(wet(&lakes, &edited, 2, 9, 20), "the raised cell is above the level but beside the joined cell (8, 20): the ring holds it");
+        assert!(!wet(&lakes, &edited, 2, 10, 20), "the cell behind the raised one has no joined cell beside it");
         assert!(!wet(&lakes, &edited, 2, 12, 20), "the corridor behind it is cut off from the water");
         assert!(wet(&lakes, &edited, 2, 8, 20), "the cell between the raised one and the water stays wet");
         assert!(wet(&lakes, &before, 1, 12, 20) && wet(&lakes, &before, 1, 9, 20), "the surface of the other token is unchanged: an undone edit gives the cells back");

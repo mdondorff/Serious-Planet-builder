@@ -355,9 +355,15 @@ fn a_nodes_mask_over_the_viewers_lakes_holds_the_bowl_cells_that_join_the_water_
     let joined = node_lake_mask_under(&lakes, &TangentWarp, live, TileId::new(Face(2), 3, 4, 0).unwrap(), 8, body).unwrap().expect("the joined cells are the lake's");
     for b in 0..9 {
         for a in 0..9 {
-            // The samples lie at x = 31.5 + a: they read the cells 32 to 39 (joined) and, for a = 8, the cell 40 (150 m, above the level).
-            assert_eq!(joined[b * 9 + a], if a < 8 { 255 } else { 0 }, "sample ({a}, {b})");
+            // The samples read the cells up to 39 (joined) and, for a = 8, the cell 40 (150 m, above the level), which the ring of the joined cell 39 holds.
+            assert_eq!(joined[b * 9 + a], 255, "sample ({a}, {b})");
         }
+    }
+    // Tile (5, 0) spans the cells 40..48: the ring holds the cell 40 only; the cells 41 to 43 are above the level and two away from a joined cell, and the cells 44 to 47 are the pocket.
+    let beyond = node_lake_mask_under(&lakes, &TangentWarp, live, TileId::new(Face(2), 3, 5, 0).unwrap(), 8, body).unwrap().expect("the ring cell is the lake's");
+    for b in 0..9 {
+        assert_eq!(beyond[b * 9], 255, "the first sample reads the cell 39 or 40: wet (row {b})");
+        assert!(beyond[b * 9 + 2..b * 9 + 9].iter().all(|&c| c == 0), "the samples past the ring are dry (row {b})");
     }
     // Tile (6, 0) spans the cells 48..56: the pocket (48 to 51) is under the level but cut off by the columns 40 to 43, and the rest is above the level: no sample is wet.
     assert_eq!(node_lake_mask_under(&lakes, &TangentWarp, live, TileId::new(Face(2), 3, 6, 0).unwrap(), 8, body).unwrap(), None, "a pocket the bowl holds apart is not in the mask");
