@@ -8,6 +8,6 @@ Main reads the erosion layer's `L` (102 m cells) through GEN-188's monotone cubi
 - `LAYER_READ_VERSION` 3 and the halo's version enter the field's keys. No crease is added.
 
 ## Impact
-- Specs: GEN-205 added (generator-pipeline); GEN-187, GEN-188, GEN-203 amended; TEST-189 added (testing).
+- Specs: GEN-205 added (generator-pipeline); GEN-112, GEN-187, GEN-188, GEN-203 amended; TEST-189 added (testing).
 - Code: `generators` (`erosion_layer`, `erosion`, `water_halo`, `height_fields`, `pipeline_catalog`), `app` (`worldfield`: the halo of the commit's lakes).
 - The drawn ground changes everywhere the layer is read, away from water (a look change: D3, the owner's flight); every height tile re-keys; goldens that read a layered field change (declared in the PR). The bake, the layer's stored change and the stage manifest do not change.

@@ -1,23 +1,38 @@
 ## ADDED Requirements
 
 ### Requirement: GEN-205 The layer is read smoothed away from water
-The erosion field SHALL read the layer's change as `plain + w (smoothed - plain)`: `plain` is GEN-188's read, `smoothed` the cubic B-spline over the same 4 x 4 stencil, both cross-faded across a cube edge. The weight `w` SHALL be 0 on water and its 1-cell shore ring and 1 away from it: the bilinear read of cell weights that are 0 within 3 centre distances of a wet cell and rise by a smoothstep to 1 at 6. A cell is wet where the baked lake mask has water or its centre's base plus faded plain change lies at or under the sea plus twice the ground's detail amplitude there. Both versions enter the keys.
+The erosion field SHALL read the layer's change as `plain + w (smoothed - plain)`: `plain` is GEN-188's read, `smoothed` the cubic B-spline over the same 4 x 4 stencil, both cross-faded across a cube edge. The weight `w` SHALL be 0 on water and its 1-cell shore ring and 1 away from it: the bilinear read of cell weights, 0 within 3 centre distances of a wet cell, rising by a smoothstep to 1 at 6. A cell is wet where the baked lake mask has water, a bowl or its rim, or the lowest of its centre's and corners' base plus faded change is under the sea plus the estimated depth of its pinned detail.
 
 Verify: A
 Status: active
 Source: Lead 2026-12-04 (S-Erosion-7 E1), S-Erosion-6 D3 (owner, 2026-12-03: C+, e3p to main) and D1 bar 4, ADR 0133 (proposed; amends ADR 0122 point 1), SPIKE-149 (e3p, the bench windows), GEN-187, GEN-188, GEN-203, CON-14, CON-28 to CON-30
 Detail:
 - `smoothed` is `kernel_read`: positive weights summing to 1 (it lies within the 16 cells' range and reproduces a plane), C2, a centre reads `1 4 1` of its row and column (not exact), its slope along an axis at most the largest difference of two touching cells (so `READ_SLOPE_FACTOR` bounds `w` blended reads); `ErosionLayer::change_pair` gives both reads from one stencil;
-- the cell weights are made per block of 32 x 32 cells from the wet cells of the block and 6 cells around it (a smoothstep of the nearest wet cell's centre distance between 3 and 6; adjacent cells differ by at most 0.5) and kept in a memo shared by the fields of one world (`WaterHalo`), stored as f32 so a read is the same whether the memo held it; a failed read stores nothing and gives NaN with the field's error;
-- a cell is wet at its centre by the baked lake mask (the commit's, `LiveLakes::base`; the live flood is not read, GEN-204: the flood is decided on the drawn surface, so flood, tint and water read one surface and a halo made from it would move heights beyond an edit's footprint, CON-29), or where the base and the faded plain change at the centre stand at or under the sea plus twice the detail amplitude there (a read of the base and one of the layer, no surface; with the relief channels on the base is `m + k (e - m)` and the margin times `max(k, 1)`, GEN-099, the detail amplitude read at the raw elevation): a pixel of the cell can then be under the sea, and the pixels that are lie within a cell of a wet centre, inside the zero zone; the margin is the old Terrain field's detail amplitude (10 m on the ocean, 30 m on land), against the pinned detail of the erosion field of -7.4 to +2.0 m on R3a (ADR 0122's probe): a heuristic, unmeasured on a cliff coast, where the crease band's detail can be larger;
+- the cell weights are made per block of 32 x 32 cells from the wet cells of the block and 6 cells around it: a smoothstep of the nearest wet cell's centre distance between 3 and 6, adjacent cells differing by at most 0.5;
+- the weights are kept in a memo shared by the fields of one world (`WaterHalo`), stored as f32 so a read is the same whether the memo held it;
+- a failed read stores nothing and gives NaN with the field's error;
+- a cell is wet by the baked lake mask where the mask has water at its centre, a cell of a lake's bowl (the basin up to the spill, GEN-167) or a cell of the rim of a bowl (a cell with a bowl cell among its 8 neighbours): the cells GEN-206 floors; a source with no bowl answers the water for the bowl;
+- the mask is the commit's (`LiveLakes::base`); the live flood is not read (GEN-204): the flood is decided on the drawn surface, so flood, tint and water read one surface, and a halo made from it would move heights beyond an edit's footprint (CON-29);
+- the mask and the layer share one grid: `with_water_halo` refuses a mask whose cell count is not the layer's, so no line of water falls between layer cell centres;
+- a cell is wet at the sea where the lowest of the base plus the faded plain change at the cell's centre and its four corners (a read of the base and one of the layer a point, no surface; the corners of a block are read once) stands at or under the sea plus the margin;
+- `margin = 1.5 * max(k, 1) * fine_share * amplitude_m(e_hi + (e_hi - e_lo), fine_carve(slope_factor, landform))`, where the factor 1.5 is the slack for the coarse octaves' residual under the pin and for a slope break the stencils do not see, and the margin is under 10 m on flat ground at the coast;
+- `k` is the relief factor (GEN-099, 1 without the channels; the base is `m + k (e - m)` with the channels on), `fine_share` about 0.09 (the fine octaves' share of the crease amplitude: the term's extreme and the interpolant's together), `amplitude_m` the field's amplitude (ADR 0098), and `landform` the landform at the centre;
+- `e_hi` and `e_lo` are the highest and lowest base of the five points (one more rise over the cell), and `slope_factor` is the larger of the factor of the base's rise over the cell and the factor of the bake's stencil at the centre of the block that holds the cell (kept in the halo's memo, at most 16,384 blocks);
+- the margin is an estimate, not a bound, and a cell it misses would draw smoothed ground under water: TEST-189's falsifier counts pixels that are wet by a direct read and have a halo weight over 0, over the four bench regions and cliff coasts of 5 to 300 m, and the count is 0; the bound over a cap (GEN-017) takes the cap's highest base and steepest slope, reaches sea + 60 m on a coast and left the bench's coast window unsmoothed, the dead zone of the old rule;
 - the weight is made only where it can matter: not where the coast fade is 0, nor where the two reads agree bit for bit (outside the layer's tiles);
 - the height bounds hold the blend by holding both reads: the layer's range over a cap is the range of the cells the reads lie between, and the tight range takes the extremes of both reads at its grid points widened by the slope (GEN-203); no bound reads the halo;
-- the keys carry the layer read version, the halo's version, whether it has lakes and their identity (`LakeMaskSource::identity`: a commit's id), and the plain read; the halo's version is a version pin of the stage catalog (`water_halo`);
-- the memo holds at most 32 shards of 96 blocks of 1,024 f32 (about 12 MB) and starts a shard over when it is full; a cold shore place costs about 1.4 ms on one thread (a block of 32 x 32 cells with its 6-cell margin: one base read, one layer read and one lake lookup a cell; indicative, 2026-12-04; a perf window before it is a budget), and a thread keeps its last block so that a tile takes the memo's lock once, not once a height;
-- rivers are out of scope (`--rivers on` is deprecated): the smoothed read draws river beds away from water as it draws every other ground; the bake's G-SURF gate (GEN-154) keeps measuring the plain read;
+- the keys carry the layer read version, the halo's version, and, where the layer is read smoothed, whether the halo has lakes and their identity (`LakeMaskSource::identity`, which every source answers: a commit's id); the plain read has one key whatever halo it was given and in whatever order of the calls; the halo's version is a version pin of the stage catalog (`water_halo`);
+- a block the estimate certainly marks dry costs one bounds query, not its window's wet tests: no lake in the window (`LakeMaskSource::lake_free_box`, false for a source that cannot tell, so a certificate is never a guess) and the lowest of the base plus the faded change over a cap round the window above the sea by more than the largest margin a cell of the window can have (the amplitude at the cap's highest base and a rise more, at the steepest slope factor); it weighs 1 at every cell;
+- a block within 7 cells of a face edge, one whose bounds cannot be read, and one over a lake source that does not certify (`LiveLakes` never does) are made in full;
+- the halo's reads of the base, the layer and the lakes go straight to the field's own source, not to a batch's gathered footprint: a block is made once, whoever asks first, and kept (the same bits at any thread count);
+- a cell beyond a face's edge is read where its centre lies on the neighbouring face, its face coordinate clamped to 1.5, half a face beyond the edge (only a face under 24 cells an edge, a test's, reaches it);
+- the memo holds at most 32 shards of 96 blocks of 1,024 f32 (about 12 MB) and starts a shard over when it is full, and a block made again has the same bits;
+- a thread keeps its last block so that a tile takes the memo's lock once, not once a height;
+- the cost of a cold shore place is measured in a perf window (CON-20), not stated here;
+- rivers are out of scope (`--rivers on` is deprecated): the smoothed read draws river beds away from water as it draws every other ground; the bake's G-SURF gate (GEN-154) keeps measuring the plain read (GEN-188), the read the runtime draws on water;
 - the tests read the plain surface through `ErosionSwitch::plain_read` and `WorldTerrain::with_erosion_switch` (hidden test hooks; no world sets either);
 - `ErosionField::with_plain_read` reads GEN-188's read alone (no smoothing, no halo; its keys differ): the surface the tests of the stored samples are made on;
-- the bench's bake and `ErosionSwitch` carry the halo; a world with lakes gives it the baked mask, any other the sea alone; 6 m creases (SPIKE-149) are not ported, E2 is their replacement;
+- the bench's bake and `ErosionSwitch` carry the halo; a world with lakes gives it the baked mask, any other the sea alone; the 6 m creases of SPIKE-149 are not ported;
 
 #### Scenario: Away from water
 - **WHEN** the field with a layer is read away from any water, at random directions and at cell centres
@@ -69,7 +84,7 @@ Source: S-Erosion-7 E1 (GEN-205, ADR 0133 proposed), ADR 0122 point 1 (accepted,
 
 #### Scenario: A cell centre
 - **WHEN** the field with the layer is read at the centre of a layer cell more than two cells from a cube edge
-- **THEN** the height is the base elevation plus the coast-faded change there, bit for bit (the stored sample within the water halo, the smoothed read away from it, GEN-205)
+- **THEN** the height is the base elevation plus the coast-faded change there, bit for bit (the stored sample where the halo weighs 0, the smoothed read where it weighs 1, the blend between, GEN-205)
 
 #### Scenario: A cube edge
 - **WHEN** the field with a layer of zeros is read at pairs of points 0.13 mm apart across every cube edge and corner
@@ -121,7 +136,7 @@ Verify: A
 Status: active
 Source: S-Erosion-7 E1 (GEN-205), ADR 0088 point 5 as amended by ADR 0100 (the runtime read is C1, with the coast fade and the cube-edge cross-fade; owner 2026-11-04), ADR 0098, ADR 0099; m9-bake PR 6
 
-Detail: - the change is the monotone C1 read of the cell centres (GEN-188), within the four cells around the point, reading the neighbouring tiles' cells, clamped at a face edge and cross-faded over 2 cells with the neighbouring face's read; a tile the layer lacks is 0;
+Detail: - the change is GEN-205's read of the cell centres: the monotone C1 read (GEN-188) on water and its shore (exact at a centre, within the four cells around the point), the smoothed read away from it (within the sixteen cells of its stencil), reading the neighbouring tiles' cells, clamped at a face edge and cross-faded over 2 cells with the neighbouring face's read; a tile the layer lacks is 0;
 - the fine detail is pinned to the cell centres (GEN-187).
 
 #### Scenario: Off and zeros
@@ -130,8 +145,9 @@ Detail: - the change is the monotone C1 read of the cell centres (GEN-188), with
 
 #### Scenario: The read
 - **WHEN** the change is read at cell centres, at random points, along cell lines and across tile seams, and a tile of the layer is absent
-- **THEN** a centre reads its stored value, every read lies within its four cells' range, the one-sided slopes at a knot agree, a cell of an absent tile counts as 0, the stencil reads the neighbouring tile's cells, and a batch of heights equals the single reads' bits
+- **THEN** on the plain read (and on water and its shore) a centre reads its stored value and every read lies within its four cells' range (the smoothed read: GEN-205); the one-sided slopes at a knot agree, a cell of an absent tile counts as 0, the stencil reads the neighbouring tile's cells, and a batch of heights equals the single reads' bits
 
 #### Scenario: The cube edge
 - **WHEN** a layer that is a smooth function of the direction is read within 1e-9 rad either side of every cube edge and around every corner
 - **THEN** the reads differ by under a millimetre, where one face's clamped read alone steps by about a cell's change
+

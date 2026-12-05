@@ -126,7 +126,7 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | stamp stage | adds one layer's items to a base field, stamps then lines | generators | accepted |
 | field chain | base field, then stamp stages per layer, then the water bound; assembled in `app` today (SPIKE-37) | generators, app | accepted |
 | stage | global-coarse, regional or local (CON-08); in production only the global-coarse graph is registered | generators | accepted |
-| water halo | the weight that blends the layer's plain read on and beside baked water into its smoothed read away from it; reads baked water and the sea only (GEN-205, ADR 0133) | generators | proposed |
+| water halo (not the stage's tile halo) | the weight that blends the layer's plain read on and beside baked water into its smoothed read away from it; reads baked water and the sea only (GEN-205, ADR 0133) | generators | proposed |
 | shore ring | the cells that touch a wet cell of the water halo (the lake's water, bowl or rim, or the sea's wet cells): the first of the halo's zero zone (GEN-205) | generators | proposed |
 | scope, halo | where a stage output lives (global or per tile) and how far beyond the tile it computes | generators | accepted |
 | implementation id | the name of the one implementation of a field layer (CON-07), part of every key | generators | accepted |

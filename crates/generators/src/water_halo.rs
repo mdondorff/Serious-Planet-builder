@@ -255,4 +255,47 @@ mod tests {
         assert!(halo.block(9, 0, 0, 0, &mut |_, _| None).is_none(), "a failed block is not kept");
         assert!(halo.block(9, 0, 0, 0, &mut |_, _| Some(vec![1.0; 1024])).is_some(), "and the next read tries again");
     }
+
+    // spec: GEN-205, TEST-189, CON-29
+    #[test]
+    fn a_full_memo_starts_a_shard_over_and_every_block_is_made_again_with_the_same_bits() {
+        let halo = WaterHalo::sea_only();
+        let value = |bi: i32, bj: i32| ((bi * 7 + bj * 13) % 1000) as f32 / 1000.0;
+        let n = 150i32;
+        let cells = (SHARDS * SHARD_BLOCKS) as i32;
+        assert!(n * n > 3 * cells, "the keys overfill every shard");
+        let makes = std::cell::Cell::new(0u32);
+        let mut read = |bi: i32, bj: i32| {
+            let mut make = |_: i64, _: i64| {
+                makes.set(makes.get() + 1);
+                Some(vec![value(bi, bj); 4])
+            };
+            halo.block(3, 1, bi, bj, &mut make).unwrap()[0]
+        };
+        for bi in 0..n {
+            for bj in 0..n {
+                assert_eq!(read(bi, bj).to_bits(), value(bi, bj).to_bits());
+            }
+        }
+        let first = makes.get();
+        for bi in 0..n {
+            for bj in 0..n {
+                assert_eq!(read(bi, bj).to_bits(), value(bi, bj).to_bits(), "block ({bi}, {bj}) after a shard started over");
+            }
+        }
+        assert!(makes.get() > first, "a shard that was full started over, so some blocks were made again");
+        assert!(makes.get() <= 2 * first, "and no block was made more than once a pass");
+        // the slope factors' memo starts over the same way and gives the same value
+        let carve = |bi: i32, bj: i32| 1.0 + f64::from((bi * 31 + bj) % 17) / 16.0;
+        let n = 140i32;
+        assert!(n * n > CARVE_BLOCKS as i32, "the keys overfill the memo");
+        for pass in 0..2 {
+            for bi in 0..n {
+                for bj in 0..n {
+                    let got = halo.block_carve(3, 1, bi, bj, &mut || carve(bi, bj));
+                    assert_eq!(got.to_bits(), carve(bi, bj).to_bits(), "pass {pass}, block ({bi}, {bj})");
+                }
+            }
+        }
+    }
 }
