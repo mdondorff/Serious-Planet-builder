@@ -322,6 +322,10 @@ pub fn region_inputs_id(def: &WorldDefinition, seed: u64) -> u64 {
 /// [`region_inputs_id`] with the given stage versions (a test raises one and sees the id move).
 pub fn region_inputs_id_for(def: &WorldDefinition, seed: u64, versions: &[(&str, u32)]) -> u64 {
     let mut h = class_inputs_key(def, seed) ^ def.hash();
+    // SPIKE-153: the K5 drivers switch is part of the identity (nothing while off)
+    if crate::region_bake::spike_k5_drivers_on() {
+        h = (h ^ 0x5eed_0153_d71e_0001).wrapping_mul(0x0000_0100_0000_01b3);
+    }
     for (_, v) in versions {
         h = (h ^ u64::from(*v)).wrapping_mul(0x0000_0100_0000_01b3);
     }
@@ -500,6 +504,7 @@ pub fn bake_entry_progress(
     spec.check()?;
     let world = GlobalWorld::from_definition(def).map_err(|e| format!("the world of the definition: {e}"))?;
     let inputs = class_inputs(def, seed, threads);
+    crate::region_bake::spike_k5_drivers_wire(&inputs);
     progress(BakeStep::Base);
     let lattice = base_lattice(def, &spec, threads);
     // Every read of the bake lies in the solved window (the solve's cell centres, K7's tile and halo, the land test's cores); a read outside the rectangle is a bug of this function.

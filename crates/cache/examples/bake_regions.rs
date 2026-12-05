@@ -63,6 +63,7 @@ fn main() {
         let end = t0.elapsed().as_secs_f64();
         let (f, l) = (front_at.unwrap_or(0.0), tiles_at.unwrap_or(end));
         println!("region {}: steps base lattice {:.1} s, solve and hydrology {:.1} s, L tiles {:.1} s", entry.name, f, l - f, end - l);
+        println!("region {}: peak memory {} MiB (the process's peak working set; one region a process)", entry.name, peak_memory_bytes().map_or(0, |b| b >> 20));
         println!(
             "region {}: ready, commit {:016x}, {} L tiles, {} channel cells, {} lakes ({:.1} s), in {}",
             entry.name,
@@ -76,4 +77,31 @@ fn main() {
     }
     // One line for the run: the editor opens every ready region of the file (VIEW-077).
     println!("open: {}", a.open_command());
+}
+
+/// SPIKE-153: the process's peak working set in bytes (Windows: `PeakWorkingSetSize`; Linux: `VmHWM`), as `bake_layer` reads it.
+#[cfg(windows)]
+fn peak_memory_bytes() -> Option<u64> {
+    #[repr(C)]
+    struct Counters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set: usize,
+        rest: [usize; 7],
+    }
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, cb: u32) -> i32;
+    }
+    let mut c = Counters { cb: core::mem::size_of::<Counters>() as u32, page_fault_count: 0, peak_working_set: 0, rest: [0; 7] };
+    // SAFETY: `c` is a writable PROCESS_MEMORY_COUNTERS of the size it declares; the pseudo handle needs no closing.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
+    (ok != 0).then_some(c.peak_working_set as u64)
+}
+
+#[cfg(not(windows))]
+fn peak_memory_bytes() -> Option<u64> {
+    let s = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = s.lines().find(|l| l.starts_with("VmHWM:"))?;
+    line.split_whitespace().nth(1)?.parse::<u64>().ok().map(|kb| kb << 10)
 }

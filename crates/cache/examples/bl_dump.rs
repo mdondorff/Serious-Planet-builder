@@ -56,6 +56,7 @@ fn main() {
     spec.margin = margin;
     spec.check().unwrap_or_else(|e| panic!("the spec: {e}"));
     let inputs = class_inputs(&def, seed, threads);
+    planet_cache::region_bake::spike_k5_drivers_wire(&inputs); // SPIKE-153: the K5 drivers when PLANET_SPIKE_K5_DRIVERS is set
     let lattice = base_lattice(&def, &spec, threads);
     let base = |d: Vec3| -> f64 {
         read_elevation_c1(&lattice, &TangentWarp, d).map(f64::from).unwrap_or_else(|e| panic!("the region's base lattice: {e}"))
@@ -98,7 +99,9 @@ fn main() {
     let k7 = K7Params::standard(spec.seed, 0.0);
     let surface = |d: Vec3| base(d) + regional(d);
     let (mut done, mut skipped_sea) = (0usize, 0usize);
-    for id in &tiles {
+    // SPIKE (E5 / SPIKE-153): `--no-k7` skips the K7 tiles (final.f32 equals s0.f32): the S0 reads need no K7.
+    let no_k7 = a.iter().any(|x| x == "--no-k7");
+    for id in tiles.iter().filter(|_| !no_k7) {
         if !tile_has_land(&grid, *id, &surface, 0.0, 8) {
             skipped_sea += 1;
             continue;

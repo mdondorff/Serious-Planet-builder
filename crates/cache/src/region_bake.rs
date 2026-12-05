@@ -35,6 +35,30 @@ pub const LOCAL_PER_REGIONAL: usize = 8;
 /// The tile of the region's partitioned rounds and route (GEN-143, GEN-192): a tile size changes no bit (G-PART), only what one step touches.
 pub const REGION_TILE: usize = 256;
 
+/// SPIKE-153 (spike/k5-drivers, never merged): the drivers of K5's regional solve, filled per regional cell from a direction and the base height there: `(k_scale, uplift U / K, runoff weight)`, the sources
+/// of the old pass-1 path (the class carve factor times the lithology and vegetation K, `BakeInputs::uplift_at`, `BakeInputs::runoff_weight`). Set once by a tool when `PLANET_SPIKE_K5_DRIVERS` is in the
+/// environment; unset, `solve_region` passes `Drivers::default()` as main does (bit-equal).
+pub type K5DriverFn = dyn Fn(Vec3, f64) -> (f64, f32, f32) + Send + Sync;
+static SPIKE_K5_DRIVERS: std::sync::OnceLock<Box<K5DriverFn>> = std::sync::OnceLock::new();
+
+/// Whether the spike switch is on (the environment variable `PLANET_SPIKE_K5_DRIVERS`).
+pub fn spike_k5_drivers_on() -> bool {
+    std::env::var_os("PLANET_SPIKE_K5_DRIVERS").is_some()
+}
+
+/// Wires the drivers of K5 from the class inputs when the spike switch is on (a no-op otherwise).
+pub fn spike_k5_drivers_wire(inputs: &std::sync::Arc<planet_generators::bake::inputs::BakeInputs>) {
+    if !spike_k5_drivers_on() {
+        return;
+    }
+    let inputs = std::sync::Arc::clone(inputs);
+    inputs.lithology(); // built on their threads here, not inside the parallel fill
+    inputs.orography();
+    let _ = SPIKE_K5_DRIVERS.set(Box::new(move |d: Vec3, z: f64| {
+        (inputs.carve_factor(d) * inputs.climate_k(d, z).k, inputs.uplift_at(d) as f32, inputs.runoff_weight(d) as f32)
+    }));
+}
+
 /// K5's catchments in flight, as a share of the region's cells that are not outlets (GEN-192 holds the value).
 pub const INFLIGHT_SHARE: f64 = 0.06;
 
@@ -223,6 +247,23 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
 
     // The regional solve from B read at the regional cells' centres, under the world's precision (GEN-175): its epsilon and f32 choice, and no height outside its bounds before or after the rounds.
     let zb: Vec<f64> = (0..n).map(|c| base(dir_of(c))).collect();
+    // SPIKE-153: the drivers of the solve per regional cell (none: main's uniform solve)
+    let spike_drivers: Option<(Vec<f64>, Vec<f32>, Vec<f32>)> = SPIKE_K5_DRIVERS.get().map(|f| {
+        let (mut ks, mut up, mut ro) = (vec![1.0f64; n], vec![0.0f32; n], vec![1.0f32; n]);
+        let chunk = n.div_ceil(spec.threads.max(1));
+        std::thread::scope(|s| {
+            for (((kc, uc), rc), c0) in ks.chunks_mut(chunk).zip(up.chunks_mut(chunk)).zip(ro.chunks_mut(chunk)).zip((0..).step_by(chunk)) {
+                let (zb, dir_of) = (&zb, &dir_of);
+                s.spawn(move || {
+                    for i in 0..kc.len() {
+                        let c = c0 + i;
+                        (kc[i], uc[i], rc[i]) = f(dir_of(c), zb[c]);
+                    }
+                });
+            }
+        });
+        (ks, up, ro)
+    });
     let grid = Grid::new(rw, rh, face_spec.dx()).with_origin((ri0 as u32, rj0 as u32)).with_metric(Metric::cube_face(
         spec.regional,
         spec.radius_m,
@@ -246,10 +287,14 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
     // The rounds' own narrowing guard asserts when a round lifts a summit past the binade the epsilon was chosen for: that is the same refusal as the check after them, returned as an error naming the cell.
     // GEN-192: the partitioned rounds (GEN-143, the resident rounds' bits) with the catchments in flight capped and nothing kept, so the solve holds about a share of the land's carved heights
     let land = outlet.iter().filter(|&&o| !o).count();
+    let drivers = match &spike_drivers {
+        Some((ks, up, ro)) => Drivers { k_scale: Some(ks), uplift: Some(up), runoff: Some(ro) },
+        None => Drivers::default(),
+    };
     let cap = ((land as f64 * INFLIGHT_SHARE) as usize).max(1);
     let solved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut cache = RoundCache::without_memory().with_inflight_cap(cap);
-        solve_rounds_memo(&grid, &mut zs, &outlet, &carve, spec.rounds, &spec.threads, stream, &Drivers::default(), REGION_TILE, &mut cache)
+        solve_rounds_memo(&grid, &mut zs, &outlet, &carve, spec.rounds, &spec.threads, stream, &drivers, REGION_TILE, &mut cache)
     }));
     if let Err(panic) = solved {
         let why =
