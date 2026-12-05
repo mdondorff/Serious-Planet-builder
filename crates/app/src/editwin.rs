@@ -1390,6 +1390,17 @@ impl EditRuntime {
                     self.session.set_status("click the ground to move the box (Esc cancels)");
                 }
                 Event::SelectRegion(name) => self.regions.selected = Some(name),
+                Event::FlyToRegion(name) => match self.regions.centre_geo(&name, self.radius_m) {
+                    Some((lat_deg, lon_deg, altitude_m)) => {
+                        self.regions.selected = Some(name.clone());
+                        self.pending_jump = Some(PendingJump::Geo { lat_deg, lon_deg, altitude_m, yaw_deg: 0.0, pitch_deg: -60.0 });
+                        self.session.set_status(format!("flying to region '{name}'"));
+                    }
+                    None => {
+                        self.stats.refused += 1;
+                        self.session.set_status(format!("no box '{name}'"));
+                    }
+                },
                 Event::ResizeRegion { name, width, height } => match self.regions.resize(&name, width, height) {
                     Ok(()) => self.session.set_status(format!("region '{name}' is {width} x {height} L tiles")),
                     Err(why) => {
@@ -2928,6 +2939,16 @@ mod tests {
         assert!(e.session.status().contains("already"), "{}", e.session.status());
         assert_eq!(RegionsFile::read(&path).unwrap().regions.len(), 1);
         e.key(EditKey::Escape);
+
+        // FlyToRegion selects the box and resolves to a free-camera pose over its centre without mutating WorldDefinition; missing box is refused.
+        let before_refused = e.stats.refused;
+        e.apply(vec![Event::FlyToRegion("centre".into())]);
+        assert_eq!(e.regions().selected.as_deref(), Some("centre"));
+        let pose = e.take_jump_pose(&|_| 0.0).expect("FlyToRegion produces a jump pose");
+        assert!(pose.position.0.length() > R && pose.heading.length().is_finite() && pose.pitch.is_finite());
+        e.apply(vec![Event::FlyToRegion("missing".into())]);
+        assert_eq!(e.stats.refused, before_refused + 1);
+        assert!(e.take_jump_pose(&|_| 0.0).is_none());
 
         // Open on a box that is not baked says so and prints nothing (the model test opens a ready one); Delete empties the file.
         e.apply(vec![Event::OpenRegion("centre".into())]);
