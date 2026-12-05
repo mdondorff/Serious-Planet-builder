@@ -2199,7 +2199,7 @@ impl LayerSource for WallProduction {
     }
 }
 
-// spec: GEN-205, TEST-189
+// spec: GEN-205, TEST-189, TEST-196
 #[test]
 fn a_cliff_coast_never_draws_smoothed_ground_under_the_sea() {
     // the lead's falsifier of the wet estimate (2026-12-04): a wall of 300 m straight into the sea (a base of 150 m, the change +150 m on the land side and -200 m on the sea side, so the ground is 300 m and -50 m
@@ -2207,56 +2207,61 @@ fn a_cliff_coast_never_draws_smoothed_ground_under_the_sea() {
     // is not the plain height must be 0. Walls of 100 and 20 m and one with a land side only just above the sea are read too (a smaller step is the harder case for a margin).
     let g = grid();
     let inner = GridSource(&g);
-    let wall_i = 49_152usize;
-    for (land_m, sea_m) in [
-        (150.0f64, -200.0f64),
-        (-50.0, -200.0),
-        (-120.0, -200.0),
-        (-125.0, -200.0),
-        (-130.0, -200.0),
-        (-135.0, -200.0),
-        (-138.0, -200.0),
-        (-140.0, -200.0),
-        (-145.0, -200.0),
-    ] {
-        // base 150 m, sea 0: ground 150 + land_m on the land side, 150 + sea_m on the sea side
-        let src = Plain(&inner, 150.0);
-        let layer = Arc::new(
-            ErosionLayer::new(Arc::new(WallProduction {
-                grid: TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R },
-                wall_i,
-                land_m,
-                sea_m,
-                held: Default::default(),
-            }))
-            .unwrap(),
-        );
-        let smooth = plain(&src, true).with_layer(layer.clone(), 0.0).unwrap();
-        let raw = plain(&src, true).with_layer(layer, 0.0).unwrap().with_plain_read();
-        let (mut wet, mut off) = (0usize, 0usize);
-        for jj in [30_000i64, 30_017, 30_033] {
-            for k in -48..=48 {
-                for sub in 0..8 {
-                    // quarter-cell steps across the wall (a pixel every 25 m), on the layer's cell columns
-                    let x = wall_i as f64 + f64::from(k) * 0.5 + f64::from(sub) * 0.0625 - 0.5;
-                    let d = face_to_direction(
-                        &TangentWarp,
-                        Face(1),
-                        2.0 * (x + 0.5) / 98_304.0 - 1.0,
-                        2.0 * (jj as f64 + 0.37 + 0.5) / 98_304.0 - 1.0,
-                    );
-                    let p = raw.height(d);
-                    if p <= 0.0 {
-                        wet += 1;
-                        off += usize::from(smooth.height(d).to_bits() != p.to_bits());
+    // the wall in the middle of a face, and 4 cells from a cube edge on either side (the layer's cross-fade there pins the detail differently: GEN-205's second test reads the centre's surface)
+    for wall_i in [49_152usize, 4, 98_300] {
+        for (land_m, sea_m) in [
+            (150.0f64, -200.0f64),
+            (-50.0, -200.0),
+            (-120.0, -200.0),
+            (-125.0, -200.0),
+            (-130.0, -200.0),
+            (-135.0, -200.0),
+            (-138.0, -200.0),
+            (-140.0, -200.0),
+            (-145.0, -200.0),
+        ] {
+            // base 150 m, sea 0: ground 150 + land_m on the land side, 150 + sea_m on the sea side
+            let src = Plain(&inner, 150.0);
+            let layer = Arc::new(
+                ErosionLayer::new(Arc::new(WallProduction {
+                    grid: TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R },
+                    wall_i,
+                    land_m,
+                    sea_m,
+                    held: Default::default(),
+                }))
+                .unwrap(),
+            );
+            let smooth = plain(&src, true).with_layer(layer.clone(), 0.0).unwrap();
+            let raw = plain(&src, true).with_layer(layer, 0.0).unwrap().with_plain_read();
+            let (mut wet, mut off) = (0usize, 0usize);
+            for jj in [30_000i64, 30_017, 30_033] {
+                for k in -48..=48 {
+                    for sub in 0..8 {
+                        // quarter-cell steps across the wall (a pixel every 25 m), on the layer's cell columns
+                        let x = wall_i as f64 + f64::from(k) * 0.5 + f64::from(sub) * 0.0625 - 0.5;
+                        if !(0.5..98_303.5).contains(&x) {
+                            continue;
+                        }
+                        let d = face_to_direction(
+                            &TangentWarp,
+                            Face(1),
+                            2.0 * (x + 0.5) / 98_304.0 - 1.0,
+                            2.0 * (jj as f64 + 0.37 + 0.5) / 98_304.0 - 1.0,
+                        );
+                        let p = raw.height(d);
+                        if p <= 0.0 {
+                            wet += 1;
+                            off += usize::from(smooth.height(d).to_bits() != p.to_bits());
+                        }
                     }
                 }
             }
+            eprintln!("GEN-205 cliff coast, land {} m and sea side {} m above the base: {wet} wet pixels by a direct read, {off} with a halo weight over 0", 150.0 + land_m, 150.0 + sea_m);
+            assert!(wet > 100, "the wall has water to read ({wet} wet pixels, land {land_m}, wall at {wall_i})");
+            assert_eq!(off, 0, "wall at {wall_i}, land {land_m}, sea side {sea_m}: {off} of {wet} wet pixels draw smoothed ground");
+            assert!(smooth.error().is_none());
         }
-        eprintln!("GEN-205 cliff coast, land {} m and sea side {} m above the base: {wet} wet pixels by a direct read, {off} with a halo weight over 0", 150.0 + land_m, 150.0 + sea_m);
-        assert!(wet > 100, "the wall has water to read ({wet} wet pixels, land {land_m})");
-        assert_eq!(off, 0, "land {land_m}, sea side {sea_m}: {off} of {wet} wet pixels draw smoothed ground");
-        assert!(smooth.error().is_none());
     }
 }
 
@@ -2557,4 +2562,172 @@ fn the_default_window_flags_read_the_cells_and_fail_where_a_cell_read_fails() {
     assert!(lake.window_flags(Face(2), 8, 18, 8, 7).unwrap().iter().all(|f| *f == 0));
     // a source whose cell read fails fails the window
     assert!(BrokenLake.window_flags(Face(1), 0, 0, 2, 2).is_err());
+}
+
+/// A layer at the production geometry that cuts a deep trench: a change of `-depth` metres with ledges of `ledge` metres between blocks of 6 cells and a little noise (the alpine valleys of the owner's frame-11645: the
+/// base stands 500 to 650 m, the stored change is about -400 m, the drawn ground 110 to 170 m over the sea, steep ledges between).
+struct TrenchLayer {
+    grid: TileGrid,
+    depth: f64,
+    ledge: f64,
+    held: std::sync::Mutex<std::collections::HashMap<(u8, u32, u32), Arc<LayerTile>>>,
+}
+
+impl LayerSource for TrenchLayer {
+    fn grid(&self) -> &TileGrid {
+        &self.grid
+    }
+    fn tile(&self, face: Face, ti: u32, tj: u32) -> Result<Option<Arc<LayerTile>>, String> {
+        if let Some(t) = self.held.lock().unwrap().get(&(face.0, ti, tj)) {
+            return Ok(Some(Arc::clone(t)));
+        }
+        let t = self.grid.tile;
+        let value = |i: usize, j: usize| {
+            let h = (hash_u64s(0x7e4c, &[u64::from(face.0), i as u64, j as u64]) >> 11) as f64 / (1u64 << 53) as f64;
+            let step = if ((i / 6) + (j / 6)).is_multiple_of(3) { self.ledge } else { 0.0 };
+            (-self.depth + step + (2.0 * h - 1.0) * 3.0) as f32
+        };
+        let core: Vec<f32> = (0..t * t).map(|k| value(ti as usize * t + k % t, tj as usize * t + k / t)).collect();
+        let result = Arc::new(TileResult {
+            id: PassTile { face, ti, tj },
+            core,
+            deposited: Vec::new(),
+            fill: Vec::new(),
+            heights: Vec::new(),
+            stats: zero_stats(),
+        });
+        let made = Arc::new(LayerTile::new(result, t)?);
+        self.held.lock().unwrap().insert((face.0, ti, tj), Arc::clone(&made));
+        Ok(Some(made))
+    }
+    fn global_range(&self) -> (f64, f64) {
+        // the layer's own contract: the range holds 0
+        (-self.depth - 3.0, 3.0)
+    }
+    fn id(&self) -> u64 {
+        0x7e4c
+    }
+}
+
+// spec: GEN-205, TEST-196
+#[test]
+fn ground_high_over_the_sea_in_a_trench_the_layer_cuts_deep_is_not_wet_and_a_centre_under_the_sea_is() {
+    let g = grid();
+    let src = GridSource(&g);
+    let n = 98_304i64;
+    let centre_of = |face: u8, i: i64, j: i64| {
+        face_to_direction(&TangentWarp, Face(face), 2.0 * (i as f64 + 0.5) / n as f64 - 1.0, 2.0 * (j as f64 + 0.5) / n as f64 - 1.0)
+    };
+    let trench = || {
+        Arc::new(
+            ErosionLayer::new(Arc::new(TrenchLayer {
+                grid: TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R },
+                depth: 520.0,
+                ledge: 40.0,
+                held: Default::default(),
+            }))
+            .unwrap(),
+        )
+    };
+    let weighted = plain(&src, true).with_layer(trench(), 0.0).unwrap().with_water_halo(Arc::new(WaterHalo::sea_only())).unwrap();
+    let direct = plain(&src, true).with_layer(trench(), 0.0).unwrap().with_plain_read();
+    // places where the base stands 560 to 640 m: the drawn ground stands 40 to 120 m over the sea, within the margin of the estimate on a steep ledge (up to 133 m), so the estimate alone would call it wet
+    let mut rng = SplitMix64(31337);
+    let (mut checked, mut ledges) = (0, 0);
+    for _ in 0..400_000 {
+        let (face, i, j) = (
+            (rng.next_u64() % 6) as u8,
+            200 + (rng.next_u64() % (n as u64 - 400)) as i64,
+            200 + (rng.next_u64() % (n as u64 - 400)) as i64,
+        );
+        let d = centre_of(face, i, j);
+        let e0 = weighted.base_elevation(d);
+        if !(560.0..640.0).contains(&e0) {
+            continue;
+        }
+        // the ground 8 cells round the place stands 40 m or more over the sea, read as the field draws it on water (the plain read)
+        let mut lowest = f64::INFINITY;
+        for (dj, di) in (-8..=8i64).step_by(2).flat_map(|a| (-8..=8i64).step_by(2).map(move |b| (a, b))) {
+            lowest = lowest.min(direct.height(centre_of(face, i + di, j + dj)));
+        }
+        if lowest < 40.0 {
+            continue;
+        }
+        assert_eq!(weighted.halo_weight_at(d), 1.0, "face {face} cell ({i}, {j}): ground at {lowest:.0} m or more over the sea is not wet");
+        checked += 1;
+        ledges += usize::from((i / 6 + j / 6) % 3 == 0);
+        if checked >= 40 {
+            break;
+        }
+    }
+    assert!(checked >= 20 && ledges >= 4, "the bench has high ground to cut a trench in ({checked} places, {ledges} on a ledge)");
+    // a cell whose centre surface stands at or under the sea is wet: the coast of the plain layer
+    let coast_layer = production_layer(6.0);
+    let on_coast =
+        plain(&src, true).with_layer(coast_layer.clone(), 0.0).unwrap().with_water_halo(Arc::new(WaterHalo::sea_only())).unwrap();
+    let coast_direct = plain(&src, true).with_layer(coast_layer, 0.0).unwrap().with_plain_read();
+    let mut rng = SplitMix64(4242);
+    let mut wet_cells = 0;
+    for _ in 0..600_000 {
+        let probe = random_dir(&mut rng);
+        if on_coast.base_elevation(probe).abs() > 30.0 {
+            continue;
+        }
+        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, probe);
+        let cell = |u: f64| (((u + 1.0) * 0.5 * n as f64) as i64).clamp(0, n - 1);
+        let d = centre_of(face.0, cell(s), cell(t));
+        if coast_direct.height(d) <= 0.0 {
+            assert_eq!(on_coast.halo_weight_at(d), 0.0, "a layer cell whose centre surface is under the sea is wet");
+            wet_cells += 1;
+            if wet_cells >= 30 {
+                break;
+            }
+        }
+    }
+    assert!(wet_cells >= 10, "the bench has coast cells under the sea ({wet_cells})");
+}
+
+// spec: GEN-205, TEST-196
+#[test]
+fn a_block_that_reads_its_neighbours_wet_flags_from_the_memo_weighs_as_one_that_tests_its_whole_window() {
+    let g = grid();
+    let src = GridSource(&g);
+    let n = 98_304i64;
+    let centre_of = |face: u8, i: i64, j: i64| {
+        face_to_direction(&TangentWarp, Face(face), 2.0 * (i as f64 + 0.5) / n as f64 - 1.0, 2.0 * (j as f64 + 0.5) / n as f64 - 1.0)
+    };
+    // a lake in the middle of a block row, the plain layer's coast, and the lake at a block corner: the weights round them over the ramp and beyond
+    let lake = || -> Arc<dyn LakeMaskSource + Send + Sync> {
+        Arc::new(SquareLake { cells: n as usize, face: Face(1), i0: 5_000, j0: 5_000, i1: 5_009, j1: 5_012 })
+    };
+    let field =
+        |halo: WaterHalo| plain(&src, true).with_layer(production_layer(6.0), 0.0).unwrap().with_water_halo(Arc::new(halo)).unwrap();
+    let (memo, whole) = (field(WaterHalo::new(Some(lake()))), field(WaterHalo::new(Some(lake())).without_core_memo()));
+    let mut rng = SplitMix64(2718);
+    let mut checked = 0;
+    for _ in 0..600 {
+        let (i, j) = (4_960 + (rng.next_u64() % 110) as i64, 4_960 + (rng.next_u64() % 110) as i64);
+        let d = centre_of(1, i, j);
+        let (a, b) = (memo.halo_weight_at(d), whole.halo_weight_at(d));
+        assert_eq!(a.to_bits(), b.to_bits(), "cell ({i}, {j}): the memo and the whole window weigh alike");
+        checked += 1;
+    }
+    assert!(checked == 600);
+    // the sea's coast: random places where the base stands within 30 m of the sea
+    let (memo, whole) = (field(WaterHalo::sea_only()), field(WaterHalo::sea_only().without_core_memo()));
+    let mut rng = SplitMix64(99);
+    let mut coast = 0;
+    for _ in 0..800_000 {
+        let probe = random_dir(&mut rng);
+        if memo.base_elevation(probe).abs() > 30.0 {
+            continue;
+        }
+        let (a, b) = (memo.halo_weight_at(probe), whole.halo_weight_at(probe));
+        assert_eq!(a.to_bits(), b.to_bits(), "the memo and the whole window weigh alike at {probe:?}");
+        coast += 1;
+        if coast >= 300 {
+            break;
+        }
+    }
+    assert!(coast >= 100, "the bench has a coast ({coast} places)");
 }

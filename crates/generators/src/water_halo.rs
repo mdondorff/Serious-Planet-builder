@@ -23,7 +23,7 @@ pub const HALO_SEARCH_CELLS: i64 = 6;
 /// Cells a side of the blocks the weights are made and kept in.
 pub const BLOCK_CELLS: i64 = 32;
 /// The version of the halo's rules (the wet test, the distances, the blocks): it enters the keys of every field that reads it.
-pub const WATER_HALO_VERSION: u32 = 3;
+pub const WATER_HALO_VERSION: u32 = 4;
 /// The most blocks a shard of the memo keeps before it starts over.
 const SHARD_BLOCKS: usize = 96;
 const SHARDS: usize = 32;
@@ -46,6 +46,10 @@ pub struct WaterHalo {
     wet_reads: std::sync::atomic::AtomicU64,
     /// The slope factors of the blocks (GEN-205): a pure function of the field's content and the block, kept so that the blocks round a block do not make them again.
     carves: Mutex<HashMap<Key, f64>>,
+    /// The wet flags of the blocks' own cells (GEN-205): a block's window holds the cells of its eight neighbours, so each block's flags are made once and read by the nine blocks that need them.
+    cores: Vec<Mutex<HashMap<Key, Arc<Vec<u8>>>>>,
+    /// Whether a block reads its neighbours' wet flags from the memo (a test turns it off to compare the two paths; no value depends on it).
+    core_memo: bool,
 }
 
 static NEXT_HALO_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -63,6 +67,8 @@ impl WaterHalo {
             memo: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             wet_reads: std::sync::atomic::AtomicU64::new(0),
             carves: Mutex::new(HashMap::new()),
+            cores: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            core_memo: true,
         }
     }
 
@@ -109,6 +115,38 @@ impl WaterHalo {
     /// The baked lakes, if any.
     pub fn lakes(&self) -> Option<&(dyn LakeMaskSource + Send + Sync)> {
         self.lakes.as_deref()
+    }
+
+    /// This halo with the wet-flag memo off: every block tests the cells of its whole window (GEN-205: the weights are the same bits; for tests).
+    #[doc(hidden)]
+    pub fn without_core_memo(mut self) -> WaterHalo {
+        self.core_memo = false;
+        self
+    }
+
+    /// Whether a block reads its neighbours' wet flags from the memo.
+    pub fn core_memo(&self) -> bool {
+        self.core_memo
+    }
+
+    /// The wet flags of the cells of the block `(bi, bj)` of `face` for the field with content `id` (`BLOCK_CELLS` rows of `BLOCK_CELLS`, 1 for a wet cell): from the memo, or made by `make` and kept; a pure function of
+    /// the content and the block, so two threads that make it at once store the same bits.
+    pub fn wet_core(&self, id: u64, face: u8, bi: i32, bj: i32, make: &mut dyn FnMut() -> Option<Vec<u8>>) -> Option<Arc<Vec<u8>>> {
+        let key = (id, face, bi, bj);
+        let h = id.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ u64::from(face).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
+            ^ (bi as u64).wrapping_mul(0x1656_67b1_9e37_79f9)
+            ^ (bj as u64).wrapping_mul(0x27d4_eb2f_1656_67c5);
+        let shard = &self.cores[((h >> 24) as usize) % SHARDS];
+        if let Some(c) = shard.lock().expect("the halo cores").get(&key) {
+            return Some(Arc::clone(c));
+        }
+        let made = Arc::new(make()?);
+        let mut held = shard.lock().expect("the halo cores");
+        if held.len() >= 4 * SHARD_BLOCKS {
+            held.clear();
+        }
+        Some(Arc::clone(held.entry(key).or_insert(made)))
     }
 
     /// The weights of the block `(bi, bj)` of `face` for the field with content `id`: from the memo, or made by `make` (which gets the block's first cell) and kept.

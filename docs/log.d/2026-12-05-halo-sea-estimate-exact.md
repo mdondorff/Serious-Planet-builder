@@ -1,0 +1,1 @@
+- 2026-12-05 S-Erosion-7 E1: the sea's wet test is two tests (the estimate rules out, the plain surface at the five points decides; GEN-205, TEST-196; WATER_HALO_VERSION 4): the owner's frame-11645 spot (a zero-weight blob over a deep trench) is no longer a false wet (the trench test; the frame itself by a visual reading); the falsifier still counts 0.
