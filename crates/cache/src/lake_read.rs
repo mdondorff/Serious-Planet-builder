@@ -9,7 +9,7 @@ use planet_generators::bake::lakes::Lake;
 use planet_generators::bake::tile::TileId as PassTile;
 use planet_generators::bake::water_mask::{decode_with_bowl, NO_LAKE};
 use planet_generators::global::ReadError;
-use planet_generators::lake_water::{LakeCell, LakeMaskSource};
+use planet_generators::lake_water::{LakeCell, LakeMaskSource, FLAG_BOWL, FLAG_WATER};
 
 use crate::basin_table::BasinSpec;
 use crate::global_store::GlobalWorld;
@@ -36,6 +36,8 @@ pub struct CommitLakes {
     tables: [Vec<Lake>; 6],
     masks: Mutex<Masks>,
     capacity: usize,
+    /// How many times a read took the mask lock (a hit takes it once, a miss twice): what the batched window read counts (GEN-205, TEST-195).
+    lock_takes: std::sync::atomic::AtomicU64,
     /// The highest lake level of each tile's water mask, kept once read (REND-071: the frustum cut asks for it per tile every frame; a tile with no lake water holds `None`).
     levels: Mutex<HashMap<PassTile, Option<f64>>>,
     /// The liquid of the lakes: the sea's (REND-065); the water of the Earth table until [`CommitLakes::with_liquid`].
@@ -70,6 +72,7 @@ impl CommitLakes {
             tables,
             masks: Mutex::new((HashMap::new(), VecDeque::new())),
             capacity: capacity.max(1),
+            lock_takes: std::sync::atomic::AtomicU64::new(0),
             levels: Mutex::new(HashMap::new()),
             liquid: planet_world_def::LiquidKindId::WATER,
         })
@@ -158,6 +161,7 @@ impl CommitLakes {
 
     fn entry(&self, id: PassTile) -> Result<Entry, String> {
         {
+            self.lock_takes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut g = self.masks.lock().expect("mask lock");
             if let Some(m) = g.0.get(&id).cloned() {
                 g.1.retain(|x| *x != id);
@@ -178,6 +182,7 @@ impl CommitLakes {
             let bowl = (bowl != wet).then(|| Arc::new(bowl));
             Some((Arc::new(wet), bowl))
         };
+        self.lock_takes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut g = self.masks.lock().expect("mask lock");
         if g.0.insert(id, m.clone()).is_none() {
             g.1.push_back(id);
@@ -203,6 +208,11 @@ impl CommitLakes {
     /// The L tile spec of the commit (its grid names the tile and the local cells of a face).
     pub fn l_spec(&self) -> &LTileSpec {
         &self.spec
+    }
+
+    /// How many times the mask lock was taken so far (a cached tile costs one, a tile read from the store two).
+    pub fn lock_takes(&self) -> u64 {
+        self.lock_takes.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Masks held now (a tile without lake water holds none).
@@ -269,6 +279,50 @@ impl LakeMaskSource for CommitLakes {
 
     fn identity(&self) -> u64 {
         self.commit.id
+    }
+
+    fn window_flags(&self, face: Face, i0: i64, j0: i64, w: usize, h: usize) -> Result<Vec<u8>, ReadError> {
+        let g = &self.spec.grid;
+        let (n, t) = (g.cells as i64, g.tile as i64);
+        let mut out = vec![0u8; w * h];
+        let (a0, b0, a1, b1) = (i0.max(0), j0.max(0), (i0 + w as i64 - 1).min(n - 1), (j0 + h as i64 - 1).min(n - 1));
+        if w == 0 || h == 0 || a0 > a1 || b0 > b1 {
+            return Ok(out);
+        }
+        for tj in b0 / t..=b1 / t {
+            for ti in a0 / t..=a1 / t {
+                let id = PassTile { face, ti: ti as u32, tj: tj as u32 };
+                // one lookup of the tile (a tile without water or one the commit lacks is dry: nothing to read)
+                let Some((wet, bowl)) = self.entry(id).map_err(ReadError::Source)? else { continue };
+                let bowl = bowl.as_ref().unwrap_or(&wet);
+                // a lake id the commit's tables do not list is an error, as `lake_at` and `bowl_at` give it
+                let mut known: Vec<u64> = Vec::new();
+                for j in (tj * t).max(b0)..=((tj + 1) * t - 1).min(b1) {
+                    for i in (ti * t).max(a0)..=((ti + 1) * t - 1).min(a1) {
+                        let k = ((j % t) * t + i % t) as usize;
+                        let mut f = 0;
+                        for (mask, flag) in [(&wet, FLAG_WATER), (bowl, FLAG_BOWL)] {
+                            let lake = mask[k];
+                            if lake == NO_LAKE {
+                                continue;
+                            }
+                            if !known.contains(&lake) {
+                                if self.find(face, lake).is_none() {
+                                    return Err(ReadError::Source(format!(
+                                        "L tile {}/{}/{} of commit {:016x} marks cell ({i}, {j}) as lake {lake:016x}, which no basin table of the commit lists",
+                                        face.0, id.ti, id.tj, self.commit.id
+                                    )));
+                                }
+                                known.push(lake);
+                            }
+                            f |= flag;
+                        }
+                        out[((j - j0) as usize) * w + (i - i0) as usize] = f;
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     fn lake_free_box(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> bool {

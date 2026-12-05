@@ -32,6 +32,11 @@ pub struct LakeCell {
     pub level_m: f64,
 }
 
+/// The flag of [`LakeMaskSource::window_flags`] for a cell of lake water (`lake_at` answers a lake).
+pub const FLAG_WATER: u8 = 1;
+/// The flag of [`LakeMaskSource::window_flags`] for a cell of a lake's bowl, its water included (`bowl_at` answers a lake).
+pub const FLAG_BOWL: u8 = 2;
+
 /// The lake mask of a commit, read by local cell.
 pub trait LakeMaskSource: Sync {
     /// Local cells a face edge of the mask grid.
@@ -46,6 +51,26 @@ pub trait LakeMaskSource: Sync {
     /// The liquid of the lakes: the sea's (`body.<n>.sea.liquid`, WDEF-006), which the viewer gives its source; the water of the Earth table for a source that does not know one (a test source).
     fn liquid(&self) -> LiquidKindId {
         LiquidKindId::WATER
+    }
+    /// The water and bowl flags ([`FLAG_WATER`], [`FLAG_BOWL`]) of the window of cells `i0..i0 + w` by `j0..j0 + h` of `face`, row by row (`j` outer, `i` inner); a cell outside the face is dry (0). The answer is
+    /// the one `lake_at` and `bowl_at` give cell by cell, and an error where either would fail (GEN-205: the water halo asks it a block at a time). The default reads the cells; a source that holds its
+    /// lakes by tile answers with one lookup of each tile it touches.
+    fn window_flags(&self, face: Face, i0: i64, j0: i64, w: usize, h: usize) -> Result<Vec<u8>, ReadError> {
+        let mut out = Vec::with_capacity(w * h);
+        for j in 0..h as i64 {
+            for i in 0..w as i64 {
+                let (ci, cj) = (i0 + i, j0 + j);
+                let mut f = 0;
+                if self.lake_at(face, ci, cj)?.is_some() {
+                    f |= FLAG_WATER;
+                }
+                if self.bowl_at(face, ci, cj)?.is_some() {
+                    f |= FLAG_BOWL;
+                }
+                out.push(f);
+            }
+        }
+        Ok(out)
     }
     /// An identity of the mask's content (a commit's id, a hash of the commits'; 0 only for a source that has none, a test source). Every source answers it, with no default: the keys of a field whose
     /// water halo reads the mask follow it (GEN-205), so a mask that forgot it would share a cache key with another.

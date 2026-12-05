@@ -1,0 +1,1 @@
+- 2026-12-05 S-Erosion-7 E1: the halo reads the baked lakes a window at a time (`LakeMaskSource::window_flags`, one lock a tile; GEN-205, TEST-195): the tile-streaming regression of #1822 (view 0 %, lag 8.11 at the owner's pose) is gone; same bits, no version bump.

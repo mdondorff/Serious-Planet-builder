@@ -214,3 +214,60 @@ fn the_levels_of_the_mask_tiles_and_the_box_queries_equal_a_scan_of_the_cells_an
     assert_eq!(l.highest_level().unwrap(), Some(level), "the source's highest level is its table's");
     assert_ne!(l.cull_key(), 0, "the commit's id keys the cut");
 }
+
+// spec: GEN-205, TEST-195
+#[test]
+fn the_window_flags_equal_the_cell_reads_and_a_window_takes_the_mask_lock_once_a_tile() {
+    use crate::l_writer::lakes_with_bowl;
+    use planet_generators::lake_water::{FLAG_BOWL, FLAG_WATER};
+    let (d, w) = (Dir::new("lake-window"), world());
+    let c = bake(&d, &w, spec(7), &Feed(true), &lakes_with_bowl(), 2).expect("the bake");
+    let store = TileStore::open(d.path(), w.params()).unwrap();
+    let l = CommitLakes::new(Arc::new(store), Arc::new(w), c, 64).expect("the lakes of the commit");
+    let n = l.cells() as i64;
+    let t = T as i64;
+    // windows of many sizes and places, on the fixture's face and on a face it lacks, reaching beyond the face on every side
+    let (mut wet, mut bowl_only) = (0usize, 0usize);
+    for face in [Face(2), Face(1)] {
+        for (i0, j0, w, h) in [
+            (-5i64, -7i64, 20usize, 25usize),
+            (3, 4, 1, 1),
+            (t - 3, t - 2, 9, 7),
+            (0, 0, n as usize, n as usize),
+            (n - 6, n - 9, 14, 13),
+            (2 * t - 1, 3 * t - 4, 70, 3),
+        ] {
+            let flags = l.window_flags(face, i0, j0, w, h).unwrap();
+            assert_eq!(flags.len(), w * h);
+            for j in 0..h as i64 {
+                for i in 0..w as i64 {
+                    let (ci, cj) = (i0 + i, j0 + j);
+                    let (water, bowl) = (l.lake_at(face, ci, cj).unwrap().is_some(), l.bowl_at(face, ci, cj).unwrap().is_some());
+                    let want = if water { FLAG_WATER } else { 0 } | if bowl { FLAG_BOWL } else { 0 };
+                    let got = flags[(j as usize) * w + i as usize];
+                    assert_eq!(got, want, "face {} window ({i0}, {j0}) {w} x {h}: cell ({ci}, {cj})", face.0);
+                    wet += usize::from(got & FLAG_WATER != 0);
+                    bowl_only += usize::from(got & FLAG_BOWL != 0 && got & FLAG_WATER == 0);
+                }
+            }
+        }
+    }
+    assert!(wet > 0 && bowl_only > 0, "the probe windows meet water ({wet}) and dry bowl cells ({bowl_only})");
+    // the cost: with the tiles cached, a window meeting k tiles takes the lock k times; the same cells read one by one take it once a cell
+    let cases = [(t - 3, t - 2, 9usize, 7usize), (0, 0, n as usize, n as usize), (2 * t - 1, 3 * t - 4, 70, 3), (5, 5, 3, 3)];
+    for (i0, j0, w, h) in cases {
+        let (a0, b0, a1, b1) = (i0.max(0), j0.max(0), (i0 + w as i64 - 1).min(n - 1), (j0 + h as i64 - 1).min(n - 1));
+        let tiles_met = ((a1 / t - a0 / t + 1) * (b1 / t - b0 / t + 1)) as u64;
+        let before = l.lock_takes();
+        l.window_flags(Face(2), i0, j0, w, h).unwrap();
+        assert_eq!(l.lock_takes() - before, tiles_met, "window ({i0}, {j0}) {w} x {h} meets {tiles_met} tiles: one lock take each");
+    }
+    let before = l.lock_takes();
+    for j in 0..7i64 {
+        for i in 0..9i64 {
+            let _ = l.lake_at(Face(2), t - 3 + i, t - 2 + j);
+            let _ = l.bowl_at(Face(2), t - 3 + i, t - 2 + j);
+        }
+    }
+    assert!(l.lock_takes() - before >= 2 * 9 * 7, "the cell reads take the lock a read: {}", l.lock_takes() - before);
+}

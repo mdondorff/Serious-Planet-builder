@@ -2455,3 +2455,83 @@ fn the_rim_of_a_bowl_across_a_cube_edge_is_wet_so_the_zero_zone_reaches_3_cells_
     let w = field.halo_weight_at(centre_of(other, ti, tj));
     assert_eq!(w, 0.0, "three cells in from the rim cell across the edge the weight is still 0 (it is {w})");
 }
+
+/// A lake source that counts the per-cell reads and the window reads the halo makes, and can refuse the window (then the halo reads the cells one by one).
+struct CountingLake {
+    inner: SquareLake,
+    refuse_window: bool,
+    cells_read: std::sync::atomic::AtomicU64,
+    windows: std::sync::atomic::AtomicU64,
+}
+
+impl CountingLake {
+    fn new(inner: SquareLake, refuse_window: bool) -> CountingLake {
+        CountingLake { inner, refuse_window, cells_read: Default::default(), windows: Default::default() }
+    }
+}
+
+impl LakeMaskSource for CountingLake {
+    fn cells(&self) -> usize {
+        self.inner.cells()
+    }
+    fn identity(&self) -> u64 {
+        self.inner.identity()
+    }
+    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        self.cells_read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.inner.lake_at(face, i, j)
+    }
+    fn window_flags(&self, face: Face, i0: i64, j0: i64, w: usize, h: usize) -> Result<Vec<u8>, ReadError> {
+        self.windows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if self.refuse_window {
+            return Err(ReadError::Source("this source answers cell by cell".into()));
+        }
+        self.inner.window_flags(face, i0, j0, w, h)
+    }
+}
+
+// spec: GEN-205, TEST-195
+#[test]
+fn the_halo_reads_the_lakes_a_window_a_block_and_its_weights_equal_the_cell_by_cell_read() {
+    let g = grid();
+    let src = GridSource(&g);
+    let n = 98_304i64;
+    let centre_of = |face: u8, i: i64, j: i64| {
+        face_to_direction(&TangentWarp, Face(face), 2.0 * (i as f64 + 0.5) / n as f64 - 1.0, 2.0 * (j as f64 + 0.5) / n as f64 - 1.0)
+    };
+    // a lake inside a face and one on its edge column; samples in and round each, over the ramp and beyond it
+    for (face, i0, j0, i1, j1) in [(1u8, 5_000i64, 5_000i64, 5_009i64, 5_012i64), (1, 0, 7_000, 4, 7_006)] {
+        let mk = |refuse: bool| Arc::new(CountingLake::new(SquareLake { cells: n as usize, face: Face(face), i0, j0, i1, j1 }, refuse));
+        let (batched, cellwise) = (mk(false), mk(true));
+        let field = |lakes: Arc<CountingLake>| {
+            plain(&src, true)
+                .with_layer(production_layer(6.0), 0.0)
+                .unwrap()
+                .with_water_halo(Arc::new(WaterHalo::new(Some(lakes))))
+                .unwrap()
+        };
+        let (fb, fc) = (field(batched.clone()), field(cellwise.clone()));
+        let mut rng = SplitMix64(9157);
+        let mut checked = 0;
+        for _ in 0..600 {
+            let (i, j) = (i0 - 30 + (rng.next_u64() % 70) as i64, j0 - 30 + (rng.next_u64() % 75) as i64);
+            if i < 0 || j < 0 {
+                continue;
+            }
+            let d = centre_of(face, i, j);
+            let (wb, wc) = (fb.halo_weight_at(d), fc.halo_weight_at(d));
+            assert_eq!(wb.to_bits(), wc.to_bits(), "face {face} cell ({i}, {j}): the window read and the cell by cell read weigh alike");
+            checked += 1;
+        }
+        assert!(checked > 300);
+        let (blocks_b, cells_b, cells_c) = (
+            batched.windows.load(std::sync::atomic::Ordering::Relaxed),
+            batched.cells_read.load(std::sync::atomic::Ordering::Relaxed),
+            cellwise.cells_read.load(std::sync::atomic::Ordering::Relaxed),
+        );
+        assert!(blocks_b >= 1, "the halo asks for windows");
+        // inside a face a block's wet tests read the window, not the cells; at a face edge the cells beyond it (the next face's, stepped through the cube mapping) are still read one by one
+        let factor = if i0 == 0 { 3 } else { 20 };
+        assert!(cells_b * factor < cells_c, "a block's wet tests read the window, not the cells: {cells_b} cell reads against {cells_c} cell by cell (face {face}, lake at {i0})");
+    }
+}
