@@ -19,6 +19,7 @@ Detail:
 - a commit's lake source never certifies a box that holds a wet cell, over every box of a probe grid;
 - a cell beyond a small face's edge is read at the clamp;
 - a full memo starts a shard over and a block made again has the same bits, and so does the slope factors' memo;
+- the water halo refuses `LiveLakes` in place of its base, and a tile that holds bowl cells is never certified lake free;
 - a floored rim beyond a bowl 2 cells wide is drawn at or above its lake's level (the bowl and its rim are wet), and the water halo refuses a lake mask on another grid than the layer's;
 - the falsifier of the wet estimate, tier A: the count of pixels that are wet by a direct read (the plain surface at or under the sea, or a baked lake cell) and have a halo weight over 0 is 0 over synthetic cliff coasts (a wall of 5 to 300 m straight into the sea at the production geometry);
 - the falsifier of the wet estimate, reported evidence and not a tier: the same count over a random sample of each of the four bench regions (`e1_bars`, in the PR body);

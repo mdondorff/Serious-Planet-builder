@@ -287,19 +287,29 @@ mod tests {
                 assert_eq!(read(bi, bj).to_bits(), value(bi, bj).to_bits(), "block ({bi}, {bj}) after a shard started over");
             }
         }
-        assert!(makes.get() > first, "a shard that was full started over, so some blocks were made again");
-        assert!(makes.get() <= 2 * first, "and no block was made more than once a pass");
+        let second = makes.get() - first;
+        assert_eq!(first, (n * n) as u32, "the first pass makes every block once");
+        assert!(
+            second > 0 && second <= first,
+            "a shard that was full started over, so some blocks were made again ({second}), none more than once a pass"
+        );
         // the slope factors' memo starts over the same way and gives the same value
         let carve = |bi: i32, bj: i32| 1.0 + f64::from((bi * 31 + bj) % 17) / 16.0;
         let n = 140i32;
         assert!(n * n > CARVE_BLOCKS as i32, "the keys overfill the memo");
+        let mut made = [0u32; 2];
         for pass in 0..2 {
             for bi in 0..n {
                 for bj in 0..n {
-                    let got = halo.block_carve(3, 1, bi, bj, &mut || carve(bi, bj));
+                    let got = halo.block_carve(3, 1, bi, bj, &mut || {
+                        made[pass] += 1;
+                        carve(bi, bj)
+                    });
                     assert_eq!(got.to_bits(), carve(bi, bj).to_bits(), "pass {pass}, block ({bi}, {bj})");
                 }
             }
         }
+        assert_eq!(made[0], (n * n) as u32, "the first pass makes every factor once");
+        assert!(made[1] > 0 && made[1] <= made[0], "the memo that was full started over ({}), none made more than once a pass", made[1]);
     }
 }
