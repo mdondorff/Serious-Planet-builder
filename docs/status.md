@@ -14,9 +14,9 @@ S-Erosion-6 closed 2026-12-04 (owner; `docs/archive/S-Erosion-6/`, the report th
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | #1822: the challenge fixes of ADR 0133 (rims kept plain, the sea margin named an estimate), then the owner's acceptance | explorer |
-| E2 | round 1 weak (8 m nearly invisible, 16 m ripple): the record as parked (park cell) | explorer |
-| E3 | done (#1826, ADR 0134 accepted by the lead); the owner's look at the replay | crusader |
+| E1 | done (#1822, ADR 0133 accepted); the owner's replay of the e3p poses on the next flight binary | explorer |
+| E2 | parked after round 1 (SPIKE-150, #1835); the E2 record for the sprint file | explorer |
+| E3 | done 2026-12-05 (#1826; the owner's look: the culling is correct). The #1818 shore regression: fix PR 1 (sea-level tint, full bowl), then the owner's shore replay | crusader |
 | E4 | done (#1823); the owner's flight | spikes |
 | E5 | round 1: the additive range spine (D2 = look only) | spikes |
 

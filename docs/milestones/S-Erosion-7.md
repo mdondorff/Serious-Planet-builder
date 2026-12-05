@@ -8,11 +8,11 @@ Out of scope:
 ## Exit items (at most 5)
 | # | Item | Mode | Done when | Gate | Park | Lane | State | Result |
 |---|---|---|---|---|---|---|---|---|
-| E1 | [landform-erosion O3] e3p's smoothed read to main | X | an OpenSpec change: the 4-cell B-spline read of `L` with the pin kept (GEN-187, GEN-188 amended), its margin in GEN-203's tight paths, the per-tile water halo (with #1818's live flood); e3p's 6 m creases stay off main (E2 replaces them) | func: S-Erosion-6 D1 bars 1-4, 6 on main; look: replay of the owner's e3p poses | lane-days 3 -> carried | explorer | open | - |
+| E1 | [landform-erosion O3] e3p's smoothed read to main | X | an OpenSpec change: the 4-cell B-spline read of `L` with the pin kept (GEN-187, GEN-188 amended), its margin in GEN-203's tight paths, the per-tile water halo (with #1818's live flood); e3p's 6 m creases stay off main (E2 replaces them) | func: S-Erosion-6 D1 bars 1-4, 6 on main; look: replay of the owner's e3p poses | lane-days 3 -> carried | explorer | look-pending | #1822 |
 | E2 | [landform-erosion O3] One bounded roughness pass | P | on a spike over E1: 30-180 m roughness on steep hard ground from lithology, climate and `B + L_smooth` steering, 0 on floors and water | func: D1; look: flight at 400 m-1 km | rounds 1 -> park, keep E1 | explorer | open | - |
-| E3 | Lake shores: water over masked ground | X | water is drawn over all masked ground below the lake level (frame-25415: the band more than 5 m under the level in the wet mask draws no water; find the discard and fix it), REND-071; the 600-700 m wedges attributed to their layer | func: a tier-C test of water over deep masked ground near a shore (TEST-188); look: replay of frame-25415 | lane-days 2 -> carried | crusader | look-pending | #1826 |
+| E3 | Lake shores: water over masked ground | X | water is drawn over all masked ground below the lake level (frame-25415: the band more than 5 m under the level in the wet mask draws no water; find the discard and fix it), REND-071; the 600-700 m wedges attributed to their layer | func: a tier-C test of water over deep masked ground near a shore (TEST-188); look: replay of frame-25415 | lane-days 2 -> carried | crusader | done 2026-12-05 | #1826; look ok (owner) |
 | E4 | [landform-erosion O6] Bowls and rims | X | day 1: attribute TEST-183's rim cells under the level (K5's fill and breach, K7's carve after `lakes_from_hydro`, the H1 -> L resampling); then the fix at that stage: no flat dry bowl, no sub-level rim notch, no inland `z <= 0` sea; one bench re-bake | num: TEST-183 rims under the level 0 or listed, 10 km relief within 5 % of main; look: flight | lane-days 3 -> carried | spikes | look-pending | #1823 |
-| E5 | [landform-erosion O4] 300 km belt variance | P | on a spike, apart from E4's re-bake: a strictly additive range spine (no scaling down of detail under 25 km) that makes the mountains less uniform seen from 300 km up | func: D2; look: `sheet-top300`, `flank7` and flight | rounds 2 -> park, keep today's | spikes after E4, or explorer after E2 | running | - |
+| E5 | [landform-erosion O4] 300 km belt variance | P | on a spike, apart from E4's re-bake: a strictly additive range spine (no scaling down of detail under 25 km) that makes the mountains less uniform seen from 300 km up | func: D2; look: `sheet-top300`, `flank7`, a 15-40 km oblique, flight | round 2 last; no clear win or the rest closes first -> park, keep today's | spikes | running | - |
 ## Decisions (at most 3 open)
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
@@ -23,5 +23,6 @@ Out of scope:
 - 2026-12-04 | E3 Item, Done when | mask finer than the node grid -> the tint band; wedges attributed (the mask premise was false) | owner
 - 2026-12-04 | E3 Item, Done when, Gate | the tint band -> water over masked ground (the tint premise was false too) | owner
 - 2026-12-04 | E5 Done when, Gate; D2 | 300 km repetition read -> look only, two reported reads (300 km was the view's altitude, not a period) | owner
+- 2026-12-05 | E5 Gate, Park | + oblique look; round 2 last, filler, parks on no clear win | owner
 ## Close
 - report: docs/milestones/S-Erosion-7-report.md; signed off: -
