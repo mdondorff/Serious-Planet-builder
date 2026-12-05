@@ -912,8 +912,13 @@ impl ErosionField<'_> {
             let (ci, cj) = (cell(s), cell(t));
             // wet: the cell is lake water, or a cell of a lake's bowl, or the rim of a bowl (a cell with a bowl cell among its 8 neighbours): the baked data the K7 floor of the rim lives in (GEN-206)
             // (the mask and the layer share their grid, `with_water_halo`); a source with no bowl answers the water for the bowl, so the rim is the shore ring
-            if matches!(lakes.lake_at(lf, ci, cj), Ok(Some(_))) {
-                return Some(true);
+            match lakes.lake_at(lf, ci, cj) {
+                Ok(Some(_)) => return Some(true),
+                Ok(None) => {}
+                Err(e) => {
+                    self.fail(&e);
+                    return None;
+                }
             }
             for dj in -1..=1i64 {
                 for di in -1..=1i64 {

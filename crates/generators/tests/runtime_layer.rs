@@ -1495,6 +1495,10 @@ impl LakeMaskSource for BrokenLake {
     fn lake_at(&self, _: Face, _: i64, _: i64) -> Result<Option<LakeCell>, ReadError> {
         Err(ReadError::Source("the lake mask is unreadable".into()))
     }
+    // a bowl that answers where the water cannot: the water's own read error must fail the height, not pass for dry
+    fn bowl_at(&self, _: Face, _: i64, _: i64) -> Result<Option<LakeCell>, ReadError> {
+        Ok(None)
+    }
 }
 
 /// A layer at the production face geometry (98,304 cells a face edge) of hashed cell noise of `amp` metres: the geometry the halo's cells and the sea's shore are made for.
