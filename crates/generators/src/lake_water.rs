@@ -51,6 +51,12 @@ pub trait LakeMaskSource: Sync {
     /// water halo reads the mask follow it (GEN-205), so a mask that forgot it would share a cache key with another.
     fn identity(&self) -> u64;
 
+    /// Whether this source answers the live flood on top of the baked water ([`LiveLakes`](crate::lake_flood::LiveLakes) does): the water halo (GEN-205) refuses such a source, because a halo made from the flood
+    /// would move drawn heights beyond an edit's footprint (GEN-204, CON-29).
+    fn holds_live_flood(&self) -> bool {
+        false
+    }
+
     /// Whether the box of cells `i0..=i1`, `j0..=j1` of `face` certainly holds no lake water (cells beyond the face are not asked about). A source that cannot tell says `false`: the answer is a certificate, never a guess
     /// (GEN-205's dry-block certificate).
     fn lake_free_box(&self, _face: Face, _i0: i64, _j0: i64, _i1: i64, _j1: i64) -> bool {

@@ -310,6 +310,9 @@ impl LakeMaskSource for LiveLakes {
         // the baked mask's: the live flood is not part of what a halo reads (GEN-204, GEN-205)
         self.base.identity()
     }
+    fn holds_live_flood(&self) -> bool {
+        true
+    }
     fn cells(&self) -> usize {
         self.base.cells()
     }

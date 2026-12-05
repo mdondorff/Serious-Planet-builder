@@ -335,6 +335,7 @@ pub fn version_pins() -> Vec<VersionPin> {
             const_path: "planet_generators::erosion_layer::LAYER_READ_VERSION",
             spec_ids: &["GEN-112", "GEN-188", "GEN-205"],
         },
+        // a runtime-read version, like `erosion_layer_read`: the stages that produce L carry it, and the bake's stored bits do not depend on it (ADR 0133)
         VersionPin {
             key: "water_halo",
             value: WATER_HALO_VERSION,

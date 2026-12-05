@@ -1836,6 +1836,17 @@ fn the_height_beside_a_lake_has_no_step_across_a_cube_edge_or_a_layer_tile_seam_
     assert!(f.error().is_none(), "{:?}", f.error());
 }
 
+// spec: GEN-205, GEN-204, CON-29, TEST-189
+#[test]
+#[should_panic(expected = "never the live flood")]
+fn the_water_halo_refuses_the_live_flood_in_place_of_the_baked_lakes() {
+    let base = Arc::new(SquareLake { cells: LAYER_CELLS, face: Face(1), i0: 100, j0: 100, i1: 109, j1: 109 });
+    let live = planet_generators::lake_flood::LiveLakes::new(base.clone());
+    // the base is welcome, the live lakes are not
+    let _ = WaterHalo::new(Some(base));
+    let _ = WaterHalo::new(Some(Arc::new(live)));
+}
+
 // spec: GEN-205, TEST-189
 #[test]
 fn a_lake_mask_that_cannot_be_read_gives_nan_and_the_fields_error_and_leaves_nothing_in_the_memo() {

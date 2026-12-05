@@ -53,6 +53,10 @@ static NEXT_HALO_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 impl WaterHalo {
     /// A halo over the baked lakes `lakes` (none: the sea alone).
     pub fn new(lakes: Option<Arc<dyn LakeMaskSource + Send + Sync>>) -> WaterHalo {
+        assert!(
+            !lakes.as_ref().is_some_and(|l| l.holds_live_flood()),
+            "the water halo reads the commit's baked lakes, never the live flood (GEN-204, GEN-205, CON-29): give it `LiveLakes::base()`, not the `LiveLakes`"
+        );
         WaterHalo {
             id: NEXT_HALO_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             lakes,

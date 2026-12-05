@@ -92,6 +92,16 @@ fn the_bowl_of_a_commit_holds_the_water_the_bowl_under_the_level_and_the_dry_sho
     let l = CommitLakes::new(Arc::new(store), Arc::new(w), c, 4).expect("the lakes of the commit");
     let (mut bowl_only, mut wet) = (0usize, 0usize);
     for id in tiles() {
+        // GEN-205: a tile that holds a bowl cell is never certified lake free, wet or not (the halo's wet set reaches the bowl and its rim)
+        let (ti0, tj0) = (i64::from(id.ti) * T as i64, i64::from(id.tj) * T as i64);
+        if expected_bowl_floored(id.ti, id.tj).iter().any(|&x| x != NO_LAKE) {
+            assert!(
+                !l.lake_free_box(Face(2), ti0, tj0, ti0 + T as i64 - 1, tj0 + T as i64 - 1),
+                "tile ({}, {}) holds bowl cells",
+                id.ti,
+                id.tj
+            );
+        }
         // GEN-206: a cell of the bowl under the level is wet (the fixture's surface lies under the level everywhere), and the rim K7 floors above the level is the bowl's dry shore
         let (want_wet, want_bowl) = (expected_wet_with_bowl(id.ti, id.tj), expected_bowl_floored(id.ti, id.tj));
         for k in 0..T * T {
