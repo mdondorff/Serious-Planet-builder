@@ -2535,3 +2535,26 @@ fn the_halo_reads_the_lakes_a_window_a_block_and_its_weights_equal_the_cell_by_c
         assert!(cells_b * factor < cells_c, "a block's wet tests read the window, not the cells: {cells_b} cell reads against {cells_c} cell by cell (face {face}, lake at {i0})");
     }
 }
+
+// spec: GEN-205, TEST-195
+#[test]
+fn the_default_window_flags_read_the_cells_and_fail_where_a_cell_read_fails() {
+    use planet_generators::lake_water::{FLAG_BOWL, FLAG_WATER};
+    let n = 98_304usize;
+    let lake = SquareLake { cells: n, face: Face(1), i0: 10, j0: 20, i1: 13, j1: 22 };
+    // a window beyond the face's edge and past the lake: water cells carry both flags (a source with no bowl answers the water for the bowl), every other cell is dry
+    let flags = lake.window_flags(Face(1), 8, 18, 8, 7).unwrap();
+    for j in 0..7i64 {
+        for i in 0..8i64 {
+            let (ci, cj) = (8 + i, 18 + j);
+            let wet = lake.lake_at(Face(1), ci, cj).unwrap().is_some();
+            let want = if wet { FLAG_WATER | FLAG_BOWL } else { 0 };
+            assert_eq!(flags[(j * 8 + i) as usize], want, "cell ({ci}, {cj})");
+        }
+    }
+    assert!(flags.iter().any(|f| *f != 0) && flags.contains(&0), "the window holds water and dry cells");
+    // another face is dry
+    assert!(lake.window_flags(Face(2), 8, 18, 8, 7).unwrap().iter().all(|f| *f == 0));
+    // a source whose cell read fails fails the window
+    assert!(BrokenLake.window_flags(Face(1), 0, 0, 2, 2).is_err());
+}
