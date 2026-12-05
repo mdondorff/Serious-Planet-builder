@@ -348,14 +348,14 @@ pub const TILE_CHANNELS_VERSION: u32 = 1;
 pub const AREA_CODE_STEPS_PER_OCTAVE: f64 = 6.0;
 /// `log2` of the area in square metres that code 0 stands for (1,024 m2: under a cell of the local grid).
 pub const AREA_CODE_LOG2_ZERO: f64 = 10.0;
-/// The annual runoff in millimetres that moisture code 255 stands for.
+/// The annual runoff in millimetres that moisture code 255 stands for: above the runoff at which the hydrology's weight saturates (`WEIGHT_MAX` x `RUNOFF_REF_MM`, 2,400 mm), so the code resolves everything H1 tells apart.
 pub const MOISTURE_FULL_MM: f64 = 3000.0;
-/// Seconds of a Julian year, the conversion of the climate's runoff in m/s to a depth a year.
+/// Seconds of a Julian year, the conversion of the climate's runoff in m/s to a depth a year (the year the region bake's climate is made with: ADR 0108's body year is this Earth value until another is named).
 pub const SECONDS_PER_YEAR: f64 = 31_557_600.0;
 
 /// The drainage area in square metres as 8 bits: `round(6 (log2(area) - 10))` clamped to 0 and 255 (1,024 m2 to 2^52.5 m2, six steps an octave); 0 for an area under 1,024 m2 or not finite.
 pub fn encode_area_m2(area_m2: f64) -> u8 {
-    if !(area_m2 > 1024.0) || !area_m2.is_finite() {
+    if !area_m2.is_finite() || area_m2 <= 1024.0 {
         return 0;
     }
     libm::round(AREA_CODE_STEPS_PER_OCTAVE * (libm::log2(area_m2) - AREA_CODE_LOG2_ZERO)).clamp(0.0, 255.0) as u8

@@ -245,6 +245,8 @@ fn k7_digest(r: &planet_generators::bake::k7::K7Result) -> u64 {
 }
 
 // spec: GEN-160
+// spec: GEN-208
+// GEN-208: the digests cover the window's heights and the stored change, so the deposited depth that K7 now also returns moved none of their bits.
 #[test]
 fn k7_with_the_plain_flood_is_the_k7_of_before_and_the_canonical_k7_is_thread_independent() {
     let g = tile_grid();

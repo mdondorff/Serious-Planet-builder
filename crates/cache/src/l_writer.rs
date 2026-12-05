@@ -598,6 +598,9 @@ pub struct RegionalCodes<'a> {
 /// The channel record of tile `id`: the deposit plane from K7's deposited depth (GEN-111's code) and the tile's block of the regional codes.
 fn channels_record(b: &LBake, codes: &RegionalCodes, id: PassTile, deposited: &[f32]) -> Result<crate::pack::Record, String> {
     let (t, r) = (b.spec.grid.tile, codes.ratio);
+    if r == 0 || !t.is_multiple_of(r) || codes.area.len() != codes.w * codes.h || codes.moisture.len() != codes.w * codes.h {
+        return Err(format!("the regional codes are not a {} x {} window of {r}-cell blocks of a tile of {t} cells", codes.w, codes.h));
+    }
     if id.face != codes.face {
         return Err(format!("tile {}/{}/{} is not on the face {} of the regional codes", id.face.0, id.ti, id.tj, codes.face.0));
     }

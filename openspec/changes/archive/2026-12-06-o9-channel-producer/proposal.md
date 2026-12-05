@@ -3,8 +3,8 @@ S-Erosion-8 E2 (O9): the region bake writes none of D2's driver channels; only t
 
 ## What Changes
 - K7 returns the depth deposited on the core (`K7Result::deposited`); the stored change's bits are unchanged.
-- The region front keeps the regional drainage area and the climate's runoff as 8-bit codes (fixed scales) before the routing frees them.
-- A new record kind 21 `TileChannels`, one per L tile: the deposit code on the local grid, the area and moisture codes on the regional grid; the commit names them (`channels` lines); the writer `bake_l_channels_progress` writes them and the region bake uses it; the reader `read_tile_channels`; `erosion_depth_m` is the net lowering of the change.
+- The region front keeps the regional drainage area (the physical area: a second, unweighted route over the same surface; the weighted route's area is the discharge) and the climate's runoff as 8-bit codes (fixed scales).
+- A new record kind 21 `TileChannels`, one per L tile: the deposit code on the local grid, the area and moisture codes on the regional grid; the commit names them (`channels` lines); the writer `bake_l_channels_progress` writes them and the region bake uses it; the reader `read_tile_channels`; `erosion_depth_m` is STRM-075's removal from the deposit plane and the change (no plane).
 - GEN-208 and STRM-088 added; TEST-197 added.
 
 ## Impact

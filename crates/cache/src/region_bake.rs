@@ -14,7 +14,7 @@ use planet_generators::bake::hydro::{hydrology_initiated, initiation_bits, Hydro
 use planet_generators::bake::k7::{k7_tile, K7Params, RegionField};
 use planet_generators::bake::lakes::lakes_from_hydro;
 use planet_generators::bake::metric::Metric;
-use planet_generators::bake::partition::{partitioned_route_weighted, PartCache};
+use planet_generators::bake::partition::{partitioned_route, partitioned_route_weighted, PartCache};
 use planet_generators::bake::precision::{WorldPrecision, EPSILON_MAX_M};
 use planet_generators::bake::round::{solve_rounds_memo, Drivers, RoundCache};
 use planet_generators::bake::route::RoundRules;
@@ -304,11 +304,24 @@ pub fn region_front(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync), clim
         &mut PartCache::without_memory(),
     );
     drop(weight);
+    // GEN-208: the drainage area of the plane is the physical one, the MFD area of the same filled surface with every cell's own area (no runoff weight: `routing.area` of the weighted route is the discharge Q, GEN-129), as codes at once.
+    let area_codes: Vec<u8> = {
+        let plain = partitioned_route(
+            grid,
+            zs,
+            outlet,
+            precision.epsilon_w,
+            stream,
+            REGION_TILE,
+            RoundRules::ROUND,
+            &mut PartCache::without_memory(),
+        );
+        plain.routing.area.iter().map(|&a| planet_generators::drivers::encode_area_m2(a)).collect()
+    };
     let (mut routing, filled) = (route.routing, route.filled);
     let params = HydroParams::default();
     let initiated = initiation_bits(&routing, &params);
-    // GEN-208: the codes of the area of the filled surface's routing and of the climate's runoff, one byte a regional cell, before the area is freed.
-    let area_codes: Vec<u8> = routing.area.iter().map(|&a| planet_generators::drivers::encode_area_m2(a)).collect();
+    // GEN-208: the moisture codes of the climate's runoff, one byte a regional cell.
     let moisture_codes: Vec<u8> = runoff.iter().map(|&r| planet_generators::drivers::encode_moisture_runoff_ms(f64::from(r))).collect();
     routing.area = Vec::new();
     let hydro = hydrology_initiated(grid, zs, &filled, &routing, outlet, Some(&runoff), Some(&evap), &initiated, &params);

@@ -2933,15 +2933,16 @@ K7 SHALL return the depth deposited on its core cells, and the region bake SHALL
 
 Verify: A
 Status: active
-Source: Owner 2026-12-05 (S-Erosion-8 D2: erosion_depth, deposit, drainage_area, moisture; curvature none; lithology analytic at tile pack), ADR 0135, GEN-110, GEN-111, GEN-177
+Source: Owner 2026-12-05 (S-Erosion-8 D2: deposit, drainage_area, moisture; curvature none; lithology analytic at tile pack), ADR 0135 (proposed; the owner decides the moisture definition and the fill at acceptance), GEN-110, GEN-111, GEN-129, GEN-177
 Detail:
-- the deposited depth of a core cell is the surface after thermal and the deposition sweep minus the surface the incising carve left, clamped at 0, f32 metres; the stored change's bits do not depend on it;
+- the deposited depth of a core cell is the surface after thermal and the deposition sweep minus the surface the incising carve left, clamped at 0, f32 metres; it is read before the pit spreading, the final channel pass and the rim floors, so those stages are not deposit; K7's heights and stored change do not depend on it (the GEN-160 digests hold); GEN-111's definition stays the legacy chain's;
 - the deposit code is GEN-111's `round(12 sqrt(m))`, 0 to 451.56 m, on the local grid;
-- the drainage area code is `round(6 (log2(area in m2) - 10))` clamped to 0..255, so 0 is 1,024 m2 or less and a step is a sixth of an octave, of the regional routing's area on the filled surface (the MFD area, m2), one byte a regional cell;
-- the moisture code is `round(255 runoff / 3,000 mm a year)` clamped, of the runoff the region's hydrology ran with, one byte a regional cell;
-- the codes are constants of the format (`TILE_CHANNELS_VERSION`), the same on any region, planet size, thread count and tile baking order; they use `libm` (CON-14, CON-30);
-- erosion depth is not stored: it is the net lowering `max(0, -L)` (`erosion_depth_m`); curvature is not stored; lithology is analytic at tile pack.
+- the drainage area code is `round(6 (log2(area in m2) - 10))` clamped to 0..255, of the regional routing's multiple-flow-direction area on the filled surface with every cell's own area (the runoff weight of GEN-129 is not applied: the plane is the area, not the discharge), one byte a regional cell; 0 is 1,024 m2 or less, a step is a sixth of an octave, and the floor is a format constant for any body (Earth's smallest regional cell is about 2^19 m2, code 56); it replaces GEN-110's code for the new chain;
+- the moisture code is `round(255 runoff / 3,000 mm a year)` clamped, of the runoff the region's hydrology ran with (the climate's m/s times the year of 31,557,600 s), one byte a regional cell; 3,000 mm lies above the runoff at which the hydrology's weight saturates (`WEIGHT_MAX` x `RUNOFF_REF_MM`, 2,400 mm), and a wetter cell reads 255;
+- the codes are constants of the format (`TILE_CHANNELS_VERSION`) and use `libm`; the planes are the same bytes on any thread count and tile baking order (CON-14, CON-30); the deposit shares K7's tile grid as part of its definition (GEN-182), while the area and moisture planes are functions of the region's window alone and do not depend on the L tiling;
+- the erosion depth is not stored: it is STRM-075's `max(0, deposited - (change + pit))` from the deposit plane and the tile's stored change after the coast fade (GEN-113), with no pit where the commit has no fill plane (`erosion_depth_m`); curvature is not stored; lithology is analytic at tile pack.
 
 #### Scenario: The codes
 - **WHEN** an area, a runoff or a depth is coded and decoded
 - **THEN** the codes are monotone, an octave of area is six steps, 3,000 mm a year is 255, a not finite value is 0, and the round trip is within half a step
+

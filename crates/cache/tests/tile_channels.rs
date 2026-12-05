@@ -10,7 +10,7 @@ use planet_cache::region_bake::{bake_region, region_front, RegionSpec, LOCAL_PER
 use planet_cache::tile_channels::{erosion_depth_m, read_tile_channels, tile_channels_key};
 use planet_core::{Face, Vec3};
 use planet_generators::bake::tile::{depth_code, TileId};
-use planet_generators::drivers::{encode_area_m2, encode_moisture_runoff_ms};
+use planet_generators::drivers::encode_moisture_runoff_ms;
 
 const R: f64 = 6_371_000.0;
 const RUNOFF: f64 = 1.0e-8;
@@ -90,7 +90,6 @@ fn every_tile_of_a_region_bake_has_a_channel_record_the_commit_names_and_the_pla
     assert!(wet_cells > 0, "land cells carry the fixture's runoff");
     assert!(area_big > 0, "some regional cell drains more than 1,024 m2");
     assert!(deposited_cells > 0, "K7's sweep put material somewhere on the fixture");
-    let _ = (depth_code(0.0), encode_area_m2(0.0));
 }
 
 // spec: GEN-208, STRM-088, TEST-197
@@ -144,10 +143,98 @@ fn a_channel_record_under_another_key_is_refused_naming_both_keys() {
     );
 }
 
-// spec: GEN-208, TEST-197
+// spec: GEN-208, STRM-075, TEST-197
 #[test]
-fn the_erosion_depth_is_the_net_lowering_of_the_change() {
-    assert_eq!(erosion_depth_m(-12.5), 12.5);
-    assert_eq!(erosion_depth_m(0.0), 0.0);
-    assert_eq!(erosion_depth_m(7.0), 0.0, "a raise is not erosion");
+fn the_erosion_depth_is_the_removal_the_deposit_and_the_change_give_and_a_pit_is_not_erosion() {
+    let code50 = depth_code(50.0);
+    let deposited = planet_generators::bake::tile::depth_m(code50);
+    assert!((deposited - 50.0).abs() < 1.0, "the deposit code reads back within a step ({deposited} m)");
+    // A cell of -100 m of change and 50 m of deposit lost 150 m of rock to the carve; the net lowering alone would say 100.
+    assert!((erosion_depth_m(code50, -100.0, 0.0) - (deposited + 100.0)).abs() < 1e-4);
+    assert_eq!(erosion_depth_m(0, 0.0, 0.0), 0.0, "nothing deposited, nothing changed");
+    assert_eq!(erosion_depth_m(0, 7.0, 0.0), 0.0, "a raise is not erosion");
+    assert_eq!(erosion_depth_m(depth_code(3.0), 0.0, 20.0), 0.0, "a pit is not erosion");
+    assert!((erosion_depth_m(0, -12.5, 0.0) - 12.5).abs() < 1e-6, "with no deposit it is the lowering");
+}
+
+// spec: GEN-208, STRM-088, TEST-197
+#[test]
+fn the_regional_codes_are_the_regions_own_and_the_same_bytes_on_one_and_eight_threads() {
+    let (a, b) =
+        (region_front(&spec(1), &base, &climate).expect("one thread"), region_front(&spec(8), &base, &climate).expect("eight threads"));
+    assert_eq!(a.area_codes, b.area_codes, "the area codes do not depend on the thread count");
+    assert_eq!(a.moisture_codes, b.moisture_codes, "nor do the moisture codes");
+    // The codes are of the region's window alone: a tile size or halo changes nothing of them (they are made before any L tile).
+    let mut other = spec(2);
+    other.tile = 32;
+    other.halo = 16;
+    let c = region_front(&other, &base, &climate).expect("another tile grid");
+    assert_eq!((c.area_codes, c.moisture_codes), (a.area_codes, a.moisture_codes), "the regional planes do not depend on the L tiling");
+}
+
+// spec: GEN-208, STRM-088, TEST-197
+#[test]
+fn the_area_planes_do_not_read_the_runoff_weight_and_the_moisture_planes_do_not_read_it_either() {
+    // The routing the climate's weight enters is the discharge Q (GEN-129); the plane is the drainage area: a weight of 8 over every cell changes neither plane.
+    let heavy = |_: Vec3| (RUNOFF, 0.0, 8.0);
+    let (a, b) = (region_front(&spec(2), &base, &climate).expect("weight 1"), region_front(&spec(2), &base, &heavy).expect("weight 8"));
+    assert_eq!(a.area_codes, b.area_codes, "the area codes are the same for another runoff weight");
+    assert_eq!(a.moisture_codes, b.moisture_codes);
+    assert!(a.area_codes.iter().any(|&c| c > 30), "the fixture has catchments of some size");
+}
+
+// spec: STRM-088, TEST-197
+#[test]
+fn a_record_round_trips_and_a_damaged_or_foreign_one_is_refused_with_what_was_found() {
+    use planet_cache::pack::{PackWriter, DEFAULT_MAX_PACK_BYTES};
+    use planet_cache::tile_channels::{load_tile_channels_keyed, tile_channels_record, TileChannels};
+    let w = world();
+    let l = crate::l_writer::spec(7);
+    let t = l.grid.tile;
+    let id = TileId { face: Face(1), ti: 1, tj: 2 };
+    let r = LOCAL_PER_REGIONAL;
+    let h = t / r;
+    let planes = TileChannels {
+        ratio: r as u32,
+        deposit: (0..t * t).map(|k| (k * 7 % 251) as u8).collect(),
+        area: (0..h * h).map(|k| (k * 13 % 256) as u8).collect(),
+        moisture: (0..h * h).map(|k| (k % 27) as u8).collect(),
+    };
+    let rec = tile_channels_record(&w, 64, &l, id, &planes).expect("a record");
+    let d = Dir::new("channels-rt");
+    let mut writer = PackWriter::open(d.path(), w.params(), DEFAULT_MAX_PACK_BYTES).unwrap();
+    writer.append(&rec).unwrap();
+    // The same tile under a payload of another version and another tile size, under their own keys.
+    let mut wrong_version = rec.clone();
+    wrong_version.payload[9] ^= 1;
+    wrong_version.key = planet_cache::key::CacheKey([9; 16]);
+    let mut wrong_tile = rec.clone();
+    wrong_tile.payload[1] ^= 1;
+    wrong_tile.key = planet_cache::key::CacheKey([8; 16]);
+    let mut truncated = rec.clone();
+    truncated.payload.truncate(rec.payload.len() - 8);
+    truncated.key = planet_cache::key::CacheKey([7; 16]);
+    truncated.payload[13..29].copy_from_slice(&truncated.key.0);
+    let mut other_codec = rec.clone();
+    other_codec.payload[0] = 9;
+    other_codec.key = planet_cache::key::CacheKey([6; 16]);
+    for r in [&wrong_version, &wrong_tile, &truncated, &other_codec] {
+        writer.append(r).unwrap();
+    }
+    writer.finish().unwrap();
+    let store = TileStore::open(d.path(), w.params()).unwrap();
+    assert_eq!(load_tile_channels_keyed(&store, &l, id, rec.key).unwrap().expect("it is there"), planes, "the planes round trip");
+    for (name, key, needle) in [
+        ("another version", wrong_version.key, "version"),
+        ("another tile size", wrong_tile.key, "cells a side"),
+        ("a cut stream", truncated.key, "planes"),
+        ("another codec", other_codec.key, "codec 9"),
+    ] {
+        let e = load_tile_channels_keyed(&store, &l, id, key).unwrap_err().to_string();
+        assert!(e.contains(needle) && e.contains(&key.to_string()), "{name}: the refusal names what was found and the key ({e})");
+    }
+    assert!(
+        load_tile_channels_keyed(&store, &l, id, planet_cache::key::CacheKey([5; 16])).unwrap().is_none(),
+        "no record under a key is none"
+    );
 }

@@ -152,6 +152,7 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | no-degradation gate | `cargo xtask gate`: counters on the real store (frames over 100 ms, held-back tiles, steps between levels, panics), `gate --small` in CI (TEST-061 to TEST-063) | xtask, app | accepted |
 | loaded pass | a perf verdict taken while other work runs, valid only as a pass with margin (SPIKE-58) | perf | proposed |
 | driver map | a physical field (soil depth, wetness, drainage) that materials and plants read through suitability rules (ADR 0076); the chunk stage's driver channels leave with it, M9 re-adds drivers from the stored bake | generators, render | proposed |
+| tile channels | the deposit, the drainage area and the moisture of an L tile as three 8-bit planes in one record (kind 21), named by the commit beside the tile (ADR 0135, proposed; GEN-208, STRM-088); the erosion depth is derived from them and the change | generators, cache | proposed |
 | coarse valley carve | a valley cut into the base field along the coupled run's network (ADR 0084) | generators | proposed |
 | terrain descriptor, scorecard | measures of a terrain's form (slope, curvatures, relief, TPI, geomorphons, drainage density) compared against real elevation data (SPIKE-57) | tools | proposed |
 | river graph | the canonical graph of rivers and basins at H1 (814 m) and L (101.8 m); its slices are stored, a slice never defines a feature (GEN-189; G0 contracts, owner 2026-11-16) | generators | proposed |

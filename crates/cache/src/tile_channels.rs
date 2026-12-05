@@ -1,7 +1,7 @@
 //! The driver channels of an L tile as a stored kind (S-Erosion-8 E2, GEN-208, STRM-088, ADR 0135): one record of [`KIND_TILE_CHANNELS`] (21) per L tile, filed under the tile's quadtree id in the key family and the commit of the L tile.
 //!
-//! Three u8 planes: the deposited depth on the tile's local grid (GEN-111's square-root code), and the drainage area and the moisture on the regional grid of the tile (`tile / ratio` cells a side; GEN-208's codes). `erosion_depth`
-//! is not a plane: it is the net lowering of the L tile, [`erosion_depth_m`] (ADR 0135 point 3).
+//! Three u8 planes: the deposited depth on the tile's local grid (GEN-111's square-root code), and the drainage area and the moisture on the regional grid of the tile (`tile / ratio` cells a side; GEN-208's codes). The erosion
+//! depth is not a plane: it is derived from the deposit plane and the tile's change, [`erosion_depth_m`] (STRM-075's definition, ADR 0135).
 //!
 //! The payload is `codec (u8) | tile (u32 LE, local cells a side) | ratio (u32 LE, local cells to a regional cell) | channels version (u32 LE) | key (16 bytes) |` a brotli stream (quality 5, window 22 bits) of the three planes one
 //! after the other, each row as its first byte and the wrapping differences along the row: deposit `tile x tile`, area and moisture `tile / ratio` squared.
@@ -42,9 +42,10 @@ pub struct TileChannels {
     pub moisture: Vec<u8>,
 }
 
-/// The net lowering of the ground at a cell in metres: `max(0, -L)` with `L` the tile's change against `B` (ADR 0135 point 3). A cell that eroded and got material back shows as deposit, not here.
-pub fn erosion_depth_m(change_m: f32) -> f32 {
-    (-change_m).max(0.0)
+/// The erosion depth at a cell in metres, STRM-075's definition: `max(0, deposited - (change + pit))` with `deposited` the decoded deposit plane, `change` the tile's stored change after the coast fade (GEN-113) that the reader
+/// applies, and `pit` the fill depth where the commit has a fill plane (0 where it has none). It is exact where no stage raised the cell and short by the raise where one did (GEN-111 Detail).
+pub fn erosion_depth_m(deposit_code: u8, change_m: f32, pit_m: f32) -> f32 {
+    (planet_generators::bake::tile::depth_m(deposit_code) - (change_m + pit_m)).max(0.0)
 }
 
 /// The key of the channel record of a tile: the L tile's key family with the codes' version and the regional ratio.
