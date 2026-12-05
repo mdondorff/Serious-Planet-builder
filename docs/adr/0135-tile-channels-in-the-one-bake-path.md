@@ -1,35 +1,42 @@
 # 0135 The one bake path stores the tiles' driver channels in a record kind of its own
-Status: proposed (explorer, 2026-12-06; the lead runs `/challenge-adr`, the owner accepts: a store format decision)
+Status: proposed (explorer, 2026-12-06; the lead runs `/challenge-adr`; the owner accepts, and with it decides erosion_depth and the moisture definition: a store format decision)
 Date: 2026-12-06
-Source: S-Erosion-8 E2 and D2 (owner, 2026-12-05: `erosion_depth`, `deposit`, `drainage_area`, `moisture`; curvature none; lithology analytic at tile pack); landform-erosion O9 and its channel-producer addendum (`lanes/digest/epic-drafts/o9-channel-producer-addendum.md`); the probe `lanes/digest/o9-probe/results.md`; ADR 0076 (driver maps), ADR 0115 (the 40 GB store), GEN-110, GEN-111, STRM-065, STRM-072, STRM-082
+Source: S-Erosion-8 E2 and D2 (owner, 2026-12-05: `erosion_depth`, `deposit`, `drainage_area`, `moisture`; curvature none; lithology analytic at tile pack); landform-erosion O9 and its channel-producer addendum (`lanes/digest/epic-drafts/o9-channel-producer-addendum.md`); the probe `lanes/digest/o9-probe/results.md`; ADR 0076, ADR 0101, ADR 0112, ADR 0115; GEN-110, GEN-111, STRM-065, STRM-072, STRM-076, STRM-082
 
 ## Context
-- The region bake writes the L tiles (kind 13), the basin tables (kind 19), the channel graph (kind 20) and a commit; it writes none of the channels that GEN-110 and GEN-111 define. Only the legacy `bake_layer` chain wrote them (kinds 14, 15, 17), and E3 removes that chain.
-- O8's store schema must carry the channels without a re-bake; the ground-materials epic reads them as the tile's driver block (ADR 0076; `ChannelSample`).
-- K7 has the deposited depth at the tile's cells and drops it; the regional routing has the drainage area and the climate's runoff at the regional (H1) cells; the area is dropped after hydrology.
-- The channels' Earth cost (probe, four bench regions, u8 planes, the kind 13 stream): erosion 4.2 GB, deposit 3.0 GB on the local grid, area 0.16 GB and moisture 0.02 GB on the regional grid; kind 13 is 11.8 GB. A3 section 10 holds 16 to 24 GB for L with its channels.
-- The net lowering `max(0, -L)` is exact from kind 13; only a gross erosion (net lowering plus what the cell got back) would need a plane.
+- The region bake writes the L tiles (kind 13), the basin tables (kind 19), the channel graph (kind 20) and a commit; it writes none of the channels. Only the legacy `bake_layer` chain wrote them: drainage area (kind 14, GEN-110), deposit (kind 15, GEN-111), fill (kind 17, STRM-076); E3 removes that chain.
+- O8's store schema must carry the channels without a re-bake; the ground materials read them as the tile's driver block (ADR 0076).
+- K7 has the deposited depth per cell and drops it. The regional routing has the drainage area and the climate's runoff per regional (H1) cell; the area is freed after hydrology.
+- The deposit is not derivable from L. L is the net change against B, and it holds the regional carve: on the probe's bench, 90.5 % of the cells with a deposit over 0.3 m have a net L below 0 (mean -257 m), and only 4.1 % of the cells with L over 0.3 m have such a deposit. K5 has no deposition (ADR 0112: it is K7's sweep), so no other deposit exists.
+- Cost (probe, four bench regions, u8 planes in the kind 13 stream, Earth = 1.49e8 km2 land): erosion plane 4.2 GB, deposit 3.0 GB (local grid); drainage area 0.16 GB, moisture 0.02 GB (regional grid). Per region type the four planes cost 5.1 GB (coast) to 9.5 GB (alpine); the bench is not Earth's mix (alpine and piedmont are the dearest). Kind 13 is 11.8 GB; A3 section 10 holds 16 to 24 GB for L with its channels.
 
 ## Options
-1. Sections inside the kind 13 record (as the lake water section): one record, but every change of a channel's code changes the L record's key and bytes.
-2. One record kind per tile beside kind 13, named by the commit (chosen): a channel's code or definition changes only its own records.
-3. One kind per channel: four keys a tile in the commit for planes that are always read together.
+1. Sections inside the kind 13 record: one record, but a change of a channel's code changes the L record's key and bytes.
+2. One kind per tile beside kind 13, named by the commit (chosen): a channel's code changes only its records.
+3. One kind per channel: four keys a tile for planes always read together.
+
+Moisture (decided by the owner at acceptance; the draft assumes the recommendation):
+| Definition | Stored | Note |
+|---|---|---|
+| annual runoff of the climate H1 ran with (mm a year, 0 to 3,000) | regional plane, 0.02 GB | consistent with the hydrology's input; smooth; recommended |
+| annual precipitation | regional plane | ignores evaporation and temperature |
+| wetness index from the drainage area (`wetness_of_area_log2`, ADR 0076) | none: derived from `drainage_area` | local, no climate; a rule's input, not a stored channel |
 
 ## Decision
-1. Kind 21 `TileChannels`, one record per L tile, filed under the L tile's id and named in the commit beside it. A commit that names none reads as before (the channels are absent, neutral values as today). A record under another key is refused naming both keys, never mixed (STRM-072).
-2. Planes of the record: `deposit` (u8, GEN-111's square-root code, `round(12 sqrt(m))`) on the local grid of the tile; `drainage_area` (u8, `round(6 (log2(area in m2) - 10))`, six steps an octave from 1,024 m2 to 2^52.5 m2; the codes are fixed in the spec) and `moisture` (u8) on the regional grid of the tile (`tile / 8` cells a side). The scales are constants of the format, not of the region or planet (CON-30).
-3. `erosion_depth` is a reader function of kind 13 (`max(0, -L)`, within the step of L), not a plane. A gross erosion plane is added only on a decision that names what reads it.
-4. `moisture` is the annual runoff of the climate that the region's hydrology ran with, in mm a year over 0 to 3,000 (a proxy until the owner names the driver; the definition lives in the spec and is a key parameter).
-5. The producer is the region bake: K7 gives the deposited depth of the core (the rise of the final surface over the carved one; the change's bits stay the same), the front gives the regional area and runoff as codes before the routing frees them. Every channel is a pure function of the tile's window and the regional fields, equal on any thread count and across tilings (CON-14, CON-30).
-6. Curvature is not stored (derived at fixed scales later); lithology stays analytic at tile pack and is not stored per cell unless profiling shows a need.
-7. The keys carry the channels' version and the codes' scales; kinds 14, 15, 17 and 18 retire with the legacy chain (E3).
+1. Kind 21 `TileChannels`, one record per L tile under the L tile's id, named in the commit beside it. A commit that names none reads as before (neutral channels). A record under another key is refused naming both keys (STRM-072).
+2. Planes: `deposit` (u8, GEN-111's code `round(12 sqrt(m))`, the K7 sweep's rise and thermal's gain) on the tile's local grid; `drainage_area` (u8, `round(6 (log2(area in m2) - 10))`) and `moisture` (u8) on the regional grid of the tile (`tile / 8` cells a side). Scales are constants of the format, not of the region or planet (CON-30).
+3. `erosion_depth` is the net lowering, `max(0, -L)`, a reader function of kind 13: zero bytes. A cell that eroded and got material back shows as deposit (exposed rock against sediment). Gross erosion is considered and not chosen; adding it later is a new kind, not a format break. The owner confirms this at acceptance.
+4. Legacy kinds: kinds 14 and 15 are replaced by kind 21 and retire with E3. Kind 15's deposit code is kept (GEN-111); kind 14's code (cells of the face's own area, GEN-110) is replaced by the physical one. Kind 17 (fill, STRM-076) is not carried: the new chain stores no fill (a basin is a lake, STRM-083), the basin tables (kind 19) name the level and the pit depth is the level minus `B + L`; the spec retires GEN-120 and STRM-076 with the legacy chain.
+5. Producer: the region bake. K7 returns the deposited depth of the core (the bits of `change` unchanged); the front keeps the regional area and runoff as codes before the routing frees them. Every plane is a pure function of the tile's window and the regional fields, equal on any thread count and across tilings (CON-14, CON-30).
+6. Curvature is not stored; lithology stays analytic at tile pack, not stored per cell unless profiling shows a need.
+7. The keys carry the channels' version and the codes' scales.
 
 ## Consequences
-- Earth cost: deposit, area and moisture 3.2 GB; with erosion as a plane 7.4 GB. L with the channels stays inside the 16 to 24 GB row; the measurement on real serialized data is G-STORE's.
-- The deposited depth needs a result field in K7 (bits of the change unchanged); the regional area is kept as codes through the front (1 byte a cell instead of the f64 array, BUDG-016).
-- Reading channels is a new decode per tile at pack time; no runtime term of the surface (A3 section 3.1: nothing adds height).
+- Earth cost 3.2 GB for the three stored planes (7.4 GB if erosion were a plane); L with the channels stays inside the 16 to 24 GB row. The measurement on real serialized data is G-STORE's.
+- K7 gets a result field; the front keeps one byte a regional cell instead of the f64 area (BUDG-016).
+- The channels are pack-time inputs of the tile's driver block, not a term of the surface (A3 section 3.1).
 - Reversal: drop kind 21 from the commit; the L tiles are unchanged.
-- Tests: GEN-208 (the producer), STRM-088 (the record), TEST-197 (channels equal across tilings, round trip, old commits read).
+- Tests: GEN-208 (the producer), STRM-088 (the record), TEST-197 (planes equal across tilings, round trip, old commits read).
 
 ## Licences of adopted code or techniques
 None.
