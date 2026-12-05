@@ -38,7 +38,7 @@ pub trait LakeMaskSource: Sync {
     fn cells(&self) -> usize;
     /// The lake whose water the mask has at local cell `(i, j)` of `face`, if any (a cell outside the face or of a tile the commit does not hold is dry).
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError>;
-    /// The lake whose bowl holds local cell `(i, j)` of `face`, if any (REND-065; the viewer's `LiveLakes` answers its water here, the baked cells and the live flood, and the bake's bowl is read only through a source that gives it): its water or a cell of its basin above the water, up to the spill rim, bounded by the lake's own label. A source with no bowl
+    /// The lake whose bowl holds local cell `(i, j)` of `face`, if any (REND-065; the viewer's `LiveLakes` answers the water, the flood and the commit's bowl whole): its water or a cell of its basin above the water, up to the spill rim, bounded by the lake's own label. A source with no bowl
     /// (a mask made before the bowl) answers the water: the bowl is the wet mask.
     fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         self.lake_at(face, i, j)
@@ -112,7 +112,7 @@ pub trait LakeMaskSource: Sync {
 }
 
 /// The lakes of a commit as water: W is the lake's level where the mask is wet. With a live surface ([`LakeProducer::with_surface`], REND-065) it is the level where the lake's bowl holds and the surface
-/// (`B + L`, edits included) lies under the level: a bay the source holds is wet and an island raised in the water is dry, so the CPU answer is the one the water pass draws (CON-28).
+/// (`B + L`, edits included) lies under the level: a bay dug into the bowl is wet and an island raised in the water is dry, so the CPU answer is the one the water pass draws (CON-28).
 pub struct LakeProducer<'a> {
     map: &'a (dyn FaceMapping + Sync),
     mask: &'a dyn LakeMaskSource,
@@ -126,7 +126,7 @@ impl<'a> LakeProducer<'a> {
     pub fn new(map: &'a (dyn FaceMapping + Sync), mask: &'a dyn LakeMaskSource, liquid: LiquidKindId) -> LakeProducer<'a> {
         LakeProducer { map, mask, liquid, surface: None }
     }
-    /// Answers the bowl under the live surface instead of the baked wet mask: wet where the source's `bowl_at` holds and `surface(dir)` is under the lake's level.
+    /// Answers the bowl under the live surface instead of the baked wet mask: wet where the lake's bowl holds and `surface(dir)` is under the lake's level.
     pub fn with_surface(mut self, surface: &'a (dyn Fn(planet_core::Vec3) -> f64 + Sync)) -> LakeProducer<'a> {
         self.surface = Some(surface);
         self

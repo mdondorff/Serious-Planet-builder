@@ -2286,7 +2286,7 @@ Detail:
 - the surface below the stamp stages is `field_below_items` (the walk of `upstream` while `item_revision` is not 0); the live surface is the field with the items
 - seeds are the baked wet cells with a dry 4-neighbour inside a box, walked in (face, row, column, lake) order; a cell takes the first lake that reaches it in that walk, and a lake that rejects a cell (above its level) does not keep another lake from taking it (a cell is visited once per lake)
 - a step over the edge of a face goes to the neighbouring face's cell (the cell centre's direction, mapped back); a box is made on every face the disc reaches; the reads of the scan of the boxes and of the surfaces count against the cap
-- `LiveLakes` serves the baked water and the flood as one `LakeMaskSource`; replacing the flood drops it, so an undone edit dries the bay
+- `LiveLakes` serves the baked water, the flood and the commit's bowl whole (`bowl_at`, GEN-167) as one `LakeMaskSource`; replacing the flood drops it, so an undone edit dries the bay; the bowl cells above the level are no flooded cells: the water producer keeps a bowl cell wet only where the live surface is under the lake's level (REND-065)
 
 #### Scenario: A bay and a notch
 - **WHEN** a bay is dug beside a lake and an unedited sub-level notch lies next to it

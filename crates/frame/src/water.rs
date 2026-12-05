@@ -427,7 +427,7 @@ pub struct WaterTileCache {
     extents: HashMap<TileId, (TileExtent, Option<f64>)>,
     /// The lake masks of the tiles (REND-065), by tile, node size and body: a pure function of those and the lake source (one source a cache: the viewer's world sets it once). `None`: no sample of the tile is the lake's.
     masks: HashMap<(TileId, u32, u64), LakeMaskMemo>,
-    /// The lake each tile lies in by the source's `bowl_at` (REND-065; the viewer's source answers its water there, the baked cells and the flood, GEN-204), for a tile with no baked wet sample: a pure function of the tile and the lake source.
+    /// The lake of the bowl each tile lies in (REND-065), for a tile with no wet sample: a pure function of the tile and the lake source.
     bowl_tiles: HashMap<TileId, Option<WaterSample>>,
 }
 
@@ -562,8 +562,8 @@ impl WaterTileCache {
 }
 
 impl WaterTileCache {
-    /// The lake of the source's `bowl_at` a tile lies in when no sample of it is the lake's baked water (REND-065; for the viewer's source that is a cell the live flood added, GEN-204): the water field answers the baked wet mask, which is dry where the basin lies above the level, so a bay dug into
-    /// the bowl would find no lake. The tile's samples are read against the lake source's bowl (`bowl_at`) and the tile carries the most frequent lake (ties to the lower body id), at the lake's level, in the
+    /// The lake of the bowl a tile lies in when no sample of it is the lake's water (REND-065, GEN-204): the water field answers the baked wet mask, which is dry where the basin lies above the level, so a bay dug into
+    /// the bowl would find no lake. The tile's samples are read against the lake source's bowl (`bowl_at`; the viewer's lakes answer the water, the flood and the commit's bowl) and the tile carries the most frequent lake (ties to the lower body id), at the lake's level, in the
     /// source's liquid (`LakeMaskSource::liquid`, the sea's); `None` when no sample is in a bowl. Memoised by tile; a pure function of the tile and the source (one source a cache), so an edit does not change it.
     fn bowl_water(&mut self, lakes: &dyn LakeMaskSource, map: &dyn FaceMapping, tile: TileId) -> Result<Option<WaterSample>, WaterError> {
         if let Some(w) = self.bowl_tiles.get(&tile) {

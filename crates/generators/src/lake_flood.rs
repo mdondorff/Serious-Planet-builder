@@ -2,7 +2,7 @@
 //! saw. [`flood_edited`] grows the lake from its baked water over the live surface `B + L` (the edits included) through the cells an edit touched (`|live - baked| > TOUCH_EPSILON_M`) that lie under the lake's level,
 //! 4-connected (across the edges of the cube's faces too), at the mask's local-cell resolution. Unedited ground is never flooded, so main's sub-level rim notches (GEN-167) stay dry; an island raised in the water needs no
 //! cell here (the water producer tests the live surface against the level). The flood is a pure function of its inputs, walked in a fixed order (CON-14). [`LiveLakes`] is the mask source the water plan and the water
-//! producer read: the baked water and the flood, never the baked bowl.
+//! producer read: the baked water, the flood and the baked bowl (GEN-167), whole: the water pass decides per fragment where the water shows (`W - h`), so the mask covers the bowl.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -267,8 +267,9 @@ pub fn flood_edited_capped(
     Ok(overlay.finish())
 }
 
-/// The lakes the water plan and the water producer read (REND-065): the commit's baked water and the flood of the edits over it. The bowl of the bake is not read here: where the bake's mask is dry and no edit
-/// touched the ground, the ground is dry.
+/// The lakes the water plan and the water producer read (REND-065): the commit's baked water, the flood of the edits over it and the commit's bowl (the water and the basin cells above it up to the spill rim,
+/// GEN-167), whole. The baked wet mask is dry where the basin lies above the level on the bake's surface while the live surface can lie under it, so the water pass reads the bowl and decides per fragment
+/// (`W - h`) where the water shows; a mask that held only the baked water and the flood cut the lake's water, and the ground tint that follows it, along the cells of the mask (frames 55698, 7317, 19035).
 pub struct LiveLakes {
     base: Arc<dyn LakeMaskSource + Send + Sync>,
     flood: RwLock<Arc<FloodOverlay>>,
@@ -326,6 +327,14 @@ impl LakeMaskSource for LiveLakes {
 
     fn liquid(&self) -> planet_world_def::LiquidKindId {
         self.base.liquid()
+    }
+
+    /// The bowl: the water (baked or flooded) and the commit's bowl whole (REND-065, GEN-167, GEN-204); the water producer keeps the cells whose live surface is under the level.
+    fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        if let Some(c) = self.lake_at(face, i, j)? {
+            return Ok(Some(c));
+        }
+        self.base.bowl_at(face, i, j)
     }
 
     /// The baked lakes' highest level in the box and the flood's: a channel dug far from the baked water floods at the lake's level, and a node over it is kept (REND-071).
@@ -558,6 +567,43 @@ mod tests {
             );
         }
         assert_eq!(o.len(), 48);
+    }
+
+    /// The lake of `Lake` with a bowl: the cells `i < 24` of face 2 (the water, `i < 8`, and the basin above it).
+    struct BowlLake;
+    impl LakeMaskSource for BowlLake {
+        fn cells(&self) -> usize {
+            N as usize
+        }
+        fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Lake.lake_at(face, i, j)
+        }
+        fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok((face == Face(2) && (0..N).contains(&j) && (0..24).contains(&i)).then_some(LakeCell {
+                face: Face(2),
+                index: 0,
+                level_m: LEVEL,
+            }))
+        }
+    }
+
+    // spec: REND-065, GEN-204, TEST-194
+    #[test]
+    fn the_live_lakes_serve_the_commits_bowl_whole_with_the_water_and_the_flood_and_the_wet_mask_stays_the_water() {
+        let live = LiveLakes::new(Arc::new(BowlLake));
+        // The bowl is the commit's: the water, the basin above it, and nothing past its rim or on another face.
+        for i in 0..24 {
+            assert_eq!(live.bowl_at(Face(2), i, 20).unwrap().map(|c| c.index), Some(0), "cell {i} of the bowl");
+        }
+        assert!(live.bowl_at(Face(2), 24, 20).unwrap().is_none() && live.bowl_at(Face(3), 3, 20).unwrap().is_none());
+        // The wet mask (the water) is not the bowl: a basin cell above the baked water is no lake water.
+        assert!(live.lake_at(Face(2), 3, 20).unwrap().is_some() && live.lake_at(Face(2), 15, 20).unwrap().is_none());
+        // A flood over an edit adds its cells to the water and the bowl stays whole.
+        let (l, b) = ground(&BAY, &[]);
+        live.set_flood(Arc::new(flood_edited(&BowlLake, &TangentWarp, R, &l, &b, &[disc(9, 21, 1_000.0)]).unwrap()));
+        assert_eq!(live.lake_at(Face(2), 9, 20).unwrap().map(|c| c.index), Some(0), "the flooded cell is the lake's water");
+        assert_eq!(live.bowl_at(Face(2), 9, 20).unwrap().map(|c| c.index), Some(0));
+        assert_eq!(live.bowl_at(Face(2), 20, 20).unwrap().map(|c| c.index), Some(0), "the bowl stays whole");
     }
 
     // spec: REND-065, GEN-204, TEST-187

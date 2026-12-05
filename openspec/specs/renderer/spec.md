@@ -877,14 +877,14 @@ Source: Architect 2026-11-11 (item 15 PR 4 decisions), lead 2026-11-12 (E1), CON
 - **THEN** it differs from the sea's, has bit 63 clear and gives back its face and index
 
 ### Requirement: REND-065 The water pass draws a lake node only where the lake source holds the water
-The water plan SHALL give each lake node (REND-058) a mask of its samples, each read over its footprint (REND-069) of the lake source: the commit's baked water and the cells its live flood added over edited ground (GEN-204). A node none of whose samples is in the source SHALL carry no water, and, when the plan has the height field, a tile whose samples are in the source SHALL carry the lake though none is baked wet. The water pass SHALL discard a lake node's fragment where the interpolated mask is under one half; the sea has no mask. The live terrain decides where water stands: it is drawn where the level is above it.
+The water plan SHALL give each lake node (REND-058) a mask of its samples, each read over its footprint (REND-069) of the lake source: the commit's baked water, the cells its live flood added (GEN-204) and the commit's bowl whole (GEN-167). A node none of whose samples is in the source SHALL carry no water, and, when the plan has the height field, a tile whose samples are in the source SHALL carry the lake though none is baked wet. The water pass SHALL discard a lake node's fragment where the interpolated mask is under one half; the sea has no mask. The live terrain decides where water stands: it is drawn where the level is above it.
 
 Verify: A, C
 Status: active
-Source: Architect 2026-11-11 (item 15 PR 4 decisions), lead 2026-11-13 (E1), lead 2026-12-02 (S-Erosion-6 E5: live-editable lake shores), lead 2026-12-03 (E5 follow-up: the live flood replaces the bowl in the render, option A2), REND-058, REND-061, GEN-204
+Source: Architect 2026-11-11 (item 15 PR 4 decisions), lead 2026-11-13 (E1), lead 2026-12-02 (S-Erosion-6 E5: live-editable lake shores), lead 2026-12-03 (E5 follow-up: the live flood over edits, option A2), lead 2026-12-05 (the regression of #1818: the bowl is served again; owner's frames 55698, 7317, 19035), REND-058, REND-061, GEN-167, GEN-204
 Detail:
 - the masks share the river coverage atlas (REND-061 layout), in the slots after the rivers'; a mask with no slot left is drawn without it and counted in the frame stats; the masks are part of the plan's text form
-- the lake source of the viewer is `LiveLakes`: the commit's baked wet mask and the flood of the items in the definition (`WorldTerrain::refresh_flood`, called after `set_definition` and when the viewer starts); the bowl rows of codec 4 are not read by the water pass, so unedited ground the bake left dry stays dry
+- the lake source of the viewer is `LiveLakes`: the commit's baked wet mask, the flood of the items in the definition (`WorldTerrain::refresh_flood`, called after `set_definition` and when the viewer starts) and the commit's bowl (codec 4, GEN-167) whole in `bowl_at`; the baked wet mask is dry where the basin lies above the level on the bake's surface while the live surface can lie under it, so the mask covers the bowl and the per-fragment test (`W - h > 0`) decides where water shows; a mask of the baked water and the flood alone cut the water and the tint along the cells of the mask (frames 55698, 7317, 19035, the regression of #1818)
 - an item edit (STRM-026) makes the water plan forget what it holds of the tiles it changed (the lowest bound of the height cut, the water answer, the masks), so the next plan asks again: a dug bay is planned and floods, a raised island is cut and dries; when the flood changed, grew or shrank, the answers and masks of every tile are asked again (`forget_answers`: a cell that dried may lie in a tile no edit changed), the other tiles keep their geometry and bounds
 - `WorldTerrain::set_definition` grows the lakes over the touched ground itself, so an edit, an undo and a world that opens with items in its definition give the same lakes (CON-29); `LiveLakes::revision` moves when the flooded cells change
 - an edit also drops every memoised lowest height bound (`forget_heights`): a tile the edit changed may no longer be resident to be named
@@ -904,6 +904,10 @@ Detail:
 - **WHEN** the baked water is dry where a bay was dug, and the live flood holds the bay's cells
 - **THEN** a tile over the bay carries the lake though no sample of it is baked wet, and its mask is the flooded cells
 
+#### Scenario: The bowl
+- **WHEN** a lake's bowl holds basin cells above its baked water and a node lies over them
+- **THEN** the node carries the lake and every sample over the bowl is in its mask, up to the bowl's rim and not beyond it
+
 ### Requirement: REND-069 A lake node's mask covers the footprint of each sample
 A lake node's mask sample SHALL be wet where a probe of its footprint finds the lake: the footprint is the square of one sample spacing round it, probed at up to 8 x 8 cells spaced by an eighth of it, each read at its nearest cell clamped to the face. A lake narrower than the probe spacing can still be missed.
 A node whose samples are at most one cell apart SHALL probe the one nearest cell.
@@ -917,20 +921,20 @@ Source: lead 2026-11-29 (S-Erosion-1 side track; owner's E3 run A, frame 32364),
 - **WHEN** a lake 10 cells wide lies between two samples that are 32 cells apart, and again with samples one cell apart
 - **THEN** the two samples whose footprints hold it are wet and no sample farther than half a spacing from it is, and the fine node reads each sample at its nearest cell as before
 
-### Requirement: REND-070 The terrain tint follows the water pass
-The terrain pass SHALL tint the ground of a lake node that has a mask by the lake's own level where the water pass draws the lake, the same record, mask and threshold of one half, and SHALL give the ground of a dry mask its height above the sea's level, never under it. A node with no water record in a frame with the water pass has no water over it and takes the same height; the sea's nodes, and every node of a frame without the water pass, keep the sea's level as the rule. Ground is never given the seabed's colour where no water is drawn over it.
+### Requirement: REND-070 The terrain tint is the height above the sea's level
+The terrain pass SHALL tint the ground of both lit fragments by its height above the sea's level, whatever the water pass records. It SHALL read neither the water pass's node records nor the lake mask, so no node edge, mask edge or record boundary cuts the tint. The water pass alone draws a lake's water over ground the live terrain puts under the lake's level (REND-065).
 
 Verify: A, C
 Status: active
-Source: Lead 2026-12-03 (E5 follow-up, option D; owner's frames 4604 and 11912), REND-030, REND-065, CON-07, CON-28
+Source: Lead 2026-12-03 (E5 follow-up, option D; owner's frames 4604 and 11912), lead 2026-12-05 (the regression of #1818: the lake-level tint cut green land and sand along node edges; owner's frames 55698, 7317, 19035), REND-030, REND-065, CON-07, CON-28
 Detail:
-- the terrain shader reads the water pass's per-node record (binding 2, the level, the sample spacing and the mask word) and the lake mask atlas; one function, `tint_height`, gives the height both lit fragments (both lighting paths) shade with; a record of spacing 0 is no water node; `range.w` of the globals is 1 in a frame with the water pass
-- a frame without the water pass clears the records, so a lake's tint of an earlier frame is not read
-- unchanged: the sea's nodes and the nodes with no water keep the sea's level; a lake node with no mask slot keeps it too
+- the terrain shader takes `in.height - g.extra.x` (the sea's level) for the shading and the detail of both lighting paths; the water pass's per-node record and the lake mask function are declared in the water module only
+- the tint of ground under a lake's level that the water pass covers shallowly, or not at all, is the sea-level tint (green land stays green where the lake is shallower than the water's transparency); a tint against the lake's own level, continuous at a mask edge, is a separate decision of the owner
+- history: #1818 tinted a lake node's ground against the lake's own level where its mask was wet and gave ground under the sea's level the sea-level height where the mask was dry or the node had no record; that cut the tint along the cells of the mask and the nodes of the plan
 
 #### Scenario: Ground between the stripes
 - **WHEN** a lake's mask is wet on diagonal stripes over ground under the level
-- **THEN** the ground the water pass draws no water on has no seabed tint, and the ground it draws water over is tinted against the lake's level
+- **THEN** every pixel the water pass draws no water on is the pixel of the same frame without the water plan: no cut along the stripes
 
 ### Requirement: REND-071 The frustum cut keeps the water of a lake above a bed the view does not see
 The frustum cut of the node selection SHALL keep the water of a lake that stands above a bed the view does not see. A field names the water level the cut keeps per tile (`HeightField::water_cull_level_at`, by default its one level, ATMO-016): the volume of a tile whose terrain lies below it reaches up to it, for the frustum test only. The viewer's world names the highest of the sea's level and the levels of the lakes that have water within the tile's cap, the live flood (GEN-204) included; a cap of 0.01 rad or more names the highest level of any lake, so the level nests with the cap (LOD-012). A field with no lake keeps the sea's level.

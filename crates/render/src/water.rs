@@ -133,6 +133,15 @@ fn water_surface(liq: WLiquid, la: vec4<f32>, lb: vec4<f32>, n: vec3<f32>, v: ve
 /// Declarations and the stages common to both tile formats and both lightings. They follow the terrain shader's own (`g`, `nodes`,
 /// `VsOut`, `up_at`).
 const WATER_GLUE: &str = r#"
+struct WaterNodeRec {
+    // x: the water level W, y: the liquid slot (as a float), z: the tile's sample spacing in metres.
+    a: vec3<f32>,
+    // The lake mask word (REND-065): the slot of the coverage atlas in the low 16 bits, the samples a side in the top 8; 0xffffffff: no mask, the node is drawn
+    // wherever W - h_morph > 0. A u32 of its own at byte 12 (a flag carried as float bits could meet a NaN-canonicalising backend).
+    mask: u32,
+    phases: vec4<f32>,
+};
+
 struct WaterGlobals {
     // x: shore fade, y: foam width, z: foam strength, w: choppy.
     a: vec4<f32>,
@@ -143,6 +152,7 @@ struct WaterGlobals {
     liquids: array<WLiquid, 4>,
 };
 
+@group(0) @binding(2) var<storage, read> water_nodes: array<WaterNodeRec>;
 @group(0) @binding(3) var<uniform> WG: WaterGlobals;
 
 struct WOut {
@@ -177,6 +187,19 @@ fn water_vertex(t: VsOut) -> WOut {
     out.aux = t.aux;
     out.node_index = t.node_index;
     return out;
+}
+
+// The lake mask of a node at its position `aux` (0 to 1 over the tile): a slot of the coverage atlas the rivers use (REND-061 layout, the slots after the rivers'), 1 wet, 0 dry.
+fn lake_mask_at(word: u32, aux: vec2<f32>) -> f32 {
+    let slot = word & 0xffffu;
+    let size = max((word >> 24u) & 0xffu, 2u);
+    let dims = textureDimensions(river_cov);
+    let edge = f32(size - 1u);
+    let stride = size + 2u;
+    let cols = max(dims.x / stride, 1u);
+    let origin = vec2<f32>(f32((slot % cols) * stride + 1u), f32((slot / cols) * stride + 1u));
+    let uv = (origin + clamp(aux, vec2<f32>(0.0), vec2<f32>(1.0)) * edge + 0.5) / vec2<f32>(dims);
+    return textureSampleLevel(river_cov, river_samp, uv, 0.0).r;
 }
 
 struct WLight {

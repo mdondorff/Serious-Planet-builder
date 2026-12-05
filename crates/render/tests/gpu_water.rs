@@ -1615,9 +1615,11 @@ fn frame_at_level(ctx: &GpuContext, r: &mut TerrainRenderer, plan: &TerrainPlan,
     r.lit_path().unwrap().read_hdr(ctx)
 }
 
-// spec: REND-070, REND-065, REND-030, TEST-187
+// spec: REND-070, REND-065, REND-030, TEST-194
 #[test]
-fn the_ground_of_a_lake_is_tinted_only_where_the_water_pass_draws_its_water() {
+fn the_ground_tint_is_the_sea_levels_whatever_the_water_pass_draws_so_a_mask_edge_cuts_no_tint() {
+    // Replaces `the_ground_of_a_lake_is_tinted_only_where_the_water_pass_draws_its_water` (#1818). Old expectation: ground under the level that a lake node's mask leaves dry is brightened (it loses the seabed's tint) and
+    // is not the sea rule's pixels. New expectation: the tint is the sea's rule everywhere, so every pixel the water pass draws no water on is the pixel of the same frame without the water plan (no cut along the mask's stripes).
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
     let field = Reference(1);
     let size = (256, 160);
@@ -1656,22 +1658,15 @@ fn the_ground_of_a_lake_is_tinted_only_where_the_water_pass_draws_its_water() {
     // The lit frame with the lake against the ground alone under the sea's rule (a level of 0 m, no water plan): the sea's rule gives the seabed's colour to every pixel of ground under 0 m, water or not.
     let lit = frame_at_level(&ctx, &mut r, &plan, Some(&wplan(WaterView::Lit)), 0.0);
     let sea_rule = frame_at_level(&ctx, &mut r, &plan, None, 0.0);
-    let luma = |p: &[f32; 4]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
     let changed: Vec<usize> = (0..lit.len()).filter(|&i| !wet[i] && lit[i] != sea_rule[i]).collect();
     assert!(
-        changed.len() > 20,
-        "the ground between the stripes lies under the level and was given the seabed's colour by the sea's rule: {} px changed",
-        changed.len()
+        changed.is_empty(),
+        "the ground the water pass draws no water on (between and beyond the stripes) is shaded by the sea's rule alone, as in the frame without the water plan: {} px differ, first at {:?}",
+        changed.len(),
+        changed.first().map(|&i| (i % size.0 as usize, i / size.0 as usize))
     );
-    let brighter = changed.iter().filter(|&&i| luma(&lit[i]) > luma(&sea_rule[i])).count();
-    assert!(
-        brighter * 10 >= changed.len() * 9,
-        "ground the water pass draws no water on loses the seabed's dark tint: {brighter} of {} changed pixels are brighter",
-        changed.len()
-    );
-    // Ground above the sea's level is not touched by the lake's rule: the pixels of a dry mask over ground at or over 0 m are the sea rule's.
-    let kept = (0..lit.len()).filter(|&i| !wet[i] && lit[i] == sea_rule[i]).count();
-    assert!(kept > 200, "the rest of the dry ground is shaded as before: {kept} px");
+    let kept = (0..lit.len()).filter(|&i| !wet[i]).count();
+    assert!(kept > 200, "the stripes leave dry ground to compare: {kept} px");
 }
 
 /// A flat bed 140 m under the lake's level (0 m); `named` makes the field name the lake's level to the frustum cut (REND-071). The sea of the world is elsewhere: no level is named for the whole field.
