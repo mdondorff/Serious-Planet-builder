@@ -572,6 +572,9 @@ mod tests {
     /// The lake of `Lake` with a bowl: the cells `i < 24` of face 2 (the water, `i < 8`, and the basin above it).
     struct BowlLake;
     impl LakeMaskSource for BowlLake {
+        fn identity(&self) -> u64 {
+            0 // a source with no identity (a test source)
+        }
         fn cells(&self) -> usize {
             N as usize
         }

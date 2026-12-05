@@ -341,6 +341,9 @@ fn a_nodes_mask_over_the_viewers_lakes_holds_the_whole_bowl_so_no_straight_cut_s
     // The 55698 class: the baked water is the cells under 32 of face 2; the bowl is every cell under 56 (the basin above the baked water, dry in the bake, where the live surface can lie under the level).
     struct BowlOfFace;
     impl LakeMaskSource for BowlOfFace {
+        fn identity(&self) -> u64 {
+            0 // a source with no identity (a test source)
+        }
         fn cells(&self) -> usize {
             64
         }
