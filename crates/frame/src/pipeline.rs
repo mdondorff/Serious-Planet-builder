@@ -480,6 +480,11 @@ pub trait PlanField: Send + Sync + 'static {
     fn item_revision(&self) -> u64 {
         0
     }
+
+    /// The lakes the field names to the frustum cut and the revision of their levels (`HeightField::water_cull_key`, `water_cull_revision`; REND-071): R is selected again when either moves.
+    fn water_cull(&self) -> (u64, u64) {
+        (0, 0)
+    }
 }
 
 impl<T: HeightField + Send + Sync + 'static> PlanField for T {
@@ -493,6 +498,10 @@ impl<T: HeightField + Send + Sync + 'static> PlanField for T {
 
     fn item_revision(&self) -> u64 {
         HeightField::item_revision(self)
+    }
+
+    fn water_cull(&self) -> (u64, u64) {
+        (HeightField::water_cull_key(self), HeightField::water_cull_revision(self))
     }
 }
 
@@ -512,11 +521,20 @@ struct ResidencyKey {
     seed: u64,
     /// The items the field reads: an edit changes the height bounds that R holds (STRM-027).
     item_revision: u64,
+    /// The lakes the field names to the frustum cut and the revision of their levels: R's cull volumes depend on them (REND-071).
+    cull: (u64, u64),
 }
 
 impl ResidencyKey {
-    fn of(req: &TerrainRequest, item_revision: u64) -> Self {
-        Self { position: req.camera.position, lod: req.lod.clone(), face_mapping: req.face_mapping.clone(), seed: req.seed, item_revision }
+    fn of(req: &TerrainRequest, item_revision: u64, cull: (u64, u64)) -> Self {
+        Self {
+            position: req.camera.position,
+            lod: req.lod.clone(),
+            face_mapping: req.face_mapping.clone(),
+            seed: req.seed,
+            item_revision,
+            cull,
+        }
     }
 }
 
@@ -773,7 +791,7 @@ impl PlanWorker {
             // R follows the plan in the same job, after the plan is out (a frame never waits for it). It shares the plan's
             // cache, and when the position and parameters equal the previous R's (a rotation) nothing is selected at all.
             let residency = (planned && !state.lock().expect("worker state").closed).then(|| {
-                let key = ResidencyKey::of(&req, field.item_revision());
+                let key = ResidencyKey::of(&req, field.item_revision(), field.water_cull());
                 let reuse =
                     state.lock().expect("worker state").last_residency.as_ref().filter(|(k, _)| *k == key).map(|(_, r)| Arc::clone(r));
                 let started = std::time::Instant::now();

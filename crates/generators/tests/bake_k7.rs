@@ -823,7 +823,7 @@ fn the_surface_gate_holds_at_the_cell_centres_with_and_without_a_burnt_channel()
 
 // spec: GEN-206, TEST-190
 #[test]
-fn floored_cells_keep_their_floor_through_every_stage_and_no_floor_is_k7_bit_for_bit() {
+fn a_floor_binds_only_where_k7s_result_is_under_it_and_no_floor_or_a_low_floor_is_k7_bit_for_bit() {
     let g = tile_grid();
     let regional = |_: Vec3| 0.0;
     let p = K7Params::standard(5, 0.0);
@@ -831,68 +831,95 @@ fn floored_cells_keep_their_floor_through_every_stage_and_no_floor_is_k7_bit_for
     let w = g.window() as i64;
     let origin = cell(&g, 0, 0);
     let (ox, oy) = (origin.0 as i64, origin.1 as i64);
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     let none = planet_generators::bake::k7::k7_tile_floored(&g, id(), &base, &regional, &[], &p, 2, &|_, _| None);
-    assert_eq!(
-        plain.z.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-        none.z.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-        "no floor: the K7 of before, bit for bit"
-    );
+    assert_eq!(bits(&plain.z), bits(&none.z), "no floor: the K7 of before, bit for bit");
     assert_eq!(plain.fixed_cells, none.fixed_cells);
-    // A rim across the valley: the cells of one column over a band of rows, floored 25 m above the start surface (a dam the carve would breach), and a second column floored under the start surface (no effect).
+    // A floor under K7's result everywhere on a band of cells (the non-binding cell): the stage changes nothing, bit for bit, and fixes nothing.
     let (x_rim, x_low) = (ox + w / 2, ox + w / 2 + 6);
     let (y0, y1) = (oy + 10, oy + w - 10);
-    let floor_at = |gi: i64, gj: i64| -> Option<f64> {
-        if gj < y0 || gj >= y1 {
-            return None;
-        }
-        let d = face_to_direction(
+    let at = |gi: i64, gj: i64| -> Vec3 {
+        face_to_direction(
             &TangentWarp,
             id().face,
             2.0 * (gi as f64 + 0.5) / g.cells as f64 - 1.0,
             2.0 * (gj as f64 + 0.5) / g.cells as f64 - 1.0,
-        );
+        )
+    };
+    let z_plain = |gi: i64, gj: i64| plain.z[((gj - oy) * w + (gi - ox)) as usize];
+    let below = |gi: i64, gj: i64| -> Option<f64> { (gj >= oy && gj < oy + w).then(|| z_plain(gi, gj) - 0.001) };
+    let low = planet_generators::bake::k7::k7_tile_floored(&g, id(), &base, &regional, &[], &p, 2, &below);
+    assert_eq!(bits(&plain.z), bits(&low.z), "a rim cell whose K7 result stands above its floor is unchanged by the stage");
+    assert_eq!(low.fixed_cells, plain.fixed_cells, "no floor fixes a cell: K7 carves the rim as before");
+    // A rim across the valley: one column over a band of rows floored 25 m above the start surface (above K7's result: it binds), a second column floored 40 m under it (it does not).
+    let floor_at = |gi: i64, gj: i64| -> Option<f64> {
+        if gj < y0 || gj >= y1 {
+            return None;
+        }
         if gi == x_rim {
-            Some(base(d) + 25.0)
+            Some(base(at(gi, gj)) + 25.0)
         } else if gi == x_low {
-            Some(base(d) - 40.0)
+            Some(base(at(gi, gj)) - 40.0)
         } else {
             None
         }
     };
     let r = planet_generators::bake::k7::k7_tile_floored(&g, id(), &base, &regional, &[], &p, 2, &floor_at);
-    let (mut rim_cells, mut low_cells) = (0, 0);
-    for gj in y0..y1 {
-        for (gi, lifted) in [(x_rim, true), (x_low, false)] {
-            let c = ((gj - oy) * w + (gi - ox)) as usize;
-            let start = r.b[c];
-            let want = if lifted { start + 25.0 } else { start };
-            assert!(
-                (r.z[c] - want).abs() < 1e-9,
-                "the floored cell ({gi}, {gj}) is its floor or its start after every stage: {} against {want}",
-                r.z[c]
-            );
-            rim_cells += usize::from(lifted);
-            low_cells += usize::from(!lifted);
+    let (mut bound, mut free) = (0, 0);
+    for c in 0..r.z.len() {
+        let (gi, gj) = (ox + (c as i64 % w), oy + (c as i64 / w));
+        match floor_at(gi, gj) {
+            Some(f) if plain.z[c] < f => {
+                assert!((r.z[c] - f).abs() < 1e-9, "the floor binds at ({gi}, {gj}): {} against {f}", r.z[c]);
+                bound += 1;
+            }
+            _ => {
+                assert_eq!(r.z[c].to_bits(), plain.z[c].to_bits(), "({gi}, {gj}): a cell the floor does not bind is K7's, bit for bit");
+                free += 1;
+            }
         }
     }
-    assert!(rim_cells > 40 && low_cells > 40);
-    assert_eq!(r.fixed_cells, plain.fixed_cells + rim_cells + low_cells, "the floored cells are fixed cells");
-    // a pure function of the cell: another tiling floors the same cells the same way (the floors are by face cell), so a smaller tile whose window holds the rim reads the same floor
+    assert!(bound > 40 && free > 1000, "the rim binds on {bound} cells and the rest is K7's ({free})");
+    assert_eq!(r.fixed_cells, plain.fixed_cells, "a floor fixes nothing");
+    // A river that enters the lake through the rim (rivers on): a channel through the floored column keeps the burn's cut, the other floored cells bind as above.
+    let ch = channel(&g, g.halo as i64 + 40);
+    let (pc, rc) = (
+        k7_tile(&g, id(), &base, &regional, std::slice::from_ref(&ch), &p, 2),
+        planet_generators::bake::k7::k7_tile_floored(&g, id(), &base, &regional, std::slice::from_ref(&ch), &p, 2, &floor_at),
+    );
+    let on_line: std::collections::HashSet<(i64, i64)> = planet_generators::bake::k7::line_cells(&ch).into_iter().collect();
+    let (mut kept, mut raised) = (0, 0);
+    for c in 0..rc.z.len() {
+        let (gi, gj) = (ox + (c as i64 % w), oy + (c as i64 / w));
+        let channel_cell = pc.burn_mask[c] || on_line.contains(&(gi, gj));
+        match floor_at(gi, gj) {
+            Some(f) if !channel_cell && pc.z[c] < f => {
+                assert!((rc.z[c] - f).abs() < 1e-9, "({gi}, {gj}): the floor binds off the river");
+                raised += 1;
+            }
+            _ => {
+                assert_eq!(rc.z[c].to_bits(), pc.z[c].to_bits(), "({gi}, {gj}): K7's cell, a river mouth included");
+                kept += usize::from(channel_cell && floor_at(gi, gj).is_some());
+            }
+        }
+    }
+    assert!(kept > 0 && raised > 40, "the river crosses the floored column ({kept} cells kept) and the rest binds ({raised})");
+    // a pure function of the cell: another tiling reads the same rule (K7's result there, the floor where it binds)
     let gb = TileGrid { tile: 64, ..g };
     let tid = TileId { face: id().face, ti: 2, tj: 3 };
     let rb = planet_generators::bake::k7::k7_tile_floored(&gb, tid, &base, &regional, &[], &p, 2, &floor_at);
+    let pb = k7_tile(&gb, tid, &base, &regional, &[], &p, 2);
     let ob = ((i64::from(tid.ti) * 64 - 24), (i64::from(tid.tj) * 64 - 24));
     let wb = gb.window() as i64;
     let mut checked = 0;
     for gj in y0..y1 {
-        let (gi, lifted) = (x_rim, true);
-        let (bx, by) = (gi - ob.0, gj - ob.1);
+        let (bx, by) = (x_rim - ob.0, gj - ob.1);
         if bx < 0 || by < 0 || bx >= wb || by >= wb {
             continue;
         }
         let cb = (by * wb + bx) as usize;
-        assert!(lifted);
-        assert!((rb.z[cb] - (rb.b[cb] + 25.0)).abs() < 1e-9, "the rim cell ({gi}, {gj}) in the other tiling is its floor too");
+        let want = pb.z[cb].max(floor_at(x_rim, gj).expect("a rim cell"));
+        assert!((rb.z[cb] - want).abs() < 1e-9, "the rim cell ({x_rim}, {gj}) in the other tiling is max(K7, floor)");
         checked += 1;
     }
     assert!(checked > 10, "the second window holds part of the rim ({checked})");

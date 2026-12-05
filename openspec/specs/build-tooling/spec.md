@@ -1451,8 +1451,8 @@ Source: ADR 0130 points 1-6 (proposed, applied while proposed; owner 2026-11-27)
 - **THEN** plan fails as in BUILD-053
 
 #### Scenario: The firewall
-- **WHEN** `plan --pr TITLE [--branch B] [--body-file F] [--files F] PATH...` names an R or P exit that is not promoted (in the title or on a body `Exit:` line) and a path neither docs-only nor under `spikes/`, a `change/*` branch names no X or M exit and no promoted P exit, or the sprint is past `Closes by` and the PR is not docs-only and does not change the sprint file (the stand-in for closing, carrying or parking an exit)
-- **THEN** it fails with a line per refusal; docs-only paths are `docs/`, `openspec/`, `.claude/`, a root `*.md`, `spikes/**/results/**` and `spikes/README.md`; without an active sprint file it checks nothing
+- **WHEN** `plan --pr TITLE [--branch B] [--body-file F] [--files F] PATH...` names an R or P exit that is not promoted (in the title or on a body `Exit:` line) and a path neither docs-only nor under `spikes/`, a `change/*` branch names no X or M exit, no promoted P exit and no open side-track item (BUILD-086), an off-sprint `ag2/*` branch touches a path blocked by BUILD-087, or the sprint is past `Closes by` and the PR is not docs-only and does not change the sprint file (the stand-in for closing, carrying or parking an exit)
+- **THEN** it fails with a line per refusal; docs-only paths are `docs/`, `openspec/`, `.claude/`, `.agents/`, a root `*.md`, `spikes/**/results/**` and `spikes/README.md`; without an active sprint file it checks nothing
 
 #### Scenario: Not checked
 - **WHEN** a sprint relies on the gate-ledger park counters, a criterion's date set against the exit's first ledger row, A2's `decision:`/`look:` rule or the capped-state row limit
@@ -1528,7 +1528,7 @@ Detail:
 | `Spec-Guardian: PASS <sha>` | a PR with a non-docs path changes `openspec/` | as above |
 | `Research-Review: READY <sha>` | a PR adds or changes a record: `docs/milestones/<M>/<E>-record.md`, or a `spikes/<name>/results/results.md` whose `Decision:` line says `promote` (the file at the PR's head) | as above |
 | `Owner-Look: yes` or `Owner-Look: no` | as `Research-Review` | the verdict as the first word (`yesterday` is none); the date and the sheet follow |
-| `Sprint: <M>` | a sprint file is active: `docs/milestones/<M>.md` with `Status: active` in the sprint form (an `Opened:` line); not in the old milestone form, a draft or between sprints | `<M>` the active sprint's name |
+| `Sprint: <M>` | a sprint file is active: `docs/milestones/<M>.md` with `Status: active` in the sprint form (an `Opened:` line); not in the old milestone form, a draft or between sprints | `<M>` the active sprint's name, or `companion` on an `ag2/*` branch (BUILD-087) |
 - A docs-only PR (BUILD-044's paths) needs no path line, `openspec/` included; it still needs the record lines and the `Sprint:` line.
 - A record deleted at the PR's head (moved to the archive) and a file under `docs/archive/` are not records.
 - Every problem is one line naming the path and the reviewer to run; the check lists them all (the verifier line, the review lines, the firewall's), then fails.
@@ -1644,3 +1644,18 @@ Detail:
 #### Scenario: Not a side-track item
 - **WHEN** a `change/*` PR is titled with a done, dropped or vetoed item, an `S<n>` the section does not list, or no exit and no item
 - **THEN** `plan --pr` refuses it as before
+
+### Requirement: BUILD-087 The companion route (`ag2/*`) lands cold-zone PRs during an active sprint
+`cargo xtask plan --pr` SHALL admit an `ag2/*` branch during an active sprint without naming an exit or side-track item only when every changed path stays out of hot engine crates (`crates/core/`, `crates/generators/`, `crates/cache/`, `crates/render/`, `crates/frame/`, `*.wgsl`), protected lead files (`docs/status.md`, `docs/milestones/`), `docs/tools/stages/manifest.txt`, `tests/goldens/`, and any constant listed on `Stage versions:`. `cargo xtask pr-body-check` SHALL accept `Sprint: companion` (beside `Sprint: <M>`) on `ag2/*` branches only, while keeping all BUILD-044 and BUILD-075 review stamps, the R/P firewall, and the overdue rule enforced.
+
+Verify: A
+Status: active
+Source: owner 2026-12-04 (Option A; routing rule 20), ADR 0128, BUILD-062, BUILD-074, BUILD-075, BUILD-086
+
+#### Scenario: Cold-zone companion PR
+- **WHEN** an `ag2/*` PR during an active sprint changes cold companion paths (`crates/editor/`, `crates/app/`, `crates/world-def/`, `xtask/`, `openspec/`, `.agents/`, `GEMINI.md`) and carries `Sprint: companion` (or `Sprint: <M>`) plus required `Verifier:` and `Spec-Guardian:` stamps
+- **THEN** `pr-body-check` and `plan --pr` pass it without requiring an active sprint exit or side-track row
+
+#### Scenario: Blocked paths and non-companion branches
+- **WHEN** an off-sprint `ag2/*` PR changes a hot crate, `*.wgsl`, `docs/status.md`, `docs/milestones/`, `docs/tools/stages/manifest.txt`, `tests/goldens/`, or a `Stage versions:` constant, or when a `change/*` branch carries `Sprint: companion`
+- **THEN** `plan --pr` or `pr-body-check` refuses the PR, naming the blocked path, constant, or branch rule; overdue non-docs PRs and unpromoted R/P exit PRs remain refused as in BUILD-074

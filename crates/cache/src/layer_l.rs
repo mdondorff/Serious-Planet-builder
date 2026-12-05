@@ -50,7 +50,7 @@ pub struct LTileSpec {
 }
 
 /// The version of the lake rim rules of the tile (GEN-206), part of the key.
-pub const RIM_FLOORS_VERSION: u8 = 1;
+pub const RIM_FLOORS_VERSION: u8 = 2;
 
 impl LTileSpec {
     fn bytes(&self) -> Vec<u8> {

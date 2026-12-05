@@ -29,6 +29,7 @@ use planet_core::hash::{hash_u64s, HASH_VERSION};
 use planet_core::{TileId, Vec3};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+pub use summary::CellBound;
 
 /// Identifies a body (planet or moon). `BodyId(0)` is the single-planet case (ADR 0001).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -372,6 +373,9 @@ pub struct WorldDefinition {
     /// cell level and their ancestors, kept in step with the items (one node per level per edit). Derived data: equal items
     /// give an equal map.
     summaries: BTreeMap<(BodyId, String, u8, u64), [u8; 16]>,
+    /// Per-cell and hierarchical quadtree height-delta bound aggregates (WDEF-020, SPIKE-29), sharing the exact quadtree keys of
+    /// `summaries`. Derived data: equal items give an equal map.
+    summary_bounds: BTreeMap<(BodyId, String, u8, u64), summary::CellBound>,
     /// The implementation id of the height field the world names (GEN-018), if it names one. Not a node (nodes are
     /// numbers); it enters the base hash only when set, so a definition that names none hashes as it always did.
     height_field: Option<String>,
@@ -443,6 +447,7 @@ impl WorldDefinition {
             cells: BTreeMap::new(),
             reach: BTreeMap::new(),
             summaries: BTreeMap::new(),
+            summary_bounds: BTreeMap::new(),
             height_field: None,
             site: None,
             chunk_stages: BTreeMap::new(),
@@ -694,6 +699,7 @@ impl WorldDefinition {
         self.cells.retain(|(b, _), _| *b != body);
         self.reach.remove(&body);
         self.summaries.retain(|(b, ..), _| *b != body);
+        self.summary_bounds.retain(|(b, ..), _| *b != body);
         let Ok(radius) = self.usable_radius(body) else { return };
         let mut index = reach_index::ReachIndex::new(radius);
         for ((_, id), rec) in self.items.range((body, 0)..=(body, ItemId::MAX)) {
@@ -742,8 +748,10 @@ impl WorldDefinition {
         let key = |node: TileId| (body, layer.to_string(), node.level(), node.raw());
         if rows.is_empty() {
             self.summaries.remove(&key(cell));
+            self.summary_bounds.remove(&key(cell));
         } else {
             self.summaries.insert(key(cell), summary::cell_hash128(&rows));
+            self.summary_bounds.insert(key(cell), summary::CellBound::from_items(&rows));
         }
         let mut node = cell;
         while let Some(parent) = node.parent() {
@@ -751,13 +759,127 @@ impl WorldDefinition {
             let hashes: Vec<Option<[u8; 16]>> = children.iter().map(|c| self.summaries.get(&key(*c)).copied()).collect();
             if hashes.iter().all(Option::is_none) {
                 self.summaries.remove(&key(parent));
+                self.summary_bounds.remove(&key(parent));
             } else {
                 let empty = summary::empty_hash128(node.level(), level);
                 let four: [[u8; 16]; 4] = std::array::from_fn(|i| hashes[i].unwrap_or(empty));
                 self.summaries.insert(key(parent), summary::node_hash128(parent.level(), &four));
+                let mut merged = summary::CellBound::EMPTY;
+                for c in &children {
+                    if let Some(cb) = self.summary_bounds.get(&key(*c)) {
+                        merged = merged.merge(cb);
+                    }
+                }
+                self.summary_bounds.insert(key(parent), merged);
             }
             node = parent;
         }
+    }
+
+    /// The height-delta bound aggregate of a summary node of `layer` (WDEF-020): the stored aggregate, or [`CellBound::EMPTY`].
+    pub fn summary_bound(&self, body: BodyId, layer: &str, node: TileId) -> Result<summary::CellBound, MissingNode> {
+        self.usable_radius(body)?;
+        Ok(self.summary_bounds.get(&(body, layer.to_string(), node.level(), node.raw())).copied().unwrap_or(summary::CellBound::EMPTY))
+    }
+
+    /// The height-delta bound aggregate over every item of `layer` on `body` (WDEF-020), merged across the six face roots in `O(6)`.
+    pub fn layer_bound(&self, body: BodyId, layer: &str) -> Result<summary::CellBound, MissingNode> {
+        self.usable_radius(body)?;
+        let mut acc = summary::CellBound::EMPTY;
+        for f in 0..6 {
+            let root = TileId::new(planet_core::Face(f), 0, 0, 0).expect("face root");
+            if let Some(cb) = self.summary_bounds.get(&(body, layer.to_string(), 0, root.raw())) {
+                acc = acc.merge(cb);
+            }
+        }
+        Ok(acc)
+    }
+
+    /// Conservative height-delta bound aggregate for every item of `layer` that can touch `cap` (WDEF-020, SPIKE-29).
+    /// Walks only non-empty quadtree nodes top-down in fixed face and child order, pruning disjoint subtrees and merging contained
+    /// subtrees without scanning individual items.
+    pub fn cap_bound(&self, body: BodyId, layer: &str, cap: footprint::Cap) -> Result<summary::CellBound, MissingNode> {
+        self.cap_bound_with_visits(body, layer, cap, None)
+    }
+
+    /// [`cap_bound`](WorldDefinition::cap_bound) also reporting how many summary quadtree nodes were inspected.
+    pub fn cap_bound_with_visits(
+        &self,
+        body: BodyId,
+        layer: &str,
+        cap: footprint::Cap,
+        visited_nodes: Option<&mut usize>,
+    ) -> Result<summary::CellBound, MissingNode> {
+        if !(cap.angle.is_finite() && (0.0..=core::f64::consts::PI).contains(&cap.angle)) {
+            return Err(MissingNode(format!("a footprint cap angle in [0, pi] (got {})", cap.angle)));
+        }
+        let radius = self.usable_radius(body)?;
+        let cell_level = cells::cell_level(radius);
+        let len = cap.centre.length();
+        let usable_centre = len.is_finite() && len > 1e-150;
+        if !usable_centre || cap.angle >= core::f64::consts::PI {
+            if let Some(v) = visited_nodes {
+                *v = 6;
+            }
+            return self.layer_bound(body, layer);
+        }
+        let centre = cap.centre * (1.0 / len);
+        let mut visits = 0usize;
+        let mut acc = summary::CellBound::EMPTY;
+        let layer_key = layer.to_string();
+        for f in 0..6 {
+            let root = TileId::new(planet_core::Face(f), 0, 0, 0).expect("face root");
+            self.walk_cap_bound(body, &layer_key, radius, cell_level, centre, cap.angle, root, &mut visits, &mut acc);
+        }
+        if let Some(v) = visited_nodes {
+            *v = visits;
+        }
+        Ok(acc)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk_cap_bound(
+        &self,
+        body: BodyId,
+        layer: &str,
+        radius: f64,
+        cell_level: u8,
+        centre: Vec3,
+        angle: f64,
+        node: TileId,
+        visits: &mut usize,
+        acc: &mut summary::CellBound,
+    ) {
+        *visits += 1;
+        let Some(&bound) = self.summary_bounds.get(&(body, layer.to_string(), node.level(), node.raw())) else {
+            return;
+        };
+        let node_cap = footprint::tile_cap(&planet_core::TangentWarp, node, 0.0);
+        let node_angle = footprint::widened_angle(node_cap.angle);
+        let d = footprint::angle_between(centre, node_cap.centre);
+        let reach_angle = bound.max_reach_m / radius;
+        let touch_limit = (angle + reach_angle) * (1.0 + footprint::FOOTPRINT_REL_MARGIN) + footprint::FOOTPRINT_ABS_MARGIN_RAD;
+        if d > touch_limit + node_angle + 16.0 * f64::EPSILON {
+            return;
+        }
+        if node.level() >= cell_level || d + node_angle <= angle {
+            *acc = acc.merge(&bound);
+            return;
+        }
+        if let Some(children) = node.children() {
+            for child in children {
+                self.walk_cap_bound(body, layer, radius, cell_level, centre, angle, child, visits, acc);
+            }
+        }
+    }
+
+    /// Conservative height-delta bound aggregate for `tile` with halo `halo` (WDEF-020).
+    pub fn tile_bound(&self, body: BodyId, layer: &str, tile: TileId, halo: f64) -> Result<summary::CellBound, MissingNode> {
+        if !(halo.is_finite() && (0.0..=1.0).contains(&halo)) {
+            return Err(MissingNode(format!("a footprint halo in [0, 1] (got {halo})")));
+        }
+        let cap = footprint::tile_cap(&planet_core::TangentWarp, tile, halo);
+        self.cap_bound(body, layer, cap)
     }
 
     /// The hash of a summary node of `layer` (WDEF-008): the stored one, or the hash of an empty subtree at its level.

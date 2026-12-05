@@ -110,7 +110,7 @@ Everything goes through `cargo xtask`:
 | `cargo xtask next-id <PREFIX\|ADR\|SPIKE>` | the next free requirement, ADR or spike number |
 | `cargo xtask plan`, `lanes`, `gates` | the current milestone's exit items with their state; each lane's last commit, open PR and running processes; the gate ledger |
 | `cargo xtask worktrees [--prune]` | every git worktree with its size, branch and merged PR; `--prune` removes the clean merged ones |
-| `cargo xtask pr-body-check` | the pr-gate check: a PR with code names the commit the verifier passed, plus the numerics and spec-guardian reviews by path; a record names its research review and the owner's look; an active sprint needs `Sprint: <M>` and passes `plan --pr` |
+| `cargo xtask pr-body-check` | the pr-gate check: a PR with code names the commit the verifier passed, plus the numerics and spec-guardian reviews by path; a record names its research review and the owner's look; an active sprint needs `Sprint: <M>` (or `Sprint: companion` on `ag2/*`, BUILD-087) and passes `plan --pr` (BUILD-074, BUILD-086, BUILD-087) |
 | `cargo xtask log [--since D] [--limit N]` | the project log, newest first |
 | `cargo xtask archive-milestone <M> [--before D] [--dry-run]` | a finished milestone's log fragments, closed spike rows, and a closed sprint file with its report and records into `docs/archive/<M>/`, with the header pointers (housekeeping's archive steps) |
 | `cargo xtask accept <milestone>` | milestone acceptance |
@@ -125,6 +125,7 @@ Everything goes through `cargo xtask`:
 | `cargo xtask package` | the owner package: the look-review stills and flights with a report, in `target/review/owner-package/<date>/` |
 | `cargo xtask preview world [--seed N]` | the whole-planet preview of the class source (equirectangular PNGs and a report; CPU only) |
 | `cargo xtask bake layer`, `bake pass1` | the erosion layer's passes into a layer store (checkpointed; a full bake needs the lead's go) |
+| `cargo xtask bake-region (--world F \| --seed N --regions FILE) [--name N] [--force]` | bake the boxes of a `regions.toml` file (WDEF-019, BUILD-078) and print the editor command to open ready regions |
 | `cargo xtask terrain-score` | the terrain scorecard against nine GLO-30 tiles (report in `target/review/terrain-score/<date>/`) |
 | `cargo xtask river-gate <window\|store\|grid> [options]`, `river-gate --table ...` | the river gate's numbers of a region, the measurement suite and the river-graph columns; `--table`: one row per run |
 | `cargo xtask k7-layout` | K7's layout report (the fixture's tile layout against an alternative, compared with the baseline; prepush runs it when K7 files change) |
@@ -133,6 +134,7 @@ Everything goes through `cargo xtask`:
 | `cargo xtask windows-draw` | the seeded stratified draw of G3-8's out-of-sample windows into `crates/cache/data/g3-windows.toml` |
 | `cargo xtask look-sheet RUN [--against DEFAULTS] [--az A,B]` | a crop store's look sheets at one L cell a pixel under a fixed low sun; `--against`: beside the defaults run and their difference (`target/review/look/<run>/`) |
 | `cargo xtask look-sheet RUN --steps [--az A,B]` | per crop, each pipeline stage of the run beside its difference to the previous stage (`<crop>-step-azNNN.png`, `steps.txt`) |
+| `cargo xtask look-compare --poses FILE --variant NAME ...` | render poses across two or more variants into side-by-side comparison sheets and diff panels (`target/review/look-compare/<run>/`, BUILD-085) |
 | `cargo xtask ci-stats` | CI job times against the budget |
 | `cargo xtask cockpit [--help]` | offline HTML pipeline DAG, switch simulator, Global Authoring preview runner and pin/probe ledger (`target/review/cockpit/index.html`) |
 | `cargo xtask heavy [--exclusive] <command>` | run a command under the machine-wide heavy-run lock (`--exclusive`: every slot, for timing and window runs) |
@@ -152,7 +154,7 @@ crates/   core (coordinates, hashing, maths)   world-def   generators   cache   
           editor   app (the `planet` binary)   testkit   perf
 xtask/    build, test, lint, acceptance tooling
 openspec/ specs/ (current requirements per subsystem), changes/ (work in flight)
-docs/     constitution.md, adr/, status.md, spikes.md, learnings.md, milestones/, briefings/, archive/, background/
+docs/     constitution.md, routing.md, status.md, parking.md, adr/, epics/, milestones/, design/, tools/, archive/, background/
 tests/    goldens (small PNGs, per adapter)
 spikes/   time-boxed experiments and their results
 ```

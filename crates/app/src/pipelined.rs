@@ -28,6 +28,10 @@ impl PlanField for WorldPlanner {
         self.0.definition().revision()
     }
 
+    fn water_cull(&self) -> (u64, u64) {
+        self.0.water_cull_state()
+    }
+
     fn plan(&self, req: &TerrainRequest, cache: &mut SelectionCache, par: &dyn planet_core::par::Par) -> Result<TerrainPlan, PlanError> {
         let field = self.0.field().map_err(PlanError::HeightField)?;
         planet_frame::plan_terrain_par(req, field.as_ref(), cache, par)

@@ -2747,13 +2747,13 @@ On the four-region bench baked rivers off, TEST-183's read SHALL report no rim c
 
 Verify: A
 Status: active
-Source: Lead 2026-12-04 (S-Erosion-7 E4: no sub-level rim notch; no bar on the flat-dry count, 08:26), GEN-206, TEST-183
+Source: Lead 2026-12-04 (S-Erosion-7 E4: no sub-level rim notch; no bar on the flat-dry count, 08:26), GEN-206, TEST-183; lead 2026-12-04 22:55 (the lift of the floor is read: the owner's frame-1675)
 Detail:
 - the bench is the S-Erosion-6 one (`regions.toml`, `cargo xtask bake-region --seed 14 --regions FILE --rivers off`); main is its bake before GEN-206 (`lake_rims` and `relief_read` read both)
-- the 10 km relief is the p50 of the height range of the 98 x 98 cell blocks of the region's box whose cells are all land (`relief_read`; 805, 890, 935 and 181 blocks): main alpine 941.0 m, hills 108.1, piedmont 543.4, coast 48.9; with GEN-206 941.0, 106.4, 543.4, 49.0 (hills -1.6 %)
-- the floored cells (a diagnostic read, not a test: the cells in no lake's zone beside a zone cell, the spill cell excepted): alpine 1,488, hills 66,290, piedmont 11,350, coast 11,423; the lowest stands 0.252 m above its level, none under level + 0.25 m. The levee read (cells lifted by more than 0.25 m above K7's start surface `B` + regional change): alpine 94 cells (6.3 %), median lift 3.49 m, max 14.96 m (40 cells over 5 m); hills 0; piedmont 11 (0.1 %), median 3.01 m, max 4.44 m; coast 287 (2.5 %), median 0.99 m, max 3.49 m; none over 20 m. A lifted cell is a levee only where the ground beside it is lower: the owner's flight judges it
-- the flat-dry cells are reported, not barred (`flat_rim_cells`: a judged rim cell within the epsilon of its lake's level; `flat_bowl_cells`: a cell of the bowl mask that is not wet, within the epsilon of its bowl's lake level): main rim / bowl alpine 176 / 224, hills 1,331 / 1,538, piedmont 262 / 274, coast 2,928 / 3,571; with GEN-206 170 / 205, 1,387 / 1,400, 286 / 293, 2,853 / 3,383. All the flat rim cells lie in a lake's zone, 0.000 to 0.250 m above the level: the shore of gentle ground, which the longer wet shore (the bowl cells under the level are water) lengthens
-- tier A: `tests/bake_k7.rs` (floors through every stage, none is K7's bits, two tilings), `tests/bake_water_mask.rs` (the wet rule of the cell alone, any partition), `tests/lake_rims.rs` (the fixture baked with floors: no rim under the level, the tightest rim 0.25 m or more above it; baked without, the lake is reported) and `tests/l_writer.rs` (the floor of `rim_floor`: the margin, a zone cell, the spill cell, the greater of two lakes; a floors-off bake is under other keys)
+- the 10 km relief is the p50 of the height range of the 98 x 98 cell blocks of the region's box whose cells are all land (`relief_read`; 805, 890, 935 and 181 blocks): main alpine 941.0 m, hills 108.1, piedmont 543.4, coast 48.9; with GEN-206 (floors that bind, version 2) 941.0, 108.1, 543.4, 48.9 (equal to main's)
+- the rim read with GEN-206 (`lake_rims`): rim cells alpine 1,975, hills 78,154, piedmont 15,687, coast 16,532, none under its level, the tightest rim +0.00 m (the spill cells excepted, alpine 20 and coast 95). The lift of the floor (a diagnostic read of the frame-1675 window of the alpine bench, against the same bake with the floors off, which is the pre-GEN-206 bench bit for bit in L): 59 of the window's 2.36 M cells change by more than 0.25 m, all upward, median lift 3.25 m, max 15.00 m (6 cells over 5 m, each of them under its level before: the largest stood at -9.53 m under a level of 5.00 m); version 1 of the rules changed 2,463 cells (1,997 up, 466 down), median 1.50 m, max 53.0 m. A lifted cell is the depth of K7's result under its floor and no more; version 1 of the rules froze floored cells at their start surface and lifted cells by up to 53 m where the floor did not bind (the owner's flight, frame-1675)
+- the flat-dry cells are reported, not barred (`flat_rim_cells`: a judged rim cell within the epsilon of its lake's level; `flat_bowl_cells`: a cell of the bowl mask that is not wet, within the epsilon of its bowl's lake level): main rim / bowl alpine 176 / 224, hills 1,331 / 1,538, piedmont 262 / 274, coast 2,928 / 3,571; with GEN-206 178 / 221, 1,407 / 1,422, 261 / 269, 2,828 / 3,422. All the flat rim cells lie in a lake's zone, 0.000 to 0.250 m above the level: the shore of gentle ground, which the longer wet shore (the bowl cells under the level are water) lengthens
+- tier A: `tests/bake_k7.rs` (a floor binds only where K7's result is under it: no floor, and a floor under K7's result, are K7's bits; a bound cell is its floor; a river through the floor keeps its cut; two tilings), `tests/bake_water_mask.rs` (the wet rule of the cell alone, any partition), `tests/lake_rims.rs` (the fixture baked with floors: no rim under the level, the tightest rim 0.25 m or more above it; baked without, the lake is reported) and `tests/l_writer.rs` (the floor of `rim_floor`: the margin, a zone cell, the spill cell, the greater of two lakes; a floors-off bake is under other keys)
 
 #### Scenario: The bench (a recorded read, not a test: it needs the baked bench under `SeriousPlanetData`)
 - **WHEN** the bench is re-baked with GEN-206 and read with `lake_rims` and `relief_read`
@@ -2815,3 +2815,42 @@ Detail:
 #### Scenario: A dug bay and a raised island
 - **WHEN** a bay is dug into the bank next to a lake and an island is raised in the water
 - **THEN** the bay floods from the lake, ground the lake does not reach stays dry, the island dries, and the tint agrees with the water drawn
+
+### Requirement: TEST-188 The frustum cut keeps the water of a deep lake in view
+Tests SHALL cover REND-071: the node selection over a field that names a lake's level and over one that does not, the world's cut level over its lakes and its flood, and the lit water pass over a deep lake seen from above.
+
+Verify: A, C
+Status: active
+Source: Lead 2026-12-04 (E3: the owner's `decision: E3 = water over masked ground`), REND-071, LOD-012, GEN-204
+Detail:
+- tier A, the selection (`frame/tests/lake_cull.rs`): a camera 170 m over a lake whose bed lies 140 m under it looks 12 degrees down: every pixel of the lowest rows whose ray meets the water lies in a selected tile when the field names the lake's level, and some do not when it names none; a lake far from the view changes the selection by nothing
+- tier A, the lakes: a channel dug 12 cells out from a lake's edge names the lake's level at its far end and none beside it, and none again once the edit is undone (`lake_flood`); the cut level of a field with lakes nests over random nested caps, wide ones included, and over caps on a face edge, a cap that reaches a lake across the edge between two of its rim points included (`bounds_monotone`); the mask tile's level memo equals the cells' maximum and the box query equals a scan (`cache/tests/lake_read.rs`)
+- the world test (`app/tests/lake_flood_edit.rs`): the viewer's world names a lake's level at the lake's centre, inside and on its shore and for a cap wider than the lookup's reach, the sea's elsewhere, and a world with no lake names the sea's level everywhere
+- tier C (`gpu_water`): a deep lake seen from above with the class view: every pixel of the lowest quarter of the image whose ray meets the lake is water when the field names the level, and some are not when it names none
+- replay (the owner's look rule): frame-25415 over the bench shows water down to the bottom of the frame and no node-aligned edge
+
+#### Scenario: A deep lake from above
+- **WHEN** the frame of a camera over a deep lake is planned and drawn with the lake's level named and unnamed
+- **THEN** the named plan draws water over every pixel that sees the lake and the unnamed one does not
+
+### Requirement: TEST-192 The companion route (`ag2/*`) on fixtures
+Tier-A tests SHALL cover the companion route (BUILD-087): cold-zone `ag2/*` PRs admitted during an active sprint with or without a side-track section; hot engine crates, `*.wgsl`, `docs/status.md`, `docs/milestones/`, `docs/tools/stages/manifest.txt`, `tests/goldens/`, and `Stage versions:` constants refused; `Sprint: companion` accepted on `ag2/*` only while `change/*` rejects it; review stamps (`Verifier:`, `Spec-Guardian:`, `Numerics:`), R/P exits, open/closed side-track routing, `.agents/` docs parity, and the overdue rule preserved.
+
+Verify: A
+Status: active
+Source: owner 2026-12-04 (Option A; routing rule 20), BUILD-087, BUILD-074, BUILD-075
+
+#### Scenario: Fixtures
+- **WHEN** the tests run
+- **THEN** each statement of BUILD-087 has an assertion in `xtask/src/sprintfile.rs` or `xtask/src/prbody.rs` that cites BUILD-087 and TEST-192
+
+### Requirement: TEST-193 Per-cell and quadtree bound aggregates on mixed stamps and a 5,000-item cluster
+Tier-A tests in `crates/world-def/tests/cell_bounds.rs` SHALL cover WDEF-020: bit-identical `CellBound` values across insertion orders, remove/re-put, and radius `reindex`; exact non-summing ridge/channel and additive/seek containment over all stamp kinds and cross-face caps; `<= 64` visited quadtree nodes on a 5,000-item dense cluster; and error refusal for invalid angles, halos, or missing body radii plus conservative fallback on a zero centre.
+
+Verify: A
+Status: active
+Source: owner 2026-12-04 (1D / SPIKE-29), WDEF-020
+
+#### Scenario: Fixtures
+- **WHEN** `crates/world-def/tests/cell_bounds.rs` runs
+- **THEN** every clause of WDEF-020 has an assertion citing WDEF-020 and TEST-193

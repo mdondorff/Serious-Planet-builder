@@ -12,6 +12,198 @@ use planet_core::cube::TangentWarp;
 use planet_core::{Face, TileId};
 
 use crate::footprint::{self, FootprintItem};
+use crate::stamp::{BrushKind, StampKind};
+
+/// Per-cell and hierarchical quadtree height-delta bound aggregate for one body and layer (WDEF-020, SPIKE-29).
+///
+/// Maintained incrementally alongside the Merkle summary quadtree so coarse-cap height bounds scale with visited quadtree nodes
+/// (`O(nodes)`) rather than the total number of authored items in a dense cluster.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellBound {
+    pub item_count: usize,
+    pub stroke_count: usize,
+    /// Sum of negative additive deltas (<= 0.0: negative hills, craters, lower/smooth brushes, opaque items).
+    pub additive_lo_m: f64,
+    /// Sum of positive additive deltas (>= 0.0: positive hills, craters, raise/smooth brushes, opaque items).
+    pub additive_hi_m: f64,
+    /// Maximum ridge amplitude (>= 0.0; ridges take max rather than summing, GEN-028).
+    pub ridge_hi_m: f64,
+    /// Minimum channel depth (<= 0.0; channels take min rather than summing, GEN-028).
+    pub channel_lo_m: f64,
+    /// Lowest target height of any seeking item (`Plateau` or `BrushKind::Flatten`), or `f64::INFINITY` when none.
+    pub seek_min_target_m: f64,
+    /// Highest target height of any seeking item (`Plateau` or `BrushKind::Flatten`), or `f64::NEG_INFINITY` when none.
+    pub seek_max_target_m: f64,
+    /// Sum of maximum pull deltas across seeking items (>= 0.0).
+    pub seek_max_delta_m: f64,
+    /// Largest item reach in the cell or subtree (>= 0.0).
+    pub max_reach_m: f64,
+    /// Sum of declared `max_delta_m` across all items in the cell or subtree (>= 0.0).
+    pub max_delta_sum_m: f64,
+}
+
+impl CellBound {
+    /// Identity aggregate for a cell or subtree with no items.
+    pub const EMPTY: CellBound = CellBound {
+        item_count: 0,
+        stroke_count: 0,
+        additive_lo_m: 0.0,
+        additive_hi_m: 0.0,
+        ridge_hi_m: 0.0,
+        channel_lo_m: 0.0,
+        seek_min_target_m: f64::INFINITY,
+        seek_max_target_m: f64::NEG_INFINITY,
+        seek_max_delta_m: 0.0,
+        max_reach_m: 0.0,
+        max_delta_sum_m: 0.0,
+    };
+
+    pub fn is_empty(&self) -> bool {
+        self.item_count == 0
+    }
+
+    /// Whether at least one seeking item (`Plateau` or `BrushKind::Flatten`) contributes to this bound.
+    pub fn has_seek(&self) -> bool {
+        self.seek_min_target_m <= self.seek_max_target_m
+    }
+
+    /// Conservative bound of one authored item.
+    pub fn from_item(item: &FootprintItem) -> CellBound {
+        let reach_m = f64::from_bits(item.reach_bits).max(0.0);
+        let max_delta_m = f64::from_bits(item.max_delta_bits).max(0.0);
+        let mut b = CellBound { item_count: 1, max_reach_m: reach_m, max_delta_sum_m: max_delta_m, ..CellBound::EMPTY };
+        let Some(stamp) = &item.stamp else {
+            b.additive_lo_m = -max_delta_m;
+            b.additive_hi_m = max_delta_m;
+            return b.canonical();
+        };
+        match stamp.kind {
+            StampKind::Hill => {
+                let h = stamp.params()[0];
+                b.additive_lo_m = h.min(0.0);
+                b.additive_hi_m = h.max(0.0);
+            }
+            StampKind::Crater => {
+                let d = stamp.params()[0].abs().min(max_delta_m);
+                b.additive_lo_m = -d;
+                b.additive_hi_m = d;
+            }
+            StampKind::Plateau => {
+                let target = stamp.params()[0];
+                b.seek_min_target_m = target;
+                b.seek_max_target_m = target;
+                b.seek_max_delta_m = max_delta_m;
+            }
+            StampKind::Ridge => {
+                b.ridge_hi_m = stamp.params()[0].max(0.0).min(max_delta_m);
+            }
+            StampKind::Channel => {
+                b.channel_lo_m = -stamp.params()[0].max(0.0).min(max_delta_m);
+            }
+            StampKind::Region => {}
+            StampKind::Brush => {
+                b.stroke_count = stamp.strokes().len();
+                for s in stamp.strokes() {
+                    let strength = s.strength_m().max(0.0);
+                    match s.kind {
+                        BrushKind::Raise => b.additive_hi_m += strength,
+                        BrushKind::Lower => b.additive_lo_m -= strength,
+                        BrushKind::Smooth => {
+                            b.additive_lo_m -= strength;
+                            b.additive_hi_m += strength;
+                        }
+                        BrushKind::Flatten => {
+                            let target = s.target_m();
+                            b.seek_min_target_m = b.seek_min_target_m.min(target);
+                            b.seek_max_target_m = b.seek_max_target_m.max(target);
+                            b.seek_max_delta_m += strength;
+                        }
+                    }
+                }
+            }
+        }
+        b.canonical()
+    }
+
+    /// Combine two bounds (used across children in fixed quadtree order and sorted cells).
+    pub fn merge(&self, other: &CellBound) -> CellBound {
+        if self.is_empty() {
+            return *other;
+        }
+        if other.is_empty() {
+            return *self;
+        }
+        CellBound {
+            item_count: self.item_count + other.item_count,
+            stroke_count: self.stroke_count + other.stroke_count,
+            additive_lo_m: self.additive_lo_m + other.additive_lo_m,
+            additive_hi_m: self.additive_hi_m + other.additive_hi_m,
+            ridge_hi_m: self.ridge_hi_m.max(other.ridge_hi_m),
+            channel_lo_m: self.channel_lo_m.min(other.channel_lo_m),
+            seek_min_target_m: self.seek_min_target_m.min(other.seek_min_target_m),
+            seek_max_target_m: self.seek_max_target_m.max(other.seek_max_target_m),
+            seek_max_delta_m: self.seek_max_delta_m + other.seek_max_delta_m,
+            max_reach_m: self.max_reach_m.max(other.max_reach_m),
+            max_delta_sum_m: self.max_delta_sum_m + other.max_delta_sum_m,
+        }
+        .canonical()
+    }
+
+    /// Deterministic aggregate of a cell's items in application order `(priority, id)`.
+    pub fn from_items(rows: &[FootprintItem]) -> CellBound {
+        let mut sorted: Vec<&FootprintItem> = rows.iter().collect();
+        sorted.sort_by_key(|i| (i.priority, i.id));
+        let mut acc = CellBound::EMPTY;
+        for item in sorted {
+            acc = acc.merge(&CellBound::from_item(item));
+        }
+        acc
+    }
+
+    /// Conservative `(lo, hi)` height interval when applying the items summarized by this bound over a base range `[base_lo, base_hi]`
+    /// in any application order, including IEEE-754 rounding slack.
+    pub fn apply_to_base(&self, base_lo: f64, base_hi: f64) -> (f64, f64) {
+        let (b_lo, b_hi) = (base_lo.min(base_hi), base_lo.max(base_hi));
+        if self.is_empty() {
+            return (b_lo, b_hi);
+        }
+        let (s_lo, s_hi) = if self.has_seek() && self.seek_max_delta_m > 0.0 {
+            (
+                b_lo.min(self.seek_min_target_m).max(b_lo - self.seek_max_delta_m),
+                b_hi.max(self.seek_max_target_m).min(b_hi + self.seek_max_delta_m),
+            )
+        } else {
+            (b_lo, b_hi)
+        };
+        let raw_lo = s_lo + self.additive_lo_m + self.channel_lo_m;
+        let raw_hi = s_hi + self.additive_hi_m + self.ridge_hi_m;
+        let ops = (self.item_count + self.stroke_count + 4) as f64;
+        let scale = raw_lo.abs().max(raw_hi.abs()).max(self.max_delta_sum_m).max(1.0);
+        let slack = ops * 16.0 * f64::EPSILON * scale;
+        (raw_lo - slack, raw_hi + slack)
+    }
+
+    /// Canonicalize `-0.0` to `0.0` so bit comparisons match across insertion orders.
+    fn canonical(mut self) -> CellBound {
+        let z = |v: f64| if v == 0.0 { 0.0 } else { v };
+        self.additive_lo_m = z(self.additive_lo_m);
+        self.additive_hi_m = z(self.additive_hi_m);
+        self.ridge_hi_m = z(self.ridge_hi_m);
+        self.channel_lo_m = z(self.channel_lo_m);
+        self.seek_min_target_m = z(self.seek_min_target_m);
+        self.seek_max_target_m = z(self.seek_max_target_m);
+        self.seek_max_delta_m = z(self.seek_max_delta_m);
+        self.max_reach_m = z(self.max_reach_m);
+        self.max_delta_sum_m = z(self.max_delta_sum_m);
+        self
+    }
+}
+
+impl Default for CellBound {
+    fn default() -> Self {
+        CellBound::EMPTY
+    }
+}
 
 const CELL_CONTEXT: &str = "planet-builder cell hash v1";
 const NODE_CONTEXT: &str = "planet-builder summary node v1";

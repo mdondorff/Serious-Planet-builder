@@ -1,0 +1,1 @@
+- 2026-12-05 The lake rim floor binds only where K7's result is under it (GEN-206 version 2, TEST-190; S-Erosion-7 E4): no freeze, so the 53 m ledges of the owner's frame-1675 are gone (window: 59 cells lifted, max 15.00 m, against 2,463 and 53.0 m); rim cells under the level stay 0 on the bench.

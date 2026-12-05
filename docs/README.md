@@ -48,5 +48,5 @@ Kept where they are (the owner's guardrails, 2026-11-27):
 | The offline pipeline DAG, step previews and version pins | `cargo xtask cockpit --help` (brief: `docs/design/pipeline-cockpit.md`) |
 | The sample ground look on the baked channels | `crates/frame/tests/data/ground-channels-d1.look.toml` |
 | Reference images for golden tests | `tests/goldens/<adapter>/` |
-| Agent roles, skills and their memory | `.claude/` and `CLAUDE.md` |
+| Agent roles, skills and their memory | `.claude/` and `CLAUDE.md` (companion lane `ag2`: `.agents/` and `GEMINI.md`) |
 | Evidence of a later milestone too heavy for git (images, dumps) | `C:/DEV/SeriousPlanetData/evidence/<M>/` |

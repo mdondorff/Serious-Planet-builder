@@ -374,7 +374,7 @@ fn tile_volume(g: &TileGeom, field: &dyn HeightField, p: &LodParams) -> Volume {
     // Terrain points sit further from the planet axis than reference points by up to the factor 1 + hi/R.
     let horizontal = g.radius * (1.0 + hi.max(0.0) / p.radius_m);
     let radius = extent(horizontal, half_range);
-    let (cull_centre, cull_radius) = match field.water_cull_level().filter(|w| *w > hi) {
+    let (cull_centre, cull_radius) = match field.water_cull_level_at(g.dir, g.angular_radius).filter(|w| *w > hi) {
         Some(w) => (g.dir * (p.radius_m + 0.5 * (w + lo)), extent(g.radius * (1.0 + w.max(0.0) / p.radius_m), 0.5 * (w - lo))),
         None => (centre, radius),
     };
@@ -439,6 +439,8 @@ type IdMap<V> = std::collections::HashMap<TileId, V, std::hash::BuildHasherDefau
 #[derive(Default)]
 pub struct SelectionCache {
     key: u64,
+    /// The revision of the field's cut levels the cached volumes were made under (`HeightField::water_cull_revision`, REND-071): when it moves, the volumes are dropped and nothing else.
+    cull_revision: u64,
     misses: u64,
     tiles: IdMap<TileGeom>,
     volumes: IdMap<Volume>,
@@ -773,6 +775,8 @@ impl SelectionCache {
                 p.radius_m.to_bits(),
                 // The cull spheres of the cached volumes reach up to the field's water level.
                 field.water_cull_level().map_or(0, |w| planet_core::hash::hash_u64s(5, &[w.to_bits()]) | 1),
+                // The lakes the per-tile cut levels come from (REND-071).
+                field.water_cull_key(),
                 // The mesh key chains the reference surface (GEN-012): a field on another surface must not reuse keys.
                 planet_core::hash::hash_u64s(3, &text(field.surface_id())),
                 // The reused values start over when the render floor changes (LOD-009, LOD-011).
@@ -780,6 +784,12 @@ impl SelectionCache {
             ],
         );
         let (previous, revision) = (self.hashes.revision, field.item_revision());
+        // The cut levels moved (a live flood grew or shrank): the volumes' cull spheres are stale, nothing else is.
+        let cull_revision = field.water_cull_revision();
+        if cull_revision != self.cull_revision {
+            self.volumes.clear();
+            self.cull_revision = cull_revision;
+        }
         self.hashes.revision = revision;
         if key != self.key
             || self.tiles.len() > Self::MAX_TILES

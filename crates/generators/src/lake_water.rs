@@ -47,6 +47,53 @@ pub trait LakeMaskSource: Sync {
     fn liquid(&self) -> LiquidKindId {
         LiquidKindId::WATER
     }
+    /// The highest level of any lake that has water in the cells `i0..=i1` by `j0..=j1` of `face` (clamped to the face), `None` where there is none (REND-071: the frustum cut keeps the
+    /// water of a lake above a bed it does not see). The default reads the cells, every cell of a box of up to 4,096 and a regular sample of a larger one (a lake narrower than the
+    /// step can be missed); a source that holds its lakes by tile answers from a per-tile index.
+    fn highest_level_in(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> Result<Option<f64>, ReadError> {
+        let last = self.cells() as i64 - 1;
+        let (i0, j0, i1, j1) = (i0.max(0), j0.max(0), i1.min(last), j1.min(last));
+        if i0 > i1 || j0 > j1 {
+            return Ok(None);
+        }
+        let (w, h) = (i1 - i0 + 1, j1 - j0 + 1);
+        let step = (((w * h) as f64 / 4096.0).sqrt().ceil() as i64).max(1);
+        let mut best: Option<f64> = None;
+        let mut j = j0;
+        while j <= j1 {
+            let mut i = i0;
+            while i <= i1 {
+                if let Some(c) = self.lake_at(face, i, j)? {
+                    best = Some(best.map_or(c.level_m, |b| b.max(c.level_m)));
+                }
+                i += step;
+            }
+            j += step;
+        }
+        Ok(best)
+    }
+    /// The highest level of any lake of the source, `None` for a source with no lake: the upper bound the frustum cut uses for a cap too wide to look up (REND-071; it keeps the bounds nested). The default
+    /// reads the cells of every face on the grid of [`highest_level_in`](LakeMaskSource::highest_level_in); a source that lists its lakes answers from the list.
+    fn highest_level(&self) -> Result<Option<f64>, ReadError> {
+        let n = self.cells() as i64;
+        let mut best: Option<f64> = None;
+        for f in 0..6u8 {
+            if let Some(l) = self.highest_level_in(Face(f), 0, 0, n - 1, n - 1)? {
+                best = Some(best.map_or(l, |b| b.max(l)));
+            }
+        }
+        Ok(best)
+    }
+    /// What the source's answers to the frustum cut depend on besides its cells: a number that differs between two sources whose cut levels may differ (0 for a stub). The cached tile volumes of the
+    /// node selection are keyed by it (REND-071).
+    fn cull_key(&self) -> u64 {
+        0
+    }
+    /// A number that moves when the levels the source names to the frustum cut change within one [`cull_key`](LakeMaskSource::cull_key) (a live flood grows or shrinks): the selection then drops its
+    /// cached tile volumes (REND-071). 0 for a source that never changes.
+    fn cull_revision(&self) -> u64 {
+        0
+    }
 }
 
 /// The lakes of a commit as water: W is the lake's level where the mask is wet. With a live surface ([`LakeProducer::with_surface`], REND-065) it is the level where the lake's bowl holds and the surface
