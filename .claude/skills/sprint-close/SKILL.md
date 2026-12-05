@@ -7,6 +7,7 @@ A sprint closes with its report, the owner's sign-off and the process section be
 **1. Final states.** Every exit row of `docs/milestones/<M>.md` ends as `done <date>`, `promoted <record>`, `parked <record>` or `carried <next M>`.
 - A promoted or parked P row has its record `docs/milestones/<M>/<E>-record.md` (at most 4 KB): the criteria table (`criterion | class | value and date set | result | verdict`), the owner's look verdict with date and sheet, and what stays on the tag. A promotion also has the `research-review` agent's "ready" and the owner's `decision: promote <E>`.
 - A closed R row has its research package with a `Decision:` line (`/spike close`).
+- **Spikes (owner, 2026-12-05):** every spike the sprint opened or closed has its `docs/spikes.md` row, its results under `spikes/<name>/results/` on main (one docs-only PR per spike, no `crates/` path) and its row in the `spikes/README.md` catalogue; a closed one's row carries its result and archive link.
 - A carried row is copied, unchanged, into the next sprint's draft.
 - **Side track (BUILD-086):** set each `## Side track` item to `done (PR <n>)`, `dropped` or `vetoed`; an item not finished and still worth doing is copied into the next sprint's draft. The report's Process section counts the side-track PRs merged.
 - A Result cell never narrows its Done when. A clause met only in part, or with a named limit, gets a `## Changes` line, or the report names it under Exits.
