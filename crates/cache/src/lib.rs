@@ -35,6 +35,7 @@ pub mod river_read;
 pub mod river_suite;
 pub mod stage_key;
 pub mod stage_sheet;
+pub mod tile_channels;
 pub mod tiles;
 pub mod transect_sheet;
 pub mod window_draw;

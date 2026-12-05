@@ -24,7 +24,7 @@ use planet_generators::bake::Grid;
 use crate::basin_table::BasinSpec;
 use crate::global_store::GlobalWorld;
 use crate::graph_store::GraphSpec;
-use crate::l_writer::{bake_l_progress, ChannelFeed, Commit, GraphInput, LBake, MemoryFeed};
+use crate::l_writer::{bake_l_channels_progress, ChannelFeed, Commit, GraphInput, LBake, MemoryFeed, RegionalCodes};
 use crate::layer_l::LTileSpec;
 
 /// Regional cells from a face edge within which a region is refused.
@@ -269,6 +269,9 @@ pub struct RegionFront {
     pub graph: ChannelGraph,
     pub segment_ids: Vec<u64>,
     pub feed: MemoryFeed,
+    /// The codes of the regional drainage area and moisture on the solve's window, row-major `rw x rh` (GEN-208): made before the routing frees its area.
+    pub area_codes: Vec<u8>,
+    pub moisture_codes: Vec<u8>,
 }
 
 /// Runs the stages of [`bake_region`] before the writer: the same code for the bake and for the layout report (BUILD-052).
@@ -304,6 +307,9 @@ pub fn region_front(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync), clim
     let (mut routing, filled) = (route.routing, route.filled);
     let params = HydroParams::default();
     let initiated = initiation_bits(&routing, &params);
+    // GEN-208: the codes of the area of the filled surface's routing and of the climate's runoff, one byte a regional cell, before the area is freed.
+    let area_codes: Vec<u8> = routing.area.iter().map(|&a| planet_generators::drivers::encode_area_m2(a)).collect();
+    let moisture_codes: Vec<u8> = runoff.iter().map(|&r| planet_generators::drivers::encode_moisture_runoff_ms(f64::from(r))).collect();
     routing.area = Vec::new();
     let hydro = hydrology_initiated(grid, zs, &filled, &routing, outlet, Some(&runoff), Some(&evap), &initiated, &params);
     drop((filled, initiated));
@@ -321,7 +327,7 @@ pub fn region_front(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync), clim
     let channels = if spec.rivers { channels_from_graph(&graph, grid, &to_local) } else { Vec::new() };
     let feed = MemoryFeed { face: spec.face, channels, discharge: true };
     let _ = rh;
-    Ok(RegionFront { solve, regional_field, hydro_stats: hydro.stats.clone(), lakes, graph, segment_ids, feed })
+    Ok(RegionFront { solve, regional_field, hydro_stats: hydro.stats.clone(), lakes, graph, segment_ids, feed, area_codes, moisture_codes })
 }
 
 /// Bakes the region into `dir` as a commit with a channel graph. `base` is the base height (the bake's `B`), `climate` the runoff of the land.
@@ -364,7 +370,8 @@ pub fn bake_region_progress(
         ));
     }
     progress(RegionStage::Front);
-    let RegionFront { solve, regional_field, hydro_stats, lakes, graph, segment_ids, feed } = region_front(spec, base, climate)?;
+    let RegionFront { solve, regional_field, hydro_stats, lakes, graph, segment_ids, feed, area_codes, moisture_codes } =
+        region_front(spec, base, climate)?;
     let RegionSolve { grid, ri0, rj0, rw, rh, precision, .. } = solve;
     let regional = |d: Vec3| regional_field.at(d);
 
@@ -420,7 +427,16 @@ pub fn bake_region_progress(
             cell_xy: &cell_xy,
         }),
     };
-    let commit = bake_l_progress(dir, &b, &tiles, &mut |done, total| progress(RegionStage::Tiles { done, total }))?;
+    let codes = RegionalCodes {
+        face,
+        ratio: LOCAL_PER_REGIONAL,
+        origin: (ri0 as i64, rj0 as i64),
+        w: rw,
+        h: rh,
+        area: &area_codes,
+        moisture: &moisture_codes,
+    };
+    let commit = bake_l_channels_progress(dir, &b, &tiles, Some(&codes), &mut |done, total| progress(RegionStage::Tiles { done, total }))?;
     let report = RegionReport {
         window: (rw, rh),
         channel_cells: hydro_stats.channel_cells,

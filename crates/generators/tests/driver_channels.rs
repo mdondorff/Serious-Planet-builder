@@ -273,3 +273,41 @@ fn the_builder_writes_the_depths_of_a_fields_channels_in_the_channel_block_and_a
     // Keys: the channel identity moves the key (GEN-119), and the mesh version is the one of this layout.
     assert_eq!(planet_generators::mesh::MESH_VERSION, 11);
 }
+
+// spec: GEN-208, TEST-197
+#[test]
+fn the_area_and_moisture_codes_are_fixed_physical_scales_monotone_and_round_trip_within_a_step() {
+    use planet_generators::drivers::{decode_area_m2, decode_moisture_mm, encode_area_m2, encode_moisture_mm, encode_moisture_runoff_ms};
+    // The area: 1,024 m2 and under is 0; six steps an octave; 2^52.5 m2 and over is 255; a not finite area is 0.
+    assert_eq!(encode_area_m2(1024.0), 0);
+    assert_eq!(encode_area_m2(0.0), 0);
+    assert_eq!(encode_area_m2(f64::NAN), 0);
+    assert_eq!(encode_area_m2(2048.0), 6, "an octave is six steps");
+    assert_eq!(encode_area_m2(1.0e30), 255);
+    let mut last = 0u8;
+    for k in 0..400 {
+        let area = 1024.0 * libm::pow(2.0, f64::from(k) * 0.125);
+        let code = encode_area_m2(area);
+        assert!(code >= last, "the code never falls as the area grows ({area} m2: {code} after {last})");
+        last = code;
+        if code < 255 {
+            let back = decode_area_m2(code);
+            assert!(
+                (libm::log2(back) - libm::log2(area)).abs() <= 0.5 / 6.0 + 1e-9,
+                "{area} m2 decodes to {back} m2, more than half a step away"
+            );
+        }
+    }
+    // The moisture: 3,000 mm a year is 255, a step is 11.76 mm, a negative or not finite runoff is 0.
+    assert_eq!(encode_moisture_mm(0.0), 0);
+    assert_eq!(encode_moisture_mm(3000.0), 255);
+    assert_eq!(encode_moisture_mm(1.0e9), 255);
+    assert_eq!(encode_moisture_mm(-5.0), 0);
+    assert_eq!(encode_moisture_mm(f64::INFINITY), 0);
+    for mm in [0.0, 11.0, 300.0, 1234.5, 2999.0] {
+        let back = decode_moisture_mm(encode_moisture_mm(mm));
+        assert!((back - mm).abs() <= 3000.0 / 255.0 / 2.0 + 1e-9, "{mm} mm decodes to {back} mm");
+    }
+    // The climate's runoff in m/s: 1e-8 m/s is 315.6 mm a year, code 27.
+    assert_eq!(encode_moisture_runoff_ms(1.0e-8), 27);
+}
