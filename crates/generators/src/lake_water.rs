@@ -38,7 +38,7 @@ pub trait LakeMaskSource: Sync {
     fn cells(&self) -> usize;
     /// The lake whose water the mask has at local cell `(i, j)` of `face`, if any (a cell outside the face or of a tile the commit does not hold is dry).
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError>;
-    /// The lake whose bowl holds local cell `(i, j)` of `face`, if any (REND-065; the viewer's `LiveLakes` answers its water here, the baked cells and the live flood, and the bake's bowl is read only through a source that gives it): its water or a cell of its basin above the water, up to the spill rim, bounded by the lake's own label. A source with no bowl
+    /// The lake whose bowl holds local cell `(i, j)` of `face`, if any (REND-065; the viewer's `LiveLakes` answers the water, the flood and the commit's bowl whole): its water or a cell of its basin above the water, up to the spill rim, bounded by the lake's own label. A source with no bowl
     /// (a mask made before the bowl) answers the water: the bowl is the wet mask.
     fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         self.lake_at(face, i, j)
@@ -112,7 +112,7 @@ pub trait LakeMaskSource: Sync {
 }
 
 /// The lakes of a commit as water: W is the lake's level where the mask is wet. With a live surface ([`LakeProducer::with_surface`], REND-065) it is the level where the lake's bowl holds and the surface
-/// (`B + L`, edits included) lies under the level: a bay the source holds is wet and an island raised in the water is dry, so the CPU answer is the one the water pass draws (CON-28).
+/// (`B + L`, edits included) lies under the level: a bay dug into the bowl is wet and an island raised in the water is dry, so the CPU answer is the one the water pass draws (CON-28).
 pub struct LakeProducer<'a> {
     map: &'a (dyn FaceMapping + Sync),
     mask: &'a dyn LakeMaskSource,
@@ -126,7 +126,7 @@ impl<'a> LakeProducer<'a> {
     pub fn new(map: &'a (dyn FaceMapping + Sync), mask: &'a dyn LakeMaskSource, liquid: LiquidKindId) -> LakeProducer<'a> {
         LakeProducer { map, mask, liquid, surface: None }
     }
-    /// Answers the bowl under the live surface instead of the baked wet mask: wet where the source's `bowl_at` holds and `surface(dir)` is under the lake's level.
+    /// Answers the bowl under the live surface instead of the baked wet mask: wet where the lake's bowl holds and `surface(dir)` is under the lake's level.
     pub fn with_surface(mut self, surface: &'a (dyn Fn(planet_core::Vec3) -> f64 + Sync)) -> LakeProducer<'a> {
         self.surface = Some(surface);
         self
@@ -202,6 +202,32 @@ mod tests {
         let dir = planet_core::cube::face_to_direction(map, face, 2.0 * (i + 0.5) / 64.0 - 1.0, 2.0 * (j + 0.5) / 64.0 - 1.0);
         let ground = GlobalSample { continent: 1.0, elevation_m: 0.0, temperature_c: 0.0, precipitation_mm: 0.0 };
         WaterQuery { dir, pos: locate_direction(64, map, dir).expect("a position"), ground }
+    }
+
+    // spec: REND-065, CON-28, TEST-194
+    #[test]
+    fn the_cpu_water_field_over_the_viewers_lakes_is_wet_in_the_whole_bowl_where_the_live_surface_is_under_the_level() {
+        use planet_core::TangentWarp;
+        let lakes = crate::lake_flood::LiveLakes::new(std::sync::Arc::new(Basin));
+        // The live surface is 90 m (under the level) in the cells 0 to 15 and outside the bowl, 130 m on the rest of the basin (cells 16 to 23): the baked water is dry there (the bake's surface lay above the level).
+        let surface = |d: planet_core::Vec3| {
+            let (_, u, _) = planet_core::cube::direction_to_face(&TangentWarp, d);
+            let i = (u + 1.0) * 32.0;
+            if !(16.0..24.0).contains(&i) {
+                90.0
+            } else {
+                130.0
+            }
+        };
+        let p = LakeProducer::new(&TangentWarp, &lakes, LiquidKindId::WATER).with_surface(&surface);
+        let wet = |i: f64, j: f64| p.water_at(&query_at(&TangentWarp, Face(2), i, j)).unwrap().is_some();
+        assert!(
+            wet(12.0, 30.0),
+            "a basin cell the bake left dry, under the level on the live surface, is the lake's water on the CPU as the pass draws it"
+        );
+        assert!(wet(3.0, 30.0), "the baked water stays wet");
+        assert!(!wet(20.0, 30.0), "a basin cell above the level on the live surface is dry");
+        assert!(!wet(40.0, 30.0), "ground under the level past the rim of the bowl is not the lake's");
     }
 
     // spec: REND-058, REND-065, TEST-185

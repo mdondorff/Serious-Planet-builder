@@ -334,6 +334,49 @@ fn a_nodes_mask_reads_the_bowl_and_the_wet_mask_is_not_the_bowl() {
     assert_eq!(node_lake_mask(&old, t, 8, body).unwrap(), None);
 }
 
+// spec: REND-065, GEN-204, TEST-194
+#[test]
+fn a_nodes_mask_over_the_viewers_lakes_holds_the_whole_bowl_so_no_straight_cut_stands_at_the_edge_of_the_baked_water() {
+    use planet_generators::lake_flood::LiveLakes;
+    // The 55698 class: the baked water is the cells under 32 of face 2; the bowl is every cell under 56 (the basin above the baked water, dry in the bake, where the live surface can lie under the level).
+    struct BowlOfFace;
+    impl LakeMaskSource for BowlOfFace {
+        fn identity(&self) -> u64 {
+            0 // a source with no identity (a test source)
+        }
+        fn cells(&self) -> usize {
+            64
+        }
+        fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok((face == Face(2) && (0..64).contains(&j) && (0..32).contains(&i)).then_some(LakeCell {
+                face: Face(2),
+                index: 3,
+                level_m: 100.0,
+            }))
+        }
+        fn bowl_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok((face == Face(2) && (0..64).contains(&j) && (0..56).contains(&i)).then_some(LakeCell {
+                face: Face(2),
+                index: 3,
+                level_m: 100.0,
+            }))
+        }
+    }
+    let lakes = LiveLakes::new(std::sync::Arc::new(BowlOfFace));
+    let body = lake_body(Face(2), 3);
+    // Tile (4, 0) of level 3 spans the cells 32..40: dry in the baked water, in the bowl: every sample is in the mask, up to the rim of the bowl (tile (6, 0), cells 48..56) and not beyond it (tile (7, 0)).
+    for (x, wet) in [(4, true), (5, true), (6, true), (7, false)] {
+        let m = node_lake_mask(&lakes, TileId::new(Face(2), 3, x, 0).unwrap(), 8, body).unwrap();
+        assert_eq!(m.is_some(), wet, "tile ({x}, 0)");
+        if let (Some(m), true) = (m, x < 6) {
+            assert!(
+                m.iter().all(|&c| c == 255),
+                "every sample of tile ({x}, 0) is in the bowl: a mask cut inside the bowl is the straight edge of frames 55698 and 7317"
+            );
+        }
+    }
+}
+
 /// A height field whose lowest terrain is one number that a test lowers, as an edit does.
 struct Lowest(std::sync::atomic::AtomicU64);
 
