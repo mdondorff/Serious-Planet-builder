@@ -1,0 +1,13 @@
+$ target/release/examples/bake_regions.exe --seed 14 --regions C:/DEV/SeriousPlanetData/tmp/s7-k5d/off/regions.toml --rivers off --name coast
+bake-region: C:/DEV/SeriousPlanetData/tmp/s7-k5d/off/regions.toml (1 regions, seed 14, threads B = 10 (P = 12))
+region coast: unbaked -> baking face 0 tiles (72, 60)..=(75, 63) into C:/DEV/SeriousPlanetData/tmp/s7-k5d/off\regions\coast
+region coast: solve and hydrology, 16 % done, about 1 min 40 s left (19 s so far)
+region coast: L tiles 3/14, 42 % done, about 19 s left (31 s so far)
+region coast: L tiles 7/14, 63 % done, about 18 s left (43 s so far)
+region coast: L tiles 10/14, 79 % done, about 13 s left (58 s so far)
+region coast: L tiles 13/14, 95 % done, about 4 s left (1 min 11 s so far)
+region coast: steps base lattice 19.1 s, solve and hydrology 6.4 s, L tiles 48.4 s
+region coast: peak memory 169 MiB (the process's peak working set; one region a process)
+region coast: ready, commit 6940fcde02e29593, 14 L tiles, 25689 channel cells, 57 lakes (73.9 s), in C:/DEV/SeriousPlanetData/tmp/s7-k5d/off\regions\coast
+open: cargo run --release -p planet -- editor --seed 14 --regions C:/DEV/SeriousPlanetData/tmp/s7-k5d/off/regions.toml
+wall_s 74 (including the wait for the heavy slot)

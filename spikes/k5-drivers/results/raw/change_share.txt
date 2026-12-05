@@ -1,0 +1,4 @@
+alpine: 2318690 land cells; |d(B+L)| > 20 m on 80.8 % (p50 62.0 m, p95 227.5 m, max 898 m); |dL| > 20 m on 80.8 % (p50 62.0 m, p95 227.5 m); base differs by more than 0.01 m on 0.0 %
+hills: 1177930 land cells; |d(B+L)| > 20 m on 48.5 % (p50 19.0 m, p95 158.5 m, max 266 m); |dL| > 20 m on 48.5 % (p50 19.0 m, p95 158.5 m); base differs by more than 0.01 m on 0.0 %
+piedmont: 2358661 land cells; |d(B+L)| > 20 m on 26.7 % (p50 9.8 m, p95 63.2 m, max 362 m); |dL| > 20 m on 26.7 % (p50 9.8 m, p95 63.2 m); base differs by more than 0.01 m on 0.0 %
+coast: 2337992 land cells; |d(B+L)| > 20 m on 0.9 % (p50 7.8 m, p95 15.2 m, max 43 m); |dL| > 20 m on 0.9 % (p50 7.8 m, p95 15.2 m); base differs by more than 0.01 m on 0.0 %

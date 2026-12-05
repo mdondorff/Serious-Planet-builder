@@ -1,0 +1,4 @@
+region alpine: box 3072 x 3072 cells; 10 km relief over 830 land blocks: p10 297.7 / p50 939.9 / p90 1407.7 m; 2 km relief over 22607 land blocks: p10 59.0 / p50 286.1 / p90 696.9 m
+region hills: box 3072 x 3072 cells; 10 km relief over 929 land blocks: p10 32.0 / p50 63.4 / p90 252.6 m; 2 km relief over 23263 land blocks: p10 8.3 / p50 17.4 / p90 122.6 m
+region piedmont: box 3072 x 3072 cells; 10 km relief over 949 land blocks: p10 116.0 / p50 514.9 / p90 1281.1 m; 2 km relief over 23350 land blocks: p10 32.3 / p50 161.1 / p90 560.3 m
+region coast: box 3072 x 3072 cells; 10 km relief over 230 land blocks: p10 35.6 / p50 51.2 / p90 67.7 m; 2 km relief over 9617 land blocks: p10 5.3 / p50 14.4 / p90 30.5 m
