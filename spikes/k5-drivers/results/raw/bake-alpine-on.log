@@ -1,0 +1,19 @@
+$ target/release/examples/bake_regions.exe --seed 14 --regions C:/DEV/SeriousPlanetData/tmp/s7-k5d/on/regions.toml --rivers off --name alpine
+bake-region: C:/DEV/SeriousPlanetData/tmp/s7-k5d/on/regions.toml (1 regions, seed 14, threads B = 10 (P = 12))
+region alpine: unbaked -> baking face 1 tiles (87, 7)..=(90, 10) into C:/DEV/SeriousPlanetData/tmp/s7-k5d/on\regions\alpine
+region alpine: base lattice, 0 % done, time left unknown (16 s so far)
+region alpine: L tiles 0/16, 26 % done, about 1 min 48 s left (38 s so far)
+region alpine: L tiles 2/16, 35 % done, about 1 min 16 s left (49 s so far)
+region alpine: L tiles 4/16, 44 % done, about 1 min 06 s left (1 min 00 s so far)
+region alpine: L tiles 6/16, 54 % done, about 56 s left (1 min 11 s so far)
+region alpine: L tiles 8/16, 63 % done, about 44 s left (1 min 22 s so far)
+region alpine: L tiles 10/16, 72 % done, about 37 s left (1 min 40 s so far)
+region alpine: L tiles 12/16, 82 % done, about 26 s left (1 min 55 s so far)
+region alpine: L tiles 13/16, 86 % done, about 20 s left (2 min 06 s so far)
+region alpine: L tiles 14/16, 91 % done, about 14 s left (2 min 17 s so far)
+region alpine: L tiles 15/16, 95 % done, about 7 s left (2 min 27 s so far)
+region alpine: steps base lattice 22.5 s, solve and hydrology 15.4 s, L tiles 115.0 s
+region alpine: peak memory 179 MiB (the process's peak working set; one region a process)
+region alpine: ready, commit 3264c7723f5cd864, 16 L tiles, 39906 channel cells, 41 lakes (152.8 s), in C:/DEV/SeriousPlanetData/tmp/s7-k5d/on\regions\alpine
+open: cargo run --release -p planet -- editor --seed 14 --regions C:/DEV/SeriousPlanetData/tmp/s7-k5d/on/regions.toml
+wall_s 153 (including the wait for the heavy slot)

@@ -1,0 +1,8 @@
+region alpine: 16 tiles, 5 lakes with a rim, 2436 rim cells (19 at a spill, 0 unread), tightest rim +0.00 m against its level, 0 lakes under (epsilon 0.25 m) with 0 rim cells under (0 of them on a K7 channel), worst depth 0.00 m, 0 unlisted labels
+region alpine: flat-dry guard: 673 rim cells and 736 dry bowl cells within 0.25 m of their lake's level
+region hills: 16 tiles, 1 lakes with a rim, 70129 rim cells (0 at a spill, 0 unread), tightest rim +0.00 m against its level, 0 lakes under (epsilon 0.25 m) with 0 rim cells under (0 of them on a K7 channel), worst depth 0.00 m, 0 unlisted labels
+region hills: flat-dry guard: 1844 rim cells and 1984 dry bowl cells within 0.25 m of their lake's level
+region piedmont: 16 tiles, 2 lakes with a rim, 11322 rim cells (0 at a spill, 0 unread), tightest rim +0.00 m against its level, 0 lakes under (epsilon 0.25 m) with 0 rim cells under (0 of them on a K7 channel), worst depth 0.00 m, 0 unlisted labels
+region piedmont: flat-dry guard: 179 rim cells and 187 dry bowl cells within 0.25 m of their lake's level
+region coast: 14 tiles, 35 lakes with a rim, 19474 rim cells (167 at a spill, 0 unread), tightest rim +0.00 m against its level, 0 lakes under (epsilon 0.25 m) with 0 rim cells under (0 of them on a K7 channel), worst depth 0.00 m, 0 unlisted labels
+region coast: flat-dry guard: 4537 rim cells and 5783 dry bowl cells within 0.25 m of their lake's level

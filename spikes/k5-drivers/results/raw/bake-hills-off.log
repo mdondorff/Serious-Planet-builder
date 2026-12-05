@@ -1,0 +1,16 @@
+$ target/release/examples/bake_regions.exe --seed 14 --regions C:/DEV/SeriousPlanetData/tmp/s7-k5d/off/regions.toml --rivers off --name hills
+bake-region: C:/DEV/SeriousPlanetData/tmp/s7-k5d/off/regions.toml (1 regions, seed 14, threads B = 10 (P = 12))
+region hills: unbaked -> baking face 0 tiles (27, 99)..=(30, 102) into C:/DEV/SeriousPlanetData/tmp/s7-k5d/off\regions\hills
+region hills: solve and hydrology, 16 % done, about 2 min 14 s left (26 s so far)
+region hills: L tiles 0/16, 26 % done, about 2 min 15 s left (47 s so far)
+region hills: L tiles 3/16, 40 % done, about 48 s left (58 s so far)
+region hills: L tiles 6/16, 54 % done, about 37 s left (1 min 10 s so far)
+region hills: L tiles 9/16, 68 % done, about 41 s left (1 min 39 s so far)
+region hills: L tiles 10/16, 72 % done, about 42 s left (1 min 57 s so far)
+region hills: L tiles 12/16, 82 % done, about 29 s left (2 min 13 s so far)
+region hills: L tiles 15/16, 95 % done, about 7 s left (2 min 33 s so far)
+region hills: steps base lattice 25.5 s, solve and hydrology 21.8 s, L tiles 115.2 s
+region hills: peak memory 176 MiB (the process's peak working set; one region a process)
+region hills: ready, commit afb511935e397f06, 16 L tiles, 29764 channel cells, 33 lakes (162.6 s), in C:/DEV/SeriousPlanetData/tmp/s7-k5d/off\regions\hills
+open: cargo run --release -p planet -- editor --seed 14 --regions C:/DEV/SeriousPlanetData/tmp/s7-k5d/off/regions.toml
+wall_s 163 (including the wait for the heavy slot)
