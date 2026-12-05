@@ -265,7 +265,7 @@ mod tests {
         let cells = (SHARDS * SHARD_BLOCKS) as i32;
         assert!(n * n > 3 * cells, "the keys overfill every shard");
         let makes = std::cell::Cell::new(0u32);
-        let mut read = |bi: i32, bj: i32| {
+        let read = |bi: i32, bj: i32| {
             let mut make = |_: i64, _: i64| {
                 makes.set(makes.get() + 1);
                 Some(vec![value(bi, bj); 4])
