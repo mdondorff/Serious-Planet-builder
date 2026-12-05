@@ -1,0 +1,167 @@
+== alpine
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 46596, in quizzical-tu-e8397c, since 1796376234 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 46596, in quizzical-tu-e8397c, since 1796376234 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 46596, in quizzical-tu-e8397c, since 1796376234 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 46596, in quizzical-tu-e8397c, since 1796376234 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 46596, in quizzical-tu-e8397c, since 1796376234 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 46596, in quizzical-tu-e8397c, since 1796376234 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 46596, in quizzical-tu-e8397c, since 1796376234 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: the machine is free after 191 s: running `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8`
+$ target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8
+C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine: opened in 39.5 s; region cells x 66816..69888, y 5376..8448 of face 1
+window centre at cell (68352, 6912): bar 1 bit-identical on 1 and 8 threads true, batch equals single reads true, finite true; bar 3 bounds [-1748.00, 2665.40] hold every sample true; 24.21 ms per 1000 samples on 1 thread
+window lake at cell (68304, 7056): bar 1 bit-identical on 1 and 8 threads true, batch equals single reads true, finite true; bar 3 bounds [-1711.90, 2218.26] hold every sample true; 16.98 ms per 1000 samples on 1 thread
+window sea at cell (67296, 6720): bar 1 bit-identical on 1 and 8 threads true, batch equals single reads true, finite true; bar 3 bounds [-227.14, 555.95] hold every sample true; 13.99 ms per 1000 samples on 1 thread
+bar 6: relief 10 km p50 1416.409 m lever on against 1416.409 m off (ratio 1.0000), 2 km p50 515.832 against 516.957 (ratio 0.9978); 1.4 s for 262144 samples on 8 threads
+bar 2: the largest gap across the first L tile edge, 2e-7 cells apart: 0.000079 m lever on, 0.000060 m off (within the off gap plus 1 mm: true)
+window centre: |lever on - off| p50 1.388 m, p90 2.550, p99 3.479, max 4.586; 80.8 % of the samples move by over 0.5 m
+window centre: bar 4 delta_h on the water and its ring: 0 of 0 samples differ; largest |lever on - off| by cell distance from the water (0, 1, 2, 3 cells): [(0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)]
+window lake: |lever on - off| p50 0.000 m, p90 0.000, p99 0.000, max 0.000; 0.0 % of the samples move by over 0.5 m
+window lake: bar 4 delta_h on the water and its ring: 0 of 2248 samples differ; largest |lever on - off| by cell distance from the water (0, 1, 2, 3 cells): [(1920, 0.0), (328, 0.0), (196, 0.0), (184, 0.0)]
+window sea: |lever on - off| p50 0.000 m, p90 0.066, p99 1.172, max 2.776; 3.2 % of the samples move by over 0.5 m
+window sea: bar 4 delta_h on the water and its ring: 0 of 516 samples differ; largest |lever on - off| by cell distance from the water (0, 1, 2, 3 cells): [(516, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)]
+== alpine step_read E1 (off)
+heavy-run lock: waiting: 1 queued ahead (next: C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 22024, in quizzical-tu-e8397c, queued since 1796376447 s after the epoch)); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 22024, in quizzical-tu-e8397c, since 1796376471 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 22024, in quizzical-tu-e8397c, since 1796376471 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 22024, in quizzical-tu-e8397c, since 1796376471 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 22024, in quizzical-tu-e8397c, since 1796376471 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 22024, in quizzical-tu-e8397c, since 1796376471 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3idx.sh (process 22024, in quizzical-tu-e8397c, since 1796376471 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: the machine is free after 187 s: running `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8`
+$ target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8
+variant main
+window centre at cell (68352, 6912): rms slope 0.396; 102 m peak 6.028e2 over background 8.696e1: ratio 6.93; 51 m harmonic 6.629e1 over 2.049e1: ratio 3.24
+window nw at cell (67584, 6144): rms slope 0.418; 102 m peak 1.302e3 over background 1.539e2: ratio 8.46; 51 m harmonic 1.634e2 over 3.229e1: ratio 5.06
+window ne at cell (69120, 6144): rms slope 0.190; 102 m peak 2.280e2 over background 8.577e1: ratio 2.66; 51 m harmonic 7.485e1 over 1.782e1: ratio 4.20
+window sw at cell (67584, 7680): rms slope 0.157; 102 m peak 2.445e2 over background 5.038e1: ratio 4.85; 51 m harmonic 2.962e1 over 1.152e1: ratio 2.57
+window se at cell (69120, 7680): rms slope 0.104; 102 m peak 7.915e2 over background 9.227e1: ratio 8.58; 51 m harmonic 7.496e1 over 1.907e1: ratio 3.93
+summary: windows read 5, median ratio at 102 m 6.93, at 51 m 3.93
+== alpine step_read lever amp 8
+heavy-run lock: waiting: 1 queued ahead (next: C:/Program Files/Git/bin/bash.exe target/e3dump.sh (process 50268, in quizzical-tu-e8397c, queued since 1796376697 s after the epoch)); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3dump.sh (process 50268, in quizzical-tu-e8397c, since 1796376773 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3dump.sh (process 50268, in quizzical-tu-e8397c, since 1796376773 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3dump.sh (process 50268, in quizzical-tu-e8397c, since 1796376773 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3dump.sh (process 50268, in quizzical-tu-e8397c, since 1796376773 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3dump.sh (process 50268, in quizzical-tu-e8397c, since 1796376773 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3dump.sh (process 50268, in quizzical-tu-e8397c, since 1796376773 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3dump.sh (process 50268, in quizzical-tu-e8397c, since 1796376773 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3dump.sh (process 50268, in quizzical-tu-e8397c, since 1796376773 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3dump.sh (process 50268, in quizzical-tu-e8397c, since 1796376773 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8` is queued
+heavy-run lock: the machine is free after 275 s: running `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8`
+$ target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/alpine --seed 14 --threads 8
+variant PLANET_SPIKE_ROUGH=8
+window centre at cell (68352, 6912): rms slope 0.398; 102 m peak 5.461e2 over background 1.192e2: ratio 4.58; 51 m harmonic 2.515e2 over 3.138e1: ratio 8.01
+window nw at cell (67584, 6144): rms slope 0.420; 102 m peak 2.497e3 over background 2.252e2: ratio 11.09; 51 m harmonic 1.880e2 over 4.913e1: ratio 3.83
+window ne at cell (69120, 6144): rms slope 0.191; 102 m peak 4.297e2 over background 1.023e2: ratio 4.20; 51 m harmonic 6.004e1 over 2.378e1: ratio 2.52
+window sw at cell (67584, 7680): rms slope 0.159; 102 m peak 1.158e2 over background 6.958e1: ratio 1.66; 51 m harmonic 5.934e1 over 1.586e1: ratio 3.74
+window se at cell (69120, 7680): rms slope 0.104; 102 m peak 7.902e2 over background 9.221e1: ratio 8.57; 51 m harmonic 7.505e1 over 1.900e1: ratio 3.95
+summary: windows read 5, median ratio at 102 m 4.58, at 51 m 3.83
+== hills
+heavy-run lock: waiting: 1 queued ahead (next: C:/Program Files/Git/bin/bash.exe target/e3nodisp.sh (process 13532, in quizzical-tu-e8397c, queued since 1796377096 s after the epoch)); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3nodisp.sh (process 13532, in quizzical-tu-e8397c, since 1796377134 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3nodisp.sh (process 13532, in quizzical-tu-e8397c, since 1796377134 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3nodisp.sh (process 13532, in quizzical-tu-e8397c, since 1796377134 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3nodisp.sh (process 13532, in quizzical-tu-e8397c, since 1796377134 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3nodisp.sh (process 13532, in quizzical-tu-e8397c, since 1796377134 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3nodisp.sh (process 13532, in quizzical-tu-e8397c, since 1796377134 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3nodisp.sh (process 13532, in quizzical-tu-e8397c, since 1796377134 s after the epoch, slot 2 of 2); `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: the machine is free after 229 s: running `target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8`
+$ target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8
+C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills: opened in 74.5 s; region cells x 20736..23808, y 76032..79104 of face 0
+window centre at cell (22272, 77568): bar 1 bit-identical on 1 and 8 threads true, batch equals single reads true, finite true; bar 3 bounds [238.42, 426.11] hold every sample true; 28.72 ms per 1000 samples on 1 thread
+window lake at cell (21552, 76176): bar 1 bit-identical on 1 and 8 threads true, batch equals single reads true, finite true; bar 3 bounds [49.87, 449.33] hold every sample true; 33.50 ms per 1000 samples on 1 thread
+bar 6: relief 10 km p50 84.077 m lever on against 84.077 m off (ratio 1.0000), 2 km p50 25.390 against 25.390 (ratio 1.0000); 2.4 s for 262144 samples on 8 threads
+bar 2: the largest gap across the first L tile edge, 2e-7 cells apart: 0.000008 m lever on, 0.000008 m off (within the off gap plus 1 mm: true)
+window centre: |lever on - off| p50 0.000 m, p90 0.000, p99 0.000, max 0.000; 0.0 % of the samples move by over 0.5 m
+window centre: bar 4 delta_h on the water and its ring: 0 of 0 samples differ; largest |lever on - off| by cell distance from the water (0, 1, 2, 3 cells): [(0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)]
+window lake: |lever on - off| p50 0.000 m, p90 0.000, p99 0.002, max 0.031; 0.0 % of the samples move by over 0.5 m
+window lake: bar 4 delta_h on the water and its ring: 0 of 2068 samples differ; largest |lever on - off| by cell distance from the water (0, 1, 2, 3 cells): [(1628, 0.0), (440, 0.0), (236, 0.002), (200, 0.005)]
+== hills step_read E1 (off)
+heavy-run lock: waiting: 1 queued ahead (next: C:/Program Files/Git/bin/bash.exe target/e3hue.sh (process 31248, in quizzical-tu-e8397c, queued since 1796377437 s after the epoch)); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3hue.sh (process 31248, in quizzical-tu-e8397c, since 1796377449 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3hue.sh (process 31248, in quizzical-tu-e8397c, since 1796377449 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3hue.sh (process 31248, in quizzical-tu-e8397c, since 1796377449 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3hue.sh (process 31248, in quizzical-tu-e8397c, since 1796377449 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3hue.sh (process 31248, in quizzical-tu-e8397c, since 1796377449 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: waiting for prepush (process 30608, in great-tu-e165e9, since 1796376013 s after the epoch, slot 1 of 2) | C:/Program Files/Git/bin/bash.exe target/e3hue.sh (process 31248, in quizzical-tu-e8397c, since 1796377449 s after the epoch, slot 2 of 2); `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8` is queued
+heavy-run lock: the machine is free after 183 s: running `target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8`
+$ target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8
+variant main
+window centre at cell (22272, 77568): rms slope 0.015; 102 m peak 1.595e1 over background 3.688e0: ratio 4.33; 51 m harmonic 4.383e0 over 9.048e-1: ratio 4.84
+window nw at cell (21504, 76800): rms slope 0.015; 102 m peak 2.882e1 over background 3.701e0: ratio 7.79; 51 m harmonic 4.013e0 over 8.890e-1: ratio 4.51
+window ne at cell (23040, 76800): rms slope 0.070; 102 m peak 1.979e1 over background 3.893e0: ratio 5.08; 51 m harmonic 7.455e0 over 8.773e-1: ratio 8.50
+window sw at cell (21504, 78336): rms slope 0.021; 102 m peak 2.381e1 over background 4.295e0: ratio 5.54; 51 m harmonic 3.521e0 over 9.004e-1: ratio 3.91
+window se at cell (23040, 78336): rms slope 0.148; 102 m peak 2.109e3 over background 7.291e0: ratio 289.20; 51 m harmonic 7.885e1 over 8.978e-1: ratio 87.83
+summary: windows read 5, median ratio at 102 m 5.54, at 51 m 4.84
+== hills step_read lever amp 8
+$ target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/hills --seed 14 --threads 8
+variant PLANET_SPIKE_ROUGH=8
+window centre at cell (22272, 77568): rms slope 0.015; 102 m peak 1.595e1 over background 3.688e0: ratio 4.33; 51 m harmonic 4.383e0 over 9.048e-1: ratio 4.84
+window nw at cell (21504, 76800): rms slope 0.015; 102 m peak 2.882e1 over background 3.701e0: ratio 7.79; 51 m harmonic 4.013e0 over 8.890e-1: ratio 4.51
+window ne at cell (23040, 76800): rms slope 0.070; 102 m peak 1.951e1 over background 3.876e0: ratio 5.03; 51 m harmonic 7.636e0 over 8.777e-1: ratio 8.70
+window sw at cell (21504, 78336): rms slope 0.021; 102 m peak 2.381e1 over background 4.295e0: ratio 5.54; 51 m harmonic 3.521e0 over 9.004e-1: ratio 3.91
+window se at cell (23040, 78336): rms slope 0.148; 102 m peak 2.113e3 over background 7.258e0: ratio 291.13; 51 m harmonic 7.888e1 over 9.012e-1: ratio 87.52
+summary: windows read 5, median ratio at 102 m 5.54, at 51 m 4.84
+== piedmont
+$ target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/piedmont --seed 14 --threads 8
+C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/piedmont: opened in 50.8 s; region cells x 48384..51456, y 69120..72192 of face 0
+window centre at cell (49920, 70656): bar 1 bit-identical on 1 and 8 threads true, batch equals single reads true, finite true; bar 3 bounds [227.32, 889.02] hold every sample true; 19.29 ms per 1000 samples on 1 thread
+window lake at cell (51216, 69744): bar 1 bit-identical on 1 and 8 threads true, batch equals single reads true, finite true; bar 3 bounds [-38.99, 303.19] hold every sample true; 15.74 ms per 1000 samples on 1 thread
+bar 6: relief 10 km p50 439.985 m lever on against 439.967 m off (ratio 1.0000), 2 km p50 123.679 against 123.681 (ratio 1.0000); 1.4 s for 262144 samples on 8 threads
+bar 2: the largest gap across the first L tile edge, 2e-7 cells apart: 0.000061 m lever on, 0.000061 m off (within the off gap plus 1 mm: true)
+window centre: |lever on - off| p50 0.000 m, p90 0.316, p99 1.157, max 1.838; 5.9 % of the samples move by over 0.5 m
+window centre: bar 4 delta_h on the water and its ring: 0 of 0 samples differ; largest |lever on - off| by cell distance from the water (0, 1, 2, 3 cells): [(0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)]
+window lake: |lever on - off| p50 0.000 m, p90 0.010, p99 0.073, max 0.182; 0.0 % of the samples move by over 0.5 m
+window lake: bar 4 delta_h on the water and its ring: 0 of 1412 samples differ; largest |lever on - off| by cell distance from the water (0, 1, 2, 3 cells): [(1176, 0.0), (236, 0.0), (152, 0.0), (156, 0.0)]
+== piedmont step_read E1 (off)
+$ target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/piedmont --seed 14 --threads 8
+variant main
+window centre at cell (49920, 70656): rms slope 0.112; 102 m peak 2.260e1 over background 4.517e0: ratio 5.00; 51 m harmonic 4.089e0 over 1.011e0: ratio 4.04
+window nw at cell (49152, 69888): rms slope 0.181; 102 m peak 5.302e1 over background 4.604e0: ratio 11.52; 51 m harmonic 9.213e0 over 1.006e0: ratio 9.16
+window ne at cell (50688, 69888): rms slope 0.184; 102 m peak 2.100e3 over background 1.851e1: ratio 113.50; 51 m harmonic 6.111e1 over 1.204e0: ratio 50.76
+window sw at cell (49152, 71424): rms slope 0.363; 102 m peak 8.116e2 over background 9.124e1: ratio 8.90; 51 m harmonic 9.308e1 over 2.168e1: ratio 4.29
+window se at cell (50688, 71424): rms slope 0.068; 102 m peak 8.423e1 over background 4.668e0: ratio 18.04; 51 m harmonic 1.002e1 over 1.005e0: ratio 9.97
+summary: windows read 5, median ratio at 102 m 11.52, at 51 m 9.16
+== piedmont step_read lever amp 8
+$ target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/piedmont --seed 14 --threads 8
+variant PLANET_SPIKE_ROUGH=8
+window centre at cell (49920, 70656): rms slope 0.112; 102 m peak 2.652e1 over background 4.534e0: ratio 5.85; 51 m harmonic 4.491e0 over 1.039e0: ratio 4.32
+window nw at cell (49152, 69888): rms slope 0.182; 102 m peak 1.700e2 over background 1.446e1: ratio 11.75; 51 m harmonic 1.418e1 over 5.045e0: ratio 2.81
+window ne at cell (50688, 69888): rms slope 0.184; 102 m peak 2.034e3 over background 2.252e1: ratio 90.30; 51 m harmonic 7.197e1 over 2.028e0: ratio 35.50
+window sw at cell (49152, 71424): rms slope 0.364; 102 m peak 8.413e2 over background 1.130e2: ratio 7.45; 51 m harmonic 1.716e2 over 2.635e1: ratio 6.51
+window se at cell (50688, 71424): rms slope 0.068; 102 m peak 8.549e1 over background 4.693e0: ratio 18.22; 51 m harmonic 1.004e1 over 1.011e0: ratio 9.93
+summary: windows read 5, median ratio at 102 m 11.75, at 51 m 6.51
+== coast
+$ target/release/examples/e2_bars.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/coast --seed 14 --threads 8
+C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/coast: opened in 45.4 s; region cells x 55296..58368, y 46080..49152 of face 0
+window centre at cell (56832, 47616): bar 1 bit-identical on 1 and 8 threads true, batch equals single reads true, finite true; bar 3 bounds [-121.63, 164.28] hold every sample true; 34.37 ms per 1000 samples on 1 thread
+window lake at cell (57696, 46128): bar 1 bit-identical on 1 and 8 threads true, batch equals single reads true, finite true; bar 3 bounds [-255.65, 291.12] hold every sample true; 19.88 ms per 1000 samples on 1 thread
+window sea at cell (55296, 46080): bar 1 bit-identical on 1 and 8 threads true, batch equals single reads true, finite true; bar 3 bounds [-148.88, -37.85] hold every sample true; 4.57 ms per 1000 samples on 1 thread
+bar 6: relief 10 km p50 13.039 m lever on against 13.039 m off (ratio 1.0000), 2 km p50 5.746 against 5.746 (ratio 1.0000); 1.4 s for 262144 samples on 8 threads
+bar 2: the largest gap across the first L tile edge, 2e-7 cells apart: 0.000004 m lever on, 0.000004 m off (within the off gap plus 1 mm: true)
+window centre: |lever on - off| p50 0.000 m, p90 0.000, p99 0.000, max 0.000; 0.0 % of the samples move by over 0.5 m
+window centre: bar 4 delta_h on the water and its ring: 0 of 583 samples differ; largest |lever on - off| by cell distance from the water (0, 1, 2, 3 cells): [(583, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)]
+window lake: |lever on - off| p50 0.000 m, p90 0.000, p99 0.000, max 0.000; 0.0 % of the samples move by over 0.5 m
+window lake: bar 4 delta_h on the water and its ring: 0 of 2440 samples differ; largest |lever on - off| by cell distance from the water (0, 1, 2, 3 cells): [(2020, 0.0), (420, 0.0), (196, 0.0), (164, 0.0)]
+window sea: |lever on - off| p50 0.000 m, p90 0.000, p99 0.000, max 0.000; 0.0 % of the samples move by over 0.5 m
+window sea: bar 4 delta_h on the water and its ring: 0 of 4096 samples differ; largest |lever on - off| by cell distance from the water (0, 1, 2, 3 cells): [(4096, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)]
+== coast step_read E1 (off)
+$ target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/coast --seed 14 --threads 8
+variant main
+window centre at cell (56832, 47616): sea 14 %, not read
+window nw at cell (56064, 46848): sea 65 %, not read
+window ne at cell (57600, 46848): rms slope 0.023; 102 m peak 3.299e1 over background 1.719e0: ratio 19.20; 51 m harmonic 1.385e1 over 3.397e-1: ratio 40.75
+window sw at cell (56064, 48384): sea 100 %, not read
+window se at cell (57600, 48384): rms slope 0.009; 102 m peak 1.041e1 over background 9.449e-1: ratio 11.02; 51 m harmonic 1.904e1 over 2.065e-1: ratio 92.23
+summary: windows read 2, median ratio at 102 m 19.20, at 51 m 92.23
+== coast step_read lever amp 8
+$ target/release/examples/step_read.exe C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-Erosion-6-main/regions/coast --seed 14 --threads 8
+variant PLANET_SPIKE_ROUGH=8
+window centre at cell (56832, 47616): sea 14 %, not read
+window nw at cell (56064, 46848): sea 65 %, not read
+window ne at cell (57600, 46848): rms slope 0.023; 102 m peak 3.299e1 over background 1.719e0: ratio 19.20; 51 m harmonic 1.385e1 over 3.397e-1: ratio 40.75
+window sw at cell (56064, 48384): sea 100 %, not read
+window se at cell (57600, 48384): rms slope 0.009; 102 m peak 1.041e1 over background 9.449e-1: ratio 11.02; 51 m harmonic 1.904e1 over 2.065e-1: ratio 92.23
+summary: windows read 2, median ratio at 102 m 19.20, at 51 m 92.23
+BARSDONE
