@@ -162,7 +162,8 @@ fn shore(x: i64, y: i64) -> f64 {
 
 // spec: GEN-167, TEST-185, GEN-209, TEST-199
 #[test]
-fn a_dry_shore_margin_reaches_one_h1_cell_past_the_label_across_the_edge_and_a_notch_under_the_level_stays_out() {
+fn a_dry_shore_margin_reaches_one_h1_cell_past_the_label_across_the_edge_and_a_pocket_inside_the_margin_is_bowl_and_one_beyond_it_stays_out(
+) {
     let (wet, bowl) = tile_on(&shore, 0, 0, N);
     let at = |m: &[u64], x: usize, y: usize| m[y * N + x];
     // The bowl's H1 cells are 32..112 a side; the margin is 8 cells round them.
@@ -381,7 +382,7 @@ fn a_pocket_the_bowl_closes_round_is_bowl_whole_up_to_55_cells_across_and_not_at
     for (x, y) in [(32, 32), (40, 44), (55, 55), (33, 55), (160, 32), (184, 56), (207, 79)] {
         assert_eq!(at(x, y), LAKE, "the cell ({x}, {y}) of a pocket of 55 cells or less across is closed in by the bowl");
     }
-    // hole B (x 80..136, y 32..88): 56 cells across, one more than a pocket may be: none of it is bowl
+    // hole B (x 80..136, y 32..88): 56 cells across, one more than a pocket may be: none of it is bowl (55 itself cannot be built: the holes are whole H1 cells of 8, so 48 is in and 56 out)
     for (x, y) in [(80, 32), (112, 60), (135, 87), (100, 40)] {
         assert_eq!(at(x, y), NO_LAKE, "the cell ({x}, {y}) of the pocket 56 cells across stays out");
     }

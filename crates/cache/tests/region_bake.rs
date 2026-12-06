@@ -453,6 +453,27 @@ fn the_fixtures_bytes_do_not_move_unless_a_stage_version_does() {
     }
 }
 
+// spec: GEN-209
+#[test]
+fn a_region_spec_names_the_holes_of_its_layout_and_check_refuses_a_halo_and_holes_that_disagree() {
+    use planet_cache::regions_file::{RegionEntry, RegionLayout};
+    let prod = RegionLayout::PRODUCTION;
+    let entry = RegionEntry { name: "a".into(), face: 0, tiles_per_edge: prod.tiles_per_edge(), i0: 63, j0: 90, i1: 66, j1: 93 };
+    assert!(entry.region_spec(&prod, 1, 6_371_000.0, 1, 0, false).holes, "the production layout has the holes on");
+    let small = RegionLayout { regional: 64, tile: 64, halo: 24, margin: 6, rounds: 2, res: 64, holes: false };
+    let e = RegionEntry { name: "b".into(), face: 2, tiles_per_edge: small.tiles_per_edge(), i0: 2, j0: 2, i1: 4, j1: 4 };
+    let spec = e.region_spec(&small, 1, 6_371_000.0, 1, 0, false);
+    assert!(!spec.holes && spec.check().is_ok(), "a short halo with the holes off is a bakeable layout: {:?}", spec.check());
+    let wrong = RegionSpec { holes: true, ..spec };
+    assert!(
+        wrong.check().unwrap_err().contains("the holes of the bowl are on"),
+        "a short halo with the holes on is refused before the work"
+    );
+    let wrong = RegionSpec { holes: false, ..entry.region_spec(&prod, 1, 6_371_000.0, 1, 0, false) };
+    let e = wrong.check().unwrap_err();
+    assert!(e.contains("the holes of the bowl are off"), "a halo of 64 with the holes off is refused: {e}");
+}
+
 // spec: GEN-177, WDEF-019, TEST-168
 #[test]
 fn a_baked_commit_is_ready_for_its_own_rivers_mode_only() {

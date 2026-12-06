@@ -149,6 +149,14 @@ impl RegionSpec {
         if i0 < self.margin || j0 < self.margin || i1 + self.margin >= self.regional || j1 + self.margin >= self.regional {
             return Err(format!("the margin of {} cells takes the window outside the face's {} cells", self.margin, self.regional));
         }
+        if self.holes != (self.halo >= planet_generators::bake::water_mask::HOLE_HALO_CELLS) {
+            return Err(format!(
+                "the halo is {} cells and the holes of the bowl are {} (GEN-209: on with a halo of {} cells or more, off with a shorter one)",
+                self.halo,
+                if self.holes { "on" } else { "off" },
+                planet_generators::bake::water_mask::HOLE_HALO_CELLS
+            ));
+        }
         let (lo, hi) = self.height_bounds;
         if !(lo.is_finite() && hi.is_finite() && lo <= hi) {
             return Err(format!("the world's height bounds ({lo}, {hi}) are not finite and ordered"));

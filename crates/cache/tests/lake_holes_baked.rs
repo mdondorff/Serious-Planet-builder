@@ -1,4 +1,4 @@
-//! TEST-199 (tier B): the hole read on a baked commit (GEN-209). The writer's fixture has a lake whose zone surrounds an H1 cell that is in no zone (`lakes_with_bowl` without the bowl cell (12, 9)); its surface lies
+//! TEST-199 (tier B): the hole read on a baked commit (GEN-209). The writer's fixture has a lake whose zone surrounds an H1 cell that is in no zone (a bowl without the H1 cell (32, 29), on a face of 64 x 64 H1 cells); its surface lies
 //! under the level everywhere. Baked without K7's rim floors the H1 cell's 64 local cells join the water through cells under the level: the mask takes them into the bowl and the census finds no hole. Baked with the
 //! floors the cell's rim ring stands above the level and its 6 x 6 inside is a pocket no path joins to the water, within the shore margin: it is bowl, dry in the mask.
 

@@ -2374,7 +2374,7 @@ Detail:
 - **THEN** a floored cell is its floor where K7's result is under it and K7's result otherwise, bit for bit; no floor, and a floor under K7's result everywhere, give `k7_tile`'s bits; and a smaller tile whose window holds the rim reads the same rule
 
 ### Requirement: GEN-209 A cell under the level that joins the lake's water or is closed in by its bowl is bowl
-The bake SHALL make a cell bowl of lake l when it is under l's level, in no bowl, and either joins l's wet cells through cells under l's level (8 neighbours, none of another lake's mask) within `HOLE_REACH_CELLS` (64) steps, or lies in a piece of ground that no mask holds, that l's bowl alone closes round and that is at most `POCKET_MAX_CELLS` (55) cells across. The lowest id takes a cell two lakes reach. A bowl cell is not wet (GEN-167). Open pieces, cells farther than the reach and cells above the level keep their status. Every read lies within a halo of 64 cells, which the writer requires, so tile layouts agree (CON-30).
+The bake SHALL make a cell bowl of lake l when it is under l's level, in no bowl, and either joins l's wet cells through cells under l's level (8 neighbours, none of another lake's mask) within `HOLE_REACH_CELLS` (64) steps, or lies in a piece of ground that no mask holds, that l's bowl alone closes round and that is at most `POCKET_MAX_CELLS` (55) cells across. The lowest id takes a cell two lakes reach. A cell this rule adds is not wet (GEN-167). Open pieces, cells farther than the reach and cells above the level keep their status. Every read lies within a halo of 64 cells, which the writer requires, so tile layouts agree (CON-30).
 
 Verify: A
 Status: active
@@ -2389,7 +2389,11 @@ Detail:
 - a piece between the bowls of two lakes, a piece touching the edge of the window and a piece wider than 55 cells stay dry (the connected rule); cells at or above the level never change status, so the tint (REND-070) and the mask above the level are as before
 - the writer needs a halo of 64 cells (`HOLE_HALO_CELLS`: the reach holds the pocket, its ring and their shore margin) and refuses a tile whose halo and `LBake::holes` disagree (on below 64, off at 64 or more); the halo is in the tile keys, so a holes-off bake never shares a key with a holes-on one
 - `holes` is named, never derived: the production layout (`RegionLayout::holes`, halo 64) has it on; only a test layout or a fixture with a halo under 64 sets it off explicitly, and the writer refuses a halo under 64 with it on, so no layout loses the holes silently
-- the mask reads the stored surface: K7 runs on every tile first, then each tile's mask is made on the stored (0.25 m) `B + L` of all the tiles; a cell of no baked tile has no height and the flood and the pockets stop there, so the bowl is a function of the stored data, as the census reads it
+- the mask reads the stored surface: K7 runs on every tile first, then each tile's mask is made on the stored (0.25 m) `B + L` of all the tiles
+- a cell of no baked tile has no height and the flood and the pockets stop there
+- so the bowl is a function of the stored data, as the census reads it
+- the water section of a tile depends on the stored cores of the tiles of the bake within 64 cells; a bake writes the commit's tiles together (`bake_l` takes the commit's whole tile set; a partial list masks against missing cores), and the bowl is the same in every tile layout that bakes the same cell set (a cell of a tile a layout leaves unbaked has no height)
+- the flood may cross a lake's spill and follow ground under the level for its 64 steps; on the bench every cell it added lies under the level, none at the sea (`B` above 5 m), and the added cells are mostly shallow (p50 0.9 m, p90 0.3 m under the level on the coast, 3.6 m and 0.6 m on alpine)
 - a flood or a pocket stops at the edge of a cube face (the cells beyond hold no height): a hole on a face's edge is not filled (a known limit; the bench regions lie inside a face)
 - the bowl cells this rule adds are dry in the mask (only a cell of the zone under the level is wet, GEN-167); the water pass draws water on them where the ground is under the level
 - E1's halo (GEN-205) reads the bowl as wet: the cells this rule adds, and a ring of one cell round them, are read plain, not smoothed

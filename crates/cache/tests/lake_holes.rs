@@ -1,5 +1,5 @@
 //! TEST-199: the lake hole read (GEN-209). Over a grid of B + L, a wet label and a bowl label per cell, a cell under a lake's level that is in no bowl and joined to the lake's wet cells through cells under the level
-//! (4 neighbours, none of another lake's mask) is a hole; the read counts the holes farther than the fill's reach and the cells joined through a corner only, and a pocket no path joins to the water is none.
+//! (8 neighbours, none of another lake's mask) is a hole; the read counts the holes farther than the fill's reach and the cells joined through a corner only, and a pocket no path joins to the water is none.
 use planet_cache::lake_holes::{lake_holes, HoleGrid};
 use planet_cache::lake_rims::RimLake;
 use planet_generators::bake::water_mask::NO_LAKE;

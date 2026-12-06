@@ -646,7 +646,8 @@ pub fn bake_l(dir: &Path, b: &LBake, tiles: &[PassTile]) -> Result<Commit, Strin
     bake_l_progress(dir, b, tiles, &mut |_, _| {})
 }
 
-/// [`bake_l`], calling `progress(done, total)` before the first L tile and after each one (the tiles are baked in order; a caller paces its own output).
+/// [`bake_l`], calling `progress(done, total)` before the first L tile and after each K7 tile (the tiles are baked in order; a caller paces its own output; the masks and the records are made after the last report).
+/// The masks read the stored cores of the neighbouring tiles (GEN-209): `tiles` is the commit's whole tile set, and a tile of the face that is not in it has no height.
 pub fn bake_l_progress(dir: &Path, b: &LBake, tiles: &[PassTile], progress: &mut dyn FnMut(usize, usize)) -> Result<Commit, String> {
     if !b.feed.q_is_discharge() {
         return Err("the channel feed carries Q_w as an area, not a discharge in m3/s: the width law needs metres (D33); run the hydrology with runoff".into());
@@ -696,7 +697,7 @@ pub fn bake_l_progress(dir: &Path, b: &LBake, tiles: &[PassTile], progress: &mut
     let total = ids.len();
     progress(0, total);
     // K7 over every tile first: the mask of a tile reads the stored surface of its neighbours (GEN-209), so a tile's bowl is a function of the stored data and not of its own window's K7. The stored cores of
-    // the tiles are held (4 bytes a cell) until the records are written.
+    // the tiles are held (K7's change and the stored core: 8 bytes a cell) until the records are written.
     let mut ktiles: Vec<KTile> = Vec::with_capacity(total);
     let mut cores: Cores = BTreeMap::new();
     for (k, id) in ids.iter().enumerate() {
