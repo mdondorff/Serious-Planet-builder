@@ -929,7 +929,7 @@ pub fn read_direction(src: &dyn LatticeSource, map: &dyn FaceMapping, dir: Vec3)
 
 /// Version of the C1 elevation reader ([`read_elevation_c1`], GEN-107): the interpolant, the stencil and the rule beyond a face edge. The field
 /// that reads with it folds it into its own key; changing any of them bumps it.
-pub const READER_C1_VERSION: u32 = 1;
+pub const READER_C1_VERSION: u32 = 2;
 
 /// The most a [`read_elevation_c1`] value can leave the range of its sixteen lattice samples, as a share of that range, on each side: the
 /// positive weights of the separable Catmull-Rom blend sum to at most 1.28125 (1 + 0.28125), and the weights sum to 1.
@@ -1054,19 +1054,18 @@ fn c1_blend(
             }
         }
     });
-    // -0.0 is the identity of the sum, so a stored -0.0 at a lattice point reads back as -0.0.
-    let mut rows = -0.0;
+    // The nodes of the stencil (a node of weight zero is not read).
+    let mut node = [[0.0f64; 4]; 4];
     for (r, &w_row) in wv.iter().enumerate() {
         if w_row == 0.0 {
             continue;
         }
-        let mut cols = -0.0;
         for (c, &w_col) in wu.iter().enumerate() {
             if w_col == 0.0 {
                 continue;
             }
             let bit = 1u16 << (r * 4 + c);
-            let node = match (&mut cache, slot) {
+            node[r][c] = match (&mut cache, slot) {
                 (Some((cache, _)), Some(k)) => {
                     if cache.entries[k].4 & bit == 0 {
                         let v = c1_node(src, map, at.face, i0 + c as i64, j0 + r as i64)?;
@@ -1077,12 +1076,98 @@ fn c1_blend(
                 }
                 _ => c1_node(src, map, at.face, i0 + c as i64, j0 + r as i64)?,
             };
-            cols += w_col * node;
         }
-        rows += w_row * cols;
     }
+    let value = blend_stencil(&node, at.wu, at.wv);
     debug_assert!(need != 0);
-    Ok(rows as f32)
+    Ok(value as f32)
+}
+
+/// The blend of a 4 x 4 stencil of samples (`node[row][column]`, rows along v, columns along u; a node of weight zero is not read and may hold anything) at the lattice position `(tu, tv)` inside
+/// its cell: along u in each row, then along v through the four row values (the separable blend of GEN-107; GEN-215: a step-like interval takes the capped tangents). The reader and the
+/// field's bounds ([`crate::terrain`]) use this one function, so a bound is over the value the read gives.
+pub(crate) fn blend_stencil(node: &[[f64; 4]; 4], tu: f64, tv: f64) -> f64 {
+    let (wu, wv) = (catmull_rom(tu), catmull_rom(tv));
+    let mut rows = [0.0f64; 4];
+    for (r, &w_row) in wv.iter().enumerate() {
+        if w_row != 0.0 {
+            rows[r] = blend_axis(&node[r], &wu, tu);
+        }
+    }
+    blend_axis(&rows, &wv, tv)
+}
+
+/// The Catmull-Rom blend of four values by their weights, in the order and the arithmetic the reader has always had (a weight of zero is skipped; -0.0 is the identity of the sum, so a stored -0.0
+/// at a lattice point reads back as -0.0).
+fn cr_sum(v: &[f64; 4], w: &[f64; 4]) -> f64 {
+    let mut s = -0.0;
+    for (value, &weight) in v.iter().zip(w) {
+        if weight != 0.0 {
+            s += weight * value;
+        }
+    }
+    s
+}
+
+/// The tangent knee and asymptote of [`capped_tangent`] where the node lies on a monotone passage (both adjacent differences have one sign), in multiples of the smaller difference: a Catmull-Rom
+/// tangent up to `TANGENT_KNEE` times it is kept as it is (every smooth stretch of terrain), one beyond it is bent smoothly towards `TANGENT_LIMIT` times it, so that the Hermite interval beside a
+/// step (a drop of hundreds of metres to a flat floor) cannot overshoot its end value by the Catmull-Rom's few percent of the step (GEN-215: the base read at the foot of a step undershot the floor
+/// by up to 17 m).
+pub const TANGENT_KNEE: f64 = 2.0;
+/// See [`TANGENT_KNEE`].
+pub const TANGENT_LIMIT: f64 = 3.0;
+/// The same where the node is a local extremum or lies beside a flat one (the differences have opposite signs, or one is zero): the tangent points out of one of the intervals, so it is kept
+/// small against the smaller difference or the interval overshoots its extremum node (the bottom of a valley on the floor undershot it by up to 0.4 m with the monotone limits alone).
+pub const EXTREMUM_KNEE: f64 = 0.25;
+/// See [`EXTREMUM_KNEE`].
+pub const EXTREMUM_LIMIT: f64 = 0.5;
+/// The height above the datum (the sea level of the lattice's elevations, 0) up to which the cap acts in full, and the height from which it does not act: the damage of an overshoot is a pit
+/// beside the sea, where a floor is a floor (GEN-215); in the mountains the blend's ringing is part of the base and stays as it was. In between the cap fades by a smoothstep of the lowest of
+/// the three nodes a tangent is made from, so the read stays C1 (both intervals of a node use the same tangent).
+pub const CAP_FULL_BELOW_M: f64 = 100.0;
+/// See [`CAP_FULL_BELOW_M`].
+pub const CAP_NONE_ABOVE_M: f64 = 400.0;
+
+/// The tangent at `here` between `prev` and `next` (unit spacing): the Catmull-Rom tangent `(next - prev) / 2` when it is within the knee (`TANGENT_KNEE` or `EXTREMUM_KNEE` times the smaller adjacent
+/// difference) or the nodes lie high above the datum, else the smooth cap `knee + (limit - knee) tanh(excess / (limit - knee))` (C1 in the tangent: the knee joins with slope 1) faded in by height, and
+/// whether it was changed. A flat neighbour (difference 0) gives tangent 0.
+fn capped_tangent(prev: f64, here: f64, next: f64) -> (f64, bool) {
+    let m = 0.5 * (next - prev);
+    let low = prev.min(here).min(next);
+    let weight = 1.0 - planet_core::smoothstep(CAP_FULL_BELOW_M, CAP_NONE_ABOVE_M, low);
+    if weight <= 0.0 {
+        return (m, false);
+    }
+    let (dp, dn) = (here - prev, next - here);
+    let s = dp.abs().min(dn.abs());
+    let (k, l) = if dp * dn > 0.0 { (TANGENT_KNEE, TANGENT_LIMIT) } else { (EXTREMUM_KNEE, EXTREMUM_LIMIT) };
+    let knee = k * s;
+    let am = m.abs();
+    if am <= knee {
+        return (m, false);
+    }
+    let capped = if s == 0.0 {
+        0.0
+    } else {
+        let width = (l - k) * s;
+        m.signum() * (knee + width * libm::tanh((am - knee) / width))
+    };
+    (m + weight * (capped - m), true)
+}
+
+/// The blend of four values `v` (samples at -1, 0, 1, 2) at `t` in `[0, 1]` with the Catmull-Rom weights `w`: the Catmull-Rom value (the same bits as ever) unless one of the two tangents of the
+/// interval is capped, then the cubic Hermite value with the capped tangents. A lattice point (`t` 0: the weights `(0, 1, 0, 0)`) is its own sample.
+fn blend_axis(v: &[f64; 4], w: &[f64; 4], t: f64) -> f64 {
+    if w[0] == 0.0 && w[3] == 0.0 {
+        return cr_sum(v, w);
+    }
+    let (m1, c1) = capped_tangent(v[0], v[1], v[2]);
+    let (m2, c2) = capped_tangent(v[1], v[2], v[3]);
+    if !c1 && !c2 {
+        return cr_sum(v, w);
+    }
+    let (t2, t3) = (t * t, t * t * t);
+    (2.0 * t3 - 3.0 * t2 + 1.0) * v[1] + (t3 - 2.0 * t2 + t) * m1 + (-2.0 * t3 + 3.0 * t2) * v[2] + (t3 - t2) * m2
 }
 
 /// Where a direction falls in the bake's lattice: the face, the cell `(i, j)` (the lower corner vertex) and the exact weights of

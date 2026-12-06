@@ -414,7 +414,8 @@ fn the_layer_is_added_after_the_relief_base_faded_at_the_coast_and_not_scaled_by
     for _ in 0..400_000 {
         let d = random_dir(&mut rng);
         let e = on.base_elevation(d);
-        if e > 0.1 && e < 2.9 {
+        // (a point where the layer has a change: the layer's absent tiles read 0, and which directions fall on the first 3 m moves with the base's read, GEN-215)
+        if e > 0.1 && e < 2.9 && l.change_at(d).unwrap().abs() > 1e-3 {
             coast.push((d, e));
             if coast.len() == 5 {
                 break;

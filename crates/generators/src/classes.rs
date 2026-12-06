@@ -19,7 +19,8 @@ use planet_core::{smoothstep, Face, Vec3};
 pub const CLASS_LIST_VERSION: u32 = 1;
 /// Bump whenever the default source's output changes for a seed (the rules of GEN-094 and GEN-095, their constants, or the plate construction).
 /// 9: the bands' turned lattices by default (GEN-140, owner 2026-11-19).
-pub const CLASS_SOURCE_VERSION: u32 = 9;
+/// 10: the land floor under a negative band follows the base instead of the flat `MIN_LAND_M` (GEN-215, S-Erosion-9 D1).
+pub const CLASS_SOURCE_VERSION: u32 = 10;
 pub const CLASS_COUNT: usize = 8;
 pub const CLASS_NAMES: [&str; CLASS_COUNT] =
     ["plain", "rolling plain", "hills", "mountains", "high mountains", "plateau", "badlands", "sand sea"];
@@ -607,9 +608,8 @@ impl ClassSource {
             };
             amp * noise * smoothstep(0.0, 0.1, t.land_depth)
         };
-        // The centred band can be negative: land stays land (the shore of the continent stage is kept), at least 1 m above the sea where the base is.
-        let e = point.e0 + band;
-        let e = if t.land_depth > 0.0 { e.max(point.e0.min(MIN_LAND_M)) } else { e };
+        // The centred band can be negative: land stays land (the shore of the continent stage is kept), above the sea where the base is, and a valley floor keeps its gradient (GEN-215).
+        let e = if t.land_depth > 0.0 { land_elevation(point.e0, band) } else { point.e0 + band };
         e.clamp(MIN_ELEVATION_M, MAX_ELEVATION_M)
     }
 }
@@ -626,6 +626,34 @@ impl crate::orography::BaseElevation for ClassSource {
 
 /// The least height of a land point under the centred band (GEN-098).
 pub const MIN_LAND_M: f64 = 1.0;
+
+/// The share of its height above `MIN_LAND_M` that the base `e0` of a land point lets the band take away: a valley floor lies at `MIN_LAND_M + (1 - LAND_FLOOR_SHARE) (e0 - MIN_LAND_M)` at the
+/// lowest, so that it follows the continent's own rise inland (GEN-215: the flat floor of exactly `MIN_LAND_M` made whole valleys a plateau at the sea level, alpine 30,463 cells, and the
+/// carve below it a grade to the sea 110 km inland).
+pub const LAND_FLOOR_SHARE: f64 = 0.9;
+/// The part of the band's room (`LAND_FLOOR_SHARE (e0 - MIN_LAND_M)`) that the band takes as it is: a negative band shallower than this share of the room is untouched (the heights of every valley
+/// that the old floor did not touch stay near what they were), a deeper one is bent smoothly towards the room.
+pub const LAND_FLOOR_KNEE: f64 = 0.85;
+
+/// The elevation of a land point of base `e0` under the centred band `band` (GEN-098, GEN-215): `e0 + band` where the band is not negative or not deeper than the knee of the room the base leaves it
+/// ([`LAND_FLOOR_SHARE`], [`LAND_FLOOR_KNEE`]), beyond it the band's depth bent by `knee + (room - knee) tanh((depth - knee) / (room - knee))`: C1, strictly increasing in the band (a deep valley
+/// is never flat in the band) and never above the depth it had, so the point stays at or above `e0 - room` and above the floor of the old rule (`e0 + band` clamped at `min(e0, MIN_LAND_M)`).
+/// Where `e0` is at most `MIN_LAND_M` the room is 0 and the point is `e0` under a negative band, as the old rule had it.
+pub fn land_elevation(e0: f64, band: f64) -> f64 {
+    if band >= 0.0 {
+        return e0 + band;
+    }
+    let room = LAND_FLOOR_SHARE * (e0 - MIN_LAND_M).max(0.0);
+    if room <= 0.0 {
+        return e0;
+    }
+    let (depth, knee) = (-band, LAND_FLOOR_KNEE * room);
+    if depth <= knee {
+        return e0 + band;
+    }
+    let width = room - knee;
+    e0 - (knee + width * libm::tanh((depth - knee) / width))
+}
 
 /// The factor on the hill band's amplitude where the class is mountains or high mountains (GEN-098; SPIKE-101: x4.5 ridged reaches 0.79 of Everest's 3 km relief on the base).
 pub const MOUNTAIN_BAND_SCALE: f64 = 4.5;

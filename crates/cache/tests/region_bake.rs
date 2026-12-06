@@ -434,7 +434,7 @@ fn folder_hash(dir: &Path) -> u64 {
 
 /// The stage versions the pinned hashes below were measured with, and the hashes of the fixture's commit folder with rivers on and off (2026-12-06, S-Erosion-8 E2 fill plane: the region front at version 3, the channel records hold the fill plane (GEN-213, STRM-089); before, 2026-12-06, S-Erosion-8 E2: the region front at version 2, the commit holds the tiles' channel records of kind 21 (GEN-208, STRM-088); before, 2026-12-05, S-Erosion-7 E4 fix: the lake rims stage at version 2, the floor binds after the pass, GEN-206; before, 2026-12-04, version 1: K7 floors the rims and the wet mask is a rule of the cell; before it 2026-12-03, S-Erosion-6 E5: the L codec 4 for the bowl in the water section, codec 3 still read; before: 2026-11-28, S-Erosion-1 E1).
 /// And with E4 (2026-12-06, S-Erosion-8 E4: the lake rims stage at version 3 (GEN-209 holes, GEN-210 sea floor); before, 2026-12-05, S-Erosion-7 E4 fix: version 2, the floor binds after the pass, GEN-206; before, 2026-12-04, version 1: K7 floors the rims and the wet mask is a rule of the cell; before it 2026-12-03, S-Erosion-6 E5: the L codec 4 for the bowl in the water section, codec 3 still read; before: 2026-11-28, S-Erosion-1 E1).
-const PINNED_VERSIONS: [u32; 14] = [8, 1, 1, 10, 3, 1, 2, 4, 1, 9, 4, 3, 3, 1];
+const PINNED_VERSIONS: [u32; 14] = [8, 1, 1, 10, 3, 1, 2, 4, 2, 9, 4, 3, 3, 1];
 const PINNED_ON: u64 = 0xc50e_125d_7fc3_c226;
 const PINNED_OFF: u64 = 0x91c3_9c2b_802c_831e;
 

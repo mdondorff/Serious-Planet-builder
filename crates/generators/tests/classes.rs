@@ -264,7 +264,7 @@ fn the_class_source_version_goes_with_its_output() {
     }
     assert_eq!(
         (CLASS_SOURCE_VERSION, hash),
-        (9, FINGERPRINT),
+        (10, FINGERPRINT),
         "the default source's output changed: bump CLASS_SOURCE_VERSION and record the new fingerprint"
     );
 }
@@ -453,4 +453,85 @@ fn the_mountain_band_is_ridged_four_and_a_half_times_as_high_and_centred() {
         max <= 1.0 - MOUNTAIN_BAND_CENTRE + 1e-9 && min >= -MOUNTAIN_BAND_CENTRE - 1e-9,
         "the band lies in [-0.45, 0.55] of its amplitude: {min}..{max}"
     );
+}
+
+// ---- GEN-215, TEST-205: the land floor under a negative band follows the base
+
+/// The rule before GEN-215: `e0 + band` clamped from below at `min(e0, MIN_LAND_M)`.
+fn old_floor(e0: f64, band: f64) -> f64 {
+    (e0 + band).max(e0.min(MIN_LAND_M))
+}
+
+// spec: GEN-215, TEST-205
+#[test]
+fn the_land_floor_is_the_old_rule_where_the_band_is_not_deep_and_where_the_base_is_at_or_under_the_floor() {
+    let mut rng = planet_core::hash::SplitMix64(215);
+    for _ in 0..20_000 {
+        let e0 = rng.next_f64() * 900.0 - 5.0;
+        let band = rng.next_f64() * 1000.0 - 700.0;
+        let got = land_elevation(e0, band);
+        // a positive band, a base at or under the floor, and a band within the knee of the room: the old value
+        let room = LAND_FLOOR_SHARE * (e0 - MIN_LAND_M).max(0.0);
+        if band >= 0.0 {
+            assert_eq!(got.to_bits(), (e0 + band).to_bits(), "e0 {e0} band {band}");
+        } else if e0 <= MIN_LAND_M {
+            assert_eq!(got.to_bits(), old_floor(e0, band).to_bits(), "a base at the floor keeps the old rule: e0 {e0} band {band}");
+        } else if -band <= LAND_FLOOR_KNEE * room {
+            assert_eq!(got.to_bits(), (e0 + band).to_bits(), "inside the knee the band is untouched: e0 {e0} band {band}");
+        }
+        // never under the old value and never under the room
+        assert!(got >= old_floor(e0, band) - 1e-9, "e0 {e0} band {band}: {got} under the old rule's {}", old_floor(e0, band));
+        assert!(got >= e0 - room - 1e-9, "e0 {e0} band {band}: {got} under the room");
+    }
+}
+
+// spec: GEN-215, TEST-205
+#[test]
+fn a_deep_valley_is_never_flat_and_the_floor_follows_the_base() {
+    // The floor of the old rule was one value; the new one is a function of the base (a valley of 450 m of base keeps about 10 % of its height above the floor) and the bands deeper than it are
+    // still ordered: a deeper band is a lower point, to the last bit of the f64.
+    let e0 = 450.0;
+    let floor_level = e0 - LAND_FLOOR_SHARE * (e0 - MIN_LAND_M);
+    let mut last = f64::INFINITY;
+    for k in 0..400 {
+        let band = -f64::from(k) * 2.0;
+        let e = land_elevation(e0, band);
+        assert!(e < last || k == 0, "band {band}: {e} is not under the shallower band's {last}");
+        assert!(e > floor_level - 1e-9, "band {band}: {e} under the floor level {floor_level}");
+        last = e;
+    }
+    // the floor of two bases differs by what the bases differ: a valley floor rises inland
+    let (deep, far) = (land_elevation(450.0, -2000.0), land_elevation(650.0, -2000.0));
+    eprintln!("valley floors under a band of -2,000 m: base 450 m -> {deep:.2} m, base 650 m -> {far:.2} m (old rule: {} m)", MIN_LAND_M);
+    assert!(far - deep > 15.0 && deep > 10.0, "the floors follow the base: {deep} and {far}");
+    // C1 at the knee: the slope in the band is 1 below it and continuous above
+    let (e0, knee) = (450.0, LAND_FLOOR_KNEE * LAND_FLOOR_SHARE * (450.0 - MIN_LAND_M));
+    let slope = |band: f64| (land_elevation(e0, band + 1e-6) - land_elevation(e0, band - 1e-6)) / 2e-6;
+    let (below, above) = (slope(-knee + 1e-3), slope(-knee - 1e-3));
+    assert!((below - 1.0).abs() < 1e-3 && (above - 1.0).abs() < 1e-2, "the slope at the knee: {below} then {above}");
+}
+
+// spec: GEN-215, TEST-205
+#[test]
+fn on_a_real_seed_no_land_stands_in_a_flat_floor_of_one_metre() {
+    // Seed 14's alpine range (face 1 near (0.378, -0.857): the floor of SPIKE-154's pocket 5, 40 km of it): count the points whose elevation is within 0.1 m of the old floor. The old rule left a
+    // whole valley floor at exactly 1.0 m there (alpine 30,463 cells of 101.8 m in the region box); the new one has none.
+    let source = ClassSource::new(14);
+    let (mut land, mut flat) = (0u32, 0u32);
+    for ku in 0..300 {
+        for kv in 0..300 {
+            let (u, v) = (0.370 + f64::from(ku) * 4e-5, -0.865 + f64::from(kv) * 4e-5);
+            let d = face_to_direction(&TangentWarp, Face(1), u, v);
+            let p = source.eval(d);
+            let k = blended_k(&p.weights);
+            let e = source.elevation_m(d, &p, k);
+            if e > 0.0 {
+                land += 1;
+                flat += u32::from((0.9..=1.1).contains(&e) && p.e0 > 5.0);
+            }
+        }
+    }
+    eprintln!("{flat} of {land} land points at the old floor");
+    assert!(land > 1000, "the window holds land ({land})");
+    assert_eq!(flat, 0, "{flat} of {land} land points stand at the old floor of 1.0 m under a base above 5 m");
 }

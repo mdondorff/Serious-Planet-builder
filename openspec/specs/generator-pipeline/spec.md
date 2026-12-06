@@ -2091,7 +2091,7 @@ Verify: A
 Status: active
 Source: ADR 0089 decision 6, ADR 0088/0089 accepted 2026-11-01; SPIKE-80 (the hill landforms fail criterion 1 without the band), SPIKE-82
 
-Detail: Where the class is mountains or high mountains the band SHALL be x4.5 as high (the factor is blended by the two classes' weight), its noise a ridged multifractal of five octaves (16, 8, 4, 2 and 1 km, each octave weighted by the previous one's ridge so that the ridges stay connected) in place of the three octaves, blended by the same weight, and centred (0.45 of the unit noise, its mean, is subtracted, so that the larger band does not lift the median elevation); land SHALL stay at least 1 m above the sea level where the base is (the shore of the continent stage is kept). A cap's bounds SHALL carry the band's per-octave noise bounds at the cap: for the hill octaves as before (`HILL_BAND_MAX_M`), and where the mountain weights are not 0 the ridged octaves' bound in `[0, 1]` and the factor 4.5 (the band's maximum is `0.55 * 4.5 * 825` m, about 2.0 km, and its minimum `-0.45 * 4.5 * 825` m before the land floor), all inside the clamp of 9000 m. The curve and the factors are start values (SPIKE-80; SPIKE-101, SPIKE-102 run a: x4.5 ridged centred reaches 0.79 of Everest's 3 km relief on the base); R7 tunes them. `CLASS_SOURCE_VERSION` SHALL become 6.
+Detail: Where the class is mountains or high mountains the band SHALL be x4.5 as high (the factor is blended by the two classes' weight), its noise a ridged multifractal of five octaves (16, 8, 4, 2 and 1 km, each octave weighted by the previous one's ridge so that the ridges stay connected) in place of the three octaves, blended by the same weight, and centred (0.45 of the unit noise, its mean, is subtracted, so that the larger band does not lift the median elevation); land SHALL stay above the sea level where the base is (the shore of the continent stage is kept), not on a flat floor of 1 m (GEN-215: `land_elevation`, `CLASS_SOURCE_VERSION` 10). A cap's bounds SHALL carry the band's per-octave noise bounds at the cap: for the hill octaves as before (`HILL_BAND_MAX_M`), and where the mountain weights are not 0 the ridged octaves' bound in `[0, 1]` and the factor 4.5 (the band's maximum is `0.55 * 4.5 * 825` m, about 2.0 km, and its minimum `-0.45 * 4.5 * 825` m before the land floor), all inside the clamp of 9000 m. The curve and the factors are start values (SPIKE-80; SPIKE-101, SPIKE-102 run a: x4.5 ridged centred reaches 0.79 of Everest's 3 km relief on the base); R7 tunes them. `CLASS_SOURCE_VERSION` SHALL become 6.
 
 #### Scenario: Band by class
 - **WHEN** the band is evaluated at the same direction with `k` 1, 5 and 7.5
@@ -2635,7 +2635,7 @@ Verify: A
 Status: active
 Source: Owner 2026-11-03 (pyramid blocks), inbox #50, E2b probe, ADR 0027, ADR 0028
 
-Detail: The read SHALL be a pure function of the direction, so a point on a face edge or at a cube corner reads the same bits whichever adjacent face's coordinates it was given in, on any thread count and in any batch. Across a cell edge inside a face the slope SHALL be continuous (its jump far below the bilinear read's); across a face edge the jump SHALL be reduced, not removed. The reader's version (`READER_C1_VERSION`) and known answers SHALL be pinned.
+Detail: The read SHALL be a pure function of the direction, so a point on a face edge or at a cube corner reads the same bits whichever adjacent face's coordinates it was given in, on any thread count and in any batch. Across a cell edge inside a face the slope SHALL be continuous (its jump far below the bilinear read's); across a face edge the jump SHALL be reduced, not removed. The reader's version (`READER_C1_VERSION`) and known answers SHALL be pinned. The blend takes capped tangents at steps near the datum (GEN-215, `READER_C1_VERSION` 2).
 
 The field `cpu-erosion-v2` (`HeightFieldKind::ErodedC1`, selected by `world.height_field`) SHALL be the eroded field of GEN-017 with its base read by `read_elevation_c1` (also in the slope stencil), under its own implementation id and version (`EROSION_C1_VERSION`), with a key family apart from `cpu-erosion-v1`, which SHALL stay unchanged. Its `height_bounds` SHALL contain the height of every direction of the cap (also rounded to `f32`): the scanned window SHALL grow by the stencil and the neighbour ghosts, the sample range and the largest lattice step SHALL be taken over every scanned face together, the range widened by 0.28125 of itself on each side (the overshoot of the blend) and the step multiplied by 2.25 in the slope bound. The determinism manifest SHALL list the field's heights at every face's edges and corners.
 
@@ -3059,3 +3059,24 @@ Detail:
 #### Scenario: A lake in a pit
 - **WHEN** some cells of a filled basin are marked as a lake's
 - **THEN** they carry 0 and the other cells of the basin carry what they carried without the lake
+
+### Requirement: GEN-215 The base keeps its land above the sea without a flat floor, and its C1 read does not overshoot at a step
+A land point of the class source under a negative hill band SHALL stand at `land_elevation(e0, band)`: the band untouched within a knee of the room the base leaves it, bent beyond it, never below `MIN_LAND_M + 0.1 (e0 - MIN_LAND_M)`, strictly increasing in the band, so that a valley floor follows the base and is no flat floor of `MIN_LAND_M`. `read_elevation_c1` SHALL take the capped tangent of a node on a step near the datum, so that its read beside a drop to a flat floor stays above the sea where every node of the stencil is.
+
+Verify: A
+Status: active
+Source: Owner 2026-12-06 (S-Erosion-9 D1: a smooth floor, no flat 1.0 m shelf; GEN-022 as is), lead 2026-12-06 (E1: a tangent cap, not a clamp), SPIKE-154 section 2, spikes' census section 5 (the 52 alpine pits are the read's overshoot), GEN-098, GEN-107, GEN-188
+Detail:
+- the floor: the room is `LAND_FLOOR_SHARE (0.9) (e0 - MIN_LAND_M)`, the knee `LAND_FLOOR_KNEE (0.85)` of it; beyond the knee the depth is `knee + (room - knee) tanh((depth - knee) / (room - knee))` (C1, never above the depth it had); a base at or under `MIN_LAND_M` and a band not negative read as before; `CLASS_SOURCE_VERSION` 10 (the class store is another key);
+- the cap: a node's Catmull-Rom tangent is kept within `TANGENT_KNEE` (2) times the smaller adjacent difference on a monotone passage and within `EXTREMUM_KNEE` (0.25) times it at an extremum or beside a flat node, and beyond that bent smoothly to `TANGENT_LIMIT` (3) and `EXTREMUM_LIMIT` (0.5) times it; a flat neighbour gives tangent 0; the cap acts in full at nodes at or under `CAP_FULL_BELOW_M` (100 m above the datum) and fades by a smoothstep to nothing at `CAP_NONE_ABOVE_M` (400 m), so a mountain read is today's;
+- an interval whose two tangents are uncapped reads as the Catmull-Rom weights always gave it, bit for bit; one with a capped tangent is the Hermite cubic with the capped tangents; the read stays C1 (both intervals of a node use its one tangent), and a lattice point is its own sample; `READER_C1_VERSION` 2;
+- `tight_c1_range` takes the value from the same blend (`blend_stencil`), so the bounds of GEN-107 hold over what the read gives; `C1_OVERSHOOT` stays the bound of the overshoot;
+- measured on the alpine box (9.4 M reads, seed 14, 2026-12-07): the cap alone takes the L cells at or under 0 m from 7,824 to 0 (lowest read -16.8 m to +0.8 m) and moves 5.7 % of the reads by more than 0.1 m, 0.65 % by more than 1 m; with the floor the lowest read is +1.0 m; the 30,463 cells of the flat floor are gone.
+
+#### Scenario: The foot of a drop
+- **WHEN** a lattice falls through nodes of 232.2 m and 2.2 m to a floor of exactly 1.0 m and is read on a fine grid
+- **THEN** the read never goes under 1.0 m (today's Catmull-Rom reads -16 m), has no step and no kink across a lattice line, and overshoots the range of its sixteen samples less than the Catmull-Rom does
+
+#### Scenario: A valley floor
+- **WHEN** a land point of base 450 m has bands of 0 to -2,000 m
+- **THEN** its elevation falls with the band without ever being equal for two bands, stays above 45 m, and a base of 650 m stands at least 15 m higher: the floor follows the base

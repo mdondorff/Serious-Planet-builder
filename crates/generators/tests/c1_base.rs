@@ -487,7 +487,7 @@ fn the_c1_field_identifies_itself_and_is_keyed_apart_from_the_bilinear_one() {
     assert_eq!(b.source_key(), Some(KEY));
     // The pinned versions: a change of the interpolant, the stencil or the ghost rule bumps READER_C1_VERSION (known answers below). EROSION_C1_VERSION 2 since
     // `gen140-default` (GEN-140, owner 2026-11-19: the creases' turned lattices are the default; the reader is unchanged).
-    assert_eq!((READER_C1_VERSION, EROSION_C1_VERSION), (1, 2));
+    assert_eq!((READER_C1_VERSION, EROSION_C1_VERSION), (2, 2));
 }
 
 // spec: GEN-107
@@ -509,10 +509,11 @@ fn known_answers_of_the_c1_read_and_the_field_are_pinned() {
 }
 
 /// `(read_elevation_c1 bits, field height bits)` of the four directions above on the 64-cell bake of seed 7.
+// Re-pinned 2026-12-07 by `s9-base-read` (GEN-215, `READER_C1_VERSION` 2): the first two directions lie beside a drop of the 150 km cells to low ground, where the capped tangents act (the first read 82.2 m, now 39.0 m); the other two keep their bits.
 // Re-pinned 2026-11-19 by `gen140-default` (GEN-140, owner 2026-11-19: the turned lattice is the default): the C1 reads keep their bits (the bake's elevations), the field heights moved with the turned creases.
 const PINNED: [(u32, u64); 4] = [
-    (1_118_074_014, 4_634_294_549_062_681_440),
-    (3_299_332_605, 13_876_995_162_502_197_415),
+    (1_109_140_890, 4_627_810_629_107_383_484),
+    (3_299_333_792, 13_876_995_799_767_969_959),
     (3_311_221_168, 13_883_374_053_092_764_826),
     (3_308_198_617, 13_881_751_567_943_039_028),
 ];
@@ -692,4 +693,154 @@ fn a_bake_of_two_cells_has_no_c1_bounds_but_the_global_range_still_holds_every_h
         let c = Vec3::new(rng.next_f64() * 2.0 - 1.0, rng.next_f64() * 2.0 - 1.0, rng.next_f64() * 2.0 - 1.0).normalized();
         check_cap(&f, c, 0.04);
     }
+}
+
+// ---- GEN-215, TEST-205: the base's C1 read bends its tangents beside a step (the foot of a drop to a flat floor)
+
+/// Today's blend (GEN-107's Catmull-Rom weights, the same arithmetic) of the lattice `src` at `dir`, for the comparisons below.
+fn catmull_rom_reference(src: &dyn LatticeSource, dir: Vec3) -> f64 {
+    let at = locate_direction(src.res(), &TangentWarp, dir).unwrap();
+    let w = |t: f64| {
+        let (t2, t3) = (t * t, t * t * t);
+        [0.5 * (-t3 + 2.0 * t2 - t), 0.5 * (3.0 * t3 - 5.0 * t2 + 2.0), 0.5 * (-3.0 * t3 + 4.0 * t2 + t), 0.5 * (t3 - t2)]
+    };
+    let (wu, wv) = (w(at.wu), w(at.wv));
+    let mut rows = -0.0;
+    for (r, &w_row) in wv.iter().enumerate() {
+        let mut cols = -0.0;
+        for (c, &w_col) in wu.iter().enumerate() {
+            let e = src.at(at.face, (i64::from(at.i) + c as i64 - 1) as u32, (i64::from(at.j) + r as i64 - 1) as u32).unwrap().elevation_m;
+            cols += w_col * f64::from(e);
+        }
+        rows += w_row * cols;
+    }
+    f64::from(rows as f32)
+}
+
+/// The profile of the probe of SPIKE-154 (the foot of alpine pocket 5): nodes falling from 1,200 m to 232.2, 2.2 and then a floor of exactly 1.0 m.
+const STEP_PROFILE: [f64; 8] = [1200.0, 1000.0, 700.0, 450.0, 232.2, 2.2, 1.0, 1.0];
+
+/// A lattice of face 0 around the cell 2,000 whose elevation is the lower of `profile(i)` and `profile(j)` (so every node is at least 1.0 m, the floor is flat and a row beside the drop is the drop itself), a drop in both axes.
+struct StepToFloor;
+
+fn step_profile(k: i64) -> f64 {
+    STEP_PROFILE[k.clamp(0, STEP_PROFILE.len() as i64 - 1) as usize]
+}
+
+impl LatticeSource for StepToFloor {
+    fn res(&self) -> u32 {
+        4096
+    }
+    fn at(&self, _: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
+        let e = step_profile(i64::from(i) - 2000).min(step_profile(i64::from(j) - 2000));
+        Ok(GlobalSample { continent: 1.0, elevation_m: e as f32, temperature_c: 0.0, precipitation_mm: 0.0 })
+    }
+}
+
+// spec: GEN-215, TEST-205
+#[test]
+fn beside_a_drop_to_a_flat_floor_the_read_never_goes_under_the_floor() {
+    let src = StepToFloor;
+    let (mut lo, mut lo_reference, mut n) = (f64::INFINITY, f64::INFINITY, 0);
+    for ku in 0..=280 {
+        for kv in 0..=280 {
+            let (u, v) = (1998.0 + f64::from(ku) * 0.05, 1998.0 + f64::from(kv) * 0.05);
+            let d = at_lattice(0, u, v, 4096);
+            lo = lo.min(c1(&src, d));
+            lo_reference = lo_reference.min(catmull_rom_reference(&src, d));
+            n += 1;
+        }
+    }
+    eprintln!("the lowest read over {n} points beside the drop: {lo:.4} m (today's Catmull-Rom: {lo_reference:.3} m; the floor of every node: 1.0 m)");
+    assert!(
+        lo_reference < 0.0,
+        "the fixture reproduces the pits of the probe: today's blend reads {lo_reference} m under a floor of 1.0 m"
+    );
+    assert!(lo >= 1.0 - 1e-5, "the capped read goes under the floor of 1.0 m: {lo}");
+}
+
+// spec: GEN-215, TEST-205
+#[test]
+fn away_from_steps_the_read_is_todays_bit_for_bit() {
+    struct Gentle;
+    impl LatticeSource for Gentle {
+        fn res(&self) -> u32 {
+            4096
+        }
+        fn at(&self, _: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
+            let (x, y) = (f64::from(i), f64::from(j));
+            let e = 500.0 + 0.37 * x + 0.21 * y + 40.0 * libm::sin(x / 7.0) * libm::cos(y / 5.0);
+            Ok(GlobalSample { continent: 1.0, elevation_m: e as f32, temperature_c: 0.0, precipitation_mm: 0.0 })
+        }
+    }
+    let src = Gentle;
+    let mut rng = SplitMix64(215);
+    for _ in 0..4000 {
+        let (u, v) = (1000.0 + rng.next_f64() * 200.0, 1000.0 + rng.next_f64() * 200.0);
+        let d = at_lattice(0, u, v, 4096);
+        let (got, want) = (read_elevation_c1(&src, &TangentWarp, d).unwrap(), catmull_rom_reference(&src, d) as f32);
+        assert_eq!(got.to_bits(), want.to_bits(), "the read moved at ({u}, {v}) on a smooth lattice: {got} against {want}");
+    }
+}
+
+// spec: GEN-215, TEST-205
+#[test]
+fn the_capped_read_has_no_step_and_no_kink_across_lattice_lines_beside_the_drop() {
+    let src = StepToFloor;
+    let (mut worst_step, mut worst_kink) = (0.0f64, 0.0f64);
+    for k in 0..=12 {
+        for off in [0.0, 0.37, 0.81] {
+            let (line, along) = (1998.0 + f64::from(k), 1999.0 + off);
+            // across u = line at a fixed v: the value 1e-7 cells apart ...
+            let d0 = at_lattice(0, line - 1e-7, along, 4096);
+            let d1 = at_lattice(0, line + 1e-7, along, 4096);
+            worst_step = worst_step.max((c1(&src, d0) - c1(&src, d1)).abs());
+            // ... and the slope either side by second-order one-sided differences (the curvature beside a drop is large: a centred difference of the two would read it as a jump). 0.01 cells as the
+            // other slope tests of this file: the f32 value of the read (about 1e-4 m at 1,000 m) is the floor of a smaller step.
+            let eps = 0.01;
+            let f = |x: f64| c1(&src, at_lattice(0, x, along, 4096));
+            let right = (-3.0 * f(line) + 4.0 * f(line + eps) - f(line + 2.0 * eps)) / (2.0 * eps);
+            let left = (3.0 * f(line) - 4.0 * f(line - eps) + f(line - 2.0 * eps)) / (2.0 * eps);
+            worst_kink = worst_kink.max((right - left).abs() / (left.abs().max(right.abs()).max(1.0)));
+        }
+    }
+    eprintln!("capped read across lattice lines beside the drop: worst value step {worst_step:.2e} m, worst slope jump {worst_kink:.2e} of the slope");
+    assert!(worst_step < 3e-4, "a step of {worst_step} m across a lattice line (two f32 ulps at 1,000 m are 2.4e-4)");
+    assert!(worst_kink < 2e-2, "a kink of {worst_kink} of the slope across a lattice line");
+}
+
+// spec: GEN-215, TEST-205
+#[test]
+fn the_capped_read_overshoots_its_sixteen_samples_less_than_the_blend_at_the_foot_and_never_more_than_the_bound() {
+    let src = StepToFloor;
+    // `foot`: the positions whose stencils hold nodes of at most 232.2 m on the way to the floor (u from 2,005: the cap acts in full).
+    let (mut worst, mut worst_reference, mut worst_foot, mut worst_foot_reference) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for ku in 0..=200 {
+        for kv in 0..=200 {
+            let (u, v) = (1999.0 + f64::from(ku) * 0.05, 1999.0 + f64::from(kv) * 0.05);
+            let d = at_lattice(0, u, v, 4096);
+            let at = locate_direction(4096, &TangentWarp, d).unwrap();
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for dj in -1i64..=2 {
+                for di in -1i64..=2 {
+                    let e = f64::from(src.at(at.face, (i64::from(at.i) + di) as u32, (i64::from(at.j) + dj) as u32).unwrap().elevation_m);
+                    lo = lo.min(e);
+                    hi = hi.max(e);
+                }
+            }
+            let share = |e: f64| ((e - hi).max(lo - e)).max(0.0) / (hi - lo).max(1e-9);
+            let (capped, plain) = (share(c1(&src, d)), share(catmull_rom_reference(&src, d)));
+            worst = worst.max(capped);
+            worst_reference = worst_reference.max(plain);
+            if u >= 2005.0 && v >= 2005.0 {
+                worst_foot = worst_foot.max(capped);
+                worst_foot_reference = worst_foot_reference.max(plain);
+            }
+        }
+    }
+    eprintln!(
+        "overshoot of the sixteen samples' range: everywhere capped {worst:.4}, Catmull-Rom {worst_reference:.4}; at the foot capped {worst_foot:.4}, Catmull-Rom {worst_foot_reference:.4} (bound {C1_OVERSHOOT})"
+    );
+    assert!(worst <= C1_OVERSHOOT + 1e-9, "capped {worst} over the bound");
+    assert!(worst_foot < 0.5 * worst_foot_reference, "at the foot capped {worst_foot}, blend {worst_foot_reference}");
 }

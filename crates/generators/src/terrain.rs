@@ -481,19 +481,17 @@ fn tight_c1_range(
         for kv in kv0..=kv1 {
             let y = kv as f64 * h;
             let j = libm::floor(y) as i64;
-            let wv = crate::global::catmull_rom(y - j as f64);
             for ku in ku0..=ku1 {
                 let x = ku as f64 * h;
                 let i = libm::floor(x) as i64;
-                let wu = crate::global::catmull_rom(x - i as f64);
-                let mut rows = 0.0;
-                for (r, &w_row) in wv.iter().enumerate() {
-                    let mut cols = 0.0;
-                    for (c, &w_col) in wu.iter().enumerate() {
-                        cols += w_col * at(i - 1 + c as i64, j - 1 + r as i64);
+                // The value the read gives (GEN-215's capped tangents included): the same blend of the same sixteen samples.
+                let mut node = [[0.0f64; 4]; 4];
+                for (r, row) in node.iter_mut().enumerate() {
+                    for (c, v) in row.iter_mut().enumerate() {
+                        *v = at(i - 1 + c as i64, j - 1 + r as i64);
                     }
-                    rows += w_row * cols;
                 }
+                let rows = crate::global::blend_stencil(&node, x - i as f64, y - j as f64);
                 g_lo = g_lo.min(rows);
                 g_hi = g_hi.max(rows);
             }
