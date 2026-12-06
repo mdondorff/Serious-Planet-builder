@@ -344,7 +344,7 @@ pub fn region_stage_versions() -> [(&'static str, u32); 14] {
         ("region front", crate::region_bake::REGION_FRONT_VERSION),
         ("graph build", planet_generators::bake::channel_graph::GRAPH_BUILD_VERSION),
         ("graph layout", crate::graph_store::GRAPH_VERSION),
-        ("channel lines", crate::layer_channels::CHANNELS_VERSION),
+        ("channel lines", LEGACY_CHANNEL_LINES_VERSION),
         ("C1 reader", planet_generators::global::READER_C1_VERSION),
         ("coarse generator", planet_generators::global::GLOBAL_VERSION),
         ("L codec", u32::from(crate::layer_l::L_CODEC_VERSION)),
@@ -353,6 +353,10 @@ pub fn region_stage_versions() -> [(&'static str, u32); 14] {
         ("region lattice", REGION_LATTICE_VERSION),
     ]
 }
+
+/// The version the stage "channel lines" of the region identity has carried since the legacy chain's channels (4). The legacy chain is retired (S-Erosion-8 E3), and the entry keeps its value so that
+/// no region commit goes stale for a removal; the next change of a stage version replaces it by the kind 21 record's own (`TILE_CHANNELS_VERSION`).
+pub const LEGACY_CHANNEL_LINES_VERSION: u32 = 4;
 
 /// The version of this file's base lattice (the nodes a region bake samples, [`base_lattice`]): raise it when the lattice's content changes.
 pub const REGION_LATTICE_VERSION: u32 = 1;

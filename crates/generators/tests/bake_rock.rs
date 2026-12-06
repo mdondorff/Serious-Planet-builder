@@ -302,7 +302,7 @@ fn the_k_scale_solver_matches_the_incision_of_a_unit_rock_and_the_constant_lies_
         }
     }
     let c3 = k_scale_for(&pairs);
-    assert!((c3 - 1.04).abs() < 0.08, "seed 3's factor is {c3}, k_calib gave 1.04");
+    assert!((c3 - 1.04).abs() < 0.08, "seed 3's factor is {c3}, the removed k_calib example gave 1.04");
     assert!((0.88..=1.78).contains(&ROCK_K_SCALE), "the constant {ROCK_K_SCALE} lies outside the seeds' range");
     assert_eq!(inputs.rock_k(Vec3::new(0.0, 0.0, 1.0), 300.0).k, inputs.lithology().k_at(Vec3::new(0.0, 0.0, 1.0), 300.0) * ROCK_K_SCALE);
 }

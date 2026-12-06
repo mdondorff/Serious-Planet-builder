@@ -282,7 +282,7 @@ fn the_inputs_id_holds_every_stage_version_and_moves_with_each() {
     assert_eq!(find("region front"), planet_cache::region_bake::REGION_FRONT_VERSION);
     assert_eq!(find("graph build"), planet_generators::bake::channel_graph::GRAPH_BUILD_VERSION);
     assert_eq!(find("graph layout"), planet_cache::graph_store::GRAPH_VERSION);
-    assert_eq!(find("channel lines"), planet_cache::layer_channels::CHANNELS_VERSION);
+    assert_eq!(find("channel lines"), planet_cache::regions_file::LEGACY_CHANNEL_LINES_VERSION);
     assert_eq!(find("C1 reader"), planet_generators::global::READER_C1_VERSION);
     assert_eq!(find("coarse generator"), planet_generators::global::GLOBAL_VERSION);
     assert_eq!(find("L codec"), u32::from(planet_cache::layer_l::L_CODEC_VERSION));

@@ -1238,16 +1238,16 @@ Source: opus-planner (2026-11-03), the edit-latency smoke at 5 tile workers (#11
 - **WHEN** two jobs run at a time, so touched tiles of the view still wait in the streamer's queue when the edit lands
 - **THEN** they are not named, and each loads the new field's key
 
-### Requirement: STRM-075 The channel reader owns its handles, reads the area through windows and caches under byte caps
-The channel reader (`LayerChannels`, STRM-072) SHALL own its store and world handles and implement the generators' `ChannelSource`: the area as log2 of cells and, in metres, the deposited depth, the pit depth (kind 17, STRM-076) and the erosion depth `max(0, deposited - (change + pit))`, the change and pit read from the layer's own decoded tile (shared with the heights; no pit codes count 0). It SHALL read the area through 256-cell windows, never holding a face whole, keep windows and depth tiles under byte caps that hold the entry just decoded, and decode a window or tile once for workers asking together. The decode that skips the key check SHALL be a diagnostic no viewer or generation code calls.
+### Requirement: STRM-075 The reader of the kind 21 channels owns its handles and gives the erosion depth
+The reader of the kind 21 channels (a later change, ADR 0135) SHALL own its store and world handles and implement the generators' `ChannelSource`: the drainage area, the deposited depth, the fill depth (GEN-213) and the erosion depth `max(0, deposited - (change + pit))` of `erosion_depth_m` (GEN-208), the change and the pit read from the layer's own decoded tile (shared with the heights; no fill plane counts 0).
 
 Verify: A
-Status: active
-Source: planner inbox #65 and #67 (2026-11-05), ground-channels-2b PR 4a, STRM-072, STRM-076
+Status: planned
+Source: planner inbox #65 and #67 (2026-11-05), ground-channels-2b PR 4a, ADR 0135 (the legacy `LayerChannels` reader, STRM-072, is retired with the legacy chain, S-Erosion-8 E3; this requirement is for the reader of kind 21), GEN-208, STRM-088, STRM-089
 
-#### Scenario: Windows, caps and the diagnostic
-- **WHEN** windows of a face are read against the whole face, the caches are given a cap of one window, of less than one and of room for both, six threads ask for one window, the sources are searched for the diagnostic decode, and the pit and erosion depths are read at cells of tiles that hold pits, across a tile border and where no record exists
-- **THEN** each window equals the same cells of the whole face and a window outside the face is refused, the one-window cap decodes three times for the reads 0, 1, 0 and holds one window, the smaller cap keeps the entry decoded, the larger decodes twice, the six threads decode once, the trait gives the reader's numbers, only the definition names the diagnostic, the pit depth is the stored cell, the erosion depth is what the carve removed not counting a pit and is the same with and without a pit record of zeros, neither steps at a border (the erosion depth at a border is the mean of the two cells), a tile without a record reads none, the layer's tile is decoded once for the pit and erosion reads of six workers and the viewer's heights, and the default caps are 16 MB of windows and 256 MB of depth tiles, which keep the entry just decoded
+#### Scenario: The reader
+- **WHEN** a reader of the kind 21 channels exists
+- **THEN** it reads under the commit's keys, decodes a tile once for workers asking together, and gives the erosion depth as `erosion_depth_m` does
 
 ### Requirement: STRM-080 The basin table is a stored kind
 The lakes of the lake producer (GEN-163) SHALL be stored as one record of kind 19 per cube face, sorted by basin id, holding per lake the id, the floor and spill ids, the three levels, `q_in`, `q_out`, the area, the cells, the class and flags, and the tiles that hold its water.
@@ -1263,7 +1263,7 @@ Source: Architect 2026-11-10, GEN-163, item 15
 - **THEN** the lakes come back in id order, another spec reads as absent, and every damaged or foreign record is refused with the found value in the message
 
 ### Requirement: STRM-081 The local change L is a kind 13 record of layer version 3
-The local change L of the new chain SHALL be stored as one record of kind 13 per tile: layer version 3, codec byte 4, the core's change in 0.25 m counts with K7's stats block, and no fill channel. An optional water section (empty for a tile without a lake) is outside the key, for the lake water mask and the lakes' bowl (GEN-167); a record of codec 3 (a commit baked before the bowl) is read with its bowl as its water, and any other codec is refused naming what was found.
+The local change L of the new chain SHALL be stored as one record of kind 13 per tile: layer version 3, codec byte 4, the core's change in 0.25 m counts with K7's stats block, and no fill channel of its own (the fill plane is the kind 21 record's, STRM-089). An optional water section (empty for a tile without a lake) is outside the key, for the lake water mask and the lakes' bowl (GEN-167); a record of codec 3 (a commit baked before the bowl) is read with its bowl as its water, and any other codec is refused naming what was found.
 
 Verify: A
 Status: planned
@@ -1279,7 +1279,7 @@ Detail:
 
 ### Requirement: STRM-082 The bake writer commits the L tiles and the basin tables together
 The bake writer SHALL write L tiles (each with its lake water mask), the six basin tables and then a commit record; a reader SHALL read them only through that commit.
-- The commit record is a text file beside the layer manifest, written last and atomically: the L spec, the id and the keys of the tiles, tables, graph blocks and channels (STRM-084, STRM-088).
+- The commit record is a text file beside the L tile records, written last and atomically: the L spec, the id and the keys of the tiles, tables, graph blocks and channels (STRM-084, STRM-088).
 - A key other than the reader's is refused naming both; a damaged record errors.
 - A bake that fails before its commit leaves the previous commit current.
 - An area feed, a halo under 8 and unsorted or overlapping lists are refused before any record; records are the same on any thread count.
@@ -1324,8 +1324,8 @@ The pit depth of GEN-120 SHALL be stored in the layer's tile store as record kin
 - one record per tile filed like kind 13: `codec (u8, value 2) | tile (u32 LE) | key (16 bytes) |` a brotli stream of the core's 16-bit codes (GEN-120; 0.25 m steps, owner 2026-11-05, a key parameter; the rows' wrapping differences, little-endian), written by the post-pass (STRM-077);
 
 Verify: A
-Status: active
-Source: Owner 2026-11-05 (SPIKE-102 D1); planner inbox #67; STRM-065, STRM-072, GEN-120
+Status: deprecated
+Source: Owner 2026-11-05 (SPIKE-102 D1); planner inbox #67; STRM-065, STRM-072, GEN-120; retired with the legacy chain (ADR 0135, S-Erosion-8 E3, change o9-legacy-removal): kind 17; the fill plane is the kind 21 record's fourth plane (STRM-089)
 
 Detail: - the key is the channels' key (STRM-072) with the step of the code (`FILL_STEPS_PER_M`) among the scales it holds, so a change of the code is another layer and never a mix; `CHANNELS_VERSION` 3; codec 1 records (8-bit codes, keep-pits #1192) are another key and are never read; kind 16 (a face's pass-1 depth) is not used;
 - a record found under another key SHALL be refused naming both keys;
@@ -1339,8 +1339,8 @@ Detail: - the key is the channels' key (STRM-072) with the step of the code (`FI
 Pass 2 SHALL leave each tile's final core heights (f32 metres, `tile x tile`) as record kind 18 (`LayerHeights`) in a scratch store of its own, keyed like the channels; the post-pass `layer_fillpass::run_fill_pass` SHALL read only those and write kind 17 (STRM-076):
 
 Verify: A
-Status: active
-Source: planner inbox #67 (seam fix, option (a)); GEN-121, STRM-076
+Status: deprecated
+Source: planner inbox #67 (seam fix, option (a)); GEN-121, STRM-076; retired with the legacy chain (ADR 0135, S-Erosion-8 E3, change o9-legacy-removal): the post-pass and kind 18; the fill is GEN-213's stage of the region bake
 
 Detail: - stage 1: the labelled flood of each core (GEN-121; the outlets are the cells at or below the sea level that the field bake's ocean connectivity (GEN-022, ADR 0041 point 2) calls ocean, read at the cell's direction: ocean when any of the four bake vertices of the lattice cell holding the direction is ocean (the water field's wet rule without the wet-floor term: a cell below the sea level on a dry vertex quad is an inland basin even where the water field draws a lake); a cell at or below the sea level that it does not call ocean is an inland basin, filled like any pit and counted in the report as `inland_low_cells` (of the tiles written); without a field store every such cell is an outlet) gives its territory edges and, for each border cell, its seed and height; then the graph: the tiles' edges and every pair of neighbouring border cells of two tiles of the run (`fillgeom::border_neighbours`: inside a face and across a cube edge or corner by the direction mapping the readers use), `w = max(z, z)`; a border cell whose neighbour is in a tile that is not in the run drains to the sea there, at its own height; then stage 3, per tile: the flood again, the level `max(level, G(label))` and the depth `level - z` as 16-bit codes; nothing but the heights is kept between the stages;
 - the depth SHALL equal the depth below the planet-wide spill level of the assembled surface (GEN-121), the tiles a run does not hold being sea (a run over a region needs a margin that holds whole basins);
@@ -1369,19 +1369,19 @@ Detail: - stage 1: the labelled flood of each core (GEN-121; the outlets are the
 
 ### Requirement: STRM-065 The erosion layer is a separate store beside the bake
 The erosion layer SHALL be stored as its own store beside the global bake (`global16384`), which it SHALL NOT rewrite. It SHALL hold these records:
-- each tile's core change against the base field (GEN-101);
-- each face's pass-1 change (GEN-100), kept until the layer is complete and then dropped;
-- the drainage area and the depth channels (STRM-072).
+- each tile's local change `L` with its lake mask (kind 13, STRM-082);
+- each tile's driver channels, the fill plane included (kind 21, STRM-088, STRM-089);
+- the basin tables, the channel graph and the commit record (STRM-082, STRM-084).
 
 Verify: A
 Status: active
-Source: ADR 0088 points 4 and 7, M9 draft decision 7 (owner: a separate layer first), ADR 0088/0089 accepted 2026-11-01; SPIKE-61 (tile changes about 7-10 GB); record kind 12 (the face change, about 3.7 GB for six faces at full resolution) approved by the owner 2026-11-03 as temporary working data, dropped after the final layer with `--keep-pass1` to keep it (PR 5)
+Source: ADR 0088 points 4 and 7, M9 draft decision 7 (owner: a separate layer first), ADR 0088/0089 accepted 2026-11-01; SPIKE-61 (tile changes about 7-10 GB); record kind 12 (the face change) approved by the owner 2026-11-03 as temporary working data, retired with the legacy chain (ADR 0135)
 
-Detail: The store SHALL be keyed by the bake's stage key, the versions of the class-weights and relief channels and the kernels' parameters (ADR 0006). Records are written per tile and per face, so that a bake resumes from its last complete checkpoint. A reader SHALL refuse a layer whose key does not match the bake it opens, naming both keys. The face change SHALL be record kind 12 (`LayerFace`), one record per cube face filed under the face's level-0 tile: `codec (u8, value 1) | cells (u32 LE) | halo (u32 LE) | key (16 bytes) |` the face's f32 plane of `cells + 2 halo` cells a side (the halo of GEN-100; row `j` outer, then `i`, little-endian). The key carries the bake's stage key as its source, the bake's resolution (tag 4), the cells (tag 1) and, under tag 15, the layer version, the version of the pass-1 kernels (`BAKE_KERNEL_VERSION`), whether the carve factor is applied, the halo, the radius, the sea level, the seed, every parameter of the carve and `inputs_id`, an identity of the base field's and the carve factor's inputs that the caller supplies (the class source's and class list's versions in PR 4; the relief channels' hash joins it when the runtime reads them, PR 6); a face stored under another key SHALL be an error naming that key and the expected one, never a recompute or a mix. Liveness (STRM-013): a record of kind 12 is judged like the bake's blocks (generator version, hash version and node set id equal the world's). A tile's change SHALL be record kind 13 (`LayerTile`), one record per tile filed under the tile's quadtree id at the level whose `2^level` tiles a face edge are the tile grid (a grid whose tiles a face edge are not a power of two is refused): `codec (u8, value 2) | tile (u32 LE, core cells a side) | land cells (u64) | thermal passes (u32) | thermal cells still moving at the pass cap (u64) | eroded, deposited, exported (f64 each, cubic metres, totals over the tile's window) | clamped cells (u64: core cells beyond the range) | key (16 bytes) |` a brotli stream (quality 5, window 22 bits; owner 2026-11-03 after SPIKE-97) of the core's change against the base field as `i16` counts of 0.25 m (clamped to the range; row `j` outer, then `i`; the change contains the pass-1 change), each row stored as its first count and the wrapping differences along the row (about 0.92 bytes a land cell, 20 GB for the planet at 0.25 m, lossless against the quantised change). A decoder SHALL refuse a codec value it does not know and a stream that does not hold exactly `tile x tile x 2` bytes, reserving no more than that. The read side SHALL keep a bounded cache of decoded tiles, so that the render tiles of one tile's square decode it once (SPIKE-97: a decode per render tile would cost 3.1 times terrain's share). The key carries the bake's stage key as its source, the bake's resolution (the grid-resolution tag), the cells a face edge (the resolution tag) and, under tag 16, the layer version, the kernel version, the tile grid (cells, tile, halo, radius), every parameter of pass 2, `inputs_id`, whether the carve factor is applied and a digest of the keys of the six pass-1 face records the tile was computed from; a tile stored under another key SHALL be an error naming that key and the expected one. Liveness (STRM-013) is judged like the bake's blocks. The pass-1 face records SHALL be dropped (their store removed) after a complete planet pass unless the run keeps them (`--keep-pass1`); a run over a region of tiles keeps them. Kind 12 is temporary working data (approved by the owner on 2026-11-03); kind 13 is the layer itself; its codec was chosen by the owner on 2026-11-03 (brotli, SPIKE-97) and the rest of its layout and key await the owner's approval of the persisted format (planner, 2026-11-03: persisted formats are the owner's call).
+Detail: The pass-1 face records (kind 12), the drainage area and depth channels (kinds 14 and 15), the fill depth (kind 17) and the scratch heights (kind 18) of the legacy chain are retired (ADR 0135); their numbers are never reused, and no build reads them; a compaction judges a record of a retired kind by the world's bake versions as before (STRM-013). The store SHALL be keyed by the bake's stage key, the versions of the class-weights and relief channels and the kernels' parameters (ADR 0006); a reader SHALL refuse a record whose key is not the one its commit names, naming both keys. A record kind is never reused once it is retired.
 
-#### Scenario: Resume and refusal
-- **WHEN** a layer bake is killed after some tiles and resumed, and its layer is later opened against a bake with another key
-- **THEN** the resumed layer equals an uninterrupted one byte for byte, and the second open is refused with both keys named
+#### Scenario: A killed bake and a foreign record
+- **WHEN** a bake is killed before its commit record is written, and a record under another key than the commit names is read
+- **THEN** the previous commit stays current (STRM-082) and the record is refused with both keys named (STRM-083)
 
 ### Requirement: STRM-066 The layer has a min/max pyramid
 The layer SHALL hold, with each tile, the min and max of each block of 32 x 32 cells of the tile's core, of each coarser level from 2 x 2 blocks below, and of the whole tile. It SHALL be stored with its tile or built when the tile is decoded (PR 6 builds it at decode, in f32, exactly over the dequantised core), and read through a `planet-generators` trait that `planet-cache` implements (CON-02). A stored pyramid holds `u16` over `[-H, H]` with `H` the body field's `max_abs_height_m`, the min rounded down and the max up.
@@ -1425,8 +1425,8 @@ The drainage area (GEN-110) and the deposited depth (GEN-111) SHALL be stored in
 - kind 14 (`LayerArea`), one record per cube face filed under the face's root tile: `codec (u8, value 1) | cells (u32 LE, pass 1's cells a face edge) | key (16 bytes) |` a brotli stream (quality 5, window 22 bits) of the face's own cells as area codes (row `j` outer, then `i`), each row as its first byte and the wrapping differences along the row;
 
 Verify: A
-Status: active
-Source: owner 2026-11-04 (planner inbox #58.3, M9 plan I5a(c)); STRM-065, GEN-110, GEN-111; legacy chain: retires with the one bake path (ADR 0135, proposed), whose channels are GEN-208's and STRM-088's
+Status: deprecated
+Source: owner 2026-11-04 (planner inbox #58.3, M9 plan I5a(c)); STRM-065, GEN-110, GEN-111; legacy chain: retires with the one bake path (ADR 0135, proposed), whose channels are GEN-208's and STRM-088's; retired with the legacy chain (ADR 0135, S-Erosion-8 E3, change o9-legacy-removal): the layer's channels of kinds 14 and 15 and `copy_areas`; the tile's channels are STRM-088's kind 21
 
 Detail: - kind 15 (`LayerDepth`), one record per tile filed like kind 13: `codec (u8, value 1) | tile (u32 LE) | key (16 bytes) |` a brotli stream of the deposited plane of the core (codes of GEN-111, a square-root code `round(12 sqrt(m))`, same row coding; the scale and the factor 12 are in the key, `CHANNELS_VERSION` 4); the depth removed is derived by the reader as `max(0, deposited - change)` from the tile's kind 13;
 - the keys carry, under tag 17, the channels' version, the scales of the codes and the key parameters of the layer they were made beside (the pass-1 layer's for kind 14, the tile layer's for kind 15), so a channel of another layer is an error naming both keys, never a recompute or a mix;
@@ -1458,7 +1458,7 @@ Source: owner 2026-11-04 (planner inbox, change `field-bake-class-source`); STRM
 Detail: - the class source's identity (`BakeInputs::id()`, covering the class source's and class list's versions, the lattice size and the class tables) and the seed enter the bake's read set as a query entry (kind 6; its parameters are the identity then the seed, little-endian, its result zero; a read-set entry that is not a node of the definition, STRM-011), so the stage key and every key sourced from it differ from the legacy world's and from another seed's;
 - a world that does not ask for the class source keeps every key it had;
 - `GlobalWorld::check_source(store, res)` SHALL report `Ok(true)` when the store holds the first block of the bake under this world's key, `Ok(false)` when it holds no block of that tile, and an error naming the expected key, the key found and the source this world samples when it holds the tile under another key (another source, seed or version): refused, never mixed (ADR 0006);
-- an offline reader (`generate --prefill-dir | --coupled-run`, `bake_layer`, `bake_pass1` with `--global-dir`) SHALL build the world from what the store records: `GlobalWorld::for_store` returns the class world when the store holds the class bake, the legacy world when it holds that, refuses a store that holds both unless `--class-source` or `--legacy-source` says which, and refuses a choice the store does not hold and a store that holds neither (another seed, version or resolution), naming the keys;
+- an offline reader (`generate --prefill-dir | --coupled-run` with `--global-dir`) SHALL build the world from what the store records: `GlobalWorld::for_store` returns the class world when the store holds the class bake, the legacy world when it holds that, refuses a store that holds both unless `--class-source` or `--legacy-source` says which, and refuses a choice the store does not hold and a store that holds neither (another seed, version or resolution), naming the keys;
 - a stored result made from a bake (the coupled run, the coarse horizon, the layer) is keyed through a world that carries the bake's source (`LatticeSource::class_source`), so it is never read as the other source's.
 
 #### Scenario: Keys
@@ -1481,8 +1481,8 @@ Detail: - the class source's identity (`BakeInputs::id()`, covering the class so
 The erosion layer's store directory SHALL hold a manifest, one plain text file (`layer-manifest.txt`), from which a reader rebuilds the keys of the layer's records and bounds its pyramid without options:
 
 Verify: A
-Status: active
-Source: owner 2026-11-04 (planner inbox, change `layer-manifest`); STRM-065, STRM-066, STRM-072, STRM-073
+Status: deprecated
+Source: owner 2026-11-04 (planner inbox, change `layer-manifest`); STRM-065, STRM-066, STRM-072, STRM-073; retired with the legacy chain (ADR 0135, S-Erosion-8 E3, change o9-legacy-removal): the layer manifest file; a commit record names the spec, the tiles and the channels (STRM-083, STRM-088)
 
 Detail: - the first line is `layer-manifest 1`; then one `key value` line each for the seed, the radius, pass 1's and pass 2's cells a face edge, the tile and the halo (both resolved), the versions of the kernels and records (`bake_kernel_version`, `pass2_kernel_version`, `tile_layer_version`, `layer_version`, `channels_version`), the quantisation step of the change, the field source (`legacy`, or `class` and the class source's identity, STRM-073), the pyramid's block size (cells a side of a block of level 0) and the range of the change (`change_min_m`, `change_max_m`; absent while no tile is recorded);
 - an `f64` is written as its decimal value then its bits in hex and read back from the bits, so every value round-trips exactly; a manifest that is not of this layout, repeats a key, lacks one or holds one end of the range is an error naming the file and what is wrong (the key, or the line that is not `key value`);
@@ -1578,7 +1578,7 @@ Detail:
 - the key is the L tile's key family with the channels' version and the ratio among its parameters, so another code or ratio is another key and never a mix; a change of a code's scale bumps the version;
 - the commit names the records on optional `channels <face> <ti> <tj> <key>` lines at the same commit version: its id hashes them only when it names any, so a commit baked without keeps its text and its id and reads as before, and a build older than this refuses a commit that names them;
 - a record found under another key than the commit names, or damaged, or of another codec, version or tile size, is an error naming what was found and the key; a reader of a tile the commit names no channels for gets none;
-- a smooth read of a regional plane within half a regional cell of a tile's edge reads the neighbouring tile's cells (as STRM-072's depth); the fill plane is STRM-089's.
+- a smooth read of a regional plane within half a regional cell of a tile's edge reads the neighbouring tile's cells (as the depth of the retired legacy channels did); the fill plane is STRM-089's.
 
 #### Scenario: Old and new commits
 - **WHEN** a commit without channel lines and a commit with them are read

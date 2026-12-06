@@ -320,7 +320,7 @@ impl Column {
 /// The factor the carves multiply the lithology's K by (GEN-127), a fixed constant of the default lithology, not computed per world (a world of softer or harder rock must erode more or less). It is
 /// the `c` for which the land mean of `g(c K f)` equals the land mean of `g(f)` with `g(f) = f / (1 + f)` (the share of the drop to the receiver that one implicit step removes), `K` the raw
 /// erodibility at the surface and `f = k_dt sqrt(A) / dx` the step's stream-power number of a cell of drainage area `A`: a carve whose rock varies in space then removes as much as one of K = 1 on
-/// the same drainage. Derived by `cargo run --release -p planet-cache --example k_calib -- SEED...`: the geometric mean of the `c` of 12 seeds (0.88 to 1.78 over the area distribution
+/// the same drainage. Derived by the `k_calib` example of planet-cache (removed with the legacy chain, S-Erosion-8 E3; the constant stands, its test is `bake_rock`): the geometric mean of the `c` of 12 seeds (0.88 to 1.78 over the area distribution
 /// `P(A > a) = a^-0.43`, 1 to 1e7 cells; seed 14's real face-2 areas give 1.82 against 1.78 parametric). Part of the bake's `inputs_id`.
 pub const ROCK_K_SCALE: f64 = 1.16;
 
