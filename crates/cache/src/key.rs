@@ -106,6 +106,8 @@ pub enum Kind {
     BasinTable = 19,
     /// The channel graph of one L tile's block of H1 cells: the pieces of the segments with their `Q_w` and bed codes (M9 item 15 PR 7, STRM-084): one record per tile.
     ChannelGraph = 20,
+    /// The driver channels of one L tile: the deposited depth, the drainage area and the moisture (S-Erosion-8 E2, GEN-208, STRM-088, ADR 0135): one record per tile, named by the commit beside the L tile.
+    TileChannels = 21,
 }
 
 /// One entry of a read set, in its 128-bit form (ADR 0018).
@@ -371,6 +373,8 @@ pub const PARAM_LAYER_CHANNELS: u8 = 17;
 pub const PARAM_BASIN_TABLE: u8 = 18;
 /// What a channel graph block is made of: its version, the hydrology parameters, the tile grid, the H1 cells a face edge and the identity of the base and the other inputs (STRM-084).
 pub const PARAM_CHANNEL_GRAPH: u8 = 19;
+/// The parameters of a tile's channel record (the L layer's, the codes' version and the regional ratio; STRM-088).
+pub const PARAM_TILE_CHANNELS: u8 = 20;
 
 fn field_inputs(kind: Kind, field: &dyn HeightField, map: &dyn FaceMapping, tile: TileId, radius_m: f64) -> KeyInputs {
     assert!(

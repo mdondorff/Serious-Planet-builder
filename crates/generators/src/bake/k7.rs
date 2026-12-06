@@ -664,6 +664,8 @@ pub struct K7Result {
     pub b: Vec<f64>,
     /// The core's change against `B`, as stored (f32, before the 0.25 m quantisation).
     pub change: Vec<f32>,
+    /// The depth deposited on the core's cells in metres (f32, row-major, `tile x tile`, 0 where nothing settled; GEN-208): the surface after thermal and the deposition sweep minus the surface the incising carve left.
+    pub deposited: Vec<f32>,
     /// The cells lowered by the burn-in.
     pub burned: usize,
     /// The window's cells the burn-in lowered.
@@ -799,6 +801,8 @@ pub fn k7_tile_floored_sea(
     drop(breach_only);
     let _ = carve_fixed(&grid, &mut z, &outlet, &local, None, stream, &fixed);
     pits.push(("breach and incision", stats(&z)));
+    // GEN-208: the reference of the deposited depth, the surface the incising carve left (only lowers: what thermal and the sweep then put on a cell is deposit).
+    let z_carved = z.clone();
     let thermal_report = thermal_fixed(&grid, &mut z, &q.thermal, threads, &fixed);
     let mut sediment = deposit_on_own_route_fixed(
         &grid,
@@ -810,6 +814,20 @@ pub fn k7_tile_floored_sea(
         p.canonical_flood,
         &fixed,
     );
+    // GEN-208: the deposited depth of the core, metres: the rise of the surface after thermal and the deposition sweep over the surface the carve left. The pit spreading, the final channel pass and the
+    // floors that follow are not deposit (they move volume inside the tile or bind a floor); the stored change is made from the final surface as before.
+    let deposited = {
+        let (t, h, wn) = (g.tile, g.halo, g.window());
+        let mut d = Vec::with_capacity(t * t);
+        for j in 0..t {
+            for i in 0..t {
+                let c = (j + h) * wn + i + h;
+                d.push((z[c] - z_carved[c]).max(0.0) as f32);
+            }
+        }
+        d
+    };
+    drop(z_carved);
     // What thermal gave to the fixed cells left the tile with the sediment: reported in `thermal_exported_m3` (GEN-176).
     // (Not booked in the ledger: the deposition sweep reads the givers' loss as eroded column against `z_burned` already.)
     spread_pits_fixed(&grid, &mut z, q.sea_level, q.pit_min_m, q.pit_passes, &fixed);
@@ -844,6 +862,7 @@ pub fn k7_tile_floored_sea(
         z,
         b,
         change,
+        deposited,
         burned,
         burn_mask,
         pits,

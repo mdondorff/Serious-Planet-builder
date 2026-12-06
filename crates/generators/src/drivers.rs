@@ -244,6 +244,48 @@ pub fn blend_driver(neutral: f64, chunk: f64, w: f64) -> f64 {
     neutral * (1.0 - w) + chunk * w
 }
 
+// ---- The tile channels of the one bake path (GEN-208, ADR 0135): the codes of the drainage area and the moisture the region bake writes. `libm` for every transcendental, no threads (CON-14).
+
+/// Version of the tile channels' codes (GEN-208): part of the key of a tile's channel record. Raise `cache::region_bake::REGION_FRONT_VERSION` with it, so that the region commits made before read `stale`.
+pub const TILE_CHANNELS_VERSION: u32 = 1;
+/// Steps of the drainage area's code an octave of the area.
+pub const AREA_CODE_STEPS_PER_OCTAVE: f64 = 6.0;
+/// `log2` of the area in square metres that code 0 stands for (1,024 m2: under a cell of the local grid).
+pub const AREA_CODE_LOG2_ZERO: f64 = 10.0;
+/// The annual runoff in millimetres that moisture code 255 stands for: above the runoff at which the hydrology's weight saturates (`WEIGHT_MAX` x `RUNOFF_REF_MM`, 2,400 mm), so the code resolves everything H1 tells apart.
+pub const MOISTURE_FULL_MM: f64 = 3000.0;
+
+/// The area of the routing in square metres as 8 bits (the discharge `Q` in m2 of reference runoff when the routing is weighted, GEN-129): `round(6 (log2(area) - 10))` clamped to 0 and 255 (1,024 m2 to 2^52.5 m2, six steps an octave); 0 for an area under 1,024 m2 or not finite.
+pub fn encode_area_m2(area_m2: f64) -> u8 {
+    if !area_m2.is_finite() || area_m2 <= 1024.0 {
+        return 0;
+    }
+    libm::round(AREA_CODE_STEPS_PER_OCTAVE * (libm::log2(area_m2) - AREA_CODE_LOG2_ZERO)).clamp(0.0, 255.0) as u8
+}
+
+/// The drainage area in square metres of a code of [`encode_area_m2`] (the geometric centre of its step).
+pub fn decode_area_m2(code: u8) -> f64 {
+    libm::exp2(f64::from(code) / AREA_CODE_STEPS_PER_OCTAVE + AREA_CODE_LOG2_ZERO)
+}
+
+/// The moisture as 8 bits from the annual runoff in millimetres: `round(255 runoff / 3,000)` clamped to 0 and 255 (a step of 11.8 mm); 0 for a negative or not finite runoff.
+pub fn encode_moisture_mm(runoff_mm_per_year: f64) -> u8 {
+    if !runoff_mm_per_year.is_finite() {
+        return 0;
+    }
+    libm::round(255.0 * runoff_mm_per_year / MOISTURE_FULL_MM).clamp(0.0, 255.0) as u8
+}
+
+/// The annual runoff in millimetres of a moisture code.
+pub fn decode_moisture_mm(code: u8) -> f64 {
+    f64::from(code) * MOISTURE_FULL_MM / 255.0
+}
+
+/// The moisture code of a runoff in metres a second (the climate's unit in the region bake).
+pub fn encode_moisture_runoff_ms(runoff_m_s: f64) -> u8 {
+    encode_moisture_mm(runoff_m_s * 1000.0 * crate::runoff::SECONDS_PER_YEAR)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

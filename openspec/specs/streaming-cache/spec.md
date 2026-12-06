@@ -1279,10 +1279,10 @@ Detail:
 
 ### Requirement: STRM-082 The bake writer commits the L tiles and the basin tables together
 The bake writer SHALL write L tiles (each with its lake water mask), the six basin tables and then a commit record; a reader SHALL read them only through that commit.
-- The commit record is a text file beside the layer manifest, written last and atomically: the L spec, the id and the key of every tile and table.
-- A key other than the reader's is refused naming both; a damaged record is an error.
+- The commit record is a text file beside the layer manifest, written last and atomically: the L spec, the id and the keys of the tiles, tables, graph blocks and channels (STRM-084, STRM-088).
+- A key other than the reader's is refused naming both; a damaged record errors.
 - A bake that fails before its commit leaves the previous commit current.
-- An area feed, a halo under 8 and unsorted or overlapping lists are refused before any record; records do not depend on the thread count.
+- An area feed, a halo under 8 and unsorted or overlapping lists are refused before any record; records are the same on any thread count.
 
 Verify: A
 Status: planned
@@ -1426,7 +1426,7 @@ The drainage area (GEN-110) and the deposited depth (GEN-111) SHALL be stored in
 
 Verify: A
 Status: active
-Source: owner 2026-11-04 (planner inbox #58.3, M9 plan I5a(c)); STRM-065, GEN-110, GEN-111
+Source: owner 2026-11-04 (planner inbox #58.3, M9 plan I5a(c)); STRM-065, GEN-110, GEN-111; legacy chain: retires with the one bake path (ADR 0135, proposed), whose channels are GEN-208's and STRM-088's
 
 Detail: - kind 15 (`LayerDepth`), one record per tile filed like kind 13: `codec (u8, value 1) | tile (u32 LE) | key (16 bytes) |` a brotli stream of the deposited plane of the core (codes of GEN-111, a square-root code `round(12 sqrt(m))`, same row coding; the scale and the factor 12 are in the key, `CHANNELS_VERSION` 4); the depth removed is derived by the reader as `max(0, deposited - change)` from the tile's kind 13;
 - the keys carry, under tag 17, the channels' version, the scales of the codes and the key parameters of the layer they were made beside (the pass-1 layer's for kind 14, the tile layer's for kind 15), so a channel of another layer is an error naming both keys, never a recompute or a mix;
@@ -1566,3 +1566,21 @@ Detail: - A new commit becomes the drawn one when the tiles the caller needs of 
 #### Scenario: Swap
 - **WHEN** a new commit is offered with a table or a tile not yet in the store, and then complete
 - **THEN** the previous commit stays drawn until the new one is complete, and a frame in flight keeps reading the previous commit
+
+### Requirement: STRM-088 The tile's driver channels are a kind 21 record read through the commit
+The channels of an L tile SHALL be one record of kind 21 (`TileChannels`) per tile, filed under the tile's quadtree id, keyed in the L tile's family, and named by the commit beside the tile.
+
+Verify: A
+Status: active
+Source: ADR 0135 (accepted, owner 2026-12-06), GEN-208, STRM-072, STRM-075, STRM-082
+Detail:
+- payload: `codec (u8, value 1) | tile (u32 LE) | ratio (u32 LE, local cells to a regional cell) | channels version (u32 LE) | key (16 bytes) |` a brotli stream (quality 5, window 22 bits) of three planes, each row as its first byte and the wrapping differences along the row: the deposit code `tile x tile`, then the area and moisture codes `tile / ratio` squared, without a halo;
+- the key is the L tile's key family with the channels' version and the ratio among its parameters, so another code or ratio is another key and never a mix; a change of a code's scale bumps the version;
+- the commit names the records on optional `channels <face> <ti> <tj> <key>` lines at the same commit version: its id hashes them only when it names any, so a commit baked without keeps its text and its id and reads as before, and a build older than this refuses a commit that names them;
+- a record found under another key than the commit names, or damaged, or of another codec, version or tile size, is an error naming what was found and the key; a reader of a tile the commit names no channels for gets none;
+- a smooth read of a regional plane within half a regional cell of a tile's edge reads the neighbouring tile's cells (as STRM-072's depth); a fill plane would be another codec.
+
+#### Scenario: Old and new commits
+- **WHEN** a commit without channel lines and a commit with them are read
+- **THEN** the first reads as before with no channels, the second gives each tile's planes, and a reader made for another spec refuses a record naming both keys
+
