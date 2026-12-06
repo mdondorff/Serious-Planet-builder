@@ -9,7 +9,8 @@ Source: Owner 2026-12-06 (S-Erosion-8 E4, guardrail 2: the region-edge seam meas
 Detail:
 - written before any planet bake; until the stitch exists GEN-214 and GEN-209 describe the cut as a known limit and `docs/status.md` tracks it
 - today a bed or pocket stops at the commit's edge; the bench loses at most 21 cells within 8 cells of a cut, and a bed whose only zone lies across the edge is lost whole (TEST-208)
-- its test is TEST-208's fixture: today the lost cells are measured, after the stitch the fixture baked as two commits equals the one commit
+- its test is TEST-208's fixture (a tier-A test, like GEN-209's and GEN-214's): today the lost cells are measured, after the stitch the fixture baked as two commits equals the one commit
+- a cut at a cube-face edge stays GEN-209's known limit and is settled with the face-seam work (REND-063) before any planet bake
 
 #### Scenario: Two commits across a bed
 - **WHEN** a lake's bed crosses the edge between two commits and the zone lies in only one of them

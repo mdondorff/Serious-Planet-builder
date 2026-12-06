@@ -223,6 +223,6 @@ fn a_cell_set_without_one_tile_loses_only_the_bed_cells_whose_link_to_a_zone_ran
         eprintln!("seam: drop {drop:?}: {lost} bed cells lost, the farthest {far} cells from the absent tile");
         lost_by_drop.push((lost, far));
     }
-    // the measured numbers of the fixture (TEST-208): only the tile west of the zone's row (0, 1) is a link for a few cells
+    // the measured numbers of the fixture (TEST-208): only leaving out tile (0, 1) (ti 0, tj 1: the western tile of the zone's lower row) separates a few cells from every zone
     assert_eq!(lost_by_drop.iter().map(|l| l.0).collect::<Vec<_>>(), vec![0, 0, 5, 0], "lost bed cells per absent tile: {lost_by_drop:?}");
 }
