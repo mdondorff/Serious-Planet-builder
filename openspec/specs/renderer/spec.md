@@ -916,6 +916,11 @@ A lake node's mask sample SHALL be wet where the nearest probe of its footprint 
 Verify: A
 Status: active
 Source: lead 2026-11-29 (S-Erosion-1 side track; owner's E3 run A, frame 32364), REND-058, REND-065; owner 2026-12-06 (S-Erosion-8 E4, option B), REND-072
+Detail:
+- The nearest probe is the one with the least squared offset from the sample, counted in probe steps (an exact integer, so probes mirrored about the sample tie exactly), then the lower face and index.
+- At a coarse node a sample whose own nearest cell is this lake's is its own, with no probe compared.
+- A node whose samples are at most one cell apart SHALL probe the cells within `LAKE_MASK_DILATE_CELLS` of the sample's nearest cell, one cell apart.
+- A wet sample only widens the area the water pass may draw: it still draws water where the lake's level stands above the terrain (REND-065).
 
 #### Scenario: A narrow lake at a coarse node
 - **WHEN** a lake 10 cells wide lies between two samples that are 32 cells apart, and again with samples one cell apart
@@ -928,10 +933,6 @@ Verify: A, C
 Status: active
 Source: Lead 2026-12-03 (E5 follow-up, option D; owner's frames 4604 and 11912), lead 2026-12-05 (the regression of #1818: the lake-level tint cut green land and sand along node edges; owner's frames 55698, 7317, 19035), REND-030, REND-065, CON-07, CON-28
 Detail:
-- The nearest probe is the one with the least squared offset from the sample, counted in probe steps (an exact integer, so probes mirrored about the sample tie exactly), then the lower face and index.
-- At a coarse node a sample whose own nearest cell is this lake's is its own, with no probe compared.
-- A node whose samples are at most one cell apart SHALL probe the cells within `LAKE_MASK_DILATE_CELLS` of the sample's nearest cell, one cell apart.
-- A wet sample only widens the area the water pass may draw: it still draws water where the lake's level stands above the terrain (REND-065).
 - the terrain shader takes `in.height - g.extra.x` (the sea's level) for the shading and the detail of both lighting paths; the water pass's per-node record and the lake mask function are declared in the water module only
 - the tint of ground under a lake's level that the water pass covers shallowly, or not at all, is the sea-level tint (green land stays green where the lake is shallower than the water's transparency); a tint against the lake's own level, continuous at a mask edge, is a separate decision of the owner
 - history: #1818 tinted a lake node's ground against the lake's own level where its mask was wet and gave ground under the sea's level the sea-level height where the mask was dry or the node had no record; that cut the tint along the cells of the mask and the nodes of the plan
