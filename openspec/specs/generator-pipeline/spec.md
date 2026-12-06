@@ -2911,7 +2911,7 @@ Evidence (non-normative):
 
 #### Scenario: B's region front
 - **WHEN** the region front runs on faces of 64 and 2,048 cells a face edge with a climate that varies over the region, at 1 and 3 threads
-- **THEN** the solved surface (against the resident rounds on one thread), the hydrology's counts, the lakes, the channel graph and the segment ids equal the resident pipeline's (`solve_rounds`, `route_rules`, `priority_flood_with`, `hydrology`)
+- **THEN** the solved surface (against the resident rounds on one thread), the hydrology's counts, the lakes, the channel graph and the segment ids equal the resident pipeline's (`solve_rounds_uniform`, `route_rules`, `priority_flood_with`, `hydrology`)
 
 ### Requirement: GEN-193 A region bake has no rivers unless asked for
 A region bake that is not told otherwise SHALL bake with rivers off (`RIVERS_DEFAULT` is false): `bake-region`, `bake_entry` and the editor's ready check take the mode `--rivers on|off` names, off when absent. A regions file names no mode, so its boxes take the default. `--rivers on` SHALL stay a bake of the identity and bytes it had before the flag (GEN-177). No store format changes.

@@ -2298,6 +2298,8 @@ mod tests {
             height_bounds: (-11_000.0, 9_000.0),
             keep_channels: false,
             rivers: true,
+            body: planet_cache::region_bake::BODY_PLANET,
+            sea_level_m: planet_cache::region_bake::DEFAULT_SEA_LEVEL_M,
         };
         let base = |d: planet_core::Vec3| 500.0 - 2400.0 * (d.x - 0.1) + 120.0 * libm::sin(40.0 * d.z);
         let climate = |_: planet_core::Vec3| (1.0e-8, 0.0, 1.0);
@@ -2369,6 +2371,8 @@ mod tests {
             height_bounds: (-11_000.0, 9_000.0),
             keep_channels: false,
             rivers: true,
+            body: planet_cache::region_bake::BODY_PLANET,
+            sea_level_m: planet_cache::region_bake::DEFAULT_SEA_LEVEL_M,
         };
         let base = |d: planet_core::Vec3| 500.0 - 2400.0 * (d.x - 0.1) + 120.0 * libm::sin(40.0 * d.z);
         let climate = |_: planet_core::Vec3| (1.0e-8, 0.0, 1.0);

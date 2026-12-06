@@ -31,8 +31,8 @@ pub const MAX_TILES: u32 = 4;
 pub const MAX_NAME: usize = 40;
 /// The base's identity: the lattice tag of `bake_region` (the example's) with the lattice resolution.
 const LATTICE_TAG: u64 = 0x6c61_7474_6963_6531;
-/// Earth's height span (the base heights plus the profile's largest uplift, GEN-175), as the G-RT fixture bakes it.
-pub const HEIGHT_BOUNDS: (f64, f64) = (-11_000.0, 9_000.0);
+/// The Earth preset's height span (ADR 0108: a named value of the preset, not a law): the base heights plus the profile's largest uplift (GEN-175), as the G-RT fixture bakes it. The region bake takes it from `RegionSpec::height_bounds`.
+pub const EARTH_HEIGHT_BOUNDS: (f64, f64) = (-11_000.0, 9_000.0);
 const SECONDS_PER_YEAR: f64 = 31_557_600.0;
 
 /// The grid a region is baked on: the regional (H1) cells a face edge, the L tile and halo in local cells, the solve margin and rounds, and the base lattice's nodes a face edge.
@@ -167,9 +167,11 @@ fn spec_of(
         res: layout.res,
         base_id: LATTICE_TAG ^ u64::from(layout.res),
         inputs_id,
-        height_bounds: HEIGHT_BOUNDS,
+        height_bounds: EARTH_HEIGHT_BOUNDS,
         keep_channels: false,
         rivers,
+        body: crate::region_bake::BODY_PLANET,
+        sea_level_m: crate::region_bake::DEFAULT_SEA_LEVEL_M,
     }
 }
 
@@ -496,7 +498,7 @@ pub fn bake_entry_progress(
     let seed = ctx.body_seed(BodyId::PLANET).map_err(|e| format!("the definition has no body seed: {e}"))?;
     let radius_m = ctx.body_radius_m(BodyId::PLANET).map_err(|e| format!("the definition has no body radius: {e}"))?;
     let threads = threads.max(1);
-    let spec = entry.region_spec(layout, seed, radius_m, threads, region_inputs_id(def, seed), rivers);
+    let spec = entry.region_spec(layout, seed, radius_m, threads, region_inputs_id(def, seed), rivers).of_definition(def)?;
     spec.check()?;
     let world = GlobalWorld::from_definition(def).map_err(|e| format!("the world of the definition: {e}"))?;
     let inputs = class_inputs(def, seed, threads);

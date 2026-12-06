@@ -76,9 +76,34 @@ pub struct RegionSpec {
     /// Whether the bake burns channels (GEN-177). Off: K7 gets no channels (no trench burn), no channel graph is written; the ocean, the lakes and the basin tables stay. Part of [`RegionSpec::effective_inputs_id`], so a commit
     /// without rivers never reads as one with them.
     pub rivers: bool,
+    /// The body the region is on, the word of its identities (`HydroParams::body`: the ids of lakes and channel segments). The planet's is [`BODY_PLANET`]. Set from the definition by [`RegionSpec::of_definition`]; the definition's hash is in `inputs_id`, and the keyed specs (the basin table's, K7's) carry the value, so it is not a second input of the commit's identity.
+    pub body: u64,
+    /// The sea level in metres of the base's datum: the outlets of the rounds and of H1, the land tests, and K7's sea level. The default is [`DEFAULT_SEA_LEVEL_M`] (0); set from the body's sea by [`RegionSpec::of_definition`].
+    pub sea_level_m: f64,
 }
 
+/// The body id of the planet, `BodyId::PLANET`.
+pub const BODY_PLANET: u64 = 0;
+/// The sea level of a definition that names none (`DEFAULT_SEA_LEVEL_M` of the world definition): the datum of the base.
+pub const DEFAULT_SEA_LEVEL_M: f64 = planet_world_def::DEFAULT_SEA_LEVEL_M;
+
 impl RegionSpec {
+    /// The H1 parameters of the region: the Earth preset's laws (ADR 0108) with the region's body.
+    pub fn hydro_params(&self) -> HydroParams {
+        HydroParams::earth_of_body(self.body)
+    }
+
+    /// The spec with the body and the sea level of `def`'s planet (a bake of another body or sea takes them from its definition, never from a literal). A level that is not a finite number is an error.
+    pub fn of_definition(mut self, def: &planet_world_def::WorldDefinition) -> Result<RegionSpec, String> {
+        let sea = def.sea(planet_world_def::BodyId::PLANET).map_err(|e| format!("the planet's sea: {e:?}"))?;
+        if !sea.level_m.is_finite() {
+            return Err(format!("the planet's sea level {} is not a finite number", sea.level_m));
+        }
+        self.body = u64::from(planet_world_def::BodyId::PLANET.0);
+        self.sea_level_m = sea.level_m;
+        Ok(self)
+    }
+
     /// L tiles (and graph blocks, which are the L tiles: the reader files a block under its L tile's index) a face edge.
     pub fn tiles_per_edge(&self) -> u32 {
         (self.local() / self.tile.max(1)) as u32
@@ -217,7 +242,8 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
     let (ri0, rj0) = (i0 - spec.margin, j0 - spec.margin);
     let (rw, rh) = (i1 + spec.margin - ri0 + 1, j1 + spec.margin - rj0 + 1);
     let n = rw * rh;
-    let face_spec = FaceSpec { face: spec.face, cells: spec.regional, radius_m: spec.radius_m, sea_level: 0.0, seed: spec.seed, halo: 0 };
+    let face_spec =
+        FaceSpec { face: spec.face, cells: spec.regional, radius_m: spec.radius_m, sea_level: spec.sea_level_m, seed: spec.seed, halo: 0 };
     let dir_of = |c: usize| face_spec.halo_direction((ri0 + c % rw) as i64, (rj0 + c / rw) as i64);
     let precision = spec.precision();
 
@@ -231,7 +257,7 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
         rh,
     ));
     precision.check_within_radius(&grid, &zb, |c| grid.global_id(c)).map_err(|e| format!("the base of the region: {e}"))?;
-    let outlet = grid.outlets(&zb, 0.0);
+    let outlet = grid.outlets(&zb, spec.sea_level_m);
     let mut carve = CarveParams {
         steps: 5 * spec.rounds,
         reroute_every: 5,
@@ -281,7 +307,7 @@ pub fn region_front(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync), clim
     let change: Vec<f32> = zs.iter().zip(zb).map(|(s, b)| (s - b) as f32).collect();
     let regional_field = RegionField::new(spec.face, spec.regional, (ri0 as i64, rj0 as i64), rw, rh, change);
     let (mut weight, mut runoff, mut evap) = (vec![1.0f32; n], vec![0.0f32; n], vec![0.0f32; n]);
-    for c in (0..n).filter(|&c| zs[c] > 0.0) {
+    for c in (0..n).filter(|&c| zs[c] > spec.sea_level_m) {
         let (ro, ev, w) = climate(dir_of(c));
         runoff[c] = ro as f32;
         evap[c] = ev as f32;
@@ -302,7 +328,7 @@ pub fn region_front(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync), clim
     );
     drop(weight);
     let (mut routing, filled) = (route.routing, route.filled);
-    let params = HydroParams::default();
+    let params = spec.hydro_params();
     let initiated = initiation_bits(&routing, &params);
     routing.area = Vec::new();
     let hydro = hydrology_initiated(grid, zs, &filled, &routing, outlet, Some(&runoff), Some(&evap), &initiated, &params);
@@ -356,7 +382,7 @@ pub fn bake_region_progress(
     spec.check()?;
     // The K7 of the commit is the standard one: a world whose flood epsilon is not the profile's cannot be committed yet (the commit spec records no epsilon), and it is refused before any work is done.
     let precision = spec.precision();
-    let k7_epsilon = K7Params::standard(spec.seed, 0.0).pass2.carve.epsilon;
+    let k7_epsilon = K7Params::standard(spec.seed, spec.sea_level_m).pass2.carve.epsilon;
     if precision.epsilon_w != k7_epsilon {
         return Err(format!(
             "the world's height radius is R = {} m, which gives it the flood epsilon {} m, not the K7 epsilon {} m the commit spec describes (GEN-175): the commit spec records no flood epsilon, so a commit of such a world could not be read back with the keys it was made under: a format question for the owner (CON-10, decided with the ADR 0117 schema)",
@@ -370,7 +396,7 @@ pub fn bake_region_progress(
 
     let local = spec.local();
     let basin = BasinSpec {
-        hydro: HydroParams::default(),
+        hydro: spec.hydro_params(),
         tile_cells: spec.tile as u32,
         tiles_per_edge: spec.tiles_per_edge(),
         base_id: spec.base_id,
@@ -378,7 +404,7 @@ pub fn bake_region_progress(
     };
     let l_spec = LTileSpec {
         grid: TileGrid { cells: local, tile: spec.tile, halo: spec.halo, radius_m: spec.radius_m },
-        k7: K7Params::standard(spec.seed, 0.0),
+        k7: K7Params::standard(spec.seed, spec.sea_level_m),
         base_id: spec.base_id,
         inputs_id: spec.effective_inputs_id(),
     };
@@ -394,7 +420,7 @@ pub fn bake_region_progress(
     // The tiles with land: sea-only tiles are not baked (K7 on one is minutes for nothing).
     let tile_grid = l_spec.grid;
     let surface = |d: Vec3| base(d) + regional(d);
-    let tiles: Vec<TileId> = spec.tiles().into_iter().filter(|&id| tile_has_land(&tile_grid, id, &surface, 0.0, 8)).collect();
+    let tiles: Vec<TileId> = spec.tiles().into_iter().filter(|&id| tile_has_land(&tile_grid, id, &surface, spec.sea_level_m, 8)).collect();
     if tiles.is_empty() {
         return Err("the region holds no land tile".into());
     }
@@ -509,8 +535,8 @@ fn k7_layout(spec: &RegionSpec, front: &RegionFront, base: &(dyn Fn(Vec3) -> f64
     let grid = TileGrid { cells: spec.local(), tile: spec.tile, halo: spec.halo, radius_m: spec.radius_m };
     let regional = |d: Vec3| front.regional_field.at(d);
     let surface = |d: Vec3| base(d) + regional(d);
-    let k7 = K7Params::standard(spec.seed, 0.0);
-    let ids: Vec<TileId> = spec.tiles().into_iter().filter(|&id| tile_has_land(&grid, id, &surface, 0.0, 8)).collect();
+    let k7 = K7Params::standard(spec.seed, spec.sea_level_m);
+    let ids: Vec<TileId> = spec.tiles().into_iter().filter(|&id| tile_has_land(&grid, id, &surface, spec.sea_level_m, 8)).collect();
     for &id in &ids {
         let (t, h, wn) = (spec.tile as i64, spec.halo as i64, grid.window());
         let (i0, j0) = (i64::from(id.ti) * t - h, i64::from(id.tj) * t - h);
@@ -599,6 +625,8 @@ fn fixture_spec(threads: usize) -> RegionSpec {
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
         rivers: true,
+        body: BODY_PLANET,
+        sea_level_m: DEFAULT_SEA_LEVEL_M,
     }
 }
 

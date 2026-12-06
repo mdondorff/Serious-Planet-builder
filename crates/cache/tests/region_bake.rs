@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::l_writer::{world, Dir};
 use planet_cache::pack::TileStore;
-use planet_cache::region_bake::{bake_region, RegionSpec, LOCAL_PER_REGIONAL};
+use planet_cache::region_bake::{bake_region, region_front, RegionSpec, LOCAL_PER_REGIONAL};
 use planet_cache::river_read::RiverReader;
 use planet_core::{Face, Vec3};
 
@@ -31,6 +31,8 @@ fn spec(threads: usize) -> RegionSpec {
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: true,
         rivers: true,
+        body: planet_cache::region_bake::BODY_PLANET,
+        sea_level_m: planet_cache::region_bake::DEFAULT_SEA_LEVEL_M,
     }
 }
 
@@ -177,6 +179,8 @@ fn the_production_constants_of_the_example_pass_the_checks_and_tiles_of_1024_do_
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
         rivers: true,
+        body: planet_cache::region_bake::BODY_PLANET,
+        sea_level_m: planet_cache::region_bake::DEFAULT_SEA_LEVEL_M,
     };
     prod.check().expect("the example's defaults are a bakeable spec");
     assert_eq!(prod.tiles_per_edge(), 128);
@@ -299,7 +303,7 @@ fn the_region_front_on_the_lean_paths_is_the_resident_pipeline() {
     use planet_generators::bake::flood::priority_flood_with;
     use planet_generators::bake::hydro::{hydrology, HydroParams};
     use planet_generators::bake::lakes::lakes_from_hydro;
-    use planet_generators::bake::round::solve_rounds;
+    use planet_generators::bake::round::solve_rounds_uniform;
     use planet_generators::bake::route::{route_rules, RoundRules};
     // the fixture's 64 cells a face edge (cells of about 24,000 km², every one above the channel initiation) and a finer face of 2,048 cells a face edge (about 24 km² a cell, so the
     // initiation decides which cells are channel)
@@ -321,7 +325,7 @@ fn the_region_front_on_the_lean_paths_is_the_resident_pipeline() {
         s.precision.apply(&mut carve);
         let mut zs = s.zb.clone();
         // the reference on one thread: the lean paths at any thread count give its bits (CON-14)
-        solve_rounds(&s.grid, &mut zs, &s.outlet, &carve, sp.rounds, &1usize, s.stream);
+        solve_rounds_uniform(&s.grid, &mut zs, &s.outlet, &carve, sp.rounds, &1usize, s.stream);
         let differ = zs.iter().zip(&s.zs).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
         assert_eq!(
             differ, 0,
@@ -503,4 +507,37 @@ fn the_rim_read_of_a_baked_commit_with_a_channel_graph_builds_its_channel_reach_
         let r = commit_rims(&lakes, &base, s.face, &tiles, LOCAL_PER_REGIONAL as i64).expect("the rim read");
         assert_eq!((r.under_on_channel(), r.violations.len()), (0, 0), "rivers {rivers}: {r:?}");
     }
+}
+
+// spec: GEN-177, TEST-198
+#[test]
+fn the_region_takes_its_sea_level_and_its_body_from_its_spec_and_from_the_definition() {
+    use planet_world_def::{BodyId, SeaParams, WorldDefinition};
+    // The definition's sea and body reach the spec (not a literal at the sites of the bake).
+    let mut def = WorldDefinition::single_planet(R, 3);
+    let plain = spec(2).of_definition(&def).expect("a default definition");
+    assert_eq!((plain.body, plain.sea_level_m), (0, 0.0), "the planet's body id and the datum are the defaults");
+    let sea = SeaParams { level_m: 120.0, ..def.sea(BodyId::PLANET).unwrap() };
+    def.set_sea(BodyId::PLANET, &sea);
+    let high = spec(2).of_definition(&def).expect("a definition with a sea at 120 m");
+    assert_eq!(high.sea_level_m, 120.0);
+    // A sea level moves K7's sea level (the commit's spec) and the land the region bakes: the same base under another sea is another commit.
+    let w = world();
+    let (d0, d1) = (Dir::new("sea-0"), Dir::new("sea-1"));
+    let (c0, r0) = bake_region(&w, &spec(2), &base, &climate, d0.path()).expect("sea at 0");
+    let (c1, r1) = bake_region(&w, &RegionSpec { sea_level_m: 150.0, ..spec(2) }, &base, &climate, d1.path()).expect("sea at 150 m");
+    assert_eq!(c0.spec.sea_level_m, 0.0);
+    assert_eq!(c1.spec.sea_level_m, 150.0, "K7's sea level is the spec's");
+    assert_ne!(c0.id, c1.id, "another sea is another commit");
+    assert!(
+        r1.tiles <= r0.tiles && (r1.lakes != r0.lakes || r1.tiles != r0.tiles || r1.channel_cells != r0.channel_cells),
+        "the hydrology and the land tiles read the sea level: {r0:?} against {r1:?}"
+    );
+    // The body's word is the spec's: the ids of lakes and of channel segments of another body differ.
+    let (a, b) =
+        (region_front(&spec(2), &base, &climate).unwrap(), region_front(&RegionSpec { body: 7, ..spec(2) }, &base, &climate).unwrap());
+    assert!(!a.lakes.lakes.is_empty() && a.lakes.lakes.len() == b.lakes.lakes.len(), "the fixture has lakes");
+    assert!(a.lakes.lakes.iter().zip(&b.lakes.lakes).all(|(x, y)| x.id != y.id), "another body, other lake ids");
+    assert_eq!(spec(2).hydro_params().body, 0);
+    assert_eq!(RegionSpec { body: 7, ..spec(2) }.hydro_params().body, 7);
 }

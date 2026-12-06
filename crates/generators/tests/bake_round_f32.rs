@@ -4,7 +4,7 @@
 //! the near-degenerate fixtures (flats, shallow pits, narrow channels, spill levels, low gradients) solve to f32-representable heights and drain. Small grids; no store read.
 
 use planet_generators::bake::carve::{carve, narrow_f32, CarveParams};
-use planet_generators::bake::round::{solve_rounds, solve_rounds_memo, Drivers, RoundCache};
+use planet_generators::bake::round::{solve_rounds_memo, solve_rounds_uniform, Drivers, RoundCache};
 use planet_generators::bake::route::{jitter, route_rules, RoundRules, NONE};
 use planet_generators::bake::Grid;
 
@@ -80,7 +80,7 @@ fn the_f32_round_solver_is_the_whole_region_carve_on_any_thread_count_and_leaves
         assert!(want.iter().all(|&v| v == f64::from(v as f32)), "{class}: the carve leaves f32-representable heights");
         for threads in [1usize, 3, 8] {
             let mut got = z0.clone();
-            solve_rounds(&g, &mut got, &outlet, &p, 4, &threads, 3);
+            solve_rounds_uniform(&g, &mut got, &outlet, &p, 4, &threads, 3);
             let differ = got.iter().zip(&want).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
             assert_eq!(differ, 0, "G-ROUND f32: {differ} cells differ ({class}, {threads} threads)");
         }
@@ -109,7 +109,7 @@ fn the_memoised_f32_solve_is_the_fresh_solve_and_a_changed_flag_is_not_a_cache_h
     let outlet = g.outlets(&z0, 0.0);
     let (pf, pd) = (params(3, true), params(3, false));
     let mut fresh = z0.clone();
-    solve_rounds(&g, &mut fresh, &outlet, &pf, 3, &1usize, 3);
+    solve_rounds_uniform(&g, &mut fresh, &outlet, &pf, 3, &1usize, 3);
     let mut cache = RoundCache::default();
     for _ in 0..2 {
         let mut z = z0.clone();
@@ -118,7 +118,7 @@ fn the_memoised_f32_solve_is_the_fresh_solve_and_a_changed_flag_is_not_a_cache_h
     }
     // the same cache, the flag off: the f64 solve, not the f32 one
     let mut f64fresh = z0.clone();
-    solve_rounds(&g, &mut f64fresh, &outlet, &pd, 3, &1usize, 3);
+    solve_rounds_uniform(&g, &mut f64fresh, &outlet, &pd, 3, &1usize, 3);
     let mut z = z0.clone();
     solve_rounds_memo(&g, &mut z, &outlet, &pd, 3, &1usize, 3, &Drivers::default(), 16, &mut cache);
     assert!(z.iter().zip(&f64fresh).all(|(a, b)| a.to_bits() == b.to_bits()), "a cache filled by an f32 solve gives the f64 solve's bits");

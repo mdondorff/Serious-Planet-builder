@@ -3,7 +3,7 @@
 
 use planet_generators::bake::carve::{carve, CarveParams};
 use planet_generators::bake::metric::Metric;
-use planet_generators::bake::round::{catchment_round, cut, gather, solve_rounds};
+use planet_generators::bake::round::{catchment_round, cut, gather_uniform, solve_rounds_uniform};
 use planet_generators::bake::route::{route_rules, RoundRules};
 use planet_generators::bake::Grid;
 
@@ -71,7 +71,7 @@ fn the_round_solver_is_the_whole_region_carve_on_any_thread_count() {
                 }
                 for threads in [1usize, 3, 8] {
                     let mut got = z0.clone();
-                    let rep = solve_rounds(&g, &mut got, &outlet, &p, 4, &threads, 3);
+                    let rep = solve_rounds_uniform(&g, &mut got, &outlet, &p, 4, &threads, 3);
                     assert_eq!(rep.rounds.len(), 4);
                     let differ = got.iter().zip(&want).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
                     assert_eq!(differ, 0, "G-ROUND: {differ} cells differ ({name}, {vname}, terraced {terraced}, {threads} threads)");
@@ -87,7 +87,7 @@ fn a_catchment_round_reads_only_its_key_inputs() {
     for (name, g) in grids() {
         let z0 = terrain(5, true);
         let outlet = g.outlets(&z0, 0.0);
-        // Parameters other than the defaults: the uplift of a step is read from the carve parameters given to `gather`.
+        // Parameters other than the defaults: the uplift of a step is read from the carve parameters given to `gather_uniform`.
         let p = CarveParams { u_over_k: 7.0, k_dt: 0.03, ..params(1) };
         let r = route_rules(&g, &z0, &outlet, p.epsilon, 5, 0.0, None, RoundRules::ROUND);
         let cuts = cut(&r);
@@ -102,10 +102,10 @@ fn a_catchment_round_reads_only_its_key_inputs() {
             let mut own = vec![false; z0.len()];
             cuts.members[k].iter().for_each(|&c| own[c as usize] = true);
             let poisoned: Vec<f64> = z0.iter().enumerate().map(|(c, &v)| if own[c] { v } else { v * -7.5 + 1234.5 }).collect();
-            let mut inp = gather(&g, &poisoned, &outlet, &r, &cuts, &taper, &p, k);
+            let mut inp = gather_uniform(&g, &poisoned, &outlet, &r, &cuts, &taper, &p, k);
             assert_eq!(
                 inp,
-                gather(&g, &z0, &outlet, &r, &cuts, &taper, &p, k),
+                gather_uniform(&g, &z0, &outlet, &r, &cuts, &taper, &p, k),
                 "the inputs of catchment {k} hold nothing outside its members ({name})"
             );
             catchment_round(&mut inp, &p, 5);

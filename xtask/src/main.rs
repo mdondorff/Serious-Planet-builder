@@ -34,6 +34,8 @@ mod retired;
 mod retiredids;
 mod rivergate;
 mod scratch;
+#[cfg(test)]
+mod silentdefault;
 mod speclint;
 mod sprintfile;
 mod sprintlint;

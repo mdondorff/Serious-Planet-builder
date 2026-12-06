@@ -2,7 +2,7 @@
 //! routing and the rounds. Small cubes; no store read.
 
 use planet_generators::bake::carve::CarveParams;
-use planet_generators::bake::round::solve_rounds;
+use planet_generators::bake::round::solve_rounds_uniform;
 use planet_generators::bake::route::{route_rules, RoundRules, NONE};
 use planet_generators::bake::Grid;
 
@@ -67,8 +67,8 @@ fn a_compact_landmass_is_the_masked_cube_bit_for_bit() {
     }
     let params = CarveParams { steps: 10, reroute_every: 5, round_rules: RoundRules::ROUND, ..CarveParams::default() };
     let (mut zm, mut zc) = (z_all.clone(), z.clone());
-    solve_rounds(&masked, &mut zm, &outlet_masked, &params, 2, &3usize, 5);
-    solve_rounds(&compact, &mut zc, &outlet, &params, 2, &3usize, 5);
+    solve_rounds_uniform(&masked, &mut zm, &outlet_masked, &params, 2, &3usize, 5);
+    solve_rounds_uniform(&compact, &mut zc, &outlet, &params, 2, &3usize, 5);
     for (p, &g) in ids.iter().enumerate() {
         assert_eq!(zc[p].to_bits(), zm[g].to_bits(), "the rounds at {g}");
     }
@@ -189,7 +189,7 @@ fn the_partitioned_route_on_a_compact_landmass_is_the_resident_route_and_the_mas
     // The memoised rounds on the compact grid are the rounds without a cache, and a second solve of the same surface floods nothing.
     let params = CarveParams { steps: 10, reroute_every: 5, round_rules: RoundRules::ROUND, ..CarveParams::default() };
     let mut plain = z.clone();
-    solve_rounds(&compact, &mut plain, &outlet, &params, 2, &3usize, 5);
+    solve_rounds_uniform(&compact, &mut plain, &outlet, &params, 2, &3usize, 5);
     let mut cache = RoundCache::default();
     let mut memo = z.clone();
     solve_rounds_memo(&compact, &mut memo, &outlet, &params, 2, &3usize, 5, &Drivers::default(), 8, &mut cache);
@@ -338,7 +338,7 @@ fn thermal_on_a_cube_grid_keeps_the_volume_and_is_the_masked_cube_on_a_compact_o
 // spec: GEN-151
 #[test]
 fn the_sediment_pass_on_a_compact_landmass_after_the_rounds_conserves_and_is_the_masked_cube() {
-    use planet_generators::bake::round::solve_rounds;
+    use planet_generators::bake::round::solve_rounds_uniform;
     use planet_generators::bake::sediment::sediment_pass;
     use planet_generators::bake::tile::Pass2Params;
     let n = 24;
@@ -362,8 +362,8 @@ fn the_sediment_pass_on_a_compact_landmass_after_the_rounds_conserves_and_is_the
     let outlet_m: Vec<bool> = (0..active.len()).map(|g| active[g] && z_all[g] <= 0.0).collect();
     let rounds = CarveParams { steps: 10, reroute_every: 5, round_rules: RoundRules::ROUND, ..CarveParams::default() };
     let (mut zc, mut zm) = (z0.clone(), z_all.clone());
-    solve_rounds(&compact, &mut zc, &outlet, &rounds, 2, &3usize, 5);
-    solve_rounds(&masked, &mut zm, &outlet_m, &rounds, 2, &3usize, 5);
+    solve_rounds_uniform(&compact, &mut zc, &outlet, &rounds, 2, &3usize, 5);
+    solve_rounds_uniform(&masked, &mut zm, &outlet_m, &rounds, 2, &3usize, 5);
     let (start_c, start_m) = (z0.clone(), z_all.clone());
     let mut q = Pass2Params::standard(5, 0.0);
     q.carve.breach_max_m = CarveParams::default().breach_max_m;
@@ -425,7 +425,7 @@ fn the_breach_alone_lowers_a_ridge_to_the_spill_and_nothing_on_a_surface_without
 // spec: GEN-152
 #[test]
 fn the_deposition_balances_per_catchment_and_per_round_on_a_compact_landmass() {
-    use planet_generators::bake::round::solve_rounds;
+    use planet_generators::bake::round::solve_rounds_uniform;
     use planet_generators::bake::sediment::catchment_balance;
     use planet_generators::bake::tile::Pass2Params;
     let n = 24;
@@ -454,14 +454,14 @@ fn the_deposition_balances_per_catchment_and_per_round_on_a_compact_landmass() {
         let p = CarveParams { steps: 5 * rounds, reroute_every: 5, round_rules: RoundRules::ROUND, ..CarveParams::default() };
         let prev = CarveParams { steps: 5 * (rounds - 1).max(1), ..p };
         let (mut zr, mut zp) = (z0.clone(), z0.clone());
-        solve_rounds(&compact, &mut zr, &outlet, &p, rounds, &3usize, 5);
+        solve_rounds_uniform(&compact, &mut zr, &outlet, &p, rounds, &3usize, 5);
         if rounds > 1 {
-            solve_rounds(&compact, &mut zp, &outlet, &prev, rounds - 1, &3usize, 5);
+            solve_rounds_uniform(&compact, &mut zp, &outlet, &prev, rounds - 1, &3usize, 5);
         }
         let (mut zm, mut zpm) = (z_all.clone(), z_all.clone());
-        solve_rounds(&masked, &mut zm, &outlet_m, &p, rounds, &1usize, 5);
+        solve_rounds_uniform(&masked, &mut zm, &outlet_m, &p, rounds, &1usize, 5);
         if rounds > 1 {
-            solve_rounds(&masked, &mut zpm, &outlet_m, &prev, rounds - 1, &1usize, 5);
+            solve_rounds_uniform(&masked, &mut zpm, &outlet_m, &prev, rounds - 1, &1usize, 5);
         }
         let b = catchment_balance(&compact, &mut zr, &zp, &q);
         let bm = catchment_balance(&masked, &mut zm, &zpm, &q);
@@ -558,7 +558,7 @@ fn the_phase_plan_is_the_steps_in_order_releases_what_it_should_and_does_not_mov
 
     // The steps by hand, in order: the rounds, H1 on that surface, the sediment pass against the pre-carve surface.
     let mut z = z0.clone();
-    solve_rounds(&grid, &mut z, &outlet, &params.carve, 2, &3usize, 5);
+    solve_rounds_uniform(&grid, &mut z, &outlet, &params.carve, 2, &3usize, 5);
     let z_rounds = z.clone();
     let (mut weight, mut runoff, mut evap) = (vec![1.0f32; z.len()], vec![0.0f32; z.len()], vec![0.0f32; z.len()]);
     for p in 0..z.len() {
@@ -614,7 +614,7 @@ fn the_phase_plan_is_the_steps_in_order_releases_what_it_should_and_does_not_mov
 // spec: GEN-155
 #[test]
 fn the_sediment_balance_is_the_same_under_every_partition_the_pass_has_and_no_load_is_lost_or_counted_twice() {
-    use planet_generators::bake::round::solve_rounds;
+    use planet_generators::bake::round::solve_rounds_uniform;
     use planet_generators::bake::sediment::{catchment_terms, sediment_pass};
     use planet_generators::bake::tile::Pass2Params;
     let n = 64; // about 9,800 cap cells: three pieces of the thermal step's 4,096
@@ -640,8 +640,8 @@ fn the_sediment_balance_is_the_same_under_every_partition_the_pass_has_and_no_lo
     q.carve.breach_max_m = CarveParams::default().breach_max_m;
     let p = CarveParams { steps: 10, reroute_every: 5, round_rules: RoundRules::ROUND, ..CarveParams::default() };
     let (mut zr, mut zm) = (z0.clone(), z_all.clone());
-    solve_rounds(&compact, &mut zr, &outlet, &p, 2, &3usize, 5);
-    solve_rounds(&masked, &mut zm, &outlet_m, &p, 2, &3usize, 5);
+    solve_rounds_uniform(&compact, &mut zr, &outlet, &p, 2, &3usize, 5);
+    solve_rounds_uniform(&masked, &mut zm, &outlet_m, &p, 2, &3usize, 5);
     let bits_of = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
 
     // Partition 1, the representation (the cell order is the same, the ranks follow the cube id): the compact grid and the masked cube give the same catchments (keyed by the cube id of the outlet), the same terms bit for bit and the same heights.
