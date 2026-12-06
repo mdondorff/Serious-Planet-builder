@@ -455,13 +455,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// `sprint-good.md` shifted into a non-overdue year so wall-clock `today` never triggers the overdue rule and masks firewall errors.
+    fn active_sprint_fixture() -> String {
+        include_str!("fixtures/sprint-good.md").replace("2026-", "2099-")
+    }
+
     // spec: BUILD-075, TEST-162
     #[test]
     fn all_problems_are_listed_together_and_the_active_sprints_firewall_runs_on_the_pr() {
         let d = std::env::temp_dir().join(format!("xtask-prbody-fw-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("docs/milestones")).unwrap();
-        std::fs::write(d.join("docs/milestones/S-Test.md"), include_str!("fixtures/sprint-good.md")).unwrap();
+        std::fs::write(d.join("docs/milestones/S-Test.md"), active_sprint_fixture()).unwrap();
         let commits = paths(&[B, A]);
         let none = |_: &str| None;
         // not past `Closes by` problems only (the fixture's date is fixed; `today` is not)
@@ -500,7 +505,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("xtask-prbody-ag2-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("docs/milestones")).unwrap();
-        std::fs::write(d.join("docs/milestones/S-Test.md"), include_str!("fixtures/sprint-good.md")).unwrap();
+        std::fs::write(d.join("docs/milestones/S-Test.md"), active_sprint_fixture()).unwrap();
         let commits = paths(&[B, A]);
         let none = |_: &str| None;
         let live = |v: Vec<String>| v.into_iter().filter(|e| !e.contains("overdue")).collect::<Vec<_>>();
