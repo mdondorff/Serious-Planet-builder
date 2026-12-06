@@ -92,21 +92,33 @@ fn every_tile_of_a_region_bake_has_a_channel_record_the_commit_names_and_the_pla
     assert!(deposited_cells > 0, "K7's sweep put material somewhere on the fixture");
 }
 
-// spec: GEN-208, STRM-088, TEST-197
+// spec: GEN-208, GEN-182, STRM-088, TEST-197
 #[test]
-fn the_planes_are_the_same_bytes_on_one_and_eight_threads() {
-    let (w1, w8) = (world(), world());
-    let (d1, d8) = (Dir::new("channels-t1"), Dir::new("channels-t8"));
-    let (c1, _) = bake_region(&w1, &spec(1), &base, &climate, d1.path()).expect("one thread");
-    let (c8, _) = bake_region(&w8, &spec(8), &base, &climate, d8.path()).expect("eight threads");
-    assert_eq!(c1.channels, c8.channels, "the channel records are under the same keys");
-    let (s1, s8) = (TileStore::open(d1.path(), w1.params()).unwrap(), TileStore::open(d8.path(), w8.params()).unwrap());
-    let l = c1.spec.l_spec();
-    for (&(f, ti, tj), &key) in &c1.channels {
-        let id = TileId { face: Face(f), ti, tj };
-        let a = planet_cache::tile_channels::load_tile_channels_keyed(&s1, &l, id, key).unwrap().unwrap();
-        let b = planet_cache::tile_channels::load_tile_channels_keyed(&s8, &l, id, key).unwrap().unwrap();
-        assert_eq!(a, b, "tile {ti}/{tj}: the planes differ between thread counts");
+fn the_planes_are_the_same_bytes_on_one_two_and_eight_threads_and_on_a_second_run_of_one_l_layout() {
+    // The owner's gate (2026-12-06): on one L layout the deposit is bit-exact across thread counts and schedules (GEN-182, CON-14); the regional planes are the region's own and do not depend on the L tiling
+    // (the next test). A second run at the same count is another schedule of the same work.
+    let runs: Vec<(usize, &str)> = vec![(1, "channels-t1"), (2, "channels-t2"), (8, "channels-t8"), (8, "channels-t8b")];
+    let mut baked = Vec::new();
+    for (threads, name) in runs {
+        let w = world();
+        let d = Dir::new(name);
+        let (c, _) = bake_region(&w, &spec(threads), &base, &climate, d.path()).unwrap_or_else(|e| panic!("{threads} threads: {e}"));
+        baked.push((threads, w, d, c));
+    }
+    let first = &baked[0];
+    let l = first.3.spec.l_spec();
+    let store0 = TileStore::open(first.2.path(), first.1.params()).unwrap();
+    for (threads, w, d, c) in &baked[1..] {
+        assert_eq!(c.channels, first.3.channels, "{threads} threads: the channel records are under the same keys");
+        assert_eq!(c.id, first.3.id, "{threads} threads: the same commit");
+        let store = TileStore::open(d.path(), w.params()).unwrap();
+        for (&(f, ti, tj), &key) in &first.3.channels {
+            let id = TileId { face: Face(f), ti, tj };
+            let a = planet_cache::tile_channels::load_tile_channels_keyed(&store0, &l, id, key).unwrap().unwrap();
+            let b = planet_cache::tile_channels::load_tile_channels_keyed(&store, &l, id, key).unwrap().unwrap();
+            assert_eq!(a.deposit, b.deposit, "{threads} threads, tile {ti}/{tj}: the deposit plane differs");
+            assert_eq!(a, b, "{threads} threads, tile {ti}/{tj}: the planes differ");
+        }
     }
 }
 
