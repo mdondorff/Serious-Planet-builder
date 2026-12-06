@@ -1,6 +1,6 @@
 # 0136 The region writer runs K7 on every tile first, and the lake mask reads the stored surface of the whole tile set
-Status: proposed (drafted by the crusader lane, 2026-12-07); extends 0119 (no point changed)
-Date: 2026-12-07
+Status: proposed (drafted by the crusader lane, 2026-12-06); extends 0119 (no point changed)
+Date: 2026-12-06
 Source: S-Erosion-8 E4 (the numerics review of 2026-12-06: the bowl was not a function of the stored data, CON-30); ADR 0119 (K7's tile grid and halo), ADR 0115 point 7 (the world build's own memory budget); GEN-209, GEN-210, GEN-167; BUDG-016
 
 ## Context
