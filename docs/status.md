@@ -8,16 +8,16 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-05)
-S-Erosion-7 closed 2026-12-05 (owner; `docs/archive/S-Erosion-7/`, the report there): E1 done (#1822, #1842, #1851, #1853), E2 parked, E3 done (#1826), E4 done (#1823, #1832), E5 parked; the #1818 shore regression fixed (#1843). S-Erosion-8 is open (owner, 2026-12-05): `docs/milestones/S-Erosion-8.md`.
+## Queue (2026-12-06)
+S-Erosion-8 closed 2026-12-06 (owner; `docs/archive/S-Erosion-8/`, the report there): E1 done (#1865), E2 done (#1862, #1872), E3 done (#1866, #1877), E4 done (#1863, #1879), E5 parked (#1869). S-Erosion-9 is open (owner, 2026-12-06): `docs/milestones/S-Erosion-9.md`.
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | attribute hills' -41 % (SPIKE-153), then the drivers with one global calibration constant, the arid-against-humid test | spikes |
-| E2 | the driver channels (D2) from the region bake; bytes per cell against the 40 GB budget | explorer |
-| E3 | one bake path, after E2 | explorer after E2 |
-| E4 | bowls without holes in the bake (23074, 34611; dry inland `z <= 0` cells) | crusader |
-| E5 | the halo profile, then same-bits cuts to <= +7.5 s | crusader after E4 |
+| E1 | the base's C1 read without overshoot at steps (tangent cap) and the smooth land floor (D1); one bench re-bake with E2 | explorer |
+| E2 | K5's taper matrix (60/20/10/5 m) against D1 and D2; the overshoot and valley steps reported | explorer with E1 |
+| E3 | lake levels against fine sills (6 spill squares, 10 coast lake pairs); the compact grid's spill id | crusader after E2 and E5 |
+| E4 | prototype: K7's east-west ribs (TEST-182's rib share, D3) | spikes |
+| E5 | ADR 0136 revised (R1-R4), the bed seam measured; the stitch as a requirement | crusader first |
 
 ## Tracked
 - **Bed and pocket stitch across commit edges before any planet bake** (crusader S-Erosion-9 E5, owner guardrail 2026-12-06; GEN-218, TEST-208, ADR 0136 point 7): a bed or pocket stops at a commit's edge; the bench loses at most 21 cells within 8 cells of a cut, a bed whose only zone lies across the edge is lost whole (`lanes/digest/sprints/S-Erosion-9/e5-bed-seam.md`). The planet bake's change writes the stitch.
@@ -34,8 +34,8 @@ S-Erosion-7 closed 2026-12-05 (owner; `docs/archive/S-Erosion-7/`, the report th
 - **Rock K residual** (#1216, seed 14 face 2): mountain 3 km relief p50 483 against 534 m (the band edge is 2/3 of it), elevation p50 +170-225 m from the K spread (f/(1+f) is concave), not the K mean; tune in the preview round. The carve adds about 1.55 GB at 12,288 cells: measure the peak against 8 GB (CON-21) on the next pass-1 run.
 - **CI flake `gpu_stream_perf` lit-scene smoke** (2026-11-10): 240 s limit hit on Windows WARP C 6 times (11-06 to 11-17; the 5th at 254 s on #1472, the 6th at 258 s on #1582), each further one adds to the count, no limit change; times 130-240 s since the step at a600c56b (ground-detail-patch): slowness fits. TEST-106 adds times and phase marks: read them next time.
 - **Flake: a 0xc0000005 abort in `planet tests::the_erosion_options_are_viewer_options...`** (2026-11-26, crusader #1667's runs): seen once; it passed in every other run. On a recurrence, keep the full output.
-- **Look item: piedmont stepped white shore and faint square grid over deep water** (E1 look-review row 3, `lanes/digest/look-S-Erosion-8-E1/`, crop-2; owner 2026-12-06: tracked, not dropped). Check against E4 B's render-mask dilation (#1879) on the same pose; attribute what remains (water pass, bowl edge). Crusader after #1879.
-- **Look item: long straight thin line across the hills plateau** (E1 look-review row 4, hills-low2, crop-3; on main too; owner 2026-12-06: tracked). Attribute (region, tile or face edge, base lattice). Spikes.
+- **Look item: piedmont stepped white shore and faint square grid over deep water** (E1 look-review row 3, `lanes/digest/look-S-Erosion-8-E1/`, crop-2; owner 2026-12-06: tracked, not dropped). E4 B does not clear it (crusader, `lanes/digest/sprints/S-Erosion-8-e4e/row3/`): the white line is the foam band at the water/ground intersection, stepping with the surface (K7's ribs, S-Erosion-9 E4); the deep-water grid is independent of mask, bed and dilation (candidate: the water mesh with wave lighting): a render look item, unassigned.
+- **Look item: long straight thin line across the hills plateau** (E1 look-review row 4, hills-low2, crop-3; on main too; owner 2026-12-06: tracked). Attributed (spikes, `lanes/digest/look-S-Erosion-8-E1/item4-region-edge.md`): the hills bench commit's east edge (L about +22 m, B alone outside); absent in a planet-wide bake; region seams are S-Erosion-9 E5.
 - **Near-limit `planet-generators classes::the_mask_has_no_jump_where_the_nearest_or_the_second_plate_changes`** (2026-12-06, explorer E3): 180 s kill in the full parallel test-fast run, 20 s alone; prepush stops at the first failure, so lanes rerun test fast with `--no-fail-fast` as their evidence. A BUILD item (retry a known near-limit test once, or a longer limit for it) is due. Each further hit adds to the count.
 - **Near-limit `water_cut::the_exact_minimum_cuts_a_node_at_its_bound`** (planet-frame, 2026-11-27, spikes #1684): 180 s timeout hit in two full-thread local prepushes; 3 s alone, 9.8 s at 10 test threads. Each further hit adds to the count, with no limit change.
 - **Flake `gpu_lit_stream_flicker`** (2026-11-24): the 300 s settle limit was hit three times in local prepushes under three lanes' load (crusader #195; spikes #1674, 2026-11-27; crusader change/lake-mask-node, 2026-11-29, 301 s). It passed on the reruns. Each further hit adds to the count, with no limit change.

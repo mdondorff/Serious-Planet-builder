@@ -1,1 +1,0 @@
-- 2026-12-06 Added read-only conformance audit `docs/design/adr-a3-earth-audit.md` (`ADR 0001..0134` vs `docs/adr/README.md` / `ADR 0078`, `A3` drift register, and post-`#1222` `ADR 0108` Earth-literal delta + `BasePreset` lifting checklist at `7dc8187a`) and indexed it in `docs/README.md`.
