@@ -927,7 +927,7 @@ fn a_floor_binds_only_where_k7s_result_is_under_it_and_no_floor_or_a_low_floor_i
     assert!(checked > 10, "the second window holds part of the rim ({checked})");
 }
 
-// spec: GEN-208
+// spec: GEN-208, TEST-197
 #[test]
 fn the_deposited_depth_of_the_core_is_a_rise_over_the_carved_surface_zero_where_nothing_settled_and_thread_independent() {
     let g = tile_grid();

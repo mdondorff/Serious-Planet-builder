@@ -2929,12 +2929,12 @@ Detail:
 - the planes are the same bytes on one and eight threads; the regional codes are the same on one and eight threads and for another tile grid; the area plane reads the climate's runoff weight (it is the discharge) and the moisture plane does not;
 - K7's deposited depth is never negative, zero where nothing settled, the same bits on one and two threads, and the GEN-160 digests of the heights and the change hold;
 - a commit without channels keeps its text and id; naming the channels changes the id and only as a function of the keys;
-- a record round-trips; a reader whose spec makes another key, and a record of another version, tile size or codec or with a cut stream, are refused with what was found and the key;
+- a record round-trips; another ratio or tile is another key; a reader whose spec makes another key, and a record of another version, tile size or codec, with a cut stream or whose payload names another key, are refused with what was found and the key;
 - the codes are monotone, fixed and round-trip within half a step, and the erosion depth is STRM-075's removal from the deposit and the change.
 
 #### Scenario: Fixtures
 - **WHEN** the tests named above run
-- **THEN** each statement of GEN-208 and STRM-088 has an assertion that cites it and TEST-197
+- **THEN** each statement of GEN-208 and STRM-088 that a fixture can reach has an assertion that cites it and TEST-197; not tested: that the stored deposit plane is the code of K7's deposit tile by tile, the refusal by a build older than STRM-088, and the smooth read at a tile edge (no reader yet)
 
 ### Requirement: TEST-194 The bowl and the tint leave no straight cut at a mask or a record
 Tier-A tests SHALL cover the bowl served whole by `LiveLakes` and the node mask over it, and the terrain shader's sea-level tint (REND-065, REND-070); a tier-C test SHALL show that the water pass's mask leaves no cut in the tint.

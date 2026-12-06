@@ -217,10 +217,12 @@ fn a_record_round_trips_and_a_damaged_or_foreign_one_is_refused_with_what_was_fo
     truncated.payload.truncate(rec.payload.len() - 8);
     truncated.key = planet_cache::key::CacheKey([7; 16]);
     truncated.payload[13..29].copy_from_slice(&truncated.key.0);
+    let mut foreign_payload = rec.clone();
+    foreign_payload.key = planet_cache::key::CacheKey([4; 16]);
     let mut other_codec = rec.clone();
     other_codec.payload[0] = 9;
     other_codec.key = planet_cache::key::CacheKey([6; 16]);
-    for r in [&wrong_version, &wrong_tile, &truncated, &other_codec] {
+    for r in [&wrong_version, &wrong_tile, &truncated, &other_codec, &foreign_payload] {
         writer.append(r).unwrap();
     }
     writer.finish().unwrap();
@@ -231,6 +233,7 @@ fn a_record_round_trips_and_a_damaged_or_foreign_one_is_refused_with_what_was_fo
         ("another tile size", wrong_tile.key, "cells a side"),
         ("a cut stream", truncated.key, "planes"),
         ("another codec", other_codec.key, "codec 9"),
+        ("a payload that names another key", foreign_payload.key, "another key"),
     ] {
         let e = load_tile_channels_keyed(&store, &l, id, key).unwrap_err().to_string();
         assert!(e.contains(needle) && e.contains(&key.to_string()), "{name}: the refusal names what was found and the key ({e})");
@@ -239,4 +242,16 @@ fn a_record_round_trips_and_a_damaged_or_foreign_one_is_refused_with_what_was_fo
         load_tile_channels_keyed(&store, &l, id, planet_cache::key::CacheKey([5; 16])).unwrap().is_none(),
         "no record under a key is none"
     );
+}
+
+// spec: STRM-088, TEST-197
+#[test]
+fn another_ratio_is_another_key_and_the_key_names_the_tile() {
+    let w = world();
+    let l = crate::l_writer::spec(7);
+    let id = TileId { face: Face(1), ti: 1, tj: 2 };
+    let k8 = tile_channels_key(&w, 64, &l, 8, id).unwrap();
+    assert_ne!(k8, tile_channels_key(&w, 64, &l, 4, id).unwrap(), "another regional ratio is another key");
+    assert_ne!(k8, tile_channels_key(&w, 64, &l, 8, TileId { face: Face(1), ti: 2, tj: 2 }).unwrap(), "another tile is another key");
+    assert_ne!(k8, planet_cache::layer_l::l_tile_key(&w, 64, &l, id).unwrap(), "the channels are not under the L tile's key");
 }

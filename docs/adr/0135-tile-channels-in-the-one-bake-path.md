@@ -31,7 +31,7 @@ Fill (the owner decides at acceptance). On a region-bake commit K7's closed pits
 |---|---|---|
 | (a) fill the pits into L by a region-level flood | no plane; GEN-120 amended; relief in basins lost | kind 13 changes |
 | (b) a fill plane in kind 21 (another codec), the reader adds it back (recommended) | the filled look of ADR 0101 at the region's spill level, which is its planet-wide level only for a sea-bounded region (ADR 0112 point 1); needs a requirement in GEN-120's place | 0.011 to 0.048 B a land cell, 0.16 to 0.68 GB at Earth; `CommitLayer` gains the add-back |
-| (c) the pits stay open | nothing stored | dry holes up to 177 m deep unless a lake or playa reading covers them (parking entry) |
+| (c) the pits stay open | nothing stored | dry holes (p99 60 to 174 m, the probe's flood up to 277 m) unless a lake or playa reading covers them; no parking entry exists yet |
 
 ## Decision
 1. Kind 21 `TileChannels`: one record per L tile, named in the commit beside it by an optional line at the same commit version (old commits read as before; an older build refuses a new commit; the reversal is a commit without the lines). A record under another key is refused naming both keys.
