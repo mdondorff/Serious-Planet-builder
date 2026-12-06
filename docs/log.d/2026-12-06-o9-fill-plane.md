@@ -1,0 +1,1 @@
+- 2026-12-06 S-Erosion-8 E2 fill (explorer): the region bake writes the fill plane of the stored surface (GEN-213, STRM-089, TEST-202; ADR 0135 option b, three guards); kind 21 codec 2, `REGION_FRONT_VERSION` 3, the layer adds it back.

@@ -217,6 +217,8 @@ fn a_record_round_trips_and_a_damaged_or_foreign_one_is_refused_with_what_was_fo
         deposit: (0..t * t).map(|k| (k * 7 % 251) as u8).collect(),
         area: (0..h * h).map(|k| (k * 13 % 256) as u8).collect(),
         moisture: (0..h * h).map(|k| (k % 27) as u8).collect(),
+        // GEN-213: 16-bit codes with steps down across a row (the wrapping deltas) and the top code.
+        fill: (0..t * t).map(|k| if k % 97 == 0 { u16::MAX } else { ((k * 977) % 4096) as u16 }).collect(),
     };
     let rec = tile_channels_record(&w, 64, &l, id, &planes).expect("a record");
     let d = Dir::new("channels-rt");

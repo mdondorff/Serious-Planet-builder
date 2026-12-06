@@ -1,8 +1,9 @@
-//! The runtime's layer source over a commit of the new chain (item 15 PR 5a, STRM-083; architect, 2026-11-10): the L tiles (kind 13, layer version 3) read through a [`Commit`], with no fill channel.
+//! The runtime's layer source over a commit of the new chain (item 15 PR 5a, STRM-083; architect, 2026-11-10): the L tiles (kind 13, layer version 3) read through a [`Commit`], and the fill plane of the commit's channel records (STRM-089) added back.
 //!
 //! - [`CommitLayer`] is a [`LayerSource`]: tiles decoded once while they stay in a bounded least-recently-used cache, each held with its min/max pyramid. A tile the commit does not name is a tile with no
 //!   land (`None`). A tile whose key in the commit is not the one this build forms from the commit's spec, a damaged record, or a change outside the layer's range is an error naming the tile.
-//! - The surface is `B + L`: the change is the stored core as it is; nothing is added back (a basin is a lake, not a depth).
+//! - The surface is `B + L + fill` (STRM-089, GEN-213): the stored core plus the fill depth of the tile's channel record where the commit names one (0 on lake water and bowl cells, so a lake bed is not raised); a commit that names
+//!   no channels has no fill and reads `B + L`. The fill is added before the min/max pyramid is built, so GEN-203's tight bounds include it.
 //! - [`PairedLayer`] holds the commit that is drawn. A new commit becomes the drawn one only when every tile the caller needs of it reads and its basin tables are in the store (architect, 2026-11-10, A3 section 7.4,
 //!   CON-22): until then the previous commit is drawn, and a frame never takes L from one commit and lakes from another.
 
@@ -20,7 +21,9 @@ use crate::l_writer::{read_l_tile, Commit};
 use crate::layer_l::LTileSpec;
 use crate::layer_tiles::{layer_tile_id, KIND_LAYER_TILE};
 use crate::pack::TileStore;
+use crate::region_bake::LOCAL_PER_REGIONAL;
 use crate::relief_store::face_tile;
+use crate::tile_channels::read_tile_channels;
 
 /// The range of the change the counts of a tile of L can hold (`i16` steps of [`QUANT_STEP_M`]): the layer's global range when no better one is known.
 pub fn l_change_range() -> (f64, f64) {
@@ -147,11 +150,18 @@ impl LayerSource for CommitLayer {
         let Some(stored) = read_l_tile(&self.store, &self.world, self.res, &self.spec, &self.commit, id).map_err(|e| e.to_string())? else {
             return Ok(None);
         };
+        let fill = match self.commit.channels.get(&(face.0, ti, tj)) {
+            Some(&key) => read_tile_channels(&self.store, &self.world, self.res, &self.spec, LOCAL_PER_REGIONAL as u32, Some(key), id)
+                .map_err(|e| e.to_string())?
+                .map(|c| c.fill)
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
         let result = TileResult {
             id,
             core: stored.core,
             deposited: Vec::new(),
-            fill: Vec::new(),
+            fill,
             heights: Vec::new(),
             stats: TileStats {
                 land_cells: stored.stats.land_cells as usize,
@@ -163,7 +173,7 @@ impl LayerSource for CommitLayer {
                 clamped_cells: stored.clamped_cells as usize,
             },
         };
-        let tile = Arc::new(LayerTile::new(Arc::new(result), self.spec.grid.tile)?);
+        let tile = Arc::new(LayerTile::new(Arc::new(result.with_fill_added()), self.spec.grid.tile)?);
         let [lo, hi] = tile.range();
         if f64::from(lo) < self.range.0 || f64::from(hi) > self.range.1 {
             return Err(format!(

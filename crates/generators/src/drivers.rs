@@ -247,7 +247,7 @@ pub fn blend_driver(neutral: f64, chunk: f64, w: f64) -> f64 {
 // ---- The tile channels of the one bake path (GEN-208, ADR 0135): the codes of the drainage area and the moisture the region bake writes. `libm` for every transcendental, no threads (CON-14).
 
 /// Version of the tile channels' codes (GEN-208): part of the key of a tile's channel record. Raise `cache::region_bake::REGION_FRONT_VERSION` with it, so that the region commits made before read `stale`.
-pub const TILE_CHANNELS_VERSION: u32 = 1;
+pub const TILE_CHANNELS_VERSION: u32 = 2;
 /// Steps of the drainage area's code an octave of the area.
 pub const AREA_CODE_STEPS_PER_OCTAVE: f64 = 6.0;
 /// `log2` of the area in square metres that code 0 stands for (1,024 m2: under a cell of the local grid).

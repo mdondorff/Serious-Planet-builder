@@ -28,6 +28,7 @@ pub mod meshpack;
 pub mod metric_calibration;
 pub mod pack;
 pub mod region_bake;
+pub mod region_fill;
 pub mod regions_file;
 pub mod relief_store;
 pub mod river_gate;

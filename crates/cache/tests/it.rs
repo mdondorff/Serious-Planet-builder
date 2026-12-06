@@ -18,6 +18,8 @@ mod coupled_store;
 mod crc_reference;
 #[path = "defacet_metrics.rs"]
 mod defacet_metrics;
+#[path = "fill_plane.rs"]
+mod fill_plane;
 #[path = "global_store.rs"]
 mod global_store;
 #[path = "graph_store.rs"]
