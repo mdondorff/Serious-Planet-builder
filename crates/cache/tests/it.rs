@@ -28,6 +28,8 @@ mod h0_stored_read;
 mod hilbert_crc;
 #[path = "horizon_store.rs"]
 mod horizon_store;
+#[path = "k5_drivers.rs"]
+mod k5_drivers;
 #[path = "keys.rs"]
 mod keys;
 #[path = "keys_footprint.rs"]

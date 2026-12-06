@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use planet_cache::global_store::class_inputs;
-use planet_cache::region_bake::{region_front, LOCAL_PER_REGIONAL};
+use planet_cache::region_bake::{region_front_with, K5Rock, LOCAL_PER_REGIONAL};
 use planet_cache::regions_file::{base_lattice, region_inputs_id, RegionEntry, RegionLayout, SEED_WORLD_RADIUS_M};
 use planet_core::{Face, TangentWarp, Vec3};
 use planet_generators::bake::k7::{k7_tile, K7Params};
@@ -67,7 +67,12 @@ fn main() {
         (ro / 1000.0 / SECONDS_PER_YEAR, (pet_mm(tc) - (pm - ro)).max(0.0) / 1000.0 / SECONDS_PER_YEAR, discharge_weight(ro))
     };
     println!("base lattice done ({:.1} s)", t0.elapsed().as_secs_f64());
-    let front = region_front(&spec, &base, &climate).unwrap_or_else(|e| panic!("the region front: {e}"));
+    // GEN-211: the production bake's K5 drivers (the spec of a region entry asks for them)
+    inputs.lithology();
+    let rock_k = |d: Vec3, z: f64| inputs.carve_factor(d) * inputs.climate_k(d, z).k;
+    let rock_uplift = |d: Vec3| inputs.uplift_at(d) as f32;
+    let rock = K5Rock { k: &rock_k, uplift: &rock_uplift };
+    let front = region_front_with(&spec, &base, &climate, Some(&rock)).unwrap_or_else(|e| panic!("the region front: {e}"));
     println!("regional solve done ({:.1} s)", t0.elapsed().as_secs_f64());
     let regional = |d: Vec3| front.regional_field.at(d);
     let t = layout.tile;

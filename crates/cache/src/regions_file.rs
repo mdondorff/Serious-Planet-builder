@@ -13,7 +13,7 @@ use planet_world_def::{BodyId, GenContext, WorldDefinition};
 use crate::global_store::{class_inputs, class_inputs_key, GlobalWorld};
 use crate::l_writer::Commit;
 use crate::region_bake::{
-    bake_region_progress, lattice_direction, RegionReport, RegionSpec, RegionStage, FACE_EDGE_CELLS, LOCAL_PER_REGIONAL,
+    bake_region_with, lattice_direction, K5Rock, RegionReport, RegionSpec, RegionStage, FACE_EDGE_CELLS, LOCAL_PER_REGIONAL,
 };
 
 /// The file's `format_version`.
@@ -170,6 +170,7 @@ fn spec_of(
         height_bounds: HEIGHT_BOUNDS,
         keep_channels: false,
         rivers,
+        k5_drivers: true,
     }
 }
 
@@ -516,7 +517,12 @@ pub fn bake_entry_progress(
         (ro / 1000.0 / SECONDS_PER_YEAR, (pet_mm(tc) - (pm - ro)).max(0.0) / 1000.0 / SECONDS_PER_YEAR, discharge_weight(ro))
     };
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    bake_region_progress(&world, &spec, &base, &climate, dir, &mut |stage| {
+    // GEN-211: K5's regional solve reads the rock (the erodibility of the lithology and the vegetation, the uplift) and the discharge weight of the climate above; the lithology is built here, on its threads, not inside the solve's fill
+    inputs.lithology();
+    let rock_k = |d: Vec3, z: f64| inputs.carve_factor(d) * inputs.climate_k(d, z).k;
+    let rock_uplift = |d: Vec3| inputs.uplift_at(d) as f32;
+    let rock = K5Rock { k: &rock_k, uplift: &rock_uplift };
+    bake_region_with(&world, &spec, &base, &climate, Some(&rock), dir, &mut |stage| {
         progress(match stage {
             RegionStage::Front => BakeStep::Front,
             RegionStage::Tiles { done, total } => BakeStep::Tiles { done, total },
