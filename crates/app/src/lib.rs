@@ -2299,6 +2299,7 @@ mod tests {
             height_bounds: (-11_000.0, 9_000.0),
             keep_channels: false,
             rivers: true,
+            k5_drivers: false,
             holes: false,
         };
         let base = |d: planet_core::Vec3| 500.0 - 2400.0 * (d.x - 0.1) + 120.0 * libm::sin(40.0 * d.z);
@@ -2371,6 +2372,7 @@ mod tests {
             height_bounds: (-11_000.0, 9_000.0),
             keep_channels: false,
             rivers: true,
+            k5_drivers: false,
             holes: false,
         };
         let base = |d: planet_core::Vec3| 500.0 - 2400.0 * (d.x - 0.1) + 120.0 * libm::sin(40.0 * d.z);

@@ -34,6 +34,7 @@ fn spec(threads: usize) -> RegionSpec {
         keep_channels: false,
         rivers: true,
         holes: false,
+        k5_drivers: false,
     }
 }
 

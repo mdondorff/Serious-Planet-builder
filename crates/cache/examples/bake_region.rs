@@ -119,6 +119,7 @@ fn main() {
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
         rivers: true,
+        k5_drivers: false,
         holes: true,
     };
     std::fs::create_dir_all(&out).expect("the output folder");
