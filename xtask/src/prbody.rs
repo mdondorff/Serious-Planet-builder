@@ -229,6 +229,22 @@ pub fn problems(
     facts: &PrFacts,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Res<Vec<String>> {
+    problems_on(root, body, commits, changed, title, branch, facts, read, crate::sprintfile::today())
+}
+
+/// [`problems`] on a given day: the sprint's firewall and its overdue rule read the day, so a test with a fixture sprint fixes it.
+#[allow(clippy::too_many_arguments)]
+pub fn problems_on(
+    root: &Path,
+    body: &str,
+    commits: &[String],
+    changed: &[String],
+    title: &str,
+    branch: Option<&str>,
+    facts: &PrFacts,
+    read: &dyn Fn(&str) -> Option<String>,
+    today: i64,
+) -> Res<Vec<String>> {
     let mut problems = Vec::new();
     match check(body, commits, changed) {
         Ok(note) => println!("pr-body-check: {note}"),
@@ -260,7 +276,7 @@ pub fn problems(
         std::fs::write(&base_file, base).map_err(|e| format!("{}: {e}", base_file.display()))?;
         args.extend(["--base-sprint-file".to_string(), base_file.display().to_string()]);
     }
-    let firewall = crate::plancmd::pr_check(root, &args);
+    let firewall = crate::plancmd::pr_check_on(root, &args, today);
     let _ = (
         std::fs::remove_file(&body_file),
         std::fs::remove_file(&files_file),
@@ -279,6 +295,26 @@ mod tests {
 
     fn paths(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A day inside the fixture sprint's dates (opened 2026-12-01, closes by 2026-12-05): the tests run on it, not on the real clock.
+    fn fixture_day() -> i64 {
+        crate::sprintfile::day_number("2026-12-02").expect("a calendar date")
+    }
+
+    /// [`super::problems`] on the fixture's day.
+    #[allow(clippy::too_many_arguments)]
+    fn problems(
+        root: &Path,
+        body: &str,
+        commits: &[String],
+        changed: &[String],
+        title: &str,
+        branch: Option<&str>,
+        facts: &PrFacts,
+        read: &dyn Fn(&str) -> Option<String>,
+    ) -> Res<Vec<String>> {
+        problems_on(root, body, commits, changed, title, branch, facts, read, fixture_day())
     }
 
     const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
