@@ -44,6 +44,7 @@ Fill (the owner decides at acceptance). On a region-bake commit K7's closed pits
 ## Consequences
 - Earth cost 3.2 GB for the three planes (7.4 GB if erosion were a plane), inside A3 section 10's row for L with its channels; G-STORE measures the real data.
 - Named for amendment when a reader of kind 21 is built (nothing reads it yet; the change amends none of them): STRM-075 (the reader over kind 21), GEN-119 (the moisture code reads the stored plane), GEN-126 (the erosion slot reads STRM-075's removal; the fill slot follows the owner's option).
+- Existing region commits still read (a commit without channel lines parses and gives no channels), but the region bake's stage version rises (the commit folder changes, WDEF-019): every region commit made before reads `stale` until it is rebaked, the owner's worlds too.
 - K7 keeps one more f64 window per tile in flight and returns `tile x tile` f32; the front keeps two bytes a regional cell (BUDG-016: small, stated in the PR).
 - ADR 0101 gets "points 2 and 3 amended by ADR 0135"; `docs/domain.md` gains the term; a log fragment records the ADR.
 - Tests: TEST-197.
