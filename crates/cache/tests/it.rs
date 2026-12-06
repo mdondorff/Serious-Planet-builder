@@ -54,6 +54,8 @@ mod lake_read;
 mod lake_rims;
 #[path = "layer_l.rs"]
 mod layer_l;
+#[path = "layer_tiles.rs"]
+mod layer_tiles;
 #[path = "look_sheet.rs"]
 mod look_sheet;
 #[path = "look_steps.rs"]

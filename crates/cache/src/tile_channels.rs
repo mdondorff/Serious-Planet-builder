@@ -44,7 +44,7 @@ pub struct TileChannels {
     pub fill: Vec<u16>,
 }
 
-/// The erosion depth at a cell in metres, STRM-075's definition: `max(0, deposited - (change + pit))` with `deposited` the decoded deposit plane, `change` the tile's decoded change (kind 13) before the coast fade and before overrides, as STRM-075's reader on main reads it, and `pit` the fill depth where the commit has a fill plane (0 where it has none). It is exact where no stage raised the cell and short by the raise where one did (GEN-111 Detail).
+/// The erosion depth at a cell in metres, STRM-075's definition: `max(0, deposited - (change + pit))` with `deposited` the decoded deposit plane, `change` the tile's decoded change (kind 13) before the coast fade and before overrides, as STRM-075 defines it, and `pit` the fill depth where the commit has a fill plane (0 where it has none). It is exact where no stage raised the cell and short by the raise where one did (GEN-111 Detail).
 pub fn erosion_depth_m(deposit_code: u8, change_m: f32, pit_m: f32) -> f32 {
     (planet_generators::bake::tile::depth_m(deposit_code) - (change_m + pit_m)).max(0.0)
 }
