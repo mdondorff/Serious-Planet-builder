@@ -1,5 +1,5 @@
 # 0135 The one bake path stores the tiles' driver channels in a record kind of its own
-Status: proposed (explorer, 2026-12-06; the owner accepts, and decides the area plane's meaning, the moisture definition and the fill option: a store format decision)
+Status: accepted (owner, 2026-12-06): area Q, moisture annual runoff, fill option (b) with its three guards; drafted by the explorer, 2026-12-06
 Date: 2026-12-06
 Source: S-Erosion-8 D2 (owner, 2026-12-05: deposit, drainage area, moisture; curvature none; lithology analytic at tile pack); landform-erosion O9; the probe `lanes/digest/o9-probe/results.md`; ADR 0076 (proposed: the driver block), 0101, 0104 point 3, 0110, 0111, 0112, 0115, 0119; GEN-110, GEN-111, GEN-119, GEN-120, GEN-126, GEN-129, STRM-072, STRM-075, STRM-076, STRM-082, STRM-083
 
@@ -13,24 +13,24 @@ Source: S-Erosion-8 D2 (owner, 2026-12-05: deposit, drainage area, moisture; cur
 ## Options
 Kind: sections in kind 13 (a code change re-keys L); one kind per channel (four keys for planes read together); **one kind per tile beside kind 13, named by the commit** (chosen).
 
-Area plane (the owner decides at acceptance):
+Area plane (decided by the owner at acceptance):
 | Meaning | Stored | Note |
 |---|---|---|
-| the discharge Q of the one weighted route (recommended) | the plane of Decision 2, 0.16 GB | an arid catchment reads dry; what made the channels and lakes; GEN-119's readers read discharge |
+| the discharge Q of the one weighted route (chosen) | the plane of Decision 2, 0.16 GB | an arid catchment reads dry; what made the channels and lakes; GEN-119's readers read discharge |
 | the physical area, as a further plane | one more accumulation on the same filled surface and receivers (`route::mfd_area`), 0.16 GB more | climate-invariant, for a topographic wetness index; never a second route (at Earth's scale about 8 GB transient) |
 
-Moisture (the owner decides at acceptance):
+Moisture (decided by the owner at acceptance):
 | Definition | Stored | Note |
 |---|---|---|
-| annual runoff of the climate the hydrology ran with | regional plane, 0.02 GB | consistent with the hydrology; recommended |
+| annual runoff of the climate the hydrology ran with | regional plane, 0.02 GB | consistent with the hydrology; chosen |
 | annual precipitation | regional plane | ignores evaporation and temperature |
 | wetness index from the area plane (ADR 0076) | none, derived | reads Q; the ramp's cells need the body's regional cell area in m2 |
 
-Fill (the owner decides at acceptance). On a region-bake commit K7's closed pits show open: `CommitLayer` adds nothing back (STRM-083) and kind 19 covers only the regional basins. Crusader's alpine count is 98,402 cells, 1.05 % of land, p99 60 to 174 m.
+Fill (decided by the owner at acceptance). On a region-bake commit K7's closed pits show open: `CommitLayer` adds nothing back (STRM-083) and kind 19 covers only the regional basins. Crusader's alpine count is 98,402 cells, 1.05 % of land, p99 60 to 174 m.
 | Option | Effect | Cost |
 |---|---|---|
 | (a) fill the pits into L by a region-level flood | no plane; GEN-120 amended; relief in basins lost | kind 13 changes |
-| (b) a fill plane in kind 21 (another codec), the reader adds it back (recommended) | the filled look of ADR 0101 at the region's spill level, which is its planet-wide level only for a sea-bounded region (ADR 0112 point 1); needs a requirement in GEN-120's place | 0.011 to 0.048 B a land cell, 0.16 to 0.68 GB at Earth; `CommitLayer` gains the add-back |
+| (b) a fill plane in kind 21 (another codec), the reader adds it back (chosen, with the three guards of Decision 5) | the filled look of ADR 0101 at the region's spill level, which is its planet-wide level only for a sea-bounded region (ADR 0112 point 1); needs a requirement in GEN-120's place | 0.011 to 0.048 B a land cell, 0.16 to 0.68 GB at Earth; `CommitLayer` gains the add-back |
 | (c) the pits stay open | nothing stored | dry holes (p99 60 to 174 m, the probe's flood up to 277 m) unless a lake or playa reading covers them; no parking entry exists yet |
 
 ## Decision
@@ -38,7 +38,7 @@ Fill (the owner decides at acceptance). On a region-bake commit K7's closed pits
 2. Planes: the deposit on the tile's local grid, the area and the moisture on its regional grid, 8-bit codes at scales that are constants of the format (GEN-208, STRM-088). The area plane is the discharge Q of the one weighted route, coded before the routing frees it.
 3. The erosion depth is not stored: it is STRM-075's removal, derived from the deposit plane and the tile's decoded change (kind 13, before the coast fade and before overrides). Net lowering and a gross plane were considered and not chosen.
 4. Producer: the region bake. K7 returns the deposit GEN-208 defines; the regional codes are made in the front. The deposit is as tiling-defined as L (GEN-182); the area and moisture are functions of the region's window alone.
-5. Kind 17 (fill) is not dropped silently: this ADR recommends option (b); nothing of (a) to (c) is built until the owner decides. It amends ADR 0101 points 2 and 3 (the fill as a stored channel and its runtime add-back). Kinds 14 and 15 are replaced by kind 21, and kind 18 has no reader without the fill post-pass; the numbers are never reused. GEN-110, GEN-111, GEN-120, STRM-072, STRM-076, STRM-077 and the legacy readers retire with the legacy chain (GEN-110, GEN-111, STRM-072 are scoped to it now).
+5. Kind 17 (fill) is not dropped silently: option (b) is chosen. It is built after the three core planes, by its own change (GEN-213, STRM-089, TEST-202), with three guards: (i) lake water and bowl cells are excluded from the fill, so an underwater lake bed is never raised to the spill level; (ii) GEN-203's tight LOD bounds include the runtime add-back; (iii) GEN-205's smoothed read and the water halo are tested with the fill added back. It amends ADR 0101 points 2 and 3 (the fill as a stored channel and its runtime add-back). Kinds 14 and 15 are replaced by kind 21, and kind 18 has no reader without the fill post-pass; the numbers are never reused. GEN-110, GEN-111, GEN-120, STRM-072, STRM-076, STRM-077 and the legacy readers retire with the legacy chain (GEN-110, GEN-111, STRM-072 are scoped to it now).
 6. Curvature is not stored; lithology stays analytic at tile pack unless profiling shows a need.
 
 ## Consequences

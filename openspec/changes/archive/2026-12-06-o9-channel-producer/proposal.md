@@ -1,5 +1,5 @@
 ## Why
-S-Erosion-8 E2 (O9): the region bake writes none of D2's driver channels; only the legacy `bake_layer` chain did, and E3 removes it. O8's store schema must carry the channels without a re-bake (ADR 0135, owner decision pending).
+S-Erosion-8 E2 (O9): the region bake writes none of D2's driver channels; only the legacy `bake_layer` chain did, and E3 removes it. O8's store schema must carry the channels without a re-bake (ADR 0135, accepted by the owner 2026-12-06: area Q, moisture annual runoff, fill option (b) with three guards).
 
 ## What Changes
 - K7 returns the depth deposited on the core (`K7Result::deposited`); the stored change's bits are unchanged.
@@ -10,5 +10,5 @@ S-Erosion-8 E2 (O9): the region bake writes none of D2's driver channels; only t
 ## Impact
 - Specs: GEN-208 (generator-pipeline), STRM-088 (streaming-cache), TEST-197 (testing).
 - Code: `generators` (`bake::k7`, `drivers`), `cache` (`key`, `tile_channels`, `l_writer`, `region_bake`, `layer_l`).
-- Not changed: kind 13 and its key, the lakes, the graph, the runtime layer (nothing reads the channels yet); a commit baked before reads as before. Fill (kinds 17 and 18) is not touched: ADR 0135's option table awaits the owner.
+- Not changed: kind 13 and its key, the lakes, the graph, the runtime layer (nothing reads the channels yet); a commit baked before reads as before. Fill (kinds 17 and 18) is not touched here: option (b) is built by its own change (GEN-213, STRM-089, TEST-202).
 - Bytes per cell of the real write, against the 40 GB budget: in the PR.

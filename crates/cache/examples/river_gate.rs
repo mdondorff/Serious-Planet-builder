@@ -247,6 +247,7 @@ fn main() -> Result<(), String> {
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
         rivers: true,
+        holes: true,
     };
     let front = region_front(&spec, &base, &climate)?;
     // The L window: the regional solve's window, 8 L cells a regional cell.

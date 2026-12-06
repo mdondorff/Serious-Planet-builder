@@ -430,6 +430,23 @@ impl RegionEditor {
         self.index(name).ok_or_else(|| format!("no box '{name}'"))?;
         Ok(open_line(&self.world, path))
     }
+
+    /// Geographic centre and overview altitude `(lat_deg, lon_deg, altitude_m)` of the named box on a planet of `radius_m` (VIEW-077).
+    pub fn centre_geo(&self, name: &str, radius_m: f64) -> Option<(f64, f64, f64)> {
+        let e = self.file.regions.get(self.index(name)?)?;
+        let n = e.tiles_per_edge.max(1);
+        let mid_s = (edge(e.i0, n) + edge(e.i1 + 1, n)) * 0.5;
+        let mid_t = (edge(e.j0, n) + edge(e.j1 + 1, n)) * 0.5;
+        let dir = face_to_direction(&TangentWarp, Face(e.face), mid_s, mid_t);
+        let (lat_rad, lon_rad) = dir.lat_lon();
+        let c0 = face_to_direction(&TangentWarp, Face(e.face), edge(e.i0, n), mid_t);
+        let c1 = face_to_direction(&TangentWarp, Face(e.face), edge(e.i1 + 1, n), mid_t);
+        let r0 = face_to_direction(&TangentWarp, Face(e.face), mid_s, edge(e.j0, n));
+        let r1 = face_to_direction(&TangentWarp, Face(e.face), mid_s, edge(e.j1 + 1, n));
+        let span_m = c0.angle_to(c1).max(r0.angle_to(r1)) * radius_m;
+        let alt_m = (span_m * 1.4).clamp((0.004 * radius_m).max(1_000.0), 2.0 * radius_m);
+        Some((lat_rad.to_degrees(), lon_rad.to_degrees(), alt_m))
+    }
 }
 
 /// `open: ` without the label: the editor over the world with every ready region of `regions` (VIEW-079), as `bake-region` prints it (`BakeArgs::open_command`, the line agreed with
@@ -654,7 +671,7 @@ mod tests {
     #[test]
     fn a_placed_box_reads_unbaked_then_ready_after_its_bake_then_stale_after_an_edit_and_prints_its_open_command() {
         // A small layout of the production shape (TEST-165): 16 L tiles a face edge.
-        let layout = RegionLayout { regional: 128, tile: 64, halo: 24, margin: 6, rounds: 2, res: 1024 };
+        let layout = RegionLayout { regional: 128, tile: 64, halo: 24, margin: 6, rounds: 2, res: 1024, holes: false };
         let n = layout.tiles_per_edge();
         let (lo, hi) = layout.allowed_tiles();
         let def = WorldDefinition::single_planet(crate::skeleton::RADIUS_M, 14);
@@ -741,6 +758,11 @@ mod tests {
         assert_eq!(lines.len(), 2);
         let v = r.view(Some(7), Some("cmd".into()));
         assert_eq!((v.rows.len(), v.has_file, v.placing, v.open_command.as_deref()), (1, true, None, Some("cmd")));
+        let (lat, lon, alt) = r.centre_geo("a", crate::skeleton::RADIUS_M).expect("placed box has centre");
+        assert!(lat.is_finite() && (-90.0..=90.0).contains(&lat));
+        assert!(lon.is_finite() && (-180.0..=180.0).contains(&lon));
+        assert!((1_000.0..=2.0 * crate::skeleton::RADIUS_M).contains(&alt), "alt={alt}");
+        assert!(r.centre_geo("missing", crate::skeleton::RADIUS_M).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

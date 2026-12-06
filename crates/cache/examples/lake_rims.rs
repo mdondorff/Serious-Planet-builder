@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use planet_cache::global_store::GlobalWorld;
 use planet_cache::l_writer::Commit;
+use planet_cache::lake_holes::commit_holes;
 use planet_cache::lake_read::CommitLakes;
 use planet_cache::lake_rims::{commit_rims, RIM_EPSILON_M};
 use planet_cache::pack::TileStore;
@@ -44,6 +45,40 @@ fn main() {
         let tiles: Vec<TileId> = commit.tiles.keys().map(|&(f, ti, tj)| TileId { face: Face(f), ti, tj }).collect();
         let lakes =
             CommitLakes::new(store, Arc::clone(&world), commit, 16).unwrap_or_else(|e| fail(&format!("region {}: {e}", entry.name)));
+        // LAKE_RIMS_PITS=1: K7's stats of each stored tile: the pits after the whole pass (cells at the pit limit or deeper, the median, the 99th percentile and the deepest depth, metres).
+        if std::env::var_os("LAKE_RIMS_PITS").is_some() {
+            let mut tiles_sorted: Vec<TileId> = tiles.clone();
+            tiles_sorted.sort_unstable_by_key(|t| (t.face.0, t.ti, t.tj));
+            for id in &tiles_sorted {
+                if let Some(tile) = lakes.l_tile(*id).unwrap_or_else(|e| fail(&e)) {
+                    let s = tile.stats;
+                    println!(
+                        "pit {} {} {} {} land {} pits {} p50 {:.2} p99 {:.2} max {:.2}",
+                        entry.name, id.face.0, id.ti, id.tj, s.land_cells, s.pit_cells, s.pit_p50_m, s.pit_p99_m, s.pit_max_m
+                    );
+                }
+            }
+            continue;
+        }
+        // LAKE_RIMS_DRY=1: the basin table's dry basins (playas: no water surface, the floor is the level), one line each: face, id, H1 cell of the floor (row, column), floor, spill, level, H1 cells.
+        if std::env::var_os("LAKE_RIMS_DRY").is_some() {
+            for f in 0..6u8 {
+                for l in lakes.table(Face(f)).iter().filter(|l| !l.wet) {
+                    println!(
+                        "dry {} {} {} {} {:.2} {:.2} {:.2} {}",
+                        entry.name,
+                        f,
+                        l.id,
+                        l.floor_id >> 32,
+                        l.floor_id & 0xffff_ffff,
+                        l.floor_m,
+                        l.spill_m,
+                        l.cells
+                    );
+                }
+            }
+            continue;
+        }
         // The size of the water sections (GEN-167): the whole section of each tile, and the part of the water rows alone (the form before the bowl).
         let (mut whole, mut water_only, mut with_lakes, mut largest) = (0usize, 0usize, 0usize, 0usize);
         for id in &tiles {
@@ -83,6 +118,29 @@ fn main() {
             "region {}: flat-dry guard: {} rim cells and {} dry bowl cells within {RIM_EPSILON_M} m of their lake's level",
             entry.name, r.flat_rim_cells, r.flat_bowl_cells
         );
+        // The holes of the lakes' bowls (GEN-209, TEST-199): cells under a lake's level joined to its water through cells under the level (a flood of the read's own) and in no bowl.
+        let holes = commit_holes(&lakes, &base, Face(entry.face), &tiles).unwrap_or_else(|e| fail(&format!("region {}: {e}", entry.name)));
+        println!(
+            "region {}: lake holes: {} cells in {} lakes ({} within the fill's reach, {} beyond it; {} joined through corners only); pockets under a level: {} closed in by one lake's bowl, {} in open ground",
+            entry.name,
+            holes.hole_cells,
+            holes.by_lake.len(),
+            holes.within_reach(),
+            holes.beyond_reach,
+            holes.diagonal_only,
+            holes.pockets_inside,
+            holes.pockets_outside
+        );
+        for (id, n) in &holes.by_lake {
+            let first = holes.first.iter().find(|f| f.0 == *id).map_or(String::new(), |f| format!(", the first at {:?}", f.1));
+            println!("  lake {id}: {n} hole cells joined to its water{first}");
+        }
+        if let Err(e) = holes.check() {
+            failed += 1;
+            for line in e.lines() {
+                println!("  {line}");
+            }
+        }
         if let Err(e) = r.check() {
             failed += 1;
             for line in e.lines() {

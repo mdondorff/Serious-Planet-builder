@@ -713,6 +713,25 @@ pub fn k7_tile_floored(
     threads: usize,
     floor: &dyn Fn(i64, i64) -> Option<f64>,
 ) -> K7Result {
+    k7_tile_floored_sea(g, id, base, regional, channels, p, threads, floor, &|_, _| None)
+}
+
+/// [`k7_tile_floored`] with the sea floor (GEN-210): `sea_floor(i, j)` answers, for a cell of the face's local grid that is in no lake's zone, the lowest height K7 may leave there when the cell is land
+/// (`B` above the sea level), or `None`. A land cell whose result is under its sea floor is raised to it as a rim floor raises its cell (the greater of the two floors binds); a channel cell keeps the burn's cut
+/// and a cell with no sea floor is untouched. A land cell then never ends at or under the sea outside a lake's zone, so the sea's wet test finds no dry hole inland. A pure function of the cell and the cell's `B`
+/// makes the core independent of the tile layout (CON-30). With no sea floor the result is [`k7_tile_floored`]'s, bit for bit.
+#[allow(clippy::too_many_arguments)]
+pub fn k7_tile_floored_sea(
+    g: &TileGrid,
+    id: TileId,
+    base: &(dyn Fn(Vec3) -> f64 + Sync),
+    regional: &(dyn Fn(Vec3) -> f64 + Sync),
+    channels: &[Channel],
+    p: &K7Params,
+    threads: usize,
+    floor: &dyn Fn(i64, i64) -> Option<f64>,
+    sea_floor: &dyn Fn(i64, i64) -> Option<f64>,
+) -> K7Result {
     g.check().expect("a usable tile geometry");
     let q = &p.pass2;
     assert!(
@@ -727,7 +746,18 @@ pub fn k7_tile_floored(
     // The floors (GEN-206) of the window's cells: they bind after the pass, nothing before it reads them.
     let (wn, tt, hh) = (g.window(), g.tile as i64, g.halo as i64);
     let origin0 = (i64::from(id.ti) * tt - hh, i64::from(id.tj) * tt - hh);
-    let floors: Vec<Option<f64>> = (0..z.len()).map(|c| floor(origin0.0 + (c % wn) as i64, origin0.1 + (c / wn) as i64)).collect();
+    let floors: Vec<Option<f64>> = (0..z.len())
+        .map(|c| {
+            let (gi, gj) = (origin0.0 + (c % wn) as i64, origin0.1 + (c / wn) as i64);
+            let rim = floor(gi, gj);
+            // GEN-210: a land cell in no zone is floored above the sea as well; the greater floor binds.
+            let sea = if b[c] > q.sea_level { sea_floor(gi, gj) } else { None };
+            match (rim, sea) {
+                (Some(a), Some(s)) => Some(a.max(s)),
+                (a, s) => a.or(s),
+            }
+        })
+        .collect();
     assert!(floors.iter().flatten().all(|f| f.is_finite()), "a floor is a finite height");
     let eps = q.carve.epsilon;
     let stats = |z: &[f64]| pit_stats_with(&grid, z, q.sea_level, eps, q.pit_min_m, g.halo, p.canonical_flood);

@@ -1572,7 +1572,7 @@ The channels of an L tile SHALL be one record of kind 21 (`TileChannels`) per ti
 
 Verify: A
 Status: active
-Source: ADR 0135 (proposed), GEN-208, STRM-072, STRM-075, STRM-082
+Source: ADR 0135 (accepted, owner 2026-12-06), GEN-208, STRM-072, STRM-075, STRM-082
 Detail:
 - payload: `codec (u8, value 1) | tile (u32 LE) | ratio (u32 LE, local cells to a regional cell) | channels version (u32 LE) | key (16 bytes) |` a brotli stream (quality 5, window 22 bits) of three planes, each row as its first byte and the wrapping differences along the row: the deposit code `tile x tile`, then the area and moisture codes `tile / ratio` squared, without a halo;
 - the key is the L tile's key family with the channels' version and the ratio among its parameters, so another code or ratio is another key and never a mix; a change of a code's scale bumps the version;

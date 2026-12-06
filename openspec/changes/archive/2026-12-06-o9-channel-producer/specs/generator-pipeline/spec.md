@@ -5,7 +5,7 @@ K7 SHALL return the depth deposited on its core cells, and the region bake SHALL
 
 Verify: A
 Status: active
-Source: Owner 2026-12-05 (S-Erosion-8 D2: deposit, drainage_area, moisture; curvature none; lithology analytic at tile pack), ADR 0135 (proposed; the owner decides the moisture definition and the fill at acceptance), GEN-110, GEN-111, GEN-129, GEN-177
+Source: Owner 2026-12-05 (S-Erosion-8 D2: deposit, drainage_area, moisture; curvature none; lithology analytic at tile pack), ADR 0135 (accepted, owner 2026-12-06), GEN-110, GEN-111, GEN-129, GEN-177
 Detail:
 - the deposited depth of a core cell is the surface after thermal and the deposition sweep minus the surface the incising carve left, clamped at 0, f32 metres; it is read before the pit spreading, the final channel pass and the rim floors, so those stages are not deposit, and a cell they move afterwards keeps a deposit it no longer holds (the erosion depth overstates there); K7 keeps one more f64 window per tile in flight and returns `tile x tile` f32; its heights and stored change do not depend on it (the GEN-160 digests hold); GEN-111's definition stays the legacy chain's;
 - the deposit code is GEN-111's `round(12 sqrt(m))`, 0 to 451.56 m, on the local grid;

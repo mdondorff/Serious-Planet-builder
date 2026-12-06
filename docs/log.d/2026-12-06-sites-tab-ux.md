@@ -1,0 +1,1 @@
+- 2026-12-06 Decluttered `Tab::Sites` (`1F`, `VIEW-075`/`VIEW-077`) with sub-view switcher (`All`/`Regions`/`Bookmarks`/`Repros`), collapsible sections with live count/state badges, unified search filter, region state filter chips, `FlyToRegion`, and clipboard copy buttons for `--site` flags and F9 replay commands.
