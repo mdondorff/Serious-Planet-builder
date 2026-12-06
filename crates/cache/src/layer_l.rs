@@ -53,7 +53,7 @@ pub struct LTileSpec {
 pub const RIM_FLOORS_VERSION: u8 = 3;
 
 impl LTileSpec {
-    fn bytes(&self) -> Vec<u8> {
+    pub(crate) fn bytes(&self) -> Vec<u8> {
         // The pass-2 parameters and the grid are written as the previous layer wrote them (the same `TileLayerSpec::bytes`, with the version of this layer in front), then what is new.
         let as_tile = TileLayerSpec {
             grid: self.grid,

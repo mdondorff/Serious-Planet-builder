@@ -7,6 +7,8 @@ use crate::orography::aridity_index;
 pub const RUNOFF_VERSION: u32 = 1;
 /// Choudhury's (1999) exponent of Budyko's curve in `E = P PET / (P^n + PET^n)^(1/n)`.
 pub const BUDYKO_N: f64 = 2.6;
+/// Seconds of a Julian year: the conversion of the climate's runoff in m/s to a depth a year (Earth's year; ADR 0108's body year is this value until another is named).
+pub const SECONDS_PER_YEAR: f64 = 31_557_600.0;
 /// The reference runoff in mm a year: Earth's mean continental runoff (about 40,000 km3 a year over 1.5e8 km2), the runoff of weight 1.
 pub const RUNOFF_REF_MM: f64 = 300.0;
 /// The bounds of a weight: a desert cell keeps a little area of its own, a rain forest at most eight times the reference.

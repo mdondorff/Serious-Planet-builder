@@ -24,6 +24,7 @@ use crate::key::CacheKey;
 use crate::layer_l::{l_tile_key, l_tile_record, load_l_tile, LTile, LTileSpec, LTileStats};
 use crate::layer_store::LayerStoreError;
 use crate::pack::{PackWriter, TileStore, DEFAULT_MAX_PACK_BYTES};
+use crate::tile_channels::{tile_channels_record, TileChannels};
 use planet_generators::bake::channel_graph::ChannelGraph;
 use planet_generators::bake::Grid;
 
@@ -216,6 +217,8 @@ pub struct Commit {
     /// The channel graph of the commit (PR 7): the H1 cells a face edge (0 when the commit has none) and the key of each block that holds a piece, by `(face, bi, bj)`.
     pub graph_h1_cells: u32,
     pub graph: BTreeMap<(u8, u32, u32), CacheKey>,
+    /// The key of each tile's channel record (GEN-208, STRM-088), by `(face, ti, tj)`; empty for a commit baked without them (it reads as before, and its id is the id it had).
+    pub channels: BTreeMap<(u8, u32, u32), CacheKey>,
 }
 
 fn fnv(h: &mut u64, bytes: &[u8]) {
@@ -231,6 +234,7 @@ impl Commit {
         tiles: &BTreeMap<(u8, u32, u32), CacheKey>,
         graph_h1_cells: u32,
         graph: &BTreeMap<(u8, u32, u32), CacheKey>,
+        channels: &BTreeMap<(u8, u32, u32), CacheKey>,
     ) -> u64 {
         let mut h = 0xcbf2_9ce4_8422_2325u64;
         fnv(&mut h, spec.to_line().as_bytes());
@@ -250,6 +254,13 @@ impl Commit {
             fnv(&mut h, &j.to_le_bytes());
             fnv(&mut h, &k.0);
         }
+        // Only a commit that names channels hashes them: a commit without keeps its id.
+        for (&(f, i, j), k) in channels {
+            fnv(&mut h, &[0xe1, f]);
+            fnv(&mut h, &i.to_le_bytes());
+            fnv(&mut h, &j.to_le_bytes());
+            fnv(&mut h, &k.0);
+        }
         h
     }
 
@@ -260,7 +271,23 @@ impl Commit {
         graph_h1_cells: u32,
         graph: BTreeMap<(u8, u32, u32), CacheKey>,
     ) -> Commit {
-        Commit { id: Commit::id_of(&spec, &tables, &tiles, graph_h1_cells, &graph), spec, tables, tiles, graph_h1_cells, graph }
+        let channels = BTreeMap::new();
+        Commit {
+            id: Commit::id_of(&spec, &tables, &tiles, graph_h1_cells, &graph, &channels),
+            spec,
+            tables,
+            tiles,
+            graph_h1_cells,
+            graph,
+            channels,
+        }
+    }
+
+    /// The commit with the channel records `channels` named (STRM-088): its id covers them.
+    pub fn with_channels(mut self, channels: BTreeMap<(u8, u32, u32), CacheKey>) -> Commit {
+        self.channels = channels;
+        self.id = Commit::id_of(&self.spec, &self.tables, &self.tiles, self.graph_h1_cells, &self.graph, &self.channels);
+        self
     }
 
     pub fn to_text(&self) -> String {
@@ -277,6 +304,9 @@ impl Commit {
         for (&(f, i, j), k) in &self.graph {
             t.push_str(&format!("graph {f} {i} {j} {k}\n"));
         }
+        for (&(f, i, j), k) in &self.channels {
+            t.push_str(&format!("channels {f} {i} {j} {k}\n"));
+        }
         t
     }
 
@@ -292,6 +322,7 @@ impl Commit {
         let mut tables: [Option<CacheKey>; 6] = [None; 6];
         let mut tiles = BTreeMap::new();
         let mut graph = BTreeMap::new();
+        let mut channels = BTreeMap::new();
         let mut graph_h1_cells = 0u32;
         let key = |s: &str, l: &str| CacheKey::from_hex(s).ok_or_else(|| format!("'{l}': '{s}' is not a key"));
         let num = |s: &str, l: &str| s.parse::<u32>().map_err(|e| format!("'{l}': {e}"));
@@ -330,6 +361,15 @@ impl Commit {
                         return Err(format!("'{l}': a graph block named twice"));
                     }
                 }
+                ["channels", f, i, j, k] => {
+                    if num(f, l)? >= 6 {
+                        return Err(format!("'{l}': a face outside 0..6"));
+                    }
+                    let at = (num(f, l)? as u8, num(i, l)?, num(j, l)?);
+                    if channels.insert(at, key(k, l)?).is_some() {
+                        return Err(format!("'{l}': the channels of a tile named twice"));
+                    }
+                }
                 _ => return Err(format!("'{l}' is not a line of the commit record")),
             }
         }
@@ -342,7 +382,7 @@ impl Commit {
         if !graph.is_empty() && graph_h1_cells == 0 {
             return Err("the commit record names graph blocks but no graph_cells line".into());
         }
-        let c = Commit::new(spec, t, tiles, graph_h1_cells, graph);
+        let c = Commit::new(spec, t, tiles, graph_h1_cells, graph).with_channels(channels);
         if c.id != id {
             return Err(format!("the commit id {id:016x} does not match its keys (they hash to {:016x}): the record is damaged", c.id));
         }
@@ -531,6 +571,8 @@ struct KTile {
     change: Vec<f32>,
     stats: LTileStats,
     touches: bool,
+    /// The depth deposited on the core in metres (K7's, GEN-208): the channel record's deposit plane.
+    deposited: Vec<f32>,
 }
 
 /// The geometry of a tile's window: the local cell of its corner, the window, tile and halo sides, the local cells to an H1 cell.
@@ -589,7 +631,7 @@ fn k7_stage(b: &LBake, id: PassTile) -> Result<KTile, String> {
         pit_p99_m: last.p99_m,
         pit_max_m: last.max_m,
     };
-    Ok(KTile { change: r.change, stats, touches })
+    Ok(KTile { change: r.change, stats, touches, deposited: r.deposited })
 }
 
 /// The stored cores of the tiles (the change as the record stores it: f32 metres on the 0.25 m grid), by face and tile.
@@ -640,6 +682,50 @@ fn mask_stage(b: &LBake, id: PassTile, k: &KTile, cores: &Cores) -> Result<crate
     l_tile_record(b.world, b.res, &written_spec(b), id, &k.change, &k.stats, &water).map_err(|e| e.to_string())
 }
 
+/// The regional codes of a bake window that a tile's channel record takes its drainage area and moisture planes from (GEN-208): the codes of the regional (H1) cells of the window, row-major `w x h`, whose first cell is
+/// the face's regional cell `origin`. A tile whose block of regional cells is not inside the window is refused.
+#[derive(Clone, Copy, Debug)]
+pub struct RegionalCodes<'a> {
+    pub face: Face,
+    /// Local cells to a regional cell.
+    pub ratio: usize,
+    pub origin: (i64, i64),
+    pub w: usize,
+    pub h: usize,
+    pub area: &'a [u8],
+    pub moisture: &'a [u8],
+}
+
+/// The channel record of tile `id`: the deposit plane from K7's deposited depth (GEN-111's code) and the tile's block of the regional codes.
+fn channels_record(b: &LBake, codes: &RegionalCodes, id: PassTile, deposited: &[f32]) -> Result<crate::pack::Record, String> {
+    let (t, r) = (b.spec.grid.tile, codes.ratio);
+    if r == 0 || !t.is_multiple_of(r) || codes.area.len() != codes.w * codes.h || codes.moisture.len() != codes.w * codes.h {
+        return Err(format!("the regional codes are not a {} x {} window of {r}-cell blocks of a tile of {t} cells", codes.w, codes.h));
+    }
+    if id.face != codes.face {
+        return Err(format!("tile {}/{}/{} is not on the face {} of the regional codes", id.face.0, id.ti, id.tj, codes.face.0));
+    }
+    let hc = t / r;
+    let (gi0, gj0) = ((id.ti as usize * t / r) as i64 - codes.origin.0, (id.tj as usize * t / r) as i64 - codes.origin.1);
+    if gi0 < 0 || gj0 < 0 || gi0 as usize + hc > codes.w || gj0 as usize + hc > codes.h {
+        return Err(format!(
+            "tile {}/{}/{}: its {hc} x {hc} regional cells are not inside the window of the regional codes",
+            id.face.0, id.ti, id.tj
+        ));
+    }
+    let block = |plane: &[u8]| -> Vec<u8> {
+        let mut out = Vec::with_capacity(hc * hc);
+        for j in 0..hc {
+            let row = (gj0 as usize + j) * codes.w + gi0 as usize;
+            out.extend_from_slice(&plane[row..row + hc]);
+        }
+        out
+    };
+    let deposit: Vec<u8> = deposited.iter().map(|&d| planet_generators::bake::tile::depth_code(f64::from(d))).collect();
+    let channels = TileChannels { ratio: r as u32, deposit, area: block(codes.area), moisture: block(codes.moisture) };
+    tile_channels_record(b.world, b.res, &written_spec(b), id, &channels).map_err(|e| e.to_string())
+}
+
 /// Bakes `tiles` into the store in `dir` and commits them: the basin tables of the six faces, the L tile records with their water sections, then the commit record, written last. A refusal or a failure
 /// before the commit leaves the previous commit current (the records appended so far are content-keyed and are read only through a commit that names them).
 pub fn bake_l(dir: &Path, b: &LBake, tiles: &[PassTile]) -> Result<Commit, String> {
@@ -649,6 +735,17 @@ pub fn bake_l(dir: &Path, b: &LBake, tiles: &[PassTile]) -> Result<Commit, Strin
 /// [`bake_l`], calling `progress(done, total)` before the first L tile and after each K7 tile (the tiles are baked in order; a caller paces its own output; the masks and the records are made after the last report).
 /// The masks read the stored cores of the neighbouring tiles (GEN-209): `tiles` is the commit's whole tile set, and a tile of the face that is not in it has no height.
 pub fn bake_l_progress(dir: &Path, b: &LBake, tiles: &[PassTile], progress: &mut dyn FnMut(usize, usize)) -> Result<Commit, String> {
+    bake_l_channels_progress(dir, b, tiles, None, progress)
+}
+
+/// [`bake_l_progress`] that also writes each tile's channel record (GEN-208, STRM-088) from `codes` and K7's deposited depth, and names them in the commit. With `None` the commit is the one [`bake_l_progress`] wrote before channels.
+pub fn bake_l_channels_progress(
+    dir: &Path,
+    b: &LBake,
+    tiles: &[PassTile],
+    codes: Option<&RegionalCodes>,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<Commit, String> {
     if !b.feed.q_is_discharge() {
         return Err("the channel feed carries Q_w as an area, not a discharge in m3/s: the width law needs metres (D33); run the hydrology with runoff".into());
     }
@@ -694,6 +791,7 @@ pub fn bake_l_progress(dir: &Path, b: &LBake, tiles: &[PassTile], progress: &mut
         writer.append(r).map_err(|e| e.to_string())?;
     }
     let mut keys = BTreeMap::new();
+    let mut channel_keys = BTreeMap::new();
     let total = ids.len();
     progress(0, total);
     // K7 over every tile first: the mask of a tile reads the stored surface of its neighbours (GEN-209), so a tile's bowl is a function of the stored data and not of its own window's K7. The stored cores of
@@ -710,6 +808,11 @@ pub fn bake_l_progress(dir: &Path, b: &LBake, tiles: &[PassTile], progress: &mut
         let r = mask_stage(b, id, kt, &cores)?;
         keys.insert((id.face.0, id.ti, id.tj), r.key);
         writer.append(&r).map_err(|e| e.to_string())?;
+        if let Some(codes) = codes {
+            let c = channels_record(b, codes, id, &kt.deposited)?;
+            channel_keys.insert((id.face.0, id.ti, id.tj), c.key);
+            writer.append(&c).map_err(|e| e.to_string())?;
+        }
     }
     let (mut graph_keys, mut graph_cells) = (BTreeMap::new(), 0u32);
     if let Some(gi) = &b.graph {
@@ -737,7 +840,7 @@ pub fn bake_l_progress(dir: &Path, b: &LBake, tiles: &[PassTile], progress: &mut
         }
     }
     writer.finish().map_err(|e| e.to_string())?;
-    let commit = Commit::new(CommitSpec::of(&written_spec(b), b.res)?, tables, keys, graph_cells, graph_keys);
+    let commit = Commit::new(CommitSpec::of(&written_spec(b), b.res)?, tables, keys, graph_cells, graph_keys).with_channels(channel_keys);
     commit.write(dir)?;
     Ok(commit)
 }

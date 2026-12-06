@@ -90,6 +90,8 @@ mod stage_keys;
 mod stage_sheet;
 #[path = "stamp_keys.rs"]
 mod stamp_keys;
+#[path = "tile_channels.rs"]
+mod tile_channels;
 #[path = "tiles.rs"]
 mod tiles;
 #[path = "transect_sheet.rs"]
