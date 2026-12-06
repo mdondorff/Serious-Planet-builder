@@ -1226,7 +1226,7 @@ A field MAY give the tile builder baked channels at the 81 texels of a driver bl
 
 Verify: A, C
 Status: active
-Source: planner inbox #65 (2026-11-05), ground-channels-2b decision 1, STRM-075, GEN-074, ADR 0076 (proposed, for M10), ADR 0086
+Source: planner inbox #65 (2026-11-05), ground-channels-2b decision 1, STRM-075, GEN-074, ADR 0076 (proposed, for M10), ADR 0086; note (S-Erosion-8 E3): the only source of baked channels, the legacy `LayerChannels`, is retired, so no production field gives channels until the reader of the kind 21 channels exists (STRM-075, ADR 0135)
 
 #### Scenario: Channels in the block
 - **WHEN** compact tiles are built over a field that gives channels, over the same field without them, and over fields wrapping one, and the driver views of the tiles are drawn with the default look
@@ -1277,11 +1277,11 @@ Source: owner 2026-11-05 (planner inbox #72), GEN-122, GEN-123
 - **THEN** the images and the text agree for any thread count, the four files exist, the text carries the label, the mean and the shares, and each refusal names the option
 
 ### Requirement: GEN-126 The channel block of a compact tile
-A compact tile SHALL carry a channel block of 81 words after its driver block, one word per texel of the 9 x 9 grid: bits 0-7 the fill depth code of keep-pits (GEN-120), bits 8-15 the erosion depth code, every other bit zero; a code is `round(255 sqrt(depth / 64 m))` and the neutral word 0. A field that reads baked channels SHALL give both depths per texel and the builder write them; a texel without a depth or with a failed read SHALL be 0, and a slot read back with a reserved bit set SHALL be refused. `CHANNEL_BLOCK_VERSION` and the depth scale SHALL enter the channel identity of a field's climate version word (GEN-119).
+A compact tile SHALL carry a channel block of 81 words after its driver block, one word per texel of the 9 x 9 grid: bits 0-7 the fill depth code (GEN-213), bits 8-15 the erosion depth code, every other bit zero; a code is `round(255 sqrt(depth / 64 m))` and the neutral word 0. A field that reads baked channels SHALL give both depths per texel and the builder write them; a texel without a depth or with a failed read SHALL be 0, and a slot read back with a reserved bit set SHALL be refused. `CHANNEL_BLOCK_VERSION` and the depth scale SHALL enter the channel identity of a field's climate version word (GEN-119).
 
 Verify: A, C
 Status: active
-Source: planner inbox #67 (owner, 2026-11-05, ADR 0101, STRM-076), GEN-119, GEN-120
+Source: planner inbox #67 (owner, 2026-11-05, ADR 0101, STRM-076 (retired)), GEN-119, GEN-120 (retired), GEN-213
 
 #### Scenario: The channel block
 - **WHEN** a compact tile is built over a field that gives fill and erosion depths, over a field without channels, over fields wrapping one, with a failed read at a texel, and its slot is rebuilt from its bytes
@@ -1811,7 +1811,7 @@ Detail: - pass 1 (GEN-100): the route runs over the filled copy (the flood's rec
 - **THEN** the cells of one connected basin hold one surface to within the code's step (0.25 m) of their median
 
 ### Requirement: GEN-121 The fill level is the planet-wide spill level of the final surface
-The fill depth of GEN-120 SHALL be a function of the whole surface and not of a tile's window: the fill level of a cell is its planet-wide spill level `L(c)`, the lowest value of the highest height along a path from the cell to an outlet (the sea), and the depth is `L(c) - z(c)`. The level SHALL be computed in the form of Barnes et al.'s parallel priority-flood (2016), minimax, with no store and no base:
+The fill depth of GEN-213 SHALL be a function of the whole surface and not of a tile's window: the fill level of a cell is its planet-wide spill level `L(c)`, the lowest value of the highest height along a path from the cell to an outlet (the sea), and the depth is `L(c) - z(c)`. The level SHALL be computed in the form of Barnes et al.'s parallel priority-flood (2016), minimax, with no store and no base:
 
 Verify: A
 Status: active
@@ -1821,8 +1821,8 @@ Detail: - stage 1, per tile: a priority flood from the tile's outlets and from e
 - stage 2: a graph whose nodes are the sea and the seeds of every tile; edges are the tiles' territory edges and the pairs of neighbouring border cells of two tiles with `w = max(z, z)`; the caller names the pairs, so a cube edge, a corner and a rotated gluing are pair lists like a planar seam; the planet-wide level `G` of a seed is the lowest highest-edge over the paths from the sea (Dijkstra with `max` for the sum; `+inf` where no path reaches);
 - stage 3: the level of a cell is `max(level(c), G(label(c)))`, and `level(c)` for a cell reached from an outlet of its own tile;
 - the result SHALL equal the minimax level of the whole surface bit for bit (the tests' oracle is a global flood over the same neighbour lists), and the same bits on every run (the kernels are single-threaded with a fixed order and no thread-count input, CON-14); heights that are not finite SHALL be refused.
-The level does not change GEN-100's routing (a face does not route across its cube edges): the fill level is not a route, and the pairs the caller names are where basins join. GEN-121 replaced GEN-120's pass-2 tile rule (the depth below the window's flood); the depth of GEN-120 is taken against the exact base and clamped at 0, and the kernel's `L(c) - z(c)` is against the heights it is given. The code's cap and its step stay with the caller (STRM-077); the level has no epsilon and no minimum depth: a dent of any size is a pit.
-The kernel holds no store, no tile geometry and no quantisation: The post-pass (STRM-077) feeds it the tiles' final heights (f32, exact).
+The level does not change GEN-100's routing (a face does not route across its cube edges): the fill level is not a route, and the pairs the caller names are where basins join. GEN-121 replaced GEN-120's pass-2 tile rule (the depth below the window's flood); the depth of GEN-120 is taken against the exact base and clamped at 0, and the kernel's `L(c) - z(c)` is against the heights it is given. The code's cap and its step stay with the caller (GEN-213); the level has no epsilon and no minimum depth: a dent of any size is a pit.
+The kernel holds no store, no tile geometry and no quantisation: The region bake's fill stage (GEN-213) feeds it the tiles' stored surfaces (f64).
 
 #### Scenario: The tiled level equals the global flood
 - **WHEN** 12 random terrains of 3 x 3 tiles of 10 cells with basins across tile edges and tile corners, a bowl of a flat 60 m floor across three tiles with a notch at 70 m to the sea, two tiles glued with a rotation (the east column of one against the top row of the other, 8-connected) with a bowl centred on the glued corner, nested basins on a plateau of equal heights, a tile of sea and a world with no outlet are levelled tile by tile and by one global flood
@@ -1927,7 +1927,7 @@ Detail: - A step SHALL NOT lower a cell below the lower edge of its layer by mor
 - A given uplift SHALL replace `u_over_k`: a cell gains `k_dt * U * taper` in a step, the taper the smoothstep of the cell's starting height above the sea over `uplift_taper_m` as before; the uplift SHALL NOT be scaled by K or by the class carve factor (ADR 0103 point 3), and SHALL be finite and not negative. An erodibility without an uplift array SHALL NOT scale the uniform uplift.
 - Pass 2's local carve (incise only, no uplift) SHALL read K and the layer edge.
 - With no rock, or with `K = 1` and `U = u_over_k` (a value `f32` holds exactly, as 20) and a carve factor of 1 or none, the carve SHALL be bit for bit the carve without fields.
-- `BakeInputs::rock_k` SHALL multiply the lithology's K by `ROCK_K_SCALE` = 1.16, a fixed constant of the default lithology (a softer or harder world erodes more or less): the `c` for which the land mean of `g(c K f)` equals that of `g(f)`, `g(f) = f / (1 + f)`, `f = k_dt sqrt(A) / dx` with `A` the drainage area in cells, `P(A > a) = a^-0.43` for 1 to 1e7 cells, K the raw erodibility at the surface of land; the geometric mean over 12 seeds of the per-seed `c` (0.88 to 1.78; `k_calib`). The carve then removes the mean incision of a unit rock on the same drainage in this model; relief and elevation still differ (design notes).
+- `BakeInputs::rock_k` SHALL multiply the lithology's K by `ROCK_K_SCALE` = 1.16, a fixed constant of the default lithology (a softer or harder world erodes more or less): the `c` for which the land mean of `g(c K f)` equals that of `g(f)`, `g(f) = f / (1 + f)`, `f = k_dt sqrt(A) / dx` with `A` the drainage area in cells, `P(A > a) = a^-0.43` for 1 to 1e7 cells, K the raw erodibility at the surface of land; the geometric mean over 12 seeds of the per-seed `c` (0.88 to 1.78; derived by the `k_calib` example, removed with the legacy chain; the test is `bake_rock`). The carve then removes the mean incision of a unit rock on the same drainage in this model; relief and elevation still differ (design notes).
 - The layer and tile keys SHALL carry the fields present (a `rock` byte: bit 0 the erodibility, bit 1 the uplift) and a run whose fields differ from the spec's SHALL be refused; `BakeInputs::id` SHALL fold `LITHOLOGY_VERSION`, `UPLIFT_VERSION` and the bits of `ROCK_K_SCALE` into the keys of every bake (a bake without fields is keyed like one with them).
 
 #### Scenario: The fields in the carve
@@ -2136,7 +2136,7 @@ Detail: - breach after each route (the next fill sees the breached surface): fro
 - keep land above the sea level (plus the flood's epsilon) whatever depth the sea outlets have;
 - route with Barnes' improved priority flood (epsilon 1 mm), jittered D8 receivers (the jitter an integer hash of the GLOBAL cell and the direction, so a cell routes alike in every window that holds it) and the order from the receivers, and the drainage area by multiple flow direction (Freeman, exponent 1.1: a cell shares its area among its lower neighbours in proportion to the slope to the power 1.1, highest cells first, ties by the cell index; an outlet passes nothing on) which drives the carve while the receivers stay D8 (a D8 area imprints the grid's eight directions as staircase valleys: SPIKE-98 diagnosis, owner 2026-11-03), re-routing every 5th step; the carve factor multiplies `K dt` and the uplift (`U / K` stays 20); a height or factor that is not finite, a flood without an outlet or with an epsilon that is not positive SHALL be refused;
 - not route across cube edges: each face is carved on its own grid extended by a halo of `ceil(cells / 128)` cells (at least 4) beyond each edge over the plane that continues the face, so the face's own border is an ordinary cell; the stored change keeps the halo; a reader SHALL cross-fade the faces within the halo's width of an edge (the face's own weight 1 and a neighbour's `1 - smoothstep(distance to the shared edge / halo)`, normalised; at a corner both neighbours count), so that the change is continuous across the edges and around the corners; a halo of half the face or more SHALL be refused.
-It SHALL keep each face's change as a record of the layer store (STRM-065) and checkpoint per face. The constants are start values (SPIKE-62, SPIKE-65, SPIKE-66, SPIKE-70, SPIKE-71).
+The face's change is held in memory by the region bake (the face records of the legacy layer store, kind 12, are retired, ADR 0135). The constants are start values (SPIKE-62, SPIKE-65, SPIKE-66, SPIKE-70, SPIKE-71).
 
 #### Scenario: The breach limit
 - **WHEN** a basin ringed by a 400 m dam is carved for one step with the default breach and with a limit of 50 m, and with the height scaling at 2000 m
@@ -2446,7 +2446,7 @@ Detail:
 ### Requirement: GEN-112 The runtime read of the erosion layer
 `ErosionField::with_layer(layer, sea_level)` MAY add the stored layer (STRM-065) to a relief field; without the call the field is today's, bit for bit:
 - it switches the crease band of the bake on (GEN-109) and needs no relief channels (without them the base is the lattice read at `k` 1, `m` unread);
-- the layer's change is the stored change with the pit depth added back (GEN-120, until lake water and a pit-tolerance rule exist), and the pyramid (GEN-102) and the range of the manifest hold that sum;
+- the layer's change is the stored change with the fill plane of the commit's channel records added back (GEN-213, STRM-089), and the pyramid (GEN-102) and the commit's range hold that sum;
 - the height is the base (the relief base with the channels) plus the layer's change (read as GEN-205 sets) times the coast fade (GEN-113), not scaled by `k`;
 
 Verify: A
@@ -3010,7 +3010,7 @@ Status: active
 Source: Owner 2026-12-05 (S-Erosion-8 D2: deposit, drainage_area, moisture; curvature none; lithology analytic at tile pack), ADR 0135 (accepted, owner 2026-12-06), GEN-110, GEN-111, GEN-129, GEN-177
 Detail:
 - the deposited depth of a core cell is the surface after thermal and the deposition sweep minus the surface the incising carve left, clamped at 0, f32 metres; it is read before the pit spreading, the final channel pass and the rim floors, so those stages are not deposit, and a cell they move afterwards keeps a deposit it no longer holds (the erosion depth overstates there); K7 keeps one more f64 window per tile in flight and returns `tile x tile` f32; its heights and stored change do not depend on it (the GEN-160 digests hold); GEN-111's definition stays the legacy chain's;
-- the deposit code is GEN-111's `round(12 sqrt(m))`, 0 to 451.56 m, on the local grid;
+- the deposit code is `round(12 sqrt(m))`, 0 to 451.56 m, on the local grid;
 - the drainage area code is `round(6 (log2(area in m2) - 10))` clamped to 0..255, of the area of the regional routing on the filled surface as the one weighted route returns it, the discharge `Q` in m2 of reference runoff that the channels and the lakes were made from (GEN-129; readers read discharge), one byte a regional cell; 0 is 1,024 m2 or less, a step is a sixth of an octave, and the floor is a format constant for any body (Earth's smallest regional cell is about 2^19 m2, code 56); it replaces GEN-110's code for the new chain;
 - the moisture code is `round(255 runoff / 3,000 mm a year)` clamped, of the runoff the region's hydrology ran with (the climate's m/s times `generators::runoff::SECONDS_PER_YEAR`), one byte a regional cell; 3,000 mm lies above the runoff at which the hydrology's weight saturates (`WEIGHT_MAX` x `RUNOFF_REF_MM`, 2,400 mm), and a wetter cell reads 255;
 - the codes are constants of the format (`TILE_CHANNELS_VERSION`) and use `libm`; the planes are the same bytes on any thread count and tile baking order (CON-14, CON-30); the deposit shares K7's tile grid as part of its definition (GEN-182), while the area and moisture planes are functions of the region's window alone and do not depend on the L tiling;

@@ -1238,16 +1238,16 @@ Source: opus-planner (2026-11-03), the edit-latency smoke at 5 tile workers (#11
 - **WHEN** two jobs run at a time, so touched tiles of the view still wait in the streamer's queue when the edit lands
 - **THEN** they are not named, and each loads the new field's key
 
-### Requirement: STRM-075 The channel reader owns its handles, reads the area through windows and caches under byte caps
-The channel reader (`LayerChannels`, STRM-072) SHALL own its store and world handles and implement the generators' `ChannelSource`: the area as log2 of cells and, in metres, the deposited depth, the pit depth (kind 17, STRM-076) and the erosion depth `max(0, deposited - (change + pit))`, the change and pit read from the layer's own decoded tile (shared with the heights; no pit codes count 0). It SHALL read the area through 256-cell windows, never holding a face whole, keep windows and depth tiles under byte caps that hold the entry just decoded, and decode a window or tile once for workers asking together. The decode that skips the key check SHALL be a diagnostic no viewer or generation code calls.
+### Requirement: STRM-075 The reader of the kind 21 channels owns its handles and gives the erosion depth
+The reader of the kind 21 channels (a later change, ADR 0135) SHALL own its store and world handles and implement the generators' `ChannelSource`: the drainage area, the deposited depth, the fill depth (GEN-213) and the erosion depth `max(0, deposited - (change + pit))` of `erosion_depth_m` (GEN-208), the change and the pit read from the layer's own decoded tile (shared with the heights; no fill plane counts 0).
 
 Verify: A
-Status: deprecated
-Source: planner inbox #65 and #67 (2026-11-05), ground-channels-2b PR 4a, STRM-072, STRM-076; retired with the legacy chain (ADR 0135, S-Erosion-8 E3, change o9-legacy-removal): the channel reader `LayerChannels`; the erosion depth is `erosion_depth_m` (GEN-208)
+Status: planned
+Source: planner inbox #65 and #67 (2026-11-05), ground-channels-2b PR 4a, ADR 0135 (the legacy `LayerChannels` reader, STRM-072, is retired with the legacy chain, S-Erosion-8 E3; this requirement is for the reader of kind 21), GEN-208, STRM-088, STRM-089
 
-#### Scenario: Windows, caps and the diagnostic
-- **WHEN** windows of a face are read against the whole face, the caches are given a cap of one window, of less than one and of room for both, six threads ask for one window, the sources are searched for the diagnostic decode, and the pit and erosion depths are read at cells of tiles that hold pits, across a tile border and where no record exists
-- **THEN** each window equals the same cells of the whole face and a window outside the face is refused, the one-window cap decodes three times for the reads 0, 1, 0 and holds one window, the smaller cap keeps the entry decoded, the larger decodes twice, the six threads decode once, the trait gives the reader's numbers, only the definition names the diagnostic, the pit depth is the stored cell, the erosion depth is what the carve removed not counting a pit and is the same with and without a pit record of zeros, neither steps at a border (the erosion depth at a border is the mean of the two cells), a tile without a record reads none, the layer's tile is decoded once for the pit and erosion reads of six workers and the viewer's heights, and the default caps are 16 MB of windows and 256 MB of depth tiles, which keep the entry just decoded
+#### Scenario: The reader
+- **WHEN** a reader of the kind 21 channels exists
+- **THEN** it reads under the commit's keys, decodes a tile once for workers asking together, and gives the erosion depth as `erosion_depth_m` does
 
 ### Requirement: STRM-080 The basin table is a stored kind
 The lakes of the lake producer (GEN-163) SHALL be stored as one record of kind 19 per cube face, sorted by basin id, holding per lake the id, the floor and spill ids, the three levels, `q_in`, `q_out`, the area, the cells, the class and flags, and the tiles that hold its water.
@@ -1263,7 +1263,7 @@ Source: Architect 2026-11-10, GEN-163, item 15
 - **THEN** the lakes come back in id order, another spec reads as absent, and every damaged or foreign record is refused with the found value in the message
 
 ### Requirement: STRM-081 The local change L is a kind 13 record of layer version 3
-The local change L of the new chain SHALL be stored as one record of kind 13 per tile: layer version 3, codec byte 4, the core's change in 0.25 m counts with K7's stats block, and no fill channel. An optional water section (empty for a tile without a lake) is outside the key, for the lake water mask and the lakes' bowl (GEN-167); a record of codec 3 (a commit baked before the bowl) is read with its bowl as its water, and any other codec is refused naming what was found.
+The local change L of the new chain SHALL be stored as one record of kind 13 per tile: layer version 3, codec byte 4, the core's change in 0.25 m counts with K7's stats block, and no fill channel of its own (the fill plane is the kind 21 record's, STRM-089). An optional water section (empty for a tile without a lake) is outside the key, for the lake water mask and the lakes' bowl (GEN-167); a record of codec 3 (a commit baked before the bowl) is read with its bowl as its water, and any other codec is refused naming what was found.
 
 Verify: A
 Status: planned
@@ -1279,7 +1279,7 @@ Detail:
 
 ### Requirement: STRM-082 The bake writer commits the L tiles and the basin tables together
 The bake writer SHALL write L tiles (each with its lake water mask), the six basin tables and then a commit record; a reader SHALL read them only through that commit.
-- The commit record is a text file beside the layer manifest, written last and atomically: the L spec, the id and the keys of the tiles, tables, graph blocks and channels (STRM-084, STRM-088).
+- The commit record is a text file beside the L tile records, written last and atomically: the L spec, the id and the keys of the tiles, tables, graph blocks and channels (STRM-084, STRM-088).
 - A key other than the reader's is refused naming both; a damaged record errors.
 - A bake that fails before its commit leaves the previous commit current.
 - An area feed, a halo under 8 and unsorted or overlapping lists are refused before any record; records are the same on any thread count.
@@ -1373,17 +1373,15 @@ The erosion layer SHALL be stored as its own store beside the global bake (`glob
 - each tile's driver channels, the fill plane included (kind 21, STRM-088, STRM-089);
 - the basin tables, the channel graph and the commit record (STRM-082, STRM-084).
 
-The pass-1 face records (kind 12), the drainage area and depth channels (kinds 14 and 15), the fill depth (kind 17) and the scratch heights (kind 18) of the legacy chain are retired (ADR 0135); their numbers are never reused, and a store that holds them is neither read nor deleted.
-
 Verify: A
 Status: active
 Source: ADR 0088 points 4 and 7, M9 draft decision 7 (owner: a separate layer first), ADR 0088/0089 accepted 2026-11-01; SPIKE-61 (tile changes about 7-10 GB); record kind 12 (the face change) approved by the owner 2026-11-03 as temporary working data, retired with the legacy chain (ADR 0135)
 
-Detail: The store SHALL be keyed by the bake's stage key, the versions of the class-weights and relief channels and the kernels' parameters (ADR 0006); a reader SHALL refuse a record whose key is not the one its commit names, naming both keys. A record kind is never reused once it is retired.
+Detail: The pass-1 face records (kind 12), the drainage area and depth channels (kinds 14 and 15), the fill depth (kind 17) and the scratch heights (kind 18) of the legacy chain are retired (ADR 0135); their numbers are never reused, and no build reads them; a compaction judges a record of a retired kind by the world's bake versions as before (STRM-013). The store SHALL be keyed by the bake's stage key, the versions of the class-weights and relief channels and the kernels' parameters (ADR 0006); a reader SHALL refuse a record whose key is not the one its commit names, naming both keys. A record kind is never reused once it is retired.
 
-#### Scenario: Resume and refusal
-- **WHEN** a layer bake is killed after some tiles and resumed, and its layer is later opened against a bake with another key
-- **THEN** the resumed layer equals an uninterrupted one byte for byte, and the second open is refused with both keys named
+#### Scenario: A killed bake and a foreign record
+- **WHEN** a bake is killed before its commit record is written, and a record under another key than the commit names is read
+- **THEN** the previous commit stays current (STRM-082) and the record is refused with both keys named (STRM-083)
 
 ### Requirement: STRM-066 The layer has a min/max pyramid
 The layer SHALL hold, with each tile, the min and max of each block of 32 x 32 cells of the tile's core, of each coarser level from 2 x 2 blocks below, and of the whole tile. It SHALL be stored with its tile or built when the tile is decoded (PR 6 builds it at decode, in f32, exactly over the dequantised core), and read through a `planet-generators` trait that `planet-cache` implements (CON-02). A stored pyramid holds `u16` over `[-H, H]` with `H` the body field's `max_abs_height_m`, the min rounded down and the max up.

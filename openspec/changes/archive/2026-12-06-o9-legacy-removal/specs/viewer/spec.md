@@ -38,7 +38,7 @@ The viewer, `generate --plan-check` and `generate --coarse-horizon` SHALL open t
 
 Verify: A
 Status: active
-Source: Owner 2026-11-04 (the integrated preview: the viewer must show the class-source world), STRM-073, STRM-074, inbox #59
+Source: Owner 2026-11-04 (the integrated preview: the viewer must show the class-source world), STRM-073, inbox #59
 
 #### Scenario: The recorded world
 - **WHEN** a class-source store, then a store of both bakes, are opened by the viewer's terrain, by the plan check and by the coarse horizon, with and without the options

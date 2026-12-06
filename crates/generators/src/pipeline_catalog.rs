@@ -663,9 +663,9 @@ pub fn stages() -> Vec<StageDef> {
             outputs: &["FaceChange delta", "Pass-1 drainage area"],
             version_pins: &["bake_kernel", "bake_preview"],
             probe_hooks: &[],
-            active_when: "erosion_mode == m9-layer (--erosion on)",
+            active_when: "erosion_mode == m9-layer (--erosion on; the viewer now reads a region commit, ADR 0135)",
             edit_preview_level: Some("L2"),
-            spec_ids: &["GEN-100", "GEN-110", "GEN-120", "GEN-127", "GEN-129"],
+            spec_ids: &["GEN-100", "GEN-127", "GEN-129"],
             preview: None,
         },
         StageDef {
@@ -678,9 +678,9 @@ pub fn stages() -> Vec<StageDef> {
             outputs: &["ErosionLayer kind-13 delta tiles", "ChannelSource (soil_m, area_log2_cells, fill_m, erosion_m)"],
             version_pins: &["pass2_kernel", "erosion_layer_read", "water_halo", "driver_map", "channel_block"],
             probe_hooks: &[],
-            active_when: "erosion_mode == m9-layer (--erosion on)",
+            active_when: "erosion_mode == m9-layer (--erosion on; the viewer now reads a region commit, ADR 0135)",
             edit_preview_level: Some("L2"),
-            spec_ids: &["GEN-099", "GEN-101", "GEN-111", "GEN-112", "GEN-121", "STRM-072", "STRM-076"],
+            spec_ids: &["GEN-099", "GEN-101", "GEN-112", "GEN-121", "GEN-213"],
             preview: None,
         },
         StageDef {

@@ -13,7 +13,7 @@ fn tile(f: u8, ti: u32, tj: u32) -> TileId {
     TileId { face: Face(f), ti, tj }
 }
 
-// spec: STRM-077
+// spec: GEN-121, GEN-213
 #[test]
 fn inside_a_face_a_border_cell_touches_the_cells_of_the_next_tile_and_the_relation_is_symmetric() {
     let g = grid();
@@ -44,7 +44,7 @@ fn inside_a_face_a_border_cell_touches_the_cells_of_the_next_tile_and_the_relati
     }
 }
 
-// spec: STRM-077
+// spec: GEN-121, GEN-213
 #[test]
 fn across_a_cube_edge_the_neighbours_are_border_cells_of_the_next_face_and_mostly_mutual_and_a_corner_reaches_two_other_faces() {
     let g = grid();
