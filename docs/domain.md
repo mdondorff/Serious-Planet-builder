@@ -165,6 +165,8 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | open slice, missing owner | a stored graph slice whose downstream owner is not in the store; a store fact, not a node kind (GEN-189) | generators, cache | proposed |
 | protected surface | a kept basin whose ground every terrain stage leaves at the start surface; its flat water level is water, not ground (GEN-189) | generators | proposed |
 | lowering budget, residual | the per-cell limit on lowering against the start surface `S0`, shared by KS, KV, KC in order; a residual records where a stage needed more than was left (GEN-189) | generators | proposed |
+| stored core | a tile's K7 change as the L record stores it (quantised, decoded again): the surface a reader sees, held by the region writer between its passes (ADR 0136) | generators, cache | proposed |
+| cell set | the tiles one commit bakes: the domain of the lake stage's bed and pockets; it is part of the commit, not of a tile's key (ADR 0136) | generators, cache | proposed |
 
 ## 4. Same word, different things
 | Word | Meanings |

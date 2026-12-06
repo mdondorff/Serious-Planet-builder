@@ -1,28 +1,29 @@
-# 0136 The region writer runs K7 on every tile first, and the lake mask reads the stored surface of the whole tile set
-Status: proposed (drafted by the crusader lane, 2026-12-06); extends 0119 (no point changed)
+# 0136 The region writer runs K7 on every tile first, and the lake stage reads the stored cores of the cell set
+Status: proposed (drafted by the crusader lane, 2026-12-06); on acceptance 0119's status line gains "point 4: the lake stage's reading given by 0136"
 Date: 2026-12-06
-Source: S-Erosion-8 E4 (the numerics review of 2026-12-06: the bowl was not a function of the stored data, CON-30); ADR 0119 (K7's tile grid and halo), ADR 0115 point 7 (the world build's own memory budget); GEN-209, GEN-210, GEN-167; BUDG-016
+Source: the numerics review of PR 1863 (2026-12-06: the bowl was not a function of the stored data) and the challenge review of this ADR (2026-12-06); ADR 0119 point 4, ADR 0115 point 7; GEN-167, GEN-182, GEN-205, GEN-209, GEN-210, GEN-214; BUDG-016
 
 ## Context
-- ADR 0119 makes K7's tile grid and halo part of K7's definition and execution partitioning result-free. It says nothing on the stage after K7: the lake mask and bowl (GEN-167, GEN-209) of a tile need the surface of its neighbours.
-- A mask built from K7's own output (unquantised, per tile) differs from what a reader decodes (the stored change is quantised to 0.25 m). The flood and the pocket search (GEN-209) then decide on a surface nobody reads.
-- The bowl reaches up to 64 flood steps and a 64-cell halo (GEN-209): a tile's bowl depends on cells of the tiles around it, which a single-tile pass cannot see.
-- The writer holds what the second pass needs until the records are written. That cost grows with the tile count of one bake and has no bound in ADR 0119.
-- A planet is 98,304 tiles of 768 × 768 cells (6 × 128 × 128); a world build has a hard memory limit of its own (BUDG-016, ADR 0115 point 7).
+- ADR 0119 point 4 gives K7's tile grid and halo the reading of CON-08, CON-14 and CON-30 and says another stage gets it only through its own ADR with its own measurement. The lake stage after K7 (bowl, pockets, bed: GEN-209, GEN-214) reads cells across tile edges, to any distance for the bed.
+- A mask made from K7's unquantised per-tile output differs from what a reader decodes (the change is stored in steps of 0.25 m); decisions on a surface nobody reads left holes in lakes (frames 23074, 34611).
+- Cost of holding the cores, main of 2026-12-06: 12 bytes a cell, 7.1 MB a tile of 768 x 768 cells, about 1,700 tiles at 12e9 bytes, 696 GB for a planet (98,304 tiles). These are values of the day; the spec holds them (point 6).
+- Measurement for 0119 point 4 (build 0a69f4797, seed 14, rivers off; a commit baked whole and again with tiles dropped, the common tiles compared): coast, 3 of 14 tiles dropped: the stored core differs in 0 of 6,488,064 cells; the wet label in 11 cells and the bowl label in 11, in one tile, within 8 cells of the dropped tiles. Alpine, three cuts (8 of 16 tiles at i >= 89, 4 at j = 10, 8 at i <= 88): 0 cells differ in core, wet or bowl of 4.7 to 7.1 million.
+- The measured cuts split no connected bed of the bench in a way a common tile shows beyond the coast's 11 cells; the effect of a bed across a region edge is shown small there, not shown absent.
 
 ## Decision
-1. The region writer runs in two passes. Pass one runs K7 on every tile of the commit's tile set and keeps, per tile, the stored core: K7's change quantised to the store's step and decoded again, the surface a reader sees. Pass two builds each tile's lake mask and bowl and writes the records.
-2. The mask stage reads one surface only: B plus the stored core of every tile of the bake, in a window of the tile plus GEN-209's halo. A cell that belongs to no baked tile reads as absent; the flood and the pocket search stop there. It reads no unquantised K7 value and nothing from the regional routing.
-3. The bowl is therefore a function of the stored data and the baked cell set: the same for any thread count, any order of tiles, any execution partitioning of the same set (CON-14, CON-30). The cell set is part of the commit's identity (the commit names its tiles); within the halo of the set's edge the bowl depends on it, and nowhere else.
-4. The writer holds 8 bytes a cell (K7's change as f32 and the stored core as f32) from the end of pass one to the last record: 4.7 MB a 768 × 768 tile. Pass two holds one tile's window at a time (about 35 MB, serial), a cost independent of the set's size.
-5. The size of one bake is bounded by BUDG-016's hard limit: at 12e9 bytes the held cores allow about 2,500 tiles of 768 (50 × 50 tiles, 3,900 km a side at 101.8 m cells), less what the rest of the build holds. The writer refuses a tile set whose held bytes would exceed the budget, naming tile count, bytes and limit; it never spills to swap silently.
-6. There is no whole-planet single pass: the 98,304 tiles of a planet would hold 464 GB. A planet is built from regions, each its own commit and its own cell set. Should one commit ever need more than the budget holds, the route is a streamed pass two (tile rows with their neighbours, the held cores kept on disk between the passes; the 64-cell halo is under half a tile, so one row of neighbours suffices). It is not decided here and needs its own ADR with the bit-identity test of point 3.
+1. The writer runs K7 with its floors on every tile of the commit's cell set (pass one) and holds each tile's stored core: K7's change as the record stores it, decoded. Later passes read the held cores and never run K7 again.
+2. The lake stage reads the stored surface (B plus the held core of every tile of the set), the H1 lakes' status and levels, and the sea level. It reads no unquantised K7 value and no regional change. The runtime's coast fade is not read; GEN-205's plain read of the bowl's cells covers the shore.
+3. A cell of no baked tile is absent: never under a level, no flood enters it. A pocket's piece may hold absent cells and is judged with them.
+4. GEN-182 holds for K7's result: a tile's stored core is the same bits in any cell set. The water section of an L record is a function of the stored data and the cell set, the same at any thread count, order or execution partitioning (CON-14, CON-30). The tile key carries no cell set; a commit is a store directory of its own, so two sets never share a record. This is the reading of CON-30 for the lake stage; the constitution is unchanged.
+5. A further stage that needs the bowl or the bed (the fill plane, a bed-aware floor) is a further pass over the held cores, with a requirement of its own. Pass one reads B, the regional change and the H1 lakes only.
+6. The bytes held for one bake are bounded by the world build's memory budget. The bytes a cell, the tile ceiling and the refusal of a set over it are spec values (a BUDG requirement of the region bake, counted against that process's peak), not this ADR's. No pass covers the whole planet at once.
+7. A region edge cuts a bed: a bed or pocket across it is judged with the far side absent in both commits. The measurement shows the effect small on the bench and not absent. A planet built from regions needs the stitch (a neighbour's stored cores, or a set that holds every tile a lake touches and the halo) as a requirement of the planet bake's change before O8's bake.
+8. The render's mask dilation (REND-072) is presentation only: the halo and the CPU water field read the undilated source, and the difference of 2 cells at a shore is accepted.
 
 ## Consequences
-- GEN-209 keeps its text (the stored surface, the cell set, the halo); a requirement for point 5's refusal and a tier-A test with a set over the budget are named for the spec; the current numbers stay in BUDG-016.
-- On acceptance ADR 0119 gets "extended by ADR 0136" on its status line (ADR 0078); until then it is untouched. `docs/adr/README.md` has the row; a log fragment records the ADR.
-- The bench's largest region (4 × 4 tiles) holds 75 MB and one 35 MB window; the second pass raised the wall time of the bench bake by 50 to 90 % (the mask stage is serial).
-- Reversal: a single pass per tile with K7's unquantised output returns the per-tile independence and drops the neighbours' surface; the bowl then disagrees with the stored data (the review's finding).
+- On acceptance: 0119's status line (ADR 0078); GEN-182 gets the scope line (K7's result; the water section depends on the set) and a scenario; GEN-209's Detail gets the region-edge line beside the face-edge line; the BUDG requirement of point 6 is written.
+- `docs/domain.md` defines "stored core" and "cell set"; `docs/adr/README.md` has the row.
+- Reversal: a single pass per tile with K7's unquantised output returns per-tile independence and drops the bed and the neighbours' surface; the bowl then disagrees with the stored data again.
 
 ## Licences of adopted code or techniques
 None.
