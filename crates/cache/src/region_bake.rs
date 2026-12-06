@@ -76,6 +76,8 @@ pub struct RegionSpec {
     /// Whether the bake burns channels (GEN-177). Off: K7 gets no channels (no trench burn), no channel graph is written; the ocean, the lakes and the basin tables stay. Part of [`RegionSpec::effective_inputs_id`], so a commit
     /// without rivers never reads as one with them.
     pub rivers: bool,
+    /// Whether the masks make the holes of the bowl (GEN-209): set by the layout; a halo under 64 with it on is refused by the writer.
+    pub holes: bool,
 }
 
 impl RegionSpec {
@@ -400,7 +402,7 @@ pub fn bake_region_progress(
     }
     let b = LBake {
         rim_floors: true,
-        holes: l_spec.grid.halo >= planet_generators::bake::water_mask::HOLE_HALO_CELLS,
+        holes: spec.holes,
         world,
         res: spec.res,
         spec: l_spec,
@@ -600,6 +602,7 @@ fn fixture_spec(threads: usize) -> RegionSpec {
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
         rivers: true,
+        holes: false,
     }
 }
 

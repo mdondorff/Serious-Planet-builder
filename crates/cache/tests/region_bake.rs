@@ -31,6 +31,7 @@ fn spec(threads: usize) -> RegionSpec {
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: true,
         rivers: true,
+        holes: false,
     }
 }
 
@@ -177,6 +178,7 @@ fn the_production_constants_of_the_example_pass_the_checks_and_tiles_of_1024_do_
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
         rivers: true,
+        holes: true,
     };
     prod.check().expect("the example's defaults are a bakeable spec");
     assert_eq!(prod.tiles_per_edge(), 128);
@@ -457,7 +459,7 @@ fn a_baked_commit_is_ready_for_its_own_rivers_mode_only() {
     use planet_cache::regions_file::{region_state, region_state_for, RegionEntry, RegionLayout, RegionState};
     let w = world();
     // The fixture as a regions-file box: 64 regional cells, tiles of 64 local cells (8 regional), the box the fixture's region covers.
-    let layout = RegionLayout { regional: 64, tile: 64, halo: 24, margin: 6, rounds: 2, res: 64 };
+    let layout = RegionLayout { regional: 64, tile: 64, halo: 24, margin: 6, rounds: 2, res: 64, holes: false };
     let entry = RegionEntry { name: "land".into(), face: 2, tiles_per_edge: layout.tiles_per_edge(), i0: 2, j0: 2, i1: 4, j1: 4 };
     let root = Dir::new("region-modes");
     let regions = root.path().join("regions.toml");

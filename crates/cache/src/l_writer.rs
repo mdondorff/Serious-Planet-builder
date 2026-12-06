@@ -72,7 +72,7 @@ impl ChannelFeed for MemoryFeed {
 pub struct LBake<'a> {
     /// Whether K7 floors the lakes' rims (GEN-206). Always on in a bake; off only in a test of the rim read that needs a commit with a rim under its level: its tiles and commit are written under [`unfloored`]'s spec, so no key is shared with a bake with floors (CON-05).
     pub rim_floors: bool,
-    /// Whether the mask makes the holes of the bowl (GEN-209). Always on in a bake, with a halo of at least [`water_mask::HOLE_HALO_CELLS`]; off, and only then, for a grid whose halo is shorter (a test fixture):
+    /// Whether the mask makes the holes of the bowl (GEN-209). Always on in a bake (`RegionLayout::holes`), with a halo of at least [`water_mask::HOLE_HALO_CELLS`]; off, and only then, for a grid whose halo is shorter (a test fixture):
     /// the halo is in the tile keys, so the two never share a key. A bake whose switch and halo disagree is refused.
     pub holes: bool,
     pub world: &'a GlobalWorld,
