@@ -69,6 +69,7 @@ fn a_dry_cell_in_another_lakes_bowl_is_no_rim_of_the_lake_beside_it_a_dry_cell_i
     let g = RimGrid { bowl: &bowl, ..grid(&z, &label) };
     let r = lake_rims(&g, &[plain_lake(7), plain_lake(9)], RIM_EPSILON_M);
     assert!(r.violations.is_empty(), "{:?}", r.violations);
+    assert_eq!((r.other_bowl_cells, r.other_bowl_under), (1, 1), "the dam cell is counted apart: one cell, 3.5 m under lake 7's level");
     assert_eq!(r.rim_cells, 12 * 12 - 10 * 10 - 1, "the dam cell is not counted as lake 7's rim");
     // in lake 7's own bowl, or in none, it is judged
     bowl[15 * W + 20] = 7;

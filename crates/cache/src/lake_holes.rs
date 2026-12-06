@@ -19,7 +19,7 @@ use planet_generators::bake::water_mask::NO_LAKE;
 /// How many steps the bake's fill walks from the water at most: a longer path is a hole the fill leaves (GEN-209).
 pub use planet_generators::bake::water_mask::{HOLE_REACH_CELLS, POCKET_MAX_CELLS};
 
-/// The level difference (metres) above which two lakes' wet cells side by side are a step in the water surface (the rim census's epsilon).
+/// The level difference (metres) above which two lakes' wet cells side by side are a step in the water surface (the rim census's epsilon, one step of the stored change, `QUANT_STEP_M`).
 pub const LAKE_STEP_M: f64 = 0.25;
 
 /// How near a bowl a cell under the level must lie to be counted as a pocket, in cells.

@@ -2,8 +2,8 @@
 //!
 //! The bed of lake `l` is every cell joined to one of `l`'s zone-wet cells (the seeds: a cell of its zone under its level) through cells whose surface is under `l`'s level (8 neighbours), to any distance,
 //! with the guards of GEN-214: no cell of another lake's zone, not the H1 cell of `l`'s spill, only a cell whose `B` is above the sea, and a cell with no height (no baked tile, past the face's edge) stops it.
-//! A cell that two beds reach goes to the lowest id. Each bed is its own flood, so the result does not depend on the order of the lakes (CON-14) and, being a function of the cell set's surface alone,
-//! not on the tile layout (CON-30).
+//! A cell that two beds reach goes to the lowest id. Each bed is its own flood, so the result does not depend on the order of the lakes (CON-14) and, being a function of the stored surface of the cell set alone,
+//! not on the thread count or the schedule (CON-14); a different K7 tile layout is a different surface and so a different bed (ADR 0119).
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 

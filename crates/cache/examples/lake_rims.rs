@@ -118,6 +118,10 @@ fn main() {
             "region {}: flat-dry guard: {} rim cells and {} dry bowl cells within {RIM_EPSILON_M} m of their lake's level",
             entry.name, r.flat_rim_cells, r.flat_bowl_cells
         );
+        println!(
+            "region {}: dry cells in another lake's bowl beside a lake's water (a cascade's dam cells, no rim of that lake): {}, of them more than {RIM_EPSILON_M} m under that lake's level: {}",
+            entry.name, r.other_bowl_cells, r.other_bowl_under
+        );
         // The holes of the lakes' bowls (GEN-209, TEST-199): cells under a lake's level joined to its water through cells under the level (a flood of the read's own) and in no bowl.
         let holes = commit_holes(&lakes, &base, Face(entry.face), &tiles, LOCAL_PER_REGIONAL as i64)
             .unwrap_or_else(|e| fail(&format!("region {}: {e}", entry.name)));

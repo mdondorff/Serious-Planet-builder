@@ -1523,7 +1523,7 @@ impl planet_generators::lake_water::LakeMaskSource for BakedLake {
     }
 }
 
-// spec: REND-065, TEST-185, TEST-187
+// spec: REND-065, REND-072, TEST-185, TEST-187, TEST-204
 #[test]
 fn a_dug_bay_floods_from_the_lake_through_the_edited_cells_and_a_raised_island_dries() {
     use planet_generators::lake_flood::{flood_edited, FloodDisc, LiveLakes};

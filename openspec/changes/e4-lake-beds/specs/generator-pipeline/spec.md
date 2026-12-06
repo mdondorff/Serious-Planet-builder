@@ -5,7 +5,7 @@ The bake SHALL make wet, for lake l, every cell of l's bed: a cell joined to a w
 
 Verify: A
 Status: planned
-Source: Owner 2026-12-06 (S-Erosion-8 E4, frame 34611: option B, the lake extent follows the fine surface), lead 2026-12-06 (the brief `e4-34611-brief-2026-12-06`), GEN-167, GEN-206, GEN-209, GEN-210, ADR 0119 (reading of CON-30), ADR 0136 (proposed; to be rewritten on this stage, and accepted before this change is archived)
+Source: Owner 2026-12-06 (S-Erosion-8 E4, frame 34611: option B, the lake extent follows the fine surface), lead 2026-12-06 (the brief `e4-34611-brief-2026-12-06`), GEN-167, GEN-206, GEN-209, GEN-210, ADR 0119 (K7's tile layout; its reading of CON-30 is for K7 only), ADR 0136 (proposed; to be rewritten on this stage, and accepted before this change is archived)
 Detail:
 - cause: GEN-167's H1 zone squares clip a lake at the zone edge, GEN-210's sea floor lifts the clipped bed outside the zone to a pad at the sea plus 0.376 m, and GEN-206's rim floor stands a wall on the zone edge (frame 34611, the coast's walled ponds, 35 straight runs of the coast on H1 lines)
 - the flood starts from the zone's wet cells of l (zone cell and surface under l's level); a zone cell at or above the level is dry ground inside the zone and does not pass the flood
@@ -13,7 +13,7 @@ Detail:
 - the sea guard reads `B`, not the surface: an inland bed lies under the sea level (alpine lakes 47 and 8: 209 and 452 cells at or under 0 m on the bench), and no bed cell has `B` at or under the sea on the bench; the guard keeps a lake whose level is above a coast's land from flooding the sea
 - the spill guard: the outlet of an overflowing lake stays K7's (GEN-206's exemption), so the flood does not walk down it
 - the flood is set-wide: its reach beyond the 64 steps of GEN-209 is needed (piedmont lake 24: 838 of 1,542 bed cells beyond 64 steps from the zone's water; coast lake 26 3,604 of 5,328, lake 33 2,509 of 3,503, lake 8 1,197 of 3,079), and a capped flood would end on a square of the grid
-- the cell set is part of the result: a bed stops at a cell of no baked tile (the writer bakes the commit's whole tile set together, ADR 0136); a lake whose bed crosses the commit's edge is cut there, a known limit like the cube face's edge. This is the bench rule, not the final one: O8's bake must stitch the flood across regions (ADR 0136 F2); on the bench 20 bed cells of one coast lake lie next to a cell of no baked tile
+- the cell set is part of the result: a bed stops at a cell of no baked tile (the writer bakes the commit's whole tile set together, ADR 0136); a lake whose bed crosses the commit's edge is cut there, a known limit like the cube face's edge. This is the bench rule, not the final one: O8's bake must stitch the flood across regions (ADR 0136); on the bench 20 bed cells of one coast lake lie next to a cell of no baked tile
 - the writer holds K7's pre-floor value of every cell a floor raised (`K7Result::raised`, sparse) beside the stored cores; the base is read at the visited cells only
 - GEN-182 is about K7's result and holds: K7's change of a tile is the same bits in any region. What the writer stores is not K7's result alone: the floors' lifts and, with this rule, the bed's restored cells (a tile's core and change) and the water section depend on the commit's cell set; two commits of different cell sets can store different bytes under one tile key (the key carries no cell set: every commit has a store directory of its own). ADR 0136 (proposed, to be rewritten and accepted before archive) carries this reading of CON-30 for the writer and the region-edge seam (the stitch across regions is O8's)
 - the bed runs with the pocket switch of the writer (`LBake::holes`, a halo of 64 or more): a layout with it off (fixtures with a halo under 64) has no bed, and its floors bind as before
@@ -46,7 +46,7 @@ Detail:
 - a cell under the level beyond the label (a rim notch) is no bowl unless it is a cell of the lake's bed (GEN-214, wet) or lies in a pocket that the lake's bowl closes round (GEN-209)
 - a cell whose H1 parent is a water, ring or basin cell keeps its own lake's label; the margin goes to the lowest id among the lakes within reach and is judged against that lake's level alone
 - the bowl holds the wet cells with their label
-- the window reaches 8 cells beyond the core for the bowl's shore, so tiles agree at their edges in any order (CON-14); the zone rule reads only the cell's H1 parent and its own height, the bowl's shore its H1 parent and its own height, the bed the stored surface of the cell set (GEN-214), and the bowl's pockets the stored surface of the tiles round the core (GEN-209)
+- the window reaches 8 cells beyond the core for the bowl's shore, so tiles agree at their edges in any order on one stored surface (CON-14); the zone rule reads only the cell's H1 parent and its own height, the bowl's shore its H1 parent and its own height, the bed the stored surface of the cell set (GEN-214), and the bowl's pockets the stored surface of the tiles round the core (GEN-209)
 - the section holds the lake list, the rows of the wet cells and, when the bowl is more than the water, the rows of the bowl; a tile with no lake cell has an empty section
 
 #### Scenario: Bowl, valley and hollow
@@ -55,14 +55,14 @@ Detail:
 
 #### Scenario: The bowl under the level
 - **WHEN** a lake's bowl has cells under its level and cells above it
-- **THEN** the cells under it are wet and the cells above are dry ground in the bowl, in any tile partition
+- **THEN** the cells under it are wet and the cells above are dry ground in the bowl, in any tile partition of one stored surface
 
 #### Scenario: The bowl
 - **WHEN** a lake's water block, ring and basin cells above the level are masked
-- **THEN** the bowl holds all three with the lake's label, the wet cells lie in it, a cell of another lake or of none is not in it, and the tiles of a partition give the whole grid's bowl
+- **THEN** the bowl holds all three with the lake's label, the wet cells lie in it, a cell of another lake or of none is not in it, and the tiles of a partition of one stored surface give the whole grid's bowl
 
 ### Requirement: GEN-206 K7 keeps the rim of a lake above its level
-K7 SHALL keep the rim of each lake above its level: a cell in no lake's zone (an H1 cell that is a lake's water, ring or bowl) with a cell of lake l's zone among its 8 neighbours has the floor l's level plus 0.376 m, except in the H1 cell of the spill of an overflowing l and except a cell of a lake's bed (GEN-214). At the end of the pass a rim cell under its floor is raised to it; every other cell is K7's result bit for bit. The floor is a function of the cell and the lakes alone; whether it binds on a cell is the bed's (GEN-214), a function of the cell set, so for one cell set tiles agree (CON-30). After the 0.25 m rounding of the stored change no rim cell stands under its lake's level unless it is a cell of a bed.
+K7 SHALL keep the rim of each lake above its level: a cell in no lake's zone (an H1 cell that is a lake's water, ring or bowl) with a cell of lake l's zone among its 8 neighbours has the floor l's level plus 0.376 m, except in the H1 cell of the spill of an overflowing l and except a cell of a lake's bed (GEN-214). At the end of the pass a rim cell under its floor is raised to it; every other cell is K7's result bit for bit. The floor is a function of the cell and the lakes alone; whether it binds on a cell is the bed's (GEN-214), a function of the cell set, so for one cell set and one K7 layout tiles agree (CON-30). After the 0.25 m rounding of the stored change no rim cell stands under its lake's level unless it is a cell of a bed.
 
 Verify: A
 Status: active
@@ -86,7 +86,7 @@ Detail:
 - **THEN** a floored cell is its floor where K7's result is under it and K7's result otherwise, bit for bit; no floor, and a floor under K7's result everywhere, give `k7_tile`'s bits; and a smaller tile whose window holds the rim reads the same rule
 
 ### Requirement: GEN-209 A cell under the level that joins the lake's water or is closed in by its bowl is bowl
-The bake SHALL make a cell wet of lake l when it is a cell of l's bed (GEN-214), and bowl of l when it lies in a piece of ground that no mask holds, that l's bowl alone closes round and that is at most `POCKET_MAX_CELLS` (55) cells across, for its cells under l's level. The lowest id takes a cell two lakes reach. A cell the pocket rule adds is not wet (GEN-167). Open pieces and cells above the level keep their status. Every read of a pocket lies within a halo of 64 cells, which the writer requires, so for one K7 layout and one cell set the writer's tiling and threads agree (CON-30).
+The bake SHALL make a cell wet of lake l when it is a cell of l's bed (GEN-214), and bowl of l when it lies in a piece of ground that no mask holds, that l's bowl alone closes round and that is at most `POCKET_MAX_CELLS` (55) cells across, for its cells under l's level. The lowest id takes a cell two lakes reach. A cell the pocket rule adds is not wet (GEN-167). Open pieces and cells above the level keep their status. Every read of a pocket lies within a halo of 64 cells, which the writer requires, so on one stored surface the mask windows and the threads agree (CON-30).
 
 Verify: A
 Status: active
@@ -110,10 +110,10 @@ Detail:
 
 #### Scenario: A hole in a bowl
 - **WHEN** a corridor under the level runs from a lake's water through the bowl and out past its edge for 100 cells, a chain joined to it through corners, a small and a tall pocket the bowl closes round, and a pocket outside the margin lie under the level
-- **THEN** the corridor's cells and the chain are wet bed cells to their end; the small pocket is bowl and dry in the mask; the tall pocket (wider than 55 cells) and the pocket outside the margin are not bowl; and every halo of 64 or more on one K7 layout gives the same bowl
+- **THEN** the corridor's cells and the chain are wet bed cells to their end; the small pocket is bowl and dry in the mask; the tall pocket (wider than 55 cells) and the pocket outside the margin are not bowl; and every mask-window halo of 64 or more on one stored surface gives the same bowl
 
 ### Requirement: GEN-210 K7 keeps land above the sea outside a lake's zone
-K7 SHALL keep the land above the sea: a cell in no lake's zone whose base `B` is above the sea level has the floor sea level plus 0.376 m, except a cell of a lake's bed (GEN-214). At the end of the pass such a cell under its floor is raised to it (the greater of this floor and a rim floor binds); a channel cell keeps the burn's cut; every other cell is K7's result bit for bit. The floor is a function of the cell, its `B` and the sea level alone; whether it binds on a cell is the bed's (GEN-214), a function of the cell set, so for one cell set tiles agree (CON-30). With rivers off, after the 0.25 m rounding no stored such cell stands at or under the sea level unless it is a cell of a bed.
+K7 SHALL keep the land above the sea: a cell in no lake's zone whose base `B` is above the sea level has the floor sea level plus 0.376 m, except a cell of a lake's bed (GEN-214). At the end of the pass such a cell under its floor is raised to it (the greater of this floor and a rim floor binds); a channel cell keeps the burn's cut; every other cell is K7's result bit for bit. The floor is a function of the cell, its `B` and the sea level alone; whether it binds on a cell is the bed's (GEN-214), a function of the cell set, so for one cell set and one K7 layout tiles agree (CON-30). With rivers off, after the 0.25 m rounding no stored such cell stands at or under the sea level unless it is a cell of a bed.
 
 Verify: A
 Status: active

@@ -95,6 +95,9 @@ pub struct RimReport {
     /// counts them from the bowl mask; zero from a grid alone). A rim or a bowl floored to the level is no better than one cut under it.
     pub flat_rim_cells: usize,
     pub flat_bowl_cells: usize,
+    /// Dry cells in another lake's bowl beside a lake's water (a cascade's dam cells, no rim of that lake: [`RimGrid::bowl`]), and the ones of them standing more than the epsilon under that lake's level. A record: a regression of the count shows here, not in the violations.
+    pub other_bowl_cells: usize,
+    pub other_bowl_under: usize,
 }
 
 impl RimReport {
@@ -197,6 +200,7 @@ pub fn lake_rims_with(g: &RimGrid, lakes: &[RimLake], epsilon: f64, on_channel: 
     let by_id: HashMap<u64, &RimLake> = lakes.iter().map(|l| (l.id, l)).collect();
     let mut low: HashMap<u64, Low> = HashMap::new();
     let (mut rim_cells, mut exempt_cells, mut unread_cells, mut flat_rim_cells) = (0usize, 0usize, 0usize, 0usize);
+    let (mut other_bowl_cells, mut other_bowl_under) = (0usize, 0usize);
     let mut unknown: Vec<u64> = Vec::new();
     for y in 0..g.h {
         for x in 0..g.w {
@@ -219,6 +223,11 @@ pub fn lake_rims_with(g: &RimGrid, lakes: &[RimLake], epsilon: f64, on_channel: 
             }
             for &id in &near[..n] {
                 if !g.bowl.is_empty() && g.bowl[y * g.w + x] != NO_LAKE && g.bowl[y * g.w + x] != id {
+                    other_bowl_cells += 1;
+                    if let Some(lake) = by_id.get(&id) {
+                        let z = f64::from(g.z[y * g.w + x]);
+                        other_bowl_under += usize::from(z.is_finite() && lake.level_m - z > epsilon);
+                    }
                     continue;
                 }
                 let Some(lake) = by_id.get(&id) else {
@@ -271,7 +280,19 @@ pub fn lake_rims_with(g: &RimGrid, lakes: &[RimLake], epsilon: f64, on_channel: 
     violations.sort_unstable_by_key(|v| v.lake);
     // The tightest lake: its lowest judged rim cell less its level, positive when the rim stands above the level.
     let margin_m = low.iter().filter(|(_, l)| l.height.is_finite()).map(|(id, l)| l.height - by_id[id].level_m).min_by(f64::total_cmp);
-    RimReport { lakes: low.len(), rim_cells, exempt_cells, unread_cells, margin_m, violations, unknown, flat_rim_cells, flat_bowl_cells: 0 }
+    RimReport {
+        lakes: low.len(),
+        rim_cells,
+        exempt_cells,
+        unread_cells,
+        margin_m,
+        violations,
+        unknown,
+        flat_rim_cells,
+        flat_bowl_cells: 0,
+        other_bowl_cells,
+        other_bowl_under,
+    }
 }
 
 /// The rim read of a commit's box: the tiles `tiles` of `face` (any rectangle of the face's tiles; a tile the commit does not hold reads as no height and no water), `B + L` as the runtime reads it

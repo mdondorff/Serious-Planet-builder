@@ -12,20 +12,20 @@ Detail:
 - the dilation widens only the area the pass may draw (REND-069): a dilated cell with the ground above the level draws nothing; a dilated cell next to the level's edge draws the level plane where the surface is under it
 - the dilation is made in `node_lake_mask`, the one place the plan builds a node's mask samples; the source itself is not changed, and the CPU water field and the halo read the source as it is, so the flags the halo reads are bit for bit those of the baked wet cells (bed cells included) and the bowl, with and without the dilation (GEN-205, TEST-189); against main the halo's wet set grows by the bed, which is water
 - a node whose samples are at most one cell apart reads the cells within the dilation of the sample's nearest cell, one cell apart (exact): the lake of the nearest source cell (Chebyshev distance, then the lower face and index) owns the sample, so a dilation never draws one lake's level plane over another lake's ground; a coarser node probes its widened footprint (the spacing square plus the dilation on every side, at most 12 x 12 probes, `MASK_PROBES`, so a footprint of up to 12 cells, a spacing of up to 8, is read cell by cell as one of up to 8 cells was before): exact up to a spacing of 8 cells, approximate beyond (probes more than a cell apart), and a sample whose own nearest cell is another lake's is not this lake's
-- the CPU water field (CON-28, REND-065) reads the undilated source: where the ground is under the level within 2 cells of the source and not in it, the pass can draw water the field calls dry; the difference is at most 2 cells wide at a shore, accepted by the owner's decision (render only)
+- the CPU water field (CON-28, REND-065) reads the undilated source: where the ground is under the level within 2 cells of the source and not in it, the pass can draw water the field calls dry; the difference is at most 2 cells wide at a shore, presentation only (no other reader takes the node masks: the halo, the field and the editor's flood read the source), accepted by the owner's decision (render only)
 
 #### Scenario: An island in a lake
 - **WHEN** a lake node's mask is read over a lake with an island 3 cells across whose ground stands above the level
 - **THEN** the cells round the island are in the mask, the water pass draws the level plane there, and the island's shore is where the terrain meets the level
 
 #### Scenario: The halo
-- **WHEN** the water halo (GEN-205) reads the wet flags of a commit with a lake and a bed, and the render reads the same lake dilated
-- **THEN** the halo's flags and weights are bit for bit those it reads with the render's source undilated, and they hold the bed's cells as wet
+- **WHEN** a lake source with an island is read as the halo and the CPU water field read it (`window_flags`), and a lake node's mask is made from the same source dilated
+- **THEN** the source's flags are unchanged by the dilation (the island's cells are dry in them); a bed's cells are wet in the baked flags the halo reads, like any lake cell
 
 ## MODIFIED Requirements
 
 ### Requirement: REND-065 The water pass draws a lake node only where the lake source holds the water
-The water plan SHALL give each lake node (REND-058) a mask of its samples, each read over its footprint (REND-069) of the lake source: the commit's baked water, the cells its live flood added (GEN-204) and the commit's bowl whole (GEN-167). A node none of whose samples is in the source, dilated by REND-072, SHALL carry no water, and, when the plan has the height field, a tile whose samples are in the source SHALL carry the lake though none is baked wet. The water pass SHALL discard a lake node's fragment where the interpolated mask is under one half; the sea has no mask. The live terrain decides where water stands: it is drawn where the level is above it.
+The water plan SHALL give each lake node (REND-058) a mask of its samples, each read over its footprint (REND-069) of the lake source: the commit's baked water, the cells its live flood added (GEN-204) and the commit's bowl whole (GEN-167). A node none of whose samples is in the source, dilated by REND-072, SHALL carry no water, and, when the plan has the height field, a tile whose samples are in the source (read undilated: only a node's mask is dilated, REND-072) SHALL carry the lake though none is baked wet. The water pass SHALL discard a lake node's fragment where the interpolated mask is under one half; the sea has no mask. The live terrain decides where water stands: it is drawn where the level is above it.
 
 Verify: A, C
 Status: active

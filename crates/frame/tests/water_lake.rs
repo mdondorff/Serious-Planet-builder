@@ -686,6 +686,19 @@ fn the_dilation_never_gives_one_lake_a_sample_that_lies_on_another_lakes_cells_a
             "lake 3's samples: sample {s}, nearest cell {nearest}: its own cells and the dry cell 30, never lake 4's cells"
         );
     }
+    // Coarser nodes (4 cells of the node over the tile's 8 cells: samples 2 cells apart; 2 cells: 4 apart): still no sample is in both lakes' masks, the lake of the nearest probe owns it.
+    for cells in [4u32, 2] {
+        for tx in 3..5u32 {
+            let t = TileId::new(Face(2), 3, tx, 0).unwrap();
+            let a = node_lake_mask(&TwoLakes, t, cells, lake_body(Face(2), 3)).unwrap();
+            let b = node_lake_mask(&TwoLakes, t, cells, lake_body(Face(2), 4)).unwrap();
+            let size = cells as usize + 1;
+            for s in 0..size * size {
+                let (ia, ib) = (a.as_ref().is_some_and(|m| m[s] == 255), b.as_ref().is_some_and(|m| m[s] == 255));
+                assert!(!(ia && ib), "node of {cells} cells, tile {tx}: sample {s} is in one lake's mask only");
+            }
+        }
+    }
     // A node with samples half a cell apart (level 10: 32 cells over 16 lake cells): a one-cell lake at cell 8 reaches the samples whose nearest cell is within 2 of it.
     let narrow = Strip { cells: 1 << 14, lo: 8, hi: 9 };
     let body = lake_body(Face(2), 3);
