@@ -7,6 +7,17 @@ Parked (owner, 2026-12-06): "E5 stop at 10.8 s; LOD-aware halo to S-Erosion-9; g
 | ready-to-stable lag at the owner's alpine pose, n >= 3, real window | num | 1.5 x the plain read on the same commit = 7.1 s (owner, 2026-12-06; was +7.5 s against 554944c1c) | 10.8 s (main before E5: 14.4 s; plain read 4.7 s) | unmet |
 | same bits | num | the falsifier, 0 differing samples (GEN-205) | 0 of 524,288 per region, four regions | met |
 
+## Runs (real RTX window, the owner's alpine pose, e4e commits, lag = stable minus ready, s)
+| Build | Runs | Mean |
+|---|---|---|
+| main bea6b8ed3, window 1 | 13.2, 13.1, 15.2 | 13.8 |
+| main bea6b8ed3, window 2 | 18.3, 13.2, 13.1 | 14.9 |
+| + stencil-cached base read, dense probe grid | 11.1, 11.1, 15.2 | 12.5 |
+| + memo of the pose's blocks (#1869) | 11.2, 11.1, 10.1 | 10.8 |
+| plain read reference (`PLANET_PLAIN_READ`, halo off) | 5.0, 4.1, 5.0 | 4.7 |
+- Script `lanes/digest/look-S-Erosion-7-E1/stream-timing.ps1` under `cargo xtask heavy`, other lanes held; window 1 at about 07:30, window 2 at about 08:15 (2026-12-06), as crusader reported them to the lead; the run lists are copied here, the run logs stayed in the lane's scratch.
+- The 14.4 s headline is main's mean over both windows (6 runs).
+
 ## What moved the lag (#1869, same bits)
 - The base read and the probes through the stencil cache and a dense grid: 14.4 -> 12.5 s.
 - A memo holding the pose's blocks (512 a shard, about 135 MB when full, a full shard cleared whole): 12.5 -> 10.8 s; blocks made 29,297 -> 10,722 for 10,416 distinct.
