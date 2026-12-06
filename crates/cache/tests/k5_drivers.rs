@@ -79,6 +79,7 @@ fn the_exponent_zero_is_the_uniform_erodibility_bit_for_bit() {
         assert_eq!(k5_erodibility(k, 1.0).to_bits(), k.to_bits(), "q 1, K {k}");
     }
     assert_eq!(k5_erodibility(0.0, K5_K_EXPONENT), 0.0);
+    assert!(k5_erodibility(f64::NAN, K5_K_EXPONENT).is_nan(), "a NaN K must not read as a cell that does not erode");
     assert!((k5_erodibility(0.19, 0.1) - 0.8468).abs() < 1e-3 && (k5_erodibility(2.04, 0.1) - 1.0738).abs() < 1e-3);
     // the solve: the varying rock at q = 0 and a rock of K 1 at any q are the same surface
     let ones_k = |_: Vec3, _: f64| 1.0;
@@ -93,7 +94,7 @@ fn the_exponent_zero_is_the_uniform_erodibility_bit_for_bit() {
     assert_ne!(preset.zs.iter().map(|z| z.to_bits()).collect::<Vec<_>>(), bits0, "the preset exponent {K5_K_EXPONENT} changed nothing");
 }
 
-// spec: GEN-211, CON-28
+// spec: GEN-211, TEST-201, CON-28
 #[test]
 fn the_thread_count_enters_no_bit_of_the_solve_with_the_drivers() {
     let rock = K5Rock { k: &varying_k, uplift: &uplift };
@@ -104,9 +105,21 @@ fn the_thread_count_enters_no_bit_of_the_solve_with_the_drivers() {
         one.zs.iter().zip(&eight.zs).all(|(a, b)| a.to_bits() == b.to_bits()),
         "the solve with the drivers differs between 1 and 8 threads"
     );
+    // a window of more than one chunk of the fill (16,384 cells): the join of the chunks reads the same at any thread count
+    let wide = |threads: usize| RegionSpec { regional: 256, region: (64, 190, 64, 190), ..spec(threads) };
+    let side = 190 - 64 + 1 + 2 * wide(1).margin;
+    assert!(side * side > 16_384, "the window must span several chunks of the fill");
+    let (one, eight) = (
+        solve_region_with(&wide(1), &base, Some(&rock), Some(&c)).expect("1 thread, wide"),
+        solve_region_with(&wide(8), &base, Some(&rock), Some(&c)).expect("8 threads, wide"),
+    );
+    assert!(
+        one.zs.iter().zip(&eight.zs).all(|(a, b)| a.to_bits() == b.to_bits()),
+        "the wide solve with the drivers differs between 1 and 8 threads"
+    );
 }
 
-// spec: GEN-211, WDEF-019
+// spec: GEN-211, TEST-201, WDEF-019
 #[test]
 fn a_spec_with_the_drivers_is_another_identity_and_a_call_that_disagrees_is_refused() {
     let with = spec(1);

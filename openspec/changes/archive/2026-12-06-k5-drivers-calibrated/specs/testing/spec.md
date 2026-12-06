@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: TEST-201 K5's drivers: arid erodes less, the exponent 0 is K 1, and the bench holds D1's bars
-Tier-A tests SHALL show that the regional solve with the drivers (GEN-211) erodes an arid region materially less than a humid one, that the exponent 0 is the uniform K bit for bit and the thread count enters no bit, and that a spec and a call which disagree about the drivers are refused; the bench read SHALL hold D1's bars.
+Tier-A tests SHALL show that the regional solve with the drivers (GEN-211) erodes an arid region materially less than a humid one, that the exponent 0 is the uniform K bit for bit and the thread count enters no bit, and that a spec and a call which disagree about the drivers are refused, and that a commit baked without the drivers reads stale; the recorded read of the bench (not a test) SHALL hold D1's bars.
 
 Verify: A
 Status: active

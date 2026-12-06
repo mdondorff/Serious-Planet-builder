@@ -486,6 +486,15 @@ fn a_baked_commit_is_ready_for_its_own_rivers_mode_only() {
             region_state(&entry, &layout, &regions, inputs) == RegionState::Ready,
             rivers == planet_cache::regions_file::RIVERS_DEFAULT
         );
+        // a commit baked without the K5 drivers is not the production spec's (GEN-211, WDEF-019)
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        bake_region(&w, &RegionSpec { rivers, ..spec(2) }, &base, &climate, &dir).unwrap();
+        assert_eq!(
+            region_state_for(&entry, &layout, &regions, inputs, rivers),
+            RegionState::Stale,
+            "rivers {rivers}: baked without the drivers"
+        );
     }
 }
 

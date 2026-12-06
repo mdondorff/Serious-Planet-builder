@@ -17,15 +17,15 @@ pub const VEG_PEAK_MM: f64 = 300.0;
 /// The factor of bare desert and dense cover, and at the peak.
 pub const VEG_FLOOR: f64 = 0.5;
 pub const VEG_PEAK: f64 = 1.5;
-/// The exponent `q` of the erodibility the regional solve (K5) reads (GEN-211): `K^q`, so the rock's and the vegetation's contrast is compressed (K 0.19 to 2.04 reads 0.85 to 1.08 at 0.1) and an average K stays 1. 0 is the uniform K of 1; 1 is the
-/// full K of the legacy pass-1 chain. A preset constant of the Earth preset (the owner's call, 2026-12-06: the default is 0.1 until he answers; at 0.25 and up the M1 window's closed basins pass the S-Erosion-1 bar of 23.97 % no more).
+/// The exponent `q` of the erodibility the regional solve (K5) reads (GEN-211): `K^q`, so the rock's and the vegetation's contrast is compressed (K 0.19 to 2.04 reads 0.85 to 1.07 at 0.1) and an average K stays 1. 0 is the uniform K of 1; 1 is the
+/// full K of the legacy pass-1 chain. A preset constant of the Earth preset (the lead's default, 2026-12-06: 0.1 until the owner chooses between 0 and 0.1; at 0.25 and up the M1 window's closed basins pass the S-Erosion-1 bar of 23.97 % no more).
 pub const K5_K_EXPONENT: f64 = 0.1;
 
-/// The erodibility the regional solve reads for the lithology-and-vegetation K `k` at the exponent `q` (GEN-211): `k^q` (`libm`, CON-14), 1 for `q` = 0 whatever `k`, 0 for a `k` of 0 or less otherwise.
+/// The erodibility the regional solve reads for the lithology-and-vegetation K `k` at the exponent `q` (GEN-211): `k^q` (`libm`, CON-14), 1 for `q` = 0 whatever `k`, 0 for a `k` of 0 or less otherwise; a NaN `k` stays NaN (the rounds refuse it, the bake does not carry on with a cell that does not erode).
 pub fn k5_erodibility(k: f64, q: f64) -> f64 {
     if q == 0.0 {
         1.0
-    } else if k > 0.0 {
+    } else if k > 0.0 || k.is_nan() {
         libm::pow(k, q)
     } else {
         0.0
