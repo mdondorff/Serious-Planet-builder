@@ -57,6 +57,24 @@ fn read(name: &str, floors: bool, tile: usize) -> (Vec<u64>, Vec<f32>) {
 
 /// [`read`] with a thread count.
 fn read_h(name: &str, floors: bool, tile: usize, threads: usize, holes: bool) -> (Vec<u64>, Vec<f32>) {
+    read_set(name, floors, tile, threads, holes, &[])
+}
+
+/// [`read_h`] over the tiles of the face but those of `skip` (`(ti, tj)`): the commit's cell set (ADR 0136); a cell of a skipped tile reads `NO_LAKE` and a NaN core.
+fn read_set(name: &str, floors: bool, tile: usize, threads: usize, holes: bool, skip: &[(u32, u32)]) -> (Vec<u64>, Vec<f32>) {
+    read_set_on(name, floors, tile, threads, holes, skip, &ridge)
+}
+
+/// [`read_set`] over the surface `base`.
+fn read_set_on(
+    name: &str,
+    floors: bool,
+    tile: usize,
+    threads: usize,
+    holes: bool,
+    skip: &[(u32, u32)],
+    base: &(dyn Fn(Vec3) -> f64 + Sync),
+) -> (Vec<u64>, Vec<f32>) {
     let (d, w) = (Dir::new(name), world());
     let l = lakes_fixture();
     let spec = LTileSpec { grid: TileGrid { cells: 512, tile, halo: if holes { 64 } else { 32 }, radius_m: 6_371_000.0 }, ..spec(7) };
@@ -67,7 +85,7 @@ fn read_h(name: &str, floors: bool, tile: usize, threads: usize, holes: bool) ->
         res: RES,
         spec,
         basin: BasinSpec { tile_cells: tile as u32, tiles_per_edge: (512 / tile) as u32, ..basin() },
-        base: &ridge,
+        base,
         regional: &zero,
         feed: &Feed(true),
         lakes: &l,
@@ -78,7 +96,8 @@ fn read_h(name: &str, floors: bool, tile: usize, threads: usize, holes: bool) ->
         graph: None,
     };
     let n = (512 / tile) as u32;
-    let set: Vec<PassTile> = (0..n).flat_map(|tj| (0..n).map(move |ti| PassTile { face: Face(2), ti, tj })).collect();
+    let set: Vec<PassTile> =
+        (0..n).flat_map(|tj| (0..n).map(move |ti| PassTile { face: Face(2), ti, tj })).filter(|t| !skip.contains(&(t.ti, t.tj))).collect();
     let c = bake_l(d.path(), &b, &set).expect("the bake");
     let store = Arc::new(TileStore::open(d.path(), w.params()).unwrap());
     let lakes = CommitLakes::new(store, Arc::new(w), c, 4).expect("the lakes of the commit");
@@ -171,4 +190,39 @@ fn the_bed_is_the_same_on_one_thread_and_on_four() {
         "and the same cores"
     );
     assert!(a.iter().filter(|&&l| l != NO_LAKE).count() > 20 * 48 * 48, "a bed far past the zone");
+}
+
+// spec: GEN-214, TEST-203, TEST-208
+#[test]
+fn a_cell_set_without_one_tile_loses_only_the_bed_cells_whose_link_to_a_zone_ran_through_it() {
+    // ADR 0136 point 7, measured on the fixture: the full set of four 256-cell tiles against the set without one tile; the common tiles only.
+    // The zone lies on all four tiles and the low ground joins it in every tile, so a tile's bed does not need the absent tile: no cell of the common tiles gains water and at most a few lose it, within
+    // the corner of the absent tile (the cells that joined the zone only through it); a bed that the cut separates from every zone would be lost whole, which this fixture does not contain.
+    let (full, core_full) = read_set_on("lake-bed-seam-full", true, 256, 2, true, &[], &ridge);
+    let mut lost_by_drop = Vec::new();
+    for drop in [(0u32, 0u32), (1, 0), (0, 1), (1, 1)] {
+        let (cut, core_cut) = read_set_on(&format!("lake-bed-seam-{}{}", drop.0, drop.1), true, 256, 2, true, &[drop], &ridge);
+        let (dx, dy) = (drop.0 as i64 * 256, drop.1 as i64 * 256);
+        let (mut lost, mut far) = (0, 0i64);
+        for k in 0..512 * 512usize {
+            let (x, y) = ((k % 512) as i64, (k / 512) as i64);
+            if (dx..dx + 256).contains(&x) && (dy..dy + 256).contains(&y) {
+                continue;
+            }
+            assert!(
+                !(full[k] == NO_LAKE && cut[k] != NO_LAKE),
+                "a cell of the common tiles gained water without the tile {drop:?}: cell ({x}, {y})"
+            );
+            assert_eq!(core_full[k].to_bits(), core_cut[k].to_bits(), "the stored core of a common tile does not change in this fixture (no floored cell is reached across the cut): cell ({x}, {y})");
+            if full[k] != NO_LAKE && cut[k] == NO_LAKE {
+                lost += 1;
+                let (ex, ey) = ((dx - x).max(x - (dx + 255)).max(0), (dy - y).max(y - (dy + 255)).max(0));
+                far = far.max(ex.max(ey));
+            }
+        }
+        eprintln!("seam: drop {drop:?}: {lost} bed cells lost, the farthest {far} cells from the absent tile");
+        lost_by_drop.push((lost, far));
+    }
+    // the measured numbers of the fixture (TEST-208): only the tile west of the zone's row (0, 1) is a link for a few cells
+    assert_eq!(lost_by_drop.iter().map(|l| l.0).collect::<Vec<_>>(), vec![0, 0, 5, 0], "lost bed cells per absent tile: {lost_by_drop:?}");
 }

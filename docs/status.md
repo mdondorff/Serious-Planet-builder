@@ -20,6 +20,7 @@ S-Erosion-7 closed 2026-12-05 (owner; `docs/archive/S-Erosion-7/`, the report th
 | E5 | the halo profile, then same-bits cuts to <= +7.5 s | crusader after E4 |
 
 ## Tracked
+- **Bed and pocket stitch across commit edges before any planet bake** (crusader S-Erosion-9 E5, owner guardrail 2026-12-06; GEN-218, TEST-208, ADR 0136 point 7): a bed or pocket stops at a commit's edge; the bench loses at most 21 cells within 8 cells of a cut, a bed whose only zone lies across the edge is lost whole (`lanes/digest/sprints/S-Erosion-9/e5-bed-seam.md`). The planet bake's change writes the stitch.
 - **Spill id decode on the planet's compact cube grid** (crusader E4 B, numerics review 2026-12-06): the region bake's plane grid gives `global_id = j << 32 | i` (right on every face); the compact grid encodes `f * n + j` in the high half (`bake/mod.rs:228`), so GEN-214's spill guard, the sea floor and the rim floor read the wrong cell there; O8 decodes `j = high % n` before it bakes a planet.
 - **E1's residual streaming lag** (owner, 2026-12-05): ready-to-stable +14 s at the owner's pose against +5 s before #1822; addressed before O8's 20-minute flight (S-Erosion-8 E5, target <= +7.5 s).
 - **Near-limit `planet-cache` `class_source_store::the_class_source_is_part_of_every_key_and_the_legacy_keys_are_untouched`** (2026-12-03, crusader E5 prepush): 180 s kill under other lanes' load, 82.6 s alone. Each further hit adds to the count, no limit change.

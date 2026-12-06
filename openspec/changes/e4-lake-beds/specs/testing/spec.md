@@ -38,6 +38,20 @@ Detail:
 - **WHEN** piedmont lake 24 and 34611 are rendered with and without the dilation
 - **THEN** the dry rectangles inside the water are round islands and the shores follow the surface's contour; the stills go to the sheets of the lane
 
+### Requirement: TEST-208 A commit's cell set changes only the bed cells that joined a zone through the cut
+The bed seam of a commit's cell set (ADR 0136 point 7) SHALL be measured on a fixture and on the bench: a commit baked whole and again with tiles left out, the common tiles compared.
+
+Verify: B
+Status: planned
+Source: Owner 2026-12-06 (S-Erosion-8 E4, guardrail 2), lead 2026-12-06 (S-Erosion-9 E5: the seam measured through a bed, a results file, a fixture test), ADR 0136, GEN-182, GEN-209, GEN-214, GEN-218
+Detail:
+- tier B in a tier-A file (`lake_bed_baked`): the fixture face baked as four 256-cell tiles and as three, each tile left out in turn: no cell of the common tiles gains water, 0, 0, 5 and 0 bed cells are lost (the farthest 3 cells from the absent tile), and no stored core differs
+- the bench record (`lanes/digest/sprints/S-Erosion-9/e5-bed-seam.md`): the coast and alpine commits cut eight ways; the stored core differs in no cell, the wet and bowl labels in at most 21 cells within 8 cells of the cut; GEN-218 turns the record into a gate once the stitch exists
+
+#### Scenario: A tile left out of the cell set
+- **WHEN** the fixture is baked with and without one tile
+- **THEN** the common tiles gain no water, lose the counted bed cells beside the absent tile, and keep every stored core bit for bit
+
 ## MODIFIED Requirements
 
 ### Requirement: TEST-199 No hole under a lake's level joins its water outside its bowl
