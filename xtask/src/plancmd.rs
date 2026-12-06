@@ -385,6 +385,11 @@ pub fn parse_pr_args(args: &[String], read: &dyn Fn(&str) -> Res<String>) -> Res
 
 /// `plan --pr TITLE [--branch B] [--body-file F] [--files F] [--] PATH...`: the R/P firewall and the overdue rule for one PR (BUILD-074); without an active sprint file (the old form, a draft) it checks nothing.
 pub fn pr_check(root: &Path, args: &[String]) -> Res {
+    pr_check_on(root, args, sprintfile::today())
+}
+
+/// [`pr_check`] on a given day (a test's fixture sprint has fixed dates; the real clock must not decide its result).
+pub fn pr_check_on(root: &Path, args: &[String], today: i64) -> Res {
     let PrArgs { title, branch, paths, diff, base_sprint } =
         parse_pr_args(args, &|f| std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}")))?;
     let cur = pick_current(milestone_files(root)?)?;
@@ -395,7 +400,7 @@ pub fn pr_check(root: &Path, args: &[String]) -> Res {
     let s = sprintfile::parse(&text).map_err(|e| format!("docs/milestones/{name}.md: {e}"))?;
     // the side track is read as the merge base has it, or the working tree's when no base is given (a local run)
     let s = sprintfile::with_base_side_track(s, base_sprint.as_deref());
-    let errs = sprintfile::pr_errors(&name, &s, &title, branch.as_deref(), &paths, &diff, sprintfile::today());
+    let errs = sprintfile::pr_errors(&name, &s, &title, branch.as_deref(), &paths, &diff, today);
     if errs.is_empty() {
         println!("plan --pr: `{title}` passes {name}'s firewall ({} paths)", paths.len());
         Ok(())
@@ -519,6 +524,16 @@ mod tests {
     }
 
     const SPRINT: &str = include_str!("fixtures/sprint-good.md");
+
+    /// A day inside the fixture sprint's dates (opened 2026-12-01, closes by 2026-12-05): the tests run on it, not on the real clock.
+    fn fixture_day() -> i64 {
+        sprintfile::day_number("2026-12-02").expect("a calendar date")
+    }
+
+    /// [`super::pr_check`] on the fixture's day.
+    fn pr_check(root: &Path, args: &[String]) -> Res {
+        pr_check_on(root, args, fixture_day())
+    }
     const RECORD: &str = include_str!("fixtures/record-pass.md");
 
     fn draft_of(text: &str) -> String {

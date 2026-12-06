@@ -35,6 +35,7 @@ Kept where they are (the owner's guardrails, 2026-11-27):
 |---|---|
 | What the project is, how to run it, every key | `README.md` (repository root) |
 | The target architecture and its gate table; the gate contract changes | `docs/design/terrain-target.md` (A3; section 14) |
+| ADR `0001..0134`, `A3`, and post-`#1222` `ADR 0108` conformance audit | `docs/design/adr-a3-earth-audit.md` (read-only audit, non-normative) |
 | A proposed later river project (assisted rivers after erosion) and the seams it needs | `docs/design/rivers-after-erosion.md` (proposal, non-normative) |
 | Downstream (`M10`–`M13` / game) producer seams for `G3` and `P4` | `docs/design/hydrology-downstream-seams.md` (parked) |
 | The driver regions (ADR 0117, proposed) | `docs/design/driver-regions.md` |
