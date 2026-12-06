@@ -86,23 +86,191 @@ impl std::fmt::Display for MaskError {
 /// How far beyond the bowl's H1 cells the dry shore reaches, in local cells: one H1 cell (the ring's depth). A bay dug into a bank across the basin's label edge floods inside it.
 pub const SHORE_MARGIN_CELLS: usize = RING_STEPS as usize;
 
+/// How many 8-neighbour steps the flood of the holes walks from a lake's wet cells, in local cells (GEN-209): a constant of the rule, whatever the tile layout.
+pub const HOLE_REACH_CELLS: usize = 64;
+
+/// The most cells across a pocket may be, either way, to be filled (GEN-209): the reach less the shore margin and one cell, so the pocket, its ring and their shore margin lie in the halo.
+pub const POCKET_MAX_CELLS: usize = HOLE_REACH_CELLS - SHORE_MARGIN_CELLS - 1;
+
+/// The halo a window needs for the holes: the reach of the flood (which also holds the pocket, its shore margin and its ring). The bake refuses a smaller one for a tile that touches a lake.
+pub const HOLE_HALO_CELLS: usize = HOLE_REACH_CELLS;
+
 /// The bowl of the lakes over the core of a tile (REND-065, GEN-167): the label of every cell whose H1 parent is a water cell, a ring cell or a basin cell of a lake ([`Status::Water`], [`Status::Ring`],
 /// [`Status::Bowl`]), whatever the surface does there, and the dry shore beyond them: a cell within [`SHORE_MARGIN_CELLS`] of such a cell (8 neighbours, either axis) whose height is at or above that lake's
-/// level, so a bay dug across the edge of the basin's label into a bank floods. A cell under the level beyond the label (a rim notch) is no bowl: it stays masked out. [`NO_LAKE`] elsewhere. The bowl holds
-/// the wet cells of [`lake_mask`] with the same label. Where two lakes reach a cell the lower id is taken; a pure function of the window, so tiles agree in any order (CON-14).
+/// level, so a bay dug across the edge of the basin's label into a bank floods. [`NO_LAKE`] elsewhere. The bowl holds the wet cells of [`lake_mask`] with the same label. Where two lakes reach a cell the lower
+/// id is taken; a pure function of the window, so tiles agree in any order (CON-14).
+///
+/// The holes (GEN-209): a cell under lake l's level that is in no bowl and joins l's wet cells through cells under that level (8 neighbours, none of another lake's zone) within [`HOLE_REACH_CELLS`] steps
+/// is bowl of l as well, the lowest id where two lakes reach it. It is bowl, not wet: [`lake_mask`] wets cells of the zone only. A pocket under the level that no such
+/// path joins to the water (a depression behind a ridge) stays out, as does a cell farther than the reach. A pocket under the level that one lake's bowl closes round (the rim floor of GEN-206 is all that
+/// holds it off the water) is bowl as well ([`close_pockets`]). Every read lies within a halo of [`HOLE_HALO_CELLS`] cells, which the window must have, so tiles agree (CON-30).
 pub fn lake_bowl(win: &Window, halo: usize, core: usize, status: &dyn Fn(i64, i64) -> Status, level: &dyn Fn(u64) -> f64) -> Vec<u64> {
     let w = win.w;
     assert_eq!(win.zl.len(), w * w, "the window is w x w");
     assert!(win.ratio > 0, "local cells per H1 cell is positive, it is {}", win.ratio);
     assert!(halo + core + halo == w, "a window is the core with a halo around it");
+    assert!(halo >= HOLE_HALO_CELLS, "the holes of the bowl read {HOLE_HALO_CELLS} cells round the tile: the halo is {halo}");
+    // The zone and the dry shore over the whole window: the label every cell of it has before the holes.
+    let masked = bowl_block(win, 0, w, status, level);
+    let mut out: Vec<u64> = (0..core * core).map(|k| masked[(halo + k / core) * w + halo + k % core]).collect();
+    let zone: Vec<u64> = (0..w * w)
+        .map(|c| {
+            let (gi, gj) = (win.origin.0 + (c % w) as i64, win.origin.1 + (c / w) as i64);
+            match status(gi.div_euclid(win.ratio), gj.div_euclid(win.ratio)) {
+                Status::Water(l) | Status::Ring(l) | Status::Bowl(l) => l,
+                Status::Dry => NO_LAKE,
+            }
+        })
+        .collect();
+    // The lakes with a wet cell in the window.
+    let mut lakes: Vec<u64> = (0..w * w).filter(|&c| zone[c] != NO_LAKE && win.zl[c] < level(zone[c])).map(|c| zone[c]).collect();
+    lakes.sort_unstable();
+    lakes.dedup();
+    let mut dist = vec![u16::MAX; w * w];
+    let mut queue: Vec<u32> = Vec::new();
+    for &l in &lakes {
+        let lv = level(l);
+        dist.fill(u16::MAX);
+        queue.clear();
+        for c in 0..w * w {
+            if zone[c] == l && win.zl[c] < lv {
+                dist[c] = 0;
+                queue.push(c as u32);
+            }
+        }
+        let mut head = 0;
+        while head < queue.len() {
+            let c = queue[head] as usize;
+            head += 1;
+            let d = dist[c];
+            if usize::from(d) >= HOLE_REACH_CELLS {
+                continue;
+            }
+            let (x, y) = (c % w, c / w);
+            for (dx, dy) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                if nx < 0 || ny < 0 || nx >= w as i64 || ny >= w as i64 {
+                    continue;
+                }
+                let n = ny as usize * w + nx as usize;
+                // the flood crosses cells under the level that no other lake's mask holds (its zone or its dry shore)
+                if dist[n] == u16::MAX && win.zl[n] < lv && (masked[n] == NO_LAKE || masked[n] == l) {
+                    dist[n] = d + 1;
+                    queue.push(n as u32);
+                }
+            }
+        }
+        // the lowest id first: a cell another lake or an earlier id took keeps its label
+        for y in 0..core {
+            for x in 0..core {
+                if dist[(halo + y) * w + halo + x] != u16::MAX && out[y * core + x] == NO_LAKE {
+                    out[y * core + x] = l;
+                }
+            }
+        }
+    }
+    close_pockets(win, halo, core, level, &masked, &mut out);
+    out
+}
+
+/// The bowl without its holes (a bake with the holes off, `LBake::holes`: a test fixture whose halo is under [`HOLE_HALO_CELLS`], and a read of the bowl as it was before GEN-209): the zone and the dry shore.
+pub fn lake_bowl_shore(
+    win: &Window,
+    halo: usize,
+    core: usize,
+    status: &dyn Fn(i64, i64) -> Status,
+    level: &dyn Fn(u64) -> f64,
+) -> Vec<u64> {
+    assert_eq!(win.zl.len(), win.w * win.w, "the window is w x w");
+    assert!(halo + core + halo == win.w, "a window is the core with a halo around it");
+    assert!(halo >= SHORE_MARGIN_CELLS, "the halo reaches at least the shore margin ({SHORE_MARGIN_CELLS} cells), it is {halo}");
+    bowl_block(win, halo, core, status, level)
+}
+
+/// The pockets of the bowl (GEN-209): the cells under a lake's level in a piece of ground that no mask holds (8 neighbours) and that one lake's bowl closes round (every cell beside the piece is that lake's
+/// bowl) are bowl of that lake. A piece more than [`POCKET_MAX_CELLS`] cells across (either way), or one that touches the edge of the window, is open: a depression behind a ridge stays dry. The piece is judged
+/// whole, so a pocket is filled whole or not at all, and a piece of that size that holds a core cell lies in the window with its ring. Only the cells of the piece under the level change.
+fn close_pockets(win: &Window, halo: usize, core: usize, level: &dyn Fn(u64) -> f64, masked: &[u64], out: &mut [u64]) {
+    let w = win.w;
+    if masked.iter().all(|&l| l == NO_LAKE) {
+        return;
+    }
+    let mut piece = vec![u32::MAX; w * w];
+    // per piece: the bounding box (x0, y0, x1, y1) in window cells, and the lake that closes it (`NO_LAKE` when open)
+    let mut boxes: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut closing: Vec<u64> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    for s in 0..w * w {
+        if masked[s] != NO_LAKE || piece[s] != u32::MAX {
+            continue;
+        }
+        let id = boxes.len() as u32;
+        piece[s] = id;
+        stack.push(s);
+        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+        let (mut open, mut lake) = (false, NO_LAKE);
+        while let Some(c) = stack.pop() {
+            let (x, y) = (c % w, c / w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            for dy in -1i64..=1 {
+                for dx in -1i64..=1 {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                    if nx < 0 || ny < 0 || nx >= w as i64 || ny >= w as i64 {
+                        open = true;
+                        continue;
+                    }
+                    let n = ny as usize * w + nx as usize;
+                    if masked[n] == NO_LAKE {
+                        if piece[n] == u32::MAX {
+                            piece[n] = id;
+                            stack.push(n);
+                        }
+                    } else if lake == NO_LAKE {
+                        lake = masked[n];
+                    } else if lake != masked[n] {
+                        open = true;
+                    }
+                }
+            }
+        }
+        boxes.push((x0, y0, x1, y1));
+        closing.push(if open { NO_LAKE } else { lake });
+    }
+    for y in 0..core {
+        for x in 0..core {
+            if out[y * core + x] != NO_LAKE {
+                continue;
+            }
+            let (wx, wy) = (halo + x, halo + y);
+            let p = piece[wy * w + wx];
+            if p == u32::MAX {
+                continue;
+            }
+            let (l, (x0, y0, x1, y1)) = (closing[p as usize], boxes[p as usize]);
+            // the piece as a whole is judged (a piece wider than the limit is open, whichever cell asks), so a pocket is never filled in part
+            if l != NO_LAKE && win.zl[wy * w + wx] < level(l) && x1 - x0 < POCKET_MAX_CELLS && y1 - y0 < POCKET_MAX_CELLS {
+                out[y * core + x] = l;
+            }
+        }
+    }
+}
+
+/// The bowl without the flooded holes over the square block of `block` cells whose corner is the window cell `(start, start)`: the zone's cells and the dry shore beyond them. The zone is read from `status`
+/// beyond the window, and the shore only at the block's own cells' heights.
+fn bowl_block(win: &Window, start: usize, block: usize, status: &dyn Fn(i64, i64) -> Status, level: &dyn Fn(u64) -> f64) -> Vec<u64> {
+    let w = win.w;
+    let (halo, core) = (start, block);
     let m = SHORE_MARGIN_CELLS;
-    assert!(halo >= m, "the halo reaches at least the shore margin ({m} cells), it is {halo}");
-    let (lo, side) = (halo - m, core + 2 * m);
+    assert!(start + block <= w, "the block lies in the window");
+    let (lo, side) = (start as i64 - m as i64, core + 2 * m);
     // The labels of the H1 blocks over the core and the margin round it.
     let mut base = vec![NO_LAKE; side * side];
     for y in 0..side {
         for x in 0..side {
-            let (gi, gj) = (win.origin.0 + (lo + x) as i64, win.origin.1 + (lo + y) as i64);
+            let (gi, gj) = (win.origin.0 + lo + x as i64, win.origin.1 + lo + y as i64);
             if let Status::Water(l) | Status::Ring(l) | Status::Bowl(l) = status(gi.div_euclid(win.ratio), gj.div_euclid(win.ratio)) {
                 base[y * side + x] = l;
             }

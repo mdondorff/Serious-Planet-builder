@@ -23,6 +23,7 @@ const R: f64 = 6_371_000.0;
 pub const RES: u32 = 64;
 pub const T: usize = 24;
 const H1: usize = 24;
+pub const H1_CELLS: usize = H1;
 const LAKE: u64 = 42;
 
 pub struct Dir(PathBuf);
@@ -159,6 +160,7 @@ fn bake_tiles_floors(
 ) -> Result<Commit, String> {
     let b = LBake {
         rim_floors,
+        holes: false,
         world: w,
         res: RES,
         spec: s,
@@ -320,6 +322,7 @@ fn a_grid_with_more_than_eight_local_cells_to_an_h1_cell_and_a_commit_naming_a_s
     let (w, d) = (world(), Dir::new("ratio"));
     let b = LBake {
         rim_floors: true,
+        holes: false,
         world: &w,
         res: RES,
         spec: spec(7),
@@ -359,6 +362,7 @@ fn a_channel_in_area_units_is_refused_even_when_the_feed_claims_discharges() {
     };
     let b = LBake {
         rim_floors: true,
+        holes: false,
         world: &w,
         res: RES,
         spec: spec(7),

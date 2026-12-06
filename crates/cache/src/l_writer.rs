@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use planet_core::{Face, Vec3};
-use planet_generators::bake::k7::{k7_tile_floored, upstream_first, Channel, K7Params, WidthLaw};
+use planet_generators::bake::k7::{k7_tile_floored_sea, upstream_first, Channel, K7Params, WidthLaw};
 use planet_generators::bake::lakes::{Lake, Lakes};
 use planet_generators::bake::tile::{dequantise, quantise, TileGrid, TileId as PassTile};
 use planet_generators::bake::water_mask::{self, Status, Window, RING_STEPS};
@@ -72,6 +72,9 @@ impl ChannelFeed for MemoryFeed {
 pub struct LBake<'a> {
     /// Whether K7 floors the lakes' rims (GEN-206). Always on in a bake; off only in a test of the rim read that needs a commit with a rim under its level: its tiles and commit are written under [`unfloored`]'s spec, so no key is shared with a bake with floors (CON-05).
     pub rim_floors: bool,
+    /// Whether the mask makes the holes of the bowl (GEN-209). Always on in a bake (`RegionLayout::holes`), with a halo of at least [`water_mask::HOLE_HALO_CELLS`]; off, and only then, for a grid whose halo is shorter (a test fixture):
+    /// the halo is in the tile keys, so the two never share a key. A bake whose switch and halo disagree is refused.
+    pub holes: bool,
     pub world: &'a GlobalWorld,
     pub res: u32,
     pub spec: LTileSpec,
@@ -482,6 +485,32 @@ pub fn rim_floor(lakes: &Lakes, ratio: i64, status: &dyn Fn(i64, i64) -> Status,
     floor
 }
 
+/// The sea floor of a cell of the face's local grid (GEN-210): the cell is in no lake's zone, and the lowest height K7 leaves there when the cell is land is the sea level plus [`RIM_ABOVE_LEVEL_M`] and half a
+/// quantisation step and the slack, so a stored land cell is above the sea level plus [`RIM_ABOVE_LEVEL_M`] strictly. K7 binds it only where `B` is above the sea level and not on a channel cell. A pure function
+/// of the cell, the lakes and the sea level, so the floors of a window do not depend on the tile layout (CON-30).
+pub fn sea_floor(lakes: &Lakes, sea_level_m: f64, ratio: i64, status: &dyn Fn(i64, i64) -> Status, gi: i64, gj: i64) -> Option<f64> {
+    if status(gi.div_euclid(ratio), gj.div_euclid(ratio)) != Status::Dry {
+        return None;
+    }
+    // The H1 cell of the spill of an overflowing lake whose zone lies beside it keeps K7's outlet, as under GEN-206.
+    let (hi, hj) = (gi.div_euclid(ratio), gj.div_euclid(ratio));
+    for (dx, dy) in [(-1i64, -1i64), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+        let (Status::Water(l) | Status::Ring(l) | Status::Bowl(l)) = status(hi + dx, hj + dy) else { continue };
+        if let Ok(k) = lakes.lakes.binary_search_by_key(&l, |x| x.id) {
+            let lake = &lakes.lakes[k];
+            if lake.overflows && ((lake.spill_id & 0xffff_ffff) as i64, (lake.spill_id >> 32) as i64) == (hi, hj) {
+                return None;
+            }
+        }
+    }
+    Some(sea_floor_height(sea_level_m))
+}
+
+/// The height of the sea floor over a sea level, in metres (GEN-210).
+pub fn sea_floor_height(sea_level_m: f64) -> f64 {
+    sea_level_m + RIM_ABOVE_LEVEL_M + f64::from(planet_generators::bake::tile::QUANT_STEP_M) / 2.0 + RIM_FLOOR_SLACK_M
+}
+
 /// The status of an H1 cell of a face for the mask: from the producer's sorted lists.
 fn status_of(lakes: &Lakes, cell: Option<usize>) -> Status {
     let Some(c) = cell else { return Status::Dry };
@@ -497,22 +526,60 @@ fn status_of(lakes: &Lakes, cell: Option<usize>) -> Status {
     }
 }
 
-/// The record of one tile: K7, the mask on `B + L` as stored, `l_tile_record`.
-fn l_tile(b: &LBake, id: PassTile) -> Result<crate::pack::Record, String> {
+/// What the K7 stage of one tile leaves for the mask stage and the record: the core's change (before the 0.25 m rounding), K7's stats and whether a lake touches the tile.
+struct KTile {
+    change: Vec<f32>,
+    stats: LTileStats,
+    touches: bool,
+}
+
+/// The geometry of a tile's window: the local cell of its corner, the window, tile and halo sides, the local cells to an H1 cell.
+fn window_of(b: &LBake, id: PassTile) -> (i64, i64, usize, usize, usize, i64) {
     let g = &b.spec.grid;
     let (w, t, h) = (g.window(), g.tile, g.halo);
-    let (i0, j0) = (i64::from(id.ti) * t as i64 - h as i64, i64::from(id.tj) * t as i64 - h as i64);
+    ((i64::from(id.ti) * t as i64) - h as i64, (i64::from(id.tj) * t as i64) - h as i64, w, t, h, (g.cells / b.h1_cells) as i64)
+}
+
+/// Whether a lake touches the tile: some H1 cell of its window (or of the ring of cells round it, which a floor reads) is water, ring or bowl. A tile no lake touches takes the empty section without the mask.
+fn touches_lake(b: &LBake, id: PassTile) -> bool {
+    let (i0, j0, w, _, _, ratio) = window_of(b, id);
+    let status = |i: i64, j: i64| status_of(b.lakes, (b.h1_cell)(id.face.0, i, j));
+    ((i0 - 1).div_euclid(ratio)..=(i0 + w as i64).div_euclid(ratio))
+        .any(|i| ((j0 - 1).div_euclid(ratio)..=(j0 + w as i64).div_euclid(ratio)).any(|j| status(i, j) != Status::Dry))
+}
+
+/// The K7 stage of one tile (GEN-206, GEN-210): the floors and the pass; the mask is made from the stored surface of all the tiles, in [`mask_stage`].
+fn k7_stage(b: &LBake, id: PassTile) -> Result<KTile, String> {
+    let g = &b.spec.grid;
+    let (i0, j0, w, _, h, ratio) = window_of(b, id);
     let channels = b.feed.channels_near(id.face, i0, j0, w as i64);
     if channels.iter().any(|c| c.q_unit != planet_generators::bake::k7::QUnit::Discharge) {
         return Err(format!("tile {}/{}/{}: a channel carries Q_w as an area, not a discharge in m3/s (D33)", id.face.0, id.ti, id.tj));
     }
-    let ratio = (g.cells / b.h1_cells) as i64;
+    if b.holes != (h >= water_mask::HOLE_HALO_CELLS) {
+        return Err(format!(
+            "tile {}/{}/{}: the halo is {h} cells and the holes of the bowl are {} (GEN-209: on with a halo of {} cells or more, off with a shorter one)",
+            id.face.0,
+            id.ti,
+            id.tj,
+            if b.holes { "on" } else { "off" },
+            water_mask::HOLE_HALO_CELLS
+        ));
+    }
     let status = |i: i64, j: i64| status_of(b.lakes, (b.h1_cell)(id.face.0, i, j));
-    // A tile no lake touches takes the empty section without the mask: no H1 cell of its window (or of the ring of cells round it, which a floor reads) is water, ring or bowl.
-    let touches = ((i0 - 1).div_euclid(ratio)..=(i0 + w as i64).div_euclid(ratio))
-        .any(|i| ((j0 - 1).div_euclid(ratio)..=(j0 + w as i64).div_euclid(ratio)).any(|j| status(i, j) != Status::Dry));
+    let touches = touches_lake(b, id);
     let floor = |gi: i64, gj: i64| if touches && b.rim_floors { rim_floor(b.lakes, ratio, &status, gi, gj) } else { None };
-    let r = k7_tile_floored(g, id, b.base, b.regional, &channels, &b.spec.k7, b.threads, &floor);
+    // GEN-210: with the floors on, a land cell in no zone ends above the sea (a tile no lake touches: every cell).
+    let sea = |gi: i64, gj: i64| {
+        if !b.rim_floors {
+            None
+        } else if touches {
+            sea_floor(b.lakes, b.spec.k7.pass2.sea_level, ratio, &status, gi, gj)
+        } else {
+            Some(sea_floor_height(b.spec.k7.pass2.sea_level))
+        }
+    };
+    let r = k7_tile_floored_sea(g, id, b.base, b.regional, &channels, &b.spec.k7, b.threads, &floor, &sea);
     let last = &r.pits.last().expect("K7 reports the pits after the whole pass").1;
     let stats = LTileStats {
         land_cells: last.land_cells as u64,
@@ -522,22 +589,55 @@ fn l_tile(b: &LBake, id: PassTile) -> Result<crate::pack::Record, String> {
         pit_p99_m: last.p99_m,
         pit_max_m: last.max_m,
     };
-    let water = if touches {
-        // `L` as the record stores it: f32 metres on the 0.25 m grid, so the mask is made on the surface the runtime reads.
-        let change: Vec<f32> = r.z.iter().zip(&r.b).map(|(z, b)| (z - b) as f32).collect();
-        let stored = dequantise(&quantise(&change));
-        let zl: Vec<f64> = r.b.iter().zip(&stored).map(|(b, l)| b + f64::from(*l)).collect();
+    Ok(KTile { change: r.change, stats, touches })
+}
+
+/// The stored cores of the tiles (the change as the record stores it: f32 metres on the 0.25 m grid), by face and tile.
+type Cores = BTreeMap<(u8, u32, u32), Vec<f32>>;
+
+/// The surface `B + L` of a tile's window as the records store it: a cell in the core of a baked tile is that tile's stored value, whichever tile's window holds it; a cell of no baked tile (past the face's edge, or of
+/// a tile outside the bake) has no height (NaN), so the flood and the pockets of the mask read the same surface in every tile (CON-30) and the census reads the same on the stored data.
+fn stored_window(b: &LBake, id: PassTile, cores: &Cores) -> Vec<f64> {
+    let g = &b.spec.grid;
+    let (i0, j0, w, t, _, _) = window_of(b, id);
+    let n = g.cells as i64;
+    (0..w * w)
+        .map(|k| {
+            let (gi, gj) = (i0 + (k % w) as i64, j0 + (k / w) as i64);
+            if gi < 0 || gj < 0 || gi >= n || gj >= n {
+                return f64::NAN;
+            }
+            let (ti, tj) = ((gi / t as i64) as u32, (gj / t as i64) as u32);
+            match cores.get(&(id.face.0, ti, tj)) {
+                Some(core) => (b.base)(g.direction(id.face, gi, gj)) + f64::from(core[(gj as usize % t) * t + gi as usize % t]),
+                None => f64::NAN,
+            }
+        })
+        .collect()
+}
+
+/// The record of one tile: its K7 core and the mask on `B + L` as stored, `l_tile_record`.
+fn mask_stage(b: &LBake, id: PassTile, k: &KTile, cores: &Cores) -> Result<crate::pack::Record, String> {
+    let (i0, j0, w, t, h, ratio) = window_of(b, id);
+    let status = |i: i64, j: i64| status_of(b.lakes, (b.h1_cell)(id.face.0, i, j));
+    let water = if k.touches {
+        let zl = stored_window(b, id, cores);
         let level = |lid: u64| match b.lakes.lakes.binary_search_by_key(&lid, |l| l.id) {
             Ok(k) => b.lakes.lakes[k].level_m,
             Err(_) => f64::NEG_INFINITY,
         };
-        let labels = water_mask::lake_mask(&Window { zl: &zl, w, origin: (i0, j0), ratio }, h, t, &status, &level);
-        let bowl = water_mask::lake_bowl(&Window { zl: &zl, w, origin: (i0, j0), ratio }, h, t, &status, &level);
+        let win = Window { zl: &zl, w, origin: (i0, j0), ratio };
+        let labels = water_mask::lake_mask(&win, h, t, &status, &level);
+        let bowl = if b.holes {
+            water_mask::lake_bowl(&win, h, t, &status, &level)
+        } else {
+            water_mask::lake_bowl_shore(&win, h, t, &status, &level)
+        };
         water_mask::encode_with_bowl(&labels, &bowl, t).map_err(|e| format!("tile {}/{}/{}: {e}", id.face.0, id.ti, id.tj))?
     } else {
         Vec::new()
     };
-    l_tile_record(b.world, b.res, &written_spec(b), id, &r.change, &stats, &water).map_err(|e| e.to_string())
+    l_tile_record(b.world, b.res, &written_spec(b), id, &k.change, &k.stats, &water).map_err(|e| e.to_string())
 }
 
 /// Bakes `tiles` into the store in `dir` and commits them: the basin tables of the six faces, the L tile records with their water sections, then the commit record, written last. A refusal or a failure
@@ -546,7 +646,8 @@ pub fn bake_l(dir: &Path, b: &LBake, tiles: &[PassTile]) -> Result<Commit, Strin
     bake_l_progress(dir, b, tiles, &mut |_, _| {})
 }
 
-/// [`bake_l`], calling `progress(done, total)` before the first L tile and after each one (the tiles are baked in order; a caller paces its own output).
+/// [`bake_l`], calling `progress(done, total)` before the first L tile and after each K7 tile (the tiles are baked in order; a caller paces its own output; the masks and the records are made after the last report).
+/// The masks read the stored cores of the neighbouring tiles (GEN-209): `tiles` is the commit's whole tile set, and a tile of the face that is not in it has no height.
 pub fn bake_l_progress(dir: &Path, b: &LBake, tiles: &[PassTile], progress: &mut dyn FnMut(usize, usize)) -> Result<Commit, String> {
     if !b.feed.q_is_discharge() {
         return Err("the channel feed carries Q_w as an area, not a discharge in m3/s: the width law needs metres (D33); run the hydrology with runoff".into());
@@ -595,11 +696,20 @@ pub fn bake_l_progress(dir: &Path, b: &LBake, tiles: &[PassTile], progress: &mut
     let mut keys = BTreeMap::new();
     let total = ids.len();
     progress(0, total);
-    for (k, id) in ids.into_iter().enumerate() {
-        let r = l_tile(b, id)?;
+    // K7 over every tile first: the mask of a tile reads the stored surface of its neighbours (GEN-209), so a tile's bowl is a function of the stored data and not of its own window's K7. The stored cores of
+    // the tiles are held (K7's change and the stored core: 8 bytes a cell) until the records are written.
+    let mut ktiles: Vec<KTile> = Vec::with_capacity(total);
+    let mut cores: Cores = BTreeMap::new();
+    for (k, id) in ids.iter().enumerate() {
+        let kt = k7_stage(b, *id)?;
+        cores.insert((id.face.0, id.ti, id.tj), dequantise(&quantise(&kt.change)));
+        ktiles.push(kt);
+        progress(k + 1, total);
+    }
+    for (id, kt) in ids.into_iter().zip(&ktiles) {
+        let r = mask_stage(b, id, kt, &cores)?;
         keys.insert((id.face.0, id.ti, id.tj), r.key);
         writer.append(&r).map_err(|e| e.to_string())?;
-        progress(k + 1, total);
     }
     let (mut graph_keys, mut graph_cells) = (BTreeMap::new(), 0u32);
     if let Some(gi) = &b.graph {

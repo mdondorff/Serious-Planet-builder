@@ -86,6 +86,7 @@ fn run(
     });
     let b = LBake {
         rim_floors: true,
+        holes: false,
         world: w,
         res: RES,
         spec: spec(),
@@ -157,6 +158,7 @@ fn a_graph_made_for_another_grid_than_the_bake_is_refused_naming_both() {
     let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
     let b = LBake {
         rim_floors: true,
+        holes: false,
         world: &w,
         res: RES,
         spec: spec(),
@@ -190,6 +192,7 @@ fn a_graph_whose_margin_is_smaller_than_the_tile_halo_needs_is_refused_naming_bo
     let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
     let b = LBake {
         rim_floors: true,
+        holes: false,
         world: &w,
         res: RES,
         spec: spec(),
@@ -223,6 +226,7 @@ fn baked(name: &str, regional: &(dyn Fn(planet_core::Vec3) -> f64 + Sync)) -> (D
     let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
     let b = LBake {
         rim_floors: true,
+        holes: false,
         world: &w,
         res: RES,
         spec: spec(),
@@ -333,6 +337,7 @@ fn bake_with(
     let lakes = Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
     let b = LBake {
         rim_floors: true,
+        holes: false,
         world: &w,
         res: RES,
         spec: spec(),

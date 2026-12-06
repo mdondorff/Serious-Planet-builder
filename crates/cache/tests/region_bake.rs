@@ -31,6 +31,7 @@ fn spec(threads: usize) -> RegionSpec {
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: true,
         rivers: true,
+        holes: false,
     }
 }
 
@@ -177,6 +178,7 @@ fn the_production_constants_of_the_example_pass_the_checks_and_tiles_of_1024_do_
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
         rivers: true,
+        holes: true,
     };
     prod.check().expect("the example's defaults are a bakeable spec");
     assert_eq!(prod.tiles_per_edge(), 128);
@@ -424,10 +426,10 @@ fn folder_hash(dir: &Path) -> u64 {
     h
 }
 
-/// The stage versions the pinned hashes below were measured with, and the hashes of the fixture's commit folder with rivers on and off (2026-12-05, S-Erosion-7 E4 fix: the lake rims stage at version 2, the floor binds after the pass, GEN-206; before, 2026-12-04, version 1: K7 floors the rims and the wet mask is a rule of the cell; before it 2026-12-03, S-Erosion-6 E5: the L codec 4 for the bowl in the water section, codec 3 still read; before: 2026-11-28, S-Erosion-1 E1).
-const PINNED_VERSIONS: [u32; 14] = [8, 1, 1, 10, 1, 1, 2, 4, 1, 9, 4, 3, 2, 1];
-const PINNED_ON: u64 = 0xa9db_97e8_9b9a_fc57;
-const PINNED_OFF: u64 = 0xeb88_4ebd_a426_01f4;
+/// The stage versions the pinned hashes below were measured with, and the hashes of the fixture's commit folder with rivers on and off (2026-12-06, S-Erosion-8 E4: the lake rims stage at version 3 (GEN-209 holes, GEN-210 sea floor); before, 2026-12-05, S-Erosion-7 E4 fix: version 2, the floor binds after the pass, GEN-206; before, 2026-12-04, version 1: K7 floors the rims and the wet mask is a rule of the cell; before it 2026-12-03, S-Erosion-6 E5: the L codec 4 for the bowl in the water section, codec 3 still read; before: 2026-11-28, S-Erosion-1 E1).
+const PINNED_VERSIONS: [u32; 14] = [8, 1, 1, 10, 1, 1, 2, 4, 1, 9, 4, 3, 3, 1];
+const PINNED_ON: u64 = 0x90f4_152c_3c81_7747;
+const PINNED_OFF: u64 = 0xe3ba_7dbe_d62e_f4f3;
 
 // spec: WDEF-019, TEST-168
 #[test]
@@ -451,13 +453,34 @@ fn the_fixtures_bytes_do_not_move_unless_a_stage_version_does() {
     }
 }
 
+// spec: GEN-209
+#[test]
+fn a_region_spec_names_the_holes_of_its_layout_and_check_refuses_a_halo_and_holes_that_disagree() {
+    use planet_cache::regions_file::{RegionEntry, RegionLayout};
+    let prod = RegionLayout::PRODUCTION;
+    let entry = RegionEntry { name: "a".into(), face: 0, tiles_per_edge: prod.tiles_per_edge(), i0: 63, j0: 90, i1: 66, j1: 93 };
+    assert!(entry.region_spec(&prod, 1, 6_371_000.0, 1, 0, false).holes, "the production layout has the holes on");
+    let small = RegionLayout { regional: 64, tile: 64, halo: 24, margin: 6, rounds: 2, res: 64, holes: false };
+    let e = RegionEntry { name: "b".into(), face: 2, tiles_per_edge: small.tiles_per_edge(), i0: 2, j0: 2, i1: 4, j1: 4 };
+    let spec = e.region_spec(&small, 1, 6_371_000.0, 1, 0, false);
+    assert!(!spec.holes && spec.check().is_ok(), "a short halo with the holes off is a bakeable layout: {:?}", spec.check());
+    let wrong = RegionSpec { holes: true, ..spec };
+    assert!(
+        wrong.check().unwrap_err().contains("the holes of the bowl are on"),
+        "a short halo with the holes on is refused before the work"
+    );
+    let wrong = RegionSpec { holes: false, ..entry.region_spec(&prod, 1, 6_371_000.0, 1, 0, false) };
+    let e = wrong.check().unwrap_err();
+    assert!(e.contains("the holes of the bowl are off"), "a halo of 64 with the holes off is refused: {e}");
+}
+
 // spec: GEN-177, WDEF-019, TEST-168
 #[test]
 fn a_baked_commit_is_ready_for_its_own_rivers_mode_only() {
     use planet_cache::regions_file::{region_state, region_state_for, RegionEntry, RegionLayout, RegionState};
     let w = world();
     // The fixture as a regions-file box: 64 regional cells, tiles of 64 local cells (8 regional), the box the fixture's region covers.
-    let layout = RegionLayout { regional: 64, tile: 64, halo: 24, margin: 6, rounds: 2, res: 64 };
+    let layout = RegionLayout { regional: 64, tile: 64, halo: 24, margin: 6, rounds: 2, res: 64, holes: false };
     let entry = RegionEntry { name: "land".into(), face: 2, tiles_per_edge: layout.tiles_per_edge(), i0: 2, j0: 2, i1: 4, j1: 4 };
     let root = Dir::new("region-modes");
     let regions = root.path().join("regions.toml");
