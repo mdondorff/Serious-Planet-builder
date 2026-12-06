@@ -25,7 +25,7 @@ pub const BLOCK_CELLS: i64 = 32;
 /// The version of the halo's rules (the wet test, the distances, the blocks): it enters the keys of every field that reads it.
 pub const WATER_HALO_VERSION: u32 = 4;
 /// The most blocks a shard of the memo keeps before it starts over: 512 a shard, 16,384 weight blocks (4 KB each) and four times as many wet cores (1 KB each) in all, about 135 MB when full. The owner's pose
-/// (alpine, 25 km up) reads 10,414 distinct blocks: at 96 a shard every block was made 2.8 times (E5 profile).
+/// (alpine, 25 km up) reads about 10,400 distinct blocks (10,414 and 10,416 in two counter runs): at 96 a shard every block was made 2.8 times (E5 profile).
 const SHARD_BLOCKS: usize = 512;
 const SHARDS: usize = 32;
 /// The most block slope factors the halo keeps before it starts over.

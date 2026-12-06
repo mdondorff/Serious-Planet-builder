@@ -1157,7 +1157,8 @@ struct HaloBlock {
 }
 
 /// The probes of a block's wet tests by their half-cell coordinates: a dense array over the half-cell square the block's window can read (the cells of the block and `reach` round it, their corners), the points
-/// beyond it (a cell of the face edge's clamp) in a map. A point is made once; the answer is the same as the map's it replaces.
+/// beyond it in a map (the two callers' probes all lie inside the square, a block at a face edge included: the keys are the unclamped half-cell coordinates, so the map is a guard for a caller that reads farther).
+/// A point is made once; the answer is the same as the map's it replaces.
 struct ProbeGrid {
     u0: i64,
     v0: i64,

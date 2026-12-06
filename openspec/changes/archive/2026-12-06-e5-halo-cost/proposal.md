@@ -5,14 +5,14 @@ Profile (main `bea6b8ed3`, counters in a scratch build, `PLANET_HALO_STATS`; own
 
 | | main | + cached base read, dense probe grid (commit 1) | + memo 512 a shard (commit 2) |
 |---|---|---|---|
-| weight blocks made (distinct blocks read: 10,416) | 29,297 | 37,197 | 10,722 |
+| weight blocks made (distinct blocks read: about 10,400) | 29,297 | 37,197 | 10,722 |
 | memo shard clears | 288 | 369 | 0 |
 | block thread time (all threads) | 120.6 s | 95.1 s | 45.9 s |
 | of it the wet cores | 109.7 s | 83.1 s | 43.7 s |
 | probes made (each a base read and a layer read) | 40.8 M (77 s) | 53.1 M for 37 k blocks (53 s) | 27.8 M (28.3 s) |
 | of it the base read | 28.4 s | 13.4 s | 7.3 s |
 
-Finding: at 96 blocks a shard (3,072 in all) the pose's 10,416 distinct blocks were made 2.8 times each (the memo cleared whole shards 288 times); the cores of the wet flags (4 x as many entries) went the same way.
+Finding: at 96 blocks a shard (3,072 in all) the pose's about 10,400 distinct blocks (10,414 and 10,416 in two counter runs) were made 2.8 times each (the memo cleared whole shards 288 times); the cores of the wet flags (4 x as many entries) went the same way.
 
 Lag (stable minus ready, e4e commits, owner's pose, n = 3, whole seconds as the one-line-a-second title log gives them), alternating the order of the builds:
 
