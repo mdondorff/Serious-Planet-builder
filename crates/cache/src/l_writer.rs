@@ -677,10 +677,10 @@ fn bed_stage(b: &LBake, ids: &[PassTile], ktiles: &mut [KTile], cores: &mut Core
                 continue;
             }
             let core = &cores[&(face, id.ti, id.tj)];
-            for p in 0..t * t {
+            for (p, &change) in core.iter().enumerate().take(t * t) {
                 let (gi, gj) = (i64::from(id.ti) * t as i64 + (p % t) as i64, i64::from(id.tj) * t as i64 + (p / t) as i64);
                 if let Status::Water(l) | Status::Ring(l) | Status::Bowl(l) = status(gi.div_euclid(ratio), gj.div_euclid(ratio)) {
-                    if (b.base)(g.direction(Face(face), gi, gj)) + f64::from(core[p]) < level(l) {
+                    if (b.base)(g.direction(Face(face), gi, gj)) + f64::from(change) < level(l) {
                         seeds.push(((gi, gj), l));
                     }
                 }
@@ -710,7 +710,7 @@ fn bed_stage(b: &LBake, ids: &[PassTile], ktiles: &mut [KTile], cores: &mut Core
         }
     }
     // A bed cell a floor raised is K7's own again (GEN-206, GEN-210).
-    for (&(face, i, j), _) in &out {
+    for &(face, i, j) in out.keys() {
         let (ti, tj) = ((i / t as i64) as u32, (j / t as i64) as u32);
         let Some(&k) = index.get(&(face, ti, tj)) else { continue };
         let p = (j as usize % t) * t + i as usize % t;

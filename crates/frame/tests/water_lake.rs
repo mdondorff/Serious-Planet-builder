@@ -693,9 +693,9 @@ fn the_dilation_never_gives_one_lake_a_sample_that_lies_on_another_lakes_cells_a
     let m = node_lake_mask(&narrow, t, 32, body).unwrap().expect("a fine node over the strip");
     let ((x0, _), step) = planet_frame::river::node_window(t, 32, 1 << 14);
     assert!(step <= 1.0, "a fine node: {step}");
-    for s in 0..33usize {
+    for (s, &code) in m.iter().enumerate().take(33) {
         let nearest = (libm::round(x0 + s as f64 * step) as i64).max(0);
-        assert_eq!(m[s] == 255, (nearest - 8).abs() <= 2, "sample {s} at x = {}, nearest cell {nearest}", x0 + s as f64 * step);
+        assert_eq!(code == 255, (nearest - 8).abs() <= 2, "sample {s} at x = {}, nearest cell {nearest}", x0 + s as f64 * step);
     }
 }
 
@@ -710,10 +710,10 @@ fn a_node_whose_samples_are_four_cells_apart_reads_every_cell_of_its_widened_foo
     let ((x0, _), step) = planet_frame::river::node_window(t, 32, 1 << 14);
     assert!((step - 4.0).abs() < 1e-9, "four cells a sample: {step}");
     let mut wet = 0;
-    for s in 0..33usize {
+    for (s, &code) in m.iter().enumerate().take(33) {
         let x = x0 + s as f64 * step;
         let hit = (0..8).any(|p| libm::round(x + (p as f64 + 0.5) - 4.0) as i64 == 100);
-        assert_eq!(m[s] == 255, hit, "sample {s} at x = {x}");
+        assert_eq!(code == 255, hit, "sample {s} at x = {x}");
         wet += usize::from(hit);
     }
     assert!(wet >= 1, "the one-cell lake is found by the samples round it: {wet}");
