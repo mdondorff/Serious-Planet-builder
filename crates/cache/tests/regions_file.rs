@@ -114,7 +114,7 @@ fn every_box_the_shared_rule_accepts_passes_region_spec_check_and_its_neighbours
 // spec: WDEF-019
 #[test]
 fn the_box_rule_equals_region_spec_check_at_every_position_of_both_layouts() {
-    let small = RegionLayout { regional: 128, tile: 64, halo: 24, margin: 6, rounds: 2, res: 1024 };
+    let small = RegionLayout { regional: 128, tile: 64, halo: 24, margin: 6, rounds: 2, res: 1024, holes: false };
     for l in [RegionLayout::PRODUCTION, small] {
         let n = l.tiles_per_edge();
         let mut accepted = 0;

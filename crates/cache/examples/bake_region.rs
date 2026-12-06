@@ -121,6 +121,7 @@ fn main() {
         rivers: true,
         body: planet_cache::region_bake::BODY_PLANET,
         sea_level_m: planet_cache::region_bake::DEFAULT_SEA_LEVEL_M,
+        holes: true,
     };
     std::fs::create_dir_all(&out).expect("the output folder");
     let (commit, report) = bake_region(&world, &spec, &base, &climate, &out).unwrap_or_else(|e| panic!("the region bake: {e}"));

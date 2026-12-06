@@ -80,6 +80,8 @@ pub struct RegionSpec {
     pub body: u64,
     /// The sea level in metres of the base's datum: the outlets of the rounds and of H1, the land tests, and K7's sea level. The default is [`DEFAULT_SEA_LEVEL_M`] (0); set from the body's sea by [`RegionSpec::of_definition`]. K7's tile key and the commit spec carry it; the basin table's and the graph's keys do not: in production the definition's hash in `inputs_id` is the carrier (the sea node is in the definition), so a spec built by hand with another sea and the same `inputs_id` shares those two keys (a format question, CON-10; not a second input of `effective_inputs_id`).
     pub sea_level_m: f64,
+    /// Whether the masks make the holes of the bowl (GEN-209): set by the layout; a halo under 64 with it on is refused by the writer.
+    pub holes: bool,
 }
 
 /// The body id of the planet, `BodyId::PLANET`.
@@ -180,6 +182,14 @@ impl RegionSpec {
         }
         if i0 < self.margin || j0 < self.margin || i1 + self.margin >= self.regional || j1 + self.margin >= self.regional {
             return Err(format!("the margin of {} cells takes the window outside the face's {} cells", self.margin, self.regional));
+        }
+        if self.holes != (self.halo >= planet_generators::bake::water_mask::HOLE_HALO_CELLS) {
+            return Err(format!(
+                "the halo is {} cells and the holes of the bowl are {} (GEN-209: on with a halo of {} cells or more, off with a shorter one)",
+                self.halo,
+                if self.holes { "on" } else { "off" },
+                planet_generators::bake::water_mask::HOLE_HALO_CELLS
+            ));
         }
         let (lo, hi) = self.height_bounds;
         if !(lo.is_finite() && hi.is_finite() && lo <= hi) {
@@ -441,6 +451,7 @@ pub fn bake_region_progress(
     }
     let b = LBake {
         rim_floors: true,
+        holes: spec.holes,
         world,
         res: spec.res,
         spec: l_spec,
@@ -642,6 +653,7 @@ fn fixture_spec(threads: usize) -> RegionSpec {
         rivers: true,
         body: BODY_PLANET,
         sea_level_m: DEFAULT_SEA_LEVEL_M,
+        holes: false,
     }
 }
 

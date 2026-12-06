@@ -249,6 +249,7 @@ fn main() -> Result<(), String> {
         rivers: true,
         body: planet_cache::region_bake::BODY_PLANET,
         sea_level_m: planet_cache::region_bake::DEFAULT_SEA_LEVEL_M,
+        holes: true,
     };
     let front = region_front(&spec, &base, &climate)?;
     // The L window: the regional solve's window, 8 L cells a regional cell.

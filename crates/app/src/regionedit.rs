@@ -671,7 +671,7 @@ mod tests {
     #[test]
     fn a_placed_box_reads_unbaked_then_ready_after_its_bake_then_stale_after_an_edit_and_prints_its_open_command() {
         // A small layout of the production shape (TEST-165): 16 L tiles a face edge.
-        let layout = RegionLayout { regional: 128, tile: 64, halo: 24, margin: 6, rounds: 2, res: 1024 };
+        let layout = RegionLayout { regional: 128, tile: 64, halo: 24, margin: 6, rounds: 2, res: 1024, holes: false };
         let n = layout.tiles_per_edge();
         let (lo, hi) = layout.allowed_tiles();
         let def = WorldDefinition::single_planet(crate::skeleton::RADIUS_M, 14);
