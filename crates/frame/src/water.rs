@@ -94,7 +94,7 @@ pub struct WaterNode {
 /// Slots of the lake mask atlas a frame holds (REND-065): a lake node takes one; past it the plan counts the rest in [`WaterPlan::mask_dropped`] (drawn without the mask, never silent).
 pub const LAKE_MASK_SLOTS: usize = 256;
 
-/// The lake mask of one water node (REND-065): `size * size` codes (row-major, `size = cells + 1`, one a sample of the node), 255 where a cell of the sample's footprint holds the node's lake (REND-069: probed, up to 8 x 8 cells; the nearest cell for samples at most a cell apart).
+/// The lake mask of one water node (REND-065): `size * size` codes (row-major, `size = cells + 1`, one a sample of the node), 255 where a cell of the sample's footprint holds the node's lake (REND-069, REND-072: the footprint widened by the dilation, probed at up to 12 x 12 cells; the cells within the dilation of the nearest cell for samples at most a cell apart).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WaterMask {
     pub size: u32,
@@ -652,7 +652,7 @@ pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body
     let probes = (libm::ceil(reach) as usize).clamp(1, MASK_PROBES);
     // The probes' offsets from the sample, in cells: the centres of `probes` equal parts of the footprint.
     let offsets: Vec<f64> = (0..probes).map(|p| (p as f64 + 0.5) / probes as f64 * reach - reach / 2.0).collect();
-    // A node whose samples are at most a cell apart reads the cells within the dilation of the sample's nearest cell, one cell apart (exact); a coarser node probes its widened footprint (approximate beyond 4 cells a step).
+    // A node whose samples are at most a cell apart reads the cells within the dilation of the sample's nearest cell, one cell apart (exact); a coarser node probes its widened footprint (exact up to 8 cells a step, approximate beyond).
     let fine = step <= 1.0;
     let nearest = |v: f64| (libm::round(v) as i64).clamp(0, last);
     let lake_cell = |x: f64, y: f64| -> Result<bool, WaterError> {

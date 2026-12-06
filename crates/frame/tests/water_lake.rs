@@ -37,7 +37,7 @@ impl LakeMaskSource for Lakes {
     }
 }
 
-// spec: REND-065, TEST-170
+// spec: REND-065, REND-072, TEST-170, TEST-204
 #[test]
 fn a_nodes_mask_reads_each_sample_at_its_nearest_cell_of_the_lake_grid() {
     let lakes = Lakes { cells: 64, wet_below: 32, everywhere: false };
@@ -221,7 +221,7 @@ impl LakeMaskSource for Strip {
     }
 }
 
-// spec: REND-069, TEST-170
+// spec: REND-069, REND-072, TEST-170, TEST-204
 #[test]
 fn a_lake_narrower_than_a_coarse_nodes_sample_spacing_is_drawn_at_that_node() {
     // Face 2 of 16,384 cells; the node is level 4, tile (0, 0): 1,024 cells, 32 cells an edge, so its samples are 32 cells apart at x = -0.5 + 32 a.
@@ -306,7 +306,7 @@ fn a_lake_node_over_the_bowl_is_planned_where_no_sample_is_wet_and_its_mask_is_t
     assert!(plan_cut(&NoWater, None, Some(&low)).nodes.is_empty());
 }
 
-// spec: REND-065, TEST-187
+// spec: REND-065, REND-072, TEST-187, TEST-204
 #[test]
 fn a_nodes_mask_reads_the_bowl_and_the_wet_mask_is_not_the_bowl() {
     // The wet mask is the half of the face under cell 32; the bowl is every cell of the face.
@@ -344,7 +344,7 @@ fn a_nodes_mask_reads_the_bowl_and_the_wet_mask_is_not_the_bowl() {
     assert!((0..81).all(|k| m[k] == if k % 9 < 2 { 255 } else { 0 }), "the dilated water-only mask");
 }
 
-// spec: REND-065, GEN-204, TEST-194
+// spec: REND-065, REND-072, GEN-204, TEST-194, TEST-204
 #[test]
 fn a_nodes_mask_over_the_viewers_lakes_holds_the_whole_bowl_so_no_straight_cut_stands_at_the_edge_of_the_baked_water() {
     use planet_generators::lake_flood::LiveLakes;

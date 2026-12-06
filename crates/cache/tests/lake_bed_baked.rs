@@ -98,9 +98,9 @@ fn read_h(name: &str, floors: bool, tile: usize, threads: usize, holes: bool) ->
     (labels, core)
 }
 
-// spec: GEN-214, TEST-203, CON-30
+// spec: GEN-214, TEST-203
 #[test]
-fn the_water_covers_the_low_ground_that_joins_the_zone_and_no_floor_lifts_it_in_any_layout() {
+fn the_water_covers_the_low_ground_that_joins_the_zone_and_no_floor_lifts_it_whether_the_floors_are_on_or_off() {
     let (on1, core_on1) = read("lake-bed-floors-1", true, 512);
     let (off1, core_off1) = read("lake-bed-nofloors-1", false, 512);
     let (on4, core_on4) = read("lake-bed-floors-4", true, 256);
@@ -148,7 +148,10 @@ fn the_water_covers_the_low_ground_that_joins_the_zone_and_no_floor_lifts_it_in_
 #[test]
 fn a_layout_with_the_pocket_switch_off_has_no_bed_and_its_floors_bind_as_before() {
     // halo 32, holes off (the fixtures of the older tests): the water is the zone's alone, the plain past it is dry
-    let (off, _) = read_h("lake-bed-holes-off", true, 256, 2, false);
+    let (off, core_floored) = read_h("lake-bed-holes-off", true, 256, 2, false);
+    let (_, core_unfloored) = read_h("lake-bed-holes-off-nofloors", false, 256, 2, false);
+    let lifted = core_floored.iter().zip(&core_unfloored).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+    assert!(lifted > 0, "the floors bind as before on the cells round the zone (the rim): {lifted} cells differ from the unfloored bake");
     let zone_cells = 48 * 48;
     let wet = off.iter().filter(|&&l| l != NO_LAKE).count();
     assert!(wet <= zone_cells, "no bed: only the zone's cells are wet ({wet} of at most {zone_cells})");

@@ -1404,7 +1404,7 @@ impl planet_generators::lake_water::LakeMaskSource for HalfLake {
     }
 }
 
-// spec: REND-065, TEST-133
+// spec: REND-065, REND-072, TEST-133, TEST-204
 #[test]
 fn a_lake_node_draws_its_water_only_where_its_mask_is_wet() {
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
@@ -1450,15 +1450,15 @@ fn a_lake_node_draws_its_water_only_where_its_mask_is_wet() {
     let full = wplan(&lake, Some(&all));
     assert!(!full.masks.is_empty() && full.nodes.iter().all(|n| n.mask.is_some()));
     assert_eq!(wet_pixels(&full, &mut r), sea_wet, "a mask wet everywhere changes no pixel");
-    // Diagonal stripes 32 cells wide (about 4.8 km): the water ends at the mask's edges, a strict part of the sea's. (Stripes of 8 cells before REND-072: the node masks now reach 2 cells beyond each stripe, which
-    // would leave 92 % of the sea's water in stripes that narrow; at 32 cells the dilation adds 4 of 64 cells to each stripe pair.)
-    let half = HalfLake { face, stripe: 32 };
+    // Diagonal stripes 16 cells wide (about 2.4 km): the water ends at the mask's edges, a strict part of the sea's. (Stripes of 8 cells before REND-072: the node masks now reach 2 cells beyond each stripe, which
+    // leaves the 8-cell stripes' 4-cell gaps nearly closed (92 % of the sea's water); at 32 cells the stripes left the near field and the picture showed one wedge; at 16 cells the stripes stay in view and the
+    // share is 78.6 %, under the bound the test always had.)
+    let half = HalfLake { face, stripe: 16 };
     let hp = wplan(&lake, Some(&half));
     let half_wet = wet_pixels(&hp, &mut r);
     let (n_sea, n_half) = (sea_wet.iter().filter(|w| **w).count(), half_wet.iter().filter(|w| **w).count());
     assert!(half_wet.iter().zip(&sea_wet).all(|(h, s)| !h || *s), "a masked pixel is wet only where the sea's is");
-    // (the upper bound was 4/5 before REND-072: the masks now reach 2 cells beyond each stripe)
-    assert!(n_half > n_sea / 5 && n_half < n_sea * 9 / 10, "the striped mask keeps a strict part of the water: {n_half} of {n_sea} px");
+    assert!(n_half > n_sea / 5 && n_half < n_sea * 4 / 5, "the striped mask keeps about half the water: {n_half} of {n_sea} px");
     write_inspection("lake_mask_stripes_class", &image_of(&r, &ctx));
     goldens.check("water_class_lake_mask_stripes", &image_of(&r, &ctx), Tolerance::Exact);
     goldens.finish();
@@ -1579,7 +1579,8 @@ fn a_dug_bay_floods_from_the_lake_through_the_edited_cells_and_a_raised_island_d
     let unflooded = wet_pixels(&bay, &[]);
     let flooded = wet_pixels(&bay, &[disc(1300.0)]);
     // REND-072: the render's mask reaches 2 cells beyond the source, so the dug ground within 2 cells of the baked water draws water; the bay beyond them stays dry until the flood names it.
-    // Measured at this pose: the dilation draws 594 px of the dug disc and loses 24 (the cut changes at the rim), the flood adds 215 more.
+    // Measured at this pose: the dilation draws 594 px of the dug disc (rows 30 to 84, the rim of the bay along the shore) and 24 pixels of the unedited frame's water are not wet in the edited frame: one scanline (y = 83, x 100 to 121, two pixels
+    // of y = 82) at the far silhouette of the dug disc, where the edited terrain's edge moved by a row against the unedited frame's; the flood adds 215 more.
     let lost = unflooded.iter().zip(&before).filter(|(u, b)| **b && !**u).count();
     assert!(lost <= 40, "the water of the bake stays but for the cut's rim: {lost} px lost");
     assert!(

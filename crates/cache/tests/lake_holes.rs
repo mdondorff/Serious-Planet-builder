@@ -151,6 +151,44 @@ fn a_cell_two_lakes_floods_reach_belongs_to_the_lower_id_and_counts_once() {
     assert_eq!(r.by_lake, vec![(3, 8)], "the lower id takes cells both reach: {r:?}");
 }
 
+// spec: GEN-209, TEST-199
+#[test]
+fn a_closed_pocket_is_judged_against_the_level_of_the_lake_that_closes_it_not_a_higher_lake_nearby() {
+    let (mut z, wet, mut bowl) = fixture();
+    // a 3 x 3 piece of unmasked ground (cells 19..22 x 19..22) ringed by lake 7's bowl (the block 17..24 x 17..24, 130 m)
+    for y in 17..24 {
+        for x in 17..24 {
+            bowl[y * W + x] = 7;
+            z[y * W + x] = 130.0;
+        }
+    }
+    for y in 19..22 {
+        for x in 19..22 {
+            bowl[y * W + x] = NO_LAKE;
+        }
+    }
+    // lake 3 (level 120) has a bowl cell within 16 cells of the piece
+    bowl[18 * W + 30] = 3;
+    z[18 * W + 30] = 130.0;
+    let high = RimLake { id: 3, level_m: 120.0, spill: None };
+    let set = |h: f64, z: &mut Vec<f64>| {
+        for y in 19..22 {
+            for x in 19..22 {
+                z[y * W + x] = h;
+            }
+        }
+    };
+    set(110.0, &mut z);
+    let r = read(&z, &wet, &bowl, 64, &[lake(7), high]);
+    assert_eq!(
+        r.pockets_inside, 0,
+        "110 m is under lake 3's level 120 m but above the closing lake 7's 100 m: the pocket stays dry and is no finding: {r:?}"
+    );
+    set(95.0, &mut z);
+    let r = read(&z, &wet, &bowl, 64, &[lake(7), high]);
+    assert_eq!(r.pockets_inside, 9, "95 m is under the closing lake's level: nine cells the bake should have taken: {r:?}");
+}
+
 fn read_with(
     z: &[f64],
     wet: &[u64],

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: REND-072 The lake mask is dilated for the render, so shores and islands are cut by the surface
-A lake node's mask (REND-065) SHALL hold a sample when a cell within `LAKE_MASK_DILATE_CELLS` cells (Chebyshev) of the sample's nearest cell is a cell of the lake's source (the baked wet cells, the live flood's cells and the commit's bowl), whatever the cell's height, for the lake masks of the plan only; a sample whose own nearest cell, or whose nearest source cell within the dilation, is another lake's is not this lake's. The water pass keeps its test: it draws the lake where the level stands above the terrain (`W - h > 0`), so the shore and an island are cut by the surface at sub-cell precision and not by the cell edge of the mask. The halo of GEN-205 and the CPU water field read the undilated source: the dilation SHALL add nothing to the halo's wet set, which equals the bed-aware wet set (GEN-214) with and without the dilation. The halo does differ from main's where the bed adds water: bed cells are real water and the halo reads them as wet, like any lake cell.
+A lake node's mask (REND-065) SHALL hold a sample when a cell within `LAKE_MASK_DILATE_CELLS` cells (Chebyshev) of the sample's nearest cell is a cell of the lake's source (the baked wet cells, the live flood's cells and the commit's bowl), whatever the cell's height, for the lake masks of the plan only; a sample whose own nearest cell is another lake's is not this lake's, and at a node whose samples are at most a cell apart the lake of the nearest source cell within the dilation owns the sample. The water pass keeps its test: it draws the lake where the level stands above the terrain (`W - h > 0`), so the shore and an island are cut by the surface at sub-cell precision and not by the cell edge of the mask. The halo of GEN-205 and the CPU water field read the undilated source: the dilation SHALL add nothing to the halo's wet set, which equals the bed-aware wet set (GEN-214) with and without the dilation. The halo does differ from main's where the bed adds water: bed cells are real water and the halo reads them as wet, like any lake cell.
 
 Verify: A, C
 Status: planned
@@ -25,7 +25,7 @@ Detail:
 ## MODIFIED Requirements
 
 ### Requirement: REND-065 The water pass draws a lake node only where the lake source holds the water
-The water plan SHALL give each lake node (REND-058) a mask of its samples, each read over its footprint (REND-069) of the lake source: the commit's baked water, the cells its live flood added (GEN-204) and the commit's bowl whole (GEN-167). A node none of whose samples is in the source SHALL carry no water, and, when the plan has the height field, a tile whose samples are in the source SHALL carry the lake though none is baked wet. The water pass SHALL discard a lake node's fragment where the interpolated mask is under one half; the sea has no mask. The live terrain decides where water stands: it is drawn where the level is above it.
+The water plan SHALL give each lake node (REND-058) a mask of its samples, each read over its footprint (REND-069) of the lake source: the commit's baked water, the cells its live flood added (GEN-204) and the commit's bowl whole (GEN-167). A node none of whose samples is in the source, dilated by REND-072, SHALL carry no water, and, when the plan has the height field, a tile whose samples are in the source SHALL carry the lake though none is baked wet. The water pass SHALL discard a lake node's fragment where the interpolated mask is under one half; the sea has no mask. The live terrain decides where water stands: it is drawn where the level is above it.
 
 Verify: A, C
 Status: active
@@ -37,7 +37,7 @@ Detail:
 - `WorldTerrain::set_definition` grows the lakes over the touched ground itself, so an edit, an undo and a world that opens with items in its definition give the same lakes (CON-29); `LiveLakes::revision` moves when the flooded cells change
 - an edit also drops every memoised lowest height bound (`forget_heights`): a tile the edit changed may no longer be resident to be named
 - rivers end at the baked wet mask: a river is drawn up to the water
-- the CPU water field is the water the pass draws (CON-28): the lake producer, given the live surface `B + L` (the viewer's plan gives it the frame's field, edits included), answers wet where the source holds the cell and the surface is under the lake's level, so a dug bay is wet and a raised island dry on the CPU too; without a surface it answers the source's cells. The tiles' water books, filled by the tile jobs, hold the source's cells at the time of the job
+- the CPU water field is the water the pass draws (CON-28), up to the dilation of REND-072 (the pass can draw water up to 2 cells beyond the source where the ground is under the level, the field answers the source): the lake producer, given the live surface `B + L` (the viewer's plan gives it the frame's field, edits included), answers wet where the source holds the cell and the surface is under the lake's level, so a dug bay is wet and a raised island dry on the CPU too; without a surface it answers the source's cells. The tiles' water books, filled by the tile jobs, hold the source's cells at the time of the job
 - a tile planned from a cell the source holds but no baked sample holds the source's liquid (`LakeMaskSource::liquid`, the sea's `body.<n>.sea.liquid`, WDEF-006; the water of the Earth table for a source that gives none), so a world whose table has no id 0 plans
 
 #### Scenario: A mask
@@ -50,11 +50,11 @@ Detail:
 
 #### Scenario: A flooded bay
 - **WHEN** the baked water is dry where a bay was dug, and the live flood holds the bay's cells
-- **THEN** a tile over the bay carries the lake though no sample of it is baked wet, and its mask is the flooded cells
+- **THEN** a tile over the bay carries the lake though no sample of it is baked wet, and its mask is the flooded cells and the 2 cells round them (REND-072)
 
 #### Scenario: The bowl
 - **WHEN** a lake's bowl holds basin cells above its baked water and a node lies over them
-- **THEN** the node carries the lake and every sample over the bowl is in its mask, up to the bowl's rim and not beyond it
+- **THEN** the node carries the lake and every sample over the bowl is in its mask, up to the bowl's rim and the 2 cells of REND-072 beyond it, and not farther
 
 ### Requirement: REND-069 A lake node's mask covers the footprint of each sample
 A lake node's mask sample SHALL be wet where a probe of its footprint finds the lake: the footprint is the square of one sample spacing round it widened by `LAKE_MASK_DILATE_CELLS` (REND-072) cells on every side, probed at up to 12 x 12 cells spaced by a twelfth of it (a cell where the footprint is 12 cells or less), each read at its nearest cell clamped to the face. A lake narrower than the probe spacing can still be missed.
