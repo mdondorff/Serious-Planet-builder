@@ -400,6 +400,7 @@ pub fn bake_region_progress(
     }
     let b = LBake {
         rim_floors: true,
+        holes: l_spec.grid.halo >= planet_generators::bake::water_mask::HOLE_HALO_CELLS,
         world,
         res: spec.res,
         spec: l_spec,

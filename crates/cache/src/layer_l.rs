@@ -49,8 +49,8 @@ pub struct LTileSpec {
     pub inputs_id: u64,
 }
 
-/// The version of the lake rim rules of the tile (GEN-206), part of the key.
-pub const RIM_FLOORS_VERSION: u8 = 2;
+/// The version of the lake rim and bowl rules of the tile (GEN-206; 3: the holes of a lake's bowl, GEN-209, and the sea floor of K7, GEN-210), part of the key.
+pub const RIM_FLOORS_VERSION: u8 = 3;
 
 impl LTileSpec {
     fn bytes(&self) -> Vec<u8> {
@@ -69,7 +69,7 @@ impl LTileSpec {
         b.extend(self.k7.width.a.to_bits().to_le_bytes());
         b.extend(self.k7.width.b.to_bits().to_le_bytes());
         b.extend(self.base_id.to_le_bytes());
-        // The lake rims (GEN-206): K7 floors the rims of the lakes and the mask takes the bowl cells under the level; a tile made before them is another tile.
+        // The lake rims (GEN-206), the holes of the bowl (GEN-209) and the sea floor (GEN-210): K7 floors the rims and the land above the sea and the mask takes the bowl cells and its holes; a tile made before them is another tile.
         b.push(RIM_FLOORS_VERSION);
         b
     }
