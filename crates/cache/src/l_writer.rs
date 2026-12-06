@@ -658,10 +658,20 @@ fn stored_window(b: &LBake, id: PassTile, cores: &Cores) -> Vec<f64> {
         .collect()
 }
 
-/// The record of one tile: its K7 core and the mask on `B + L` as stored, `l_tile_record`.
-fn mask_stage(b: &LBake, id: PassTile, k: &KTile, cores: &Cores) -> Result<crate::pack::Record, String> {
+/// The surface `B + L` of a tile's core as the record stores it, row-major `t x t`: the heights the fill plane reads (GEN-213).
+fn stored_core(b: &LBake, id: PassTile, cores: &Cores) -> Result<Vec<f64>, String> {
+    let g = &b.spec.grid;
+    let t = g.tile;
+    let core = cores.get(&(id.face.0, id.ti, id.tj)).ok_or_else(|| format!("no stored core for tile {}/{}/{}", id.face.0, id.ti, id.tj))?;
+    let (gi0, gj0) = (i64::from(id.ti) * t as i64, i64::from(id.tj) * t as i64);
+    Ok((0..t * t).map(|p| (b.base)(g.direction(id.face, gi0 + (p % t) as i64, gj0 + (p / t) as i64)) + f64::from(core[p])).collect())
+}
+
+/// The record of one tile: its K7 core and the mask on `B + L` as stored, `l_tile_record`, and the cells a lake holds (water or bowl: `t x t`, empty when no lake touches the tile), which the fill plane leaves unfilled (GEN-213).
+fn mask_stage(b: &LBake, id: PassTile, k: &KTile, cores: &Cores) -> Result<(crate::pack::Record, Vec<bool>), String> {
     let (i0, j0, w, t, h, ratio) = window_of(b, id);
     let status = |i: i64, j: i64| status_of(b.lakes, (b.h1_cell)(id.face.0, i, j));
+    let mut lake_cells = Vec::new();
     let water = if k.touches {
         let zl = stored_window(b, id, cores);
         let level = |lid: u64| match b.lakes.lakes.binary_search_by_key(&lid, |l| l.id) {
@@ -675,11 +685,13 @@ fn mask_stage(b: &LBake, id: PassTile, k: &KTile, cores: &Cores) -> Result<crate
         } else {
             water_mask::lake_bowl_shore(&win, h, t, &status, &level)
         };
+        lake_cells = (0..t * t).map(|p| labels[p] != water_mask::NO_LAKE || bowl[p] != water_mask::NO_LAKE).collect();
         water_mask::encode_with_bowl(&labels, &bowl, t).map_err(|e| format!("tile {}/{}/{}: {e}", id.face.0, id.ti, id.tj))?
     } else {
         Vec::new()
     };
-    l_tile_record(b.world, b.res, &written_spec(b), id, &k.change, &k.stats, &water).map_err(|e| e.to_string())
+    let record = l_tile_record(b.world, b.res, &written_spec(b), id, &k.change, &k.stats, &water).map_err(|e| e.to_string())?;
+    Ok((record, lake_cells))
 }
 
 /// The regional codes of a bake window that a tile's channel record takes its drainage area and moisture planes from (GEN-208): the codes of the regional (H1) cells of the window, row-major `w x h`, whose first cell is
@@ -697,7 +709,13 @@ pub struct RegionalCodes<'a> {
 }
 
 /// The channel record of tile `id`: the deposit plane from K7's deposited depth (GEN-111's code) and the tile's block of the regional codes.
-fn channels_record(b: &LBake, codes: &RegionalCodes, id: PassTile, deposited: &[f32]) -> Result<crate::pack::Record, String> {
+fn channels_record(
+    b: &LBake,
+    codes: &RegionalCodes,
+    id: PassTile,
+    deposited: &[f32],
+    fill: Vec<u16>,
+) -> Result<crate::pack::Record, String> {
     let (t, r) = (b.spec.grid.tile, codes.ratio);
     if r == 0 || !t.is_multiple_of(r) || codes.area.len() != codes.w * codes.h || codes.moisture.len() != codes.w * codes.h {
         return Err(format!("the regional codes are not a {} x {} window of {r}-cell blocks of a tile of {t} cells", codes.w, codes.h));
@@ -722,7 +740,7 @@ fn channels_record(b: &LBake, codes: &RegionalCodes, id: PassTile, deposited: &[
         out
     };
     let deposit: Vec<u8> = deposited.iter().map(|&d| planet_generators::bake::tile::depth_code(f64::from(d))).collect();
-    let channels = TileChannels { ratio: r as u32, deposit, area: block(codes.area), moisture: block(codes.moisture) };
+    let channels = TileChannels { ratio: r as u32, deposit, area: block(codes.area), moisture: block(codes.moisture), fill };
     tile_channels_record(b.world, b.res, &written_spec(b), id, &channels).map_err(|e| e.to_string())
 }
 
@@ -804,12 +822,41 @@ pub fn bake_l_channels_progress(
         ktiles.push(kt);
         progress(k + 1, total);
     }
-    for (id, kt) in ids.into_iter().zip(&ktiles) {
-        let r = mask_stage(b, id, kt, &cores)?;
+    let mut lake_cells: BTreeMap<(u8, u32, u32), Vec<bool>> = BTreeMap::new();
+    for (id, kt) in ids.iter().zip(&ktiles) {
+        let (r, lake) = mask_stage(b, *id, kt, &cores)?;
         keys.insert((id.face.0, id.ti, id.tj), r.key);
         writer.append(&r).map_err(|e| e.to_string())?;
-        if let Some(codes) = codes {
-            let c = channels_record(b, codes, id, &kt.deposited)?;
+        lake_cells.insert((id.face.0, id.ti, id.tj), lake);
+    }
+    if let Some(codes) = codes {
+        // GEN-213: the fill plane over the stored surfaces of the run's tiles, the lakes' cells excluded; a tile outside the run is sea.
+        let mut heights = BTreeMap::new();
+        for id in &ids {
+            heights.insert((id.face.0, id.ti, id.tj), stored_core(b, *id, &cores)?);
+        }
+        let (mut fills, _report) = crate::region_fill::fill_planes(g, &ids, &heights, &lake_cells, b.spec.k7.pass2.sea_level, b.threads)?;
+        drop(heights);
+        for (id, kt) in ids.iter().zip(&ktiles) {
+            let fill = fills
+                .remove(&(id.face.0, id.ti, id.tj))
+                .ok_or_else(|| format!("no fill plane for tile {}/{}/{}", id.face.0, id.ti, id.tj))?;
+            // The layer refuses a tile whose filled change leaves its range (STRM-083): refused here, naming the tile, and not at the first read.
+            let core = &cores[&(id.face.0, id.ti, id.tj)];
+            let (lo, hi) = crate::l_layer::l_change_range();
+            for (p, (&c, &f)) in core.iter().zip(&fill).enumerate() {
+                let v = f64::from(c) + planet_generators::bake::face::fill_m(f);
+                if v < lo || v > hi {
+                    return Err(format!(
+                        "tile {}/{}/{} cell {p}: the change {c} m plus the fill {} m is outside the layer's range [{lo}, {hi}] m",
+                        id.face.0,
+                        id.ti,
+                        id.tj,
+                        planet_generators::bake::face::fill_m(f)
+                    ));
+                }
+            }
+            let c = channels_record(b, codes, *id, &kt.deposited, fill)?;
             channel_keys.insert((id.face.0, id.ti, id.tj), c.key);
             writer.append(&c).map_err(|e| e.to_string())?;
         }
