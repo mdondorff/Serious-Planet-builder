@@ -34,7 +34,7 @@ fn surface(name: &str, floors: bool, (ti, tj): (u32, u32), lakes: &planet_genera
         base: &plain,
         regional: &sunk,
         feed: &Feed(true),
-        lakes: &l,
+        lakes: l,
         h1_cells: H1_CELLS,
         h1_cell: &h1_cell,
         face_of: &|_| Face(2),

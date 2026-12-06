@@ -113,12 +113,13 @@ pub fn lake_holes(g: &HoleGrid, lakes: &[RimLake]) -> HoleReport {
         let mut walk = |dist: &mut Vec<u32>, eight: bool| {
             dist.fill(u32::MAX);
             queue.clear();
-            for i in 0..n {
+            for (i, d) in dist.iter_mut().enumerate() {
                 if g.wet[i] == l && g.z[i].is_finite() && g.z[i] < lvl {
-                    dist[i] = 0;
+                    *d = 0;
                     queue.push(i as u32);
                 }
             }
+
             let mut head = 0;
             while head < queue.len() {
                 let c = queue[head] as usize;

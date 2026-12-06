@@ -147,8 +147,11 @@ fn the_writer_refuses_a_halo_under_64_with_the_holes_on_and_a_halo_of_64_or_more
     assert!(e.contains("the halo is 32 cells") && e.contains("the holes of the bowl are on"), "{e}");
     let e = refused("lake-holes-refuse-off", false, 64);
     assert!(e.contains("the halo is 64 cells") && e.contains("the holes of the bowl are off"), "{e}");
-    assert!(
-        planet_cache::regions_file::RegionLayout::PRODUCTION.halo >= planet_generators::bake::water_mask::HOLE_HALO_CELLS,
-        "the production layout's halo holds the holes"
-    );
 }
+
+// spec: GEN-209
+const _: () = assert!(
+    planet_cache::regions_file::RegionLayout::PRODUCTION.halo >= planet_generators::bake::water_mask::HOLE_HALO_CELLS
+        && planet_cache::regions_file::RegionLayout::PRODUCTION.holes,
+    "the production layout names the holes and its halo holds them"
+);
