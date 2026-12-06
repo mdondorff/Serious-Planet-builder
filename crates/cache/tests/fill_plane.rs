@@ -407,3 +407,57 @@ fn the_layer_reads_the_stored_core_plus_the_fill_and_its_tight_bounds_hold_the_a
     }
     assert!(raised > 20, "the fixture has pits to add back ({raised})");
 }
+
+// spec: GEN-213, TEST-202
+#[test]
+fn a_pit_deeper_than_the_plane_holds_is_refused_naming_the_tile_and_not_truncated() {
+    let g = TileGrid { cells: 64, tile: 16, halo: 4, radius_m: R };
+    let t = 16;
+    let id = PassTile { face: Face(2), ti: 1, tj: 1 };
+    // A plain at 0 m with a wall of 20,000 m round a pit of -100 m: 20,100 m deep, more than 16,383.75 m.
+    let z: Vec<f64> = (0..t * t)
+        .map(|p| {
+            let (x, y) = ((p % t) as i64, (p / t) as i64);
+            let d = (x - 8).abs().max((y - 8).abs());
+            match d {
+                0..=1 => -100.0,
+                2 => 20_000.0,
+                _ => 30_000.0,
+            }
+        })
+        .collect();
+    let mut heights = BTreeMap::new();
+    heights.insert((2u8, 1u32, 1u32), z);
+    let e = fill_planes(&g, &[id], &heights, &BTreeMap::new(), -1.0e9, 1).unwrap_err();
+    assert!(e.contains("2/1/1") && e.contains("16383.75"), "{e}");
+}
+
+// spec: STRM-083, STRM-089, TEST-202
+#[test]
+fn a_filled_tile_outside_the_layers_range_is_an_error_naming_the_tile() {
+    let (w, d) = (world(), Dir::new("fill-range"));
+    let c = bake_with_fill(&d, 2, false);
+    let store = Arc::new(TileStore::open(d.path(), w.params()).unwrap());
+    // The range check reads the tile's pyramid, which holds the added-back cells: a range one step under the highest filled cell refuses the tile that holds it.
+    let mut filled_top = f32::NEG_INFINITY;
+    for id in crate::l_writer::tiles() {
+        let stored = read_l_tile(&store, &w, RES, &spec(7), &c, id).unwrap().unwrap();
+        let ch =
+            read_tile_channels(&store, &w, RES, &spec(7), 8, c.channels.get(&(id.face.0, id.ti, id.tj)).copied(), id).unwrap().unwrap();
+        for p in 0..T * T {
+            filled_top = filled_top.max(stored.core[p] + fill_m(ch.fill[p]) as f32);
+        }
+    }
+    let top = filled_top - 0.25;
+    let layer = CommitLayer::with_commit(store, Arc::new(world()), c, 16, (-1.0e6, f64::from(top)));
+    let mut errors = Vec::new();
+    for id in crate::l_writer::tiles() {
+        if let Err(e) = layer.tile(id.face, id.ti, id.tj) {
+            errors.push(e);
+        }
+    }
+    assert!(
+        !errors.is_empty() && errors.iter().all(|e| e.contains("outside the layer's range") && e.contains("layer tile 2/")),
+        "{errors:?}"
+    );
+}

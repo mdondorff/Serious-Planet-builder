@@ -1553,7 +1553,7 @@ Detail: - A damaged record, another layout or key, or a block other than the one
 - **THEN** every L tile of the second bake equals the first byte for byte
 
 ### Requirement: STRM-083 The runtime reads L through a commit and draws one commit at a time
-The runtime SHALL read the L tiles of the new chain through the commit their bake wrote, as the surface change `L` with nothing added back, and SHALL swap the drawn commit only when every needed part of the new one is ready.
+The runtime SHALL read the L tiles of the new chain through the commit their bake wrote, as the surface change `L` plus the fill plane where the commit names the tile's channels (STRM-089), and SHALL swap the drawn commit only when every needed part of the new one is ready.
 - A tile the commit does not name is a tile with no land; a named tile the store lacks, a key other than the commit spec's, a damaged record or a change outside the layer's range is an error naming the tile.
 - Tiles are decoded once while they stay in a bounded cache; the layer's identity is the commit id.
 
@@ -1594,7 +1594,7 @@ Source: Owner 2026-12-06 (ADR 0135: guards 2 and 3), STRM-083, STRM-088, GEN-203
 Detail:
 - payload codec 2, channels version 2: the three planes of STRM-088 and then the fill plane, `tile x tile` u16 little-endian, each row as its first value and the wrapping differences along the row, in the same brotli stream; a record of codec 1 is refused naming both codecs, and every commit made before reads `stale` (`REGION_FRONT_VERSION` 3);
 - the surface is `B + L + fill`: the layer's cell is the f32 stored core plus the f32 of `fill_m(code)`, and a commit that names no channels for a tile reads `B + L` as before; the range check of the layer (the change's limit of 8,191.75 m) applies to the filled tile;
-- guard 2: GEN-203's tight height bounds come from the pyramid, so they hold the added-back surface; guard 3: the smoothed read (GEN-205), the water halo and the field's height read the filled cells, the halo's weights depend on the lakes alone and do not move, and a lake's cells, its ring and the cell beside it have fill 0 (GEN-213), so the bed read from a stencil of those cells is as without the fill; a point at the shore whose 4 x 4 stencil reaches a pit two cells out has its slope bent by it and stays between the unfilled cells it is read between.
+- guard 2: GEN-203's tight height bounds come from the pyramid, so they hold the added-back surface; guard 3: the smoothed read (GEN-205), the water halo and the field's height read the filled cells, the halo's weights depend on the lakes alone and do not move, and a lake's water and bowl cells have fill 0 (GEN-213), so a bed read from a stencil of cells that carry none is as without the fill; a point whose 4 x 4 stencil reaches a filled cell has its slope bent by it and stays between the cells it is read between.
 
 #### Scenario: Added back
 - **WHEN** a tile of a commit with channels is read through the layer

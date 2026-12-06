@@ -841,6 +841,21 @@ pub fn bake_l_channels_progress(
             let fill = fills
                 .remove(&(id.face.0, id.ti, id.tj))
                 .ok_or_else(|| format!("no fill plane for tile {}/{}/{}", id.face.0, id.ti, id.tj))?;
+            // The layer refuses a tile whose filled change leaves its range (STRM-083): refused here, naming the tile, and not at the first read.
+            let core = &cores[&(id.face.0, id.ti, id.tj)];
+            let (lo, hi) = crate::l_layer::l_change_range();
+            for (p, (&c, &f)) in core.iter().zip(&fill).enumerate() {
+                let v = f64::from(c) + planet_generators::bake::face::fill_m(f);
+                if v < lo || v > hi {
+                    return Err(format!(
+                        "tile {}/{}/{} cell {p}: the change {c} m plus the fill {} m is outside the layer's range [{lo}, {hi}] m",
+                        id.face.0,
+                        id.ti,
+                        id.tj,
+                        planet_generators::bake::face::fill_m(f)
+                    ));
+                }
+            }
             let c = channels_record(b, codes, *id, &kt.deposited, fill)?;
             channel_keys.insert((id.face.0, id.ti, id.tj), c.key);
             writer.append(&c).map_err(|e| e.to_string())?;

@@ -5,7 +5,8 @@ S-Erosion-8 E2 (O9), the second half of ADR 0135 (accepted by the owner 2026-12-
 - A fill stage after the K7 and mask stages of `bake_l_channels_progress`: GEN-121's three stages in memory over the stored surfaces of the run's tiles (`region_fill::fill_planes`), the cells of a lake's water and bowl left at 0 (guard 1), a tile outside the run taken as sea.
 - Kind 21 record codec 2: a fourth plane, the fill, u16 with row deltas; `TILE_CHANNELS_VERSION` 2; `REGION_FRONT_VERSION` 3 (every region commit made before reads `stale`); the TEST-168 pins moved with it.
 - `CommitLayer` adds the fill back to the stored core before the tile's pyramid is built (guards 2 and 3 follow).
-- GEN-213, STRM-089, TEST-202 added; STRM-088's payload and GEN-208's erosion-depth bullet say the fill plane.
+- A fill deeper than the plane holds, or a tile whose filled change leaves the layer's range, is refused at the bake naming the tile.
+- GEN-213, STRM-089, TEST-202 added; STRM-088's payload, GEN-208's erosion-depth bullet, STRM-083 and TEST-111 reworded (MODIFIED in the deltas).
 
 ## Impact
 - Specs: GEN-213 (generator-pipeline), STRM-089 (streaming-cache), TEST-202 (testing); STRM-088 and GEN-208 reworded.

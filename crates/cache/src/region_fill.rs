@@ -18,6 +18,9 @@ use planet_generators::bake::spill::{
 };
 use planet_generators::bake::tile::{TileGrid, TileId as PassTile};
 
+/// The deepest fill the 16-bit plane holds in metres (65,535 steps of 0.25 m): a deeper pit is refused, not truncated (GEN-213).
+pub const MAX_FILL_M: f64 = 65_535.0 / 4.0;
+
 /// A tile's key: `(face, ti, tj)`.
 pub type TileKey = (u8, u32, u32);
 
@@ -35,6 +38,9 @@ pub struct FillReport {
     /// Neighbour pairs dropped because the neighbour is not on its tile's border (0 inside a face).
     pub dropped_pairs: u64,
 }
+
+/// One tile's result of stage 3: the codes, the pit cells, the deepest depth, the cells no outlet reaches, the lake cells kept and the first cell deeper than the plane holds.
+type Done = (Vec<u16>, u64, f64, u64, u64, Option<(usize, f64)>);
 
 struct Info {
     edges: Vec<(u32, u32, f64)>,
@@ -130,13 +136,14 @@ pub fn fill_planes(
     let levels = graph.solve();
     drop(graph);
     // Stage 3.
-    let done: Vec<(Vec<u16>, u64, f64, u64, u64)> = par::map(par, order.len(), &|k| {
+    let done: Vec<Done> = par::map(par, order.len(), &|k| {
         let key = key_of(&order[k]);
         let z = &heights[&key];
         let f = flood_of(t, z, sea_level_m);
         let level = final_level(&f, &|s| levels.seed(refs[k], s));
         let lake = excluded.get(&key).filter(|v| v.len() == t * t);
         let (mut pits, mut deepest, mut unreached, mut kept) = (0u64, 0.0f64, 0u64, 0u64);
+        let mut too_deep: Option<(usize, f64)> = None;
         let codes: Vec<u16> = level
             .iter()
             .zip(z)
@@ -154,6 +161,10 @@ pub fn fill_planes(
                     kept += 1;
                     return 0;
                 }
+                if depth > MAX_FILL_M {
+                    too_deep = Some((p, depth));
+                    return 0;
+                }
                 let c = fill_code(depth);
                 if c > 0 {
                     pits += 1;
@@ -162,11 +173,18 @@ pub fn fill_planes(
                 c
             })
             .collect();
-        (codes, pits, deepest, unreached, kept)
+        (codes, pits, deepest, unreached, kept, too_deep)
     });
     let mut report = FillReport { dropped_pairs: dropped, ..FillReport::default() };
     let mut out = BTreeMap::new();
-    for (k, (codes, pits, deepest, unreached, kept)) in done.into_iter().enumerate() {
+    for (k, (codes, pits, deepest, unreached, kept, too_deep)) in done.into_iter().enumerate() {
+        if let Some((p, depth)) = too_deep {
+            let id = &order[k];
+            return Err(format!(
+                "tile {}/{}/{} cell {p}: the fill is {depth} m, deeper than the plane's 16-bit codes hold ({MAX_FILL_M} m)",
+                id.face.0, id.ti, id.tj
+            ));
+        }
         report.pit_cells += pits;
         report.deepest_m = report.deepest_m.max(deepest);
         report.unreached_cells += unreached;

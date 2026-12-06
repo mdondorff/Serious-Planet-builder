@@ -1,5 +1,5 @@
 //! Tier A, STRM-083 (TEST-111): the layer source over a commit of the new chain, and the swap of the drawn commit (D17). A small face is baked with `l_writer` (the fixture of that test file); the source
-//! returns the stored cores with no fill, reads a tile the commit does not name as no land, refuses a commit that names a record the store lacks, decodes a tile once, and the drawn commit changes only
+//! returns the stored cores with no fill (a commit without channels has none to add back, STRM-089), reads a tile the commit does not name as no land, refuses a commit that names a record the store lacks, decodes a tile once, and the drawn commit changes only
 //! when every part of the new one is ready.
 
 use std::sync::Arc;
@@ -22,7 +22,7 @@ fn layer_of(dir: &Dir, w: &planet_cache::global_store::GlobalWorld, c: Commit, c
     CommitLayer::with_commit(store, Arc::new(world()), c, capacity, l_change_range())
 }
 
-// spec: STRM-083, TEST-111
+// spec: STRM-083, STRM-089, TEST-111, TEST-202
 #[test]
 fn t1_the_source_returns_the_stored_core_with_no_fill_and_t3_the_surface_is_b_plus_l_within_the_step() {
     let (w, d) = (world(), Dir::new("t1"));

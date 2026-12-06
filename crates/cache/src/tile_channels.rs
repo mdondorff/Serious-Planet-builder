@@ -1,10 +1,10 @@
 //! The driver channels of an L tile as a stored kind (S-Erosion-8 E2, GEN-208, STRM-088, ADR 0135): one record of [`KIND_TILE_CHANNELS`] (21) per L tile, filed under the tile's quadtree id in the key family and the commit of the L tile.
 //!
-//! Three u8 planes and one u16 plane: the deposited depth on the tile's local grid (GEN-111's square-root code), and the drainage area and the moisture on the regional grid of the tile (`tile / ratio` cells a side; GEN-208's codes). The erosion
+//! Four planes, three u8 and one u16 (GEN-213, STRM-089): the deposited depth on the tile's local grid (GEN-111's square-root code), and the drainage area and the moisture on the regional grid of the tile (`tile / ratio` cells a side; GEN-208's codes). The erosion
 //! depth is not a plane: it is derived from the deposit plane and the tile's change, [`erosion_depth_m`] (STRM-075's definition, ADR 0135).
 //!
-//! The payload is `codec (u8) | tile (u32 LE, local cells a side) | ratio (u32 LE, local cells to a regional cell) | channels version (u32 LE) | key (16 bytes) |` a brotli stream (quality 5, window 22 bits) of the three planes one
-//! after the other, each row as its first byte and the wrapping differences along the row: deposit `tile x tile`, area and moisture `tile / ratio` squared.
+//! The payload is `codec (u8) | tile (u32 LE, local cells a side) | ratio (u32 LE, local cells to a regional cell) | channels version (u32 LE) | key (16 bytes) |` a brotli stream (quality 5, window 22 bits) of the four planes one
+//! after the other, each row as its first value and the wrapping differences along the row (a u16 as little-endian bytes): deposit `tile x tile`, area and moisture `tile / ratio` squared, fill `tile x tile`.
 //! A record found under another key than the one the commit names is an error naming both keys, never mixed (STRM-072).
 
 use std::io::{Read, Write};
