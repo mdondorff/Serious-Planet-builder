@@ -69,7 +69,7 @@ pub struct RegionSpec {
     pub res: u32,
     pub base_id: u64,
     pub inputs_id: u64,
-    /// The world's height bounds `(lo, hi)` in metres above the sea level: the base heights plus the profile's largest uplift (GEN-175). The rounds' flood epsilon, its f32 or f64 choice and the check that no height leaves the bounds come from them (`WorldPrecision`); Earth's span is `(-11_000.0, 9_000.0)`.
+    /// The world's height bounds `(lo, hi)` in metres in the base's datum (the sea level 0 by default; a sea level outside them is refused by [`RegionSpec::check`]): the base heights plus the profile's largest uplift (GEN-175). The rounds' flood epsilon, its f32 or f64 choice and the check that no height leaves the bounds come from them (`WorldPrecision`); Earth's span is `(-11_000.0, 9_000.0)`.
     pub height_bounds: (f64, f64),
     /// Keep the channels the bake burnt in the report (a test's: they are millions on a real region).
     pub keep_channels: bool,
@@ -168,6 +168,9 @@ impl RegionSpec {
         }
         if !self.sea_level_m.is_finite() {
             return Err(format!("the sea level {} is not a finite number", self.sea_level_m));
+        }
+        if self.sea_level_m < self.height_bounds.0 || self.sea_level_m > self.height_bounds.1 {
+            return Err(format!("the sea level {} m lies outside the height bounds {:?} of the base's datum: every cell would be sea (or none): the carve's floor argument needs |sea| within them (GEN-175)", self.sea_level_m, self.height_bounds));
         }
         let (i0, i1, j0, j1) = self.region;
         if i0 > i1 || j0 > j1 || self.regional == 0 {

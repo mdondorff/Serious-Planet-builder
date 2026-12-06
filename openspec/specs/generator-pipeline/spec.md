@@ -2890,7 +2890,7 @@ Detail: The measured effect of the profile on the production path was worse than
 - **THEN** the first is drained by the two rim cells west of its floor and no closed basin is left, and the second is not touched
 
 ### Requirement: GEN-175 Per-world epsilon of the f32 rounds
-The f32 rounds (GEN-166) SHALL store the heights as they are, in metres above the datum of the base (the sea level 0 by default), so the f32 spacing is finest at the coasts, outlets, lakes and the K7 floor. The flood epsilon of the world SHALL be `epsilon_w = max(epsilon_profile, k x s(R) x (1 + m))` with `s(R)` the gap from `R` to the next f32 above it (infinite when `R` does not fit an f32), `R = max |h|` over the world's height bounds, `k = 1` and `m` a relative margin of 2^-20 above the f64 rounding of a height, fixed from the world's definition (never per window or tile, CON-30).
+The f32 rounds (GEN-166) SHALL store the heights as they are, in metres above the datum of the base (the sea level 0 by default), so the f32 spacing is finest at the datum (the default sea's coasts, outlets, lakes, K7 floor). The flood epsilon of the world SHALL be `epsilon_w = max(epsilon_profile, k x s(R) x (1 + m))` with `s(R)` the gap from `R` to the next f32 above it (infinite when `R` does not fit an f32), `R = max |h|` over the world's height bounds, `k = 1` and `m` a relative margin of 2^-20 above the f64 rounding of a height, fixed from the world's definition (never per window or tile, CON-30).
 
 Verify: A
 Status: active

@@ -566,4 +566,7 @@ fn the_region_takes_its_sea_level_and_its_body_from_its_spec_and_from_the_defini
     let e = RegionSpec { body: 7, ..spec(2) }.check().expect_err("another body");
     assert!(e.contains("body 7") && e.contains("commit spec"), "{e}");
     assert!(RegionSpec { sea_level_m: f64::NAN, ..spec(2) }.check().is_err(), "a sea level that is not a number");
+    let e = RegionSpec { sea_level_m: 20_000.0, ..spec(2) }.check().expect_err("a sea above every height");
+    assert!(e.contains("height bounds"), "{e}");
+    assert!(RegionSpec { sea_level_m: -20_000.0, ..spec(2) }.check().is_err(), "a sea below every height");
 }
