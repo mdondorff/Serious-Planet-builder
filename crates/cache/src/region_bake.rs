@@ -54,8 +54,13 @@ pub fn spike_k5_drivers_wire(inputs: &std::sync::Arc<planet_generators::bake::in
     let inputs = std::sync::Arc::clone(inputs);
     inputs.lithology(); // built on their threads here, not inside the parallel fill
     inputs.orography();
+    // S-Erosion-8 E1 sensitivity: one global exponent on K (`PLANET_SPIKE_K5_KEXP`: K^q, q < 1 compresses the contrast, K = 1 stays 1) and one on the runoff weight (`PLANET_SPIKE_K5_RWEXP`)
+    let exp = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok());
+    let (kexp, rexp) = (exp("PLANET_SPIKE_K5_KEXP"), exp("PLANET_SPIKE_K5_RWEXP"));
     let _ = SPIKE_K5_DRIVERS.set(Box::new(move |d: Vec3, z: f64| {
-        (inputs.carve_factor(d) * inputs.climate_k(d, z).k, inputs.uplift_at(d) as f32, inputs.runoff_weight(d) as f32)
+        let k = inputs.carve_factor(d) * inputs.climate_k(d, z).k;
+        let w = inputs.runoff_weight(d);
+        (kexp.map_or(k, |q| if k > 0.0 { libm::pow(k, q) } else { 0.0 }), inputs.uplift_at(d) as f32, rexp.map_or(w, |p| libm::pow(w, p)) as f32)
     }));
 }
 
@@ -288,7 +293,12 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
     // GEN-192: the partitioned rounds (GEN-143, the resident rounds' bits) with the catchments in flight capped and nothing kept, so the solve holds about a share of the land's carved heights
     let land = outlet.iter().filter(|&&o| !o).count();
     let drivers = match &spike_drivers {
-        Some((ks, up, ro)) => Drivers { k_scale: Some(ks), uplift: Some(up), runoff: Some(ro) },
+        Some((ks, up, ro)) => {
+            // S-Erosion-8 E1 attribution: the value of the switch picks the drivers: "1" all three, else the letters k (K), u (uplift), r (runoff weight) it holds
+            let v = std::env::var("PLANET_SPIKE_K5_DRIVERS").unwrap_or_default();
+            let all = v == "1";
+            Drivers { k_scale: (all || v.contains('k')).then_some(ks.as_slice()), uplift: (all || v.contains('u')).then_some(up.as_slice()), runoff: (all || v.contains('r')).then_some(ro.as_slice()) }
+        }
         None => Drivers::default(),
     };
     let cap = ((land as f64 * INFLIGHT_SHARE) as usize).max(1);

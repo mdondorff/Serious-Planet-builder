@@ -325,6 +325,17 @@ pub fn region_inputs_id_for(def: &WorldDefinition, seed: u64, versions: &[(&str,
     // SPIKE-153: the K5 drivers switch is part of the identity (nothing while off)
     if crate::region_bake::spike_k5_drivers_on() {
         h = (h ^ 0x5eed_0153_d71e_0001).wrapping_mul(0x0000_0100_0000_01b3);
+        for b in std::env::var("PLANET_SPIKE_K5_DRIVERS").ok().filter(|v| v != "1").unwrap_or_default().bytes() {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    if crate::region_bake::spike_k5_drivers_on() {
+        for name in ["PLANET_SPIKE_K5_KEXP", "PLANET_SPIKE_K5_RWEXP"] {
+            for b in std::env::var(name).unwrap_or_default().bytes().chain(name.bytes().take(0)) {
+                h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            h = (h ^ 0x2f).wrapping_mul(0x0000_0100_0000_01b3);
+        }
     }
     for (_, v) in versions {
         h = (h ^ u64::from(*v)).wrapping_mul(0x0000_0100_0000_01b3);

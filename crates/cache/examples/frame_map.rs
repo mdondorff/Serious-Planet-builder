@@ -30,7 +30,14 @@ fn main() {
         Some(v)
     };
     let num = |s: Option<String>, k: &str| -> f64 { s.unwrap_or_else(|| fail(&format!("{k} is missing"))).parse().unwrap_or_else(|_| fail(&format!("{k}: a number"))) };
-    let (lat, lon, half_km) = (num(take("--lat"), "--lat"), num(take("--lon"), "--lon"), num(take("--half-km"), "--half-km"));
+    // `--cell I,J` names the centre by face cell (the region's centre) instead of `--lat` and `--lon`.
+    let cell = take("--cell").map(|s| {
+        let v: Vec<i64> = s.split(',').map(|x| x.trim().parse().unwrap_or_else(|_| fail("--cell: I,J"))).collect();
+        if v.len() != 2 { fail("--cell: I,J") }
+        (v[0], v[1])
+    });
+    let (lat, lon) = if cell.is_some() { (0.0, 0.0) } else { (num(take("--lat"), "--lat"), num(take("--lon"), "--lon")) };
+    let half_km = num(take("--half-km"), "--half-km");
     let out = take("--out").unwrap_or_else(|| fail("--out is missing"));
     let a = BakeArgs::parse(&args).unwrap_or_else(|e| fail(&e));
     let (def, seed, radius_m) = a.definition().unwrap_or_else(|e| fail(&e));
@@ -54,9 +61,14 @@ fn main() {
     let (la, lo) = (lat.to_radians(), lon.to_radians());
     let d = Vec3::new(la.cos() * lo.cos(), la.cos() * lo.sin(), la.sin());
     let (face, u, v) = direction_to_face(&TangentWarp, d);
-    assert_eq!(face.0, entry.face, "the place is on the region's face");
     let n = g.cells as f64;
-    let (ci, cj) = (((u + 1.0) / 2.0 * n) as i64, ((v + 1.0) / 2.0 * n) as i64);
+    let (face, ci, cj) = match cell {
+        Some((i, j)) => (Face(entry.face), i, j),
+        None => {
+            assert_eq!(face.0, entry.face, "the place is on the region's face");
+            (face, ((u + 1.0) / 2.0 * n) as i64, ((v + 1.0) / 2.0 * n) as i64)
+        }
+    };
     let half = (half_km * 1000.0 / g.dx()) as i64;
     let (ti0, ti1) = (((ci - half) / t as i64).max(0), ((ci + half) / t as i64).min(g.tiles_per_edge() as i64 - 1));
     let (tj0, tj1) = (((cj - half) / t as i64).max(0), ((cj + half) / t as i64).min(g.tiles_per_edge() as i64 - 1));
