@@ -35,3 +35,26 @@ Detail:
 #### Scenario: The still (recorded)
 - **WHEN** piedmont lake 24 and 34611 are rendered with and without the dilation
 - **THEN** the dry rectangles inside the water are round islands and the shores follow the surface's contour; the stills go to the sheets of the lane
+
+## MODIFIED Requirements
+
+### Requirement: TEST-199 No hole under a lake's level joins its water outside its bowl
+Tier-A tests SHALL cover GEN-209 and GEN-214: the bake's bed and pockets and a census of holes that floods on its own; on the bench baked rivers off the census SHALL read 0 holes (within and beyond the fill's reach) and 0 pockets closed in by one lake's bowl in every region.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-05 (S-Erosion-8 E4: bowls without holes; the owner's frames 23074 and 34611) and 2026-12-06 (the gate is not true by construction), GEN-209, GEN-167, TEST-183; owner 2026-12-06 (option B), GEN-214
+Detail:
+- the census (`lake_holes`, `commit_holes`) is a flood of its own, from the wet cells of each lake over cells under the lake's level that no other lake's mask holds (8 neighbours, to any distance in the box), with GEN-214's guards on a cell no mask holds: it does not enter a cell whose `B` is at or under the sea level and not the H1 cell of the spill of the lake it walks for; a hole is a reached cell in no bowl; heights are f64
+- the census counts the cells joined through corners only apart, and the holes farther than the bake's reach of 64 steps apart (after GEN-214 none is left)
+- a pocket is a cell under the level of the lake that closes its piece: a piece of unmasked ground that one lake's bowl closes round and that is at most 55 cells across is inside; a cell under the highest level of a bowl within 16 cells in any other piece is outside. A cascade's higher neighbour does not count for a closed piece
+- the rim census (`lake_rims`) judges a rim cell against the lake beside it only when the cell is in no other lake's bowl: GEN-206 floors the cells in no zone, and two lakes of a cascade meet at a dam cell of one zone (coast: 7 cells in 2 lakes stood 0.31 and 1.33 m under the other lake's level)
+- the `lake_rims` example prints `lake holes: N cells in K lakes (W within the fill's reach, B beyond it; D joined through corners only); pockets under a level: I closed in by one lake's bowl, O in open ground`, then the wet cells beside the sea's water at another level (a step in the water surface; expect 0) and the wet cells next to a cell of no baked tile (the region-edge limit of GEN-214, a record); it fails on any hole, any pocket inside or any rim under its level
+- tier A (`bake_lake_bowl`): the pockets (24, 48 and 56 cells across, across tile edges, one closed by one lake and one between two lakes), another lake's mask stopping a flood, the lower id, a halo under 64 refused, the shore alone at halos 8 and 16, every tile of a partition and a longer halo equal
+- tier A (`lake_holes`): the census on grids of `B + L`: a bay, a pocket, a corner join, another lake's mask, two lakes
+- tier B in a tier-A file (`lake_holes_baked`): the fixture on a 512-cell face baked with and without the rim floors, in one tile and in four (the hole at the edge between two), and the writer's refusal; the H1 cell the zone surrounds is bowl in both
+- bench after B (GEN-214, rivers off, seed 14): holes 0 in every region (before B, with the same census: alpine 949 and coast 11,604 cells beyond the reach, hills and piedmont 0); pockets closed in by one lake's bowl 0; open pockets alpine 1,691, hills 26, piedmont 46, coast 2,173; wet cells beside the sea at another level 0; wet cells next to a cell of no baked tile alpine 98, hills 617, piedmont 87, coast 21
+
+#### Scenario: The bench (a recorded read, not a test: it needs the baked bench under `SeriousPlanetData`)
+- **WHEN** the bench is re-baked with GEN-214 and read with `lake_rims`
+- **THEN** the census reads 0 hole cells and 0 closed-in pockets in every region; the sea-step line reads 0; the open pockets and the region-edge cells are reported

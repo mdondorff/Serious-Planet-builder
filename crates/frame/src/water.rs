@@ -639,17 +639,19 @@ pub struct WaterRequest<'a> {
 }
 
 /// The lake mask of a node (REND-065, REND-069): the samples of node `tile` (`cells` cells an edge, `cells + 1` samples a side) placed on the lake grid by [`crate::river::node_window`]; a sample is 255 where
-/// a cell of its footprint (the square of one sample spacing round it, probed at up to [`MASK_PROBES`] x [`MASK_PROBES`] cells, each at its nearest cell, clamped to the face: a probe on the face's edge reads the
-/// face's border cell) is the lake `body`'s, 0 elsewhere. A node whose samples are at most a cell apart probes one cell (the sample's own nearest cell), as before. `None` when no sample is the lake's.
+/// a cell of its footprint (the square of one sample spacing round it plus [`LAKE_MASK_DILATE_CELLS`] cells on every side, REND-072, probed at up to [`MASK_PROBES`] x [`MASK_PROBES`] cells, each at its nearest cell, clamped to the face: a probe on the face's edge reads the
+/// face's border cell) is the lake `body`'s, 0 elsewhere. A node whose samples are at most a cell apart probes the cells within [`LAKE_MASK_DILATE_CELLS`] of the sample's own nearest cell. `None` when no sample is the lake's.
 pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body: WaterBodyId) -> Result<Option<Vec<u8>>, WaterError> {
     let ((x0, y0), step) = crate::river::node_window(tile, cells, lakes.cells() as u32);
     let size = cells as usize + 1;
     let mut codes = vec![0u8; size * size];
     let mut any = false;
     let last = lakes.cells() as i64 - 1;
-    let probes = (libm::ceil(step) as usize).clamp(1, MASK_PROBES);
+    // REND-072: the footprint reaches `LAKE_MASK_DILATE_CELLS` cells beyond the sample's spacing square on every side, so a cell within that many cells of the lake's source is in the mask.
+    let reach = step + 2.0 * LAKE_MASK_DILATE_CELLS;
+    let probes = (libm::ceil(reach) as usize).clamp(1, MASK_PROBES);
     // The probes' offsets from the sample, in cells: the centres of `probes` equal parts of the footprint.
-    let offsets: Vec<f64> = (0..probes).map(|p| (p as f64 + 0.5) / probes as f64 * step - step / 2.0).collect();
+    let offsets: Vec<f64> = (0..probes).map(|p| (p as f64 + 0.5) / probes as f64 * reach - reach / 2.0).collect();
     let lake_cell = |x: f64, y: f64| -> Result<bool, WaterError> {
         let i = (libm::round(x) as i64).clamp(0, last);
         let j = (libm::round(y) as i64).clamp(0, last);
@@ -680,6 +682,11 @@ pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body
 
 /// The probes a sample makes along each axis of its footprint at most (REND-069): a node of 32 cells whose samples are 8 or more cells apart looks at 64 cells of each footprint.
 pub const MASK_PROBES: usize = 8;
+
+/// The cells a lake node's mask reaches beyond a sample's spacing square on every side (REND-072, owner 2026-12-06: the lake mask dilated for the render only): a sample is wet when a cell within this many cells of the
+/// square holds the lake, so the water pass's depth test cuts a shore and an island at the surface and not at the mask's cell edge. The water halo and the CPU water field do not read this mask. The size is the peninsula
+/// test's: one cell with no height limit left the angular peninsula (its outline is in the ground), two cells turned the dry rectangles inside B's lakes into round islands.
+pub const LAKE_MASK_DILATE_CELLS: f64 = 2.0;
 
 /// The distance (m) from a camera `height_m` above the level `level_m` out to which a surface that rises `rise_m` above that level
 /// can be seen over the sphere of radius `radius_m + level_m`: the tangent length of the camera plus that of the raised surface.

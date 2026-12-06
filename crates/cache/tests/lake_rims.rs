@@ -27,7 +27,7 @@ fn put(z: &mut [f32], labels: &mut [u64], label: u64, x0: usize, y0: usize, side
 }
 
 fn grid<'a>(z: &'a [f32], label: &'a [u64]) -> RimGrid<'a> {
-    RimGrid { w: W, h: H, z, label, origin: (0, 0), ratio: 4 }
+    RimGrid { w: W, h: H, z, label, origin: (0, 0), ratio: 4, bowl: &[] }
 }
 
 fn plain_lake(id: u64) -> RimLake {

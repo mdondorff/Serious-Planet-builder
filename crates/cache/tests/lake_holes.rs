@@ -25,7 +25,7 @@ fn fixture() -> (Vec<f64>, Vec<u64>, Vec<u64>) {
 }
 
 fn read(z: &[f64], wet: &[u64], bowl: &[u64], reach: usize, lakes: &[RimLake]) -> planet_cache::lake_holes::HoleReport {
-    lake_holes(&HoleGrid { w: W, h: W, z, wet, bowl, origin: (100, 200), reach }, lakes)
+    lake_holes(&HoleGrid { w: W, h: W, z, wet, bowl, origin: (100, 200), reach, land: &[], spill: &[], ratio: 0 }, lakes)
 }
 
 // spec: GEN-209, TEST-199

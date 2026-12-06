@@ -131,6 +131,10 @@ fn main() {
             holes.pockets_inside,
             holes.pockets_outside
         );
+        println!(
+            "region {}: wet cells beside the sea's water at another level (a step in the water surface): {}; wet cells next to a cell of no baked tile (the region-edge limit of GEN-214): {}",
+            entry.name, holes.sea_step_cells, holes.edge_cells
+        );
         for (id, n) in &holes.by_lake {
             let first = holes.first.iter().find(|f| f.0 == *id).map_or(String::new(), |f| format!(", the first at {:?}", f.1));
             println!("  lake {id}: {n} hole cells joined to its water{first}");

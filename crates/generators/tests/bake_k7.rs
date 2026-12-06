@@ -1015,6 +1015,46 @@ fn the_sea_floor_raises_a_land_cell_that_k7_leaves_under_it_and_nothing_else() {
     }
 }
 
+// spec: GEN-214, GEN-206, GEN-210, TEST-203
+#[test]
+fn k7_reports_the_pre_floor_change_of_every_core_cell_a_floor_raised_and_no_other() {
+    use planet_generators::bake::k7::k7_tile_floored_sea;
+    let g = tile_grid();
+    let p = K7Params::standard(5, 0.0);
+    let land = |d: Vec3| base(d) - 396.0;
+    let pit = |_: Vec3| 0.0;
+    let none_floor = |_: i64, _: i64| None;
+    let plain = k7_tile(&g, id(), &land, &pit, &[], &p, 2);
+    assert!(plain.raised.is_empty(), "no floor: nothing raised");
+    let f = 0.376;
+    let sea = |_: i64, _: i64| Some(f);
+    let r = k7_tile_floored_sea(&g, id(), &land, &pit, &[], &p, 2, &none_floor, &sea);
+    let (t, h, w) = (g.tile, g.halo, g.window());
+    assert!(!r.raised.is_empty(), "the sea floor raises land cells of the core");
+    assert!(r.raised.windows(2).all(|x| x[0].0 < x[1].0), "ascending by core cell");
+    let mut seen = std::collections::HashSet::new();
+    for &(p_idx, pre) in &r.raised {
+        let (x, y) = (p_idx as usize % t, p_idx as usize / t);
+        let c = (y + h) * w + x + h;
+        assert!(seen.insert(p_idx), "once");
+        // the cell was K7's plain value before the floor, and the floor lifted it
+        assert_eq!(pre, (plain.z[c] - plain.b[c]) as f32, "the pre-floor change of core cell {p_idx} is K7's own");
+        assert!(plain.z[c] < f && r.b[c] > 0.0, "a cell under the floor on land");
+        assert!((r.change[p_idx as usize] - ((f - r.b[c]) as f32)).abs() < 1e-3, "the stored change is the floor's");
+    }
+    // every core cell that is not reported is K7's value, bit for bit
+    for y in 0..t {
+        for x in 0..t {
+            let c = (y + h) * w + x + h;
+            if !seen.contains(&((y * t + x) as u32)) {
+                assert_eq!(r.change[y * t + x].to_bits(), ((plain.z[c] - plain.b[c]) as f32).to_bits(), "core cell ({x}, {y}) is K7's");
+            }
+        }
+    }
+    // the pass is the same with the report (the core change of an unreported cell, the deposit, the stats)
+    assert_eq!(r.deposited.iter().map(|d| d.to_bits()).collect::<Vec<_>>(), plain.deposited.iter().map(|d| d.to_bits()).collect::<Vec<_>>(), "the deposit is the pass's");
+}
+
 // spec: GEN-210, TEST-200
 #[test]
 fn the_sea_floor_follows_the_sea_level_of_the_parameters_and_land_is_what_stands_above_it() {

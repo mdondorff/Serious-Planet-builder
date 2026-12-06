@@ -46,7 +46,13 @@ pub struct Window<'a> {
 /// `status` answers for an H1 cell `(i, j)` (face cell-index space of the H1 grid), `level` for a lake id. A cell is wet when its H1 parent is a water, ring or bowl cell of a lake (GEN-206) and its `zl` is under that
 /// lake's level: a rule of the cell alone, so the mask of a tile does not depend on the window round it (the halo is read by [`lake_bowl`], not here).
 pub fn lake_mask(win: &Window, halo: usize, core: usize, status: &dyn Fn(i64, i64) -> Status, level: &dyn Fn(u64) -> f64) -> Vec<u64> {
+    lake_mask_beds(win, halo, core, status, level, &[])
+}
+
+/// [`lake_mask`] with the beds of the lakes (GEN-214): `beds` is the window's labels of the cells a lake's bed holds beyond its zone (`w x w`, [`NO_LAKE`] elsewhere; empty for none). A bed cell is wet with its label.
+pub fn lake_mask_beds(win: &Window, halo: usize, core: usize, status: &dyn Fn(i64, i64) -> Status, level: &dyn Fn(u64) -> f64, beds: &[u64]) -> Vec<u64> {
     let w = win.w;
+    assert!(beds.is_empty() || beds.len() == w * w, "the beds are w x w or none");
     assert_eq!(win.zl.len(), w * w, "the window is w x w");
     assert!(win.ratio > 0, "local cells per H1 cell is positive, it is {}", win.ratio);
     assert!(halo + core + halo == w, "a window is the core with a halo around it");
@@ -56,6 +62,10 @@ pub fn lake_mask(win: &Window, halo: usize, core: usize, status: &dyn Fn(i64, i6
         for x in 0..core {
             let (cx, cy) = (halo + x, halo + y);
             let (gi, gj) = (win.origin.0 + cx as i64, win.origin.1 + cy as i64);
+            if !beds.is_empty() && beds[cy * w + cx] != NO_LAKE {
+                out.push(beds[cy * w + cx]);
+                continue;
+            }
             out.push(match status(gi.div_euclid(win.ratio), gj.div_euclid(win.ratio)) {
                 Status::Water(l) | Status::Ring(l) | Status::Bowl(l) if win.zl[cy * w + cx] < level(l) => l,
                 _ => NO_LAKE,
@@ -169,6 +179,49 @@ pub fn lake_bowl(win: &Window, halo: usize, core: usize, status: &dyn Fn(i64, i6
             }
         }
     }
+    close_pockets(win, halo, core, level, &masked, &mut out);
+    out
+}
+
+/// The bowl of GEN-167 and GEN-214: the zone, the dry shore, the beds' cells (`beds` as in [`lake_mask_beds`]; a bed cell takes its bed's label whatever the shore says) and the pockets that one lake's bowl closes
+/// round (GEN-209). There is no flood: the cells the 64-step flood of version 3 added are bed cells now. With `pockets` off (a window whose halo is under [`HOLE_HALO_CELLS`], a fixture) the bowl is the shore and the beds.
+pub fn lake_bowl_beds(
+    win: &Window,
+    halo: usize,
+    core: usize,
+    status: &dyn Fn(i64, i64) -> Status,
+    level: &dyn Fn(u64) -> f64,
+    beds: &[u64],
+    pockets: bool,
+) -> Vec<u64> {
+    let w = win.w;
+    assert_eq!(win.zl.len(), w * w, "the window is w x w");
+    assert!(beds.is_empty() || beds.len() == w * w, "the beds are w x w or none");
+    assert!(halo + core + halo == w, "a window is the core with a halo around it");
+    if !pockets {
+        let mut out = lake_bowl_shore(win, halo, core, status, level);
+        if !beds.is_empty() {
+            for y in 0..core {
+                for x in 0..core {
+                    let b = beds[(halo + y) * w + halo + x];
+                    if b != NO_LAKE {
+                        out[y * core + x] = b;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+    assert!(halo >= HOLE_HALO_CELLS, "the pockets of the bowl read {HOLE_HALO_CELLS} cells round the tile: the halo is {halo}");
+    let mut masked = bowl_block(win, 0, w, status, level);
+    if !beds.is_empty() {
+        for (m, &b) in masked.iter_mut().zip(beds) {
+            if b != NO_LAKE {
+                *m = b;
+            }
+        }
+    }
+    let mut out: Vec<u64> = (0..core * core).map(|k| masked[(halo + k / core) * w + halo + k % core]).collect();
     close_pockets(win, halo, core, level, &masked, &mut out);
     out
 }

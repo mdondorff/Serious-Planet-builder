@@ -32,6 +32,8 @@ mod bake_k7;
 mod bake_k7_beds;
 #[path = "bake_kernels.rs"]
 mod bake_kernels;
+#[path = "bake_lake_bed.rs"]
+mod bake_lake_bed;
 #[path = "bake_lake_bowl.rs"]
 mod bake_lake_bowl;
 #[path = "bake_lakes.rs"]

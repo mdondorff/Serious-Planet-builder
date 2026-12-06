@@ -20,3 +20,18 @@ Detail:
 #### Scenario: The halo
 - **WHEN** the water halo (GEN-205) reads the wet flags of a commit with a lake and a bed, and the render reads the same lake dilated
 - **THEN** the halo's flags and weights are bit for bit those it reads with the render's source undilated, and they hold the bed's cells as wet
+
+## MODIFIED Requirements
+
+### Requirement: REND-069 A lake node's mask covers the footprint of each sample
+A lake node's mask sample SHALL be wet where a probe of its footprint finds the lake: the footprint is the square of one sample spacing round it widened by `LAKE_MASK_DILATE_CELLS` (REND-072) cells on every side, probed at up to 8 x 8 cells spaced by an eighth of it, each read at its nearest cell clamped to the face. A lake narrower than the probe spacing can still be missed.
+A node whose samples are at most one cell apart SHALL probe the cells within `LAKE_MASK_DILATE_CELLS` of the sample's nearest cell, one cell apart.
+A wet sample only widens the area the water pass may draw: it still draws water where the lake's level stands above the terrain (REND-065).
+
+Verify: A
+Status: active
+Source: lead 2026-11-29 (S-Erosion-1 side track; owner's E3 run A, frame 32364), REND-058, REND-065; owner 2026-12-06 (S-Erosion-8 E4, option B), REND-072
+
+#### Scenario: A narrow lake at a coarse node
+- **WHEN** a lake 10 cells wide lies between two samples that are 32 cells apart, and again with samples one cell apart
+- **THEN** the two samples whose footprints hold it are wet and no sample farther than half a spacing plus the dilation from it is, and the fine node reads each sample at its nearest cell and the 2 cells round it

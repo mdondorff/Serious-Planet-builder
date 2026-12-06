@@ -34,6 +34,9 @@ pub struct RimGrid<'a> {
     pub label: &'a [u64],
     pub origin: (i64, i64),
     pub ratio: i64,
+    /// The bowl label of each cell (empty: none): a cell in another lake's bowl is no rim of a lake (GEN-206 floors the cells in no zone only; two lakes of a cascade meet at a dam cell of one zone), so the read
+    /// does not judge it against the lake whose water lies beside it.
+    pub bowl: &'a [u64],
 }
 
 /// What a read needs of a lake: its id (the mask's label), its level and, when it overflows, the H1 cell `(i, j)` of its spill.
@@ -215,6 +218,9 @@ pub fn lake_rims_with(g: &RimGrid, lakes: &[RimLake], epsilon: f64, on_channel: 
                 }
             }
             for &id in &near[..n] {
+                if !g.bowl.is_empty() && g.bowl[y * g.w + x] != NO_LAKE && g.bowl[y * g.w + x] != id {
+                    continue;
+                }
                 let Some(lake) = by_id.get(&id) else {
                     if !unknown.contains(&id) {
                         unknown.push(id);
@@ -286,10 +292,12 @@ pub fn commit_rims(
     let (w, h) = ((ti1 - ti0 + 1) as usize * t, (tj1 - tj0 + 1) as usize * t);
     let mut z = vec![f32::NAN; w * h];
     let mut label = vec![NO_LAKE; w * h];
+    let mut bowl_label = vec![NO_LAKE; w * h];
     // One tile at a time: its stored change, its mask and the base under every cell (a measure's read, on the calling thread).
     for &id in &on_face {
         let Some(tile) = lakes.l_tile(id)? else { continue };
         let mask = lakes.mask(id)?;
+        let bowl_of_tile = lakes.bowl(id)?;
         let (i0, j0) = (i64::from(id.ti) * t as i64, i64::from(id.tj) * t as i64);
         let (x0, y0) = ((id.ti - ti0) as usize * t, (id.tj - tj0) as usize * t);
         for k in 0..t * t {
@@ -298,10 +306,13 @@ pub fn commit_rims(
             if let Some(m) = &mask {
                 label[at] = m[k];
             }
+            if let Some(m) = &bowl_of_tile {
+                bowl_label[at] = m[k];
+            }
         }
     }
     let table: Vec<Lake> = (0..6u8).flat_map(|f| lakes.table(Face(f)).iter().cloned()).collect();
-    let grid = RimGrid { w, h, z: &z, label: &label, origin: (i64::from(ti0) * t as i64, i64::from(tj0) * t as i64), ratio };
+    let grid = RimGrid { w, h, z: &z, label: &label, origin: (i64::from(ti0) * t as i64, i64::from(tj0) * t as i64), ratio, bowl: &bowl_label };
     // The dry cells of the bowls within the epsilon of their lake's level: the bowl mask labels every cell of the lakes' bowls, the wet mask the wet ones.
     let level_of: HashMap<u64, f64> = table.iter().map(|l| (l.id, l.level_m)).collect();
     let mut flat_bowl_cells = 0usize;
