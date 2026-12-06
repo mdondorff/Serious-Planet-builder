@@ -2967,7 +2967,7 @@ Source: Lead 2026-12-05 (S-Erosion-8 E4: the sea floor), GEN-210, GEN-206, TEST-
 Detail:
 - tier A (`bake_k7`): no sea floor is `k7_tile`'s bits; a land cell under the floor is its floor, a cell of `B` at or under the sea and a cell above the floor are K7's bits; the greater of a rim floor and the sea floor binds; a channel cell keeps its cut; a second tiling reads the same rule
 - tier B (`sea_floor`): a plain of land sunk under the sea is above it by more than 0.25 m outside the lake's zone and, baked without the floors, under it; the zone keeps K7's surface; the floor's height and its absence in a zone
-- bench (rivers off, seed 14, `frame_map` windows of 3,072 cells): dry inland cells of `z` at or under 0 with `B` above 0: alpine 56,154 to 0, coast 333,680 to 0, hills 3,254 to 0, piedmont 1,455 to 0 (the cells with `B` at or under 0 remain: alpine 7,677, coast 78,038: the base under the sea behind a sill); alpine raised 87,413 cells (p50 0.5 m, p99 27.5 m, max 80.5 m); family 3 (raised cells with `B` above 100 m): 17,542 cells in 365 pits whose rims stand at 0.3 m, hollows at most 4.0 m deep
+- bench (rivers off, seed 14, `frame_map` windows of 3,072 cells): dry inland cells of `z` at or under 0 with `B` above 0: alpine 56,154 to 0, coast 333,680 to 0, hills 3,254 to 0, piedmont 1,455 to 0 (the cells with `B` at or under 0 remain: alpine 7,677, coast 78,038: the base under the sea behind a sill); alpine raised 87,392 cells (p50 0.5 m, p99 27.5 m, max 80.5 m); family 3 (raised cells with `B` above 100 m): 17,542 cells in 365 pits whose rims stand at 0.3 m, hollows at most 4.0 m deep
 
 #### Scenario: Fixtures
 - **WHEN** the tests named above run
