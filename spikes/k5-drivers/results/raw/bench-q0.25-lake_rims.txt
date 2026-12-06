@@ -1,0 +1,13 @@
+$ target/release/examples/lake_rims.exe --seed 14 --regions C:/DEV/SeriousPlanetData/tmp/s7-e1/bench-q0.25/regions.toml --rivers off
+region alpine: water sections: 7 of 16 tiles hold lakes, 28738 B in all (largest 5576 B), 12476 B of them water rows alone (the form before the bowl)
+region alpine: 16 tiles, 5 lakes with a rim, 2236 rim cells (21 at a spill, 0 unread), tightest rim +0.00 m against its level, 0 lakes under (epsilon 0.25 m) with 0 rim cells under (0 of them on a K7 channel), worst depth 0.00 m, 0 unlisted labels
+region alpine: flat-dry guard: 355 rim cells and 511 dry bowl cells within 0.25 m of their lake's level
+region hills: water sections: 13 of 16 tiles hold lakes, 209093 B in all (largest 42156 B), 122950 B of them water rows alone (the form before the bowl)
+region hills: 16 tiles, 1 lakes with a rim, 66899 rim cells (0 at a spill, 0 unread), tightest rim +0.00 m against its level, 0 lakes under (epsilon 0.25 m) with 0 rim cells under (0 of them on a K7 channel), worst depth 0.00 m, 0 unlisted labels
+region hills: flat-dry guard: 1751 rim cells and 1861 dry bowl cells within 0.25 m of their lake's level
+region piedmont: water sections: 6 of 16 tiles hold lakes, 49701 B in all (largest 20951 B), 27815 B of them water rows alone (the form before the bowl)
+region piedmont: 16 tiles, 2 lakes with a rim, 16016 rim cells (0 at a spill, 0 unread), tightest rim +0.00 m against its level, 0 lakes under (epsilon 0.25 m) with 0 rim cells under (0 of them on a K7 channel), worst depth 0.00 m, 0 unlisted labels
+region piedmont: flat-dry guard: 315 rim cells and 334 dry bowl cells within 0.25 m of their lake's level
+region coast: water sections: 7 of 14 tiles hold lakes, 84939 B in all (largest 30314 B), 45806 B of them water rows alone (the form before the bowl)
+region coast: 14 tiles, 39 lakes with a rim, 21664 rim cells (152 at a spill, 0 unread), tightest rim +0.00 m against its level, 0 lakes under (epsilon 0.25 m) with 0 rim cells under (0 of them on a K7 channel), worst depth 0.00 m, 0 unlisted labels
+region coast: flat-dry guard: 3771 rim cells and 4498 dry bowl cells within 0.25 m of their lake's level

@@ -1,0 +1,1 @@
+region hills: box 3072 x 3072 cells; 10 km relief over 917 land blocks: p10 32.2 / p50 60.7 / p90 260.9 m; 2 km relief over 23188 land blocks: p10 8.4 / p50 17.4 / p90 121.1 m

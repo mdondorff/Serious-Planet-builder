@@ -1,0 +1,9 @@
+region coast: 343 land samples (stride 16) of the regional cells
+  base z (m): mean 19.1680, p10 0.7527, p50 16.4213, p90 41.1684
+  K = carve x climate_k: mean 0.3391, p10 0.2807, p50 0.3076, p90 0.4504
+  carve_factor: mean 1.0000, p10 1.0000, p50 1.0000, p90 1.0000
+  climate_k.k: mean 0.3391, p10 0.2807, p50 0.3076, p90 0.4504
+  uplift U/K: mean 27.0307, p10 24.4118, p50 28.2196, p90 28.6047
+  runoff weight: mean 2.8967, p10 1.6805, p50 2.7692, p90 4.4643
+  precipitation (mm): mean 2343.0109, p10 1872.3788, p50 2312.7611, p90 2913.5919
+  temperature (C): mean 31.4765, p10 31.2322, p50 31.4869, p90 31.7045

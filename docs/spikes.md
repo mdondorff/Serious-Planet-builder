@@ -10,6 +10,6 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | Id | Title | Status | Results |
 |---|---|---|---|
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
-| SPIKE-153 | S-Erosion-7 (before O8's bake): what K5 with climate and rock drivers costs and changes | measured 2026-12-05: the drivers cost about 0-1 s and 0-10 MiB a region, rims stay sound, but 1-81 % of the land moves by over 20 m and M1's bars fail (basins 29.66 %, p95 depth 750 m); Decision signed by the lead 2026-12-05: continue with a revision (a calibration, S-Erosion-8 E1, draft) | `spikes/k5-drivers/results/results.md`; branch `spike/k5-drivers` |
+| SPIKE-153 | S-Erosion-7 (before O8's bake): what K5 with climate and rock drivers costs and changes | closed 2026-12-06: the drivers cost about 0-1 s and 0-10 MiB a region; hills' -41 % relief is the runoff weight alone (arid contrast); K contrast raises M1's basins; E1 landed in #1865 with `K5_K_EXPONENT` 0.25 (owner: D1's M1 basin bar at most 25.0 %); round 2 in `round2.md` | `spikes/k5-drivers/results/results.md`, `round2.md`; branch `spike/k5-drivers` |
 
 Every exploration gets a `SPIKE-NN` entry.

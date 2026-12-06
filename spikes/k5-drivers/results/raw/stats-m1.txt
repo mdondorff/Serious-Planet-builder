@@ -1,0 +1,10 @@
+$ target/release/examples/driver_stats.exe --seed 15 --regions C:/DEV/SeriousPlanetData/tmp/s7-k5d/off/regions.toml --rivers off --window 4 6600,7219,10200,10819 --stride 4
+region window: 24025 land samples (stride 4) of the regional cells
+  base z (m): mean 5007.5891, p10 3583.3418, p50 5022.9468, p90 6402.0732
+  K = carve x climate_k: mean 1.0667, p10 0.1936, p50 1.0397, p90 2.0383
+  carve_factor: mean 1.0000, p10 1.0000, p50 1.0000, p90 1.0000
+  climate_k.k: mean 1.0667, p10 0.1936, p50 1.0397, p90 2.0383
+  uplift U/K: mean 47.8909, p10 43.9063, p50 48.3345, p90 51.0581
+  runoff weight: mean 1.1257, p10 1.0212, p50 1.1228, p90 1.2250
+  precipitation (mm): mean 485.0284, p10 453.2418, p50 484.1982, p90 515.2296
+  temperature (C): mean -41.1684, p10 -45.8068, p50 -41.7225, p90 -35.3513

@@ -1,0 +1,9 @@
+region hills: 576 land samples (stride 16) of the regional cells
+  base z (m): mean 343.8900, p10 239.3324, p50 366.4125, p90 408.7536
+  K = carve x climate_k: mean 1.2048, p10 0.6683, p50 1.2901, p90 1.5593
+  carve_factor: mean 0.9993, p10 1.0000, p50 1.0000, p90 1.0000
+  climate_k.k: mean 1.2056, p10 0.6683, p50 1.2909, p90 1.5608
+  uplift U/K: mean 23.9860, p10 23.7381, p50 23.9845, p90 24.2291
+  runoff weight: mean 0.1156, p10 0.0200, p50 0.0706, p90 0.3027
+  precipitation (mm): mean 512.6558, p10 281.8138, p50 498.3857, p90 781.7001
+  temperature (C): mean 18.4702, p10 18.1579, p50 18.5163, p90 18.7214
