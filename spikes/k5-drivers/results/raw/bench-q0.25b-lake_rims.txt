@@ -1,0 +1,25 @@
+$ target/release/examples/lake_rims.exe --seed 14 --regions C:/DEV/SeriousPlanetData/tmp/s7-e1/bench-q0.25b/regions.toml --rivers off
+region alpine: water sections: 7 of 16 tiles hold lakes, 29163 B in all (largest 5706 B), 12476 B of them water rows alone (the form before the bowl)
+region alpine: 16 tiles, 5 lakes with a rim, 2236 rim cells (21 at a spill, 0 unread), tightest rim +0.00 m against its level, 0 lakes under (epsilon 0.25 m) with 0 rim cells under (0 of them on a K7 channel), worst depth 0.00 m, 0 unlisted labels
+region alpine: flat-dry guard: 355 rim cells and 2491 dry bowl cells within 0.25 m of their lake's level
+region alpine: lake holes: 949 cells in 1 lakes (0 within the fill's reach, 949 beyond it; 949 joined through corners only); pockets under a level: 0 closed in by one lake's bowl, 1961 in open ground
+  lake 16739157920439529303: 949 hole cells joined to its water, the first at (66954, 8298)
+region hills: water sections: 13 of 16 tiles hold lakes, 208503 B in all (largest 41921 B), 122950 B of them water rows alone (the form before the bowl)
+region hills: 16 tiles, 1 lakes with a rim, 66899 rim cells (0 at a spill, 0 unread), tightest rim +0.00 m against its level, 0 lakes under (epsilon 0.25 m) with 0 rim cells under (0 of them on a K7 channel), worst depth 0.00 m, 0 unlisted labels
+region hills: flat-dry guard: 1751 rim cells and 1904 dry bowl cells within 0.25 m of their lake's level
+region hills: lake holes: 0 cells in 0 lakes (0 within the fill's reach, 0 beyond it; 0 joined through corners only); pockets under a level: 0 closed in by one lake's bowl, 1686 in open ground
+region piedmont: water sections: 6 of 16 tiles hold lakes, 49586 B in all (largest 20926 B), 27815 B of them water rows alone (the form before the bowl)
+region piedmont: 16 tiles, 2 lakes with a rim, 16016 rim cells (0 at a spill, 0 unread), tightest rim +0.00 m against its level, 0 lakes under (epsilon 0.25 m) with 0 rim cells under (0 of them on a K7 channel), worst depth 0.00 m, 0 unlisted labels
+region piedmont: flat-dry guard: 315 rim cells and 336 dry bowl cells within 0.25 m of their lake's level
+region piedmont: lake holes: 0 cells in 0 lakes (0 within the fill's reach, 0 beyond it; 0 joined through corners only); pockets under a level: 0 closed in by one lake's bowl, 1209 in open ground
+region coast: water sections: 7 of 14 tiles hold lakes, 86112 B in all (largest 30042 B), 45806 B of them water rows alone (the form before the bowl)
+region coast: 14 tiles, 39 lakes with a rim, 21664 rim cells (152 at a spill, 0 unread), tightest rim +0.00 m against its level, 0 lakes under (epsilon 0.25 m) with 0 rim cells under (0 of them on a K7 channel), worst depth 0.00 m, 0 unlisted labels
+region coast: flat-dry guard: 3771 rim cells and 5454 dry bowl cells within 0.25 m of their lake's level
+region coast: lake holes: 11604 cells in 7 lakes (0 within the fill's reach, 11604 beyond it; 11130 joined through corners only); pockets under a level: 0 closed in by one lake's bowl, 6183 in open ground
+  lake 268340238664792143: 428 hole cells joined to its water, the first at (57654, 46140)
+  lake 1343955207669626881: 644 hole cells joined to its water, the first at (57018, 46404)
+  lake 4210368967891597369: 256 hole cells joined to its water, the first at (57649, 46849)
+  lake 4599755525914460489: 3078 hole cells joined to its water, the first at (57324, 47636)
+  lake 4653745285915677767: 59 hole cells joined to its water, the first at (56841, 46747)
+  lake 7506838130608352419: 48 hole cells joined to its water, the first at (57121, 47166)
+  lake 7811772049474040988: 7091 hole cells joined to its water, the first at (56892, 47006)

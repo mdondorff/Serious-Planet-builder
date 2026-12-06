@@ -18,6 +18,8 @@ mod coupled_store;
 mod crc_reference;
 #[path = "defacet_metrics.rs"]
 mod defacet_metrics;
+#[path = "fill_plane.rs"]
+mod fill_plane;
 #[path = "global_store.rs"]
 mod global_store;
 #[path = "graph_store.rs"]
@@ -50,16 +52,8 @@ mod lake_holes_baked;
 mod lake_read;
 #[path = "lake_rims.rs"]
 mod lake_rims;
-#[path = "layer_channels.rs"]
-mod layer_channels;
-#[path = "layer_fill.rs"]
-mod layer_fill;
 #[path = "layer_l.rs"]
 mod layer_l;
-#[path = "layer_manifest.rs"]
-mod layer_manifest;
-#[path = "layer_store.rs"]
-mod layer_store;
 #[path = "layer_tiles.rs"]
 mod layer_tiles;
 #[path = "look_sheet.rs"]

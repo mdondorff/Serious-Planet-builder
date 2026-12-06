@@ -1,0 +1,9 @@
+region alpine: 575 land samples (stride 16) of the regional cells
+  base z (m): mean 875.7939, p10 248.2302, p50 815.3917, p90 1562.0177
+  K = carve x climate_k: mean 1.1781, p10 0.3334, p50 0.9803, p90 2.3904
+  carve_factor: mean 1.0000, p10 1.0000, p50 1.0000, p90 1.0000
+  climate_k.k: mean 1.1781, p10 0.3334, p50 0.9803, p90 2.3904
+  uplift U/K: mean 24.3352, p10 24.1137, p50 24.3365, p90 24.5536
+  runoff weight: mean 1.1987, p10 0.2842, p50 1.0902, p90 2.2570
+  precipitation (mm): mean 805.8942, p10 483.9519, p50 768.6351, p90 1146.7267
+  temperature (C): mean 5.0736, p10 0.9536, p50 5.4390, p90 9.0257

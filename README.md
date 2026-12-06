@@ -124,7 +124,6 @@ Everything goes through `cargo xtask`:
 | `cargo xtask capture flights`, `capture stills --poses FILE` | the coastal flights as PNG sequences, or one still per pose, for the owner's look review |
 | `cargo xtask package` | the owner package: the look-review stills and flights with a report, in `target/review/owner-package/<date>/` |
 | `cargo xtask preview world [--seed N]` | the whole-planet preview of the class source (equirectangular PNGs and a report; CPU only) |
-| `cargo xtask bake layer`, `bake pass1` | the erosion layer's passes into a layer store (checkpointed; a full bake needs the lead's go) |
 | `cargo xtask bake-region (--world F \| --seed N --regions FILE) [--name N] [--force]` | bake the boxes of a `regions.toml` file (WDEF-019, BUILD-078) and print the editor command to open ready regions |
 | `cargo xtask terrain-score` | the terrain scorecard against nine GLO-30 tiles (report in `target/review/terrain-score/<date>/`) |
 | `cargo xtask river-gate <window\|store\|grid> [options]`, `river-gate --table ...` | the river gate's numbers of a region, the measurement suite and the river-graph columns; `--table`: one row per run |

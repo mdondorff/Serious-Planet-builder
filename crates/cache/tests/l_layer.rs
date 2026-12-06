@@ -1,5 +1,5 @@
 //! Tier A, STRM-083 (TEST-111): the layer source over a commit of the new chain, and the swap of the drawn commit (D17). A small face is baked with `l_writer` (the fixture of that test file); the source
-//! returns the stored cores with no fill, reads a tile the commit does not name as no land, refuses a commit that names a record the store lacks, decodes a tile once, and the drawn commit changes only
+//! returns the stored cores with no fill (a commit without channels has none to add back, STRM-089), reads a tile the commit does not name as no land, refuses a commit that names a record the store lacks, decodes a tile once, and the drawn commit changes only
 //! when every part of the new one is ready.
 
 use std::sync::Arc;
@@ -22,7 +22,7 @@ fn layer_of(dir: &Dir, w: &planet_cache::global_store::GlobalWorld, c: Commit, c
     CommitLayer::with_commit(store, Arc::new(world()), c, capacity, l_change_range())
 }
 
-// spec: STRM-083, TEST-111
+// spec: STRM-083, STRM-089, TEST-111, TEST-202
 #[test]
 fn t1_the_source_returns_the_stored_core_with_no_fill_and_t3_the_surface_is_b_plus_l_within_the_step() {
     let (w, d) = (world(), Dir::new("t1"));
@@ -53,7 +53,7 @@ fn t1_the_source_returns_the_stored_core_with_no_fill_and_t3_the_surface_is_b_pl
     }
 }
 
-// spec: STRM-083, TEST-111
+// spec: STRM-083, STRM-065, VIEW-063, TEST-111
 #[test]
 fn t2_a_tile_the_commit_does_not_name_is_no_land_and_one_it_names_but_the_store_lacks_is_an_error() {
     let (w, d) = (world(), Dir::new("t2"));
@@ -140,4 +140,23 @@ fn d17_the_drawn_commit_changes_only_when_every_part_of_the_new_one_is_ready() {
     let store = TileStore::open(d.path(), w.params()).unwrap();
     assert!(read_l_tile(&store, &w, RES, &spec(8), &a, tile(3, 3)).is_err(), "A's commit read with B's spec is refused, never mixed");
     let _ = basin();
+}
+
+// spec: STRM-065, STRM-013
+#[test]
+fn a_record_of_a_retired_kind_is_still_judged_by_its_bake_versions_and_the_numbers_stay_taken() {
+    use planet_cache::pack::Record;
+    let (w, d) = (world(), Dir::new("retired-kinds"));
+    let c = bake(&d, &w, spec(7), &Feed(true), &lakes(), 1).unwrap();
+    let store = TileStore::open(d.path(), w.params()).unwrap();
+    let id = planet_cache::layer_tiles::layer_tile_id(&spec(7).grid, tile(3, 3)).unwrap();
+    let live = store.get(planet_cache::layer_tiles::KIND_LAYER_TILE, id, c.tiles[&(2, 3, 3)]).unwrap().expect("a tile record");
+    assert!(w.is_live(&live), "a current tile record is live");
+    // The kinds of the legacy chain (12 face, 14 area, 15 depth, 17 fill, 18 heights) keep their numbers: a record of one with another generator version is judged stale, one of the current version live.
+    for kind in [12u8, 14, 15, 17, 18] {
+        let old: Record = Record { kind, generator_version: live.generator_version + 1, ..live.clone() };
+        assert!(!w.is_live(&old), "kind {kind} with another generator version is stale");
+        let current: Record = Record { kind, ..live.clone() };
+        assert!(w.is_live(&current), "kind {kind} of the current version is live");
+    }
 }

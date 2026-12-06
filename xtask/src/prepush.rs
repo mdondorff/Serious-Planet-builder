@@ -361,7 +361,7 @@ R  a.md -> docs/b.md
     fn an_example_a_bench_and_a_test_other_than_the_gpu_tiers_do_not_need_the_gpu_tier() {
         for p in [
             "crates/app/examples/long_flight_path.rs",
-            "crates/cache/examples/bake_layer.rs",
+            "crates/cache/examples/bake_regions.rs",
             "crates/render/benches/draw.rs",
             "crates/generators/tests/runtime_layer.rs",
             "crates/frame/tests/lookfile.rs",
@@ -381,7 +381,7 @@ R  a.md -> docs/b.md
             assert!(touches_goldens(p), "{p}");
         }
         // The one-option change of an app example (explorer's #1165) selects no GPU step.
-        assert_eq!(plan_steps(&paths(&["crates/cache/examples/bake_layer.rs"])), ["merged spec-lint", "check", "test fast"]);
+        assert_eq!(plan_steps(&paths(&["crates/cache/examples/bake_regions.rs"])), ["merged spec-lint", "check", "test fast"]);
     }
 
     // spec: BUILD-016

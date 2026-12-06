@@ -1,10 +1,10 @@
 //! The driver channels of an L tile as a stored kind (S-Erosion-8 E2, GEN-208, STRM-088, ADR 0135): one record of [`KIND_TILE_CHANNELS`] (21) per L tile, filed under the tile's quadtree id in the key family and the commit of the L tile.
 //!
-//! Three u8 planes: the deposited depth on the tile's local grid (GEN-111's square-root code), and the drainage area and the moisture on the regional grid of the tile (`tile / ratio` cells a side; GEN-208's codes). The erosion
+//! Four planes, three u8 and one u16 (GEN-213, STRM-089): the deposited depth on the tile's local grid (GEN-111's square-root code), and the drainage area and the moisture on the regional grid of the tile (`tile / ratio` cells a side; GEN-208's codes). The erosion
 //! depth is not a plane: it is derived from the deposit plane and the tile's change, [`erosion_depth_m`] (STRM-075's definition, ADR 0135).
 //!
-//! The payload is `codec (u8) | tile (u32 LE, local cells a side) | ratio (u32 LE, local cells to a regional cell) | channels version (u32 LE) | key (16 bytes) |` a brotli stream (quality 5, window 22 bits) of the three planes one
-//! after the other, each row as its first byte and the wrapping differences along the row: deposit `tile x tile`, area and moisture `tile / ratio` squared.
+//! The payload is `codec (u8) | tile (u32 LE, local cells a side) | ratio (u32 LE, local cells to a regional cell) | channels version (u32 LE) | key (16 bytes) |` a brotli stream (quality 5, window 22 bits) of the four planes one
+//! after the other, each row as its first value and the wrapping differences along the row (a u16 as little-endian bytes): deposit `tile x tile`, area and moisture `tile / ratio` squared, fill `tile x tile`.
 //! A record found under another key than the one the commit names is an error naming both keys, never mixed (STRM-072).
 
 use std::io::{Read, Write};
@@ -21,8 +21,8 @@ use crate::pack::{Record, TileStore};
 
 /// The kind byte of a tile's channel record.
 pub const KIND_TILE_CHANNELS: u8 = Kind::TileChannels as u8;
-/// The codec byte of a channel record.
-pub const CHANNELS_CODEC: u8 = 1;
+/// The codec byte of a channel record: 2 is the four planes (the fill plane of GEN-213 joined the deposit, the area and the moisture); codec 1 (three planes, channels version 1) is refused naming both.
+pub const CHANNELS_CODEC: u8 = 2;
 const IMPLEMENTATION_ID: &str = "layer-tile-channels";
 const BROTLI_QUALITY: u32 = 5;
 const BROTLI_WINDOW_BITS: u32 = 22;
@@ -40,9 +40,11 @@ pub struct TileChannels {
     pub area: Vec<u8>,
     /// The moisture's code (GEN-208) on the regional cells of the tile.
     pub moisture: Vec<u8>,
+    /// The fill depth of the core (GEN-213): how far each cell lies below the spill level of its basin, as 16-bit codes of 0.25 m (`fill_code`), row-major `tile x tile`; 0 on lake water and bowl cells.
+    pub fill: Vec<u16>,
 }
 
-/// The erosion depth at a cell in metres, STRM-075's definition: `max(0, deposited - (change + pit))` with `deposited` the decoded deposit plane, `change` the tile's decoded change (kind 13) before the coast fade and before overrides, as STRM-075's reader on main reads it, and `pit` the fill depth where the commit has a fill plane (0 where it has none). It is exact where no stage raised the cell and short by the raise where one did (GEN-111 Detail).
+/// The erosion depth at a cell in metres, STRM-075's definition: `max(0, deposited - (change + pit))` with `deposited` the decoded deposit plane, `change` the tile's decoded change (kind 13) before the coast fade and before overrides, as STRM-075 defines it, and `pit` the fill depth where the commit has a fill plane (0 where it has none). It is exact where no stage raised the cell and short by the raise where one did (GEN-111 Detail).
 pub fn erosion_depth_m(deposit_code: u8, change_m: f32, pit_m: f32) -> f32 {
     (planet_generators::bake::tile::depth_m(deposit_code) - (change_m + pit_m)).max(0.0)
 }
@@ -67,6 +69,29 @@ fn row_deltas(plane: &[u8], w: usize, out: &mut Vec<u8>) {
             prev = v;
         }
     }
+}
+
+/// The u16 plane as little-endian bytes, each row as its first value and the wrapping differences along the row.
+fn row_deltas_u16(plane: &[u16], w: usize, out: &mut Vec<u8>) {
+    for row in plane.chunks(w) {
+        let mut prev = 0u16;
+        for &v in row {
+            out.extend(v.wrapping_sub(prev).to_le_bytes());
+            prev = v;
+        }
+    }
+}
+
+fn undo_row_deltas_u16(raw: &[u8], w: usize) -> Vec<u16> {
+    let mut out = Vec::with_capacity(raw.len() / 2);
+    for row in raw.chunks(2 * w) {
+        let mut prev = 0u16;
+        for d in row.as_chunks::<2>().0 {
+            prev = prev.wrapping_add(u16::from_le_bytes([d[0], d[1]]));
+            out.push(prev);
+        }
+    }
+    out
 }
 
 fn undo_row_deltas(raw: &[u8], w: usize) -> Vec<u8> {
@@ -97,23 +122,25 @@ pub fn tile_channels_record(
         )));
     }
     let h = t / r;
-    if channels.deposit.len() != t * t || channels.area.len() != h * h || channels.moisture.len() != h * h {
+    if channels.deposit.len() != t * t || channels.area.len() != h * h || channels.moisture.len() != h * h || channels.fill.len() != t * t {
         return Err(LayerStoreError(format!(
-            "the planes of tile {}/{}/{} hold {}, {} and {} cells; {} (local) and {h} x {h} (regional, twice) are expected",
+            "the planes of tile {}/{}/{} hold {}, {}, {} and {} cells; {} (local, twice) and {h} x {h} (regional, twice) are expected",
             id.face.0,
             id.ti,
             id.tj,
             channels.deposit.len(),
             channels.area.len(),
             channels.moisture.len(),
+            channels.fill.len(),
             t * t
         )));
     }
     let key = tile_channels_key(world, res, spec, channels.ratio, id)?;
-    let mut raw = Vec::with_capacity(t * t + 2 * h * h);
+    let mut raw = Vec::with_capacity(3 * t * t + 2 * h * h);
     row_deltas(&channels.deposit, t, &mut raw);
     row_deltas(&channels.area, h, &mut raw);
     row_deltas(&channels.moisture, h, &mut raw);
+    row_deltas_u16(&channels.fill, t, &mut raw);
     let mut payload = Vec::with_capacity(HEADER_LEN + raw.len() / 4);
     payload.push(CHANNELS_CODEC);
     payload.extend((t as u32).to_le_bytes());
@@ -168,7 +195,7 @@ pub fn load_tile_channels_keyed(
         return Err(what("its payload names another key than its record".into()));
     }
     let h = t / ratio as usize;
-    let want = t * t + 2 * h * h;
+    let want = 3 * t * t + 2 * h * h;
     let mut raw = Vec::with_capacity(want);
     brotli::Decompressor::new(&p[HEADER_LEN..], BROTLI_BUFFER)
         .take(want as u64 + 1)
@@ -181,7 +208,8 @@ pub fn load_tile_channels_keyed(
         ratio,
         deposit: undo_row_deltas(&raw[..t * t], t),
         area: undo_row_deltas(&raw[t * t..t * t + h * h], h),
-        moisture: undo_row_deltas(&raw[t * t + h * h..], h),
+        moisture: undo_row_deltas(&raw[t * t + h * h..t * t + 2 * h * h], h),
+        fill: undo_row_deltas_u16(&raw[t * t + 2 * h * h..], t),
     }))
 }
 

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use planet_core::cube::{face_to_direction, TangentWarp};
 use planet_core::hash::{hash_u64s, SplitMix64};
 use planet_core::{Face, Vec3};
+use planet_generators::bake::face::{fill_code, fill_m};
 use planet_generators::bake::tile::{TileGrid, TileId as PassTile, TileResult, TileStats};
 use planet_generators::erosion::{ErosionField, ErosionGenerator, EROSION_C1_LAYER_IMPLEMENTATION_ID, EROSION_LAYER_IMPLEMENTATION_ID};
 use planet_generators::erosion_layer::{
@@ -114,6 +115,8 @@ struct MemoryLayer {
     absent: bool,
     range: (f64, f64),
     id: u64,
+    /// The fill depth in metres of a cell (GEN-213), added back before the tile's pyramid is built, as the commit layer does (STRM-089).
+    fill: Option<Value>,
     held: std::sync::Mutex<std::collections::HashMap<(u8, u32, u32), Arc<LayerTile>>>,
 }
 
@@ -129,7 +132,17 @@ impl MemoryLayer {
                 }
             }
         }
-        MemoryLayer { grid: layer_grid(), value, absent, range: (lo, hi), id, held: Default::default() }
+        MemoryLayer { grid: layer_grid(), value, absent, range: (lo, hi), id, fill: None, held: Default::default() }
+    }
+
+    /// A layer whose tiles hold `value` as the stored change and `fill` as the fill plane, added back (`TileResult::with_fill_added`); the range holds the added-back cells.
+    fn with_fill(value: Value, fill: Value, id: u64) -> MemoryLayer {
+        let (v2, f2) = (value.clone(), fill.clone());
+        let added = move |f: u8, i: usize, j: usize| f64::from(v2(f, i, j) as f32 + fill_m(fill_code(f2(f, i, j))) as f32);
+        let mut m = MemoryLayer::of(Arc::new(added), false, id);
+        m.value = value;
+        m.fill = Some(fill);
+        m
     }
 
     fn new(scale: f64, seed: u64) -> MemoryLayer {
@@ -150,15 +163,15 @@ impl LayerSource for MemoryLayer {
         }
         let core: Vec<f32> =
             (0..TILE * TILE).map(|k| (self.value)(face.0, ti as usize * TILE + k % TILE, tj as usize * TILE + k / TILE) as f32).collect();
-        let result = Arc::new(TileResult {
-            id: PassTile { face, ti, tj },
-            core,
-            deposited: Vec::new(),
-            fill: Vec::new(),
-            heights: Vec::new(),
-            stats: zero_stats(),
-        });
-        let tile = Arc::new(LayerTile::new(result, TILE)?);
+        let fill: Vec<u16> = match &self.fill {
+            Some(f) => {
+                (0..TILE * TILE).map(|k| fill_code(f(face.0, ti as usize * TILE + k % TILE, tj as usize * TILE + k / TILE))).collect()
+            }
+            None => Vec::new(),
+        };
+        let result =
+            TileResult { id: PassTile { face, ti, tj }, core, deposited: Vec::new(), fill, heights: Vec::new(), stats: zero_stats() };
+        let tile = Arc::new(LayerTile::new(Arc::new(result.with_fill_added()), TILE)?);
         self.held.lock().unwrap().insert((face.0, ti, tj), tile.clone());
         Ok(Some(tile))
     }
@@ -2730,4 +2743,84 @@ fn a_block_that_reads_its_neighbours_wet_flags_from_the_memo_weighs_as_one_that_
         }
     }
     assert!(coast >= 100, "the bench has a coast ({coast} places)");
+}
+
+/// The fill of the test below: pits of 3 to 10.5 m on cells at least 2 cells from the square lake of [`SquareLake`] (cells 100..=109 of face 1) and 0 on the lake, its ring and the cell beside it (GEN-213, guard 1).
+fn pit_fill(face: u8, i: usize, j: usize) -> f64 {
+    let (di, dj) = ((100i64 - i as i64).max(i as i64 - 109).max(0), (100i64 - j as i64).max(j as i64 - 109).max(0));
+    let dist = if face == 1 { di.max(dj) } else { 99 };
+    if dist >= 2 && (i * 7 + j * 3).is_multiple_of(5) {
+        3.0 + (i % 4) as f64 * 2.5
+    } else {
+        0.0
+    }
+}
+
+// spec: GEN-205, GEN-203, GEN-213, TEST-202
+#[test]
+fn with_the_fill_added_back_the_smoothed_read_the_halo_and_the_bounds_read_the_filled_surface_and_the_lake_stays_as_it_was() {
+    let core: Value = Arc::new(|f, i, j| synthetic(1.0, 3, f, i, j));
+    let c2 = core.clone();
+    let summed: Value = Arc::new(move |f, i, j| f64::from(c2(f, i, j) as f32 + fill_m(fill_code(pit_fill(f, i, j))) as f32));
+    let filled = Arc::new(ErosionLayer::new(Arc::new(MemoryLayer::with_fill(core.clone(), Arc::new(pit_fill), 80))).unwrap());
+    let reference = Arc::new(ErosionLayer::new(Arc::new(MemoryLayer::of(summed, false, 81))).unwrap());
+    let unfilled = Arc::new(ErosionLayer::new(Arc::new(MemoryLayer::of(core, false, 82))).unwrap());
+    let g = grid();
+    let src = GridSource(&g);
+    let lake = Arc::new(SquareLake { cells: LAYER_CELLS, face: Face(1), i0: 100, j0: 100, i1: 109, j1: 109 });
+    let field = |l: &Arc<ErosionLayer>| {
+        plain(&src, true).with_layer(l.clone(), NO_SEA_M).unwrap().with_water_halo(Arc::new(WaterHalo::new(Some(lake.clone())))).unwrap()
+    };
+    let (with, sum, without) = (field(&filled), field(&reference), field(&unfilled));
+    let (mut far, mut shore, mut raised) = (0usize, 0usize, 0usize);
+    let mut y = 88.0;
+    while y < 122.0 {
+        let mut x = 88.0;
+        while x < 122.0 {
+            let d = at_cell(1, x, y);
+            let (ci, cj) = (libm::floor(x + 0.5) as i64, libm::floor(y + 0.5) as i64);
+            let r = ((lake.i0 - ci).max(ci - lake.i1)).max((lake.j0 - cj).max(cj - lake.j1)).max(0);
+            assert_eq!(with.height(d).to_bits(), sum.height(d).to_bits(), "the field reads the stored change plus the fill ({x}, {y})");
+            assert_eq!(
+                with.halo_weight_at(d).to_bits(),
+                without.halo_weight_at(d).to_bits(),
+                "the fill does not move the halo's weight ({x}, {y})"
+            );
+            if r >= 8 {
+                assert_eq!(with.halo_weight_at(d), 1.0, "away from the water the weight is 1 ({x}, {y})");
+                far += 1;
+                raised += usize::from((with.height(d) - without.height(d)).abs() > 1.0);
+            }
+            // the 4 x 4 stencil of the plain read (the cells from one before the point's cell to two after) holds only the lake's cells, its ring and the cell beside it: none is filled (GEN-213, guard 1), so the
+            // lake bed is as it was without the fill. Nearer the edge the stencil reaches a pit two cells out, which only bends the slope of a bed read between unfilled cells.
+            let (fx, fy) = (libm::floor(x), libm::floor(y));
+            if fx - 1.0 >= 99.0 && fx + 2.0 <= 110.0 && fy - 1.0 >= 99.0 && fy + 2.0 <= 110.0 {
+                assert_eq!(with.height(d).to_bits(), without.height(d).to_bits(), "the lake and its ring are not raised ({x}, {y})");
+                shore += 1;
+            }
+            x += 0.5;
+        }
+        y += 0.5;
+    }
+    assert!(far > 100 && shore > 100, "the places were reached ({far} far, {shore} on the lake)");
+    assert!(raised > 20, "away from the lake the fill raises the ground by more than a metre at {raised} places");
+    assert!(with.error().is_none() && sum.error().is_none());
+    // GEN-203: the tight bounds over a cap hold every height of the filled field, and over the pits they lie above the unfilled field's
+    let mut rng = SplitMix64(2132);
+    let (mut higher, mut caps) = (0usize, 0usize);
+    for _ in 0..200 {
+        let (cx, cy) = (88.0 + rng.next_f64() * 34.0, 88.0 + rng.next_f64() * 34.0);
+        let c = at_cell(1, cx, cy);
+        let rad = 0.006 * (0.1 + rng.next_f64() * 2.0);
+        let (lo, hi) = with.height_bounds(c, rad);
+        let (_, hi_without) = without.height_bounds(c, rad);
+        caps += 1;
+        higher += usize::from(hi > hi_without + 1.0);
+        for q in 0..40 {
+            let theta = if q < 20 { rad * rng.next_f64().sqrt() } else { rad };
+            let h = with.height(offset(c, theta, rng.next_f64() * std::f64::consts::TAU));
+            assert!(h >= lo - 1e-6 && h <= hi + 1e-6, "height {h} outside [{lo}, {hi}] in a cap of {rad} rad at ({cx}, {cy})");
+        }
+    }
+    assert!(caps == 200 && higher > 20, "the bounds took the added-back pits into account ({higher} caps above the unfilled bound)");
 }

@@ -201,7 +201,7 @@ fn the_area_plane_is_the_weighted_routes_discharge_and_the_moisture_plane_does_n
     assert!(a.area_codes.iter().any(|&c| c > 30), "the fixture has catchments of some size");
 }
 
-// spec: STRM-088, TEST-197
+// spec: STRM-088, STRM-089, TEST-197, TEST-202
 #[test]
 fn a_record_round_trips_and_a_damaged_or_foreign_one_is_refused_with_what_was_found() {
     use planet_cache::pack::{PackWriter, DEFAULT_MAX_PACK_BYTES};
@@ -217,6 +217,8 @@ fn a_record_round_trips_and_a_damaged_or_foreign_one_is_refused_with_what_was_fo
         deposit: (0..t * t).map(|k| (k * 7 % 251) as u8).collect(),
         area: (0..h * h).map(|k| (k * 13 % 256) as u8).collect(),
         moisture: (0..h * h).map(|k| (k % 27) as u8).collect(),
+        // GEN-213: 16-bit codes with steps down across a row (the wrapping deltas) and the top code.
+        fill: (0..t * t).map(|k| if k % 97 == 0 { u16::MAX } else { ((k * 977) % 4096) as u16 }).collect(),
     };
     let rec = tile_channels_record(&w, 64, &l, id, &planes).expect("a record");
     let d = Dir::new("channels-rt");
@@ -235,10 +237,13 @@ fn a_record_round_trips_and_a_damaged_or_foreign_one_is_refused_with_what_was_fo
     truncated.payload[13..29].copy_from_slice(&truncated.key.0);
     let mut foreign_payload = rec.clone();
     foreign_payload.key = planet_cache::key::CacheKey([4; 16]);
+    let mut codec_one = rec.clone();
+    codec_one.payload[0] = 1;
+    codec_one.key = planet_cache::key::CacheKey([3; 16]);
     let mut other_codec = rec.clone();
     other_codec.payload[0] = 9;
     other_codec.key = planet_cache::key::CacheKey([6; 16]);
-    for r in [&wrong_version, &wrong_tile, &truncated, &other_codec, &foreign_payload] {
+    for r in [&wrong_version, &wrong_tile, &truncated, &codec_one, &other_codec, &foreign_payload] {
         writer.append(r).unwrap();
     }
     writer.finish().unwrap();
@@ -249,11 +254,16 @@ fn a_record_round_trips_and_a_damaged_or_foreign_one_is_refused_with_what_was_fo
         ("another tile size", wrong_tile.key, "cells a side"),
         ("a cut stream", truncated.key, "planes"),
         ("another codec", other_codec.key, "codec 9"),
+        ("the codec of three planes", codec_one.key, "codec 1"),
         ("a payload that names another key", foreign_payload.key, "another key"),
     ] {
         let e = load_tile_channels_keyed(&store, &l, id, key).unwrap_err().to_string();
         assert!(e.contains(needle) && e.contains(&key.to_string()), "{name}: the refusal names what was found and the key ({e})");
     }
+    // STRM-089: a fill plane that is not `tile x tile` is refused when the record is made.
+    let short = TileChannels { fill: vec![0; t * t - 1], ..planes.clone() };
+    let e = tile_channels_record(&w, 64, &l, id, &short).unwrap_err().to_string();
+    assert!(e.contains(&format!("{}", t * t - 1)), "the refusal names the length found ({e})");
     assert!(
         load_tile_channels_keyed(&store, &l, id, planet_cache::key::CacheKey([5; 16])).unwrap().is_none(),
         "no record under a key is none"
