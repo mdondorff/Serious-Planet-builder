@@ -119,7 +119,8 @@ fn main() {
             entry.name, r.flat_rim_cells, r.flat_bowl_cells
         );
         // The holes of the lakes' bowls (GEN-209, TEST-199): cells under a lake's level joined to its water through cells under the level (a flood of the read's own) and in no bowl.
-        let holes = commit_holes(&lakes, &base, Face(entry.face), &tiles, LOCAL_PER_REGIONAL as i64).unwrap_or_else(|e| fail(&format!("region {}: {e}", entry.name)));
+        let holes = commit_holes(&lakes, &base, Face(entry.face), &tiles, LOCAL_PER_REGIONAL as i64)
+            .unwrap_or_else(|e| fail(&format!("region {}: {e}", entry.name)));
         println!(
             "region {}: lake holes: {} cells in {} lakes ({} within the fill's reach, {} beyond it; {} joined through corners only); pockets under a level: {} closed in by one lake's bowl, {} in open ground",
             entry.name,

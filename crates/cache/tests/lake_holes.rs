@@ -151,7 +151,14 @@ fn a_cell_two_lakes_floods_reach_belongs_to_the_lower_id_and_counts_once() {
     assert_eq!(r.by_lake, vec![(3, 8)], "the lower id takes cells both reach: {r:?}");
 }
 
-fn read_with(z: &[f64], wet: &[u64], bowl: &[u64], land: &[bool], spill: &[(u64, (i64, i64))], lakes: &[RimLake]) -> planet_cache::lake_holes::HoleReport {
+fn read_with(
+    z: &[f64],
+    wet: &[u64],
+    bowl: &[u64],
+    land: &[bool],
+    spill: &[(u64, (i64, i64))],
+    lakes: &[RimLake],
+) -> planet_cache::lake_holes::HoleReport {
     lake_holes(&HoleGrid { w: W, h: W, z, wet, bowl, origin: (0, 0), reach: 64, land, spill, ratio: 8 }, lakes)
 }
 
@@ -178,7 +185,10 @@ fn the_census_does_not_walk_into_the_sea_or_the_lakes_spill_cell_and_counts_a_st
     let mut land = vec![true; W * W];
     land[11 * W + 9] = false;
     let beside = read_with(&z, &wet, &bowl, &land, &[], &[lake(7)]);
-    assert_eq!(beside.sea_step_cells, 3, "the wet cells (10, 10), (10, 11), (10, 12 is dry: not wet): three wet cells touch the sea cell: {beside:?}");
+    assert_eq!(
+        beside.sea_step_cells, 3,
+        "the wet cells (10, 10), (10, 11), (10, 12 is dry: not wet): three wet cells touch the sea cell: {beside:?}"
+    );
     // the region edge: a wet cell with a neighbour of no height
     let mut z2 = z.clone();
     z2[11 * W + 9] = f64::NAN;

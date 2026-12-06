@@ -312,7 +312,8 @@ pub fn commit_rims(
         }
     }
     let table: Vec<Lake> = (0..6u8).flat_map(|f| lakes.table(Face(f)).iter().cloned()).collect();
-    let grid = RimGrid { w, h, z: &z, label: &label, origin: (i64::from(ti0) * t as i64, i64::from(tj0) * t as i64), ratio, bowl: &bowl_label };
+    let grid =
+        RimGrid { w, h, z: &z, label: &label, origin: (i64::from(ti0) * t as i64, i64::from(tj0) * t as i64), ratio, bowl: &bowl_label };
     // The dry cells of the bowls within the epsilon of their lake's level: the bowl mask labels every cell of the lakes' bowls, the wet mask the wet ones.
     let level_of: HashMap<u64, f64> = table.iter().map(|l| (l.id, l.level_m)).collect();
     let mut flat_bowl_cells = 0usize;

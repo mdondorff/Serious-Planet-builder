@@ -221,7 +221,19 @@ pub fn lake_holes(g: &HoleGrid, lakes: &[RimLake]) -> HoleReport {
         edge_cells += usize::from(edge);
         lake_step_cells += usize::from(step);
     }
-    HoleReport { hole_cells, beyond_reach, diagonal_only, pockets_inside, pockets_outside, by_lake, first, unknown_cells, sea_step_cells, edge_cells, lake_step_cells }
+    HoleReport {
+        hole_cells,
+        beyond_reach,
+        diagonal_only,
+        pockets_inside,
+        pockets_outside,
+        by_lake,
+        first,
+        unknown_cells,
+        sea_step_cells,
+        edge_cells,
+        lake_step_cells,
+    }
 }
 
 /// The pockets: cells under the level of a lake whose bowl lies within [`POCKET_NEAR_CELLS`] cells, in no mask and no hole (`taken`), split by whether a ring of one lake's bowl closes round the cell's piece of

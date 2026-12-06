@@ -50,7 +50,14 @@ pub fn lake_mask(win: &Window, halo: usize, core: usize, status: &dyn Fn(i64, i6
 }
 
 /// [`lake_mask`] with the beds of the lakes (GEN-214): `beds` is the window's labels of the cells a lake's bed holds beyond its zone (`w x w`, [`NO_LAKE`] elsewhere; empty for none). A bed cell is wet with its label.
-pub fn lake_mask_beds(win: &Window, halo: usize, core: usize, status: &dyn Fn(i64, i64) -> Status, level: &dyn Fn(u64) -> f64, beds: &[u64]) -> Vec<u64> {
+pub fn lake_mask_beds(
+    win: &Window,
+    halo: usize,
+    core: usize,
+    status: &dyn Fn(i64, i64) -> Status,
+    level: &dyn Fn(u64) -> f64,
+    beds: &[u64],
+) -> Vec<u64> {
     let w = win.w;
     assert!(beds.is_empty() || beds.len() == w * w, "the beds are w x w or none");
     assert_eq!(win.zl.len(), w * w, "the window is w x w");

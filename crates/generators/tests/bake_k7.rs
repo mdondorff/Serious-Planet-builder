@@ -1063,7 +1063,11 @@ fn k7_reports_the_pre_floor_change_of_every_core_cell_a_floor_raised_and_no_othe
         assert_eq!(pre, (plain.z[c] - plain.b[c]) as f32, "the rim-floored cell's pre-floor change is K7's own");
     }
     // the pass is the same with the report (the core change of an unreported cell, the deposit, the stats)
-    assert_eq!(r.deposited.iter().map(|d| d.to_bits()).collect::<Vec<_>>(), plain.deposited.iter().map(|d| d.to_bits()).collect::<Vec<_>>(), "the deposit is the pass's");
+    assert_eq!(
+        r.deposited.iter().map(|d| d.to_bits()).collect::<Vec<_>>(),
+        plain.deposited.iter().map(|d| d.to_bits()).collect::<Vec<_>>(),
+        "the deposit is the pass's"
+    );
 }
 
 // spec: GEN-210, TEST-200

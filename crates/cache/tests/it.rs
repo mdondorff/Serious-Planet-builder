@@ -44,10 +44,10 @@ mod l_graph;
 mod l_layer;
 #[path = "l_writer.rs"]
 mod l_writer;
-#[path = "lake_holes.rs"]
-mod lake_holes;
 #[path = "lake_bed_baked.rs"]
 mod lake_bed_baked;
+#[path = "lake_holes.rs"]
+mod lake_holes;
 #[path = "lake_holes_baked.rs"]
 mod lake_holes_baked;
 #[path = "lake_read.rs"]

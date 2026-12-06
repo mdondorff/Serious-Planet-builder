@@ -63,7 +63,7 @@ fn a_lowered_rim_cell_fails_with_the_lake_id_and_the_depth_below_the_level() {
 fn a_dry_cell_in_another_lakes_bowl_is_no_rim_of_the_lake_beside_it_a_dry_cell_in_no_bowl_is() {
     let (mut z, label) = lake_on_plain(7, 10, 10, 10, 8.0);
     z[15 * W + 20] = 96.5; // the cell east of the water at row 15, 3.5 m under lake 7's level
-    // the cell is in lake 9's bowl (a dam cell between a cascade's two lakes): GEN-206 floors cells in no zone only
+                           // the cell is in lake 9's bowl (a dam cell between a cascade's two lakes): GEN-206 floors cells in no zone only
     let mut bowl = vec![NO_LAKE; W * H];
     bowl[15 * W + 20] = 9;
     let g = RimGrid { bowl: &bowl, ..grid(&z, &label) };

@@ -67,11 +67,16 @@ fn the_bed_follows_the_plain_past_the_zone_to_its_far_end_whatever_its_length() 
 #[test]
 fn a_cell_above_the_level_in_the_zone_and_a_cell_above_it_in_the_plain_are_no_bed() {
     let s = Scene {
-        height: Box::new(|i, j| Some(if (32..48).contains(&j) && (32..300).contains(&i) && !(100..110).contains(&i) { 95.0 } else { 130.0 })),
+        height: Box::new(|i, j| {
+            Some(if (32..48).contains(&j) && (32..300).contains(&i) && !(100..110).contains(&i) { 95.0 } else { 130.0 })
+        }),
         ..plain()
     };
     let b = beds(&s, &seeds_of(&s));
-    assert!(b.contains_key(&(99, 40)) && !b.contains_key(&(100, 40)) && !b.contains_key(&(110, 40)), "a ridge across the plain stops the flood: nothing beyond it");
+    assert!(
+        b.contains_key(&(99, 40)) && !b.contains_key(&(100, 40)) && !b.contains_key(&(110, 40)),
+        "a ridge across the plain stops the flood: nothing beyond it"
+    );
     assert_eq!(b.len(), (100 - 48) * 16);
 }
 
@@ -80,7 +85,15 @@ fn a_cell_above_the_level_in_the_zone_and_a_cell_above_it_in_the_plain_are_no_be
 fn another_lakes_zone_the_spill_cell_the_sea_and_a_cell_of_no_tile_stop_the_flood() {
     // another lake's zone across the plain (H1 block 10..11 x 4..6: cells 80..88)
     let s = Scene {
-        zone: Box::new(|hi, hj| if (4..6).contains(&hi) && (4..6).contains(&hj) { Some(7) } else if hi == 10 && (4..6).contains(&hj) { Some(9) } else { None }),
+        zone: Box::new(|hi, hj| {
+            if (4..6).contains(&hi) && (4..6).contains(&hj) {
+                Some(7)
+            } else if hi == 10 && (4..6).contains(&hj) {
+                Some(9)
+            } else {
+                None
+            }
+        }),
         ..plain()
     };
     let b = beds(&s, &seeds_of(&s));
@@ -97,7 +110,10 @@ fn another_lakes_zone_the_spill_cell_the_sea_and_a_cell_of_no_tile_stop_the_floo
         ..plain()
     };
     let b = beds(&s, &seeds_of(&s));
-    assert!(b.contains_key(&(63, 36)) && !b.contains_key(&(64, 36)) && !b.contains_key(&(71, 36)), "the H1 cell of the spill is not walked");
+    assert!(
+        b.contains_key(&(63, 36)) && !b.contains_key(&(64, 36)) && !b.contains_key(&(71, 36)),
+        "the H1 cell of the spill is not walked"
+    );
     assert!(!b.contains_key(&(100, 40)), "so nothing beyond it is reached");
     // cells with base at the sea
     let s = Scene { sea: Box::new(|i, _| i >= 150), ..plain() };
@@ -105,7 +121,9 @@ fn another_lakes_zone_the_spill_cell_the_sea_and_a_cell_of_no_tile_stop_the_floo
     assert!(b.contains_key(&(149, 40)) && !b.contains_key(&(150, 40)), "a cell whose base is at or under the sea is no bed");
     // a cell of no baked tile
     let s = Scene {
-        height: Box::new(|i, j| if i >= 200 { None } else { Some(if (32..48).contains(&j) && (32..300).contains(&i) { 95.0 } else { 130.0 }) }),
+        height: Box::new(
+            |i, j| if i >= 200 { None } else { Some(if (32..48).contains(&j) && (32..300).contains(&i) { 95.0 } else { 130.0 }) },
+        ),
         ..plain()
     };
     let b = beds(&s, &seeds_of(&s));
@@ -116,17 +134,22 @@ fn another_lakes_zone_the_spill_cell_the_sea_and_a_cell_of_no_tile_stop_the_floo
 #[test]
 fn a_corner_join_counts_and_two_beds_that_reach_a_cell_give_it_to_the_lower_id() {
     // a diagonal corridor one cell wide from the zone's corner
-    let s = Scene {
-        height: Box::new(|i, j| Some(if i >= 48 && j >= 48 && i - j == 0 && i < 100 { 95.0 } else { 130.0 })),
-        ..plain()
-    };
+    let s = Scene { height: Box::new(|i, j| Some(if i >= 48 && j >= 48 && i - j == 0 && i < 100 { 95.0 } else { 130.0 })), ..plain() };
     let seeds = vec![((47, 47), 7u64)];
     let b = beds(&s, &seeds);
     assert!(b.contains_key(&(48, 48)) && b.contains_key(&(99, 99)), "8 neighbours: the corner join passes");
     // two lakes whose zones flank the same plain: lake 3 on the west, lake 5 on the east, one level
     let s = Scene {
         height: Box::new(|i, j| Some(if (32..48).contains(&j) && (32..240).contains(&i) { 95.0 } else { 130.0 })),
-        zone: Box::new(|hi, hj| if (4..6).contains(&hi) && (4..6).contains(&hj) { Some(5) } else if (28..30).contains(&hi) && (4..6).contains(&hj) { Some(3) } else { None }),
+        zone: Box::new(|hi, hj| {
+            if (4..6).contains(&hi) && (4..6).contains(&hj) {
+                Some(5)
+            } else if (28..30).contains(&hi) && (4..6).contains(&hj) {
+                Some(3)
+            } else {
+                None
+            }
+        }),
         spill: None,
         sea: Box::new(|_, _| false),
     };
@@ -145,7 +168,8 @@ fn a_bed_cell_is_wet_and_bowl_with_its_lakes_label_in_a_window_and_the_pockets_c
     let s = plain();
     let b = beds(&s, &seeds_of(&s));
     let zl: Vec<f64> = (0..W * W).map(|k| (s.height)(origin.0 + (k % W) as i64, origin.1 + (k / W) as i64).unwrap_or(f64::NAN)).collect();
-    let bed_win: Vec<u64> = (0..W * W).map(|k| b.get(&(origin.0 + (k % W) as i64, origin.1 + (k / W) as i64)).copied().unwrap_or(NO_LAKE)).collect();
+    let bed_win: Vec<u64> =
+        (0..W * W).map(|k| b.get(&(origin.0 + (k % W) as i64, origin.1 + (k / W) as i64)).copied().unwrap_or(NO_LAKE)).collect();
     let status = |i: i64, j: i64| if (4..6).contains(&i) && (4..6).contains(&j) { Status::Water(7) } else { Status::Dry };
     let level = |_: u64| LEVEL;
     let win = Window { zl: &zl, w: W, origin, ratio: RATIO };

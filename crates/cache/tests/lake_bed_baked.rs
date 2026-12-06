@@ -120,14 +120,22 @@ fn the_water_covers_the_low_ground_that_joins_the_zone_and_no_floor_lifts_it_in_
     assert!(wet4 > 20 * zone_cells, "four tiles: {wet4} wet cells, one tile {wet1}");
     for k in 0..512 * 512 {
         if on4[k] != NO_LAKE {
-            assert!(core_on4[k].is_finite() && f64::from(core_on4[k]) + 400.0 < 450.0, "a wet cell of four tiles stands under the level: cell {k} change {}", core_on4[k]);
+            assert!(
+                core_on4[k].is_finite() && f64::from(core_on4[k]) + 400.0 < 450.0,
+                "a wet cell of four tiles stands under the level: cell {k} change {}",
+                core_on4[k]
+            );
         }
     }
-    let bed_cells: Vec<usize> = (0..512 * 512).filter(|&k| on1[k] != NO_LAKE && !{
-        let (x, y) = (k % 512, k / 512);
-        (224..272).contains(&x) && (224..272).contains(&y)
-    })
-    .collect();
+    let bed_cells: Vec<usize> = (0..512 * 512)
+        .filter(|&k| {
+            on1[k] != NO_LAKE
+                && !{
+                    let (x, y) = (k % 512, k / 512);
+                    (224..272).contains(&x) && (224..272).contains(&y)
+                }
+        })
+        .collect();
     assert!(bed_cells.len() > 10_000, "cells beyond the zone: {}", bed_cells.len());
     for &k in &bed_cells {
         assert_eq!(core_on1[k].to_bits(), core_off1[k].to_bits(), "bed cell {k} is K7's own value with the floors on");
@@ -154,6 +162,10 @@ fn the_bed_is_the_same_on_one_thread_and_on_four() {
     let (a, core_a) = read_h("lake-bed-t1", true, 256, 1, true);
     let (b, core_b) = read_h("lake-bed-t4", true, 256, 4, true);
     assert_eq!(a, b, "one thread and four give the same labels");
-    assert_eq!(core_a.iter().map(|c| c.to_bits()).collect::<Vec<_>>(), core_b.iter().map(|c| c.to_bits()).collect::<Vec<_>>(), "and the same cores");
+    assert_eq!(
+        core_a.iter().map(|c| c.to_bits()).collect::<Vec<_>>(),
+        core_b.iter().map(|c| c.to_bits()).collect::<Vec<_>>(),
+        "and the same cores"
+    );
     assert!(a.iter().filter(|&&l| l != NO_LAKE).count() > 20 * 48 * 48, "a bed far past the zone");
 }

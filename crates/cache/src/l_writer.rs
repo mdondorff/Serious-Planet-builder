@@ -767,7 +767,9 @@ fn mask_stage(b: &LBake, id: PassTile, k: &KTile, cores: &Cores, beds: &Beds) ->
     let bed_win: Vec<u64> = if beds.is_empty() {
         Vec::new()
     } else {
-        let v: Vec<u64> = (0..w * w).map(|c| beds.get(&(id.face.0, i0 + (c % w) as i64, j0 + (c / w) as i64)).copied().unwrap_or(water_mask::NO_LAKE)).collect();
+        let v: Vec<u64> = (0..w * w)
+            .map(|c| beds.get(&(id.face.0, i0 + (c % w) as i64, j0 + (c / w) as i64)).copied().unwrap_or(water_mask::NO_LAKE))
+            .collect();
         if v.iter().all(|&l| l == water_mask::NO_LAKE) {
             Vec::new()
         } else {

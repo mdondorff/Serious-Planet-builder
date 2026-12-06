@@ -53,7 +53,8 @@ fn a_nodes_mask_reads_each_sample_at_its_nearest_cell_of_the_lake_grid() {
         }
     }
     // the next tile (4, 0), cells 32..40: its first samples (x = 31.5, 32.5) reach the wet cells 30 and 31, the third (33.5) does not (REND-072: 2 cells)
-    let next = node_lake_mask(&lakes, TileId::new(Face(2), 3, 4, 0).unwrap(), 8, body).unwrap().expect("the dilation reaches into the next tile");
+    let next =
+        node_lake_mask(&lakes, TileId::new(Face(2), 3, 4, 0).unwrap(), 8, body).unwrap().expect("the dilation reaches into the next tile");
     for b in 0..9 {
         for a in 0..9 {
             assert_eq!(next[b * 9 + a], if a < 2 { 255 } else { 0 }, "dilated sample ({a}, {b})");
@@ -637,7 +638,11 @@ impl LakeMaskSource for Island {
     }
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
         let island = (self.lo..self.hi).contains(&i) && (self.lo..self.hi).contains(&j);
-        Ok((face == Face(2) && (0..64).contains(&i) && (0..64).contains(&j) && !island).then_some(LakeCell { face: Face(2), index: 3, level_m: 100.0 }))
+        Ok((face == Face(2) && (0..64).contains(&i) && (0..64).contains(&j) && !island).then_some(LakeCell {
+            face: Face(2),
+            index: 3,
+            level_m: 100.0,
+        }))
     }
 }
 
@@ -675,7 +680,11 @@ fn the_dilation_never_gives_one_lake_a_sample_that_lies_on_another_lakes_cells_a
         // samples at x = 23.5..31.5 read the nearest cells 24..32: lake 3 owns 24..29, lake 4 owns 31 and 32
         assert!(!(in_a && in_b), "sample {s} (cell {nearest}) is in one lake's mask only");
         assert_eq!(in_b, nearest >= 31, "lake 4's samples: sample {s}, nearest cell {nearest}");
-        assert_eq!(in_a, nearest < 31, "lake 3's samples: sample {s}, nearest cell {nearest}: its own cells and the dry cell 30, never lake 4's cells");
+        assert_eq!(
+            in_a,
+            nearest < 31,
+            "lake 3's samples: sample {s}, nearest cell {nearest}: its own cells and the dry cell 30, never lake 4's cells"
+        );
     }
     // A node with samples half a cell apart (level 10: 32 cells over 16 lake cells): a one-cell lake at cell 8 reaches the samples whose nearest cell is within 2 of it.
     let narrow = Strip { cells: 1 << 14, lo: 8, hi: 9 };
