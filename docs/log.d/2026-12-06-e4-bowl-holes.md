@@ -1,1 +1,0 @@
-- 2026-12-06 e4-bowl-holes: GEN-209 a cell under the level that joins a lake's water (8-conn flood, 64 steps) or lies in a pocket its bowl closes round is bowl; GEN-210 K7 sea floor (land stays above the sea outside the zones); `RIM_FLOORS_VERSION` 3 (S-Erosion-8 E4).

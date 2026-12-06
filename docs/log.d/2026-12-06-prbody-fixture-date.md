@@ -1,1 +1,0 @@
-- 2026-12-06 Fixed `xtask` `prbody::tests` UTC date-rollover failure (`sprint-good.md` `Closes by: 2026-12-05` became overdue on `2026-12-06`, causing the multi-line `plan --pr` error filter to drop firewall assertions) by shifting the temp test fixture year to `2099-`.

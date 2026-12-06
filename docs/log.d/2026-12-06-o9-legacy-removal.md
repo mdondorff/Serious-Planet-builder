@@ -1,1 +1,0 @@
-- 2026-12-06 S-Erosion-8 E3 part 2 (explorer): the legacy erosion chain is removed (layer_channels, layer_fill, layer_fillpass, layer_manifest, bake_pass1, bake_layer, k_calib, `bake pass1|layer`, the viewer's legacy store branch); the one bake path is the region bake (ADR 0135).
