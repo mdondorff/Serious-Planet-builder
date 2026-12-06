@@ -711,8 +711,9 @@ pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body
     Ok(any.then_some(codes))
 }
 
-/// The probes a sample makes along each axis of its footprint at most (REND-069): a node of 32 cells whose samples are 8 or more cells apart looks at 64 cells of each footprint.
-pub const MASK_PROBES: usize = 8;
+/// The probes a sample makes along each axis of its footprint at most (REND-069, REND-072): a footprint (the sample spacing plus the dilation on both sides) of up to 12 cells is read cell by cell, as one of up to 8 cells was before the
+/// dilation, so no feature a cell wide is missed where it was found; a node whose samples are 8 or more cells apart looks at 144 cells of each footprint.
+pub const MASK_PROBES: usize = 12;
 
 /// The cells a lake node's mask reaches beyond a sample's spacing square on every side (REND-072, owner 2026-12-06: the lake mask dilated for the render only): a sample is wet when a cell within this many cells of the
 /// square holds the lake, so the water pass's depth test cuts a shore and an island at the surface and not at the mask's cell edge. The water halo and the CPU water field do not read this mask. The size is the peninsula
