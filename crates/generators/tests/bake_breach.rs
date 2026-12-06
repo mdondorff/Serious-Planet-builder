@@ -6,7 +6,7 @@
 use planet_generators::bake::breach::{breach_basins, PreBreach};
 use planet_generators::bake::carve::{carve, CarveParams};
 use planet_generators::bake::flood::priority_flood_ungraded;
-use planet_generators::bake::round::{solve_rounds, solve_rounds_memo, Drivers, RoundCache};
+use planet_generators::bake::round::{solve_rounds_memo, solve_rounds_uniform, Drivers, RoundCache};
 use planet_generators::bake::route::{jitter, RoundRules};
 use planet_generators::bake::Grid;
 
@@ -154,7 +154,7 @@ fn the_breach_is_the_same_bits_in_the_carve_the_round_solver_on_any_thread_count
     assert!(want.iter().zip(&plain).any(|(a, b)| a.to_bits() != b.to_bits()), "the pass moves the result");
     for threads in [1usize, 3, 8] {
         let mut got = z0.clone();
-        solve_rounds(&g, &mut got, &outlet, &p, 4, &threads, 3);
+        solve_rounds_uniform(&g, &mut got, &outlet, &p, 4, &threads, 3);
         assert!(got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()), "G-ROUND with the breach: {threads} threads");
     }
     for tile in [16usize, 24] {
@@ -211,7 +211,7 @@ fn a_cell_breached_by_several_donors_in_one_round_is_lowered_by_at_most_the_cap(
     assert!(z[at(3, 2)] >= 500.0 - 1e-6, "the sill was lowered from 1000 m by {} m, over the cap of 500 m", 1000.0 - z[at(3, 2)]);
     assert!(z[at(3, 2)] < 1000.0, "and it was breached");
     let mut r = z0.clone();
-    solve_rounds(&g, &mut r, &outlet, &p, 1, &1usize, 3);
+    solve_rounds_uniform(&g, &mut r, &outlet, &p, 1, &1usize, 3);
     assert!(r.iter().zip(&z).all(|(a, b)| a.to_bits() == b.to_bits()), "the round solver applies the same cap");
 }
 

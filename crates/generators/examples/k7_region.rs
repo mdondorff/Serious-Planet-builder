@@ -13,7 +13,7 @@ use planet_generators::bake::hydro::{hydrology, HydroParams};
 use planet_generators::bake::inputs::BakeInputs;
 use planet_generators::bake::k7::{k7_tile, surface_gate, Channel, K7Params, K7Result, RegionField};
 use planet_generators::bake::metric::Metric;
-use planet_generators::bake::round::solve_rounds;
+use planet_generators::bake::round::solve_rounds_uniform;
 use planet_generators::bake::route::{route_rules, RoundRules, NONE};
 use planet_generators::bake::tile::{TileGrid, TileId};
 use planet_generators::bake::Grid;
@@ -137,7 +137,7 @@ fn main() {
     };
     let stream = spec_r.stream();
     let mut zs = zb.clone();
-    solve_rounds(&grid, &mut zs, &outlet, &p, 4, &threads, stream);
+    solve_rounds_uniform(&grid, &mut zs, &outlet, &p, 4, &threads, stream);
     println!("regional window {rw} x {rh} cells solved from the C1 read of the lattice ({:.1} s)", t0.elapsed().as_secs_f64());
     let change: Vec<f32> = zs.iter().zip(&zb).map(|(s, b)| (s - b) as f32).collect();
     let regional_field = RegionField::new(face, REGIONAL, (ri0 as i64, rj0 as i64), rw, rh, change);

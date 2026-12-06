@@ -1,6 +1,6 @@
 //! The world's rounding precision (GEN-175, GEN-166's limit): a per-world flood epsilon, fixed from the world's definition.
 //!
-//! The rounds store heights as f32 as they are (metres above the sea level, which is 0 in the carve's frame), so the f32 spacing is finest at the coasts, outlets, lakes and the K7 floor, where
+//! The rounds store heights as f32 as they are (metres in the base's datum, which is the sea level 0 unless the world sets another), so the f32 spacing is finest at the datum (the coasts, outlets, lakes and the K7 floor of the default sea), where
 //! the physics lives, and coarsest at the summits. The flood's epsilon must exceed the spacing at the largest `R = max |h|` over the world, or carved epsilon chains collapse to equal heights
 //! near the summits: `epsilon_w = max(epsilon_profile, SPACING_FACTOR x spacing(R) x (1 + TIE_MARGIN))`. Only when `epsilon_w` would exceed the named `epsilon_max` do the rounds run in f64.
 //! The choice depends on the world's definition only (CON-30): never on a window, a tile or the heights found there. The bounds passed in must hold every height a round can produce

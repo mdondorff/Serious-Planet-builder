@@ -703,7 +703,7 @@ pub fn stages() -> Vec<StageDef> {
             title: "K5 Regional Catchment Rounds",
             k_label: "K5",
             scope: StageScope::Region,
-            summary: "Catchment-parallel round solver (`round::solve_rounds`) with graded flats (`GEN-173`), f32/f64 precision (`GEN-175`), and memo cache (`GEN-153`).",
+            summary: "Catchment-parallel round solver (`round::solve_rounds_uniform`) with graded flats (`GEN-173`), f32/f64 precision (`GEN-175`), and memo cache (`GEN-153`).",
             reads: &["k5-landmass-and-window-cut", "lithology", "tectonic-uplift", "orographic-climate"],
             outputs: &["Regional f32 surface S0", "stage probe: round/{z, area (log10 m2)}"],
             version_pins: &["bake_kernel", "bake_preview"],

@@ -2910,7 +2910,7 @@ Detail: The measured effect of the profile on the production path was worse than
 - **THEN** the first is drained by the two rim cells west of its floor and no closed basin is left, and the second is not touched
 
 ### Requirement: GEN-175 Per-world epsilon of the f32 rounds
-The f32 rounds (GEN-166) SHALL store the heights as they are, in metres above the sea level of the carve's frame (0), so the f32 spacing is finest at the coasts, outlets, lakes and the K7 floor. The flood epsilon of the world SHALL be `epsilon_w = max(epsilon_profile, k x s(R) x (1 + m))` with `s(R)` the gap from `R` to the next f32 above it (infinite when `R` does not fit an f32), `R = max |h|` over the world's height bounds, `k = 1` and `m` a relative margin of 2^-20 above the f64 rounding of a height, fixed from the world's definition (never per window or tile, CON-30).
+The f32 rounds (GEN-166) SHALL store the heights as they are, in metres above the datum of the base (the sea level 0 by default), so the f32 spacing is finest at the datum (the default sea's coasts, outlets, lakes, K7 floor). The flood epsilon of the world SHALL be `epsilon_w = max(epsilon_profile, k x s(R) x (1 + m))` with `s(R)` the gap from `R` to the next f32 above it (infinite when `R` does not fit an f32), `R = max |h|` over the world's height bounds, `k = 1` and `m` a relative margin of 2^-20 above the f64 rounding of a height, fixed from the world's definition (never per window or tile, CON-30).
 
 Verify: A
 Status: active
@@ -2985,7 +2985,7 @@ Evidence (non-normative):
 
 #### Scenario: B's region front
 - **WHEN** the region front runs on faces of 64 and 2,048 cells a face edge with a climate that varies over the region, at 1 and 3 threads
-- **THEN** the solved surface (against the resident rounds on one thread), the hydrology's counts, the lakes, the channel graph and the segment ids equal the resident pipeline's (`solve_rounds`, `route_rules`, `priority_flood_with`, `hydrology`)
+- **THEN** the solved surface (against the resident rounds on one thread), the hydrology's counts, the lakes, the channel graph and the segment ids equal the resident pipeline's (`solve_rounds_uniform`, `route_rules`, `priority_flood_with`, `hydrology`)
 
 ### Requirement: GEN-193 A region bake has no rivers unless asked for
 A region bake that is not told otherwise SHALL bake with rivers off (`RIVERS_DEFAULT` is false): `bake-region`, `bake_entry` and the editor's ready check take the mode `--rivers on|off` names, off when absent. A regions file names no mode, so its boxes take the default. `--rivers on` SHALL stay a bake of the identity and bytes it had before the flag (GEN-177). No store format changes.
@@ -3020,3 +3020,20 @@ Detail:
 - **WHEN** an area, a runoff or a depth is coded and decoded
 - **THEN** the codes are monotone, an octave of area is six steps, 3,000 mm a year is 255, a not finite value is 0, and the round trip is within half a step
 
+### Requirement: GEN-212 The region bake reads its body, sea level and height bounds from its spec
+The region bake SHALL take the body's id, the sea level and the height bounds from its spec (`body`, `sea_level_m`, `height_bounds`), and its base from the seed's class inputs.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-06 (S-Erosion-8 E3 part 1, the K1-K8 wiring audit), GEN-175, GEN-177, ADR 0108
+Detail:
+- the body's id is the word of H1's identities (`HydroParams::earth_of_body`); the planet's is 0 and the only body baked: the commit spec records no body and the readers of the basin table and the channel graph rebuild their key with body 0, so another body is refused (`RegionSpec::check`) until the commit spec carries it (an owner question, CON-10);
+- the sea level is that of the outlets of the rounds and of H1, of the rounds' carve (`region_carve_params`), of the land tests and of K7; the default is 0 m;
+- the entry takes the body and the sea from the definition (`RegionSpec::of_definition`); the height bounds are the Earth preset's (`EARTH_HEIGHT_BOUNDS`) until a definition names others, in metres above the datum of the base;
+- the sea level is in K7's tile key and in the commit spec; in the basin table's and the graph's keys it is only through the definition's hash in `inputs_id` (named, not changed);
+- the base is the seed's class inputs sampled on the layout's lattice; the definition's other nodes and its authored items enter the identity and change no value of the base;
+- the default (planet, 0 m, Earth bounds) bakes the bytes it baked before these were fields; a commit baked from a definition with a sea other than 0 before this change read the sea as 0 and reads `ready` until rebaked.
+
+#### Scenario: Another sea
+- **WHEN** a region is baked with the sea at 150 m
+- **THEN** the rounds' carve, K7 and the commit spec carry 150 m, the commit differs, and a region on another body is refused naming the commit spec

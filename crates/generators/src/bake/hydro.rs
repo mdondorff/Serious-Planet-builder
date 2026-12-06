@@ -40,9 +40,19 @@ pub struct HydroParams {
     pub body: u64,
 }
 
+impl HydroParams {
+    /// The Earth preset of H1 (ADR 0108): the initiation area, the basin depth and size limits that A3 sections 5.2 and 5.3 set for Earth's regional grid. `body` is 0, the planet's body id; a region bake names its body (`RegionSpec::body`).
+    pub const EARTH: HydroParams = HydroParams { initiation_m2: 75.0e6, pit_min_m: 0.5, min_cells: 4, min_depth_m: 2.0, body: 0 };
+
+    /// The Earth preset for the body `body`: the same laws and limits, the body's word in every identity.
+    pub const fn earth_of_body(body: u64) -> HydroParams {
+        HydroParams { body, ..HydroParams::EARTH }
+    }
+}
+
 impl Default for HydroParams {
     fn default() -> HydroParams {
-        HydroParams { initiation_m2: 75.0e6, pit_min_m: 0.5, min_cells: 4, min_depth_m: 2.0, body: 0 }
+        HydroParams::EARTH
     }
 }
 

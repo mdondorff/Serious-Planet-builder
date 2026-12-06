@@ -8,7 +8,7 @@ use planet_generators::bake::carve::{carve, CarveParams};
 use planet_generators::bake::face::FaceSpec;
 use planet_generators::bake::inputs::BakeInputs;
 use planet_generators::bake::partition::{partitioned_route, PartCache};
-use planet_generators::bake::round::{cut_in, solve_rounds};
+use planet_generators::bake::round::{cut_in, solve_rounds_uniform};
 use planet_generators::bake::route::{route_rules, RoundRules, NONE};
 use planet_generators::bake::Grid;
 use std::time::Instant;
@@ -157,7 +157,7 @@ fn main() {
     let p = CarveParams { steps: 20, reroute_every: 5, round_rules: rules, ..CarveParams::default() };
     let mut z = z0.clone();
     let t = Instant::now();
-    let rep = solve_rounds(&grid, &mut z, &outlet, &p, 4, &threads, stream);
+    let rep = solve_rounds_uniform(&grid, &mut z, &outlet, &p, 4, &threads, stream);
     println!("round solver, {threads} threads: {:.1} s", t.elapsed().as_secs_f64());
     for (r, s) in rep.rounds.iter().enumerate() {
         println!(

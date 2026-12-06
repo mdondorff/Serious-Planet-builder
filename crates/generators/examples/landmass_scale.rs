@@ -10,7 +10,7 @@ use planet_generators::bake::face::FaceSpec;
 use planet_generators::bake::flood::priority_flood_with;
 use planet_generators::bake::hydro::{hydrology, HydroParams};
 use planet_generators::bake::inputs::BakeInputs;
-use planet_generators::bake::round::{solve_rounds, solve_rounds_memo, Drivers, RoundCache};
+use planet_generators::bake::round::{solve_rounds_memo, solve_rounds_uniform, Drivers, RoundCache};
 use planet_generators::bake::route::{route_rules, RoundRules};
 use planet_generators::bake::Grid;
 use planet_generators::runoff::{discharge_weight, pet_mm, runoff_mm};
@@ -1012,7 +1012,7 @@ fn main() {
         );
         if mode == "both" {
             let t = Instant::now();
-            let _ = solve_rounds(&grid, &mut z, &outlet, &p, 4, &threads, seed);
+            let _ = solve_rounds_uniform(&grid, &mut z, &outlet, &p, 4, &threads, seed);
             println!("resident rounds: {:.1} s", t.elapsed().as_secs_f64());
             let differ = z.iter().zip(&zp).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
             println!("cells whose height differs, partitioned against resident: {differ}");
@@ -1020,7 +1020,7 @@ fn main() {
         }
         rep
     } else {
-        let rep = solve_rounds(&grid, &mut z, &outlet, &p, 4, &threads, seed);
+        let rep = solve_rounds_uniform(&grid, &mut z, &outlet, &p, 4, &threads, seed);
         println!("4 rounds, {threads} threads: {:.1} s", t.elapsed().as_secs_f64());
         rep
     };
@@ -1060,7 +1060,7 @@ fn main() {
             let mut zr = if r == 4 { z.clone() } else { z_start.clone() };
             if r < 4 {
                 let pr = CarveParams { steps: 5 * r, ..p };
-                solve_rounds(&grid, &mut zr, &outlet, &pr, r, &threads, seed);
+                solve_rounds_uniform(&grid, &mut zr, &outlet, &pr, r, &threads, seed);
             }
             let mut work = zr.clone();
             let b = catchment_balance(&grid, &mut work, &prev, &q);
@@ -1378,7 +1378,7 @@ face_cells {n}
             w("heights_r0.f32", f32s(&z_start));
             for r in 1..4usize {
                 let mut zr = z_start.clone();
-                solve_rounds(&grid, &mut zr, &outlet, &CarveParams { steps: 5 * r, ..p }, r, &threads, seed);
+                solve_rounds_uniform(&grid, &mut zr, &outlet, &CarveParams { steps: 5 * r, ..p }, r, &threads, seed);
                 w(&format!("heights_r{r}.f32"), f32s(&zr));
             }
             w("receiver.u32", routing.receiver.iter().flat_map(|x| x.to_le_bytes()).collect());

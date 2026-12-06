@@ -282,7 +282,7 @@ fn depth_under_fill(grid: &Grid, z: &[f64], outlet: &[bool]) -> (f64, usize) {
 fn rounds_from(grid: &Grid, z0: &[f64], outlet: &[bool], rounds: usize) -> Vec<f64> {
     let mut z = z0.to_vec();
     let p = CarveParams { steps: 5 * rounds, reroute_every: 5, round_rules: RoundRules::ROUND, ..CarveParams::default() };
-    planet_generators::bake::round::solve_rounds(grid, &mut z, outlet, &p, rounds, &1usize, 15);
+    planet_generators::bake::round::solve_rounds_uniform(grid, &mut z, outlet, &p, rounds, &1usize, 15);
     z
 }
 
@@ -355,7 +355,7 @@ fn a_window_cut_outlet_gives_the_breach_no_floor_and_a_basin_rim_keeps_it() {
     let base = CarveParams { steps: 5, reroute_every: 5, round_rules: RoundRules::ROUND, ..CarveParams::default() };
     let run = |window_cut: bool| {
         let mut z = z0.clone();
-        planet_generators::bake::round::solve_rounds(&grid, &mut z, &outlet, &CarveParams { window_cut, ..base }, 1, &1usize, 15);
+        planet_generators::bake::round::solve_rounds_uniform(&grid, &mut z, &outlet, &CarveParams { window_cut, ..base }, 1, &1usize, 15);
         z
     };
     let (rim_kept, cut_open) = (cut_below_the_rim(&grid, &run(false), &outlet), cut_below_the_rim(&grid, &run(true), &outlet));
@@ -384,7 +384,7 @@ fn a_region_bounded_by_the_sea_has_no_window_cut_outlet_and_the_flag_changes_no_
     let run = |window_cut: bool| {
         let mut z = z0.clone();
         let p = CarveParams { steps: 15, reroute_every: 5, round_rules: RoundRules::ROUND, window_cut, ..CarveParams::default() };
-        planet_generators::bake::round::solve_rounds(&grid, &mut z, &outlet, &p, 3, &1usize, 15);
+        planet_generators::bake::round::solve_rounds_uniform(&grid, &mut z, &outlet, &p, 3, &1usize, 15);
         z.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
     };
     assert_eq!(run(false), run(true), "no window-cut outlet: the flag moves no bit");
@@ -443,7 +443,7 @@ fn catchment_key_holds_every_parameter_the_round_reads() {
 #[test]
 fn the_catchment_key_is_the_members_in_the_routing_order_and_another_order_does_not_match() {
     use planet_generators::bake::carve::CarveParams;
-    use planet_generators::bake::round::{catchment_key, cut_in, gather, CatchmentInputs};
+    use planet_generators::bake::round::{catchment_key, cut_in, gather_uniform, CatchmentInputs};
     let z = terrain(5, true);
     let g = Grid::new(N, N, 1000.0);
     let outlet = g.outlets(&z, 0.0);
@@ -458,11 +458,11 @@ fn the_catchment_key_is_the_members_in_the_routing_order_and_another_order_does_
     let root = catchment_roots(&r.receiver, &r.order);
     let in_order: Vec<u32> = r.order.iter().copied().filter(|&c| root[c as usize] == root[cells[0] as usize]).collect();
     assert_eq!(cells, in_order, "the members of a catchment are in the order of `Routing.order`");
-    let inp = gather(&g, &z, &outlet, &r, &cuts, &taper, &p, k);
+    let inp = gather_uniform(&g, &z, &outlet, &r, &cuts, &taper, &p, k);
     let key = catchment_key(&g, &cells, &inp, &p);
     assert_eq!(
         key,
-        catchment_key(&g, &cells, &gather(&g, &z, &outlet, &r, &cuts, &taper, &p, k), &p),
+        catchment_key(&g, &cells, &gather_uniform(&g, &z, &outlet, &r, &cuts, &taper, &p, k), &p),
         "the same members in the same order: the same key"
     );
     // (b) the same members and the same data in another order (two members past the outlet swapped; the receivers are positions, so they are re-pointed): not a key match.

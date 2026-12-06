@@ -119,6 +119,8 @@ fn main() {
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
         rivers: true,
+        body: planet_cache::region_bake::BODY_PLANET,
+        sea_level_m: planet_cache::region_bake::DEFAULT_SEA_LEVEL_M,
         k5_drivers: false,
         holes: true,
     };

@@ -121,7 +121,7 @@ pub fn cut_in(grid: Option<&Grid>, r: &Routing) -> Catchments {
 
 /// The inputs of catchment `k` read from the region's state, without drivers (`p` gives the uniform uplift of a step).
 #[allow(clippy::too_many_arguments)]
-pub fn gather(
+pub fn gather_uniform(
     grid: &Grid,
     z: &[f64],
     outlet: &[bool],
@@ -232,11 +232,19 @@ fn check(grid: &Grid, z: &[f64], p: &CarveParams, rounds: usize, drivers: &Drive
 /// from its inputs on `par` (the largest first; CON-04). Equal to `carve` with the same `p`, bit for bit. The taper of the uplift is taken from the heights at the start of the call:
 /// one call is one carve. Not for a layered rock.
 #[allow(clippy::too_many_arguments)]
-pub fn solve_rounds(grid: &Grid, z: &mut [f64], outlet: &[bool], p: &CarveParams, rounds: usize, par: &dyn Par, seed: u64) -> RoundReport {
+pub fn solve_rounds_uniform(
+    grid: &Grid,
+    z: &mut [f64],
+    outlet: &[bool],
+    p: &CarveParams,
+    rounds: usize,
+    par: &dyn Par,
+    seed: u64,
+) -> RoundReport {
     solve_rounds_with(grid, z, outlet, p, rounds, par, seed, &Drivers::default())
 }
 
-/// [`solve_rounds`] with drivers: equal to `carve_rock` with the class factor `k_scale`, a rock with `uplift` and `runoff` and no layers.
+/// [`solve_rounds_uniform`] with drivers: equal to `carve_rock` with the class factor `k_scale`, a rock with `uplift` and `runoff` and no layers.
 #[allow(clippy::too_many_arguments)]
 pub fn solve_rounds_with(
     grid: &Grid,

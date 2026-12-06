@@ -3,7 +3,7 @@
 
 use planet_generators::bake::carve::CarveParams;
 use planet_generators::bake::probe::{self, SheetProbe};
-use planet_generators::bake::round::solve_rounds;
+use planet_generators::bake::round::solve_rounds_uniform;
 use planet_generators::bake::route::RoundRules;
 use planet_generators::bake::sediment::sediment_pass;
 use planet_generators::bake::tile::Pass2Params;
@@ -58,7 +58,7 @@ fn landmass() -> (Grid, Vec<f64>, Vec<bool>) {
 fn run(g: &Grid, z0: &[f64], outlet: &[bool]) -> (Vec<u64>, String, String) {
     let rounds = CarveParams { steps: 10, reroute_every: 5, round_rules: RoundRules::ROUND, ..CarveParams::default() };
     let mut z = z0.to_vec();
-    let report = solve_rounds(g, &mut z, outlet, &rounds, 2, &3usize, 5);
+    let report = solve_rounds_uniform(g, &mut z, outlet, &rounds, 2, &3usize, 5);
     let start = z.clone();
     let mut q = Pass2Params::standard(5, 0.0);
     q.carve.breach_max_m = CarveParams::default().breach_max_m;

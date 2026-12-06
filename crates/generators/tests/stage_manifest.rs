@@ -7,7 +7,7 @@ use planet_generators::bake::carve::CarveParams;
 use planet_generators::bake::flood::priority_flood_with;
 use planet_generators::bake::hydro::{hydrology, Hydro, HydroParams};
 use planet_generators::bake::probe::{self, FieldData, FieldKind, SheetProbe, Stage, StageView};
-use planet_generators::bake::round::solve_rounds;
+use planet_generators::bake::round::solve_rounds_uniform;
 use planet_generators::bake::route::{route_rules, RoundRules};
 use planet_generators::bake::sediment::{outlets, pit_cells, sediment_pass, PitCells, SedimentReport};
 use planet_generators::bake::tile::Pass2Params;
@@ -110,7 +110,7 @@ fn run(dir: &std::path::Path) -> Run {
     let outlet: Vec<bool> = z0.iter().map(|&h| h <= 0.0).collect();
     let rounds = CarveParams { steps: 10, reroute_every: 5, round_rules: RoundRules::ROUND, keep_pits: true, ..CarveParams::default() };
     let mut z = z0.clone();
-    solve_rounds(&g, &mut z, &outlet, &rounds, 2, &3usize, 5);
+    solve_rounds_uniform(&g, &mut z, &outlet, &rounds, 2, &3usize, 5);
     let z_rounds = z.clone();
 
     // H1 on the surface the rounds left.

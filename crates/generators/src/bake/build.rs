@@ -15,7 +15,7 @@ use super::hydro::{hydrology, verify_with_area, weighted_cell_area, Hydro, Hydro
 use super::lakes::{lake_records, river_pieces, Lakes};
 use super::precision::WorldPrecision;
 use super::probe;
-use super::round::{solve_rounds, RoundReport};
+use super::round::{solve_rounds_uniform, RoundReport};
 use super::route::{route_rules_filled, RoundRules};
 use super::sediment::{sediment_pass, SedimentReport};
 use super::tile::Pass2Params;
@@ -303,7 +303,7 @@ pub fn build_resident(
     mark("pre-carve surface spilled");
 
     // ---- the rounds, resident
-    let rounds = solve_rounds(grid, &mut z, outlet, &p.carve, p.rounds, &p.threads, p.seed);
+    let rounds = solve_rounds_uniform(grid, &mut z, outlet, &p.carve, p.rounds, &p.threads, p.seed);
     lap("rounds", &mut phases);
     mark("after the rounds");
     if let Some(w) = &p.precision {

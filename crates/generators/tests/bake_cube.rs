@@ -4,7 +4,7 @@
 use planet_generators::bake::carve::{carve, CarveParams};
 use planet_generators::bake::flood::priority_flood_with;
 use planet_generators::bake::partition::{partitioned_route, PartCache};
-use planet_generators::bake::round::solve_rounds;
+use planet_generators::bake::round::solve_rounds_uniform;
 use planet_generators::bake::route::{route_rules, RoundRules, NONE};
 use planet_generators::bake::{Grid, NEIGHBOURS};
 
@@ -92,7 +92,7 @@ fn the_partitioned_route_and_the_round_solver_run_on_the_cube() {
     carve(&g, &mut a, &outlet, &p, None, 5);
     for threads in [1usize, 4] {
         let mut b = z.clone();
-        solve_rounds(&g, &mut b, &outlet, &p, 2, &threads, 5);
+        solve_rounds_uniform(&g, &mut b, &outlet, &p, 2, &threads, 5);
         assert!(a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()), "G-ROUND on the cube ({threads} threads)");
     }
 }
@@ -133,7 +133,7 @@ fn a_landmass_of_the_cube_is_routed_alone_with_its_coast_as_outlets() {
     let mut a = z.clone();
     carve(&g, &mut a, &outlet, &p, None, 5);
     let mut b = z.clone();
-    solve_rounds(&g, &mut b, &outlet, &p, 2, &3usize, 5);
+    solve_rounds_uniform(&g, &mut b, &outlet, &p, 2, &3usize, 5);
     assert!((0..z.len()).all(|c| a[c].to_bits() == b[c].to_bits()), "G-ROUND on a masked cube");
 }
 

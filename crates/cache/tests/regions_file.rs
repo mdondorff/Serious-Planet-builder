@@ -377,3 +377,13 @@ fn a_command_that_names_no_rivers_bakes_without_them_and_prints_the_mode_only_wh
         "rivers on keeps its own identity"
     );
 }
+
+// spec: GEN-212, TEST-198
+#[test]
+fn the_height_bounds_of_a_region_spec_are_the_earth_presets() {
+    let l = RegionLayout::PRODUCTION;
+    let e = entry("r", 0, (60, 60, 61, 61));
+    let spec = e.region_spec(&l, 14, 6_371_000.0, 1, 9, true);
+    assert_eq!(spec.height_bounds, planet_cache::regions_file::EARTH_HEIGHT_BOUNDS);
+    assert_eq!((spec.body, spec.sea_level_m), (planet_cache::region_bake::BODY_PLANET, planet_cache::region_bake::DEFAULT_SEA_LEVEL_M));
+}

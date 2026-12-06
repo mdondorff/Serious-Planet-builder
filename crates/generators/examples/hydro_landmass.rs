@@ -9,7 +9,7 @@ use planet_generators::bake::face::FaceSpec;
 use planet_generators::bake::flood::priority_flood_with;
 use planet_generators::bake::hydro::{hydrology, verify, BasinClass, HydroParams};
 use planet_generators::bake::inputs::BakeInputs;
-use planet_generators::bake::round::solve_rounds;
+use planet_generators::bake::round::solve_rounds_uniform;
 use planet_generators::bake::route::{route_rules, RoundRules, NONE};
 use planet_generators::bake::Grid;
 use planet_generators::runoff::{discharge_weight, pet_mm, runoff_mm};
@@ -102,7 +102,7 @@ fn main() {
         let mut z = z0.clone();
         let (peak_before, _) = memory_mb();
         let t = Instant::now();
-        solve_rounds(&grid, &mut z, &outlet, &p, 4, &threads, stream);
+        solve_rounds_uniform(&grid, &mut z, &outlet, &p, 4, &threads, stream);
         println!("4 rounds, {threads} threads: {:.1} s", t.elapsed().as_secs_f64());
         let (peak, now) = memory_mb();
         println!("memory after the 4 rounds (heights copy z held): peak {peak:.0} MiB (before the rounds {peak_before:.0}), now {now:.0} MiB; cells {total}, bytes a cell at peak {:.0}", peak * 1048576.0 / total as f64);
