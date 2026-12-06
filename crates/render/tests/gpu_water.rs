@@ -1584,6 +1584,12 @@ fn a_dug_bay_floods_from_the_lake_through_the_edited_cells_and_a_raised_island_d
     let lost = unflooded.iter().zip(&before).filter(|(u, b)| **b && !**u).count();
     assert!(lost <= 40, "the water of the bake stays but for the cut's rim: {lost} px lost");
     assert!(
+        count(&unflooded) > count(&before) + 200,
+        "the dilation draws the rim of the bay (no dilation draws none): {} px against {}",
+        count(&unflooded),
+        count(&before)
+    );
+    assert!(
         count(&unflooded) < count(&before) + 800,
         "the baked water alone draws only the dilation's rim of the bay: {} px against {}",
         count(&unflooded),
