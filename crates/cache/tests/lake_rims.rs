@@ -58,6 +58,26 @@ fn a_lowered_rim_cell_fails_with_the_lake_id_and_the_depth_below_the_level() {
     assert!(e.contains("lake 7") && e.contains("3.50 m below") && e.contains("(20, 15)"), "{e}");
 }
 
+// spec: TEST-183, GEN-206, GEN-214
+#[test]
+fn a_dry_cell_in_another_lakes_bowl_is_no_rim_of_the_lake_beside_it_a_dry_cell_in_no_bowl_is() {
+    let (mut z, label) = lake_on_plain(7, 10, 10, 10, 8.0);
+    z[15 * W + 20] = 96.5; // the cell east of the water at row 15, 3.5 m under lake 7's level
+    // the cell is in lake 9's bowl (a dam cell between a cascade's two lakes): GEN-206 floors cells in no zone only
+    let mut bowl = vec![NO_LAKE; W * H];
+    bowl[15 * W + 20] = 9;
+    let g = RimGrid { bowl: &bowl, ..grid(&z, &label) };
+    let r = lake_rims(&g, &[plain_lake(7), plain_lake(9)], RIM_EPSILON_M);
+    assert!(r.violations.is_empty(), "{:?}", r.violations);
+    assert_eq!(r.rim_cells, 12 * 12 - 10 * 10 - 1, "the dam cell is not counted as lake 7's rim");
+    // in lake 7's own bowl, or in none, it is judged
+    bowl[15 * W + 20] = 7;
+    let r = lake_rims(&RimGrid { bowl: &bowl, ..grid(&z, &label) }, &[plain_lake(7)], RIM_EPSILON_M);
+    assert_eq!(r.violations.len(), 1, "a dry cell of the lake's own bowl is judged");
+    let r = lake_rims(&grid(&z, &label), &[plain_lake(7)], RIM_EPSILON_M);
+    assert_eq!(r.violations.len(), 1, "a cell in no bowl is judged");
+}
+
 // spec: TEST-183
 #[test]
 fn the_lowest_of_several_lowered_cells_is_the_one_reported() {

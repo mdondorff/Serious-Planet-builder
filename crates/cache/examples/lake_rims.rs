@@ -119,7 +119,7 @@ fn main() {
             entry.name, r.flat_rim_cells, r.flat_bowl_cells
         );
         // The holes of the lakes' bowls (GEN-209, TEST-199): cells under a lake's level joined to its water through cells under the level (a flood of the read's own) and in no bowl.
-        let holes = commit_holes(&lakes, &base, Face(entry.face), &tiles).unwrap_or_else(|e| fail(&format!("region {}: {e}", entry.name)));
+        let holes = commit_holes(&lakes, &base, Face(entry.face), &tiles, LOCAL_PER_REGIONAL as i64).unwrap_or_else(|e| fail(&format!("region {}: {e}", entry.name)));
         println!(
             "region {}: lake holes: {} cells in {} lakes ({} within the fill's reach, {} beyond it; {} joined through corners only); pockets under a level: {} closed in by one lake's bowl, {} in open ground",
             entry.name,
@@ -132,8 +132,8 @@ fn main() {
             holes.pockets_outside
         );
         println!(
-            "region {}: wet cells beside the sea's water at another level (a step in the water surface): {}; wet cells next to a cell of no baked tile (the region-edge limit of GEN-214): {}",
-            entry.name, holes.sea_step_cells, holes.edge_cells
+            "region {}: wet cells beside the sea's water at another level (a step in the water surface): {}; beside another lake's water more than 0.25 m apart in level: {}; next to a cell of no baked tile (the region-edge limit of GEN-214): {}",
+            entry.name, holes.sea_step_cells, holes.lake_step_cells, holes.edge_cells
         );
         for (id, n) in &holes.by_lake {
             let first = holes.first.iter().find(|f| f.0 == *id).map_or(String::new(), |f| format!(", the first at {:?}", f.1));

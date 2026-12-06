@@ -1,6 +1,7 @@
 //! TEST-203 (tier B): the bed of a lake on a baked commit (GEN-214). The writer's fixture lake (`lake_holes_baked`'s zone on a 512-cell face of 64 x 64 H1 cells) over a surface that lies under the level on one side of a
-//! ridge and above it on the other: the water covers the whole low ground that joins the zone, past the zone's edge and past 64 cells, and no floor raises it. The commit is baked with and without the floors, in one
-//! tile and in four, and read back: the same water in every one, bit for bit, because the bed is a function of the stored pre-floor surface of the cell set and a floor never touches a bed cell.
+//! ridge and above it on the other: the water covers the whole low ground that joins the zone, past the zone's edge and past 64 cells, and no floor raises it. The commit is baked with and without the floors in one tile
+//! (the same water, bit for bit: the bed is a function of the stored pre-floor surface of the cell set and a floor never touches a bed cell), on one thread and on four (the same bake), and in four tiles (the bed still
+//! covers the far low ground across the tile edges; K7's tile grid is part of its definition, ADR 0119, so the surface at the ridge's cliff, and the water there, differ by layout).
 
 use planet_cache::lake_read::CommitLakes;
 use planet_cache::pack::TileStore;
@@ -51,6 +52,11 @@ fn ridge(d: Vec3) -> f64 {
 
 /// The labels of the whole face (512 x 512, row-major) and its stored core as read from a commit baked with `floors` on `tile`-cell tiles; the lake's level is 450 m.
 fn read(name: &str, floors: bool, tile: usize) -> (Vec<u64>, Vec<f32>) {
+    read_t(name, floors, tile, 2)
+}
+
+/// [`read`] with a thread count.
+fn read_t(name: &str, floors: bool, tile: usize, threads: usize) -> (Vec<u64>, Vec<f32>) {
     let (d, w) = (Dir::new(name), world());
     let l = lakes_fixture();
     let spec = LTileSpec { grid: TileGrid { cells: 512, tile, halo: 64, radius_m: 6_371_000.0 }, ..spec(7) };
@@ -68,7 +74,7 @@ fn read(name: &str, floors: bool, tile: usize) -> (Vec<u64>, Vec<f32>) {
         h1_cells: H1,
         h1_cell: &h1_cell_64,
         face_of: &|_| Face(2),
-        threads: 2,
+        threads,
         graph: None,
     };
     let n = (512 / tile) as u32;
@@ -126,5 +132,16 @@ fn the_water_covers_the_low_ground_that_joins_the_zone_and_no_floor_lifts_it_in_
     for &k in &bed_cells {
         assert_eq!(core_on1[k].to_bits(), core_off1[k].to_bits(), "bed cell {k} is K7's own value with the floors on");
     }
+    // no fixed point (GEN-214): the bed is read on the pre-floor surface and the floors bind only outside it, so the floored bake's water is the unfloored bake's
     assert_eq!(on1, off1, "the floors change no bed cell and no label");
+}
+
+// spec: GEN-214, TEST-203, CON-14
+#[test]
+fn the_bed_is_the_same_on_one_thread_and_on_four() {
+    let (a, core_a) = read_t("lake-bed-t1", true, 256, 1);
+    let (b, core_b) = read_t("lake-bed-t4", true, 256, 4);
+    assert_eq!(a, b, "one thread and four give the same labels");
+    assert_eq!(core_a.iter().map(|c| c.to_bits()).collect::<Vec<_>>(), core_b.iter().map(|c| c.to_bits()).collect::<Vec<_>>(), "and the same cores");
+    assert!(a.iter().filter(|&&l| l != NO_LAKE).count() > 20 * 48 * 48, "a bed far past the zone");
 }

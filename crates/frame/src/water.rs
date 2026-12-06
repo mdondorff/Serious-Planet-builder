@@ -652,16 +652,47 @@ pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body
     let probes = (libm::ceil(reach) as usize).clamp(1, MASK_PROBES);
     // The probes' offsets from the sample, in cells: the centres of `probes` equal parts of the footprint.
     let offsets: Vec<f64> = (0..probes).map(|p| (p as f64 + 0.5) / probes as f64 * reach - reach / 2.0).collect();
+    // A node whose samples are at most a cell apart reads the cells within the dilation of the sample's nearest cell, one cell apart (exact); a coarser node probes its widened footprint (approximate beyond 4 cells a step).
+    let fine = step <= 1.0;
+    let nearest = |v: f64| (libm::round(v) as i64).clamp(0, last);
     let lake_cell = |x: f64, y: f64| -> Result<bool, WaterError> {
-        let i = (libm::round(x) as i64).clamp(0, last);
-        let j = (libm::round(y) as i64).clamp(0, last);
-        let c = lakes.bowl_at(tile.face(), i, j).map_err(|e| WaterError::Read(e.to_string()))?;
+        let c = lakes.bowl_at(tile.face(), nearest(x), nearest(y)).map_err(|e| WaterError::Read(e.to_string()))?;
         Ok(c.is_some_and(|c| lake_body(c.face, c.index) == body))
     };
+    // REND-072: a sample whose own nearest cell holds another lake's source is not this lake's: the dilation never draws a lake's level plane over another lake's ground.
+    let other_lake = |x: f64, y: f64| -> Result<bool, WaterError> {
+        let c = lakes.bowl_at(tile.face(), nearest(x), nearest(y)).map_err(|e| WaterError::Read(e.to_string()))?;
+        Ok(c.is_some_and(|c| lake_body(c.face, c.index) != body))
+    };
+    let k = LAKE_MASK_DILATE_CELLS as i64;
     for b in 0..size {
         let y = y0 + b as f64 * step;
         for a in 0..size {
             let x = x0 + a as f64 * step;
+            if other_lake(x, y)? {
+                continue;
+            }
+            if fine {
+                // REND-072, fine nodes (exact): the lake of the nearest source cell within the dilation (Chebyshev, then the lower lake) owns the sample; it is in this lake's mask when that is this lake.
+                let (ci, cj) = (nearest(x), nearest(y));
+                let mut best: Option<(i64, u8, u32, bool)> = None;
+                for dj in -k..=k {
+                    for di in -k..=k {
+                        let (i, j) = ((ci + di).clamp(0, last), (cj + dj).clamp(0, last));
+                        if let Some(c) = lakes.bowl_at(tile.face(), i, j).map_err(|e| WaterError::Read(e.to_string()))? {
+                            let key = (di.abs().max(dj.abs()), c.face.0, c.index, lake_body(c.face, c.index) == body);
+                            if best.is_none_or(|b| (key.0, key.1, key.2) < (b.0, b.1, b.2)) {
+                                best = Some(key);
+                            }
+                        }
+                    }
+                }
+                if best.is_some_and(|b| b.3) {
+                    codes[b * size + a] = 255;
+                    any = true;
+                }
+                continue;
+            }
             let mut wet = false;
             'probe: for &dy in &offsets {
                 for &dx in &offsets {

@@ -1051,6 +1051,17 @@ fn k7_reports_the_pre_floor_change_of_every_core_cell_a_floor_raised_and_no_othe
             }
         }
     }
+    // a rim floor reports the same way: a column of the window floored far above K7's result (above 1,000 m is no land of this fixture)
+    let rim = |gi: i64, _gj: i64| (gi % 7 == 0).then_some(5_000.0);
+    let rr = k7_tile_floored_sea(&g, id(), &land, &pit, &[], &p, 2, &rim, &|_, _| None);
+    assert!(!rr.raised.is_empty(), "a rim floor over a column raises core cells");
+    let origin = (i64::from(id().ti) * t as i64 - h as i64, i64::from(id().tj) * t as i64 - h as i64);
+    for &(p_idx, pre) in &rr.raised {
+        let (x, y) = (p_idx as usize % t, p_idx as usize / t);
+        let c = (y + h) * w + x + h;
+        assert_eq!((origin.0 + (c % w) as i64) % 7, 0, "only the floored column is raised");
+        assert_eq!(pre, (plain.z[c] - plain.b[c]) as f32, "the rim-floored cell's pre-floor change is K7's own");
+    }
     // the pass is the same with the report (the core change of an unreported cell, the deposit, the stats)
     assert_eq!(r.deposited.iter().map(|d| d.to_bits()).collect::<Vec<_>>(), plain.deposited.iter().map(|d| d.to_bits()).collect::<Vec<_>>(), "the deposit is the pass's");
 }

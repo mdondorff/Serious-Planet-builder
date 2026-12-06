@@ -150,3 +150,57 @@ fn a_cell_two_lakes_floods_reach_belongs_to_the_lower_id_and_counts_once() {
     assert_eq!(r.hole_cells, 8, "two columns of four cells, once each: {r:?}");
     assert_eq!(r.by_lake, vec![(3, 8)], "the lower id takes cells both reach: {r:?}");
 }
+
+fn read_with(z: &[f64], wet: &[u64], bowl: &[u64], land: &[bool], spill: &[(u64, (i64, i64))], lakes: &[RimLake]) -> planet_cache::lake_holes::HoleReport {
+    lake_holes(&HoleGrid { w: W, h: W, z, wet, bowl, origin: (0, 0), reach: 64, land, spill, ratio: 8 }, lakes)
+}
+
+// spec: GEN-214, TEST-199
+#[test]
+fn the_census_does_not_walk_into_the_sea_or_the_lakes_spill_cell_and_counts_a_step_and_the_edge() {
+    let (mut z, wet, bowl) = fixture();
+    // a corridor under the level east of the water: x 14..30 on rows 11..13
+    for x in 14..30 {
+        for y in 11..13 {
+            z[y * W + x] = 95.0;
+        }
+    }
+    let all = read_with(&z, &wet, &bowl, &[], &[], &[lake(7)]);
+    assert_eq!(all.hole_cells, 32, "with no guard the corridor is all holes: {all:?}");
+    // the sea: the cells x >= 20 have B at or under the sea level
+    let land: Vec<bool> = (0..W * W).map(|c| c % W < 20).collect();
+    let sea = read_with(&z, &wet, &bowl, &land, &[], &[lake(7)]);
+    assert_eq!(sea.hole_cells, 12, "the flood stops at the first cell whose B is at the sea: {sea:?}");
+    // the spill H1 cell: cells 16..24 x 8..16 (H1 cell (2, 1)) of the lake, 8 local cells to an H1 cell
+    let spilled = read_with(&z, &wet, &bowl, &[], &[(7, (2, 1))], &[lake(7)]);
+    assert_eq!(spilled.hole_cells, 4, "the flood stops at the spill cell (x 16..24): the cells x 14 and 15 on two rows: {spilled:?}");
+    // the sea step: the water of lake 7 beside a sea cell at x 9 (B at the sea, no mask)
+    let mut land = vec![true; W * W];
+    land[11 * W + 9] = false;
+    let beside = read_with(&z, &wet, &bowl, &land, &[], &[lake(7)]);
+    assert_eq!(beside.sea_step_cells, 3, "the wet cells (10, 10), (10, 11), (10, 12 is dry: not wet): three wet cells touch the sea cell: {beside:?}");
+    // the region edge: a wet cell with a neighbour of no height
+    let mut z2 = z.clone();
+    z2[11 * W + 9] = f64::NAN;
+    let edge = read_with(&z2, &wet, &bowl, &[], &[], &[lake(7)]);
+    assert_eq!(edge.edge_cells, 3, "{edge:?}");
+}
+
+// spec: GEN-214, TEST-199
+#[test]
+fn two_lakes_side_by_side_at_levels_more_than_a_quarter_metre_apart_are_a_step() {
+    let (mut z, mut wet, mut bowl) = fixture();
+    // lake 3 (level 100) wet beside lake 7's water: the block 14..18 x 10..14, wet and in its bowl
+    for y in 10..14 {
+        for x in 14..18 {
+            z[y * W + x] = 90.0;
+            wet[y * W + x] = 3;
+            bowl[y * W + x] = 3;
+        }
+    }
+    let same = read_with(&z, &wet, &bowl, &[], &[], &[lake(7), lake(3)]);
+    assert_eq!(same.lake_step_cells, 0, "equal levels are no step: {same:?}");
+    let high = RimLake { id: 3, level_m: LEVEL + 1.0, spill: None };
+    let step = read_with(&z, &wet, &bowl, &[], &[], &[lake(7), high]);
+    assert_eq!(step.lake_step_cells, 8, "the cells of the two touching columns, four on each side: {step:?}");
+}

@@ -641,6 +641,55 @@ impl LakeMaskSource for Island {
     }
 }
 
+/// Two lakes side by side: lake index 3 on the cells `i < 30`, lake index 4 on the cells `i >= 31`, the cell 30 between them dry (the face is 64 cells).
+struct TwoLakes;
+
+impl LakeMaskSource for TwoLakes {
+    fn identity(&self) -> u64 {
+        0 // a source with no identity (a test source)
+    }
+    fn cells(&self) -> usize {
+        64
+    }
+    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        let inside = face == Face(2) && (0..64).contains(&i) && (0..64).contains(&j);
+        Ok(match (inside, i) {
+            (true, i) if i < 30 => Some(LakeCell { face: Face(2), index: 3, level_m: 100.0 }),
+            (true, i) if i >= 31 => Some(LakeCell { face: Face(2), index: 4, level_m: 90.0 }),
+            _ => None,
+        })
+    }
+}
+
+// spec: REND-072, REND-069, TEST-204
+#[test]
+fn the_dilation_never_gives_one_lake_a_sample_that_lies_on_another_lakes_cells_and_fine_nodes_reach_two_cells_whatever_the_fraction() {
+    // Tile (3, 3, 0) spans the cells 24..32: its samples at x = 23.5 + a. Lake 3 (to cell 29) dilated by 2 reaches cells 30 and 31; lake 4 starts at cell 31.
+    let t = TileId::new(Face(2), 3, 3, 0).unwrap();
+    let a = node_lake_mask(&TwoLakes, t, 8, lake_body(Face(2), 3)).unwrap().expect("lake 3");
+    let b = node_lake_mask(&TwoLakes, t, 8, lake_body(Face(2), 4)).unwrap().expect("lake 4");
+    for s in 0..9usize {
+        let x = 23.5 + s as f64;
+        let nearest = libm::round(x) as i64;
+        let (in_a, in_b) = (a[s] == 255, b[s] == 255);
+        // samples at x = 23.5..31.5 read the nearest cells 24..32: lake 3 owns 24..29, lake 4 owns 31 and 32
+        assert!(!(in_a && in_b), "sample {s} (cell {nearest}) is in one lake's mask only");
+        assert_eq!(in_b, nearest >= 31, "lake 4's samples: sample {s}, nearest cell {nearest}");
+        assert_eq!(in_a, nearest < 31, "lake 3's samples: sample {s}, nearest cell {nearest}: its own cells and the dry cell 30, never lake 4's cells");
+    }
+    // A node with samples half a cell apart (level 10: 32 cells over 16 lake cells): a one-cell lake at cell 8 reaches the samples whose nearest cell is within 2 of it.
+    let narrow = Strip { cells: 1 << 14, lo: 8, hi: 9 };
+    let body = lake_body(Face(2), 3);
+    let t = TileId::new(Face(2), 10, 0, 0).unwrap();
+    let m = node_lake_mask(&narrow, t, 32, body).unwrap().expect("a fine node over the strip");
+    let ((x0, _), step) = planet_frame::river::node_window(t, 32, 1 << 14);
+    assert!(step <= 1.0, "a fine node: {step}");
+    for s in 0..33usize {
+        let nearest = (libm::round(x0 + s as f64 * step) as i64).max(0);
+        assert_eq!(m[s] == 255, (nearest - 8).abs() <= 2, "sample {s} at x = {}, nearest cell {nearest}", x0 + s as f64 * step);
+    }
+}
+
 // spec: REND-072, TEST-204
 #[test]
 fn the_dilated_mask_covers_a_small_island_so_the_surface_cuts_it_and_leaves_the_source_alone() {
