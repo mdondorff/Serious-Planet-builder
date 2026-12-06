@@ -69,7 +69,7 @@ fn read(name: &str, floors: bool, tile: usize) -> (planet_cache::lake_holes::Hol
     let c = bake_l(d.path(), &b, &one).expect("the bake");
     let store = Arc::new(TileStore::open(d.path(), w.params()).unwrap());
     let lakes = CommitLakes::new(store, Arc::new(w), c, 4).expect("the lakes of the commit");
-    let report = commit_holes(&lakes, &base, Face(2), &one).expect("the read");
+    let report = commit_holes(&lakes, &base, Face(2), &one, 8).expect("the read");
     // the local cells of the H1 cell (32, 29): x 256..264, y 232..240
     let (mut in_bowl, mut inner_in_bowl) = (0, 0);
     for y in 232..240i64 {

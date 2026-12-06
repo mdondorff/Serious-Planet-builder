@@ -1,0 +1,12 @@
+## Tasks
+- [x] K7 reports the pre-floor change of the cells a floor raised (`K7Result::raised`), test in `bake_k7`.
+- [x] `lake_bed`: the set-wide flood with its guards, tests in `bake_lake_bed`.
+- [x] `water_mask`: `lake_mask_beds`, `lake_bowl_beds` (the 64-step flood is no longer called by the writer).
+- [x] Writer: `bed_stage` (flood, restore of the bed's cells), `mask_stage` with the beds, `RIM_FLOORS_VERSION` 4; test `lake_bed_baked`.
+- [x] Census: guards, closing-lake pockets, other lake's bowl is no rim, sea-step, lake-step and region-edge lines; tests in `lake_holes`, `lake_rims`.
+- [x] Render: the dilation in `node_lake_mask` (`LAKE_MASK_DILATE_CELLS`), tests in `water_lake`.
+- [x] Bench: four regions baked before and after, census numbers in `proposal.md`.
+- [ ] Goldens: the tier C run, `golden-review`, the owner's `/bless` for the water goldens it escalates.
+- [ ] Replay sheets (34611, 1675, 23074, piedmont 24, coast 26) through `look-review`.
+- [ ] Verifier, numerics review (done on 2c00ec3ae), spec-guardian (done on 2c00ec3ae), prepush, PR.
+- [ ] ADR 0136's rewrite on the stage (its review F1 to F9, the bed as the first set-wide consumer).

@@ -666,6 +666,9 @@ pub struct K7Result {
     pub change: Vec<f32>,
     /// The depth deposited on the core's cells in metres (f32, row-major, `tile x tile`, 0 where nothing settled; GEN-208): the surface after thermal and the deposition sweep minus the surface the incising carve left.
     pub deposited: Vec<f32>,
+    /// The core cells a floor raised (GEN-206, GEN-210), as (row-major core index, the change the cell had before the floor bound, f32): the surface a lake's bed keeps (GEN-214). Ascending by index; empty
+    /// with no floor. Nothing else of the result reads it.
+    pub raised: Vec<(u32, f32)>,
     /// The cells lowered by the burn-in.
     pub burned: usize,
     /// The window's cells the burn-in lowered.
@@ -836,10 +839,19 @@ pub fn k7_tile_floored_sea(
     sediment.exported += final_pass.removed_m3;
     // The floors bind (GEN-206): a floored cell under its floor is raised to it; K7's result elsewhere and above the floors is untouched. A channel cell (the cells the burn lowered and the cells of the lines,
     // `fixed` now) keeps the burn's cut: a river that enters a lake through its rim is not dammed (rivers on; the river mouth of TEST-183's split).
-    for ((zc, f), &channel) in z.iter_mut().zip(&floors).zip(&fixed) {
-        if let (Some(f), false) = (f, channel) {
-            if *zc < *f {
-                *zc = *f;
+    // GEN-214: the pre-floor change of a core cell a floor raises is kept, so the writer can give a lake's bed its own value back.
+    let mut raised: Vec<(u32, f32)> = Vec::new();
+    {
+        let (tile, halo) = (g.tile, g.halo);
+        for (c, ((zc, f), &channel)) in z.iter_mut().zip(&floors).zip(&fixed).enumerate() {
+            if let (Some(f), false) = (f, channel) {
+                if *zc < *f {
+                    let (x, y) = (c % w, c / w);
+                    if x >= halo && y >= halo && x < halo + tile && y < halo + tile {
+                        raised.push((((y - halo) * tile + (x - halo)) as u32, (*zc - b[c]) as f32));
+                    }
+                    *zc = *f;
+                }
             }
         }
     }
@@ -863,6 +875,7 @@ pub fn k7_tile_floored_sea(
         b,
         change,
         deposited,
+        raised,
         burned,
         burn_mask,
         pits,

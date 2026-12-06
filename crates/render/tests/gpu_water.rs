@@ -1404,7 +1404,7 @@ impl planet_generators::lake_water::LakeMaskSource for HalfLake {
     }
 }
 
-// spec: REND-065, TEST-133
+// spec: REND-065, REND-072, TEST-133, TEST-204
 #[test]
 fn a_lake_node_draws_its_water_only_where_its_mask_is_wet() {
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
@@ -1450,8 +1450,10 @@ fn a_lake_node_draws_its_water_only_where_its_mask_is_wet() {
     let full = wplan(&lake, Some(&all));
     assert!(!full.masks.is_empty() && full.nodes.iter().all(|n| n.mask.is_some()));
     assert_eq!(wet_pixels(&full, &mut r), sea_wet, "a mask wet everywhere changes no pixel");
-    // Diagonal stripes 8 cells wide (about 1.2 km): the water ends at the mask's edges, a strict part of the sea's.
-    let half = HalfLake { face, stripe: 8 };
+    // Diagonal stripes 16 cells wide (about 2.4 km): the water ends at the mask's edges, a strict part of the sea's. (Stripes of 8 cells before REND-072: the node masks now reach 2 cells beyond each stripe, which
+    // leaves the 8-cell stripes' 4-cell gaps nearly closed (92 % of the sea's water); at 32 cells the stripes left the near field and the picture showed one wedge; at 16 cells the stripes stay in view and the
+    // share is 78.6 %, under the bound the test always had.)
+    let half = HalfLake { face, stripe: 16 };
     let hp = wplan(&lake, Some(&half));
     let half_wet = wet_pixels(&hp, &mut r);
     let (n_sea, n_half) = (sea_wet.iter().filter(|w| **w).count(), half_wet.iter().filter(|w| **w).count());
@@ -1521,7 +1523,7 @@ impl planet_generators::lake_water::LakeMaskSource for BakedLake {
     }
 }
 
-// spec: REND-065, TEST-185, TEST-187
+// spec: REND-065, REND-072, TEST-185, TEST-187, TEST-204
 #[test]
 fn a_dug_bay_floods_from_the_lake_through_the_edited_cells_and_a_raised_island_dries() {
     use planet_generators::lake_flood::{flood_edited, FloodDisc, LiveLakes};
@@ -1576,9 +1578,30 @@ fn a_dug_bay_floods_from_the_lake_through_the_edited_cells_and_a_raised_island_d
     let disc = |along_m: f64| FloodDisc { dir: at(along_m), reach_m: 1700.0 };
     let unflooded = wet_pixels(&bay, &[]);
     let flooded = wet_pixels(&bay, &[disc(1300.0)]);
-    assert_eq!(unflooded, before, "the baked water alone leaves the bay dry");
-    assert!(flooded.iter().zip(&before).all(|(b, w)| !*w || *b), "the water of the bake stays");
-    assert!(count(&flooded) > count(&before) + 40, "the dug bay floods from the lake: {} px against {}", count(&flooded), count(&before));
+    // REND-072: the render's mask reaches 2 cells beyond the source, so the dug ground within 2 cells of the baked water draws water; the bay beyond them stays dry until the flood names it.
+    // Measured at this pose: the dilation draws 594 px of the dug disc (rows 30 to 84, the rim of the bay along the shore) and 24 pixels of the unedited frame's water are not wet in the edited frame: one scanline (y = 83, x 100 to 121, two pixels
+    // of y = 82) at the far silhouette of the dug disc, where the edited terrain's edge moved by a row against the unedited frame's; the flood adds 215 more.
+    let lost = unflooded.iter().zip(&before).filter(|(u, b)| **b && !**u).count();
+    assert!(lost <= 40, "the water of the bake stays but for the cut's rim: {lost} px lost");
+    assert!(
+        count(&unflooded) > count(&before) + 200,
+        "the dilation draws the rim of the bay (no dilation draws none): {} px against {}",
+        count(&unflooded),
+        count(&before)
+    );
+    assert!(
+        count(&unflooded) < count(&before) + 800,
+        "the baked water alone draws only the dilation's rim of the bay: {} px against {}",
+        count(&unflooded),
+        count(&before)
+    );
+    assert!(flooded.iter().zip(&before).filter(|(b, w)| **w && !**b).count() <= 40, "the water of the bake stays");
+    assert!(
+        count(&flooded) > count(&unflooded) + 100,
+        "the dug bay floods from the lake beyond the rim the dilation draws: {} px against {}",
+        count(&flooded),
+        count(&unflooded)
+    );
     // A bay dug far from the lake is not connected to its water: dry, as the unedited terrain shows.
     let far = Moved { base: &field, centre: at(9000.0), radius_m: 1500.0, delta_m: -1500.0 };
     assert_eq!(wet_pixels(&far, &[disc(9000.0)]), before, "a bay the lake does not reach does not flood");
