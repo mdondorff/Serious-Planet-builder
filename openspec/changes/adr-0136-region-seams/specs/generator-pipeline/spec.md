@@ -10,6 +10,7 @@ Detail:
 - written before any planet bake; until the stitch exists GEN-214 and GEN-209 describe the cut as a known limit and `docs/status.md` tracks it
 - today a bed or pocket stops at the commit's edge; the bench loses at most 21 cells within 8 cells of a cut, and a bed whose only zone lies across the edge is lost whole (TEST-208)
 - its test is TEST-208's fixture (a tier-A test, like GEN-209's and GEN-214's): today the lost cells are measured, after the stitch the fixture baked as two commits equals the one commit
+- the two-commit test includes a bed whose zone lies in one commit and whose low ground lies in the other: the fixture's zone spans all four tiles, so a second lake or a shifted zone is added when the stitch is implemented
 - a cut at a cube-face edge stays GEN-209's known limit and is settled with the face-seam work (REND-063) before any planet bake
 
 #### Scenario: Two commits across a bed
@@ -72,3 +73,25 @@ Detail:
 #### Scenario: A hole in a bowl
 - **WHEN** a corridor under the level runs from a lake's water through the bowl and out past its edge for 100 cells, a chain joined to it through corners, a small and a tall pocket the bowl closes round, and a pocket outside the margin lie under the level
 - **THEN** the corridor's cells and the chain are wet bed cells to their end; the small pocket is bowl and dry in the mask; the tall pocket (wider than 55 cells) and the pocket outside the margin are not bowl; and every mask-window halo of 64 or more on one stored surface gives the same bowl
+
+### Requirement: GEN-213 The region bake writes the fill plane of the stored surface, a lake's cells unfilled
+The region bake SHALL write for each L tile it bakes a fill plane: how far each cell of the stored surface `B + L` lies below the spill level of its basin, as 16-bit codes of 0.25 m (`fill_code`), 0 on every cell a lake holds (water or bowl).
+
+Verify: A
+Status: active
+Source: Owner 2026-12-06 (ADR 0135 accepted: fill option b, with three guards), lead 2026-12-06 (S-Erosion-8 E2 fill: order K7, mask, fill; the region border is no final rule), GEN-120, GEN-121, ADR 0101 points 2 and 3 (amended)
+Detail:
+- the level of a cell is its minimax spill level over the run, in GEN-121's three stages held in memory: a flood of every tile's core, a graph over the territory edges and the pairs of neighbouring border cells of two tiles (a tile edge, a cube edge, a corner), the final level per tile; the outlets are the cells at or below the spec's sea level (GEN-212) and the run's edge; a basin that crosses a tile edge or a cube edge is filled to one level;
+- the run's edge: a tile that is not in the run is sea (the region's edge, and an interior tile without land), so a border cell beside it drains there at its own height. That is true only where a region ends (on the bench its edge), and it is not the final rule: at the planet's scale the regions stitch through GEN-121's stage 2 (O8), which takes the neighbouring region's tiles in place of the sea. Removing an outlet can only raise a level, so every depth of the run is a lower bound of its stitched depth, and the cells whose spill goes through the region border are the ones that can rise. Measured (a scratch probe, 2026-12-06, `lanes/digest/o9-probe/fill-border-count.txt`; not tested) on the four bench regions as one run each, the land cells filled by more than 0.125 m before the lake exclusion: alpine 39,415 of 241,449 (16.3 %), hills 7,869 of 65,044 (12.1 %), piedmont 81,273 of 334,154 (24.3 %), coast 1,166 of 60,202 (1.9 %);
+- the depth is `level - z` on the surface as the records store it (`B` plus the stored core, f64), 0 where it is not above 0; a code is `round(4 m)` and a filled flat is level to within 0.125 m (`B` is not on the 0.25 m grid); a depth beyond 16,383.75 m (65,535 steps) is refused naming the tile, and so is a tile whose core plus fill leaves the layer's range of 8,191.75 m (STRM-083), at the bake and not at the first read;
+- guard 1 (owner 2026-12-06): a cell the tile's mask holds as water or as bowl (the mask stage's output, GEN-209, including the dry shore of the bowl) is left at 0 and still counts in the flood with its height, so an underwater bed is never raised to the spill level and the other cells of the basin keep the level; the cells beside the bowl are filled like any cell of the basin, so a basin whose local spill level lies above its lake's level (a rim floor, GEN-206) raises its dry cells beyond the bowl to that level;
+- the stages run in this order: K7 for every tile, the bed (GEN-214), the mask for every tile, the fill over the stored surfaces of all the tiles, then the channel records (STRM-088, STRM-089); the plane is a function of the stored surfaces and the masks of the run's tiles, the same bytes on any thread count and any order of the tiles (CON-14, CON-28 to CON-30);
+- the legacy three-stage chain (`layer_fillpass`, kinds 17 and 18, GEN-120's channel) is retired (ADR 0135, S-Erosion-8 E3); the plane is 0.011 to 0.048 B a land cell on the four bench regions by the probe (0.16 to 0.68 GB at Earth's land); the pairs of border cells that `border_neighbours` maps across a cube edge to a cell off the other tile's border are dropped, as the legacy chain dropped them, and the report of the run does not leave the bake.
+
+#### Scenario: A closed pit
+- **WHEN** a pit of 90 m lies inside a wall of 110 m on a plain that rises from 100 m
+- **THEN** its cells carry 20 m (80 steps) and the wall and the plain carry 0
+
+#### Scenario: A lake in a pit
+- **WHEN** some cells of a filled basin are marked as a lake's
+- **THEN** they carry 0 and the other cells of the basin carry what they carried without the lake
