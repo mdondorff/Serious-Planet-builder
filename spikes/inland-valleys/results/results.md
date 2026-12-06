@@ -1,0 +1,16 @@
+Opened: 2026-12-06
+Exit: S-Erosion-8 (the owner's Q4 decision, 2026-12-06: "spike on inland valleys graded to sea level (spikes, S-Erosion-8); fix in S-Erosion-9"; id SPIKE-154 from the lead) (mode R)
+Question: Why do the alpine valley floors reach 0 m 110 to 180 km inland, from the three sources of `lanes/digest/look-S-Erosion-8-valley-floors/valley-floors.md` (K5's carve grading valleys to the sea level, the base generator's flat +1.0 m inland shelves, the C1 read of K5's 814 m change overshooting to -80 m), and what fix would S-Erosion-9 build for each?
+Hypothesis: (1) the implicit stream-power step grades large catchments to their receiver (the epsilon fill over flats and the fixed number of steps leave a slope far under the law's steady state) rather than the law's steady-state gradient keeping them at tens of metres; (2) the +1.0 m shelf is a clamp of the base generator's low land (one value, not a landform); (3) the overshoot is two different interpolants added (B's fine C1 read and the 814 m change's Catmull-Rom) between the regional cells' centres, where the solved surface is at or above the sea floor.
+Constraints: read only on main and on the S-Erosion-7 bench (alpine, whole region and the wide base window `tmp/s7-z0/alpine-wide`); scratch code only on `spike/k5-drivers` (the spike worktree); no code on main; one heavy job at a time; one day of agent work; the owner's E1 look (Q1) is with the owner, not touched.
+Out of scope: building the fix (S-Erosion-9, through an OpenSpec change); rivers on; the base generator's other landforms; K7's own carve beyond the floor rule; the E5 halo measure unless a scratch bake with a fix candidate exists (it needs the lead's perf window).
+Evaluation (quantitative): (1) the slope of K5's surface s0 along the main stem from the nearest sea to alpine lake 1 (144 km) against the steady-state slope of the carve law at the same drainage area (reference: the law with the production `CarveParams`; real large lowland rivers 1e-5 to 1e-4 m/m); (2) the number of base cells in (0.9, 1.1] m and of base cells at exactly one value, and the stage in the code that makes them (reference: alpine 30,463 cells in 281 patches; coast 76,786); (3) land cells whose K5 surface is at or under 0 m between the regional cell centres (reference: 34,226 in alpine; 0 at the regional centres) and under a bounded read of the change (a clamp to the four cells' range of the regional solved surface, then B's residual added back): the count and the largest rise.
+Evaluation (visual): a profile figure of B, s0 and the filled surface along the main stem (distance to the sea on x); a map of the overshoot cells over the alpine region; no flight sheet.
+Falsifier: the law's steady-state slope at the lake valleys' drainage area is under 1e-4 m/m (then reaching 0 m is the law's own answer at those areas and K5 does nothing wrong; the fix is the area or the base), or the overshoot cells have a regional-centre value under the sea floor (then it is not the read).
+Code location: branch `spike/k5-drivers` (scratch examples and switches, throwaway, never merged); analysis scripts in `spikes/inland-valleys/results/raw/`.
+
+# SPIKE-154: inland valleys graded to the sea level (spikes lane, 2026-12-06)
+Status: open (opened 2026-12-06); the report follows.
+
+## Visuals
+None yet.
