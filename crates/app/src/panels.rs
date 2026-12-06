@@ -98,6 +98,8 @@ pub enum Event {
     MoveRegion(String),
     /// Select the named region box (its face's margin is drawn).
     SelectRegion(String),
+    /// Fly the free camera above the centre of the named region box (VIEW-077).
+    FlyToRegion(String),
     /// Set the named region box's side in L tiles.
     ResizeRegion {
         name: String,
@@ -136,6 +138,26 @@ pub const HELP_KEYS: [(&str, &str); 18] = [
     ("F1  ?", "this list"),
 ];
 
+/// Focused sub-view of the Sites tab (VIEW-075, VIEW-077): show every section or focus one shelf to avoid clutter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SitesSection {
+    #[default]
+    All,
+    Regions,
+    Bookmarks,
+    Repros,
+}
+
+/// Optional derived-state filter for the Regions shelf inside the Sites tab (VIEW-077).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RegionStateFilter {
+    #[default]
+    All,
+    Ready,
+    Stale,
+    Unbaked,
+}
+
 /// What the panels remember between frames.
 pub struct PanelState {
     pub tab: Tab,
@@ -163,6 +185,17 @@ pub struct PanelState {
     bookmark_rename: Option<(u64, String)>,
     /// Normalized fraction `0..=1` hovered on the ruler transect chart (VIEW-076).
     pub ruler_scrub: Option<f64>,
+    /// Focused sub-view of `Tab::Sites` (`All` shows all sections).
+    pub sites_section: SitesSection,
+    /// Unified live case-insensitive filter across Regions, Bookmarks, and Repros in `Tab::Sites`.
+    pub sites_query: String,
+    /// Disclosure state of each `Tab::Sites` section when `sites_section == SitesSection::All`.
+    pub sites_open_camera: bool,
+    pub sites_open_bookmarks: bool,
+    pub sites_open_regions: bool,
+    pub sites_open_repros: bool,
+    /// Optional state filter applied to the Regions list.
+    pub region_filter: RegionStateFilter,
 }
 
 impl PanelState {
@@ -182,6 +215,13 @@ impl PanelState {
             jump_text: String::new(),
             bookmark_rename: None,
             ruler_scrub: None,
+            sites_section: SitesSection::All,
+            sites_query: String::new(),
+            sites_open_camera: true,
+            sites_open_bookmarks: true,
+            sites_open_regions: true,
+            sites_open_repros: true,
+            region_filter: RegionStateFilter::All,
         }
     }
 
@@ -540,154 +580,288 @@ fn left_panel(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Ve
     });
 }
 
-/// The Sites tab (VIEW-075): live camera coordinates, `LAT,LON[,ALT]` jump box, saved site bookmarks, and F9 repro shelf.
+/// Case-insensitive multi-word substring match used by the Sites tab unified filter.
+fn sites_query_matches(query: &str, haystacks: &[&str]) -> bool {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lowered: Vec<String> = haystacks.iter().map(|s| s.to_ascii_lowercase()).collect();
+    trimmed.split_ascii_whitespace().all(|tok| {
+        let needle = tok.to_ascii_lowercase();
+        lowered.iter().any(|h| h.contains(&needle))
+    })
+}
+
+/// Disclosure header for one Sites tab section, returning whether its body should be shown.
+fn sites_section_header(
+    ui: &mut egui::Ui,
+    st: &mut PanelState,
+    key: &str,
+    title: &str,
+    open: &mut bool,
+    collapsible: bool,
+    badges: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let shown = !collapsible || *open;
+    ui.horizontal_wrapped(|ui| {
+        let label = if collapsible { format!("{} {title}", if shown { "▾" } else { "▸" }) } else { title.to_string() };
+        let r = ui.selectable_label(false, egui::RichText::new(label).strong());
+        st.marks.push((format!("sites:toggle:{key}"), r.rect));
+        if collapsible && r.clicked() {
+            *open = !*open;
+        }
+        badges(ui);
+    });
+    !collapsible || *open
+}
+
+/// The Sites tab (VIEW-075, VIEW-077): sub-view switcher, unified filter, collapsible Camera & Jump, Bookmarks, Regions, and F9 Repro Shelf.
 fn sites_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
     use planet_editor::repro_shelf::ReproCompatibility;
 
-    ui.strong("Camera");
-    if let Some(readout) = &d.sites.readout {
-        let r = ui.label(readout.summary());
-        st.marks.push(("site:readout".to_string(), r.rect));
-        ui.monospace(readout.site_flag());
-    } else {
-        let r = ui.weak("No camera pose yet.");
-        st.marks.push(("site:readout".to_string(), r.rect));
-    }
-
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let jr = ui.add(egui::TextEdit::singleline(&mut st.jump_text).hint_text("LAT, LON[, ALT]").desired_width(180.0));
-        st.marks.push(("site:jump-input".to_string(), jr.rect));
-        let enter = jr.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let go = ui.button("Go");
-        st.marks.push(("site:jump-go".to_string(), go.rect));
-        if enter || go.clicked() {
-            ev.push(Event::JumpCoords(st.jump_text.trim().to_string()));
+    // Compact sub-view switcher so Regions and Bookmarks/Repros do not clutter each other.
+    ui.horizontal_wrapped(|ui| {
+        let sections = [
+            (SitesSection::All, "all", "All".to_string()),
+            (SitesSection::Regions, "regions", format!("Regions ({})", d.regions.rows.len())),
+            (SitesSection::Bookmarks, "bookmarks", format!("Bookmarks ({})", d.sites.bookmarks.len())),
+            (SitesSection::Repros, "repros", format!("Repros ({})", d.sites.repros.len())),
+        ];
+        for (sec, key, label) in sections {
+            let r = ui.selectable_value(&mut st.sites_section, sec, label);
+            st.marks.push((format!("sites:section:{key}"), r.rect));
         }
     });
 
-    ui.separator();
-    ui.strong("Bookmarks");
-    if !d.sites.bookmarks_where.is_empty() {
-        ui.label(egui::RichText::new(&d.sites.bookmarks_where).small().weak());
-    }
+    // Unified live filter across Regions, Bookmarks, and F9 Repros.
     ui.horizontal(|ui| {
-        let nr = ui.add(egui::TextEdit::singleline(&mut st.bookmark_name).hint_text("Site name (optional)").desired_width(165.0));
-        st.marks.push(("site:new-name".to_string(), nr.rect));
-        let enter = nr.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let save = ui.button("Save view");
-        st.marks.push(("site:save".to_string(), save.rect));
-        if enter || save.clicked() {
-            ev.push(Event::SaveBookmark { name: std::mem::take(&mut st.bookmark_name) });
+        let filter_w = if st.sites_query.is_empty() { ui.available_width() } else { (ui.available_width() - 28.0).max(80.0) };
+        let fr =
+            ui.add(egui::TextEdit::singleline(&mut st.sites_query).hint_text("Filter regions, bookmarks, repros…").desired_width(filter_w));
+        st.marks.push(("sites:filter".to_string(), fr.rect));
+        if !st.sites_query.is_empty() {
+            let clr = ui.small_button("×").on_hover_text("Clear Sites filter");
+            st.marks.push(("sites:filter-clear".to_string(), clr.rect));
+            if clr.clicked() {
+                st.sites_query.clear();
+            }
         }
     });
 
-    if d.sites.bookmarks.is_empty() {
-        ui.weak("No saved sites yet.");
+    let all_view = st.sites_section == SitesSection::All;
+    let query = st.sites_query.clone();
+    let filtering = !query.trim().is_empty();
+
+    if all_view {
+        ui.separator();
+        let mut open = st.sites_open_camera;
+        let show = sites_section_header(ui, st, "camera", "Camera", &mut open, true, |_| {});
+        st.sites_open_camera = open;
+        if show {
+            if let Some(readout) = &d.sites.readout {
+                let r = ui.label(readout.summary());
+                st.marks.push(("site:readout".to_string(), r.rect));
+                let flag = readout.site_flag();
+                ui.horizontal_wrapped(|ui| {
+                    ui.monospace(&flag);
+                    let cp = ui.small_button("Copy").on_hover_text("Copy --site flag to clipboard");
+                    st.marks.push(("site:copy-flag".to_string(), cp.rect));
+                    if cp.clicked() {
+                        ui.ctx().copy_text(flag.clone());
+                    }
+                });
+            } else {
+                let r = ui.weak("No camera pose yet.");
+                st.marks.push(("site:readout".to_string(), r.rect));
+            }
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                let jr = ui.add(egui::TextEdit::singleline(&mut st.jump_text).hint_text("LAT, LON[, ALT]").desired_width(180.0));
+                st.marks.push(("site:jump-input".to_string(), jr.rect));
+                let enter = jr.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let go = ui.button("Go");
+                st.marks.push(("site:jump-go".to_string(), go.rect));
+                if enter || go.clicked() {
+                    ev.push(Event::JumpCoords(st.jump_text.trim().to_string()));
+                }
+            });
+        }
     }
-    for b in &d.sites.bookmarks {
-        ui.push_id(b.id, |ui| {
-            ui.group(|ui| {
-                ui.horizontal(|ui| {
-                    let current =
-                        st.bookmark_rename.as_ref().filter(|(id, _)| *id == b.id).map(|(_, s)| s.clone()).unwrap_or_else(|| b.name.clone());
-                    let mut edited = current;
-                    let r = ui.add(egui::TextEdit::singleline(&mut edited).desired_width(145.0));
-                    st.marks.push((format!("bookmark:name:{}", b.id), r.rect));
-                    if r.has_focus() || r.lost_focus() {
-                        st.bookmark_rename = Some((b.id, edited.clone()));
-                    }
-                    if r.lost_focus() {
-                        let trimmed = edited.trim().to_string();
-                        if !trimmed.is_empty() && trimmed != b.name {
-                            ev.push(Event::RenameBookmark { id: b.id, name: trimmed });
-                        }
-                        st.bookmark_rename = None;
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.weak(format_metres(b.distance_m));
+
+    if all_view || st.sites_section == SitesSection::Bookmarks {
+        ui.separator();
+        let matched_bookmarks: Vec<&BookmarkRow> =
+            d.sites.bookmarks.iter().filter(|b| sites_query_matches(&query, &[&b.name, &b.summary, &b.site_arg])).collect();
+        let total_bm = d.sites.bookmarks.len();
+        let shown_bm = matched_bookmarks.len();
+        let mut open = st.sites_open_bookmarks;
+        let show = sites_section_header(ui, st, "bookmarks", "Bookmarks", &mut open, all_view, |ui| {
+            let count = if filtering { format!("{shown_bm}/{total_bm}") } else { format!("{total_bm}") };
+            ui.weak(count);
+        });
+        st.sites_open_bookmarks = open;
+        if show {
+            if !d.sites.bookmarks_where.is_empty() {
+                ui.label(egui::RichText::new(&d.sites.bookmarks_where).small().weak());
+            }
+            ui.horizontal(|ui| {
+                let nr = ui.add(egui::TextEdit::singleline(&mut st.bookmark_name).hint_text("Site name (optional)").desired_width(165.0));
+                st.marks.push(("site:new-name".to_string(), nr.rect));
+                let enter = nr.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let save = ui.button("Save view");
+                st.marks.push(("site:save".to_string(), save.rect));
+                if enter || save.clicked() {
+                    ev.push(Event::SaveBookmark { name: std::mem::take(&mut st.bookmark_name) });
+                }
+            });
+
+            if d.sites.bookmarks.is_empty() {
+                ui.weak("No saved sites yet.");
+            } else if matched_bookmarks.is_empty() {
+                ui.weak("No bookmark matches the filter.");
+            }
+            for b in matched_bookmarks {
+                ui.push_id(b.id, |ui| {
+                    ui.group(|ui| {
+                        ui.horizontal(|ui| {
+                            let current = st
+                                .bookmark_rename
+                                .as_ref()
+                                .filter(|(id, _)| *id == b.id)
+                                .map(|(_, s)| s.clone())
+                                .unwrap_or_else(|| b.name.clone());
+                            let mut edited = current;
+                            let r = ui.add(egui::TextEdit::singleline(&mut edited).desired_width(145.0));
+                            st.marks.push((format!("bookmark:name:{}", b.id), r.rect));
+                            if r.has_focus() || r.lost_focus() {
+                                st.bookmark_rename = Some((b.id, edited.clone()));
+                            }
+                            if r.lost_focus() {
+                                let trimmed = edited.trim().to_string();
+                                if !trimmed.is_empty() && trimmed != b.name {
+                                    ev.push(Event::RenameBookmark { id: b.id, name: trimmed });
+                                }
+                                st.bookmark_rename = None;
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.weak(format_metres(b.distance_m));
+                            });
+                        });
+                        ui.label(egui::RichText::new(&b.summary).small().weak());
+                        ui.horizontal_wrapped(|ui| {
+                            let jump = ui.button("Jump");
+                            st.marks.push((format!("bookmark:jump:{}", b.id), jump.rect));
+                            if jump.clicked() {
+                                ev.push(Event::JumpBookmark(b.id));
+                            }
+                            let del =
+                                ui.add(egui::Button::new(egui::RichText::new("Delete").color(egui::Color32::from_rgb(242, 179, 179))));
+                            st.marks.push((format!("bookmark:delete:{}", b.id), del.rect));
+                            if del.clicked() {
+                                ev.push(Event::DeleteBookmark(b.id));
+                            }
+                            let site_flag = format!("--site {}", b.site_arg);
+                            let cp = ui.small_button("Copy").on_hover_text("Copy --site flag to clipboard");
+                            st.marks.push((format!("bookmark:copy:{}", b.id), cp.rect));
+                            if cp.clicked() {
+                                ui.ctx().copy_text(site_flag.clone());
+                            }
+                            ui.monospace(site_flag);
+                        });
                     });
                 });
-                ui.label(egui::RichText::new(&b.summary).small().weak());
-                ui.horizontal(|ui| {
-                    let jump = ui.button("Jump");
-                    st.marks.push((format!("bookmark:jump:{}", b.id), jump.rect));
-                    if jump.clicked() {
-                        ev.push(Event::JumpBookmark(b.id));
-                    }
-                    let del = ui.add(egui::Button::new(egui::RichText::new("Delete").color(egui::Color32::from_rgb(242, 179, 179))));
-                    st.marks.push((format!("bookmark:delete:{}", b.id), del.rect));
-                    if del.clicked() {
-                        ev.push(Event::DeleteBookmark(b.id));
-                    }
-                    ui.monospace(format!("--site {}", b.site_arg));
-                });
-            });
-        });
+            }
+        }
     }
 
-    ui.separator();
-    regions_section(ui, st, d, ev);
+    if all_view || st.sites_section == SitesSection::Regions {
+        ui.separator();
+        regions_section(ui, st, d, ev, &query, all_view);
+    }
 
-    ui.separator();
-    ui.horizontal(|ui| {
-        ui.strong("F9 Repro Shelf");
-        let cap = ui.button("Capture F9");
-        st.marks.push(("repro:capture".to_string(), cap.rect));
-        if cap.clicked() {
-            ev.push(Event::CaptureRepro);
-        }
-        let ref_btn = ui.button("Refresh");
-        st.marks.push(("repro:refresh".to_string(), ref_btn.rect));
-        if ref_btn.clicked() {
-            ev.push(Event::RefreshRepros);
-        }
-    });
-    if !d.sites.repros_dir.is_empty() {
-        ui.label(egui::RichText::new(&d.sites.repros_dir).small().weak());
-    }
-    if d.sites.broken_repros > 0 {
-        ui.colored_label(ORANGE, format!("⚠ {} unreadable .bundle file(s) skipped", d.sites.broken_repros));
-    }
-    if d.sites.repros.is_empty() {
-        ui.weak("No F9 repro bundles found yet.");
-    }
-    for r in &d.sites.repros {
-        ui.push_id(&r.stem, |ui| {
-            ui.group(|ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(&r.stem);
-                    let (badge, color) = match r.compatibility {
-                        ReproCompatibility::MatchesWorld => ("match", GREEN),
-                        ReproCompatibility::DifferentDefinition => ("diff world", AMBER),
-                        ReproCompatibility::DifferentSeed => ("seed !=", ORANGE),
-                    };
-                    ui.colored_label(color, badge);
-                    if let Some(samples) = r.path_samples {
-                        ui.weak(format!("path ({samples})"));
-                    } else if r.has_path {
-                        ui.weak("path");
-                    }
-                    if r.has_png {
-                        ui.weak("png");
-                    }
-                });
-                ui.label(egui::RichText::new(&r.summary).small().weak());
-                ui.horizontal(|ui| {
-                    let jump = ui.button("Jump");
-                    st.marks.push((format!("repro:jump:{}", r.stem), jump.rect));
-                    if jump.clicked() {
-                        ev.push(Event::JumpRepro(r.index));
-                    }
-                    let bm = ui.button("Bookmark");
-                    st.marks.push((format!("repro:bookmark:{}", r.stem), bm.rect));
-                    if bm.clicked() {
-                        ev.push(Event::BookmarkRepro(r.index));
-                    }
-                });
-                ui.label(egui::RichText::new(&r.replay_cmd).monospace().small());
-            });
+    if all_view || st.sites_section == SitesSection::Repros {
+        ui.separator();
+        let matched_repros: Vec<&ReproRow> =
+            d.sites.repros.iter().filter(|r| sites_query_matches(&query, &[&r.stem, &r.summary, &r.replay_cmd])).collect();
+        let total_rp = d.sites.repros.len();
+        let shown_rp = matched_repros.len();
+        let mut open = st.sites_open_repros;
+        let show = sites_section_header(ui, st, "repros", "F9 Repro Shelf", &mut open, all_view, |ui| {
+            let count = if filtering { format!("{shown_rp}/{total_rp}") } else { format!("{total_rp}") };
+            ui.weak(count);
+            if d.sites.broken_repros > 0 {
+                ui.colored_label(ORANGE, format!("⚠ {}", d.sites.broken_repros));
+            }
         });
+        st.sites_open_repros = open;
+        if show {
+            ui.horizontal(|ui| {
+                let cap = ui.button("Capture F9");
+                st.marks.push(("repro:capture".to_string(), cap.rect));
+                if cap.clicked() {
+                    ev.push(Event::CaptureRepro);
+                }
+                let ref_btn = ui.button("Refresh");
+                st.marks.push(("repro:refresh".to_string(), ref_btn.rect));
+                if ref_btn.clicked() {
+                    ev.push(Event::RefreshRepros);
+                }
+            });
+            if !d.sites.repros_dir.is_empty() {
+                ui.label(egui::RichText::new(&d.sites.repros_dir).small().weak());
+            }
+            if d.sites.broken_repros > 0 {
+                ui.colored_label(ORANGE, format!("⚠ {} unreadable .bundle file(s) skipped", d.sites.broken_repros));
+            }
+            if d.sites.repros.is_empty() {
+                ui.weak("No F9 repro bundles found yet.");
+            } else if matched_repros.is_empty() {
+                ui.weak("No repro bundle matches the filter.");
+            }
+            for r in matched_repros {
+                ui.push_id(&r.stem, |ui| {
+                    ui.group(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong(&r.stem);
+                            let (badge, color) = match r.compatibility {
+                                ReproCompatibility::MatchesWorld => ("match", GREEN),
+                                ReproCompatibility::DifferentDefinition => ("diff world", AMBER),
+                                ReproCompatibility::DifferentSeed => ("seed !=", ORANGE),
+                            };
+                            ui.colored_label(color, badge);
+                            if let Some(samples) = r.path_samples {
+                                ui.weak(format!("path ({samples})"));
+                            } else if r.has_path {
+                                ui.weak("path");
+                            }
+                            if r.has_png {
+                                ui.weak("png");
+                            }
+                        });
+                        ui.label(egui::RichText::new(&r.summary).small().weak());
+                        ui.horizontal_wrapped(|ui| {
+                            let jump = ui.button("Jump");
+                            st.marks.push((format!("repro:jump:{}", r.stem), jump.rect));
+                            if jump.clicked() {
+                                ev.push(Event::JumpRepro(r.index));
+                            }
+                            let bm = ui.button("Bookmark");
+                            st.marks.push((format!("repro:bookmark:{}", r.stem), bm.rect));
+                            if bm.clicked() {
+                                ev.push(Event::BookmarkRepro(r.index));
+                            }
+                            let cp = ui.small_button("Copy").on_hover_text("Copy replay command to clipboard");
+                            st.marks.push((format!("repro:copy:{}", r.stem), cp.rect));
+                            if cp.clicked() {
+                                ui.ctx().copy_text(r.replay_cmd.clone());
+                            }
+                        });
+                        ui.label(egui::RichText::new(&r.replay_cmd).monospace().small());
+                    });
+                });
+            }
+        }
     }
 }
 
@@ -1267,11 +1441,35 @@ pub fn draw_preview_overlay(ui: &egui::Ui, p: &planet_editor::preview_overlay::P
     painter.text(at, egui::Align2::LEFT_TOP, &p.label, egui::FontId::proportional(13.0), LIGHT);
 }
 
-/// The Regions section of the Sites tab (VIEW-077): the boxes of the regions file with their state, the placement, resize, move, delete and open.
-fn regions_section(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
+/// The Regions section of the Sites tab (VIEW-077): collapsible header with status badges, state filter chips, placement, resize, move, fly-to, delete, and open.
+fn regions_section(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>, query: &str, collapsible: bool) {
     use planet_cache::regions_file::{RegionState, MAX_TILES, MIN_TILES};
     let r = d.regions;
-    ui.strong("Regions");
+    let ready_n = r.rows.iter().filter(|row| row.state == RegionState::Ready).count();
+    let stale_n = r.rows.iter().filter(|row| row.state == RegionState::Stale).count();
+    let unbaked_n = r.rows.iter().filter(|row| row.state == RegionState::Unbaked).count();
+
+    let mut open = st.sites_open_regions;
+    let show = sites_section_header(ui, st, "regions", "Regions", &mut open, collapsible, |ui| {
+        if r.rows.is_empty() {
+            ui.weak("0");
+        } else {
+            if ready_n > 0 {
+                ui.colored_label(GREEN, format!("{ready_n} ready"));
+            }
+            if stale_n > 0 {
+                ui.colored_label(AMBER, format!("{stale_n} stale"));
+            }
+            if unbaked_n > 0 {
+                ui.weak(format!("{unbaked_n} unbaked"));
+            }
+        }
+    });
+    st.sites_open_regions = open;
+    if !show {
+        return;
+    }
+
     ui.label(egui::RichText::new(&r.where_label).small().weak());
     if !r.has_file {
         return;
@@ -1316,8 +1514,46 @@ fn regions_section(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &m
     }
     if r.rows.is_empty() {
         ui.weak("No region boxes yet.");
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            let filters = [
+                (RegionStateFilter::All, "all", format!("All ({})", r.rows.len())),
+                (RegionStateFilter::Ready, "ready", format!("Ready ({ready_n})")),
+                (RegionStateFilter::Stale, "stale", format!("Stale ({stale_n})")),
+                (RegionStateFilter::Unbaked, "unbaked", format!("Unbaked ({unbaked_n})")),
+            ];
+            for (flt, key, label) in filters {
+                let resp = ui.selectable_value(&mut st.region_filter, flt, label);
+                st.marks.push((format!("region:filter:{key}"), resp.rect));
+            }
+        });
     }
-    for row in &r.rows {
+    let filtered_rows: Vec<&crate::regionedit::RegionRow> = r
+        .rows
+        .iter()
+        .filter(|row| {
+            let state_ok = match st.region_filter {
+                RegionStateFilter::All => true,
+                RegionStateFilter::Ready => row.state == RegionState::Ready,
+                RegionStateFilter::Stale => row.state == RegionState::Stale,
+                RegionStateFilter::Unbaked => row.state == RegionState::Unbaked,
+            };
+            if !state_ok {
+                return false;
+            }
+            let state_word = match row.state {
+                RegionState::Ready => "ready",
+                RegionState::Stale => "stale",
+                RegionState::Unbaked => "unbaked",
+            };
+            let face_text = format!("face {}", row.face);
+            sites_query_matches(query, &[&row.name, &row.tiles, &face_text, state_word])
+        })
+        .collect();
+    if !r.rows.is_empty() && filtered_rows.is_empty() {
+        ui.weak("No region box matches the filter.");
+    }
+    for row in filtered_rows {
         ui.push_id(&row.name, |ui| {
             ui.group(|ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -1346,6 +1582,11 @@ fn regions_section(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &m
                                 height: (row.height as i64 + h).max(0) as u32,
                             });
                         }
+                    }
+                    let fly = ui.button("Fly to");
+                    st.marks.push((format!("region:fly:{}", row.name), fly.rect));
+                    if fly.clicked() {
+                        ev.push(Event::FlyToRegion(row.name.clone()));
                     }
                     let mv = ui.button("Move");
                     st.marks.push((format!("region:move:{}", row.name), mv.rect));
@@ -2510,5 +2751,154 @@ mod tests {
         assert_eq!(rig.click(&data(&h), p), vec![Event::SwapRuler]);
         let p = rig.mark("ruler-clear");
         assert_eq!(rig.click(&data(&h), p), vec![Event::ClearRuler]);
+    }
+
+    // spec: VIEW-075
+    // spec: VIEW-077
+    #[test]
+    fn sites_tab_declutter_supports_subview_switching_collapsing_filtering_flyto_and_copy() {
+        use crate::regionedit::{RegionRow, RegionsView};
+        use planet_cache::regions_file::RegionState;
+        use planet_editor::bookmarks::CameraReadout;
+        use planet_editor::repro_shelf::ReproCompatibility;
+
+        let f = fixture();
+        let layout = Layout::default();
+        let mut h = held(&f, layout.clone());
+        let region_row = |name: &str, face: u8, state| RegionRow {
+            name: name.into(),
+            face,
+            tiles: "60..=61 x 60..=61".into(),
+            width: 2,
+            height: 2,
+            state,
+            selected: false,
+            open_command: (state == RegionState::Ready)
+                .then(|| "cargo run --release -p planet -- editor --seed 14 --regions w/regions.toml".to_string()),
+        };
+        h.regions = RegionsView {
+            rows: vec![
+                region_row("alpine", 2, RegionState::Ready),
+                region_row("hills", 3, RegionState::Stale),
+                region_row("coast", 4, RegionState::Unbaked),
+            ],
+            where_label: "saved in w/regions.toml".into(),
+            has_file: true,
+            placing: None,
+            size: (2, 2),
+            open_command: None,
+        };
+        h.sites = SitesView {
+            readout: Some(CameraReadout { lat_deg: 47.2, lon_deg: 8.55, altitude_m: 1_500.0, yaw_deg: 45.0, pitch_deg: -35.0 }),
+            bookmarks: vec![
+                BookmarkRow {
+                    id: 1,
+                    name: "Alpine Pass".into(),
+                    summary: "47.20000° N, 8.55000° E · alt 1.5 km".into(),
+                    site_arg: "47.20000,8.55000".into(),
+                    distance_m: 2_400.0,
+                },
+                BookmarkRow {
+                    id: 2,
+                    name: "Coast Harbor".into(),
+                    summary: "12.00000° N, 30.00000° E · alt 500 m".into(),
+                    site_arg: "12.00000,30.00000".into(),
+                    distance_m: 8_000.0,
+                },
+            ],
+            bookmarks_where: "saved in bookmarks.toml".into(),
+            repros: vec![ReproRow {
+                index: 0,
+                stem: "frame-99".into(),
+                summary: "alpine ridge pose".into(),
+                compatibility: ReproCompatibility::MatchesWorld,
+                has_path: true,
+                path_samples: Some(8),
+                has_png: true,
+                replay_cmd: "cargo xtask repro target/review/frame-99-path.txt --window".into(),
+            }],
+            repros_dir: "target/review".into(),
+            broken_repros: 0,
+        };
+
+        let mut rig = Rig::new(&layout);
+        rig.settle(&data(&h));
+        rig.click(&data(&h), rig.mark("tab:sites"));
+        rig.settle(&data(&h));
+
+        // Left panel respects exact width.
+        let left = rig.st.covered.iter().find(|r| (r.width() - layout.left_width).abs() < 2.0).expect("left panel");
+        assert!((left.width() - layout.left_width).abs() < 2.0, "{left:?}");
+
+        // Copy camera flag and bookmark flag to clipboard.
+        let p = rig.mark("site:copy-flag");
+        rig.click(&data(&h), p);
+        assert!(rig.copied.last().is_some_and(|s| s.starts_with("--site ")), "{:?}", rig.copied);
+        let p = rig.mark("bookmark:copy:1");
+        rig.click(&data(&h), p);
+        assert_eq!(rig.copied.last().map(String::as_str), Some("--site 47.20000,8.55000"));
+
+        // Sub-view switcher isolates Regions from Bookmarks and Repros.
+        let p = rig.mark("sites:section:regions");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.sites_section, SitesSection::Regions);
+        assert!(rig.st.mark("region:select:alpine").is_some());
+        assert!(rig.st.mark("bookmark:jump:1").is_none(), "bookmarks hidden in Regions view");
+        assert!(rig.st.mark("repro:jump:frame-99").is_none(), "repros hidden in Regions view");
+
+        // FlyToRegion emits Event::FlyToRegion.
+        let p = rig.mark("region:fly:alpine");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::FlyToRegion("alpine".into())]);
+
+        // Region state filter chips filter Ready vs Stale vs All.
+        let p = rig.mark("region:filter:stale");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert!(rig.st.mark("region:select:hills").is_some());
+        assert!(rig.st.mark("region:select:alpine").is_none());
+        assert!(rig.st.mark("region:select:coast").is_none());
+        let p = rig.mark("region:filter:all");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert!(rig.st.mark("region:select:alpine").is_some() && rig.st.mark("region:select:coast").is_some());
+
+        // Repros view isolates repro shelf and copies replay command.
+        let p = rig.mark("sites:section:repros");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert!(rig.st.mark("region:select:alpine").is_none());
+        let p = rig.mark("repro:copy:frame-99");
+        rig.click(&data(&h), p);
+        assert_eq!(rig.copied.last().map(String::as_str), Some("cargo xtask repro target/review/frame-99-path.txt --window"));
+
+        // Return to All view, verify unified search filters across all shelves and clear restores.
+        let p = rig.mark("sites:section:all");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        rig.click(&data(&h), rig.mark("sites:filter"));
+        rig.pass(&data(&h), vec![Raw::Text("alpine".into())]);
+        rig.settle(&data(&h));
+        assert!(rig.st.mark("region:select:alpine").is_some());
+        assert!(rig.st.mark("region:select:hills").is_none());
+        assert!(rig.st.mark("bookmark:jump:1").is_some());
+        assert!(rig.st.mark("bookmark:jump:2").is_none());
+        assert!(rig.st.mark("repro:jump:frame-99").is_some());
+        let p = rig.mark("sites:filter-clear");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert!(rig.st.sites_query.is_empty());
+        assert!(rig.st.mark("bookmark:jump:2").is_some());
+
+        // Collapsing Bookmarks hides bookmark rows while keeping header toggle mark.
+        let p = rig.mark("sites:toggle:bookmarks");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert!(!rig.st.sites_open_bookmarks);
+        assert!(rig.st.mark("bookmark:jump:1").is_none());
+        let p = rig.mark("sites:toggle:bookmarks");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert!(rig.st.sites_open_bookmarks && rig.st.mark("bookmark:jump:1").is_some());
     }
 }
