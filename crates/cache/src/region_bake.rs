@@ -277,7 +277,33 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
         rh,
     ));
     precision.check_within_radius(&grid, &zb, |c| grid.global_id(c)).map_err(|e| format!("the base of the region: {e}"))?;
-    let outlet = grid.outlets(&zb, 0.0);
+    let mut outlet = grid.outlets(&zb, 0.0);
+    // SPIKE-154 (scratch, never merged): `PLANET_SPIKE_POCKETS=1` keeps as outlets only the ocean cells connected (8-neighbours) to the window's border; the base's inland ocean pockets are not outlets
+    if std::env::var_os("PLANET_SPIKE_POCKETS").is_some() {
+        let mut keep = vec![false; n];
+        let mut stack: Vec<usize> = (0..n).filter(|&c| outlet[c] && (c % rw == 0 || c % rw == rw - 1 || c / rw == 0 || c / rw == rh - 1)).collect();
+        for &c in &stack {
+            keep[c] = true;
+        }
+        while let Some(c) = stack.pop() {
+            let (x, y) = ((c % rw) as i64, (c / rw) as i64);
+            for dy in -1..=1i64 {
+                for dx in -1..=1i64 {
+                    let (a, b) = (x + dx, y + dy);
+                    if a >= 0 && b >= 0 && (a as usize) < rw && (b as usize) < rh {
+                        let q = b as usize * rw + a as usize;
+                        if outlet[q] && !keep[q] {
+                            keep[q] = true;
+                            stack.push(q);
+                        }
+                    }
+                }
+            }
+        }
+        let dropped = (0..n).filter(|&c| outlet[c] && !keep[c]).count();
+        eprintln!("SPIKE-154: {dropped} inland ocean-pocket cells are no outlets");
+        outlet = keep;
+    }
     let mut carve = CarveParams {
         steps: 5 * spec.rounds,
         reroute_every: 5,
@@ -287,6 +313,10 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
         ..CarveParams::default()
     };
     precision.apply(&mut carve);
+    // SPIKE-154 (scratch, never merged): `PLANET_SPIKE_TAPER=M` sets the uplift taper height of the regional carve (60 m by default; 0 = the whole uplift everywhere)
+    if let Some(m) = std::env::var("PLANET_SPIKE_TAPER").ok().and_then(|v| v.parse::<f64>().ok()) {
+        carve.uplift_taper_m = m;
+    }
     let stream = face_spec.stream();
     let mut zs = zb.clone();
     // The rounds' own narrowing guard asserts when a round lifts a summit past the binade the epsilon was chosen for: that is the same refusal as the check after them, returned as an error naming the cell.
