@@ -2512,6 +2512,7 @@ The editor tests SHALL bake two regions in the default mode (rivers off), open t
 Verify: A
 Status: active
 Source: lead 2026-11-28 (S-Erosion-1 E1), GEN-193, WDEF-019, GEN-177, BUILD-078, TEST-125, TEST-165
+Detail: the entry `channel lines` is a frozen constant, `LEGACY_CHANNEL_LINES_VERSION`, until the next stage version change replaces it (the legacy chain that owned the version is retired).
 
 #### Scenario: A stage changes
 - **WHEN** one of the K5, H1 or K7 version constants is raised

@@ -56,7 +56,7 @@ use planet_render::{AdapterPolicy, GpuContext};
 
 pub const USAGE: &str = "usage: planet <mode> [options]
 modes:
-  editor        the viewer window (VIEW-001..VIEW-007): the scripted orbit-to-1 m flight on the pipelined loop; keys P/Space pause, R restart, L lit (with the atmosphere) or debug path, V debug view, T vsync, C flight or free camera (WASD move, Q/E down/up, arrows look, Shift boost), Esc quit; the window opens on the lit path with the atmosphere, the look file drawn (sun, adaptive exposure); the title shows frame rate, CPU and GPU time, the path (or the debug view), on the lit path the exposure, and the readiness report; runs on a discrete GPU only (an integrated GPU, a software adapter or an adapter missing a feature or limit is refused with the reason); [--world F --global-res N | --store DIR | --commit DIR] (--commit: a commit of the new chain over the production base computed in memory for --seed or --world, VIEW-069; no --store, --erosion or --global-res beside it; the window starts held still 25 km over the commit's region, 20 km south of the centre of its tiles or of --site, and the start line of the log says inside the region or outside the region: coarse base) [--look F] [--size WxH] [--view NAME] [--cells N --tau PX --finest-level N] [--no-vsync] [--erosion on|off] (draw the erosion layer of a bake over the stored world, off by default, VIEW-062: --store holds the world, the layer is read from --erosion-store DIR, the bake's output folder, or the same store; the layer's manifest gives the bake's shape, versions, field source and change range, and --erosion-face-res N and --erosion-res N replace its pass-1 and pass-2 cells (12288 and 98304 for a layer without a manifest); the run refuses a store that holds the legacy generator's bake unless --erosion-unchecked, and a manifest of another version or field source; the title and the log say what is on and name the field source, VIEW-065) [--channels on|off] (fill the tiles' driver block, the soil depth and the moisture of the ground materials, from the layer's baked channels, the deposited depth and the drainage area; off by default, needs --erosion on, and the run refuses a layer that holds no channels, VIEW-066) [--class-source | --legacy-source] (which bake to open when the store holds both, STRM-073; the store's recorded source otherwise) [--no-shadow-march] (turn the clipmap shadow off: the march shades the terrain and the water by default, REND-051; J shows its visibility; --shadow-march is accepted and does nothing) [--no-ui] (the editor UI, an egui layer drawn after the tone map, VIEW-011) [--edit] (start in the editor mode, VIEW-022; with --site it turns on where the scripted descent over the site ends: Tab toggles it; the panels, stamps by 2-4 and a click, handles on the planet, Ctrl+Z / Ctrl+Y) [--items DIR] (the edits as one TOML file each in DIR, loaded at the start) [--bookmarks FILE] (saved site bookmarks TOML outside any WorldDefinition, VIEW-073, VIEW-075) [--regions FILE] (the region boxes the Sites tab places, resizes and deletes, WDEF-019, VIEW-077; else the regions.toml beside --world; none under --smoke) [--rivers on|off] (the bake mode of the region commits that open as ready, GEN-177, VIEW-077; on by default) [--editor-layout F] (the panel layout, VIEW-018) [--marker LAT,LON[,RADIUS_M]]... (item markers of the globe overview, G, VIEW-013) [--site LAT,LON] (the scripted flight descends over this point; without it the world definition's `[world] site = [lat, lon]`, else 20,30 where that is land, else the first shore of the walk from there, GEN-108); --smoke opens the window, drives the keys for a few dozen frames and closes it (test mode: PLANET_ADAPTER or --adapter, software by default; exits with `no display` where there is none); --no-window starts and exits without a window; --offscreen runs the skeleton without a window
+  editor        the viewer window (VIEW-001..VIEW-007): the scripted orbit-to-1 m flight on the pipelined loop; keys P/Space pause, R restart, L lit (with the atmosphere) or debug path, V debug view, T vsync, C flight or free camera (WASD move, Q/E down/up, arrows look, Shift boost), Esc quit; the window opens on the lit path with the atmosphere, the look file drawn (sun, adaptive exposure); the title shows frame rate, CPU and GPU time, the path (or the debug view), on the lit path the exposure, and the readiness report; runs on a discrete GPU only (an integrated GPU, a software adapter or an adapter missing a feature or limit is refused with the reason); [--world F --global-res N | --store DIR | --commit DIR] (--commit: a commit of the new chain over the production base computed in memory for --seed or --world, VIEW-069; no --store, --erosion or --global-res beside it; the window starts held still 25 km over the commit's region, 20 km south of the centre of its tiles or of --site, and the start line of the log says inside the region or outside the region: coarse base) [--look F] [--size WxH] [--view NAME] [--cells N --tau PX --finest-level N] [--no-vsync] [--erosion on|off] (draw the erosion layer of a region commit over the stored world, off by default, VIEW-062: --store holds the world, the layer is read through the commit record of --erosion-store DIR, a region bake's output folder, or of the same store; a commit's shape and fill plane come from its record, and --erosion-face-res and --erosion-res of the legacy layer store are removed (ADR 0135); the run refuses a folder with no commit record and a store that holds the legacy generator's bake unless --erosion-unchecked; the title and the log say what is on and name the field source, VIEW-065) [--channels on|off] (would fill the tiles' driver block from the layer's channels; off by default, needs --erosion on, and the run refuses it over a commit until a reader fills the driver block from the commit's kind 21 channels, VIEW-066) [--class-source | --legacy-source] (which bake to open when the store holds both, STRM-073; the store's recorded source otherwise) [--no-shadow-march] (turn the clipmap shadow off: the march shades the terrain and the water by default, REND-051; J shows its visibility; --shadow-march is accepted and does nothing) [--no-ui] (the editor UI, an egui layer drawn after the tone map, VIEW-011) [--edit] (start in the editor mode, VIEW-022; with --site it turns on where the scripted descent over the site ends: Tab toggles it; the panels, stamps by 2-4 and a click, handles on the planet, Ctrl+Z / Ctrl+Y) [--items DIR] (the edits as one TOML file each in DIR, loaded at the start) [--bookmarks FILE] (saved site bookmarks TOML outside any WorldDefinition, VIEW-073, VIEW-075) [--regions FILE] (the region boxes the Sites tab places, resizes and deletes, WDEF-019, VIEW-077; else the regions.toml beside --world; none under --smoke) [--rivers on|off] (the bake mode of the region commits that open as ready, GEN-177, VIEW-077; on by default) [--editor-layout F] (the panel layout, VIEW-018) [--marker LAT,LON[,RADIUS_M]]... (item markers of the globe overview, G, VIEW-013) [--site LAT,LON] (the scripted flight descends over this point; without it the world definition's `[world] site = [lat, lon]`, else 20,30 where that is land, else the first shore of the walk from there, GEN-108); --smoke opens the window, drives the keys for a few dozen frames and closes it (test mode: PLANET_ADAPTER or --adapter, software by default; exits with `no display` where there is none); --no-window starts and exits without a window; --offscreen runs the skeleton without a window
   generate      headless generator CLI: --tile F,L,X,Y [--seed N --res N --out height.png --face-net net.png]; --manifest <file> writes the determinism manifest (GEN-003); --pipeline-json <file|-> [--seed N | --world F] [--erosion on|off [--channels on|off] | --commit DIR] dumps the resolved pipeline JSON (BUILD-063); --cache-dir <dir> --region F,L [--res N] writes a tile face region into a tile store; --verify-cache <dir> [--sample N] regenerates stored tiles and compares (both take --world <definition.toml> or --seed N; --verify-cache fails when nothing could be compared, --allow-stale accepts that); --global-dir <dir> [--global-res N, default 256] bakes the global-coarse field (continents, elevation, climate) of N cells per face edge into a tile store as blocks in the canonical layout (blocks of min(N, 1024) cells) together with its ocean-connectivity channel (one bit per vertex; the area threshold is the definition's `body.0.sea.min_area_fraction`) and prints the time per sample and the channel's cost; --class-source (with --global-dir or --verify-global) samples the class source's surface instead of the legacy generator's and keys the store by it (GEN-115, STRM-073); --verify-global <dir> [--sample N] regenerates stored blocks and compares; --global-products <dir> [--global-res N] writes cube nets and maps of an in-memory bake (these take --world or --seed and --threads N); --coupled-run <dir> --global-res N (required) makes the coupled run of the bake stored in <dir> (or finds it there) and stores it, with a progress line at most every 10 s during the reduction of the bake and the wall time (STRM-051); --coarse-horizon <dir> --global-res N (required) [--threads N] makes the coarse horizon (far-field shadows, STRM-045) from the coupled run stored beside the bake in <dir> and stores it there, with a progress line and the wall time (the coupled run is made and stored by the viewer or `test-render --scene coupled`); --plan-check <dir> --global-res N (required) plans the standard flight at cells 32 and viewport / tau 240 over the stored bake with the terrain and the eroded field and fails if a view is rejected (M3 acceptance); --prefill-dir <dir> --global-res N [--prefill-levels L] [--floor-level F] writes the coarse tiles of levels F..=L (F the render floor, default 3; L default 4; an L below F writes nothing and says so; the tiles of cells 32, finest level 22, compact form, as the streamer generates them) of the stored bake into its tile pack, skipping what is there; --global-dir pre-fills the same way after the bake (--prefill-levels 0 disables; --floor-level takes both); --smoke starts and exits
   test-render   headless render harness
     --scene hello-triangle|tiles|terrain   render a scene (default hello-triangle)
@@ -293,15 +293,12 @@ pub struct Options {
     pub shadow_march: bool,
     /// `editor --erosion on|off` (VIEW-062): draw the erosion layer of a bake over the stored world (GEN-112); off by default.
     pub erosion: bool,
-    /// `editor --channels on|off` (VIEW-066, GEN-119): fill the tiles' driver block from the layer's baked channels; off by default, needs `--erosion on`.
+    /// `editor --channels on|off` (VIEW-066, GEN-119): fill the tiles' driver block from the layer's channels; off by default, needs `--erosion on`, refused over a commit until a reader of kind 21 exists.
     pub channels: bool,
     /// `editor --preview-l1 [--preview-grid N]` (VIEW-068): the level-1 preview of the edit being made, drawn over the planet as a debug view (CON-18); the cells a face edge of its H0 grid. Off by default.
     pub preview_l1: Option<usize>,
-    /// `editor --erosion-store DIR`: the folder of the layer (`bake_layer`'s output folder or its `tiles/`); the world's `--store` when not given.
+    /// `editor --erosion-store DIR`: the folder of the layer, a region commit's folder (the one that holds its commit record, or its `tiles/`); the world's `--store` when not given.
     pub erosion_store: Option<PathBuf>,
-    /// `editor --erosion-face-res N` and `--erosion-res N`: the bake's `--face-res` and `--planet-res` (the layer's keys follow them; GEN-100's 12,288 and 98,304 by default).
-    pub erosion_face_res: Option<usize>,
-    pub erosion_res: Option<usize>,
     /// `editor --erosion-unchecked`: draw the layer although the store does not say it was baked from the class source (a test of the plumbing, not a look).
     pub erosion_unchecked: bool,
     /// `editor --no-window`: do not open the window (the start check of CON-01 on a machine without a display).
@@ -485,8 +482,6 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         shadow_march: true,
         erosion: false,
         erosion_store: None,
-        erosion_face_res: None,
-        erosion_res: None,
         erosion_unchecked: false,
         channels: false,
         preview_l1: None,
@@ -510,14 +505,10 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--erosion-store" => {
                 o.erosion_store = Some(PathBuf::from(it.next().ok_or("--erosion-store needs the folder of the erosion layer")?))
             }
-            "--erosion-face-res" => {
-                o.erosion_face_res = Some(
-                    it.next().and_then(|v| v.parse().ok()).ok_or("--erosion-face-res needs a number of cells (the bake's --face-res)")?,
-                )
-            }
-            "--erosion-res" => {
-                o.erosion_res =
-                    Some(it.next().and_then(|v| v.parse().ok()).ok_or("--erosion-res needs a number of cells (the bake's --planet-res)")?)
+            "--erosion-face-res" | "--erosion-res" => {
+                return Err(format!(
+                    "{a} was removed with the legacy layer store (ADR 0135): the viewer reads a region commit, whose shape its commit record names"
+                ))
             }
             "--erosion-unchecked" => o.erosion_unchecked = true,
             "--channels" => {
@@ -971,7 +962,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
         }
     }
     // The erosion layer is drawn by the viewer over a stored bake (VIEW-062); no other mode reads it, and its options mean nothing without `--erosion on`.
-    const EROSION_OPTIONS: [&str; 4] = ["--erosion-store", "--erosion-face-res", "--erosion-res", "--erosion-unchecked"];
+    const EROSION_OPTIONS: [&str; 2] = ["--erosion-store", "--erosion-unchecked"];
     if o.preview_l1.is_some() && !matches!(o.mode, Mode::Editor) {
         return Err("--preview-l1 and --preview-grid only apply to `editor` (the level-1 preview is drawn over the editor's planet)".into());
     }
@@ -1992,34 +1983,28 @@ mod tests {
         let parse = |a: &[&str]| parse_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         let o = parse(&["editor"]).unwrap();
         assert!(!o.erosion, "off by default");
-        assert_eq!((o.erosion_face_res, o.erosion_res, o.erosion_store.is_none(), o.erosion_unchecked), (None, None, true, false));
-        let o = parse(&[
-            "editor",
-            "--erosion",
-            "on",
-            "--erosion-store",
-            "d",
-            "--erosion-face-res",
-            "4096",
-            "--erosion-res",
-            "8192",
-            "--erosion-unchecked",
-        ])
-        .unwrap();
+        assert_eq!((o.erosion_store.is_none(), o.erosion_unchecked), (true, false));
+        let o = parse(&["editor", "--erosion", "on", "--erosion-store", "d", "--erosion-unchecked"]).unwrap();
         assert!(o.erosion && o.erosion_store.as_deref() == Some(std::path::Path::new("d")) && o.erosion_unchecked);
-        assert_eq!((o.erosion_face_res, o.erosion_res), (Some(4096), Some(8192)));
+        // The shape overrides of the legacy layer store are gone (ADR 0135): refused naming it, not ignored.
+        for removed in ["--erosion-face-res", "--erosion-res"] {
+            let e = parse(&["editor", "--erosion", "on", removed, "4096"]).unwrap_err();
+            assert!(e.contains(removed) && e.contains("removed") && e.contains("ADR 0135"), "{e}");
+        }
         assert!(!parse(&["editor", "--erosion", "off"]).unwrap().erosion);
-        for bad in [
-            &["editor", "--erosion", "maybe"][..],
-            &["editor", "--erosion"],
-            &["editor", "--erosion-res", "x"],
-            &["editor", "--erosion-store"],
-        ] {
+        for bad in [&["editor", "--erosion", "maybe"][..], &["editor", "--erosion"], &["editor", "--erosion-store"]] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
         assert!(
             USAGE.contains("--erosion on|off") && USAGE.contains("--erosion-store") && USAGE.contains("--erosion-unchecked"),
             "the usage names the options"
+        );
+        // The usage no longer documents the legacy layer store (VIEW-062, VIEW-066): no manifest, no shape options but their removal, no baked channels.
+        assert!(
+            !USAGE.contains("manifest gives")
+                && !USAGE.contains("replace its pass-1")
+                && !USAGE.contains("from the layer's baked channels"),
+            "the usage names a removed behaviour"
         );
         // The options mean nothing without --erosion on, and only the viewer draws the layer.
         let e = run_str(&["editor", "--no-window", "--erosion-store", "d"]).unwrap_err();
@@ -2040,145 +2025,7 @@ mod tests {
         assert!(!e.contains("only applies to") && !e.contains("--channels"), "{e}");
     }
 
-    // spec: VIEW-063
-    // spec: VIEW-066
-    // spec: VIEW-064
-    #[test]
-    fn the_erosion_layer_is_drawn_over_a_stored_world_under_the_keys_of_its_bake_and_refuses_anything_else() {
-        use planet_cache::global_store::GlobalWorld;
-        use planet_cache::layer_store::{load_face_change, run_pass1_rock};
-        use planet_cache::layer_tiles::{bake_specs, face_change_reader, run_pass2, BakeShape, Pass2Inputs};
-        use planet_cache::pack::TileStore;
-        use planet_generators::erosion::{EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID, EROSION_LAYER_ONLY_IMPLEMENTATION_ID};
-        let d = TempDir::new("erosion-on");
-        let (store, bake_dir) = (d.s("store"), d.0.join("bake"));
-        run_str(&["generate", "--global-dir", &store, "--global-res", "8", "--seed", "3", "--prefill-levels", "0"]).unwrap();
-        let def = || planet_world_def::WorldDefinition::single_planet(skeleton::RADIUS_M, 3);
-        // A tiny bake of the layer (pass 1 and pass 2 at 24 cells a face edge, one tile a face) in the folder layout of `bake_layer`.
-        let shape = BakeShape { seed: 3, radius_m: skeleton::RADIUS_M, face_res: 24, planet_res: 24, tile: None, halo: None };
-        let world = GlobalWorld::from_definition(&def()).unwrap();
-        let (layer_spec, tile_spec) = bake_specs(&world, &shape).unwrap();
-        let inputs = planet_cache::global_store::class_inputs(&def(), 3, 8);
-        let (base, factor) = (|v: planet_core::Vec3| inputs.base(v), |v: planet_core::Vec3| inputs.carve_factor(v));
-        inputs.lithology(); // built here, on their threads, not inside the carve's parallel pass
-        inputs.orography();
-        let (rock_k, rock_u, rock_r) = (
-            |v: planet_core::Vec3, z: f64| inputs.climate_k(v, z),
-            |v: planet_core::Vec3| inputs.uplift_at(v),
-            |v: planet_core::Vec3| inputs.runoff_weight(v),
-        );
-        let rock =
-            planet_generators::bake::face::RockFields { k: Some(&rock_k), uplift: Some(&rock_u), runoff: Some(&rock_r), vegetation: true };
-        let faces: Vec<planet_core::Face> = (0..6).map(planet_core::Face).collect();
-        run_pass1_rock(&bake_dir.join("layer"), &world, 24, &layer_spec, &base, Some(&factor), &rock, &faces, 2).unwrap();
-        let pass1 = TileStore::open(&bake_dir.join("layer"), world.params()).unwrap();
-        let six: Vec<_> =
-            (0..6).map(|f| load_face_change(&pass1, &world, 24, &layer_spec, planet_core::Face(f)).unwrap().expect("a face")).collect();
-        let six: [planet_generators::bake::face::FaceChange; 6] = six.try_into().expect("six faces");
-        let reader = face_change_reader(&six);
-        run_pass2(
-            &bake_dir.join("tiles"),
-            &world,
-            24,
-            &tile_spec,
-            &Pass2Inputs { base: &base, face_change: &reader, factor: Some(&factor), scratch: None, rock },
-            &tile_spec.grid.all_tiles(),
-            2,
-            &mut |_| {},
-        )
-        .unwrap();
-        let options = |dir: Option<PathBuf>, unchecked: bool, face_res: usize| worldfield::ErosionOptions {
-            layer_dir: dir,
-            face_res: Some(face_res),
-            planet_res: Some(24),
-            unchecked,
-            channels: false,
-        };
-        let open = || worldfield::WorldTerrain::open_store(def(), std::path::Path::new(&store), 8).unwrap();
-        // Refusals: no marker, no stored bake, a layer made under other keys, a folder with no layer.
-        let e = open().with_erosion(&options(Some(bake_dir.clone()), false, 24)).err().unwrap();
-        assert!(e.contains("holds the legacy generator's bake") && e.contains("--erosion-unchecked"), "{e}");
-        let e = worldfield::WorldTerrain::open(def(), 8).unwrap().with_erosion(&options(Some(bake_dir.clone()), true, 24)).err().unwrap();
-        assert!(e.contains("needs --store"), "{e}");
-        let e = open().with_erosion(&options(Some(bake_dir.clone()), true, 48)).err().unwrap();
-        assert!(
-            e.contains("another bake") && e.contains("refused, not mixed"),
-            "a layer of another pass 1 is refused naming both keys, not mixed: {e}"
-        );
-        let e = open().with_erosion(&options(Some(d.0.join("nowhere")), true, 24)).err().unwrap();
-        assert!(e.contains("no such folder"), "{e}");
-        // On: the bake's output folder (its tiles/ is found), the field's id and the log say it, and the heights differ from the plain world's over land.
-        let plain = open();
-        let on = open().with_erosion(&options(Some(bake_dir.clone()), true, 24)).unwrap();
-        assert!(on.erosion_note().contains("erosion layer") && on.describe().contains("erosion layer"), "{}", on.describe());
-        // A layer without a manifest takes the options, or the production shape without them (which a tiny layer was not made for: refused by its keys).
-        assert!(on.erosion_note().contains("no manifest: the options and the production shape"), "{}", on.erosion_note());
-        let bare = worldfield::ErosionOptions { face_res: None, planet_res: None, ..options(Some(bake_dir.clone()), true, 24) };
-        let e = open().with_erosion(&bare).err().unwrap();
-        assert!(e.contains("holds no layer tile") && e.contains("98304-cell"), "the production shape is not the tiny layer's: {e}");
-        // The default world's field is the v1 (bilinear) one: with the layer it is upgraded to the C1 base the layer's ground is read with.
-        assert_eq!(plain.id(), planet_generators::erosion::EROSION_IMPLEMENTATION_ID);
-        assert_eq!(on.id(), EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID);
-        assert_ne!(on.id(), plain.id());
-        assert_ne!(on.id(), EROSION_LAYER_ONLY_IMPLEMENTATION_ID);
-        // A field that is not an eroded one has nothing to add the layer to.
-        let mut terrain_field = def();
-        terrain_field.set_height_field("cpu-terrain-v1");
-        let e = worldfield::WorldTerrain::open_store(terrain_field, std::path::Path::new(&store), 8)
-            .unwrap()
-            .with_erosion(&options(Some(bake_dir.clone()), true, 24))
-            .err()
-            .unwrap();
-        assert!(e.contains("applies to the eroded fields"), "{e}");
-        // A definition whose relief scale or sea differs from what the layer was carved on is refused.
-        let mut scaled = def();
-        scaled.set(&planet_world_def::body_relief_scale_path(planet_world_def::BodyId::PLANET), planet_world_def::NodeValue::F64(1.5));
-        let e = worldfield::WorldTerrain::open_store(scaled, std::path::Path::new(&store), 8)
-            .unwrap()
-            .with_erosion(&options(Some(bake_dir.clone()), true, 24))
-            .err()
-            .unwrap();
-        assert!(e.contains("relief scale 1") && e.contains("1.5"), "{e}");
-        let mut high_sea = def();
-        high_sea.set(&planet_world_def::body_sea_level_path(planet_world_def::BodyId::PLANET), planet_world_def::NodeValue::F64(100.0));
-        let e = worldfield::WorldTerrain::open_store(high_sea, std::path::Path::new(&store), 8)
-            .unwrap()
-            .with_erosion(&options(Some(bake_dir.clone()), true, 24))
-            .err()
-            .unwrap();
-        assert!(e.contains("sea at 0 m") && e.contains("100"), "{e}");
-        let (a, b) = (plain.field().unwrap(), on.field().unwrap());
-        assert_eq!(b.implementation_id(), on.id());
-        let mut rng = planet_core::hash::SplitMix64(5);
-        let (mut land, mut moved) = (0, 0);
-        for _ in 0..400 {
-            let v = planet_core::Vec3::new(rng.next_f64() * 2.0 - 1.0, rng.next_f64() * 2.0 - 1.0, rng.next_f64() * 2.0 - 1.0).normalized();
-            if a.height(v) > 20.0 {
-                land += 1;
-                moved += usize::from((a.height(v) - b.height(v)).abs() > 1e-6);
-            }
-        }
-        assert!(land > 30 && moved > 0, "the layer or the band changes land heights ({moved} of {land})");
-        // The baked channels (VIEW-066, GEN-119): refused while the layer's folder holds no drainage area, read once the areas are copied beside the tiles; the field's version word (so its mesh keys) differs,
-        // its heights do not, and it hands the tile builder the channels at a direction.
-        let with = |dir: &PathBuf| worldfield::ErosionOptions { channels: true, ..options(Some(dir.clone()), true, 24) };
-        let e = open().with_erosion(&with(&bake_dir)).err().unwrap();
-        assert!(e.contains("--channels on") && e.contains("holds no drainage area"), "{e}");
-        planet_cache::layer_channels::copy_areas(&bake_dir.join("layer"), &bake_dir.join("tiles"), &world, 24, &layer_spec, &faces)
-            .unwrap();
-        let chan = open().with_erosion(&with(&bake_dir)).unwrap();
-        assert!(chan.erosion_note().contains("the driver block from the layer's channels"), "{}", chan.erosion_note());
-        assert!(!on.erosion_note().contains("driver block"), "off by default");
-        let c = chan.field().unwrap();
-        assert_ne!(c.climate_version_word(), b.climate_version_word(), "the channels re-key the tiles");
-        assert_eq!(b.driver_channels(&[planet_core::Vec3::new(0.3, 0.5, 0.8).normalized()]), None);
-        let got = c.driver_channels(&[planet_core::Vec3::new(0.3, 0.5, 0.8).normalized()]).expect("channels");
-        assert!(got[0].area_log2_cells.is_some(), "the area is read from the layer's folder");
-        let v = planet_core::Vec3::new(0.2, -0.4, 0.7).normalized();
-        assert_eq!(b.height(v).to_bits(), c.height(v).to_bits(), "the heights are the layer's, channels or not");
-    }
-
-    // spec: STRM-083, STRM-086
+    // spec: STRM-083, STRM-086, VIEW-064, VIEW-066
     #[test]
     fn the_erosion_layer_of_a_commit_of_the_new_chain_is_read_through_its_commit_and_refuses_the_old_channels() {
         use planet_cache::global_store::GlobalWorld;
@@ -2237,21 +2084,20 @@ mod tests {
         };
         let tiles: Vec<_> = spec.grid.all_tiles();
         let commit = bake_l(&dir, &b, &tiles).unwrap();
-        let options = |channels: bool| worldfield::ErosionOptions {
-            layer_dir: Some(dir.clone()),
-            face_res: None,
-            planet_res: None,
-            unchecked: true,
-            channels,
-        };
+        let options = |channels: bool| worldfield::ErosionOptions { layer_dir: Some(dir.clone()), unchecked: true, channels };
         let open = || worldfield::WorldTerrain::open_store(def(), std::path::Path::new(&store), 8).unwrap();
         let e = open().with_erosion(&options(true)).err().unwrap();
-        assert!(e.contains("holds a commit of the new chain") && e.contains("--channels off"), "{e}");
+        assert!(e.contains("holds a commit of the new chain") && e.contains("--channels off") && e.contains("lcommit"), "{e}");
         let on = open().with_erosion(&options(false)).unwrap();
         assert!(on.erosion_note().contains(&format!("commit {:016x}", commit.id)), "{}", on.erosion_note());
         // A commit with no channel graph has no river source, and the note says so (STRM-086).
         assert!(on.rivers().is_none() && on.erosion_note().contains("no channel graph"), "{}", on.erosion_note());
         assert!(on.describe().contains("erosion layer"), "{}", on.describe());
+        // VIEW-064: the layered field's id (the default field is upgraded to the C1 base the layer is read over) differs from the plain world's.
+        let plain = open();
+        assert_eq!(plain.id(), planet_generators::erosion::EROSION_IMPLEMENTATION_ID);
+        assert_eq!(on.id(), planet_generators::erosion::EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID);
+        assert_ne!(on.id(), plain.id());
     }
 
     // spec: VIEW-069
@@ -2672,107 +2518,64 @@ mod tests {
     }
 
     // spec: VIEW-065
+    // spec: VIEW-063
     #[test]
-    fn the_viewer_opens_the_world_a_store_records_and_the_layer_by_its_manifest() {
-        use planet_cache::global_store::{FieldSource, GlobalWorld};
-        use planet_cache::layer_manifest::{LayerManifest, ManifestSource};
-        use planet_cache::layer_store::{load_face_change, run_pass1_rock};
-        use planet_cache::layer_tiles::{bake_specs, face_change_reader, run_pass2, BakeShape, Pass2Inputs};
-        use planet_cache::pack::TileStore;
+    fn the_viewer_opens_the_world_a_store_records_and_refuses_a_folder_with_no_commit() {
+        use planet_cache::global_store::FieldSource;
         let d = TempDir::new("class-store");
-        let (store, bake_dir) = (d.s("store"), d.0.join("bake"));
+        let store = d.s("store");
         run_str(&["generate", "--global-dir", &store, "--global-res", "8", "--seed", "3", "--class-source", "--prefill-levels", "0"])
             .unwrap();
         let def = || planet_world_def::WorldDefinition::single_planet(skeleton::RADIUS_M, 3);
-        let inputs = planet_cache::global_store::class_inputs(&def(), 3, 8);
-        let world = GlobalWorld::from_definition(&def()).unwrap().with_class_source(inputs.clone());
         // The viewer's terrain over the store is the class world, named so (the title and the log).
         let class = worldfield::WorldTerrain::open_store(def(), std::path::Path::new(&store), 8).unwrap();
         assert_eq!(class.field_source_name(), "class source");
         assert!(class.describe().contains("class source"), "{}", class.describe());
-        // A tiny layer carved on the class source, with its manifest (the range of what it holds).
-        let shape = BakeShape { seed: 3, radius_m: skeleton::RADIUS_M, face_res: 24, planet_res: 24, tile: None, halo: None };
-        let (layer_spec, tile_spec) = bake_specs(&world, &shape).unwrap();
-        let (base, factor) = (|v: planet_core::Vec3| inputs.base(v), |v: planet_core::Vec3| inputs.carve_factor(v));
-        inputs.lithology(); // built here, on its threads, not inside the carve's parallel pass
-        inputs.orography();
-        let (rock_k, rock_u, rock_r) = (
-            |v: planet_core::Vec3, z: f64| inputs.climate_k(v, z),
-            |v: planet_core::Vec3| inputs.uplift_at(v),
-            |v: planet_core::Vec3| inputs.runoff_weight(v),
-        );
-        let rock =
-            planet_generators::bake::face::RockFields { k: Some(&rock_k), uplift: Some(&rock_u), runoff: Some(&rock_r), vegetation: true };
-        let faces: Vec<planet_core::Face> = (0..6).map(planet_core::Face).collect();
-        run_pass1_rock(&bake_dir.join("layer"), &world, 24, &layer_spec, &base, Some(&factor), &rock, &faces, 2).unwrap();
-        let pass1 = TileStore::open(&bake_dir.join("layer"), world.params()).unwrap();
-        let six: Vec<_> =
-            (0..6).map(|f| load_face_change(&pass1, &world, 24, &layer_spec, planet_core::Face(f)).unwrap().expect("a face")).collect();
-        let six: [planet_generators::bake::face::FaceChange; 6] = six.try_into().expect("six faces");
-        let reader = face_change_reader(&six);
-        let mut manifest = LayerManifest::new(&world, &shape).unwrap();
-        run_pass2(
-            &bake_dir.join("tiles"),
-            &world,
-            24,
-            &tile_spec,
-            &Pass2Inputs { base: &base, face_change: &reader, factor: Some(&factor), scratch: None, rock },
-            &tile_spec.grid.all_tiles(),
-            2,
-            &mut |r| {
-                let lo = r.core.iter().fold(0.0f32, |m, v| m.min(*v));
-                let hi = r.core.iter().fold(0.0f32, |m, v| m.max(*v));
-                manifest.widen(f64::from(lo), f64::from(hi));
-            },
-        )
-        .unwrap();
-        manifest.write(&bake_dir.join("tiles")).unwrap();
+        // The refusals of VIEW-063: a folder with no commit record (naming the commit file and the retired store, ADR 0135), no stored bake, a field that is not an eroded one, a relief scale or a sea the layer was not
+        // made on, and a store that holds the legacy generator's bake without the marker flag.
         let options = |dir: &std::path::Path, unchecked: bool| worldfield::ErosionOptions {
             layer_dir: Some(dir.to_path_buf()),
-            face_res: None,
-            planet_res: None,
             unchecked,
             channels: false,
         };
+        let nowhere = d.0.join("no-layer");
         let open = || worldfield::WorldTerrain::open_store(def(), std::path::Path::new(&store), 8).unwrap();
-        // On a class store with the layer's manifest: no marker flag, no shape options; the manifest gives the shape and the range, and the log says so.
-        let on = open().with_erosion(&options(&bake_dir, false)).unwrap();
-        assert!(on.erosion_note().contains("its manifest") && on.erosion_note().contains("pass 1 at 24 cells"), "{}", on.erosion_note());
-        assert!(on.describe().contains("class source") && on.describe().contains("erosion layer"), "{}", on.describe());
-        // The overrides replace the manifest's cells: a pass 1 the layer was not made for is refused by its keys.
-        let over = worldfield::ErosionOptions { face_res: Some(48), ..options(&bake_dir, false) };
-        let e = open().with_erosion(&over).err().unwrap();
-        assert!(e.contains("another bake") && e.contains("refused, not mixed"), "{e}");
-        // A manifest of another version or of another field source is refused, naming it.
-        let mut old = manifest.clone();
-        old.pass2_kernel_version += 1;
-        old.write(&bake_dir.join("tiles")).unwrap();
-        let e = open().with_erosion(&options(&bake_dir, false)).err().unwrap();
-        assert!(e.contains("another version") && e.contains("pass-2 kernel"), "{e}");
-        let mut legacy = manifest.clone();
-        legacy.source = ManifestSource::Legacy;
-        legacy.write(&bake_dir.join("tiles")).unwrap();
-        let e = open().with_erosion(&options(&bake_dir, false)).err().unwrap();
-        assert!(e.contains("legacy generator") && e.contains("class source (identity"), "{e}");
-        // Another seed in the manifest is refused naming both.
-        let mut other_seed = manifest.clone();
-        other_seed.shape.seed = 4;
-        other_seed.write(&bake_dir.join("tiles")).unwrap();
-        let e = open().with_erosion(&options(&bake_dir, false)).err().unwrap();
-        assert!(e.contains("seed 4") && e.contains("seed 3"), "{e}");
-        manifest.write(&bake_dir.join("tiles")).unwrap();
-        // The manifest's change range is the layer's bound (not the representable one), and the replaced cells show in the log line.
-        let (opened, _, shape_used) = planet_cache::layer_tiles::StoreLayer::open_recorded(
-            &bake_dir,
-            std::sync::Arc::new(world.clone()),
-            &BakeShape::production(3, skeleton::RADIUS_M),
-            planet_cache::layer_tiles::ShapeOverride::default(),
-            4,
-        )
-        .unwrap();
-        assert_eq!(planet_generators::erosion_layer::LayerSource::global_range(&opened), manifest.range());
-        assert!(manifest.range().1 < planet_cache::layer_tiles::default_change_range().1, "a tighter bound than the representable range");
-        assert_eq!((shape_used.face_res, shape_used.planet_res), (24, 24), "the shape is the manifest's, not the production one");
+        let e = open().with_erosion(&options(&nowhere, false)).err().unwrap();
+        assert!(e.contains("holds no commit record") && e.contains(planet_cache::l_writer::COMMIT_FILE) && e.contains("ADR 0135"), "{e}");
+        let e = worldfield::WorldTerrain::open(def(), 8).unwrap().with_erosion(&options(&nowhere, true)).err().unwrap();
+        assert!(e.contains("needs --store"), "{e}");
+        let mut terrain_field = def();
+        terrain_field.set_height_field("cpu-terrain-v1");
+        let e = worldfield::WorldTerrain::open_store(terrain_field, std::path::Path::new(&store), 8)
+            .unwrap()
+            .with_erosion(&options(&nowhere, true))
+            .err()
+            .unwrap();
+        assert!(e.contains("applies to the eroded fields"), "{e}");
+        let mut scaled = def();
+        scaled.set(&planet_world_def::body_relief_scale_path(planet_world_def::BodyId::PLANET), planet_world_def::NodeValue::F64(1.5));
+        let e = worldfield::WorldTerrain::open_store(scaled, std::path::Path::new(&store), 8)
+            .unwrap()
+            .with_erosion(&options(&nowhere, true))
+            .err()
+            .unwrap();
+        assert!(e.contains("relief scale 1") && e.contains("1.5"), "{e}");
+        let mut high_sea = def();
+        high_sea.set(&planet_world_def::body_sea_level_path(planet_world_def::BodyId::PLANET), planet_world_def::NodeValue::F64(100.0));
+        let e = worldfield::WorldTerrain::open_store(high_sea, std::path::Path::new(&store), 8)
+            .unwrap()
+            .with_erosion(&options(&nowhere, true))
+            .err()
+            .unwrap();
+        assert!(e.contains("sea at 0 m") && e.contains("100"), "{e}");
+        let legacy_store = d.s("legacy-store");
+        run_str(&["generate", "--global-dir", &legacy_store, "--global-res", "8", "--seed", "3", "--prefill-levels", "0"]).unwrap();
+        let e = worldfield::WorldTerrain::open_store(def(), std::path::Path::new(&legacy_store), 8)
+            .unwrap()
+            .with_erosion(&options(&nowhere, false))
+            .err()
+            .unwrap();
+        assert!(e.contains("holds the legacy generator's bake") && e.contains("--erosion-unchecked"), "{e}");
         // The title names the world's source and whether the layer is on (VIEW-065).
         assert_eq!(window::title_world_label(None, 8, "legacy source", false), "preview bake 8 cells, legacy source");
         assert_eq!(
@@ -2786,9 +2589,6 @@ mod tests {
         let chosen = |c| worldfield::WorldTerrain::open_store_as(def(), std::path::Path::new(&store), 8, Some(c)).unwrap();
         assert_eq!(chosen(FieldSource::Class).field_source_name(), "class source");
         assert_eq!(chosen(FieldSource::Legacy).field_source_name(), "legacy source");
-        // A legacy world with `--erosion-unchecked` still never draws a layer whose manifest says class source.
-        let e = chosen(FieldSource::Legacy).with_erosion(&options(&bake_dir, true)).err().unwrap();
-        assert!(e.contains("class source (identity") && e.contains("legacy generator"), "{e}");
         // The viewer's options carry the choice.
         let o = parse_args(&["editor".to_string(), "--legacy-source".to_string()]).unwrap();
         assert_eq!(o.field_source_choice().unwrap(), Some(FieldSource::Legacy));

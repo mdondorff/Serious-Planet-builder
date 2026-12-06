@@ -87,9 +87,6 @@ pub fn default_store_in(root: &Path, env: Option<std::path::PathBuf>) -> Option<
 pub struct ErosionOptions {
     /// The folder of the layer; the world's store when none.
     pub layer_dir: Option<std::path::PathBuf>,
-    /// Replacements of the layer manifest's pass-1 and pass-2 cells a face edge (`--face-res`, `--planet-res`); none: the manifest's, or the production bake's when the layer has no manifest.
-    pub face_res: Option<usize>,
-    pub planet_res: Option<usize>,
     /// Draw the layer although the store holds the legacy generator's bake.
     pub unchecked: bool,
     /// Fill the tiles' driver block from the layer's baked channels (VIEW-066, GEN-119).
@@ -800,13 +797,7 @@ impl WorldTerrain {
         if !o.erosion {
             return Ok(self);
         }
-        self.with_erosion(&ErosionOptions {
-            layer_dir: o.erosion_store.clone(),
-            face_res: o.erosion_face_res,
-            planet_res: o.erosion_res,
-            unchecked: o.erosion_unchecked,
-            channels: o.channels,
-        })
+        self.with_erosion(&ErosionOptions { layer_dir: o.erosion_store.clone(), unchecked: o.erosion_unchecked, channels: o.channels })
     }
 
     /// The field source of the bake this world reads, for the log and the title (STRM-073, VIEW-065): `class source`, or `legacy source` (the legacy generator's, and the in-memory preview bake's).
@@ -908,7 +899,7 @@ impl WorldTerrain {
         self.rivers.as_ref()
     }
 
-    /// Draws the commit of the new chain in `commit_dir` over this world: L with no fill, and the rivers of its channel graph when it holds one (STRM-086). `world` is the world the commit's keys are made under.
+    /// Draws the commit of the new chain in `commit_dir` over this world: `B + L` plus the fill plane of the commit's channel records (STRM-089), and the rivers of its channel graph when it holds one (STRM-086). `world` is the world the commit's keys are made under.
     fn use_commit(mut self, commit_dir: &Path, world: Arc<GlobalWorld>, def: &WorldDefinition, seed: u64) -> Result<WorldTerrain, String> {
         let layer = planet_cache::l_layer::CommitLayer::open(commit_dir, world.clone(), LAYER_CACHE_TILES)
             .map_err(|e| format!("--erosion: {e}"))?;
@@ -938,7 +929,7 @@ impl WorldTerrain {
         let sea_level_m = def.sea(BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.level_m;
         self.kind = HeightFieldKind::ErodedC1;
         self.erosion_note = format!(
-            "erosion layer {} (commit {commit_id:016x} of the new chain, L with no fill, {}, seed {seed}, coast fade {} m over the sea level {sea_level_m} m, crease band on, relief channels off, C1 base)",
+            "erosion layer {} (commit {commit_id:016x} of the new chain, L plus its fill plane, {}, seed {seed}, coast fade {} m over the sea level {sea_level_m} m, crease band on, relief channels off, C1 base)",
             commit_dir.display(),
             if self.rivers.is_some() { "lakes from its basin tables and masks, rivers from its channel graph" } else { "lakes from its basin tables and masks, no channel graph" },
             planet_generators::erosion_layer::COAST_FADE_M
@@ -1118,7 +1109,7 @@ impl WorldTerrain {
         let sea_level_m = def.sea(BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.level_m;
         world.kind = HeightFieldKind::ErodedC1;
         world.erosion_note = format!(
-            "erosion layer of {n} regions (commits {} of the new chain, each over its own tiles, one cache of {LAYER_CACHE_TILES} tiles, L with no fill, seed {seed}, coast fade {} m over the sea level {sea_level_m} m, crease band on, relief channels off, C1 base{})",
+            "erosion layer of {n} regions (commits {} of the new chain, each over its own tiles, one cache of {LAYER_CACHE_TILES} tiles, L plus the fill plane, seed {seed}, coast fade {} m over the sea level {sea_level_m} m, crease band on, relief channels off, C1 base{})",
             ids.join(", "),
             planet_generators::erosion_layer::COAST_FADE_M,
             if no_graph.is_empty() { String::new() } else { format!("; no channel graph, so no river: {}", no_graph.join(", ")) }
@@ -1181,7 +1172,7 @@ impl WorldTerrain {
     /// the crease band, the relief channels not read. An error naming the problem when the world has no stored bake, its field is not an eroded one, its relief scale is not 1 or its
     /// sea is not at 0 m (what the layer was carved on), the store does not say it was baked from the class source (unless `o.unchecked`), or the layer holds no tile under these keys
     /// (the existing refusal names both keys).
-    pub fn with_erosion(mut self, o: &ErosionOptions) -> Result<WorldTerrain, String> {
+    pub fn with_erosion(self, o: &ErosionOptions) -> Result<WorldTerrain, String> {
         let Some(store_dir) = self.store_dir.clone() else {
             return Err("--erosion needs --store: the layer is drawn over a stored bake".into());
         };
@@ -1213,84 +1204,24 @@ impl WorldTerrain {
         let def = self.definition();
         let seed = GenContext::new(&def).body_seed(BodyId::PLANET).map_err(|e| format!("the definition has no body seed: {e}"))?;
         let world = Arc::new(stored.clone());
-        let defaults = planet_cache::layer_tiles::BakeShape::production(seed, self.radius_m);
-        let over = planet_cache::layer_tiles::ShapeOverride { face_res: o.face_res, planet_res: o.planet_res };
         let dir = o.layer_dir.clone().unwrap_or(store_dir);
-        // The layer of the new chain (item 15 PR 5a): a folder that holds a commit record is read through it, as L with no fill; the old layer's reader is used otherwise.
+        // The layer of the new chain (item 15 PR 5a): a folder that holds a commit record is read through it, as `B + L` plus the commit's fill plane (STRM-089).
         if let Some(commit_dir) =
             [dir.clone(), dir.join("tiles")].into_iter().find(|d| d.join(planet_cache::l_writer::COMMIT_FILE).is_file())
         {
             if o.channels {
                 return Err(format!(
-                    "--channels on: {} holds a commit of the new chain, whose drainage and depth channels are not stored (the channel graph is a later item): turn --channels off",
+                    "--channels on: {} holds a commit of the new chain, whose kind 21 channels (deposit, drainage area, moisture, fill: STRM-088) no reader fills into the driver block yet: turn --channels off",
                     commit_dir.display()
                 ));
             }
             return self.use_commit(&commit_dir, world.clone(), &def, seed);
         }
-        let (layer, manifest, shape) =
-            planet_cache::layer_tiles::StoreLayer::open_recorded(&dir, world.clone(), &defaults, over, LAYER_CACHE_TILES)
-                .map_err(|e| format!("--erosion: {e}"))?;
-        let (face_res, planet_res) = (shape.face_res, shape.planet_res);
-        let replaced = o.face_res.is_some() || o.planet_res.is_some();
-        // The layer's decoded tiles are shared with the channel reader: the change with the pit depth added back, and the pit codes, are the heights' own tile, not a second copy.
-        let layer = Arc::new(layer);
-        // The baked channels beside the layer (VIEW-066): read under the keys of the same shape (the areas at pass 1's cells a face edge, the depths at pass 2's), refused when the store holds none.
-        let channels: Option<Arc<dyn planet_generators::channels::ChannelSource>> = if o.channels {
-            let tiles_dir = if dir.join("tiles").is_dir() { dir.join("tiles") } else { dir.clone() };
-            let (area_spec, depth_spec) = planet_cache::layer_tiles::bake_specs(&world, &shape).map_err(|e| format!("--channels: {e}"))?;
-            let store = Arc::new(
-                planet_cache::pack::TileStore::open(&tiles_dir, world.params())
-                    .map_err(|e| format!("--channels: {}: {e}", tiles_dir.display()))?,
-            );
-            let reader = planet_cache::layer_channels::LayerChannels::new(
-                store,
-                world.clone(),
-                shape.face_res as u32,
-                shape.planet_res as u32,
-                area_spec,
-                depth_spec,
-                layer.clone(),
-                planet_cache::layer_channels::ChannelCaches::DEFAULT,
-            );
-            let faces = reader.faces_with_area().map_err(|e| format!("--channels: {e}"))?;
-            if faces.is_empty() {
-                return Err(format!(
-                    "--channels on: {} holds no drainage area (record kind 14) under the keys of this layer: bake the layer with a build that stores the channels, or turn --channels off",
-                    tiles_dir.display()
-                ));
-            }
-            Some(Arc::new(reader))
-        } else {
-            None
-        };
-        let layer = planet_generators::erosion_layer::ErosionLayer::new(layer).map_err(|e| format!("--erosion: {e}"))?;
-        let sea_level_m = def.sea(BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.level_m;
-        // The layer's ground is the lattice read C1 (a bilinear read leaves a crease along every lattice cell under it): the default field is upgraded.
-        self.kind = HeightFieldKind::ErodedC1;
-        self.erosion_note = format!(
-            "erosion layer {} ({}; pass 1 at {face_res} cells, pass 2 at {planet_res}, seed {seed}, coast fade {} m over the sea level {sea_level_m} m, crease band on, relief channels off, C1 base)",
+        Err(format!(
+            "--erosion: {} holds no commit record ({}): the legacy layer store (kinds 12 to 18, its manifest) was retired with the legacy chain (ADR 0135); the viewer reads the commit a region bake wrote last",
             dir.display(),
-            match (manifest.is_some(), replaced) {
-                (true, false) => "its manifest",
-                (true, true) => "its manifest, the cells replaced by the options",
-                (false, _) => "no manifest: the options and the production shape",
-            },
-            planet_generators::erosion_layer::COAST_FADE_M
-        );
-        if channels.is_some() {
-            self.erosion_note.push_str("; the driver block from the layer's channels (drainage area, deposited depth)");
-        }
-        self.source = format!("{} + {}", self.source, self.erosion_note);
-        self.erosion = Some(planet_generators::height_fields::ErosionSwitch {
-            relief: None,
-            layer: Arc::new(layer),
-            sea_level_m,
-            channels,
-            halo: Arc::new(planet_generators::water_halo::WaterHalo::sea_only()),
-            plain_read: false,
-        });
-        Ok(self)
+            planet_cache::l_writer::COMMIT_FILE
+        ))
     }
 
     /// This world with the fields it builds bounded up to the sea level (see the field `bound_water`); a world without water is

@@ -1,0 +1,59 @@
+B of frame_map equals B of bl_dump: max |dB| 0.0000 m
+region 3072 x 3072 cells; land (B > 0) 9429360 (99.9 %); z min -80.16, B min -16.83; d5 min -1310.8 p1 -738.61; d7 min -306.1 max 181.6
+
+## valley floors: land cells (B > 0) with z < 50 m: 714276 cells (7403 km2), 7.58 % of the land
+| z of the final ground | cells | mean B | B 0-1.2 | B 1.2-5 | B 5-20 | B 20-50 | B > 50 | mean d5 (K5) | mean d7 (K7) | d5 < -1 m | d7 < -1 m |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| z <= 0.25 m (at the floor) | 94511 | 98.1 | 34 % | 19 % | 19 % | 6 % | 22 % | -98.98 | -0.67 | 70 % | 9 % |
+| 0.25 - 5 m | 117946 | 91.8 | 7 % | 9 % | 40 % | 15 % | 29 % | -87.01 | -2.63 | 92 % | 48 % |
+| 5 - 20 m | 188942 | 149.8 | 0 % | 0 % | 23 % | 28 % | 49 % | -131.95 | -5.89 | 95 % | 81 % |
+| 20 - 50 m | 312877 | 164.4 | 0 % | 0 % | 0 % | 44 % | 56 % | -121.79 | -8.08 | 72 % | 88 % |
+
+cells with B <= 0 in the region (the base under the sea level): 7824; of them z > 0: 0
+
+## where the base sits: B over the cells whose final ground z is under 50 m (land and not)
+  B in (-1e+09, -20]: 0
+  B in (-20, -5]: 529
+  B in (-5, 0]: 7295
+  B in (0, 0.5]: 3448
+  B in (0.5, 1.5]: 37844
+  B in (1.5, 3]: 10329
+  B in (3, 5]: 17004
+  B in (5, 10]: 46797
+  B in (10, 20]: 62449
+  B in (20, 50]: 215462
+  B in (50, 100]: 85886
+  B in (100, 1e+09]: 235057
+
+## lakes (components of the bowl mask of 20 cells or more): 5 of 6
+| # | cells | level m | wet share | B min / p5 / mean | z min / mean | mean d5 | mean d7 | cells z <= 0.25 | cells B < 1.5 |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 13894 | 5.01 | 0.41 | -0.4 / 1.0 / 159.0 | -25.62 / 23.2 | -129.32 | -6.48 | 3023 | 835 |
+| 2 | 11821 | 5.00 | 0.49 | -0.8 / 0.7 / 115.6 | -27.27 / 18.4 | -91.79 | -5.44 | 3750 | 2623 |
+| 3 | 5552 | 5.06 | 0.33 | -0.4 / 3.0 / 78.9 | -1.76 / 19.8 | -53.64 | -5.48 | 643 | 181 |
+| 4 | 2338 | 8.07 | 0.19 | 0.7 / 8.0 / 99.4 | -4.45 / 25.1 | -68.93 | -5.36 | 58 | 18 |
+| 5 | 20 | 5.00 | 0.00 | 57.6 / 58.1 / 66.1 | 5.07 / 6.0 | -59.30 | -0.75 | 0 | 0 |
+all lake bowls: 33625 cells; B < 1.5 on 3657, B < 5 on 4827, B < 20 on 8114, mean B 126.3
+
+## flat low plateaus of the base (C1): connected patches of B in [0.9, 1.1] m, and of B in (0, 3] m
+  B in (0.9, 1.1]: 30463 cells in 281 patches; patches of 100+ cells: 13 (largest 7057, 5060, 4451, 3812, 2678, 1684, 1095, 955)
+  B in (0.0, 3.0]: 51621 cells in 90 patches; patches of 100+ cells: 21 (largest 8452, 6322, 5718, 5664, 4474, 3745, 2749, 1945)
+  flat ground (9 x 9 range under 0.1 m) with 0 < B < 20 m: 17326 cells in 20 patches, 500+ cells: 6; their B: median 1.00
+  hills: B in (0.9, 1.1]: 0 cells in 0 patches, patches of 100+ cells 0; B in (0, 3]: 0 cells
+  piedmont: B in (0.9, 1.1]: 0 cells in 0 patches, patches of 100+ cells 0; B in (0, 3]: 0 cells
+  coast: B in (0.9, 1.1]: 76786 cells in 35 patches, patches of 100+ cells 15; B in (0, 3]: 1343501 cells
+
+## distance to the sea over the wide window 9216 x 9216 (origin 63744, 2304): B <= 0 cells 16300421, sea (components touching the edge or of 100,000+ cells) 16244994
+  region cells: nearest sea min 6.8 km, median 179.7, max 357.1
+  all land of the region: 9429360 cells: < 5 km 0 (0 %), 5-20 km 58059 (1 %), 20-50 km 563149 (6 %), > 50 km 8808152 (93 %)
+  valley floors (land, z < 50 m): 714276 cells: < 5 km 0 (0 %), 5-20 km 58059 (8 %), 20-50 km 238157 (33 %), > 50 km 418060 (59 %)
+    of them at the floor (z <= 0.25 m): 94511 cells: < 5 km 0 (0 %), 5-20 km 14359 (15 %), 20-50 km 8928 (9 %), > 50 km 71224 (75 %)
+    of them 0.25 - 5 m: 117946 cells: < 5 km 0 (0 %), 5-20 km 26575 (23 %), 20-50 km 29893 (25 %), > 50 km 61478 (52 %)
+    of them 5 - 50 m: 501819 cells: < 5 km 0 (0 %), 5-20 km 17125 (3 %), 20-50 km 199336 (40 %), > 50 km 285358 (57 %)
+  lake bowls: 33628 cells: < 5 km 0 (0 %), 5-20 km 0 (0 %), 20-50 km 0 (0 %), > 50 km 33628 (100 %)
+  per lake (largest 15): nearest sea of the lake's lowest cell
+    lake 1 (level 5.01 m, 13894 cells): 144.4 km
+    lake 2 (level 5.00 m, 11821 cells): 109.6 km
+    lake 3 (level 5.06 m, 5552 cells): 147.7 km
+    lake 4 (level 8.07 m, 2338 cells): 142.4 km
+    lake 5 (level 5.00 m, 20 cells): 118.9 km

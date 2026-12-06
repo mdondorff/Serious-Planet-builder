@@ -1,0 +1,6 @@
+| K5 surface of the alpine region | land cells s0 <= 0.25 m | s0 < -0.25 m | s0 < 5 m | s0 < 50 m | mean s0 at main floor cells |
+| main (taper 60 m) | 63826 | 25046 | 171657 | 637055 | -2.3 m |
+| taper 20 m | 43703 | 19886 | 130573 | 601239 | -1.7 m |
+| taper 0 (full uplift) | 15635 | 14273 | 38399 | 593193 | +6.7 m |
+taper 20 m: cells changed > 1 m 562463; floor cells of main raised > 1 m 12193 of 63826. taper 0: changed > 1 m 791377; raised > 1 m 51799 of 63826.
+pockets not outlets: 185 pocket cells in the region window no outlets; 90859 / 41781 / 201894 / 745342; cells changed 4148669 (43.96 %).

@@ -1330,7 +1330,7 @@ Source: opus-planner (2026-10-27), owner test 2026-10-27 group A item 2, VIEW-05
 - **THEN** the height read at that direction on the main thread decodes no block, where the same read on a cold block decodes one on the thread that reads it
 
 ### Requirement: VIEW-062 The erosion options of the viewer
-The viewer SHALL take `--erosion on|off` (off by default: nothing changes, no key, id or golden) and, only with `on`, `--erosion-store DIR` (a bake's output folder or its `tiles/`; the world's store when not given), `--erosion-face-res N` and `--erosion-res N` (replacements of the layer manifest's pass-1 and pass-2 cells; none: the manifest's, or the production 12,288 and 98,304 for a layer without a manifest) and `--erosion-unchecked`. The options SHALL be refused outside the viewer and the stills of the product path (`test-render --scene capture-stills`, which draws the layer as the viewer does), and without `on`; there is no definition key.
+The viewer SHALL take `--erosion on|off` (off by default: nothing changes, no key, id or golden) and, only with `on`, `--erosion-store DIR` (the folder of a region commit: the one that holds its commit record, or its `tiles/`; the world's store when not given) and `--erosion-unchecked`; `--erosion-face-res` and `--erosion-res` (the legacy layer store's shape) are refused naming ADR 0135. The options SHALL be refused outside the viewer and the stills of the product path (`test-render --scene capture-stills`, which draws the layer as the viewer does), and without `on`; there is no definition key.
 
 Verify: A
 Status: active
@@ -1338,28 +1338,28 @@ Source: Planner 2026-11-04 (inbox #56 item 1b), owner 2026-11-04 (integrated pre
 
 #### Scenario: Options
 - **WHEN** the options are parsed, and given without `--erosion on` or outside the viewer
-- **THEN** the defaults are off and the shape is the manifest's or the production bake's, bad values are refused, and the options without `on` are refused
+- **THEN** the defaults are off, bad values are refused, the two removed shape options are refused naming ADR 0135, and the options without `on` are refused
 
 ### Requirement: VIEW-063 The viewer refuses a layer that does not fit its world
-`--erosion on` SHALL be refused, naming the problem, without `--store`, with a field that is not an eroded one, with a relief scale other than 1 or a sea other than at 0 m (what the layer was carved on), over a folder with no layer tile, with a layer made under other keys (the refusal names both, STRM-065), over a layer whose manifest names a version this build does not read or another field source than the store's world (naming both, STRM-074), and over a store that holds the legacy generator's bake unless `--erosion-unchecked` is given.
+`--erosion on` SHALL be refused, naming the problem, without `--store`, with a field that is not an eroded one, with a relief scale other than 1 or a sea other than at 0 m (what the layer was carved on), over a folder with no commit record (naming the commit file and that the legacy layer store is retired, ADR 0135), over a commit whose keys are not the ones this build forms from its spec (the refusal names both, STRM-083), and over a store that holds the legacy generator's bake unless `--erosion-unchecked` is given.
 
 Verify: A
 Status: active
 Source: Planner 2026-11-04 (the layer must land on the surface it was carved on), STRM-065
 
 #### Scenario: Refusals
-- **WHEN** a stored world and a tiny layer made under the shape's keys are opened with `--erosion on` without `--erosion-unchecked`, without a store, with a pass-1 size the layer was not made for, over a missing folder, and over definitions with relief scale 1.5 and a sea at 100 m
-- **THEN** each is refused with its reason, and the one with `--erosion-unchecked` and the right keys opens; with a layer manifest, a class-source store opens without it, and a manifest of another kernel version or another field source is refused naming both
+- **WHEN** a stored world is opened with `--erosion on` without a store, with a field that is not an eroded one, over a folder with no commit record, over a legacy store without `--erosion-unchecked`, and over definitions with relief scale 1.5 and a sea at 100 m
+- **THEN** each is refused with its reason
 
 ### Requirement: VIEW-064 The viewer says the layer is on
-With the layer on, the terrain's implementation id SHALL be the layered field's (`cpu-erosion-v2+band+layer`: the default field is upgraded to the C1 base the layer is read over), `describe()` and the log of the run SHALL name the layer's folder, the bake shape, the seed, the coast fade and the sea level, and the title SHALL carry "erosion layer". A repro bundle records that id, so a replay without the layer meets another id.
+With the layer on, the terrain's implementation id SHALL be the layered field's (`cpu-erosion-v2+band+layer`: the default field is upgraded to the C1 base the layer is read over), `describe()` and the log of the run SHALL name the layer's folder and its commit, the seed, the coast fade and the sea level, and the title SHALL carry "erosion layer". A repro bundle records that id, so a replay without the layer meets another id.
 
 Verify: A
 Status: active
 Source: Planner 2026-11-04 (log what is on), CON-05 to CON-08
 
 #### Scenario: What is on
-- **WHEN** the layer is opened over a stored world, and over a world whose field is not an eroded one
+- **WHEN** the layer of a commit is opened over a stored world, and over a world whose field is not an eroded one
 - **THEN** the id is the C1 layered field's and differs from the plain world's, `describe()` names the layer, the field moves land heights, and the other world is refused (the log line and the title are set from the same state and are not asserted in tier A)
 
 ### Requirement: VIEW-065 The viewer shows the world a store records
@@ -1367,26 +1367,22 @@ The viewer, `generate --plan-check` and `generate --coarse-horizon` SHALL open t
 
 Verify: A
 Status: active
-Source: Owner 2026-11-04 (the integrated preview: the viewer must show the class-source world), STRM-073, STRM-074, inbox #59
+Source: Owner 2026-11-04 (the integrated preview: the viewer must show the class-source world), STRM-073, inbox #59
 
 #### Scenario: The recorded world
 - **WHEN** a class-source store, then a store of both bakes, are opened by the viewer's terrain, by the plan check and by the coarse horizon, with and without the options
 - **THEN** the class store opens as the class world and says `class source`, the store of both is refused naming both bakes and opens with either option, the plan check and the horizon do not find "no bake" in a class store, and the title's world label names the source and the layer (the drawn title is tier D)
 
-#### Scenario: The layer by its manifest
-- **WHEN** a layer with a manifest is opened over the class store, with a manifest of another kernel version, with one of another field source, and with a replacement of the pass-1 cells
-- **THEN** the layer opens without a marker flag, says it came from its manifest and bounds by the manifest's range, the other two are refused naming the version and both sources (also with `--erosion-unchecked` on a legacy world), and the replaced cells are refused by the layer's keys
-
-### Requirement: VIEW-066 --channels fills the driver block from the layer's channels
-The viewer and the stills SHALL take `--channels on|off` (off by default) which, with `--erosion on`, gives the layer's field the baked channels of the layer's store, the drainage area under pass 1's keys and the deposited depth under pass 2's, so the tiles' driver block holds them (GEN-119) and the `soil` and `moisture` views show them. It SHALL be refused without `--erosion on`, and refused naming the folder when the layer holds no drainage area; the title and the log SHALL say it is on. The default look's picture SHALL not change (GEN-073).
+### Requirement: VIEW-066 --channels is refused until a reader fills the driver block from the commit's channels
+The viewer and the stills SHALL take `--channels on|off` (off by default). `on` SHALL be refused without `--erosion on`, and refused over a commit naming the folder and that no reader fills the driver block from the kind 21 channels (STRM-088) yet; the baked channels of the legacy layer store (kinds 14 and 15, which GEN-119's block was filled from) are retired (ADR 0135). The default look's picture SHALL not change (GEN-073).
 
 Verify: A
 Status: active
 Source: planner inbox #65 (2026-11-05), ground-channels-2b, VIEW-062, GEN-119
 
 #### Scenario: The option
-- **WHEN** `--channels on` is given without `--erosion on`, with a bad value, with a layer whose folder holds no drainage area, and with the areas copied beside the tiles
-- **THEN** the first two are refused naming the option, the third naming the folder, and the last opens with the note in the log and the title, the field's version word changed, its heights those of the layer, and the tile builder handed the channels
+- **WHEN** `--channels on` is given without `--erosion on`, with a bad value, and over a commit
+- **THEN** the first two are refused naming the option and the third naming the commit's folder
 
 ### Requirement: VIEW-067 The level-1 preview is drawn as an overlay
 The editor SHALL turn the level-1 preview into plain data for the egui layer (`planet_editor::preview_overlay`, GPU-free, the camera's f64 projection): the trunk lines (a cell to its receiver) with their watershed, changed flag and discharge; only lines with both ends on the visible side and inside the viewport, the heaviest 20,000 with the rest counted; and a label marking the preview as not committed. A newer preview SHALL replace the shown one, the result of an older ask SHALL be dropped, and a committed or undone edit SHALL remove the preview. The window's draw function (`panels::draw_preview_overlay`) SHALL turn that data into egui lines coloured by watershed; this requirement does not show the overlay on a screen (VIEW-068).

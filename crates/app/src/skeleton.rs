@@ -295,7 +295,7 @@ pub fn generate(o: &Options, out: &mut dyn Write) -> Result<(), String> {
 fn generate_pipeline_json(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     crate::check_commit_options(o)?;
     let path = o.pipeline_json.as_ref().expect("the option is given");
-    const CLASH: [&str; 37] = [
+    const CLASH: [&str; 35] = [
         "--tile",
         "--out",
         "--face-net",
@@ -330,8 +330,6 @@ fn generate_pipeline_json(o: &Options, out: &mut dyn Write) -> Result<(), String
         "--class-source",
         "--legacy-source",
         "--erosion-store",
-        "--erosion-face-res",
-        "--erosion-res",
         "--erosion-unchecked",
     ];
     let clash: Vec<&str> = CLASH.iter().copied().filter(|f| o.given.contains(*f)).collect();
