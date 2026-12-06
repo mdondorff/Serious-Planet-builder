@@ -34,6 +34,8 @@ fn spec(threads: usize) -> RegionSpec {
         keep_channels: false,
         rivers: true,
         holes: false,
+        body: planet_cache::region_bake::BODY_PLANET,
+        sea_level_m: planet_cache::region_bake::DEFAULT_SEA_LEVEL_M,
     }
 }
 
