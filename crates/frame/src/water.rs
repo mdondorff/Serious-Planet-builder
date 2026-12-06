@@ -94,7 +94,7 @@ pub struct WaterNode {
 /// Slots of the lake mask atlas a frame holds (REND-065): a lake node takes one; past it the plan counts the rest in [`WaterPlan::mask_dropped`] (drawn without the mask, never silent).
 pub const LAKE_MASK_SLOTS: usize = 256;
 
-/// The lake mask of one water node (REND-065): `size * size` codes (row-major, `size = cells + 1`, one a sample of the node), 255 where a cell of the sample's footprint holds the node's lake (REND-069: probed, up to 8 x 8 cells; the nearest cell for samples at most a cell apart).
+/// The lake mask of one water node (REND-065): `size * size` codes (row-major, `size = cells + 1`, one a sample of the node), 255 where a cell of the sample's footprint holds the node's lake (REND-069, REND-072: the footprint widened by the dilation, probed at up to 12 x 12 cells; the cells within the dilation of the nearest cell for samples at most a cell apart).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WaterMask {
     pub size: u32,
@@ -594,7 +594,8 @@ impl WaterTileCache {
     }
 
     /// An edit changed the terrain of `tiles` (REND-065, the live shore): what the cache holds of their height (the lowest bound of the cut) and their water answer and masks is forgotten, so the next plan asks
-    /// again and a dug bay is planned and a raised island cut. The answers of the other tiles stay.
+    /// again and a dug bay is planned and a raised island cut. The answers of the other tiles stay. A node's mask reads up to the dilation (REND-072) and half a sample spacing into its neighbours, so a change of the lake
+    /// source (`bowl_at`) that moves no flood revision would leave a neighbour's mask stale: such a change must call [`WaterTileCache::forget_answers`], as the lake flood does.
     pub fn forget(&mut self, tiles: &[TileId]) {
         for t in tiles {
             self.tiles.remove(t);
@@ -638,36 +639,81 @@ pub struct WaterRequest<'a> {
     pub lakes: Option<&'a dyn LakeMaskSource>,
 }
 
-/// The lake mask of a node (REND-065, REND-069): the samples of node `tile` (`cells` cells an edge, `cells + 1` samples a side) placed on the lake grid by [`crate::river::node_window`]; a sample is 255 where
-/// a cell of its footprint (the square of one sample spacing round it, probed at up to [`MASK_PROBES`] x [`MASK_PROBES`] cells, each at its nearest cell, clamped to the face: a probe on the face's edge reads the
-/// face's border cell) is the lake `body`'s, 0 elsewhere. A node whose samples are at most a cell apart probes one cell (the sample's own nearest cell), as before. `None` when no sample is the lake's.
+/// The lake mask of a node (REND-065, REND-069, REND-072): the samples of node `tile` (`cells` cells an edge, `cells + 1` samples a side) placed on the lake grid by [`crate::river::node_window`]; a sample is 255 where
+/// a cell of its footprint (the square of one sample spacing round it plus [`LAKE_MASK_DILATE_CELLS`] cells on every side, REND-072, probed at up to [`MASK_PROBES`] x [`MASK_PROBES`] cells, each at its nearest cell, clamped to the face: a probe on the face's edge reads the
+/// face's border cell) is the lake `body`'s, 0 elsewhere. A node whose samples are at most a cell apart probes the cells within [`LAKE_MASK_DILATE_CELLS`] of the sample's own nearest cell. `None` when no sample is the lake's.
 pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body: WaterBodyId) -> Result<Option<Vec<u8>>, WaterError> {
     let ((x0, y0), step) = crate::river::node_window(tile, cells, lakes.cells() as u32);
     let size = cells as usize + 1;
     let mut codes = vec![0u8; size * size];
     let mut any = false;
     let last = lakes.cells() as i64 - 1;
-    let probes = (libm::ceil(step) as usize).clamp(1, MASK_PROBES);
-    // The probes' offsets from the sample, in cells: the centres of `probes` equal parts of the footprint.
-    let offsets: Vec<f64> = (0..probes).map(|p| (p as f64 + 0.5) / probes as f64 * step - step / 2.0).collect();
+    // REND-072: the footprint reaches `LAKE_MASK_DILATE_CELLS` cells beyond the sample's spacing square on every side, so a cell within that many cells of the lake's source is in the mask.
+    let reach = step + 2.0 * LAKE_MASK_DILATE_CELLS;
+    let probes = (libm::ceil(reach) as usize).clamp(1, MASK_PROBES);
+    // The probes' offsets from the sample, in cells: the centres of `probes` equal parts of the footprint. A probe is the integer `2p + 1 - probes` (odd or even by the count, exact and mirrored: the offset of probe `p` is
+    // the negative of probe `probes - 1 - p`), scaled by `reach / (2 probes)`.
+    let steps: Vec<i64> = (0..probes as i64).map(|p| 2 * p + 1 - probes as i64).collect();
+    let scale = reach / (2.0 * probes as f64);
+    // A node whose samples are at most a cell apart reads the cells within the dilation of the sample's nearest cell, one cell apart (exact); a coarser node probes its widened footprint (exact up to 8 cells a step, approximate beyond).
+    let fine = step <= 1.0;
+    let nearest = |v: f64| (libm::round(v) as i64).clamp(0, last);
     let lake_cell = |x: f64, y: f64| -> Result<bool, WaterError> {
-        let i = (libm::round(x) as i64).clamp(0, last);
-        let j = (libm::round(y) as i64).clamp(0, last);
-        let c = lakes.bowl_at(tile.face(), i, j).map_err(|e| WaterError::Read(e.to_string()))?;
+        let c = lakes.bowl_at(tile.face(), nearest(x), nearest(y)).map_err(|e| WaterError::Read(e.to_string()))?;
         Ok(c.is_some_and(|c| lake_body(c.face, c.index) == body))
     };
+    // REND-072: a sample whose own nearest cell holds another lake's source is not this lake's: the dilation never draws a lake's level plane over another lake's ground.
+    let other_lake = |x: f64, y: f64| -> Result<bool, WaterError> {
+        let c = lakes.bowl_at(tile.face(), nearest(x), nearest(y)).map_err(|e| WaterError::Read(e.to_string()))?;
+        Ok(c.is_some_and(|c| lake_body(c.face, c.index) != body))
+    };
+    let k = LAKE_MASK_DILATE_CELLS as i64;
     for b in 0..size {
         let y = y0 + b as f64 * step;
         for a in 0..size {
             let x = x0 + a as f64 * step;
-            let mut wet = false;
-            'probe: for &dy in &offsets {
-                for &dx in &offsets {
-                    if lake_cell(x + dx, y + dy)? {
-                        wet = true;
-                        break 'probe;
+            if other_lake(x, y)? {
+                continue;
+            }
+            if fine {
+                // REND-072, fine nodes (exact): the lake of the nearest source cell within the dilation (Chebyshev distance, then the lower id: the lower face and index, not the lower level, as the bake takes cells two beds reach) owns the sample; it is in this lake's mask when that is this lake.
+                let (ci, cj) = (nearest(x), nearest(y));
+                let mut best: Option<(i64, u8, u32, bool)> = None;
+                for dj in -k..=k {
+                    for di in -k..=k {
+                        let (i, j) = ((ci + di).clamp(0, last), (cj + dj).clamp(0, last));
+                        if let Some(c) = lakes.bowl_at(tile.face(), i, j).map_err(|e| WaterError::Read(e.to_string()))? {
+                            let key = (di.abs().max(dj.abs()), c.face.0, c.index, lake_body(c.face, c.index) == body);
+                            if best.is_none_or(|b| (key.0, key.1, key.2) < (b.0, b.1, b.2)) {
+                                best = Some(key);
+                            }
+                        }
                     }
                 }
+                if best.is_some_and(|b| b.3) {
+                    codes[b * size + a] = 255;
+                    any = true;
+                }
+                continue;
+            }
+            // A coarser node: the probe nearest the sample that hits any lake (the exact integer squared offset in probe steps, so mirror probes tie exactly; then the lower face and index) decides which lake owns the sample, so no sample is in two lakes' masks;
+            // a sample whose own nearest cell is this lake's is its own at once.
+            let own = lake_cell(x, y)?;
+            let mut wet = own;
+            if !own {
+                let mut best: Option<(i64, u8, u32, bool)> = None;
+                for &qy in &steps {
+                    for &qx in &steps {
+                        let (i, j) = (nearest(x + qx as f64 * scale), nearest(y + qy as f64 * scale));
+                        if let Some(c) = lakes.bowl_at(tile.face(), i, j).map_err(|e| WaterError::Read(e.to_string()))? {
+                            let key = (qx * qx + qy * qy, c.face.0, c.index, lake_body(c.face, c.index) == body);
+                            if best.is_none_or(|b| (key.0, key.1, key.2) < (b.0, b.1, b.2)) {
+                                best = Some(key);
+                            }
+                        }
+                    }
+                }
+                wet = best.is_some_and(|b| b.3);
             }
             if wet {
                 codes[b * size + a] = 255;
@@ -678,8 +724,14 @@ pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body
     Ok(any.then_some(codes))
 }
 
-/// The probes a sample makes along each axis of its footprint at most (REND-069): a node of 32 cells whose samples are 8 or more cells apart looks at 64 cells of each footprint.
-pub const MASK_PROBES: usize = 8;
+/// The probes a sample makes along each axis of its footprint at most (REND-069, REND-072): a footprint (the sample spacing plus the dilation on both sides) of up to 12 cells is read cell by cell, as one of up to 8 cells was before the
+/// dilation, so no feature a cell wide is missed where it was found; a node whose samples are 8 or more cells apart looks at 144 cells of each footprint.
+pub const MASK_PROBES: usize = 12;
+
+/// The cells a lake node's mask reaches beyond a sample's spacing square on every side (REND-072, owner 2026-12-06: the lake mask dilated for the render only): a sample is wet when a cell within this many cells of the
+/// square holds the lake, so the water pass's depth test cuts a shore and an island at the surface and not at the mask's cell edge. The water halo and the CPU water field do not read this mask. The size is the peninsula
+/// test's: one cell with no height limit left the angular peninsula (its outline is in the ground), two cells turned the dry rectangles inside B's lakes into round islands.
+pub const LAKE_MASK_DILATE_CELLS: f64 = 2.0;
 
 /// The distance (m) from a camera `height_m` above the level `level_m` out to which a surface that rises `rise_m` above that level
 /// can be seen over the sphere of radius `radius_m + level_m`: the tangent length of the camera plus that of the raised surface.

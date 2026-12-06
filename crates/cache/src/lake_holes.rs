@@ -19,6 +19,9 @@ use planet_generators::bake::water_mask::NO_LAKE;
 /// How many steps the bake's fill walks from the water at most: a longer path is a hole the fill leaves (GEN-209).
 pub use planet_generators::bake::water_mask::{HOLE_REACH_CELLS, POCKET_MAX_CELLS};
 
+/// The level difference (metres) above which two lakes' wet cells side by side are a step in the water surface (the rim census's epsilon, one step of the stored change, `QUANT_STEP_M`).
+pub const LAKE_STEP_M: f64 = 0.25;
+
 /// How near a bowl a cell under the level must lie to be counted as a pocket, in cells.
 pub const POCKET_NEAR_CELLS: usize = 16;
 
@@ -34,6 +37,11 @@ pub struct HoleGrid<'a> {
     pub origin: (i64, i64),
     /// The steps the fill reaches: `min(halo, HOLE_REACH_CELLS)` of the commit's tiles.
     pub reach: usize,
+    /// The guards of the bed (GEN-214): per cell, whether its base `B` is above the sea level (a flood does not enter an unlabelled cell that is not); empty for every cell land.
+    pub land: &'a [bool],
+    /// The H1 cell `(i, j)` of the spill of each overflowing lake, and the local cells to an H1 cell (0: no spill guard): a flood does not enter the spill cell of the lake it walks for.
+    pub spill: &'a [(u64, (i64, i64))],
+    pub ratio: i64,
 }
 
 /// The result of a read.
@@ -55,6 +63,12 @@ pub struct HoleReport {
     pub first: Vec<(u64, (i64, i64))>,
     /// The cells whose label is not the label of a listed lake.
     pub unknown_cells: usize,
+    /// Wet cells with a dry 8-neighbour whose `B` is at or under the sea level and that no lake holds: a lake's water beside the sea's, at another level (a step in the water surface). Zero without the `land` guard.
+    pub sea_step_cells: usize,
+    /// Wet cells beside the wet cell of another lake whose level differs by more than [`LAKE_STEP_M`]: a step in the water surface where two beds meet (the lower id took the cells they both reach, GEN-214). A record.
+    pub lake_step_cells: usize,
+    /// Wet cells with an 8-neighbour of no height (the edge of the commit's cell set or of the grid): the region-edge limit of GEN-214, a record.
+    pub edge_cells: usize,
 }
 
 impl HoleReport {
@@ -110,6 +124,7 @@ pub fn lake_holes(g: &HoleGrid, lakes: &[RimLake]) -> HoleReport {
     let mut dist8 = vec![u32::MAX; n];
     let mut queue: Vec<u32> = Vec::new();
     for &(l, lvl) in &ids {
+        let spill_h1 = g.spill.iter().find(|s| s.0 == l).map(|s| s.1);
         let mut walk = |dist: &mut Vec<u32>, eight: bool| {
             dist.fill(u32::MAX);
             queue.clear();
@@ -134,7 +149,13 @@ pub fn lake_holes(g: &HoleGrid, lakes: &[RimLake]) -> HoleReport {
                     }
                     let m = ny as usize * g.w + nx as usize;
                     let other = |lab: u64| lab != NO_LAKE && lab != l;
-                    if dist[m] == u32::MAX && g.z[m].is_finite() && g.z[m] < lvl && !other(g.wet[m]) && !other(g.bowl[m]) {
+                    // GEN-214's guards on a cell no mask holds: the sea (`B` at or under it) and the H1 cell of the lake's own spill
+                    let guarded = g.wet[m] == NO_LAKE
+                        && g.bowl[m] == NO_LAKE
+                        && ((!g.land.is_empty() && !g.land[m])
+                            || (g.ratio > 0
+                                && spill_h1 == Some((((g.origin.0 + nx).div_euclid(g.ratio)), ((g.origin.1 + ny).div_euclid(g.ratio))))));
+                    if dist[m] == u32::MAX && g.z[m].is_finite() && g.z[m] < lvl && !other(g.wet[m]) && !other(g.bowl[m]) && !guarded {
                         dist[m] = dist[c] + 1;
                         queue.push(m as u32);
                     }
@@ -165,7 +186,54 @@ pub fn lake_holes(g: &HoleGrid, lakes: &[RimLake]) -> HoleReport {
     }
     let (pockets_inside, pockets_outside) = pockets(g, &known, &taken);
     let first: Vec<(u64, (i64, i64))> = by_lake.iter().take(HoleReport::LISTED).map(|(id, _)| (*id, first_cell[id])).collect();
-    HoleReport { hole_cells, beyond_reach, diagonal_only, pockets_inside, pockets_outside, by_lake, first, unknown_cells }
+    // GEN-214's two limits, read off the wet cells: beside the sea at another level, and at the edge of the cell set.
+    let (mut sea_step_cells, mut edge_cells, mut lake_step_cells) = (0usize, 0usize, 0usize);
+    for i in 0..n {
+        if g.wet[i] == NO_LAKE {
+            continue;
+        }
+        let (x, y) = ((i % g.w) as i64, (i / g.w) as i64);
+        let (mut sea, mut edge, mut step) = (false, false, false);
+        for dy in -1i64..=1 {
+            for dx in -1i64..=1 {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < 0 || ny < 0 || nx >= g.w as i64 || ny >= g.h as i64 {
+                    edge = true;
+                    continue;
+                }
+                let m = ny as usize * g.w + nx as usize;
+                if g.wet[m] != NO_LAKE && g.wet[m] != g.wet[i] {
+                    if let (Some(a), Some(b)) = (known.get(&g.wet[i]), known.get(&g.wet[m])) {
+                        step |= (a - b).abs() > LAKE_STEP_M;
+                    }
+                }
+                if !g.z[m].is_finite() {
+                    edge = true;
+                } else if g.wet[m] == NO_LAKE && g.bowl[m] == NO_LAKE && !g.land.is_empty() && !g.land[m] {
+                    sea = true;
+                }
+            }
+        }
+        sea_step_cells += usize::from(sea);
+        edge_cells += usize::from(edge);
+        lake_step_cells += usize::from(step);
+    }
+    HoleReport {
+        hole_cells,
+        beyond_reach,
+        diagonal_only,
+        pockets_inside,
+        pockets_outside,
+        by_lake,
+        first,
+        unknown_cells,
+        sea_step_cells,
+        edge_cells,
+        lake_step_cells,
+    }
 }
 
 /// The pockets: cells under the level of a lake whose bowl lies within [`POCKET_NEAR_CELLS`] cells, in no mask and no hole (`taken`), split by whether a ring of one lake's bowl closes round the cell's piece of
@@ -195,6 +263,7 @@ fn pockets(g: &HoleGrid, level: &HashMap<u64, f64>, taken: &[u64]) -> (usize, us
     let unmasked = |i: usize| g.bowl[i] == NO_LAKE && g.wet[i] == NO_LAKE;
     let mut piece = vec![u32::MAX; n];
     let mut enclosed: Vec<bool> = Vec::new();
+    let mut closing: Vec<u64> = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
     for s in 0..n {
         if !unmasked(s) || piece[s] != u32::MAX {
@@ -240,15 +309,20 @@ fn pockets(g: &HoleGrid, level: &HashMap<u64, f64>, taken: &[u64]) -> (usize, us
         }
         // a closed piece wider than the fill takes (POCKET_MAX_CELLS across) is dry by the rule: it counts with the open ground
         enclosed.push(!open && ring_lake != NO_LAKE && x1 - x0 < POCKET_MAX_CELLS && y1 - y0 < POCKET_MAX_CELLS);
+        closing.push(ring_lake);
     }
     let (mut inside, mut outside) = (0usize, 0usize);
     for i in 0..n {
-        if !unmasked(i) || taken[i] != NO_LAKE || !g.z[i].is_finite() || g.z[i] >= near[i] {
+        if !unmasked(i) || taken[i] != NO_LAKE || !g.z[i].is_finite() {
             continue;
         }
-        if enclosed[piece[i] as usize] {
-            inside += 1;
-        } else {
+        let p = piece[i] as usize;
+        if enclosed[p] {
+            // GEN-209 fills a closed piece under the level of the lake that closes it (a cascade's higher neighbour does not count)
+            if level.get(&closing[p]).is_some_and(|&l| g.z[i] < l) {
+                inside += 1;
+            }
+        } else if g.z[i] < near[i] {
             outside += 1;
         }
     }
@@ -262,6 +336,7 @@ pub fn commit_holes(
     base: &(dyn Fn(Vec3) -> f64 + Sync),
     face: Face,
     tiles: &[PassTile],
+    ratio: i64,
 ) -> Result<HoleReport, String> {
     let (g, t) = (lakes.l_spec().grid, lakes.l_spec().grid.tile);
     let on_face: Vec<PassTile> = tiles.iter().copied().filter(|id| id.face == face).collect();
@@ -290,7 +365,19 @@ pub fn commit_holes(
         }
     }
     let table: Vec<Lake> = (0..6u8).flat_map(|f| lakes.table(Face(f)).iter().cloned()).collect();
+    let sea = lakes.l_spec().k7.pass2.sea_level;
+    let land: Vec<bool> = (0..w * h)
+        .map(|c| {
+            let (gi, gj) = (i64::from(ti0) * t as i64 + (c % w) as i64, i64::from(tj0) * t as i64 + (c / w) as i64);
+            base(g.direction(face, gi, gj)) > sea
+        })
+        .collect();
+    let spill: Vec<(u64, (i64, i64))> =
+        table.iter().filter(|l| l.overflows).map(|l| (l.id, ((l.spill_id & 0xffff_ffff) as i64, (l.spill_id >> 32) as i64))).collect();
     let grid = HoleGrid {
+        land: &land,
+        spill: &spill,
+        ratio,
         w,
         h,
         z: &z,

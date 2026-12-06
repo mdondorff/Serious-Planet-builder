@@ -13,6 +13,7 @@ use std::path::Path;
 
 use planet_core::{Face, Vec3};
 use planet_generators::bake::k7::{k7_tile_floored_sea, upstream_first, Channel, K7Params, WidthLaw};
+use planet_generators::bake::lake_bed::{lake_beds, BedField};
 use planet_generators::bake::lakes::{Lake, Lakes};
 use planet_generators::bake::tile::{dequantise, quantise, TileGrid, TileId as PassTile};
 use planet_generators::bake::water_mask::{self, Status, Window, RING_STEPS};
@@ -573,6 +574,8 @@ struct KTile {
     touches: bool,
     /// The depth deposited on the core in metres (K7's, GEN-208): the channel record's deposit plane.
     deposited: Vec<f32>,
+    /// The core cells a floor raised and the change they had before it (K7's `raised`, GEN-214), ascending by cell.
+    raised: Vec<(u32, f32)>,
 }
 
 /// The geometry of a tile's window: the local cell of its corner, the window, tile and halo sides, the local cells to an H1 cell.
@@ -631,7 +634,95 @@ fn k7_stage(b: &LBake, id: PassTile) -> Result<KTile, String> {
         pit_p99_m: last.p99_m,
         pit_max_m: last.max_m,
     };
-    Ok(KTile { change: r.change, stats, touches, deposited: r.deposited })
+    Ok(KTile { change: r.change, stats, touches, deposited: r.deposited, raised: r.raised })
+}
+
+/// A lake's bed cells of the bake (GEN-214): the face, the cell and the lake's id.
+type Beds = BTreeMap<(u8, i64, i64), u64>;
+
+/// A change as the record stores it: rounded to the 0.25 m step.
+fn stored_one(v: f32) -> f32 {
+    dequantise(&quantise(&[v]))[0]
+}
+
+/// The bed stage (GEN-214): the lakes' beds over the stored pre-floor surface of the whole cell set, and the beds' cells given K7's own value back where a floor raised them (the core, as the record stores it, and the
+/// change). With `holes` off (a layout whose halo is under [`water_mask::HOLE_HALO_CELLS`]) there are no beds.
+fn bed_stage(b: &LBake, ids: &[PassTile], ktiles: &mut [KTile], cores: &mut Cores) -> Beds {
+    let mut out = Beds::new();
+    if !b.holes {
+        return out;
+    }
+    let g = &b.spec.grid;
+    let (t, n) = (g.tile, g.cells as i64);
+    let ratio = (g.cells / b.h1_cells) as i64;
+    let sea = b.spec.k7.pass2.sea_level;
+    let level = |lid: u64| match b.lakes.lakes.binary_search_by_key(&lid, |l| l.id) {
+        Ok(k) => b.lakes.lakes[k].level_m,
+        Err(_) => f64::NEG_INFINITY,
+    };
+    let spill = |lid: u64| match b.lakes.lakes.binary_search_by_key(&lid, |l| l.id) {
+        Ok(k) if b.lakes.lakes[k].overflows => {
+            let s = b.lakes.lakes[k].spill_id;
+            Some(((s & 0xffff_ffff) as i64, (s >> 32) as i64))
+        }
+        _ => None,
+    };
+    let index: BTreeMap<(u8, u32, u32), usize> = ids.iter().enumerate().map(|(k, i)| ((i.face.0, i.ti, i.tj), k)).collect();
+    let faces: std::collections::BTreeSet<u8> = ids.iter().map(|i| i.face.0).collect();
+    for face in faces {
+        let status = |i: i64, j: i64| status_of(b.lakes, (b.h1_cell)(face, i, j));
+        let mut seeds: Vec<((i64, i64), u64)> = Vec::new();
+        for (id, kt) in ids.iter().zip(ktiles.iter()) {
+            if id.face.0 != face || !kt.touches {
+                continue;
+            }
+            let core = &cores[&(face, id.ti, id.tj)];
+            for (p, &change) in core.iter().enumerate().take(t * t) {
+                let (gi, gj) = (i64::from(id.ti) * t as i64 + (p % t) as i64, i64::from(id.tj) * t as i64 + (p / t) as i64);
+                if let Status::Water(l) | Status::Ring(l) | Status::Bowl(l) = status(gi.div_euclid(ratio), gj.div_euclid(ratio)) {
+                    if (b.base)(g.direction(Face(face), gi, gj)) + f64::from(change) < level(l) {
+                        seeds.push(((gi, gj), l));
+                    }
+                }
+            }
+        }
+        if seeds.is_empty() {
+            continue;
+        }
+        let height = |i: i64, j: i64| -> Option<f64> {
+            let (ti, tj) = ((i / t as i64) as u32, (j / t as i64) as u32);
+            let k = *index.get(&(face, ti, tj))?;
+            let p = (j as usize % t) * t + i as usize % t;
+            let pre = match ktiles[k].raised.binary_search_by_key(&(p as u32), |r| r.0) {
+                Ok(r) => stored_one(ktiles[k].raised[r].1),
+                Err(_) => cores[&(face, ti, tj)][p],
+            };
+            Some((b.base)(g.direction(Face(face), i, j)) + f64::from(pre))
+        };
+        let land = |i: i64, j: i64| (b.base)(g.direction(Face(face), i, j)) > sea;
+        let zone = |i: i64, j: i64| match status(i.div_euclid(ratio), j.div_euclid(ratio)) {
+            Status::Water(l) | Status::Ring(l) | Status::Bowl(l) => Some(l),
+            Status::Dry => None,
+        };
+        let field = BedField { n, height: &height, land: &land, zone: &zone, level: &level, spill: &spill, ratio };
+        for (cell, l) in lake_beds(&field, &seeds) {
+            out.insert((face, cell.0, cell.1), l);
+        }
+    }
+    // A bed cell a floor raised is K7's own again (GEN-206, GEN-210).
+    for &(face, i, j) in out.keys() {
+        let (ti, tj) = ((i / t as i64) as u32, (j / t as i64) as u32);
+        let Some(&k) = index.get(&(face, ti, tj)) else { continue };
+        let p = (j as usize % t) * t + i as usize % t;
+        if let Ok(r) = ktiles[k].raised.binary_search_by_key(&(p as u32), |r| r.0) {
+            let pre = ktiles[k].raised[r].1;
+            ktiles[k].change[p] = pre;
+            if let Some(core) = cores.get_mut(&(face, ti, tj)) {
+                core[p] = stored_one(pre);
+            }
+        }
+    }
+    out
 }
 
 /// The stored cores of the tiles (the change as the record stores it: f32 metres on the 0.25 m grid), by face and tile.
@@ -668,23 +759,32 @@ fn stored_core(b: &LBake, id: PassTile, cores: &Cores) -> Result<Vec<f64>, Strin
 }
 
 /// The record of one tile: its K7 core and the mask on `B + L` as stored, `l_tile_record`, and the cells a lake holds (water or bowl: `t x t`, empty when no lake touches the tile), which the fill plane leaves unfilled (GEN-213).
-fn mask_stage(b: &LBake, id: PassTile, k: &KTile, cores: &Cores) -> Result<(crate::pack::Record, Vec<bool>), String> {
+fn mask_stage(b: &LBake, id: PassTile, k: &KTile, cores: &Cores, beds: &Beds) -> Result<(crate::pack::Record, Vec<bool>), String> {
     let (i0, j0, w, t, h, ratio) = window_of(b, id);
     let status = |i: i64, j: i64| status_of(b.lakes, (b.h1_cell)(id.face.0, i, j));
     let mut lake_cells = Vec::new();
-    let water = if k.touches {
+    // The beds' labels over the window (GEN-214); none when no bed lies in it.
+    let bed_win: Vec<u64> = if beds.is_empty() {
+        Vec::new()
+    } else {
+        let v: Vec<u64> = (0..w * w)
+            .map(|c| beds.get(&(id.face.0, i0 + (c % w) as i64, j0 + (c / w) as i64)).copied().unwrap_or(water_mask::NO_LAKE))
+            .collect();
+        if v.iter().all(|&l| l == water_mask::NO_LAKE) {
+            Vec::new()
+        } else {
+            v
+        }
+    };
+    let water = if k.touches || !bed_win.is_empty() {
         let zl = stored_window(b, id, cores);
         let level = |lid: u64| match b.lakes.lakes.binary_search_by_key(&lid, |l| l.id) {
             Ok(k) => b.lakes.lakes[k].level_m,
             Err(_) => f64::NEG_INFINITY,
         };
         let win = Window { zl: &zl, w, origin: (i0, j0), ratio };
-        let labels = water_mask::lake_mask(&win, h, t, &status, &level);
-        let bowl = if b.holes {
-            water_mask::lake_bowl(&win, h, t, &status, &level)
-        } else {
-            water_mask::lake_bowl_shore(&win, h, t, &status, &level)
-        };
+        let labels = water_mask::lake_mask_beds(&win, h, t, &status, &level, &bed_win);
+        let bowl = water_mask::lake_bowl_beds(&win, h, t, &status, &level, &bed_win, b.holes);
         lake_cells = (0..t * t).map(|p| labels[p] != water_mask::NO_LAKE || bowl[p] != water_mask::NO_LAKE).collect();
         water_mask::encode_with_bowl(&labels, &bowl, t).map_err(|e| format!("tile {}/{}/{}: {e}", id.face.0, id.ti, id.tj))?
     } else {
@@ -822,9 +922,11 @@ pub fn bake_l_channels_progress(
         ktiles.push(kt);
         progress(k + 1, total);
     }
+    // GEN-214: the lakes' beds over the stored pre-floor surface of the whole set, before any mask: a bed cell is K7's own value, and every mask reads the stored surface with the beds in it.
+    let beds = bed_stage(b, &ids, &mut ktiles, &mut cores);
     let mut lake_cells: BTreeMap<(u8, u32, u32), Vec<bool>> = BTreeMap::new();
     for (id, kt) in ids.iter().zip(&ktiles) {
-        let (r, lake) = mask_stage(b, *id, kt, &cores)?;
+        let (r, lake) = mask_stage(b, *id, kt, &cores, &beds)?;
         keys.insert((id.face.0, id.ti, id.tj), r.key);
         writer.append(&r).map_err(|e| e.to_string())?;
         lake_cells.insert((id.face.0, id.ti, id.tj), lake);
