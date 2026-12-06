@@ -12,7 +12,7 @@ Finding: the drivers cost nothing measurable: peak memory 167-179 MiB a region p
 Decision: continue with a revision: the drivers are cheap enough for O8's bake but not as they stand; they need a calibration (a per-region normalisation of K or an uplift scale) so that M1's basins and p95 depth hold the S-Erosion-1 bars and the hills keep their relief before they are a default; the look of the sheets is the owner's to judge. Signed by the lead 2026-12-05 (proposed by sonnet-spikes): continue with a revision; the calibration is S-Erosion-8's E1 (draft).
 
 # SPIKE-153: K5 with climate and rock drivers, cost and change (spikes lane, 2026-12-05)
-Status: all measures done; Decision signed by the lead 2026-12-05.
+Status: all measures done; Decision signed by the lead 2026-12-05; round 2 (attribution, the exponent on K, E1 landed in #1865 with q 0.25): `round2.md`.
 
 ## What was built
 - `solve_region` (`crates/cache/src/region_bake.rs`) passes `&Drivers::default()` to `solve_rounds_memo` on main. With `PLANET_SPIKE_K5_DRIVERS` set it fills three per-cell arrays at the region's cells, from the same sources the old pass-1 face path used (`pass1_face_rock`), threaded over `spec.threads`:

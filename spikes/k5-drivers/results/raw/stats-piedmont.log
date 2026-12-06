@@ -1,0 +1,9 @@
+region piedmont: 576 land samples (stride 16) of the regional cells
+  base z (m): mean 815.7597, p10 273.1440, p50 726.1223, p90 1436.9414
+  K = carve x climate_k: mean 0.7766, p10 0.3118, p50 0.6785, p90 1.2880
+  carve_factor: mean 1.0000, p10 1.0000, p50 1.0000, p90 1.0000
+  climate_k.k: mean 0.7766, p10 0.3118, p50 0.6785, p90 1.2880
+  uplift U/K: mean 23.0259, p10 22.9607, p50 23.0205, p90 23.1013
+  runoff weight: mean 3.9769, p10 0.8121, p50 2.8736, p90 8.0000
+  precipitation (mm): mean 2417.9654, p10 1151.6281, p50 1996.6916, p90 4233.7460
+  temperature (C): mean 20.4368, p10 16.3095, p50 20.6975, p90 23.7573

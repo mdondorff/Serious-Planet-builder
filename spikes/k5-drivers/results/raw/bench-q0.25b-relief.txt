@@ -1,0 +1,5 @@
+$ target/release/examples/relief_read.exe --seed 14 --regions C:/DEV/SeriousPlanetData/tmp/s7-e1/bench-q0.25b/regions.toml --rivers off
+region alpine: box 3072 x 3072 cells; 10 km relief over 918 land blocks: p10 310.1 / p50 929.1 / p90 1403.9 m; 2 km relief over 23180 land blocks: p10 63.1 / p50 278.2 / p90 647.6 m
+region hills: box 3072 x 3072 cells; 10 km relief over 930 land blocks: p10 31.8 / p50 61.3 / p90 249.2 m; 2 km relief over 23267 land blocks: p10 8.2 / p50 17.1 / p90 118.4 m
+region piedmont: box 3072 x 3072 cells; 10 km relief over 939 land blocks: p10 154.2 / p50 529.5 / p90 1203.7 m; 2 km relief over 23310 land blocks: p10 43.1 / p50 170.7 / p90 505.7 m
+region coast: box 3072 x 3072 cells; 10 km relief over 525 land blocks: p10 2.5 / p50 29.4 / p90 60.1 m; 2 km relief over 13986 land blocks: p10 0.2 / p50 10.6 / p90 27.3 m
