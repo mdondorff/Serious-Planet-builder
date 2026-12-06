@@ -2903,11 +2903,11 @@ Detail:
 - **THEN** each statement of GEN-205's batched read has an assertion that cites GEN-205 and TEST-195
 
 ### Requirement: TEST-198 The region bake reads its body, sea level and drivers from named places
-Tier-A tests SHALL show that the region bake reads its body, sea level and H1 parameters from its spec, that the definition's sea reaches the spec, and (BUILD-088) that no production source names a silent default driver outside the list; the height bounds are the spec's `height_bounds`, the Earth preset's value (ADR 0108) for the default.
+Tier-A tests SHALL show that the region bake reads its body, sea level and H1 parameters from its spec (GEN-212), that the definition's sea reaches the spec, and (BUILD-088) that no production source names a silent default driver outside the list.
 
 Verify: A
 Status: active
-Source: Lead 2026-12-06 (S-Erosion-8 E3 part 1, the K1-K8 wiring audit), GEN-175, GEN-177, BUILD-088
+Source: Lead 2026-12-06 (S-Erosion-8 E3 part 1, the K1-K8 wiring audit), GEN-175, GEN-177, GEN-212, BUILD-088
 Detail:
 - a definition without a sea gives body 0 and sea level 0; a definition with a sea at 120 m gives 120 (`RegionSpec::of_definition`);
 - a region baked with the sea at 150 m is another commit than one at 0 m and its commit spec carries 150 m (K7's sea level); the land tiles or the hydrology differ;
@@ -2917,7 +2917,7 @@ Detail:
 
 #### Scenario: Fixtures
 - **WHEN** the tests named above run
-- **THEN** each statement above has an assertion that cites TEST-198 (or BUILD-088)
+- **THEN** each statement above has an assertion that cites GEN-212 or BUILD-088 and TEST-198
 
 ### Requirement: TEST-196 The sea's second wet test leaves no false wet in a deep trench and meets the falsifier
 Tier-A tests SHALL cover GEN-205's second wet test at the sea: ground high over the sea in a trench the layer cuts deep below its base is dry, a cell whose centre surface is at or under the sea is wet, and the falsifier of the wet estimate holds.

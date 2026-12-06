@@ -509,7 +509,7 @@ fn the_rim_read_of_a_baked_commit_with_a_channel_graph_builds_its_channel_reach_
     }
 }
 
-// spec: GEN-177, TEST-198
+// spec: GEN-177, GEN-212, TEST-198
 #[test]
 fn the_region_takes_its_sea_level_and_its_body_from_its_spec_and_from_the_definition() {
     use planet_world_def::{BodyId, SeaParams, WorldDefinition};
