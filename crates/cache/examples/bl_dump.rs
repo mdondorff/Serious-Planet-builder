@@ -3,7 +3,7 @@
 //! (f32 little-endian, row-major): `final.f32` (B + L, L as the commit stores it: 0.25 m counts), and with `--s0` also `s0.f32` (B + the regional change, K5's start surface) and with `--base` `base.f32` (B).
 //! `window.txt` carries `L window W x H origin (x0, y0)` as the explorer's dumps, plus `box (bx0, by0, bx1, by1)` (the region in L cells of the dump, half open) and `seed`, `margin`, the spike switches.
 //! The variants are the generators' spike switches in the environment (`PLANET_SPIKE_*`); none is main.
-//! Usage: `bl_dump NAME FACE SEED I0,I1,J0,J1 OUT_DIR [--margin 391] [--threads 8] [--s0] [--base]`. The region is in regional cells, inclusive; `margin >= (1401 - region side) / 2` gives a solve window of 1,401 cells.
+//! Usage: `bl_dump NAME FACE SEED I0,I1,J0,J1 OUT_DIR [--margin 391] [--threads 8] [--s0] [--base] [--no-k7]`. The region is in regional cells, inclusive; `margin >= (1401 - region side) / 2` gives a solve window of 1,401 cells.
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -35,7 +35,7 @@ fn par_fill(out: &mut [f32], w: usize, threads: usize, f: &(dyn Fn(usize) -> f64
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if a.len() < 5 {
-        eprintln!("usage: bl_dump NAME FACE SEED I0,I1,J0,J1 OUT_DIR [--margin 391] [--threads 8] [--s0] [--base]");
+        eprintln!("usage: bl_dump NAME FACE SEED I0,I1,J0,J1 OUT_DIR [--margin 391] [--threads 8] [--s0] [--base] [--no-k7]");
         std::process::exit(2);
     }
     let name = a[0].clone();
@@ -103,7 +103,9 @@ fn main() {
     let k7 = K7Params::standard(spec.seed, 0.0);
     let surface = |d: Vec3| base(d) + regional(d);
     let (mut done, mut skipped_sea) = (0usize, 0usize);
-    for id in &tiles {
+    // `--no-k7` skips the K7 tiles (`final.f32` equals `s0.f32`): the S0 reads (closed basins, relief of K5's surface) need no K7, which is most of the time of a dump.
+    let no_k7 = a.iter().any(|x| x == "--no-k7");
+    for id in tiles.iter().filter(|_| !no_k7) {
         if !tile_has_land(&grid, *id, &surface, 0.0, 8) {
             skipped_sea += 1;
             continue;
