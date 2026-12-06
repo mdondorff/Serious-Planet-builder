@@ -2301,6 +2301,7 @@ mod tests {
             rivers: true,
             body: planet_cache::region_bake::BODY_PLANET,
             sea_level_m: planet_cache::region_bake::DEFAULT_SEA_LEVEL_M,
+            k5_drivers: false,
             holes: false,
         };
         let base = |d: planet_core::Vec3| 500.0 - 2400.0 * (d.x - 0.1) + 120.0 * libm::sin(40.0 * d.z);
@@ -2375,6 +2376,7 @@ mod tests {
             rivers: true,
             body: planet_cache::region_bake::BODY_PLANET,
             sea_level_m: planet_cache::region_bake::DEFAULT_SEA_LEVEL_M,
+            k5_drivers: false,
             holes: false,
         };
         let base = |d: planet_core::Vec3| 500.0 - 2400.0 * (d.x - 0.1) + 120.0 * libm::sin(40.0 * d.z);

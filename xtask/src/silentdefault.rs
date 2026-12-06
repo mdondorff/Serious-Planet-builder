@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 pub const ALLOWED: [(&str, &str); 3] = [
     ("crates/generators/src/bake/round.rs", "defines the uniform wrappers (`gather_uniform`, `solve_rounds_uniform`) that default the drivers"),
     ("crates/generators/src/bake/build.rs", "the resident world build plan (GEN-158) runs the rounds with uniform K, U and runoff: a named silent default; O8's bake must not use it with uniform drivers"),
-    ("crates/cache/src/region_bake.rs", "`solve_region` passes `Drivers::default()` to the rounds: S-Erosion-8 E1 wires K, U and the runoff weight there"),
+    ("crates/cache/src/region_bake.rs", "`solve_region_with` takes `Drivers::default()` for a spec without `k5_drivers` (the uniform solve of the S-Erosion-6 bakes; a spec with them reads K, U and the runoff weight: S-Erosion-8 E1, GEN-211)"),
 ];
 
 const NEEDLES: [&str; 3] = ["Drivers::default()", "solve_rounds_uniform(", "gather_uniform("];

@@ -24,8 +24,9 @@ pub const HALO_SEARCH_CELLS: i64 = 6;
 pub const BLOCK_CELLS: i64 = 32;
 /// The version of the halo's rules (the wet test, the distances, the blocks): it enters the keys of every field that reads it.
 pub const WATER_HALO_VERSION: u32 = 4;
-/// The most blocks a shard of the memo keeps before it starts over.
-const SHARD_BLOCKS: usize = 96;
+/// The most blocks a shard of the memo keeps before it starts over: 512 a shard, 16,384 weight blocks (4 KB each) and four times as many wet cores (1 KB each) in all, about 135 MB when full. The owner's pose
+/// (alpine, 25 km up) reads about 10,400 distinct blocks (10,414 and 10,416 in two counter runs): at 96 a shard every block was made 2.8 times (E5 profile).
+const SHARD_BLOCKS: usize = 512;
 const SHARDS: usize = 32;
 /// The most block slope factors the halo keeps before it starts over.
 const CARVE_BLOCKS: usize = 1 << 14;
@@ -303,8 +304,9 @@ mod tests {
     fn a_full_memo_starts_a_shard_over_and_every_block_is_made_again_with_the_same_bits() {
         let halo = WaterHalo::sea_only();
         let value = |bi: i32, bj: i32| ((bi * 7 + bj * 13) % 1000) as f32 / 1000.0;
-        let n = 150i32;
         let cells = (SHARDS * SHARD_BLOCKS) as i32;
+        // enough keys to overfill every shard, however large the memo is
+        let n = (f64::from(4 * cells).sqrt().ceil()) as i32;
         assert!(n * n > 3 * cells, "the keys overfill every shard");
         let makes = std::cell::Cell::new(0u32);
         let read = |bi: i32, bj: i32| {

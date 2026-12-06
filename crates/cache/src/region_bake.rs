@@ -20,6 +20,7 @@ use planet_generators::bake::round::{solve_rounds_memo, Drivers, RoundCache};
 use planet_generators::bake::route::RoundRules;
 use planet_generators::bake::tile::{tile_has_land, TileGrid, TileId};
 use planet_generators::bake::Grid;
+use planet_generators::runoff::{k5_erodibility, K5_K_EXPONENT};
 
 use crate::basin_table::BasinSpec;
 use crate::global_store::GlobalWorld;
@@ -44,8 +45,20 @@ pub const REGION_FRONT_VERSION: u32 = 2;
 /// The word a spec without rivers adds to its identity ("norivers" in ASCII).
 const NO_RIVERS_WORD: u64 = 0x6e6f_7269_7665_7273;
 
+/// The word a spec with the K5 drivers adds to its identity ("k5drivrs" in ASCII).
+const K5_DRIVERS_WORD: u64 = 0x6b35_6472_6976_7273;
+
 /// The runoff, open-water evaporation (both m/s) and discharge weight at a direction of land.
 pub type Climate<'a> = &'a (dyn Fn(Vec3) -> (f64, f64, f64) + Sync);
+
+/// The rock and the uplift K5's regional solve reads (GEN-211), at a direction: the erodibility `K` of the lithology times the vegetation (the bake's `carve_factor * climate_k(d, z).k`, before the preset exponent: the
+/// solve applies `K5_K_EXPONENT`) and the uplift `U / K` at K 1. The runoff weight is the discharge weight of the bake's [`Climate`].
+pub struct K5Rock<'a> {
+    /// `K` at a direction and the base height there.
+    pub k: &'a (dyn Fn(Vec3, f64) -> f64 + Sync),
+    /// `U / K` at K 1 at a direction.
+    pub uplift: &'a (dyn Fn(Vec3) -> f32 + Sync),
+}
 
 /// What a region bake is made of besides its base and climate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,6 +93,9 @@ pub struct RegionSpec {
     pub body: u64,
     /// The sea level in metres of the base's datum: the outlets of the rounds and of H1, the land tests, and K7's sea level. The default is [`DEFAULT_SEA_LEVEL_M`] (0); set from the body's sea by [`RegionSpec::of_definition`]. K7's tile key and the commit spec carry it; the basin table's and the graph's keys do not: in production the definition's hash in `inputs_id` is the carrier (the sea node is in the definition), so a spec built by hand with another sea and the same `inputs_id` shares those two keys (a format question, CON-10; not a second input of `effective_inputs_id`).
     pub sea_level_m: f64,
+    /// Whether K5's regional solve reads the climate and rock drivers (GEN-211): the erodibility, the uplift and the runoff weight per cell, from a [`K5Rock`] and the bake's [`Climate`]. Off: the solve is the uniform one
+    /// of the S-Erosion-6 bakes (`Drivers::default()`). Part of [`RegionSpec::effective_inputs_id`], so a commit with the drivers never reads as one without; a bake refuses a spec whose flag and rock disagree.
+    pub k5_drivers: bool,
     /// Whether the masks make the holes of the bowl (GEN-209): set by the layout; a halo under 64 with it on is refused by the writer.
     pub holes: bool,
 }
@@ -142,6 +158,9 @@ impl RegionSpec {
         // Rivers on adds nothing, so a commit with rivers keeps the identity (and the bytes) it had before the flag (GEN-177); off adds a word, so it is another commit.
         if !self.rivers {
             put(NO_RIVERS_WORD);
+        }
+        if self.k5_drivers {
+            put(K5_DRIVERS_WORD);
         }
         h
     }
@@ -270,9 +289,39 @@ pub fn region_carve_params(spec: &RegionSpec) -> CarveParams {
     }
 }
 
-/// Solves the regional surface of the region: the first stage of [`bake_region`], public so that a test (or a tool) can run it without the rest.
+/// Solves the regional surface of the region: the first stage of [`bake_region`], public so that a test (or a tool) can run it without the rest. The uniform solve (a spec without the K5 drivers).
 pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> Result<RegionSolve, String> {
+    solve_region_with(spec, base, None, None)
+}
+
+/// [`solve_region`] with the climate and rock drivers (GEN-211) when the spec asks for them (`k5_drivers`): the erodibility `K5_K_EXPONENT` power of `rock.k`, the uplift `rock.uplift` and the discharge weight of `climate`
+/// per regional cell, in the solve's rounds. `rock` and `climate` are given when the spec asks and not otherwise (anything else is refused).
+pub fn solve_region_with(
+    spec: &RegionSpec,
+    base: &(dyn Fn(Vec3) -> f64 + Sync),
+    rock: Option<&K5Rock<'_>>,
+    climate: Option<Climate<'_>>,
+) -> Result<RegionSolve, String> {
+    solve_region_exponent(spec, base, rock, climate, K5_K_EXPONENT)
+}
+
+/// [`solve_region_with`] at the exponent `q` of K (a test's: `q` 0 is the uniform K of 1, bit for bit).
+pub fn solve_region_exponent(
+    spec: &RegionSpec,
+    base: &(dyn Fn(Vec3) -> f64 + Sync),
+    rock: Option<&K5Rock<'_>>,
+    climate: Option<Climate<'_>>,
+    q: f64,
+) -> Result<RegionSolve, String> {
     spec.check()?;
+    if rock.is_some() != climate.is_some() || spec.k5_drivers != rock.is_some() {
+        return Err(format!(
+            "the spec {} the K5 drivers but the call gives {} rock and {} climate: the identity of the commit would not say what it holds",
+            if spec.k5_drivers { "asks for" } else { "does not ask for" },
+            if rock.is_some() { "a" } else { "no" },
+            if climate.is_some() { "a" } else { "no" }
+        ));
+    }
     let (i0, i1, j0, j1) = spec.region;
     let (ri0, rj0) = (i0 - spec.margin, j0 - spec.margin);
     let (rw, rh) = (i1 + spec.margin - ri0 + 1, j1 + spec.margin - rj0 + 1);
@@ -284,6 +333,29 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
 
     // The regional solve from B read at the regional cells' centres, under the world's precision (GEN-175): its epsilon and f32 choice, and no height outside its bounds before or after the rounds.
     let zb: Vec<f64> = (0..n).map(|c| base(dir_of(c))).collect();
+    // GEN-211: the drivers of the rounds per regional cell, filled over the threads (the lithology, the vegetation and the climate are pure functions of the direction and the height: the thread count enters no bit)
+    let drivers_data: Option<(Vec<f64>, Vec<f32>, Vec<f32>)> = rock.zip(climate).map(|(rock, climate)| {
+        const CHUNK: usize = 1 << 14;
+        let parts = planet_core::par::map(&spec.threads, n.div_ceil(CHUNK), &|i| {
+            let range = i * CHUNK..((i + 1) * CHUNK).min(n);
+            let (mut ks, mut up, mut ro) =
+                (Vec::with_capacity(range.len()), Vec::with_capacity(range.len()), Vec::with_capacity(range.len()));
+            for c in range {
+                let d = dir_of(c);
+                ks.push(k5_erodibility((rock.k)(d, zb[c]), q));
+                up.push((rock.uplift)(d));
+                ro.push(climate(d).2 as f32);
+            }
+            (ks, up, ro)
+        });
+        let (mut ks, mut up, mut ro) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+        for (k, u, r) in parts {
+            ks.extend(k);
+            up.extend(u);
+            ro.extend(r);
+        }
+        (ks, up, ro)
+    });
     let grid = Grid::new(rw, rh, face_spec.dx()).with_origin((ri0 as u32, rj0 as u32)).with_metric(Metric::cube_face(
         spec.regional,
         spec.radius_m,
@@ -300,10 +372,14 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
     // The rounds' own narrowing guard asserts when a round lifts a summit past the binade the epsilon was chosen for: that is the same refusal as the check after them, returned as an error naming the cell.
     // GEN-192: the partitioned rounds (GEN-143, the resident rounds' bits) with the catchments in flight capped and nothing kept, so the solve holds about a share of the land's carved heights
     let land = outlet.iter().filter(|&&o| !o).count();
+    let drivers = match &drivers_data {
+        Some((ks, up, ro)) => Drivers { k_scale: Some(ks), uplift: Some(up), runoff: Some(ro) },
+        None => Drivers::default(),
+    };
     let cap = ((land as f64 * INFLIGHT_SHARE) as usize).max(1);
     let solved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut cache = RoundCache::without_memory().with_inflight_cap(cap);
-        solve_rounds_memo(&grid, &mut zs, &outlet, &carve, spec.rounds, &spec.threads, stream, &Drivers::default(), REGION_TILE, &mut cache)
+        solve_rounds_memo(&grid, &mut zs, &outlet, &carve, spec.rounds, &spec.threads, stream, &drivers, REGION_TILE, &mut cache)
     }));
     if let Err(panic) = solved {
         let why =
@@ -330,7 +406,17 @@ pub struct RegionFront {
 
 /// Runs the stages of [`bake_region`] before the writer: the same code for the bake and for the layout report (BUILD-052).
 pub fn region_front(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync), climate: Climate<'_>) -> Result<RegionFront, String> {
-    let solve = solve_region(spec, base)?;
+    region_front_with(spec, base, climate, None)
+}
+
+/// [`region_front`] with the rock of the K5 drivers (GEN-211) when the spec asks for them.
+pub fn region_front_with(
+    spec: &RegionSpec,
+    base: &(dyn Fn(Vec3) -> f64 + Sync),
+    climate: Climate<'_>,
+    rock: Option<&K5Rock<'_>>,
+) -> Result<RegionFront, String> {
+    let solve = solve_region_with(spec, base, rock, rock.map(|_| climate))?;
     let RegionSolve { face_spec, grid, outlet, zb, zs, stream, ri0, rj0, rw, rh, precision } = &solve;
     let (ri0, rj0, rw, rh, stream) = (*ri0, *rj0, *rw, *rh, *stream);
     let n = rw * rh;
@@ -413,6 +499,20 @@ pub fn bake_region_progress(
     dir: &Path,
     progress: &mut dyn FnMut(RegionStage),
 ) -> Result<(Commit, RegionReport), String> {
+    bake_region_with(world, spec, base, climate, None, dir, progress)
+}
+
+/// [`bake_region_progress`] with the rock of the K5 drivers (GEN-211) when the spec asks for them (`spec.k5_drivers`; the production bake, `bake_entry_progress`, always does).
+#[allow(clippy::too_many_arguments)]
+pub fn bake_region_with(
+    world: &GlobalWorld,
+    spec: &RegionSpec,
+    base: &(dyn Fn(Vec3) -> f64 + Sync),
+    climate: Climate<'_>,
+    rock: Option<&K5Rock<'_>>,
+    dir: &Path,
+    progress: &mut dyn FnMut(RegionStage),
+) -> Result<(Commit, RegionReport), String> {
     spec.check()?;
     // The K7 of the commit is the standard one: a world whose flood epsilon is not the profile's cannot be committed yet (the commit spec records no epsilon), and it is refused before any work is done.
     let precision = spec.precision();
@@ -425,7 +525,7 @@ pub fn bake_region_progress(
     }
     progress(RegionStage::Front);
     let RegionFront { solve, regional_field, hydro_stats, lakes, graph, segment_ids, feed, area_codes, moisture_codes } =
-        region_front(spec, base, climate)?;
+        region_front_with(spec, base, climate, rock)?;
     let RegionSolve { grid, ri0, rj0, rw, rh, precision, .. } = solve;
     let regional = |d: Vec3| regional_field.at(d);
 
@@ -672,6 +772,7 @@ fn fixture_spec(threads: usize) -> RegionSpec {
         rivers: true,
         body: BODY_PLANET,
         sea_level_m: DEFAULT_SEA_LEVEL_M,
+        k5_drivers: false,
         holes: false,
     }
 }

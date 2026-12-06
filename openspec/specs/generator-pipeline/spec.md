@@ -2328,7 +2328,7 @@ Detail:
 - a source that holds its lakes by tile (`CommitLakes`, `MultiLakes`) takes the lock of its mask cache once for each tile the window meets, and the default of the method reads the cells one by one;
 - a cell the window does not hold (beyond the face's edge, or a window that failed to read) is read one by one, as before, and fails where its read fails;
 - a cell beyond a face's edge is read where its centre lies on the neighbouring face, its face coordinate clamped to 1.5, half a face beyond the edge (only a face under 24 cells an edge, a test's, reaches it);
-- the memo holds at most 32 shards of 96 blocks of 1,024 f32 (about 12 MB), and the wet flags at most 384 blocks of 1,024 bytes a shard (about 12 MB more), and starts a shard over when it is full, and a block made again has the same bits;
+- the memo holds at most 32 shards of 512 blocks of 1,024 f32 (4 KB each: 16,384 blocks, about 67 MB), and the wet flags at most 2,048 blocks of 1,024 bytes a shard (65,536 blocks, about 67 MB more; about 135 MB in all when full), and starts a shard over (clears it whole) when it is full, so it never grows past that however long the flight; a block made again has the same bits; the size holds the blocks a pose reads at once (a pose of about 10,400 blocks makes each block once);
 - a thread keeps its last block so that a tile takes the memo's lock once, not once a height;
 - the cost of a cold shore place is measured in a perf window (CON-20), not stated here;
 - rivers are out of scope (`--rivers on` is deprecated): the smoothed read draws river beds away from water as it draws every other ground; the bake's G-SURF gate (GEN-154) keeps measuring the plain read (GEN-188), the read the runtime draws on water;
@@ -2422,6 +2422,26 @@ Detail:
 #### Scenario: Land under the sea
 - **WHEN** K7 leaves land cells outside every zone at or under the sea level
 - **THEN** each stands at the floor, a cell of `B` at or under the sea and a cell above the floor are K7's bits, a river's cell keeps its cut, and a smaller tile reads the same rule
+
+### Requirement: GEN-211 K5's regional solve reads the climate and rock drivers
+The region bake's regional solve (K5) SHALL read per regional cell the erodibility of the lithology and the vegetation raised to the preset exponent `K5_K_EXPONENT`, the uplift `U / K` at K 1 and the discharge weight of the climate, as the carve reads them (GEN-123, GEN-127, GEN-129). A spec says so (`k5_drivers`) and its identity carries it, so a commit with the drivers never reads as one without; the production bake always has them.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-06 (S-Erosion-8 E1), owner 2026-12-05 (D1: hard bars on M1 and rims) and 2026-12-06 (q = 0.25, the basin bar at most 25.0 %; one global or preset constant, no per-region normalisation, CON-30; looks come from authoring drivers), SPIKE-153, GEN-123, GEN-129, WDEF-019
+Detail:
+- the exponent is one global preset constant (the Earth preset, in `runoff::constants_identity`, `RUNOFF_VERSION` 2); 0 is the uniform K of 1 bit for bit, 1 the full K of the legacy chain; no per-region value and no floor on the weight; the preset is 0.25 (the owner, 2026-12-06, option C: D1's M1 closed-basin bar relaxed from 23.97 % to at most 25.0 % with the p95 depth bar of 600 m kept, so the rock's hardness reads a contrast of about 1.8: K 0.19 to 2.04 reads 0.66 to 1.19)
+- the weight enters as the discharge: `route_weighted` starts every cell with the area `w dx^2`, so the routed area is `Q = sum(w dA)` and the stream power reads `Q^m`: an arid cell erodes less by `w^m`, which is what the runoff of the climate says (SPIKE-153: the hills' 10 km relief p50 108.1 -> 60.4 m comes from the weight alone, K alone gave 135.1 m and the uplift alone 113.3 m)
+- the uplift is not scaled by K when given (`Drivers::uplift`), so a wide K spread leaves the soft rock low and the hard rock high; K5 has no deposition to fill soft-rock lows (ADR 0112), and the M1 window's closed basins rise with the exponent (S0, seed 15: q 0 23.35 %, 0.05 23.57 %, 0.1 23.77 %, 0.15 23.91 %, 0.25 24.48 %, 0.5 25.97 %, 1 29.66 %; main 23.97 %): the bar of D1 (23.97 % at the sprint's start, 25.0 % since the owner's decision) reads a missing process, not a wrong K; the preset 0.25 reads 24.48 % and 533 m
+- the uniform solve stays for a spec without the flag (the fixtures); a bake refuses a spec whose flag and rock disagree; stores baked before are `stale` (the identity word)
+
+#### Scenario: Arid against humid
+- **WHEN** the regional solve of one base runs with a discharge weight of 0.07 and with 2.0
+- **THEN** the arid solve lowers the surface by under 0.7 of what the humid one does
+
+#### Scenario: The exponent 0
+- **WHEN** the solve runs at the exponent 0 with a varying K and at any exponent with K 1
+- **THEN** the surfaces are equal bit for bit, at 1 and at 8 threads
 
 ### Requirement: GEN-112 The runtime read of the erosion layer
 `ErosionField::with_layer(layer, sea_level)` MAY add the stored layer (STRM-065) to a relief field; without the call the field is today's, bit for bit:

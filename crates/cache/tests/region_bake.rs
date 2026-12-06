@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::l_writer::{world, Dir};
 use planet_cache::pack::TileStore;
-use planet_cache::region_bake::{bake_region, RegionSpec, LOCAL_PER_REGIONAL};
+use planet_cache::region_bake::{bake_region, bake_region_with, K5Rock, RegionSpec, LOCAL_PER_REGIONAL};
 use planet_cache::river_read::RiverReader;
 use planet_core::{Face, Vec3};
 
@@ -33,6 +33,7 @@ fn spec(threads: usize) -> RegionSpec {
         rivers: true,
         body: planet_cache::region_bake::BODY_PLANET,
         sea_level_m: planet_cache::region_bake::DEFAULT_SEA_LEVEL_M,
+        k5_drivers: false,
         holes: false,
     }
 }
@@ -182,6 +183,7 @@ fn the_production_constants_of_the_example_pass_the_checks_and_tiles_of_1024_do_
         rivers: true,
         body: planet_cache::region_bake::BODY_PLANET,
         sea_level_m: planet_cache::region_bake::DEFAULT_SEA_LEVEL_M,
+        k5_drivers: false,
         holes: true,
     };
     prod.check().expect("the example's defaults are a bakeable spec");
@@ -494,7 +496,10 @@ fn a_baked_commit_is_ready_for_its_own_rivers_mode_only() {
     for (rivers, other) in [(true, false), (false, true)] {
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
-        bake_region(&w, &RegionSpec { rivers, ..spec(2) }, &base, &climate, &dir).unwrap();
+        // the production spec of a region entry has the K5 drivers (GEN-211): the commit is baked with them, so its identity is the entry's
+        let (k, up) = (|_: Vec3, _: f64| 1.0, |_: Vec3| 30.0f32);
+        let rock = K5Rock { k: &k, uplift: &up };
+        bake_region_with(&w, &RegionSpec { rivers, k5_drivers: true, ..spec(2) }, &base, &climate, Some(&rock), &dir, &mut |_| {}).unwrap();
         assert_eq!(
             region_state_for(&entry, &layout, &regions, inputs, rivers),
             RegionState::Ready,
@@ -508,6 +513,15 @@ fn a_baked_commit_is_ready_for_its_own_rivers_mode_only() {
         assert_eq!(
             region_state(&entry, &layout, &regions, inputs) == RegionState::Ready,
             rivers == planet_cache::regions_file::RIVERS_DEFAULT
+        );
+        // a commit baked without the K5 drivers is not the production spec's (GEN-211, WDEF-019)
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        bake_region(&w, &RegionSpec { rivers, ..spec(2) }, &base, &climate, &dir).unwrap();
+        assert_eq!(
+            region_state_for(&entry, &layout, &regions, inputs, rivers),
+            RegionState::Stale,
+            "rivers {rivers}: baked without the drivers"
         );
     }
 }

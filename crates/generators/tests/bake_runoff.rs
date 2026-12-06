@@ -235,7 +235,7 @@ fn the_runoff_constants_are_pinned_so_that_a_change_needs_a_version_bump() {
     // The digest is part of BakeInputs::id: change a constant, then bump RUNOFF_VERSION and this value together.
     assert_eq!(planet_generators::runoff::constants_identity(), PINNED, "a runoff constant changed: bump RUNOFF_VERSION and re-pin");
 }
-const PINNED: u64 = 16_050_003_405_106_908_697;
+const PINNED: u64 = 4_711_352_642_186_966_139;
 
 // spec: GEN-129
 #[test]
