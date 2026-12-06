@@ -863,7 +863,7 @@ impl ErosionField<'_> {
                     // the probes of the block's cells (a corner is shared by four cells): the base and the faded plain change at a point, made once
                     let mut block = HaloBlock {
                         carves: std::collections::HashMap::new(),
-                        probes: std::collections::HashMap::new(),
+                        probes: ProbeGrid::new(ci, cj, crate::water_halo::HALO_SEARCH_CELLS + 1),
                         exact: std::collections::HashMap::new(),
                         lake: self.halo_lake_window(halo, face, ci, cj, crate::water_halo::HALO_SEARCH_CELLS + 1),
                     };
@@ -906,7 +906,7 @@ impl ErosionField<'_> {
         let (ci, cj) = (bi * BLOCK_CELLS, bj * BLOCK_CELLS);
         let mut block = HaloBlock {
             carves: std::collections::HashMap::new(),
-            probes: std::collections::HashMap::new(),
+            probes: ProbeGrid::new(ci, cj, 1),
             exact: std::collections::HashMap::new(),
             lake: self.halo_lake_window(halo, face, ci, cj, 1),
         };
@@ -940,7 +940,8 @@ impl ErosionField<'_> {
     /// channels on the base is `m + k (e - m)` and `k` scales the detail, as `compose` takes them (GEN-099). `None` when a read fails (recorded as the field's error) or is not finite.
     fn halo_probe(&self, dir: Vec3) -> Option<Probe> {
         let (layer, sea) = self.layer.as_ref()?;
-        let e0 = self.base_via_c(&self.src, dir, false);
+        // the thread's stencil cache: the probes of a block lie in a few lattice cells (the same bits as the plain read, GEN-107)
+        let e0 = self.base_via_c(&self.src, dir, true);
         let change = match layer.change_at(dir) {
             Ok(c) => c,
             Err(e) => {
@@ -964,7 +965,7 @@ impl ErosionField<'_> {
         use crate::water_halo::BLOCK_CELLS;
         halo.block_carve(self.key_inputs(), face.0, bi as i32, bj as i32, &mut || {
             let centre = Self::halo_point(face, n, 2 * bi * BLOCK_CELLS + BLOCK_CELLS, 2 * bj * BLOCK_CELLS + BLOCK_CELLS);
-            let g = self.gradient_via_c(&self.src, centre, false);
+            let g = self.gradient_via_c(&self.src, centre, true);
             if g.is_finite() {
                 carve(g / self.radius_m)
             } else {
@@ -1041,9 +1042,9 @@ impl ErosionField<'_> {
         }
         let own = (i.div_euclid(BLOCK_CELLS), j.div_euclid(BLOCK_CELLS));
         let block_carve = *block.carves.entry(own).or_insert_with(|| self.halo_block_carve(halo, face, n, own.0, own.1));
-        let mut probe = |u2: i64, v2: i64| -> Option<Probe> {
-            *block.probes.entry((u2, v2)).or_insert_with(|| self.halo_probe(Self::halo_point(face, n, u2, v2)))
-        };
+        let probes = &mut block.probes;
+        let mut probe =
+            |u2: i64, v2: i64| -> Option<Probe> { probes.get_or_make(u2, v2, &mut || self.halo_probe(Self::halo_point(face, n, u2, v2))) };
         let c = probe(2 * i + 1, 2 * j + 1)?;
         let (mut lo, mut elo, mut ehi) = (c.estimate, c.e0, c.e0);
         for (du, dv) in [(0, 0), (2, 0), (0, 2), (2, 2)] {
@@ -1148,11 +1149,45 @@ impl ErosionField<'_> {
 /// What the wet tests of one block share: the slope factors of the blocks its window touches and the points already read (a corner is shared by four cells).
 struct HaloBlock {
     carves: std::collections::HashMap<(i64, i64), f64>,
-    probes: std::collections::HashMap<(i64, i64), Option<Probe>>,
+    probes: ProbeGrid,
     /// The plain surface at the corners the second wet test read (GEN-205), made once a corner (four cells share it).
     exact: std::collections::HashMap<(i64, i64), f64>,
     /// The baked lakes' flags over the block's window, read once for the block (`None`: no lakes, or the read failed and the cells are read one by one, which fails where they would).
     lake: Option<LakeWindow>,
+}
+
+/// The probes of a block's wet tests by their half-cell coordinates: a dense array over the half-cell square the block's window can read (the cells of the block and `reach` round it, their corners), the points
+/// beyond it (a cell of the face edge's clamp) in a map. A point is made once; the answer is the same as the map's it replaces.
+struct ProbeGrid {
+    u0: i64,
+    v0: i64,
+    side: i64,
+    cells: Vec<Option<Option<Probe>>>,
+    outside: std::collections::HashMap<(i64, i64), Option<Probe>>,
+}
+
+impl ProbeGrid {
+    /// The grid for the block whose first cell is `(ci, cj)` and the cells `reach` round it.
+    fn new(ci: i64, cj: i64, reach: i64) -> ProbeGrid {
+        use crate::water_halo::BLOCK_CELLS;
+        let side = 2 * (BLOCK_CELLS + 2 * reach) + 1;
+        ProbeGrid {
+            u0: 2 * (ci - reach),
+            v0: 2 * (cj - reach),
+            side,
+            cells: vec![None; (side * side) as usize],
+            outside: std::collections::HashMap::new(),
+        }
+    }
+
+    fn get_or_make(&mut self, u2: i64, v2: i64, make: &mut dyn FnMut() -> Option<Probe>) -> Option<Probe> {
+        let (a, b) = (u2 - self.u0, v2 - self.v0);
+        if (0..self.side).contains(&a) && (0..self.side).contains(&b) {
+            let slot = &mut self.cells[(b * self.side + a) as usize];
+            return *slot.get_or_insert_with(make);
+        }
+        *self.outside.entry((u2, v2)).or_insert_with(make)
+    }
 }
 
 /// The water and bowl flags of a square of cells of one face ([`crate::lake_water::LakeMaskSource::window_flags`]).
