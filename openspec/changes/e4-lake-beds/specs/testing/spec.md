@@ -54,7 +54,7 @@ Detail:
 - tier A (`lake_holes`): the census on grids of `B + L`: a bay, a pocket, a corner join, another lake's mask, two lakes, the guards (the sea, the spill H1 cell), the sea-step, lake-step and region-edge counters
 - tier A (`lake_rims`): a dry cell in another lake's bowl is no rim of the lake beside it, a dry cell in its own bowl or in none is judged
 - tier B in a tier-A file (`lake_holes_baked`): the fixture on a 512-cell face baked with and without the rim floors, in one tile and in four (the hole at the edge between two), and the writer's refusal; the H1 cell the zone surrounds is bowl in both
-- bench after B (GEN-214, rivers off, seed 14): holes 0 in every region (before B, with the same census: alpine 949 and coast 11,604 cells beyond the reach, hills and piedmont 0); pockets closed in by one lake's bowl 0; open pockets alpine 1,691, hills 26, piedmont 46, coast 2,173; wet cells beside the sea at another level 0; wet cells next to a cell of no baked tile alpine 98, hills 617, piedmont 87, coast 21
+- bench after B (GEN-214, rivers off, seed 14): holes 0 in every region (before B, with the same census: alpine 949 and coast 11,604 cells beyond the reach, hills and piedmont 0); pockets closed in by one lake's bowl 0; open pockets alpine 1,691, hills 26, piedmont 46, coast 2,173; wet cells beside the sea at another level 0; wet cells beside another lake's water at a level more than 0.25 m apart coast 1,324, none elsewhere (a record: GEN-214's lowest-id rule); wet cells next to a cell of no baked tile alpine 98, hills 617, piedmont 87, coast 21
 
 #### Scenario: The bench (a recorded read, not a test: it needs the baked bench under `SeriousPlanetData`)
 - **WHEN** the bench is re-baked with GEN-214 and read with `lake_rims`
