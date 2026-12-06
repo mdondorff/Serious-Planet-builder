@@ -594,7 +594,8 @@ impl WaterTileCache {
     }
 
     /// An edit changed the terrain of `tiles` (REND-065, the live shore): what the cache holds of their height (the lowest bound of the cut) and their water answer and masks is forgotten, so the next plan asks
-    /// again and a dug bay is planned and a raised island cut. The answers of the other tiles stay.
+    /// again and a dug bay is planned and a raised island cut. The answers of the other tiles stay. A node's mask reads up to the dilation (REND-072) and half a sample spacing into its neighbours, so a change of the lake
+    /// source (`bowl_at`) that moves no flood revision would leave a neighbour's mask stale: such a change must call [`WaterTileCache::forget_answers`], as the lake flood does.
     pub fn forget(&mut self, tiles: &[TileId]) {
         for t in tiles {
             self.tiles.remove(t);

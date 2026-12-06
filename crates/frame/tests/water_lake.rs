@@ -679,6 +679,10 @@ fn the_dilation_never_gives_one_lake_a_sample_that_lies_on_another_lakes_cells_a
         let (in_a, in_b) = (a[s] == 255, b[s] == 255);
         // samples at x = 23.5..31.5 read the nearest cells 24..32: lake 3 owns 24..29, lake 4 owns 31 and 32
         assert!(!(in_a && in_b), "sample {s} (cell {nearest}) is in one lake's mask only");
+        if nearest == 30 {
+            // the dry cell 30 is one cell from both lakes: the lower id (index 3, here the lake at the higher level 100 m against 90 m) owns it, as the bake's lowest-id rule gives a cell two beds reach (GEN-214)
+            assert!(in_a && !in_b, "the equidistant cell goes to the lower id: sample {s}");
+        }
         assert_eq!(in_b, nearest >= 31, "lake 4's samples: sample {s}, nearest cell {nearest}");
         assert_eq!(
             in_a,
