@@ -690,6 +690,26 @@ fn the_dilation_never_gives_one_lake_a_sample_that_lies_on_another_lakes_cells_a
     }
 }
 
+// spec: REND-072, REND-069, TEST-204
+#[test]
+fn a_node_whose_samples_are_four_cells_apart_reads_every_cell_of_its_widened_footprint() {
+    // Level 7 of the 16,384-cell face: 128 cells a tile, 32 cells a node, 4 cells a sample. The footprint is 4 + 2 x 2 = 8 cells: 8 probes one cell apart, each read at its nearest cell.
+    let narrow = Strip { cells: 1 << 14, lo: 100, hi: 101 };
+    let body = lake_body(Face(2), 3);
+    let t = TileId::new(Face(2), 7, 0, 0).unwrap();
+    let m = node_lake_mask(&narrow, t, 32, body).unwrap().expect("a node over the strip");
+    let ((x0, _), step) = planet_frame::river::node_window(t, 32, 1 << 14);
+    assert!((step - 4.0).abs() < 1e-9, "four cells a sample: {step}");
+    let mut wet = 0;
+    for s in 0..33usize {
+        let x = x0 + s as f64 * step;
+        let hit = (0..8).any(|p| libm::round(x + (p as f64 + 0.5) - 4.0) as i64 == 100);
+        assert_eq!(m[s] == 255, hit, "sample {s} at x = {x}");
+        wet += usize::from(hit);
+    }
+    assert!(wet >= 1, "the one-cell lake is found by the samples round it: {wet}");
+}
+
 // spec: REND-072, TEST-204
 #[test]
 fn the_dilated_mask_covers_a_small_island_so_the_surface_cuts_it_and_leaves_the_source_alone() {

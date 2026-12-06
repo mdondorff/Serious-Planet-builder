@@ -52,17 +52,17 @@ fn ridge(d: Vec3) -> f64 {
 
 /// The labels of the whole face (512 x 512, row-major) and its stored core as read from a commit baked with `floors` on `tile`-cell tiles; the lake's level is 450 m.
 fn read(name: &str, floors: bool, tile: usize) -> (Vec<u64>, Vec<f32>) {
-    read_t(name, floors, tile, 2)
+    read_h(name, floors, tile, 2, true)
 }
 
 /// [`read`] with a thread count.
-fn read_t(name: &str, floors: bool, tile: usize, threads: usize) -> (Vec<u64>, Vec<f32>) {
+fn read_h(name: &str, floors: bool, tile: usize, threads: usize, holes: bool) -> (Vec<u64>, Vec<f32>) {
     let (d, w) = (Dir::new(name), world());
     let l = lakes_fixture();
-    let spec = LTileSpec { grid: TileGrid { cells: 512, tile, halo: 64, radius_m: 6_371_000.0 }, ..spec(7) };
+    let spec = LTileSpec { grid: TileGrid { cells: 512, tile, halo: if holes { 64 } else { 32 }, radius_m: 6_371_000.0 }, ..spec(7) };
     let b = LBake {
         rim_floors: floors,
-        holes: true,
+        holes,
         world: &w,
         res: RES,
         spec,
@@ -136,11 +136,23 @@ fn the_water_covers_the_low_ground_that_joins_the_zone_and_no_floor_lifts_it_in_
     assert_eq!(on1, off1, "the floors change no bed cell and no label");
 }
 
+// spec: GEN-214, TEST-203
+#[test]
+fn a_layout_with_the_pocket_switch_off_has_no_bed_and_its_floors_bind_as_before() {
+    // halo 32, holes off (the fixtures of the older tests): the water is the zone's alone, the plain past it is dry
+    let (off, _) = read_h("lake-bed-holes-off", true, 256, 2, false);
+    let zone_cells = 48 * 48;
+    let wet = off.iter().filter(|&&l| l != NO_LAKE).count();
+    assert!(wet <= zone_cells, "no bed: only the zone's cells are wet ({wet} of at most {zone_cells})");
+    let (on, _) = read_h("lake-bed-holes-on", true, 256, 2, true);
+    assert!(on.iter().filter(|&&l| l != NO_LAKE).count() > 20 * zone_cells, "with the switch on the bed covers the plain");
+}
+
 // spec: GEN-214, TEST-203, CON-14
 #[test]
 fn the_bed_is_the_same_on_one_thread_and_on_four() {
-    let (a, core_a) = read_t("lake-bed-t1", true, 256, 1);
-    let (b, core_b) = read_t("lake-bed-t4", true, 256, 4);
+    let (a, core_a) = read_h("lake-bed-t1", true, 256, 1, true);
+    let (b, core_b) = read_h("lake-bed-t4", true, 256, 4, true);
     assert_eq!(a, b, "one thread and four give the same labels");
     assert_eq!(core_a.iter().map(|c| c.to_bits()).collect::<Vec<_>>(), core_b.iter().map(|c| c.to_bits()).collect::<Vec<_>>(), "and the same cores");
     assert!(a.iter().filter(|&&l| l != NO_LAKE).count() > 20 * 48 * 48, "a bed far past the zone");
