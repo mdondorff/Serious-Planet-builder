@@ -120,6 +120,7 @@ fn main() {
         keep_channels: false,
         rivers: true,
         k5_drivers: false,
+        holes: true,
     };
     std::fs::create_dir_all(&out).expect("the output folder");
     let (commit, report) = bake_region(&world, &spec, &base, &climate, &out).unwrap_or_else(|e| panic!("the region bake: {e}"));

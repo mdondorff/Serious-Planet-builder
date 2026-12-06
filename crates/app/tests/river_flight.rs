@@ -94,6 +94,7 @@ fn baked(tag: &str, cache_bound: usize) -> (Scratch, ReaderRiverSource, Vec<Chan
     let zero = |_: Vec3| 0.0;
     let b = LBake {
         rim_floors: true,
+        holes: false,
         world: &world,
         res: RES,
         spec,

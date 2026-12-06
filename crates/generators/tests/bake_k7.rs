@@ -245,6 +245,8 @@ fn k7_digest(r: &planet_generators::bake::k7::K7Result) -> u64 {
 }
 
 // spec: GEN-160
+// spec: GEN-208
+// GEN-208: the digests cover the window's heights and the stored change, so the deposited depth that K7 now also returns moved none of their bits.
 #[test]
 fn k7_with_the_plain_flood_is_the_k7_of_before_and_the_canonical_k7_is_thread_independent() {
     let g = tile_grid();
@@ -923,4 +925,149 @@ fn a_floor_binds_only_where_k7s_result_is_under_it_and_no_floor_or_a_low_floor_i
         checked += 1;
     }
     assert!(checked > 10, "the second window holds part of the rim ({checked})");
+}
+
+// spec: GEN-210, TEST-200
+#[test]
+fn the_sea_floor_raises_a_land_cell_that_k7_leaves_under_it_and_nothing_else() {
+    use planet_generators::bake::k7::{k7_tile_floored_sea, line_cells};
+    let g = tile_grid();
+    let p = K7Params::standard(5, 0.0);
+    // The valley of `base` lowered to the sea: land (B above 0) on the low columns of the window, sea on the high ones; a 30 m pit in the land.
+    let land = |d: Vec3| base(d) - 396.0;
+    let pit = |d: Vec3| {
+        let (x, y) = face_xy(&tile_grid(), d);
+        if (x - 100.0).abs() < 6.0 && (y - 212.0).abs() < 6.0 {
+            -30.0
+        } else {
+            0.0
+        }
+    };
+    let w = g.window() as i64;
+    let origin = cell(&g, 0, 0);
+    let (ox, oy) = (origin.0 as i64, origin.1 as i64);
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    let none_floor = |_: i64, _: i64| None;
+    let plain = k7_tile(&g, id(), &land, &pit, &[], &p, 2);
+    let off = k7_tile_floored_sea(&g, id(), &land, &pit, &[], &p, 2, &none_floor, &|_, _| None);
+    assert_eq!(bits(&plain.z), bits(&off.z), "no sea floor: the K7 of before, bit for bit");
+    // A sea floor everywhere: the land cells under it are raised to it, the sea cells and the land above it are K7's, bit for bit.
+    let f = 0.376;
+    let sea = |_: i64, _: i64| Some(f);
+    let r = k7_tile_floored_sea(&g, id(), &land, &pit, &[], &p, 2, &none_floor, &sea);
+    let (mut raised, mut land_kept, mut sea_kept) = (0, 0, 0);
+    for c in 0..r.z.len() {
+        if r.b[c] > 0.0 && plain.z[c] < f {
+            assert!((r.z[c] - f).abs() < 1e-9, "the land cell {c} ends at the sea floor, not {}", r.z[c]);
+            raised += 1;
+        } else {
+            assert_eq!(r.z[c].to_bits(), plain.z[c].to_bits(), "cell {c} (B {}) is K7's, bit for bit", r.b[c]);
+            if r.b[c] > 0.0 {
+                land_kept += 1;
+            } else {
+                sea_kept += 1;
+            }
+        }
+    }
+    assert!(
+        raised > 20 && land_kept > 500 && sea_kept > 500,
+        "the floor binds on {raised} land cells; {land_kept} land and {sea_kept} sea cells are K7's"
+    );
+    assert_eq!(r.fixed_cells, plain.fixed_cells, "a sea floor fixes nothing");
+    // The greater of a rim floor and the sea floor binds.
+    let rim = |gi: i64, gj: i64| (gi == ox + 10 && gj >= oy + 10 && gj < oy + w - 10).then_some(5.0);
+    let both = k7_tile_floored_sea(&g, id(), &land, &pit, &[], &p, 2, &rim, &sea);
+    for c in 0..both.z.len() {
+        let (gi, gj) = (ox + (c as i64 % w), oy + (c as i64 / w));
+        let mut want = plain.z[c];
+        if let Some(r) = rim(gi, gj) {
+            want = want.max(r);
+        }
+        if both.b[c] > 0.0 {
+            want = want.max(f);
+        }
+        assert!((both.z[c] - want).abs() < 1e-9, "({gi}, {gj}): the greater floor binds");
+    }
+    // A river keeps its cut: a channel cell is no land cell the sea floor raises.
+    let ch = channel(&g, g.halo as i64 + 40);
+    let (pc, rc) = (
+        k7_tile(&g, id(), &land, &pit, std::slice::from_ref(&ch), &p, 2),
+        k7_tile_floored_sea(&g, id(), &land, &pit, std::slice::from_ref(&ch), &p, 2, &none_floor, &sea),
+    );
+    let on_line: std::collections::HashSet<(i64, i64)> = line_cells(&ch).into_iter().collect();
+    let mut kept = 0;
+    for c in 0..rc.z.len() {
+        let (gi, gj) = (ox + (c as i64 % w), oy + (c as i64 / w));
+        if pc.burn_mask[c] || on_line.contains(&(gi, gj)) {
+            assert_eq!(rc.z[c].to_bits(), pc.z[c].to_bits(), "({gi}, {gj}): the river's cell is K7's");
+            kept += 1;
+        }
+    }
+    assert!(kept > 0, "the river crosses the window");
+    // A pure function of the cell: another tiling reads the same rule.
+    let gb = TileGrid { tile: 64, ..g };
+    let tid = TileId { face: id().face, ti: 2, tj: 3 };
+    let rb = k7_tile_floored_sea(&gb, tid, &land, &pit, &[], &p, 2, &none_floor, &sea);
+    let pb = k7_tile(&gb, tid, &land, &pit, &[], &p, 2);
+    for c in 0..rb.z.len() {
+        let want = if rb.b[c] > 0.0 { pb.z[c].max(f) } else { pb.z[c] };
+        assert!((rb.z[c] - want).abs() < 1e-9, "cell {c} in the other tiling is max(K7, floor) on land");
+    }
+}
+
+// spec: GEN-210, TEST-200
+#[test]
+fn the_sea_floor_follows_the_sea_level_of_the_parameters_and_land_is_what_stands_above_it() {
+    use planet_generators::bake::k7::k7_tile_floored_sea;
+    let g = tile_grid();
+    let sea = 2.5;
+    let p = K7Params::standard(5, sea);
+    let land = |d: Vec3| base(d) - 396.0 + sea;
+    let flat = |_: Vec3| 0.0;
+    let f = sea + 0.376;
+    let plain = k7_tile(&g, id(), &land, &flat, &[], &p, 2);
+    let r = k7_tile_floored_sea(&g, id(), &land, &flat, &[], &p, 2, &|_, _| None, &|_, _| Some(f));
+    let (mut raised, mut shallow_land_kept) = (0, 0);
+    for c in 0..r.z.len() {
+        if r.b[c] > sea && plain.z[c] < f {
+            assert!((r.z[c] - f).abs() < 1e-9, "land above the sea (B {}) is raised to {f}, not left at {}", r.b[c], r.z[c]);
+            raised += 1;
+        } else {
+            assert_eq!(r.z[c].to_bits(), plain.z[c].to_bits(), "cell {c} (B {}) is K7's", r.b[c]);
+            shallow_land_kept += usize::from(r.b[c] > 0.0 && r.b[c] <= sea);
+        }
+    }
+    assert!(raised > 0, "the floor binds on land above the sea level of the parameters");
+    assert!(shallow_land_kept > 0, "land between 0 and the sea level of 2.5 m is the sea's, not land: K7's bits");
+}
+
+// spec: GEN-208, TEST-197
+#[test]
+fn the_deposited_depth_of_the_core_is_a_rise_over_the_carved_surface_zero_where_nothing_settled_and_thread_independent() {
+    let g = tile_grid();
+    let smooth = |d: Vec3| 6.0 * libm::sin(0.5 * d.x) - 4.0 * libm::cos(0.7 * d.y);
+    let dam = dam_at(&g, 96.0 * 1.0 + 40.0, 0.0, 400.0);
+    let regional = move |d: Vec3| smooth(d) + dam(d);
+    let ch = [channel(&g, g.halo as i64 + 20)];
+    let p = K7Params::standard(5, 0.0);
+    let a = k7_tile(&g, id(), &base, &regional, &ch, &p, 1);
+    let b = k7_tile(&g, id(), &base, &regional, &ch, &p, 2);
+    assert_eq!(a.deposited.len(), g.tile * g.tile, "one depth a core cell");
+    assert!(a.deposited.iter().all(|d| d.is_finite() && *d >= 0.0), "a depth is never negative");
+    assert_eq!(
+        a.deposited.iter().map(|d| d.to_bits()).collect::<Vec<_>>(),
+        b.deposited.iter().map(|d| d.to_bits()).collect::<Vec<_>>(),
+        "the same bits on 1 and 2 threads"
+    );
+    let settled = a.deposited.iter().filter(|&&d| d > 0.0).count();
+    assert!(settled > 0, "the sweep put material somewhere on the valley ({settled} cells)");
+    assert!(settled < a.deposited.len(), "and not on every cell");
+    // The volume is the sweep's own: what the core holds is at most what the sweep and thermal booked over the whole window.
+    let dx = g.dx();
+    let volume: f64 = a.deposited.iter().map(|&d| f64::from(d)).sum::<f64>() * dx * dx;
+    assert!(
+        volume > 0.0 && volume <= 2.0 * (a.sediment.deposited + a.sediment.exported).max(1.0),
+        "the core's deposit {volume} m3 is of the sweep's order ({} m3 deposited)",
+        a.sediment.deposited
+    );
 }

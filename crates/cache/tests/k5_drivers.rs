@@ -30,6 +30,7 @@ fn spec(threads: usize) -> RegionSpec {
         height_bounds: (-11_000.0, 9_000.0),
         keep_channels: false,
         rivers: false,
+        holes: false,
         k5_drivers: true,
     }
 }

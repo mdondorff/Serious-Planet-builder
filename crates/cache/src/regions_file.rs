@@ -44,12 +44,14 @@ pub struct RegionLayout {
     pub margin: usize,
     pub rounds: usize,
     pub res: u32,
+    /// Whether the bake makes the holes of the bowl (GEN-209): on in the production layout, off only in a test layout whose halo is under 64 (the writer refuses any other pair).
+    pub holes: bool,
 }
 
 impl RegionLayout {
     /// The production layout: 12,288 regional cells, 768-cell L tiles (128 a face edge), halo 64, a margin of [`SOLVE_MARGIN_CELLS`], 4 rounds, the 16,384-node lattice (the G-RT fixture's).
     pub const PRODUCTION: RegionLayout =
-        RegionLayout { regional: 12_288, tile: 768, halo: 64, margin: SOLVE_MARGIN_CELLS, rounds: 4, res: 16_384 };
+        RegionLayout { regional: 12_288, tile: 768, halo: 64, margin: SOLVE_MARGIN_CELLS, rounds: 4, res: 16_384, holes: true };
 
     /// L tiles a face edge.
     pub fn tiles_per_edge(&self) -> u32 {
@@ -171,6 +173,7 @@ fn spec_of(
         keep_channels: false,
         rivers,
         k5_drivers: true,
+        holes: layout.holes,
     }
 }
 

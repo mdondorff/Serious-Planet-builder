@@ -42,6 +42,10 @@ mod l_graph;
 mod l_layer;
 #[path = "l_writer.rs"]
 mod l_writer;
+#[path = "lake_holes.rs"]
+mod lake_holes;
+#[path = "lake_holes_baked.rs"]
+mod lake_holes_baked;
 #[path = "lake_read.rs"]
 mod lake_read;
 #[path = "lake_rims.rs"]
@@ -80,12 +84,16 @@ mod river_gate;
 mod river_gate_graph;
 #[path = "river_suite.rs"]
 mod river_suite;
+#[path = "sea_floor.rs"]
+mod sea_floor;
 #[path = "stage_keys.rs"]
 mod stage_keys;
 #[path = "stage_sheet.rs"]
 mod stage_sheet;
 #[path = "stamp_keys.rs"]
 mod stamp_keys;
+#[path = "tile_channels.rs"]
+mod tile_channels;
 #[path = "tiles.rs"]
 mod tiles;
 #[path = "transect_sheet.rs"]

@@ -248,6 +248,7 @@ fn main() -> Result<(), String> {
         keep_channels: false,
         rivers: true,
         k5_drivers: false,
+        holes: true,
     };
     let front = region_front(&spec, &base, &climate)?;
     // The L window: the regional solve's window, 8 L cells a regional cell.

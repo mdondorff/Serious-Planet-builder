@@ -2214,6 +2214,7 @@ mod tests {
             Lakes { lakes: Vec::new(), pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
         let b = LBake {
             rim_floors: true,
+            holes: false,
             world: &world,
             res: 64,
             spec,
@@ -2299,6 +2300,7 @@ mod tests {
             keep_channels: false,
             rivers: true,
             k5_drivers: false,
+            holes: false,
         };
         let base = |d: planet_core::Vec3| 500.0 - 2400.0 * (d.x - 0.1) + 120.0 * libm::sin(40.0 * d.z);
         let climate = |_: planet_core::Vec3| (1.0e-8, 0.0, 1.0);
@@ -2371,6 +2373,7 @@ mod tests {
             keep_channels: false,
             rivers: true,
             k5_drivers: false,
+            holes: false,
         };
         let base = |d: planet_core::Vec3| 500.0 - 2400.0 * (d.x - 0.1) + 120.0 * libm::sin(40.0 * d.z);
         let climate = |_: planet_core::Vec3| (1.0e-8, 0.0, 1.0);
@@ -2413,7 +2416,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("planet-test165-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         // A small layout of the same shape as the production one: 128 regional cells, 16 L tiles of 64 local cells a face edge, a margin of 6, the 1,024-node lattice.
-        let layout = RegionLayout { regional: 128, tile: 64, halo: 24, margin: 6, rounds: 2, res: 1024 };
+        let layout = RegionLayout { regional: 128, tile: 64, halo: 24, margin: 6, rounds: 2, res: 1024, holes: false };
         let seed = 14;
         let def = planet_world_def::WorldDefinition::single_planet(SEED_WORLD_RADIUS_M, seed);
         // The first 2x2 box of face 1 whose four tile centres are land on the production base (deterministic: the same box every run).
@@ -2531,7 +2534,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("planet-view079-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         // The small layout of TEST-165: 16 L tiles a face edge.
-        let layout = RegionLayout { regional: 128, tile: 64, halo: 24, margin: 6, rounds: 2, res: 1024 };
+        let layout = RegionLayout { regional: 128, tile: 64, halo: 24, margin: 6, rounds: 2, res: 1024, holes: false };
         let seed = 14;
         let def = planet_world_def::WorldDefinition::single_planet(SEED_WORLD_RADIUS_M, seed);
         let inputs = planet_cache::global_store::class_inputs(&def, seed, 2);
