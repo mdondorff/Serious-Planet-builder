@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::l_writer::{world, Dir};
 use planet_cache::pack::TileStore;
-use planet_cache::region_bake::{bake_region, region_front, RegionSpec, LOCAL_PER_REGIONAL};
+use planet_cache::region_bake::{bake_region, RegionSpec, LOCAL_PER_REGIONAL};
 use planet_cache::river_read::RiverReader;
 use planet_core::{Face, Vec3};
 
@@ -533,11 +533,13 @@ fn the_region_takes_its_sea_level_and_its_body_from_its_spec_and_from_the_defini
         r1.tiles <= r0.tiles && (r1.lakes != r0.lakes || r1.tiles != r0.tiles || r1.channel_cells != r0.channel_cells),
         "the hydrology and the land tiles read the sea level: {r0:?} against {r1:?}"
     );
-    // The body's word is the spec's: the ids of lakes and of channel segments of another body differ.
-    let (a, b) =
-        (region_front(&spec(2), &base, &climate).unwrap(), region_front(&RegionSpec { body: 7, ..spec(2) }, &base, &climate).unwrap());
-    assert!(!a.lakes.lakes.is_empty() && a.lakes.lakes.len() == b.lakes.lakes.len(), "the fixture has lakes");
-    assert!(a.lakes.lakes.iter().zip(&b.lakes.lakes).all(|(x, y)| x.id != y.id), "another body, other lake ids");
+    // The rounds read the spec's sea level too (the floor, the taper, the breach and the window cut), not only the outlets.
+    assert_eq!(planet_cache::region_bake::region_carve_params(&spec(2)).sea_level, 0.0);
+    assert_eq!(planet_cache::region_bake::region_carve_params(&RegionSpec { sea_level_m: 150.0, ..spec(2) }).sea_level, 150.0);
+    // The body's word is the spec's; a body other than the planet is refused until the commit spec carries it (the readers rebuild the basin key with body 0).
     assert_eq!(spec(2).hydro_params().body, 0);
     assert_eq!(RegionSpec { body: 7, ..spec(2) }.hydro_params().body, 7);
+    let e = RegionSpec { body: 7, ..spec(2) }.check().expect_err("another body");
+    assert!(e.contains("body 7") && e.contains("commit spec"), "{e}");
+    assert!(RegionSpec { sea_level_m: f64::NAN, ..spec(2) }.check().is_err(), "a sea level that is not a number");
 }

@@ -76,9 +76,9 @@ pub struct RegionSpec {
     /// Whether the bake burns channels (GEN-177). Off: K7 gets no channels (no trench burn), no channel graph is written; the ocean, the lakes and the basin tables stay. Part of [`RegionSpec::effective_inputs_id`], so a commit
     /// without rivers never reads as one with them.
     pub rivers: bool,
-    /// The body the region is on, the word of its identities (`HydroParams::body`: the ids of lakes and channel segments). The planet's is [`BODY_PLANET`]. Set from the definition by [`RegionSpec::of_definition`]; the definition's hash is in `inputs_id`, and the keyed specs (the basin table's, K7's) carry the value, so it is not a second input of the commit's identity.
+    /// The body the region is on, the word of its identities (`HydroParams::body`: the ids of lakes and channel segments). The planet's is [`BODY_PLANET`], the only body a region bake takes ([`RegionSpec::check`]: the commit spec records no body, and the readers of the basin table and the channel graph rebuild their key with the planet's). Set from the definition by [`RegionSpec::of_definition`].
     pub body: u64,
-    /// The sea level in metres of the base's datum: the outlets of the rounds and of H1, the land tests, and K7's sea level. The default is [`DEFAULT_SEA_LEVEL_M`] (0); set from the body's sea by [`RegionSpec::of_definition`].
+    /// The sea level in metres of the base's datum: the outlets of the rounds and of H1, the land tests, and K7's sea level. The default is [`DEFAULT_SEA_LEVEL_M`] (0); set from the body's sea by [`RegionSpec::of_definition`]. K7's tile key and the commit spec carry it; the basin table's and the graph's keys do not: in production the definition's hash in `inputs_id` is the carrier (the sea node is in the definition), so a spec built by hand with another sea and the same `inputs_id` shares those two keys (a format question, CON-10; not a second input of `effective_inputs_id`).
     pub sea_level_m: f64,
 }
 
@@ -158,6 +158,15 @@ impl RegionSpec {
 
     /// Whether the spec can be baked (the same refusals `bake_region` makes, without the work).
     pub fn check(&self) -> Result<(), String> {
+        if self.body != BODY_PLANET {
+            return Err(format!(
+                "the region is on body {}: only the planet (body {BODY_PLANET}) is baked until the commit spec carries the body: the readers of the basin table and the channel graph rebuild their key with body {BODY_PLANET} (GEN-212)",
+                self.body
+            ));
+        }
+        if !self.sea_level_m.is_finite() {
+            return Err(format!("the sea level {} is not a finite number", self.sea_level_m));
+        }
         let (i0, i1, j0, j1) = self.region;
         if i0 > i1 || j0 > j1 || self.regional == 0 {
             return Err(format!("the region {:?} of {} regional cells is empty", self.region, self.regional));
@@ -235,6 +244,19 @@ pub struct RegionSolve {
     pub precision: WorldPrecision,
 }
 
+/// The carve parameters of the regional solve before the world's precision: the settings of the region bake and the spec's sea level (the floor, the uplift taper, the breach and the window cut of the rounds read it, like the outlets).
+pub fn region_carve_params(spec: &RegionSpec) -> CarveParams {
+    CarveParams {
+        steps: 5 * spec.rounds,
+        reroute_every: 5,
+        round_rules: RoundRules::ROUND,
+        cell_metric: true,
+        window_cut: true,
+        sea_level: spec.sea_level_m,
+        ..CarveParams::default()
+    }
+}
+
 /// Solves the regional surface of the region: the first stage of [`bake_region`], public so that a test (or a tool) can run it without the rest.
 pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> Result<RegionSolve, String> {
     spec.check()?;
@@ -258,14 +280,7 @@ pub fn solve_region(spec: &RegionSpec, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> R
     ));
     precision.check_within_radius(&grid, &zb, |c| grid.global_id(c)).map_err(|e| format!("the base of the region: {e}"))?;
     let outlet = grid.outlets(&zb, spec.sea_level_m);
-    let mut carve = CarveParams {
-        steps: 5 * spec.rounds,
-        reroute_every: 5,
-        round_rules: RoundRules::ROUND,
-        cell_metric: true,
-        window_cut: true,
-        ..CarveParams::default()
-    };
+    let mut carve = region_carve_params(spec);
     precision.apply(&mut carve);
     let stream = face_spec.stream();
     let mut zs = zb.clone();

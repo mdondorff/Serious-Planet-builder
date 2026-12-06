@@ -1661,7 +1661,7 @@ Source: owner 2026-12-04 (Option A; routing rule 20), ADR 0128, BUILD-062, BUILD
 - **THEN** `plan --pr` or `pr-body-check` refuses the PR, naming the blocked path, constant, or branch rule; overdue non-docs PRs and unpromoted R/P exit PRs remain refused as in BUILD-074
 
 ### Requirement: BUILD-088 A production source names no silent default driver outside a short list
-A test of `cargo xtask test fast` SHALL fail when a file under `crates/*/src`, above its test module, names `Drivers::default()`, `solve_rounds_uniform(` or `gather_uniform(` and is not listed in `silentdefault::ALLOWED` with its reason.
+A test of the xtask suite (run by `cargo xtask test`, which prepush's test fast does for a change of xtask, and by CI) SHALL fail when a file under `crates/*/src`, above its test module, names `Drivers::default()`, `solve_rounds_uniform(` or `gather_uniform(` and is not listed in `silentdefault::ALLOWED` with its reason.
 
 Verify: A
 Status: active

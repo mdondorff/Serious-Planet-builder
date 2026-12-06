@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// The production files that still name a silent default, with why (each a pending wiring, not a decision).
 pub const ALLOWED: [(&str, &str); 3] = [
-    ("crates/generators/src/bake/round.rs", "defines the uniform wrappers and the driver-less `gather_with` entry"),
+    ("crates/generators/src/bake/round.rs", "defines the uniform wrappers (`gather_uniform`, `solve_rounds_uniform`) that default the drivers"),
     ("crates/generators/src/bake/build.rs", "the resident world build plan (GEN-158) runs the rounds with uniform K, U and runoff: a named silent default; O8's bake must not use it with uniform drivers"),
     ("crates/cache/src/region_bake.rs", "`solve_region` passes `Drivers::default()` to the rounds: S-Erosion-8 E1 wires K, U and the runoff weight there"),
 ];

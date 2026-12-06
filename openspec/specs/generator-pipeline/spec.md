@@ -2836,7 +2836,7 @@ Detail: The measured effect of the profile on the production path was worse than
 - **THEN** the first is drained by the two rim cells west of its floor and no closed basin is left, and the second is not touched
 
 ### Requirement: GEN-175 Per-world epsilon of the f32 rounds
-The f32 rounds (GEN-166) SHALL store the heights as they are, in metres above the sea level of the carve's frame (0), so the f32 spacing is finest at the coasts, outlets, lakes and the K7 floor. The flood epsilon of the world SHALL be `epsilon_w = max(epsilon_profile, k x s(R) x (1 + m))` with `s(R)` the gap from `R` to the next f32 above it (infinite when `R` does not fit an f32), `R = max |h|` over the world's height bounds, `k = 1` and `m` a relative margin of 2^-20 above the f64 rounding of a height, fixed from the world's definition (never per window or tile, CON-30).
+The f32 rounds (GEN-166) SHALL store the heights as they are, in metres above the datum of the base (the sea level 0 by default), so the f32 spacing is finest at the coasts, outlets, lakes and the K7 floor. The flood epsilon of the world SHALL be `epsilon_w = max(epsilon_profile, k x s(R) x (1 + m))` with `s(R)` the gap from `R` to the next f32 above it (infinite when `R` does not fit an f32), `R = max |h|` over the world's height bounds, `k = 1` and `m` a relative margin of 2^-20 above the f64 rounding of a height, fixed from the world's definition (never per window or tile, CON-30).
 
 Verify: A
 Status: active
@@ -2935,12 +2935,13 @@ Verify: A
 Status: active
 Source: Lead 2026-12-06 (S-Erosion-8 E3 part 1, the K1-K8 wiring audit), GEN-175, GEN-177, ADR 0108
 Detail:
-- the body's id is the word of H1's identities (`HydroParams::earth_of_body`, the lake and segment ids); the planet's is 0;
-- the sea level is that of the outlets of the rounds and of H1, of the land tests and of K7 (`K7Params::standard`); the default is 0 m;
-- the entry takes the body and the sea from the definition (`RegionSpec::of_definition`); the height bounds are the Earth preset's (`EARTH_HEIGHT_BOUNDS`) until a definition names others;
-- the base is the seed's class inputs sampled on the layout's lattice: the definition's other nodes and its authored items enter the commit's identity (`inputs_id`) and change no value of the base;
-- the default (planet, 0 m, Earth bounds) bakes the bytes it baked before these were fields.
+- the body's id is the word of H1's identities (`HydroParams::earth_of_body`); the planet's is 0 and the only body baked: the commit spec records no body and the readers of the basin table and the channel graph rebuild their key with body 0, so another body is refused (`RegionSpec::check`) until the commit spec carries it (an owner question, CON-10);
+- the sea level is that of the outlets of the rounds and of H1, of the rounds' carve (`region_carve_params`), of the land tests and of K7; the default is 0 m;
+- the entry takes the body and the sea from the definition (`RegionSpec::of_definition`); the height bounds are the Earth preset's (`EARTH_HEIGHT_BOUNDS`) until a definition names others, in metres above the datum of the base;
+- the sea level is in K7's tile key and in the commit spec; in the basin table's and the graph's keys it is only through the definition's hash in `inputs_id` (named, not changed);
+- the base is the seed's class inputs sampled on the layout's lattice; the definition's other nodes and its authored items enter the identity and change no value of the base;
+- the default (planet, 0 m, Earth bounds) bakes the bytes it baked before these were fields; a commit baked from a definition with a sea other than 0 before this change read the sea as 0 and reads `ready` until rebaked.
 
-#### Scenario: Another sea and another body
-- **WHEN** a region is baked with the sea at 150 m, and again on another body
-- **THEN** K7's sea level in the commit is 150 m and the commit differs, and the lake ids of the other body differ from the planet's
+#### Scenario: Another sea
+- **WHEN** a region is baked with the sea at 150 m
+- **THEN** the rounds' carve, K7 and the commit spec carry 150 m, the commit differs, and a region on another body is refused naming the commit spec
