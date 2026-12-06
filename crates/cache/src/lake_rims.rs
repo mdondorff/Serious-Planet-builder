@@ -95,7 +95,7 @@ pub struct RimReport {
     /// counts them from the bowl mask; zero from a grid alone). A rim or a bowl floored to the level is no better than one cut under it.
     pub flat_rim_cells: usize,
     pub flat_bowl_cells: usize,
-    /// Dry cells in another lake's bowl beside a lake's water (a cascade's dam cells, no rim of that lake: [`RimGrid::bowl`]), and the ones of them standing more than the epsilon under that lake's level. A record: a regression of the count shows here, not in the violations.
+    /// Dry cells in another lake's bowl beside a lake's water, one count per lake and cell (a dam cell touching the water of two lakes counts for both, as `rim_cells` does; a cascade's dam cells, no rim of that lake: [`RimGrid::bowl`]), and the ones of them standing more than the epsilon under that lake's level. A record: a regression of the count shows here, not in the violations.
     pub other_bowl_cells: usize,
     pub other_bowl_under: usize,
 }
@@ -223,10 +223,17 @@ pub fn lake_rims_with(g: &RimGrid, lakes: &[RimLake], epsilon: f64, on_channel: 
             }
             for &id in &near[..n] {
                 if !g.bowl.is_empty() && g.bowl[y * g.w + x] != NO_LAKE && g.bowl[y * g.w + x] != id {
-                    other_bowl_cells += 1;
-                    if let Some(lake) = by_id.get(&id) {
-                        let z = f64::from(g.z[y * g.w + x]);
-                        other_bowl_under += usize::from(z.is_finite() && lake.level_m - z > epsilon);
+                    match by_id.get(&id) {
+                        Some(lake) => {
+                            other_bowl_cells += 1;
+                            let z = f64::from(g.z[y * g.w + x]);
+                            other_bowl_under += usize::from(z.is_finite() && lake.level_m - z > epsilon);
+                        }
+                        None => {
+                            if !unknown.contains(&id) {
+                                unknown.push(id);
+                            }
+                        }
                     }
                     continue;
                 }

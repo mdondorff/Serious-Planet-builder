@@ -651,8 +651,10 @@ pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body
     // REND-072: the footprint reaches `LAKE_MASK_DILATE_CELLS` cells beyond the sample's spacing square on every side, so a cell within that many cells of the lake's source is in the mask.
     let reach = step + 2.0 * LAKE_MASK_DILATE_CELLS;
     let probes = (libm::ceil(reach) as usize).clamp(1, MASK_PROBES);
-    // The probes' offsets from the sample, in cells: the centres of `probes` equal parts of the footprint.
-    let offsets: Vec<f64> = (0..probes).map(|p| (p as f64 + 0.5) / probes as f64 * reach - reach / 2.0).collect();
+    // The probes' offsets from the sample, in cells: the centres of `probes` equal parts of the footprint. A probe is the integer `2p + 1 - probes` (odd or even by the count, exact and mirrored: the offset of probe `p` is
+    // the negative of probe `probes - 1 - p`), scaled by `reach / (2 probes)`.
+    let steps: Vec<i64> = (0..probes as i64).map(|p| 2 * p + 1 - probes as i64).collect();
+    let scale = reach / (2.0 * probes as f64);
     // A node whose samples are at most a cell apart reads the cells within the dilation of the sample's nearest cell, one cell apart (exact); a coarser node probes its widened footprint (exact up to 8 cells a step, approximate beyond).
     let fine = step <= 1.0;
     let nearest = |v: f64| (libm::round(v) as i64).clamp(0, last);
@@ -694,17 +696,17 @@ pub fn node_lake_mask(lakes: &dyn LakeMaskSource, tile: TileId, cells: u32, body
                 }
                 continue;
             }
-            // A coarser node: the probe nearest the sample that hits any lake (squared offset, then the lower face and index) decides which lake owns the sample, so no sample is in two lakes' masks;
+            // A coarser node: the probe nearest the sample that hits any lake (the exact integer squared offset in probe steps, so mirror probes tie exactly; then the lower face and index) decides which lake owns the sample, so no sample is in two lakes' masks;
             // a sample whose own nearest cell is this lake's is its own at once.
             let own = lake_cell(x, y)?;
             let mut wet = own;
             if !own {
-                let mut best: Option<(f64, u8, u32, bool)> = None;
-                for &dy in &offsets {
-                    for &dx in &offsets {
-                        let (i, j) = (nearest(x + dx), nearest(y + dy));
+                let mut best: Option<(i64, u8, u32, bool)> = None;
+                for &qy in &steps {
+                    for &qx in &steps {
+                        let (i, j) = (nearest(x + qx as f64 * scale), nearest(y + qy as f64 * scale));
                         if let Some(c) = lakes.bowl_at(tile.face(), i, j).map_err(|e| WaterError::Read(e.to_string()))? {
-                            let key = (dx * dx + dy * dy, c.face.0, c.index, lake_body(c.face, c.index) == body);
+                            let key = (qx * qx + qy * qy, c.face.0, c.index, lake_body(c.face, c.index) == body);
                             if best.is_none_or(|b| (key.0, key.1, key.2) < (b.0, b.1, b.2)) {
                                 best = Some(key);
                             }

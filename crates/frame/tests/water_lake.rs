@@ -716,6 +716,67 @@ fn the_dilation_never_gives_one_lake_a_sample_that_lies_on_another_lakes_cells_a
     }
 }
 
+/// Two one-column lakes on a face of 16,384 cells: `left` (a cell column `cl`) and `right` (column `cr`), lake indices `il` and `ir`.
+struct Columns {
+    cl: i64,
+    cr: i64,
+    il: u32,
+    ir: u32,
+}
+
+impl LakeMaskSource for Columns {
+    fn identity(&self) -> u64 {
+        0 // a source with no identity (a test source)
+    }
+    fn cells(&self) -> usize {
+        1 << 14
+    }
+    fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {
+        let inside = face == Face(2) && (0..1i64 << 14).contains(&j);
+        Ok(match (inside, i) {
+            (true, i) if i == self.cl => Some(LakeCell { face: Face(2), index: self.il, level_m: 100.0 }),
+            (true, i) if i == self.cr => Some(LakeCell { face: Face(2), index: self.ir, level_m: 90.0 }),
+            _ => None,
+        })
+    }
+}
+
+// spec: REND-072, TEST-204
+#[test]
+fn two_lakes_at_mirror_probes_of_a_coarse_node_tie_exactly_and_the_lower_id_owns_the_sample_on_either_side() {
+    // Level 5: samples 16 cells apart, 12 probes over a footprint of 20 cells: the probe offsets are +-9.1667 and +-0.8333, which a floating-point formula does not mirror exactly (the integer key does).
+    let t = TileId::new(Face(2), 5, 0, 0).unwrap();
+    let ((x0, _), step) = planet_frame::river::node_window(t, 32, 1 << 14);
+    assert!((step - 16.0).abs() < 1e-9, "16 cells a sample: {step}");
+    let mut tested = 0;
+    for s in 3..30usize {
+        let x = x0 + s as f64 * step;
+        let (c_right, c_left) = (libm::round(x + 9.166_666_666_666_666) as i64, libm::round(x - 9.166_666_666_666_666) as i64);
+        // preconditions: no nearer probe of the row reaches either column, and the sample's own cell is dry
+        let near_hit = |c: i64| {
+            [7.5, 5.833_333_333, 4.166_666_667, 2.5, 0.833_333_333]
+                .iter()
+                .any(|d| libm::round(x + d) as i64 == c || libm::round(x - d) as i64 == c)
+        };
+        if near_hit(c_right) || near_hit(c_left) || libm::round(x) as i64 == c_left || libm::round(x) as i64 == c_right {
+            continue;
+        }
+        for (il, ir) in [(3u32, 4u32), (4, 3)] {
+            let src = Columns { cl: c_left, cr: c_right, il, ir };
+            let a = node_lake_mask(&src, t, 32, lake_body(Face(2), 3)).unwrap();
+            let b = node_lake_mask(&src, t, 32, lake_body(Face(2), 4)).unwrap();
+            let (in3, in4) = (a.as_ref().is_some_and(|m| m[s] == 255), b.as_ref().is_some_and(|m| m[s] == 255));
+            assert!(
+                in3 && !in4,
+                "sample {s} (x = {x}), lake 3 at column {}: the equal-distance hits go to the lower id, whichever side it is on",
+                if il == 3 { c_left } else { c_right }
+            );
+        }
+        tested += 1;
+    }
+    assert!(tested > 0, "some sample of the node has the mirror geometry");
+}
+
 // spec: REND-072, REND-069, TEST-204
 #[test]
 fn a_node_whose_samples_are_four_cells_apart_reads_every_cell_of_its_widened_footprint() {
