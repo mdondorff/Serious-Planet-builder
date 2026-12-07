@@ -409,25 +409,41 @@ fn the_layer_is_added_after_the_relief_base_faded_at_the_coast_and_not_scaled_by
         }
     }
     assert!(high > 100 && sea > 100, "the sample covers land and sea ({high} high, {coast} coast, {sea} sea)");
-    // The first 3 m above the sea: directions whose bake elevation lies strictly inside the fade, read through the field.
-    let mut coast = Vec::new();
+    // The first 3 m above the sea: directions whose bake elevation lies strictly inside the fade, read through the field. Where the layer has a change the coast adds the fade's share of it; where the
+    // layer has no tile (it reads 0) the coast adds nothing and the height is the band's. Both kinds are asserted: which directions fall on the first 3 m moves with the base's read (GEN-215 lifts
+    // the reads beside a step to the floor, so the first hits in this sequence now lie on absent tiles), and the test must not depend on which kind comes first.
+    let (mut coast, mut absent, mut in_band, mut off_layer, mut first_off) = (Vec::new(), Vec::new(), 0, 0, 0);
     for _ in 0..400_000 {
         let d = random_dir(&mut rng);
         let e = on.base_elevation(d);
-        // (a point where the layer has a change: the layer's absent tiles read 0, and which directions fall on the first 3 m moves with the base's read, GEN-215)
-        if e > 0.1 && e < 2.9 && l.change_at(d).unwrap().abs() > 1e-3 {
-            coast.push((d, e));
-            if coast.len() == 5 {
-                break;
+        if e > 0.1 && e < 2.9 {
+            in_band += 1;
+            let has_change = l.change_at(d).unwrap().abs() > 1e-3;
+            off_layer += usize::from(!has_change);
+            if in_band <= 5 {
+                first_off += usize::from(!has_change);
+            }
+            if has_change {
+                if coast.len() < 5 {
+                    coast.push((d, e));
+                }
+            } else if absent.len() < 5 {
+                absent.push((d, e));
             }
         }
     }
-    assert!(coast.len() >= 3, "directions on the first 3 m above the sea ({})", coast.len());
+    eprintln!("directions on the first 3 m above the sea in 400,000 draws: {in_band}, {off_layer} of them on an absent tile; {first_off} of the first 5 in the sequence on an absent tile");
+    assert!(coast.len() >= 3, "directions on the first 3 m above the sea with a layer change ({})", coast.len());
+    assert!(absent.len() >= 3, "directions on the first 3 m above the sea on an absent tile ({})", absent.len());
     for (d, e) in coast {
         let fade = coast_fade(e, 0.0);
         let change = l.change_at(d).unwrap();
         assert!(fade > 0.0 && fade < 1.0 && change.abs() > 1e-3, "a coast point with a share of a change (fade {fade}, change {change})");
         assert_eq!(on.height(d).to_bits(), (band.height(d) + fade * change).to_bits(), "the coast adds the fade's share of the change");
+    }
+    for (d, _) in absent {
+        assert_eq!(l.change_at(d).unwrap(), 0.0, "an absent tile reads no change");
+        assert_eq!(on.height(d).to_bits(), band.height(d).to_bits(), "no layer, no addition at the coast");
     }
 }
 

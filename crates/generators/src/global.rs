@@ -1127,9 +1127,10 @@ pub const EXTREMUM_LIMIT: f64 = 0.5;
 /// The height above the datum (the sea level of the lattice's elevations, 0) up to which the cap acts in full, and the height from which it does not act: the damage of an overshoot is a pit
 /// beside the sea, where a floor is a floor (GEN-215); in the mountains the blend's ringing is part of the base and stays as it was. In between the cap fades by a smoothstep of the lowest of
 /// the three nodes a tangent is made from, so the read stays C1 (both intervals of a node use the same tangent).
-pub const CAP_FULL_BELOW_M: f64 = 100.0;
-/// See [`CAP_FULL_BELOW_M`].
-pub const CAP_NONE_ABOVE_M: f64 = 400.0;
+/// Earth-preset values (ADR 0108 point 1), like `EARTH_HEIGHT_BOUNDS`: they belong in the world definition (a relief-scale parameter), which has no holder for them yet.
+pub const EARTH_C1_CAP_FULL_BELOW_M: f64 = 100.0;
+/// See [`EARTH_C1_CAP_FULL_BELOW_M`].
+pub const EARTH_C1_CAP_NONE_ABOVE_M: f64 = 400.0;
 
 /// The tangent at `here` between `prev` and `next` (unit spacing): the Catmull-Rom tangent `(next - prev) / 2` when it is within the knee (`TANGENT_KNEE` or `EXTREMUM_KNEE` times the smaller adjacent
 /// difference) or the nodes lie high above the datum, else the smooth cap `knee + (limit - knee) tanh(excess / (limit - knee))` (C1 in the tangent: the knee joins with slope 1) faded in by height, and
@@ -1137,7 +1138,7 @@ pub const CAP_NONE_ABOVE_M: f64 = 400.0;
 fn capped_tangent(prev: f64, here: f64, next: f64) -> (f64, bool) {
     let m = 0.5 * (next - prev);
     let low = prev.min(here).min(next);
-    let weight = 1.0 - planet_core::smoothstep(CAP_FULL_BELOW_M, CAP_NONE_ABOVE_M, low);
+    let weight = 1.0 - planet_core::smoothstep(EARTH_C1_CAP_FULL_BELOW_M, EARTH_C1_CAP_NONE_ABOVE_M, low);
     if weight <= 0.0 {
         return (m, false);
     }

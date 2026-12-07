@@ -14,8 +14,8 @@ S-Erosion-9 E1 (landform-erosion O10): K5 takes the base's cells at or under 0 m
 ## Earth-specific values (ADR 0108 points 1 and 4)
 | Name | Value | Unit | Source | Holder |
 |---|---|---|---|---|
-| `CAP_FULL_BELOW_M` | 100 | m above the datum | SPIKE-154's seed-14 bench: the undershoot of a drop is up to 11 % of its height, so a floor that matters (a few metres) is under it | a world parameter (the relief scale) is the holder to come; today a named constant of the reader |
-| `CAP_NONE_ABOVE_M` | 400 | m above the datum | the same: above it the read is today's, so mountains are untouched | as above |
+| `EARTH_C1_CAP_FULL_BELOW_M` | 100 | m above the datum | SPIKE-154's seed-14 bench: the undershoot of a drop is up to 11 % of its height, so a floor that matters (a few metres) is under it | a world parameter (the relief scale) is the holder to come; today a named constant of the reader |
+| `EARTH_C1_CAP_NONE_ABOVE_M` | 400 | m above the datum | the same: above it the read is today's, so mountains are untouched | as above |
 | `MIN_LAND_M` | 1.0 | m | existing (GEN-098) | the datum's land floor |
 The shares (`LAND_FLOOR_SHARE` 0.9, `LAND_FLOOR_KNEE` 0.85, the tangent knees and limits) are dimensionless.
 
@@ -23,5 +23,5 @@ The shares (`LAND_FLOOR_SHARE` 0.9, `LAND_FLOOR_KNEE` 0.85, the tangent knees an
 `runtime_layer.rs`'s coast test picked five random directions on the first 3 m above the sea and then asserted that the layer has a change there (`change.abs() > 1e-3`); which directions fall on those 3 m moves with the base's read, and some now fell on the layer's absent tiles (change 0). The selection now takes only directions where the layer has a change: the assertions are unchanged (a fixture selection after the base moved, not a weaker test).
 
 ## For the lead
-- ADR 0108 point 1: `CAP_FULL_BELOW_M` and `CAP_NONE_ABOVE_M` are Earth heights with no world-definition holder yet (the table says so); please accept the deviation explicitly (point 5: lifting follows the list) and add the two rows to `docs/design/adr-a3-earth-audit.md` at its next update.
-- CON-31: the coast test's selection change (above) weakens no assertion.
+- ADR 0108 point 1: `EARTH_C1_CAP_FULL_BELOW_M` and `EARTH_C1_CAP_NONE_ABOVE_M` are Earth-preset heights with no world-definition holder yet; the lead accepted the deviation as tracked and easy to reverse (2026-12-07) and the two rows are in `docs/design/adr-a3-earth-audit.md` (section 4.2).
+- CON-31: the coast test's selection change (above) weakens no assertion; the test now asserts both kinds of coast point (a layer change present, and an absent layer tile) separately.
