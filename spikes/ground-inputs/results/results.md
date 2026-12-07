@@ -9,7 +9,7 @@ Out of scope: the shader's seam attribution (E3, explorer), the material system 
 Evaluation (quantitative): num: shift in m per level pair of the T = -4.5 C iso-line (the middle of the snow ramp -8..-1 C), first order `|I_a - I_b| / |grad truth|` at the points within 2.5 K of -4.5 C with |grad| >= 0.001 K/m, p50, p95 and max, over levels 9 to 17; the same on the steepest quarter of the gradient (lapse edges); references outside the candidate: the class source's pointwise temperature (`GlobalWorld::field`, truth), the coarser level's texel (m) and one L cell (102 m); both fixtures (the bench and `lod-step`). num: edge contrast per read form after E5: for a step of a channel at a stored cell edge, the distance from the edge over which the read goes from 10 % to 90 % of the step (m) and the overshoot (share of the step), bilinear, cubic B-spline and terrain-gated, at 814 m and 102 m.
 Evaluation (visual): none for the shift (a table of numbers); the bleed gets one crop sheet per read form on the bench's alpine pose (a rock/grass edge by a 102 m channel), after E5.
 Falsifier: p95 shift per level pair under 0.05 of the coarser texel on both fixtures and the bench's climate within 25 m of the truth iso-line: then the climate block does not move a snowline visibly and O2's cause lies elsewhere.
-Code location: branch `spike/ground-inputs` at fec4fb7ad (worktree `.claude/worktrees/great-tu-e165e9`); `crates/app/examples/ground_inputs.rs` (throwaway); raw tables in `spikes/ground-inputs/results/raw/`.
+Code location: branch `spike/ground-inputs` at cf67ba5e6 (worktree `.claude/worktrees/great-tu-e165e9`); `crates/app/examples/ground_inputs.rs` (throwaway); raw tables in `spikes/ground-inputs/results/raw/`.
 
 Status: open (round 1 of 2 days, 2026-12-07). Done: the inventory and the shift on the bench's alpine region. Open: `lod-step` (E1 PR 1 not merged at 2026-12-07 22:00), the bleed (E5's reader), the option package.
 
@@ -85,6 +85,24 @@ So no read form of a stored 814 m or 102 m channel makes a sharp edge: the bleed
 | option: store the sea-level temperature and apply the lapse with the fragment's height | C2 (stores `T0 = T + 6.5 K/km * h`), C3 (the shader's `T0 - 6.5 K/km * h`), C4 (the snow rule's input) | A for `T0` (smoothness: the iso-line shift of `T0` per level pair under 5 m), B for the WGSL function against the f64 `temperature_c` within 0.05 K | compute-entry oracle with the declared bound (P4) |
 | the kind 21 channels at 814 m and 102 m bleed over a cell | C1 (the stored cell size), C3 (the read form) | A | step-response test of the read (CPU twin of `tile_drivers`/`tile_channels`): 10-90 % width under W cells and overshoot 0 for each form; W 0.8 (bilinear) is the baseline above |
 | slope is read at the tile's texel normals (edge / 32), a coarser tile is smoother | C5 (projection and slope) | A | not measured here: a tile pair over `cube-edge` and `lod-step` of E1, the slope delta p95 over the shared edge texels |
+
+## 5. Prior evidence and what today adds (lead's message 2026-12-07)
+
+- SPIKE-32 (`spikes/realism`): material weights computed per tile at the tile's own vertex spacing change with the LOD (an 18 m tile cannot see a 4 m curvature), so they must be a fixed-scale product sampled by the tiles; every step needs data spanning kilometres. Today adds the numbers for the climate block of the product-form read: an iso-line moves 434 m to 1.4 km (p95) per level pair while the texel is above the 610 m lattice node and 2 m below it (section 2), and the bench's own climate is a 9.8 km staircase, 9.7 km (p50) from the truth. SPIKE-32's conclusion holds for the climate and driver blocks; the lapse term can be made level-stable without a new product (option in section 3).
+- SPIKE-85 (`spikes/m9-slope-ceiling`): the Alps above 45 degrees fall from 4.3 % (30 m) to 2.2 % (100 m, the bake layer) and 0 % (600 m, the global store); a ceiling of 45 degrees at 30 m was proposed. Today's slope the ground inputs see, on the bench's alpine region (an 8 km window round its highest 2 km sample, 2,380 m; the viewer's field sampled at each level's texel spacing edge / 32; `raw/slope/alpine.txt`, `crates/app/examples/ground_slope.rs` on `spike/ground-inputs`):
+
+| Spacing (level) | p50 | p99 | share above 35 degrees | above 45 | above 55 |
+|---|---|---|---|---|---|
+| 306 m (10) | 14.1 | 28.2 | 0.15 % | 0 | 0 |
+| 153 m (11) | 15.1 | 31.4 | 0.48 % | 0 | 0 |
+| 76 m (12) | 15.4 | 33.2 | 0.72 % | 0 | 0 |
+| 38 m (13) | 15.5 | 34.1 | 0.80 % | 0 | 0 |
+| 19 m (14) | 15.7 | 34.5 | 0.87 % | 0 | 0 |
+| 9.5 m (15) | 15.8 | 35.0 | 0.99 % | 0 | 0 |
+| 4.8 m (16) | 16.0 | 35.5 | 1.15 % | 0 | 0 |
+
+  The slope is nearly level-stable (p50 +2 degrees, p99 +7 degrees from 306 m to 4.8 m), but only because nothing steeper than about 36 degrees exists at any spacing: the bake's thermal rule caps the slope at the 102 m grid and the detail below it adds no cliff (no cell above 45 degrees in 2.8 million at 4.8 m). A slope-driven rock rule (`rock_w` from `cs`, full rock only above 36.9 degrees, none under 56.6 degrees: `snow_cos_none` 0.55 and `snow_cos_full` 0.80 of the albedo table, `AlbedoParams::EARTH`) therefore never sees a wall, and a 100 m slope cannot see cliffs by construction: cliffs need another input (the cliff layer, the owner's 2026-11-01 ruling), not a finer slope read. One window of one region: the bench's other regions are lowland.
+- Lithology (GEN-116, S-Erosion-8 E1): analytic, never stored, keyed by `LITHOLOGY_VERSION`; hardness from the class source's plate-history terms on a lattice of the class lattice's geometry plus a 4-octave noise at frequency 6, strata bands 30 to 170 m thick tilted and folded by a smooth offset of the height, K continuous in the height. It is not in the tile pack today (the component table of the epic notes 'lithology absent'). Scale: horizontal, the province lattice (the class lattice's cells) and the noise (a few hundred km down to a few km); vertical, 30 to 170 m. A read at tile pack or in the fragment stage is level-stable only if it uses the same function, the same version and the bake's K preset (`ROCK_K_SCALE` 1.16 included) and is evaluated at the fragment's own height; a tile-pack read at the texel's height would move the band edges (30 m bands) with the level. Oracle: the f64 function at a direction and height equals the packed or shader value within one code.
 
 ## Visuals
 
