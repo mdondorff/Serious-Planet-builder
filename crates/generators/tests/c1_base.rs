@@ -904,7 +904,7 @@ fn the_cap_fades_in_without_a_jump_between_100_and_400_metres() {
     }
     eprintln!("the foot read minus the offset: {first:.3} m at 0, {end:.3} m at 500; the largest change between two offsets 1 m apart: {worst:.4} m");
     assert!(worst < 0.2, "a jump of {worst} m in the fade");
-    assert!((end - first).abs() > 0.05, "the cap acts at the datum and not above the fade ({first} and {end})");
+    assert!((end - first).abs() > 1.0, "the cap acts at the datum (about 2 m here) and not above the fade ({first} and {end})");
 }
 
 // spec: GEN-215, GEN-107, TEST-205

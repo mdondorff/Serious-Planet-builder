@@ -637,7 +637,7 @@ pub const LAND_FLOOR_KNEE: f64 = 0.85;
 
 /// The elevation of a land point of base `e0` under the centred band `band` (GEN-098, GEN-215): `e0 + band` where the band is not negative or not deeper than the knee of the room the base leaves it
 /// ([`LAND_FLOOR_SHARE`], [`LAND_FLOOR_KNEE`]), beyond it the band's depth bent by `knee + width x / (1 + x)` with `width = room - knee` and `x = (depth - knee) / width` (a rational bend: slope 1 at the
-/// knee, so C1; strictly increasing in the band to the last bit of the f64, a deep valley is never flat in the band; never above the depth it had), so the point stays at or above `e0 - room` and above the floor of the old rule (`e0 + band` clamped at `min(e0, MIN_LAND_M)`).
+/// knee, so C1; strictly increasing in the band (in the f64 for bands 2 m apart down to the band's minimum and a base of 5 m or more: a base within a millimetre of the floor has no room to show it), a deep valley is never flat in the band; never above the depth it had), so the point stays at or above `e0 - room` and above the floor of the old rule (`e0 + band` clamped at `min(e0, MIN_LAND_M)`).
 /// Where `e0` is at most `MIN_LAND_M` the room is 0 and the point is `e0` under a negative band, as the old rule had it.
 pub fn land_elevation(e0: f64, band: f64) -> f64 {
     debug_assert!(e0.is_finite() && band.is_finite(), "the base and the band are finite: e0 {e0}, band {band}");
