@@ -324,6 +324,7 @@ fn the_region_front_on_the_lean_paths_is_the_resident_pipeline() {
             round_rules: RoundRules::ROUND,
             cell_metric: true,
             window_cut: true,
+            uplift_taper_m: planet_cache::region_bake::EARTH_K5_UPLIFT_TAPER_M, // the region's taper (GEN-216): this test copies the region's carve settings
             ..CarveParams::default()
         };
         s.precision.apply(&mut carve);
@@ -433,11 +434,11 @@ fn folder_hash(dir: &Path) -> u64 {
 }
 
 /// 2026-12-07, S-Erosion-9 E1: the C1 reader at version 2 (GEN-215); the bytes of the fixture did not move (its identity is a literal, its base a closure).
-/// The stage versions the pinned hashes below were measured with, and the hashes of the fixture's commit folder with rivers on and off (2026-12-06, S-Erosion-8 E2 fill plane: the region front at version 3, the channel records hold the fill plane (GEN-213, STRM-089); before, 2026-12-06, S-Erosion-8 E2: the region front at version 2, the commit holds the tiles' channel records of kind 21 (GEN-208, STRM-088); before, 2026-12-05, S-Erosion-7 E4 fix: the lake rims stage at version 2, the floor binds after the pass, GEN-206; before, 2026-12-04, version 1: K7 floors the rims and the wet mask is a rule of the cell; before it 2026-12-03, S-Erosion-6 E5: the L codec 4 for the bowl in the water section, codec 3 still read; before: 2026-11-28, S-Erosion-1 E1).
+/// The stage versions the pinned hashes below were measured with, and the hashes of the fixture's commit folder with rivers on and off (2026-12-07, S-Erosion-9 E2 on E3's lake rims at version 5: the region front at version 4, the regional solve's uplift taper is 40 m (GEN-216); before, 2026-12-06, S-Erosion-8 E2 fill plane: the region front at version 3, the channel records hold the fill plane (GEN-213, STRM-089); before, 2026-12-06, S-Erosion-8 E2: the region front at version 2, the commit holds the tiles' channel records of kind 21 (GEN-208, STRM-088); before, 2026-12-05, S-Erosion-7 E4 fix: the lake rims stage at version 2, the floor binds after the pass, GEN-206; before, 2026-12-04, version 1: K7 floors the rims and the wet mask is a rule of the cell; before it 2026-12-03, S-Erosion-6 E5: the L codec 4 for the bowl in the water section, codec 3 still read; before: 2026-11-28, S-Erosion-1 E1).
 /// And with E4 (2026-12-06, S-Erosion-8 E4: the lake rims stage at version 3 (GEN-209 holes, GEN-210 sea floor); before, 2026-12-05, S-Erosion-7 E4 fix: version 2, the floor binds after the pass, GEN-206; before, 2026-12-04, version 1: K7 floors the rims and the wet mask is a rule of the cell; before it 2026-12-03, S-Erosion-6 E5: the L codec 4 for the bowl in the water section, codec 3 still read; before: 2026-11-28, S-Erosion-1 E1).
-const PINNED_VERSIONS: [u32; 14] = [8, 1, 1, 10, 3, 1, 2, 4, 2, 9, 4, 3, 3, 1];
-const PINNED_ON: u64 = 0xc50e_125d_7fc3_c226;
-const PINNED_OFF: u64 = 0x91c3_9c2b_802c_831e;
+const PINNED_VERSIONS: [u32; 14] = [8, 1, 1, 10, 4, 1, 2, 4, 2, 9, 4, 3, 5, 1];
+const PINNED_ON: u64 = 0xf5a0_10ea_c27b_38c5;
+const PINNED_OFF: u64 = 0x195d_021c_1e3d_12ed;
 
 // spec: WDEF-019, TEST-168
 #[test]
@@ -458,6 +459,9 @@ fn the_fixtures_bytes_do_not_move_unless_a_stage_version_does() {
             hoff, PINNED_OFF,
             "the bake without rivers moved its bytes with every stage version as it was: raise the version of the stage that changed"
         );
+    } else {
+        // A raised version without a new pin would switch the guard above off (WDEF-019): every raise re-pins in its own change.
+        panic!("the stage versions are {versions:?}: re-pin PINNED_VERSIONS = {versions:?}, PINNED_ON = {hon:#018x}, PINNED_OFF = {hoff:#018x}");
     }
 }
 
@@ -584,4 +588,43 @@ fn the_region_takes_its_sea_level_and_its_body_from_its_spec_and_from_the_defini
     let e = RegionSpec { sea_level_m: 20_000.0, ..spec(2) }.check().expect_err("a sea above every height");
     assert!(e.contains("height bounds"), "{e}");
     assert!(RegionSpec { sea_level_m: -20_000.0, ..spec(2) }.check().is_err(), "a sea below every height");
+}
+
+// spec: GEN-216, TEST-206
+#[test]
+fn the_regional_solve_tapers_the_uplift_over_40_m_so_a_plain_at_the_taper_keeps_its_gradient_and_a_high_plateau_is_untouched() {
+    use planet_cache::region_bake::{region_carve_params, EARTH_K5_UPLIFT_TAPER_M, REGION_FRONT_VERSION};
+    use planet_generators::bake::carve::{carve, CarveParams};
+    use planet_generators::bake::Grid;
+    // the regional solve's taper is the Earth preset's 40 m and the carve's own default (the global bake's pass 1, GEN-100) keeps 60 m
+    let p = region_carve_params(&spec(2));
+    assert_eq!(p.uplift_taper_m.to_bits(), EARTH_K5_UPLIFT_TAPER_M.to_bits());
+    assert_eq!(EARTH_K5_UPLIFT_TAPER_M, 40.0);
+    assert_eq!(
+        REGION_FRONT_VERSION, 4,
+        "the taper moves every region commit's bytes: the front's version says so (the pins of TEST-168 fail on any version that is not pinned)"
+    );
+    assert_eq!(CarveParams::default().uplift_taper_m, 60.0, "the global bake's pass 1 keeps its taper");
+    // the lift of a flat plain at `level` m, ringed by outlets, in the carve's 20 steps (seed 3, as GEN-100's taper test), under a taper of `taper` m
+    let g = Grid::new(24, 24, 800.0);
+    let border = |c: usize| c.is_multiple_of(24) || c % 24 == 23 || c / 24 == 0 || c / 24 == 23;
+    let lift = |level: f64, taper: f64| {
+        let z0 = vec![level; 24 * 24];
+        let mut z = z0.clone();
+        let outlet: Vec<bool> = (0..24 * 24).map(border).collect();
+        carve(&g, &mut z, &outlet, &CarveParams { uplift_taper_m: taper, sea_level: 0.0, ..CarveParams::default() }, None, 3);
+        (0..24 * 24).filter(|c| !border(*c)).map(|c| z[c] - z0[c]).fold(f64::MIN, f64::max)
+    };
+    let (full, new, old) = (lift(45.0, 0.0), lift(45.0, p.uplift_taper_m), lift(45.0, 60.0));
+    eprintln!("a plain at 45 m: whole uplift {full:.3} m, taper 40 m {new:.3} m, taper 60 m {old:.3} m");
+    // at 45 m the 40 m taper gives the whole uplift (smoothstep(0, 40, 45) is 1) and the 60 m taper 84 % of it (smoothstep(0, 60, 45) is 0.84)
+    assert!(new > 0.99 * full, "the plain at 45 m keeps its whole uplift: {new} of {full}");
+    assert!(old < 0.9 * full, "under 60 m the plain at 45 m would lose over a tenth of it: {old} of {full}");
+    // at 10 m the smaller taper keeps more of the gradient than 60 m did (smoothstep 0.16 against 0.07)
+    let (new10, old10) = (lift(10.0, p.uplift_taper_m), lift(10.0, 60.0));
+    eprintln!("a plain at 10 m: taper 40 m {new10:.3} m, taper 60 m {old10:.3} m");
+    assert!(new10 > 1.5 * old10, "the valley floor at 10 m keeps a gradient: {new10} against {old10}");
+    // a plateau above both tapers is the same bits, and a plain at the sea level gets none of the uplift
+    assert_eq!(lift(500.0, p.uplift_taper_m).to_bits(), lift(500.0, 60.0).to_bits());
+    assert!(lift(0.0, p.uplift_taper_m) < 0.01, "no uplift at the sea level");
 }
