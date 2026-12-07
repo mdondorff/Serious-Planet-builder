@@ -459,6 +459,9 @@ fn the_fixtures_bytes_do_not_move_unless_a_stage_version_does() {
             hoff, PINNED_OFF,
             "the bake without rivers moved its bytes with every stage version as it was: raise the version of the stage that changed"
         );
+    } else {
+        // A raised version without a new pin would switch the guard above off (WDEF-019): every raise re-pins in its own change.
+        panic!("the stage versions are {versions:?}: re-pin PINNED_VERSIONS = {versions:?}, PINNED_ON = {hon:#018x}, PINNED_OFF = {hoff:#018x}");
     }
 }
 
@@ -599,7 +602,7 @@ fn the_regional_solve_tapers_the_uplift_over_40_m_so_a_plain_at_the_taper_keeps_
     assert_eq!(EARTH_K5_UPLIFT_TAPER_M, 40.0);
     assert_eq!(
         REGION_FRONT_VERSION, 4,
-        "the taper moves every region commit's bytes: the front's version says so (the pins of TEST-168 would not catch a forgotten bump)"
+        "the taper moves every region commit's bytes: the front's version says so (the pins of TEST-168 fail on any version that is not pinned)"
     );
     assert_eq!(CarveParams::default().uplift_taper_m, 60.0, "the global bake's pass 1 keeps its taper");
     // the lift of a flat plain at `level` m, ringed by outlets, in the carve's 20 steps (seed 3, as GEN-100's taper test), under a taper of `taper` m

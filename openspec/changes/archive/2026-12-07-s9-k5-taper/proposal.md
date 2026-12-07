@@ -7,7 +7,7 @@ S-Erosion-9 E2 (landform-erosion O10): K5's regional solve tapers the uplift of 
 
 ## Impact
 - Every region commit is stale (the region front's version is in the region identity). `GLOBAL_VERSION`, `BAKE_KERNEL_VERSION` and `CLASS_SOURCE_VERSION` stand; no global store or class-source store goes stale.
-- The fixture of TEST-168 does not move its bytes (its pinned hashes stand; the stage version pin is 4).
+- The fixture of TEST-168 does not move its bytes with the taper alone. After the merge of E3 (lake rims at version 5, whose own pin of slot 12 was still 3, so the hash check never ran) the pins carry the region front at 4 and the lake rims at 5, with the hashes measured at those versions. The pin test now fails when the versions differ from the pinned list, naming the versions and both hashes, so that a version raise without a re-pin can no longer switch the guard off (the lead's order, 2026-12-07; it strengthens the test, CON-31); TEST-168 is MODIFIED in the delta (one Detail line).
 - Measured (seed 14, `bl_dump --s0`, main with E1, `lanes/digest/o9-probe/e2-taper-matrix.md`): alpine floor cells 16,357 (60 m), 12,738 (40 m, 20.0 %), 9,702 (30 m), 6,625 (20 m), 4,819 (10 m), 3,739 (5 m); D1's M1 basins 24.48 % and depth p95 533 m, R1h 9.6 to 10.2 %, hills and piedmont: no change with the taper; K5's read overshoot (`s0 < -0.25 m`) 3,852 -> 3,446 in alpine, 1,880 -> 385 on the coast.
 - The price: a smaller taper lifts a low plain. At 40 m a plain under 10 m is untouched (p95 0.0 m, at most 3.4 m) and a plain at 10 to 60 m rises 6.3 m on average; at 20 m a plain under 10 m rises up to 13 m (SPIKE-99's concern), which is why 40 m and not smaller.
 
