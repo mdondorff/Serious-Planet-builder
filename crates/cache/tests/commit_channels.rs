@@ -326,7 +326,7 @@ fn the_read_is_continuous_at_the_corner_of_absent_tiles() {
     let full = layer_of(&f, &f.commit).channels(1 << 26).unwrap();
     // A block of 2 x 2 tiles whose two cells beside the corner of its first tile differ most: the absent corner cell has two different present neighbours.
     let mut best: Option<(f64, u32, u32)> = None;
-    for &(_, a, b) in f.commit.channels.keys() {
+    for &(_, a, b) in f.commit.channels.keys().filter(|k| k.0 == 2) {
         if has(&f.commit, a + 1, b) && has(&f.commit, a, b + 1) && has(&f.commit, a + 1, b + 1) {
             let (xe, ye) = (((a as usize + 1) * t) as f64, ((b as usize + 1) * t) as f64);
             let right = full.deposited_depth_m(at(xe + 0.5, ye - 0.5)).unwrap().unwrap();
@@ -342,12 +342,25 @@ fn the_read_is_continuous_at_the_corner_of_absent_tiles() {
     let (xe, ye) = (((a as usize + 1) * t) as f64, ((b as usize + 1) * t) as f64);
     // A step of the old rule is about half the neighbours' difference; the slope of a continuous read over 0.00002 of a cell is far under a tenth of it.
     let tol = 0.1 * diff;
+    // Three absent tiles of the block (all but the first): the cell at the block's inner corner has only a diagonal neighbour present, and the four cells around the corner all read that cell's value.
+    {
+        let mut commit = f.commit.clone();
+        for key in [(2, a + 1, b), (2, a, b + 1), (2, a + 1, b + 1)] {
+            assert!(commit.channels.remove(&key).is_some(), "the tile is removed");
+        }
+        let src = layer_of(&f, &commit).channels(1 << 26).unwrap();
+        let (want, got) = (
+            src.deposited_depth_m(at(xe - 0.5, ye - 0.5)).unwrap().unwrap(),
+            src.deposited_depth_m(at(xe - 0.25, ye - 0.25)).unwrap().expect("the diagonal ring reads"),
+        );
+        assert!((got - want).abs() < 1e-4, "the cells around the inner corner take the one present diagonal cell: {got} against {want}");
+    }
     // One absent tile (the first), and two absent on the diagonal (the first and the last): every crossing of the absent corner cell's centre, in x and in y, is continuous.
     for diagonal in [false, true] {
         let mut commit = f.commit.clone();
-        commit.channels.remove(&(2, a, b));
+        assert!(commit.channels.remove(&(2, a, b)).is_some(), "the tile is removed");
         if diagonal {
-            commit.channels.remove(&(2, a + 1, b + 1));
+            assert!(commit.channels.remove(&(2, a + 1, b + 1)).is_some(), "the tile is removed");
         }
         let src = layer_of(&f, &commit).channels(1 << 26).unwrap();
         for off in [0.0, 0.25] {

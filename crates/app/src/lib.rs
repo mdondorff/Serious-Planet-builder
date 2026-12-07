@@ -2035,7 +2035,7 @@ mod tests {
 
     // spec: STRM-083, STRM-086, VIEW-064, VIEW-066
     #[test]
-    fn the_erosion_layer_of_a_commit_of_the_new_chain_is_read_through_its_commit_and_refuses_channels_it_does_not_name() {
+    fn the_erosion_layer_of_a_commit_of_the_new_chain_is_read_through_its_commit_and_refuses_the_old_channels() {
         use planet_cache::global_store::GlobalWorld;
         use planet_cache::l_writer::{bake_l, ChannelFeed, LBake};
         use planet_cache::layer_l::LTileSpec;
