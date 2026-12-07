@@ -3121,7 +3121,6 @@ Detail:
 - **WHEN** a lake of face 5 has the spill id `(5 * n + 4) << 32 | 3`
 - **THEN** its spill H1 cell is (3, 4) and both floors leave it alone
 
-
 ### Requirement: TEST-212 The valley floors keep their relief under the land floor
 Tier-A tests SHALL cover the band-damping part of GEN-215: the class source's band never passes its reference depth (`-MOUNTAIN_BAND_CENTRE wm amp`) and a land point stands at or above `e0 - room`, above the sea; and on lattice nodes of seed 14's alpine range the median 3 x 3 and 5 x 5 node relief of the nodes the first form of the floor bent is at least 0.8 of the old rule's, while the first form of the floor (computed in the test) does not reach it.
 
