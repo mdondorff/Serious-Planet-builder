@@ -72,6 +72,12 @@ pub struct RiverPiece {
 }
 
 /// The producer's result.
+/// The H1 cell `(i, j)` of a lake's spill from its `spill_id` (TEST-211): the column is the low half; the row is the high half modulo `h1_cells`, the H1 cells along a face's edge, because the compact
+/// cube grid files `face * h1_cells + row` there (`Grid::global_id`) while a plane grid files the row alone (the row is under `h1_cells`, so the modulo leaves it).
+pub fn spill_cell(spill_id: u64, h1_cells: i64) -> (i64, i64) {
+    ((spill_id & 0xffff_ffff) as i64, ((spill_id >> 32) as i64) % h1_cells.max(1))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lakes {
     /// One lake per kept basin, by id.

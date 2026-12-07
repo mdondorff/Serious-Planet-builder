@@ -142,8 +142,32 @@ fn the_spill_of_the_producer_is_an_h1_cell_only_for_a_lake_that_overflows() {
         q_out: 0.0,
         tiles: Vec::new(),
     };
-    let r = rim_lakes(&[lake(1, true), lake(2, false)]);
+    let r = rim_lakes(&[lake(1, true), lake(2, false)], 64);
     assert_eq!(r, vec![RimLake { id: 1, level_m: 100.0, spill: Some((5, 7)) }, RimLake { id: 2, level_m: 100.0, spill: None }]);
+}
+
+// spec: TEST-211
+#[test]
+fn the_rim_lakes_read_the_spill_cell_of_a_compact_id_as_the_row_modulo_the_face() {
+    let mut l = Lake {
+        id: 1,
+        floor_id: 1,
+        spill_id: ((2u64 * 64 + 7) << 32) | 5,
+        floor_m: 90.0,
+        spill_m: 100.0,
+        level_m: 100.0,
+        class: BasinClass::Lake,
+        overflows: true,
+        wet: true,
+        area_m2: 1.0,
+        cells: 4,
+        q_in: 1.0,
+        q_out: 0.0,
+        tiles: Vec::new(),
+    };
+    assert_eq!(rim_lakes(std::slice::from_ref(&l), 64)[0].spill, Some((5, 7)), "face 2 of the compact grid");
+    l.spill_id = (7u64 << 32) | 5;
+    assert_eq!(rim_lakes(&[l], 64)[0].spill, Some((5, 7)), "the plane grid");
 }
 
 // spec: TEST-183
