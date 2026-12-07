@@ -10,5 +10,6 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | Id | Title | Status | Results |
 |---|---|---|---|
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
+| SPIKE-156 | Ground inputs at fixed scales: the shift of a snowline and a lapse edge per level pair, and the bleed of the kind 21 channels (S-GroundTex-1 E4, spikes lane) | open 2026-12-07 | `spikes/ground-inputs/results/results.md` |
 
 Every exploration gets a `SPIKE-NN` entry.
