@@ -131,7 +131,8 @@ pub fn lake_levels(f: &LevelField, lakes: &[LakeLevel], seeds: &[((i64, i64), u6
                     Some(o) if o != lake.id => {
                         // the water of a lake processed before this one, and alive, is a drain at its level
                         if let Some(&e) = out.level.get(&o) {
-                            drains.push(((x, y), e));
+                            // the drain cell's own surface counts: a cell of the other lake's zone above its level is ground the sill passes
+                            drains.push(((x, y), e.max(zc)));
                         }
                         continue;
                     }
@@ -139,7 +140,7 @@ pub fn lake_levels(f: &LevelField, lakes: &[LakeLevel], seeds: &[((i64, i64), u6
                     None => {
                         if !(f.land)(c.0, c.1) {
                             if ocean.is_ocean(c) {
-                                drains.push(((x, y), f.sea_level));
+                                drains.push(((x, y), f.sea_level.max(zc)));
                             }
                             continue;
                         }

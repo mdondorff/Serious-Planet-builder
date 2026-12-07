@@ -184,8 +184,17 @@ fn coast(d: Vec3) -> f64 {
 
 /// The labels, the stored core and the stored level and wetness of the fixture lake of a commit baked over `base` in four 256-cell tiles with the floors on.
 fn bake_on(name: &str, base: &(dyn Fn(Vec3) -> f64 + Sync)) -> (Vec<u64>, Vec<f32>, f64, bool) {
+    bake_with_spill(name, base, None)
+}
+
+/// [`bake_on`] with the fixture lake spilling through the H1 cell `(i, j)`, which lies beside its zone.
+fn bake_with_spill(name: &str, base: &(dyn Fn(Vec3) -> f64 + Sync), spill: Option<(u64, u64)>) -> (Vec<u64>, Vec<f32>, f64, bool) {
     let (d, w) = (Dir::new(name), world());
-    let l = lakes_fixture();
+    let mut l = lakes_fixture();
+    if let Some((i, j)) = spill {
+        l.lakes[0].overflows = true;
+        l.lakes[0].spill_id = (j << 32) | i;
+    }
     let tile = 256usize;
     let spec = LTileSpec { grid: TileGrid { cells: 512, tile, halo: 64, radius_m: 6_371_000.0 }, ..spec(7) };
     let b = LBake {
@@ -264,4 +273,28 @@ fn a_lake_with_no_drain_keeps_its_h1_level_and_its_water_in_the_table() {
     let (labels, _core, level, wet) = bake_on("lake-level-closed", &ridge);
     assert!(wet && level == 450.0, "stored level {level}, wet {wet}");
     assert!(labels.iter().filter(|&&l| l != NO_LAKE).count() > 20 * 48 * 48, "the bed covers the closed plain");
+}
+
+// spec: GEN-219, GEN-210, TEST-210
+#[test]
+fn the_spill_cell_of_a_dropped_lake_is_land_like_any_other_and_gets_the_sea_floor() {
+    // the fixture lake spills through the H1 cell (34, 30) beside its bowl: while the lake stands no floor touches that cell (K7's outlet); the lake is dropped here, so it is ground in no zone
+    let (labels, core, _level, wet) = bake_with_spill("lake-level-coast-spill", &coast, Some((34, 30)));
+    assert!(!wet && labels.iter().all(|&l| l == NO_LAKE), "the lake is dropped");
+    let g = TileGrid { cells: 512, tile: 256, halo: 64, radius_m: 6_371_000.0 };
+    let floor = planet_cache::l_writer::sea_floor_height(0.0);
+    let mut land = 0;
+    for j in 240..248usize {
+        for i in 272..280usize {
+            let b = coast(g.direction(Face(2), i as i64, j as i64));
+            if b > 0.0 {
+                land += 1;
+                assert!(
+                    b + f64::from(core[j * 512 + i]) > floor - 0.25,
+                    "a land cell of the old spill square stands at the sea or under it: ({i}, {j})"
+                );
+            }
+        }
+    }
+    assert!(land > 0, "the spill square lies on land");
 }

@@ -166,8 +166,8 @@ fn main() {
                         l.level_m,
                         l.floor_m,
                         l.spill_m,
-                        (l.spill_id & 0xffff_ffff) * LOCAL_PER_REGIONAL as u64,
-                        (l.spill_id >> 32) * LOCAL_PER_REGIONAL as u64,
+                        planet_generators::bake::lakes::spill_cell(l.spill_id, 1 << 20).0 as u64 * LOCAL_PER_REGIONAL as u64,
+                        planet_generators::bake::lakes::spill_cell(l.spill_id, 1 << 20).1 as u64 * LOCAL_PER_REGIONAL as u64,
                         l.cells
                     );
                 }

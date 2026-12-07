@@ -169,3 +169,48 @@ fn an_inland_depression_under_the_sea_level_is_a_wall_and_not_the_sea() {
     let r = levels(&s, &[LakeLevel { id: 1, level: 3.0 }], false);
     assert_eq!(r.level.get(&1), Some(&3.0), "{r:?}");
 }
+
+// spec: GEN-219, TEST-209
+#[test]
+fn the_ground_of_the_lower_lakes_zone_above_its_level_is_a_sill_the_upper_lake_cannot_pass() {
+    // as `pair` with a sill of 1.5 m, but the lower lake's zone also holds the path's last cell at 2.8 m (a ring or bowl cell above its level 2.0): the upper lake cannot stand under 2.8 m
+    let mut s = pair(1.5);
+    let base_z = s.z;
+    let base_zone = s.zone;
+    s.z = Box::new(move |i, j| if (i, j) == (9, 7) { 2.8 } else { base_z(i, j) });
+    s.zone = Box::new(move |i, j| if (i, j) == (9, 7) { Some(2) } else { base_zone(i, j) });
+    let r = levels(&s, &[LakeLevel { id: 1, level: 3.0 }, LakeLevel { id: 2, level: 2.0 }], false);
+    assert_eq!((r.level.get(&1), r.level.get(&2)), (Some(&2.8), Some(&2.0)), "{r:?}");
+}
+
+// spec: GEN-219, TEST-209
+#[test]
+fn a_lake_with_a_closed_part_and_a_draining_part_keeps_its_level_and_the_draining_seeds_are_not_water() {
+    // the zone holds a pit enclosed by ridges (x 10 to 12) and a strip on the slope to the sea (x 5 and 6): the lake keeps 3 m, and the slope's seeds are excluded
+    let s = Scene {
+        z: Box::new(|i, j| {
+            if pit(i, j, 10, 12, 6, 8) {
+                1.0
+            } else if i < 3 {
+                -1.0
+            } else if (3..=8).contains(&i) && (5..=9).contains(&j) {
+                0.2 * (i - 3) as f64 + 0.1
+            } else {
+                5.0
+            }
+        }),
+        sea: Box::new(|i, _| i < 3),
+        zone: Box::new(|i, j| if pit(i, j, 10, 12, 6, 8) || pit(i, j, 5, 6, 6, 8) { Some(1) } else { None }),
+    };
+    let r = levels(&s, &[LakeLevel { id: 1, level: 3.0 }], false);
+    assert_eq!(r.level.get(&1), Some(&3.0), "{r:?}");
+    assert!(r.dropped.is_empty());
+    for j in 6..=8 {
+        for i in 5..=6 {
+            assert!(r.excluded.contains(&(i, j)), "the slope seed ({i}, {j}) is not water");
+        }
+        for i in 10..=12 {
+            assert!(!r.excluded.contains(&(i, j)), "the pit seed ({i}, {j}) is water");
+        }
+    }
+}

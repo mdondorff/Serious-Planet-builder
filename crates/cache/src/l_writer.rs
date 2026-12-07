@@ -585,6 +585,8 @@ struct KTile {
     deposited: Vec<f32>,
     /// The core cells a floor raised and the change they had before it (K7's `raised`, GEN-214), ascending by cell.
     raised: Vec<(u32, f32)>,
+    /// The core cells K7 holds fixed (channel cells), ascending (GEN-219).
+    channel: Vec<u32>,
 }
 
 /// The geometry of a tile's window: the local cell of its corner, the window, tile and halo sides, the local cells to an H1 cell.
@@ -644,7 +646,7 @@ fn k7_stage(b: &LBake, id: PassTile) -> Result<KTile, String> {
         pit_p99_m: last.p99_m,
         pit_max_m: last.max_m,
     };
-    Ok(KTile { change: r.change, stats, touches, deposited: r.deposited, raised: r.raised })
+    Ok(KTile { change: r.change, stats, touches, deposited: r.deposited, raised: r.raised, channel: r.channel })
 }
 
 /// A lake's bed cells of the bake (GEN-214): the face, the cell and the lake's id.
@@ -847,11 +849,14 @@ fn level_stage(b: &LBake, ids: &[PassTile], ktiles: &[KTile], cores: &Cores) -> 
         }
         let field = LevelField { n, height: &height, land: &land, zone: &zone, sea_level: sea };
         let r = lake_levels(&field, &lakes, &seeds, sea_floor_height(sea));
-        eff.lowered += r.lowered;
-        eff.level.extend(r.level);
+        // a lake has one face; were one to have seeds on two, the lower level wins and a drop on either face drops it (deterministic: the faces ascend)
+        for (l, e) in r.level {
+            eff.level.entry(l).and_modify(|o| *o = o.min(e)).or_insert(e);
+        }
         eff.dropped.extend(r.dropped);
         eff.excluded.extend(r.excluded.into_iter().map(|(i, j)| (face, i, j)));
     }
+    eff.lowered = eff.level.iter().filter(|(l, e)| level_of(**l) > **e).count();
     if std::env::var_os("PLANET_LAKE_LEVELS_LOG").is_some() {
         eprintln!(
             "lake levels (GEN-219): {} lakes keep a level, {} lowered, {} dropped, {} seeds excluded",
@@ -876,6 +881,14 @@ fn refloor(b: &LBake, ids: &[PassTile], ktiles: &mut [KTile], cores: &mut Cores,
     let sea = b.spec.k7.pass2.sea_level;
     let mut lakes = b.lakes.clone();
     lakes.lakes = eff.lakes(b);
+    // the spill H1 cells of the dropped lakes that overflowed (the rim and sea floors leave a standing lake's spill cell alone, GEN-206, GEN-210)
+    let dropped_spills: HashSet<(i64, i64)> = b
+        .lakes
+        .lakes
+        .iter()
+        .filter(|l| l.overflows && eff.dropped.contains(&l.id))
+        .map(|l| planet_generators::bake::lakes::spill_cell(l.spill_id, b.h1_cells as i64))
+        .collect();
     for (id, kt) in ids.iter().zip(ktiles.iter_mut()) {
         if !kt.touches {
             continue;
@@ -907,12 +920,13 @@ fn refloor(b: &LBake, ids: &[PassTile], ktiles: &mut [KTile], cores: &mut Cores,
             kt.change[p] = change;
             core[p] = stored_one(change);
         }
-        // the zone cells of the dropped lakes
+        // the zone cells of the dropped lakes and their spill H1 cells (which no floor touched while the lake stood); a channel cell keeps the burn's cut
         if !eff.dropped.is_empty() {
             for (p, c) in core.iter_mut().enumerate().take(t * t) {
                 let (gi, gj) = (i0 + (p % t) as i64, j0 + (p / t) as i64);
-                let was_zone = matches!(status_of(b.lakes, (b.h1_cell)(id.face.0, gi.div_euclid(ratio), gj.div_euclid(ratio))), Status::Water(l) | Status::Ring(l) | Status::Bowl(l) if eff.dropped.contains(&l));
-                if !was_zone {
+                let h1 = (gi.div_euclid(ratio), gj.div_euclid(ratio));
+                let was_zone = matches!(status_of(b.lakes, (b.h1_cell)(id.face.0, h1.0, h1.1)), Status::Water(l) | Status::Ring(l) | Status::Bowl(l) if eff.dropped.contains(&l));
+                if !(was_zone || dropped_spills.contains(&h1)) || kt.channel.binary_search(&(p as u32)).is_ok() {
                     continue;
                 }
                 let bb = (b.base)(g.direction(id.face, gi, gj));
@@ -989,7 +1003,8 @@ fn mask_stage(
         let zl = stored_window(b, id, cores);
         let level = |lid: u64| eff.level_of(b, lid);
         let win = Window { zl: &zl, w, origin: (i0, j0), ratio };
-        let labels = water_mask::lake_mask_beds(&win, h, t, &status, &level, &bed_win);
+        let dry = |i: i64, j: i64| eff.excluded.contains(&(id.face.0, i, j));
+        let labels = water_mask::lake_mask_beds(&win, h, t, &status, &level, &bed_win, &dry);
         let bowl = water_mask::lake_bowl_beds(&win, h, t, &status, &level, &bed_win, b.holes);
         lake_cells = (0..t * t).map(|p| labels[p] != water_mask::NO_LAKE || bowl[p] != water_mask::NO_LAKE).collect();
         water_mask::encode_with_bowl(&labels, &bowl, t).map_err(|e| format!("tile {}/{}/{}: {e}", id.face.0, id.ti, id.tj))?
