@@ -57,7 +57,7 @@ use planet_render::{AdapterPolicy, GpuContext};
 
 pub const USAGE: &str = "usage: planet <mode> [options]
 modes:
-  editor        the viewer window (VIEW-001..VIEW-007): the scripted orbit-to-1 m flight on the pipelined loop; keys P/Space pause, R restart, L lit (with the atmosphere) or debug path, V debug view, T vsync, C flight or free camera (WASD move, Q/E down/up, arrows look, Shift boost), Esc quit; the window opens on the lit path with the atmosphere, the look file drawn (sun, adaptive exposure); the title shows frame rate, CPU and GPU time, the path (or the debug view), on the lit path the exposure, and the readiness report; runs on a discrete GPU only (an integrated GPU, a software adapter or an adapter missing a feature or limit is refused with the reason); [--world F --global-res N | --store DIR | --commit DIR] (--commit: a commit of the new chain over the production base computed in memory for --seed or --world, VIEW-069; no --store, --erosion or --global-res beside it; the window starts held still 25 km over the commit's region, 20 km south of the centre of its tiles or of --site, and the start line of the log says inside the region or outside the region: coarse base) [--look F] [--size WxH] [--view NAME] [--cells N --tau PX --finest-level N] [--no-vsync] [--erosion on|off] (draw the erosion layer of a region commit over the stored world, off by default, VIEW-062: --store holds the world, the layer is read through the commit record of --erosion-store DIR, a region bake's output folder, or of the same store; a commit's shape and fill plane come from its record, and --erosion-face-res and --erosion-res of the legacy layer store are removed (ADR 0135); the run refuses a folder with no commit record and a store that holds the legacy generator's bake unless --erosion-unchecked; the title and the log say what is on and name the field source, VIEW-065) [--channels on|off] (would fill the tiles' driver block from the layer's channels; off by default, needs --erosion on, and the run refuses it over a commit until a reader fills the driver block from the commit's kind 21 channels, VIEW-066) [--class-source | --legacy-source] (which bake to open when the store holds both, STRM-073; the store's recorded source otherwise) [--no-shadow-march] (turn the clipmap shadow off: the march shades the terrain and the water by default, REND-051; J shows its visibility; --shadow-march is accepted and does nothing) [--no-ui] (the editor UI, an egui layer drawn after the tone map, VIEW-011) [--edit] (start in the editor mode, VIEW-022; with --site it turns on where the scripted descent over the site ends: Tab toggles it; the panels, stamps by 2-4 and a click, handles on the planet, Ctrl+Z / Ctrl+Y) [--items DIR] (the edits as one TOML file each in DIR, loaded at the start) [--bookmarks FILE] (saved site bookmarks TOML outside any WorldDefinition, VIEW-073, VIEW-075) [--regions FILE] (the region boxes the Sites tab places, resizes and deletes, WDEF-019, VIEW-077; else the regions.toml beside --world; none under --smoke) [--rivers on|off] (the bake mode of the region commits that open as ready, GEN-177, VIEW-077; on by default) [--editor-layout F] (the panel layout, VIEW-018) [--marker LAT,LON[,RADIUS_M]]... (item markers of the globe overview, G, VIEW-013) [--site LAT,LON] (the scripted flight descends over this point; without it the world definition's `[world] site = [lat, lon]`, else 20,30 where that is land, else the first shore of the walk from there, GEN-108); --smoke opens the window, drives the keys for a few dozen frames and closes it (test mode: PLANET_ADAPTER or --adapter, software by default; exits with `no display` where there is none); --no-window starts and exits without a window; --offscreen runs the skeleton without a window
+  editor        the viewer window (VIEW-001..VIEW-007): the scripted orbit-to-1 m flight on the pipelined loop; keys P/Space pause, R restart, L lit (with the atmosphere) or debug path, V debug view, T vsync, C flight or free camera (WASD move, Q/E down/up, arrows look, Shift boost), Esc quit; the window opens on the lit path with the atmosphere, the look file drawn (sun, adaptive exposure); the title shows frame rate, CPU and GPU time, the path (or the debug view), on the lit path the exposure, and the readiness report; runs on a discrete GPU only (an integrated GPU, a software adapter or an adapter missing a feature or limit is refused with the reason); [--world F --global-res N | --store DIR | --commit DIR] (--commit: a commit of the new chain over the production base computed in memory for --seed or --world, VIEW-069; no --store, --erosion or --global-res beside it; the window starts held still 25 km over the commit's region, 20 km south of the centre of its tiles or of --site, and the start line of the log says inside the region or outside the region: coarse base) [--look F] [--size WxH] [--view NAME] [--cells N --tau PX --finest-level N] [--no-vsync] [--erosion on|off] (draw the erosion layer of a region commit over the stored world, off by default, VIEW-062: --store holds the world, the layer is read through the commit record of --erosion-store DIR, a region bake's output folder, or of the same store; a commit's shape and fill plane come from its record, and --erosion-face-res and --erosion-res of the legacy layer store are removed (ADR 0135); the run refuses a folder with no commit record and a store that holds the legacy generator's bake unless --erosion-unchecked; the title and the log say what is on and name the field source, VIEW-065) [--channels on|off] (fills the tiles' driver block from the kind 21 channels of the commit the world reads, STRM-075, GEN-119; off by default; needs --erosion on, --commit or --regions, and the run refuses a commit that names no channels, VIEW-066) [--class-source | --legacy-source] (which bake to open when the store holds both, STRM-073; the store's recorded source otherwise) [--no-shadow-march] (turn the clipmap shadow off: the march shades the terrain and the water by default, REND-051; J shows its visibility; --shadow-march is accepted and does nothing) [--no-ui] (the editor UI, an egui layer drawn after the tone map, VIEW-011) [--edit] (start in the editor mode, VIEW-022; with --site it turns on where the scripted descent over the site ends: Tab toggles it; the panels, stamps by 2-4 and a click, handles on the planet, Ctrl+Z / Ctrl+Y) [--items DIR] (the edits as one TOML file each in DIR, loaded at the start) [--bookmarks FILE] (saved site bookmarks TOML outside any WorldDefinition, VIEW-073, VIEW-075) [--regions FILE] (the region boxes the Sites tab places, resizes and deletes, WDEF-019, VIEW-077; else the regions.toml beside --world; none under --smoke) [--rivers on|off] (the bake mode of the region commits that open as ready, GEN-177, VIEW-077; on by default) [--editor-layout F] (the panel layout, VIEW-018) [--marker LAT,LON[,RADIUS_M]]... (item markers of the globe overview, G, VIEW-013) [--site LAT,LON] (the scripted flight descends over this point; without it the world definition's `[world] site = [lat, lon]`, else 20,30 where that is land, else the first shore of the walk from there, GEN-108); --smoke opens the window, drives the keys for a few dozen frames and closes it (test mode: PLANET_ADAPTER or --adapter, software by default; exits with `no display` where there is none); --no-window starts and exits without a window; --offscreen runs the skeleton without a window
   generate      headless generator CLI: --tile F,L,X,Y [--seed N --res N --out height.png --face-net net.png]; --manifest <file> writes the determinism manifest (GEN-003); --pipeline-json <file|-> [--seed N | --world F] [--erosion on|off [--channels on|off] | --commit DIR] dumps the resolved pipeline JSON (BUILD-063); --cache-dir <dir> --region F,L [--res N] writes a tile face region into a tile store; --verify-cache <dir> [--sample N] regenerates stored tiles and compares (both take --world <definition.toml> or --seed N; --verify-cache fails when nothing could be compared, --allow-stale accepts that); --global-dir <dir> [--global-res N, default 256] bakes the global-coarse field (continents, elevation, climate) of N cells per face edge into a tile store as blocks in the canonical layout (blocks of min(N, 1024) cells) together with its ocean-connectivity channel (one bit per vertex; the area threshold is the definition's `body.0.sea.min_area_fraction`) and prints the time per sample and the channel's cost; --class-source (with --global-dir or --verify-global) samples the class source's surface instead of the legacy generator's and keys the store by it (GEN-115, STRM-073); --verify-global <dir> [--sample N] regenerates stored blocks and compares; --global-products <dir> [--global-res N] writes cube nets and maps of an in-memory bake (these take --world or --seed and --threads N); --coupled-run <dir> --global-res N (required) makes the coupled run of the bake stored in <dir> (or finds it there) and stores it, with a progress line at most every 10 s during the reduction of the bake and the wall time (STRM-051); --coarse-horizon <dir> --global-res N (required) [--threads N] makes the coarse horizon (far-field shadows, STRM-045) from the coupled run stored beside the bake in <dir> and stores it there, with a progress line and the wall time (the coupled run is made and stored by the viewer or `test-render --scene coupled`); --plan-check <dir> --global-res N (required) plans the standard flight at cells 32 and viewport / tau 240 over the stored bake with the terrain and the eroded field and fails if a view is rejected (M3 acceptance); --prefill-dir <dir> --global-res N [--prefill-levels L] [--floor-level F] writes the coarse tiles of levels F..=L (F the render floor, default 3; L default 4; an L below F writes nothing and says so; the tiles of cells 32, finest level 22, compact form, as the streamer generates them) of the stored bake into its tile pack, skipping what is there; --global-dir pre-fills the same way after the bake (--prefill-levels 0 disables; --floor-level takes both); --smoke starts and exits
   test-render   headless render harness
     --scene hello-triangle|tiles|terrain   render a scene (default hello-triangle)
@@ -295,7 +295,7 @@ pub struct Options {
     pub shadow_march: bool,
     /// `editor --erosion on|off` (VIEW-062): draw the erosion layer of a bake over the stored world (GEN-112); off by default.
     pub erosion: bool,
-    /// `editor --channels on|off` (VIEW-066, GEN-119): fill the tiles' driver block from the layer's channels; off by default, needs `--erosion on`, refused over a commit until a reader of kind 21 exists.
+    /// `editor --channels on|off` (VIEW-066, GEN-119): fill the tiles' driver block from the kind 21 channels of the commit the world reads (STRM-075); off by default, needs `--erosion on`, `--commit` or `--regions`, refused over a commit that names none.
     pub channels: bool,
     /// `editor --preview-l1 [--preview-grid N]` (VIEW-068): the level-1 preview of the edit being made, drawn over the planet as a debug view (CON-18); the cells a face edge of its H0 grid. Off by default.
     pub preview_l1: Option<usize>,
@@ -987,8 +987,8 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
         if let Some(f) = EROSION_OPTIONS.iter().find(|f| o.given.contains(**f)) {
             return Err(format!("{f} only applies with --erosion on"));
         }
-        if o.channels {
-            return Err("--channels on only applies with --erosion on (the channels are read from the erosion layer's store)".into());
+        if o.channels && o.commit.is_none() && o.regions.is_none() {
+            return Err("--channels on only applies with --erosion on, --commit or --regions (the channels are read from the commit of the new chain)".into());
         }
     }
     if matches!(o.mode, Mode::Generate) && o.given.contains("--look") {
@@ -2178,7 +2178,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // spec: VIEW-072
+    // spec: VIEW-072, VIEW-066, STRM-075, TEST-215 (the same fixture commit: `--channels on` over it, with and without kind 21 channels)
     #[test]
     fn the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id() {
         use planet_core::cube::{face_to_direction, TangentWarp};
@@ -2236,7 +2236,10 @@ mod tests {
         let base = |d: planet_core::Vec3| 500.0 - 2400.0 * (d.x - 0.1) + 120.0 * libm::sin(40.0 * d.z);
         let climate = |_: planet_core::Vec3| (1.0e-8, 0.0, 1.0);
         planet_cache::region_bake::bake_region(&world, &spec, &base, &climate, &dir).expect("the fixture commit");
-        let opened = worldfield::WorldTerrain::open_commit_in_memory(def.clone(), &dir, 2).expect("the commit opens in memory");
+        // Opened with `--channels on` (VIEW-066): the base is the same with and without the channels, and the note says the reader is on.
+        let opened = worldfield::WorldTerrain::open_commit_in_memory_with(def.clone(), &dir, 2, true)
+            .expect("the commit opens in memory, with its channels");
+        assert!(opened.erosion_note().contains("kind 21 channels"), "{}", opened.erosion_note());
         let (read, id) = opened.bake_base().expect("a commit opened in memory has a base");
         assert_eq!(id, spec.base_id, "the base carries the commit's base_id");
         // The bake's side: the production base at the nodes around the cells below (a regional cell is 8 nodes of the 1,024-node face edge), read C1.
@@ -2262,7 +2265,24 @@ mod tests {
         }
         assert!(compared >= 40, "{compared} cells compared");
         // Every other world has no commit base.
-        assert!(worldfield::WorldTerrain::open(def, 32).unwrap().bake_base().is_none());
+        assert!(worldfield::WorldTerrain::open(def.clone(), 32).unwrap().bake_base().is_none());
+        // VIEW-066: over a commit that names none, `--channels on` is refused naming the folder (before the base is computed).
+        let commit_file = dir.join(planet_cache::l_writer::COMMIT_FILE);
+        let named = std::fs::read_to_string(&commit_file).unwrap();
+        let commit = planet_cache::l_writer::Commit::read(&dir).unwrap().unwrap();
+        let bare = planet_cache::l_writer::Commit::new(
+            commit.spec,
+            commit.tables,
+            commit.tiles.clone(),
+            commit.graph_h1_cells,
+            commit.graph.clone(),
+        );
+        std::fs::write(&commit_file, bare.to_text()).unwrap();
+        let e = worldfield::WorldTerrain::open_commit_in_memory_with(def.clone(), &dir, 2, true)
+            .err()
+            .expect("a commit without channels is refused");
+        assert!(e.contains("--channels on") && e.contains("names no channels") && e.contains(&dir.display().to_string()), "{e}");
+        std::fs::write(&commit_file, named).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -50,6 +50,64 @@ pub struct MultiLayer {
 /// The decoded tiles and their order of use (the oldest first).
 type TileCache = (HashMap<TileKey, Arc<LayerTile>>, VecDeque<TileKey>);
 
+/// The kind 21 channels of several commits read together (STRM-075, VIEW-066): a read goes to the commit that holds the tile (the others have none there), the identity is the commits' in order.
+pub struct MultiChannels {
+    readers: Vec<planet_cache::commit_channels::CommitChannels>,
+}
+
+impl MultiChannels {
+    /// One reader for each commit of `layer`, the erosion depth taken from the set's decoded tiles: an error naming the folder of the first commit that names no channels (`dirs` are the commits' folders in order).
+    pub fn new(layer: &Arc<MultiLayer>, dirs: &[std::path::PathBuf], capacity_bytes: usize) -> Result<MultiChannels, String> {
+        let n = layer.layers.len().max(1);
+        let source: Arc<dyn LayerSource> = layer.clone();
+        let readers = layer
+            .layers
+            .iter()
+            .zip(dirs)
+            .map(|(l, d)| l.channels_over(source.clone(), capacity_bytes / n).map_err(|e| format!("{}: {e}", d.display())))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(MultiChannels { readers })
+    }
+
+    fn first<T>(
+        &self,
+        read: impl Fn(&planet_cache::commit_channels::CommitChannels) -> Result<Option<T>, String>,
+    ) -> Result<Option<T>, String> {
+        for r in &self.readers {
+            if let Some(v) = read(r)? {
+                return Ok(Some(v));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl planet_generators::channels::ChannelSource for MultiChannels {
+    fn identity(&self) -> u64 {
+        self.readers.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, r| (h ^ r.identity()).wrapping_mul(0x0000_0100_0000_01b3))
+    }
+
+    fn area_log2_cells(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
+        self.first(|r| r.area_log2_cells(d))
+    }
+
+    fn moisture(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
+        self.first(|r| r.moisture(d))
+    }
+
+    fn deposited_depth_m(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
+        self.first(|r| r.deposited_depth_m(d))
+    }
+
+    fn fill_depth_m(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
+        self.first(|r| r.fill_depth_m(d))
+    }
+
+    fn erosion_depth_m(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
+        self.first(|r| r.erosion_depth_m(d))
+    }
+}
+
 impl MultiLayer {
     /// `layers` opened with a cache of one tile each: this layer's cache of `capacity` tiles is the budget of all (12 GB rule).
     pub fn new(layers: Vec<CommitLayer>, capacity: usize) -> Result<MultiLayer, String> {

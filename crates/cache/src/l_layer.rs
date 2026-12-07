@@ -99,6 +99,21 @@ impl CommitLayer {
         crate::river_read::RiverReader::new(self.store.clone(), self.commit.clone(), capacity_bytes)
     }
 
+    /// The reader of this commit's kind 21 channels (STRM-075), with `capacity_bytes` of decoded tiles cached ([`crate::commit_channels::DEFAULT_CHANNEL_CACHE_BYTES`]): it shares this layer's decoded tiles for the erosion depth.
+    /// An error naming the commit when it names no channels.
+    pub fn channels(self: &Arc<Self>, capacity_bytes: usize) -> Result<crate::commit_channels::CommitChannels, String> {
+        self.channels_over(self.clone(), capacity_bytes)
+    }
+
+    /// [`CommitLayer::channels`] with the erosion depth taken from `layer`, the layer the heights read when this commit is one of several (the set's decoded tiles).
+    pub fn channels_over(
+        &self,
+        layer: Arc<dyn LayerSource>,
+        capacity_bytes: usize,
+    ) -> Result<crate::commit_channels::CommitChannels, String> {
+        crate::commit_channels::CommitChannels::new(self.store.clone(), self.world.clone(), self.commit.clone(), layer, capacity_bytes)
+    }
+
     /// The lakes of this commit (REND-058): the basin tables and the tiles' lake masks, read under the same commit as the tiles and the rivers (CON-22), with `capacity` decoded masks cached.
     pub fn lakes(&self, capacity: usize) -> Result<crate::lake_read::CommitLakes, String> {
         crate::lake_read::CommitLakes::new(self.store.clone(), self.world.clone(), self.commit.clone(), capacity)

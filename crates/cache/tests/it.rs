@@ -8,6 +8,8 @@ mod bl_metrics;
 mod class_inputs;
 #[path = "class_source_store.rs"]
 mod class_source_store;
+#[path = "commit_channels.rs"]
+mod commit_channels;
 #[path = "compact.rs"]
 mod compact;
 #[path = "concurrent_source.rs"]

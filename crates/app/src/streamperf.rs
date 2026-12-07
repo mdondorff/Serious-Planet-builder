@@ -167,7 +167,7 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
             None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
         };
         let threads = planet_streaming::topology::bake_threads(o.threads)?.0;
-        return WorldTerrain::open_commit_in_memory(def, commit, threads).map(|w| if cold { w.cold() } else { w });
+        return WorldTerrain::open_commit_in_memory_with(def, commit, threads, o.channels).map(|w| if cold { w.cold() } else { w });
     }
     match &o.store {
         Some(dir) => {

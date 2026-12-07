@@ -19,7 +19,7 @@ use planet_generators::stamp::StampStage;
 use planet_world_def::{BodyId, WorldDefinition, DEFAULT_ITEM_LAYER};
 
 const R: f64 = 6_371_000.0;
-const CHANNEL_WORD_1: u64 = 2339158436747412340;
+const CHANNEL_WORD_1: u64 = 10661834550361737364;
 
 fn tile() -> TileId {
     TileId::new(Face(1), 6, 9, 4).unwrap()
@@ -30,6 +30,7 @@ fn sample_at(d: Vec3) -> ChannelSample {
     ChannelSample {
         soil_m: Some((0.5 + 3.0 * d.z.abs()) as f32),
         area_log2_cells: Some((2.0 + 6.0 * d.x.abs()) as f32),
+        moisture: None,
         fill_m: Some((40.0 * d.y.abs()) as f32),
         erosion_m: Some((9.0 * d.x.abs() + 1.0) as f32),
     }
@@ -109,6 +110,27 @@ fn the_mapping_writes_the_soil_and_moisture_codes_and_leaves_the_insolation_and_
     assert_eq!(wetness_of_area_log2(f64::NAN), 0.0);
 }
 
+// spec: GEN-119, TEST-215
+#[test]
+fn a_stored_moisture_is_the_moisture_code_and_an_area_alone_keeps_the_ramp() {
+    let mut words = [planet_generators::drivers::pack_driver_word([10, 20, 30], 40); 81];
+    let kept = words;
+    let mut samples = vec![ChannelSample::default(); 81];
+    // A stored moisture wins over an area in the same sample; its code is the unit's code (code / 255 for a stored code).
+    samples[0] = ChannelSample { moisture: Some(0.5), area_log2_cells: Some(AREA_LOG2_WET as f32), ..Default::default() };
+    samples[1] = ChannelSample { moisture: Some(117.0 / 255.0), ..Default::default() };
+    // An area alone keeps the ramp's code; a moisture that is not finite is none, and the area's ramp is read.
+    samples[2] = ChannelSample { area_log2_cells: Some(5.0), ..Default::default() };
+    samples[3] = ChannelSample { moisture: Some(f32::NAN), area_log2_cells: Some(5.0), ..Default::default() };
+    samples[4] = ChannelSample { moisture: Some(f32::NAN), ..Default::default() };
+    apply_channels(&mut words, &samples);
+    assert_eq!(unpack_driver_word(words[0]).0[1], encode_unit(0.5));
+    assert_eq!(unpack_driver_word(words[1]).0[1], 117, "a stored code comes back as the code");
+    assert_eq!(unpack_driver_word(words[2]).0[1], encode_unit(0.5));
+    assert_eq!(unpack_driver_word(words[3]).0[1], encode_unit(0.5));
+    assert_eq!(words[4], kept[4], "a moisture that is not finite and no area is no channel");
+}
+
 // spec: GEN-119
 #[test]
 fn the_builder_fills_the_driver_block_from_a_fields_channels_and_a_field_without_them_keeps_the_neutral_block() {
@@ -151,7 +173,7 @@ fn the_keys_of_a_field_with_channels_differ_from_one_without_and_from_other_chan
     // Known answer of the channel identity word: it folds DRIVER_MAP_VERSION, the identity, the soil scale, the two area bounds, CHANNEL_BLOCK_VERSION and DEPTH_MAX_M, so a change of any of them
     // (a new depth scale, a new layout) re-keys the tiles of a field that reads channels.
     assert_eq!(channel_word(1), CHANNEL_WORD_1, "the channel word changed: bump what changed and record the new value");
-    assert_eq!(DRIVER_MAP_VERSION, 1, "a new mapping raises the version, which enters the word");
+    assert_eq!(DRIVER_MAP_VERSION, 2, "a new mapping raises the version, which enters the word (2: the stored moisture, GEN-119)");
 }
 
 // spec: GEN-119
