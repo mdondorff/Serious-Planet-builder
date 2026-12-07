@@ -197,6 +197,8 @@ pub fn carve_rock_fixed(
     assert!(fixed.is_empty() || fixed.len() == grid.len(), "one fixed flag per cell, or none");
     let is_fixed = |c: usize| !fixed.is_empty() && fixed[c];
     assert!(p.steps > 0 && p.reroute_every > 0, "a carve has steps and a re-route interval");
+    let spike_reroute: Option<usize> = std::env::var("PLANET_SPIKE_REROUTE").ok().and_then(|v| v.parse().ok());
+    let reroute_every = spike_reroute.unwrap_or(p.reroute_every);
     assert!(p.max_area >= 0.0 && p.max_area.is_finite(), "the area cap is finite and not negative, not {}", p.max_area);
     assert_finite("the heights", z);
     if let Some(pb) = &p.pre_breach {
@@ -223,7 +225,7 @@ pub fn carve_rock_fixed(
     // The cells grouped by catchment when the schedule asks for it (empty: the region order).
     let mut grouped: Vec<u32> = Vec::new();
     for step in 0..p.steps {
-        if step % p.reroute_every == 0 {
+        if step % reroute_every == 0 {
             // GEN-166: the heights of the round that ended are narrowed before the next routing reads them.
             if p.round_f32 && step > 0 {
                 narrow_f32_checked(z, p.epsilon);
@@ -249,7 +251,8 @@ pub fn carve_rock_fixed(
             } else {
                 exit_base(p.sea_level, r.order.iter().map(|&c| c as usize), &r.receiver, z, &|c| p.window_cut && grid.is_edge(c))
             };
-            for &c in visit.iter().rev() {
+            let skip_breach = std::env::var("PLANET_SPIKE_NOBREACH").is_ok_and(|v| v == "1");
+            for &c in visit.iter().rev().take(if skip_breach { 0 } else { usize::MAX }) {
                 let c = c as usize;
                 let rec = r.receiver[c];
                 if rec == NONE || outlet[rec as usize] {
@@ -315,7 +318,10 @@ pub fn carve_rock_fixed(
                 Some(u) => p.k_dt * f64::from(u[c]) * t,
                 None => uplift * class * t,
             };
-            let hn = (z[c] + up + f * hr) / (1.0 + f);
+            let hn = match spike_mfd_inc(grid, z, c, p.k_dt * scale * libm::sqrt(r.area[c]), up) {
+                Some(v) => v,
+                None => (z[c] + up + f * hr) / (1.0 + f),
+            };
             let new = if p.keep_pits && !p.incise_only && z[c] < hr { (z[c] + up).max(floor) } else { hn.max(hr + p.epsilon).max(floor) };
             // A step does not lower a cell past the lower edge of its layer: a trunk lowered by more than a band is thick would skip a caprock (the rest is carried to the next step).
             let new = if rock.k.is_some() && new < z[c] {
@@ -334,6 +340,40 @@ pub fn carve_rock_fixed(
         narrow_f32_checked(z, p.epsilon);
     }
     routing.expect("a carve has at least one step")
+}
+
+/// SPIKE-155 scratch (`PLANET_SPIKE_MFDINC=1`): the incision of a cell goes to all its lower neighbours in proportion to `(drop / distance)^1.1` (Freeman's weights, the area's own) instead of to its D8
+/// receiver alone: the implicit step `(z + up + sum f_d z_d) / (1 + sum f_d)` with `f_d = k_dt scale sqrt(A) w_d / dist_d`, the neighbours at their present heights. `None` when off or when no
+/// neighbour is lower (the D8 step stands).
+fn spike_mfd_inc(grid: &Grid, z: &[f64], c: usize, k_sqrt_a: f64, up: f64) -> Option<f64> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("PLANET_SPIKE_MFDINC").is_ok_and(|v| v == "1")) {
+        return None;
+    }
+    let (mut w, mut zq, mut dd, mut sum) = ([0.0f64; 8], [0.0f64; 8], [0.0f64; 8], 0.0f64);
+    for d in 0..8 {
+        let Some(q) = grid.neighbour(c, d) else { continue };
+        let drop = z[c] - z[q];
+        if drop > 0.0 {
+            let dist = grid.distance_at(c, d);
+            w[d] = libm::pow(drop / dist, 1.1);
+            zq[d] = z[q];
+            dd[d] = dist;
+            sum += w[d];
+        }
+    }
+    if sum <= 0.0 {
+        return None;
+    }
+    let (mut fsum, mut acc) = (0.0, 0.0);
+    for d in 0..8 {
+        if w[d] > 0.0 {
+            let fd = k_sqrt_a * (w[d] / sum) / dd[d];
+            fsum += fd;
+            acc += fd * zq[d];
+        }
+    }
+    Some((z[c] + up + acc) / (1.0 + fsum))
 }
 
 /// The heights as f32 widened again (GEN-166): `z = f64::from(z as f32)`, round to nearest, ties to even; idempotent on a value that is already f32. A height that does not fit an f32 is refused.

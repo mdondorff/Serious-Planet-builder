@@ -555,7 +555,13 @@ pub fn bake_region_with(
     // The tiles with land: sea-only tiles are not baked (K7 on one is minutes for nothing).
     let tile_grid = l_spec.grid;
     let surface = |d: Vec3| base(d) + regional(d);
-    let tiles: Vec<TileId> = spec.tiles().into_iter().filter(|&id| tile_has_land(&tile_grid, id, &surface, spec.sea_level_m, 8)).collect();
+    let spike_tiles: Option<Vec<(u32, u32)>> = std::env::var("PLANET_SPIKE_TILES").ok().map(|v| v.split(';').filter_map(|p| p.split_once(',').map(|(a, b)| (a.trim().parse().unwrap(), b.trim().parse().unwrap()))).collect());
+    let tiles: Vec<TileId> = spec
+        .tiles()
+        .into_iter()
+        .filter(|&id| tile_has_land(&tile_grid, id, &surface, spec.sea_level_m, 8))
+        .filter(|id| spike_tiles.as_ref().is_none_or(|v| v.contains(&(id.ti, id.tj))))
+        .collect();
     if tiles.is_empty() {
         return Err("the region holds no land tile".into());
     }

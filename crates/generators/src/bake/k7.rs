@@ -802,21 +802,27 @@ pub fn k7_tile_floored_sea(
     carve_fixed(&grid, &mut breach_only, &outlet, &CarveParams { k_dt: 0.0, steps: 1, reroute_every: 1, ..local }, None, stream, &fixed);
     pits.push(("breach", stats(&breach_only)));
     drop(breach_only);
-    let _ = carve_fixed(&grid, &mut z, &outlet, &local, None, stream, &fixed);
+    if !spike_off("carve") {
+        let _ = carve_fixed(&grid, &mut z, &outlet, &local, None, stream, &fixed);
+    }
     pits.push(("breach and incision", stats(&z)));
     // GEN-208: the reference of the deposited depth, the surface the incising carve left (only lowers: what thermal and the sweep then put on a cell is deposit).
     let z_carved = z.clone();
-    let thermal_report = thermal_fixed(&grid, &mut z, &q.thermal, threads, &fixed);
-    let mut sediment = deposit_on_own_route_fixed(
-        &grid,
-        &mut z,
-        &z_burned,
-        eps,
-        stream,
-        &DepositParams { kc: Kc::Uniform(q.kc), zeta: q.zeta, sea_level: q.sea_level },
-        p.canonical_flood,
-        &fixed,
-    );
+    let thermal_report = if spike_off("thermal") { thermal_fixed(&grid, &mut z, &super::thermal::ThermalParams { passes: 0, ..q.thermal }, threads, &fixed) } else { thermal_fixed(&grid, &mut z, &q.thermal, threads, &fixed) };
+    let mut sediment = if spike_off("deposit") {
+        super::deposit::DepositReport { eroded: 0.0, deposited: 0.0, exported: 0.0, exported_to_fixed: 0.0 }
+    } else {
+        deposit_on_own_route_fixed(
+            &grid,
+            &mut z,
+            &z_burned,
+            eps,
+            stream,
+            &DepositParams { kc: Kc::Uniform(q.kc), zeta: q.zeta, sea_level: q.sea_level },
+            p.canonical_flood,
+            &fixed,
+        )
+    };
     // GEN-208: the deposited depth of the core, metres: the rise of the surface after thermal and the deposition sweep over the surface the carve left. The pit spreading, the final channel pass and the
     // floors that follow are not deposit (they move volume inside the tile or bind a floor); the stored change is made from the final surface as before.
     let deposited = {
@@ -833,7 +839,9 @@ pub fn k7_tile_floored_sea(
     drop(z_carved);
     // What thermal gave to the fixed cells left the tile with the sediment: reported in `thermal_exported_m3` (GEN-176).
     // (Not booked in the ledger: the deposition sweep reads the givers' loss as eroded column against `z_burned` already.)
-    spread_pits_fixed(&grid, &mut z, q.sea_level, q.pit_min_m, q.pit_passes, &fixed);
+    if !spike_off("pits") {
+        spread_pits_fixed(&grid, &mut z, q.sea_level, q.pit_min_m, q.pit_passes, &fixed);
+    }
     let final_pass = final_channel_pass(&mut z, w, origin, channels, q.sea_level, g.dx() * g.dx(), g.halo);
     sediment.eroded += final_pass.removed_m3;
     sediment.exported += final_pass.removed_m3;
@@ -887,6 +895,11 @@ pub fn k7_tile_floored_sea(
         thermal_exported_m3: thermal_report.exported_to_fixed_m3,
         deposit_exported_to_fixed_m3: sediment.exported_to_fixed,
     }
+}
+
+/// SPIKE-155 scratch: `PLANET_SPIKE_K7_OFF=carve,thermal,deposit,pits` skips those stages of the K7 pass (never merged).
+fn spike_off(stage: &str) -> bool {
+    std::env::var("PLANET_SPIKE_K7_OFF").map_or(false, |v| v.split(',').any(|x| x == stage))
 }
 
 /// The result of G-SURF at the lattice nodes of a tile.
