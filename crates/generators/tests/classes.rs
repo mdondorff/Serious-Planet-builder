@@ -625,7 +625,7 @@ fn the_valley_floors_keep_their_relief_against_the_old_rule_and_the_first_floor_
     // The valley-relief bar on lattice nodes of seed 14's alpine range (face 1, nodes 11,264 to 11,391 x 1,152 to 1,279 of 16,384: the valley of the owner's 2026-12-07 look): over the nodes where the first floor
     // moved the band (`e0 + band` differs from it by over 0.01 m: the "bent" valley floors of the owner's look), the median relief of 3 x 3 and 5 x 5 nodes (1.2 and 2.4 km) is at least 0.8 of the old rule's, and the same fixture under the
     // knee-and-bend floor of the first GEN-215 (computed below) does not reach it. The bench's bar on the final surface (K5 and K7 included, 9 x 9 and 33 x 33 cells, the alpine region) is 0.9 and 0.79 of
-    // pre-E1 and is measured by the bench, not here (the 33 x 33 value is 0.79 for now: owner's bar pending, review/2026-12-07-e1-revision-questions.md).
+    // pre-E1 and is measured by the bench, not here (the owner's bar of 2026-12-07 for the 9 x 9 and 33 x 33 relief is 0.9 and 0.75).
     let source = ClassSource::new(14);
     const N: usize = 128;
     let first_floor = |e0: f64, band: f64| {

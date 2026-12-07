@@ -7,7 +7,7 @@ Verify: A
 Status: active
 Source: Owner 2026-12-07 (revise E1: add a valley-relief preservation bar next to the 0.1 m gate so a 36 % relief loss cannot pass silently), lead 2026-12-07 (order #206), GEN-215
 Detail:
-- the bench gate, measured with `bl_dump` and not in tier A (it needs the K5 solve and K7 over the alpine region, about 3 minutes): the median 9 x 9 and 33 x 33 relief of the final surface over the alpine cells that the first form of the floor bent is at least 0.9 and 0.79 of pre-E1's (the 33 x 33 value is the owner's bar, pending: review/2026-12-07-e1-revision-questions.md; this form: 1.05 and 0.7986), land cells with B <= 0 are 0 (pre-E1 7,824), 9 x 9 base cells flatter than 0.1 m are not more than the first form's (40; now 36), and the alpine K5 floor cells (s0 <= 0.25 m) are not over 15,956 (D2's bar: 25 % of main's 63,826; now 12,507);
+- the bench gate, measured with `bl_dump` and not in tier A (it needs the K5 solve and K7 over the alpine region, about 3 minutes): the median 9 x 9 and 33 x 33 relief of the final surface over the alpine cells that the first form of the floor bent is at least 0.9 and 0.75 of pre-E1's (the owner's bar, 2026-12-07; this form: 1.05 and 0.7986), land cells with B <= 0 are 0 (pre-E1 7,824), 9 x 9 base cells flatter than 0.1 m are not more than the first form's (40; now 36), and the alpine K5 floor cells (s0 <= 0.25 m) are not over 15,956 (D2's bar: 25 % of main's 63,826; now 12,507);
 - the fixture's numbers on the nodes (3 x 3, 5 x 5): old rule 66.7 and 151.8 m, this form 57.2 (0.86) and 123.3 (0.81), the first form 19.5 (0.29) and 82.9 (0.55); the fixture reads the class source's own weights (no arid blend), so its numbers are not the bench's;
 - not tested here: the look (the owner's alpine floors).
 

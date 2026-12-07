@@ -20,7 +20,7 @@ S-Erosion-9 E1's land floor (GEN-215, `land_elevation(e0, band)`: a knee at 0.85
 | K5 overshoot (s0 < -0.25 m) | 21,053 | 3,446 | 3,205 |
 | 9 x 9 base cells flatter than 0.1 m | 17,326 | 40 | 36 |
 
-- `LAND_DAMP_WIDTH` 0.1 (the lead's pick, for a smooth slope at band = 0): the 33 x 33 ratio is 0.7986. Narrower widths reach 0.80 (0.07: 0.8027, 0.05: 0.8036) at the same 9 x 9 ratio, floor cells, overshoot and flat count, but the width is chosen for the crease and not for the gate; the kinked form (`s` itself, no C1) gives 0.82. TEST-212's bench value for 33 x 33 is 0.79 until the owner sets the bar (`review/2026-12-07-e1-revision-questions.md`).
+- `LAND_DAMP_WIDTH` 0.1 (the lead's pick, for a smooth slope at band = 0): the 33 x 33 ratio is 0.7986. Narrower widths reach 0.80 (0.07: 0.8027, 0.05: 0.8036) at the same 9 x 9 ratio, floor cells, overshoot and flat count, but the width is chosen for the crease and not for the gate; the kinked form (`s` itself, no C1) gives 0.82. The owner set TEST-212's bench bar on 2026-12-07: 9 x 9 at least 0.9, 33 x 33 at least 0.75 of pre-E1 (0.7986 passes).
 - Not changed: GEN-022 (the sea rule), K5's taper (GEN-216), the C1 read.
 
 ## Earth-specific values (ADR 0108 points 1 and 4)
@@ -36,5 +36,4 @@ S-Erosion-9 E1's land floor (GEN-215, `land_elevation(e0, band)`: a knee at 0.85
 CON-31: no assertion is weakened: each knee assertion is replaced by the one that states the same property for the new form (never under the old rule or the room, monotone, C1), and two are added (the slope at depth, the relief bar of TEST-212).
 
 ## For the lead
-- The bar's values (0.9 and, for 33 x 33, 0.79 for now) wait for the owner (`review/2026-12-07-e1-revision-questions.md`); the code and the fixture use them. The fixture's node-level bar (a different measure, on lattice nodes) is 0.8 (3 x 3 nodes 0.86, 5 x 5 nodes 0.81 under this form, 0.29 and 0.55 under the first form).
-- Do not merge before the owner's bar line is confirmed.
+- The owner's bar (2026-12-07): "decision: E1 bar 0.9 / 0.75 (keeps safe headroom since C1 s is estimated right at ~0.80 before finals are dumped, while still rejecting the 0.63 / 0.70 variants). Agree with the C1 s formula (share 0.9, no shallow protection) and the 0.1 m / B <= 0 / D2 floor guards." TEST-212: 9 x 9 at least 0.9, 33 x 33 at least 0.75 of pre-E1, B <= 0 cells 0, the 0.1 m count kept, floor cells at most 15,956; `LAND_DAMP_WIDTH` 0.1. The fixture's node-level bar (a different measure, on lattice nodes) is 0.8 (3 x 3 nodes 0.86, 5 x 5 nodes 0.81 under this form, 0.29 and 0.55 under the first form).
