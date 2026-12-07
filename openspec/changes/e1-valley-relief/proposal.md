@@ -1,0 +1,40 @@
+## Why
+S-Erosion-9 E1's land floor (GEN-215, `land_elevation(e0, band)`: a knee at 0.85 of the room the base leaves the band and a rational bend beyond it) flattens the alpine valley floors. The owner's look of 2026-12-07 did not accept E1: the valley floor in the oblique30 pose is flat where pre-E1 had hill relief. The explorer's attribution (`lanes/digest/look-S-Erosion-9-E1E2/flat-valley.md`): in the 4,610 bent lattice nodes (1.8 % of alpine land) the band's deep lobe is as deep as the room (depth over room 1.04 at the median), so the whole lobe is bent with slope `1 / (1 + x)^2` (0.20 at the median); the median 9 x 9 final relief of the bent cells falls from 29.3 m to 18.8 m and the 33 x 33 relief from 145 m to 92 m (0.64 and 0.63 of pre-E1). E1's gate (9 x 9 range under 0.1 m) cannot see a loss of that kind. The owner decided: revise E1 so the valley floors keep their relief, and add a valley-relief bar beside the 0.1 m gate.
+
+## What Changes
+- `land_elevation(e0, band, depth_ref)` damps the negative band by `h(d) = s' d + (1 - s') d w / (d + w)` (`w = LAND_DAMP_WIDTH x depth_ref`, `s'` chosen so that the band's deepest value, `depth_ref`, lands on the room `0.9 (e0 - 1 m)`), the C1 form of `s = min(1, room / depth_ref)`; where the room holds `depth_ref` the band is untouched. `depth_ref = MOUNTAIN_BAND_CENTRE x wm x amp` is the band's lower bound (GEN-098), a smooth function of the class weights. The knee and `LAND_FLOOR_KNEE` go.
+- `CLASS_SOURCE_VERSION` 11.
+- GEN-215 and TEST-205 revised; GEN-098's pointer updated; TEST-212 added (the valley-relief bar: tier-A fixture on nodes plus the bench gate recorded in its detail).
+
+## Impact
+- Every store of the class source is another key (`CLASS_SOURCE_VERSION` through `BakeInputs::id()`); every region commit is stale (the base is a stage of the region identity). Terrain goldens on alpine-type ground may move (`golden-review`). The reader (`READER_C1_VERSION` 2) and K5's taper are not changed.
+- Measured on the alpine region (bench: `bl_dump`, seed 14, K5 + K7), against pre-E1 and the first form:
+
+| | pre-E1 | first form (main) | this form |
+|---|---|---|---|
+| bent cells 9 x 9 final relief (x pre-E1) | 29.3 m (1.00) | 18.8 (0.64) | 30.7 (1.05) |
+| bent cells 33 x 33 | 145.0 m (1.00) | 91.7 (0.63) | 116.5 (0.80) |
+| never-floored cells 9 x 9 / 33 x 33 (x pre-E1) | 1.00 / 1.00 | 0.58 / 0.63 | 0.90 / 0.79 |
+| land cells with B <= 0 | 7,824 | 0 | 0 |
+| K5 floor cells (s0 <= 0.25 m; D2 bar 15,956) | 52,094 | 12,738 | 12,399 |
+| K5 overshoot (s0 < -0.25 m) | 21,053 | 3,446 | 3,118 |
+| 9 x 9 base cells flatter than 0.1 m | 17,326 | 40 | 36 |
+
+- `LAND_DAMP_WIDTH` 0.05 (the lead's pick was 0.1): at 0.1 the 33 x 33 ratio is 0.7986, under the 0.8 bar; 0.07 gives 0.8027 and 0.05 gives 0.8036; the 9 x 9 ratio (1.05), the floor cells, the overshoot and the flat count are the same to within 1 % at all three. The kinked form (`s` itself, no C1) gives 0.82.
+- Not changed: GEN-022 (the sea rule), K5's taper (GEN-216), the C1 read.
+
+## Earth-specific values (ADR 0108 points 1 and 4)
+| Name | Value | Unit | Source | Holder |
+|---|---|---|---|---|
+| `LAND_FLOOR_SHARE` | 0.9 | share of `e0 - MIN_LAND_M` | the first form of GEN-215 (kept) | dimensionless; a named constant |
+| `LAND_DAMP_WIDTH` | 0.05 | share of the band's reference depth | the probe `e1-revision-probe.md` and the bench above | dimensionless; a named constant |
+| `MIN_LAND_M` | 1.0 | m | existing (GEN-098) | the datum's land floor |
+`MOUNTAIN_BAND_CENTRE` (0.45) and the band's amplitude are GEN-098's.
+
+## Test fixtures
+`classes.rs` (GEN-215 tests): `land_elevation` takes the reference depth; the knee-based assertions are replaced by the new form's (identity where the room holds `depth_ref`, never under the old rule, the room or the band, strictly decreasing to the last bit of the f64, a slope at depth, C1 across a band of 0, continuity in the base at the two switch points); the real-seed flat-floor test is unchanged (0 of 90,000). The knee assertion `LAND_FLOOR_KNEE` is removed with the constant. `the_class_source_version_goes_with_its_output` carries version 11 (the 24-point fingerprint does not reach a bent valley: its hash is unchanged).
+CON-31: no assertion is weakened: each knee assertion is replaced by the one that states the same property for the new form (never under the old rule or the room, monotone, C1), and two are added (the slope at depth, the relief bar of TEST-212).
+
+## For the lead
+- The bar's values (0.9 and 0.8) wait for the owner (`review/2026-12-07-e1-revision-questions.md`); the code and the fixture use them. The fixture's node-level bar is 0.8 (3 x 3 nodes 0.87, 5 x 5 nodes 0.82 under this form, 0.29 and 0.55 under the first form).
+- Do not merge before the owner's bar line is confirmed.

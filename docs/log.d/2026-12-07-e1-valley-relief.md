@@ -1,0 +1,1 @@
+- 2026-12-07 S-Erosion-9 E1 revised (explorer, owner: the valley floors keep their relief): the land floor damps the negative band by a C1 form of s = min(1, room/depth_ref) (GEN-215, TEST-205, TEST-212; CLASS_SOURCE_VERSION 11): bent alpine cells keep 1.05 / 0.80 of pre-E1's 9 x 9 / 33 x 33 relief (the first form 0.64 / 0.63), B <= 0 cells 0.
