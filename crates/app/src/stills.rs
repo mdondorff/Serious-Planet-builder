@@ -96,7 +96,7 @@ impl LookOverride {
     }
 }
 
-fn parse_look(root: &toml::Table) -> Result<LookOverride, String> {
+pub(crate) fn parse_look(root: &toml::Table) -> Result<LookOverride, String> {
     use planet_frame::look::materials::INPUT_NAMES as INPUTS;
     let Some(look) = root.get("look") else { return Ok(LookOverride::default()) };
     let look = look.as_table().ok_or("the poses file: [look] must be a table")?;
@@ -173,6 +173,38 @@ fn required(t: &toml::Table, key: &str, whose: &str) -> Result<f64, String> {
     number(t, key, whose)?.ok_or_else(|| format!("{whose}: '{key}' is missing"))
 }
 
+/// One `[[pose]]` table of a poses file, the `i`-th from 0 (the messages name `i + 1`).
+pub(crate) fn parse_pose(t: &toml::Table, i: usize, read: &dyn Fn(&str) -> Result<String, String>) -> Result<Pose, String> {
+    let name = t.get("name").and_then(|n| n.as_str()).ok_or_else(|| format!("[[pose]] {}: 'name' is missing", i + 1))?.to_string();
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') {
+        return Err(format!("[[pose]] {}: name '{name}' must be letters, digits, '-', '_' or '.' (it names the PNG)", i + 1));
+    }
+    let whose = format!("pose '{name}'");
+    let sun = sun_of(t, &whose, read)?;
+    let pose = Pose {
+        altitude_m: required(t, "altitude_m", &whose)?,
+        back_m: required(t, "back_m", &whose)?,
+        heading_deg: required(t, "heading_deg", &whose)?,
+        pitch_deg: required(t, "pitch_deg", &whose)?,
+        sun_local_hours: sun.0,
+        sun_declination_deg: sun.1,
+        view: match t.get("view") {
+            None => None,
+            Some(v) => Some(v.as_str().and_then(planet_frame::look::shading::ShadeView::parse).ok_or_else(|| {
+                format!("{whose}: view {} is not a view of the J cycle (lit, shadow, soil, moisture, insolation, ...)", show(v))
+            })?),
+        },
+        name,
+    };
+    if pose.altitude_m <= 0.0 || pose.back_m < 0.0 {
+        return Err(format!("{whose}: altitude_m must be positive and back_m not negative, got {} and {}", pose.altitude_m, pose.back_m));
+    }
+    if !(-90.0..=90.0).contains(&pose.pitch_deg) {
+        return Err(format!("{whose}: pitch_deg {} must be within 90 degrees", pose.pitch_deg));
+    }
+    Ok(pose)
+}
+
 /// Read the poses file: `[place]` (`anchor = "largest-river"`, or `lat` and `lon` in degrees) and one
 /// `[[pose]]` per still with `name`, `altitude_m`, `back_m`, `heading_deg`, `pitch_deg` and `sun_local_hours` (`sun_declination_deg`
 /// defaults to 0), or `sun_from` (VIEW-084: an F9 path file or bundle whose `sun` line gives both). A bad file is refused naming the key and the value.
@@ -229,38 +261,9 @@ pub fn parse_config_with(text: &str, read: &dyn Fn(&str) -> Result<String, Strin
     let mut poses: Vec<Pose> = Vec::new();
     for (i, v) in list.iter().enumerate() {
         let t = v.as_table().ok_or_else(|| format!("[[pose]] {}: not a table", i + 1))?;
-        let name = t.get("name").and_then(|n| n.as_str()).ok_or_else(|| format!("[[pose]] {}: 'name' is missing", i + 1))?.to_string();
-        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') {
-            return Err(format!("[[pose]] {}: name '{name}' must be letters, digits, '-', '_' or '.' (it names the PNG)", i + 1));
-        }
-        if poses.iter().any(|p| p.name == name) {
-            return Err(format!("[[pose]] '{name}' is given twice"));
-        }
-        let whose = format!("pose '{name}'");
-        let sun = sun_of(t, &whose, read)?;
-        let pose = Pose {
-            altitude_m: required(t, "altitude_m", &whose)?,
-            back_m: required(t, "back_m", &whose)?,
-            heading_deg: required(t, "heading_deg", &whose)?,
-            pitch_deg: required(t, "pitch_deg", &whose)?,
-            sun_local_hours: sun.0,
-            sun_declination_deg: sun.1,
-            view: match t.get("view") {
-                None => None,
-                Some(v) => Some(v.as_str().and_then(planet_frame::look::shading::ShadeView::parse).ok_or_else(|| {
-                    format!("{whose}: view {} is not a view of the J cycle (lit, shadow, soil, moisture, insolation, ...)", show(v))
-                })?),
-            },
-            name,
-        };
-        if pose.altitude_m <= 0.0 || pose.back_m < 0.0 {
-            return Err(format!(
-                "{whose}: altitude_m must be positive and back_m not negative, got {} and {}",
-                pose.altitude_m, pose.back_m
-            ));
-        }
-        if !(-90.0..=90.0).contains(&pose.pitch_deg) {
-            return Err(format!("{whose}: pitch_deg {} must be within 90 degrees", pose.pitch_deg));
+        let pose = parse_pose(t, i, read)?;
+        if poses.iter().any(|p| p.name == pose.name) {
+            return Err(format!("[[pose]] '{}' is given twice", pose.name));
         }
         poses.push(pose);
     }
@@ -288,7 +291,7 @@ pub fn sun_for(local_hours: f64, lon_deg: f64, declination_deg: f64) -> [f32; 3]
 }
 
 /// The unit direction at latitude and longitude in degrees.
-fn direction_of(lat_deg: f64, lon_deg: f64) -> Vec3 {
+pub(crate) fn direction_of(lat_deg: f64, lon_deg: f64) -> Vec3 {
     Vec3::from_lat_lon(lat_deg.to_radians(), lon_deg.to_radians())
 }
 
@@ -983,7 +986,7 @@ impl StillShadow {
 }
 
 /// Frames a still renders with the shadow so that the temporal pass settles (the checkerboard of a low sun fills every ray within two).
-const SHADOW_STILL_FRAMES: usize = 6;
+pub(crate) const SHADOW_STILL_FRAMES: usize = 6;
 
 /// Whether `--scene NAME` names the layer-1 frame scene (REND-052).
 pub fn is_layer1_scene(name: &str) -> bool {

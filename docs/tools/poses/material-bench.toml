@@ -1,0 +1,81 @@
+# The poses of `test-render --scene material-bench` (REND-073, S-GroundTex-1 E1): the four features of the synthetic bench
+# (crates/app/src/materialbench.rs: FEATURES) at 1.8 m to 6 km. Every [[pose]] names its `feature`; the keys are the ones of `capture-stills` (TEST-050).
+# usage: test-render --scene material-bench --poses docs/tools/poses/material-bench.toml --out-dir DIR [--size 2560x1440] [--adapter software|hardware] [--no-shadow-march]
+# Ground detail is off unless the poses file turns it on (the stills' default): the bench draws it at the strength below.
+
+[look]
+ground_detail = 0.6
+
+# pad: a flat disc of 2 km radius, 220 m above the plain (stretch and tiling on flat ground)
+[[pose]]
+feature = "pad"
+name = "pad-top"
+altitude_m = 5000.0
+back_m = 0.0
+heading_deg = 0.0
+pitch_deg = 89.9
+sun_local_hours = 15.0
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "pad"
+name = "pad-eye"
+altitude_m = 1.8
+back_m = 400.0
+heading_deg = 90.0
+pitch_deg = 0.0
+sun_local_hours = 17.0
+sun_declination_deg = 20.0
+
+# cone: 1,500 m high, 3 km radius, constant slope (the slope response of the materials)
+[[pose]]
+feature = "cone"
+name = "cone-oblique"
+altitude_m = 1200.0
+back_m = 6000.0
+heading_deg = 45.0
+pitch_deg = 15.0
+sun_local_hours = 15.0
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "cone"
+name = "cone-lowsun"
+altitude_m = 300.0
+back_m = 4500.0
+heading_deg = 90.0
+pitch_deg = 5.0
+sun_local_hours = 17.8
+sun_declination_deg = 20.0
+
+# cube-edge: a ridge across the edge of faces 0 and 1 at latitude 0 (a seam in the tile grid)
+[[pose]]
+feature = "cube-edge"
+name = "edge-across"
+altitude_m = 200.0
+back_m = 2200.0
+heading_deg = 90.0
+pitch_deg = 6.0
+sun_local_hours = 16.5
+sun_declination_deg = 0.0
+
+# lod-step: the ramp (rising 4,800 m to the north over 40 km) crosses the snowline and the lapse edge of the climate; the camera stands where a level boundary of the plan crosses it
+[[pose]]
+feature = "lod-step"
+name = "lod-step-near"
+altitude_m = 1500.0
+back_m = 9000.0
+heading_deg = 0.0
+pitch_deg = 4.0
+sun_local_hours = 15.0
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "lod-step"
+name = "lod-step-high"
+altitude_m = 9000.0
+back_m = 30000.0
+heading_deg = 0.0
+pitch_deg = 25.0
+sun_local_hours = 15.0
+sun_declination_deg = 20.0
