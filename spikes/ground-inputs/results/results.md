@@ -9,9 +9,9 @@ Out of scope: the shader's seam attribution (E3, explorer), the material system 
 Evaluation (quantitative): num: shift in m per level pair of the T = -4.5 C iso-line (the middle of the snow ramp -8..-1 C), first order `|I_a - I_b| / |grad truth|` at the points within 2.5 K of -4.5 C with |grad| >= 0.001 K/m, p50, p95 and max, over levels 9 to 17; the same on the steepest quarter of the gradient (lapse edges); references outside the candidate: the class source's pointwise temperature (`GlobalWorld::field`, truth), the coarser level's texel (m) and one L cell (102 m); both fixtures (the bench and `lod-step`). num: edge contrast per read form after E5: for a step of a channel at a stored cell edge, the distance from the edge over which the read goes from 10 % to 90 % of the step (m) and the overshoot (share of the step), bilinear, cubic B-spline and terrain-gated, at 814 m and 102 m.
 Evaluation (visual): none for the shift (a table of numbers); the bleed gets one crop sheet per read form on the bench's alpine pose (a rock/grass edge by a 102 m channel), after E5.
 Falsifier: p95 shift per level pair under 0.05 of the coarser texel on both fixtures and the bench's climate within 25 m of the truth iso-line: then the climate block does not move a snowline visibly and O2's cause lies elsewhere.
-Code location: branch `spike/ground-inputs` at cf67ba5e6 (worktree `.claude/worktrees/great-tu-e165e9`); `crates/app/examples/ground_inputs.rs` (throwaway); raw tables in `spikes/ground-inputs/results/raw/`.
+Code location: branch `spike/ground-inputs` at be7f7b192 (worktree `.claude/worktrees/great-tu-e165e9`); `crates/app/examples/ground_inputs.rs` (throwaway); raw tables in `spikes/ground-inputs/results/raw/`.
 
-Status: open (round 1 of 2 days, 2026-12-07). Done: the inventory and the shift on the bench's alpine region. Open: `lod-step` (E1 PR 1 not merged at 2026-12-07 22:00), the bleed (E5's reader), the option package.
+Status: open (2026-12-08: the lod-step run is done). Done: the inventory, the shift on the bench's alpine region and on lod-step. Open: the bleed on real data (E5's reader), the option package.
 
 ## 1. Inventory: every ground input and its sampling scale
 
@@ -103,6 +103,24 @@ So no read form of a stored 814 m or 102 m channel makes a sharp edge: the bleed
 
   The slope is nearly level-stable (p50 +2 degrees, p99 +7 degrees from 306 m to 4.8 m), but only because nothing steeper than about 36 degrees exists at any spacing: the bake's thermal rule caps the slope at the 102 m grid and the detail below it adds no cliff (no cell above 45 degrees in 2.8 million at 4.8 m). A slope-driven rock rule (`rock_w` from `cs`, full rock only above 36.9 degrees, none under 56.6 degrees: `snow_cos_none` 0.55 and `snow_cos_full` 0.80 of the albedo table, `AlbedoParams::EARTH`) therefore never sees a wall, and a 100 m slope cannot see cliffs by construction: cliffs need another input (the cliff layer, the owner's 2026-11-01 ruling), not a finer slope read. One window of one region: the bench's other regions are lowland.
 - Lithology (GEN-116, S-Erosion-8 E1): analytic, never stored, keyed by `LITHOLOGY_VERSION`; hardness from the class source's plate-history terms on a lattice of the class lattice's geometry plus a 4-octave noise at frequency 6, strata bands 30 to 170 m thick tilted and folded by a smooth offset of the height, K continuous in the height. It is not in the tile pack today (the component table of the epic notes 'lithology absent'). Scale: horizontal, the province lattice (the class lattice's cells) and the noise (a few hundred km down to a few km); vertical, 30 to 170 m. A read at tile pack or in the fragment stage is level-stable only if it uses the same function, the same version and the bake's K preset (`ROCK_K_SCALE` 1.16 included) and is evaluated at the fragment's own height; a tile-pack read at the texel's height would move the band edges (30 m bands) with the level. Oracle: the f64 function at a direction and height equals the packed or shader value within one code.
+
+## 6. The material bench's `lod-step` (E1 PR 1, #1906; `raw/lodstep/`)
+
+Tool: `crates/app/examples/ground_inputs_lodstep.rs` on `spike/ground-inputs` at be7f7b192, CPU only, no GPU: the ramp (35N, 100E, 4,800 m over 40 km northward) under the bench's own climate (`MaterialBench::climate` = `height_climate` over its heights, a 9 x 9 block per tile), truth = `temperature_c` at the exact bench height. Window 50 km by 30 km, a point every 100 m (150,801 points, truth -21.0 to 10.6 C); the points within 2.5 K of -4.5 C (the middle of the snow ramp) with |grad| >= 0.0001 K/m (12,943; gradient 0.00118 K/m at p50, p75 and p95). Levels 8 to 17 (texel 4,033 m to 8 m).
+
+| Pair (texel m) | shift p50 / p95 / max (m) | steepest quarter p95 (m) |
+|---|---|---|
+| 8-9 (4033 -> 2013) | 10.3 / 66.6 / 352 | 70.8 |
+| 9-10 (2013 -> 1006) | 1.9 / 18.9 / 105 | 19.3 |
+| 10-11 (1006 -> 503) | 0.8 / 2.2 / 18 | 1.6 |
+| 11-12 (503 -> 252) | 0.4 / 1.3 / 8.3 | 1.4 |
+| 12 to 17 (252 m and finer) | 0.1 to 0.5 / 1.0 to 1.5 / 1.6 to 2.0 | 1.1 to 1.6 |
+
+Against the truth: 13.7 / 87.3 / 424 m at level 8, 2.9 / 19.0 / 114 m at level 9, 0.9 / 2.3 / 25 m at level 10, and 1.3 m at p95 or less from level 11 (503 m).
+
+Reading:
+- The fixture's temperature field is smooth: the height is a smoothstep ramp of 40 km, so T is nearly linear (a constant gradient of 0.00118 K/m) and a bilinear block reproduces it within a few metres from a 1 km texel down. The shift per level pair (p95 67, 19 and 2 m for texels above 1 km) is 20 to 200 times smaller than on the alpine region's product-form read (1,432, 822 and 434 m at similar texels): the fixture is the best case, because it has no lapse edge whose width is under the texel. A seam test on lod-step therefore cannot show the climate's share of an LOD seam at the near levels (under 3 m at p95 for texels of 503 m and finer) and, if it finds a seam there, the cause is not the climate block (E3's attribution: the shader's normal, footprint or edge texels).
+- What the fixture cannot show: a snowline on terrain whose lapse changes inside one texel (a ridge crest, a cliff foot). For the O2 requirement the bound has to be set on a field with such an edge: a second ramp profile in the bench (a knee of 100 to 300 m width over the snow band), since the alpine bench's own climate is the coarse staircase of section 2. Proposal for E1 PR 2 and D3: a lod-step variant whose ramp has such a knee, so the climate test has a case that fails today's block.
 
 ## Visuals
 
