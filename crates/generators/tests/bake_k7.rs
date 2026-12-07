@@ -906,6 +906,14 @@ fn a_floor_binds_only_where_k7s_result_is_under_it_and_no_floor_or_a_low_floor_i
         }
     }
     assert!(kept > 0 && raised > 40, "the river crosses the floored column ({kept} cells kept) and the rest binds ({raised})");
+    // GEN-219: K7 reports the core cells it holds fixed (the channel cells), ascending, and no floor-raised cell is one of them
+    assert!(
+        !rc.channel.is_empty() && rc.channel.windows(2).all(|w| w[0] < w[1]),
+        "the channel cells of the core, ascending: {}",
+        rc.channel.len()
+    );
+    assert!(rc.raised.iter().all(|(p, _)| rc.channel.binary_search(p).is_err()), "a floor never raises a channel cell");
+    assert!(pc.channel.len() == rc.channel.len(), "the floors fix nothing");
     // a pure function of the cell: another tiling reads the same rule (K7's result there, the floor where it binds)
     let gb = TileGrid { tile: 64, ..g };
     let tid = TileId { face: id().face, ti: 2, tj: 3 };

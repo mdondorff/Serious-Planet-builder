@@ -372,8 +372,11 @@ pub fn commit_holes(
             base(g.direction(face, gi, gj)) > sea
         })
         .collect();
-    let spill: Vec<(u64, (i64, i64))> =
-        table.iter().filter(|l| l.overflows).map(|l| (l.id, ((l.spill_id & 0xffff_ffff) as i64, (l.spill_id >> 32) as i64))).collect();
+    let spill: Vec<(u64, (i64, i64))> = table
+        .iter()
+        .filter(|l| l.overflows)
+        .map(|l| (l.id, planet_generators::bake::lakes::spill_cell(l.spill_id, g.cells as i64 / ratio)))
+        .collect();
     let grid = HoleGrid {
         land: &land,
         spill: &spill,
@@ -386,5 +389,5 @@ pub fn commit_holes(
         origin: (i64::from(ti0) * t as i64, i64::from(tj0) * t as i64),
         reach: lakes.l_spec().grid.halo.min(HOLE_REACH_CELLS),
     };
-    Ok(lake_holes(&grid, &rim_lakes(&table)))
+    Ok(lake_holes(&grid, &rim_lakes(&table, g.cells as i64 / ratio)))
 }

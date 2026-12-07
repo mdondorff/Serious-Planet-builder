@@ -47,15 +47,15 @@ pub struct RimLake {
     pub spill: Option<(i64, i64)>,
 }
 
-/// The rim lakes of a basin table: the spill H1 cell is read from the global cell id (row in the high half, column in the low half) of a lake that overflows only. That is the id of the plane grid of a region
-/// bake (`Grid::with_origin`, the face's own H1 coordinates); a compact cube grid files another id and is not read here.
-pub fn rim_lakes(lakes: &[Lake]) -> Vec<RimLake> {
+/// The rim lakes of a basin table: the spill H1 cell is read from the global cell id of a lake that overflows only (column in the low half, row in the high half modulo `h1_cells`, the H1 cells of a face's
+/// edge: [`planet_generators::bake::lakes::spill_cell`], the plane grid of a region bake and the compact cube grid alike).
+pub fn rim_lakes(lakes: &[Lake], h1_cells: i64) -> Vec<RimLake> {
     lakes
         .iter()
         .map(|l| RimLake {
             id: l.id,
             level_m: l.level_m,
-            spill: l.overflows.then_some(((l.spill_id & 0xffff_ffff) as i64, (l.spill_id >> 32) as i64)),
+            spill: l.overflows.then_some(planet_generators::bake::lakes::spill_cell(l.spill_id, h1_cells)),
         })
         .collect()
 }
@@ -368,7 +368,7 @@ pub fn commit_rims(
         Some(ChannelReach::new(&channels, &lakes.l_spec().k7.width, g.dx()))
     };
     let on = |x: i64, y: i64| reach.as_ref().is_some_and(|r| r.near(x as f64, y as f64));
-    let mut report = lake_rims_with(&grid, &rim_lakes(&table), RIM_EPSILON_M, Some(&on));
+    let mut report = lake_rims_with(&grid, &rim_lakes(&table, g.cells as i64 / ratio), RIM_EPSILON_M, Some(&on));
     report.flat_bowl_cells = flat_bowl_cells;
     Ok(report)
 }

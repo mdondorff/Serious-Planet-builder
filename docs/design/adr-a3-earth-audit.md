@@ -48,7 +48,7 @@ Other older ADRs whose file `Status:` notes a later amendment omitted in `docs/a
 | §3.1 (`C(d)`), §12.1 | Unpinned analytic fine-detail octaves | `ADR 0122` / `GEN-187` pins fine detail to 0 at stored sample centres (and river cells) | Recorded in `ADR 0122`; add A3 §14 row |
 | §3.1, §5.3, §5.5 (`Lakes`) | Steady-state baked water mask; no live lake flood | `O5` landed `FLAG_BOWL` (`GEN-167`, `l_writer.rs:535`), runtime `flood_edited` (`GEN-204`, `worldfield.rs:863`), and lake frustum keep (`ADR 0134`, `REND-071`) | Landed (`O5`, `ADR 0134`); bowl holes active in `S-Erosion-8 E4` (`O6`) |
 | §3.3 (`K7` burn-in) | Channel burn-in `w = a Q_w^b` + breach | Bypassed when `--rivers off` (`ADR 0132`, `region_bake.rs:321`); `GEN-206` (`l_writer.rs:479,514`) adds post-K7 lake rim floor `level + 0.376 m` | Recorded in `ADR 0132` / `GEN-206`; add A3 §14 row |
-| §4.1 & §6.7 (`K7` tiling) | `GEN-101` `3,072 x 3,072` tile, `128`-cell halo | `RegionLayout::PRODUCTION` (`regions_file.rs:51-52`) uses **`tile: 768, halo: 64`** (`128` tiles/edge, `margin: 200`, `rounds: 4`) | Open spec/A3 reconciliation (`GEN-101` vs `RegionLayout::PRODUCTION`) |
+| §4.1 & §6.7 (`K7` tiling) | `GEN-101` `3,072 x 3,072` tile, `128`-cell halo | `RegionLayout::PRODUCTION` (`regions_file.rs:51-52`) uses **`tile: 768, halo: 64`** (`128` tiles/edge, `margin: 200`, `rounds: 4`) | Recorded in `GEN-101` (`S-Erosion-9` `S1`: the spec states the layout's tile and halo) |
 | §4.2 & §6.1 (`Region scope`) | Whole connected landmass across cube faces | Single-face boxes (`FACE_EDGE_CELLS = 4`, `window_cut: true`, `region_bake.rs:140,240`) | Recorded in `ADR 0132` point 5; face edges parked (`REND-063`) |
 | §6.5–6.6 (`Memory` & `Re-solve`) | Compact resident route; catchment memo for L2 | Partitioned rounds (`REGION_TILE = 256`, `RoundCache::without_memory()`, `region_bake.rs:249-252`, `GEN-192`) | Open drift: L2 / edit re-solve deferred to `O8` (`ADR 0129` point 4) |
 | §7.1–7.4 (`Below-erosion edits`) | Automatic catchment L2 re-bake & swap | `WorldTerrain::set_definition` swaps definition + `refresh_flood()` only (`worldfield.rs:746-753`) | Open drift: deferred to `O8` |
@@ -88,6 +88,7 @@ Category per `ADR 0108` Decision 4: `Earth state`, `calibration`, `class thresho
 | `bake/channel_graph.rs:19,21,23` | `Q_CODE_MIN`, `Q_CODE_MAX`, `BED_STEP_M` | `1.0e-4` m³/s, `1.0e7` m³/s, `0.5` m | `calibration` (format bounds) | `hydrology` |
 | `bake/build.rs:30,54,59-62,172,291` | `YEAR_S`, `PlanParams::base` (`rounds: 4`, `epsilon: 1e-3`, `sea_level: 0.0`) | `31_557_600.0` s, `0.0` m | `Earth state` / `calibration` | `body` / `erosion` / `hydrology` |
 | `lake_flood.rs:18` | `TOUCH_EPSILON_M` | `0.01` m | `calibration` | `hydrology` |
+| `global.rs:1131,1133` | `EARTH_C1_CAP_FULL_BELOW_M`, `EARTH_C1_CAP_NONE_ABOVE_M` (`GEN-215`, `S-Erosion-9` `E1`) | `100.0` m, `400.0` m above the datum (the heights between which the C1 read's tangent cap fades out) | `Earth state` / `calibration` | `classes` (relief scale) |
 
 ### 4.3 `BasePreset` Lifting Readiness Summary (`docs/parking.md:69-70`)
 | Module Group | Existing Parameter Structs (Wire to `WorldDefinition`) | Remaining Module Consts / Inline Literals to Lift |

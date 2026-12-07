@@ -98,4 +98,6 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 ## From the owner's S-Region-Authoring smoke and its external review (2026-11-28)
 - Sites tab layout: the panel gets cluttered with regions beside bookmarks; a UX sprint, not a fix now (owner, 2026-11-28).
 - Cube face edges: regions at or across a face edge stay refused and untested (REND-063, out of the sprint's scope; owner, 2026-11-28).
-- Disk: the 42.1 GB of river-graph `*graph*.txt` in `tmp/g1*`, `tmp/g2*` stay (DEC-62); compress or delete them if C: drops below 80 GB free (review F6).
+
+## Render look, after O8 (ground-textures epic or the post-O8 look phase)
+- Water waves without a lattice (owner, 2026-12-07; look item #3's deep-water grid): ATMO-013's four fixed plane waves (60 / 37.2 / 22.8 / 13.8 m, fixed directions) cross into a regular lattice of about 35 m (explorer, `lanes/digest/look-S-Erosion-8-E1/item3-water-grid.md`). When built: A and B together, irregular wavelength ratios and directions plus more small waves, and a slow non-periodic spatial modulation so crests do not stripe across multi-km lakes; changes ATMO-013's numbers; golden and look review after. Pure runtime shading, outside S-Erosion-9's bake scope.
