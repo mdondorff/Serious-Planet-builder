@@ -26,6 +26,7 @@ A filter before the owner's look, not a gate. It catches what the owner has alre
 - Desired looks come from authored drivers, not from switching drivers off (owner, 2026-12-05).
 - Rivers-on views are not judged (deprecated switch; owner, 2026-12-02).
 - Popping water or terrain between LOD levels during a flight is a fault even when each settled still is right (owner flights, 2026-12-04).
+- Valley floors keep relief: a floor filled flat between ridges is a fault even when no cell is exactly flat; a 0.1 m flatness count does not see it, compare the floor's 9 x 9 and 3 km relief with the reference (owner, 2026-12-07; alpine oblique30 left band, S-Erosion-9 E1).
 
 **5. Report** `look-review.md` beside the sheets (at most 2 KB) and a line in the lane's outbox:
 | # | Pose | Box | Canon line | Mechanism (or unknown) | On the reference? | Crop |

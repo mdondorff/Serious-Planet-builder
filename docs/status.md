@@ -3,24 +3,22 @@
 Forward state only (owner, 2026-10-16): open owner items, the current queue's open items, the current unanswered stop report, tracked items and quarantines. History goes to the log (`cargo xtask log`). When a change is archived the coder deletes its queue item's text (the log line is the record); when the architect answers a stop report it deletes it. A Tracked entry has at most 3 lines; a finished one is deleted (ADR 0075). Cap: 15 KB. Earlier states: git history (the M4 and M6 snapshots were deleted in #1683, owner, 2026-11-27). M8 closed 2026-10-30: `docs/archive/M8/M8-report.md`. New requirement IDs, ADR and SPIKE numbers are reserved through the lead (ADR 0120).
 
 ## Waiting for the owner
-- **Your flight on the fly1126 stores** (optional; lanes digest `flight-playbook-fly1126-2026-11-27.md`; stores and stills in `C:/DEV/SeriousPlanetData/flights/fly1126/`).
+- **S-GroundTex-1 draft** (`docs/milestones/S-GroundTex-1.md`, from the design partner's candidate): your review, gates and `decision: open S-GroundTex-1`.
 - **A new global store for the default world, seed 14**: every store on disk is refused by its keys; E1 ran on the in-memory production base (VIEW-069). Its format waits for ADR 0117, which is still proposed.
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-07)
-S-Erosion-8 closed 2026-12-06 (owner; `docs/archive/S-Erosion-8/`). S-Erosion-9 open (owner, 2026-12-06): `docs/milestones/S-Erosion-9.md`. Merge order (owner, 2026-12-07): E3 #1891, then E2 #1888 rebased and re-benched, then E5 #1885.
+S-Erosion-9 closed 2026-12-07 (owner; `docs/archive/S-Erosion-9/`, the report there). Next: the ground-textures epic (`docs/epics/ground-textures.md`); its first sprint is a draft. Lanes idle until it opens.
 
-| Exit | Step | Lane |
-|---|---|---|
-| E1 | done (#1887) | explorer |
-| E3 | #1891: CI, then merge | crusader |
-| E2 | #1888: rebase on E3, re-bake the four-region bench (taper 40), D2 and the 814 m read at the hills slit, merge | explorer after E3 |
-| E5 | #1885 (ADR 0136 accepted, owner 2026-12-07): rebase, status lines, archive, merge; then side track S3, the alpine halo re-measure on the combined E1+E2+E3 bench (perf window from the lead) | crusader after E2 |
-| E4 | parked (`docs/milestones/S-Erosion-9/E4-record.md`) | spikes |
+## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
+O8 returns as the integration gate before ground-textures O5. No erosion, lake or halo polish before then. Its entry list:
+- the planet stitch GEN-218 (beds, pockets, effective levels, drains across commit edges; ADR 0136 point 7; TEST-208); ADR 0117 (`schema_version = 3`); ADR 0110-0115's production sign-off;
+- the LOD-aware halo (S-Erosion-8 E5; S-Erosion-9 S3: 2.4x the plain read against 1.5x), measured in O8's flight first;
+- lake and bowl residuals: lake 4653's dry H1 square, sq-1599's same-level lake boundary (Tracked look items 4, 5), the alpine flat-basin and GEN-213 fill-plane check;
+- K5 and K7 rib follow-ups (S-Erosion-9 E4 record: K5's 814 m family, a receiver-free K7 incision) and any kind-21 channel-range change ground-textures O1-O4 finds.
 
 ## Tracked
-- **Bed, pocket and level stitch across commit edges before any planet bake** (crusader E5, owner 2026-12-06 and 12-07; GEN-218, TEST-208, ADR 0136 point 7; covers GEN-219's limit: an inland depression under the sea cut by an edge reads as sea): beds, pockets, effective levels and drains stop at a commit's edge.
 - **Region bake's BUDG requirement** (ADR 0136 point 6): bytes a cell, tile ceiling and the refusal of a set over the allowance; before the next region-size decision and any planet bake.
 - **E1's residual streaming lag** (owner, 2026-12-05): ready-to-stable +14 s at the owner's pose against +5 s before #1822; addressed before O8's 20-minute flight (S-Erosion-8 E5, target <= +7.5 s).
 - **Near-limit `planet-cache` `class_source_store::the_class_source_is_part_of_every_key_and_the_legacy_keys_are_untouched`** (2026-12-03, crusader E5 prepush): 180 s kill under other lanes' load, 82.6 s alone. Each further hit adds to the count, no limit change.
