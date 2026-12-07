@@ -3,13 +3,20 @@
 Forward state only (owner, 2026-10-16): open owner items, the current queue's open items, the current unanswered stop report, tracked items and quarantines. History goes to the log (`cargo xtask log`). When a change is archived the coder deletes its queue item's text (the log line is the record); when the architect answers a stop report it deletes it. A Tracked entry has at most 3 lines; a finished one is deleted (ADR 0075). Cap: 15 KB. Earlier states: git history (the M4 and M6 snapshots were deleted in #1683, owner, 2026-11-27). M8 closed 2026-10-30: `docs/archive/M8/M8-report.md`. New requirement IDs, ADR and SPIKE numbers are reserved through the lead (ADR 0120).
 
 ## Waiting for the owner
-- **S-GroundTex-1 draft** (`docs/milestones/S-GroundTex-1.md`, from the design partner's candidate): your review, gates and `decision: open S-GroundTex-1`.
 - **A new global store for the default world, seed 14**: every store on disk is refused by its keys; E1 ran on the in-memory production base (VIEW-069). Its format waits for ADR 0117, which is still proposed.
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-07)
-S-Erosion-9 closed 2026-12-07 (owner; `docs/archive/S-Erosion-9/`, the report there). Next: the ground-textures epic (`docs/epics/ground-textures.md`); its first sprint is a draft. Lanes idle until it opens.
+S-Erosion-9 closed 2026-12-07 (owner; `docs/archive/S-Erosion-9/`, the report there). S-GroundTex-1 open (owner, 2026-12-07); bench `worlds/s9-bench-c1`.
+
+| Exit | Step | Lane |
+|---|---|---|
+| E1 | PR 1 (bench, `lod-step`, poses) by 2026-12-09; PR 2 oracles and endpoint views | explorer |
+| E5 | the kind 21 reader (STRM-075), VIEW-066 lifted | crusader |
+| E2 | the baseline in one perf window | crusader after E5 |
+| E3 | the LOD seam's cause (research) | explorer after E1 PR 1 |
+| E4 | inputs at fixed scales and the kind 21 bleed (research) | spikes |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 returns as the integration gate before ground-textures O5. No erosion, lake or halo polish before then. Its entry list:
@@ -29,8 +36,8 @@ O8 returns as the integration gate before ground-textures O5. No erosion, lake o
 - **Sea not meeting the coast; a coastal fade at river mouths** (owner, 2026-11-15; seen on a flight about 2026-11-13, not reported then): the sea did not start where the terrain ended. Candidate cause: the runtime fades the erosion change toward 0 within 3 m above sea level (`COAST_FADE_M`, `erosion_layer.rs`), so the drawn coast and river mouths differ from the store (adversarial review F3). Owner re-tests on a flight; the fade is decided with the next river or coast work (D-2 is parked, ADR 0129).
 - **Runtime read of L flattens trenches** (quarantine, lead 2026-11-15): up to 2.9 m from the bake between centres near channels (G-SURF-I, review F3); fix at the source, the runtime read (GEN-188); owner decides the look. Quarantined: `bake_k7::the_runtime_surface_is_the_bake_surface_at_the_centres_and_within_a_step_at_the_lattice_nodes`, assertions unchanged.
 - **River at a cube face edge** (REND-059, 2026-11-12): the store holds a segment crossing a face edge as two runs with a gap of about the H1 ratio in cells (a dry notch); the burn has the same dam, so drawn river and burned trench agree; the charts shear (x1.22 mid-edge, x1.41 at the corner). Fix (B): overlapping runs read by drawing and burn, width in metres through each face's metric: a store format change for the owner, with the face-seam work before the planet bake (REND-063 reserved).
-- **Rock K residual** (#1216, seed 14 face 2): mountain 3 km relief p50 483 against 534 m (the band edge is 2/3 of it), elevation p50 +170-225 m from the K spread (f/(1+f) is concave), not the K mean; tune in the preview round. The carve adds about 1.55 GB at 12,288 cells: measure the peak against 8 GB (CON-21) on the next pass-1 run.
-- **CI flake `gpu_stream_perf` lit-scene smoke** (2026-11-10): 240 s limit hit on Windows WARP C 6 times (11-06 to 11-17; the 5th at 254 s on #1472, the 6th at 258 s on #1582), each further one adds to the count, no limit change; times 130-240 s since the step at a600c56b (ground-detail-patch): slowness fits. TEST-106 adds times and phase marks: read them next time.
+- **Rock K residual** (#1216, seed 14 face 2): mountain 3 km relief p50 483 against 534 m, elevation p50 +170-225 m from the K spread, not the K mean; tune in a preview round. The carve's 1.55 GB at 12,288 cells: measure the peak against 8 GB (CON-21) on the next pass-1 run.
+- **CI flake `gpu_stream_perf` lit-scene smoke** (2026-11-10): the 240 s limit hit on Windows WARP C 6 times (last 258 s, #1582); each further one adds to the count, no limit change. Times 130-240 s since a600c56b (ground-detail-patch); TEST-106's phase marks are read next time.
 - **Flake: a 0xc0000005 abort in `planet tests::the_erosion_options_are_viewer_options...`** (2026-11-26, crusader #1667's runs): seen once; it passed in every other run. On a recurrence, keep the full output.
 - **Look item: piedmont stepped white shore** (S-Erosion-8 E1 look-review row 3; owner 2026-12-06: tracked): the foam band steps with the surface (K7's ribs; S-Erosion-9 E4 parked, its record). The deep-water grid (ATMO-013's waves) is parked after O8 (`docs/parking.md`).
 - **Look items from S-Erosion-9's look-reviews, older than their rows** (lanes digest `look-S-Erosion-9-*`): (1) seabed colour on an inland bowl 0.6-3.4 m above the sea, no water (alpine lake 40); (2) straight-edged colour blocks (alpine oblique30; a 3 km straight sand edge at coast lake 26); (3) stair steps along a shadow edge (deepest-low2), unknown; (4) a dry H1 square inside lake 4653's bowl (the zone-square bowl, `lake_bowl_beds`); (5) stored-wet cells drawn as ground where two same-level lakes meet (sq-1599; REND-072's one body per plan tile, not run).
