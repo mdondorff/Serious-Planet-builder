@@ -5,7 +5,7 @@
 //! - A tile's record is decoded once while it stays in a byte-bounded least-recently-used cache; workers asking for one tile together decode it once. A record the commit names but the store lacks, a damaged one and one under another key
 //!   are errors naming the tile and the commit; a tile the commit names no channels for gives none.
 //! - Every value is read bilinearly in its plane's own grid on the point's own face (the deposit and the fill on the local cells, the area and the moisture on the regional cells), the four cells clamped to the face: no cross-fade
-//!   across a cube edge. At a cell centre the value is the decoded code. A cell whose tile has no channels takes the nearest present cell of the four; a read whose four cells are all absent gives none.
+//!   across a cube edge. At a cell centre the value is the decoded code. A cell whose tile has no channels takes its neighbour's value (the cell beside it, else the one above or below, else the diagonal one; [`read_over`]); a read whose four cells are all absent gives none.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,8 +15,8 @@ use planet_core::cube::direction_to_face;
 use planet_core::{Face, TangentWarp, Vec3};
 use planet_generators::bake::face::fill_m;
 use planet_generators::bake::tile::{depth_m, TileId as PassTile};
-use planet_generators::channels::{ChannelSource, PASS1_CELL_M2};
-use planet_generators::drivers::TILE_CHANNELS_VERSION;
+use planet_generators::channels::{pass1_cell_m2, ChannelSource};
+use planet_generators::drivers::{AREA_CODE_LOG2_ZERO, AREA_CODE_STEPS_PER_OCTAVE, TILE_CHANNELS_VERSION};
 use planet_generators::erosion_layer::LayerSource;
 
 use crate::global_store::GlobalWorld;
@@ -28,6 +28,9 @@ use crate::tile_channels::{read_tile_channels, TileChannels};
 
 /// The default bound of the decoded tiles in bytes (64 MiB, as the river reader's).
 pub const DEFAULT_CHANNEL_CACHE_BYTES: usize = 64 << 20;
+
+/// Version of the read rule (bilinear per plane, the snap, the neighbour rule of an absent tile): part of the identity, so a change of the rule changes the keys of the tiles that read it (CON-29).
+pub const CHANNEL_READ_VERSION: u32 = 1;
 
 /// Fractions within this many plane cells of a whole cell are read as the cell (a direction made from a cell's indices is its centre).
 const SNAP: f64 = 1e-6;
@@ -43,9 +46,9 @@ pub fn names_channels(commit: &Commit) -> Result<(), String> {
     Ok(())
 }
 
-/// What one read asks of a cell.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Plane {
+/// What one read asks of a cell: the plane it reads.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Plane {
     Deposit,
     Fill,
     Area,
@@ -191,72 +194,107 @@ impl CommitChannels {
             Plane::Moisture => f64::from(c.moisture[regional]),
             Plane::Erosion => {
                 // The layer's cell is the stored change plus the fill (STRM-089): `change + pit` of `erosion_depth_m`.
-                let core = self.layer.tile(face, ti, tj)?.map_or(0.0, |t| f64::from(t.cell(i, j)));
+                let core = self.layer.tile(face, ti, tj).map_err(|e| self.what(e))?.map_or(0.0, |t| f64::from(t.cell(i, j)));
                 (f64::from(depth_m(c.deposit[local])) - core).max(0.0)
             }
         }))
     }
+}
 
-    /// The bilinear read of a plane at `d` (see the module's note).
-    fn read(&self, d: Vec3, plane: Plane) -> Result<Option<f64>, String> {
-        let g = &self.spec.grid;
-        let m = g.cells / plane.scale();
-        let (face, s, t) = direction_to_face(&TangentWarp, d);
-        let top = (m - 1) as f64;
-        let snap = |x: f64| {
-            let r = x.round();
-            if (x - r).abs() < SNAP {
-                r
-            } else {
-                x
-            }
-        };
-        let (x, y) = (snap(((s + 1.0) * 0.5 * m as f64 - 0.5).clamp(0.0, top)), snap(((t + 1.0) * 0.5 * m as f64 - 0.5).clamp(0.0, top)));
-        let (i, j) = ((x as usize).min(m - 2), (y as usize).min(m - 2));
-        let (fx, fy) = (x - i as f64, y - j as f64);
-        let w = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
-        let mut v = [None; 4];
-        for (k, slot) in v.iter_mut().enumerate() {
-            // A cell of weight 0 is not read: a tile the commit names none for beside the cell does not matter then.
-            if w[k] > 0.0 {
-                *slot = self.cell(face, plane, i + (k & 1), j + (k >> 1))?;
-            }
-        }
-        // A weighted cell of a tile with no channels takes the nearest present cell (the heaviest of the four).
-        let present: Vec<usize> = (0..4).filter(|&k| v[k].is_some()).collect();
-        let Some(&best) = present.iter().max_by(|&&a, &&b| w[a].total_cmp(&w[b])) else { return Ok(None) };
-        let mut sum = 0.0;
-        for k in 0..4 {
-            if w[k] > 0.0 {
-                sum += w[k] * v[k].unwrap_or_else(|| v[best].expect("a present cell"));
-            }
-        }
-        Ok(Some(sum))
+/// The bilinear read of a plane at `d` over the commits of `readers` (one commit, or the regions of one world: a cell is taken from the reader that holds its tile, so a read between two commits mixes both).
+/// The four cells are those of the point's own face, clamped to it. A cell whose tile no reader has channels for takes its neighbour's value: the cell beside it in the row, else the one above or below, else the
+/// diagonal one (a rule on presence only, so the read stays continuous across the edge of a tile without channels). A read whose four cells are all absent gives none.
+pub fn read_over(readers: &[&CommitChannels], d: Vec3, plane: Plane) -> Result<Option<f64>, String> {
+    let Some(first) = readers.first() else { return Ok(None) };
+    if !(d.x.is_finite() && d.y.is_finite() && d.z.is_finite()) || d.dot(d) == 0.0 {
+        return Err(format!("direction {d:?} is not a direction"));
     }
+    let g = &first.spec.grid;
+    let m = g.cells / plane.scale();
+    let (face, s, t) = direction_to_face(&TangentWarp, d);
+    let top = (m - 1) as f64;
+    let snap = |x: f64| {
+        let r = x.round();
+        if (x - r).abs() < SNAP {
+            r
+        } else {
+            x
+        }
+    };
+    let (x, y) = (snap(((s + 1.0) * 0.5 * m as f64 - 0.5).clamp(0.0, top)), snap(((t + 1.0) * 0.5 * m as f64 - 0.5).clamp(0.0, top)));
+    let (i, j) = ((x as usize).min(m - 2), (y as usize).min(m - 2));
+    let (fx, fy) = (x - i as f64, y - j as f64);
+    let w = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
+    // `read[k]` is None until cell k is asked for; a cell of weight 0 is asked for only as a neighbour of an absent one.
+    let mut read: [Option<Option<f64>>; 4] = [None; 4];
+    let mut cell = |k: usize| -> Result<Option<f64>, String> {
+        if let Some(v) = read[k] {
+            return Ok(v);
+        }
+        let mut found = None;
+        for r in readers {
+            if let Some(v) = r.cell(face, plane, i + (k & 1), j + (k >> 1))? {
+                found = Some(v);
+                break;
+            }
+        }
+        read[k] = Some(found);
+        Ok(found)
+    };
+    let mut sum = 0.0;
+    for k in 0..4 {
+        if w[k] > 0.0 {
+            let v = match cell(k)? {
+                Some(v) => v,
+                None => match [k ^ 1, k ^ 2, k ^ 3].into_iter().find_map(|n| cell(n).transpose()) {
+                    Some(v) => v?,
+                    None => return Ok(None),
+                },
+            };
+            sum += w[k] * v;
+        }
+    }
+    Ok(Some(sum))
+}
+
+/// A plane's read over `readers` in the unit of [`ChannelSource`]: the area as log2 of pass 1's cells, the moisture as a unit, the depths in metres (see [`read_over`]).
+pub fn channel_over(readers: &[&CommitChannels], d: Vec3, plane: Plane) -> Result<Option<f32>, String> {
+    let Some(first) = readers.first() else { return Ok(None) };
+    Ok(read_over(readers, d, plane)?.map(|v| match plane {
+        Plane::Area => {
+            let g = &first.spec.grid;
+            let cell_m2 = pass1_cell_m2(g.radius_m, g.cells / LOCAL_PER_REGIONAL);
+            (v / AREA_CODE_STEPS_PER_OCTAVE + AREA_CODE_LOG2_ZERO - libm::log2(cell_m2)) as f32
+        }
+        Plane::Moisture => (v / 255.0) as f32,
+        Plane::Deposit | Plane::Fill | Plane::Erosion => v as f32,
+    }))
 }
 
 impl ChannelSource for CommitChannels {
     fn identity(&self) -> u64 {
-        planet_core::hash::mix64(self.commit.id ^ (u64::from(TILE_CHANNELS_VERSION) << 32) ^ LOCAL_PER_REGIONAL as u64)
+        planet_core::hash::mix64(
+            self.commit.id ^ (u64::from(TILE_CHANNELS_VERSION) << 32) ^ (u64::from(CHANNEL_READ_VERSION) << 16) ^ LOCAL_PER_REGIONAL as u64,
+        )
     }
 
     fn area_log2_cells(&self, d: Vec3) -> Result<Option<f32>, String> {
-        Ok(self.read(d, Plane::Area)?.map(|code| (code / 6.0 + 10.0 - libm::log2(PASS1_CELL_M2)) as f32))
+        channel_over(&[self], d, Plane::Area)
     }
 
     fn moisture(&self, d: Vec3) -> Result<Option<f32>, String> {
-        Ok(self.read(d, Plane::Moisture)?.map(|code| (code / 255.0) as f32))
+        channel_over(&[self], d, Plane::Moisture)
     }
 
     fn deposited_depth_m(&self, d: Vec3) -> Result<Option<f32>, String> {
-        Ok(self.read(d, Plane::Deposit)?.map(|m| m as f32))
+        channel_over(&[self], d, Plane::Deposit)
     }
 
     fn fill_depth_m(&self, d: Vec3) -> Result<Option<f32>, String> {
-        Ok(self.read(d, Plane::Fill)?.map(|m| m as f32))
+        channel_over(&[self], d, Plane::Fill)
     }
 
     fn erosion_depth_m(&self, d: Vec3) -> Result<Option<f32>, String> {
-        Ok(self.read(d, Plane::Erosion)?.map(|m| m as f32))
+        channel_over(&[self], d, Plane::Erosion)
     }
 }

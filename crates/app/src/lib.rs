@@ -2017,7 +2017,7 @@ mod tests {
         // The options mean nothing without --erosion on, and only the viewer draws the layer.
         let e = run_str(&["editor", "--no-window", "--erosion-store", "d"]).unwrap_err();
         assert!(e.contains("--erosion-store only applies with --erosion on"), "{e}");
-        // The channels are read from the erosion layer's store: `--channels on` needs `--erosion on`, takes on or off, and is off by default (VIEW-066).
+        // `--channels on` needs a commit to read (`--erosion on`, `--commit` or `--regions`), takes on or off, and is off by default (VIEW-066).
         let e = run_str(&["editor", "--no-window", "--channels", "on"]).unwrap_err();
         assert!(e.contains("--channels on only applies with --erosion on"), "{e}");
         let e = run_str(&["editor", "--no-window", "--erosion", "on", "--channels", "maybe"]).unwrap_err();
@@ -2035,7 +2035,7 @@ mod tests {
 
     // spec: STRM-083, STRM-086, VIEW-064, VIEW-066
     #[test]
-    fn the_erosion_layer_of_a_commit_of_the_new_chain_is_read_through_its_commit_and_refuses_the_old_channels() {
+    fn the_erosion_layer_of_a_commit_of_the_new_chain_is_read_through_its_commit_and_refuses_channels_it_does_not_name() {
         use planet_cache::global_store::GlobalWorld;
         use planet_cache::l_writer::{bake_l, ChannelFeed, LBake};
         use planet_cache::layer_l::LTileSpec;
@@ -2095,7 +2095,7 @@ mod tests {
         let options = |channels: bool| worldfield::ErosionOptions { layer_dir: Some(dir.clone()), unchecked: true, channels };
         let open = || worldfield::WorldTerrain::open_store(def(), std::path::Path::new(&store), 8).unwrap();
         let e = open().with_erosion(&options(true)).err().unwrap();
-        assert!(e.contains("holds a commit of the new chain") && e.contains("--channels off") && e.contains("lcommit"), "{e}");
+        assert!(e.contains("--channels on") && e.contains("names no channels") && e.contains("lcommit"), "{e}");
         let on = open().with_erosion(&options(false)).unwrap();
         assert!(on.erosion_note().contains(&format!("commit {:016x}", commit.id)), "{}", on.erosion_note());
         // A commit with no channel graph has no river source, and the note says so (STRM-086).
@@ -2507,6 +2507,44 @@ mod tests {
             }
         }
         assert!(joint.cached() <= 3, "one cache of the budget for both regions");
+        // spec: VIEW-066, STRM-075, TEST-215: the regions' kind 21 channels read together give each region's value as its commit alone reads it (the erosion depth from the set's layer), nothing between them,
+        // and a refusal names the folder of a commit without channels.
+        {
+            use planet_generators::channels::ChannelSource;
+            let chans = multiregion::MultiChannels::new(&joint, &dirs, 1 << 24).expect("both regions name channels");
+            for (entry, dir) in [(&a, &dirs[0]), (&b, &dirs[1])] {
+                let alone = std::sync::Arc::new(planet_cache::l_layer::CommitLayer::open(dir, stored.clone(), 4).unwrap())
+                    .channels(1 << 24)
+                    .unwrap();
+                for (fx, fy) in [(0.3, 0.4), (1.1, 0.7), (1.7, 1.6)] {
+                    let d = at((f64::from(entry.i0) + fx) * tile, (f64::from(j0) + fy) * tile);
+                    assert_eq!(chans.moisture(d).unwrap(), alone.moisture(d).unwrap(), "{} at ({fx}, {fy}): the moisture", entry.name);
+                    assert_eq!(
+                        chans.area_log2_cells(d).unwrap(),
+                        alone.area_log2_cells(d).unwrap(),
+                        "{} at ({fx}, {fy}): the area",
+                        entry.name
+                    );
+                    assert_eq!(
+                        chans.deposited_depth_m(d).unwrap(),
+                        alone.deposited_depth_m(d).unwrap(),
+                        "{} at ({fx}, {fy}): the deposit",
+                        entry.name
+                    );
+                    assert!(chans.moisture(d).unwrap().is_some(), "{} at ({fx}, {fy}): a region's ground has a moisture", entry.name);
+                }
+            }
+            let outside = at((f64::from(i0) + 2.0) * tile, (f64::from(j0) + 2.5) * tile);
+            assert_eq!(chans.moisture(outside).unwrap(), None, "outside the regions no commit names channels");
+            // The two commits meet at a tile edge: a read across it mixes both (each cell from the commit that holds its tile), it does not step.
+            let edge = (f64::from(i0) + 2.0) * tile;
+            for fy in [0.3, 0.7, 1.4] {
+                let (l, r) = (at(edge - 0.05, (f64::from(j0) + fy) * tile), at(edge + 0.05, (f64::from(j0) + fy) * tile));
+                let (ml, mr) = (chans.moisture(l).unwrap().unwrap(), chans.moisture(r).unwrap().unwrap());
+                assert!((ml - mr).abs() < 0.02, "the moisture across the two commits' edge at {fy}: {ml} against {mr}");
+            }
+            assert_ne!(chans.identity(), 0);
+        }
         // Between the regions' tiles no commit holds the ground: no change.
         let outside = at((f64::from(i0) + 2.0) * tile, (f64::from(j0) + 2.5) * tile);
         assert!(!all.contains(outside) && joint_layer.change_at(outside).unwrap() == 0.0);

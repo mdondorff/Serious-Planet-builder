@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use crate::l_writer::{world, Dir};
+use planet_cache::commit_channels::{channel_over, Plane};
 use planet_cache::l_layer::{l_change_range, CommitLayer};
 use planet_cache::l_writer::Commit;
 use planet_cache::pack::TileStore;
@@ -15,7 +16,8 @@ use planet_core::cube::{face_to_direction, TangentWarp};
 use planet_core::{Face, Vec3};
 use planet_generators::bake::face::fill_m;
 use planet_generators::bake::tile::{depth_m, TileId};
-use planet_generators::channels::{ChannelSource, PASS1_CELL_M2};
+use planet_generators::channels::{pass1_cell_m2, ChannelSource};
+use planet_generators::drivers::encode_unit;
 use planet_generators::erosion_layer::LayerSource;
 
 const R: f64 = 6_371_000.0;
@@ -125,13 +127,18 @@ fn the_reader_gives_the_decoded_stored_codes_at_every_cell_centre_and_the_erosio
         for b in 0..hc {
             for a in 0..hc {
                 let d = regional_centre(&f.commit, id, a, b);
-                let area = f32::from(c.area[b * hc + a]) / 6.0 + 10.0 - (PASS1_CELL_M2 as f32).log2();
+                let area =
+                    (f64::from(c.area[b * hc + a]) / 6.0 + 10.0 - libm::log2(pass1_cell_m2(R, l.grid.cells / LOCAL_PER_REGIONAL))) as f32;
                 let got_area = src.area_log2_cells(d).unwrap().expect("an area");
                 assert!((got_area - area).abs() < 1e-4, "tile {}/{} regional ({a}, {b}): the area {got_area} against {area}", id.ti, id.tj);
                 let got_m = src.moisture(d).unwrap().expect("a moisture");
-                assert!(
-                    (got_m - f32::from(c.moisture[b * hc + a]) / 255.0).abs() < 1e-6,
-                    "tile {}/{} regional ({a}, {b}): the moisture",
+                let code = c.moisture[b * hc + a];
+                assert_eq!(got_m, (f64::from(code) / 255.0) as f32, "tile {}/{} regional ({a}, {b}): the moisture", id.ti, id.tj);
+                // The driver block's own encoding of the read gives the stored code back (the round trip of E5's gate).
+                assert_eq!(
+                    encode_unit(f64::from(got_m)),
+                    code,
+                    "tile {}/{} regional ({a}, {b}): the moisture code after the block's encoding",
                     id.ti,
                     id.tj
                 );
@@ -149,7 +156,7 @@ fn the_reader_gives_the_decoded_stored_codes_at_every_cell_centre_and_the_erosio
         let d = centre(&f.commit, id, k % t, k / t);
         let want = erosion_depth_m(c.deposit[k], stored.core[k], fill_m(c.fill[k]) as f32);
         let got = src.erosion_depth_m(d).unwrap().unwrap();
-        assert!((got - want).abs() < 2e-3, "cell {k}: erosion {got} against erosion_depth_m {want}");
+        assert_eq!(got, want, "cell {k}: erosion {got} against erosion_depth_m {want}");
     }
 }
 
@@ -232,7 +239,7 @@ fn the_read_is_continuous_across_a_tile_edge_and_a_tile_without_channels_gives_n
             assert!((got - want).abs() < 1e-5, "the moisture across the edge at regional row {rrow}, {dx:+} cell: {got} against {want}");
         }
     }
-    // A commit that names no channels for the right tile: its cells are the nearest present cell of the read; a read inside it with no neighbour present gives none.
+    // A commit that names no channels for the right tile: its cells take the neighbour's value, a read inside it with no neighbour present gives none.
     let mut commit = f.commit.clone();
     commit.channels.remove(&(pair.face.0, pair.ti + 1, pair.tj));
     let layer2 = layer_of(&f, &commit);
@@ -240,6 +247,77 @@ fn the_read_is_continuous_across_a_tile_edge_and_a_tile_without_channels_gives_n
     let inside = centre(&commit, TileId { face: pair.face, ti: pair.ti + 1, tj: pair.tj }, g.tile / 2, g.tile / 2);
     assert_eq!(src2.deposited_depth_m(inside).unwrap(), None, "a tile the commit names no channels for gives none");
     assert!(src2.deposited_depth_m(centre(&commit, pair, 10, 10)).unwrap().is_some(), "a tile that has them still reads");
+    // 0.3 cell into the absent tile (the last column of the left tile is the nearest present cell), at a row centre: the left column's value.
+    let row_v = f64::from(depth_m(cl.deposit[20 * t + t - 1]));
+    let into = src2.deposited_depth_m(at(edge + 0.3, 20.5)).unwrap().expect("the strip beside the tile reads");
+    assert!(
+        (f64::from(into) - row_v).abs() < 1e-4,
+        "0.3 cell into the absent tile the read is the left column's value: {into} against {row_v}"
+    );
+    // A direction that is none is an error, not a panic.
+    assert!(src2.moisture(Vec3::ZERO).is_err() && src2.moisture(Vec3::new(f64::NAN, 0.0, 1.0)).is_err(), "no direction is an error");
+    // The strip beside the absent tile reads the left column's values, continuously along the edge (no jump where the nearer cell changes): 0.9 of a cell beyond the last column's centre, across the midline of two rows.
+    for row in [3usize, 20, 40] {
+        let (v0, v1) = (f64::from(depth_m(cl.deposit[row * t + t - 1])), f64::from(depth_m(cl.deposit[(row + 1) * t + t - 1])));
+        let x = edge - 0.5 + 0.9;
+        for eps in [-1e-3, 0.0, 1e-3] {
+            let fy = 0.5 + eps;
+            let got = src2.deposited_depth_m(at(x, row as f64 + 0.5 + fy)).unwrap().expect("the strip beside the tile reads");
+            let want = ((1.0 - fy) * v0 + fy * v1) as f32;
+            assert!(
+                (got - want).abs() < 1e-3,
+                "the deposit in the strip beside the absent tile at row {row}, fy {fy}: {got} against {want}"
+            );
+        }
+    }
+}
+
+// spec: STRM-075, STRM-088, TEST-215
+#[test]
+fn a_read_over_two_commits_takes_each_cell_from_the_commit_that_holds_its_tile() {
+    let f = baked("cc-over");
+    let g = f.commit.spec.l_spec().grid;
+    let n = g.cells as f64;
+    let pair = tiles_of(&f.commit)
+        .into_iter()
+        .find(|a| f.commit.channels.contains_key(&(a.face.0, a.ti + 1, a.tj)))
+        .expect("two neighbouring tiles");
+    let right = TileId { face: pair.face, ti: pair.ti + 1, tj: pair.tj };
+    // Commit A holds every tile but the right one, commit B only the right one: a read at their border mixes both, as the one commit does.
+    let (mut a, mut b) = (f.commit.clone(), f.commit.clone());
+    a.channels.remove(&(right.face.0, right.ti, right.tj));
+    b.channels.retain(|k, _| *k == (right.face.0, right.ti, right.tj));
+    let (la, lb, lall) = (layer_of(&f, &a), layer_of(&f, &b), layer_of(&f, &f.commit));
+    let (sa, sb, sall) = (la.channels(1 << 26).unwrap(), lb.channels(1 << 26).unwrap(), lall.channels(1 << 26).unwrap());
+    let edge = ((pair.ti as usize + 1) * g.tile) as f64;
+    let at = |x: f64, j: f64| {
+        face_to_direction(&TangentWarp, pair.face, 2.0 * x / n - 1.0, 2.0 * (pair.tj as usize * g.tile) as f64 / n + 2.0 * j / n - 1.0)
+    };
+    for (plane, row) in [(Plane::Deposit, 20.5), (Plane::Fill, 20.5), (Plane::Moisture, 20.0), (Plane::Area, 20.0)] {
+        for dx in [-0.3, 0.0, 0.3] {
+            let d = at(edge + dx, row);
+            let want = channel_over(&[&sall], d, plane).unwrap().expect("the whole commit reads");
+            let got = channel_over(&[&sa, &sb], d, plane).unwrap().expect("the two commits read");
+            assert_eq!(got, want, "{plane:?} at {dx:+} cell of the border: the two commits give the whole commit's read");
+        }
+    }
+    // The first commit alone has nothing beyond the border, so its read there is its extrapolation: it differs from the mix where the two sides differ.
+    let d = at(edge + 0.3, 20.5);
+    let (alone, mixed) =
+        (channel_over(&[&sa], d, Plane::Deposit).unwrap().unwrap(), channel_over(&[&sa, &sb], d, Plane::Deposit).unwrap().unwrap());
+    if (alone - mixed).abs() == 0.0 {
+        eprintln!("note: the two sides' deposits at row 20 are equal here");
+    }
+}
+
+// spec: STRM-075, GEN-208, TEST-215
+#[test]
+fn the_area_unit_follows_the_commits_radius_and_cells_not_the_earth() {
+    // 12,288 cells on 6,371 km: about 814 m a side; a body of a quarter the radius has a sixteenth of the cell's area.
+    let earth = pass1_cell_m2(R, 12_288);
+    assert!((earth.sqrt() - 814.4).abs() < 0.1, "{}", earth.sqrt());
+    assert!((pass1_cell_m2(R / 4.0, 12_288) * 16.0 / earth - 1.0).abs() < 1e-12);
+    assert!((pass1_cell_m2(R, 6_144) / earth - 4.0).abs() < 1e-12, "half the cells a face: four times the area");
 }
 
 // spec: STRM-075, STRM-088, TEST-215

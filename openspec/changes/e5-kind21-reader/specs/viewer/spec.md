@@ -5,8 +5,8 @@ The viewer and the stills SHALL take `--channels on|off` (off by default). `on` 
 
 Verify: A
 Status: active
-Source: planner inbox #65 (2026-11-05), ground-channels-2b, VIEW-062, GEN-119; lead 2026-12-08 (S-GroundTex-1 E5, the reader of STRM-075)
+Source: planner inbox #65 (2026-11-05), ground-channels-2b, VIEW-062, GEN-119; lead 2026-12-07 (S-GroundTex-1 E5, the reader of STRM-075)
 
 #### Scenario: The option
 - **WHEN** `--channels on` is given without a commit to read, with a bad value, over a commit that names no channels, and over a commit that names them
-- **THEN** the first two are refused naming the option, the third naming the commit's folder, and the fourth opens with the reader's identity in the erosion note
+- **THEN** the first two are refused naming the option, the third naming the commit's folder, and the fourth opens, and the erosion note says the driver block is read from the kind 21 channels

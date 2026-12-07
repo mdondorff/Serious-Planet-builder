@@ -5,8 +5,12 @@
 
 use planet_core::Vec3;
 
-/// The area of one cell of pass 1's grid in m2, the unit of [`ChannelSource::area_log2_cells`]: 12,288 cells a face on a planet of 6,371 km, about 814 m a side (STRM-075).
-pub const PASS1_CELL_M2: f64 = 663_000.0;
+/// The area of one cell of pass 1's grid in m2, the unit of [`ChannelSource::area_log2_cells`] (STRM-075): the face-centre cell of `cells` a face on a planet of `radius_m`, the `dx` squared of
+/// `FaceSpec` (12,288 cells on 6,371 km: about 814 m a side). Pass 1's grid is the regional grid of the region bake, so a reader passes the commit's regional cells.
+pub fn pass1_cell_m2(radius_m: f64, cells: usize) -> f64 {
+    let dx = radius_m * core::f64::consts::FRAC_PI_2 / cells as f64;
+    dx * dx
+}
 
 /// The channels at a direction. Every read is bilinear in the channel's own grid and returns `Ok(None)` where the store holds no channel for the ground there; an error names what could not be read.
 pub trait ChannelSource: Send + Sync {

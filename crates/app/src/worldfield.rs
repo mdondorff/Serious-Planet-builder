@@ -1095,6 +1095,10 @@ impl WorldTerrain {
             if c.spec.seed != seed {
                 return Err(format!("{}: the commit was baked for seed {}, the definition's is {seed}", d.display(), c.spec.seed));
             }
+            // Before any base is computed (the single commit's order, VIEW-066).
+            if channels {
+                planet_cache::commit_channels::names_channels(&c).map_err(|e| format!("--channels on: {}: {e}", d.display()))?;
+            }
             commits.push(c);
         }
         let spec = commits[0].spec;

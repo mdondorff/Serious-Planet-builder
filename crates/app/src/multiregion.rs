@@ -4,6 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
+use planet_cache::commit_channels::{channel_over, Plane};
 use planet_cache::l_layer::CommitLayer;
 use planet_cache::lake_read::CommitLakes;
 use planet_core::Face;
@@ -50,7 +51,7 @@ pub struct MultiLayer {
 /// The decoded tiles and their order of use (the oldest first).
 type TileCache = (HashMap<TileKey, Arc<LayerTile>>, VecDeque<TileKey>);
 
-/// The kind 21 channels of several commits read together (STRM-075, VIEW-066): a read goes to the commit that holds the tile (the others have none there), the identity is the commits' in order.
+/// The kind 21 channels of several commits read together (STRM-075, VIEW-066): a cell of a read comes from the commit that holds its tile (the others have none there), so a read between two regions mixes both, the identity is the commits' in order.
 pub struct MultiChannels {
     readers: Vec<planet_cache::commit_channels::CommitChannels>,
 }
@@ -69,16 +70,10 @@ impl MultiChannels {
         Ok(MultiChannels { readers })
     }
 
-    fn first<T>(
-        &self,
-        read: impl Fn(&planet_cache::commit_channels::CommitChannels) -> Result<Option<T>, String>,
-    ) -> Result<Option<T>, String> {
-        for r in &self.readers {
-            if let Some(v) = read(r)? {
-                return Ok(Some(v));
-            }
-        }
-        Ok(None)
+    /// A plane's read over all the regions' commits: each cell comes from the commit that holds its tile (a read between two regions mixes both).
+    fn over(&self, d: planet_core::Vec3, plane: Plane) -> Result<Option<f32>, String> {
+        let readers: Vec<&planet_cache::commit_channels::CommitChannels> = self.readers.iter().collect();
+        channel_over(&readers, d, plane)
     }
 }
 
@@ -88,23 +83,23 @@ impl planet_generators::channels::ChannelSource for MultiChannels {
     }
 
     fn area_log2_cells(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
-        self.first(|r| r.area_log2_cells(d))
+        self.over(d, Plane::Area)
     }
 
     fn moisture(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
-        self.first(|r| r.moisture(d))
+        self.over(d, Plane::Moisture)
     }
 
     fn deposited_depth_m(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
-        self.first(|r| r.deposited_depth_m(d))
+        self.over(d, Plane::Deposit)
     }
 
     fn fill_depth_m(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
-        self.first(|r| r.fill_depth_m(d))
+        self.over(d, Plane::Fill)
     }
 
     fn erosion_depth_m(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
-        self.first(|r| r.erosion_depth_m(d))
+        self.over(d, Plane::Erosion)
     }
 }
 
