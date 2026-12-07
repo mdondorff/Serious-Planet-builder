@@ -6,4 +6,5 @@ S-Erosion-9 S1 (the lead's side track): GEN-101 said the second pass works in ti
 - Text only: no code, test, version or store changes.
 
 ## Impact
-- Nothing goes stale. The audit row for the mismatch (`adr-a3-earth-audit.md`, section 3) is marked recorded.
+- No stored value or version goes stale. The audit row for the mismatch (`adr-a3-earth-audit.md`, section 3) is marked recorded.
+- Left as found: the module doc of `crates/generators/src/bake/tile.rs` (lines 4-5) still names 3,072 / 128 (a comment; fixed with the next change that touches `crates/generators`); GEN-173/GEN-174's "production profile's halo, 128 cells" is the grade profile's own constant (`FLAT_BOUND + 1`), not the layout's halo.
