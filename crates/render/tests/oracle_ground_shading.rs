@@ -3,10 +3,10 @@
 //!
 //! Declared bounds (set before the cases; they follow from the arithmetic, not from a measured result; CON-31: a failure is a finding, never a looser bound):
 //! - the six material weights: |GPU - twin| <= 1e-5 absolute per weight over the same f32 words (a response is `s s (3 - 2 s)` of an f32 quotient, each factor within 4e-7 of the f64
-//!   value, at most 10 factors multiply and the sum divides); the sum of the weights is 1 within 1e-5, or every weight is exactly 0 where no material is on. Domain: inputs for which the
-//!   largest material product is at least 1e-20 (an f32 product under that underflows, the twin does not; a state with no real colour);
+//!   value, at most 10 factors multiply (about 4e-6) and the sum divides (up to about 8e-6 in all, so 1e-5 covers the worst case by a small margin); the sum of the weights is 1 within 1e-5, or every weight
+//!   is exactly 0 where no material is on. No case is excluded: a product that underflows in f32 where the twin's does not is a fault of the shader, and the test reports it;
 //! - a driver or channel read: |GPU - twin| <= 1e-6 of the channel's full scale (soil 8 m, moisture and insolation 1, fill and erosion 64 m): a few f32 ulps of the decode, the squares and
-//!   the bilinear mixes; one step of a code is 4e-3 of the full scale, so a wrong code or a missed bit is over 3,000 times the bound. At a texel's centre the read is the decode of its code.
+//!   the bilinear mixes; one step of a linear code (moisture, insolation) is 4e-3 of the full scale and one step of a square-root code (soil, fill, erosion) is (2c + 1) / 255^2, at least 1.5e-5 at code 0: a wrong code or a missed bit is over 15 times the bound. At a texel's centre the read is the decode of its code.
 //!
 //! The functions are the shader's own: the terrain module is compiled with extra compute entries that call them (`planet_render::ground_probe`).
 
@@ -19,7 +19,6 @@ use planet_render::{AdapterPolicy, GpuContext};
 
 const WEIGHT_BOUND: f64 = 1e-5;
 const READ_BOUND: f64 = 1e-6;
-const UNDERFLOW_DOMAIN: f64 = 1e-20;
 
 fn rng(seed: u64) -> impl FnMut() -> f64 {
     let mut state = seed;
@@ -64,14 +63,6 @@ fn unit_inputs(next: &mut impl FnMut() -> f64) -> [f32; INPUTS] {
     v
 }
 
-/// The largest unnormalised material product (the domain test of the header).
-fn largest_product(table: &MaterialParams, inputs: &[f64; INPUTS]) -> f64 {
-    (0..MATERIALS)
-        .filter(|&m| table.is_on(m))
-        .map(|m| (0..INPUTS).map(|k| MaterialParams::response(table.curves[m][k], inputs[k])).product::<f64>())
-        .fold(0.0, f64::max)
-}
-
 fn check_weights(ctx: &GpuContext, label: &str, table: &MaterialParams, cases: &[[f32; INPUTS]]) {
     let words = table.to_words();
     let seen = table.as_f32();
@@ -79,9 +70,6 @@ fn check_weights(ctx: &GpuContext, label: &str, table: &MaterialParams, cases: &
     let (mut checked, mut worst, mut lit) = (0, 0f64, 0);
     for (case, g) in cases.iter().zip(&got) {
         let inputs: [f64; INPUTS] = case.map(f64::from);
-        if largest_product(&seen, &inputs) < UNDERFLOW_DOMAIN && largest_product(&seen, &inputs) > 0.0 {
-            continue;
-        }
         checked += 1;
         let want = seen.weights(&inputs);
         for m in 0..MATERIALS {
@@ -105,7 +93,7 @@ fn check_weights(ctx: &GpuContext, label: &str, table: &MaterialParams, cases: &
         "{label}: {checked} of {} cases compared, {lit} weights over 0.05, worst delta {worst:e} (bound {WEIGHT_BOUND:e})",
         cases.len()
     );
-    assert!(lit > 0 || label == "curve ends", "{label}: no weight is over 0.05 anywhere: the cases say nothing");
+    assert!(lit > 0, "{label}: no weight is over 0.05 anywhere: the cases say nothing");
     assert!(
         checked * 10 >= cases.len() * 8,
         "{label}: only {checked} of {} cases are in the domain: the case set is too thin to say anything",

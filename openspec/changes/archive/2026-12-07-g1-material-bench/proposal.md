@@ -7,7 +7,6 @@ S-GroundTex-1 E1 (ground-textures O1, epic `docs/epics/ground-textures.md`): the
 - The poses file is the one of `capture-stills` (TEST-050) with one more key per `[[pose]]`: `feature`, which anchors the pose; `docs/tools/poses/material-bench.toml` is the committed file.
 - REND-073 and TEST-213 (tier A and C).
 - REND-074 and TEST-214 (tier B): `planet_render::ground_probe` compiles the product module with compute entries that call the shader's own `material_weights`, `tile_drivers` and `tile_channels`; `oracle_ground_shading.rs` compares them with the f64 twins (`MaterialParams::weights`, `tile_drivers_at`, the channel decode) under bounds declared in the spec and in the test header before the cases (weights 1e-5 absolute; reads 1e-6 of full scale).
-- REND-074 and TEST-214 (tier B): `planet_render::ground_probe` compiles the product module with compute entries that call the shader's own `material_weights`, `tile_drivers` and `tile_channels`; `oracle_ground_shading.rs` compares them with the f64 twins (`MaterialParams::weights`, `tile_drivers_at`, the channel decode) under bounds declared in the spec and in the test header before the cases (weights 1e-5 absolute; reads 1e-6 of full scale).
 
 ## Impact
 - No change of any existing scene, key, golden or look: the field has its own implementation id and version, and the scene is new. `parse_pose` and `parse_look` of `stills.rs` are extracted (same text, same behaviour) so that both scenes read poses alike.

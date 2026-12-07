@@ -9,7 +9,7 @@ use planet_generators::compact::{SLOT_CHANNEL_OFFSET, SLOT_DRIVER_OFFSET, SLOT_T
 
 /// Texels of the driver block and of the channel block of a slot.
 const TEXELS: usize = 81;
-/// Byte offset of the material curve table in the globals (view-projection, range, mode, extra, the albedo table and the detail vec4).
+/// Byte offset of the material curve table in the globals (a drift of the layout is caught by the oracle itself: the weights would not match the twin; the module is not gated by a feature because the probes need the product crate's private shader text and cost nothing unless called) (view-projection, range, mode, extra, the albedo table and the detail vec4).
 const MATERIALS_OFFSET: usize = 96 + 16 + 16 * planet_frame::look::shading::ALBEDO_VEC4S + 16;
 /// Inputs of one weights probe: `ia`, `ib` and `ic` of `material_weights` (the last as two lanes).
 pub const WEIGHT_INPUTS: usize = 10;

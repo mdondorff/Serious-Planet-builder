@@ -55,6 +55,9 @@ pub const EDGE_WIDTH_M: f64 = 700.0;
 pub const RAMP_HEIGHT_M: f64 = 4800.0;
 pub const RAMP_LENGTH_M: f64 = 40_000.0;
 pub const RAMP_WIDTH_M: f64 = 30_000.0;
+/// The ramp's plateau fades to the plain between these distances (chord, metres) from its anchor.
+pub const RAMP_FADE_START_M: f64 = 50_000.0;
+pub const RAMP_FADE_END_M: f64 = 70_000.0;
 
 /// The feature named `name`.
 pub fn feature(name: &str) -> Option<Feature> {
@@ -96,12 +99,13 @@ impl MaterialBench {
             let window = 1.0 - smoothstep(6000.0, 8000.0, d.z.abs() * r);
             h += EDGE_HEIGHT_M * libm::exp(-(e / EDGE_WIDTH_M) * (e / EDGE_WIDTH_M)) * window;
         }
-        // ramp: a smooth rise to the north, a window across
+        // ramp: a smooth rise to the north, a window across and a window round the anchor (the projections `s` and `e` alone leave the plateau on a great circle round the planet)
         let ramp = Self::anchor(&FEATURES[3]);
         let (north, east) = Self::frame(ramp);
         let (s, e) = ((d - ramp).dot(north) * r, (d - ramp).dot(east) * r);
         let across = 1.0 - smoothstep(RAMP_WIDTH_M * 0.5, RAMP_WIDTH_M, e.abs());
-        h += RAMP_HEIGHT_M * smoothstep(-RAMP_LENGTH_M * 0.5, RAMP_LENGTH_M * 0.5, s) * across;
+        let near = 1.0 - smoothstep(RAMP_FADE_START_M, RAMP_FADE_END_M, (d - ramp).length() * r);
+        h += RAMP_HEIGHT_M * smoothstep(-RAMP_LENGTH_M * 0.5, RAMP_LENGTH_M * 0.5, s) * across * near;
         h
     }
 
@@ -135,8 +139,10 @@ impl MaterialBench {
         let (s, e) = ((centre - ramp).dot(north) * r, (centre - ramp).dot(east) * r);
         let across = |e: f64| 1.0 - smoothstep(RAMP_WIDTH_M * 0.5, RAMP_WIDTH_M, e);
         let rise = |s: f64| smoothstep(-RAMP_LENGTH_M * 0.5, RAMP_LENGTH_M * 0.5, s);
-        hi += RAMP_HEIGHT_M * rise(s + reach) * across((e.abs() - reach).max(0.0));
-        lo += RAMP_HEIGHT_M * rise(s - reach) * across(e.abs() + reach);
+        let near = |d: f64| 1.0 - smoothstep(RAMP_FADE_START_M, RAMP_FADE_END_M, d);
+        let dr = (centre - ramp).length() * r;
+        hi += RAMP_HEIGHT_M * rise(s + reach) * across((e.abs() - reach).max(0.0)) * near((dr - reach).max(0.0));
+        lo += RAMP_HEIGHT_M * rise(s - reach) * across(e.abs() + reach) * near(dr + reach);
         // A rounding margin: the terms are summed in another order and from other operands than `height_m`.
         (lo - 1e-6, hi + 1e-6)
     }
@@ -155,10 +161,12 @@ impl MaterialBench {
         let (lat, lon) = d.lat_lon();
         let (x, y) = (lon * self.radius_m, lat * self.radius_m);
         let tau = std::f64::consts::TAU;
+        // Along the longitude the periods are whole parts of the circumference, so the channels have no seam at the antimeridian.
+        let whole = |period: f64| tau * self.radius_m / libm::round(tau * self.radius_m / period);
         let wave = |v: f64, period: f64| 0.5 + 0.5 * libm::sin(tau * v / period);
-        let patch = libm::sin(tau * x / 9000.0) * libm::sin(tau * y / 9000.0);
+        let patch = libm::sin(tau * x / whole(9000.0)) * libm::sin(tau * y / 9000.0);
         ChannelSample {
-            soil_m: Some((0.2 + 3.8 * wave(x, 20_000.0)) as f32),
+            soil_m: Some((0.2 + 3.8 * wave(x, whole(20_000.0))) as f32),
             area_log2_cells: Some((10.0 * wave(y, 30_000.0)) as f32),
             fill_m: Some((3.0 * patch.max(0.0)) as f32),
             erosion_m: Some((2.0 * (-patch).max(0.0)) as f32),
@@ -307,7 +315,6 @@ pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
     let mut index = String::from("# pose feature width height eye_lat_deg eye_lon_deg eye_height_m heading_deg pitch_deg sun_local_hours nodes level_min level_max level_steps\n");
     for (feature, pose) in &poses {
         let pose = &Pose { heading_deg: pose.heading_deg.rem_euclid(360.0), ..pose.clone() };
-        let started = std::time::Instant::now();
         let (camera, lod, plan) = plan_of_pose(o, size, &field, feature, pose, level_m)?;
         let mut setup = LitSetup::new(o, &world, &lod)?;
         let rig =
@@ -385,11 +392,10 @@ pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
         std::fs::write(dir.join(format!("nodes-{}.txt", pose.name)), nodes).map_err(err)?;
         writeln!(
             out,
-            "{}: {} nodes, levels {lo}..{hi}, {} level steps, drawn in {:.1} s -> {}",
+            "{}: {} nodes, levels {lo}..{hi}, {} level steps -> {}",
             pose.name,
             plan.nodes.len(),
             steps.len(),
-            started.elapsed().as_secs_f64(),
             dir.join(format!("{}.png", pose.name)).display()
         )
         .map_err(err)?;
@@ -444,8 +450,34 @@ mod tests {
                 "every channel is present at {d:?}"
             );
         }
-        // The plain is the plain away from every feature: a point far from all of them.
-        assert_eq!(a.height_m(direction_of(-60.0, -80.0)), BASE_M);
+        // The plain is the plain away from every feature (100 km): a grid of the planet, with the great circles through the poles of every anchor included.
+        let anchors: Vec<Vec3> = FEATURES.iter().map(|f| direction_of(f.lat_deg, f.lon_deg)).collect();
+        for lat in (-90..=90).step_by(5) {
+            for lon in (-180..180).step_by(5) {
+                let d = direction_of(f64::from(lat), f64::from(lon));
+                if anchors.iter().all(|a| (d - *a).length() * R > 100_000.0) {
+                    assert_eq!(a.height_m(d), BASE_M, "the plain at latitude {lat}, longitude {lon} is not flat");
+                }
+            }
+        }
+        for (lat, lon) in [(0.0, -80.0), (89.0, 100.0), (30.0, -80.0), (-35.0, -80.0), (-35.0, 100.0)] {
+            assert_eq!(a.height_m(direction_of(lat, lon)), BASE_M, "the ramp is local: latitude {lat}, longitude {lon}");
+        }
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_channels_have_no_seam_at_the_antimeridian() {
+        let b = bench();
+        let eps = 1e-9;
+        for lat in [-40.0, 0.0, 20.0, 35.0, 70.0] {
+            let (w, e) = (b.channels_at(direction_of(lat, 180.0 - eps)), b.channels_at(direction_of(lat, -180.0 + eps)));
+            let pairs = [(w.soil_m, e.soil_m), (w.fill_m, e.fill_m), (w.erosion_m, e.erosion_m), (w.area_log2_cells, e.area_log2_cells)];
+            for (k, (x, y)) in pairs.iter().enumerate() {
+                let (x, y) = (x.unwrap(), y.unwrap());
+                assert!((x - y).abs() < 1e-3, "channel {k} at latitude {lat}: {x} west of the antimeridian, {y} east of it");
+            }
+        }
     }
 
     // spec: REND-073, TEST-213

@@ -1,0 +1,1 @@
+- 2026-12-07 Archive g1-material-bench (explorer): REND-073 and TEST-213 (`test-render --scene material-bench`: synthetic pad, cone, cube edge and lod-step over the production ground path, no bake) and REND-074 and TEST-214 (compute-entry oracles of the material weights and the driver and channel reads against their f64 twins) active; S-GroundTex-1 E1 PR 1.
