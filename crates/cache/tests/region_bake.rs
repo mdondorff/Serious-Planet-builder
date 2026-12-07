@@ -590,15 +590,19 @@ fn the_region_takes_its_sea_level_and_its_body_from_its_spec_and_from_the_defini
 // spec: GEN-216, TEST-206
 #[test]
 fn the_regional_solve_tapers_the_uplift_over_40_m_so_a_plain_at_the_taper_keeps_its_gradient_and_a_high_plateau_is_untouched() {
-    use planet_cache::region_bake::{region_carve_params, EARTH_K5_UPLIFT_TAPER_M};
+    use planet_cache::region_bake::{region_carve_params, EARTH_K5_UPLIFT_TAPER_M, REGION_FRONT_VERSION};
     use planet_generators::bake::carve::{carve, CarveParams};
     use planet_generators::bake::Grid;
     // the regional solve's taper is the Earth preset's 40 m and the carve's own default (the global bake's pass 1, GEN-100) keeps 60 m
     let p = region_carve_params(&spec(2));
     assert_eq!(p.uplift_taper_m.to_bits(), EARTH_K5_UPLIFT_TAPER_M.to_bits());
     assert_eq!(EARTH_K5_UPLIFT_TAPER_M, 40.0);
+    assert_eq!(
+        REGION_FRONT_VERSION, 4,
+        "the taper moves every region commit's bytes: the front's version says so (the pins of TEST-168 would not catch a forgotten bump)"
+    );
     assert_eq!(CarveParams::default().uplift_taper_m, 60.0, "the global bake's pass 1 keeps its taper");
-    // the lift of a flat plain at `level` m, ringed by outlets, in 3 steps of the uplift (the carve of GEN-100's taper test), under a taper of `taper` m
+    // the lift of a flat plain at `level` m, ringed by outlets, in the carve's 20 steps (seed 3, as GEN-100's taper test), under a taper of `taper` m
     let g = Grid::new(24, 24, 800.0);
     let border = |c: usize| c.is_multiple_of(24) || c % 24 == 23 || c / 24 == 0 || c / 24 == 23;
     let lift = |level: f64, taper: f64| {

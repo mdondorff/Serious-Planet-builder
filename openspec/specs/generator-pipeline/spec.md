@@ -2123,7 +2123,7 @@ The runtime base field SHALL be `m + k (e - m)` plus `k` times the creases (abov
 ### Requirement: GEN-100 Pass 1 carves each cube face on a coarse grid
 The bake's first pass SHALL, per cube face:
 - sample the base field (GEN-099) once per cell of 814 m (one point sample per cell);
-- carve it with implicit stream power with uplift (`U / K` 20, `K dt` 0.05 times the carve factor of GEN-097), 20 steps, not to steady state; the uplift of a cell is tapered by its starting height `h` above the sea level, `smoothstep(0, 60 m, h)` of it (a coastal plain that barely erodes is not lifted by the whole 20 m: owner 2026-11-04, the coast diagnosis); the regional solve of a region bake uses 40 m, GEN-216);
+- carve it with implicit stream power with uplift (`U / K` 20, `K dt` 0.05 times the carve factor of GEN-097), 20 steps, not to steady state; the uplift of a cell is tapered by its starting height `h` above the sea level, `smoothstep(0, 60 m, h)` of it (a coastal plain that barely erodes is not lifted by the whole 20 m: owner 2026-11-04, the coast diagnosis); the regional solve of a region bake takes its own taper, `EARTH_K5_UPLIFT_TAPER_M` (GEN-216);
 
 Verify: A, B
 Status: planned
@@ -3032,7 +3032,7 @@ Source: Lead 2026-12-06 (S-Erosion-8 E3 part 1, the K1-K8 wiring audit), GEN-175
 Detail:
 - the body's id is the word of H1's identities (`HydroParams::earth_of_body`); the planet's is 0 and the only body baked: the commit spec records no body and the readers of the basin table and the channel graph rebuild their key with body 0, so another body is refused (`RegionSpec::check`) until the commit spec carries it (an owner question, CON-10);
 - the sea level is that of the outlets of the rounds and of H1, of the rounds' carve (`region_carve_params`), of the land tests and of K7; the default is 0 m;
-- the rounds' carve tapers the uplift over `EARTH_K5_UPLIFT_TAPER_M` (40 m, GEN-216), not the 60 m of the global bake's first pass;
+- the rounds' carve tapers the uplift over `EARTH_K5_UPLIFT_TAPER_M` (GEN-216), not over the global bake's first-pass taper (GEN-100);
 - the entry takes the body and the sea from the definition (`RegionSpec::of_definition`); the height bounds are the Earth preset's (`EARTH_HEIGHT_BOUNDS`) until a definition names others, in metres above the datum of the base;
 - the sea level is in K7's tile key and in the commit spec; in the basin table's and the graph's keys it is only through the definition's hash in `inputs_id` (named, not changed);
 - the base is the seed's class inputs sampled on the layout's lattice; the definition's other nodes and its authored items enter the identity and change no value of the base;

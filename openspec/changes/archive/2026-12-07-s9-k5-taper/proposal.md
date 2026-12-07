@@ -14,8 +14,10 @@ S-Erosion-9 E2 (landform-erosion O10): K5's regional solve tapers the uplift of 
 ## Earth-specific values (ADR 0108 points 1 and 4)
 | Name | Value | Unit | Source | Holder |
 |---|---|---|---|---|
-| `EARTH_K5_UPLIFT_TAPER_M` | 40 | m above the sea level | the taper matrix above: the largest constant that meets D2 with margin and leaves a coastal plain under 10 m unlifted | a world parameter (the relief scale) is the holder to come; today a named constant of the region bake |
+| `EARTH_K5_UPLIFT_TAPER_M` | 40 | m above the sea level | the taper matrix above: the largest measured constant (60, 40, 30, 20, 10, 5 m) that meets D2 with margin and leaves a coastal plain under 10 m unlifted | a world parameter (the relief scale) is the holder to come; today a named constant of the region bake |
 
 ## For the lead
-- ADR 0108 point 1: the audit row is in `docs/design/adr-a3-earth-audit.md` (section 4.2).
+- ADR 0108 point 1: `EARTH_K5_UPLIFT_TAPER_M` has no world-definition holder yet; the lead accepted the deviation as tracked and easy to reverse (2026-12-07), as for E1's cap heights; the audit row is in `docs/design/adr-a3-earth-audit.md` (section 4.2).
+- The global bake's first pass keeps the carve's default taper (60 m): its entry (`bake::build`: `build_resident`, `PlanParams::standard_for`) is called only from `examples/landmass_scale.rs` and generators tests, and K7's pass-2 carve has no uplift (the taper is inert), so no screen and no region commit reads it; BUILD-088 names that path off-limits for O8; the lead accepted keeping two values on that ground (2026-12-07). Three research examples (`edit_cases`, `k7_region`, `landmass_scale`) copy the region's carve settings with the default taper and no longer mirror the region bake; they are not changed.
+- The same commit corrects the E1 proposal's description of the coast-test fix (the archived `s9-base-read/proposal.md`): the first version said the selection filter drops points, the shipped test asserts both kinds.
 - The `lake_rims` check of D1 (rims under level 0), the H1-aligned valley steps and the K5 read overshoot of the combined bench are read on the E1 + E2 bench re-bake and reported there.
