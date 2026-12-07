@@ -262,15 +262,29 @@ fn the_class_source_version_goes_with_its_output() {
             }
         }
     }
+    // and 64 lattice nodes of seed 14's alpine window (GEN-215's valley floors: the land floor's damping acts on part of them; the seed-1 points above do not reach a damped valley)
+    let alpine = ClassSource::new(14);
+    for kj in (0..128).step_by(16) {
+        for ki in (0..128).step_by(16) {
+            let (i, j) = (11_264 + ki, 1_152 + kj);
+            let d = face_to_direction(&TangentWarp, Face(1), 2.0 * i as f64 / 16_384.0 - 1.0, 2.0 * j as f64 / 16_384.0 - 1.0);
+            let p = alpine.eval(d);
+            let k = planet_generators::classes::blended_k(&p.weights);
+            for byte in alpine.elevation_m(d, &p, k).to_bits().to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+    }
     assert_eq!(
         (CLASS_SOURCE_VERSION, hash),
-        (10, FINGERPRINT),
+        (11, FINGERPRINT),
         "the default source's output changed: bump CLASS_SOURCE_VERSION and record the new fingerprint"
     );
 }
 
 // Re-pinned 2026-11-19 by `gen140-default` (GEN-140, owner 2026-11-19: the turned lattice is the default).
-const FINGERPRINT: u64 = 8656538722808717466;
+// Re-pinned 2026-12-07 by `e1-valley-relief` (GEN-215: 64 alpine nodes of seed 14 added to the hashed points, CLASS_SOURCE_VERSION 11).
+const FINGERPRINT: u64 = 5061318017849953435;
 
 // spec: GEN-103
 #[test]
@@ -462,54 +476,233 @@ fn old_floor(e0: f64, band: f64) -> f64 {
     (e0 + band).max(e0.min(MIN_LAND_M))
 }
 
+/// The class source's deepest band: `-0.45 x 4.5 x 825` m (GEN-098), what `depth_ref` is at full mountains on the steepest class.
+const DEEPEST_BAND_M: f64 = 1670.0;
+
 // spec: GEN-215, TEST-205
 #[test]
 fn the_land_floor_is_the_old_rule_where_the_band_is_not_deep_and_where_the_base_is_at_or_under_the_floor() {
     let mut rng = planet_core::hash::SplitMix64(215);
     for _ in 0..20_000 {
         let e0 = rng.next_f64() * 900.0 - 5.0;
-        let band = rng.next_f64() * 1000.0 - 700.0;
-        let got = land_elevation(e0, band);
-        // a positive band, a base at or under the floor, and a band within the knee of the room: the old value
+        let depth_ref = rng.next_f64() * DEEPEST_BAND_M;
+        // a band the source can give: not deeper than its reference depth
+        let band = if rng.next_f64() < 0.3 { rng.next_f64() * 700.0 } else { -rng.next_f64() * depth_ref };
+        let got = land_elevation(e0, band, depth_ref);
         let room = LAND_FLOOR_SHARE * (e0 - MIN_LAND_M).max(0.0);
         if band >= 0.0 {
             assert_eq!(got.to_bits(), (e0 + band).to_bits(), "e0 {e0} band {band}");
         } else if e0 <= MIN_LAND_M {
             assert_eq!(got.to_bits(), old_floor(e0, band).to_bits(), "a base at the floor keeps the old rule: e0 {e0} band {band}");
-        } else if -band <= LAND_FLOOR_KNEE * room {
-            assert_eq!(got.to_bits(), (e0 + band).to_bits(), "inside the knee the band is untouched: e0 {e0} band {band}");
+        } else if room >= depth_ref {
+            assert_eq!(
+                got.to_bits(),
+                (e0 + band).to_bits(),
+                "where the room holds the deepest band the band is untouched: e0 {e0} band {band} depth_ref {depth_ref}"
+            );
         }
-        // never under the old value and never under the room
+        // never under the old value and never under the room; never under the band's own value
         assert!(got >= old_floor(e0, band) - 1e-9, "e0 {e0} band {band}: {got} under the old rule's {}", old_floor(e0, band));
-        assert!(got >= e0 - room - 1e-9, "e0 {e0} band {band}: {got} under the room");
+        assert!(got >= e0 - room - 1e-9, "e0 {e0} band {band} depth_ref {depth_ref}: {got} under the room");
+        if e0 > MIN_LAND_M {
+            assert!(got >= e0 + band.min(0.0) - 1e-9 && got > 0.0, "e0 {e0} band {band}: {got} is under the band or under the sea");
+        }
     }
 }
 
 // spec: GEN-215, TEST-205
 #[test]
-fn a_deep_valley_is_never_flat_and_the_floor_follows_the_base() {
-    // The floor of the old rule was one value; the new one is a function of the base (a valley of 450 m of base keeps about 10 % of its height above the floor) and the bands deeper than it are
-    // still ordered: a deeper band is a lower point, to the last bit of the f64, down to the band's own minimum (-0.45 x 4.5 x 825 m, about -1,670 m).
+fn a_deep_valley_is_never_flat_keeps_its_shape_and_the_floor_follows_the_base() {
+    // The floor of the old rule was one value; the new one follows the base (a valley of 450 m of base keeps 10 % of its height above the floor) and the bands deeper than the room are still ordered:
+    // a deeper band is a lower point, to the last bit of the f64, down to the band's own minimum (-1,670 m), and it keeps a share of its slope (the valley does not turn into a plain).
     for e0 in [450.0, 50.0, 5.0] {
         let floor_level = e0 - LAND_FLOOR_SHARE * (e0 - MIN_LAND_M);
         let mut last = f64::INFINITY;
         for k in 0..=835 {
             let band = -f64::from(k) * 2.0;
-            let e = land_elevation(e0, band);
+            let e = land_elevation(e0, band, DEEPEST_BAND_M);
             assert!(e < last || k == 0, "e0 {e0}, band {band}: {e} is not under the shallower band's {last}");
             assert!(e > floor_level - 1e-9, "e0 {e0}, band {band}: {e} under the floor level {floor_level}");
             last = e;
         }
     }
+    // a valley of 450 m of base keeps a slope in the band over its whole depth: 100 m of band at -1,000 m move the floor by at least 5 m (the knee-and-bend floor of the first GEN-215 moved it by 0.4 m)
+    let (shallow, deep) = (land_elevation(450.0, -1000.0, DEEPEST_BAND_M), land_elevation(450.0, -1100.0, DEEPEST_BAND_M));
+    assert!(shallow - deep > 5.0, "the floor is flat at depth: {shallow} and {deep}");
     // the floor of two bases differs by what the bases differ: a valley floor rises inland
-    let (deep, far) = (land_elevation(450.0, -2000.0), land_elevation(650.0, -2000.0));
-    eprintln!("valley floors under a band of -2,000 m: base 450 m -> {deep:.2} m, base 650 m -> {far:.2} m (old rule: {} m)", MIN_LAND_M);
+    let (deep, far) = (land_elevation(450.0, -1670.0, DEEPEST_BAND_M), land_elevation(650.0, -1670.0, DEEPEST_BAND_M));
+    eprintln!("valley floors under a band of -1,670 m: base 450 m -> {deep:.2} m, base 650 m -> {far:.2} m (old rule: {} m)", MIN_LAND_M);
     assert!(far - deep > 15.0 && deep > 10.0, "the floors follow the base: {deep} and {far}");
-    // C1 at the knee: the slope in the band is 1 below it and continuous above
-    let (e0, knee) = (450.0, LAND_FLOOR_KNEE * LAND_FLOOR_SHARE * (450.0 - MIN_LAND_M));
-    let slope = |band: f64| (land_elevation(e0, band + 1e-6) - land_elevation(e0, band - 1e-6)) / 2e-6;
-    let (below, above) = (slope(-knee + 1e-3), slope(-knee - 1e-3));
-    assert!((below - 1.0).abs() < 1e-3 && (above - 1.0).abs() < 1e-2, "the slope at the knee: {below} then {above}");
+    // the deepest band stands at the room: `h(depth_ref) = room` in both branches of the damping (r above and below q), bases from 3 to 3,000 m
+    for depth_ref in [50.0, 700.0, 1670.0] {
+        for e0 in [3.0, 20.0, 450.0, 1000.0, 3000.0] {
+            let room = LAND_FLOOR_SHARE * (e0 - MIN_LAND_M);
+            if room < depth_ref {
+                let got = land_elevation(e0, -depth_ref, depth_ref);
+                assert!(
+                    (got - (e0 - room)).abs() < 1e-9,
+                    "e0 {e0} depth_ref {depth_ref}: the deepest band stands at {got}, not at e0 - room {}",
+                    e0 - room
+                );
+            }
+        }
+    }
+    // a depth beyond the reference depth, which the class source does not give, is held at the room: flat at `e0 - room`, never under it
+    let room_floor = 450.0 - LAND_FLOOR_SHARE * (450.0 - MIN_LAND_M);
+    for band in [-1700.0, -1800.0, -3000.0] {
+        let e = land_elevation(450.0, band, DEEPEST_BAND_M);
+        assert!((e - room_floor).abs() < 1e-9, "band {band} beyond the reference depth stands at {e}, not the room's {room_floor}");
+    }
+    // the same band under a smaller reference depth is damped less: a valley that the class gives a shallower band keeps more of it
+    let (e0, band) = (450.0, -500.0);
+    assert!(land_elevation(e0, band, 600.0) < land_elevation(e0, band, DEEPEST_BAND_M), "a smaller reference depth damps less");
+    // C1 in the band at 0: the slope is 1 on both sides (the damping starts with slope 1)
+    let (e0, depth_ref) = (450.0, 700.0);
+    let slope = |band: f64| (land_elevation(e0, band + 1e-6, depth_ref) - land_elevation(e0, band - 1e-6, depth_ref)) / 2e-6;
+    let (below, above) = (slope(-1e-3), slope(1e-3));
+    assert!((below - 1.0).abs() < 1e-3 && (above - 1.0).abs() < 1e-3, "the slope across a band of 0: {below} then {above}");
+    // the value is continuous in the base where the room reaches the reference depth (r = 1, at e0 = 1 + depth_ref / 0.9) and where the damping changes its form (r = q = w / (1 + w) with `LAND_DAMP_WIDTH`)
+    for depth_ref in [600.0, 1670.0] {
+        let q = LAND_DAMP_WIDTH / (1.0 + LAND_DAMP_WIDTH);
+        for e_edge in [1.0 + depth_ref / LAND_FLOOR_SHARE, 1.0 + depth_ref / (LAND_FLOOR_SHARE / q)] {
+            for band in [-0.9 * depth_ref, -depth_ref] {
+                let (a, b) = (land_elevation(e_edge - 1e-9, band, depth_ref), land_elevation(e_edge + 1e-9, band, depth_ref));
+                assert!((a - b).abs() < 1e-6, "e0 {e_edge} band {band} depth_ref {depth_ref}: {a} against {b}");
+            }
+        }
+    }
+}
+
+// spec: GEN-215, TEST-212
+#[test]
+fn the_class_sources_band_never_passes_its_reference_depth_and_the_land_stays_above_the_sea() {
+    // `elevation_m_with` hands `land_elevation` the lower bound `-MOUNTAIN_BAND_CENTRE wm amp` of the band as its reference depth; a band deeper than it would be damped against its own depth. On a window of
+    // seed 14 over the alpine range (and one of seed 3) the band is within it, and a base above the floor stands at or above `e0 - room`, above the sea.
+    for seed in [14u64, 3] {
+        let source = ClassSource::new(seed);
+        let (mut land, mut deepest) = (0u32, 0.0f64);
+        for ku in 0..80 {
+            for kv in 0..80 {
+                let (u, v) = (0.355 + f64::from(ku) * 2.4e-4, -0.895 + f64::from(kv) * 2.4e-4);
+                let d = face_to_direction(&TangentWarp, Face(1), u, v);
+                let p = source.eval(d);
+                let k = blended_k(&p.weights);
+                let e = source.elevation_m(d, &p, k);
+                if p.land_depth > 0.0 && e > 0.0 {
+                    land += 1;
+                    let wm = p.weights[MOUNTAINS] + p.weights[HIGH_MOUNTAINS];
+                    let depth_ref = MOUNTAIN_BAND_CENTRE * wm * hill_amplitude_for_k(k) * (1.0 + (MOUNTAIN_BAND_SCALE - 1.0) * wm);
+                    let mut high = p;
+                    high.e0 = 5000.0;
+                    let band = source.elevation_m(d, &high, k) - 5000.0;
+                    assert!(band >= -depth_ref - 1e-6, "seed {seed} u {u} v {v}: band {band} under -depth_ref {depth_ref}");
+                    if depth_ref > 1.0 {
+                        deepest = deepest.min(band / depth_ref);
+                    }
+                    if p.e0 > MIN_LAND_M && e < 8000.0 {
+                        assert!(
+                            e >= p.e0 - LAND_FLOOR_SHARE * (p.e0 - MIN_LAND_M) - 1e-9,
+                            "seed {seed}: {e} under the room of e0 {}",
+                            p.e0
+                        );
+                    }
+                }
+            }
+        }
+        assert!(land > 500, "seed {seed}: the window holds land ({land})");
+        if seed == 14 {
+            assert!(
+                deepest < -0.6,
+                "the check is tight: the deepest band of the window is {deepest} of its reference depth (it must come near -1)"
+            );
+        }
+    }
+}
+
+// spec: GEN-215, TEST-212
+#[test]
+fn the_valley_floors_keep_their_relief_against_the_old_rule_and_the_first_floor_fails_the_bar() {
+    // The valley-relief bar on lattice nodes of seed 14's alpine range (face 1, nodes 11,264 to 11,391 x 1,152 to 1,279 of 16,384: the valley of the owner's 2026-12-07 look): over the nodes where the first floor
+    // moved the band (`e0 + band` differs from it by over 0.01 m: the "bent" valley floors of the owner's look), the median relief of 3 x 3 and 5 x 5 nodes (1.2 and 2.4 km) is at least 0.8 of the old rule's, and the same fixture under the
+    // knee-and-bend floor of the first GEN-215 (computed below) does not reach it. The bench's bar on the final surface (K5 and K7 included, 9 x 9 and 33 x 33 cells, the alpine region) is 0.9 and 0.75 of
+    // pre-E1 (the owner's bar of 2026-12-07) and is measured by the bench, not here.
+    let source = ClassSource::new(14);
+    const N: usize = 128;
+    let first_floor = |e0: f64, band: f64| {
+        let room = 0.9 * (e0 - MIN_LAND_M).max(0.0);
+        if band >= 0.0 {
+            return e0 + band;
+        }
+        if room <= 0.0 {
+            return e0;
+        }
+        let (depth, knee) = (-band, 0.85 * room);
+        if depth <= knee {
+            return e0 + band;
+        }
+        let (width, x) = (room - knee, (depth - knee) / (room - knee));
+        e0 - (knee + width * x / (1.0 + x))
+    };
+    // per node: the old rule, the new floor, the first floor, and whether the first floor moved the node (the valley floors the first GEN-215 flattened)
+    let (mut old, mut new, mut first) = (vec![0.0f64; N * N], vec![0.0f64; N * N], vec![0.0f64; N * N]);
+    let mut bent = vec![false; N * N];
+    for kj in 0..N {
+        for ki in 0..N {
+            let (i, j) = (11_264 + ki, 1_152 + kj);
+            let d = face_to_direction(&TangentWarp, Face(1), 2.0 * i as f64 / 16_384.0 - 1.0, 2.0 * j as f64 / 16_384.0 - 1.0);
+            let p = source.eval(d);
+            let k = blended_k(&p.weights);
+            let mut high = p;
+            high.e0 = 5000.0;
+            let land = p.land_depth > 0.0;
+            let band = if land { source.elevation_m(d, &high, k) - 5000.0 } else { 0.0 };
+            let value = source.elevation_m(d, &p, k);
+            let n = kj * N + ki;
+            old[n] = old_floor(p.e0, band);
+            new[n] = value;
+            first[n] = first_floor(p.e0, band);
+            bent[n] = land && (first[n] - (p.e0 + band)).abs() > 0.01;
+            if land && p.e0 > MIN_LAND_M {
+                assert!(value > 0.0, "node ({i}, {j}): a land node at {value} m, base {} m", p.e0);
+            }
+        }
+    }
+    let relief = |values: &[f64], half: usize| -> f64 {
+        let mut r: Vec<f64> = Vec::new();
+        for kj in half..N - half {
+            for ki in half..N - half {
+                if !bent[kj * N + ki] {
+                    continue;
+                }
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for dj in 0..=2 * half {
+                    for di in 0..=2 * half {
+                        let v = values[(kj + dj - half) * N + ki + di - half];
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                }
+                r.push(hi - lo);
+            }
+        }
+        assert!(r.len() > 100, "the window holds {} bent nodes", r.len());
+        r.sort_by(f64::total_cmp);
+        r[r.len() / 2]
+    };
+    for half in [1usize, 2] {
+        let (o, n, f) = (relief(&old, half), relief(&new, half), relief(&first, half));
+        let (size, rn, rf) = (2 * half + 1, n / o, f / o);
+        eprintln!("{size} x {size} nodes: old rule {o:.1} m, new {n:.1} m ({rn:.2}), first floor {f:.1} m ({rf:.2})");
+        assert!(
+            n >= 0.8 * o,
+            "{0} x {0} nodes: the median relief of the bent nodes is {n:.1} m against the old rule's {o:.1} m (bar 0.8)",
+            2 * half + 1
+        );
+        assert!(
+            f < 0.8 * o,
+            "the first floor passes the bar the new one is held to ({f:.1} against {o:.1} m): the test cannot tell them apart"
+        );
+    }
 }
 
 // spec: GEN-215, TEST-205

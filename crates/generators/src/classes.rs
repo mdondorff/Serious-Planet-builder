@@ -20,7 +20,8 @@ pub const CLASS_LIST_VERSION: u32 = 1;
 /// Bump whenever the default source's output changes for a seed (the rules of GEN-094 and GEN-095, their constants, or the plate construction).
 /// 9: the bands' turned lattices by default (GEN-140, owner 2026-11-19).
 /// 10: the land floor under a negative band follows the base instead of the flat `MIN_LAND_M` (GEN-215, S-Erosion-9 D1).
-pub const CLASS_SOURCE_VERSION: u32 = 10;
+/// 11: the land floor damps the negative band by the band's reference depth and keeps the valley floors' relief (GEN-215 revised, S-Erosion-9 E1).
+pub const CLASS_SOURCE_VERSION: u32 = 11;
 pub const CLASS_COUNT: usize = 8;
 pub const CLASS_NAMES: [&str; CLASS_COUNT] =
     ["plain", "rolling plain", "hills", "mountains", "high mountains", "plateau", "badlands", "sand sea"];
@@ -594,6 +595,7 @@ impl ClassSource {
     pub fn elevation_m_with(&self, d: Vec3, point: &ClassPoint, k: f64, rules: &BandRules) -> f64 {
         let t = terrain(self.seed, d);
         let wm = point.weights[MOUNTAINS] + point.weights[HIGH_MOUNTAINS];
+        let mut depth_ref = 0.0;
         let band = if t.land_depth <= 0.0 {
             0.0
         } else {
@@ -606,10 +608,12 @@ impl ClassSource {
                 wm * ridged_octaves(self.seed, &t, turned) + (1.0 - wm) * hill_octaves_with(self.seed, &t, turned)
                     - MOUNTAIN_BAND_CENTRE * wm
             };
+            // The deepest the centred band can go here: its lower bound `-MOUNTAIN_BAND_CENTRE wm amp` (GEN-215's reference depth), a smooth function of the class weights, not of the noise.
+            depth_ref = MOUNTAIN_BAND_CENTRE * wm * amp;
             amp * noise * smoothstep(0.0, 0.1, t.land_depth)
         };
         // The centred band can be negative: land stays land (the shore of the continent stage is kept), above the sea where the base is, and a valley floor keeps its gradient (GEN-215).
-        let e = if t.land_depth > 0.0 { land_elevation(point.e0, band) } else { point.e0 + band };
+        let e = if t.land_depth > 0.0 { land_elevation(point.e0, band, depth_ref) } else { point.e0 + band };
         e.clamp(MIN_ELEVATION_M, MAX_ELEVATION_M)
     }
 }
@@ -631,16 +635,17 @@ pub const MIN_LAND_M: f64 = 1.0;
 /// lowest, so that it follows the continent's own rise inland (GEN-215: the flat floor of exactly `MIN_LAND_M` made whole valleys a plateau at the sea level, alpine 30,463 cells, and the
 /// carve below it a grade to the sea 110 km inland).
 pub const LAND_FLOOR_SHARE: f64 = 0.9;
-/// The part of the band's room (`LAND_FLOOR_SHARE (e0 - MIN_LAND_M)`) that the band takes as it is: a negative band shallower than this share of the room is untouched (the heights of every valley
-/// that the old floor did not touch stay near what they were), a deeper one is bent smoothly towards the room.
-pub const LAND_FLOOR_KNEE: f64 = 0.85;
+/// The width of the damping's bend, as a share of the band's reference depth: `w = LAND_DAMP_WIDTH depth_ref` (GEN-215).
+pub const LAND_DAMP_WIDTH: f64 = 0.1;
 
-/// The elevation of a land point of base `e0` under the centred band `band` (GEN-098, GEN-215): `e0 + band` where the band is not negative or not deeper than the knee of the room the base leaves it
-/// ([`LAND_FLOOR_SHARE`], [`LAND_FLOOR_KNEE`]), beyond it the band's depth bent by `knee + width x / (1 + x)` with `width = room - knee` and `x = (depth - knee) / width` (a rational bend: slope 1 at the
-/// knee, so C1; strictly increasing in the band (in the f64 for bands 2 m apart down to the band's minimum and a base of 5 m or more: a base within a millimetre of the floor has no room to show it), a deep valley is never flat in the band; never above the depth it had), so the point stays at or above `e0 - room` and above the floor of the old rule (`e0 + band` clamped at `min(e0, MIN_LAND_M)`).
-/// Where `e0` is at most `MIN_LAND_M` the room is 0 and the point is `e0` under a negative band, as the old rule had it.
-pub fn land_elevation(e0: f64, band: f64) -> f64 {
-    debug_assert!(e0.is_finite() && band.is_finite(), "the base and the band are finite: e0 {e0}, band {band}");
+/// The elevation of a land point of base `e0` under the centred band `band` (GEN-098, GEN-215), whose deepest value here is `-depth_ref`: `e0 + band` where the band is not negative or the base leaves
+/// it room (`room = LAND_FLOOR_SHARE (e0 - MIN_LAND_M) >= depth_ref`), and otherwise the depth `d = -band` damped by `h(d) = s' d + (1 - s') d w / (d + w)` with `w = LAND_DAMP_WIDTH depth_ref` and `s'`
+/// chosen so that `h(depth_ref) = room` (`s' = (r - q) / (1 - q)` for `r = room / depth_ref >= q = w / (depth_ref + w)`; below it `s' = 0` and `w = r depth_ref / (1 - r)`). So the band keeps its shape
+/// (the slope in the band is 1 at 0 and never under `s'` or `w^2 / (d + w)^2`: C1, strictly increasing in the band), a valley is never deeper than the room whatever the noise does (`h` is increasing, so
+/// `h(d) <= room` for `d <= depth_ref`; a depth beyond `depth_ref`, which the class source never gives, is held at `e0 - room`: flat, not under it), the point stays at or above `e0 - room` and above the old rule
+/// (`e0 + band` clamped at `min(e0, MIN_LAND_M)`), and a valley floor follows the base. Where `e0` is at most `MIN_LAND_M` the room is 0 and the point is `e0` under a negative band, as the old rule had it. Strictly increasing in the band in the f64 for a base of 5 m or more (a base within a millimetre of the floor has no room to show it).
+pub fn land_elevation(e0: f64, band: f64, depth_ref: f64) -> f64 {
+    debug_assert!(e0.is_finite() && band.is_finite() && depth_ref.is_finite(), "finite: e0 {e0}, band {band}, depth_ref {depth_ref}");
     if band >= 0.0 {
         return e0 + band;
     }
@@ -648,12 +653,15 @@ pub fn land_elevation(e0: f64, band: f64) -> f64 {
     if room <= 0.0 {
         return e0;
     }
-    let (depth, knee) = (-band, LAND_FLOOR_KNEE * room);
-    if depth <= knee {
+    let depth = -band;
+    let reference = depth_ref.max(depth);
+    if room >= reference {
         return e0 + band;
     }
-    let (width, x) = (room - knee, (depth - knee) / (room - knee));
-    e0 - (knee + width * x / (1.0 + x))
+    let r = room / reference;
+    let q = LAND_DAMP_WIDTH / (1.0 + LAND_DAMP_WIDTH);
+    let (s, w) = if r >= q { ((r - q) / (1.0 - q), LAND_DAMP_WIDTH * reference) } else { (0.0, r * reference / (1.0 - r)) };
+    e0 - (s * depth + (1.0 - s) * depth * w / (depth + w))
 }
 
 /// The factor on the hill band's amplitude where the class is mountains or high mountains (GEN-098; SPIKE-101: x4.5 ridged reaches 0.79 of Everest's 3 km relief on the base).
