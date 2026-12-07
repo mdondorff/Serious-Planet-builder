@@ -635,7 +635,7 @@ pub const MIN_LAND_M: f64 = 1.0;
 /// carve below it a grade to the sea 110 km inland).
 pub const LAND_FLOOR_SHARE: f64 = 0.9;
 /// The width of the damping's bend, as a share of the band's reference depth: `w = LAND_DAMP_WIDTH depth_ref` (GEN-215).
-pub const LAND_DAMP_WIDTH: f64 = 0.05;
+pub const LAND_DAMP_WIDTH: f64 = 0.1;
 
 /// The elevation of a land point of base `e0` under the centred band `band` (GEN-098, GEN-215), whose deepest value here is `-depth_ref`: `e0 + band` where the band is not negative or the base leaves
 /// it room (`room = LAND_FLOOR_SHARE (e0 - MIN_LAND_M) >= depth_ref`), and otherwise the depth `d = -band` damped by `h(d) = s' d + (1 - s') d w / (d + w)` with `w = LAND_DAMP_WIDTH depth_ref` and `s'`

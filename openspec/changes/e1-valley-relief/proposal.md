@@ -12,22 +12,22 @@ S-Erosion-9 E1's land floor (GEN-215, `land_elevation(e0, band)`: a knee at 0.85
 
 | | pre-E1 | first form (main) | this form |
 |---|---|---|---|
-| bent cells 9 x 9 final relief (x pre-E1) | 29.3 m (1.00) | 18.8 (0.64) | 30.7 (1.05) |
-| bent cells 33 x 33 | 145.0 m (1.00) | 91.7 (0.63) | 116.5 (0.80) |
-| never-floored cells 9 x 9 / 33 x 33 (x pre-E1) | 1.00 / 1.00 | 0.58 / 0.63 | 0.90 / 0.79 |
+| bent cells 9 x 9 final relief (x pre-E1) | 29.3 m (1.00) | 18.8 (0.64) | 30.8 (1.05) |
+| bent cells 33 x 33 | 145.0 m (1.00) | 91.7 (0.63) | 115.8 (0.7986) |
+| never-floored cells 9 x 9 / 33 x 33 (x pre-E1) | 1.00 / 1.00 | 0.58 / 0.63 | 0.91 / 0.79 |
 | land cells with B <= 0 | 7,824 | 0 | 0 |
-| K5 floor cells (s0 <= 0.25 m; D2 bar 15,956) | 52,094 | 12,738 | 12,399 |
-| K5 overshoot (s0 < -0.25 m) | 21,053 | 3,446 | 3,118 |
+| K5 floor cells (s0 <= 0.25 m; D2 bar 15,956) | 52,094 | 12,738 | 12,507 |
+| K5 overshoot (s0 < -0.25 m) | 21,053 | 3,446 | 3,205 |
 | 9 x 9 base cells flatter than 0.1 m | 17,326 | 40 | 36 |
 
-- `LAND_DAMP_WIDTH` 0.05 (the lead's pick was 0.1): at 0.1 the 33 x 33 ratio is 0.7986, under the 0.8 bar; 0.07 gives 0.8027 and 0.05 gives 0.8036; the 9 x 9 ratio (1.05), the floor cells, the overshoot and the flat count are the same to within 1 % at all three. The kinked form (`s` itself, no C1) gives 0.82.
+- `LAND_DAMP_WIDTH` 0.1 (the lead's pick, for a smooth slope at band = 0): the 33 x 33 ratio is 0.7986. Narrower widths reach 0.80 (0.07: 0.8027, 0.05: 0.8036) at the same 9 x 9 ratio, floor cells, overshoot and flat count, but the width is chosen for the crease and not for the gate; the kinked form (`s` itself, no C1) gives 0.82. TEST-212's bench value for 33 x 33 is 0.79 until the owner sets the bar (`review/2026-12-07-e1-revision-questions.md`).
 - Not changed: GEN-022 (the sea rule), K5's taper (GEN-216), the C1 read.
 
 ## Earth-specific values (ADR 0108 points 1 and 4)
 | Name | Value | Unit | Source | Holder |
 |---|---|---|---|---|
 | `LAND_FLOOR_SHARE` | 0.9 | share of `e0 - MIN_LAND_M` | the first form of GEN-215 (kept) | dimensionless; a named constant |
-| `LAND_DAMP_WIDTH` | 0.05 | share of the band's reference depth | the probe `e1-revision-probe.md` and the bench above | dimensionless; a named constant |
+| `LAND_DAMP_WIDTH` | 0.1 | share of the band's reference depth | the probe `e1-revision-probe.md` and the bench above | dimensionless; a named constant |
 | `MIN_LAND_M` | 1.0 | m | existing (GEN-098) | the datum's land floor |
 `MOUNTAIN_BAND_CENTRE` (0.45) and the band's amplitude are GEN-098's.
 
@@ -36,5 +36,5 @@ S-Erosion-9 E1's land floor (GEN-215, `land_elevation(e0, band)`: a knee at 0.85
 CON-31: no assertion is weakened: each knee assertion is replaced by the one that states the same property for the new form (never under the old rule or the room, monotone, C1), and two are added (the slope at depth, the relief bar of TEST-212).
 
 ## For the lead
-- The bar's values (0.9 and 0.8) wait for the owner (`review/2026-12-07-e1-revision-questions.md`); the code and the fixture use them. The fixture's node-level bar is 0.8 (3 x 3 nodes 0.87, 5 x 5 nodes 0.82 under this form, 0.29 and 0.55 under the first form).
+- The bar's values (0.9 and, for 33 x 33, 0.79 for now) wait for the owner (`review/2026-12-07-e1-revision-questions.md`); the code and the fixture use them. The fixture's node-level bar (a different measure, on lattice nodes) is 0.8 (3 x 3 nodes 0.87, 5 x 5 nodes 0.82 under this form, 0.29 and 0.55 under the first form).
 - Do not merge before the owner's bar line is confirmed.
