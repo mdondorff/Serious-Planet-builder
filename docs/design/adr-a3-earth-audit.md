@@ -88,6 +88,7 @@ Category per `ADR 0108` Decision 4: `Earth state`, `calibration`, `class thresho
 | `bake/channel_graph.rs:19,21,23` | `Q_CODE_MIN`, `Q_CODE_MAX`, `BED_STEP_M` | `1.0e-4` m³/s, `1.0e7` m³/s, `0.5` m | `calibration` (format bounds) | `hydrology` |
 | `bake/build.rs:30,54,59-62,172,291` | `YEAR_S`, `PlanParams::base` (`rounds: 4`, `epsilon: 1e-3`, `sea_level: 0.0`) | `31_557_600.0` s, `0.0` m | `Earth state` / `calibration` | `body` / `erosion` / `hydrology` |
 | `lake_flood.rs:18` | `TOUCH_EPSILON_M` | `0.01` m | `calibration` | `hydrology` |
+| `global.rs:1131,1133` | `EARTH_C1_CAP_FULL_BELOW_M`, `EARTH_C1_CAP_NONE_ABOVE_M` (`GEN-215`, `S-Erosion-9` `E1`) | `100.0` m, `400.0` m above the datum (the heights between which the C1 read's tangent cap fades out) | `Earth state` / `calibration` | `classes` (relief scale) |
 
 ### 4.3 `BasePreset` Lifting Readiness Summary (`docs/parking.md:69-70`)
 | Module Group | Existing Parameter Structs (Wire to `WorldDefinition`) | Remaining Module Consts / Inline Literals to Lift |
