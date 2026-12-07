@@ -2508,7 +2508,7 @@ mod tests {
         }
         assert!(joint.cached() <= 3, "one cache of the budget for both regions");
         // spec: VIEW-066, STRM-075, TEST-215: the regions' kind 21 channels read together give each region's value as its commit alone reads it (the erosion depth from the set's layer), nothing between them,
-        // and a refusal names the folder of a commit without channels.
+        // and nothing outside them; the refusal of a commit without channels is tested with the single commit above, and over `--regions` it is the same `names_channels` check, run by the bench smoke only.
         {
             use planet_generators::channels::ChannelSource;
             let chans = multiregion::MultiChannels::new(&joint, &dirs, 1 << 24).expect("both regions name channels");
