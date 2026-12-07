@@ -533,6 +533,20 @@ fn a_deep_valley_is_never_flat_keeps_its_shape_and_the_floor_follows_the_base() 
     let (deep, far) = (land_elevation(450.0, -1670.0, DEEPEST_BAND_M), land_elevation(650.0, -1670.0, DEEPEST_BAND_M));
     eprintln!("valley floors under a band of -1,670 m: base 450 m -> {deep:.2} m, base 650 m -> {far:.2} m (old rule: {} m)", MIN_LAND_M);
     assert!(far - deep > 15.0 && deep > 10.0, "the floors follow the base: {deep} and {far}");
+    // the deepest band stands at the room: `h(depth_ref) = room` in both branches of the damping (r above and below q), bases from 3 to 3,000 m
+    for depth_ref in [50.0, 700.0, 1670.0] {
+        for e0 in [3.0, 20.0, 450.0, 1000.0, 3000.0] {
+            let room = LAND_FLOOR_SHARE * (e0 - MIN_LAND_M);
+            if room < depth_ref {
+                let got = land_elevation(e0, -depth_ref, depth_ref);
+                assert!(
+                    (got - (e0 - room)).abs() < 1e-9,
+                    "e0 {e0} depth_ref {depth_ref}: the deepest band stands at {got}, not at e0 - room {}",
+                    e0 - room
+                );
+            }
+        }
+    }
     // a depth beyond the reference depth, which the class source does not give, is held at the room: flat at `e0 - room`, never under it
     let room_floor = 450.0 - LAND_FLOOR_SHARE * (450.0 - MIN_LAND_M);
     for band in [-1700.0, -1800.0, -3000.0] {
