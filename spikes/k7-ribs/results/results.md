@@ -11,7 +11,7 @@ Evaluation (quantitative): dom: TEST-182 lattice share at the hills slit spot at
 Evaluation (visual): `cargo xtask look-compare` of main and the candidate on the hills-oblique30 pose (the slit band, upper left), the hills-low2 pose and the piedmont p24 pose (`p24d-low-e`), 2560 x 1440, sun 10 degrees up from azimuth 315, plus a shaded top-down crop of the slit spot (256 cells) for main and the candidate; the lead and the owner look.
 Falsifier: removing each K7 stage in turn (scratch switches: the incising carve, thermal, the deposition sweep, pit spreading) leaves the hills spot's lattice share above 0.40 in all four, or the stage that removes it moves the 2 km or 5 km relief outside +-15 %: then the comb is made by their interaction or by the routing on the plane the stages share, and the prototype parks.
 Code location: branch `spike/k7-ribs` (worktree `.claude/worktrees/spike-k7-ribs`; throwaway scratch switches in K7 and examples of `planet-cache`); analysis scripts in `spikes/k7-ribs/results/raw/`.
-Finding: only K7's incising carve makes the fine band (250-660 m: 2.36 -> 0.40 m with it off; thermal, deposit and pit spreading change nothing), and its diagonal share comes from the D8 receiver (jitter 0 reads 0.596, a full-strength jitter 0.411, an incision over all lower neighbours 0.378, both 0.372; main 0.451), but no K7 change reaches the 0.30 bar, because with the carve OFF the slit spot still reads 0.413 on the columns and its mid band (660-1,120 m) holds 3.2 m RMS at 0.57 diagonal share: the diagonal ripples of the slit spot are in the surface K7 starts from, `B + C1(K5's change)`, so they are probably mostly K5's regional change (E2's): an inference from the carve-OFF run (the mid band of B alone is 0.22 m, of B + L with the carve off 3.2 m), not tested by a run with K5's change switched off, which is the next candidate's test.
+Finding: only K7's incising carve makes the fine band (250-660 m: 2.36 -> 0.40 m with it off; thermal, deposit and pit spreading change nothing), and its diagonal share comes from the D8 receiver (jitter 0 reads 0.596, a full-strength jitter 0.411, an incision over all lower neighbours 0.378, both 0.372; main 0.451), but none of the K7 variants run reaches the 0.30 bar (best 0.372); the carve-OFF read suggests, but does not show, that a K7-only change cannot: with the carve OFF the slit spot still reads 0.413 on the columns and its mid band (660-1,120 m) holds 3.2 m RMS at 0.57 diagonal share: the diagonal ripples of the slit spot are in the surface K7 starts from, `B + C1(K5's change)`, so they are probably mostly K5's regional change (E2's): an inference from the carve-OFF run (the mid band of B alone is 0.22 m, of B + L with the carve off 3.2 m), not tested by a run with K5's change switched off, which is the next candidate's test.
 Decision: reject (park; keep today's K7): two rounds, best 0.372 against the bar 0.30; the spikes lane proposes it (the lead signed, 2026-12-07). The next candidate belongs to K5's regional families (E2) and then the carve's receiver (a receiver-free or rotated-routing incision), measured again at the same spot.
 
 # SPIKE-155: K7's grid-aligned comb ribs (spikes lane, S-Erosion-9 E4)
@@ -29,7 +29,7 @@ Status: closed 2026-12-07 as a park record (the lead signed). The pre-reads of 2
 
 ## Round 1: stage ablation at the slit tile (tile 30, 102 of the hills region, E1 bench, rivers off)
 Scratch switches on `spike/k7-ribs` (`PLANET_SPIKE_K7_OFF`, `PLANET_SPIKE_TILES`; bake of the one tile, about 1.5 min; the dump at the slit spot read by `raw/spot_read.py`). The baseline reproduces the E1 bench's spot exactly (0.451, 2.36 m).
-| Variant | Lattice share (the 45 degree share) | Fine band RMS (m) | L difference to main p50 / p95 / max (m) |
+| Variant | Lattice share (the 45 degree share) | Fine band RMS (m) | L difference to main over the spot's 256-cell crop p50 / p95 / max (m) |
 |---|---|---|---|
 | main | 0.451 (0.451) | 2.36 | - |
 | incising carve OFF | 0.413 (0.100; columns 0.413) | 0.40 | 2.75 / 30.25 / 106.75 |
@@ -38,7 +38,7 @@ Scratch switches on `spike/k7-ribs` (`PLANET_SPIKE_K7_OFF`, `PLANET_SPIKE_TILES`
 | pit spreading OFF | 0.451 | 2.36 | 0 / 0 / 0 |
 | candidate 1: the carve's incision goes to all lower neighbours (Freeman weights), D8 receiver kept for order and clamp (`PLANET_SPIKE_MFDINC`) | 0.378 (0.378) | 2.04 | 0.5 / 5.75 / 34 |
 
-The falsifier (all four stages off leave the share above 0.40) is met by the letter (0.413, 0.451, 0.460, 0.451: the share stays above 0.40 whichever stage is off); the carve is nonetheless the only stage that changes the fine band (2.36 -> 0.40 m), and the park follows either way. Candidate 1 is the isotropic fix at the source; it moves the share by 0.07.
+The falsifier (all four stages off leave the share above 0.40) is met by the letter (0.413, 0.451, 0.460, 0.451: the share stays above 0.40 whichever stage is off); the carve is nonetheless the only stage that changes the fine band (2.36 -> 0.40 m), and the park follows either way. Candidate 1 is a first form of an incision that does not depend on one receiver; it moves the share by 0.07.
 
 ## Round 2: diagnostics and the second candidate (same tile)
 | Variant | Lattice share (45 degrees) | Fine band RMS (m) |
@@ -60,7 +60,7 @@ The diagonal comb is the D8 receiver's bias: the less of it the lower the share 
 
 - With the carve off the picture still shows the diagonal ripples at the slit spot (images): they are in the surface K7 starts from, `B + C1(K5's change)`: the mid band's 3.2 m at a 0.57 diagonal share is probably K5's regional family (the 814 m grid; not tested: no run switched K5's change off, and thermal, deposit and pit spreading were still on in the carve-OFF run); the carve adds the fine band and about 1.5 m to the mid band.
 - TEST-182's share is a share of the band's power, not an amplitude: with the carve off the fine band is 0.40 m and its share still reads 0.413 (columns), so the bar of 0.30 on the share was not reached by the K7 variants run, and a projection (not run) is that no K7-only change reaches it at this spot even at a sixth of main's amplitude. The comb the owner sees is probably a K5 + K7 composite.
-- Not run (the dom gate failed first): the 2 and 5 km relief and rims on the full regions, the look sheets. Candidate 1's L differs from main by p50 0.5 m, p95 5.75 m on the slit tile (max 34 m).
+- Not run (the dom gate failed first): the 2 and 5 km relief and rims on the full regions, the look sheets. Candidate 1's L differs from main by p50 0.5 m, p95 5.75 m, max 34 m over the spot's 256-cell crop.
 
 ## Park record
 Keep today's K7. Candidates to carry: (1) K5's regional change at the slit spot (S-Erosion-9 E2's taper and the 814 m families), then re-read the spot; (2) a receiver-free incision in K7's carve (candidate 1 is a first form; its reduction of 0.07 is real but small); (3) the metric: a bar on the fine band's amplitude (RMS at the spot) as well as its share, since the share alone punishes a weak band. Scratch code on `spike/k7-ribs` (f52badf74), never merged.
