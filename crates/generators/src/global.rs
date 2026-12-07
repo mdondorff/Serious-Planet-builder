@@ -946,6 +946,8 @@ pub const C1_SLOPE_FACTOR: f64 = 2.25;
 /// [`C1_SLOPE_FACTOR`] within a face, away from the ghosts of a face edge: 1.875 = 1.5 x 1.25, the derivative of the separable Catmull-Rom blend, per axis, in units of the largest difference of
 /// adjacent samples along that axis in its stencil. Along the rows the derivative is `c1 d(-1) + c2 d(0) + c3 d(1)` with `c1 = (3 t^2 - 4 t + 1) / 2`, `c2 = (-6 t^2 + 6 t + 1) / 2`,
 /// `c3 = (3 t^2 - 2 t) / 2`: the sum of their absolute values is at most 1.5 (at `t = 1/2`); the four rows' weights sum to 1 and their absolute values to at most `1 + t (1 - t)`, 1.25.
+/// That is the derivation for the linear blend; with the capped tangents of GEN-215 the column pass is not linear in the rows, so the bound is not proven for the capped blend: the bounds tests (a capped
+/// lattice, the fade zone) check it, and a randomized search found no read outside the slack.
 pub const C1_SLOPE_IN_FACE: f64 = 1.875;
 
 /// The four Catmull-Rom weights at `t` in `[0, 1]` for the samples at `-1, 0, 1, 2`. They sum to 1; at `t = 0` they are exactly `(0, 1, 0, 0)` and at
@@ -968,7 +970,7 @@ fn c1_node(src: &dyn LatticeSource, map: &dyn FaceMapping, face: Face, i: i64, j
     Ok(f64::from(read_direction(src, map, d)?.elevation_m))
 }
 
-/// The elevation at a unit direction by a C1 interpolant of the bake's lattice (GEN-107): the separable Catmull-Rom blend of the 4 x 4 samples around
+/// The elevation at a unit direction by a C1 interpolant of the bake's lattice (GEN-107, GEN-215): the separable Catmull-Rom blend (with the capped tangents of GEN-215 beside a step near the datum) of the 4 x 4 samples around
 /// the position (the interpolant passes through every sample, and its slope is continuous across every cell edge, which the bilinear [`read_direction`]'s
 /// is not). Samples beyond a face edge come from the neighbour face ([`c1_node`]); the two faces' lattices are warped differently, so the ghost does not sit
 /// on a vertex of the neighbour and the slope break across a face edge is reduced (about threefold in the tests), not removed. A node whose weight is exactly
@@ -1084,7 +1086,8 @@ fn c1_blend(
 }
 
 /// The blend of a 4 x 4 stencil of samples (`node[row][column]`, rows along v, columns along u; a node of weight zero is not read and may hold anything) at the lattice position `(tu, tv)` inside
-/// its cell: along u in each row, then along v through the four row values (the separable blend of GEN-107; GEN-215: a step-like interval takes the capped tangents). The reader and the
+/// its cell: along u in each row, then along v through the four row values (the separable blend of GEN-107; GEN-215: a step-like interval takes the capped tangents; it is C1 across lattice lines,
+/// and inside a cell its slope can jump where the cap changes regime, because the column pass takes its tangents from the row values). The reader and the
 /// field's bounds ([`crate::terrain`]) use this one function, so a bound is over the value the read gives.
 pub(crate) fn blend_stencil(node: &[[f64; 4]; 4], tu: f64, tv: f64) -> f64 {
     let (wu, wv) = (catmull_rom(tu), catmull_rom(tv));
@@ -1158,7 +1161,8 @@ fn capped_tangent(prev: f64, here: f64, next: f64) -> (f64, bool) {
 /// The blend of four values `v` (samples at -1, 0, 1, 2) at `t` in `[0, 1]` with the Catmull-Rom weights `w`: the Catmull-Rom value (the same bits as ever) unless one of the two tangents of the
 /// interval is capped, then the cubic Hermite value with the capped tangents. A lattice point (`t` 0: the weights `(0, 1, 0, 0)`) is its own sample.
 fn blend_axis(v: &[f64; 4], w: &[f64; 4], t: f64) -> f64 {
-    if w[0] == 0.0 && w[3] == 0.0 {
+    // At a lattice point, or where a weight rounds to zero beside one (the node is not read): the weights' own sum.
+    if w[0] == 0.0 || w[3] == 0.0 {
         return cr_sum(v, w);
     }
     let (m1, c1) = capped_tangent(v[0], v[1], v[2]);

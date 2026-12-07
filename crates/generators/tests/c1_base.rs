@@ -844,3 +844,93 @@ fn the_capped_read_overshoots_its_sixteen_samples_less_than_the_blend_at_the_foo
     assert!(worst <= C1_OVERSHOOT + 1e-9, "capped {worst} over the bound");
     assert!(worst_foot < 0.5 * worst_foot_reference, "at the foot capped {worst_foot}, blend {worst_foot_reference}");
 }
+
+/// The probe's profile raised by `offset` metres (so the lowest node is `1.0 + offset`): the same drop at another height, for the fade of the cap (100 to 400 m) and above it.
+struct RaisedStep(f64);
+
+impl LatticeSource for RaisedStep {
+    fn res(&self) -> u32 {
+        4096
+    }
+    fn at(&self, _: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
+        let e = step_profile(i64::from(i) - 2000).min(step_profile(i64::from(j) - 2000)) + self.0;
+        Ok(GlobalSample { continent: 1.0, elevation_m: e as f32, temperature_c: 0.0, precipitation_mm: 0.0 })
+    }
+}
+
+// spec: GEN-215, TEST-205
+#[test]
+fn a_steep_drop_above_the_fade_and_a_smooth_low_slope_read_todays_bits() {
+    // A drop whose lowest node is 600 m high (above the cap's 400 m): today's blend. And a plane near the datum (equal differences: no tangent is capped): today's blend.
+    let mut rng = SplitMix64(2150);
+    let high = RaisedStep(599.0);
+    for _ in 0..3000 {
+        let (u, v) = (1998.0 + rng.next_f64() * 14.0, 1998.0 + rng.next_f64() * 14.0);
+        let d = at_lattice(0, u, v, 4096);
+        assert_eq!(c1(&high, d).to_bits(), catmull_rom_reference(&high, d).to_bits(), "a drop above 400 m moved at ({u}, {v})");
+    }
+    struct Plane;
+    impl LatticeSource for Plane {
+        fn res(&self) -> u32 {
+            4096
+        }
+        fn at(&self, _: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
+            let e = 30.0 + 0.37 * f64::from(i % 200) + 0.21 * f64::from(j % 200);
+            Ok(GlobalSample { continent: 1.0, elevation_m: e as f32, temperature_c: 0.0, precipitation_mm: 0.0 })
+        }
+    }
+    // the plane is 30 to 145 m high (inside the cap's reach) and its differences are equal along each axis: no tangent is capped (positions away from the 200-cell wrap)
+    for _ in 0..3000 {
+        let (u, v) = (2410.0 + rng.next_f64() * 150.0, 2410.0 + rng.next_f64() * 150.0);
+        let d = at_lattice(0, u, v, 4096);
+        assert_eq!(c1(&Plane, d).to_bits(), catmull_rom_reference(&Plane, d).to_bits(), "a plane moved at ({u}, {v})");
+    }
+}
+
+// spec: GEN-215, TEST-205
+#[test]
+fn the_cap_fades_in_without_a_jump_between_100_and_400_metres() {
+    // The same drop raised from 0 to 500 m in steps of 1 m: the read at the foot minus the offset moves from the capped value to today's blend, and between two neighbouring offsets it moves by
+    // little (a step of the fade would show as a jump of the size of the overshoot, about 16 m).
+    let d = at_lattice(0, 2005.85, 1999.3, 4096);
+    let (first, mut last, mut worst) = (c1(&RaisedStep(0.0), d), c1(&RaisedStep(0.0), d), 0.0f64);
+    let mut end = first;
+    for k in 1..=500 {
+        let off = f64::from(k);
+        let v = c1(&RaisedStep(off), d) - off;
+        worst = worst.max((v - last).abs());
+        last = v;
+        end = v;
+    }
+    eprintln!("the foot read minus the offset: {first:.3} m at 0, {end:.3} m at 500; the largest change between two offsets 1 m apart: {worst:.4} m");
+    assert!(worst < 0.2, "a jump of {worst} m in the fade");
+    assert!((end - first).abs() > 0.05, "the cap acts at the datum and not above the fade ({first} and {end})");
+}
+
+// spec: GEN-215, GEN-107, TEST-205
+#[test]
+fn bounds_hold_over_a_capped_lattice_at_the_datum_in_the_fade_and_above_it() {
+    // The field's bounds (GEN-107's overshoot and slope slack, the tight range) are over the value the capped read gives: caps of 10 m to 3 km and parts of a cell on and beside the drop, for the
+    // drop at the datum, with its lowest node at 150 and 350 m (in the fade), and at 600 m (above it).
+    let mut rng = SplitMix64(2152);
+    let mut checked = 0;
+    let cell_m = 2.0 * std::f64::consts::PI * R / 4.0 / 4096.0;
+    for offset in [0.0, 149.0, 349.0, 599.0] {
+        let src = RaisedStep(offset);
+        let f = c1_field(&src);
+        for _ in 0..60 {
+            let (u, v) = (1998.0 + rng.next_f64() * 12.0, 1998.0 + rng.next_f64() * 12.0);
+            let c = at_lattice(0, u, v, 4096);
+            for theta_m in [10.0, 30.0, 100.0, 300.0, 1000.0, 3000.0] {
+                check_cap(&f, c, theta_m / R);
+                checked += 1;
+            }
+            for share in [0.02, 0.3, 1.0] {
+                check_cap(&f, c, share * cell_m / R);
+                checked += 1;
+            }
+        }
+        assert!(f.error().is_none(), "offset {offset}");
+    }
+    assert!(checked > 2000, "{checked} caps");
+}

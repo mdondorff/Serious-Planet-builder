@@ -624,7 +624,7 @@ impl crate::orography::BaseElevation for ClassSource {
     }
 }
 
-/// The least height of a land point under the centred band (GEN-098).
+/// The height above the sea that the old rule held a land point at under a negative band (GEN-098), and now the datum of the room the band may take (GEN-215).
 pub const MIN_LAND_M: f64 = 1.0;
 
 /// The share of its height above `MIN_LAND_M` that the base `e0` of a land point lets the band take away: a valley floor lies at `MIN_LAND_M + (1 - LAND_FLOOR_SHARE) (e0 - MIN_LAND_M)` at the
@@ -636,10 +636,11 @@ pub const LAND_FLOOR_SHARE: f64 = 0.9;
 pub const LAND_FLOOR_KNEE: f64 = 0.85;
 
 /// The elevation of a land point of base `e0` under the centred band `band` (GEN-098, GEN-215): `e0 + band` where the band is not negative or not deeper than the knee of the room the base leaves it
-/// ([`LAND_FLOOR_SHARE`], [`LAND_FLOOR_KNEE`]), beyond it the band's depth bent by `knee + (room - knee) tanh((depth - knee) / (room - knee))`: C1, strictly increasing in the band (a deep valley
-/// is never flat in the band) and never above the depth it had, so the point stays at or above `e0 - room` and above the floor of the old rule (`e0 + band` clamped at `min(e0, MIN_LAND_M)`).
+/// ([`LAND_FLOOR_SHARE`], [`LAND_FLOOR_KNEE`]), beyond it the band's depth bent by `knee + width x / (1 + x)` with `width = room - knee` and `x = (depth - knee) / width` (a rational bend: slope 1 at the
+/// knee, so C1; strictly increasing in the band to the last bit of the f64, a deep valley is never flat in the band; never above the depth it had), so the point stays at or above `e0 - room` and above the floor of the old rule (`e0 + band` clamped at `min(e0, MIN_LAND_M)`).
 /// Where `e0` is at most `MIN_LAND_M` the room is 0 and the point is `e0` under a negative band, as the old rule had it.
 pub fn land_elevation(e0: f64, band: f64) -> f64 {
+    debug_assert!(e0.is_finite() && band.is_finite(), "the base and the band are finite: e0 {e0}, band {band}");
     if band >= 0.0 {
         return e0 + band;
     }
@@ -651,8 +652,8 @@ pub fn land_elevation(e0: f64, band: f64) -> f64 {
     if depth <= knee {
         return e0 + band;
     }
-    let width = room - knee;
-    e0 - (knee + width * libm::tanh((depth - knee) / width))
+    let (width, x) = (room - knee, (depth - knee) / (room - knee));
+    e0 - (knee + width * x / (1.0 + x))
 }
 
 /// The factor on the hill band's amplitude where the class is mountains or high mountains (GEN-098; SPIKE-101: x4.5 ridged reaches 0.79 of Everest's 3 km relief on the base).

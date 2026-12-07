@@ -7,6 +7,17 @@ S-Erosion-9 E1 (landform-erosion O10): K5 takes the base's cells at or under 0 m
 - GEN-215 and TEST-205 added; GEN-098 and GEN-107 point at them.
 
 ## Impact
-- Every region commit is stale (the C1 reader is a stage of the region identity) and every store of the class source is another key (`CLASS_SOURCE_VERSION`); `GLOBAL_VERSION` does not move. Terrain goldens near steps and low ground move (`golden-review`).
+- Every region commit is stale (the C1 reader is a stage of the region identity) and every store of the class source is another key (`CLASS_SOURCE_VERSION`: the class-source global bake of every seed, the relief store and the class inputs cache are re-keyed through `BakeInputs::id()`); `GLOBAL_VERSION` does not move (the legacy bake is unchanged). The eroded C1 field's keys move through the reader (`EROSION_C1_VERSION` folds `READER_C1_VERSION`). Terrain goldens near steps, on low ground and on the sea floor move (`golden-review`); the cap acts wherever adjacent differences differ by more than a factor of 3 (or at an extremum) at or under 400 m.
 - Not changed: GEN-022 (the sea rule; the one Caspian-size basin stays dry), K5's taper (E2, GEN-216, benched together with this), the continent stage.
 - Measured on the alpine box: the pits of the read are gone (7,824 L cells at or under 0 m to 0) and the flat floor with them (30,463 cells).
+
+## Earth-specific values (ADR 0108 points 1 and 4)
+| Name | Value | Unit | Source | Holder |
+|---|---|---|---|---|
+| `CAP_FULL_BELOW_M` | 100 | m above the datum | SPIKE-154's seed-14 bench: the undershoot of a drop is up to 11 % of its height, so a floor that matters (a few metres) is under it | a world parameter (the relief scale) is the holder to come; today a named constant of the reader |
+| `CAP_NONE_ABOVE_M` | 400 | m above the datum | the same: above it the read is today's, so mountains are untouched | as above |
+| `MIN_LAND_M` | 1.0 | m | existing (GEN-098) | the datum's land floor |
+The shares (`LAND_FLOOR_SHARE` 0.9, `LAND_FLOOR_KNEE` 0.85, the tangent knees and limits) are dimensionless.
+
+## Test fixtures
+`runtime_layer.rs`'s coast test picked five random directions on the first 3 m above the sea and then asserted that the layer has a change there (`change.abs() > 1e-3`); which directions fall on those 3 m moves with the base's read, and some now fell on the layer's absent tiles (change 0). The selection now takes only directions where the layer has a change: the assertions are unchanged (a fixture selection after the base moved, not a weaker test).

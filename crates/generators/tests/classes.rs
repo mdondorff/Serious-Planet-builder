@@ -489,16 +489,17 @@ fn the_land_floor_is_the_old_rule_where_the_band_is_not_deep_and_where_the_base_
 #[test]
 fn a_deep_valley_is_never_flat_and_the_floor_follows_the_base() {
     // The floor of the old rule was one value; the new one is a function of the base (a valley of 450 m of base keeps about 10 % of its height above the floor) and the bands deeper than it are
-    // still ordered: a deeper band is a lower point, to the last bit of the f64.
-    let e0 = 450.0;
-    let floor_level = e0 - LAND_FLOOR_SHARE * (e0 - MIN_LAND_M);
-    let mut last = f64::INFINITY;
-    for k in 0..400 {
-        let band = -f64::from(k) * 2.0;
-        let e = land_elevation(e0, band);
-        assert!(e < last || k == 0, "band {band}: {e} is not under the shallower band's {last}");
-        assert!(e > floor_level - 1e-9, "band {band}: {e} under the floor level {floor_level}");
-        last = e;
+    // still ordered: a deeper band is a lower point, to the last bit of the f64, down to the band's own minimum (-0.45 x 4.5 x 825 m, about -1,670 m).
+    for e0 in [450.0, 50.0, 5.0] {
+        let floor_level = e0 - LAND_FLOOR_SHARE * (e0 - MIN_LAND_M);
+        let mut last = f64::INFINITY;
+        for k in 0..=835 {
+            let band = -f64::from(k) * 2.0;
+            let e = land_elevation(e0, band);
+            assert!(e < last || k == 0, "e0 {e0}, band {band}: {e} is not under the shallower band's {last}");
+            assert!(e > floor_level - 1e-9, "e0 {e0}, band {band}: {e} under the floor level {floor_level}");
+            last = e;
+        }
     }
     // the floor of two bases differs by what the bases differ: a valley floor rises inland
     let (deep, far) = (land_elevation(450.0, -2000.0), land_elevation(650.0, -2000.0));
