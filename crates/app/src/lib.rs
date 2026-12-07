@@ -2538,11 +2538,36 @@ mod tests {
             assert_eq!(chans.moisture(outside).unwrap(), None, "outside the regions no commit names channels");
             // The two commits meet at a tile edge: a read across it mixes both (each cell from the commit that holds its tile), it does not step.
             let edge = (f64::from(i0) + 2.0) * tile;
-            for fy in [0.3, 0.7, 1.4] {
-                let (l, r) = (at(edge - 0.05, (f64::from(j0) + fy) * tile), at(edge + 0.05, (f64::from(j0) + fy) * tile));
-                let (ml, mr) = (chans.moisture(l).unwrap().unwrap(), chans.moisture(r).unwrap().unwrap());
-                assert!((ml - mr).abs() < 0.02, "the moisture across the two commits' edge at {fy}: {ml} against {mr}");
+            // The last regional cell of the west commit centres 4 local cells before the edge, the first of the east commit 4 after: a quarter of the way from west to east the read is 0.25 west + 0.75 east,
+            // where either commit alone gives its own cell (the first commit's extrapolation, as the old first-reader read, is not that).
+            let reader = |dir: &std::path::PathBuf| {
+                std::sync::Arc::new(planet_cache::l_layer::CommitLayer::open(dir, stored.clone(), 4).unwrap()).channels(1 << 24).unwrap()
+            };
+            let (west, east) = (reader(&dirs[0]), reader(&dirs[1]));
+            let mut apart = 0.0_f32;
+            for k in [1usize, 3, 5] {
+                let y = f64::from(j0) * tile + (8 * k + 4) as f64;
+                let (w, e) = (west.moisture(at(edge - 4.0, y)).unwrap().unwrap(), east.moisture(at(edge + 4.0, y)).unwrap().unwrap());
+                let got = chans.moisture(at(edge + 2.0, y)).unwrap().unwrap();
+                let want = 0.25 * w + 0.75 * e;
+                assert!((got - want).abs() < 1e-5, "regional row {k}: the moisture a quarter of the way across the two commits' edge: {got} against {want} (west {w}, east {e})");
             }
+            // The deposit lives on the local cells: the last of the west commit centres half a cell before the edge, the first of the east half a cell after; a quarter of the way the read is 0.25 west + 0.75 east.
+            for k in (1..(2.0 * tile) as usize).step_by(3) {
+                let y = f64::from(j0) * tile + k as f64 + 0.5;
+                let (w, e) = (
+                    west.deposited_depth_m(at(edge - 0.5, y)).unwrap().unwrap(),
+                    east.deposited_depth_m(at(edge + 0.5, y)).unwrap().unwrap(),
+                );
+                apart = apart.max((w - e).abs());
+                let got = chans.deposited_depth_m(at(edge + 0.25, y)).unwrap().unwrap();
+                let want = 0.25 * w + 0.75 * e;
+                assert!(
+                    (got - want).abs() < 1e-3,
+                    "row {k}: the deposit a quarter of the way across the two commits' edge: {got} against {want} (west {w}, east {e})"
+                );
+            }
+            assert!(apart > 0.01, "the two commits' cells differ at the edge, so the mix is not vacuous: {apart}");
             assert_ne!(chans.identity(), 0);
         }
         // Between the regions' tiles no commit holds the ground: no change.

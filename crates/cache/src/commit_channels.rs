@@ -5,7 +5,7 @@
 //! - A tile's record is decoded once while it stays in a byte-bounded least-recently-used cache; workers asking for one tile together decode it once. A record the commit names but the store lacks, a damaged one and one under another key
 //!   are errors naming the tile and the commit; a tile the commit names no channels for gives none.
 //! - Every value is read bilinearly in its plane's own grid on the point's own face (the deposit and the fill on the local cells, the area and the moisture on the regional cells), the four cells clamped to the face: no cross-fade
-//!   across a cube edge. At a cell centre the value is the decoded code. A cell whose tile has no channels takes its neighbour's value (the cell beside it, else the one above or below, else the diagonal one; [`read_over`]); a read whose four cells are all absent gives none.
+//!   across a cube edge. At a cell centre the value is the decoded code. A cell whose tile has no channels takes the mean of the present cells beside it, else of the present diagonal ones ([`read_over`]: a value of the cell alone, so the read is continuous at edges and corners); a cell with no present neighbour gives none.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,7 +30,7 @@ use crate::tile_channels::{read_tile_channels, TileChannels};
 pub const DEFAULT_CHANNEL_CACHE_BYTES: usize = 64 << 20;
 
 /// Version of the read rule (bilinear per plane, the snap, the neighbour rule of an absent tile): part of the identity, so a change of the rule changes the keys of the tiles that read it (CON-29).
-pub const CHANNEL_READ_VERSION: u32 = 1;
+pub const CHANNEL_READ_VERSION: u32 = 2;
 
 /// Fractions within this many plane cells of a whole cell are read as the cell (a direction made from a cell's indices is its centre).
 const SNAP: f64 = 1e-6;
@@ -202,8 +202,9 @@ impl CommitChannels {
 }
 
 /// The bilinear read of a plane at `d` over the commits of `readers` (one commit, or the regions of one world: a cell is taken from the reader that holds its tile, so a read between two commits mixes both).
-/// The four cells are those of the point's own face, clamped to it. A cell whose tile no reader has channels for takes its neighbour's value: the cell beside it in the row, else the one above or below, else the
-/// diagonal one (a rule on presence only, so the read stays continuous across the edge of a tile without channels). A read whose four cells are all absent gives none.
+/// The four cells are those of the point's own face, clamped to it. A cell whose tile no reader has channels for takes the mean of the present cells beside it (left, right, below, above), else of the present
+/// diagonal ones: a value of the cell alone, whichever read asks for it, so the bilinear mix stays continuous across the edges and corners of tiles without channels. A cell with no present neighbour has none,
+/// and a read of such a cell gives none.
 pub fn read_over(readers: &[&CommitChannels], d: Vec3, plane: Plane) -> Result<Option<f64>, String> {
     let Some(first) = readers.first() else { return Ok(None) };
     if !(d.x.is_finite() && d.y.is_finite() && d.z.is_finite()) || d.dot(d) == 0.0 {
@@ -225,32 +226,42 @@ pub fn read_over(readers: &[&CommitChannels], d: Vec3, plane: Plane) -> Result<O
     let (i, j) = ((x as usize).min(m - 2), (y as usize).min(m - 2));
     let (fx, fy) = (x - i as f64, y - j as f64);
     let w = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
-    // `read[k]` is None until cell k is asked for; a cell of weight 0 is asked for only as a neighbour of an absent one.
-    let mut read: [Option<Option<f64>>; 4] = [None; 4];
-    let mut cell = |k: usize| -> Result<Option<f64>, String> {
-        if let Some(v) = read[k] {
-            return Ok(v);
+    // The value a commit holds at the cell `(a, b)` of the plane: none outside the face or where no reader holds the tile.
+    let own = |a: i64, b: i64| -> Result<Option<f64>, String> {
+        if a < 0 || b < 0 || a >= m as i64 || b >= m as i64 {
+            return Ok(None);
         }
-        let mut found = None;
         for r in readers {
-            if let Some(v) = r.cell(face, plane, i + (k & 1), j + (k >> 1))? {
-                found = Some(v);
-                break;
+            if let Some(v) = r.cell(face, plane, a as usize, b as usize)? {
+                return Ok(Some(v));
             }
         }
-        read[k] = Some(found);
-        Ok(found)
+        Ok(None)
+    };
+    // The value of the cell: its own, else the mean of the present cells beside it, else of the present diagonal ones (a function of the cell alone).
+    let value = |a: i64, b: i64| -> Result<Option<f64>, String> {
+        if let Some(v) = own(a, b)? {
+            return Ok(Some(v));
+        }
+        for around in [[(-1, 0), (1, 0), (0, -1), (0, 1)], [(-1, -1), (1, -1), (-1, 1), (1, 1)]] {
+            let (mut sum, mut n) = (0.0, 0u32);
+            for (da, db) in around {
+                if let Some(v) = own(a + da, b + db)? {
+                    sum += v;
+                    n += 1;
+                }
+            }
+            if n > 0 {
+                return Ok(Some(sum / f64::from(n)));
+            }
+        }
+        Ok(None)
     };
     let mut sum = 0.0;
     for (k, &wk) in w.iter().enumerate() {
+        // A cell of weight 0 is not read: a tile beside the cell does not matter then.
         if wk > 0.0 {
-            let v = match cell(k)? {
-                Some(v) => v,
-                None => match [k ^ 1, k ^ 2, k ^ 3].into_iter().find_map(|n| cell(n).transpose()) {
-                    Some(v) => v?,
-                    None => return Ok(None),
-                },
-            };
+            let Some(v) = value((i + (k & 1)) as i64, (j + (k >> 1)) as i64)? else { return Ok(None) };
             sum += wk * v;
         }
     }

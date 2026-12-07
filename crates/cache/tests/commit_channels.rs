@@ -257,8 +257,10 @@ fn the_read_is_continuous_across_a_tile_edge_and_a_tile_without_channels_gives_n
     // A direction that is none is an error, not a panic.
     assert!(src2.moisture(Vec3::ZERO).is_err() && src2.moisture(Vec3::new(f64::NAN, 0.0, 1.0)).is_err(), "no direction is an error");
     // The strip beside the absent tile reads the left column's values, continuously along the edge (no jump where the nearer cell changes): 0.9 of a cell beyond the last column's centre, across the midline of two rows.
-    for row in [3usize, 20, 40] {
+    let mut steepest = 0.0_f64;
+    for row in [3usize, 10, 20, 30, 40, 50] {
         let (v0, v1) = (f64::from(depth_m(cl.deposit[row * t + t - 1])), f64::from(depth_m(cl.deposit[(row + 1) * t + t - 1])));
+        steepest = steepest.max((v1 - v0).abs());
         let x = edge - 0.5 + 0.9;
         for eps in [-1e-3, 0.0, 1e-3] {
             let fy = 0.5 + eps;
@@ -270,6 +272,7 @@ fn the_read_is_continuous_across_a_tile_edge_and_a_tile_without_channels_gives_n
             );
         }
     }
+    assert!(steepest > 0.01, "the left column changes between some pair of rows, so the continuity check is not vacuous: {steepest}");
 }
 
 // spec: STRM-075, STRM-088, TEST-215
@@ -305,8 +308,66 @@ fn a_read_over_two_commits_takes_each_cell_from_the_commit_that_holds_its_tile()
     let d = at(edge + 0.3, 20.5);
     let (alone, mixed) =
         (channel_over(&[&sa], d, Plane::Deposit).unwrap().unwrap(), channel_over(&[&sa, &sb], d, Plane::Deposit).unwrap().unwrap());
-    if (alone - mixed).abs() == 0.0 {
-        eprintln!("note: the two sides' deposits at row 20 are equal here");
+    let _ = (alone, mixed);
+    // Where the two sides differ, the first commit alone is not the mix (so the equality above is not vacuous).
+    let differs = [3.5, 10.5, 20.5, 30.5, 40.5, 50.5].iter().any(|&row| {
+        let d = at(edge + 0.3, row);
+        let (alone, mixed) =
+            (channel_over(&[&sa], d, Plane::Deposit).unwrap().unwrap(), channel_over(&[&sa, &sb], d, Plane::Deposit).unwrap().unwrap());
+        (alone - mixed).abs() > 1e-3
+    });
+    assert!(differs, "the two sides' deposits differ at some row, so a read of the first commit alone differs from the mix");
+}
+
+// spec: STRM-075, STRM-088, TEST-215
+#[test]
+fn the_read_is_continuous_at_the_corner_of_absent_tiles() {
+    let f = baked("cc-corner");
+    let g = f.commit.spec.l_spec().grid;
+    let (n, t) = (g.cells as f64, g.tile);
+    let has = |c: &Commit, a: u32, b: u32| c.channels.contains_key(&(2, a, b));
+    let at = |x: f64, y: f64| face_to_direction(&TangentWarp, Face(2), 2.0 * x / n - 1.0, 2.0 * y / n - 1.0);
+    let full = layer_of(&f, &f.commit).channels(1 << 26).unwrap();
+    // A block of 2 x 2 tiles whose two cells beside the corner of its first tile differ most: the absent corner cell has two different present neighbours.
+    let mut best: Option<(f64, u32, u32)> = None;
+    for &(_, a, b) in f.commit.channels.keys() {
+        if has(&f.commit, a + 1, b) && has(&f.commit, a, b + 1) && has(&f.commit, a + 1, b + 1) {
+            let (xe, ye) = (((a as usize + 1) * t) as f64, ((b as usize + 1) * t) as f64);
+            let right = full.deposited_depth_m(at(xe + 0.5, ye - 0.5)).unwrap().unwrap();
+            let above = full.deposited_depth_m(at(xe - 0.5, ye + 0.5)).unwrap().unwrap();
+            let diff = f64::from((right - above).abs());
+            if best.is_none_or(|(d, _, _)| diff > d) {
+                best = Some((diff, a, b));
+            }
+        }
+    }
+    let (diff, a, b) = best.expect("a block of 2 x 2 tiles");
+    assert!(diff > 1e-2, "the corner's neighbours differ, so the check is not vacuous: {diff}");
+    let (xe, ye) = (((a as usize + 1) * t) as f64, ((b as usize + 1) * t) as f64);
+    // A step of the old rule is about half the neighbours' difference; the slope of a continuous read over 0.00002 of a cell is far under a tenth of it.
+    let tol = 0.1 * diff;
+    // One absent tile (the first), and two absent on the diagonal (the first and the last): every crossing of the absent corner cell's centre, in x and in y, is continuous.
+    for diagonal in [false, true] {
+        let mut commit = f.commit.clone();
+        commit.channels.remove(&(2, a, b));
+        if diagonal {
+            commit.channels.remove(&(2, a + 1, b + 1));
+        }
+        let src = layer_of(&f, &commit).channels(1 << 26).unwrap();
+        for off in [0.0, 0.25] {
+            let read = |x: f64, y: f64| f64::from(src.deposited_depth_m(at(x, y)).unwrap().expect("the corner reads"));
+            let (cx, cy) = (xe - 0.5, ye - 0.5);
+            let (l, r) = (read(cx - 1e-5, cy + off), read(cx + 1e-5, cy + off));
+            assert!(
+                (l - r).abs() < 1e-3,
+                "diagonal {diagonal}: the deposit across x at the corner cell's centre, y {off:+}: {l} against {r}"
+            );
+            let (lo, hi) = (read(cx + off, cy - 1e-5), read(cx + off, cy + 1e-5));
+            assert!(
+                (lo - hi).abs() < 1e-3,
+                "diagonal {diagonal}: the deposit across y at the corner cell's centre, x {off:+}: {lo} against {hi}"
+            );
+        }
     }
 }
 
