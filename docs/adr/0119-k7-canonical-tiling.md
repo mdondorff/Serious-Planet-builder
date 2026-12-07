@@ -1,5 +1,5 @@
 # 0119 K7's tile grid and halo are part of its definition; execution partitioning stays result-free
-Status: accepted (owner, 2026-11-12: option (A), with the conditions of points 5 and 6)
+Status: accepted (owner, 2026-11-12: option (A), with the conditions of points 5 and 6); point 4: the lake stage's reading given by 0136
 Date: 2026-11-12
 Source: the two-tiling re-measure with line cells fixed (PR 1432); constitution CON-06, CON-08, CON-14, CON-30; amends A3 §6.7 and GEN-101 (K7 per tile with its halo)
 
