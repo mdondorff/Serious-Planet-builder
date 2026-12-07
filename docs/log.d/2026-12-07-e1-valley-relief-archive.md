@@ -1,1 +1,0 @@
-- 2026-12-07 Archive e1-valley-relief (explorer): GEN-215 and TEST-205 revised and GEN-098's pointer synced into the specs, TEST-212 active (the valley floors keep their relief; the owner's bar 0.9 / 0.75).
