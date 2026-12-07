@@ -2,6 +2,8 @@
 mod oracle_atmosphere;
 #[path = "oracle_debug_views.rs"]
 mod oracle_debug_views;
+#[path = "oracle_ground_shading.rs"]
+mod oracle_ground_shading;
 #[path = "oracle_lit.rs"]
 mod oracle_lit;
 #[path = "oracle_lit_shading.rs"]

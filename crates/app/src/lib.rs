@@ -22,6 +22,7 @@ pub mod hoverpick;
 pub mod litperf;
 pub mod lookload;
 pub mod manifest;
+pub mod materialbench;
 pub mod multiregion;
 pub mod panels;
 pub mod pathreplay;
@@ -94,6 +95,7 @@ modes:
     --lit                    the streaming perf scenes on the lit path with the atmosphere and water (TEST-025): same scripts, same verdicts, logs named <scene>-lit
     --views a,b,c            only these views of the lit perf scenes (ground-1m, aerial-20km, coast-2km, coast-3m, orbit, coast-glide, coast-descent); a partial log is not a window
     --scene capture-stills   one PNG per pose of --poses FILE (TEST-048) in --out-dir, over the base terrain of a world (a headless scene; no viewer starts it); needs --store DIR or --allow-memory-bake, takes --size WxH, --views (pose names), --commit DIR (VIEW-069, instead of --store), --caption TEXT and --note TEXT (a known defect and its cause, drawn above every still's pose label, TEST-128); never a measurement
+    --scene material-bench   the ground shading on synthetic terrain (REND-073): one PNG per pose of --poses FILE (a pose names its `feature`: pad, cone, cube-edge, lod-step) in --out-dir, no world and no bake, takes --size WxH, --views, --look, --no-shadow-march; also bench.txt and nodes-<pose>.txt; never a measurement
     --scene capture-flights  the two coastal flights as 1440p PNG sequences (shore_filter at the look default, 0, and then 1) in --out-dir, never a measurement (TEST-027; `cargo xtask capture flights` also makes the videos); needs --store DIR or --allow-memory-bake, takes --size WxH, --flight-frames N
     --flight-frames N        frames of each coastal flight of the lit perf scenes (default 240; --scene lit, TEST-025)
     --perf                   performance-harness skeleton (needs --adapter hardware; the readiness gate decides, ADR 0020)
@@ -861,6 +863,7 @@ fn check_flight_options(o: &Options) -> Result<(), String> {
             && !litperf::is_capture_scene(&o.scene)
             && !stills::is_cost_scene(&o.scene)
             && !stills::is_layer1_scene(&o.scene)
+            && !materialbench::is_bench_scene(&o.scene)
     }) {
         return Err(format!("{f} only applies to --flight"));
     }
@@ -1152,12 +1155,16 @@ fn test_render(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     if o.lit && !streamperf::is_stream_scene(&o.scene) {
         return Err("--lit applies to the streaming perf scenes (dive, dive-fast, teleport-1m, teleport-2km, look-1m, look-2km, dive-cold, streaming); the scene `lit` is always lit".into());
     }
-    if o.given.contains("--views") && !litperf::is_lit_scene(&o.scene) && !litperf::is_capture_scene(&o.scene)
+    if o.given.contains("--views")
+        && !litperf::is_lit_scene(&o.scene)
+        && !litperf::is_capture_scene(&o.scene)
+        && !materialbench::is_bench_scene(&o.scene)
         || o.given.contains("--flight-frames") && !litperf::is_lit_scene(&o.scene) && !litperf::is_capture_scene(&o.scene)
     {
-        return Err("--views applies to the scenes `lit` and `capture-flights`, --flight-frames to those".into());
+        return Err("--views applies to the scenes `lit`, `capture-flights` and `material-bench`, --flight-frames to the first two".into());
     }
     if o.given.contains("--poses")
+        && !materialbench::is_bench_scene(&o.scene)
         && !stills::is_stills_scene(&o.scene)
         && !stills::is_cost_scene(&o.scene)
         && !stills::is_layer1_scene(&o.scene)
@@ -1208,6 +1215,7 @@ fn test_render(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     match o.scene.as_str() {
         "tiles" => skeleton::render_tiles(&ctx, o, out),
         "terrain" => skeleton::render_terrain(&ctx, o, out),
+        "material-bench" => materialbench::run_material_bench(o, &ctx, out),
         "hello-triangle" => {
             let frame = planet_render::hello_triangle(&ctx, 256);
             if let Some(path) = &o.out {
@@ -1216,7 +1224,7 @@ fn test_render(o: &Options, out: &mut dyn Write) -> Result<(), String> {
             }
             Ok(())
         }
-        other => Err(format!("unknown scene '{other}' (known: hello-triangle, tiles, terrain)")),
+        other => Err(format!("unknown scene '{other}' (known: hello-triangle, tiles, terrain, material-bench)")),
     }
 }
 

@@ -12,6 +12,7 @@ pub mod exec;
 pub mod gate;
 pub mod gpu_timing;
 pub mod graph;
+pub mod ground_probe;
 pub mod lit;
 pub mod march;
 #[cfg(feature = "reference-renderer")]

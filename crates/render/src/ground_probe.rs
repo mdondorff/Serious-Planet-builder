@@ -1,0 +1,178 @@
+//! Compute-entry probes of the ground shading's functions (REND-074): the product module (`compact_terrain_shader`) is compiled with extra compute entries that call the
+//! shader's own `material_weights`, `tile_drivers` and `tile_channels`, so a tier-B test compares the real code with its f64 twin (owner 2026-12-07, P3). The probes bind
+//! the Globals uniform of the shader (the curve table of the look), one tile reference and one block slot, exactly as the draw does.
+
+use crate::lit::read_buffer_bytes;
+use crate::terrain::GLOBALS_BYTES;
+use crate::GpuContext;
+use planet_generators::compact::{SLOT_CHANNEL_OFFSET, SLOT_DRIVER_OFFSET, SLOT_TEXEL_OFFSET};
+
+/// Texels of the driver block and of the channel block of a slot.
+const TEXELS: usize = 81;
+/// Byte offset of the material curve table in the globals (a drift of the layout is caught by the oracle itself: the weights would not match the twin; the module is not gated by a feature because the probes need the product crate's private shader text and cost nothing unless called) (view-projection, range, mode, extra, the albedo table and the detail vec4).
+const MATERIALS_OFFSET: usize = 96 + 16 + 16 * planet_frame::look::shading::ALBEDO_VEC4S + 16;
+/// Inputs of one weights probe: `ia`, `ib` and `ic` of `material_weights` (the last as two lanes).
+pub const WEIGHT_INPUTS: usize = 10;
+
+const PROBE_SOURCE: &str = r#"
+struct WProbe { a: vec4<f32>, b: vec4<f32>, c: vec4<f32> };
+struct TProbe { uv: vec4<f32> };
+@group(0) @binding(8) var<storage, read> w_probes: array<WProbe>;
+@group(0) @binding(9) var<storage, read_write> results: array<vec4<f32>>;
+
+@compute @workgroup_size(1)
+fn probe_weights(@builtin(global_invocation_id) id: vec3<u32>) {
+    let p = w_probes[id.x];
+    let w = material_weights(p.a, p.b, p.c.xy);
+    results[id.x * 2u] = w.a;
+    results[id.x * 2u + 1u] = vec4<f32>(w.b, 0.0, 0.0);
+}
+
+fn probe_in(uv: vec2<f32>) -> VsOut {
+    return VsOut(vec4<f32>(0.0), vec3<f32>(0.0, 0.0, 1.0), 0.0, 0.0, vec3<f32>(0.0), 0.0, 0u, uv);
+}
+
+@compute @workgroup_size(1)
+fn probe_drivers(@builtin(global_invocation_id) id: vec3<u32>) {
+    let p = w_probes[id.x];
+    let d = tile_drivers(probe_in(p.a.xy));
+    let c = tile_channels(probe_in(p.a.xy));
+    results[id.x * 2u] = vec4<f32>(d, 0.0);
+    results[id.x * 2u + 1u] = vec4<f32>(c, 0.0, 0.0);
+}
+"#;
+
+fn bytes_of(words: &[f32]) -> Vec<u8> {
+    words.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// Dispatch the entry `entry` once per record of `records` (12 f32 each), over `globals` (the shader's Globals uniform) and the block `block` (one slot as words, the tile reference
+/// naming its first word), and read the two `vec4` results of each record.
+fn run(ctx: &GpuContext, entry: &str, globals: &[u8], block: &[u32], records: &[f32], count: usize) -> Vec<[[f32; 4]; 2]> {
+    use wgpu::util::DeviceExt;
+    let device = &ctx.device;
+    let init = |label: &str, contents: &[u8], usage| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
+    };
+    let globals_buffer = init("ground-probe-globals", globals, wgpu::BufferUsages::UNIFORM);
+    let probes = init("ground-probe-records", &bytes_of(records), wgpu::BufferUsages::STORAGE);
+    let refs: Vec<u8> = [0u32, 0, 0, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let refs_buffer = init("ground-probe-tile-refs", &refs, wgpu::BufferUsages::STORAGE);
+    let block_bytes: Vec<u8> = block.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let block_buffer = init("ground-probe-block", &block_bytes, wgpu::BufferUsages::STORAGE);
+    let out_bytes = (count * 32) as u64;
+    let results = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("ground-probe-results"),
+        size: out_bytes,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let source = format!("{}\n{PROBE_SOURCE}", crate::compact_terrain_shader(32));
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("ground-probe"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let entry_layout = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
+    let storage = |read_only| wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Storage { read_only },
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
+    let bgl0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("ground-probe-0"),
+        entries: &[
+            entry_layout(
+                0,
+                wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+            ),
+            entry_layout(8, storage(true)),
+            entry_layout(9, storage(false)),
+        ],
+    });
+    let bgl1 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("ground-probe-1"),
+        entries: &[entry_layout(0, storage(true))],
+    });
+    let bgl2 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("ground-probe-2"),
+        entries: &[entry_layout(0, storage(true))],
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("ground-probe"),
+        bind_group_layouts: &[Some(&bgl0), Some(&bgl1), Some(&bgl2)],
+        immediate_size: 0,
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("ground-probe"),
+        layout: Some(&layout),
+        module: &module,
+        entry_point: Some(entry),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let bind = |label, layout: &wgpu::BindGroupLayout, entries: &[wgpu::BindGroupEntry]| {
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries })
+    };
+    let bind0 = bind(
+        "ground-probe-0",
+        &bgl0,
+        &[
+            wgpu::BindGroupEntry { binding: 0, resource: globals_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 8, resource: probes.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 9, resource: results.as_entire_binding() },
+        ],
+    );
+    let bind1 = bind("ground-probe-1", &bgl1, &[wgpu::BindGroupEntry { binding: 0, resource: refs_buffer.as_entire_binding() }]);
+    let bind2 = bind("ground-probe-2", &bgl2, &[wgpu::BindGroupEntry { binding: 0, resource: block_buffer.as_entire_binding() }]);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ground-probe") });
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("ground-probe"), timestamp_writes: None });
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind0, &[]);
+        pass.set_bind_group(1, &bind1, &[]);
+        pass.set_bind_group(2, &bind2, &[]);
+        pass.dispatch_workgroups(count as u32, 1, 1);
+    }
+    ctx.queue.submit([encoder.finish()]);
+    let data = read_buffer_bytes(ctx, &results, out_bytes);
+    let f = |c: &[u8; 32], i: usize| f32::from_le_bytes([c[4 * i], c[4 * i + 1], c[4 * i + 2], c[4 * i + 3]]);
+    data.as_chunks::<32>().0.iter().map(|c| [[f(c, 0), f(c, 1), f(c, 2), f(c, 3)], [f(c, 4), f(c, 5), f(c, 6), f(c, 7)]]).collect()
+}
+
+/// Evaluate the terrain shader's `material_weights` at `inputs` (the ten inputs of `look::materials::Input`, as f32) over `table` (the curve table, `MaterialParams::to_words`):
+/// the six weights of each, in the order of the table (rock, sand, grass, soil, scree, wet).
+pub fn probe_material_weights(ctx: &GpuContext, table: &[f32], inputs: &[[f32; WEIGHT_INPUTS]]) -> Vec<[f32; 6]> {
+    assert_eq!(table.len(), planet_frame::look::materials::MATERIAL_VEC4S * 4, "the curve table is MATERIAL_VEC4S words");
+    let mut globals = vec![0u8; GLOBALS_BYTES as usize];
+    globals[MATERIALS_OFFSET..MATERIALS_OFFSET + table.len() * 4].copy_from_slice(&bytes_of(table));
+    let mut records: Vec<f32> = Vec::with_capacity(inputs.len() * 12);
+    for i in inputs {
+        // ia: slope cosine, height, temperature, precipitation; ib: surface type and the three driver slots; ic: fill and erosion depth.
+        records.extend([i[0], i[1], i[2], i[3], i[4], i[5], i[6], i[7], i[8], i[9], 0.0, 0.0]);
+    }
+    run(ctx, "probe_weights", &globals, &[0u32; 4], &records, inputs.len())
+        .into_iter()
+        .map(|r| [r[0][0], r[0][1], r[0][2], r[0][3], r[1][0], r[1][1]])
+        .collect()
+}
+
+/// The driver and channel reads of the compact tile's shader at tile coordinates: `(soil depth m, moisture, insolation)` and `(fill depth m, erosion depth m)`.
+pub type TileReads = ([f32; 3], [f32; 2]);
+
+/// Evaluate the shader's `tile_drivers` and `tile_channels` over a slot whose driver block holds `drivers` and whose channel block holds `channels` (the words of GEN-074 and
+/// GEN-126), at each `(u, v)` of `positions` (the vertex output `aux`).
+pub fn probe_tile_reads(ctx: &GpuContext, drivers: &[u32; TEXELS], channels: &[u32; TEXELS], positions: &[[f32; 2]]) -> Vec<TileReads> {
+    let mut block = vec![0u32; (SLOT_TEXEL_OFFSET / 4) as usize];
+    let (d0, c0) = ((SLOT_DRIVER_OFFSET / 4) as usize, (SLOT_CHANNEL_OFFSET / 4) as usize);
+    block[d0..d0 + TEXELS].copy_from_slice(drivers);
+    block[c0..c0 + TEXELS].copy_from_slice(channels);
+    let mut records: Vec<f32> = Vec::with_capacity(positions.len() * 12);
+    for p in positions {
+        records.extend([p[0], p[1], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    run(ctx, "probe_drivers", &globals, &block, &records, positions.len())
+        .into_iter()
+        .map(|r| ([r[0][0], r[0][1], r[0][2]], [r[1][0], r[1][1]]))
+        .collect()
+}

@@ -1,0 +1,704 @@
+//! `test-render --scene material-bench` (REND-073, S-GroundTex-1 E1): the ground shading on synthetic terrain, through the production tile, lit and atmosphere path, with no bake and no world.
+//!
+//! The field is [`MaterialBench`]: a plain at [`BASE_M`] with four features at fixed places ([`FEATURES`]): a flat pad, a cone, a ridge across a cube edge and a long ramp (`lod-step`) whose heights cross the snowline;
+//! every height, climate texel and driver texel is a pure function of the direction. The poses file is the one of `capture-stills` (TEST-050) with one more key in a `[[pose]]`: `feature` names the feature the pose looks at, in
+//! place of the `[place]` table. A tool beside the harness, never a measurement.
+
+use crate::litperf::{capture_lod, new_renderer, LitSetup, Rig, WATER_T0};
+use crate::stills::{direction_of, parse_look, parse_pose, pose_camera, pose_label, sun_for, Pose, StillShadow, SHADOW_STILL_FRAMES};
+use crate::worldfield::WorldTerrain;
+use crate::{err, Options};
+use planet_core::cube::{FaceMapping, TangentWarp};
+use planet_core::{smoothstep, Side, TileId, Vec3};
+use planet_frame::lod::LodParams;
+use planet_frame::{Camera, SelectionCache, TerrainPlan, TerrainRequest, TerrainView};
+use planet_generators::climate::ClimateTexture;
+use planet_generators::drivers::ChannelSample;
+use planet_generators::height::HeightField;
+use planet_render::GpuContext;
+use std::io::Write;
+use std::sync::Arc;
+
+/// Whether `--scene NAME` names the material bench.
+pub fn is_bench_scene(name: &str) -> bool {
+    name == "material-bench"
+}
+
+/// The plain every feature stands on, above the sea (the seed-only world has none, and the beach band of the albedo is not what the bench looks at).
+pub const BASE_M: f64 = 80.0;
+
+/// A feature of the bench: its name in a poses file, its place in degrees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Feature {
+    pub name: &'static str,
+    pub lat_deg: f64,
+    pub lon_deg: f64,
+}
+
+/// The features and where they stand. `pad`: a flat disc of [`PAD_RADIUS_M`] at [`PAD_HEIGHT_M`] above the plain, with a skirt of [`PAD_SKIRT_M`]. `cone`: a cone of [`CONE_RADIUS_M`] and [`CONE_HEIGHT_M`] (constant slope, a rounded apex of
+/// [`CONE_APEX_M`], a crease at its foot). `cube-edge`: a ridge of [`EDGE_HEIGHT_M`] along the great circle of the cube edge between faces 0 and 1 (the plane x = y), across the face edge at latitude 0. `lod-step`: a ramp of [`RAMP_HEIGHT_M`]
+/// rising to the north over [`RAMP_LENGTH_M`] that crosses the snowline and the lapse edge of the climate, with a width of [`RAMP_WIDTH_M`]; the camera poses put a level boundary of the plan on it.
+pub const FEATURES: [Feature; 4] = [
+    Feature { name: "pad", lat_deg: 20.0, lon_deg: 10.0 },
+    Feature { name: "cone", lat_deg: 20.0, lon_deg: 14.0 },
+    Feature { name: "cube-edge", lat_deg: 0.0, lon_deg: 45.0 },
+    Feature { name: "lod-step", lat_deg: 35.0, lon_deg: 100.0 },
+];
+pub const PAD_RADIUS_M: f64 = 2000.0;
+pub const PAD_SKIRT_M: f64 = 400.0;
+pub const PAD_HEIGHT_M: f64 = 220.0;
+pub const CONE_RADIUS_M: f64 = 3000.0;
+pub const CONE_HEIGHT_M: f64 = 1500.0;
+pub const CONE_APEX_M: f64 = 150.0;
+pub const EDGE_HEIGHT_M: f64 = 500.0;
+pub const EDGE_WIDTH_M: f64 = 700.0;
+pub const RAMP_HEIGHT_M: f64 = 4800.0;
+pub const RAMP_LENGTH_M: f64 = 40_000.0;
+pub const RAMP_WIDTH_M: f64 = 30_000.0;
+/// The ramp's plateau fades to the plain between these distances (chord, metres) from its anchor.
+pub const RAMP_FADE_START_M: f64 = 50_000.0;
+pub const RAMP_FADE_END_M: f64 = 70_000.0;
+
+/// The feature named `name`.
+pub fn feature(name: &str) -> Option<Feature> {
+    FEATURES.iter().copied().find(|f| f.name == name)
+}
+
+/// The synthetic field of the bench (see the module doc). Its heights stand on the sphere of `radius_m`.
+#[derive(Clone, Copy, Debug)]
+pub struct MaterialBench {
+    pub seed: u64,
+    pub radius_m: f64,
+}
+
+impl MaterialBench {
+    pub fn new(seed: u64, radius_m: f64) -> MaterialBench {
+        MaterialBench { seed, radius_m }
+    }
+
+    fn anchor(f: &Feature) -> Vec3 {
+        direction_of(f.lat_deg, f.lon_deg)
+    }
+
+    /// The height of the bench at `d`, in metres.
+    pub fn height_m(&self, d: Vec3) -> f64 {
+        let r = self.radius_m;
+        let mut h = BASE_M;
+        // pad: a disc with a smooth skirt
+        let pad = Self::anchor(&FEATURES[0]);
+        let dp = (d - pad).length() * r;
+        h += PAD_HEIGHT_M * (1.0 - smoothstep(PAD_RADIUS_M, PAD_RADIUS_M + PAD_SKIRT_M, dp));
+        // cone: constant slope with a rounded apex
+        let cone = Self::anchor(&FEATURES[1]);
+        let dc = (d - cone).length() * r;
+        let q = (libm::sqrt(dc * dc + CONE_APEX_M * CONE_APEX_M) - CONE_APEX_M) / (CONE_RADIUS_M - CONE_APEX_M + 4.0);
+        h += CONE_HEIGHT_M * (1.0 - q).max(0.0);
+        // cube edge: a ridge along the plane x = y, near latitude 0 on the side of faces 0 and 1
+        if d.x + d.y > 0.0 {
+            let e = (d.x - d.y) * std::f64::consts::FRAC_1_SQRT_2 * r;
+            let window = 1.0 - smoothstep(6000.0, 8000.0, d.z.abs() * r);
+            h += EDGE_HEIGHT_M * libm::exp(-(e / EDGE_WIDTH_M) * (e / EDGE_WIDTH_M)) * window;
+        }
+        // ramp: a smooth rise to the north, a window across and a window round the anchor (the projections `s` and `e` alone leave the plateau on a great circle round the planet)
+        let ramp = Self::anchor(&FEATURES[3]);
+        let (north, east) = Self::frame(ramp);
+        let (s, e) = ((d - ramp).dot(north) * r, (d - ramp).dot(east) * r);
+        let across = 1.0 - smoothstep(RAMP_WIDTH_M * 0.5, RAMP_WIDTH_M, e.abs());
+        let near = 1.0 - smoothstep(RAMP_FADE_START_M, RAMP_FADE_END_M, (d - ramp).length() * r);
+        h += RAMP_HEIGHT_M * smoothstep(-RAMP_LENGTH_M * 0.5, RAMP_LENGTH_M * 0.5, s) * across * near;
+        h
+    }
+
+    /// `(min, max)` of the height over the directions within the angle `alpha` (radians) of `centre` (LOD-008): the sum of the bounds of each feature's term, each from the distances of the cap to the
+    /// feature. A direction `d` of the cap is within the chord `alpha` of the centre, so a distance or a projection onto a unit vector (the ridge's, the ramp's) changes by at most `alpha` times the radius from its
+    /// value at the centre. Every term is monotone in the distance it reads (the pad and the cone fall with it, the ramp rises in `s` and falls with `|e|`), so its extremes are at the ends of that interval; the ridge's
+    /// minimum is 0 (the plane and the window may cut the cap). Sound and monotone in the cap (LOD-012), not tight.
+    pub fn bounds_m(&self, centre: Vec3, alpha: f64) -> (f64, f64) {
+        let (r, reach) = (self.radius_m, alpha * self.radius_m);
+        let (mut lo, mut hi) = (BASE_M, BASE_M);
+        // pad
+        let dp = (centre - Self::anchor(&FEATURES[0])).length() * r;
+        let fall = |d: f64| PAD_HEIGHT_M * (1.0 - smoothstep(PAD_RADIUS_M, PAD_RADIUS_M + PAD_SKIRT_M, d));
+        hi += fall((dp - reach).max(0.0));
+        lo += fall(dp + reach);
+        // cone
+        let dc = (centre - Self::anchor(&FEATURES[1])).length() * r;
+        let cone = |d: f64| {
+            CONE_HEIGHT_M
+                * (1.0 - (libm::sqrt(d * d + CONE_APEX_M * CONE_APEX_M) - CONE_APEX_M) / (CONE_RADIUS_M - CONE_APEX_M + 4.0)).max(0.0)
+        };
+        hi += cone((dc - reach).max(0.0));
+        lo += cone(dc + reach);
+        // cube edge: the window is at most 1
+        let e = (centre.x - centre.y) * std::f64::consts::FRAC_1_SQRT_2 * r;
+        let nearest = (e.abs() - reach).max(0.0);
+        hi += EDGE_HEIGHT_M * libm::exp(-(nearest / EDGE_WIDTH_M) * (nearest / EDGE_WIDTH_M));
+        // ramp
+        let ramp = Self::anchor(&FEATURES[3]);
+        let (north, east) = Self::frame(ramp);
+        let (s, e) = ((centre - ramp).dot(north) * r, (centre - ramp).dot(east) * r);
+        let across = |e: f64| 1.0 - smoothstep(RAMP_WIDTH_M * 0.5, RAMP_WIDTH_M, e);
+        let rise = |s: f64| smoothstep(-RAMP_LENGTH_M * 0.5, RAMP_LENGTH_M * 0.5, s);
+        let near = |d: f64| 1.0 - smoothstep(RAMP_FADE_START_M, RAMP_FADE_END_M, d);
+        let dr = (centre - ramp).length() * r;
+        hi += RAMP_HEIGHT_M * rise(s + reach) * across((e.abs() - reach).max(0.0)) * near((dr - reach).max(0.0));
+        lo += RAMP_HEIGHT_M * rise(s - reach) * across(e.abs() + reach) * near(dr + reach);
+        // A rounding margin: the terms are summed in another order and from other operands than `height_m`.
+        (lo - 1e-6, hi + 1e-6)
+    }
+
+    /// The unit tangents (north, east) at `at`.
+    fn frame(at: Vec3) -> (Vec3, Vec3) {
+        let (lat, lon) = at.lat_lon();
+        (
+            Vec3::new(-libm::sin(lat) * libm::cos(lon), -libm::sin(lat) * libm::sin(lon), libm::cos(lat)),
+            Vec3::new(-libm::sin(lon), libm::cos(lon), 0.0),
+        )
+    }
+
+    /// The channels at `d` (GEN-119, GEN-126): the deposited depth varies east-west (period 20 km), the drainage area north-south (30 km), the fill and erosion depths in patches of 9 km. Every sample is present.
+    pub fn channels_at(&self, d: Vec3) -> ChannelSample {
+        let (lat, lon) = d.lat_lon();
+        let (x, y) = (lon * self.radius_m, lat * self.radius_m);
+        let tau = std::f64::consts::TAU;
+        // Along the longitude the periods are whole parts of the circumference, so the channels have no seam at the antimeridian.
+        let whole = |period: f64| tau * self.radius_m / libm::round(tau * self.radius_m / period);
+        let wave = |v: f64, period: f64| 0.5 + 0.5 * libm::sin(tau * v / period);
+        let patch = libm::sin(tau * x / whole(9000.0)) * libm::sin(tau * y / 9000.0);
+        ChannelSample {
+            soil_m: Some((0.2 + 3.8 * wave(x, whole(20_000.0))) as f32),
+            area_log2_cells: Some((10.0 * wave(y, 30_000.0)) as f32),
+            fill_m: Some((3.0 * patch.max(0.0)) as f32),
+            erosion_m: Some((2.0 * (-patch).max(0.0)) as f32),
+        }
+    }
+}
+
+/// Names the implementation in the keys of the bench's tiles.
+pub const IMPLEMENTATION_ID: &str = "material-bench";
+/// Bumped with every change of the bench's output.
+pub const VERSION: u32 = 1;
+/// The identity of the bench's channels in its climate version word (GEN-119).
+const CHANNEL_IDENTITY: u64 = 0x6d62_6368;
+
+impl HeightField for MaterialBench {
+    fn height(&self, dir: Vec3) -> f64 {
+        self.height_m(dir)
+    }
+    fn seed(&self) -> u64 {
+        self.seed
+    }
+    fn implementation_id(&self) -> &'static str {
+        IMPLEMENTATION_ID
+    }
+    fn version(&self) -> u32 {
+        VERSION
+    }
+    fn max_abs_height_m(&self) -> f64 {
+        BASE_M + PAD_HEIGHT_M + CONE_HEIGHT_M + EDGE_HEIGHT_M + RAMP_HEIGHT_M
+    }
+    fn height_bounds(&self, centre: Vec3, angular_radius: f64) -> (f64, f64) {
+        self.bounds_m(centre, angular_radius)
+    }
+    fn bounds_monotone(&self) -> bool {
+        true
+    }
+    fn driver_channels(&self, dirs: &[Vec3]) -> Option<Vec<ChannelSample>> {
+        Some(dirs.iter().map(|&d| self.channels_at(d)).collect())
+    }
+    fn climate(&self, map: &dyn FaceMapping, id: TileId) -> ClimateTexture {
+        planet_generators::climate::height_climate(self.seed, map, id, &|d| self.height_m(d))
+    }
+    fn climate_version_word(&self) -> u64 {
+        planet_core::hash::mix64(
+            planet_generators::climate::analytic_version_word() ^ planet_generators::drivers::channel_word(CHANNEL_IDENTITY),
+        )
+    }
+}
+
+/// The poses of a bench poses file: each `[[pose]]` names its `feature` (a key `capture-stills` does not know; a pose without one is refused) and is otherwise a `capture-stills` pose, anchored at the feature; the file's `[look]` is
+/// the look override of the run.
+fn read_poses(text: &str) -> Result<(Vec<(Feature, Pose)>, crate::stills::LookOverride), String> {
+    let root: toml::Table = text.parse().map_err(|e| format!("the poses file: {e}"))?;
+    let list = root.get("pose").and_then(|v| v.as_array()).ok_or("the poses file: no [[pose]]")?;
+    let known = || FEATURES.iter().map(|f| f.name).collect::<Vec<&str>>().join(", ");
+    let mut poses: Vec<(Feature, Pose)> = Vec::new();
+    for (k, v) in list.iter().enumerate() {
+        let t = v.as_table().ok_or_else(|| format!("[[pose]] {}: not a table", k + 1))?;
+        let name = t
+            .get("feature")
+            .and_then(|f| f.as_str())
+            .ok_or_else(|| format!("[[pose]] {}: 'feature' is missing (one of {})", k + 1, known()))?;
+        let f = feature(name).ok_or_else(|| format!("[[pose]] {}: feature '{name}' is not one of {}", k + 1, known()))?;
+        let pose = parse_pose(t, k, &|n| Err(format!("sun_from '{n}' does not apply to the bench")))?;
+        if poses.iter().any(|(_, q)| q.name == pose.name) {
+            return Err(format!("[[pose]] '{}' is given twice", pose.name));
+        }
+        poses.push((f, pose));
+    }
+    if poses.is_empty() {
+        return Err("the poses file: no [[pose]]".into());
+    }
+    Ok((poses, parse_look(&root)?))
+}
+
+/// The contacts of the plan's nodes with a coarser neighbour: `(fine, coarse)` tile pairs across an edge, the level steps of the plan.
+pub fn level_steps(tiles: &[TileId]) -> Vec<(TileId, TileId)> {
+    let set: std::collections::BTreeSet<TileId> = tiles.iter().copied().collect();
+    let mut pairs = Vec::new();
+    for &t in tiles {
+        for side in Side::ALL {
+            if let Some(coarse) = t.neighbor(&TangentWarp, side).parent().filter(|p| set.contains(p)) {
+                pairs.push((t, coarse));
+            }
+        }
+    }
+    pairs
+}
+
+/// The camera, the LOD parameters and the plan of a pose over the bench's field: what the scene draws, and what a tier-A test reads (CPU only: no height is read beyond the field's own function). The sea of the world
+/// is at `sea_level_m`.
+pub(crate) fn plan_of_pose(
+    o: &Options,
+    size: (u32, u32),
+    field: &MaterialBench,
+    feature: &Feature,
+    pose: &Pose,
+    sea_level_m: f64,
+) -> Result<(Camera, LodParams, TerrainPlan), String> {
+    let aspect = f64::from(size.0) / f64::from(size.1);
+    let fov = planet_frame::litscenes::FOV_DEG.to_radians();
+    let anchor = direction_of(feature.lat_deg, feature.lon_deg);
+    let camera = pose_camera(anchor, pose, &|d| field.height_m(d), field.radius_m, sea_level_m, aspect, fov);
+    let lod = capture_lod(o, size, field.radius_m, field)?;
+    let request = TerrainRequest {
+        camera,
+        size,
+        view: TerrainView::Level,
+        lod: lod.clone(),
+        face_mapping: TangentWarp.id().to_string(),
+        seed: field.seed,
+    };
+    let plan = planet_frame::plan_terrain_cached(&request, field, &mut SelectionCache::new()).map_err(|e| e.to_string())?;
+    Ok((camera, lod, plan))
+}
+
+/// `test-render --scene material-bench --poses FILE --out-dir DIR [--size WxH] [--views A,B] [--look FILE] [--no-shadow-march]` (REND-073): one PNG per pose, `DIR/<pose>.png`, `DIR/bench.txt` with the camera, the sun and the plan of
+/// each (the nodes by level and the level steps), and `DIR/nodes-<pose>.txt` with every node of the plan (tile, level, the morph interval). Never a measurement.
+pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
+    let dir = o.out_dir.clone().ok_or("material-bench needs --out-dir")?;
+    let file = o.poses.clone().ok_or("material-bench needs --poses FILE")?;
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("--poses {}: {e}", file.display()))?;
+    let (mut poses, look) = read_poses(&text).map_err(|e| format!("--poses {}: {e}", file.display()))?;
+    if let Some(names) = &o.views {
+        if let Some(bad) = names.iter().find(|n| !poses.iter().any(|(_, p)| &p.name == *n)) {
+            let known: Vec<&str> = poses.iter().map(|(_, p)| p.name.as_str()).collect();
+            return Err(format!("--views: no pose '{bad}' (the poses: {})", known.join(", ")));
+        }
+        poses.retain(|(_, p)| names.contains(&p.name));
+    }
+    // The world is the seed-only one: it names the sea and the look's body, and holds no bake; the heights are the bench's.
+    let world = Arc::new(WorldTerrain::of_options(o, crate::skeleton::RADIUS_M)?);
+    let radius_m = world.radius_m();
+    let field = MaterialBench::new(o.seed, radius_m);
+    let size = o.size.unwrap_or((2560, 1440));
+    let level_m = world.definition().sea(planet_world_def::BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.level_m;
+    writeln!(
+        out,
+        "material-bench: NOT a measurement (no gate, no timestamps, no log): {}x{}, {} poses, field {IMPLEMENTATION_ID} v{VERSION}",
+        size.0,
+        size.1,
+        poses.len()
+    )
+    .map_err(err)?;
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let mut index = String::from("# pose feature width height eye_lat_deg eye_lon_deg eye_height_m heading_deg pitch_deg sun_local_hours nodes level_min level_max level_steps\n");
+    for (feature, pose) in &poses {
+        let pose = &Pose { heading_deg: pose.heading_deg.rem_euclid(360.0), ..pose.clone() };
+        let (camera, lod, plan) = plan_of_pose(o, size, &field, feature, pose, level_m)?;
+        let mut setup = LitSetup::new(o, &world, &lod)?;
+        let rig =
+            Rig { ctx, world: &world, field: &field, lod: &lod, size, smoke: true, calibrate: false, frames: 0, cells: o.cells, radius_m };
+        let tiles: Vec<TileId> = plan.nodes.iter().map(|n| n.tile).collect();
+        let mut r = new_renderer(&rig, &setup, camera)?;
+        crate::skeleton::upload_missing_meshes(ctx, None, &mut r, &plan, rig.field, radius_m, o.cells)?;
+        let (_, eye_lon) = camera.position.0.lat_lon();
+        let sun = sun_for(pose.sun_local_hours, eye_lon.to_degrees(), pose.sun_declination_deg);
+        let mut march = if o.shadow_march {
+            Some(StillShadow::new(ctx, o, &world, rig.field, &mut r, &tiles, radius_m, lod.max_height_m)?)
+        } else {
+            None
+        };
+        // The exposure adapts over a few frames of half a second, the first snapping to its target.
+        for k in 0..4 {
+            let mut lit = setup.plan(&world, rig.field, &plan, WATER_T0 + f64::from(k) * 0.5, 0.5, k == 0)?;
+            if let Some(l) = lit.lit.as_mut() {
+                l.sun_dir = sun;
+                look.apply(l);
+                l.view = pose.view.unwrap_or(l.view);
+            }
+            r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
+        }
+        let mut lit = setup.plan(&world, rig.field, &plan, WATER_T0 + 2.0, 0.5, false)?;
+        if let Some(l) = lit.lit.as_mut() {
+            l.sun_dir = sun;
+            look.apply(l);
+            l.view = pose.view.unwrap_or(l.view);
+        }
+        match march.as_mut() {
+            Some(m) => {
+                let sun64 = Vec3::new(f64::from(sun[0]), f64::from(sun[1]), f64::from(sun[2]));
+                for k in 0..SHADOW_STILL_FRAMES {
+                    r.set_shadow_frame(m.frame(&camera, sun64, k));
+                    r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
+                }
+            }
+            None => {
+                r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
+            }
+        }
+        let mut shot = r.read_color(ctx);
+        planet_render::annotate::annotate_with_note(
+            &mut shot,
+            &pose_label(&camera, &|d| field.height_m(d), radius_m, level_m),
+            Some("material-bench: synthetic terrain, not a world"),
+        );
+        shot.write_png(&dir.join(format!("{}.png", pose.name))).map_err(|e| format!("writing {}: {e}", pose.name))?;
+        let steps = level_steps(&tiles);
+        let (lo, hi) = (plan.nodes.iter().map(|n| n.level).min().unwrap_or(0), plan.nodes.iter().map(|n| n.level).max().unwrap_or(0));
+        let (eye_lat, _) = camera.position.0.lat_lon();
+        index += &format!(
+            "{} {} {} {} {:.5} {:.5} {:.1} {} {} {} {} {} {} {}\n",
+            pose.name,
+            feature.name,
+            size.0,
+            size.1,
+            eye_lat.to_degrees(),
+            eye_lon.to_degrees(),
+            camera.position.0.length() - radius_m,
+            pose.heading_deg,
+            pose.pitch_deg,
+            pose.sun_local_hours,
+            plan.nodes.len(),
+            lo,
+            hi,
+            steps.len()
+        );
+        let mut nodes = String::from("# face level x y morph_start_m morph_end_m\n");
+        for n in &plan.nodes {
+            nodes +=
+                &format!("{} {} {} {} {:.2} {:.2}\n", n.tile.face().0, n.level, n.tile.x(), n.tile.y(), n.morph_start_m, n.morph_end_m);
+        }
+        std::fs::write(dir.join(format!("nodes-{}.txt", pose.name)), nodes).map_err(err)?;
+        writeln!(
+            out,
+            "{}: {} nodes, levels {lo}..{hi}, {} level steps -> {}",
+            pose.name,
+            plan.nodes.len(),
+            steps.len(),
+            dir.join(format!("{}.png", pose.name)).display()
+        )
+        .map_err(err)?;
+    }
+    std::fs::write(dir.join("bench.txt"), index).map_err(err)?;
+    writeln!(out, "wrote {} (one PNG per pose, bench.txt and nodes-<pose>.txt)", dir.display()).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use planet_core::cube::Face;
+    use planet_generators::climate::f16_to_f32;
+    use planet_generators::global::climate_from_elevation;
+
+    const R: f64 = 6_371_000.0;
+
+    fn bench() -> MaterialBench {
+        MaterialBench::new(7, R)
+    }
+
+    /// The direction `metres` from `anchor` along the unit tangent `along` (an arc of the sphere).
+    fn offset(anchor: Vec3, along: Vec3, metres: f64) -> Vec3 {
+        let a = metres / R;
+        (anchor * libm::cos(a) + along * libm::sin(a)).normalized()
+    }
+
+    fn rng(seed: u64) -> impl FnMut() -> f64 {
+        let mut state = seed;
+        move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        }
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_field_is_pure_and_deterministic_and_within_its_bound() {
+        let (a, b) = (bench(), bench());
+        let mut next = rng(5);
+        let mut dirs: Vec<Vec3> = (0..2000).map(|_| direction_of(180.0 * next() - 90.0, 360.0 * next() - 180.0)).collect();
+        dirs.extend(FEATURES.iter().map(|f| direction_of(f.lat_deg, f.lon_deg)));
+        for d in &dirs {
+            assert_eq!(a.height_m(*d).to_bits(), b.height_m(*d).to_bits(), "the height at {d:?} is not a pure function of the direction");
+            assert!(a.height_m(*d).abs() <= a.max_abs_height_m(), "the height {} at {d:?} is over max_abs_height_m", a.height_m(*d));
+            let (ca, cb) = (a.channels_at(*d), b.channels_at(*d));
+            assert_eq!(ca.soil_m.map(f32::to_bits), cb.soil_m.map(f32::to_bits), "the soil depth at {d:?}");
+            assert!(
+                ca.soil_m.is_some() && ca.area_log2_cells.is_some() && ca.fill_m.is_some() && ca.erosion_m.is_some(),
+                "every channel is present at {d:?}"
+            );
+        }
+        // The plain is the plain away from every feature (100 km): a grid of the planet, with the great circles through the poles of every anchor included.
+        let anchors: Vec<Vec3> = FEATURES.iter().map(|f| direction_of(f.lat_deg, f.lon_deg)).collect();
+        for lat in (-90..=90).step_by(5) {
+            for lon in (-180..180).step_by(5) {
+                let d = direction_of(f64::from(lat), f64::from(lon));
+                if anchors.iter().all(|a| (d - *a).length() * R > 100_000.0) {
+                    assert_eq!(a.height_m(d), BASE_M, "the plain at latitude {lat}, longitude {lon} is not flat");
+                }
+            }
+        }
+        for (lat, lon) in [(0.0, -80.0), (89.0, 100.0), (30.0, -80.0), (-35.0, -80.0), (-35.0, 100.0)] {
+            assert_eq!(a.height_m(direction_of(lat, lon)), BASE_M, "the ramp is local: latitude {lat}, longitude {lon}");
+        }
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_channels_have_no_seam_at_the_antimeridian() {
+        let b = bench();
+        let eps = 1e-9;
+        for lat in [-40.0, 0.0, 20.0, 35.0, 70.0] {
+            let (w, e) = (b.channels_at(direction_of(lat, 180.0 - eps)), b.channels_at(direction_of(lat, -180.0 + eps)));
+            let pairs = [(w.soil_m, e.soil_m), (w.fill_m, e.fill_m), (w.erosion_m, e.erosion_m), (w.area_log2_cells, e.area_log2_cells)];
+            for (k, (x, y)) in pairs.iter().enumerate() {
+                let (x, y) = (x.unwrap(), y.unwrap());
+                assert!((x - y).abs() < 1e-3, "channel {k} at latitude {lat}: {x} west of the antimeridian, {y} east of it");
+            }
+        }
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_pad_is_flat_inside_its_radius_and_falls_to_the_plain_outside_its_skirt() {
+        let b = bench();
+        let pad = direction_of(FEATURES[0].lat_deg, FEATURES[0].lon_deg);
+        let (north, east) = MaterialBench::frame(pad);
+        for along in [north, east] {
+            for m in [0.0, 300.0, 1000.0, 1900.0] {
+                for sign in [1.0, -1.0] {
+                    let h = b.height_m(offset(pad, along, sign * m));
+                    assert!((h - (BASE_M + PAD_HEIGHT_M)).abs() < 1e-6, "the pad at {m} m is {h} m, not {} m", BASE_M + PAD_HEIGHT_M);
+                }
+            }
+            let outside = b.height_m(offset(pad, along, PAD_RADIUS_M + PAD_SKIRT_M + 50.0));
+            assert!((outside - BASE_M).abs() < 1e-6, "outside the skirt the plain is {outside} m");
+        }
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_cone_has_a_constant_slope_between_its_apex_and_its_foot() {
+        let b = bench();
+        let cone = direction_of(FEATURES[1].lat_deg, FEATURES[1].lon_deg);
+        let (north, _) = MaterialBench::frame(cone);
+        let want = CONE_HEIGHT_M / (CONE_RADIUS_M - CONE_APEX_M + 4.0);
+        let mut r = 1200.0;
+        while r <= 2800.0 {
+            let slope = (b.height_m(offset(cone, north, r - 5.0)) - b.height_m(offset(cone, north, r + 5.0))) / 10.0;
+            assert!((slope / want - 1.0).abs() < 0.01, "the slope of the cone at {r} m is {slope}, not {want} within 1 %");
+            r += 100.0;
+        }
+        let top = b.height_m(cone);
+        assert!(top > BASE_M + 0.95 * CONE_HEIGHT_M && top <= BASE_M + CONE_HEIGHT_M, "the apex stands at {top} m");
+        assert!(b.height_m(offset(cone, north, CONE_RADIUS_M + 100.0)) == BASE_M, "the plain starts at the foot");
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_ridge_is_symmetric_across_the_face_edge_and_stands_on_it() {
+        let b = bench();
+        let anchor = direction_of(FEATURES[2].lat_deg, FEATURES[2].lon_deg);
+        assert!((anchor.x - anchor.y).abs() < 1e-12, "the anchor of cube-edge is on the plane x = y");
+        let (north, east) = MaterialBench::frame(anchor);
+        assert!(b.height_m(anchor) > BASE_M + EDGE_HEIGHT_M - 1e-6, "the crest stands {} m", b.height_m(anchor));
+        let mut faces = std::collections::BTreeSet::new();
+        for along in [0.0, 1500.0, -2500.0] {
+            let at = offset(anchor, north, along);
+            for e in [200.0, 700.0, 1500.0, 2500.0] {
+                let p = offset(at, east, e);
+                // The mirror of a direction across the plane x = y swaps x and y: the height is the same bit for bit.
+                let mirror = Vec3::new(p.y, p.x, p.z);
+                assert_eq!(b.height_m(p).to_bits(), b.height_m(mirror).to_bits(), "the ridge {e} m east and its mirror");
+                faces.insert(planet_core::TileId::from_direction(&TangentWarp, p, 6).face().0);
+                faces.insert(planet_core::TileId::from_direction(&TangentWarp, mirror, 6).face().0);
+            }
+        }
+        assert!(faces.len() >= 2, "the ridge crosses an edge of the tile grid: the points are on faces {faces:?}");
+        let _ = Face(0);
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_ramp_passes_the_snowline_and_its_climate_and_channels_vary_along_it() {
+        let b = bench();
+        let ramp = direction_of(FEATURES[3].lat_deg, FEATURES[3].lon_deg);
+        let (north, _) = MaterialBench::frame(ramp);
+        let temperature = |s: f64| {
+            let d = offset(ramp, north, s);
+            let h = b.height_m(d);
+            (h, f64::from(climate_from_elevation(b.seed, d, h, 0.0).0))
+        };
+        let (foot_h, foot_t) = temperature(-RAMP_LENGTH_M * 0.5 - 1000.0);
+        let (top_h, top_t) = temperature(RAMP_LENGTH_M * 0.5 + 1000.0);
+        assert!(
+            (foot_h - BASE_M).abs() < 1.0 && (top_h - (BASE_M + RAMP_HEIGHT_M)).abs() < 1.0,
+            "the ramp rises from {foot_h} to {top_h} m"
+        );
+        // The look's snow band (AlbedoParams::EARTH): the foot is snow-free, the top is under full snow, and the ramp spends a good part of its length in the band.
+        let table = planet_frame::look::shading::AlbedoParams::EARTH;
+        assert!(foot_t > table.snow_c_none, "the foot is {foot_t} C, over the snow's upper edge {}", table.snow_c_none);
+        assert!(top_t < table.snow_c_full, "the top is {top_t} C, under the snow's lower edge {}", table.snow_c_full);
+        let in_band = (0..=400)
+            .map(|k| temperature(-RAMP_LENGTH_M * 0.5 + RAMP_LENGTH_M * f64::from(k) / 400.0).1)
+            .filter(|t| (table.snow_c_full..=table.snow_c_none).contains(t))
+            .count();
+        assert!(in_band >= 10, "only {in_band} of 401 points of the ramp are in the snow band: it is crossed too fast to be seen");
+        // The climate block of the tile that holds the ramp is not uniform (GEN-021), and neither are the channels.
+        let tile = planet_core::TileId::from_direction(&TangentWarp, ramp, 8);
+        let texture = b.climate(&TangentWarp, tile);
+        let degrees: Vec<f32> = texture.temperature.iter().map(|&h| f16_to_f32(h)).collect();
+        let (lo, hi) = degrees.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
+        assert!(hi - lo > 5.0, "the climate block of the ramp tile spans {lo}..{hi} C: not uniform enough to show a level's shift");
+        // The deposited depth varies east-west and the drainage area north-south (the field's doc): along the ramp the area and the patches vary, across it the soil.
+        let (_, east) = MaterialBench::frame(ramp);
+        let distinct = |f: &dyn Fn(Vec3) -> f32, along: Vec3| -> usize {
+            (0..200).map(|k| f(offset(ramp, along, f64::from(k) * 200.0)).to_bits()).collect::<std::collections::BTreeSet<u32>>().len()
+        };
+        assert!(distinct(&|d| b.channels_at(d).area_log2_cells.unwrap(), north) > 20, "the drainage area varies along the ramp");
+        assert!(distinct(&|d| b.channels_at(d).fill_m.unwrap(), north) > 5, "the fill depth varies along the ramp");
+        assert!(distinct(&|d| b.channels_at(d).soil_m.unwrap(), east) > 20, "the soil depth varies across the ramp");
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_committed_poses_file_parses_and_names_only_features_of_the_bench() {
+        let text = include_str!("../../../docs/tools/poses/material-bench.toml");
+        let (poses, _look) = read_poses(text).expect("the committed poses file parses");
+        for f in FEATURES {
+            assert!(poses.iter().any(|(g, _)| g.name == f.name), "no pose looks at the feature {}", f.name);
+        }
+        for (f, p) in &poses {
+            assert!(feature(f.name).is_some(), "pose {} names {}", p.name, f.name);
+        }
+        let names: std::collections::BTreeSet<&str> = poses.iter().map(|(_, p)| p.name.as_str()).collect();
+        assert_eq!(names.len(), poses.len(), "pose names are unique");
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn a_pose_without_a_feature_or_with_an_unknown_one_is_refused_naming_the_features() {
+        let no_feature = "[[pose]]\nname = \"a\"\naltitude_m = 10.0\nback_m = 0.0\nheading_deg = 0.0\npitch_deg = 0.0\nsun_local_hours = 12.0\nsun_declination_deg = 0.0\n";
+        let err = read_poses(no_feature).expect_err("a pose with no feature is refused");
+        assert!(err.contains("'feature' is missing") && err.contains("lod-step"), "the message names the key and the features: {err}");
+        let unknown = no_feature.replace("name = \"a\"", "feature = \"mountain\"\nname = \"a\"");
+        let err = read_poses(&unknown).expect_err("an unknown feature is refused");
+        assert!(err.contains("mountain") && err.contains("cube-edge"), "the message names the feature and the features that exist: {err}");
+        let twice = format!("{}{}", unknown.replace("mountain", "pad"), unknown.replace("mountain", "cone"));
+        let err = read_poses(&twice).expect_err("a pose name given twice is refused");
+        assert!(err.contains("given twice"), "{err}");
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn a_level_step_is_a_fine_tile_beside_a_coarser_node_and_a_uniform_plan_has_none() {
+        let tile = |level, x, y| planet_core::TileId::new(Face(0), level, x, y).expect("a tile of the face");
+        let fine = tile(3, 2, 2);
+        let beside = fine.neighbor(&TangentWarp, Side::ALL[0]);
+        let coarse = beside.parent().expect("a parent");
+        let steps = level_steps(&[fine, coarse]);
+        assert!(steps.contains(&(fine, coarse)), "the fine tile and the coarse tile that holds its neighbour are a level step: {steps:?}");
+        assert!(level_steps(&[fine, beside]).is_empty(), "two tiles of one level have no level step between them");
+        assert!(level_steps(&[]).is_empty());
+    }
+
+    /// The point at the angle `r` from `centre` on the bearing `t`.
+    fn around(centre: Vec3, t: f64, r: f64) -> Vec3 {
+        let a = if centre.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
+        let e1 = (a - centre * centre.dot(a)).normalized();
+        let e2 = centre.cross(e1);
+        (centre * libm::cos(r) + (e1 * libm::cos(t) + e2 * libm::sin(t)) * libm::sin(r)).normalized()
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_height_bounds_are_sound_and_monotone_over_caps_on_and_beside_every_feature() {
+        let b = bench();
+        let mut next = rng(11);
+        let mut caps = 0;
+        for f in FEATURES {
+            let anchor = direction_of(f.lat_deg, f.lon_deg);
+            for _ in 0..150 {
+                // A cap whose centre is up to 60 km from the feature and whose radius runs from a metre to 60 km, and a cap inside it.
+                let centre = around(anchor, std::f64::consts::TAU * next(), 60_000.0 / R * next());
+                let alpha = (1.0 + 60_000.0 * next() * next()) / R;
+                let (lo, hi) = b.height_bounds(centre, alpha);
+                assert!(lo <= hi, "the bounds of a cap are ordered: {lo} .. {hi}");
+                for _ in 0..40 {
+                    let d = around(centre, std::f64::consts::TAU * next(), alpha * next());
+                    let h = b.height_m(d);
+                    assert!(
+                        lo <= h && h <= hi,
+                        "the height {h} m at {d:?} is outside the bounds {lo} .. {hi} of its cap ({} m round {})",
+                        alpha * R,
+                        f.name
+                    );
+                }
+                // A cap inside the cap: the angle between the centres plus its radius is at most the outer radius.
+                let inner_alpha = alpha * 0.5 * next();
+                let inner = around(centre, std::f64::consts::TAU * next(), (alpha - inner_alpha) * next());
+                let (ilo, ihi) = b.height_bounds(inner, inner_alpha);
+                assert!(
+                    ilo >= lo - planet_generators::height::MONOTONE_SLACK_M && ihi <= hi + planet_generators::height::MONOTONE_SLACK_M,
+                    "the bounds of the inner cap {ilo} .. {ihi} are not inside those of the outer cap {lo} .. {hi}"
+                );
+                caps += 1;
+            }
+        }
+        assert!(b.bounds_monotone() && caps == 600);
+        // The bounds are local: a cap of 10 m on the plain far from every feature is exactly the plain, so the plan refines there.
+        let (lo, hi) = b.height_bounds(direction_of(-60.0, -80.0), 10.0 / R);
+        assert!(hi - lo < 1e-4, "a cap on the plain has bounds {lo} .. {hi}");
+    }
+
+    /// The plan of each pose of the committed file at the size and the tolerance of a default run at 1440p.
+    fn plans() -> Vec<(String, f64, u8, u8, usize)> {
+        let text = include_str!("../../../docs/tools/poses/material-bench.toml");
+        let (poses, _) = read_poses(text).expect("the committed poses file parses");
+        let o = crate::parse_args(&["test-render".to_string()]).expect("default options");
+        poses
+            .iter()
+            .map(|(feature, pose)| {
+                let (_, _, plan) = plan_of_pose(&o, (2560, 1440), &bench(), feature, pose, 0.0).expect("the pose plans");
+                let tiles: Vec<TileId> = plan.nodes.iter().map(|n| n.tile).collect();
+                let (lo, hi) = (tiles.iter().map(|t| t.level()).min().unwrap(), tiles.iter().map(|t| t.level()).max().unwrap());
+                (pose.name.clone(), pose.altitude_m, lo, hi, level_steps(&tiles).len())
+            })
+            .collect()
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_plan_of_each_pose_refines_to_the_ground_it_looks_at_and_has_level_steps() {
+        for (name, altitude, lo, hi, steps) in plans() {
+            eprintln!("{name}: altitude {altitude} m, levels {lo}..{hi}, {steps} level steps");
+            // A cell of the finest tile near the eye is at most the tolerance (6 px) wide on the screen: at 1440p, 60 degrees, a cell of `s` metres at the distance `d` covers `s / d x 1247` px, so
+            // at the eye's height `d` the finest spacing is under `d x 6 / 1247`: for an eye of 1.8 m to 6 km the finest level is at least 13 (spacing 38 m; 9.5 m at level 15).
+            assert!(hi >= 13, "{name}: the finest level of the plan is {hi}: the plan is limited by a bound, not by the view");
+            assert!(steps > 0, "{name}: the plan has no level step");
+            assert!(hi > lo, "{name}: the plan holds one level");
+        }
+    }
+}
