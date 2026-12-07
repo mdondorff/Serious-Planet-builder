@@ -305,10 +305,6 @@ fn a_read_over_two_commits_takes_each_cell_from_the_commit_that_holds_its_tile()
         }
     }
     // The first commit alone has nothing beyond the border, so its read there is its extrapolation: it differs from the mix where the two sides differ.
-    let d = at(edge + 0.3, 20.5);
-    let (alone, mixed) =
-        (channel_over(&[&sa], d, Plane::Deposit).unwrap().unwrap(), channel_over(&[&sa, &sb], d, Plane::Deposit).unwrap().unwrap());
-    let _ = (alone, mixed);
     // Where the two sides differ, the first commit alone is not the mix (so the equality above is not vacuous).
     let differs = [3.5, 10.5, 20.5, 30.5, 40.5, 50.5].iter().any(|&row| {
         let d = at(edge + 0.3, row);
@@ -359,12 +355,12 @@ fn the_read_is_continuous_at_the_corner_of_absent_tiles() {
             let (cx, cy) = (xe - 0.5, ye - 0.5);
             let (l, r) = (read(cx - 1e-5, cy + off), read(cx + 1e-5, cy + off));
             assert!(
-                (l - r).abs() < 1e-3,
+                (l - r).abs() < tol,
                 "diagonal {diagonal}: the deposit across x at the corner cell's centre, y {off:+}: {l} against {r}"
             );
             let (lo, hi) = (read(cx + off, cy - 1e-5), read(cx + off, cy + 1e-5));
             assert!(
-                (lo - hi).abs() < 1e-3,
+                (lo - hi).abs() < tol,
                 "diagonal {diagonal}: the deposit across y at the corner cell's centre, x {off:+}: {lo} against {hi}"
             );
         }
