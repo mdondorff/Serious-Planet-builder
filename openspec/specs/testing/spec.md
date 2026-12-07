@@ -3057,6 +3057,23 @@ Detail:
 - **WHEN** the tests named above run
 - **THEN** each statement of GEN-215 that a fixture can reach has an assertion that cites it and TEST-205; not tested: the bench numbers of GEN-215 (a probe example, not in the repository) and the look
 
+### Requirement: TEST-208 A commit's cell set changes only the bed cells that joined a zone through the cut
+The bed seam of a commit's cell set (ADR 0136 point 7) SHALL be measured on a fixture and on the bench: a commit baked whole and again with tiles left out, the common tiles compared.
+
+Verify: A
+Status: active
+Source: Owner 2026-12-06 (S-Erosion-8 E4, guardrail 2), lead 2026-12-06 (S-Erosion-9 E5: the seam measured through a bed, a results file, a fixture test), ADR 0136, GEN-182, GEN-209, GEN-214, GEN-218
+Detail:
+- tier A (`lake_bed_baked`, a fixture face baked in tiles): the fixture face baked as four 256-cell tiles and as three, each tile left out in turn: no cell of the common tiles gains water, 0, 0, 5 and 0 bed cells are lost (the farthest 3 cells from the absent tile), and no stored core differs; the farthest distance is printed, not asserted
+- not covered: a floored cell that a bed restores across the cut (the stored change of a common tile then depends on the set, GEN-182, GEN-214); no cut of the bench or of the fixture contains one, so the claim stands by construction
+- the bench record (`lanes/digest/sprints/S-Erosion-9/e5-bed-seam.md`): the coast and alpine commits cut eight ways; the stored core differs in no cell, the wet and bowl labels in at most 21 cells within 8 cells of the cut
+- when GEN-218 is implemented the counts flip to 0 and the test also bakes the fixture as two commits and compares them with the one commit
+- the two-commit test includes a bed whose zone lies in one commit (GEN-218): the fixture's zone spans all four tiles, so that case needs a second lake or a shifted zone
+
+#### Scenario: A tile left out of the cell set
+- **WHEN** the fixture is baked with and without one tile
+- **THEN** the common tiles gain no water, lose the counted bed cells beside the absent tile, and keep every stored core bit for bit
+
 ### Requirement: TEST-209 The effective level of a lake follows the fine sill
 The effective level (GEN-219) SHALL be tested on grids of local cells.
 
@@ -3112,10 +3129,10 @@ Source: Owner 2026-12-06 (S-Erosion-8 E4, option B), GEN-214, GEN-206, GEN-209, 
 Detail:
 - tier A (`bake_lake_bed`, grids of `B + L`): a bed beyond the zone, a plain of 252 cells (the reach past 64 steps), a ridge across the plain, another lake's zone stopping it, the spill H1 cell of an overflowing lake (the function's optional guard, which the writer no longer passes: GEN-219 bounds the flood), a cell with `B` at the sea, a cell of no baked tile, the lowest id on two beds, corner joins (8 neighbours), and the mask and bowl of a window with a bed (a bed cell is wet and bowl with its lake's label)
 - tier A (`bake_k7`): `K7Result::raised` holds the pre-floor change of every core cell a floor raised, by the sea floor and by a rim floor, and no other; with no floor it is empty; the unreported cells and the deposit are as without the report; `K7Result::channel` (GEN-219) is ascending, holds none of the raised cells and has the same count with and without the floors
-- tier B in a tier-A file (`lake_bed_baked`): the fixture of `lake_holes_baked` with a plain past the zone, baked in one tile with the floors on and off (the same water bit for bit and no bed cell at a floor: the bed is read on the pre-floor surface, so there is no fixed point and a bed cell's stored value is `B` plus K7's own change rounded to 0.25 m), on one thread and on four (the same bake), and in four tiles (the bed covers the far low ground across the tile edges; the surface at the ridge differs by K7's layout, ADR 0119)
-- tier B (`lake_bed_baked`): a layout with the pocket switch off (halo 32) has no bed: only the zone's cells are wet
+- tier A (`lake_bed_baked`, a fixture face baked in tiles): the fixture of `lake_holes_baked` with a plain past the zone, baked in one tile with the floors on and off (the same water bit for bit and no bed cell at a floor: the bed is read on the pre-floor surface, so there is no fixed point and a bed cell's stored value is `B` plus K7's own change rounded to 0.25 m), on one thread and on four (the same bake), and in four tiles (the bed covers the far low ground across the tile edges; the surface at the ridge differs by K7's layout, ADR 0119)
+- tier A (`lake_bed_baked`): a layout with the pocket switch off (halo 32) has no bed: only the zone's cells are wet
 - tier A (`lake_holes`): a closed pocket is judged against the lake that closes it, not a higher lake nearby
-- not covered by a test, read on the bench: that a bed cell is in the cells the fill plane leaves unfilled (GEN-213 reads the writer's lake cells; no fill test moved), a tile no lake's window touches that holds bed cells (the `touches` branch of the mask stage), and a bake of a cut tile set (the seam measurement of ADR 0136: with one tile missing the bowl label differs in 10 to 12 cells within 4 cells of the gap, the core in none)
+- not covered by a test, read on the bench: that a bed cell is in the cells the fill plane leaves unfilled (GEN-213 reads the writer's lake cells; no fill test moved), a tile no lake's window touches that holds bed cells (the `touches` branch of the mask stage), and a bake of a cut tile set (the seam measurement of ADR 0136, TEST-208: with tiles left out the bowl label differs in at most 21 cells within 8 cells of the cut, the core in none)
 - the census (`lake_rims`, `lake_holes`): holes within the fill's reach 0 and beyond it 0 in every region of the bench except where a guard cuts (the commit's edge), pockets closed in by one lake's bowl 0; water cells added, straight runs of 8 or more on H1 boundaries and the dry cells under a level are printed before and after
 - the census also prints the bed cells 8-adjacent to sea water at a different level (a step in the water surface) and the bed cells next to a cell of no baked tile (the region-edge limit of GEN-214); expect 0 steps; the region edge count is a record
 - the fill plane (GEN-213, TEST-202): guard 1 (a lake's cells are never filled) holds with the bed's cells, since the fill reads the writer's lake cells; a fill test whose expectation moves is named in the PR and told to the fill's author
