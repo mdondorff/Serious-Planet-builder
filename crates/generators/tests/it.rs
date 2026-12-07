@@ -36,6 +36,8 @@ mod bake_kernels;
 mod bake_lake_bed;
 #[path = "bake_lake_bowl.rs"]
 mod bake_lake_bowl;
+#[path = "bake_lake_level.rs"]
+mod bake_lake_level;
 #[path = "bake_lakes.rs"]
 mod bake_lakes;
 #[path = "bake_lean_memory.rs"]

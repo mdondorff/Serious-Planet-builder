@@ -46,10 +46,11 @@ pub struct Window<'a> {
 /// `status` answers for an H1 cell `(i, j)` (face cell-index space of the H1 grid), `level` for a lake id. A cell is wet when its H1 parent is a water, ring or bowl cell of a lake (GEN-206) and its `zl` is under that
 /// lake's level: a rule of the cell alone, so the mask of a tile does not depend on the window round it (the halo is read by [`lake_bowl`], not here).
 pub fn lake_mask(win: &Window, halo: usize, core: usize, status: &dyn Fn(i64, i64) -> Status, level: &dyn Fn(u64) -> f64) -> Vec<u64> {
-    lake_mask_beds(win, halo, core, status, level, &[])
+    lake_mask_beds(win, halo, core, status, level, &[], &|_, _| false)
 }
 
 /// [`lake_mask`] with the beds of the lakes (GEN-214): `beds` is the window's labels of the cells a lake's bed holds beyond its zone (`w x w`, [`NO_LAKE`] elsewhere; empty for none). A bed cell is wet with its label.
+/// `dry(i, j)` names the zone cells the level stage left dry (GEN-219: a part of the lake's zone that drains is not water): such a cell is not wet by the zone rule.
 pub fn lake_mask_beds(
     win: &Window,
     halo: usize,
@@ -57,6 +58,7 @@ pub fn lake_mask_beds(
     status: &dyn Fn(i64, i64) -> Status,
     level: &dyn Fn(u64) -> f64,
     beds: &[u64],
+    dry: &dyn Fn(i64, i64) -> bool,
 ) -> Vec<u64> {
     let w = win.w;
     assert!(beds.is_empty() || beds.len() == w * w, "the beds are w x w or none");
@@ -74,7 +76,7 @@ pub fn lake_mask_beds(
                 continue;
             }
             out.push(match status(gi.div_euclid(win.ratio), gj.div_euclid(win.ratio)) {
-                Status::Water(l) | Status::Ring(l) | Status::Bowl(l) if win.zl[cy * w + cx] < level(l) => l,
+                Status::Water(l) | Status::Ring(l) | Status::Bowl(l) if win.zl[cy * w + cx] < level(l) && !dry(gi, gj) => l,
                 _ => NO_LAKE,
             });
         }

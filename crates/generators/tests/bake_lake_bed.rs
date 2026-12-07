@@ -173,7 +173,7 @@ fn a_bed_cell_is_wet_and_bowl_with_its_lakes_label_in_a_window_and_the_pockets_c
     let status = |i: i64, j: i64| if (4..6).contains(&i) && (4..6).contains(&j) { Status::Water(7) } else { Status::Dry };
     let level = |_: u64| LEVEL;
     let win = Window { zl: &zl, w: W, origin, ratio: RATIO };
-    let wet = lake_mask_beds(&win, halo, core, &status, &level, &bed_win);
+    let wet = lake_mask_beds(&win, halo, core, &status, &level, &bed_win, &|_, _| false);
     let bowl = lake_bowl_beds(&win, halo, core, &status, &level, &bed_win, true);
     let mut seen_bed = 0;
     for y in 0..core {
@@ -190,4 +190,24 @@ fn a_bed_cell_is_wet_and_bowl_with_its_lakes_label_in_a_window_and_the_pockets_c
         }
     }
     assert!(seen_bed > 100, "the window holds a long stretch of the bed: {seen_bed}");
+}
+
+// spec: GEN-219, TEST-209
+#[test]
+fn a_zone_cell_the_level_stage_left_dry_is_not_wet_by_the_zone_rule() {
+    const W: usize = 192;
+    let halo = 64usize;
+    let core = W - 2 * halo;
+    let origin = (-40i64, -40i64);
+    let zl: Vec<f64> = vec![LEVEL - 10.0; W * W];
+    let status = |i: i64, j: i64| if (4..6).contains(&i) && (4..6).contains(&j) { Status::Water(7) } else { Status::Dry };
+    let level = |_: u64| LEVEL;
+    let win = Window { zl: &zl, w: W, origin, ratio: RATIO };
+    let dry = |i: i64, j: i64| (i, j) == (36, 36) || (i, j) == (37, 40);
+    let wet = lake_mask_beds(&win, halo, core, &status, &level, &[], &dry);
+    let at = |i: i64, j: i64| wet[(j - origin.1 - halo as i64) as usize * core + (i - origin.0 - halo as i64) as usize];
+    assert_eq!(at(36, 36), NO_LAKE, "a dry cell of the zone");
+    assert_eq!(at(37, 40), NO_LAKE, "another");
+    assert_eq!(at(35, 36), 7, "its neighbour in the zone is water");
+    assert_eq!(at(38, 38), 7, "and the rest of the zone");
 }
