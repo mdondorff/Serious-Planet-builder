@@ -90,6 +90,7 @@ Category per `ADR 0108` Decision 4: `Earth state`, `calibration`, `class thresho
 | `lake_flood.rs:18` | `TOUCH_EPSILON_M` | `0.01` m | `calibration` | `hydrology` |
 | `global.rs:1131,1133` | `EARTH_C1_CAP_FULL_BELOW_M`, `EARTH_C1_CAP_NONE_ABOVE_M` (`GEN-215`, `S-Erosion-9` `E1`) | `100.0` m, `400.0` m above the datum (the heights between which the C1 read's tangent cap fades out) | `Earth state` / `calibration` | `classes` (relief scale) |
 | `region_bake.rs:281` | `EARTH_K5_UPLIFT_TAPER_M` (`GEN-216`, `S-Erosion-9` `E2`) | `40.0` m above the sea level (the height over which K5's regional uplift is tapered) | `Earth state` / `calibration` | `erosion` (relief scale) |
+| `classes.rs:632,637,639` | `LAND_FLOOR_SHARE`, `LAND_DAMP_WIDTH`, `MIN_LAND_M` (`GEN-215`, `S-Erosion-9` `E1` revised) | `0.9` and `0.1` (shares of `e0 - MIN_LAND_M` and of the band's reference depth), `1.0` m | `calibration` / `Earth state` (`MIN_LAND_M`) | `classes` (relief scale) |
 
 ### 4.3 `BasePreset` Lifting Readiness Summary (`docs/parking.md:69-70`)
 | Module Group | Existing Parameter Structs (Wire to `WorldDefinition`) | Remaining Module Consts / Inline Literals to Lift |

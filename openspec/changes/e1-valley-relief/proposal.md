@@ -24,12 +24,12 @@ S-Erosion-9 E1's land floor (GEN-215, `land_elevation(e0, band)`: a knee at 0.85
 - Not changed: GEN-022 (the sea rule), K5's taper (GEN-216), the C1 read.
 
 ## Earth-specific values (ADR 0108 points 1 and 4)
-| Name | Value | Unit | Source | Holder |
+| Name | Value | Unit | Class | Holder |
 |---|---|---|---|---|
-| `LAND_FLOOR_SHARE` | 0.9 | share of `e0 - MIN_LAND_M` | the first form of GEN-215 (kept) | dimensionless; a named constant |
-| `LAND_DAMP_WIDTH` | 0.1 | share of the band's reference depth | the probe `e1-revision-probe.md` and the bench above | dimensionless; a named constant |
-| `MIN_LAND_M` | 1.0 | m | existing (GEN-098) | the datum's land floor |
-`MOUNTAIN_BAND_CENTRE` (0.45) and the band's amplitude are GEN-098's.
+| `LAND_FLOOR_SHARE` | 0.9 | share of `e0 - MIN_LAND_M` | calibration (kept from the first form of GEN-215) | `classes` (relief scale); dimensionless, scales with the band; lift deferred, row in `docs/design/adr-a3-earth-audit.md` 4.2 |
+| `LAND_DAMP_WIDTH` | 0.1 | share of the band's reference depth | calibration (the lead's pick for a smooth slope at band = 0) | as above |
+| `MIN_LAND_M` | 1.0 | m | Earth state (the datum's land floor, GEN-098) | as above |
+`MOUNTAIN_BAND_CENTRE` (0.45) and the band's amplitude are GEN-098's. No length, wavelength or planet-radius literal is added (`depth_ref` is derived from the amplitude).
 
 ## Test fixtures
 `classes.rs` (GEN-215 tests): `land_elevation` takes the reference depth; the knee-based assertions are replaced by the new form's (identity where the room holds `depth_ref`, never under the old rule, the room or the band, strictly decreasing to the last bit of the f64, a slope at depth, C1 across a band of 0, continuity in the base at the two switch points); the real-seed flat-floor test is unchanged (0 of 90,000). The knee assertion `LAND_FLOOR_KNEE` is removed with the constant. `the_class_source_version_goes_with_its_output` carries version 11 (the 24-point fingerprint does not reach a bent valley: its hash is unchanged).
