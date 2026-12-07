@@ -17,7 +17,7 @@ Detail:
 - the mask leaves the excluded seeds dry (`lake_mask_beds` takes the cells), and the refloor leaves K7's channel cells alone (`K7Result::channel`: the cells K7 holds fixed), as K7's own floors do
 - known limits: an inland depression under the sea level that a region edge cuts is read as sea (the edge of the cell set is the sea's edge; the stitch of GEN-218 is the cure); the lakes of one face only (a lake with seeds on two faces takes the lower level and is dropped when either face drops it); the stored `area_m2` is the H1 lake's, not recomputed
 - the stored level of a lake in the basin table is the effective one, so the water pass, the masks, the censuses and the editor read the level the water stands at; `PLANET_LAKE_LEVELS_LOG` prints the counts of a bake
-- bench (taper 40, rivers off, seed 14): coast 22 of 44 lakes lowered and none dropped, rim cells under their level 8,777 -> 0, wet cells beside the sea at another level 8,721 -> 0, wet cells beside another lake's water more than 0.25 m apart in level 1,864 -> 146, dry cells in another lake's bowl 1,040 -> 724; alpine, hills and piedmont: no lake lowered or dropped, their censuses unchanged
+- bench (taper 40, rivers off, seed 14): coast 22 of 44 lakes lowered and none dropped (22,404 draining seeds left dry), rim cells under their level 8,777 -> 0, wet cells beside the sea at another level 8,721 -> 0, wet cells beside another lake's water more than 0.25 m apart in level 1,864 -> 0, rim cells 107,489 -> 31,064, dry cells in another lake's bowl beside a lake's water 1,040 -> 763 (more than 0.25 m under that lake's level 88 -> 158: the draining seeds); alpine, hills and piedmont: no lake lowered or dropped, their censuses unchanged
 - the L tile's key carries the rules (`RIM_FLOORS_VERSION`, 5)
 
 #### Scenario: A lake on a plain that runs down to the sea
@@ -52,7 +52,7 @@ Detail:
 - the bed runs with the pocket switch of the writer (`LBake::holes`, a halo of 64 or more): a layout with it off (fixtures with a halo under 64) has no bed, and its floors bind as before
 - the stage order of the bake is K7 on every tile, the level stage and the refloor (GEN-219), the bed, the basin tables, the masks, the fill plane (GEN-213 reads the writer's lake cells with the bed's cells in them and fills none of them)
 - K7's tile stats (`LTileStats`) describe the pass's floored surface, as before; a bed cell's restored value is not in them
-- two lakes' beds that meet: a cell both reach goes to the lowest id; a fine corridor under both levels sets both lakes at the lower of their levels (GEN-219), so the water surface does not step at the meeting; the census reports the lake pairs still more than 0.25 m apart in level (`lake_step_cells`, a record: coast at taper 40 146 cells after GEN-219, 1,864 before)
+- two lakes' beds that meet: a cell both reach goes to the lowest id; a fine corridor under both levels sets both lakes at the lower of their levels (GEN-219), so the water surface does not step at the meeting; the census reports the lake pairs still more than 0.25 m apart in level (`lake_step_cells`, a record: coast at taper 40 0 cells after GEN-219, 1,864 before)
 - a bed cell is in the lake's bowl (GEN-167) and in the cells the fill plane leaves unfilled (GEN-213)
 - the L tile's key carries the rules (`RIM_FLOORS_VERSION`, 5)
 
