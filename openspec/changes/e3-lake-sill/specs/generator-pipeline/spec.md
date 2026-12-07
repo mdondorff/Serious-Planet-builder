@@ -12,7 +12,7 @@ Detail:
 - a drain: the sea, a cell with `B` at or under the sea level in a connected set of such cells that reaches the edge of the cell set or of the face (an inland depression under the sea level is a wall, as for the bed), or the water of an earlier lake at its effective level (a cell of its zone above that level is ground the sill passes, counted at its own surface); D(c), the lowest level at which water at a cell reaches a drain, is the minimax of the cells' surface over the paths to it
 - the level: if some seed of the lake lies in a closed part of its region the lake keeps its H1 level and the seeds of the parts that drain are not water; otherwise it is the highest min(H1 level, D(seed)) over the seeds with D above their own surface, and a lake with none is dropped, as is one whose level would be at or under the sea floor's height (GEN-210)
 - order: the lakes are taken by ascending H1 level, then id, so a lower lake's effective level is the drain of a higher one: two lakes joined under both levels stand at the lower one, a sill between them above the lower lake caps the upper lake at the sill; a lake dropped or not yet taken is a wall
-- the floors of pass one are made with the H1 level and a lower level only lowers them: the writer gives the cells a floor raised (K7's `raised`) their pre-floor value back or the lower floor, and the sea floor to the cells of a dropped lake's zone; the H1 cell of the spill keeps its exemption from the rim floor and the sea floor
+- the floors of pass one are made with the H1 level and a lower level only lowers them: the writer gives the cells a floor raised (K7's `raised`) their pre-floor value back or the lower floor, and the sea floor to the cells of a dropped lake's zone and to its spill H1 cell (ordinary ground once the lake is gone, no exemption); the H1 cell of the spill of a lake that stands keeps its exemption from the rim floor and the sea floor; a channel cell keeps K7's cut
 - the levels are a function of the stored pre-floor surface of the cell set, the zones and the H1 levels, in a fixed order of the lakes: the same at any thread count (CON-14, CON-30), and a cell of no baked tile is a wall as for the bed
 - the mask leaves the excluded seeds dry (`lake_mask_beds` takes the cells), and the refloor leaves K7's channel cells alone (`K7Result::channel`: the cells K7 holds fixed), as K7's own floors do
 - known limits: an inland depression under the sea level that a region edge cuts is read as sea (the edge of the cell set is the sea's edge; the stitch of GEN-218 is the cure); the lakes of one face only (a lake with seeds on two faces takes the lower level and is dropped when either face drops it); the stored `area_m2` is the H1 lake's, not recomputed
@@ -116,3 +116,32 @@ Detail:
 #### Scenario: A hole in a bowl
 - **WHEN** a corridor under the level runs from a lake's water through the bowl and out past its edge for 100 cells, a chain joined to it through corners, a small and a tall pocket the bowl closes round, and a pocket outside the margin lie under the level
 - **THEN** the corridor's cells and the chain are wet bed cells to their end; the small pocket is bowl and dry in the mask; the tall pocket (wider than 55 cells) and the pocket outside the margin are not bowl; and every mask-window halo of 64 or more on one stored surface gives the same bowl
+
+### Requirement: GEN-167 The lake water mask of a tile
+The bake SHALL decide for each cell of a tile of L which lake's water it is, on `B + L`, as a pure function of the cell and its H1 parent (the zone rule) or of the cell set's stored surface (the bed, GEN-214), and store the runs and the lake's bowl in the record's water section. A cell is in one lake only; labels index the tile's lake list (255 at most, the bowl's lakes counted).
+
+Verify: A
+Status: planned
+Source: Architect 2026-11-10, design section 13; lead 2026-12-02 (S-Erosion-6 E5), REND-065; lead 2026-12-04 (S-Erosion-7 E4), GEN-206; owner 2026-12-06 (S-Erosion-8 E4, option B), GEN-214
+Detail:
+- wet: the cell's H1 parent is a water cell, a ring cell (it drains into the lake) or a basin cell of the bowl of a lake, and its height is under the lake's level (GEN-206; a rule of the cell alone: before it a ring cell was wet only within 8 steps of the water and a bowl cell never); a bowl cell under the level is wet whether or not it connects to the water through cells under the level; or the cell is a cell of the lake's bed (GEN-214), which needs no zone: the water of a lake follows the surface where the zone ends
+- bowl: every cell whose H1 parent is a water cell, a ring cell or a basin cell of the lake (the basin above the level, up to the spill rim), whatever the surface does there, and the lake's wet cells
+- the dry shore: a cell within 8 cells (one H1 cell) of those whose height is at or above the lake's level (stored data: the water pass does not read the bowl since E5's follow-up, REND-065, GEN-204)
+- a cell under the level beyond the label (a rim notch) is no bowl unless it is a cell of the lake's bed (GEN-214, wet) or lies in a pocket that the lake's bowl closes round (GEN-209)
+- a cell whose H1 parent is a water, ring or basin cell keeps its own lake's label; the margin goes to the lowest id among the lakes within reach and is judged against that lake's level alone
+- the bowl holds the wet cells with their label
+- the window reaches 8 cells beyond the core for the bowl's shore, so tiles agree at their edges in any order on one stored surface (CON-14); the zone rule reads only the cell's H1 parent and its own height, the bowl's shore its H1 parent and its own height, the bed the stored surface of the cell set (GEN-214), and the bowl's pockets the stored surface of the tiles round the core (GEN-209)
+- the section holds the lake list, the rows of the wet cells and, when the bowl is more than the water, the rows of the bowl; a tile with no lake cell has an empty section
+- the zone rule does not make wet a zone cell the level stage left dry (a part of the lake's zone that drains, GEN-219), and a dropped lake has no zone: its cells are ordinary ground
+
+#### Scenario: Bowl, valley and hollow
+- **WHEN** a lake with a sill, a valley below the sill and another hollow under the level are masked
+- **THEN** only the lake's own water, its ring, its bowl under the level and the bed that joins its water under the level are wet; a valley or a hollow under the level that does not join the water through cells under the level is dry
+
+#### Scenario: The bowl under the level
+- **WHEN** a lake's bowl has cells under its level and cells above it
+- **THEN** the cells under it are wet and the cells above are dry ground in the bowl, in any tile partition of one stored surface
+
+#### Scenario: The bowl
+- **WHEN** a lake's water block, ring and basin cells above the level are masked
+- **THEN** the bowl holds all three with the lake's label, the wet cells lie in it, a cell of another lake or of none is not in it, and the tiles of a partition of one stored surface give the whole grid's bowl

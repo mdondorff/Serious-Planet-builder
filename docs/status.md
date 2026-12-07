@@ -20,6 +20,7 @@ S-Erosion-8 closed 2026-12-06 (owner; `docs/archive/S-Erosion-8/`, the report th
 | E5 | ADR 0136 revised (R1-R4), the bed seam measured; the stitch as a requirement | crusader first |
 
 ## Tracked
+- **Lake levels at a commit edge** (crusader E3, GEN-219): an inland depression under the sea cut by a region edge reads as sea, so lakes beside it may be lowered or dropped; the stitch of GEN-218 replaces it before any planet bake.
 - **E1's residual streaming lag** (owner, 2026-12-05): ready-to-stable +14 s at the owner's pose against +5 s before #1822; addressed before O8's 20-minute flight (S-Erosion-8 E5, target <= +7.5 s).
 - **Near-limit `planet-cache` `class_source_store::the_class_source_is_part_of_every_key_and_the_legacy_keys_are_untouched`** (2026-12-03, crusader E5 prepush): 180 s kill under other lanes' load, 82.6 s alone. Each further hit adds to the count, no limit change.
 - **Cut lakes and floating shores on main** (crusader E2, 2026-12-02; the O5 and O6 family; TEST-183): the lake rim read fails main on the 4-region bench (lakes under their level of lakes with a rim, rim cells under, worst depth): alpine 3 of 4, 117, 14.5 m; hills 1 of 1, 168, 46.7 m (the water ends at a straight H1-block edge, ground 105 to 150 m beyond a 150.8 m level); piedmont 2 of 2, 90, 18.9 m; coast 25 of 28, 602, 3.5 m (baked rivers off, the default). Rivers on, with the cells on a K7 channel in brackets: alpine 3 of 4, 122 (34), 14.5 m; hills 1 of 1, 201 (66), 148.4 m; piedmont 2 of 2, 40 (17), 7.4 m; coast 25 of 28, 370 (135), 3.1 m.
