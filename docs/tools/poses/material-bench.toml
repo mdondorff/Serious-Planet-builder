@@ -52,21 +52,21 @@ sun_declination_deg = 20.0
 [[pose]]
 feature = "cube-edge"
 name = "edge-across"
-altitude_m = 700.0
-back_m = 3000.0
+altitude_m = 200.0
+back_m = 2200.0
 heading_deg = 90.0
-pitch_deg = 20.0
-sun_local_hours = 15.0
+pitch_deg = 6.0
+sun_local_hours = 16.5
 sun_declination_deg = 0.0
 
 # lod-step: the ramp (rising 4,800 m to the north over 40 km) crosses the snowline and the lapse edge of the climate; the camera stands where a level boundary of the plan crosses it
 [[pose]]
 feature = "lod-step"
 name = "lod-step-near"
-altitude_m = 2500.0
+altitude_m = 1500.0
 back_m = 9000.0
 heading_deg = 0.0
-pitch_deg = 12.0
+pitch_deg = 4.0
 sun_local_hours = 15.0
 sun_declination_deg = 20.0
 

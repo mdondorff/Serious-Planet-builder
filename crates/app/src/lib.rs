@@ -1155,10 +1155,13 @@ fn test_render(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     if o.lit && !streamperf::is_stream_scene(&o.scene) {
         return Err("--lit applies to the streaming perf scenes (dive, dive-fast, teleport-1m, teleport-2km, look-1m, look-2km, dive-cold, streaming); the scene `lit` is always lit".into());
     }
-    if o.given.contains("--views") && !litperf::is_lit_scene(&o.scene) && !litperf::is_capture_scene(&o.scene)
+    if o.given.contains("--views")
+        && !litperf::is_lit_scene(&o.scene)
+        && !litperf::is_capture_scene(&o.scene)
+        && !materialbench::is_bench_scene(&o.scene)
         || o.given.contains("--flight-frames") && !litperf::is_lit_scene(&o.scene) && !litperf::is_capture_scene(&o.scene)
     {
-        return Err("--views applies to the scenes `lit` and `capture-flights`, --flight-frames to those".into());
+        return Err("--views applies to the scenes `lit`, `capture-flights` and `material-bench`, --flight-frames to the first two".into());
     }
     if o.given.contains("--poses")
         && !materialbench::is_bench_scene(&o.scene)
