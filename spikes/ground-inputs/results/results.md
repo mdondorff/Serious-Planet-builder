@@ -63,6 +63,29 @@ Not yet done: `lod-step` (E1 PR 1), the bleed (E5 reader), the package per input
 | slope | two fixed scales from the texel normals of the finest resident level of the tile's footprint (O2's 'slope at two fixed scales') | not measured here (E3's shader side) |
 | kind 21 channels | after the bleed numbers | E5 |
 
+## 4. Components and oracles (P1-P5, lead's message 2026-12-07; components C1-C9 of `epic-drafts/ground-textures-testability.md`)
+
+Tier of the measurements so far: A (CPU, the sampled field, no render): the shift in section 2 is `ClimateTexture::sample` of `climate_tile_direct` against the class source's pointwise value, as the fragment stage reads it (`tile_climate`). No picture is needed for any finding below.
+
+Step response of a read form (analytic, tier A, a step of a channel at a cell edge; the table's width is the 10 % to 90 % distance in cells, then in m):
+
+| Read | width (cells) | 814 m (area, moisture) | 102 m (deposit, fill) | overshoot |
+|---|---|---|---|---|
+| bilinear (today's `tile_drivers`, `tile_channels`) | 0.80 | 651 m | 82 m | 0 |
+| cubic B-spline (nodal values as control points) | 1.31 | 1,069 m | 134 m | 0 |
+| Catmull-Rom (interpolating cubic, reference only) | 0.71 | 580 m | 73 m | +/- 7.4 % |
+| terrain-gated | set by the gating field, not the lattice | to be measured on the bench after E5 | | |
+
+So no read form of a stored 814 m or 102 m channel makes a sharp edge: the bleed of the smoothest form is about one cell; a sharp rock/grass rule on such a channel shows the grid (the bleed is the channel's, not the shader's). The terrain-gated read is the only form whose edge can follow the terrain; its width needs E5's data.
+
+| Finding | Component | Cheapest tier | Oracle test that would guard it |
+|---|---|---|---|
+| the bench's temperature and precipitation are the 9.8 km globe's nearest vertex | C1 (the bench fixture of the bake drivers, `FixtureLattice::at`) | A | on the alpine window, `FixtureLattice` temperature equals `class_sample`'s at the exact nodes, or the T iso-line lies within 256 m of the truth's (the product form's own error, p95, section 2) |
+| a climate iso-line moves 434 m to 1.4 km (p95) per level pair above the 610 m node | C2 (the 9 x 9 block's texel) and C3 (the bilinear read) | A | for a tile pair (L, L + 1) over a window of the bench: the iso-line shift of the stored climate at T = -4.5 C and 0 C (p95 over the points of section 2) at most B m per pair; B is set by D3 (the lead's, from the owner's look), the measured values are the baseline |
+| option: store the sea-level temperature and apply the lapse with the fragment's height | C2 (stores `T0 = T + 6.5 K/km * h`), C3 (the shader's `T0 - 6.5 K/km * h`), C4 (the snow rule's input) | A for `T0` (smoothness: the iso-line shift of `T0` per level pair under 5 m), B for the WGSL function against the f64 `temperature_c` within 0.05 K | compute-entry oracle with the declared bound (P4) |
+| the kind 21 channels at 814 m and 102 m bleed over a cell | C1 (the stored cell size), C3 (the read form) | A | step-response test of the read (CPU twin of `tile_drivers`/`tile_channels`): 10-90 % width under W cells and overshoot 0 for each form; W 0.8 (bilinear) is the baseline above |
+| slope is read at the tile's texel normals (edge / 32), a coarser tile is smoother | C5 (projection and slope) | A | not measured here: a tile pair over `cube-edge` and `lod-step` of E1, the slope delta p95 over the shared edge texels |
+
 ## Visuals
 
 None: the shift is a table of numbers (no render); the bleed crops come after E5.
