@@ -107,10 +107,29 @@ fn the_sea_floor_is_the_sea_level_plus_the_margin_outside_every_zone_and_none_in
     let status = |i: i64, j: i64| if (i, j) == (4, 4) { Status::Water(1) } else { Status::Dry };
     let h = sea_floor_height(0.0);
     assert!((h - 0.376).abs() < 1e-12, "the margin of GEN-206 over the sea: {h}");
-    assert_eq!(sea_floor(&lakes, 0.0, 1, &status, 6, 6), Some(h), "a cell in no zone");
-    assert_eq!(sea_floor(&lakes, 0.0, 1, &status, 4, 3), Some(h), "a rim cell: the greater of the floors binds in K7");
-    assert_eq!(sea_floor(&lakes, 0.0, 1, &status, 4, 4), None, "a cell of a zone keeps its surface");
-    assert_eq!(sea_floor(&lakes, 0.0, 1, &status, 3, 4), None, "the H1 cell of the spill of an overflowing lake keeps K7's outlet");
-    assert_eq!(sea_floor(&lakes, 0.0, 4, &status, 17, 16), None, "the H1 cell of the local cell (17, 16) at ratio 4 is (4, 4)");
-    assert_eq!(sea_floor(&lakes, 2.5, 1, &status, 6, 6), Some(h + 2.5), "another sea level");
+    assert_eq!(sea_floor(&lakes, 0.0, 1, 64, &status, 6, 6), Some(h), "a cell in no zone");
+    assert_eq!(sea_floor(&lakes, 0.0, 1, 64, &status, 4, 3), Some(h), "a rim cell: the greater of the floors binds in K7");
+    assert_eq!(sea_floor(&lakes, 0.0, 1, 64, &status, 4, 4), None, "a cell of a zone keeps its surface");
+    assert_eq!(sea_floor(&lakes, 0.0, 1, 64, &status, 3, 4), None, "the H1 cell of the spill of an overflowing lake keeps K7's outlet");
+    assert_eq!(sea_floor(&lakes, 0.0, 4, 64, &status, 17, 16), None, "the H1 cell of the local cell (17, 16) at ratio 4 is (4, 4)");
+    assert_eq!(sea_floor(&lakes, 2.5, 1, 64, &status, 6, 6), Some(h + 2.5), "another sea level");
+}
+
+// spec: GEN-210, TEST-211
+#[test]
+fn the_spill_cell_of_a_compact_grid_id_is_the_row_modulo_the_face_and_both_floors_exempt_it() {
+    use planet_generators::bake::lakes::{spill_cell, Lakes};
+    // the compact cube grid files `face * n + row` in the high half (`Grid::global_id`), the plane grid of a region bake the row alone
+    const N: i64 = 64;
+    assert_eq!(spill_cell((4u64 << 32) | 3, N), (3, 4), "a plane id");
+    for face in 0..6u64 {
+        assert_eq!(spill_cell(((face * N as u64 + 4) << 32) | 3, N), (3, 4), "the compact id of face {face}");
+    }
+    let mut lake = crate::l_writer::lake();
+    (lake.id, lake.overflows, lake.spill_id) = (1, true, ((5u64 * N as u64 + 4) << 32) | 3); // the spill H1 cell (3, 4) of face 5
+    let lakes = Lakes { lakes: vec![lake], pieces: Vec::new(), dropped_cells: 0, water: Vec::new(), ring: Vec::new(), bowl: Vec::new() };
+    let status = |i: i64, j: i64| if (i, j) == (4, 4) { Status::Water(1) } else { Status::Dry };
+    assert_eq!(sea_floor(&lakes, 0.0, 1, N, &status, 3, 4), None, "the sea floor leaves the spill H1 cell of a compact id alone");
+    assert_eq!(planet_cache::l_writer::rim_floor(&lakes, 1, N, &status, 3, 4), None, "and so does the rim floor");
+    assert_ne!(planet_cache::l_writer::rim_floor(&lakes, 1, N, &status, 5, 4), None, "a rim cell elsewhere is floored");
 }

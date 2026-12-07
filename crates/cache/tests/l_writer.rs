@@ -463,7 +463,7 @@ fn the_rim_floor_is_the_level_plus_the_margin_beside_a_zone_not_in_it_not_at_a_s
         _ => Status::Dry,
     };
     let margin = RIM_ABOVE_LEVEL_M + f64::from(planet_generators::bake::tile::QUANT_STEP_M) / 2.0 + RIM_FLOOR_SLACK_M;
-    let floor = |i: i64, j: i64| rim_floor(&lakes, 1, &status, i, j);
+    let floor = |i: i64, j: i64| rim_floor(&lakes, 1, 64, &status, i, j);
     assert_eq!(floor(4, 4), None, "a cell of a zone keeps its surface");
     assert_eq!(floor(6, 4), None, "a cell of another lake's zone keeps its surface");
     assert_eq!(floor(4, 3), Some(100.0 + margin), "beside a zone: the level plus the margin");

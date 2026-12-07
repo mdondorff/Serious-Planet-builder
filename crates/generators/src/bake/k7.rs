@@ -669,6 +669,8 @@ pub struct K7Result {
     /// The core cells a floor raised (GEN-206, GEN-210), as (row-major core index, the change the cell had before the floor bound, f32): the surface a lake's bed keeps (GEN-214). Ascending by index; empty
     /// with no floor. Nothing else of the result reads it.
     pub raised: Vec<(u32, f32)>,
+    /// The core cells K7 holds fixed (the channel cells: the burn's cut, a floor never binds there), row-major core indices, ascending (GEN-219: the writer's second floor pass leaves them alone).
+    pub channel: Vec<u32>,
     /// The cells lowered by the burn-in.
     pub burned: usize,
     /// The window's cells the burn-in lowered.
@@ -870,12 +872,14 @@ pub fn k7_tile_floored_sea(
             change.push((z[c] - b[c]) as f32);
         }
     }
+    let channel: Vec<u32> = (0..tile * tile).filter(|&p| fixed[(p / tile + halo) * w + p % tile + halo]).map(|p| p as u32).collect();
     K7Result {
         z,
         b,
         change,
         deposited,
         raised,
+        channel,
         burned,
         burn_mask,
         pits,

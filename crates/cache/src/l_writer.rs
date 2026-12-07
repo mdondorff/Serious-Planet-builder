@@ -8,12 +8,13 @@
 //!   A reader reads through it only ([`read_l_tile`], [`read_basin_table`]): a tile or table stored under another key is never composed with it, and a bake killed before the commit leaves the previous commit current.
 //!   The commit id is a hash of the keys, so a commit with other keys has another id.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use planet_core::{Face, Vec3};
 use planet_generators::bake::k7::{k7_tile_floored_sea, upstream_first, Channel, K7Params, WidthLaw};
 use planet_generators::bake::lake_bed::{lake_beds, BedField};
+use planet_generators::bake::lake_level::{lake_levels, LakeLevel, LevelField};
 use planet_generators::bake::lakes::{Lake, Lakes};
 use planet_generators::bake::tile::{dequantise, quantise, TileGrid, TileId as PassTile};
 use planet_generators::bake::water_mask::{self, Status, Window, RING_STEPS};
@@ -494,7 +495,7 @@ pub const RIM_FLOOR_SLACK_M: f64 = 0.001;
 /// The floor of a cell of the face's local grid under the lakes' rims (GEN-206): the cell is in no lake's zone (an H1 cell that is the lake's water, ring or bowl) and has one of a lake's zone cells among its 8
 /// neighbours: the lowest height K7 leaves there is that lake's level plus [`RIM_ABOVE_LEVEL_M`] and half a quantisation step (the greatest over the lakes it touches). A cell in the H1 cell of the spill of a lake that
 /// overflows has no floor for that lake: the outlet stays as K7 makes it. A pure function of the cell and the lakes, so the floors of a window do not depend on the tile layout (CON-30).
-pub fn rim_floor(lakes: &Lakes, ratio: i64, status: &dyn Fn(i64, i64) -> Status, gi: i64, gj: i64) -> Option<f64> {
+pub fn rim_floor(lakes: &Lakes, ratio: i64, h1_cells: i64, status: &dyn Fn(i64, i64) -> Status, gi: i64, gj: i64) -> Option<f64> {
     let zone = |i: i64, j: i64| match status(i.div_euclid(ratio), j.div_euclid(ratio)) {
         Status::Water(l) | Status::Ring(l) | Status::Bowl(l) => Some(l),
         Status::Dry => None,
@@ -514,9 +515,9 @@ pub fn rim_floor(lakes: &Lakes, ratio: i64, status: &dyn Fn(i64, i64) -> Status,
         n += 1;
         let Ok(k) = lakes.lakes.binary_search_by_key(&l, |x| x.id) else { continue };
         let lake = &lakes.lakes[k];
-        // the spill cell: the H1 cell of the global cell id (row in the high half, column in the low half)
+        // the spill cell: the H1 cell of the global cell id (column in the low half, row in the high half modulo the face's H1 cells)
         if lake.overflows
-            && ((lake.spill_id & 0xffff_ffff) as i64, (lake.spill_id >> 32) as i64) == (gi.div_euclid(ratio), gj.div_euclid(ratio))
+            && planet_generators::bake::lakes::spill_cell(lake.spill_id, h1_cells) == (gi.div_euclid(ratio), gj.div_euclid(ratio))
         {
             continue;
         }
@@ -529,7 +530,15 @@ pub fn rim_floor(lakes: &Lakes, ratio: i64, status: &dyn Fn(i64, i64) -> Status,
 /// The sea floor of a cell of the face's local grid (GEN-210): the cell is in no lake's zone, and the lowest height K7 leaves there when the cell is land is the sea level plus [`RIM_ABOVE_LEVEL_M`] and half a
 /// quantisation step and the slack, so a stored land cell is above the sea level plus [`RIM_ABOVE_LEVEL_M`] strictly. K7 binds it only where `B` is above the sea level and not on a channel cell. A pure function
 /// of the cell, the lakes and the sea level, so the floors of a window do not depend on the tile layout (CON-30).
-pub fn sea_floor(lakes: &Lakes, sea_level_m: f64, ratio: i64, status: &dyn Fn(i64, i64) -> Status, gi: i64, gj: i64) -> Option<f64> {
+pub fn sea_floor(
+    lakes: &Lakes,
+    sea_level_m: f64,
+    ratio: i64,
+    h1_cells: i64,
+    status: &dyn Fn(i64, i64) -> Status,
+    gi: i64,
+    gj: i64,
+) -> Option<f64> {
     if status(gi.div_euclid(ratio), gj.div_euclid(ratio)) != Status::Dry {
         return None;
     }
@@ -539,7 +548,7 @@ pub fn sea_floor(lakes: &Lakes, sea_level_m: f64, ratio: i64, status: &dyn Fn(i6
         let (Status::Water(l) | Status::Ring(l) | Status::Bowl(l)) = status(hi + dx, hj + dy) else { continue };
         if let Ok(k) = lakes.lakes.binary_search_by_key(&l, |x| x.id) {
             let lake = &lakes.lakes[k];
-            if lake.overflows && ((lake.spill_id & 0xffff_ffff) as i64, (lake.spill_id >> 32) as i64) == (hi, hj) {
+            if lake.overflows && planet_generators::bake::lakes::spill_cell(lake.spill_id, h1_cells) == (hi, hj) {
                 return None;
             }
         }
@@ -576,6 +585,8 @@ struct KTile {
     deposited: Vec<f32>,
     /// The core cells a floor raised and the change they had before it (K7's `raised`, GEN-214), ascending by cell.
     raised: Vec<(u32, f32)>,
+    /// The core cells K7 holds fixed (channel cells), ascending (GEN-219).
+    channel: Vec<u32>,
 }
 
 /// The geometry of a tile's window: the local cell of its corner, the window, tile and halo sides, the local cells to an H1 cell.
@@ -613,13 +624,14 @@ fn k7_stage(b: &LBake, id: PassTile) -> Result<KTile, String> {
     }
     let status = |i: i64, j: i64| status_of(b.lakes, (b.h1_cell)(id.face.0, i, j));
     let touches = touches_lake(b, id);
-    let floor = |gi: i64, gj: i64| if touches && b.rim_floors { rim_floor(b.lakes, ratio, &status, gi, gj) } else { None };
+    let floor =
+        |gi: i64, gj: i64| if touches && b.rim_floors { rim_floor(b.lakes, ratio, b.h1_cells as i64, &status, gi, gj) } else { None };
     // GEN-210: with the floors on, a land cell in no zone ends above the sea (a tile no lake touches: every cell).
     let sea = |gi: i64, gj: i64| {
         if !b.rim_floors {
             None
         } else if touches {
-            sea_floor(b.lakes, b.spec.k7.pass2.sea_level, ratio, &status, gi, gj)
+            sea_floor(b.lakes, b.spec.k7.pass2.sea_level, ratio, b.h1_cells as i64, &status, gi, gj)
         } else {
             Some(sea_floor_height(b.spec.k7.pass2.sea_level))
         }
@@ -634,7 +646,7 @@ fn k7_stage(b: &LBake, id: PassTile) -> Result<KTile, String> {
         pit_p99_m: last.p99_m,
         pit_max_m: last.max_m,
     };
-    Ok(KTile { change: r.change, stats, touches, deposited: r.deposited, raised: r.raised })
+    Ok(KTile { change: r.change, stats, touches, deposited: r.deposited, raised: r.raised, channel: r.channel })
 }
 
 /// A lake's bed cells of the bake (GEN-214): the face, the cell and the lake's id.
@@ -647,7 +659,7 @@ fn stored_one(v: f32) -> f32 {
 
 /// The bed stage (GEN-214): the lakes' beds over the stored pre-floor surface of the whole cell set, and the beds' cells given K7's own value back where a floor raised them (the core, as the record stores it, and the
 /// change). With `holes` off (a layout whose halo is under [`water_mask::HOLE_HALO_CELLS`]) there are no beds.
-fn bed_stage(b: &LBake, ids: &[PassTile], ktiles: &mut [KTile], cores: &mut Cores) -> Beds {
+fn bed_stage(b: &LBake, ids: &[PassTile], ktiles: &mut [KTile], cores: &mut Cores, eff: &Eff) -> Beds {
     let mut out = Beds::new();
     if !b.holes {
         return out;
@@ -656,21 +668,13 @@ fn bed_stage(b: &LBake, ids: &[PassTile], ktiles: &mut [KTile], cores: &mut Core
     let (t, n) = (g.tile, g.cells as i64);
     let ratio = (g.cells / b.h1_cells) as i64;
     let sea = b.spec.k7.pass2.sea_level;
-    let level = |lid: u64| match b.lakes.lakes.binary_search_by_key(&lid, |l| l.id) {
-        Ok(k) => b.lakes.lakes[k].level_m,
-        Err(_) => f64::NEG_INFINITY,
-    };
-    let spill = |lid: u64| match b.lakes.lakes.binary_search_by_key(&lid, |l| l.id) {
-        Ok(k) if b.lakes.lakes[k].overflows => {
-            let s = b.lakes.lakes[k].spill_id;
-            Some(((s & 0xffff_ffff) as i64, (s >> 32) as i64))
-        }
-        _ => None,
-    };
+    // GEN-219: a lake's level is its effective level, and the sill bounds the flood: the spill guard of GEN-214 is gone.
+    let level = |lid: u64| eff.level_of(b, lid);
+    let spill = |_: u64| None;
     let index: BTreeMap<(u8, u32, u32), usize> = ids.iter().enumerate().map(|(k, i)| ((i.face.0, i.ti, i.tj), k)).collect();
-    let faces: std::collections::BTreeSet<u8> = ids.iter().map(|i| i.face.0).collect();
+    let faces: BTreeSet<u8> = ids.iter().map(|i| i.face.0).collect();
     for face in faces {
-        let status = |i: i64, j: i64| status_of(b.lakes, (b.h1_cell)(face, i, j));
+        let status = |i: i64, j: i64| eff.live(status_of(b.lakes, (b.h1_cell)(face, i, j)));
         let mut seeds: Vec<((i64, i64), u64)> = Vec::new();
         for (id, kt) in ids.iter().zip(ktiles.iter()) {
             if id.face.0 != face || !kt.touches {
@@ -680,7 +684,7 @@ fn bed_stage(b: &LBake, ids: &[PassTile], ktiles: &mut [KTile], cores: &mut Core
             for (p, &change) in core.iter().enumerate().take(t * t) {
                 let (gi, gj) = (i64::from(id.ti) * t as i64 + (p % t) as i64, i64::from(id.tj) * t as i64 + (p / t) as i64);
                 if let Status::Water(l) | Status::Ring(l) | Status::Bowl(l) = status(gi.div_euclid(ratio), gj.div_euclid(ratio)) {
-                    if (b.base)(g.direction(Face(face), gi, gj)) + f64::from(change) < level(l) {
+                    if (b.base)(g.direction(Face(face), gi, gj)) + f64::from(change) < level(l) && !eff.excluded.contains(&(face, gi, gj)) {
                         seeds.push(((gi, gj), l));
                     }
                 }
@@ -725,6 +729,218 @@ fn bed_stage(b: &LBake, ids: &[PassTile], ktiles: &mut [KTile], cores: &mut Core
     out
 }
 
+/// The effective levels of the lakes of the bake (GEN-219): see [`planet_generators::bake::lake_level`]. A lake not in `level` and not `dropped` keeps its H1 level (it has no seed, or `holes` is off).
+#[derive(Default)]
+struct Eff {
+    level: BTreeMap<u64, f64>,
+    dropped: BTreeSet<u64>,
+    /// Seeds (face, cell) that lie in a part of their lake's region that drains: not water.
+    excluded: HashSet<(u8, i64, i64)>,
+    /// Lakes whose effective level is under their H1 level.
+    lowered: usize,
+}
+
+impl Eff {
+    /// The level of lake `lid` the bake works with: the effective one, the H1 level when the stage left it alone, minus infinity for a dropped lake.
+    fn level_of(&self, b: &LBake, lid: u64) -> f64 {
+        if self.dropped.contains(&lid) {
+            return f64::NEG_INFINITY;
+        }
+        if let Some(&e) = self.level.get(&lid) {
+            return e;
+        }
+        match b.lakes.lakes.binary_search_by_key(&lid, |l| l.id) {
+            Ok(k) => b.lakes.lakes[k].level_m,
+            Err(_) => f64::NEG_INFINITY,
+        }
+    }
+
+    /// The zone status with the dropped lakes' zones dry.
+    fn live(&self, s: Status) -> Status {
+        match s {
+            Status::Water(l) | Status::Ring(l) | Status::Bowl(l) if self.dropped.contains(&l) => Status::Dry,
+            s => s,
+        }
+    }
+
+    /// The lakes as the commit stores them: the effective level, and a dropped lake dry at its floor (a playa: no water surface).
+    fn lakes(&self, b: &LBake) -> Vec<Lake> {
+        b.lakes
+            .lakes
+            .iter()
+            .cloned()
+            .map(|mut l| {
+                if self.dropped.contains(&l.id) {
+                    l.wet = false;
+                    l.level_m = l.floor_m;
+                    l.area_m2 = 0.0;
+                } else if let Some(&e) = self.level.get(&l.id) {
+                    l.level_m = e;
+                }
+                l
+            })
+            .collect()
+    }
+}
+
+/// The pre-floor stored surface `B + L` of a cell of the set: a cell a floor raised gives its change before the floor (the 0.25 m of the record), `None` for a cell of no baked tile.
+fn pre_height(
+    b: &LBake,
+    face: u8,
+    index: &BTreeMap<(u8, u32, u32), usize>,
+    ktiles: &[KTile],
+    cores: &Cores,
+    i: i64,
+    j: i64,
+) -> Option<f64> {
+    let g = &b.spec.grid;
+    let t = g.tile;
+    let (ti, tj) = ((i / t as i64) as u32, (j / t as i64) as u32);
+    let k = *index.get(&(face, ti, tj))?;
+    let p = (j as usize % t) * t + i as usize % t;
+    let pre = match ktiles[k].raised.binary_search_by_key(&(p as u32), |r| r.0) {
+        Ok(r) => stored_one(ktiles[k].raised[r].1),
+        Err(_) => cores[&(face, ti, tj)][p],
+    };
+    Some((b.base)(g.direction(Face(face), i, j)) + f64::from(pre))
+}
+
+/// The level stage (GEN-219): the effective level of every lake over the pre-floor stored surface of the whole cell set. With `holes` off (no beds) the lakes keep their H1 levels.
+fn level_stage(b: &LBake, ids: &[PassTile], ktiles: &[KTile], cores: &Cores) -> Eff {
+    let mut eff = Eff::default();
+    if !b.holes {
+        return eff;
+    }
+    let g = &b.spec.grid;
+    let (t, n) = (g.tile, g.cells as i64);
+    let ratio = (g.cells / b.h1_cells) as i64;
+    let sea = b.spec.k7.pass2.sea_level;
+    let index: BTreeMap<(u8, u32, u32), usize> = ids.iter().enumerate().map(|(k, i)| ((i.face.0, i.ti, i.tj), k)).collect();
+    let faces: BTreeSet<u8> = ids.iter().map(|i| i.face.0).collect();
+    let lakes: Vec<LakeLevel> = b.lakes.lakes.iter().map(|l| LakeLevel { id: l.id, level: l.level_m }).collect();
+    let level_of = |lid: u64| match b.lakes.lakes.binary_search_by_key(&lid, |l| l.id) {
+        Ok(k) => b.lakes.lakes[k].level_m,
+        Err(_) => f64::NEG_INFINITY,
+    };
+    for face in faces {
+        let status = |i: i64, j: i64| status_of(b.lakes, (b.h1_cell)(face, i, j));
+        let height = |i: i64, j: i64| pre_height(b, face, &index, ktiles, cores, i, j);
+        let zone = |i: i64, j: i64| match status(i.div_euclid(ratio), j.div_euclid(ratio)) {
+            Status::Water(l) | Status::Ring(l) | Status::Bowl(l) => Some(l),
+            Status::Dry => None,
+        };
+        let land = |i: i64, j: i64| (b.base)(g.direction(Face(face), i, j)) > sea;
+        let mut seeds: Vec<((i64, i64), u64)> = Vec::new();
+        for (id, kt) in ids.iter().zip(ktiles.iter()) {
+            if id.face.0 != face || !kt.touches {
+                continue;
+            }
+            for p in 0..t * t {
+                let (gi, gj) = (i64::from(id.ti) * t as i64 + (p % t) as i64, i64::from(id.tj) * t as i64 + (p / t) as i64);
+                if let Some(l) = zone(gi, gj) {
+                    if height(gi, gj).is_some_and(|z| z < level_of(l)) {
+                        seeds.push(((gi, gj), l));
+                    }
+                }
+            }
+        }
+        if seeds.is_empty() {
+            continue;
+        }
+        let field = LevelField { n, height: &height, land: &land, zone: &zone, sea_level: sea };
+        let r = lake_levels(&field, &lakes, &seeds, sea_floor_height(sea));
+        // a lake has one face; were one to have seeds on two, the lower level wins and a drop on either face drops it (deterministic: the faces ascend)
+        for (l, e) in r.level {
+            eff.level.entry(l).and_modify(|o| *o = o.min(e)).or_insert(e);
+        }
+        eff.dropped.extend(r.dropped);
+        eff.excluded.extend(r.excluded.into_iter().map(|(i, j)| (face, i, j)));
+    }
+    eff.lowered = eff.level.iter().filter(|(l, e)| level_of(**l) > **e).count();
+    if std::env::var_os("PLANET_LAKE_LEVELS_LOG").is_some() {
+        eprintln!(
+            "lake levels (GEN-219): {} lakes keep a level, {} lowered, {} dropped, {} seeds excluded",
+            eff.level.len(),
+            eff.lowered,
+            eff.dropped.len(),
+            eff.excluded.len()
+        );
+    }
+    eff
+}
+
+/// The floors of pass one with the effective levels (GEN-219): a floor of the H1 level only ever goes down with a lower level, so the cells a floor raised (K7's `raised`) are given their pre-floor value back
+/// or raised to the lower floor; the cells of a dropped lake's zone, which no floor touched, get the sea floor like any land cell in no zone.
+fn refloor(b: &LBake, ids: &[PassTile], ktiles: &mut [KTile], cores: &mut Cores, eff: &Eff) {
+    if !b.rim_floors || (eff.dropped.is_empty() && eff.lowered == 0) {
+        return;
+    }
+    let g = &b.spec.grid;
+    let t = g.tile;
+    let ratio = (g.cells / b.h1_cells) as i64;
+    let sea = b.spec.k7.pass2.sea_level;
+    let mut lakes = b.lakes.clone();
+    lakes.lakes = eff.lakes(b);
+    // the spill H1 cells of the dropped lakes that overflowed (the rim and sea floors leave a standing lake's spill cell alone, GEN-206, GEN-210)
+    let dropped_spills: HashSet<(i64, i64)> = b
+        .lakes
+        .lakes
+        .iter()
+        .filter(|l| l.overflows && eff.dropped.contains(&l.id))
+        .map(|l| planet_generators::bake::lakes::spill_cell(l.spill_id, b.h1_cells as i64))
+        .collect();
+    for (id, kt) in ids.iter().zip(ktiles.iter_mut()) {
+        if !kt.touches {
+            continue;
+        }
+        let status = |i: i64, j: i64| eff.live(status_of(b.lakes, (b.h1_cell)(id.face.0, i, j)));
+        let floor_at = |gi: i64, gj: i64| -> Option<f64> {
+            let rim = rim_floor(&lakes, ratio, b.h1_cells as i64, &status, gi, gj);
+            let sf = if (b.base)(g.direction(id.face, gi, gj)) > sea {
+                sea_floor(&lakes, sea, ratio, b.h1_cells as i64, &status, gi, gj)
+            } else {
+                None
+            };
+            match (rim, sf) {
+                (Some(a), Some(c)) => Some(a.max(c)),
+                (a, c) => a.or(c),
+            }
+        };
+        let (i0, j0) = (i64::from(id.ti) * t as i64, i64::from(id.tj) * t as i64);
+        let core = cores.get_mut(&(id.face.0, id.ti, id.tj)).expect("the core of a tile of the set");
+        // the cells a floor raised
+        for &(p, pre) in &kt.raised {
+            let p = p as usize;
+            let (gi, gj) = (i0 + (p % t) as i64, j0 + (p / t) as i64);
+            let bb = (b.base)(g.direction(id.face, gi, gj));
+            let change = match floor_at(gi, gj) {
+                Some(f) if bb + f64::from(stored_one(pre)) < f => (f - bb) as f32,
+                _ => pre,
+            };
+            kt.change[p] = change;
+            core[p] = stored_one(change);
+        }
+        // the zone cells of the dropped lakes and their spill H1 cells (which no floor touched while the lake stood); a channel cell keeps the burn's cut
+        if !eff.dropped.is_empty() {
+            for (p, c) in core.iter_mut().enumerate().take(t * t) {
+                let (gi, gj) = (i0 + (p % t) as i64, j0 + (p / t) as i64);
+                let h1 = (gi.div_euclid(ratio), gj.div_euclid(ratio));
+                let was_zone = matches!(status_of(b.lakes, (b.h1_cell)(id.face.0, h1.0, h1.1)), Status::Water(l) | Status::Ring(l) | Status::Bowl(l) if eff.dropped.contains(&l));
+                if !(was_zone || dropped_spills.contains(&h1)) || kt.channel.binary_search(&(p as u32)).is_ok() {
+                    continue;
+                }
+                let bb = (b.base)(g.direction(id.face, gi, gj));
+                if let Some(f) = floor_at(gi, gj) {
+                    if bb + f64::from(*c) < f {
+                        kt.change[p] = (f - bb) as f32;
+                        *c = stored_one(kt.change[p]);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The stored cores of the tiles (the change as the record stores it: f32 metres on the 0.25 m grid), by face and tile.
 type Cores = BTreeMap<(u8, u32, u32), Vec<f32>>;
 
@@ -759,9 +975,16 @@ fn stored_core(b: &LBake, id: PassTile, cores: &Cores) -> Result<Vec<f64>, Strin
 }
 
 /// The record of one tile: its K7 core and the mask on `B + L` as stored, `l_tile_record`, and the cells a lake holds (water or bowl: `t x t`, empty when no lake touches the tile), which the fill plane leaves unfilled (GEN-213).
-fn mask_stage(b: &LBake, id: PassTile, k: &KTile, cores: &Cores, beds: &Beds) -> Result<(crate::pack::Record, Vec<bool>), String> {
+fn mask_stage(
+    b: &LBake,
+    id: PassTile,
+    k: &KTile,
+    cores: &Cores,
+    beds: &Beds,
+    eff: &Eff,
+) -> Result<(crate::pack::Record, Vec<bool>), String> {
     let (i0, j0, w, t, h, ratio) = window_of(b, id);
-    let status = |i: i64, j: i64| status_of(b.lakes, (b.h1_cell)(id.face.0, i, j));
+    let status = |i: i64, j: i64| eff.live(status_of(b.lakes, (b.h1_cell)(id.face.0, i, j)));
     let mut lake_cells = Vec::new();
     // The beds' labels over the window (GEN-214); none when no bed lies in it.
     let bed_win: Vec<u64> = if beds.is_empty() {
@@ -778,12 +1001,10 @@ fn mask_stage(b: &LBake, id: PassTile, k: &KTile, cores: &Cores, beds: &Beds) ->
     };
     let water = if k.touches || !bed_win.is_empty() {
         let zl = stored_window(b, id, cores);
-        let level = |lid: u64| match b.lakes.lakes.binary_search_by_key(&lid, |l| l.id) {
-            Ok(k) => b.lakes.lakes[k].level_m,
-            Err(_) => f64::NEG_INFINITY,
-        };
+        let level = |lid: u64| eff.level_of(b, lid);
         let win = Window { zl: &zl, w, origin: (i0, j0), ratio };
-        let labels = water_mask::lake_mask_beds(&win, h, t, &status, &level, &bed_win);
+        let dry = |i: i64, j: i64| eff.excluded.contains(&(id.face.0, i, j));
+        let labels = water_mask::lake_mask_beds(&win, h, t, &status, &level, &bed_win, &dry);
         let bowl = water_mask::lake_bowl_beds(&win, h, t, &status, &level, &bed_win, b.holes);
         lake_cells = (0..t * t).map(|p| labels[p] != water_mask::NO_LAKE || bowl[p] != water_mask::NO_LAKE).collect();
         water_mask::encode_with_bowl(&labels, &bowl, t).map_err(|e| format!("tile {}/{}/{}: {e}", id.face.0, id.ti, id.tj))?
@@ -903,11 +1124,6 @@ pub fn bake_l_channels_progress(
     ids.sort_unstable_by_key(|t| (t.face.0, t.ti, t.tj));
     ids.dedup();
     let mut writer = PackWriter::open(dir, b.world.params(), DEFAULT_MAX_PACK_BYTES).map_err(|e| e.to_string())?;
-    let mut tables = [CacheKey::NONE; 6];
-    for (f, r) in basin_table_records(b.world, b.res, &written_basin(b), &b.lakes.lakes, b.face_of).iter().enumerate() {
-        tables[f] = r.key;
-        writer.append(r).map_err(|e| e.to_string())?;
-    }
     let mut keys = BTreeMap::new();
     let mut channel_keys = BTreeMap::new();
     let total = ids.len();
@@ -923,10 +1139,18 @@ pub fn bake_l_channels_progress(
         progress(k + 1, total);
     }
     // GEN-214: the lakes' beds over the stored pre-floor surface of the whole set, before any mask: a bed cell is K7's own value, and every mask reads the stored surface with the beds in it.
-    let beds = bed_stage(b, &ids, &mut ktiles, &mut cores);
+    // GEN-219: the effective levels over the pre-floor stored surface of the set, the floors of pass one corrected for them, then the beds; the basin tables are written with the effective levels.
+    let eff = level_stage(b, &ids, &ktiles, &cores);
+    refloor(b, &ids, &mut ktiles, &mut cores, &eff);
+    let beds = bed_stage(b, &ids, &mut ktiles, &mut cores, &eff);
+    let mut tables = [CacheKey::NONE; 6];
+    for (f, r) in basin_table_records(b.world, b.res, &written_basin(b), &eff.lakes(b), b.face_of).iter().enumerate() {
+        tables[f] = r.key;
+        writer.append(r).map_err(|e| e.to_string())?;
+    }
     let mut lake_cells: BTreeMap<(u8, u32, u32), Vec<bool>> = BTreeMap::new();
     for (id, kt) in ids.iter().zip(&ktiles) {
-        let (r, lake) = mask_stage(b, *id, kt, &cores, &beds)?;
+        let (r, lake) = mask_stage(b, *id, kt, &cores, &beds, &eff)?;
         keys.insert((id.face.0, id.ti, id.tj), r.key);
         writer.append(&r).map_err(|e| e.to_string())?;
         lake_cells.insert((id.face.0, id.ti, id.tj), lake);
