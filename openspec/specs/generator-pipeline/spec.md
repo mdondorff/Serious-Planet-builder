@@ -2123,7 +2123,7 @@ The runtime base field SHALL be `m + k (e - m)` plus `k` times the creases (abov
 ### Requirement: GEN-100 Pass 1 carves each cube face on a coarse grid
 The bake's first pass SHALL, per cube face:
 - sample the base field (GEN-099) once per cell of 814 m (one point sample per cell);
-- carve it with implicit stream power with uplift (`U / K` 20, `K dt` 0.05 times the carve factor of GEN-097), 20 steps, not to steady state; the uplift of a cell is tapered by its starting height `h` above the sea level, `smoothstep(0, 60 m, h)` of it (a coastal plain that barely erodes is not lifted by the whole 20 m: owner 2026-11-04, the coast diagnosis);
+- carve it with implicit stream power with uplift (`U / K` 20, `K dt` 0.05 times the carve factor of GEN-097), 20 steps, not to steady state; the uplift of a cell is tapered by its starting height `h` above the sea level, `smoothstep(0, 60 m, h)` of it (a coastal plain that barely erodes is not lifted by the whole 20 m: owner 2026-11-04, the coast diagnosis); the regional solve of a region bake uses 40 m, GEN-216);
 
 Verify: A, B
 Status: planned
@@ -3032,6 +3032,7 @@ Source: Lead 2026-12-06 (S-Erosion-8 E3 part 1, the K1-K8 wiring audit), GEN-175
 Detail:
 - the body's id is the word of H1's identities (`HydroParams::earth_of_body`); the planet's is 0 and the only body baked: the commit spec records no body and the readers of the basin table and the channel graph rebuild their key with body 0, so another body is refused (`RegionSpec::check`) until the commit spec carries it (an owner question, CON-10);
 - the sea level is that of the outlets of the rounds and of H1, of the rounds' carve (`region_carve_params`), of the land tests and of K7; the default is 0 m;
+- the rounds' carve tapers the uplift over `EARTH_K5_UPLIFT_TAPER_M` (40 m, GEN-216), not the 60 m of the global bake's first pass;
 - the entry takes the body and the sea from the definition (`RegionSpec::of_definition`); the height bounds are the Earth preset's (`EARTH_HEIGHT_BOUNDS`) until a definition names others, in metres above the datum of the base;
 - the sea level is in K7's tile key and in the commit spec; in the basin table's and the graph's keys it is only through the definition's hash in `inputs_id` (named, not changed);
 - the base is the seed's class inputs sampled on the layout's lattice; the definition's other nodes and its authored items enter the identity and change no value of the base;
@@ -3083,6 +3084,22 @@ Detail:
 #### Scenario: A valley floor
 - **WHEN** a land point of base 450 m has bands of 0 to -2,000 m
 - **THEN** its elevation falls with the band, to the last bit of the f64 (never equal for two bands down to -1,670 m), stays above 45 m, and a base of 650 m stands at least 15 m higher: the floor follows the base
+
+### Requirement: GEN-216 K5's regional solve tapers the uplift over 40 m, so a valley floor keeps a gradient
+The regional solve of a region bake (`region_carve_params`) SHALL taper the uplift of a cell of start height `h` above the sea level by `smoothstep(0, EARTH_K5_UPLIFT_TAPER_M, h)`, with `EARTH_K5_UPLIFT_TAPER_M` 40 m, an Earth-preset value (ADR 0108 point 1; it belongs in the world definition). The first pass of the global bake keeps the carve's default taper of 60 m (GEN-100), and `REGION_FRONT_VERSION` is 4.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-06 (S-Erosion-9 E2), SPIKE-154 section 1 (mechanism B: the 60 m taper removes the gradient of a floor near the sea), owner 2026-12-06 (D2), GEN-100, GEN-211
+Detail:
+- the matrix (`lanes/digest/o9-probe/e2-taper-matrix.md`, seed 14 on main with E1): alpine K5 floor cells (land, s0 <= 0.25 m) 16,357 at 60 m (25.6 % of the 63,826 of the sprint's reference), 12,738 at 40 m (20.0 %), 9,702 at 30 m, 6,625 at 20 m, 4,819 at 10 m, 3,739 at 5 m; D1's M1 closed basins 24.48 % and depth p95 533 m do not move with the taper (high ground), R1h stays within 9.6 to 10.2 %;
+- the price: a smaller taper lifts a low plain; at 40 m a coastal plain under 10 m is untouched (p95 0.0 m, at most 3.4 m) and a plain at 10 to 60 m rises 6.3 m on average; at 20 m a plain under 10 m rises up to 13 m, at 10 m up to 28 m (SPIKE-99); K5's read overshoot (s0 < -0.25 m) falls from 3,852 to 3,446 cells in alpine and from 1,880 to 385 on the coast;
+- the taper multiplies the uplift the drivers give (GEN-211: `U / K` per cell) as the carve's taper always did; a plateau above the taper gets the same bits, a carve without uplift is unchanged, the global bake's bits are unchanged (`GLOBAL_VERSION` and `BAKE_KERNEL_VERSION` stand);
+- every region commit baked before is stale (the region front's version is in the region identity, WDEF-019).
+
+#### Scenario: The regional solve's taper
+- **WHEN** a plain at 45 m and a plain at 10 m, each ringed by outlets, are carved with the regional solve's taper and with 60 m, and a plateau at 500 m with both
+- **THEN** the plain at 45 m keeps its whole uplift under 40 m and loses over a tenth of it under 60 m, the plain at 10 m keeps over 1.5 times the lift it kept under 60 m, the plateau's bits are the same, and the carve's default stays 60 m
 
 ### Requirement: GEN-214 A lake's water covers its bed
 The bake SHALL make wet, for lake l, every cell of l's bed: a cell joined to a wet cell of l's zone (GEN-167) through cells whose pre-floor stored surface `B + L` is under l's level (8 neighbours), to any distance in the commit's cell set, with these guards: no cell of another lake's zone; not the H1 cell of l's spill when l overflows; only cells whose `B` is above the sea level; a cell of no baked tile (the edge of the commit, of the cube face) stops the flood. A cell that two beds reach goes to the lowest id.

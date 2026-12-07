@@ -39,8 +39,8 @@ pub const REGION_TILE: usize = 256;
 /// K5's catchments in flight, as a share of the region's cells that are not outlets (GEN-192 holds the value).
 pub const INFLIGHT_SHARE: f64 = 0.06;
 
-/// Version of the region bake's own glue (`solve_region` and `region_front`: the carve settings of the regional solve, the outlets, the climate's casts, the local-cell mapping, the land-tile test): part of a region commit's identity (`region_inputs_id`, WDEF-019). Raise it with any change of that code that moves a result. History: 1 = as the S-Erosion-1 sprint found it; 2 = the front makes the codes of the regional area and moisture and the bake writes the tiles' channel records (GEN-208, STRM-088); 3 = the channel records hold the fill plane of the stored surface and the runtime layer adds it back (GEN-213, STRM-089): a commit baked before is not this build's.
-pub const REGION_FRONT_VERSION: u32 = 3;
+/// Version of the region bake's own glue (`solve_region` and `region_front`: the carve settings of the regional solve, the outlets, the climate's casts, the local-cell mapping, the land-tile test): part of a region commit's identity (`region_inputs_id`, WDEF-019). Raise it with any change of that code that moves a result. History: 1 = as the S-Erosion-1 sprint found it; 2 = the front makes the codes of the regional area and moisture and the bake writes the tiles' channel records (GEN-208, STRM-088); 3 = the channel records hold the fill plane of the stored surface and the runtime layer adds it back (GEN-213, STRM-089): a commit baked before is not this build's; 4 = the regional solve's uplift taper is 40 m, `EARTH_K5_UPLIFT_TAPER_M` (GEN-216), not the carve's default of 60 m.
+pub const REGION_FRONT_VERSION: u32 = 4;
 
 /// The word a spec without rivers adds to its identity ("norivers" in ASCII).
 const NO_RIVERS_WORD: u64 = 0x6e6f_7269_7665_7273;
@@ -276,6 +276,10 @@ pub struct RegionSolve {
     pub precision: WorldPrecision,
 }
 
+/// The height above the sea over which K5's regional uplift is tapered (GEN-216): a cell of start height `h` gets `smoothstep(0, EARTH_K5_UPLIFT_TAPER_M, h)` of the uplift. The Earth preset's value (ADR 0108 point 1), like
+/// `EARTH_HEIGHT_BOUNDS`: it belongs in the world definition (a relief-scale parameter), which has no holder for it yet. The global bake's pass 1 keeps `CarveParams::default()`'s 60 m (GEN-100).
+pub const EARTH_K5_UPLIFT_TAPER_M: f64 = 40.0;
+
 /// The carve parameters of the regional solve before the world's precision: the settings of the region bake and the spec's sea level (the floor, the uplift taper, the breach and the window cut of the rounds read it, like the outlets).
 pub fn region_carve_params(spec: &RegionSpec) -> CarveParams {
     CarveParams {
@@ -285,6 +289,7 @@ pub fn region_carve_params(spec: &RegionSpec) -> CarveParams {
         cell_metric: true,
         window_cut: true,
         sea_level: spec.sea_level_m,
+        uplift_taper_m: EARTH_K5_UPLIFT_TAPER_M,
         ..CarveParams::default()
     }
 }

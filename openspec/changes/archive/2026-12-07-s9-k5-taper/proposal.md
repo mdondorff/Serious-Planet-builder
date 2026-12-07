@@ -1,0 +1,21 @@
+## Why
+S-Erosion-9 E2 (landform-erosion O10): K5's regional solve tapers the uplift of a cell by `smoothstep(0, 60 m, h)`, so under 60 m a floor loses its gradient and grades to the sea level (SPIKE-154 mechanism B). On the E1 base the alpine K5 floor cells (land, `s0 <= 0.25 m`) are 16,357, 25.6 % of the 63,826 of the sprint's reference: D2's bar (at most 25 %, owner 2026-12-06) is missed by 357 cells.
+
+## What Changes
+- `region_carve_params` sets `uplift_taper_m` to `EARTH_K5_UPLIFT_TAPER_M` (40 m), an Earth-preset value (ADR 0108 point 1; it belongs in the world definition); the global bake's pass 1 keeps the carve's default of 60 m (GEN-100); `REGION_FRONT_VERSION` 4.
+- GEN-216 and TEST-206 added; GEN-100 and the region bake's requirement name the regional taper.
+
+## Impact
+- Every region commit is stale (the region front's version is in the region identity). `GLOBAL_VERSION`, `BAKE_KERNEL_VERSION` and `CLASS_SOURCE_VERSION` stand; no global store or class-source store goes stale.
+- The fixture of TEST-168 does not move its bytes (its pinned hashes stand; the stage version pin is 4).
+- Measured (seed 14, `bl_dump --s0`, main with E1, `lanes/digest/o9-probe/e2-taper-matrix.md`): alpine floor cells 16,357 (60 m), 12,738 (40 m, 20.0 %), 9,702 (30 m), 6,625 (20 m), 4,819 (10 m), 3,739 (5 m); D1's M1 basins 24.48 % and depth p95 533 m, R1h 9.6 to 10.2 %, hills and piedmont: no change with the taper; K5's read overshoot (`s0 < -0.25 m`) 3,852 -> 3,446 in alpine, 1,880 -> 385 on the coast.
+- The price: a smaller taper lifts a low plain. At 40 m a plain under 10 m is untouched (p95 0.0 m, at most 3.4 m) and a plain at 10 to 60 m rises 6.3 m on average; at 20 m a plain under 10 m rises up to 13 m (SPIKE-99's concern), which is why 40 m and not smaller.
+
+## Earth-specific values (ADR 0108 points 1 and 4)
+| Name | Value | Unit | Source | Holder |
+|---|---|---|---|---|
+| `EARTH_K5_UPLIFT_TAPER_M` | 40 | m above the sea level | the taper matrix above: the largest constant that meets D2 with margin and leaves a coastal plain under 10 m unlifted | a world parameter (the relief scale) is the holder to come; today a named constant of the region bake |
+
+## For the lead
+- ADR 0108 point 1: the audit row is in `docs/design/adr-a3-earth-audit.md` (section 4.2).
+- The `lake_rims` check of D1 (rims under level 0), the H1-aligned valley steps and the K5 read overshoot of the combined bench are read on the E1 + E2 bench re-bake and reported there.
