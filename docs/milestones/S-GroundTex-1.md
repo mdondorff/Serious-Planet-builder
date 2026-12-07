@@ -1,28 +1,36 @@
-# S-GroundTex-1: the material bench, the baseline and LOD-stable inputs
-Status: draft (lead, 2026-12-07)
-Opened: 2026-12-08   Closes by: 2026-12-13   Owner look: 2026-12-13   R&D lane: spikes
-Objective: the ground material work has a bench with oracles, measured costs and LOD-stable inputs with their causes known, so the new material system is built against numbers, not by eye.
+# S-GroundTex-1: the material bench, the baseline and O2's causes
+Status: active (owner, 2026-12-07)
+Opened: 2026-12-07   Closes by: 2026-12-13   Owner look: 2026-12-13   R&D lane: spikes
+Objective: the ground work has a bench with oracles, a measured baseline, the bench's channels on the GPU, and O2's causes and options known, so the material system is built against numbers.
 Out of scope:
-- the surface material code and the ADR's acceptance (O3); the rock + grass spike (O4);
+- O2's fix (next sprint); O3 code and the ADR's acceptance; the O4 spike; the editor's look reload;
 - the planet bake (landform-erosion O8, deferred); rocks and plants; painted layers.
 ## Exit items (at most 5)
 | # | Item | Mode | Done when | Gate | Park | Lane | State | Result |
 |---|---|---|---|---|---|---|---|---|
-| E1 | [ground-textures O1] Material bench | X | `test-render --scene material-bench` over synthetic tiles (flat pad, cone, cube edge, `lod-step`), a poses file, look-file reload in the editor; compute-entry oracles for driver decode and material weights (the REND-025 pattern) | func: bench on WARP and the RTX; num: oracles within their declared bounds | lane-days 3 -> carried | explorer | open | - |
-| E2 | [ground-textures O1] Baseline and adapter facts | M | BUDG-002's 5.0 ms split measured at 1440p (raster, atmosphere, water, shadows, material map, detail) in a perf window, n >= 3; `TEXTURE_COMPRESSION_BC` on WARP, lavapipe and the RTX | num: numbers recorded | windows 1 -> carried | crusader | open | - |
-| E3 | [ground-textures O2] The LOD seam's cause | R | the tracked seam reproduced on `lod-step` and attributed (normal, footprint, edge texels); a research package naming the fix's stage | func: reproduced and attributed, or park | lane-days 2 -> park, record | crusader after E2 | open | - |
-| E4 | [ground-textures O2] Inputs at fixed scales | R | an inventory of every ground input whose sampling follows the tile, not the world (the 9 x 9 climate block, GEN-021, texel = tile edge / 8; the driver block, GEN-074; slope): the shift of a snowline and a lapse edge between LOD levels on `lod-step` and on `s9-bench-c1`; a research package with the fixed-scale option per input | func: inventory and shift measured, or park | lane-days 2 -> park, record | spikes | open | - |
+| E1 | [ground-textures O1] Material bench | X | PR 1 by 2026-12-09: `test-render --scene material-bench` on synthetic tiles (flat pad, cone, cube edge, `lod-step`), poses; PR 2: compute-entry oracles (driver decode, material weights), views (dominant material, shading normal, footprint) | func: bench on WARP and the RTX; num: driver decode exact (GEN-074 codes), weights within the tolerance the spec delta sets before the test | lane-days 3 -> carried | explorer | open | - |
+| E2 | [ground-textures O1] Baseline and adapter facts | X | at 1440p on the bench's poses (water, shadow layer 1 on), one perf window, n >= 3: terrain pass, REND-044 (full minus `NoMaterial`), REND-052 layer 1, timestamps for raster, atmosphere, water; `TEXTURE_COMPRESSION_BC` printed per adapter | num: median and p95 per pose for every named time, spread under 10 % | windows 1 -> carried | crusader after E5 | open | - |
+| E3 | [ground-textures O2] The LOD seam's cause | R | shader side: the seam reproduced on `lod-step` (normal, footprint, edge texels) and attributed; a research package naming the fix's stage | func: delta over 2/255 outside the morph band; func: one cause confirmed on/off | lane-days 2 -> park, record | explorer after E1 PR 1 | open | - |
+| E4 | [ground-textures O2] Inputs at fixed scales | R | world-input side: each ground input's sampling scale (climate GEN-021, drivers GEN-074, slope, detail); a snowline and lapse edge's shift per level pair; after E5, kind 21's bleed (814 m area, moisture; 102 m deposit, fill) bilinear, B-spline, terrain-gated; the option per input | num: shift in m per level pair on `lod-step` and the bench; num: edge contrast per read form | lane-days 2 -> park, record | spikes | open | - |
+| E5 | [ground-textures O2] The bench's channels reach the GPU | X | the kind 21 reader (STRM-075) fills the driver block; VIEW-066's refusal lifted for the new chain; plain read (E4 picks the filter) | num: tier-A round trip, decoded codes equal the stored ones; func: `--channels on` opens the bench | lane-days 2 -> carried | crusader | open | - |
 ## Decisions (at most 3 open)
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
-| D1 | The ground share of BUDG-002 | 1.5-2.0 ms after E2's numbers | REND-044 stays 1.5 ms | 2026-12-10 | open |
-| D2 | BC7 required or an RGBA8 fallback | from E2's adapter facts | fallback path | 2026-12-10 | open |
-| D3 | The fixed-scale form for the climate inputs (E4) | from E4's package: a world-scale texture or a denser block | pauses O3's spec delta | 2026-12-12 | open |
+| D1 | The ground share of BUDG-002 | 1.5-2.0 ms after E2's numbers | keep today's 1.5 ms (REND-044) | 2026-12-10 | open |
+| D2 | BC7 required or an RGBA8 fallback | from E2's adapter facts | keep today's: no BC requirement | 2026-12-10 | open |
+| D3 | Fixed-scale and read form of climate and channel inputs (owner: a format if the block grows) | from E4's package | pauses O3's spec delta | 2026-12-12 | open |
 ## Side track (at most 3 open; outside the 4 KB)
 Stage versions: none
 Sprint views: none
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
 | S1 | the adapter gate asserts 5 fragment storage buffers, the number in use (`gate.rs` checks >= 4) | ground-textures review (Carbon F4) | no, because the gate table only; no shader or golden | open |
+| S2 | `/challenge-adr` (Opus) on the ground-class ADR draft, ready for O3 (lead) | Carbon F6 | no, because a review only | open |
 ## Changes
+- 2026-12-07 | Status | draft -> active | owner
+- 2026-12-07 | E1 | reviews | lead
+- 2026-12-07 | E2 | reviews | lead
+- 2026-12-07 | E3 | reviews | lead
+- 2026-12-07 | E4 | reviews | lead
+- 2026-12-07 | E5 | added | lead
 ## Close
