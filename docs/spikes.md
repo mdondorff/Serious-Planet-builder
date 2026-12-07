@@ -10,6 +10,5 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | Id | Title | Status | Results |
 |---|---|---|---|
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
-| SPIKE-155 | K7's grid-aligned comb ribs: which stage makes them, can a change at that stage remove them (S-Erosion-9 E4, mode P) | open (2026-12-06; two rounds then park) | `spikes/k7-ribs/results/` |
 
 Every exploration gets a `SPIKE-NN` entry.
