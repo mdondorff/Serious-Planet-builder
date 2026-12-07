@@ -20,6 +20,7 @@ pub const CLASS_LIST_VERSION: u32 = 1;
 /// Bump whenever the default source's output changes for a seed (the rules of GEN-094 and GEN-095, their constants, or the plate construction).
 /// 9: the bands' turned lattices by default (GEN-140, owner 2026-11-19).
 /// 10: the land floor under a negative band follows the base instead of the flat `MIN_LAND_M` (GEN-215, S-Erosion-9 D1).
+/// 11: the land floor damps the negative band by the band's reference depth and keeps the valley floors' relief (GEN-215 revised, S-Erosion-9 E1).
 pub const CLASS_SOURCE_VERSION: u32 = 11;
 pub const CLASS_COUNT: usize = 8;
 pub const CLASS_NAMES: [&str; CLASS_COUNT] =
@@ -641,8 +642,8 @@ pub const LAND_DAMP_WIDTH: f64 = 0.1;
 /// it room (`room = LAND_FLOOR_SHARE (e0 - MIN_LAND_M) >= depth_ref`), and otherwise the depth `d = -band` damped by `h(d) = s' d + (1 - s') d w / (d + w)` with `w = LAND_DAMP_WIDTH depth_ref` and `s'`
 /// chosen so that `h(depth_ref) = room` (`s' = (r - q) / (1 - q)` for `r = room / depth_ref >= q = w / (depth_ref + w)`; below it `s' = 0` and `w = r depth_ref / (1 - r)`). So the band keeps its shape
 /// (the slope in the band is 1 at 0 and never under `s'` or `w^2 / (d + w)^2`: C1, strictly increasing in the band), a valley is never deeper than the room whatever the noise does (`h` is increasing, so
-/// `h(d) <= room` for `d <= depth_ref`; a depth beyond `depth_ref`, which the class source never gives, is damped against its own depth), the point stays at or above `e0 - room` and above the old rule
-/// (`e0 + band` clamped at `min(e0, MIN_LAND_M)`), and a valley floor follows the base. Where `e0` is at most `MIN_LAND_M` the room is 0 and the point is `e0` under a negative band, as the old rule had it.
+/// `h(d) <= room` for `d <= depth_ref`; a depth beyond `depth_ref`, which the class source never gives, is held at `e0 - room`: flat, not under it), the point stays at or above `e0 - room` and above the old rule
+/// (`e0 + band` clamped at `min(e0, MIN_LAND_M)`), and a valley floor follows the base. Where `e0` is at most `MIN_LAND_M` the room is 0 and the point is `e0` under a negative band, as the old rule had it. Strictly increasing in the band in the f64 for a base of 5 m or more (a base within a millimetre of the floor has no room to show it).
 pub fn land_elevation(e0: f64, band: f64, depth_ref: f64) -> f64 {
     debug_assert!(e0.is_finite() && band.is_finite() && depth_ref.is_finite(), "finite: e0 {e0}, band {band}, depth_ref {depth_ref}");
     if band >= 0.0 {

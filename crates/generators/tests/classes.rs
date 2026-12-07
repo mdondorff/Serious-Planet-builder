@@ -262,6 +262,19 @@ fn the_class_source_version_goes_with_its_output() {
             }
         }
     }
+    // and 64 lattice nodes of seed 14's alpine window (GEN-215's valley floors: the land floor's damping acts on part of them; the seed-1 points above do not reach a damped valley)
+    let alpine = ClassSource::new(14);
+    for kj in (0..128).step_by(16) {
+        for ki in (0..128).step_by(16) {
+            let (i, j) = (11_264 + ki, 1_152 + kj);
+            let d = face_to_direction(&TangentWarp, Face(1), 2.0 * i as f64 / 16_384.0 - 1.0, 2.0 * j as f64 / 16_384.0 - 1.0);
+            let p = alpine.eval(d);
+            let k = planet_generators::classes::blended_k(&p.weights);
+            for byte in alpine.elevation_m(d, &p, k).to_bits().to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+    }
     assert_eq!(
         (CLASS_SOURCE_VERSION, hash),
         (11, FINGERPRINT),
@@ -270,7 +283,8 @@ fn the_class_source_version_goes_with_its_output() {
 }
 
 // Re-pinned 2026-11-19 by `gen140-default` (GEN-140, owner 2026-11-19: the turned lattice is the default).
-const FINGERPRINT: u64 = 8656538722808717466;
+// Re-pinned 2026-12-07 by `e1-valley-relief` (GEN-215: 64 alpine nodes of seed 14 added to the hashed points, CLASS_SOURCE_VERSION 11).
+const FINGERPRINT: u64 = 5061318017849953435;
 
 // spec: GEN-103
 #[test]
@@ -519,6 +533,12 @@ fn a_deep_valley_is_never_flat_keeps_its_shape_and_the_floor_follows_the_base() 
     let (deep, far) = (land_elevation(450.0, -1670.0, DEEPEST_BAND_M), land_elevation(650.0, -1670.0, DEEPEST_BAND_M));
     eprintln!("valley floors under a band of -1,670 m: base 450 m -> {deep:.2} m, base 650 m -> {far:.2} m (old rule: {} m)", MIN_LAND_M);
     assert!(far - deep > 15.0 && deep > 10.0, "the floors follow the base: {deep} and {far}");
+    // a depth beyond the reference depth, which the class source does not give, is held at the room: flat at `e0 - room`, never under it
+    let room_floor = 450.0 - LAND_FLOOR_SHARE * (450.0 - MIN_LAND_M);
+    for band in [-1700.0, -1800.0, -3000.0] {
+        let e = land_elevation(450.0, band, DEEPEST_BAND_M);
+        assert!((e - room_floor).abs() < 1e-9, "band {band} beyond the reference depth stands at {e}, not the room's {room_floor}");
+    }
     // the same band under a smaller reference depth is damped less: a valley that the class gives a shallower band keeps more of it
     let (e0, band) = (450.0, -500.0);
     assert!(land_elevation(e0, band, 600.0) < land_elevation(e0, band, DEEPEST_BAND_M), "a smaller reference depth damps less");
@@ -546,7 +566,7 @@ fn the_class_sources_band_never_passes_its_reference_depth_and_the_land_stays_ab
     // seed 14 over the alpine range (and one of seed 3) the band is within it, and a base above the floor stands at or above `e0 - room`, above the sea.
     for seed in [14u64, 3] {
         let source = ClassSource::new(seed);
-        let mut land = 0u32;
+        let (mut land, mut deepest) = (0u32, 0.0f64);
         for ku in 0..80 {
             for kv in 0..80 {
                 let (u, v) = (0.355 + f64::from(ku) * 2.4e-4, -0.895 + f64::from(kv) * 2.4e-4);
@@ -562,6 +582,9 @@ fn the_class_sources_band_never_passes_its_reference_depth_and_the_land_stays_ab
                     high.e0 = 5000.0;
                     let band = source.elevation_m(d, &high, k) - 5000.0;
                     assert!(band >= -depth_ref - 1e-6, "seed {seed} u {u} v {v}: band {band} under -depth_ref {depth_ref}");
+                    if depth_ref > 1.0 {
+                        deepest = deepest.min(band / depth_ref);
+                    }
                     if p.e0 > MIN_LAND_M && e < 8000.0 {
                         assert!(
                             e >= p.e0 - LAND_FLOOR_SHARE * (p.e0 - MIN_LAND_M) - 1e-9,
@@ -573,6 +596,12 @@ fn the_class_sources_band_never_passes_its_reference_depth_and_the_land_stays_ab
             }
         }
         assert!(land > 500, "seed {seed}: the window holds land ({land})");
+        if seed == 14 {
+            assert!(
+                deepest < -0.6,
+                "the check is tight: the deepest band of the window is {deepest} of its reference depth (it must come near -1)"
+            );
+        }
     }
 }
 
