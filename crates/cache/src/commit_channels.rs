@@ -242,8 +242,8 @@ pub fn read_over(readers: &[&CommitChannels], d: Vec3, plane: Plane) -> Result<O
         Ok(found)
     };
     let mut sum = 0.0;
-    for k in 0..4 {
-        if w[k] > 0.0 {
+    for (k, &wk) in w.iter().enumerate() {
+        if wk > 0.0 {
             let v = match cell(k)? {
                 Some(v) => v,
                 None => match [k ^ 1, k ^ 2, k ^ 3].into_iter().find_map(|n| cell(n).transpose()) {
@@ -251,7 +251,7 @@ pub fn read_over(readers: &[&CommitChannels], d: Vec3, plane: Plane) -> Result<O
                     None => return Ok(None),
                 },
             };
-            sum += w[k] * v;
+            sum += wk * v;
         }
     }
     Ok(Some(sum))
