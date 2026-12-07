@@ -2163,7 +2163,7 @@ The face's change is held in memory by the region bake (the face records of the 
 - **THEN** its time and peak memory are reported, not bounded (SPIKE-71's about 3 min and 5.5 GB are superseded: SPIKE-98 measured about 17 to 23 minutes a face at 10 threads with the area by multiple flow direction)
 
 ### Requirement: GEN-101 Pass 2 works per tile of the layer's grid
-The bake's second pass SHALL work per tile of the layer grid: 98,304 cells per face edge (101.8 m), tiles of 3,072 x 3,072 core cells with a 128-cell halo (SPIKE-61's tiles; SPIKE-98 measured the same core as at 256 except near the edges). Per tile it SHALL take:
+The bake's second pass SHALL work per tile of the layer grid: 98,304 cells per face edge (101.8 m), tiles of the layout's size with the layout's halo: in the production layout (`RegionLayout::PRODUCTION`, WDEF-019) 768 x 768 core cells (128 a face edge) with a 64-cell halo, the halo the lake pockets need (GEN-209); SPIKE-61's design tiles were 3,072 x 3,072 with a 128-cell halo and SPIKE-98 measured the same core as at 256 except near the edges, and the code, the tests and the stores of record use the layout's values. Per tile it SHALL take:
 
 Verify: A, B
 Status: active
