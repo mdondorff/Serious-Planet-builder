@@ -2583,7 +2583,7 @@ K7 is not validated against an unpartitioned reference (ADR 0119 point 4): CON-0
 
 #### Scenario: A region
 - **WHEN** a region is baked for a set of whole tiles and the same tiles are baked as part of a larger region
-- **THEN** K7's results of the shared tiles are the same bits (the record's restored bed cells and its water section may differ where a bed or a pocket crosses the region's edge: GEN-209, GEN-218)
+- **THEN** K7's results of the shared tiles are the same bits (the record's re-applied floors, restored bed cells, the lakes' effective levels and drops and its water section may differ where a bed, a pocket or a drain crosses the region's edge: GEN-209, GEN-218)
 
 #### Scenario: A different layout
 - **WHEN** the halo or the tile size changes
@@ -3092,7 +3092,7 @@ A world made of several commits SHALL give a lake whose bed, pocket or drain cro
 
 Verify: A
 Status: planned
-Source: Owner 2026-12-06 (S-Erosion-8 E4, guardrail 2: the region-edge seam measured under B), lead 2026-12-06 (S-Erosion-9 E5), ADR 0136 point 7, GEN-209, GEN-214
+Source: Owner 2026-12-06 (S-Erosion-8 E4, guardrail 2: the region-edge seam measured under B), lead 2026-12-06 (S-Erosion-9 E5), ADR 0136 point 7, GEN-209, GEN-214, GEN-182, GEN-219
 Detail:
 - the stitch covers the effective levels, the sea-drain connectivity and the inland hollows under the sea that an edge cuts, alongside beds and pockets (ADR 0136 point 7): a lake's effective level, its drop to a playa and its drains depend on the cell set (a sea or a sill beyond the commit's edge; today an inland depression under the sea that the edge cuts reads as sea, GEN-219): a whole lake, not a margin of cells
 - written before any planet bake; until the stitch exists GEN-214 and GEN-209 describe the cut as a known limit and `docs/status.md` tracks it
