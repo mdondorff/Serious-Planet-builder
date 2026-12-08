@@ -136,6 +136,71 @@ fn the_climate_views_show_the_climate_field_of_the_world() {
     }
 }
 
+// spec: REND-075, TEST-216
+#[test]
+fn the_endpoint_views_draw_their_colours_on_the_lit_path_without_the_atmosphere() {
+    use planet_frame::look::shading::{FOOTPRINT_VIEW_DECADES, MATERIAL_VIEW_COLOURS};
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let (p, _) = plan(3);
+    let mut r = renderer(&ctx, &p);
+    // material: every covered pixel is a flat palette colour (or black where no material is on), and some are not black
+    let hdr = hdr_of(&mut r, &ctx, &p, view_plan(ShadeView::Material));
+    let (mut covered, mut painted) = (0usize, 0usize);
+    for px in hdr.iter().filter(|px| px[3] > 0.0) {
+        let c = colour_of(px);
+        let near = |q: &[f64; 3]| (0..3).all(|k| (c[k] - q[k]).abs() < 0.02);
+        assert!(near(&[0.0; 3]) || MATERIAL_VIEW_COLOURS.iter().any(near), "the material view paints {c:?}, which is no palette colour");
+        covered += 1;
+        painted += usize::from(!near(&[0.0; 3]));
+    }
+    assert!(covered > 300 && painted > 0, "the material view covers {covered} pixels and paints {painted}");
+    // shading normal: n / 2 + 1 / 2 of a unit normal
+    let hdr = hdr_of(&mut r, &ctx, &p, view_plan(ShadeView::ShadingNormal));
+    for px in hdr.iter().filter(|px| px[3] > 0.0) {
+        let c = colour_of(px);
+        let len = (0..3).map(|k| (2.0 * c[k] - 1.0) * (2.0 * c[k] - 1.0)).sum::<f64>().sqrt();
+        assert!((len - 1.0).abs() < 0.02, "the normal view paints {c:?}: its normal has length {len}");
+    }
+    // footprint: every pixel lies on the dark blue to yellow line, and the footprint varies by at least a factor of 2 (0.3 decades) over the picture, since the distance to the ground does (a pixel's footprint is proportional to it)
+    let hdr = hdr_of(&mut r, &ctx, &p, view_plan(ShadeView::Footprint));
+    let (a, b) = ([0.05, 0.10, 0.45], [0.95, 0.90, 0.20]);
+    let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+    for px in hdr.iter().filter(|px| px[3] > 0.0) {
+        let c = colour_of(px);
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let t = (0..3).map(|k| (c[k] - a[k]) * d[k]).sum::<f64>() / (0..3).map(|k| d[k] * d[k]).sum::<f64>();
+        let off = (0..3).map(|k| (c[k] - (a[k] + t * d[k])).abs()).fold(0.0, f64::max);
+        assert!(off < 0.02, "the footprint view paints {c:?}, off the blue to yellow line by {off}");
+        lo = lo.min(t);
+        hi = hi.max(t);
+    }
+    assert!((hi - lo) * FOOTPRINT_VIEW_DECADES > 0.3, "the footprint view spans only {:.2} decades", (hi - lo) * FOOTPRINT_VIEW_DECADES);
+}
+
+// spec: REND-075, TEST-216
+#[test]
+fn the_normal_view_carries_the_ground_details_tilt_and_the_material_view_needs_no_detail_strength() {
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    // The ground at 1 m (the scripted view 6): the finest tiles fill the picture and the detail's octaves are in reach.
+    let (p, _) = plan(6);
+    let mut r = renderer(&ctx, &p);
+    let off = hdr_of(&mut r, &ctx, &p, detail_plan(ShadeView::ShadingNormal, 0.0));
+    let on = hdr_of(&mut r, &ctx, &p, detail_plan(ShadeView::ShadingNormal, 1.0));
+    let covered = off.iter().filter(|px| px[3] > 0.0).count();
+    assert!(covered > 1000, "{covered} covered pixels");
+    let changed = off
+        .iter()
+        .zip(&on)
+        .filter(|(a, b)| a[3] > 0.0 && (0..3).map(|k| (colour_of(a)[k] - colour_of(b)[k]).abs()).fold(0.0, f64::max) > 0.01)
+        .count();
+    assert!(changed * 5 > covered, "the detail moved the normal view on {changed} of {covered} pixels by more than 0.01");
+    // the material view shows the same materials with the detail off as with it on: the weights do not depend on the strength
+    let (a, b) =
+        (hdr_of(&mut r, &ctx, &p, detail_plan(ShadeView::Material, 0.0)), hdr_of(&mut r, &ctx, &p, detail_plan(ShadeView::Material, 1.0)));
+    assert!(a == b, "the material view depends on the detail's strength");
+    assert!(a.iter().any(|px| px[3] > 0.0 && px[..3] != [0.0, 0.0, 0.0]), "the material view with the detail off is black");
+}
+
 /// The same renderer with the tiles scattered over the blocks in reverse order with gaps (a manager's placement), not the free list's.
 fn renderer_scattered(ctx: &GpuContext, p: &TerrainPlan) -> TerrainRenderer {
     let mut r = TerrainRenderer::with_pools(ctx, SIZE, CELLS, compact_pool());

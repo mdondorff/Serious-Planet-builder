@@ -405,10 +405,16 @@ pub enum ShadeView {
     FillDepth,
     /// The erosion depth of the channel block in false colour (0 to 64 m, square-root scale; GEN-126).
     ErosionDepth,
+    /// The dominant ground material of the weights (rock, sand, grass, soil, scree, wet; REND-075) as a flat colour; black where no material is on. Needs no ground detail strength.
+    Material,
+    /// The shading normal of the ground (the tile's normal with the ground detail's tilt; REND-075) as `n / 2 + 1 / 2` in the planet-fixed axes.
+    ShadingNormal,
+    /// The footprint of a pixel on the ground (REND-075), 1 mm to 1 km on a logarithmic scale, from dark blue to yellow.
+    Footprint,
 }
 
 impl ShadeView {
-    pub const ALL: [ShadeView; 11] = [
+    pub const ALL: [ShadeView; 14] = [
         ShadeView::Lit,
         ShadeView::Albedo,
         ShadeView::Lighting,
@@ -420,6 +426,9 @@ impl ShadeView {
         ShadeView::Insolation,
         ShadeView::FillDepth,
         ShadeView::ErosionDepth,
+        ShadeView::Material,
+        ShadeView::ShadingNormal,
+        ShadeView::Footprint,
     ];
 
     pub fn name(self) -> &'static str {
@@ -435,6 +444,9 @@ impl ShadeView {
             ShadeView::Insolation => "insolation",
             ShadeView::FillDepth => "fill",
             ShadeView::ErosionDepth => "erosion",
+            ShadeView::Material => "material",
+            ShadeView::ShadingNormal => "normal",
+            ShadeView::Footprint => "footprint",
         }
     }
 
@@ -492,6 +504,45 @@ pub fn channel_view_colour(view: ShadeView, fill_m: f64, erosion_m: f64) -> [f64
     }
 }
 
+/// The flat colours of the ground materials in the order of the weights (rock, sand, grass, soil, scree, wet) of the material view (REND-075).
+pub const MATERIAL_VIEW_COLOURS: [[f64; 3]; 6] =
+    [[0.50, 0.50, 0.55], [0.90, 0.80, 0.40], [0.20, 0.70, 0.20], [0.50, 0.30, 0.15], [0.80, 0.55, 0.45], [0.10, 0.30, 0.80]];
+
+/// The footprint (metres) at which the footprint view starts and the decades it spans: 1 mm to 1 km.
+pub const FOOTPRINT_VIEW_START_M: f64 = 1.0e-3;
+pub const FOOTPRINT_VIEW_DECADES: f64 = 6.0;
+
+/// The false colour of the endpoint views of the ground shading (REND-075, CON-18), written as the radiance of a surface facing the sun (`/ pi`) like the other false-colour views: the colour of the dominant material of the
+/// six `weights` (the first of equal weights wins; black where no weight is positive), the shading `normal` as `n / 2 + 1 / 2`, and the pixel `footprint_m` on a logarithmic scale from dark blue (1 mm) to yellow (1 km).
+pub fn endpoint_view_colour(view: ShadeView, weights: [f64; 6], normal: [f64; 3], footprint_m: f64) -> [f64; 3] {
+    match view {
+        ShadeView::Material => {
+            let mut best = 0;
+            for k in 1..6 {
+                if weights[k] > weights[best] {
+                    best = k;
+                }
+            }
+            if weights[best] > 0.0 {
+                MATERIAL_VIEW_COLOURS[best]
+            } else {
+                [0.0; 3]
+            }
+        }
+        ShadeView::ShadingNormal => {
+            let n = normalize(normal);
+            n.map(|c| 0.5 * c + 0.5)
+        }
+        ShadeView::Footprint => {
+            let t = ((libm::log2(footprint_m.max(1.0e-9)) - libm::log2(FOOTPRINT_VIEW_START_M))
+                / (FOOTPRINT_VIEW_DECADES * core::f64::consts::LOG2_10))
+                .clamp(0.0, 1.0);
+            mix3([0.05, 0.10, 0.45], [0.95, 0.90, 0.20], t)
+        }
+        _ => [0.0; 3],
+    }
+}
+
 /// The radiance (scene units, before the pre-exposure) of the lit terrain at a surface point, in the view `view`: the CPU reference of
 /// the terrain shader's `fs_lit` (ADR 0039 point 4). Lambert diffuse `albedo * max(n . sun, 0) / pi` for the sun's illuminance of one
 /// unit; no ambient, no shadows, no specular (the sky's light and the atmosphere's transmittance come with ADR 0040).
@@ -543,6 +594,10 @@ pub fn terrain_radiance_with_ramp(
         ShadeView::SoilDepth | ShadeView::Moisture | ShadeView::Insolation => driver_view_colour(view, 1.0, 0.5, 0.8).map(|c| c / pi),
         // ... and the channel views the neutral channels (no fill, no erosion).
         ShadeView::FillDepth | ShadeView::ErosionDepth => channel_view_colour(view, 0.0, 0.0).map(|c| c / pi),
+        // ... and the endpoint views the normal given, no material and a footprint of 1 mm: the weights and the footprint are the ground detail's (`endpoint_view_colour`).
+        ShadeView::Material | ShadeView::ShadingNormal | ShadeView::Footprint => {
+            endpoint_view_colour(view, [0.0; 6], n, 1.0e-3).map(|c| c / pi)
+        }
     }
 }
 

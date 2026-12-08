@@ -104,3 +104,37 @@ pitch_deg = 8.0
 sun_local_hours = 16.5
 sun_declination_deg = 20.0
 view = "lighting"
+
+# the endpoint views of the ground shading (REND-075): the dominant material of the pad from above, the footprint and the shading normal from the eye
+[[pose]]
+feature = "pad"
+name = "pad-material"
+altitude_m = 5000.0
+back_m = 0.0
+heading_deg = 0.0
+pitch_deg = 89.9
+sun_local_hours = 15.0
+sun_declination_deg = 20.0
+view = "material"
+
+[[pose]]
+feature = "pad"
+name = "pad-footprint"
+altitude_m = 1.8
+back_m = 400.0
+heading_deg = 90.0
+pitch_deg = 0.0
+sun_local_hours = 17.0
+sun_declination_deg = 20.0
+view = "footprint"
+
+[[pose]]
+feature = "cone"
+name = "cone-normal"
+altitude_m = 1200.0
+back_m = 6000.0
+heading_deg = 45.0
+pitch_deg = 15.0
+sun_local_hours = 15.0
+sun_declination_deg = 20.0
+view = "normal"

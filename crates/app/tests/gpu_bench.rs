@@ -136,3 +136,62 @@ fn the_level_mask_leaves_the_lit_picture_as_it_was() {
     );
     assert_eq!(pixels(&dir_a.join("ramp.png")), pixels(&dir_b.join("ramp.png")), "the lit picture differs with the mask drawn");
 }
+
+// spec: REND-075, TEST-216
+#[test]
+fn the_endpoint_views_draw_through_the_atmosphere_path_of_the_bench() {
+    let poses = r#"
+[look]
+ground_detail = 0.6
+
+[[pose]]
+feature = "pad"
+name = "eye-footprint"
+altitude_m = 1.8
+back_m = 300
+heading_deg = 90
+pitch_deg = 0
+sun_local_hours = 15
+view = "footprint"
+
+[[pose]]
+feature = "pad"
+name = "top-material"
+altitude_m = 5000
+back_m = 0
+heading_deg = 0
+pitch_deg = 89.9
+sun_local_hours = 15
+view = "material"
+"#;
+    let (dir, file) = (tmp("views-out"), tmp("views.toml"));
+    std::fs::write(&file, poses).unwrap();
+    call(&dir, &file, &[]).expect("the views draw");
+    // footprint: a pixel's footprint grows with the distance, so the picture is yellower (more red) just under the horizon than at the bottom of the frame; the median of a row band keeps the pose label's text out of it
+    let eye = pixels(&dir.join("eye-footprint.png"));
+    let median_red = |rows: std::ops::Range<usize>| {
+        let mut v: Vec<u8> = rows.flat_map(|y| (0..160).map(move |x| (x, y))).map(|(x, y)| eye[y * 160 + x][0]).collect();
+        v.sort_unstable();
+        i32::from(v[v.len() / 2])
+    };
+    let (far, near) = (median_red(47..53), median_red(82..88));
+    assert!(far > near + 20, "the footprint view is not yellower under the horizon than at the eye: red {far} against {near}");
+    // material: the ground there is one material (sand, on the pad and on the plain round it), so one flat colour over a patch of it (rows 10 to 30, columns 60 to 100, above the label): at least 95 % of the pixels that are not the pose label's text (pure black or white) are within 3/255 of the commonest colour
+    let top = pixels(&dir.join("top-material.png"));
+    let patch: Vec<&Vec<u8>> = (10..30)
+        .flat_map(|y| (60..100).map(move |x| (x, y)))
+        .map(|(x, y)| &top[y * 160 + x])
+        .filter(|px| !(px[..3] == [0, 0, 0] || px[..3] == [255, 255, 255]))
+        .collect();
+    let mut counts: std::collections::BTreeMap<&Vec<u8>, usize> = std::collections::BTreeMap::new();
+    for px in &patch {
+        *counts.entry(px).or_default() += 1;
+    }
+    let modal = counts.iter().max_by_key(|(_, n)| **n).map(|(px, _)| *px).expect("a patch of pixels");
+    let near = patch.iter().filter(|px| (0..3).all(|k| (i32::from(px[k]) - i32::from(modal[k])).abs() <= 3)).count();
+    assert!(
+        patch.len() > 200 && near * 100 >= patch.len() * 95,
+        "a patch of the flat pad holds {near} of {} pixels near its commonest colour in the material view",
+        patch.len()
+    );
+}
