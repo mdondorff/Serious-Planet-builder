@@ -118,3 +118,21 @@ fn the_material_bench_refuses_a_pose_without_a_feature_and_names_the_features() 
     assert!(err.contains("'feature' is missing") && err.contains("lod-step"), "{err}");
     assert!(!dir.join("bench.txt").exists(), "a refused file writes no bench.txt");
 }
+
+// spec: REND-073, TEST-213
+#[test]
+fn the_level_mask_leaves_the_lit_picture_as_it_was() {
+    let ramp = POSES.split("[[pose]]").nth(2).expect("the ramp pose");
+    let with = format!("level_mask = true\n[[pose]]{ramp}");
+    let without = with.replace("level_mask = true", "level_mask = false");
+    let (dir_a, dir_b, file_a, file_b) = (tmp("mask-on"), tmp("mask-off"), tmp("mask-on.toml"), tmp("mask-off.toml"));
+    std::fs::write(&file_a, with).unwrap();
+    std::fs::write(&file_b, without).unwrap();
+    call(&dir_a, &file_a, &[]).expect("the run with the mask");
+    call(&dir_b, &file_b, &[]).expect("the run without it");
+    assert!(
+        dir_a.join("ramp-levels.png").exists() && !dir_b.join("ramp-levels.png").exists(),
+        "the mask is written when asked and only then"
+    );
+    assert_eq!(pixels(&dir_a.join("ramp.png")), pixels(&dir_b.join("ramp.png")), "the lit picture differs with the mask drawn");
+}
