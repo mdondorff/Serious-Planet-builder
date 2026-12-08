@@ -250,11 +250,18 @@ fn a_frame_drawn_after_a_look_reload_equals_the_frame_of_a_fresh_start() {
         let on_a = drawn(&running);
         running.render(&ctx, &frame(&b, true), false).unwrap();
         let reloaded = drawn(&running);
+        // The same reload without the exposure snap (the one thing the window adds to the plan) does not reach the fresh start's frame.
+        let mut unsnapped = make();
+        for i in 0..4 {
+            unsnapped.render(&ctx, &frame(&a, i == 0), false).unwrap();
+        }
+        unsnapped.render(&ctx, &frame(&b, false), false).unwrap();
         // A window started on look B.
         let mut fresh = make();
         fresh.render(&ctx, &frame(&b, true), false).unwrap();
         let started = drawn(&fresh);
         assert!(on_a.0 != started.0, "atmosphere {atmosphere}: the two looks draw different pictures");
+        assert!(drawn(&unsnapped) != started, "atmosphere {atmosphere}: without the exposure snap the frame equals a fresh start's");
         assert!(reloaded.0 == started.0, "atmosphere {atmosphere}: the reloaded frame's 8-bit picture differs from a fresh start's");
         assert!(reloaded.1 == started.1, "atmosphere {atmosphere}: the reloaded frame's scene colours differ from a fresh start's");
         assert_eq!(reloaded.2, started.2, "atmosphere {atmosphere}: the exposure the reload snapped to differs from a fresh start's");

@@ -427,6 +427,7 @@ mod tests {
         std::fs::write(&f, LOOK).unwrap();
         let mut w = watcher_of(&f);
         std::fs::write(&f, LOOK.replace("50000.0", "60000.0")).unwrap();
+        push_mtime(&f, 10);
         // An editor saving the file holds it exclusively (share mode 0): a read is refused by the system.
         let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
         match w.poll(250) {
