@@ -73,7 +73,9 @@ pub const SKIRT_FRACTION: f64 = 0.08;
 /// 32 cells; every key changes, the vertex output and the texels are unchanged.
 /// 11 = the slot gains the channel block (GEN-126, GEN-025): 324 bytes after the driver block, the texels at byte 1,100, the slot 9,812 bytes at 32 cells; every key changes,
 /// the vertex output and the texels are unchanged, a pre-filled pack is written again.
-pub const MESH_VERSION: u32 = 11;
+/// 12 = the slot gains the parent block (GEN-025, REND-078): the parent tile's own normal words of the tile's quadrant, `4 (cells / 2 + 1)^2` bytes after the
+/// texels, the slot 10,968 bytes at 32 cells; every key changes, the vertex output and the texels are unchanged, a pre-filled pack is written again.
+pub const MESH_VERSION: u32 = 12;
 
 /// Key of a mesh: the height key of the tile (generator, seed, mapping, tile; resolution = `cells`), the grid size, the
 /// radius bits, the skirt fraction bits and [`MESH_VERSION`].
