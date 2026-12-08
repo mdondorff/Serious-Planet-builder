@@ -19,7 +19,7 @@ use planet_generators::stamp::StampStage;
 use planet_world_def::{BodyId, WorldDefinition, DEFAULT_ITEM_LAYER};
 
 const R: f64 = 6_371_000.0;
-const CHANNEL_WORD_1: u64 = 10661834550361737364;
+const CHANNEL_WORD_1: u64 = 7281479801256235860; // CHANNEL_BLOCK_VERSION 2 (GEN-126: the footprint mean at levels 10 and coarser; was 10661834550361737364 under 1)
 
 fn tile() -> TileId {
     TileId::new(Face(1), 6, 9, 4).unwrap()
@@ -258,7 +258,7 @@ fn the_depth_codes_are_square_root_codes_of_the_range_to_64_metres_and_a_texel_w
     assert_eq!(words[1], 0, "a depth that is not a finite number is no depth");
     assert_eq!(unpack_channel_word(words[2]), [encode_depth(2.0), 0]);
     assert!(words[3..].iter().all(|w| *w == 0), "a texel without a depth is 0");
-    assert_eq!(CHANNEL_BLOCK_VERSION, 1, "a new layout or scale raises the version, which enters the channel word");
+    assert_eq!(CHANNEL_BLOCK_VERSION, 2, "a new layout or scale raises the version, which enters the channel word");
 }
 
 // spec: GEN-126
@@ -332,4 +332,133 @@ fn the_area_and_moisture_codes_are_fixed_physical_scales_monotone_and_round_trip
     }
     // The climate's runoff in m/s: 1e-8 m/s is 315.6 mm a year, code 27.
     assert_eq!(encode_moisture_runoff_ms(1.0e-8), 27);
+}
+
+/// `Reference(7)` whose channels step where `d.x` passes `edge`: a deposit of `top` metres, a fill of twice and an erosion depth of three times it, on the high side, none on the low side.
+struct Stepped {
+    edge: f64,
+    top: f32,
+}
+
+impl HeightField for Stepped {
+    fn height(&self, dir: Vec3) -> f64 {
+        Reference(7).height(dir)
+    }
+    fn seed(&self) -> u64 {
+        7
+    }
+    fn implementation_id(&self) -> &'static str {
+        Reference(7).implementation_id()
+    }
+    fn version(&self) -> u32 {
+        Reference(7).version()
+    }
+    fn max_abs_height_m(&self) -> f64 {
+        Reference(7).max_abs_height_m()
+    }
+    fn driver_channels(&self, dirs: &[Vec3]) -> Option<Vec<ChannelSample>> {
+        Some(
+            dirs.iter()
+                .map(|d| {
+                    let v = if d.x > self.edge { self.top } else { 0.0 };
+                    ChannelSample {
+                        soil_m: Some(v),
+                        area_log2_cells: Some(4.0),
+                        moisture: None,
+                        fill_m: Some(2.0 * v),
+                        erosion_m: Some(3.0 * v),
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
+// spec: GEN-126, TEST-221
+#[test]
+fn the_footprint_mean_is_the_mean_of_the_present_values_of_the_footprint_and_none_where_none_is_present() {
+    use planet_generators::drivers::{footprint_mean, BOX_POINTS};
+    let per = BOX_POINTS * BOX_POINTS;
+    let lattice: Vec<ChannelSample> =
+        (0..81).map(|k| ChannelSample { area_log2_cells: Some(k as f32), moisture: Some(0.25), ..ChannelSample::default() }).collect();
+    let mut sub = vec![ChannelSample::default(); 81 * per];
+    // Texel 3: half of the points hold 8 m of soil and the rest none; the fill is present at the first half only.
+    for (i, s) in sub[3 * per..4 * per].iter_mut().enumerate() {
+        *s = ChannelSample {
+            soil_m: Some(if i % 2 == 0 { 8.0 } else { 0.0 }),
+            fill_m: (i % 2 == 0).then_some(6.0),
+            erosion_m: None,
+            ..ChannelSample::default()
+        };
+    }
+    let mean = footprint_mean(&lattice, &sub);
+    assert_eq!(mean.len(), 81);
+    assert_eq!(mean[3].soil_m, Some(4.0), "the mean of 32 points of 8 m and 32 of 0 m");
+    assert_eq!(mean[3].fill_m, Some(6.0), "the mean of the present values only");
+    assert_eq!(mean[3].erosion_m, None, "no present value, no mean");
+    assert_eq!(mean[4].soil_m, None);
+    assert_eq!((mean[7].area_log2_cells, mean[7].moisture), (Some(7.0), Some(0.25)), "the regional planes are the lattice sample's");
+}
+
+// spec: GEN-126, TEST-221
+#[test]
+fn the_footprint_directions_are_centred_on_the_lattice_point_and_shared_borders_take_the_same_bits() {
+    use planet_generators::compact::footprint_directions;
+    use planet_generators::drivers::BOX_POINTS;
+    let per = BOX_POINTS * BOX_POINTS;
+    let t = TileId::new(Face(1), 6, 9, 4).unwrap();
+    let right = TileId::new(Face(1), 6, 10, 4).unwrap();
+    let (a, b) = (footprint_directions(&TangentWarp, t), footprint_directions(&TangentWarp, right));
+    assert_eq!(a.len(), 81 * per);
+    // Texel (8, j) of a tile and texel (0, j) of its neighbour are the same lattice point: their footprints are the same points, bit for bit.
+    for j in 0..9 {
+        let (k, l) = (j * 9 + 8, j * 9);
+        for p in 0..per {
+            let (u, v) = (a[k * per + p], b[l * per + p]);
+            assert_eq!((u.x.to_bits(), u.y.to_bits(), u.z.to_bits()), (v.x.to_bits(), v.y.to_bits(), v.z.to_bits()), "row {j}, point {p}");
+        }
+    }
+    // The points of a footprint lie within half a texel of its lattice point and their mean is near it.
+    let lattice = t.sample_direction(&TangentWarp, CLIMATE_CELLS, 4, 4);
+    let cell = &a[(4 * 9 + 4) * per..(4 * 9 + 5) * per];
+    let sum = cell.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, d| Vec3::new(s.x + d.x, s.y + d.y, s.z + d.z));
+    let mean = Vec3::new(sum.x / per as f64, sum.y / per as f64, sum.z / per as f64);
+    assert!((mean - lattice).length() < 1e-5, "the footprint's mean point is the lattice point ({})", (mean - lattice).length());
+    assert!(cell.iter().all(|d| (*d - lattice).length() < 0.01), "every point is within half a texel of its lattice point");
+}
+
+// spec: GEN-126, TEST-221
+#[test]
+fn a_texel_of_a_coarse_tile_is_the_footprint_mean_and_a_texel_of_a_fine_tile_the_value_at_its_lattice_point() {
+    use planet_generators::compact::footprint_directions;
+    use planet_generators::drivers::{BOX_MAX_LEVEL, BOX_POINTS};
+    let coarse = TileId::new(Face(1), 6, 9, 4).unwrap();
+    let fine = TileId::new(Face(1), 12, 9 * 64 + 5, 4 * 64 + 5).unwrap();
+    assert!(coarse.level() <= BOX_MAX_LEVEL && fine.level() > BOX_MAX_LEVEL);
+    let params = DriverParams::default();
+    for (id, boxed) in [(coarse, true), (fine, false)] {
+        // The step stands at the lattice point of texel (4, 4): half of its footprint is on each side (a point on the edge is the low side, `d.x > edge`).
+        let edge = id.sample_direction(&TangentWarp, CLIMATE_CELLS, 4, 4).x;
+        let t = compact_tile_field(&Stepped { edge, top: 8.0 }, &TangentWarp, id, 32, R);
+        let k = 4 * 9 + 4;
+        let soil = decode_soil(unpack_driver_word(t.driver_words[k]).0[0], &params);
+        let fill = decode_depth(unpack_channel_word(t.channel_words[k])[0]);
+        if boxed {
+            let per = BOX_POINTS * BOX_POINTS;
+            let hi = footprint_directions(&TangentWarp, id)[k * per..(k + 1) * per].iter().filter(|d| d.x > edge).count();
+            let share = hi as f64 / per as f64;
+            assert!(share > 0.2 && share < 0.8, "the step splits the footprint ({share})");
+            assert!(
+                (soil - 8.0 * share).abs() < 0.2,
+                "the soil of a coarse texel is the mean {} m, not a lattice value ({soil})",
+                8.0 * share
+            );
+            assert!((fill - 16.0 * share).abs() < 0.8, "the fill of a coarse texel is the mean {} m ({fill})", 16.0 * share);
+        } else {
+            assert_eq!((soil, fill), (0.0, 0.0), "a fine texel is the value at its lattice point (the low side of the step)");
+        }
+    }
+    // The block of a coarse tile over a constant channel is that channel (the mean of equal values).
+    let t = compact_tile_field(&Stepped { edge: -2.0, top: 3.0 }, &TangentWarp, coarse, 32, R);
+    assert!(t.driver_words.iter().all(|w| (decode_soil(unpack_driver_word(*w).0[0], &params) - 3.0).abs() < 0.1));
 }

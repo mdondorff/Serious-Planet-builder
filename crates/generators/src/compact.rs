@@ -393,11 +393,46 @@ fn driver_blocks(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId) -> 
         *w = pack_driver_word(neutral, neutral[2]);
     }
     let mut channel_words = [0u32; DRIVER_TEXELS];
-    if let Some(samples) = field.driver_channels(&dirs) {
+    // Levels BOX_MAX_LEVEL and coarser: the depths are the mean over the texel's footprint (GEN-126), asked in the same call as the lattice points.
+    let boxed = id.level() <= crate::drivers::BOX_MAX_LEVEL;
+    let mut asked = dirs.clone();
+    if boxed {
+        asked.extend(footprint_directions(map, id));
+    }
+    if let Some(samples) = field.driver_channels(&asked) {
+        let samples = if boxed { crate::drivers::footprint_mean(&samples[..DRIVER_TEXELS], &samples[DRIVER_TEXELS..]) } else { samples };
         crate::drivers::apply_channels(&mut words, &samples);
         crate::drivers::apply_depths(&mut channel_words, &samples);
     }
     (words, channel_words)
+}
+
+/// The directions of each texel's footprint (GEN-126): for texel `(a, b)` of the 9 x 9 block the `BOX_POINTS` squared centres of an equal split of the square of one texel round the lattice point (half a texel each way), texel after
+/// texel in the block's order and row major inside a footprint. Taken from the face lattice index like the lattice points, so two tiles that share a border texel take the same directions bit for bit; a footprint at a face
+/// edge continues on the extended cube plane.
+pub fn footprint_directions(map: &dyn FaceMapping, id: TileId) -> Vec<Vec3> {
+    use crate::climate::{CLIMATE_CELLS, CLIMATE_EDGE};
+    use crate::drivers::BOX_POINTS;
+    let n = (1u64 << id.level()) as f64 * f64::from(CLIMATE_CELLS);
+    let lat = |tile: u32, k: f64| 2.0 * (f64::from(tile) * f64::from(CLIMATE_CELLS) + k) / n - 1.0;
+    // The offsets of the points from the lattice point, in texels: a multiple of 1 / (2 BOX_POINTS), exact in f64.
+    let off = |s: usize| -0.5 + (2 * s + 1) as f64 / (2 * BOX_POINTS) as f64;
+    let mut out = Vec::with_capacity(CLIMATE_EDGE * CLIMATE_EDGE * BOX_POINTS * BOX_POINTS);
+    for b in 0..CLIMATE_EDGE {
+        for a in 0..CLIMATE_EDGE {
+            for t in 0..BOX_POINTS {
+                for s in 0..BOX_POINTS {
+                    out.push(planet_core::cube::face_to_direction(
+                        map,
+                        id.face(),
+                        lat(id.x(), a as f64 + off(s)),
+                        lat(id.y(), b as f64 + off(t)),
+                    ));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Build the compact tile from a height field (all geometry in f64, rounded once).

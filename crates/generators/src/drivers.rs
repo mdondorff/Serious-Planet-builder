@@ -88,7 +88,45 @@ pub fn apply_channels(words: &mut [u32; DRIVER_TEXELS], samples: &[ChannelSample
 /// The depth in metres that code 255 of the channel block stands for (GEN-126): square-root coded, so a code step is 1 mm at the first code, 3 cm at 0.3 m, 6 cm at 1 m and 0.5 m at the top; a deeper depth is clamped.
 pub const DEPTH_MAX_M: f64 = 64.0;
 /// Version of the channel block's layout and codes (GEN-126): part of the version word of a field that reads the channels.
-pub const CHANNEL_BLOCK_VERSION: u32 = 1;
+/// History: 1 = the plane's value at the texel's lattice point; 2 = at levels [`BOX_MAX_LEVEL`] and coarser the mean over the texel's footprint (S-GroundTex-2 E4, GEN-126).
+pub const CHANNEL_BLOCK_VERSION: u32 = 2;
+/// Tiles at this level and coarser take the footprint mean for the block's deposit, fill and erosion depth (GEN-126): the child's 16-cell mip of the atlas (STRM-090) matches level 10's box-averaged block (SPIKE-156 section 11).
+pub const BOX_MAX_LEVEL: u8 = 10;
+/// Points on one edge of a texel's footprint, evenly spread at the centres of an equal split: the mean is over `BOX_POINTS` squared points (GEN-126).
+pub const BOX_POINTS: usize = 8;
+
+/// The block's samples with the footprint mean (GEN-126): `lattice` are the 81 texels' samples at their lattice points, `sub` the `BOX_POINTS` squared samples of each texel's footprint one texel after the other (row major in
+/// the footprint). The deposit, the fill and the erosion depth of a texel are the mean of the footprint's present values, in the order of `sub` (so the same bits on any thread count), and `None` where none is present; the area
+/// and the moisture (regional planes, not covered by the footprint) are the lattice sample's.
+pub fn footprint_mean(lattice: &[ChannelSample], sub: &[ChannelSample]) -> Vec<ChannelSample> {
+    let per = BOX_POINTS * BOX_POINTS;
+    assert_eq!(
+        (lattice.len(), sub.len()),
+        (DRIVER_TEXELS, DRIVER_TEXELS * per),
+        "81 lattice samples and BOX_POINTS squared footprint samples for each"
+    );
+    let mean = |values: &mut dyn Iterator<Item = Option<f32>>| -> Option<f32> {
+        let (mut sum, mut n) = (0.0f64, 0u32);
+        for v in values.flatten() {
+            sum += f64::from(v);
+            n += 1;
+        }
+        (n > 0).then(|| (sum / f64::from(n)) as f32)
+    };
+    lattice
+        .iter()
+        .enumerate()
+        .map(|(k, l)| {
+            let cell = &sub[k * per..(k + 1) * per];
+            ChannelSample {
+                soil_m: mean(&mut cell.iter().map(|s| s.soil_m)),
+                fill_m: mean(&mut cell.iter().map(|s| s.fill_m)),
+                erosion_m: mean(&mut cell.iter().map(|s| s.erosion_m)),
+                ..*l
+            }
+        })
+        .collect()
+}
 
 /// A depth in metres as 8 bits, square-root coded: `round(255 sqrt(depth / DEPTH_MAX_M))`.
 pub fn encode_depth(depth_m: f64) -> u8 {

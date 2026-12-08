@@ -6,7 +6,7 @@ Working notes with the code map: `C:/DEV/SeriousPlanetData/lanes/digest/sprints/
 2. The slot word lives in lane y of the tile reference (`tile_refs[node].y`, already fragment-visible, written each frame, free): no new storage buffer (VIEW-001's count of five stays).
 3. Codes: the deposit is the stored u8 code (no loss), the fill and the erosion depth are sqrt codes over 256 m and 1,024 m (the block's 64 m cap would clamp them; the spike's erosion spread is 685 m). Each plane is held to the half step of its code, tested.
 4. The CPU side: a public per-tile accessor on `CommitChannels` for the cells of a tile plane (the cell structure is private today), the atlas pixels built per node from it and cached per tile in a byte-bounded LRU; the plan carries slots and pixels (the river coverage's pattern, REND-059 to REND-064).
-5. The blocks at levels 10 and coarser: each texel of the depths and the soil code is the mean over its footprint (at most 12 x 12 points), `CHANNEL_BLOCK_VERSION` 2, which re-keys the meshes of fields that read channels through the channel word.
+5. The blocks at levels 10 and coarser: each texel of the depths and the soil code is the mean over its footprint (8 x 8 points), `CHANNEL_BLOCK_VERSION` 2, which re-keys the meshes of fields that read channels through the channel word.
 6. The shader: `tile_channels` and `tile_drivers` read the atlas for a node with a slot word (levels 11 to 13) and the block otherwise; at level 11 `mix(fine, mip16, in.morph)`. The fragment reads `in.morph` (the vertex's factor with the edge masks), which `fs_lit_view` has not read so far.
 
 ## Earth-specific values (ADR 0108 point 4)

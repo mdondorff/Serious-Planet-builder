@@ -3,7 +3,7 @@ S-GroundTex-2 E4 [ground-textures O2], lead orders #217 and #222 (owner, 2026-12
 
 ## What Changes
 - STRM-090 (added): levels 11 to 13 of a view with channels carry the plane's own cells in one Rgba8Unorm atlas (deposit, fill, erosion depth, computed on the CPU by STRM-075), a one-cell border round each node's cells, and level 11 also the 16-cell box means; the node's slot word is in lane y of its tile reference (no new storage buffer); the fragment reads the plane's cells with the plane's own bilinear rule and at level 11 blends the fine read with the 16-cell read by the morph factor.
-- GEN-126 (modified): at levels 10 and coarser each texel of the depths (and of the soil code, GEN-119) is the mean of the plane's reads over the texel's footprint (up to 12 x 12 points); `CHANNEL_BLOCK_VERSION` 2.
+- GEN-126 (modified): at levels 10 and coarser each texel of the depths (and of the soil code, GEN-119) is the mean of the plane's reads over the texel's footprint (8 x 8 points); `CHANNEL_BLOCK_VERSION` 2.
 - REND-074 (modified): the atlas read and the blend are compute entries with f64 twins and a declared bound.
 - TEST-221 (added): tier A (the atlas image equals the plane's cell values; the code error; the box mean; the steps on a stored commit with cell detail) and tier B (the shader's atlas read and blend).
 - The gate numbers on the real alpine commit are measured by an example binary and recorded in the PR (no cost measurement this sprint, lead).
