@@ -885,7 +885,7 @@ Source: planner decision 2026-10-26, ADR 0017
 - **THEN** the weights are equal bit for bit and every image equals its golden
 
 ### Requirement: GEN-074 The tile driver block and the driver views
-A compact tile SHALL carry a driver block of 9 x 9 words (GEN-025): at each climate texel the neutral soil depth, moisture and insolation codes, and the neutral insolation of the texel's latitude in the top byte (neutral unless the field reads baked channels, GEN-119). The fragment stage SHALL read the block bilinearly, blend it as `neutral + w (value - neutral)` with `w` 1 (GEN-071), and fill the reserved material inputs (GEN-072). The debug views `soil`, `moisture` and `insolation` (`ShadeView` 7 to 9, reached by J) SHALL show the blended drivers in false colour.
+A compact tile SHALL carry a driver block of 9 x 9 words (GEN-025): at each climate texel the neutral soil depth, moisture and insolation codes, and the neutral insolation of the texel's latitude in the top byte (neutral unless the field reads baked channels, GEN-119). The fragment stage SHALL read the block bilinearly, blend it as `neutral + w (value - neutral)` with `w` 1 (GEN-071), and fill the reserved material inputs (GEN-072). The debug views `soil`, `moisture` and `insolation` (`ShadeView` indices 6 to 8, reached by J) SHALL show the blended drivers in false colour.
 
 Verify: A, C
 Status: active

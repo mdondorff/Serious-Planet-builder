@@ -469,6 +469,11 @@ struct GroundDetail {
     // The weights' mean of the materials' own albedo (GT: each material has its colour and value of its own, not the climate's tinted), or 0 where
     // the detail is off.
     tone: vec3<f32>,
+    // The material weights (rock, sand, grass, soil in `w`; scree and wet ground in `w2`) and the footprint of a pixel on the ground in metres: what the endpoint views show (REND-075). The weights are 0 where the
+    // detail is off and the view is not one of them, or where no material is on.
+    w: vec4<f32>,
+    w2: vec2<f32>,
+    foot: f32,
 };
 
 // The detail of a fragment: the albedo multiplier (mean near 1) and the shading normal. `t`, `p`, `h`, `cs` are the temperature, the precipitation,
@@ -485,10 +490,14 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
     out.normal = normal;
     out.rough = -1.0;
     out.tone = vec3<f32>(0.0);
+    out.w = vec4<f32>(0.0);
+    out.w2 = vec2<f32>(0.0);
     // The derivative first (uniform control flow): the footprint of a pixel in metres.
     let foot = max(abs(fwidth(local.x)), max(abs(fwidth(local.y)), abs(fwidth(local.z))));
+    out.foot = foot;
     let strength = g.detail.x;
-    if (strength <= 0.0) {
+    // The endpoint views (modes 11 and up, REND-075) read the weights and the shading normal of the detail whatever its strength: the rest runs with the strength it has (0 leaves the albedo and the normal as they are).
+    if (strength <= 0.0 && g.mode.x < 11u) {
         return out;
     }
     let n = normalize(normal);
@@ -521,6 +530,8 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
     let mw = material_weights(ia, ib, chn);
     let w = mw.a;
     let w2 = mw.b;
+    out.w = w;
+    out.w2 = w2;
     if (w.x + w.y + w.z + w.w + w2.x + w2.y <= 0.0) {
         return out;
     }
@@ -709,6 +720,59 @@ fn driver_colour(view: u32, drv: vec3<f32>, chn: vec2<f32>) -> vec3<f32> {
     return mix(vec3<f32>(0.10, 0.10, 0.35), vec3<f32>(1.00, 0.90, 0.40), clamp(drv.z, 0.0, 1.0));
 }
 
+// The false colour of the endpoint views of the ground shading (REND-075; `ShadeView::Material` = 11, `ShadingNormal` = 12, `Footprint` = 13): `endpoint_view_colour` of the CPU twin. The dominant material of the weights is the first of
+// equal weights, black where none is positive; the normal as `n / 2 + 1 / 2`; the footprint in metres, 1 mm to 1 km on a logarithmic scale.
+fn endpoint_colour(view: u32, w: vec4<f32>, w2: vec2<f32>, normal: vec3<f32>, foot: f32) -> vec3<f32> {
+    if (view == 11u) {
+        var best = 0u;
+        var top = w.x;
+        if (w.y > top) {
+            best = 1u;
+            top = w.y;
+        }
+        if (w.z > top) {
+            best = 2u;
+            top = w.z;
+        }
+        if (w.w > top) {
+            best = 3u;
+            top = w.w;
+        }
+        if (w2.x > top) {
+            best = 4u;
+            top = w2.x;
+        }
+        if (w2.y > top) {
+            best = 5u;
+            top = w2.y;
+        }
+        if (top <= 0.0) {
+            return vec3<f32>(0.0);
+        }
+        if (best == 0u) {
+            return vec3<f32>(0.50, 0.50, 0.55);
+        }
+        if (best == 1u) {
+            return vec3<f32>(0.90, 0.80, 0.40);
+        }
+        if (best == 2u) {
+            return vec3<f32>(0.20, 0.70, 0.20);
+        }
+        if (best == 3u) {
+            return vec3<f32>(0.50, 0.30, 0.15);
+        }
+        if (best == 4u) {
+            return vec3<f32>(0.80, 0.55, 0.45);
+        }
+        return vec3<f32>(0.10, 0.30, 0.80);
+    }
+    if (view == 12u) {
+        return normalize(normal) * 0.5 + vec3<f32>(0.5);
+    }
+    let t = clamp((log2(max(foot, 1.0e-9)) + 9.965784) / 19.931569, 0.0, 1.0);
+    return mix(vec3<f32>(0.05, 0.10, 0.45), vec3<f32>(0.95, 0.90, 0.20), t);
+}
+
 // The lit terrain's radiance before the pre-exposure (ADR 0039 point 4, REND-026): Lambert diffuse `albedo * max(n . sun, 0) / pi`
 // for the sun's illuminance of one unit, in the view `view` (0 lit, 1 albedo, 2 lighting, 3 temperature, 4 precipitation, 5 shadow, 6 soil depth, 7 moisture, 8 insolation, 9 fill depth, 10 erosion depth). `up` is
 // the unit up vector at the point; the climate comes from the tile's field. No ambient, no shadows, no specular.
@@ -810,6 +874,10 @@ fn fs_lit_view(in: VsOut) -> LitOut {
     }
     if (g.mode.x >= 6u) {
         rgb = clamp(driver_colour(g.mode.x, drv, chn) * 0.31830988618 * g.range.z, vec3<f32>(0.0), vec3<f32>(60000.0));
+        sunlit = false;
+    }
+    if (g.mode.x >= 11u) {
+        rgb = clamp(endpoint_colour(g.mode.x, gd.w, gd.w2, gd.normal, gd.foot) * 0.31830988618 * g.range.z, vec3<f32>(0.0), vec3<f32>(60000.0));
         sunlit = false;
     }
     if (g.extra.y > 3.5) {

@@ -43,6 +43,14 @@ fn probe_octave(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 @compute @workgroup_size(1)
+fn probe_endpoint(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a the weights of rock, sand, grass and soil, b the weights of scree and wet ground, the footprint and the view, c the normal
+    let p = w_probes[id.x];
+    results[id.x * 2u] = vec4<f32>(endpoint_colour(u32(p.b.w), p.a, p.b.xy, p.c.xyz, p.b.z), 1.0);
+    results[id.x * 2u + 1u] = vec4<f32>(0.0);
+}
+
+@compute @workgroup_size(1)
 fn probe_drivers(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = w_probes[id.x];
     let d = tile_drivers(probe_in(p.a.xy));
@@ -214,4 +222,26 @@ pub fn probe_detail_octave(ctx: &GpuContext, cases: &[OctaveCase]) -> Vec<[f32; 
     }
     let globals = vec![0u8; GLOBALS_BYTES as usize];
     run(ctx, "probe_octave", &globals, &[0u32; 4], &records, cases.len()).into_iter().map(|r| r[0]).collect()
+}
+
+/// One call of the shader's `endpoint_colour` (REND-075): the view (11 material, 12 shading normal, 13 footprint), the six material weights, the normal and the footprint in metres.
+#[derive(Clone, Copy, Debug)]
+pub struct EndpointCase {
+    pub view: u32,
+    pub weights: [f32; 6],
+    pub normal: [f32; 3],
+    pub footprint_m: f32,
+}
+
+/// Evaluate the terrain shader's `endpoint_colour` for each case: the tier-B oracle of the endpoint views' colours, against `look::shading::endpoint_view_colour`.
+pub fn probe_endpoint_colour(ctx: &GpuContext, cases: &[EndpointCase]) -> Vec<[f32; 3]> {
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for c in cases {
+        records.extend([c.weights[0], c.weights[1], c.weights[2], c.weights[3]]);
+        records.extend([c.weights[4], c.weights[5], c.footprint_m, c.view as f32]);
+        records.extend([c.normal[0], c.normal[1], c.normal[2], 0.0]);
+        records.resize(records.len() + RECORD - 12, 0.0);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    run(ctx, "probe_endpoint", &globals, &[0u32; 4], &records, cases.len()).into_iter().map(|r| [r[0][0], r[0][1], r[0][2]]).collect()
 }
