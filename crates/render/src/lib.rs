@@ -267,6 +267,19 @@ impl GpuContext {
         format!("adapter: {:?} {} ({:?}), key {}", self.info.backend, self.info.name, self.info.device_type, self.adapter_key())
     }
 
+    /// The adapter's optional features that the renderer or the ground work cares about, on one line (REND-077): `TEXTURE_COMPRESSION_BC` (a fact of the adapter, D2 of S-GroundTex-1),
+    /// `TIMESTAMP_QUERY` and indirect draws. The tier C hello-triangle test prints it, so the CI log names the software adapter's facts.
+    pub fn adapter_facts_line(&self) -> String {
+        let yes = |b: bool| if b { "yes" } else { "no" };
+        format!(
+            "adapter facts: {}: TEXTURE_COMPRESSION_BC {}, TIMESTAMP_QUERY {}, INDIRECT_FIRST_INSTANCE {}",
+            self.info.name,
+            yes(self.texture_compression_bc),
+            yes(self.timestamps_supported()),
+            yes(self.indirect)
+        )
+    }
+
     /// Validate one WGSL module on this device; `Err` carries the backend's message.
     pub fn validate_wgsl(&self, name: &str, source: &str) -> Result<(), String> {
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);

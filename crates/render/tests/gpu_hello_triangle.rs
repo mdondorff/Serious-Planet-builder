@@ -5,11 +5,15 @@ use planet_testkit::{assert_golden, Image, Tolerance};
 
 const SIZE: u32 = 256;
 
-// spec: TEST-004
+// spec: TEST-004, REND-077, TEST-218
 #[test]
 fn hello_triangle_renders_headless() {
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
     eprintln!("{}", ctx.adapter_log_line());
+    // The adapter's facts reach the CI log (`.config/nextest.toml` keeps this test's output when it passes): D2's `TEXTURE_COMPRESSION_BC` of the software adapter.
+    let facts = ctx.adapter_facts_line();
+    eprintln!("{facts}");
+    assert!(facts.contains("TEXTURE_COMPRESSION_BC yes") || facts.contains("TEXTURE_COMPRESSION_BC no"), "{facts}");
     let frame = hello_triangle(&ctx, SIZE);
     let img = Image::new(frame.width, frame.height, frame.rgba);
 

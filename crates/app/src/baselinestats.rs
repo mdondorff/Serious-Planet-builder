@@ -1,12 +1,14 @@
 //! The statistics and the log of the ground baseline (REND-077, TEST-218, S-GroundTex-1 E2). Pure: no GPU, no clock.
 //!
 //! A time is measured in rounds (one vector of frame times each). Its value is the median of the round medians (the minimum would bias a share low); its p95 is the nearest-rank 95th percentile over every timed frame of
-//! every round; its spread is the largest minus the smallest round median over the median. A time whose spread is [`FLAG_SPREAD`] or more is flagged: the baseline names it, it does not hide it.
+//! every round; its spread is the largest minus the smallest round median over the median. A time whose spread is [`FLAG_SPREAD`] of its median or more and [`FLAG_FLOOR_MS`] or more is flagged: the baseline names it, it does not hide it (a spread under the floor is timer jitter on a pass of hundredths of a millisecond).
 
 use crate::stills::median;
 
-/// A spread of this fraction of the median or more is flagged (the gate of E2: spread under 10 %).
+/// A spread of this fraction of the median or more is flagged, if it is also [`FLAG_FLOOR_MS`] or more (the gate of E2: spread under 10 % or under 0.05 ms absolute, owner 2026-12-08).
 pub const FLAG_SPREAD: f64 = 0.10;
+/// The absolute floor of the flag, milliseconds: a spread under it is timer jitter on a pass of a few hundredths of a millisecond, not a drift of the pass.
+pub const FLAG_FLOOR_MS: f64 = 0.05;
 
 /// The named times of a pose, in the order of the log (`layer1` is the sum of the five resolve passes).
 pub const NAMES: [&str; 13] = [
@@ -41,9 +43,9 @@ pub struct Stat {
 }
 
 impl Stat {
-    /// Whether the time is flagged: its spread is [`FLAG_SPREAD`] or more (a spread that is not a number is flagged too).
+    /// Whether the time is flagged: its spread is [`FLAG_SPREAD`] of the median or more and [`FLAG_FLOOR_MS`] or more in milliseconds (a spread that is not a number is flagged too).
     pub fn flagged(&self) -> bool {
-        self.spread.is_nan() || self.spread >= FLAG_SPREAD
+        self.spread.is_nan() || (self.spread >= FLAG_SPREAD && self.spread_ms >= FLAG_FLOOR_MS)
     }
 }
 
@@ -151,7 +153,7 @@ pub fn log_json(f: &LogFacts<'_>, rows: &[PoseTimes]) -> String {
         })
         .collect();
     format!(
-        "{{\n  \"scene\": \"{scene}\",\n  \"adapter\": \"{}\",\n  \"texture_compression_bc\": {bc},\n  \"owner_override\": {owner_override:?},\n  \"size\": [{}, {}],\n  \"frames_per_round\": {frames},\n  \"rounds\": {rounds},\n  \"flag_spread\": {FLAG_SPREAD},\n  \"poses\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"scene\": \"{scene}\",\n  \"adapter\": \"{}\",\n  \"texture_compression_bc\": {bc},\n  \"owner_override\": {owner_override:?},\n  \"size\": [{}, {}],\n  \"frames_per_round\": {frames},\n  \"rounds\": {rounds},\n  \"flag_spread\": {FLAG_SPREAD},\n  \"flag_floor_ms\": {FLAG_FLOOR_MS},\n  \"poses\": [\n{}\n  ]\n}}\n",
         adapter.replace('"', "'"),
         size.0,
         size.1,
@@ -200,12 +202,21 @@ mod tests {
 
     // spec: REND-077, TEST-218
     #[test]
-    fn a_spread_of_ten_percent_or_more_is_flagged_and_an_odd_or_even_count_or_one_round_is_summarised() {
+    fn a_spread_of_ten_percent_and_fifty_microseconds_or_more_is_flagged_and_an_odd_or_even_count_or_one_round_is_summarised() {
         let even = stat(&[vec![2.0; 5], vec![2.2; 5]]).unwrap();
         assert!((even.median - 2.1).abs() < 1e-12, "an even count of rounds: the mean of the middle two");
         assert!(even.spread > 0.095 && even.spread < 0.096 && !even.flagged(), "0.2 over 2.1 is 9.5 %: {}", even.spread);
         assert!(stat(&[vec![3.0; 4], vec![3.4; 4], vec![3.0; 4]]).unwrap().flagged(), "0.4 over 3.0 is 13 %");
         assert!(stat(&[vec![1.0; 3], vec![1.2; 3]]).unwrap().flagged(), "0.2 over 1.1 is 18 %");
+        // The floor (owner, 2026-12-08): a spread of 10 % or more under 0.05 ms is timer jitter and is not flagged; at 0.05 ms and 10 % it is.
+        let tone = stat(&[vec![0.050; 4], vec![0.057; 4], vec![0.050; 4]]).unwrap();
+        assert!(tone.spread > 0.10 && tone.spread_ms < FLAG_FLOOR_MS && !tone.flagged(), "14 % of a 0.05 ms pass is 0.007 ms: {tone:?}");
+        let small = stat(&[vec![0.30; 4], vec![0.345; 4]]).unwrap();
+        assert!(small.spread > 0.10 && small.spread_ms < FLAG_FLOOR_MS && !small.flagged(), "14 % but 0.045 ms: {small:?}");
+        let edge = stat(&[vec![0.35; 4], vec![0.41; 4]]).unwrap();
+        assert!(edge.spread > 0.10 && edge.spread_ms >= FLAG_FLOOR_MS && edge.flagged(), "16 % and 0.06 ms: {edge:?}");
+        let big = stat(&[vec![2.0; 4], vec![2.1; 4], vec![2.0; 4]]).unwrap();
+        assert!(big.spread_ms >= FLAG_FLOOR_MS && big.spread < FLAG_SPREAD && !big.flagged(), "0.1 ms but 5 %: {big:?}");
         let one = stat(&[vec![1.0, 2.0, 3.0]]).unwrap();
         assert_eq!((one.median, one.spread), (2.0, 0.0), "one round: no spread");
         assert!(!one.flagged());
@@ -262,6 +273,7 @@ mod tests {
         assert!(log_json(&facts("material-bench", "x"), &[]).contains("\"scene\": \"material-bench\""), "the bench's log names its scene");
         assert!(log.contains("\"water\": null"), "the pose without water has it absent");
         assert!(log.contains("\"texture_compression_bc\": true") && log.contains("\"adapter\": \"NVIDIA 'RTX'\""));
+        assert!(log.contains("\"flag_spread\": 0.1") && log.contains("\"flag_floor_ms\": 0.05"), "the flag's two limits are in the log");
         assert!(log.contains("\"size\": [2560, 1440]") && log.contains("\"rounds\": 3") && log.contains("\"frames_per_round\": 41"));
         assert!(table_line("water", &None).contains("absent") && table_line("terrain", &Some(s)).contains("median"));
     }

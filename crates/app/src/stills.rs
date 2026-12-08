@@ -1486,7 +1486,7 @@ pub(crate) fn measure_baseline(
 
 // spec: REND-077
 /// `test-render --perf --scene ground-baseline --poses FILE --out-dir DIR --regions FILE`: after the readiness gate, the settled poses of the file at 1440p with every named pass timed (REND-077); the log is
-/// `perf/logs/ground-baseline.json`, the table is printed. A baseline, not a verdict: a time whose spread is 10 % or more is flagged.
+/// `perf/logs/ground-baseline.json`, the table is printed. A baseline, not a verdict: a time whose spread is 10 % or more and 0.05 ms or more is flagged.
 pub fn perf_ground_baseline(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
     let owner_override = baseline_start(o, ctx, out)?;
     let mut rows = Vec::new();
@@ -1501,8 +1501,7 @@ pub(crate) fn baseline_start(o: &Options, ctx: &GpuContext, out: &mut dyn Write)
     if !o.shadow_march {
         return Err("the ground baseline measures with the clipmap shadow on: it cannot run with --no-shadow-march".into());
     }
-    writeln!(out, "adapter {}: TEXTURE_COMPRESSION_BC {}", ctx.adapter_name(), if ctx.texture_compression_bc() { "yes" } else { "no" })
-        .map_err(err)?;
+    writeln!(out, "{}", ctx.adapter_facts_line()).map_err(err)?;
     Ok(owner_override)
 }
 
@@ -1525,7 +1524,7 @@ pub(crate) fn baseline_report(
     }
     writeln!(
         out,
-        "1440p, each time the median of {COST_ROUNDS} round medians of {COST_FRAMES} waited frames (the product shader and the build with the material map compiled out, interleaved round-robin), p95 over all the timed frames, spread = largest minus smallest round median over the median; * marks a spread of 10 % or more ({flagged} flagged)"
+        "1440p, each time the median of {COST_ROUNDS} round medians of {COST_FRAMES} waited frames (the product shader and the build with the material map compiled out, interleaved round-robin), p95 over all the timed frames, spread = largest minus smallest round median over the median; * marks a spread of 10 % or more and 0.05 ms or more ({flagged} flagged)"
     )
     .map_err(err)?;
     let size = o.size.unwrap_or((2560, 1440));
