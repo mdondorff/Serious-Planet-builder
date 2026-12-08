@@ -38,7 +38,7 @@ pub fn decode_unit(code: u8) -> f64 {
 }
 
 /// Version of the mapping from the baked channels to the driver codes ([`apply_channels`], GEN-119): part of the version word of a field that reads them.
-pub const DRIVER_MAP_VERSION: u32 = 1;
+pub const DRIVER_MAP_VERSION: u32 = 2;
 /// The drainage area, as log2 of pass 1's cells, at which the moisture is 0 (a single cell, about 0.66 km2 at 12,288 cells a face) and 1 (1,024 cells, about 680 km2): starting values for the owner's look.
 pub const AREA_LOG2_DRY: f64 = 0.0;
 pub const AREA_LOG2_WET: f64 = 10.0;
@@ -56,6 +56,8 @@ pub fn wetness_of_area_log2(log2_cells: f64) -> f64 {
 pub struct ChannelSample {
     pub soil_m: Option<f32>,
     pub area_log2_cells: Option<f32>,
+    /// The stored moisture as a unit in `[0, 1]` (GEN-119): the moisture code where it is present, the area's ramp where it is not.
+    pub moisture: Option<f32>,
     /// The fill depth of keep-pits (kind 16 and 17) in metres, for the channel block (GEN-126).
     pub fill_m: Option<f32>,
     /// The erosion depth in metres, for the channel block (GEN-126).
@@ -73,7 +75,10 @@ pub fn apply_channels(words: &mut [u32; DRIVER_TEXELS], samples: &[ChannelSample
         if let Some(d) = s.soil_m.filter(|d| d.is_finite()) {
             codes[0] = encode_soil(f64::from(d), &params);
         }
-        if let Some(a) = s.area_log2_cells.filter(|a| a.is_finite()) {
+        // The stored moisture is the moisture code; the area's ramp is for a source that holds none.
+        if let Some(m) = s.moisture.filter(|m| m.is_finite()) {
+            codes[1] = encode_unit(f64::from(m));
+        } else if let Some(a) = s.area_log2_cells.filter(|a| a.is_finite()) {
             codes[1] = encode_unit(wetness_of_area_log2(f64::from(a)));
         }
         *w = pack_driver_word(codes, neutral);

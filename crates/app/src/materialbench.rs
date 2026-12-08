@@ -168,6 +168,7 @@ impl MaterialBench {
         ChannelSample {
             soil_m: Some((0.2 + 3.8 * wave(x, whole(20_000.0))) as f32),
             area_log2_cells: Some((10.0 * wave(y, 30_000.0)) as f32),
+            moisture: None,
             fill_m: Some((3.0 * patch.max(0.0)) as f32),
             erosion_m: Some((2.0 * (-patch).max(0.0)) as f32),
         }
