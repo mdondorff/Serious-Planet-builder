@@ -2,6 +2,8 @@
 mod gpu_atmosphere;
 #[path = "gpu_burn.rs"]
 mod gpu_burn;
+#[path = "gpu_channel_atlas.rs"]
+mod gpu_channel_atlas;
 #[path = "gpu_clipmap.rs"]
 mod gpu_clipmap;
 #[path = "gpu_compact.rs"]
