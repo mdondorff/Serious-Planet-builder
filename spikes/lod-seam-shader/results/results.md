@@ -92,7 +92,7 @@ Research package for exit item E3 (explorer, 2026-12-08). Not a measurement (no 
 - The effect on the final tone-mapped picture is the one of the statistic (8-bit, local gradient removed), not an owner look.
 
 ## Reproduce
-- Build: `cargo build --release -p planet` with `spike-switches.patch` applied (`git apply`); the poses and the runs: `harness/run.sh`; statistics: `python -I harness/seam.py DIR...`, `python -I harness/seam_levels.py POSE DIR...`; the CPU twin: copy `harness/seam_cpu.rs` to `crates/app/examples/` and `cargo run --release -p planet --example seam_cpu`.
+- Build: `cargo build --release -p planet` with `spike-switches.patch` applied (`git apply`); the poses and the runs: `harness/run-commands.txt (the four runs as shell lines to paste; a script is not allowed in the repo, CON-25)`; statistics: `python -I harness/seam.py DIR...`, `python -I harness/seam_levels.py POSE DIR...`; the CPU twin: copy `harness/seam_cpu.rs` to `crates/app/examples/` and `cargo run --release -p planet --example seam_cpu`.
 - Variants run: per-level normals; fixed stencils 25, 100, 200, 400, 800, 1,600, 3,200 m; screen-space normals; ground detail on and off; views lit, albedo, lighting, temperature; poses `near`, `mid` on the rough ramp and `cone`.
 
 ## Follow-ups (not done here)
