@@ -207,11 +207,10 @@ fn main() {
                     let block = (t00 * (1.0 - wx) + t10 * wx) * (1.0 - wy) + (t01 * (1.0 - wx) + t11 * wx) * wy;
                     Some((coarse_read, block, block))
                 }
-                .map(|(c, f, h)| (c, f, h))
             });
             let rows: Vec<(f64, f64, f64)> = rows.into_iter().flatten().collect();
             let report = |form: &str, mut e: Vec<f64>, spread: f64| {
-                if e.is_empty() || !(spread > 0.0) {
+                if e.is_empty() || spread.is_nan() || spread <= 0.0 {
                     return;
                 }
                 let over = 100.0 * e.iter().filter(|&&v| v > BOUND * spread).count() as f64 / e.len() as f64;
