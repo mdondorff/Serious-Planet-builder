@@ -3347,14 +3347,17 @@ Verify: A, C
 Status: active
 Source: Lead 2026-12-08 (S-GroundTex-2 E5), owner 2026-12-07 (P1, P4), LOOK-014
 Detail:
-- tier A, a fake clock and a temporary directory: 100 polls of an unchanged file read it 0 times and stat it at most once per 250 ms of the clock; polls closer than 250 ms apart do not stat;
+- tier A, a temporary directory and a clock given to the poll: 100 polls of an unchanged file read it 0 times and stat it 4 times in 1,000 ms of 10 ms frames;
 - tier A: a rewritten file (another length, or the same length with a later modification time) is read once and answers the new `LookSet`, which equals the `LookSet` that `lookload::load` makes of the same file;
 - tier A: a file that was absent and appears is loaded; a file that is removed keeps the look and answers nothing;
 - tier A: a bad file keeps the look and answers one message naming the path, the key and the value, not again for the same stamp; the next good edit is read;
-- tier A: for a look file with every table off its default, `viewer_lit_plan` of the reloaded look equals that of the fresh load for `reset = true` (the plan's `PartialEq`, every field), and the atmosphere flag of a body too small for the atmosphere is decided as at the start;
-- tier C (`crates/render/tests/gpu_lit.rs`, software adapter): a renderer that drew a ground pose for four frames on look A and then draws it on look B with `reset = true` (the plan a reload makes) equals a fresh renderer drawing look B in every pixel of the 8-bit picture and of the scene colours, and in the exposure it snapped to (difference 0); without the reset the pictures differ;
-- tier C (`crates/app/tests/gpu_window.rs`): a smoke run on a look file with `PLANET_SMOKE_LOOK_EDIT` set to a good edit prints `look reloads: 1 (worst edit to frame <ms> ms)` and no refusal, and its counts verdict holds; on the discrete GPU the worst edit to frame is under 1,000 ms; a run with a bad edit prints `look refusals: 1`, no reload line, and passes;
-- the scope of a reload (no tile, bake or store change) holds by construction: the reload step takes the look and the atmosphere flag of the running state and nothing of the world; no test counts tiles;
+- tier A (Windows): a file held exclusively answers one read error, is read again at every poll, and loads once released;
+- tier A: `atmosphere_fit` answers none for an Earth radius and a reason for a body of 60 km;
+- tier A: for a look file with every table off its default, `viewer_lit_plan` of the reloaded look equals that of the fresh load for `reset = true` (the plan's `PartialEq`, every field), and the reloaded `LookSet` equals the fresh one;
+- tier C (`crates/render/tests/gpu_lit.rs`, software adapter): a renderer that drew a ground pose for four frames on look A and then draws it on look B with `reset = true` equals a fresh renderer drawing look B in the 8-bit picture, the scene colours and the exposure (difference 0), with and without the atmosphere; without the reset the pictures differ;
+- tier C (`crates/app/tests/gpu_window.rs`): a smoke run with `PLANET_SMOKE_LOOK_EDIT` set to a good edit prints `look reloads: 1 (worst edit to frame <ms> ms)` and no refusal, and passes its verdict; on the discrete GPU the worst edit to frame is under 1,000 ms;
+- tier C: a smoke run with a bad edit prints `look refusals: 1` and no reload line, and passes its verdict;
+- not tested: that a reload leaves tiles, bake and store alone (LOOK-014 scope; the reload step takes no world; spec-guardian checks it), and a reload that changes the atmosphere flag in a window (the decision is `atmosphere_fit`, tested at tier A);
 - the goldens of every view are unchanged: no golden candidate.
 
 #### Scenario: The watcher

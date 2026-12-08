@@ -21,8 +21,8 @@ use planet_frame::pathlog::PathLog;
 use planet_frame::pick::PickLimits;
 use planet_frame::scenes::{build_script_at, DrawnSet, StreamScene, SITE_LAT_DEG, SITE_LON_DEG};
 use planet_frame::viewer::{
-    lit_warm_plan, mode_label, smoke_verdict, view_coverage, viewer_lit_plan, Command, ExposureReading, FrameStats, Held, Readiness,
-    SmokeCounts, TitleInfo, ViewCoverage, ViewerState, KEYS_HELP,
+    lit_warm_plan, mode_label, view_coverage, viewer_lit_plan, Command, ExposureReading, FrameStats, Held, Readiness, SmokeCounts,
+    TitleInfo, ViewCoverage, ViewerState, KEYS_HELP,
 };
 use planet_frame::water::{empty_water_plan, plan_water, WaterRequest, WaterTileCache, WaterView};
 use planet_frame::{Camera, ControllerParams, LodParams, TerrainRequest, TerrainView};
@@ -295,10 +295,10 @@ struct Config {
     water_level_m: f64,
     draw: Option<planet_render::DrawMode>,
     upload: Option<planet_render::UploadMode>,
-    /// The body's look (`--look`, the file beside `--world`, else the Earth defaults): the sun, units, exposure range and atmosphere of
-    /// the lit path (VIEW-007).
+    /// The body's look at the start (`--look`, the file beside `--world`, else the Earth defaults): the sun, units, exposure range and
+    /// atmosphere of the lit path (VIEW-007); the running window's is `Running::look` (LOOK-014).
     look: LookParams,
-    /// Whether the lit path draws the atmosphere (the look's atmosphere fits the body); the lit path starts on, the debug path with L.
+    /// Whether the lit path draws the atmosphere at the start (the look's atmosphere fits the body); the lit path starts on, the debug path with L.
     atmosphere: bool,
     /// The watcher of the look file (LOOK-014): `--look F`, else the file beside `--world`; none for a run without either.
     look_watch: Option<crate::lookload::LookWatcher>,
@@ -315,6 +315,8 @@ struct LookReloads {
     count: u64,
     /// Files the watcher refused (a bad file, or one that could not be read).
     refused: u64,
+    /// Reloads that changed the atmosphere flag.
+    flag_changes: u64,
     /// The modification time of the file of a reload whose frame is not presented yet.
     pending: Option<Option<std::time::SystemTime>>,
     /// The worst time from a file's modification time to the end of the frame that presented its look.
@@ -840,9 +842,10 @@ impl App<'_> {
         let text = match found {
             crate::lookload::Reload::Loaded { set, modified } => {
                 let look = set.params(planet_world_def::BodyId::PLANET);
-                let note = viewer_lit_plan(&look, self.cfg.radius_m, 0.0, true, true).err();
+                let note = crate::lookload::atmosphere_fit(&look, self.cfg.radius_m);
                 let atmosphere = note.is_none();
                 let flag_changed = atmosphere != st.atmosphere;
+                st.look_reloads.flag_changes += u64::from(flag_changed);
                 st.look = look;
                 st.atmosphere = atmosphere;
                 st.viewer.reset_exposure();
@@ -1504,8 +1507,8 @@ impl App<'_> {
             match presented {
                 Presented::Yes => {
                     st.presented += 1;
-                    // The frame that presented a reloaded look: the time from the file modification to here (LOOK-014).
-                    if let Some(modified) = st.look_reloads.pending.take() {
+                    // The first lit frame presented with a reloaded look: the time from the file modification to here (LOOK-014).
+                    if let Some(modified) = if drew_lit { st.look_reloads.pending.take() } else { None } {
                         st.look_reloads.count += 1;
                         if let Some(ms) =
                             modified.and_then(|m| std::time::SystemTime::now().duration_since(m).ok()).map(|d| d.as_secs_f64() * 1e3)
@@ -1529,12 +1532,15 @@ impl App<'_> {
                 // The editing script starts once the camera rests, so the run waits for it (at most until the give-up frame).
                 let editing_done = !cfg.edit || st.edit.as_ref().is_none_or(|e| e.smoke_finished()) || st.frames >= SMOKE_GIVE_UP;
                 let gate_done = st.gate.as_ref().is_none_or(|g| g.finished(st.frames, now_ms));
-                // A scripted look edit is waited for until its reload is presented (LOOK-014).
-                let editing_done = editing_done
-                    && (st.look_reloads.count > 0
-                        || st.look_reloads.refused > 0
-                        || std::env::var_os(SMOKE_LOOK_EDIT_ENV).is_none()
-                        || st.frames >= SMOKE_GIVE_UP);
+                // A scripted look edit is waited for until its reload is presented or its refusal is seen; none by the give-up frame fails (LOOK-014).
+                let look_edit_wanted = std::env::var_os(SMOKE_LOOK_EDIT_ENV).is_some();
+                let look_edit_seen = st.look_reloads.count > 0 || st.look_reloads.refused > 0;
+                if look_edit_wanted && !look_edit_seen && st.frames >= SMOKE_GIVE_UP {
+                    return Err(format!(
+                        "smoke: the scripted look edit ({SMOKE_LOOK_EDIT_ENV}) was neither reloaded nor refused in {SMOKE_GIVE_UP} frames"
+                    ));
+                }
+                let editing_done = editing_done && (look_edit_seen || !look_edit_wanted);
                 if st.gate.is_some() && st.frames > GATE_GIVE_UP {
                     return Err(format!(
                         "gate: the run did not finish in {GATE_GIVE_UP} frames (edit script done at {:?})",
@@ -1545,7 +1551,9 @@ impl App<'_> {
                     // The verdict is on counts: lit frames with the atmosphere drawn and presented, the debug path too, an exposure
                     // reading, and the renderer's own account that the passes ran. No wall-clock (VIEW-005).
                     crate::stall::phase_mark("last frame");
-                    smoke_verdict(&st.counts, cfg.atmosphere)?;
+                    // A reload that changed the atmosphere flag leaves lit frames with and without it: those clauses are skipped (LOOK-014).
+                    let atmosphere_wanted = if st.look_reloads.flag_changes > 0 { None } else { Some(cfg.atmosphere) };
+                    planet_frame::viewer::smoke_verdict_with(&st.counts, atmosphere_wanted)?;
                     if cfg.edit {
                         if let Some(e) = st.edit.as_ref() {
                             e.smoke_verdict()?;
@@ -2489,7 +2497,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     // The watcher takes its stamp first, so an edit between the stamp and the load is read at the first poll (LOOK-014).
     let look_watch = crate::lookload::LookWatcher::for_options(o);
     let look = crate::lookload::load(o)?.params(planet_world_def::BodyId::PLANET);
-    let atmosphere_note = viewer_lit_plan(&look, radius_m, 0.0, true, true).err();
+    let atmosphere_note = crate::lookload::atmosphere_fit(&look, radius_m);
     let atmosphere = atmosphere_note.is_none();
     let cfg = Config {
         size,

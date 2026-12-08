@@ -87,6 +87,12 @@ pub fn load(o: &Options) -> Result<LookSet, String> {
     Ok(LookSet::defaults())
 }
 
+/// Why the lit path cannot have the atmosphere with this look on a body of this radius, or `None` when it can: the one decision the start
+/// and every look reload take (LOOK-014, VIEW-007).
+pub fn atmosphere_fit(look: &LookParams, radius_m: f64) -> Option<String> {
+    planet_frame::viewer::viewer_lit_plan(look, radius_m, 0.0, true, true).err()
+}
+
 /// The frame-clock period of the watcher's stat (LOOK-014).
 pub const LOOK_POLL_MS: u64 = 250;
 
@@ -398,6 +404,41 @@ mod tests {
         std::fs::write(&f, LOOK.replace("50000.0", "90000.0")).unwrap();
         match w.poll(1250) {
             Some(Reload::Loaded { set, .. }) => assert_eq!(set.params(BodyId(0)).units.solar_illuminance_lux, 90_000.0),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // spec: LOOK-014, TEST-222
+    #[test]
+    fn the_atmosphere_decision_is_the_plan_builders_for_an_earth_and_for_a_small_body() {
+        let look = LookParams::default();
+        assert_eq!(atmosphere_fit(&look, 6_371_000.0), None);
+        let why = atmosphere_fit(&look, 60_000.0).expect("the atmosphere top is above a body of 60 km");
+        assert!(!why.is_empty());
+    }
+
+    // spec: LOOK-014, TEST-222
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_cannot_be_read_answers_once_and_is_read_again_at_every_poll_until_it_can() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = scratch("watch-locked");
+        let f = d.join("a.look.toml");
+        std::fs::write(&f, LOOK).unwrap();
+        let mut w = watcher_of(&f);
+        std::fs::write(&f, LOOK.replace("50000.0", "60000.0")).unwrap();
+        // An editor saving the file holds it exclusively (share mode 0): a read is refused by the system.
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
+        match w.poll(250) {
+            Some(Reload::Refused(e)) => assert!(e.contains("reading look file") && e.contains("a.look.toml"), "{e}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(w.poll(500), None, "the same read error is not shown twice");
+        assert_eq!(w.poll(750), None);
+        assert!(w.counts().reads >= 3, "the file is read again at every poll: {:?}", w.counts());
+        drop(lock);
+        match w.poll(1000) {
+            Some(Reload::Loaded { set, .. }) => assert_eq!(set.params(BodyId(0)).units.solar_illuminance_lux, 60_000.0),
             other => panic!("{other:?}"),
         }
     }

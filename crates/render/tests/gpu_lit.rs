@@ -214,11 +214,12 @@ fn the_adaptive_exposure_of_a_terrain_frame_follows_the_cpu_reference_from_its_s
 // spec: LOOK-014, TEST-222
 #[test]
 fn a_frame_drawn_after_a_look_reload_equals_the_frame_of_a_fresh_start() {
+    use planet_frame::look::atmosphere::Atmosphere;
     use planet_frame::look::file::LookParams;
     use planet_frame::viewer::viewer_lit_plan;
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
     let base = plan(6);
-    // Two looks that differ in the sun, the scene unit, the exposure range and a ground albedo.
+    // Two looks that differ in the sun, the scene unit, the exposure range, a ground albedo and the atmosphere's phase.
     let a = LookParams::default();
     let mut b = LookParams::default();
     b.units.solar_illuminance_lux = 60_000.0;
@@ -226,27 +227,38 @@ fn a_frame_drawn_after_a_look_reload_equals_the_frame_of_a_fresh_start() {
     b.exposure.max_ev100 = 16.0;
     b.sun.direction = [0.0, 0.6, 0.8];
     b.albedo.rock = [0.45, 0.30, 0.20];
-    let frame = |look: &LookParams, reset: bool| lit(base.clone(), viewer_lit_plan(look, R, 0.016, reset, false).unwrap());
-    let drawn = |r: &TerrainRenderer| {
-        let l = r.lit_path().unwrap();
-        (r.read_color(&ctx).rgba, l.read_hdr(&ctx), l.read_exposure(&ctx))
-    };
-    // The window that ran on look A for several frames (the exposure adapted to it), then read look B: the reload's frame snaps the exposure.
-    let mut running = renderer(&ctx, &[&base], true);
-    for i in 0..4 {
-        running.render(&ctx, &frame(&a, i == 0), false).unwrap();
+    b.atmosphere.mie_g = 0.6;
+    // The window draws with the atmosphere (its default) or without (a body it does not fit): both are reloaded.
+    for atmosphere in [false, true] {
+        let frame = |look: &LookParams, reset: bool| lit(base.clone(), viewer_lit_plan(look, R, 0.016, reset, atmosphere).unwrap());
+        let drawn = |r: &TerrainRenderer| {
+            let l = r.lit_path().unwrap();
+            (r.read_color(&ctx).rgba, l.read_hdr(&ctx), l.read_exposure(&ctx))
+        };
+        let make = || {
+            let mut r = renderer(&ctx, &[&base], true);
+            if atmosphere {
+                r.enable_atmosphere(&ctx, &Atmosphere::earth(R));
+            }
+            r
+        };
+        // The window that ran on look A for several frames (the exposure adapted to it), then read look B: the reload's frame snaps the exposure.
+        let mut running = make();
+        for i in 0..4 {
+            running.render(&ctx, &frame(&a, i == 0), false).unwrap();
+        }
+        let on_a = drawn(&running);
+        running.render(&ctx, &frame(&b, true), false).unwrap();
+        let reloaded = drawn(&running);
+        // A window started on look B.
+        let mut fresh = make();
+        fresh.render(&ctx, &frame(&b, true), false).unwrap();
+        let started = drawn(&fresh);
+        assert!(on_a.0 != started.0, "atmosphere {atmosphere}: the two looks draw different pictures");
+        assert!(reloaded.0 == started.0, "atmosphere {atmosphere}: the reloaded frame's 8-bit picture differs from a fresh start's");
+        assert!(reloaded.1 == started.1, "atmosphere {atmosphere}: the reloaded frame's scene colours differ from a fresh start's");
+        assert_eq!(reloaded.2, started.2, "atmosphere {atmosphere}: the exposure the reload snapped to differs from a fresh start's");
     }
-    let on_a = drawn(&running);
-    running.render(&ctx, &frame(&b, true), false).unwrap();
-    let reloaded = drawn(&running);
-    // A window started on look B.
-    let mut fresh = renderer(&ctx, &[&base], true);
-    fresh.render(&ctx, &frame(&b, true), false).unwrap();
-    let started = drawn(&fresh);
-    assert!(on_a.0 != started.0, "the two looks draw different pictures");
-    assert!(reloaded.0 == started.0, "the reloaded frame's 8-bit picture differs from a fresh start's");
-    assert!(reloaded.1 == started.1, "the reloaded frame's scene colours differ from a fresh start's");
-    assert_eq!(reloaded.2, started.2, "the exposure the reload snapped to differs from a fresh start's");
 }
 
 // spec: REND-020
