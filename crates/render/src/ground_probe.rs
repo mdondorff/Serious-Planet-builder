@@ -52,7 +52,7 @@ fn probe_endpoint(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(1)
 fn probe_climate(@builtin(global_invocation_id) id: vec3<u32>) {
-    // the record: a the tile coordinates and the fragment's height above the water level (the globals are zero: the water level is 0)
+    // the record: a the tile coordinates and the fragment's height above the datum (the globals' water level extra.x is the caller's: it must not move the temperature)
     let p = w_probes[id.x];
     var f = probe_in(p.a.xy);
     f.height = p.a.z;
@@ -209,8 +209,8 @@ pub fn probe_tile_reads(ctx: &GpuContext, drivers: &[u32; TEXELS], channels: &[u
 }
 
 /// Evaluate the shader's `tile_climate` (GEN-220) over a slot whose climate block holds `words` (GEN-021: the temperature f16 low, the precipitation f16 high), at each `(u, v, height above the
-/// water level in metres)` of `cases`: `(temperature, precipitation)` of each.
-pub fn probe_tile_climate(ctx: &GpuContext, words: &[u32; TEXELS], cases: &[[f32; 3]]) -> Vec<[f32; 2]> {
+/// datum in metres)` of `cases`, with the water level `water_level_m` in the globals: `(temperature, precipitation)` of each.
+pub fn probe_tile_climate(ctx: &GpuContext, words: &[u32; TEXELS], water_level_m: f32, cases: &[[f32; 3]]) -> Vec<[f32; 2]> {
     let mut block = vec![0u32; (SLOT_TEXEL_OFFSET / 4) as usize];
     let c0 = (SLOT_CLIMATE_OFFSET / 4) as usize;
     block[c0..c0 + TEXELS].copy_from_slice(words);
@@ -219,7 +219,9 @@ pub fn probe_tile_climate(ctx: &GpuContext, words: &[u32; TEXELS], cases: &[[f32
         records.extend([c[0], c[1], c[2], 0.0]);
         records.resize(records.len() + RECORD - 4, 0.0);
     }
-    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    // The water level W sits in extra.x (byte 96, after the view-projection, range and mode): the climate's lapse starts at the datum, so W must not move the temperature.
+    let mut globals = vec![0u8; GLOBALS_BYTES as usize];
+    globals[96..100].copy_from_slice(&water_level_m.to_le_bytes());
     run(ctx, "probe_climate", &globals, &block, &records, cases.len()).into_iter().map(|r| [r[0][0], r[0][1]]).collect()
 }
 

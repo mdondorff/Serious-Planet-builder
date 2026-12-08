@@ -51,7 +51,15 @@ fn twin(words: &[u32; 81], u: f64, v: f64, h: f64) -> (f64, f64) {
 
 fn check(label: &str, words: &[u32; 81], cases: &[[f32; 3]], exact_precipitation: bool) {
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
-    let got = probe_tile_climate(&ctx, words, cases);
+    // The lapse starts at the datum: the water level in the globals (0, a raised sea, a sunken one) moves no temperature.
+    for water_level_m in [0.0f32, 200.0, -150.0] {
+        check_at(&ctx, label, words, water_level_m, cases, exact_precipitation);
+    }
+}
+
+fn check_at(ctx: &GpuContext, label: &str, words: &[u32; 81], water_level_m: f32, cases: &[[f32; 3]], exact_precipitation: bool) {
+    let label = &format!("{label} (water level {water_level_m} m)");
+    let got = probe_tile_climate(ctx, words, water_level_m, cases);
     assert_eq!(got.len(), cases.len());
     let (mut worst_t, mut worst_p) = (0.0f64, 0.0f64);
     for (c, g) in cases.iter().zip(&got) {

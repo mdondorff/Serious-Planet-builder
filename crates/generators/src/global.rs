@@ -435,6 +435,7 @@ pub fn climate_from_elevation(seed: u64, d: Vec3, elevation: f64, interior: f64)
 
 /// The climate's lapse rate in degrees C per kilometre of height above the datum, the reference surface where the bake's sea level is 0 (GEN-220): [`temperature_c`], the CPU query of a tile's climate (`ClimateTexture::sample_at`) and
 /// the terrain shader (its copy is formed from this constant, CON-28) all use this one number.
+/// 6.5 is the Earth value (the standard atmosphere's environmental lapse rate), the one this generator always used; it is not a world-definition parameter yet (ADR 0108).
 pub const LAPSE_C_PER_KM: f64 = 6.5;
 
 /// The fall of the temperature at `height_m` above the datum, in degrees C (zero at and below it): `LAPSE_C_PER_KM * max(height_m, 0) / 1000`.
