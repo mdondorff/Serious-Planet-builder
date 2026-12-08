@@ -455,7 +455,8 @@ fn climate_texel(base: u32, idx: i32) -> vec2<f32> {
 
 // The climate at a fragment of a compact tile (presentation data): the bilinear interpolation of the tile's 9 x 9 texture at the
 // fragment's tile coordinates (`aux`, interpolated from the vertices). The f16 decode is exact. The texture holds the temperature at
-// sea level T0 (GEN-220): the fragment takes the lapse of its own height above the water level off it, `LAPSE_C_PER_M * max(h, 0)`.
+// sea level T0 (GEN-220): the fragment takes the lapse of its own height above the datum off it, `LAPSE_C_PER_M * max(h, 0)`. The datum is the reference
+// surface the bake's sea level is 0 on, not the water level W (extra.x): the climate does not move with the water level.
 fn tile_climate(in: VsOut) -> vec2<f32> {
     let tref = tile_refs[in.node_index];
     let base = tref.x;
@@ -471,7 +472,7 @@ fn tile_climate(in: VsOut) -> vec2<f32> {
     let c01 = climate_texel(base, i00 + 9);
     let c11 = climate_texel(base, i00 + 10);
     let c = mix(mix(c00, c10, wx), mix(c01, c11, wx), wy);
-    return vec2<f32>(c.x - LAPSE_C_PER_M * max(in.height - g.extra.x, 0.0), c.y);
+    return vec2<f32>(c.x - LAPSE_C_PER_M * max(in.height, 0.0), c.y);
 }
 
 // The drivers at a fragment of a compact tile (presentation data): the bilinear interpolation of the tile's 9 x 9 driver block at the fragment's tile

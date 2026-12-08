@@ -51,8 +51,9 @@ fn the_height_lens_puts_sea_at_the_cold_end_and_land_by_height() {
             // GEN-220: the block holds the lens colour plus the lapse of the run's height at the texel, so the fragment's lapse (at the same height) returns the colour.
             let d = tile(face, 0, 0, 0).sample_direction(&TangentWarp, 8, (k % 9) as u32, (k / 9) as u32);
             let v = v - planet_generators::global::lapse_c(f64::from(m.z(m.lattice().cell_at(d)))) as f32;
-            assert!((-30.0..=40.0 + 0.02).contains(&v), "{v} is inside the temperature view's range");
-            if v < -29.98 {
+            // (the f16 half-step of the stored value, at most 0.031 up to 128 degrees, is the slack at both ends)
+            assert!((-30.0 - 0.04..=40.0 + 0.04).contains(&v), "{v} is inside the temperature view's range");
+            if v < -29.9 {
                 sea += 1;
             } else {
                 land.push(v);

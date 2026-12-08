@@ -169,7 +169,7 @@ impl ClimateTexture {
         (mix(mix(t00.0, t10.0, wx), mix(t01.0, t11.0, wx), wy), mix(mix(t00.1, t10.1, wx), mix(t01.1, t11.1, wx), wy))
     }
 
-    /// The climate at tile coordinates `(u, v)` for a point `height_m` above the water level (GEN-220): the temperature is the block's T0 at `(u, v)` less the lapse of that height
+    /// The climate at tile coordinates `(u, v)` for a point `height_m` above the datum (GEN-220): the temperature is the block's T0 at `(u, v)` less the lapse of that height
     /// ([`lapse_c`], one constant with the terrain shader's), the precipitation is [`sample`](ClimateTexture::sample)'s. What the fragment stage computes with its own height.
     pub fn sample_at(&self, u: f32, v: f32, height_m: f64) -> (f32, f32) {
         let (t0, p) = self.sample(u, v);
@@ -269,9 +269,10 @@ pub fn analytic_climate(seed: u64, map: &dyn FaceMapping, id: TileId) -> Climate
     ClimateTexture::from_f32(&t, &p)
 }
 
-/// A lattice source whose samples carry the temperature at sea level T0 (GEN-220) in place of the bake's: the bake made its temperature with its own elevation `e` (before the body's relief scale),
-/// so each sample is converted to `T + lapse_c(e)`, `e` taken back from the source's elevation with [`LatticeSource::relief_scale`]. Every other channel and every hint is the source's, so the reader
-/// (the integer position, the face-edge symmetry, the gathered batch of GEN-020) is untouched.
+/// A lattice source whose samples carry the temperature at sea level T0 (GEN-220) in place of the bake's: the bake made its temperature with its own elevation `e`, so each sample is converted to
+/// `T + lapse_c(e)` with the elevation the source gives, the body's relief scale included. The mesh is built from the same scaled elevations, so the fragment's lapse at the mesh height gives back the bake's own
+/// temperature and a relief scale moves no climate (GEN-033: the climate is the bake's own). Every other channel and every hint is the source's, so the reader (the integer position, the face-edge symmetry, the
+/// gathered batch of GEN-020) is untouched.
 pub struct SeaLevelLattice<'a>(pub &'a dyn LatticeSource);
 
 impl LatticeSource for SeaLevelLattice<'_> {
@@ -280,9 +281,7 @@ impl LatticeSource for SeaLevelLattice<'_> {
     }
     fn at(&self, face: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
         let mut s = self.0.at(face, i, j)?;
-        let scale = self.0.relief_scale();
-        let e = if scale == 1.0 { f64::from(s.elevation_m) } else { f64::from(s.elevation_m) / scale };
-        s.temperature_c = (f64::from(s.temperature_c) + lapse_c(e)) as f32;
+        s.temperature_c = (f64::from(s.temperature_c) + lapse_c(f64::from(s.elevation_m))) as f32;
         Ok(s)
     }
     fn block_cells(&self) -> u32 {

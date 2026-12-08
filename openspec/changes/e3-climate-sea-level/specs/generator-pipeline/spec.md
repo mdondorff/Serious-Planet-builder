@@ -42,15 +42,15 @@ Source: ADR 0039 point 2, ADR 0027, ADR 0035, ADR 0033, CON-07, CON-14, CON-05, 
 ## ADDED Requirements
 
 ### Requirement: GEN-220 The climate block stores the temperature at sea level and the fragment applies the lapse with its own height
-The climate block's temperature SHALL be the temperature at sea level T0, and the temperature at a point at height `h` metres above the water level SHALL be `T0 - LAPSE_C_PER_KM * max(h, 0) / 1000` with the climate's own lapse rate (`global::LAPSE_C_PER_KM`, 6.5 K per km): the fragment and the CPU query (`ClimateTexture::sample_at`) apply it with the same constant (CON-28), the shader's copy of the constant formed from the Rust one.
+The climate block's temperature SHALL be the temperature at sea level T0, and the temperature at a point at height `h` metres above the datum (the reference surface where the bake's sea level is 0, not the water level W) SHALL be `T0 - LAPSE_C_PER_KM * max(h, 0) / 1000` with the climate's own lapse rate (`global::LAPSE_C_PER_KM`, 6.5 K per km): the fragment and the CPU query (`ClimateTexture::sample_at`) apply it with the same constant (CON-28), the shader's copy of the constant formed from the Rust one.
 
 Verify: A, B
 Status: active
 Source: Lead 2026-12-08 (S-GroundTex-2 E3, order #217), D3 condition 3 (owner via Carbon, 2026-12-08), SPIKE-156, GEN-021, CON-28, CON-14
 Detail:
 - T0 has no height term: a field without a bake takes it from its seed and the texel's direction (`temperature_c(seed, d, 0)`), so it does not depend on the field's heights; the precipitation is as before;
-- a bake's lattice temperature was made with the bake's own elevation `e` (before the body's relief scale): the reader's source converts each lattice sample to `T + LAPSE_C_PER_KM * max(e, 0) / 1000` before the integer reader reads it, so the block is the reader's value of T0 (interpolated in the lattice's own cells like every channel);
-- the stored value is the f16 rounding of T0 (GEN-021's declared quantisation); the shader's decode is exact and its lapse is one f32 product, so the shader's temperature is within 0.01 K of the twin's (`sample_at` in f64 over the stored words) from 100 m below the water level to 9,000 m;
+- a bake's lattice temperature was made with the bake's own elevation `e` (as the source gives it, the body's relief scale included, so the fragment's lapse at the scaled mesh height gives back the bake's own temperature, GEN-033): the reader's source converts each lattice sample to `T + LAPSE_C_PER_KM * max(e, 0) / 1000` before the integer reader reads it, so the block is the reader's value of T0 (interpolated in the lattice's own cells like every channel);
+- the stored value is the f16 rounding of T0 (GEN-021's declared quantisation); the shader's decode is exact and its lapse is one f32 product, so the shader's temperature is within 0.01 K of the twin's (`sample_at` in f64 over the stored words) from 100 m below the datum to 9,000 m;
 - `CLIMATE_VERSION` 2 and `HEIGHT_CLIMATE_VERSION` 2: the version words change, so every mesh key changes; the committed known answers of the climate content hashes are re-recorded;
 - bound (S-GroundTex-2 E3): the iso-line of a temperature moves by less than 5 m from one level of the plan to the next on the knee fixture (a coast from which the ground rises 1 : 1 to 300 m, so its height crosses 100 to 300 m over 200 m of ground); the construction before this change moves it by up to 1,400 m, which the test shows. The block's f16 step (GEN-021) limits the bound to steep lapses: on the gentle `lod-step` ramp (0.4 K a km) the same rounding moves an iso-line by up to 8 m per pair, which is the block's declared quantisation;
 - the coupled lens (VIEW-053) stores its lens colour plus the lapse of the lens's own height, so the fragment's lapse returns the lens value to within the sub-cell difference of the two heights.
@@ -60,8 +60,8 @@ Detail:
 - **THEN** the temperature texels are equal, and over a bake they are the reader's value of the lattice's temperature plus the lapse of its elevation
 
 #### Scenario: The lapse is applied with the fragment's height
-- **WHEN** the temperature is taken at heights below the water level, at it and 1,000 and 9,000 m above it
-- **THEN** it is T0 below and at the water level, and T0 less 6.5 and 58.5 K above it, on the CPU and in the shader to 0.01 K
+- **WHEN** the temperature is taken at heights below the datum, at it and 1,000 and 9,000 m above it
+- **THEN** it is T0 below and at the datum, and T0 less 6.5 and 58.5 K above it, on the CPU and in the shader to 0.01 K
 
 #### Scenario: The iso-line over the levels
 - **WHEN** the iso-line of several temperatures is found on the knee fixture from the tiles of consecutive levels, 8 to 17

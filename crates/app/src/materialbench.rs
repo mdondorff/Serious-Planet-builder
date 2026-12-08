@@ -1077,7 +1077,7 @@ sun_declination_deg = 0.0
     // spec: GEN-220, TEST-220
     #[test]
     fn the_iso_lines_of_the_temperature_stay_within_five_metres_from_level_to_level_on_the_knee_fixture() {
-        // Declared before the numbers (GEN-220; S-GroundTex-2 E3): on the knee fixture (the ground rising 1 : 1 from the water level to 300 m, so its height crosses 100 to 300 m over 200 m of ground), the iso-line of a
+        // Declared before the numbers (GEN-220; S-GroundTex-2 E3): on the knee fixture (the ground rising 1 : 1 from the datum to 300 m, so its height crosses 100 to 300 m over 200 m of ground), the iso-line of a
         // temperature found from the tiles of a level moves by less than BOUND_M from the one found from the next level, for every level pair from 8 to 17; the construction before the change (the block made with the
         // field's heights) moves by more than OLD_AT_LEAST_M at least once, so the bound is not vacuous. The block's f16 temperatures step by at most 0.0156 K (GEN-021): on this slope (6.5 K a km) that is 2.4 m of
         // ground, two levels' roundings 4.8 m at the worst: the bound holds where the lapse is steep, and could not on a gentle slope (the `lod-step` ramp's 0.4 K a km, where the same rounding moves an iso-line by up to 8 m), which is the quantisation of the block, not the knee.

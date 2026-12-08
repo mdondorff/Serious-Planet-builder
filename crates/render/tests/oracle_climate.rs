@@ -1,5 +1,5 @@
 //! Tier B: the terrain shader's `tile_climate` runs from a compute entry of the product module (GEN-220, TEST-220) against its f64 twin: the bilinear read of the tile's 9 x 9 block of sea-level
-//! temperatures T0 and precipitations, less the lapse of the fragment's own height above the water level (`global::lapse_c`). Class: presentation data (ADR 0035).
+//! temperatures T0 and precipitations, less the lapse of the fragment's own height above the datum (`global::lapse_c`; the water level does not enter). Class: presentation data (ADR 0035).
 //!
 //! Declared bounds (set before the cases; CON-31: a failure is a finding, never a looser bound):
 //! - the temperature: |GPU - twin| <= 0.01 K. The f16 decode is exact; the bilinear mix is f32 over values of at most 100 (two mixes of three roundings, about 1e-5 at worst); the lapse is one f32 product

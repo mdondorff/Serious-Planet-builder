@@ -99,9 +99,17 @@ impl LatticeSource for FixtureLattice {
         let coarse_res = self.coarse.res();
         let (ci1, cj1) = ((ci + 1).min(coarse_res), (cj + 1).min(coarse_res));
         let mut s = self.coarse.at(face, ci, cj)?;
-        if let Some(z) = self.exact(face, i, j) {
+        // The coarse node's temperature was made with the coarse node's elevation. The sea-level conversion of the climate (GEN-220) adds the lapse of the elevation it reads, which here is the finer one, so the
+        // temperature carries the difference: the converted value is the coarse node's temperature at sea level, constant inside the coarse cell like the other channels.
+        let (coarse_e, coarse_t) = (f64::from(s.elevation_m), f64::from(s.temperature_c));
+        let with_elevation = |mut s: GlobalSample, z: f32| {
             s.elevation_m = z;
-            return Ok(s);
+            s.temperature_c =
+                (coarse_t + planet_generators::global::lapse_c(coarse_e) - planet_generators::global::lapse_c(f64::from(z))) as f32;
+            s
+        };
+        if let Some(z) = self.exact(face, i, j) {
+            return Ok(with_elevation(s, z));
         }
         if fi != 0.0 || fj != 0.0 {
             let (a, b, c, d) = (
@@ -110,7 +118,7 @@ impl LatticeSource for FixtureLattice {
                 f64::from(self.coarse.at(face, ci, cj1)?.elevation_m),
                 f64::from(self.coarse.at(face, ci1, cj1)?.elevation_m),
             );
-            s.elevation_m = (a * (1.0 - fi) * (1.0 - fj) + b * fi * (1.0 - fj) + c * (1.0 - fi) * fj + d * fi * fj) as f32;
+            return Ok(with_elevation(s, (a * (1.0 - fi) * (1.0 - fj) + b * fi * (1.0 - fj) + c * (1.0 - fi) * fj + d * fi * fj) as f32));
         }
         Ok(s)
     }
@@ -191,6 +199,22 @@ mod tests {
         // The other channels are the coarse lattice's; a node past the lattice or on a face the coarse lattice lacks is an error.
         assert_eq!(l.at(Face(2), 3, 5).unwrap().precipitation_mm, 500.0);
         assert!(l.at(Face(2), 65, 0).is_err() && l.at(Face(3), 0, 0).is_err());
+    }
+
+    // spec: GEN-220
+    #[test]
+    fn the_sea_level_temperature_of_the_fixture_is_the_coarse_nodes_inside_its_cell_whatever_the_exact_elevation() {
+        use planet_generators::climate::SeaLevelLattice;
+        use planet_generators::global::lapse_c;
+        let l = lattice(1);
+        let sea = SeaLevelLattice(&l);
+        // Inside the rectangle (exact elevations that differ from the coarse node's) and outside it (the bilinear elevation): T0 is the coarse node's temperature (5 C) plus the lapse of the coarse node's own elevation.
+        for (i, j) in [(16, 24), (25, 29), (20, 27), (26, 24), (3, 5), (61, 2), (40, 56)] {
+            let coarse_e = f64::from(10 * (i / 8) + 100 * (j / 8));
+            let want = 5.0 + lapse_c(coarse_e);
+            let got = f64::from(sea.at(Face(2), i, j).unwrap().temperature_c);
+            assert!((got - want).abs() < 1e-4, "node ({i}, {j}): T0 {got} against {want}");
+        }
     }
 
     // spec: GEN-177

@@ -433,11 +433,11 @@ pub fn climate_from_elevation(seed: u64, d: Vec3, elevation: f64, interior: f64)
     (temperature as f32, precipitation as f32)
 }
 
-/// The climate's lapse rate in degrees C per kilometre of height above the water level (GEN-220): [`temperature_c`], the CPU query of a tile's climate (`ClimateTexture::sample_at`) and
+/// The climate's lapse rate in degrees C per kilometre of height above the datum, the reference surface where the bake's sea level is 0 (GEN-220): [`temperature_c`], the CPU query of a tile's climate (`ClimateTexture::sample_at`) and
 /// the terrain shader (its copy is formed from this constant, CON-28) all use this one number.
 pub const LAPSE_C_PER_KM: f64 = 6.5;
 
-/// The fall of the temperature at `height_m` above the water level, in degrees C (zero at and below it): `LAPSE_C_PER_KM * max(height_m, 0) / 1000`.
+/// The fall of the temperature at `height_m` above the datum, in degrees C (zero at and below it): `LAPSE_C_PER_KM * max(height_m, 0) / 1000`.
 pub fn lapse_c(height_m: f64) -> f64 {
     LAPSE_C_PER_KM * (height_m.max(0.0) / 1000.0)
 }
@@ -1283,19 +1283,12 @@ impl LatticeSource for Gather {
 /// The samples (or the errors) of the cells a batch needs, fetched once from the real source in block order.
 struct CellTable {
     res: u32,
-    /// The source's [`LatticeSource::relief_scale`].
-    scale: f64,
     cells: Vec<(u64, Result<GlobalSample, ReadError>)>,
 }
 
 impl LatticeSource for CellTable {
     fn res(&self) -> u32 {
         self.res
-    }
-    // The table holds the source's samples as the source gave them (scaled elevations included), so it names the source's scale: a reader that undoes the scale (the climate's sea-level
-    // conversion, GEN-220) gets the bake's own elevation from a table as from the source.
-    fn relief_scale(&self) -> f64 {
-        self.scale
     }
     fn at(&self, face: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
         let key = cell_key(face.0, i, j);
@@ -1522,7 +1515,7 @@ pub fn eval_gathered_with<R>(
         cells.push(read_cell(src, face, k));
     }
     cells.sort_unstable_by_key(|c| c.0);
-    let table = CellTable { res: src.res(), scale: src.relief_scale(), cells };
+    let table = CellTable { res: src.res(), cells };
     for (k, &d) in dirs.iter().enumerate() {
         if k % 64 == 0 && stop() {
             break;
@@ -1561,7 +1554,7 @@ fn eval_gathered_from(
         cells.push(read_cell(src, face, k));
     }
     cells.sort_unstable_by_key(|c| c.0);
-    let table = CellTable { res: src.res(), scale: src.relief_scale(), cells };
+    let table = CellTable { res: src.res(), cells };
     for (k, &d) in dirs.iter().enumerate() {
         if k % 64 == 0 && stop() {
             break;
@@ -1635,7 +1628,7 @@ pub fn eval_gathered_threads(
     }
     let mut cells: Vec<_> = parts.into_iter().flatten().collect();
     cells.sort_unstable_by_key(|c| c.0);
-    let table = CellTable { res: src.res(), scale: src.relief_scale(), cells };
+    let table = CellTable { res: src.res(), cells };
     crate::height::eval_chunked(dirs, stop, par, &|d| eval(&table, d))
 }
 
@@ -1650,9 +1643,6 @@ impl LatticeSource for GatheredCells {
     fn at(&self, face: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
         self.0.at(face, i, j)
     }
-    fn relief_scale(&self) -> f64 {
-        self.0.scale
-    }
 }
 
 /// Gather the cells `reads` takes from `src`: `reads(g)` is run once against a recording source (its results are ignored), the
@@ -1666,7 +1656,7 @@ pub fn gather_cells(src: &dyn LatticeSource, reads: &dyn Fn(&dyn LatticeSource))
     let by_block = footprint_by_block(src, &[Vec3::new(0.0, 0.0, 0.0)], &|| false, &|g, _| reads(g), None, None)?;
     let mut cells: Vec<_> = by_block.iter().map(|&(face, _, k)| read_cell(src, face, k)).collect();
     cells.sort_unstable_by_key(|c| c.0);
-    Some(GatheredCells(CellTable { res: src.res(), scale: src.relief_scale(), cells }))
+    Some(GatheredCells(CellTable { res: src.res(), cells }))
 }
 
 /// A 64-bit hash of every bit of every channel of a grid, in face and row-major order, with the resolution and

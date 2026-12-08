@@ -118,7 +118,7 @@ fn a_bakes_lattice_temperature_converts_to_the_formula_at_sea_level() {
 
 // spec: GEN-220
 #[test]
-fn the_conversion_undoes_the_relief_scale_and_a_gathered_batch_reads_the_same_block() {
+fn a_relief_scale_moves_no_climate_and_a_gathered_batch_reads_the_same_block() {
     use planet_generators::climate::climate_tile_direct;
     use planet_generators::global::{LatticeSource, ScaledLattice};
     let g = bake(SEED, &TangentWarp, 64, 2).unwrap();
@@ -137,13 +137,30 @@ fn the_conversion_undoes_the_relief_scale_and_a_gathered_batch_reads_the_same_bl
         }
     }
     let blocky = Blocky(&grid);
-    // The bake's own temperature is kept by the scaled source and its elevation is the scaled one; the block holds T0 of the unscaled elevation, so it does not change with the scale.
-    let scaled = ScaledLattice::new(&blocky, 2.0);
+    // The bake's own temperature is kept by the scaled source and its elevation is the scaled one: the block holds the temperature at sea level that the scaled relief's lapse returns to the bake's own (GEN-033:
+    // the climate is the bake's own, so a relief scale moves no biome), at every lattice node and so in the field the renderer shows (the fragment's lapse at the scaled mesh height).
+    let scaled = ScaledLattice::new(&blocky, 2.5);
+    let sea = SeaLevelLattice(&scaled);
+    let mut land = 0usize;
+    for face in 0..6u8 {
+        for l in (0..=64u32).step_by(2) {
+            for k in (0..=64u32).step_by(2) {
+                let (raw, got) = (grid.at(Face(face), k, l).unwrap(), sea.at(Face(face), k, l).unwrap());
+                let shown = f64::from(got.temperature_c) - planet_generators::global::lapse_c(f64::from(got.elevation_m));
+                assert!(
+                    (shown - f64::from(raw.temperature_c)).abs() < 2e-5,
+                    "node ({face}, {k}, {l}): a relief scale moves the temperature from {} to {shown}",
+                    raw.temperature_c
+                );
+                land += usize::from(raw.elevation_m > 0.0);
+            }
+        }
+    }
+    assert!(land > 200, "the nodes include land ({land})");
     for t in [id(0, 3, 2, 3), id(2, 3, 5, 2), id(4, 6, 40, 20)] {
-        let plain = climate_tile_direct(&grid, t).unwrap();
-        assert_eq!(climate_tile_direct(&scaled, t).unwrap(), plain, "{t:?}: a relief scale of 2 changes the block");
-        assert_eq!(climate_tile(&scaled, t).unwrap(), plain, "{t:?}: the gathered read of a scaled source differs");
-        assert_eq!(climate_tile(&blocky, t).unwrap(), plain, "{t:?}: the gathered read differs");
+        let direct = climate_tile_direct(&scaled, t).unwrap();
+        assert_eq!(climate_tile(&scaled, t).unwrap(), direct, "{t:?}: the gathered read of a scaled source differs");
+        assert_eq!(climate_tile(&blocky, t).unwrap(), climate_tile_direct(&grid, t).unwrap(), "{t:?}: the gathered read differs");
     }
 }
 
@@ -394,14 +411,14 @@ fn the_climate_of_a_field_without_a_bake_is_the_formula_at_sea_level_over_its_ow
 fn the_block_of_a_field_without_a_bake_does_not_depend_on_its_altitude_and_the_query_applies_the_lapse() {
     let t = id(1, 6, 10, 20);
     let (low, high) = (Level(0.0).climate(&TangentWarp, t), Level(2_000.0).climate(&TangentWarp, t));
-    // GEN-220: the block is the temperature at sea level whatever the field's heights, a field below the water level included.
+    // GEN-220: the block is the temperature at sea level whatever the field's heights, a field below the datum included.
     assert_eq!(low, high, "the block holds T0: the field's altitude does not enter it");
     assert_eq!(Level(-500.0).climate(&TangentWarp, t), low);
-    // The query takes the lapse with the point's own height: 6.5 degrees per km over 2 km, none at or below the water level.
+    // The query takes the lapse with the point's own height: 6.5 degrees per km over 2 km, none at or below the datum.
     for (u, v) in [(0.0f32, 0.0f32), (0.3, 0.8), (1.0, 1.0)] {
         let (t0, p0) = low.sample(u, v);
         assert_eq!(low.sample_at(u, v, 0.0), (t0, p0));
-        assert_eq!(low.sample_at(u, v, -300.0), (t0, p0), "below the water level the lapse is zero");
+        assert_eq!(low.sample_at(u, v, -300.0), (t0, p0), "below the datum the lapse is zero");
         let (t2, p2) = low.sample_at(u, v, 2_000.0);
         assert!((t0 - t2 - 13.0).abs() < 1e-5, "({u}, {v}) cools by {} over 2 km, not 13 degrees", t0 - t2);
         assert_eq!(p0, p2, "the rain does not depend on the height");
