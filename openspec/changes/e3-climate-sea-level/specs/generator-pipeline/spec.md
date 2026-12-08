@@ -5,7 +5,7 @@ A tile SHALL carry its climate (ADR 0039 point 2): the temperature at sea level 
 
 Verify: A, C
 Status: active
-Source: ADR 0039 point 2, ADR 0027, ADR 0035, ADR 0033, CON-07, CON-14, CON-05, GEN-025, ADR 0062
+Source: ADR 0039 point 2, ADR 0027, ADR 0035, ADR 0033, CON-07, CON-14, CON-05, GEN-025, ADR 0062, GEN-220
 
 #### Scenario: f16 rounding
 - **WHEN** every finite f16 is decoded and re-encoded, and values at ties, at the largest finite value, at the subnormal range and beyond it are encoded
@@ -46,13 +46,13 @@ The climate block's temperature SHALL be the temperature at sea level T0, and th
 
 Verify: A, B
 Status: active
-Source: Lead 2026-12-08 (S-GroundTex-2 E3, order #217), D3 condition 3 (owner via Carbon, 2026-12-08), SPIKE-156, GEN-021, CON-28, CON-14
+Source: Lead 2026-12-08 (S-GroundTex-2 E3, order #217), owner, 2026-12-08 (S-GroundTex-1: one atlas and the climate at sea level), SPIKE-156, GEN-021, CON-28, CON-14
 Detail:
 - T0 has no height term: a field without a bake takes it from its seed and the texel's direction (`temperature_c(seed, d, 0)`), so it does not depend on the field's heights; the precipitation is as before;
 - a bake's lattice temperature was made with the bake's own elevation `e` (as the source gives it, the body's relief scale included, so the fragment's lapse at the scaled mesh height gives back the bake's own temperature, GEN-033): the reader's source converts each lattice sample to `T + LAPSE_C_PER_KM * max(e, 0) / 1000` before the integer reader reads it, so the block is the reader's value of T0 (interpolated in the lattice's own cells like every channel);
 - the stored value is the f16 rounding of T0 (GEN-021's declared quantisation); the shader's decode is exact and its lapse is one f32 product, so the shader's temperature is within 0.01 K of the twin's (`sample_at` in f64 over the stored words) from 100 m below the datum to 9,000 m;
 - `CLIMATE_VERSION` 2 and `HEIGHT_CLIMATE_VERSION` 2: the version words change, so every mesh key changes; the committed known answers of the climate content hashes are re-recorded;
-- bound (S-GroundTex-2 E3): the iso-line of a temperature moves by less than 5 m from one level of the plan to the next on the knee fixture (a coast from which the ground rises 1 : 1 to 300 m, so its height crosses 100 to 300 m over 200 m of ground); the construction before this change moves it by up to 1,400 m, which the test shows. The block's f16 step (GEN-021) limits the bound to steep lapses: on the gentle `lod-step` ramp (0.4 K a km) the same rounding moves an iso-line by up to 8 m per pair, which is the block's declared quantisation;
+- bound (S-GroundTex-2 E3): the iso-line of a temperature moves by less than 5 m from one level of the plan to the next on the knee fixture (a coast from which the ground rises 1 : 1 to 300 m, so its height crosses 100 to 300 m over 200 m of ground); the construction before this change moves it by up to 1,400 m, which the test shows. The block's f16 step (GEN-021) limits the bound to steep lapses: on the gentle `lod-step` ramp (0.4 K a km) the same rounding moves an iso-line by about 8 m per pair (measured once, not asserted), which is the block's declared quantisation; the bound is for the block with the point's true height, the mesh heights of the levels being the normals' business (E2);
 - the coupled lens (VIEW-053) stores its lens colour plus the lapse of the lens's own height, so the fragment's lapse returns the lens value to within the sub-cell difference of the two heights.
 
 #### Scenario: Sea level
@@ -64,5 +64,5 @@ Detail:
 - **THEN** it is T0 below and at the datum, and T0 less 6.5 and 58.5 K above it, on the CPU and in the shader to 0.01 K
 
 #### Scenario: The iso-line over the levels
-- **WHEN** the iso-line of several temperatures is found on the knee fixture from the tiles of consecutive levels, 8 to 17
+- **WHEN** the iso-line of several temperatures is found on the knee fixture from the blocks of consecutive levels, 8 to 17, with the point's true height
 - **THEN** it moves by less than 5 m per level pair
