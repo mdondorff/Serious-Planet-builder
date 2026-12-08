@@ -5,7 +5,7 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 ## Waiting for the owner
 - **A new global store for the default world, seed 14**: every store on disk is refused by its keys; E1 ran on the in-memory production base (VIEW-069). Its format waits for ADR 0117, which is still proposed.
 
-- **9 RTX golden escalations for `/bless`** (explorer, 2026-12-08, older than S-GroundTex-1: same pixels at a9af0ceb6): shadow-march ground frames, ground-level lit frames, `lake_mask_stripes` (9,524 px, REND-072's dilation never blessed on the RTX), one exposure pixel, `river_lit_near`.
+- **9 RTX golden escalations for `/bless`** (explorer, 2026-12-08, older than S-GroundTex-1: same pixels at a9af0ceb6): shadow-march ground frames, ground-level lit frames, `lake_mask_stripes` (9,524 px, REND-072's dilation never blessed on the RTX), one exposure pixel, `river_lit_near`. Candidates: `lanes/digest/sprints/S-GroundTex-1/golden-candidates-rtx/`.
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
@@ -14,7 +14,7 @@ S-Erosion-9 closed 2026-12-07 (owner; `docs/archive/S-Erosion-9/`, the report th
 
 All five exits done (2026-12-08); the close waits for the owner's look and sign-off.
 
-After the exits: D1 into REND-044 and BUDG-002, 2.0 ms (crusader #211).
+Side track S3: D1 into REND-044 and BUDG-002, 2.0 ms (crusader, PR 1928).
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 returns as the integration gate before ground-textures O5. No erosion, lake or halo polish before then. Its entry list:

@@ -26,6 +26,7 @@ Sprint views: none
 |---|---|---|---|---|
 | S1 | the adapter gate asserts 5 fragment storage buffers, the number in use (`gate.rs` checks >= 4) | ground-textures review (Carbon F4) | no, because the gate table only; no shader or golden | done (PR 1923) |
 | S2 | `/challenge-adr` (Opus) on the ground-class ADR draft, ready for O3 (lead) | Carbon F6 | no, because a review only | open |
+| S3 | D1 into the contract: REND-044 and BUDG-002 at 2.0 ms of ground shading, `COST_BUDGET_MS` (crusader, PR 1928) | D1 (owner, 2026-12-08) | no, because no exit's measurement reads the budget constant; E2 is done | open |
 ## Changes
 - 2026-12-07 | Status | draft -> active | owner
 - 2026-12-07 | E1 | reviews | lead
