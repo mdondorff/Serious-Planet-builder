@@ -12,10 +12,9 @@ S-Erosion-9 closed 2026-12-07 (owner; `docs/archive/S-Erosion-9/`, the report th
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | PR 1 (bench, `lod-step`, poses) by 2026-12-09; PR 2 oracles and endpoint views | explorer |
+| E1 | PR 1 merged (#1906); PR 2: rough ramp, ground-detail oracle, endpoint views | explorer |
 | E5 | the kind 21 reader (STRM-075), VIEW-066 lifted | crusader |
 | E2 | the baseline in one perf window | crusader after E5 |
-| E3 | the LOD seam's cause (research) | explorer after E1 PR 1 |
 | E4 | inputs at fixed scales and the kind 21 bleed (research) | spikes |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
