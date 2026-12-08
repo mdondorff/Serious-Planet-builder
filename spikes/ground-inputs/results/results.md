@@ -9,9 +9,12 @@ Out of scope: the shader's seam attribution (E3, explorer), the material system 
 Evaluation (quantitative): num: shift in m per level pair of the T = -4.5 C iso-line (the middle of the snow ramp -8..-1 C), first order `|I_a - I_b| / |grad truth|` at the points within 2.5 K of -4.5 C with |grad| >= 0.001 K/m, p50, p95 and max, over levels 9 to 17; the same on the steepest quarter of the gradient (lapse edges); references outside the candidate: the class source's pointwise temperature (`GlobalWorld::field`, truth), the coarser level's texel (m) and one L cell (102 m); both fixtures (the bench and `lod-step`). num: edge contrast per read form after E5: for a step of a channel at a stored cell edge, the distance from the edge over which the read goes from 10 % to 90 % of the step (m) and the overshoot (share of the step), bilinear, cubic B-spline and terrain-gated, at 814 m and 102 m.
 Evaluation (visual): none for the shift (a table of numbers); the bleed gets one crop sheet per read form on the bench's alpine pose (a rock/grass edge by a 102 m channel), after E5.
 Falsifier: p95 shift per level pair under 0.05 of the coarser texel on both fixtures and the bench's climate within 25 m of the truth iso-line: then the climate block does not move a snowline visibly and O2's cause lies elsewhere.
-Code location: branch `spike/ground-inputs` at b9c2422a1 (worktree `.claude/worktrees/great-tu-e165e9`); `crates/app/examples/ground_inputs.rs` (throwaway); raw tables in `spikes/ground-inputs/results/raw/`.
+Code location: branch `spike/ground-inputs` at 3eb0d2704 (worktree `.claude/worktrees/great-tu-e165e9`); `crates/app/examples/ground_inputs.rs` (throwaway); raw tables in `spikes/ground-inputs/results/raw/`.
 
-Status: open (2026-12-08: the lod-step run is done). Done: the inventory, the shift on the bench's alpine region and on lod-step. Done 2026-12-08: the bleed on real data and the option package (sections 7, 8). Done: the decimation error (section 9). Open: the lead's answers.
+Finding: a climate iso-line moves 434 m to 1.4 km (p95) per level pair while the texel is above the 610 m lattice node and 2 m below it (product-form read; the bench's own climate is a 9.8 km staircase, 9.7 km from the truth), and 19 to 67 m on the smooth lod-step ramp; the bilinear read of a stored channel turns an edge into a 0.80-cell ramp (527 m / 66 m on the alpine commit), the cubic B-spline into 1.2 to 1.4 cells and Catmull-Rom 0.66 to 0.77 with at most 6 % overshoot; the 9 x 9 block decimates the deposit and the fill (p95 3.2 m, 40 % of the spread at level 13) and is fixed-scale only from level 14 down, while the moisture, area and climate blocks are level-stable enough; three read options for the deposit and fill are in section 10.
+Decision: continue (proposed by the spikes lane, the lead signs 2026-12-08): the record is the input of D3 and of O2's next sprint (a lapse knee of 100 to 300 m as the case O2's bound needs; no rebuild of the bench's climate in S-GroundTex-1, lead 2026-12-08); no promotion proposed.
+
+Status: closed 2026-12-08 (round 1 to 3; proposed, the lead signs the Decision).
 
 ## 1. Inventory: every ground input and its sampling scale
 
@@ -182,6 +185,32 @@ Reading:
 - The deposit and the fill (the 82 m planes) are read at a fixed scale only from level 14 down (texel 0.8 local cell, 66 m): the p95 error is 1.1 m on a plane whose spread is 8.1 m (14 %), and 3.2 m (40 %) one level up, where a deposit edge of one cell is decimated. At levels 8 to 12 the block misses the plane by 4.7 to 9.7 m at p95 and by up to 96 m at the strongest edges: a deposit-driven rule (sand against rock, soil depth) on a coarse tile reads a different plane from the one a fine tile reads, and the difference moves with the level.
 - The moisture (a smooth 659 m plane) is level-stable at every level (p95 under 0.5 of 255 codes at level 8): no change needed for it, and the same holds for the area plane by the same smoothness (its strong edges are 72 in 4,096 nodes, section 7; not run here).
 - For D3: a block that keeps the tile's 9 x 9 grid decimates the deposit and the fill at all levels above 14; the option that fixes it is a fixed-scale read of those two planes (a larger block, 33 x 33 or more, or a texture per commit at the plane's own cell) with a tier A test of the error against the plane's own read under, say, 0.15 of the plane's spread at p95 at every level. 9 x 9 is enough for the climate, the moisture and the area.
+
+## 10. D3's options for the fine deposit and fill read (lead's order #212, owner 2026-12-08)
+
+Measured (tier A, `raw/decimate/alpine.txt`, `alpine-grid16.txt`, `alpine-grid32.txt`; the same tool with the block size as a parameter, `spike/ground-inputs` 3eb0d2704): the decimation error of a block of K x K cells per tile against the plane's own read depends on one number, the block's texel in local cells (tile edge in local cells / K); the alpine local cell is 82.4 m. p95 error of the deposit (the plane's p5-p95 spread is 8.1 m) and of the fill (89.7 m):
+
+| Texel (local cells) | 0.1 | 0.2 | 0.4 | 0.8 | 1.5 | 3 | 6 |
+|---|---|---|---|---|---|---|---|
+| deposit p95 (m) | 0 | 0.05 | 0.30 | 1.1 | 3.2 | 4.7 | 6.0 |
+| share of the spread | 0 | 0.6 % | 3.7 % | 14 % | 40 % | 58 % | 74 % |
+| fill p95 (m) | 0 | 0 | 0.04 | 0.38 | 1.6 | 4.1 | 8.7 |
+
+The tile edge in local cells is 98,304 / 2^level on the bench (6 at level 14, 12 at 13, 24 at 12, 48 at 11, 96 at 10), so a block of K cells per tile reaches a texel of 0.8 cells or finer at level 14 (K = 8), 13 (K = 16) and 12 (K = 32). A bound of 0.15 of the plane's spread at p95 (deposit 1.2 m, a texel of 0.8 cells or finer) is the test below.
+
+The pool numbers are the lead's (ADR 0033 pool, GEN-025 stride 9,812 B at 32 cells); bytes of the atlas forms are this record's.
+
+| | 1. K x K block in the slot (33 x 33) | 2. A bounded per-view atlas of the plane's own cells, near nodes | 3. The same atlas kept across frames, LRU |
+|---|---|---|---|
+| Bytes | 4 B words +4,032 B per tile (+41 %); packed 2 B +1,854 B (+19 %) | the plane's own cells per node, R8 per plane with a 1-texel border: (cells + 3)^2 B per plane, two planes: 1,458 B at level 12 (24 cells), 5.2 KB at 11, 19.6 KB at 10, 450 B at 13, 162 B at 14; a slot sized for level 12 (27 x 27 x 2) is 1.5 KB, 2,048 slots 3 MB | the same per slot; the slots persist, so the upload is only on a miss |
+| Pool effect | the pool holds 1/1.41 (words) or 1/1.19 (packed) of today's tiles in the same VRAM | none (the slot is unchanged); a texture and a sampler binding more in the terrain pass (S1: the adapter gate counts fragment storage buffers, a texture is another limit to read from E2's adapter facts) | none; the cache needs a table (tile to slot) and an eviction rule |
+| Per frame | none beyond today's tile uploads | one fill of the near nodes' slots from the kind 21 reader (decoded tiles are cached by the reader): at most the near nodes x bytes above, not measured here (E2's plan counts give the nodes) | only the nodes that are new in the near set |
+| Levels served at fixed scale (error under 0.15 of the spread) | from level 12 (K = 32; 13 at K = 16; 14 today at K = 8); the levels above keep the decimated block (deposit p95 3.2 m at 11, 4.7 m at 10) | every level the atlas holds, error 0 by construction (a texel per plane cell, a bilinear read as the plane's own); the levels above it (under about 11) read the 9 x 9 block | the same as 2, with a stable slot per tile |
+| Tier A test | p95 of the block's read against the plane's own read at most 0.15 of the plane's p5-p95 spread, at every level from the first served level, on the alpine window (`ground_decimate --grid 32`) | the atlas read equals the plane's own read: bit-equal codes at the cell centres, bilinear within one code between them, at every level of the near set; a level outside the near set refuses the atlas (the block is read) | test 2, plus: the slot of a tile is the same before and after another tile is evicted, and a miss gives the plane's own values |
+| Needs the owner's format decision | yes: it changes the slot stride (GEN-025) and the pool | no stored format and no slot change (presentation data derived from the kind 21 reader at plan time, as `river_cov`); the owner's decision only for the per-frame cost and the new binding | no format; the same as 2 |
+| Risk | the pool loses 16 to 29 % of its tiles in the same VRAM; simplest read (`tile_drivers` with a bigger block) | `river_cov` fills per frame by plan index and evicts nothing, a design the atlas shares; a texture binding the adapter gate must allow | LRU plus a stable slot adds a table and eviction to the frame loop (the ADR 0033 pool already has one) |
+
+Recommendation for D3 (the spikes lane's, the lead decides): keep the 9 x 9 block for the climate, the moisture and the area (section 9: level-stable); read the deposit and the fill through option 2 first (no format change, error 0, bytes only for near nodes), and take option 3 only if the per-frame fill shows on the frame time in E2's baseline; option 1 is the smallest change in code and the largest in VRAM (+19 to +41 % of every tile) and needs the owner's format decision, and it serves level 12 and below only.
 
 ## Visuals
 
