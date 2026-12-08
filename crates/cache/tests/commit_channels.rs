@@ -424,6 +424,107 @@ fn a_commit_without_channels_a_missing_record_and_another_key_are_refused_naming
 
 // spec: STRM-090, TEST-221
 #[test]
+fn a_slot_holds_the_planes_cells_within_the_half_step_of_each_code_and_the_16_cell_means_of_a_level_11_node() {
+    use planet_cache::channel_atlas::{
+        slot_of, slot_word, sqrt_code, sqrt_decode, texel_metres, unpack_slot_word, EROSION_MAX_M, FILL_MAX_M, MAX_CELLS, MIP_SIDE,
+        SLOT_BYTES, SLOT_H, SLOT_W,
+    };
+    use planet_cache::commit_channels::cell_over;
+    let f = baked("cc-slot");
+    let layer = layer_of(&f, &f.commit);
+    let src = layer.channels(1 << 26).expect("the commit names channels");
+    let readers = [&src];
+    // The half step of a sqrt code over `max` at the depth `d`: rounding in the code (255 sqrt(d / max)) by at most half a code.
+    let half_step = |d: f64, max: f64| {
+        let x = 255.0 * libm::sqrt((d / max).max(0.0));
+        let (hi, lo) = ((x + 0.5) / 255.0, x / 255.0);
+        max * (hi * hi) - max * (lo * lo)
+    };
+    // The same for the deposit's code `round(12 sqrt(m))` (GEN-111).
+    let deposit_half_step = |d: f64| {
+        let x = 12.0 * libm::sqrt(d.max(0.0));
+        let (hi, lo) = ((x + 0.5) / 12.0, x / 12.0);
+        hi * hi - lo * lo
+    };
+    let (n, a0, b0) = (32usize, 160i64, 160i64);
+    let slot = slot_of(&readers, Face(2), a0, b0, n, true).unwrap().expect("the node has cells");
+    assert_eq!((slot.n, slot.fine.len(), slot.mip.as_ref().map(Vec::len)), (n, (n + 2) * (n + 2), Some(MIP_SIDE * MIP_SIDE)));
+    let (mut deposited, mut filled, mut eroded) = (0usize, 0usize, 0usize);
+    for j in 0..n + 2 {
+        for i in 0..n + 2 {
+            let (a, b) = (a0 - 1 + i as i64, b0 - 1 + j as i64);
+            let t = slot.fine[j * (n + 2) + i];
+            assert_eq!(t[3], 255, "cell ({a}, {b}) has a value");
+            let m = texel_metres(t);
+            let want = |p| cell_over(&readers, Face(2), p, a, b).unwrap().expect("a value");
+            let (d, fl, er) = (want(Plane::Deposit), want(Plane::Fill), want(Plane::Erosion));
+            // The deposit is the stored code: exact for a cell the commit holds (a value that is a code), and within the half step of its code (12 sqrt(m)) for a neighbour mean of an absent cell.
+            assert!((m[0] - d).abs() <= deposit_half_step(d) + 1e-6, "cell ({a}, {b}) deposit {} against {d}", m[0]);
+            assert!((m[1] - fl).abs() <= half_step(fl, FILL_MAX_M) + 1e-6, "cell ({a}, {b}) fill {} against {fl}", m[1]);
+            assert!((m[2] - er).abs() <= half_step(er, EROSION_MAX_M) + 1e-6, "cell ({a}, {b}) erosion {} against {er}", m[2]);
+            deposited += usize::from(d > 0.0);
+            filled += usize::from(fl > 0.0);
+            eroded += usize::from(er > 0.0);
+        }
+    }
+    assert!(deposited > 100 && filled > 10 && eroded > 10, "the cells carry the three planes ({deposited}, {filled}, {eroded})");
+    // The mip: texel (i + 1, j + 1) is the mean of the box of n / 16 cells, in metres, to the half step of the codes; the border is the neighbouring boxes.
+    let (mip, k) = (slot.mip.as_ref().unwrap(), (n / 16) as i64);
+    for jj in 0..MIP_SIDE {
+        for ii in 0..MIP_SIDE {
+            let (ba, bb) = (a0 + (ii as i64 - 1) * k, b0 + (jj as i64 - 1) * k);
+            let mut mean = [0.0f64; 3];
+            for cb in 0..k {
+                for ca in 0..k {
+                    for (p, plane) in [Plane::Deposit, Plane::Fill, Plane::Erosion].into_iter().enumerate() {
+                        mean[p] += cell_over(&readers, Face(2), plane, ba + ca, bb + cb).unwrap().expect("a value") / (k * k) as f64;
+                    }
+                }
+            }
+            let got = texel_metres(mip[jj * MIP_SIDE + ii]);
+            assert!(
+                (got[1] - mean[1]).abs() <= half_step(mean[1], FILL_MAX_M) + 1e-6,
+                "box ({ii}, {jj}) fill {} against {}",
+                got[1],
+                mean[1]
+            );
+            assert!(
+                (got[2] - mean[2]).abs() <= half_step(mean[2], EROSION_MAX_M) + 1e-6,
+                "box ({ii}, {jj}) erosion {} against {}",
+                got[2],
+                mean[2]
+            );
+            assert!(
+                (got[0] - mean[0]).abs() <= deposit_half_step(mean[0]) + 1e-6,
+                "box ({ii}, {jj}) deposit {} against {}",
+                got[0],
+                mean[0]
+            );
+        }
+    }
+    // The bytes of the slot: the fine image at the top left, the mip below it, every other texel zero.
+    let bytes = slot.to_bytes();
+    assert_eq!(bytes.len(), SLOT_BYTES);
+    let at = |x: usize, y: usize| <[u8; 4]>::try_from(&bytes[(y * SLOT_W + x) * 4..(y * SLOT_W + x) * 4 + 4]).unwrap();
+    assert_eq!((at(0, 0), at(n + 1, n + 1), at(1, SLOT_W + 1)), (slot.fine[0], slot.fine[(n + 2) * (n + 2) - 1], mip[MIP_SIDE + 1]));
+    assert_eq!((at(n + 2, 0), at(0, n + 2), at(SLOT_W - 1, SLOT_H - 1)), ([0; 4], [0; 4], [0; 4]));
+    // A node with no mip carries none; a node of a size that has no 16-cell mip, or does not fit a slot, is refused with the size named.
+    assert!(slot_of(&readers, Face(2), a0, b0, 24, false).unwrap().unwrap().mip.is_none());
+    assert!(slot_of(&readers, Face(2), a0, b0, 24, true).unwrap_err().contains("24"));
+    assert!(slot_of(&readers, Face(2), a0, b0, MAX_CELLS + 1, false).unwrap_err().contains("49"));
+    // A node of cells with no value reads the blocks as before: no slot.
+    assert!(slot_of(&readers, Face(2), 0, 0, 16, true).unwrap().is_none());
+    // The codes: 0 and the scale, a value above the scale clamps to 255, and the slot word packs and unpacks.
+    assert_eq!((sqrt_code(0.0, FILL_MAX_M), sqrt_code(FILL_MAX_M, FILL_MAX_M), sqrt_code(5.0 * FILL_MAX_M, FILL_MAX_M)), (0, 255, 255));
+    assert_eq!(sqrt_decode(255, EROSION_MAX_M), EROSION_MAX_M);
+    for (s, nn, m) in [(0u32, 1usize, false), (65_535, 48, true), (1234, 24, false)] {
+        assert_eq!(unpack_slot_word(slot_word(s, nn, m)), Some((s, nn, m)));
+    }
+    assert_eq!(unpack_slot_word(0), None);
+}
+
+// spec: STRM-090, TEST-221
+#[test]
 fn a_window_of_cells_is_what_the_plane_reads_at_each_cell_centre_with_a_border_of_the_neighbours() {
     use planet_cache::commit_channels::{cell_over, window_over};
     let f = baked("cc-window");

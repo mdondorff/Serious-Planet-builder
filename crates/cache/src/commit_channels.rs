@@ -117,6 +117,11 @@ impl CommitChannels {
         &self.commit
     }
 
+    /// The cells on a face edge of `plane`'s grid (the deposit, the fill and the erosion depth on the local grid, the area and the moisture on the regional one).
+    pub fn plane_cells(&self, plane: Plane) -> usize {
+        self.spec.grid.cells / plane.scale()
+    }
+
     /// Tiles decoded so far (a hit is not a decode; a tile that left the cache and comes back is).
     pub fn decodes(&self) -> u64 {
         self.decodes.load(Ordering::Relaxed)
