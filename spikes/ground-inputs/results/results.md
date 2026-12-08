@@ -212,6 +212,48 @@ The pool numbers are the lead's (ADR 0033 pool, GEN-025 stride 9,812 B at 32 cel
 
 Recommendation for D3 (the spikes lane's, the lead decides): keep the 9 x 9 block for the climate, the moisture and the area (section 9: level-stable); read the deposit and the fill through option 2 first (no format change, error 0, bytes only for near nodes), and take option 3 only if the per-frame fill shows on the frame time in E2's baseline; option 1 is the smallest change in code and the largest in VRAM (+19 to +41 % of every tile) and needs the owner's format decision, and it serves level 12 and below only.
 
+## 11. The steps at the 10/11 and 13/14 handovers (S-GroundTex-2 E4 support, lead's order #219, owner 2026-12-08; `raw/handover/`)
+
+Tool: `crates/app/examples/ground_handover.rs` on `spike/ground-handover` (8b00e059a; CPU, tier A, `cargo xtask heavy`; alpine about 4 minutes). On the alpine commit (82.4 m local cells, window 512 x 512 cells round the region's centre) and on `lod-step-rough` (the bench's analytic channels `soil_m`, `fill_m`, `erosion_m`; no cell structure). The plane's exact read is `read_over` (its own bilinear read, `Plane::Deposit`, `Fill`, `Erosion`; the erosion depth `max(0, deposited - (change + pit))` per cell then interpolated, STRM-075), which is what E4's atlas holds at levels 11 to 13. The block read is the 9 x 9 block of a tile (texel = tile edge / 8), read bilinearly as the fragment stage does: `point9` (the plane sampled at the lattice point, today) and `box9` (each texel the mean of the exact plane over the texel's footprint, E4's form at levels <= 10; 144 samples a texel at level 10). The step is |block read - exact read| at 6,000 points on the edges of the tiles of the level (where a plan boundary runs; the block of the tile whose edge it is). Spread = the plane's p5 to p95 in the window: deposit 7.90 m, fill 88.9 m, erosion depth 685.5 m. E4's bound: step under 0.15 of the spread.
+
+### The hard step (no blend), alpine
+Edge step p50 / p95 / max in m, p95 as a share of the spread, share of the points over 0.15 of the spread:
+
+| handover | plane | `point9` (today) | `box9` (E4's form at <= 10) |
+|---|---|---|---|
+| 10/11 (level 10's block against the exact atlas read) | deposit | 0.16 / 6.64 / 70.0; 0.84; 27.6 % | 0.70 / 6.17 / 69.6; 0.78; 35.2 % |
+| | fill | 0.00 / 12.5 / 67.3; 0.14; 4.7 % | 0.00 / 16.3 / 60.0; 0.18; 6.6 % |
+| | erosion depth | 10.4 / 61.8 / 166.7; 0.09; 0.6 % | 17.4 / 67.7 / 178.4; 0.10; 0.7 % |
+| 13/14 (the exact atlas read against level 14's block) | deposit | 0.00 / 0.57 / 11.4; 0.07; 2.0 % | 0.00 / 0.78 / 11.4; 0.10; 2.6 % |
+| | fill | 0.00 / 0.10 / 9.3; 0.001; 0 % | 0.00 / 0.27 / 9.3; 0.003; 0 % |
+| | erosion depth | 0.00 / 1.00 / 11.8; 0.001; 0 % | 0.13 / 1.20 / 11.8; 0.002; 0 % |
+
+- **10/11 fails E4's bound on the deposit with either block form** (p95 0.78 to 0.84 of the spread; 28 to 35 % of the edge points over 0.15; the strongest edges 70 m): the box average does not shrink the step: p95 falls by 7 % and p50 rises from 0.16 to 0.70 m (it no longer reproduces the plane at the lattice points), because the detail is what a 12-cell texel cannot hold whichever way it is filled. The fill is at the bound with `point9` (0.14) and over it with `box9` (0.18). The erosion depth passes (0.09 to 0.10), because its spread is 685 m.
+- **13/14 holds as it is**: every p95 is at most 0.10 of the spread, and level 14 reads the plane at 0.75 cell (finer than the plane), which `point9` and `box9` both do.
+- Levels 11, 12 and 13 are the atlas (exact): their steps among themselves are 0 by construction. If the atlas stopped at 12, level 13's block would show deposit p95 2.04 m (0.26 of the spread) against 14's: the atlas covers 13 for a reason.
+- `lod-step-rough` cannot show this: its channels are smooth (periods 9 to 30 km, only the `max(0, ...)` kinks of fill and erosion have an edge), so the step is at most 0.012 of the spread for the deposit and 0.14 (fill) and 0.13 (erosion) at 10/11 with `box9`, at most 0.003 at 13/14 (`raw/handover/bench.csv`). The real planes, not the bench, set the bound.
+
+### The morph band and what the child shows at its end
+- A blend by the morph factor removes the step only if the child's read at m = 1 is what the parent shows. The parent's block is not resident when its children are drawn (the plan replaces the parent), so the child cannot read level 10's `box9` at m = 1 without carrying it: 25 words (a 5 x 5 quadrant of the parent's block) a tile at 10/11, or a read the atlas itself can give.
+- The atlas can give it with mip levels: the child's read at m = 1 is a mip of the atlas whose box matches level 10's texel (12 cells). Mismatch of level 10's `box9` read against the exact plane box-averaged over 2^k cells (an ideal mip; a real mip is a bilinear read of aligned boxes), along the edges:
+
+| plane | 4 cells | 8 cells | 16 cells |
+|---|---|---|---|
+| deposit (p95 m; share of the spread; share of points over 0.15) | 4.35; 0.55; 24.6 % | 2.32; 0.29; 13.5 % | **0.99; 0.125; 3.8 %** |
+| fill | 13.6; 0.15; 5.3 % | 9.9; 0.11; 2.7 % | **4.73; 0.053; 0.1 %** |
+| erosion depth | 63.9; 0.09; 0.5 % | 51.5; 0.075; 0.1 % | **23.0; 0.033; 0 %** |
+
+  So a 16-cell mip (level 4 of the atlas, the box nearest the 12-cell texel of level 10) holds E4's bound at p95 for all three planes (deposit 0.125, with 3.8 % of its edge points still over 0.15); the 8-cell mip fails on the deposit (0.29). The atlas needs at least 5 mip levels (1 to 16 cells) and a trilinear read at the child's m, or the bound is measured at p95 and the deposit's 3.8 % named.
+- The band's width does not decide the step: the step is at m = 1 and the band only spreads the change. Over the band (0.3 of the split distance, 47 spacings of level 11: 124 m a spacing at 3,955 m a tile, 5.8 km, about 280 px at tau 6 px) the deposit changes by its p95 6.2 m: 0.02 m a pixel, 0.3 % of the spread a pixel. A wider band is not needed.
+- Not the box average at <= 10: the form that makes the handover hold is the mip match above (or the parent's block carried by the child), not a change of the block's average. Inside the tile at level 10 `box9` lowers the deposit's p95 error from 7.21 to 6.27 m (0.91 to 0.79 of the spread) and does not lower the fill's (18.3 to 18.8 m); neither is near 0.15 (`raw/handover/alpine.csv`, `where = inner`).
+
+### For E4 (crusader, the lead)
+1. The 10/11 step needs a read of the child that ends at the parent's read: the atlas with a 16-cell mip level and a trilinear blend by m (bound met at p95: deposit 0.125, fill 0.053, erosion 0.033), or the parent's 5 x 5 block in the child's record. A hard handover with either block form fails the deposit (0.78 to 0.84 at p95).
+2. The 13/14 handover needs nothing (p95 at most 0.10 of the spread, level 14's block at `point9` or `box9`).
+3. Erosion depth passes every row; its bound is the loosest only because its spread is 685 m (its p95 step at 10/11 is 62 to 68 m).
+4. Tier A for E4 on this basis: the three steps above on the alpine window (p95 under 0.15 of the spread at 10/11 through the mip form and at 13/14), `box9` against the exact plane's box mean at the level-10 handover.
+- Not covered: the atlas's own 8-bit codes (the mip and the blend are in metres here), the plane edges at tile borders beyond the window, one window and one seed; a real mip's bilinear read of aligned boxes against the ideal box mean used here.
+
 ## Visuals
 
 None: the shift is a table of numbers (no render); the bleed crops come after E5.
