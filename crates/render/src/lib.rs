@@ -105,6 +105,8 @@ pub struct GpuContext {
     /// feature and the downlevel `INDIRECT_EXECUTION` flag (`multi_draw_indexed_indirect` itself is core in wgpu 30 and needs
     /// only the latter).
     pub(crate) indirect: bool,
+    /// Whether the adapter has `TEXTURE_COMPRESSION_BC` (a fact of the adapter, never requested of the device: the baseline of S-GroundTex-1 E2 prints it per adapter, REND-077).
+    pub(crate) texture_compression_bc: bool,
     /// The draw mode new terrain renderers start in: 0 = the default (indirect where supported), 1 = per-draw, 2 = indirect.
     pub(crate) draw_preference: std::sync::atomic::AtomicU8,
     /// How terrain renderers write tiles: 0 = the default (batched), 1 = per slot, 2 = batched.
@@ -154,7 +156,17 @@ impl GpuContext {
             .map_err(|e| GpuError::Device(e.to_string()))?;
         let diagnostics = Arc::new(Diagnostics::default());
         install_diagnostics(&device, &diagnostics);
-        Ok(Self { device, queue, info, indirect, draw_preference: Default::default(), upload_preference: Default::default(), diagnostics })
+        let texture_compression_bc = adapter.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        Ok(Self {
+            device,
+            queue,
+            info,
+            indirect,
+            texture_compression_bc,
+            draw_preference: Default::default(),
+            upload_preference: Default::default(),
+            diagnostics,
+        })
     }
 
     /// The first wgpu error the device reported outside any error scope, with its description (REND-029).
@@ -188,6 +200,11 @@ impl GpuContext {
     /// Why the device was lost (a driver reset, a GPU timeout), if it was; a deliberate destroy is not a loss (REND-029).
     pub fn device_lost(&self) -> Option<String> {
         self.diagnostics.lost.lock().ok()?.clone()
+    }
+
+    /// Whether the adapter offers `TEXTURE_COMPRESSION_BC` (BC1 to BC7 textures); D2 of S-GroundTex-1 reads it per adapter (REND-077).
+    pub fn texture_compression_bc(&self) -> bool {
+        self.texture_compression_bc
     }
 
     /// Adapter name as the driver reports it.

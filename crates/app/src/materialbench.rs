@@ -287,7 +287,30 @@ pub(crate) fn plan_of_pose(
 /// `test-render --scene material-bench --poses FILE --out-dir DIR [--size WxH] [--views A,B] [--look FILE] [--no-shadow-march]` (REND-073): one PNG per pose, `DIR/<pose>.png`, `DIR/bench.txt` with the camera, the sun and the plan of
 /// each (the nodes by level and the level steps), and `DIR/nodes-<pose>.txt` with every node of the plan (tile, level, the morph interval). Never a measurement.
 pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
-    let dir = o.out_dir.clone().ok_or("material-bench needs --out-dir")?;
+    bench(o, ctx, out, None)
+}
+
+// spec: REND-077
+/// `test-render --perf --scene material-bench --poses FILE [--size WxH]` (REND-077): the ground baseline over the synthetic bench, the store-free run for repeatable comparisons (the four regions of `worlds/s9-bench-c1` are the
+/// gate's world, `--scene ground-baseline`). After the readiness gate each settled pose is timed as the baseline does; no PNG is written.
+pub fn perf_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
+    let owner_override = crate::stills::baseline_start(o, ctx, out)?;
+    let mut rows = Vec::new();
+    bench(o, ctx, out, Some(&mut rows))?;
+    crate::stills::baseline_report(o, ctx, out, &rows, &owner_override)
+}
+
+fn bench(
+    o: &Options,
+    ctx: &GpuContext,
+    out: &mut dyn Write,
+    mut baseline: Option<&mut Vec<crate::baselinestats::PoseTimes>>,
+) -> Result<(), String> {
+    let dir = match (&o.out_dir, baseline.is_some()) {
+        (Some(d), _) => d.clone(),
+        (None, true) => std::path::PathBuf::new(),
+        (None, false) => return Err("material-bench needs --out-dir".into()),
+    };
     let file = o.poses.clone().ok_or("material-bench needs --poses FILE")?;
     let text = std::fs::read_to_string(&file).map_err(|e| format!("--poses {}: {e}", file.display()))?;
     let (mut poses, look) = read_poses(&text).map_err(|e| format!("--poses {}: {e}", file.display()))?;
@@ -306,13 +329,16 @@ pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
     let level_m = world.definition().sea(planet_world_def::BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.level_m;
     writeln!(
         out,
-        "material-bench: NOT a measurement (no gate, no timestamps, no log): {}x{}, {} poses, field {IMPLEMENTATION_ID} v{VERSION}",
+        "material-bench: {}: {}x{}, {} poses, field {IMPLEMENTATION_ID} v{VERSION}",
+        if baseline.is_some() { "ground baseline" } else { "NOT a measurement (no gate, no timestamps, no log)" },
         size.0,
         size.1,
         poses.len()
     )
     .map_err(err)?;
-    std::fs::create_dir_all(&dir).map_err(err)?;
+    if baseline.is_none() {
+        std::fs::create_dir_all(&dir).map_err(err)?;
+    }
     let mut index = String::from("# pose feature width height eye_lat_deg eye_lon_deg eye_height_m heading_deg pitch_deg sun_local_hours nodes level_min level_max level_steps\n");
     for (feature, pose) in &poses {
         let pose = &Pose { heading_deg: pose.heading_deg.rem_euclid(360.0), ..pose.clone() };
@@ -358,6 +384,11 @@ pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
                 r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
             }
         }
+        if let (Some(rows), Some(m)) = (baseline.as_deref_mut(), march.as_mut()) {
+            let sun64 = Vec3::new(f64::from(sun[0]), f64::from(sun[1]), f64::from(sun[2]));
+            rows.push(crate::stills::measure_baseline(ctx, &mut r, &mut lit, m, &camera, sun64, &pose.name)?);
+            continue;
+        }
         let mut shot = r.read_color(ctx);
         planet_render::annotate::annotate_with_note(
             &mut shot,
@@ -400,6 +431,9 @@ pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
             dir.join(format!("{}.png", pose.name)).display()
         )
         .map_err(err)?;
+    }
+    if baseline.is_some() {
+        return Ok(());
     }
     std::fs::write(dir.join("bench.txt"), index).map_err(err)?;
     writeln!(out, "wrote {} (one PNG per pose, bench.txt and nodes-<pose>.txt)", dir.display()).map_err(err)
