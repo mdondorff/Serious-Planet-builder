@@ -1297,7 +1297,14 @@ impl App<'_> {
                         .collect();
                     nodes.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
                     let asked: Vec<(u32, planet_core::TileId)> = nodes.into_iter().map(|(i, t, _)| (i, t)).collect();
-                    let (entries, dropped) = slots.plan(&readers.readers(), &asked)?;
+                    // A read that fails (a tile the store cannot give) leaves this frame's nodes on the blocks; it does not abort the frame.
+                    let (entries, dropped) = match slots.plan(&readers.readers(), &asked) {
+                        Ok(planned) => planned,
+                        Err(e) => {
+                            eprintln!("fine-channel atlas: {e}; the nodes of this frame read the blocks");
+                            (Vec::new(), 0)
+                        }
+                    };
                     if !entries.is_empty() || dropped > 0 {
                         plan.channel_atlas = Some(planet_frame::channel_atlas::ChannelAtlasPlan {
                             nodes: entries

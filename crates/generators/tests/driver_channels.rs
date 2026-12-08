@@ -19,7 +19,7 @@ use planet_generators::stamp::StampStage;
 use planet_world_def::{BodyId, WorldDefinition, DEFAULT_ITEM_LAYER};
 
 const R: f64 = 6_371_000.0;
-const CHANNEL_WORD_1: u64 = 7281479801256235860; // CHANNEL_BLOCK_VERSION 2 (GEN-126: the footprint mean at levels 10 and coarser; was 10661834550361737364 under 1)
+const CHANNEL_WORD_1: u64 = 7903883619223458824; // CHANNEL_BLOCK_VERSION 2, BOX_MAX_LEVEL and BOX_POINTS in the word (GEN-126; was 10661834550361737364 under version 1, 7281479801256235860 before the footprint parameters entered)
 
 fn tile() -> TileId {
     TileId::new(Face(1), 6, 9, 4).unwrap()
@@ -461,4 +461,35 @@ fn a_texel_of_a_coarse_tile_is_the_footprint_mean_and_a_texel_of_a_fine_tile_the
     // The block of a coarse tile over a constant channel is that channel (the mean of equal values).
     let t = compact_tile_field(&Stepped { edge: -2.0, top: 3.0 }, &TangentWarp, coarse, 32, R);
     assert!(t.driver_words.iter().all(|w| (decode_soil(unpack_driver_word(*w).0[0], &params) - 3.0).abs() < 0.1));
+}
+
+// spec: GEN-126, TEST-221
+#[test]
+fn a_footprint_that_leaves_the_face_is_the_lattice_point_alone_so_the_faces_share_the_border_texel() {
+    use planet_generators::compact::footprint_directions;
+    use planet_generators::drivers::BOX_POINTS;
+    let per = BOX_POINTS * BOX_POINTS;
+    // The east tile of a level-2 face (x = 3): its texels in column 8 are on the face edge, and so are the first and last rows of tiles at y = 0 and y = 3.
+    for (id, edge_texels, inner_texel) in [
+        (TileId::new(Face(0), 2, 3, 1).unwrap(), (0..9).map(|j| 8 + 9 * j).collect::<Vec<usize>>(), 7 + 9 * 4),
+        (TileId::new(Face(3), 2, 0, 0).unwrap(), (0..9).collect::<Vec<usize>>(), 4 + 9 * 4),
+    ] {
+        let dirs = footprint_directions(&TangentWarp, id);
+        for k in edge_texels {
+            let (a, b) = ((k % 9) as u32, (k / 9) as u32);
+            let centre = id.sample_direction(&TangentWarp, CLIMATE_CELLS, a, b);
+            for p in 0..per {
+                let d = dirs[k * per + p];
+                assert_eq!(
+                    (d.x.to_bits(), d.y.to_bits(), d.z.to_bits()),
+                    (centre.x.to_bits(), centre.y.to_bits(), centre.z.to_bits()),
+                    "{id:?} texel ({a}, {b}) point {p}: the footprint of an edge texel is the lattice point"
+                );
+            }
+        }
+        // An inner texel keeps its footprint: its 64 points are 64 distinct directions.
+        let cell = &dirs[inner_texel * per..(inner_texel + 1) * per];
+        let distinct: std::collections::HashSet<[u64; 3]> = cell.iter().map(|d| [d.x.to_bits(), d.y.to_bits(), d.z.to_bits()]).collect();
+        assert_eq!(distinct.len(), per, "{id:?}: an inner texel's footprint is {per} points");
+    }
 }

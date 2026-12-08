@@ -30,6 +30,7 @@ pub fn compact_terrain_shader(cells: u32) -> String {
         .replace("{SLOT_H}", &planet_generators::channel_atlas::SLOT_H.to_string())
         .replace("{MIP_INTERVALS}", &planet_generators::channel_atlas::MIP_INTERVALS.to_string())
         .replace("{FILL_MAX_M}", &format!("{:?}", planet_generators::channel_atlas::FILL_MAX_M as f32))
+        .replace("{DEPTH_CAP_M}", &format!("{:?}", planet_generators::drivers::DEPTH_MAX_M as f32))
         .replace("{EROSION_MAX_M}", &format!("{:?}", planet_generators::channel_atlas::EROSION_MAX_M as f32));
     format!("{head}{access}{PREVIEW_STAMPS}{vertex}{tail}")
 }
@@ -245,6 +246,7 @@ const SLOT_H: i32 = {SLOT_H};
 const MIP_INTERVALS: u32 = {MIP_INTERVALS}u;
 const FILL_MAX_M: f32 = {FILL_MAX_M};
 const EROSION_MAX_M: f32 = {EROSION_MAX_M};
+const DEPTH_CAP_M: f32 = {DEPTH_CAP_M};
 // A lattice vertex placed with the preview's delta along its own radial up (the position and, in w, the height with the delta), so the
 // parent-grid target built from displaced neighbours is the displaced parent grid.
 fn preview_place(o_rel: vec3<f32>, nup: vec4<f32>, i: i32, j: i32, hr: f32, k0: u32) -> vec4<f32> {
@@ -598,7 +600,8 @@ fn channel_texel(base: u32, idx: i32) -> vec2<f32> {
 fn tile_channels(in: VsOut) -> vec2<f32> {
     let cells = atlas_cells(in);
     if (cells.w > 0.5) {
-        return cells.yz;
+        // The block's depths are capped at DEPTH_MAX_M (GEN-126): the ground shading consumes no more, so the atlas's wider scales do not change a material the block would have given.
+        return min(cells.yz, vec2<f32>(DEPTH_CAP_M));
     }
     let base = tile_refs[in.node_index].x;
     let x = clamp(in.aux.x, 0.0, 1.0) * 8.0;

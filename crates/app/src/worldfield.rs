@@ -927,7 +927,10 @@ impl WorldTerrain {
             let reader = layer
                 .channels(planet_cache::commit_channels::DEFAULT_CHANNEL_CACHE_BYTES)
                 .map_err(|e| format!("--channels on: {}: {e}", commit_dir.display()))?;
-            Some(Arc::new(reader))
+            // The reader as a set of one: the driver block's source and the fine-channel atlas's readers (STRM-090).
+            let reader = Arc::new(crate::multiregion::MultiChannels::single(reader));
+            self.channel_readers = Some(reader.clone());
+            Some(reader as Arc<dyn planet_generators::channels::ChannelSource>)
         } else {
             None
         };

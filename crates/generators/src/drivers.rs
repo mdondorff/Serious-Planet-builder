@@ -90,7 +90,8 @@ pub const DEPTH_MAX_M: f64 = 64.0;
 /// Version of the channel block's layout and codes (GEN-126): part of the version word of a field that reads the channels.
 /// History: 1 = the plane's value at the texel's lattice point; 2 = at levels [`BOX_MAX_LEVEL`] and coarser the mean over the texel's footprint (S-GroundTex-2 E4, GEN-126).
 pub const CHANNEL_BLOCK_VERSION: u32 = 2;
-/// Tiles at this level and coarser take the footprint mean for the block's deposit, fill and erosion depth (GEN-126): the child's 16-cell mip of the atlas (STRM-090) matches level 10's box-averaged block (SPIKE-156 section 11).
+/// Tiles at this level and coarser take the footprint mean for the block's deposit, fill and erosion depth (GEN-126): the block quadrant a level-11 node of the atlas carries (STRM-090) is the footprint means of its level-10 parent
+/// (SPIKE-156 section 11). The value is the parent level of the coarsest atlas level on the alpine commit (82.4 m cells, 98,304 cells a face edge, 48 cells at level 11); the atlas refuses a quadrant whose parent is above it. It enters the channel word.
 pub const BOX_MAX_LEVEL: u8 = 10;
 /// Points on one edge of a texel's footprint, evenly spread at the centres of an equal split: the mean is over `BOX_POINTS` squared points (GEN-126).
 pub const BOX_POINTS: usize = 8;
@@ -171,6 +172,8 @@ pub fn channel_word(identity: u64) -> u64 {
             AREA_LOG2_WET.to_bits(),
             u64::from(CHANNEL_BLOCK_VERSION),
             DEPTH_MAX_M.to_bits(),
+            u64::from(BOX_MAX_LEVEL),
+            BOX_POINTS as u64,
         ],
     )
 }

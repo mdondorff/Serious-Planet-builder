@@ -1138,7 +1138,7 @@ struct FrameSet {
     rivers_live: std::cell::Cell<bool>,
 }
 
-/// Slots of the fine-channel atlas (STRM-090): a node at levels 11 to 13 with the plane's cells takes one (13.6 kB each: an estimate of the node counts of a view, not measured). A plan that names more nodes drops the farthest and counts them.
+/// Slots of the fine-channel atlas (STRM-090): a node at levels 11 to 13 with the plane's cells takes one (11 kB each: an estimate of the node counts of a view, not measured). A plan that names more nodes drops the farthest and counts them.
 pub const ATLAS_SLOTS: u32 = 1024;
 
 /// The columns and rows of the fine-channel atlas: [`ATLAS_SLOTS`] slots in a near-square grid.

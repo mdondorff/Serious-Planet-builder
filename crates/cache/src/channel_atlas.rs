@@ -3,9 +3,9 @@
 //! the shader's).
 //!
 //! A slot is [`SLOT_W`] by [`SLOT_H`] texels: the node's `n + 2` by `n + 2` texels of cells with a one-cell border at the top left (texel `(i + 1, j + 1)` the cell `(i, j)` of the node), and below them, at row
-//! [`SLOT_W`], the 18 by 18 texels of the 16-cell box means of a level-11 node (texel `(i + 1, j + 1)` the mean of the `n / 16` by `n / 16` cells of box `(i, j)`, the border the neighbouring boxes). A texel is R the
-//! deposit code (the stored code of GEN-111, `round(12 sqrt(m))`), G the fill code and B the erosion depth code (`round(255 sqrt(d / max))`, [`FILL_MAX_M`] and [`EROSION_MAX_M`]), A 255 for a texel with a value and 0
-//! for one without. A value above its scale clamps to code 255.
+//! [`SLOT_W`], the 5 by 5 texels of the parent's block quadrant of the node of the coarsest atlas level (texel `(i, j)` the value the block of the node's parent shows at its texel `(4 qx + i, 4 qy + j)`: the footprint means
+//! through the block's own codes). A texel is R the deposit code (the stored code of GEN-111, `round(12 sqrt(m))`), G the fill code and B the erosion depth code (`round(255 sqrt(d / max))`, [`FILL_MAX_M`] and
+//! [`EROSION_MAX_M`]), A 255 for a texel with a value and 0 for one without. A value above its scale clamps to code 255.
 
 use crate::commit_channels::{cell_over, CommitChannels, Plane};
 
@@ -65,6 +65,9 @@ pub fn slot_of(readers: &[&CommitChannels], tile: planet_core::TileId, n: usize,
     }
     if with_mip && tile.parent().is_none() {
         return Err(format!("tile {tile:?} has no parent: it carries no block quadrant"));
+    }
+    if with_mip && tile.level() - 1 > planet_generators::drivers::BOX_MAX_LEVEL {
+        return Err(format!("tile {tile:?}: its parent (level {}) reads a block of lattice points, not the footprint means the quadrant holds (levels up to {} do)", tile.level() - 1, planet_generators::drivers::BOX_MAX_LEVEL));
     }
     let Some(first) = readers.first() else { return Ok(None) };
     let (face, a0, b0) = (tile.face(), i64::from(tile.x()) * n as i64, i64::from(tile.y()) * n as i64);
@@ -143,9 +146,10 @@ pub fn node_cells(plane_cells: usize, level: u8) -> Option<usize> {
     plane_cells.is_multiple_of(tiles).then_some(plane_cells / tiles).filter(|n| (ATLAS_MIN_CELLS..=ATLAS_MAX_CELLS).contains(n))
 }
 
-/// Whether the node of `n` cells carries the parent's block quadrant: the coarsest atlas level (its parent reads the block, SPIKE-156 section 11).
-pub fn has_mip(n: usize) -> bool {
-    n * 2 > ATLAS_MAX_CELLS
+/// Whether the node of `n` cells at `level` carries the parent's block quadrant: the coarsest atlas level (its parent reads the block, SPIKE-156 section 11), and only while the parent's block is a footprint mean
+/// (levels up to `BOX_MAX_LEVEL`): on a commit whose cells put the coarsest atlas level lower down, the node has no quadrant and its handover has no blend.
+pub fn has_mip(n: usize, level: u8) -> bool {
+    n * 2 > ATLAS_MAX_CELLS && level >= 1 && level - 1 <= planet_generators::drivers::BOX_MAX_LEVEL
 }
 
 /// One node's entry of a frame's atlas plan.
@@ -208,16 +212,13 @@ impl AtlasSlots {
         }
         for (node, tile, n) in wanted {
             if let Some(&(slot, _)) = self.slots.get(&tile) {
-                entries.push(AtlasEntry { node, slot, word: slot_word(slot, n, has_mip(n)), texels: None });
+                entries.push(AtlasEntry { node, slot, word: slot_word(slot, n, has_mip(n, tile.level())), texels: None });
                 continue;
             }
             if built >= self.builds_per_frame {
                 continue;
             }
-            let Some(slot_image) = slot_of(readers, tile, n, has_mip(n))? else {
-                self.empty.insert(tile);
-                continue;
-            };
+            // A slot first, then the build: a node that cannot get a slot is not built (the atlas full of this frame's own nodes costs no reads).
             let slot = match self.free.pop() {
                 Some(s) => s,
                 None => {
@@ -226,7 +227,7 @@ impl AtlasSlots {
                         .slots
                         .iter()
                         .filter(|(_, v)| v.1 < self.frame)
-                        .min_by_key(|(t, v)| (v.1, t.x(), t.y(), t.level()))
+                        .min_by_key(|(t, v)| (v.1, t.face().0, t.level(), t.x(), t.y()))
                         .map(|(t, v)| (*t, v.0));
                     match victim {
                         Some((t, s)) => {
@@ -240,9 +241,23 @@ impl AtlasSlots {
                     }
                 }
             };
+            let mip = has_mip(n, tile.level());
+            let slot_image = match slot_of(readers, tile, n, mip) {
+                Ok(Some(image)) => image,
+                Ok(None) => {
+                    // No value in its cells: the node reads the blocks, and the slot goes back.
+                    self.empty.insert(tile);
+                    self.free.push(slot);
+                    continue;
+                }
+                Err(e) => {
+                    self.free.push(slot);
+                    return Err(e);
+                }
+            };
             built += 1;
             self.slots.insert(tile, (slot, self.frame));
-            entries.push(AtlasEntry { node, slot, word: slot_word(slot, n, has_mip(n)), texels: Some(slot_image.to_bytes()) });
+            entries.push(AtlasEntry { node, slot, word: slot_word(slot, n, mip), texels: Some(slot_image.to_bytes()) });
         }
         debug_assert!(self.slots.len() as u32 <= self.capacity);
         Ok((entries, dropped))

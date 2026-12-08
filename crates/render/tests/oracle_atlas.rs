@@ -7,6 +7,7 @@
 //!   random codes of this test make a neighbouring cell differ by up to a full scale, so the read is off by up to 4e-6 of the full scale at the worst. The first declaration was 1e-6 (the position's error was not counted); its
 //!   first run measured 1.06e-6 at a cell centre, a finding of that derivation, not a loosened bound: the corrected bound is the arithmetic's, with a margin of two;
 //! - at a cell's centre (weights 0 and 1) the read is the decode of the cell's texel;
+//! - `tile_channels` is the read's fill and erosion depth capped at the block's 64 m (GEN-126: the shading consumes no more);
 //! - a texel without a value (alpha 0) among the four makes the read absent (present 0), and `tile_channels` then reads the blocks (here zero);
 //! - a node with no slot word reads nothing from the atlas.
 //!
@@ -31,7 +32,7 @@ fn rng(seed: u64) -> impl FnMut() -> f64 {
     }
 }
 
-/// A slot of `n` cells: random codes in the `n + 2` squared texels and, when `mip`, in the 18 squared texels of the mip; `hole` makes one fine texel valueless (alpha 0).
+/// A slot of `n` cells: random codes in the `n + 2` squared texels and, when `mip`, in the 5 by 5 texels of the parent's block quadrant; `hole` makes one fine texel valueless (alpha 0).
 fn slot(next: &mut impl FnMut() -> f64, n: usize, mip: bool, hole: Option<(usize, usize)>) -> Vec<u8> {
     let mut out = vec![0u8; SLOT_BYTES];
     let mut put = |x: usize, y: usize, t: [u8; 4]| {
@@ -150,8 +151,12 @@ fn check(label: &str, atlas: &[u8], size: (u32, u32), cases: &[(AtlasCase, usize
                         w[k]
                     );
                 }
-                assert_eq!(ch[0], r[1], "{label}: {case:?}: tile_channels is the atlas read's fill");
-                assert_eq!(ch[1], r[2], "{label}: {case:?}: tile_channels is the atlas read's erosion depth");
+                assert_eq!(ch[0], r[1].min(64.0), "{label}: {case:?}: tile_channels is the atlas read's fill, capped at the block's 64 m");
+                assert_eq!(
+                    ch[1],
+                    r[2].min(64.0),
+                    "{label}: {case:?}: tile_channels is the atlas read's erosion depth, capped at the block's 64 m"
+                );
             }
         }
     }
