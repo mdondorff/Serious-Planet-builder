@@ -73,3 +73,30 @@ impl ChannelAtlasPlan {
         plan.ok_or_else(|| "no atlas line".to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: STRM-090
+    #[test]
+    fn the_atlas_part_of_a_plan_round_trips_through_its_text_with_and_without_texels() {
+        let plan = ChannelAtlasPlan {
+            nodes: vec![
+                AtlasNode { node: 3, slot: 17, word: 0x8110_0011, texels: Some(vec![0, 1, 2, 255, 16, 32, 64, 128]) },
+                AtlasNode { node: 9, slot: 2, word: 0x8118_0002, texels: None },
+            ],
+            dropped: 4,
+        };
+        let text = plan.to_text();
+        assert!(text.starts_with("atlas 4\nanode 3 17 81100011 000102ff10204080\nanode 9 2 81180002 -"), "{text}");
+        let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split_whitespace().collect()).collect();
+        assert_eq!(ChannelAtlasPlan::from_lines(&lines).unwrap(), plan);
+        // An anode before the atlas line, an odd hex string and a stray line are refused naming what is wrong.
+        assert!(ChannelAtlasPlan::from_lines(&[vec!["anode", "1", "1", "80000001", "-"]]).unwrap_err().contains("before"));
+        assert!(ChannelAtlasPlan::from_lines(&[vec!["atlas", "0"], vec!["anode", "1", "1", "80000001", "abc"]])
+            .unwrap_err()
+            .contains("odd"));
+        assert!(ChannelAtlasPlan::from_lines(&[vec!["atlas", "0"], vec!["xyz"]]).is_err());
+    }
+}

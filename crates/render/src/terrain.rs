@@ -1136,8 +1136,6 @@ struct FrameSet {
     river_array: wgpu::Texture,
     /// Whether this set's layer buffer holds layers of an earlier frame (it is cleared by the next frame without rivers, so that a plan without rivers draws as before).
     rivers_live: std::cell::Cell<bool>,
-    /// The fine-channel atlas (binding 7 of `bind`, STRM-090): the slots the plans wrote; a node's slot word is in its tile reference.
-    atlas: wgpu::Texture,
 }
 
 /// Slots of the fine-channel atlas (STRM-090): a node at levels 11 to 13 with the plane's cells takes one (13.6 kB each: an estimate of the node counts of a view, not measured). A plan that names more nodes drops the farthest and counts them.
@@ -1338,6 +1336,9 @@ pub struct TerrainRenderer {
     bgl: wgpu::BindGroupLayout,
     /// The per-frame buffers, used round robin: `ring[frame % RING]`.
     ring: Vec<FrameSet>,
+    /// The fine-channel atlas (binding 7 of every ring set's group 0, STRM-090) and its view: the slots the plans wrote; a node's slot word is in its tile reference.
+    atlas: wgpu::Texture,
+    atlas_view: wgpu::TextureView,
     /// The shadow pass (REND-050), once enabled, and the frame's data for it (set by the app).
     shadow: Option<crate::shadow_path::ShadowPath>,
     shadow_frame: Option<crate::shadow_path::ShadowFrame>,
@@ -1667,7 +1668,21 @@ impl TerrainRenderer {
             ],
         });
         let compact_gpu = Self::make_compact(ctx, &bgl, format, cells, &pool);
-        let ring = Self::make_ring(device, &bgl, node_capacity, &compact_gpu, cells);
+        // The fine-channel atlas (STRM-090), one texture for the ring: a slot written by one frame is read by the next, and a queue write is ordered between the submits. `ATLAS_SLOTS` slots of `SLOT_W` by `SLOT_H` Rgba8 texels in a grid
+        // of columns; zero (alpha 0: no value) until a plan writes a slot.
+        let (atlas_w, atlas_h) = atlas_size();
+        let atlas = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("channel-atlas"),
+            size: wgpu::Extent3d { width: atlas_w, height: atlas_h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
+        let ring = Self::make_ring(device, &bgl, node_capacity, &compact_gpu, cells, &atlas_view);
         let index_data = grid_indices(cells);
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain-indices"),
@@ -1702,6 +1717,8 @@ impl TerrainRenderer {
             cells,
             bgl,
             ring,
+            atlas,
+            atlas_view,
             shadow: None,
             shadow_frame: None,
             shadow_unresident: Vec::new(),
@@ -1847,7 +1864,14 @@ impl TerrainRenderer {
     }
 
     /// The ring of per-frame buffers for plans of up to `capacity` nodes.
-    fn make_ring(device: &wgpu::Device, bgl: &wgpu::BindGroupLayout, capacity: usize, compact: &CompactGpu, cells: u32) -> Vec<FrameSet> {
+    fn make_ring(
+        device: &wgpu::Device,
+        bgl: &wgpu::BindGroupLayout,
+        capacity: usize,
+        compact: &CompactGpu,
+        cells: u32,
+        atlas_view: &wgpu::TextureView,
+    ) -> Vec<FrameSet> {
         let river_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("river-sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -1898,25 +1922,12 @@ impl TerrainRenderer {
                     view_formats: &[],
                 });
                 let river_view = river_array.create_view(&wgpu::TextureViewDescriptor::default());
-                // The fine-channel atlas (STRM-090): `ATLAS_SLOTS` slots of `SLOT_W` by `SLOT_H` Rgba8 texels in a grid of columns; zero (alpha 0: no value) until a plan writes a slot.
-                let (atlas_w, atlas_h) = atlas_size();
-                let atlas = device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("channel-atlas"),
-                    size: wgpu::Extent3d { width: atlas_w, height: atlas_h, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                    view_formats: &[],
-                });
-                let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
                 let bind = Self::make_bind(
                     device,
                     bgl,
                     [&globals, &nodes, &water_nodes, &water_globals],
                     (&river_layers, &river_view, &river_sampler),
-                    &atlas_view,
+                    atlas_view,
                 );
                 let refs = buffer("tile-refs", REF_BYTES * capacity as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
                 let frame_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1936,7 +1947,6 @@ impl TerrainRenderer {
                     river_layers,
                     river_array,
                     rivers_live: std::cell::Cell::new(false),
-                    atlas,
                 }
             })
             .collect()
@@ -2226,7 +2236,7 @@ impl TerrainRenderer {
         let warm_nodes = WARM_NODES.min(self.max_nodes);
         if warm_nodes > self.node_capacity {
             self.node_capacity = warm_nodes;
-            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells);
+            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells, &self.atlas_view);
             self.init.ring_builds += 1;
         }
         self.compact.block(device, 0, &mut self.init);
@@ -2812,7 +2822,7 @@ impl TerrainRenderer {
         if plan.nodes.len() > self.node_capacity {
             self.node_capacity = plan.nodes.len().next_power_of_two().min(self.max_nodes);
             // Frames in flight keep the buffers they use alive; the new ring serves the frames from here on.
-            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells);
+            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells, &self.atlas_view);
             self.init.ring_builds += 1;
             self.used.ring = 0;
         }
@@ -2957,7 +2967,7 @@ impl TerrainRenderer {
                 if let Some(texels) = &n.texels {
                     ctx.queue.write_texture(
                         wgpu::TexelCopyTextureInfo {
-                            texture: &set.atlas,
+                            texture: &self.atlas,
                             mip_level: 0,
                             origin: wgpu::Origin3d { x: (n.slot % cols) * SLOT_W as u32, y: (n.slot / cols) * SLOT_H as u32, z: 0 },
                             aspect: wgpu::TextureAspect::All,

@@ -123,3 +123,121 @@ impl AtlasSlot {
         out
     }
 }
+
+/// The fewest and the most cells of the plane on the edge of a node that reads the atlas (STRM-090): the nodes whose edge spans 12 to 48 cells (levels 11 to 13 on the alpine commit: 48, 24 and 12); coarser nodes read the block
+/// of GEN-126, finer ones the block at its lattice points.
+pub const ATLAS_MIN_CELLS: usize = 12;
+pub const ATLAS_MAX_CELLS: usize = MAX_CELLS;
+
+/// The cells of the plane on the edge of a node of `level` when the plane has `plane_cells` on a face edge: `Some(n)` for a node that reads the atlas (an exact number of cells, 12 to 48), else `None`.
+pub fn node_cells(plane_cells: usize, level: u8) -> Option<usize> {
+    let tiles = 1usize.checked_shl(u32::from(level))?;
+    plane_cells.is_multiple_of(tiles).then_some(plane_cells / tiles).filter(|n| (ATLAS_MIN_CELLS..=ATLAS_MAX_CELLS).contains(n))
+}
+
+/// Whether the node of `n` cells carries the 16-cell mip: the coarsest atlas level (its parent reads the block, whose box mean the mip matches, SPIKE-156 section 11), when `n` is a multiple of 16.
+pub fn has_mip(n: usize) -> bool {
+    n * 2 > ATLAS_MAX_CELLS && n.is_multiple_of(MIP_CELLS)
+}
+
+/// One node's entry of a frame's atlas plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AtlasEntry {
+    /// The caller's index of the node.
+    pub node: u32,
+    pub slot: u32,
+    pub word: u32,
+    /// The slot's texels when the slot is written this frame, else `None` (it holds the node's texels already).
+    pub texels: Option<Vec<u8>>,
+}
+
+/// The slots of the atlas (STRM-090): a tile keeps its slot while it is drawn, the least recently drawn slot is taken for a new tile, and the texels of a slot are built once, on the CPU, from the readers of the commits.
+pub struct AtlasSlots {
+    capacity: u32,
+    frame: u64,
+    slots: std::collections::HashMap<planet_core::TileId, (u32, u64)>,
+    free: Vec<u32>,
+    /// Tiles whose cells hold no value (the node reads the blocks): not asked again.
+    empty: std::collections::HashSet<planet_core::TileId>,
+    /// The slots a frame builds at most (the build is on the frame's path: the rest come on the next frames).
+    pub builds_per_frame: usize,
+}
+
+impl AtlasSlots {
+    pub fn new(capacity: u32) -> AtlasSlots {
+        AtlasSlots {
+            capacity,
+            frame: 0,
+            slots: Default::default(),
+            free: (0..capacity).rev().collect(),
+            empty: Default::default(),
+            builds_per_frame: 16,
+        }
+    }
+
+    /// The slots in use.
+    pub fn used(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// The atlas plan of a frame over `nodes` (index, tile), nearest first: an entry for each node that reads the atlas and has a slot, and the number of such nodes that got none because every slot is in use by the frame's
+    /// own nodes. A new tile is built (at most `builds_per_frame` a frame; the others wait) from `readers`; a tile whose cells hold no value has no entry and is not asked again.
+    pub fn plan(&mut self, readers: &[&CommitChannels], nodes: &[(u32, planet_core::TileId)]) -> Result<(Vec<AtlasEntry>, u32), String> {
+        let Some(first) = readers.first() else { return Ok((Vec::new(), 0)) };
+        self.frame += 1;
+        let plane_cells = first.plane_cells(Plane::Deposit);
+        let (mut entries, mut dropped, mut built) = (Vec::new(), 0u32, 0usize);
+        // The nodes that already have a slot keep it, and are marked used before any slot is taken from the others.
+        let wanted: Vec<(u32, planet_core::TileId, usize)> = nodes
+            .iter()
+            .filter_map(|&(node, tile)| node_cells(plane_cells, tile.level()).map(|n| (node, tile, n)))
+            .filter(|(_, t, _)| !self.empty.contains(t))
+            .collect();
+        for (_, tile, _) in &wanted {
+            if let Some(s) = self.slots.get_mut(tile) {
+                s.1 = self.frame;
+            }
+        }
+        for (node, tile, n) in wanted {
+            if let Some(&(slot, _)) = self.slots.get(&tile) {
+                entries.push(AtlasEntry { node, slot, word: slot_word(slot, n, has_mip(n)), texels: None });
+                continue;
+            }
+            if built >= self.builds_per_frame {
+                continue;
+            }
+            let (a0, b0) = (i64::from(tile.x()) * n as i64, i64::from(tile.y()) * n as i64);
+            let Some(slot_image) = slot_of(readers, tile.face(), a0, b0, n, has_mip(n))? else {
+                self.empty.insert(tile);
+                continue;
+            };
+            let slot = match self.free.pop() {
+                Some(s) => s,
+                None => {
+                    // The least recently drawn slot of a tile this frame does not draw.
+                    let victim = self
+                        .slots
+                        .iter()
+                        .filter(|(_, v)| v.1 < self.frame)
+                        .min_by_key(|(t, v)| (v.1, t.x(), t.y(), t.level()))
+                        .map(|(t, v)| (*t, v.0));
+                    match victim {
+                        Some((t, s)) => {
+                            self.slots.remove(&t);
+                            s
+                        }
+                        None => {
+                            dropped += 1;
+                            continue;
+                        }
+                    }
+                }
+            };
+            built += 1;
+            self.slots.insert(tile, (slot, self.frame));
+            entries.push(AtlasEntry { node, slot, word: slot_word(slot, n, has_mip(n)), texels: Some(slot_image.to_bytes()) });
+        }
+        debug_assert!(self.slots.len() as u32 <= self.capacity);
+        Ok((entries, dropped))
+    }
+}

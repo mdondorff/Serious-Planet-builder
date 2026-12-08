@@ -525,6 +525,70 @@ fn a_slot_holds_the_planes_cells_within_the_half_step_of_each_code_and_the_16_ce
 
 // spec: STRM-090, TEST-221
 #[test]
+fn the_slots_of_a_frame_keep_their_tiles_across_frames_evict_the_least_recently_drawn_and_count_the_nodes_that_got_none() {
+    use planet_cache::channel_atlas::{has_mip, node_cells, texel_metres, unpack_slot_word, AtlasSlots};
+    use planet_cache::commit_channels::cell_over;
+    use planet_core::TileId as FaceTile;
+    let f = baked("cc-slots");
+    let layer = layer_of(&f, &f.commit);
+    let src = layer.channels(1 << 26).expect("the commit names channels");
+    let readers = [&src];
+    // 512 cells a face edge: level 4 nodes span 32 cells (a level-11 node of the alpine commit: 48 cells, here 32), levels 2 and 3 span too many (128, 64) and level 6 too few (8).
+    assert_eq!(
+        (node_cells(512, 4), node_cells(512, 3), node_cells(512, 2), node_cells(512, 5), node_cells(512, 6)),
+        (Some(32), None, None, Some(16), None)
+    );
+    assert!(has_mip(32) && !has_mip(16) && !has_mip(24) && has_mip(48));
+    let tile = |x: u32, y: u32| FaceTile::new(Face(2), 4, x, y).unwrap();
+    // Tiles x 4..9 and y 4..9 of level 4 hold the commit's region (local cells 128 to 319); each has values.
+    let first: Vec<(u32, FaceTile)> = (0..4u32).map(|k| (k, tile(4 + k % 2, 4 + k / 2))).collect();
+    let mut slots = AtlasSlots::new(4);
+    let (e1, dropped) = slots.plan(&readers, &first).unwrap();
+    assert_eq!((e1.len(), dropped, slots.used()), (4, 0, 4));
+    let mut seen = std::collections::HashSet::new();
+    for e in &e1 {
+        assert!(e.texels.is_some(), "a new tile's texels are written");
+        assert!(seen.insert(e.slot), "a slot belongs to one tile");
+        assert_eq!(unpack_slot_word(e.word), Some((e.slot, 32, true)));
+        // The slot's cell texel (1, 1) is the plane's cell (a0, b0) of the node: the orientation of the node's cells.
+        let t = first[e.node as usize].1;
+        let (a0, b0) = (i64::from(t.x()) * 32, i64::from(t.y()) * 32);
+        let bytes = e.texels.as_ref().unwrap();
+        let at = |x: usize, y: usize| {
+            [bytes[(y * 50 + x) * 4], bytes[(y * 50 + x) * 4 + 1], bytes[(y * 50 + x) * 4 + 2], bytes[(y * 50 + x) * 4 + 3]]
+        };
+        let want = cell_over(&readers, Face(2), Plane::Deposit, a0 + 5, b0 + 9).unwrap().unwrap();
+        let got = texel_metres(at(1 + 5, 1 + 9))[0];
+        assert!((got - want).abs() < 0.2, "node {} cell (5, 9): {got} against {want}", e.node);
+    }
+    // The next frame draws the same nodes: the same slots, no texels to write.
+    let (e2, dropped) = slots.plan(&readers, &first).unwrap();
+    assert_eq!(
+        (e2.iter().map(|e| (e.node, e.slot)).collect::<Vec<_>>(), dropped),
+        (e1.iter().map(|e| (e.node, e.slot)).collect::<Vec<_>>(), 0)
+    );
+    assert!(e2.iter().all(|e| e.texels.is_none()), "a slot that holds its node's texels is not written again");
+    // Two other tiles with the four in use: the atlas is full of this frame's own nodes for all but the slots of tiles this frame does not draw.
+    let more: Vec<(u32, FaceTile)> = vec![(0, tile(4, 4)), (1, tile(5, 4)), (2, tile(6, 4)), (3, tile(7, 4))];
+    let (e3, dropped) = slots.plan(&readers, &more).unwrap();
+    assert_eq!((e3.len(), dropped), (4, 0), "the two tiles of the last frame that this frame does not draw give their slots");
+    assert_eq!(e3.iter().filter(|e| e.texels.is_some()).count(), 2, "the two new tiles are written, the two kept are not");
+    // More nodes than slots, all drawn this frame: the ones that cannot get a slot are counted.
+    let many: Vec<(u32, FaceTile)> = (0..6u32).map(|k| (k, tile(4 + k, 5))).collect();
+    let (e4, dropped) = slots.plan(&readers, &many).unwrap();
+    assert_eq!(e4.len() + dropped as usize, 6);
+    assert!(dropped >= 2, "six nodes, four slots: {dropped} dropped");
+    // A node outside the commit's region has no values: no entry and no slot, and it is not asked again.
+    let none = vec![(0u32, tile(0, 0))];
+    let (e5, dropped) = slots.plan(&readers, &none).unwrap();
+    assert_eq!((e5.len(), dropped), (0, 0));
+    // A node of a level that does not read the atlas has no entry.
+    let coarse = vec![(0u32, FaceTile::new(Face(2), 2, 1, 1).unwrap())];
+    assert!(slots.plan(&readers, &coarse).unwrap().0.is_empty());
+}
+
+// spec: STRM-090, TEST-221
+#[test]
 fn a_window_of_cells_is_what_the_plane_reads_at_each_cell_centre_with_a_border_of_the_neighbours() {
     use planet_cache::commit_channels::{cell_over, window_over};
     let f = baked("cc-window");

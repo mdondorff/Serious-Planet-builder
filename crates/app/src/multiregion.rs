@@ -70,6 +70,11 @@ impl MultiChannels {
         Ok(MultiChannels { readers })
     }
 
+    /// The readers of the commits, in the order of the set: what the fine-channel atlas builds its slots from (STRM-090).
+    pub fn readers(&self) -> Vec<&planet_cache::commit_channels::CommitChannels> {
+        self.readers.iter().collect()
+    }
+
     /// A plane's read over all the regions' commits: each cell comes from the commit that holds its tile (a read between two regions mixes both).
     fn over(&self, d: planet_core::Vec3, plane: Plane) -> Result<Option<f32>, String> {
         let readers: Vec<&planet_cache::commit_channels::CommitChannels> = self.readers.iter().collect();

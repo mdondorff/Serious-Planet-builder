@@ -300,6 +300,8 @@ pub struct WorldTerrain {
     erosion_note: String,
     /// The river source of the new chain's commit when it holds a channel graph (STRM-086): the frame's river plan reads the channels through it.
     rivers: Option<Arc<crate::rivers::ReaderRiverSource>>,
+    /// The readers of the commits' kind 21 channels when `--channels on` (the driver block's source), for the fine-channel atlas (STRM-090).
+    channel_readers: Option<Arc<crate::multiregion::MultiChannels>>,
     /// The lakes of the same commit (REND-058): the water field answers a lake's level where the commit's lake mask is wet, and over the ground the edits touched, where the live flood reaches (REND-065).
     lakes: Option<Arc<planet_generators::lake_flood::LiveLakes>>,
     /// The region the camera starts over when several are open (VIEW-079): the first; `commit_region` is all of them.
@@ -453,6 +455,7 @@ impl WorldTerrain {
             erosion: None,
             erosion_note: String::new(),
             rivers: None,
+            channel_readers: None,
             lakes: None,
             start_region: None,
             fixture_note: String::new(),
@@ -563,6 +566,7 @@ impl WorldTerrain {
             erosion: None,
             erosion_note: String::new(),
             rivers: None,
+            channel_readers: None,
             lakes: None,
             start_region: None,
             fixture_note: String::new(),
@@ -899,6 +903,11 @@ impl WorldTerrain {
         self.rivers.as_ref()
     }
 
+    /// The readers of the commits' channels, when the world was opened with `--channels on` (STRM-090).
+    pub fn channel_readers(&self) -> Option<&Arc<crate::multiregion::MultiChannels>> {
+        self.channel_readers.as_ref()
+    }
+
     /// Draws the commit of the new chain in `commit_dir` over this world: `B + L` plus the fill plane of the commit's channel records (STRM-089), and the rivers of its channel graph when it holds one (STRM-086). `world` is the world the commit's keys are made under.
     /// With `channels` the tiles' driver block is filled from the commit's kind 21 channels (`--channels on`, VIEW-066, GEN-119): a commit that names none is refused naming its folder.
     fn use_commit(
@@ -1166,7 +1175,9 @@ impl WorldTerrain {
         let channel_source: Option<Arc<dyn planet_generators::channels::ChannelSource>> = if channels {
             let reader = crate::multiregion::MultiChannels::new(&layer, dirs, planet_cache::commit_channels::DEFAULT_CHANNEL_CACHE_BYTES)
                 .map_err(|e| format!("--channels on: {e}"))?;
-            Some(Arc::new(reader))
+            let reader = Arc::new(reader);
+            world.channel_readers = Some(reader.clone());
+            Some(reader as Arc<dyn planet_generators::channels::ChannelSource>)
         } else {
             None
         };
