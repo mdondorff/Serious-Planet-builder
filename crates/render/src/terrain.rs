@@ -1136,6 +1136,23 @@ struct FrameSet {
     river_array: wgpu::Texture,
     /// Whether this set's layer buffer holds layers of an earlier frame (it is cleared by the next frame without rivers, so that a plan without rivers draws as before).
     rivers_live: std::cell::Cell<bool>,
+    /// The fine-channel atlas (binding 7 of `bind`, STRM-090): the slots the plans wrote; a node's slot word is in its tile reference.
+    atlas: wgpu::Texture,
+}
+
+/// Slots of the fine-channel atlas (STRM-090): a node at levels 11 to 13 with the plane's cells takes one (13.6 kB each: an estimate of the node counts of a view, not measured). A plan that names more nodes drops the farthest and counts them.
+pub const ATLAS_SLOTS: u32 = 1024;
+
+/// The columns and rows of the fine-channel atlas: [`ATLAS_SLOTS`] slots in a near-square grid.
+pub(crate) fn atlas_grid() -> (u32, u32) {
+    let cols = (f64::from(ATLAS_SLOTS)).sqrt().ceil() as u32;
+    (cols, ATLAS_SLOTS.div_ceil(cols))
+}
+
+/// The atlas texture's size: a slot is `SLOT_W` by `SLOT_H` texels.
+pub(crate) fn atlas_size() -> (u32, u32) {
+    let (cols, rows) = atlas_grid();
+    (cols * planet_generators::channel_atlas::SLOT_W as u32, rows * planet_generators::channel_atlas::SLOT_H as u32)
 }
 
 /// The columns and rows of the river coverage atlas: [`RIVER_SLOTS`] slots in a near-square grid.
@@ -1636,6 +1653,17 @@ impl TerrainRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // The fine-channel atlas (STRM-090): read with `textureLoad` only (no sampler, the shader mixes in metres), so the texture need not be filterable.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let compact_gpu = Self::make_compact(ctx, &bgl, format, cells, &pool);
@@ -1798,6 +1826,7 @@ impl TerrainRenderer {
         bgl: &wgpu::BindGroupLayout,
         buffers: [&wgpu::Buffer; 4],
         river: (&wgpu::Buffer, &wgpu::TextureView, &wgpu::Sampler),
+        atlas_view: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         let [globals, nodes, water_nodes, water_globals] = buffers;
         let (river_layers, river_view, river_sampler) = river;
@@ -1812,6 +1841,7 @@ impl TerrainRenderer {
                 wgpu::BindGroupEntry { binding: 4, resource: river_layers.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(river_view) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(river_sampler) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(atlas_view) },
             ],
         })
     }
@@ -1868,11 +1898,25 @@ impl TerrainRenderer {
                     view_formats: &[],
                 });
                 let river_view = river_array.create_view(&wgpu::TextureViewDescriptor::default());
+                // The fine-channel atlas (STRM-090): `ATLAS_SLOTS` slots of `SLOT_W` by `SLOT_H` Rgba8 texels in a grid of columns; zero (alpha 0: no value) until a plan writes a slot.
+                let (atlas_w, atlas_h) = atlas_size();
+                let atlas = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("channel-atlas"),
+                    size: wgpu::Extent3d { width: atlas_w, height: atlas_h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
                 let bind = Self::make_bind(
                     device,
                     bgl,
                     [&globals, &nodes, &water_nodes, &water_globals],
                     (&river_layers, &river_view, &river_sampler),
+                    &atlas_view,
                 );
                 let refs = buffer("tile-refs", REF_BYTES * capacity as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
                 let frame_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1892,6 +1936,7 @@ impl TerrainRenderer {
                     river_layers,
                     river_array,
                     rivers_live: std::cell::Cell::new(false),
+                    atlas,
                 }
             })
             .collect()
@@ -2688,6 +2733,40 @@ impl TerrainRenderer {
                 )));
             }
         }
+        if let Some(a) = &plan.channel_atlas {
+            use planet_generators::channel_atlas::{unpack_slot_word, SLOT_BYTES};
+            if a.nodes.len() > ATLAS_SLOTS as usize {
+                return Err(ExecError::BadAtlasPlan(format!(
+                    "the plan has {} atlas nodes, the atlas holds {ATLAS_SLOTS} slots",
+                    a.nodes.len()
+                )));
+            }
+            let (mut nodes, mut slots) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+            for n in &a.nodes {
+                if n.node as usize >= plan.nodes.len() {
+                    return Err(ExecError::BadAtlasPlan(format!(
+                        "atlas node {} is not a node of the plan ({} nodes)",
+                        n.node,
+                        plan.nodes.len()
+                    )));
+                }
+                if n.slot >= ATLAS_SLOTS || unpack_slot_word(n.word).map(|w| w.0) != Some(n.slot) {
+                    return Err(ExecError::BadAtlasPlan(format!(
+                        "atlas node {}: slot {} and word {:08x} do not name a slot of the {ATLAS_SLOTS} of the atlas",
+                        n.node, n.slot, n.word
+                    )));
+                }
+                if n.texels.as_ref().is_some_and(|t| t.len() != SLOT_BYTES) {
+                    return Err(ExecError::BadAtlasPlan(format!(
+                        "atlas node {}: texels of the wrong size (a slot is {SLOT_BYTES} bytes)",
+                        n.node
+                    )));
+                }
+                if !nodes.insert(n.node) || !slots.insert(n.slot) {
+                    return Err(ExecError::BadAtlasPlan(format!("atlas node {} or its slot {} appears twice", n.node, n.slot)));
+                }
+            }
+        }
         if let Some(r) = &plan.rivers {
             if plan.lit.is_none() {
                 return Err(ExecError::BadRiverPlan(
@@ -2868,16 +2947,42 @@ impl TerrainRenderer {
             }
             None => {}
         }
+        // The fine-channel atlas (STRM-090): the plan's slots that are written this frame go into the texture, and each node's slot word goes into lane y of its tile reference (0: the node reads the blocks).
+        let mut atlas_words = vec![0u32; plan.nodes.len().max(1)];
+        if let Some(a) = &plan.channel_atlas {
+            use planet_generators::channel_atlas::{SLOT_H, SLOT_W};
+            let (cols, _) = atlas_grid();
+            for n in &a.nodes {
+                atlas_words[n.node as usize] = n.word;
+                if let Some(texels) = &n.texels {
+                    ctx.queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &set.atlas,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d { x: (n.slot % cols) * SLOT_W as u32, y: (n.slot / cols) * SLOT_H as u32, z: 0 },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        texels,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(4 * SLOT_W as u32),
+                            rows_per_image: Some(SLOT_H as u32),
+                        },
+                        wgpu::Extent3d { width: SLOT_W as u32, height: SLOT_H as u32, depth_or_array_layers: 1 },
+                    );
+                }
+            }
+        }
         // The argument records come from the plan and the slots alone (CON-03: the GPU culls and decides nothing).
         let block_of = |r: &Resident| buffer_of(r.slot, self.pool.block_slots);
         {
-            // One tile reference per node (the first word of its slot in its block and the slot index); unused entries stay zero.
+            // One tile reference per node (the first word of its slot in its block, its atlas slot word and the slot index); unused entries stay zero.
             let slot_words = (planet_generators::compact::slot_bytes(self.cells) / 4) as u32;
             let mut bytes = vec![0u8; REF_BYTES as usize * plan.nodes.len().max(1)];
             for (i, d) in plan.nodes.iter().enumerate() {
                 let r = &self.tiles[&d.tile];
                 let local = r.slot.index % self.pool.block_slots;
-                let words = [local * slot_words, 0u32, r.slot.index, 0u32];
+                let words = [local * slot_words, atlas_words[i], r.slot.index, 0u32];
                 for (k, v) in words.iter().enumerate() {
                     bytes[i * REF_BYTES as usize + 4 * k..i * REF_BYTES as usize + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
                 }
