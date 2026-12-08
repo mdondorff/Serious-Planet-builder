@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: GEN-025 Compact slot layout
-A compact tile SHALL be one slot of contiguous bytes, the same in the CPU tile, the pack payload (STRM-021), the pool block (REND-016) and the shader's reads (ADR 0062 point 2). The stride SHALL be `1,100 + 8 (cells + 1)^2 + 4 (cells / 2 + 1)^2` bytes, a multiple of 4 for every even cell count, with these offsets as constants of the layout version, and `MESH_VERSION` SHALL be 12 (payload version 5):
+A compact tile SHALL be one slot of contiguous bytes, the same in the CPU tile, the pack payload (STRM-021), the pool block (REND-016) and the shader's reads (ADR 0062 point 2). The stride SHALL be `1,100 + 8 (cells + 1)^2 + 4 (cells / 2 + 1)^2` bytes, a multiple of 4 for every even cell count, with these offsets as constants of the layout version, and `MESH_VERSION` SHALL be 12 (payload version 4: the key carries the version, so a version-11 record is unreachable):
 
 | offset | bytes | content |
 |---|---|---|
