@@ -151,7 +151,8 @@ pub fn block_directions(map: &dyn FaceMapping, id: TileId, cells: u32, points: &
 
 /// The unit normals of the `(span + 1)^2` vertices from `(k0, l0)` of tile `id` (row-major), from the `dirs` of [`block_directions`] and
 /// their `heights`: bit for bit the vertices' normals in [`lattice_normals`] of the same tile (the same rule, the same directions and heights).
-pub fn block_normals(id: TileId, cells: u32, radius_m: f64, k0: u32, l0: u32, span: u32, dirs: &[Vec3], heights: &[f64]) -> Vec<Vec3> {
+pub fn block_normals(id: TileId, cells: u32, radius_m: f64, block: (u32, u32, u32), dirs: &[Vec3], heights: &[f64]) -> Vec<Vec3> {
+    let (k0, l0, span) = block;
     let points = block_points(cells, k0, l0, span);
     assert!(dirs.len() >= points.len() && heights.len() >= points.len(), "one height per direction");
     // The index of a point in `points`: the rows of the bounding box, the first and the last without their corners.

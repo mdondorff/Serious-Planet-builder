@@ -264,7 +264,9 @@ view = "lighting"
     let (w, h) = (960usize, 540usize);
     let seams = seam_statistic(&pixels(&dir.join("rough-mid.png")), &pixels(&dir.join("rough-mid-levels.png")), w, h);
     let over = |v: &[f64]| v.iter().filter(|s| **s > 2.0).count() as f64 / v.len().max(1) as f64;
-    let mut pairs: std::collections::BTreeMap<(i32, i32), Vec<(usize, usize, f64)>> = std::collections::BTreeMap::new();
+    /// `(axis, row, jump)` of the boundary pairs of one level pair.
+    type PairJumps = Vec<(usize, usize, f64)>;
+    let mut pairs: std::collections::BTreeMap<(i32, i32), PairJumps> = std::collections::BTreeMap::new();
     for (pair, axis, row, jump) in &seams.boundary {
         pairs.entry(*pair).or_default().push((*axis, *row, *jump));
     }

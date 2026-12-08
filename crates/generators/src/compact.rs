@@ -485,7 +485,7 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
     }
     let parent_words: Vec<u32> = match &parent {
         Some(p) => {
-            let n = crate::normals::block_normals(p.id, cells, radius_m, p.k0, p.l0, cells / 2, &p.dirs, &all[lattice_len..]);
+            let n = crate::normals::block_normals(p.id, cells, radius_m, (p.k0, p.l0, cells / 2), &p.dirs, &all[lattice_len..]);
             n.into_iter().map(|v| pack_normal(oct_encode(v))).collect()
         }
         None => {
