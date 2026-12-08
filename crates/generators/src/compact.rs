@@ -430,9 +430,38 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
     let mut hr = vec![0f64; count];
     let lattice_normals = crate::normals::lattice_normals(id, cells, radius_m, &dirs[1..], &all[1..]);
     let mut normals = vec![0u32; count];
+    // SPIKE E3 (not product code): PLANET_SPIKE_FIXED_NORMAL_M=<m> takes the normals from heights at a fixed physical stencil of that many metres, whatever the tile's level.
+    let fixed = std::env::var("PLANET_SPIKE_FIXED_NORMAL_M").ok().and_then(|v| v.parse::<f64>().ok());
+    let fixed_normals: Option<Vec<Vec3>> = fixed.map(|m| {
+        let pts = &dirs[1..];
+        let mut probe: Vec<Vec3> = Vec::with_capacity(4 * count);
+        for d in pts.iter().take(count) {
+            let east = Vec3::new(-d.y, d.x, 0.0);
+            let east = if east.length() > 1e-9 { east.normalized() } else { Vec3::new(0.0, 1.0, 0.0) };
+            let north = d.cross(east).normalized();
+            let a = m / radius_m;
+            for (v, sgn) in [(east, 1.0), (east, -1.0), (north, 1.0), (north, -1.0)] {
+                probe.push((*d * libm::cos(a) + v * (sgn * libm::sin(a))).normalized());
+            }
+        }
+        let hs = field.heights(&probe);
+        (0..count)
+            .map(|k| {
+                let d = pts[k];
+                let q = |i: usize| probe[4 * k + i] * (radius_m + hs[4 * k + i]);
+                let n = (q(0) - q(1)).cross(q(2) - q(3)).normalized();
+                if n.dot(d) < 0.0 {
+                    -n
+                } else {
+                    n
+                }
+            })
+            .collect()
+    });
     for k in 0..count {
         hr[k] = all[1 + k] - h_origin;
-        normals[k] = pack_normal(oct_encode(lattice_normals[k]));
+        let n = fixed_normals.as_ref().map_or(lattice_normals[k], |f| f[k]);
+        normals[k] = pack_normal(oct_encode(n));
     }
     let lo = hr.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = hr.iter().copied().fold(f64::NEG_INFINITY, f64::max);

@@ -24,7 +24,27 @@ pub fn compact_terrain_shader(cells: u32) -> String {
     let (head, tail) = (SHADER_HEAD, SHADER_TAIL);
     assert!(head.contains("@group(0) @binding(1) var<storage, read> nodes: array<Node>;"), "product node binding changed");
     let access = slot_access_wgsl(cells);
-    format!("{head}{access}{PREVIEW_STAMPS}{COMPACT_VERTEX}{tail}")
+    spike_geo(format!("{head}{access}{PREVIEW_STAMPS}{COMPACT_VERTEX}{tail}"))
+}
+
+/// SPIKE E3 (not product code): `PLANET_SPIKE_GEO_NORMAL=1` shades with the normal of the surface's screen-space derivative (continuous across a morphed level boundary) in place of the stored texel normals.
+pub fn spike_geo(s: String) -> String {
+    if std::env::var_os("PLANET_SPIKE_GEO_NORMAL").is_none() {
+        return s;
+    }
+    let mut s = s.replace("ground_detail(in.node_index, in.local, tile_normal(in),", "ground_detail(in.node_index, in.local, geo_normal(in),");
+    if s.contains("fn fs_lit_view") && !s.contains("fn geo_normal") {
+        s.push_str(
+            "
+fn geo_normal(in: VsOut) -> vec3<f32> {
+    let up = up_at(nodes[in.node_index].up, in.local);
+    let n = normalize(cross(dpdx(in.local), dpdy(in.local)));
+    return select(-n, n, dot(n, up) > 0.0);
+}
+",
+        );
+    }
+    s
 }
 
 /// The slot reader (block binding, header, texels, the biquadratic base) for tiles of `cells`: shared by the vertex stage and the clipmap

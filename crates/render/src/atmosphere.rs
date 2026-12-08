@@ -901,7 +901,7 @@ fn fs_lit_atmo_view(in: VsOut) -> LitOut {
 
 /// The text appended to the compact terrain shader for the frames that have an atmosphere.
 pub fn terrain_atmosphere_source() -> String {
-    format!("{TERRAIN}{DECLS}{LIGHTING}{TERRAIN_MAIN}")
+    crate::compact::spike_geo(format!("{TERRAIN}{DECLS}{LIGHTING}{TERRAIN_MAIN}"))
 }
 
 /// What the water shader adds to the terrain's atmosphere declarations: the ray-march helpers (the sky-view coordinates) in the

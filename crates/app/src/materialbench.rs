@@ -19,6 +19,13 @@ use planet_render::GpuContext;
 use std::io::Write;
 use std::sync::Arc;
 
+/// SPIKE E3 (not product code): `PLANET_SPIKE_ROUGH=1` adds roughness to the ramp.
+fn spike_rough() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PLANET_SPIKE_ROUGH").is_some())
+}
+const SPIKE_ROUGH_MAX_M: f64 = 52.0;
+
 /// Whether `--scene NAME` names the material bench.
 pub fn is_bench_scene(name: &str) -> bool {
     name == "material-bench"
@@ -106,6 +113,17 @@ impl MaterialBench {
         let across = 1.0 - smoothstep(RAMP_WIDTH_M * 0.5, RAMP_WIDTH_M, e.abs());
         let near = 1.0 - smoothstep(RAMP_FADE_START_M, RAMP_FADE_END_M, (d - ramp).length() * r);
         h += RAMP_HEIGHT_M * smoothstep(-RAMP_LENGTH_M * 0.5, RAMP_LENGTH_M * 0.5, s) * across * near;
+        if spike_rough() {
+            // SPIKE E3: directional waves from 2 km to 16 m, amplitude 1.2 % of the wavelength (a constant slope per octave): terrain with roughness at every level's scale.
+            let mut r = 0.0;
+            for k in 0..8 {
+                let lambda = 2000.0 / f64::from(1u32 << k);
+                let th = 0.7 + 1.3 * f64::from(k);
+                let ph = 0.9 * f64::from(k * k) + 0.3;
+                r += 0.012 * lambda * libm::sin(std::f64::consts::TAU * (s * libm::cos(th) + e * libm::sin(th)) / lambda + ph);
+            }
+            h += r * across * near;
+        }
         h
     }
 
@@ -144,7 +162,8 @@ impl MaterialBench {
         hi += RAMP_HEIGHT_M * rise(s + reach) * across((e.abs() - reach).max(0.0)) * near((dr - reach).max(0.0));
         lo += RAMP_HEIGHT_M * rise(s - reach) * across(e.abs() + reach) * near(dr + reach);
         // A rounding margin: the terms are summed in another order and from other operands than `height_m`.
-        (lo - 1e-6, hi + 1e-6)
+        let extra = if spike_rough() { SPIKE_ROUGH_MAX_M } else { 0.0 };
+        (lo - 1e-6 - extra, hi + 1e-6 + extra)
     }
 
     /// The unit tangents (north, east) at `at`.
@@ -195,7 +214,7 @@ impl HeightField for MaterialBench {
         VERSION
     }
     fn max_abs_height_m(&self) -> f64 {
-        BASE_M + PAD_HEIGHT_M + CONE_HEIGHT_M + EDGE_HEIGHT_M + RAMP_HEIGHT_M
+        BASE_M + PAD_HEIGHT_M + CONE_HEIGHT_M + EDGE_HEIGHT_M + RAMP_HEIGHT_M + if spike_rough() { SPIKE_ROUGH_MAX_M } else { 0.0 }
     }
     fn height_bounds(&self, centre: Vec3, angular_radius: f64) -> (f64, f64) {
         self.bounds_m(centre, angular_radius)
@@ -356,6 +375,14 @@ pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
             None => {
                 r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
             }
+        }
+        if std::env::var_os("PLANET_SPIKE_MASK").is_some() {
+            // SPIKE E3: the same plan on the debug path with the level colours: the mask of the level boundaries.
+            r.render(ctx, &plan, false).map_err(|e| e.to_string())?;
+            let mask = r.read_color(ctx);
+            mask.write_png(&dir.join(format!("{}-levels.png", pose.name))).map_err(|e| format!("writing the mask: {e}"))?;
+            // draw the lit frame again so the read below is the lit one
+            r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
         }
         let mut shot = r.read_color(ctx);
         planet_render::annotate::annotate_with_note(
