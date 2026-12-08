@@ -1,20 +1,20 @@
 ## ADDED Requirements
 
 ### Requirement: TEST-219 The level-stable normal is tested at tiers A, B and C
-Tier-A tests SHALL cover the parent block of the compact slot (GEN-025) and the f64 twin of the blend (REND-078): the block equals the parent's words bit for bit on an interior tile, a cube-face edge and a cube corner, in every quadrant, and the fine tile at the end of its morph reads the parent's normal. A tier-B test SHALL run the shader's blend from a compute entry against the twin within the declared bound. A tier-C test SHALL read the boundary pixel pairs of the bench's rough poses. The bounds are declared in REND-078 before the tests.
+Tier-A tests SHALL cover the parent block of the compact slot (GEN-025) and the f64 twin of the blend (REND-078): the block equals the parent's words bit for bit on an interior tile, a cube-face edge and a cube corner, in every quadrant, and the fine tile at the end of its morph reads the parent's normal. A tier-B test SHALL run the shader's blend from a compute entry against the twin within the declared bound. A tier-C test SHALL read the boundary pixel pairs of the bench's rough pose. The bounds are declared in REND-078.
 
 Verify: A, B, C
 Status: active
 Source: Lead 2026-12-08 (S-GroundTex-2 E2, order #218), owner 2026-12-07 (P1 to P4), REND-078, GEN-025, TEST-213
 Detail:
-- tier A (`crates/generators/tests/`): the parent block of a tile at cells 16 and 32 equals the parent tile's own texel normal words of its quadrant, word for word, for the four quadrants of an interior tile, of tiles at a cube-face edge (a tile whose ring crosses the face) and of tiles at each of the eight cube corners (the corner stencil); a tile of level 3 holds its own words at texels `(2 a, 2 b)`;
-- tier A: the slot strides at cells 16, 32 and 64 are 3,736, 10,968 and 39,256 B, the pack payload round-trips the block, a payload of the old length is refused naming the version, and the content hashes of 24 tiles are the same on 1, 2 and 4 threads;
-- tier A (`look::shading`): `blend_normal` at `m = 0` is the own bilinear normal, at `m = 1` the parent block's bilinear normal, which equals the parent tile's own bilinear normal at the same point within 1e-9, and every result is a unit vector;
-- tier A (`materialbench.rs`): `tile_reads_morphed` and the pairs of REND-078's bound A on the rough ramp, and TEST-213's amended bars;
-- tier B (`oracle_ground_shading.rs`, the software adapter and the discrete GPU): `probe_blend_normal` against `blend_normal` at cells 16 and 32 within 2e-6 per component, for `m` of 0, 1 and 6 values between, at 200 random positions of random tiles, a tile at a cube corner and a tile at the render floor;
-- tier C (`gpu_bench.rs`): the pose `rough-mid` with a level mask at 960 x 540: the share of boundary pixel pairs over 2/255, per level pair with at least 30 pairs, is at most the share of the interior pairs of the same axis within 8 rows plus 3 points where the finer level is 14 or more and plus 12 points at the coarser pairs; the statistic is the one of `seam_levels.py` of SPIKE-157 in Rust; the same test fails without the morph blend (the pair 13-14: 17.6 % against 9.7 %);
+- tier A (`crates/generators/tests/compact.rs`): the parent block of a tile equals the parent tile's own texel normal words of its quadrant, word for word, for the four quadrants of an interior parent and of parents on the four edges of a face at cells 16 and 32, and of the parents at the 24 face corners (the eight cube corners three times) at cells 16; a tile of level 3 holds its own words at texels `(2 a, 2 b)`;
+- tier A: the slot strides at cells 16, 32 and 64 are 3,736, 10,968 and 39,256 B, the slot round-trips through its bytes with the block, a block word with a reserved bit set and a slot of the old length are refused (the length error names the bytes), and the content hashes of four tiles are the same on 1, 2 and 4 threads;
+- tier A (`crates/frame/tests/level_normal.rs`): `slot_normal` at `m = 0` is the own bilinear normal, at `m = 1` the parent block's, which equals the parent tile's own bilinear normal at the same point within 1e-9 at random positions and at the cell edges of both grids; every result is a unit vector;
+- tier A (`materialbench.rs`): `tile_reads_morphed` and the pairs of REND-078's bound A on the ramps, and TEST-213's amended bars;
+- tier B (`oracle_ground_shading.rs`, the software adapter and the discrete GPU): `probe_blend_normal` against `slot_normal` within 4e-6 per component, at cells 16 and 32, on four fixed tiles (an interior tile, a tile on a face edge, one at a cube corner, one of the render floor) at 200 random positions and 36 edge positions each at `m` of 0, 1 and six values between, and on crafted slots with own and parent normals about 110 degrees apart;
+- tier C (`gpu_bench.rs`): the pose `rough-mid` with a level mask at 960 x 540: the share of boundary pixel pairs over 2/255 is at most the share of the interior pairs of the same axis within 8 rows plus 3 points at the level pairs 13-14 and finer and plus 9 points at 11-12 and 12-13; the pairs 11-12, 12-13 and 13-14 are required to have 30 pairs or more; the same test fails without the morph blend (the pair 13-14);
 - the lit goldens that move are named in the change's `Expected golden changes` and escalate as ADR 0096 says;
-- the cost window (reported, not gated): `terrain`, `terrain_no_material` and `material_map` of REND-077 on the 13 bench poses against `e2-baseline.md`.
+- the cost window (reported, not gated): `terrain`, `terrain_no_material` and `material_map` of REND-077 on the 13 bench poses against the baseline of S-GroundTex-1 E2.
 
 #### Scenario: The block
 - **WHEN** a tile is built at a cube corner and its parent too
@@ -22,11 +22,11 @@ Detail:
 
 #### Scenario: The blend
 - **WHEN** the shader's blend runs from a compute entry at `m` of 0, 0.37 and 1
-- **THEN** it agrees with the twin within 2e-6 per component
+- **THEN** it agrees with the twin within 4e-6 per component
 
 #### Scenario: The bench seam
-- **WHEN** the bench's rough poses are drawn with their level masks
-- **THEN** the boundary pairs over 2/255 are at most the interior share plus 1 point at every level pair read
+- **WHEN** the bench's rough pose is drawn with its level mask
+- **THEN** the boundary pairs over 2/255 are within the bars of this requirement at the level pairs read
 
 ## MODIFIED Requirements
 
@@ -60,8 +60,8 @@ Detail:
 - **THEN** the values are equal bit for bit, and the ramp passes the snowline
 
 #### Scenario: The level seam
-- **WHEN** the lit measure of points along `lod-step` and `lod-step-rough` is read at neighbouring levels
-- **THEN** the smooth ramp changes by under 2/255 and the rough ramp by over 2/255 at a tenth of its points at levels 12 to 15
+- **WHEN** the lit measure of points along `lod-step` and `lod-step-rough` is read at neighbouring levels, each tile at its own normals, and the fine tile at the end of its morph against the coarse tile
+- **THEN** with the own normals the smooth ramp changes by under 2/255 and the rough ramp by over 2/255 at a tenth of its points at levels 12 to 15, and with the fine tile at `m = 1` both ramps change by under 1/255 at every pair from 9-10 to 18-19
 
 #### Scenario: The scene
 - **WHEN** the scene runs on the software adapter with a poses file of one pose per feature

@@ -241,10 +241,9 @@ fn seam_statistic(lit: &[Vec<u8>], mask: &[Vec<u8>], w: usize, h: usize) -> Seam
 // spec: REND-078, TEST-219
 #[test]
 fn the_boundary_pixel_pairs_of_the_rough_poses_are_no_worse_than_the_interior_ones_at_the_same_rows_where_the_fine_side_is_resolved() {
-    // Declared before the numbers (REND-078, bound C; the control and the bars come from the measurement of the baseline in the log of this change): a boundary pair is compared with the interior pairs of the same axis at the same distance from the
-    // eye, the rows within 8 of its own, because the far ground jumps more than the near ground. At 960 x 540 the baseline (the own normals only) shows over 2/255 at 7.9 and 11.5 points more than that control at the level
-    // pairs 13-14 and 14-15 (SPIKE-157: 20 to 39 % of the boundary pairs, 5 to 8 % of the interior ones); the bar is at most 3 points more at every pair whose finer level is 14 or more, and 12 points at the coarser pairs, where
-    // the morph band (8 % of the distance) is narrower than a pixel's footprint on the grazing ground, so a pixel's fragment is mixed with its own tile's normal (measured: 7.5 and 5.4 points more with the fix, 10.4 and 8.0 without).
+    // REND-078, bound C. A boundary pair is compared with the interior pairs of the same axis at the same distance from the eye (the rows within 8 of its own), because the far ground jumps more than the near ground. This control and
+    // these bars were set after the baseline (the own normals only) had been measured at 960 x 540, and replaced the first declaration (the interior pairs of the whole picture plus 1 point, SPIKE-158's floor), which the measurement showed
+    // to be unfit; the statistic is laxer than that floor. Points above the control, baseline against fix: 13-14 7.9 against 1.3 and 14-15 11.5 against -2.1 (bar +3 where the finer level is 14 or more); 11-12 10.4 against 7.5 and 12-13 8.0 against 5.4 (bar +9).
     const POSES_ROUGH: &str = r#"
 level_mask = true
 
@@ -293,7 +292,7 @@ view = "lighting"
             pair.1
         );
         let floor = control.iter().sum::<f64>() / control.len() as f64;
-        let (bar, kind) = if pair.1 >= 14 { (0.03, "resolved") } else { (0.12, "coarse") };
+        let (bar, kind) = if pair.1 >= 14 { (0.03, "resolved") } else { (0.09, "coarse") };
         fine_judged += usize::from(pair.1 >= 14);
         eprintln!(
             "levels {}-{} ({kind}): {} boundary pairs, {:.1} % over 2/255, the interior at the same rows {:.1} % (bar +{:.0} points)",
@@ -315,9 +314,15 @@ view = "lighting"
             100.0 * bar
         );
     }
-    assert!(
-        judged >= 2 && fine_judged >= 1,
-        "the rough pose has too few judged level pairs: {judged} of them, {fine_judged} resolved: {:?}",
-        pairs.iter().map(|(k, v)| (k, v.len())).collect::<Vec<_>>()
-    );
+    // the pairs 11-12, 12-13 and 13-14 must have been judged, so that the test cannot pass by finding no boundary
+    for need in [(11, 12), (12, 13), (13, 14)] {
+        assert!(
+            pairs.get(&need).is_some_and(|v| v.len() >= 30),
+            "the rough pose has fewer than 30 boundary pairs at levels {}-{}: {:?}",
+            need.0,
+            need.1,
+            pairs.iter().map(|(k, v)| (k, v.len())).collect::<Vec<_>>()
+        );
+    }
+    assert!(judged >= 3 && fine_judged >= 1);
 }

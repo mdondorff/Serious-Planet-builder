@@ -17,6 +17,8 @@ The parent block SHALL hold, for the tile's quadrant of its parent tile, the nor
 Verify: A, B
 Status: active
 Source: ADR 0062 point 2, ADR 0063, ADR 0076 (proposed, for M10), SPIKE-12 Q3, ADR 0033 points 3-4, GEN-019, GEN-021, GEN-074, GEN-126, CON-11, CON-14, SPIKE-158, owner 2026-12-08 (D1: option 1b at 15 bits)
+Detail:
+- the builder asks for the heights of the block's points (the parent's lattice quadrant and its stencil neighbours, 357 at cells 32) in the same batch as the tile's own (GEN-020): 1,579 directions at cells 32 for a tile above the render floor, 1,222 below it.
 
 #### Scenario: Offsets and stride
 - **WHEN** a slot is built at cells 16, 32 and 64
@@ -27,7 +29,7 @@ Source: ADR 0062 point 2, ADR 0063, ADR 0076 (proposed, for M10), SPIKE-12 Q3, A
 - **THEN** the four byte strings are equal and equal the CPU builder's, and the shader's reads of header, climate, driver, texel and parent-block words at the offsets agree with the CPU mirror
 
 #### Scenario: The parent block
-- **WHEN** a tile and its parent are built, on an interior tile, on a tile at a cube-face edge and on a tile at a cube corner, in each quadrant
+- **WHEN** a tile and its parent are built, on an interior tile, on a tile at a cube-face edge and on a tile at a cube corner, in each quadrant (the corners at cells 16)
 - **THEN** the tile's parent block equals the parent's texel normal words of its quadrant bit for bit, and a tile of the render floor holds its own even texels
 
 #### Scenario: Determinism and version

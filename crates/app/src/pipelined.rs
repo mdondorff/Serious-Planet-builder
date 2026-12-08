@@ -111,7 +111,7 @@ pub(crate) fn terrain_sizes(workers: usize, horizon: usize, cap: usize) -> (usiz
     (tile, cap.min(tile + 1 + horizon))
 }
 
-/// The most tiles the viewer keeps resident (VIEW-070). The residency set R of the ten standard views is at most 10 % of the mid tier's 205,170 slots
+/// The most tiles the viewer keeps resident (VIEW-070). The residency set R of the ten standard views is at most 10 % of the mid tier's 183,555 slots
 /// (20,517, STRM-006), so the cap leaves R with its ancestors and the prefetch inside it.
 pub const VIEWER_RESIDENT_CAP: usize = 24_000;
 

@@ -222,7 +222,7 @@ Source: CON-20, M4 item 7d, LOD-010, GEN-025, ADR 0062
 
 #### Scenario: Compact upload bytes
 - **WHEN** a compact tile is uploaded
-- **THEN** the bytes counted are its slot (9,812 B at cells 32, GEN-025), and the pinned upload bytes of the standard views are re-pinned with that change and its reason
+- **THEN** the bytes counted are its slot (10,968 B at cells 32, GEN-025), and the pinned upload bytes of the standard views are re-pinned with that change and its reason
 
 ### Requirement: TEST-012 Terrain performance workload, readiness gate and clock floor
 The performance harness SHALL provide a terrain frame workload at 1440p over scripted views from orbit to 1 m that generates and uploads meshes once, reports per run the GPU time (timestamp queries), the CPU planning, record and wall time and the deterministic counts (nodes, draw calls, triangles, resident vertex bytes), and checks the terrain budget (median GPU time at most 8 ms, p99 frame time at most 20 ms) and the CPU planning budget (median warm plan time at most 8 ms per view: per-tile selection cache warm, the camera stepping a few centimetres per plan; the cold first plan is reported beside it). It SHALL run the default world (GEN-018) unless `--world` names another, record which field and bake it measured (`protocol.field`), and offer a labelled smoke mode that is not a measurement.

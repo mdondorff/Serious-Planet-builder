@@ -48,7 +48,8 @@ impl HeightField for Counting {
 
 // spec: GEN-020
 #[test]
-fn a_tile_evaluates_its_lattice_its_ring_without_the_corners_and_its_origin_and_nothing_else() {
+fn a_tile_evaluates_its_lattice_its_ring_without_the_corners_its_origin_and_for_a_compact_tile_above_the_floor_its_parent_blocks_points_and_nothing_else(
+) {
     assert_eq!(lattice_direction_count(32), 33 * 33 + 4 * 33);
     assert_eq!(lattice_direction_count(32) + 1, 1_222, "against 5,446 evaluations of the four-point stencil");
     for (cells, level) in [(16u32, 5u8), (32, 7), (64, 9)] {

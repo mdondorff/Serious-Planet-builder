@@ -320,7 +320,7 @@ Source: ADR 0033 points 4 and 5, SPIKE-06, CON-11, CON-13, CON-14, LOD-010, GEN-
 
 #### Scenario: Layout and bytes
 - **WHEN** a tile is built at cells 32 and cells 64
-- **THEN** it has 1,089 / 4,225 texels of 8 bytes, a 128-byte header and a 324-byte climate block and a 324-byte driver block and a 324-byte channel block (slots of 9,812 B and 34,900 B, GEN-025), no texel carries climate, and its key equals the mesh key of the same tile under `MESH_VERSION` 11
+- **THEN** it has 1,089 / 4,225 texels of 8 bytes, a 128-byte header and a 324-byte climate block and a 324-byte driver block and a 324-byte channel block (slots of 10,968 B and 39,256 B, GEN-025), no texel carries climate, and its key equals the mesh key of the same tile under `MESH_VERSION` 11
 
 #### Scenario: Normals
 - **WHEN** 200,000 random directions, the axes and the octahedron's fold are encoded and decoded, and the stored normals of tiles of levels 3 to 22 are compared with the CPU mesh
