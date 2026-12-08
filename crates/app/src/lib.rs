@@ -984,10 +984,19 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
         return Err("--regions only applies to `editor` and to the stills scenes `capture-stills`, `shadow-cost`, `shadow-layer1` and `ground-baseline`".into());
     }
     if o.regions.is_some() && !matches!(o.mode, Mode::Editor) {
-        let clash: Vec<&str> = ["--store", "--commit", "--erosion", "--erosion-store", "--global-res", "--allow-memory-bake"]
-            .into_iter()
-            .filter(|f| o.given.contains(*f))
-            .collect();
+        let clash: Vec<&str> = [
+            "--store",
+            "--commit",
+            "--erosion",
+            "--erosion-store",
+            "--global-res",
+            "--allow-memory-bake",
+            "--class-source",
+            "--legacy-source",
+        ]
+        .into_iter()
+        .filter(|f| o.given.contains(*f))
+        .collect();
         if !clash.is_empty() {
             return Err(format!("--regions opens the ready regions over the base computed in memory: it excludes {}", clash.join(", ")));
         }
@@ -2134,9 +2143,16 @@ mod tests {
         for scene in ["capture-stills", "shadow-cost", "shadow-layer1", "ground-baseline"] {
             let e = run_str(&["test-render", "--scene", scene, "--regions", "no/such/regions.toml"]).unwrap_err();
             assert!(!e.contains("--regions only applies") && !e.contains("excludes"), "{scene}: the option is taken: {e}");
-            for clash in
-                [&["--store", "x"][..], &["--erosion", "on"], &["--global-res", "64"], &["--allow-memory-bake"], &["--erosion-store", "y"]]
-            {
+            for clash in [
+                &["--store", "x"][..],
+                &["--commit", "c"],
+                &["--erosion", "on"],
+                &["--global-res", "64"],
+                &["--allow-memory-bake"],
+                &["--erosion-store", "y"],
+                &["--class-source"],
+                &["--legacy-source"],
+            ] {
                 let mut a = vec!["test-render", "--scene", scene, "--regions", "r.toml"];
                 a.extend_from_slice(clash);
                 let e = run_str(&a).unwrap_err();

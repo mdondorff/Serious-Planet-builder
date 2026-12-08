@@ -1056,7 +1056,7 @@ fn perf_stream_args(args: &[String]) -> Result<Vec<String>, String> {
             }
             other => {
                 return Err(format!(
-                    "unknown perf stream option '{other}' (known: --store DIR, --allow-memory-bake, --global-res, --out, --upload per-slot|batched, --prefill-levels N, --lit (the lit path with the atmosphere and water, TEST-025), --gen-workers N, --gen-ahead N, --gen-reserve N, --gen-priority below-normal|normal, --settle-ms N (the refresh settle window of the edit-latency scene, default 25), --smoke, --machine-ready, the owner's override of a failed readiness gate)"
+                    "unknown perf stream option '{other}' (known: --regions FILE, --rivers, --channels, --views, --size, --seed (the ground-baseline and material-bench scenes), --store DIR, --allow-memory-bake, --global-res, --out, --upload per-slot|batched, --prefill-levels N, --lit (the lit path with the atmosphere and water, TEST-025), --gen-workers N, --gen-ahead N, --gen-reserve N, --gen-priority below-normal|normal, --settle-ms N (the refresh settle window of the edit-latency scene, default 25), --smoke, --machine-ready, the owner's override of a failed readiness gate)"
                 ))
             }
         }

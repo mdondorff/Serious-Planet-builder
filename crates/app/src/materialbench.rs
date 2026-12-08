@@ -297,7 +297,7 @@ pub fn perf_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -
     let owner_override = crate::stills::baseline_start(o, ctx, out)?;
     let mut rows = Vec::new();
     bench(o, ctx, out, Some(&mut rows))?;
-    crate::stills::baseline_report(o, ctx, out, &rows, &owner_override)
+    crate::stills::baseline_report(o, ctx, out, "material-bench", &rows, &owner_override)
 }
 
 fn bench(

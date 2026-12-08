@@ -36,7 +36,7 @@ pub struct Stat {
     pub spread: f64,
     /// The same spread in milliseconds.
     pub spread_ms: f64,
-    /// The timed frames.
+    /// The timed frames of all the rounds.
     pub n: usize,
 }
 
@@ -58,9 +58,10 @@ pub fn p95(frames: &[f64]) -> f64 {
     v[rank - 1]
 }
 
-fn spread_of(medians: &[f64]) -> (f64, f64) {
+/// The largest minus the smallest of the round values, milliseconds.
+fn range_of(medians: &[f64]) -> f64 {
     let (lo, hi) = medians.iter().fold((f64::MAX, f64::MIN), |(lo, hi), m| (lo.min(*m), hi.max(*m)));
-    (hi - lo, hi - lo)
+    hi - lo
 }
 
 /// The summary of the rounds of one time; none when no round holds a frame.
@@ -72,12 +73,12 @@ pub fn stat(rounds: &[Vec<f64>]) -> Option<Stat> {
     let medians: Vec<f64> = rounds.iter().map(|r| median((*r).clone())).collect();
     let all: Vec<f64> = rounds.iter().flat_map(|r| r.iter().copied()).collect();
     let m = median(medians.clone());
-    let (spread_ms, _) = spread_of(&medians);
-    Some(Stat { median: m, p95: p95(&all), spread: spread_ms / m, spread_ms, n: all.len() })
+    let spread_ms = range_of(&medians);
+    Some(Stat { median: m, p95: p95(&all), spread: spread_ms / m.abs(), spread_ms, n: all.len() })
 }
 
 /// The share of a feature (the material map): the draw with it minus the draw without it. The median is that of the per-round differences, the p95 the full draw's minus the other's, the spread that of the
-/// per-round differences over their median. None when either has no frames or the rounds do not pair.
+/// per-round differences over the absolute median (a share near zero is flagged); its frames are those of the full draw. None when either has no frames or the rounds do not pair.
 pub fn share(full: &[Vec<f64>], without: &[Vec<f64>]) -> Option<Stat> {
     if full.len() != without.len() {
         return None;
@@ -90,8 +91,8 @@ pub fn share(full: &[Vec<f64>], without: &[Vec<f64>]) -> Option<Stat> {
         .map(|(a, b)| median(a.clone()) - median(b.clone()))
         .collect();
     let m = median(diffs.clone());
-    let (spread_ms, _) = spread_of(&diffs);
-    Some(Stat { median: m, p95: f.p95 - w.p95, spread: spread_ms / m, spread_ms, n: f.n + w.n })
+    let spread_ms = range_of(&diffs);
+    Some(Stat { median: m, p95: f.p95 - w.p95, spread: spread_ms / m.abs(), spread_ms, n: f.n })
 }
 
 /// The named times of one pose; a time the frames did not run (no water in view) is `None`.
@@ -111,15 +112,22 @@ fn num(x: f64) -> String {
 
 /// The log of a run (`perf/logs/ground-baseline.json`): the adapter and its BC fact, the size, the frames and rounds, and for every pose every named time with `median_ms`, `p95_ms`, `spread`, `spread_ms`, `flag`
 /// and `frames`, or `null` for a time the frames did not run.
-pub fn log_json(
-    adapter: &str,
-    bc: bool,
-    size: (u32, u32),
-    frames: usize,
-    rounds: usize,
-    owner_override: &[String],
-    rows: &[PoseTimes],
-) -> String {
+/// The facts of a run that the log names (REND-077).
+pub struct LogFacts<'a> {
+    /// `ground-baseline` or `material-bench`.
+    pub scene: &'a str,
+    pub adapter: &'a str,
+    pub bc: bool,
+    pub size: (u32, u32),
+    /// The timed frames of a round.
+    pub frames: usize,
+    pub rounds: usize,
+    /// What the readiness gate was overridden with (none in a window).
+    pub owner_override: &'a [String],
+}
+
+pub fn log_json(f: &LogFacts<'_>, rows: &[PoseTimes]) -> String {
+    let LogFacts { scene, adapter, bc, size, frames, rounds, owner_override } = *f;
     let poses: Vec<String> = rows
         .iter()
         .map(|r| {
@@ -143,7 +151,7 @@ pub fn log_json(
         })
         .collect();
     format!(
-        "{{\n  \"scene\": \"ground-baseline\",\n  \"adapter\": \"{}\",\n  \"texture_compression_bc\": {bc},\n  \"owner_override\": {owner_override:?},\n  \"size\": [{}, {}],\n  \"frames\": {frames},\n  \"rounds\": {rounds},\n  \"flag_spread\": {FLAG_SPREAD},\n  \"poses\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"scene\": \"{scene}\",\n  \"adapter\": \"{}\",\n  \"texture_compression_bc\": {bc},\n  \"owner_override\": {owner_override:?},\n  \"size\": [{}, {}],\n  \"frames_per_round\": {frames},\n  \"rounds\": {rounds},\n  \"flag_spread\": {FLAG_SPREAD},\n  \"poses\": [\n{}\n  ]\n}}\n",
         adapter.replace('"', "'"),
         size.0,
         size.1,
@@ -215,6 +223,12 @@ mod tests {
         // The per-round differences are 1.0, 1.1 and 1.1: their median is 1.1 and their spread 0.1.
         assert!((s.median - 1.1).abs() < 1e-12 && (s.spread_ms - 0.1).abs() < 1e-12, "{s:?}");
         assert!((s.p95 - (3.4 - 2.2)).abs() < 1e-12, "the p95 of the full draw (3.4) minus the build without the map (2.2): {}", s.p95);
+        // A share near zero or negative under noise is flagged, never passed: the spread is over the absolute median.
+        let noisy = share(&[vec![2.0; 4], vec![2.0; 4]], &[vec![2.1; 4], vec![2.0; 4]]).unwrap();
+        assert!((noisy.median + 0.05).abs() < 1e-12 && noisy.spread > 1.0 && noisy.flagged(), "differences -0.1 and 0.0: {noisy:?}");
+        let zero = share(&[vec![2.0; 4], vec![2.1; 4]], &[vec![2.0; 4], vec![2.0; 4]]).unwrap();
+        assert!(zero.flagged(), "a zero share with a spread is flagged: {zero:?}");
+        assert_eq!(s.n, 12, "the frames of a share are those of the full draw");
         assert!(share(&full, &without[..2]).is_none(), "the rounds must pair");
         assert!(share(&full, &[vec![], vec![], vec![]]).is_none());
     }
@@ -228,7 +242,8 @@ mod tests {
         };
         let rows =
             [PoseTimes { pose: "coast-eye".into(), times: times(true) }, PoseTimes { pose: "alpine-high".into(), times: times(false) }];
-        let log = log_json("NVIDIA \"RTX\"", true, (2560, 1440), 41, 3, &[], &rows);
+        let facts = |scene, adapter| LogFacts { scene, adapter, bc: true, size: (2560, 1440), frames: 41, rounds: 3, owner_override: &[] };
+        let log = log_json(&facts("ground-baseline", "NVIDIA \"RTX\""), &rows);
         assert_eq!(log.matches('{').count(), log.matches('}').count(), "balanced braces");
         assert_eq!(log.matches('[').count(), log.matches(']').count(), "balanced brackets");
         assert_eq!(log.matches('"').count() % 2, 0, "balanced quotes");
@@ -239,10 +254,15 @@ mod tests {
         for field in ["p95_ms", "spread", "spread_ms", "flag"] {
             assert_eq!(log.matches(&format!("\"{field}\"")).count(), (NAMES.len() * 2) - 1, "{field}");
         }
-        assert_eq!(log.matches("\"frames\"").count(), (NAMES.len() * 2) - 1 + 1, "every present time has its frames, and the run its own");
+        assert_eq!(log.matches("\"frames\"").count(), (NAMES.len() * 2) - 1, "every present time has the frames of all its rounds");
+        assert!(
+            log.contains("\"frames_per_round\": 41") && log.contains("\"scene\": \"ground-baseline\""),
+            "the run's own count and its scene"
+        );
+        assert!(log_json(&facts("material-bench", "x"), &[]).contains("\"scene\": \"material-bench\""), "the bench's log names its scene");
         assert!(log.contains("\"water\": null"), "the pose without water has it absent");
         assert!(log.contains("\"texture_compression_bc\": true") && log.contains("\"adapter\": \"NVIDIA 'RTX'\""));
-        assert!(log.contains("\"size\": [2560, 1440]") && log.contains("\"rounds\": 3") && log.contains("\"frames\": 41"));
+        assert!(log.contains("\"size\": [2560, 1440]") && log.contains("\"rounds\": 3") && log.contains("\"frames_per_round\": 41"));
         assert!(table_line("water", &None).contains("absent") && table_line("terrain", &Some(s)).contains("median"));
     }
 }

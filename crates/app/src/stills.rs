@@ -1491,7 +1491,7 @@ pub fn perf_ground_baseline(o: &Options, ctx: &GpuContext, out: &mut dyn Write) 
     let owner_override = baseline_start(o, ctx, out)?;
     let mut rows = Vec::new();
     run_stills(o, ctx, out, None, None, Some(&mut rows))?;
-    baseline_report(o, ctx, out, &rows, &owner_override)
+    baseline_report(o, ctx, out, "ground-baseline", &rows, &owner_override)
 }
 
 /// What a ground baseline run (of either world) starts with: the reference-adapter check, the readiness gate (its overrides are returned for the log), the clipmap shadow on, and the adapter's BC fact (REND-077).
@@ -1506,11 +1506,12 @@ pub(crate) fn baseline_start(o: &Options, ctx: &GpuContext, out: &mut dyn Write)
     Ok(owner_override)
 }
 
-/// The table and the log of a ground baseline run (REND-077): every named time of every pose, the flagged ones marked; the log is `--out` or `perf/logs/ground-baseline.json`.
+/// The table and the log of a ground baseline run (REND-077): every named time of every pose, the flagged ones marked; the log is `--out`, else `perf/logs/ground-baseline.json` (`ground-baseline-material-bench.json` for the bench's run).
 pub(crate) fn baseline_report(
     o: &Options,
     ctx: &GpuContext,
     out: &mut dyn Write,
+    scene: &str,
     rows: &[crate::baselinestats::PoseTimes],
     owner_override: &[String],
 ) -> Result<(), String> {
@@ -1528,16 +1529,19 @@ pub(crate) fn baseline_report(
     )
     .map_err(err)?;
     let size = o.size.unwrap_or((2560, 1440));
-    let json = crate::baselinestats::log_json(
-        ctx.adapter_name(),
-        ctx.texture_compression_bc(),
+    let facts = crate::baselinestats::LogFacts {
+        scene,
+        adapter: ctx.adapter_name(),
+        bc: ctx.texture_compression_bc(),
         size,
-        COST_FRAMES,
-        COST_ROUNDS,
+        frames: COST_FRAMES,
+        rounds: COST_ROUNDS,
         owner_override,
-        rows,
-    );
-    let path = o.out.clone().unwrap_or_else(|| std::path::Path::new("perf").join("logs").join("ground-baseline.json"));
+    };
+    let json = crate::baselinestats::log_json(&facts, rows);
+    // The default log of the bench's own run is another file than the gate's (a run never overwrites the other's).
+    let default = if scene == "ground-baseline" { "ground-baseline.json".to_string() } else { format!("ground-baseline-{scene}.json") };
+    let path = o.out.clone().unwrap_or_else(|| std::path::Path::new("perf").join("logs").join(default));
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(err)?;
     }
