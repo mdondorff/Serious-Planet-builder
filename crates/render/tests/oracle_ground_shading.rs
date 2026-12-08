@@ -17,17 +17,22 @@
 //!   a component of the normal, halved by the `n / 2 + 1 / 2`, plus the roundings of the product and the sum: under 5e-7, doubled for margin); the footprint within 5e-7 (the unclamped scale has `|log2| <= 10`; a `log2` of
 //!   3 ulp is at most 2.9e-6 there, over the span of 19.93 and times the colour span of at most 0.9: 1.3e-7; the shader's two constants differ from the exact ones by 2.8e-7 and 4e-7 over 19.93: 1.3e-8; the mix rounds
 //!   by 1e-7).
+//! - the level-stable normal (`blend_normal_at`, REND-078, against `look::shading::slot_normal`) within 2e-6 per component, over the same slot words: the octahedral decode of the four texels (a fold of at most three
+//!   f32 operations on values up to 1, 6e-8 relative each: 3e-7), the bilinear weights of f32 tile coordinates (an f32 product and a difference per axis, 2.4e-7 of the weight, one more mix of that size)
+//!   and the six mixes (4e-7), the normalisation (`normalize` is `x / length` with an inverse square root of at most 2^-21 = 4.8e-7: 4.8e-7 on a component of a unit vector) and a second
+//!   normalisation and mix for the blend between (about the same again): under 1.5e-6, rounded up to 2e-6. Positions are not taken within 1e-6 of a cell edge, where the f32 and f64 cell choice may differ (the two bilinear
+//!   fields agree there up to the one texel step, so a wrong cell is a wrong answer by that step, over 1e-3: the exclusion is the cases whose coordinate rounds into the next cell, not a looser bound).
 //!
 //! The functions are the shader's own: the terrain module is compiled with extra compute entries that call them (`planet_render::ground_probe`).
 
 use planet_frame::look::detail;
 use planet_frame::look::materials::{MaterialParams, INPUTS, MATERIALS};
-use planet_frame::look::shading::{endpoint_view_colour, ShadeView};
+use planet_frame::look::shading::{endpoint_view_colour, slot_normal, ShadeView};
 use planet_generators::drivers::{
     decode_depth, pack_channel_word, pack_driver_word, tile_drivers_at, unpack_channel_word, DriverParams, DRIVER_TEXELS,
 };
 use planet_render::ground_probe::{
-    probe_detail_octave, probe_endpoint_colour, probe_material_weights, probe_tile_reads, EndpointCase, OctaveCase,
+    probe_blend_normal, probe_detail_octave, probe_endpoint_colour, probe_material_weights, probe_tile_reads, EndpointCase, OctaveCase,
 };
 use planet_render::{AdapterPolicy, GpuContext};
 
@@ -451,4 +456,51 @@ fn the_endpoint_views_colour_like_their_f64_twin_within_their_declared_bounds() 
         assert!(delta <= bound, "{view:?}: {g:?} (GPU) vs {want:?} (twin), delta {delta:e} over {bound:e}; {c:?}");
     }
     eprintln!("endpoint views: worst delta material {worst_m:e} (1e-7), normal {worst_n:e} (1e-6), footprint {worst_f:e} (5e-7)");
+}
+
+// spec: REND-078, TEST-219
+#[test]
+fn the_level_stable_normal_blends_like_its_f64_twin_within_its_declared_bound() {
+    use planet_core::cube::TangentWarp;
+    use planet_core::{Face, TileId};
+    use planet_generators::compact::compact_tile_field;
+    use planet_generators::height::Reference;
+    const BOUND: f64 = 2e-6;
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let mut next = rng(77);
+    let field = Reference(3);
+    let id = |f: u8, l: u8, x: u32, y: u32| TileId::new(Face(f), l, x, y).unwrap();
+    let mut worst = 0f64;
+    for cells in [16u32, 32] {
+        // an interior tile, one on a face edge, one at a cube corner and one of the render floor
+        for tile in [id(2, 9, 100, 200), id(1, 8, 0, 77), id(0, 8, 255, 255), id(3, 3, 2, 5)] {
+            let t = compact_tile_field(&field, &TangentWarp, tile, cells, 6_371_000.0);
+            let slot: Vec<u32> = t.slot_data().as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
+            let mut cases: Vec<[f32; 3]> = Vec::new();
+            for m in [0.0f32, 1.0, 0.1, 0.37, 0.5, 0.62, 0.9, 0.999] {
+                for _ in 0..25 {
+                    // away from the cell edges of both grids (the own cells and the parent's, twice as wide)
+                    let (mut u, mut v) = (next() as f32, next() as f32);
+                    for c in [&mut u, &mut v] {
+                        let q = *c * (cells / 2) as f32;
+                        if (q - q.round()).abs() < 1e-5 {
+                            *c += 3e-5;
+                        }
+                    }
+                    cases.push([u, v, m]);
+                }
+            }
+            let got = probe_blend_normal(&ctx, cells, &slot, &cases);
+            for (c, g) in cases.iter().zip(&got) {
+                let want = slot_normal(&slot, cells, [f64::from(c[0]), f64::from(c[1])], f64::from(c[2]));
+                let delta = (0..3).map(|k| (f64::from(g[k]) - want[k]).abs()).fold(0.0, f64::max);
+                worst = worst.max(delta);
+                assert!(
+                    delta <= BOUND,
+                    "tile {tile:?} cells {cells} at {c:?}: {g:?} (GPU) vs {want:?} (twin), delta {delta:e} over {BOUND:e}"
+                );
+            }
+        }
+    }
+    eprintln!("level-stable normal: worst component delta {worst:e} (bound {BOUND:e})");
 }

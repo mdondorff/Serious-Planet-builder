@@ -384,7 +384,8 @@ fn a_tile_of_the_render_floor_holds_its_own_even_texels_as_its_parent_block_and_
             let e = CompactTile::from_slot_data(tile.id, cells, tile.key, tile.origin, tile.relief_m, &bad).unwrap_err();
             assert!(e.contains("parent block"), "{e}");
             // The old stride is refused.
-            let e = CompactTile::from_slot_data(tile.id, cells, tile.key, tile.origin, tile.relief_m, &bytes[..bytes.len() - 4]).unwrap_err();
+            let e =
+                CompactTile::from_slot_data(tile.id, cells, tile.key, tile.origin, tile.relief_m, &bytes[..bytes.len() - 4]).unwrap_err();
             assert!(e.contains("bytes"), "{e}");
         }
     }

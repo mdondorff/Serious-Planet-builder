@@ -36,6 +36,8 @@ mod globe_session;
 mod height_aware;
 #[path = "lake_cull.rs"]
 mod lake_cull;
+#[path = "level_normal.rs"]
+mod level_normal;
 #[path = "level_pop.rs"]
 mod level_pop;
 #[path = "lod.rs"]

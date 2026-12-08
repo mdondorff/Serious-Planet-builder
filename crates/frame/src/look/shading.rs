@@ -543,6 +543,71 @@ pub fn endpoint_view_colour(view: ShadeView, weights: [f64; 6], normal: [f64; 3]
     }
 }
 
+/// The unit normal of a stored normal word (GEN-019) in f64: the shader's decode (`texel_normal`), the octahedral fold of the two signed 15-bit components.
+pub fn decode_normal_word(word: u32) -> [f64; 3] {
+    let e = planet_generators::compact::unpack_normal(word);
+    let s = |b: i32| (f64::from(b) / f64::from(planet_generators::compact::NORMAL_SCALE)).max(-1.0);
+    let (x, y) = (s(e[0]), s(e[1]));
+    let mut n = [x, y, 1.0 - x.abs() - y.abs()];
+    if n[2] < 0.0 {
+        let (sx, sy) = (if n[0] >= 0.0 { 1.0 } else { -1.0 }, if n[1] >= 0.0 { 1.0 } else { -1.0 });
+        n = [(1.0 - n[1].abs()) * sx, (1.0 - n[0].abs()) * sy, n[2]];
+    }
+    unit3(n)
+}
+
+fn unit3(v: [f64; 3]) -> [f64; 3] {
+    let l = libm::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    [v[0] / l, v[1] / l, v[2] / l]
+}
+
+/// The bilinear normal of four normal words (the corners `00`, `10`, `01`, `11` of a cell) at the weights `(wx, wy)`: the shader's `normalize(mix(mix(n00, n10, wx), mix(n01, n11, wx), wy))`.
+pub fn bilinear_normal(words: [u32; 4], wx: f64, wy: f64) -> [f64; 3] {
+    let n = words.map(decode_normal_word);
+    let mix = |a: [f64; 3], b: [f64; 3], t: f64| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t);
+    unit3(mix(mix(n[0], n[1], wx), mix(n[2], n[3], wx), wy))
+}
+
+/// The normal of the lit fragment (REND-078): the tile's own bilinear normal at morph factor 0, its parent's at 1 (the parent block), the normalised mix between: `normalize(mix(own, parent, m))`.
+pub fn blend_normal(own: [f64; 3], parent: [f64; 3], morph: f64) -> [f64; 3] {
+    let m = morph.clamp(0.0, 1.0);
+    if m <= 0.0 {
+        return own;
+    }
+    if m >= 1.0 {
+        return parent;
+    }
+    unit3([0, 1, 2].map(|k| own[k] + (parent[k] - own[k]) * m))
+}
+
+/// The cell and weights of tile coordinate `t` (0 to 1) over `cells` cells, as the shader forms them: the cell clamped to the last, the fractional part.
+fn cell_of(t: f64, cells: u32) -> (usize, f64) {
+    let x = t.clamp(0.0, 1.0) * f64::from(cells);
+    let a = (x as usize).min(cells as usize - 1);
+    (a, x - a as f64)
+}
+
+/// The normal the lit fragment shows at the tile coordinates `aux` of the slot whose words are `slot` (GEN-025, `CompactTile::slot_data` as words) at `cells` cells and the morph factor `morph`:
+/// the f64 twin of the shader's `blend_normal_at` over the same words.
+pub fn slot_normal(slot: &[u32], cells: u32, aux: [f64; 2], morph: f64) -> [f64; 3] {
+    let own = |a: usize, b: usize| -> u32 {
+        slot[(planet_generators::compact::SLOT_TEXEL_OFFSET / 4) as usize + (b * (cells as usize + 1) + a) * 2 + 1]
+    };
+    let parent = |a: usize, b: usize| -> u32 {
+        slot[(planet_generators::compact::slot_parent_offset(cells) / 4) as usize + b * (cells as usize / 2 + 1) + a]
+    };
+    let (ax, wx) = cell_of(aux[0], cells);
+    let (ay, wy) = cell_of(aux[1], cells);
+    let own_n = bilinear_normal([own(ax, ay), own(ax + 1, ay), own(ax, ay + 1), own(ax + 1, ay + 1)], wx, wy);
+    if morph <= 0.0 {
+        return own_n;
+    }
+    let (px, pwx) = cell_of(aux[0], cells / 2);
+    let (py, pwy) = cell_of(aux[1], cells / 2);
+    let parent_n = bilinear_normal([parent(px, py), parent(px + 1, py), parent(px, py + 1), parent(px + 1, py + 1)], pwx, pwy);
+    blend_normal(own_n, parent_n, morph)
+}
+
 /// The radiance (scene units, before the pre-exposure) of the lit terrain at a surface point, in the view `view`: the CPU reference of
 /// the terrain shader's `fs_lit` (ADR 0039 point 4). Lambert diffuse `albedo * max(n . sun, 0) / pi` for the sun's illuminance of one
 /// unit; no ambient, no shadows, no specular (the sky's light and the atmosphere's transmittance come with ADR 0040).

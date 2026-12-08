@@ -36,6 +36,7 @@ pub(crate) fn slot_access_wgsl(cells: u32) -> String {
         .replace("{DRIVER_WORD}", &(SLOT_DRIVER_OFFSET / 4).to_string())
         .replace("{CHANNEL_WORD}", &(SLOT_CHANNEL_OFFSET / 4).to_string())
         .replace("{TEXEL_WORD}", &(SLOT_TEXEL_OFFSET / 4).to_string())
+        .replace("{PARENT_WORD}", &(planet_generators::compact::slot_parent_offset(cells) / 4).to_string())
         .replace("{NORMAL_SCALE}", &format!("{NORMAL_SCALE:?}"))
 }
 
@@ -51,6 +52,7 @@ const CLIMATE_WORD: u32 = {CLIMATE_WORD}u;
 const DRIVER_WORD: u32 = {DRIVER_WORD}u;
 const CHANNEL_WORD: u32 = {CHANNEL_WORD}u;
 const TEXEL_WORD: u32 = {TEXEL_WORD}u;
+const PARENT_WORD: u32 = {PARENT_WORD}u;
 const NORMAL_SCALE: f32 = {NORMAL_SCALE};
 
 var<private> c0: vec3<f32>;
@@ -419,17 +421,56 @@ fn stale_tint(in: VsOut, rgb: vec3<f32>, factor: f32) -> vec3<f32> {
     return mix(tinted, hue * (0.8 * factor), tile_line);
 }
 
-// The normal at a fragment of a compact tile on the lit paths (REND-068, lead #200): the bilinear interpolation of the stored normals of the
-// fragment's cell's 4 texels at its tile coordinates (`aux`, interpolated from the vertices), normalised. The vertex stage interpolates its own
-// texel normal over each triangle, so the shading took the cell's a-c split; the bilinear blend is the same for every split and every quarter
-// turn of the grid. A previewed node (REND-033) keeps the vertex normal, which carries the preview's slope. The debug views keep `in.normal`.
+// The normal at a fragment of a compact tile on the lit paths (REND-068, lead #200, REND-078): the bilinear interpolation of the stored normals of the
+// fragment's cell's 4 texels at its tile coordinates (`aux`, interpolated from the vertices), normalised, blended with the parent's normal by the morph
+// factor. The vertex stage interpolates its own texel normal over each triangle, so the shading took the cell's a-c split; the bilinear blend is the same
+// for every split and every quarter turn of the grid. A previewed node (REND-033) keeps the vertex normal, which carries the preview's slope. The debug
+// views keep `in.normal`.
 fn tile_normal(in: VsOut) -> vec3<f32> {
     if (g.extra.w > 0.5 && nodes[in.node_index].morph.z > 0.5) {
         return in.normal;
     }
-    let base = tile_refs[in.node_index].x + TEXEL_WORD;
-    let x = clamp(in.aux.x, 0.0, 1.0) * f32(CELLS);
-    let y = clamp(in.aux.y, 0.0, 1.0) * f32(CELLS);
+    return blend_normal_at(tile_refs[in.node_index].x, in.aux, in.morph);
+}
+
+// The blended normal of the slot at word `slot` at tile coordinates `aux` and morph factor `morph` (REND-078): the tile's own bilinear normal at 0, its
+// parent's bilinear normal at 1 (the parent block of the slot holds the parent's own normal words of the tile's quadrant, GEN-025), the normalised mix
+// between. The parent block is read only where the factor is above 0, the own texels not where it is 1.
+fn blend_normal_at(slot: u32, aux: vec2<f32>, morph: f32) -> vec3<f32> {
+    let m = clamp(morph, 0.0, 1.0);
+    if (m <= 0.0) {
+        return own_normal(slot, aux);
+    }
+    let parent = parent_normal(slot, aux);
+    if (m >= 1.0) {
+        return parent;
+    }
+    return normalize(mix(own_normal(slot, aux), parent, m));
+}
+
+// The bilinear normal of the parent block (REND-078): `CELLS / 2 + 1` words a row, the cell of the tile coordinates scaled to `CELLS / 2`.
+fn parent_normal(slot: u32, aux: vec2<f32>) -> vec3<f32> {
+    let half = CELLS / 2;
+    let x = clamp(aux.x, 0.0, 1.0) * f32(half);
+    let y = clamp(aux.y, 0.0, 1.0) * f32(half);
+    let a = min(i32(x), half - 1);
+    let b = min(i32(y), half - 1);
+    let wx = x - f32(a);
+    let wy = y - f32(b);
+    let k00 = slot + PARENT_WORD + u32(b * (half + 1) + a);
+    let k01 = k00 + u32(half + 1);
+    let n00 = texel_normal(vec2<u32>(0u, block[k00]));
+    let n10 = texel_normal(vec2<u32>(0u, block[k00 + 1u]));
+    let n01 = texel_normal(vec2<u32>(0u, block[k01]));
+    let n11 = texel_normal(vec2<u32>(0u, block[k01 + 1u]));
+    return normalize(mix(mix(n00, n10, wx), mix(n01, n11, wx), wy));
+}
+
+// The bilinear normal of the tile's own texels (REND-068).
+fn own_normal(slot: u32, aux: vec2<f32>) -> vec3<f32> {
+    let base = slot + TEXEL_WORD;
+    let x = clamp(aux.x, 0.0, 1.0) * f32(CELLS);
+    let y = clamp(aux.y, 0.0, 1.0) * f32(CELLS);
     let a = min(i32(x), CELLS - 1);
     let b = min(i32(y), CELLS - 1);
     let wx = x - f32(a);
