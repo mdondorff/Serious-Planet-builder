@@ -421,3 +421,45 @@ fn a_commit_without_channels_a_missing_record_and_another_key_are_refused_naming
     let e = src.moisture(regional_centre(&wrong, id, 2, 2)).unwrap_err();
     assert!(e.contains(&named.to_string()) && e.contains(&format!("{:016x}", wrong.id)), "the error names the key and the commit: {e}");
 }
+
+// spec: STRM-090, TEST-221
+#[test]
+fn a_window_of_cells_is_what_the_plane_reads_at_each_cell_centre_with_a_border_of_the_neighbours() {
+    use planet_cache::commit_channels::{cell_over, window_over};
+    let f = baked("cc-window");
+    let layer = layer_of(&f, &f.commit);
+    let src = layer.channels(1 << 26).expect("the commit names channels");
+    let readers = [&src];
+    let g = f.commit.spec.l_spec().grid;
+    let m = g.cells as i64;
+    let n = 8usize;
+    let (mut present, mut border_clamped) = (0usize, 0usize);
+    // Windows inside the commit's region, on its edge and across the face's edge (a0 = 0 puts the border outside the face).
+    // (The commit's region is regional cells 16 to 39 of 64, so local cells 128 to 319 of 512.)
+    for (a0, b0) in [(136i64, 136i64), (192, 160), (256, 256), (122, 200), (312, 300), (0, 200), (m - n as i64, 200)] {
+        for plane in [Plane::Deposit, Plane::Fill, Plane::Erosion] {
+            let w = window_over(&readers, Face(2), plane, a0, b0, n).unwrap();
+            assert_eq!(w.len(), (n + 2) * (n + 2));
+            for j in 0..n + 2 {
+                for i in 0..n + 2 {
+                    let (a, b) = (a0 - 1 + i as i64, b0 - 1 + j as i64);
+                    let got = w[j * (n + 2) + i];
+                    if (0..m).contains(&a) && (0..m).contains(&b) {
+                        // Inside the face: the plane's read at the cell's centre (STRM-075: at a cell centre the value is the cell's own, or the neighbour mean of a cell with no tile).
+                        let want = planet_cache::commit_channels::read_over(&readers, g.direction(Face(2), a, b), plane).unwrap();
+                        assert_eq!(got, want, "{plane:?} cell ({a}, {b}) of the window at ({a0}, {b0})");
+                        assert_eq!(got, cell_over(&readers, Face(2), plane, a, b).unwrap());
+                    } else {
+                        // Outside the face: the nearest cell of the face, the read's own clamp.
+                        let want = cell_over(&readers, Face(2), plane, a.clamp(0, m - 1), b.clamp(0, m - 1)).unwrap();
+                        assert_eq!(got, want, "{plane:?} border cell ({a}, {b}) takes the nearest cell of the face");
+                        border_clamped += 1;
+                    }
+                    present += usize::from(got.is_some());
+                }
+            }
+        }
+    }
+    assert!(present > 500, "the windows hold values ({present})");
+    assert!(border_clamped > 40, "the windows reach over the face's edge ({border_clamped})");
+}
