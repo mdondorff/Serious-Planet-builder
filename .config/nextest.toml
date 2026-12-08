@@ -77,6 +77,16 @@ slow-timeout = { period = "90s", terminate-after = 5 }
 filter = 'binary(gpu_all) and test(the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either)'
 slow-timeout = { period = "90s", terminate-after = 5 }
 
+# Declared limit (lead, 2026-12-08, BUILD-003; #1937). `gpu_stream_perf::the_flight_capture_writes_a_png_sequence_per_flight_and_shore_filter_and_is_no_measurement`
+# draws two flights on the software adapter. On the Windows CI runner (WARP, partition `C 3/4` of #1937, where tier C's `count:N/4` split put it beside
+# `the_window_path_opens_runs_the_flight_lit_with_the_atmosphere_and_closes`, the water coverage tests and a coastal flight) its first flight took 174 s and the
+# second 10 s, over the test's own 240 s limit, in two runs: partition contention, not a hang; it passed in a partition of its own. A declared 450 s (5 x 90 s) is
+# a hang guard, not a budget; the test's own limit is 420 s (`CAPTURE_RUN_LIMIT`), under it, so that a stall still fails with what it printed. The first matching
+# override sets a value, so this one comes before the `gpu_` one. No test is skipped or changed.
+[[profile.default.overrides]]
+filter = 'binary(gpu_all) and test(the_flight_capture_writes_a_png_sequence_per_flight_and_shore_filter_and_is_no_measurement)'
+slow-timeout = { period = "90s", terminate-after = 5 }
+
 # The software-adapter GPU tier (BUILD-003): the heavy `gpu_*` tests take 40 to 66 s alone and up to 144 s beside the other processes of
 # a full `cargo xtask test gpu` (about 20 at once, each software rasteriser multi-threaded), so they reach the 120 s mark of the default
 # limit. The limit is there to catch a hang, not to budget a test: these binaries terminate after 300 s (5 x 60 s). Grouping the heavy

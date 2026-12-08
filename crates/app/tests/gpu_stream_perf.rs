@@ -18,20 +18,33 @@ impl std::io::Write for Shared {
 /// The longest a run may take: under nextest's 300 s, so that a run that stalls fails with what it printed so far (CI showed a bare timeout).
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(240);
 
+/// The flight capture's own limit (lead, 2026-12-08, BUILD-003; #1937): its first flight took 174 s on the Windows CI runner when the partition put it beside
+/// the window tests (the second flight 10 s), over [`RUN_LIMIT`]; under its 450 s nextest override (`.config/nextest.toml`) so that a stall still fails with what it printed.
+const CAPTURE_RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(420);
+
 /// A run of the scene `args` names with the pool pinned to two workers unless the args size it: a run that must be reproducible pins the
 /// pool (STRM-020), and the scenes' wall-clock limits (this file's [`RUN_LIMIT`] among them) were set with two workers on a 4-thread CI
 /// runner, where the default terrain share leaves one since #1117.
 fn run(args: &[&str]) -> Result<String, String> {
+    run_within(args, RUN_LIMIT)
+}
+
+/// [`run`] with a limit of its own.
+fn run_within(args: &[&str], limit: std::time::Duration) -> Result<String, String> {
     let sized = args.iter().any(|a| *a == "--gen-workers" || *a == "--gen-reserve");
     let mut pinned: Vec<&str> = args.to_vec();
     if args.first() == Some(&"test-render") && !sized {
         pinned.extend(["--gen-workers", "2"]);
     }
-    run_as_given(&pinned)
+    run_as_given_within(&pinned, limit)
 }
 
 /// [`run`] with the pool the args give, the machine's terrain share by default: for the test that judges the share itself (BUDG-003).
 fn run_as_given(args: &[&str]) -> Result<String, String> {
+    run_as_given_within(args, RUN_LIMIT)
+}
+
+fn run_as_given_within(args: &[&str], limit: std::time::Duration) -> Result<String, String> {
     let owned: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     let out = Shared::default();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -43,10 +56,10 @@ fn run_as_given(args: &[&str]) -> Result<String, String> {
             let _ = tx.send(planet::run(&owned, &mut writer));
         })
         .expect("start the run");
-    match rx.recv_timeout(RUN_LIMIT) {
+    match rx.recv_timeout(limit) {
         Ok(result) => result.map(|_| String::from_utf8(out.0.lock().unwrap().clone()).unwrap()),
         Err(_) => panic!(
-            "`planet {}` did not finish in {RUN_LIMIT:?}; phases: {}; output so far:
+            "`planet {}` did not finish in {limit:?}; phases: {}; output so far:
 {}",
             args.join(" "),
             planet::stall::phase_report(),
@@ -530,26 +543,29 @@ fn the_capture_adds_the_shore_flights_and_the_close_stills_and_says_the_stills_b
 #[test]
 fn the_flight_capture_writes_a_png_sequence_per_flight_and_shore_filter_and_is_no_measurement() {
     let dir = tmp("capture");
-    let out = run(&[
-        "test-render",
-        "--scene",
-        "capture-flights",
-        // The subject is the flights and stills (their files, the clamp note), not the shadow: the march is off (it more than doubles a software run).
-        "--no-shadow-march",
-        "--adapter",
-        "software",
-        "--allow-memory-bake",
-        "--global-res",
-        "128",
-        "--size",
-        "320x180",
-        "--flight-frames",
-        "2",
-        "--views",
-        "coast-glide,coast-descent",
-        "--out-dir",
-        dir.to_str().unwrap(),
-    ])
+    let out = run_within(
+        &[
+            "test-render",
+            "--scene",
+            "capture-flights",
+            // The subject is the flights and stills (their files, the clamp note), not the shadow: the march is off (it more than doubles a software run).
+            "--no-shadow-march",
+            "--adapter",
+            "software",
+            "--allow-memory-bake",
+            "--global-res",
+            "128",
+            "--size",
+            "320x180",
+            "--flight-frames",
+            "2",
+            "--views",
+            "coast-glide,coast-descent",
+            "--out-dir",
+            dir.to_str().unwrap(),
+        ],
+        CAPTURE_RUN_LIMIT,
+    )
     .unwrap();
     assert!(out.contains("capture-flights: NOT a measurement (no gate, no timestamps, no log)"), "{out}");
     let index = std::fs::read_to_string(dir.join("capture.txt")).unwrap();
