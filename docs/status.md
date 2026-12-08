@@ -10,7 +10,15 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-08)
-S-GroundTex-1 closed 2026-12-08 (owner; `docs/archive/S-GroundTex-1/`, the report there). S-GroundTex-2 drafted (`docs/milestones/S-GroundTex-2.md`); bench `worlds/s9-bench-c1`.
+S-GroundTex-1 closed 2026-12-08 (`docs/archive/S-GroundTex-1/`). S-GroundTex-2 open (owner, 2026-12-08); bench `worlds/s9-bench-c1`.
+
+| Exit | Step | Lane |
+|---|---|---|
+| E1 | normal options (SPIKE-158) for D1 by 2026-12-10 | spikes |
+| E2 | LOD-stable normals after D1 | explorer |
+| E3 | climate at sea level (T0) | crusader |
+| E4 | fine-channel atlas after E3 | crusader |
+| E5 | look reload | explorer |
 
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)

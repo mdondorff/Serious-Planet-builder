@@ -17,8 +17,8 @@ Exit signal: rock and grass on the material bench and the 4-region flight, no le
 ## Target outcomes
 | ID | Outcome | Why it matters | Acceptance signal | State |
 |---|---|---|---|---|
-| O1 | Bench and baseline | look loops need no bake; no cost numbers exist | bench scene over synthetic tiles, `lod-step`, compute-entry oracles, look reload; BUDG-002's 5.0 ms split measured; BC on lavapipe checked | open |
-| O2 | LOD-stable inputs | the open LOD seam tears textures | slope at two fixed scales; edge texels consistent across levels; `lod-step` within its bound | open |
+| O1 | Bench and baseline | look loops need no bake; no cost numbers exist | bench scene over synthetic tiles, `lod-step`, compute-entry oracles, look reload; BUDG-002's 5.0 ms split measured; BC on lavapipe checked | in S-GroundTex-2 |
+| O2 | LOD-stable inputs | the open LOD seam tears textures | slope at two fixed scales; edge texels consistent across levels; `lod-step` within its bound | in S-GroundTex-2 |
 | O3 | Surface material, new material system | shading is hard-coded and view-dependent | world table (own hash), substrates with ordered overlays, CPU point query, GPU twin in its bound; off until the owner's look | open |
 | O4 | Spike: rock + grass | projection and tiling decide the look | P on `spike/*`: methods judged against the O4 requirements, incl. hex fetch cost, frame flips at crests, bedded rock under rotation; the owner picks | open |
 | O5 | Port, world, sign-off | the winner reaches the product | X port; regions with the driver channels; 4-region flight and far views; budget; the owner's look | open |
@@ -31,7 +31,7 @@ Exit signal: rock and grass on the material bench and the 4-region flight, no le
 - Each sprint close reports M1-M6 of `epic-drafts/ground-textures-process-experiment.md`; the epic's close compares them with S-Erosion-1 to 9.
 
 ## Sprint steering log
-- 2026-12-05 | draft | from the 2026-12-04 package, the design partner's review and Carbon's review
+- 2026-12-05 | draft | from the 2026-12-04 package and two reviews
 - 2026-12-07 | active | promoted after S-Erosion-9; first sprint S-GroundTex-1 on O1, O2 (owner)
 - 2026-12-07 | S-GroundTex-1 | component-tested rules P1-P5 and measures M1-M6 (owner)
-- 2026-12-08 | S-GroundTex-1 | O1 open (look reload left), O2 open (causes known)
+- 2026-12-08 | S-GroundTex-1 closed, O1 and O2 open; S-GroundTex-2: look reload, the fix
