@@ -75,8 +75,8 @@ fn twin_read(atlas: &[u8], origin: (usize, usize), cells: usize, uv: [f64; 2]) -
         return None;
     }
     let mut out = [0.0; 3];
-    for k in 0..3 {
-        out[k] = (t00.0[k] * (1.0 - wx) + t10.0[k] * wx) * (1.0 - wy) + (t01.0[k] * (1.0 - wx) + t11.0[k] * wx) * wy;
+    for (k, o) in out.iter_mut().enumerate() {
+        *o = (t00.0[k] * (1.0 - wx) + t10.0[k] * wx) * (1.0 - wy) + (t01.0[k] * (1.0 - wx) + t11.0[k] * wx) * wy;
     }
     Some(out)
 }
