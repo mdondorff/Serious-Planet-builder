@@ -7,9 +7,22 @@ SPIKE-157 found the LOD seam of the lit ground in the stored texel normals: each
 - Twin `look::shading::blend_normal`, `ground_probe` compute entry and tier-B oracle, `tile_reads_morphed` in the bench, the boundary statistic of SPIKE-157 in Rust as the tier-C test (TEST-219); TEST-213's rough ramp bar flips from "over 2/255" to "none".
 - REND-068 amended; pins of the slot size, the pool slot counts, the manifest hashes and the pack version follow the version.
 
+Expected golden changes:
+- lit_aerial20km_ev15: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
+- lit_ground_eye0p5m_natural_ev14p5: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
+- lit_ground_eye1p8m_natural_ev14p5: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
+- lit_ground_march_10deg_ev14p5: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
+- lit_ground_march_2deg_ev14p5: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
+- lit_ground_march_aerial_10deg_ev14p5: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
+- lit_ground_march_aerial_2deg_ev14p5: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
+- sky_aerial20km_ev15: the aerial view's lit terrain under the sky shows the blended normal (REND-078)
+- water_class_coast_aerial2km: the terrain drawn under the water class view shows the blended normal (REND-078)
+- water_class_lake_mask_stripes: the terrain drawn under the water class view shows the blended normal (REND-078)
+- water_class_lava_lake: the terrain drawn under the water class view shows the blended normal (REND-078)
+
 ## Impact
 - Format: slot layout and `MESH_VERSION` (packs, caches and stores of version 11 are refused or rebuilt; old stores need not stay compatible, owner 2026-11-05).
-- Expected golden changes: the lit goldens of tiles with a morph above 0 over relief move (declared per adapter, ADR 0061; escalate to the owner's /bless as ADR 0096 says): the list is declared once the shader runs, from the candidates of `cargo xtask test gpu`.
+- Expected golden changes: the section above (the candidates of `cargo xtask test gpu` on the software adapter; the CI and RTX candidates are the same names unless the review says otherwise); lit, sky and water views escalate to the owner's /bless as ADR 0096 says.
 - Cost: about +12 % slot bytes (the pool holds 0.89 of today's tiles), 4 more words per fragment where `m > 0`, 4 fewer where `m >= 1`; reported in one perf window (not gated).
 
 ## Earth-specific values (ADR 0108 points 1 and 4)
