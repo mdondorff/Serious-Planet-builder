@@ -9,12 +9,9 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-07)
-S-Erosion-9 closed 2026-12-07 (owner; `docs/archive/S-Erosion-9/`, the report there). S-GroundTex-1 open (owner, 2026-12-07); bench `worlds/s9-bench-c1`.
+## Queue (2026-12-08)
+S-GroundTex-1 closed 2026-12-08 (owner; `docs/archive/S-GroundTex-1/`, the report there). S-GroundTex-2 drafted (`docs/milestones/S-GroundTex-2.md`); bench `worlds/s9-bench-c1`.
 
-All five exits done (2026-12-08); the close waits for the owner's look and sign-off.
-
-Side track S3: D1 into REND-044 and BUDG-002, 2.0 ms (crusader, PR 1928).
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 returns as the integration gate before ground-textures O5. No erosion, lake or halo polish before then. Its entry list:
