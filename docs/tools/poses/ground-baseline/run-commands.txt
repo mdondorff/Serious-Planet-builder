@@ -1,0 +1,13 @@
+The commands of the ground baseline window (REND-077, S-GroundTex-1 E2). A text file, not a script (CON-25): copy the lines into the window's shell, one after the other (`cargo xtask perf` itself waits for every slot of the heavy lock and holds them all, BUILD-026: no `heavy --exclusive` around it, that would wait for itself).
+The lead opens the window (no prepush, bake, render or test run elsewhere until it is closed); the discrete GPU only: a software adapter or a machine that fails the readiness gate is refused, and no override is used.
+
+1. The gate numbers, on the four regions of the bench (`seed 14`, rivers off, the product look; one poses file for each region, one log for each):
+cargo xtask perf stream ground-baseline --seed 14 --regions C:/DEV/SeriousPlanetData/worlds/s9-bench-c1/regions.toml --rivers off --poses docs/tools/poses/ground-baseline/alpine.toml --out-dir target/ground-baseline/alpine --out perf/logs/ground-baseline-alpine.json
+cargo xtask perf stream ground-baseline --seed 14 --regions C:/DEV/SeriousPlanetData/worlds/s9-bench-c1/regions.toml --rivers off --poses docs/tools/poses/ground-baseline/hills.toml --out-dir target/ground-baseline/hills --out perf/logs/ground-baseline-hills.json
+cargo xtask perf stream ground-baseline --seed 14 --regions C:/DEV/SeriousPlanetData/worlds/s9-bench-c1/regions.toml --rivers off --poses docs/tools/poses/ground-baseline/piedmont.toml --out-dir target/ground-baseline/piedmont --out perf/logs/ground-baseline-piedmont.json
+cargo xtask perf stream ground-baseline --seed 14 --regions C:/DEV/SeriousPlanetData/worlds/s9-bench-c1/regions.toml --rivers off --poses docs/tools/poses/ground-baseline/coast.toml --out-dir target/ground-baseline/coast --out perf/logs/ground-baseline-coast.json
+
+2. The second run, store-free (the synthetic material bench, for repeatable comparisons):
+cargo xtask perf stream material-bench --poses docs/tools/poses/material-bench.toml --out perf/logs/ground-baseline-material-bench.json
+
+Each run prints `TEXTURE_COMPRESSION_BC` of the adapter and the table of every named time (median of three round medians, p95, spread; `*` marks a spread of 10 % or more), and writes its log.

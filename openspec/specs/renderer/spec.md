@@ -1184,22 +1184,23 @@ Source: ADR 0085 point 9, CON-14, ADR 0061, ADR 0090 (the gather's integer `atom
 - **THEN** the shadow targets of both runs are byte-identical, and the march, upsample and temporal WGSL contain no atomic operation
 
 ### Requirement: REND-073 The material bench draws synthetic terrain through the production ground path
-`test-render --scene material-bench --poses FILE --out-dir DIR` SHALL draw a synthetic field through the production tile, lit and atmosphere path over the seed-only world, with no store, bake or world file. The field SHALL be a pure function of the direction with four features at fixed places (`pad`, `cone`, `cube-edge`, `lod-step`), a climate block that follows its heights and a driver and channel block that vary across the features; `lod-step` SHALL span the snowline, and the height bounds SHALL be sound and monotone in the cap (LOD-008, LOD-012). Each `[[pose]]` names its `feature`. The run SHALL write one PNG per pose, `bench.txt` and `nodes-<pose>.txt`, and state that it is not a measurement.
+`test-render --scene material-bench --poses FILE --out-dir DIR` SHALL draw a synthetic field through the production tile, lit and atmosphere path over the seed-only world, with no store, bake or world file. The field SHALL be a pure function of the direction with five features at fixed places (`pad`, `cone`, `cube-edge`, `lod-step`, and `lod-step-rough`, the ramp with relief down to 16 m), a climate block that follows its heights and driver and channel blocks that vary across the features; `lod-step` SHALL span the snowline; the height bounds SHALL be sound and monotone (LOD-008, LOD-012). Each `[[pose]]` names its `feature`. The run SHALL write one PNG per pose, `bench.txt`, `nodes-<pose>.txt` and, when the poses file asks, `<pose>-levels.png` (the plan's level colours).
 
 Verify: A, C
 Status: active
 Source: Lead 2026-12-07 (S-GroundTex-1 E1, order and the `lod-step` span), epic ground-textures O1 (`docs/epics/ground-textures.md`), TEST-050, REND-016, GEN-021
 Detail:
-- features (`materialbench::FEATURES`, latitude and longitude in degrees): `pad` (20, 10) a flat disc of 2 km radius, 220 m above the plain, skirt 400 m; `cone` (20, 14) 3 km radius, 1,500 m, constant slope, rounded apex of 150 m; `cube-edge` (0, 45) a ridge of 500 m and 700 m width along the plane x = y, across the edge of faces 0 and 1; `lod-step` (35, 100) a ramp of 4,800 m over 40 km to the north, 30 km across; the plain is 80 m;
+- features (`materialbench::FEATURES`, latitude and longitude in degrees): `pad` (20, 10) a flat disc of 2 km radius, 220 m above the plain, skirt 400 m; `cone` (20, 14) 3 km radius, 1,500 m, constant slope, rounded apex of 150 m; `cube-edge` (0, 45) a ridge of 500 m and 700 m width along the plane x = y, across the edge of faces 0 and 1; `lod-step` (35, 100) a ramp of 4,800 m over 40 km to the north, 30 km across; `lod-step-rough` (35, 130) the same ramp plus 8 directional waves of 2,000 m wavelength halving to 16 m, amplitude 1.2 % of the wavelength, under the ramp's windows (SPIKE-157); the plain is 80 m;
 - the field is a `HeightField` with its own implementation id, `VERSION` and channel identity (a change of its output raises `VERSION`); its climate is `height_climate` of the heights (GEN-021), so the ramp crosses the snowline; its channels (soil, drainage area, fill, erosion) are periodic in the east and north distance, with whole periods round the circumference (no seam at the antimeridian), every sample present;
 - the field is the plain, exactly, farther than 100 km from every feature (the ramp's plateau fades out between 50 and 70 km of its anchor);
 - the height bounds are the sum of each feature's bounds from the distances of the cap to the feature (every term is monotone in the distance it reads);
 - the plan of every committed pose reaches level 13 or finer: a cell of the finest tile near the eye is under the 6 px tolerance at 1440p for an eye from 1.8 m to 9 km;
 - every committed pose's plan has level steps;
+- the top-level key `level_mask = true` of the poses file writes `<pose>-levels.png` for each pose: the same plan drawn on the debug path with the colour of each node's level, for the seam statistic of SPIKE-157;
 - the poses file is `capture-stills` (TEST-050) with the key `feature`, which anchors the pose in place of `[place]`; a pose without it, an unknown feature or a repeated pose name is refused with the list of valid names; `[look]` of the file is the look override of the run (ground detail is off unless the file turns it on);
 - `bench.txt` per pose: feature, size, eye latitude and longitude, eye height, heading, pitch, sun hour, node count, minimum and maximum level, number of level steps (a fine tile with a coarser neighbour across an edge);
 - the world is `WorldTerrain::of_options`: it names the sea and the body and holds no bake; the plan's field is the bench; ground detail (LOOK-009) is the production shader's;
-- not a measurement: no gate, no timestamps, no log; out of scope: the editor's look reload, the compute-entry oracles (REND-074).
+- not a measurement: the run says so and has no gate, no timestamps and no log; out of scope: the editor's look reload, the compute-entry oracles (REND-074).
 
 #### Scenario: A pose on the lod-step
 - **WHEN** the scene runs with a poses file whose pose names `lod-step`
@@ -1230,3 +1231,53 @@ Detail:
 #### Scenario: The driver decode
 - **WHEN** a compute entry reads a 9 x 9 block of driver words at every code and at bilinear positions
 - **THEN** the values are within 1e-6 of their full scale of `tile_drivers_at`, and the channel values of a bilinear mix of `decode_depth` (the mix is the test's own twin)
+
+### Requirement: REND-076 One octave of the ground detail has an f64 twin and a compute-entry oracle
+The terrain shader's `gd_octave` (one octave of the ground detail: the noise and its footprint fade) SHALL agree with its f64 twin `look::detail::octave` when run from a compute entry, the value and the gradient within the bounds of the offset's domain (Detail). The octave SHALL be anchored to the world (one value for every split of a world point into an origin cell and an offset). Its gradient, in lattice units and scaled by 1 / sqrt 2 on the even salts, SHALL be the derivative of its value. It SHALL fade out between a footprint of 0.06 and 0.25 of its cell (over sqrt 2 on even salts) and be exactly 0 beyond.
+
+Verify: A, B
+Status: active
+Source: Lead 2026-12-08 (S-GroundTex-1 E1 PR 2: the ground-detail oracle), owner 2026-12-07 (P2, P3), LOOK-009, REND-074, SPIKE-157
+Detail:
+| domain | tile-local offset | value | gradient |
+|---|---|---|---|
+| near | up to 32 lattice units | 1e-4 | 5e-4 |
+| far | up to 256 lattice units (8 m at shift 0) | 5e-4 | 3e-3 |
+
+- a lattice unit is a cell of the octave, `2^shift` of 1/32 m; the offset in lattice units is `|local| 32 / 2^shift`;
+- the shader's position is an f32 sum, so each lattice coordinate is off by at most half an ulp of its magnitude;
+- the turned lattice of the even salts forms `q.x - q.y` in f32, one more half ulp of up to twice the magnitude: per coordinate at most `2 ulp(d) / 2 + ulp(2 d) / 2` for an offset of `d` lattice units;
+- near, `d <= 32`: 7.6e-6 per coordinate; the value, whose slope is at most 3 per coordinate, is off by at most 4.6e-5 (bound 1e-4) and the gradient, whose slope is at most 12 and 9, by at most 2.3e-4 (bound 5e-4);
+- far, `d <= 256` (8 m at shift 0): 6e-5 per coordinate; the value is off by at most 3.6e-4 (bound 5e-4) and the gradient by at most 1.8e-3 (bound 3e-3);
+- the hash is integer arithmetic and agrees exactly;
+- the cases do not compare a fade within 1e-4 of the skip threshold, where the two precisions decide differently;
+- an octave past the skip threshold is exactly 0 on both;
+- an octave is visible only where a pixel covers under a quarter of its cell, and at the production tolerance (6 px at 1440p) a node is about 0.15 of its distance across, so the offset of a visible octave is under about 25 lattice units: inside the near domain;
+- the probe layout: the module of `compact_terrain_shader(32)` plus the entry `probe_octave`, which calls the shader's own `gd_octave` on a record of the integer cell (an exact f32 number, `|cell| < 2^24`), the fraction, the offset, the plane weights, the footprint, the shift and the salt;
+- not tested here: the wrapper `ground_detail` (the node record's anchor, the `fwidth` footprint, the material sums), offsets over 256 lattice units, and any picture.
+
+#### Scenario: One octave
+- **WHEN** a compute entry calls `gd_octave` over random cells, fractions, offsets, plane weights, footprints, shifts and salts and the twin is evaluated over the same f32 words
+- **THEN** the values and gradients differ by at most the bounds of the offset's domain, and an octave past its footprint threshold is exactly 0
+
+### Requirement: REND-077 The ground baseline times every named pass at the bench's poses
+`test-render --perf --scene ground-baseline --poses FILE --out-dir DIR --regions FILE` (the four regions of the bench world) and `test-render --perf --scene material-bench --poses FILE` (the synthetic bench, no store) SHALL, after the readiness gate, time each settled pose at 1440p with the clipmap shadow on, in three interleaved rounds of the product shader and the `NoMaterial` build (REND-044), 41 waited frames a round after the warm-up. For every named time they SHALL log the median of the round medians, the p95 over all timed frames and the spread of the round medians over the median, and flag a spread of 10 % or more. They SHALL print `TEXTURE_COMPRESSION_BC` of the adapter.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-07 (S-GroundTex-1 E2; the gate numbers on the real bench, the material bench as the second run), REND-044, REND-052, REND-028, ADR 0020, epic ground-textures O1
+Detail:
+- the named times, in the log's order: `terrain` (the milestone's "raster": the one GPU pass that draws the terrain), `terrain_no_material` (the build with the material map compiled out, `MeasureVariant::NoMaterial`), `material_map`, `layer1`, `water`, `sky_view`, `aerial_perspective`, `sky_composite`, `exposure_histogram`, `exposure_adapt`, `tonemap`, `scene_copy`, `span` (the frame's GPU span);
+- `material_map` is REND-044's share: its median is the median of the per-round differences (the round median of the product draw minus that of the build without the map), its p95 the p95 of the product draw's frames minus that of the build's, its spread the largest minus the smallest per-round difference over the absolute median; its frames are those of the product draw;
+- `layer1` is REND-052's total: the sum of the five resolve passes of a frame;
+- the spread of every time is over its absolute median, so a share near zero or negative under noise is flagged, not passed; the p95 is the nearest rank, the `ceil(0.95 n)`-th smallest;
+- a time the frames did not run (no water in view) is logged as absent (`null`), never as 0;
+- the log holds the scene, the adapter, `texture_compression_bc`, the size, `frames_per_round`, the rounds and, for every pose, every named time with `median_ms`, `p95_ms`, `spread`, `spread_ms`, `flag` and `frames` (all its timed frames); its default file is `perf/logs/ground-baseline.json` (`ground-baseline-material-bench.json` for the bench's run), or `--out`; the run's table is printed;
+- `--regions FILE` (the ready regions of the file, as the viewer opens them: VIEW-079) and `--channels on` apply to `ground-baseline`, one poses file for each region (`docs/tools/poses/ground-baseline/`, run by `run-commands.txt`); the material bench takes its poses file (`docs/tools/poses/material-bench.toml`) and needs no `--out-dir`;
+- ground detail is at full strength in both runs (REND-044);
+- a run on a software adapter, or on any adapter but the reference GPU, is refused (ADR 0020): the baseline is a measurement, never a smoke run;
+- a window run reports the machine's readiness gate, and a refusal ends it.
+
+#### Scenario: The statistics
+- **WHEN** three round medians of 2.0, 2.1 and 2.0 ms with frames up to 2.6 ms are summarised
+- **THEN** the median is 2.0 ms, the p95 is the 95th percentile of all the frames, the spread is 0.1 ms over 2.0, and the time is not flagged

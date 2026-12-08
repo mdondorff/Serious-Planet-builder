@@ -1,0 +1,1 @@
+- 2026-12-08 Archive g1-detail-oracle (explorer): REND-076 and TEST-217 active: one octave of the ground detail (`gd_octave`) has an f64 twin (`look::detail`) and a compute-entry oracle (value 1e-4, gradient 1e-3); S-GroundTex-1 E1 PR 2b.

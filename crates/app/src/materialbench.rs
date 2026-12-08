@@ -1,6 +1,6 @@
 //! `test-render --scene material-bench` (REND-073, S-GroundTex-1 E1): the ground shading on synthetic terrain, through the production tile, lit and atmosphere path, with no bake and no world.
 //!
-//! The field is [`MaterialBench`]: a plain at [`BASE_M`] with four features at fixed places ([`FEATURES`]): a flat pad, a cone, a ridge across a cube edge and a long ramp (`lod-step`) whose heights cross the snowline;
+//! The field is [`MaterialBench`]: a plain at [`BASE_M`] with five features at fixed places ([`FEATURES`]): a flat pad, a cone, a ridge across a cube edge, a long ramp (`lod-step`) whose heights cross the snowline and the same ramp with relief at every scale (`lod-step-rough`);
 //! every height, climate texel and driver texel is a pure function of the direction. The poses file is the one of `capture-stills` (TEST-050) with one more key in a `[[pose]]`: `feature` names the feature the pose looks at, in
 //! place of the `[place]` table. A tool beside the harness, never a measurement.
 
@@ -37,13 +37,21 @@ pub struct Feature {
 
 /// The features and where they stand. `pad`: a flat disc of [`PAD_RADIUS_M`] at [`PAD_HEIGHT_M`] above the plain, with a skirt of [`PAD_SKIRT_M`]. `cone`: a cone of [`CONE_RADIUS_M`] and [`CONE_HEIGHT_M`] (constant slope, a rounded apex of
 /// [`CONE_APEX_M`], a crease at its foot). `cube-edge`: a ridge of [`EDGE_HEIGHT_M`] along the great circle of the cube edge between faces 0 and 1 (the plane x = y), across the face edge at latitude 0. `lod-step`: a ramp of [`RAMP_HEIGHT_M`]
-/// rising to the north over [`RAMP_LENGTH_M`] that crosses the snowline and the lapse edge of the climate, with a width of [`RAMP_WIDTH_M`]; the camera poses put a level boundary of the plan on it.
-pub const FEATURES: [Feature; 4] = [
+/// rising to the north over [`RAMP_LENGTH_M`] that crosses the snowline and the lapse edge of the climate, with a width of [`RAMP_WIDTH_M`]; the camera poses put a level boundary of the plan on it. `lod-step-rough`: the same
+/// ramp with relief at every scale from [`ROUGH_LONGEST_WAVE_M`] down to a 128th of it ([`ROUGH_WAVES`] directional waves, a constant slope per octave), where the normals of two levels differ (SPIKE-157).
+pub const FEATURES: [Feature; 5] = [
     Feature { name: "pad", lat_deg: 20.0, lon_deg: 10.0 },
     Feature { name: "cone", lat_deg: 20.0, lon_deg: 14.0 },
     Feature { name: "cube-edge", lat_deg: 0.0, lon_deg: 45.0 },
     Feature { name: "lod-step", lat_deg: 35.0, lon_deg: 100.0 },
+    Feature { name: "lod-step-rough", lat_deg: 35.0, lon_deg: 130.0 },
 ];
+/// The waves of the rough ramp: the longest wavelength, their number (each half the wavelength of the one before) and the amplitude as a share of the wavelength (a slope of 2 pi x 0.012 per wave).
+pub const ROUGH_LONGEST_WAVE_M: f64 = 2000.0;
+pub const ROUGH_WAVES: u32 = 8;
+pub const ROUGH_AMPLITUDE_SHARE: f64 = 0.012;
+/// The sum of the amplitudes, rounded up: 0.012 x 2000 m x (2 - 2^-7) = 47.8 m.
+pub const ROUGH_MAX_M: f64 = 48.0;
 pub const PAD_RADIUS_M: f64 = 2000.0;
 pub const PAD_SKIRT_M: f64 = 400.0;
 pub const PAD_HEIGHT_M: f64 = 220.0;
@@ -99,14 +107,30 @@ impl MaterialBench {
             let window = 1.0 - smoothstep(6000.0, 8000.0, d.z.abs() * r);
             h += EDGE_HEIGHT_M * libm::exp(-(e / EDGE_WIDTH_M) * (e / EDGE_WIDTH_M)) * window;
         }
-        // ramp: a smooth rise to the north, a window across and a window round the anchor (the projections `s` and `e` alone leave the plateau on a great circle round the planet)
-        let ramp = Self::anchor(&FEATURES[3]);
+        h + self.ramp_height_m(d, &FEATURES[3], false) + self.ramp_height_m(d, &FEATURES[4], true)
+    }
+
+    /// The ramp of `feature` at `d` (without the plain): a smooth rise to the north, a window across and a window round the anchor (the projections `s` and `e` alone leave the plateau on a great circle round the planet);
+    /// `rough` adds [`ROUGH_WAVES`] directional waves (wavelength [`ROUGH_LONGEST_WAVE_M`] halving, amplitude [`ROUGH_AMPLITUDE_SHARE`] of it) under the same windows.
+    fn ramp_height_m(&self, d: Vec3, feature: &Feature, rough: bool) -> f64 {
+        let r = self.radius_m;
+        let ramp = Self::anchor(feature);
         let (north, east) = Self::frame(ramp);
         let (s, e) = ((d - ramp).dot(north) * r, (d - ramp).dot(east) * r);
         let across = 1.0 - smoothstep(RAMP_WIDTH_M * 0.5, RAMP_WIDTH_M, e.abs());
         let near = 1.0 - smoothstep(RAMP_FADE_START_M, RAMP_FADE_END_M, (d - ramp).length() * r);
-        h += RAMP_HEIGHT_M * smoothstep(-RAMP_LENGTH_M * 0.5, RAMP_LENGTH_M * 0.5, s) * across * near;
-        h
+        let mut h = RAMP_HEIGHT_M * smoothstep(-RAMP_LENGTH_M * 0.5, RAMP_LENGTH_M * 0.5, s);
+        if rough {
+            for k in 0..ROUGH_WAVES {
+                let lambda = ROUGH_LONGEST_WAVE_M / f64::from(1u32 << k);
+                let theta = 0.7 + 1.3 * f64::from(k);
+                let phase = 0.9 * f64::from(k * k) + 0.3;
+                h += ROUGH_AMPLITUDE_SHARE
+                    * lambda
+                    * libm::sin(std::f64::consts::TAU * (s * libm::cos(theta) + e * libm::sin(theta)) / lambda + phase);
+            }
+        }
+        h * across * near
     }
 
     /// `(min, max)` of the height over the directions within the angle `alpha` (radians) of `centre` (LOD-008): the sum of the bounds of each feature's term, each from the distances of the cap to the
@@ -133,16 +157,20 @@ impl MaterialBench {
         let e = (centre.x - centre.y) * std::f64::consts::FRAC_1_SQRT_2 * r;
         let nearest = (e.abs() - reach).max(0.0);
         hi += EDGE_HEIGHT_M * libm::exp(-(nearest / EDGE_WIDTH_M) * (nearest / EDGE_WIDTH_M));
-        // ramp
-        let ramp = Self::anchor(&FEATURES[3]);
-        let (north, east) = Self::frame(ramp);
-        let (s, e) = ((centre - ramp).dot(north) * r, (centre - ramp).dot(east) * r);
-        let across = |e: f64| 1.0 - smoothstep(RAMP_WIDTH_M * 0.5, RAMP_WIDTH_M, e);
-        let rise = |s: f64| smoothstep(-RAMP_LENGTH_M * 0.5, RAMP_LENGTH_M * 0.5, s);
-        let near = |d: f64| 1.0 - smoothstep(RAMP_FADE_START_M, RAMP_FADE_END_M, d);
-        let dr = (centre - ramp).length() * r;
-        hi += RAMP_HEIGHT_M * rise(s + reach) * across((e.abs() - reach).max(0.0)) * near((dr - reach).max(0.0));
-        lo += RAMP_HEIGHT_M * rise(s - reach) * across(e.abs() + reach) * near(dr + reach);
+        // the ramps (the rough one adds its waves, at most `ROUGH_MAX_M` under the windows' upper bounds)
+        for (feature, rough) in [(&FEATURES[3], false), (&FEATURES[4], true)] {
+            let ramp = Self::anchor(feature);
+            let (north, east) = Self::frame(ramp);
+            let (s, e) = ((centre - ramp).dot(north) * r, (centre - ramp).dot(east) * r);
+            let across = |e: f64| 1.0 - smoothstep(RAMP_WIDTH_M * 0.5, RAMP_WIDTH_M, e);
+            let rise = |s: f64| smoothstep(-RAMP_LENGTH_M * 0.5, RAMP_LENGTH_M * 0.5, s);
+            let near = |d: f64| 1.0 - smoothstep(RAMP_FADE_START_M, RAMP_FADE_END_M, d);
+            let dr = (centre - ramp).length() * r;
+            let window_hi = across((e.abs() - reach).max(0.0)) * near((dr - reach).max(0.0));
+            let extra = if rough { ROUGH_MAX_M * window_hi } else { 0.0 };
+            hi += RAMP_HEIGHT_M * rise(s + reach) * window_hi + extra;
+            lo += RAMP_HEIGHT_M * rise(s - reach) * across(e.abs() + reach) * near(dr + reach) - extra;
+        }
         // A rounding margin: the terms are summed in another order and from other operands than `height_m`.
         (lo - 1e-6, hi + 1e-6)
     }
@@ -168,6 +196,7 @@ impl MaterialBench {
         ChannelSample {
             soil_m: Some((0.2 + 3.8 * wave(x, whole(20_000.0))) as f32),
             area_log2_cells: Some((10.0 * wave(y, 30_000.0)) as f32),
+            moisture: None,
             fill_m: Some((3.0 * patch.max(0.0)) as f32),
             erosion_m: Some((2.0 * (-patch).max(0.0)) as f32),
         }
@@ -177,7 +206,7 @@ impl MaterialBench {
 /// Names the implementation in the keys of the bench's tiles.
 pub const IMPLEMENTATION_ID: &str = "material-bench";
 /// Bumped with every change of the bench's output.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// The identity of the bench's channels in its climate version word (GEN-119).
 const CHANNEL_IDENTITY: u64 = 0x6d62_6368;
 
@@ -195,7 +224,7 @@ impl HeightField for MaterialBench {
         VERSION
     }
     fn max_abs_height_m(&self) -> f64 {
-        BASE_M + PAD_HEIGHT_M + CONE_HEIGHT_M + EDGE_HEIGHT_M + RAMP_HEIGHT_M
+        BASE_M + PAD_HEIGHT_M + CONE_HEIGHT_M + EDGE_HEIGHT_M + RAMP_HEIGHT_M + ROUGH_MAX_M
     }
     fn height_bounds(&self, centre: Vec3, angular_radius: f64) -> (f64, f64) {
         self.bounds_m(centre, angular_radius)
@@ -216,9 +245,12 @@ impl HeightField for MaterialBench {
     }
 }
 
+/// A bench poses file read: the poses with their features, the look override and whether the level masks are asked for.
+type BenchPoses = (Vec<(Feature, Pose)>, crate::stills::LookOverride, bool);
+
 /// The poses of a bench poses file: each `[[pose]]` names its `feature` (a key `capture-stills` does not know; a pose without one is refused) and is otherwise a `capture-stills` pose, anchored at the feature; the file's `[look]` is
-/// the look override of the run.
-fn read_poses(text: &str) -> Result<(Vec<(Feature, Pose)>, crate::stills::LookOverride), String> {
+/// the look override of the run; the top-level key `level_mask = true` asks for a level mask beside each picture.
+fn read_poses(text: &str) -> Result<BenchPoses, String> {
     let root: toml::Table = text.parse().map_err(|e| format!("the poses file: {e}"))?;
     let list = root.get("pose").and_then(|v| v.as_array()).ok_or("the poses file: no [[pose]]")?;
     let known = || FEATURES.iter().map(|f| f.name).collect::<Vec<&str>>().join(", ");
@@ -239,7 +271,84 @@ fn read_poses(text: &str) -> Result<(Vec<(Feature, Pose)>, crate::stills::LookOv
     if poses.is_empty() {
         return Err("the poses file: no [[pose]]".into());
     }
-    Ok((poses, parse_look(&root)?))
+    let level_mask = match root.get("level_mask") {
+        None => false,
+        Some(v) => v.as_bool().ok_or("the poses file: level_mask is true or false")?,
+    };
+    Ok((poses, parse_look(&root)?, level_mask))
+}
+
+/// What the terrain shader reads at a world point from the compact tile of one level (SPIKE-157): the bilinear texel normal (`tile_normal`, REND-068) and the bilinear climate (`tile_climate`, GEN-021), computed on the CPU from the
+/// real tile (`compact_tile_field`). The twin mirrors the shader's reads (REND-068, GEN-021) in f64 over the stored words; it is checked against the tile's own texels (TEST-213), and its agreement with the picture is the business of the views of E1 PR 2b. The level's tile is built here, once per call.
+#[derive(Clone, Copy, Debug)]
+pub struct TileReads {
+    pub normal: [f64; 3],
+    pub temperature_c: f64,
+    pub precipitation_mm: f64,
+}
+
+/// The reads of the tile of `level` (tiles of `cells` cells) at `d`, for the field `field` on a sphere of `radius_m`.
+pub fn tile_reads(field: &dyn HeightField, d: Vec3, level: u8, cells: u32, radius_m: f64) -> TileReads {
+    let map = &TangentWarp;
+    let id = TileId::from_direction(map, d, level);
+    let tile = planet_generators::compact::compact_tile_field(field, map, id, cells, radius_m);
+    let (_, s, t) = planet_core::cube::direction_to_face(map, d);
+    let (s0, s1, t0, t1) = id.bounds();
+    let (u, v) = (((s - s0) / (s1 - s0)).clamp(0.0, 1.0), ((t - t0) / (t1 - t0)).clamp(0.0, 1.0));
+    // the normal: the four texel normals of the cell, mixed, normalised
+    let (x, y) = (u * f64::from(cells), v * f64::from(cells));
+    let (a, b) = ((x as usize).min(cells as usize - 1), (y as usize).min(cells as usize - 1));
+    let (wx, wy) = (x - a as f64, y - b as f64);
+    let w = cells as usize + 1;
+    let n_at = |i: usize, j: usize| {
+        let n = planet_generators::compact::oct_decode(planet_generators::compact::unpack_normal(tile.texels[j * w + i][1]));
+        [f64::from(n[0]), f64::from(n[1]), f64::from(n[2])]
+    };
+    let (n00, n10, n01, n11) = (n_at(a, b), n_at(a + 1, b), n_at(a, b + 1), n_at(a + 1, b + 1));
+    let mut n = [0.0; 3];
+    for k in 0..3 {
+        n[k] = (n00[k] * (1.0 - wx) + n10[k] * wx) * (1.0 - wy) + (n01[k] * (1.0 - wx) + n11[k] * wx) * wy;
+    }
+    let len = libm::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    // the climate: the 9 x 9 block
+    let (cx, cy) = (u * 8.0, v * 8.0);
+    let (ca, cb) = ((cx as usize).min(7), (cy as usize).min(7));
+    let (cwx, cwy) = (cx - ca as f64, cy - cb as f64);
+    let c_at = |i: usize, j: usize| {
+        let word = tile.climate_words[j * 9 + i];
+        (
+            f64::from(planet_generators::climate::f16_to_f32((word & 0xffff) as u16)),
+            f64::from(planet_generators::climate::f16_to_f32((word >> 16) as u16)),
+        )
+    };
+    let (c00, c10, c01, c11) = (c_at(ca, cb), c_at(ca + 1, cb), c_at(ca, cb + 1), c_at(ca + 1, cb + 1));
+    let mix = |p: f64, q: f64, r: f64, s: f64| (p * (1.0 - cwx) + q * cwx) * (1.0 - cwy) + (r * (1.0 - cwx) + s * cwx) * cwy;
+    TileReads {
+        normal: n.map(|c| c / len),
+        temperature_c: mix(c00.0, c10.0, c01.0, c11.0),
+        precipitation_mm: mix(c00.1, c10.1, c01.1, c11.1),
+    }
+}
+
+/// The lit value of `reads` at `d` as 8-bit sRGB per channel (a fixed measure of the seam, not the picture's value: no exposure, atmosphere or ambient): the albedo of the look's default table (`AlbedoParams::EARTH`) times the cosine of the normal and a sun 30 degrees above the horizon in the east (`height_m` the
+/// height above the water). The seam of SPIKE-157 is the change of this value from one level to the next at one point.
+pub fn lit_8bit(d: Vec3, height_m: f64, reads: &TileReads) -> [f64; 3] {
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let up = [d.x, d.y, d.z];
+    let east = Vec3::new(-d.y, d.x, 0.0).normalized();
+    let sun = Vec3::new(0.5 * d.x + 0.866 * east.x, 0.5 * d.y + 0.866 * east.y, 0.5 * d.z + 0.866 * east.z).normalized();
+    let albedo = planet_frame::look::shading::AlbedoParams::EARTH.albedo(
+        reads.temperature_c,
+        reads.precipitation_mm,
+        dot(reads.normal, up).clamp(0.0, 1.0),
+        height_m,
+    );
+    let ndl = dot(reads.normal, [sun.x, sun.y, sun.z]).max(0.0);
+    let srgb = |c: f64| {
+        let c = c.clamp(0.0, 1.0);
+        255.0 * if c <= 0.0031308 { 12.92 * c } else { 1.055 * libm::pow(c, 1.0 / 2.4) - 0.055 }
+    };
+    albedo.map(|c| srgb(c * ndl))
 }
 
 /// The contacts of the plan's nodes with a coarser neighbour: `(fine, coarse)` tile pairs across an edge, the level steps of the plan.
@@ -286,10 +395,33 @@ pub(crate) fn plan_of_pose(
 /// `test-render --scene material-bench --poses FILE --out-dir DIR [--size WxH] [--views A,B] [--look FILE] [--no-shadow-march]` (REND-073): one PNG per pose, `DIR/<pose>.png`, `DIR/bench.txt` with the camera, the sun and the plan of
 /// each (the nodes by level and the level steps), and `DIR/nodes-<pose>.txt` with every node of the plan (tile, level, the morph interval). Never a measurement.
 pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
-    let dir = o.out_dir.clone().ok_or("material-bench needs --out-dir")?;
+    bench(o, ctx, out, None)
+}
+
+// spec: REND-077
+/// `test-render --perf --scene material-bench --poses FILE [--size WxH]` (REND-077): the ground baseline over the synthetic bench, the store-free run for repeatable comparisons (the four regions of `worlds/s9-bench-c1` are the
+/// gate's world, `--scene ground-baseline`). After the readiness gate each settled pose is timed as the baseline does; no PNG is written.
+pub fn perf_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
+    let owner_override = crate::stills::baseline_start(o, ctx, out)?;
+    let mut rows = Vec::new();
+    bench(o, ctx, out, Some(&mut rows))?;
+    crate::stills::baseline_report(o, ctx, out, "material-bench", &rows, &owner_override)
+}
+
+fn bench(
+    o: &Options,
+    ctx: &GpuContext,
+    out: &mut dyn Write,
+    mut baseline: Option<&mut Vec<crate::baselinestats::PoseTimes>>,
+) -> Result<(), String> {
+    let dir = match (&o.out_dir, baseline.is_some()) {
+        (Some(d), _) => d.clone(),
+        (None, true) => std::path::PathBuf::new(),
+        (None, false) => return Err("material-bench needs --out-dir".into()),
+    };
     let file = o.poses.clone().ok_or("material-bench needs --poses FILE")?;
     let text = std::fs::read_to_string(&file).map_err(|e| format!("--poses {}: {e}", file.display()))?;
-    let (mut poses, look) = read_poses(&text).map_err(|e| format!("--poses {}: {e}", file.display()))?;
+    let (mut poses, look, level_mask) = read_poses(&text).map_err(|e| format!("--poses {}: {e}", file.display()))?;
     if let Some(names) = &o.views {
         if let Some(bad) = names.iter().find(|n| !poses.iter().any(|(_, p)| &p.name == *n)) {
             let known: Vec<&str> = poses.iter().map(|(_, p)| p.name.as_str()).collect();
@@ -305,13 +437,16 @@ pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
     let level_m = world.definition().sea(planet_world_def::BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.level_m;
     writeln!(
         out,
-        "material-bench: NOT a measurement (no gate, no timestamps, no log): {}x{}, {} poses, field {IMPLEMENTATION_ID} v{VERSION}",
+        "material-bench: {}: {}x{}, {} poses, field {IMPLEMENTATION_ID} v{VERSION}",
+        if baseline.is_some() { "ground baseline" } else { "NOT a measurement (no gate, no timestamps, no log)" },
         size.0,
         size.1,
         poses.len()
     )
     .map_err(err)?;
-    std::fs::create_dir_all(&dir).map_err(err)?;
+    if baseline.is_none() {
+        std::fs::create_dir_all(&dir).map_err(err)?;
+    }
     let mut index = String::from("# pose feature width height eye_lat_deg eye_lon_deg eye_height_m heading_deg pitch_deg sun_local_hours nodes level_min level_max level_steps\n");
     for (feature, pose) in &poses {
         let pose = &Pose { heading_deg: pose.heading_deg.rem_euclid(360.0), ..pose.clone() };
@@ -357,7 +492,19 @@ pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
                 r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
             }
         }
+        if let (Some(rows), Some(m)) = (baseline.as_deref_mut(), march.as_mut()) {
+            let sun64 = Vec3::new(f64::from(sun[0]), f64::from(sun[1]), f64::from(sun[2]));
+            rows.push(crate::stills::measure_baseline(ctx, &mut r, &mut lit, m, &camera, sun64, &pose.name)?);
+            continue;
+        }
         let mut shot = r.read_color(ctx);
+        if level_mask {
+            // The same plan on the debug path with the colour of each node's level: the mask of the level boundaries (REND-073). Drawn after the lit frame is read, so the lit picture is the same with and without it.
+            r.render(ctx, &plan, false).map_err(|e| e.to_string())?;
+            r.read_color(ctx)
+                .write_png(&dir.join(format!("{}-levels.png", pose.name)))
+                .map_err(|e| format!("writing the level mask of {}: {e}", pose.name))?;
+        }
         planet_render::annotate::annotate_with_note(
             &mut shot,
             &pose_label(&camera, &|d| field.height_m(d), radius_m, level_m),
@@ -399,6 +546,9 @@ pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
             dir.join(format!("{}.png", pose.name)).display()
         )
         .map_err(err)?;
+    }
+    if baseline.is_some() {
+        return Ok(());
     }
     std::fs::write(dir.join("bench.txt"), index).map_err(err)?;
     writeln!(out, "wrote {} (one PNG per pose, bench.txt and nodes-<pose>.txt)", dir.display()).map_err(err)
@@ -586,7 +736,7 @@ mod tests {
     #[test]
     fn the_committed_poses_file_parses_and_names_only_features_of_the_bench() {
         let text = include_str!("../../../docs/tools/poses/material-bench.toml");
-        let (poses, _look) = read_poses(text).expect("the committed poses file parses");
+        let (poses, _look, _) = read_poses(text).expect("the committed poses file parses");
         for f in FEATURES {
             assert!(poses.iter().any(|(g, _)| g.name == f.name), "no pose looks at the feature {}", f.name);
         }
@@ -667,7 +817,7 @@ mod tests {
                 caps += 1;
             }
         }
-        assert!(b.bounds_monotone() && caps == 600);
+        assert!(b.bounds_monotone() && caps == 150 * FEATURES.len());
         // The bounds are local: a cap of 10 m on the plain far from every feature is exactly the plain, so the plan refines there.
         let (lo, hi) = b.height_bounds(direction_of(-60.0, -80.0), 10.0 / R);
         assert!(hi - lo < 1e-4, "a cap on the plain has bounds {lo} .. {hi}");
@@ -676,7 +826,7 @@ mod tests {
     /// The plan of each pose of the committed file at the size and the tolerance of a default run at 1440p.
     fn plans() -> Vec<(String, f64, u8, u8, usize)> {
         let text = include_str!("../../../docs/tools/poses/material-bench.toml");
-        let (poses, _) = read_poses(text).expect("the committed poses file parses");
+        let (poses, _, _) = read_poses(text).expect("the committed poses file parses");
         let o = crate::parse_args(&["test-render".to_string()]).expect("default options");
         poses
             .iter()
@@ -700,5 +850,151 @@ mod tests {
             assert!(steps > 0, "{name}: the plan has no level step");
             assert!(hi > lo, "{name}: the plan holds one level");
         }
+    }
+
+    /// The points of a ramp feature the level seam is read at: 90 along the ramp (22 km either side of its anchor), alternately on its axis and 8 km east of it.
+    fn ramp_points(name: &str) -> Vec<Vec3> {
+        let f = feature(name).expect("a feature of the bench");
+        let anchor = direction_of(f.lat_deg, f.lon_deg);
+        let (north, east) = MaterialBench::frame(anchor);
+        (0..90)
+            .map(|k| {
+                offset(offset(anchor, north, -22_000.0 + 44_000.0 * f64::from(k) / 89.0), east, if k % 2 == 0 { 0.0 } else { 8_000.0 })
+            })
+            .collect()
+    }
+
+    /// The change of the lit value (8 bits) of each point from level `level` to `level + 1`.
+    fn seam_deltas(b: &MaterialBench, name: &str, level: u8) -> Vec<f64> {
+        ramp_points(name)
+            .iter()
+            .map(|d| {
+                let h = b.height_m(*d);
+                let (x, y) = (lit_8bit(*d, h, &tile_reads(b, *d, level, 32, R)), lit_8bit(*d, h, &tile_reads(b, *d, level + 1, 32, R)));
+                (0..3).map(|k| (x[k] - y[k]).abs()).fold(0.0, f64::max)
+            })
+            .collect()
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_twin_of_the_shader_reads_is_exact_at_the_texels_of_a_tile() {
+        let b = bench();
+        let map = &TangentWarp;
+        let anchor = direction_of(FEATURES[4].lat_deg, FEATURES[4].lon_deg);
+        let id = TileId::from_direction(map, anchor, 12);
+        let tile = planet_generators::compact::compact_tile_field(&b, map, id, 32, R);
+        for (i, j) in [(0usize, 0usize), (7, 5), (16, 16), (31, 2), (32, 32)] {
+            let d = id.sample_direction(map, 32, i as u32, j as u32);
+            let reads = tile_reads(&b, d, 12, 32, R);
+            let n = planet_generators::compact::oct_decode(planet_generators::compact::unpack_normal(tile.texels[j * 33 + i][1]));
+            for (k, want) in n.iter().enumerate() {
+                assert!(
+                    (reads.normal[k] - f64::from(*want)).abs() < 1e-5,
+                    "the normal at texel ({i}, {j}) differs on axis {k}: {} against {}",
+                    reads.normal[k],
+                    want
+                );
+            }
+        }
+        for (i, j) in [(0usize, 0usize), (3, 5), (4, 4), (7, 1), (8, 8)] {
+            let d = id.sample_direction(map, 32, 4 * i as u32, 4 * j as u32);
+            let reads = tile_reads(&b, d, 12, 32, R);
+            let word = tile.climate_words[j * 9 + i];
+            let (want_t, want_p) = (f64::from(f16_to_f32((word & 0xffff) as u16)), f64::from(f16_to_f32((word >> 16) as u16)));
+            assert!(
+                (reads.temperature_c - want_t).abs() < 1e-3 && (reads.precipitation_mm - want_p).abs() < 1e-2,
+                "the climate at texel ({i}, {j}): {} C, {} mm against {want_t} C, {want_p} mm",
+                reads.temperature_c,
+                reads.precipitation_mm
+            );
+        }
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_smooth_ramp_shows_no_level_seam_and_the_rough_ramp_shows_it_at_the_levels_of_its_relief() {
+        let b = bench();
+        // Declared before the numbers (SPIKE-157): a smooth surface has the same normal at every scale, so no point of `lod-step` changes by 2/255 or more from one level to the next, at any level pair from 9 to 19;
+        // the rough ramp has waves from 2 km to 16 m, where a level's normals hold less than the next level's, and at least a tenth of its points change by more than 2/255 at the pairs 12-13, 13-14 and 14-15 (the pictures
+        // of SPIKE-157 show 20 to 39 % of the boundary pixel pairs). This is the baseline the fix of O2 turns round: the rough bar becomes "none over 2/255" in the spec of that change.
+        for level in 9..=19 {
+            let worst = seam_deltas(&b, "lod-step", level).into_iter().fold(0.0, f64::max);
+            assert!(worst < 2.0, "lod-step, levels {level} to {}: a point changes by {worst}/255", level + 1);
+        }
+        for level in 12..=14 {
+            let d = seam_deltas(&b, "lod-step-rough", level);
+            let share = d.iter().filter(|v| **v > 2.0).count() as f64 / d.len() as f64;
+            eprintln!("lod-step-rough levels {level} to {}: {:.1} % over 2/255", level + 1, 100.0 * share);
+            assert!(
+                share >= 0.10,
+                "lod-step-rough, levels {level} to {}: only {:.1} % of the points change by more than 2/255",
+                level + 1,
+                100.0 * share
+            );
+        }
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_rough_ramp_holds_its_waves_within_their_amplitude_and_slope_and_the_smooth_ramp_none() {
+        let b = bench();
+        let f = &FEATURES[4];
+        let anchor = direction_of(f.lat_deg, f.lon_deg);
+        let (north, east) = MaterialBench::frame(anchor);
+        let (mut worst, mut slopes) = (0.0f64, Vec::new());
+        for k in 0..4000 {
+            let (s, e) = (-20_000.0 + 40_000.0 * f64::from(k) / 3999.0, if k % 2 == 0 { 0.0 } else { 6_000.0 });
+            let d = offset(offset(anchor, north, s), east, e);
+            let waves = b.ramp_height_m(d, f, true) - b.ramp_height_m(d, f, false);
+            worst = worst.max(waves.abs());
+            let step = offset(offset(anchor, north, s + 1.0), east, e);
+            slopes.push((b.ramp_height_m(step, f, true) - b.ramp_height_m(step, f, false) - waves).abs());
+        }
+        assert!(worst <= ROUGH_MAX_M && worst > 0.4 * ROUGH_MAX_M, "the waves reach {worst} m: over {ROUGH_MAX_M} m or hardly any");
+        // the slope of the waves per metre: the sum of eight octaves of 2 pi x 0.012 each, a root mean square of about 0.15 (a window of 5 to 40 % of a degree)
+        let rms = libm::sqrt(slopes.iter().map(|s| s * s).sum::<f64>() / slopes.len() as f64);
+        assert!((0.05..0.4).contains(&rms), "the rms slope of the waves is {rms}");
+        // `lod-step` has no waves: at its anchor it stands half way up its ramp, exactly
+        let smooth = b.height_m(direction_of(FEATURES[3].lat_deg, FEATURES[3].lon_deg));
+        assert!((smooth - (BASE_M + 0.5 * RAMP_HEIGHT_M)).abs() < 1e-6, "lod-step at its anchor stands at {smooth} m");
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_level_mask_key_is_read_as_true_false_or_absent_and_refused_otherwise() {
+        let pose = "[[pose]]
+feature = \"pad\"
+name = \"a\"
+altitude_m = 10.0
+back_m = 0.0
+heading_deg = 0.0
+pitch_deg = 0.0
+sun_local_hours = 12.0
+sun_declination_deg = 0.0
+";
+        assert!(!read_poses(pose).expect("absent").2);
+        assert!(
+            read_poses(&format!(
+                "level_mask = true
+{pose}"
+            ))
+            .expect("true")
+            .2
+        );
+        assert!(
+            !read_poses(&format!(
+                "level_mask = false
+{pose}"
+            ))
+            .expect("false")
+            .2
+        );
+        let err = read_poses(&format!(
+            "level_mask = \"yes\"
+{pose}"
+        ))
+        .expect_err("a string is refused");
+        assert!(err.contains("level_mask"), "{err}");
     }
 }

@@ -3193,22 +3193,37 @@ Detail:
 - **THEN** the dry rectangles inside the water are round islands and the shores follow the surface's contour; the stills go to the sheets of the lane
 
 ### Requirement: TEST-213 The material bench is tested at tier A and tier C
-Tier-A tests of `materialbench.rs` SHALL cover the bench's field (REND-073): it is pure and deterministic, within `max_abs_height_m`, flat far from every feature, with no seam of the channels at the antimeridian; the pad is flat, the cone has a constant slope, the ramp passes the snowline with a climate and channels that vary along it, the ridge is symmetric across the face edge; its height bounds are sound and monotone; the plan of every committed pose reaches level 13 and has level steps; the committed poses file parses and names only features of the bench. A tier-C test SHALL run the scene on the software adapter and read its outputs.
+Tier-A tests of `materialbench.rs` SHALL cover the bench's field (REND-073): purity, the bound of `max_abs_height_m`, flatness far from every feature, no channel seam at the antimeridian, the shapes of pad, cone, ridge, ramp and rough ramp, sound and monotone height bounds, the plan depth and level steps of every committed pose, and the poses file's parse and refusals. The twin of the shader's per-level reads SHALL be exact at tile texels, the smooth ramp SHALL show no level seam and the rough ramp SHALL show it (the baseline of the open seam, SPIKE-157). A tier-C test SHALL run the scene on the software adapter and read its outputs, the level masks included.
 
 Verify: A, C
 Status: active
-Source: Lead 2026-12-07 (S-GroundTex-1 E1), owner 2026-12-07 (P1, P4), REND-073, TEST-050
+Source: Lead 2026-12-07 (S-GroundTex-1 E1), owner 2026-12-07 (P1, P4), REND-073, TEST-050, SPIKE-157
 Detail:
 - tier A, pure functions: `MaterialBench::height_m`, `channels_at`, `bounds_m` (the `HeightField` bounds), `read_poses`, `level_steps` and the CPU plan of a pose (`plan_of_pose`, the same function the scene draws); no GPU;
-- the bounds: 600 random caps on and beside the four features, 40 points of each inside its bounds, and an inner cap inside the bounds of the outer within `MONOTONE_SLACK_M`;
-- the plan's depth of each committed pose is tested at tier A (owner's P4: a defect found in a picture first gets a lower-tier test);
+- the field is pure and deterministic, within `max_abs_height_m`, has every channel present, is exactly the plain farther than 100 km from every feature, and has no channel seam at the antimeridian;
+- the pad is flat inside its radius, the cone has a constant slope within 1 % between 1.2 and 2.8 km, the ridge is symmetric across the face edge and spans two faces;
 - the snowline check reads the climate formula of the field (`climate_from_elevation` over its own heights, GEN-021), not a constant: the foot is above the snow band's upper edge (-1 C of `AlbedoParams::EARTH`), the top below its lower edge (-8 C), at least 10 of 401 points of the ramp are inside the band, and the climate block of the ramp's tile spans more than 5 C;
-- tier C (`gpu_bench.rs`, the software adapter, 160 x 90, no shadow march): a PNG of the size per pose, a `bench.txt` row per pose with its columns, a non-empty `nodes-<pose>.txt`, and the refusal of a pose with no `feature`; it needs no store;
+- the rough ramp's waves are at most `ROUGH_MAX_M`, reach at least 0.4 of it and have a root mean square slope between 0.05 and 0.4, and `lod-step` has none (exactly half way up at its anchor);
+- the bounds: 150 random caps on and beside each of the five features, 40 points of each inside its bounds, and an inner cap inside the bounds of the outer within `MONOTONE_SLACK_M`;
+- the plan's depth of each committed pose is tested at tier A (owner's P4: a defect found in a picture first gets a lower-tier test);
+- the committed poses file parses, names only features of the bench and each feature at least once; `level_mask` is read as true, false or absent and refused otherwise;
+- the twin (`tile_reads`) is the normal and the climate the shader reads from the compact tile of one level at a world point (REND-068, GEN-021), in f64 over the stored words: at tile texels the normal is within 1e-5 of the stored texel's decode and the climate within 1e-3 C and 1e-2 mm of the stored word's f16 decode; its agreement with the picture is the business of the views of REND-075;
+- the measure (`lit_8bit`) is the default albedo table (`AlbedoParams::EARTH`) times the cosine of the normal to a sun 30 degrees above the horizon in the east, as 8-bit sRGB, with no exposure, atmosphere or ambient: 2/255 of it measures the seam and is not the picture's value;
+- the seam is read at 90 points along a ramp, 22 km either side of its anchor, alternately on its axis and 8 km east of it, as the change of the measure from level L to L+1;
+- smooth ramp: under 2/255 at every pair from 9 to 19; 2/255 is the visibility threshold of SPIKE-157 and of the sprint's gate, and a smooth surface has one normal at every scale;
+- rough ramp: over 2/255 at a tenth of the points or more at the pairs 12-13, 13-14 and 14-15, whose spacings (76, 38 and 19 m) leave waves of the ramp's 16 m to 2 km between what a level resolves (twice its spacing) and what the next resolves; SPIKE-157 counts boundary pixel pairs over 2/255 above the local gradient (20 to 39 % in its pictures), a different statistic of the same effect;
+- the rough bar is the baseline of the open seam: the change that fixes the seam amends this requirement so that the rough ramp shows none over 2/255;
+- tier C (`gpu_bench.rs`, the software adapter, 160 x 90, no shadow march): a PNG of the size per pose, a level mask of the same size per pose when the file asks (`level_mask`) that holds at least 3 colours on `ramp` and is not the lit picture, a `bench.txt` row per pose with its columns, a non-empty `nodes-<pose>.txt`, and the refusal of a pose with no `feature`; it needs no store;
+- the mask is drawn after the lit frame is read, so the lit picture is the same with and without it;
 - a defect of the bench found by a picture first gets a tier-A test of the field before its fix (owner's P4).
 
 #### Scenario: The field
 - **WHEN** the field is read at the same directions twice, and along the ramp
 - **THEN** the values are equal bit for bit, and the ramp passes the snowline
+
+#### Scenario: The level seam
+- **WHEN** the lit measure of points along `lod-step` and `lod-step-rough` is read at neighbouring levels
+- **THEN** the smooth ramp changes by under 2/255 and the rough ramp by over 2/255 at a tenth of its points at levels 12 to 15
 
 #### Scenario: The scene
 - **WHEN** the scene runs on the software adapter with a poses file of one pose per feature
@@ -3228,3 +3243,64 @@ Detail:
 #### Scenario: The oracles
 - **WHEN** `cargo xtask test` runs tier B
 - **THEN** the weights and the reads of the compact tile agree with the twins within the bounds, on the software adapter
+
+### Requirement: TEST-215 The reader of the kind 21 channels gives the stored codes
+The reader of STRM-075 SHALL be tested on a baked fixture region: the decoded values at every cell centre are the stored codes.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-07 (S-GroundTex-1 E5), STRM-075, STRM-088, GEN-208, GEN-119, VIEW-066
+Detail:
+- tier A (`commit_channels`, the fixture of TEST-197): at every cell centre of two tiles the deposit, the moisture, the fill and the area equal the decoded stored codes and the erosion depth equals `erosion_depth_m` of the stored change and the pit; the regional planes at their regional centres;
+- a tile asked for by several workers together is decoded once; under a cache of one tile an evicted tile read again gives the same values; the cache's bytes stay under its bound;
+- a direction on either side of a tile edge reads the bilinear mix of the cells either side (no jump), and so does one beside a tile the commit names no channels for (the neighbour rule: the strip reads the present column, continuously along the edge, and at the corner of absent tiles, in x and in y); a tile the commit names none for gives none, and a direction that is not finite is an error; two commits that meet at a tile edge read as the one commit does (each cell from the commit that holds its tile); the moisture code after the driver block's encoding is the stored code at every regional centre; the area unit follows the commit's radius and cells; a commit that names none is refused naming it; a record missing from the store and one under another key are errors naming the tile and the commit;
+- tier A (`driver_channels`): a sample with a moisture writes its code, one with an area alone keeps the ramp; the version word is pinned at `DRIVER_MAP_VERSION` 2;
+- tier A (app): `--channels on` over a commit that names channels opens (the note says the driver block is read from the kind 21 channels); the regions' reader (`MultiChannels`) reads each region as its commit alone and mixes at their shared edge (the open of `--regions` itself is the bench smoke); over one that names none is refused naming its folder, without a commit is refused.
+
+#### Scenario: The codes
+- **WHEN** a fixture region is baked and read through the reader at the centres of its cells
+- **THEN** every value is the decoded stored code and every refusal names what was found
+
+### Requirement: TEST-217 The ground detail's octave is tested by its twin's properties and by a compute-entry oracle
+Tier-A tests of `look/detail.rs` SHALL cover the twin of REND-076: the range of the corner values and the bounds of the plane, the world anchoring over random splits, the gradient equal to the derivative of the value on every plane, the continuity of the value across cell edges, and the footprint fade. Tier-B tests (`oracle_ground_shading.rs`) SHALL run `gd_octave` from a compute entry over random cases in both domains of REND-076 and over a footprint sweep, on the software adapter and, with `--real`, on the discrete GPU.
+
+Verify: A, B
+Status: active
+Source: Lead 2026-12-08 (S-GroundTex-1 E1 PR 2), owner 2026-12-07 (P2, P3), REND-076
+Detail:
+- the corner values lie in [-1, 1) and the plane's value in [-1, 1] with a gradient of at most 6 and 0 along the dropped axis;
+- the anchoring holds to 1e-9 for a shift of the origin cell by any number of cells with the offset moved by the same distance;
+- the gradient equals the finite difference of the value, scaled by 1 / sqrt 2 on even salts, to 1e-5, along both axes of each of the three planes;
+- the value across an edge of the lattice cells changes by under 1e-6 on each plane;
+- the fade is 1 under 0.06 of the cell, falls monotonically and is 0 from 0.25 (the cell over sqrt 2 on even salts), and an octave past it is skipped;
+- the bounds are in the test header before the cases (CON-31: a failing bound is a finding, never loosened to pass);
+- the random cases cover the shifts 0, 3, 6, 8, 9, 10 and 11 and the salts 0 to 5, one plane or two blended, footprints from 0 to 0.3 of the cell, in the near and the far domain;
+- the sweep covers footprints from 0 to 0.3 of the cell at two shifts and both lattices;
+- at least half of the cases are compared, the others being skipped octaves;
+- a failure names the case, the component, the two values and their difference.
+
+#### Scenario: The twin
+- **WHEN** `cargo xtask test fast` runs
+- **THEN** the twin's properties hold
+
+#### Scenario: The oracle
+- **WHEN** `cargo xtask test` runs tier B
+- **THEN** the shader's octave agrees with the twin within the bounds of each domain
+
+### Requirement: TEST-218 The ground baseline's statistics, log and options are tested without a measurement
+The statistics of REND-077, the shape of its log and the options of its scenes SHALL be tested at tier A.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-07 (S-GroundTex-1 E2), REND-077, REND-044, TEST-050
+Detail:
+- tier A (`baselinestats`): the median of round medians, the nearest-rank p95 over all frames, the spread over the absolute median and the 10 % flag on fixed series (an odd and an even count, one round, an empty series, a series with a spike that moves neither the median nor the p95 of the 41 frames of a round);
+- tier A: the material map's share is the median of the per-round differences with the difference of the p95s; a share that is zero or negative under noise is flagged; its frames are those of the product draw;
+- tier A: the log holds the scene (of either run), the adapter, the BC fact, the size, `frames_per_round` and the rounds, and every named time of every pose with `median_ms`, `p95_ms`, `spread`, `spread_ms`, `flag` and `frames`; a time the frames did not run is `null`;
+- tier A (app): `--regions` is taken by `capture-stills`, `shadow-cost`, `shadow-layer1` and `ground-baseline`, excludes `--store`, `--commit`, `--erosion`, `--erosion-store`, `--global-res`, `--allow-memory-bake`, `--class-source` and `--legacy-source`, and is refused for the other scenes naming the four; `--poses` names `ground-baseline`; a run of either scene on a software adapter is refused as not a discrete GPU;
+- tier A (xtask): `perf stream ground-baseline` and `perf stream material-bench` pass `--regions`, `--poses`, `--out-dir`, `--rivers`, `--channels`, `--size` and `--seed` to the scene, and neither is part of `perf stream all`;
+- the measurement itself is the lead's window (REND-077): it is not a test.
+
+#### Scenario: The log
+- **WHEN** the rows of two poses are written to the log, one without water
+- **THEN** every named time of both poses has the six fields, the pose without water has `water` as `null`, and the scene, the adapter, the BC fact and the size are there

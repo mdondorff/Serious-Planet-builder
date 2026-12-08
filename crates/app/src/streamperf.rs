@@ -16,6 +16,7 @@ use planet_perf::{summarize, Protocol, RunReport};
 use planet_render::GpuContext;
 use planet_streaming::budget::Tier;
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -37,6 +38,7 @@ pub fn is_stream_scene(name: &str) -> bool {
         || crate::envelopeperf::is_envelope_scene(name)
         || crate::stills::is_cost_scene(name)
         || crate::stills::is_layer1_scene(name)
+        || crate::stills::is_baseline_scene(name)
 }
 
 /// The scenes a `--scene` value runs.
@@ -144,8 +146,8 @@ pub fn check_options(o: &Options) -> Result<(), String> {
             ));
         }
     }
-    // A commit over the in-memory production base (VIEW-069) names its own base: the stills are pictures, not streaming measurements.
-    if stream && o.store.is_none() && !o.allow_memory_bake && !o.perf_smoke && o.commit.is_none() {
+    // A commit or the ready regions over the in-memory production base (VIEW-069, REND-077) name their own base: the stills are pictures, not streaming measurements.
+    if stream && o.store.is_none() && !o.allow_memory_bake && !o.perf_smoke && o.commit.is_none() && o.regions.is_none() {
         return Err(format!(
             "the streaming scene '{}' measures cold plans and tile generation, which differ over the production store (block decodes, SPIKE-05): \
              give --store DIR, a bake of {PRODUCTION_BAKE_RES} cells per face edge made by `generate --global-dir DIR --global-res {PRODUCTION_BAKE_RES}` \
@@ -167,7 +169,28 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
             None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
         };
         let threads = planet_streaming::topology::bake_threads(o.threads)?.0;
-        return WorldTerrain::open_commit_in_memory(def, commit, threads).map(|w| if cold { w.cold() } else { w });
+        return WorldTerrain::open_commit_in_memory_with(def, commit, threads, o.channels).map(|w| if cold { w.cold() } else { w });
+    }
+    if let Some(file) = &o.regions {
+        // The ready regions of a regions file over the production base computed in memory, as the viewer opens them (VIEW-079, REND-077).
+        let def = match &o.world {
+            Some(p) => crate::worldfield::load_world(p)?,
+            None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
+        };
+        let (ready, not) = crate::regionedit::ready_commits(
+            file,
+            &planet_cache::regions_file::RegionLayout::PRODUCTION,
+            &def,
+            o.items.as_deref(),
+            o.rivers,
+        )?;
+        if ready.is_empty() {
+            let why: Vec<String> = not.iter().map(|(name, state)| format!("{name}: {}", state.id())).collect();
+            return Err(format!("--regions {}: no ready region ({})", file.display(), why.join(", ")));
+        }
+        let threads = planet_streaming::topology::bake_threads(o.threads)?.0;
+        let dirs: Vec<PathBuf> = ready.iter().map(|(_, d)| d.clone()).collect();
+        return WorldTerrain::open_regions_in_memory_with(def, &dirs, threads, o.channels).map(|(w, _)| if cold { w.cold() } else { w });
     }
     match &o.store {
         Some(dir) => {

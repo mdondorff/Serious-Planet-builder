@@ -1,7 +1,9 @@
-# The poses of `test-render --scene material-bench` (REND-073, S-GroundTex-1 E1): the four features of the synthetic bench
+# The poses of `test-render --scene material-bench` (REND-073, S-GroundTex-1 E1): the five features of the synthetic bench
 # (crates/app/src/materialbench.rs: FEATURES) at 1.8 m to 6 km. Every [[pose]] names its `feature`; the keys are the ones of `capture-stills` (TEST-050).
 # usage: test-render --scene material-bench --poses docs/tools/poses/material-bench.toml --out-dir DIR [--size 2560x1440] [--adapter software|hardware] [--no-shadow-march]
 # Ground detail is off unless the poses file turns it on (the stills' default): the bench draws it at the strength below.
+
+level_mask = true
 
 [look]
 ground_detail = 0.6
@@ -79,3 +81,26 @@ heading_deg = 0.0
 pitch_deg = 25.0
 sun_local_hours = 15.0
 sun_declination_deg = 20.0
+
+# lod-step-rough: the ramp with relief at every scale from 2 km to 16 m (the normals of two levels differ there, SPIKE-157); the level mask is written beside each picture
+[[pose]]
+feature = "lod-step-rough"
+name = "rough-near"
+altitude_m = 400.0
+back_m = 2500.0
+heading_deg = 0.0
+pitch_deg = 12.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "lighting"
+
+[[pose]]
+feature = "lod-step-rough"
+name = "rough-mid"
+altitude_m = 1500.0
+back_m = 9000.0
+heading_deg = 0.0
+pitch_deg = 8.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "lighting"

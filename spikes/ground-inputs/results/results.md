@@ -9,9 +9,9 @@ Out of scope: the shader's seam attribution (E3, explorer), the material system 
 Evaluation (quantitative): num: shift in m per level pair of the T = -4.5 C iso-line (the middle of the snow ramp -8..-1 C), first order `|I_a - I_b| / |grad truth|` at the points within 2.5 K of -4.5 C with |grad| >= 0.001 K/m, p50, p95 and max, over levels 9 to 17; the same on the steepest quarter of the gradient (lapse edges); references outside the candidate: the class source's pointwise temperature (`GlobalWorld::field`, truth), the coarser level's texel (m) and one L cell (102 m); both fixtures (the bench and `lod-step`). num: edge contrast per read form after E5: for a step of a channel at a stored cell edge, the distance from the edge over which the read goes from 10 % to 90 % of the step (m) and the overshoot (share of the step), bilinear, cubic B-spline and terrain-gated, at 814 m and 102 m.
 Evaluation (visual): none for the shift (a table of numbers); the bleed gets one crop sheet per read form on the bench's alpine pose (a rock/grass edge by a 102 m channel), after E5.
 Falsifier: p95 shift per level pair under 0.05 of the coarser texel on both fixtures and the bench's climate within 25 m of the truth iso-line: then the climate block does not move a snowline visibly and O2's cause lies elsewhere.
-Code location: branch `spike/ground-inputs` at cf67ba5e6 (worktree `.claude/worktrees/great-tu-e165e9`); `crates/app/examples/ground_inputs.rs` (throwaway); raw tables in `spikes/ground-inputs/results/raw/`.
+Code location: branch `spike/ground-inputs` at b9c2422a1 (worktree `.claude/worktrees/great-tu-e165e9`); `crates/app/examples/ground_inputs.rs` (throwaway); raw tables in `spikes/ground-inputs/results/raw/`.
 
-Status: open (round 1 of 2 days, 2026-12-07). Done: the inventory and the shift on the bench's alpine region. Open: `lod-step` (E1 PR 1 not merged at 2026-12-07 22:00), the bleed (E5's reader), the option package.
+Status: open (2026-12-08: the lod-step run is done). Done: the inventory, the shift on the bench's alpine region and on lod-step. Done 2026-12-08: the bleed on real data and the option package (sections 7, 8). Done: the decimation error (section 9). Open: the lead's answers.
 
 ## 1. Inventory: every ground input and its sampling scale
 
@@ -103,6 +103,85 @@ So no read form of a stored 814 m or 102 m channel makes a sharp edge: the bleed
 
   The slope is nearly level-stable (p50 +2 degrees, p99 +7 degrees from 306 m to 4.8 m), but only because nothing steeper than about 36 degrees exists at any spacing: the bake's thermal rule caps the slope at the 102 m grid and the detail below it adds no cliff (no cell above 45 degrees in 2.8 million at 4.8 m). A slope-driven rock rule (`rock_w` from `cs`, full rock only above 36.9 degrees, none under 56.6 degrees: `snow_cos_none` 0.55 and `snow_cos_full` 0.80 of the albedo table, `AlbedoParams::EARTH`) therefore never sees a wall, and a 100 m slope cannot see cliffs by construction: cliffs need another input (the cliff layer, the owner's 2026-11-01 ruling), not a finer slope read. One window of one region: the bench's other regions are lowland.
 - Lithology (GEN-116, S-Erosion-8 E1): analytic, never stored, keyed by `LITHOLOGY_VERSION`; hardness from the class source's plate-history terms on a lattice of the class lattice's geometry plus a 4-octave noise at frequency 6, strata bands 30 to 170 m thick tilted and folded by a smooth offset of the height, K continuous in the height. It is not in the tile pack today (the component table of the epic notes 'lithology absent'). Scale: horizontal, the province lattice (the class lattice's cells) and the noise (a few hundred km down to a few km); vertical, 30 to 170 m. A read at tile pack or in the fragment stage is level-stable only if it uses the same function, the same version and the bake's K preset (`ROCK_K_SCALE` 1.16 included) and is evaluated at the fragment's own height; a tile-pack read at the texel's height would move the band edges (30 m bands) with the level. Oracle: the f64 function at a direction and height equals the packed or shader value within one code.
+
+## 6. The material bench's `lod-step` (E1 PR 1, #1906; `raw/lodstep/`)
+
+Tool: `crates/app/examples/ground_inputs_lodstep.rs` on `spike/ground-inputs` at be7f7b192, CPU only, no GPU: the ramp (35N, 100E, 4,800 m over 40 km northward) under the bench's own climate (`MaterialBench::climate` = `height_climate` over its heights, a 9 x 9 block per tile), truth = `temperature_c` at the exact bench height. Window 50 km by 30 km, a point every 100 m (150,801 points, truth -21.0 to 10.6 C); the points within 2.5 K of -4.5 C (the middle of the snow ramp) with |grad| >= 0.0001 K/m (12,943; gradient 0.00118 K/m at p50, p75 and p95). Levels 8 to 17 (texel 4,033 m to 8 m).
+
+| Pair (texel m) | shift p50 / p95 / max (m) | steepest quarter p95 (m) |
+|---|---|---|
+| 8-9 (4033 -> 2013) | 10.3 / 66.6 / 352 | 70.8 |
+| 9-10 (2013 -> 1006) | 1.9 / 18.9 / 105 | 19.3 |
+| 10-11 (1006 -> 503) | 0.8 / 2.2 / 18 | 1.6 |
+| 11-12 (503 -> 252) | 0.4 / 1.3 / 8.3 | 1.4 |
+| 12 to 17 (252 m and finer) | 0.1 to 0.5 / 1.0 to 1.5 / 1.6 to 2.0 | 1.1 to 1.6 |
+
+Against the truth: 13.7 / 87.3 / 424 m at level 8, 2.9 / 19.0 / 114 m at level 9, 0.9 / 2.3 / 25 m at level 10, and 1.3 m at p95 or less from level 11 (503 m).
+
+Reading:
+- The fixture's temperature field is smooth: the height is a smoothstep ramp of 40 km, so T is nearly linear (a constant gradient of 0.00118 K/m) and a bilinear block reproduces it within a few metres from a 1 km texel down. The shift per level pair (p95 67, 19 and 2 m for texels above 1 km) is 20 to 200 times smaller than on the alpine region's product-form read (1,432, 822 and 434 m at similar texels): the fixture is the best case, because it has no lapse edge whose width is under the texel. A seam test on lod-step therefore cannot show the climate's share of an LOD seam at the near levels (under 3 m at p95 for texels of 503 m and finer) and, if it finds a seam there, the cause is not the climate block (E3's attribution: the shader's normal, footprint or edge texels).
+- What the fixture cannot show: a snowline on terrain whose lapse changes inside one texel (a ridge crest, a cliff foot). For the O2 requirement the bound has to be set on a field with such an edge: a second ramp profile in the bench (a knee of 100 to 300 m width over the snow band), since the alpine bench's own climate is the coarse staircase of section 2. Proposal for E1 PR 2 and D3: a lod-step variant whose ramp has such a knee, so the climate test has a case that fails today's block.
+
+## 7. The bleed of the kind 21 channels on real data (E5, #1910; `raw/bleed/alpine.txt`)
+
+Tool: `crates/app/examples/ground_bleed.rs` on `spike/ground-inputs` at b9c2422a1 (CPU, tier A). The alpine commit's planes are read at the cell centres through `read_over` (at a centre the value is the decoded code), a window of 512 x 512 local cells round the region's centre (4,096 regional nodes, 262,144 local nodes). The strongest edges (the top 1 % of the neighbour differences along both axes: 72 area, 318 moisture, 1,434 deposit, 778 fill) get a profile along their axis in each form; width = the 10 % to 90 % distance of the step between the two nodes (first crossings over [-1, 2] cells), overshoot = the largest value inside the pair beyond its two node values, as a share of the step. The cells of the alpine commit are 659 m (regional, 8 local cells) and 82.4 m (local), not the 814 m and 102 m nominal of the sprint file (the same layout at another place on the face).
+
+| Plane (cell) | Form | Width p50 / p95 (cells) | Width p50 / p95 (m) | Overshoot p95 / max |
+|---|---|---|---|---|
+| area (659 m) | bilinear | 0.80 / 0.80 | 527 / 527 | 0 / 0 |
+| | cubic B-spline | 1.37 / 1.63 | 901 / 1,072 | 0 / 0 |
+| | Catmull-Rom | 0.66 / 0.71 | 434 / 469 | 0 / 0.001 |
+| moisture (659 m) | bilinear | 0.80 / 0.80 | 527 / 528 | 0 / 0 |
+| | cubic B-spline | 0.95 / 0.95 | 630 / 630 | 0 / 0 |
+| | Catmull-Rom | 0.76 / 0.78 | 500 / 514 | 0 / 0 |
+| deposit (82.4 m) | bilinear | 0.80 / 0.80 | 66 / 66 | 0 / 0 |
+| | cubic B-spline | 1.20 / 1.47 | 99 / 121 | 0 / 0.39 |
+| | Catmull-Rom | 0.67 / 0.74 | 55 / 61 | 0.003 / 0.059 |
+| fill (82.4 m) | bilinear | 0.80 / 0.80 | 66 / 66 | 0 / 0 |
+| | cubic B-spline | 1.18 / 1.69 | 97 / 139 | 0 / 0.087 |
+| | Catmull-Rom | 0.71 / 0.77 | 59 / 63 | 0 / 0.021 |
+
+Reading:
+- The real edges reproduce section 4's analytic step responses: bilinear 0.80 cells exactly (an edge is a ramp of 527 m on the regional planes and 66 m on the local ones); the B-spline is 1.2 to 1.4 cells (1.7 at p95) and rises up to 0.39 of a step above its node values on the deposit, because its control points are not the values; Catmull-Rom is the sharpest (0.66 to 0.77) with at most 6 % overshoot.
+- No lattice read gets an edge sharper than 0.66 cells: a rule that is sharp at the texel scale on an 82 m deposit or a 659 m moisture shows the grid. The moisture is a stored code of 0 to 255, so its strongest edges are single steps of that plane.
+- The cheapest improvement is none of the three read forms: keep a material rule's edge no sharper than the bilinear ramp (a smoothstep wider than 0.8 cells in the rule's own variable) or gate the edge by the terrain.
+- Terrain-gated (not measured, a bound): a read whose edge is placed by a fine terrain variable (the height above the local valley floor, the slope) cannot be narrower than the gating field's own texel: tile edge / 32 is 306 m at level 10, 38 m at level 13 and 4.8 m at level 16 (section 1). A gated 82 m channel is therefore sharper than its lattice from level 13 down and not before, and the gate's own level dependence (E3) comes back in. A test would compare the gated edge's position with the terrain contour on `lod-step` with a knee (section 6).
+
+## 8. The package for D3 (fixed-scale and read option per input)
+
+| Input | Today | Option to keep | Option to change (oracle test) |
+|---|---|---|---|
+| temperature | 9 x 9 at tile edge / 8; the iso-line shifts 434 m to 1.4 km per level pair above the 610 m node (product form); the bench's own climate is a 9.8 km staircase | keep the block for the latitude and fbm terms | store the sea-level T and apply the lapse with the fragment's height: tier A, the iso-line shift of T0 under 5 m per pair on the alpine window; tier B, the WGSL against f64 within 0.05 K |
+| precipitation | same block; orographic, smooth at 610 m | keep | none needed (no sharp rule on it; the same shift test) |
+| deposit, fill | 82 to 102 m local cells; the block samples the plane at the tile texel (edge / 8), so at a coarse level it decimates the plane | the lattice read for the base value | sample the plane at a fixed scale at every level (a larger block or a texture per commit): tier A, the decimation error of the read against the plane's own bilinear read under 0.15 of the plane's spread at p95 at every level (section 9: today 14 % at level 14, 40 % at level 13, 120 % at level 8) |
+| moisture, area | 659 m regional cells | keep as a slow modifier | no sharp rule on it: a rule's edge at least 0.8 cells (527 m) wide |
+| slope | texel normals; p99 28 to 35.5 degrees on the alpine bench, nothing above 45 | keep | two fixed scales (O2): tier A, the slope delta p95 over a shared level edge on `lod-step` |
+| lithology | analytic, not in the pack | evaluate at the fragment | same function, version and K preset; oracle: f64 against the shader within one code |
+
+For the lead: D3 needs the owner's decision only if the block grows (a larger block for the deposit and fill) or the climate block stores T0; the other rows are read-side rules. The decimation error is in section 9 (the deposit and the fill are fixed-scale only from level 14 down).
+
+## 9. The decimation error of the 9 x 9 block against the plane's own read (D3's missing number; `raw/decimate/alpine.txt`)
+
+Tool: `crates/app/examples/ground_decimate.rs` on `spike/ground-inputs` (CPU, tier A). A tile of level l holds the plane at 9 x 9 points a tile edge / 8 apart and the fragment stage reads it bilinearly; this compares that read with the plane's own bilinear read (`read_over`) at 20,000 scattered points of a 512 x 512 local-cell window round the alpine region's centre, per level. The texel in local cells is the tile edge / 8 over the 82.4 m local cell.
+
+Error (m for deposit and fill, code units 0 to 255 for moisture), p50 / p95 / max, and the share of points off by more than half of the plane's p5-p95 spread in the window (deposit 8.1 m, fill 89.7 m, moisture 38.8 codes):
+
+| Level (texel in local cells) | deposit | fill | moisture |
+|---|---|---|---|
+| 8 (48) | 0.72 / 9.7 / 94 (16.6 %) | 0 / 42.6 / 142 (4.4 %) | 0.16 / 0.48 / 0.99 (0 %) |
+| 9 (24) | 0.62 / 8.1 / 96 (12.9 %) | 0 / 29.0 / 159 (2.0 %) | 0.13 / 0.39 / 0.93 |
+| 10 (12) | 0.53 / 7.2 / 81 (11.5 %) | 0 / 17.9 / 123 (0.6 %) | 0.09 / 0.30 / 0.98 |
+| 11 (6) | 0.36 / 6.0 / 73 (9.3 %) | 0 / 8.7 / 65 | 0.01 / 0.14 / 0.49 |
+| 12 (3) | 0.17 / 4.7 / 69 (6.3 %) | 0 / 4.1 / 49 | 0 / 0.06 / 0.23 |
+| 13 (1.5) | 0 / 3.2 / 30 (3.5 %) | 0 / 1.6 / 28 | 0 / 0.02 / 0.11 |
+| 14 (0.8) | 0 / 1.1 / 13 (0.5 %) | 0 / 0.38 / 12 | 0 / 0.005 / 0.04 |
+| 15 (0.4) | 0 / 0.30 / 7.1 | 0 / 0.04 / 4.9 | 0 |
+| 16 (0.2) | 0 / 0.05 / 2.6 | 0 / 0 / 2.5 | 0 |
+
+Reading:
+- The deposit and the fill (the 82 m planes) are read at a fixed scale only from level 14 down (texel 0.8 local cell, 66 m): the p95 error is 1.1 m on a plane whose spread is 8.1 m (14 %), and 3.2 m (40 %) one level up, where a deposit edge of one cell is decimated. At levels 8 to 12 the block misses the plane by 4.7 to 9.7 m at p95 and by up to 96 m at the strongest edges: a deposit-driven rule (sand against rock, soil depth) on a coarse tile reads a different plane from the one a fine tile reads, and the difference moves with the level.
+- The moisture (a smooth 659 m plane) is level-stable at every level (p95 under 0.5 of 255 codes at level 8): no change needed for it, and the same holds for the area plane by the same smoothness (its strong edges are 72 in 4,096 nodes, section 7; not run here).
+- For D3: a block that keeps the tile's 9 x 9 grid decimates the deposit and the fill at all levels above 14; the option that fixes it is a fixed-scale read of those two planes (a larger block, 33 x 33 or more, or a texture per commit at the plane's own cell) with a tier A test of the error against the plane's own read under, say, 0.15 of the plane's spread at p95 at every level. 9 x 9 is enough for the climate, the moisture and the area.
 
 ## Visuals
 

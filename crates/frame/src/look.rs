@@ -11,6 +11,7 @@
 //! `log2(L * 100 / 12.5) = log2(8 L)`, the same function the histogram bins by.
 
 pub mod atmosphere;
+pub mod detail;
 pub mod file;
 pub mod materials;
 pub mod shading;

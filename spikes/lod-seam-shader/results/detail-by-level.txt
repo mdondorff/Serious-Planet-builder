@@ -1,0 +1,22 @@
+== J-default-detail-lit  near-lit
+  levels 12-13 (spacing      76 m)  n= 1240  median   1.0  p90   9.0  over2  39.6%
+  levels 13-14 (spacing      38 m)  n= 1404  median   0.5  p90   7.5  over2  32.7%
+  levels 14-15 (spacing      19 m)  n= 1470  median   0.0  p90   5.5  over2  29.6%
+  levels 15-16 (spacing      10 m)  n= 1547  median   0.5  p90   3.0  over2  18.4%
+  levels 16-17 (spacing       5 m)  n= 1035  median   0.0  p90   1.0  over2   0.0%
+== I-fixed1600-detail  near-lit
+  levels 12-13 (spacing      76 m)  n= 1240  median   0.5  p90   1.0  over2   0.0%
+  levels 13-14 (spacing      38 m)  n= 1404  median   0.0  p90   1.0  over2   2.1%
+  levels 14-15 (spacing      19 m)  n= 1470  median   0.0  p90   0.5  over2   0.0%
+  levels 15-16 (spacing      10 m)  n= 1547  median   0.0  p90   1.0  over2   0.0%
+  levels 16-17 (spacing       5 m)  n= 1035  median   0.0  p90   1.0  over2   0.0%
+== J-default-detail-lit  mid-lit
+  levels 11-12 (spacing     153 m)  n= 1341  median   0.5  p90   6.5  over2  32.6%
+  levels 12-13 (spacing      76 m)  n= 1439  median   0.0  p90   4.5  over2  22.7%
+  levels 13-14 (spacing      38 m)  n= 1560  median   0.0  p90   3.0  over2  14.6%
+  levels 14-15 (spacing      19 m)  n= 1077  median   1.0  p90   3.5  over2  22.8%
+== I-fixed1600-detail  mid-lit
+  levels 11-12 (spacing     153 m)  n= 1341  median   0.0  p90   1.0  over2   0.0%
+  levels 12-13 (spacing      76 m)  n= 1439  median   0.0  p90   1.0  over2   0.6%
+  levels 13-14 (spacing      38 m)  n= 1560  median   0.0  p90   1.0  over2   0.0%
+  levels 14-15 (spacing      19 m)  n= 1077  median   0.0  p90   0.0  over2   0.9%
