@@ -1373,16 +1373,16 @@ Source: Owner 2026-11-04 (the integrated preview: the viewer must show the class
 - **WHEN** a class-source store, then a store of both bakes, are opened by the viewer's terrain, by the plan check and by the coarse horizon, with and without the options
 - **THEN** the class store opens as the class world and says `class source`, the store of both is refused naming both bakes and opens with either option, the plan check and the horizon do not find "no bake" in a class store, and the title's world label names the source and the layer (the drawn title is tier D)
 
-### Requirement: VIEW-066 --channels is refused until a reader fills the driver block from the commit's channels
-The viewer and the stills SHALL take `--channels on|off` (off by default). `on` SHALL be refused without `--erosion on`, and refused over a commit naming the folder and that no reader fills the driver block from the kind 21 channels (STRM-088) yet; the baked channels of the legacy layer store (kinds 14 and 15, which GEN-119's block was filled from) are retired (ADR 0135). The default look's picture SHALL not change (GEN-073).
+### Requirement: VIEW-066 --channels fills the driver block from the commit's kind 21 channels
+The viewer and the stills SHALL take `--channels on|off` (off by default). `on` SHALL be refused without a commit of the new chain to read (`--erosion on`, `--commit` or `--regions`), and refused over a commit that names no kind 21 channels, naming the commit's folder; over a commit that names them it SHALL fill the driver block of the compact tiles from the reader of STRM-075 (GEN-119). The baked channels of the legacy layer store (kinds 14 and 15) are retired (ADR 0135). The default look's picture SHALL not change (GEN-073).
 
 Verify: A
 Status: active
-Source: planner inbox #65 (2026-11-05), ground-channels-2b, VIEW-062, GEN-119
+Source: planner inbox #65 (2026-11-05), ground-channels-2b, VIEW-062, GEN-119; lead 2026-12-07 (S-GroundTex-1 E5, the reader of STRM-075)
 
 #### Scenario: The option
-- **WHEN** `--channels on` is given without `--erosion on`, with a bad value, and over a commit
-- **THEN** the first two are refused naming the option and the third naming the commit's folder
+- **WHEN** `--channels on` is given without a commit to read, with a bad value, over a commit that names no channels, and over a commit that names them
+- **THEN** the first two are refused naming the option, the third naming the commit's folder, and the fourth opens, and the erosion note says the driver block is read from the kind 21 channels
 
 ### Requirement: VIEW-067 The level-1 preview is drawn as an overlay
 The editor SHALL turn the level-1 preview into plain data for the egui layer (`planet_editor::preview_overlay`, GPU-free, the camera's f64 projection): the trunk lines (a cell to its receiver) with their watershed, changed flag and discharge; only lines with both ends on the visible side and inside the viewport, the heaviest 20,000 with the rest counted; and a label marking the preview as not committed. A newer preview SHALL replace the shown one, the result of an older ask SHALL be dropped, and a committed or undone edit SHALL remove the preview. The window's draw function (`panels::draw_preview_overlay`) SHALL turn that data into egui lines coloured by watershed; this requirement does not show the overlay on a screen (VIEW-068).
