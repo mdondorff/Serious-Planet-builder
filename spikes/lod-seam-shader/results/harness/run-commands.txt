@@ -1,4 +1,4 @@
-#!/bin/bash
+# Commands of the E3 runs (paste into Git Bash from the repo root; not a script: CON-25)
 # E3 H2: four variants of the rough-terrain poses on the RTX.
 cd /c/DEV/Serious-Planet-Builder/.claude/worktrees/agitated-cohen-5190bf
 E=./target/release/planet.exe
