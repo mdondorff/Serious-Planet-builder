@@ -2,6 +2,9 @@
 
 Opened: 2026-12-08
 Exit: S-GroundTex-1 E3 (mode R; the lead's order 2026-12-07, ground-textures O2)
+Finding: the stored texel normals (each tile's own two-cell stencil) cause the seam: 20-39 % of level-boundary pixel pairs over 2/255 at levels 12-16; a level-independent stencil of 1.6 km or more takes levels 12-17 to the floor; the ground detail, albedo and weights are not causes.
+Decision: continue (lead, 2026-12-08): the fix goes to S-GroundTex-2 (E1 compares the three options of "Where the fix goes", E2 builds the owner's pick); no promotion.
+Status: closed 2026-12-08
 Question: which input of the ground shading (the stored texel normals, the footprint of the ground detail, the edge texels, the climate block, the slope-driven albedo) jumps across a level boundary of the plan, outside the morph band, and which stage owns the fix?
 Hypothesis: the stored texel normals are the cause: each tile computes them at a stencil of its own cells, so neighbouring levels show different normals for one world point, and the shader shades each node with its own, without a blend over the morph band; the footprint of the ground detail adds no seam.
 Constraints: shader side only (the world inputs are SPIKE-156); the bench (REND-073) over synthetic terrain, no world and no bake; RTX 3080 Ti, no perf window; spike switches never merged.

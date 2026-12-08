@@ -1,5 +1,5 @@
 # S-GroundTex-1: the material bench, the baseline and O2's causes
-Status: active (owner, 2026-12-07)
+Status: closed (owner, 2026-12-08)
 Opened: 2026-12-07   Closes by: 2026-12-13   Owner look: 2026-12-13   R&D lane: spikes
 Objective: the ground work has a bench with oracles, a measured baseline, the bench's channels on the GPU, and O2's causes and options known, so the material system is built against numbers.
 Out of scope:
@@ -25,7 +25,7 @@ Sprint views: none
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
 | S1 | the adapter gate asserts 5 fragment storage buffers, the number in use (`gate.rs` checks >= 4) | ground-textures review (Carbon F4) | no, because the gate table only; no shader or golden | done (PR 1923) |
-| S2 | `/challenge-adr` (Opus) on the ground-class ADR draft, ready for O3 (lead) | Carbon F6 | no, because a review only | open |
+| S2 | `/challenge-adr` (Opus) on the ground-class ADR draft, ready for O3 (lead) | Carbon F6 | no, because a review only | dropped (copied into S-GroundTex-2) |
 | S3 | D1 into the contract: REND-044 and BUDG-002 at 2.0 ms of ground shading, `COST_BUDGET_MS` (crusader, PR 1928) | D1 (owner, 2026-12-08) | no, because no exit's measurement reads the budget constant; E2 is done | done (PR 1928) |
 ## Changes
 - 2026-12-07 | Status | draft -> active | owner
@@ -36,4 +36,8 @@ Sprint views: none
 - 2026-12-07 | E5 | added | lead
 - 2026-12-08 | E1 Done when | oracles in PR 1, rough ramp in PR 2 | lead
 - 2026-12-08 | E2 Gate | spread: or 0.05 ms; layer 1, scene_copy out | owner
+- 2026-12-08 | E3 Done when | lod-step -> rough ramp (#1912) | lead
+- 2026-12-08 | E4 Done when | terrain-gated bounded only; cells 659 / 82.4 m | lead
+- 2026-12-08 | E2 Park | windows 1 -> 2 (re-time) | owner
 ## Close
+- 2026-12-08: closed by the owner ("Please close the current sprint and draft and open the next"); look: "I think this is fine". Report: `S-GroundTex-1-report.md`.
