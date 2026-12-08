@@ -1,0 +1,13 @@
+## Why
+S-GroundTex-2 E4 [ground-textures O2], lead orders #217 and #222 (owner, 2026-12-08: one atlas of the fine channels, the block box-averaged at levels 10 and coarser). The compact tile's channel block holds the fill and erosion depth at nine points per tile edge, and the driver block's soil code the deposit capped at 8 m; at levels 11 to 13 a node spans 48, 24 and 12 cells of the plane (alpine: 82.4 m cells) and the block cannot show the plane's detail, so the ground's wetness, sediment and incision steps at the level handovers. Spikes' measurement (SPIKE-156 section 11, alpine commit): a hard 10/11 handover fails the deposit with either block form (p95 0.78 to 0.84 of the plane's p5-p95 spread, bound 0.15), a 16-cell mip of the plane blended by the morph factor against level 10's box-averaged block holds it (deposit 0.125, fill 0.053, erosion depth 0.033), the 13/14 handover holds as it is (at most 0.10).
+
+## What Changes
+- STRM-090 (added): levels 11 to 13 of a view with channels carry the plane's own cells in one Rgba8Unorm atlas (deposit, fill, erosion depth, computed on the CPU by STRM-075), a one-cell border round each node's cells, and level 11 also the 16-cell box means; the node's slot word is in lane y of its tile reference (no new storage buffer); the fragment reads the plane's cells with the plane's own bilinear rule and at level 11 blends the fine read with the 16-cell read by the morph factor.
+- GEN-126 (modified): at levels 10 and coarser each texel of the depths (and of the soil code, GEN-119) is the mean of the plane's reads over the texel's footprint (up to 12 x 12 points); `CHANNEL_BLOCK_VERSION` 2.
+- REND-074 (modified): the atlas read and the blend are compute entries with f64 twins and a declared bound.
+- TEST-221 (added): tier A (the atlas image equals the plane's cell values; the code error; the box mean; the steps on a stored commit with cell detail) and tier B (the shader's atlas read and blend).
+- The gate numbers on the real alpine commit are measured by an example binary and recorded in the PR (no cost measurement this sprint, lead).
+
+## Impact
+- Specs: streaming-cache (STRM-090), generator-pipeline (GEN-126), renderer (REND-074), testing (TEST-221). Code: `crates/cache/src/commit_channels.rs` (a per-tile accessor), `crates/generators/src/drivers.rs` and `compact.rs` (box means, version), `crates/frame` (the plan's atlas part), `crates/render/src/{compact,terrain,ground_probe}.rs`, `crates/app` (the fill).
+- Not in this change: the atlas fill's cost share (a window, next sprint), levels 14 and finer (block as it is), moisture and area (regional, block as it is).

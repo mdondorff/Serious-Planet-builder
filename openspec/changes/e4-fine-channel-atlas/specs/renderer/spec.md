@@ -1,0 +1,23 @@
+## MODIFIED Requirements
+
+### Requirement: REND-074 The ground shading's functions run from compute entries and agree with their f64 twins
+The terrain shader's `material_weights` and the compact tile's driver and channel reads (`tile_drivers`, `tile_channels`) SHALL be callable from a compute entry of the product module and, on the software adapter and the discrete GPU, SHALL agree with their f64 twins within these bounds, declared before the oracle: the six material weights within 1e-5 absolute of `MaterialParams::weights` over the same f32 words, their sum 1 within 1e-5 or all 0; a driver or channel value within 1e-6 of its full scale (soil 8 m, moisture and insolation 1, fill and erosion 64 m) of `tile_drivers_at` and the channel decode, at every code from 0 to 255 and at bilinear positions; the fine-channel atlas read (STRM-090) and its level-11 blend by the morph factor within 1e-6 of their full scales (deposit 451.6 m, fill 256 m, erosion depth 1,024 m) of the f64 decode and mix, at every code and at cell centres and between them.
+
+Verify: B
+Status: active
+Source: Lead 2026-12-07 (S-GroundTex-1 E1 order: driver decode exact to GEN-074's codes, material weights within a tolerance the spec delta sets before the test), owner 2026-12-07 (individually testable, P1 to P3), REND-025, GEN-074, GEN-126, LOOK-008
+Detail:
+- bound for the weights: a response is `s s (3 - 2 s)` of an f32 quotient, each factor within 4e-7 of the f64 value; at most 10 factors multiply (about 4e-6) and the sum divides (up to about 8e-6 in all): 1e-5 absolute covers that worst case; the twin reads the f32 words of the table (`MaterialParams::as_f32`) and the inputs as f32, so only the arithmetic differs;
+- bound for the reads: a code decodes as `f32(code) / 255` (soil: squared and times 8; the channels: squared and times 64), then a bilinear mix of four texels and a blend with the neutral value: a few f32 ulps of the full scale, which 1e-6 of it covers; one step of a linear code is 4e-3 of the full scale and of a square-root code at least 1.5e-5 (code 0), so a wrong code or a missed bit is over 15 times the bound;
+- no case is excluded from the comparison of the weights: a product that underflows in f32 where the twin's does not is a fault of the shader;
+- the probe layout: the module of `compact_terrain_shader(32)` plus compute entries, the Globals uniform (binding 0) for the table, one block slot and one tile reference (groups 1 and 2) for the reads; the entries call the shader's own functions, never a copy;
+- cases: the weights over random inputs of every input's range, over inputs on a curve's `lo` and `hi`, and, for a table with no interval (every pair equal), every weight exactly 0; the drivers over all 256 codes of each channel at a texel's centre and over bilinear positions of a 9 x 9 block whose words the test draws;
+- not tested here: `ground_detail` (it needs a pixel footprint; its function oracle is a later requirement), the endpoint views, any picture.
+
+#### Scenario: The weights
+- **WHEN** a compute entry calls `material_weights` over random inputs and the f64 twin is evaluated over the same f32 words
+- **THEN** every weight differs by at most 1e-5 and the weights sum to 1 within 1e-5, or are all 0
+
+#### Scenario: The driver decode
+- **WHEN** a compute entry reads a 9 x 9 block of driver words at every code and at bilinear positions
+- **THEN** the values are within 1e-6 of their full scale of `tile_drivers_at`, and the channel values of a bilinear mix of `decode_depth` (the mix is the test's own twin)
