@@ -8,6 +8,20 @@ S-GroundTex-2 E3 [ground-textures O2], lead order #217 (owner via Carbon, D3 con
 - The coupled lens (VIEW-053) stores its colour plus the lapse of its own height, so the lens still shows its value.
 - Known-answer climate hashes and the version word are re-recorded; the temperature view's and the lit goldens change by the lapse applied at the fragment (a declared change, `golden-review`).
 
+Expected golden changes:
+- lit_orbit_ev15: the lit orbit view takes the temperature at the fragment's own height (GEN-220) where it took the block's interpolated, height-made value; alpine ground and the snowline move
+- lit_orbit_ev_bands: the same, in the exposure bands view
+- lit_orbit_temperature_ev15: the temperature view shows the fragment's temperature with the lapse of its own height
+- sky_orbit_ev15: the sky view's terrain below it is the lit orbit view
+- water_class_orbit: the water-class view's lit ground beside the water takes the same fragment temperature
+
+Bound tests:
+- lit_orbit_ev15: oracle_all::oracle_climate::the_shaders_climate_matches_the_twin_at_the_texel_centres_at_every_height, oracle_all::oracle_climate::the_shaders_climate_matches_the_twin_between_the_texels_and_at_the_border
+- lit_orbit_ev_bands: oracle_all::oracle_climate::the_shaders_climate_matches_the_twin_at_the_texel_centres_at_every_height, oracle_all::oracle_climate::the_shaders_climate_matches_the_twin_between_the_texels_and_at_the_border
+- lit_orbit_temperature_ev15: oracle_all::oracle_climate::the_shaders_climate_matches_the_twin_at_the_texel_centres_at_every_height, oracle_all::oracle_climate::the_shaders_climate_matches_the_twin_between_the_texels_and_at_the_border
+- sky_orbit_ev15: oracle_all::oracle_climate::the_shaders_climate_matches_the_twin_at_the_texel_centres_at_every_height, oracle_all::oracle_climate::the_shaders_climate_matches_the_twin_between_the_texels_and_at_the_border
+- water_class_orbit: oracle_all::oracle_climate::the_shaders_climate_matches_the_twin_at_the_texel_centres_at_every_height, oracle_all::oracle_climate::the_shaders_climate_matches_the_twin_between_the_texels_and_at_the_border
+
 ## Impact
 - Specs: generator-pipeline (GEN-021, GEN-220), testing (TEST-220). Code: `crates/generators/src/{global,climate,coupled}.rs`, `crates/render/src/{compact,ground_probe}.rs`, `crates/app/src/materialbench.rs` (the twin of the shader's reads), tests.
 - Not in this change: the fine-channel atlas (E4), the temperature view's own range, the normals (E1/E2).
