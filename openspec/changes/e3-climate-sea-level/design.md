@@ -8,6 +8,11 @@ The climate block (GEN-021) holds the temperature and the precipitation at 9 x 9
 4. The coupled lens stores `lens colour + lapse(z)` with its own height `z`, so the lapse at the lens's fragment returns the colour to within the difference of the interpolated `z` and the mesh height.
 5. The twin of the shader's reads in `materialbench::tile_reads` subtracts the lapse at the field's height at the point.
 
+## Earth-specific values (ADR 0108 point 4)
+| Value | Default | Unit | Source | Held by |
+|---|---|---|---|---|
+| `global::LAPSE_C_PER_KM` | 6.5 | K per km | Earth's standard atmosphere; the value `temperature_c` always used (`docs/design/adr-a3-earth-audit.md`, climate row) | no world-definition parameter yet |
+
 ## Risks
 - Every mesh key changes (the climate version word); stored meshes and bundles of the old version are refused as for any version bump.
 - Lit and temperature goldens change by the fragment's lapse: declared, `golden-review`.

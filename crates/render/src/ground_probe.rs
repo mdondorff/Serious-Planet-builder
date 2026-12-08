@@ -52,7 +52,7 @@ fn probe_endpoint(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(1)
 fn probe_climate(@builtin(global_invocation_id) id: vec3<u32>) {
-    // the record: a the tile coordinates and the fragment's height above the datum (the globals' water level extra.x is the caller's: it must not move the temperature)
+    // the record: a holds the tile coordinates and the fragment's height above the datum (the globals' water level extra.x is the caller's: it must not move the temperature)
     let p = w_probes[id.x];
     var f = probe_in(p.a.xy);
     f.height = p.a.z;

@@ -1,5 +1,5 @@
 ## 1. Constant and CPU twin
-- [ ] 1.1 `global::LAPSE_C_PER_KM`, `climate::temperature_at`, `ClimateTexture::sample_at`; tests first (identity with `temperature_c`)
+- [ ] 1.1 `global::LAPSE_C_PER_KM`, `global::lapse_c`, `ClimateTexture::sample_at`; tests first (identity with `temperature_c`)
 ## 2. The block
 - [ ] 2.1 `SeaLevelLattice`; `climate_tile_direct` reads through it; `height_climate`, `analytic_climate` at sea level; versions 2; known answers re-recorded
 - [ ] 2.2 the coupled lens plus its lapse
