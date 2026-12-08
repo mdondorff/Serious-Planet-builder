@@ -1126,8 +1126,8 @@ pub fn is_cost_scene(name: &str) -> bool {
     name == "shadow-cost"
 }
 
-/// The budget of the material map, milliseconds of terrain-pass GPU time at 1440p (REND-044, M8 criterion 5).
-pub const COST_BUDGET_MS: f64 = 1.5;
+/// The budget of the per-pixel ground shading, milliseconds of terrain-pass GPU time at 1440p (REND-044; 2.0 ms since D1 of S-GroundTex-1, owner 2026-12-08, was 1.5 ms of the material map, M8 criterion 5).
+pub const COST_BUDGET_MS: f64 = 2.0;
 /// A share within this fraction of the budget is flagged, not called met (the compiled-out variants have no branch left) (opus-planner, 2026-10-27).
 pub const COST_NEAR: f64 = 0.2;
 /// Frames dropped before the timed ones of a variant, and the timed frames whose median is the variant's time.
@@ -1284,7 +1284,7 @@ fn measure_cost(
     Ok(CostRow { pose: pose.to_string(), full, no_material, compiled_out: Some(compiled_out), spread: Some(spread), no_patch, no_octaves })
 }
 
-/// The failures of the budget (the material map at most [`COST_BUDGET_MS`] in every pose) and the poses within
+/// The failures of the budget (the ground shading at most [`COST_BUDGET_MS`] in every pose) and the poses within
 /// [`COST_NEAR`] of it, which are flagged, not called met (REND-044).
 pub fn cost_verdict(rows: &[CostRow]) -> (Vec<String>, Vec<String>) {
     let (mut over, mut near) = (Vec::new(), Vec::new());
@@ -1576,9 +1576,12 @@ mod tests {
         let ok = row("a", 5.0, 4.0);
         assert_eq!(ok.share(), 1.0);
         assert_eq!(cost_verdict(&[ok]), (vec![], vec![]));
-        let (over, flagged) = cost_verdict(&[row("b", 5.0, 3.7)]);
+        // The budget is 2.0 ms of ground shading (REND-044, D1 of S-GroundTex-1): 1.7 ms is within 20 % of it, 1.5 ms is not, 2.5 ms fails.
+        assert_eq!(COST_BUDGET_MS, 2.0);
+        let (over, flagged) = cost_verdict(&[row("b", 5.0, 3.3)]);
         assert!(over.is_empty() && flagged.len() == 1 && flagged[0].contains("within 20 %"), "{flagged:?}");
-        let (over, _) = cost_verdict(&[row("c", 5.0, 3.0)]);
+        assert_eq!(cost_verdict(&[row("b2", 5.0, 3.5)]), (vec![], vec![]), "1.5 ms of 2.0 ms is not near the budget");
+        let (over, _) = cost_verdict(&[row("c", 5.5, 3.0)]);
         assert!(over.len() == 1 && over[0].starts_with("c:") && over[0].contains("REND-044"), "{over:?}");
         // A pose with no reading is not met.
         assert_eq!(cost_verdict(&[row("d", f64::NAN, 1.0)]).0.len(), 1);
