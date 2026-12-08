@@ -5,7 +5,7 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 ## Waiting for the owner
 - **A new global store for the default world, seed 14**: every store on disk is refused by its keys; E1 ran on the in-memory production base (VIEW-069). Its format waits for ADR 0117, which is still proposed.
 
-- **9 RTX golden escalations for `/bless`** (explorer, 2026-12-08, older than S-GroundTex-1: same pixels at a9af0ceb6): shadow-march ground frames, ground-level lit frames, `lake_mask_stripes` (9,524 px, REND-072's dilation never blessed on the RTX), one exposure pixel, `river_lit_near`. Candidates: `lanes/digest/sprints/S-GroundTex-1/golden-candidates-rtx/`.
+- **2 RTX goldens skipped at `/bless`** (owner, 2026-12-08; 7 others blessed): `lit_orbit_ev_bands` (1 px, one band step, no recorded change), `river_lit_near` (13 px, unclassed; with the RTX-only `gpu_rivers` failure). Candidates: `lanes/digest/sprints/S-GroundTex-1/golden-candidates-rtx/`.
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
