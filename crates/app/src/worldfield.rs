@@ -900,10 +900,28 @@ impl WorldTerrain {
     }
 
     /// Draws the commit of the new chain in `commit_dir` over this world: `B + L` plus the fill plane of the commit's channel records (STRM-089), and the rivers of its channel graph when it holds one (STRM-086). `world` is the world the commit's keys are made under.
-    fn use_commit(mut self, commit_dir: &Path, world: Arc<GlobalWorld>, def: &WorldDefinition, seed: u64) -> Result<WorldTerrain, String> {
-        let layer = planet_cache::l_layer::CommitLayer::open(commit_dir, world.clone(), LAYER_CACHE_TILES)
-            .map_err(|e| format!("--erosion: {e}"))?;
+    /// With `channels` the tiles' driver block is filled from the commit's kind 21 channels (`--channels on`, VIEW-066, GEN-119): a commit that names none is refused naming its folder.
+    fn use_commit(
+        mut self,
+        commit_dir: &Path,
+        world: Arc<GlobalWorld>,
+        def: &WorldDefinition,
+        seed: u64,
+        channels: bool,
+    ) -> Result<WorldTerrain, String> {
+        let layer = Arc::new(
+            planet_cache::l_layer::CommitLayer::open(commit_dir, world.clone(), LAYER_CACHE_TILES)
+                .map_err(|e| format!("--erosion: {e}"))?,
+        );
         let commit_id = layer.commit().id;
+        let channel_source: Option<Arc<dyn planet_generators::channels::ChannelSource>> = if channels {
+            let reader = layer
+                .channels(planet_cache::commit_channels::DEFAULT_CHANNEL_CACHE_BYTES)
+                .map_err(|e| format!("--channels on: {}: {e}", commit_dir.display()))?;
+            Some(Arc::new(reader))
+        } else {
+            None
+        };
         // A commit with a channel graph gives the frame its rivers; one without has none (the reader refuses it, and the viewer draws no river).
         self.rivers = layer
             .rivers(planet_cache::river_read::DEFAULT_CACHE_BYTES)
@@ -925,21 +943,22 @@ impl WorldTerrain {
             let r = Arc::try_unwrap(r).map_err(|_| "--erosion: the river source is shared before the world is built".to_string())?;
             self.rivers = Some(Arc::new(r.with_lakes(l)));
         }
-        let layer = planet_generators::erosion_layer::ErosionLayer::new(Arc::new(layer)).map_err(|e| format!("--erosion: {e}"))?;
+        let layer = planet_generators::erosion_layer::ErosionLayer::new(layer).map_err(|e| format!("--erosion: {e}"))?;
         let sea_level_m = def.sea(BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.level_m;
         self.kind = HeightFieldKind::ErodedC1;
         self.erosion_note = format!(
-            "erosion layer {} (commit {commit_id:016x} of the new chain, L plus its fill plane, {}, seed {seed}, coast fade {} m over the sea level {sea_level_m} m, crease band on, relief channels off, C1 base)",
+            "erosion layer {} (commit {commit_id:016x} of the new chain, L plus its fill plane, {}, seed {seed}, coast fade {} m over the sea level {sea_level_m} m, crease band on, relief channels off, C1 base{})",
             commit_dir.display(),
             if self.rivers.is_some() { "lakes from its basin tables and masks, rivers from its channel graph" } else { "lakes from its basin tables and masks, no channel graph" },
-            planet_generators::erosion_layer::COAST_FADE_M
+            planet_generators::erosion_layer::COAST_FADE_M,
+            if channel_source.is_some() { ", driver block from the kind 21 channels (--channels on)" } else { "" }
         );
         self.source = format!("{} + {}", self.source, self.erosion_note);
         self.erosion = Some(planet_generators::height_fields::ErosionSwitch {
             relief: None,
             layer: Arc::new(layer),
             sea_level_m,
-            channels: None,
+            channels: channel_source,
             halo,
             plain_read: false,
         });
@@ -975,9 +994,23 @@ impl WorldTerrain {
     /// tile of margin (the base the bake wrote L against), the in-memory bake of the definition elsewhere (far ground, water). The commit opens through [`WorldTerrain::use_commit`] under the keys the
     /// definition's world makes: a commit of another world, seed or version is refused as from a store. [`WorldTerrain::base_note`] says what the base is (the title, the log and every still carry it).
     pub fn open_commit_in_memory(def: WorldDefinition, commit_dir: &Path, threads: usize) -> Result<WorldTerrain, String> {
+        WorldTerrain::open_commit_in_memory_with(def, commit_dir, threads, false)
+    }
+
+    /// [`WorldTerrain::open_commit_in_memory`] with the tiles' driver block filled from the commit's kind 21 channels when `channels` (`--channels on`, VIEW-066).
+    pub fn open_commit_in_memory_with(
+        def: WorldDefinition,
+        commit_dir: &Path,
+        threads: usize,
+        channels: bool,
+    ) -> Result<WorldTerrain, String> {
         let started = std::time::Instant::now();
         let commit = planet_cache::l_writer::Commit::read(commit_dir)?
             .ok_or_else(|| format!("{} holds no commit of the new chain", commit_dir.display()))?;
+        // `--channels on` over a commit that names none is refused before the base is computed (VIEW-066).
+        if channels {
+            planet_cache::commit_channels::names_channels(&commit).map_err(|e| format!("--channels on: {}: {e}", commit_dir.display()))?;
+        }
         let spec = commit.spec;
         let seed = GenContext::new(&def).body_seed(BodyId::PLANET).map_err(|e| format!("the definition has no body seed: {e}"))?;
         if spec.seed != seed {
@@ -1000,7 +1033,7 @@ impl WorldTerrain {
         world.bake_base = Some((exact, spec.base_id));
         world.kind = HeightFieldKind::ErodedC1;
         let stored = Arc::new(GlobalWorld::from_definition(&def).map_err(|e| format!("the definition cannot be generated: {e}"))?);
-        let mut world = world.use_commit(commit_dir, stored, &def, seed)?;
+        let mut world = world.use_commit(commit_dir, stored, &def, seed, channels)?;
         world.commit_base = Some((res, face, rect));
         world.commit_region = Some(region);
         world.fixture_note = format!(
@@ -1021,6 +1054,16 @@ impl WorldTerrain {
         WorldTerrain::open_regions_over(def, dirs, threads, MAX_RUN_BAKE_RES)
     }
 
+    /// [`WorldTerrain::open_regions_in_memory`] with the tiles' driver block filled from the commits' kind 21 channels when `channels` (`--channels on`, VIEW-066).
+    pub fn open_regions_in_memory_with(
+        def: WorldDefinition,
+        dirs: &[std::path::PathBuf],
+        threads: usize,
+        channels: bool,
+    ) -> Result<(WorldTerrain, Vec<f64>), String> {
+        WorldTerrain::open_regions_over_with(def, dirs, threads, MAX_RUN_BAKE_RES, channels)
+    }
+
     /// [`open_regions_in_memory`](WorldTerrain::open_regions_in_memory) over a coarse globe of `coarse_res` cells, a divisor of the commits' lattice (a test's smaller globe).
     pub fn open_regions_over(
         def: WorldDefinition,
@@ -1028,9 +1071,20 @@ impl WorldTerrain {
         threads: usize,
         coarse_res: u32,
     ) -> Result<(WorldTerrain, Vec<f64>), String> {
+        WorldTerrain::open_regions_over_with(def, dirs, threads, coarse_res, false)
+    }
+
+    /// [`WorldTerrain::open_regions_over`] with the driver block filled from the commits' kind 21 channels when `channels`.
+    pub fn open_regions_over_with(
+        def: WorldDefinition,
+        dirs: &[std::path::PathBuf],
+        threads: usize,
+        coarse_res: u32,
+        channels: bool,
+    ) -> Result<(WorldTerrain, Vec<f64>), String> {
         let started = std::time::Instant::now();
         if let [one] = dirs {
-            let world = WorldTerrain::open_commit_in_memory(def, one, threads)?;
+            let world = WorldTerrain::open_commit_in_memory_with(def, one, threads, channels)?;
             return Ok((world, vec![started.elapsed().as_secs_f64()]));
         }
         let first = dirs.first().ok_or("no ready region to open")?;
@@ -1040,6 +1094,10 @@ impl WorldTerrain {
             let c = planet_cache::l_writer::Commit::read(d)?.ok_or_else(|| format!("{} holds no commit of the new chain", d.display()))?;
             if c.spec.seed != seed {
                 return Err(format!("{}: the commit was baked for seed {}, the definition's is {seed}", d.display(), c.spec.seed));
+            }
+            // Before any base is computed (the single commit's order, VIEW-066).
+            if channels {
+                planet_cache::commit_channels::names_channels(&c).map_err(|e| format!("--channels on: {}: {e}", d.display()))?;
             }
             commits.push(c);
         }
@@ -1104,22 +1162,30 @@ impl WorldTerrain {
             if readers.is_empty() { None } else { Some(Arc::new(crate::rivers::ReaderRiverSource::join(readers, Some(lakes.clone()))?)) };
         let halo = Arc::new(planet_generators::water_halo::WaterHalo::new(Some(lakes.clone())));
         world.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes)));
-        let layer = crate::multiregion::MultiLayer::new(layers, LAYER_CACHE_TILES)?;
-        let layer = planet_generators::erosion_layer::ErosionLayer::new(Arc::new(layer)).map_err(|e| format!("the regions' layer: {e}"))?;
+        let layer = Arc::new(crate::multiregion::MultiLayer::new(layers, LAYER_CACHE_TILES)?);
+        let channel_source: Option<Arc<dyn planet_generators::channels::ChannelSource>> = if channels {
+            let reader = crate::multiregion::MultiChannels::new(&layer, dirs, planet_cache::commit_channels::DEFAULT_CHANNEL_CACHE_BYTES)
+                .map_err(|e| format!("--channels on: {e}"))?;
+            Some(Arc::new(reader))
+        } else {
+            None
+        };
+        let layer = planet_generators::erosion_layer::ErosionLayer::new(layer).map_err(|e| format!("the regions' layer: {e}"))?;
         let sea_level_m = def.sea(BodyId::PLANET).map_err(|e| format!("the sea of the definition: {e}"))?.level_m;
         world.kind = HeightFieldKind::ErodedC1;
         world.erosion_note = format!(
-            "erosion layer of {n} regions (commits {} of the new chain, each over its own tiles, one cache of {LAYER_CACHE_TILES} tiles, L plus the fill plane, seed {seed}, coast fade {} m over the sea level {sea_level_m} m, crease band on, relief channels off, C1 base{})",
+            "erosion layer of {n} regions (commits {} of the new chain, each over its own tiles, one cache of {LAYER_CACHE_TILES} tiles, L plus the fill plane, seed {seed}, coast fade {} m over the sea level {sea_level_m} m, crease band on, relief channels off, C1 base{}{})",
             ids.join(", "),
             planet_generators::erosion_layer::COAST_FADE_M,
-            if no_graph.is_empty() { String::new() } else { format!("; no channel graph, so no river: {}", no_graph.join(", ")) }
+            if no_graph.is_empty() { String::new() } else { format!("; no channel graph, so no river: {}", no_graph.join(", ")) },
+            if channel_source.is_some() { ", driver block from the kind 21 channels (--channels on)" } else { "" }
         );
         world.source = format!("{} + {}", world.source, world.erosion_note);
         world.erosion = Some(planet_generators::height_fields::ErosionSwitch {
             relief: None,
             layer: Arc::new(layer),
             sea_level_m,
-            channels: None,
+            channels: channel_source,
             halo,
             plain_read: false,
         });
@@ -1209,13 +1275,7 @@ impl WorldTerrain {
         if let Some(commit_dir) =
             [dir.clone(), dir.join("tiles")].into_iter().find(|d| d.join(planet_cache::l_writer::COMMIT_FILE).is_file())
         {
-            if o.channels {
-                return Err(format!(
-                    "--channels on: {} holds a commit of the new chain, whose kind 21 channels (deposit, drainage area, moisture, fill: STRM-088) no reader fills into the driver block yet: turn --channels off",
-                    commit_dir.display()
-                ));
-            }
-            return self.use_commit(&commit_dir, world.clone(), &def, seed);
+            return self.use_commit(&commit_dir, world.clone(), &def, seed, o.channels);
         }
         Err(format!(
             "--erosion: {} holds no commit record ({}): the legacy layer store (kinds 12 to 18, its manifest) was retired with the legacy chain (ADR 0135); the viewer reads the commit a region bake wrote last",

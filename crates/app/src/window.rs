@@ -2247,7 +2247,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
                     None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
                 };
                 let threads = planet_streaming::topology::bake_threads(o.threads)?.0;
-                WorldTerrain::open_commit_in_memory(def, commit, threads)?
+                WorldTerrain::open_commit_in_memory_with(def, commit, threads, o.channels)?
             }
             (None, Some(dir)) => {
                 let res = if o.given.contains("--global-res") { o.global_res } else { crate::streamperf::PRODUCTION_BAKE_RES };
@@ -2293,7 +2293,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
                 } else {
                     let threads = planet_streaming::topology::bake_threads(o.threads)?.0;
                     let dirs: Vec<PathBuf> = ready.iter().map(|(_, d)| d.clone()).collect();
-                    let (world, seconds) = WorldTerrain::open_regions_in_memory(def, &dirs, threads)?;
+                    let (world, seconds) = WorldTerrain::open_regions_in_memory_with(def, &dirs, threads, o.channels)?;
                     for ((name, _), s) in ready.iter().zip(&seconds) {
                         let _ = writeln!(out, "region {name}: opened, {s:.1} s");
                     }
