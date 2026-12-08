@@ -11,7 +11,7 @@ Evaluation (visual): none for the shift (a table of numbers); the bleed gets one
 Falsifier: p95 shift per level pair under 0.05 of the coarser texel on both fixtures and the bench's climate within 25 m of the truth iso-line: then the climate block does not move a snowline visibly and O2's cause lies elsewhere.
 Code location: branch `spike/ground-inputs` at 33a6b9b0a (worktree `.claude/worktrees/great-tu-e165e9`); `crates/app/examples/ground_inputs.rs` (throwaway); raw tables in `spikes/ground-inputs/results/raw/`.
 
-Status: open (2026-12-08: the lod-step run is done). Done: the inventory, the shift on the bench's alpine region and on lod-step. Done 2026-12-08: the bleed on real data and the option package (sections 7, 8). Open: the decimation error of the 9 x 9 block against the plane's own read, the lead's answers.
+Status: open (2026-12-08: the lod-step run is done). Done: the inventory, the shift on the bench's alpine region and on lod-step. Done 2026-12-08: the bleed on real data and the option package (sections 7, 8). Done: the decimation error (section 9). Open: the lead's answers.
 
 ## 1. Inventory: every ground input and its sampling scale
 
@@ -153,12 +153,35 @@ Reading:
 |---|---|---|---|
 | temperature | 9 x 9 at tile edge / 8; the iso-line shifts 434 m to 1.4 km per level pair above the 610 m node (product form); the bench's own climate is a 9.8 km staircase | keep the block for the latitude and fbm terms | store the sea-level T and apply the lapse with the fragment's height: tier A, the iso-line shift of T0 under 5 m per pair on the alpine window; tier B, the WGSL against f64 within 0.05 K |
 | precipitation | same block; orographic, smooth at 610 m | keep | none needed (no sharp rule on it; the same shift test) |
-| deposit, fill | 82 to 102 m local cells; the block samples the plane at the tile texel (edge / 8), so at a coarse level it decimates the plane | the lattice read for the base value | sample the plane at a fixed scale at every level (a larger block or a texture per commit): tier A, the decimation error of the 9 x 9 read against the plane's own bilinear read at levels 8 to 14 (not measured here) |
+| deposit, fill | 82 to 102 m local cells; the block samples the plane at the tile texel (edge / 8), so at a coarse level it decimates the plane | the lattice read for the base value | sample the plane at a fixed scale at every level (a larger block or a texture per commit): tier A, the decimation error of the read against the plane's own bilinear read under 0.15 of the plane's spread at p95 at every level (section 9: today 14 % at level 14, 40 % at level 13, 120 % at level 8) |
 | moisture, area | 659 m regional cells | keep as a slow modifier | no sharp rule on it: a rule's edge at least 0.8 cells (527 m) wide |
 | slope | texel normals; p99 28 to 35.5 degrees on the alpine bench, nothing above 45 | keep | two fixed scales (O2): tier A, the slope delta p95 over a shared level edge on `lod-step` |
 | lithology | analytic, not in the pack | evaluate at the fragment | same function, version and K preset; oracle: f64 against the shader within one code |
 
-For the lead: D3 needs the owner's decision only if the block grows (a larger block for the deposit and fill) or the climate block stores T0; the other rows are read-side rules. The decimation error of the 9 x 9 block against the plane's own read is the one number still missing for D3's deposit row.
+For the lead: D3 needs the owner's decision only if the block grows (a larger block for the deposit and fill) or the climate block stores T0; the other rows are read-side rules. The decimation error is in section 9 (the deposit and the fill are fixed-scale only from level 14 down).
+
+## 9. The decimation error of the 9 x 9 block against the plane's own read (D3's missing number; `raw/decimate/alpine.txt`)
+
+Tool: `crates/app/examples/ground_decimate.rs` on `spike/ground-inputs` (CPU, tier A). A tile of level l holds the plane at 9 x 9 points a tile edge / 8 apart and the fragment stage reads it bilinearly; this compares that read with the plane's own bilinear read (`read_over`) at 20,000 scattered points of a 512 x 512 local-cell window round the alpine region's centre, per level. The texel in local cells is the tile edge / 8 over the 82.4 m local cell.
+
+Error (m for deposit and fill, code units 0 to 255 for moisture), p50 / p95 / max, and the share of points off by more than half of the plane's p5-p95 spread in the window (deposit 8.1 m, fill 89.7 m, moisture 38.8 codes):
+
+| Level (texel in local cells) | deposit | fill | moisture |
+|---|---|---|---|
+| 8 (48) | 0.72 / 9.7 / 94 (16.6 %) | 0 / 42.6 / 142 (4.4 %) | 0.16 / 0.48 / 0.99 (0 %) |
+| 9 (24) | 0.62 / 8.1 / 96 (12.9 %) | 0 / 29.0 / 159 (2.0 %) | 0.13 / 0.39 / 0.93 |
+| 10 (12) | 0.53 / 7.2 / 81 (11.5 %) | 0 / 17.9 / 123 (0.6 %) | 0.09 / 0.30 / 0.98 |
+| 11 (6) | 0.36 / 6.0 / 73 (9.3 %) | 0 / 8.7 / 65 | 0.01 / 0.14 / 0.49 |
+| 12 (3) | 0.17 / 4.7 / 69 (6.3 %) | 0 / 4.1 / 49 | 0 / 0.06 / 0.23 |
+| 13 (1.5) | 0 / 3.2 / 30 (3.5 %) | 0 / 1.6 / 28 | 0 / 0.02 / 0.11 |
+| 14 (0.8) | 0 / 1.1 / 13 (0.5 %) | 0 / 0.38 / 12 | 0 / 0.005 / 0.04 |
+| 15 (0.4) | 0 / 0.30 / 7.1 | 0 / 0.04 / 4.9 | 0 |
+| 16 (0.2) | 0 / 0.05 / 2.6 | 0 / 0 / 2.5 | 0 |
+
+Reading:
+- The deposit and the fill (the 82 m planes) are read at a fixed scale only from level 14 down (texel 0.8 local cell, 66 m): the p95 error is 1.1 m on a plane whose spread is 8.1 m (14 %), and 3.2 m (40 %) one level up, where a deposit edge of one cell is decimated. At levels 8 to 12 the block misses the plane by 4.7 to 9.7 m at p95 and by up to 96 m at the strongest edges: a deposit-driven rule (sand against rock, soil depth) on a coarse tile reads a different plane from the one a fine tile reads, and the difference moves with the level.
+- The moisture (a smooth 659 m plane) is level-stable at every level (p95 under 0.5 of 255 codes at level 8): no change needed for it, and the same holds for the area plane by the same smoothness (its strong edges are 72 in 4,096 nodes, section 7; not run here).
+- For D3: a block that keeps the tile's 9 x 9 grid decimates the deposit and the fill at all levels above 14; the option that fixes it is a fixed-scale read of those two planes (a larger block, 33 x 33 or more, or a texture per commit at the plane's own cell) with a tier A test of the error against the plane's own read under, say, 0.15 of the plane's spread at p95 at every level. 9 x 9 is enough for the climate, the moisture and the area.
 
 ## Visuals
 
