@@ -3391,7 +3391,25 @@ mod one_shot_tests {
             tile_normal.contains("if (g.extra.w > 0.5 && nodes[in.node_index].morph.z > 0.5) {"),
             "a previewed node keeps the vertex normal"
         );
-        assert!(tile_normal.contains("normalize(mix(mix(n00, n10, wx), mix(n01, n11, wx), wy))"));
+        // The bilinear blend of the cell's four texels is the tile's own normal (REND-068); the parent's is blended in by the morph factor (REND-078), read only where it is above 0.
+        assert!(tile_normal.contains("blend_normal_at(tile_refs[in.node_index].x, in.aux, in.morph)"));
+        assert!(body(&shader, "own_normal").contains("normalize(mix(mix(n00, n10, wx), mix(n01, n11, wx), wy))"));
+        let blend = body(&shader, "blend_normal_at");
+        assert!(
+            blend.contains(
+                "if (m <= 0.0) {
+        return own_normal(slot, aux);"
+            ),
+            "no parent word is read at morph 0"
+        );
+        assert!(
+            blend.contains(
+                "if (m >= 1.0) {
+        return parent;"
+            ),
+            "no own texel is read at morph 1 beyond the blend's"
+        );
+        assert!(body(&shader, "parent_normal").contains("PARENT_WORD"));
         let atmo: Vec<String> = crate::atmosphere::atmosphere_shaders()
             .into_iter()
             .filter(|(_, s)| s.contains("fn fs_lit_atmo_view("))

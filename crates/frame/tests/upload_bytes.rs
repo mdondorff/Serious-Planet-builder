@@ -34,7 +34,7 @@ fn a_compact_tile_counts_at_its_slot_size() {
     let sink = DefaultSink;
 
     assert_eq!(sink.upload_bytes(&compact), slot_bytes(CELLS), "a compact tile counts at its slot (GEN-025)");
-    assert_eq!(sink.upload_bytes(&compact), 9_812, "9,812 B at cells 32 (MESH_VERSION 11, channel block, GEN-126; 9,488 B before)");
-    // Whole tiles under the cap: 106 compact tiles of 9,812 B in 1 MiB (110 of 9,488 B before; the learnings entry of the upload budget).
-    assert_eq!((1u64 << 20) / sink.upload_bytes(&compact), 106);
+    assert_eq!(sink.upload_bytes(&compact), 10_968, "10,968 B at cells 32 (MESH_VERSION 12, parent block, GEN-025; 9,812 B before)");
+    // Whole tiles under the cap: 95 compact tiles of 10,968 B in 1 MiB (106 of 9,812 B before; the learnings entry of the upload budget).
+    assert_eq!((1u64 << 20) / sink.upload_bytes(&compact), 95);
 }
