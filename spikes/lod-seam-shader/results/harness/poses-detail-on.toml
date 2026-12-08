@@ -1,0 +1,131 @@
+[look]
+ground_detail = 0.6
+
+[[pose]]
+feature = "lod-step"
+name = "near-lit"
+altitude_m = 400.0
+back_m = 2500.0
+heading_deg = 0.0
+pitch_deg = 12.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "lod-step"
+name = "near-albedo"
+altitude_m = 400.0
+back_m = 2500.0
+heading_deg = 0.0
+pitch_deg = 12.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "albedo"
+
+[[pose]]
+feature = "lod-step"
+name = "near-lighting"
+altitude_m = 400.0
+back_m = 2500.0
+heading_deg = 0.0
+pitch_deg = 12.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "lighting"
+
+[[pose]]
+feature = "lod-step"
+name = "near-temperature"
+altitude_m = 400.0
+back_m = 2500.0
+heading_deg = 0.0
+pitch_deg = 12.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "temperature"
+
+[[pose]]
+feature = "lod-step"
+name = "mid-lit"
+altitude_m = 1500.0
+back_m = 9000.0
+heading_deg = 0.0
+pitch_deg = 8.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "lod-step"
+name = "mid-albedo"
+altitude_m = 1500.0
+back_m = 9000.0
+heading_deg = 0.0
+pitch_deg = 8.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "albedo"
+
+[[pose]]
+feature = "lod-step"
+name = "mid-lighting"
+altitude_m = 1500.0
+back_m = 9000.0
+heading_deg = 0.0
+pitch_deg = 8.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "lighting"
+
+[[pose]]
+feature = "lod-step"
+name = "mid-temperature"
+altitude_m = 1500.0
+back_m = 9000.0
+heading_deg = 0.0
+pitch_deg = 8.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "temperature"
+
+[[pose]]
+feature = "cone"
+name = "cone-lit"
+altitude_m = 300.0
+back_m = 4500.0
+heading_deg = 90.0
+pitch_deg = 6.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "cone"
+name = "cone-albedo"
+altitude_m = 300.0
+back_m = 4500.0
+heading_deg = 90.0
+pitch_deg = 6.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "albedo"
+
+[[pose]]
+feature = "cone"
+name = "cone-lighting"
+altitude_m = 300.0
+back_m = 4500.0
+heading_deg = 90.0
+pitch_deg = 6.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "lighting"
+
+[[pose]]
+feature = "cone"
+name = "cone-temperature"
+altitude_m = 300.0
+back_m = 4500.0
+heading_deg = 90.0
+pitch_deg = 6.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "temperature"

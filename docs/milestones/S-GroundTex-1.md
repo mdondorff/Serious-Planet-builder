@@ -8,9 +8,9 @@ Out of scope:
 ## Exit items (at most 5)
 | # | Item | Mode | Done when | Gate | Park | Lane | State | Result |
 |---|---|---|---|---|---|---|---|---|
-| E1 | [ground-textures O1] Material bench | X | PR 1 by 2026-12-09: `test-render --scene material-bench` on synthetic tiles (flat pad, cone, cube edge, `lod-step`), poses; PR 2: compute-entry oracles (driver decode, material weights), views (dominant material, shading normal, footprint) | func: bench on WARP and the RTX; num: driver decode exact (GEN-074 codes), weights within the tolerance the spec delta sets before the test | lane-days 3 -> carried | explorer | open | - |
+| E1 | [ground-textures O1] Material bench | X | PR 1 by 2026-12-09: `test-render --scene material-bench` on synthetic tiles (flat pad, cone, cube edge, `lod-step`), poses, compute-entry oracles (driver decode, material weights); PR 2: rough ramp, ground-detail oracle, views (dominant material, shading normal, footprint) | func: bench on WARP and the RTX; num: driver decode exact (GEN-074 codes), weights within the tolerance the spec delta sets before the test | lane-days 3 -> carried | explorer | open | - |
 | E2 | [ground-textures O1] Baseline and adapter facts | X | at 1440p on the bench's poses (water, shadow layer 1 on), one perf window, n >= 3: terrain pass, REND-044 (full minus `NoMaterial`), REND-052 layer 1, timestamps for raster, atmosphere, water; `TEXTURE_COMPRESSION_BC` printed per adapter | num: median and p95 per pose for every named time, spread under 10 % | windows 1 -> carried | crusader after E5 | open | - |
-| E3 | [ground-textures O2] The LOD seam's cause | R | shader side: the seam reproduced on `lod-step` (normal, footprint, edge texels) and attributed; a research package naming the fix's stage | func: delta over 2/255 outside the morph band; func: one cause confirmed on/off | lane-days 2 -> park, record | explorer after E1 PR 1 | open | - |
+| E3 | [ground-textures O2] The LOD seam's cause | R | shader side: the seam reproduced on `lod-step` (normal, footprint, edge texels) and attributed; a research package naming the fix's stage | func: delta over 2/255 outside the morph band; func: one cause confirmed on/off | lane-days 2 -> park, record | explorer after E1 PR 1 | done 2026-12-08 | SPIKE-157 (PR 1908): stored texel normals (C2) and the morph blend |
 | E4 | [ground-textures O2] Inputs at fixed scales | R | world-input side: each ground input's sampling scale (climate GEN-021, drivers GEN-074, slope, detail); a snowline and lapse edge's shift per level pair; after E5, kind 21's bleed (814 m area, moisture; 102 m deposit, fill) bilinear, B-spline, terrain-gated; the option per input | num: shift in m per level pair on `lod-step` and the bench; num: edge contrast per read form | lane-days 2 -> park, record | spikes | open | - |
 | E5 | [ground-textures O2] The bench's channels reach the GPU | X | the kind 21 reader (STRM-075) fills the driver block; VIEW-066's refusal lifted for the new chain; plain read (E4 picks the filter) | num: tier-A round trip, decoded codes equal the stored ones; func: `--channels on` opens the bench | lane-days 2 -> carried | crusader | open | - |
 ## Decisions (at most 3 open)
@@ -33,4 +33,5 @@ Sprint views: none
 - 2026-12-07 | E3 | reviews | lead
 - 2026-12-07 | E4 | reviews | lead
 - 2026-12-07 | E5 | added | lead
+- 2026-12-08 | E1 Done when | oracles in PR 1, rough ramp in PR 2 | lead
 ## Close
