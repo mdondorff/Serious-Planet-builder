@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: REND-073 The material bench draws synthetic terrain through the production ground path
-`test-render --scene material-bench --poses FILE --out-dir DIR` SHALL draw a synthetic field through the production tile, lit and atmosphere path over the seed-only world, with no store, bake or world file. The field SHALL be a pure function of the direction with five features at fixed places (`pad`, `cone`, `cube-edge`, `lod-step`, and `lod-step-rough`, the ramp with relief from 2 km to 16 m), a climate block that follows its heights and driver and channel blocks that vary; `lod-step` SHALL span the snowline; the height bounds SHALL be sound and monotone (LOD-008, LOD-012). Each `[[pose]]` names its `feature`. The run SHALL write one PNG per pose, `bench.txt`, `nodes-<pose>.txt` and, when the poses file asks, `<pose>-levels.png` (the plan's level colours).
+`test-render --scene material-bench --poses FILE --out-dir DIR` SHALL draw a synthetic field through the production tile, lit and atmosphere path over the seed-only world, with no store, bake or world file. The field SHALL be a pure function of the direction with five features at fixed places (`pad`, `cone`, `cube-edge`, `lod-step`, and `lod-step-rough`, the ramp with relief down to 16 m), a climate block that follows its heights and driver and channel blocks that vary across the features; `lod-step` SHALL span the snowline; the height bounds SHALL be sound and monotone (LOD-008, LOD-012). Each `[[pose]]` names its `feature`. The run SHALL write one PNG per pose, `bench.txt`, `nodes-<pose>.txt` and, when the poses file asks, `<pose>-levels.png` (the plan's level colours).
 
 Verify: A, C
 Status: active

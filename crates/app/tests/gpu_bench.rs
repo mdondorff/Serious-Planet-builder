@@ -36,13 +36,24 @@ back_m = 9000
 heading_deg = 0
 pitch_deg = 4
 sun_local_hours = 15
-
 "#;
 
 fn png_size(path: &std::path::Path) -> (u32, u32) {
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "{}", path.display());
     (u32::from_be_bytes(bytes[16..20].try_into().unwrap()), u32::from_be_bytes(bytes[20..24].try_into().unwrap()))
+}
+
+/// The pixels of a PNG as 4-byte groups (the mask and the picture are written as 8-bit RGB or RGBA).
+fn pixels(path: &std::path::Path) -> Vec<Vec<u8>> {
+    let mut reader =
+        png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))))
+            .read_info()
+            .unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().expect("a buffer size")];
+    let info = reader.next_frame(&mut buf).unwrap();
+    let channels = info.color_type.samples();
+    buf[..info.buffer_size()].chunks(channels).map(|c| c.to_vec()).collect()
 }
 
 fn call(dir: &std::path::Path, poses: &std::path::Path, extra: &[&str]) -> Result<String, String> {
@@ -88,6 +99,11 @@ fn the_material_bench_writes_a_picture_a_row_and_a_node_list_per_pose_with_no_st
     assert_eq!((rows[0][0], rows[0][1]), ("pad-eye", "pad"));
     assert_eq!((rows[1][0], rows[1][1]), ("ramp", "lod-step"));
     assert!(rows.iter().all(|r| r.len() == 14 && r[2] == "160" && r[3] == "90"), "the columns of bench.txt: {index}");
+    // The mask holds the level colours: sky, and more than one level on the ramp's plan, and it is not the lit picture.
+    let (mask, lit) = (pixels(&dir.join("ramp-levels.png")), pixels(&dir.join("ramp.png")));
+    let colours: std::collections::BTreeSet<&Vec<u8>> = mask.iter().collect();
+    assert!(colours.len() >= 3, "the level mask of the ramp holds {} colours: sky and at least two levels are expected", colours.len());
+    assert_ne!(mask, lit, "the level mask is not the lit picture");
     // The ramp's plan holds more than one level: it has a level step to look at.
     let (lo, hi): (u32, u32) = (rows[1][11].parse().unwrap(), rows[1][12].parse().unwrap());
     assert!(hi > lo, "the plan of the ramp pose has one level only ({lo})");

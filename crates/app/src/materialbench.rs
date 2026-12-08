@@ -1,6 +1,6 @@
 //! `test-render --scene material-bench` (REND-073, S-GroundTex-1 E1): the ground shading on synthetic terrain, through the production tile, lit and atmosphere path, with no bake and no world.
 //!
-//! The field is [`MaterialBench`]: a plain at [`BASE_M`] with five features at fixed places ([`FEATURES`]): a flat pad, a cone, a ridge across a cube edge and a long ramp (`lod-step`) whose heights cross the snowline;
+//! The field is [`MaterialBench`]: a plain at [`BASE_M`] with five features at fixed places ([`FEATURES`]): a flat pad, a cone, a ridge across a cube edge, a long ramp (`lod-step`) whose heights cross the snowline and the same ramp with relief at every scale (`lod-step-rough`);
 //! every height, climate texel and driver texel is a pure function of the direction. The poses file is the one of `capture-stills` (TEST-050) with one more key in a `[[pose]]`: `feature` names the feature the pose looks at, in
 //! place of the `[place]` table. A tool beside the harness, never a measurement.
 
@@ -244,11 +244,11 @@ impl HeightField for MaterialBench {
     }
 }
 
-/// The poses of a bench poses file: each `[[pose]]` names its `feature` (a key `capture-stills` does not know; a pose without one is refused); the top-level key `level_mask = true` also writes `<pose>-levels.png` for each pose, the plan on the debug path with the colour of each node's level and is otherwise a `capture-stills` pose, anchored at the feature; the file's `[look]` is
-/// the look override of the run.
 /// A bench poses file read: the poses with their features, the look override and whether the level masks are asked for.
 type BenchPoses = (Vec<(Feature, Pose)>, crate::stills::LookOverride, bool);
 
+/// The poses of a bench poses file: each `[[pose]]` names its `feature` (a key `capture-stills` does not know; a pose without one is refused) and is otherwise a `capture-stills` pose, anchored at the feature; the file's `[look]` is
+/// the look override of the run; the top-level key `level_mask = true` asks for a level mask beside each picture.
 fn read_poses(text: &str) -> Result<BenchPoses, String> {
     let root: toml::Table = text.parse().map_err(|e| format!("the poses file: {e}"))?;
     let list = root.get("pose").and_then(|v| v.as_array()).ok_or("the poses file: no [[pose]]")?;
@@ -278,7 +278,7 @@ fn read_poses(text: &str) -> Result<BenchPoses, String> {
 }
 
 /// What the terrain shader reads at a world point from the compact tile of one level (SPIKE-157): the bilinear texel normal (`tile_normal`, REND-068) and the bilinear climate (`tile_climate`, GEN-021), computed on the CPU from the
-/// real tile (`compact_tile_field`). The twin of the shader's reads, exact up to the f32 of the shader; the level's tile is built here, once per call.
+/// real tile (`compact_tile_field`). The twin mirrors the shader's reads (REND-068, GEN-021) in f64 over the stored words; it is checked against the tile's own texels (TEST-213), and its agreement with the picture is the business of the views of E1 PR 2b. The level's tile is built here, once per call.
 #[derive(Clone, Copy, Debug)]
 pub struct TileReads {
     pub normal: [f64; 3],
@@ -329,7 +329,7 @@ pub fn tile_reads(field: &dyn HeightField, d: Vec3, level: u8, cells: u32, radiu
     }
 }
 
-/// The lit value of `reads` at `d` as 8-bit sRGB per channel: the albedo of the look's default table (`AlbedoParams::EARTH`) times the cosine of the normal and a sun 30 degrees above the horizon in the east (`height_m` the
+/// The lit value of `reads` at `d` as 8-bit sRGB per channel (a fixed measure of the seam, not the picture's value: no exposure, atmosphere or ambient): the albedo of the look's default table (`AlbedoParams::EARTH`) times the cosine of the normal and a sun 30 degrees above the horizon in the east (`height_m` the
 /// height above the water). The seam of SPIKE-157 is the change of this value from one level to the next at one point.
 pub fn lit_8bit(d: Vec3, height_m: f64, reads: &TileReads) -> [f64; 3] {
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -465,15 +465,14 @@ pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
                 r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
             }
         }
+        let mut shot = r.read_color(ctx);
         if level_mask {
-            // The same plan on the debug path with the colour of each node's level: the mask of the level boundaries (REND-073); the lit frame is drawn again for the read below.
+            // The same plan on the debug path with the colour of each node's level: the mask of the level boundaries (REND-073). Drawn after the lit frame is read, so the lit picture is the same with and without it.
             r.render(ctx, &plan, false).map_err(|e| e.to_string())?;
             r.read_color(ctx)
                 .write_png(&dir.join(format!("{}-levels.png", pose.name)))
                 .map_err(|e| format!("writing the level mask of {}: {e}", pose.name))?;
-            r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
         }
-        let mut shot = r.read_color(ctx);
         planet_render::annotate::annotate_with_note(
             &mut shot,
             &pose_label(&camera, &|d| field.height_m(d), radius_m, level_m),
@@ -899,5 +898,68 @@ mod tests {
                 100.0 * share
             );
         }
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_rough_ramp_holds_its_waves_within_their_amplitude_and_slope_and_the_smooth_ramp_none() {
+        let b = bench();
+        let f = &FEATURES[4];
+        let anchor = direction_of(f.lat_deg, f.lon_deg);
+        let (north, east) = MaterialBench::frame(anchor);
+        let (mut worst, mut slopes) = (0.0f64, Vec::new());
+        for k in 0..4000 {
+            let (s, e) = (-20_000.0 + 40_000.0 * f64::from(k) / 3999.0, if k % 2 == 0 { 0.0 } else { 6_000.0 });
+            let d = offset(offset(anchor, north, s), east, e);
+            let waves = b.ramp_height_m(d, f, true) - b.ramp_height_m(d, f, false);
+            worst = worst.max(waves.abs());
+            let step = offset(offset(anchor, north, s + 1.0), east, e);
+            slopes.push((b.ramp_height_m(step, f, true) - b.ramp_height_m(step, f, false) - waves).abs());
+        }
+        assert!(worst <= ROUGH_MAX_M && worst > 0.4 * ROUGH_MAX_M, "the waves reach {worst} m: over {ROUGH_MAX_M} m or hardly any");
+        // the slope of the waves per metre: the sum of eight octaves of 2 pi x 0.012 each, a root mean square of about 0.15 (a window of 5 to 40 % of a degree)
+        let rms = libm::sqrt(slopes.iter().map(|s| s * s).sum::<f64>() / slopes.len() as f64);
+        assert!((0.05..0.4).contains(&rms), "the rms slope of the waves is {rms}");
+        // `lod-step` has no waves: at its anchor it stands half way up its ramp, exactly
+        let smooth = b.height_m(direction_of(FEATURES[3].lat_deg, FEATURES[3].lon_deg));
+        assert!((smooth - (BASE_M + 0.5 * RAMP_HEIGHT_M)).abs() < 1e-6, "lod-step at its anchor stands at {smooth} m");
+    }
+
+    // spec: REND-073, TEST-213
+    #[test]
+    fn the_level_mask_key_is_read_as_true_false_or_absent_and_refused_otherwise() {
+        let pose = "[[pose]]
+feature = \"pad\"
+name = \"a\"
+altitude_m = 10.0
+back_m = 0.0
+heading_deg = 0.0
+pitch_deg = 0.0
+sun_local_hours = 12.0
+sun_declination_deg = 0.0
+";
+        assert!(!read_poses(pose).expect("absent").2);
+        assert!(
+            read_poses(&format!(
+                "level_mask = true
+{pose}"
+            ))
+            .expect("true")
+            .2
+        );
+        assert!(
+            !read_poses(&format!(
+                "level_mask = false
+{pose}"
+            ))
+            .expect("false")
+            .2
+        );
+        let err = read_poses(&format!(
+            "level_mask = \"yes\"
+{pose}"
+        ))
+        .expect_err("a string is refused");
+        assert!(err.contains("level_mask"), "{err}");
     }
 }
