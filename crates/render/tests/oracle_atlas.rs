@@ -1,5 +1,5 @@
 //! Tier B: the terrain shader's fine-channel atlas read runs from a compute entry of the product module (STRM-090, REND-074, TEST-221): `atlas_cells` (the plane's own bilinear read of a node's slot, each texel decoded to metres
-//! before the mix, and at level 11 the blend of the fine read and the 16-cell read by the morph factor) and `tile_channels` over it, against their f64 twin. Class: presentation data (ADR 0035).
+//! before the mix, and at level 11 the blend of the fine read and the parent's block quadrant by the morph factor) and `tile_channels` over it, against their f64 twin. Class: presentation data (ADR 0035).
 //!
 //! Declared bounds (set before the cases; CON-31: a failure is a finding, never a looser bound):
 //! - the read: |GPU - twin| <= 1e-5 of the channel's full scale (deposit 451.6 m, fill 256 m, erosion depth 1,024 m). The codes decode exactly in f32 (`round` of the unorm texel, a square over a constant), the mix of values below
@@ -12,7 +12,7 @@
 //!
 //! The functions are the shader's own (`planet_render::ground_probe::probe_atlas_read`).
 
-use planet_generators::channel_atlas::{slot_word, texel_metres, MIP_CELLS, MIP_SIDE, SLOT_BYTES, SLOT_H, SLOT_W};
+use planet_generators::channel_atlas::{slot_word, texel_metres, MIP_INTERVALS, MIP_SIDE, SLOT_BYTES, SLOT_H, SLOT_W};
 use planet_render::ground_probe::{probe_atlas_read, AtlasCase};
 use planet_render::{AdapterPolicy, GpuContext};
 
@@ -81,6 +81,31 @@ fn twin_read(atlas: &[u8], origin: (usize, usize), cells: usize, uv: [f64; 2]) -
     Some(out)
 }
 
+/// The twin of `atlas_quadrant`: the parent's block quadrant at row `SLOT_W` of the slot, `MIP_SIDE` texels a side, nodes at the integers, read bilinearly in metres like the block (`min(i, intervals - 1)`); `None` where a texel with weight has no value.
+fn twin_quadrant(atlas: &[u8], slot: usize, uv: [f64; 2]) -> Option<[f64; 3]> {
+    let (x, y) = (uv[0].clamp(0.0, 1.0) * MIP_INTERVALS as f64, uv[1].clamp(0.0, 1.0) * MIP_INTERVALS as f64);
+    let (i, j) = ((x as usize).min(MIP_INTERVALS - 1), (y as usize).min(MIP_INTERVALS - 1));
+    let (wx, wy) = (x - i as f64, y - j as f64);
+    let at = |di: usize, dj: usize| -> ([f64; 3], bool) {
+        let p = ((SLOT_W + j + dj) * COLS * SLOT_W + slot * SLOT_W + i + di) * 4;
+        let t = [atlas[p], atlas[p + 1], atlas[p + 2], atlas[p + 3]];
+        (texel_metres(t), t[3] > 127)
+    };
+    let (t00, t10, t01, t11) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
+    if !((t00.1 || (1.0 - wx) * (1.0 - wy) == 0.0)
+        && (t10.1 || wx * (1.0 - wy) == 0.0)
+        && (t01.1 || (1.0 - wx) * wy == 0.0)
+        && (t11.1 || wx * wy == 0.0))
+    {
+        return None;
+    }
+    let mut out = [0.0; 3];
+    for (k, o) in out.iter_mut().enumerate() {
+        *o = (t00.0[k] * (1.0 - wx) + t10.0[k] * wx) * (1.0 - wy) + (t01.0[k] * (1.0 - wx) + t11.0[k] * wx) * wy;
+    }
+    Some(out)
+}
+
 /// The test atlas: `COLS` slots of one row, the slot `s` at texel `(s * SLOT_W, 0)`; the slots are written into `bytes` row by row.
 fn atlas_of(slots: &[Vec<u8>]) -> (Vec<u8>, (u32, u32)) {
     let (w, h) = (COLS * SLOT_W, SLOT_H);
@@ -104,7 +129,7 @@ fn check(label: &str, atlas: &[u8], size: (u32, u32), cases: &[(AtlasCase, usize
         let uv = [f64::from(case.uv[0]), f64::from(case.uv[1])];
         let fine = twin_read(atlas, (slot * SLOT_W, 0), *n, uv);
         let want = match (fine, with_mip) {
-            (Some(f), true) => twin_read(atlas, (slot * SLOT_W, SLOT_W), MIP_CELLS, uv)
+            (Some(f), true) => twin_quadrant(atlas, *slot, uv)
                 .map_or(Some(f), |m| Some([0, 1, 2].map(|k| f[k] * (1.0 - f64::from(case.morph)) + m[k] * f64::from(case.morph)))),
             (f, _) => f,
         };

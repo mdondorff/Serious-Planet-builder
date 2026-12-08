@@ -8,10 +8,10 @@
 //! for one without. A value above its scale clamps to code 255.
 
 use crate::commit_channels::{cell_over, CommitChannels, Plane};
-use planet_core::Face;
+
 use planet_generators::bake::tile::depth_code;
 pub use planet_generators::channel_atlas::{
-    slot_word, sqrt_code, sqrt_decode, texel_metres, unpack_slot_word, EROSION_MAX_M, FILL_MAX_M, MAX_CELLS, MIP_CELLS, MIP_SIDE,
+    slot_word, sqrt_code, sqrt_decode, texel_metres, unpack_slot_word, EROSION_MAX_M, FILL_MAX_M, MAX_CELLS, MIP_INTERVALS, MIP_SIDE,
     SLOT_BYTES, SLOT_H, SLOT_W,
 };
 
@@ -29,20 +29,45 @@ pub struct AtlasSlot {
     pub n: usize,
     /// `n + 2` by `n + 2` texels, row major.
     pub fine: Vec<[u8; 4]>,
-    /// 18 by 18 texels of the 16-cell box means, row major, for a node that carries the mip.
+    /// 5 by 5 texels of the parent's block quadrant, row major, for a node that carries it.
     pub mip: Option<Vec<[u8; 4]>>,
 }
 
-/// The slot of the node whose cells start at `(a0, b0)` of the plane's grid on `face` and span `n` by `n` cells, over `readers`: `Ok(None)` when none of its cells has a value (the node reads the blocks as before).
-/// `with_mip` asks for the 16-cell mip (a level-11 node): `n` must be a multiple of 16 then. An `n` over [`MAX_CELLS`] or 0 is an error.
-pub fn slot_of(readers: &[&CommitChannels], face: Face, a0: i64, b0: i64, n: usize, with_mip: bool) -> Result<Option<AtlasSlot>, String> {
+/// The value the block of `parent` shows at its texel `(a, b)` (GEN-126 at levels 10 and coarser): the mean of each plane over the `BOX_POINTS` squared points of the texel's footprint (`footprint_directions`, in `dirs` from
+/// `parent`), read through the block's own codes (the soil code over 8 m for the deposit, the depth codes over 64 m for the fill and the erosion depth), as an atlas texel. `None` where no point has a value.
+fn block_texel(readers: &[&CommitChannels], dirs: &[planet_core::Vec3], a: usize, b: usize) -> Result<[u8; 4], String> {
+    use planet_generators::drivers::{decode_depth, decode_soil, encode_depth, encode_soil, DriverParams, BOX_POINTS};
+    let per = BOX_POINTS * BOX_POINTS;
+    let cell = &dirs[(b * 9 + a) * per..(b * 9 + a + 1) * per];
+    let mean = |plane: Plane| -> Result<Option<f64>, String> {
+        let (mut sum, mut n) = (0.0f64, 0u32);
+        for d in cell {
+            if let Some(v) = crate::commit_channels::read_over(readers, *d, plane)? {
+                sum += v;
+                n += 1;
+            }
+        }
+        Ok((n > 0).then(|| sum / f64::from(n)))
+    };
+    let params = DriverParams::default();
+    let Some(deposit) = mean(Plane::Deposit)? else { return Ok([0, 0, 0, 0]) };
+    let soil = decode_soil(encode_soil(deposit, &params), &params);
+    let fill = decode_depth(encode_depth(mean(Plane::Fill)?.unwrap_or(0.0)));
+    let erosion = decode_depth(encode_depth(mean(Plane::Erosion)?.unwrap_or(0.0)));
+    Ok(texel(Some(soil), Some(fill), Some(erosion)))
+}
+
+/// The slot of the node `tile` spanning `n` by `n` cells of the plane's grid, over `readers`: `Ok(None)` when none of its cells has a value (the node reads the blocks as before). `with_mip` asks for the parent's block
+/// quadrant (the node of the coarsest atlas level, whose parent reads the block; it needs a parent). An `n` over [`MAX_CELLS`] or 0 is an error.
+pub fn slot_of(readers: &[&CommitChannels], tile: planet_core::TileId, n: usize, with_mip: bool) -> Result<Option<AtlasSlot>, String> {
     if n == 0 || n > MAX_CELLS {
         return Err(format!("a node of {n} cells on an edge does not fit a slot (1 to {MAX_CELLS})"));
     }
-    if with_mip && !n.is_multiple_of(MIP_CELLS) {
-        return Err(format!("a node of {n} cells on an edge has no 16-cell mip ({n} is not a multiple of {MIP_CELLS})"));
+    if with_mip && tile.parent().is_none() {
+        return Err(format!("tile {tile:?} has no parent: it carries no block quadrant"));
     }
     let Some(first) = readers.first() else { return Ok(None) };
+    let (face, a0, b0) = (tile.face(), i64::from(tile.x()) * n as i64, i64::from(tile.y()) * n as i64);
     let m = first.plane_cells(Plane::Deposit) as i64;
     let clamp = |a: i64| a.clamp(0, m - 1);
     let at = |a: i64, b: i64| -> Result<[u8; 4], String> {
@@ -66,30 +91,13 @@ pub fn slot_of(readers: &[&CommitChannels], face: Face, a0: i64, b0: i64, n: usi
         return Ok(None);
     }
     let mip = if with_mip {
-        let k = (n / MIP_CELLS) as i64;
+        let parent = tile.parent().ok_or_else(|| format!("tile {tile:?} has no parent: it carries no block quadrant"))?;
+        let dirs = planet_generators::compact::footprint_directions(&planet_core::cube::TangentWarp, parent);
+        let (qx, qy) = ((tile.x() & 1) as usize * MIP_INTERVALS, (tile.y() & 1) as usize * MIP_INTERVALS);
         let mut out = Vec::with_capacity(MIP_SIDE * MIP_SIDE);
-        for jj in 0..MIP_SIDE as i64 {
-            for ii in 0..MIP_SIDE as i64 {
-                // The box `(ii - 1, jj - 1)`: its `k` by `k` cells; a cell outside the face takes the nearest (the read's clamp); the mean over the cells that have a value.
-                let (ba, bb) = (a0 + (ii - 1) * k, b0 + (jj - 1) * k);
-                let (mut sum, mut count) = ([0.0f64; 3], 0u32);
-                for cb in 0..k {
-                    for ca in 0..k {
-                        let (a, b) = (clamp(ba + ca), clamp(bb + cb));
-                        if let Some(d) = cell_over(readers, face, Plane::Deposit, a, b)? {
-                            sum[0] += d;
-                            sum[1] += cell_over(readers, face, Plane::Fill, a, b)?.unwrap_or(0.0);
-                            sum[2] += cell_over(readers, face, Plane::Erosion, a, b)?.unwrap_or(0.0);
-                            count += 1;
-                        }
-                    }
-                }
-                out.push(if count == 0 {
-                    [0, 0, 0, 0]
-                } else {
-                    let c = f64::from(count);
-                    texel(Some(sum[0] / c), Some(sum[1] / c), Some(sum[2] / c))
-                });
+        for j in 0..MIP_SIDE {
+            for i in 0..MIP_SIDE {
+                out.push(block_texel(readers, &dirs, qx + i, qy + j)?);
             }
         }
         Some(out)
@@ -135,9 +143,9 @@ pub fn node_cells(plane_cells: usize, level: u8) -> Option<usize> {
     plane_cells.is_multiple_of(tiles).then_some(plane_cells / tiles).filter(|n| (ATLAS_MIN_CELLS..=ATLAS_MAX_CELLS).contains(n))
 }
 
-/// Whether the node of `n` cells carries the 16-cell mip: the coarsest atlas level (its parent reads the block, whose box mean the mip matches, SPIKE-156 section 11), when `n` is a multiple of 16.
+/// Whether the node of `n` cells carries the parent's block quadrant: the coarsest atlas level (its parent reads the block, SPIKE-156 section 11).
 pub fn has_mip(n: usize) -> bool {
-    n * 2 > ATLAS_MAX_CELLS && n.is_multiple_of(MIP_CELLS)
+    n * 2 > ATLAS_MAX_CELLS
 }
 
 /// One node's entry of a frame's atlas plan.
@@ -206,8 +214,7 @@ impl AtlasSlots {
             if built >= self.builds_per_frame {
                 continue;
             }
-            let (a0, b0) = (i64::from(tile.x()) * n as i64, i64::from(tile.y()) * n as i64);
-            let Some(slot_image) = slot_of(readers, tile.face(), a0, b0, n, has_mip(n))? else {
+            let Some(slot_image) = slot_of(readers, tile, n, has_mip(n))? else {
                 self.empty.insert(tile);
                 continue;
             };

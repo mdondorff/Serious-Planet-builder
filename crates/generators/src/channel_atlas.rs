@@ -1,7 +1,8 @@
 //! The format of the fine-channel atlas (STRM-090): the codes, the slot's size and the slot word, shared by the CPU that fills the atlas (`planet_cache::channel_atlas`) and the shader that reads it (the renderer forms its
 //! constants from these, CON-28). A slot is [`SLOT_W`] by [`SLOT_H`] Rgba8 texels: the node's `n + 2` by `n + 2` texels of cells with a one-cell border at the top left (texel `(i + 1, j + 1)` the cell `(i, j)`), and below
-//! them, at row [`SLOT_W`], the [`MIP_SIDE`] by [`MIP_SIDE`] texels of the 16-cell box means of a level-11 node. A texel is R the deposit code (the stored code of GEN-111, `round(12 sqrt(m))`), G the fill code and B the
-//! erosion depth code (`round(255 sqrt(d / max))` over [`FILL_MAX_M`] and [`EROSION_MAX_M`]), A 255 for a texel with a value and 0 for one without.
+//! them, at row [`SLOT_W`], the [`MIP_SIDE`] by [`MIP_SIDE`] texels of the parent's block quadrant of a level-11 node (texel `(i, j)` the value the block of the node's parent shows at its texel `(4 qx + i, 4 qy + j)`, `(qx, qy)` the node's
+//! quadrant of the parent). A texel is R the deposit code (the stored code of GEN-111, `round(12 sqrt(m))`), G the fill code and B the erosion depth code (`round(255 sqrt(d / max))` over [`FILL_MAX_M`] and [`EROSION_MAX_M`]), A 255
+//! for a texel with a value and 0 for one without.
 
 use crate::bake::tile::depth_m;
 
@@ -9,13 +10,13 @@ use crate::bake::tile::depth_m;
 pub const FILL_MAX_M: f64 = 256.0;
 /// The scale of the erosion depth's code in metres: the alpine commit's spread is 685 m.
 pub const EROSION_MAX_M: f64 = 1_024.0;
-/// Cells on a tile edge of the mip a level-11 node carries.
-pub const MIP_CELLS: usize = 16;
+/// Intervals on a node's edge of the parent's block quadrant a level-11 node carries (the parent's 8 texel intervals over two children).
+pub const MIP_INTERVALS: usize = 4;
 /// Texels on an edge of the fine image's slot (the most a node has: `n` 48 and its border).
 pub const SLOT_W: usize = 50;
-/// Texels on an edge of the mip image (16 cells and the border).
-pub const MIP_SIDE: usize = MIP_CELLS + 2;
-/// Rows of a slot: the fine image's 50 and the mip's 18.
+/// Texels on an edge of the quadrant image (the parent's texels `4 q` to `4 q + 4`, node-based: no border).
+pub const MIP_SIDE: usize = MIP_INTERVALS + 1;
+/// Rows of a slot: the fine image's 50 and the quadrant's 5.
 pub const SLOT_H: usize = SLOT_W + MIP_SIDE;
 /// Bytes of a slot's texels (Rgba8).
 pub const SLOT_BYTES: usize = SLOT_W * SLOT_H * 4;

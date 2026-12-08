@@ -1,6 +1,6 @@
 ## 1. The CPU atlas
 - [ ] 1.1 `CommitChannels`: a public per-tile accessor for the cells of a plane; tests first (the slot's cells equal `read_over` at the cell centres)
-- [ ] 1.2 the slot image (codes, border, 16-cell means, the slot word): a module in `crates/cache` with the scales; tier A
+- [ ] 1.2 the slot image (codes, border, the parent's block quadrant, the slot word): a module in `crates/cache` with the scales; tier A
 ## 2. The blocks at levels 10 and coarser
 - [ ] 2.1 the footprint mean in `driver_channels` for the depths and the soil code; `CHANNEL_BLOCK_VERSION` 2; known answers; tier A
 ## 3. The plan and the renderer

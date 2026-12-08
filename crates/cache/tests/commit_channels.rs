@@ -424,12 +424,15 @@ fn a_commit_without_channels_a_missing_record_and_another_key_are_refused_naming
 
 // spec: STRM-090, TEST-221
 #[test]
-fn a_slot_holds_the_planes_cells_within_the_half_step_of_each_code_and_the_16_cell_means_of_a_level_11_node() {
+fn a_slot_holds_the_planes_cells_within_the_half_step_of_each_code_and_the_parents_block_quadrant_of_a_level_11_node() {
     use planet_cache::channel_atlas::{
         slot_of, slot_word, sqrt_code, sqrt_decode, texel_metres, unpack_slot_word, EROSION_MAX_M, FILL_MAX_M, MAX_CELLS, MIP_SIDE,
         SLOT_BYTES, SLOT_H, SLOT_W,
     };
     use planet_cache::commit_channels::cell_over;
+    use planet_core::TileId as FaceTile;
+    use planet_generators::compact::footprint_directions;
+    use planet_generators::drivers::{decode_depth, decode_soil, encode_depth, encode_soil, DriverParams, BOX_POINTS};
     let f = baked("cc-slot");
     let layer = layer_of(&f, &f.commit);
     let src = layer.channels(1 << 26).expect("the commit names channels");
@@ -446,8 +449,10 @@ fn a_slot_holds_the_planes_cells_within_the_half_step_of_each_code_and_the_16_ce
         let (hi, lo) = ((x + 0.5) / 12.0, x / 12.0);
         hi * hi - lo * lo
     };
-    let (n, a0, b0) = (32usize, 160i64, 160i64);
-    let slot = slot_of(&readers, Face(2), a0, b0, n, true).unwrap().expect("the node has cells");
+    // A level-4 node spans 32 cells here (a level-11 node of the alpine commit: 48): the node (5, 5), local cells 160 to 191 of the region (128 to 319).
+    let (n, tile) = (32usize, FaceTile::new(Face(2), 4, 5, 5).unwrap());
+    let (a0, b0) = (5 * 32i64, 5 * 32i64);
+    let slot = slot_of(&readers, tile, n, true).unwrap().expect("the node has cells");
     assert_eq!((slot.n, slot.fine.len(), slot.mip.as_ref().map(Vec::len)), (n, (n + 2) * (n + 2), Some(MIP_SIDE * MIP_SIDE)));
     let (mut deposited, mut filled, mut eroded) = (0usize, 0usize, 0usize);
     for j in 0..n + 2 {
@@ -458,7 +463,7 @@ fn a_slot_holds_the_planes_cells_within_the_half_step_of_each_code_and_the_16_ce
             let m = texel_metres(t);
             let want = |p| cell_over(&readers, Face(2), p, a, b).unwrap().expect("a value");
             let (d, fl, er) = (want(Plane::Deposit), want(Plane::Fill), want(Plane::Erosion));
-            // The deposit is the stored code: exact for a cell the commit holds (a value that is a code), and within the half step of its code (12 sqrt(m)) for a neighbour mean of an absent cell.
+            // The deposit is the stored code: exact for a cell the commit holds, within the half step of its code for a neighbour mean of an absent cell.
             assert!((m[0] - d).abs() <= deposit_half_step(d) + 1e-6, "cell ({a}, {b}) deposit {} against {d}", m[0]);
             assert!((m[1] - fl).abs() <= half_step(fl, FILL_MAX_M) + 1e-6, "cell ({a}, {b}) fill {} against {fl}", m[1]);
             assert!((m[2] - er).abs() <= half_step(er, EROSION_MAX_M) + 1e-6, "cell ({a}, {b}) erosion {} against {er}", m[2]);
@@ -468,52 +473,58 @@ fn a_slot_holds_the_planes_cells_within_the_half_step_of_each_code_and_the_16_ce
         }
     }
     assert!(deposited > 100 && filled > 10 && eroded > 10, "the cells carry the three planes ({deposited}, {filled}, {eroded})");
-    // The mip: texel (i + 1, j + 1) is the mean of the box of n / 16 cells, in metres, to the half step of the codes; the border is the neighbouring boxes.
-    let (mip, k) = (slot.mip.as_ref().unwrap(), (n / 16) as i64);
+    // The quadrant: texel (i, j) is what the block of the parent shows at its texel (4 qx + i, 4 qy + j): the mean of each plane over the 8 x 8 points of the footprint, through the block's own codes (the soil code over 8 m
+    // for the deposit, the depth codes over 64 m); node (5, 5) is the quadrant (1, 1) of its parent.
+    let mip = slot.mip.as_ref().unwrap();
+    let parent = tile.parent().unwrap();
+    let dirs = footprint_directions(&planet_core::cube::TangentWarp, parent);
+    let (per, params) = (BOX_POINTS * BOX_POINTS, DriverParams::default());
     for jj in 0..MIP_SIDE {
         for ii in 0..MIP_SIDE {
-            let (ba, bb) = (a0 + (ii as i64 - 1) * k, b0 + (jj as i64 - 1) * k);
-            let mut mean = [0.0f64; 3];
-            for cb in 0..k {
-                for ca in 0..k {
-                    for (p, plane) in [Plane::Deposit, Plane::Fill, Plane::Erosion].into_iter().enumerate() {
-                        mean[p] += cell_over(&readers, Face(2), plane, ba + ca, bb + cb).unwrap().expect("a value") / (k * k) as f64;
-                    }
-                }
-            }
+            let (a, b) = (4 + ii, 4 + jj);
+            let cell = &dirs[(b * 9 + a) * per..(b * 9 + a + 1) * per];
+            let mean = |plane| {
+                let v: Vec<f64> =
+                    cell.iter().filter_map(|d| planet_cache::commit_channels::read_over(&readers, *d, plane).unwrap()).collect();
+                (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+            };
             let got = texel_metres(mip[jj * MIP_SIDE + ii]);
+            let Some(dm) = mean(Plane::Deposit) else {
+                assert_eq!(mip[jj * MIP_SIDE + ii][3], 0, "no value, no texel");
+                continue;
+            };
+            let soil = decode_soil(encode_soil(dm, &params), &params);
+            let fill = decode_depth(encode_depth(mean(Plane::Fill).unwrap_or(0.0)));
+            let erosion = decode_depth(encode_depth(mean(Plane::Erosion).unwrap_or(0.0)));
             assert!(
-                (got[1] - mean[1]).abs() <= half_step(mean[1], FILL_MAX_M) + 1e-6,
-                "box ({ii}, {jj}) fill {} against {}",
-                got[1],
-                mean[1]
+                (got[0] - soil).abs() <= deposit_half_step(soil) + 1e-6,
+                "quadrant ({ii}, {jj}) deposit {} against the block's {soil}",
+                got[0]
             );
             assert!(
-                (got[2] - mean[2]).abs() <= half_step(mean[2], EROSION_MAX_M) + 1e-6,
-                "box ({ii}, {jj}) erosion {} against {}",
-                got[2],
-                mean[2]
+                (got[1] - fill).abs() <= half_step(fill, FILL_MAX_M) + 1e-6,
+                "quadrant ({ii}, {jj}) fill {} against the block's {fill}",
+                got[1]
             );
             assert!(
-                (got[0] - mean[0]).abs() <= deposit_half_step(mean[0]) + 1e-6,
-                "box ({ii}, {jj}) deposit {} against {}",
-                got[0],
-                mean[0]
+                (got[2] - erosion).abs() <= half_step(erosion, EROSION_MAX_M) + 1e-6,
+                "quadrant ({ii}, {jj}) erosion {} against the block's {erosion}",
+                got[2]
             );
         }
     }
-    // The bytes of the slot: the fine image at the top left, the mip below it, every other texel zero.
+    // The bytes of the slot: the fine image at the top left, the quadrant below it, every other texel zero.
     let bytes = slot.to_bytes();
     assert_eq!(bytes.len(), SLOT_BYTES);
     let at = |x: usize, y: usize| <[u8; 4]>::try_from(&bytes[(y * SLOT_W + x) * 4..(y * SLOT_W + x) * 4 + 4]).unwrap();
     assert_eq!((at(0, 0), at(n + 1, n + 1), at(1, SLOT_W + 1)), (slot.fine[0], slot.fine[(n + 2) * (n + 2) - 1], mip[MIP_SIDE + 1]));
-    assert_eq!((at(n + 2, 0), at(0, n + 2), at(SLOT_W - 1, SLOT_H - 1)), ([0; 4], [0; 4], [0; 4]));
-    // A node with no mip carries none; a node of a size that has no 16-cell mip, or does not fit a slot, is refused with the size named.
-    assert!(slot_of(&readers, Face(2), a0, b0, 24, false).unwrap().unwrap().mip.is_none());
-    assert!(slot_of(&readers, Face(2), a0, b0, 24, true).unwrap_err().contains("24"));
-    assert!(slot_of(&readers, Face(2), a0, b0, MAX_CELLS + 1, false).unwrap_err().contains("49"));
+    assert_eq!((at(n + 2, 0), at(0, n + 2), at(SLOT_W - 1, SLOT_H - 1), at(MIP_SIDE, SLOT_W)), ([0; 4], [0; 4], [0; 4], [0; 4]));
+    // A node with no quadrant carries none; the root tile has no parent, so it carries none to ask for; a node of a size that does not fit a slot is refused with the size named.
+    assert!(slot_of(&readers, tile, 24, false).unwrap().unwrap().mip.is_none());
+    assert!(slot_of(&readers, FaceTile::new(Face(2), 0, 0, 0).unwrap(), 32, true).unwrap_err().contains("no parent"));
+    assert!(slot_of(&readers, tile, MAX_CELLS + 1, false).unwrap_err().contains("49"));
     // A node of cells with no value reads the blocks as before: no slot.
-    assert!(slot_of(&readers, Face(2), 0, 0, 16, true).unwrap().is_none());
+    assert!(slot_of(&readers, FaceTile::new(Face(2), 5, 0, 0).unwrap(), 16, false).unwrap().is_none());
     // The codes: 0 and the scale, a value above the scale clamps to 255, and the slot word packs and unpacks.
     assert_eq!((sqrt_code(0.0, FILL_MAX_M), sqrt_code(FILL_MAX_M, FILL_MAX_M), sqrt_code(5.0 * FILL_MAX_M, FILL_MAX_M)), (0, 255, 255));
     assert_eq!(sqrt_decode(255, EROSION_MAX_M), EROSION_MAX_M);
