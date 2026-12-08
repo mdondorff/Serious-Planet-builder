@@ -154,7 +154,23 @@ pub fn block_directions(map: &dyn FaceMapping, id: TileId, cells: u32, points: &
 pub fn block_normals(id: TileId, cells: u32, radius_m: f64, k0: u32, l0: u32, span: u32, dirs: &[Vec3], heights: &[f64]) -> Vec<Vec3> {
     let points = block_points(cells, k0, l0, span);
     assert!(dirs.len() >= points.len() && heights.len() >= points.len(), "one height per direction");
-    let index = |k: i64, l: i64| points.iter().position(|&p| p == (k, l)).expect("a stencil neighbour of the block");
+    // The index of a point in `points`: the rows of the bounding box, the first and the last without their corners.
+    let s = i64::from(span);
+    let (k0i, l0i) = (i64::from(k0), i64::from(l0));
+    let index = |k: i64, l: i64| -> usize {
+        let (r, c) = (l - (l0i - 1), k - (k0i - 1));
+        assert!((0..=s + 2).contains(&r) && (0..=s + 2).contains(&c), "({k}, {l}) is no stencil point of the block");
+        let at = if r == 0 {
+            c - 1
+        } else if r == s + 2 {
+            (s + 1) + (s + 1) * (s + 3) + (c - 1)
+        } else {
+            (s + 1) + (r - 1) * (s + 3) + c
+        };
+        let i = at as usize;
+        debug_assert_eq!(points[i], (k, l));
+        i
+    };
     let q = |k: i64, l: i64| {
         let i = index(k, l);
         dirs[i] * (radius_m + heights[i])

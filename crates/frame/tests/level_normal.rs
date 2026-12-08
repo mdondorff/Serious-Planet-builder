@@ -64,8 +64,12 @@ fn a_fine_tile_at_the_end_of_its_morph_shows_the_normal_its_parent_shows_at_the_
                 let c = compact_tile_field(&field, &TangentWarp, child, cells, R);
                 let cw = words(&c);
                 let (qx, qy) = (f64::from(child.x() & 1), f64::from(child.y() & 1));
-                for _ in 0..60 {
-                    let (u, v) = (next(), next());
+                // random positions, then the tile's edges and the cell edges of both grids exactly (u and v from 0, 1, k / cells, k / half)
+                let cells_f = f64::from(cells);
+                let marks = [0.0, 1.0, 3.0 / cells_f, 7.0 / cells_f, 5.0 / (cells_f / 2.0), 1.0 - 1.0 / cells_f];
+                let mut positions: Vec<(f64, f64)> = (0..60).map(|_| (next(), next())).collect();
+                positions.extend(marks.iter().flat_map(|&u| marks.iter().map(move |&v| (u, v))));
+                for (u, v) in positions {
                     let fine = slot_normal(&cw, cells, [u, v], 1.0);
                     let coarse = slot_normal(&pw, cells, [(qx + u) / 2.0, (qy + v) / 2.0], 0.0);
                     let d = (0..3).map(|k| (fine[k] - coarse[k]).abs()).fold(0.0, f64::max);
