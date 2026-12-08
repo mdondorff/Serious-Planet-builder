@@ -98,7 +98,7 @@ impl LatticeSource for FixtureLattice {
         let (fi, fj) = (f64::from(i % ratio) / f64::from(ratio), f64::from(j % ratio) / f64::from(ratio));
         let coarse_res = self.coarse.res();
         let (ci1, cj1) = ((ci + 1).min(coarse_res), (cj + 1).min(coarse_res));
-        let mut s = self.coarse.at(face, ci, cj)?;
+        let s = self.coarse.at(face, ci, cj)?;
         // The coarse node's temperature was made with the coarse node's elevation. The sea-level conversion of the climate (GEN-220) adds the lapse of the elevation it reads, which here is the finer one, so the
         // temperature carries the difference: the converted value is the coarse node's temperature at sea level, constant inside the coarse cell like the other channels.
         let (coarse_e, coarse_t) = (f64::from(s.elevation_m), f64::from(s.temperature_c));
