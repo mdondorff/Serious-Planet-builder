@@ -1,6 +1,7 @@
 //! The single binary's run modes (CON-01): `editor` (interactive viewer), `generate` (headless CLI)
 //! and `test-render` (headless harness). It wires the other crates together: the window and the editor mode (`window`, `editwin`, `panels`), the world's field chain (`worldfield`), the stores and bakes, and the perf and stress scenes.
 
+pub mod baselinestats;
 pub mod buildinfo;
 pub mod cameraground;
 pub mod coupledworld;
@@ -863,6 +864,7 @@ fn check_flight_options(o: &Options) -> Result<(), String> {
             && !litperf::is_capture_scene(&o.scene)
             && !stills::is_cost_scene(&o.scene)
             && !stills::is_layer1_scene(&o.scene)
+            && !stills::is_baseline_scene(&o.scene)
             && !materialbench::is_bench_scene(&o.scene)
     }) {
         return Err(format!("{f} only applies to --flight"));
@@ -972,8 +974,32 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     if o.bookmarks.is_some() && !matches!(o.mode, Mode::Editor) {
         return Err("--bookmarks only applies to `editor`".into());
     }
+    // The stills scenes open the ready regions of a regions file as the viewer does (REND-077); they exclude a stored world and a single commit.
+    let stills_scene = matches!(o.mode, Mode::TestRender)
+        && (stills::is_stills_scene(&o.scene)
+            || stills::is_cost_scene(&o.scene)
+            || stills::is_layer1_scene(&o.scene)
+            || stills::is_baseline_scene(&o.scene));
+    if o.regions.is_some() && !matches!(o.mode, Mode::Editor) && !stills_scene {
+        return Err("--regions only applies to `editor` and to the stills scenes `capture-stills`, `shadow-cost`, `shadow-layer1` and `ground-baseline`".into());
+    }
     if o.regions.is_some() && !matches!(o.mode, Mode::Editor) {
-        return Err("--regions only applies to `editor`".into());
+        let clash: Vec<&str> = [
+            "--store",
+            "--commit",
+            "--erosion",
+            "--erosion-store",
+            "--global-res",
+            "--allow-memory-bake",
+            "--class-source",
+            "--legacy-source",
+        ]
+        .into_iter()
+        .filter(|f| o.given.contains(*f))
+        .collect();
+        if !clash.is_empty() {
+            return Err(format!("--regions opens the ready regions over the base computed in memory: it excludes {}", clash.join(", ")));
+        }
     }
     let capture_stills = matches!(o.mode, Mode::TestRender) && o.scene == "capture-stills";
     let pipeline_json = matches!(o.mode, Mode::Generate) && o.pipeline_json.is_some();
@@ -1168,8 +1194,9 @@ fn test_render(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         && !stills::is_stills_scene(&o.scene)
         && !stills::is_cost_scene(&o.scene)
         && !stills::is_layer1_scene(&o.scene)
+        && !stills::is_baseline_scene(&o.scene)
     {
-        return Err("--poses applies to the scene `capture-stills` (and to `shadow-cost` and `shadow-layer1`)".into());
+        return Err("--poses applies to the scene `capture-stills` (and to `shadow-cost`, `shadow-layer1` and `ground-baseline`)".into());
     }
     if (o.given.contains("--note") || o.given.contains("--caption")) && !stills::is_stills_scene(&o.scene) {
         return Err("--note and --caption apply to the scene `capture-stills`".into());
@@ -1201,6 +1228,8 @@ fn test_render(o: &Options, out: &mut dyn Write) -> Result<(), String> {
             s if editperf::is_edit_scene(s) => editperf::perf_edit_latency(o, &ctx, out),
             s if stills::is_cost_scene(s) => stills::perf_shadow_cost(o, &ctx, out),
             s if stills::is_layer1_scene(s) => stills::perf_shadow_layer1(o, &ctx, out),
+            s if stills::is_baseline_scene(s) => stills::perf_ground_baseline(o, &ctx, out),
+            s if materialbench::is_bench_scene(s) => materialbench::perf_material_bench(o, &ctx, out),
             s if streamperf::is_stream_scene(s) => streamperf::perf_streaming(o, &ctx, out),
             s if litperf::is_lit_scene(s) => litperf::perf_lit(o, &ctx, out),
             _ => perf_skeleton(o, &ctx, out),
@@ -2106,6 +2135,55 @@ mod tests {
         assert_eq!(plain.id(), planet_generators::erosion::EROSION_IMPLEMENTATION_ID);
         assert_eq!(on.id(), planet_generators::erosion::EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID);
         assert_ne!(on.id(), plain.id());
+    }
+
+    // spec: REND-077, TEST-218
+    #[test]
+    fn regions_is_taken_by_the_stills_scenes_and_refused_elsewhere_and_beside_a_stored_world() {
+        for scene in ["capture-stills", "shadow-cost", "shadow-layer1", "ground-baseline"] {
+            let e = run_str(&["test-render", "--scene", scene, "--regions", "no/such/regions.toml"]).unwrap_err();
+            assert!(!e.contains("--regions only applies") && !e.contains("excludes"), "{scene}: the option is taken: {e}");
+            for clash in [
+                &["--store", "x"][..],
+                &["--commit", "c"],
+                &["--erosion", "on"],
+                &["--global-res", "64"],
+                &["--allow-memory-bake"],
+                &["--erosion-store", "y"],
+                &["--class-source"],
+                &["--legacy-source"],
+            ] {
+                let mut a = vec!["test-render", "--scene", scene, "--regions", "r.toml"];
+                a.extend_from_slice(clash);
+                let e = run_str(&a).unwrap_err();
+                assert!(e.contains(clash[0]), "{scene} with {clash:?}: {e}");
+            }
+        }
+        let e = run_str(&["test-render", "--scene", "terrain", "--regions", "r.toml"]).unwrap_err();
+        assert!(e.contains("--regions only applies") && e.contains("ground-baseline") && e.contains("shadow-cost"), "{e}");
+        // The bench's poses are a poses file (`--poses`), and the baseline is a measurement: the software adapter is refused naming the reference adapter.
+        let e = run_str(&["test-render", "--scene", "ground-baseline", "--poses", "p.toml"]).unwrap_err();
+        assert!(!e.contains("--poses applies"), "{e}");
+        let e = run_str(&["test-render", "--scene", "terrain", "--poses", "p.toml"]).unwrap_err();
+        assert!(e.contains("ground-baseline"), "{e}");
+        let e = run_str(&[
+            "test-render",
+            "--perf",
+            "--scene",
+            "ground-baseline",
+            "--adapter",
+            "software",
+            "--regions",
+            "r.toml",
+            "--poses",
+            "p.toml",
+            "--out-dir",
+            "d",
+        ])
+        .unwrap_err();
+        assert!(e.contains("not a discrete GPU"), "a software adapter is not measured: {e}");
+        let e = run_str(&["test-render", "--perf", "--scene", "material-bench", "--adapter", "software", "--poses", "p.toml"]).unwrap_err();
+        assert!(e.contains("not a discrete GPU"), "the bench as a baseline is a measurement too: {e}");
     }
 
     // spec: VIEW-069
