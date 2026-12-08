@@ -12,15 +12,21 @@
 //!   (one more half ulp of up to twice the magnitude): per uv coordinate 2 x ulp(d)/2 + ulp(2 d)/2. Near, `d <= 32`: 7.6e-6; the value, whose slope is at most 3 per uv coordinate, is off by at most 4.6e-5: bound 1e-4;
 //!   the gradient, whose slope is at most 12 and 9, by at most 2.3e-4: bound 5e-4. Far, `d <= 256` (8 m at shift 0): 6e-5, value at most 3.6e-4: bound 5e-4; gradient at most 1.8e-3: bound 3e-3. The hash is integer
 //!   arithmetic and agrees exactly. Cases whose fade is within 1e-4 of the skip threshold are not compared (the two precisions decide there); an octave past the threshold is exactly 0 on both.
+//! - the endpoint views' colours (`endpoint_colour`, REND-075, against `look::shading::endpoint_view_colour`): the dominant material's colour (the palette is a set of f32 constants, the choice of the first of equal weights
+//!   is a comparison of the same f32 numbers: exactly the twin's colour to 1e-7), the shading normal (`n / 2 + 1 / 2` of an f32 normalisation: 2e-6), the footprint (`log2` of an f32 within a few ulps of its
+//!   magnitude, at most 30 in absolute value, over a span of 19.93, and a mix: 5e-6).
 //!
 //! The functions are the shader's own: the terrain module is compiled with extra compute entries that call them (`planet_render::ground_probe`).
 
 use planet_frame::look::detail;
 use planet_frame::look::materials::{MaterialParams, INPUTS, MATERIALS};
+use planet_frame::look::shading::{endpoint_view_colour, ShadeView};
 use planet_generators::drivers::{
     decode_depth, pack_channel_word, pack_driver_word, tile_drivers_at, unpack_channel_word, DriverParams, DRIVER_TEXELS,
 };
-use planet_render::ground_probe::{probe_detail_octave, probe_material_weights, probe_tile_reads, OctaveCase};
+use planet_render::ground_probe::{
+    probe_detail_octave, probe_endpoint_colour, probe_material_weights, probe_tile_reads, EndpointCase, OctaveCase,
+};
 use planet_render::{AdapterPolicy, GpuContext};
 
 const WEIGHT_BOUND: f64 = 1e-5;
@@ -379,4 +385,58 @@ fn the_octave_fades_with_the_footprint_like_the_twin_and_is_zero_beyond_it() {
         }
     }
     check_octaves(&ctx, "footprint sweep", &cases, FAR);
+}
+
+// spec: REND-075, TEST-216
+#[test]
+fn the_endpoint_views_colour_like_their_f64_twin_within_their_declared_bounds() {
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let mut next = rng(75);
+    let mut cases: Vec<EndpointCase> = Vec::new();
+    for _ in 0..1500 {
+        // weights: random, with ties and zeros in a third of the cases
+        let mut weights: [f32; 6] = std::array::from_fn(|_| next() as f32);
+        match (next() * 3.0) as u32 {
+            0 => {
+                let k = (next() * 6.0) as usize;
+                let j = (next() * 6.0) as usize;
+                weights[j] = weights[k];
+            }
+            1 => weights = weights.map(|w| if w < 0.4 { 0.0 } else { w }),
+            _ => {}
+        }
+        if next() < 0.05 {
+            weights = [0.0; 6];
+        }
+        let v = [next() * 2.0 - 1.0, next() * 2.0 - 1.0, next() * 2.0 - 1.0];
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-3);
+        // normals of length 0.5 to 2: the view normalises
+        let scale = (0.5 + 1.5 * next()) / len;
+        cases.push(EndpointCase {
+            view: 11 + (next() * 3.0) as u32,
+            weights,
+            normal: [(v[0] * scale) as f32, (v[1] * scale) as f32, (v[2] * scale) as f32],
+            // a footprint from 1 um to 10 km, log-uniform, with the clamps of the scale in reach
+            footprint_m: libm::pow(10.0, -6.0 + 10.0 * next()) as f32,
+        });
+    }
+    // the ends of the footprint scale and a zero footprint
+    for f in [0.0f32, 1e-12, 1e-3, 1.0, 1e3, 1e6] {
+        cases.push(EndpointCase { view: 13, weights: [0.0; 6], normal: [0.0, 0.0, 1.0], footprint_m: f });
+    }
+    let got = probe_endpoint_colour(&ctx, &cases);
+    let (mut worst_m, mut worst_n, mut worst_f) = (0f64, 0f64, 0f64);
+    for (c, g) in cases.iter().zip(&got) {
+        let view = [ShadeView::Material, ShadeView::ShadingNormal, ShadeView::Footprint][(c.view - 11) as usize];
+        let want = endpoint_view_colour(view, c.weights.map(f64::from), c.normal.map(f64::from), f64::from(c.footprint_m));
+        let delta = (0..3).map(|k| (f64::from(g[k]) - want[k]).abs()).fold(0.0, f64::max);
+        let bound = [1e-7, 2e-6, 5e-6][(c.view - 11) as usize];
+        match view {
+            ShadeView::Material => worst_m = worst_m.max(delta),
+            ShadeView::ShadingNormal => worst_n = worst_n.max(delta),
+            _ => worst_f = worst_f.max(delta),
+        }
+        assert!(delta <= bound, "{view:?}: {g:?} (GPU) vs {want:?} (twin), delta {delta:e} over {bound:e}; {c:?}");
+    }
+    eprintln!("endpoint views: worst delta material {worst_m:e} (1e-7), normal {worst_n:e} (2e-6), footprint {worst_f:e} (5e-6)");
 }

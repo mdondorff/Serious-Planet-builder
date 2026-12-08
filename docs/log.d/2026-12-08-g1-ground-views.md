@@ -1,0 +1,1 @@
+- 2026-12-08 Archive g1-ground-views (explorer): REND-075 and TEST-216 active: the endpoint views `material`, `normal` and `footprint` of the ground shading on both lit paths (f64 twin, compute-entry oracle, pictures); S-GroundTex-1 E1 PR 2c.

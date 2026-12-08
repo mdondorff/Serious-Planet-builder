@@ -882,6 +882,10 @@ fn fs_lit_atmo_view(in: VsOut) -> LitOut {
         rgb = clamp(driver_colour(g.mode.x, drv, chn) * 0.31830988618 * g.range.z, vec3<f32>(0.0), vec3<f32>(60000.0));
         sunlit = false;
     }
+    if (g.mode.x >= 11u) {
+        rgb = clamp(endpoint_colour(g.mode.x, gd.w, gd.w2, gd.normal, gd.foot) * 0.31830988618 * g.range.z, vec3<f32>(0.0), vec3<f32>(60000.0));
+        sunlit = false;
+    }
     if (g.extra.y > 3.5) {
         rgb = stale_tint(in, rgb, g.range.z);
         sunlit = false;

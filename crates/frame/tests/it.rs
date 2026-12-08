@@ -16,6 +16,8 @@ mod cover_masks;
 mod dive;
 #[path = "draw_records.rs"]
 mod draw_records;
+#[path = "endpoint_views.rs"]
+mod endpoint_views;
 #[path = "finest_level.rs"]
 mod finest_level;
 #[path = "flight.rs"]
