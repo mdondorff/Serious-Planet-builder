@@ -14,6 +14,8 @@ fn tmp(name: &str) -> std::path::PathBuf {
 
 /// One pose per feature, a metre or two above the ground, small enough for the software adapter.
 const POSES: &str = r#"
+level_mask = true
+
 [look]
 ground_detail = 0.6
 
@@ -34,6 +36,7 @@ back_m = 9000
 heading_deg = 0
 pitch_deg = 4
 sun_local_hours = 15
+
 "#;
 
 fn png_size(path: &std::path::Path) -> (u32, u32) {
@@ -69,6 +72,7 @@ fn the_material_bench_writes_a_picture_a_row_and_a_node_list_per_pose_with_no_st
     let out = call(&dir, &poses, &[]).expect("the bench runs on the software adapter");
     assert!(out.contains("NOT a measurement"), "the run says it is not a measurement: {out}");
     for name in ["pad-eye", "ramp"] {
+        assert_eq!(png_size(&dir.join(format!("{name}-levels.png"))), (160, 90), "the level mask of {name}");
         assert_eq!(png_size(&dir.join(format!("{name}.png"))), (160, 90), "the picture of {name}");
         let nodes = std::fs::read_to_string(dir.join(format!("nodes-{name}.txt"))).unwrap();
         let rows: Vec<&str> = nodes.lines().filter(|l| !l.starts_with('#')).collect();
