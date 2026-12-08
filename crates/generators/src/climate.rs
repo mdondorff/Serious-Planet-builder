@@ -12,18 +12,24 @@
 //! A field without a bake (the reference generator, synthetic test fields) takes the analytic global-coarse function of its seed
 //! at the same directions ([`analytic_climate`]), a pure function of `(seed, direction)`.
 //!
+//! The temperature is the temperature at sea level T0 (GEN-220): a bake's lattice temperature carries the bake's own elevation, so it is converted to T0 per lattice sample before the reader
+//! ([`SeaLevelLattice`]), and the fragment applies the lapse with its own height ([`ClimateTexture::sample_at`], the same constant as the shader's).
+//!
 //! The stored value is the `f16` rounding (round to nearest, ties to even) of the reader's `f32`. That rounding is part of the
 //! definition: the field *is* the rounded value, so CPU and GPU agree exactly (the GPU decode is exact). Against the bake the
 //! rounding costs at most `2^-11` of the value (0.016 degrees below 32 degrees C, 0.03 above; 2 mm per 1,000 mm of rain, 4 mm above
 //! 2,048 mm), the declared quantisation of the field (GEN-021).
 
-use crate::global::{gather_cells, read_tile_sample, sample, LatticeSource, ReadError, GLOBAL_VERSION, READER_VERSION};
+use crate::global::{
+    gather_cells, lapse_c, read_tile_sample, sample, temperature_c, GlobalSample, LatticeSource, ReadError, GLOBAL_VERSION, READER_VERSION,
+};
 use planet_core::cube::FaceMapping;
 use planet_core::hash::hash_u64s;
-use planet_core::{TileId, Vec3};
+use planet_core::{Face, TileId};
 
-/// Bump whenever any output of this module changes (ADR 0006): the layout of the texture, the sampling positions, the rounding.
-pub const CLIMATE_VERSION: u32 = 1;
+/// Bump whenever any output of this module changes (ADR 0006): the layout of the texture, the sampling positions, the rounding. History: 1 = the temperature at the bake's own elevation; 2 = the temperature at
+/// sea level, the lapse applied at the fragment with its own height (GEN-220).
+pub const CLIMATE_VERSION: u32 = 2;
 /// Names this implementation in cache keys (CON-07).
 pub const CLIMATE_IMPLEMENTATION_ID: &str = "cpu-climate-v1";
 
@@ -163,6 +169,13 @@ impl ClimateTexture {
         (mix(mix(t00.0, t10.0, wx), mix(t01.0, t11.0, wx), wy), mix(mix(t00.1, t10.1, wx), mix(t01.1, t11.1, wx), wy))
     }
 
+    /// The climate at tile coordinates `(u, v)` for a point `height_m` above the water level (GEN-220): the temperature is the block's T0 at `(u, v)` less the lapse of that height
+    /// ([`lapse_c`], one constant with the terrain shader's), the precipitation is [`sample`](ClimateTexture::sample)'s. What the fragment stage computes with its own height.
+    pub fn sample_at(&self, u: f32, v: f32, height_m: f64) -> (f32, f32) {
+        let (t0, p) = self.sample(u, v);
+        (t0 - lapse_c(height_m) as f32, p)
+    }
+
     /// The value the vertex format carries for grid vertex `(i, j)` of a tile of `cells` cells (skirt vertices take their border
     /// vertex's): [`sample`](ClimateTexture::sample) at `(i / cells, j / cells)`, rounded once to `f16`. Presentation data derived
     /// at upload time; the stored field is the 9 x 9 texture.
@@ -195,17 +208,18 @@ pub fn analytic_version_word() -> u64 {
     hash_u64s(0x636c_7674, &v)
 }
 
-/// The version of [`height_climate`]'s function. History: 1 = the global-coarse climate formula ([`crate::global::climate_from_elevation`]) over the field's own heights.
-pub const HEIGHT_CLIMATE_VERSION: u32 = 1;
+/// The version of [`height_climate`]'s function. History: 1 = the global-coarse climate formula ([`crate::global::climate_from_elevation`]) over the field's own heights; 2 = the same formula at sea
+/// level (GEN-220: the block holds T0, the fragment applies the lapse with its own height).
+pub const HEIGHT_CLIMATE_VERSION: u32 = 2;
 
-/// The climate of tile `id` for a field with no bake: the global-coarse climate formula at the texel directions with the field's OWN seed and OWN heights
-/// (`height`, in metres, no inland measure), not the generator's world (GEN-021). A pure function of `(seed, mapping, tile, height)`.
-pub fn height_climate(seed: u64, map: &dyn FaceMapping, id: TileId, height: &dyn Fn(Vec3) -> f64) -> ClimateTexture {
+/// The climate of tile `id` for a field with no bake: the global-coarse climate formula at the texel directions with the field's OWN seed, at sea level (no inland measure), not the generator's world
+/// (GEN-021, GEN-220: the temperature is T0, so the field's heights do not enter). A pure function of `(seed, mapping, tile)`.
+pub fn height_climate(seed: u64, map: &dyn FaceMapping, id: TileId) -> ClimateTexture {
     let (mut t, mut p) = ([0f32; CLIMATE_TEXELS], [0f32; CLIMATE_TEXELS]);
     for b in 0..CLIMATE_EDGE {
         for a in 0..CLIMATE_EDGE {
             let d = id.sample_direction(map, CLIMATE_CELLS, a as u32, b as u32);
-            let (temperature, precipitation) = crate::global::climate_from_elevation(seed, d, height(d), 0.0);
+            let (temperature, precipitation) = crate::global::climate_from_elevation(seed, d, 0.0, 0.0);
             t[b * CLIMATE_EDGE + a] = temperature;
             p[b * CLIMATE_EDGE + a] = precipitation;
         }
@@ -228,6 +242,7 @@ pub fn climate_tile(src: &dyn LatticeSource, id: TileId) -> Result<ClimateTextur
 /// [`climate_tile`] reading `src` cell by cell as the reader asks: what a caller that has already gathered the cells (a tile
 /// builder that gathers its heights and its climate together, `HeightField::heights_and_climate`) runs against its table.
 pub fn climate_tile_direct(src: &dyn LatticeSource, id: TileId) -> Result<ClimateTexture, ReadError> {
+    let src = &SeaLevelLattice(src);
     let (mut t, mut p) = ([0f32; CLIMATE_TEXELS], [0f32; CLIMATE_TEXELS]);
     for b in 0..CLIMATE_EDGE {
         for a in 0..CLIMATE_EDGE {
@@ -240,15 +255,46 @@ pub fn climate_tile_direct(src: &dyn LatticeSource, id: TileId) -> Result<Climat
 }
 
 /// The climate of tile `id` from the GENERATOR's global-coarse field of `seed` at the texel directions ([`sample`]): what a field that renders the generator's own world
-/// without a bake takes. A field of its own heights (the reference generator, synthetic fields) takes [`height_climate`]. A pure function of `(seed, mapping, tile)`.
+/// without a bake takes, with the temperature at sea level (GEN-220). A field of its own heights (the reference generator, synthetic fields) takes [`height_climate`]. A pure function of `(seed, mapping, tile)`.
 pub fn analytic_climate(seed: u64, map: &dyn FaceMapping, id: TileId) -> ClimateTexture {
     let (mut t, mut p) = ([0f32; CLIMATE_TEXELS], [0f32; CLIMATE_TEXELS]);
     for b in 0..CLIMATE_EDGE {
         for a in 0..CLIMATE_EDGE {
-            let s = sample(seed, id.sample_direction(map, CLIMATE_CELLS, a as u32, b as u32));
-            t[b * CLIMATE_EDGE + a] = s.temperature_c;
+            let d = id.sample_direction(map, CLIMATE_CELLS, a as u32, b as u32);
+            let s = sample(seed, d);
+            t[b * CLIMATE_EDGE + a] = temperature_c(seed, d, 0.0) as f32;
             p[b * CLIMATE_EDGE + a] = s.precipitation_mm;
         }
     }
     ClimateTexture::from_f32(&t, &p)
+}
+
+/// A lattice source whose samples carry the temperature at sea level T0 (GEN-220) in place of the bake's: the bake made its temperature with its own elevation `e` (before the body's relief scale),
+/// so each sample is converted to `T + lapse_c(e)`, `e` taken back from the source's elevation with [`LatticeSource::relief_scale`]. Every other channel and every hint is the source's, so the reader
+/// (the integer position, the face-edge symmetry, the gathered batch of GEN-020) is untouched.
+pub struct SeaLevelLattice<'a>(pub &'a dyn LatticeSource);
+
+impl LatticeSource for SeaLevelLattice<'_> {
+    fn res(&self) -> u32 {
+        self.0.res()
+    }
+    fn at(&self, face: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
+        let mut s = self.0.at(face, i, j)?;
+        let scale = self.0.relief_scale();
+        let e = if scale == 1.0 { f64::from(s.elevation_m) } else { f64::from(s.elevation_m) / scale };
+        s.temperature_c = (f64::from(s.temperature_c) + lapse_c(e)) as f32;
+        Ok(s)
+    }
+    fn block_cells(&self) -> u32 {
+        self.0.block_cells()
+    }
+    fn relief_scale(&self) -> f64 {
+        self.0.relief_scale()
+    }
+    fn records_reads(&self) -> bool {
+        self.0.records_reads()
+    }
+    fn class_source(&self) -> Option<std::sync::Arc<crate::bake::inputs::BakeInputs>> {
+        self.0.class_source()
+    }
 }

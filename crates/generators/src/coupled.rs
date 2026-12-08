@@ -683,8 +683,8 @@ const LENS_T_RANGE: (f32, f32) = (-30.0, 40.0);
 const LENS_P_MAX: f32 = 3000.0;
 
 /// The word the lens adds to the mesh key of a tile: the run, the lens and the run's algorithm version.
-/// Version of the lens drawing rule (the ranges, the pooling window); bump it when `lens_climate` changes what it draws.
-pub const LENS_VERSION: u32 = 1;
+/// Version of the lens drawing rule (the ranges, the pooling window, the lapse of the run's height added to the height lens, GEN-220); bump it when `lens_climate` changes what it draws.
+pub const LENS_VERSION: u32 = 2;
 
 /// The word the lens adds to the mesh key of a tile: the run, the lens, the drawing rule and the run's algorithm version.
 pub fn lens_version_word(maps: &CoupledMaps, lens: CoupledLens) -> u64 {
@@ -714,7 +714,8 @@ pub fn lens_climate(
                 CoupledLens::Height => {
                     let z = maps.z[cell];
                     let u = if z <= 0.0 { 0.0 } else { f32::from(height_to_grey(z)) / 255.0 };
-                    t[k] = LENS_T_RANGE.0 + (LENS_T_RANGE.1 - LENS_T_RANGE.0) * u;
+                    // The fragment takes the lapse of its own height off the stored sea-level temperature (GEN-220): the lens adds the lapse of the run's height at the texel, so it shows its value.
+                    t[k] = LENS_T_RANGE.0 + (LENS_T_RANGE.1 - LENS_T_RANGE.0) * u + crate::global::lapse_c(f64::from(z)) as f32;
                 }
                 CoupledLens::Area => {
                     let (face, rest) = (cell / (n * n), cell % (n * n));

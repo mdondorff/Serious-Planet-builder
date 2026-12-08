@@ -1,5 +1,7 @@
 #[path = "oracle_atmosphere.rs"]
 mod oracle_atmosphere;
+#[path = "oracle_climate.rs"]
+mod oracle_climate;
 #[path = "oracle_debug_views.rs"]
 mod oracle_debug_views;
 #[path = "oracle_ground_shading.rs"]

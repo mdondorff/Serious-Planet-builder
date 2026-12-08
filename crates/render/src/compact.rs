@@ -14,6 +14,7 @@
 
 use crate::terrain::{SHADER_HEAD, SHADER_TAIL};
 use planet_generators::compact::{NORMAL_SCALE, SLOT_CHANNEL_OFFSET, SLOT_CLIMATE_OFFSET, SLOT_DRIVER_OFFSET, SLOT_TEXEL_OFFSET};
+use planet_generators::global::LAPSE_C_PER_KM;
 
 /// Bytes of one tile reference: the slot's first texel in its block, reserved, slot index, reserved.
 pub const REF_BYTES: u64 = 16;
@@ -37,6 +38,7 @@ pub(crate) fn slot_access_wgsl(cells: u32) -> String {
         .replace("{CHANNEL_WORD}", &(SLOT_CHANNEL_OFFSET / 4).to_string())
         .replace("{TEXEL_WORD}", &(SLOT_TEXEL_OFFSET / 4).to_string())
         .replace("{NORMAL_SCALE}", &format!("{NORMAL_SCALE:?}"))
+        .replace("{LAPSE_C_PER_M}", &format!("{:?}", (LAPSE_C_PER_KM / 1000.0) as f32))
 }
 
 pub(crate) const SLOT_ACCESS: &str = r#"
@@ -52,6 +54,8 @@ const DRIVER_WORD: u32 = {DRIVER_WORD}u;
 const CHANNEL_WORD: u32 = {CHANNEL_WORD}u;
 const TEXEL_WORD: u32 = {TEXEL_WORD}u;
 const NORMAL_SCALE: f32 = {NORMAL_SCALE};
+// The climate's lapse rate in degrees C per metre (GEN-220): the Rust constant `global::LAPSE_C_PER_KM` over 1,000, the one number of the CPU query and this shader (CON-28).
+const LAPSE_C_PER_M: f32 = {LAPSE_C_PER_M};
 
 var<private> c0: vec3<f32>;
 var<private> c1: vec3<f32>;
@@ -450,7 +454,8 @@ fn climate_texel(base: u32, idx: i32) -> vec2<f32> {
 }
 
 // The climate at a fragment of a compact tile (presentation data): the bilinear interpolation of the tile's 9 x 9 texture at the
-// fragment's tile coordinates (`aux`, interpolated from the vertices). The f16 decode is exact.
+// fragment's tile coordinates (`aux`, interpolated from the vertices). The f16 decode is exact. The texture holds the temperature at
+// sea level T0 (GEN-220): the fragment takes the lapse of its own height above the water level off it, `LAPSE_C_PER_M * max(h, 0)`.
 fn tile_climate(in: VsOut) -> vec2<f32> {
     let tref = tile_refs[in.node_index];
     let base = tref.x;
@@ -465,7 +470,8 @@ fn tile_climate(in: VsOut) -> vec2<f32> {
     let c10 = climate_texel(base, i00 + 1);
     let c01 = climate_texel(base, i00 + 9);
     let c11 = climate_texel(base, i00 + 10);
-    return mix(mix(c00, c10, wx), mix(c01, c11, wx), wy);
+    let c = mix(mix(c00, c10, wx), mix(c01, c11, wx), wy);
+    return vec2<f32>(c.x - LAPSE_C_PER_M * max(in.height - g.extra.x, 0.0), c.y);
 }
 
 // The drivers at a fragment of a compact tile (presentation data): the bilinear interpolation of the tile's 9 x 9 driver block at the fragment's tile

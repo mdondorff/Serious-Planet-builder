@@ -1,0 +1,14 @@
+## Context
+The climate block (GEN-021) holds the temperature and the precipitation at 9 x 9 points of a tile. Today the temperature is the bake's, made with the bake's elevation by `global::temperature_c` (`30 - 55 sin^2(lat) - 6.5 max(h, 0)/1000 + noise`). The lapse term has a knee at sea level and a steep slope on a ramp; nine samples per tile edge cut it at the tile's own spacing, so the interpolated iso-line moves between levels.
+
+## Decisions
+1. The block stores T0, the same formula at height 0. The shader's `tile_climate` subtracts `LAPSE_C_PER_M * max(in.height - g.extra.x, 0)`, the height above the water level that `shade_lit` already takes. One Rust constant (`global::LAPSE_C_PER_KM`) feeds `temperature_c`, `ClimateTexture::sample_at` and the shader text (`{LAPSE_C_PER_M}`, as `{CLIMATE_WORD}` is). No new globals, no new binding.
+2. A bake's lattice holds T made with its elevation. A `LatticeSource` adapter (`SeaLevelLattice`) converts each lattice sample to T0 (`T + LAPSE * max(e / relief_scale, 0) / 1000`), and `climate_tile_direct` reads through it, so the integer reader, the face-edge symmetry and the gathered batch (GEN-020) are unchanged. The conversion needs the elevation before a `ScaledLattice`'s factor (`relief_scale()`), because the stored T was made without it.
+3. A field without a bake: `height_climate` and `analytic_climate` take T0 from `temperature_c(seed, d, 0)`; `height_climate` no longer reads the field's heights (its parameter goes).
+4. The coupled lens stores `lens colour + lapse(z)` with its own height `z`, so the lapse at the lens's fragment returns the colour to within the difference of the interpolated `z` and the mesh height.
+5. The twin of the shader's reads in `materialbench::tile_reads` subtracts the lapse at the field's height at the point.
+
+## Risks
+- Every mesh key changes (the climate version word); stored meshes and bundles of the old version are refused as for any version bump.
+- Lit and temperature goldens change by the fragment's lapse: declared, `golden-review`.
+- The shader copy of `tile_climate` reads `in.height`: the reference renderer's `tile_climate` (zeros) is unchanged.

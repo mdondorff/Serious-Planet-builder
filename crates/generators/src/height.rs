@@ -441,10 +441,10 @@ pub trait HeightField: Send + Sync {
         SPHERE_SURFACE_ID
     }
     /// The climate field of tile `id` (ADR 0039 point 2, GEN-021): temperature and precipitation at 9 x 9 points, stored with the
-    /// tile. The default is the global-coarse climate formula over the field's OWN seed and heights at those directions (a pure function of
-    /// `(seed, mapping, tile, heights)`, not of the generator's world), for fields without a bake; a field over a bake reads it with the integer reader (ADR 0027).
+    /// tile, the temperature at sea level T0 (GEN-220: the fragment applies the lapse with its own height). The default is the global-coarse climate formula over the field's OWN seed at those directions (a pure function of
+    /// `(seed, mapping, tile)`, not of the generator's world), for fields without a bake; a field over a bake reads it with the integer reader (ADR 0027).
     fn climate(&self, map: &dyn FaceMapping, id: TileId) -> crate::climate::ClimateTexture {
-        crate::climate::height_climate(self.seed(), map, id, &|d| self.height(d))
+        crate::climate::height_climate(self.seed(), map, id)
     }
     /// The baked channels at `dirs` for the tile's driver block (GEN-119): the deposited depth and the drainage area per direction, or `None` for a field that reads no channels (the block then holds the
     /// neutral values, GEN-074). A field that returns channels folds [`crate::drivers::channel_word`] into its [`climate_version_word`](HeightField::climate_version_word), and every wrapper forwards both.

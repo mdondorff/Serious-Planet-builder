@@ -346,7 +346,8 @@ fn compact_tiles_are_bit_identical_across_thread_counts_and_match_the_known_answ
 }
 
 // Re-recorded 2026-11-05 with MESH_VERSION 11, channel block, GEN-126 (declared): the slot gained the channel block, so the content hash of every tile moved; heights, normals, climate and the driver block did not (was [1754284132184260611, 7419146711787710879, 5442760274692743579, 3876901192971057133] under 10).
-const KNOWN_ANSWERS: [u64; 4] = [12070315240097824150, 12799138352771665075, 1583948441519330305, 14061124518246683416];
+// Re-recorded with CLIMATE_VERSION 2 (GEN-220: the climate block holds the temperature at sea level; was [12070315240097824150, 12799138352771665075, 1583948441519330305, 14061124518246683416] under 1).
+const KNOWN_ANSWERS: [u64; 4] = [14931763591096574414, 6294757314299327525, 2023689901192894959, 9352602166030979432];
 
 // spec: GEN-019, CON-13, CON-14
 #[test]
