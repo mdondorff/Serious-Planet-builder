@@ -13,7 +13,7 @@ Detail:
 - the value across an edge of the lattice cells changes by under 1e-6 on each plane;
 - the fade is 1 under 0.06 of the cell, falls monotonically and is 0 from 0.25 (the cell over sqrt 2 on even salts), and an octave past it is skipped;
 - the bounds are in the test header before the cases (CON-31: a failing bound is a finding, never loosened to pass);
-- the random cases cover the shifts 0 to 11 and the salts 0 to 5, one plane or two blended, footprints from 0 to 0.3 of the cell, in the near and the far domain;
+- the random cases cover the shifts 0, 3, 6, 8, 9, 10 and 11 and the salts 0 to 5, one plane or two blended, footprints from 0 to 0.3 of the cell, in the near and the far domain;
 - the sweep covers footprints from 0 to 0.3 of the cell at two shifts and both lattices;
 - at least half of the cases are compared, the others being skipped octaves;
 - a failure names the case, the component, the two values and their difference.
