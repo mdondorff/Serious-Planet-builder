@@ -14,8 +14,8 @@ S-GroundTex-1 closed 2026-12-08 (`docs/archive/S-GroundTex-1/`). S-GroundTex-2 o
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | normal options (SPIKE-158) for D1 by 2026-12-10 | spikes |
-| E2 | LOD-stable normals after D1 | explorer |
+| E1 | done: SPIKE-158 (#1935); D1 = 1b, 15 bit | spikes |
+| E2 | LOD-stable normals (option 1b, 15 bit) | explorer |
 | E3 | climate at sea level (T0) | crusader |
 | E4 | fine-channel atlas after E3 | crusader |
 | E5 | look reload | explorer |
