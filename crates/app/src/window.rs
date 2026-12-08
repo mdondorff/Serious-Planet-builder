@@ -300,11 +300,29 @@ struct Config {
     look: LookParams,
     /// Whether the lit path draws the atmosphere (the look's atmosphere fits the body); the lit path starts on, the debug path with L.
     atmosphere: bool,
+    /// The watcher of the look file (LOOK-014): `--look F`, else the file beside `--world`; none for a run without either.
+    look_watch: Option<crate::lookload::LookWatcher>,
     /// The liquid table of the world definition (WDEF-006): what the water tiles are made of.
     liquids: planet_world_def::LiquidTable,
     /// The item markers of the globe overview (`--marker`, VIEW-013).
     markers: Vec<Marker>,
 }
+
+/// What the look reloads of the run did (LOOK-014).
+#[derive(Default)]
+struct LookReloads {
+    /// Reloads whose first frame was presented.
+    count: u64,
+    /// Files the watcher refused (a bad file, or one that could not be read).
+    refused: u64,
+    /// The modification time of the file of a reload whose frame is not presented yet.
+    pending: Option<Option<std::time::SystemTime>>,
+    /// The worst time from a file's modification time to the end of the frame that presented its look.
+    worst_ms: f64,
+}
+
+/// The frame at which a smoke run with `PLANET_SMOKE_LOOK_EDIT` writes the scripted edit over the watched look file (LOOK-014).
+const SMOKE_LOOK_EDIT_FRAME: u64 = 12;
 
 /// What the globe overview did in the run (the smoke summary reports it).
 #[derive(Default)]
@@ -411,8 +429,13 @@ struct Running {
     skipped: Option<&'static str>,
     views_seen: usize,
     adapter_line: String,
-    /// Whether the lit frames draw the atmosphere.
+    /// Whether the lit frames draw the atmosphere (decided again at a look reload, LOOK-014).
     atmosphere: bool,
+    /// The look the lit frames draw: the start's, then the last good file the watcher read (LOOK-014).
+    look: LookParams,
+    /// The look file's watcher and what its reloads did.
+    look_watch: Option<crate::lookload::LookWatcher>,
+    look_reloads: LookReloads,
     /// The last title set (the smoke run prints it).
     last_title: String,
     /// The exposure the last sampled lit frame was shown at (the title).
@@ -621,7 +644,9 @@ impl App<'_> {
         crate::stall::phase_mark("floor tiles");
         // `enable_lit` is not part of `warm_up`: the lit and atmosphere passes are enabled and used once per ring set here, before the
         // first measured frame, whether the window starts lit or on the debug path (REND-017, VIEW-007).
-        rig.renderer.warm_up_lit(&ctx, &self.lit_warm(cfg.size)?).map_err(|e| format!("warming the lit path: {e}"))?;
+        rig.renderer
+            .warm_up_lit(&ctx, &self.lit_warm(cfg.size, &cfg.look, cfg.atmosphere)?)
+            .map_err(|e| format!("warming the lit path: {e}"))?;
         // The clipmap shadow pass (ADR 0085 layer 1), off unless asked for: the planner runs on the terrain share.
         // A smoke run uses 256-texel levels (the software adapter gathers 1024^2 levels in seconds a frame); a real run the full size.
         let shadow = cfg.shadow_march.then(|| {
@@ -712,6 +737,9 @@ impl App<'_> {
             last_title: String::new(),
             exposure: None,
             atmosphere: cfg.atmosphere,
+            look: cfg.look,
+            look_watch: cfg.look_watch.clone(),
+            look_reloads: LookReloads::default(),
             counts: SmokeCounts::default(),
             water_cache: WaterTileCache::with_book(self.world.water_book()),
             river_cov: None,
@@ -793,15 +821,51 @@ impl App<'_> {
     }
 
     /// The lit plan the renderer is warmed with at `size`: the look's plan with the atmosphere, and the water pass where the world has water.
-    fn lit_warm(&self, size: (u32, u32)) -> Result<planet_frame::TerrainPlan, String> {
+    fn lit_warm(&self, size: (u32, u32), look: &LookParams, atmosphere: bool) -> Result<planet_frame::TerrainPlan, String> {
         let cfg = self.cfg;
-        let lit = viewer_lit_plan(&cfg.look, cfg.radius_m, 0.0, true, cfg.atmosphere)?.with_water_level(cfg.water_level_m);
+        let lit = viewer_lit_plan(look, cfg.radius_m, 0.0, true, atmosphere)?.with_water_level(cfg.water_level_m);
         let mut warm = lit_warm_plan(self.cameras[0], size, cfg.lod.cells, lit);
         // A world with water warms the water pass too (no node: the pipelines and the copy target exist before frame 0).
         if self.world.has_water() {
-            warm.water = Some(empty_water_plan(&cfg.look.water));
+            warm.water = Some(empty_water_plan(&look.water));
         }
         Ok(warm)
+    }
+
+    /// LOOK-014: poll the look file watcher and apply what it found. A good file replaces the look and decides the atmosphere flag again
+    /// as at the start (the lit pass is warmed again when the flag changed, REND-017), and the exposure snaps on the next lit frame; a
+    /// refused file leaves the look and says why. Presentation only: nothing of the world is touched.
+    fn reload_look(&self, st: &mut Running, now_ms: u64) -> Result<(), String> {
+        let Some(found) = st.look_watch.as_mut().and_then(|w| w.poll(now_ms)) else { return Ok(()) };
+        let text = match found {
+            crate::lookload::Reload::Loaded { set, modified } => {
+                let look = set.params(planet_world_def::BodyId::PLANET);
+                let note = viewer_lit_plan(&look, self.cfg.radius_m, 0.0, true, true).err();
+                let atmosphere = note.is_none();
+                let flag_changed = atmosphere != st.atmosphere;
+                st.look = look;
+                st.atmosphere = atmosphere;
+                st.viewer.reset_exposure();
+                if flag_changed {
+                    let warm = self.lit_warm(self.size, &st.look, st.atmosphere)?;
+                    st.rig.renderer.warm_up_lit(&st.ctx, &warm).map_err(|e| format!("warming the lit path after a look reload: {e}"))?;
+                }
+                st.look_reloads.pending = Some(modified);
+                let path = st.look_watch.as_ref().map(|w| w.path().display().to_string()).unwrap_or_default();
+                match note {
+                    Some(why) => format!("look reloaded: {path}; atmosphere off: {why}"),
+                    None if flag_changed => format!("look reloaded: {path}; atmosphere on"),
+                    None => format!("look reloaded: {path}"),
+                }
+            }
+            crate::lookload::Reload::Refused(why) => {
+                st.look_reloads.refused += 1;
+                format!("{why}; the look stays")
+            }
+        };
+        eprintln!("{text}");
+        st.notice = Some((text, now_ms + NOTICE_MS));
+        Ok(())
     }
 
     /// The 3D target takes the window's size (VIEW-006): the renderer makes its targets again, the plan's viewport height follows, the
@@ -813,7 +877,8 @@ impl App<'_> {
         if let Some(lod) = lod_for_size(&self.lod, new) {
             self.lod = lod;
         }
-        let warm = self.lit_warm(new)?;
+        let Some((look, atmosphere)) = self.state.as_ref().map(|st| (st.look, st.atmosphere)) else { return Ok(()) };
+        let warm = self.lit_warm(new, &look, atmosphere)?;
         if let Some(st) = self.state.as_mut() {
             st.rig.renderer.resize(&st.ctx, new);
             st.viewer.reset_exposure();
@@ -947,7 +1012,10 @@ impl App<'_> {
             let mut quit = false;
             if cfg.smoke {
                 quit |= smoke_keys(&mut st, self.cameras, now_ms)?;
+                smoke_look_edit(&mut st)?;
             }
+            // A look file that changed on disk is read and applied before this frame's plan is made (LOOK-014).
+            self.reload_look(&mut st, now_ms)?;
             // `--edit --site`: the flight descends over the site first and the editor mode turns on where it ends (a Tab before then turns it on at once).
             if st.descent_wait {
                 let t_s = st.viewer.clock.time_s(now_ms);
@@ -1201,10 +1269,10 @@ impl App<'_> {
             // the pipelined loop decided; the debug path draws the plan as it is (VIEW-007).
             let lit_plan = if st.viewer.lit {
                 let reset = st.viewer.take_exposure_reset();
-                let mut lit = viewer_lit_plan(&cfg.look, cfg.radius_m, dt as f32, reset, cfg.atmosphere)?
+                let mut lit = viewer_lit_plan(&st.look, cfg.radius_m, dt as f32, reset, st.atmosphere)?
                     .with_water_level(cfg.water_level_m)
                     .with_overlay(st.viewer.overlay)
-                    .with_ground_look(st.viewer.look_choice, st.viewer.ground_detail, &cfg.look.ground);
+                    .with_ground_look(st.viewer.look_choice, st.viewer.ground_detail, &st.look.ground);
                 // The coupled lens shows through the climate views (VIEW-053).
                 lit.view = match st.viewer.coupled_lens {
                     Some(planet_generators::coupled::CoupledLens::Height) => planet_frame::look::shading::ShadeView::Temperature,
@@ -1234,7 +1302,7 @@ impl App<'_> {
                 // per new tile; the renderer draws what the plan says.
                 let time_s = now_ms as f64 / 1000.0;
                 let coarse_lod = planet_frame::viewer::effective_lod(&self.lod, st.viewer.coarse_lod);
-                let (look, liquids, lod) = (&cfg.look.water, &cfg.liquids, &coarse_lod);
+                let (look, liquids, lod) = (&st.look.water, &cfg.liquids, &coarse_lod);
                 let cache = &mut st.water_cache;
                 // The lakes (the baked water and the live flood) answer under the live surface (REND-065): the CPU water is what the pass draws.
                 let surface = |d: planet_core::Vec3| field.height(d);
@@ -1436,6 +1504,15 @@ impl App<'_> {
             match presented {
                 Presented::Yes => {
                     st.presented += 1;
+                    // The frame that presented a reloaded look: the time from the file modification to here (LOOK-014).
+                    if let Some(modified) = st.look_reloads.pending.take() {
+                        st.look_reloads.count += 1;
+                        if let Some(ms) =
+                            modified.and_then(|m| std::time::SystemTime::now().duration_since(m).ok()).map(|d| d.as_secs_f64() * 1e3)
+                        {
+                            st.look_reloads.worst_ms = st.look_reloads.worst_ms.max(ms);
+                        }
+                    }
                     if drew_lit {
                         st.counts.lit_presented += 1;
                     } else {
@@ -1452,6 +1529,12 @@ impl App<'_> {
                 // The editing script starts once the camera rests, so the run waits for it (at most until the give-up frame).
                 let editing_done = !cfg.edit || st.edit.as_ref().is_none_or(|e| e.smoke_finished()) || st.frames >= SMOKE_GIVE_UP;
                 let gate_done = st.gate.as_ref().is_none_or(|g| g.finished(st.frames, now_ms));
+                // A scripted look edit is waited for until its reload is presented (LOOK-014).
+                let editing_done = editing_done
+                    && (st.look_reloads.count > 0
+                        || st.look_reloads.refused > 0
+                        || std::env::var_os(SMOKE_LOOK_EDIT_ENV).is_none()
+                        || st.frames >= SMOKE_GIVE_UP);
                 if st.gate.is_some() && st.frames > GATE_GIVE_UP {
                     return Err(format!(
                         "gate: the run did not finish in {GATE_GIVE_UP} frames (edit script done at {:?})",
@@ -1785,6 +1868,25 @@ fn overlay_lines_now(st: &Running, now_ms: u64, with_notice: bool) -> Vec<String
         status: &status,
         notice: if with_notice { live_notice(st, now_ms) } else { None },
     })
+}
+
+/// The environment variable that names the text a smoke run writes over its look file at [`SMOKE_LOOK_EDIT_FRAME`] (LOOK-014): the edit a
+/// person makes in an editor, written as an editor writes it (new content, a new modification time).
+const SMOKE_LOOK_EDIT_ENV: &str = "PLANET_SMOKE_LOOK_EDIT";
+
+fn smoke_look_edit(st: &mut Running) -> Result<(), String> {
+    if st.frames != SMOKE_LOOK_EDIT_FRAME {
+        return Ok(());
+    }
+    let Some(src) = std::env::var_os(SMOKE_LOOK_EDIT_ENV) else { return Ok(()) };
+    let target = st
+        .look_watch
+        .as_ref()
+        .ok_or_else(|| format!("{SMOKE_LOOK_EDIT_ENV} needs --look or --world: there is no look file to edit"))?
+        .path()
+        .to_path_buf();
+    let text = std::fs::read(&src).map_err(|e| format!("{SMOKE_LOOK_EDIT_ENV}: reading {}: {e}", Path::new(&src).display()))?;
+    std::fs::write(&target, text).map_err(|e| format!("{SMOKE_LOOK_EDIT_ENV}: writing {}: {e}", target.display()))
 }
 
 /// The keys the smoke run presses, by frame: the view cycle, vsync off and on, pause and resume, the free camera with W held,
@@ -2153,6 +2255,13 @@ fn smoke_summary(st: &Running) -> String {
     } else {
         String::new()
     };
+    let mut looks = String::new();
+    if st.look_reloads.count > 0 {
+        looks += &format!("\n  look reloads: {} (worst edit to frame {:.0} ms)", st.look_reloads.count, st.look_reloads.worst_ms);
+    }
+    if st.look_reloads.refused > 0 {
+        looks += &format!("\n  look refusals: {}", st.look_reloads.refused);
+    }
     let globe = format!(
         "
   globe: {} frames of the overview, up to {} markers shown, {} flights started, {} landings",
@@ -2185,6 +2294,7 @@ fn smoke_summary(st: &Running) -> String {
         + &shadow
         + &globe
         + &repro
+        + &looks
 }
 
 /// `planet editor`: open the window and run the flight until it is closed (or, for `--smoke`, for a few dozen frames).
@@ -2376,6 +2486,8 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     };
     // The lit path draws the body's look (VIEW-007); a look whose atmosphere does not fit the body (a radius too small for it) leaves the
     // lit path without the atmosphere, and the run says so.
+    // The watcher takes its stamp first, so an edit between the stamp and the load is read at the first poll (LOOK-014).
+    let look_watch = crate::lookload::LookWatcher::for_options(o);
     let look = crate::lookload::load(o)?.params(planet_world_def::BodyId::PLANET);
     let atmosphere_note = viewer_lit_plan(&look, radius_m, 0.0, true, true).err();
     let atmosphere = atmosphere_note.is_none();
@@ -2426,6 +2538,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         upload: o.upload,
         look,
         atmosphere,
+        look_watch,
         liquids: world.definition().liquids().map_err(|e| format!("the liquid table of the definition: {e}"))?,
         markers: parse_markers(&o.markers)?,
     };

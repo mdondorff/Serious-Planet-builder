@@ -150,6 +150,52 @@ max_ev100 = 16.0
     the_look_file_is_drawn_by_the_window(&second);
 }
 
+// spec: LOOK-014, TEST-222
+#[test]
+fn a_look_edit_is_reloaded_by_the_running_window_and_a_bad_one_is_refused_and_the_look_stays() {
+    // The smoke run writes the edit over its own look file at frame 12 (`PLANET_SMOKE_LOOK_EDIT`), as an editor saving the file does, and
+    // waits for the window to read it. Two separate processes (one good edit, one bad), at the same time as the test above does.
+    let dir = std::env::temp_dir().join(format!("planet-viewer-reload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let start = "schema_version = 3\nkind = \"look\"\n[body.0.units]\nsolar_illuminance_lux = 90000.0\n";
+    let good = "schema_version = 3\nkind = \"look\"\n[body.0.sun]\ndirection = [0.0, 0.0, 1.0]\n[body.0.units]\nsolar_illuminance_lux = 50000.0\n[body.0.exposure]\nmin_ev100 = 4.0\nmax_ev100 = 16.0\n";
+    let bad = "schema_version = 3\nkind = \"look\"\n[body.0.units]\nsolar_illuminance_lux = -3.0\n";
+    let files = ["good", "bad"].map(|name| {
+        let (look, edit) = (dir.join(format!("{name}.look.toml")), dir.join(format!("{name}-edit.toml")));
+        std::fs::write(&look, start).unwrap();
+        std::fs::write(&edit, if name == "good" { good } else { bad }).unwrap();
+        (look, edit)
+    });
+    let runs = std::thread::scope(|s| {
+        let handles = files.each_ref().map(|(look, edit)| {
+            s.spawn(|| smoke_in(&["--look", look.to_str().unwrap(), "--no-ui"], &[("PLANET_SMOKE_LOOK_EDIT", edit.to_str().unwrap())]))
+        });
+        handles.map(|h| h.join())
+    });
+    let on_disk_after_bad = std::fs::read_to_string(&files[1].0).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let [good_run, bad_run] = runs.map(|r| r.unwrap_or_else(|e| std::panic::resume_unwind(e)));
+    let (Some(good_run), Some(bad_run)) = (good_run, bad_run) else { return };
+    // The good edit: one reload, the verdict of the run holds, nothing refused.
+    assert!(good_run.contains("[smoke ok]") && good_run.contains("look reloads: 1 (worst edit to frame "), "{good_run}");
+    assert!(!good_run.contains("look refusals"), "{good_run}");
+    let worst_ms: f64 = good_run
+        .split("worst edit to frame ")
+        .nth(1)
+        .and_then(|t| t.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no edit-to-frame time in: {good_run}"));
+    // LOOK-014's bound is the discrete GPU's; the software adapter draws a frame in about a second and is held to the reload alone.
+    if adapter() != "software" {
+        assert!(worst_ms < 1000.0, "the edit took {worst_ms} ms to reach a presented frame");
+    }
+    // The bad edit: refused once, no reload, the file on disk is the edit (the window never writes it), the run still passes.
+    assert!(bad_run.contains("[smoke ok]") && bad_run.contains("look refusals: 1"), "{bad_run}");
+    assert!(!bad_run.contains("look reloads"), "{bad_run}");
+    assert!(on_disk_after_bad.contains("-3.0"), "the scripted edit was written: {on_disk_after_bad}");
+}
+
 // spec: REND-050
 #[test]
 fn the_clipmap_shadow_pass_runs_with_the_lit_frames_by_default_and_the_flag_turns_it_off() {
