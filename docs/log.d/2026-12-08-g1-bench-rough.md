@@ -1,0 +1,1 @@
+- 2026-12-08 Archive g1-bench-rough (explorer): REND-073 and TEST-213 amended: the rough-ramp bench feature `lod-step-rough`, the level-mask output, the twin of the shader's per-level reads and the tier-A baseline of the level seam (SPIKE-157); S-GroundTex-1 E1 PR 2a.
