@@ -12,9 +12,7 @@ Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 ## Queue (2026-12-07)
 S-Erosion-9 closed 2026-12-07 (owner; `docs/archive/S-Erosion-9/`, the report there). S-GroundTex-1 open (owner, 2026-12-07); bench `worlds/s9-bench-c1`.
 
-| Exit | Step | Lane |
-|---|---|---|
-| E4 | package closed in #1920 (waits for the owner's merge) | spikes |
+All five exits done (2026-12-08); the close waits for the owner's look and sign-off.
 
 After the exits: D1 into REND-044 and BUDG-002, 2.0 ms (crusader #211).
 
