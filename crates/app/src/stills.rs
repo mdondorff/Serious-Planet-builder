@@ -1525,7 +1525,7 @@ pub(crate) fn baseline_report(
     }
     writeln!(
         out,
-        "1440p, each time the median of {COST_ROUNDS} round medians of {COST_FRAMES} waited frames (the product shader and the build with the material map compiled out, interleaved round-robin), p95 over all the timed frames, spread = largest minus smallest round median over the median; * marks a spread of 10 % or more ({flagged} flagged)"
+        "1440p, each time the median of {COST_ROUNDS} round medians of {COST_FRAMES} waited frames (the product shader and the build with the material map compiled out, interleaved round-robin), p95 over all the timed frames, spread = largest minus smallest round median over the median; * marks a spread of 10 % or more and 0.05 ms or more ({flagged} flagged)"
     )
     .map_err(err)?;
     let size = o.size.unwrap_or((2560, 1440));

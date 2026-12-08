@@ -104,9 +104,9 @@ mod tests {
         // A block of the compact pool is bound whole (ADR 0054): the adapter must offer a binding of that size.
         assert!(min("max_storage_buffer_binding_size") >= planet_frame::pool::COMPACT_BLOCK_BYTES);
         assert!(min("max_buffer_size") >= planet_frame::pool::COMPACT_BLOCK_BYTES);
-        // The compact vertex stage reads four storage buffers (nodes, records, tile references, one block); the water and lit
-        // fragment stages fewer.
-        assert!(min("max_storage_buffers_per_shader_stage") >= 4);
+        // The compact vertex stage reads four storage buffers (nodes, draw records, tile references, one block); the lit fragment stage five (those four and the river layers, REND-059),
+        // the water stage fewer (S1 of S-GroundTex-1: the gate asserts the five in use, not the four of the vertex stage).
+        assert!(min("max_storage_buffers_per_shader_stage") >= 5);
         assert!(min("max_bind_groups") >= 4, "frame, records and references, block, atmosphere");
     }
 }

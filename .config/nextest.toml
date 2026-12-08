@@ -273,3 +273,9 @@ test-group = "heavy-window"
 [[profile.default.overrides]]
 filter = 'binary(gpu_all)'
 test-group = "gpu-tier"
+
+# The adapter facts reach the CI log (REND-077, D2 of S-GroundTex-1): the tier C hello-triangle test prints `adapter facts: ... TEXTURE_COMPRESSION_BC ...`, and its output is kept when it passes, so the log of
+# the software adapter (WARP on Windows, lavapipe on Linux) names it. No test is skipped, retried or changed.
+[[profile.default.overrides]]
+filter = 'binary(gpu_all) and test(hello_triangle_renders_headless)'
+success-output = "final"
