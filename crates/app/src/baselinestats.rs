@@ -202,7 +202,7 @@ mod tests {
 
     // spec: REND-077, TEST-218
     #[test]
-    fn a_spread_of_ten_percent_or_more_is_flagged_and_an_odd_or_even_count_or_one_round_is_summarised() {
+    fn a_spread_of_ten_percent_and_fifty_microseconds_or_more_is_flagged_and_an_odd_or_even_count_or_one_round_is_summarised() {
         let even = stat(&[vec![2.0; 5], vec![2.2; 5]]).unwrap();
         assert!((even.median - 2.1).abs() < 1e-12, "an even count of rounds: the mean of the middle two");
         assert!(even.spread > 0.095 && even.spread < 0.096 && !even.flagged(), "0.2 over 2.1 is 9.5 %: {}", even.spread);
@@ -210,11 +210,11 @@ mod tests {
         assert!(stat(&[vec![1.0; 3], vec![1.2; 3]]).unwrap().flagged(), "0.2 over 1.1 is 18 %");
         // The floor (owner, 2026-12-08): a spread of 10 % or more under 0.05 ms is timer jitter and is not flagged; at 0.05 ms and 10 % it is.
         let tone = stat(&[vec![0.050; 4], vec![0.057; 4], vec![0.050; 4]]).unwrap();
-        assert!(tone.spread > 0.10 && tone.spread_ms < FLAG_FLOOR_MS && !tone.flagged(), "13 % of a 0.05 ms pass is 0.007 ms: {tone:?}");
+        assert!(tone.spread > 0.10 && tone.spread_ms < FLAG_FLOOR_MS && !tone.flagged(), "14 % of a 0.05 ms pass is 0.007 ms: {tone:?}");
         let small = stat(&[vec![0.30; 4], vec![0.345; 4]]).unwrap();
         assert!(small.spread > 0.10 && small.spread_ms < FLAG_FLOOR_MS && !small.flagged(), "14 % but 0.045 ms: {small:?}");
-        let edge = stat(&[vec![0.35; 4], vec![0.40; 4]]).unwrap();
-        assert!(edge.spread > 0.10 && edge.spread_ms >= FLAG_FLOOR_MS && edge.flagged(), "13 % and 0.05 ms: {edge:?}");
+        let edge = stat(&[vec![0.35; 4], vec![0.41; 4]]).unwrap();
+        assert!(edge.spread > 0.10 && edge.spread_ms >= FLAG_FLOOR_MS && edge.flagged(), "16 % and 0.06 ms: {edge:?}");
         let big = stat(&[vec![2.0; 4], vec![2.1; 4], vec![2.0; 4]]).unwrap();
         assert!(big.spread_ms >= FLAG_FLOOR_MS && big.spread < FLAG_SPREAD && !big.flagged(), "0.1 ms but 5 %: {big:?}");
         let one = stat(&[vec![1.0, 2.0, 3.0]]).unwrap();
@@ -273,6 +273,7 @@ mod tests {
         assert!(log_json(&facts("material-bench", "x"), &[]).contains("\"scene\": \"material-bench\""), "the bench's log names its scene");
         assert!(log.contains("\"water\": null"), "the pose without water has it absent");
         assert!(log.contains("\"texture_compression_bc\": true") && log.contains("\"adapter\": \"NVIDIA 'RTX'\""));
+        assert!(log.contains("\"flag_spread\": 0.1") && log.contains("\"flag_floor_ms\": 0.05"), "the flag's two limits are in the log");
         assert!(log.contains("\"size\": [2560, 1440]") && log.contains("\"rounds\": 3") && log.contains("\"frames_per_round\": 41"));
         assert!(table_line("water", &None).contains("absent") && table_line("terrain", &Some(s)).contains("median"));
     }

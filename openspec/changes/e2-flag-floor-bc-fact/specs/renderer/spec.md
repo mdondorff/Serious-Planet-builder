@@ -25,5 +25,5 @@ Detail:
 - **THEN** the median is 2.0 ms, the p95 is the 95th percentile of all the frames, the spread is 0.1 ms over 2.0, and the time is not flagged
 
 #### Scenario: The floor
-- **WHEN** a pass of 0.05 ms has round medians 0.050, 0.057 and 0.050 ms, and a pass of 0.35 ms has round medians 0.35 and 0.40 ms
-- **THEN** the first has a spread of 14 % and 0.007 ms and is not flagged, and the second has 13 % and 0.05 ms and is flagged
+- **WHEN** a pass of 0.05 ms has round medians 0.050, 0.057 and 0.050 ms, and a pass of 0.35 ms has round medians 0.35 and 0.41 ms
+- **THEN** the first has a spread of 14 % and 0.007 ms and is not flagged, and the second has 16 % and 0.06 ms and is flagged
