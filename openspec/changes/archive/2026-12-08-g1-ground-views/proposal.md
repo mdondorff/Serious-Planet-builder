@@ -9,7 +9,7 @@ The look loops of the ground textures (O3, O4) need to see the classifier and th
 - REND-075 and TEST-216; three poses of the committed bench file draw the views.
 
 ## Impact
-- The picture of every existing view is the same bit for bit (the early return is unchanged for them); the goldens and the tests of the other views pass unchanged, no golden candidate. The viewer's J cycle is unchanged (the views are reached by `view` in a poses file or a look).
+- No other view's code path changes (the early return is unchanged for them and the new fields are stored, not read, by them); the goldens and the tests of the other views pass unchanged, no golden candidate. The viewer's J cycle is unchanged (the views are reached by `view` in a poses file or a look).
 - Cost: `GroundDetail` grows by seven floats; `endpoint_colour` runs only in modes 11 and up.
 - Not in this change: the viewer's key for the views; GEN-074's text names the driver views' indices 7 to 9, the real ones are 6 to 8 (an old error, not touched here).
 

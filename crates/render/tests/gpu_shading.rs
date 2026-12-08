@@ -177,6 +177,30 @@ fn the_endpoint_views_draw_their_colours_on_the_lit_path_without_the_atmosphere(
     assert!((hi - lo) * FOOTPRINT_VIEW_DECADES > 0.3, "the footprint view spans only {:.2} decades", (hi - lo) * FOOTPRINT_VIEW_DECADES);
 }
 
+// spec: REND-075, TEST-216
+#[test]
+fn the_normal_view_carries_the_ground_details_tilt_and_the_material_view_needs_no_detail_strength() {
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    // The ground at 1 m (the scripted view 6): the finest tiles fill the picture and the detail's octaves are in reach.
+    let (p, _) = plan(6);
+    let mut r = renderer(&ctx, &p);
+    let off = hdr_of(&mut r, &ctx, &p, detail_plan(ShadeView::ShadingNormal, 0.0));
+    let on = hdr_of(&mut r, &ctx, &p, detail_plan(ShadeView::ShadingNormal, 1.0));
+    let covered = off.iter().filter(|px| px[3] > 0.0).count();
+    assert!(covered > 1000, "{covered} covered pixels");
+    let changed = off
+        .iter()
+        .zip(&on)
+        .filter(|(a, b)| a[3] > 0.0 && (0..3).map(|k| (colour_of(a)[k] - colour_of(b)[k]).abs()).fold(0.0, f64::max) > 0.01)
+        .count();
+    assert!(changed * 5 > covered, "the detail moved the normal view on {changed} of {covered} pixels by more than 0.01");
+    // the material view shows the same materials with the detail off as with it on: the weights do not depend on the strength
+    let (a, b) =
+        (hdr_of(&mut r, &ctx, &p, detail_plan(ShadeView::Material, 0.0)), hdr_of(&mut r, &ctx, &p, detail_plan(ShadeView::Material, 1.0)));
+    assert!(a == b, "the material view depends on the detail's strength");
+    assert!(a.iter().any(|px| px[3] > 0.0 && px[..3] != [0.0, 0.0, 0.0]), "the material view with the detail off is black");
+}
+
 /// The same renderer with the tiles scattered over the blocks in reverse order with gaps (a manager's placement), not the free list's.
 fn renderer_scattered(ctx: &GpuContext, p: &TerrainPlan) -> TerrainRenderer {
     let mut r = TerrainRenderer::with_pools(ctx, SIZE, CELLS, compact_pool());

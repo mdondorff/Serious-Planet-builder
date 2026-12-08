@@ -12,9 +12,11 @@
 //!   (one more half ulp of up to twice the magnitude): per uv coordinate 2 x ulp(d)/2 + ulp(2 d)/2. Near, `d <= 32`: 7.6e-6; the value, whose slope is at most 3 per uv coordinate, is off by at most 4.6e-5: bound 1e-4;
 //!   the gradient, whose slope is at most 12 and 9, by at most 2.3e-4: bound 5e-4. Far, `d <= 256` (8 m at shift 0): 6e-5, value at most 3.6e-4: bound 5e-4; gradient at most 1.8e-3: bound 3e-3. The hash is integer
 //!   arithmetic and agrees exactly. Cases whose fade is within 1e-4 of the skip threshold are not compared (the two precisions decide there); an octave past the threshold is exactly 0 on both.
-//! - the endpoint views' colours (`endpoint_colour`, REND-075, against `look::shading::endpoint_view_colour`): the dominant material's colour (the palette is a set of f32 constants, the choice of the first of equal weights
-//!   is a comparison of the same f32 numbers: exactly the twin's colour to 1e-7), the shading normal (`n / 2 + 1 / 2` of an f32 normalisation: 2e-6), the footprint (`log2` of an f32 within a few ulps of its
-//!   magnitude, at most 30 in absolute value, over a span of 19.93, and a mix: 5e-6).
+//! - the endpoint views' colours (`endpoint_colour`, REND-075, against `look::shading::endpoint_view_colour`): the dominant material's colour within 1e-7 (the palette is f32 constants, each rounded by at most 2.4e-8, and the
+//!   choice is a comparison of the same f32 numbers); the shading normal within 1e-6 (`normalize` is `x / length` with a length from an inverse square root of a relative error of at most 2^-21 = 4.8e-7: at most 2.4e-7 on
+//!   a component of the normal, halved by the `n / 2 + 1 / 2`, plus the roundings of the product and the sum: under 5e-7, doubled for margin); the footprint within 5e-7 (the unclamped scale has `|log2| <= 10`; a `log2` of
+//!   3 ulp is at most 2.9e-6 there, over the span of 19.93 and times the colour span of at most 0.9: 1.3e-7; the shader's two constants differ from the exact ones by 2.8e-7 and 4e-7 over 19.93: 1.3e-8; the mix rounds
+//!   by 1e-7).
 //!
 //! The functions are the shader's own: the terrain module is compiled with extra compute entries that call them (`planet_render::ground_probe`).
 
@@ -420,6 +422,16 @@ fn the_endpoint_views_colour_like_their_f64_twin_within_their_declared_bounds() 
             footprint_m: libm::pow(10.0, -6.0 + 10.0 * next()) as f32,
         });
     }
+    // ties for the dominant material: all six equal (the first wins), the top two equal in the middle and at the end, a tie below the maximum, one weight alone
+    for weights in [
+        [0.3; 6],
+        [0.1, 0.6, 0.2, 0.6, 0.1, 0.0],
+        [0.1, 0.1, 0.1, 0.1, 0.7, 0.7],
+        [0.5, 0.2, 0.2, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.01],
+    ] {
+        cases.push(EndpointCase { view: 11, weights, normal: [0.0, 0.0, 1.0], footprint_m: 1.0 });
+    }
     // the ends of the footprint scale and a zero footprint
     for f in [0.0f32, 1e-12, 1e-3, 1.0, 1e3, 1e6] {
         cases.push(EndpointCase { view: 13, weights: [0.0; 6], normal: [0.0, 0.0, 1.0], footprint_m: f });
@@ -430,7 +442,7 @@ fn the_endpoint_views_colour_like_their_f64_twin_within_their_declared_bounds() 
         let view = [ShadeView::Material, ShadeView::ShadingNormal, ShadeView::Footprint][(c.view - 11) as usize];
         let want = endpoint_view_colour(view, c.weights.map(f64::from), c.normal.map(f64::from), f64::from(c.footprint_m));
         let delta = (0..3).map(|k| (f64::from(g[k]) - want[k]).abs()).fold(0.0, f64::max);
-        let bound = [1e-7, 2e-6, 5e-6][(c.view - 11) as usize];
+        let bound = [1e-7, 1e-6, 5e-7][(c.view - 11) as usize];
         match view {
             ShadeView::Material => worst_m = worst_m.max(delta),
             ShadeView::ShadingNormal => worst_n = worst_n.max(delta),
@@ -438,5 +450,5 @@ fn the_endpoint_views_colour_like_their_f64_twin_within_their_declared_bounds() 
         }
         assert!(delta <= bound, "{view:?}: {g:?} (GPU) vs {want:?} (twin), delta {delta:e} over {bound:e}; {c:?}");
     }
-    eprintln!("endpoint views: worst delta material {worst_m:e} (1e-7), normal {worst_n:e} (2e-6), footprint {worst_f:e} (5e-6)");
+    eprintln!("endpoint views: worst delta material {worst_m:e} (1e-7), normal {worst_n:e} (1e-6), footprint {worst_f:e} (5e-7)");
 }

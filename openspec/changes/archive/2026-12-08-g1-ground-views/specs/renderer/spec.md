@@ -9,11 +9,16 @@ Source: Lead 2026-12-07 (S-GroundTex-1 E1 PR 2: views for dominant material, sha
 Detail:
 - the colours of the materials, in the order of the weights: rock (0.50, 0.50, 0.55), sand (0.90, 0.80, 0.40), grass (0.20, 0.70, 0.20), soil (0.50, 0.30, 0.15), scree (0.80, 0.55, 0.45), wet ground (0.10, 0.30, 0.80);
 - the footprint colour is `mix(dark blue (0.05, 0.10, 0.45), yellow (0.95, 0.90, 0.20), t)` with `t` the log10 of the footprint over 1 mm, divided by 6 decades, clamped to [0, 1];
-- the weights are those of the ground detail (`material_weights` over the slope cosine with the patch break-up, the height, the climate, the driver and the channel slots), the footprint is `max |fwidth(local)|` in metres, the normal is the one `ground_detail` returns;
+- the weights are those of the ground detail: `material_weights` over the slope cosine with the patch break-up, the height, the climate, the driver and the channel slots;
+- the footprint is `max |fwidth(local)|` in metres;
+- the normal is the one `ground_detail` returns, the tile's normal tilted by the detail's octaves in proportion to its strength;
 - the views are written as the radiance of a surface facing the sun (`/ pi`) like the other false-colour views;
-- the pure colour function exists twice: `look::shading::endpoint_view_colour` (f64) and the shader's `endpoint_colour`; the CPU reference `terrain_radiance` shows no material and a footprint of 1 mm for them, since the weights and the footprint are the ground detail's;
-- `ground_detail` returns the weights and the footprint; its early return for a strength of 0 holds for every other view and is skipped for these three, so the picture of every other view is the same bit for bit;
-- not changed: the viewer's J cycle (five views), the look file's view names beyond the three new names.
+- the pure colour function exists twice: `look::shading::endpoint_view_colour` (f64) and the shader's `endpoint_colour`;
+- the CPU reference `terrain_radiance` shows no material and a footprint of 1 mm for them, since the weights and the footprint are the ground detail's;
+- `ground_detail` returns the weights and the footprint;
+- its early return for a strength of 0 is unchanged for every other view and skipped for these three, so no other view's code path changes;
+- the water pass is not changed: under these views it draws as under the views 4 to 10;
+- not changed: the viewer's J cycle (five views) and the look file's view names beyond the three new names.
 
 #### Scenario: The material view
 - **WHEN** the material view is drawn over the bench's flat pad
@@ -21,4 +26,4 @@ Detail:
 
 #### Scenario: The footprint view
 - **WHEN** the footprint view is drawn from 1.8 m over flat ground
-- **THEN** the picture is bluer at the bottom of the frame and yellower under the horizon
+- **THEN** the red channel is lower at the bottom of the frame than just under the horizon (bluer at the bottom, yellower under the horizon)

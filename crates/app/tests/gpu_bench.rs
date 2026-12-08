@@ -176,7 +176,7 @@ view = "material"
     };
     let (far, near) = (median_red(47..53), median_red(82..88));
     assert!(far > near + 20, "the footprint view is not yellower under the horizon than at the eye: red {far} against {near}");
-    // material: the flat pad is one material, so one flat colour over a patch of its middle: at least 95 % of the pixels that are not the pose label's text (pure black or white) are within 3/255 of the commonest colour
+    // material: the ground there is one material (sand, on the pad and on the plain round it), so one flat colour over a patch of it (rows 10 to 30, columns 60 to 100, above the label): at least 95 % of the pixels that are not the pose label's text (pure black or white) are within 3/255 of the commonest colour
     let top = pixels(&dir.join("top-material.png"));
     let patch: Vec<&Vec<u8>> = (10..30)
         .flat_map(|y| (60..100).map(move |x| (x, y)))
