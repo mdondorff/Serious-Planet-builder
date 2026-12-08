@@ -1,0 +1,30 @@
+# The ground baseline's poses on the alpine region of the bench `worlds/s9-bench-c1` (REND-077, S-GroundTex-1 E2): the centre of the region's tiles, three settled poses (300 m at midday, 300 m at sunset, 30 m at midday).
+# Run (one file a region, all four in one window; see run-commands.txt): the options are those of `perf stream ground-baseline`.
+
+[place]
+lat = -37.3427
+lon = -162.4219
+
+[[pose]]
+name = "alpine-300m-midday"
+altitude_m = 300
+back_m = 1500
+heading_deg = 0
+pitch_deg = 15
+sun_local_hours = 12
+
+[[pose]]
+name = "alpine-300m-sunset"
+altitude_m = 300
+back_m = 1500
+heading_deg = 0
+pitch_deg = 15
+sun_local_hours = 17.5
+
+[[pose]]
+name = "alpine-30m-midday"
+altitude_m = 30
+back_m = 400
+heading_deg = 0
+pitch_deg = 5
+sun_local_hours = 12

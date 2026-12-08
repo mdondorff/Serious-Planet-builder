@@ -1009,6 +1009,10 @@ const ENVELOPE_SCENE: &str = "envelope";
 const COST_SCENE: &str = "shadow-cost";
 /// The layer-1 frame scene (REND-052): run by name (`perf stream shadow-layer1`), not part of `all`.
 const LAYER1_SCENE: &str = "shadow-layer1";
+/// The ground baseline scene (REND-077): run by name (`perf stream ground-baseline`), not part of `all`.
+const BASELINE_SCENE: &str = "ground-baseline";
+/// The material bench run as a baseline (REND-077): the store-free second run, by name (`perf stream material-bench`), not part of `all`.
+const BENCH_SCENE: &str = "material-bench";
 
 const STREAM_SCENES: [&str; 7] = ["dive", "dive-fast", "teleport-1m", "teleport-2km", "look-1m", "look-2km", "dive-cold"];
 
@@ -1026,11 +1030,13 @@ fn perf_stream_args(args: &[String]) -> Result<Vec<String>, String> {
             || first == ENVELOPE_SCENE
             || first == COST_SCENE
             || first == LAYER1_SCENE
+            || first == BASELINE_SCENE
+            || first == BENCH_SCENE
         {
             scene = first.clone();
         } else {
             return Err(format!(
-                "unknown streaming scene '{first}' (known: {}, {EDIT_SCENE}, {ENVELOPE_SCENE}, {COST_SCENE}, {LAYER1_SCENE}, all)",
+                "unknown streaming scene '{first}' (known: {}, {EDIT_SCENE}, {ENVELOPE_SCENE}, {COST_SCENE}, {LAYER1_SCENE}, {BASELINE_SCENE}, {BENCH_SCENE}, all)",
                 STREAM_SCENES.join(", ")
             ));
         }
@@ -1043,14 +1049,14 @@ fn perf_stream_args(args: &[String]) -> Result<Vec<String>, String> {
         match a.as_str() {
             "--smoke" => smoke = true,
             "--machine-ready" | "--loaded" | "--reserve" | "--allow-memory-bake" | "--lit" | "--no-horizon-jobs" | "--only-steady" => tail.push(a.clone()),
-            "--store" | "--global-res" | "--out" | "--upload" | "--prefill-levels" | "--gen-workers" | "--horizon-threads" | "--repeats" | "--gen-ahead" | "--gen-reserve" | "--gen-priority" | "--settle-ms" | "--share-bound" | "--steady-window-s" | "--altitudes-m" | "--places" | "--poses" | "--out-dir" => {
+            "--store" | "--global-res" | "--out" | "--upload" | "--prefill-levels" | "--gen-workers" | "--horizon-threads" | "--repeats" | "--gen-ahead" | "--gen-reserve" | "--gen-priority" | "--settle-ms" | "--share-bound" | "--steady-window-s" | "--altitudes-m" | "--places" | "--poses" | "--out-dir" | "--regions" | "--rivers" | "--channels" | "--views" | "--size" | "--seed" => {
                 let value = it.next().ok_or_else(|| format!("{a} needs a value"))?;
                 tail.push(a.clone());
                 tail.push(value.clone());
             }
             other => {
                 return Err(format!(
-                    "unknown perf stream option '{other}' (known: --store DIR, --allow-memory-bake, --global-res, --out, --upload per-slot|batched, --prefill-levels N, --lit (the lit path with the atmosphere and water, TEST-025), --gen-workers N, --gen-ahead N, --gen-reserve N, --gen-priority below-normal|normal, --settle-ms N (the refresh settle window of the edit-latency scene, default 25), --smoke, --machine-ready, the owner's override of a failed readiness gate)"
+                    "unknown perf stream option '{other}' (known: --regions FILE, --rivers, --channels, --views, --size, --seed (the ground-baseline and material-bench scenes), --store DIR, --allow-memory-bake, --global-res, --out, --upload per-slot|batched, --prefill-levels N, --lit (the lit path with the atmosphere and water, TEST-025), --gen-workers N, --gen-ahead N, --gen-reserve N, --gen-priority below-normal|normal, --settle-ms N (the refresh settle window of the edit-latency scene, default 25), --smoke, --machine-ready, the owner's override of a failed readiness gate)"
                 ))
             }
         }
@@ -1394,6 +1400,41 @@ mod tests {
             a.windows(2).any(|w| w[0] == "--poses" && w[1] == "p.toml") && a.windows(2).any(|w| w[0] == "--out-dir" && w[1] == "target/sc")
         );
         assert!(!STREAM_SCENES.contains(&COST_SCENE), "`perf stream all` does not run it");
+    }
+
+    // spec: REND-077, TEST-218
+    #[test]
+    fn the_ground_baseline_scene_runs_by_name_with_the_regions_and_the_poses_and_is_not_part_of_all() {
+        let a = perf_stream_args(&s(&[
+            "ground-baseline",
+            "--regions",
+            "w/regions.toml",
+            "--poses",
+            "p.toml",
+            "--out-dir",
+            "target/gb",
+            "--rivers",
+            "off",
+            "--channels",
+            "on",
+        ]))
+        .unwrap();
+        let at = a.iter().position(|x| x == "--scene").unwrap();
+        assert_eq!(a[at + 1], "ground-baseline");
+        assert!(a.contains(&"--perf".to_string()) && a.contains(&"hardware".to_string()));
+        for (k, v) in
+            [("--regions", "w/regions.toml"), ("--poses", "p.toml"), ("--out-dir", "target/gb"), ("--rivers", "off"), ("--channels", "on")]
+        {
+            assert!(a.windows(2).any(|w| w[0] == k && w[1] == v), "{k} {v} reaches the scene: {a:?}");
+        }
+        assert!(!STREAM_SCENES.contains(&BASELINE_SCENE), "`perf stream all` does not run it");
+        // The store-free second run: the material bench as a baseline, by name.
+        let b =
+            perf_stream_args(&s(&["material-bench", "--poses", "docs/tools/poses/material-bench.toml", "--size", "2560x1440"])).unwrap();
+        let at = b.iter().position(|x| x == "--scene").unwrap();
+        assert_eq!(b[at + 1], "material-bench");
+        assert!(b.windows(2).any(|w| w[0] == "--size" && w[1] == "2560x1440") && b.contains(&"--perf".to_string()), "{b:?}");
+        assert!(!STREAM_SCENES.contains(&BENCH_SCENE));
     }
 
     // spec: REND-052

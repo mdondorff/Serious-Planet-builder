@@ -47,9 +47,11 @@ pub(crate) fn describe(adapter: &wgpu::Adapter, can_present: Option<bool>) -> Ad
     let mut names: std::collections::BTreeSet<String> =
         REQUIRED_FEATURES.iter().filter(|(_, f)| features.contains(*f)).map(|(n, _)| (*n).to_string()).collect();
     // The optional features are listed too, so a log of the description shows what the adapter offers.
-    for (name, f) in
-        [("TIMESTAMP_QUERY", wgpu::Features::TIMESTAMP_QUERY), ("INDIRECT_FIRST_INSTANCE", wgpu::Features::INDIRECT_FIRST_INSTANCE)]
-    {
+    for (name, f) in [
+        ("TIMESTAMP_QUERY", wgpu::Features::TIMESTAMP_QUERY),
+        ("INDIRECT_FIRST_INSTANCE", wgpu::Features::INDIRECT_FIRST_INSTANCE),
+        ("TEXTURE_COMPRESSION_BC", wgpu::Features::TEXTURE_COMPRESSION_BC),
+    ] {
         if features.contains(f) {
             names.insert(name.to_string());
         }

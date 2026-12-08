@@ -670,7 +670,7 @@ fn anchor_cell(
 /// [--views A,B] [--look FILE]` (TEST-048, REND-055; the look file's `ground` table drives the lit plan): one PNG per pose, `DIR/<pose>.png`, and `DIR/stills.txt` with the camera and sun of each. A tool beside
 /// the harness, never a measurement: no gate, no timestamps, no log; not to be run during a perf window.
 pub fn capture_stills(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
-    run_stills(o, ctx, out, None, None)
+    run_stills(o, ctx, out, None, None, None)
 }
 
 /// The definition an F9 bundle recorded (its world and every edit put into it, `[place] items_from`) and the number of edits.
@@ -688,6 +688,7 @@ fn run_stills(
     out: &mut dyn Write,
     mut cost: Option<&mut Vec<CostRow>>,
     mut layer1: Option<&mut Vec<Layer1Row>>,
+    mut baseline: Option<&mut Vec<crate::baselinestats::PoseTimes>>,
 ) -> Result<(), String> {
     let dir = o.out_dir.clone().ok_or("capture-stills needs --out-dir")?;
     let file = o.poses.clone().ok_or("capture-stills needs --poses FILE")?;
@@ -725,6 +726,8 @@ fn run_stills(
             "shadow-cost"
         } else if layer1.is_some() {
             "shadow-layer1"
+        } else if baseline.is_some() {
+            "ground-baseline"
         } else {
             "capture-stills: NOT a measurement (no gate, no timestamps, no log)"
         },
@@ -853,6 +856,10 @@ fn run_stills(
         if let (Some(rows), Some(m)) = (layer1.as_deref_mut(), march.as_mut()) {
             let sun64 = Vec3::new(f64::from(sun[0]), f64::from(sun[1]), f64::from(sun[2]));
             rows.push(measure_layer1(ctx, &mut r, m, &camera, sun64, &lit, &pose.name)?);
+        }
+        if let (Some(rows), Some(m)) = (baseline.as_deref_mut(), march.as_mut()) {
+            let sun64 = Vec3::new(f64::from(sun[0]), f64::from(sun[1]), f64::from(sun[2]));
+            rows.push(measure_baseline(ctx, &mut r, &mut lit, m, &camera, sun64, &pose.name)?);
         }
         // The owner's copy carries the scale bar and the pose (ADR 0118 point 5): drawn on this review picture, never on a golden.
         let mut shot = r.read_color(ctx);
@@ -1062,7 +1069,7 @@ pub fn perf_shadow_layer1(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
         return Err("shadow-layer1 measures the clipmap shadow: it cannot run with --no-shadow-march".into());
     }
     let mut rows = Vec::new();
-    run_stills(o, ctx, out, None, Some(&mut rows))?;
+    run_stills(o, ctx, out, None, Some(&mut rows), None)?;
     let (over, near) = layer1_verdict(&rows);
     let names = planet_render::resolve::RESOLVE_PASS_NAMES;
     for r in &rows {
@@ -1107,6 +1114,11 @@ pub fn perf_shadow_layer1(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
     } else {
         Err(over.join("; "))
     }
+}
+
+/// Whether `--scene NAME` names the ground baseline scene (REND-077).
+pub fn is_baseline_scene(name: &str) -> bool {
+    name == "ground-baseline"
 }
 
 /// Whether `--scene NAME` names the shadow and material cost scene (REND-044).
@@ -1297,7 +1309,7 @@ pub fn perf_shadow_cost(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> R
     planet_perf::check_reference_adapter(&crate::facts(ctx)).map_err(|r| r.to_string())?;
     let owner_override = crate::readiness_gate(o, ctx, out)?;
     let mut rows = Vec::new();
-    run_stills(o, ctx, out, Some(&mut rows), None)?;
+    run_stills(o, ctx, out, Some(&mut rows), None, None)?;
     let (over, near) = cost_verdict(&rows);
     for r in &rows {
         let m = r.share();
@@ -1364,6 +1376,177 @@ pub fn perf_shadow_cost(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> R
     } else {
         Err(over.join("; "))
     }
+}
+
+/// The frames of one variant of one round of the ground baseline: [`COST_WARM`] untimed frames (for `warm_s` seconds at least), then [`COST_FRAMES`] timed ones, each with its shadow frame (the history is settled).
+struct BaselineRound {
+    passes: Vec<PassFrame>,
+}
+
+/// What one timed frame gave: the GPU times of REND-028 and layer 1's five passes.
+struct PassFrame {
+    times: planet_render::PassTimes,
+    layer1: Option<[f64; 5]>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn baseline_frames(
+    ctx: &GpuContext,
+    r: &mut planet_render::TerrainRenderer,
+    m: &mut StillShadow,
+    camera: &Camera,
+    sun: Vec3,
+    lit: &planet_frame::TerrainPlan,
+    k: &mut usize,
+    warm_s: f64,
+) -> Result<BaselineRound, String> {
+    let started = Instant::now();
+    let mut warmed = 0;
+    while warmed < COST_WARM || started.elapsed().as_secs_f64() < warm_s {
+        r.set_shadow_frame(m.frame(camera, sun, *k));
+        *k += 1;
+        r.render(ctx, lit, false).map_err(|e| e.to_string())?;
+        warmed += 1;
+    }
+    let mut passes = Vec::with_capacity(COST_FRAMES);
+    for _ in 0..COST_FRAMES {
+        r.set_shadow_frame(m.frame(camera, sun, *k));
+        *k += 1;
+        let (t, _) = r.render(ctx, lit, true).map_err(|e| e.to_string())?;
+        passes.push(PassFrame { times: t.passes, layer1: r.shadow_pass_ms(ctx) });
+    }
+    Ok(BaselineRound { passes })
+}
+
+/// Time every named pass of the settled pose (REND-077): [`COST_ROUNDS`] rounds, each the product shader and then the build with the material map compiled out, each variant [`COST_FRAMES`] waited frames after
+/// its warm-up with the clipmap shadow running as in the viewer. Layer 1 is the sum of its five passes of the frame; a pass the frames did not run is absent in the result.
+pub(crate) fn measure_baseline(
+    ctx: &GpuContext,
+    r: &mut planet_render::TerrainRenderer,
+    lit: &mut planet_frame::TerrainPlan,
+    m: &mut StillShadow,
+    camera: &Camera,
+    sun: Vec3,
+    pose: &str,
+) -> Result<crate::baselinestats::PoseTimes, String> {
+    use crate::baselinestats::{share, stat, PoseTimes, NAMES};
+    use planet_render::GpuPass as P;
+    use planet_render::MeasureVariant as V;
+    if !r.enable_shadow_timing(ctx) {
+        return Err("the ground baseline needs the clipmap shadow and GPU timestamp queries: the discrete GPU".into());
+    }
+    if let Some(l) = lit.lit.as_mut() {
+        l.ground_detail = 1.0;
+    }
+    let mut full: Vec<BaselineRound> = Vec::new();
+    let mut without: Vec<BaselineRound> = Vec::new();
+    let mut k = SHADOW_STILL_FRAMES;
+    let mut first = true;
+    for _ in 0..COST_ROUNDS {
+        for variant in [V::Product, V::NoMaterial] {
+            r.set_measure_variant(ctx, variant)?;
+            let warm = if std::mem::take(&mut first) { COST_WARM_FIRST_S } else { COST_WARM_S };
+            let round = baseline_frames(ctx, r, m, camera, sun, lit, &mut k, warm)?;
+            if variant == V::Product {
+                full.push(round);
+            } else {
+                without.push(round);
+            }
+        }
+    }
+    r.set_measure_variant(ctx, V::Product)?;
+    // One series per round of a named time; a time none of the frames of a round gave leaves that round empty.
+    let series = |rounds: &[BaselineRound], f: &dyn Fn(&PassFrame) -> Option<f64>| -> Vec<Vec<f64>> {
+        rounds.iter().map(|r| r.passes.iter().filter_map(f).collect()).collect()
+    };
+    let pass = |p: P| move |f: &PassFrame| f.times.get(p);
+    let terrain = series(&full, &pass(P::Terrain));
+    let terrain_without = series(&without, &pass(P::Terrain));
+    let layer1 = series(&full, &|f: &PassFrame| f.layer1.map(|a| a.iter().sum()));
+    let one = |name: &str| -> Option<crate::baselinestats::Stat> {
+        match name {
+            "terrain" => stat(&terrain),
+            "terrain_no_material" => stat(&terrain_without),
+            "material_map" => share(&terrain, &terrain_without),
+            "layer1" => stat(&layer1),
+            "water" => stat(&series(&full, &pass(P::Water))),
+            "sky_view" => stat(&series(&full, &pass(P::SkyView))),
+            "aerial_perspective" => stat(&series(&full, &pass(P::AerialPerspective))),
+            "sky_composite" => stat(&series(&full, &pass(P::SkyComposite))),
+            "exposure_histogram" => stat(&series(&full, &pass(P::ExposureHistogram))),
+            "exposure_adapt" => stat(&series(&full, &pass(P::ExposureAdapt))),
+            "tonemap" => stat(&series(&full, &pass(P::Tonemap))),
+            "scene_copy" => stat(&series(&full, &|f: &PassFrame| f.times.scene_copy_ms)),
+            "span" => stat(&series(&full, &|f: &PassFrame| f.times.span_ms)),
+            _ => None,
+        }
+    };
+    Ok(PoseTimes { pose: pose.to_string(), times: NAMES.iter().map(|n| (*n, one(n))).collect() })
+}
+
+// spec: REND-077
+/// `test-render --perf --scene ground-baseline --poses FILE --out-dir DIR --regions FILE`: after the readiness gate, the settled poses of the file at 1440p with every named pass timed (REND-077); the log is
+/// `perf/logs/ground-baseline.json`, the table is printed. A baseline, not a verdict: a time whose spread is 10 % or more is flagged.
+pub fn perf_ground_baseline(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
+    let owner_override = baseline_start(o, ctx, out)?;
+    let mut rows = Vec::new();
+    run_stills(o, ctx, out, None, None, Some(&mut rows))?;
+    baseline_report(o, ctx, out, "ground-baseline", &rows, &owner_override)
+}
+
+/// What a ground baseline run (of either world) starts with: the reference-adapter check, the readiness gate (its overrides are returned for the log), the clipmap shadow on, and the adapter's BC fact (REND-077).
+pub(crate) fn baseline_start(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<Vec<String>, String> {
+    planet_perf::check_reference_adapter(&crate::facts(ctx)).map_err(|r| r.to_string())?;
+    let owner_override = crate::readiness_gate(o, ctx, out)?;
+    if !o.shadow_march {
+        return Err("the ground baseline measures with the clipmap shadow on: it cannot run with --no-shadow-march".into());
+    }
+    writeln!(out, "adapter {}: TEXTURE_COMPRESSION_BC {}", ctx.adapter_name(), if ctx.texture_compression_bc() { "yes" } else { "no" })
+        .map_err(err)?;
+    Ok(owner_override)
+}
+
+/// The table and the log of a ground baseline run (REND-077): every named time of every pose, the flagged ones marked; the log is `--out`, else `perf/logs/ground-baseline.json` (`ground-baseline-material-bench.json` for the bench's run).
+pub(crate) fn baseline_report(
+    o: &Options,
+    ctx: &GpuContext,
+    out: &mut dyn Write,
+    scene: &str,
+    rows: &[crate::baselinestats::PoseTimes],
+    owner_override: &[String],
+) -> Result<(), String> {
+    let mut flagged = 0;
+    for r in rows {
+        writeln!(out, "{}:", r.pose).map_err(err)?;
+        for (name, s) in &r.times {
+            writeln!(out, "  {}", crate::baselinestats::table_line(name, s)).map_err(err)?;
+            flagged += usize::from(s.as_ref().is_some_and(|s| s.flagged()));
+        }
+    }
+    writeln!(
+        out,
+        "1440p, each time the median of {COST_ROUNDS} round medians of {COST_FRAMES} waited frames (the product shader and the build with the material map compiled out, interleaved round-robin), p95 over all the timed frames, spread = largest minus smallest round median over the median; * marks a spread of 10 % or more ({flagged} flagged)"
+    )
+    .map_err(err)?;
+    let size = o.size.unwrap_or((2560, 1440));
+    let facts = crate::baselinestats::LogFacts {
+        scene,
+        adapter: ctx.adapter_name(),
+        bc: ctx.texture_compression_bc(),
+        size,
+        frames: COST_FRAMES,
+        rounds: COST_ROUNDS,
+        owner_override,
+    };
+    let json = crate::baselinestats::log_json(&facts, rows);
+    // The default log of the bench's own run is another file than the gate's (a run never overwrites the other's).
+    let default = if scene == "ground-baseline" { "ground-baseline.json".to_string() } else { format!("ground-baseline-{scene}.json") };
+    let path = o.out.clone().unwrap_or_else(|| std::path::Path::new("perf").join("logs").join(default));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(err)?;
+    }
+    std::fs::write(&path, json).map_err(err)?;
+    writeln!(out, "wrote {}", path.display()).map_err(err)
 }
 
 #[cfg(test)]
