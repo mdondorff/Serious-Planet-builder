@@ -642,6 +642,7 @@ mod tests {
             lit: None,
             water: None,
             rivers: None,
+            channel_atlas: None,
         }
     }
 
