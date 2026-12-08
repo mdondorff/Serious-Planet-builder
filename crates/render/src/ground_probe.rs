@@ -36,9 +36,9 @@ fn probe_in(uv: vec2<f32>) -> VsOut {
 
 @compute @workgroup_size(1)
 fn probe_octave(@builtin(global_invocation_id) id: vec3<u32>) {
-    // the record: a the integer cell (as bits), b the fraction, c the tile-local offset, d the plane weights, e the footprint, the shift and the salt
+    // the record: a the integer cell (an exact f32 number, |cell| < 2^24), b the fraction, c the tile-local offset, d the plane weights, e the footprint, the shift and the salt
     let p = w_probes[id.x];
-    results[id.x * 2u] = gd_octave(bitcast<vec3<i32>>(p.a.xyz), p.b.xyz, p.c.xyz, p.e.x, u32(p.e.y), u32(p.e.z), p.d.xyz);
+    results[id.x * 2u] = gd_octave(vec3<i32>(p.a.xyz), p.b.xyz, p.c.xyz, p.e.x, u32(p.e.y), u32(p.e.z), p.d.xyz);
     results[id.x * 2u + 1u] = vec4<f32>(0.0);
 }
 
@@ -205,8 +205,8 @@ pub struct OctaveCase {
 pub fn probe_detail_octave(ctx: &GpuContext, cases: &[OctaveCase]) -> Vec<[f32; 4]> {
     let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
     for c in cases {
-        let bits = |v: i32| f32::from_bits(v as u32);
-        records.extend([bits(c.cell[0]), bits(c.cell[1]), bits(c.cell[2]), 0.0]);
+        assert!(c.cell.iter().all(|v| v.abs() < (1 << 24)), "a cell of the probe is an exact f32 number: {c:?}");
+        records.extend([c.cell[0] as f32, c.cell[1] as f32, c.cell[2] as f32, 0.0]);
         records.extend([c.frac[0], c.frac[1], c.frac[2], 0.0]);
         records.extend([c.local[0], c.local[1], c.local[2], 0.0]);
         records.extend([c.ax[0], c.ax[1], c.ax[2], 0.0]);

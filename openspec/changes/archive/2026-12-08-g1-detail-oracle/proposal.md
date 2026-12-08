@@ -2,9 +2,9 @@
 Owner's P2 and P3 (2026-12-07): every new WGSL function has a compute-entry oracle with a declared bound; the ground detail's noise is tested only through pictures today. E1 PR 1 gave the material weights and the driver reads theirs; this change gives one octave of the detail (`gd_octave`, the noise the LOD seam work of SPIKE-157 ruled out as a cause) its twin and its oracle.
 
 ## What Changes (E1 PR 2b)
-- `crates/frame/src/look/detail.rs` (new): the f64 twin of `gd_octave` with `gd_plane`, `gd_shear` and `gd_finish`, and four tier-A property tests (corner range and plane bounds, world anchoring, gradient equals the derivative, footprint fade).
+- `crates/frame/src/look/detail.rs` (new): the f64 twin of `gd_octave` with `gd_plane`, `gd_shear` and `gd_finish`, and five tier-A property tests (corner range and plane bounds, world anchoring, the gradient equals the derivative on every plane, continuity across cell edges, footprint fade).
 - `planet_render::ground_probe::probe_detail_octave`: a compute entry that calls the shader's own `gd_octave`; the probe's record grows to five `vec4` (the weights and the driver probes pad to it).
-- Tier-B tests in `oracle_ground_shading.rs`: 3,000 random cases and a footprint sweep against the twin under bounds declared in the spec and the test header before the cases (value 1e-4, gradient 1e-3, offsets within 8 m).
+- Tier-B tests in `oracle_ground_shading.rs`: 3,000 random cases and a footprint sweep against the twin under bounds derived in the spec and declared in the test header before the cases, in two domains of the offset (near, 32 lattice units: value 1e-4, gradient 5e-4; far, 256 lattice units, 8 m at shift 0: 5e-4 and 3e-3).
 - REND-076 and TEST-217.
 
 ## Impact

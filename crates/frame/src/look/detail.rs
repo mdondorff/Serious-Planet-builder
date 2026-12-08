@@ -1,6 +1,6 @@
 //! The f64 twin of one octave of the ground detail (REND-076): the terrain shader's `gd_octave` with `gd_plane`, `gd_shear` and `gd_finish`, on the same integer cell, fraction, tile-local position, footprint, shift and salt.
 //! The hash is integer arithmetic and the same on every device; the rest is the smoothstep value noise with analytic gradients that the shader evaluates in f32, so a test compares the shader's compute entry with this
-//! function within a declared bound. Class: presentation data (ADR 0035): nothing here is stored, keyed or read back. `libm` is not needed (no transcendental).
+//! function within a declared bound. Class: presentation data (ADR 0035): nothing here is stored, keyed or read back. The only call beyond integer and f64 arithmetic is `libm::floor`.
 
 /// The value of one lattice corner from the xor of its three products: a short integer finaliser, a number in `[-1, 1)` (`gd_finish`).
 pub fn finish(x: u32) -> f64 {
@@ -112,7 +112,7 @@ mod tests {
 
     // spec: REND-076, TEST-217
     #[test]
-    fn the_corner_values_fill_minus_one_to_one_and_the_planes_stay_inside_their_bounds() {
+    fn the_corner_values_and_the_planes_stay_inside_their_bounds() {
         let mut next = rng(3);
         let mut worst = 0.0f64;
         for _ in 0..20_000 {
@@ -159,30 +159,66 @@ mod tests {
 
     // spec: REND-076, TEST-217
     #[test]
-    fn the_gradient_is_the_derivative_of_the_value_and_the_value_is_continuous_across_cells() {
+    fn the_gradient_is_the_derivative_of_the_value_on_every_plane_in_lattice_units() {
         let mut next = rng(21);
         let h = 1e-6;
         for _ in 0..3000 {
             let cell = [(next() * 2e5) as i32, (next() * 2e5) as i32, (next() * 2e5) as i32];
             let (frac, k, shift) = ([next(), next(), next()], (next() * 6.0) as u32, [0u32, 3, 6, 9][(next() * 4.0) as usize]);
             let local = [next() * 20.0, next() * 20.0, next() * 20.0];
-            let ax = [0.0, 0.0, 1.0];
+            let dropped = (next() * 3.0) as usize;
+            let mut ax = [0.0; 3];
+            ax[dropped] = 1.0;
             let inv = 32.0 / f64::from(1u32 << shift);
             let at = octave(cell, frac, local, 0.0, shift, k, ax);
-            for axis in 0..2 {
+            // the even octaves' gradient is scaled by 1 / sqrt 2 on purpose (the tilt per octave does not depend on the turn of the lattice)
+            let scale = if k & 1 == 0 { core::f64::consts::FRAC_1_SQRT_2 } else { 1.0 };
+            for axis in (0..3).filter(|a| *a != dropped) {
                 let (mut up, mut down) = (local, local);
                 up[axis] += h / inv;
                 down[axis] -= h / inv;
                 let (a, b) = (octave(cell, frac, up, 0.0, shift, k, ax), octave(cell, frac, down, 0.0, shift, k, ax));
-                // the even octaves' gradient is scaled by 1 / sqrt 2 on purpose (the tilt per octave does not depend on the turn of the lattice)
-                let scale = if k & 1 == 0 { core::f64::consts::FRAC_1_SQRT_2 } else { 1.0 };
                 let fd = scale * (a[3] - b[3]) / (2.0 * h);
-                assert!(
-                    (fd - at[axis]).abs() < 1e-5,
-                    "the gradient {} on axis {axis} differs from the finite difference {fd} (shift {shift}, k {k})",
-                    at[axis]
-                );
+                assert!((fd - at[axis]).abs() < 1e-5, "the gradient {} on axis {axis} of the plane dropping {dropped} differs from the finite difference {fd} (shift {shift}, k {k})", at[axis]);
             }
+            assert_eq!(at[dropped], 0.0, "the gradient along the dropped axis is not 0");
+        }
+    }
+
+    // spec: REND-076, TEST-217
+    #[test]
+    fn the_value_is_continuous_across_the_edges_of_the_lattice_cells() {
+        let mut next = rng(34);
+        for _ in 0..3000 {
+            let cell = [(next() * 2e5) as i32, (next() * 2e5) as i32, (next() * 2e5) as i32];
+            let (k, shift) = ((next() * 6.0) as u32, [0u32, 3, 6, 9][(next() * 4.0) as usize]);
+            let inv = 32.0 / f64::from(1u32 << shift);
+            let dropped = (next() * 3.0) as usize;
+            let mut ax = [0.0; 3];
+            ax[dropped] = 1.0;
+            // a position whose lattice coordinate on one axis is a whole number (the remainder and the fraction 0), approached from both sides
+            let axis = (dropped + 1 + (next() * 2.0) as usize) % 3;
+            let n = (next() * 6.0).floor() - 3.0;
+            let at = |d: f64| {
+                let mut local = [0.37, 0.61, 0.83];
+                local[axis] = (n + d) / inv;
+                octave(
+                    [(cell[0] >> shift) << shift, (cell[1] >> shift) << shift, (cell[2] >> shift) << shift],
+                    [0.0; 3],
+                    local,
+                    0.0,
+                    shift,
+                    k,
+                    ax,
+                )
+            };
+            let (below, above) = (at(-1e-9), at(1e-9));
+            // the neighbours' corners differ, so a jump would be of the order of the corner values
+            assert!(
+                (below[3] - above[3]).abs() < 1e-6,
+                "the value jumps by {} across a cell edge (axis {axis}, shift {shift}, k {k})",
+                (below[3] - above[3]).abs()
+            );
         }
     }
 
