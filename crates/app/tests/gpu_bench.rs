@@ -195,3 +195,129 @@ view = "material"
         patch.len()
     );
 }
+
+/// The seam statistic of SPIKE-157 (`seam_levels.py`) in Rust: over every row and column triple of pixels `p, a, b, q` along a line, the jump `max |a - b|` over the channels minus the mean of the two same-side jumps `|a - p|`
+/// and `|q - b|`; a boundary pair has the level of `a` different from `b`'s with `p` on `a`'s level and `q` on `b`'s, an interior pair has the same level on all four. Pixels the mask does not colour as a level (sky,
+/// the pose label) are left out. Each pair is kept with its axis (0 down a column, 1 along a row) and the image row of its first pixel, so that a boundary pair can be compared with the interior pairs at the same distance from the eye
+/// (the far ground's pixels see relief finer than a pixel and their pairs jump more than the near ground's).
+struct Seams {
+    /// `(level pair, axis, row, jump)` of the boundary pairs.
+    boundary: Vec<((i32, i32), usize, usize, f64)>,
+    /// `interior[axis][row]` holds the jumps of the interior pairs of that axis at that row.
+    interior: [Vec<Vec<f64>>; 2],
+}
+
+fn seam_statistic(lit: &[Vec<u8>], mask: &[Vec<u8>], w: usize, h: usize) -> Seams {
+    use planet_frame::terrain::level_color;
+    let table: std::collections::BTreeMap<[u8; 3], i32> =
+        (0..26u8).map(|l| (level_color(l)[..3].try_into().unwrap(), i32::from(l))).collect();
+    let level: Vec<i32> = mask.iter().map(|px| table.get(&px[..3]).copied().unwrap_or(-1)).collect();
+    let jump = |i: usize, j: usize| (0..3).map(|k| (f64::from(lit[i][k]) - f64::from(lit[j][k])).abs()).fold(0.0, f64::max);
+    let mut seams = Seams { boundary: Vec::new(), interior: [vec![Vec::new(); h], vec![Vec::new(); h]] };
+    for axis in 0..2usize {
+        // axis 0: the pairs run down a column (the step is one row, `w` entries), axis 1: along a row
+        let (lines, len, line_stride, step) = if axis == 0 { (w, h, 1usize, w) } else { (h, w, w, 1usize) };
+        for line in 0..lines {
+            for t in 1..len.saturating_sub(2) {
+                let at = |s: usize| line * line_stride + s * step;
+                let (p, a, b, q) = (at(t - 1), at(t), at(t + 1), at(t + 2));
+                let (lp, la, lb, lq) = (level[p], level[a], level[b], level[q]);
+                if la < 0 || lb < 0 || lp != la || lq != lb {
+                    continue;
+                }
+                let seam = jump(a, b) - 0.5 * (jump(a, p) + jump(q, b));
+                let row = if axis == 0 { t } else { line };
+                if la != lb {
+                    seams.boundary.push(((la.min(lb), la.max(lb)), axis, row, seam));
+                } else {
+                    seams.interior[axis][row].push(seam);
+                }
+            }
+        }
+    }
+    seams
+}
+
+// spec: REND-078, TEST-219
+#[test]
+fn the_boundary_pixel_pairs_of_the_rough_poses_are_no_worse_than_the_interior_ones_at_the_same_rows_where_the_fine_side_is_resolved() {
+    // Declared before the numbers (REND-078, bound C; the control and the bars come from the measurement of the baseline in the log of this change): a boundary pair is compared with the interior pairs of the same axis at the same distance from the
+    // eye, the rows within 8 of its own, because the far ground jumps more than the near ground. At 960 x 540 the baseline (the own normals only) shows over 2/255 at 7.9 and 11.5 points more than that control at the level
+    // pairs 13-14 and 14-15 (SPIKE-157: 20 to 39 % of the boundary pairs, 5 to 8 % of the interior ones); the bar is at most 3 points more at every pair whose finer level is 14 or more, and 12 points at the coarser pairs, where
+    // the morph band (8 % of the distance) is narrower than a pixel's footprint on the grazing ground, so a pixel's fragment is mixed with its own tile's normal (measured: 7.5 and 5.4 points more with the fix, 10.4 and 8.0 without).
+    const POSES_ROUGH: &str = r#"
+level_mask = true
+
+[[pose]]
+feature = "lod-step-rough"
+name = "rough-mid"
+altitude_m = 1500.0
+back_m = 9000.0
+heading_deg = 0.0
+pitch_deg = 8.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "lighting"
+"#;
+    let (dir, file) = (tmp("rough-out"), tmp("rough-poses.toml"));
+    std::fs::write(&file, POSES_ROUGH).unwrap();
+    call(&dir, &file, &["--size", "960x540"]).expect("the bench draws the rough pose");
+    let (w, h) = (960usize, 540usize);
+    let seams = seam_statistic(&pixels(&dir.join("rough-mid.png")), &pixels(&dir.join("rough-mid-levels.png")), w, h);
+    let over = |v: &[f64]| v.iter().filter(|s| **s > 2.0).count() as f64 / v.len().max(1) as f64;
+    let mut pairs: std::collections::BTreeMap<(i32, i32), Vec<(usize, usize, f64)>> = std::collections::BTreeMap::new();
+    for (pair, axis, row, jump) in &seams.boundary {
+        pairs.entry(*pair).or_default().push((*axis, *row, *jump));
+    }
+    let mut judged = 0;
+    let mut fine_judged = 0;
+    for (pair, v) in &pairs {
+        if v.len() < 30 {
+            continue;
+        }
+        judged += 1;
+        let share = v.iter().filter(|(_, _, s)| *s > 2.0).count() as f64 / v.len() as f64;
+        // the control of each boundary pair: the interior pairs of its axis within 8 rows, their share over 2/255, averaged over the boundary pairs
+        let mut control = Vec::new();
+        for (axis, row, _) in v {
+            let near: Vec<f64> =
+                (row.saturating_sub(8)..(*row + 9).min(h)).flat_map(|r| seams.interior[*axis][r].iter().copied()).collect();
+            if near.len() >= 20 {
+                control.push(over(&near));
+            }
+        }
+        assert!(
+            control.len() * 2 >= v.len(),
+            "levels {}-{}: most boundary pairs have no interior pairs to be compared with",
+            pair.0,
+            pair.1
+        );
+        let floor = control.iter().sum::<f64>() / control.len() as f64;
+        let (bar, kind) = if pair.1 >= 14 { (0.03, "resolved") } else { (0.12, "coarse") };
+        fine_judged += usize::from(pair.1 >= 14);
+        eprintln!(
+            "levels {}-{} ({kind}): {} boundary pairs, {:.1} % over 2/255, the interior at the same rows {:.1} % (bar +{:.0} points)",
+            pair.0,
+            pair.1,
+            v.len(),
+            100.0 * share,
+            100.0 * floor,
+            100.0 * bar
+        );
+        assert!(
+            share <= floor + bar,
+            "levels {}-{}: {:.1} % of {} boundary pairs over 2/255, the interior's {:.1} % at the same rows plus {:.0} points is the bound",
+            pair.0,
+            pair.1,
+            100.0 * share,
+            v.len(),
+            100.0 * floor,
+            100.0 * bar
+        );
+    }
+    assert!(
+        judged >= 2 && fine_judged >= 1,
+        "the rough pose has too few judged level pairs: {judged} of them, {fine_judged} resolved: {:?}",
+        pairs.iter().map(|(k, v)| (k, v.len())).collect::<Vec<_>>()
+    );
+}
