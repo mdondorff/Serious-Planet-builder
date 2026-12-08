@@ -1,0 +1,160 @@
+diff --git a/crates/app/src/materialbench.rs b/crates/app/src/materialbench.rs
+index 3b1540809..20692453b 100644
+--- a/crates/app/src/materialbench.rs
++++ b/crates/app/src/materialbench.rs
+@@ -19,6 +19,13 @@ use planet_render::GpuContext;
+ use std::io::Write;
+ use std::sync::Arc;
+ 
++/// SPIKE E3 (not product code): `PLANET_SPIKE_ROUGH=1` adds roughness to the ramp.
++fn spike_rough() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("PLANET_SPIKE_ROUGH").is_some())
++}
++const SPIKE_ROUGH_MAX_M: f64 = 52.0;
++
+ /// Whether `--scene NAME` names the material bench.
+ pub fn is_bench_scene(name: &str) -> bool {
+     name == "material-bench"
+@@ -106,6 +113,17 @@ impl MaterialBench {
+         let across = 1.0 - smoothstep(RAMP_WIDTH_M * 0.5, RAMP_WIDTH_M, e.abs());
+         let near = 1.0 - smoothstep(RAMP_FADE_START_M, RAMP_FADE_END_M, (d - ramp).length() * r);
+         h += RAMP_HEIGHT_M * smoothstep(-RAMP_LENGTH_M * 0.5, RAMP_LENGTH_M * 0.5, s) * across * near;
++        if spike_rough() {
++            // SPIKE E3: directional waves from 2 km to 16 m, amplitude 1.2 % of the wavelength (a constant slope per octave): terrain with roughness at every level's scale.
++            let mut r = 0.0;
++            for k in 0..8 {
++                let lambda = 2000.0 / f64::from(1u32 << k);
++                let th = 0.7 + 1.3 * f64::from(k);
++                let ph = 0.9 * f64::from(k * k) + 0.3;
++                r += 0.012 * lambda * libm::sin(std::f64::consts::TAU * (s * libm::cos(th) + e * libm::sin(th)) / lambda + ph);
++            }
++            h += r * across * near;
++        }
+         h
+     }
+ 
+@@ -144,7 +162,8 @@ impl MaterialBench {
+         hi += RAMP_HEIGHT_M * rise(s + reach) * across((e.abs() - reach).max(0.0)) * near((dr - reach).max(0.0));
+         lo += RAMP_HEIGHT_M * rise(s - reach) * across(e.abs() + reach) * near(dr + reach);
+         // A rounding margin: the terms are summed in another order and from other operands than `height_m`.
+-        (lo - 1e-6, hi + 1e-6)
++        let extra = if spike_rough() { SPIKE_ROUGH_MAX_M } else { 0.0 };
++        (lo - 1e-6 - extra, hi + 1e-6 + extra)
+     }
+ 
+     /// The unit tangents (north, east) at `at`.
+@@ -195,7 +214,7 @@ impl HeightField for MaterialBench {
+         VERSION
+     }
+     fn max_abs_height_m(&self) -> f64 {
+-        BASE_M + PAD_HEIGHT_M + CONE_HEIGHT_M + EDGE_HEIGHT_M + RAMP_HEIGHT_M
++        BASE_M + PAD_HEIGHT_M + CONE_HEIGHT_M + EDGE_HEIGHT_M + RAMP_HEIGHT_M + if spike_rough() { SPIKE_ROUGH_MAX_M } else { 0.0 }
+     }
+     fn height_bounds(&self, centre: Vec3, angular_radius: f64) -> (f64, f64) {
+         self.bounds_m(centre, angular_radius)
+@@ -357,6 +376,14 @@ pub fn run_material_bench(o: &Options, ctx: &GpuContext, out: &mut dyn Write) ->
+                 r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
+             }
+         }
++        if std::env::var_os("PLANET_SPIKE_MASK").is_some() {
++            // SPIKE E3: the same plan on the debug path with the level colours: the mask of the level boundaries.
++            r.render(ctx, &plan, false).map_err(|e| e.to_string())?;
++            let mask = r.read_color(ctx);
++            mask.write_png(&dir.join(format!("{}-levels.png", pose.name))).map_err(|e| format!("writing the mask: {e}"))?;
++            // draw the lit frame again so the read below is the lit one
++            r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
++        }
+         let mut shot = r.read_color(ctx);
+         planet_render::annotate::annotate_with_note(
+             &mut shot,
+diff --git a/crates/generators/src/compact.rs b/crates/generators/src/compact.rs
+index 834559297..d2005dea7 100644
+--- a/crates/generators/src/compact.rs
++++ b/crates/generators/src/compact.rs
+@@ -430,9 +430,38 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
+     let mut hr = vec![0f64; count];
+     let lattice_normals = crate::normals::lattice_normals(id, cells, radius_m, &dirs[1..], &all[1..]);
+     let mut normals = vec![0u32; count];
++    // SPIKE E3 (not product code): PLANET_SPIKE_FIXED_NORMAL_M=<m> takes the normals from heights at a fixed physical stencil of that many metres, whatever the tile's level.
++    let fixed = std::env::var("PLANET_SPIKE_FIXED_NORMAL_M").ok().and_then(|v| v.parse::<f64>().ok());
++    let fixed_normals: Option<Vec<Vec3>> = fixed.map(|m| {
++        let pts = &dirs[1..];
++        let mut probe: Vec<Vec3> = Vec::with_capacity(4 * count);
++        for d in pts.iter().take(count) {
++            let east = Vec3::new(-d.y, d.x, 0.0);
++            let east = if east.length() > 1e-9 { east.normalized() } else { Vec3::new(0.0, 1.0, 0.0) };
++            let north = d.cross(east).normalized();
++            let a = m / radius_m;
++            for (v, sgn) in [(east, 1.0), (east, -1.0), (north, 1.0), (north, -1.0)] {
++                probe.push((*d * libm::cos(a) + v * (sgn * libm::sin(a))).normalized());
++            }
++        }
++        let hs = field.heights(&probe);
++        (0..count)
++            .map(|k| {
++                let d = pts[k];
++                let q = |i: usize| probe[4 * k + i] * (radius_m + hs[4 * k + i]);
++                let n = (q(0) - q(1)).cross(q(2) - q(3)).normalized();
++                if n.dot(d) < 0.0 {
++                    -n
++                } else {
++                    n
++                }
++            })
++            .collect()
++    });
+     for k in 0..count {
+         hr[k] = all[1 + k] - h_origin;
+-        normals[k] = pack_normal(oct_encode(lattice_normals[k]));
++        let n = fixed_normals.as_ref().map_or(lattice_normals[k], |f| f[k]);
++        normals[k] = pack_normal(oct_encode(n));
+     }
+     let lo = hr.iter().copied().fold(f64::INFINITY, f64::min);
+     let hi = hr.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+diff --git a/crates/render/src/atmosphere.rs b/crates/render/src/atmosphere.rs
+index 2dc24a6fd..fb3151a01 100644
+--- a/crates/render/src/atmosphere.rs
++++ b/crates/render/src/atmosphere.rs
+@@ -901,7 +901,7 @@ fn fs_lit_atmo_view(in: VsOut) -> LitOut {
+ 
+ /// The text appended to the compact terrain shader for the frames that have an atmosphere.
+ pub fn terrain_atmosphere_source() -> String {
+-    format!("{TERRAIN}{DECLS}{LIGHTING}{TERRAIN_MAIN}")
++    crate::compact::spike_geo(format!("{TERRAIN}{DECLS}{LIGHTING}{TERRAIN_MAIN}"))
+ }
+ 
+ /// What the water shader adds to the terrain's atmosphere declarations: the ray-march helpers (the sky-view coordinates) in the
+diff --git a/crates/render/src/compact.rs b/crates/render/src/compact.rs
+index 999eb7c8f..3522aff36 100644
+--- a/crates/render/src/compact.rs
++++ b/crates/render/src/compact.rs
+@@ -24,7 +24,27 @@ pub fn compact_terrain_shader(cells: u32) -> String {
+     let (head, tail) = (SHADER_HEAD, SHADER_TAIL);
+     assert!(head.contains("@group(0) @binding(1) var<storage, read> nodes: array<Node>;"), "product node binding changed");
+     let access = slot_access_wgsl(cells);
+-    format!("{head}{access}{PREVIEW_STAMPS}{COMPACT_VERTEX}{tail}")
++    spike_geo(format!("{head}{access}{PREVIEW_STAMPS}{COMPACT_VERTEX}{tail}"))
++}
++
++/// SPIKE E3 (not product code): `PLANET_SPIKE_GEO_NORMAL=1` shades with the normal of the surface's screen-space derivative (continuous across a morphed level boundary) in place of the stored texel normals.
++pub fn spike_geo(s: String) -> String {
++    if std::env::var_os("PLANET_SPIKE_GEO_NORMAL").is_none() {
++        return s;
++    }
++    let mut s = s.replace("ground_detail(in.node_index, in.local, tile_normal(in),", "ground_detail(in.node_index, in.local, geo_normal(in),");
++    if s.contains("fn fs_lit_view") && !s.contains("fn geo_normal") {
++        s.push_str(
++            "
++fn geo_normal(in: VsOut) -> vec3<f32> {
++    let up = up_at(nodes[in.node_index].up, in.local);
++    let n = normalize(cross(dpdx(in.local), dpdy(in.local)));
++    return select(-n, n, dot(n, up) > 0.0);
++}
++",
++        );
++    }
++    s
+ }
+ 
+ /// The slot reader (block binding, header, texels, the biquadratic base) for tiles of `cells`: shared by the vertex stage and the clipmap

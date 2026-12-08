@@ -1,0 +1,73 @@
+== C-default-nodetail  near-lighting
+  levels 12-13 (spacing      76 m)  n= 1240  median   1.0  p90   9.0  over2  39.4%
+  levels 13-14 (spacing      38 m)  n= 1404  median   0.5  p90   7.0  over2  32.1%
+  levels 14-15 (spacing      19 m)  n= 1470  median   0.0  p90   5.5  over2  28.3%
+  levels 15-16 (spacing      10 m)  n= 1547  median   0.5  p90   3.5  over2  20.0%
+  levels 16-17 (spacing       5 m)  n= 1035  median   0.0  p90   1.0  over2   0.1%
+== D-fixed25-nodetail  near-lighting
+  levels 12-13 (spacing      76 m)  n= 1240  median   0.5  p90   9.5  over2  38.5%
+  levels 13-14 (spacing      38 m)  n= 1404  median   0.5  p90   6.9  over2  29.3%
+  levels 14-15 (spacing      19 m)  n= 1470  median   0.0  p90   2.5  over2  11.6%
+  levels 15-16 (spacing      10 m)  n= 1547  median   0.0  p90   1.0  over2   0.1%
+  levels 16-17 (spacing       5 m)  n= 1035  median   0.0  p90   1.0  over2   0.0%
+== G-fixed100-nodetail  near-lighting
+  levels 12-13 (spacing      76 m)  n= 1240  median   1.5  p90   8.0  over2  42.3%
+  levels 13-14 (spacing      38 m)  n= 1404  median   0.0  p90   4.0  over2  17.9%
+  levels 14-15 (spacing      19 m)  n= 1470  median   0.0  p90   1.0  over2   1.8%
+  levels 15-16 (spacing      10 m)  n= 1547  median   0.0  p90   0.5  over2   0.0%
+  levels 16-17 (spacing       5 m)  n= 1035  median   0.0  p90   1.0  over2   0.0%
+== G-fixed200-nodetail  near-lighting
+  levels 12-13 (spacing      76 m)  n= 1240  median   1.5  p90   7.0  over2  39.4%
+  levels 13-14 (spacing      38 m)  n= 1404  median   0.0  p90   3.0  over2  12.6%
+  levels 14-15 (spacing      19 m)  n= 1470  median   0.0  p90   1.0  over2   2.0%
+  levels 15-16 (spacing      10 m)  n= 1547  median   0.0  p90   1.0  over2   0.0%
+  levels 16-17 (spacing       5 m)  n= 1035  median   0.0  p90   0.0  over2   0.0%
+== G-fixed400-nodetail  near-lighting
+  levels 12-13 (spacing      76 m)  n= 1240  median   1.0  p90   4.0  over2  24.6%
+  levels 13-14 (spacing      38 m)  n= 1404  median   0.0  p90   2.0  over2   8.1%
+  levels 14-15 (spacing      19 m)  n= 1470  median   0.0  p90   1.0  over2   0.0%
+  levels 15-16 (spacing      10 m)  n= 1547  median   0.0  p90   1.0  over2   0.0%
+  levels 16-17 (spacing       5 m)  n= 1035  median   0.0  p90   0.0  over2   0.0%
+== C-default-nodetail  mid-lighting
+  levels 11-12 (spacing     153 m)  n= 1341  median   0.5  p90   6.5  over2  34.1%
+  levels 12-13 (spacing      76 m)  n= 1439  median   0.0  p90   4.5  over2  23.0%
+  levels 13-14 (spacing      38 m)  n= 1560  median   0.0  p90   3.0  over2  15.5%
+  levels 14-15 (spacing      19 m)  n= 1077  median   1.0  p90   3.5  over2  23.9%
+== D-fixed25-nodetail  mid-lighting
+  levels 11-12 (spacing     153 m)  n= 1341  median   0.0  p90   7.5  over2  32.2%
+  levels 12-13 (spacing      76 m)  n= 1439  median  -0.5  p90   4.0  over2  21.4%
+  levels 13-14 (spacing      38 m)  n= 1560  median   0.0  p90   2.0  over2   6.7%
+  levels 14-15 (spacing      19 m)  n= 1077  median   0.0  p90   1.0  over2   1.2%
+== G-fixed100-nodetail  mid-lighting
+  levels 11-12 (spacing     153 m)  n= 1341  median   0.5  p90   6.5  over2  32.1%
+  levels 12-13 (spacing      76 m)  n= 1439  median   0.0  p90   2.0  over2   6.2%
+  levels 13-14 (spacing      38 m)  n= 1560  median   0.0  p90   1.0  over2   0.2%
+  levels 14-15 (spacing      19 m)  n= 1077  median   0.0  p90   1.0  over2   1.1%
+== G-fixed200-nodetail  mid-lighting
+  levels 11-12 (spacing     153 m)  n= 1341  median   0.5  p90   5.5  over2  29.2%
+  levels 12-13 (spacing      76 m)  n= 1439  median   0.0  p90   1.5  over2   4.6%
+  levels 13-14 (spacing      38 m)  n= 1560  median   0.0  p90   0.5  over2   0.0%
+  levels 14-15 (spacing      19 m)  n= 1077  median   0.0  p90   1.0  over2   1.1%
+== G-fixed400-nodetail  mid-lighting
+  levels 11-12 (spacing     153 m)  n= 1341  median   0.5  p90   3.5  over2  18.3%
+  levels 12-13 (spacing      76 m)  n= 1439  median   0.0  p90   1.0  over2   1.6%
+  levels 13-14 (spacing      38 m)  n= 1560  median   0.0  p90   0.5  over2   0.0%
+  levels 14-15 (spacing      19 m)  n= 1077  median   0.0  p90   1.0  over2   1.1%
+== H-fixed800  near-lighting
+  levels 12-13 (spacing      76 m)  n= 1240  median   0.5  p90   2.5  over2  15.7%
+  levels 13-14 (spacing      38 m)  n= 1404  median   0.0  p90   1.0  over2   1.7%
+  levels 14-15 (spacing      19 m)  n= 1470  median   0.0  p90   1.0  over2   0.0%
+  levels 15-16 (spacing      10 m)  n= 1547  median   0.0  p90   0.5  over2   0.0%
+  levels 16-17 (spacing       5 m)  n= 1035  median   0.0  p90   0.0  over2   0.0%
+== H-fixed1600  near-lighting
+  levels 12-13 (spacing      76 m)  n= 1240  median   0.5  p90   1.0  over2   0.0%
+  levels 13-14 (spacing      38 m)  n= 1404  median   0.0  p90   1.0  over2   0.0%
+  levels 14-15 (spacing      19 m)  n= 1470  median   0.0  p90   0.5  over2   0.0%
+  levels 15-16 (spacing      10 m)  n= 1547  median   0.0  p90   0.0  over2   0.0%
+  levels 16-17 (spacing       5 m)  n= 1035  median   0.0  p90   0.0  over2   0.0%
+== H-fixed3200  near-lighting
+  levels 12-13 (spacing      76 m)  n= 1240  median   0.5  p90   1.0  over2   0.0%
+  levels 13-14 (spacing      38 m)  n= 1404  median   0.0  p90   1.0  over2   0.0%
+  levels 14-15 (spacing      19 m)  n= 1470  median   0.0  p90   0.0  over2   0.0%
+  levels 15-16 (spacing      10 m)  n= 1547  median   0.0  p90   0.0  over2   0.0%
+  levels 16-17 (spacing       5 m)  n= 1035  median   0.0  p90   0.0  over2   0.0%
