@@ -7,14 +7,19 @@
 //!   is exactly 0 where no material is on. No case is excluded: a product that underflows in f32 where the twin's does not is a fault of the shader, and the test reports it;
 //! - a driver or channel read: |GPU - twin| <= 1e-6 of the channel's full scale (soil 8 m, moisture and insolation 1, fill and erosion 64 m): a few f32 ulps of the decode, the squares and
 //!   the bilinear mixes; one step of a linear code (moisture, insolation) is 4e-3 of the full scale and one step of a square-root code (soil, fill, erosion) is (2c + 1) / 255^2, at least 1.5e-5 at code 0: a wrong code or a missed bit is over 15 times the bound. At a texel's centre the read is the decode of its code.
+//! - one octave of the ground detail (`gd_octave`, REND-076, against `look::detail::octave`): the value within 1e-4 and the gradient within 1e-3 of the twin, for tile-local offsets of at most 8 m and footprints
+//!   whose fade is not within 1e-4 of the skip threshold (the shader's position is an f32 sum of a remainder, a fraction and the offset scaled by 32 / 2^shift: at 8 m and shift 0 that is 256 cells, so the lattice
+//!   position is off by at most 1.5e-5 and the value, whose slope is at most 3 per lattice unit, by 4.6e-5; the gradient, whose slope is at most 6, by 9e-5); the hash is integer arithmetic and agrees exactly;
+//!   an octave past a footprint of 0.25 of its cell returns exactly 0.
 //!
 //! The functions are the shader's own: the terrain module is compiled with extra compute entries that call them (`planet_render::ground_probe`).
 
+use planet_frame::look::detail;
 use planet_frame::look::materials::{MaterialParams, INPUTS, MATERIALS};
 use planet_generators::drivers::{
     decode_depth, pack_channel_word, pack_driver_word, tile_drivers_at, unpack_channel_word, DriverParams, DRIVER_TEXELS,
 };
-use planet_render::ground_probe::{probe_material_weights, probe_tile_reads};
+use planet_render::ground_probe::{probe_detail_octave, probe_material_weights, probe_tile_reads, OctaveCase};
 use planet_render::{AdapterPolicy, GpuContext};
 
 const WEIGHT_BOUND: f64 = 1e-5;
@@ -249,4 +254,111 @@ fn the_driver_and_channel_reads_interpolate_like_the_twin_between_the_texels() {
     positions.extend([[0.0, 0.0], [1.0, 1.0], [0.0, 1.0], [1.0, 0.0], [0.5, 0.5], [0.125, 0.875], [1.0, 0.5], [0.999999, 0.999999]]);
     let got = probe_tile_reads(&ctx, &drivers, &channels, &positions);
     check_reads("random block", &drivers, &channels, &positions, &got);
+}
+
+const VALUE_BOUND: f64 = 1e-4;
+const GRADIENT_BOUND: f64 = 1e-3;
+
+/// The twin of one case over the same f32 words.
+fn octave_twin(c: &OctaveCase) -> [f64; 4] {
+    detail::octave(c.cell, c.frac.map(f64::from), c.local.map(f64::from), f64::from(c.foot), c.shift, c.k, c.ax.map(f64::from))
+}
+
+/// Whether the case's fade is within 1e-4 of the skip threshold (the domain of the header excludes it).
+fn near_the_threshold(c: &OctaveCase) -> bool {
+    let inv = 32.0 / f64::from(1u32 << c.shift);
+    let x = f64::from(c.foot) * inv * if c.k & 1 == 0 { core::f64::consts::SQRT_2 } else { 1.0 };
+    (x - 0.25).abs() < 1e-4
+}
+
+fn check_octaves(ctx: &GpuContext, label: &str, cases: &[OctaveCase]) {
+    let got = probe_detail_octave(ctx, cases);
+    let (mut worst_value, mut worst_gradient, mut nonzero) = (0f64, 0f64, 0);
+    for (c, g) in cases.iter().zip(&got) {
+        if near_the_threshold(c) {
+            continue;
+        }
+        let want = octave_twin(c);
+        if want == [0.0; 4] {
+            assert!(g.iter().all(|&v| v == 0.0), "{label}: an octave past its footprint threshold is not exactly 0: {g:?} for {c:?}");
+            continue;
+        }
+        nonzero += 1;
+        for i in 0..3 {
+            let delta = (f64::from(g[i]) - want[i]).abs();
+            worst_gradient = worst_gradient.max(delta);
+            assert!(
+                delta <= GRADIENT_BOUND,
+                "{label}: gradient {i} {} (GPU) vs {} (twin), delta {delta:e} over {GRADIENT_BOUND:e}; {c:?}",
+                g[i],
+                want[i]
+            );
+        }
+        let delta = (f64::from(g[3]) - want[3]).abs();
+        worst_value = worst_value.max(delta);
+        assert!(delta <= VALUE_BOUND, "{label}: value {} (GPU) vs {} (twin), delta {delta:e} over {VALUE_BOUND:e}; {c:?}", g[3], want[3]);
+    }
+    eprintln!("{label}: {} cases, {nonzero} not skipped, worst value delta {worst_value:e} (bound {VALUE_BOUND:e}), worst gradient delta {worst_gradient:e} (bound {GRADIENT_BOUND:e})", cases.len());
+    assert!(
+        nonzero * 2 >= cases.len(),
+        "{label}: only {nonzero} of {} cases are past the skip threshold's side: the case set says little",
+        cases.len()
+    );
+}
+
+// spec: REND-076, TEST-217
+#[test]
+fn one_octave_of_the_ground_detail_matches_its_f64_twin_within_its_declared_bound() {
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let mut next = rng(515);
+    let cases: Vec<OctaveCase> = (0..3000)
+        .map(|_| {
+            let shift = [0u32, 3, 6, 8, 9, 11][(next() * 6.0) as usize];
+            let cell_m = f64::from(1u32 << shift) / 32.0;
+            let hot = (next() * 3.0) as usize;
+            let mut ax = [0.0f32; 3];
+            if next() < 0.7 {
+                ax[hot] = 1.0;
+            } else {
+                let w = next() as f32;
+                ax[hot] = w;
+                ax[(hot + 1) % 3] = 1.0 - w;
+            }
+            OctaveCase {
+                cell: [(next() * 4e6 - 2e6) as i32, (next() * 4e6 - 2e6) as i32, (next() * 4e6 - 2e6) as i32],
+                frac: [next() as f32, next() as f32, next() as f32],
+                local: [(next() * 16.0 - 8.0) as f32, (next() * 16.0 - 8.0) as f32, (next() * 16.0 - 8.0) as f32],
+                ax,
+                // a footprint from nothing to 0.3 of the octave's cell
+                foot: (0.3 * cell_m * next()) as f32,
+                shift,
+                k: (next() * 6.0) as u32,
+            }
+        })
+        .collect();
+    check_octaves(&ctx, "random octaves", &cases);
+}
+
+// spec: REND-076, TEST-217
+#[test]
+fn the_octave_fades_with_the_footprint_like_the_twin_and_is_zero_beyond_it() {
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let mut cases = Vec::new();
+    for shift in [0u32, 6] {
+        for k in [0u32, 1] {
+            let cell_m = f64::from(1u32 << shift) / 32.0;
+            for i in 0..=300 {
+                cases.push(OctaveCase {
+                    cell: [123_456, -98_765, 4_321],
+                    frac: [0.31, 0.62, 0.93],
+                    local: [1.25, -2.5, 0.75],
+                    ax: [0.0, 1.0, 0.0],
+                    foot: (0.30 * cell_m * f64::from(i) / 300.0) as f32,
+                    shift,
+                    k,
+                });
+            }
+        }
+    }
+    check_octaves(&ctx, "footprint sweep", &cases);
 }

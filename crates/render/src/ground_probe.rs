@@ -11,11 +11,13 @@ use planet_generators::compact::{SLOT_CHANNEL_OFFSET, SLOT_DRIVER_OFFSET, SLOT_T
 const TEXELS: usize = 81;
 /// Byte offset of the material curve table in the globals (a drift of the layout is caught by the oracle itself: the weights would not match the twin; the module is not gated by a feature because the probes need the product crate's private shader text and cost nothing unless called) (view-projection, range, mode, extra, the albedo table and the detail vec4).
 const MATERIALS_OFFSET: usize = 96 + 16 + 16 * planet_frame::look::shading::ALBEDO_VEC4S + 16;
+/// f32 words of one probe record (five `vec4`).
+const RECORD: usize = 20;
 /// Inputs of one weights probe: `ia`, `ib` and `ic` of `material_weights` (the last as two lanes).
 pub const WEIGHT_INPUTS: usize = 10;
 
 const PROBE_SOURCE: &str = r#"
-struct WProbe { a: vec4<f32>, b: vec4<f32>, c: vec4<f32> };
+struct WProbe { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, e: vec4<f32> };
 struct TProbe { uv: vec4<f32> };
 @group(0) @binding(8) var<storage, read> w_probes: array<WProbe>;
 @group(0) @binding(9) var<storage, read_write> results: array<vec4<f32>>;
@@ -33,6 +35,14 @@ fn probe_in(uv: vec2<f32>) -> VsOut {
 }
 
 @compute @workgroup_size(1)
+fn probe_octave(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a the integer cell (as bits), b the fraction, c the tile-local offset, d the plane weights, e the footprint, the shift and the salt
+    let p = w_probes[id.x];
+    results[id.x * 2u] = gd_octave(bitcast<vec3<i32>>(p.a.xyz), p.b.xyz, p.c.xyz, p.e.x, u32(p.e.y), u32(p.e.z), p.d.xyz);
+    results[id.x * 2u + 1u] = vec4<f32>(0.0);
+}
+
+@compute @workgroup_size(1)
 fn probe_drivers(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = w_probes[id.x];
     let d = tile_drivers(probe_in(p.a.xy));
@@ -46,7 +56,7 @@ fn bytes_of(words: &[f32]) -> Vec<u8> {
     words.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-/// Dispatch the entry `entry` once per record of `records` (12 f32 each), over `globals` (the shader's Globals uniform) and the block `block` (one slot as words, the tile reference
+/// Dispatch the entry `entry` once per record of `records` (20 f32 each), over `globals` (the shader's Globals uniform) and the block `block` (one slot as words, the tile reference
 /// naming its first word), and read the two `vec4` results of each record.
 fn run(ctx: &GpuContext, entry: &str, globals: &[u8], block: &[u32], records: &[f32], count: usize) -> Vec<[[f32; 4]; 2]> {
     use wgpu::util::DeviceExt;
@@ -145,10 +155,11 @@ pub fn probe_material_weights(ctx: &GpuContext, table: &[f32], inputs: &[[f32; W
     assert_eq!(table.len(), planet_frame::look::materials::MATERIAL_VEC4S * 4, "the curve table is MATERIAL_VEC4S words");
     let mut globals = vec![0u8; GLOBALS_BYTES as usize];
     globals[MATERIALS_OFFSET..MATERIALS_OFFSET + table.len() * 4].copy_from_slice(&bytes_of(table));
-    let mut records: Vec<f32> = Vec::with_capacity(inputs.len() * 12);
+    let mut records: Vec<f32> = Vec::with_capacity(inputs.len() * RECORD);
     for i in inputs {
         // ia: slope cosine, height, temperature, precipitation; ib: surface type and the three driver slots; ic: fill and erosion depth.
         records.extend([i[0], i[1], i[2], i[3], i[4], i[5], i[6], i[7], i[8], i[9], 0.0, 0.0]);
+        records.resize(records.len() + RECORD - 12, 0.0);
     }
     run(ctx, "probe_weights", &globals, &[0u32; 4], &records, inputs.len())
         .into_iter()
@@ -166,13 +177,41 @@ pub fn probe_tile_reads(ctx: &GpuContext, drivers: &[u32; TEXELS], channels: &[u
     let (d0, c0) = ((SLOT_DRIVER_OFFSET / 4) as usize, (SLOT_CHANNEL_OFFSET / 4) as usize);
     block[d0..d0 + TEXELS].copy_from_slice(drivers);
     block[c0..c0 + TEXELS].copy_from_slice(channels);
-    let mut records: Vec<f32> = Vec::with_capacity(positions.len() * 12);
+    let mut records: Vec<f32> = Vec::with_capacity(positions.len() * RECORD);
     for p in positions {
         records.extend([p[0], p[1], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        records.resize(records.len() + RECORD - 12, 0.0);
     }
     let globals = vec![0u8; GLOBALS_BYTES as usize];
     run(ctx, "probe_drivers", &globals, &block, &records, positions.len())
         .into_iter()
         .map(|r| ([r[0][0], r[0][1], r[0][2]], [r[1][0], r[1][1]]))
         .collect()
+}
+
+/// One call of the shader's `gd_octave` (REND-076): the integer cell of the tile origin at 1/32 m, its fraction in cells, the tile-local offset in metres, the plane weights, the footprint in metres, the octave's shift and salt.
+#[derive(Clone, Copy, Debug)]
+pub struct OctaveCase {
+    pub cell: [i32; 3],
+    pub frac: [f32; 3],
+    pub local: [f32; 3],
+    pub ax: [f32; 3],
+    pub foot: f32,
+    pub shift: u32,
+    pub k: u32,
+}
+
+/// Evaluate the terrain shader's `gd_octave` (the gradient in xyz and the value in w) for each case: the tier-B oracle of one octave of the ground detail, against `look::detail::octave`.
+pub fn probe_detail_octave(ctx: &GpuContext, cases: &[OctaveCase]) -> Vec<[f32; 4]> {
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for c in cases {
+        let bits = |v: i32| f32::from_bits(v as u32);
+        records.extend([bits(c.cell[0]), bits(c.cell[1]), bits(c.cell[2]), 0.0]);
+        records.extend([c.frac[0], c.frac[1], c.frac[2], 0.0]);
+        records.extend([c.local[0], c.local[1], c.local[2], 0.0]);
+        records.extend([c.ax[0], c.ax[1], c.ax[2], 0.0]);
+        records.extend([c.foot, c.shift as f32, c.k as f32, 0.0]);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    run(ctx, "probe_octave", &globals, &[0u32; 4], &records, cases.len()).into_iter().map(|r| r[0]).collect()
 }
