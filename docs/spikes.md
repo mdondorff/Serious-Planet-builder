@@ -10,7 +10,7 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | Id | Title | Status | Results |
 |---|---|---|---|
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
-| SPIKE-156 | Ground inputs at fixed scales: the shift of a snowline and a lapse edge per level pair, and the bleed of the kind 21 channels (S-GroundTex-1 E4, spikes lane) | open 2026-12-07 | `spikes/ground-inputs/results/results.md` |
+| SPIKE-156 | Ground inputs at fixed scales: the shift of a snowline and a lapse edge per level pair, and the bleed of the kind 21 channels (S-GroundTex-1 E4, spikes lane) | closed 2026-12-08: climate iso-line shift 434 m to 1.4 km per level pair above the 610 m node (bench climate a 9.8 km staircase), bilinear edge 0.80 cells, deposit and fill fixed-scale only from level 14, three read options for D3 | `spikes/ground-inputs/results/results.md` |
 | SPIKE-157 | LOD seam, shader side: which input of the ground shading jumps at a level boundary (S-GroundTex-1 E3, explorer) | done 2026-12-08: the stored texel normals (each tile's own stencil); fix stage named, not built | `spikes/lod-seam-shader/results/results.md` |
 
 Every exploration gets a `SPIKE-NN` entry.
