@@ -2,7 +2,7 @@
 //! 659 m regional cells) at 9 x 9 points a tile edge / 8 apart and the fragment stage reads it bilinearly (`tile_drivers`, `tile_channels`); this compares that with the plane's own bilinear read (`read_over`) at the same point,
 //! over a window round the region's centre, per level. A level whose texel is under the plane's cell reads the plane's own interpolant exactly in the tile's cells (the error is 0 for a linear plane and the kinks of the plane
 //! otherwise); above it the block decimates the plane.
-//! `cargo run --release -p planet --example ground_decimate -- COMMIT_DIR [--seed 14] [--half 256] [--levels 8..16] [--points 20000] [--threads 8]`.
+//! `cargo run --release -p planet --example ground_decimate -- COMMIT_DIR [--seed 14] [--half 256] [--levels 8..16] [--points 20000] [--grid 8|16|32] [--threads 8]`.
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,7 +27,7 @@ fn pct(v: &mut [f64], p: f64) -> f64 {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let commit_dir = PathBuf::from(&a[0]);
-    let (mut seed, mut threads, mut half, mut lo, mut hi, mut points) = (14u64, 8usize, 256usize, 8u8, 16u8, 20000usize);
+    let (mut seed, mut threads, mut half, mut lo, mut hi, mut points, mut grid) = (14u64, 8usize, 256usize, 8u8, 16u8, 20000usize, 8usize);
     let mut it = a[1..].iter();
     while let Some(k) = it.next() {
         let v = it.next().expect("a value");
@@ -36,6 +36,7 @@ fn main() {
             "--threads" => threads = v.parse().unwrap(),
             "--half" => half = v.parse().unwrap(),
             "--points" => points = v.parse().unwrap(),
+            "--grid" => grid = v.parse().unwrap(),
             "--levels" => {
                 let (l, h) = v.split_once("..").unwrap();
                 (lo, hi) = (l.parse().unwrap(), h.parse().unwrap());
@@ -96,10 +97,10 @@ fn main() {
                 });
             }
             let blocks: Vec<Option<Vec<f64>>> = planet_core::par::map(&threads, ids.len(), &|k| {
-                let mut v = Vec::with_capacity(81);
-                for b in 0..9u32 {
-                    for a in 0..9u32 {
-                        match read_over(&[&ch], ids[k].sample_direction(&TangentWarp, 8, a, b), plane).unwrap_or(None) {
+                let mut v = Vec::with_capacity((grid + 1) * (grid + 1));
+                for b in 0..=(grid as u32) {
+                    for a in 0..=(grid as u32) {
+                        match read_over(&[&ch], ids[k].sample_direction(&TangentWarp, grid as u32, a, b), plane).unwrap_or(None) {
                             Some(x) => v.push(x),
                             None => return None,
                         }
@@ -110,15 +111,15 @@ fn main() {
             let mut errs: Vec<f64> = Vec::new();
             for (k, (id, u, v)) in place.iter().enumerate() {
                 let (Some(t), Some(b)) = (truth[k], blocks[index[id]].as_ref()) else { continue };
-                let (x, y) = (u * 8.0, v * 8.0);
-                let (i, j) = ((x as usize).min(7), (y as usize).min(7));
+                let (x, y) = (u * grid as f64, v * grid as f64);
+                let (i, j) = ((x as usize).min(grid - 1), (y as usize).min(grid - 1));
                 let (wx, wy) = (x - i as f64, y - j as f64);
-                let at = |a: usize, c: usize| b[c * 9 + a];
+                let at = |a: usize, c: usize| b[c * (grid + 1) + a];
                 let val = (at(i, j) * (1.0 - wx) + at(i + 1, j) * wx) * (1.0 - wy) + (at(i, j + 1) * (1.0 - wx) + at(i + 1, j + 1) * wx) * wy;
                 errs.push((val - t).abs());
             }
             // the tile edge in local cells: face edge n cells over 2^lv tiles
-            let texel_cells = n as f64 / (1u64 << lv) as f64 / 8.0;
+            let texel_cells = n as f64 / (1u64 << lv) as f64 / grid as f64;
             let over = errs.iter().filter(|&&e| e > 0.5 * spread).count() as f64 / errs.len().max(1) as f64;
             println!(
                 "{name},{lv},{texel_cells:.1},{},{:.3},{:.3},{:.3},{:.4}",
