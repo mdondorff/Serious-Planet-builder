@@ -1,0 +1,15 @@
+$ target/release/examples/ground_bleed.exe C:/DEV/SeriousPlanetData/worlds/s9-bench-c1/regions/alpine
+C:/DEV/SeriousPlanetData/worlds/s9-bench-c1/regions/alpine: face 1 cells 98304 tile 768; window centre local cell (68352, 6912), half 256; local cell 82.4 m
+plane,cell_m,nodes,strong_edges,step_p50,form,width_cells_p50,width_cells_p95,width_m_p50,width_m_p95,overshoot_p50,overshoot_p95,overshoot_max
+area,659,4096,72,67.00,bilinear,0.80,0.80,527,527,0.000,0.000,0.000
+area,659,4096,72,67.00,bspline,1.37,1.63,901,1072,0.000,0.000,0.000
+area,659,4096,72,67.00,catmull-rom,0.66,0.71,434,469,0.000,0.000,0.001
+moisture,659,4096,318,2.00,bilinear,0.80,0.80,527,528,0.000,0.000,0.000
+moisture,659,4096,318,2.00,bspline,0.95,0.95,630,630,0.000,0.000,0.000
+moisture,659,4096,318,2.00,catmull-rom,0.76,0.78,500,514,0.000,0.000,0.000
+deposit,82,262144,1434,38.60,bilinear,0.80,0.80,66,66,0.000,0.000,0.000
+deposit,82,262144,1434,38.60,bspline,1.20,1.47,99,121,0.000,0.000,0.393
+deposit,82,262144,1434,38.60,catmull-rom,0.67,0.74,55,61,0.000,0.003,0.059
+fill,82,262144,778,47.25,bilinear,0.80,0.80,66,66,0.000,0.000,0.000
+fill,82,262144,778,47.25,bspline,1.18,1.69,97,139,0.000,0.000,0.087
+fill,82,262144,778,47.25,catmull-rom,0.71,0.77,59,63,0.000,0.000,0.021
