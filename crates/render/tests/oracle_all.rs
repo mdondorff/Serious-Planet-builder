@@ -1,3 +1,5 @@
+#[path = "oracle_atlas.rs"]
+mod oracle_atlas;
 #[path = "oracle_atmosphere.rs"]
 mod oracle_atmosphere;
 #[path = "oracle_climate.rs"]

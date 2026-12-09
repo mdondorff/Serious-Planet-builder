@@ -831,6 +831,7 @@ pub fn lit_warm_plan(camera: crate::camera::Camera, size: (u32, u32), cells: u32
         lit: Some(lit),
         water: None,
         rivers: None,
+        channel_atlas: None,
     }
 }
 
@@ -902,6 +903,12 @@ pub const SMOKE_MIN_LIT_FRAMES: u64 = 16;
 /// atmosphere on every lit frame when it was wanted, the debug path drawn and presented too (the key switch worked), an exposure
 /// reading taken, and the renderer's own counters agreeing that the lit passes ran. An error names the count that fell short.
 pub fn smoke_verdict(c: &SmokeCounts, atmosphere_wanted: bool) -> Result<(), String> {
+    smoke_verdict_with(c, Some(atmosphere_wanted))
+}
+
+/// [`smoke_verdict`] with the atmosphere clauses skipped for `None`: a run whose look reload changed the atmosphere flag (LOOK-014) has
+/// lit frames both with and without it.
+pub fn smoke_verdict_with(c: &SmokeCounts, atmosphere_wanted: Option<bool>) -> Result<(), String> {
     let short = |what: &str, got: String, want: &str| Err(format!("smoke: {what}: {got}, wanted {want}"));
     if c.lit_frames < SMOKE_MIN_LIT_FRAMES {
         return short("lit frames drawn", c.lit_frames.to_string(), &format!("at least {SMOKE_MIN_LIT_FRAMES}"));
@@ -909,10 +916,10 @@ pub fn smoke_verdict(c: &SmokeCounts, atmosphere_wanted: bool) -> Result<(), Str
     if c.lit_presented == 0 {
         return short("lit frames presented", "0".into(), "at least 1");
     }
-    if atmosphere_wanted && c.atmosphere_frames != c.lit_frames {
+    if atmosphere_wanted == Some(true) && c.atmosphere_frames != c.lit_frames {
         return short("lit frames with the atmosphere", c.atmosphere_frames.to_string(), &format!("all {}", c.lit_frames));
     }
-    if !atmosphere_wanted && c.atmosphere_frames != 0 {
+    if atmosphere_wanted == Some(false) && c.atmosphere_frames != 0 {
         return short("lit frames with the atmosphere", c.atmosphere_frames.to_string(), "none");
     }
     if c.debug_frames == 0 || c.debug_presented == 0 {
@@ -931,7 +938,7 @@ pub fn smoke_verdict(c: &SmokeCounts, atmosphere_wanted: bool) -> Result<(), Str
     if c.editing_light_frames == 0 {
         return short("lit frames with the editing light", "0".into(), "at least 1 (the H key must switch it on)");
     }
-    if !c.renderer_ran_lit || (atmosphere_wanted && !c.renderer_ran_atmosphere) {
+    if !c.renderer_ran_lit || (atmosphere_wanted == Some(true) && !c.renderer_ran_atmosphere) {
         return Err(format!(
             "smoke: the renderer reports lit passes run: {}, atmosphere passes run: {} (wanted lit, and the atmosphere when asked)",
             c.renderer_ran_lit, c.renderer_ran_atmosphere

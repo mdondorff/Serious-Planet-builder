@@ -14,11 +14,9 @@ S-GroundTex-1 closed 2026-12-08 (`docs/archive/S-GroundTex-1/`). S-GroundTex-2 o
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | normal options (SPIKE-158) for D1 by 2026-12-10 | spikes |
-| E2 | LOD-stable normals after D1 | explorer |
-| E3 | climate at sea level (T0) | crusader |
-| E4 | fine-channel atlas after E3 | crusader |
-| E5 | look reload | explorer |
+| E1 | done: SPIKE-158 (#1935); D1 = 1b, 15 bit | spikes |
+| E2 | PR 1942 waits: control, /bless, ADR 0137 | explorer |
+| E3 | PR 1938; 10 orbit goldens wait for /bless | crusader |
 
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)

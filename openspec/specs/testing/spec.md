@@ -3339,3 +3339,75 @@ Detail:
 #### Scenario: The pictures
 - **WHEN** `cargo xtask test gpu` runs
 - **THEN** the views draw on both lit paths and no other view's picture changes
+
+### Requirement: TEST-222 The look reload is tested at tiers A and C
+Tier-A tests of the watcher and of the plans (`crates/app/src/lookload.rs`) SHALL cover LOOK-014's watching, reading, refusing and equality to a fresh start without a GPU. Tier-C tests SHALL draw a frame after a look change against a fresh start (`gpu_lit.rs`) and run the window with a scripted good and a scripted bad edit (`gpu_window.rs`). The 1,000 ms bound SHALL be asserted on the discrete GPU only.
+
+Verify: A, C
+Status: active
+Source: Lead 2026-12-08 (S-GroundTex-2 E5), owner 2026-12-07 (P1, P4), LOOK-014
+Detail:
+- tier A, a temporary directory and a clock given to the poll: 100 polls of an unchanged file read it 0 times and stat it 4 times in 1,000 ms of 10 ms frames;
+- tier A: a rewritten file (another length, or the same length with a later modification time) is read once and answers the new `LookSet`, which equals the `LookSet` that `lookload::load` makes of the same file;
+- tier A: a file that was absent and appears is loaded; a file that is removed keeps the look and answers nothing;
+- tier A: a bad file keeps the look and answers one message naming the path, the key and the value, not again for the same stamp; the next good edit is read;
+- tier A (Windows): a file held exclusively answers one read error, is read again at every poll, and loads once released;
+- tier A: `atmosphere_fit` answers none for an Earth radius and a reason for a body of 60 km;
+- tier A: for a look file with every table off its default, `viewer_lit_plan` of the reloaded look equals that of the fresh load for `reset = true` (the plan's `PartialEq`, every field), and the reloaded `LookSet` equals the fresh one;
+- tier C (`crates/render/tests/gpu_lit.rs`, software adapter): a renderer that drew a ground pose for four frames on look A and then draws it on look B with `reset = true` equals a fresh renderer drawing look B in the 8-bit picture, the scene colours and the exposure (difference 0), with and without the atmosphere; without the reset the pictures differ;
+- tier C (`crates/app/tests/gpu_window.rs`): a smoke run with `PLANET_SMOKE_LOOK_EDIT` set to a good edit prints `look reloads: 1 (worst edit to frame <ms> ms)` and no refusal, and passes its verdict; on the discrete GPU the worst edit to frame is under 1,000 ms;
+- tier C: a smoke run with a bad edit prints `look refusals: 1` and no reload line, and passes its verdict;
+- not tested: that a reload leaves tiles, bake and store alone (LOOK-014 scope; the reload step takes no world; spec-guardian checks it), and a reload that changes the atmosphere flag in a window (the decision is `atmosphere_fit`, tested at tier A);
+- the goldens of every view are unchanged: no golden candidate.
+
+#### Scenario: The watcher
+- **WHEN** `cargo xtask test fast` runs
+- **THEN** the watcher and the plan equality hold
+
+#### Scenario: The window
+- **WHEN** `cargo xtask test gpu` and `cargo xtask test gpu --real` run
+- **THEN** the frame after a look change equals a fresh start on the software adapter, and the scripted edit is reloaded in the window (a bad one refused), under 1,000 ms on the discrete GPU
+
+### Requirement: TEST-221 The fine-channel atlas is tested against the plane's reader, the shader's twin and the handover bound
+The atlas of STRM-090, the box means of GEN-126 and the shader's reads SHALL be tested at tier A on the CPU, at tier B against the shader's own code and through the lit pass at tier C; the handover bound is measured on the real alpine commit by an example (Detail).
+
+Verify: A, B, C
+Status: active
+Source: Lead 2026-12-08 (S-GroundTex-2 E4, orders #217 and #222), STRM-090, GEN-126, REND-074, TEST-214, TEST-215, SPIKE-156 section 11
+Detail:
+- tier A (`cache`, `generators`): the image of a node's slot read at the centre of every cell equals the plane's value (`read_over` at the cell centre) within the half step of the code (deposit exactly for a stored cell), over a stored commit with cell detail, and the border cells are the neighbours' (clamped at the face edge); the quadrant texels are the parent's block texels (the means over the 8 x 8 points of the footprints through the block's codes); a node that does not fit a slot, or asks for a quadrant with no parent, is refused; the slots of a frame keep their tiles across frames, give the least recently drawn slot to a new tile, count the nodes that got none and build at most the frame's share; the code scales (`FILL_MAX_M` 256, `EROSION_MAX_M` 1,024) are asserted, a value above its scale clamps to code 255, and the slot word packs and unpacks every field;
+- tier A: at levels 10 and coarser the block's texel is the mean of the plane's values at 8 x 8 points over its footprint (a step splits the footprint by its share), the lattice point at finer levels and for a footprint that leaves the face (shared border texels bit for bit), and `CHANNEL_BLOCK_VERSION` 2 with `BOX_MAX_LEVEL` and `BOX_POINTS` is in the channel word (known answer re-recorded);
+- tier A: the quadrant of a node equals, within the atlas's half step, the block `compact_tile_field` builds for its parent over a field that reads the commit; a quadrant whose parent is above `BOX_MAX_LEVEL` is refused;
+- tier C (`gpu_channel_atlas`, software adapter): a plan with an atlas draws the soil, fill and erosion views from it, a slot written by one frame is read by the next without its texels, the next frame without an atlas part is the frame without one, and a malformed atlas part is a plan error naming the fault;
+- the handover on the real alpine commit (`C:/DEV/SeriousPlanetData`, not in CI) is measured by an example binary (`atlas_handover`) through the real forms: the 8 x 8 point block of level 10, the slot of the node built by `slot_of` (8-bit codes) and read by the shader's rule; the deposit's step at 10/11 through the node's block quadrant at the end of its band, the hard step (the fine read) beside it, and the 13/14 step, each as the plane's metres over the plane's p5-p95 spread and as the ground shading consumes them (clamped to the soil's 8 m and the depths' 64 m), p95 against 0.15; its numbers go into the PR and the sprint report;
+- tier B (compute entry `probe_atlas` of `ground_probe`, software adapter): the shader's atlas read at every code and at cell centres and between them, the quadrant read, and the blend at morph factors 0, 0.25, 0.5 and 1, against the f64 twin within 1e-5 of the full scales (REND-074: the f32 cell position of a node of up to 48 cells is exact to 4e-6 cells, and a neighbouring cell may differ by a full scale), the bounds declared in the test's header before the cases; a texel without a value makes the read absent only where it carries weight;
+- the form of the 10/11 handover is the parent's block quadrant (SPIKE-156 section 11 and the learning of the sprint report);
+
+#### Scenario: The atlas against the reader
+- **WHEN** the slot of a node is built from a stored commit and read at every cell centre
+- **THEN** each channel equals the reader's value within the half step of its code
+
+#### Scenario: The shader against the twin
+- **WHEN** the shader's atlas read and blend run from the compute entry at cell centres and between them
+- **THEN** every value is within 1e-5 of the full scale of the twin's
+
+### Requirement: TEST-223 The docs workflow's repository check is tested at tier A
+Tier-A tests in `xtask/src/repocheck.rs` SHALL read `.github/workflows/docs.yml` and `xtask/src/main.rs` and fail when the `docs` workflow lacks the repository check step of BUILD-089 or the step cannot run a test.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-09 (S-GroundTex-2 S2), BUILD-089, BUILD-005
+Detail:
+- `docs.yml` has, in the `spec-lint` job and after the `cargo xtask spec-lint` step, a step that runs `cargo test -p xtask repocheck::`; the message names the file and the missing command;
+- the filter's module exists (`mod repocheck;` in `xtask/src/main.rs`) and `xtask/src/repocheck.rs` holds at least 15 `#[test]` functions (a filter that matches nothing passes silently in cargo);
+- reproduced first at the cheapest tier: the step assertion fails on `main` before the step is added; the module assertion guards a property that holds today (17 tests) and is shown to fail by a floor above the count;
+- the step is found as a `run:` line (a commented-out copy does not count) whose value is quoted: a plain YAML scalar that ends in `::` is a mapping key, and GitHub refuses the file (a run with no jobs), which the first push of this change showed;
+- not tested: the `docs` workflow's run itself and the step's duration (both read once from the PR's `docs` check; the reproduction of a finished change that passes spec-lint and fails the repository check is the evidence).
+
+#### Scenario: The step is missing
+- **WHEN** `cargo xtask test fast` runs on a tree whose `docs.yml` has no repository check step after `spec-lint`
+- **THEN** the test fails naming `docs.yml` and the command
+
+#### Scenario: The module is gone
+- **WHEN** the module `repocheck` is renamed or holds fewer than 15 tests
+- **THEN** the test fails, because the step would pass without running a test

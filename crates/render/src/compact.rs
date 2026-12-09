@@ -25,7 +25,15 @@ pub fn compact_terrain_shader(cells: u32) -> String {
     let (head, tail) = (SHADER_HEAD, SHADER_TAIL);
     assert!(head.contains("@group(0) @binding(1) var<storage, read> nodes: array<Node>;"), "product node binding changed");
     let access = slot_access_wgsl(cells);
-    format!("{head}{access}{PREVIEW_STAMPS}{COMPACT_VERTEX}{tail}")
+    let vertex = COMPACT_VERTEX
+        .replace("{ATLAS_COLS}", &crate::terrain::atlas_grid().0.to_string())
+        .replace("{SLOT_W}", &planet_generators::channel_atlas::SLOT_W.to_string())
+        .replace("{SLOT_H}", &planet_generators::channel_atlas::SLOT_H.to_string())
+        .replace("{MIP_INTERVALS}", &planet_generators::channel_atlas::MIP_INTERVALS.to_string())
+        .replace("{FILL_MAX_M}", &format!("{:?}", planet_generators::channel_atlas::FILL_MAX_M as f32))
+        .replace("{DEPTH_CAP_M}", &format!("{:?}", planet_generators::drivers::DEPTH_MAX_M as f32))
+        .replace("{EROSION_MAX_M}", &format!("{:?}", planet_generators::channel_atlas::EROSION_MAX_M as f32));
+    format!("{head}{access}{PREVIEW_STAMPS}{vertex}{tail}")
 }
 
 /// The slot reader (block binding, header, texels, the biquadratic base) for tiles of `cells`: shared by the vertex stage and the clipmap
@@ -234,6 +242,15 @@ fn preview_bump(p_rel: vec3<f32>, up: vec3<f32>, h0: f32, k0: u32) -> Bump {
 "#;
 
 const COMPACT_VERTEX: &str = r#"@group(1) @binding(0) var<storage, read> tile_refs: array<vec4<u32>>;
+// The fine-channel atlas (STRM-090, binding 7 of the terrain group): slots of SLOT_W by SLOT_H texels in ATLAS_COLS columns, read with `textureLoad`. Lane y of a node's tile reference is its slot word.
+@group(0) @binding(7) var atlas: texture_2d<f32>;
+const ATLAS_COLS: u32 = {ATLAS_COLS}u;
+const SLOT_W: i32 = {SLOT_W};
+const SLOT_H: i32 = {SLOT_H};
+const MIP_INTERVALS: u32 = {MIP_INTERVALS}u;
+const FILL_MAX_M: f32 = {FILL_MAX_M};
+const EROSION_MAX_M: f32 = {EROSION_MAX_M};
+const DEPTH_CAP_M: f32 = {DEPTH_CAP_M};
 // A lattice vertex placed with the preview's delta along its own radial up (the position and, in w, the height with the delta), so the
 // parent-grid target built from displaced neighbours is the displaced parent grid.
 fn preview_place(o_rel: vec3<f32>, nup: vec4<f32>, i: i32, j: i32, hr: f32, k0: u32) -> vec4<f32> {
@@ -497,7 +514,84 @@ fn tile_drivers(in: VsOut) -> vec3<f32> {
     let i00 = b * 9 + a;
     let d = mix(mix(driver_texel(base, i00), driver_texel(base, i00 + 1), wx), mix(driver_texel(base, i00 + 9), driver_texel(base, i00 + 10), wx), wy);
     let fade_w = 1.0;
-    return vec3<f32>(1.0 + fade_w * (d.x - 1.0), 0.5 + fade_w * (d.y - 0.5), d.w + fade_w * (d.z - d.w));
+    // A node with the plane's own cells (STRM-090) takes its deposit from the atlas, capped at the soil scale (8 m) like the block's soil code.
+    var soil = d.x;
+    let cells = atlas_cells(in);
+    if (cells.w > 0.5) {
+        soil = min(cells.x, 8.0);
+    }
+    return vec3<f32>(1.0 + fade_w * (soil - 1.0), 0.5 + fade_w * (d.y - 0.5), d.w + fade_w * (d.z - d.w));
+}
+
+// The fine-channel atlas (STRM-090). A texel is the plane's cell: R the deposit code (`round(12 sqrt(m))`), G the fill and B the erosion depth as sqrt codes over FILL_MAX_M and EROSION_MAX_M, A 255 where the cell has a value.
+fn atlas_decode(t: vec4<f32>) -> vec3<f32> {
+    let c = round(t.xyz * 255.0);
+    let f = c.y / 255.0;
+    let e = c.z / 255.0;
+    return vec3<f32>(c.x * c.x / 144.0, FILL_MAX_M * f * f, EROSION_MAX_M * e * e);
+}
+
+// The plane's own bilinear read of the slot `word` names at tile coordinates `uv`: cell `(i, j)` of the node is texel `(i + 1, j + 1)` of the slot, a cell centre at `(i + 0.5) / n`, four `textureLoad`s each decoded to metres and mixed in metres
+// (no hardware filter, so the sqrt codes are not mixed). The result is (deposit, fill, erosion depth) in metres and 1 in w when the texels that carry weight all hold a value, else 0.
+fn atlas_read(word: u32, uv: vec2<f32>) -> vec4<f32> {
+    let n = f32((word >> 16u) & 255u);
+    let slot = word & 0xffffu;
+    let origin = vec2<i32>(i32(slot % ATLAS_COLS) * SLOT_W, i32(slot / ATLAS_COLS) * SLOT_H);
+    let x = clamp(uv.x, 0.0, 1.0) * n - 0.5;
+    let y = clamp(uv.y, 0.0, 1.0) * n - 0.5;
+    let fx = floor(x);
+    let fy = floor(y);
+    let wx = x - fx;
+    let wy = y - fy;
+    let p = origin + vec2<i32>(i32(fx) + 1, i32(fy) + 1);
+    let t00 = textureLoad(atlas, p, 0);
+    let t10 = textureLoad(atlas, p + vec2<i32>(1, 0), 0);
+    let t01 = textureLoad(atlas, p + vec2<i32>(0, 1), 0);
+    let t11 = textureLoad(atlas, p + vec2<i32>(1, 1), 0);
+    // A texel without a value makes the read absent only if it carries weight (the plane's own read does not read a cell of weight 0).
+    let present = (t00.w > 0.5 || (1.0 - wx) * (1.0 - wy) == 0.0) && (t10.w > 0.5 || wx * (1.0 - wy) == 0.0) && (t01.w > 0.5 || (1.0 - wx) * wy == 0.0) && (t11.w > 0.5 || wx * wy == 0.0);
+    let v = mix(mix(atlas_decode(t00), atlas_decode(t10), wx), mix(atlas_decode(t01), atlas_decode(t11), wx), wy);
+    return vec4<f32>(v, select(0.0, 1.0, present));
+}
+
+// The parent's block quadrant of a level-11 node (below the cells in the slot, MIP_INTERVALS + 1 texels a side, texel `(i, j)` the value the parent's block shows at its texel `(4 qx + i, 4 qy + j)`): the bilinear read of the block's own rule
+// (the parent's texel grid, nodes at the integers) at the node's tile coordinates `uv`, so at the end of the child's morph band it shows what the parent shows. (deposit, fill, erosion depth) in metres, 1 in w when present.
+fn atlas_quadrant(word: u32, uv: vec2<f32>) -> vec4<f32> {
+    let slot = word & 0xffffu;
+    let origin = vec2<i32>(i32(slot % ATLAS_COLS) * SLOT_W, i32(slot / ATLAS_COLS) * SLOT_H + SLOT_W);
+    let x = clamp(uv.x, 0.0, 1.0) * f32(MIP_INTERVALS);
+    let y = clamp(uv.y, 0.0, 1.0) * f32(MIP_INTERVALS);
+    let i = min(i32(x), i32(MIP_INTERVALS) - 1);
+    let j = min(i32(y), i32(MIP_INTERVALS) - 1);
+    let wx = x - f32(i);
+    let wy = y - f32(j);
+    let p = origin + vec2<i32>(i, j);
+    let t00 = textureLoad(atlas, p, 0);
+    let t10 = textureLoad(atlas, p + vec2<i32>(1, 0), 0);
+    let t01 = textureLoad(atlas, p + vec2<i32>(0, 1), 0);
+    let t11 = textureLoad(atlas, p + vec2<i32>(1, 1), 0);
+    let present = (t00.w > 0.5 || (1.0 - wx) * (1.0 - wy) == 0.0) && (t10.w > 0.5 || wx * (1.0 - wy) == 0.0) && (t01.w > 0.5 || (1.0 - wx) * wy == 0.0) && (t11.w > 0.5 || wx * wy == 0.0);
+    let v = mix(mix(atlas_decode(t00), atlas_decode(t10), wx), mix(atlas_decode(t01), atlas_decode(t11), wx), wy);
+    return vec4<f32>(v, select(0.0, 1.0, present));
+}
+
+// The atlas read of a fragment: w is 0 for a node with no slot (the blocks are read). A level-11 node (the quadrant bit) shows `mix(fine read, the parent's block quadrant, morph factor)`: at the end of its band the child shows what its parent's block shows.
+fn atlas_cells(in: VsOut) -> vec4<f32> {
+    let word = tile_refs[in.node_index].y;
+    if ((word & 0x80000000u) == 0u) {
+        return vec4<f32>(0.0);
+    }
+    let fine = atlas_read(word, in.aux);
+    if (fine.w < 0.5) {
+        return fine;
+    }
+    if ((word & 0x1000000u) != 0u) {
+        let coarse = atlas_quadrant(word, in.aux);
+        if (coarse.w > 0.5) {
+            return vec4<f32>(mix(fine.xyz, coarse.xyz, in.morph), 1.0);
+        }
+    }
+    return fine;
 }
 
 // The channels at a fragment of a compact tile (GEN-126, presentation data): the bilinear interpolation of the tile's 9 x 9 channel block at the fragment's tile
@@ -511,6 +605,11 @@ fn channel_texel(base: u32, idx: i32) -> vec2<f32> {
 }
 
 fn tile_channels(in: VsOut) -> vec2<f32> {
+    let cells = atlas_cells(in);
+    if (cells.w > 0.5) {
+        // The block's depths are capped at DEPTH_MAX_M (GEN-126): the ground shading consumes no more, so the atlas's wider scales do not change a material the block would have given.
+        return min(cells.yz, vec2<f32>(DEPTH_CAP_M));
+    }
     let base = tile_refs[in.node_index].x;
     let x = clamp(in.aux.x, 0.0, 1.0) * 8.0;
     let y = clamp(in.aux.y, 0.0, 1.0) * 8.0;
