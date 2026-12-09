@@ -28,4 +28,4 @@ jobs:
         run: cargo xtask spec-lint
       # The repository check (BUILD-089): a docs-only change that leaves a finished change unarchived (BUILD-008) fails here, not on main.
       - name: repository check (BUILD-089)
-        run: cargo test -p xtask repocheck::
+        run: "cargo test -p xtask repocheck::"

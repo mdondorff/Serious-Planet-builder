@@ -10,7 +10,7 @@ Detail:
 - `docs.yml` has, in the `spec-lint` job and after the `cargo xtask spec-lint` step, a step that runs `cargo test -p xtask repocheck::`; the message names the file and the missing command;
 - the filter's module exists (`mod repocheck;` in `xtask/src/main.rs`) and `xtask/src/repocheck.rs` holds at least 15 `#[test]` functions (a filter that matches nothing passes silently in cargo);
 - reproduced first at the cheapest tier: the step assertion fails on `main` before the step is added; the module assertion guards a property that holds today (17 tests) and is shown to fail by a floor above the count;
-- the step is found as a `run:` line (a commented-out copy does not count);
+- the step is found as a `run:` line (a commented-out copy does not count) whose value is quoted: a plain YAML scalar that ends in `::` is a mapping key, and GitHub refuses the file (a run with no jobs), which the first push of this change showed;
 - not tested: the `docs` workflow's run itself and the step's duration (both read once from the PR's `docs` check; the reproduction of a finished change that passes spec-lint and fails the repository check is the evidence).
 
 #### Scenario: The step is missing

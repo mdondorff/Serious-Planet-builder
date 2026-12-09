@@ -207,8 +207,9 @@ mod tests {
             w.find(needle)
                 .unwrap_or_else(|| panic!("docs.yml is missing `{needle}` (BUILD-089: the docs workflow runs the repository check)"))
         };
-        // a `run:` line, so a commented-out copy of the command does not count
-        let (lint, check) = (at("run: cargo xtask spec-lint"), at(&format!("run: {REPOCHECK_COMMAND}")));
+        // a `run:` line, so a commented-out copy of the command does not count; the value is quoted because a plain YAML scalar that ends
+        // in `::` is a mapping key, which GitHub refuses as a workflow file issue (the run fails at once with no jobs)
+        let (lint, check) = (at("run: cargo xtask spec-lint"), at(&format!("run: \"{REPOCHECK_COMMAND}\"")));
         assert!(lint < check, "docs.yml runs `{REPOCHECK_COMMAND}` after `cargo xtask spec-lint` (BUILD-089)");
         // the job of spec-lint: no other job key (two spaces of indent, a name and a colon) lies between the two steps
         let other_job = w[lint..check].lines().any(|l| l.starts_with("  ") && !l.starts_with("   ") && l.trim_end().ends_with(':'));
