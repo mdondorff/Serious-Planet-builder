@@ -191,6 +191,41 @@ mod tests {
         }
     }
 
+    /// The `docs` workflow's text.
+    fn docs_workflow() -> String {
+        std::fs::read_to_string(repo_root().join(".github/workflows/docs.yml")).expect("docs workflow .github/workflows/docs.yml")
+    }
+
+    /// The command the `docs` workflow runs for the repository check, and the module its filter names.
+    const REPOCHECK_COMMAND: &str = "cargo test -p xtask repocheck::";
+
+    // spec: BUILD-089, TEST-223
+    #[test]
+    fn the_docs_workflow_runs_the_repository_check_after_spec_lint() {
+        let w = docs_workflow();
+        let at = |needle: &str| {
+            w.find(needle)
+                .unwrap_or_else(|| panic!("docs.yml is missing `{needle}` (BUILD-089: the docs workflow runs the repository check)"))
+        };
+        let (lint, check) = (at("cargo xtask spec-lint"), at(REPOCHECK_COMMAND));
+        assert!(lint < check, "docs.yml runs `{REPOCHECK_COMMAND}` after `cargo xtask spec-lint` (BUILD-089)");
+        // the job of spec-lint: no other job key (two spaces of indent, a name and a colon) lies between the two steps
+        let other_job = w[lint..check].lines().any(|l| l.starts_with("  ") && !l.starts_with("   ") && l.trim_end().ends_with(':'));
+        assert!(!other_job, "the repository check runs in the job of spec-lint, not a job of its own (BUILD-089)");
+    }
+
+    // spec: BUILD-089, TEST-223
+    #[test]
+    fn the_module_the_docs_workflow_filters_on_exists_and_holds_enough_tests() {
+        // cargo passes a test filter that matches nothing: the module must exist and the floor must hold, or the step runs no test
+        let module = REPOCHECK_COMMAND.rsplit(' ').next().unwrap().trim_end_matches("::");
+        let main = std::fs::read_to_string(repo_root().join("xtask/src/main.rs")).expect("xtask/src/main.rs");
+        assert!(main.lines().any(|l| l.trim() == format!("mod {module};")), "xtask/src/main.rs has no `mod {module};` (BUILD-089)");
+        let source = std::fs::read_to_string(repo_root().join(format!("xtask/src/{module}.rs"))).expect("the module's file");
+        let tests = source.lines().filter(|l| l.trim() == "#[test]").count();
+        assert!(tests >= 15, "{module}.rs holds {tests} tests, the floor is 15: a filter that matches no test passes silently (BUILD-089)");
+    }
+
     // spec: BUILD-011
     #[test]
     fn dev_builds_link_with_rust_lld_and_carry_line_tables_only() {

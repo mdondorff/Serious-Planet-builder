@@ -1,6 +1,6 @@
 name: docs
 
-# Light check for docs-only changes (owner, 2026-10-16): spec-lint only, on Linux. A change that also touches any
+# Light check for docs-only changes (owner, 2026-10-16): spec-lint and the repository check (BUILD-089), on Linux. A change that also touches any
 # other file runs the full `ci` workflow as well.
 on:
   push:
@@ -26,3 +26,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: spec-lint
         run: cargo xtask spec-lint
+      # The repository check (BUILD-089): a docs-only change that leaves a finished change unarchived (BUILD-008) fails here, not on main.
+      - name: repository check (BUILD-089)
+        run: cargo test -p xtask repocheck::
