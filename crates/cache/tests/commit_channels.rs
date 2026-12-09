@@ -706,7 +706,7 @@ fn the_slots_of_a_frame_keep_their_tiles_across_frames_evict_the_least_recently_
     assert!(slots.plan(&readers, &coarse).unwrap().0.is_empty());
 }
 
-// spec: STRM-090, REND-ATLAS1, TEST-ATLAS1
+// spec: STRM-090, REND-079, TEST-225
 // Declared before the run (S-GroundTex-3 E1): a settled frame (every atlas node holds its slot) builds no slot, writes no texel and takes at most 0.5 ms for 1,000 nodes (the median of 21 plans; the frame thread's
 // scheduler target is a p99 of 2 ms, STRM-019); the frames that build slots are measured on the reference machine in a flight (CON-20), not here.
 #[test]
@@ -740,7 +740,7 @@ fn a_settled_frame_builds_no_slot_and_plans_a_thousand_nodes_within_half_a_milli
     assert!(median <= 0.5, "a settled frame's atlas plan takes {median:.3} ms for 1,000 nodes (bound 0.5 ms)");
 }
 
-// spec: STRM-090, REND-ATLAS1, TEST-ATLAS1
+// spec: STRM-090, REND-079, TEST-225
 #[test]
 fn a_node_built_off_the_frame_path_keeps_no_slot_while_pending_and_gets_one_when_its_image_is_ready() {
     use planet_cache::channel_atlas::{slot_of, AtlasSlots, Built};

@@ -214,7 +214,7 @@ fn step_at(scale: f64) -> f64 {
     f64::from(f32::from_bits(s.to_bits() + 1) - s)
 }
 
-// spec: REND-ATLAS1, TEST-ATLAS1
+// spec: REND-079, TEST-225
 // Declared before the cases (S-GroundTex-3 E1): the one-read form gives bit for bit what the read of S-GroundTex-2 E4 gave (frozen in the probe module as `atlas_cells_e4`, run on the same adapter), the six lanes of every
 // case, except at morph 1 of a node that blends: there the node shows its parent's quadrant alone (its own cells are not read). The declared difference: where E4 read the own cells and the quadrant, the new read is the
 // quadrant itself; where the own cells had no value (E4: absent, the blocks) the node now shows the quadrant; where the quadrant has no value with weight the node reads its blocks (absent), where E4 showed its own cells.

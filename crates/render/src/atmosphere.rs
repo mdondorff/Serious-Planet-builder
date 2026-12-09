@@ -852,7 +852,7 @@ fn fs_lit_atmo_view(in: VsOut) -> LitOut {
     let sun = vec3<f32>(bitcast<f32>(g.mode.y), bitcast<f32>(g.mode.z), bitcast<f32>(g.mode.w));
     let up = up_at(nodes[in.node_index].up, in.local);
     let climate = tile_climate(in);
-    // The fragment's one read of the fine-channel atlas, shared by the drivers and the channels (REND-ATLAS1).
+    // The fragment's one read of the fine-channel atlas, shared by the drivers and the channels (REND-079).
     let cells = atlas_cells(in);
     let drv = tile_drivers(in, cells);
     let chn = tile_channels(in, cells);

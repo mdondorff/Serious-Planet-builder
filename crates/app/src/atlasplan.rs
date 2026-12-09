@@ -1,5 +1,5 @@
 //! The fine-channel atlas part of a frame plan (STRM-090), made the same way by the window, the stills and the `test-render` scenes of a world opened with `--channels on`: the frame's nodes are asked nearest first,
-//! a node keeps its slot while it is drawn, and each plan is timed on the thread that makes it (CON-22, REND-ATLAS1).
+//! a node keeps its slot while it is drawn, and each plan is timed on the thread that makes it (CON-22, REND-079).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -197,7 +197,7 @@ pub fn time_summary(plan_ns: &[u64]) -> Option<(usize, f64, f64, f64)> {
 mod tests {
     use super::*;
 
-    // spec: STRM-090, TEST-ATLAS1
+    // spec: STRM-090, TEST-225
     #[test]
     fn the_frame_log_names_the_atlas_nodes_by_level_and_says_so_when_there_are_none() {
         let mut f = AtlasFrame::default();
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(f.levels_text(), "level 11: 40, level 12: 96, level 13: 210 nodes");
     }
 
-    // spec: REND-ATLAS1, TEST-ATLAS1
+    // spec: REND-079, TEST-225
     #[test]
     fn the_time_summary_is_the_median_p99_and_largest_of_the_plans() {
         // 100 plans of 0.01 to 1 ms, given in reverse: the nearest-rank median is the 51st (0.51 ms), the p99 the 99th.

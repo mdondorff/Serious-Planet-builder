@@ -81,7 +81,7 @@ fn probe_atlas(@builtin(global_invocation_id) id: vec3<u32>) {
     results[id.x * 2u + 1u] = vec4<f32>(tile_channels(f, c), 0.0, 0.0);
 }
 
-// The atlas read of S-GroundTex-2 E4 as it was merged (#1941), frozen for the bit-equality oracle of the one-read form (REND-ATLAS1): it read the own cells always and the quadrant whenever the node blends.
+// The atlas read of S-GroundTex-2 E4 as it was merged (#1941), frozen for the bit-equality oracle of the one-read form (REND-079): it read the own cells always and the quadrant whenever the node blends.
 fn atlas_cells_e4(in: VsOut) -> vec4<f32> {
     let word = tile_refs[in.node_index].y;
     if ((word & 0x80000000u) == 0u) {
@@ -353,7 +353,7 @@ pub fn probe_atlas_read(ctx: &GpuContext, texels: &[u8], size: (u32, u32), cases
     probe_atlas_entry(ctx, "probe_atlas", texels, size, cases)
 }
 
-/// The same over the atlas read of S-GroundTex-2 E4 as merged (`atlas_cells_e4`, frozen in the probe module): the reference of the one-read form's bit-equality oracle (REND-ATLAS1).
+/// The same over the atlas read of S-GroundTex-2 E4 as merged (`atlas_cells_e4`, frozen in the probe module): the reference of the one-read form's bit-equality oracle (REND-079).
 pub fn probe_atlas_read_e4(ctx: &GpuContext, texels: &[u8], size: (u32, u32), cases: &[AtlasCase]) -> Vec<([f32; 4], [f32; 2])> {
     probe_atlas_entry(ctx, "probe_atlas_e4", texels, size, cases)
 }

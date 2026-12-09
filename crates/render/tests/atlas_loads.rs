@@ -1,4 +1,4 @@
-//! Tier A: the fine-channel atlas loads of a fragment, counted statically in the product terrain module (REND-ATLAS1, TEST-ATLAS1). A fragment entry's count is the number of
+//! Tier A: the fine-channel atlas loads of a fragment, counted statically in the product terrain module (REND-079, TEST-225). A fragment entry's count is the number of
 //! `textureLoad(atlas, ...)` sites it reaches, each function counted once per call site: the bound is 8 loads for a node that blends its own cells with its parent's quadrant
 //! (inside the morph band of level 11) and 4 for every other node, so the atlas is read once per fragment and the quadrant read only by a blending node.
 
@@ -85,7 +85,7 @@ fn fragment_entries(source: &str) -> Vec<String> {
     out
 }
 
-// spec: REND-ATLAS1, TEST-ATLAS1
+// spec: REND-079, TEST-225
 #[test]
 fn the_counter_counts_each_call_site_once_and_skips_what_it_is_told() {
     let src = "fn a() { textureLoad(atlas, p, 0); textureLoad(atlas, q, 0); }\nfn b() { a(); a(); }\nfn c() { b(); x.a(); }\n@fragment\nfn fs() { c(); a(); }\n";
@@ -98,7 +98,7 @@ fn the_counter_counts_each_call_site_once_and_skips_what_it_is_told() {
     assert_eq!(fragment_entries(src), ["fs"]);
 }
 
-// spec: REND-ATLAS1, TEST-ATLAS1
+// spec: REND-079, TEST-225
 #[test]
 fn a_fragment_reads_the_atlas_at_most_once_eight_loads_in_the_level_11_band_and_four_elsewhere() {
     let src = planet_render::compact_terrain_shader(16);
