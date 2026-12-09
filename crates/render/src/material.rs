@@ -1,0 +1,150 @@
+//! The surface material function in the shader (REND-080): the break-up of GEN-222 on world cells and the weights of GEN-221 over a body's table,
+//! as presentation data (ADR 0138 points 10, 11 and 14). The plan packs the table (`planet_frame::surface_material::pack_table`) into a uniform of its
+//! own (group 0, binding 10); the CPU function (`planet_generators::surface_material`) is the authority, and the compute-entry oracle (`oracle_material`)
+//! compares the two.
+
+pub use planet_frame::surface_material::{GPU_ENTRIES, GPU_MATERIALS, GPU_RESPONSES, GPU_RULES, MATERIAL_TABLE_BYTES};
+
+// The WGSL arrays below hold the frame's room: a change of one is a change of the other.
+const _: () = assert!(GPU_ENTRIES == 32 && GPU_RESPONSES == 128 && GPU_MATERIALS == 64 && GPU_RULES == 16, "the WGSL table's arrays");
+
+/// The WGSL of the function: the table's uniform and the functions, appended to the product terrain module.
+pub(crate) const SURFACE_MATERIAL_WGSL: &str = r#"
+// The surface material function (REND-080, GEN-221, GEN-222). Group 0 binding 10: the body's table (packed by `material::pack_table`): head x the entries,
+// y the materials, z the fallback's slot, w the rules; an entry x its material's slot, y its first response, z its responses, w 0 for a substrate and 1 for an
+// overlay; a response's corners `(a, b, c, d)` (open ends as the largest f32) and `(channel, break-up amplitude, -, -)`; per material slot its appearance
+// `(albedo rgb, roughness)`; per rule three vec4 of channel biases and sixteen of material scales (1 where the rule names none).
+struct MaterialTable {
+    head: vec4<u32>,
+    entries: array<vec4<u32>, 32>,
+    corners: array<vec4<f32>, 128>,
+    ck: array<vec4<f32>, 128>,
+    appearance: array<vec4<f32>, 64>,
+    bias: array<vec4<f32>, 48>,
+    scale: array<vec4<f32>, 256>,
+};
+@group(0) @binding(10) var<uniform> mtab: MaterialTable;
+
+// The break-up's 32-bit integer hash (GEN-222): the CPU's `breakup_hash` on the same cells, bit for bit.
+fn breakup_hash(i: i32, j: i32, plane: u32, salt: u32) -> u32 {
+    var x = (bitcast<u32>(i) * 0x8da6b343u) ^ (bitcast<u32>(j) * 0xd8163841u) ^ ((16u * plane + salt) * 0xcb1ab31fu);
+    x = x ^ (x >> 16u);
+    x = x * 0x7feb352du;
+    x = x ^ (x >> 15u);
+    x = x * 0x846ca68bu;
+    x = x ^ (x >> 16u);
+    return x;
+}
+
+// One octave of the break-up on one plane (GEN-222): the octave's cell `(cu >> shift, cv >> shift)` (arithmetic shifts, floor) and the bilinear blend of its
+// corners' hashes / 2^32 with the weights `3t^2 - 2t^3`. Returns the value in x and the cell's two integers, as bits, in y and z.
+fn breakup_octave(cu: i32, cv: i32, fu: f32, fv: f32, plane: u32, shift: u32, salt: u32) -> vec3<f32> {
+    let i = cu >> shift;
+    let j = cv >> shift;
+    let scale = f32(1u << shift);
+    let tu = (f32(cu - (i << shift)) + fu) / scale;
+    let tv = (f32(cv - (j << shift)) + fv) / scale;
+    let su = tu * tu * (3.0 - 2.0 * tu);
+    let sv = tv * tv * (3.0 - 2.0 * tv);
+    let v00 = f32(breakup_hash(i, j, plane, salt)) / 4294967296.0;
+    let v10 = f32(breakup_hash(i + 1, j, plane, salt)) / 4294967296.0;
+    let v01 = f32(breakup_hash(i, j + 1, plane, salt)) / 4294967296.0;
+    let v11 = f32(breakup_hash(i + 1, j + 1, plane, salt)) / 4294967296.0;
+    let a = v00 + (v10 - v00) * su;
+    let b = v01 + (v11 - v01) * su;
+    return vec3<f32>(a + (b - a) * sv, bitcast<f32>(i), bitcast<f32>(j));
+}
+
+// The break-up from an anchor's cells `c` (1/32 m, integer) and an offset `f` in cells (GEN-222): the offset's whole part moves into the cell first, the three
+// planes (x over (y, z), y over (z, x), z over (x, y)) are blended by `max(|d_a| - 1/2, 0)^2` normalised, two octaves (shift 10, salt 4, 0.65; shift 8, salt 5, 0.35).
+fn breakup_from_cells(d: vec3<f32>, c0: vec3<i32>, f0: vec3<f32>) -> f32 {
+    let k = floor(f0);
+    let c = c0 + vec3<i32>(k);
+    let f = f0 - k;
+    let r = max(abs(d) - vec3<f32>(0.5), vec3<f32>(0.0));
+    let w = r * r;
+    let sum = w.x + w.y + w.z;
+    var b = 0.0;
+    if (w.x > 0.0) {
+        b = b + w.x / sum * (0.65 * breakup_octave(c.y, c.z, f.y, f.z, 0u, 10u, 4u).x + 0.35 * breakup_octave(c.y, c.z, f.y, f.z, 0u, 8u, 5u).x);
+    }
+    if (w.y > 0.0) {
+        b = b + w.y / sum * (0.65 * breakup_octave(c.z, c.x, f.z, f.x, 1u, 10u, 4u).x + 0.35 * breakup_octave(c.z, c.x, f.z, f.x, 1u, 8u, 5u).x);
+    }
+    if (w.z > 0.0) {
+        b = b + w.z / sum * (0.65 * breakup_octave(c.x, c.y, f.x, f.y, 2u, 10u, 4u).x + 0.35 * breakup_octave(c.x, c.y, f.x, f.y, 2u, 8u, 5u).x);
+    }
+    return b;
+}
+
+// A trapezoid's value (GEN-221): 1 on `[b, c]`, rising on `(a, b)`, falling on `(c, d)`, 0 outside `(a, d)`.
+fn material_trapezoid(at: vec4<f32>, x: f32) -> f32 {
+    if (at.y <= x && x <= at.z) {
+        return 1.0;
+    }
+    if (at.x < x && x < at.y) {
+        return (x - at.x) / (at.y - at.x);
+    }
+    if (at.z < x && x < at.w) {
+        return (at.w - x) / (at.w - at.z);
+    }
+    return 0.0;
+}
+
+// The bias the rule `rule` (0 none, else its slot + 1) adds to channel `ch`, and the scale it gives material slot `m`.
+fn material_bias(rule: u32, ch: u32) -> f32 {
+    if (rule == 0u) {
+        return 0.0;
+    }
+    return mtab.bias[(rule - 1u) * 3u + ch / 4u][ch % 4u];
+}
+fn material_scale(rule: u32, m: u32) -> f32 {
+    if (rule == 0u) {
+        return 1.0;
+    }
+    return mtab.scale[(rule - 1u) * 16u + m / 4u][m % 4u];
+}
+
+// An entry's scale times the product of its responses at `channel + bias + k (breakup - 0.5)` (GEN-221).
+fn material_product(e: u32, v: array<f32, 11>, rule: u32) -> f32 {
+    let entry = mtab.entries[e];
+    // A copy to index at run time (a value array is indexed by constants only on some targets).
+    var vv = v;
+    var p = material_scale(rule, entry.x);
+    for (var r = entry.y; r < entry.y + entry.z; r = r + 1u) {
+        let ch = u32(mtab.ck[r].x);
+        let x = vv[ch] + material_bias(rule, ch) + mtab.ck[r].y * (vv[10] - 0.5);
+        p = p * material_trapezoid(mtab.corners[r], x);
+    }
+    return p;
+}
+
+// The weights of the table's materials by slot (GEN-221): a substrate's share `s / max(S, 1)`, the fallback's `max(0, 1 - S)`, both times what the overlays leave;
+// an overlay's weight its coverage (clamped to [0, 1]) times what the overlays above it leave, from the topmost down.
+fn material_weights_of(v: array<f32, 11>, rule: u32) -> array<f32, 64> {
+    var w: array<f32, 64>;
+    let n = mtab.head.x;
+    var s = 0.0;
+    var left = 1.0;
+    for (var e = 0u; e < n; e = e + 1u) {
+        if (mtab.entries[e].w == 0u) {
+            s = s + material_product(e, v, rule);
+        }
+    }
+    for (var e = n; e > 0u; e = e - 1u) {
+        if (mtab.entries[e - 1u].w == 1u) {
+            let c = clamp(material_product(e - 1u, v, rule), 0.0, 1.0);
+            w[mtab.entries[e - 1u].x] = w[mtab.entries[e - 1u].x] + c * left;
+            left = left * (1.0 - c);
+        }
+    }
+    let denom = max(s, 1.0);
+    for (var e = 0u; e < n; e = e + 1u) {
+        if (mtab.entries[e].w == 0u) {
+            w[mtab.entries[e].x] = w[mtab.entries[e].x] + left * material_product(e, v, rule) / denom;
+        }
+    }
+    w[mtab.head.z] = w[mtab.head.z] + left * max(1.0 - s, 0.0);
+    return w;
+}
+"#;
