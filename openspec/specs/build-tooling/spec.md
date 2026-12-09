@@ -1179,18 +1179,18 @@ Detail:
 - **THEN** the table's `s0` line ends `stale`, the 10 m width is open, the final profile is tabled as missing, and without `--face` the command is refused naming `--face F` (TEST-141)
 
 ### Requirement: BUILD-062 Dual-mode agent guardrails and unified ID allocator
-`cargo xtask agent-guard` SHALL read a `PreToolUse` JSON payload (including `conversationId` and `workspacePaths`) on stdin and emit a JSON decision (`allow`, `deny`, or `force_ask`) enforcing a strict `<owned-root>` write allowlist, per-clone dual-mode (`companion` or `lead`) and `conversationId`-scoped role isolation from `<git-common-dir>/planet-harness/`, zoned `SeriousPlanetData` writes, zero script files (`BUILD-002`), cargo yielding under `quiet` or exclusive locks, and `git push` / `gh repo` safety. `cargo xtask ag2-mode [status|companion|lead] [--reset-lead]` SHALL manage per-clone mode and lead identity. `cargo xtask next-id <PREFIX|ADR|SPIKE>` SHALL print the next contiguous `max + 1` identifier. `.agents/**` SHALL match `.claude/**` in `DOCS_PATTERNS`.
+`cargo xtask agent-guard` SHALL read a `PreToolUse` JSON payload (including `conversationId` and `workspacePaths`) on stdin and emit a JSON decision (`allow`, `deny`, or `force_ask`) enforcing sibling-workspace write isolation around `<owned-root>`, per-clone dual-mode (`companion` or `lead`) and `conversationId`-scoped role isolation from `<git-common-dir>/planet-harness/`, zoned `SeriousPlanetData` writes, zero script files (`BUILD-002`), cargo yielding under `quiet` or exclusive locks, and `git push` / `gh repo` safety. `cargo xtask ag2-mode [status|companion|lead] [--reset-lead]` SHALL manage per-clone mode and lead identity. `cargo xtask next-id <PREFIX|ADR|SPIKE>` SHALL print the next contiguous `max + 1` identifier. `.agents/**` SHALL match `.claude/**` in `DOCS_PATTERNS`.
 
 Verify: A
 Status: active
-Source: ADR 0128 (proposed), owner (2026-12-09 dual-mode harness), CON-23, CON-25, BUILD-002, BUILD-026, BUILD-044
+Source: ADR 0128, owner (2026-12-09 dual-mode harness), CON-23, CON-25, BUILD-002, BUILD-026, BUILD-044
 Detail:
 - Per-clone state lives under `<git-common-dir>/planet-harness/` (`mode.txt`, defaulting to `companion` when absent; `lead.cid`; `slots/*.lease`), shared across the clone root and its worktrees so any fresh clone boots in `companion` mode.
 - Hard-denied in every mode and role: `docs/constitution.md`, sibling workspaces outside `<owned-root>`, direct writes to `<git-common-dir>/planet-harness/**`, mutating `cargo xtask ag2-mode` invocations, Claude lane files (`lanes/{explorer,crusader,spikes,architect,bulldozer,planner}*`), direct/bare/force `git push` to `main`/`master`, `gh repo delete|archive`, repository scripts (`BUILD-002`), and `cargo` under `quiet` (< 60 min) or `exclusive` locks.
-- `companion` mode denies `docs/status.md`, `docs/milestones/<M>.md`, `lanes/digest/**`, `perf`, and `quiet off`, allowing owned-clone files, `tmp/{heavy,ag2}/**`, and `lanes/ag2-*.md`.
+- `companion` mode denies `docs/status.md`, `docs/milestones/<M>.md`, `lanes/digest/**`, `perf`, `quiet off`, and lead-only `slot <lease|claim|release|destroy|register-lead>`, allowing owned-clone files, `tmp/{heavy,ag2}/**`, `lanes/ag2-*.md`, `slot status`, and pre-cutover `slot init`.
 - `lead` mode resolves role by `conversationId`:
   - Lead (`cid == lead.cid`): allows root checkout, `docs/status.md`, `docs/milestones/<M>.md`, `docs/epics/*.md`, `docs/parking.md`, `lanes/digest/**`, `lanes/ag2-*.md`, `tmp/{heavy,ag2}/**`, and `slot <init|status|lease|release|destroy>`; `perf` and `quiet off` return `force_ask`.
-  - Leased worker (`cid` matches `slots/<slot>.lease`): confines writes and mutating commands to `<owned-root>/.agents/worktrees/<slot>/**` and `tmp/{heavy,ag2}/**`, denying root checkout, other slots, `docs/status.md`, `docs/milestones/<M>.md`, `lanes/digest/**`, and privileged `slot` subcommands.
+  - Leased worker (`cid` matches `slots/<slot>.lease`): confines writes and mutating commands to `<owned-root>/.agents/worktrees/<slot>/**` and `tmp/{heavy,ag2}/**`, denying root checkout, other slots, `docs/status.md`, `docs/milestones/<M>.md`, `docs/epics/*.md`, `docs/parking.md`, `lanes/digest/**`, claiming other slots, and privileged `slot` subcommands.
   - Unbound `cid` (or missing `conversationId`): denies all repo writes, allowing `lanes/digest/morning-*.md`, `tmp/{heavy,ag2}/**`, `slot status`, `slot claim`, and `slot register-lead` (only when `lead.cid` is unset).
 
 #### Scenario: Companion guardrails and sequential ID allocation

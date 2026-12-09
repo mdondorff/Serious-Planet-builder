@@ -695,6 +695,29 @@ fn is_lead_only_repo_file(norm_path: &str) -> bool {
     norm_path == "docs/status.md" || norm_path.ends_with("/docs/status.md") || mentions_sprint_file(norm_path)
 }
 
+fn mentions_epic_file(norm: &str) -> bool {
+    const DIR: &str = "docs/epics/";
+    let mut pos = 0;
+    while let Some(rel) = norm[pos..].find(DIR) {
+        let start = pos + rel + DIR.len();
+        let rest = &norm[start..];
+        let len = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')).unwrap_or(rest.len());
+        let name = &rest[..len];
+        if name.len() > 3 && name.ends_with(".md") && !rest[len..].starts_with('/') {
+            return true;
+        }
+        pos = start;
+    }
+    false
+}
+
+fn is_worker_forbidden_lead_file(norm_path: &str) -> bool {
+    is_lead_only_repo_file(norm_path)
+        || norm_path == "docs/parking.md"
+        || norm_path.ends_with("/docs/parking.md")
+        || mentions_epic_file(norm_path)
+}
+
 fn is_planet_harness_path(norm_path: &str, ctx: &GuardContext) -> bool {
     let hdir = format!("{}/planet-harness", ctx.git_common_dir);
     under_dir(norm_path, &hdir) || norm_path.contains("/.git/planet-harness/") || norm_path.ends_with("/.git/planet-harness")
@@ -794,7 +817,7 @@ fn evaluate_write_path(raw: &str, ctx: &GuardContext, role: Option<&LeadRole<'_>
                     "Guardrail: leased worker '{slot}' may write only inside '.agents/worktrees/{slot}/**', not '{raw}'."
                 ));
             }
-            if is_lead_only_repo_file(&p) {
+            if is_worker_forbidden_lead_file(&p) {
                 return Decision::deny(format!("Guardrail: leased worker '{slot}' may not edit lead-owned file '{raw}'."));
             }
         }
@@ -1106,12 +1129,21 @@ fn extract_xtask_subcommand(tokens: &[String]) -> Option<(String, Vec<String>)> 
     if bin != "cargo" {
         return None;
     }
+    let mut saw_xtask = false;
     while let Some(tok) = tokens.get(i) {
         let low = tok.to_ascii_lowercase();
         if low.starts_with('+') || low.starts_with('-') {
             if matches!(low.as_str(), "-c" | "--config" | "-z" | "--color") {
+                if let Some(val) = tokens.get(i + 1) {
+                    if val.to_ascii_lowercase().contains("xtask") {
+                        saw_xtask = true;
+                    }
+                }
                 i += 2;
             } else {
+                if low.contains("xtask") {
+                    saw_xtask = true;
+                }
                 i += 1;
             }
             continue;
@@ -1122,12 +1154,12 @@ fn extract_xtask_subcommand(tokens: &[String]) -> Option<(String, Vec<String>)> 
             return Some((sub, rest));
         }
         if low == "run" {
-            let mut mentions_xtask = false;
+            let mut mentions_xtask = saw_xtask;
             let mut j = i + 1;
             while let Some(arg) = tokens.get(j) {
                 if arg == "--" {
-                    if mentions_xtask {
-                        let sub = tokens.get(j + 1)?.to_ascii_lowercase();
+                    let sub = tokens.get(j + 1)?.to_ascii_lowercase();
+                    if mentions_xtask || matches!(sub.as_str(), "ag2-mode" | "slot" | "perf" | "quiet") {
                         let rest = tokens[j + 2..].to_vec();
                         return Some((sub, rest));
                     }
@@ -1286,7 +1318,13 @@ fn check_xtask_segment(tokens: &[String], ctx: &GuardContext, role: Option<&Lead
                     return Some(Decision::deny(format!("Guardrail: lead session may not run 'cargo xtask slot {other}'.")));
                 }
                 (AgentMode::Lead, Some(LeadRole::Worker(slot)), Some("claim")) => {
-                    let _ = slot;
+                    let target_slot = args.get(1).map(|s| s.to_ascii_lowercase());
+                    if target_slot.as_deref() != Some(&slot.to_ascii_lowercase()) {
+                        return Some(Decision::deny(format!(
+                            "Guardrail: leased worker '{slot}' may only claim its own slot, not '{}'.",
+                            args.get(1).map_or("<missing>", String::as_str)
+                        )));
+                    }
                 }
                 (AgentMode::Lead, Some(LeadRole::Worker(slot)), Some(other)) => {
                     return Some(Decision::deny(format!("Guardrail: leased worker '{slot}' may not run 'cargo xtask slot {other}'.")));
@@ -1349,8 +1387,260 @@ fn mentions_other_slot(norm_cmd: &str, allowed_slot: &str) -> Option<String> {
     None
 }
 
+fn mutating_targets_planet_harness(norm_seg: &str, tokens: &[String], ctx: &GuardContext) -> bool {
+    let hdir = format!("{}/planet-harness", ctx.git_common_dir);
+    if norm_seg.contains(&hdir) || norm_seg.contains(".git/planet-harness") {
+        return true;
+    }
+    tokens.iter().any(|tok| is_planet_harness_path(&clean_norm_path(tok, Some(&ctx.owned_root)), ctx))
+}
+
+fn extract_cd_target(tokens: &[String]) -> Option<String> {
+    let mut i = 0usize;
+    while let Some(tok) = tokens.get(i) {
+        let low = tok.to_ascii_lowercase();
+        if low == "env" || low == "command" || (!low.starts_with('-') && low.contains('=')) {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    let bin = normalized_bin_name(tokens.get(i)?);
+    if !matches!(bin.as_str(), "cd" | "set-location" | "sl" | "push-location" | "pushd") {
+        return None;
+    }
+    let mut j = i + 1;
+    while let Some(tok) = tokens.get(j) {
+        let low = tok.to_ascii_lowercase();
+        if matches!(low.as_str(), "-path" | "-literalpath") {
+            return tokens.get(j + 1).cloned();
+        }
+        if low.starts_with('-') {
+            j += 1;
+            continue;
+        }
+        return Some(tok.clone());
+    }
+    None
+}
+
+fn extract_git_dir_arg(tokens: &[String]) -> Option<String> {
+    let mut i = 0usize;
+    while let Some(tok) = tokens.get(i) {
+        let low = tok.to_ascii_lowercase();
+        if low == "env" || low == "command" || (!low.starts_with('-') && low.contains('=')) {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    if normalized_bin_name(tokens.get(i)?) != "git" {
+        return None;
+    }
+    i += 1;
+    let mut found: Option<String> = None;
+    while let Some(tok) = tokens.get(i) {
+        let low = tok.to_ascii_lowercase();
+        if low == "-c" && tok == "-C" {
+            if let Some(dir) = tokens.get(i + 1) {
+                found = Some(dir.clone());
+            }
+            i += 2;
+            continue;
+        }
+        if low == "--work-tree" {
+            if let Some(dir) = tokens.get(i + 1) {
+                found = Some(dir.clone());
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(dir) = tok.strip_prefix("--work-tree=") {
+            found = Some(dir.to_string());
+            i += 1;
+            continue;
+        }
+        if low.starts_with('-') {
+            if matches!(low.as_str(), "-c" | "--git-dir" | "--namespace" | "--super-prefix" | "--config-env") {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        break;
+    }
+    found
+}
+
+fn extract_redirection_targets(seg: &str) -> Vec<String> {
+    let bytes = seg.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_double {
+            if b == b'\\' && matches!(bytes.get(i + 1), Some(b'"' | b'\\')) {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_double = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\'' => {
+                in_single = true;
+                i += 1;
+            }
+            b'"' => {
+                in_double = true;
+                i += 1;
+            }
+            b'>' => {
+                let prev = i.checked_sub(1).and_then(|k| bytes.get(k).copied());
+                if matches!(prev, Some(b'-' | b'=')) {
+                    i += 1;
+                    continue;
+                }
+                i += 1;
+                if bytes.get(i) == Some(&b'>') {
+                    i += 1;
+                }
+                while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    if let Some(tok) = shell_tokens(&seg[i..]).into_iter().next() {
+                        if !tok.is_empty() && !tok.starts_with('&') {
+                            out.push(tok);
+                        }
+                    }
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+fn extract_shell_write_targets(seg: &str, tokens: &[String]) -> Vec<String> {
+    let mut targets = extract_redirection_targets(seg);
+    let mut i = 0usize;
+    while let Some(tok) = tokens.get(i) {
+        let low = tok.to_ascii_lowercase();
+        if low == "env" || low == "command" || (!low.starts_with('-') && low.contains('=')) {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    let Some(verb_tok) = tokens.get(i) else {
+        return targets;
+    };
+    let verb = normalized_bin_name(verb_tok);
+    let args = &tokens[i + 1..];
+
+    let collect_positionals = |slice: &[String]| -> Vec<String> {
+        let mut pos = Vec::new();
+        let mut k = 0usize;
+        while let Some(t) = slice.get(k) {
+            if t == ">" || t == ">>" {
+                k += 2;
+                continue;
+            }
+            if t.starts_with('>') {
+                k += 1;
+                continue;
+            }
+            let low = t.to_ascii_lowercase();
+            if low.starts_with('-') {
+                if matches!(
+                    low.as_str(),
+                    "-value" | "-encoding" | "-itemtype" | "-filter" | "-include" | "-exclude" | "-depth" | "-credential"
+                ) {
+                    k += 2;
+                } else {
+                    k += 1;
+                }
+                continue;
+            }
+            pos.push(t.clone());
+            k += 1;
+        }
+        pos
+    };
+
+    let named_opt = |names: &[&str]| -> Vec<String> {
+        let mut out = Vec::new();
+        let mut k = 0usize;
+        while let Some(t) = args.get(k) {
+            let low = t.to_ascii_lowercase();
+            if names.iter().any(|n| low == *n) {
+                if let Some(v) = args.get(k + 1) {
+                    out.push(v.clone());
+                }
+                k += 2;
+                continue;
+            }
+            k += 1;
+        }
+        out
+    };
+
+    match verb.as_str() {
+        "copy-item" | "cp" => {
+            let named = named_opt(&["-destination"]);
+            if !named.is_empty() {
+                targets.extend(named);
+            } else if let Some(last) = collect_positionals(args).last() {
+                targets.push(last.clone());
+            }
+        }
+        "move-item" | "rename-item" | "mv" => {
+            targets.extend(named_opt(&["-path", "-literalpath", "-destination", "-newname"]));
+            targets.extend(collect_positionals(args));
+        }
+        "set-content" | "add-content" | "out-file" | "clear-content" | "new-item" => {
+            let named = named_opt(&["-path", "-literalpath", "-filepath"]);
+            if !named.is_empty() {
+                targets.extend(named);
+            } else if let Some(first) = collect_positionals(args).first() {
+                targets.push(first.clone());
+            }
+        }
+        "remove-item" | "rm" | "del" | "rmdir" | "mkdir" => {
+            targets.extend(named_opt(&["-path", "-literalpath"]));
+            targets.extend(collect_positionals(args));
+        }
+        _ => {}
+    }
+    targets
+}
+
 fn evaluate_command(raw_cmd: &str, ctx: &GuardContext, role: Option<&LeadRole<'_>>) -> Decision {
-    let mut all_tokens: Vec<String> = Vec::new();
+    let is_lead = matches!((ctx.mode, role), (AgentMode::Lead, Some(LeadRole::Lead)));
+    let worker_slot_root = match (ctx.mode, role) {
+        (AgentMode::Lead, Some(LeadRole::Worker(slot))) => Some((
+            slot,
+            format!(".agents/worktrees/{}", slot.to_ascii_lowercase()),
+            format!("{}/.agents/worktrees/{}", ctx.owned_root, slot.to_ascii_lowercase()),
+        )),
+        _ => None,
+    };
+    let mut cwd_in_worker_slot = false;
+
     for seg in split_shell_segments(raw_cmd) {
         let tokens = shell_tokens(seg);
         if let Some(decision) = check_git_or_gh_segment(&tokens) {
@@ -1359,12 +1649,139 @@ fn evaluate_command(raw_cmd: &str, ctx: &GuardContext, role: Option<&LeadRole<'_
         if let Some(decision) = check_xtask_segment(&tokens, ctx, role) {
             return decision;
         }
-        all_tokens.extend(tokens);
+
+        if let Some((_, _, ref slot_root)) = worker_slot_root {
+            if let Some(cd_target) = extract_cd_target(&tokens) {
+                let base = if cwd_in_worker_slot { slot_root.as_str() } else { ctx.owned_root.as_str() };
+                let resolved = clean_norm_path(&cd_target, Some(base));
+                cwd_in_worker_slot = under_dir(&resolved, slot_root);
+                continue;
+            }
+        }
+
+        let seg_norm = seg.replace('\\', "/").to_ascii_lowercase();
+        if !is_mutating_shell_cmd(&seg_norm) {
+            continue;
+        }
+
+        if mutating_targets_planet_harness(&seg_norm, &tokens, ctx) {
+            return Decision::deny("Guardrail: mutating <git-common-dir>/planet-harness/ via shell commands is forbidden.");
+        }
+        if has_word(&seg_norm, "docs/constitution.md") || seg_norm.contains("/docs/constitution.md") {
+            return Decision::deny("Guardrail: mutating docs/constitution.md is blocked (CON-23).");
+        }
+        if mutating_targets_sibling(&seg_norm, &tokens, ctx) {
+            return Decision::deny(format!(
+                "Guardrail: mutating shell/git commands targeting workspaces outside '{}' are blocked.",
+                ctx.owned_root
+            ));
+        }
+
+        let data_occs = find_root_occurrences(&seg_norm, "seriousplanetdata");
+        if !data_occs.is_empty() && !data_paths_all_writable(&seg_norm, &data_occs, ctx.mode, role) {
+            return Decision::deny("Guardrail: mutating commands against SeriousPlanetData targeted a read-only zone for this role.");
+        }
+
+        if !is_lead && (has_word(&seg_norm, "docs/status.md") || seg_norm.contains("/docs/status.md") || mentions_sprint_file(&seg_norm)) {
+            return Decision::deny("Guardrail: mutating docs/status.md or a sprint file docs/milestones/<M>.md is blocked for this role.");
+        }
+
+        match (ctx.mode, role) {
+            (AgentMode::Lead, Some(LeadRole::Worker(slot))) => {
+                let (_, slot_rel, slot_root) = worker_slot_root.as_ref().expect("worker slot root");
+                let slot_low = slot.to_ascii_lowercase();
+                if has_word(&seg_norm, "docs/parking.md") || seg_norm.contains("/docs/parking.md") || mentions_epic_file(&seg_norm) {
+                    return Decision::deny(format!(
+                        "Guardrail: leased worker '{slot}' may not mutate lead-owned docs/epics or docs/parking.md."
+                    ));
+                }
+                if let Some(other) = mentions_other_slot(&seg_norm, &slot_low) {
+                    return Decision::deny(format!(
+                        "Guardrail: leased worker '{slot}' may not mutate other slot '.agents/worktrees/{other}'."
+                    ));
+                }
+                for at in find_root_occurrences(&seg_norm, &ctx.owned_root) {
+                    let tail = path_tail(&seg_norm[at..]);
+                    let p = clean_norm_path(tail, None);
+                    if !under_dir(&p, slot_root) {
+                        return Decision::deny(format!(
+                            "Guardrail: leased worker '{slot}' may not mutate owned-root path '{p}' outside '{slot_rel}/'."
+                        ));
+                    }
+                }
+                for tok in &tokens {
+                    let t = tok.replace('\\', "/").to_ascii_lowercase();
+                    if t.contains(".agents/worktrees/") && t.contains("..") {
+                        let resolved = clean_norm_path(&t, Some(&ctx.owned_root));
+                        if !under_dir(&resolved, slot_root) {
+                            return Decision::deny(format!(
+                                "Guardrail: leased worker '{slot}' path traversal '{tok}' escapes '{slot_rel}/'."
+                            ));
+                        }
+                    }
+                }
+                if is_mutating_git_cmd(&seg_norm) {
+                    let git_dir_ok = match extract_git_dir_arg(&tokens) {
+                        Some(dir) => {
+                            let base = if cwd_in_worker_slot { slot_root.as_str() } else { ctx.owned_root.as_str() };
+                            under_dir(&clean_norm_path(&dir, Some(base)), slot_root)
+                        }
+                        None => cwd_in_worker_slot,
+                    };
+                    if !git_dir_ok {
+                        return Decision::deny(format!(
+                            "Guardrail: leased worker '{slot}' git mutations must run inside '{slot_rel}/' (via 'git -C {slot_rel}' or 'Set-Location {slot_rel}')."
+                        ));
+                    }
+                } else {
+                    let targets = extract_shell_write_targets(seg, &tokens);
+                    let base = if cwd_in_worker_slot { slot_root.as_str() } else { ctx.owned_root.as_str() };
+                    if targets.is_empty() {
+                        return Decision::deny(format!(
+                            "Guardrail: leased worker '{slot}' mutating commands must explicitly target '{slot_rel}/' or SeriousPlanetData/tmp/{{heavy,ag2}}/."
+                        ));
+                    }
+                    for target in targets {
+                        let resolved = clean_norm_path(&target, Some(base));
+                        let in_slot = under_dir(&resolved, slot_root)
+                            && !is_worker_forbidden_lead_file(&resolved)
+                            && !is_constitution_file(&resolved);
+                        let in_data = under_dir(&resolved, DATA_ROOT) && is_allowed_data_write(&resolved, ctx.mode, role);
+                        if !in_slot && !in_data {
+                            return Decision::deny(format!(
+                                "Guardrail: leased worker '{slot}' cannot mutate target '{target}' outside '{slot_rel}/' or SeriousPlanetData/tmp/{{heavy,ag2}}/."
+                            ));
+                        }
+                    }
+                }
+            }
+            (AgentMode::Lead, Some(LeadRole::Unbound) | None) => {
+                if is_mutating_git_cmd(&seg_norm) {
+                    return Decision::deny(
+                        "Guardrail: unbound conversation in lead mode cannot run mutating git commands; register as lead or claim a slot first.",
+                    );
+                }
+                let targets = extract_shell_write_targets(seg, &tokens);
+                if targets.is_empty() {
+                    return Decision::deny(
+                        "Guardrail: unbound conversation in lead mode cannot mutate repository state; register as lead or claim a slot first.",
+                    );
+                }
+                for target in targets {
+                    let resolved = clean_norm_path(&target, Some(&ctx.owned_root));
+                    if !(under_dir(&resolved, DATA_ROOT) && is_allowed_data_write(&resolved, ctx.mode, role)) {
+                        return Decision::deny(format!(
+                            "Guardrail: unbound conversation in lead mode cannot mutate '{target}'; only SeriousPlanetData/lanes/digest/morning-*.md and tmp/{{heavy,ag2}}/** are writable."
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     let norm = raw_cmd.replace('\\', "/").to_ascii_lowercase();
     let compact = norm.split_whitespace().collect::<Vec<_>>().join(" ");
-    let is_lead = matches!((ctx.mode, role), (AgentMode::Lead, Some(LeadRole::Lead)));
 
     if compact.contains("cargo xtask perf") || (compact.contains("xtask") && has_word(&compact, "perf")) {
         return if is_lead {
@@ -1379,76 +1796,6 @@ fn evaluate_command(raw_cmd: &str, ctx: &GuardContext, role: Option<&LeadRole<'_
         } else {
             Decision::deny("Guardrail: lowering the owner quiet flag (cargo xtask quiet off) is forbidden for companion/worker agents.")
         };
-    }
-
-    let mutating = is_mutating_shell_cmd(&norm);
-    if mutating {
-        if norm.contains("planet-harness") {
-            return Decision::deny("Guardrail: mutating <git-common-dir>/planet-harness/ via shell commands is forbidden.");
-        }
-        if has_word(&norm, "docs/constitution.md") || norm.contains("/docs/constitution.md") {
-            return Decision::deny("Guardrail: mutating docs/constitution.md is blocked (CON-23).");
-        }
-        if mutating_targets_sibling(&norm, &all_tokens, ctx) {
-            return Decision::deny(format!(
-                "Guardrail: mutating shell/git commands targeting workspaces outside '{}' are blocked.",
-                ctx.owned_root
-            ));
-        }
-
-        let data_occs = find_root_occurrences(&norm, "seriousplanetdata");
-        if !data_occs.is_empty() && !data_paths_all_writable(&norm, &data_occs, ctx.mode, role) {
-            return Decision::deny("Guardrail: mutating commands against SeriousPlanetData targeted a read-only zone for this role.");
-        }
-
-        if !is_lead && (has_word(&norm, "docs/status.md") || norm.contains("/docs/status.md") || mentions_sprint_file(&norm)) {
-            return Decision::deny("Guardrail: mutating docs/status.md or a sprint file docs/milestones/<M>.md is blocked for this role.");
-        }
-
-        match (ctx.mode, role) {
-            (AgentMode::Lead, Some(LeadRole::Worker(slot))) => {
-                let slot_low = slot.to_ascii_lowercase();
-                let slot_rel = format!(".agents/worktrees/{slot_low}");
-                let slot_root = format!("{}/{slot_rel}", ctx.owned_root);
-
-                if let Some(other) = mentions_other_slot(&norm, &slot_low) {
-                    return Decision::deny(format!(
-                        "Guardrail: leased worker '{slot}' may not mutate other slot '.agents/worktrees/{other}'."
-                    ));
-                }
-                for p in extract_prefixed_paths(&norm, &ctx.owned_root) {
-                    if !under_dir(&p, &slot_root) {
-                        return Decision::deny(format!(
-                            "Guardrail: leased worker '{slot}' may not mutate owned-root path '{p}' outside '{slot_rel}/'."
-                        ));
-                    }
-                }
-                for tok in &all_tokens {
-                    let t = tok.replace('\\', "/").to_ascii_lowercase();
-                    if t.contains(".agents/worktrees/") && t.contains("..") {
-                        let resolved = clean_norm_path(&t, Some(&ctx.owned_root));
-                        if !under_dir(&resolved, &slot_root) {
-                            return Decision::deny(format!(
-                                "Guardrail: leased worker '{slot}' path traversal '{tok}' escapes '{slot_rel}/'."
-                            ));
-                        }
-                    }
-                }
-                if !norm.contains(&slot_rel) && data_occs.is_empty() {
-                    return Decision::deny(format!(
-                        "Guardrail: leased worker '{slot}' mutating commands must explicitly target '{slot_rel}/' or SeriousPlanetData/tmp/{{heavy,ag2}}/."
-                    ));
-                }
-            }
-            (AgentMode::Lead, Some(LeadRole::Unbound) | None)
-                if is_mutating_git_cmd(&norm) || data_occs.is_empty() || norm.contains(&ctx.owned_root) =>
-            {
-                return Decision::deny(
-                    "Guardrail: unbound conversation in lead mode cannot mutate repository state; register as lead or claim a slot first.",
-                );
-            }
-            _ => {}
-        }
     }
 
     if compact.contains("cargo xtask store") || compact.contains("cargo xtask accept") || compact.contains("--planet-bake") {
@@ -1770,6 +2117,8 @@ mod tests {
             r"c:\dev\ag2_serious-planet-builder\.agents\worktrees\slot-a\..\..\..\docs\status.md",
             r"c:\dev\ag2_serious-planet-builder\.agents\worktrees\slot-a\docs\status.md",
             r"c:\dev\ag2_serious-planet-builder\.agents\worktrees\slot-a\docs\milestones\S-Pilot-1.md",
+            r"c:\dev\ag2_serious-planet-builder\.agents\worktrees\slot-a\docs\epics\ground-textures.md",
+            r"c:\dev\ag2_serious-planet-builder\.agents\worktrees\slot-a\docs\parking.md",
             r"c:\dev\ag2_serious-planet-builder\.agents\worktrees\slot-a\docs\constitution.md",
             r"c:\dev\seriousplanetdata\lanes\digest\morning-2026-12-13.md",
             r"c:\dev\seriousplanetdata\lanes\ag2-state.md",
@@ -1783,6 +2132,7 @@ mod tests {
             "cargo xtask slot status",
             "cargo xtask slot claim slot-a --cid worker-a",
             "git -C .agents/worktrees/slot-a commit -m 'ok'",
+            "Set-Location .agents/worktrees/slot-a; git commit -m 'ok'",
             "git -C c:/dev/ag2_serious-planet-builder/.agents/worktrees/slot-a push -u origin change/e1",
             "Set-Content .agents/worktrees/slot-a/target/review/pr-body.md 'body'",
             "Set-Content c:/dev/seriousplanetdata/tmp/ag2/out.txt 'ok'",
@@ -1793,11 +2143,19 @@ mod tests {
 
         for denied_cmd in [
             "git commit -m 'root mutation'",
+            "git commit -m '.agents/worktrees/slot-a'",
+            "git -C .agents/worktrees/slot-a status; git commit -m 'root'",
+            "git -C c:/dev/ag2_serious-planet-builder commit -m '.agents/worktrees/slot-a'",
+            "git commit -m 'root'; Set-Content c:/dev/seriousplanetdata/tmp/ag2/x.txt ok",
+            "Copy-Item c:/dev/seriousplanetdata/tmp/ag2/x.txt Cargo.toml",
             "git -C .agents/worktrees/slot-b commit -m 'cross-slot'",
             "Set-Content c:/dev/ag2_serious-planet-builder/README.md 'root'",
             "Set-Content .agents/worktrees/slot-a/../../README.md 'escape'",
             "Set-Content .agents/worktrees/slot-a/docs/status.md 'x'",
+            "Set-Content .agents/worktrees/slot-a/docs/parking.md 'x'",
+            "Set-Content .agents/worktrees/slot-a/docs/epics/ground-textures.md 'x'",
             "Set-Content c:/dev/seriousplanetdata/lanes/digest/morning-2026-12-13.md 'x'",
+            "cargo xtask slot claim slot-b --cid worker-a",
             "cargo xtask slot lease slot-b --owner x --branch change/x",
             "cargo xtask slot release slot-a",
             "cargo xtask slot destroy slot-a",
@@ -1876,10 +2234,12 @@ mod tests {
             ),
             Decision::allow()
         );
-        // Repo mutations and privileged slot/mode commands denied.
+        // Repo mutations and privileged slot/mode commands denied (including data_occs piggybacks).
         for denied_cmd in [
             "git commit -m 'nope'",
             "Set-Content c:/dev/ag2_serious-planet-builder/README.md 'nope'",
+            "Copy-Item c:/dev/seriousplanetdata/tmp/ag2/x.txt README.md",
+            "Set-Content c:/dev/seriousplanetdata/tmp/ag2/x.txt ok; Set-Content Cargo.toml pwned",
             "cargo xtask slot lease slot-b --owner x --branch change/x",
             "cargo xtask slot release slot-a",
             "cargo xtask ag2-mode lead",
@@ -1904,8 +2264,11 @@ mod tests {
                 "cargo xtask ag2-mode --reset-lead",
                 "target/tools/xtask-guard.exe ag2-mode lead",
                 "cargo run -q -p xtask -- ag2-mode lead",
+                "cargo -C xtask run -- ag2-mode lead",
+                "cd xtask; cargo run -- ag2-mode lead",
                 "cargo xtask ag2-mode status; cargo xtask ag2-mode lead",
                 "Set-Content .git/planet-harness/mode.txt 'lead'",
+                "Set-Content c:/dev/ag2_serious-planet-builder/.git/planet-harness/lead.cid 'x'",
             ] {
                 let d = evaluate(&hook_cid(cid, "run_command", "CommandLine", cmd), &ctx);
                 assert_eq!(d.kind, DecisionKind::Deny, "{label}: expected deny for {cmd}: {d:?}");
@@ -1914,6 +2277,34 @@ mod tests {
                 evaluate(&hook_cid(cid, "run_command", "CommandLine", "cargo xtask ag2-mode status"), &ctx),
                 Decision::allow(),
                 "{label}: ag2-mode status must be allowed"
+            );
+        }
+
+        // Companion mode: repo plugin paths naming `planet-harness` and commit messages are allowed; `slot init`/`status` allowed, lead slot mutations denied.
+        let comp = GuardContext::default();
+        for allowed in [
+            "git add .agents/plugins/planet-harness/plugin.json",
+            "git commit -m 'add planet-harness plugin'",
+            "cargo xtask slot status",
+            "cargo xtask slot init slot-a slot-b slot-rd",
+        ] {
+            assert_eq!(
+                evaluate(&hook("run_command", "CommandLine", allowed), &comp),
+                Decision::allow(),
+                "companion expected allow for {allowed}"
+            );
+        }
+        for denied in [
+            "cargo xtask slot lease slot-a --owner w --branch change/x",
+            "cargo xtask slot claim slot-a --cid c1",
+            "cargo xtask slot release slot-a",
+            "cargo xtask slot destroy slot-a",
+            "cargo xtask slot register-lead --cid c1",
+        ] {
+            assert_eq!(
+                evaluate(&hook("run_command", "CommandLine", denied), &comp).kind,
+                DecisionKind::Deny,
+                "companion expected deny for {denied}"
             );
         }
     }
