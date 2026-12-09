@@ -1,0 +1,475 @@
+//! S-GroundTex-3 E5 (spike code, never merged): the two rock and grass methods' CPU twins (the C7 CPU reference sampling) on the library's sets.
+//! The loader and validator, the mip chains, the trilinear sampler, the per-cell frames (an up plane and four vertical planes), M1 (64 m cells
+//! with a 4 m cross-fade) and M2 (a hex fetch of three taps with the variance-preserving blend), the macro tint, the roughness and the break-up.
+//! Every definition is the one of `spikes/e5-methods/results/results.md` (set before the code).
+use std::path::Path;
+use std::sync::OnceLock;
+
+use planet_core::cube::{direction_to_face, face_to_direction, TangentWarp};
+use planet_core::{Face, Vec3};
+
+pub type V3 = [f64; 3];
+pub const LIBRARY: &str = "C:/DEV/SeriousPlanetData/library/assets/ambientcg";
+
+// ------------------------------------------------------------------ sha256 (the xtask's, FIPS 180-4)
+
+const K: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    let mut msg = data.to_vec();
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    let mut w = [0u32; 64];
+    for chunk in msg.chunks(64) {
+        for (i, word) in w.iter_mut().take(16).enumerate() {
+            *word = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let mut v = h;
+        for i in 0..64 {
+            let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
+            let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
+            let t1 = v[7].wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
+            let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+            v = [t1.wrapping_add(s0.wrapping_add(maj)), v[0], v[1], v[2], v[3].wrapping_add(t1), v[4], v[5], v[6]];
+        }
+        for (a, b) in h.iter_mut().zip(v) {
+            *a = a.wrapping_add(b);
+        }
+    }
+    h.iter().map(|x| format!("{x:08x}")).collect()
+}
+
+// ------------------------------------------------------------------ the loader and validator
+
+/// A map's mip chain: `levels[l]` is `size >> l` square, RGBA in linear values (albedo: linear RGB; normal-roughness: x, y, z, roughness).
+pub struct Map {
+    pub size: usize,
+    pub levels: Vec<Vec<[f32; 4]>>,
+}
+
+pub struct Set {
+    pub name: String,
+    pub period_m: f64,
+    pub bedded: bool,
+    pub albedo: Map,
+    pub nr: Map,
+    pub mean_albedo: V3,
+    pub normal_len_p99_dev: f64,
+    pub normal_neg_z_share: f64,
+}
+
+/// The decoded pixels of a PNG as f32 per channel in [0, 1] (RGBA; grey and RGB are widened).
+fn decode_png(bytes: &[u8]) -> Result<(usize, usize, Vec<[f32; 4]>), String> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+    dec.set_transformations(png::Transformations::EXPAND);
+    let mut reader = dec.read_info().map_err(|e| format!("png: {e}"))?;
+    let mut buf = vec![0; reader.output_buffer_size().ok_or("png: no buffer size")?];
+    let info = reader.next_frame(&mut buf).map_err(|e| format!("png: {e}"))?;
+    let (w, h) = (info.width as usize, info.height as usize);
+    let ch = match info.color_type {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        other => return Err(format!("png: colour type {other:?}")),
+    };
+    let wide = info.bit_depth == png::BitDepth::Sixteen;
+    let at = |i: usize| -> f32 {
+        if wide {
+            f32::from(u16::from_be_bytes([buf[2 * i], buf[2 * i + 1]])) / 65535.0
+        } else {
+            f32::from(buf[i]) / 255.0
+        }
+    };
+    let mut px = Vec::with_capacity(w * h);
+    for k in 0..w * h {
+        let b = k * ch;
+        px.push(match ch {
+            1 => [at(b), at(b), at(b), 1.0],
+            2 => [at(b), at(b), at(b), at(b + 1)],
+            3 => [at(b), at(b + 1), at(b + 2), 1.0],
+            _ => [at(b), at(b + 1), at(b + 2), at(b + 3)],
+        });
+    }
+    Ok((w, h, px))
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// The box mips of a square power-of-two image, in the values given (already linear).
+fn mips(size: usize, base: Vec<[f32; 4]>) -> Map {
+    let mut levels = vec![base];
+    let mut s = size;
+    while s > 1 {
+        let prev = levels.last().unwrap();
+        let n = s / 2;
+        let mut next = vec![[0.0f32; 4]; n * n];
+        for y in 0..n {
+            for x in 0..n {
+                for c in 0..4 {
+                    next[y * n + x][c] = 0.25 * (prev[2 * y * s + 2 * x][c] + prev[2 * y * s + 2 * x + 1][c] + prev[(2 * y + 1) * s + 2 * x][c] + prev[(2 * y + 1) * s + 2 * x + 1][c]);
+                }
+            }
+        }
+        levels.push(next);
+        s = n;
+    }
+    Map { size, levels }
+}
+
+/// The manifest's `file` entries (name -> (sha256, size)) and its licence.
+fn read_manifest(dir: &Path) -> Result<(String, Vec<(String, String, usize)>), String> {
+    let text = std::fs::read_to_string(dir.join("manifest.txt")).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut licence = String::new();
+    let mut files = Vec::new();
+    for line in text.lines() {
+        if let Some(l) = line.strip_prefix("licence ") {
+            licence = l.to_string();
+        } else if let Some(rest) = line.strip_prefix("file ") {
+            let mut f = rest.splitn(3, ' ');
+            let (sha, size, name) = (f.next().unwrap_or(""), f.next().unwrap_or("0"), f.next().unwrap_or(""));
+            files.push((name.to_string(), sha.to_string(), size.parse().unwrap_or(0)));
+        }
+    }
+    Ok((licence, files))
+}
+
+/// Load and validate one set (E5-O1): licence CC0 1.0, each map's sha256 and size against the manifest, the normals' lengths and signs.
+pub fn load_set(dir: &Path, name: &str, period_m: f64, bedded: bool) -> Result<Set, String> {
+    let (licence, files) = read_manifest(dir)?;
+    if licence != "CC0 1.0" {
+        return Err(format!("{name}: the licence is {licence:?}, not CC0 1.0"));
+    }
+    let read = |suffix: &str| -> Result<Vec<u8>, String> {
+        let file = format!("{name}_1K-PNG_{suffix}.png");
+        let (_, sha, size) = files.iter().find(|f| f.0 == file).ok_or_else(|| format!("{name}: the manifest names no {file}"))?;
+        let bytes = std::fs::read(dir.join(&file)).map_err(|e| format!("{file}: {e}"))?;
+        if bytes.len() != *size || &sha256_hex(&bytes) != sha {
+            return Err(format!("{file}: differs from its manifest"));
+        }
+        Ok(bytes)
+    };
+    let (w, h, col) = decode_png(&read("Color")?)?;
+    let (wn, hn, nor) = decode_png(&read("NormalGL")?)?;
+    let (wr, hr, rou) = decode_png(&read("Roughness")?)?;
+    if w != h || !w.is_power_of_two() || (wn, hn) != (w, h) || (wr, hr) != (w, h) {
+        return Err(format!("{name}: the maps are {w}x{h}, {wn}x{hn}, {wr}x{hr}, not one square power of two"));
+    }
+    let mut dev: Vec<f64> = Vec::with_capacity(w * h);
+    let mut neg = 0usize;
+    let mut nr = Vec::with_capacity(w * h);
+    for k in 0..w * h {
+        let n = [2.0 * nor[k][0] - 1.0, 2.0 * nor[k][1] - 1.0, 2.0 * nor[k][2] - 1.0];
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        dev.push(f64::from((len - 1.0).abs()));
+        if n[2] < 0.0 {
+            neg += 1;
+        }
+        let l = len.max(1e-6);
+        nr.push([n[0] / l, n[1] / l, n[2] / l, rou[k][0]]);
+    }
+    dev.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let p99 = dev[(dev.len() - 1) * 99 / 100];
+    let neg_share = neg as f64 / (w * h) as f64;
+    if p99 > 0.1 || neg_share > 0.001 {
+        return Err(format!("{name}: the normal map's lengths deviate by {p99:.3} at p99 and {:.3} % point down", 100.0 * neg_share));
+    }
+    let alb: Vec<[f32; 4]> = col.iter().map(|c| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), 1.0]).collect();
+    let albedo = mips(w, alb);
+    let nrm = mips(w, nr);
+    let top = albedo.levels.last().unwrap()[0];
+    Ok(Set {
+        name: name.to_string(),
+        period_m,
+        bedded,
+        albedo,
+        nr: nrm,
+        mean_albedo: [f64::from(top[0]), f64::from(top[1]), f64::from(top[2])],
+        normal_len_p99_dev: p99,
+        normal_neg_z_share: neg_share,
+    })
+}
+
+/// The five sets of the methods (rock, scree, snow, grass, soil), loaded once.
+pub fn library() -> &'static Vec<Set> {
+    static LIB: OnceLock<Vec<Set>> = OnceLock::new();
+    LIB.get_or_init(|| {
+        [("Rock030", 3.0, true), ("Gravel026", 2.0, false), ("Snow006", 3.0, false), ("Grass004", 1.5, false), ("Ground037", 2.0, false)]
+            .iter()
+            .map(|&(n, p, b)| load_set(&Path::new(LIBRARY).join(n), n, p, b).unwrap_or_else(|e| panic!("the library: {e}")))
+            .collect()
+    })
+}
+
+pub const ROCK: usize = 0;
+pub const SCREE: usize = 1;
+pub const SNOW: usize = 2;
+pub const GRASS: usize = 3;
+pub const SOIL: usize = 4;
+
+// ------------------------------------------------------------------ the sampler (C7 CPU reference)
+
+/// Bilinear at level `l` with wrap-around, `u`, `v` in periods.
+fn bilinear(map: &Map, l: usize, u: f64, v: f64) -> [f64; 4] {
+    let s = map.size >> l;
+    let lev = &map.levels[l];
+    let (x, y) = (u.rem_euclid(1.0) * s as f64 - 0.5, v.rem_euclid(1.0) * s as f64 - 0.5);
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let wrap = |i: f64| (i as i64).rem_euclid(s as i64) as usize;
+    let (xa, xb, ya, yb) = (wrap(x0), wrap(x0 + 1.0), wrap(y0), wrap(y0 + 1.0));
+    let t = |xx: usize, yy: usize| lev[yy * s + xx];
+    let mut o = [0.0; 4];
+    for (c, oc) in o.iter_mut().enumerate() {
+        let a = f64::from(t(xa, ya)[c]) * (1.0 - fx) + f64::from(t(xb, ya)[c]) * fx;
+        let b = f64::from(t(xa, yb)[c]) * (1.0 - fx) + f64::from(t(xb, yb)[c]) * fx;
+        *oc = a * (1.0 - fy) + b * fy;
+    }
+    o
+}
+
+/// Trilinear at the LOD of a footprint `foot` metres for a map of `period` metres (LOD `log2(foot / texel)`, clamped to the chain).
+pub fn sample(map: &Map, u: f64, v: f64, foot: f64, period: f64) -> [f64; 4] {
+    let texel = period / map.size as f64;
+    let top = (map.levels.len() - 1) as f64;
+    let lod = (foot / texel).max(1e-12).log2().clamp(0.0, top);
+    let l0 = lod.floor() as usize;
+    let f = lod - l0 as f64;
+    let a = bilinear(map, l0, u, v);
+    if f <= 0.0 || l0 + 1 >= map.levels.len() {
+        return a;
+    }
+    let b = bilinear(map, l0 + 1, u, v);
+    [0, 1, 2, 3].map(|c| a[c] * (1.0 - f) + b[c] * f)
+}
+
+// ------------------------------------------------------------------ cells, frames and planes
+
+fn add(a: V3, b: V3) -> V3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn mul(a: V3, s: f64) -> V3 {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: V3, b: V3) -> V3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+fn unit(a: V3) -> V3 {
+    mul(a, 1.0 / dot(a, a).sqrt())
+}
+
+/// The cell hash: a function of the face and the cell's integer coordinates only (E5-O4), in [0, 1).
+pub fn hash01(face: u8, i: i64, j: i64, salt: u32) -> f64 {
+    let mut h = (u64::from(face) << 56) ^ (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (j as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f) ^ u64::from(salt).wrapping_mul(0x1656_67b1_9e37_79f9);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    h ^= h >> 33;
+    (h >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// The lattice plane of a world point: its face (the dominant axis), the two world coordinates in that face's plane (metres, planet-fixed:
+/// exact on the GPU through per-node integer anchors, CON-11) and the plane's axes and normal axis.
+pub fn face_plane(p: V3) -> (Face, f64, f64, V3, V3, V3) {
+    let (face, _, _) = direction_to_face(&TangentWarp, Vec3::new(p[0], p[1], p[2]).normalized());
+    let axis = (face.0 / 2) as usize; // faces 0/1 +-x, 2/3 +-y, 4/5 +-z
+    let unit_axis = |i: usize| {
+        let mut v = [0.0; 3];
+        v[i] = 1.0;
+        v
+    };
+    let (ia, ib) = match axis {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    };
+    (face, p[ia], p[ib], unit_axis(ia), unit_axis(ib), unit_axis(axis))
+}
+
+/// The tangent-plane offset from a lattice point `(xc, yc)` of the face plane to the point `p`: the vector `d` with the plane components
+/// `(x - xc, y - yc)` and `d . up = 0` (the projection along the local up).
+pub fn tangent_offset(p: V3, up: V3, x: f64, y: f64, xc: f64, yc: f64, ax: V3, ay: V3, an: V3) -> V3 {
+    let (a, b) = (x - xc, y - yc);
+    let c = -(a * dot(ax, up) + b * dot(ay, up)) / dot(an, up);
+    let _ = p;
+    add(add(mul(ax, a), mul(ay, b)), mul(an, c))
+}
+
+/// A cell's frame at the local up: the face plane's first axis projected on the tangent plane, turned by `turn` rad about the up.
+pub fn cell_frame(up: V3, ax: V3, turn: f64) -> (V3, V3) {
+    let e0 = unit(sub(ax, mul(up, dot(ax, up))));
+    let n0 = cross(up, e0);
+    let (c, s) = (turn.cos(), turn.sin());
+    let e = add(mul(e0, c), mul(n0, s));
+    (e, cross(up, e))
+}
+
+/// The five planes of a cell (the up plane, then four vertical planes at 45-degree steps): each plane's normal and in-plane axes (u, v).
+pub fn planes(up: V3, e: V3, n: V3) -> [(V3, V3, V3); 5] {
+    let mut out = [(up, e, n); 5];
+    for k in 0..4 {
+        let a = (k as f64) * std::f64::consts::FRAC_PI_4;
+        let normal = add(mul(e, a.cos()), mul(n, a.sin()));
+        let h = cross(up, normal);
+        out[k + 1] = (normal, h, up);
+    }
+    out
+}
+
+/// The plane weights: `max(0, |n . a_k| - (best - 0.10))^2`, normalised (E5-O3).
+pub fn plane_weights(nrm: V3, pl: &[(V3, V3, V3); 5]) -> [f64; 5] {
+    let c: Vec<f64> = pl.iter().map(|p| dot(nrm, p.0).abs()).collect();
+    let best = c.iter().copied().fold(0.0, f64::max);
+    let mut w = [0.0; 5];
+    for k in 0..5 {
+        w[k] = (c[k] - (best - 0.10)).max(0.0).powi(2);
+    }
+    let s: f64 = w.iter().sum();
+    w.map(|x| x / s)
+}
+
+/// The stretch of each plane on a surface of normal `nrm` (`1 / |n . a_k|`), for REND-081's white-box metric.
+pub fn plane_stretch(nrm: V3, pl: &[(V3, V3, V3); 5]) -> [f64; 5] {
+    let mut s = [0.0; 5];
+    for k in 0..5 {
+        s[k] = 1.0 / dot(nrm, pl[k].0).abs().max(1e-9);
+    }
+    s
+}
+
+/// One cell's sample of a set: the planes' albedo (linear RGB), the tangent-space normal turned into world space and the roughness, blended by the plane weights.
+fn cell_sample(set: &Set, nrm: V3, foot: f64, d: V3, height: f64, up: V3, e: V3, n: V3, offs: [f64; 2], rot: f64) -> (V3, V3, f64) {
+    let pl = planes(up, e, n);
+    let w = plane_weights(nrm, &pl);
+    let (mut alb, mut wn, mut rough) = ([0.0; 3], [0.0; 3], 0.0);
+    let (cr, sr) = (rot.cos(), rot.sin());
+    for k in 0..5 {
+        if w[k] <= 0.0 {
+            continue;
+        }
+        let (normal, ax, ay) = pl[k];
+        // the up plane reads the tangent offset on (e, n); a vertical plane its horizontal axis and the height (layers level, REND-085)
+        let (u0, v0) = if k == 0 { (dot(d, ax) / set.period_m, dot(d, ay) / set.period_m) } else { (dot(d, ax) / set.period_m, height / set.period_m) };
+        let (u, v) = (cr * u0 - sr * v0 + offs[0], sr * u0 + cr * v0 + offs[1]);
+        let a = sample(&set.albedo, u, v, foot, set.period_m);
+        let t = sample(&set.nr, u, v, foot, set.period_m);
+        // the tangent-space normal in the plane's frame (x along ax turned by rot, y along ay turned, z along the plane's normal facing the surface)
+        let side = if dot(nrm, normal) >= 0.0 { 1.0 } else { -1.0 };
+        let tx = add(mul(ax, cr), mul(ay, sr));
+        let ty = add(mul(ax, -sr), mul(ay, cr));
+        let tn = add(add(mul(tx, t[0]), mul(ty, t[1])), mul(normal, side * t[2]));
+        alb = add(alb, mul([a[0], a[1], a[2]], w[k]));
+        wn = add(wn, mul(tn, w[k]));
+        rough += w[k] * t[3];
+    }
+    (alb, wn, rough)
+}
+
+/// M1: cells of 64 m with a 4 m cross-fade (a partition of unity of smoothstep ramps; up to four cells at a corner), on the face plane's coordinates.
+pub fn m1_sample(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, f64) {
+    const C: f64 = 64.0;
+    const B: f64 = 4.0;
+    let (face, x, y, ax, ay, an) = face_plane(p);
+    let up = unit(p);
+    let height = dot(p, up) - radius;
+    let (ci, cj) = ((x / C).floor() as i64, (y / C).floor() as i64);
+    let ramp = |u: f64| {
+        let t = ((C / 2.0 + B / 2.0 - u.abs()) / B).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let (mut alb, mut wn, mut rough, mut wsum) = ([0.0; 3], [0.0; 3], 0.0, 0.0);
+    for di in -1..=1 {
+        for dj in -1..=1 {
+            let (i, j) = (ci + di, cj + dj);
+            let (cx, cy) = ((i as f64 + 0.5) * C, (j as f64 + 0.5) * C);
+            let w = ramp(x - cx) * ramp(y - cy);
+            if w <= 0.0 {
+                continue;
+            }
+            let turn = if set.bedded { 0.0 } else { std::f64::consts::TAU * hash01(face.0, i, j, 1) };
+            let (e, n) = cell_frame(up, ax, turn);
+            let d = tangent_offset(p, up, x, y, cx, cy, ax, ay, an);
+            let offs = [hash01(face.0, i, j, 2), hash01(face.0, i, j, 3)];
+            let (a, nn, r) = cell_sample(set, nrm, foot, d, height, up, e, n, offs, 0.0);
+            alb = add(alb, mul(a, w));
+            wn = add(wn, mul(nn, w));
+            rough += r * w;
+            wsum += w;
+        }
+    }
+    (mul(alb, 1.0 / wsum), unit(wn), rough / wsum)
+}
+
+/// M2: the hex fetch: the three hex cells around the point (centres on a triangle lattice of one period in the face plane), weights `b_i^4`
+/// normalised, the albedo blended with the variance-preserving rule around the set's mean, a random turn and in-plane rotation (none for a bedded set)
+/// and an offset per cell.
+pub fn m2_sample(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, f64) {
+    let l = set.period_m;
+    let (face, x, y, ax, ay, an) = face_plane(p);
+    let up = unit(p);
+    let height = dot(p, up) - radius;
+    let r3 = 3.0f64.sqrt();
+    let (q, r) = ((x - y / r3) / l, (2.0 * y / r3) / l);
+    let (qi, ri) = (q.floor(), r.floor());
+    let (fq, fr) = (q - qi, r - ri);
+    let tri: [(i64, i64, f64); 3] = if fq + fr < 1.0 {
+        [(0, 0, 1.0 - fq - fr), (1, 0, fq), (0, 1, fr)]
+    } else {
+        [(1, 1, fq + fr - 1.0), (0, 1, 1.0 - fq), (1, 0, 1.0 - fr)]
+    };
+    let ws: Vec<f64> = tri.iter().map(|t| t.2.max(0.0).powi(4)).collect();
+    let wsum: f64 = ws.iter().sum();
+    let (mut alb, mut wn, mut rough, mut w2) = ([0.0; 3], [0.0; 3], 0.0, 0.0);
+    for (k, &(dq, dr, _)) in tri.iter().enumerate() {
+        let w = ws[k] / wsum;
+        if w <= 0.0 {
+            continue;
+        }
+        let (i, j) = (qi as i64 + dq, ri as i64 + dr);
+        let (cx, cy) = (l * (i as f64 + 0.5 * j as f64), l * (j as f64 * r3 / 2.0));
+        let turn = if set.bedded { 0.0 } else { std::f64::consts::TAU * hash01(face.0, i, j, 11) };
+        let rot = if set.bedded { 0.0 } else { std::f64::consts::TAU * hash01(face.0, i, j, 12) };
+        let (e, n) = cell_frame(up, ax, turn);
+        let d = tangent_offset(p, up, x, y, cx, cy, ax, ay, an);
+        let offs = [hash01(face.0, i, j, 13), hash01(face.0, i, j, 14)];
+        let (a, nn, rr) = cell_sample(set, nrm, foot, d, height, up, e, n, offs, rot);
+        alb = add(alb, mul(sub(a, set.mean_albedo), w));
+        wn = add(wn, mul(nn, w));
+        rough += rr * w;
+        w2 += w * w;
+    }
+    let gain = 1.0 / w2.sqrt();
+    let out = [0, 1, 2].map(|c| (set.mean_albedo[c] + alb[c] * gain).clamp(0.0, 1.0));
+    (out, unit(wn), rough)
+}
