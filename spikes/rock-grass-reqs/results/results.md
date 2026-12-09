@@ -2,7 +2,7 @@
 
 Opened: 2026-12-09
 Finding: today's detail passes repetition (peak 0.045 to 0.10), crest flips and continuity, and fails stretch (up to 1.92; 1.73 on flat ground at a cube diagonal), the rock/grass edge (a straight slope contour), bedding (none) and the rock's luminance drift (-6.6 %, the cracks); every metric separates its synthetic control after two revisions (REND-081 white-box, REND-084 at 2 mm).
-Decision: continue (proposed; the lead signs): the package goes to D2 (the owner's bars), and E5 measures its methods with the same tool.
+Decision: continue (signed by the lead 2026-12-09): the package goes to D2 (the owner's bars), and E5 measures its methods with the same tool.
 Status: closed 2026-12-09 (package for D2)
 Exit: S-GroundTex-3 E4 (mode R; the lead's order #228, 2026-12-09; the package feeds D2, the owner's bars, by 2026-12-12)
 Question: which measurable requirements, each with a metric, an oracle and a proposed bar, decide whether a rock and grass method (E5: projection, anti-tiling with hex fetch) is good enough, and where does today's procedural ground detail stand on each?
