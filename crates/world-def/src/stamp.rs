@@ -285,11 +285,16 @@ impl Stamp {
     /// The content hash of a stamp item: BLAKE3-128 under `planet-builder stamp v1` of the kind byte, the parameter bits and, for a stamp
     /// with points, their count and bits in order. The content hash of a stamp is this, derived and never given, so the kind, the
     /// parameters and the points cannot change without the hash (WDEF-010, WDEF-011). A stamp without points hashes as it always did.
+    /// A region (WDEF-012) leaves out what moves no height: its surface type, and the points of a mode-0 region (a mode-2 region's points cut the
+    /// layer's edits and stay in); those are in the body's surface material hash (WDEF-022).
     pub fn content_hash(&self) -> ItemHash {
-        let points = self.points_bits();
+        let region = self.kind.is_region();
+        let label = region && f64::from_bits(self.params_bits[1]) == 0.0;
+        let points = if label { &[][..] } else { self.points_bits() };
         let mut m = Vec::with_capacity(25 + if points.is_empty() { 0 } else { 4 + 24 * points.len() });
         m.push(self.kind as u8);
-        for b in self.params_bits {
+        for (i, b) in self.params_bits.iter().enumerate() {
+            let b = if region && i == 0 { 0.0f64.to_bits() } else { *b };
             m.extend_from_slice(&b.to_le_bytes());
         }
         if !points.is_empty() {

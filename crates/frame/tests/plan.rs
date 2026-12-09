@@ -101,6 +101,7 @@ fn bundle() -> ReproBundle {
         seed: 1,
         res: 16,
         definition_hash: 0,
+        material_hash: None,
         adapter: "dx12-microsoft-basic-render-driver".into(),
         request,
         plan,
@@ -163,4 +164,19 @@ fn colour_values_outside_a_byte_are_rejected() {
     let good = plan_tiles(&request(DebugView::Face)).unwrap().to_text();
     let bad = good.replacen("clear 255 0 255 255", "clear 300 0 255 255", 1);
     assert!(FramePlan::from_text(&bad).unwrap_err().contains("bad colour value '300'"));
+}
+
+// spec: WDEF-022, TEST-224
+#[test]
+fn a_repro_bundle_records_the_material_hash_and_a_format_1_bundle_reads_without_it() {
+    let mut b = bundle();
+    b.material_hash = Some(0x0123_4567_89ab_cdef);
+    let text = b.to_text();
+    assert!(text.starts_with("planet-repro 2\n") && text.contains("\nmaterial_hash 0123456789abcdef\n"), "{text}");
+    assert_eq!(ReproBundle::from_text(&text).unwrap(), b);
+    // A bundle of format 1 has no material hash line and reads as `None`; format 1 never had the line.
+    let old = text.replacen("planet-repro 2\n", "planet-repro 1\n", 1).replacen("material_hash 0123456789abcdef\n", "", 1);
+    assert_eq!(ReproBundle::from_text(&old).unwrap().material_hash, None);
+    let mixed = text.replacen("planet-repro 2\n", "planet-repro 1\n", 1);
+    assert!(ReproBundle::from_text(&mixed).unwrap_err().contains("material_hash"), "a format-1 bundle with the line is refused");
 }

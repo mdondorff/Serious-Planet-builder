@@ -16,6 +16,7 @@ pub mod region;
 pub mod revision;
 pub mod stamp;
 pub mod summary;
+pub mod surface_material;
 pub mod toml_io;
 pub mod water;
 
@@ -385,6 +386,9 @@ pub struct WorldDefinition {
     /// The `chunk_stage` setting of the layers that have one (GEN-039); a layer without an entry is [`ChunkStagePosition::Under`] (M8-7). It enters the
     /// hash only when an entry exists, so a definition without any hashes as it always did.
     chunk_stages: BTreeMap<(BodyId, String), ChunkStagePosition>,
+    /// The surface material tables the definition holds explicitly (WDEF-021); a body without one has the Earth preset. Beside the nodes, not nodes: no node
+    /// hash, so no height key, depends on them; their words enter the surface material hash (WDEF-022).
+    surface_materials: BTreeMap<BodyId, surface_material::SurfaceMaterialTable>,
     /// Changes to this instance (STRM-027); not part of the content.
     revision: revision::Revision,
 }
@@ -451,6 +455,7 @@ impl WorldDefinition {
             height_field: None,
             site: None,
             chunk_stages: BTreeMap::new(),
+            surface_materials: BTreeMap::new(),
             revision: revision::Revision::new(),
         }
     }
@@ -530,6 +535,89 @@ impl WorldDefinition {
         self.height_field.as_deref()
     }
 
+    /// Hold `table` as the surface material table of `body` (WDEF-021); a table that cannot be one is refused naming the fault.
+    pub fn set_surface_material(&mut self, body: BodyId, table: surface_material::SurfaceMaterialTable) -> Result<(), String> {
+        if let Some(why) = table.refusal() {
+            return Err(format!("surface_material.{}: {why}", body.0));
+        }
+        self.revision.bump();
+        self.surface_materials.insert(body, table);
+        Ok(())
+    }
+
+    /// The surface material table `body` holds explicitly, if it holds one.
+    pub fn explicit_surface_material(&self, body: BodyId) -> Option<&surface_material::SurfaceMaterialTable> {
+        self.surface_materials.get(&body)
+    }
+
+    /// The bodies with an explicit surface material table, in order.
+    pub fn surface_material_bodies(&self) -> impl Iterator<Item = BodyId> + '_ {
+        self.surface_materials.keys().copied()
+    }
+
+    /// The surface material table of `body` (WDEF-021): the one it holds, else the Earth preset.
+    pub fn surface_material(&self, body: BodyId) -> std::borrow::Cow<'_, surface_material::SurfaceMaterialTable> {
+        match self.surface_materials.get(&body) {
+            Some(t) => std::borrow::Cow::Borrowed(t),
+            None => std::borrow::Cow::Owned(surface_material::SurfaceMaterialTable::earth()),
+        }
+    }
+
+    /// The regions of `body` in application order (WDEF-022, GEN-221): every region item of every layer, sorted by the layer it is filed in (a mode-2
+    /// region by its mask layer) in the stack order of ADR 0007, then priority, then id. Each as `(id, layer, priority, stamp)`.
+    pub fn regions(&self, body: BodyId) -> Vec<(ItemId, &str, i32, &stamp::Stamp)> {
+        let mut out: Vec<(ItemId, &str, i32, &stamp::Stamp)> = self
+            .items
+            .range((body, ItemId::MIN)..=(body, ItemId::MAX))
+            .filter_map(|((_, id), rec)| {
+                rec.stamp.as_ref().filter(|s| s.kind.is_region()).map(|s| (*id, rec.layer.as_str(), rec.priority, s))
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            let rank = |l: &str| LAYER_STACK.iter().position(|s| *s == l).unwrap_or(LAYER_STACK.len());
+            (rank(a.1), a.1, a.2, a.0).cmp(&(rank(b.1), b.1, b.2, b.0))
+        });
+        out
+    }
+
+    /// The words of `body` that its surface material hash folds (WDEF-022): the table's canonical words, then for each region in application order its
+    /// id, layer, priority, mode, surface type and the bits of every point. The readers fold these with their version words.
+    pub fn surface_material_words(&self, body: BodyId) -> Vec<u64> {
+        let mut v = self.surface_material(body).words();
+        let regions = self.regions(body);
+        v.extend([0x7267_6e73, regions.len() as u64]);
+        for (id, layer, priority, s) in regions {
+            let p = s.params();
+            v.extend([item_id::lo(id), (id >> 64) as u64, hash_u64s(3, &path_words(layer)), u64::from(priority as u32)]);
+            v.extend([canonical_bits(p[1]), canonical_bits(p[0]), s.points_bits().len() as u64]);
+            for q in s.points_bits() {
+                v.extend(q.iter().copied());
+            }
+        }
+        v
+    }
+
+    /// The surface type of the region that sets the rule at `d` on `body` (GEN-221): of the regions whose reach touches `d` and whose polygon holds it,
+    /// the last in application order; `None` where no region holds `d`.
+    pub fn region_surface_type_at(&self, body: BodyId, d: Vec3) -> Result<Option<usize>, MissingNode> {
+        let radius = self.usable_radius(body)?;
+        let cap = footprint::Cap { centre: d, angle: 0.0 };
+        let candidates: BTreeSet<ItemId> = self.candidate_ids(body, cap, None).into_iter().collect();
+        let mut found = None;
+        for (id, _, _, s) in self.regions(body) {
+            if !candidates.contains(&id) {
+                continue;
+            }
+            let rec = &self.items[&(body, id)];
+            if footprint::touches(cap, rec.unit(), f64::from_bits(rec.reach_bits), radius)
+                && region::polygon_contains_bits(s.points_bits(), d)
+            {
+                found = Some(s.params()[0] as usize);
+            }
+        }
+        Ok(found)
+    }
+
     pub fn set_body_radius(&mut self, body: BodyId, radius_m: f64) {
         self.set(&body_radius_path(body), NodeValue::F64(radius_m));
     }
@@ -595,6 +683,12 @@ impl WorldDefinition {
                 .insert(HEIGHT_FIELD_PATH.to_string(), hash_u64s(0x0068_6669, &[u64::from(HASH_VERSION), hash_u64s(3, &path_words(id))]));
         }
         set_hash(&entries)
+    }
+
+    /// The radius of `body` in metres, if its node is a finite positive number (an error names the node otherwise). Unrecorded: a reader that keys
+    /// on the radius folds it itself (the surface material query folds it through the material hash's body words and its sources).
+    pub fn body_radius(&self, body: BodyId) -> Result<f64, MissingNode> {
+        self.usable_radius(body)
     }
 
     /// The radius of a body if it is a finite positive number.

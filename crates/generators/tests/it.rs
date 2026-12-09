@@ -174,6 +174,8 @@ mod stamp_stage;
 mod stamp_stage_eroded;
 #[path = "steep.rs"]
 mod steep;
+#[path = "surface_material.rs"]
+mod surface_material;
 #[path = "terrain.rs"]
 mod terrain;
 #[path = "tile_min_height.rs"]

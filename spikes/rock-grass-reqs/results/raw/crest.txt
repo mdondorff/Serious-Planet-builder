@@ -1,0 +1,26 @@
+## REQ-4 frame flips at crests: flanks of slope phi meeting in a 1 m zone; lit pairs at 2 mm (footprint 2 mm) over the zone, and the contrast at the zone's middle over the flanks'
+method,place,phi_deg,crest_az_deg,zone_over2_pct,zone_max,flank_over2_pct,flank_max,contrast_mid_ratio
+today,face-centre,30,0-150,0.61,18.23,1.37,19.66,0.889
+today,face-centre,45,0-150,0.49,20.12,0.62,12.82,0.919
+today,face-centre,60,0-150,0.49,18.39,1.24,27.33,0.919
+today,face-centre,80,0-150,5.26,43.52,30.17,46.74,0.922
+today,diagonal,30,0-150,0.39,15.41,1.77,21.83,0.889
+today,diagonal,45,0-150,0.49,26.51,1.88,20.36,0.933
+today,diagonal,60,0-150,0.48,21.59,1.45,23.37,0.917
+today,diagonal,80,0-150,4.44,45.64,24.09,50.48,0.904
+today,between,30,0-150,0.59,17.49,1.51,21.20,0.974
+today,between,45,0-150,0.49,20.34,1.38,18.92,0.953
+today,between,60,0-150,0.46,21.09,1.05,21.99,0.977
+today,between,80,0-150,5.46,44.36,30.58,49.28,0.983
+control-hard-switch,face-centre,30,0-150,0.61,18.23,1.37,19.66,0.889
+control-hard-switch,face-centre,45,0-150,0.61,47.66,0.70,12.24,0.889
+control-hard-switch,face-centre,60,0-150,0.81,87.37,1.24,27.33,0.919
+control-hard-switch,face-centre,80,0-150,5.38,87.06,30.17,46.74,0.920
+control-hard-switch,diagonal,30,0-150,7.73,85.94,1.77,21.83,0.904
+control-hard-switch,diagonal,45,0-150,9.54,94.78,1.88,20.36,0.949
+control-hard-switch,diagonal,60,0-150,5.30,88.57,1.45,23.37,0.940
+control-hard-switch,diagonal,80,0-150,4.61,80.44,24.09,50.48,0.952
+control-hard-switch,between,30,0-150,0.59,103.10,1.51,21.20,0.967
+control-hard-switch,between,45,0-150,0.60,78.39,1.38,18.92,0.953
+control-hard-switch,between,60,0-150,0.58,87.71,1.05,21.99,0.954
+control-hard-switch,between,80,0-150,5.60,82.68,30.58,49.28,0.983

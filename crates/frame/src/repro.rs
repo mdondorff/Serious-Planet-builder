@@ -3,7 +3,7 @@
 use crate::plan::{DebugView, FramePlan, PlanRequest};
 use planet_core::{PlanetFixed, TileId, Vec3};
 
-pub const BUNDLE_FORMAT_VERSION: u32 = 1;
+pub const BUNDLE_FORMAT_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReproBundle {
@@ -13,6 +13,8 @@ pub struct ReproBundle {
     pub res: u32,
     /// Hash of the WorldDefinition read set; the world's `WorldDefinition::hash` (WDEF-003), or the single planet of the seed and radius for a seed-only bundle.
     pub definition_hash: u64,
+    /// The surface material hash of the world's body (WDEF-022, CON-19), beside the definition hash; `None` for a bundle of format 1.
+    pub material_hash: Option<u64>,
     /// Adapter the bundle was recorded on (informational: debug views compare per adapter).
     pub adapter: String,
     pub request: PlanRequest,
@@ -32,6 +34,9 @@ impl ReproBundle {
             self.generator_version, self.implementation_id, self.seed, self.res
         );
         s += &format!("definition_hash {:016x}\nadapter {}\n", self.definition_hash, self.adapter);
+        if let Some(m) = self.material_hash {
+            s += &format!("material_hash {m:016x}\n");
+        }
         s += &format!(
             "face_mapping {}\nradius {}\nview {}\nsize {} {}\n",
             r.face_mapping,
@@ -53,15 +58,18 @@ impl ReproBundle {
         let (head, plan_text) = text.split_once("\n---\n").ok_or("bundle has no '---' separator before the plan")?;
         let mut lines = head.lines();
         let first = lines.next().ok_or("empty bundle")?;
-        if first != format!("planet-repro {BUNDLE_FORMAT_VERSION}") {
-            return Err(format!("unsupported bundle header '{first}' (this build reads planet-repro {BUNDLE_FORMAT_VERSION})"));
-        }
+        let version = match first {
+            "planet-repro 1" => 1,
+            "planet-repro 2" => 2,
+            _ => return Err(format!("unsupported bundle header '{first}' (this build reads planet-repro 1 to {BUNDLE_FORMAT_VERSION})")),
+        };
         let mut b = ReproBundle {
             generator_version: 0,
             implementation_id: String::new(),
             seed: 0,
             res: 0,
             definition_hash: 0,
+            material_hash: None,
             adapter: String::new(),
             request: PlanRequest {
                 tiles: vec![],
@@ -84,6 +92,7 @@ impl ReproBundle {
                 ["seed", v] => b.seed = v.parse().map_err(bad)?,
                 ["res", v] => b.res = v.parse().map_err(bad)?,
                 ["definition_hash", v] => b.definition_hash = u64::from_str_radix(v, 16).map_err(bad)?,
+                ["material_hash", v] if version >= 2 => b.material_hash = Some(u64::from_str_radix(v, 16).map_err(bad)?),
                 ["adapter", v] => b.adapter = v.to_string(),
                 ["face_mapping", v] => b.request.face_mapping = v.to_string(),
                 ["radius", v] => b.request.radius_m = f64s(v)?,

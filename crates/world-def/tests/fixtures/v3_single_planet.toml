@@ -1,0 +1,9 @@
+# Schema version 3 adds the surface material table of a body (WDEF-021); a body without one has the Earth preset of version 3, so this is the
+# same definition as the version 1 and 2 fixtures.
+schema_version = 3
+
+[world]
+seed = 42
+
+[body.0]
+radius_m = 6371000.0
