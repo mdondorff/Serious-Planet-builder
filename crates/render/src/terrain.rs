@@ -65,7 +65,20 @@ pub(crate) fn measure_source(source: String, variant: MeasureVariant) -> String 
             let mut out = source.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");
             let rot = std::env::var("PLANET_SPIKE_E5_ROT").unwrap_or_else(|_| "1".into());
             let rot = if rot == "0" { "0.0" } else { "1.0" };
-            out.push_str(&include_str!("e5.wgsl").replace("E5_METHOD_VALUE", method).replace("E5_ROT_VALUE", rot));
+            let turn = if std::env::var("PLANET_SPIKE_E5_TURN").as_deref() == Ok("0") { "0u" } else { "1u" };
+            let cells = match std::env::var("PLANET_SPIKE_E5_CELLS").as_deref() {
+                Ok("2") => "2",
+                Ok("4") => "4",
+                _ => "1",
+            };
+            out.push_str(
+                &include_str!("e5.wgsl")
+                    .replace("E5_METHOD_VALUE", method)
+                    .replace("E5_ROT_VALUE", rot)
+                    .replace("E5_TURN_VALUE", turn)
+                    .replace("E5_CELLS_VALUE", cells)
+                    .replace("E5_COLOUR_VALUE", if std::env::var("PLANET_SPIKE_E5_COLOUR").as_deref() == Ok("set") { "0u" } else { "1u" }),
+            );
             return out;
         }
     }

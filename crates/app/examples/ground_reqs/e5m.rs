@@ -321,6 +321,18 @@ fn drift_m(points: usize) {
                         if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
                     luma(lib[set].mean_albedo) * dot(ns, sun).max(0.0)
                 });
+                // the normal strength s (the shader's rule): tone x mix(1, |n_t|, s), the cosine of normalize(mix(n, n_t / |n_t|, s))
+                if slope > 0.0 {
+                    for st in [0.5, 0.25] {
+                        report(&format!("{label} strength {st}"), &|p, foot| {
+                            let (a, ns, _) =
+                                if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
+                            let len = dot(ns, ns).sqrt().max(1e-9);
+                            let nn = unit(add(mul(n, 1.0 - st), mul(ns, st / len)));
+                            luma(a) * (1.0 + st * (len - 1.0)) * dot(nn, sun).max(0.0)
+                        });
+                    }
+                }
             }
         }
         // the break-up's own fade: rock and grass mixed at the slope of half rock (its weights from the slope cosine plus the break-up)
@@ -337,6 +349,20 @@ fn drift_m(points: usize) {
             let ns = unit(add(mul(nr, wr), mul(ng, wg)));
             luma(a) * dot(ns, sun).max(0.0)
         });
+        // attribution: the blend length-preserving (no unit, the shader's rule), and the same without the break-up
+        for (tag, bu) in [("length-preserving", true), ("length-preserving no break-up", false)] {
+            report(&format!("{mname},rock+grass {tag},{:.1}", th.to_degrees()), &|p, foot| {
+                let b = if bu { breakup(p, foot) } else { 0.0 };
+                let w = weights((cs_half + b).clamp(0.0, 1.0));
+                let (wr, wg) = (w[0] / (w[0] + w[2]).max(1e-12), w[2] / (w[0] + w[2]).max(1e-12));
+                let s = |k: usize| if mk == 0 { e5::m1_sample(&lib[k], p, n, foot, R) } else { e5::m2_sample(&lib[k], p, n, foot, R) };
+                let (ar, nr, _) = s(ROCK);
+                let (ag, ng, _) = s(GRASS);
+                let a = add(mul(ar, wr), mul(ag, wg));
+                let ns = add(mul(nr, wr), mul(ng, wg));
+                luma(a) * dot(ns, sun).max(0.0)
+            });
+        }
     }
 }
 

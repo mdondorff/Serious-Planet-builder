@@ -208,7 +208,11 @@ pub fn load_set(dir: &Path, name: &str, period_m: f64, bedded: bool) -> Result<S
     if neg_share > 0.01 || z_med < 0.5 {
         return Err(format!("{name}: the normal map points down ({:.3} % of texels with z < 0, median z {z_med:.3})", 100.0 * neg_share));
     }
-    let alb: Vec<[f32; 4]> = col.iter().map(|c| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), 1.0]).collect();
+    let mut alb: Vec<[f32; 4]> = col.iter().map(|c| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), 1.0]).collect();
+    // the import's low-frequency flattening (the loader's, shared with the GPU path: one CPU function)
+    if planet_render::e5lib::flatten_on() {
+        planet_render::e5lib::flatten_low(w, &mut alb);
+    }
     let albedo = mips(w, alb);
     let nrm = mips(w, nr);
     let top = albedo.levels.last().unwrap()[0];
@@ -462,7 +466,7 @@ fn cell_sample(set: &Set, nrm: V3, foot: f64, d: V3, height: f64, up: V3, e: V3,
         }
         // the in-plane turn applies to the up plane only: a vertical plane keeps its v on the height (offsets only; E5-O5, F1)
         let (cr, sr) = dir8(if k == 0 { rot } else { 0 });
-        let (normal, ax, ay) = pl[k];
+        let (_, ax, ay) = pl[k];
         // the up plane reads the tangent offset on (e, n); a vertical plane its horizontal axis and the height (layers level, REND-085)
         let (u0, v0) = if k == 0 {
             (dot(d, ax) / set.period_m, dot(d, ay) / set.period_m)
@@ -472,11 +476,13 @@ fn cell_sample(set: &Set, nrm: V3, foot: f64, d: V3, height: f64, up: V3, e: V3,
         let (u, v) = (cr * u0 - sr * v0 + offs[0], sr * u0 + cr * v0 + offs[1]);
         let a = sample(&set.albedo, u, v, foot, set.period_m);
         let t = sample(&set.nr, u, v, foot, set.period_m);
-        // the tangent-space normal in the plane's frame (x along ax turned by rot, y along ay turned, z along the plane's normal facing the surface)
-        let side = if dot(nrm, normal) >= 0.0 { 1.0 } else { -1.0 };
-        let tx = add(mul(ax, cr), mul(ay, sr));
-        let ty = add(mul(ax, -sr), mul(ay, cr));
-        let tn = add(add(mul(tx, t[0]), mul(ty, t[1])), mul(normal, side * t[2]));
+        // the tangent-space normal reoriented on the surface: the plane's axes (turned by rot) projected on the surface's tangent plane
+        // (Gram-Schmidt), z along the surface normal; on the plane's normal the macro slope was lost (2026-12-09)
+        let tx0 = add(mul(ax, cr), mul(ay, sr));
+        let ty0 = add(mul(ax, -sr), mul(ay, cr));
+        let tx = unit(sub(tx0, mul(nrm, dot(tx0, nrm))));
+        let ty = unit(sub(sub(ty0, mul(nrm, dot(ty0, nrm))), mul(tx, dot(ty0, tx))));
+        let tn = add(add(mul(tx, t[0]), mul(ty, t[1])), mul(nrm, t[2]));
         alb = add(alb, mul(sub([a[0], a[1], a[2]], set.mean_albedo), w[k]));
         wn = add(wn, mul(tn, w[k]));
         rough += w[k] * t[3];

@@ -10,6 +10,13 @@ const E5_SIZE: f32 = 1024.0;
 const E5_TOP_LOD: f32 = 10.0;
 // The in-plane turn of a hex cell, scaled (1 the definition; 0 the swirl experiment, PLANET_SPIKE_E5_ROT=0).
 const E5_ROT_SCALE: f32 = E5_ROT_VALUE;
+// The swirl experiments (GPU only, no twin): the cell frame's turn on (1) or off (0, PLANET_SPIKE_E5_TURN=0), and M2's hex cell in
+// periods (1 the definition; PLANET_SPIKE_E5_CELLS=2 or 4).
+const E5_TURN_SCALE: u32 = E5_TURN_VALUE;
+const E5_M2_CELLS: i32 = E5_CELLS_VALUE;
+// The mean colour: the world's material table (1: the set as detail, a ratio to its own mean; today's colours) or the set's own (0,
+// PLANET_SPIKE_E5_COLOUR=set).
+const E5_WORLD_COLOUR: u32 = E5_COLOUR_VALUE;
 // The break-up's octave cells in 1/32 m (set from the island counts of REND-083 (b)).
 const E5_BREAKUP_C1: i32 = 768;
 const E5_BREAKUP_C2: i32 = 192;
@@ -42,6 +49,17 @@ fn e5_dir8(i: u32) -> vec2<f32> {
 
 fn e5_turn8(h: f32) -> u32 {
     return min(u32(h * 8.0), 7u);
+}
+
+// The set's luminance as a ratio to its own mean times the world's colour (E5_WORLD_COLOUR), or the set as it is. A ratio per channel
+// inflated a set's hue where its mean is low in a channel (Ground037's blue of 0.11 under the sand colour: pink specks, 2026-12-09).
+fn e5_colour(k: u32, alb: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    if (E5_WORLD_COLOUR == 0u) {
+        return alb;
+    }
+    let lw = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let mean = textureSampleLevel(e5_alb, e5_smp, vec2<f32>(0.5), i32(k), E5_TOP_LOD).xyz;
+    return clamp(world * (dot(alb, lw) / max(dot(mean, lw), 1e-3)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 fn e5_bedded(k: u32) -> bool {
@@ -190,11 +208,14 @@ fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: 
         let a = textureSampleLevel(e5_alb, e5_smp, uv, i32(k), lod).xyz;
         let t = textureSampleLevel(e5_nr, e5_smp, uv, i32(k), lod);
         let tv = t.xyz * 2.0 - vec3<f32>(1.0);
-        let side = select(-1.0, 1.0, dot(nrm, normals[q]) >= 0.0);
-        let tx = axu[q] * cr + ay * sr;
-        let ty = axu[q] * -sr + ay * cr;
+        // reoriented on the surface (the twin rule): the plane's axes projected on the tangent plane, z along the surface normal
+        let tx0 = axu[q] * cr + ay * sr;
+        let ty0 = axu[q] * -sr + ay * cr;
+        let tx = normalize(tx0 - nrm * dot(tx0, nrm));
+        let ty1 = ty0 - nrm * dot(ty0, nrm);
+        let ty = normalize(ty1 - tx * dot(ty1, tx));
         out.alb = out.alb + (a - mean) * wq;
-        out.n = out.n + (tx * tv.x + ty * tv.y + normals[q] * side * tv.z) * wq;
+        out.n = out.n + (tx * tv.x + ty * tv.y + nrm * tv.z) * wq;
         out.rough = out.rough + t.w * wq;
         w2 = w2 + wq * wq;
     }
@@ -220,9 +241,11 @@ fn e5_tangent(up: vec3<f32>, p: E5Pos, dx: f32, dy: f32) -> vec3<f32> {
 
 // M2 for set `k`: the three hex cells around the fragment, weights b^4, the variance-preserving blend around the set's mean.
 fn e5_m2(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32) -> E5Sample {
-    let lu = e5_period_u(k);
+    let l = f32(e5_period_u(k)) / 32.0;
+    // the hex lattice's cell (the texture keeps its period l)
+    let lu = e5_period_u(k) * E5_M2_CELLS;
     let hu = lu * 13 / 15;
-    let l = f32(lu) / 32.0;
+    let lc = f32(lu) / 32.0;
     let lod = clamp(log2(max(foot, 1e-9) / (l / E5_SIZE)), 0.0, E5_TOP_LOD);
     let qx = e5_split(p.xi, p.xf, lu);
     let qy2 = e5_split(p.yi, p.yf, 2 * hu);
@@ -263,10 +286,10 @@ fn e5_m2(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32
         // the point's offset from the vertex (i, j) in metres: x = (q + r / 2) L, y = r h
         let dqv = fq - tri[t].x;
         let drv = fr - tri[t].y;
-        let dx = (dqv + 0.5 * drv) * l;
+        let dx = (dqv + 0.5 * drv) * lc;
         let dy = drv * hm;
         let bedded = e5_bedded(k);
-        let turn = select(e5_turn8(e5_hash(p.face, i, j, 11u)), 0u, bedded);
+        let turn = select(e5_turn8(e5_hash(p.face, i, j, 11u)) * E5_TURN_SCALE, 0u, bedded);
         let rot = select(e5_turn8(e5_hash(p.face, i, j, 12u)) * u32(E5_ROT_SCALE), 0u, bedded);
         let fr2 = e5_frame(up, p.ax, turn);
         let d = e5_tangent(up, p, dx, dy);
@@ -366,7 +389,7 @@ fn e5_sample(k: u32, node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3
     let sb = select(-1, 1, cell[b] >= 0);
     let di = sa * cell[a] - sb * cell[b];
     let dist = (f32(di) + f32(sa) * c[1][a] - f32(sb) * c[1][b]) / (32.0 * 1.41421356);
-    let band = select(2.0 * f32(e5_period_u(k)) / 32.0, 4.0, E5_METHOD == 1u);
+    let band = select(2.0 * f32(e5_period_u(k) * E5_M2_CELLS) / 32.0, 4.0, E5_METHOD == 1u);
     let t = clamp(dist / band, 0.0, 1.0);
     let wa = 0.5 + 0.5 * t * t * (3.0 - 2.0 * t);
     let s_a = e5_sample_on(k, e5_pos_axis(node_index, local, up, a), nrm, up, height, foot);
@@ -423,14 +446,18 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
         return out;
     }
     let height = h;
+    // the world's colour per set (today's material table, terrain.rs): the soil set takes sand, soil and wet ground by their weights
+    let wsoil = max(mw.a.y + mw.a.w + mw.b.y, 1e-6);
+    let soil_c = (mw.a.y * vec3<f32>(0.58, 0.50, 0.36) + mw.a.w * vec3<f32>(0.12, 0.08, 0.05) + mw.b.y * vec3<f32>(0.07, 0.06, 0.05)) / wsoil;
+    let world_c = array<vec3<f32>, 5>(vec3<f32>(0.285, 0.275, 0.265), vec3<f32>(0.33, 0.31, 0.29), vec3<f32>(0.8, 0.8, 0.8), vec3<f32>(0.10, 0.20, 0.045), soil_c);
     let a = e5_sample(k1, node_index, local, n, up, height, foot);
-    var alb = a.alb;
+    var alb = e5_colour(k1, a.alb, world_c[k1]);
     var nn = a.n;
     var rough = a.rough;
     if (sw[k2] > 0.0) {
         let b = e5_sample(k2, node_index, local, n, up, height, foot);
         let w1 = sw[k1] / wsum;
-        alb = mix(b.alb, a.alb, w1);
+        alb = mix(e5_colour(k2, b.alb, world_c[k2]), alb, w1);
         nn = mix(b.n, a.n, w1);
         rough = mix(b.rough, a.rough, w1);
     }

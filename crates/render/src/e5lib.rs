@@ -23,6 +23,52 @@ pub fn method() -> Option<u32> {
 
 static RES: OnceLock<E5Res> = OnceLock::new();
 
+/// The import's low-frequency flattening (on unless `PLANET_SPIKE_E5_FLAT=0`): a tile's own luminance structure above about 1/8 of its
+/// period repeats as a pattern under any lattice (the swirl and rows of Grass004's streaks, 2026-12-09), so the luminance is divided by its
+/// periodic blur (three box passes of radius `n / 16`, sigma about n / 16) and the set's mean kept; the hue stays. Linear light, the twin's.
+pub fn flatten_on() -> bool {
+    std::env::var("PLANET_SPIKE_E5_FLAT").as_deref() != Ok("0")
+}
+
+/// Flatten the luminance of an `n` x `n` linear-light tile in place (see `flatten_on`).
+pub fn flatten_low(n: usize, px: &mut [[f32; 4]]) {
+    let luma = |p: &[f32; 4]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    let mut l: Vec<f32> = px.iter().map(luma).collect();
+    let mean = l.iter().map(|&v| f64::from(v)).sum::<f64>() / (n * n) as f64;
+    let r = (n / 16).max(1);
+    let mut tmp = vec![0.0f32; n * n];
+    for _ in 0..3 {
+        for pass in 0..2 {
+            for a in 0..n {
+                let at = |b: usize| if pass == 0 { a * n + b } else { b * n + a };
+                let mut s = 0.0f64;
+                for o in 0..=2 * r {
+                    s += f64::from(l[at((o + n - r) % n)]);
+                }
+                for b in 0..n {
+                    tmp[at(b)] = (s / (2 * r + 1) as f64) as f32;
+                    s += f64::from(l[at((b + r + 1) % n)]) - f64::from(l[at((b + n - r) % n)]);
+                }
+            }
+            std::mem::swap(&mut l, &mut tmp);
+        }
+    }
+    let mut out_mean = 0.0f64;
+    for (p, &b) in px.iter_mut().zip(&l) {
+        let g = (mean as f32) / b.max(1e-6);
+        for v in p.iter_mut().take(3) {
+            *v *= g;
+        }
+        out_mean += f64::from(luma(p));
+    }
+    let k = (mean / (out_mean / (n * n) as f64).max(1e-12)) as f32;
+    for p in px.iter_mut() {
+        for v in p.iter_mut().take(3) {
+            *v = (*v * k).min(1.0);
+        }
+    }
+}
+
 fn decode(path: &std::path::Path) -> (usize, Vec<[f32; 4]>) {
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("E5: {}: {e}", path.display()));
     let mut dec = png::Decoder::new(std::io::Cursor::new(&bytes[..]));
@@ -159,7 +205,11 @@ pub(crate) fn init(device: &wgpu::Device, queue: &wgpu::Queue) {
         let (_, nor) = decode(&d.join(format!("{name}_1K-PNG_NormalGL.png")));
         let (_, rou) = decode(&d.join(format!("{name}_1K-PNG_Roughness.png")));
         size = n;
-        let alb = mips(n, col.iter().map(|c| [lin(c[0]), lin(c[1]), lin(c[2]), 1.0]).collect());
+        let mut base: Vec<[f32; 4]> = col.iter().map(|c| [lin(c[0]), lin(c[1]), lin(c[2]), 1.0]).collect();
+        if flatten_on() {
+            flatten_low(n, &mut base);
+        }
+        let alb = mips(n, base);
         let nr = mips(
             n,
             (0..n * n)

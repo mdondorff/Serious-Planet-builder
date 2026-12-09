@@ -1,64 +1,88 @@
 ## REND-087 luminance drift of the methods (and the break-up fade, #229): mean lit luminance (linear) at footprints 2 mm to 100 m against 100 m
 method,set,slope_deg,max_rel_drift_pct,at_foot_m
-m1,Rock030,0,15.26,0.002
-m1,Rock030,0 albedo-only,1.79,0.002
+m1,Rock030,0,15.37,0.002
+m1,Rock030,0 albedo-only,1.81,0.002
 m1,Rock030,0 normal-only,13.39,0.002
-m1,Rock030,30,15.26,0.002
-m1,Rock030,30 albedo-only,1.79,0.002
-m1,Rock030,30 normal-only,13.39,0.002
-m1,Grass004,0,-0.24,0.004
-m1,Grass004,0 albedo-only,-0.66,0.002
+m1,Rock030,30,4.42,0.002
+m1,Rock030,30 albedo-only,1.81,0.002
+m1,Rock030,30 normal-only,2.47,0.002
+m1,Rock030,30 strength 0.5,6.10,0.002
+m1,Rock030,30 strength 0.25,5.19,0.002
+m1,Grass004,0,-0.23,0.004
+m1,Grass004,0 albedo-only,-0.65,0.002
 m1,Grass004,0 normal-only,-0.53,0.004
-m1,Grass004,30,-0.24,0.004
-m1,Grass004,30 albedo-only,-0.66,0.002
-m1,Grass004,30 normal-only,-0.53,0.004
-m1,Gravel026,0,5.00,0.002
-m1,Gravel026,0 albedo-only,-0.31,0.059
+m1,Grass004,30,0.16,0.008
+m1,Grass004,30 albedo-only,-0.65,0.002
+m1,Grass004,30 normal-only,-0.35,0.004
+m1,Grass004,30 strength 0.5,0.22,0.008
+m1,Grass004,30 strength 0.25,0.19,0.008
+m1,Gravel026,0,4.85,0.002
+m1,Gravel026,0 albedo-only,-0.36,0.015
 m1,Gravel026,0 normal-only,4.95,0.002
-m1,Gravel026,30,5.00,0.002
-m1,Gravel026,30 albedo-only,-0.31,0.059
-m1,Gravel026,30 normal-only,4.95,0.002
-m1,Ground037,0,1.40,0.002
-m1,Ground037,0 albedo-only,-0.33,0.008
+m1,Gravel026,30,0.52,0.002
+m1,Gravel026,30 albedo-only,-0.36,0.015
+m1,Gravel026,30 normal-only,0.37,0.008
+m1,Gravel026,30 strength 0.5,3.53,0.002
+m1,Gravel026,30 strength 0.25,2.75,0.002
+m1,Ground037,0,1.48,0.002
+m1,Ground037,0 albedo-only,-0.21,0.008
 m1,Ground037,0 normal-only,0.33,0.015
-m1,Ground037,30,1.40,0.002
-m1,Ground037,30 albedo-only,-0.33,0.008
-m1,Ground037,30 normal-only,0.33,0.015
-m1,Snow006,0,0.38,0.002
-m1,Snow006,0 albedo-only,0.04,0.059
+m1,Ground037,30,0.90,0.002
+m1,Ground037,30 albedo-only,-0.21,0.008
+m1,Ground037,30 normal-only,0.23,0.002
+m1,Ground037,30 strength 0.5,1.11,0.002
+m1,Ground037,30 strength 0.25,0.65,0.002
+m1,Snow006,0,0.36,0.002
+m1,Snow006,0 albedo-only,0.03,0.059
 m1,Snow006,0 normal-only,0.36,0.002
-m1,Snow006,30,0.38,0.002
-m1,Snow006,30 albedo-only,0.04,0.059
-m1,Snow006,30 normal-only,0.36,0.002
-m1,rock+grass with break-up,42.3,-7.57,0.002
-m2,Rock030,0,11.59,0.002
+m1,Snow006,30,0.17,0.002
+m1,Snow006,30 albedo-only,0.03,0.059
+m1,Snow006,30 normal-only,0.16,0.002
+m1,Snow006,30 strength 0.5,0.35,0.002
+m1,Snow006,30 strength 0.25,0.24,0.002
+m1,rock+grass with break-up,42.3,-10.84,0.002
+m1,rock+grass length-preserving,42.3,-3.63,1.729
+m1,rock+grass length-preserving no break-up,42.3,0.69,0.008
+m2,Rock030,0,11.72,0.002
 m2,Rock030,0 albedo-only,1.02,0.002
 m2,Rock030,0 normal-only,9.73,0.002
-m2,Rock030,30,11.59,0.002
+m2,Rock030,30,3.52,0.002
 m2,Rock030,30 albedo-only,1.02,0.002
-m2,Rock030,30 normal-only,9.73,0.002
-m2,Grass004,0,1.91,0.002
-m2,Grass004,0 albedo-only,0.43,0.002
+m2,Rock030,30 normal-only,1.62,0.002
+m2,Rock030,30 strength 0.5,4.80,0.002
+m2,Rock030,30 strength 0.25,3.98,0.002
+m2,Grass004,0,1.87,0.002
+m2,Grass004,0 albedo-only,0.40,0.004
 m2,Grass004,0 normal-only,0.37,0.002
-m2,Grass004,30,1.91,0.002
-m2,Grass004,30 albedo-only,0.43,0.002
-m2,Grass004,30 normal-only,0.37,0.002
-m2,Gravel026,0,3.61,0.002
-m2,Gravel026,0 albedo-only,-0.38,0.004
+m2,Grass004,30,1.86,0.002
+m2,Grass004,30 albedo-only,0.40,0.004
+m2,Grass004,30 normal-only,0.34,0.002
+m2,Grass004,30 strength 0.5,1.51,0.002
+m2,Grass004,30 strength 0.25,1.08,0.002
+m2,Gravel026,0,3.41,0.002
+m2,Gravel026,0 albedo-only,-0.51,0.004
 m2,Gravel026,0 normal-only,3.30,0.002
-m2,Gravel026,30,3.61,0.002
-m2,Gravel026,30 albedo-only,-0.38,0.004
-m2,Gravel026,30 normal-only,3.30,0.002
-m2,Ground037,0,1.55,0.002
-m2,Ground037,0 albedo-only,0.45,0.004
+m2,Gravel026,30,-0.62,0.008
+m2,Gravel026,30 albedo-only,-0.51,0.004
+m2,Gravel026,30 normal-only,0.36,0.002
+m2,Gravel026,30 strength 0.5,2.79,0.002
+m2,Gravel026,30 strength 0.25,1.99,0.002
+m2,Ground037,0,1.64,0.002
+m2,Ground037,0 albedo-only,0.57,0.004
 m2,Ground037,0 normal-only,0.79,0.002
-m2,Ground037,30,1.55,0.002
-m2,Ground037,30 albedo-only,0.45,0.004
-m2,Ground037,30 normal-only,0.79,0.002
-m2,Snow006,0,-0.16,0.030
-m2,Snow006,0 albedo-only,-0.07,0.008
+m2,Ground037,30,1.20,0.002
+m2,Ground037,30 albedo-only,0.57,0.004
+m2,Ground037,30 normal-only,0.35,0.002
+m2,Ground037,30 strength 0.5,1.43,0.002
+m2,Ground037,30 strength 0.25,1.06,0.002
+m2,Snow006,0,-0.15,0.030
+m2,Snow006,0 albedo-only,-0.06,0.008
 m2,Snow006,0 normal-only,-0.11,0.030
-m2,Snow006,30,-0.16,0.030
-m2,Snow006,30 albedo-only,-0.07,0.008
-m2,Snow006,30 normal-only,-0.11,0.030
-m2,rock+grass with break-up,42.3,-8.01,0.002
+m2,Snow006,30,-0.10,0.015
+m2,Snow006,30 albedo-only,-0.06,0.008
+m2,Snow006,30 normal-only,-0.07,0.015
+m2,Snow006,30 strength 0.5,0.16,0.002
+m2,Snow006,30 strength 0.25,0.11,0.002
+m2,rock+grass with break-up,42.3,-9.80,0.002
+m2,rock+grass length-preserving,42.3,-3.62,0.015
+m2,rock+grass length-preserving no break-up,42.3,1.07,0.002
