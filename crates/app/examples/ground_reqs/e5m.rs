@@ -28,6 +28,9 @@ pub fn run(what: &str, points: usize) {
     if all || what == "e5-drift" {
         drift_m(points);
     }
+    if what == "e5-fade" {
+        fade_m(points);
+    }
     if all || what == "e5-edge" {
         edge_m();
     }
@@ -267,6 +270,103 @@ pub fn breakup(p: V3, foot: f64) -> f64 {
         v * f
     };
     0.08 * (0.65 * oct(c1, 21) + 0.35 * oct(c2, 22))
+}
+
+/// The variance one break-up octave holds per unit amplitude, averaged over a cell: lattice values uniform in [-1, 1] (variance 1/3) under the
+/// smoothstep-bilinear interpolation (`int (1 - s)^2 + s^2 dx = 26/35` an axis): `1/3 x (26/35)^2 = 0.18395`.
+const BREAKUP_NOISE_VAR: f64 = (1.0 / 3.0) * (26.0 / 35.0) * (26.0 / 35.0);
+
+/// The variance the break-up's fade has taken out at `foot`, `sum (1 - f_i^2) a_i^2 var` (the octaves' amplitudes 0.08 x 0.65 and 0.08 x 0.35).
+fn breakup_faded_var(foot: f64) -> f64 {
+    let (c1, c2) = *BREAKUP_CELLS.lock().unwrap();
+    let f = |cell: f64| (1.0 - smooth(0.06, 0.25, foot / cell)).max(0.0);
+    let (f1, f2, a1, a2) = (f(c1), f(c2), 0.08 * 0.65, 0.08 * 0.35);
+    ((1.0 - f1 * f1) * a1 * a1 + (1.0 - f2 * f2) * a2 * a2) * BREAKUP_NOISE_VAR
+}
+
+/// A mean-keeping fade (#232's candidate, an attribution only; the shader fades to zero): the faded variance returns as the expectation of the
+/// weights over it, a three-point Gauss-Hermite rule (nodes 0 and `+-sqrt(3 v)`, weights 2/3 and 1/6).
+fn breakup_weights_mean_keeping(cs: f64, p: V3, foot: f64) -> super::W {
+    let b = breakup(p, foot);
+    let v = breakup_faded_var(foot);
+    let w = |c: f64| weights(c.clamp(0.0, 1.0));
+    if v <= 0.0 {
+        return w(cs + b);
+    }
+    let s = (3.0 * v).sqrt();
+    let (w0, wp, wm) = (w(cs + b), w(cs + b + s), w(cs + b - s));
+    std::array::from_fn(|k| (4.0 * w0[k] + wp[k] + wm[k]) / 6.0)
+}
+
+/// #232's attribution of the mixed rock/grass drift (sonnet-explorer, 2026-12-09): the shader's fade to zero against a mean-keeping fade on the
+/// first runs' 64 m patch and the lead's 1 km one, and each patch's own mean of the break-up at 2 m (the 24 m octave shown, the 6 m one faded).
+fn fade_m(points: usize) {
+    println!("## #232 the break-up fade: mixed rock/grass (length-preserving) drift with the fade to zero and a mean-keeping fade; the patch mean of the break-up");
+    println!("method,row,patch_m,max_rel_drift_pct,at_foot_m");
+    let (_, d) = places()[2];
+    let (east, _) = frame_at(d);
+    let north = super::cross(d, east);
+    let sun = unit(add(mul(d, 0.5), mul(east, 0.866)));
+    let feet: Vec<f64> = (0..17).map(|i| 0.002 * (100.0f64 / 0.002).powf(i as f64 / 16.0)).collect();
+    let lib = library();
+    let cs_half = (0.62f64 + 0.86) / 2.0;
+    let (n, _, _) = tilted(d, cs_half.acos(), 0.7);
+    for patch in [64.0, 1000.0] {
+        let point = |rng: &mut Rng| add(mul(d, R), add(mul(east, rng.next() * patch), mul(north, rng.next() * patch)));
+        for (mk, mname) in [(0usize, "m1"), (1, "m2")] {
+            for (row, keep) in [("fade to zero", false), ("mean-keeping", true)] {
+                let means: Vec<f64> = feet
+                    .iter()
+                    .map(|&foot| {
+                        let mut rng = Rng(17);
+                        let mut s = 0.0;
+                        for _ in 0..points {
+                            let p = point(&mut rng);
+                            let w = if keep {
+                                breakup_weights_mean_keeping(cs_half, p, foot)
+                            } else {
+                                weights((cs_half + breakup(p, foot)).clamp(0.0, 1.0))
+                            };
+                            let (wr, wg) = (w[0] / (w[0] + w[2]).max(1e-12), w[2] / (w[0] + w[2]).max(1e-12));
+                            let smp = |k: usize| {
+                                if mk == 0 {
+                                    e5::m1_sample(&lib[k], p, n, foot, R)
+                                } else {
+                                    e5::m2_sample(&lib[k], p, n, foot, R)
+                                }
+                            };
+                            let (ar, nr, _) = smp(ROCK);
+                            let (ag, ng, _) = smp(GRASS);
+                            s += luma(add(mul(ar, wr), mul(ag, wg))) * dot(add(mul(nr, wr), mul(ng, wg)), sun).max(0.0);
+                        }
+                        s / points as f64
+                    })
+                    .collect();
+                let far = *means.last().unwrap();
+                let (mut worst, mut at) = (0.0f64, 0.0);
+                for (i, m) in means.iter().enumerate() {
+                    let r = 100.0 * (m / far - 1.0);
+                    if r.abs() > worst.abs() {
+                        worst = r;
+                        at = feet[i];
+                    }
+                }
+                println!("{mname},{row},{patch},{worst:.2},{at:.3}");
+            }
+        }
+        let mut rng = Rng(17);
+        let (mut s, mut s2) = (0.0, 0.0);
+        for _ in 0..points {
+            let b = breakup(point(&mut rng), 2.0);
+            s += b;
+            s2 += b * b;
+        }
+        let (m, rms) = (s / points as f64, (s2 / points as f64).sqrt());
+        println!(
+            "# patch {patch} m: the break-up at 2 m has mean {m:.5} and rms {rms:.5} (the distribution's rms {:.5})",
+            (0.08 * 0.65) * BREAKUP_NOISE_VAR.sqrt()
+        );
+    }
 }
 
 fn drift_m(points: usize) {

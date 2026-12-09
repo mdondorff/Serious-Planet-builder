@@ -1,0 +1,13 @@
+$ target/release/examples/ground_reqs.exe e5-fade   (spike/e5-breakup on f4a2674ba; #232, default point count)
+## #232 the break-up fade: mixed rock/grass (length-preserving) drift with the fade to zero and a mean-keeping fade; the patch mean of the break-up
+method,row,patch_m,max_rel_drift_pct,at_foot_m
+m1,fade to zero,64,-3.70,1.729
+m1,mean-keeping,64,-3.66,1.729
+m2,fade to zero,64,-4.01,0.015
+m2,mean-keeping,64,-4.01,0.015
+# patch 64 m: the break-up at 2 m has mean -0.01042 and rms 0.02439 (the distribution's rms 0.02230)
+m1,fade to zero,1000,0.80,0.002
+m1,mean-keeping,1000,0.80,0.002
+m2,fade to zero,1000,0.99,0.002
+m2,mean-keeping,1000,0.99,0.002
+# patch 1000 m: the break-up at 2 m has mean -0.00024 and rms 0.02152 (the distribution's rms 0.02230)
