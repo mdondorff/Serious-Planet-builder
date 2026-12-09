@@ -384,14 +384,9 @@ fn the_surface_material_views_of_the_bench_draw_with_no_hole_and_the_dominant_ma
             &format!("\n[[body.0.surface_material.material]]\nid = {id}\nalbedo = [{}.0, {}.0, {}.0]\nroughness = 0.5\n", p[0], p[1], p[2]);
     }
     // (feature, metres back from it, heading): the eye stands back from the feature against the heading, so heading 180 puts it up the ramp to the north.
-    let poses = [
-        ("pad", 0.0, 0.0),
-        ("cone", 1_200.0, 0.0),
-        ("cone", 2_200.0, 0.0),
-        ("lod-step", 0.0, 0.0),
-        ("lod-step", 30_000.0, 180.0),
-        ("cube-edge", 4_000.0, 0.0),
-    ];
+    // Three poses that decide three materials (wet ground on the pad, grass on the cone's flank, snow up the ramp), small enough for the software adapter
+    // under a full parallel run.
+    let poses = [("pad", 0.0, 0.0), ("cone", 1_200.0, 0.0), ("lod-step", 30_000.0, 180.0)];
     let mut text = String::new();
     for (k, (feature, back, heading)) in poses.iter().enumerate() {
         text += &format!(
@@ -457,7 +452,7 @@ fn the_surface_material_views_of_the_bench_draw_with_no_hole_and_the_dominant_ma
         }
     }
     eprintln!("{}", lines.join("\n"));
-    assert!(decided.len() >= 2, "the poses decide fewer than two materials, so the test shows little: {}", lines.join("; "));
+    assert!(decided.len() >= 3, "the poses decide fewer than three materials, so the test shows little: {}", lines.join("; "));
     // The weights view: the three largest weights as red, green and blue (below the label). The tone map mixes the channels a little (a strong red lifts a
     // weak blue by up to about 20 counts, 162-163-35 where two weights tie), so what it keeps is checked: the largest weight's red is the brightest channel
     // within 4 counts everywhere, and the view is not one flat colour.

@@ -6,7 +6,7 @@
 - [x] 2.1 WGSL: hash, octave, break-up, trapezoid, weights; the probes
 - [x] 2.2 The plan: table, appearance, rule and water per node, anchor; the uniform; the node record (224 bytes)
 - [x] 2.3 The lit ground when on; the two views; LOOK-015 (schema 11)
-- [ ] 2.4 Cost against REND-044 on the reference machine (a window)
+- [x] 2.4 Cost against REND-044 on the reference machine (a window, 2026-12-09: `cargo xtask perf stream ground-baseline` with and without `--look`; on +14.6 to +36.6 ms; off within the run spread of main; the profile in the PR)
 
 ## 3. Close
 - [ ] 3.1 Numerics, spec-guardian, verifier; prepush; PR (`Sprint: S-GroundTex-3`, `Exit: E3`)

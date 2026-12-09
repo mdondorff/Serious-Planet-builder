@@ -7,7 +7,8 @@
 //! - the offset in cells (the anchor's fraction plus `32 R (u - u0)`): within 1e-3 cells of f64 for offsets up to 20 m (a magnitude of 640 cells, where an
 //!   f32 step is 6.1e-5, about five roundings: 3e-4) and within 2e-2 cells up to 2 km (TEST-226);
 //! - the break-up at a fragment up to 20 m from its node's origin: within 8e-6 of the CPU's `breakup` at the exact direction: the 2e-6 of identical inputs
-//!   plus the offset's error (2 x 1e-3 cells on a plane) times the break-up's slope (0.65 x 1.5 / 1024 + 0.35 x 1.5 / 256 = 3.0e-3 a cell);
+//!   plus the offset's error (2 x 1e-3 cells on a plane) times the break-up's slope (0.65 x 1.5 / 1024 + 0.35 x 1.5 / 256 = 3.0e-3 a cell), plus the plane
+//!   weights' share of the f32 `up` (a rounding of about 3e-8 at a slope of up to about 6 near a cube corner: a few 1e-7 over the planes);
 //! - the liquid depth: bit-exact against `max(W - h, 0)` in f32 for a water node, 0 for another; the rule word: exact;
 //! - the shade: the mean albedo and roughness within 1e-3 of the CPU weights' mean (nine materials, each weight within 1e-4, appearances at most 1); the
 //!   three largest weights within 1e-4; the dominant material the CPU's where its two largest weights differ by more than 2e-4.
