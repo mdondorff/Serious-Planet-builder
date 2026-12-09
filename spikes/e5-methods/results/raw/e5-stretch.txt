@@ -3,24 +3,24 @@ place,slope_deg,worst_active_max,weighted_mean_max,bar
 face-centre,0,1.000,1.000,worst <= 1.25
 face-centre,15,1.035,1.035,worst <= 1.25
 face-centre,30,1.155,1.155,worst <= 1.25
-face-centre,45,1.570,1.448,worst <= 1.75, mean <= 1.50
-face-centre,54.7,1.407,1.324,worst <= 1.75, mean <= 1.50
-face-centre,60,1.282,1.247,worst <= 1.75, mean <= 1.50
-face-centre,75,1.149,1.118,worst <= 1.75, mean <= 1.50
-face-centre,90,1.110,1.079,worst <= 1.75, mean <= 1.50
+face-centre,45,1.560,1.446,worst <= 1.75, mean <= 1.50
+face-centre,54.7,1.352,1.321,worst <= 1.75, mean <= 1.50
+face-centre,60,1.274,1.244,worst <= 1.75, mean <= 1.50
+face-centre,75,1.142,1.114,worst <= 1.75, mean <= 1.50
+face-centre,90,1.103,1.076,worst <= 1.75, mean <= 1.50
 diagonal,0,1.000,1.000,worst <= 1.25
 diagonal,15,1.035,1.035,worst <= 1.25
 diagonal,30,1.155,1.155,worst <= 1.25
-diagonal,45,1.570,1.448,worst <= 1.75, mean <= 1.50
-diagonal,54.7,1.407,1.324,worst <= 1.75, mean <= 1.50
-diagonal,60,1.282,1.247,worst <= 1.75, mean <= 1.50
-diagonal,75,1.149,1.118,worst <= 1.75, mean <= 1.50
-diagonal,90,1.110,1.079,worst <= 1.75, mean <= 1.50
+diagonal,45,1.560,1.446,worst <= 1.75, mean <= 1.50
+diagonal,54.7,1.352,1.321,worst <= 1.75, mean <= 1.50
+diagonal,60,1.274,1.244,worst <= 1.75, mean <= 1.50
+diagonal,75,1.142,1.114,worst <= 1.75, mean <= 1.50
+diagonal,90,1.103,1.076,worst <= 1.75, mean <= 1.50
 between,0,1.000,1.000,worst <= 1.25
 between,15,1.035,1.035,worst <= 1.25
 between,30,1.155,1.155,worst <= 1.25
-between,45,1.574,1.448,worst <= 1.75, mean <= 1.50
-between,54.7,1.402,1.324,worst <= 1.75, mean <= 1.50
-between,60,1.321,1.248,worst <= 1.75, mean <= 1.50
-between,75,1.153,1.119,worst <= 1.75, mean <= 1.50
-between,90,1.113,1.081,worst <= 1.75, mean <= 1.50
+between,45,1.541,1.449,worst <= 1.75, mean <= 1.50
+between,54.7,1.392,1.326,worst <= 1.75, mean <= 1.50
+between,60,1.312,1.249,worst <= 1.75, mean <= 1.50
+between,75,1.177,1.120,worst <= 1.75, mean <= 1.50
+between,90,1.119,1.082,worst <= 1.75, mean <= 1.50

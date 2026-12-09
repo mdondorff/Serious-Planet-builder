@@ -6,59 +6,59 @@ m1,Rock030,0 normal-only,13.39,0.002
 m1,Rock030,30,15.26,0.002
 m1,Rock030,30 albedo-only,1.79,0.002
 m1,Rock030,30 normal-only,13.39,0.002
-m1,Grass004,0,2.02,0.002
-m1,Grass004,0 albedo-only,0.22,0.008
-m1,Grass004,0 normal-only,1.15,0.002
-m1,Grass004,30,2.02,0.002
-m1,Grass004,30 albedo-only,0.22,0.008
-m1,Grass004,30 normal-only,1.15,0.002
-m1,Gravel026,0,4.74,0.002
-m1,Gravel026,0 albedo-only,1.23,0.002
-m1,Gravel026,0 normal-only,4.05,0.002
-m1,Gravel026,30,4.74,0.002
-m1,Gravel026,30 albedo-only,1.23,0.002
-m1,Gravel026,30 normal-only,4.05,0.002
-m1,Ground037,0,2.25,0.002
-m1,Ground037,0 albedo-only,1.42,0.002
-m1,Ground037,0 normal-only,-0.23,0.008
-m1,Ground037,30,2.25,0.002
-m1,Ground037,30 albedo-only,1.42,0.002
-m1,Ground037,30 normal-only,-0.23,0.008
-m1,Snow006,0,0.15,0.030
-m1,Snow006,0 albedo-only,0.05,0.002
-m1,Snow006,0 normal-only,-0.21,0.002
-m1,Snow006,30,0.15,0.030
-m1,Snow006,30 albedo-only,0.05,0.002
-m1,Snow006,30 normal-only,-0.21,0.002
-m1,rock+grass with break-up,42.3,-7.26,0.002
+m1,Grass004,0,-0.24,0.004
+m1,Grass004,0 albedo-only,-0.66,0.002
+m1,Grass004,0 normal-only,-0.53,0.004
+m1,Grass004,30,-0.24,0.004
+m1,Grass004,30 albedo-only,-0.66,0.002
+m1,Grass004,30 normal-only,-0.53,0.004
+m1,Gravel026,0,5.00,0.002
+m1,Gravel026,0 albedo-only,-0.31,0.059
+m1,Gravel026,0 normal-only,4.95,0.002
+m1,Gravel026,30,5.00,0.002
+m1,Gravel026,30 albedo-only,-0.31,0.059
+m1,Gravel026,30 normal-only,4.95,0.002
+m1,Ground037,0,1.40,0.002
+m1,Ground037,0 albedo-only,-0.33,0.008
+m1,Ground037,0 normal-only,0.33,0.015
+m1,Ground037,30,1.40,0.002
+m1,Ground037,30 albedo-only,-0.33,0.008
+m1,Ground037,30 normal-only,0.33,0.015
+m1,Snow006,0,0.38,0.002
+m1,Snow006,0 albedo-only,0.04,0.059
+m1,Snow006,0 normal-only,0.36,0.002
+m1,Snow006,30,0.38,0.002
+m1,Snow006,30 albedo-only,0.04,0.059
+m1,Snow006,30 normal-only,0.36,0.002
+m1,rock+grass with break-up,42.3,-7.57,0.002
 m2,Rock030,0,11.59,0.002
 m2,Rock030,0 albedo-only,1.02,0.002
 m2,Rock030,0 normal-only,9.73,0.002
 m2,Rock030,30,11.59,0.002
 m2,Rock030,30 albedo-only,1.02,0.002
 m2,Rock030,30 normal-only,9.73,0.002
-m2,Grass004,0,1.59,0.002
-m2,Grass004,0 albedo-only,0.45,0.002
-m2,Grass004,0 normal-only,0.25,0.004
-m2,Grass004,30,1.59,0.002
-m2,Grass004,30 albedo-only,0.45,0.002
-m2,Grass004,30 normal-only,0.25,0.004
-m2,Gravel026,0,4.31,0.002
-m2,Gravel026,0 albedo-only,-0.80,0.002
-m2,Gravel026,0 normal-only,4.15,0.002
-m2,Gravel026,30,4.31,0.002
-m2,Gravel026,30 albedo-only,-0.80,0.002
-m2,Gravel026,30 normal-only,4.15,0.002
-m2,Ground037,0,-0.32,0.002
-m2,Ground037,0 albedo-only,-0.84,0.002
-m2,Ground037,0 normal-only,0.18,0.002
-m2,Ground037,30,-0.32,0.002
-m2,Ground037,30 albedo-only,-0.84,0.002
-m2,Ground037,30 normal-only,0.18,0.002
-m2,Snow006,0,-0.24,0.030
-m2,Snow006,0 albedo-only,-0.06,0.002
-m2,Snow006,0 normal-only,-0.22,0.030
-m2,Snow006,30,-0.24,0.030
-m2,Snow006,30 albedo-only,-0.06,0.002
-m2,Snow006,30 normal-only,-0.22,0.030
-m2,rock+grass with break-up,42.3,-8.68,0.002
+m2,Grass004,0,1.91,0.002
+m2,Grass004,0 albedo-only,0.43,0.002
+m2,Grass004,0 normal-only,0.37,0.002
+m2,Grass004,30,1.91,0.002
+m2,Grass004,30 albedo-only,0.43,0.002
+m2,Grass004,30 normal-only,0.37,0.002
+m2,Gravel026,0,3.61,0.002
+m2,Gravel026,0 albedo-only,-0.38,0.004
+m2,Gravel026,0 normal-only,3.30,0.002
+m2,Gravel026,30,3.61,0.002
+m2,Gravel026,30 albedo-only,-0.38,0.004
+m2,Gravel026,30 normal-only,3.30,0.002
+m2,Ground037,0,1.55,0.002
+m2,Ground037,0 albedo-only,0.45,0.004
+m2,Ground037,0 normal-only,0.79,0.002
+m2,Ground037,30,1.55,0.002
+m2,Ground037,30 albedo-only,0.45,0.004
+m2,Ground037,30 normal-only,0.79,0.002
+m2,Snow006,0,-0.16,0.030
+m2,Snow006,0 albedo-only,-0.07,0.008
+m2,Snow006,0 normal-only,-0.11,0.030
+m2,Snow006,30,-0.16,0.030
+m2,Snow006,30 albedo-only,-0.07,0.008
+m2,Snow006,30 normal-only,-0.11,0.030
+m2,rock+grass with break-up,42.3,-8.01,0.002
