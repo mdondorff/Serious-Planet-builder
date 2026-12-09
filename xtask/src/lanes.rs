@@ -32,9 +32,12 @@ fn dir_name(path: &str) -> &str {
     path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("")
 }
 
-/// The worktree of a lane: the entry under `.claude/worktrees/` whose directory name starts with the lane's prefix (the first, in list order).
+/// The worktree of a lane: the entry under `.claude/worktrees/` or `.agents/worktrees/` whose directory name starts with the lane's prefix (the first, in list order).
 pub fn lane_worktree<'a>(lane: &Lane, entries: &'a [Entry]) -> Option<&'a Entry> {
-    entries.iter().find(|e| norm(&e.path).contains("/.claude/worktrees/") && dir_name(&e.path).starts_with(&lane.prefix))
+    entries.iter().find(|e| {
+        let n = norm(&e.path);
+        (n.contains("/.claude/worktrees/") || n.contains("/.agents/worktrees/")) && dir_name(&e.path).starts_with(&lane.prefix)
+    })
 }
 
 /// The highest `N` of the `## #N` headings of an inbox file.
@@ -150,6 +153,11 @@ fn processes() -> Vec<Proc> {
         .output()
         .map(|o| parse_ps(&String::from_utf8_lossy(&o.stdout)))
         .unwrap_or_default()
+}
+
+/// All running build/example processes (`cargo`, `rustc`, `nextest`, or under a `target/` folder).
+pub fn running_build_processes() -> Vec<Proc> {
+    processes().into_iter().filter(is_build_process).collect()
 }
 
 /// The inbox directory: `PLANET_INBOX_DIR`, else `SeriousPlanetData/lanes` beside the main checkout (ADR 0121).
@@ -296,16 +304,19 @@ mod tests {
         );
     }
 
-    // spec: BUILD-043
+    // spec: BUILD-043, BUILD-091, TEST-229
     #[test]
-    fn a_lane_finds_its_worktree_by_directory_prefix_under_claude_worktrees_only() {
+    fn a_lane_finds_its_worktree_by_directory_prefix_under_claude_or_agents_worktrees() {
         let es = [
             entry("C:/DEV/R", Some("main")),
             entry("C:/DEV/R/.claude/worktrees/sonnet-crusader-c1a4f2", Some("change/x")),
+            entry("C:/DEV/R/.agents/worktrees/slot-a", Some("change/y")),
             entry("C:/Users/u/scratch/sonnet-crusader-old", None),
         ];
         let lane = Lane { name: "crusader".into(), prefix: "sonnet-crusader".into() };
         assert_eq!(lane_worktree(&lane, &es).map(|e| e.path.as_str()), Some("C:/DEV/R/.claude/worktrees/sonnet-crusader-c1a4f2"));
+        let ag2_slot = Lane { name: "slot-a".into(), prefix: "slot-a".into() };
+        assert_eq!(lane_worktree(&ag2_slot, &es).map(|e| e.path.as_str()), Some("C:/DEV/R/.agents/worktrees/slot-a"));
         assert!(lane_worktree(&Lane { name: "x".into(), prefix: "nope".into() }, &es).is_none());
     }
 

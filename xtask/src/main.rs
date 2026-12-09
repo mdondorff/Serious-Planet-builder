@@ -37,6 +37,7 @@ mod rivergate;
 mod scratch;
 #[cfg(test)]
 mod silentdefault;
+mod slots;
 mod speclint;
 mod sprintfile;
 mod sprintlint;
@@ -117,6 +118,7 @@ const USAGE: &str = "cargo xtask <command>
   bless [--extra <dir>]... [--apply <name>[,<name>]... --approved-by <who>]   list candidate goldens of every adapter (agents promote under ADR 0017 via golden-review; the rest is the owner's /bless, which applies what the owner approved with --apply; --apply runs only after the owner's /bless approval in the same session and --approved-by names the owner, never on an agent's own judgement)
   agent-guard [--refresh-bin]   Antigravity PreToolUse guardrail (reads hook JSON on stdin, emits JSON decision; BUILD-062)
   ag2-mode [status|companion|lead] [--reset-lead]   owner-only per-clone harness mode stored under <git-common-dir>/planet-harness/ (BUILD-062)
+  slot <init|register-lead|status|lease|claim|release|destroy>   persistent warm worktree slot pool under .agents/worktrees/ (BUILD-091)
   fetch-assets [--from DIR] [--dest DIR] [--pins FILE] [--set NAME]... [--dry-run]   fetch the asset sets pinned in docs/tools/library/pins.txt into SeriousPlanetData/library/assets/<source>/<set>/ with every file of the set's archive and a manifest of each file's URL, sha256, size, the licence and the date; a hash that differs from its pin stops the fetch; --from reads a local mirror instead of downloading with curl (BUILD-090, ADR 0139)
   next-id <PREFIX|ADR|SPIKE> [--lanes-dir DIR] [--no-lanes] [--gh]   print next contiguous max+1 requirement, ADR, or spike ID (BUILD-062)
 
@@ -221,6 +223,7 @@ fn main() -> ExitCode {
         Some("bless") => blesscmd::run(&root, &args[1..]),
         Some("agent-guard") => agentguard::run(&root, &args[1..]),
         Some("ag2-mode") => agentguard::run_ag2_mode(&root, &args[1..]),
+        Some("slot") => slots::run(&root, &args[1..]),
         Some("next-id") => nextid::run(&root, &args[1..]),
         Some("fetch-assets") => fetchassets::run(&root, &args[1..]),
         _ => {
