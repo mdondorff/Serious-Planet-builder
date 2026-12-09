@@ -433,11 +433,21 @@ pub fn climate_from_elevation(seed: u64, d: Vec3, elevation: f64, interior: f64)
     (temperature as f32, precipitation as f32)
 }
 
+/// The climate's lapse rate in degrees C per kilometre of height above the datum, the reference surface where the bake's sea level is 0 (GEN-220): [`temperature_c`], the CPU query of a tile's climate (`ClimateTexture::sample_at`) and
+/// the terrain shader (its copy is formed from this constant, CON-28) all use this one number.
+/// 6.5 is the Earth value (the standard atmosphere's environmental lapse rate), the one this generator always used; it is not a world-definition parameter yet (ADR 0108).
+pub const LAPSE_C_PER_KM: f64 = 6.5;
+
+/// The fall of the temperature at `height_m` above the datum, in degrees C (zero at and below it): `LAPSE_C_PER_KM * max(height_m, 0) / 1000`.
+pub fn lapse_c(height_m: f64) -> f64 {
+    LAPSE_C_PER_KM * (height_m.max(0.0) / 1000.0)
+}
+
 /// The annual mean temperature in degrees C at `d` and `elevation` in metres: falls with latitude and, over land, with height (the temperature of [`climate_from_elevation`]).
+/// At `elevation` 0 it is the temperature at sea level T0 that a tile's climate block stores (GEN-220).
 pub fn temperature_c(seed: u64, d: Vec3, elevation: f64) -> f64 {
     let sin_lat = sin_latitude(d);
-    let altitude_km = elevation.max(0.0) / 1000.0;
-    30.0 - 55.0 * sin_lat * sin_lat - 6.5 * altitude_km + 4.0 * fbm(seed, LAYER_TEMPERATURE, d, 2.0, 3)
+    30.0 - 55.0 * sin_lat * sin_lat - lapse_c(elevation) + 4.0 * fbm(seed, LAYER_TEMPERATURE, d, 2.0, 3)
 }
 
 /// The zonal rain bands in mm a year at latitude `lat_deg` (the equatorial belt, the mid-latitude storm tracks, the subtropical dry belts): the frontal rain of the orographic climate ([`crate::orography`]).

@@ -236,7 +236,7 @@ impl HeightField for MaterialBench {
         Some(dirs.iter().map(|&d| self.channels_at(d)).collect())
     }
     fn climate(&self, map: &dyn FaceMapping, id: TileId) -> ClimateTexture {
-        planet_generators::climate::height_climate(self.seed, map, id, &|d| self.height_m(d))
+        planet_generators::climate::height_climate(self.seed, map, id)
     }
     fn climate_version_word(&self) -> u64 {
         planet_core::hash::mix64(
@@ -339,7 +339,12 @@ fn reads_of(field: &dyn HeightField, d: Vec3, level: u8, cells: u32, radius_m: f
     };
     let (c00, c10, c01, c11) = (c_at(ca, cb), c_at(ca + 1, cb), c_at(ca, cb + 1), c_at(ca + 1, cb + 1));
     let mix = |p: f64, q: f64, r: f64, s: f64| (p * (1.0 - cwx) + q * cwx) * (1.0 - cwy) + (r * (1.0 - cwx) + s * cwx) * cwy;
-    TileReads { normal, temperature_c: mix(c00.0, c10.0, c01.0, c11.0), precipitation_mm: mix(c00.1, c10.1, c01.1, c11.1) }
+    TileReads {
+        normal,
+        // GEN-220: the block holds the temperature at sea level; the fragment takes the lapse of its own height off it (the field's height at the point stands for the fragment's).
+        temperature_c: mix(c00.0, c10.0, c01.0, c11.0) - planet_generators::global::lapse_c(field.height(d)),
+        precipitation_mm: mix(c00.1, c10.1, c01.1, c11.1),
+    }
 }
 
 /// The lit value of `reads` at `d` as 8-bit sRGB per channel (a fixed measure of the seam, not the picture's value: no exposure, atmosphere or ambient): the albedo of the look's default table (`AlbedoParams::EARTH`) times the cosine of the normal and a sun 30 degrees above the horizon in the east (`height_m` the
@@ -739,12 +744,17 @@ mod tests {
             .filter(|t| (table.snow_c_full..=table.snow_c_none).contains(t))
             .count();
         assert!(in_band >= 10, "only {in_band} of 401 points of the ramp are in the snow band: it is crossed too fast to be seen");
-        // The climate block of the tile that holds the ramp is not uniform (GEN-021), and neither are the channels.
+        // The temperature of the tile that holds the ramp is not uniform (GEN-021): the block holds the temperature at sea level (GEN-220), the fragment's lapse with the ramp's height makes it vary, and so do the channels.
         let tile = planet_core::TileId::from_direction(&TangentWarp, ramp, 8);
         let texture = b.climate(&TangentWarp, tile);
-        let degrees: Vec<f32> = texture.temperature.iter().map(|&h| f16_to_f32(h)).collect();
+        let degrees: Vec<f32> = (0..81)
+            .map(|k| {
+                let d = tile.sample_direction(&TangentWarp, 8, (k % 9) as u32, (k / 9) as u32);
+                f16_to_f32(texture.temperature[k]) - planet_generators::global::lapse_c(b.height_m(d)) as f32
+            })
+            .collect();
         let (lo, hi) = degrees.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
-        assert!(hi - lo > 5.0, "the climate block of the ramp tile spans {lo}..{hi} C: not uniform enough to show a level's shift");
+        assert!(hi - lo > 5.0, "the temperature over the ramp tile spans {lo}..{hi} C: not uniform enough to show a level's shift");
         // The deposited depth varies east-west and the drainage area north-south (the field's doc): along the ramp the area and the patches vary, across it the soil.
         let (_, east) = MaterialBench::frame(ramp);
         let distinct = |f: &dyn Fn(Vec3) -> f32, along: Vec3| -> usize {
@@ -924,7 +934,11 @@ mod tests {
             let d = id.sample_direction(map, 32, 4 * i as u32, 4 * j as u32);
             let reads = tile_reads(&b, d, 12, 32, R);
             let word = tile.climate_words[j * 9 + i];
-            let (want_t, want_p) = (f64::from(f16_to_f32((word & 0xffff) as u16)), f64::from(f16_to_f32((word >> 16) as u16)));
+            // The twin takes the lapse of the field's height at the point off the block's sea-level temperature (GEN-220).
+            let (want_t, want_p) = (
+                f64::from(f16_to_f32((word & 0xffff) as u16)) - planet_generators::global::lapse_c(b.height_m(d)),
+                f64::from(f16_to_f32((word >> 16) as u16)),
+            );
             assert!(
                 (reads.temperature_c - want_t).abs() < 1e-3 && (reads.precipitation_mm - want_p).abs() < 1e-2,
                 "the climate at texel ({i}, {j}): {} C, {} mm against {want_t} C, {want_p} mm",
@@ -1044,5 +1058,117 @@ sun_declination_deg = 0.0
         ))
         .expect_err("a string is refused");
         assert!(err.contains("level_mask"), "{err}");
+    }
+
+    /// The knee fixture of GEN-220 (S-GroundTex-2 E3): a coast at (35 N, 100 E) from which the ground rises to the north at 1 : 1 to 300 m and stays there, so its height crosses 100 to 300 m over 200 m of ground, where the lapse
+    /// (6.5 K a km) cools by 3 K in 100 m. The height is the one of the point's offset to the north (metres) of the coast.
+    const KNEE_AT: (f64, f64) = (35.0, 100.0);
+    const KNEE_TOP_M: f64 = 300.0;
+
+    fn knee_height_m(d: Vec3) -> f64 {
+        let anchor = direction_of(KNEE_AT.0, KNEE_AT.1);
+        let (north, _) = MaterialBench::frame(anchor);
+        ((d - anchor).dot(north) * R).clamp(0.0, KNEE_TOP_M)
+    }
+
+    /// The position along the knee fixture (metres north of the coast) where the temperature of the climate of the tiles of `level` crosses `target`: found by bisection over the window `lo` to `hi`, over a field of the seed `seed`.
+    /// `lapsed` is the construction before GEN-220 (the block made with the field's heights, no lapse at the query); otherwise the block holds T0 and the query takes the lapse of the field's height at the point.
+    fn iso_line_m(
+        seed: u64,
+        level: u8,
+        target: f64,
+        lapsed: bool,
+        (lo, hi): (f64, f64),
+        cache: &mut std::collections::HashMap<(u8, bool, TileId), planet_generators::climate::ClimateTexture>,
+    ) -> f64 {
+        let map = &TangentWarp;
+        let anchor = direction_of(KNEE_AT.0, KNEE_AT.1);
+        let (north, _) = MaterialBench::frame(anchor);
+        let mut temperature = |s: f64| -> f64 {
+            let d = offset(anchor, north, s);
+            let id = TileId::from_direction(map, d, level);
+            let block = cache.entry((level, lapsed, id)).or_insert_with(|| {
+                if lapsed {
+                    let (mut t, mut p) = ([0f32; 81], [0f32; 81]);
+                    for j in 0..9 {
+                        for i in 0..9 {
+                            let q = id.sample_direction(map, 8, i as u32, j as u32);
+                            (t[j * 9 + i], p[j * 9 + i]) = climate_from_elevation(seed, q, knee_height_m(q), 0.0);
+                        }
+                    }
+                    planet_generators::climate::ClimateTexture::from_f32(&t, &p)
+                } else {
+                    planet_generators::climate::height_climate(seed, map, id)
+                }
+            });
+            let (_, fs, ft) = planet_core::cube::direction_to_face(map, d);
+            let (s0, s1, t0, t1) = id.bounds();
+            let (u, v) = (((fs - s0) / (s1 - s0)).clamp(0.0, 1.0) as f32, ((ft - t0) / (t1 - t0)).clamp(0.0, 1.0) as f32);
+            if lapsed {
+                f64::from(block.sample(u, v).0)
+            } else {
+                f64::from(block.sample_at(u, v, knee_height_m(d)).0)
+            }
+        };
+        let (mut lo, mut hi) = (lo, hi);
+        assert!(
+            temperature(lo) > target && temperature(hi) < target,
+            "the temperature {target} is inside the search window at level {level}"
+        );
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            if temperature(mid) > target {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        0.5 * (lo + hi)
+    }
+
+    // spec: GEN-220, TEST-220
+    #[test]
+    fn the_iso_lines_of_the_temperature_stay_within_five_metres_from_level_to_level_on_the_knee_fixture() {
+        // Declared before the numbers (GEN-220; S-GroundTex-2 E3): on the knee fixture (the ground rising 1 : 1 from the datum to 300 m, so its height crosses 100 to 300 m over 200 m of ground), the iso-line of a
+        // temperature found from the tiles of a level moves by less than BOUND_M from the one found from the next level, for every level pair from 8 to 17; the construction before the change (the block made with the
+        // field's heights) moves by more than OLD_AT_LEAST_M at least once, so the bound is not vacuous. The block's f16 temperatures step by at most 0.0156 K (GEN-021): on this slope (6.5 K a km) that is 2.4 m of
+        // ground, two levels' roundings 4.8 m at the worst: the bound holds where the lapse is steep, and could not on a gentle slope (the `lod-step` ramp's 0.4 K a km, where the same rounding moves an iso-line by up to 8 m), which is the quantisation of the block, not the knee.
+        const BOUND_M: f64 = 5.0;
+        const OLD_AT_LEAST_M: f64 = 50.0;
+        let seed = 7;
+        let mut cache = std::collections::HashMap::new();
+        // The temperatures: those at five points of the knee, 120 to 280 m north of the coast.
+        let anchor = direction_of(KNEE_AT.0, KNEE_AT.1);
+        let (north, _) = MaterialBench::frame(anchor);
+        let targets: Vec<f64> = [120.0, 160.0, 200.0, 240.0, 280.0]
+            .iter()
+            .map(|s| {
+                let d = offset(anchor, north, *s);
+                planet_generators::global::temperature_c(seed, d, knee_height_m(d))
+            })
+            .collect();
+        let window = (20.0, 320.0);
+        let (mut worst_new, mut worst_old) = (0.0f64, 0.0f64);
+        for level in 8..17u8 {
+            for (k, target) in targets.iter().enumerate() {
+                let new = (iso_line_m(seed, level, *target, false, window, &mut cache)
+                    - iso_line_m(seed, level + 1, *target, false, window, &mut cache))
+                .abs();
+                // The coarse blocks of the old construction smear the knee over kilometres: its iso-line lies outside the window the new one keeps to.
+                let wide = (-8_000.0, 8_000.0);
+                let old = (iso_line_m(seed, level, *target, true, wide, &mut cache)
+                    - iso_line_m(seed, level + 1, *target, true, wide, &mut cache))
+                .abs();
+                println!("levels {level}-{}: temperature {k}: now {new:.2} m, before {old:.2} m", level + 1);
+                worst_new = worst_new.max(new);
+                worst_old = worst_old.max(old);
+            }
+        }
+        println!("worst: now {worst_new:.2} m, before {worst_old:.2} m");
+        assert!(worst_new < BOUND_M, "an iso-line moves by {worst_new} m from one level to the next (bound {BOUND_M})");
+        assert!(
+            worst_old > OLD_AT_LEAST_M,
+            "the construction before the change moves an iso-line by only {worst_old} m: the case does not separate the two"
+        );
     }
 }

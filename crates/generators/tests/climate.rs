@@ -4,8 +4,8 @@
 use planet_core::cube::TangentWarp;
 use planet_core::{Face, TileId};
 use planet_generators::climate::{
-    analytic_climate, climate_tile, climate_version_word, f16_from_f32, f16_to_f32, ClimateTexture, CLIMATE_BYTES, CLIMATE_CELLS,
-    CLIMATE_EDGE, CLIMATE_TEXELS,
+    analytic_climate, climate_tile, climate_version_word, f16_from_f32, f16_to_f32, ClimateTexture, SeaLevelLattice, CLIMATE_BYTES,
+    CLIMATE_CELLS, CLIMATE_EDGE, CLIMATE_TEXELS,
 };
 use planet_generators::compact::compact_tile_field;
 use planet_generators::global::{bake, read_tile_sample, GridSource};
@@ -61,13 +61,14 @@ fn f16_conversion_is_exact_one_way_and_round_to_nearest_even_the_other() {
     }
 }
 
-// spec: GEN-021
+// spec: GEN-021, GEN-220
 #[test]
-fn the_climate_of_a_tile_is_the_integer_readers_value_rounded_to_f16() {
+fn the_climate_of_a_tile_is_the_integer_readers_value_of_the_sea_level_temperature_rounded_to_f16() {
     let g = bake(SEED, &TangentWarp, 64, 2).unwrap();
-    let src = GridSource(&g);
+    let grid = GridSource(&g);
+    let src = SeaLevelLattice(&grid);
     for t in [id(0, 0, 0, 0), id(2, 3, 5, 2), id(5, 6, 40, 63), id(3, 9, 100, 200)] {
-        let c = climate_tile(&src, t).unwrap();
+        let c = climate_tile(&grid, t).unwrap();
         for b in 0..CLIMATE_EDGE {
             for a in 0..CLIMATE_EDGE {
                 let s = read_tile_sample(&src, t, CLIMATE_CELLS, a as i64, b as i64).unwrap();
@@ -79,6 +80,87 @@ fn the_climate_of_a_tile_is_the_integer_readers_value_rounded_to_f16() {
                 assert!((f64::from(pm) - f64::from(s.precipitation_mm)).abs() <= f64::from(s.precipitation_mm).abs() / 2048.0 + 1e-6);
             }
         }
+    }
+}
+
+// spec: GEN-220
+#[test]
+fn a_bakes_lattice_temperature_converts_to_the_formula_at_sea_level() {
+    use planet_core::cube::face_to_direction;
+    use planet_generators::global::{temperature_c, LatticeSource};
+    let res = 64u32;
+    let g = bake(SEED, &TangentWarp, res, 2).unwrap();
+    let grid = GridSource(&g);
+    let sea = SeaLevelLattice(&grid);
+    let (mut worst, mut high_land, mut below_sea) = (0.0f64, 0usize, 0usize);
+    for face in 0..6u8 {
+        for l in (0..=res).step_by(3) {
+            for k in (0..=res).step_by(3) {
+                let (s, t) = (f64::from(2 * k) / f64::from(res) - 1.0, f64::from(2 * l) / f64::from(res) - 1.0);
+                let d = face_to_direction(&TangentWarp, Face(face), s, t);
+                let (raw, got) = (grid.at(Face(face), k, l).unwrap(), sea.at(Face(face), k, l).unwrap());
+                let want = temperature_c(SEED, d, 0.0);
+                worst = worst.max((f64::from(got.temperature_c) - want).abs());
+                high_land += usize::from(raw.elevation_m > 1_500.0);
+                below_sea += usize::from(raw.elevation_m < 0.0);
+                assert_eq!(
+                    (got.elevation_m, got.precipitation_mm, got.continent),
+                    (raw.elevation_m, raw.precipitation_mm, raw.continent),
+                    "only the temperature changes"
+                );
+            }
+        }
+    }
+    // The lattice's temperature was made with the elevation (f32 sample), so the conversion returns T0 to the f32 rounding of the sample (at most 4e-6 for |T| < 64) and of the sum.
+    assert!(worst < 2e-5, "the converted lattice differs from the formula at sea level by {worst} K");
+    assert!(high_land > 20 && below_sea > 20, "the cases cover high land ({high_land}) and the sea ({below_sea})");
+}
+
+// spec: GEN-220
+#[test]
+fn a_relief_scale_moves_no_climate_and_a_gathered_batch_reads_the_same_block() {
+    use planet_generators::climate::climate_tile_direct;
+    use planet_generators::global::{LatticeSource, ScaledLattice};
+    let g = bake(SEED, &TangentWarp, 64, 2).unwrap();
+    let grid = GridSource(&g);
+    // A source with the block structure of the tile store (8 cells a block), so `climate_tile` gathers the cells of a tile into a table (GEN-020).
+    struct Blocky<'a>(&'a GridSource<'a>);
+    impl LatticeSource for Blocky<'_> {
+        fn res(&self) -> u32 {
+            self.0.res()
+        }
+        fn at(&self, face: Face, i: u32, j: u32) -> Result<planet_generators::global::GlobalSample, planet_generators::global::ReadError> {
+            self.0.at(face, i, j)
+        }
+        fn block_cells(&self) -> u32 {
+            8
+        }
+    }
+    let blocky = Blocky(&grid);
+    // The bake's own temperature is kept by the scaled source and its elevation is the scaled one: the block holds the temperature at sea level that the scaled relief's lapse returns to the bake's own (GEN-033:
+    // the climate is the bake's own, so a relief scale moves no biome), at every lattice node and so in the field the renderer shows (the fragment's lapse at the scaled mesh height).
+    let scaled = ScaledLattice::new(&blocky, 2.5);
+    let sea = SeaLevelLattice(&scaled);
+    let mut land = 0usize;
+    for face in 0..6u8 {
+        for l in (0..=64u32).step_by(2) {
+            for k in (0..=64u32).step_by(2) {
+                let (raw, got) = (grid.at(Face(face), k, l).unwrap(), sea.at(Face(face), k, l).unwrap());
+                let shown = f64::from(got.temperature_c) - planet_generators::global::lapse_c(f64::from(got.elevation_m));
+                assert!(
+                    (shown - f64::from(raw.temperature_c)).abs() < 2e-5,
+                    "node ({face}, {k}, {l}): a relief scale moves the temperature from {} to {shown}",
+                    raw.temperature_c
+                );
+                land += usize::from(raw.elevation_m > 0.0);
+            }
+        }
+    }
+    assert!(land > 200, "the nodes include land ({land})");
+    for t in [id(0, 3, 2, 3), id(2, 3, 5, 2), id(4, 6, 40, 20)] {
+        let direct = climate_tile_direct(&scaled, t).unwrap();
+        assert_eq!(climate_tile(&scaled, t).unwrap(), direct, "{t:?}: the gathered read of a scaled source differs");
+        assert_eq!(climate_tile(&blocky, t).unwrap(), climate_tile_direct(&grid, t).unwrap(), "{t:?}: the gathered read differs");
     }
 }
 
@@ -147,14 +229,14 @@ fn the_climate_is_bit_identical_across_thread_counts_and_matches_the_known_answe
     let one = hashes(1);
     assert_eq!(one, hashes(5), "thread count changed a climate texture");
     assert_eq!(one, hashes(24));
-    // Known answers (CI runs this on Windows and Linux): CLIMATE_VERSION 1, READER_VERSION 1, GLOBAL_VERSION 5 (4 -> 5: the hill band moved the heights of land and so the temperature texels; the construction is unchanged, so CLIMATE_VERSION stays; 3 -> 4: the ocean channel, no texel moves; 2 -> 3: latitude from COORD's +z pole instead of d.y; the texel construction is unchanged, so CLIMATE_VERSION stays and the version word moves through GLOBAL_VERSION).
+    // Known answers (CI runs this on Windows and Linux): CLIMATE_VERSION 2 (1 -> 2: the block holds the temperature at sea level, GEN-220; the texels of land move, the version word moves with it), READER_VERSION 1, GLOBAL_VERSION 5 (4 -> 5: the hill band moved the heights of land and so the temperature texels; the construction is unchanged, so CLIMATE_VERSION stays; 3 -> 4: the ocean channel, no texel moves; 2 -> 3: latitude from COORD's +z pole instead of d.y; the texel construction is unchanged, so CLIMATE_VERSION stays and the version word moves through GLOBAL_VERSION).
     let probe: Vec<u64> = vec![one[0], one[1], one[2], one[23]];
     assert_eq!(probe, KNOWN_CLIMATE, "climate content hashes changed: {probe:016x?}: bump CLIMATE_VERSION and re-record");
     assert_eq!(climate_version_word(), KNOWN_VERSION_WORD, "the version word changed: {:#018x}", climate_version_word());
 }
 
-const KNOWN_CLIMATE: [u64; 4] = [0xa462d5f57fe8be1f, 0x4066977cddc7c722, 0x13affc8130ddf2d4, 0x910e00dd1bec3c30];
-const KNOWN_VERSION_WORD: u64 = 0x0eba4547b0a350d4; // moved with GLOBAL_VERSION 9 (the shelf's coast lattice, GEN-136; was 0xbe72ef1acd37fcd8 under 8); then GLOBAL_VERSION 8 (the shelf profile, GEN-118; was 0x04c6bc3b08350c89 under 7); then GLOBAL_VERSION 7 (the orographic climate, GEN-117; was 0x2097a6a7c9a9271c under 6)
+const KNOWN_CLIMATE: [u64; 4] = [0xa462d5f57fe8be1f, 0x1663987a8850ef8f, 0x38fd3b761178af5b, 0xc3c831a71b7ed474]; // CLIMATE_VERSION 2 (GEN-220: T0); the first tile is all sea, so its hash is the one of version 1
+const KNOWN_VERSION_WORD: u64 = 0x9547c08c1977f0a5; // moved with CLIMATE_VERSION 2 (GEN-220; was 0x0eba4547b0a350d4 under 1); earlier with GLOBAL_VERSION 9 (the shelf's coast lattice, GEN-136; was 0xbe72ef1acd37fcd8 under 8); then GLOBAL_VERSION 8 (the shelf profile, GEN-118; was 0x04c6bc3b08350c89 under 7); then GLOBAL_VERSION 7 (the orographic climate, GEN-117; was 0x2097a6a7c9a9271c under 6)
 
 // spec: GEN-021
 #[test]
@@ -295,24 +377,23 @@ impl HeightField for Level {
     }
 }
 
-// spec: GEN-021
+// spec: GEN-021, GEN-220
 #[test]
-fn the_climate_of_a_field_without_a_bake_is_the_formula_over_its_own_heights_and_not_the_generators_world() {
+fn the_climate_of_a_field_without_a_bake_is_the_formula_at_sea_level_over_its_own_seed_and_not_the_generators_world() {
     use planet_generators::climate::{analytic_version_word, height_climate};
     use planet_generators::global::climate_from_elevation;
-    use planet_generators::height::height_at;
     let (f, t) = (Reference(SEED), id(2, 8, 77, 31));
     let got = f.climate(&TangentWarp, t);
-    // Exactly the formula applied to the reference generator's own height at each texel.
+    // Exactly the formula at sea level (T0, GEN-220) at each texel's direction: the field's heights do not enter.
     let (mut temp, mut precip) = ([0f32; CLIMATE_TEXELS], [0f32; CLIMATE_TEXELS]);
     for b in 0..CLIMATE_EDGE {
         for a in 0..CLIMATE_EDGE {
             let d = t.sample_direction(&TangentWarp, CLIMATE_CELLS, a as u32, b as u32);
-            (temp[b * CLIMATE_EDGE + a], precip[b * CLIMATE_EDGE + a]) = climate_from_elevation(SEED, d, height_at(SEED, d), 0.0);
+            (temp[b * CLIMATE_EDGE + a], precip[b * CLIMATE_EDGE + a]) = climate_from_elevation(SEED, d, 0.0, 0.0);
         }
     }
-    assert_eq!(got, ClimateTexture::from_f32(&temp, &precip), "the reference field's climate is the formula over its own heights");
-    assert_eq!(got, height_climate(SEED, &TangentWarp, t, &|d| height_at(SEED, d)));
+    assert_eq!(got, ClimateTexture::from_f32(&temp, &precip), "the reference field's climate is the formula at sea level");
+    assert_eq!(got, height_climate(SEED, &TangentWarp, t));
     // Not the generator's: the same seed's global-coarse field (its continents) gives other texels.
     let differs = (0..6u8)
         .flat_map(|face| (0..4u32).map(move |x| id(face, 2, x, 1)))
@@ -325,19 +406,46 @@ fn the_climate_of_a_field_without_a_bake_is_the_formula_over_its_own_heights_and
     assert_ne!(analytic_version_word(), climate_version_word());
 }
 
-// spec: GEN-021
+// spec: GEN-021, GEN-220
 #[test]
-fn the_temperature_of_a_field_without_a_bake_follows_its_own_altitude() {
+fn the_block_of_a_field_without_a_bake_does_not_depend_on_its_altitude_and_the_query_applies_the_lapse() {
     let t = id(1, 6, 10, 20);
     let (low, high) = (Level(0.0).climate(&TangentWarp, t), Level(2_000.0).climate(&TangentWarp, t));
-    for b in 0..CLIMATE_EDGE {
-        for a in 0..CLIMATE_EDGE {
-            let drop = low.texel(a, b).0 - high.texel(a, b).0;
-            // 6.5 degrees per km over 2 km, up to the f16 rounding of both values.
-            assert!((drop - 13.0).abs() < 0.05, "texel ({a}, {b}) cools by {drop}, not 13 degrees, over 2 km");
-            assert_eq!(low.texel(a, b).1, high.texel(a, b).1, "the rain does not depend on the altitude");
-        }
-    }
-    // A field below sea level is as warm as one at sea level (the altitude is clamped at 0, as in the generator's formula).
+    // GEN-220: the block is the temperature at sea level whatever the field's heights, a field below the datum included.
+    assert_eq!(low, high, "the block holds T0: the field's altitude does not enter it");
     assert_eq!(Level(-500.0).climate(&TangentWarp, t), low);
+    // The query takes the lapse with the point's own height: 6.5 degrees per km over 2 km, none at or below the datum.
+    for (u, v) in [(0.0f32, 0.0f32), (0.3, 0.8), (1.0, 1.0)] {
+        let (t0, p0) = low.sample(u, v);
+        assert_eq!(low.sample_at(u, v, 0.0), (t0, p0));
+        assert_eq!(low.sample_at(u, v, -300.0), (t0, p0), "below the datum the lapse is zero");
+        let (t2, p2) = low.sample_at(u, v, 2_000.0);
+        assert!((t0 - t2 - 13.0).abs() < 1e-5, "({u}, {v}) cools by {} over 2 km, not 13 degrees", t0 - t2);
+        assert_eq!(p0, p2, "the rain does not depend on the height");
+        assert!((t0 - low.sample_at(u, v, 9_000.0).0 - 58.5).abs() < 1e-4);
+    }
+}
+
+// spec: GEN-220
+#[test]
+fn the_temperature_at_a_height_is_the_sea_level_temperature_less_the_lapse() {
+    use planet_generators::global::{lapse_c, temperature_c, LAPSE_C_PER_KM};
+    assert_eq!(LAPSE_C_PER_KM, 6.5);
+    assert_eq!(lapse_c(-4_000.0), 0.0);
+    assert_eq!(lapse_c(0.0), 0.0);
+    assert_eq!(lapse_c(1_000.0), 6.5);
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    for _ in 0..500 {
+        let seed = (next() * 1.0e6) as u64;
+        let d = planet_core::Vec3::new(next() - 0.5, next() - 0.5, next() - 0.5).normalized();
+        let h = next() * 13_000.0 - 4_000.0;
+        let t0 = temperature_c(seed, d, 0.0);
+        assert!((temperature_c(seed, d, h) - (t0 - lapse_c(h))).abs() < 1e-9, "seed {seed} at {h} m");
+    }
 }

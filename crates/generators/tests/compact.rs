@@ -419,8 +419,8 @@ fn compact_tiles_are_bit_identical_across_thread_counts_and_match_the_known_answ
     assert_eq!(one, KNOWN_ANSWERS, "compact tile content hashes changed: {one:016x?}");
 }
 
-// Re-recorded 2026-12-08 with MESH_VERSION 12, parent block, GEN-025 (declared, S-GroundTex-2 E2): the slot gained the parent block, so the content hash of every tile moved; heights, normals, climate, drivers and channels did not (was [12070315240097824150, 12799138352771665075, 1583948441519330305, 14061124518246683416] under 11, [1754284132184260611, 7419146711787710879, 5442760274692743579, 3876901192971057133] under 10).
-const KNOWN_ANSWERS: [u64; 4] = [5463457899321262140, 9445894283940048374, 18099654964710145700, 6516093392309084211];
+// Re-recorded 2026-12-09 on the tree with both S-GroundTex-2 E2 (MESH_VERSION 12, the parent block, GEN-025) and E3 (CLIMATE_VERSION 2, GEN-220); [5463457899321262140, 9445894283940048374, 18099654964710145700, 6516093392309084211] with the parent block alone, [14931763591096574414, 6294757314299327525, 2023689901192894959, 9352602166030979432] with CLIMATE_VERSION 2 alone. Re-recorded 2026-12-08 with MESH_VERSION 12, parent block, GEN-025 (declared, S-GroundTex-2 E2): the slot gained the parent block, so the content hash of every tile moved; heights, normals, climate, drivers and channels did not (was [12070315240097824150, 12799138352771665075, 1583948441519330305, 14061124518246683416] under 11, [1754284132184260611, 7419146711787710879, 5442760274692743579, 3876901192971057133] under 10).
+const KNOWN_ANSWERS: [u64; 4] = [14519061769641266343, 477293077336953477, 10492441557246289977, 16786172751981565011];
 
 // spec: GEN-019, CON-13, CON-14
 #[test]
