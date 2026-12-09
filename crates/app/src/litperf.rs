@@ -58,6 +58,12 @@ pub(crate) struct LitSetup {
     /// The river coverage cache of the run (REND-064), made on the first plan of a world with a river source; its background builds run on `river_share` (a scene's own job system) or, without one, in the call.
     pub(crate) river_cov: Option<crate::rivers::RiverCoverage>,
     pub(crate) river_share: Option<(Arc<planet_streaming::jobs::JobSystem>, planet_streaming::jobs::Share)>,
+    /// The fine-channel atlas of a world opened with `--channels on` (STRM-090): made on the first plan, timed on every plan; none without channels.
+    pub(crate) atlas: Option<crate::atlasplan::RunAtlas>,
+    /// The slots a plan builds at most, when not the renderer's (the stills build a pose's slots at once).
+    pub(crate) atlas_builds_per_frame: Option<usize>,
+    /// What the last plan's atlas did.
+    pub(crate) last_atlas: Option<crate::atlasplan::AtlasFrame>,
 }
 
 /// The river plans of a run (REND-062): the CPU time of each, the nodes they carried and dropped, the reader's cache.
@@ -113,7 +119,16 @@ impl LitSetup {
             river: RiverCounters::default(),
             river_cov: None,
             river_share: None,
+            atlas: None,
+            atlas_builds_per_frame: None,
+            last_atlas: None,
         })
+    }
+
+    /// The log line of the run's atlas plans (`None` when the world has no channels): their number and median, p99 and largest time on the calling thread.
+    pub(crate) fn atlas_time_line(&self) -> Option<String> {
+        let (n, median, p99, max) = self.atlas.as_ref()?.time_summary()?;
+        Some(format!("atlas plans: {n}, median {median:.3} ms, p99 {p99:.3} ms, largest {max:.3} ms on the frame thread"))
     }
 
     /// Plans the river coverage of `plan` and, when the coverage is built off the frame path, waits for the builds (a scene's warm-up before its measured frames: the tiles of a flight are built outside them). Returns the
@@ -240,6 +255,16 @@ impl LitSetup {
             c.cache_bytes_max = c.cache_bytes_max.max(frame.cache_bytes);
             c.reader_peak_bytes = c.reader_peak_bytes.max(src.reader().bytes());
             plan.rivers = Some(frame.plan);
+        }
+        // The fine-channel atlas of a world with channels (STRM-090), made as the window makes it.
+        if let Some(readers) = world.channel_readers() {
+            if self.atlas.as_ref().is_some_and(|a| !a.serves(readers)) {
+                self.atlas = None;
+            }
+            // The scenes build the slot images in the call (no pool): a frame they capture never depends on a pool's timing (the window builds them off its frame thread).
+            let builds = self.atlas_builds_per_frame;
+            let atlas = self.atlas.get_or_insert_with(|| crate::atlasplan::RunAtlas::new(readers.clone(), builds, None));
+            self.last_atlas = Some(atlas.plan(&mut plan)?);
         }
         Ok(plan)
     }
@@ -790,8 +815,15 @@ pub fn perf_lit(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<()
                     .map_err(err)?;
                 }
                 setup.river = RiverCounters::default();
+                if let Some(a) = setup.atlas.as_mut() {
+                    a.plan_ns.clear();
+                }
                 results.push(measure_flight(&rig, &mut r, &mut setup, view, &path, out)?);
                 crate::stall::phase_mark_owned(format!("{path} flight end"));
+                // A world with channels: the flight's atlas plans on the frame thread (CON-22) and the last frame's atlas nodes by level (STRM-090).
+                if let (Some(line), Some(last)) = (setup.atlas_time_line(), setup.last_atlas.as_ref()) {
+                    writeln!(out, "{path}: {line}; last frame {}", last.levels_text()).map_err(|e| e.to_string())?;
+                }
                 if river {
                     // The river flights run once (the shore filter is the water scenes' inspection) and report their river plans.
                     crate::riverperf::report(&setup.river, setup.river_cov.as_ref().map(|c| c.counters()), out)?;

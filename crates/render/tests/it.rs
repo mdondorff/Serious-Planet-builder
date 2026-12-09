@@ -1,3 +1,5 @@
+#[path = "atlas_loads.rs"]
+mod atlas_loads;
 #[path = "graph.rs"]
 mod graph;
 #[path = "graph_lit.rs"]

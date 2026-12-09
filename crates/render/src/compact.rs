@@ -544,7 +544,8 @@ fn driver_texel(base: u32, idx: i32) -> vec4<f32> {
     return vec4<f32>(soil_code * soil_code * 8.0, f32((word >> 8u) & 255u) / 255.0, f32((word >> 16u) & 255u) / 255.0, f32(word >> 24u) / 255.0);
 }
 
-fn tile_drivers(in: VsOut) -> vec3<f32> {
+// `cells` is the fragment's one atlas read (`atlas_cells`, made once per fragment and given to the driver and the channel reads).
+fn tile_drivers(in: VsOut, cells: vec4<f32>) -> vec3<f32> {
     let base = tile_refs[in.node_index].x;
     let x = clamp(in.aux.x, 0.0, 1.0) * 8.0;
     let y = clamp(in.aux.y, 0.0, 1.0) * 8.0;
@@ -557,7 +558,6 @@ fn tile_drivers(in: VsOut) -> vec3<f32> {
     let fade_w = 1.0;
     // A node with the plane's own cells (STRM-090) takes its deposit from the atlas, capped at the soil scale (8 m) like the block's soil code.
     var soil = d.x;
-    let cells = atlas_cells(in);
     if (cells.w > 0.5) {
         soil = min(cells.x, 8.0);
     }
@@ -616,21 +616,30 @@ fn atlas_quadrant(word: u32, uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(v, select(0.0, 1.0, present));
 }
 
-// The atlas read of a fragment: w is 0 for a node with no slot (the blocks are read). A level-11 node (the quadrant bit) shows `mix(fine read, the parent's block quadrant, morph factor)`: at the end of its band the child shows what its parent's block shows.
+// The atlas read of a fragment, made once per fragment: w is 0 for a node with no slot (the blocks are read). A level-11 node (the quadrant bit) shows `mix(fine read, the parent's block quadrant, morph factor)`: at the end of its band the child shows what its parent's block shows.
+// Each read has one call site: a node without the quadrant, or at morph 0, reads its own cells only (4 loads); at morph 1 the node shows the quadrant only (4 loads; where the quadrant has no value the node reads its blocks); inside the band both (8 loads).
+// A morph factor from MORPH_ONE up counts as 1: the interpolation of a varying that is 1 at every vertex may give a rounding step less, and the node then takes one branch, not a speckle of both.
+const MORPH_ONE: f32 = 0.9999990463256836;
 fn atlas_cells(in: VsOut) -> vec4<f32> {
     let word = tile_refs[in.node_index].y;
     if ((word & 0x80000000u) == 0u) {
         return vec4<f32>(0.0);
     }
-    let fine = atlas_read(word, in.aux);
-    if (fine.w < 0.5) {
-        return fine;
-    }
-    if ((word & 0x1000000u) != 0u) {
-        let coarse = atlas_quadrant(word, in.aux);
-        if (coarse.w > 0.5) {
-            return vec4<f32>(mix(fine.xyz, coarse.xyz, in.morph), 1.0);
+    let blend = (word & 0x1000000u) != 0u;
+    let at_one = in.morph >= MORPH_ONE;
+    var fine = vec4<f32>(0.0);
+    if (!blend || !at_one) {
+        fine = atlas_read(word, in.aux);
+        if (!blend || fine.w < 0.5 || in.morph <= 0.0) {
+            return fine;
         }
+    }
+    let coarse = atlas_quadrant(word, in.aux);
+    if (at_one) {
+        return coarse;
+    }
+    if (coarse.w > 0.5) {
+        return vec4<f32>(mix(fine.xyz, coarse.xyz, in.morph), 1.0);
     }
     return fine;
 }
@@ -645,8 +654,7 @@ fn channel_texel(base: u32, idx: i32) -> vec2<f32> {
     return vec2<f32>(f * f * 64.0, e * e * 64.0);
 }
 
-fn tile_channels(in: VsOut) -> vec2<f32> {
-    let cells = atlas_cells(in);
+fn tile_channels(in: VsOut, cells: vec4<f32>) -> vec2<f32> {
     if (cells.w > 0.5) {
         // The block's depths are capped at DEPTH_MAX_M (GEN-126): the ground shading consumes no more, so the atlas's wider scales do not change a material the block would have given.
         return min(cells.yz, vec2<f32>(DEPTH_CAP_M));

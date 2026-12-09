@@ -78,14 +78,45 @@ fn probe_atlas(@builtin(global_invocation_id) id: vec3<u32>) {
     f.morph = p.a.z;
     let c = atlas_cells(f);
     results[id.x * 2u] = c;
-    results[id.x * 2u + 1u] = vec4<f32>(tile_channels(f), 0.0, 0.0);
+    results[id.x * 2u + 1u] = vec4<f32>(tile_channels(f, c), 0.0, 0.0);
+}
+
+// The atlas read of S-GroundTex-2 E4 as it was merged (#1941), frozen for the bit-equality oracle of the one-read form (REND-079): it read the own cells always and the quadrant whenever the node blends.
+fn atlas_cells_e4(in: VsOut) -> vec4<f32> {
+    let word = tile_refs[in.node_index].y;
+    if ((word & 0x80000000u) == 0u) {
+        return vec4<f32>(0.0);
+    }
+    let fine = atlas_read(word, in.aux);
+    if (fine.w < 0.5) {
+        return fine;
+    }
+    if ((word & 0x1000000u) != 0u) {
+        let coarse = atlas_quadrant(word, in.aux);
+        if (coarse.w > 0.5) {
+            return vec4<f32>(mix(fine.xyz, coarse.xyz, in.morph), 1.0);
+        }
+    }
+    return fine;
+}
+
+@compute @workgroup_size(1)
+fn probe_atlas_e4(@builtin(global_invocation_id) id: vec3<u32>) {
+    let p = w_probes[id.x];
+    var f = probe_in(p.a.xy);
+    f.node_index = id.x;
+    f.morph = p.a.z;
+    let c = atlas_cells_e4(f);
+    results[id.x * 2u] = c;
+    results[id.x * 2u + 1u] = vec4<f32>(tile_channels(f, c), 0.0, 0.0);
 }
 
 @compute @workgroup_size(1)
 fn probe_drivers(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = w_probes[id.x];
-    let d = tile_drivers(probe_in(p.a.xy));
-    let c = tile_channels(probe_in(p.a.xy));
+    let cells = atlas_cells(probe_in(p.a.xy));
+    let d = tile_drivers(probe_in(p.a.xy), cells);
+    let c = tile_channels(probe_in(p.a.xy), cells);
     results[id.x * 2u] = vec4<f32>(d, 0.0);
     results[id.x * 2u + 1u] = vec4<f32>(c, 0.0, 0.0);
 }
@@ -319,6 +350,15 @@ pub struct AtlasCase {
 
 /// Evaluate the shader's `atlas_cells` and `tile_channels` over the atlas texture `texels` (`width` x `height` Rgba8, the slots in the renderer's grid): for each case `((deposit, fill, erosion depth, present), (fill, erosion depth of tile_channels))` in metres.
 pub fn probe_atlas_read(ctx: &GpuContext, texels: &[u8], size: (u32, u32), cases: &[AtlasCase]) -> Vec<([f32; 4], [f32; 2])> {
+    probe_atlas_entry(ctx, "probe_atlas", texels, size, cases)
+}
+
+/// The same over the atlas read of S-GroundTex-2 E4 as merged (`atlas_cells_e4`, frozen in the probe module): the reference of the one-read form's bit-equality oracle (REND-079).
+pub fn probe_atlas_read_e4(ctx: &GpuContext, texels: &[u8], size: (u32, u32), cases: &[AtlasCase]) -> Vec<([f32; 4], [f32; 2])> {
+    probe_atlas_entry(ctx, "probe_atlas_e4", texels, size, cases)
+}
+
+fn probe_atlas_entry(ctx: &GpuContext, entry: &str, texels: &[u8], size: (u32, u32), cases: &[AtlasCase]) -> Vec<([f32; 4], [f32; 2])> {
     let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
     let mut refs: Vec<u32> = Vec::with_capacity(cases.len() * 4);
     for c in cases {
@@ -329,10 +369,7 @@ pub fn probe_atlas_read(ctx: &GpuContext, texels: &[u8], size: (u32, u32), cases
     let block = vec![0u32; (SLOT_TEXEL_OFFSET / 4) as usize];
     let globals = vec![0u8; GLOBALS_BYTES as usize];
     let extra = Extra { refs, atlas: Some((texels.to_vec(), size.0, size.1)) };
-    run_with(ctx, 32, "probe_atlas", &globals, &block, &records, cases.len(), &extra)
-        .into_iter()
-        .map(|r| (r[0], [r[1][0], r[1][1]]))
-        .collect()
+    run_with(ctx, 32, entry, &globals, &block, &records, cases.len(), &extra).into_iter().map(|r| (r[0], [r[1][0], r[1][1]])).collect()
 }
 
 /// One call of the shader's `gd_octave` (REND-076): the integer cell of the tile origin at 1/32 m, its fraction in cells, the tile-local offset in metres, the plane weights, the footprint in metres, the octave's shift and salt.

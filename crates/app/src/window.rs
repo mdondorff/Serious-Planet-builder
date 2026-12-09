@@ -449,7 +449,7 @@ struct Running {
     /// The river coverage cache of the run (REND-064): built from the world's river source on the first lit frame, filled by prefetch jobs of the terrain share.
     river_cov: Option<crate::rivers::RiverCoverage>,
     /// The fine-channel atlas's slots (STRM-090) with the readers they were built from: dropped with them when the world changes.
-    atlas_slots: Option<(Arc<crate::multiregion::MultiChannels>, planet_cache::channel_atlas::AtlasSlots)>,
+    atlas_slots: Option<crate::atlasplan::RunAtlas>,
     /// The nodes of the last lit frame whose river coverage was not built yet (they drew no river).
     river_not_ready: u32,
     /// The scale references in the world (VIEW-050) and whether they are dropped.
@@ -1353,42 +1353,13 @@ impl App<'_> {
                 }
                 // The fine-channel atlas (STRM-090): the nodes whose edge spans 12 to 48 cells of the plane read the plane's own cells; the nearest nodes are built first.
                 if let Some(readers) = self.world.channel_readers() {
-                    if st.atlas_slots.as_ref().is_some_and(|(r, _)| !Arc::ptr_eq(r, readers)) {
+                    if st.atlas_slots.as_ref().is_some_and(|a| !a.serves(readers)) {
                         st.atlas_slots = None;
                     }
-                    let (_, slots) = st
-                        .atlas_slots
-                        .get_or_insert_with(|| (readers.clone(), planet_cache::channel_atlas::AtlasSlots::new(planet_render::ATLAS_SLOTS)));
-                    let mut nodes: Vec<(u32, planet_core::TileId, f32)> = plan
-                        .nodes
-                        .iter()
-                        .enumerate()
-                        .map(|(i, d)| {
-                            let o = d.camera_relative_origin;
-                            (i as u32, d.tile, o[0] * o[0] + o[1] * o[1] + o[2] * o[2])
-                        })
-                        .collect();
-                    nodes.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
-                    let asked: Vec<(u32, planet_core::TileId)> = nodes.into_iter().map(|(i, t, _)| (i, t)).collect();
-                    // A read that fails (a tile the store cannot give) leaves this frame's nodes on the blocks; it does not abort the frame.
-                    let (entries, dropped) = slots.plan(&readers.readers(), &asked)?;
-                    if let Some(e) = slots.take_error() {
-                        eprintln!("fine-channel atlas: {e}; the nodes of those tiles read the blocks");
-                    }
-                    if !entries.is_empty() || dropped > 0 {
-                        plan.channel_atlas = Some(planet_frame::channel_atlas::ChannelAtlasPlan {
-                            nodes: entries
-                                .into_iter()
-                                .map(|e| planet_frame::channel_atlas::AtlasNode {
-                                    node: e.node,
-                                    slot: e.slot,
-                                    word: e.word,
-                                    texels: e.texels,
-                                })
-                                .collect(),
-                            dropped,
-                        });
-                    }
+                    // The slot images are built as `Prefetch` jobs of the terrain share, off the frame thread (CON-22): a node reads its blocks until its image is ready.
+                    let share = st.rig.terrain.clone();
+                    let atlas = st.atlas_slots.get_or_insert_with(|| crate::atlasplan::RunAtlas::new(readers.clone(), None, Some(share)));
+                    atlas.plan(&mut plan)?;
                 }
                 Some(plan)
             } else {
@@ -2313,6 +2284,15 @@ fn smoke_summary(st: &Running) -> String {
     }
     if st.look_reloads.refused > 0 {
         looks += &format!("\n  look refusals: {}", st.look_reloads.refused);
+    }
+    // The fine-channel atlas's plans on the frame thread (CON-22, STRM-090): with `--channels on` only.
+    if let Some(a) = st.atlas_slots.as_ref() {
+        if let Some((n, median, p99, max)) = a.time_summary() {
+            looks += &format!(
+                "\n  atlas plans: {n}, median {median:.3} ms, p99 {p99:.3} ms, largest {max:.3} ms on the frame thread; {} slots written, up to {} atlas nodes and {} waiting for their image in a frame",
+                a.built_total, a.nodes_max, a.pending_max
+            );
+        }
     }
     let globe = format!(
         "

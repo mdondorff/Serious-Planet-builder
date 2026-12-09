@@ -200,12 +200,24 @@ impl AtlasSlots {
     }
 
     /// The atlas plan of a frame over `nodes` (index, tile), nearest first: an entry for each node that reads the atlas and has a slot, and the number of such nodes that got none because every slot is in use by the frame's
-    /// own nodes. A new tile is built (at most `builds_per_frame` a frame; the others wait) from `readers`; a tile whose cells hold no value has no entry and is not asked again.
+    /// own nodes. A new tile is built in the call (at most `builds_per_frame` a frame; the others wait) from `readers`; a tile whose cells hold no value has no entry and is not asked again.
     pub fn plan(&mut self, readers: &[&CommitChannels], nodes: &[(u32, planet_core::TileId)]) -> Result<(Vec<AtlasEntry>, u32), String> {
         let Some(first) = readers.first() else { return Ok((Vec::new(), 0)) };
-        self.frame += 1;
         let plane_cells = first.plane_cells(Plane::Deposit);
-        let (mut entries, mut dropped, mut built) = (Vec::new(), 0u32, 0usize);
+        let planned = self.plan_with(plane_cells, nodes, |tile, n, mip| slot_of(readers, tile, n, mip).map(Built::Image))?;
+        Ok((planned.entries, planned.dropped))
+    }
+
+    /// [`AtlasSlots::plan`] with the slot images given by `build` (the caller's source: built in the call, or by jobs off the frame path that answer [`Built::Pending`] until the image is ready). `build` is asked only
+    /// for a node that would get a slot (a free slot, or one of a tile this frame does not draw); a pending node keeps no slot and reads the blocks until its image is ready.
+    pub fn plan_with(
+        &mut self,
+        plane_cells: usize,
+        nodes: &[(u32, planet_core::TileId)],
+        mut build: impl FnMut(planet_core::TileId, usize, bool) -> Result<Built, String>,
+    ) -> Result<AtlasPlanned, String> {
+        self.frame += 1;
+        let (mut entries, mut dropped, mut built, mut pending) = (Vec::new(), 0u32, 0usize, 0u32);
         // The nodes that already have a slot keep it, and are marked used before any slot is taken from the others.
         let wanted: Vec<(u32, planet_core::TileId, usize)> = nodes
             .iter()
@@ -217,6 +229,17 @@ impl AtlasSlots {
                 s.1 = self.frame;
             }
         }
+        // The frame's room, counted once: the free slots and those of tiles this frame does not draw. A build that gives an image takes one, and so does a pending one (it is reserved for the image), so a frame asks for
+        // no more images than it can place.
+        let mut room = self.free.len() + self.slots.values().filter(|v| v.1 < self.frame).count();
+        let victim = |slots: &std::collections::HashMap<planet_core::TileId, (u32, u64)>, frame: u64| {
+            // The least recently drawn slot of a tile this frame does not draw.
+            slots
+                .iter()
+                .filter(|(_, v)| v.1 < frame)
+                .min_by_key(|(t, v)| (v.1, t.face().0, t.level(), t.x(), t.y()))
+                .map(|(t, v)| (*t, v.0))
+        };
         for (node, tile, n) in wanted {
             if let Some(&(slot, _)) = self.slots.get(&tile) {
                 entries.push(AtlasEntry { node, slot, word: slot_word(slot, n, has_mip(n, tile.level())), texels: None });
@@ -225,51 +248,63 @@ impl AtlasSlots {
             if built >= self.builds_per_frame {
                 continue;
             }
-            // A slot first, then the build: a node that cannot get a slot is not built (the atlas full of this frame's own nodes costs no reads).
-            let slot = match self.free.pop() {
-                Some(s) => s,
-                None => {
-                    // The least recently drawn slot of a tile this frame does not draw.
-                    let victim = self
-                        .slots
-                        .iter()
-                        .filter(|(_, v)| v.1 < self.frame)
-                        .min_by_key(|(t, v)| (v.1, t.face().0, t.level(), t.x(), t.y()))
-                        .map(|(t, v)| (*t, v.0));
-                    match victim {
-                        Some((t, s)) => {
-                            self.slots.remove(&t);
-                            s
-                        }
-                        None => {
-                            dropped += 1;
-                            continue;
-                        }
-                    }
-                }
-            };
+            // Room first, then the build: a node that cannot get a slot is not built (the atlas full of this frame's own nodes costs no reads).
+            if room == 0 {
+                dropped += 1;
+                continue;
+            }
             let mip = has_mip(n, tile.level());
-            let slot_image = match slot_of(readers, tile, n, mip) {
-                Ok(Some(image)) => image,
-                Ok(None) => {
-                    // No value in its cells: the node reads the blocks, and the slot goes back.
+            let slot_image = match build(tile, n, mip) {
+                Ok(Built::Image(Some(image))) => image,
+                Ok(Built::Image(None)) => {
+                    // No value in its cells: the node reads the blocks.
                     self.empty.insert(tile);
-                    self.free.push(slot);
+                    continue;
+                }
+                Ok(Built::Pending) => {
+                    // Built off the frame path: the node reads the blocks until its image is ready; its room is reserved for this frame.
+                    pending += 1;
+                    room -= 1;
                     continue;
                 }
                 Err(e) => {
                     // A tile the store cannot give is skipped (its node reads the blocks) and asked again next frame; the tiles built before it in this call keep their slots and their texels are in this call's entries, so
                     // no slot is registered that the renderer never received. The first error of the call is kept for the caller ([`AtlasSlots::take_error`]).
-                    self.free.push(slot);
                     self.error.get_or_insert(e);
                     continue;
                 }
             };
+            let slot = match self.free.pop() {
+                Some(s) => s,
+                None => {
+                    // The room counts no more than the free and undrawn slots, so one is left.
+                    let (t, s) = victim(&self.slots, self.frame).expect("room was counted before the build");
+                    self.slots.remove(&t);
+                    s
+                }
+            };
+            room -= 1;
             built += 1;
             self.slots.insert(tile, (slot, self.frame));
             entries.push(AtlasEntry { node, slot, word: slot_word(slot, n, mip), texels: Some(slot_image.to_bytes()) });
         }
         debug_assert!(self.slots.len() as u32 <= self.capacity);
-        Ok((entries, dropped))
+        Ok(AtlasPlanned { entries, dropped, pending })
     }
+}
+
+/// What a frame's build source gives for a tile ([`AtlasSlots::plan_with`]).
+pub enum Built {
+    /// The slot image, or `None` when the tile's cells hold no value.
+    Image(Option<AtlasSlot>),
+    /// Being built off the frame path: asked again next frame.
+    Pending,
+}
+
+/// A frame's atlas plan ([`AtlasSlots::plan_with`]): the entries, the nodes that got no slot because every slot is in use by the frame's own nodes, and the nodes whose image is not built yet.
+#[derive(Debug, Default)]
+pub struct AtlasPlanned {
+    pub entries: Vec<AtlasEntry>,
+    pub dropped: u32,
+    pub pending: u32,
 }
