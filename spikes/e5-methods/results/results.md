@@ -63,12 +63,12 @@ Status: open (2026-12-09 night: the twins rerun after the reorientation and the 
 
 ## Findings that changed the methods (dated in the header)
 - The reorientation (R) is most of REND-087: rock's drift at 30 deg fell from +15.3 % to +4.4 % (M1) and from +11.6 % to +3.5 % (M2), scree's from +5.0 % to +0.5 %; the slope-0 and slope-30 runs were identical before it (the tell). A weaker normal strength (0.5, 0.25, the shader's rule) now drifts more (rock +4 to +6 %): not a lever.
-- The mixed rock/grass drift of -7 to -9 % was mostly the metric's: it renormalised the blended normal, the shader does not. Length-preserving, the mix drifts -3.6 % with the break-up and +0.7 to +1.1 % without: the break-up's footprint fade costs about 4.5 points (a mean-keeping fade is not built).
+- The mixed rock/grass drift of -7 to -9 % was mostly the metric's: it renormalised the blended normal, the shader does not. Length-preserving, the mix drifted -3.6 % with the break-up and +0.7 to +1.1 % without on the 64 m patch; the gap was that patch's own mean of the 24 m octave (the break-up at 2 m: mean -0.0104 on 64 m, half its rms; -0.0002 on 1 km), not the fade (#232, `raw/e5-fade.txt`).
 - M2's swirl is the set's, not the lattice's: Grass004's dark streaks (about one per period) repeat under any lattice. Without the cell turns (`PLANET_SPIKE_E5_TURN=0`, `_ROT=0`) they read as rows; cells of 2 or 4 periods (`PLANET_SPIKE_E5_CELLS`) as larger arcs or rows; the flattening (F) removes them (`target/review/e5/swirl-3.jpg`). REND-082's autocorrelation never saw it.
 - The library's 1K normal maps are shortened (median length 0.68 to 0.96): the validator renormalises nothing now and refuses only a map that points down.
 - The cube-edge seam: without the cross-fade 95 to 99 % of the pairs at the edge jump over 2/255; with it the edge is at the interior floor.
 - The drift is the normal maps', not the albedo's (albedo alone: at most 1.8 %). Normalised shading drifts -1 to -11 % (far brighter than near: the mips' averaged normals renormalised flat); length-preserving shading with the source lengths drifts +2 to +15 % (near brighter: the cosine's clamp at a 30-degree sun gives the tilted texels more than their linear mean). No linear prefilter keeps a clamped cosine's mean; the remaining levers are a weaker normal strength or a footprint fade of the normal (not run).
-- The break-up's fade moves the mixed rock/grass mean by -7 to -9 %: fading a zero-mean noise inside a non-linear weight shifts the mean weight; a mean-keeping fade needs the weight curve's convolution with the noise (not built).
+- The break-up's fade and Jensen's gap (#232, sonnet-explorer, 2026-12-09): a mean-keeping fade (the faded variance returned as the weights' expectation, a three-point Gauss-Hermite rule) changes the mixed drift by at most 0.04 points on either patch (64 m: -3.70 against -3.66 % for M1, -4.01 both for M2; 1 km: equal): the weight curve is near linear over the noise's range, so the shader keeps its fade to zero (`raw/e5-fade.txt`, `ground_reqs e5-fade`).
 - A two-plane mix lost about 1/sqrt 2 of the contrast on 45-degree flanks; the planes now blend with the variance-preserving rule.
 
 ## What the first sheet shows (`images/e5-sheet-draft-1.jpg`; RTX, the bench, rock lowered to 18-28 deg of slope in all three columns so the bench shows rock at all)
@@ -92,7 +92,7 @@ Status: open (2026-12-09 night: the twins rerun after the reorientation and the 
 
 ## Open (before the owner's look on 2026-12-16)
 1. Done 2026-12-09: M2's swirl (the flattening, above) and the second sheet.
-2. Done: the normal strength (not a lever). Open: rock's +3.5 to +4.4 % (the source lengths; a per-set length normalisation of the far field is the next lever) and the mean-keeping break-up fade.
+2. Done: the normal strength (not a lever). Open: rock's +3.5 to +4.4 % (the source lengths; a per-set length normalisation of the far field is the next lever). Done (#232): the break-up fade (not a lever: the patch, above).
 3. Done: E5-O5 (sonnet-explorer, `spike/e5-oracle` 19d1ef8c2, `raw/o5.txt` there) passes on c25c17967 (after (R), (F), (C)): 0 judged cases over the bound on both adapters; judged maxima (albedo /255, normal):
 
    | adapter | low | flat | edge |
