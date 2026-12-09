@@ -16,9 +16,9 @@ use std::collections::HashMap;
 /// Grid line spacings of the relief view (metres): 1 cm to 1,000 km, one decade apart.
 pub const GRID_SPACINGS_M: [f64; 9] = [0.01, 0.1, 1.0, 10.0, 100.0, 1.0e3, 1.0e4, 1.0e5, 1.0e6];
 
-/// Bytes of one node record (origin, colour, morph interval, one grid phase per decade) in the storage buffer the shader
-/// indexes with the instance index.
-pub(crate) const NODE_BYTES: u64 = 48 + 16 * GRID_SPACINGS_M.len() as u64 + 16;
+/// Bytes of one node record (origin, colour, morph interval, one grid phase per decade, up, the surface material's break-up anchor) in the storage buffer
+/// the shader indexes with the instance index.
+pub(crate) const NODE_BYTES: u64 = 48 + 16 * GRID_SPACINGS_M.len() as u64 + 16 + 16;
 const _: () = assert!(NODE_BYTES == planet_frame::draw::NODE_RECORD_BYTES, "the frame crate counts the same record size");
 
 /// The relief grid's anchors for a tile origin (planet-fixed, f64): for each decade the fractional part of
@@ -122,6 +122,9 @@ struct Node {
     // The unit up vector of the tile origin (planet-fixed axes) and the inverse of the origin's distance from the planet centre:
     // up at a point `local` metres from the origin is normalize(xyz + local * w), formed from tile-local numbers only (CON-11).
     up: vec4<f32>,
+    // The surface material's break-up anchor (REND-080, GEN-222): xyz the fraction of `32 R d0` in cells (its integer cells, as i32 bits, are the fourth lanes of
+    // phase[6..8]), w `rho = R / |origin|`; decided in f64 on the CPU from the plan's body radius, zeros without the plan's material part.
+    mat: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -989,19 +992,34 @@ pub(crate) fn node_record_bytes(plan: &TerrainPlan) -> Vec<u8> {
         // The cell range is +-6.7e7 m (2^31 cells of 1/32 m); beyond it the cell saturates (a body that large needs a wider cell).
         let cell = scaled.map(|v| v.floor().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32);
         let frac = scaled.map(|v| (v - v.floor()).min(0.999_999) as f32);
+        let o = d.origin.0;
+        let len = (o.x * o.x + o.y * o.y + o.z * o.z).sqrt();
+        // The surface material's break-up anchor (REND-080): the cells of `32 R d0` on the reference sphere (GEN-222's cells) and their fraction, and
+        // `rho = R / |origin|`, from the plan's body radius; zeros without the material part.
+        let (mcell, mfrac, rho) = match &plan.surface_material {
+            Some(m) => {
+                let q = [o.x, o.y, o.z].map(|v| v / len * m.radius_m * 32.0);
+                (
+                    q.map(|v| v.floor().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32),
+                    q.map(|v| (v - v.floor()) as f32),
+                    (m.radius_m / len) as f32,
+                )
+            }
+            None => ([0; 3], [0.0; 3], 0.0),
+        };
         for (k, p) in grid_phases([d.origin.0.x, d.origin.0.y, d.origin.0.z]).into_iter().enumerate() {
             let lane = match k {
                 0..=2 => f32::from_bits(cell[k] as u32),
                 3..=5 => frac[k - 3],
+                6..=8 => f32::from_bits(mcell[k - 6] as u32),
                 _ => 0.0,
             };
             floats.extend([p[0], p[1], p[2], lane]);
         }
         // The unit up vector of the tile origin and the inverse of its distance from the planet centre (decided in f64, rounded
         // once): the shader forms up at a fragment as normalize(up + local * inv_r), which is tile-local arithmetic (CON-11).
-        let o = d.origin.0;
-        let len = (o.x * o.x + o.y * o.y + o.z * o.z).sqrt();
         floats.extend([(o.x / len) as f32, (o.y / len) as f32, (o.z / len) as f32, (1.0 / len) as f32]);
+        floats.extend([mfrac[0], mfrac[1], mfrac[2], rho]);
         let b = f32_bytes(&floats);
         nodes[i * NODE_BYTES as usize..(i + 1) * NODE_BYTES as usize].copy_from_slice(&b);
     }
@@ -1341,6 +1359,9 @@ pub struct TerrainRenderer {
     /// The fine-channel atlas (binding 7 of every ring set's group 0, STRM-090) and its view: the slots the plans wrote; a node's slot word is in its tile reference.
     atlas: wgpu::Texture,
     atlas_view: wgpu::TextureView,
+    /// The surface material table (binding 10 of every ring set's group 0, REND-080) and the bytes last written to it (written when a plan's differ).
+    material: wgpu::Buffer,
+    material_bytes: Vec<u8>,
     /// The shadow pass (REND-050), once enabled, and the frame's data for it (set by the app).
     shadow: Option<crate::shadow_path::ShadowPath>,
     shadow_frame: Option<crate::shadow_path::ShadowFrame>,
@@ -1667,6 +1688,17 @@ impl TerrainRenderer {
                     },
                     count: None,
                 },
+                // The surface material table (REND-080): a uniform the fragment stage reads (no new storage buffer).
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let compact_gpu = Self::make_compact(ctx, &bgl, format, cells, &pool);
@@ -1684,7 +1716,14 @@ impl TerrainRenderer {
             view_formats: &[],
         });
         let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
-        let ring = Self::make_ring(device, &bgl, node_capacity, &compact_gpu, cells, &atlas_view);
+        // The surface material table (REND-080), one uniform for the ring like the atlas; zeros (no table, the function off) until a plan carries one.
+        let material = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("surface-material"),
+            size: crate::material::MATERIAL_TABLE_BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ring = Self::make_ring(device, &bgl, node_capacity, &compact_gpu, cells, &atlas_view, &material);
         let index_data = grid_indices(cells);
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain-indices"),
@@ -1721,6 +1760,8 @@ impl TerrainRenderer {
             ring,
             atlas,
             atlas_view,
+            material,
+            material_bytes: Vec::new(),
             shadow: None,
             shadow_frame: None,
             shadow_unresident: Vec::new(),
@@ -1846,6 +1887,7 @@ impl TerrainRenderer {
         buffers: [&wgpu::Buffer; 4],
         river: (&wgpu::Buffer, &wgpu::TextureView, &wgpu::Sampler),
         atlas_view: &wgpu::TextureView,
+        material: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         let [globals, nodes, water_nodes, water_globals] = buffers;
         let (river_layers, river_view, river_sampler) = river;
@@ -1861,6 +1903,7 @@ impl TerrainRenderer {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(river_view) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(river_sampler) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(atlas_view) },
+                wgpu::BindGroupEntry { binding: 10, resource: material.as_entire_binding() },
             ],
         })
     }
@@ -1873,6 +1916,7 @@ impl TerrainRenderer {
         compact: &CompactGpu,
         cells: u32,
         atlas_view: &wgpu::TextureView,
+        material: &wgpu::Buffer,
     ) -> Vec<FrameSet> {
         let river_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("river-sampler"),
@@ -1930,6 +1974,7 @@ impl TerrainRenderer {
                     [&globals, &nodes, &water_nodes, &water_globals],
                     (&river_layers, &river_view, &river_sampler),
                     atlas_view,
+                    material,
                 );
                 let refs = buffer("tile-refs", REF_BYTES * capacity as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
                 let frame_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -2238,7 +2283,7 @@ impl TerrainRenderer {
         let warm_nodes = WARM_NODES.min(self.max_nodes);
         if warm_nodes > self.node_capacity {
             self.node_capacity = warm_nodes;
-            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells, &self.atlas_view);
+            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells, &self.atlas_view, &self.material);
             self.init.ring_builds += 1;
         }
         self.compact.block(device, 0, &mut self.init);
@@ -2824,7 +2869,7 @@ impl TerrainRenderer {
         if plan.nodes.len() > self.node_capacity {
             self.node_capacity = plan.nodes.len().next_power_of_two().min(self.max_nodes);
             // Frames in flight keep the buffers they use alive; the new ring serves the frames from here on.
-            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells, &self.atlas_view);
+            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells, &self.atlas_view, &self.material);
             self.init.ring_builds += 1;
             self.used.ring = 0;
         }
@@ -2959,6 +3004,20 @@ impl TerrainRenderer {
             }
             None => {}
         }
+        // The surface material table (REND-080): the plan's bytes when they differ from what the uniform holds; a plan without the part leaves zeros (no table,
+        // the function off), so the frame is what it was before the function existed.
+        let material_bytes: &[u8] = plan.surface_material.as_ref().map_or(&[][..], |m| m.table.as_slice());
+        if material_bytes != self.material_bytes.as_slice() {
+            let zeros;
+            let write: &[u8] = if material_bytes.is_empty() {
+                zeros = vec![0u8; crate::material::MATERIAL_TABLE_BYTES];
+                &zeros
+            } else {
+                material_bytes
+            };
+            ctx.queue.write_buffer(&self.material, 0, write);
+            self.material_bytes = material_bytes.to_vec();
+        }
         // The fine-channel atlas (STRM-090): the plan's slots that are written this frame go into the texture, and each node's slot word goes into lane y of its tile reference (0: the node reads the blocks).
         let mut atlas_words = vec![0u32; plan.nodes.len().max(1)];
         if let Some(a) = &plan.channel_atlas {
@@ -2988,13 +3047,15 @@ impl TerrainRenderer {
         // The argument records come from the plan and the slots alone (CON-03: the GPU culls and decides nothing).
         let block_of = |r: &Resident| buffer_of(r.slot, self.pool.block_slots);
         {
-            // One tile reference per node (the first word of its slot in its block, its atlas slot word and the slot index); unused entries stay zero.
+            // One tile reference per node (the first word of its slot in its block, its atlas slot word, the slot index and its surface material word: the rule
+            // word and the water bit, REND-080); unused entries stay zero.
             let slot_words = (planet_generators::compact::slot_bytes(self.cells) / 4) as u32;
             let mut bytes = vec![0u8; REF_BYTES as usize * plan.nodes.len().max(1)];
             for (i, d) in plan.nodes.iter().enumerate() {
                 let r = &self.tiles[&d.tile];
                 let local = r.slot.index % self.pool.block_slots;
-                let words = [local * slot_words, atlas_words[i], r.slot.index, 0u32];
+                let material_word = plan.surface_material.as_ref().and_then(|m| m.node_words.get(i).copied()).unwrap_or(0);
+                let words = [local * slot_words, atlas_words[i], r.slot.index, material_word];
                 for (k, v) in words.iter().enumerate() {
                     bytes[i * REF_BYTES as usize + 4 * k..i * REF_BYTES as usize + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
                 }
