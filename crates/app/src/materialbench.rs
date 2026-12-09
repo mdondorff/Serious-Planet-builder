@@ -499,6 +499,12 @@ fn bench(
             l.view = pose.view.unwrap_or(l.view);
         }
         setup.attach_material(&world, &mut lit)?;
+        if let Some(m) = &lit.surface_material {
+            // The surface material part (REND-080): its water nodes past the uniform's level slots draw no liquid.
+            let wet = m.node_words.iter().filter(|w| **w & planet_frame::surface_material::NODE_WATER_BIT != 0).count();
+            writeln!(out, "{}: surface material part: {wet} water nodes, {} past the level slots", pose.name, setup.material.dropped)
+                .map_err(err)?;
+        }
         match march.as_mut() {
             Some(m) => {
                 let sun64 = Vec3::new(f64::from(sun[0]), f64::from(sun[1]), f64::from(sun[2]));

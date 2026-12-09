@@ -1,6 +1,7 @@
 //! The surface material table of a frame's lit plan (REND-080): the body's table (WDEF-021) and each material's appearance (LOOK-015), packed on the CPU
 //! for the shader's uniform, and the per-node surface-type rule word. The renderer uploads the bytes and decides nothing (CON-03).
 
+pub use planet_generators::surface_material::MAX_BREAKUP_RADIUS_M;
 pub use planet_world_def::surface_material::SurfaceMaterialTable;
 use planet_world_def::surface_material::{Entry, DRIVER_CHANNELS, MAX_MATERIALS};
 
@@ -152,7 +153,7 @@ pub fn pack_table(table: &SurfaceMaterialTable, appearance: &[[f32; 4]], on: boo
 
 /// The break-up anchor of a node (REND-080, GEN-222): the cells `floor(32 R d0)` of each axis as i32 and their fractions, `d0` the direction of the node's
 /// origin (planet-fixed, f64), and `rho = R / |origin|`; decided in f64 and rounded once. The shader forms a fragment's cells from them and a tile-local offset
-/// (CON-11). A cell beyond the i32 range saturates (a body beyond GEN-222's range is refused before).
+/// (CON-11). A cell beyond the i32 range saturates (a body beyond GEN-222's range is refused by [`build_part`] and by the renderer's check of the part).
 pub fn material_anchor(origin: [f64; 3], radius_m: f64) -> ([i32; 3], [f32; 3], f32) {
     let len = libm::sqrt(origin[0] * origin[0] + origin[1] * origin[1] + origin[2] * origin[2]);
     let q = origin.map(|v| v / len * radius_m * 32.0);
@@ -183,8 +184,13 @@ pub fn build_part(
     if surface_types.len() != levels.len() {
         return Err(format!("{} surface types for {} water levels", surface_types.len(), levels.len()));
     }
-    if !(radius_m.is_finite() && radius_m > 0.0) {
-        return Err(format!("the body radius {radius_m} m is not a positive length"));
+    if !(radius_m.is_finite() && radius_m > 0.0 && radius_m <= MAX_BREAKUP_RADIUS_M) {
+        return Err(format!(
+            "the body radius {radius_m} m is not a positive length up to the break-up's range of {MAX_BREAKUP_RADIUS_M} m (GEN-222)"
+        ));
+    }
+    if let Some(w) = levels.iter().flatten().find(|w| !w.is_finite()) {
+        return Err(format!("a water level of {w} m is not a finite height"));
     }
     let (mut bytes, rule_slots) = pack_table(table, appearance, on)?;
     let mut slots: Vec<u32> = Vec::new();
@@ -193,6 +199,8 @@ pub fn build_part(
     for (t, w) in surface_types.iter().zip(levels) {
         let mut word = rule_word(&rule_slots, *t);
         if let Some(w) = w {
+            // -0 and +0 are one level (one slot).
+            let w = *w + 0.0;
             let k = match slots.iter().position(|b| *b == w.to_bits()) {
                 Some(k) => Some(k),
                 None if slots.len() < GPU_LEVELS => {

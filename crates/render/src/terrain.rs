@@ -2877,10 +2877,11 @@ impl TerrainRenderer {
                     plan.nodes.len()
                 )));
             }
-            if !(m.radius_m.is_finite() && m.radius_m > 0.0) {
+            if !(m.radius_m.is_finite() && m.radius_m > 0.0 && m.radius_m <= planet_frame::surface_material::MAX_BREAKUP_RADIUS_M) {
                 return Err(ExecError::BadMaterialPlan(format!(
-                    "the surface material part's body radius {} m is not a positive length",
-                    m.radius_m
+                    "the surface material part's body radius {} m is not a positive length up to the break-up's range of {} m (GEN-222)",
+                    m.radius_m,
+                    planet_frame::surface_material::MAX_BREAKUP_RADIUS_M
                 )));
             }
         }

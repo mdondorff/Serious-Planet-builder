@@ -82,6 +82,10 @@ fn a_node_word_holds_its_rule_and_a_water_node_its_level_slot_and_levels_past_th
     assert_eq!(p.node_words[256], 0, "past the room: no water bit, never another node's level");
     assert!(build_part(&t, &app, true, 6.371e6, &[None], &[]).is_err(), "one level per node");
     assert!(build_part(&t, &app, true, f64::NAN, &[None], &[None]).is_err());
+    assert!(build_part(&t, &app, true, 7.0e7, &[None], &[None]).unwrap_err().contains("GEN-222"), "a body beyond the break-up's cells");
+    assert!(build_part(&t, &app, true, 6.371e6, &[None], &[Some(f32::NAN)]).unwrap_err().contains("finite"));
+    let (p, _) = build_part(&t, &app, true, 6.371e6, &[None, None], &[Some(-0.0), Some(0.0)]).unwrap();
+    assert_eq!(p.node_words, vec![NODE_WATER_BIT; 2], "-0 and +0 share a slot");
 }
 
 // spec: REND-080, GEN-222, TEST-226

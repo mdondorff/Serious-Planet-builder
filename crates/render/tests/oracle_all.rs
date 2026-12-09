@@ -14,6 +14,8 @@ mod oracle_lit;
 mod oracle_lit_shading;
 #[path = "oracle_material.rs"]
 mod oracle_material;
+#[path = "oracle_material_node.rs"]
+mod oracle_material_node;
 #[path = "oracle_morph.rs"]
 mod oracle_morph;
 #[path = "oracle_shader_validation.rs"]

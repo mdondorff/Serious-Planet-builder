@@ -155,6 +155,25 @@ fn probe_surface_weights(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 @compute @workgroup_size(1)
+fn probe_material_node(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a.xyz the offset from the node's origin, a.w the fragment's height, b.xyz the fragment's up; the node and its tile reference are the record's own
+    let p = w_probes[id.x];
+    let word = tile_refs[id.x].w;
+    results[id.x * 2u] = vec4<f32>(material_offset(id.x, p.a.xyz), material_breakup(id.x, p.a.xyz, p.b.xyz));
+    results[id.x * 2u + 1u] = vec4<f32>(material_liquid(word, p.a.w), f32(material_rule(word)), 0.0, 0.0);
+}
+
+@compute @workgroup_size(1)
+fn probe_material_shade(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a, b and c.xyz the driver vector, d.x the rule word; back: the mean albedo and roughness, the three largest weights and the dominant slot
+    let p = w_probes[id.x];
+    let v = array<f32, 11>(p.a.x, p.a.y, p.a.z, p.a.w, p.b.x, p.b.y, p.b.z, p.b.w, p.c.x, p.c.y, p.c.z);
+    let ms = material_shade(v, u32(p.d.x));
+    results[id.x * 2u] = vec4<f32>(ms.albedo, ms.rough);
+    results[id.x * 2u + 1u] = vec4<f32>(ms.top, f32(ms.dominant));
+}
+
+@compute @workgroup_size(1)
 fn probe_drivers(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = w_probes[id.x];
     let cells = atlas_cells(probe_in(p.a.xy));
@@ -183,6 +202,8 @@ struct Extra {
     atlas: Option<(Vec<u8>, u32, u32)>,
     /// The surface material table's uniform (REND-080, `material::pack_table`); zeros when absent.
     material: Option<Vec<u8>>,
+    /// The node records (`terrain::node_record_bytes`), one per probe record for the probes that read their node; one zero record when absent.
+    nodes: Option<Vec<u8>>,
 }
 
 /// [`run`] with the product module built for tiles of `cells` cells and the extras.
@@ -242,6 +263,7 @@ fn run_with(
                     multisampled: false,
                 },
             ),
+            entry_layout(1, storage(true)),
             entry_layout(8, storage(true)),
             entry_layout(9, storage(false)),
             entry_layout(
@@ -293,11 +315,14 @@ fn run_with(
     let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
     let material_bytes = extra.material.clone().unwrap_or_else(|| vec![0u8; crate::material::MATERIAL_TABLE_BYTES]);
     let material_buffer = init("ground-probe-material", &material_bytes, wgpu::BufferUsages::UNIFORM);
+    let node_bytes = extra.nodes.clone().unwrap_or_else(|| vec![0u8; crate::terrain::NODE_BYTES as usize]);
+    let nodes_buffer = init("ground-probe-nodes", &node_bytes, wgpu::BufferUsages::STORAGE);
     let bind0 = bind(
         "ground-probe-0",
         &bgl0,
         &[
             wgpu::BindGroupEntry { binding: 0, resource: globals_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: nodes_buffer.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&atlas_view) },
             wgpu::BindGroupEntry { binding: 8, resource: probes.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 9, resource: results.as_entire_binding() },
@@ -575,6 +600,92 @@ pub fn probe_material_weights(
         .map(|c| {
             let w: Vec<f32> = c.iter().flat_map(|r| r[0].iter().chain(r[1].iter()).copied().collect::<Vec<f32>>()).collect();
             table.materials.iter().enumerate().map(|(m, (id, _))| (*id, w[m])).collect()
+        })
+        .collect())
+}
+
+/// One fragment of a node for [`probe_material_node`]: its offset `l` from the node's origin (m), its height above the datum and its up direction (as the
+/// fragment forms it).
+#[derive(Clone, Copy, Debug)]
+pub struct MaterialNodeCase {
+    pub l: [f32; 3],
+    pub height: f32,
+    pub up: [f32; 3],
+}
+
+/// What the shader makes of a node's record and word at one fragment (REND-080): the break-up's offset in cells from the anchor's fraction, the break-up,
+/// the liquid depth and the rule word.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialNodeOut {
+    pub offset: [f32; 3],
+    pub breakup: f32,
+    pub liquid: f32,
+    pub rule: u32,
+}
+
+/// Evaluate the shader's `material_offset`, `material_breakup`, `material_liquid` and `material_rule` on the real node records and words of `plan` (its
+/// surface material part; one case per node, in the plan's order), as the draw uploads them.
+pub fn probe_material_node(
+    ctx: &GpuContext,
+    plan: &planet_frame::TerrainPlan,
+    cases: &[MaterialNodeCase],
+) -> Result<Vec<MaterialNodeOut>, String> {
+    let part = plan.surface_material.as_ref().ok_or("the plan has no surface material part")?;
+    if cases.len() != plan.nodes.len() || part.node_words.len() != plan.nodes.len() {
+        return Err(format!("{} cases and {} node words for {} nodes", cases.len(), part.node_words.len(), plan.nodes.len()));
+    }
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for c in cases {
+        records.extend([c.l[0], c.l[1], c.l[2], c.height, c.up[0], c.up[1], c.up[2], 0.0]);
+        records.resize(records.len() + RECORD - 8, 0.0);
+    }
+    let refs: Vec<u32> = part.node_words.iter().flat_map(|w| [0, 0, 0, *w]).collect();
+    let extra =
+        Extra { refs, material: Some(part.table.clone()), nodes: Some(crate::terrain::node_record_bytes(plan)), ..Extra::default() };
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    let out = run_with(ctx, 32, "probe_material_node", &globals, &[0u32; 4], &records, cases.len(), &extra);
+    Ok(out
+        .iter()
+        .map(|r| MaterialNodeOut { offset: [r[0][0], r[0][1], r[0][2]], breakup: r[0][3], liquid: r[1][0], rule: r[1][1] as u32 })
+        .collect())
+}
+
+/// What the shader's `material_shade` gives for one driver vector (REND-080): the weights' mean albedo and roughness, the three largest weights in the order
+/// of their size and the dominant material's slot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialShadeOut {
+    pub albedo: [f32; 3],
+    pub rough: f32,
+    pub top: [f32; 3],
+    pub dominant: u32,
+}
+
+/// Evaluate the shader's `material_shade` over `table` with the appearances `appearance` (the table's material order) for each driver vector and rule
+/// (a surface type of WDEF-012, `None` for no region).
+pub fn probe_material_shade(
+    ctx: &GpuContext,
+    table: &planet_frame::surface_material::SurfaceMaterialTable,
+    appearance: &[[f32; 4]],
+    cases: &[([f32; 11], Option<usize>)],
+) -> Result<Vec<MaterialShadeOut>, String> {
+    let (bytes, rule_slots) = planet_frame::surface_material::pack_table(table, appearance, true)?;
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for (v, rule) in cases {
+        records.extend(v);
+        records.push(0.0);
+        records.push(planet_frame::surface_material::rule_word(&rule_slots, *rule) as f32);
+        records.resize(records.len() + RECORD - 13, 0.0);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    let extra = Extra { material: Some(bytes), ..Extra::default() };
+    let out = run_with(ctx, 32, "probe_material_shade", &globals, &[0u32; 4], &records, cases.len(), &extra);
+    Ok(out
+        .iter()
+        .map(|r| MaterialShadeOut {
+            albedo: [r[0][0], r[0][1], r[0][2]],
+            rough: r[0][3],
+            top: [r[1][0], r[1][1], r[1][2]],
+            dominant: r[1][3] as u32,
         })
         .collect())
 }
