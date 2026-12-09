@@ -569,7 +569,9 @@ impl WorldDefinition {
         let mut out: Vec<(ItemId, &str, i32, &stamp::Stamp)> = self
             .items
             .range((body, ItemId::MIN)..=(body, ItemId::MAX))
-            .filter_map(|((_, id), rec)| rec.stamp.as_ref().filter(|s| s.kind.is_region()).map(|s| (*id, rec.layer.as_str(), rec.priority, s)))
+            .filter_map(|((_, id), rec)| {
+                rec.stamp.as_ref().filter(|s| s.kind.is_region()).map(|s| (*id, rec.layer.as_str(), rec.priority, s))
+            })
             .collect();
         out.sort_by(|a, b| {
             let rank = |l: &str| LAYER_STACK.iter().position(|s| *s == l).unwrap_or(LAYER_STACK.len());
@@ -607,7 +609,9 @@ impl WorldDefinition {
                 continue;
             }
             let rec = &self.items[&(body, id)];
-            if footprint::touches(cap, rec.unit(), f64::from_bits(rec.reach_bits), radius) && region::polygon_contains_bits(s.points_bits(), d) {
+            if footprint::touches(cap, rec.unit(), f64::from_bits(rec.reach_bits), radius)
+                && region::polygon_contains_bits(s.points_bits(), d)
+            {
                 found = Some(s.params()[0] as usize);
             }
         }
@@ -679,6 +683,12 @@ impl WorldDefinition {
                 .insert(HEIGHT_FIELD_PATH.to_string(), hash_u64s(0x0068_6669, &[u64::from(HASH_VERSION), hash_u64s(3, &path_words(id))]));
         }
         set_hash(&entries)
+    }
+
+    /// The radius of `body` in metres, if its node is a finite positive number (an error names the node otherwise). Unrecorded: a reader that keys
+    /// on the radius folds it itself (the surface material query folds it through the material hash's body words and its sources).
+    pub fn body_radius(&self, body: BodyId) -> Result<f64, MissingNode> {
+        self.usable_radius(body)
     }
 
     /// The radius of a body if it is a finite positive number.

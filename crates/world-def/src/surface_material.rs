@@ -95,9 +95,17 @@ impl SurfaceMaterialTable {
                     r("slope_cos", [0.80, 0.88, PI, PI], 0.04),
                     r("precipitation_mm", [250.0, 500.0, PI, PI], 150.0),
                     r("temperature_c", [-4.0, 2.0, PI, PI], 2.0),
+                    r("liquid_depth_m", [NI, NI, 0.0, 0.25], 0.0),
                 ],
             ),
-            e(5, vec![r("slope_cos", [0.82, 0.90, PI, PI], 0.0), r("precipitation_mm", [NI, NI, 200.0, 350.0], 100.0)]),
+            e(
+                5,
+                vec![
+                    r("slope_cos", [0.82, 0.90, PI, PI], 0.0),
+                    r("precipitation_mm", [NI, NI, 200.0, 350.0], 100.0),
+                    r("liquid_depth_m", [NI, NI, 0.0, 0.25], 0.0),
+                ],
+            ),
             e(
                 6,
                 vec![
@@ -214,10 +222,18 @@ impl SurfaceMaterialTable {
                     return Some(format!("surface type `{}`: a scale of the material id {m}, not in the table", surface.name));
                 }
                 if *m == self.fallback {
-                    return Some(format!("surface type `{}`: a scale of the fallback `{}`, which has no suitability to scale", surface.name, self.name(*m).unwrap_or("?")));
+                    return Some(format!(
+                        "surface type `{}`: a scale of the fallback `{}`, which has no suitability to scale",
+                        surface.name,
+                        self.name(*m).unwrap_or("?")
+                    ));
                 }
                 if !(s.is_finite() && *s >= 0.0) {
-                    return Some(format!("surface type `{}`: the scale {s} of `{}` is not finite and at least 0", surface.name, self.name(*m).unwrap_or("?")));
+                    return Some(format!(
+                        "surface type `{}`: the scale {s} of `{}` is not finite and at least 0",
+                        surface.name,
+                        self.name(*m).unwrap_or("?")
+                    ));
                 }
             }
         }
@@ -293,7 +309,12 @@ impl SurfaceMaterialTable {
                         )
                     })
                     .collect();
-                let _ = writeln!(out, "\n[[surface_material.{body}.{kind}]]\nmaterial = \"{}\"\nresponse = [{}]", name(e.material), responses.join(", "));
+                let _ = writeln!(
+                    out,
+                    "\n[[surface_material.{body}.{kind}]]\nmaterial = \"{}\"\nresponse = [{}]",
+                    name(e.material),
+                    responses.join(", ")
+                );
             }
         }
         let mut rules: Vec<(&str, &SurfaceTypeRule)> = self.rules.iter().map(|(t, r)| (SURFACE_TYPES[*t].name, r)).collect();
@@ -323,7 +344,8 @@ impl SurfaceMaterialTable {
         let mut materials: Vec<(u16, String)> = Vec::new();
         for (k, m) in array_of_tables(t, "material").map_err(&at)?.iter().enumerate() {
             let id = m.get("id").and_then(|v| v.as_integer()).ok_or_else(|| at(format!("material {k}: `id` is not a whole number")))?;
-            let id = u16::try_from(id).ok().filter(|i| *i >= 1).ok_or_else(|| at(format!("material {k}: the id {id} is outside 1 to 65535")))?;
+            let id =
+                u16::try_from(id).ok().filter(|i| *i >= 1).ok_or_else(|| at(format!("material {k}: the id {id} is outside 1 to 65535")))?;
             let name = m.get("name").and_then(|v| v.as_str()).ok_or_else(|| at(format!("material {k}: `name` is not a string")))?;
             if let Some(extra) = m.keys().find(|k| !["id", "name"].contains(&k.as_str())) {
                 return Err(at(format!("material `{name}`: unknown key `{extra}`")));
@@ -332,7 +354,13 @@ impl SurfaceMaterialTable {
         }
         materials.sort_by_key(|(i, _)| *i);
         // The materials' own faults first (a repeated id or name), so an entry naming one is judged against a valid list.
-        let only = SurfaceMaterialTable { materials: materials.clone(), substrates: Vec::new(), overlays: Vec::new(), fallback: 0, rules: BTreeMap::new() };
+        let only = SurfaceMaterialTable {
+            materials: materials.clone(),
+            substrates: Vec::new(),
+            overlays: Vec::new(),
+            fallback: 0,
+            rules: BTreeMap::new(),
+        };
         if let Some(why) = only.refusal().filter(|w| !w.starts_with("the fallback")) {
             return Err(at(why));
         }
@@ -341,7 +369,8 @@ impl SurfaceMaterialTable {
         let entries = |kind: &str| -> Result<Vec<Entry>, String> {
             let mut out = Vec::new();
             for (k, e) in array_of_tables(t, kind).map_err(&at)?.iter().enumerate() {
-                let mname = e.get("material").and_then(|v| v.as_str()).ok_or_else(|| at(format!("{kind} {k}: `material` is not a string")))?;
+                let mname =
+                    e.get("material").and_then(|v| v.as_str()).ok_or_else(|| at(format!("{kind} {k}: `material` is not a string")))?;
                 let material = id_of(mname).ok_or_else(|| at(format!("{kind} {k}: the material `{mname}` is not in the table")))?;
                 if let Some(extra) = e.keys().find(|k| !["material", "response"].contains(&k.as_str())) {
                     return Err(at(format!("{kind} `{mname}`: unknown key `{extra}`")));
@@ -354,9 +383,17 @@ impl SurfaceMaterialTable {
                         if let Some(extra) = rt.keys().find(|k| !["channel", "at", "breakup"].contains(&k.as_str())) {
                             return Err(at(format!("{kind} `{mname}`, response {j}: unknown key `{extra}`")));
                         }
-                        let cname = rt.get("channel").and_then(|v| v.as_str()).ok_or_else(|| at(format!("{kind} `{mname}`, response {j}: `channel` is not a string")))?;
-                        let channel = channel_index(cname).ok_or_else(|| at(format!("{kind} `{mname}`, response {j}: unknown channel `{cname}`")))?;
-                        let corners = rt.get("at").and_then(|v| v.as_array()).filter(|a| a.len() == 4).ok_or_else(|| at(format!("{kind} `{mname}`, response {j}: `at` is not four numbers")))?;
+                        let cname = rt
+                            .get("channel")
+                            .and_then(|v| v.as_str())
+                            .ok_or_else(|| at(format!("{kind} `{mname}`, response {j}: `channel` is not a string")))?;
+                        let channel =
+                            channel_index(cname).ok_or_else(|| at(format!("{kind} `{mname}`, response {j}: unknown channel `{cname}`")))?;
+                        let corners = rt
+                            .get("at")
+                            .and_then(|v| v.as_array())
+                            .filter(|a| a.len() == 4)
+                            .ok_or_else(|| at(format!("{kind} `{mname}`, response {j}: `at` is not four numbers")))?;
                         let mut c = [0.0f64; 4];
                         for (i, x) in corners.iter().enumerate() {
                             c[i] = number(x).ok_or_else(|| at(format!("{kind} `{mname}`, response {j}: corner {i} is not a number")))?;
@@ -380,7 +417,10 @@ impl SurfaceMaterialTable {
         if let Some(st) = t.get("surface_type") {
             let st = st.as_table().ok_or_else(|| at("`surface_type` is not a table".into()))?;
             for (ty, rv) in st {
-                let index = SURFACE_TYPES.iter().position(|s| s.name == ty).ok_or_else(|| at(format!("surface type `{ty}` is not in WDEF-012's table")))?;
+                let index = SURFACE_TYPES
+                    .iter()
+                    .position(|s| s.name == ty)
+                    .ok_or_else(|| at(format!("surface type `{ty}` is not in WDEF-012's table")))?;
                 let rt = rv.as_table().ok_or_else(|| at(format!("surface type `{ty}`: not a table")))?;
                 let mut rule = SurfaceTypeRule::default();
                 for (key, v) in rt {
@@ -388,14 +428,16 @@ impl SurfaceMaterialTable {
                     match key.as_str() {
                         "bias" => {
                             for (c, x) in kv {
-                                let ci = channel_index(c).ok_or_else(|| at(format!("surface type `{ty}`: a bias of the unknown channel `{c}`")))?;
+                                let ci = channel_index(c)
+                                    .ok_or_else(|| at(format!("surface type `{ty}`: a bias of the unknown channel `{c}`")))?;
                                 let x = number(x).ok_or_else(|| at(format!("surface type `{ty}`: the bias of `{c}` is not a number")))?;
                                 rule.bias.insert(ci, x);
                             }
                         }
                         "scale" => {
                             for (m, x) in kv {
-                                let mi = id_of(m).ok_or_else(|| at(format!("surface type `{ty}`: a scale of `{m}`, not a material of the table")))?;
+                                let mi = id_of(m)
+                                    .ok_or_else(|| at(format!("surface type `{ty}`: a scale of `{m}`, not a material of the table")))?;
                                 let x = number(x).ok_or_else(|| at(format!("surface type `{ty}`: the scale of `{m}` is not a number")))?;
                                 rule.scale.insert(mi, x);
                             }
@@ -452,7 +494,9 @@ fn number(v: &toml::Value) -> Option<f64> {
 fn array_of_tables<'a>(t: &'a toml::Table, key: &str) -> Result<Vec<&'a toml::Table>, String> {
     match t.get(key) {
         None => Ok(Vec::new()),
-        Some(toml::Value::Array(a)) => a.iter().map(|v| v.as_table().ok_or_else(|| format!("`{key}` holds an entry that is not a table"))).collect(),
+        Some(toml::Value::Array(a)) => {
+            a.iter().map(|v| v.as_table().ok_or_else(|| format!("`{key}` holds an entry that is not a table"))).collect()
+        }
         Some(_) => Err(format!("`{key}` is not an array of tables")),
     }
 }

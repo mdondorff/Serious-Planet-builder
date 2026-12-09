@@ -47,19 +47,50 @@ pub enum LoadError {
     Syntax(String),
     MissingSchemaVersion,
     BadSchemaVersion(String),
-    NewerSchema { found: u32, known: u32 },
-    NoMigration { from: u32 },
-    Migration { from: u32, message: String },
-    Unsupported { path: String, what: &'static str },
-    NegativeInteger { path: String },
-    NonFinite { path: String },
-    BadPath { path: String, why: &'static str },
-    Conflict { path: String, other: String },
-    WrongType { path: String, expected: &'static str, found: &'static str },
+    NewerSchema {
+        found: u32,
+        known: u32,
+    },
+    NoMigration {
+        from: u32,
+    },
+    Migration {
+        from: u32,
+        message: String,
+    },
+    Unsupported {
+        path: String,
+        what: &'static str,
+    },
+    NegativeInteger {
+        path: String,
+    },
+    NonFinite {
+        path: String,
+    },
+    BadPath {
+        path: String,
+        why: &'static str,
+    },
+    Conflict {
+        path: String,
+        other: String,
+    },
+    WrongType {
+        path: String,
+        expected: &'static str,
+        found: &'static str,
+    },
     ItemsNotSupported,
-    NotCanonical { path: String, hint: &'static str },
+    NotCanonical {
+        path: String,
+        hint: &'static str,
+    },
     /// A surface material table that cannot be one (WDEF-021): the body and the fault.
-    Material { path: String, why: String },
+    Material {
+        path: String,
+        why: String,
+    },
 }
 
 impl fmt::Display for LoadError {
@@ -131,7 +162,11 @@ pub fn parse_with(text: &str, current: u32, migrations: &[Migration]) -> Result<
     let materials = table.remove(SURFACE_MATERIAL_KEY);
     flatten("", &table, &mut def)?;
     if let Some(value) = materials {
-        let bodies = value.as_table().ok_or(LoadError::WrongType { path: SURFACE_MATERIAL_KEY.into(), expected: "a table of bodies", found: value.type_str() })?;
+        let bodies = value.as_table().ok_or(LoadError::WrongType {
+            path: SURFACE_MATERIAL_KEY.into(),
+            expected: "a table of bodies",
+            found: value.type_str(),
+        })?;
         for (body, v) in bodies {
             let path = format!("{SURFACE_MATERIAL_KEY}.{body}");
             let index: u32 = body
@@ -139,7 +174,8 @@ pub fn parse_with(text: &str, current: u32, migrations: &[Migration]) -> Result<
                 .ok()
                 .filter(|_| body == "0" || !body.starts_with('0'))
                 .ok_or(LoadError::BadPath { path: path.clone(), why: "a body index (a whole number without leading zeros)" })?;
-            let t = crate::surface_material::SurfaceMaterialTable::from_value(body, v).map_err(|why| LoadError::Material { path: path.clone(), why })?;
+            let t = crate::surface_material::SurfaceMaterialTable::from_value(body, v)
+                .map_err(|why| LoadError::Material { path: path.clone(), why })?;
             def.set_surface_material(crate::BodyId(index), t).map_err(|why| LoadError::Material { path: path.clone(), why })?;
         }
     }

@@ -58,11 +58,16 @@ fn the_earth_preset_is_the_table_of_the_spec_entry_by_entry() {
                 resp("slope_cos", [0.80, 0.88, PI, PI], 0.04),
                 resp("precipitation_mm", [250.0, 500.0, PI, PI], 150.0),
                 resp("temperature_c", [-4.0, 2.0, PI, PI], 2.0),
+                resp("liquid_depth_m", [NI, NI, 0.0, 0.25], 0.0),
             ],
         },
         Entry {
             material: 5,
-            responses: vec![resp("slope_cos", [0.82, 0.90, PI, PI], 0.0), resp("precipitation_mm", [NI, NI, 200.0, 350.0], 100.0)],
+            responses: vec![
+                resp("slope_cos", [0.82, 0.90, PI, PI], 0.0),
+                resp("precipitation_mm", [NI, NI, 200.0, 350.0], 100.0),
+                resp("liquid_depth_m", [NI, NI, 0.0, 0.25], 0.0),
+            ],
         },
         Entry {
             material: 6,
@@ -233,9 +238,19 @@ fn every_fault_of_the_spec_is_refused_naming_the_body_the_entry_and_the_fault() 
     refused(&with("scale = { basalt = 2 }", "scale = { dust = 2 }"), "fallback");
     refused(&with("material = \"basalt\"\nresponse", "material = \"basalt\"\nresponse = []\nx"), "unknown key");
     // A substrate without responses, more than 16 responses, more than 64 materials, no material at all.
-    refused(&with(", { channel = \"soil_depth_m\", at = [-inf, -inf, 0, 1] }]", "]").replacen("response = [{ channel = \"slope_cos\", at = [-inf, -inf, 1, 2], breakup = 0.1 }]", "response = []", 1), "needs a response");
+    refused(
+        &with(", { channel = \"soil_depth_m\", at = [-inf, -inf, 0, 1] }]", "]").replacen(
+            "response = [{ channel = \"slope_cos\", at = [-inf, -inf, 1, 2], breakup = 0.1 }]",
+            "response = []",
+            1,
+        ),
+        "needs a response",
+    );
     let many: Vec<String> = (0..17).map(|_| "{ channel = \"moisture\", at = [0, 1, 2, 3] }".to_string()).collect();
-    refused(&with("response = [{ channel = \"erosion_depth_m\", at = [0, 0.5, inf, inf] }]", &format!("response = [{}]", many.join(", "))), "at most 16");
+    refused(
+        &with("response = [{ channel = \"erosion_depth_m\", at = [0, 0.5, inf, inf] }]", &format!("response = [{}]", many.join(", "))),
+        "at most 16",
+    );
     let mats: String = (100..165).map(|i| format!("\n[[surface_material.0.material]]\nid = {i}\nname = \"m{i}\"\n")).collect();
     refused(&format!("{}{mats}", custom_text()), "at most 64");
     refused("schema_version = 3\n\n[surface_material.0]\nfallback = \"x\"\n", "no material");
