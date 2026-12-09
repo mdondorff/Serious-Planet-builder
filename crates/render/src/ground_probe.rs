@@ -5,7 +5,7 @@
 use crate::lit::read_buffer_bytes;
 use crate::terrain::GLOBALS_BYTES;
 use crate::GpuContext;
-use planet_generators::compact::{SLOT_CHANNEL_OFFSET, SLOT_DRIVER_OFFSET, SLOT_TEXEL_OFFSET};
+use planet_generators::compact::{SLOT_CHANNEL_OFFSET, SLOT_CLIMATE_OFFSET, SLOT_DRIVER_OFFSET, SLOT_TEXEL_OFFSET};
 
 /// Texels of the driver block and of the channel block of a slot.
 const TEXELS: usize = 81;
@@ -47,6 +47,17 @@ fn probe_endpoint(@builtin(global_invocation_id) id: vec3<u32>) {
     // the record: a the weights of rock, sand, grass and soil, b the weights of scree and wet ground, the footprint and the view, c the normal
     let p = w_probes[id.x];
     results[id.x * 2u] = vec4<f32>(endpoint_colour(u32(p.b.w), p.a, p.b.xy, p.c.xyz, p.b.z), 1.0);
+    results[id.x * 2u + 1u] = vec4<f32>(0.0);
+}
+
+@compute @workgroup_size(1)
+fn probe_climate(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a holds the tile coordinates and the fragment's height above the datum (the globals' water level extra.x is the caller's: it must not move the temperature)
+    let p = w_probes[id.x];
+    var f = probe_in(p.a.xy);
+    f.height = p.a.z;
+    let c = tile_climate(f);
+    results[id.x * 2u] = vec4<f32>(c, 0.0, 0.0);
     results[id.x * 2u + 1u] = vec4<f32>(0.0);
 }
 
@@ -254,6 +265,23 @@ pub fn probe_tile_reads(ctx: &GpuContext, drivers: &[u32; TEXELS], channels: &[u
         .into_iter()
         .map(|r| ([r[0][0], r[0][1], r[0][2]], [r[1][0], r[1][1]]))
         .collect()
+}
+
+/// Evaluate the shader's `tile_climate` (GEN-220) over a slot whose climate block holds `words` (GEN-021: the temperature f16 low, the precipitation f16 high), at each `(u, v, height above the
+/// datum in metres)` of `cases`, with the water level `water_level_m` in the globals: `(temperature, precipitation)` of each.
+pub fn probe_tile_climate(ctx: &GpuContext, words: &[u32; TEXELS], water_level_m: f32, cases: &[[f32; 3]]) -> Vec<[f32; 2]> {
+    let mut block = vec![0u32; (SLOT_TEXEL_OFFSET / 4) as usize];
+    let c0 = (SLOT_CLIMATE_OFFSET / 4) as usize;
+    block[c0..c0 + TEXELS].copy_from_slice(words);
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for c in cases {
+        records.extend([c[0], c[1], c[2], 0.0]);
+        records.resize(records.len() + RECORD - 4, 0.0);
+    }
+    // The water level W sits in extra.x (byte 96, after the view-projection, range and mode): the climate's lapse starts at the datum, so W must not move the temperature.
+    let mut globals = vec![0u8; GLOBALS_BYTES as usize];
+    globals[96..100].copy_from_slice(&water_level_m.to_le_bytes());
+    run(ctx, "probe_climate", &globals, &block, &records, cases.len()).into_iter().map(|r| [r[0][0], r[0][1]]).collect()
 }
 
 /// One read of the fine-channel atlas (STRM-090): the slot word of the node (lane y of its tile reference), the tile coordinates and the morph factor.
