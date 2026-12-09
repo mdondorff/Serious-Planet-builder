@@ -128,8 +128,15 @@ pub fn archive_name(url: &str) -> Res<String> {
     Ok(name.to_string())
 }
 
-/// Fetch the pinned sets (all, or those named in `select`) into `library/assets/<source>/<set>/`.
+/// Fetch the pinned sets (all, or those named in `select`) into `library/assets/<source>/<set>/`; the download folder `.partial/` is removed when it
+/// is empty at the end, whatever the outcome.
 pub fn fetch(pins: &[Pin], library: &Path, source: &Source, select: &[String], dry: bool) -> Res<Vec<(Pin, Outcome)>> {
+    let r = fetch_sets(pins, library, source, select, dry);
+    let _ = std::fs::remove_dir(library.join(".partial"));
+    r
+}
+
+fn fetch_sets(pins: &[Pin], library: &Path, source: &Source, select: &[String], dry: bool) -> Res<Vec<(Pin, Outcome)>> {
     for s in select {
         if !pins.iter().any(|p| &p.set == s) {
             return Err(format!("fetch-assets: --set {s}: not pinned in {PINS}"));
@@ -164,7 +171,12 @@ pub fn fetch(pins: &[Pin], library: &Path, source: &Source, select: &[String], d
             ));
         }
         let members = unzip(&bytes).map_err(|e| format!("fetch-assets: {}/{}: {e}; nothing of the set is written", pin.source, pin.set))?;
-        let files = write_set(pin, &set_dir, &members, &today_utc())?;
+        let files = write_set(pin, &set_dir, &members, &today_utc()).inspect_err(|_| {
+            // a write that failed part way leaves no partial set behind (the next run would remove it anyway)
+            if let Some(parent) = set_dir.parent() {
+                let _ = std::fs::remove_dir_all(parent.join(format!("{}.partial", pin.set)));
+            }
+        })?;
         out.push((pin.clone(), Outcome::Fetched { files }));
     }
     Ok(out)
@@ -179,7 +191,7 @@ fn get_archive(pin: &Pin, name: &str, download: &Path, source: &Source) -> Res<V
         }
         Source::Curl => {
             let status = Command::new("curl")
-                .args(["--fail", "--location", "--silent", "--show-error", "--output"])
+                .args(["--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--silent", "--show-error", "--output"])
                 .arg(download)
                 .arg(&pin.url)
                 .status()
@@ -230,6 +242,9 @@ pub fn verify_present(set_dir: &Path) -> Res {
     for line in text.lines().filter(|l| l.starts_with("file ")) {
         let mut f = line.splitn(4, ' ');
         let (_, sha, size, name) = (f.next(), f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+        if !safe_member_name(name) {
+            return Err(format!("the manifest names {name:?}, a path outside the set's folder"));
+        }
         let data = std::fs::read(set_dir.join(name)).map_err(|e| format!("{name}: {e}"))?;
         if data.len().to_string() != size || sha256_hex(&data) != sha {
             return Err(format!("{name} differs from its manifest (size {} against {size})", data.len()));
@@ -658,6 +673,11 @@ mod tests {
         std::fs::write(lib.join("assets/ambientcg/Set1/Set1.png"), b"changed").unwrap();
         let e = fetch(&pins[..1], &lib, &Source::Mirror(mirror), &[], false).unwrap_err();
         assert!(e.contains("Set1.png differs"), "{e}");
+        // a hand-edited manifest that names a path outside the set
+        let m = lib.join("assets/ambientcg/Set1/manifest.txt");
+        let text = std::fs::read_to_string(&m).unwrap().replace(" Set1.png", " ../Set1.png");
+        std::fs::write(&m, text).unwrap();
+        assert!(verify_present(&lib.join("assets/ambientcg/Set1")).unwrap_err().contains("outside the set"));
     }
 
     // spec: BUILD-090, TEST-228 (A hostile or broken archive)
