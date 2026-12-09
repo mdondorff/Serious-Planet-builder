@@ -423,8 +423,9 @@ pub fn probe_endpoint_colour(ctx: &GpuContext, cases: &[EndpointCase]) -> Vec<[f
 
 // ------------------------------------------------------------------ S-GroundTex-3 E5-O5 (spike code on spike/e5-oracle, never merged)
 
-/// The probe of the E5 methods' `e5_sample`: its own storage bindings (11, 12), since `e5.wgsl` holds 8 to 10 for the library's arrays.
-/// The fragment's `E5Pos` is built from the record (face, plane coordinates in 1/32 m as an integer and a float part); the axes follow `e5_pos`.
+/// The probe of the E5 methods' `e5_sample` (with its cross-fade over the cube edges): its own storage bindings (11, 12), since `e5.wgsl` holds
+/// 8 to 10 for the library's arrays. Each case has a node record of its own whose anchor lanes (`phase[0..6].w`, LOOK-009) hold the case's
+/// point; the fragment is the node's origin (`local = 0`).
 const E5_PROBE_SOURCE: &str = r#"
 struct E5Probe { a: vec4<u32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
 @group(0) @binding(11) var<storage, read> e5_probes: array<E5Probe>;
@@ -432,50 +433,32 @@ struct E5Probe { a: vec4<u32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
 
 @compute @workgroup_size(1)
 fn probe_e5(@builtin(global_invocation_id) id: vec3<u32>) {
-    // the record: a the face, xi, yi (i32 bits) and the set; b xf, yf, the height and the footprint; c the up; d the surface normal
+    // the record: a.x the set; b the height and the footprint; c the up; d the surface normal
     let r = e5_probes[id.x];
-    var p: E5Pos;
-    p.face = r.a.x;
-    p.xi = bitcast<i32>(r.a.y);
-    p.yi = bitcast<i32>(r.a.z);
-    p.xf = r.b.x;
-    p.yf = r.b.y;
-    let axis = r.a.x / 2u;
-    if (axis == 0u) {
-        p.ax = vec3<f32>(0.0, 1.0, 0.0);
-        p.ay = vec3<f32>(0.0, 0.0, 1.0);
-        p.an = vec3<f32>(1.0, 0.0, 0.0);
-    } else if (axis == 1u) {
-        p.ax = vec3<f32>(1.0, 0.0, 0.0);
-        p.ay = vec3<f32>(0.0, 0.0, 1.0);
-        p.an = vec3<f32>(0.0, 1.0, 0.0);
-    } else {
-        p.ax = vec3<f32>(1.0, 0.0, 0.0);
-        p.ay = vec3<f32>(0.0, 1.0, 0.0);
-        p.an = vec3<f32>(0.0, 0.0, 1.0);
-    }
-    let s = e5_sample(r.a.w, p, r.d.xyz, r.c.xyz, r.b.z, r.b.w);
+    let s = e5_sample(r.a.x, id.x, vec3<f32>(0.0), r.d.xyz, r.c.xyz, r.b.x, r.b.y);
     e5_results[id.x * 2u] = vec4<f32>(s.alb, s.rough);
     e5_results[id.x * 2u + 1u] = vec4<f32>(s.n, 0.0);
 }
 "#;
 
-/// One call of `e5_sample` (E5-O5): the set, the face, the plane coordinates in 1/32 m (integer and float part), the height, the footprint in metres, the up and the surface normal.
+/// Bytes of one `Node` record of the terrain shader (origin_rel, color, morph, nine phases, up) and the offset of its phases.
+const NODE_BYTES: usize = 16 * 13;
+const NODE_PHASE_OFFSET: usize = 48;
+
+/// One call of `e5_sample` (E5-O5): the set, the point as an integer cell at 1/32 m per world axis and its fraction (the node anchor of
+/// LOOK-009), the height, the footprint in metres, the up and the surface normal.
 #[derive(Clone, Copy, Debug)]
 pub struct E5Case {
     pub set: u32,
-    pub face: u32,
-    pub xi: i32,
-    pub yi: i32,
-    pub xf: f32,
-    pub yf: f32,
+    pub cell: [i32; 3],
+    pub frac: [f32; 3],
     pub height: f32,
     pub foot: f32,
     pub up: [f32; 3],
     pub nrm: [f32; 3],
 }
 
-/// What `e5_sample` returns: linear albedo, roughness and the unit normal.
+/// What `e5_sample` returns: linear albedo, roughness and the (un-normalised) normal.
 #[derive(Clone, Copy, Debug)]
 pub struct E5Out {
     pub alb: [f32; 3],
@@ -483,9 +466,10 @@ pub struct E5Out {
     pub n: [f32; 3],
 }
 
-/// Evaluate the method `method` (1 M1, 2 M2) of `e5.wgsl` at each case over the library's arrays (`e5lib::init` must have loaded them: `PLANET_SPIKE_E5` set).
+/// Evaluate the method `method` (1 M1, 2 M2) of `e5.wgsl` at each case over the library's arrays (`e5lib::init` loads them when `PLANET_SPIKE_E5` is set).
 pub fn probe_e5_sample(ctx: &GpuContext, method: u32, cases: &[E5Case]) -> Vec<E5Out> {
     use wgpu::util::DeviceExt;
+    assert!(cases.len() <= 65535, "at most 65535 cases a call (one workgroup each, one dispatch dimension)");
     let device = &ctx.device;
     crate::e5lib::init(device, &ctx.queue);
     let (alb, nr, smp) = crate::e5lib::views(device);
@@ -494,18 +478,24 @@ pub fn probe_e5_sample(ctx: &GpuContext, method: u32, cases: &[E5Case]) -> Vec<E
     let module = device
         .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("e5-probe"), source: wgpu::ShaderSource::Wgsl(source.into()) });
     let mut words: Vec<u32> = Vec::with_capacity(cases.len() * 16);
-    for c in cases {
-        words.extend([c.face, c.xi as u32, c.yi as u32, c.set]);
-        words.extend([c.xf, c.yf, c.height, c.foot].map(f32::to_bits));
+    let mut nodes = vec![0u8; cases.len() * NODE_BYTES];
+    for (i, c) in cases.iter().enumerate() {
+        words.extend([c.set, 0, 0, 0]);
+        words.extend([c.height, c.foot, 0.0, 0.0].map(f32::to_bits));
         words.extend([c.up[0], c.up[1], c.up[2], 0.0].map(f32::to_bits));
         words.extend([c.nrm[0], c.nrm[1], c.nrm[2], 0.0].map(f32::to_bits));
+        let lanes = [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.frac[0].to_bits(), c.frac[1].to_bits(), c.frac[2].to_bits()];
+        for (k, w) in lanes.iter().enumerate() {
+            let at = i * NODE_BYTES + NODE_PHASE_OFFSET + 16 * k + 12;
+            nodes[at..at + 4].copy_from_slice(&w.to_le_bytes());
+        }
     }
     let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
-    let probes = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("e5-probe-records"),
-        contents: &bytes,
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let init = |label: &str, contents: &[u8]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage: wgpu::BufferUsages::STORAGE })
+    };
+    let probes = init("e5-probe-records", &bytes);
+    let node_buffer = init("e5-probe-nodes", &nodes);
     let out_bytes = (cases.len() * 32) as u64;
     let results = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("e5-probe-results"),
@@ -527,6 +517,7 @@ pub fn probe_e5_sample(ctx: &GpuContext, method: u32, cases: &[E5Case]) -> Vec<E
     let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("e5-probe"),
         entries: &[
+            entry(1, storage(true)),
             entry(8, array),
             entry(9, array),
             entry(10, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
@@ -551,6 +542,7 @@ pub fn probe_e5_sample(ctx: &GpuContext, method: u32, cases: &[E5Case]) -> Vec<E
         label: Some("e5-probe"),
         layout: &bgl,
         entries: &[
+            wgpu::BindGroupEntry { binding: 1, resource: node_buffer.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&alb) },
             wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&nr) },
             wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::Sampler(&smp) },
@@ -563,7 +555,6 @@ pub fn probe_e5_sample(ctx: &GpuContext, method: u32, cases: &[E5Case]) -> Vec<E
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("e5-probe"), timestamp_writes: None });
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &bind, &[]);
-        assert!(cases.len() <= 65535, "at most 65535 cases a call (one workgroup each, one dispatch dimension)");
         pass.dispatch_workgroups(cases.len() as u32, 1, 1);
     }
     ctx.queue.submit([encoder.finish()]);
