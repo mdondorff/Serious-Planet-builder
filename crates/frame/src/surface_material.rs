@@ -14,11 +14,14 @@ pub const GPU_RULES: usize = 16;
 pub const GPU_LEVELS: usize = 256;
 /// The bytes of the packed table: a header vec4, a flags vec4 (x: the lit ground uses the weights), the entries, the responses' corners and channel words,
 /// the appearances, the rules' biases (three vec4 a rule for the eleven channels), the rules' scales (sixteen vec4 a rule for sixty-four materials) and the
-/// frame's water levels (sixty-four vec4).
+/// frame's water levels (sixty-four vec4), then (spike/sm-spillfree, S-GroundTex-4 E1) each response's trapezoid encoded for the branch- and division-free
+/// form ([`trap_encode`], one vec4 a response).
 pub const MATERIAL_TABLE_BYTES: usize =
-    16 * (2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES + GPU_LEVELS / 4);
+    16 * (2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES + GPU_LEVELS / 4 + GPU_RESPONSES);
 /// The first vec4 of the levels in the packed table.
 const LEVELS_VEC4: usize = 2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES;
+/// The first vec4 of the encoded trapezoids (after the levels).
+const TRAP_VEC4: usize = LEVELS_VEC4 + GPU_LEVELS / 4;
 /// Bit 31 of a node's material word: the water plan marks the node as carrying water (its liquid depth `max(W - h, 0)` is read, W the level in the slot of
 /// bits 8 to 15, REND-080); bits 0 to 7 the rule word.
 pub const NODE_WATER_BIT: u32 = 1 << 31;
@@ -137,6 +140,9 @@ pub fn pack_table(table: &SurfaceMaterialTable, appearance: &[[f32; 4]], on: boo
             }
             put(&mut words, ck0 + r, 0, (resp.channel as f32).to_bits());
             put(&mut words, ck0 + r, 1, f(resp.breakup));
+            for (lane, x) in trap_encode(resp.at).iter().enumerate() {
+                put(&mut words, TRAP_VEC4 + r, lane, x.to_bits());
+            }
             r += 1;
         }
     }
@@ -197,6 +203,56 @@ pub fn ramp_width_refusal(table: &SurfaceMaterialTable) -> Option<String> {
         }
     }
     None
+}
+
+/// A trapezoid of GEN-221 `(a, b, c, d)` encoded for the shader's branch- and division-free form `clamp(min((x - a') r, (d' - x) f), 0, 1)` (spike/sm-spillfree,
+/// S-GroundTex-4 E1): `(a', r, d', f)`.
+/// - a ramp: `a' = a`, `r = 1 / (b - a)` from f64, rounded once; the falling side the same with `d` and `c`;
+/// - a step (`a == b`): with `t` the first f32 at or above `a` (GEN-221's `b <= x`), `a'` the f32 below `t` and `r = 1 / (t - a')`, a power of two: 0 below `t`
+///   and 1 from `t` on at every f32 input; the falling step the mirror (`x <= c`: the last f32 at or below `c`);
+/// - an open end (infinite): `a' = -f32::MAX`, `r = 1` (the term is at least 1 at every finite input); the falling side the mirror.
+pub fn trap_encode(at: [f64; 4]) -> [f32; 4] {
+    let [a, b, c, d] = at;
+    let first_at_or_above = |v: f64| -> f32 {
+        let t = v as f32;
+        if f64::from(t) < v {
+            t.next_up()
+        } else {
+            t
+        }
+    };
+    let last_at_or_below = |v: f64| -> f32 {
+        let t = v as f32;
+        if f64::from(t) > v {
+            t.next_down()
+        } else {
+            t
+        }
+    };
+    let (a1, r) = if !a.is_finite() {
+        (-f32::MAX, 1.0)
+    } else if b > a {
+        (a as f32, (1.0 / (b - a)) as f32)
+    } else {
+        let t = first_at_or_above(b);
+        let lo = t.next_down();
+        (lo, 1.0 / (t - lo))
+    };
+    let (d1, fall) = if !d.is_finite() {
+        (f32::MAX, 1.0)
+    } else if d > c {
+        (d as f32, (1.0 / (d - c)) as f32)
+    } else {
+        let t = last_at_or_below(c);
+        let hi = t.next_up();
+        (hi, 1.0 / (hi - t))
+    };
+    [a1, r, d1, fall]
+}
+
+/// The shader's trapezoid (spike/sm-spillfree) in f32, the CPU twin of the WGSL: `clamp(min((x - a') r, (d' - x) f), 0, 1)` over [`trap_encode`]'s words.
+pub fn trap_eval(t: [f32; 4], x: f32) -> f32 {
+    ((x - t[0]) * t[1]).min((t[2] - x) * t[3]).clamp(0.0, 1.0)
 }
 
 /// The GPU rule word of a surface type (0 none, else the rule's slot + 1): `rule_slots` from [`pack_table`]; a surface type with no rule in the table is none.
