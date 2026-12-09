@@ -27,7 +27,7 @@ Bound tests:
 - Not in this change: the fine-channel atlas (E4), the temperature view's own range, the normals (E1/E2).
 
 ## Recorded for the archive
-- Merged in #1938; the owner blessed the ten golden candidates (five orbit views on WARP and llvmpipe) in a `/bless` session on 2026-12-09 (commit 372b1729d).
+- Merged in #1938; the owner blessed the ten golden candidates (five orbit views on WARP and llvmpipe) in a `/bless` session on 2026-12-09 (commit 372b1729d, squashed into 65a95685a).
 - Limit 1: the gate fixture is a coast rising 1:1 to 300 m (0.58 m per level pair against the bound of 5 m), not a `lod-step` variant of the ramp.
 - Limit 2: on the gentle `lod-step` ramp (about 0.4 K per km) the block's f16 step (0.0156 K above 16 C) moves an iso-line by up to about 8 m per level pair (measured once, not asserted); the 5 m bound holds where the lapse is steep.
 - O3 candidate (the owner tracks it): a finer T0 encoding, a u16 fixed point in the same two bytes instead of f16, would remove limit 2.

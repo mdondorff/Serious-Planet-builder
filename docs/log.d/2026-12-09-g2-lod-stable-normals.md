@@ -1,1 +1,0 @@
-- 2026-12-09 g2-lod-stable-normals: the lit ground blends its normal with its parent's by the morph factor; the slot carries the parent block (MESH_VERSION 12; REND-078, GEN-025, TEST-219; S-GroundTex-2 E2).
