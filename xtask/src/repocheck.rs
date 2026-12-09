@@ -207,7 +207,8 @@ mod tests {
             w.find(needle)
                 .unwrap_or_else(|| panic!("docs.yml is missing `{needle}` (BUILD-089: the docs workflow runs the repository check)"))
         };
-        let (lint, check) = (at("cargo xtask spec-lint"), at(REPOCHECK_COMMAND));
+        // a `run:` line, so a commented-out copy of the command does not count
+        let (lint, check) = (at("run: cargo xtask spec-lint"), at(&format!("run: {REPOCHECK_COMMAND}")));
         assert!(lint < check, "docs.yml runs `{REPOCHECK_COMMAND}` after `cargo xtask spec-lint` (BUILD-089)");
         // the job of spec-lint: no other job key (two spaces of indent, a name and a colon) lies between the two steps
         let other_job = w[lint..check].lines().any(|l| l.starts_with("  ") && !l.starts_with("   ") && l.trim_end().ends_with(':'));
@@ -223,7 +224,11 @@ mod tests {
         assert!(main.lines().any(|l| l.trim() == format!("mod {module};")), "xtask/src/main.rs has no `mod {module};` (BUILD-089)");
         let source = std::fs::read_to_string(repo_root().join(format!("xtask/src/{module}.rs"))).expect("the module's file");
         let tests = source.lines().filter(|l| l.trim() == "#[test]").count();
-        assert!(tests >= 15, "{module}.rs holds {tests} tests, the floor is 15: a filter that matches no test passes silently (BUILD-089)");
+        let floor = 15;
+        assert!(
+            tests >= floor,
+            "{module}.rs holds {tests} tests, the floor is {floor}: a filter that matches no test passes silently (BUILD-089)"
+        );
     }
 
     // spec: BUILD-011

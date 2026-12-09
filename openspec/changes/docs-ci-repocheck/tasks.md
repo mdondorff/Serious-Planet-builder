@@ -1,6 +1,6 @@
 ## 1. Tests first
-- [x] 1.1 TEST-223: the `docs.yml` step test and the module-floor test in `xtask/src/repocheck.rs`; both red on `main`
-- [x] 1.2 Reproduce the defect: a finished change passes spec-lint and fails `cargo test -p xtask repocheck::` (recorded in the PR)
+- [x] 1.1 TEST-223: the `docs.yml` step test and the module-floor test in `xtask/src/repocheck.rs`; the step test red on `main`; the floor test guards a property that holds today and is shown red by a floor above the count (one-off run, in the PR)
+- [x] 1.2 Reproduce the defect: a finished change passes spec-lint and fails `cargo test -p xtask repocheck::` (run done; to be recorded in the PR)
 
 ## 2. Code
 - [x] 2.1 The step in `.github/workflows/docs.yml`; tests green
