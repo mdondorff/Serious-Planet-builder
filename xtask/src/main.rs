@@ -10,6 +10,7 @@ mod cockpit;
 mod detdiff;
 mod disk;
 mod epiclint;
+mod fetchassets;
 mod gate;
 mod gates;
 mod heavy;
@@ -115,6 +116,7 @@ const USAGE: &str = "cargo xtask <command>
   golden-review [--proposal <file>] [--extra <dir>]... [--tests <junit.xml>]... [--apply]   classify golden candidates under ADR 0017, and ADR 0037 for first goldens of M5 classes (auto-bless or escalate)
   bless [--extra <dir>]... [--apply <name>[,<name>]... --approved-by <who>]   list candidate goldens of every adapter (agents promote under ADR 0017 via golden-review; the rest is the owner's /bless, which applies what the owner approved with --apply; --apply runs only after the owner's /bless approval in the same session and --approved-by names the owner, never on an agent's own judgement)
   agent-guard [--refresh-bin]   Antigravity PreToolUse guardrail (reads hook JSON on stdin, emits JSON decision; BUILD-062)
+  fetch-assets [--from DIR] [--dest DIR] [--pins FILE] [--set NAME]... [--dry-run]   fetch the asset sets pinned in docs/tools/library/pins.txt into SeriousPlanetData/library/assets/<source>/<set>/ with every file of the set's archive and a manifest of each file's URL, sha256, size, the licence and the date; a hash that differs from its pin stops the fetch; --from reads a local mirror instead of downloading with curl (BUILD-090, ADR 0139)
   next-id <PREFIX|ADR|SPIKE> [--lanes-dir DIR] [--no-lanes] [--gh]   print next contiguous max+1 requirement, ADR, or spike ID (BUILD-062)
 
 options for test: --strict (a missing golden fails), --real (use the discrete GPU), extra args after `--` go to nextest";
@@ -218,6 +220,7 @@ fn main() -> ExitCode {
         Some("bless") => blesscmd::run(&root, &args[1..]),
         Some("agent-guard") => agentguard::run(&root, &args[1..]),
         Some("next-id") => nextid::run(&root, &args[1..]),
+        Some("fetch-assets") => fetchassets::run(&root, &args[1..]),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
