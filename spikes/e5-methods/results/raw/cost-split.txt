@@ -1,0 +1,59 @@
+SPIKE-160 / S-GroundTex-3 E5, REND-088 (b): the cost split of each method by PLANET_SPIKE_E5_SPLIT (lead order #233)
+crusader, 2026-12-09 19:21-20:55 (RTX window, lead-authorized; explorer and spikes held). Branch spike/e5-gpu fast-forwarded to adccb385d.
+
+Machine: Vulkan NVIDIA GeForce RTX 3080 Ti Laptop GPU, 1440p, the readiness gate ok on every recorded run.
+The gate refused 14 tries: the GPU at 70.2 to 72.4 C after the run before (12), competing CPU load 15.0 and 17.6 % (2). Each refused run
+was retried after 240 s; M1 mask 8 was refused twice (72 C) and measured on a third try after 300 s (lead's instruction).
+Command, per method and mask (PLANET_SPIKE_E5=m1|m2, PLANET_SPIKE_E5_SPLIT=<mask>; the driver: one run at a time, alternating methods):
+  cargo xtask perf stream material-bench --poses spikes/e5-methods/results/poses-e5.toml
+    --views pad-eye-sun30,pad-30m-sun30,cone-oblique-sun30,ridge-crest-sun30,ramp-300m-sun30 --out target/e5-split/<m>-<mask>.json
+Each run is the ground baseline with the method as a third variant (stills.rs on this branch): today's product shader, the build with the
+ground shading compiled out (MeasureVariant::NoMaterial) and the method's build, 41 waited frames each, 3 rounds interleaved, clipmap shadow on.
+The value is e5_over_no_material: the median of the per-round differences of the method's terrain pass and the compiled-out frame's, so each
+mask is read against its own run's reference. Mask bits (e5.wgsl's header): 1 one tap (M2 the strongest, M1 the own cell), 2 the up plane only,
+4 one set, 8 no break-up and no macro noise, 16 no normal map, 32 the sets' means as constants; 0 the definition, 63 all six.
+
+M1: the method's terrain pass over the compiled-out frame (e5_over_no_material, ms), per split mask; in brackets the saving against mask 0
+mask           pad-eye         pad-30m    cone-oblique     ridge-crest       ramp-300m    mean   saving  what the mask removes
+   0      4.240 (+0.00    7.152 (+0.00    6.840 (+0.00    4.404 (+0.00    8.273 (+0.00    6.18   +0.00  the method (definition)
+   1      3.283 (+0.96    5.557 (+1.59    4.191 (+2.65    3.022 (+1.38    5.953 (+2.32    4.40   +1.78  one tap (M2 the strongest, M1 the own cell)
+   2      4.178 (+0.06    6.657 (+0.50    6.728 (+0.11    4.290 (+0.11    8.288 (-0.02    6.03   +0.15  the up plane only
+   4      2.740 (+1.50    4.571 (+2.58    4.099 (+2.74    3.727 (+0.68    5.002 (+3.27    4.03   +2.15  one set
+   8      3.806 (+0.43    7.066 (+0.09    7.035 (-0.20    3.942 (+0.46    7.815 (+0.46    5.93   +0.25  no break-up and no macro noise
+  16      3.327 (+0.91    5.414 (+1.74    4.750 (+2.09    3.191 (+1.21    6.048 (+2.22    4.55   +1.64  no normal map
+  32      4.271 (-0.03    7.192 (-0.04    6.949 (-0.11    4.318 (+0.09    8.778 (-0.51    6.30   -0.12  the sets' means as constants
+  63      1.193 (+3.05    2.021 (+5.13    1.616 (+5.22    1.457 (+2.95    2.057 (+6.22    1.67   +4.51  all six
+largest spread of a share: 13.2 % (m1 mask 8, pad-30m-sun30)
+mask 0 against #231 (the same method; terrain_e5 ms): pad-eye 5.774, pad-30m 9.218, cone-oblique 8.261, ridge-crest 6.050, ramp-300m 10.222
+
+M2: the method's terrain pass over the compiled-out frame (e5_over_no_material, ms), per split mask; in brackets the saving against mask 0
+mask           pad-eye         pad-30m    cone-oblique     ridge-crest       ramp-300m    mean   saving  what the mask removes
+   0      6.042 (+0.00   10.004 (+0.00    7.687 (+0.00    5.042 (+0.00   10.547 (+0.00    7.86   +0.00  the method (definition)
+   1      5.362 (+0.68    9.474 (+0.53    7.992 (-0.30    5.461 (-0.42   10.882 (-0.33    7.83   +0.03  one tap (M2 the strongest, M1 the own cell)
+   2      5.956 (+0.09   10.169 (-0.17    7.746 (-0.06    5.012 (+0.03   10.495 (+0.05    7.88   -0.01  the up plane only
+   4      4.015 (+2.03    6.688 (+3.32    5.058 (+2.63    4.765 (+0.28    7.368 (+3.18    5.58   +2.29  one set
+   8      5.577 (+0.46    9.132 (+0.87    8.060 (-0.37    4.828 (+0.21   10.588 (-0.04    7.64   +0.23  no break-up and no macro noise
+  16      4.499 (+1.54    7.285 (+2.72    5.667 (+2.02    3.823 (+1.22    7.614 (+2.93    5.78   +2.09  no normal map
+  32      6.112 (-0.07   10.561 (-0.56    8.598 (-0.91    5.349 (-0.31   10.818 (-0.27    8.29   -0.42  the sets' means as constants
+  63      1.560 (+4.48    2.578 (+7.43    2.300 (+5.39    2.053 (+2.99    2.839 (+7.71    2.27   +5.60  all six
+largest spread of a share: 18.0 % (m2 mask 32, cone-oblique-sun30)
+mask 0 against #231 (the same method; terrain_e5 ms): pad-eye 7.633, pad-30m 12.126, cone-oblique 9.124, ridge-crest 6.733, ramp-300m 12.491
+
+Readings of the numbers (mean over the five poses; a bit's saving is against mask 0 of the same method):
+- M1 (6.18 ms over off): one set (4) saves 2.15 ms, one tap (1) 1.78, no normal map (16) 1.64; the up plane only (2) 0.15, no break-up (8) 0.25,
+  the means as constants (32) nothing (-0.12). All six leave 1.67 ms.
+- M2 (7.86 ms over off): one set (4) saves 2.29 ms, no normal map (16) 2.09; one tap (1) nothing (0.03), the up plane only (2) nothing (-0.01),
+  no break-up (8) 0.23, the means as constants (32) -0.42. All six leave 2.27 ms.
+- The single bits do not add up to mask 63's saving (M1: 5.8 summed against 4.5; M2: 4.2 against 5.6): the parts overlap (one set also removes
+  the other sets' normal and the second fetch of each tap), so a bit's saving is its share with the others on, not alone.
+- Two shares have a spread over 10 %: M1 mask 8 at pad-30m (13.2 %) and M2 mask 32 at cone-oblique (18.0 %); the other 78 are under 10 %.
+
+Mask 0 against #231 (the same methods, terrain_e5 ms; #231 on c45b7c2b3 at 19:00-19:50):
+- M1: 5.77, 9.22, 8.26, 6.05, 10.22 here against 5.86, 9.64, 8.58, 6.15, 10.75 in #231 (-1 to -5 %).
+- M2: 7.63, 12.13, 9.12, 6.73, 12.49 here against 8.95, 13.47, 13.84, 7.65, 14.43 in #231 (-10 to -34 %, the cone most).
+- Between the two bases only d0f76e492 (the split switch, mask 0 bit-identical by spikes' twin) changed e5.wgsl; the difference is not
+  explained by this run (other compiled code behind the constant, or the GPU's state between windows; not measured). The split is read within
+  this window only.
+- M1 mask 0 was the first run, started while spikes' prepush was being stopped (the gate passed at 19:21:56); it lies at or below #231, so no
+  sign of competing load.
+Logs: lanes/digest/sprints/S-GroundTex-3/e5-split/ (not committed).

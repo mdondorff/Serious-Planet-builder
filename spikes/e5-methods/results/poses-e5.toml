@@ -1,0 +1,128 @@
+# S-GroundTex-3 E5 (SPIKE-160), the final sheet (crusader, order #231, 2026-12-09): the package's Evaluation (visual) poses on the material bench
+# (pad at 1.8 m and 30 m, cone oblique, ridge crest, ramp at 300 m), each at a 30-degree and a 10-degree sun. The local hour is solved per pose for the
+# elevation at the feature's latitude (declination 20 degrees, afternoon): cos H = (sin e - sin lat sin dec) / (cos lat cos dec), hours = 12 + H / 15.
+# The draft sheets' poses are those of c45b7c2b3; the look and the curves are the drafts'.
+
+level_mask = false
+
+[look]
+ground_detail = 1.0
+
+# rock from 18 to 28 degrees of slope (the bench has no steeper ground than its 27-degree cone and 31-degree ridge), grass and sand above
+[[look.curve]]
+material = "rock"
+input = "slope_cos"
+lo = 0.95
+hi = 0.88
+
+[[look.curve]]
+material = "grass"
+input = "slope_cos"
+lo = 0.88
+hi = 0.95
+
+[[look.curve]]
+material = "sand"
+input = "slope_cos"
+lo = 0.88
+hi = 0.95
+
+[[pose]]
+feature = "pad"
+name = "pad-eye-sun30"
+altitude_m = 1.8
+back_m = 400.0
+heading_deg = 90.0
+pitch_deg = 0.0
+sun_local_hours = 16.286227
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "pad"
+name = "pad-eye-sun10"
+altitude_m = 1.8
+back_m = 400.0
+heading_deg = 90.0
+pitch_deg = 0.0
+sun_local_hours = 17.754690
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "pad"
+name = "pad-30m-sun30"
+altitude_m = 30.0
+back_m = 120.0
+heading_deg = 90.0
+pitch_deg = 20.0
+sun_local_hours = 16.286227
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "pad"
+name = "pad-30m-sun10"
+altitude_m = 30.0
+back_m = 120.0
+heading_deg = 90.0
+pitch_deg = 20.0
+sun_local_hours = 17.754690
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "cone"
+name = "cone-oblique-sun30"
+altitude_m = 1200.0
+back_m = 6000.0
+heading_deg = 45.0
+pitch_deg = 15.0
+sun_local_hours = 16.286227
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "cone"
+name = "cone-oblique-sun10"
+altitude_m = 1200.0
+back_m = 6000.0
+heading_deg = 45.0
+pitch_deg = 15.0
+sun_local_hours = 17.754690
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "cube-edge"
+name = "ridge-crest-sun30"
+altitude_m = 150.0
+back_m = 1500.0
+heading_deg = 0.0
+pitch_deg = 10.0
+sun_local_hours = 15.856887
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "cube-edge"
+name = "ridge-crest-sun10"
+altitude_m = 150.0
+back_m = 1500.0
+heading_deg = 0.0
+pitch_deg = 10.0
+sun_local_hours = 17.290064
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "lod-step"
+name = "ramp-300m-sun30"
+altitude_m = 300.0
+back_m = 10000.0
+heading_deg = 0.0
+pitch_deg = 6.0
+sun_local_hours = 16.450158
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "lod-step"
+name = "ramp-300m-sun10"
+altitude_m = 300.0
+back_m = 10000.0
+heading_deg = 0.0
+pitch_deg = 6.0
+sun_local_hours = 18.111799
+sun_declination_deg = 20.0
