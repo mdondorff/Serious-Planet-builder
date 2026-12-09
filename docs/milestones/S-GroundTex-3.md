@@ -1,0 +1,30 @@
+# S-GroundTex-3: the surface material and the rock and grass spike
+Status: draft (lead, 2026-12-09)
+Opened: 2026-12-09   Closes by: 2026-12-16   Owner look: 2026-12-16   R&D lane: spikes
+Objective: the ground's material is world data with a CPU point query and a GPU function in its bound, the atlas is cheap and on the offline paths, and rock and grass methods are measured against requirements set before the spike.
+Out of scope:
+- O5; landform-erosion O8; plants, cliffs, painted layers; packs beyond rock and grass; height blend (next sprint);
+- the T0 encoding (an O3 candidate only if a snowline needs under 8 m).
+## Exit items (at most 5)
+| # | Item | Mode | Done when | Gate | Park | Lane | State | Result |
+|---|---|---|---|---|---|---|---|---|
+| E1 | [ground-textures O3] Atlas hygiene | X | one `atlas_cells` per fragment; quadrant read skipped at morph 0, own reads at morph 1; `AtlasSlots::plan` timed, moved to the prefetch pool if over; stills and `test-render` build the atlas with `--channels on`, log level 11-13 nodes | num: loads per fragment (WGSL static count) 8 in the level-11 band, 4 outside; num: `probe_atlas` values bit-equal to today's; num: plan time tier-B bound, RTX figure reported in a window | lane-days 2 -> carried | crusader | open | - |
+| E2 | [ground-textures O3] Material table and point query | X | the table (own hash with region polygons and surface type, in repro bundles), substrates, ordered overlays, a fallback substrate, the CPU point query, continuous break-up; a region's surface type a driver (WDEF-012, no height re-key) | num: query independent of residency and partition (CON-29, CON-30); num: break-up continuous over the plane switch; num: zero-sum inputs give the fallback | lane-days 3 -> carried | explorer | open | - |
+| E3 | [ground-textures O3] GPU material function | X | oracle after E2: the shader's function on `tile_normal(in)` (never detail normals), appearance by material id with a fallback, a compute-entry oracle, bench views; off by default; per-pixel cost reported against REND-044 | num: hash and break-up bit-exact, weights within 1e-4 of the CPU on identical inputs; func: off changes no golden | lane-days 3 -> carried | crusader after E1 | open | - |
+| E4 | [ground-textures O4] Rock and grass requirements | R | requirement text with reserved IDs: stretch, repetition (autocorrelation peak), rock/grass edge, frame flips at crests, bedded rock under rotation, projection continuity at face edges and levels, luminance drift over altitude, cost per fragment; metric, oracle, proposed bar each | num: each metric on today's shading as the baseline | lane-days 2 -> park, record | spikes | open | - |
+| E5 | [ground-textures O4] Rock and grass methods | P | the library fetch command first (after D3); after D2: two methods (projection, anti-tiling with hex fetch) with macro tint and roughness from moisture, insolation, deposit and noise, on `spike/*`, a minimal loader and validator (licence, sha256, unit normals), the C7 CPU reference sampling, sheet `look/e5-methods.png` | num: E4's bars as D2 sets them; look: the owner picks | rows 2 -> park, keep today's | spikes after E4 | open | - |
+## Decisions (at most 3 open)
+| # | Decision | Lead's recommendation | Default | By | State |
+|---|---|---|---|---|---|
+| D1 | Accept the revised ground-class ADR | accept | pauses E2, E3 | 2026-12-10 | accepted (owner 12-09) |
+| D2 | E4's bars for the O4 gate | from E4's package | pauses E5 | 2026-12-12 | open |
+| D3 | A local asset library `SeriousPlanetData/library/assets/<source>/<set>/` (ADR 0121 gains `library/`): SPIKE-32's five CC0 sets with every map, licence, URL, sha256; fetched by an xtask command; the look picks files by manifest, no material system | yes | no download; E5 parks | 2026-12-11 | yes (owner 12-09); fetch runs when the owner approves it |
+## Side track (at most 3 open; outside the 4 KB)
+Stage versions: the material function's version (E2), a WorldDefinition migration step (E2, CON-10)
+Sprint views: material views (E3, appended); stills with `--channels on` only (default off: none, checked by E1)
+| # | Item | Source | Affects the sprint's work | State |
+|---|---|---|---|---|
+| S1 | E2's far-row same-level tile-edge excess (+9.6 / +7.2 points, levels 11 / 12): attribute (geometry or raster); Tracked in status (explorer after E2) | S-GroundTex-2 E2 (owner, 2026-12-09) | no, because a far-row effect outside O3 and O4 | open |
+| S2 | S-GroundTex-2 E2's owner look (bench sheet, flight of the LOD-stable normals) at this sprint's owner look (explorer prepares the sheet) | S-GroundTex-2 close (owner, 2026-12-09) | no, because a look of merged work | open |
+## Changes
+## Close
