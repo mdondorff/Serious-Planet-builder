@@ -222,7 +222,7 @@ fn pattern(method: Method, p: V3, n: V3, up: V3, w: W, foot: f64, origin: V3, e1
             (a, nn)
         }
         Method::M2(k) => {
-            let (a, nn, _) = e5::m2_sample(&e5::library()[k], p, n, foot, R);
+            let (a, nn, _) = e5::m2_detail(&e5::library()[k], p, n, foot, R);
             (a, nn)
         }
     }

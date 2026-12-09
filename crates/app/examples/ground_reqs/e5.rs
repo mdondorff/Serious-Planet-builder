@@ -542,9 +542,14 @@ fn m1_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
 /// normalised, the albedo blended with the variance-preserving rule around the set's mean, a random turn and in-plane rotation (none for a bedded set)
 /// and an offset per cell.
 pub fn m2_sample(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, f64) {
+    across_faces(p, 2.0 * set.period_m, &|pl| m2_on(set, p, nrm, foot, radius, pl))
+}
+
+/// M2 as the shader's ground detail uses it per set: `m2_sample` (the twin of `e5_sample`), and from E3's ladder level 4 the distance fade.
+pub fn m2_detail(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, f64) {
     let ladder = std::env::var("PLANET_SPIKE_E5_LADDER").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
     if ladder < 4 {
-        return across_faces(p, 2.0 * set.period_m, &|pl| m2_on(set, p, nrm, foot, radius, pl));
+        return m2_sample(set, p, nrm, foot, radius);
     }
     // S-GroundTex-4 E3 level 4: the distance fade over the texture LOD (8.5 to 9.5) to the last mip's value (e5.wgsl's e5_far)
     let texel = set.period_m / set.albedo.size as f64;

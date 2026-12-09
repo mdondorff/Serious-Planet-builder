@@ -183,8 +183,8 @@ fn oracles() {
     // E5-O4: the pattern is a function of the world point (the cell hash of integers); the same point from two decompositions gives the same values
     let p = mul(d, R + 12.0);
     let q = add(mul(d, R), mul(d, 12.0));
-    let (a1, n1, _) = e5::m2_sample(&lib[ROCK], p, d, 0.002, R);
-    let (a2, n2, _) = e5::m2_sample(&lib[ROCK], q, d, 0.002, R);
+    let (a1, n1, _) = e5::m2_detail(&lib[ROCK], p, d, 0.002, R);
+    let (a2, n2, _) = e5::m2_detail(&lib[ROCK], q, d, 0.002, R);
     let dp = (0..3).map(|c| (a1[c] - a2[c]).abs().max((n1[c] - n2[c]).abs())).fold(0.0, f64::max);
     let hashes_equal = hash01(1, -7, 12, 3) == hash01(1, -7, 12, 3) && hash01(1, -7, 12, 3) != hash01(1, -7, 13, 3);
     println!(
@@ -235,7 +235,7 @@ fn repeat_m() {
                 let field: Vec<f64> = super::par_rows(n * n, &|k: usize| {
                     let (r, c) = ((k / n) as f64, (k % n) as f64);
                     let p = add(p0, add(mul(east, c * pitch), mul(north, r * pitch)));
-                    let a = if mk == 0 { e5::m1_sample(&lib[set], p, d, foot, R).0 } else { e5::m2_sample(&lib[set], p, d, foot, R).0 };
+                    let a = if mk == 0 { e5::m1_sample(&lib[set], p, d, foot, R).0 } else { e5::m2_detail(&lib[set], p, d, foot, R).0 };
                     luma(a)
                 });
                 let (peak, lag, lobe) = secondary_peak(&field, n);
@@ -316,17 +316,17 @@ fn drift_patch(points: usize, patch: f64) {
                 let label = format!("{mname},{},{slope}", lib[set].name);
                 report(&label, &|p, foot| {
                     let (a, ns, _) =
-                        if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
+                        if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_detail(&lib[set], p, n, foot, R) };
                     luma(a) * dot(ns, sun).max(0.0)
                 });
                 // attribution: the albedo alone (the geometric normal), and the normal alone (the set's mean albedo)
                 report(&format!("{label} albedo-only"), &|p, foot| {
-                    let (a, _, _) = if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
+                    let (a, _, _) = if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_detail(&lib[set], p, n, foot, R) };
                     luma(a) * dot(n, sun).max(0.0)
                 });
                 report(&format!("{label} normal-only"), &|p, foot| {
                     let (_, ns, _) =
-                        if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
+                        if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_detail(&lib[set], p, n, foot, R) };
                     luma(lib[set].mean_albedo) * dot(ns, sun).max(0.0)
                 });
                 // the normal strength s (the shader's rule): tone x mix(1, |n_t|, s), the cosine of normalize(mix(n, n_t / |n_t|, s))
@@ -334,7 +334,7 @@ fn drift_patch(points: usize, patch: f64) {
                     for st in [0.5, 0.25] {
                         report(&format!("{label} strength {st}"), &|p, foot| {
                             let (a, ns, _) =
-                                if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
+                                if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_detail(&lib[set], p, n, foot, R) };
                             let len = dot(ns, ns).sqrt().max(1e-9);
                             let nn = unit(add(mul(n, 1.0 - st), mul(ns, st / len)));
                             luma(a) * (1.0 + st * (len - 1.0)) * dot(nn, sun).max(0.0)
@@ -350,7 +350,7 @@ fn drift_patch(points: usize, patch: f64) {
         report(&format!("{mname},rock+grass with break-up,{:.1}", th.to_degrees()), &|p, foot| {
             let w = weights((cs_half + breakup(p, foot)).clamp(0.0, 1.0));
             let (wr, wg) = (w[0] / (w[0] + w[2]).max(1e-12), w[2] / (w[0] + w[2]).max(1e-12));
-            let s = |k: usize| if mk == 0 { e5::m1_sample(&lib[k], p, n, foot, R) } else { e5::m2_sample(&lib[k], p, n, foot, R) };
+            let s = |k: usize| if mk == 0 { e5::m1_sample(&lib[k], p, n, foot, R) } else { e5::m2_detail(&lib[k], p, n, foot, R) };
             let (ar, nr, _) = s(ROCK);
             let (ag, ng, _) = s(GRASS);
             let a = add(mul(ar, wr), mul(ag, wg));
@@ -363,7 +363,7 @@ fn drift_patch(points: usize, patch: f64) {
                 let b = if bu { breakup(p, foot) } else { 0.0 };
                 let w = weights((cs_half + b).clamp(0.0, 1.0));
                 let (wr, wg) = (w[0] / (w[0] + w[2]).max(1e-12), w[2] / (w[0] + w[2]).max(1e-12));
-                let s = |k: usize| if mk == 0 { e5::m1_sample(&lib[k], p, n, foot, R) } else { e5::m2_sample(&lib[k], p, n, foot, R) };
+                let s = |k: usize| if mk == 0 { e5::m1_sample(&lib[k], p, n, foot, R) } else { e5::m2_detail(&lib[k], p, n, foot, R) };
                 let (ar, nr, _) = s(ROCK);
                 let (ag, ng, _) = s(GRASS);
                 let a = add(mul(ar, wr), mul(ag, wg));
@@ -507,7 +507,7 @@ fn seam_m() {
                 let at = |s: f64| {
                     let p = add(mul(d, R), mul(across, s));
                     let up = unit(p);
-                    let a = if mk == 0 { e5::m1_sample(&lib[set], p, up, 0.0003, R) } else { e5::m2_sample(&lib[set], p, up, 0.0003, R) };
+                    let a = if mk == 0 { e5::m1_sample(&lib[set], p, up, 0.0003, R) } else { e5::m2_detail(&lib[set], p, up, 0.0003, R) };
                     lit(a.1, up, east, base_albedo(Method::M2(set), [1.0; 3]), a.0)
                 };
                 let quad = |s0: f64| pair_stat([at(s0 - 0.00045), at(s0 - 0.00015), at(s0 + 0.00015), at(s0 + 0.00045)]);
