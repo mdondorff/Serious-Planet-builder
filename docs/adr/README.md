@@ -47,8 +47,8 @@ Refreshed by the `adr` skill whenever an ADR is added or its status changes, and
 | 0035 | [CPU/GPU equality applies to fields, not to presentation data](0035-cpu-gpu-equality-applies-to-fields.md) | accepted |  |
 | 0036 | [Perf validity at full GPU load: power cap and clock band](0036-perf-validity-at-full-gpu-load.md) | accepted in part | point 3 (GPU noise floor): first M5 perf window with GPU verdicts |
 | 0037 | [M5: new goldens under policy, look reviewed at the gate](0037-m5-new-goldens-and-look-review.md) | accepted | point 1 superseded by 0061 |
-| 0038 | [HDR target, exposure and tone mapping](0038-hdr-exposure-and-tone-mapping.md) | accepted | accepted when the M5 queue starts |
-| 0039 | [Sun lighting and terrain base shading](0039-sun-lighting-and-terrain-base-shading.md) | accepted | climate storage amended by 0062 |
+| 0038 | [HDR target, exposure and tone mapping](0038-hdr-exposure-and-tone-mapping.md) | accepted | accepted when the M5 queue starts; point 6 amended in part by 0138 |
+| 0039 | [Sun lighting and terrain base shading](0039-sun-lighting-and-terrain-base-shading.md) | accepted | climate storage amended by 0062; point 3's albedo source by 0138 |
 | 0040 | [Atmosphere: Hillaire 2020 LUTs, CPU reference, and CON-11](0040-atmosphere-model-and-cpu-reference.md) | accepted |  |
 | 0041 | [Water: level field, ocean connectivity, Gerstner waves, shoreline](0041-water-level-field-ocean-and-shoreline.md) | accepted |  |
 | 0042 | [M5 frame structure, look data and the viewer window](0042-m5-frame-structure-and-viewer-window.md) | accepted | accepted when the M5 queue starts |
@@ -129,7 +129,7 @@ Refreshed by the `adr` skill whenever an ADR is added or its status changes, and
 | 0118 | [Decisions through one file; new generator stages land switched off; test guards and tolerances](0118-decision-channel-default-off-stages-and-test-guards.md) | accepted (owner, 2026-11-12); point 1 and point 5's bulldozer clauses superseded by ADR 0120 | process; `docs/routing.md` rules 6-7 |
 | 0119 | [K7's tile grid and halo are part of its definition; execution partitioning stays result-free](0119-k7-canonical-tiling.md) | accepted (owner, 2026-11-12), with conditions; point 4 given for the lake stage by 0136 | amends A3 §6.7 and GEN-101 (K7 per tile); reading of CON-08, CON-14, CON-30 for K7 only; gate G-SEAM |
 | 0120 | [A lead and lanes; short milestones with an exit list; a parking list for new ideas](0120-lead-and-lanes-short-milestones.md) | accepted (owner, 2026-11-12); points 3, 5, 6, 8, 9 amended by 0130 | process; `docs/routing.md`, `docs/milestones/`, `docs/parking.md` |
-| 0121 | [Two data roots: the repository and SeriousPlanetData](0121-two-data-roots.md) | accepted (owner, 2026-11-13) | process; `CLAUDE.md`, `docs/routing.md` |
+| 0121 | [Two data roots: the repository and SeriousPlanetData](0121-two-data-roots.md) | accepted (owner, 2026-11-13) | process; `CLAUDE.md`, `docs/routing.md`; `library/` added by 0139 |
 | 0122 | [Fine detail pinned to the stored samples and off on river lines](0122-fine-detail-pinned-to-the-stored-samples.md) | accepted (owner, 2026-11-13) | generator field, render; amends 0098 point 2 |
 | 0128 | [Multi-harness companion lane (`ag2`) alongside Claude Code](0128-multi-harness-companion-lane.md) | accepted (owner, 2026-11-27) | process, tooling; `.agents/`, `GEMINI.md`, `BUILD-062` |
 | 0129 | [River graphs parked](0129-river-graphs-parked.md) | accepted (owner, 2026-11-27) | P3 E4-E6; closes the drafts 0123 (#1499, superseded) and 0125-0127 (parked, lanes digest `review-v4/`); 0124 stays proposed as B's path; `docs/archive/P3/river-graph/` |
@@ -141,5 +141,7 @@ Refreshed by the `adr` skill whenever an ADR is added or its status changes, and
 | 0135 | [The one bake path stores the tiles' driver channels in a record kind of its own](0135-tile-channels-in-the-one-bake-path.md) | accepted (owner, 2026-12-06) | the driver block of 0076 (proposed); amends 0101 points 2 and 3; 0115 (store budget); GEN-208, STRM-088 |
 | 0136 | [The region writer runs K7 on every tile first, and the lake stage reads the stored cores of the cell set](0136-two-pass-region-writer.md) | accepted (owner, 2026-12-07) | the lake stage's reading of CON-30 (0119 point 4); GEN-182, GEN-209, GEN-214, GEN-218; BUDG-016 |
 | 0137 | [The compact slot carries the parent's normal block](0137-parent-normal-block-in-the-compact-slot.md) | accepted (owner, 2026-12-09) | amends 0033 point 4 and 0073 point 3 (REND-078, GEN-025) |
+| 0138 | [The surface material is world data, read by the renderer and the game alike](0138-surface-material-is-world-data.md) | accepted (owner, 2026-12-09) | amends 0039 point 3 and 0042 point 6 in part; decides 0076 points 4 and 5 for ground materials (points 1 and 7 kept, point 3 not adopted) |
+| 0139 | [The local asset library is a root of SeriousPlanetData](0139-local-asset-library.md) | accepted (owner, 2026-12-09) | amends 0121 (a fourth root); S-GroundTex-3 D3 |
 
 Numbers without a file in this folder: 0095 (a sunset-shadow draft that never reached the repo; the item is in `docs/parking.md`), 0123 (draft PR #1499, closed as superseded by 0129), 0124 (drainage at L in one scaled round: B's path, proposed, in the lanes digest), 0125-0127 (river hierarchy, regions, lakes and basins: drafts in the lanes digest `review-v4/`, parked by 0129).

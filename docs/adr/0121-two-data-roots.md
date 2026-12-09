@@ -1,5 +1,6 @@
 # 0121 Two data roots: the repository and SeriousPlanetData
 Status: accepted (owner, 2026-11-13)
+Maintained: 2026-12-09, links: a fourth root, `library/`, is added by ADR 0139.
 Date: 2026-11-13
 Source: owner, 2026-11-13; amends ADR 0120 point 7 (the path of the order files)
 

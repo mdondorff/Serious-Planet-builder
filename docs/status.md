@@ -10,7 +10,15 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-09)
-S-GroundTex-2 closed 2026-12-09 (`docs/archive/S-GroundTex-2/`). S-GroundTex-3 drafted (O3 + O4); bench `worlds/s9-bench-c1`.
+S-GroundTex-2 closed 2026-12-09 (`docs/archive/S-GroundTex-2/`). S-GroundTex-3 open (owner, 2026-12-09; O3 + O4).
+
+| Exit | Step | Lane |
+|---|---|---|
+| E1 | atlas hygiene | crusader |
+| E2 | material table and point query (ADR 0138) | explorer |
+| E3 | GPU material function after E2 | crusader |
+| E4 | rock and grass requirements | spikes |
+| E5 | library fetch, then methods after D2 | spikes |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 returns as the integration gate before ground-textures O5. No erosion, lake or halo polish before then. Its entry list:
@@ -39,7 +47,7 @@ O8 returns as the integration gate before ground-textures O5. No erosion, lake o
 - **CI flake `gpu_stream_perf` lit-scene smoke** (2026-11-10): the 240 s limit hit on Windows WARP C 6 times (last 258 s, #1582); each further one adds to the count, no limit change. Times 130-240 s since a600c56b (ground-detail-patch); TEST-106's phase marks are read next time.
 - **Flake: a 0xc0000005 abort in `planet tests::the_erosion_options_are_viewer_options...`** (2026-11-26, crusader #1667's runs): seen once; it passed in every other run. On a recurrence, keep the full output.
 - **Look item: piedmont stepped white shore** (S-Erosion-8 E1 look-review row 3; owner 2026-12-06: tracked): the foam band steps with the surface (K7's ribs; S-Erosion-9 E4 parked, its record). The deep-water grid (ATMO-013's waves) is parked after O8 (`docs/parking.md`).
-- **Look items from S-Erosion-9's look-reviews, older than their rows** (lanes digest `look-S-Erosion-9-*`): (1) seabed colour on an inland bowl 0.6-3.4 m above the sea, no water (alpine lake 40); (2) straight-edged colour blocks (alpine oblique30; a 3 km straight sand edge at coast lake 26); (3) stair steps along a shadow edge (deepest-low2), unknown; (4) a dry H1 square inside lake 4653's bowl (the zone-square bowl, `lake_bowl_beds`); (5) stored-wet cells drawn as ground where two same-level lakes meet (sq-1599; REND-072's one body per plan tile, not run).
+- **Look items from S-Erosion-9's look-reviews, older than their rows** (lanes digest `look-S-Erosion-9-*`): (1) seabed colour on an inland bowl (alpine lake 40); (2) straight-edged colour blocks (alpine oblique30; coast lake 26); (3) stair steps along a shadow edge, unknown; (4) a dry H1 square in lake 4653's bowl; (5) stored-wet cells drawn as ground where two same-level lakes meet (sq-1599).
 - **Look item: long straight thin line across the hills plateau** (S-Erosion-8 E1 look-review row 4; owner 2026-12-06: tracked): the hills bench commit's east edge (spikes, `look-S-Erosion-8-E1/item4-region-edge.md`); absent in a planet bake; the stitch is GEN-218 (O8).
 - **Near-limit `planet-generators classes::the_mask_has_no_jump_where_the_nearest_or_the_second_plate_changes`** (2026-12-06, explorer E3): 180 s kill in the full parallel test-fast run, 20 s alone; prepush stops at the first failure; lanes rerun with `--no-fail-fast`. A BUILD item (one retry, or a longer limit) is due. Each further hit adds to the count.
 - **Near-limit `water_cut::the_exact_minimum_cuts_a_node_at_its_bound`** (planet-frame, 2026-11-27, spikes #1684): 180 s timeout hit in two full-thread local prepushes; 3 s alone, 9.8 s at 10 test threads. Each further hit adds to the count, with no limit change.
