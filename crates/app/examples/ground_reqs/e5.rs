@@ -189,8 +189,8 @@ pub fn load_set(dir: &Path, name: &str, period_m: f64, bedded: bool) -> Result<S
         if n[2] < 0.0 {
             neg += 1;
         }
-        let l = len.max(1e-6);
-        nr.push([n[0] / l, n[1] / l, n[2] / l, rou[k][0]]);
+        // the source's own length is kept (its shortening is the sub-texel spread; the shading takes the length, so the mean holds over the mips)
+        nr.push([n[0], n[1], n[2], rou[k][0]]);
     }
     dev.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let p99 = dev[(dev.len() - 1) * 99 / 100];
@@ -323,6 +323,44 @@ pub fn face_plane(p: V3) -> (Face, f64, f64, V3, V3, V3) {
     (face, p[ia], p[ib], unit_axis(ia), unit_axis(ib), unit_axis(axis))
 }
 
+/// The lattice plane of the face whose axis is `axis` (0 x, 1 y, 2 z), on the side of `p`.
+pub fn face_plane_axis(p: V3, axis: usize) -> (Face, f64, f64, V3, V3, V3) {
+    let unit_axis = |i: usize| {
+        let mut v = [0.0; 3];
+        v[i] = 1.0;
+        v
+    };
+    let (ia, ib) = match axis {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    };
+    let face = Face((2 * axis + usize::from(p[axis] < 0.0)) as u8);
+    (face, p[ia], p[ib], unit_axis(ia), unit_axis(ib), unit_axis(axis))
+}
+
+/// The two faces a point may take its lattice from and their weights: the dominant axis `a`, the second `b`, and the weight of `a`,
+/// `0.5 + 0.5 smoothstep(0, band, d)` with `d = (|p_a| - |p_b|) / sqrt 2` the point's distance from the cube edge between them (metres).
+pub fn face_weights(p: V3, band: f64) -> (usize, usize, f64) {
+    let a3 = [p[0].abs(), p[1].abs(), p[2].abs()];
+    let a = if a3[0] >= a3[1] && a3[0] >= a3[2] { 0 } else if a3[1] >= a3[2] { 1 } else { 2 };
+    let b = (0..3).filter(|&i| i != a).max_by(|&i, &j| a3[i].partial_cmp(&a3[j]).unwrap().then(j.cmp(&i))).unwrap();
+    let d = (a3[a] - a3[b]) / std::f64::consts::SQRT_2;
+    let t = (d / band).clamp(0.0, 1.0);
+    (a, b, 0.5 + 0.5 * t * t * (3.0 - 2.0 * t))
+}
+
+/// A method across the cube edges: the face's lattice, cross-faded with the neighbouring face's within `band` metres of the edge (twice the samples there).
+fn across_faces(p: V3, band: f64, f: &dyn Fn((Face, f64, f64, V3, V3, V3)) -> (V3, V3, f64)) -> (V3, V3, f64) {
+    let (a, b, wa) = face_weights(p, band);
+    let sa = f(face_plane_axis(p, a));
+    if wa >= 1.0 {
+        return sa;
+    }
+    let sb = f(face_plane_axis(p, b));
+    (add(mul(sa.0, wa), mul(sb.0, 1.0 - wa)), add(mul(sa.1, wa), mul(sb.1, 1.0 - wa)), sa.2 * wa + sb.2 * (1.0 - wa))
+}
+
 /// The tangent-plane offset from a lattice point `(xc, yc)` of the face plane to the point `p`: the vector `d` with the plane components
 /// `(x - xc, y - yc)` and `d . up = 0` (the projection along the local up).
 pub fn tangent_offset(p: V3, up: V3, x: f64, y: f64, xc: f64, yc: f64, ax: V3, ay: V3, an: V3) -> V3 {
@@ -395,18 +433,25 @@ fn cell_sample(set: &Set, nrm: V3, foot: f64, d: V3, height: f64, up: V3, e: V3,
         let tx = add(mul(ax, cr), mul(ay, sr));
         let ty = add(mul(ax, -sr), mul(ay, cr));
         let tn = add(add(mul(tx, t[0]), mul(ty, t[1])), mul(normal, side * t[2]));
-        alb = add(alb, mul([a[0], a[1], a[2]], w[k]));
+        alb = add(alb, mul(sub([a[0], a[1], a[2]], set.mean_albedo), w[k]));
         wn = add(wn, mul(tn, w[k]));
         rough += w[k] * t[3];
     }
-    (alb, wn, rough)
+    // the variance-preserving blend over the planes (as over the hex taps): a two-plane mix keeps the contrast of one plane
+    let w2: f64 = w.iter().map(|x| x * x).sum();
+    let gain = 1.0 / w2.sqrt();
+    (add(set.mean_albedo, mul(alb, gain)), wn, rough)
 }
 
 /// M1: cells of 64 m with a 4 m cross-fade (a partition of unity of smoothstep ramps; up to four cells at a corner), on the face plane's coordinates.
 pub fn m1_sample(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, f64) {
+    across_faces(p, 4.0, &|pl| m1_on(set, p, nrm, foot, radius, pl))
+}
+
+fn m1_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64, V3, V3, V3)) -> (V3, V3, f64) {
     const C: f64 = 64.0;
     const B: f64 = 4.0;
-    let (face, x, y, ax, ay, an) = face_plane(p);
+    let (face, x, y, ax, ay, an) = pl;
     let up = unit(p);
     let height = dot(p, up) - radius;
     let (ci, cj) = ((x / C).floor() as i64, (y / C).floor() as i64);
@@ -434,15 +479,19 @@ pub fn m1_sample(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, 
             wsum += w;
         }
     }
-    (mul(alb, 1.0 / wsum), unit(wn), rough / wsum)
+    (mul(alb, 1.0 / wsum), mul(wn, 1.0 / wsum), rough / wsum)
 }
 
 /// M2: the hex fetch: the three hex cells around the point (centres on a triangle lattice of one period in the face plane), weights `b_i^4`
 /// normalised, the albedo blended with the variance-preserving rule around the set's mean, a random turn and in-plane rotation (none for a bedded set)
 /// and an offset per cell.
 pub fn m2_sample(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, f64) {
+    across_faces(p, 2.0 * set.period_m, &|pl| m2_on(set, p, nrm, foot, radius, pl))
+}
+
+fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64, V3, V3, V3)) -> (V3, V3, f64) {
     let l = set.period_m;
-    let (face, x, y, ax, ay, an) = face_plane(p);
+    let (face, x, y, ax, ay, an) = pl;
     let up = unit(p);
     let height = dot(p, up) - radius;
     // the row spacing is 13/15 of the period (0.8667 for sqrt(3)/2 = 0.8660): an integer in 1/32 m for periods of a multiple of 15/32 m
@@ -478,5 +527,5 @@ pub fn m2_sample(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, 
     }
     let gain = 1.0 / w2.sqrt();
     let out = [0, 1, 2].map(|c| (set.mean_albedo[c] + alb[c] * gain).clamp(0.0, 1.0));
-    (out, unit(wn), rough)
+    (out, wn, rough)
 }

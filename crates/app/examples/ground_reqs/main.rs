@@ -497,8 +497,8 @@ fn crest(lines: usize) {
 }
 
 /// The crest statistic at `pitch` (and the same footprint) over `-half..half` metres across the crest, the flanks beyond `flank` metres.
-fn crest_with(methods: &[(Method, &str)], lines: usize, pitch: f64, half: f64, flank: f64) {
-    println!("## REQ-4 frame flips at crests: flanks of slope phi meeting in a 1 m zone; lit pairs at 2 mm (footprint 2 mm) over the zone, and the contrast at the zone's middle over the flanks'");
+fn crest_with(methods: &[(Method, &str)], lines: usize, pitch: f64, half: f64, flank_m: f64) {
+    println!("## REQ-4 frame flips at crests: flanks of slope phi meeting in a 1 m zone; lit pairs at {pitch} m (the same footprint) over the zone, the flanks beyond {flank_m} m, and the contrast at the zone's middle over the flanks'");
     println!("method,place,phi_deg,crest_az_deg,zone_over2_pct,zone_max,flank_over2_pct,flank_max,contrast_mid_ratio");
     let climate = AlbedoParams::EARTH.albedo(8.0, 900.0, 0.5, 1500.0);
     for &(method, mname) in methods {
@@ -540,7 +540,7 @@ fn crest_with(methods: &[(Method, &str)], lines: usize, pitch: f64, half: f64, f
                             let v = pair_stat([vals[i - 1].0, vals[i].0, vals[i + 1].0, vals[i + 2].0]);
                             if steps[i].abs() <= 0.6 {
                                 zone.push(v);
-                            } else if steps[i].abs() >= flank {
+                            } else if steps[i].abs() >= flank_m {
                                 flank.push(v);
                             }
                         }
@@ -561,7 +561,7 @@ fn crest_with(methods: &[(Method, &str)], lines: usize, pitch: f64, half: f64, f
                         }
                     }
                     let sd: Vec<f64> = (0..steps.len()).map(|i| (stds[i] / lines as f64 - (sum[i] / lines as f64).powi(2)).max(0.0).sqrt()).collect();
-                    let far: f64 = (0..steps.len()).filter(|&i| steps[i].abs() >= flank).map(|i| sd[i]).sum::<f64>() / steps.iter().filter(|s| s.abs() >= flank).count() as f64;
+                    let far: f64 = (0..steps.len()).filter(|&i| steps[i].abs() >= flank_m).map(|i| sd[i]).sum::<f64>() / steps.iter().filter(|s| s.abs() >= flank_m).count() as f64;
                     // the contrast in the middle of the zone (where the planes' weights cross, |s| < 0.1 m) over the far flanks', as means (a minimum of noisy estimates is biased low)
                     let mid: Vec<f64> = (0..steps.len()).filter(|&i| steps[i].abs() < 0.1).map(|i| sd[i]).collect();
                     let zmin = mid.iter().sum::<f64>() / mid.len() as f64;

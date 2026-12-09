@@ -149,8 +149,8 @@ pub fn init(device: &wgpu::Device, queue: &wgpu::Queue) {
             (0..n * n)
                 .map(|k| {
                     let v = [2.0 * nor[k][0] - 1.0, 2.0 * nor[k][1] - 1.0, 2.0 * nor[k][2] - 1.0];
-                    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
-                    [v[0] / l, v[1] / l, v[2] / l, rou[k][0]]
+                    // the source's own length is kept (the twin's rule)
+                    [v[0], v[1], v[2], rou[k][0]]
                 })
                 .collect(),
         );

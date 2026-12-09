@@ -8,6 +8,9 @@
 const E5_METHOD: u32 = E5_METHOD_VALUE;
 const E5_SIZE: f32 = 1024.0;
 const E5_TOP_LOD: f32 = 10.0;
+// The break-up's octave cells in 1/32 m (set from the island counts of REND-083 (b)).
+const E5_BREAKUP_C1: i32 = 768;
+const E5_BREAKUP_C2: i32 = 192;
 
 // The period of each set in 1/32 m (rock, scree, snow, grass, soil): a multiple of 15 so the hex row spacing (13/15) is an integer.
 fn e5_period_u(k: u32) -> i32 {
@@ -52,12 +55,20 @@ struct E5Pos {
     an: vec3<f32>,
 };
 
-fn e5_pos(node_index: u32, local: vec3<f32>, up: vec3<f32>) -> E5Pos {
+// The fragment's anchor: the integer 1/32 m cell of the tile origin and the float part (its fraction plus the tile-local offset, in cells).
+fn e5_cells(node_index: u32, local: vec3<f32>) -> array<vec3<f32>, 2> {
     let cell = vec3<i32>(bitcast<i32>(nodes[node_index].phase[0].w), bitcast<i32>(nodes[node_index].phase[1].w), bitcast<i32>(nodes[node_index].phase[2].w));
     let frac = vec3<f32>(nodes[node_index].phase[3].w, nodes[node_index].phase[4].w, nodes[node_index].phase[5].w) + local * 32.0;
-    let a = abs(up);
+    return array<vec3<f32>, 2>(bitcast<vec3<f32>>(cell), frac);
+}
+
+// The fragment on the face plane of axis `axis` (0 x, 1 y, 2 z), on the side of `up`.
+fn e5_pos_axis(node_index: u32, local: vec3<f32>, up: vec3<f32>, axis: u32) -> E5Pos {
+    let c = e5_cells(node_index, local);
+    let cell = bitcast<vec3<i32>>(c[0]);
+    let frac = c[1];
     var p: E5Pos;
-    if (a.x >= a.y && a.x >= a.z) {
+    if (axis == 0u) {
         p.face = select(1u, 0u, up.x >= 0.0);
         p.xi = cell.y;
         p.yi = cell.z;
@@ -66,7 +77,7 @@ fn e5_pos(node_index: u32, local: vec3<f32>, up: vec3<f32>) -> E5Pos {
         p.ax = vec3<f32>(0.0, 1.0, 0.0);
         p.ay = vec3<f32>(0.0, 0.0, 1.0);
         p.an = vec3<f32>(1.0, 0.0, 0.0);
-    } else if (a.y >= a.z) {
+    } else if (axis == 1u) {
         p.face = select(3u, 2u, up.y >= 0.0);
         p.xi = cell.x;
         p.yi = cell.z;
@@ -86,6 +97,18 @@ fn e5_pos(node_index: u32, local: vec3<f32>, up: vec3<f32>) -> E5Pos {
         p.an = vec3<f32>(0.0, 0.0, 1.0);
     }
     return p;
+}
+
+fn e5_dominant(up: vec3<f32>) -> u32 {
+    let a = abs(up);
+    if (a.x >= a.y && a.x >= a.z) {
+        return 0u;
+    }
+    return select(2u, 1u, a.y >= a.z);
+}
+
+fn e5_pos(node_index: u32, local: vec3<f32>, up: vec3<f32>) -> E5Pos {
+    return e5_pos_axis(node_index, local, up, e5_dominant(up));
 }
 
 // `x / d` of a plane coordinate (1/32 m) as an exact integer part and a fraction.
@@ -130,6 +153,8 @@ fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: 
     out.rough = 0.0;
     let cr = cos(rot);
     let sr = sin(rot);
+    let mean = textureSampleLevel(e5_alb, e5_smp, vec2<f32>(0.5), i32(k), E5_TOP_LOD).xyz;
+    var w2 = 0.0;
     for (var q = 0u; q < 5u; q = q + 1u) {
         let wq = w[q] / ws;
         if (wq <= 0.0) {
@@ -145,10 +170,13 @@ fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: 
         let side = select(-1.0, 1.0, dot(nrm, normals[q]) >= 0.0);
         let tx = axu[q] * cr + ay * sr;
         let ty = axu[q] * -sr + ay * cr;
-        out.alb = out.alb + a * wq;
+        out.alb = out.alb + (a - mean) * wq;
         out.n = out.n + (tx * tv.x + ty * tv.y + normals[q] * side * tv.z) * wq;
         out.rough = out.rough + t.w * wq;
+        w2 = w2 + wq * wq;
     }
+    // the variance-preserving blend over the planes (as over the hex taps)
+    out.alb = mean + out.alb / sqrt(w2);
     return out;
 }
 
@@ -226,7 +254,7 @@ fn e5_m2(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32
         w2 = w2 + wt * wt;
     }
     out.alb = clamp(mean + out.alb / sqrt(w2), vec3<f32>(0.0), vec3<f32>(1.0));
-    out.n = normalize(out.n);
+    // the normal stays un-normalised: its length (the mips' averaging) scales the diffuse cosine, so the mean holds over the footprints
     return out;
 }
 
@@ -266,7 +294,7 @@ fn e5_m1(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32
         }
     }
     out.alb = out.alb / wsum;
-    out.n = normalize(out.n);
+    out.n = out.n / wsum;
     out.rough = out.rough / wsum;
     return out;
 }
@@ -290,11 +318,43 @@ fn e5_noise(p: E5Pos, cu: i32, salt: u32, foot: f32) -> f32 {
     return mix(mix(c00, c10, sx), mix(c01, c11, sx), sy) * f;
 }
 
-fn e5_sample(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32) -> E5Sample {
+fn e5_sample_on(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32) -> E5Sample {
     if (E5_METHOD == 1u) {
         return e5_m1(k, p, nrm, up, height, foot);
     }
     return e5_m2(k, p, nrm, up, height, foot);
+}
+
+// Across the cube edges: within the band of the edge the neighbouring face's lattice is sampled too and the two are cross-faded by the
+// distance from the edge, `(|p_a| - |p_b|) / sqrt 2`, exact from the integer anchors (|cell| ~ 2e8 fits an i32 difference).
+fn e5_sample(k: u32, node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32) -> E5Sample {
+    let a = e5_dominant(up);
+    let au = abs(up);
+    var b = select(0u, 1u, a == 0u);
+    for (var i = 0u; i < 3u; i = i + 1u) {
+        if (i != a && au[i] > au[b]) {
+            b = i;
+        }
+    }
+    let c = e5_cells(node_index, local);
+    let cell = bitcast<vec3<i32>>(c[0]);
+    let sa = select(-1, 1, cell[a] >= 0);
+    let sb = select(-1, 1, cell[b] >= 0);
+    let di = sa * cell[a] - sb * cell[b];
+    let dist = (f32(di) + f32(sa) * c[1][a] - f32(sb) * c[1][b]) / (32.0 * 1.41421356);
+    let band = select(2.0 * f32(e5_period_u(k)) / 32.0, 4.0, E5_METHOD == 1u);
+    let t = clamp(dist / band, 0.0, 1.0);
+    let wa = 0.5 + 0.5 * t * t * (3.0 - 2.0 * t);
+    let s_a = e5_sample_on(k, e5_pos_axis(node_index, local, up, a), nrm, up, height, foot);
+    if (wa >= 1.0) {
+        return s_a;
+    }
+    let s_b = e5_sample_on(k, e5_pos_axis(node_index, local, up, b), nrm, up, height, foot);
+    var out: E5Sample;
+    out.alb = mix(s_b.alb, s_a.alb, wa);
+    out.n = mix(s_b.n, s_a.n, wa);
+    out.rough = mix(s_b.rough, s_a.rough, wa);
+    return out;
 }
 
 // The replacement of the ground detail: today's material weights (with the methods' break-up) mapped to the five sets, the two strongest sets
@@ -316,7 +376,7 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
     let n = normalize(normal);
     let pos = e5_pos(node_index, local, up);
     let cs = clamp(dot(n, up), 0.0, 1.0);
-    let cs_w = clamp(cs + 0.08 * (0.65 * e5_noise(pos, 192, 21u, foot) + 0.35 * e5_noise(pos, 48, 22u, foot)), 0.0, 1.0);
+    let cs_w = clamp(cs + 0.08 * (0.65 * e5_noise(pos, E5_BREAKUP_C1, 21u, foot) + 0.35 * e5_noise(pos, E5_BREAKUP_C2, 22u, foot)), 0.0, 1.0);
     let mw = material_weights(vec4<f32>(cs_w, h, t, p), vec4<f32>(0.0, drv.x, drv.y, drv.z), chn);
     out.w = mw.a;
     out.w2 = mw.b;
@@ -339,21 +399,23 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
         return out;
     }
     let height = h;
-    let a = e5_sample(k1, pos, n, up, height, foot);
+    let a = e5_sample(k1, node_index, local, n, up, height, foot);
     var alb = a.alb;
     var nn = a.n;
     var rough = a.rough;
     if (sw[k2] > 0.0) {
-        let b = e5_sample(k2, pos, n, up, height, foot);
+        let b = e5_sample(k2, node_index, local, n, up, height, foot);
         let w1 = sw[k1] / wsum;
         alb = mix(b.alb, a.alb, w1);
-        nn = normalize(mix(b.n, a.n, w1));
+        nn = mix(b.n, a.n, w1);
         rough = mix(b.rough, a.rough, w1);
     }
     let b64 = 0.65 * e5_noise(pos, 2048, 31u, 0.0) + 0.35 * e5_noise(pos, 512, 32u, 0.0);
     let tint = 1.0 + 0.12 * (drv.y - 0.5) - 0.08 * (drv.z - 0.5) + 0.06 * b64;
-    out.tone = clamp(alb * tint, vec3<f32>(0.0), vec3<f32>(1.0));
+    // the length-preserving shading: the albedo takes the blended normal's length, the shading normal its direction
+    let len = max(length(nn), 1e-4);
+    out.tone = clamp(alb * tint * mix(1.0, len, strength), vec3<f32>(0.0), vec3<f32>(1.0));
     out.rough = rough * (1.0 - 0.3 * clamp(drv.y, 0.0, 1.0));
-    out.normal = normalize(mix(n, nn, strength));
+    out.normal = normalize(mix(n, nn / len, strength));
     return out;
 }

@@ -6,6 +6,25 @@ level_mask = false
 [look]
 ground_detail = 1.0
 
+# rock from 18 to 28 degrees of slope (the bench has no steeper ground than its 27-degree cone and 31-degree ridge), grass and sand above
+[[look.curve]]
+material = "rock"
+input = "slope_cos"
+lo = 0.95
+hi = 0.88
+
+[[look.curve]]
+material = "grass"
+input = "slope_cos"
+lo = 0.88
+hi = 0.95
+
+[[look.curve]]
+material = "sand"
+input = "slope_cos"
+lo = 0.88
+hi = 0.95
+
 [[pose]]
 feature = "pad"
 name = "pad-eye"
@@ -55,7 +74,6 @@ heading_deg = 0.0
 pitch_deg = 12.0
 sun_local_hours = 16.5
 sun_declination_deg = 20.0
-view = "lighting"
 
 [[pose]]
 feature = "pad"

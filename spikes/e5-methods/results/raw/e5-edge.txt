@@ -1,4 +1,13 @@
 ## REND-083 the methods' rock/grass edge with the break-up (amplitude 0.08 of the cosine; octaves 6 m and 1.5 m)
+# break-up octaves 6 m and 1.5 m
 foot 0.005 m: (a) band 12.6 deg, 83.8 m; (b) edge rms 6.65 m, correlation 8.25 m; islands 86 (under 1 m: 33, under 2 m: 61), diameter p10 0.40 m, p50 1.29 m, max 9.31 m
 foot 0.5 m: (a) band 12.6 deg, 83.8 m; (b) edge rms 7.45 m, correlation 5.25 m; islands 11 (under 1 m: 0, under 2 m: 0), diameter p10 2.75 m, p50 4.36 m, max 10.30 m
 foot 2 m: (a) band 12.6 deg, 83.8 m; (b) edge rms 0.00 m, correlation 0.25 m; islands 0 (under 1 m: 0, under 2 m: 0), diameter p10 NaN m, p50 NaN m, max NaN m
+# break-up octaves 12 m and 4 m
+foot 0.005 m: (a) band 12.6 deg, 83.8 m; (b) edge rms 5.03 m, correlation 4.00 m; islands 13 (under 1 m: 1, under 2 m: 2), diameter p10 1.26 m, p50 3.57 m, max 14.90 m
+foot 0.5 m: (a) band 12.6 deg, 83.8 m; (b) edge rms 5.55 m, correlation 4.00 m; islands 9 (under 1 m: 1, under 2 m: 3), diameter p10 1.35 m, p50 4.72 m, max 13.56 m
+foot 2 m: (a) band 12.6 deg, 83.8 m; (b) edge rms 2.86 m, correlation 6.75 m; islands 0 (under 1 m: 0, under 2 m: 0), diameter p10 NaN m, p50 NaN m, max NaN m
+# break-up octaves 24 m and 6 m
+foot 0.005 m: (a) band 12.6 deg, 83.8 m; (b) edge rms 14.32 m, correlation 11.75 m; islands 4 (under 1 m: 0, under 2 m: 2), diameter p10 1.23 m, p50 3.91 m, max 8.82 m
+foot 0.5 m: (a) band 12.6 deg, 83.8 m; (b) edge rms 14.32 m, correlation 11.75 m; islands 3 (under 1 m: 0, under 2 m: 1), diameter p10 1.67 m, p50 3.33 m, max 9.02 m
+foot 2 m: (a) band 12.6 deg, 83.8 m; (b) edge rms 14.58 m, correlation 20.50 m; islands 1 (under 1 m: 0, under 2 m: 0), diameter p10 14.35 m, p50 14.35 m, max 14.35 m

@@ -14,6 +14,7 @@ Code location: branch `spike/e5-methods` (throwaway).
 ## Changes to the definitions after the first run (2026-12-09, spikes lane; the old text stays above)
 - The validator's normal rule: the library's 1K NormalGL maps are not unit length (median length Rock030 0.87, Gravel026 0.96, Snow006 0.96, Grass004 0.68, Ground037 0.92; p1 0.35 to 0.79): the downsampling to 1K averaged the vectors. The rule "length within 0.9 to 1.1 at p99" refused all five sets. Revised: each texel is renormalised and the length distribution recorded (a Toksvig roughness hint, not used here); a map is refused only when it points down (over 1 % of texels with z < 0, or a median z under 0.5). Rock030 has 0.16 % of texels with z < 0 (min z -0.11), kept.
 - E5-O3's continuity: the header's "no step over 1e-6 for a normal turned by 1e-6 rad" (a Lipschitz constant of 1) is stricter than the weight rule allows; measured: largest step 1.22e-5 for 1e-6 rad (Lipschitz 12.2) over 20,000 normals. The oracle reads continuity as a Lipschitz bound of 50.
+- After the first metric runs (2026-12-09, spikes lane): (1) the cube-edge cross-fade of the header is built (it was not in the first twin; the seam statistic showed 95 to 99 % of pairs over 2/255 at the edge); (2) the shading takes the blended normal's length (the mips' averaging) and its direction separately, and the source maps' own lengths are kept at mip 0, so the diffuse mean holds over the footprints (the first runs drifted -11 % from the normal maps alone); (3) the planes are blended with the variance-preserving rule like the hex taps (a two-plane mix lost about 1/sqrt 2 of the contrast on 45-degree flanks); (4) the break-up octaves are 24 m and 6 m (from 6 m and 1.5 m: 33 islands under 1 m at near range; 12 m and 4 m: 1; 24 m and 6 m: none under 1 m, two under 2 m).
 - E5-O1's missing map: the refusal is the read error naming the file (the manifest still names it); the oracle reads "names the file".
 
 ## The two methods (definitions, before the code)
@@ -40,3 +41,40 @@ M2 (hex fetch): hex cells of one texture period on a triangle lattice whose row 
 | E5-O4 | the cell hash is a function of the cell's integer coordinates only: the same pattern from two tiles' anchors (REND-086) | A |
 | E5-O5 | the WGSL sampling and blend through a compute entry against the CPU twin on the same texels, LOD and weights: within 2/255 of each channel (f32 trilinear, 8-bit texels); the bound is set here before the probe runs | B |
 | E5-O6 | M1 tiled at its period and M2 at a period give REND-082 controls (M1 must show the period's peak; M2 must not) | A |
+
+Status: open (2026-12-09 evening: the twins measured on every bar after four corrections, the first GPU sheet drawn; open below)
+
+## Results so far (CPU twins, `raw/e5-*.txt`; the sheet: `images/e5-sheet-draft-1.jpg`)
+| Bar (D2) | M1 (64 m cells) | M2 (hex fetch) | Today (SPIKE-159) |
+|---|---|---|---|
+| REND-081 stretch, 0-30 deg (at most 1.25) | 1.00 to 1.155 at every place, the cube diagonal included: pass | the same projection: pass | 1.73 flat at the diagonal: fail |
+| REND-081, 0-90 deg worst active plane (at most 1.75) / weighted mean (at most 1.50) | 1.574 / 1.448: pass | pass | 1.92: fail |
+| REND-082 repetition, near / aerial (at most 0.15) | 0.18-0.37 / up to 0.67 (rock): fail | 0.009-0.094 / 0.008-0.009: pass | 0.06-0.10 / 0.045: pass |
+| REND-083 (a) band 3-8 deg | 12.6 deg: the table's band, not the method's | the same | the same |
+| REND-083 (b) excursion / correlation; islands under 1 m, under 2 m | break-up 24 m + 6 m: 14.3 m / 11.8 m; 0 and 2 of 4 islands (near range) | the same (the break-up is shared) | patch 0: a straight contour |
+| REND-084 crests (36 cases: share, max, contrast) | share within the flanks in every case; max over 1.2 x the flanks in 7 of 36 and contrast under 0.85 in 4 (extreme-value statistics of a photo texture over 60 lines; mostly at 45-degree flanks) | the same picture | pass |
+| REND-085 bedding | Rock030 is not bedded (coherence 0.07-0.49, angles random): no library set can show the bar | the same | none |
+| REND-086 continuity (cube edges) | after the cross-fade: 0.2-3.0 % of pairs over 2/255 at the edge against 0.8-2.2 % inside: pass | 1.2-3.0 % against 0.8-2.5 %: pass | pass |
+| REND-087 drift (at most 2 %) | rock +15 %, scree +4.7 %, soil +2.3 %, grass +2.0 %, snow 0.2 %; mixed with the break-up -7.3 %: fail | rock +11.6 %, scree +4.3 %, grass +1.6 %, soil -0.3 %, snow -0.2 %; mixed -8.7 %: fail | rock -6.6 % |
+| REND-088 (a) samples, worst path (at most 24) | 32 at a cell corner, 64 in the cube-edge band: fail | 24, 48 in the cube-edge band (about 1e-6 of the surface): pass outside the band | 0 samples, 72 hashes |
+| REND-088 (b) ms | not measured (no window) | not measured | 1.2-2.9 ms |
+
+## Findings that changed the methods (dated in the header)
+- The library's 1K normal maps are shortened (median length 0.68 to 0.96): the validator renormalises nothing now and refuses only a map that points down.
+- The cube-edge seam: without the cross-fade 95 to 99 % of the pairs at the edge jump over 2/255; with it the edge is at the interior floor.
+- The drift is the normal maps', not the albedo's (albedo alone: at most 1.8 %). Normalised shading drifts -1 to -11 % (far brighter than near: the mips' averaged normals renormalised flat); length-preserving shading with the source lengths drifts +2 to +15 % (near brighter: the cosine's clamp at a 30-degree sun gives the tilted texels more than their linear mean). No linear prefilter keeps a clamped cosine's mean; the remaining levers are a weaker normal strength or a footprint fade of the normal (not run).
+- The break-up's fade moves the mixed rock/grass mean by -7 to -9 %: fading a zero-mean noise inside a non-linear weight shifts the mean weight; a mean-keeping fade needs the weight curve's convolution with the noise (not built).
+- A two-plane mix lost about 1/sqrt 2 of the contrast on 45-degree flanks; the planes now blend with the variance-preserving rule.
+
+## What the first sheet shows (`images/e5-sheet-draft-1.jpg`; RTX, the bench, rock lowered to 18-28 deg of slope in all three columns so the bench shows rock at all)
+- M1's 64 m cells read as a grid of squares on the cone at a low sun and as stripes of the tiled period on the pad at 30 m: the repetition REND-082 measures, plainly visible.
+- M2 has no grid, but at 30 m a swirl of rotated cells: Grass004 has large dark streaks, and the random turn per hex cell (1.4 m) shows the cells as arcs; REND-082's autocorrelation does not see it (each cell's content differs, only its outline repeats). Candidates: no in-plane turn for streaky sets, cells of two periods, Mikkelsen's luminance-weighted blend.
+- Rock030 is a dark set (mean albedo 0.08): the cone reads near black against today's climate rock; the library has no other rock.
+- The colours differ from today's column because the methods take the sets' albedo where today takes the climate's (the bench's climate is dry: sand); the sheet is not a like-for-like colour comparison.
+
+## Open (before the owner's look on 2026-12-16)
+1. M2's swirl (the three candidates above) and a second sheet.
+2. A normal-strength variant for REND-087 and the mean-keeping break-up fade.
+3. E5-O5 (the WGSL against the twin through a compute entry): taken by sonnet-explorer on `spike/e5-oracle`.
+4. REND-088 (b) in a window the lead gives: each method's own cost against the material-function-off frame.
+5. The promotion or park record at the close.

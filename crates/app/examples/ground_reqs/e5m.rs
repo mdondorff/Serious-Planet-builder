@@ -15,7 +15,7 @@ pub fn run(what: &str, points: usize) {
     }
     if all || what == "e5-crest" {
         // the photo sets' texels are 1.4 to 2.7 mm: the pair statistic needs a pitch under a quarter of a texel (0.3 mm, the same footprint)
-        crest_with(&[(Method::M1(ROCK), "m1-rock"), (Method::M2(ROCK), "m2-rock"), (Method::M2(GRASS), "m2-grass")], 20, 0.0003, 0.8, 0.65);
+        crest_with(&[(Method::M1(ROCK), "m1-rock"), (Method::M2(ROCK), "m2-rock"), (Method::M2(GRASS), "m2-grass")], 60, 0.0003, 0.8, 0.65);
     }
     if all || what == "e5-bedding" {
         bedding_with(&[(Method::M1(ROCK), "m1-rock"), (Method::M2(ROCK), "m2-rock")], points);
@@ -216,9 +216,13 @@ fn repeat_m() {
     }
 }
 
-/// The break-up of the material boundary (#229): two value-noise octaves (6 m, 1.5 m) on the face metres, each faded by the footprint between 0.06 and
+/// The break-up's two octave cells in metres (the header's 6 m and 1.5 m; `edge_m` compares coarser pairs).
+pub static BREAKUP_CELLS: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((24.0, 6.0));
+
+/// The break-up of the material boundary (#229): two value-noise octaves on the face plane, each faded by the footprint between 0.06 and
 /// 0.25 of its cell, shifting the slope cosine by up to 0.08.
 pub fn breakup(p: V3, foot: f64) -> f64 {
+    let (c1, c2) = *BREAKUP_CELLS.lock().unwrap();
     let (face, x, y, _, _, _) = face_plane(p);
     let oct = |cell: f64, salt: u32| -> f64 {
         let f = 1.0 - smooth(0.06, 0.25, foot / cell);
@@ -233,7 +237,7 @@ pub fn breakup(p: V3, foot: f64) -> f64 {
         let v = (c(0, 0) * (1.0 - sx) + c(1, 0) * sx) * (1.0 - sy) + (c(0, 1) * (1.0 - sx) + c(1, 1) * sx) * sy;
         v * f
     };
-    0.08 * (0.65 * oct(6.0, 21) + 0.35 * oct(1.5, 22))
+    0.08 * (0.65 * oct(c1, 21) + 0.35 * oct(c2, 22))
 }
 
 fn drift_m(points: usize) {
@@ -314,6 +318,9 @@ fn edge_m() {
     let (east, north) = frame_at(d);
     let (nx, ny, dx) = (800usize, 400usize, 0.25);
     let slope_at = |x: f64| (20.0 + 30.0 * x / 200.0f64).to_radians();
+    for cells in [(6.0, 1.5), (12.0, 4.0), (24.0, 6.0)] {
+    *BREAKUP_CELLS.lock().unwrap() = cells;
+    println!("# break-up octaves {} m and {} m", cells.0, cells.1);
     for foot in [0.005, 0.5, 2.0] {
         let rock: Vec<bool> = super::par_rows(nx * ny, &|k: usize| {
             let (i, j) = (k % nx, k / nx);
@@ -409,6 +416,8 @@ fn edge_m() {
             x90 - x10
         );
     }
+    }
+    *BREAKUP_CELLS.lock().unwrap() = (24.0, 6.0);
 }
 
 /// A seam check at a cube edge (the lattice changes there; the cross-fade band of the header is not built in this twin): the lit pairs across the edge.
