@@ -20,7 +20,7 @@ pub const NODE_RECORD_STRIDE_MAX: u64 = 512;
 /// `max_storage_buffer_binding_size` of wgpu's default limits, which the adapter gate requires by name, VIEW-001).
 pub const COMPACT_BLOCK_BYTES: u64 = 128 << 20;
 
-/// Slots of a block of at most `block_bytes` for tiles of `cells`: `block_bytes / slot_bytes` (GEN-025; 12,237 at cells 32 in 128 MiB since MESH_VERSION 11, 14,146 before).
+/// Slots of a block of at most `block_bytes` for tiles of `cells`: `block_bytes / slot_bytes` (GEN-025; 12,237 at cells 32 in 128 MiB since MESH_VERSION 12, 13,678 before).
 pub fn block_slots_in(block_bytes: u64, cells: u32) -> u32 {
     u32::try_from(block_bytes / slot_bytes(cells)).unwrap_or(u32::MAX)
 }

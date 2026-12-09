@@ -3,7 +3,7 @@
 //! terrain share's slots (ADR 0033 point 2). Counts only, no device.
 //!
 //! ADR 0033's fractions (R with ancestors at most 10 % of the mid tier's slots, the ground-1m draw set with ancestors at
-//! most 6 %) are for the compact tile's slot count (205,170 at the mid share since the slot of 9,812 B, MESH_VERSION 11; 212,190 at 9,488 B), which is what the product builds (the pools come
+//! most 6 %) are for the compact tile's slot count (183,555 at the mid share since the slot of 10,968 B, MESH_VERSION 12; 205,170 at 9,812 B), which is what the product builds (the pools come
 //! from `tier_compact_pool`, so the pins follow the real configuration).
 
 use planet::worldfield::WorldTerrain;

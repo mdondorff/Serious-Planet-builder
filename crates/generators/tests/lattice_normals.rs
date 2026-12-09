@@ -68,6 +68,13 @@ fn a_tile_evaluates_its_lattice_its_ring_without_the_corners_its_origin_and_for_
         let _ = tile_mesh_field(&field, &TangentWarp, t, cells, R);
         assert_eq!(field.asked.load(Ordering::SeqCst), expect, "CPU mesh, {cells} cells");
     }
+    // A tile of the compact floor has no compact parent: its block holds its own even texels and the builder asks for nothing beyond its lattice (1,222 directions at cells 32).
+    for cells in [16u32, 32, 64] {
+        let floor = id(2, planet_generators::compact::COMPACT_MIN_LEVEL, 1, 2);
+        let field = Counting { asked: AtomicUsize::new(0) };
+        let _ = compact_tile_field(&field, &TangentWarp, floor, cells, R);
+        assert_eq!(field.asked.load(Ordering::SeqCst), lattice_direction_count(cells) + 1, "compact floor tile, {cells} cells");
+    }
 }
 
 /// A smooth field with a known gradient: `A sin(w d.a)` along a fixed unit vector `a`.

@@ -243,7 +243,7 @@ fn seam_statistic(lit: &[Vec<u8>], levels: &[Vec<u8>], tiles: &[Vec<u8>], w: usi
 fn the_boundary_pixel_pairs_of_the_rough_pose_are_no_worse_than_the_pairs_across_the_tile_edges_of_the_coarser_level() {
     // REND-078, bound C: the boundary pixel pairs over 2/255 are at most 1 point more than the pairs across a tile edge of one level, the coarser level of the pair. A tile edge is a texel line of two texel fields, as a level boundary
     // is, and the pixels of a pair across it jump more than the pairs inside a tile (the control tried first: 7 to 25 points more at the levels 11 to 13 where the level is the same on both sides); the interior pairs of the picture are no
-    // control. At 960 x 540 the baseline (the own normals only) shows 32.0, 24.9 and 17.6 % of the boundary pairs over 2/255 at the pairs 11-12, 12-13 and 13-14, against 25 to 30, 13 to 17 and 7 % with the blend.
+    // control. At 960 x 540 the baseline (the own normals only) shows 32.1, 24.7 and 17.6 % of the boundary pairs over 2/255 at the pairs 11-12, 12-13 and 13-14, against 25 to 30, 13 to 17 and 7 % with the blend.
     const POSES_ROUGH: &str = r#"
 level_mask = true
 

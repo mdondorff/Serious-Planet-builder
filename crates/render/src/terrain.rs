@@ -3410,6 +3410,17 @@ mod one_shot_tests {
             "no own texel is read at morph 1 beyond the blend's"
         );
         assert!(body(&shader, "parent_normal").contains("PARENT_WORD"));
+        // The ground detail and the shading take the blended normal (REND-078): the detail's input is `tile_normal(in)` and the lit colour is shaded with the detail's output.
+        assert!(lit.contains("ground_detail(in.node_index, in.local, tile_normal(in), up,"), "the ground detail reads the blended normal");
+        assert!(lit.contains("shade_lit(g.mode.x, g.albedo, gd.normal, up,"), "the lit colour is shaded with the detail's normal");
+        // The reference renderer has no lit path and keeps its `tile_normal`: the interpolated vertex normal, no blend, no parent read (REND-078).
+        let reference = crate::reference::reference_shader();
+        let reference_normal = body(&reference, "tile_normal");
+        assert!(
+            reference_normal.contains("return in.normal;")
+                && !reference_normal.contains("blend_normal_at")
+                && !reference.contains("PARENT_WORD")
+        );
         let atmo: Vec<String> = crate::atmosphere::atmosphere_shaders()
             .into_iter()
             .filter(|(_, s)| s.contains("fn fs_lit_atmo_view("))
