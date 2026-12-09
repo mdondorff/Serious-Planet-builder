@@ -9,15 +9,68 @@ pub const GPU_ENTRIES: usize = 32;
 pub const GPU_RESPONSES: usize = 128;
 pub const GPU_MATERIALS: usize = MAX_MATERIALS;
 pub const GPU_RULES: usize = 16;
-/// The bytes of the packed table: a header vec4, the entries, the responses' corners and channel words, the appearances, the rules' biases (three vec4 a rule
-/// for the eleven channels) and the rules' scales (sixteen vec4 a rule for sixty-four materials).
-pub const MATERIAL_TABLE_BYTES: usize = 16 * (1 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES);
+/// The bytes of the packed table: a header vec4, a flags vec4 (x: the lit ground uses the weights), the entries, the responses' corners and channel words,
+/// the appearances, the rules' biases (three vec4 a rule for the eleven channels) and the rules' scales (sixteen vec4 a rule for sixty-four materials).
+pub const MATERIAL_TABLE_BYTES: usize = 16 * (2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES);
+/// Bit 31 of a node's material word: the water plan marks the node as carrying water (its liquid depth is read, REND-080); bits 0 to 30 the rule word.
+pub const NODE_WATER_BIT: u32 = 1 << 31;
+
+/// The surface material part of a frame's plan (REND-080): the packed table (with the on flag and the appearances), the body's radius (the break-up's
+/// anchor cells, GEN-222) and each node's word (the rule word and the water bit), in the order of the plan's nodes. `None` in the plan draws what the plan
+/// drew before the function existed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurfaceMaterialPart {
+    pub radius_m: f64,
+    pub table: Vec<u8>,
+    pub node_words: Vec<u32>,
+}
+
+impl SurfaceMaterialPart {
+    /// The lines of the part in the frame plan's text (no trailing newline): the radius and the table in hex, then one line per node with a word that is not 0.
+    pub fn to_text(&self) -> String {
+        let hex: String = self.table.iter().map(|b| format!("{b:02x}")).collect();
+        let mut s = format!("smat {:016x} {hex}\n", self.radius_m.to_bits());
+        for (i, w) in self.node_words.iter().enumerate().filter(|(_, w)| **w != 0) {
+            s += &format!("smatn {i} {w:08x}\n");
+        }
+        s.pop();
+        s
+    }
+
+    /// Reads the lines [`to_text`](SurfaceMaterialPart::to_text) writes, for a plan of `nodes` nodes.
+    pub fn from_lines(lines: &[Vec<&str>], nodes: usize) -> Result<SurfaceMaterialPart, String> {
+        let mut part: Option<SurfaceMaterialPart> = None;
+        for t in lines {
+            match t.as_slice() {
+                ["smat", radius, hex] => {
+                    if hex.len() != 2 * MATERIAL_TABLE_BYTES {
+                        return Err(format!("smat: {} hex digits, the table has {MATERIAL_TABLE_BYTES} bytes", hex.len()));
+                    }
+                    let table = (0..MATERIAL_TABLE_BYTES)
+                        .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| format!("smat: bad hex: {e}")))
+                        .collect::<Result<Vec<u8>, String>>()?;
+                    let bits = u64::from_str_radix(radius, 16).map_err(|e| format!("smat: bad radius '{radius}': {e}"))?;
+                    part = Some(SurfaceMaterialPart { radius_m: f64::from_bits(bits), table, node_words: vec![0; nodes] });
+                }
+                ["smatn", i, w] => {
+                    let p = part.as_mut().ok_or("an smatn line before the smat line")?;
+                    let i: usize = i.parse().map_err(|e| format!("smatn: bad node '{i}': {e}"))?;
+                    let w = u32::from_str_radix(w, 16).map_err(|e| format!("smatn: bad word '{w}': {e}"))?;
+                    *p.node_words.get_mut(i).ok_or(format!("smatn: node {i} of a plan of {nodes}"))? = w;
+                }
+                _ => return Err(format!("cannot parse surface material line '{}'", t.join(" "))),
+            }
+        }
+        part.ok_or_else(|| "no smat line".into())
+    }
+}
 const _: () = assert!(DRIVER_CHANNELS.len() <= 12, "three vec4 of biases a rule hold the driver vector");
 const _: () = assert!(GPU_MATERIALS == 64, "sixteen vec4 of scales a rule hold the materials");
 
-/// The table packed for the shader's uniform, with each material's appearance `(albedo rgb, roughness)` in the table's material order, and the surface
-/// type of each GPU rule slot (in the rules' order). A table beyond the GPU's room is refused naming the counts.
-pub fn pack_table(table: &SurfaceMaterialTable, appearance: &[[f32; 4]]) -> Result<(Vec<u8>, Vec<usize>), String> {
+/// The table packed for the shader's uniform, with each material's appearance `(albedo rgb, roughness)` in the table's material order and `on` (the lit
+/// ground uses the weights, LOOK-015), and the surface type of each GPU rule slot (in the rules' order). A table beyond the GPU's room is refused naming the
+/// counts.
+pub fn pack_table(table: &SurfaceMaterialTable, appearance: &[[f32; 4]], on: bool) -> Result<(Vec<u8>, Vec<usize>), String> {
     let entries: Vec<(&Entry, u32)> = table.substrates.iter().map(|e| (e, 0u32)).chain(table.overlays.iter().map(|e| (e, 1u32))).collect();
     let responses: usize = entries.iter().map(|(e, _)| e.responses.len()).sum();
     if entries.len() > GPU_ENTRIES || responses > GPU_RESPONSES || table.materials.len() > GPU_MATERIALS || table.rules.len() > GPU_RULES {
@@ -41,7 +94,8 @@ pub fn pack_table(table: &SurfaceMaterialTable, appearance: &[[f32; 4]]) -> Resu
     put(&mut words, 0, 1, table.materials.len() as u32);
     put(&mut words, 0, 2, slot(table.fallback)? as u32);
     put(&mut words, 0, 3, table.rules.len() as u32);
-    let entry0 = 1;
+    put(&mut words, 1, 0, u32::from(on));
+    let entry0 = 2;
     let corners0 = entry0 + GPU_ENTRIES;
     let ck0 = corners0 + GPU_RESPONSES;
     let appear0 = ck0 + GPU_RESPONSES;

@@ -556,7 +556,7 @@ pub fn probe_material_weights(
     cases: &[([f32; 11], Option<usize>)],
 ) -> Result<Vec<Vec<(u16, f32)>>, String> {
     let appearance = vec![[0.18f32, 0.18, 0.18, 0.8]; table.materials.len()];
-    let (bytes, rule_slots) = planet_frame::surface_material::pack_table(table, &appearance)?;
+    let (bytes, rule_slots) = planet_frame::surface_material::pack_table(table, &appearance, false)?;
     let chunks = table.materials.len().div_ceil(8).max(1);
     let mut records: Vec<f32> = Vec::with_capacity(cases.len() * chunks * RECORD);
     for (v, rule) in cases {

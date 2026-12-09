@@ -10,12 +10,13 @@ const _: () = assert!(GPU_ENTRIES == 32 && GPU_RESPONSES == 128 && GPU_MATERIALS
 
 /// The WGSL of the function: the table's uniform and the functions, appended to the product terrain module.
 pub(crate) const SURFACE_MATERIAL_WGSL: &str = r#"
-// The surface material function (REND-080, GEN-221, GEN-222). Group 0 binding 10: the body's table (packed by `material::pack_table`): head x the entries,
-// y the materials, z the fallback's slot, w the rules; an entry x its material's slot, y its first response, z its responses, w 0 for a substrate and 1 for an
+// The surface material function (REND-080, GEN-221, GEN-222). Group 0 binding 10: the body's table (packed by `planet_frame::surface_material::pack_table`): head x the entries,
+// y the materials, z the fallback's slot, w the rules; flags x 1 when the lit ground uses the weights; an entry x its material's slot, y its first response, z its responses, w 0 for a substrate and 1 for an
 // overlay; a response's corners `(a, b, c, d)` (open ends as the largest f32) and `(channel, break-up amplitude, -, -)`; per material slot its appearance
 // `(albedo rgb, roughness)`; per rule three vec4 of channel biases and sixteen of material scales (1 where the rule names none).
 struct MaterialTable {
     head: vec4<u32>,
+    flags: vec4<u32>,
     entries: array<vec4<u32>, 32>,
     corners: array<vec4<f32>, 128>,
     ck: array<vec4<f32>, 128>,
