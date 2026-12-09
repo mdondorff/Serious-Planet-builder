@@ -9,21 +9,17 @@ SPIKE-157 found the LOD seam of the lit ground in the stored texel normals: each
 - REND-068 amended; pins of the slot size, the pool slot counts, the manifest hashes and the pack version follow the version.
 
 ## Expected golden changes:
-- lit_aerial20km_ev15: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
 - lit_ground_eye0p5m_natural_ev14p5: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
 - lit_ground_eye1p8m_natural_ev14p5: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
 - lit_ground_march_10deg_ev14p5: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
 - lit_ground_march_2deg_ev14p5: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
 - lit_ground_march_aerial_10deg_ev14p5: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
 - lit_ground_march_aerial_2deg_ev14p5: the lit ground of nodes with a morph factor above 0 shows the blend of the own and the parent's normal (REND-078)
-- sky_aerial20km_ev15: the aerial view's lit terrain under the sky shows the blended normal (REND-078)
-- water_class_coast_aerial2km: the terrain drawn under the water class view shows the blended normal (REND-078)
-- water_class_lake_mask_stripes: the terrain drawn under the water class view shows the blended normal (REND-078)
 - water_class_lava_lake: the terrain drawn under the water class view shows the blended normal (REND-078)
 
 ## Impact
 - Format: slot layout and `MESH_VERSION` (packs, caches and stores of version 11 are refused or rebuilt; old stores need not stay compatible, owner 2026-11-05).
-- Expected golden changes: the section above (the candidates of `cargo xtask test gpu` on the software adapter; the CI and RTX candidates are the same names unless the review says otherwise); lit, sky and water views escalate to the owner's /bless as ADR 0096 says.
+- Expected golden changes: the section above (the candidates of `cargo xtask test gpu` on the software adapter; the CI and RTX candidates are the same names unless the review says otherwise); lit, sky and water views escalate to the owner's /bless as ADR 0096 says. `lit_aerial20km_ev15`, `sky_aerial20km_ev15`, `water_class_coast_aerial2km` and `water_class_lake_mask_stripes` moved by rounding only (at most 9 px, delta 1, equal to their anchors) on the CI adapters and were blessed as AUTO-R in this PR (ADR 0096), so they are not listed above.
 - Tile build: 68 more heights a tile above the compact floor at cells 32 (the block's stencil neighbours beyond the tile's own ring; the block's vertices are the tile's even points and are asked once; +5.6 % on the 1,222 of the lattice, against SPIKE-158's estimate of +12 %); in the same batch call, so the block reads each source block once; not measured.
 - Cost: about +12 % slot bytes (the pool holds 0.89 of today's tiles), 4 more words per fragment where `m > 0`, 4 fewer where `m >= 1`; reported in one perf window (not gated).
 
