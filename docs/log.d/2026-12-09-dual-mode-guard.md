@@ -1,0 +1,1 @@
+- 2026-12-09 **dual-mode-guard**: `cargo xtask agent-guard` now resolves per-clone `<owned-root>` and `<git-common-dir>/planet-harness/` (`mode.txt`, `lead.cid`, `slots/*.lease`) for strict sibling-clone write isolation and mechanical `conversationId`-scoped role enforcement in `lead` mode, with owner-only `cargo xtask ag2-mode [status|companion|lead] [--reset-lead]` (BUILD-062).
