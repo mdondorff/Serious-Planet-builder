@@ -342,7 +342,7 @@ impl SurfaceMaterialTable {
             }
         }
         let mut materials: Vec<(u16, String)> = Vec::new();
-        for (k, m) in array_of_tables(t, "material").map_err(&at)?.iter().enumerate() {
+        for (k, m) in array_of_tables(t, "material").map_err(at)?.iter().enumerate() {
             let id = m.get("id").and_then(|v| v.as_integer()).ok_or_else(|| at(format!("material {k}: `id` is not a whole number")))?;
             let id =
                 u16::try_from(id).ok().filter(|i| *i >= 1).ok_or_else(|| at(format!("material {k}: the id {id} is outside 1 to 65535")))?;
@@ -368,7 +368,7 @@ impl SurfaceMaterialTable {
         let id_of = |name: &str| names.iter().find(|(_, n)| n == name).map(|(i, _)| *i);
         let entries = |kind: &str| -> Result<Vec<Entry>, String> {
             let mut out = Vec::new();
-            for (k, e) in array_of_tables(t, kind).map_err(&at)?.iter().enumerate() {
+            for (k, e) in array_of_tables(t, kind).map_err(at)?.iter().enumerate() {
                 let mname =
                     e.get("material").and_then(|v| v.as_str()).ok_or_else(|| at(format!("{kind} {k}: `material` is not a string")))?;
                 let material = id_of(mname).ok_or_else(|| at(format!("{kind} {k}: the material `{mname}` is not in the table")))?;

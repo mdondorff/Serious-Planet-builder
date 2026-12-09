@@ -58,7 +58,13 @@ fn oracle_breakup(d: Vec3, radius: f64) -> f64 {
     let q = p.map(|x| x * 32.0);
     let c = q.map(|x| x.floor() as i64);
     let f = [q[0] - q[0].floor(), q[1] - q[1].floor(), q[2] - q[2].floor()];
-    let w: Vec<f64> = [d.x, d.y, d.z].iter().map(|a| (a.abs() - 0.5).max(0.0)).collect();
+    let w: Vec<f64> = [d.x, d.y, d.z]
+        .iter()
+        .map(|a| {
+            let r = (a.abs() - 0.5).max(0.0);
+            r * r
+        })
+        .collect();
     let sum: f64 = w.iter().sum();
     let planes = [(1, 2), (2, 0), (0, 1)];
     let mut b = 0.0;
@@ -100,14 +106,18 @@ fn the_break_up_is_the_noise_of_the_spec_bit_for_bit_and_in_range() {
 
 /// The largest step of `b` between points 1 cm apart along the great circle from `a` towards `towards`, over `metres`.
 fn largest_step(a: Vec3, towards: Vec3, metres: f64) -> f64 {
+    largest_step_r(a, towards, metres, R)
+}
+
+fn largest_step_r(a: Vec3, towards: Vec3, metres: f64, radius: f64) -> f64 {
     let t = (towards - a * a.dot(towards)).normalized();
-    let step = 0.01 / R;
+    let step = 0.01 / radius;
     let n = (metres / 0.01) as usize;
     let at = |k: usize| (a * libm::cos(step * k as f64) + t * libm::sin(step * k as f64)).normalized();
-    let mut prev = breakup(at(0), R);
+    let mut prev = breakup(at(0), radius);
     let mut worst = 0.0f64;
     for k in 1..=n {
-        let b = breakup(at(k), R);
+        let b = breakup(at(k), radius);
         worst = worst.max((b - prev).abs());
         prev = b;
     }
@@ -136,18 +146,30 @@ fn the_break_up_is_continuous_across_the_plane_blend_a_face_edge_a_cube_corner_a
 
 // spec: GEN-222
 #[test]
-fn the_break_up_from_an_anchor_cell_plus_a_whole_cell_offset_is_the_same_bits() {
+fn the_break_up_from_a_node_anchor_plus_a_local_offset_is_the_same_bits() {
     let mut next = rng(9);
     for _ in 0..500 {
         let d = Vec3::new(next() - 0.5, next() - 0.5, next() - 0.5).normalized();
+        // A node's integer anchor (CON-11) about 400 m away, and the point's offset from it in 1/32 m (exact in f64 at these sizes).
+        let node = (d + Vec3::new(next() - 0.5, next() - 0.5, next() - 0.5) * 1e-4).normalized();
+        let anchor = [node.x, node.y, node.z].map(|x| libm::floor(x * R * 32.0) as i64);
         let q = [d.x * R * 32.0, d.y * R * 32.0, d.z * R * 32.0];
-        let c = q.map(|x| libm::floor(x) as i64);
-        let f = [q[0] - libm::floor(q[0]), q[1] - libm::floor(q[1]), q[2] - libm::floor(q[2])];
-        // A node anchored 1,234 cells away (an integer anchor plus an integer offset, CON-11): the same cells, the same fractions.
-        let anchor = c.map(|x| x - 1_234);
-        let offset = [1_234i64; 3];
-        let via = [anchor[0] + offset[0], anchor[1] + offset[1], anchor[2] + offset[2]];
-        assert_eq!(breakup_from_cells(d, via, f).to_bits(), breakup(d, R).to_bits());
+        let local = [q[0] - anchor[0] as f64, q[1] - anchor[1] as f64, q[2] - anchor[2] as f64];
+        let whole = local.map(libm::floor);
+        let cells = [anchor[0] + whole[0] as i64, anchor[1] + whole[1] as i64, anchor[2] + whole[2] as i64];
+        let frac = [local[0] - whole[0], local[1] - whole[1], local[2] - whole[2]];
+        let want = breakup(d, R).to_bits();
+        assert_eq!(breakup_from_cells(d, cells, frac).to_bits(), want, "the anchor plus the whole cells, the fraction");
+        assert_eq!(breakup_from_cells(d, anchor, local).to_bits(), want, "the anchor and the raw offset: normalised inside");
+    }
+}
+
+// spec: GEN-222
+#[test]
+fn the_break_up_bound_holds_on_a_moon_and_on_the_smallest_body_of_the_range() {
+    for radius in [1_737_400.0, 10_000.0] {
+        let worst = largest_step_r(Vec3::new(0.5, 0.6, 0.62).normalized(), Vec3::new(1.0, 0.0, 0.0), 60.0, radius);
+        assert!(worst <= 2e-3, "radius {radius}: a step of {worst} over 1 cm");
     }
 }
 
@@ -248,7 +270,7 @@ fn the_weights_sum_to_one_over_random_inputs_and_each_is_in_the_unit_interval() 
         let w = material_weights(&earth, &v, rule);
         let total: f64 = w.iter().map(|(_, x)| x).sum();
         assert!((total - 1.0).abs() < 1e-12, "{total} at {v:?}");
-        assert!(w.iter().all(|(_, x)| (0.0..=1.0 + 1e-15).contains(x)), "{w:?}");
+        assert!(w.iter().all(|(_, x)| (0.0..=1.0).contains(x)), "{w:?}");
     }
 }
 
@@ -470,7 +492,7 @@ fn the_rule_comes_from_the_region_last_in_application_order_and_an_edge_point_is
     later.priority = 1;
     assert_eq!(at(&[later.clone(), label.clone()], centre), Some(7));
     // A point on the polygon (a vertex: WDEF-012's inside test counts the outline as inside) takes the rule.
-    assert_eq!(at(&[label.clone()], unit(19.98, 29.98)), Some(2));
+    assert_eq!(at(std::slice::from_ref(&label), unit(19.98, 29.98)), Some(2));
     assert_eq!(at(&[label], unit(20.1, 30.0)), None, "outside");
 }
 
@@ -547,6 +569,46 @@ fn the_query_refuses_a_body_beyond_the_break_up_range_and_a_bad_direction() {
     let def = WorldDefinition::single_planet(R, 1);
     assert!(surface_material_at(&def, BodyId::PLANET, &sources, Vec3::new(0.0, 0.0, 0.0)).is_err());
     assert!(surface_material_at(&def, BodyId::PLANET, &sources, Vec3::new(f64::NAN, 0.0, 1.0)).is_err());
+    // A huge and a tiny length normalise to the unit direction (no panic, no point inside the sphere).
+    let unit_x = surface_material_at(&def, BodyId::PLANET, &sources, Vec3::new(1.0, 0.0, 0.0)).unwrap();
+    for d in [Vec3::new(1e200, 0.0, 0.0), Vec3::new(1e-162, 0.0, 0.0)] {
+        assert_eq!(surface_material_at(&def, BodyId::PLANET, &sources, d).unwrap(), unit_x, "{d:?}");
+    }
+}
+
+// spec: GEN-221
+#[test]
+fn the_slope_and_the_climate_are_continuous_across_a_level_13_tile_edge_a_face_edge_and_next_to_a_cube_corner() {
+    use planet_generators::surface_material::driver_vector;
+    let field = Reference(5);
+    let grid = OceanGrid::zeros(64);
+    let sea = SeaLiquid { ocean: &grid, ocean_identity: 1, level_m: 0.0 };
+    let sources = MaterialSources { field: &field, channels: None, liquid: &sea };
+    let v = |d: Vec3| driver_vector(&sources, R, 0.0, d).unwrap();
+    let tile = TileId::from_direction(&TangentWarp, unit(-40.0, 120.0), MATERIAL_SLOPE_LEVEL);
+    let s = 1.0 / 3f64.sqrt();
+    // Points on a level-13 tile edge inside a face, on a cube face edge, and near a cube corner, with the direction across the edge.
+    let cases = [
+        (tile.sample_direction(&TangentWarp, 32, 0, 13), tile.sample_direction(&TangentWarp, 32, 1, 13), "a tile edge inside a face"),
+        (Vec3::new(1.0, 1.0, 0.2).normalized(), Vec3::new(1.0, -1.0, 0.0), "a cube face edge"),
+        (Vec3::new(s, s, s * (1.0 - 1e-6)).normalized(), Vec3::new(1.0, -1.0, 0.0), "next to a cube corner"),
+    ];
+    for (edge, towards, what) in cases {
+        let t = (towards - edge * edge.dot(towards)).normalized();
+        let at = |a: f64| (edge * libm::cos(a) + t * libm::sin(a)).normalized();
+        let (left, right) = (at(-1e-10), at(1e-10));
+        let tl = TileId::from_direction(&TangentWarp, left, MATERIAL_SLOPE_LEVEL);
+        let tr = TileId::from_direction(&TangentWarp, right, MATERIAL_SLOPE_LEVEL);
+        assert_ne!(tl, tr, "{what}: the two sides read different tiles");
+        // The step across the edge against the step over the same 1.3 mm inside one tile (on the right side): continuous, not a jump.
+        let (a, b) = (v(left), v(right));
+        let (c, e) = (v(at(2e-10)), v(at(4e-10)));
+        for (k, name) in [(0usize, "slope_cos"), (3, "temperature_c"), (4, "precipitation_mm")] {
+            let across = (a[k] - b[k]).abs();
+            let inside = (c[k] - e[k]).abs();
+            assert!(across <= 10.0 * inside + 1e-9, "{what}, {name}: {across} across the edge against {inside} inside a tile");
+        }
+    }
 }
 
 // spec: WDEF-022, WDEF-012

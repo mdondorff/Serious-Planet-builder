@@ -81,9 +81,20 @@ pub fn breakup_octave(cu: i64, cv: i64, fu: f64, fv: f64, plane: u32, shift: u32
 }
 
 /// The break-up from the cells and fractions of the point's three axes (GEN-222): what [`breakup`] computes after forming them, so a caller with an
-/// integer anchor (the GPU, CON-11) gives the same bits.
+/// integer anchor (the GPU, CON-11) gives the same bits. A fraction outside `[0, 1)` (an anchor plus a local offset in 1/32 m) is first moved into
+/// the cell by its whole part, exactly, so `(anchor, offset)` and `(anchor + floor(offset), offset - floor(offset))` give the same bits.
 pub fn breakup_from_cells(d: Vec3, c: [i64; 3], f: [f64; 3]) -> f64 {
-    let w = [d.x.abs(), d.y.abs(), d.z.abs()].map(|a| (a - 0.5).max(0.0));
+    let (mut c, mut f) = (c, f);
+    for a in 0..3 {
+        let k = libm::floor(f[a]);
+        c[a] += k as i64;
+        f[a] -= k;
+    }
+    // The plane weights: squared ramps, so the blend is C1 at `|d_a| = 1/2` where a plane comes in (no crease for a gradient of `b`).
+    let w = [d.x.abs(), d.y.abs(), d.z.abs()].map(|a| {
+        let r = (a - 0.5).max(0.0);
+        r * r
+    });
     let sum = w[0] + w[1] + w[2];
     // The planes: x over (y, z), y over (z, x), z over (x, y).
     let axes = [(1usize, 2usize), (2, 0), (0, 1)];
@@ -103,6 +114,7 @@ pub fn breakup_from_cells(d: Vec3, c: [i64; 3], f: [f64; 3]) -> f64 {
 
 /// The break-up at the unit direction `d` of a body of radius `radius_m` (GEN-222), in `[0, 1]`.
 pub fn breakup(d: Vec3, radius_m: f64) -> f64 {
+    debug_assert!(radius_m <= MAX_BREAKUP_RADIUS_M, "a body beyond the break-up's cell range (GEN-222)");
     let q = [d.x * radius_m * 32.0, d.y * radius_m * 32.0, d.z * radius_m * 32.0];
     let c = q.map(|x| libm::floor(x) as i64);
     let f = [q[0] - libm::floor(q[0]), q[1] - libm::floor(q[1]), q[2] - libm::floor(q[2])];
@@ -125,6 +137,7 @@ pub fn trapezoid(at: [f64; 4], x: f64) -> f64 {
 
 /// The weights of the table's materials for the driver vector `v` under the surface-type rule `rule` (GEN-221), by material id in the table's order.
 pub fn material_weights(table: &SurfaceMaterialTable, v: &[f64; 11], rule: Option<usize>) -> Vec<(u16, f64)> {
+    debug_assert!(table.refusal().is_none(), "a table that is one (WDEF-021): {:?}", table.refusal());
     let rule = rule.and_then(|t| table.rules.get(&t));
     let bias = |c: usize| rule.and_then(|r| r.bias.get(&c)).copied().unwrap_or(0.0);
     let scale = |m: u16| rule.and_then(|r| r.scale.get(&m)).copied().unwrap_or(1.0);
@@ -285,10 +298,12 @@ pub fn driver_vector(sources: &MaterialSources<'_>, radius_m: f64, sea_level_m: 
 /// The surface material at the direction `d` of `body` (GEN-221): the weights of its table from the driver vector of fixed reads and the rule of the
 /// region last in application order that holds `d`.
 pub fn surface_material_at(def: &WorldDefinition, body: BodyId, sources: &MaterialSources<'_>, d: Vec3) -> Result<MaterialAnswer, String> {
-    if !(d.x.is_finite() && d.y.is_finite() && d.z.is_finite()) || d.length() == 0.0 {
+    // Scaled by its largest component first, so a direction of huge or tiny length normalises to a unit vector instead of overflowing.
+    let m = d.x.abs().max(d.y.abs()).max(d.z.abs());
+    if !(d.x.is_finite() && d.y.is_finite() && d.z.is_finite() && m > 0.0) {
         return Err(format!("the direction {d:?} is not a finite non-zero vector"));
     }
-    let d = d.normalized();
+    let d = (d * (1.0 / m)).normalized();
     let radius = def.body_radius(body).map_err(|e| e.to_string())?;
     if radius > MAX_BREAKUP_RADIUS_M {
         return Err(format!(

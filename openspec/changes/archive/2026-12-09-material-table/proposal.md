@@ -29,7 +29,7 @@ ADR 0138 (accepted, owner 2026-12-09): what the ground is made of becomes world 
 
 ## Earth-specific values (ADR 0108 points 1 and 4)
 - The Earth preset table (WDEF-021) is a preset of the definition, not a constant of the function; it is the only preset (every body has a sea, WDEF-006), and a body without a liquid surface writes its own table without the shore and seabed entries.
-- GEN-222's lengths (1/32 m cells, 32 m and 8 m octaves) and GEN-221's slope level (13, 32 cells) are ground-detail scales, the same on every body; `docs/design/adr-a3-earth-audit.md` gains the line.
+- GEN-222's lengths (1/32 m cells, 32 m and 8 m octaves) are ground-detail scales, the same on every body; GEN-221's slope level (13, 32 cells) is lattice-relative (38 m on the Earth, the preset's slope corners tuned to it); `docs/design/adr-a3-earth-audit.md` gains the line.
 
 ## Test fixtures
 - The version-2 world fixture keeps its content and gains a version-3 twin.
