@@ -17,6 +17,17 @@ const E5_M2_CELLS: i32 = E5_CELLS_VALUE;
 // The mean colour: the world's material table (1: the set as detail, a ratio to its own mean; today's colours) or the set's own (0,
 // PLANET_SPIKE_E5_COLOUR=set).
 const E5_WORLD_COLOUR: u32 = E5_COLOUR_VALUE;
+// The cost split (REND-088, measurement only; PLANET_SPIKE_E5_SPLIT, a bit mask, 0 the definition): 1 one tap (M2 the strongest, M1 the own
+// cell), 2 the up plane only, 4 one set, 8 no break-up and no macro noise, 16 no normal map, 32 the sets' means as constants.
+const E5_SPLIT: u32 = E5_SPLIT_VALUE;
+
+// A set's mean albedo: its last mip, or (split bit 32) a constant.
+fn e5_mean(k: u32) -> vec3<f32> {
+    if ((E5_SPLIT & 32u) != 0u) {
+        return vec3<f32>(0.2);
+    }
+    return textureSampleLevel(e5_alb, e5_smp, vec2<f32>(0.5), i32(k), E5_TOP_LOD).xyz;
+}
 // The break-up's octave cells in 1/32 m (set from the island counts of REND-083 (b)).
 const E5_BREAKUP_C1: i32 = 768;
 const E5_BREAKUP_C2: i32 = 192;
@@ -58,7 +69,7 @@ fn e5_colour(k: u32, alb: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
         return alb;
     }
     let lw = vec3<f32>(0.2126, 0.7152, 0.0722);
-    let mean = textureSampleLevel(e5_alb, e5_smp, vec2<f32>(0.5), i32(k), E5_TOP_LOD).xyz;
+    let mean = e5_mean(k);
     return clamp(world * (dot(alb, lw) / max(dot(mean, lw), 1e-3)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
@@ -183,14 +194,14 @@ fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: 
     var ws = 0.0;
     for (var q = 0u; q < 5u; q = q + 1u) {
         let x = max(abs(dot(nrm, normals[q])) - (best - 0.10), 0.0);
-        w[q] = x * x;
+        w[q] = select(x * x, select(0.0, 1.0, q == 0u), (E5_SPLIT & 2u) != 0u);
         ws = ws + w[q];
     }
     var out: E5Sample;
     out.alb = vec3<f32>(0.0);
     out.n = vec3<f32>(0.0);
     out.rough = 0.0;
-    let mean = textureSampleLevel(e5_alb, e5_smp, vec2<f32>(0.5), i32(k), E5_TOP_LOD).xyz;
+    let mean = e5_mean(k);
     var w2 = 0.0;
     for (var q = 0u; q < 5u; q = q + 1u) {
         let wq = w[q] / ws;
@@ -206,17 +217,22 @@ fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: 
         let v0 = select(height, dot(d, ay), q == 0u) / l;
         let uv = vec2<f32>(cr * u0 - sr * v0 + offs.x, sr * u0 + cr * v0 + offs.y);
         let a = textureSampleLevel(e5_alb, e5_smp, uv, i32(k), lod).xyz;
-        let t = textureSampleLevel(e5_nr, e5_smp, uv, i32(k), lod);
-        let tv = t.xyz * 2.0 - vec3<f32>(1.0);
-        // reoriented on the surface (the twin rule): the plane's axes projected on the tangent plane, z along the surface normal
-        let tx0 = axu[q] * cr + ay * sr;
-        let ty0 = axu[q] * -sr + ay * cr;
-        let tx = normalize(tx0 - nrm * dot(tx0, nrm));
-        let ty1 = ty0 - nrm * dot(ty0, nrm);
-        let ty = normalize(ty1 - tx * dot(ty1, tx));
         out.alb = out.alb + (a - mean) * wq;
-        out.n = out.n + (tx * tv.x + ty * tv.y + nrm * tv.z) * wq;
-        out.rough = out.rough + t.w * wq;
+        if ((E5_SPLIT & 16u) != 0u) {
+            out.n = out.n + nrm * wq;
+            out.rough = out.rough + 0.8 * wq;
+        } else {
+            let t = textureSampleLevel(e5_nr, e5_smp, uv, i32(k), lod);
+            let tv = t.xyz * 2.0 - vec3<f32>(1.0);
+            // reoriented on the surface (the twin rule): the plane's axes projected on the tangent plane, z along the surface normal
+            let tx0 = axu[q] * cr + ay * sr;
+            let ty0 = axu[q] * -sr + ay * cr;
+            let tx = normalize(tx0 - nrm * dot(tx0, nrm));
+            let ty1 = ty0 - nrm * dot(ty0, nrm);
+            let ty = normalize(ty1 - tx * dot(ty1, tx));
+            out.n = out.n + (tx * tv.x + ty * tv.y + nrm * tv.z) * wq;
+            out.rough = out.rough + t.w * wq;
+        }
         w2 = w2 + wq * wq;
     }
     // the variance-preserving blend over the planes (as over the hex taps)
@@ -264,12 +280,21 @@ fn e5_m2(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32
     }
     var wsum = 0.0;
     var w: array<f32, 3>;
+    var tbest = 0u;
     for (var t = 0u; t < 3u; t = t + 1u) {
         let b = max(tri[t].z, 0.0);
         w[t] = b * b * b * b;
+        if (w[t] > w[tbest]) {
+            tbest = t;
+        }
+    }
+    for (var t = 0u; t < 3u; t = t + 1u) {
+        if ((E5_SPLIT & 1u) != 0u && t != tbest) {
+            w[t] = 0.0;
+        }
         wsum = wsum + w[t];
     }
-    let mean = textureSampleLevel(e5_alb, e5_smp, vec2<f32>(0.5), i32(k), E5_TOP_LOD).xyz;
+    let mean = e5_mean(k);
     var out: E5Sample;
     out.alb = vec3<f32>(0.0);
     out.n = vec3<f32>(0.0);
@@ -323,7 +348,8 @@ fn e5_m1(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32
             let oy = (cy.y - 0.5 - f32(dj)) * 64.0;
             let tx = clamp((32.0 + 2.0 - abs(ox)) / 4.0, 0.0, 1.0);
             let ty = clamp((32.0 + 2.0 - abs(oy)) / 4.0, 0.0, 1.0);
-            let w = tx * tx * (3.0 - 2.0 * tx) * ty * ty * (3.0 - 2.0 * ty);
+            let w0 = tx * tx * (3.0 - 2.0 * tx) * ty * ty * (3.0 - 2.0 * ty);
+            let w = select(w0, select(0.0, 1.0, di == 0 && dj == 0), (E5_SPLIT & 1u) != 0u);
             if (w <= 0.0) {
                 continue;
             }
@@ -423,7 +449,11 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
     let n = normalize(normal);
     let pos = e5_pos(node_index, local, up);
     let cs = clamp(dot(n, up), 0.0, 1.0);
-    let cs_w = clamp(cs + 0.08 * (0.65 * e5_noise(pos, E5_BREAKUP_C1, 21u, foot) + 0.35 * e5_noise(pos, E5_BREAKUP_C2, 22u, foot)), 0.0, 1.0);
+    var bu = 0.0;
+    if ((E5_SPLIT & 8u) == 0u) {
+        bu = 0.65 * e5_noise(pos, E5_BREAKUP_C1, 21u, foot) + 0.35 * e5_noise(pos, E5_BREAKUP_C2, 22u, foot);
+    }
+    let cs_w = clamp(cs + 0.08 * bu, 0.0, 1.0);
     let mw = material_weights(vec4<f32>(cs_w, h, t, p), vec4<f32>(0.0, drv.x, drv.y, drv.z), chn);
     out.w = mw.a;
     out.w2 = mw.b;
@@ -454,14 +484,17 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
     var alb = e5_colour(k1, a.alb, world_c[k1]);
     var nn = a.n;
     var rough = a.rough;
-    if (sw[k2] > 0.0) {
+    if (sw[k2] > 0.0 && (E5_SPLIT & 4u) == 0u) {
         let b = e5_sample(k2, node_index, local, n, up, height, foot);
         let w1 = sw[k1] / wsum;
         alb = mix(e5_colour(k2, b.alb, world_c[k2]), alb, w1);
         nn = mix(b.n, a.n, w1);
         rough = mix(b.rough, a.rough, w1);
     }
-    let b64 = 0.65 * e5_noise(pos, 2048, 31u, 0.0) + 0.35 * e5_noise(pos, 512, 32u, 0.0);
+    var b64 = 0.0;
+    if ((E5_SPLIT & 8u) == 0u) {
+        b64 = 0.65 * e5_noise(pos, 2048, 31u, 0.0) + 0.35 * e5_noise(pos, 512, 32u, 0.0);
+    }
     let tint = 1.0 + 0.12 * (drv.y - 0.5) - 0.08 * (drv.z - 0.5) + 0.06 * b64;
     // the length-preserving shading: the albedo takes the blended normal's length, the shading normal its direction
     let len = max(length(nn), 1e-4);
