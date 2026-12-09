@@ -214,6 +214,9 @@ fn step_at(scale: f64) -> f64 {
     f64::from(f32::from_bits(s.to_bits() + 1) - s)
 }
 
+/// The shader's `MORPH_ONE`: a morph factor from it up counts as 1 (REND-079).
+const MORPH_ONE: f32 = 1.0 - 1.0 / 1_048_576.0;
+
 // spec: REND-079, TEST-225
 // Declared before the cases (S-GroundTex-3 E1): the one-read form gives bit for bit what the read of S-GroundTex-2 E4 gave (frozen in the probe module as `atlas_cells_e4`, run on the same adapter), the six lanes of every
 // case, except at morph 1 of a node that blends: there the node shows its parent's quadrant alone (its own cells are not read). The declared difference: where E4 read the own cells and the quadrant, the new read is the
@@ -225,8 +228,6 @@ fn step_at(scale: f64) -> f64 {
 // "Morph 1" is a factor from `MORPH_ONE` (1 - 2^-20) up (the numerics review: the interpolation of a varying that is 1 at every vertex may come out a rounding step less, which with a threshold at exactly 1 would
 // speckle the presence at the commit's edge): from it up the node shows the quadrant alone, so against E4's mix at the same factor `m` the bound is `(1 - m)` of the full scale plus the step above; the presence of a read
 // is the same at `MORPH_ONE`, at 1 - 2^-24 and at 1.
-const MORPH_ONE: f32 = 1.0 - 1.0 / 1_048_576.0;
-
 #[test]
 fn the_one_read_form_gives_the_values_of_the_e4_read_bit_for_bit_except_the_quadrant_alone_at_morph_1() {
     let mut next = rng(23);
