@@ -1,0 +1,22 @@
+## REND-082 repetition of the methods: highest autocorrelation outside the central lobe (512 x 512 flat patch)
+method,set,range,pitch_m,peak,peak_lag_m,lobe_m
+m1,Rock030,near,0.125,0.229,10.13,0.12
+m1,Rock030,aerial,4,0.674,11.31,4.00
+m1,Grass004,near,0.125,0.183,11.34,0.12
+m1,Grass004,aerial,4,0.094,5.66,4.00
+m1,Gravel026,near,0.125,0.277,4.19,0.12
+m1,Gravel026,aerial,4,0.110,8.00,8.00
+m1,Ground037,near,0.125,0.219,16.13,0.25
+m1,Ground037,aerial,4,0.108,8.00,8.00
+m1,Snow006,near,0.125,0.373,2.81,0.25
+m1,Snow006,aerial,4,0.128,5.66,4.00
+m2,Rock030,near,0.125,0.037,0.12,0.12
+m2,Rock030,aerial,4,0.009,925.25,4.00
+m2,Grass004,near,0.125,0.009,30.13,0.12
+m2,Grass004,aerial,4,0.008,489.93,4.00
+m2,Gravel026,near,0.125,0.014,0.38,0.12
+m2,Gravel026,aerial,4,0.009,617.41,4.00
+m2,Ground037,near,0.125,0.079,0.25,0.25
+m2,Ground037,aerial,4,0.009,1014.85,4.00
+m2,Snow006,near,0.125,0.094,0.25,0.25
+m2,Snow006,aerial,4,0.009,1128.50,4.00

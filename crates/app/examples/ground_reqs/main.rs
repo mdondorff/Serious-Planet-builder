@@ -493,10 +493,11 @@ fn edge() {
 }
 
 fn crest(lines: usize) {
-    crest_with(&[(Method::Today(Frame::Blend), "today"), (Method::Today(Frame::Hard), "control-hard-switch")], lines);
+    crest_with(&[(Method::Today(Frame::Blend), "today"), (Method::Today(Frame::Hard), "control-hard-switch")], lines, 0.002, 2.0, 1.5);
 }
 
-fn crest_with(methods: &[(Method, &str)], lines: usize) {
+/// The crest statistic at `pitch` (and the same footprint) over `-half..half` metres across the crest, the flanks beyond `flank` metres.
+fn crest_with(methods: &[(Method, &str)], lines: usize, pitch: f64, half: f64, flank: f64) {
     println!("## REQ-4 frame flips at crests: flanks of slope phi meeting in a 1 m zone; lit pairs at 2 mm (footprint 2 mm) over the zone, and the contrast at the zone's middle over the flanks'");
     println!("method,place,phi_deg,crest_az_deg,zone_over2_pct,zone_max,flank_over2_pct,flank_max,contrast_mid_ratio");
     let climate = AlbedoParams::EARTH.albedo(8.0, 900.0, 0.5, 1500.0);
@@ -519,7 +520,7 @@ fn crest_with(methods: &[(Method, &str)], lines: usize) {
                         let b = unit(add(mul(d, ph.cos()), mul(across, ph.sin())));
                         unit(add(mul(a, 1.0 - t), mul(b, t)))
                     };
-                    let steps: Vec<f64> = (0..2000).map(|i| -2.0 + i as f64 * 0.002).collect();
+                    let steps: Vec<f64> = (0..(2.0 * half / pitch) as usize).map(|i| -half + i as f64 * pitch).collect();
                     let (mut zone, mut flank) = (Vec::new(), Vec::new());
                     let mut stds = vec![0.0; steps.len()];
                     let mut rng = Rng(99 + k);
@@ -531,7 +532,7 @@ fn crest_with(methods: &[(Method, &str)], lines: usize) {
                                 let z = -(s.abs() - 0.5).max(0.0) * ph.tan();
                                 let p = add(mul(d, R + z), add(mul(across, s), mul(along, t0)));
                                 let n = n_of(s);
-                                let (m, ns) = pattern(method, p, n, d, ROCK, 0.002, p, along, across);
+                                let (m, ns) = pattern(method, p, n, d, ROCK, pitch, p, along, across);
                                 (lit(ns, d, east, albedo, m), luma(m))
                             })
                             .collect();
@@ -539,7 +540,7 @@ fn crest_with(methods: &[(Method, &str)], lines: usize) {
                             let v = pair_stat([vals[i - 1].0, vals[i].0, vals[i + 1].0, vals[i + 2].0]);
                             if steps[i].abs() <= 0.6 {
                                 zone.push(v);
-                            } else if steps[i].abs() >= 1.5 {
+                            } else if steps[i].abs() >= flank {
                                 flank.push(v);
                             }
                         }
@@ -556,11 +557,11 @@ fn crest_with(methods: &[(Method, &str)], lines: usize) {
                         for (i, &s) in steps.iter().enumerate() {
                             let z = -(s.abs() - 0.5).max(0.0) * ph.tan();
                             let p = add(mul(d, R + z), add(mul(across, s), mul(along, t0)));
-                            sum[i] += luma(pattern(method, p, n_of(s), d, ROCK, 0.002, p, along, across).0);
+                            sum[i] += luma(pattern(method, p, n_of(s), d, ROCK, pitch, p, along, across).0);
                         }
                     }
                     let sd: Vec<f64> = (0..steps.len()).map(|i| (stds[i] / lines as f64 - (sum[i] / lines as f64).powi(2)).max(0.0).sqrt()).collect();
-                    let far: f64 = (0..steps.len()).filter(|&i| steps[i].abs() >= 1.5).map(|i| sd[i]).sum::<f64>() / steps.iter().filter(|s| s.abs() >= 1.5).count() as f64;
+                    let far: f64 = (0..steps.len()).filter(|&i| steps[i].abs() >= flank).map(|i| sd[i]).sum::<f64>() / steps.iter().filter(|s| s.abs() >= flank).count() as f64;
                     // the contrast in the middle of the zone (where the planes' weights cross, |s| < 0.1 m) over the far flanks', as means (a minimum of noisy estimates is biased low)
                     let mid: Vec<f64> = (0..steps.len()).filter(|&i| steps[i].abs() < 0.1).map(|i| sd[i]).collect();
                     let zmin = mid.iter().sum::<f64>() / mid.len() as f64;

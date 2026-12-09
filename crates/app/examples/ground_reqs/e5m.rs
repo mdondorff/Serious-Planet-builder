@@ -14,7 +14,8 @@ pub fn run(what: &str, points: usize) {
         repeat_m();
     }
     if all || what == "e5-crest" {
-        crest_with(&[(Method::M1(ROCK), "m1-rock"), (Method::M2(ROCK), "m2-rock"), (Method::M2(GRASS), "m2-grass")], 40);
+        // the photo sets' texels are 1.4 to 2.7 mm: the pair statistic needs a pitch under a quarter of a texel (0.3 mm, the same footprint)
+        crest_with(&[(Method::M1(ROCK), "m1-rock"), (Method::M2(ROCK), "m2-rock"), (Method::M2(GRASS), "m2-grass")], 20, 0.0003, 0.8, 0.65);
     }
     if all || what == "e5-bedding" {
         bedding_with(&[(Method::M1(ROCK), "m1-rock"), (Method::M2(ROCK), "m2-rock")], points);
@@ -94,7 +95,7 @@ fn oracles() {
     std::fs::write(d.join("Grass004_1K-PNG_NormalGL.png"), &out).unwrap();
     let e_flip = e5::load_set(&d, "Grass004", 1.5, false).err().unwrap_or_default();
     let _ = std::fs::remove_dir_all(&tmp);
-    let o1 = ok && e_byte.contains("differs") && e_lic.contains("licence") && e_miss.contains("names no") && e_flip.contains("point down");
+    let o1 = ok && e_byte.contains("differs") && e_lic.contains("licence") && e_miss.contains("Roughness") && e_flip.contains("points down");
     println!("O1 {}: accepts the set {ok}; a changed byte: {e_byte:?}; a licence: {e_lic:?}; a missing map: {e_miss:?}; z flipped: {e_flip:?}", if o1 { "PASS" } else { "FAIL" });
 
     // E5-O2: the sampler
@@ -202,7 +203,7 @@ fn repeat_m() {
                 let (_, d) = places()[2];
                 let (east, north) = frame_at(d);
                 let p0 = mul(d, R);
-                let field: Vec<f64> = super::par_rows(n, &|k: usize| {
+                let field: Vec<f64> = super::par_rows(n * n, &|k: usize| {
                     let (r, c) = ((k / n) as f64, (k % n) as f64);
                     let p = add(p0, add(mul(east, c * pitch), mul(north, r * pitch)));
                     let a = if mk == 0 { e5::m1_sample(&lib[set], p, d, foot, R).0 } else { e5::m2_sample(&lib[set], p, d, foot, R).0 };
@@ -275,6 +276,15 @@ fn drift_m(points: usize) {
                 report(&label, &|p, foot| {
                     let (a, ns, _) = if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
                     luma(a) * dot(ns, sun).max(0.0)
+                });
+                // attribution: the albedo alone (the geometric normal), and the normal alone (the set's mean albedo)
+                report(&format!("{label} albedo-only"), &|p, foot| {
+                    let (a, _, _) = if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
+                    luma(a) * dot(n, sun).max(0.0)
+                });
+                report(&format!("{label} normal-only"), &|p, foot| {
+                    let (_, ns, _) = if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
+                    luma(lib[set].mean_albedo) * dot(ns, sun).max(0.0)
                 });
             }
         }
@@ -403,7 +413,7 @@ fn edge_m() {
 
 /// A seam check at a cube edge (the lattice changes there; the cross-fade band of the header is not built in this twin): the lit pairs across the edge.
 fn seam_m() {
-    println!("## The methods across a cube edge (the lattice is the face's): lit pairs at 2 mm across the edge, against the same statistic 1 m inside");
+    println!("## The methods across a cube edge (the lattice is the face's): lit pairs at 0.3 mm (footprint 0.3 mm) across the edge, against the same statistic 1 m inside");
     println!("method,set,edge_over2_pct,edge_max,inside_over2_pct,inside_max");
     let lib = library();
     let mut rng = Rng(77);
@@ -418,10 +428,10 @@ fn seam_m() {
                 let at = |s: f64| {
                     let p = add(mul(d, R), mul(across, s));
                     let up = unit(p);
-                    let a = if mk == 0 { e5::m1_sample(&lib[set], p, up, 0.002, R) } else { e5::m2_sample(&lib[set], p, up, 0.002, R) };
+                    let a = if mk == 0 { e5::m1_sample(&lib[set], p, up, 0.0003, R) } else { e5::m2_sample(&lib[set], p, up, 0.0003, R) };
                     lit(a.1, up, east, base_albedo(Method::M2(set), [1.0; 3]), a.0)
                 };
-                let quad = |s0: f64| pair_stat([at(s0 - 0.003), at(s0 - 0.001), at(s0 + 0.001), at(s0 + 0.003)]);
+                let quad = |s0: f64| pair_stat([at(s0 - 0.00045), at(s0 - 0.00015), at(s0 + 0.00015), at(s0 + 0.00045)]);
                 edge.push(quad(0.0));
                 inside.push(quad(1.0));
             }

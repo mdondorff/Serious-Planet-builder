@@ -1,0 +1,24 @@
+## REND-087 luminance drift of the methods (and the break-up fade, #229): mean lit luminance (linear) at footprints 2 mm to 100 m against 100 m
+method,set,slope_deg,max_rel_drift_pct,at_foot_m
+m1,Rock030,0,-6.33,0.002
+m1,Rock030,30,-6.33,0.002
+m1,Grass004,0,-2.66,0.002
+m1,Grass004,30,-2.66,0.002
+m1,Gravel026,0,-10.77,0.002
+m1,Gravel026,30,-10.77,0.002
+m1,Ground037,0,-2.04,0.002
+m1,Ground037,30,-2.04,0.002
+m1,Snow006,0,-1.33,0.002
+m1,Snow006,30,-1.33,0.002
+m1,rock+grass with break-up,42.3,-1.94,0.002
+m2,Rock030,0,-6.88,0.002
+m2,Rock030,30,-6.88,0.002
+m2,Grass004,0,-2.43,0.002
+m2,Grass004,30,-2.43,0.002
+m2,Gravel026,0,-9.52,0.002
+m2,Gravel026,30,-9.52,0.002
+m2,Ground037,0,-4.00,0.002
+m2,Ground037,30,-4.00,0.002
+m2,Snow006,0,-0.86,0.002
+m2,Snow006,30,-0.86,0.002
+m2,rock+grass with break-up,42.3,-2.63,0.002

@@ -1,0 +1,359 @@
+// S-GroundTex-3 E5 (spike code on spike/e5-methods, never merged): the rock and grass methods M1 (64 m cells) and M2 (hex fetch) as a
+// replacement of `ground_detail` (a measurement variant, `MeasureVariant::E5`). The definitions are those of spikes/e5-methods/results/results.md;
+// the CPU twin is crates/app/examples/ground_reqs/e5.rs (the same lattice, hash, planes, weights and blend).
+@group(0) @binding(8) var e5_alb: texture_2d_array<f32>;
+@group(0) @binding(9) var e5_nr: texture_2d_array<f32>;
+@group(0) @binding(10) var e5_smp: sampler;
+
+const E5_METHOD: u32 = E5_METHOD_VALUE;
+const E5_SIZE: f32 = 1024.0;
+const E5_TOP_LOD: f32 = 10.0;
+
+// The period of each set in 1/32 m (rock, scree, snow, grass, soil): a multiple of 15 so the hex row spacing (13/15) is an integer.
+fn e5_period_u(k: u32) -> i32 {
+    switch k {
+        case 0u: { return 90; }
+        case 1u: { return 60; }
+        case 2u: { return 90; }
+        case 3u: { return 45; }
+        default: { return 60; }
+    }
+}
+
+fn e5_bedded(k: u32) -> bool {
+    return k == 0u;
+}
+
+// The cell hash in [0, 1) (u32 arithmetic, the twin's `hash01` bit for bit).
+fn e5_hash(face: u32, i: i32, j: i32, salt: u32) -> f32 {
+    var h = (bitcast<u32>(i) * 0x8da6b343u) ^ (bitcast<u32>(j) * 0xd8163841u) ^ (face * 0xcb1ab31fu) ^ (salt * 0x9e3779b1u);
+    h = h ^ (h >> 16u);
+    h = h * 0x7feb352du;
+    h = h ^ (h >> 15u);
+    h = h * 0x846ca68bu;
+    h = h ^ (h >> 16u);
+    return f32(h >> 8u) * (1.0 / 16777216.0);
+}
+
+fn e5_fdiv(a: i32, b: i32) -> i32 {
+    let q = a / b;
+    return select(q, q - 1, (a % b != 0) && ((a < 0) != (b < 0)));
+}
+
+// The fragment on its face plane: the face, the two plane coordinates in 1/32 m as an integer part and a float part, and the plane's axes.
+struct E5Pos {
+    face: u32,
+    xi: i32,
+    yi: i32,
+    xf: f32,
+    yf: f32,
+    ax: vec3<f32>,
+    ay: vec3<f32>,
+    an: vec3<f32>,
+};
+
+fn e5_pos(node_index: u32, local: vec3<f32>, up: vec3<f32>) -> E5Pos {
+    let cell = vec3<i32>(bitcast<i32>(nodes[node_index].phase[0].w), bitcast<i32>(nodes[node_index].phase[1].w), bitcast<i32>(nodes[node_index].phase[2].w));
+    let frac = vec3<f32>(nodes[node_index].phase[3].w, nodes[node_index].phase[4].w, nodes[node_index].phase[5].w) + local * 32.0;
+    let a = abs(up);
+    var p: E5Pos;
+    if (a.x >= a.y && a.x >= a.z) {
+        p.face = select(1u, 0u, up.x >= 0.0);
+        p.xi = cell.y;
+        p.yi = cell.z;
+        p.xf = frac.y;
+        p.yf = frac.z;
+        p.ax = vec3<f32>(0.0, 1.0, 0.0);
+        p.ay = vec3<f32>(0.0, 0.0, 1.0);
+        p.an = vec3<f32>(1.0, 0.0, 0.0);
+    } else if (a.y >= a.z) {
+        p.face = select(3u, 2u, up.y >= 0.0);
+        p.xi = cell.x;
+        p.yi = cell.z;
+        p.xf = frac.x;
+        p.yf = frac.z;
+        p.ax = vec3<f32>(1.0, 0.0, 0.0);
+        p.ay = vec3<f32>(0.0, 0.0, 1.0);
+        p.an = vec3<f32>(0.0, 1.0, 0.0);
+    } else {
+        p.face = select(5u, 4u, up.z >= 0.0);
+        p.xi = cell.x;
+        p.yi = cell.y;
+        p.xf = frac.x;
+        p.yf = frac.y;
+        p.ax = vec3<f32>(1.0, 0.0, 0.0);
+        p.ay = vec3<f32>(0.0, 1.0, 0.0);
+        p.an = vec3<f32>(0.0, 0.0, 1.0);
+    }
+    return p;
+}
+
+// `x / d` of a plane coordinate (1/32 m) as an exact integer part and a fraction.
+fn e5_split(xi: i32, xf: f32, d: i32) -> vec2<f32> {
+    let q = e5_fdiv(xi, d);
+    let f = (f32(xi - q * d) + xf) / f32(d);
+    let fl = floor(f);
+    return vec2<f32>(bitcast<f32>(q + i32(fl)), f - fl);
+}
+
+struct E5Sample {
+    alb: vec3<f32>,
+    n: vec3<f32>,
+    rough: f32,
+};
+
+// One cell of a set: the up plane and four vertical planes, weights max(0, |n.a| - (best - 0.10))^2, trilinear at `lod`.
+fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: vec3<f32>, n: vec3<f32>, offs: vec2<f32>, rot: f32, lod: f32, l: f32) -> E5Sample {
+    var normals: array<vec3<f32>, 5>;
+    var axu: array<vec3<f32>, 5>;
+    normals[0] = up;
+    axu[0] = e;
+    for (var q = 1u; q < 5u; q = q + 1u) {
+        let ang = f32(q - 1u) * 0.785398163;
+        normals[q] = e * cos(ang) + n * sin(ang);
+        axu[q] = cross(up, normals[q]);
+    }
+    var best = 0.0;
+    for (var q = 0u; q < 5u; q = q + 1u) {
+        best = max(best, abs(dot(nrm, normals[q])));
+    }
+    var w: array<f32, 5>;
+    var ws = 0.0;
+    for (var q = 0u; q < 5u; q = q + 1u) {
+        let x = max(abs(dot(nrm, normals[q])) - (best - 0.10), 0.0);
+        w[q] = x * x;
+        ws = ws + w[q];
+    }
+    var out: E5Sample;
+    out.alb = vec3<f32>(0.0);
+    out.n = vec3<f32>(0.0);
+    out.rough = 0.0;
+    let cr = cos(rot);
+    let sr = sin(rot);
+    for (var q = 0u; q < 5u; q = q + 1u) {
+        let wq = w[q] / ws;
+        if (wq <= 0.0) {
+            continue;
+        }
+        let ay = select(up, n, q == 0u);
+        let u0 = dot(d, axu[q]) / l;
+        let v0 = select(height, dot(d, ay), q == 0u) / l;
+        let uv = vec2<f32>(cr * u0 - sr * v0 + offs.x, sr * u0 + cr * v0 + offs.y);
+        let a = textureSampleLevel(e5_alb, e5_smp, uv, i32(k), lod).xyz;
+        let t = textureSampleLevel(e5_nr, e5_smp, uv, i32(k), lod);
+        let tv = t.xyz * 2.0 - vec3<f32>(1.0);
+        let side = select(-1.0, 1.0, dot(nrm, normals[q]) >= 0.0);
+        let tx = axu[q] * cr + ay * sr;
+        let ty = axu[q] * -sr + ay * cr;
+        out.alb = out.alb + a * wq;
+        out.n = out.n + (tx * tv.x + ty * tv.y + normals[q] * side * tv.z) * wq;
+        out.rough = out.rough + t.w * wq;
+    }
+    return out;
+}
+
+// The cell frame at the local up: the face plane's first axis on the tangent plane, turned.
+fn e5_frame(up: vec3<f32>, ax: vec3<f32>, turn: f32) -> array<vec3<f32>, 2> {
+    let e0 = normalize(ax - dot(ax, up) * up);
+    let n0 = cross(up, e0);
+    let e = e0 * cos(turn) + n0 * sin(turn);
+    return array<vec3<f32>, 2>(e, cross(up, e));
+}
+
+// The tangent offset from a lattice point `(dx, dy)` metres away in the plane: `d . up = 0`.
+fn e5_tangent(up: vec3<f32>, p: E5Pos, dx: f32, dy: f32) -> vec3<f32> {
+    let c = -(dx * dot(p.ax, up) + dy * dot(p.ay, up)) / dot(p.an, up);
+    return p.ax * dx + p.ay * dy + p.an * c;
+}
+
+// M2 for set `k`: the three hex cells around the fragment, weights b^4, the variance-preserving blend around the set's mean.
+fn e5_m2(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32) -> E5Sample {
+    let lu = e5_period_u(k);
+    let hu = lu * 13 / 15;
+    let l = f32(lu) / 32.0;
+    let lod = clamp(log2(max(foot, 1e-9) / (l / E5_SIZE)), 0.0, E5_TOP_LOD);
+    let qx = e5_split(p.xi, p.xf, lu);
+    let qy2 = e5_split(p.yi, p.yf, 2 * hu);
+    let r = e5_split(p.yi, p.yf, hu);
+    // q = x / L - y / (2h): its integer part and fraction
+    let qf0 = qx.y - qy2.y;
+    let qi = bitcast<i32>(qx.x) - bitcast<i32>(qy2.x) + i32(floor(qf0));
+    let fq = qf0 - floor(qf0);
+    let ri = bitcast<i32>(r.x);
+    let fr = r.y;
+    var tri: array<vec3<f32>, 3>;
+    if (fq + fr < 1.0) {
+        tri = array<vec3<f32>, 3>(vec3<f32>(0.0, 0.0, 1.0 - fq - fr), vec3<f32>(1.0, 0.0, fq), vec3<f32>(0.0, 1.0, fr));
+    } else {
+        tri = array<vec3<f32>, 3>(vec3<f32>(1.0, 1.0, fq + fr - 1.0), vec3<f32>(0.0, 1.0, 1.0 - fq), vec3<f32>(1.0, 0.0, 1.0 - fr));
+    }
+    var wsum = 0.0;
+    var w: array<f32, 3>;
+    for (var t = 0u; t < 3u; t = t + 1u) {
+        let b = max(tri[t].z, 0.0);
+        w[t] = b * b * b * b;
+        wsum = wsum + w[t];
+    }
+    let mean = textureSampleLevel(e5_alb, e5_smp, vec2<f32>(0.5), i32(k), E5_TOP_LOD).xyz;
+    var out: E5Sample;
+    out.alb = vec3<f32>(0.0);
+    out.n = vec3<f32>(0.0);
+    out.rough = 0.0;
+    var w2 = 0.0;
+    let hm = f32(hu) / 32.0;
+    for (var t = 0u; t < 3u; t = t + 1u) {
+        let wt = w[t] / wsum;
+        if (wt <= 0.0) {
+            continue;
+        }
+        let i = qi + i32(tri[t].x);
+        let j = ri + i32(tri[t].y);
+        // the point's offset from the vertex (i, j) in metres: x = (q + r / 2) L, y = r h
+        let dqv = fq - tri[t].x;
+        let drv = fr - tri[t].y;
+        let dx = (dqv + 0.5 * drv) * l;
+        let dy = drv * hm;
+        let bedded = e5_bedded(k);
+        let turn = select(6.28318531 * e5_hash(p.face, i, j, 11u), 0.0, bedded);
+        let rot = select(6.28318531 * e5_hash(p.face, i, j, 12u), 0.0, bedded);
+        let fr2 = e5_frame(up, p.ax, turn);
+        let d = e5_tangent(up, p, dx, dy);
+        let offs = vec2<f32>(e5_hash(p.face, i, j, 13u), e5_hash(p.face, i, j, 14u));
+        let s = e5_cell(k, nrm, up, d, height, fr2[0], fr2[1], offs, rot, lod, l);
+        out.alb = out.alb + (s.alb - mean) * wt;
+        out.n = out.n + s.n * wt;
+        out.rough = out.rough + s.rough * wt;
+        w2 = w2 + wt * wt;
+    }
+    out.alb = clamp(mean + out.alb / sqrt(w2), vec3<f32>(0.0), vec3<f32>(1.0));
+    out.n = normalize(out.n);
+    return out;
+}
+
+// M1 for set `k`: cells of 64 m (2048 / 32 m) with a 4 m cross-fade, up to four cells.
+fn e5_m1(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32) -> E5Sample {
+    let l = f32(e5_period_u(k)) / 32.0;
+    let lod = clamp(log2(max(foot, 1e-9) / (l / E5_SIZE)), 0.0, E5_TOP_LOD);
+    let cx = e5_split(p.xi, p.xf, 2048);
+    let cy = e5_split(p.yi, p.yf, 2048);
+    var out: E5Sample;
+    out.alb = vec3<f32>(0.0);
+    out.n = vec3<f32>(0.0);
+    out.rough = 0.0;
+    var wsum = 0.0;
+    for (var di = -1; di <= 1; di = di + 1) {
+        for (var dj = -1; dj <= 1; dj = dj + 1) {
+            // the cell centre's offset in metres along each plane axis
+            let ox = (cx.y - 0.5 - f32(di)) * 64.0;
+            let oy = (cy.y - 0.5 - f32(dj)) * 64.0;
+            let tx = clamp((32.0 + 2.0 - abs(ox)) / 4.0, 0.0, 1.0);
+            let ty = clamp((32.0 + 2.0 - abs(oy)) / 4.0, 0.0, 1.0);
+            let w = tx * tx * (3.0 - 2.0 * tx) * ty * ty * (3.0 - 2.0 * ty);
+            if (w <= 0.0) {
+                continue;
+            }
+            let i = bitcast<i32>(cx.x) + di;
+            let j = bitcast<i32>(cy.x) + dj;
+            let turn = select(6.28318531 * e5_hash(p.face, i, j, 1u), 0.0, e5_bedded(k));
+            let fr2 = e5_frame(up, p.ax, turn);
+            let d = e5_tangent(up, p, ox, oy);
+            let offs = vec2<f32>(e5_hash(p.face, i, j, 2u), e5_hash(p.face, i, j, 3u));
+            let s = e5_cell(k, nrm, up, d, height, fr2[0], fr2[1], offs, 0.0, lod, l);
+            out.alb = out.alb + s.alb * w;
+            out.n = out.n + s.n * w;
+            out.rough = out.rough + s.rough * w;
+            wsum = wsum + w;
+        }
+    }
+    out.alb = out.alb / wsum;
+    out.n = normalize(out.n);
+    out.rough = out.rough / wsum;
+    return out;
+}
+
+// Two value-noise octaves on the face plane (cells `cu` in 1/32 m), in [-1, 1], faded by the footprint between 0.06 and 0.25 of the cell.
+fn e5_noise(p: E5Pos, cu: i32, salt: u32, foot: f32) -> f32 {
+    let f = 1.0 - smoothstep(0.06, 0.25, foot / (f32(cu) / 32.0));
+    if (f <= 0.0) {
+        return 0.0;
+    }
+    let gx = e5_split(p.xi, p.xf, cu);
+    let gy = e5_split(p.yi, p.yf, cu);
+    let i = bitcast<i32>(gx.x);
+    let j = bitcast<i32>(gy.x);
+    let sx = gx.y * gx.y * (3.0 - 2.0 * gx.y);
+    let sy = gy.y * gy.y * (3.0 - 2.0 * gy.y);
+    let c00 = 2.0 * e5_hash(p.face, i, j, salt) - 1.0;
+    let c10 = 2.0 * e5_hash(p.face, i + 1, j, salt) - 1.0;
+    let c01 = 2.0 * e5_hash(p.face, i, j + 1, salt) - 1.0;
+    let c11 = 2.0 * e5_hash(p.face, i + 1, j + 1, salt) - 1.0;
+    return mix(mix(c00, c10, sx), mix(c01, c11, sx), sy) * f;
+}
+
+fn e5_sample(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32) -> E5Sample {
+    if (E5_METHOD == 1u) {
+        return e5_m1(k, p, nrm, up, height, foot);
+    }
+    return e5_m2(k, p, nrm, up, height, foot);
+}
+
+// The replacement of the ground detail: today's material weights (with the methods' break-up) mapped to the five sets, the two strongest sets
+// sampled and mixed, the macro tint from moisture, insolation and noise, the roughness from moisture.
+fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<f32>, t: f32, p: f32, h: f32, drv: vec3<f32>, chn: vec2<f32>) -> GroundDetail {
+    var out: GroundDetail;
+    out.mul = vec3<f32>(1.0);
+    out.normal = normal;
+    out.rough = -1.0;
+    out.tone = vec3<f32>(0.0);
+    out.w = vec4<f32>(0.0);
+    out.w2 = vec2<f32>(0.0);
+    let foot = max(abs(fwidth(local.x)), max(abs(fwidth(local.y)), abs(fwidth(local.z))));
+    out.foot = foot;
+    let strength = g.detail.x;
+    if (strength <= 0.0 && g.mode.x < 11u) {
+        return out;
+    }
+    let n = normalize(normal);
+    let pos = e5_pos(node_index, local, up);
+    let cs = clamp(dot(n, up), 0.0, 1.0);
+    let cs_w = clamp(cs + 0.08 * (0.65 * e5_noise(pos, 192, 21u, foot) + 0.35 * e5_noise(pos, 48, 22u, foot)), 0.0, 1.0);
+    let mw = material_weights(vec4<f32>(cs_w, h, t, p), vec4<f32>(0.0, drv.x, drv.y, drv.z), chn);
+    out.w = mw.a;
+    out.w2 = mw.b;
+    // rock, sand, grass, soil, scree, wet -> rock 0, scree 1, snow 2, grass 3, soil 4 (sand and wet ground take the soil set)
+    var sw = array<f32, 5>(mw.a.x, mw.b.x, 0.0, mw.a.z, mw.a.y + mw.a.w + mw.b.y);
+    var k1 = 0u;
+    for (var k = 1u; k < 5u; k = k + 1u) {
+        if (sw[k] > sw[k1]) {
+            k1 = k;
+        }
+    }
+    var k2 = select(0u, 1u, k1 == 0u);
+    for (var k = 0u; k < 5u; k = k + 1u) {
+        if (k != k1 && sw[k] > sw[k2]) {
+            k2 = k;
+        }
+    }
+    let wsum = sw[k1] + sw[k2];
+    if (wsum <= 0.0) {
+        return out;
+    }
+    let height = h;
+    let a = e5_sample(k1, pos, n, up, height, foot);
+    var alb = a.alb;
+    var nn = a.n;
+    var rough = a.rough;
+    if (sw[k2] > 0.0) {
+        let b = e5_sample(k2, pos, n, up, height, foot);
+        let w1 = sw[k1] / wsum;
+        alb = mix(b.alb, a.alb, w1);
+        nn = normalize(mix(b.n, a.n, w1));
+        rough = mix(b.rough, a.rough, w1);
+    }
+    let b64 = 0.65 * e5_noise(pos, 2048, 31u, 0.0) + 0.35 * e5_noise(pos, 512, 32u, 0.0);
+    let tint = 1.0 + 0.12 * (drv.y - 0.5) - 0.08 * (drv.z - 0.5) + 0.06 * b64;
+    out.tone = clamp(alb * tint, vec3<f32>(0.0), vec3<f32>(1.0));
+    out.rough = rough * (1.0 - 0.3 * clamp(drv.y, 0.0, 1.0));
+    out.normal = normalize(mix(n, nn, strength));
+    return out;
+}

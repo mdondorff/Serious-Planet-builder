@@ -1,0 +1,4 @@
+## REND-083 the methods' rock/grass edge with the break-up (amplitude 0.08 of the cosine; octaves 6 m and 1.5 m)
+foot 0.005 m: (a) band 12.6 deg, 83.8 m; (b) edge rms 6.65 m, correlation 8.25 m; islands 86 (under 1 m: 33, under 2 m: 61), diameter p10 0.40 m, p50 1.29 m, max 9.31 m
+foot 0.5 m: (a) band 12.6 deg, 83.8 m; (b) edge rms 7.45 m, correlation 5.25 m; islands 11 (under 1 m: 0, under 2 m: 0), diameter p10 2.75 m, p50 4.36 m, max 10.30 m
+foot 2 m: (a) band 12.6 deg, 83.8 m; (b) edge rms 0.00 m, correlation 0.25 m; islands 0 (under 1 m: 0, under 2 m: 0), diameter p10 NaN m, p50 NaN m, max NaN m

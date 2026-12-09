@@ -1,0 +1,38 @@
+## E5 oracles
+O1 set Rock030: 1024 px, period 2.8125 m, bedded true, mean albedo (0.084, 0.078, 0.066), normal length dev p99 0.5085, z below 0 0.1641 %
+O1 set Gravel026: 1024 px, period 1.875 m, bedded false, mean albedo (0.387, 0.334, 0.289), normal length dev p99 0.5014, z below 0 0.0000 %
+O1 set Snow006: 1024 px, period 2.8125 m, bedded false, mean albedo (0.575, 0.580, 0.583), normal length dev p99 0.2132, z below 0 0.0000 %
+O1 set Grass004: 1024 px, period 1.40625 m, bedded false, mean albedo (0.127, 0.161, 0.034), normal length dev p99 0.6516, z below 0 0.0000 %
+O1 set Ground037: 1024 px, period 1.875 m, bedded false, mean albedo (0.331, 0.306, 0.111), normal length dev p99 0.4038, z below 0 0.0000 %
+O1 PASS: accepts the set true; a changed byte: "Grass004_1K-PNG_Color.png: differs from its manifest"; a licence: "Grass004: the licence is \"CC-BY 4.0\", not CC0 1.0"; a missing map: "Grass004_1K-PNG_Roughness.png: Das System kann die angegebene Datei nicht finden. (os error 2)"; z flipped: "Grass004: the normal map points down (100.000 % of texels with z < 0, median z -0.942)"
+O2 PASS: mip 0 at texel centres 0.00e0; LOD 1 against the box mean 0.00e0; last mip against the mean 1.80e-9
+O3 PASS: sum - 1 at most 2.2e-16; a pure up normal gives the up plane 1, a pure vertical normal its plane 1; the largest weight step for a 1e-6 rad turn 1.22e-5 (Lipschitz 12.2)
+O4 PASS: the same point from two sums differs by 0.0e0; the hash is a function of (face, i, j, salt) only: true
+## REND-081 stretch of the methods' planes (white-box): worst active plane (weight over 0.05) and the weighted mean, 72 azimuths x 8 cell turns
+place,slope_deg,worst_active_max,weighted_mean_max,bar
+face-centre,0,1.000,1.000,worst <= 1.25
+face-centre,15,1.035,1.035,worst <= 1.25
+face-centre,30,1.155,1.155,worst <= 1.25
+face-centre,45,1.570,1.448,worst <= 1.75, mean <= 1.50
+face-centre,54.7,1.407,1.324,worst <= 1.75, mean <= 1.50
+face-centre,60,1.282,1.247,worst <= 1.75, mean <= 1.50
+face-centre,75,1.149,1.118,worst <= 1.75, mean <= 1.50
+face-centre,90,1.110,1.079,worst <= 1.75, mean <= 1.50
+diagonal,0,1.000,1.000,worst <= 1.25
+diagonal,15,1.035,1.035,worst <= 1.25
+diagonal,30,1.155,1.155,worst <= 1.25
+diagonal,45,1.570,1.448,worst <= 1.75, mean <= 1.50
+diagonal,54.7,1.407,1.324,worst <= 1.75, mean <= 1.50
+diagonal,60,1.282,1.247,worst <= 1.75, mean <= 1.50
+diagonal,75,1.149,1.118,worst <= 1.75, mean <= 1.50
+diagonal,90,1.110,1.079,worst <= 1.75, mean <= 1.50
+between,0,1.000,1.000,worst <= 1.25
+between,15,1.035,1.035,worst <= 1.25
+between,30,1.155,1.155,worst <= 1.25
+between,45,1.574,1.448,worst <= 1.75, mean <= 1.50
+between,54.7,1.402,1.324,worst <= 1.75, mean <= 1.50
+between,60,1.321,1.248,worst <= 1.75, mean <= 1.50
+between,75,1.153,1.119,worst <= 1.75, mean <= 1.50
+between,90,1.113,1.081,worst <= 1.75, mean <= 1.50
+## REND-082 repetition of the methods: highest autocorrelation outside the central lobe (512 x 512 flat patch)
+method,set,range,pitch_m,peak,peak_lag_m,lobe_m

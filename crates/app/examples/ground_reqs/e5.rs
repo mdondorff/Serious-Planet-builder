@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use planet_core::cube::{direction_to_face, face_to_direction, TangentWarp};
+use planet_core::cube::{direction_to_face, TangentWarp};
 use planet_core::{Face, Vec3};
 
 pub type V3 = [f64; 3];
@@ -195,8 +195,14 @@ pub fn load_set(dir: &Path, name: &str, period_m: f64, bedded: bool) -> Result<S
     dev.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let p99 = dev[(dev.len() - 1) * 99 / 100];
     let neg_share = neg as f64 / (w * h) as f64;
-    if p99 > 0.1 || neg_share > 0.001 {
-        return Err(format!("{name}: the normal map's lengths deviate by {p99:.3} at p99 and {:.3} % point down", 100.0 * neg_share));
+    // Revised after the first run (2026-12-09): the library's 1K normals are shortened by their downsampling (median length 0.68 to 0.96), so the
+    // length is recorded and each texel renormalised; a map is refused only when it points down (over 1 % of texels with z < 0, or a median z
+    // under 0.5: a flipped or a swapped map).
+    let mut zs: Vec<f32> = nr.iter().map(|t| t[2]).collect();
+    zs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let z_med = f64::from(zs[zs.len() / 2]);
+    if neg_share > 0.01 || z_med < 0.5 {
+        return Err(format!("{name}: the normal map points down ({:.3} % of texels with z < 0, median z {z_med:.3})", 100.0 * neg_share));
     }
     let alb: Vec<[f32; 4]> = col.iter().map(|c| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), 1.0]).collect();
     let albedo = mips(w, alb);
@@ -218,7 +224,7 @@ pub fn load_set(dir: &Path, name: &str, period_m: f64, bedded: bool) -> Result<S
 pub fn library() -> &'static Vec<Set> {
     static LIB: OnceLock<Vec<Set>> = OnceLock::new();
     LIB.get_or_init(|| {
-        [("Rock030", 3.0, true), ("Gravel026", 2.0, false), ("Snow006", 3.0, false), ("Grass004", 1.5, false), ("Ground037", 2.0, false)]
+        [("Rock030", 90.0 / 32.0, true), ("Gravel026", 60.0 / 32.0, false), ("Snow006", 90.0 / 32.0, false), ("Grass004", 45.0 / 32.0, false), ("Ground037", 60.0 / 32.0, false)]
             .iter()
             .map(|&(n, p, b)| load_set(&Path::new(LIBRARY).join(n), n, p, b).unwrap_or_else(|e| panic!("the library: {e}")))
             .collect()
@@ -288,15 +294,15 @@ fn unit(a: V3) -> V3 {
     mul(a, 1.0 / dot(a, a).sqrt())
 }
 
-/// The cell hash: a function of the face and the cell's integer coordinates only (E5-O4), in [0, 1).
+/// The cell hash: a function of the face and the cell's integer coordinates only (E5-O4), in [0, 1): u32 arithmetic, the WGSL's `e5_hash` bit for bit.
 pub fn hash01(face: u8, i: i64, j: i64, salt: u32) -> f64 {
-    let mut h = (u64::from(face) << 56) ^ (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (j as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f) ^ u64::from(salt).wrapping_mul(0x1656_67b1_9e37_79f9);
-    h ^= h >> 33;
-    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
-    h ^= h >> 33;
-    h = h.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
-    h ^= h >> 33;
-    (h >> 11) as f64 / (1u64 << 53) as f64
+    let mut h = (i as i32 as u32).wrapping_mul(0x8da6_b343) ^ (j as i32 as u32).wrapping_mul(0xd816_3841) ^ u32::from(face).wrapping_mul(0xcb1a_b31f) ^ salt.wrapping_mul(0x9e37_79b1);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7feb_352d);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x846c_a68b);
+    h ^= h >> 16;
+    f64::from(h >> 8) / 16_777_216.0
 }
 
 /// The lattice plane of a world point: its face (the dominant axis), the two world coordinates in that face's plane (metres, planet-fixed:
@@ -439,8 +445,9 @@ pub fn m2_sample(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, 
     let (face, x, y, ax, ay, an) = face_plane(p);
     let up = unit(p);
     let height = dot(p, up) - radius;
-    let r3 = 3.0f64.sqrt();
-    let (q, r) = ((x - y / r3) / l, (2.0 * y / r3) / l);
+    // the row spacing is 13/15 of the period (0.8667 for sqrt(3)/2 = 0.8660): an integer in 1/32 m for periods of a multiple of 15/32 m
+    let h = l * 13.0 / 15.0;
+    let (q, r) = (x / l - 0.5 * y / h, y / h);
     let (qi, ri) = (q.floor(), r.floor());
     let (fq, fr) = (q - qi, r - ri);
     let tri: [(i64, i64, f64); 3] = if fq + fr < 1.0 {
@@ -457,7 +464,7 @@ pub fn m2_sample(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, 
             continue;
         }
         let (i, j) = (qi as i64 + dq, ri as i64 + dr);
-        let (cx, cy) = (l * (i as f64 + 0.5 * j as f64), l * (j as f64 * r3 / 2.0));
+        let (cx, cy) = (l * (i as f64 + 0.5 * j as f64), h * j as f64);
         let turn = if set.bedded { 0.0 } else { std::f64::consts::TAU * hash01(face.0, i, j, 11) };
         let rot = if set.bedded { 0.0 } else { std::f64::consts::TAU * hash01(face.0, i, j, 12) };
         let (e, n) = cell_frame(up, ax, turn);

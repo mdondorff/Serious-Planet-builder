@@ -8,6 +8,7 @@ pub mod annotate;
 pub mod atmosphere;
 pub mod burn;
 pub mod compact;
+pub mod e5lib;
 pub mod exec;
 pub mod gate;
 pub mod gpu_timing;

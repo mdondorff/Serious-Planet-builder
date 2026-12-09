@@ -48,6 +48,10 @@ pub enum MeasureVariant {
     Product,
     /// The ground detail is the neutral value (no weights, no derivative, no specular).
     NoMaterial,
+    /// S-GroundTex-3 E5 (spike): the ground detail is method M1 (64 m cells) on the library's sets.
+    E5M1,
+    /// S-GroundTex-3 E5 (spike): the ground detail is method M2 (the hex fetch) on the library's sets.
+    E5M2,
 }
 
 /// The lit terrain shader with `variant` applied: `ground_detail` is replaced by a function returning the neutral detail (the original is
@@ -56,6 +60,12 @@ pub(crate) fn measure_source(source: String, variant: MeasureVariant) -> String 
     match variant {
         MeasureVariant::Product => return source,
         MeasureVariant::NoMaterial => {}
+        MeasureVariant::E5M1 | MeasureVariant::E5M2 => {
+            let method = if variant == MeasureVariant::E5M1 { "1u" } else { "2u" };
+            let mut out = source.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");
+            out.push_str(&include_str!("e5.wgsl").replace("E5_METHOD_VALUE", method));
+            return out;
+        }
     }
     let mut out = source;
     out = out.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");
@@ -1667,6 +1677,33 @@ impl TerrainRenderer {
                     },
                     count: None,
                 },
+                // S-GroundTex-3 E5 (spike): the library's albedo and normal-roughness arrays and their sampler.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let compact_gpu = Self::make_compact(ctx, &bgl, format, cells, &pool);
@@ -1684,6 +1721,7 @@ impl TerrainRenderer {
             view_formats: &[],
         });
         let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
+        crate::e5lib::init(device, &ctx.queue);
         let ring = Self::make_ring(device, &bgl, node_capacity, &compact_gpu, cells, &atlas_view);
         let index_data = grid_indices(cells);
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1751,7 +1789,11 @@ impl TerrainRenderer {
             used: UseMasks::default(),
             lit: None,
             lit_objects: 0,
-            measure_variant: MeasureVariant::Product,
+            measure_variant: match crate::e5lib::method() {
+                Some(1) => MeasureVariant::E5M1,
+                Some(2) => MeasureVariant::E5M2,
+                _ => MeasureVariant::Product,
+            },
             water: None,
             atmosphere_body: None,
         }
@@ -1849,6 +1891,7 @@ impl TerrainRenderer {
     ) -> wgpu::BindGroup {
         let [globals, nodes, water_nodes, water_globals] = buffers;
         let (river_layers, river_view, river_sampler) = river;
+        let (e5_alb, e5_nr, e5_smp) = crate::e5lib::views(device);
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("terrain-bind"),
             layout: bgl,
@@ -1861,6 +1904,9 @@ impl TerrainRenderer {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(river_view) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(river_sampler) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(atlas_view) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&e5_alb) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&e5_nr) },
+                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::Sampler(&e5_smp) },
             ],
         })
     }

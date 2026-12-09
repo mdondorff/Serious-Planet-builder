@@ -1,0 +1,68 @@
+# S-GroundTex-3 E5 (SPIKE-160): the bench's poses for the methods' sheet, from docs/tools/poses/material-bench.toml, plus a pad pose at 30 m.
+# The look's strength is 1 so the method's albedo replaces the climate's (detail_mul: mix(1, tone / base, strength)).
+
+level_mask = false
+
+[look]
+ground_detail = 1.0
+
+[[pose]]
+feature = "pad"
+name = "pad-eye"
+altitude_m = 1.8
+back_m = 400.0
+heading_deg = 90.0
+pitch_deg = 0.0
+sun_local_hours = 17.0
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "cone"
+name = "cone-oblique"
+altitude_m = 1200.0
+back_m = 6000.0
+heading_deg = 45.0
+pitch_deg = 15.0
+sun_local_hours = 15.0
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "cone"
+name = "cone-lowsun"
+altitude_m = 300.0
+back_m = 4500.0
+heading_deg = 90.0
+pitch_deg = 5.0
+sun_local_hours = 17.8
+sun_declination_deg = 20.0
+
+[[pose]]
+feature = "cube-edge"
+name = "edge-across"
+altitude_m = 200.0
+back_m = 2200.0
+heading_deg = 90.0
+pitch_deg = 6.0
+sun_local_hours = 16.5
+sun_declination_deg = 0.0
+
+[[pose]]
+feature = "lod-step-rough"
+name = "rough-near"
+altitude_m = 400.0
+back_m = 2500.0
+heading_deg = 0.0
+pitch_deg = 12.0
+sun_local_hours = 16.5
+sun_declination_deg = 20.0
+view = "lighting"
+
+[[pose]]
+feature = "pad"
+name = "pad-30m"
+altitude_m = 30.0
+back_m = 120.0
+heading_deg = 90.0
+pitch_deg = 20.0
+sun_local_hours = 16.0
+sun_declination_deg = 20.0
