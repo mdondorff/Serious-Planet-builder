@@ -1,0 +1,37 @@
+SPIKE-161 (S-GroundTex-4 E1): the spill-free function's own cost at the 13 baseline poses (lead order #234)
+crusader, RTX window 2026-12-09 23:20 to 2026-12-10 00:10 (lead-granted). Branch spike/sm-spillfree at 2d75a8f2d.
+
+Machine: Vulkan NVIDIA GeForce RTX 3080 Ti Laptop GPU, 1440p; the readiness gate ok on every recorded run. Refused tries: hills 3 (other lanes' cargo.exe
+during the hold, twice; then cargo.exe again), piedmont 1 (a planet.exe and 15.7 % CPU load), coast 1 (GPU utilisation 19.7 %); each region measured on a retry.
+Command per region: PLANET_SPIKE_SM=1 cargo xtask perf stream ground-baseline --seed 14 --regions C:/DEV/SeriousPlanetData/worlds/s9-bench-c1/regions.toml
+  --rivers off --poses docs/tools/poses/ground-baseline/<region>.toml --look target/e3-cost/on.look.toml (`[body.0.surface_material] on = true`)
+Each round times today's product shader with the function on (terrain), the ground shading compiled out (terrain_no_material: NoMaterial), and the function
+alone (terrain_sm: MaterialOnly, the NoMaterial source with the material pipelines); 41 waited frames, 3 rounds interleaved. The gate value is
+sm_over_no_material, the median of the per-round differences; its p95 is the function's frames' p95 minus the off frames' p95.
+
+pose                     today     off      sm  sm-off median     p95  spread  gate 0.6 ms
+alpine-300m-midday       9.003   2.282   6.259          3.963   4.172    1.5%  FAIL
+alpine-300m-sunset       8.938   2.370   6.351          3.981   4.144    1.9%  FAIL
+alpine-30m-midday       13.045   3.337   9.197          5.845   6.023    3.2%  FAIL
+hills-300m-midday        6.260   1.702   4.367          2.668   2.884    6.4%  FAIL
+hills-300m-sunset        6.338   1.732   4.437          2.721   2.811    2.3%  FAIL
+hills-30m-midday         5.931   1.834   4.174          2.339   2.425    4.4%  FAIL
+piedmont-300m-midday     6.105   1.625   4.218          2.593   2.801    6.7%  FAIL
+piedmont-300m-sunset     5.986   1.647   4.267          2.620   2.745    3.6%  FAIL
+piedmont-30m-midday      7.151   2.046   4.987          2.941   3.057    4.1%  FAIL
+coast-300m-midday        5.875   1.608   4.120          2.534   2.551    2.3%  FAIL
+coast-300m-sunset        5.788   1.624   4.127          2.508   2.540    2.8%  FAIL
+coast-30m-midday         5.484   1.634   3.841          2.204   2.282    4.4%  FAIL
+coast-300m-west          8.620   1.975   5.928          3.963   4.014    2.6%  FAIL
+
+The function alone: 2.20 to 5.84 ms over the compiled-out frame at the 13 poses: the gate (0.6 ms) fails at every pose, by 3.7 to 9.7 x.
+For scale: #1964's function (S-GroundTex-3 E3) was +14.6 to +36.6 ms on top of today's shading; at alpine-30m the whole frame with the function falls from
+44.2 ms (#1964, the off look 7.6) to 13.0 ms here (today with the rewrite on), and the function alone is 5.85 ms.
+
+Ablation (one run, alpine, the break-up held at 0.5 in sm_drivers; a temporary edit, restored): sm_over_no_material
+  alpine-300m-midday      3.116 ms (p95 3.240, spread 1.8 %) against 3.963 with it: the break-up 0.85 ms
+  alpine-300m-sunset      3.163 ms (p95 3.271, spread 4.1 %) against 3.981 with it: the break-up 0.82 ms
+  alpine-30m-midday       4.593 ms (p95 4.808, spread 4.1 %) against 5.845 with it: the break-up 1.25 ms
+The rest (3.1 to 4.6 ms at alpine) is the weights' responses and products, the table's uniform reads and the second normal and driver reads of
+sm_drivers; not split further in this window.
+Logs: lanes/digest/sprints/S-GroundTex-4/sm-cost/ (not committed).

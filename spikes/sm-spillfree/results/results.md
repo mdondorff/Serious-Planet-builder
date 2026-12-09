@@ -37,4 +37,15 @@ Code location: branch `spike/sm-spillfree` (throwaway).
 | SM-O5 | the WGSL trapezoid (compute entry) bit-equal to SM-O1's f32 formula at the same inputs | B |
 | SM-O6 | the off path: the product pipelines unchanged (#1964's unit test) and no golden moved | A, C |
 
-Status: open
+Status: open (2026-12-10: the gate measured and missed; the lead decides the next lever)
+
+## Results (RTX window 2026-12-09 23:20 to 2026-12-10 00:10; `cost.txt`)
+| Bar | Result |
+|---|---|
+| the function alone at most 0.6 ms at the 13 poses | 2.20 to 5.84 ms (median over the compiled-out frame): FAIL at every pose, 3.7 to 9.7 x |
+| TEST-226's bounds (SM-O4) | the mean appearance 4.0e-7, the top two 9.2e-7 (WARP): pass |
+| the top two's ids (SM-O2, SM-O4) | equal wherever the gap exceeds 2e-4 (3,575 places on the GPU): pass |
+| the trapezoid encoding (SM-O1, SM-O5) | bit-equal for steps and open ends, ramps 2.7e-6; the WGSL bit-equal to the twin: pass |
+- The rewrite is 6 x faster than #1964 at alpine-30m (the whole frame with the function 44.2 to 13.0 ms; the function alone 5.85 ms), not 60 x: the spill was most of #1964's cost, not all of it.
+- The break-up (24 corner hashes) is 0.8 to 1.3 ms of it at alpine (one ablation run); the rest, 3.1 to 4.6 ms, is the responses and products (the Earth preset's 9 materials, 17 responses), the table's uniform reads and the second normal and driver reads; not split further.
+- The levers left (not built): the weights per node or per vertex (the sprint's parked option), the break-up per node or at fewer octaves, the responses of a node's ground evaluated once per node where their channel does not vary inside it (climate, liquid, the rule).
