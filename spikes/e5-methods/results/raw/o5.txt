@@ -44,7 +44,7 @@ E5-O5 on Microsoft Basic Render Driver: albedo bound 2.00/255, normal bound 2e-2
 | limit | M2 | Grass004 | 6.359 | 1.358 | 6.85e-2 | 2.09e-2 | 5.778 | 0.294 | 1.184 | 1.700 | 36 |
 | limit | M1 | Ground037 | 12.920 | 3.007 | 7.16e-2 | 2.66e-2 | 2.201 | 0.909 | 1.490 | 3.037 | 77 |
 | limit | M2 | Ground037 | 19.557 | 2.734 | 9.05e-2 | 2.04e-2 | 2.211 | 0.909 | 1.490 | 5.261 | 66 |
-        PASS [  26.509s] (1/1) planet-render::oracle_all oracle_e5::e5_methods_match_the_twin_on_the_same_texels
+        PASS [  26.385s] (1/1) planet-render::oracle_all oracle_e5::e5_methods_match_the_twin_on_the_same_texels
 
 E5-O5 on NVIDIA GeForce RTX 3080 Ti Laptop GPU: albedo bound 2.00/255, normal bound 2e-2
 | pass | method | set | albedo max /255 | albedo p99 /255 | normal max | normal p99 | roughness max /255 | Delta albedo | Delta normal | derived albedo worst /255 | over |
@@ -89,6 +89,6 @@ E5-O5 on NVIDIA GeForce RTX 3080 Ti Laptop GPU: albedo bound 2.00/255, normal bo
 | limit | M2 | Grass004 | 6.998 | 1.437 | 5.92e-2 | 2.17e-2 | 5.780 | 0.294 | 1.184 | 1.700 | 42 |
 | limit | M1 | Ground037 | 13.259 | 4.851 | 8.93e-2 | 4.12e-2 | 3.121 | 0.909 | 1.490 | 3.037 | 154 |
 | limit | M2 | Ground037 | 19.722 | 4.812 | 1.05e-1 | 4.05e-2 | 3.724 | 0.909 | 1.490 | 5.261 | 149 |
-        PASS [  15.654s] (1/1) planet-render::oracle_all oracle_e5::e5_methods_match_the_twin_on_the_same_texels
+        PASS [  31.966s] (1/1) planet-render::oracle_all oracle_e5::e5_methods_match_the_twin_on_the_same_texels
 
 First run (on 8315df429, before the fixes): WARP 7396 / 90000 and RTX 6201 / 90000 over the bounds of then (normal 2e-3); causes F1 to F3 in results.md.

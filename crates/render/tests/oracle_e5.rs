@@ -27,8 +27,18 @@
 //! Needs the library (`C:/DEV/SeriousPlanetData/library/assets/ambientcg`):
 //! `cargo nextest run -p planet-render --test oracle_all --run-ignored all e5_ --no-capture` (`PLANET_ADAPTER=hardware` for the RTX).
 
+// The twin carries its example crate's allowances (crates/app/examples/ground_reqs/main.rs: a spike tool, COORD-009).
 #[path = "../../app/examples/ground_reqs/e5.rs"]
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    clippy::disallowed_methods,
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::approx_constant,
+    clippy::needless_range_loop,
+    clippy::manual_memcpy,
+    clippy::identity_op
+)]
 mod e5;
 
 use planet_render::ground_probe::{probe_e5_sample, E5Case, E5Out};
@@ -184,7 +194,7 @@ fn cases(set: u32, seed: u64, pass: &Pass) -> Vec<Case> {
         let z = 2.0 * rng.next() - 1.0;
         let phi = std::f64::consts::TAU * rng.next();
         let r = (1.0 - z * z).sqrt();
-        let mut dir = [r * phi.cos(), r * phi.sin(), z];
+        let mut dir = [r * libm::cos(phi), r * libm::sin(phi), z];
         let h = pass.h.0 + (pass.h.1 - pass.h.0) * rng.next();
         let rad = RADIUS + h;
         if pass.edge {
@@ -215,7 +225,7 @@ fn cases(set: u32, seed: u64, pass: &Pass) -> Vec<Case> {
         let helper = if dir[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
         let t0 = unit(cross(helper, dir));
         let t1 = cross(dir, t0);
-        let nrm = unit([0, 1, 2].map(|c| dir[c] * tilt.cos() + (t0[c] * az.cos() + t1[c] * az.sin()) * tilt.sin()));
+        let nrm = unit([0, 1, 2].map(|c| dir[c] * libm::cos(tilt) + (t0[c] * libm::cos(az) + t1[c] * libm::sin(az)) * libm::sin(tilt)));
         let foot = libm::pow(10.0, -4.0 + 5.0 * rng.next());
         let cell = p.map(|c| (c * 32.0).floor());
         let gpu = E5Case {
