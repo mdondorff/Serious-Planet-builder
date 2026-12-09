@@ -1853,7 +1853,8 @@ mod tests {
         let (to, c2) = case_region(REGION_TYPE_TO, R);
         assert_eq!((c1, from.layer.as_str(), to.layer.as_str()), (c2, "regions", "regions"));
         assert_eq!((from.id, from.dir, from.reach_m), (to.id, to.dir, to.reach_m), "the same region, edited in place");
-        assert_ne!(from.content_hash, to.content_hash, "only the surface type differs: the content hash does");
+        // Only the surface type differs, and it is out of a region's content hash (WDEF-012, WDEF-022): the edit moves the surface material hash, no height key.
+        assert_eq!(from.content_hash, to.content_hash, "only the surface type differs: the content hash does not");
         let (fp, tp) = (from.stamp.as_ref().unwrap(), to.stamp.as_ref().unwrap());
         assert_eq!(
             (fp.kind, fp.points(), fp.params()[0], tp.params()[0]),

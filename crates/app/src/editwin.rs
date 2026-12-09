@@ -2825,6 +2825,7 @@ mod tests {
             seed: 7,
             res: 32,
             definition_hash: initial_def_hash,
+            material_hash: None,
             adapter: "test".into(),
             request: PlanRequest {
                 tiles: vec![],

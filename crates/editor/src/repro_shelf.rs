@@ -166,7 +166,7 @@ fn parse_entry(dir: &Path, stem: String, frame_number: Option<u64>, bundle_path:
                 cam,
                 b.request.lod.radius_m,
             )
-        } else if first_line == "planet-repro 1" {
+        } else if first_line == "planet-repro 1" || first_line == "planet-repro 2" {
             let b = ReproBundle::from_text(&text)?;
             if !b.request.camera.0.length().is_finite() || b.request.camera.0.length() <= 0.0 {
                 return Err("bundle camera position is zero or non-finite".to_string());

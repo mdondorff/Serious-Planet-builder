@@ -598,6 +598,8 @@ impl App<'_> {
             implementation_id: planet_generators::IMPLEMENTATION_ID.to_string(),
             mesh_version: planet_generators::mesh::MESH_VERSION,
             definition_hash: definition.hash(),
+            // The surface material hash of the world's body (WDEF-022, CON-19), beside the definition hash.
+            material_hash: Some(planet_generators::surface_material::surface_material_hash(&definition, planet_world_def::BodyId::PLANET)),
             adapter: st.ctx.adapter_key(),
             commit: crate::crash::bundle_commit(),
             build: Some(crate::buildinfo::stamp()),

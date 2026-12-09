@@ -188,11 +188,12 @@ fn a_region_that_clips_is_filed_in_the_layer_it_clips_and_rekeys_only_what_it_to
     let label = region(&square(), 2.0, 0.0, None);
     assert_eq!(read(&label, "regions", under).1.len(), 1);
     assert!(read(&label, "stamps", under).1.is_empty());
-    // A moved point, the surface type and the layer re-key the tile; the same region under another name does not.
+    // A moved point and the layer re-key the tile; the surface type does not (it moves the body's surface material hash, WDEF-022,
+    // `surface_material.rs`), nor does the same region under another name.
     let mut moved = square();
     moved[2].1 = 30.03;
     assert_ne!(read(&region(&moved, 2.0, 2.0, Some("stamps")), "stamps", under).0, h, "a point");
-    assert_ne!(read(&region(&square(), 5.0, 2.0, Some("stamps")), "stamps", under).0, h, "the surface type");
+    assert_eq!(read(&region(&square(), 5.0, 2.0, Some("stamps")), "stamps", under).0, h, "the surface type is no height input");
     let mut named = clip.clone();
     named.name = Some("a name".into());
     named.notes = Some("notes".into());
