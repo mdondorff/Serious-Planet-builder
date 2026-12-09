@@ -841,8 +841,20 @@ fn run_stills(
             l.view = pose.view.unwrap_or(l.view);
         }
         // With `--channels on` the pose's nodes of the atlas levels read the plane's own cells (STRM-090): the counts by level, so a sheet says which levels its pose shows.
-        if let Some(a) = &setup.last_atlas {
-            writeln!(out, "{}: fine-channel atlas: {} ({} dropped)", pose.name, a.levels_text(), a.dropped).map_err(err)?;
+        if let (Some(a), Some(run)) = (&setup.last_atlas, &setup.atlas) {
+            // The first plan builds the pose's slots in the call (a still has no pool), the later ones are settled: their times on this thread (CON-22's figure for the build the window moves off its frame thread).
+            let ms = |ns: u64| ns as f64 / 1e6;
+            writeln!(
+                out,
+                "{}: fine-channel atlas: {} ({} dropped); {} slots built in {:.1} ms by the first plan, the last plan {:.3} ms",
+                pose.name,
+                a.levels_text(),
+                a.dropped,
+                run.built_total,
+                ms(run.plan_ns.first().copied().unwrap_or(0)),
+                ms(a.plan_ns)
+            )
+            .map_err(err)?;
         }
         match march.as_mut() {
             Some(m) => {
