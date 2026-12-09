@@ -1,0 +1,372 @@
+//! Tier A: the surface material table of a body (WDEF-021), the words of its hash (WDEF-022) and the region content-hash rule (WDEF-012), TEST-224.
+//! The expected values are written here from the spec's tables, not taken from the code under test.
+
+use planet_core::{TangentWarp, TileId, Vec3};
+use planet_world_def::item::{Anchor, Item};
+use planet_world_def::surface_material::{channel_index, Entry, Response, SurfaceMaterialTable, SurfaceTypeRule, DRIVER_CHANNELS};
+use planet_world_def::toml_io::{parse_definition, to_toml, LoadError, SCHEMA_VERSION};
+use planet_world_def::{footprint_hash, BodyId, GenContext, WorldDefinition};
+use std::collections::BTreeMap;
+
+const R: f64 = 6_371_000.0;
+const NI: f64 = f64::NEG_INFINITY;
+const PI: f64 = f64::INFINITY;
+
+fn ch(name: &str) -> usize {
+    DRIVER_CHANNELS.iter().position(|c| *c == name).expect("a channel named in the spec")
+}
+
+// spec: WDEF-021
+#[test]
+fn the_driver_vector_has_the_eleven_channels_of_the_spec_in_order() {
+    assert_eq!(
+        DRIVER_CHANNELS,
+        [
+            "slope_cos",
+            "height_m",
+            "liquid_depth_m",
+            "temperature_c",
+            "precipitation_mm",
+            "soil_depth_m",
+            "moisture",
+            "insolation",
+            "fill_depth_m",
+            "erosion_depth_m",
+            "breakup"
+        ]
+    );
+    assert_eq!((channel_index("breakup"), channel_index("albedo")), (Some(10), None));
+}
+
+// spec: WDEF-021
+#[test]
+fn the_earth_preset_is_the_table_of_the_spec_entry_by_entry() {
+    let t = SurfaceMaterialTable::earth();
+    let names: Vec<(u16, &str)> = t.materials.iter().map(|(i, n)| (*i, n.as_str())).collect();
+    assert_eq!(
+        names,
+        [(1, "rock"), (2, "scree"), (3, "soil"), (4, "grass"), (5, "sand"), (6, "shore"), (7, "seabed"), (8, "wet"), (9, "snow")]
+    );
+    assert_eq!(t.fallback, 3);
+    let resp = |c: &str, at: [f64; 4], k: f64| Response { channel: ch(c), at, breakup: k };
+    let want_substrates = vec![
+        Entry { material: 1, responses: vec![resp("slope_cos", [NI, NI, 0.70, 0.80], 0.06)] },
+        Entry { material: 2, responses: vec![resp("slope_cos", [0.70, 0.78, 0.84, 0.90], 0.04)] },
+        Entry {
+            material: 4,
+            responses: vec![
+                resp("slope_cos", [0.80, 0.88, PI, PI], 0.04),
+                resp("precipitation_mm", [250.0, 500.0, PI, PI], 150.0),
+                resp("temperature_c", [-4.0, 2.0, PI, PI], 2.0),
+            ],
+        },
+        Entry {
+            material: 5,
+            responses: vec![resp("slope_cos", [0.82, 0.90, PI, PI], 0.0), resp("precipitation_mm", [NI, NI, 200.0, 350.0], 100.0)],
+        },
+        Entry {
+            material: 6,
+            responses: vec![
+                resp("height_m", [-0.5, 0.0, 1.5, 3.0], 1.0),
+                resp("slope_cos", [0.85, 0.92, PI, PI], 0.0),
+                resp("liquid_depth_m", [NI, NI, 0.0, 0.25], 0.0),
+            ],
+        },
+        Entry { material: 7, responses: vec![resp("liquid_depth_m", [0.25, 1.0, PI, PI], 0.0)] },
+    ];
+    assert_eq!(t.substrates, want_substrates);
+    let want_overlays = vec![
+        Entry { material: 8, responses: vec![resp("moisture", [0.65, 0.85, PI, PI], 0.1), resp("slope_cos", [0.90, 0.96, PI, PI], 0.0)] },
+        Entry { material: 9, responses: vec![resp("temperature_c", [NI, NI, -4.0, 0.0], 2.0)] },
+    ];
+    assert_eq!(t.overlays, want_overlays);
+    // The rules by WDEF-012's index: rock 0, sand 1, grass 2, snow 3, forest 4, ice 5, desert 6, wetland 7, urban 8.
+    let rule = |bias: &[(&str, f64)], scale: &[(u16, f64)]| SurfaceTypeRule {
+        bias: bias.iter().map(|(c, v)| (ch(c), *v)).collect(),
+        scale: scale.iter().copied().collect(),
+    };
+    let want_rules = BTreeMap::from([
+        (0, rule(&[], &[(1, 3.0), (2, 2.0)])),
+        (1, rule(&[], &[(5, 3.0), (6, 2.0)])),
+        (2, rule(&[], &[(4, 3.0)])),
+        (3, rule(&[("temperature_c", -8.0)], &[])),
+        (4, rule(&[("moisture", 0.2)], &[(4, 2.0)])),
+        (5, rule(&[("temperature_c", -15.0)], &[])),
+        (6, rule(&[("precipitation_mm", -300.0)], &[(5, 2.0)])),
+        (7, rule(&[("moisture", 0.4)], &[(8, 2.0)])),
+        (8, rule(&[], &[(4, 0.3)])),
+    ]);
+    assert_eq!(t.rules, want_rules);
+    assert_eq!(t.refusal(), None);
+}
+
+// spec: WDEF-021
+#[test]
+fn a_body_without_a_table_has_the_earth_preset_and_an_explicit_preset_hashes_the_same() {
+    let def = WorldDefinition::single_planet(R, 42);
+    assert!(def.explicit_surface_material(BodyId::PLANET).is_none());
+    assert_eq!(*def.surface_material(BodyId::PLANET), SurfaceMaterialTable::earth());
+    let mut explicit = def.clone();
+    explicit.set_surface_material(BodyId::PLANET, SurfaceMaterialTable::earth()).unwrap();
+    assert_eq!(explicit.surface_material_words(BodyId::PLANET), def.surface_material_words(BodyId::PLANET));
+    // The table is beside the nodes: no node, the definition hash or the base hash moves.
+    assert_eq!((explicit.hash(), explicit.base_hash()), (def.hash(), def.base_hash()));
+    assert!(explicit.nodes().eq(def.nodes()));
+    // Written and read back, the explicit table is the same table.
+    let back = parse_definition(&to_toml(&explicit).unwrap()).unwrap();
+    assert_eq!(back, explicit);
+}
+
+/// A table with open ends, integer corners, break-up amplitudes, two overlays and three rules.
+fn custom_text() -> &'static str {
+    r#"schema_version = 3
+
+[world]
+seed = 1
+
+[body.0]
+radius_m = 1737400.0
+
+[surface_material.0]
+fallback = "dust"
+
+[[surface_material.0.material]]
+id = 20
+name = "dust"
+
+[[surface_material.0.material]]
+id = 7
+name = "basalt"
+
+[[surface_material.0.material]]
+id = 9
+name = "frost"
+
+[[surface_material.0.material]]
+id = 12
+name = "glass"
+
+[[surface_material.0.substrate]]
+material = "basalt"
+response = [{ channel = "slope_cos", at = [-inf, -inf, 1, 2], breakup = 0.1 }, { channel = "soil_depth_m", at = [-inf, -inf, 0, 1] }]
+
+[[surface_material.0.overlay]]
+material = "glass"
+response = [{ channel = "erosion_depth_m", at = [0, 0.5, inf, inf] }]
+
+[[surface_material.0.overlay]]
+material = "frost"
+response = [{ channel = "temperature_c", at = [-200, -150, -100, -90], breakup = 5 }]
+
+[surface_material.0.surface_type.rock]
+scale = { basalt = 2 }
+
+[surface_material.0.surface_type.snow]
+bias = { temperature_c = -20 }
+
+[surface_material.0.surface_type.ice]
+bias = { temperature_c = -30, moisture = 0.5 }
+scale = { frost = 1.5 }
+"#
+}
+
+// spec: WDEF-021
+#[test]
+fn a_table_round_trips_canonically_bit_for_bit() {
+    let def = parse_definition(custom_text()).unwrap();
+    let t = def.explicit_surface_material(BodyId::PLANET).expect("the file's table");
+    // The materials by id, whatever the file's order; the entries in the file's order.
+    assert_eq!(t.materials.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [7, 9, 12, 20]);
+    assert_eq!(t.fallback, 20);
+    assert_eq!(t.substrates.len(), 1);
+    assert_eq!(t.substrates[0].responses[0], Response { channel: 0, at: [NI, NI, 1.0, 2.0], breakup: 0.1 });
+    assert_eq!(t.substrates[0].responses[1], Response { channel: 5, at: [NI, NI, 0.0, 1.0], breakup: 0.0 });
+    assert_eq!(t.overlays.iter().map(|e| e.material).collect::<Vec<_>>(), [12, 9], "lowest first, as written");
+    assert_eq!(t.rules[&5].bias, BTreeMap::from([(3, -30.0), (6, 0.5)]));
+    let text = to_toml(&def).unwrap();
+    let again = parse_definition(&text).unwrap();
+    assert_eq!(again, def);
+    assert_eq!(to_toml(&again).unwrap(), text, "the written text is canonical");
+    assert!(text.starts_with(&format!("schema_version = {SCHEMA_VERSION}\n")));
+}
+
+fn refused(text: &str, want: &str) {
+    match parse_definition(text) {
+        Ok(_) => panic!("loaded a table that should be refused ({want}):\n{text}"),
+        Err(e) => {
+            assert!(matches!(e, LoadError::Material { .. }), "a material error: {e}");
+            let m = e.to_string();
+            assert!(m.contains("surface_material.0") && m.contains(want), "the error names the body and `{want}`: {m}");
+        }
+    }
+}
+
+/// The custom text with `from` replaced by `to` once.
+fn with(from: &str, to: &str) -> String {
+    let t = custom_text();
+    assert_eq!(t.matches(from).count(), 1, "`{from}` is in the text once");
+    t.replacen(from, to, 1)
+}
+
+// spec: WDEF-021
+#[test]
+fn every_fault_of_the_spec_is_refused_naming_the_body_the_entry_and_the_fault() {
+    refused(&with("id = 7\n", "id = 9\n"), "repeated");
+    refused(&with("name = \"frost\"", "name = \"basalt\""), "repeated");
+    refused(&with("id = 20\n", "id = 0\n"), "outside 1 to 65535");
+    refused(&with("id = 20\n", "id = 70000\n"), "outside 1 to 65535");
+    refused(&with("name = \"glass\"", "name = \"gl ass\""), "letters, digits");
+    refused(&with("material = \"glass\"", "material = \"obsidian\""), "not in the table");
+    refused(&with("material = \"glass\"", "material = \"basalt\""), "used twice");
+    refused(&with("material = \"glass\"\n", "material = \"dust\"\n"), "fallback `dust` is also");
+    refused(&with("fallback = \"dust\"", "fallback = \"basalt\""), "also a substrate or an overlay");
+    refused(&with("fallback = \"dust\"\n", ""), "fallback");
+    refused(&with("channel = \"erosion_depth_m\"", "channel = \"albedo\""), "unknown channel");
+    refused(&with("at = [0, 0.5, inf, inf]", "at = [0.5, 0, inf, inf]"), "not in order");
+    refused(&with("at = [0, 0.5, inf, inf]", "at = [0, 0.5, 1, inf]"), "open ends");
+    refused(&with("at = [0, 0.5, inf, inf]", "at = [0, nan, inf, inf]"), "not a number");
+    refused(&with("breakup = 5", "breakup = inf"), "break-up amplitude");
+    refused(&with("[surface_material.0.surface_type.rock]", "[surface_material.0.surface_type.lava]"), "WDEF-012");
+    refused(&with("bias = { temperature_c = -20 }", "bias = { albedo = -20 }"), "unknown channel");
+    refused(&with("scale = { basalt = 2 }", "scale = { basalt = -2 }"), "at least 0");
+    refused(&with("scale = { basalt = 2 }", "scale = { obsidian = 2 }"), "not a material of the table");
+    refused(&with("scale = { basalt = 2 }", "scale = { dust = 2 }"), "fallback");
+    refused(&with("material = \"basalt\"\nresponse", "material = \"basalt\"\nresponse = []\nx"), "unknown key");
+    // A substrate without responses, more than 16 responses, more than 64 materials, no material at all.
+    refused(&with(", { channel = \"soil_depth_m\", at = [-inf, -inf, 0, 1] }]", "]").replacen("response = [{ channel = \"slope_cos\", at = [-inf, -inf, 1, 2], breakup = 0.1 }]", "response = []", 1), "needs a response");
+    let many: Vec<String> = (0..17).map(|_| "{ channel = \"moisture\", at = [0, 1, 2, 3] }".to_string()).collect();
+    refused(&with("response = [{ channel = \"erosion_depth_m\", at = [0, 0.5, inf, inf] }]", &format!("response = [{}]", many.join(", "))), "at most 16");
+    let mats: String = (100..165).map(|i| format!("\n[[surface_material.0.material]]\nid = {i}\nname = \"m{i}\"\n")).collect();
+    refused(&format!("{}{mats}", custom_text()), "at most 64");
+    refused("schema_version = 3\n\n[surface_material.0]\nfallback = \"x\"\n", "no material");
+}
+
+// spec: WDEF-002, WDEF-021
+#[test]
+fn the_version_2_fixture_migrates_to_version_3_with_the_preset_and_the_same_hashes() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let v2 = std::fs::read_to_string(dir.join("v2_single_planet.toml")).unwrap();
+    let v3 = std::fs::read_to_string(dir.join("v3_single_planet.toml")).unwrap();
+    let (a, b) = (parse_definition(&v2).unwrap(), parse_definition(&v3).unwrap());
+    assert_eq!(a, b);
+    assert_eq!(*a.surface_material(BodyId::PLANET), SurfaceMaterialTable::earth(), "every body the file has holds the preset");
+    assert_eq!(a.surface_material_words(BodyId::PLANET), WorldDefinition::single_planet(R, 42).surface_material_words(BodyId::PLANET));
+    let built = WorldDefinition::single_planet(R, 42);
+    assert_eq!((a.hash(), a.base_hash()), (built.hash(), built.base_hash()));
+    assert!(a.nodes().eq(built.nodes()), "the class inputs read the nodes, which are the version-2 nodes");
+    assert!(to_toml(&a).unwrap().starts_with("schema_version = 3\n"), "written back, the file is version 3");
+    // A build that reads only version 2 refuses a version-3 file, naming the version.
+    let older = planet_world_def::toml_io::parse_with(&v3, 2, &planet_world_def::toml_io::MIGRATIONS[..1]).unwrap_err();
+    assert!(older.to_string().contains("newer"), "{older}");
+}
+
+fn unit(lat_deg: f64, lon_deg: f64) -> Vec3 {
+    let (la, lo) = (lat_deg.to_radians(), lon_deg.to_radians());
+    Vec3::new(libm::cos(la) * libm::cos(lo), libm::cos(la) * libm::sin(lo), libm::sin(la))
+}
+
+/// A region item over a square of about 4 km a side at (20, 30).
+fn region(id: u128, layer: &str, points: &[(f64, f64)], surface: f64, mode: f64, mask_layer: Option<&str>) -> Item {
+    Item {
+        id,
+        body: BodyId::PLANET,
+        surface: "sphere".into(),
+        layer: layer.into(),
+        priority: 0,
+        kind: "region".into(),
+        anchor: Anchor { latitude_deg: points[0].0, longitude_deg: points[0].1, height_m: 0.0, heading_deg: 0.0 },
+        reach_m: 20_000.0,
+        max_delta_m: 0.0,
+        params: BTreeMap::from([("surface_type".to_string(), surface), ("mask_mode".to_string(), mode)]),
+        base_hash: 1,
+        generator_version: 1,
+        stage_version: 1,
+        name: None,
+        notes: None,
+        points: points.to_vec(),
+        group: None,
+        part: None,
+        mask_layer: mask_layer.map(str::to_string),
+        strokes: Vec::new(),
+    }
+}
+
+fn square() -> Vec<(f64, f64)> {
+    vec![(19.98, 29.98), (19.98, 30.02), (20.02, 30.02), (20.02, 29.98)]
+}
+
+/// The definition with `items`, its hashes, the footprint hash of the tile under the square on `layer`, and the material words.
+fn state(items: &[Item], layer: &str) -> ((u64, u64), u64, Vec<u64>) {
+    let mut def = WorldDefinition::single_planet(R, 7);
+    for i in items {
+        i.put_into(&mut def).unwrap();
+    }
+    let tile = TileId::from_direction(&TangentWarp, unit(20.0, 30.0), 13);
+    let ctx = GenContext::new(&def);
+    let fp = footprint_hash(&ctx.query_footprint(BodyId::PLANET, layer, tile, 0.25).unwrap());
+    ((def.hash(), def.base_hash()), fp, def.surface_material_words(BodyId::PLANET))
+}
+
+// spec: WDEF-012, WDEF-022
+#[test]
+fn a_surface_type_or_a_label_s_point_moves_the_material_words_and_no_height_key() {
+    // A label (mode 0): its surface type and a non-anchor point move the words, not the definition hash nor the footprint of its layer.
+    let base = state(&[region(9, "regions", &square(), 2.0, 0.0, None)], "regions");
+    let typed = state(&[region(9, "regions", &square(), 5.0, 0.0, None)], "regions");
+    let mut moved = square();
+    moved[2].1 = 30.03;
+    let pointed = state(&[region(9, "regions", &moved, 2.0, 0.0, None)], "regions");
+    for (what, s) in [("the surface type", &typed), ("a non-anchor point of a label", &pointed)] {
+        assert_eq!((s.0, s.1), (base.0, base.1), "{what} changes no definition hash, base hash or footprint hash");
+        assert_ne!(s.2, base.2, "{what} moves the material words");
+    }
+    // A clip (mode 2): its surface type is out of the footprint; its points, its mode and its mask layer stay in it.
+    let clip = state(&[region(9, "regions", &square(), 2.0, 2.0, Some("stamps"))], "stamps");
+    let clip_typed = state(&[region(9, "regions", &square(), 5.0, 2.0, Some("stamps"))], "stamps");
+    assert_eq!((clip_typed.0, clip_typed.1), (clip.0, clip.1), "a clip's surface type is out of the height keys");
+    assert_ne!(clip_typed.2, clip.2);
+    let clip_moved = state(&[region(9, "regions", &moved, 2.0, 2.0, Some("stamps"))], "stamps");
+    assert_ne!(clip_moved.1, clip.1, "a clip's point re-keys the tile it touches");
+    assert_ne!(clip_moved.2, clip.2);
+    assert_ne!(state(&[region(9, "regions", &square(), 2.0, 0.0, None)], "stamps").2, clip.2, "the mode is in the words");
+}
+
+// spec: WDEF-022
+#[test]
+fn every_entry_of_the_table_and_its_order_moves_the_material_words() {
+    let words = |t: &SurfaceMaterialTable| {
+        let mut def = WorldDefinition::single_planet(R, 7);
+        def.set_surface_material(BodyId::PLANET, t.clone()).unwrap();
+        def.surface_material_words(BodyId::PLANET)
+    };
+    let base = SurfaceMaterialTable::earth();
+    let w = words(&base);
+    let mut edits: Vec<(&str, SurfaceMaterialTable)> = Vec::new();
+    let mut t = base.clone();
+    t.substrates[0].responses[0].at[2] = 0.71;
+    edits.push(("a corner", t));
+    let mut t = base.clone();
+    t.substrates[0].responses[0].breakup = 0.07;
+    edits.push(("a break-up amplitude", t));
+    let mut t = base.clone();
+    t.rules.get_mut(&0).unwrap().scale.insert(1, 3.5);
+    edits.push(("a scale", t));
+    let mut t = base.clone();
+    t.rules.get_mut(&3).unwrap().bias.insert(3, -9.0);
+    edits.push(("a bias", t));
+    let mut t = base.clone();
+    t.overlays.swap(0, 1);
+    edits.push(("the overlays' order", t));
+    let mut t = base.clone();
+    t.substrates.retain(|e| e.material != 2);
+    t.rules.get_mut(&0).unwrap().scale.remove(&2);
+    t.fallback = 2;
+    edits.push(("the fallback", t));
+    let mut t = base.clone();
+    t.materials[0].1 = "stone".into();
+    edits.push(("a name", t));
+    for (what, t) in &edits {
+        assert_eq!(t.refusal(), None, "{what}: still a table");
+        assert_ne!(words(t), w, "{what} moves the words");
+    }
+}

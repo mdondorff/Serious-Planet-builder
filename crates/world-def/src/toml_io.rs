@@ -19,10 +19,13 @@ use crate::{is_height_field_path, valid_implementation_id, NodeValue, WorldDefin
 
 /// Schema version this build writes and reads without migration.
 /// History: 1 = the first layout; 2 = adds the liquid table (`liquid.<k>.*`) and the sea of a body (`body.<n>.sea.*`), WDEF-006; `world.site` (GEN-108) was added within 2: an optional key, so
-/// older files load unchanged (the migration is the identity), and a build from before it refuses a file that has it, naming the path.
-pub const SCHEMA_VERSION: u32 = 2;
+/// older files load unchanged (the migration is the identity), and a build from before it refuses a file that has it, naming the path; 3 = adds the surface
+/// material table of a body (`surface_material.<n>`, WDEF-021): a body without one has the Earth preset of version 3, so the step from 2 is the identity too.
+pub const SCHEMA_VERSION: u32 = 3;
 
 const VERSION_KEY: &str = "schema_version";
+/// The top-level key of the surface material tables (WDEF-021).
+pub const SURFACE_MATERIAL_KEY: &str = "surface_material";
 
 /// One step of the migration chain: rewrites a table of schema version `from` into the layout of `from + 1`. The
 /// engine sets `schema_version` itself.
@@ -34,7 +37,9 @@ pub struct Migration {
 /// Migrations from every older version to the current one. Version 1 to 2 changes no layout: version 2 only adds keys (the
 /// liquid table and the sea of a body, both optional with Earth defaults), so a version 1 file means the same definition. The
 /// step exists so that an older build says "newer schema version" instead of "unknown key" (the rule of ADR 0049 point 4).
-pub const MIGRATIONS: &[Migration] = &[Migration { from: 1, apply: |_| Ok(()) }];
+/// Version 2 to 3 is the identity as well: a body without a surface material table has the Earth preset of version 3 (WDEF-021), so a version-2 file means
+/// the same definition with that preset in every body. A later change of the preset is a new version whose step writes the former preset into the files.
+pub const MIGRATIONS: &[Migration] = &[Migration { from: 1, apply: |_| Ok(()) }, Migration { from: 2, apply: |_| Ok(()) }];
 
 /// Why a definition file could not be loaded or written. Every variant names what to fix.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +58,8 @@ pub enum LoadError {
     WrongType { path: String, expected: &'static str, found: &'static str },
     ItemsNotSupported,
     NotCanonical { path: String, hint: &'static str },
+    /// A surface material table that cannot be one (WDEF-021): the body and the fault.
+    Material { path: String, why: String },
 }
 
 impl fmt::Display for LoadError {
@@ -81,6 +88,7 @@ impl fmt::Display for LoadError {
             LoadError::ItemsNotSupported => write!(f, "the definition has authored items, which this file format cannot carry yet (M6): refusing to write a file that would load to a different definition"),
             LoadError::WrongType { path, expected, found } => write!(f, "`{path}` must be {expected}, found {found}"),
             LoadError::NotCanonical { path, hint } => write!(f, "`{path}`: {hint}"),
+            LoadError::Material { why, .. } => write!(f, "{why}"),
             LoadError::Conflict { path, other } => write!(f, "`{path}` is a value and `{other}` is below it: a path cannot be both"),
         }
     }
@@ -119,7 +127,22 @@ pub fn parse_with(text: &str, current: u32, migrations: &[Migration]) -> Result<
     }
     table.remove(VERSION_KEY);
     let mut def = WorldDefinition::empty();
+    // The surface material tables follow their own keys (WDEF-021), not the node rules.
+    let materials = table.remove(SURFACE_MATERIAL_KEY);
     flatten("", &table, &mut def)?;
+    if let Some(value) = materials {
+        let bodies = value.as_table().ok_or(LoadError::WrongType { path: SURFACE_MATERIAL_KEY.into(), expected: "a table of bodies", found: value.type_str() })?;
+        for (body, v) in bodies {
+            let path = format!("{SURFACE_MATERIAL_KEY}.{body}");
+            let index: u32 = body
+                .parse()
+                .ok()
+                .filter(|_| body == "0" || !body.starts_with('0'))
+                .ok_or(LoadError::BadPath { path: path.clone(), why: "a body index (a whole number without leading zeros)" })?;
+            let t = crate::surface_material::SurfaceMaterialTable::from_value(body, v).map_err(|why| LoadError::Material { path: path.clone(), why })?;
+            def.set_surface_material(crate::BodyId(index), t).map_err(|why| LoadError::Material { path: path.clone(), why })?;
+        }
+    }
     Ok(def)
 }
 
@@ -315,6 +338,11 @@ pub fn to_toml(def: &WorldDefinition) -> Result<String, LoadError> {
             out.push_str(line);
             out.push('\n');
         }
+    }
+    // The surface material tables the definition holds explicitly, by body (WDEF-021); a body without one is not written (it has the preset).
+    for body in def.surface_material_bodies() {
+        let table = def.explicit_surface_material(body).expect("a body listed holds a table");
+        out.push_str(&table.to_text(&body.0.to_string()));
     }
     Ok(out)
 }
