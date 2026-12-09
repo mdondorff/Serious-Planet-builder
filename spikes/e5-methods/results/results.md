@@ -87,6 +87,13 @@ Status: open (2026-12-09 night: the twins rerun after the reorientation and the 
 ## Open (before the owner's look on 2026-12-16)
 1. Done 2026-12-09: M2's swirl (the flattening, above) and the second sheet.
 2. Done: the normal strength (not a lever). Open: rock's +3.5 to +4.4 % (the source lengths; a per-set length normalisation of the far field is the next lever) and the mean-keeping break-up fade.
-3. E5-O5 (sonnet-explorer, `spike/e5-oracle` 43e40e08e): passed on WARP and the RTX before (R), (F), (C); rerun asked on this WGSL.
+3. Done: E5-O5 (sonnet-explorer, `spike/e5-oracle` 19d1ef8c2, `raw/o5.txt` there) passes on c25c17967 (after (R), (F), (C)): 0 judged cases over the bound on both adapters; judged maxima (albedo /255, normal):
+
+   | adapter | low | flat | edge |
+   |---|---|---|---|
+   | WARP | 0.67, 5.8e-3 | 0.77, 5.0e-3 | 0.58, 6.6e-3 |
+   | RTX | 1.49, 6.2e-3 | 0.80, 6.1e-3 | 1.18, 5.1e-3 |
+
+   The limit pass is printed, not judged (worst M2 Ground037 18.1 /255 on WARP, M1 Ground037 18.6 on the RTX). The flattening shows on both sides (Gravel026's largest texel step 0.896 -> 0.887).
 4. REND-088 (b) in a window the lead gives: each method's own cost against the material-function-off frame.
 5. The promotion or park record at the close.

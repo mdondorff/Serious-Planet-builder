@@ -270,7 +270,15 @@ pub fn breakup(p: V3, foot: f64) -> f64 {
 }
 
 fn drift_m(points: usize) {
-    println!("## REND-087 luminance drift of the methods (and the break-up fade, #229): mean lit luminance (linear) at footprints 2 mm to 100 m against 100 m");
+    // The patch rule (the lead, 2026-12-09): the patch spans at least 40 cells of the coarsest break-up octave (24 m: 1 km); 64 m is the first
+    // runs' patch, kept for the record (under 3 x 3 cells of the octave, and one M1 cell: a local offset, not a drift).
+    for patch in [64.0, 1000.0] {
+        drift_patch(points, patch);
+    }
+}
+
+fn drift_patch(points: usize, patch: f64) {
+    println!("## REND-087 luminance drift of the methods (and the break-up fade, #229): mean lit luminance (linear) at footprints 2 mm to 100 m against 100 m; patch {patch} m");
     println!("method,set,slope_deg,max_rel_drift_pct,at_foot_m");
     let (_, d) = places()[2];
     let (east, _) = frame_at(d);
@@ -284,7 +292,7 @@ fn drift_m(points: usize) {
                 let mut rng = Rng(17);
                 let mut s = 0.0;
                 for _ in 0..points {
-                    let p = add(mul(d, R), add(mul(east, rng.next() * 64.0), mul(super::cross(d, east), rng.next() * 64.0)));
+                    let p = add(mul(d, R), add(mul(east, rng.next() * patch), mul(super::cross(d, east), rng.next() * patch)));
                     s += f(p, foot);
                 }
                 s / points as f64
