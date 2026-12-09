@@ -1,0 +1,12 @@
+## REQ-7 luminance drift over altitude: mean lit luminance (linear) at footprints 2 mm to 100 m, against 100 m
+material,slope_deg,max_rel_drift_pct,at_foot_m,near_2mm_rel_pct
+rock,0,-6.55,0.030,-4.66
+rock,30,-6.75,0.030,-5.02
+rock-no-crack,0,1.13,0.447,0.38
+rock-no-crack,30,1.18,0.447,0.24
+grass,0,1.16,0.030,0.60
+grass,30,1.23,0.030,0.52
+soil,0,0.70,0.030,0.51
+soil,30,0.70,0.059,0.38
+scree,0,1.35,0.447,0.58
+scree,30,1.41,0.447,0.52
