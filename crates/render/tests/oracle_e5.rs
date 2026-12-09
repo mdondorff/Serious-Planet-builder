@@ -32,7 +32,7 @@ const CASES: usize = 3000;
 
 fn to_srgb8(c: f32) -> u8 {
     let c = c.clamp(0.0, 1.0);
-    let s = if c <= 0.003_130_8 { 12.92 * c } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    let s = if c <= 0.003_130_8 { 12.92 * c } else { 1.055 * libm::powf(c, 1.0 / 2.4) - 0.055 };
     (s * 255.0 + 0.5) as u8
 }
 
@@ -41,7 +41,7 @@ fn srgb8_to_linear(u: u8) -> f32 {
     if c <= 0.04045 {
         c / 12.92
     } else {
-        ((c + 0.055) / 1.055).powf(2.4)
+        libm::powf((c + 0.055) / 1.055, 2.4)
     }
 }
 
@@ -173,7 +173,7 @@ fn cases(set: u32, seed: u64, pass: &Pass) -> Vec<Case> {
         let t0 = unit(cross(helper, dir));
         let t1 = cross(dir, t0);
         let nrm = unit([0, 1, 2].map(|c| dir[c] * tilt.cos() + (t0[c] * az.cos() + t1[c] * az.sin()) * tilt.sin()));
-        let foot = 10f64.powf(-4.0 + 5.0 * rng.next());
+        let foot = libm::pow(10.0, -4.0 + 5.0 * rng.next());
         let (face, x, y, _, _, _) = e5::face_plane(p);
         let (x32, y32) = (x * 32.0, y * 32.0);
         let (xi, yi) = (x32.floor(), y32.floor());
