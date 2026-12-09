@@ -515,7 +515,13 @@ Source: ADR 0058, ADR 0071, ADR 0041 point 2, ADR 0056, GEN-022, GEN-023, GEN-03
 - **THEN** the parent of every wet tile is wet
 
 ### Requirement: GEN-025 Compact slot layout
-A compact tile SHALL be one slot of contiguous bytes, the same in the CPU tile, the pack payload (STRM-021), the pool block (REND-016) and the shader's reads (ADR 0062 point 2). The stride SHALL be `1,100 + 8 (cells + 1)^2` bytes, a multiple of 4 for every even cell count, with these offsets as constants of the layout version, and `MESH_VERSION` SHALL be 11 (payload version 4):
+A compact tile SHALL be one slot of contiguous bytes, the same in the CPU tile, the pack payload (STRM-021), the pool block (REND-016) and the shader's reads (ADR 0062 point 2), with the stride and the offsets of the Detail as constants of the layout version and `MESH_VERSION` 12 (payload version 4). The slot SHALL be bit-identical across runs, thread counts and operating systems, with every value tile-local or a unit vector (CON-11).
+
+Verify: A, B
+Status: active
+Source: ADR 0062 point 2, ADR 0063, ADR 0076 (proposed, for M10), SPIKE-12 Q3, ADR 0033 points 3-4, GEN-019, GEN-021, GEN-074, GEN-126, CON-11, CON-14, SPIKE-158, owner 2026-12-08 (D1: option 1b at 15 bits)
+Detail:
+- the stride is `1,100 + 8 (cells + 1)^2 + 4 (cells / 2 + 1)^2` bytes, a multiple of 4 for every even cell count, with these offsets:
 
 | offset | bytes | content |
 |---|---|---|
@@ -524,24 +530,27 @@ A compact tile SHALL be one slot of contiguous bytes, the same in the CPU tile, 
 | 452 | 324 | driver block (GEN-074) |
 | 776 | 324 | channel block (GEN-126) |
 | 1100 | 8 (cells + 1)^2 | texels (GEN-019), row-major |
+| 1100 + 8 (cells + 1)^2 | 4 (cells / 2 + 1)^2 | parent block (the coarse normals of REND-078), row-major |
 
-The slot SHALL be bit-identical across runs, thread counts and operating systems, with every value tile-local or a unit vector (CON-11).
-
-Verify: A, B
-Status: active
-Source: ADR 0062 point 2, ADR 0063, ADR 0076 (proposed, for M10), SPIKE-12 Q3, ADR 0033 points 3-4, GEN-019, GEN-021, GEN-074, GEN-126, CON-11, CON-14
+- the parent block holds, for the tile's quadrant `(qx, qy)` of its parent tile, the normal words of the parent's own texels: word `(a, b)` is the normal word of texel `(qx cells / 2 + a, qy cells / 2 + b)` of the parent, bit for bit, for `a` and `b` from 0 to `cells / 2`;
+- a tile with no parent in the compact format (the render floor, level 3) holds in word `(a, b)` its own normal word of texel `(2 a, 2 b)`;
+- the builder asks for the heights of the block's points (the parent's lattice quadrant and its stencil neighbours, 357 at cells 32) in the same batch as the tile's own (GEN-020): 1,579 directions at cells 32 for a tile above the render floor, 1,222 below it.
 
 #### Scenario: Offsets and stride
 - **WHEN** a slot is built at cells 16, 32 and 64
-- **THEN** the strides are 3,412, 9,812 and 34,900 bytes (8,712 B of texels at cells 32), every stride is a multiple of 4 and the shader reads the slot only as `u32` words from a block bound whole (REND-016), and the header, climate block, driver block, channel block and texels sit at the offsets of the table
+- **THEN** the strides are 3,736, 10,968 and 39,256 bytes (8,712 B of texels and 1,156 B of parent block at cells 32), every stride is a multiple of 4 and the shader reads the slot only as `u32` words from a block bound whole (REND-016), and the header, climate block, driver block, channel block, texels and parent block sit at the offsets of the table
 
 #### Scenario: One byte string
 - **WHEN** a tile's slot is encoded to the pack payload, decoded, uploaded to a block and read back
-- **THEN** the four byte strings are equal and equal the CPU builder's, and the shader's reads of header, climate, driver and texel words (the channel block is not read yet) at the offsets agree with the CPU mirror
+- **THEN** the four byte strings are equal and equal the CPU builder's, and the shader's reads of header, climate, driver, texel and parent-block words at the offsets agree with the CPU mirror
+
+#### Scenario: The parent block
+- **WHEN** a tile and its parent are built, on an interior tile, on a tile at a cube-face edge and on a tile at a cube corner, in each quadrant (the corners at cells 16)
+- **THEN** the tile's parent block equals the parent's texel normal words of its quadrant bit for bit, and a tile of the render floor holds its own even texels
 
 #### Scenario: Determinism and version
 - **WHEN** the slots of 24 tiles are built on 1, 2 and 4 threads
-- **THEN** the content hashes are equal to each other and to the committed known answers of `MESH_VERSION` 11; the channel block moved the texels from byte 776 to 1,100 and each key and persistent key changes with the version
+- **THEN** the content hashes are equal to each other and to the committed known answers of `MESH_VERSION` 12; the parent block follows the texels and each key and persistent key changes with the version
 
 ### Requirement: GEN-026 The stamp stage
 A stamp stage SHALL add the stamps of one layer of a world definition to a base height field. A stamp has an anchor, a reach `R` (its `reach_m`, above 0), a bound `M` (its `max_delta_m`), a kind and parameters in metres; with `d` the arc distance from the anchor to the point on the body's reference sphere, computed in f64 with `libm` as `radius * atan2(|a x p|, a . p)`, and `x = d / R`, its delta SHALL be zero for `x >= 1`, C1 at `x = 1`, and never exceed `M` in absolute value. A `hill` SHALL add `amount * (1 - x^2)^2`. A `crater` SHALL add `amount * (-bowl(x) + 0.2 * rim(x))` with `amount` its depth (at least 0), `bowl(x) = 1 - s(min(x / 0.8, 1))`, `rim(x) = (1 - ((x - 0.85) / 0.15)^2)^2` for `0.7 <= x <= 1` and 0 elsewhere, and `s(t) = t^2 (3 - 2t)`. A `plateau` SHALL add `w(x) * clamp(target - h, -M, M)` with `target` an absolute height above the reference sphere, `h` the running height at the point and `w(x) = 1 - s(clamp((x - 0.7) / 0.3, 0, 1))`; it reads nothing at its anchor. Stamps SHALL apply in application order (priority, then id), each to the running height. The stage's height at a point SHALL be the base height plus the stamps whose reach contains it, SHALL depend on nothing but the base heights, the stamps of the layer and the point, and SHALL be identical at any thread count, batch order and batch size (GEN-020); it fetches its items once per batch through a reader, so a point is a batch of one. The stage's `height_bounds` for a cap SHALL be the range of the running height at the points of the cap: the base bounds carried through the items whose reach touches the cap, in application order, in f64 with outward rounding. A hill and the bowl of a crater widen the range by the range of their delta, which is monotone in `x` (taken at the nearest and the farthest distance of the cap from the anchor; the crater's profile rises to the rim's crest at `x = 0.85` and falls beyond it, so its range is that of the two end values and, where the cap holds `x = 0.85`, the crest's). A plateau maps the range: `h + w clamp(target - h, -M, M)` is non-decreasing in `h` and linear in `w`, so the image of the range is taken from the ends of the range and the ends of the weight over the cap (`w` at the farthest and at the nearest distance). Where the weight is 1 over the cap the image is the range of the gap to the target; the declared bound `M` limits it and is never added on both sides. A cap on the flat top of a hill or of a plateau therefore grows by centimetres or by the extent of the base there, not by `M`, and planning finds no empty morph interval where the base found none, whatever the declared bounds of the items. A new stamp kind SHALL have a profile monotone in `x` on each part or a bounds rule of its own. The widening is done in the stage only. The stage SHALL delegate everything else (body, seed, surface, climate, water cull level) to the base, SHALL read the base only as a height field at points, and SHALL declare its items for a tile with the halo `STAGE_HALO` = 0.25 of the tile edge.
