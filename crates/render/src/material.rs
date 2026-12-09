@@ -31,6 +31,8 @@ struct MaterialTable {
     bias: array<vec4<f32>, 48>,
     scale: array<vec4<f32>, 256>,
     levels: array<vec4<f32>, 64>,
+    // spike/sm-spillfree (S-GroundTex-4 E1): per response its trapezoid as `(a', 1/rise, d', 1/fall)` (`planet_frame::surface_material::trap_encode`).
+    trap: array<vec4<f32>, 128>,
 };
 @group(0) @binding(10) var<uniform> mtab: MaterialTable;
 // The function is compiled into the material pipelines only (REND-080): the product pipelines keep this false, so a frame without the plan's part runs no
@@ -235,6 +237,149 @@ fn material_shade(v: array<f32, 11>, rule: u32) -> MaterialShade {
     return out;
 }
 
+
+// ---- spike/sm-spillfree (S-GroundTex-4 E1): the spill-free function (the package spikes/sm-spillfree/results/results.md). No indexed local array: the drivers
+// in three vec4, one pass with the mean appearance accumulated, the top two (slot, weight) in scalars; trapezoids branch- and division-free.
+
+// A trapezoid from its encoded words (SM-O1): `clamp(min((x - a') / rise, (d' - x) / fall), 0, 1)`, the divisions precomputed on the CPU.
+fn sm_trap(t: vec4<f32>, x: f32) -> f32 {
+    return clamp(min((x - t.x) * t.y, (t.z - x) * t.w), 0.0, 1.0);
+}
+
+// Channel `ch` of the driver vector held in three vec4 (WDEF-021's order): a vector's component, no array.
+fn sm_channel(v0: vec4<f32>, v1: vec4<f32>, v2: vec4<f32>, ch: u32) -> f32 {
+    let q = select(select(v0, v1, ch >= 4u), v2, ch >= 8u);
+    return q[ch & 3u];
+}
+
+// The rule's biases of the four channels of vec4 `k` (0 none).
+fn sm_bias(rule: u32, k: u32) -> vec4<f32> {
+    if (rule == 0u) {
+        return vec4<f32>(0.0);
+    }
+    return mtab.bias[(rule - 1u) * 3u + k];
+}
+
+// An entry's scale times its responses at `channel + bias + k (breakup - 0.5)` (GEN-221): `v0..v2` biased, `br` the unbiased break-up.
+fn sm_product(e: u32, v0: vec4<f32>, v1: vec4<f32>, v2: vec4<f32>, br: f32, rule: u32) -> f32 {
+    let entry = mtab.entries[e];
+    var p = material_scale(rule, entry.x);
+    for (var r = entry.y; r < entry.y + entry.z; r = r + 1u) {
+        let ck = mtab.ck[r];
+        p = p * sm_trap(mtab.trap[r], sm_channel(v0, v1, v2, u32(ck.x)) + ck.y * (br - 0.5));
+    }
+    return p;
+}
+
+// The mean appearance (albedo xyz, roughness w) and the top two (slot, weight); a slot of 0xffffffff is none.
+struct SmMean {
+    acc: vec4<f32>,
+    id0: u32,
+    w0: f32,
+    id1: u32,
+    w1: f32,
+};
+
+fn sm_none() -> SmMean {
+    return SmMean(vec4<f32>(0.0), 0xffffffffu, -1.0, 0xffffffffu, -1.0);
+}
+
+// Insert `(id, w)` into the top two (a larger weight first).
+fn sm_push(t: SmMean, id: u32, w: f32) -> SmMean {
+    var o = t;
+    if (w > o.w0) {
+        o.id1 = o.id0;
+        o.w1 = o.w0;
+        o.id0 = id;
+        o.w0 = w;
+    } else if (w > o.w1) {
+        o.id1 = id;
+        o.w1 = w;
+    }
+    return o;
+}
+
+// Merge a candidate into the top two: a repeated slot adds its weight (no slot twice); none (the sentinel) is skipped.
+fn sm_merge(t: SmMean, id: u32, w: f32) -> SmMean {
+    var o = t;
+    if (id == 0xffffffffu) {
+        return o;
+    }
+    if (id == o.id0) {
+        o.w0 = o.w0 + w;
+        return o;
+    }
+    if (id == o.id1) {
+        o.w1 = o.w1 + w;
+        if (o.w1 > o.w0) {
+            o = SmMean(o.acc, o.id1, o.w1, o.id0, o.w0);
+        }
+        return o;
+    }
+    return sm_push(o, id, w);
+}
+
+// The one pass (GEN-221's weights, never held): the overlays from the topmost down, then the substrates' sum, scaled at the end; the fallback's share last.
+fn sm_mean(d0: vec4<f32>, d1: vec4<f32>, d2: vec4<f32>, rule: u32) -> SmMean {
+    let br = d2.z;
+    let v0 = d0 + sm_bias(rule, 0u);
+    let v1 = d1 + sm_bias(rule, 1u);
+    let v2 = d2 + sm_bias(rule, 2u);
+    let n = mtab.head.x;
+    var acc = vec4<f32>(0.0);
+    var left = 1.0;
+    var to = sm_none();
+    for (var e = n; e > 0u; e = e - 1u) {
+        let en = mtab.entries[e - 1u];
+        if (en.w == 1u) {
+            let c = clamp(sm_product(e - 1u, v0, v1, v2, br, rule), 0.0, 1.0);
+            let w = c * left;
+            acc = acc + w * mtab.appearance[en.x];
+            to = sm_push(to, en.x, w);
+            left = left * (1.0 - c);
+        }
+    }
+    var acc_s = vec4<f32>(0.0);
+    var s = 0.0;
+    var ts = sm_none();
+    for (var e = 0u; e < n; e = e + 1u) {
+        let en = mtab.entries[e];
+        if (en.w == 0u) {
+            let q = sm_product(e, v0, v1, v2, br, rule);
+            s = s + q;
+            acc_s = acc_s + q * mtab.appearance[en.x];
+            ts = sm_push(ts, en.x, q);
+        }
+    }
+    let ds = left / max(s, 1.0);
+    let fb = left * max(1.0 - s, 0.0);
+    var out = sm_none();
+    out = sm_merge(out, ts.id0, ts.w0 * ds);
+    out = sm_merge(out, ts.id1, ts.w1 * ds);
+    out = sm_merge(out, mtab.head.z, fb);
+    out = sm_merge(out, to.id0, to.w0);
+    out = sm_merge(out, to.id1, to.w1);
+    out.acc = acc + acc_s * ds + fb * mtab.appearance[mtab.head.z];
+    return out;
+}
+
+// The fragment's drivers in three vec4 (the channels of `material_drivers`, in WDEF-021's order).
+struct SmDrivers {
+    d0: vec4<f32>,
+    d1: vec4<f32>,
+    d2: vec4<f32>,
+};
+fn sm_drivers(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> SmDrivers {
+    let n = normalize(tile_normal(in));
+    let h = in.height - g.extra.x;
+    let liquid = material_liquid(tile_refs[in.node_index].w, in.height);
+    return SmDrivers(
+        vec4<f32>(dot(n, up), h, liquid, climate.x),
+        vec4<f32>(climate.y, drv.x, drv.y, drv.z),
+        vec4<f32>(chn.x, chn.y, material_breakup(in.node_index, in.local, up), 0.0),
+    );
+}
+
 // The lit ground with the function on (REND-080): the albedo multiplier `dm` becomes the detail's `mul` times the materials' albedo over the climate albedo the
 // lighting carries, and the roughness the materials'. Off (the table's flag, or a view other than the lit and the albedo view) both come back unchanged, so the
 // frame is bit for bit what it was.
@@ -249,22 +394,24 @@ fn material_lit(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, ch
     if (mtab.flags.x == 0u || g.mode.x > 1u) {
         return MaterialLit(dm, gd.rough);
     }
-    let ms = material_shade(material_drivers(in, up, climate, drv, chn), material_rule(tile_refs[in.node_index].w));
+    let dv = sm_drivers(in, up, climate, drv, chn);
+    let ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(tile_refs[in.node_index].w));
     let cs = clamp(dot(normalize(gd.normal), up), 0.0, 1.0);
     let base = max(albedo_of(g.albedo, climate.x, climate.y, cs, in.height - g.extra.x, ramp_min), vec3<f32>(0.01));
-    return MaterialLit(gd.mul * ms.albedo / base, ms.rough);
+    return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w);
 }
 
-// The two views of the function (REND-080), drawn whether or not the lit plan turns it on: 14 the dominant material's albedo, 15 the three largest weights as
-// red, green and blue.
+// The two views of the function (REND-080), drawn whether or not the lit plan turns it on: 14 the dominant material's albedo, 15 the two largest weights as
+// red and green (spike/sm-spillfree: the top two in scalars; #1964 drew three).
 fn material_view_colour(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> vec3<f32> {
     if (!SURFACE_MATERIAL) {
         return vec3<f32>(0.0);
     }
-    let ms = material_shade(material_drivers(in, up, climate, drv, chn), material_rule(tile_refs[in.node_index].w));
+    let dv = sm_drivers(in, up, climate, drv, chn);
+    let ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(tile_refs[in.node_index].w));
     if (g.mode.x == 14u) {
-        return mtab.appearance[ms.dominant].xyz;
+        return select(vec3<f32>(0.0), mtab.appearance[min(ms.id0, 63u)].xyz, ms.id0 != 0xffffffffu);
     }
-    return ms.top;
+    return vec3<f32>(max(ms.w0, 0.0), max(ms.w1, 0.0), 0.0);
 }
 "#;
