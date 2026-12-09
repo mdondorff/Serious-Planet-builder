@@ -10,6 +10,8 @@ Evaluation (quantitative): (set on 2026-12-09 before any run) D2's bars on each 
 Evaluation (visual): the sheet `look/e5-methods.png` for the owner's look on 2026-12-16: the bench's poses (pad at 1.8 m and 30 m, cone oblique, ridge crest, ramp at 300 m) at a 30-degree and a 10-degree sun, today's detail beside M1 and M2, the same crops on every column.
 Falsifier: M2's REND-082 peak over 0.15 at either range (hex fetch does not stop repetition on these sets), or the projection's REND-081 over its bars at a cube corner (per-cell frames do not remove the corner stretch), or a compute-entry oracle that cannot hold the bound below.
 Code location: branch `spike/e5-methods` (throwaway).
+Finding: both methods' projection removes the stretch (REND-081 flat 1.00, the cube diagonal included) and the cube-edge seam (REND-086); M2's hex fetch stops repetition (REND-082 at most 0.020) and shows no canon finding on the final sheet, M1 does not (REND-082 0.22-0.62; its 64 m cells visible at a 10-degree sun); REND-087 passes for every set but rock (M1 +2.74 %, M2 +2.01 % at the lead's 1 km patch); both cost 5 to 11 times REND-088's 1.0 ms share (M1 +3.2 to +6.8 ms, M2 +4.8 to +11.0 ms over today), and with every measured part removed the projection alone still costs 1.67 (M1) and 2.27 ms (M2).
+Decision: continue: M2 continues, not promoted (its look bars pass, its cost does not), in S-GroundTex-4's draft E3 (the import fix of the normal maps' mean tilt, the projection computed once per fragment for both sets); M1 is parked (REND-082 and its visible 64 m grid). Proposed by the spikes lane 2026-12-09; the lead and the owner decide after the owner's look.
 
 ## Changes to the definitions after the first run (2026-12-09, spikes lane; the old text stays above)
 - The validator's normal rule: the library's 1K NormalGL maps are not unit length (median length Rock030 0.87, Gravel026 0.96, Snow006 0.96, Grass004 0.68, Ground037 0.92; p1 0.35 to 0.79): the downsampling to 1K averaged the vectors. The rule "length within 0.9 to 1.1 at p99" refused all five sets. Revised: each texel is renormalised and the length distribution recorded (a Toksvig roughness hint, not used here); a map is refused only when it points down (over 1 % of texels with z < 0, or a median z under 0.5). Rock030 has 0.16 % of texels with z < 0 (min z -0.11), kept.
@@ -44,7 +46,7 @@ M2 (hex fetch): hex cells of one texture period on a triangle lattice whose row 
 | E5-O5 | the WGSL sampling and blend through a compute entry against the CPU twin on the same texels, LOD and weights: within 2/255 of each channel (f32 trilinear, 8-bit texels); the bound is set here before the probe runs | B |
 | E5-O6 | M1 tiled at its period and M2 at a period give REND-082 controls (M1 must show the period's peak; M2 must not) | A |
 
-Status: open (2026-12-09 night: the twins rerun after the reorientation and the flattening, the second sheet drawn; open below)
+Status: closed by the spikes lane 2026-12-09 (the record complete; the decision is the lead's and the owner's after the owner's look)
 
 ## Results so far (CPU twins, `raw/e5-*.txt`, after (R) and (F); the sheet: `images/e5-sheet-draft-2.jpg`)
 | Bar (D2) | M1 (64 m cells) | M2 (hex fetch) | Today (SPIKE-159) |
@@ -62,6 +64,7 @@ Status: open (2026-12-09 night: the twins rerun after the reorientation and the 
 | REND-088 (b) ms (the method's share at most 1.0 ms; crusader, RTX, 1440p, the five 30-degree poses, `raw/cost-ms.txt`) | +4.3 to +8.7 over the function-off frame, +3.2 to +6.8 over today: fail | +6.0 to +12.4 over off, +4.8 to +11.0 over today: fail | today's share 1.1 to 1.9 ms |
 
 ## Findings that changed the methods (dated in the header)
+- A candidate cause of M2's rock drift (+2.01 % at 1 km, REND-087): Rock030's normal map has a mean tilt of 3.8 deg (Ground037 1.16, Grass004 0.7, Gravel026 0.05, Snow006 0.23; measured on the maps). The cell turns spread the tilt over all directions; the clamped cosine of a low sun then takes more from the cells tilted towards it than it loses on the others, near the texels only (the far field averages the tilt out). Not measured as a cause; S-GroundTex-4's draft E3 tests the import fix.
 - The reorientation (R) is most of REND-087: rock's drift at 30 deg fell from +15.3 % to +4.4 % (M1) and from +11.6 % to +3.5 % (M2), scree's from +5.0 % to +0.5 %; the slope-0 and slope-30 runs were identical before it (the tell). A weaker normal strength (0.5, 0.25, the shader's rule) now drifts more (rock +4 to +6 %): not a lever.
 - The mixed rock/grass drift of -7 to -9 % was mostly the metric's: it renormalised the blended normal, the shader does not. Length-preserving, the mix drifts -3.6 % with the break-up and +0.7 to +1.1 % without: the break-up's footprint fade costs about 4.5 points (a mean-keeping fade is not built).
 - M2's swirl is the set's, not the lattice's: Grass004's dark streaks (about one per period) repeat under any lattice. Without the cell turns (`PLANET_SPIKE_E5_TURN=0`, `_ROT=0`) they read as rows; cells of 2 or 4 periods (`PLANET_SPIKE_E5_CELLS`) as larger arcs or rows; the flattening (F) removes them (`target/review/e5/swirl-3.jpg`). REND-082's autocorrelation never saw it.
@@ -97,12 +100,13 @@ Each mask is read against its own run's compiled-out frame; mean over the five 3
 - Mask 0 here is 1-5 % (M1) and 10-34 % (M2, the cone most) below #231's run on the same code; not explained (the split commit is bit-identical by the pixels). The split is read within this window only.
 
 ### The cheapest change towards 1.0 ms per method (from the split; none measured as a whole)
+- S-GroundTex-4's draft E3 takes "the projection once per fragment for both sets" from this split (the lead, 2026-12-09).
 - Neither method reaches 1.0 ms by removing measured parts: all six off still leaves 1.67 (M1) and 2.27 ms (M2).
 - M1: one set per pixel (a dithered pick of the two strongest by their weights, -2.15) plus the own cell only outside the 4 m fade (-1.78 where the fade is not), then the projection's fixed part (about 1.7 ms) remains; 1.0 ms needs that part computed once per fragment for both sets (the lattice, frames and plane weights depend on the position and normal only, not the set) and is not measured.
 - M2: one set per pixel (-2.29) and the normal map's reorientation simplified (part of -2.09); the three taps' projection (most of the 2.27 ms left) needs a warp-uniform tap rule or a shared frame per hex vertex; not measured. M2 is further from 1.0 ms than M1.
 
 ## The final sheet (crusader, `images/e5-final-sun30.jpg`, `e5-final-sun10.jpg`, index and readings beside them) and its look-review (`images/e5-final-look-review.md`)
-- M1: four canon findings, all "grids must be invisible": the 64 m cells as squares at a 10-degree sun (ramp 300 m, pad 30 m; faint at 30 degrees) and tiling stripes at the pad eye. Probable mechanism: the cell's turn rotates each normal map's mean tilt (measured on the maps: Rock030 3.8 deg, Ground037 1.16 deg, Grass004 0.7 deg), about 12 % of shading at a 10-degree sun between cells. Fix at the source (not built): remove the mean tilt at import.
+- M1: four canon findings, all "grids must be invisible": the 64 m cells as squares at a 10-degree sun (ramp 300 m, pad 30 m; faint at 30 degrees) and tiling stripes at the pad eye. Probable mechanism: the cell's turn rotates each normal map's mean tilt (measured on the maps: Rock030 3.8 deg, Ground037 1.16 deg, Grass004 0.7 deg), about 12 % of shading at a 10-degree sun between cells. Fix at the source: remove the mean tilt at import; not built in E5 (the lead, 2026-12-09: M1 also fails REND-082 and is out of S-GroundTex-4, so the fix cannot rescue it now; S-GroundTex-4's draft E3 tests the import fix).
 - M2: no canon finding.
 - Both methods draw the cone darker than today (Rock030's short normals).
 - The 64 m patch of the first drift runs showed a local offset (-3.6 % for the mix), not a drift: a look question for the sheet (the lead, 2026-12-09).
@@ -114,9 +118,9 @@ Each mask is read against its own run's compiled-out frame; mean over the five 3
 - The cone is darker in both methods than today's: Rock030's short normals (median length 0.87, p99 deviation 0.51) darken the length-preserving shading at every footprint; open below.
 - Cube edge: no seam at this pose.
 
-## Open (before the owner's look on 2026-12-16)
+## Open list (closed 2026-12-09)
 1. Done 2026-12-09: M2's swirl (the flattening, above) and the second sheet.
-2. Done: the normal strength (not a lever). Open: rock's +3.5 to +4.4 % (the source lengths; a per-set length normalisation of the far field is the next lever) and the mean-keeping break-up fade.
+2. Done: the normal strength (not a lever). Rock's drift is recorded as measured at the 1 km patch (the lead, 2026-12-09; no `e5_cell` change); the mixed drift was the 64 m patch (a metric correction, sonnet-explorer), no fade change.
 3. Done: E5-O5 (sonnet-explorer, `spike/e5-oracle` 19d1ef8c2, `raw/o5.txt` there) passes on c25c17967 (after (R), (F), (C)): 0 judged cases over the bound on both adapters; judged maxima (albedo /255, normal):
 
    | adapter | low | flat | edge |
@@ -125,5 +129,5 @@ Each mask is read against its own run's compiled-out frame; mean over the five 3
    | RTX | 1.49, 6.2e-3 | 0.80, 6.1e-3 | 1.18, 5.1e-3 |
 
    The limit pass is printed, not judged (worst M2 Ground037 18.1 /255 on WARP, M1 Ground037 18.6 on the RTX). The flattening shows on both sides (Gravel026's largest texel step 0.896 -> 0.887).
-4. REND-088 (b) in a window the lead gives: each method's own cost against the material-function-off frame.
-5. The promotion or park record at the close.
+4. Done: REND-088 (b) (crusader, #231) and its split (#233), above.
+5. Done: the proposed decision in the header; the lead and the owner decide after the owner's look.
