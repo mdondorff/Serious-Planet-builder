@@ -199,13 +199,10 @@ view = "material"
 /// The seam statistic of SPIKE-157 (`seam_levels.py`) in Rust: over every row and column triple of pixels `p, a, b, q` along a line, the jump `max |a - b|` over the channels minus the mean of the two same-side jumps `|a - p|` and
 /// `|q - b|`. A boundary pair has the level of `a` different from `b`'s; a tile-edge pair the same level and a different tile; both with `p` in `a`'s tile and `q` in `b`'s (the tile mask colours a tile by its level and the parity of its
 /// coordinates, so a neighbour is told from a tile of the same level beside it). Pixels the masks do not colour as a tile (sky, the pose label) are left out. Returns the jumps of the boundary pairs by level pair and of the tile-edge pairs by level.
-fn seam_statistic(
-    lit: &[Vec<u8>],
-    levels: &[Vec<u8>],
-    tiles: &[Vec<u8>],
-    w: usize,
-    h: usize,
-) -> (std::collections::BTreeMap<(i32, i32), Vec<f64>>, std::collections::BTreeMap<i32, Vec<f64>>) {
+/// The jumps of the boundary pairs by level pair and of the tile-edge pairs by level.
+type SeamPairs = (std::collections::BTreeMap<(i32, i32), Vec<f64>>, std::collections::BTreeMap<i32, Vec<f64>>);
+
+fn seam_statistic(lit: &[Vec<u8>], levels: &[Vec<u8>], tiles: &[Vec<u8>], w: usize, h: usize) -> SeamPairs {
     use planet_frame::terrain::level_color;
     // the level mask colours a node by its level, the tile mask by the level plus 30 times the parity of its tile
     let table: std::collections::BTreeMap<[u8; 3], i32> =
