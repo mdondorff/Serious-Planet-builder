@@ -3,6 +3,7 @@
 
 pub mod adapter;
 pub mod camera;
+pub mod channel_atlas;
 pub mod clipmap;
 pub mod controller;
 pub mod draw;

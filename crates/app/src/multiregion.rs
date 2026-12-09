@@ -54,6 +54,8 @@ type TileCache = (HashMap<TileKey, Arc<LayerTile>>, VecDeque<TileKey>);
 /// The kind 21 channels of several commits read together (STRM-075, VIEW-066): a cell of a read comes from the commit that holds its tile (the others have none there), so a read between two regions mixes both, the identity is the commits' in order.
 pub struct MultiChannels {
     readers: Vec<planet_cache::commit_channels::CommitChannels>,
+    /// A set of one commit given as such ([`MultiChannels::single`]): its identity is the reader's own, so a single commit's channel word is what it was before the atlas read the readers through this type.
+    single: bool,
 }
 
 impl MultiChannels {
@@ -67,7 +69,17 @@ impl MultiChannels {
             .zip(dirs)
             .map(|(l, d)| l.channels_over(source.clone(), capacity_bytes / n).map_err(|e| format!("{}: {e}", d.display())))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(MultiChannels { readers })
+        Ok(MultiChannels { readers, single: false })
+    }
+
+    /// The channels of one commit read as a set of one (STRM-090: the atlas takes its readers from this type); the identity, and so every key made under it, is the reader's.
+    pub fn single(reader: planet_cache::commit_channels::CommitChannels) -> MultiChannels {
+        MultiChannels { readers: vec![reader], single: true }
+    }
+
+    /// The readers of the commits, in the order of the set: what the fine-channel atlas builds its slots from (STRM-090).
+    pub fn readers(&self) -> Vec<&planet_cache::commit_channels::CommitChannels> {
+        self.readers.iter().collect()
     }
 
     /// A plane's read over all the regions' commits: each cell comes from the commit that holds its tile (a read between two regions mixes both).
@@ -79,6 +91,9 @@ impl MultiChannels {
 
 impl planet_generators::channels::ChannelSource for MultiChannels {
     fn identity(&self) -> u64 {
+        if self.single {
+            return self.readers[0].identity();
+        }
         self.readers.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, r| (h ^ r.identity()).wrapping_mul(0x0000_0100_0000_01b3))
     }
 

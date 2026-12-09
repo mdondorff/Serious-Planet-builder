@@ -421,3 +421,368 @@ fn a_commit_without_channels_a_missing_record_and_another_key_are_refused_naming
     let e = src.moisture(regional_centre(&wrong, id, 2, 2)).unwrap_err();
     assert!(e.contains(&named.to_string()) && e.contains(&format!("{:016x}", wrong.id)), "the error names the key and the commit: {e}");
 }
+
+// spec: STRM-090, TEST-221
+#[test]
+fn a_slot_holds_the_planes_cells_within_the_half_step_of_each_code_and_the_parents_block_quadrant_of_a_level_11_node() {
+    use planet_cache::channel_atlas::{
+        slot_of, slot_word, sqrt_code, sqrt_decode, texel_metres, unpack_slot_word, EROSION_MAX_M, FILL_MAX_M, MAX_CELLS, MIP_SIDE,
+        SLOT_BYTES, SLOT_H, SLOT_W,
+    };
+    use planet_cache::commit_channels::cell_over;
+    use planet_core::TileId as FaceTile;
+    use planet_generators::compact::footprint_directions;
+    use planet_generators::drivers::{decode_depth, decode_soil, encode_depth, encode_soil, DriverParams, BOX_POINTS};
+    let f = baked("cc-slot");
+    let layer = layer_of(&f, &f.commit);
+    let src = layer.channels(1 << 26).expect("the commit names channels");
+    let readers = [&src];
+    // The half step of a sqrt code over `max` at the depth `d`: rounding in the code (255 sqrt(d / max)) by at most half a code.
+    let half_step = |d: f64, max: f64| {
+        let x = 255.0 * libm::sqrt((d / max).max(0.0));
+        let (hi, lo) = ((x + 0.5) / 255.0, x / 255.0);
+        max * (hi * hi) - max * (lo * lo)
+    };
+    // The same for the deposit's code `round(12 sqrt(m))` (GEN-111).
+    let deposit_half_step = |d: f64| {
+        let x = 12.0 * libm::sqrt(d.max(0.0));
+        let (hi, lo) = ((x + 0.5) / 12.0, x / 12.0);
+        hi * hi - lo * lo
+    };
+    // A level-4 node spans 32 cells here (a level-11 node of the alpine commit: 48): the node (5, 5), local cells 160 to 191 of the region (128 to 319).
+    let (n, tile) = (32usize, FaceTile::new(Face(2), 4, 5, 5).unwrap());
+    let (a0, b0) = (5 * 32i64, 5 * 32i64);
+    let slot = slot_of(&readers, tile, n, true).unwrap().expect("the node has cells");
+    assert_eq!((slot.n, slot.fine.len(), slot.mip.as_ref().map(Vec::len)), (n, (n + 2) * (n + 2), Some(MIP_SIDE * MIP_SIDE)));
+    let (mut deposited, mut filled, mut eroded) = (0usize, 0usize, 0usize);
+    for j in 0..n + 2 {
+        for i in 0..n + 2 {
+            let (a, b) = (a0 - 1 + i as i64, b0 - 1 + j as i64);
+            let t = slot.fine[j * (n + 2) + i];
+            assert_eq!(t[3], 255, "cell ({a}, {b}) has a value");
+            let m = texel_metres(t);
+            let want = |p| cell_over(&readers, Face(2), p, a, b).unwrap().expect("a value");
+            let (d, fl, er) = (want(Plane::Deposit), want(Plane::Fill), want(Plane::Erosion));
+            // The deposit is the stored code: exact for a cell the commit holds, within the half step of its code for a neighbour mean of an absent cell.
+            assert!((m[0] - d).abs() <= deposit_half_step(d) + 1e-6, "cell ({a}, {b}) deposit {} against {d}", m[0]);
+            assert!((m[1] - fl).abs() <= half_step(fl, FILL_MAX_M) + 1e-6, "cell ({a}, {b}) fill {} against {fl}", m[1]);
+            assert!((m[2] - er).abs() <= half_step(er, EROSION_MAX_M) + 1e-6, "cell ({a}, {b}) erosion {} against {er}", m[2]);
+            deposited += usize::from(d > 0.0);
+            filled += usize::from(fl > 0.0);
+            eroded += usize::from(er > 0.0);
+        }
+    }
+    assert!(deposited > 100 && filled > 10 && eroded > 10, "the cells carry the three planes ({deposited}, {filled}, {eroded})");
+    // The quadrant: texel (i, j) is what the block of the parent shows at its texel (4 qx + i, 4 qy + j): the mean of each plane over the 8 x 8 points of the footprint, through the block's own codes (the soil code over 8 m
+    // for the deposit, the depth codes over 64 m); node (5, 5) is the quadrant (1, 1) of its parent.
+    let mip = slot.mip.as_ref().unwrap();
+    let parent = tile.parent().unwrap();
+    let dirs = footprint_directions(&planet_core::cube::TangentWarp, parent);
+    let (per, params) = (BOX_POINTS * BOX_POINTS, DriverParams::default());
+    for jj in 0..MIP_SIDE {
+        for ii in 0..MIP_SIDE {
+            let (a, b) = (4 + ii, 4 + jj);
+            let cell = &dirs[(b * 9 + a) * per..(b * 9 + a + 1) * per];
+            let mean = |plane| {
+                let v: Vec<f64> =
+                    cell.iter().filter_map(|d| planet_cache::commit_channels::read_over(&readers, *d, plane).unwrap()).collect();
+                (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+            };
+            let got = texel_metres(mip[jj * MIP_SIDE + ii]);
+            let Some(dm) = mean(Plane::Deposit) else {
+                assert_eq!(mip[jj * MIP_SIDE + ii][3], 0, "no value, no texel");
+                continue;
+            };
+            let soil = decode_soil(encode_soil(dm, &params), &params);
+            let fill = decode_depth(encode_depth(mean(Plane::Fill).unwrap_or(0.0)));
+            let erosion = decode_depth(encode_depth(mean(Plane::Erosion).unwrap_or(0.0)));
+            assert!(
+                (got[0] - soil).abs() <= deposit_half_step(soil) + 1e-6,
+                "quadrant ({ii}, {jj}) deposit {} against the block's {soil}",
+                got[0]
+            );
+            assert!(
+                (got[1] - fill).abs() <= half_step(fill, FILL_MAX_M) + 1e-6,
+                "quadrant ({ii}, {jj}) fill {} against the block's {fill}",
+                got[1]
+            );
+            assert!(
+                (got[2] - erosion).abs() <= half_step(erosion, EROSION_MAX_M) + 1e-6,
+                "quadrant ({ii}, {jj}) erosion {} against the block's {erosion}",
+                got[2]
+            );
+        }
+    }
+    // The bytes of the slot: the fine image at the top left, the quadrant below it, every other texel zero.
+    let bytes = slot.to_bytes();
+    assert_eq!(bytes.len(), SLOT_BYTES);
+    let at = |x: usize, y: usize| <[u8; 4]>::try_from(&bytes[(y * SLOT_W + x) * 4..(y * SLOT_W + x) * 4 + 4]).unwrap();
+    assert_eq!((at(0, 0), at(n + 1, n + 1), at(1, SLOT_W + 1)), (slot.fine[0], slot.fine[(n + 2) * (n + 2) - 1], mip[MIP_SIDE + 1]));
+    assert_eq!((at(n + 2, 0), at(0, n + 2), at(SLOT_W - 1, SLOT_H - 1), at(MIP_SIDE, SLOT_W)), ([0; 4], [0; 4], [0; 4], [0; 4]));
+    // A node with no quadrant carries none; the root tile has no parent, so it carries none to ask for; a node of a size that does not fit a slot is refused with the size named.
+    assert!(slot_of(&readers, tile, 24, false).unwrap().unwrap().mip.is_none());
+    assert!(slot_of(&readers, FaceTile::new(Face(2), 0, 0, 0).unwrap(), 32, true).unwrap_err().contains("no parent"));
+    assert!(slot_of(&readers, tile, MAX_CELLS + 1, false).unwrap_err().contains("49"));
+    // A quadrant whose parent reads a block of lattice points (parent level above BOX_MAX_LEVEL) is refused naming it.
+    assert!(slot_of(&readers, FaceTile::new(Face(2), 12, 0, 0).unwrap(), 12, true).unwrap_err().contains("lattice points"));
+    // A node of cells with no value reads the blocks as before: no slot.
+    assert!(slot_of(&readers, FaceTile::new(Face(2), 5, 0, 0).unwrap(), 16, false).unwrap().is_none());
+    // The codes: 0 and the scale, a value above the scale clamps to 255, and the slot word packs and unpacks.
+    assert_eq!((sqrt_code(0.0, FILL_MAX_M), sqrt_code(FILL_MAX_M, FILL_MAX_M), sqrt_code(5.0 * FILL_MAX_M, FILL_MAX_M)), (0, 255, 255));
+    assert_eq!(sqrt_decode(255, EROSION_MAX_M), EROSION_MAX_M);
+    for (s, nn, m) in [(0u32, 1usize, false), (65_535, 48, true), (1234, 24, false)] {
+        assert_eq!(unpack_slot_word(slot_word(s, nn, m)), Some((s, nn, m)));
+    }
+    assert_eq!(unpack_slot_word(0), None);
+}
+
+/// A field whose heights are the reference's and whose channels are the commit's reads (the deposit, the fill and the erosion depth at the asked directions): what a world opened with `--channels on` is to the tile builder.
+struct CommitField<'a>(&'a planet_cache::commit_channels::CommitChannels);
+
+impl planet_generators::height::HeightField for CommitField<'_> {
+    fn height(&self, d: Vec3) -> f64 {
+        planet_generators::height::height_at(7, d)
+    }
+    fn seed(&self) -> u64 {
+        7
+    }
+    fn implementation_id(&self) -> &'static str {
+        "test-commit-field"
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn max_abs_height_m(&self) -> f64 {
+        12_000.0
+    }
+    fn driver_channels(&self, dirs: &[Vec3]) -> Option<Vec<planet_generators::drivers::ChannelSample>> {
+        use planet_cache::commit_channels::read_over;
+        let r = [self.0];
+        dirs.iter()
+            .map(|d| {
+                let g = |p| read_over(&r, *d, p).ok().flatten().map(|v| v as f32);
+                Some(planet_generators::drivers::ChannelSample {
+                    soil_m: g(Plane::Deposit),
+                    area_log2_cells: None,
+                    moisture: None,
+                    fill_m: g(Plane::Fill),
+                    erosion_m: g(Plane::Erosion),
+                })
+            })
+            .collect()
+    }
+}
+
+// spec: STRM-090, GEN-126, TEST-221
+#[test]
+fn the_quadrant_of_a_node_is_the_block_the_tile_builder_makes_for_its_parent_within_the_atlas_half_step_so_the_child_ends_its_band_on_its_parents_read(
+) {
+    use planet_cache::channel_atlas::{slot_of, texel_metres, EROSION_MAX_M, FILL_MAX_M, MIP_INTERVALS, MIP_SIDE};
+    use planet_core::TileId as FaceTile;
+    use planet_generators::compact::compact_tile_field;
+    use planet_generators::drivers::{decode_depth, decode_soil, unpack_channel_word, unpack_driver_word, DriverParams};
+    let f = baked("cc-real-block");
+    let layer = layer_of(&f, &f.commit);
+    let src = layer.channels(1 << 26).expect("the commit names channels");
+    let readers = [&src];
+    let field = CommitField(&src);
+    let params = DriverParams::default();
+    let half_step = |d: f64, max: f64| {
+        let x = 255.0 * libm::sqrt((d / max).max(0.0));
+        let (hi, lo) = ((x + 0.5) / 255.0, x / 255.0);
+        max * (hi * hi) - max * (lo * lo)
+    };
+    let deposit_half_step = |d: f64| {
+        let x = 12.0 * libm::sqrt(d.max(0.0));
+        let (hi, lo) = ((x + 0.5) / 12.0, x / 12.0);
+        hi * hi - lo * lo
+    };
+    let mut compared = 0usize;
+    // Four nodes of level 4 that are the four quadrants of the level-3 parent (2, 2): the real block of the parent, built by the tile builder over the commit's reads.
+    let parent = FaceTile::new(Face(2), 3, 2, 2).unwrap();
+    let block = compact_tile_field(&field, &TangentWarp, parent, 32, R);
+    for (cx, cy) in [(4u32, 4u32), (5, 4), (4, 5), (5, 5)] {
+        let tile = FaceTile::new(Face(2), 4, cx, cy).unwrap();
+        assert_eq!(tile.parent(), Some(parent));
+        let slot = slot_of(&readers, tile, 32, true).unwrap().expect("the node has cells");
+        let mip = slot.mip.as_ref().unwrap();
+        let (qx, qy) = ((cx & 1) as usize * MIP_INTERVALS, (cy & 1) as usize * MIP_INTERVALS);
+        for jj in 0..MIP_SIDE {
+            for ii in 0..MIP_SIDE {
+                let k = (qy + jj) * 9 + qx + ii;
+                let t = mip[jj * MIP_SIDE + ii];
+                if t[3] == 0 {
+                    continue;
+                }
+                let got = texel_metres(t);
+                let soil = decode_soil(unpack_driver_word(block.driver_words[k]).0[0], &params);
+                let fill = decode_depth(unpack_channel_word(block.channel_words[k])[0]);
+                let erosion = decode_depth(unpack_channel_word(block.channel_words[k])[1]);
+                // The block's own codes against the atlas's: the atlas requantises the block's value (the deposit's code over 451 m, the depths over 256 m and 1,024 m): at most half a step of the atlas code.
+                assert!(
+                    (got[0] - soil).abs() <= deposit_half_step(soil) + 1e-6,
+                    "node ({cx}, {cy}) texel ({ii}, {jj}): deposit {} against the block's {soil}",
+                    got[0]
+                );
+                assert!(
+                    (got[1] - fill).abs() <= half_step(fill, FILL_MAX_M) + 1e-6,
+                    "node ({cx}, {cy}) texel ({ii}, {jj}): fill {} against the block's {fill}",
+                    got[1]
+                );
+                assert!(
+                    (got[2] - erosion).abs() <= half_step(erosion, EROSION_MAX_M) + 1e-6,
+                    "node ({cx}, {cy}) texel ({ii}, {jj}): erosion {} against the block's {erosion}",
+                    got[2]
+                );
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared > 60, "the four quadrants have texels with values ({compared} of 100)");
+}
+
+// spec: STRM-090, TEST-221
+#[test]
+fn the_slots_of_a_frame_keep_their_tiles_across_frames_evict_the_least_recently_drawn_and_count_the_nodes_that_got_none() {
+    use planet_cache::channel_atlas::{has_mip, node_cells, texel_metres, unpack_slot_word, AtlasSlots};
+    use planet_cache::commit_channels::cell_over;
+    use planet_core::TileId as FaceTile;
+    let f = baked("cc-slots");
+    let layer = layer_of(&f, &f.commit);
+    let src = layer.channels(1 << 26).expect("the commit names channels");
+    let readers = [&src];
+    // 512 cells a face edge: level 4 nodes span 32 cells (a level-11 node of the alpine commit: 48 cells, here 32), levels 2 and 3 span too many (128, 64) and level 6 too few (8).
+    assert_eq!(
+        (node_cells(512, 4), node_cells(512, 3), node_cells(512, 2), node_cells(512, 5), node_cells(512, 6)),
+        (Some(32), None, None, Some(16), None)
+    );
+    // The quadrant belongs to the coarsest atlas level (2 n over 48) and only while the parent's block is a footprint mean (parent level up to BOX_MAX_LEVEL 10).
+    assert!(has_mip(32, 4) && !has_mip(16, 5) && !has_mip(24, 12) && has_mip(48, 11) && !has_mip(48, 12) && !has_mip(48, 0));
+    let tile = |x: u32, y: u32| FaceTile::new(Face(2), 4, x, y).unwrap();
+    // Tiles x 4..9 and y 4..9 of level 4 hold the commit's region (local cells 128 to 319); each has values.
+    let first: Vec<(u32, FaceTile)> = (0..4u32).map(|k| (k, tile(4 + k % 2, 4 + k / 2))).collect();
+    let mut slots = AtlasSlots::new(4);
+    let (e1, dropped) = slots.plan(&readers, &first).unwrap();
+    assert_eq!((e1.len(), dropped, slots.used()), (4, 0, 4));
+    let mut seen = std::collections::HashSet::new();
+    for e in &e1 {
+        assert!(e.texels.is_some(), "a new tile's texels are written");
+        assert!(seen.insert(e.slot), "a slot belongs to one tile");
+        assert_eq!(unpack_slot_word(e.word), Some((e.slot, 32, true)));
+        // The slot's cell texel (1, 1) is the plane's cell (a0, b0) of the node: the orientation of the node's cells.
+        let t = first[e.node as usize].1;
+        let (a0, b0) = (i64::from(t.x()) * 32, i64::from(t.y()) * 32);
+        let bytes = e.texels.as_ref().unwrap();
+        let at = |x: usize, y: usize| {
+            [bytes[(y * 50 + x) * 4], bytes[(y * 50 + x) * 4 + 1], bytes[(y * 50 + x) * 4 + 2], bytes[(y * 50 + x) * 4 + 3]]
+        };
+        let want = cell_over(&readers, Face(2), Plane::Deposit, a0 + 5, b0 + 9).unwrap().unwrap();
+        let got = texel_metres(at(1 + 5, 1 + 9))[0];
+        assert!((got - want).abs() < 0.2, "node {} cell (5, 9): {got} against {want}", e.node);
+    }
+    // The next frame draws the same nodes: the same slots, no texels to write.
+    let (e2, dropped) = slots.plan(&readers, &first).unwrap();
+    assert_eq!(
+        (e2.iter().map(|e| (e.node, e.slot)).collect::<Vec<_>>(), dropped),
+        (e1.iter().map(|e| (e.node, e.slot)).collect::<Vec<_>>(), 0)
+    );
+    assert!(e2.iter().all(|e| e.texels.is_none()), "a slot that holds its node's texels is not written again");
+    // Two other tiles with the four in use: the atlas is full of this frame's own nodes for all but the slots of tiles this frame does not draw.
+    let more: Vec<(u32, FaceTile)> = vec![(0, tile(4, 4)), (1, tile(5, 4)), (2, tile(6, 4)), (3, tile(7, 4))];
+    let (e3, dropped) = slots.plan(&readers, &more).unwrap();
+    assert_eq!((e3.len(), dropped), (4, 0), "the two tiles of the last frame that this frame does not draw give their slots");
+    assert_eq!(e3.iter().filter(|e| e.texels.is_some()).count(), 2, "the two new tiles are written, the two kept are not");
+    // More nodes than slots, all drawn this frame: the ones that cannot get a slot are counted.
+    let many: Vec<(u32, FaceTile)> = (0..6u32).map(|k| (k, tile(4 + k, 5))).collect();
+    let (e4, dropped) = slots.plan(&readers, &many).unwrap();
+    assert_eq!(e4.len() + dropped as usize, 6);
+    assert!(dropped >= 2, "six nodes, four slots: {dropped} dropped");
+    // A node outside the commit's region has no values: no entry and no slot, and it is not asked again.
+    let none = vec![(0u32, tile(0, 0))];
+    let (e5, dropped) = slots.plan(&readers, &none).unwrap();
+    assert_eq!((e5.len(), dropped), (0, 0));
+    // A node of a level that does not read the atlas has no entry.
+    let coarse = vec![(0u32, FaceTile::new(Face(2), 2, 1, 1).unwrap())];
+    assert!(slots.plan(&readers, &coarse).unwrap().0.is_empty());
+}
+
+// spec: STRM-090, TEST-221
+#[test]
+fn a_tile_the_store_cannot_give_is_skipped_and_registers_no_slot_the_renderer_never_received() {
+    use planet_cache::channel_atlas::AtlasSlots;
+    use planet_core::TileId as FaceTile;
+    let f = baked("cc-slot-error");
+    // One tile's record is under another key than the commit names: reading it is an error naming the tile.
+    let tiles = tiles_of(&f.commit);
+    let bad = tiles[0];
+    let good =
+        *tiles.iter().max_by_key(|t| (i64::from(t.ti) - i64::from(bad.ti)).abs() + (i64::from(t.tj) - i64::from(bad.tj)).abs()).unwrap();
+    assert!(
+        (i64::from(good.ti) - i64::from(bad.ti)).abs() + (i64::from(good.tj) - i64::from(bad.tj)).abs() >= 3,
+        "the good tile is away from the bad one"
+    );
+    let mut wrong = f.commit.clone();
+    wrong.channels.get_mut(&(bad.face.0, bad.ti, bad.tj)).unwrap().0[0] ^= 0xFF;
+    let src = layer_of(&f, &wrong).channels(1 << 26).expect("the commit names channels");
+    let readers = [&src];
+    // Level-4 nodes span 32 cells: a tile of 64 cells is two nodes a side. The nodes at the tiles' own corners.
+    let node = |t: TileId_| FaceTile::new(Face(2), 4, t.ti * 2, t.tj * 2).unwrap();
+    type TileId_ = planet_generators::bake::tile::TileId;
+    let (bad_node, good_node) = (node(bad), node(good));
+    let mut slots = AtlasSlots::new(2);
+    // Frame 1: the bad node first, then the good one: the bad one is skipped, the good one is built and uploaded.
+    let (e1, dropped) = slots.plan(&readers, &[(0, bad_node), (1, good_node)]).unwrap();
+    assert_eq!(dropped, 0);
+    assert_eq!(e1.len(), 1, "only the good node has a slot");
+    assert_eq!(e1[0].node, 1);
+    assert!(e1[0].texels.is_some(), "its texels are in this call's entries");
+    let e = slots.take_error().expect("the error of the bad tile is kept for the caller");
+    assert!(e.contains(&format!("{}/{}/{}", bad.face.0, bad.ti, bad.tj)), "the error names the tile: {e}");
+    assert_eq!((slots.used(), slots.take_error()), (1, None), "one slot is registered, and the error is taken once");
+    // Frame 2: the same nodes: the good one is a hit (no texels), the bad one is asked again and skipped again, and no slot is registered that nothing was uploaded to.
+    let (e2, _) = slots.plan(&readers, &[(0, bad_node), (1, good_node)]).unwrap();
+    assert_eq!((e2.len(), e2[0].slot == e1[0].slot, e2[0].texels.is_none(), slots.used()), (1, true, true, 1));
+    assert!(slots.take_error().is_some(), "the bad tile is asked again and fails again");
+}
+
+// spec: STRM-090, TEST-221
+#[test]
+fn a_window_of_cells_is_what_the_plane_reads_at_each_cell_centre_with_a_border_of_the_neighbours() {
+    use planet_cache::commit_channels::{cell_over, window_over};
+    let f = baked("cc-window");
+    let layer = layer_of(&f, &f.commit);
+    let src = layer.channels(1 << 26).expect("the commit names channels");
+    let readers = [&src];
+    let g = f.commit.spec.l_spec().grid;
+    let m = g.cells as i64;
+    let n = 8usize;
+    let (mut present, mut border_clamped) = (0usize, 0usize);
+    // Windows inside the commit's region, on its edge and across the face's edge (a0 = 0 puts the border outside the face).
+    // (The commit's region is regional cells 16 to 39 of 64, so local cells 128 to 319 of 512.)
+    for (a0, b0) in [(136i64, 136i64), (192, 160), (256, 256), (122, 200), (312, 300), (0, 200), (m - n as i64, 200)] {
+        for plane in [Plane::Deposit, Plane::Fill, Plane::Erosion] {
+            let w = window_over(&readers, Face(2), plane, a0, b0, n).unwrap();
+            assert_eq!(w.len(), (n + 2) * (n + 2));
+            for j in 0..n + 2 {
+                for i in 0..n + 2 {
+                    let (a, b) = (a0 - 1 + i as i64, b0 - 1 + j as i64);
+                    let got = w[j * (n + 2) + i];
+                    if (0..m).contains(&a) && (0..m).contains(&b) {
+                        // Inside the face: the plane's read at the cell's centre (STRM-075: at a cell centre the value is the cell's own, or the neighbour mean of a cell with no tile).
+                        let want = planet_cache::commit_channels::read_over(&readers, g.direction(Face(2), a, b), plane).unwrap();
+                        assert_eq!(got, want, "{plane:?} cell ({a}, {b}) of the window at ({a0}, {b0})");
+                        assert_eq!(got, cell_over(&readers, Face(2), plane, a, b).unwrap());
+                    } else {
+                        // Outside the face: the nearest cell of the face, the read's own clamp.
+                        let want = cell_over(&readers, Face(2), plane, a.clamp(0, m - 1), b.clamp(0, m - 1)).unwrap();
+                        assert_eq!(got, want, "{plane:?} border cell ({a}, {b}) takes the nearest cell of the face");
+                        border_clamped += 1;
+                    }
+                    present += usize::from(got.is_some());
+                }
+            }
+        }
+    }
+    assert!(present > 500, "the windows hold values ({present})");
+    assert!(border_clamped > 40, "the windows reach over the face's edge ({border_clamped})");
+}

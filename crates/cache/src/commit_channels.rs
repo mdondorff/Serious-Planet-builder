@@ -117,6 +117,11 @@ impl CommitChannels {
         &self.commit
     }
 
+    /// The cells on a face edge of `plane`'s grid (the deposit, the fill and the erosion depth on the local grid, the area and the moisture on the regional one).
+    pub fn plane_cells(&self, plane: Plane) -> usize {
+        self.spec.grid.cells / plane.scale()
+    }
+
     /// Tiles decoded so far (a hit is not a decode; a tile that left the cache and comes back is).
     pub fn decodes(&self) -> u64 {
         self.decodes.load(Ordering::Relaxed)
@@ -226,9 +231,26 @@ pub fn read_over(readers: &[&CommitChannels], d: Vec3, plane: Plane) -> Result<O
     let (i, j) = ((x as usize).min(m - 2), (y as usize).min(m - 2));
     let (fx, fy) = (x - i as f64, y - j as f64);
     let w = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
+    let mut sum = 0.0;
+    for (k, &wk) in w.iter().enumerate() {
+        // A cell of weight 0 is not read: a tile beside the cell does not matter then.
+        if wk > 0.0 {
+            let Some(v) = cell_over(readers, face, plane, (i + (k & 1)) as i64, (j + (k >> 1)) as i64)? else { return Ok(None) };
+            sum += wk * v;
+        }
+    }
+    Ok(Some(sum))
+}
+
+/// The value of the cell `(a, b)` of a plane's grid on `face` over the commits of `readers`, the value [`read_over`] mixes (STRM-090: the atlas holds these): the cell's own value where a reader holds its tile, else the
+/// mean of the present cells beside it (left, right, below, above), else of the present diagonal ones: a value of the cell alone, whichever read asks for it. `Ok(None)` for a cell outside the face (`a` or `b` negative
+/// or at least the plane's cells on a face edge) or with no present neighbour.
+pub fn cell_over(readers: &[&CommitChannels], face: Face, plane: Plane, a: i64, b: i64) -> Result<Option<f64>, String> {
+    let Some(first) = readers.first() else { return Ok(None) };
+    let m = (first.spec.grid.cells / plane.scale()) as i64;
     // The value a commit holds at the cell `(a, b)` of the plane: none outside the face or where no reader holds the tile.
     let own = |a: i64, b: i64| -> Result<Option<f64>, String> {
-        if a < 0 || b < 0 || a >= m as i64 || b >= m as i64 {
+        if a < 0 || b < 0 || a >= m || b >= m {
             return Ok(None);
         }
         for r in readers {
@@ -238,34 +260,41 @@ pub fn read_over(readers: &[&CommitChannels], d: Vec3, plane: Plane) -> Result<O
         }
         Ok(None)
     };
-    // The value of the cell: its own, else the mean of the present cells beside it, else of the present diagonal ones (a function of the cell alone).
-    let value = |a: i64, b: i64| -> Result<Option<f64>, String> {
-        if let Some(v) = own(a, b)? {
-            return Ok(Some(v));
-        }
-        for around in [[(-1, 0), (1, 0), (0, -1), (0, 1)], [(-1, -1), (1, -1), (-1, 1), (1, 1)]] {
-            let (mut sum, mut n) = (0.0, 0u32);
-            for (da, db) in around {
-                if let Some(v) = own(a + da, b + db)? {
-                    sum += v;
-                    n += 1;
-                }
-            }
-            if n > 0 {
-                return Ok(Some(sum / f64::from(n)));
+    if let Some(v) = own(a, b)? {
+        return Ok(Some(v));
+    }
+    if a < 0 || b < 0 || a >= m || b >= m {
+        return Ok(None);
+    }
+    for around in [[(-1, 0), (1, 0), (0, -1), (0, 1)], [(-1, -1), (1, -1), (-1, 1), (1, 1)]] {
+        let (mut sum, mut n) = (0.0, 0u32);
+        for (da, db) in around {
+            if let Some(v) = own(a + da, b + db)? {
+                sum += v;
+                n += 1;
             }
         }
-        Ok(None)
-    };
-    let mut sum = 0.0;
-    for (k, &wk) in w.iter().enumerate() {
-        // A cell of weight 0 is not read: a tile beside the cell does not matter then.
-        if wk > 0.0 {
-            let Some(v) = value((i + (k & 1)) as i64, (j + (k >> 1)) as i64)? else { return Ok(None) };
-            sum += wk * v;
+        if n > 0 {
+            return Ok(Some(sum / f64::from(n)));
         }
     }
-    Ok(Some(sum))
+    Ok(None)
+}
+
+/// The cells of a plane on `face` over a window: `(2 + n)` by `(2 + n)` values, row `j` major, from cell `(a0 - 1, b0 - 1)` to `(a0 + n, b0 + n)`, each as [`cell_over`] gives it, so the window is the `n` by `n` cells of a node with
+/// a one-cell border (STRM-090). A cell outside the face takes the nearest cell of the face (the read's own clamp); `None` for a cell [`cell_over`] has no value for.
+pub fn window_over(readers: &[&CommitChannels], face: Face, plane: Plane, a0: i64, b0: i64, n: usize) -> Result<Vec<Option<f64>>, String> {
+    let Some(first) = readers.first() else { return Ok(Vec::new()) };
+    let m = (first.spec.grid.cells / plane.scale()) as i64;
+    let side = n + 2;
+    let mut out = Vec::with_capacity(side * side);
+    for j in 0..side as i64 {
+        for i in 0..side as i64 {
+            let (a, b) = ((a0 - 1 + i).clamp(0, m - 1), (b0 - 1 + j).clamp(0, m - 1));
+            out.push(cell_over(readers, face, plane, a, b)?);
+        }
+    }
+    Ok(out)
 }
 
 /// A plane's read over `readers` in the unit of [`ChannelSource`]: the area as log2 of pass 1's cells, the moisture as a unit, the depths in metres (see [`read_over`]).
