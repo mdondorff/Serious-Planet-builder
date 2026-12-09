@@ -1,5 +1,5 @@
 # 0137 The compact slot carries the parent's normals
-Status: proposed (explorer, 2026-12-09; the owner chose the option on 2026-12-08; the owner accepts the format). Amends ADR 0033 point 4 (the slot's content) and ADR 0073 point 3 (the shared edge words are what the blend relies on).
+Status: accepted (owner, 2026-12-09, with the E2 bound at the direction-matched control; the option chosen on 2026-12-08; proposed by explorer). Amends ADR 0033 point 4 (the slot's content) and ADR 0073 point 3 (the shared edge words are what the blend relies on).
 Date: 2026-12-09
 Source: SPIKE-157 (`spikes/lod-seam-shader/results/results.md`); SPIKE-158 (`spikes/normal-options/results/results.md`); owner 2026-12-08; GEN-025, REND-078, TEST-219
 

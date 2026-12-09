@@ -15,7 +15,7 @@ S-GroundTex-2 open (owner, 2026-12-08); bench `worlds/s9-bench-c1`.
 | Exit | Step | Lane |
 |---|---|---|
 | E1 | done: SPIKE-158 (#1935); D1 = 1b, 15 bit | spikes |
-| E2 | PR 1942 waits: /bless, ADR 0137 | explorer |
+| E2 | PR 1942 waits: /bless (7 views) | explorer |
 | E3 | PR 1938; 10 orbit goldens wait for /bless | crusader |
 
 
