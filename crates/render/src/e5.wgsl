@@ -165,7 +165,12 @@ fn e5_pos(node_index: u32, local: vec3<f32>, up: vec3<f32>) -> E5Pos {
 
 // `x / d` of a plane coordinate (1/32 m) as an exact integer part and a fraction.
 fn e5_split(xi: i32, xf: f32, d: i32) -> vec2<f32> {
-    let q = e5_fdiv(xi, d);
+    var q: i32;
+    if (E5_LADDER >= 2u) {
+        q = e5_fdiv2(xi, d);
+    } else {
+        q = e5_fdiv(xi, d);
+    }
     let f = (f32(xi - q * d) + xf) / f32(d);
     let fl = floor(f);
     return vec2<f32>(bitcast<f32>(q + i32(fl)), f - fl);
@@ -500,7 +505,12 @@ fn e5_cell_f(k: u32, f: E5Frag, nrm: vec3<f32>, dx: f32, dy: f32, height: f32, t
         // the tap's plane q has the normal rot(e0, (turn + q - 1) 45 deg): the fragment's plane m, with the sign s
         let j = (turn + q - 1u) & 7u;
         let m = j & 3u;
-        let w = f.wv[m];
+        var w: f32;
+        if (E5_LADDER >= 2u) {
+            w = e5_pick4s(f.wv, m);
+        } else {
+            w = f.wv[m];
+        }
         if (w <= 0.0) {
             continue;
         }
@@ -515,7 +525,16 @@ fn e5_cell_f(k: u32, f: E5Frag, nrm: vec3<f32>, dx: f32, dy: f32, height: f32, t
         } else {
             let t = textureSampleLevel(e5_nr, e5_smp, uv, i32(k), lod);
             let tv = t.xyz * 2.0 - vec3<f32>(1.0);
-            out.n = out.n + (f.tvx[m] * (s * tv.x) + f.tvy[m] * tv.y + nrm * tv.z) * w;
+            var tvx: vec3<f32>;
+            var tvy: vec3<f32>;
+            if (E5_LADDER >= 2u) {
+                tvx = e5_pick4v(f.tvx[0], f.tvx[1], f.tvx[2], f.tvx[3], m);
+                tvy = e5_pick4v(f.tvy[0], f.tvy[1], f.tvy[2], f.tvy[3], m);
+            } else {
+                tvx = f.tvx[m];
+                tvy = f.tvy[m];
+            }
+            out.n = out.n + (tvx * (s * tv.x) + tvy * tv.y + nrm * tv.z) * w;
             out.rough = out.rough + t.w * w;
         }
     }
@@ -593,6 +612,99 @@ fn e5_m2_f(k: u32, f: E5Frag, nrm: vec3<f32>, height: f32, foot: f32) -> E5Sampl
     return out;
 }
 
+// ---- S-GroundTex-4 E3, ladder level 2 (M2): no indexed local arrays, no integer division.
+// floor(a / b) without the integer divide: the f32 quotient is within 1 of it for |a| < 2^31 and b >= 39 (f32(a) is within |a| 2^-24 of a,
+// so the quotient's error is under (2^31 2^-24 / 39) + 1 ulp < 1); one remainder test corrects it.
+fn e5_fdiv2(a: i32, b: i32) -> i32 {
+    var q = i32(floor(f32(a) / f32(b)));
+    let r = a - q * b;
+    q = q + select(0, -1, r < 0) + select(0, 1, r >= b);
+    return q;
+}
+
+fn e5_pick4s(v: vec4<f32>, m: u32) -> f32 {
+    return select(select(v.x, v.y, m == 1u), select(v.z, v.w, m == 3u), m >= 2u);
+}
+
+fn e5_pick4v(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, d: vec3<f32>, m: u32) -> vec3<f32> {
+    return select(select(a, b, m == 1u), select(c, d, m == 3u), m >= 2u);
+}
+
+fn e5_pick5s(k: u32, a: f32, b: f32, c: f32, d: f32, e: f32) -> f32 {
+    return select(select(select(select(a, b, k == 1u), c, k == 2u), d, k == 3u), e, k == 4u);
+}
+
+fn e5_pick5v(k: u32, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, d: vec3<f32>, e: vec3<f32>) -> vec3<f32> {
+    return select(select(select(select(a, b, k == 1u), c, k == 2u), d, k == 3u), e, k == 4u);
+}
+
+// M2 for set `k` from the fragment's frame, level 2: the three taps as scalars (no `tri` or `w` array), the mean passed in.
+fn e5_m2_f2(k: u32, f: E5Frag, nrm: vec3<f32>, height: f32, foot: f32, mean: vec3<f32>) -> E5Sample {
+    let p = f.p;
+    let l = f32(e5_period_u(k)) / 32.0;
+    let lu = e5_period_u(k) * E5_M2_CELLS;
+    let hu = lu * 13 / 15;
+    let lc = f32(lu) / 32.0;
+    let lod = clamp(log2(max(foot, 1e-9) / (l / E5_SIZE)), 0.0, E5_TOP_LOD);
+    let qx = e5_split(p.xi, p.xf, lu);
+    let qy2 = e5_split(p.yi, p.yf, 2 * hu);
+    let r = e5_split(p.yi, p.yf, hu);
+    let qf0 = qx.y - qy2.y;
+    let qi = bitcast<i32>(qx.x) - bitcast<i32>(qy2.x) + i32(floor(qf0));
+    let fq = qf0 - floor(qf0);
+    let ri = bitcast<i32>(r.x);
+    let fr = r.y;
+    let lo = fq + fr < 1.0;
+    let t0 = select(vec3<f32>(1.0, 1.0, fq + fr - 1.0), vec3<f32>(0.0, 0.0, 1.0 - fq - fr), lo);
+    let t1 = select(vec3<f32>(0.0, 1.0, 1.0 - fq), vec3<f32>(1.0, 0.0, fq), lo);
+    let t2 = select(vec3<f32>(1.0, 0.0, 1.0 - fr), vec3<f32>(0.0, 1.0, fr), lo);
+    let b0 = max(t0.z, 0.0);
+    let b1 = max(t1.z, 0.0);
+    let b2 = max(t2.z, 0.0);
+    var w0 = b0 * b0 * b0 * b0;
+    var w1 = b1 * b1 * b1 * b1;
+    var w2 = b2 * b2 * b2 * b2;
+    if ((E5_SPLIT & 1u) != 0u) {
+        // the strongest tap only (the first of equals, as level 1)
+        let k0 = w0 >= w1 && w0 >= w2;
+        let k1 = !k0 && w1 >= w2;
+        w0 = select(0.0, w0, k0);
+        w1 = select(0.0, w1, k1);
+        w2 = select(0.0, w2, !k0 && !k1);
+    }
+    let wsum = w0 + w1 + w2;
+    var out: E5Sample;
+    out.alb = vec3<f32>(0.0);
+    out.n = vec3<f32>(0.0);
+    out.rough = 0.0;
+    var wq = 0.0;
+    let hm = f32(hu) / 32.0;
+    let bedded = e5_bedded(k);
+    for (var t = 0u; t < 3u; t = t + 1u) {
+        let wt = select(select(w0, w1, t == 1u), w2, t == 2u) / wsum;
+        if (wt <= 0.0) {
+            continue;
+        }
+        let tv = select(select(t0, t1, t == 1u), t2, t == 2u);
+        let i = qi + i32(tv.x);
+        let j = ri + i32(tv.y);
+        let dqv = fq - tv.x;
+        let drv = fr - tv.y;
+        let dx = (dqv + 0.5 * drv) * lc;
+        let dy = drv * hm;
+        let turn = select(e5_turn8(e5_hash(p.face, i, j, 11u)) * E5_TURN_SCALE, 0u, bedded);
+        let rot = select(e5_turn8(e5_hash(p.face, i, j, 12u)) * u32(E5_ROT_SCALE), 0u, bedded);
+        let offs = vec2<f32>(e5_hash(p.face, i, j, 13u), e5_hash(p.face, i, j, 14u));
+        let s = e5_cell_f(k, f, nrm, dx, dy, height, turn, rot, offs, lod, l, mean);
+        out.alb = out.alb + (s.alb - mean) * wt;
+        out.n = out.n + s.n * wt;
+        out.rough = out.rough + s.rough * wt;
+        wq = wq + wt * wt;
+    }
+    out.alb = clamp(mean + out.alb / sqrt(wq), vec3<f32>(0.0), vec3<f32>(1.0));
+    return out;
+}
+
 // The cube edge for a fragment: the dominant axis a, the second axis b and the distance from the edge (metres).
 struct E5Edge {
     a: u32,
@@ -627,11 +739,21 @@ fn e5_band(k: u32) -> f32 {
 fn e5_sample_f(k: u32, ed: E5Edge, fa: E5Frag, fb: E5Frag, nrm: vec3<f32>, height: f32, foot: f32) -> E5Sample {
     let t = clamp(ed.dist / e5_band(k), 0.0, 1.0);
     let wa = 0.5 + 0.5 * t * t * (3.0 - 2.0 * t);
-    let s_a = e5_m2_f(k, fa, nrm, height, foot);
+    var s_a: E5Sample;
+    if (E5_LADDER >= 2u) {
+        s_a = e5_m2_f2(k, fa, nrm, height, foot, e5_mean(k));
+    } else {
+        s_a = e5_m2_f(k, fa, nrm, height, foot);
+    }
     if (wa >= 1.0) {
         return s_a;
     }
-    let s_b = e5_m2_f(k, fb, nrm, height, foot);
+    var s_b: E5Sample;
+    if (E5_LADDER >= 2u) {
+        s_b = e5_m2_f2(k, fb, nrm, height, foot, e5_mean(k));
+    } else {
+        s_b = e5_m2_f(k, fb, nrm, height, foot);
+    }
     var out: E5Sample;
     out.alb = mix(s_b.alb, s_a.alb, wa);
     out.n = mix(s_b.n, s_a.n, wa);
@@ -708,20 +830,59 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
     out.w = mw.a;
     out.w2 = mw.b;
     // rock, sand, grass, soil, scree, wet -> rock 0, scree 1, snow 2, grass 3, soil 4 (sand and wet ground take the soil set)
-    var sw = array<f32, 5>(mw.a.x, mw.b.x, 0.0, mw.a.z, mw.a.y + mw.a.w + mw.b.y);
+    // level 2: the five set weights as scalars (rock, scree, snow, grass, soil) and the top two by comparisons
+    let s0 = mw.a.x;
+    let s1 = mw.b.x;
+    let s2 = 0.0;
+    let s3 = mw.a.z;
+    let s4 = mw.a.y + mw.a.w + mw.b.y;
+    var sw = array<f32, 5>(s0, s1, s2, s3, s4);
     var k1 = 0u;
-    for (var k = 1u; k < 5u; k = k + 1u) {
-        if (sw[k] > sw[k1]) {
-            k1 = k;
+    var k2 = 1u;
+    if (E5_LADDER < 2u) {
+        for (var k = 1u; k < 5u; k = k + 1u) {
+            if (sw[k] > sw[k1]) {
+                k1 = k;
+            }
+        }
+        k2 = select(0u, 1u, k1 == 0u);
+        for (var k = 0u; k < 5u; k = k + 1u) {
+            if (k != k1 && sw[k] > sw[k2]) {
+                k2 = k;
+            }
         }
     }
-    var k2 = select(0u, 1u, k1 == 0u);
-    for (var k = 0u; k < 5u; k = k + 1u) {
-        if (k != k1 && sw[k] > sw[k2]) {
-            k2 = k;
+    if (E5_LADDER >= 2u) {
+        // the first strongest (the lowest index among equals) and the strongest other, as the loops above choose
+        k1 = 0u;
+        var best1 = s0;
+        for (var k = 1u; k < 5u; k = k + 1u) {
+            let v = e5_pick5s(k, s0, s1, s2, s3, s4);
+            if (v > best1) {
+                k1 = k;
+                best1 = v;
+            }
+        }
+        k2 = select(0u, 1u, k1 == 0u);
+        var best2 = e5_pick5s(k2, s0, s1, s2, s3, s4);
+        for (var k = 0u; k < 5u; k = k + 1u) {
+            let v = e5_pick5s(k, s0, s1, s2, s3, s4);
+            if (k != k1 && v > best2) {
+                k2 = k;
+                best2 = v;
+            }
         }
     }
-    let wsum = sw[k1] + sw[k2];
+    var sk1: f32;
+    var sk2: f32;
+    if (E5_LADDER >= 2u) {
+        sk1 = e5_pick5s(k1, s0, s1, s2, s3, s4);
+        sk2 = e5_pick5s(k2, s0, s1, s2, s3, s4);
+    } else {
+        sk1 = sw[k1];
+        sk2 = sw[k2];
+    }
+    let wsum = sk1 + sk2;
     if (wsum <= 0.0) {
         return out;
     }
@@ -729,7 +890,20 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
     // the world's colour per set (today's material table, terrain.rs): the soil set takes sand, soil and wet ground by their weights
     let wsoil = max(mw.a.y + mw.a.w + mw.b.y, 1e-6);
     let soil_c = (mw.a.y * vec3<f32>(0.58, 0.50, 0.36) + mw.a.w * vec3<f32>(0.12, 0.08, 0.05) + mw.b.y * vec3<f32>(0.07, 0.06, 0.05)) / wsoil;
-    let world_c = array<vec3<f32>, 5>(vec3<f32>(0.285, 0.275, 0.265), vec3<f32>(0.33, 0.31, 0.29), vec3<f32>(0.8, 0.8, 0.8), vec3<f32>(0.10, 0.20, 0.045), soil_c);
+    let c_rock = vec3<f32>(0.285, 0.275, 0.265);
+    let c_scree = vec3<f32>(0.33, 0.31, 0.29);
+    let c_snow = vec3<f32>(0.8, 0.8, 0.8);
+    let c_grass = vec3<f32>(0.10, 0.20, 0.045);
+    let world_c = array<vec3<f32>, 5>(c_rock, c_scree, c_snow, c_grass, soil_c);
+    var wc1: vec3<f32>;
+    var wc2: vec3<f32>;
+    if (E5_LADDER >= 2u) {
+        wc1 = e5_pick5v(k1, c_rock, c_scree, c_snow, c_grass, soil_c);
+        wc2 = e5_pick5v(k2, c_rock, c_scree, c_snow, c_grass, soil_c);
+    } else {
+        wc1 = world_c[k1];
+        wc2 = world_c[k2];
+    }
     var a: E5Sample;
     var ed: E5Edge;
     var fa: E5Frag;
@@ -743,24 +917,75 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
         if (ed.dist < max(e5_band(k1), e5_band(k2))) {
             fb = e5_frag(e5_pos_axis(node_index, local, up, ed.b), n, up);
         }
-        a = e5_sample_f(k1, ed, fa, fb, n, height, foot);
+        if (E5_LADDER < 3u) {
+            a = e5_sample_f(k1, ed, fa, fb, n, height, foot);
+        }
     } else {
         a = e5_sample(k1, node_index, local, n, up, height, foot);
     }
-    var alb = e5_colour(k1, a.alb, world_c[k1]);
-    var nn = a.n;
-    var rough = a.rough;
-    if (sw[k2] > 0.0 && (E5_SPLIT & 4u) == 0u) {
-        var b: E5Sample;
-        if (ladder) {
-            b = e5_sample_f(k2, ed, fa, fb, n, height, foot);
-        } else {
-            b = e5_sample(k2, node_index, local, n, up, height, foot);
+    var alb: vec3<f32>;
+    var nn: vec3<f32>;
+    var rough: f32;
+    let two = sk2 > 0.0 && (E5_SPLIT & 4u) == 0u;
+    if (E5_LADDER >= 3u && ladder) {
+        // level 3: one M2 call site over the (set, face) pairs: (k1, a), (k1, b), then (k2, a), (k2, b); a run-time count keeps the loop
+        // from being unrolled into four inlined copies
+        var acc1: E5Sample;
+        acc1.alb = vec3<f32>(0.0);
+        acc1.n = vec3<f32>(0.0);
+        acc1.rough = 0.0;
+        var acc2 = acc1;
+        let count = select(2u, 4u, two);
+        for (var i = 0u; i < count; i = i + 1u) {
+            let second = i >= 2u;
+            let onb = (i & 1u) == 1u;
+            let k = select(k1, k2, second);
+            let tb = clamp(ed.dist / e5_band(k), 0.0, 1.0);
+            let wa = 0.5 + 0.5 * tb * tb * (3.0 - 2.0 * tb);
+            let wf = select(wa, 1.0 - wa, onb);
+            if (wf <= 0.0) {
+                continue;
+            }
+            var f = fa;
+            if (onb) {
+                f = fb;
+            }
+            let s = e5_m2_f2(k, f, n, height, foot, e5_mean(k));
+            if (second) {
+                acc2.alb = acc2.alb + s.alb * wf;
+                acc2.n = acc2.n + s.n * wf;
+                acc2.rough = acc2.rough + s.rough * wf;
+            } else {
+                acc1.alb = acc1.alb + s.alb * wf;
+                acc1.n = acc1.n + s.n * wf;
+                acc1.rough = acc1.rough + s.rough * wf;
+            }
         }
-        let w1 = sw[k1] / wsum;
-        alb = mix(e5_colour(k2, b.alb, world_c[k2]), alb, w1);
-        nn = mix(b.n, a.n, w1);
-        rough = mix(b.rough, a.rough, w1);
+        alb = e5_colour(k1, acc1.alb, wc1);
+        nn = acc1.n;
+        rough = acc1.rough;
+        if (two) {
+            let w1 = sk1 / wsum;
+            alb = mix(e5_colour(k2, acc2.alb, wc2), alb, w1);
+            nn = mix(acc2.n, acc1.n, w1);
+            rough = mix(acc2.rough, acc1.rough, w1);
+        }
+    } else {
+        alb = e5_colour(k1, a.alb, wc1);
+        nn = a.n;
+        rough = a.rough;
+        if (two) {
+            var b: E5Sample;
+            if (ladder) {
+                b = e5_sample_f(k2, ed, fa, fb, n, height, foot);
+            } else {
+                b = e5_sample(k2, node_index, local, n, up, height, foot);
+            }
+            let w1 = sk1 / wsum;
+            alb = mix(e5_colour(k2, b.alb, wc2), alb, w1);
+            nn = mix(b.n, a.n, w1);
+            rough = mix(b.rough, a.rough, w1);
+        }
     }
     var b64 = 0.0;
     if ((E5_SPLIT & 8u) == 0u) {
