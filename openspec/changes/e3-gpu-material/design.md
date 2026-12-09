@@ -3,7 +3,8 @@
 - The table is its own uniform (binding 10), not part of `Globals`: every terrain module reads `Globals`, and the table (up to about 12 kB) is uploaded on a change only.
 - The anchor is on the reference sphere (`R d0`), as GEN-222 defines the cells, so on identical inputs the GPU's cells equal the CPU's; the fragment's offset from it is a tile-local formula without a planet-scale number (CON-11).
 - One rule per node from the CPU (the lead, 2026-12-09): a point-in-polygon test per fragment is not worth it for presentation; a node straddling a region's edge draws one rule.
-- The liquid depth reads the water plan's per-node mark, not the ocean mask (the lead): presentation where they differ.
+- The liquid depth reads the water plan's per-node mark, not the ocean mask (the lead): presentation where they differ. W is the node's own level (a lake's is not the sea's): the frame's distinct levels sit in the table's uniform (256 slots) and a water node's word names its slot; the record has no free lane for a per-node f32.
+- The plan carries the part only when the look turns the function on or the view is one of its two: a default frame's plan, text and uploads are what they were.
 - The oracle is explorer's, written first against an agreed probe API (`probe_breakup_hash`, `probe_breakup_octave`, `probe_breakup`, `probe_material_weights`).
 
 ## Alternatives left out

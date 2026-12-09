@@ -1,11 +1,11 @@
 ## 1. Tests first
 - [x] 1.1 The tier-B oracle (`oracle_material.rs`, explorer), against the probe API; red until the probes exist
-- [ ] 1.2 Tier A: packing, refusal, rule per node, anchor, offset formula, look table
+- [x] 1.2 Tier A: packing, refusal, rule per node, anchor, offset formula, look table
 
 ## 2. Code
-- [ ] 2.1 WGSL: hash, octave, break-up, trapezoid, weights; the probes
-- [ ] 2.2 The plan: table, appearance, rule and water per node, anchor; the uniform; the node record (224 bytes)
-- [ ] 2.3 The lit ground when on; the two views; LOOK-015 (schema 11)
+- [x] 2.1 WGSL: hash, octave, break-up, trapezoid, weights; the probes
+- [x] 2.2 The plan: table, appearance, rule and water per node, anchor; the uniform; the node record (224 bytes)
+- [x] 2.3 The lit ground when on; the two views; LOOK-015 (schema 11)
 - [ ] 2.4 Cost against REND-044 on the reference machine (a window)
 
 ## 3. Close
