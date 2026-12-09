@@ -6,10 +6,10 @@ use std::sync::OnceLock;
 
 pub const SETS: [&str; 5] = ["Rock030", "Gravel026", "Snow006", "Grass004", "Ground037"];
 
-pub struct E5Res {
-    pub albedo: wgpu::TextureView,
-    pub nr: wgpu::TextureView,
-    pub sampler: wgpu::Sampler,
+pub(crate) struct E5Res {
+    pub(crate) albedo: wgpu::TextureView,
+    pub(crate) nr: wgpu::TextureView,
+    pub(crate) sampler: wgpu::Sampler,
 }
 
 /// The method the switch asks for: 1 (M1), 2 (M2) or none.
@@ -145,7 +145,7 @@ fn sampler(device: &wgpu::Device) -> wgpu::Sampler {
 }
 
 /// Load the library once (with the switch on) for this device.
-pub fn init(device: &wgpu::Device, queue: &wgpu::Queue) {
+pub(crate) fn init(device: &wgpu::Device, queue: &wgpu::Queue) {
     if method().is_none() || RES.get().is_some() {
         return;
     }
@@ -194,7 +194,7 @@ pub fn init(device: &wgpu::Device, queue: &wgpu::Queue) {
 }
 
 /// The views for the bind group: the library's, or 1 x 1 dummies when the switch is off.
-pub fn views(device: &wgpu::Device) -> (wgpu::TextureView, wgpu::TextureView, wgpu::Sampler) {
+pub(crate) fn views(device: &wgpu::Device) -> (wgpu::TextureView, wgpu::TextureView, wgpu::Sampler) {
     if let Some(r) = RES.get() {
         return (r.albedo.clone(), r.nr.clone(), r.sampler.clone());
     }
