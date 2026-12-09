@@ -450,6 +450,8 @@ struct Running {
     river_cov: Option<crate::rivers::RiverCoverage>,
     /// The fine-channel atlas's slots (STRM-090) with the readers they were built from: dropped with them when the world changes.
     atlas_slots: Option<crate::atlasplan::RunAtlas>,
+    /// The surface material part's rules per tile (REND-080).
+    material_rules: crate::matplan::MaterialRules,
     /// The nodes of the last lit frame whose river coverage was not built yet (they drew no river).
     river_not_ready: u32,
     /// The scale references in the world (VIEW-050) and whether they are dropped.
@@ -750,6 +752,7 @@ impl App<'_> {
             water_cache: WaterTileCache::with_book(self.world.water_book()),
             river_cov: None,
             atlas_slots: None,
+            material_rules: crate::matplan::MaterialRules::default(),
             river_not_ready: 0,
             scale_refs: Vec::new(),
             scale_refs_on: false,
@@ -1361,6 +1364,13 @@ impl App<'_> {
                     let atlas = st.atlas_slots.get_or_insert_with(|| crate::atlasplan::RunAtlas::new(readers.clone(), None, Some(share)));
                     atlas.plan(&mut plan)?;
                 }
+                // The surface material part (REND-080): when the look turns the function on or the view is one of its two; after the water, whose levels it reads.
+                st.material_rules.attach(
+                    &self.world.definition(),
+                    planet_world_def::BodyId::PLANET,
+                    &st.look.surface_material,
+                    &mut plan,
+                )?;
                 Some(plan)
             } else {
                 None

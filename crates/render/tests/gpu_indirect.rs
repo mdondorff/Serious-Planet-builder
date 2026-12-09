@@ -80,7 +80,7 @@ fn the_indirect_path_draws_the_image_of_the_per_draw_loop() {
                 assert_eq!(
                     indirect.node_record_bytes,
                     p.nodes.len() as u64 * planet_frame::draw::NODE_RECORD_BYTES,
-                    "one 208 B node record per node (192 B and the up vector)"
+                    "one 224 B node record per node (192 B, the up vector and the surface material anchor)"
                 );
                 assert_eq!(indirect.argument_bytes, p.nodes.len() as u64 * 20, "one 20 B record per node");
                 assert!(indirect.encoded_draws >= 1 && indirect.encoded_draws <= indirect.draw_calls, "{indirect:?}");

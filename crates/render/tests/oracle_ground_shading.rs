@@ -35,7 +35,7 @@ use planet_generators::drivers::{
     decode_depth, pack_channel_word, pack_driver_word, tile_drivers_at, unpack_channel_word, DriverParams, DRIVER_TEXELS,
 };
 use planet_render::ground_probe::{
-    probe_blend_normal, probe_detail_octave, probe_endpoint_colour, probe_material_weights, probe_tile_reads, EndpointCase, OctaveCase,
+    probe_blend_normal, probe_detail_octave, probe_endpoint_colour, probe_look_material_weights, probe_tile_reads, EndpointCase, OctaveCase,
 };
 use planet_render::{AdapterPolicy, GpuContext};
 
@@ -88,7 +88,7 @@ fn unit_inputs(next: &mut impl FnMut() -> f64) -> [f32; INPUTS] {
 fn check_weights(ctx: &GpuContext, label: &str, table: &MaterialParams, cases: &[[f32; INPUTS]]) {
     let words = table.to_words();
     let seen = table.as_f32();
-    let got = probe_material_weights(ctx, &words, cases);
+    let got = probe_look_material_weights(ctx, &words, cases);
     let (mut checked, mut worst, mut lit) = (0, 0f64, 0);
     for (case, g) in cases.iter().zip(&got) {
         let inputs: [f64; INPUTS] = case.map(f64::from);
@@ -160,7 +160,7 @@ fn the_material_weights_match_the_twin_on_the_curve_ends_and_where_no_material_i
     check_weights(&ctx, "curve ends", &table, &cases);
     // No material on: a table with every pair equal weighs nothing, anywhere.
     let off = MaterialParams { curves: [[[0.0; 2]; INPUTS]; MATERIALS] };
-    let got = probe_material_weights(&ctx, &off.to_words(), &cases);
+    let got = probe_look_material_weights(&ctx, &off.to_words(), &cases);
     assert!(got.iter().all(|w| w.iter().all(|&v| v == 0.0)), "a table with no interval weighs nothing: every weight is exactly 0");
 }
 

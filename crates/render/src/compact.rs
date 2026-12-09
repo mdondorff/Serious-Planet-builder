@@ -33,7 +33,7 @@ pub fn compact_terrain_shader(cells: u32) -> String {
         .replace("{FILL_MAX_M}", &format!("{:?}", planet_generators::channel_atlas::FILL_MAX_M as f32))
         .replace("{DEPTH_CAP_M}", &format!("{:?}", planet_generators::drivers::DEPTH_MAX_M as f32))
         .replace("{EROSION_MAX_M}", &format!("{:?}", planet_generators::channel_atlas::EROSION_MAX_M as f32));
-    format!("{head}{access}{PREVIEW_STAMPS}{vertex}{tail}")
+    format!("{head}{access}{PREVIEW_STAMPS}{vertex}{tail}{}", crate::material::SURFACE_MATERIAL_WGSL)
 }
 
 /// The slot reader (block binding, header, texels, the biquadratic base) for tiles of `cells`: shared by the vertex stage and the clipmap

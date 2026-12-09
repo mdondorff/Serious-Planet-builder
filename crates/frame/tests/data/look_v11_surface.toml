@@ -1,0 +1,20 @@
+# A hand-written look file, schema version 11 (the version that added the `surface_material` table of LOOK-015, the appearance of the surface
+# materials of WDEF-021 by stable id): comments, key order and spacing never matter.
+# Body 1 turns the shader's material function on, gives rock (id 1) its own albedo and roughness and names id 40, which the Earth table does not hold
+# (kept, read by no material); every material it leaves out takes the fallback.
+schema_version = 11
+kind = "look"
+
+[body.1.surface_material]
+on = true
+fallback = { albedo = [0.2, 0.19, 0.18], roughness = 0.7 }
+
+[[body.1.surface_material.material]]
+id = 40
+albedo = [0.9, 0.1, 0.1]
+roughness = 0.5
+
+[[body.1.surface_material.material]]
+id = 1
+albedo = [0.3, 0.29, 0.28]
+roughness = 0.85

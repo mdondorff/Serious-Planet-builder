@@ -14,7 +14,11 @@ fn the_endpoint_views_are_appended_and_the_indices_of_the_others_do_not_move() {
     for (k, name) in ["material", "normal", "footprint"].iter().enumerate() {
         assert_eq!(ShadeView::parse(name).map(ShadeView::index), Some(11 + k as u32), "the view {name} is appended at {}", 11 + k);
     }
-    assert_eq!(ShadeView::ALL.len(), 14);
+    // The surface material views (REND-080) are appended after them, so the indices above stay.
+    for (k, name) in ["surface-material", "surface-weights"].iter().enumerate() {
+        assert_eq!(ShadeView::parse(name).map(ShadeView::index), Some(14 + k as u32), "the view {name} is appended at {}", 14 + k);
+    }
+    assert_eq!(ShadeView::ALL.len(), 16);
 }
 
 // spec: REND-075, TEST-216

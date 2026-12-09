@@ -58,6 +58,18 @@ fn tile_normal(in: VsOut) -> vec3<f32> {
     return in.normal;
 }
 
+// The reference renderer has no surface material table (REND-080): the lit ground keeps its multiplier and roughness, and the material views are black.
+struct MaterialLit {
+    mul: vec3<f32>,
+    rough: f32,
+};
+fn material_lit(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>, gd: GroundDetail, dm: vec3<f32>, ramp_min: f32) -> MaterialLit {
+    return MaterialLit(dm, gd.rough);
+}
+fn material_view_colour(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>(0.0);
+}
+
 // The reference renderer has no fine-channel atlas: no node has a slot.
 fn atlas_cells(in: VsOut) -> vec4<f32> {
     return vec4<f32>(0.0);

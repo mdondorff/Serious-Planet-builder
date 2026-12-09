@@ -411,10 +411,15 @@ pub enum ShadeView {
     ShadingNormal,
     /// The footprint of a pixel on the ground (REND-075), 1 mm to 1 km on a logarithmic scale, from dark blue to yellow.
     Footprint,
+    /// The dominant surface material of the shader's function (REND-080) as its appearance's albedo (LOOK-015), drawn whether or not the lit plan turns
+    /// the function on; the fallback's where the plan carries no table.
+    SurfaceMaterial,
+    /// The three largest weights of the shader's surface material function (REND-080) as red, green and blue, in the order of their size.
+    SurfaceWeights,
 }
 
 impl ShadeView {
-    pub const ALL: [ShadeView; 14] = [
+    pub const ALL: [ShadeView; 16] = [
         ShadeView::Lit,
         ShadeView::Albedo,
         ShadeView::Lighting,
@@ -429,6 +434,8 @@ impl ShadeView {
         ShadeView::Material,
         ShadeView::ShadingNormal,
         ShadeView::Footprint,
+        ShadeView::SurfaceMaterial,
+        ShadeView::SurfaceWeights,
     ];
 
     pub fn name(self) -> &'static str {
@@ -447,6 +454,8 @@ impl ShadeView {
             ShadeView::Material => "material",
             ShadeView::ShadingNormal => "normal",
             ShadeView::Footprint => "footprint",
+            ShadeView::SurfaceMaterial => "surface-material",
+            ShadeView::SurfaceWeights => "surface-weights",
         }
     }
 
@@ -663,6 +672,9 @@ pub fn terrain_radiance_with_ramp(
         ShadeView::Material | ShadeView::ShadingNormal | ShadeView::Footprint => {
             endpoint_view_colour(view, [0.0; 6], n, 1.0e-3).map(|c| c / pi)
         }
+        // ... and the surface material views no table (REND-080): the shader's zero table gives the fallback (slot 0, a black appearance) the whole weight.
+        ShadeView::SurfaceMaterial => [0.0; 3],
+        ShadeView::SurfaceWeights => [1.0 / pi, 0.0, 0.0],
     }
 }
 

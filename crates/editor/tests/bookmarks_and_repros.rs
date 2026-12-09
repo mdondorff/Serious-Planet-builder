@@ -62,6 +62,7 @@ fn synthetic_terrain_bundle(
         water: None,
         rivers: None,
         channel_atlas: None,
+        surface_material: None,
     };
     TerrainBundle {
         generator_version: 1,

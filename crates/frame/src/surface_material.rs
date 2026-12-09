@@ -1,0 +1,259 @@
+//! The surface material table of a frame's lit plan (REND-080): the body's table (WDEF-021) and each material's appearance (LOOK-015), packed on the CPU
+//! for the shader's uniform, and the per-node surface-type rule word. The renderer uploads the bytes and decides nothing (CON-03).
+
+pub use planet_generators::surface_material::MAX_BREAKUP_RADIUS_M;
+pub use planet_world_def::surface_material::SurfaceMaterialTable;
+use planet_world_def::surface_material::{Entry, DRIVER_CHANNELS, MAX_MATERIALS};
+
+/// The GPU's room for a table: entries (substrates and overlays), responses, materials and surface-type rules (REND-080).
+pub const GPU_ENTRIES: usize = 32;
+pub const GPU_RESPONSES: usize = 128;
+pub const GPU_MATERIALS: usize = MAX_MATERIALS;
+pub const GPU_RULES: usize = 16;
+/// The frame's distinct water levels W the uniform holds (four a vec4): a water node names its level by slot (REND-080).
+pub const GPU_LEVELS: usize = 256;
+/// The bytes of the packed table: a header vec4, a flags vec4 (x: the lit ground uses the weights), the entries, the responses' corners and channel words,
+/// the appearances, the rules' biases (three vec4 a rule for the eleven channels), the rules' scales (sixteen vec4 a rule for sixty-four materials) and the
+/// frame's water levels (sixty-four vec4).
+pub const MATERIAL_TABLE_BYTES: usize =
+    16 * (2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES + GPU_LEVELS / 4);
+/// The first vec4 of the levels in the packed table.
+const LEVELS_VEC4: usize = 2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES;
+/// Bit 31 of a node's material word: the water plan marks the node as carrying water (its liquid depth `max(W - h, 0)` is read, W the level in the slot of
+/// bits 8 to 15, REND-080); bits 0 to 7 the rule word.
+pub const NODE_WATER_BIT: u32 = 1 << 31;
+/// The bits of the rule word and the shift of the level slot in a node's material word.
+pub const NODE_RULE_MASK: u32 = 0xff;
+pub const NODE_LEVEL_SHIFT: u32 = 8;
+
+/// The surface material part of a frame's plan (REND-080): the packed table (with the on flag and the appearances), the body's radius (the break-up's
+/// anchor cells, GEN-222) and each node's word (the rule word, the level slot and the water bit), in the order of the plan's nodes. `None` in the plan draws
+/// what the plan drew before the function existed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurfaceMaterialPart {
+    pub radius_m: f64,
+    pub table: Vec<u8>,
+    pub node_words: Vec<u32>,
+    /// The plan's diagnostic: water nodes past the uniform's [`GPU_LEVELS`] distinct levels, drawn with no liquid (never with another node's level).
+    pub levels_dropped: u32,
+}
+
+impl SurfaceMaterialPart {
+    /// The lines of the part in the frame plan's text (no trailing newline): the radius and the table in hex, the dropped water nodes when there are any, then
+    /// one line per node with a word that is not 0.
+    pub fn to_text(&self) -> String {
+        let hex: String = self.table.iter().map(|b| format!("{b:02x}")).collect();
+        let mut s = format!("smat {:016x} {hex}\n", self.radius_m.to_bits());
+        if self.levels_dropped > 0 {
+            s += &format!("smatd {}\n", self.levels_dropped);
+        }
+        for (i, w) in self.node_words.iter().enumerate().filter(|(_, w)| **w != 0) {
+            s += &format!("smatn {i} {w:08x}\n");
+        }
+        s.pop();
+        s
+    }
+
+    /// Reads the lines [`to_text`](SurfaceMaterialPart::to_text) writes, for a plan of `nodes` nodes.
+    pub fn from_lines(lines: &[Vec<&str>], nodes: usize) -> Result<SurfaceMaterialPart, String> {
+        let mut part: Option<SurfaceMaterialPart> = None;
+        for t in lines {
+            match t.as_slice() {
+                ["smat", radius, hex] => {
+                    if hex.len() != 2 * MATERIAL_TABLE_BYTES {
+                        return Err(format!("smat: {} hex digits, the table has {MATERIAL_TABLE_BYTES} bytes", hex.len()));
+                    }
+                    let table = (0..MATERIAL_TABLE_BYTES)
+                        .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| format!("smat: bad hex: {e}")))
+                        .collect::<Result<Vec<u8>, String>>()?;
+                    let bits = u64::from_str_radix(radius, 16).map_err(|e| format!("smat: bad radius '{radius}': {e}"))?;
+                    part =
+                        Some(SurfaceMaterialPart { radius_m: f64::from_bits(bits), table, node_words: vec![0; nodes], levels_dropped: 0 });
+                }
+                ["smatd", n] => {
+                    let p = part.as_mut().ok_or("an smatd line before the smat line")?;
+                    p.levels_dropped = n.parse().map_err(|e| format!("smatd: bad count '{n}': {e}"))?;
+                }
+                ["smatn", i, w] => {
+                    let p = part.as_mut().ok_or("an smatn line before the smat line")?;
+                    let i: usize = i.parse().map_err(|e| format!("smatn: bad node '{i}': {e}"))?;
+                    let w = u32::from_str_radix(w, 16).map_err(|e| format!("smatn: bad word '{w}': {e}"))?;
+                    *p.node_words.get_mut(i).ok_or(format!("smatn: node {i} of a plan of {nodes}"))? = w;
+                }
+                _ => return Err(format!("cannot parse surface material line '{}'", t.join(" "))),
+            }
+        }
+        part.ok_or_else(|| "no smat line".into())
+    }
+}
+const _: () = assert!(DRIVER_CHANNELS.len() <= 12, "three vec4 of biases a rule hold the driver vector");
+const _: () = assert!(GPU_MATERIALS == 64, "sixteen vec4 of scales a rule hold the materials");
+const _: () =
+    assert!(GPU_RULES < NODE_RULE_MASK as usize && GPU_LEVELS <= 256, "the rule word and the level slot fit their bits of the node word");
+
+/// The table packed for the shader's uniform, with each material's appearance `(albedo rgb, roughness)` in the table's material order and `on` (the lit
+/// ground uses the weights, LOOK-015), and the surface type of each GPU rule slot (in the rules' order). A table beyond the GPU's room is refused naming the
+/// counts.
+pub fn pack_table(table: &SurfaceMaterialTable, appearance: &[[f32; 4]], on: bool) -> Result<(Vec<u8>, Vec<usize>), String> {
+    let entries: Vec<(&Entry, u32)> = table.substrates.iter().map(|e| (e, 0u32)).chain(table.overlays.iter().map(|e| (e, 1u32))).collect();
+    let responses: usize = entries.iter().map(|(e, _)| e.responses.len()).sum();
+    if entries.len() > GPU_ENTRIES || responses > GPU_RESPONSES || table.materials.len() > GPU_MATERIALS || table.rules.len() > GPU_RULES {
+        return Err(format!(
+            "the surface material table has {} entries, {} responses, {} materials and {} rules: the GPU holds {GPU_ENTRIES}, {GPU_RESPONSES}, {GPU_MATERIALS} and {GPU_RULES} (REND-080)",
+            entries.len(),
+            responses,
+            table.materials.len(),
+            table.rules.len()
+        ));
+    }
+    if appearance.len() != table.materials.len() {
+        return Err(format!("{} appearances for {} materials", appearance.len(), table.materials.len()));
+    }
+    let slot = |id: u16| table.materials.iter().position(|(m, _)| *m == id).ok_or(format!("material {id} is not in the table"));
+    let mut words = vec![0u32; MATERIAL_TABLE_BYTES / 4];
+    let put = |words: &mut [u32], vec4: usize, lane: usize, w: u32| words[vec4 * 4 + lane] = w;
+    // An open end as the largest f32 (a comparison with it is the same as with an infinity, and no shader compiler meets an infinity).
+    let f = |x: f64| -> u32 { (if x.is_infinite() { f32::MAX.copysign(x as f32) } else { x as f32 }).to_bits() };
+    put(&mut words, 0, 0, entries.len() as u32);
+    put(&mut words, 0, 1, table.materials.len() as u32);
+    put(&mut words, 0, 2, slot(table.fallback)? as u32);
+    put(&mut words, 0, 3, table.rules.len() as u32);
+    put(&mut words, 1, 0, u32::from(on));
+    let entry0 = 2;
+    let corners0 = entry0 + GPU_ENTRIES;
+    let ck0 = corners0 + GPU_RESPONSES;
+    let appear0 = ck0 + GPU_RESPONSES;
+    let bias0 = appear0 + GPU_MATERIALS;
+    let scale0 = bias0 + 3 * GPU_RULES;
+    let mut r = 0usize;
+    for (k, (e, kind)) in entries.iter().enumerate() {
+        put(&mut words, entry0 + k, 0, slot(e.material)? as u32);
+        put(&mut words, entry0 + k, 1, r as u32);
+        put(&mut words, entry0 + k, 2, e.responses.len() as u32);
+        put(&mut words, entry0 + k, 3, *kind);
+        for resp in &e.responses {
+            for (lane, x) in resp.at.iter().enumerate() {
+                put(&mut words, corners0 + r, lane, f(*x));
+            }
+            put(&mut words, ck0 + r, 0, (resp.channel as f32).to_bits());
+            put(&mut words, ck0 + r, 1, f(resp.breakup));
+            r += 1;
+        }
+    }
+    for (m, a) in appearance.iter().enumerate() {
+        for (lane, x) in a.iter().enumerate() {
+            put(&mut words, appear0 + m, lane, x.to_bits());
+        }
+    }
+    let mut rule_slots = Vec::with_capacity(table.rules.len());
+    for (k, (surface_type, rule)) in table.rules.iter().enumerate() {
+        rule_slots.push(*surface_type);
+        for (ch, b) in &rule.bias {
+            put(&mut words, bias0 + 3 * k + ch / 4, ch % 4, f(*b));
+        }
+        for m in 0..GPU_MATERIALS {
+            put(&mut words, scale0 + 16 * k + m / 4, m % 4, 1.0f32.to_bits());
+        }
+        for (id, s) in &rule.scale {
+            let m = slot(*id)?;
+            put(&mut words, scale0 + 16 * k + m / 4, m % 4, f(*s));
+        }
+    }
+    Ok((words.iter().flat_map(|w| w.to_le_bytes()).collect(), rule_slots))
+}
+
+/// The break-up anchor of a node (REND-080, GEN-222): the cells `floor(32 R d0)` of each axis as i32 and their fractions, `d0` the direction of the node's
+/// origin (planet-fixed, f64), and `rho = R / |origin|`; decided in f64 and rounded once. The shader forms a fragment's cells from them and a tile-local offset
+/// (CON-11). A cell beyond the i32 range saturates (a body beyond GEN-222's range is refused by [`build_part`] and by the renderer's check of the part).
+pub fn material_anchor(origin: [f64; 3], radius_m: f64) -> ([i32; 3], [f32; 3], f32) {
+    let len = libm::sqrt(origin[0] * origin[0] + origin[1] * origin[1] + origin[2] * origin[2]);
+    let q = origin.map(|v| v / len * radius_m * 32.0);
+    (
+        q.map(|v| libm::floor(v).clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32),
+        q.map(|v| (v - libm::floor(v)) as f32),
+        (radius_m / len) as f32,
+    )
+}
+
+/// The precondition of REND-080's weight bound: every ramp of every response at least 1/64 of its larger corner's magnitude wide (`b - a >= max(|a|, |b|) /
+/// 64`, open ends and steps aside). `None` when the table meets it, else the first ramp that does not, named. Not a refusal of the world table (its weights
+/// are then presentation with a larger error); the presets are held to it by a test.
+pub fn ramp_width_refusal(table: &SurfaceMaterialTable) -> Option<String> {
+    for (kind, entries) in [("substrate", &table.substrates), ("overlay", &table.overlays)] {
+        for e in entries.iter() {
+            for (k, r) in e.responses.iter().enumerate() {
+                for (lo, hi) in [(r.at[0], r.at[1]), (r.at[2], r.at[3])] {
+                    if !(lo.is_finite() && hi.is_finite()) || lo == hi {
+                        continue;
+                    }
+                    if hi - lo < lo.abs().max(hi.abs()) / 64.0 {
+                        return Some(format!(
+                            "{kind} of material {}, response {k} (channel {}): the ramp {lo} to {hi} is narrower than 1/64 of its corners",
+                            e.material, r.channel
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The GPU rule word of a surface type (0 none, else the rule's slot + 1): `rule_slots` from [`pack_table`]; a surface type with no rule in the table is none.
+pub fn rule_word(rule_slots: &[usize], surface_type: Option<usize>) -> u32 {
+    surface_type.and_then(|t| rule_slots.iter().position(|s| *s == t)).map_or(0, |k| k as u32 + 1)
+}
+
+/// The frame's part (REND-080) from the body's table, the appearances in the table's order (LOOK-015), the on flag, the body's radius and per plan node the
+/// surface type of the region at its origin (`None` outside every region) and the water level W the water plan gives it (`None` for a node without water).
+/// The distinct levels take the uniform's slots in the order of the nodes; a node past [`GPU_LEVELS`] distinct levels draws no liquid and is counted (the
+/// second value), never drawn with another node's level.
+pub fn build_part(
+    table: &SurfaceMaterialTable,
+    appearance: &[[f32; 4]],
+    on: bool,
+    radius_m: f64,
+    surface_types: &[Option<usize>],
+    levels: &[Option<f32>],
+) -> Result<(SurfaceMaterialPart, usize), String> {
+    if surface_types.len() != levels.len() {
+        return Err(format!("{} surface types for {} water levels", surface_types.len(), levels.len()));
+    }
+    if !(radius_m.is_finite() && radius_m > 0.0 && radius_m <= MAX_BREAKUP_RADIUS_M) {
+        return Err(format!(
+            "the body radius {radius_m} m is not a positive length up to the break-up's range of {MAX_BREAKUP_RADIUS_M} m (GEN-222)"
+        ));
+    }
+    if let Some(w) = levels.iter().flatten().find(|w| !w.is_finite()) {
+        return Err(format!("a water level of {w} m is not a finite height"));
+    }
+    let (mut bytes, rule_slots) = pack_table(table, appearance, on)?;
+    let mut slots: Vec<u32> = Vec::new();
+    let mut dropped = 0usize;
+    let mut node_words = Vec::with_capacity(levels.len());
+    for (t, w) in surface_types.iter().zip(levels) {
+        let mut word = rule_word(&rule_slots, *t);
+        if let Some(w) = w {
+            // -0 and +0 are one level (one slot).
+            let w = *w + 0.0;
+            let k = match slots.iter().position(|b| *b == w.to_bits()) {
+                Some(k) => Some(k),
+                None if slots.len() < GPU_LEVELS => {
+                    slots.push(w.to_bits());
+                    Some(slots.len() - 1)
+                }
+                None => None,
+            };
+            match k {
+                Some(k) => word |= NODE_WATER_BIT | ((k as u32) << NODE_LEVEL_SHIFT),
+                None => dropped += 1,
+            }
+        }
+        node_words.push(word);
+    }
+    for (k, b) in slots.iter().enumerate() {
+        let at = 16 * LEVELS_VEC4 + 4 * k;
+        bytes[at..at + 4].copy_from_slice(&b.to_le_bytes());
+    }
+    Ok((SurfaceMaterialPart { radius_m, table: bytes, node_words, levels_dropped: dropped as u32 }, dropped))
+}

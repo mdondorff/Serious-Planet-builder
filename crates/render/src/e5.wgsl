@@ -3,7 +3,7 @@
 // the CPU twin is crates/app/examples/ground_reqs/e5.rs (the same lattice, hash, planes, weights and blend).
 @group(0) @binding(8) var e5_alb: texture_2d_array<f32>;
 @group(0) @binding(9) var e5_nr: texture_2d_array<f32>;
-@group(0) @binding(10) var e5_smp: sampler;
+@group(0) @binding(11) var e5_smp: sampler;
 
 const E5_METHOD: u32 = E5_METHOD_VALUE;
 const E5_SIZE: f32 = 1024.0;
