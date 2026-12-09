@@ -14,9 +14,8 @@ S-GroundTex-2 closed 2026-12-09 (`docs/archive/S-GroundTex-2/`). S-GroundTex-3 o
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | atlas hygiene | crusader |
-| E3 | GPU material function after E2 | crusader |
-| E5 | library fetch (S3, #1953), methods after D2 (owner) | spikes |
+| E3 | GPU material function: oracles pass; cost window | crusader |
+| E5 | methods after D2 (owner); library fetched (S3) | spikes |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 returns as the integration gate before ground-textures O5. No erosion, lake or halo polish before then. Its entry list:
