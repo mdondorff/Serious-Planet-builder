@@ -77,7 +77,10 @@ pub(crate) fn measure_source(source: String, variant: MeasureVariant) -> String 
                     .replace("E5_ROT_VALUE", rot)
                     .replace("E5_TURN_VALUE", turn)
                     .replace("E5_CELLS_VALUE", cells)
-                    .replace("E5_SPLIT_VALUE", &format!("{}u", std::env::var("PLANET_SPIKE_E5_SPLIT").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) & 63))
+                    .replace(
+                        "E5_SPLIT_VALUE",
+                        &format!("{}u", std::env::var("PLANET_SPIKE_E5_SPLIT").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) & 63),
+                    )
                     .replace("E5_COLOUR_VALUE", if std::env::var("PLANET_SPIKE_E5_COLOUR").as_deref() == Ok("set") { "0u" } else { "1u" }),
             );
             return out;
