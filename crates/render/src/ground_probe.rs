@@ -111,6 +111,68 @@ fn probe_atlas_e4(@builtin(global_invocation_id) id: vec3<u32>) {
     results[id.x * 2u + 1u] = vec4<f32>(tile_channels(f, c), 0.0, 0.0);
 }
 
+// An i32 sent as two exact f32 halves (the high 16 bits signed, the low 16 bits), so no bit pattern of the record is a NaN a load might change.
+fn probe_i32(hi: f32, lo: f32) -> i32 {
+    return (i32(hi) << 16u) | i32(lo);
+}
+
+@compute @workgroup_size(1)
+fn probe_breakup_hash(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a the cells (i, j) as halves, b.x the plane, b.y the salt; the hash comes back as two exact halves
+    let p = w_probes[id.x];
+    let x = breakup_hash(probe_i32(p.a.x, p.a.y), probe_i32(p.a.z, p.a.w), u32(p.b.x), u32(p.b.y));
+    results[id.x * 2u] = vec4<f32>(f32(x >> 16u), f32(x & 0xffffu), 0.0, 0.0);
+    results[id.x * 2u + 1u] = vec4<f32>(0.0);
+}
+
+@compute @workgroup_size(1)
+fn probe_breakup_octave(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a the cells (cu, cv) as halves, b the fractions, the plane and the shift, c.x the salt; back: the value and the octave's cell (exact below 2^24)
+    let p = w_probes[id.x];
+    let o = breakup_octave(probe_i32(p.a.x, p.a.y), probe_i32(p.a.z, p.a.w), p.b.x, p.b.y, u32(p.b.z), u32(p.b.w), u32(p.c.x));
+    results[id.x * 2u] = vec4<f32>(o.x, f32(bitcast<i32>(o.y)), f32(bitcast<i32>(o.z)), 0.0);
+    results[id.x * 2u + 1u] = vec4<f32>(0.0);
+}
+
+@compute @workgroup_size(1)
+fn probe_breakup(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a the direction, b and c.xy the anchor cells as halves, d the offset in cells
+    let p = w_probes[id.x];
+    let c = vec3<i32>(probe_i32(p.b.x, p.b.y), probe_i32(p.b.z, p.b.w), probe_i32(p.c.x, p.c.y));
+    results[id.x * 2u] = vec4<f32>(breakup_from_cells(p.a.xyz, c, p.d.xyz), 0.0, 0.0, 0.0);
+    results[id.x * 2u + 1u] = vec4<f32>(0.0);
+}
+
+@compute @workgroup_size(1)
+fn probe_surface_weights(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a, b and c.xyz the driver vector, d.x the rule word, d.y the chunk of eight weights this invocation writes
+    let p = w_probes[id.x];
+    let v = array<f32, 11>(p.a.x, p.a.y, p.a.z, p.a.w, p.b.x, p.b.y, p.b.z, p.b.w, p.c.x, p.c.y, p.c.z);
+    var w = material_weights_of(v, u32(p.d.x));
+    let k = u32(p.d.y) * 8u;
+    results[id.x * 2u] = vec4<f32>(w[k], w[k + 1u], w[k + 2u], w[k + 3u]);
+    results[id.x * 2u + 1u] = vec4<f32>(w[k + 4u], w[k + 5u], w[k + 6u], w[k + 7u]);
+}
+
+@compute @workgroup_size(1)
+fn probe_material_node(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a.xyz the offset from the node's origin, a.w the fragment's height, b.xyz the fragment's up; the node and its tile reference are the record's own
+    let p = w_probes[id.x];
+    let word = tile_refs[id.x].w;
+    results[id.x * 2u] = vec4<f32>(material_offset(id.x, p.a.xyz), material_breakup(id.x, p.a.xyz, p.b.xyz));
+    results[id.x * 2u + 1u] = vec4<f32>(material_liquid(word, p.a.w), f32(material_rule(word)), 0.0, 0.0);
+}
+
+@compute @workgroup_size(1)
+fn probe_material_shade(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a, b and c.xyz the driver vector, d.x the rule word; back: the mean albedo and roughness, the three largest weights and the dominant slot
+    let p = w_probes[id.x];
+    let v = array<f32, 11>(p.a.x, p.a.y, p.a.z, p.a.w, p.b.x, p.b.y, p.b.z, p.b.w, p.c.x, p.c.y, p.c.z);
+    let ms = material_shade(v, u32(p.d.x));
+    results[id.x * 2u] = vec4<f32>(ms.albedo, ms.rough);
+    results[id.x * 2u + 1u] = vec4<f32>(ms.top, f32(ms.dominant));
+}
+
 @compute @workgroup_size(1)
 fn probe_drivers(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = w_probes[id.x];
@@ -138,6 +200,10 @@ fn run(ctx: &GpuContext, entry: &str, globals: &[u8], block: &[u32], records: &[
 struct Extra {
     refs: Vec<u32>,
     atlas: Option<(Vec<u8>, u32, u32)>,
+    /// The surface material table's uniform (REND-080, `material::pack_table`); zeros when absent.
+    material: Option<Vec<u8>>,
+    /// The node records (`terrain::node_record_bytes`), one per probe record for the probes that read their node; one zero record when absent.
+    nodes: Option<Vec<u8>>,
 }
 
 /// [`run`] with the product module built for tiles of `cells` cells and the extras.
@@ -197,8 +263,13 @@ fn run_with(
                     multisampled: false,
                 },
             ),
+            entry_layout(1, storage(true)),
             entry_layout(8, storage(true)),
             entry_layout(9, storage(false)),
+            entry_layout(
+                10,
+                wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+            ),
         ],
     });
     let bgl1 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -219,7 +290,8 @@ fn run_with(
         layout: Some(&layout),
         module: &module,
         entry_point: Some(entry),
-        compilation_options: Default::default(),
+        // The surface material function is compiled in (REND-080: the product pipelines leave it out unless the plan carries the part).
+        compilation_options: wgpu::PipelineCompilationOptions { constants: &[("SURFACE_MATERIAL", 1.0)], ..Default::default() },
         cache: None,
     });
     let bind = |label, layout: &wgpu::BindGroupLayout, entries: &[wgpu::BindGroupEntry]| {
@@ -242,14 +314,20 @@ fn run_with(
         &atlas_bytes,
     );
     let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
+    let material_bytes = extra.material.clone().unwrap_or_else(|| vec![0u8; crate::material::MATERIAL_TABLE_BYTES]);
+    let material_buffer = init("ground-probe-material", &material_bytes, wgpu::BufferUsages::UNIFORM);
+    let node_bytes = extra.nodes.clone().unwrap_or_else(|| vec![0u8; crate::terrain::NODE_BYTES as usize]);
+    let nodes_buffer = init("ground-probe-nodes", &node_bytes, wgpu::BufferUsages::STORAGE);
     let bind0 = bind(
         "ground-probe-0",
         &bgl0,
         &[
             wgpu::BindGroupEntry { binding: 0, resource: globals_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: nodes_buffer.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&atlas_view) },
             wgpu::BindGroupEntry { binding: 8, resource: probes.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 9, resource: results.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 10, resource: material_buffer.as_entire_binding() },
         ],
     );
     let bind1 = bind("ground-probe-1", &bgl1, &[wgpu::BindGroupEntry { binding: 0, resource: refs_buffer.as_entire_binding() }]);
@@ -271,7 +349,7 @@ fn run_with(
 
 /// Evaluate the terrain shader's `material_weights` at `inputs` (the ten inputs of `look::materials::Input`, as f32) over `table` (the curve table, `MaterialParams::to_words`):
 /// the six weights of each, in the order of the table (rock, sand, grass, soil, scree, wet).
-pub fn probe_material_weights(ctx: &GpuContext, table: &[f32], inputs: &[[f32; WEIGHT_INPUTS]]) -> Vec<[f32; 6]> {
+pub fn probe_look_material_weights(ctx: &GpuContext, table: &[f32], inputs: &[[f32; WEIGHT_INPUTS]]) -> Vec<[f32; 6]> {
     assert_eq!(table.len(), planet_frame::look::materials::MATERIAL_VEC4S * 4, "the curve table is MATERIAL_VEC4S words");
     let mut globals = vec![0u8; GLOBALS_BYTES as usize];
     globals[MATERIALS_OFFSET..MATERIALS_OFFSET + table.len() * 4].copy_from_slice(&bytes_of(table));
@@ -368,7 +446,7 @@ fn probe_atlas_entry(ctx: &GpuContext, entry: &str, texels: &[u8], size: (u32, u
     }
     let block = vec![0u32; (SLOT_TEXEL_OFFSET / 4) as usize];
     let globals = vec![0u8; GLOBALS_BYTES as usize];
-    let extra = Extra { refs, atlas: Some((texels.to_vec(), size.0, size.1)) };
+    let extra = Extra { refs, atlas: Some((texels.to_vec(), size.0, size.1)), ..Extra::default() };
     run_with(ctx, 32, entry, &globals, &block, &records, cases.len(), &extra).into_iter().map(|r| (r[0], [r[1][0], r[1][1]])).collect()
 }
 
@@ -419,4 +497,196 @@ pub fn probe_endpoint_colour(ctx: &GpuContext, cases: &[EndpointCase]) -> Vec<[f
     }
     let globals = vec![0u8; GLOBALS_BYTES as usize];
     run(ctx, "probe_endpoint", &globals, &[0u32; 4], &records, cases.len()).into_iter().map(|r| [r[0][0], r[0][1], r[0][2]]).collect()
+}
+
+/// An i32 as two exact f32 halves (the high 16 bits signed, the low 16 bits): the shader's `probe_i32` puts it back together.
+fn halves(i: i32) -> [f32; 2] {
+    [(i >> 16) as f32, (i & 0xffff) as f32]
+}
+
+/// Evaluate the shader's break-up hash (GEN-222, REND-080) for each `(i, j, plane, salt)`.
+pub fn probe_breakup_hash(ctx: &GpuContext, cases: &[(i32, i32, u32, u32)]) -> Vec<u32> {
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for &(i, j, plane, salt) in cases {
+        records.extend(halves(i));
+        records.extend(halves(j));
+        records.extend([plane as f32, salt as f32]);
+        records.resize(records.len() + RECORD - 6, 0.0);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    run(ctx, "probe_breakup_hash", &globals, &[0u32; 4], &records, cases.len())
+        .into_iter()
+        .map(|r| ((r[0][0] as u32) << 16) | r[0][1] as u32)
+        .collect()
+}
+
+/// One octave of the break-up on one plane (GEN-222): the cells `(cu, cv)` in 1/32 m, their fractions, the plane, the octave's shift and salt.
+#[derive(Clone, Copy, Debug)]
+pub struct BreakupOctaveCase {
+    pub cu: i32,
+    pub cv: i32,
+    pub fu: f32,
+    pub fv: f32,
+    pub plane: u32,
+    pub shift: u32,
+    pub salt: u32,
+}
+
+/// Evaluate the shader's octave of the break-up: its value and the octave's cell `(cu >> shift, cv >> shift)`.
+pub fn probe_breakup_octave(ctx: &GpuContext, cases: &[BreakupOctaveCase]) -> Vec<(f32, [i32; 2])> {
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for c in cases {
+        records.extend(halves(c.cu));
+        records.extend(halves(c.cv));
+        records.extend([c.fu, c.fv, c.plane as f32, c.shift as f32, c.salt as f32]);
+        records.resize(records.len() + RECORD - 9, 0.0);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    run(ctx, "probe_breakup_octave", &globals, &[0u32; 4], &records, cases.len())
+        .into_iter()
+        .map(|r| (r[0][0], [r[0][1] as i32, r[0][2] as i32]))
+        .collect()
+}
+
+/// The break-up at a direction from an anchor's cells (1/32 m) and an offset in cells, which may lie outside `[0, 1)` (GEN-222).
+#[derive(Clone, Copy, Debug)]
+pub struct BreakupCase {
+    pub d: [f32; 3],
+    pub cell: [i32; 3],
+    pub frac: [f32; 3],
+}
+
+/// Evaluate the shader's break-up from cells.
+pub fn probe_breakup(ctx: &GpuContext, cases: &[BreakupCase]) -> Vec<f32> {
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for c in cases {
+        records.extend([c.d[0], c.d[1], c.d[2], 0.0]);
+        records.extend(halves(c.cell[0]));
+        records.extend(halves(c.cell[1]));
+        records.extend(halves(c.cell[2]));
+        records.extend([0.0, 0.0]);
+        records.extend([c.frac[0], c.frac[1], c.frac[2], 0.0]);
+        records.resize(records.len() + RECORD - 16, 0.0);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    run(ctx, "probe_breakup", &globals, &[0u32; 4], &records, cases.len()).into_iter().map(|r| r[0][0]).collect()
+}
+
+/// Evaluate the shader's surface material weights (GEN-221, REND-080) over `table` (packed here, with a neutral appearance) for each driver vector and
+/// surface-type rule (a surface type of WDEF-012, `None` for no region): the weight of every material of the table, in the table's material order. A table
+/// beyond the GPU's room is an `Err` naming it.
+#[allow(clippy::type_complexity)]
+pub fn probe_material_weights(
+    ctx: &GpuContext,
+    table: &planet_frame::surface_material::SurfaceMaterialTable,
+    cases: &[([f32; 11], Option<usize>)],
+) -> Result<Vec<Vec<(u16, f32)>>, String> {
+    let appearance = vec![[0.18f32, 0.18, 0.18, 0.8]; table.materials.len()];
+    let (bytes, rule_slots) = planet_frame::surface_material::pack_table(table, &appearance, false)?;
+    let chunks = table.materials.len().div_ceil(8).max(1);
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * chunks * RECORD);
+    for (v, rule) in cases {
+        for k in 0..chunks {
+            records.extend(v);
+            records.push(0.0);
+            records.extend([planet_frame::surface_material::rule_word(&rule_slots, *rule) as f32, k as f32]);
+            records.resize(records.len() + RECORD - 14, 0.0);
+        }
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    let extra = Extra { material: Some(bytes), ..Extra::default() };
+    let out = run_with(ctx, 32, "probe_surface_weights", &globals, &[0u32; 4], &records, cases.len() * chunks, &extra);
+    Ok(out
+        .chunks(chunks)
+        .map(|c| {
+            let w: Vec<f32> = c.iter().flat_map(|r| r[0].iter().chain(r[1].iter()).copied().collect::<Vec<f32>>()).collect();
+            table.materials.iter().enumerate().map(|(m, (id, _))| (*id, w[m])).collect()
+        })
+        .collect())
+}
+
+/// One fragment of a node for [`probe_material_node`]: its offset `l` from the node's origin (m), its height above the datum and its up direction (as the
+/// fragment forms it).
+#[derive(Clone, Copy, Debug)]
+pub struct MaterialNodeCase {
+    pub l: [f32; 3],
+    pub height: f32,
+    pub up: [f32; 3],
+}
+
+/// What the shader makes of a node's record and word at one fragment (REND-080): the break-up's offset in cells from the anchor's fraction, the break-up,
+/// the liquid depth and the rule word.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialNodeOut {
+    pub offset: [f32; 3],
+    pub breakup: f32,
+    pub liquid: f32,
+    pub rule: u32,
+}
+
+/// Evaluate the shader's `material_offset`, `material_breakup`, `material_liquid` and `material_rule` on the real node records and words of `plan` (its
+/// surface material part; one case per node, in the plan's order), as the draw uploads them.
+pub fn probe_material_node(
+    ctx: &GpuContext,
+    plan: &planet_frame::TerrainPlan,
+    cases: &[MaterialNodeCase],
+) -> Result<Vec<MaterialNodeOut>, String> {
+    let part = plan.surface_material.as_ref().ok_or("the plan has no surface material part")?;
+    if cases.len() != plan.nodes.len() || part.node_words.len() != plan.nodes.len() {
+        return Err(format!("{} cases and {} node words for {} nodes", cases.len(), part.node_words.len(), plan.nodes.len()));
+    }
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for c in cases {
+        records.extend([c.l[0], c.l[1], c.l[2], c.height, c.up[0], c.up[1], c.up[2], 0.0]);
+        records.resize(records.len() + RECORD - 8, 0.0);
+    }
+    let refs: Vec<u32> = part.node_words.iter().flat_map(|w| [0, 0, 0, *w]).collect();
+    let extra =
+        Extra { refs, material: Some(part.table.clone()), nodes: Some(crate::terrain::node_record_bytes(plan)), ..Extra::default() };
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    let out = run_with(ctx, 32, "probe_material_node", &globals, &[0u32; 4], &records, cases.len(), &extra);
+    Ok(out
+        .iter()
+        .map(|r| MaterialNodeOut { offset: [r[0][0], r[0][1], r[0][2]], breakup: r[0][3], liquid: r[1][0], rule: r[1][1] as u32 })
+        .collect())
+}
+
+/// What the shader's `material_shade` gives for one driver vector (REND-080): the weights' mean albedo and roughness, the three largest weights in the order
+/// of their size and the dominant material's slot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialShadeOut {
+    pub albedo: [f32; 3],
+    pub rough: f32,
+    pub top: [f32; 3],
+    pub dominant: u32,
+}
+
+/// Evaluate the shader's `material_shade` over `table` with the appearances `appearance` (the table's material order) for each driver vector and rule
+/// (a surface type of WDEF-012, `None` for no region).
+pub fn probe_material_shade(
+    ctx: &GpuContext,
+    table: &planet_frame::surface_material::SurfaceMaterialTable,
+    appearance: &[[f32; 4]],
+    cases: &[([f32; 11], Option<usize>)],
+) -> Result<Vec<MaterialShadeOut>, String> {
+    let (bytes, rule_slots) = planet_frame::surface_material::pack_table(table, appearance, true)?;
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for (v, rule) in cases {
+        records.extend(v);
+        records.push(0.0);
+        records.push(planet_frame::surface_material::rule_word(&rule_slots, *rule) as f32);
+        records.resize(records.len() + RECORD - 13, 0.0);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    let extra = Extra { material: Some(bytes), ..Extra::default() };
+    let out = run_with(ctx, 32, "probe_material_shade", &globals, &[0u32; 4], &records, cases.len(), &extra);
+    Ok(out
+        .iter()
+        .map(|r| MaterialShadeOut {
+            albedo: [r[0][0], r[0][1], r[0][2]],
+            rough: r[0][3],
+            top: [r[1][0], r[1][1], r[1][2]],
+            dominant: r[1][3] as u32,
+        })
+        .collect())
 }

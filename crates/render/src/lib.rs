@@ -15,6 +15,7 @@ pub mod graph;
 pub mod ground_probe;
 pub mod lit;
 pub mod march;
+pub mod material;
 #[cfg(feature = "reference-renderer")]
 pub mod reference;
 pub(crate) mod refs;

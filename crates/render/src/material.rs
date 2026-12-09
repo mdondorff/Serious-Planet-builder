@@ -1,0 +1,270 @@
+//! The surface material function in the shader (REND-080): the break-up of GEN-222 on world cells and the weights of GEN-221 over a body's table,
+//! as presentation data (ADR 0138 points 10, 11 and 14). The plan packs the table (`planet_frame::surface_material::pack_table`) into a uniform of its
+//! own (group 0, binding 10); the CPU function (`planet_generators::surface_material`) is the authority, and the compute-entry oracle (`oracle_material`)
+//! compares the two.
+
+pub use planet_frame::surface_material::{
+    GPU_ENTRIES, GPU_LEVELS, GPU_MATERIALS, GPU_RESPONSES, GPU_RULES, MATERIAL_TABLE_BYTES, NODE_LEVEL_SHIFT, NODE_RULE_MASK,
+};
+
+// The WGSL arrays below hold the frame's room: a change of one is a change of the other.
+const _: () = assert!(
+    GPU_ENTRIES == 32 && GPU_RESPONSES == 128 && GPU_MATERIALS == 64 && GPU_RULES == 16 && GPU_LEVELS == 256,
+    "the WGSL table's arrays"
+);
+const _: () = assert!(NODE_RULE_MASK == 0xff && NODE_LEVEL_SHIFT == 8, "the WGSL node word's fields");
+
+/// The WGSL of the function: the table's uniform and the functions, appended to the product terrain module.
+pub(crate) const SURFACE_MATERIAL_WGSL: &str = r#"
+// The surface material function (REND-080, GEN-221, GEN-222). Group 0 binding 10: the body's table (packed by `planet_frame::surface_material::pack_table`): head x the entries,
+// y the materials, z the fallback's slot, w the rules; flags x 1 when the lit ground uses the weights; an entry x its material's slot, y its first response, z its responses, w 0 for a substrate and 1 for an
+// overlay; a response's corners `(a, b, c, d)` (open ends as the largest f32) and `(channel, break-up amplitude, -, -)`; per material slot its appearance
+// `(albedo rgb, roughness)`; per rule three vec4 of channel biases and sixteen of material scales (1 where the rule names none); the frame's water levels W,
+// four a vec4, by the slot in bits 8 to 15 of a water node's word (lane w of its tile reference: bits 0 to 7 the rule word, bit 31 water).
+struct MaterialTable {
+    head: vec4<u32>,
+    flags: vec4<u32>,
+    entries: array<vec4<u32>, 32>,
+    corners: array<vec4<f32>, 128>,
+    ck: array<vec4<f32>, 128>,
+    appearance: array<vec4<f32>, 64>,
+    bias: array<vec4<f32>, 48>,
+    scale: array<vec4<f32>, 256>,
+    levels: array<vec4<f32>, 64>,
+};
+@group(0) @binding(10) var<uniform> mtab: MaterialTable;
+// The function is compiled into the material pipelines only (REND-080): the product pipelines keep this false, so a frame without the plan's part runs no
+// line of it (the backend drops the code behind the constant, and with it the registers it would hold).
+override SURFACE_MATERIAL: bool = false;
+
+// The break-up's 32-bit integer hash (GEN-222): the CPU's `breakup_hash` on the same cells, bit for bit.
+fn breakup_hash(i: i32, j: i32, plane: u32, salt: u32) -> u32 {
+    var x = (bitcast<u32>(i) * 0x8da6b343u) ^ (bitcast<u32>(j) * 0xd8163841u) ^ ((16u * plane + salt) * 0xcb1ab31fu);
+    x = x ^ (x >> 16u);
+    x = x * 0x7feb352du;
+    x = x ^ (x >> 15u);
+    x = x * 0x846ca68bu;
+    x = x ^ (x >> 16u);
+    return x;
+}
+
+// One octave of the break-up on one plane (GEN-222): the octave's cell `(cu >> shift, cv >> shift)` (arithmetic shifts, floor) and the bilinear blend of its
+// corners' hashes / 2^32 (an exact `ldexp`, no planet-scale literal: CON-11's scan) with the weights `3t^2 - 2t^3`. Returns the value in x and the cell's two integers, as bits, in y and z.
+fn breakup_octave(cu: i32, cv: i32, fu: f32, fv: f32, plane: u32, shift: u32, salt: u32) -> vec3<f32> {
+    let i = cu >> shift;
+    let j = cv >> shift;
+    let scale = f32(1u << shift);
+    let tu = (f32(cu - (i << shift)) + fu) / scale;
+    let tv = (f32(cv - (j << shift)) + fv) / scale;
+    let su = tu * tu * (3.0 - 2.0 * tu);
+    let sv = tv * tv * (3.0 - 2.0 * tv);
+    let v00 = ldexp(f32(breakup_hash(i, j, plane, salt)), -32);
+    let v10 = ldexp(f32(breakup_hash(i + 1, j, plane, salt)), -32);
+    let v01 = ldexp(f32(breakup_hash(i, j + 1, plane, salt)), -32);
+    let v11 = ldexp(f32(breakup_hash(i + 1, j + 1, plane, salt)), -32);
+    let a = v00 + (v10 - v00) * su;
+    let b = v01 + (v11 - v01) * su;
+    return vec3<f32>(a + (b - a) * sv, bitcast<f32>(i), bitcast<f32>(j));
+}
+
+// The break-up from an anchor's cells `c` (1/32 m, integer) and an offset `f` in cells (GEN-222): the offset's whole part moves into the cell first, the three
+// planes (x over (y, z), y over (z, x), z over (x, y)) are blended by `max(|d_a| - 1/2, 0)^2` normalised, two octaves (shift 10, salt 4, 0.65; shift 8, salt 5, 0.35).
+fn breakup_from_cells(d: vec3<f32>, c0: vec3<i32>, f0: vec3<f32>) -> f32 {
+    let k = floor(f0);
+    let c = c0 + vec3<i32>(k);
+    let f = f0 - k;
+    let r = max(abs(d) - vec3<f32>(0.5), vec3<f32>(0.0));
+    let w = r * r;
+    let sum = w.x + w.y + w.z;
+    var b = 0.0;
+    if (w.x > 0.0) {
+        b = b + w.x / sum * (0.65 * breakup_octave(c.y, c.z, f.y, f.z, 0u, 10u, 4u).x + 0.35 * breakup_octave(c.y, c.z, f.y, f.z, 0u, 8u, 5u).x);
+    }
+    if (w.y > 0.0) {
+        b = b + w.y / sum * (0.65 * breakup_octave(c.z, c.x, f.z, f.x, 1u, 10u, 4u).x + 0.35 * breakup_octave(c.z, c.x, f.z, f.x, 1u, 8u, 5u).x);
+    }
+    if (w.z > 0.0) {
+        b = b + w.z / sum * (0.65 * breakup_octave(c.x, c.y, f.x, f.y, 2u, 10u, 4u).x + 0.35 * breakup_octave(c.x, c.y, f.x, f.y, 2u, 8u, 5u).x);
+    }
+    return b;
+}
+
+// A trapezoid's value (GEN-221): 1 on `[b, c]`, rising on `(a, b)`, falling on `(c, d)`, 0 outside `(a, d)`.
+fn material_trapezoid(at: vec4<f32>, x: f32) -> f32 {
+    if (at.y <= x && x <= at.z) {
+        return 1.0;
+    }
+    if (at.x < x && x < at.y) {
+        return (x - at.x) / (at.y - at.x);
+    }
+    if (at.z < x && x < at.w) {
+        return (at.w - x) / (at.w - at.z);
+    }
+    return 0.0;
+}
+
+// The bias the rule `rule` (0 none, else its slot + 1) adds to channel `ch`, and the scale it gives material slot `m`.
+fn material_bias(rule: u32, ch: u32) -> f32 {
+    if (rule == 0u) {
+        return 0.0;
+    }
+    return mtab.bias[(rule - 1u) * 3u + ch / 4u][ch % 4u];
+}
+fn material_scale(rule: u32, m: u32) -> f32 {
+    if (rule == 0u) {
+        return 1.0;
+    }
+    return mtab.scale[(rule - 1u) * 16u + m / 4u][m % 4u];
+}
+
+// An entry's scale times the product of its responses at `channel + bias + k (breakup - 0.5)` (GEN-221).
+fn material_product(e: u32, v: array<f32, 11>, rule: u32) -> f32 {
+    let entry = mtab.entries[e];
+    // A copy to index at run time (a value array is indexed by constants only on some targets).
+    var vv = v;
+    var p = material_scale(rule, entry.x);
+    for (var r = entry.y; r < entry.y + entry.z; r = r + 1u) {
+        let ch = u32(mtab.ck[r].x);
+        let x = vv[ch] + material_bias(rule, ch) + mtab.ck[r].y * (vv[10] - 0.5);
+        p = p * material_trapezoid(mtab.corners[r], x);
+    }
+    return p;
+}
+
+// The weights of the table's materials by slot (GEN-221): a substrate's share `s / max(S, 1)`, the fallback's `max(0, 1 - S)`, both times what the overlays leave;
+// an overlay's weight its coverage (clamped to [0, 1]) times what the overlays above it leave, from the topmost down.
+fn material_weights_of(v: array<f32, 11>, rule: u32) -> array<f32, 64> {
+    var w: array<f32, 64>;
+    let n = mtab.head.x;
+    var s = 0.0;
+    var left = 1.0;
+    for (var e = 0u; e < n; e = e + 1u) {
+        if (mtab.entries[e].w == 0u) {
+            s = s + material_product(e, v, rule);
+        }
+    }
+    for (var e = n; e > 0u; e = e - 1u) {
+        if (mtab.entries[e - 1u].w == 1u) {
+            let c = clamp(material_product(e - 1u, v, rule), 0.0, 1.0);
+            w[mtab.entries[e - 1u].x] = w[mtab.entries[e - 1u].x] + c * left;
+            left = left * (1.0 - c);
+        }
+    }
+    let denom = max(s, 1.0);
+    for (var e = 0u; e < n; e = e + 1u) {
+        if (mtab.entries[e].w == 0u) {
+            w[mtab.entries[e].x] = w[mtab.entries[e].x] + left * material_product(e, v, rule) / denom;
+        }
+    }
+    w[mtab.head.z] = w[mtab.head.z] + left * max(1.0 - s, 0.0);
+    return w;
+}
+
+// The fragment's offset from its node's break-up anchor in cells of 1/32 m, `32 R (u - u0)` with `u = normalize(up0 + l k)` (REND-080), formed without a
+// planet-scale number (CON-11): `R (u - u0) = up0 R (1/|v| - 1) + l rho / |v|`, `R delta = 2 rho (l . up0) + rho k |l|^2`, `R (1/|v| - 1) = -R delta / (s (1 + s))`.
+fn material_offset(node_index: u32, l: vec3<f32>) -> vec3<f32> {
+    let up0 = nodes[node_index].up.xyz;
+    let k = nodes[node_index].up.w;
+    let rho = nodes[node_index].mat.w;
+    let lu = dot(l, up0);
+    let ll = dot(l, l);
+    let s = sqrt(1.0 + 2.0 * k * lu + k * k * ll);
+    let r_delta = 2.0 * rho * lu + rho * k * ll;
+    let r_shift = up0 * (-r_delta / (s * (1.0 + s))) + l * (rho / s);
+    return nodes[node_index].mat.xyz + 32.0 * r_shift;
+}
+
+// The break-up at a fragment (GEN-222) from its node's anchor cells (the fourth lanes of phase[6..8]) and offset; `up` the fragment's direction.
+fn material_breakup(node_index: u32, l: vec3<f32>, up: vec3<f32>) -> f32 {
+    let c = vec3<i32>(bitcast<i32>(nodes[node_index].phase[6].w), bitcast<i32>(nodes[node_index].phase[7].w), bitcast<i32>(nodes[node_index].phase[8].w));
+    return breakup_from_cells(up, c, material_offset(node_index, l));
+}
+
+// A node's material word (lane w of its tile reference): its rule word (bits 0 to 7), and over ground at `height` the liquid depth `max(W - h, 0)` with W the
+// level in the slot of bits 8 to 15 when the water bit (31) is set, else 0 (REND-080).
+fn material_rule(word: u32) -> u32 {
+    return word & 0xffu;
+}
+fn material_liquid(word: u32, height: f32) -> f32 {
+    let wet = (word & 0x80000000u) != 0u;
+    let slot = (word >> 8u) & 0xffu;
+    return select(0.0, max(mtab.levels[slot >> 2u][slot & 3u] - height, 0.0), wet);
+}
+
+// The driver vector of a fragment (WDEF-021's channels, REND-080): the slope from the morph-blended normal (never the detail's), the height above the water
+// level, the liquid depth on a node the water plan marks, the climate, the drivers, the channels and the break-up.
+fn material_drivers(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> array<f32, 11> {
+    let n = normalize(tile_normal(in));
+    let h = in.height - g.extra.x;
+    let liquid = material_liquid(tile_refs[in.node_index].w, in.height);
+    return array<f32, 11>(dot(n, up), h, liquid, climate.x, climate.y, drv.x, drv.y, drv.z, chn.x, chn.y, material_breakup(in.node_index, in.local, up));
+}
+
+// The weights' mean of the materials' appearance (LOOK-015), the dominant material (the largest weight, the lower slot on a tie: the table's materials are by
+// id) and the three largest weights in the order of their size.
+struct MaterialShade {
+    albedo: vec3<f32>,
+    rough: f32,
+    dominant: u32,
+    top: vec3<f32>,
+};
+fn material_shade(v: array<f32, 11>, rule: u32) -> MaterialShade {
+    var w = material_weights_of(v, rule);
+    var out: MaterialShade;
+    out.albedo = vec3<f32>(0.0);
+    out.rough = 0.0;
+    out.dominant = 0u;
+    out.top = vec3<f32>(0.0);
+    var best = -1.0;
+    for (var m = 0u; m < mtab.head.y; m = m + 1u) {
+        let a = mtab.appearance[m];
+        out.albedo = out.albedo + w[m] * a.xyz;
+        out.rough = out.rough + w[m] * a.w;
+        if (w[m] > best) {
+            best = w[m];
+            out.dominant = m;
+        }
+        if (w[m] > out.top.x) {
+            out.top = vec3<f32>(w[m], out.top.x, out.top.y);
+        } else if (w[m] > out.top.y) {
+            out.top = vec3<f32>(out.top.x, w[m], out.top.y);
+        } else if (w[m] > out.top.z) {
+            out.top.z = w[m];
+        }
+    }
+    return out;
+}
+
+// The lit ground with the function on (REND-080): the albedo multiplier `dm` becomes the detail's `mul` times the materials' albedo over the climate albedo the
+// lighting carries, and the roughness the materials'. Off (the table's flag, or a view other than the lit and the albedo view) both come back unchanged, so the
+// frame is bit for bit what it was.
+struct MaterialLit {
+    mul: vec3<f32>,
+    rough: f32,
+};
+fn material_lit(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>, gd: GroundDetail, dm: vec3<f32>, ramp_min: f32) -> MaterialLit {
+    if (!SURFACE_MATERIAL) {
+        return MaterialLit(dm, gd.rough);
+    }
+    if (mtab.flags.x == 0u || g.mode.x > 1u) {
+        return MaterialLit(dm, gd.rough);
+    }
+    let ms = material_shade(material_drivers(in, up, climate, drv, chn), material_rule(tile_refs[in.node_index].w));
+    let cs = clamp(dot(normalize(gd.normal), up), 0.0, 1.0);
+    let base = max(albedo_of(g.albedo, climate.x, climate.y, cs, in.height - g.extra.x, ramp_min), vec3<f32>(0.01));
+    return MaterialLit(gd.mul * ms.albedo / base, ms.rough);
+}
+
+// The two views of the function (REND-080), drawn whether or not the lit plan turns it on: 14 the dominant material's albedo, 15 the three largest weights as
+// red, green and blue.
+fn material_view_colour(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> vec3<f32> {
+    if (!SURFACE_MATERIAL) {
+        return vec3<f32>(0.0);
+    }
+    let ms = material_shade(material_drivers(in, up, climate, drv, chn), material_rule(tile_refs[in.node_index].w));
+    if (g.mode.x == 14u) {
+        return mtab.appearance[ms.dominant].xyz;
+    }
+    return ms.top;
+}
+"#;

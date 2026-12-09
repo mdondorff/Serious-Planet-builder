@@ -64,6 +64,8 @@ pub(crate) struct LitSetup {
     pub(crate) atlas_builds_per_frame: Option<usize>,
     /// What the last plan's atlas did.
     pub(crate) last_atlas: Option<crate::atlasplan::AtlasFrame>,
+    /// The surface material part's rules per tile (REND-080): a plan carries the part when the look turns the function on or its view is one of the two.
+    pub(crate) material: crate::matplan::MaterialRules,
 }
 
 /// The river plans of a run (REND-062): the CPU time of each, the nodes they carried and dropped, the reader's cache.
@@ -122,6 +124,7 @@ impl LitSetup {
             atlas: None,
             atlas_builds_per_frame: None,
             last_atlas: None,
+            material: crate::matplan::MaterialRules::default(),
         })
     }
 
@@ -266,7 +269,13 @@ impl LitSetup {
             let atlas = self.atlas.get_or_insert_with(|| crate::atlasplan::RunAtlas::new(readers.clone(), builds, None));
             self.last_atlas = Some(atlas.plan(&mut plan)?);
         }
+        self.attach_material(world, &mut plan)?;
         Ok(plan)
+    }
+
+    /// The surface material part of `plan` for its look and view (REND-080); a caller that changes the view after [`LitSetup::plan`] calls it again.
+    pub(crate) fn attach_material(&mut self, world: &WorldTerrain, plan: &mut TerrainPlan) -> Result<(), String> {
+        self.material.attach(&world.definition(), planet_world_def::BodyId::PLANET, &self.look.surface_material, plan)
     }
 }
 

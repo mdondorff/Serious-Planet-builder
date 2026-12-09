@@ -261,4 +261,7 @@ const STREAMER_DIGESTS: [u64; 3] = [15300534013828900970, 689671829587726302, 10
 // not streamed in. The three scripts run with `node_records_in_cap` off, so the node count does not enter the upload allowance; the counters
 // of the log (resident, completed, cancelled, dispatched, uploads, forgets, pending) are the ones they were in all three scripts, checked
 // against the run of the commit before.
-const LOOP_DIGESTS: [u64; 3] = [10745694339025068552, 6922536190839580767, 12789508043266771936];
+// Re-pinned by e3-gpu-material (REND-080, REND-027): the node record grew from 208 B to 224 B (the break-up anchor), so `node_bytes` moved in
+// all three scripts; with the record set back to 208 B the digests were the ones before (10745694339025068552, 6922536190839580767,
+// 12789508043266771936), so nothing else moved.
+const LOOP_DIGESTS: [u64; 3] = [3943064752396179900, 14166199908281797148, 12849042001397264960];

@@ -643,6 +643,7 @@ mod tests {
             water: None,
             rivers: None,
             channel_atlas: None,
+            surface_material: None,
         }
     }
 

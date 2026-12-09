@@ -71,7 +71,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 /// Schema version this build writes and reads without migration.
-pub const SCHEMA_VERSION: u32 = 10;
+pub const SCHEMA_VERSION: u32 = 11;
 
 const VERSION_KEY: &str = "schema_version";
 const KIND_KEY: &str = "kind";
@@ -141,6 +141,8 @@ pub struct LookParams {
     pub water: WaterLook,
     /// The ground detail and the material curves the window can show beside its defaults (schema version 5, LOOK-011).
     pub ground: GroundLook,
+    /// The surface materials' appearance and the shader function's switch (schema version 11, LOOK-015).
+    pub surface_material: SurfaceMaterialLook,
 }
 
 /// The largest patch shift of the slope cosine (REND-055).
@@ -180,6 +182,92 @@ impl GroundLook {
             value,
             why,
         })
+    }
+}
+
+/// At most this many materials' appearances in a look's surface material table (WDEF-021's cap of materials).
+pub const SURFACE_APPEARANCES: usize = planet_world_def::surface_material::MAX_MATERIALS;
+/// The roughness range of an appearance (LOOK-015).
+pub const APPEARANCE_ROUGHNESS: (f64, f64) = (0.02, 1.0);
+
+/// The appearance of the surface materials (LOOK-015): whether the lit plan turns the shader's material function on (REND-080), the fallback appearance, and
+/// per material id an appearance `(albedo r, g, b, roughness)`, in id order (the first `count` of `entries`). Look data keyed by the stable id, never by position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceMaterialLook {
+    pub on: bool,
+    pub fallback: [f64; 4],
+    pub count: usize,
+    pub entries: [(u16, [f64; 4]); SURFACE_APPEARANCES],
+}
+
+impl Default for SurfaceMaterialLook {
+    /// Off, the fallback of albedo 0.18 and roughness 0.8, and the Earth preset's materials (WDEF-021) from today's ground look: the ground detail's tone
+    /// for rock, sand, grass, soil, scree and wet ground, LOOK-001's beach, seabed and snow albedo for shore, seabed and snow; the roughness LOOK-010's where
+    /// the look has one, else 0.8.
+    fn default() -> Self {
+        let a = AlbedoParams::EARTH;
+        let r = super::materials::GlossParams::EARTH.roughness;
+        let e = |rgb: [f64; 3], rough: f64| [rgb[0], rgb[1], rgb[2], rough];
+        let earth: [(u16, [f64; 4]); 9] = [
+            (1, e([0.285, 0.275, 0.265], r[0])),
+            (2, e([0.33, 0.31, 0.29], r[4])),
+            (3, e([0.12, 0.08, 0.05], r[3])),
+            (4, e([0.10, 0.20, 0.045], r[2])),
+            (5, e([0.58, 0.50, 0.36], r[1])),
+            (6, e(a.beach, 0.8)),
+            (7, e(a.seabed, 0.8)),
+            (8, e([0.07, 0.06, 0.05], r[5])),
+            (9, e(a.snow, 0.8)),
+        ];
+        let mut entries = [(0u16, [0.0; 4]); SURFACE_APPEARANCES];
+        entries[..earth.len()].copy_from_slice(&earth);
+        Self { on: false, fallback: [0.18, 0.18, 0.18, 0.8], count: earth.len(), entries }
+    }
+}
+
+impl SurfaceMaterialLook {
+    /// The listed appearances, in id order.
+    pub fn listed(&self) -> &[(u16, [f64; 4])] {
+        &self.entries[..self.count]
+    }
+
+    /// The appearance of each material of a body's table, in the table's material order: its entry, or the fallback (LOOK-015), rounded once to f32.
+    pub fn appearance_for(&self, table: &planet_world_def::surface_material::SurfaceMaterialTable) -> Vec<[f32; 4]> {
+        table
+            .materials
+            .iter()
+            .map(|(id, _)| self.listed().iter().find(|(m, _)| m == id).map_or(self.fallback, |(_, a)| *a).map(|v| v as f32))
+            .collect()
+    }
+
+    /// An albedo is three numbers from 0 to 1 and a roughness from 0.02 to 1; an id from 1 to 65,535, listed once; a violation names the key under
+    /// `surface_material`.
+    pub fn validate(&self) -> Result<(), ParamError> {
+        let check = |key: &'static str, a: [f64; 4]| -> Result<(), ParamError> {
+            for v in &a[..3] {
+                if !(0.0..=1.0).contains(v) {
+                    return Err(bad(key, *v, "an albedo is from 0 to 1"));
+                }
+            }
+            if !(APPEARANCE_ROUGHNESS.0..=APPEARANCE_ROUGHNESS.1).contains(&a[3]) {
+                return Err(bad(key, a[3], "a roughness is from 0.02 to 1"));
+            }
+            Ok(())
+        };
+        check("surface_material.fallback", self.fallback)?;
+        if self.count > SURFACE_APPEARANCES {
+            return Err(bad("surface_material.material", self.count as f64, "at most 64 materials"));
+        }
+        for (k, (id, a)) in self.listed().iter().enumerate() {
+            if *id == 0 {
+                return Err(bad("surface_material.material.id", 0.0, "an id is from 1 to 65,535"));
+            }
+            if self.listed()[..k].iter().any(|(m, _)| m == id) {
+                return Err(bad("surface_material.material.id", f64::from(*id), "an id is listed once"));
+            }
+            check("surface_material.material", *a)?;
+        }
+        Ok(())
     }
 }
 
@@ -232,6 +320,7 @@ impl Default for LookParams {
             atmosphere: AtmosphereParams::EARTH,
             water: WaterLook::EARTH,
             ground: GroundLook::default(),
+            surface_material: SurfaceMaterialLook::default(),
         }
     }
 }
@@ -259,6 +348,7 @@ impl LookParams {
         self.atmosphere.validate().map_err(|(key, value, why)| ParamError { key, value, why })?;
         self.water.validate().map_err(|(key, value, why)| ParamError { key: leak_key(&key), value, why })?;
         self.ground.validate()?;
+        self.surface_material.validate()?;
         // One unit of radiance written at the highest exposure must stay a normal f16, or the scene target loses it and the
         // adaptation can no longer see light (the histogram counts only pixels above zero).
         let written = self.units.solar_illuminance_lux / (1.2 * libm::exp2(self.exposure.max_ev100));
@@ -474,6 +564,11 @@ fn v9_to_v10(_: &mut toml::Table) -> Result<(), String> {
     Ok(())
 }
 
+/// Version 10 to 11 adds the optional `surface_material` table (LOOK-015): no existing key moves, and a file without it keeps the function off.
+fn v10_to_v11(_: &mut toml::Table) -> Result<(), String> {
+    Ok(())
+}
+
 /// Migrations from every older version to the current one.
 pub const MIGRATIONS: &[Migration] = &[
     Migration { from: 1, apply: v1_to_v2 },
@@ -485,6 +580,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { from: 7, apply: v7_to_v8 },
     Migration { from: 8, apply: v8_to_v9 },
     Migration { from: 9, apply: v9_to_v10 },
+    Migration { from: 10, apply: v10_to_v11 },
 ];
 
 /// The look of every body that has an entry. A body without an entry has the Earth default.
@@ -604,6 +700,7 @@ fn read_body(path: &str, mut t: toml::Table) -> Result<LookParams, LookError> {
     let atmosphere = section("atmosphere")?;
     let water = section("water")?;
     let ground = section("ground")?;
+    let surface = section("surface_material")?;
     if let Some(key) = t.keys().next() {
         return Err(LookError::UnknownKey { key: format!("{path}.{key}") });
     }
@@ -731,8 +828,88 @@ fn read_body(path: &str, mut t: toml::Table) -> Result<LookParams, LookError> {
         }
         no_more(&k, &s)?;
     }
+    if let Some(mut s) = surface {
+        p.surface_material = read_surface_material(&format!("{path}.surface_material"), &mut s)?;
+    }
     p.validate().map_err(|e| LookError::BadValue { key: format!("{path}.{}", e.key), value: e.value, why: e.why })?;
     Ok(p)
+}
+
+/// The `surface_material` table (LOOK-015): `on`, `fallback = { albedo, roughness }` and `[[...material]]` with `id`, `albedo` and `roughness`; a file that
+/// lists no material keeps the Earth defaults; a `material` key (also an empty one) replaces them.
+fn read_surface_material(k: &str, s: &mut toml::Table) -> Result<SurfaceMaterialLook, LookError> {
+    // A file that lists no material keeps the Earth defaults (LOOK-015); a `material` key replaces them.
+    let mut out = SurfaceMaterialLook::default();
+    match s.remove("on") {
+        None => {}
+        Some(toml::Value::Boolean(b)) => out.on = b,
+        Some(other) => return Err(LookError::WrongType { key: format!("{k}.on"), expected: "true or false", found: other.type_str() }),
+    }
+    let appearance = |key: &str, mut t: toml::Table, a: &mut [f64; 4]| -> Result<(), LookError> {
+        let mut rgb = [a[0], a[1], a[2]];
+        take_array(key, &mut t, "albedo", &mut rgb)?;
+        take_f64(key, &mut t, "roughness", &mut a[3])?;
+        a[..3].copy_from_slice(&rgb);
+        no_more(key, &t)
+    };
+    match s.remove("fallback") {
+        None => {}
+        Some(toml::Value::Table(t)) => appearance(&format!("{k}.fallback"), t, &mut out.fallback)?,
+        Some(other) => return Err(LookError::WrongType { key: format!("{k}.fallback"), expected: "a table", found: other.type_str() }),
+    }
+    match s.remove("material") {
+        None => {}
+        Some(toml::Value::Array(items)) => {
+            out.count = 0;
+            out.entries = [(0, [0.0; 4]); SURFACE_APPEARANCES];
+            if items.len() > SURFACE_APPEARANCES {
+                return Err(LookError::BadValue {
+                    key: format!("{k}.material"),
+                    value: format!("{} entries", items.len()),
+                    why: "at most 64 materials".into(),
+                });
+            }
+            for (n, item) in items.into_iter().enumerate() {
+                let mk = format!("{k}.material[{n}]");
+                let toml::Value::Table(mut t) = item else {
+                    return Err(LookError::WrongType { key: mk, expected: "a table", found: "another value" });
+                };
+                let id = match t.remove("id") {
+                    Some(toml::Value::Integer(i)) if (1..=65_535).contains(&i) => i as u16,
+                    Some(toml::Value::Integer(i)) => {
+                        return Err(LookError::BadValue {
+                            key: format!("{mk}.id"),
+                            value: i.to_string(),
+                            why: "an id is from 1 to 65,535".into(),
+                        })
+                    }
+                    Some(other) => {
+                        return Err(LookError::WrongType { key: format!("{mk}.id"), expected: "an integer", found: other.type_str() })
+                    }
+                    None => {
+                        return Err(LookError::BadValue {
+                            key: format!("{mk}.id"),
+                            value: "none".into(),
+                            why: "a material entry names its id".into(),
+                        })
+                    }
+                };
+                if out.listed().iter().any(|(m, _)| *m == id) {
+                    return Err(LookError::BadValue { key: format!("{mk}.id"), value: id.to_string(), why: "an id is listed once".into() });
+                }
+                let mut a = out.fallback;
+                appearance(&mk, t, &mut a)?;
+                out.entries[out.count] = (id, a);
+                out.count += 1;
+            }
+            out.entries[..out.count].sort_by_key(|e| e.0);
+        }
+        Some(other) => {
+            return Err(LookError::WrongType { key: format!("{k}.material"), expected: "an array of tables", found: other.type_str() })
+        }
+    }
+    no_more(k, s)?;
+    Ok(out)
 }
 
 /// Read an array of exactly `N` numbers into `slot` when the key is present.
@@ -987,6 +1164,26 @@ pub fn to_toml(file: &LookFile) -> String {
             for (input, [lo, hi]) in INPUT_NAMES.iter().zip(row) {
                 out.push_str(&format!("{input} = [{lo:?}, {hi:?}]\n"));
             }
+        }
+        // The surface materials' appearance (LOOK-015): `on`, the fallback, then the materials by id.
+        let sm = &p.surface_material;
+        let f = sm.fallback;
+        out.push_str(&format!(
+            "\n[body.{b}.surface_material]\non = {}\nfallback = {{ albedo = [{:?}, {:?}, {:?}], roughness = {:?} }}\n",
+            sm.on, f[0], f[1], f[2], f[3]
+        ));
+        if sm.listed().is_empty() {
+            // an empty list is written out, or the reader would take the Earth defaults of a file that lists none
+            out.push_str(
+                "material = []
+",
+            );
+        }
+        for (id, a) in sm.listed() {
+            out.push_str(&format!(
+                "\n[[body.{b}.surface_material.material]]\nid = {id}\nalbedo = [{:?}, {:?}, {:?}]\nroughness = {:?}\n",
+                a[0], a[1], a[2], a[3]
+            ));
         }
     }
     out

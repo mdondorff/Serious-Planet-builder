@@ -163,6 +163,9 @@ pub struct TerrainPlan {
     pub rivers: Option<crate::river::RiverPlan>,
     /// The fine-channel atlas of this frame (STRM-090, lit path only): `None` has no node read the atlas, and the plan's text and hash are what they were before the atlas existed.
     pub channel_atlas: Option<crate::channel_atlas::ChannelAtlasPlan>,
+    /// The surface material of this frame (REND-080, lit path only): the body's table, the appearances, the on flag and each node's rule and water word;
+    /// `None` draws what the plan drew before the function existed, and the plan's text and hash are what they were.
+    pub surface_material: Option<crate::surface_material::SurfaceMaterialPart>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -376,6 +379,7 @@ pub(crate) fn plan_terrain_keyed(
         water: None,
         rivers: None,
         channel_atlas: None,
+        surface_material: None,
     })
 }
 

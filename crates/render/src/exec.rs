@@ -90,6 +90,9 @@ pub enum ExecError {
     BadRiverPlan(String),
     /// The plan's fine-channel atlas part is malformed (STRM-090): a node not in the plan, a slot past the atlas, texels of the wrong size, a word that names another slot.
     BadAtlasPlan(String),
+    /// The plan's surface material part is malformed (REND-080): a table of another size than the uniform, a node word count other than the plan's nodes,
+    /// or the part without a lit part.
+    BadMaterialPlan(String),
 }
 
 impl fmt::Display for ExecError {
@@ -123,6 +126,7 @@ impl fmt::Display for ExecError {
             ExecError::BadWaterPlan(m) => write!(f, "{m}"),
             ExecError::BadRiverPlan(m) => write!(f, "{m}"),
             ExecError::BadAtlasPlan(m) => write!(f, "{m}"),
+            ExecError::BadMaterialPlan(m) => write!(f, "{m}"),
             ExecError::WaterNotEnabled => {
                 write!(f, "the plan carries water but the renderer was not given the water pass; call TerrainRenderer::enable_water first")
             }

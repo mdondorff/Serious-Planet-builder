@@ -10,6 +10,8 @@ mod horizon_world;
 mod lake_flood_edit;
 #[path = "live_definition.rs"]
 mod live_definition;
+#[path = "material_rules.rs"]
+mod material_rules;
 #[path = "real_store.rs"]
 mod real_store;
 #[path = "residency_headroom.rs"]

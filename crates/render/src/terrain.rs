@@ -16,9 +16,9 @@ use std::collections::HashMap;
 /// Grid line spacings of the relief view (metres): 1 cm to 1,000 km, one decade apart.
 pub const GRID_SPACINGS_M: [f64; 9] = [0.01, 0.1, 1.0, 10.0, 100.0, 1.0e3, 1.0e4, 1.0e5, 1.0e6];
 
-/// Bytes of one node record (origin, colour, morph interval, one grid phase per decade) in the storage buffer the shader
-/// indexes with the instance index.
-pub(crate) const NODE_BYTES: u64 = 48 + 16 * GRID_SPACINGS_M.len() as u64 + 16;
+/// Bytes of one node record (origin, colour, morph interval, one grid phase per decade, up, the surface material's break-up anchor) in the storage buffer
+/// the shader indexes with the instance index.
+pub(crate) const NODE_BYTES: u64 = 48 + 16 * GRID_SPACINGS_M.len() as u64 + 16 + 16;
 const _: () = assert!(NODE_BYTES == planet_frame::draw::NODE_RECORD_BYTES, "the frame crate counts the same record size");
 
 /// The relief grid's anchors for a tile origin (planet-fixed, f64): for each decade the fractional part of
@@ -122,6 +122,9 @@ struct Node {
     // The unit up vector of the tile origin (planet-fixed axes) and the inverse of the origin's distance from the planet centre:
     // up at a point `local` metres from the origin is normalize(xyz + local * w), formed from tile-local numbers only (CON-11).
     up: vec4<f32>,
+    // The surface material's break-up anchor (REND-080, GEN-222): xyz the fraction of `32 R d0` in cells (its integer cells, as i32 bits, are the fourth lanes of
+    // phase[6..8]), w `rho = R / |origin|`; decided in f64 on the CPU from the plan's body radius, zeros without the plan's material part.
+    mat: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -862,9 +865,13 @@ fn fs_lit_view(in: VsOut) -> LitOut {
     let drv = tile_drivers(in, cells);
     let chn = tile_channels(in, cells);
     // REND-068: the lit paths shade with the cell's bilinear texel normal, so the triangulation does not show
-    let gd = ground_detail(in.node_index, in.local, tile_normal(in), up, climate.x, climate.y, in.height - g.extra.x, drv, chn);
+    var gd = ground_detail(in.node_index, in.local, tile_normal(in), up, climate.x, climate.y, in.height - g.extra.x, drv, chn);
+    let ramp = shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local));
+    // The surface material function (REND-080): off, the multiplier and the roughness come back as they were.
+    let ml = material_lit(in, up, climate, drv, chn, gd, detail_mul(gd, g.mode.x, g.albedo, climate.x, climate.y, clamp(dot(normalize(gd.normal), up), 0.0, 1.0), in.height - g.extra.x, ramp), ramp);
+    gd.rough = ml.rough;
     // The direct sun term is unshadowed here: the shadow of the march applies to `sun-direct` in the shadow-apply pass (REND-051).
-    var rgb = shade_lit(g.mode.x, g.albedo, gd.normal, up, climate.x, climate.y, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)), sun, g.range.z) * detail_mul(gd, g.mode.x, g.albedo, climate.x, climate.y, clamp(dot(normalize(gd.normal), up), 0.0, 1.0), in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)));
+    var rgb = shade_lit(g.mode.x, g.albedo, gd.normal, up, climate.x, climate.y, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)), sun, g.range.z) * ml.mul;
     // The sum is clamped like the rest of the lit radiance: the scene target is f16.
     rgb = min(rgb + vec3<f32>(ground_gloss(in.node_index, in.local, gd, sun) * g.range.z), vec3<f32>(60000.0));
     rgb = river_tint(rgb, wet);
@@ -878,8 +885,13 @@ fn fs_lit_view(in: VsOut) -> LitOut {
         rgb = clamp(driver_colour(g.mode.x, drv, chn) * 0.31830988618 * g.range.z, vec3<f32>(0.0), vec3<f32>(60000.0));
         sunlit = false;
     }
-    if (g.mode.x >= 11u) {
+    if (g.mode.x >= 11u && g.mode.x < 14u) {
         rgb = clamp(endpoint_colour(g.mode.x, gd.w, gd.w2, gd.normal, gd.foot) * 0.31830988618 * g.range.z, vec3<f32>(0.0), vec3<f32>(60000.0));
+        sunlit = false;
+    }
+    // The surface material views (REND-080): the dominant material and the three largest weights.
+    if (g.mode.x >= 14u) {
+        rgb = clamp(material_view_colour(in, up, climate, drv, chn) * 0.31830988618 * g.range.z, vec3<f32>(0.0), vec3<f32>(60000.0));
         sunlit = false;
     }
     if (g.extra.y > 3.5) {
@@ -989,19 +1001,27 @@ pub(crate) fn node_record_bytes(plan: &TerrainPlan) -> Vec<u8> {
         // The cell range is +-6.7e7 m (2^31 cells of 1/32 m); beyond it the cell saturates (a body that large needs a wider cell).
         let cell = scaled.map(|v| v.floor().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32);
         let frac = scaled.map(|v| (v - v.floor()).min(0.999_999) as f32);
+        let o = d.origin.0;
+        let len = (o.x * o.x + o.y * o.y + o.z * o.z).sqrt();
+        // The surface material's break-up anchor (REND-080): the cells of `32 R d0` on the reference sphere (GEN-222's cells) and their fraction, and
+        // `rho = R / |origin|`, from the plan's body radius; zeros without the material part.
+        let (mcell, mfrac, rho) = match &plan.surface_material {
+            Some(m) => planet_frame::surface_material::material_anchor([o.x, o.y, o.z], m.radius_m),
+            None => ([0; 3], [0.0; 3], 0.0),
+        };
         for (k, p) in grid_phases([d.origin.0.x, d.origin.0.y, d.origin.0.z]).into_iter().enumerate() {
             let lane = match k {
                 0..=2 => f32::from_bits(cell[k] as u32),
                 3..=5 => frac[k - 3],
+                6..=8 => f32::from_bits(mcell[k - 6] as u32),
                 _ => 0.0,
             };
             floats.extend([p[0], p[1], p[2], lane]);
         }
         // The unit up vector of the tile origin and the inverse of its distance from the planet centre (decided in f64, rounded
         // once): the shader forms up at a fragment as normalize(up + local * inv_r), which is tile-local arithmetic (CON-11).
-        let o = d.origin.0;
-        let len = (o.x * o.x + o.y * o.y + o.z * o.z).sqrt();
         floats.extend([(o.x / len) as f32, (o.y / len) as f32, (o.z / len) as f32, (1.0 / len) as f32]);
+        floats.extend([mfrac[0], mfrac[1], mfrac[2], rho]);
         let b = f32_bytes(&floats);
         nodes[i * NODE_BYTES as usize..(i + 1) * NODE_BYTES as usize].copy_from_slice(&b);
     }
@@ -1341,6 +1361,9 @@ pub struct TerrainRenderer {
     /// The fine-channel atlas (binding 7 of every ring set's group 0, STRM-090) and its view: the slots the plans wrote; a node's slot word is in its tile reference.
     atlas: wgpu::Texture,
     atlas_view: wgpu::TextureView,
+    /// The surface material table (binding 10 of every ring set's group 0, REND-080) and the bytes last written to it (written when a plan's differ).
+    material: wgpu::Buffer,
+    material_bytes: Vec<u8>,
     /// The shadow pass (REND-050), once enabled, and the frame's data for it (set by the app).
     shadow: Option<crate::shadow_path::ShadowPath>,
     shadow_frame: Option<crate::shadow_path::ShadowFrame>,
@@ -1407,15 +1430,33 @@ struct LitGpu {
     /// The terrain pipeline of the frames that have an atmosphere (`fs_lit_atmo`, the tables in group 3).
     atmosphere_pipeline: Option<wgpu::RenderPipeline>,
     atmosphere_pipeline_cut: Option<wgpu::RenderPipeline>,
+    /// The same pipelines with the surface material function compiled in (REND-080; whole, cut), made on the first frame whose plan carries the part: a
+    /// default frame runs the pipelines above, which leave the function out.
+    material: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    atmosphere_material: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     /// The scale references pass (REND-036).
     refs: crate::refs::RefPass,
 }
 
 /// The pipeline-overridable constants of the fragment stage of the pipelines made for nodes drawn over some quadrants.
 const CUT_CONSTANTS: [(&str, f64); 1] = [("CUT_QUADRANTS", 1.0)];
+/// The same for the lit pipelines with the surface material function compiled in (REND-080), whole and cut.
+const MATERIAL_CONSTANTS: [(&str, f64); 1] = [("SURFACE_MATERIAL", 1.0)];
+const MATERIAL_CUT_CONSTANTS: [(&str, f64); 2] = [("CUT_QUADRANTS", 1.0), ("SURFACE_MATERIAL", 1.0)];
 
 fn fragment_options(cut: bool) -> wgpu::PipelineCompilationOptions<'static> {
     wgpu::PipelineCompilationOptions { constants: if cut { &CUT_CONSTANTS } else { &[] }, ..Default::default() }
+}
+
+/// The fragment options of a lit pipeline: the cut, and the surface material function compiled in or left out (REND-080).
+fn lit_fragment_options(cut: bool, material: bool) -> wgpu::PipelineCompilationOptions<'static> {
+    let constants: &'static [(&'static str, f64)] = match (cut, material) {
+        (false, false) => &[],
+        (true, false) => &CUT_CONSTANTS,
+        (false, true) => &MATERIAL_CONSTANTS,
+        (true, true) => &MATERIAL_CUT_CONSTANTS,
+    };
+    wgpu::PipelineCompilationOptions { constants, ..Default::default() }
 }
 
 /// How often the renderer created its long-lived GPU objects (REND-013, REND-016): after construction and
@@ -1667,6 +1708,17 @@ impl TerrainRenderer {
                     },
                     count: None,
                 },
+                // The surface material table (REND-080): a uniform the fragment stage reads (no new storage buffer).
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let compact_gpu = Self::make_compact(ctx, &bgl, format, cells, &pool);
@@ -1684,7 +1736,14 @@ impl TerrainRenderer {
             view_formats: &[],
         });
         let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
-        let ring = Self::make_ring(device, &bgl, node_capacity, &compact_gpu, cells, &atlas_view);
+        // The surface material table (REND-080), one uniform for the ring like the atlas; zeros (no table, the function off) until a plan carries one.
+        let material = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("surface-material"),
+            size: crate::material::MATERIAL_TABLE_BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ring = Self::make_ring(device, &bgl, node_capacity, &compact_gpu, cells, &atlas_view, &material);
         let index_data = grid_indices(cells);
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain-indices"),
@@ -1721,6 +1780,8 @@ impl TerrainRenderer {
             ring,
             atlas,
             atlas_view,
+            material,
+            material_bytes: Vec::new(),
             shadow: None,
             shadow_frame: None,
             shadow_unresident: Vec::new(),
@@ -1846,6 +1907,7 @@ impl TerrainRenderer {
         buffers: [&wgpu::Buffer; 4],
         river: (&wgpu::Buffer, &wgpu::TextureView, &wgpu::Sampler),
         atlas_view: &wgpu::TextureView,
+        material: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         let [globals, nodes, water_nodes, water_globals] = buffers;
         let (river_layers, river_view, river_sampler) = river;
@@ -1861,6 +1923,7 @@ impl TerrainRenderer {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(river_view) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(river_sampler) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(atlas_view) },
+                wgpu::BindGroupEntry { binding: 10, resource: material.as_entire_binding() },
             ],
         })
     }
@@ -1873,6 +1936,7 @@ impl TerrainRenderer {
         compact: &CompactGpu,
         cells: u32,
         atlas_view: &wgpu::TextureView,
+        material: &wgpu::Buffer,
     ) -> Vec<FrameSet> {
         let river_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("river-sampler"),
@@ -1930,6 +1994,7 @@ impl TerrainRenderer {
                     [&globals, &nodes, &water_nodes, &water_globals],
                     (&river_layers, &river_view, &river_sampler),
                     atlas_view,
+                    material,
                 );
                 let refs = buffer("tile-refs", REF_BYTES * capacity as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
                 let frame_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1961,6 +2026,26 @@ impl TerrainRenderer {
         if self.lit.is_some() {
             return;
         }
+        let (pipeline, pipeline_cut) = self.lit_terrain_pipelines(ctx, false);
+        let path = LitPath::new(ctx, self.size);
+        // The scene target, `sun-direct` and its apply pipeline, the exposure buffers, three post pipelines and the terrain pipelines (whole nodes, nodes over some quadrants).
+        self.lit_objects = 1 + 1 + 3 + 2 + 1 + 2 + 1;
+        let refs = crate::refs::RefPass::new(ctx);
+        self.lit = Some(LitGpu {
+            path,
+            pipeline,
+            pipeline_cut,
+            atmosphere_pipeline: None,
+            atmosphere_pipeline_cut: None,
+            material: None,
+            atmosphere_material: None,
+            refs,
+        });
+    }
+
+    /// The terrain's lit pipelines without the atmosphere (whole nodes, nodes over some quadrants), with the surface material function compiled in when
+    /// `material` (REND-080) or left out.
+    fn lit_terrain_pipelines(&self, ctx: &GpuContext, material: bool) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
         let device = &ctx.device;
         let hdr = crate::lit::HDR_FORMAT;
         let depth = wgpu::DepthStencilState {
@@ -1986,8 +2071,14 @@ impl TerrainRenderer {
             immediate_size: 0,
         });
         let make = |cut: bool| {
+            let label = match (cut, material) {
+                (false, false) => "compact-lit-pipeline",
+                (true, false) => "compact-lit-pipeline-cut",
+                (false, true) => "compact-lit-material-pipeline",
+                (true, true) => "compact-lit-material-pipeline-cut",
+            };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(if cut { "compact-lit-pipeline-cut" } else { "compact-lit-pipeline" }),
+                label: Some(label),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &module,
@@ -1998,7 +2089,7 @@ impl TerrainRenderer {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some("fs_lit"),
-                    compilation_options: fragment_options(cut),
+                    compilation_options: lit_fragment_options(cut, material),
                     targets: &targets,
                 }),
                 primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
@@ -2008,17 +2099,12 @@ impl TerrainRenderer {
                 cache: None,
             })
         };
-        let (pipeline, pipeline_cut) = (make(false), make(true));
-        let path = LitPath::new(ctx, self.size);
-        // The scene target, `sun-direct` and its apply pipeline, the exposure buffers, three post pipelines and the terrain pipelines (whole nodes, nodes over some quadrants).
-        self.lit_objects = 1 + 1 + 3 + 2 + 1 + 2 + 1;
-        let refs = crate::refs::RefPass::new(ctx);
-        self.lit = Some(LitGpu { path, pipeline, pipeline_cut, atmosphere_pipeline: None, atmosphere_pipeline_cut: None, refs });
+        (make(false), make(true))
     }
 
     /// The terrain's lit pipelines with the atmosphere (whole nodes, nodes over some quadrants), made from the terrain shader with the
     /// measurement variant of [`set_measure_variant`](TerrainRenderer::set_measure_variant) applied (none: the product source).
-    fn atmosphere_terrain_pipelines(&self, ctx: &GpuContext) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+    fn atmosphere_terrain_pipelines(&self, ctx: &GpuContext, material: bool) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
         let device = &ctx.device;
         let atmo_bgl = self.lit.as_ref().and_then(|l| l.path.atmosphere()).expect("the atmosphere is enabled").terrain_layout();
         let depth = wgpu::DepthStencilState {
@@ -2049,8 +2135,14 @@ impl TerrainRenderer {
             immediate_size: 0,
         });
         let make = |cut: bool| {
+            let label = match (cut, material) {
+                (false, false) => "compact-lit-atmosphere-pipeline",
+                (true, false) => "compact-lit-atmosphere-pipeline-cut",
+                (false, true) => "compact-lit-atmosphere-material-pipeline",
+                (true, true) => "compact-lit-atmosphere-material-pipeline-cut",
+            };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(if cut { "compact-lit-atmosphere-pipeline-cut" } else { "compact-lit-atmosphere-pipeline" }),
+                label: Some(label),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &module,
@@ -2061,7 +2153,7 @@ impl TerrainRenderer {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some("fs_lit_atmo"),
-                    compilation_options: fragment_options(cut),
+                    compilation_options: lit_fragment_options(cut, material),
                     targets: &targets,
                 }),
                 primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
@@ -2088,10 +2180,13 @@ impl TerrainRenderer {
             };
         }
         self.measure_variant = variant;
-        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx);
+        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx, false);
         if let Some(lit) = self.lit.as_mut() {
             lit.atmosphere_pipeline = Some(pipeline);
             lit.atmosphere_pipeline_cut = Some(pipeline_cut);
+            // Made again from the variant's source on the next frame that needs them (a measurement variant never draws them: REND-044's share holds the
+            // surface material function too).
+            lit.atmosphere_material = None;
         }
         Ok(())
     }
@@ -2107,7 +2202,7 @@ impl TerrainRenderer {
         }
         lit.path.enable_atmosphere(ctx, &self.depth_view, atmosphere);
         self.atmosphere_body = Some(*atmosphere);
-        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx);
+        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx, false);
         // Counted by declaration: the atmosphere path's scene target, two tables, two products, the uniform buffer and three
         // pipelines (sky view, aerial perspective, composite) beside the two terrain pipelines made here.
         const ATMOSPHERE_PATH_OBJECTS: u32 = 9;
@@ -2238,7 +2333,7 @@ impl TerrainRenderer {
         let warm_nodes = WARM_NODES.min(self.max_nodes);
         if warm_nodes > self.node_capacity {
             self.node_capacity = warm_nodes;
-            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells, &self.atlas_view);
+            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells, &self.atlas_view, &self.material);
             self.init.ring_builds += 1;
         }
         self.compact.block(device, 0, &mut self.init);
@@ -2815,6 +2910,29 @@ impl TerrainRenderer {
                 }
             }
         }
+        if let Some(m) = &plan.surface_material {
+            if plan.lit.is_none() {
+                return Err(ExecError::BadMaterialPlan(
+                    "the plan carries a surface material part but no lit part: the function belongs to the lit path".into(),
+                ));
+            }
+            if m.table.len() != crate::material::MATERIAL_TABLE_BYTES || m.node_words.len() != plan.nodes.len() {
+                return Err(ExecError::BadMaterialPlan(format!(
+                    "the surface material part has a table of {} bytes and {} node words; the uniform holds {} bytes and the plan has {} nodes",
+                    m.table.len(),
+                    m.node_words.len(),
+                    crate::material::MATERIAL_TABLE_BYTES,
+                    plan.nodes.len()
+                )));
+            }
+            if !(m.radius_m.is_finite() && m.radius_m > 0.0 && m.radius_m <= planet_frame::surface_material::MAX_BREAKUP_RADIUS_M) {
+                return Err(ExecError::BadMaterialPlan(format!(
+                    "the surface material part's body radius {} m is not a positive length up to the break-up's range of {} m (GEN-222)",
+                    m.radius_m,
+                    planet_frame::surface_material::MAX_BREAKUP_RADIUS_M
+                )));
+            }
+        }
         // A frame draws the water pass only when some node carries water.
         let water_frame = plan.lit.is_some() && plan.water.as_ref().is_some_and(|w| !w.nodes.is_empty());
         // The shadow pass reads the lit pass's depth after it: the depth is kept.
@@ -2824,7 +2942,7 @@ impl TerrainRenderer {
         if plan.nodes.len() > self.node_capacity {
             self.node_capacity = plan.nodes.len().next_power_of_two().min(self.max_nodes);
             // Frames in flight keep the buffers they use alive; the new ring serves the frames from here on.
-            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells, &self.atlas_view);
+            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells, &self.atlas_view, &self.material);
             self.init.ring_builds += 1;
             self.used.ring = 0;
         }
@@ -2959,6 +3077,20 @@ impl TerrainRenderer {
             }
             None => {}
         }
+        // The surface material table (REND-080): the plan's bytes when they differ from what the uniform holds; a plan without the part leaves zeros (no table,
+        // the function off), so the frame is what it was before the function existed.
+        let material_bytes: &[u8] = plan.surface_material.as_ref().map_or(&[][..], |m| m.table.as_slice());
+        if material_bytes != self.material_bytes.as_slice() {
+            let zeros;
+            let write: &[u8] = if material_bytes.is_empty() {
+                zeros = vec![0u8; crate::material::MATERIAL_TABLE_BYTES];
+                &zeros
+            } else {
+                material_bytes
+            };
+            ctx.queue.write_buffer(&self.material, 0, write);
+            self.material_bytes = material_bytes.to_vec();
+        }
         // The fine-channel atlas (STRM-090): the plan's slots that are written this frame go into the texture, and each node's slot word goes into lane y of its tile reference (0: the node reads the blocks).
         let mut atlas_words = vec![0u32; plan.nodes.len().max(1)];
         if let Some(a) = &plan.channel_atlas {
@@ -2988,13 +3120,15 @@ impl TerrainRenderer {
         // The argument records come from the plan and the slots alone (CON-03: the GPU culls and decides nothing).
         let block_of = |r: &Resident| buffer_of(r.slot, self.pool.block_slots);
         {
-            // One tile reference per node (the first word of its slot in its block, its atlas slot word and the slot index); unused entries stay zero.
+            // One tile reference per node (the first word of its slot in its block, its atlas slot word, the slot index and its surface material word: the rule
+            // word and the water bit, REND-080); unused entries stay zero.
             let slot_words = (planet_generators::compact::slot_bytes(self.cells) / 4) as u32;
             let mut bytes = vec![0u8; REF_BYTES as usize * plan.nodes.len().max(1)];
             for (i, d) in plan.nodes.iter().enumerate() {
                 let r = &self.tiles[&d.tile];
                 let local = r.slot.index % self.pool.block_slots;
-                let words = [local * slot_words, atlas_words[i], r.slot.index, 0u32];
+                let material_word = plan.surface_material.as_ref().and_then(|m| m.node_words.get(i).copied()).unwrap_or(0);
+                let words = [local * slot_words, atlas_words[i], r.slot.index, material_word];
                 for (k, v) in words.iter().enumerate() {
                     bytes[i * REF_BYTES as usize + 4 * k..i * REF_BYTES as usize + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
                 }
@@ -3023,14 +3157,38 @@ impl TerrainRenderer {
             l.path.prepare(ctx, lit, &plan.camera, water_frame);
             l.path.record_pre(&mut encoder, stamps.as_ref());
         }
-        let lit_gpu = plan.lit.as_ref().and(self.lit.as_ref());
         let atmosphere_frame = plan.lit.as_ref().is_some_and(|l| l.atmosphere.is_some());
+        // A plan that carries the surface material part draws through the pipelines with the function compiled in (REND-080), made on the first such frame;
+        // a measurement variant never does (its share holds the function).
+        let material_frame =
+            plan.surface_material.is_some() && plan.lit.is_some() && self.lit.is_some() && self.measure_variant == MeasureVariant::Product;
+        if material_frame {
+            let l = self.lit.as_ref().expect("checked");
+            if atmosphere_frame && l.atmosphere_material.is_none() {
+                let made = self.atmosphere_terrain_pipelines(ctx, true);
+                self.lit.as_mut().expect("checked").atmosphere_material = Some(made);
+                self.lit_objects += 2;
+            } else if !atmosphere_frame && l.material.is_none() {
+                let made = self.lit_terrain_pipelines(ctx, true);
+                self.lit.as_mut().expect("checked").material = Some(made);
+                self.lit_objects += 2;
+            }
+        }
+        let lit_gpu = plan.lit.as_ref().and(self.lit.as_ref());
         let (color_target, pipeline, pipeline_cut) = match (lit_gpu, plan.lit.as_ref()) {
+            (Some(l), Some(lit)) if atmosphere_frame && material_frame => {
+                let (p, pc) = l.atmosphere_material.as_ref().expect("made above");
+                (l.path.terrain_target(lit), p, pc)
+            }
             (Some(l), Some(lit)) if atmosphere_frame => (
                 l.path.terrain_target(lit),
                 l.atmosphere_pipeline.as_ref().expect("atmosphere enabled"),
                 l.atmosphere_pipeline_cut.as_ref().expect("atmosphere enabled"),
             ),
+            (Some(l), _) if material_frame => {
+                let (p, pc) = l.material.as_ref().expect("made above");
+                (l.path.hdr_view(), p, pc)
+            }
             (Some(l), _) => (l.path.hdr_view(), &l.pipeline, &l.pipeline_cut),
             _ => (&self.color_view, &self.compact.pipeline, &self.compact.pipeline_cut),
         };
@@ -3783,5 +3941,33 @@ mod river_atlas_tests {
         let e = river_atlas_fits(256, 8192).expect_err("an atlas of 256-cell nodes is over the portable limit");
         assert!(e.contains("limit") || e.contains("8 bits"), "{e}");
         assert!(river_atlas_fits(16, 1024).is_ok() && river_atlas_fits(128, 4096).is_err());
+    }
+
+    // spec: REND-080
+    #[test]
+    fn the_product_pipelines_compile_the_surface_material_function_out_and_only_the_material_pipelines_turn_it_on() {
+        // The constant: false unless a pipeline sets it, and only the material pipelines do.
+        let set = |cut: bool, material: bool| -> Vec<(&str, f64)> { lit_fragment_options(cut, material).constants.to_vec() };
+        assert_eq!(set(false, false), Vec::<(&str, f64)>::new());
+        assert_eq!(set(true, false), vec![("CUT_QUADRANTS", 1.0)]);
+        assert!(set(false, true).contains(&("SURFACE_MATERIAL", 1.0)) && set(true, true).contains(&("SURFACE_MATERIAL", 1.0)));
+        assert!(set(true, true).contains(&("CUT_QUADRANTS", 1.0)));
+        let shader = crate::compact::compact_terrain_shader(16);
+        assert!(shader.contains("override SURFACE_MATERIAL: bool = false;"), "the default leaves the function out");
+        // Both entries into the function return before any of it when the constant is false: the backend drops the rest.
+        for f in ["material_lit", "material_view_colour"] {
+            let at = shader.find(&format!("fn {f}(")).unwrap_or_else(|| panic!("{f} is in the shader"));
+            let first = shader[at..].lines().nth(1).unwrap_or("").trim();
+            assert_eq!(first, "if (!SURFACE_MATERIAL) {", "{f} starts with the constant's early return");
+        }
+        // The lit stages reach the function only through those two.
+        for (src, stage) in [(shader.clone(), "fs_lit_view"), (crate::atmosphere::terrain_atmosphere_source(), "fs_lit_atmo_view")] {
+            let at = src.find(&format!("fn {stage}(")).unwrap();
+            let rest = &src[at..];
+            let body = &rest[..rest.find("\n}\n").map_or(rest.len(), |e| e + 3)];
+            for inner in ["material_shade(", "material_weights_of(", "material_drivers(", "material_breakup("] {
+                assert!(!body.contains(inner), "{stage} calls {inner} directly");
+            }
+        }
     }
 }
