@@ -33,6 +33,9 @@ struct MaterialTable {
     levels: array<vec4<f32>, 64>,
 };
 @group(0) @binding(10) var<uniform> mtab: MaterialTable;
+// The function is compiled into the material pipelines only (REND-080): the product pipelines keep this false, so a frame without the plan's part runs no
+// line of it (the backend drops the code behind the constant, and with it the registers it would hold).
+override SURFACE_MATERIAL: bool = false;
 
 // The break-up's 32-bit integer hash (GEN-222): the CPU's `breakup_hash` on the same cells, bit for bit.
 fn breakup_hash(i: i32, j: i32, plane: u32, salt: u32) -> u32 {
@@ -240,6 +243,9 @@ struct MaterialLit {
     rough: f32,
 };
 fn material_lit(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>, gd: GroundDetail, dm: vec3<f32>, ramp_min: f32) -> MaterialLit {
+    if (!SURFACE_MATERIAL) {
+        return MaterialLit(dm, gd.rough);
+    }
     if (mtab.flags.x == 0u || g.mode.x > 1u) {
         return MaterialLit(dm, gd.rough);
     }
@@ -252,6 +258,9 @@ fn material_lit(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, ch
 // The two views of the function (REND-080), drawn whether or not the lit plan turns it on: 14 the dominant material's albedo, 15 the three largest weights as
 // red, green and blue.
 fn material_view_colour(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> vec3<f32> {
+    if (!SURFACE_MATERIAL) {
+        return vec3<f32>(0.0);
+    }
     let ms = material_shade(material_drivers(in, up, climate, drv, chn), material_rule(tile_refs[in.node_index].w));
     if (g.mode.x == 14u) {
         return mtab.appearance[ms.dominant].xyz;

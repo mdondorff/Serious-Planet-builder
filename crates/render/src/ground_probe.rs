@@ -290,7 +290,8 @@ fn run_with(
         layout: Some(&layout),
         module: &module,
         entry_point: Some(entry),
-        compilation_options: Default::default(),
+        // The surface material function is compiled in (REND-080: the product pipelines leave it out unless the plan carries the part).
+        compilation_options: wgpu::PipelineCompilationOptions { constants: &[("SURFACE_MATERIAL", 1.0)], ..Default::default() },
         cache: None,
     });
     let bind = |label, layout: &wgpu::BindGroupLayout, entries: &[wgpu::BindGroupEntry]| {

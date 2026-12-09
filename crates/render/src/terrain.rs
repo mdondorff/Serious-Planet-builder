@@ -1430,15 +1430,33 @@ struct LitGpu {
     /// The terrain pipeline of the frames that have an atmosphere (`fs_lit_atmo`, the tables in group 3).
     atmosphere_pipeline: Option<wgpu::RenderPipeline>,
     atmosphere_pipeline_cut: Option<wgpu::RenderPipeline>,
+    /// The same pipelines with the surface material function compiled in (REND-080; whole, cut), made on the first frame whose plan carries the part: a
+    /// default frame runs the pipelines above, which leave the function out.
+    material: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    atmosphere_material: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     /// The scale references pass (REND-036).
     refs: crate::refs::RefPass,
 }
 
 /// The pipeline-overridable constants of the fragment stage of the pipelines made for nodes drawn over some quadrants.
 const CUT_CONSTANTS: [(&str, f64); 1] = [("CUT_QUADRANTS", 1.0)];
+/// The same for the lit pipelines with the surface material function compiled in (REND-080), whole and cut.
+const MATERIAL_CONSTANTS: [(&str, f64); 1] = [("SURFACE_MATERIAL", 1.0)];
+const MATERIAL_CUT_CONSTANTS: [(&str, f64); 2] = [("CUT_QUADRANTS", 1.0), ("SURFACE_MATERIAL", 1.0)];
 
 fn fragment_options(cut: bool) -> wgpu::PipelineCompilationOptions<'static> {
     wgpu::PipelineCompilationOptions { constants: if cut { &CUT_CONSTANTS } else { &[] }, ..Default::default() }
+}
+
+/// The fragment options of a lit pipeline: the cut, and the surface material function compiled in or left out (REND-080).
+fn lit_fragment_options(cut: bool, material: bool) -> wgpu::PipelineCompilationOptions<'static> {
+    let constants: &'static [(&'static str, f64)] = match (cut, material) {
+        (false, false) => &[],
+        (true, false) => &CUT_CONSTANTS,
+        (false, true) => &MATERIAL_CONSTANTS,
+        (true, true) => &MATERIAL_CUT_CONSTANTS,
+    };
+    wgpu::PipelineCompilationOptions { constants, ..Default::default() }
 }
 
 /// How often the renderer created its long-lived GPU objects (REND-013, REND-016): after construction and
@@ -2008,6 +2026,26 @@ impl TerrainRenderer {
         if self.lit.is_some() {
             return;
         }
+        let (pipeline, pipeline_cut) = self.lit_terrain_pipelines(ctx, false);
+        let path = LitPath::new(ctx, self.size);
+        // The scene target, `sun-direct` and its apply pipeline, the exposure buffers, three post pipelines and the terrain pipelines (whole nodes, nodes over some quadrants).
+        self.lit_objects = 1 + 1 + 3 + 2 + 1 + 2 + 1;
+        let refs = crate::refs::RefPass::new(ctx);
+        self.lit = Some(LitGpu {
+            path,
+            pipeline,
+            pipeline_cut,
+            atmosphere_pipeline: None,
+            atmosphere_pipeline_cut: None,
+            material: None,
+            atmosphere_material: None,
+            refs,
+        });
+    }
+
+    /// The terrain's lit pipelines without the atmosphere (whole nodes, nodes over some quadrants), with the surface material function compiled in when
+    /// `material` (REND-080) or left out.
+    fn lit_terrain_pipelines(&self, ctx: &GpuContext, material: bool) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
         let device = &ctx.device;
         let hdr = crate::lit::HDR_FORMAT;
         let depth = wgpu::DepthStencilState {
@@ -2033,8 +2071,14 @@ impl TerrainRenderer {
             immediate_size: 0,
         });
         let make = |cut: bool| {
+            let label = match (cut, material) {
+                (false, false) => "compact-lit-pipeline",
+                (true, false) => "compact-lit-pipeline-cut",
+                (false, true) => "compact-lit-material-pipeline",
+                (true, true) => "compact-lit-material-pipeline-cut",
+            };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(if cut { "compact-lit-pipeline-cut" } else { "compact-lit-pipeline" }),
+                label: Some(label),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &module,
@@ -2045,7 +2089,7 @@ impl TerrainRenderer {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some("fs_lit"),
-                    compilation_options: fragment_options(cut),
+                    compilation_options: lit_fragment_options(cut, material),
                     targets: &targets,
                 }),
                 primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
@@ -2055,17 +2099,12 @@ impl TerrainRenderer {
                 cache: None,
             })
         };
-        let (pipeline, pipeline_cut) = (make(false), make(true));
-        let path = LitPath::new(ctx, self.size);
-        // The scene target, `sun-direct` and its apply pipeline, the exposure buffers, three post pipelines and the terrain pipelines (whole nodes, nodes over some quadrants).
-        self.lit_objects = 1 + 1 + 3 + 2 + 1 + 2 + 1;
-        let refs = crate::refs::RefPass::new(ctx);
-        self.lit = Some(LitGpu { path, pipeline, pipeline_cut, atmosphere_pipeline: None, atmosphere_pipeline_cut: None, refs });
+        (make(false), make(true))
     }
 
     /// The terrain's lit pipelines with the atmosphere (whole nodes, nodes over some quadrants), made from the terrain shader with the
     /// measurement variant of [`set_measure_variant`](TerrainRenderer::set_measure_variant) applied (none: the product source).
-    fn atmosphere_terrain_pipelines(&self, ctx: &GpuContext) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+    fn atmosphere_terrain_pipelines(&self, ctx: &GpuContext, material: bool) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
         let device = &ctx.device;
         let atmo_bgl = self.lit.as_ref().and_then(|l| l.path.atmosphere()).expect("the atmosphere is enabled").terrain_layout();
         let depth = wgpu::DepthStencilState {
@@ -2096,8 +2135,14 @@ impl TerrainRenderer {
             immediate_size: 0,
         });
         let make = |cut: bool| {
+            let label = match (cut, material) {
+                (false, false) => "compact-lit-atmosphere-pipeline",
+                (true, false) => "compact-lit-atmosphere-pipeline-cut",
+                (false, true) => "compact-lit-atmosphere-material-pipeline",
+                (true, true) => "compact-lit-atmosphere-material-pipeline-cut",
+            };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(if cut { "compact-lit-atmosphere-pipeline-cut" } else { "compact-lit-atmosphere-pipeline" }),
+                label: Some(label),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &module,
@@ -2108,7 +2153,7 @@ impl TerrainRenderer {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some("fs_lit_atmo"),
-                    compilation_options: fragment_options(cut),
+                    compilation_options: lit_fragment_options(cut, material),
                     targets: &targets,
                 }),
                 primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
@@ -2135,10 +2180,13 @@ impl TerrainRenderer {
             };
         }
         self.measure_variant = variant;
-        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx);
+        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx, false);
         if let Some(lit) = self.lit.as_mut() {
             lit.atmosphere_pipeline = Some(pipeline);
             lit.atmosphere_pipeline_cut = Some(pipeline_cut);
+            // Made again from the variant's source on the next frame that needs them (a measurement variant never draws them: REND-044's share holds the
+            // surface material function too).
+            lit.atmosphere_material = None;
         }
         Ok(())
     }
@@ -2154,7 +2202,7 @@ impl TerrainRenderer {
         }
         lit.path.enable_atmosphere(ctx, &self.depth_view, atmosphere);
         self.atmosphere_body = Some(*atmosphere);
-        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx);
+        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx, false);
         // Counted by declaration: the atmosphere path's scene target, two tables, two products, the uniform buffer and three
         // pipelines (sky view, aerial perspective, composite) beside the two terrain pipelines made here.
         const ATMOSPHERE_PATH_OBJECTS: u32 = 9;
@@ -3109,14 +3157,38 @@ impl TerrainRenderer {
             l.path.prepare(ctx, lit, &plan.camera, water_frame);
             l.path.record_pre(&mut encoder, stamps.as_ref());
         }
-        let lit_gpu = plan.lit.as_ref().and(self.lit.as_ref());
         let atmosphere_frame = plan.lit.as_ref().is_some_and(|l| l.atmosphere.is_some());
+        // A plan that carries the surface material part draws through the pipelines with the function compiled in (REND-080), made on the first such frame;
+        // a measurement variant never does (its share holds the function).
+        let material_frame =
+            plan.surface_material.is_some() && plan.lit.is_some() && self.lit.is_some() && self.measure_variant == MeasureVariant::Product;
+        if material_frame {
+            let l = self.lit.as_ref().expect("checked");
+            if atmosphere_frame && l.atmosphere_material.is_none() {
+                let made = self.atmosphere_terrain_pipelines(ctx, true);
+                self.lit.as_mut().expect("checked").atmosphere_material = Some(made);
+                self.lit_objects += 2;
+            } else if !atmosphere_frame && l.material.is_none() {
+                let made = self.lit_terrain_pipelines(ctx, true);
+                self.lit.as_mut().expect("checked").material = Some(made);
+                self.lit_objects += 2;
+            }
+        }
+        let lit_gpu = plan.lit.as_ref().and(self.lit.as_ref());
         let (color_target, pipeline, pipeline_cut) = match (lit_gpu, plan.lit.as_ref()) {
+            (Some(l), Some(lit)) if atmosphere_frame && material_frame => {
+                let (p, pc) = l.atmosphere_material.as_ref().expect("made above");
+                (l.path.terrain_target(lit), p, pc)
+            }
             (Some(l), Some(lit)) if atmosphere_frame => (
                 l.path.terrain_target(lit),
                 l.atmosphere_pipeline.as_ref().expect("atmosphere enabled"),
                 l.atmosphere_pipeline_cut.as_ref().expect("atmosphere enabled"),
             ),
+            (Some(l), _) if material_frame => {
+                let (p, pc) = l.material.as_ref().expect("made above");
+                (l.path.hdr_view(), p, pc)
+            }
             (Some(l), _) => (l.path.hdr_view(), &l.pipeline, &l.pipeline_cut),
             _ => (&self.color_view, &self.compact.pipeline, &self.compact.pipeline_cut),
         };
@@ -3869,5 +3941,33 @@ mod river_atlas_tests {
         let e = river_atlas_fits(256, 8192).expect_err("an atlas of 256-cell nodes is over the portable limit");
         assert!(e.contains("limit") || e.contains("8 bits"), "{e}");
         assert!(river_atlas_fits(16, 1024).is_ok() && river_atlas_fits(128, 4096).is_err());
+    }
+
+    // spec: REND-080
+    #[test]
+    fn the_product_pipelines_compile_the_surface_material_function_out_and_only_the_material_pipelines_turn_it_on() {
+        // The constant: false unless a pipeline sets it, and only the material pipelines do.
+        let set = |cut: bool, material: bool| -> Vec<(&str, f64)> { lit_fragment_options(cut, material).constants.to_vec() };
+        assert_eq!(set(false, false), Vec::<(&str, f64)>::new());
+        assert_eq!(set(true, false), vec![("CUT_QUADRANTS", 1.0)]);
+        assert!(set(false, true).contains(&("SURFACE_MATERIAL", 1.0)) && set(true, true).contains(&("SURFACE_MATERIAL", 1.0)));
+        assert!(set(true, true).contains(&("CUT_QUADRANTS", 1.0)));
+        let shader = crate::compact::compact_terrain_shader(16);
+        assert!(shader.contains("override SURFACE_MATERIAL: bool = false;"), "the default leaves the function out");
+        // Both entries into the function return before any of it when the constant is false: the backend drops the rest.
+        for f in ["material_lit", "material_view_colour"] {
+            let at = shader.find(&format!("fn {f}(")).unwrap_or_else(|| panic!("{f} is in the shader"));
+            let first = shader[at..].lines().nth(1).unwrap_or("").trim();
+            assert_eq!(first, "if (!SURFACE_MATERIAL) {", "{f} starts with the constant's early return");
+        }
+        // The lit stages reach the function only through those two.
+        for (src, stage) in [(shader.clone(), "fs_lit_view"), (crate::atmosphere::terrain_atmosphere_source(), "fs_lit_atmo_view")] {
+            let at = src.find(&format!("fn {stage}(")).unwrap();
+            let rest = &src[at..];
+            let body = &rest[..rest.find("\n}\n").map_or(rest.len(), |e| e + 3)];
+            for inner in ["material_shade(", "material_weights_of(", "material_drivers(", "material_breakup("] {
+                assert!(!body.contains(inner), "{stage} calls {inner} directly");
+            }
+        }
     }
 }
