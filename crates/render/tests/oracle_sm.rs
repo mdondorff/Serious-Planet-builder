@@ -40,6 +40,7 @@ fn random_vector(next: &mut impl FnMut() -> f64) -> [f32; 11] {
 }
 
 /// SM-O4's bounds over `cases`: returns (worst mean, worst weight, slots compared).
+#[allow(clippy::needless_range_loop)] // lanes of four arrays at once
 fn check(ctx: &GpuContext, table: &SurfaceMaterialTable, cases: &[([f32; 11], Option<usize>)], what: &str) -> (f64, f64, usize) {
     let app: Vec<[f32; 4]> =
         (0..table.materials.len()).map(|m| [0.1 * m as f32, 1.0 - 0.1 * m as f32, 0.05 * m as f32, 0.2 + 0.08 * m as f32]).collect();

@@ -48,6 +48,9 @@ pub enum MeasureVariant {
     Product,
     /// The ground detail is the neutral value (no weights, no derivative, no specular).
     NoMaterial,
+    /// spike/sm-spillfree (S-GroundTex-4 E1): the `NoMaterial` source with the surface material function on (the material pipelines of a plan that carries
+    /// the part): the function alone, timed against `NoMaterial`.
+    MaterialOnly,
 }
 
 /// The lit terrain shader with `variant` applied: `ground_detail` is replaced by a function returning the neutral detail (the original is
@@ -55,7 +58,7 @@ pub enum MeasureVariant {
 pub(crate) fn measure_source(source: String, variant: MeasureVariant) -> String {
     match variant {
         MeasureVariant::Product => return source,
-        MeasureVariant::NoMaterial => {}
+        MeasureVariant::NoMaterial | MeasureVariant::MaterialOnly => {}
     }
     let mut out = source;
     out = out.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");
@@ -3160,8 +3163,10 @@ impl TerrainRenderer {
         let atmosphere_frame = plan.lit.as_ref().is_some_and(|l| l.atmosphere.is_some());
         // A plan that carries the surface material part draws through the pipelines with the function compiled in (REND-080), made on the first such frame;
         // a measurement variant never does (its share holds the function).
-        let material_frame =
-            plan.surface_material.is_some() && plan.lit.is_some() && self.lit.is_some() && self.measure_variant == MeasureVariant::Product;
+        let material_frame = plan.surface_material.is_some()
+            && plan.lit.is_some()
+            && self.lit.is_some()
+            && matches!(self.measure_variant, MeasureVariant::Product | MeasureVariant::MaterialOnly);
         if material_frame {
             let l = self.lit.as_ref().expect("checked");
             if atmosphere_frame && l.atmosphere_material.is_none() {
