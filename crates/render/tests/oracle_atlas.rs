@@ -218,9 +218,15 @@ fn step_at(scale: f64) -> f64 {
 // Declared before the cases (S-GroundTex-3 E1): the one-read form gives bit for bit what the read of S-GroundTex-2 E4 gave (frozen in the probe module as `atlas_cells_e4`, run on the same adapter), the six lanes of every
 // case, except at morph 1 of a node that blends: there the node shows its parent's quadrant alone (its own cells are not read). The declared difference: where E4 read the own cells and the quadrant, the new read is the
 // quadrant itself; where the own cells had no value (E4: absent, the blocks) the node now shows the quadrant; where the quadrant has no value with weight the node reads its blocks (absent), where E4 showed its own cells.
-// The bound against E4's `mix(fine, quadrant, 1)`: the first declaration was one f32 step of the value, and WARP measured 2 (deposit 19.791027 against 19.79103): a finding of that derivation, not a loosened bound. A mix
-// evaluated as `f + t (q - f)` rounds `q - f`, whose magnitude is that of the larger of the two values, so at t = 1 it is off the quadrant by up to one f32 step of the larger value: the corrected bound is one f32 step at
-// the channel's full scale (3.1e-5 m for the deposit and the fill, 1.2e-4 m for the erosion depth). The new value is the quadrant read exactly.
+// The bound against E4's `mix(fine, quadrant, 1)`: the first declaration was one f32 step of the value, and WARP measured 2 (deposit 19.791027 against 19.79103): a finding of that derivation, not a loosened bound. WGSL
+// defines `mix` as `f (1 - t) + q t`, exact at t = 1, but an implementation may evaluate it as `f + t (q - f)` (WARP does): that rounds `q - f`, whose magnitude is that of the larger of the two values, so at t = 1 it is
+// off the quadrant by up to one f32 step of the larger value: the corrected bound is one f32 step at the channel's full scale (3.1e-5 m for the deposit and the fill, 1.2e-4 m for the erosion depth). The new value is the
+// quadrant read exactly.
+// "Morph 1" is a factor from `MORPH_ONE` (1 - 2^-20) up (the numerics review: the interpolation of a varying that is 1 at every vertex may come out a rounding step less, which with a threshold at exactly 1 would
+// speckle the presence at the commit's edge): from it up the node shows the quadrant alone, so against E4's mix at the same factor `m` the bound is `(1 - m)` of the full scale plus the step above; the presence of a read
+// is the same at `MORPH_ONE`, at 1 - 2^-24 and at 1.
+const MORPH_ONE: f32 = 1.0 - 1.0 / 1_048_576.0;
+
 #[test]
 fn the_one_read_form_gives_the_values_of_the_e4_read_bit_for_bit_except_the_quadrant_alone_at_morph_1() {
     let mut next = rng(23);
@@ -243,13 +249,16 @@ fn the_one_read_form_gives_the_values_of_the_e4_read_bit_for_bit_except_the_quad
             cases.push((AtlasCase { word, uv: [next() as f32, next() as f32], morph }, s));
         }
         // Around the valueless texels: own cell (9, 9) of slot 3 is texel (10, 10); quadrant texel (2, 2) of slot 4 sits at tile coordinates (0.5, 0.5).
+        // At each, the factors 0, 0.5, one step below `MORPH_ONE`, `MORPH_ONE`, 1 - 2^-24 and 1.
+        let below_one = f32::from_bits(MORPH_ONE.to_bits() - 1);
+        let last_below_1 = f32::from_bits(1.0f32.to_bits() - 1);
         for c in [[9.2f32, 9.7], [9.5, 9.5], [8.8, 10.1], [0.0, 0.0], [48.0, 48.0]] {
-            for morph in [0.0f32, 0.5, 1.0] {
+            for morph in [0.0f32, 0.5, below_one, MORPH_ONE, last_below_1, 1.0] {
                 cases.push((AtlasCase { word, uv: [c[0] / n as f32, c[1] / n as f32], morph }, s));
             }
         }
         for uv in [[0.47f32, 0.52], [0.5, 0.5], [0.55, 0.45], [0.26, 0.74]] {
-            for morph in [0.0f32, 0.25, 1.0] {
+            for morph in [0.0f32, 0.25, below_one, MORPH_ONE, last_below_1, 1.0] {
                 cases.push((AtlasCase { word, uv, morph }, s));
             }
         }
@@ -259,8 +268,20 @@ fn the_one_read_form_gives_the_values_of_the_e4_read_bit_for_bit_except_the_quad
     let (now, e4) = (probe_atlas_read(&ctx, &atlas, size, &asked), probe_atlas_read_e4(&ctx, &atlas, size, &asked));
     let (mut equal, mut quadrant_alone, mut exact_at_one) = (0usize, 0usize, 0usize);
     let lanes = |r: &([f32; 4], [f32; 2])| [r.0[0], r.0[1], r.0[2], r.0[3], r.1[0], r.1[1]];
+    // The presence of a read does not change between `MORPH_ONE` and 1 (one branch for every factor of that range).
+    // (slot word, the uv's bits) -> (morph, presence) of each case from MORPH_ONE up.
+    type Presence = std::collections::HashMap<(u32, [u32; 2]), Vec<(f32, f32)>>;
+    let mut presence: Presence = Default::default();
+    for (case, n) in cases.iter().map(|c| c.0).zip(&now) {
+        if case.morph >= MORPH_ONE {
+            presence.entry((case.word, case.uv.map(f32::to_bits))).or_default().push((case.morph, n.0[3]));
+        }
+    }
+    for (key, v) in &presence {
+        assert!(v.iter().all(|p| p.1 == v[0].1), "{key:?}: the presence changes between MORPH_ONE and 1: {v:?}");
+    }
     for (((case, s), n), o) in cases.iter().zip(&now).zip(&e4) {
-        if !(shape[*s].1 && case.morph >= 1.0) {
+        if !(shape[*s].1 && case.morph >= MORPH_ONE) {
             assert_eq!(
                 lanes(n).map(f32::to_bits),
                 lanes(o).map(f32::to_bits),
@@ -287,13 +308,14 @@ fn the_one_read_form_gives_the_values_of_the_e4_read_bit_for_bit_except_the_quad
                     );
                 }
                 if o.0[3] == 1.0 {
-                    // E4 read both: its mix at t = 1 is the quadrant within one f32 step at the channel's full scale.
+                    // E4 read both: its mix at the factor m is the quadrant within (1 - m) of the full scale plus one f32 step at it.
                     for (k, scale) in FULL_SCALE.iter().enumerate() {
                         let d = (f64::from(n.0[k]) - f64::from(o.0[k])).abs();
+                        let bound = (1.0 - f64::from(case.morph)) * scale + step_at(*scale);
                         assert!(
-                            d <= step_at(*scale),
-                            "{case:?}: channel {k}: the quadrant alone differs from E4's mix at morph 1 by {d} m (bound {} m; now {n:?}, E4 {o:?})",
-                            step_at(*scale)
+                            d <= bound,
+                            "{case:?}: channel {k}: the quadrant alone differs from E4's mix at morph {} by {d} m (bound {bound} m; now {n:?}, E4 {o:?})",
+                            case.morph
                         );
                     }
                     exact_at_one += usize::from((0..3).all(|k| n.0[k] == o.0[k]));

@@ -6,7 +6,7 @@
 ## 2. Code
 - [x] 2.1 One atlas read per fragment, the morph skips
 - [x] 2.2 `plan_with`, the build off the frame thread, the shared atlas plan of the window, the stills and `test-render`
-- [ ] 2.3 The window's p99 and the stills' atlas levels on the reference machine (a short window), into the PR
+- [x] 2.3 The RTX figures from the stills over alpine (the lead accepts them for the gate; an in-window p99 is tracked), into the PR
 
 ## 3. Close
 - [ ] 3.1 Numerics, spec-guardian, verifier; prepush; PR (`Sprint: S-GroundTex-3`, `Exit: E1`)

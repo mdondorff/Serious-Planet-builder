@@ -101,23 +101,46 @@ fn the_counter_counts_each_call_site_once_and_skips_what_it_is_told() {
 // spec: REND-079, TEST-225
 #[test]
 fn a_fragment_reads_the_atlas_at_most_once_eight_loads_in_the_level_11_band_and_four_elsewhere() {
-    let src = planet_render::compact_terrain_shader(16);
-    let fns = functions(&src);
+    // The terrain module and the terrain module with the atmosphere's lit entry (`fs_lit_atmo_view`, the numerics review's gap): every module that holds the atlas reads.
+    let mut modules = vec![("compact-terrain".to_string(), planet_render::compact_terrain_shader(16))];
+    modules.extend(
+        planet_render::atmosphere_shaders().into_iter().filter(|(_, s)| s.contains("fn atlas_cells(")).map(|(n, s)| (n.to_string(), s)),
+    );
+    assert!(
+        modules.len() >= 2,
+        "the atmosphere's terrain module holds the atlas reads too: {:?}",
+        modules.iter().map(|m| &m.0).collect::<Vec<_>>()
+    );
+    let mut entries_seen = Vec::new();
+    for (name, src) in &modules {
+        entries_seen.extend(count_module(name, src));
+    }
+    // The atmosphere's lit entry is `fs_lit_atmo` (it calls `fs_lit_atmo_view`).
+    assert!(entries_seen.iter().any(|e| e == "fs_lit_atmo"), "the atmosphere's lit entry is counted: {entries_seen:?}");
+}
+
+/// The bound for one module: its fragment entries that read the atlas (returned by name).
+fn count_module(name: &str, src: &str) -> Vec<String> {
+    let fns = functions(src);
     assert!(
         fns.contains_key("atlas_read") && fns.contains_key("atlas_quadrant") && fns.contains_key("atlas_cells"),
         "the atlas reads of STRM-090"
     );
-    assert_eq!(loads("atlas_read", &fns, &[], 0), 4, "the own cells: four texels");
-    assert_eq!(loads("atlas_quadrant", &fns, &[], 0), 4, "the parent's quadrant: four texels");
-    let entries = fragment_entries(&src);
+    assert_eq!(loads("atlas_read", &fns, &[], 0), 4, "{name}: the own cells: four texels");
+    assert_eq!(loads("atlas_quadrant", &fns, &[], 0), 4, "{name}: the parent's quadrant: four texels");
+    let entries = fragment_entries(src);
     let reading: Vec<(String, usize, usize)> = entries
         .iter()
         .map(|e| (e.clone(), loads(e, &fns, &[], 0), loads(e, &fns, &["atlas_quadrant"], 0)))
         .filter(|(_, all, _)| *all > 0)
         .collect();
-    assert!(!reading.is_empty(), "no fragment entry reads the atlas: {entries:?}");
+    assert!(!reading.is_empty(), "{name}: no fragment entry reads the atlas: {entries:?}");
     for (entry, all, without_quadrant) in &reading {
-        assert_eq!(*all, 8, "{entry}: {all} atlas loads per fragment in the level-11 band (bound 8: the atlas is read once per fragment)");
-        assert_eq!(*without_quadrant, 4, "{entry}: {without_quadrant} atlas loads per fragment outside the band (bound 4)");
+        assert_eq!(
+            *all, 8,
+            "{name} {entry}: {all} atlas loads per fragment in the level-11 band (bound 8: the atlas is read once per fragment)"
+        );
+        assert_eq!(*without_quadrant, 4, "{name} {entry}: {without_quadrant} atlas loads per fragment outside the band (bound 4)");
     }
+    reading.into_iter().map(|r| r.0).collect()
 }

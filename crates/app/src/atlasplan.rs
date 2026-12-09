@@ -120,13 +120,17 @@ impl RunAtlas {
         let mut spawned = 0usize;
         let planned = self.slots.plan_with(plane_cells, &asked, |tile, n, mip| {
             let Some(share) = share else { return slot_of(&readers, tile, n, mip).map(Built::Image) };
-            if let Some(done) = ready.lock().map_err(|_| "the atlas's ready images".to_string())?.remove(&tile) {
-                return done.map(Built::Image);
+            // The ready images are held while the builds are looked at: a job puts its image in before it leaves the builds, so a tile is either ready or still being built here, never built twice.
+            let mut done = ready.lock().map_err(|_| "the atlas's ready images".to_string())?;
+            if let Some(image) = done.remove(&tile) {
+                return image.map(Built::Image);
             }
             let mut set = inflight.lock().map_err(|_| "the atlas's builds".to_string())?;
-            if set.contains(&tile) || spawned >= SPAWNS_PER_FRAME || set.len() >= MAX_WAITING {
+            // At most MAX_WAITING images queued, running or ready and not yet placed.
+            if set.contains(&tile) || spawned >= SPAWNS_PER_FRAME || set.len() + done.len() >= MAX_WAITING {
                 return Ok(Built::Pending);
             }
+            drop(done);
             set.insert(tile);
             spawned += 1;
             let (all, ready, inflight) = (all.clone(), ready.clone(), inflight.clone());
@@ -146,9 +150,9 @@ impl RunAtlas {
             );
             Ok(Built::Pending)
         })?;
-        // Images this frame does not draw wait for their node; beyond the cap those of tiles the frame does not ask are dropped (built again when asked).
+        // Images of tiles the frame does not ask wait for their node; once the waiting reach the cap, those are dropped (built again when asked), so the cap leaves room for the frame's own.
         if let Ok(mut r) = self.ready.lock() {
-            if r.len() > MAX_WAITING {
+            if r.len() >= MAX_WAITING / 2 {
                 let wanted: HashSet<planet_core::TileId> = asked.iter().map(|a| a.1).collect();
                 r.retain(|t, _| wanted.contains(t));
             }

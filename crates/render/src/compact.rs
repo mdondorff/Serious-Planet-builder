@@ -618,21 +618,24 @@ fn atlas_quadrant(word: u32, uv: vec2<f32>) -> vec4<f32> {
 
 // The atlas read of a fragment, made once per fragment: w is 0 for a node with no slot (the blocks are read). A level-11 node (the quadrant bit) shows `mix(fine read, the parent's block quadrant, morph factor)`: at the end of its band the child shows what its parent's block shows.
 // Each read has one call site: a node without the quadrant, or at morph 0, reads its own cells only (4 loads); at morph 1 the node shows the quadrant only (4 loads; where the quadrant has no value the node reads its blocks); inside the band both (8 loads).
+// A morph factor from MORPH_ONE up counts as 1: the interpolation of a varying that is 1 at every vertex may give a rounding step less, and the node then takes one branch, not a speckle of both.
+const MORPH_ONE: f32 = 0.9999990463256836;
 fn atlas_cells(in: VsOut) -> vec4<f32> {
     let word = tile_refs[in.node_index].y;
     if ((word & 0x80000000u) == 0u) {
         return vec4<f32>(0.0);
     }
     let blend = (word & 0x1000000u) != 0u;
+    let at_one = in.morph >= MORPH_ONE;
     var fine = vec4<f32>(0.0);
-    if (!blend || in.morph < 1.0) {
+    if (!blend || !at_one) {
         fine = atlas_read(word, in.aux);
         if (!blend || fine.w < 0.5 || in.morph <= 0.0) {
             return fine;
         }
     }
     let coarse = atlas_quadrant(word, in.aux);
-    if (in.morph >= 1.0) {
+    if (at_one) {
         return coarse;
     }
     if (coarse.w > 0.5) {

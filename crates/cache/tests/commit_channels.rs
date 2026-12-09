@@ -776,6 +776,19 @@ fn a_node_built_off_the_frame_path_keeps_no_slot_while_pending_and_gets_one_when
     let p = slots.plan_with(512, &third, |t, n, mip| slot_of(&readers, t, n, mip).map(Built::Image)).unwrap();
     assert_eq!((p.entries.len(), p.pending, slots.used()), (1, 0, 2));
     assert!(p.entries[0].texels.is_some(), "the ready image is written into its slot");
+    // The room is counted once a frame and a pending node reserves it (the numerics review): two slots, one held by a drawn tile, and five new nodes answered pending: one is asked, four are dropped.
+    let mut small = AtlasSlots::new(2);
+    small.plan_with(512, &[(0, tile(4, 4))], |t, n, mip| slot_of(&readers, t, n, mip).map(Built::Image)).unwrap();
+    let mut frame: Vec<(u32, FaceTile)> = vec![(0, tile(4, 4))];
+    frame.extend((1..=5u32).map(|k| (k, tile(4 + k, 5))));
+    let mut calls = 0;
+    let p = small
+        .plan_with(512, &frame, |_, _, _| {
+            calls += 1;
+            Ok(Built::Pending)
+        })
+        .unwrap();
+    assert_eq!((calls, p.pending, p.dropped, p.entries.len()), (1, 1, 4, 1), "one free slot: one image asked, the rest dropped this frame");
 }
 
 // spec: STRM-090, TEST-221

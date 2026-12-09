@@ -261,9 +261,9 @@ impl LitSetup {
             if self.atlas.as_ref().is_some_and(|a| !a.serves(readers)) {
                 self.atlas = None;
             }
-            // A scene with a job system builds the slot images off the frame path as the window does; a still builds them in the call.
-            let (builds, share) = (self.atlas_builds_per_frame, self.river_share.as_ref().map(|(_, s)| s.clone()));
-            let atlas = self.atlas.get_or_insert_with(|| crate::atlasplan::RunAtlas::new(readers.clone(), builds, share));
+            // The scenes build the slot images in the call (no pool): a frame they capture never depends on a pool's timing (the window builds them off its frame thread).
+            let builds = self.atlas_builds_per_frame;
+            let atlas = self.atlas.get_or_insert_with(|| crate::atlasplan::RunAtlas::new(readers.clone(), builds, None));
             self.last_atlas = Some(atlas.plan(&mut plan)?);
         }
         Ok(plan)
