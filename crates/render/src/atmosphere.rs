@@ -852,8 +852,10 @@ fn fs_lit_atmo_view(in: VsOut) -> LitOut {
     let sun = vec3<f32>(bitcast<f32>(g.mode.y), bitcast<f32>(g.mode.z), bitcast<f32>(g.mode.w));
     let up = up_at(nodes[in.node_index].up, in.local);
     let climate = tile_climate(in);
-    let drv = tile_drivers(in);
-    let chn = tile_channels(in);
+    // The fragment's one read of the fine-channel atlas, shared by the drivers and the channels (REND-ATLAS1).
+    let cells = atlas_cells(in);
+    let drv = tile_drivers(in, cells);
+    let chn = tile_channels(in, cells);
     // REND-068: the lit paths shade with the cell's bilinear texel normal, so the triangulation does not show
     let gd = ground_detail(in.node_index, in.local, tile_normal(in), up, climate.x, climate.y, in.height - g.extra.x, drv, chn);
     // The direct sun term is unshadowed here: the shadow of the march applies to `sun-direct` in the shadow-apply pass (REND-051).

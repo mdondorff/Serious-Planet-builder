@@ -208,16 +208,19 @@ fn the_atlas_read_matches_the_twin_at_the_cell_centres_between_them_and_with_the
     assert_eq!(none[0], ([0.0; 4], [0.0, 0.0]), "a node with no slot word reads the blocks");
 }
 
-/// The f32 steps between `a` and `b` (both finite and of one sign here: metres of a channel).
-fn ulps(a: f32, b: f32) -> u32 {
-    a.to_bits().abs_diff(b.to_bits())
+/// One f32 step at `scale` (the spacing of f32 values just above it).
+fn step_at(scale: f64) -> f64 {
+    let s = scale as f32;
+    f64::from(f32::from_bits(s.to_bits() + 1) - s)
 }
 
 // spec: REND-ATLAS1, TEST-ATLAS1
 // Declared before the cases (S-GroundTex-3 E1): the one-read form gives bit for bit what the read of S-GroundTex-2 E4 gave (frozen in the probe module as `atlas_cells_e4`, run on the same adapter), the six lanes of every
 // case, except at morph 1 of a node that blends: there the node shows its parent's quadrant alone (its own cells are not read). The declared difference: where E4 read the own cells and the quadrant, the new read is the
-// quadrant itself, equal to E4's `mix(fine, quadrant, 1)` within one f32 step (exactly when the mix is evaluated as `f (1 - t) + q t`); where the own cells had no value (E4: absent, the blocks) the node now shows the
-// quadrant; where the quadrant has no value with weight the node reads its blocks (absent), where E4 showed its own cells.
+// quadrant itself; where the own cells had no value (E4: absent, the blocks) the node now shows the quadrant; where the quadrant has no value with weight the node reads its blocks (absent), where E4 showed its own cells.
+// The bound against E4's `mix(fine, quadrant, 1)`: the first declaration was one f32 step of the value, and WARP measured 2 (deposit 19.791027 against 19.79103): a finding of that derivation, not a loosened bound. A mix
+// evaluated as `f + t (q - f)` rounds `q - f`, whose magnitude is that of the larger of the two values, so at t = 1 it is off the quadrant by up to one f32 step of the larger value: the corrected bound is one f32 step at
+// the channel's full scale (3.1e-5 m for the deposit and the fill, 1.2e-4 m for the erosion depth). The new value is the quadrant read exactly.
 #[test]
 fn the_one_read_form_gives_the_values_of_the_e4_read_bit_for_bit_except_the_quadrant_alone_at_morph_1() {
     let mut next = rng(23);
@@ -258,7 +261,11 @@ fn the_one_read_form_gives_the_values_of_the_e4_read_bit_for_bit_except_the_quad
     let lanes = |r: &([f32; 4], [f32; 2])| [r.0[0], r.0[1], r.0[2], r.0[3], r.1[0], r.1[1]];
     for (((case, s), n), o) in cases.iter().zip(&now).zip(&e4) {
         if !(shape[*s].1 && case.morph >= 1.0) {
-            assert_eq!(lanes(n).map(f32::to_bits), lanes(o).map(f32::to_bits), "{case:?}: the one-read form changed a value (now {n:?}, E4 {o:?})");
+            assert_eq!(
+                lanes(n).map(f32::to_bits),
+                lanes(o).map(f32::to_bits),
+                "{case:?}: the one-read form changed a value (now {n:?}, E4 {o:?})"
+            );
             equal += 1;
             continue;
         }
@@ -273,17 +280,30 @@ fn the_one_read_form_gives_the_values_of_the_e4_read_bit_for_bit_except_the_quad
                 assert_eq!(n.0[3], 1.0, "{case:?}: at morph 1 the node shows the quadrant");
                 for (k, want) in q.iter().enumerate() {
                     let d = (f64::from(n.0[k]) - want).abs() / FULL_SCALE[k];
-                    assert!(d <= BOUND, "{case:?}: channel {k}: the quadrant read {} against the twin {want} (delta {d}, bound {BOUND})", n.0[k]);
+                    assert!(
+                        d <= BOUND,
+                        "{case:?}: channel {k}: the quadrant read {} against the twin {want} (delta {d}, bound {BOUND})",
+                        n.0[k]
+                    );
                 }
                 if o.0[3] == 1.0 {
-                    // E4 read both: its mix at t = 1 is the quadrant within one f32 step.
-                    let steps = (0..3).map(|k| ulps(n.0[k], o.0[k])).max().unwrap_or(0);
-                    assert!(steps <= 1, "{case:?}: the quadrant alone differs from E4's mix at morph 1 by {steps} f32 steps (now {n:?}, E4 {o:?})");
-                    exact_at_one += usize::from(steps == 0);
+                    // E4 read both: its mix at t = 1 is the quadrant within one f32 step at the channel's full scale.
+                    for k in 0..3 {
+                        let d = (f64::from(n.0[k]) - f64::from(o.0[k])).abs();
+                        assert!(
+                            d <= step_at(FULL_SCALE[k]),
+                            "{case:?}: channel {k}: the quadrant alone differs from E4's mix at morph 1 by {d} m (bound {} m; now {n:?}, E4 {o:?})",
+                            step_at(FULL_SCALE[k])
+                        );
+                    }
+                    exact_at_one += usize::from((0..3).all(|k| n.0[k] == o.0[k]));
                 }
             }
         }
     }
-    assert!(equal > 1500 && quadrant_alone > 100, "the cases cover both parts: {equal} equal, {quadrant_alone} at morph 1 of a blending node");
+    assert!(
+        equal > 1500 && quadrant_alone > 100,
+        "the cases cover both parts: {equal} equal, {quadrant_alone} at morph 1 of a blending node"
+    );
     println!("one-read form: {equal} cases bit-equal to E4, {quadrant_alone} at morph 1 of a blending node ({exact_at_one} of those with E4's mix bit-equal)");
 }

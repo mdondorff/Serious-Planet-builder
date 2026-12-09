@@ -77,7 +77,8 @@ fn fragment_entries(source: &str) -> Vec<String> {
     while let Some(l) = lines.next() {
         if l.trim_start().starts_with("@fragment") {
             let sig = if l.contains("fn ") { l.to_string() } else { lines.next().unwrap_or("").to_string() };
-            let name: String = sig.split("fn ").nth(1).unwrap_or("").chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+            let name: String =
+                sig.split("fn ").nth(1).unwrap_or("").chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
             out.push(name);
         }
     }
@@ -102,7 +103,10 @@ fn the_counter_counts_each_call_site_once_and_skips_what_it_is_told() {
 fn a_fragment_reads_the_atlas_at_most_once_eight_loads_in_the_level_11_band_and_four_elsewhere() {
     let src = planet_render::compact_terrain_shader(16);
     let fns = functions(&src);
-    assert!(fns.contains_key("atlas_read") && fns.contains_key("atlas_quadrant") && fns.contains_key("atlas_cells"), "the atlas reads of STRM-090");
+    assert!(
+        fns.contains_key("atlas_read") && fns.contains_key("atlas_quadrant") && fns.contains_key("atlas_cells"),
+        "the atlas reads of STRM-090"
+    );
     assert_eq!(loads("atlas_read", &fns, &[], 0), 4, "the own cells: four texels");
     assert_eq!(loads("atlas_quadrant", &fns, &[], 0), 4, "the parent's quadrant: four texels");
     let entries = fragment_entries(&src);
