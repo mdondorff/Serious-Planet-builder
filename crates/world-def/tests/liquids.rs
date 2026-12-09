@@ -173,7 +173,7 @@ fn the_table_and_the_sea_round_trip_through_the_file_and_the_fixture_describes_a
     d.set_liquid(LiquidKindId(1), &lava()).unwrap();
     d.set_sea(BodyId::PLANET, &SeaParams { level_m: 0.0, liquid: LiquidKindId(1), min_area_fraction: 0.01 });
     let text = to_toml(&d).unwrap();
-    assert!(text.starts_with("schema_version = 2\n"));
+    assert!(text.starts_with("schema_version = 3\n"), "written in the current version (3 since WDEF-021)");
     assert!(text.contains("[liquid.1]\n") && text.contains("emission_r = 40.0\n") && text.contains("[body.0]\n"));
     assert!(text.contains("liquid = 1\n"), "the kind id is an integer: {text}");
     let back = parse_definition(&text).unwrap();
@@ -204,9 +204,10 @@ fn the_types_of_the_new_nodes_are_fixed_where_the_program_reads_them() {
 // spec: WDEF-002
 #[test]
 fn version_one_files_load_through_the_identity_step_and_a_build_that_knows_version_two_names_newer_ones() {
-    assert_eq!(SCHEMA_VERSION, 2);
-    assert_eq!(MIGRATIONS.len(), 1);
-    assert_eq!(MIGRATIONS[0].from, 1);
+    // Version 3 (WDEF-021) added the identity step from 2; the step from 1 is still the first.
+    assert_eq!(SCHEMA_VERSION, 3);
+    assert_eq!(MIGRATIONS.len(), 2);
+    assert_eq!((MIGRATIONS[0].from, MIGRATIONS[1].from), (1, 2));
     let v1 = "schema_version = 1\n[world]\nseed = 42\n[body.0]\nradius_m = 6371000.0\n";
     let v2 = "schema_version = 2\n[world]\nseed = 42\n[body.0]\nradius_m = 6371000.0\n";
     let (a, b) = (parse_definition(v1).unwrap(), parse_definition(v2).unwrap());

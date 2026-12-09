@@ -55,6 +55,7 @@ pub mod stamp;
 /// Test-only stress terrain; only test builds enable the `stress` feature (dev-dependencies).
 #[cfg(feature = "stress")]
 pub mod stress;
+pub mod surface_material;
 pub mod terrain;
 pub mod uplift;
 pub mod uplift_preview;
