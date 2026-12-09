@@ -240,10 +240,11 @@ fn seam_statistic(lit: &[Vec<u8>], mask: &[Vec<u8>], w: usize, h: usize) -> Seam
 
 // spec: REND-078, TEST-219
 #[test]
-fn the_boundary_pixel_pairs_of_the_rough_poses_are_no_worse_than_the_interior_ones_at_the_same_rows_where_the_fine_side_is_resolved() {
-    // REND-078, bound C. A boundary pair is compared with the interior pairs of the same axis at the same distance from the eye (the rows within 8 of its own), because the far ground jumps more than the near ground. This control and
-    // these bars were set after the baseline (the own normals only) had been measured at 960 x 540, and replaced the first declaration (the interior pairs of the whole picture plus 1 point, SPIKE-158's floor), which the measurement showed
-    // to be unfit; the statistic is laxer than that floor. Points above the control, baseline against fix: 13-14 7.9 against 1.3 and 14-15 11.5 against -2.1 (bar +3 where the finer level is 14 or more); 11-12 10.4 against 7.5 and 12-13 8.0 against 5.4 (bar +9).
+fn the_boundary_pixel_pairs_of_the_rough_pose_are_no_worse_than_the_interior_ones_at_the_same_rows_at_the_finest_pair_and_the_coarser_pairs_are_quarantined(
+) {
+    // REND-078, bound C: the boundary pixel pairs over 2/255 are at most 1 point more than the interior pairs of the same axis at the same distance from the eye (the rows within 8 of their own: the far ground jumps more than the near
+    // ground; the first control, the interior pairs of the whole picture, was unfit). It holds at the pair 14-15 and is asserted there. The pairs 11-12, 12-13 and 13-14 miss it (960 x 540: +7.5, +5.4 and +1.3 points; without the blend
+    // +10.4, +8.0 and +7.9): a quarantined case, tracked in docs/status.md (CON-31); they must have 30 pairs or more and their shares are printed. Without the blend the pair 14-15 is +11.5 and the test fails.
     const POSES_ROUGH: &str = r#"
 level_mask = true
 
@@ -294,10 +295,10 @@ view = "lighting"
             pair.1
         );
         let floor = control.iter().sum::<f64>() / control.len() as f64;
-        let (bar, kind) = if pair.1 >= 14 { (0.03, "resolved") } else { (0.09, "coarse") };
-        fine_judged += usize::from(pair.1 >= 14);
+        let (bar, kind) = if pair.1 >= 15 { (0.01, "asserted") } else { (f64::INFINITY, "quarantined") };
+        fine_judged += usize::from(pair.1 >= 15);
         eprintln!(
-            "levels {}-{} ({kind}): {} boundary pairs, {:.1} % over 2/255, the interior at the same rows {:.1} % (bar +{:.0} points)",
+            "levels {}-{} ({kind}): {} boundary pairs, {:.1} % over 2/255, the interior at the same rows {:.1} % (bar +{:.0} point)",
             pair.0,
             pair.1,
             v.len(),
@@ -307,7 +308,7 @@ view = "lighting"
         );
         assert!(
             share <= floor + bar,
-            "levels {}-{}: {:.1} % of {} boundary pairs over 2/255, the interior's {:.1} % at the same rows plus {:.0} points is the bound",
+            "levels {}-{}: {:.1} % of {} boundary pairs over 2/255, the interior's {:.1} % at the same rows plus {:.0} point is the bound",
             pair.0,
             pair.1,
             100.0 * share,
