@@ -456,12 +456,25 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
     let mut dirs = Vec::with_capacity(1 + crate::normals::lattice_direction_count(cells));
     dirs.push(centre);
     dirs.extend(crate::normals::lattice_directions(map, id, cells));
-    // The parent block (GEN-025): the heights it needs ride in the same batch, after the tile's own, at the parent's own directions.
-    let lattice_len = dirs.len();
+    // The parent block (GEN-025): the heights it needs ride in the same batch, after the tile's own, at the parent's own directions; a direction the tile's own lattice
+    // already holds (the parent's lattice points inside the tile are the tile's even points, the same bits) is asked once.
     let parent = parent_block_plan(map, id, cells);
-    if let Some(p) = &parent {
-        dirs.extend_from_slice(&p.dirs);
-    }
+    let block_at: Vec<usize> = match &parent {
+        Some(p) => {
+            let key = |d: &Vec3| [d.x.to_bits(), d.y.to_bits(), d.z.to_bits()];
+            let mut seen: std::collections::HashMap<[u64; 3], usize> = dirs.iter().enumerate().map(|(i, d)| (key(d), i)).collect();
+            p.dirs
+                .iter()
+                .map(|d| {
+                    *seen.entry(key(d)).or_insert_with(|| {
+                        dirs.push(*d);
+                        dirs.len() - 1
+                    })
+                })
+                .collect()
+        }
+        None => Vec::new(),
+    };
     let (all, climate) = field.heights_and_climate(map, id, &dirs, &|| false);
     let (driver_words, channel_words) = driver_blocks(field, map, id);
     let h_origin = all[0];
@@ -485,7 +498,8 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
     }
     let parent_words: Vec<u32> = match &parent {
         Some(p) => {
-            let n = crate::normals::block_normals(p.id, cells, radius_m, (p.k0, p.l0, cells / 2), &p.dirs, &all[lattice_len..]);
+            let block_heights: Vec<f64> = block_at.iter().map(|&i| all[i]).collect();
+            let n = crate::normals::block_normals(p.id, cells, radius_m, (p.k0, p.l0, cells / 2), &p.dirs, &block_heights);
             n.into_iter().map(|v| pack_normal(oct_encode(v))).collect()
         }
         None => {

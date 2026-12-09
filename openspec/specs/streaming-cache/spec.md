@@ -376,7 +376,7 @@ Source: CON-14, CON-20, CON-21, ADR 0031 point 4, ADR 0033 points 1-3, 9 (accept
 
 #### Scenario: Fill time at the cap
 - **WHEN** the 8,763 slots of a full ground-1m fill wait at the default cap
-- **THEN** it takes 83 frames of 106 compact tiles (10,968 B each)
+- **THEN** it takes 93 frames of 95 compact tiles (10,968 B each)
 
 #### Scenario: Node records
 - **WHEN** a frame is drawn

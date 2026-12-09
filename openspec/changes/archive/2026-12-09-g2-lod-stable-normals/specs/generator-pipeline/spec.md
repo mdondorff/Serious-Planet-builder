@@ -19,8 +19,8 @@ Detail:
 | 1100 + 8 (cells + 1)^2 | 4 (cells / 2 + 1)^2 | parent block (the coarse normals of REND-078), row-major |
 
 - the parent block holds, for the tile's quadrant `(qx, qy)` of its parent tile, the normal words of the parent's own texels: word `(a, b)` is the normal word of texel `(qx cells / 2 + a, qy cells / 2 + b)` of the parent, bit for bit, for `a` and `b` from 0 to `cells / 2`;
-- a tile with no parent in the compact format (the render floor, level 3) holds in word `(a, b)` its own normal word of texel `(2 a, 2 b)`;
-- the builder asks for the heights of the block's points (the parent's lattice quadrant and its stencil neighbours, 357 at cells 32) in the same batch as the tile's own (GEN-020): 1,579 directions at cells 32 for a tile above the render floor, 1,222 below it.
+- a tile with no parent in the compact format (the compact floor, level 3) holds in word `(a, b)` its own normal word of texel `(2 a, 2 b)`;
+- the builder asks for the heights of the block's stencil neighbours that lie beyond the tile's own ring, `4 (cells / 2 + 1)` of them (68 at cells 32), in the same batch as the tile's own (GEN-020): 1,290 directions at cells 32 for a tile above the compact floor, 1,222 at the floor; the block's vertices are the tile's even lattice points and are asked once.
 
 #### Scenario: Offsets and stride
 - **WHEN** a slot is built at cells 16, 32 and 64

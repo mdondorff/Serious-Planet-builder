@@ -59,10 +59,11 @@ fn a_tile_evaluates_its_lattice_its_ring_without_the_corners_its_origin_and_for_
         let expect = lattice_direction_count(cells) + 1;
         let field = Counting { asked: AtomicUsize::new(0) };
         let _ = compact_tile_field(&field, &TangentWarp, t, cells, R);
-        // A compact tile above the render floor also asks for the points of its parent block (GEN-025, MESH_VERSION 12): the 17 x 17 vertices of its quadrant of the
-        // parent's lattice and their stencil neighbours, in the same batch; the CPU mesh asks nothing more.
-        let parent_points = planet_generators::normals::block_points(cells, 0, 0, cells / 2).len();
-        assert_eq!(field.asked.load(Ordering::SeqCst), expect + parent_points, "compact tile, {cells} cells");
+        // A compact tile above the render floor also asks for the points of its parent block (GEN-025, MESH_VERSION 12) that its own lattice does not hold: the stencil
+        // neighbours of its quadrant of the parent's lattice that lie beyond its own ring, `4 (cells / 2 + 1)` of them (the quadrant's own vertices are the tile's even points,
+        // the same directions); the CPU mesh asks nothing more.
+        let extra = 4 * (cells as usize / 2 + 1);
+        assert_eq!(field.asked.load(Ordering::SeqCst), expect + extra, "compact tile, {cells} cells");
         let field = Counting { asked: AtomicUsize::new(0) };
         let _ = tile_mesh_field(&field, &TangentWarp, t, cells, R);
         assert_eq!(field.asked.load(Ordering::SeqCst), expect, "CPU mesh, {cells} cells");
