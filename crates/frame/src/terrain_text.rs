@@ -209,7 +209,7 @@ impl TerrainPlan {
                 ["water", ..] | ["liquid", ..] | ["wnode", ..] | ["wmask", ..] | ["wmaskdropped", ..] => water_lines.push(t.clone()),
                 ["rivers", ..] | ["rnode", ..] => river_lines.push(t.clone()),
                 ["atlas", ..] | ["anode", ..] => atlas_lines.push(t.clone()),
-                ["smat", ..] | ["smatn", ..] => material_lines.push(t.clone()),
+                ["smat", ..] | ["smatd", ..] | ["smatn", ..] => material_lines.push(t.clone()),
                 ["node", id, "level", level, "origin", ox, oy, oz, "rel", rx, ry, rz, "morph", m, ms, me, "color", r, g, b, a, "mesh_key", key, tail @ ..] =>
                 {
                     // `shore_ramp <h32>` ended a node line from the first REND-030 until the ramp followed the fragment's distance: read

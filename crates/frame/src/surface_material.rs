@@ -27,20 +27,26 @@ pub const NODE_RULE_MASK: u32 = 0xff;
 pub const NODE_LEVEL_SHIFT: u32 = 8;
 
 /// The surface material part of a frame's plan (REND-080): the packed table (with the on flag and the appearances), the body's radius (the break-up's
-/// anchor cells, GEN-222) and each node's word (the rule word and the water bit), in the order of the plan's nodes. `None` in the plan draws what the plan
-/// drew before the function existed.
+/// anchor cells, GEN-222) and each node's word (the rule word, the level slot and the water bit), in the order of the plan's nodes. `None` in the plan draws
+/// what the plan drew before the function existed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurfaceMaterialPart {
     pub radius_m: f64,
     pub table: Vec<u8>,
     pub node_words: Vec<u32>,
+    /// The plan's diagnostic: water nodes past the uniform's [`GPU_LEVELS`] distinct levels, drawn with no liquid (never with another node's level).
+    pub levels_dropped: u32,
 }
 
 impl SurfaceMaterialPart {
-    /// The lines of the part in the frame plan's text (no trailing newline): the radius and the table in hex, then one line per node with a word that is not 0.
+    /// The lines of the part in the frame plan's text (no trailing newline): the radius and the table in hex, the dropped water nodes when there are any, then
+    /// one line per node with a word that is not 0.
     pub fn to_text(&self) -> String {
         let hex: String = self.table.iter().map(|b| format!("{b:02x}")).collect();
         let mut s = format!("smat {:016x} {hex}\n", self.radius_m.to_bits());
+        if self.levels_dropped > 0 {
+            s += &format!("smatd {}\n", self.levels_dropped);
+        }
         for (i, w) in self.node_words.iter().enumerate().filter(|(_, w)| **w != 0) {
             s += &format!("smatn {i} {w:08x}\n");
         }
@@ -61,7 +67,12 @@ impl SurfaceMaterialPart {
                         .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| format!("smat: bad hex: {e}")))
                         .collect::<Result<Vec<u8>, String>>()?;
                     let bits = u64::from_str_radix(radius, 16).map_err(|e| format!("smat: bad radius '{radius}': {e}"))?;
-                    part = Some(SurfaceMaterialPart { radius_m: f64::from_bits(bits), table, node_words: vec![0; nodes] });
+                    part =
+                        Some(SurfaceMaterialPart { radius_m: f64::from_bits(bits), table, node_words: vec![0; nodes], levels_dropped: 0 });
+                }
+                ["smatd", n] => {
+                    let p = part.as_mut().ok_or("an smatd line before the smat line")?;
+                    p.levels_dropped = n.parse().map_err(|e| format!("smatd: bad count '{n}': {e}"))?;
                 }
                 ["smatn", i, w] => {
                     let p = part.as_mut().ok_or("an smatn line before the smat line")?;
@@ -164,6 +175,30 @@ pub fn material_anchor(origin: [f64; 3], radius_m: f64) -> ([i32; 3], [f32; 3], 
     )
 }
 
+/// The precondition of REND-080's weight bound: every ramp of every response at least 1/64 of its larger corner's magnitude wide (`b - a >= max(|a|, |b|) /
+/// 64`, open ends and steps aside). `None` when the table meets it, else the first ramp that does not, named. Not a refusal of the world table (its weights
+/// are then presentation with a larger error); the presets are held to it by a test.
+pub fn ramp_width_refusal(table: &SurfaceMaterialTable) -> Option<String> {
+    for (kind, entries) in [("substrate", &table.substrates), ("overlay", &table.overlays)] {
+        for e in entries.iter() {
+            for (k, r) in e.responses.iter().enumerate() {
+                for (lo, hi) in [(r.at[0], r.at[1]), (r.at[2], r.at[3])] {
+                    if !(lo.is_finite() && hi.is_finite()) || lo == hi {
+                        continue;
+                    }
+                    if hi - lo < lo.abs().max(hi.abs()) / 64.0 {
+                        return Some(format!(
+                            "{kind} of material {}, response {k} (channel {}): the ramp {lo} to {hi} is narrower than 1/64 of its corners",
+                            e.material, r.channel
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// The GPU rule word of a surface type (0 none, else the rule's slot + 1): `rule_slots` from [`pack_table`]; a surface type with no rule in the table is none.
 pub fn rule_word(rule_slots: &[usize], surface_type: Option<usize>) -> u32 {
     surface_type.and_then(|t| rule_slots.iter().position(|s| *s == t)).map_or(0, |k| k as u32 + 1)
@@ -220,5 +255,5 @@ pub fn build_part(
         let at = 16 * LEVELS_VEC4 + 4 * k;
         bytes[at..at + 4].copy_from_slice(&b.to_le_bytes());
     }
-    Ok((SurfaceMaterialPart { radius_m, table: bytes, node_words }, dropped))
+    Ok((SurfaceMaterialPart { radius_m, table: bytes, node_words, levels_dropped: dropped as u32 }, dropped))
 }

@@ -46,7 +46,7 @@ fn breakup_hash(i: i32, j: i32, plane: u32, salt: u32) -> u32 {
 }
 
 // One octave of the break-up on one plane (GEN-222): the octave's cell `(cu >> shift, cv >> shift)` (arithmetic shifts, floor) and the bilinear blend of its
-// corners' hashes / 2^32 with the weights `3t^2 - 2t^3`. Returns the value in x and the cell's two integers, as bits, in y and z.
+// corners' hashes / 2^32 (an exact `ldexp`, no planet-scale literal: CON-11's scan) with the weights `3t^2 - 2t^3`. Returns the value in x and the cell's two integers, as bits, in y and z.
 fn breakup_octave(cu: i32, cv: i32, fu: f32, fv: f32, plane: u32, shift: u32, salt: u32) -> vec3<f32> {
     let i = cu >> shift;
     let j = cv >> shift;
@@ -55,10 +55,10 @@ fn breakup_octave(cu: i32, cv: i32, fu: f32, fv: f32, plane: u32, shift: u32, sa
     let tv = (f32(cv - (j << shift)) + fv) / scale;
     let su = tu * tu * (3.0 - 2.0 * tu);
     let sv = tv * tv * (3.0 - 2.0 * tv);
-    let v00 = f32(breakup_hash(i, j, plane, salt)) / 4294967296.0;
-    let v10 = f32(breakup_hash(i + 1, j, plane, salt)) / 4294967296.0;
-    let v01 = f32(breakup_hash(i, j + 1, plane, salt)) / 4294967296.0;
-    let v11 = f32(breakup_hash(i + 1, j + 1, plane, salt)) / 4294967296.0;
+    let v00 = ldexp(f32(breakup_hash(i, j, plane, salt)), -32);
+    let v10 = ldexp(f32(breakup_hash(i + 1, j, plane, salt)), -32);
+    let v01 = ldexp(f32(breakup_hash(i, j + 1, plane, salt)), -32);
+    let v11 = ldexp(f32(breakup_hash(i + 1, j + 1, plane, salt)), -32);
     let a = v00 + (v10 - v00) * su;
     let b = v01 + (v11 - v01) * su;
     return vec3<f32>(a + (b - a) * sv, bitcast<f32>(i), bitcast<f32>(j));

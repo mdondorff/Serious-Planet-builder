@@ -78,6 +78,11 @@ fn a_node_word_holds_its_rule_and_a_water_node_its_level_slot_and_levels_past_th
     let many: Vec<Option<f32>> = (0..300).map(|k| Some(k as f32)).collect();
     let (p, dropped) = build_part(&t, &app, true, 6.371e6, &vec![None; 300], &many).unwrap();
     assert_eq!(dropped, 300 - GPU_LEVELS);
+    assert_eq!(p.levels_dropped as usize, dropped, "the plan's diagnostic counts them");
+    let text = p.to_text();
+    let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split_whitespace().collect()).collect();
+    assert!(lines.iter().any(|l| l.as_slice() == ["smatd", "44"]), "the text carries the count");
+    assert_eq!(SurfaceMaterialPart::from_lines(&lines, 300).unwrap(), p);
     assert_eq!(p.node_words[255], NODE_WATER_BIT | (255 << NODE_LEVEL_SHIFT));
     assert_eq!(p.node_words[256], 0, "past the room: no water bit, never another node's level");
     assert!(build_part(&t, &app, true, 6.371e6, &[None], &[]).is_err(), "one level per node");
@@ -175,4 +180,21 @@ fn the_part_reads_back_from_its_text_and_a_table_of_the_wrong_size_is_refused() 
     let short = format!("smat {:016x} 00", 6.371e6f64.to_bits());
     let lines: Vec<Vec<&str>> = short.lines().map(|l| l.split_whitespace().collect()).collect();
     assert!(SurfaceMaterialPart::from_lines(&lines, 3).unwrap_err().contains("hex digits"));
+}
+
+// spec: REND-080, TEST-226
+#[test]
+fn every_preset_table_meets_the_ramp_width_of_the_weight_bound() {
+    // REND-080's weight bound of 1e-4 holds on a table whose every ramp is at least 1/64 of its larger corner's magnitude wide; a new preset that breaks it
+    // fails here instead of loosening the bound silently.
+    // One entry per preset of WDEF-021 (a new preset is one more entry).
+    #[allow(clippy::single_element_loop)]
+    for (name, t) in [("earth", SurfaceMaterialTable::earth())] {
+        assert_eq!(planet_frame::surface_material::ramp_width_refusal(&t), None, "the {name} preset");
+    }
+    // A ramp narrower than that is named.
+    let mut narrow = SurfaceMaterialTable::earth();
+    narrow.substrates[0].responses[0].at = [5_000.3, 5_000.8, f64::INFINITY, f64::INFINITY];
+    let why = planet_frame::surface_material::ramp_width_refusal(&narrow).expect("a narrow ramp");
+    assert!(why.contains("5000.3") && why.contains("1/64"), "{why}");
 }
