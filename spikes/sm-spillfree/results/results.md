@@ -1,4 +1,4 @@
-# SPIKE-(pending) results: the spill-free surface material function (S-GroundTex-4 E1, ground-textures O3)
+# SPIKE-161 results: the spill-free surface material function (S-GroundTex-4 E1, ground-textures O3)
 
 Opened: 2026-12-09
 Exit: S-GroundTex-4 E1 (mode P; the lead's order #234, 2026-12-09)
@@ -23,6 +23,7 @@ Code location: branch `spike/sm-spillfree` (throwaway).
   - an open end: `a' = -f32::MAX`, `1/rise = 1` (the term is at least 1 at every finite driver); the fall the mirror.
 - **One pass, no weight array:** the overlays from the topmost down, `c = clamp(p, 0, 1)`, `acc += c * left * appearance[m]`, `left *= 1 - c`; then the substrates, `acc_s += q * appearance[m]`, `S += q`; at the end `acc += left * (acc_s / max(S, 1) + max(1 - S, 0) * appearance[fallback])`. Each product once. `acc` holds the albedo (xyz) and the roughness (w).
 - **The top two `(id, weight)` in scalars:** the overlays tracked by their final weight, the substrates by `q` (one scale for all, so their order is final), then the substrates' two scaled, the fallback added, the candidates merged into the top two with a repeated id summed (no id twice). Exact where a material has at most one entry besides the fallback (every preset: a tier-A test); a material split over more entries may be under-ranked (recorded, not built).
+- **The lead's checks (2026-12-09):** the channel pick is nested selects (`select(select(q.x, q.y, c == 1), select(q.z, q.w, c == 3), c >= 2)`), no index at run time, so no backend can lower it to a local array; and `pack_table` refuses a table with a material in two places (two entries, or an entry and the fallback), naming the material, so the top two's exactness is a refusal, not a silent drift.
 - **Views:** 14 the top one's appearance, 15 the two weights as red and green (from the three largest of #1964).
 - **Measure:** `MeasureVariant::MaterialOnly` draws the material pipelines from the `NoMaterial` source; the ground baseline times it as a third variant when `PLANET_SPIKE_SM=1`, with the look's function on (`--look` with `on = true`).
 

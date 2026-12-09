@@ -246,10 +246,12 @@ fn sm_trap(t: vec4<f32>, x: f32) -> f32 {
     return clamp(min((x - t.x) * t.y, (t.z - x) * t.w), 0.0, 1.0);
 }
 
-// Channel `ch` of the driver vector held in three vec4 (WDEF-021's order): a vector's component, no array.
+// Channel `ch` of the driver vector held in three vec4 (WDEF-021's order): selects only, no array and no index at run time (the lead's check, SPIKE-161: a
+// dynamic vector index may be lowered to a local array by a backend).
 fn sm_channel(v0: vec4<f32>, v1: vec4<f32>, v2: vec4<f32>, ch: u32) -> f32 {
     let q = select(select(v0, v1, ch >= 4u), v2, ch >= 8u);
-    return q[ch & 3u];
+    let c = ch & 3u;
+    return select(select(q.x, q.y, c == 1u), select(q.z, q.w, c == 3u), c >= 2u);
 }
 
 // The rule's biases of the four channels of vec4 `k` (0 none).

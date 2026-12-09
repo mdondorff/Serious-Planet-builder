@@ -224,4 +224,11 @@ fn sm_o3_every_preset_has_each_material_in_at_most_one_entry_besides_the_fallbac
     };
     let (_, top) = one_pass(&t, &[[0.0; 4]; 3], [0.5; 11], None);
     assert_eq!(top[0], (0, 1.0), "the overlay covers all: one id, summed");
+    // the GPU's packing refuses such a table, naming the material (the lead's check: no silent drift)
+    let e = planet_frame::surface_material::pack_table(&t, &[[0.5; 4]; 3], true).unwrap_err();
+    assert!(e.contains("material 1") && e.contains("SPIKE-161"), "{e}");
+    let mut fb = SurfaceMaterialTable::earth();
+    fb.fallback = fb.substrates[0].material;
+    let n = fb.materials.len();
+    assert!(planet_frame::surface_material::pack_table(&fb, &vec![[0.5; 4]; n], true).unwrap_err().contains("the fallback"));
 }

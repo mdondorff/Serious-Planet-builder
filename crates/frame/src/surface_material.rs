@@ -112,6 +112,16 @@ pub fn pack_table(table: &SurfaceMaterialTable, appearance: &[[f32; 4]], on: boo
     if appearance.len() != table.materials.len() {
         return Err(format!("{} appearances for {} materials", appearance.len(), table.materials.len()));
     }
+    // spike/sm-spillfree (SPIKE-161): the shader's top two are exact only where each material has one entry and the fallback none; a table that breaks it is
+    // refused naming the material, so the top two cannot drift without notice.
+    for (id, _) in &table.materials {
+        let n = entries.iter().filter(|(e, _)| e.material == *id).count() + usize::from(table.fallback == *id);
+        if n > 1 {
+            return Err(format!(
+                "material {id} has {n} places (entries, or an entry and the fallback): the spill-free function's top two need one (SPIKE-161)"
+            ));
+        }
+    }
     let slot = |id: u16| table.materials.iter().position(|(m, _)| *m == id).ok_or(format!("material {id} is not in the table"));
     let mut words = vec![0u32; MATERIAL_TABLE_BYTES / 4];
     let put = |words: &mut [u32], vec4: usize, lane: usize, w: u32| words[vec4 * 4 + lane] = w;
