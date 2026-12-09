@@ -57,9 +57,9 @@ Status: open (2026-12-09 night: the twins rerun after the reorientation and the 
 | REND-084 crests (36 cases: share, max, contrast) | share within the flanks in every case; max over 1.2 x the flanks in 7 of 36 and contrast under 0.85 in 4 (extreme-value statistics of a photo texture over 60 lines; mostly at 45-degree flanks) | the same picture | pass |
 | REND-085 bedding | Rock030 is not bedded (coherence 0.07-0.49, angles random): no library set can show the bar | the same | none |
 | REND-086 continuity (cube edges) | after the cross-fade: 0.2-3.0 % of pairs over 2/255 at the edge against 0.8-2.2 % inside: pass | 1.2-3.0 % against 0.8-2.5 %: pass | pass |
-| REND-087 drift (at most 2 %), slope 30 deg | rock +4.4 %, grass +0.2 %, scree +0.5 %, soil +0.9 %, snow +0.2 %; rock and grass mixed (length-preserving) -3.6 %, +0.7 % without the break-up: fail (rock, mix) | rock +3.5 %, grass +1.9 %, scree -0.6 %, soil +1.2 %, snow -0.1 %; mixed -3.6 %, +1.1 % without the break-up: fail (rock, mix) | rock -6.6 % |
+| REND-087 drift (at most 2 %), slope 30 deg, the lead's patch of 1 km (40 cells of the 24 m octave), 30,000 points (noise about 0.3 %) | rock +2.74 %: fail; grass +0.88 %, scree +0.40 %, soil +0.52 %, snow +0.05 %; rock and grass mixed -0.33 %: pass | rock +2.01 %: on the bar; grass +0.99 %, scree +0.84 %, soil +0.59 %, snow -0.05 %; mixed -0.42 %: pass | rock -6.6 % (64 m patch) |
 | REND-088 (a) samples, worst path (at most 24) | 32 at a cell corner, 64 in the cube-edge band: fail | 24, 48 in the cube-edge band (about 1e-6 of the surface): pass outside the band | 0 samples, 72 hashes |
-| REND-088 (b) ms | not measured (no window) | not measured | 1.2-2.9 ms |
+| REND-088 (b) ms (the method's share at most 1.0 ms; crusader, RTX, 1440p, the five 30-degree poses, `raw/cost-ms.txt`) | +4.3 to +8.7 over the function-off frame, +3.2 to +6.8 over today: fail | +6.0 to +12.4 over off, +4.8 to +11.0 over today: fail | today's share 1.1 to 1.9 ms |
 
 ## Findings that changed the methods (dated in the header)
 - The reorientation (R) is most of REND-087: rock's drift at 30 deg fell from +15.3 % to +4.4 % (M1) and from +11.6 % to +3.5 % (M2), scree's from +5.0 % to +0.5 %; the slope-0 and slope-30 runs were identical before it (the tell). A weaker normal strength (0.5, 0.25, the shader's rule) now drifts more (rock +4 to +6 %): not a lever.
@@ -76,6 +76,12 @@ Status: open (2026-12-09 night: the twins rerun after the reorientation and the 
 - M2 has no grid, but at 30 m a swirl of rotated cells: Grass004 has large dark streaks, and the random turn per hex cell (1.4 m) shows the cells as arcs; REND-082's autocorrelation does not see it (each cell's content differs, only its outline repeats). Candidates: no in-plane turn for streaky sets, cells of two periods, Mikkelsen's luminance-weighted blend.
 - Rock030 is a dark set (mean albedo 0.08): the cone reads near black against today's climate rock; the library has no other rock.
 - The colours differ from today's column because the methods take the sets' albedo where today takes the climate's (the bench's climate is dry: sand); the sheet is not a like-for-like colour comparison.
+
+## The final sheet (crusader, `images/e5-final-sun30.jpg`, `e5-final-sun10.jpg`, index and readings beside them) and its look-review (`images/e5-final-look-review.md`)
+- M1: four canon findings, all "grids must be invisible": the 64 m cells as squares at a 10-degree sun (ramp 300 m, pad 30 m; faint at 30 degrees) and tiling stripes at the pad eye. Probable mechanism: the cell's turn rotates each normal map's mean tilt (measured on the maps: Rock030 3.8 deg, Ground037 1.16 deg, Grass004 0.7 deg), about 12 % of shading at a 10-degree sun between cells. Fix at the source (not built): remove the mean tilt at import.
+- M2: no canon finding.
+- Both methods draw the cone darker than today (Rock030's short normals).
+- The 64 m patch of the first drift runs showed a local offset (-3.6 % for the mix), not a drift: a look question for the sheet (the lead, 2026-12-09).
 
 ## What the second sheet shows (`images/e5-sheet-draft-2.jpg`; RTX, the same bench and poses, after (R), (F) and (C))
 - Colours like for like: the methods take today's material colours, the sets give the detail.
