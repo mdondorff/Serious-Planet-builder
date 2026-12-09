@@ -26,7 +26,7 @@ O8 returns as the integration gate before ground-textures O5. No erosion, lake o
 - K5 and K7 rib follow-ups (S-Erosion-9 E4 record: K5's 814 m family, a receiver-free K7 incision) and any kind-21 channel-range change ground-textures O1-O4 finds.
 
 ## Tracked
-- **E2 bound at 11-12, 12-13** (quarantined, CON-31): +3.6, +1.1 points over the bar against the direction-matched inside of a tile; tile-edge pairs +9.6, +7.2 at 11, 12: farthest rows, geometry or raster side, not the texels or their read
+- **E2 bound at 11-12, 12-13** (quarantined, CON-31): +3.6, +1.1 points over the bar against the direction-matched inside of a tile; the same-level tile-edge excess (+9.6, +7.2 at 11, 12) is raster at grazing incidence: only the horizon band where a coarsest tile is 2-5 rows tall, data continuous (S1, 2026-12-09); low priority.
 - **Region bake's BUDG requirement** (ADR 0136 point 6): bytes a cell, tile ceiling and the refusal of a set over the allowance; before the next region-size decision and any planet bake.
 - **E1's residual streaming lag** (owner, 2026-12-05): ready-to-stable +14 s at the owner's pose against +5 s before #1822; addressed before O8's 20-minute flight (S-Erosion-8 E5, target <= +7.5 s).
 - **Near-limit `planet-cache` `class_source_store::the_class_source_is_part_of_every_key_and_the_legacy_keys_are_untouched`** (2026-12-03, crusader E5 prepush): 180 s kill under other lanes' load, 82.6 s alone. Each further hit adds to the count, no limit change.
