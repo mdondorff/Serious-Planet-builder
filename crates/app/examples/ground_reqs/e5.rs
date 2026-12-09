@@ -14,12 +14,12 @@ pub const LIBRARY: &str = "C:/DEV/SeriousPlanetData/library/assets/ambientcg";
 // ------------------------------------------------------------------ sha256 (the xtask's, FIPS 180-4)
 
 const K: [u32; 64] = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be,
+    0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa,
+    0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85,
+    0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+    0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f,
+    0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -131,7 +131,11 @@ fn mips(size: usize, base: Vec<[f32; 4]>) -> Map {
         for y in 0..n {
             for x in 0..n {
                 for c in 0..4 {
-                    next[y * n + x][c] = 0.25 * (prev[2 * y * s + 2 * x][c] + prev[2 * y * s + 2 * x + 1][c] + prev[(2 * y + 1) * s + 2 * x][c] + prev[(2 * y + 1) * s + 2 * x + 1][c]);
+                    next[y * n + x][c] = 0.25
+                        * (prev[2 * y * s + 2 * x][c]
+                            + prev[2 * y * s + 2 * x + 1][c]
+                            + prev[(2 * y + 1) * s + 2 * x][c]
+                            + prev[(2 * y + 1) * s + 2 * x + 1][c]);
                 }
             }
         }
@@ -224,10 +228,16 @@ pub fn load_set(dir: &Path, name: &str, period_m: f64, bedded: bool) -> Result<S
 pub fn library() -> &'static Vec<Set> {
     static LIB: OnceLock<Vec<Set>> = OnceLock::new();
     LIB.get_or_init(|| {
-        [("Rock030", 90.0 / 32.0, true), ("Gravel026", 60.0 / 32.0, false), ("Snow006", 90.0 / 32.0, false), ("Grass004", 45.0 / 32.0, false), ("Ground037", 60.0 / 32.0, false)]
-            .iter()
-            .map(|&(n, p, b)| load_set(&Path::new(LIBRARY).join(n), n, p, b).unwrap_or_else(|e| panic!("the library: {e}")))
-            .collect()
+        [
+            ("Rock030", 90.0 / 32.0, true),
+            ("Gravel026", 60.0 / 32.0, false),
+            ("Snow006", 90.0 / 32.0, false),
+            ("Grass004", 45.0 / 32.0, false),
+            ("Ground037", 60.0 / 32.0, false),
+        ]
+        .iter()
+        .map(|&(n, p, b)| load_set(&Path::new(LIBRARY).join(n), n, p, b).unwrap_or_else(|e| panic!("the library: {e}")))
+        .collect()
     })
 }
 
@@ -296,7 +306,10 @@ fn unit(a: V3) -> V3 {
 
 /// The cell hash: a function of the face and the cell's integer coordinates only (E5-O4), in [0, 1): u32 arithmetic, the WGSL's `e5_hash` bit for bit.
 pub fn hash01(face: u8, i: i64, j: i64, salt: u32) -> f64 {
-    let mut h = (i as i32 as u32).wrapping_mul(0x8da6_b343) ^ (j as i32 as u32).wrapping_mul(0xd816_3841) ^ u32::from(face).wrapping_mul(0xcb1a_b31f) ^ salt.wrapping_mul(0x9e37_79b1);
+    let mut h = (i as i32 as u32).wrapping_mul(0x8da6_b343)
+        ^ (j as i32 as u32).wrapping_mul(0xd816_3841)
+        ^ u32::from(face).wrapping_mul(0xcb1a_b31f)
+        ^ salt.wrapping_mul(0x9e37_79b1);
     h ^= h >> 16;
     h = h.wrapping_mul(0x7feb_352d);
     h ^= h >> 15;
@@ -343,7 +356,13 @@ pub fn face_plane_axis(p: V3, axis: usize) -> (Face, f64, f64, V3, V3, V3) {
 /// `0.5 + 0.5 smoothstep(0, band, d)` with `d = (|p_a| - |p_b|) / sqrt 2` the point's distance from the cube edge between them (metres).
 pub fn face_weights(p: V3, band: f64) -> (usize, usize, f64) {
     let a3 = [p[0].abs(), p[1].abs(), p[2].abs()];
-    let a = if a3[0] >= a3[1] && a3[0] >= a3[2] { 0 } else if a3[1] >= a3[2] { 1 } else { 2 };
+    let a = if a3[0] >= a3[1] && a3[0] >= a3[2] {
+        0
+    } else if a3[1] >= a3[2] {
+        1
+    } else {
+        2
+    };
     let b = (0..3).filter(|&i| i != a).max_by(|&i, &j| a3[i].partial_cmp(&a3[j]).unwrap().then(j.cmp(&i))).unwrap();
     let d = (a3[a] - a3[b]) / std::f64::consts::SQRT_2;
     let t = (d / band).clamp(0.0, 1.0);
@@ -370,11 +389,31 @@ pub fn tangent_offset(p: V3, up: V3, x: f64, y: f64, xc: f64, yc: f64, ax: V3, a
     add(add(mul(ax, a), mul(ay, b)), mul(an, c))
 }
 
-/// A cell's frame at the local up: the face plane's first axis projected on the tangent plane, turned by `turn` rad about the up.
-pub fn cell_frame(up: V3, ax: V3, turn: f64) -> (V3, V3) {
+/// The eight turns of 45 degrees as exact constants (cos, sin): no transcendental, the WGSL `e5_dir8` (E5-O5, F2).
+pub fn dir8(i: u32) -> (f64, f64) {
+    const C: f64 = 0.707_106_781_186_547_6;
+    match i & 7 {
+        0 => (1.0, 0.0),
+        1 => (C, C),
+        2 => (0.0, 1.0),
+        3 => (-C, C),
+        4 => (-1.0, 0.0),
+        5 => (-C, -C),
+        6 => (0.0, -1.0),
+        _ => (C, -C),
+    }
+}
+
+/// A turn index from a cell hash in [0, 1).
+pub fn turn8(h: f64) -> u32 {
+    ((h * 8.0) as u32).min(7)
+}
+
+/// A cell frame at the local up: the face plane first axis projected on the tangent plane, turned by `turn` x 45 degrees about the up.
+pub fn cell_frame(up: V3, ax: V3, turn: u32) -> (V3, V3) {
     let e0 = unit(sub(ax, mul(up, dot(ax, up))));
     let n0 = cross(up, e0);
-    let (c, s) = (turn.cos(), turn.sin());
+    let (c, s) = dir8(turn);
     let e = add(mul(e0, c), mul(n0, s));
     (e, cross(up, e))
 }
@@ -383,8 +422,8 @@ pub fn cell_frame(up: V3, ax: V3, turn: f64) -> (V3, V3) {
 pub fn planes(up: V3, e: V3, n: V3) -> [(V3, V3, V3); 5] {
     let mut out = [(up, e, n); 5];
     for k in 0..4 {
-        let a = (k as f64) * std::f64::consts::FRAC_PI_4;
-        let normal = add(mul(e, a.cos()), mul(n, a.sin()));
+        let (c, s) = dir8(k as u32);
+        let normal = add(mul(e, c), mul(n, s));
         let h = cross(up, normal);
         out[k + 1] = (normal, h, up);
     }
@@ -413,18 +452,23 @@ pub fn plane_stretch(nrm: V3, pl: &[(V3, V3, V3); 5]) -> [f64; 5] {
 }
 
 /// One cell's sample of a set: the planes' albedo (linear RGB), the tangent-space normal turned into world space and the roughness, blended by the plane weights.
-fn cell_sample(set: &Set, nrm: V3, foot: f64, d: V3, height: f64, up: V3, e: V3, n: V3, offs: [f64; 2], rot: f64) -> (V3, V3, f64) {
+fn cell_sample(set: &Set, nrm: V3, foot: f64, d: V3, height: f64, up: V3, e: V3, n: V3, offs: [f64; 2], rot: u32) -> (V3, V3, f64) {
     let pl = planes(up, e, n);
     let w = plane_weights(nrm, &pl);
     let (mut alb, mut wn, mut rough) = ([0.0; 3], [0.0; 3], 0.0);
-    let (cr, sr) = (rot.cos(), rot.sin());
     for k in 0..5 {
         if w[k] <= 0.0 {
             continue;
         }
+        // the in-plane turn applies to the up plane only: a vertical plane keeps its v on the height (offsets only; E5-O5, F1)
+        let (cr, sr) = dir8(if k == 0 { rot } else { 0 });
         let (normal, ax, ay) = pl[k];
         // the up plane reads the tangent offset on (e, n); a vertical plane its horizontal axis and the height (layers level, REND-085)
-        let (u0, v0) = if k == 0 { (dot(d, ax) / set.period_m, dot(d, ay) / set.period_m) } else { (dot(d, ax) / set.period_m, height / set.period_m) };
+        let (u0, v0) = if k == 0 {
+            (dot(d, ax) / set.period_m, dot(d, ay) / set.period_m)
+        } else {
+            (dot(d, ax) / set.period_m, height / set.period_m)
+        };
         let (u, v) = (cr * u0 - sr * v0 + offs[0], sr * u0 + cr * v0 + offs[1]);
         let a = sample(&set.albedo, u, v, foot, set.period_m);
         let t = sample(&set.nr, u, v, foot, set.period_m);
@@ -468,11 +512,11 @@ fn m1_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
             if w <= 0.0 {
                 continue;
             }
-            let turn = if set.bedded { 0.0 } else { std::f64::consts::TAU * hash01(face.0, i, j, 1) };
+            let turn = if set.bedded { 0 } else { turn8(hash01(face.0, i, j, 1)) };
             let (e, n) = cell_frame(up, ax, turn);
             let d = tangent_offset(p, up, x, y, cx, cy, ax, ay, an);
             let offs = [hash01(face.0, i, j, 2), hash01(face.0, i, j, 3)];
-            let (a, nn, r) = cell_sample(set, nrm, foot, d, height, up, e, n, offs, 0.0);
+            let (a, nn, r) = cell_sample(set, nrm, foot, d, height, up, e, n, offs, 0);
             alb = add(alb, mul(a, w));
             wn = add(wn, mul(nn, w));
             rough += r * w;
@@ -514,8 +558,8 @@ fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
         }
         let (i, j) = (qi as i64 + dq, ri as i64 + dr);
         let (cx, cy) = (l * (i as f64 + 0.5 * j as f64), h * j as f64);
-        let turn = if set.bedded { 0.0 } else { std::f64::consts::TAU * hash01(face.0, i, j, 11) };
-        let rot = if set.bedded { 0.0 } else { std::f64::consts::TAU * hash01(face.0, i, j, 12) };
+        let turn = if set.bedded { 0 } else { turn8(hash01(face.0, i, j, 11)) };
+        let rot = if set.bedded { 0 } else { turn8(hash01(face.0, i, j, 12)) };
         let (e, n) = cell_frame(up, ax, turn);
         let d = tangent_offset(p, up, x, y, cx, cy, ax, ay, an);
         let offs = [hash01(face.0, i, j, 13), hash01(face.0, i, j, 14)];

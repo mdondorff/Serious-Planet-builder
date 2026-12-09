@@ -25,6 +25,25 @@ fn e5_period_u(k: u32) -> i32 {
     }
 }
 
+// The eight turns of 45 degrees as constants (cos, sin): the twin dir8, no transcendental (E5-O5, F2).
+fn e5_dir8(i: u32) -> vec2<f32> {
+    let c = 0.70710678;
+    switch (i & 7u) {
+        case 0u: { return vec2<f32>(1.0, 0.0); }
+        case 1u: { return vec2<f32>(c, c); }
+        case 2u: { return vec2<f32>(0.0, 1.0); }
+        case 3u: { return vec2<f32>(-c, c); }
+        case 4u: { return vec2<f32>(-1.0, 0.0); }
+        case 5u: { return vec2<f32>(-c, -c); }
+        case 6u: { return vec2<f32>(0.0, -1.0); }
+        default: { return vec2<f32>(c, -c); }
+    }
+}
+
+fn e5_turn8(h: f32) -> u32 {
+    return min(u32(h * 8.0), 7u);
+}
+
 fn e5_bedded(k: u32) -> bool {
     return k == 0u;
 }
@@ -128,14 +147,14 @@ struct E5Sample {
 };
 
 // One cell of a set: the up plane and four vertical planes, weights max(0, |n.a| - (best - 0.10))^2, trilinear at `lod`.
-fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: vec3<f32>, n: vec3<f32>, offs: vec2<f32>, rot: f32, lod: f32, l: f32) -> E5Sample {
+fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: vec3<f32>, n: vec3<f32>, offs: vec2<f32>, rot: u32, lod: f32, l: f32) -> E5Sample {
     var normals: array<vec3<f32>, 5>;
     var axu: array<vec3<f32>, 5>;
     normals[0] = up;
     axu[0] = e;
     for (var q = 1u; q < 5u; q = q + 1u) {
-        let ang = f32(q - 1u) * 0.785398163;
-        normals[q] = e * cos(ang) + n * sin(ang);
+        let cs = e5_dir8(q - 1u);
+        normals[q] = e * cs.x + n * cs.y;
         axu[q] = cross(up, normals[q]);
     }
     var best = 0.0;
@@ -153,8 +172,6 @@ fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: 
     out.alb = vec3<f32>(0.0);
     out.n = vec3<f32>(0.0);
     out.rough = 0.0;
-    let cr = cos(rot);
-    let sr = sin(rot);
     let mean = textureSampleLevel(e5_alb, e5_smp, vec2<f32>(0.5), i32(k), E5_TOP_LOD).xyz;
     var w2 = 0.0;
     for (var q = 0u; q < 5u; q = q + 1u) {
@@ -163,6 +180,10 @@ fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: 
             continue;
         }
         let ay = select(up, n, q == 0u);
+        // the in-plane turn applies to the up plane only (the twin rule; a vertical plane keeps v on the height)
+        let rc = e5_dir8(select(0u, rot, q == 0u));
+        let cr = rc.x;
+        let sr = rc.y;
         let u0 = dot(d, axu[q]) / l;
         let v0 = select(height, dot(d, ay), q == 0u) / l;
         let uv = vec2<f32>(cr * u0 - sr * v0 + offs.x, sr * u0 + cr * v0 + offs.y);
@@ -183,10 +204,11 @@ fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: 
 }
 
 // The cell frame at the local up: the face plane's first axis on the tangent plane, turned.
-fn e5_frame(up: vec3<f32>, ax: vec3<f32>, turn: f32) -> array<vec3<f32>, 2> {
+fn e5_frame(up: vec3<f32>, ax: vec3<f32>, turn: u32) -> array<vec3<f32>, 2> {
     let e0 = normalize(ax - dot(ax, up) * up);
     let n0 = cross(up, e0);
-    let e = e0 * cos(turn) + n0 * sin(turn);
+    let t = e5_dir8(turn);
+    let e = e0 * t.x + n0 * t.y;
     return array<vec3<f32>, 2>(e, cross(up, e));
 }
 
@@ -244,8 +266,8 @@ fn e5_m2(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32
         let dx = (dqv + 0.5 * drv) * l;
         let dy = drv * hm;
         let bedded = e5_bedded(k);
-        let turn = select(6.28318531 * e5_hash(p.face, i, j, 11u), 0.0, bedded);
-        let rot = select(6.28318531 * E5_ROT_SCALE * e5_hash(p.face, i, j, 12u), 0.0, bedded);
+        let turn = select(e5_turn8(e5_hash(p.face, i, j, 11u)), 0u, bedded);
+        let rot = select(e5_turn8(e5_hash(p.face, i, j, 12u)) * u32(E5_ROT_SCALE), 0u, bedded);
         let fr2 = e5_frame(up, p.ax, turn);
         let d = e5_tangent(up, p, dx, dy);
         let offs = vec2<f32>(e5_hash(p.face, i, j, 13u), e5_hash(p.face, i, j, 14u));
@@ -284,11 +306,11 @@ fn e5_m1(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32
             }
             let i = bitcast<i32>(cx.x) + di;
             let j = bitcast<i32>(cy.x) + dj;
-            let turn = select(6.28318531 * e5_hash(p.face, i, j, 1u), 0.0, e5_bedded(k));
+            let turn = select(e5_turn8(e5_hash(p.face, i, j, 1u)), 0u, e5_bedded(k));
             let fr2 = e5_frame(up, p.ax, turn);
             let d = e5_tangent(up, p, ox, oy);
             let offs = vec2<f32>(e5_hash(p.face, i, j, 2u), e5_hash(p.face, i, j, 3u));
-            let s = e5_cell(k, nrm, up, d, height, fr2[0], fr2[1], offs, 0.0, lod, l);
+            let s = e5_cell(k, nrm, up, d, height, fr2[0], fr2[1], offs, 0u, lod, l);
             out.alb = out.alb + s.alb * w;
             out.n = out.n + s.n * w;
             out.rough = out.rough + s.rough * w;

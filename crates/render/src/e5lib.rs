@@ -64,7 +64,11 @@ fn mips(size: usize, base: Vec<[f32; 4]>) -> Vec<Vec<[f32; 4]>> {
         for y in 0..n {
             for x in 0..n {
                 for c in 0..4 {
-                    next[y * n + x][c] = 0.25 * (prev[2 * y * s + 2 * x][c] + prev[2 * y * s + 2 * x + 1][c] + prev[(2 * y + 1) * s + 2 * x][c] + prev[(2 * y + 1) * s + 2 * x + 1][c]);
+                    next[y * n + x][c] = 0.25
+                        * (prev[2 * y * s + 2 * x][c]
+                            + prev[2 * y * s + 2 * x + 1][c]
+                            + prev[(2 * y + 1) * s + 2 * x][c]
+                            + prev[(2 * y + 1) * s + 2 * x + 1][c]);
                 }
             }
         }
@@ -76,7 +80,7 @@ fn mips(size: usize, base: Vec<[f32; 4]>) -> Vec<Vec<[f32; 4]>> {
 
 fn to_srgb(c: f32) -> u8 {
     let c = c.clamp(0.0, 1.0);
-    let s = if c <= 0.0031308 { 12.92 * c } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    let s = if c <= 0.0031308 { 12.92 * c } else { 1.055 * libm::powf(c, 1.0 / 2.4) - 0.055 };
     (s * 255.0 + 0.5) as u8
 }
 
@@ -84,11 +88,18 @@ fn lin(c: f32) -> f32 {
     if c <= 0.04045 {
         c / 12.92
     } else {
-        ((c + 0.055) / 1.055).powf(2.4)
+        libm::powf((c + 0.055) / 1.055, 2.4)
     }
 }
 
-fn array_texture(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, format: wgpu::TextureFormat, size: u32, layers: &[Vec<Vec<[u8; 4]>>]) -> wgpu::TextureView {
+fn array_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    format: wgpu::TextureFormat,
+    size: u32,
+    layers: &[Vec<Vec<[u8; 4]>>],
+) -> wgpu::TextureView {
     let levels = layers[0].len() as u32;
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
@@ -105,7 +116,12 @@ fn array_texture(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, format
             let s = (size >> l).max(1);
             let bytes: Vec<u8> = data.iter().flat_map(|p| *p).collect();
             queue.write_texture(
-                wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: l as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 }, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: l as u32,
+                    origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 },
+                    aspect: wgpu::TextureAspect::All,
+                },
                 &bytes,
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * s), rows_per_image: Some(s) },
                 wgpu::Extent3d { width: s, height: s, depth_or_array_layers: 1 },
@@ -154,7 +170,11 @@ pub fn init(device: &wgpu::Device, queue: &wgpu::Queue) {
                 })
                 .collect(),
         );
-        alb_layers.push(alb.iter().map(|lv| lv.iter().map(|p| [to_srgb(p[0]), to_srgb(p[1]), to_srgb(p[2]), 255]).collect()).collect::<Vec<Vec<[u8; 4]>>>());
+        alb_layers.push(
+            alb.iter()
+                .map(|lv| lv.iter().map(|p| [to_srgb(p[0]), to_srgb(p[1]), to_srgb(p[2]), 255]).collect())
+                .collect::<Vec<Vec<[u8; 4]>>>(),
+        );
         nr_layers.push(
             nr.iter()
                 .map(|lv| {

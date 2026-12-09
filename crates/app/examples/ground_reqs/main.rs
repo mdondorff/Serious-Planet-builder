@@ -4,6 +4,18 @@
 //! `pattern(p, n, up, w, foot) -> (albedo multiplier, shading normal)`; synthetic controls (a tiled pattern, a hard frame switch, a bedded
 //! pattern) run beside the baseline so each metric is shown to separate what it claims to.
 //! `cargo run --release -p planet --example ground_reqs -- [all|stretch|repeat|edge|crest|bedding|continuity|drift] [--points N]`.
+// Spike tool (never merged): its sRGB curves, noise and statistics use platform maths on purpose; the GPU-matched parts (the turns,
+// the hash) are constants and integers (COORD-009 lets a tool say so).
+#![allow(
+    clippy::disallowed_methods,
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::approx_constant,
+    clippy::needless_range_loop,
+    clippy::manual_memcpy,
+    clippy::identity_op
+)]
+
 mod e5;
 mod e5m;
 
@@ -98,7 +110,8 @@ fn tint(w: &W, a: [f64; 4], x2: [f64; 2], grass: V3) -> V3 {
 }
 
 fn tone(w: &W) -> V3 {
-    let t: [V3; 6] = [[0.285, 0.275, 0.265], [0.58, 0.50, 0.36], [0.10, 0.20, 0.045], [0.12, 0.08, 0.05], [0.33, 0.31, 0.29], [0.07, 0.06, 0.05]];
+    let t: [V3; 6] =
+        [[0.285, 0.275, 0.265], [0.58, 0.50, 0.36], [0.10, 0.20, 0.045], [0.12, 0.08, 0.05], [0.33, 0.31, 0.29], [0.07, 0.06, 0.05]];
     (0..6).fold([0.0; 3], |acc, k| add(acc, mul(t[k], w[k])))
 }
 
@@ -114,7 +127,13 @@ fn axes(n: V3, frame: Frame) -> V3 {
     let an = [n[0].abs(), n[1].abs(), n[2].abs()];
     let top = an[0].max(an[1]).max(an[2]);
     if frame == Frame::Hard {
-        let i = if an[0] == top { 0 } else if an[1] == top { 1 } else { 2 };
+        let i = if an[0] == top {
+            0
+        } else if an[1] == top {
+            1
+        } else {
+            2
+        };
         let mut a = [0.0; 3];
         a[i] = 1.0;
         return a;
@@ -147,11 +166,12 @@ fn today(p: V3, n: V3, up: V3, w_in: Option<W>, foot: f64, frame: Frame, patch: 
         let c = coef.octaves[i];
         let a = [c.albedo[0], c.albedo[1], 0.0, c.albedo[2]];
         m = add(m, mul(tint(&w, a, [c.scree[0], c.wet[0]], c.grass), o[3]));
-        let rock_tilt = c.tilt[0] * match i {
-            1 => 1.0 + 2.0 * steep,
-            2 => 1.0 + steep,
-            _ => 1.0,
-        };
+        let rock_tilt = c.tilt[0]
+            * match i {
+                1 => 1.0 + 2.0 * steep,
+                2 => 1.0 + steep,
+                _ => 1.0,
+            };
         let t = w[0] * rock_tilt + w[1] * c.tilt[1] + w[2] * c.tilt[2] + w[3] * c.tilt[3] + w[4] * c.scree[1] + w[5] * c.wet[1];
         slope = add(slope, mul([o[0], o[1], o[2]], t));
         if i == 2 {
@@ -321,7 +341,12 @@ fn stretch(points: usize) {
                         let (n, e1, e2) = tilted(d, slope.to_radians(), az);
                         s.push(structure(method, mul(d, R), n, d, e1, e2, w, points, 7 + k).0);
                     }
-                    println!("{mname},{wname},{pname},{slope},{:.3},{:.3},{:.3}", pct(&mut s.clone(), 0.5), pct(&mut s.clone(), 0.99), pct(&mut s, 1.0));
+                    println!(
+                        "{mname},{wname},{pname},{slope},{:.3},{:.3},{:.3}",
+                        pct(&mut s.clone(), 0.5),
+                        pct(&mut s.clone(), 0.99),
+                        pct(&mut s, 1.0)
+                    );
                 }
             }
         }
@@ -420,7 +445,9 @@ fn repeat() {
     println!("## REQ-2 repetition: the highest normalised autocorrelation outside the central lobe of a flat 512 x 512 patch");
     println!("method,material,range,pitch_m,peak,peak_lag_m,lobe_m");
     let n = 512;
-    for (method, mname) in [(Method::Today(Frame::Blend), "today"), (Method::Tiled(4.0), "control-tiled-4m"), (Method::Tiled(32.0), "control-tiled-32m")] {
+    for (method, mname) in
+        [(Method::Today(Frame::Blend), "today"), (Method::Tiled(4.0), "control-tiled-4m"), (Method::Tiled(32.0), "control-tiled-32m")]
+    {
         for (w, wname) in [(ROCK, "rock"), (GRASS, "grass")] {
             for (range, pitch, foot) in [("near", 0.125, 0.005), ("aerial", 4.0, 1.0)] {
                 let (_, d) = places()[2];
@@ -560,8 +587,10 @@ fn crest_with(methods: &[(Method, &str)], lines: usize, pitch: f64, half: f64, f
                             sum[i] += luma(pattern(method, p, n_of(s), d, ROCK, pitch, p, along, across).0);
                         }
                     }
-                    let sd: Vec<f64> = (0..steps.len()).map(|i| (stds[i] / lines as f64 - (sum[i] / lines as f64).powi(2)).max(0.0).sqrt()).collect();
-                    let far: f64 = (0..steps.len()).filter(|&i| steps[i].abs() >= flank_m).map(|i| sd[i]).sum::<f64>() / steps.iter().filter(|s| s.abs() >= flank_m).count() as f64;
+                    let sd: Vec<f64> =
+                        (0..steps.len()).map(|i| (stds[i] / lines as f64 - (sum[i] / lines as f64).powi(2)).max(0.0).sqrt()).collect();
+                    let far: f64 = (0..steps.len()).filter(|&i| steps[i].abs() >= flank_m).map(|i| sd[i]).sum::<f64>()
+                        / steps.iter().filter(|s| s.abs() >= flank_m).count() as f64;
                     // the contrast in the middle of the zone (where the planes' weights cross, |s| < 0.1 m) over the far flanks', as means (a minimum of noisy estimates is biased low)
                     let mid: Vec<f64> = (0..steps.len()).filter(|&i| steps[i].abs() < 0.1).map(|i| sd[i]).collect();
                     let zmin = mid.iter().sum::<f64>() / mid.len() as f64;
@@ -608,7 +637,9 @@ fn bedding_with(methods: &[(Method, &str)], points: usize) {
 }
 
 fn continuity() {
-    println!("## REQ-6 projection continuity: the pattern from the tiles of two faces (cube edges) and of two levels, at the same world point");
+    println!(
+        "## REQ-6 projection continuity: the pattern from the tiles of two faces (cube edges) and of two levels, at the same world point"
+    );
     println!("case,points,max_abs_dP,max_lit_diff_8bit");
     let map = &TangentWarp;
     let albedo = AlbedoParams::EARTH.albedo(8.0, 900.0, 0.8, 1500.0);
@@ -634,7 +665,9 @@ fn continuity() {
         (mo, unit(sub(n, mul(tang, STRENGTH))))
     };
     let mut rng = Rng(5);
-    for (case, level_pair) in [("cube-edge, level 14", false), ("cube-edge, level 17", false), ("level 13 vs 14", true), ("level 16 vs 17", true)] {
+    for (case, level_pair) in
+        [("cube-edge, level 14", false), ("cube-edge, level 17", false), ("level 13 vs 14", true), ("level 16 vs 17", true)]
+    {
         let (mut dp, mut dl) = (0.0f64, 0.0f64);
         let n_pts = 2000;
         for _ in 0..n_pts {
@@ -676,7 +709,9 @@ fn drift(points: usize) {
     println!("## REQ-7 luminance drift over altitude: mean lit luminance (linear) at footprints 2 mm to 100 m, against 100 m");
     println!("material,slope_deg,max_rel_drift_pct,at_foot_m,near_2mm_rel_pct");
     let (_, d) = places()[2];
-    for (w, wname, crack_off) in [(ROCK, "rock", false), (ROCK, "rock-no-crack", true), (GRASS, "grass", false), (SOIL, "soil", false), (SCREE, "scree", false)] {
+    for (w, wname, crack_off) in
+        [(ROCK, "rock", false), (ROCK, "rock-no-crack", true), (GRASS, "grass", false), (SOIL, "soil", false), (SCREE, "scree", false)]
+    {
         CRACK_OFF.store(crack_off, std::sync::atomic::Ordering::Relaxed);
         for slope in [0.0, 30.0f64] {
             let (n, e1, e2) = tilted(d, slope.to_radians(), 0.7);

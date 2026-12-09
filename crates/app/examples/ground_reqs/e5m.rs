@@ -1,6 +1,11 @@
 //! S-GroundTex-3 E5: D2's bars on the two methods' CPU twins (`e5.rs`), with the oracles E5-O1 to E5-O4 and E5-O6 of the package's header.
-use super::e5::{self, cell_frame, face_plane, hash01, library, plane_stretch, plane_weights, planes, sample, GRASS, ROCK, SCREE, SNOW, SOIL};
-use super::{add, base_albedo, crest_with, bedding_with, dot, frame_at, lit, luma, mul, pair_stat, pattern, pct, places, secondary_peak, smooth, tilted, unit, weights, Method, Rng, R, V3};
+use super::e5::{
+    self, cell_frame, face_plane, hash01, library, plane_stretch, plane_weights, planes, sample, GRASS, ROCK, SCREE, SNOW, SOIL,
+};
+use super::{
+    add, base_albedo, bedding_with, crest_with, dot, frame_at, lit, luma, mul, pair_stat, pattern, pct, places, secondary_peak, smooth,
+    tilted, unit, weights, Method, Rng, R, V3,
+};
 
 pub fn run(what: &str, points: usize) {
     let all = what == "e5";
@@ -41,7 +46,15 @@ fn oracles() {
     for s in lib.iter() {
         println!(
             "O1 set {}: {} px, period {} m, bedded {}, mean albedo ({:.3}, {:.3}, {:.3}), normal length dev p99 {:.4}, z below 0 {:.4} %",
-            s.name, s.albedo.size, s.period_m, s.bedded, s.mean_albedo[0], s.mean_albedo[1], s.mean_albedo[2], s.normal_len_p99_dev, 100.0 * s.normal_neg_z_share
+            s.name,
+            s.albedo.size,
+            s.period_m,
+            s.bedded,
+            s.mean_albedo[0],
+            s.mean_albedo[1],
+            s.mean_albedo[2],
+            s.normal_len_p99_dev,
+            100.0 * s.normal_neg_z_share
         );
     }
     let src = std::path::Path::new(e5::LIBRARY).join("Grass004");
@@ -95,8 +108,12 @@ fn oracles() {
     std::fs::write(d.join("Grass004_1K-PNG_NormalGL.png"), &out).unwrap();
     let e_flip = e5::load_set(&d, "Grass004", 1.5, false).err().unwrap_or_default();
     let _ = std::fs::remove_dir_all(&tmp);
-    let o1 = ok && e_byte.contains("differs") && e_lic.contains("licence") && e_miss.contains("Roughness") && e_flip.contains("points down");
-    println!("O1 {}: accepts the set {ok}; a changed byte: {e_byte:?}; a licence: {e_lic:?}; a missing map: {e_miss:?}; z flipped: {e_flip:?}", if o1 { "PASS" } else { "FAIL" });
+    let o1 =
+        ok && e_byte.contains("differs") && e_lic.contains("licence") && e_miss.contains("Roughness") && e_flip.contains("points down");
+    println!(
+        "O1 {}: accepts the set {ok}; a changed byte: {e_byte:?}; a licence: {e_lic:?}; a missing map: {e_miss:?}; z flipped: {e_flip:?}",
+        if o1 { "PASS" } else { "FAIL" }
+    );
 
     // E5-O2: the sampler
     let set = &lib[GRASS];
@@ -118,15 +135,24 @@ fn oracles() {
             .map(|c| {
                 let l = &map.levels[0];
                 let s = map.size;
-                0.25 * f64::from(l[2 * y1 * s + 2 * x1][c] + l[2 * y1 * s + 2 * x1 + 1][c] + l[(2 * y1 + 1) * s + 2 * x1][c] + l[(2 * y1 + 1) * s + 2 * x1 + 1][c])
+                0.25 * f64::from(
+                    l[2 * y1 * s + 2 * x1][c]
+                        + l[2 * y1 * s + 2 * x1 + 1][c]
+                        + l[(2 * y1 + 1) * s + 2 * x1][c]
+                        + l[(2 * y1 + 1) * s + 2 * x1 + 1][c],
+                )
             })
             .collect();
         worst1 = worst1.max((0..3).map(|c| (s1[c] - boxm[c]).abs()).fold(0.0, f64::max));
     }
-    let full: Vec<f64> = (0..3).map(|c| map.levels[0].iter().map(|t| f64::from(t[c])).sum::<f64>() / (map.size * map.size) as f64).collect();
+    let full: Vec<f64> =
+        (0..3).map(|c| map.levels[0].iter().map(|t| f64::from(t[c])).sum::<f64>() / (map.size * map.size) as f64).collect();
     let top = (0..3).map(|c| (f64::from(map.levels.last().unwrap()[0][c]) - full[c]).abs()).fold(0.0, f64::max);
     let o2 = worst0 < 1e-9 && worst1 < 1e-6 && top < 1.0 / 255.0;
-    println!("O2 {}: mip 0 at texel centres {worst0:.2e}; LOD 1 against the box mean {worst1:.2e}; last mip against the mean {top:.2e}", if o2 { "PASS" } else { "FAIL" });
+    println!(
+        "O2 {}: mip 0 at texel centres {worst0:.2e}; LOD 1 against the box mean {worst1:.2e}; last mip against the mean {top:.2e}",
+        if o2 { "PASS" } else { "FAIL" }
+    );
 
     // E5-O3: the plane weights
     let mut rng = Rng(9);
@@ -135,7 +161,7 @@ fn oracles() {
         let d = unit([rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5]);
         let (_, _, _, ax, _, _) = face_plane(mul(d, R));
         let up = d;
-        let (e, n) = cell_frame(up, ax, rng.next() * 6.283);
+        let (e, n) = cell_frame(up, ax, e5::turn8(rng.next()));
         let pl = planes(up, e, n);
         let nrm = unit([rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5]);
         let w = plane_weights(nrm, &pl);
@@ -147,7 +173,7 @@ fn oracles() {
     let d = places()[2].1;
     let (_, _, _, ax, _, _) = face_plane(mul(d, R));
     let up = d;
-    let (e, n) = cell_frame(up, ax, 0.3);
+    let (e, n) = cell_frame(up, ax, 3);
     let pl = planes(up, e, n);
     let one_up = plane_weights(up, &pl)[0];
     let one_v = plane_weights(pl[2].0, &pl)[2];
@@ -161,7 +187,10 @@ fn oracles() {
     let (a2, n2, _) = e5::m2_sample(&lib[ROCK], q, d, 0.002, R);
     let dp = (0..3).map(|c| (a1[c] - a2[c]).abs().max((n1[c] - n2[c]).abs())).fold(0.0, f64::max);
     let hashes_equal = hash01(1, -7, 12, 3) == hash01(1, -7, 12, 3) && hash01(1, -7, 12, 3) != hash01(1, -7, 13, 3);
-    println!("O4 {}: the same point from two sums differs by {dp:.1e}; the hash is a function of (face, i, j, salt) only: {hashes_equal}", if dp < 1e-9 && hashes_equal { "PASS" } else { "FAIL" });
+    println!(
+        "O4 {}: the same point from two sums differs by {dp:.1e}; the hash is a function of (face, i, j, salt) only: {hashes_equal}",
+        if dp < 1e-9 && hashes_equal { "PASS" } else { "FAIL" }
+    );
 }
 
 /// REND-081 for the methods: the cell's planes at the point (the cell's up is the local up within a cell), over 72 azimuths and 8 cell turns.
@@ -174,7 +203,7 @@ fn stretch_cells() {
             let (mut worst, mut mean) = (0.0f64, 0.0f64);
             for t in 0..8 {
                 let up = d;
-                let (e, n) = cell_frame(up, ax, t as f64 * 0.785 + 0.1);
+                let (e, n) = cell_frame(up, ax, t as u32);
                 let pl = planes(up, e, n);
                 for k in 0..72 {
                     let (nrm, _, _) = tilted(d, slope.to_radians(), (k as f64 * 5.0).to_radians());
@@ -278,7 +307,8 @@ fn drift_m(points: usize) {
                 let (n, _, _) = tilted(d, slope.to_radians(), 0.7);
                 let label = format!("{mname},{},{slope}", lib[set].name);
                 report(&label, &|p, foot| {
-                    let (a, ns, _) = if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
+                    let (a, ns, _) =
+                        if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
                     luma(a) * dot(ns, sun).max(0.0)
                 });
                 // attribution: the albedo alone (the geometric normal), and the normal alone (the set's mean albedo)
@@ -287,7 +317,8 @@ fn drift_m(points: usize) {
                     luma(a) * dot(n, sun).max(0.0)
                 });
                 report(&format!("{label} normal-only"), &|p, foot| {
-                    let (_, ns, _) = if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
+                    let (_, ns, _) =
+                        if mk == 0 { e5::m1_sample(&lib[set], p, n, foot, R) } else { e5::m2_sample(&lib[set], p, n, foot, R) };
                     luma(lib[set].mean_albedo) * dot(ns, sun).max(0.0)
                 });
             }
@@ -319,103 +350,108 @@ fn edge_m() {
     let (nx, ny, dx) = (800usize, 400usize, 0.25);
     let slope_at = |x: f64| (20.0 + 30.0 * x / 200.0f64).to_radians();
     for cells in [(6.0, 1.5), (12.0, 4.0), (24.0, 6.0)] {
-    *BREAKUP_CELLS.lock().unwrap() = cells;
-    println!("# break-up octaves {} m and {} m", cells.0, cells.1);
-    for foot in [0.005, 0.5, 2.0] {
-        let rock: Vec<bool> = super::par_rows(nx * ny, &|k: usize| {
-            let (i, j) = (k % nx, k / nx);
-            let (x, y) = (i as f64 * dx, j as f64 * dx);
-            let th = slope_at(x);
-            let p = add(mul(d, R), add(mul(east, x), mul(north, y)));
-            let w = weights((th.cos() + breakup(p, foot)).clamp(0.0, 1.0));
-            if w[0] / (w[0] + w[2]).max(1e-12) > 0.5 {
-                1.0
-            } else {
-                0.0
-            }
-        })
-        .into_iter()
-        .map(|v| v > 0.5)
-        .collect();
-        // the mean weight's band (no break-up: the table's own)
-        let wr = |x: f64| {
-            let w = weights(slope_at(x).cos());
-            w[0] / (w[0] + w[2]).max(1e-12)
-        };
-        let cross = |t: f64| (1..nx).find(|&i| wr((i - 1) as f64 * dx) < t && wr(i as f64 * dx) >= t).map(|i| i as f64 * dx).unwrap();
-        let (x10, x90) = (cross(0.1), cross(0.9));
-        // connected components (4-neighbour) of rock and of grass
-        let mut label = vec![usize::MAX; nx * ny];
-        let mut comps: Vec<(bool, usize, bool, bool)> = Vec::new(); // (rock, cells, touches x = 0, touches x = max)
-        for start in 0..nx * ny {
-            if label[start] != usize::MAX {
-                continue;
-            }
-            let id = comps.len();
-            let kind = rock[start];
-            let mut stack = vec![start];
-            label[start] = id;
-            let (mut cells, mut left, mut right) = (0usize, false, false);
-            while let Some(c) = stack.pop() {
-                cells += 1;
-                let (i, j) = (c % nx, c / nx);
-                left |= i == 0;
-                right |= i == nx - 1;
-                let mut push = |q: usize| {
-                    if label[q] == usize::MAX && rock[q] == kind {
-                        label[q] = id;
-                        stack.push(q);
-                    }
-                };
-                if i > 0 {
-                    push(c - 1);
+        *BREAKUP_CELLS.lock().unwrap() = cells;
+        println!("# break-up octaves {} m and {} m", cells.0, cells.1);
+        for foot in [0.005, 0.5, 2.0] {
+            let rock: Vec<bool> = super::par_rows(nx * ny, &|k: usize| {
+                let (i, j) = (k % nx, k / nx);
+                let (x, y) = (i as f64 * dx, j as f64 * dx);
+                let th = slope_at(x);
+                let p = add(mul(d, R), add(mul(east, x), mul(north, y)));
+                let w = weights((th.cos() + breakup(p, foot)).clamp(0.0, 1.0));
+                if w[0] / (w[0] + w[2]).max(1e-12) > 0.5 {
+                    1.0
+                } else {
+                    0.0
                 }
-                if i + 1 < nx {
-                    push(c + 1);
-                }
-                if j > 0 {
-                    push(c - nx);
-                }
-                if j + 1 < ny {
-                    push(c + nx);
-                }
-            }
-            comps.push((kind, cells, left, right));
-        }
-        // islands: rock regions not touching the rock side (x max), grass regions not touching the grass side (x = 0)
-        let mut diam: Vec<f64> = comps
-            .iter()
-            .filter(|c| (c.0 && !c.3) || (!c.0 && !c.2))
-            .map(|c| (4.0 * c.1 as f64 * dx * dx / std::f64::consts::PI).sqrt())
-            .collect();
-        let main_rock = comps.iter().enumerate().filter(|(_, c)| c.0 && c.3).max_by_key(|(_, c)| c.1).map(|(k, _)| k);
-        let mut edge_x: Vec<f64> = Vec::new();
-        if let Some(mr) = main_rock {
-            for j in 0..ny {
-                if let Some(i) = (0..nx).find(|&i| label[j * nx + i] == mr) {
-                    edge_x.push(i as f64 * dx);
-                }
-            }
-        }
-        let mean = edge_x.iter().sum::<f64>() / edge_x.len().max(1) as f64;
-        let rms = (edge_x.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / edge_x.len().max(1) as f64).sqrt();
-        let corr = (1..edge_x.len())
-            .find(|&l| {
-                let c: f64 = (0..edge_x.len() - l).map(|i| (edge_x[i] - mean) * (edge_x[i + l] - mean)).sum::<f64>() / (edge_x.len() - l) as f64;
-                c / (rms * rms).max(1e-12) < (-1.0f64).exp()
             })
-            .map(|l| l as f64 * dx)
-            .unwrap_or(f64::NAN);
-        let n_isl = diam.len();
-        let under1 = diam.iter().filter(|&&x| x < 1.0).count();
-        let under2 = diam.iter().filter(|&&x| x < 2.0).count();
-        let (p10, p50, mx) = if diam.is_empty() { (f64::NAN, f64::NAN, f64::NAN) } else { (pct(&mut diam, 0.1), pct(&mut diam, 0.5), pct(&mut diam, 1.0)) };
-        println!(
+            .into_iter()
+            .map(|v| v > 0.5)
+            .collect();
+            // the mean weight's band (no break-up: the table's own)
+            let wr = |x: f64| {
+                let w = weights(slope_at(x).cos());
+                w[0] / (w[0] + w[2]).max(1e-12)
+            };
+            let cross = |t: f64| (1..nx).find(|&i| wr((i - 1) as f64 * dx) < t && wr(i as f64 * dx) >= t).map(|i| i as f64 * dx).unwrap();
+            let (x10, x90) = (cross(0.1), cross(0.9));
+            // connected components (4-neighbour) of rock and of grass
+            let mut label = vec![usize::MAX; nx * ny];
+            let mut comps: Vec<(bool, usize, bool, bool)> = Vec::new(); // (rock, cells, touches x = 0, touches x = max)
+            for start in 0..nx * ny {
+                if label[start] != usize::MAX {
+                    continue;
+                }
+                let id = comps.len();
+                let kind = rock[start];
+                let mut stack = vec![start];
+                label[start] = id;
+                let (mut cells, mut left, mut right) = (0usize, false, false);
+                while let Some(c) = stack.pop() {
+                    cells += 1;
+                    let (i, j) = (c % nx, c / nx);
+                    left |= i == 0;
+                    right |= i == nx - 1;
+                    let mut push = |q: usize| {
+                        if label[q] == usize::MAX && rock[q] == kind {
+                            label[q] = id;
+                            stack.push(q);
+                        }
+                    };
+                    if i > 0 {
+                        push(c - 1);
+                    }
+                    if i + 1 < nx {
+                        push(c + 1);
+                    }
+                    if j > 0 {
+                        push(c - nx);
+                    }
+                    if j + 1 < ny {
+                        push(c + nx);
+                    }
+                }
+                comps.push((kind, cells, left, right));
+            }
+            // islands: rock regions not touching the rock side (x max), grass regions not touching the grass side (x = 0)
+            let mut diam: Vec<f64> = comps
+                .iter()
+                .filter(|c| (c.0 && !c.3) || (!c.0 && !c.2))
+                .map(|c| (4.0 * c.1 as f64 * dx * dx / std::f64::consts::PI).sqrt())
+                .collect();
+            let main_rock = comps.iter().enumerate().filter(|(_, c)| c.0 && c.3).max_by_key(|(_, c)| c.1).map(|(k, _)| k);
+            let mut edge_x: Vec<f64> = Vec::new();
+            if let Some(mr) = main_rock {
+                for j in 0..ny {
+                    if let Some(i) = (0..nx).find(|&i| label[j * nx + i] == mr) {
+                        edge_x.push(i as f64 * dx);
+                    }
+                }
+            }
+            let mean = edge_x.iter().sum::<f64>() / edge_x.len().max(1) as f64;
+            let rms = (edge_x.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / edge_x.len().max(1) as f64).sqrt();
+            let corr = (1..edge_x.len())
+                .find(|&l| {
+                    let c: f64 =
+                        (0..edge_x.len() - l).map(|i| (edge_x[i] - mean) * (edge_x[i + l] - mean)).sum::<f64>() / (edge_x.len() - l) as f64;
+                    c / (rms * rms).max(1e-12) < (-1.0f64).exp()
+                })
+                .map(|l| l as f64 * dx)
+                .unwrap_or(f64::NAN);
+            let n_isl = diam.len();
+            let under1 = diam.iter().filter(|&&x| x < 1.0).count();
+            let under2 = diam.iter().filter(|&&x| x < 2.0).count();
+            let (p10, p50, mx) = if diam.is_empty() {
+                (f64::NAN, f64::NAN, f64::NAN)
+            } else {
+                (pct(&mut diam, 0.1), pct(&mut diam, 0.5), pct(&mut diam, 1.0))
+            };
+            println!(
             "foot {foot} m: (a) band {:.1} deg, {:.1} m; (b) edge rms {rms:.2} m, correlation {corr:.2} m; islands {n_isl} (under 1 m: {under1}, under 2 m: {under2}), diameter p10 {p10:.2} m, p50 {p50:.2} m, max {mx:.2} m",
             (slope_at(x90) - slope_at(x10)).to_degrees(),
             x90 - x10
         );
-    }
+        }
     }
     *BREAKUP_CELLS.lock().unwrap() = (24.0, 6.0);
 }
