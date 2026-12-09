@@ -1,0 +1,1 @@
+- 2026-12-08 g2-look-reload: the window reloads a changed look file without restart, bake or store change (LOOK-014, TEST-222; S-GroundTex-2 E5).
