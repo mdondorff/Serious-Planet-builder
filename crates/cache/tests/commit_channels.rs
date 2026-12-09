@@ -706,6 +706,78 @@ fn the_slots_of_a_frame_keep_their_tiles_across_frames_evict_the_least_recently_
     assert!(slots.plan(&readers, &coarse).unwrap().0.is_empty());
 }
 
+// spec: STRM-090, REND-ATLAS1, TEST-ATLAS1
+// Declared before the run (S-GroundTex-3 E1): a settled frame (every atlas node holds its slot) builds no slot, writes no texel and takes at most 0.5 ms for 1,000 nodes (the median of 21 plans; the frame thread's
+// scheduler target is a p99 of 2 ms, STRM-019); the frames that build slots are measured on the reference machine in a flight (CON-20), not here.
+#[test]
+fn a_settled_frame_builds_no_slot_and_plans_a_thousand_nodes_within_half_a_millisecond() {
+    use planet_cache::channel_atlas::AtlasSlots;
+    use planet_core::TileId as FaceTile;
+    let f = baked("cc-settled");
+    let layer = layer_of(&f, &f.commit);
+    let src = layer.channels(1 << 26).expect("the commit names channels");
+    let readers = [&src];
+    // The 36 level-4 nodes over the commit's region read the atlas (32 cells each); 964 nodes of level 6 (8 cells, no atlas) fill the frame to 1,000.
+    let mut frame: Vec<(u32, FaceTile)> = (0..36u32).map(|k| (k, FaceTile::new(Face(2), 4, 4 + k % 6, 4 + k / 6).unwrap())).collect();
+    frame.extend((0..964u32).map(|k| (36 + k, FaceTile::new(Face(2), 6, k % 64, k / 64).unwrap())));
+    let mut slots = AtlasSlots::new(64);
+    slots.builds_per_frame = usize::MAX;
+    let t = std::time::Instant::now();
+    let (first, dropped) = slots.plan(&readers, &frame).unwrap();
+    println!("the first plan builds 36 slots in {:.3} ms (reported, not bounded here)", t.elapsed().as_secs_f64() * 1e3);
+    assert_eq!((first.len(), dropped), (36, 0), "the region's 36 nodes get a slot");
+    let mut times = Vec::new();
+    for _ in 0..21 {
+        let t = std::time::Instant::now();
+        let (entries, dropped) = slots.plan(&readers, &frame).unwrap();
+        times.push(t.elapsed().as_secs_f64() * 1e3);
+        assert_eq!((entries.len(), dropped), (36, 0));
+        assert!(entries.iter().all(|e| e.texels.is_none()), "a settled frame builds no slot");
+    }
+    times.sort_by(f64::total_cmp);
+    let median = times[10];
+    println!("settled atlas plan of 1,000 nodes: median {median:.3} ms (of 21), largest {:.3} ms", times[20]);
+    assert!(median <= 0.5, "a settled frame's atlas plan takes {median:.3} ms for 1,000 nodes (bound 0.5 ms)");
+}
+
+// spec: STRM-090, REND-ATLAS1, TEST-ATLAS1
+#[test]
+fn a_node_built_off_the_frame_path_keeps_no_slot_while_pending_and_gets_one_when_its_image_is_ready() {
+    use planet_cache::channel_atlas::{slot_of, AtlasSlots, Built};
+    use planet_core::TileId as FaceTile;
+    let f = baked("cc-pending");
+    let layer = layer_of(&f, &f.commit);
+    let src = layer.channels(1 << 26).expect("the commit names channels");
+    let readers = [&src];
+    let tile = |x: u32, y: u32| FaceTile::new(Face(2), 4, x, y).unwrap();
+    let mut slots = AtlasSlots::new(2);
+    // Two nodes hold the two slots.
+    let held: Vec<(u32, FaceTile)> = vec![(0, tile(4, 4)), (1, tile(5, 4))];
+    let p = slots.plan_with(512, &held, |t, n, mip| slot_of(&readers, t, n, mip).map(Built::Image)).unwrap();
+    assert_eq!((p.entries.len(), p.dropped, p.pending), (2, 0, 0));
+    // A frame that draws the two and a third: the third is not asked (no room), so it is not built.
+    let three: Vec<(u32, FaceTile)> = vec![(0, tile(4, 4)), (1, tile(5, 4)), (2, tile(6, 4))];
+    let mut asked = Vec::new();
+    let p = slots
+        .plan_with(512, &three, |t, n, mip| {
+            asked.push(t);
+            slot_of(&readers, t, n, mip).map(Built::Image)
+        })
+        .unwrap();
+    assert_eq!((p.entries.len(), p.dropped, p.pending, asked.len()), (2, 1, 0, 0), "no room: the third node is dropped and not built");
+    // A frame that draws only the third: there is room (two slots of tiles it does not draw), but its image is pending: it keeps no slot and takes none from the others.
+    let third: Vec<(u32, FaceTile)> = vec![(0, tile(6, 4))];
+    let p = slots.plan_with(512, &third, |_, _, _| Ok(Built::Pending)).unwrap();
+    assert_eq!((p.entries.len(), p.dropped, p.pending, slots.used()), (0, 0, 1, 2), "a pending node evicts nothing");
+    // The two first nodes come back: their slots and texels are still there.
+    let p = slots.plan_with(512, &held, |_, _, _| Ok(Built::Pending)).unwrap();
+    assert!(p.entries.len() == 2 && p.entries.iter().all(|e| e.texels.is_none()), "the held slots kept their tiles");
+    // The third's image is ready: it takes the least recently drawn slot of a tile the frame does not draw, with its texels.
+    let p = slots.plan_with(512, &third, |t, n, mip| slot_of(&readers, t, n, mip).map(Built::Image)).unwrap();
+    assert_eq!((p.entries.len(), p.pending, slots.used()), (1, 0, 2));
+    assert!(p.entries[0].texels.is_some(), "the ready image is written into its slot");
+}
+
 // spec: STRM-090, TEST-221
 #[test]
 fn a_tile_the_store_cannot_give_is_skipped_and_registers_no_slot_the_renderer_never_received() {

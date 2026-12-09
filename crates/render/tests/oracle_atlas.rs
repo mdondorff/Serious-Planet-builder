@@ -288,12 +288,12 @@ fn the_one_read_form_gives_the_values_of_the_e4_read_bit_for_bit_except_the_quad
                 }
                 if o.0[3] == 1.0 {
                     // E4 read both: its mix at t = 1 is the quadrant within one f32 step at the channel's full scale.
-                    for k in 0..3 {
+                    for (k, scale) in FULL_SCALE.iter().enumerate() {
                         let d = (f64::from(n.0[k]) - f64::from(o.0[k])).abs();
                         assert!(
-                            d <= step_at(FULL_SCALE[k]),
+                            d <= step_at(*scale),
                             "{case:?}: channel {k}: the quadrant alone differs from E4's mix at morph 1 by {d} m (bound {} m; now {n:?}, E4 {o:?})",
-                            step_at(FULL_SCALE[k])
+                            step_at(*scale)
                         );
                     }
                     exact_at_one += usize::from((0..3).all(|k| n.0[k] == o.0[k]));

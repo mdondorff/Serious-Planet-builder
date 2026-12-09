@@ -794,6 +794,8 @@ fn run_stills(
         let field = world.field()?;
         let lod = capture_lod(o, size, radius_m, field.as_ref())?;
         let mut setup = LitSetup::new(o, &world, &lod)?;
+        // A still draws one view: the atlas builds every slot of the pose on its first frame (STRM-090).
+        setup.atlas_builds_per_frame = Some(usize::MAX);
         let rig = Rig {
             ctx,
             world: &world,
@@ -837,6 +839,10 @@ fn run_stills(
             l.sun_dir = sun;
             config.look.apply(l);
             l.view = pose.view.unwrap_or(l.view);
+        }
+        // With `--channels on` the pose's nodes of the atlas levels read the plane's own cells (STRM-090): the counts by level, so a sheet says which levels its pose shows.
+        if let Some(a) = &setup.last_atlas {
+            writeln!(out, "{}: fine-channel atlas: {} ({} dropped)", pose.name, a.levels_text(), a.dropped).map_err(err)?;
         }
         match march.as_mut() {
             Some(m) => {
