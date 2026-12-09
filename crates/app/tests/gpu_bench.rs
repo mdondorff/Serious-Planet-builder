@@ -335,3 +335,136 @@ view = "lighting"
         );
     }
 }
+
+/// The bench's own channels as the CPU function's channel source (REND-080's test: the GPU reads the same texels from the bench's tiles).
+struct BenchChannels(planet::materialbench::MaterialBench);
+
+impl planet_generators::channels::ChannelSource for BenchChannels {
+    fn identity(&self) -> u64 {
+        7
+    }
+    fn area_log2_cells(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
+        Ok(self.0.channels_at(d).area_log2_cells)
+    }
+    fn moisture(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
+        Ok(self.0.channels_at(d).moisture)
+    }
+    fn deposited_depth_m(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
+        Ok(self.0.channels_at(d).soil_m)
+    }
+    fn fill_depth_m(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
+        Ok(self.0.channels_at(d).fill_m)
+    }
+    fn erosion_depth_m(&self, d: planet_core::Vec3) -> Result<Option<f32>, String> {
+        Ok(self.0.channels_at(d).erosion_m)
+    }
+}
+
+/// The appearance of each material id of the Earth preset in the bench's look for the view test: a pattern of full and empty channels, so the tone map keeps
+/// which channels are lit. Shore, seabed and snow share white (the bench stands above the sea, and the test asks that shore and seabed never dominate).
+const VIEW_PATTERNS: [(u16, [u8; 3]); 9] = [
+    (1, [1, 0, 0]),
+    (2, [0, 1, 0]),
+    (3, [0, 0, 1]),
+    (4, [1, 1, 0]),
+    (5, [1, 0, 1]),
+    (6, [1, 1, 1]),
+    (7, [1, 1, 1]),
+    (8, [0, 1, 1]),
+    (9, [1, 1, 1]),
+];
+
+// spec: REND-080, TEST-226
+#[test]
+fn the_surface_material_views_of_the_bench_draw_with_no_hole_and_the_dominant_material_of_the_cpu_function() {
+    use planet_generators::surface_material::{surface_material_at, MaterialSources, SeaLiquid};
+    let mut look = String::from("schema_version = 11\nkind = \"look\"\n\n[body.0.surface_material]\non = false\n");
+    for (id, p) in VIEW_PATTERNS {
+        look +=
+            &format!("\n[[body.0.surface_material.material]]\nid = {id}\nalbedo = [{}.0, {}.0, {}.0]\nroughness = 0.5\n", p[0], p[1], p[2]);
+    }
+    // (feature, metres back from it, heading): the eye stands back from the feature against the heading, so heading 180 puts it up the ramp to the north.
+    let poses = [
+        ("pad", 0.0, 0.0),
+        ("cone", 1_200.0, 0.0),
+        ("cone", 2_200.0, 0.0),
+        ("lod-step", 0.0, 0.0),
+        ("lod-step", 30_000.0, 180.0),
+        ("cube-edge", 4_000.0, 0.0),
+    ];
+    let mut text = String::new();
+    for (k, (feature, back, heading)) in poses.iter().enumerate() {
+        text += &format!(
+            "\n[[pose]]\nfeature = \"{feature}\"\nname = \"m{k}\"\naltitude_m = 600\nback_m = {back}\nheading_deg = {heading}\npitch_deg = 89.9\nsun_local_hours = 13\nview = \"surface-material\"\n"
+        );
+    }
+    text += "\n[[pose]]\nfeature = \"cone\"\nname = \"weights\"\naltitude_m = 2500\nback_m = 0\nheading_deg = 0\npitch_deg = 89.9\nsun_local_hours = 13\nview = \"surface-weights\"\n";
+    let (dir, file, look_file) = (tmp("surface-out"), tmp("surface.toml"), tmp("surface.look.toml"));
+    std::fs::write(&file, text).unwrap();
+    std::fs::write(&look_file, &look).unwrap();
+    call(&dir, &file, &["--look", look_file.to_str().unwrap()]).expect("the surface material views draw");
+    // The CPU function at the point under each pose's eye (the eye's latitude and longitude from bench.txt), over the bench's field and channels.
+    let radius = planet_core::EARTH_RADIUS_M; // the bench world's radius (`skeleton::RADIUS_M`)
+    let def = planet::worldfield::legacy_world(1, radius);
+    let bench = planet::materialbench::MaterialBench::new(1, radius);
+    let channels = BenchChannels(bench);
+    let grid = planet_generators::ocean::OceanGrid::zeros(64);
+    let sea = SeaLiquid { ocean: &grid, ocean_identity: 1, level_m: def.sea(planet_world_def::BodyId::PLANET).unwrap().level_m };
+    let sources = MaterialSources { field: &bench, channels: Some(&channels), liquid: &sea };
+    let index = std::fs::read_to_string(dir.join("bench.txt")).unwrap();
+    let mut decided = std::collections::BTreeSet::new();
+    let mut lines = Vec::new();
+    for (k, _) in poses.iter().enumerate() {
+        let name = format!("m{k}");
+        let row: Vec<&str> =
+            index.lines().find(|l| l.split_whitespace().next() == Some(name.as_str())).unwrap().split_whitespace().collect();
+        let (lat, lon): (f64, f64) = (row[4].parse().unwrap(), row[5].parse().unwrap());
+        let (la, lo) = (lat.to_radians(), lon.to_radians());
+        let d = planet_core::Vec3::new(libm::cos(la) * libm::cos(lo), libm::cos(la) * libm::sin(lo), libm::sin(la));
+        let a = surface_material_at(&def, planet_world_def::BodyId::PLANET, &sources, d).unwrap();
+        let mut w: Vec<(u16, f64)> = a.weights.clone();
+        w.sort_by(|x, y| y.1.total_cmp(&x.1));
+        assert!(!matches!(a.dominant, 6 | 7), "{name}: the bench stands above the sea, yet {} dominates", a.dominant);
+        // No hole: every pixel off the pose label (rows 14 to 75 hold its black and white text) is lit.
+        let px = pixels(&dir.join(format!("{name}.png")));
+        let label = |p: &Vec<u8>| p[..3] == [0, 0, 0] || p[..3] == [255, 255, 255];
+        for y in (0..14).chain(76..90) {
+            for x in 0..160 {
+                let p = &px[y * 160 + x];
+                assert!(p[..3].iter().any(|v| *v > 8), "{name}: a hole at ({x}, {y}): {p:?}");
+            }
+        }
+        // The commonest pattern of the centre 9 x 9 pixels that are not the label's text.
+        let mut counts = std::collections::BTreeMap::new();
+        for y in 41..50 {
+            for x in 76..85 {
+                let p = &px[y * 160 + x];
+                if label(p) {
+                    continue;
+                }
+                let m = p[..3].iter().copied().max().unwrap();
+                let pattern = [0, 1, 2].map(|c| u8::from(u32::from(p[c]) * 2 > u32::from(m)));
+                *counts.entry(pattern).or_insert(0) += 1;
+            }
+        }
+        let (pattern, n) = counts.iter().max_by_key(|(_, n)| **n).map(|(p, n)| (*p, *n)).expect("centre pixels off the label");
+        let want = VIEW_PATTERNS.iter().find(|(id, _)| *id == a.dominant).unwrap().1;
+        lines.push(format!("{name}: cpu {:?} (margin {:.3}), gpu pattern {pattern:?} in {n} centre pixels", &w[..2], w[0].1 - w[1].1));
+        // Only a decisive point is compared: the GPU reads its tile's climate and normal, the CPU the level-13 lattice's (presentation, REND-080).
+        if w[0].1 - w[1].1 >= 0.25 {
+            assert_eq!(pattern, want, "{name}: the view's dominant material is not the CPU's {}: {}", a.dominant, lines.join("; "));
+            decided.insert(a.dominant);
+        }
+    }
+    eprintln!("{}", lines.join("\n"));
+    assert!(decided.len() >= 2, "the poses decide fewer than two materials, so the test shows little: {}", lines.join("; "));
+    // The weights view: the three largest weights as red, green and blue (below the label). The tone map mixes the channels a little (a strong red lifts a
+    // weak blue by up to about 20 counts, 162-163-35 where two weights tie), so what it keeps is checked: the largest weight's red is the brightest channel
+    // within 4 counts everywhere, and the view is not one flat colour.
+    let px = pixels(&dir.join("weights.png"));
+    let below: Vec<&Vec<u8>> = (76..90).flat_map(|y| (0..160).map(move |x| (x, y))).map(|(x, y)| &px[y * 160 + x]).collect();
+    let red_first = below.iter().filter(|p| u32::from(p[0]) + 4 >= u32::from(p[1].max(p[2]))).count();
+    assert_eq!(red_first, below.len(), "the largest weight is not the brightest channel in {} pixels", below.len() - red_first);
+    let colours: std::collections::BTreeSet<&Vec<u8>> = below.iter().copied().collect();
+    assert!(colours.len() > 20, "the weights view holds {} colours: it does not follow the weights", colours.len());
+}
