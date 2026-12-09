@@ -9,7 +9,7 @@ use planet_core::{PlanetFixed, TileId, Vec3};
 
 pub const TERRAIN_PLAN_FORMAT_VERSION: u32 = 1;
 /// Version 2 adds the optional world section ([`BundleWorld`]); version 1 bundles (the seed-only reference field) still read.
-pub const TERRAIN_BUNDLE_FORMAT_VERSION: u32 = 2;
+pub const TERRAIN_BUNDLE_FORMAT_VERSION: u32 = 3;
 
 fn h64(v: f64) -> String {
     format!("{:016x}", v.to_bits())
@@ -330,6 +330,9 @@ pub struct TerrainBundle {
     pub mesh_version: u32,
     /// Hash of the WorldDefinition read set; the world's `WorldDefinition::hash` (WDEF-003), or the single planet of the seed and radius for a seed-only bundle.
     pub definition_hash: u64,
+    /// The surface material hash of the world's body (WDEF-022, CON-19), recorded beside the definition hash: the table and the regions the
+    /// material readers fold are not in the definition hash. `None` for a bundle of format 2 or older.
+    pub material_hash: Option<u64>,
     /// Adapter the bundle was recorded on (informational: views compare per adapter).
     pub adapter: String,
     /// The commit (`git rev-parse HEAD`) of the build that recorded the bundle; `None` for a bundle made before the commit was recorded
@@ -355,6 +358,9 @@ impl TerrainBundle {
             self.generator_version, self.implementation_id, self.mesh_version, r.seed
         );
         s += &format!("definition_hash {:016x}\nadapter {}\n", self.definition_hash, self.adapter);
+        if let Some(m) = self.material_hash {
+            s += &format!("material_hash {m:016x}\n");
+        }
         if let Some(c) = &self.commit {
             s += &format!("commit {c}\n");
         }
@@ -412,9 +418,10 @@ impl TerrainBundle {
         let version = match first {
             "planet-terrain-repro 1" => 1,
             "planet-terrain-repro 2" => 2,
+            "planet-terrain-repro 3" => 3,
             _ => {
                 return Err(format!(
-                    "unsupported bundle header '{first}' (this build reads planet-terrain-repro 1 and {TERRAIN_BUNDLE_FORMAT_VERSION})"
+                    "unsupported bundle header '{first}' (this build reads planet-terrain-repro 1 to {TERRAIN_BUNDLE_FORMAT_VERSION})"
                 ))
             }
         };
@@ -426,6 +433,7 @@ impl TerrainBundle {
         let mut commit = None;
         let (mut label, mut branch) = (None, None);
         let mut sun = None;
+        let mut material_hash = None;
         let (mut mapping, mut view, mut size, mut camera, mut lod, mut recorded) = (None, None, None, None, None, None);
         for line in lines {
             let t: Vec<&str> = line.split_whitespace().collect();
@@ -436,6 +444,7 @@ impl TerrainBundle {
                 ["mesh_version", v] => mv = Some(v.parse().map_err(bad)?),
                 ["seed", v] => seed = Some(v.parse::<u64>().map_err(bad)?),
                 ["definition_hash", v] => dh = u64::from_str_radix(v, 16).map_err(bad)?,
+                ["material_hash", v] if version >= 3 => material_hash = Some(u64::from_str_radix(v, 16).map_err(bad)?),
                 ["adapter", v] => adapter = v.to_string(),
                 ["sun", ..] => sun = Some(crate::sunrecord::SunRecord::from_line(line)?),
                 ["commit", v] => commit = Some(v.to_string()),
@@ -512,6 +521,7 @@ impl TerrainBundle {
             implementation_id: imp.ok_or("bundle has no implementation_id")?,
             mesh_version: mv.ok_or("bundle has no mesh_version")?,
             definition_hash: dh,
+            material_hash,
             adapter,
             commit,
             build,

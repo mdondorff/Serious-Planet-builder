@@ -9,8 +9,8 @@ Source: S-GroundTex-3 E2, owner 2026-12-07 (P1 to P4), WDEF-021, WDEF-022, GEN-2
 Detail:
 - `crates/world-def/tests/surface_material.rs`: the preset table entry by entry against WDEF-021's tables; the round trip; every refusal; the migration of the version-2 fixture and its equality with the version-3 fixture; the hash scenarios of WDEF-022 (what moves it, what does not) and the region content-hash rule of WDEF-012;
 - `crates/generators/tests/surface_material.rs`: the trapezoid at its corners, open ends, steps and break-up shift; the shares on hand-made suitabilities (`S` below 1, at 1, above 1, zero), the overlays' attenuation, the sum within 1e-12 over 10,000 random inputs; a region's bias and scale and the order of overlapping regions; the query on a synthetic field, channel source and liquid source at directions over the whole sphere: bits equal on 1 and 8 threads, in two orders, with a memoising cache evicted at random, and after an edit and its revert; the height tile over a mode-0 region before and after a non-anchor point moves; the break-up's continuity, range and world anchoring (GEN-222's scenarios); the cost timing printed;
-- `crates/cache/tests/surface_material.rs`: the query over the channel planes of one commit and of the same planes split into two commits at a tile boundary gives the same bits;
-- `crates/frame/tests/repro_material.rs`: the material hash in both bundles, and an older bundle loading with none.
+- `crates/cache/tests/commit_channels.rs`: the query over the channel planes of one commit and of the same planes split into two commits at a tile boundary gives the same bits;
+- `crates/frame/tests/plan.rs` and `crates/frame/tests/terrain.rs`: the material hash in both bundles, and an older bundle loading with none.
 
 #### Scenario: The oracles
 - **WHEN** the tier-A suite runs

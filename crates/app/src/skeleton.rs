@@ -85,6 +85,11 @@ pub fn render_tiles(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Resul
             seed: o.seed,
             res: o.res,
             definition_hash: definition_hash(o.seed, RADIUS_M),
+            // The seed-only planet has no table and no region: the preset's material hash (WDEF-022, CON-19).
+            material_hash: Some(planet_generators::surface_material::surface_material_hash(
+                &planet_world_def::WorldDefinition::single_planet(RADIUS_M, o.seed),
+                planet_world_def::BodyId::PLANET,
+            )),
             adapter: ctx.adapter_key(),
             request,
             plan,
@@ -1225,11 +1230,19 @@ pub fn render_terrain(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Res
         } else {
             (definition_hash(request.seed, request.lod.radius_m), None)
         };
+        // The surface material hash (WDEF-022, CON-19): of the world's body, or of the seed-only planet's (no table, no region: the preset).
+        let material_hash = if o.world.is_some() {
+            planet_generators::surface_material::surface_material_hash(&world.definition(), planet_world_def::BodyId::PLANET)
+        } else {
+            let def = planet_world_def::WorldDefinition::single_planet(request.lod.radius_m, request.seed);
+            planet_generators::surface_material::surface_material_hash(&def, planet_world_def::BodyId::PLANET)
+        };
         let bundle = planet_frame::TerrainBundle {
             generator_version: GENERATOR_VERSION,
             implementation_id: IMPLEMENTATION_ID.to_string(),
             mesh_version: planet_generators::mesh::MESH_VERSION,
             definition_hash,
+            material_hash: Some(material_hash),
             adapter: ctx.adapter_key(),
             commit: crate::crash::bundle_commit(),
             build: Some(crate::buildinfo::stamp()),
@@ -2269,6 +2282,7 @@ mod tests {
             implementation_id: "x".into(),
             mesh_version: 1,
             definition_hash: def.hash(),
+            material_hash: None,
             adapter: "a".into(),
             commit: None,
             build: None,
@@ -2301,6 +2315,7 @@ mod tests {
                 implementation_id: "another-build".into(),
                 mesh_version: planet_generators::mesh::MESH_VERSION,
                 definition_hash: 0,
+                material_hash: None,
                 adapter: "a".into(),
                 commit: commit.map(str::to_string),
                 build: None,
@@ -2338,6 +2353,7 @@ mod tests {
                 implementation_id: "x".into(),
                 mesh_version: 1,
                 definition_hash: def.hash(),
+                material_hash: None,
                 adapter: "a".into(),
                 commit: None,
                 build: None,

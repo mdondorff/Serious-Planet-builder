@@ -786,3 +786,75 @@ fn a_window_of_cells_is_what_the_plane_reads_at_each_cell_centre_with_a_border_o
     assert!(present > 500, "the windows hold values ({present})");
     assert!(border_clamped > 40, "the windows reach over the face's edge ({border_clamped})");
 }
+
+/// The channels of several commits as one source (the read takes each cell from the commit that holds its tile, as `channel_over` does).
+struct Over<'a>(Vec<&'a planet_cache::commit_channels::CommitChannels>);
+
+impl ChannelSource for Over<'_> {
+    fn identity(&self) -> u64 {
+        self.0.iter().fold(0, |h, c| planet_core::hash::mix64(h ^ c.identity()))
+    }
+    fn area_log2_cells(&self, d: Vec3) -> Result<Option<f32>, String> {
+        channel_over(&self.0, d, Plane::Area)
+    }
+    fn moisture(&self, d: Vec3) -> Result<Option<f32>, String> {
+        channel_over(&self.0, d, Plane::Moisture)
+    }
+    fn deposited_depth_m(&self, d: Vec3) -> Result<Option<f32>, String> {
+        channel_over(&self.0, d, Plane::Deposit)
+    }
+    fn fill_depth_m(&self, d: Vec3) -> Result<Option<f32>, String> {
+        channel_over(&self.0, d, Plane::Fill)
+    }
+    fn erosion_depth_m(&self, d: Vec3) -> Result<Option<f32>, String> {
+        channel_over(&self.0, d, Plane::Erosion)
+    }
+}
+
+// spec: GEN-221, TEST-224
+#[test]
+fn the_surface_material_query_over_one_commit_and_over_the_same_planes_split_into_two_commits_gives_the_same_bits() {
+    use planet_generators::surface_material::{surface_material_at, MaterialSources, SeaLiquid};
+    let f = baked("cc-material");
+    let g = f.commit.spec.l_spec().grid;
+    let n = g.cells as f64;
+    let pair = tiles_of(&f.commit)
+        .into_iter()
+        .find(|a| f.commit.channels.contains_key(&(a.face.0, a.ti + 1, a.tj)))
+        .expect("two neighbouring tiles");
+    let right = TileId { face: pair.face, ti: pair.ti + 1, tj: pair.tj };
+    let (mut a, mut b) = (f.commit.clone(), f.commit.clone());
+    a.channels.remove(&(right.face.0, right.ti, right.tj));
+    b.channels.retain(|k, _| *k == (right.face.0, right.ti, right.tj));
+    let (la, lb, lall) = (layer_of(&f, &a), layer_of(&f, &b), layer_of(&f, &f.commit));
+    let (sa, sb, sall) = (la.channels(1 << 26).unwrap(), lb.channels(1 << 26).unwrap(), lall.channels(1 << 26).unwrap());
+    let edge = ((pair.ti as usize + 1) * g.tile) as f64;
+    let at = |x: f64, j: f64| {
+        face_to_direction(&TangentWarp, pair.face, 2.0 * x / n - 1.0, 2.0 * (pair.tj as usize * g.tile) as f64 / n + 2.0 * j / n - 1.0)
+    };
+    let def = planet_world_def::WorldDefinition::single_planet(g.radius_m, 3);
+    let field = planet_generators::height::Reference(5);
+    let ocean = planet_generators::ocean::OceanGrid::zeros(64);
+    let sea = SeaLiquid { ocean: &ocean, ocean_identity: 1, level_m: 0.0 };
+    let (one, two) = (Over(vec![&sall]), Over(vec![&sa, &sb]));
+    let s1 = MaterialSources { field: &field, channels: Some(&one), liquid: &sea };
+    let s2 = MaterialSources { field: &field, channels: Some(&two), liquid: &sea };
+    let (mut checked, mut read_channels) = (0, false);
+    for row in [3.5, 10.5, 20.5, 30.5, 40.5, 50.5] {
+        for dx in [-2.0, -0.3, 0.0, 0.3, 2.0] {
+            let d = at(edge + dx, row);
+            let (x, y) = (
+                surface_material_at(&def, planet_world_def::BodyId::PLANET, &s1, d).unwrap(),
+                surface_material_at(&def, planet_world_def::BodyId::PLANET, &s2, d).unwrap(),
+            );
+            let bits = |m: &planet_generators::surface_material::MaterialAnswer| -> Vec<u64> {
+                m.weights.iter().map(|(_, w)| w.to_bits()).chain(m.drivers.iter().map(|v| v.to_bits())).collect()
+            };
+            assert_eq!(bits(&x), bits(&y), "row {row}, {dx:+} cells from the border: the split commits give the one commit's answer");
+            checked += 1;
+            read_channels |= x.drivers[5] != planet_generators::drivers::NEUTRAL_SOIL_M;
+        }
+    }
+    assert_eq!(checked, 30);
+    assert!(read_channels, "the query read the commit's deposit somewhere, so the equality is not of neutral values");
+}
