@@ -46,7 +46,7 @@ M2 (hex fetch): hex cells of one texture period on a triangle lattice whose row 
 | E5-O5 | the WGSL sampling and blend through a compute entry against the CPU twin on the same texels, LOD and weights: within 2/255 of each channel (f32 trilinear, 8-bit texels); the bound is set here before the probe runs | B |
 | E5-O6 | M1 tiled at its period and M2 at a period give REND-082 controls (M1 must show the period's peak; M2 must not) | A |
 
-Status: closed by the spikes lane 2026-12-09 (the record complete; the decision is the lead's and the owner's after the owner's look)
+Status: E5 closed 2026-12-09 (parked by the owner: M1 dropped, M2 carried); continues as S-GroundTex-4 E3 (order #236), section at the end
 
 ## Results so far (CPU twins, `raw/e5-*.txt`, after (R) and (F); the sheet: `images/e5-sheet-draft-2.jpg`)
 | Bar (D2) | M1 (64 m cells) | M2 (hex fetch) | Today (SPIKE-159) |
@@ -131,3 +131,21 @@ Each mask is read against its own run's compiled-out frame; mean over the five 3
    The limit pass is printed, not judged (worst M2 Ground037 18.1 /255 on WARP, M1 Ground037 18.6 on the RTX). The flattening shows on both sides (Gravel026's largest texel step 0.896 -> 0.887).
 4. Done: REND-088 (b) (crusader, #231) and its split (#233), above.
 5. Done: the proposed decision in the header; the lead and the owner decide after the owner's look.
+
+## S-GroundTex-4 E3: M2's cost ladder (order #236, 2026-12-09; the bounds and oracles set before the code)
+Switch: `PLANET_SPIKE_E5_LADDER=<n>` (cumulative levels, 0 = c2bbdb059's M2), so one binary measures every level in one window. M2 only.
+
+| Level | Change | Kind | Bound | Oracle |
+|---|---|---|---|---|
+| F0 | the up plane's normal map turned with its uv (the in-plane turn rotated the uv by -r and the tangent axes by +r: found 2026-12-09) | fix, twin and WGSL | the twin's REND-081 to 086 within SPIKE-160's noise | E5-O5 on both adapters with the fixed twin |
+| T0 | each normal map's mean tilt removed at import (the mean x and y subtracted before the mips; twin and loader one CPU function) | fix | REND-087 rock drift at the 1 km patch, 30,000 points, reported against M2's +2.01 % | E5-O5; `ground_reqs e5-drift` |
+| 1 | the projection and frame once per fragment for both sets: the face position, the frame, the plane weights and gain, the reoriented tangent bases and the projection of the tap offset computed once; per tap only the hash, two madds per axis and the reads | refactor | the bench picture at most 2/255 a channel from the level below, at most 0.1 % of pixels over 1/255 | E5-O5 (its `e5_sample` runs the per-fragment path for one set); the bench diff |
+| 2 | no indexed local arrays, no `e5_fdiv` | refactor | as 1 | as 1 |
+| 3 | one `e5_sample_on` in the cube-edge band | change in the band | REND-086 no worse than SPIKE-160 | `ground_reqs e5-seam`; E5-O5 edge pass |
+| 4 | a warp-coherent distance fade (beyond a footprint the method returns the set's mean and the geometric normal, faded over a band, decided per fragment from the footprint, which is smooth over a warp) | change in the far field | REND-087 at 1 km no worse than SPIKE-160 + 0.3 % | `ground_reqs e5-drift`; the bench sheet |
+| 5 | the sets' means as constants (from the CPU, the top mip) | refactor | as 1 | as 1 |
+| 6 | an up-plane fast path (only the up plane's reads where the vertical planes' weights are all zero), then biplanar if needed | refactor, then change | fast path: as 1; biplanar: REND-081 bars | as 1; `ground_reqs e5-stretch` |
+| 7 | BC7 albedo and BC5 normal sets | change | E5-O5 against the twin on the decoded texels; REND-082 and 087 no worse than SPIKE-160 + 0.3 % | E5-O5; `ground_reqs` |
+| 8 | per-pixel tap or weight pruning | change | REND-082 at most 0.15, REND-087 as 4 | `ground_reqs` |
+
+Gate (E3): M2's share over the function-off frame at most 1.0 ms at the 13 baseline poses (median, RTX, REND-088); `ground_reqs` REND-081 to 086 no worse than SPIKE-160; a before/after sheet. Each level is measured at the five 30-degree poses; the 13 poses at the end. Park: 2 lane-days (to 2026-12-11 night), then a record.
