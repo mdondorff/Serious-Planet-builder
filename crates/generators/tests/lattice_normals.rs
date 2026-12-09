@@ -48,7 +48,8 @@ impl HeightField for Counting {
 
 // spec: GEN-020
 #[test]
-fn a_tile_evaluates_its_lattice_its_ring_without_the_corners_and_its_origin_and_nothing_else() {
+fn a_tile_evaluates_its_lattice_its_ring_without_the_corners_its_origin_and_for_a_compact_tile_above_the_floor_its_parent_blocks_points_and_nothing_else(
+) {
     assert_eq!(lattice_direction_count(32), 33 * 33 + 4 * 33);
     assert_eq!(lattice_direction_count(32) + 1, 1_222, "against 5,446 evaluations of the four-point stencil");
     for (cells, level) in [(16u32, 5u8), (32, 7), (64, 9)] {
@@ -58,10 +59,21 @@ fn a_tile_evaluates_its_lattice_its_ring_without_the_corners_and_its_origin_and_
         let expect = lattice_direction_count(cells) + 1;
         let field = Counting { asked: AtomicUsize::new(0) };
         let _ = compact_tile_field(&field, &TangentWarp, t, cells, R);
-        assert_eq!(field.asked.load(Ordering::SeqCst), expect, "compact tile, {cells} cells");
+        // A compact tile above the render floor also asks for the points of its parent block (GEN-025, MESH_VERSION 12) that its own lattice does not hold: the stencil
+        // neighbours of its quadrant of the parent's lattice that lie beyond its own ring, `4 (cells / 2 + 1)` of them (the quadrant's own vertices are the tile's even points,
+        // the same directions); the CPU mesh asks nothing more.
+        let extra = 4 * (cells as usize / 2 + 1);
+        assert_eq!(field.asked.load(Ordering::SeqCst), expect + extra, "compact tile, {cells} cells");
         let field = Counting { asked: AtomicUsize::new(0) };
         let _ = tile_mesh_field(&field, &TangentWarp, t, cells, R);
         assert_eq!(field.asked.load(Ordering::SeqCst), expect, "CPU mesh, {cells} cells");
+    }
+    // A tile of the compact floor has no compact parent: its block holds its own even texels and the builder asks for nothing beyond its lattice (1,222 directions at cells 32).
+    for cells in [16u32, 32, 64] {
+        let floor = id(2, planet_generators::compact::COMPACT_MIN_LEVEL, 1, 2);
+        let field = Counting { asked: AtomicUsize::new(0) };
+        let _ = compact_tile_field(&field, &TangentWarp, floor, cells, R);
+        assert_eq!(field.asked.load(Ordering::SeqCst), lattice_direction_count(cells) + 1, "compact floor tile, {cells} cells");
     }
 }
 

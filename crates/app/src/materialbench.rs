@@ -289,6 +289,15 @@ pub struct TileReads {
 
 /// The reads of the tile of `level` (tiles of `cells` cells) at `d`, for the field `field` on a sphere of `radius_m`.
 pub fn tile_reads(field: &dyn HeightField, d: Vec3, level: u8, cells: u32, radius_m: f64) -> TileReads {
+    reads_of(field, d, level, cells, radius_m, None)
+}
+
+/// [`tile_reads`] with the normal the lit fragment shows at the morph factor `morph` (REND-078): the tile's own at 0, its parent's at 1, the normalised mix between; the climate is the tile's own (the climate at the levels is E3's).
+pub fn tile_reads_morphed(field: &dyn HeightField, d: Vec3, level: u8, cells: u32, radius_m: f64, morph: f64) -> TileReads {
+    reads_of(field, d, level, cells, radius_m, Some(morph))
+}
+
+fn reads_of(field: &dyn HeightField, d: Vec3, level: u8, cells: u32, radius_m: f64, morph: Option<f64>) -> TileReads {
     let map = &TangentWarp;
     let id = TileId::from_direction(map, d, level);
     let tile = planet_generators::compact::compact_tile_field(field, map, id, cells, radius_m);
@@ -310,6 +319,13 @@ pub fn tile_reads(field: &dyn HeightField, d: Vec3, level: u8, cells: u32, radiu
         n[k] = (n00[k] * (1.0 - wx) + n10[k] * wx) * (1.0 - wy) + (n01[k] * (1.0 - wx) + n11[k] * wx) * wy;
     }
     let len = libm::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    let normal = match morph {
+        None => n.map(|c| c / len),
+        Some(m) => {
+            let words: Vec<u32> = tile.slot_data().as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
+            planet_frame::look::shading::slot_normal(&words, cells, [u, v], m)
+        }
+    };
     // the climate: the 9 x 9 block
     let (cx, cy) = (u * 8.0, v * 8.0);
     let (ca, cb) = ((cx as usize).min(7), (cy as usize).min(7));
@@ -324,7 +340,7 @@ pub fn tile_reads(field: &dyn HeightField, d: Vec3, level: u8, cells: u32, radiu
     let (c00, c10, c01, c11) = (c_at(ca, cb), c_at(ca + 1, cb), c_at(ca, cb + 1), c_at(ca + 1, cb + 1));
     let mix = |p: f64, q: f64, r: f64, s: f64| (p * (1.0 - cwx) + q * cwx) * (1.0 - cwy) + (r * (1.0 - cwx) + s * cwx) * cwy;
     TileReads {
-        normal: n.map(|c| c / len),
+        normal,
         // GEN-220: the block holds the temperature at sea level; the fragment takes the lapse of its own height off it (the field's height at the point stands for the fragment's).
         temperature_c: mix(c00.0, c10.0, c01.0, c11.0) - planet_generators::global::lapse_c(field.height(d)),
         precipitation_mm: mix(c00.1, c10.1, c01.1, c11.1),
@@ -505,6 +521,17 @@ fn bench(
             r.read_color(ctx)
                 .write_png(&dir.join(format!("{}-levels.png", pose.name)))
                 .map_err(|e| format!("writing the level mask of {}: {e}", pose.name))?;
+            // The tile mask: the same plan with the colour of each node's level and of the parity of its tile (`x & 1`, `y & 1`: the colour of the level plus 30 times the parity), so that a pair of pixels across a tile edge of one level can be told
+            // from one inside a tile, the control of a boundary pair (REND-078): the pixels on both sides of any tile edge straddle a texel line of two texel fields.
+            let mut tiled = plan.clone();
+            for n in tiled.nodes.iter_mut() {
+                let parity = (n.tile.x() & 1) | ((n.tile.y() & 1) << 1);
+                n.color = planet_frame::terrain::level_color((u32::from(n.tile.level()) + 30 * parity) as u8);
+            }
+            r.render(ctx, &tiled, false).map_err(|e| e.to_string())?;
+            r.read_color(ctx)
+                .write_png(&dir.join(format!("{}-tiles.png", pose.name)))
+                .map_err(|e| format!("writing the tile mask of {}: {e}", pose.name))?;
         }
         planet_render::annotate::annotate_with_note(
             &mut shot,
@@ -943,6 +970,31 @@ mod tests {
                 100.0 * share
             );
         }
+    }
+
+    // spec: REND-078, TEST-213, TEST-219
+    #[test]
+    fn the_rough_ramp_shows_no_level_seam_where_the_fine_tile_is_at_the_end_of_its_morph() {
+        // Declared before the numbers (REND-078, bound A): the fine tile read at m = 1 and the coarse tile read at the same point differ in the lit measure by under 1/255 at every point, at every pair from
+        // 9-10 to 18-19 on the rough ramp (and on the smooth one); the share over 2/255 is 0. The fine tile's block is the coarse tile's own words, so the difference is the f64 and f32 decodes of one word: far under it.
+        let b = bench();
+        let mut worst = 0.0f64;
+        for name in ["lod-step-rough", "lod-step"] {
+            for level in 9..=18 {
+                for d in ramp_points(name) {
+                    let h = b.height_m(d);
+                    // One climate for both sides, the coarse tile's (SPIKE-158): the climate at the levels is E3's, so that only the normal differs.
+                    let coarse_reads = tile_reads(&b, d, level, 32, R);
+                    let coarse = lit_8bit(d, h, &coarse_reads);
+                    let fine =
+                        lit_8bit(d, h, &TileReads { normal: tile_reads_morphed(&b, d, level + 1, 32, R, 1.0).normal, ..coarse_reads });
+                    let delta = (0..3).map(|k| (coarse[k] - fine[k]).abs()).fold(0.0, f64::max);
+                    worst = worst.max(delta);
+                    assert!(delta < 1.0, "{name}, levels {level} to {}: a point changes by {delta}/255 at the end of the morph", level + 1);
+                }
+            }
+        }
+        eprintln!("the rough and smooth ramps at the end of the morph: worst change {worst:.3e}/255 over pairs 9-10 to 18-19");
     }
 
     // spec: REND-073, TEST-213

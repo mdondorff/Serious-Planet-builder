@@ -259,11 +259,11 @@ fn the_production_block_geometry_works_on_this_adapter() {
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
     let field = Reference(1);
     let cells = 32;
-    // One real block of 128 MiB (the largest storage binding every adapter offers): 13,678 slots (MESH_VERSION 11, channel block, GEN-126; 14,146
-    // of 9,488 B before), tiles in its last slots.
+    // One real block of 128 MiB (the largest storage binding every adapter offers): 12,237 slots (MESH_VERSION 12, parent block, GEN-025; 13,678
+    // of 9,812 B before), tiles in its last slots.
     let slots = block_slots_in(COMPACT_BLOCK_BYTES, cells);
     let pool = compact_format_pool_with((128 << 20) + COMPACT_BLOCK_BYTES, cells, slots, 1).unwrap();
-    assert_eq!((pool.main_blocks, pool.block_slots), (1, 13_678));
+    assert_eq!((pool.main_blocks, pool.block_slots), (1, 12_237));
     let p = plan_of(&field, cells, 26, 6, TerrainView::Relief, false);
     let reference = reference_render(&ctx, &field, &p);
     let mut r = TerrainRenderer::with_pools(&ctx, SIZE, cells, pool);

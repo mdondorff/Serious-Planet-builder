@@ -198,7 +198,7 @@ Source: CON-18
 - **THEN** no clear-colour pixel appears inside a planned rectangle, the face view is exactly the face colour, and the images match the adapter's goldens (or are written as candidates)
 
 ### Requirement: TEST-011 Count-based budgets
-Draw calls, triangles, resident tiles and upload bytes SHALL be derived from the plan and asserted against budgets in tier A tests on any machine, and tier C tests SHALL check that the renderer drew exactly the plan's draw calls and triangles and uploaded exactly the bytes of the tiles it was given (the plan's upload bytes are the resident tiles times the compact slot of GEN-025, 9,812 B at cells 32; the former vertex model of 48 bytes per vertex is gone, ADR 0062) (allocated VRAM joins them when the renderer allocates budgeted pools); the counts of each standard view (the scripted cameras at the production parameters, including the production finest level, LOD-010) SHALL also be pinned per view, over the default world (the eroded field over a named bake) and over the reference field the goldens keep, so that a change that raises the nodes, triangles, resident tiles or upload bytes of any view fails with the view, the count and the pin, and a pin is raised only by a change that says why; the ground-1m counts at the reference finest level 26 SHALL stay pinned beside (SPIKE-07 stays reproducible); time-based budgets SHALL be measured only on the reference machine.
+Draw calls, triangles, resident tiles and upload bytes SHALL be derived from the plan and asserted against budgets in tier A tests on any machine, and tier C tests SHALL check that the renderer drew exactly the plan's draw calls and triangles and uploaded exactly the bytes of the tiles it was given (the plan's upload bytes are the resident tiles times the compact slot of GEN-025, 10,968 B at cells 32; the former vertex model of 48 bytes per vertex is gone, ADR 0062) (allocated VRAM joins them when the renderer allocates budgeted pools); the counts of each standard view (the scripted cameras at the production parameters, including the production finest level, LOD-010) SHALL also be pinned per view, over the default world (the eroded field over a named bake) and over the reference field the goldens keep, so that a change that raises the nodes, triangles, resident tiles or upload bytes of any view fails with the view, the count and the pin, and a pin is raised only by a change that says why; the ground-1m counts at the reference finest level 26 SHALL stay pinned beside (SPIKE-07 stays reproducible); time-based budgets SHALL be measured only on the reference machine.
 
 Verify: A
 Status: active
@@ -222,7 +222,7 @@ Source: CON-20, M4 item 7d, LOD-010, GEN-025, ADR 0062
 
 #### Scenario: Compact upload bytes
 - **WHEN** a compact tile is uploaded
-- **THEN** the bytes counted are its slot (9,812 B at cells 32, GEN-025), and the pinned upload bytes of the standard views are re-pinned with that change and its reason
+- **THEN** the bytes counted are its slot (10,968 B at cells 32, GEN-025), and the pinned upload bytes of the standard views are re-pinned with that change and its reason
 
 ### Requirement: TEST-012 Terrain performance workload, readiness gate and clock floor
 The performance harness SHALL provide a terrain frame workload at 1440p over scripted views from orbit to 1 m that generates and uploads meshes once, reports per run the GPU time (timestamp queries), the CPU planning, record and wall time and the deterministic counts (nodes, draw calls, triangles, resident vertex bytes), and checks the terrain budget (median GPU time at most 8 ms, p99 frame time at most 20 ms) and the CPU planning budget (median warm plan time at most 8 ms per view: per-tile selection cache warm, the camera stepping a few centimetres per plan; the cold first plan is reported beside it). It SHALL run the default world (GEN-018) unless `--world` names another, record which field and bake it measured (`protocol.field`), and offer a labelled smoke mode that is not a measurement.
@@ -3193,7 +3193,7 @@ Detail:
 - **THEN** the dry rectangles inside the water are round islands and the shores follow the surface's contour; the stills go to the sheets of the lane
 
 ### Requirement: TEST-213 The material bench is tested at tier A and tier C
-Tier-A tests of `materialbench.rs` SHALL cover the bench's field (REND-073): purity, the bound of `max_abs_height_m`, flatness far from every feature, no channel seam at the antimeridian, the shapes of pad, cone, ridge, ramp and rough ramp, sound and monotone height bounds, the plan depth and level steps of every committed pose, and the poses file's parse and refusals. The twin of the shader's per-level reads SHALL be exact at tile texels, the smooth ramp SHALL show no level seam and the rough ramp SHALL show it (the baseline of the open seam, SPIKE-157). A tier-C test SHALL run the scene on the software adapter and read its outputs, the level masks included.
+Tier-A tests of `materialbench.rs` SHALL cover the bench's field (REND-073): purity, the bound of `max_abs_height_m`, flatness far from every feature, no channel seam at the antimeridian, the shapes of pad, cone, ridge, ramp and rough ramp, sound and monotone height bounds, the plan depth and level steps of every committed pose, and the poses file's parse and refusals. The twin of the shader's per-level reads SHALL be exact at tile texels, the smooth ramp SHALL show no level seam and the rough ramp SHALL show none either with the fine side fully morphed (REND-078; before it, the open seam of SPIKE-157). A tier-C test SHALL run the scene on the software adapter and read its outputs, the level masks included.
 
 Verify: A, C
 Status: active
@@ -3211,9 +3211,9 @@ Detail:
 - the measure (`lit_8bit`) is the default albedo table (`AlbedoParams::EARTH`) times the cosine of the normal to a sun 30 degrees above the horizon in the east, as 8-bit sRGB, with no exposure, atmosphere or ambient: 2/255 of it measures the seam and is not the picture's value;
 - the seam is read at 90 points along a ramp, 22 km either side of its anchor, alternately on its axis and 8 km east of it, as the change of the measure from level L to L+1;
 - smooth ramp: under 2/255 at every pair from 9 to 19; 2/255 is the visibility threshold of SPIKE-157 and of the sprint's gate, and a smooth surface has one normal at every scale;
-- rough ramp: over 2/255 at a tenth of the points or more at the pairs 12-13, 13-14 and 14-15, whose spacings (76, 38 and 19 m) leave waves of the ramp's 16 m to 2 km between what a level resolves (twice its spacing) and what the next resolves; SPIKE-157 counts boundary pixel pairs over 2/255 above the local gradient (20 to 39 % in its pictures), a different statistic of the same effect;
-- the rough bar is the baseline of the open seam: the change that fixes the seam amends this requirement so that the rough ramp shows none over 2/255;
-- tier C (`gpu_bench.rs`, the software adapter, 160 x 90, no shadow march): a PNG of the size per pose, a level mask of the same size per pose when the file asks (`level_mask`) that holds at least 3 colours on `ramp` and is not the lit picture, a `bench.txt` row per pose with its columns, a non-empty `nodes-<pose>.txt`, and the refusal of a pose with no `feature`; it needs no store;
+- rough ramp, before REND-078: over 2/255 at a tenth of the points or more at the pairs 12-13, 13-14 and 14-15 (76, 38 and 19 m), read from the stored normals of the two levels at the same point (`tile_reads`, no morph); this is the open seam of SPIKE-157, which counted boundary pixel pairs over 2/255 above the local gradient (20 to 39 % in its pictures), a different statistic of the same effect, and the numbers of the unmorphed read are kept as the seam a tile shows where it is not at the end of its morph;
+- rough ramp, with REND-078: the fine tile read at `m = 1` (`tile_reads_morphed`) and the coarse tile read at the same point differ in the measure by under 1/255 at every point and over 2/255 at none, at every pair from 9-10 to 18-19;
+- tier C (`gpu_bench.rs`, the software adapter, 160 x 90, no shadow march; the seam of REND-078 is TEST-219's): a PNG of the size per pose, a level mask of the same size per pose when the file asks (`level_mask`) that holds at least 3 colours on `ramp` and is not the lit picture, a `bench.txt` row per pose with its columns, a non-empty `nodes-<pose>.txt`, and the refusal of a pose with no `feature`; it needs no store;
 - the mask is drawn after the lit frame is read, so the lit picture is the same with and without it;
 - a defect of the bench found by a picture first gets a tier-A test of the field before its fix (owner's P4).
 
@@ -3222,8 +3222,8 @@ Detail:
 - **THEN** the values are equal bit for bit, and the ramp passes the snowline
 
 #### Scenario: The level seam
-- **WHEN** the lit measure of points along `lod-step` and `lod-step-rough` is read at neighbouring levels
-- **THEN** the smooth ramp changes by under 2/255 and the rough ramp by over 2/255 at a tenth of its points at levels 12 to 15
+- **WHEN** the lit measure of points along `lod-step` and `lod-step-rough` is read at neighbouring levels, each tile at its own normals, and the fine tile at the end of its morph against the coarse tile
+- **THEN** with the own normals the smooth ramp changes by under 2/255 and the rough ramp by over 2/255 at a tenth of its points at levels 12 to 15, and with the fine tile at `m = 1` both ramps change by under 1/255 at every pair from 9-10 to 18-19
 
 #### Scenario: The scene
 - **WHEN** the scene runs on the software adapter with a poses file of one pose per feature
@@ -3339,6 +3339,34 @@ Detail:
 #### Scenario: The pictures
 - **WHEN** `cargo xtask test gpu` runs
 - **THEN** the views draw on both lit paths and no other view's picture changes
+
+### Requirement: TEST-219 The level-stable normal is tested at tiers A, B and C
+Tier-A tests SHALL cover the parent block of the compact slot (GEN-025) and the f64 twin of the blend (REND-078): the block equals the parent's words bit for bit on an interior tile, a cube-face edge and a cube corner, in every quadrant, and the fine tile at the end of its morph reads the parent's normal. A tier-B test SHALL run the shader's blend from a compute entry against the twin within the declared bound. A tier-C test SHALL read the boundary pixel pairs of the bench's rough pose. The bounds are declared in REND-078.
+
+Verify: A, B, C
+Status: active
+Source: Lead 2026-12-08 (S-GroundTex-2 E2, order #218), owner 2026-12-07 (P1 to P4), REND-078, GEN-025, TEST-213
+Detail:
+- tier A (`crates/generators/tests/compact.rs`): the parent block of a tile equals the parent tile's own texel normal words of its quadrant, word for word, for the four quadrants of an interior parent and of parents on the four edges of a face at cells 16 and 32, and of the parents at the 24 face corners (the eight cube corners three times) at cells 16; a tile of level 3 holds its own words at texels `(2 a, 2 b)`;
+- tier A: the slot strides at cells 16, 32 and 64 are 3,736, 10,968 and 39,256 B, the slot round-trips through its bytes with the block, a block word with a reserved bit set and a slot of the old length are refused (the length error names the bytes), and the content hashes of four tiles are the same on 1, 2 and 4 threads;
+- tier A (`crates/frame/tests/level_normal.rs`): `slot_normal` at `m = 0` is the own bilinear normal, at `m = 1` the parent block's, which equals the parent tile's own bilinear normal at the same point within 1e-9 at random positions and at the cell edges of both grids; every result is a unit vector;
+- tier A (`materialbench.rs`): `tile_reads_morphed` and the pairs of REND-078's bound A on the ramps, and TEST-213's amended bars;
+- tier B (`oracle_ground_shading.rs`, the software adapter and the discrete GPU): `probe_blend_normal` against `slot_normal` within 4e-6 per component, at cells 16 and 32, on four fixed tiles (an interior tile, a tile on a face edge, one at a cube corner, one of the render floor) at 200 random positions and 36 edge positions each at `m` of 0, 1 and six values between, and on crafted slots with own and parent normals about 110 degrees apart;
+- tier C (`gpu_bench.rs`): the pose `rough-mid` with its level mask and tile mask at 960 x 540: the share of boundary pixel pairs over 2/255 is at most the direction-matched share of the pairs inside a tile of the coarser level plus 1 point (REND-078, bound C), at the level pairs 11-12, 12-13, 13-14 and 14-15, each required to have 30 boundary pairs and 30 inside-tile pairs or more; the bound is asserted at 13-14 and 14-15 (the same test fails without the morph blend at 13-14: 17.7 % against 13.0 %); 11-12 and 12-13 are reported and quarantined (CON-31, Tracked in `docs/status.md`);
+- the lit goldens that move are named in the change's `Expected golden changes` and escalate as ADR 0096 says;
+- the cost window (reported, not gated): `terrain`, `terrain_no_material` and `material_map` of REND-077 on the 13 bench poses against the baseline of S-GroundTex-1 E2.
+
+#### Scenario: The block
+- **WHEN** a tile is built at a cube corner and its parent too
+- **THEN** the tile's parent block equals the parent's words of its quadrant bit for bit
+
+#### Scenario: The blend
+- **WHEN** the shader's blend runs from a compute entry at `m` of 0, 0.37 and 1
+- **THEN** it agrees with the twin within 4e-6 per component
+
+#### Scenario: The bench seam
+- **WHEN** the bench's rough pose is drawn with its level mask
+- **THEN** the boundary pairs over 2/255 are within the bars of this requirement at the level pairs read
 
 ### Requirement: TEST-222 The look reload is tested at tiers A and C
 Tier-A tests of the watcher and of the plans (`crates/app/src/lookload.rs`) SHALL cover LOOK-014's watching, reading, refusing and equality to a fresh start without a GPU. Tier-C tests SHALL draw a frame after a look change against a fresh start (`gpu_lit.rs`) and run the window with a scripted good and a scripted bad edit (`gpu_window.rs`). The 1,000 ms bound SHALL be asserted on the discrete GPU only.

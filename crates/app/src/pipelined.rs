@@ -111,7 +111,7 @@ pub(crate) fn terrain_sizes(workers: usize, horizon: usize, cap: usize) -> (usiz
     (tile, cap.min(tile + 1 + horizon))
 }
 
-/// The most tiles the viewer keeps resident (VIEW-070). The residency set R of the ten standard views is at most 10 % of the mid tier's 205,170 slots
+/// The most tiles the viewer keeps resident (VIEW-070). The residency set R of the ten standard views is at most 10 % of the mid tier's 183,555 slots
 /// (20,517, STRM-006), so the cap leaves R with its ancestors and the prefetch inside it.
 pub const VIEWER_RESIDENT_CAP: usize = 24_000;
 
@@ -428,7 +428,7 @@ mod size_tests {
         assert_eq!(resident_capacity(205_170, None), 205_170);
         assert_eq!(resident_capacity(205_170, Some(VIEWER_RESIDENT_CAP)), VIEWER_RESIDENT_CAP);
         assert_eq!(resident_capacity(13_678, Some(VIEWER_RESIDENT_CAP)), 13_678);
-        // R of the standard views (10 % of the mid tier) fits the cap.
+        // R of the standard views (the smoke floor of the pool slots, a tenth of the mid tier before MESH_VERSION 12) fits the cap.
         const { assert!(VIEWER_RESIDENT_CAP >= 20_517) };
     }
 

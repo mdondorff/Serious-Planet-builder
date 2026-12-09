@@ -1556,7 +1556,7 @@ impl TerrainRenderer {
         self.shadow.as_ref().map(|s| s.read_visibility(ctx))
     }
 
-    /// A renderer with the mid tier's terrain share (ADR 0033: 2 GiB, a ceiling counted in slots: 15 blocks, 205,170 slots at cells
+    /// A renderer with the mid tier's terrain share (ADR 0033: 2 GiB, a ceiling counted in slots: 15 blocks, 183,555 slots at cells
     /// 32). Slots are reusable one frame after their release (the renderer finishes a frame before it returns).
     pub fn new(ctx: &GpuContext, size: (u32, u32), cells: u32) -> Self {
         Self::with_frames_in_flight(ctx, size, cells, 1)
@@ -3506,7 +3506,36 @@ mod one_shot_tests {
             tile_normal.contains("if (g.extra.w > 0.5 && nodes[in.node_index].morph.z > 0.5) {"),
             "a previewed node keeps the vertex normal"
         );
-        assert!(tile_normal.contains("normalize(mix(mix(n00, n10, wx), mix(n01, n11, wx), wy))"));
+        // The bilinear blend of the cell's four texels is the tile's own normal (REND-068); the parent's is blended in by the morph factor (REND-078), read only where it is above 0.
+        assert!(tile_normal.contains("blend_normal_at(tile_refs[in.node_index].x, in.aux, in.morph)"));
+        assert!(body(&shader, "own_normal").contains("normalize(mix(mix(n00, n10, wx), mix(n01, n11, wx), wy))"));
+        let blend = body(&shader, "blend_normal_at");
+        assert!(
+            blend.contains(
+                "if (m <= 0.0) {
+        return own_normal(slot, aux);"
+            ),
+            "no parent word is read at morph 0"
+        );
+        assert!(
+            blend.contains(
+                "if (m >= 1.0) {
+        return parent;"
+            ),
+            "no own texel is read at morph 1 beyond the blend's"
+        );
+        assert!(body(&shader, "parent_normal").contains("PARENT_WORD"));
+        // The ground detail and the shading take the blended normal (REND-078): the detail's input is `tile_normal(in)` and the lit colour is shaded with the detail's output.
+        assert!(lit.contains("ground_detail(in.node_index, in.local, tile_normal(in), up,"), "the ground detail reads the blended normal");
+        assert!(lit.contains("shade_lit(g.mode.x, g.albedo, gd.normal, up,"), "the lit colour is shaded with the detail's normal");
+        // The reference renderer has no lit path and keeps its `tile_normal`: the interpolated vertex normal, no blend, no parent read (REND-078).
+        let reference = crate::reference::reference_shader();
+        let reference_normal = body(&reference, "tile_normal");
+        assert!(
+            reference_normal.contains("return in.normal;")
+                && !reference_normal.contains("blend_normal_at")
+                && !reference.contains("PARENT_WORD")
+        );
         let atmo: Vec<String> = crate::atmosphere::atmosphere_shaders()
             .into_iter()
             .filter(|(_, s)| s.contains("fn fs_lit_atmo_view("))

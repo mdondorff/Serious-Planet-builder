@@ -120,8 +120,8 @@ mod tests {
         // The literals of crates/cache/tests/keys.rs and global_store.rs: one pin, two places.
         assert_eq!(get("base"), "b00fa2b4b0f9accc87be74b4dd9d40ca");
         assert_eq!(get("height"), "340480159ae2ca791db08d1cae1232ce");
-        // MESH_VERSION 11, channel block, GEN-126, and CLIMATE_VERSION 2, GEN-220 (the climate version word is part of the mesh key; was bd949e7242ab8e5b253406041eb398cc under CLIMATE_VERSION 1, 4edba8989effcc04639e468142bd8803 under MESH_VERSION 10, 4843c471858a5aff0c6741d4cd9a60c0 under 9).
-        assert_eq!(get("mesh"), "fc11240f40b0d5a94d33c00db0a0f235");
+        // MESH_VERSION 12, parent block, GEN-025, with CLIMATE_VERSION 2, GEN-220 (was bd949e7242ab8e5b253406041eb398cc under 11 and 1; 4dd10d700b9a16187e2ea4cc532afbb8 with the parent block alone, fc11240f40b0d5a94d33c00db0a0f235 with the climate version alone; 4edba8989effcc04639e468142bd8803 under 10, 4843c471858a5aff0c6741d4cd9a60c0 under 9).
+        assert_eq!(get("mesh"), "83a51683e5a8c123a8116b8fad5afd68");
         assert_eq!(get("node"), "dd934e9e858a828bb73c45e8a4eb4d45");
         assert_eq!(get("body"), "91f0cebc78907779e2f87196650d468e");
         assert_eq!(get("emptyquery"), "a97668a9d9614a3f4a73f2fceae97219");

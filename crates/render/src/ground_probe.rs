@@ -35,6 +35,14 @@ fn probe_in(uv: vec2<f32>) -> VsOut {
 }
 
 @compute @workgroup_size(1)
+fn probe_blend_normal(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a the tile coordinates and the morph factor
+    let p = w_probes[id.x];
+    results[id.x * 2u] = vec4<f32>(blend_normal_at(0u, p.a.xy, p.a.z), 0.0);
+    results[id.x * 2u + 1u] = vec4<f32>(0.0);
+}
+
+@compute @workgroup_size(1)
 fn probe_octave(@builtin(global_invocation_id) id: vec3<u32>) {
     // the record: a the integer cell (an exact f32 number, |cell| < 2^24), b the fraction, c the tile-local offset, d the plane weights, e the footprint, the shift and the salt
     let p = w_probes[id.x];
@@ -90,7 +98,7 @@ fn bytes_of(words: &[f32]) -> Vec<u8> {
 /// Dispatch the entry `entry` once per record of `records` (20 f32 each), over `globals` (the shader's Globals uniform) and the block `block` (one slot as words, the tile reference
 /// naming its first word), and read the two `vec4` results of each record.
 fn run(ctx: &GpuContext, entry: &str, globals: &[u8], block: &[u32], records: &[f32], count: usize) -> Vec<[[f32; 4]; 2]> {
-    run_with(ctx, entry, globals, block, records, count, &Extra::default())
+    run_with(ctx, 32, entry, globals, block, records, count, &Extra::default())
 }
 
 /// What a probe may bring beyond the globals, the block and the records: the tile references (four words each, lane y the atlas slot word; one entry of zeros when empty) and the atlas texture (`width` x `height` Rgba8 texels; a
@@ -101,8 +109,11 @@ struct Extra {
     atlas: Option<(Vec<u8>, u32, u32)>,
 }
 
+/// [`run`] with the product module built for tiles of `cells` cells and the extras.
+#[allow(clippy::too_many_arguments)]
 fn run_with(
     ctx: &GpuContext,
+    cells: u32,
     entry: &str,
     globals: &[u8],
     block: &[u32],
@@ -129,7 +140,7 @@ fn run_with(
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
-    let source = format!("{}\n{PROBE_SOURCE}", crate::compact_terrain_shader(32));
+    let source = format!("{}\n{PROBE_SOURCE}", crate::compact_terrain_shader(cells));
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("ground-probe"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -267,6 +278,20 @@ pub fn probe_tile_reads(ctx: &GpuContext, drivers: &[u32; TEXELS], channels: &[u
         .collect()
 }
 
+/// Evaluate the shader's `blend_normal_at` (REND-078) for tiles of `cells` cells over the slot `slot` (the words of GEN-025, `CompactTile::slot_data`) at each `(u, v, morph)` of `cases`: the blended unit normal.
+pub fn probe_blend_normal(ctx: &GpuContext, cells: u32, slot: &[u32], cases: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for c in cases {
+        records.extend([c[0], c[1], c[2], 0.0]);
+        records.resize(records.len() + RECORD - 4, 0.0);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    run_with(ctx, cells, "probe_blend_normal", &globals, slot, &records, cases.len(), &Extra::default())
+        .into_iter()
+        .map(|r| [r[0][0], r[0][1], r[0][2]])
+        .collect()
+}
+
 /// Evaluate the shader's `tile_climate` (GEN-220) over a slot whose climate block holds `words` (GEN-021: the temperature f16 low, the precipitation f16 high), at each `(u, v, height above the
 /// datum in metres)` of `cases`, with the water level `water_level_m` in the globals: `(temperature, precipitation)` of each.
 pub fn probe_tile_climate(ctx: &GpuContext, words: &[u32; TEXELS], water_level_m: f32, cases: &[[f32; 3]]) -> Vec<[f32; 2]> {
@@ -304,7 +329,10 @@ pub fn probe_atlas_read(ctx: &GpuContext, texels: &[u8], size: (u32, u32), cases
     let block = vec![0u32; (SLOT_TEXEL_OFFSET / 4) as usize];
     let globals = vec![0u8; GLOBALS_BYTES as usize];
     let extra = Extra { refs, atlas: Some((texels.to_vec(), size.0, size.1)) };
-    run_with(ctx, "probe_atlas", &globals, &block, &records, cases.len(), &extra).into_iter().map(|r| (r[0], [r[1][0], r[1][1]])).collect()
+    run_with(ctx, 32, "probe_atlas", &globals, &block, &records, cases.len(), &extra)
+        .into_iter()
+        .map(|r| (r[0], [r[1][0], r[1][1]]))
+        .collect()
 }
 
 /// One call of the shader's `gd_octave` (REND-076): the integer cell of the tile origin at 1/32 m, its fraction in cells, the tile-local offset in metres, the plane weights, the footprint in metres, the octave's shift and salt.

@@ -77,35 +77,109 @@ pub fn lattice_normals(id: TileId, cells: u32, radius_m: f64, dirs: &[Vec3], hei
     let mut out = Vec::with_capacity(w * w);
     for l in 0..=i64::from(cells) {
         for k in 0..=i64::from(cells) {
-            let slot = |s: u8| match s {
-                0 => ring_index(cells, k + 1, l),
-                1 => ring_index(cells, k - 1, l),
-                2 => ring_index(cells, k, l + 1),
-                _ => ring_index(cells, k, l - 1),
-            };
             let here = dirs[l as usize * w + k as usize];
-            let normal = match id.corner_stencil(cells, k as u32, l as u32) {
-                Some([a, b, c]) => {
-                    // A cube corner: the three tiles form the same cross product of the same three points in the same order, then orient
-                    // it outward (the one place the orientation is decided by the sign of a dot product).
-                    let (p0, p1, p2) = (q(slot(a)), q(slot(b)), q(slot(c)));
-                    let n = (p1 - p0).cross(p2 - p0).normalized();
-                    if n.dot(here) < 0.0 {
-                        -n
-                    } else {
-                        n
-                    }
-                }
-                None => {
-                    let n = (q(slot(0)) - q(slot(1))).cross(q(slot(2)) - q(slot(3))).normalized();
-                    assert!(
-                        n.dot(here) > 0.0,
-                        "the lattice normal of vertex ({k}, {l}) of {id:?} points inward: a face frame is not U x V = outward"
-                    );
-                    n
-                }
-            };
-            out.push(normal);
+            out.push(vertex_normal(id, cells, k, l, here, &|kk, ll| q(ring_index(cells, kk, ll))));
+        }
+    }
+    out
+}
+
+/// The normal of lattice vertex `(k, l)` of tile `id` at `here`, from the positions `point(k', l')` of its four stencil neighbours: the
+/// one rule of [`lattice_normals`] and [`block_normals`], so a block of a tile's vertices is the tile's own words bit for bit.
+fn vertex_normal(id: TileId, cells: u32, k: i64, l: i64, here: Vec3, point: &dyn Fn(i64, i64) -> Vec3) -> Vec3 {
+    let slot = |s: u8| match s {
+        0 => point(k + 1, l),
+        1 => point(k - 1, l),
+        2 => point(k, l + 1),
+        _ => point(k, l - 1),
+    };
+    match id.corner_stencil(cells, k as u32, l as u32) {
+        Some([a, b, c]) => {
+            // A cube corner: the three tiles form the same cross product of the same three points in the same order, then orient
+            // it outward (the one place the orientation is decided by the sign of a dot product).
+            let (p0, p1, p2) = (slot(a), slot(b), slot(c));
+            let n = (p1 - p0).cross(p2 - p0).normalized();
+            if n.dot(here) < 0.0 {
+                -n
+            } else {
+                n
+            }
+        }
+        None => {
+            let n = (slot(0) - slot(1)).cross(slot(2) - slot(3)).normalized();
+            assert!(
+                n.dot(here) > 0.0,
+                "the lattice normal of vertex ({k}, {l}) of {id:?} points inward: a face frame is not U x V = outward"
+            );
+            n
+        }
+    }
+}
+
+/// The lattice points whose heights the normals of the `(span + 1)^2` vertices from `(k0, l0)` of a tile of `cells` cells need: the vertices
+/// and their four stencil neighbours (the block's own bounding box without its four corners, one more row and column each side),
+/// row-major. For the parent block of a child tile (GEN-025): the child's quadrant of its parent's lattice.
+pub fn block_points(cells: u32, k0: u32, l0: u32, span: u32) -> Vec<(i64, i64)> {
+    let (k0, l0, s) = (i64::from(k0), i64::from(l0), i64::from(span));
+    assert!(k0 >= 0 && l0 >= 0 && k0 + s <= i64::from(cells) && l0 + s <= i64::from(cells), "the block lies inside the lattice");
+    let mut out = Vec::with_capacity(((s + 3) * (s + 3) - 4) as usize);
+    for l in l0 - 1..=l0 + s + 1 {
+        for k in k0 - 1..=k0 + s + 1 {
+            let corner = (k == k0 - 1 || k == k0 + s + 1) && (l == l0 - 1 || l == l0 + s + 1);
+            if !corner {
+                out.push((k, l));
+            }
+        }
+    }
+    out
+}
+
+/// The directions of [`block_points`] of tile `id` (the lattice point itself inside the tile, the ring beyond it, as [`lattice_directions`]).
+pub fn block_directions(map: &dyn FaceMapping, id: TileId, cells: u32, points: &[(i64, i64)]) -> Vec<Vec3> {
+    let n = i64::from(cells);
+    points
+        .iter()
+        .map(|&(k, l)| {
+            if (0..=n).contains(&k) && (0..=n).contains(&l) {
+                id.sample_direction(map, cells, k as u32, l as u32)
+            } else {
+                id.ring_direction(map, cells, k, l)
+            }
+        })
+        .collect()
+}
+
+/// The unit normals of the `(span + 1)^2` vertices from `(k0, l0)` of tile `id` (row-major), from the `dirs` of [`block_directions`] and
+/// their `heights`: bit for bit the vertices' normals in [`lattice_normals`] of the same tile (the same rule, the same directions and heights).
+pub fn block_normals(id: TileId, cells: u32, radius_m: f64, block: (u32, u32, u32), dirs: &[Vec3], heights: &[f64]) -> Vec<Vec3> {
+    let (k0, l0, span) = block;
+    let points = block_points(cells, k0, l0, span);
+    assert!(dirs.len() >= points.len() && heights.len() >= points.len(), "one height per direction");
+    // The index of a point in `points`: the rows of the bounding box, the first and the last without their corners.
+    let s = i64::from(span);
+    let (k0i, l0i) = (i64::from(k0), i64::from(l0));
+    let index = |k: i64, l: i64| -> usize {
+        let (r, c) = (l - (l0i - 1), k - (k0i - 1));
+        assert!((0..=s + 2).contains(&r) && (0..=s + 2).contains(&c), "({k}, {l}) is no stencil point of the block");
+        let at = if r == 0 {
+            c - 1
+        } else if r == s + 2 {
+            (s + 1) + (s + 1) * (s + 3) + (c - 1)
+        } else {
+            (s + 1) + (r - 1) * (s + 3) + c
+        };
+        let i = at as usize;
+        debug_assert_eq!(points[i], (k, l));
+        i
+    };
+    let q = |k: i64, l: i64| {
+        let i = index(k, l);
+        dirs[i] * (radius_m + heights[i])
+    };
+    let mut out = Vec::with_capacity(((span + 1) * (span + 1)) as usize);
+    for l in i64::from(l0)..=i64::from(l0 + span) {
+        for k in i64::from(k0)..=i64::from(k0 + span) {
+            out.push(vertex_normal(id, cells, k, l, dirs[index(k, l)], &q));
         }
     }
     out

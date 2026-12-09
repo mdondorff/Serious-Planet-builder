@@ -58,6 +58,11 @@ pub const SLOT_CHANNEL_BYTES: u64 = 4 * DRIVER_TEXELS as u64;
 /// Offset of the texels in the slot: 1,100 bytes of header, climate block, driver block and channel block (GEN-025), a whole number of words (the slot is read as words).
 pub const SLOT_TEXEL_OFFSET: u64 = SLOT_CHANNEL_OFFSET + SLOT_CHANNEL_BYTES;
 
+/// Words of the parent block of a slot at `cells`: `(cells / 2 + 1)^2` (GEN-025, MESH_VERSION 12; REND-078).
+pub const fn parent_block_words(cells: u32) -> usize {
+    ((cells / 2 + 1) * (cells / 2 + 1)) as usize
+}
+
 /// Scale of the 15-bit normal components: `2^14 - 1`.
 pub const NORMAL_SCALE: f32 = 16_383.0;
 
@@ -81,9 +86,14 @@ pub const fn slot_texel_bytes(cells: u32) -> u64 {
     texel_count(cells) as u64 * TEXEL_BYTES
 }
 
-/// The stride of a slot at `cells`: `1,100 + 8 (cells + 1)^2` (GEN-025: 3,412, 9,812 and 34,900 B at cells 16, 32 and 64).
-pub const fn slot_bytes(cells: u32) -> u64 {
+/// Offset of the parent block in the slot at `cells` (GEN-025): right after the texels.
+pub const fn slot_parent_offset(cells: u32) -> u64 {
     SLOT_TEXEL_OFFSET + slot_texel_bytes(cells)
+}
+
+/// The stride of a slot at `cells`: `1,100 + 8 (cells + 1)^2 + 4 (cells / 2 + 1)^2` (GEN-025: 3,736, 10,968 and 39,256 B at cells 16, 32 and 64).
+pub const fn slot_bytes(cells: u32) -> u64 {
+    slot_parent_offset(cells) + 4 * parent_block_words(cells) as u64
 }
 
 /// One compact tile: control points, climate, quantised heights and normals (one slot, GEN-025).
@@ -119,6 +129,9 @@ pub struct CompactTile {
     pub channel_words: [u32; DRIVER_TEXELS],
     /// `(cells + 1)^2` texels `[height step count, two 15-bit normal components]`, row `j` major.
     pub texels: Vec<[u32; 2]>,
+    /// The parent block (GEN-025, REND-078): `(cells / 2 + 1)^2` normal words, row-major, the normal words of the parent tile's own texels
+    /// in this tile's quadrant (the tile's own words at the even texels for a tile of the render floor).
+    pub parent_words: Vec<u32>,
 }
 
 impl CompactTile {
@@ -129,7 +142,7 @@ impl CompactTile {
 
     /// Bytes this tile occupies in its slot (the stride of GEN-025).
     pub fn resident_bytes(&self) -> u64 {
-        SLOT_TEXEL_OFFSET + self.texel_bytes()
+        SLOT_TEXEL_OFFSET + self.texel_bytes() + 4 * self.parent_words.len() as u64
     }
 
     /// The texels as the slot holds them: two little-endian words per texel, row `j` major.
@@ -150,7 +163,7 @@ impl CompactTile {
         out
     }
 
-    /// The whole slot, byte for byte as the pool's block holds it (GEN-025): header, climate block, driver block, channel block, texels.
+    /// The whole slot, byte for byte as the pool's block holds it (GEN-025): header, climate block, driver block, channel block, texels, parent block.
     pub fn slot_data(&self) -> Vec<u8> {
         let mut out = Vec::new();
         self.write_slot_into(&mut out);
@@ -174,6 +187,9 @@ impl CompactTile {
         for t in &self.texels {
             out.extend_from_slice(&t[0].to_le_bytes());
             out.extend_from_slice(&t[1].to_le_bytes());
+        }
+        for w in &self.parent_words {
+            out.extend_from_slice(&w.to_le_bytes());
         }
         debug_assert_eq!((out.len() - at) as u64, self.resident_bytes());
     }
@@ -217,7 +233,8 @@ impl CompactTile {
         for (k, w) in climate_words.iter_mut().enumerate() {
             *w = word(SLOT_CLIMATE_OFFSET as usize + 4 * k);
         }
-        let texels: Vec<[u32; 2]> = bytes[SLOT_TEXEL_OFFSET as usize..]
+        let parent_at = slot_parent_offset(cells) as usize;
+        let texels: Vec<[u32; 2]> = bytes[SLOT_TEXEL_OFFSET as usize..parent_at]
             .as_chunks::<8>()
             .0
             .iter()
@@ -225,6 +242,10 @@ impl CompactTile {
             .collect();
         if texels.iter().any(|t| t[1] >> 30 != 0) {
             return Err("a texel has its two reserved normal bits set".into());
+        }
+        let parent_words: Vec<u32> = (0..parent_block_words(cells)).map(|k| word(parent_at + 4 * k)).collect();
+        if parent_words.iter().any(|w| w >> 30 != 0) {
+            return Err("a parent block word has its two reserved normal bits set".into());
         }
         Ok(CompactTile {
             id,
@@ -242,6 +263,7 @@ impl CompactTile {
             driver_words,
             channel_words,
             texels,
+            parent_words,
         })
     }
 
@@ -409,6 +431,27 @@ fn driver_blocks(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId) -> 
     (words, channel_words)
 }
 
+/// What a tile needs of its parent's lattice for its parent block (GEN-025): the parent's id, the block's first lattice point `(k0, l0)` in
+/// it (the tile's quadrant) and the directions of the block's points ([`crate::normals::block_points`]).
+struct ParentPlan {
+    id: TileId,
+    k0: u32,
+    l0: u32,
+    dirs: Vec<Vec3>,
+}
+
+/// The parent block's plan of tile `id` at `cells`, or `None` for a tile of the render floor (no parent in the compact format).
+fn parent_block_plan(map: &dyn FaceMapping, id: TileId, cells: u32) -> Option<ParentPlan> {
+    if id.level() <= COMPACT_MIN_LEVEL {
+        return None;
+    }
+    let parent = id.parent().expect("a tile above level 0 has a parent");
+    let half = cells / 2;
+    let (k0, l0) = ((id.x() & 1) * half, (id.y() & 1) * half);
+    let points = crate::normals::block_points(cells, k0, l0, half);
+    Some(ParentPlan { id: parent, k0, l0, dirs: crate::normals::block_directions(map, parent, cells, &points) })
+}
+
 /// The directions of each texel's footprint (GEN-126): for texel `(a, b)` of the 9 x 9 block the `BOX_POINTS` squared centres of an equal split of the square of one texel round the lattice point (half a texel each way), texel after
 /// texel in the block's order and row major inside a footprint. Taken from the face lattice index like the lattice points, so two tiles of one face that share a border texel take the same directions bit for bit. A footprint that
 /// leaves the face (the texel is on a face edge) is the lattice point alone, `BOX_POINTS` squared times: the extended plane of one face is not its neighbour's, so two faces would average different point sets for the one lattice
@@ -457,6 +500,25 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
     let mut dirs = Vec::with_capacity(1 + crate::normals::lattice_direction_count(cells));
     dirs.push(centre);
     dirs.extend(crate::normals::lattice_directions(map, id, cells));
+    // The parent block (GEN-025): the heights it needs ride in the same batch, after the tile's own, at the parent's own directions; a direction the tile's own lattice
+    // already holds (the parent's lattice points inside the tile are the tile's even points, the same bits) is asked once.
+    let parent = parent_block_plan(map, id, cells);
+    let block_at: Vec<usize> = match &parent {
+        Some(p) => {
+            let key = |d: &Vec3| [d.x.to_bits(), d.y.to_bits(), d.z.to_bits()];
+            let mut seen: std::collections::HashMap<[u64; 3], usize> = dirs.iter().enumerate().map(|(i, d)| (key(d), i)).collect();
+            p.dirs
+                .iter()
+                .map(|d| {
+                    *seen.entry(key(d)).or_insert_with(|| {
+                        dirs.push(*d);
+                        dirs.len() - 1
+                    })
+                })
+                .collect()
+        }
+        None => Vec::new(),
+    };
     let (all, climate) = field.heights_and_climate(map, id, &dirs, &|| false);
     let (driver_words, channel_words) = driver_blocks(field, map, id);
     let h_origin = all[0];
@@ -478,6 +540,18 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
         hr[k] = all[1 + k] - h_origin;
         normals[k] = pack_normal(oct_encode(lattice_normals[k]));
     }
+    let parent_words: Vec<u32> = match &parent {
+        Some(p) => {
+            let block_heights: Vec<f64> = block_at.iter().map(|&i| all[i]).collect();
+            let n = crate::normals::block_normals(p.id, cells, radius_m, (p.k0, p.l0, cells / 2), &p.dirs, &block_heights);
+            n.into_iter().map(|v| pack_normal(oct_encode(v))).collect()
+        }
+        None => {
+            // The render floor has no parent in the compact format: its own even texels.
+            let half = (cells / 2) as usize;
+            (0..=half).flat_map(|b| (0..=half).map(move |a| (a, b))).map(|(a, b)| normals[2 * b * w + 2 * a]).collect()
+        }
+    };
     let lo = hr.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = hr.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     // Rounded so that level 0 is not above the lowest height and the top level not below the highest: no clamping error.
@@ -507,6 +581,7 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
         driver_words,
         channel_words,
         texels,
+        parent_words,
     };
     let (du, dv) = tile.base_derivs(0.5, 0.5);
     let c = [centre.x as f32, centre.y as f32, centre.z as f32];

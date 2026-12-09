@@ -21,7 +21,7 @@
 
 use planet_core::TileId;
 
-/// Starting value of the cap: 1 MiB of tile data per frame (ADR 0033 point 9, accepted; about 106 compact slots of 9,812 B (110 of 9,488 B before MESH_VERSION 11),
+/// Starting value of the cap: 1 MiB of tile data per frame (ADR 0033 point 9, accepted; about 95 compact slots of 10,968 B (106 of 9,812 B before MESH_VERSION 12),
 /// 17 vertex-format slots of 58,608 B at cells 32 (the 44-byte vertex and its climate)).
 pub const DEFAULT_TILE_BYTES_PER_FRAME: u64 = 1 << 20;
 
