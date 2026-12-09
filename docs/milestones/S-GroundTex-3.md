@@ -3,8 +3,7 @@ Status: active (owner, 2026-12-09)
 Opened: 2026-12-09   Closes by: 2026-12-16   Owner look: 2026-12-16   R&D lane: spikes
 Objective: the ground's material is world data with a CPU point query and a GPU function in its bound, the atlas is cheap and on the offline paths, and rock and grass methods are measured against requirements set before the spike.
 Out of scope:
-- O5; landform-erosion O8; plants, cliffs, painted layers; packs beyond rock and grass; height blend (next sprint);
-- the T0 encoding (an O3 candidate only if a snowline needs under 8 m).
+- O5; landform-erosion O8; plants, cliffs, painted layers; packs beyond rock and grass; height blend; the T0 encoding.
 ## Exit items (at most 5)
 | # | Item | Mode | Done when | Gate | Park | Lane | State | Result |
 |---|---|---|---|---|---|---|---|---|
@@ -28,6 +27,7 @@ Sprint views: material views (E3, appended); stills with `--channels on` only (d
 | S2 | S-GroundTex-2 E2's owner look (bench sheet, flight of the LOD-stable normals) at this sprint's owner look (explorer prepares the sheet) | S-GroundTex-2 close (owner, 2026-12-09) | no, because a look of merged work | open |
 | S3 | `cargo xtask fetch-assets` for the library (ADR 0139; BUILD-090, TEST-228; spikes) | D3, spikes DEC-6 (the firewall) | no, because a fetch tool: no gate measures it, E5's methods read its files | open |
 ## Changes
-- 2026-12-09 | Status | draft -> active (Fable's review applied) | owner
-- 2026-12-09 | E5 Done when | the fetch command moves to side track S3 (firewall) | lead
+- 2026-12-09 | Status | draft -> active | owner
+- 2026-12-09 | E5 Done when | fetch command -> S3 (firewall) | lead
+- 2026-12-09 | E3 Gate | break-up bit-exact = cells, hashes; value in REND-080's bound | lead
 ## Close
