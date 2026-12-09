@@ -131,6 +131,7 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | scope, halo | where a stage output lives (global or per tile) and how far beyond the tile it computes | generators | accepted |
 | implementation id | the name of the one implementation of a field layer (CON-07), part of every key | generators | accepted |
 | compact tile | the drawn form of a tile: quantised heights, normals, nine control points, a 9 x 9 climate block | generators, cache | accepted |
+| parent block | the parent tile's own normal words of a compact tile's quadrant, held in its slot; the lit fragment blends the tile's normal with it by the morph factor (GEN-025, REND-078, ADR 0137 proposed) | generators, renderer | proposed |
 | LOD selection | picks the tiles to draw so that sample spacing stays under a pixel bound; neighbours differ by at most one level | frame | accepted |
 | morph | the blend of a tile's vertices towards its parent's grid with distance, so levels change without pops | frame, render | accepted |
 | TerrainPlan, TerrainDraw | the production frame plan and its per-tile record (CON-03). `FramePlan` and `TileDraw` are the M1 debug plan | frame | accepted |
