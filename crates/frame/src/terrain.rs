@@ -161,6 +161,8 @@ pub struct TerrainPlan {
     pub water: Option<crate::water::WaterPlan>,
     /// The river coverage of this frame (REND-059, lit path only): `None` draws none, and the plan's text and hash are what they were before the rivers existed.
     pub rivers: Option<crate::river::RiverPlan>,
+    /// The fine-channel atlas of this frame (STRM-090, lit path only): `None` has no node read the atlas, and the plan's text and hash are what they were before the atlas existed.
+    pub channel_atlas: Option<crate::channel_atlas::ChannelAtlasPlan>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -373,6 +375,7 @@ pub(crate) fn plan_terrain_keyed(
         lit: None,
         water: None,
         rivers: None,
+        channel_atlas: None,
     })
 }
 

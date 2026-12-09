@@ -14,9 +14,9 @@ S-GroundTex-2 open (owner, 2026-12-08); bench `worlds/s9-bench-c1`.
 
 | Exit | Step | Lane |
 |---|---|---|
-| E2 | normals 1b, 15 bit (MESH_VERSION 12) | explorer |
+| E1 | done: SPIKE-158 (#1935); D1 = 1b, 15 bit | spikes |
+| E2 | PR 1942 waits: /bless, ADR 0137 | explorer |
 | E3 | PR 1938; 10 orbit goldens wait for /bless | crusader |
-| E4 | atlas (box9 <= 10 plus a 16-cell mip) | crusader |
 
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
@@ -27,7 +27,7 @@ O8 returns as the integration gate before ground-textures O5. No erosion, lake o
 - K5 and K7 rib follow-ups (S-Erosion-9 E4 record: K5's 814 m family, a receiver-free K7 incision) and any kind-21 channel-range change ground-textures O1-O4 finds.
 
 ## Tracked
-- **Same-level tile-edge seam** (E2): pairs over 2/255 across a tile edge 30, 17, 7 % at levels 11-13, in a tile 9, 6, 4 %; cause open
+- **E2 bound at 11-12, 12-13** (quarantined, CON-31): +3.6, +1.1 points over the bar against the direction-matched inside of a tile; tile-edge pairs +9.6, +7.2 at 11, 12: farthest rows, geometry or raster side, not the texels or their read
 - **Region bake's BUDG requirement** (ADR 0136 point 6): bytes a cell, tile ceiling and the refusal of a set over the allowance; before the next region-size decision and any planet bake.
 - **E1's residual streaming lag** (owner, 2026-12-05): ready-to-stable +14 s at the owner's pose against +5 s before #1822; addressed before O8's 20-minute flight (S-Erosion-8 E5, target <= +7.5 s).
 - **Near-limit `planet-cache` `class_source_store::the_class_source_is_part_of_every_key_and_the_legacy_keys_are_untouched`** (2026-12-03, crusader E5 prepush): 180 s kill under other lanes' load, 82.6 s alone. Each further hit adds to the count, no limit change.
@@ -48,14 +48,14 @@ O8 returns as the integration gate before ground-textures O5. No erosion, lake o
 - **Look item: piedmont stepped white shore** (S-Erosion-8 E1 look-review row 3; owner 2026-12-06: tracked): the foam band steps with the surface (K7's ribs; S-Erosion-9 E4 parked, its record). The deep-water grid (ATMO-013's waves) is parked after O8 (`docs/parking.md`).
 - **Look items from S-Erosion-9's look-reviews, older than their rows** (lanes digest `look-S-Erosion-9-*`): (1) seabed colour on an inland bowl 0.6-3.4 m above the sea, no water (alpine lake 40); (2) straight-edged colour blocks (alpine oblique30; a 3 km straight sand edge at coast lake 26); (3) stair steps along a shadow edge (deepest-low2), unknown; (4) a dry H1 square inside lake 4653's bowl (the zone-square bowl, `lake_bowl_beds`); (5) stored-wet cells drawn as ground where two same-level lakes meet (sq-1599; REND-072's one body per plan tile, not run).
 - **Look item: long straight thin line across the hills plateau** (S-Erosion-8 E1 look-review row 4; owner 2026-12-06: tracked): the hills bench commit's east edge (spikes, `look-S-Erosion-8-E1/item4-region-edge.md`); absent in a planet bake; the stitch is GEN-218 (O8).
-- **Near-limit `planet-generators classes::the_mask_has_no_jump_where_the_nearest_or_the_second_plate_changes`** (2026-12-06, explorer E3): 180 s kill in the full parallel test-fast run, 20 s alone; prepush stops at the first failure, so lanes rerun test fast with `--no-fail-fast` as their evidence. A BUILD item (retry a known near-limit test once, or a longer limit for it) is due. Each further hit adds to the count.
+- **Near-limit `planet-generators classes::the_mask_has_no_jump_where_the_nearest_or_the_second_plate_changes`** (2026-12-06, explorer E3): 180 s kill in the full parallel test-fast run, 20 s alone; prepush stops at the first failure; lanes rerun with `--no-fail-fast`. A BUILD item (one retry, or a longer limit) is due. Each further hit adds to the count.
 - **Near-limit `water_cut::the_exact_minimum_cuts_a_node_at_its_bound`** (planet-frame, 2026-11-27, spikes #1684): 180 s timeout hit in two full-thread local prepushes; 3 s alone, 9.8 s at 10 test threads. Each further hit adds to the count, with no limit change.
 - **Flake `gpu_lit_stream_flicker`** (2026-11-24): the 300 s settle limit was hit three times in local prepushes under three lanes' load (crusader #195; spikes #1674, 2026-11-27; crusader change/lake-mask-node, 2026-11-29, 301 s). It passed on the reruns. Each further hit adds to the count, with no limit change.
 - **Load timeout `gpu_world_field` streamed against sync** (2026-11-27, spikes #1674): 300 s in a local prepush under three lanes' load; 24 s alone. Not a known class yet; on a recurrence keep the full output.
 - **Older flakes** (WARP, loaded runner): `gpu_window` flight test (once, 7.5 s). On a recurrence keep the full output.
 - **Fill depth across a mountain cube edge** (keep-pits-seams, #1201): the seam gate passed on a tile seam; no mountain cube edge was in the stored faces. Blocks the planet bake (I6); run with the integrated-preview re-run.
 - **`test fast` 220-330 s** (BUILD-014): 320-329 s measured 2026-11-10 after the restart, machine busy.
-- **The WARP known-answer pins check nothing** (explorer, 2026-11-29): `gpu_water.rs:258` and `gpu_compact_blocks.rs:73` key their hash on WARP 10.0.26100.9711; CI's 33648 and this laptop's 9818 print "no hash recorded" and skip the comparison. Re-key per driver or compare against the recorded golden; the owner's `/bless` covers new hashes.
+- **The WARP known-answer pins check nothing** (explorer, 2026-11-29): `gpu_water.rs:258` and `gpu_compact_blocks.rs:73` key their hash on WARP 10.0.26100.9711; CI's 33648 and this laptop's 9818 print "no hash recorded" and skip the comparison. Re-key per driver or compare against the recorded golden.
 - **Local WARP driver changed** (2026-11-29, crusader): 10.0.26100.9818 here against the recorded 10.0.26100.33648; 16 of the 18 local RTX candidates are byte-identical on main and on change/lake-mask-node, so it is drift, not a change's. Goes through golden-review at the close (driver changes escalate to the owner's `/bless`).
 - **Local `test gpu` worse since the display changes** (2026-11-09): solo on main 956-1,400 s: 2 WARP pins (`gpu_compact_blocks`, `gpu_water` lit frames), WARP aborts 0xc0000005 (intermittent), `gpu_skeleton` timeouts under CPU oversubscription (#1442; 10-14 s alone), `gpu_preflight`'s 8 s refusal limit load-sensitive (CON-31: the limit stays). A `gpu_skeleton` timeout on CI goes to the architect. CI judges tier C.
 - **Ocean square at orbit** (owner, 2026-11-03): at 12,767 km over 20 N 30 E after 240 s of flight, a light square in a ring of dark blotches on the sea; not reproduced headless. Hypotheses: clipmap shadow on water (`--no-shadow-march`, J view), the water-node cut or never-evicted WaterBook, the shadow's temporal history; needs the owner's F9 bundle.

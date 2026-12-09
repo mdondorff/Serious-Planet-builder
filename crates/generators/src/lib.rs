@@ -8,6 +8,7 @@ pub mod arid;
 pub mod arid_preview;
 pub mod bake;
 pub mod chain;
+pub mod channel_atlas;
 pub mod channels;
 pub mod chunk;
 pub mod chunkfield;

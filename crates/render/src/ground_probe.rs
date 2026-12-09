@@ -59,6 +59,18 @@ fn probe_endpoint(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 @compute @workgroup_size(1)
+fn probe_atlas(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a the tile coordinates and the morph factor; the node is the record's own (its tile reference lane y holds the slot word)
+    let p = w_probes[id.x];
+    var f = probe_in(p.a.xy);
+    f.node_index = id.x;
+    f.morph = p.a.z;
+    let c = atlas_cells(f);
+    results[id.x * 2u] = c;
+    results[id.x * 2u + 1u] = vec4<f32>(tile_channels(f), 0.0, 0.0);
+}
+
+@compute @workgroup_size(1)
 fn probe_drivers(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = w_probes[id.x];
     let d = tile_drivers(probe_in(p.a.xy));
@@ -75,11 +87,20 @@ fn bytes_of(words: &[f32]) -> Vec<u8> {
 /// Dispatch the entry `entry` once per record of `records` (20 f32 each), over `globals` (the shader's Globals uniform) and the block `block` (one slot as words, the tile reference
 /// naming its first word), and read the two `vec4` results of each record.
 fn run(ctx: &GpuContext, entry: &str, globals: &[u8], block: &[u32], records: &[f32], count: usize) -> Vec<[[f32; 4]; 2]> {
-    run_cells(ctx, 32, entry, globals, block, records, count)
+    run_with(ctx, 32, entry, globals, block, records, count, &Extra::default())
 }
 
-/// [`run`] with the product module built for tiles of `cells` cells.
-fn run_cells(
+/// What a probe may bring beyond the globals, the block and the records: the tile references (four words each, lane y the atlas slot word; one entry of zeros when empty) and the atlas texture (`width` x `height` Rgba8 texels; a
+/// 1 x 1 zero texel when empty).
+#[derive(Default)]
+struct Extra {
+    refs: Vec<u32>,
+    atlas: Option<(Vec<u8>, u32, u32)>,
+}
+
+/// [`run`] with the product module built for tiles of `cells` cells and the extras.
+#[allow(clippy::too_many_arguments)]
+fn run_with(
     ctx: &GpuContext,
     cells: u32,
     entry: &str,
@@ -87,6 +108,7 @@ fn run_cells(
     block: &[u32],
     records: &[f32],
     count: usize,
+    extra: &Extra,
 ) -> Vec<[[f32; 4]; 2]> {
     use wgpu::util::DeviceExt;
     let device = &ctx.device;
@@ -95,7 +117,8 @@ fn run_cells(
     };
     let globals_buffer = init("ground-probe-globals", globals, wgpu::BufferUsages::UNIFORM);
     let probes = init("ground-probe-records", &bytes_of(records), wgpu::BufferUsages::STORAGE);
-    let refs: Vec<u8> = [0u32, 0, 0, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let refs: Vec<u8> =
+        if extra.refs.is_empty() { vec![0u32; 4] } else { extra.refs.clone() }.iter().flat_map(|v| v.to_le_bytes()).collect();
     let refs_buffer = init("ground-probe-tile-refs", &refs, wgpu::BufferUsages::STORAGE);
     let block_bytes: Vec<u8> = block.iter().flat_map(|v| v.to_le_bytes()).collect();
     let block_buffer = init("ground-probe-block", &block_bytes, wgpu::BufferUsages::STORAGE);
@@ -123,6 +146,14 @@ fn run_cells(
             entry_layout(
                 0,
                 wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+            ),
+            entry_layout(
+                7,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
             ),
             entry_layout(8, storage(true)),
             entry_layout(9, storage(false)),
@@ -152,11 +183,29 @@ fn run_cells(
     let bind = |label, layout: &wgpu::BindGroupLayout, entries: &[wgpu::BindGroupEntry]| {
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries })
     };
+    let (atlas_bytes, atlas_w, atlas_h) = extra.atlas.clone().unwrap_or((vec![0u8; 4], 1, 1));
+    let atlas = device.create_texture_with_data(
+        &ctx.queue,
+        &wgpu::TextureDescriptor {
+            label: Some("ground-probe-atlas"),
+            size: wgpu::Extent3d { width: atlas_w, height: atlas_h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        &atlas_bytes,
+    );
+    let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
     let bind0 = bind(
         "ground-probe-0",
         &bgl0,
         &[
             wgpu::BindGroupEntry { binding: 0, resource: globals_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&atlas_view) },
             wgpu::BindGroupEntry { binding: 8, resource: probes.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 9, resource: results.as_entire_binding() },
         ],
@@ -226,9 +275,35 @@ pub fn probe_blend_normal(ctx: &GpuContext, cells: u32, slot: &[u32], cases: &[[
         records.resize(records.len() + RECORD - 4, 0.0);
     }
     let globals = vec![0u8; GLOBALS_BYTES as usize];
-    run_cells(ctx, cells, "probe_blend_normal", &globals, slot, &records, cases.len())
+    run_with(ctx, cells, "probe_blend_normal", &globals, slot, &records, cases.len(), &Extra::default())
         .into_iter()
         .map(|r| [r[0][0], r[0][1], r[0][2]])
+        .collect()
+}
+
+/// One read of the fine-channel atlas (STRM-090): the slot word of the node (lane y of its tile reference), the tile coordinates and the morph factor.
+#[derive(Clone, Copy, Debug)]
+pub struct AtlasCase {
+    pub word: u32,
+    pub uv: [f32; 2],
+    pub morph: f32,
+}
+
+/// Evaluate the shader's `atlas_cells` and `tile_channels` over the atlas texture `texels` (`width` x `height` Rgba8, the slots in the renderer's grid): for each case `((deposit, fill, erosion depth, present), (fill, erosion depth of tile_channels))` in metres.
+pub fn probe_atlas_read(ctx: &GpuContext, texels: &[u8], size: (u32, u32), cases: &[AtlasCase]) -> Vec<([f32; 4], [f32; 2])> {
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    let mut refs: Vec<u32> = Vec::with_capacity(cases.len() * 4);
+    for c in cases {
+        records.extend([c.uv[0], c.uv[1], c.morph, 0.0]);
+        records.resize(records.len() + RECORD - 4, 0.0);
+        refs.extend([0u32, c.word, 0, 0]);
+    }
+    let block = vec![0u32; (SLOT_TEXEL_OFFSET / 4) as usize];
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    let extra = Extra { refs, atlas: Some((texels.to_vec(), size.0, size.1)) };
+    run_with(ctx, 32, "probe_atlas", &globals, &block, &records, cases.len(), &extra)
+        .into_iter()
+        .map(|r| (r[0], [r[1][0], r[1][1]]))
         .collect()
 }
 

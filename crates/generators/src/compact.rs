@@ -415,7 +415,16 @@ fn driver_blocks(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId) -> 
         *w = pack_driver_word(neutral, neutral[2]);
     }
     let mut channel_words = [0u32; DRIVER_TEXELS];
+    // Levels BOX_MAX_LEVEL and coarser: the depths are the mean over the texel's footprint (GEN-126). The lattice points are asked first: a field with no channels (or a failed read) answers `None` and the footprint is never made.
     if let Some(samples) = field.driver_channels(&dirs) {
+        let samples = if id.level() <= crate::drivers::BOX_MAX_LEVEL {
+            match field.driver_channels(&footprint_directions(map, id)) {
+                Some(sub) => crate::drivers::footprint_mean(&samples, &sub),
+                None => samples,
+            }
+        } else {
+            samples
+        };
         crate::drivers::apply_channels(&mut words, &samples);
         crate::drivers::apply_depths(&mut channel_words, &samples);
     }
@@ -441,6 +450,41 @@ fn parent_block_plan(map: &dyn FaceMapping, id: TileId, cells: u32) -> Option<Pa
     let (k0, l0) = ((id.x() & 1) * half, (id.y() & 1) * half);
     let points = crate::normals::block_points(cells, k0, l0, half);
     Some(ParentPlan { id: parent, k0, l0, dirs: crate::normals::block_directions(map, parent, cells, &points) })
+}
+
+/// The directions of each texel's footprint (GEN-126): for texel `(a, b)` of the 9 x 9 block the `BOX_POINTS` squared centres of an equal split of the square of one texel round the lattice point (half a texel each way), texel after
+/// texel in the block's order and row major inside a footprint. Taken from the face lattice index like the lattice points, so two tiles of one face that share a border texel take the same directions bit for bit. A footprint that
+/// leaves the face (the texel is on a face edge) is the lattice point alone, `BOX_POINTS` squared times: the extended plane of one face is not its neighbour's, so two faces would average different point sets for the one lattice
+/// point, and the lattice point is what both evaluate exactly (COORD-007), so the border texels of two faces agree too.
+pub fn footprint_directions(map: &dyn FaceMapping, id: TileId) -> Vec<Vec3> {
+    use crate::climate::{CLIMATE_CELLS, CLIMATE_EDGE};
+    use crate::drivers::BOX_POINTS;
+    let n = (1u64 << id.level()) as f64 * f64::from(CLIMATE_CELLS);
+    let lat = |tile: u32, k: f64| 2.0 * (f64::from(tile) * f64::from(CLIMATE_CELLS) + k) / n - 1.0;
+    // The offsets of the points from the lattice point, in texels: a multiple of 1 / (2 BOX_POINTS), exact in f64.
+    let off = |s: usize| -0.5 + (2 * s + 1) as f64 / (2 * BOX_POINTS) as f64;
+    let mut out = Vec::with_capacity(CLIMATE_EDGE * CLIMATE_EDGE * BOX_POINTS * BOX_POINTS);
+    for b in 0..CLIMATE_EDGE {
+        for a in 0..CLIMATE_EDGE {
+            let leaves = (0..BOX_POINTS).any(|s| lat(id.x(), a as f64 + off(s)).abs() > 1.0 || lat(id.y(), b as f64 + off(s)).abs() > 1.0);
+            if leaves {
+                let centre = planet_core::cube::face_to_direction(map, id.face(), lat(id.x(), a as f64), lat(id.y(), b as f64));
+                out.extend(std::iter::repeat_n(centre, BOX_POINTS * BOX_POINTS));
+                continue;
+            }
+            for t in 0..BOX_POINTS {
+                for s in 0..BOX_POINTS {
+                    out.push(planet_core::cube::face_to_direction(
+                        map,
+                        id.face(),
+                        lat(id.x(), a as f64 + off(s)),
+                        lat(id.y(), b as f64 + off(t)),
+                    ));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Build the compact tile from a height field (all geometry in f64, rounded once).

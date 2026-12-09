@@ -2,6 +2,7 @@
 
 pub mod basin_reads;
 pub mod basin_table;
+pub mod channel_atlas;
 pub mod codec;
 pub mod commit_channels;
 pub mod crc32c;
