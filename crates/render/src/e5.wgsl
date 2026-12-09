@@ -20,6 +20,8 @@ const E5_WORLD_COLOUR: u32 = E5_COLOUR_VALUE;
 // The cost split (REND-088, measurement only; PLANET_SPIKE_E5_SPLIT, a bit mask, 0 the definition): 1 one tap (M2 the strongest, M1 the own
 // cell), 2 the up plane only, 4 one set, 8 no break-up and no macro noise, 16 no normal map, 32 the sets' means as constants.
 const E5_SPLIT: u32 = E5_SPLIT_VALUE;
+// S-GroundTex-4 E3's cost ladder (M2; PLANET_SPIKE_E5_LADDER, cumulative levels, 0 = c2bbdb059's code; results.md's E3 table).
+const E5_LADDER: u32 = E5_LADDER_VALUE;
 
 // A set's mean albedo: its last mip, or (split bit 32) a constant.
 fn e5_mean(k: u32) -> vec3<f32> {
@@ -399,9 +401,256 @@ fn e5_sample_on(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, fo
     return e5_m2(k, p, nrm, up, height, foot);
 }
 
+// ---- S-GroundTex-4 E3, ladder level 1 (M2): the projection and frame once per fragment for both sets. The cell turns are multiples of
+// 45 degrees, so a tap's five plane normals are the fragment's five (the up and rot(e0, k 45 deg), k = 0..3) up to order and sign: the
+// weights, their gain, the reoriented tangent axes and the tap offset's projection depend on the fragment only.
+struct E5Frag {
+    p: E5Pos,
+    // (dx, dy) metres on the face plane -> the tangent offset along e0 and n0: de = m.x dx + m.y dy, dn = m.z dx + m.w dy
+    m: vec4<f32>,
+    // the normalised plane weights: the up plane, and the vertical planes of normal rot(e0, k 45 deg)
+    wup: f32,
+    wv: vec4<f32>,
+    // the plane blend's variance-preserving gain, 1 / sqrt(sum of the squared weights)
+    gain: f32,
+    // e0 and n0 projected on the surface's tangent plane (the up plane's turned axes are their combinations)
+    pe: vec3<f32>,
+    pn: vec3<f32>,
+    // the vertical planes' reoriented axes: x for the plane of normal +rot(e0, k 45 deg) (its negative for -), y for both
+    tvx: array<vec3<f32>, 4>,
+    tvy: array<vec3<f32>, 4>,
+};
+
+fn e5_frag(p: E5Pos, nrm: vec3<f32>, up: vec3<f32>) -> E5Frag {
+    var f: E5Frag;
+    f.p = p;
+    let e0 = normalize(p.ax - dot(p.ax, up) * up);
+    let n0 = cross(up, e0);
+    // the tangent offset d = ax dx + ay dy + an c with d . up = 0 (e5_tangent), as two vectors
+    let anu = dot(p.an, up);
+    let gx = p.ax - p.an * (dot(p.ax, up) / anu);
+    let gy = p.ay - p.an * (dot(p.ay, up) / anu);
+    f.m = vec4<f32>(dot(gx, e0), dot(gy, e0), dot(gx, n0), dot(gy, n0));
+    var x: array<f32, 5>;
+    x[0] = abs(dot(nrm, up));
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        let cs = e5_dir8(k);
+        x[k + 1u] = abs(dot(nrm, e0 * cs.x + n0 * cs.y));
+    }
+    var best = 0.0;
+    for (var k = 0u; k < 5u; k = k + 1u) {
+        best = max(best, x[k]);
+    }
+    var w: array<f32, 5>;
+    var ws = 0.0;
+    for (var k = 0u; k < 5u; k = k + 1u) {
+        let y = max(x[k] - (best - 0.10), 0.0);
+        w[k] = y * y;
+        ws = ws + w[k];
+    }
+    var w2 = 0.0;
+    for (var k = 0u; k < 5u; k = k + 1u) {
+        w[k] = w[k] / ws;
+        w2 = w2 + w[k] * w[k];
+    }
+    f.wup = w[0];
+    f.wv = vec4<f32>(w[1], w[2], w[3], w[4]);
+    f.gain = 1.0 / sqrt(w2);
+    f.pe = e0 - nrm * dot(e0, nrm);
+    f.pn = n0 - nrm * dot(n0, nrm);
+    let pu = up - nrm * dot(up, nrm);
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        // the plane's horizontal axis cross(up, rot(e0, k 45 deg)) = cos n0 - sin e0, projected
+        let cs = e5_dir8(k);
+        let tx = normalize(f.pn * cs.x - f.pe * cs.y);
+        f.tvx[k] = tx;
+        f.tvy[k] = normalize(pu - tx * dot(pu, tx));
+    }
+    return f;
+}
+
+// One hex tap of set `k` from the fragment's frame: (dx, dy) the point's offset from the tap's vertex (metres on the face plane).
+fn e5_cell_f(k: u32, f: E5Frag, nrm: vec3<f32>, dx: f32, dy: f32, height: f32, turn: u32, rot: u32, offs: vec2<f32>, lod: f32, l: f32, mean: vec3<f32>) -> E5Sample {
+    let de = f.m.x * dx + f.m.y * dy;
+    let dn = f.m.z * dx + f.m.w * dy;
+    var out: E5Sample;
+    out.alb = vec3<f32>(0.0);
+    out.n = vec3<f32>(0.0);
+    out.rough = 0.0;
+    if (f.wup > 0.0) {
+        // the up plane's uv and axes along rot(e0, (turn - rot) 45 deg) (the cell's turn and its in-plane turn)
+        let cs = e5_dir8((turn + 8u - rot) & 7u);
+        let uv = vec2<f32>((cs.x * de + cs.y * dn) / l + offs.x, (cs.x * dn - cs.y * de) / l + offs.y);
+        let a = textureSampleLevel(e5_alb, e5_smp, uv, i32(k), lod).xyz;
+        out.alb = out.alb + (a - mean) * f.wup;
+        if ((E5_SPLIT & 16u) != 0u) {
+            out.n = out.n + nrm * f.wup;
+            out.rough = out.rough + 0.8 * f.wup;
+        } else {
+            let t = textureSampleLevel(e5_nr, e5_smp, uv, i32(k), lod);
+            let tv = t.xyz * 2.0 - vec3<f32>(1.0);
+            let tx = normalize(f.pe * cs.x + f.pn * cs.y);
+            let ty1 = f.pn * cs.x - f.pe * cs.y;
+            let ty = normalize(ty1 - tx * dot(ty1, tx));
+            out.n = out.n + (tx * tv.x + ty * tv.y + nrm * tv.z) * f.wup;
+            out.rough = out.rough + t.w * f.wup;
+        }
+    }
+    for (var q = 1u; q < 5u; q = q + 1u) {
+        // the tap's plane q has the normal rot(e0, (turn + q - 1) 45 deg): the fragment's plane m, with the sign s
+        let j = (turn + q - 1u) & 7u;
+        let m = j & 3u;
+        let w = f.wv[m];
+        if (w <= 0.0) {
+            continue;
+        }
+        let s = select(1.0, -1.0, j >= 4u);
+        let cs = e5_dir8(m);
+        let uv = vec2<f32>(s * (cs.x * dn - cs.y * de) / l + offs.x, height / l + offs.y);
+        let a = textureSampleLevel(e5_alb, e5_smp, uv, i32(k), lod).xyz;
+        out.alb = out.alb + (a - mean) * w;
+        if ((E5_SPLIT & 16u) != 0u) {
+            out.n = out.n + nrm * w;
+            out.rough = out.rough + 0.8 * w;
+        } else {
+            let t = textureSampleLevel(e5_nr, e5_smp, uv, i32(k), lod);
+            let tv = t.xyz * 2.0 - vec3<f32>(1.0);
+            out.n = out.n + (f.tvx[m] * (s * tv.x) + f.tvy[m] * tv.y + nrm * tv.z) * w;
+            out.rough = out.rough + t.w * w;
+        }
+    }
+    out.alb = mean + out.alb * f.gain;
+    return out;
+}
+
+// M2 for set `k` from the fragment's frame (e5_m2's lattice, taps and blend).
+fn e5_m2_f(k: u32, f: E5Frag, nrm: vec3<f32>, height: f32, foot: f32) -> E5Sample {
+    let p = f.p;
+    let l = f32(e5_period_u(k)) / 32.0;
+    let lu = e5_period_u(k) * E5_M2_CELLS;
+    let hu = lu * 13 / 15;
+    let lc = f32(lu) / 32.0;
+    let lod = clamp(log2(max(foot, 1e-9) / (l / E5_SIZE)), 0.0, E5_TOP_LOD);
+    let qx = e5_split(p.xi, p.xf, lu);
+    let qy2 = e5_split(p.yi, p.yf, 2 * hu);
+    let r = e5_split(p.yi, p.yf, hu);
+    let qf0 = qx.y - qy2.y;
+    let qi = bitcast<i32>(qx.x) - bitcast<i32>(qy2.x) + i32(floor(qf0));
+    let fq = qf0 - floor(qf0);
+    let ri = bitcast<i32>(r.x);
+    let fr = r.y;
+    var tri: array<vec3<f32>, 3>;
+    if (fq + fr < 1.0) {
+        tri = array<vec3<f32>, 3>(vec3<f32>(0.0, 0.0, 1.0 - fq - fr), vec3<f32>(1.0, 0.0, fq), vec3<f32>(0.0, 1.0, fr));
+    } else {
+        tri = array<vec3<f32>, 3>(vec3<f32>(1.0, 1.0, fq + fr - 1.0), vec3<f32>(0.0, 1.0, 1.0 - fq), vec3<f32>(1.0, 0.0, 1.0 - fr));
+    }
+    var tbest = 0u;
+    var w: array<f32, 3>;
+    for (var t = 0u; t < 3u; t = t + 1u) {
+        let b = max(tri[t].z, 0.0);
+        w[t] = b * b * b * b;
+        if (w[t] > w[tbest]) {
+            tbest = t;
+        }
+    }
+    var wsum = 0.0;
+    for (var t = 0u; t < 3u; t = t + 1u) {
+        if ((E5_SPLIT & 1u) != 0u && t != tbest) {
+            w[t] = 0.0;
+        }
+        wsum = wsum + w[t];
+    }
+    let mean = e5_mean(k);
+    var out: E5Sample;
+    out.alb = vec3<f32>(0.0);
+    out.n = vec3<f32>(0.0);
+    out.rough = 0.0;
+    var w2 = 0.0;
+    let hm = f32(hu) / 32.0;
+    let bedded = e5_bedded(k);
+    for (var t = 0u; t < 3u; t = t + 1u) {
+        let wt = w[t] / wsum;
+        if (wt <= 0.0) {
+            continue;
+        }
+        let i = qi + i32(tri[t].x);
+        let j = ri + i32(tri[t].y);
+        let dqv = fq - tri[t].x;
+        let drv = fr - tri[t].y;
+        let dx = (dqv + 0.5 * drv) * lc;
+        let dy = drv * hm;
+        let turn = select(e5_turn8(e5_hash(p.face, i, j, 11u)) * E5_TURN_SCALE, 0u, bedded);
+        let rot = select(e5_turn8(e5_hash(p.face, i, j, 12u)) * u32(E5_ROT_SCALE), 0u, bedded);
+        let offs = vec2<f32>(e5_hash(p.face, i, j, 13u), e5_hash(p.face, i, j, 14u));
+        let s = e5_cell_f(k, f, nrm, dx, dy, height, turn, rot, offs, lod, l, mean);
+        out.alb = out.alb + (s.alb - mean) * wt;
+        out.n = out.n + s.n * wt;
+        out.rough = out.rough + s.rough * wt;
+        w2 = w2 + wt * wt;
+    }
+    out.alb = clamp(mean + out.alb / sqrt(w2), vec3<f32>(0.0), vec3<f32>(1.0));
+    return out;
+}
+
+// The cube edge for a fragment: the dominant axis a, the second axis b and the distance from the edge (metres).
+struct E5Edge {
+    a: u32,
+    b: u32,
+    dist: f32,
+};
+
+fn e5_edge(node_index: u32, local: vec3<f32>, up: vec3<f32>) -> E5Edge {
+    var ed: E5Edge;
+    ed.a = e5_dominant(up);
+    let au = abs(up);
+    ed.b = select(0u, 1u, ed.a == 0u);
+    for (var i = 0u; i < 3u; i = i + 1u) {
+        if (i != ed.a && au[i] > au[ed.b]) {
+            ed.b = i;
+        }
+    }
+    let c = e5_cells(node_index, local);
+    let cell = bitcast<vec3<i32>>(c[0]);
+    let sa = select(-1, 1, cell[ed.a] >= 0);
+    let sb = select(-1, 1, cell[ed.b] >= 0);
+    let di = sa * cell[ed.a] - sb * cell[ed.b];
+    ed.dist = (f32(di) + f32(sa) * c[1][ed.a] - f32(sb) * c[1][ed.b]) / (32.0 * 1.41421356);
+    return ed;
+}
+
+fn e5_band(k: u32) -> f32 {
+    return 2.0 * f32(e5_period_u(k) * E5_M2_CELLS) / 32.0;
+}
+
+// M2 for set `k` with the cube-edge cross-fade, from the fragment's frames on the two faces (fb is read only inside the band).
+fn e5_sample_f(k: u32, ed: E5Edge, fa: E5Frag, fb: E5Frag, nrm: vec3<f32>, height: f32, foot: f32) -> E5Sample {
+    let t = clamp(ed.dist / e5_band(k), 0.0, 1.0);
+    let wa = 0.5 + 0.5 * t * t * (3.0 - 2.0 * t);
+    let s_a = e5_m2_f(k, fa, nrm, height, foot);
+    if (wa >= 1.0) {
+        return s_a;
+    }
+    let s_b = e5_m2_f(k, fb, nrm, height, foot);
+    var out: E5Sample;
+    out.alb = mix(s_b.alb, s_a.alb, wa);
+    out.n = mix(s_b.n, s_a.n, wa);
+    out.rough = mix(s_b.rough, s_a.rough, wa);
+    return out;
+}
+
 // Across the cube edges: within the band of the edge the neighbouring face's lattice is sampled too and the two are cross-faded by the
 // distance from the edge, `(|p_a| - |p_b|) / sqrt 2`, exact from the integer anchors (|cell| ~ 2e8 fits an i32 difference).
 fn e5_sample(k: u32, node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32) -> E5Sample {
+    if (E5_LADDER >= 1u && E5_METHOD == 2u) {
+        let ed = e5_edge(node_index, local, up);
+        let fa = e5_frag(e5_pos_axis(node_index, local, up, ed.a), nrm, up);
+        var fb = fa;
+        if (ed.dist < e5_band(k)) {
+            fb = e5_frag(e5_pos_axis(node_index, local, up, ed.b), nrm, up);
+        }
+        return e5_sample_f(k, ed, fa, fb, nrm, height, foot);
+    }
     let a = e5_dominant(up);
     let au = abs(up);
     var b = select(0u, 1u, a == 0u);
@@ -481,12 +730,33 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
     let wsoil = max(mw.a.y + mw.a.w + mw.b.y, 1e-6);
     let soil_c = (mw.a.y * vec3<f32>(0.58, 0.50, 0.36) + mw.a.w * vec3<f32>(0.12, 0.08, 0.05) + mw.b.y * vec3<f32>(0.07, 0.06, 0.05)) / wsoil;
     let world_c = array<vec3<f32>, 5>(vec3<f32>(0.285, 0.275, 0.265), vec3<f32>(0.33, 0.31, 0.29), vec3<f32>(0.8, 0.8, 0.8), vec3<f32>(0.10, 0.20, 0.045), soil_c);
-    let a = e5_sample(k1, node_index, local, n, up, height, foot);
+    var a: E5Sample;
+    var ed: E5Edge;
+    var fa: E5Frag;
+    var fb: E5Frag;
+    let ladder = E5_LADDER >= 1u && E5_METHOD == 2u;
+    if (ladder) {
+        // level 1: the frames once per fragment for both sets (the second face's only inside the wider band of the two)
+        ed = e5_edge(node_index, local, up);
+        fa = e5_frag(e5_pos_axis(node_index, local, up, ed.a), n, up);
+        fb = fa;
+        if (ed.dist < max(e5_band(k1), e5_band(k2))) {
+            fb = e5_frag(e5_pos_axis(node_index, local, up, ed.b), n, up);
+        }
+        a = e5_sample_f(k1, ed, fa, fb, n, height, foot);
+    } else {
+        a = e5_sample(k1, node_index, local, n, up, height, foot);
+    }
     var alb = e5_colour(k1, a.alb, world_c[k1]);
     var nn = a.n;
     var rough = a.rough;
     if (sw[k2] > 0.0 && (E5_SPLIT & 4u) == 0u) {
-        let b = e5_sample(k2, node_index, local, n, up, height, foot);
+        var b: E5Sample;
+        if (ladder) {
+            b = e5_sample_f(k2, ed, fa, fb, n, height, foot);
+        } else {
+            b = e5_sample(k2, node_index, local, n, up, height, foot);
+        }
         let w1 = sw[k1] / wsum;
         alb = mix(e5_colour(k2, b.alb, world_c[k2]), alb, w1);
         nn = mix(b.n, a.n, w1);
