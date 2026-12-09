@@ -19,8 +19,8 @@ Exit signal: rock and grass on the material bench and the 4-region flight, no le
 |---|---|---|---|---|
 | O1 | Bench and baseline | look loops need no bake; no cost numbers exist | bench scene over synthetic tiles, `lod-step`, compute-entry oracles, look reload; BUDG-002's 5.0 ms split measured; BC on lavapipe checked | done (S-GroundTex-2) |
 | O2 | LOD-stable inputs | the open LOD seam tears textures | edge texels consistent across levels; `lod-step` within its bound; slope: the blended normal | done (S-GroundTex-2) |
-| O3 | Surface material, new material system | shading is hard-coded and view-dependent | world table (own hash), substrates with ordered overlays, CPU point query, GPU twin in its bound; off until the owner's look | in S-GroundTex-3 |
-| O4 | Spike: rock + grass | projection and tiling decide the look | P on `spike/*`: methods judged against the O4 requirements, incl. hex fetch cost, frame flips at crests, bedded rock under rotation; the owner picks | in S-GroundTex-3 |
+| O3 | Surface material, new material system | shading is hard-coded and view-dependent | world table (own hash), substrates with ordered overlays, CPU point query, GPU twin in its bound; off until the owner's look | in S-GroundTex-4 |
+| O4 | Spike: rock + grass | projection and tiling decide the look | P on `spike/*`: methods judged against the O4 requirements, incl. hex fetch cost, frame flips at crests, bedded rock under rotation; the owner picks | in S-GroundTex-4 |
 | O5 | Port, world, sign-off | the winner reaches the product | X port; regions with the driver channels; 4-region flight and far views; budget; the owner's look | open |
 
 ## Open tensions and guardrails
@@ -36,3 +36,4 @@ Exit signal: rock and grass on the material bench and the 4-region flight, no le
 - 2026-12-07 | S-GroundTex-1 | component-tested rules P1-P5 and measures M1-M6 (owner)
 - 2026-12-08 | S-GroundTex-1 closed
 - 2026-12-09 | S-GroundTex-2 | O1, O2 done; next O3, O4
+- 2026-12-09 | S-GroundTex-3 | O3, O4 open (E5 parked, M2 carried); next S-GroundTex-4

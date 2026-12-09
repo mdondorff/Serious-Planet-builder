@@ -10,11 +10,14 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-09)
-S-GroundTex-2 closed 2026-12-09 (`docs/archive/S-GroundTex-2/`). S-GroundTex-3 open (owner, 2026-12-09; O3 + O4).
+S-GroundTex-3 closed 2026-12-09 (`docs/archive/S-GroundTex-3/`; E5 parked, M2 carried). S-GroundTex-4 open (owner, 2026-12-09; O3 + O4 within the 2.0 ms ground share).
 
 | Exit | Step | Lane |
 |---|---|---|
-| E5 | methods after D2 (owner); library fetched (S3) | spikes |
+| E1 | spill-free material function on `spike/*`, at most 0.6 ms alone | crusader |
+| E2 | depth complexity at the 13 poses, then the draw order or a pre-pass | explorer |
+| E3 | M2's cost ladder, projection once per fragment first | spikes |
+| E4 | E1 and M2 together, after E1 and E3 meet their shares | crusader |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 returns as the integration gate before ground-textures O5. No erosion, lake or halo polish before then. Its entry list:
@@ -32,9 +35,7 @@ O8 returns as the integration gate before ground-textures O5. No erosion, lake o
 - **S0 depends on the solve window until the window holds the place's catchment** (S-Erosion-4 E2, spikes 2026-12-01): at p3 S0 differs by 501.6 m (tile box, 592 cells) and 20.5 m (M1 window) from a converged one; windows of 1,401 cells or more agree to 0.002 m; GEN-172's window cut is not the cause (off: 501.6 m, 17.6 m). Absolute S0 reads (M1 basin depth) carry it; rows on one window compare. Package: `spikes/s0-window-dependence/results/results.md`; p1 and a fix not measured.
 - **Near-limit `planet tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`** (2026-11-29, crusader #1717): 180 s fast-tier kill under other lanes' load (72-84 s alone); hits 2026-11-29, 12-03, 12-06, each cleared for one push only, CI judges. It and `two_regions_baked_one_after_the_other...` (`lib.rs:2521`) are missing from BUILD-070's limited-thread nextest group (side track 2, explorer, 2026-11-29).
 - **Layer 1 over REND-052 at low sun** (E2, 2026-12-08): 2.6-5.4 ms at every sunset pose, 3.3-4.8 ms alpine midday (budget 1.5); the largest item over its limit. Outside S-GroundTex-1.
-- **Alpine terrain pass without the map** (E2, owner 2026-12-08): 2.99 ms at alpine-30m against 1.49 at coast-30m; with 2.0 ground and 1.5 layer 1 it alone breaks BUDG-002's 5.0. Terrain draws in tile-id order, no depth pre-pass (early-Z on). Count fragments per pixel first, then a front-to-back sort or a pre-pass, before O3/O4 cuts.
 - **RTX-only failures** (2026-12-08; CI adapters pass): `gpu_rivers` late-slot river (also at a9af0ceb6); source-pinned RTX hashes of `gpu_compact_blocks.rs:68` and `gpu_water.rs:291` differ (verifier, #1931; cause and start not attributed).
-- **Material function cost** (E3, 2026-12-09): on +14.6 to +36.6 ms against REND-044's 2.0 (13 poses, RTX); profile: the 64-wide weight array about 60 %; a rewrite row next sprint (`lanes/digest/sprints/S-GroundTex-3/e3-cost/`). Off: a possible 0.1 ms at alpine sunset.
 - **Atlas plan in the window** (E1, 2026-12-09): RTX stills: the first plan 1.6-1.7 ms a slot (Prefetch jobs), settled 0.17-0.23 ms; an in-window p99 once a closing window harness exists.
 - **Material uniform holds 256 water levels; more draw no liquid** (E3, 2026-12-09, REND-080): the plan counts them (`smatd`).
 - **Near-shore water pose before O5's BUDG-002 sign-off** (owner 2026-12-08): E2's water was the sea at the horizon (0.01-0.36 ms).
