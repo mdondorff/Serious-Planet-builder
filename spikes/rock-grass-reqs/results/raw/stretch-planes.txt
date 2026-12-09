@@ -1,0 +1,23 @@
+## REQ-1 white-box stretch: the largest 1 / |n . e| over the planes weighing over 0.05, and the weights' mean (12 azimuths)
+place,slope_deg,max_plane_stretch_p99,max_plane_stretch_max,mean_stretch_max,planes_in_use_max
+face-centre,0,1.000,1.000,1.000,1
+face-centre,15,1.035,1.035,1.035,1
+face-centre,30,1.155,1.155,1.155,1
+face-centre,45,1.633,1.633,1.459,2
+face-centre,60,1.796,1.796,1.644,2
+face-centre,75,1.464,1.464,1.464,2
+face-centre,90,1.414,1.414,1.414,2
+diagonal,0,1.732,1.732,1.732,3
+diagonal,15,1.633,1.633,1.508,2
+diagonal,30,1.487,1.487,1.420,2
+diagonal,45,1.533,1.533,1.435,2
+diagonal,60,1.702,1.702,1.557,2
+diagonal,75,1.839,1.839,1.644,3
+diagonal,90,1.495,1.495,1.414,2
+between,0,1.078,1.078,1.078,1
+between,15,1.251,1.251,1.251,1
+between,30,1.848,1.904,1.668,3
+between,45,1.674,1.723,1.585,2
+between,60,1.836,1.916,1.692,3
+between,75,1.841,1.868,1.718,3
+between,90,1.656,1.656,1.515,2
