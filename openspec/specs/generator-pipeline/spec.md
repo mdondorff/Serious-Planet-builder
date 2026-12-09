@@ -3298,7 +3298,7 @@ Detail:
 - the hash on 32-bit wrapping integers: `x = (i as u32) * 0x8da6_b343 ^ (j as u32) * 0xd816_3841 ^ (16 * plane + salt) * 0xcb1a_b31f`, then `x ^= x >> 16; x *= 0x7feb_352d; x ^= x >> 15; x *= 0x846c_a68b; x ^= x >> 16`;
 - `b = sum over planes of w_a times the sum over octaves of amplitude times value`;
 - the lengths (1/32 m, 32 m and 8 m) are ground-detail scales, not body parameters (ADR 0108 audit line);
-- bound: for a body of radius 1e4 m to 6.0e7 m, two directions whose points `R d` are 1 cm apart, in any direction, differ in `b` by at most 2e-3 (the octaves' slopes `1.5 sqrt(2) 0.65 / 32 + 1.5 sqrt(2) 0.35 / 8`, 0.136 per metre, plus the weights' slope, of order `1 / R` per metre, under 1e-4 per metre at 1e4 m); continuity holds on any body.
+- bound: for a body of radius 1e4 m to 6.0e7 m, two directions whose points `R d` are 1 cm apart, in any direction, differ in `b` by at most 2e-3 (the octaves' slopes `1.5 sqrt(2) 0.65 / 32 + 1.5 sqrt(2) 0.35 / 8`, 0.136 per metre, plus the weights' slope, of order `1 / R` per metre and negligible against 0.136 per metre over that range); continuity holds on any body.
 
 #### Scenario: Continuous
 - **WHEN** `b` is evaluated at points 1 cm apart along paths that cross the planes' blend zones, a cube face edge, a cube corner, an octave cell edge and the 1/32 m cell edge

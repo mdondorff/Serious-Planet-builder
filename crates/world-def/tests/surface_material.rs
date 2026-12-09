@@ -254,6 +254,10 @@ fn every_fault_of_the_spec_is_refused_naming_the_body_the_entry_and_the_fault() 
     let mats: String = (100..165).map(|i| format!("\n[[surface_material.0.material]]\nid = {i}\nname = \"m{i}\"\n")).collect();
     refused(&format!("{}{mats}", custom_text()), "at most 64");
     refused("schema_version = 3\n\n[surface_material.0]\nfallback = \"x\"\n", "no material");
+    // A table in a file older than version 3 was not written by a build that knew it.
+    let old = custom_text().replacen("schema_version = 3", "schema_version = 2", 1);
+    let e = parse_definition(&old).unwrap_err();
+    assert!(e.to_string().contains("schema version 3"), "{e}");
 }
 
 // spec: WDEF-002, WDEF-021
@@ -335,6 +339,11 @@ fn a_surface_type_or_a_label_s_point_moves_the_material_words_and_no_height_key(
         assert_eq!((s.0, s.1), (base.0, base.1), "{what} changes no definition hash, base hash or footprint hash");
         assert_ne!(s.2, base.2, "{what} moves the material words");
     }
+    // The region's content hash itself (the class inputs read only the nodes, which no item touches).
+    let content = |i: Item| i.spec().content_hash;
+    let label = content(region(9, "regions", &square(), 2.0, 0.0, None));
+    assert_eq!(content(region(9, "regions", &square(), 5.0, 0.0, None)), label, "the surface type is out of a label's content hash");
+    assert_eq!(content(region(9, "regions", &moved, 2.0, 0.0, None)), label, "a label's points are out of its content hash");
     // A clip (mode 2): its surface type is out of the footprint; its points, its mode and its mask layer stay in it.
     let clip = state(&[region(9, "regions", &square(), 2.0, 2.0, Some("stamps"))], "stamps");
     let clip_typed = state(&[region(9, "regions", &square(), 5.0, 2.0, Some("stamps"))], "stamps");

@@ -33,4 +33,7 @@ ADR 0138 (accepted, owner 2026-12-09): what the ground is made of becomes world 
 
 ## Test fixtures
 - The version-2 world fixture keeps its content and gains a version-3 twin.
+- The schema version pins move to 3, declared: `crates/world-def/tests/liquids.rs` (`SCHEMA_VERSION` 3, two migration steps), `crates/world-def/tests/toml_io.rs` (the pinned canonical texts of the plain, height-field and site worlds now begin `schema_version = 3`, and the newer-version refusal reads 4 against 3).
+- The edit-latency scene's region case (TEST-044: the surface type of a label edited from rock to forest) now re-keys no tile: `crates/app/src/editperf.rs`'s check that the two content hashes differ becomes that they are equal, declared; the case still runs and records its time.
+- Bundle header pins: `crates/app/tests/gpu_skeleton.rs` and `gpu_world_field.rs` read `planet-terrain-repro 3` with a `material_hash` line (the format-1 copy drops the line); the editor's repro shelf reads `planet-repro 2` as well as 1.
 - Region tests that pin the re-key of a surface-type change move to the new rule, declared: `crates/world-def/tests/regions.rs` (`a_region_that_clips_is_filed_in_the_layer_it_clips_and_rekeys_only_what_it_touches`: the surface type no longer re-keys the footprint and moves the material hash instead); none is weakened, skipped or deleted.

@@ -144,6 +144,13 @@ pub fn parse_with(text: &str, current: u32, migrations: &[Migration]) -> Result<
     if found > current {
         return Err(LoadError::NewerSchema { found, known: current });
     }
+    // The surface material table exists since version 3 (WDEF-021): an older file that has one was not written by a build that knew it.
+    if found < 3 && table.contains_key(SURFACE_MATERIAL_KEY) {
+        return Err(LoadError::BadPath {
+            path: SURFACE_MATERIAL_KEY.into(),
+            why: "a surface material table needs schema version 3 or newer",
+        });
+    }
     for (i, m) in migrations.iter().enumerate() {
         if migrations[..i].iter().any(|n| n.from == m.from) {
             return Err(LoadError::Migration { from: m.from, message: "two migration steps start at this version".into() });

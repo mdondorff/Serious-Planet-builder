@@ -197,7 +197,6 @@ pub fn surface_material_hash(def: &WorldDefinition, body: BodyId) -> u64 {
         u64::from(MATERIAL_FUNCTION_VERSION),
         hash_u64s(3, &MATERIAL_IMPLEMENTATION_ID.bytes().map(u64::from).collect::<Vec<_>>()),
         u64::from(BREAKUP_VERSION),
-        u64::from(body.0),
     ];
     v.extend(def.surface_material_words(body));
     hash_u64s(0x0073_6d68, &v)

@@ -641,3 +641,26 @@ fn the_heights_over_a_label_are_the_same_bits_when_a_point_other_than_its_anchor
         }
     }
 }
+
+// spec: WDEF-022
+#[test]
+fn the_material_hash_is_the_documented_encoding_of_the_readers_versions_and_the_definition_s_words() {
+    use planet_core::hash::hash_u64s;
+    let def = world(&[region_spec(3, "regions", 3.0, 0.0, &square())]);
+    // The encoding of WDEF-022 written out: the function's version 1, the implementation id's word, the break-up's version 1, then the words.
+    let id_word = hash_u64s(3, &"surface-material-v1".bytes().map(u64::from).collect::<Vec<_>>());
+    let encode = |versions: [u64; 3], words: &[u64]| {
+        let mut v = versions.to_vec();
+        v.extend_from_slice(words);
+        hash_u64s(0x0073_6d68, &v)
+    };
+    let words = def.surface_material_words(BodyId::PLANET);
+    let want = encode([1, id_word, 1], &words);
+    assert_eq!(surface_material_hash(&def, BodyId::PLANET), want);
+    // Each reader version word is in it: another value of any one gives another hash.
+    for k in 0..3 {
+        let mut versions = [1, id_word, 1];
+        versions[k] = versions[k].wrapping_add(1);
+        assert_ne!(encode(versions, &words), want, "version word {k}");
+    }
+}

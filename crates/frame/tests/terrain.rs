@@ -540,7 +540,7 @@ fn a_world_bundle_records_the_definition_and_bake_and_a_version_one_bundle_still
         plan,
     };
     let text = bundle.to_text();
-    assert!(text.starts_with("planet-terrain-repro 2\n"), "{}", text.lines().next().unwrap());
+    assert!(text.starts_with("planet-terrain-repro 3\n"), "{}", text.lines().next().unwrap());
     assert!(text.contains("height_field cpu-erosion-v1\nglobal_res 256\n"), "{text}");
     assert!(text.contains("\nopen_commit C:\\\\data\\\\stores\\\\r3a e1\nopen_site -36.7498,-162.2827\n"), "{text}");
     let back = TerrainBundle::from_text(&text).unwrap();
@@ -553,10 +553,10 @@ fn a_world_bundle_records_the_definition_and_bake_and_a_version_one_bundle_still
     assert_eq!(TerrainBundle::from_text(&plain_text).unwrap(), plain);
     // A version-1 bundle (before worlds) is the seed-only reference field: it reads, with no world.
     let seed_only = TerrainBundle { world: None, ..bundle.clone() };
-    let v1 = seed_only.to_text().replacen("planet-terrain-repro 2", "planet-terrain-repro 1", 1);
+    let v1 = seed_only.to_text().replacen("planet-terrain-repro 3", "planet-terrain-repro 1", 1);
     assert_eq!(TerrainBundle::from_text(&v1).unwrap(), seed_only);
     // A version-1 bundle cannot carry a world, and a half-recorded world is refused.
-    let v1_world = text.replacen("planet-terrain-repro 2", "planet-terrain-repro 1", 1);
+    let v1_world = text.replacen("planet-terrain-repro 3", "planet-terrain-repro 1", 1);
     assert!(TerrainBundle::from_text(&v1_world).unwrap_err().contains("version 1"));
     let half = text.replacen("global_res 256\n", "", 1);
     assert!(TerrainBundle::from_text(&half).unwrap_err().contains("world"));

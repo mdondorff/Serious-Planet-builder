@@ -410,6 +410,7 @@ Detail:
   - a response with an unknown channel, corners out of order (`a <= b <= c <= d`), a NaN corner, an infinite corner other than the open ends `a = b = -inf` and `c = d = inf`, a non-finite `k`;
   - a surface-type rule for a name outside WDEF-012's table, a bias of an unknown channel or not finite, a scale of a material not in the table, of the fallback, negative or not finite;
   - an unknown key anywhere in the table;
+  - a table in a file of schema version 2 or older;
 - a finite `a = b` or `c = d` is a step: allowed, and the weights are then not continuous at it (GEN-221);
 - the Earth preset (materials by id; trapezoid corners `[a, b, c, d]`; `k` the break-up amplitude; "-" none):
 
@@ -473,8 +474,8 @@ Detail:
 - the query reads the regions through this hash, not through recorded reads (WDEF-004): the hash covers every region it can read.
 
 #### Scenario: What moves it
-- **WHEN** a corner of a response, a scale, a bias, the overlays' order, the fallback, a region's surface type, a region's point, a region's mode, and each reader version word change in turn
-- **THEN** the material hash changes each time
+- **WHEN** a corner of a response, a scale, a bias, the overlays' order, the fallback, a region's surface type, a region's point and a region's mode change in turn, and the hash is recomputed from the encoding of the Detail with each reader version word altered
+- **THEN** the material hash changes each time, and it equals the documented encoding
 
 #### Scenario: What it does not move
 - **WHEN** the table is edited, a region's surface type changes, and a non-anchor point of a mode-0 region moves

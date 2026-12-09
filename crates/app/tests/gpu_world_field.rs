@@ -113,7 +113,7 @@ fn a_world_bundle_replays_from_the_bundle_alone_and_refuses_an_edited_world() {
     args.extend(["--bundle", bundle.to_str().unwrap()]);
     run(&args).unwrap();
     let text = std::fs::read_to_string(&bundle).unwrap();
-    assert!(text.starts_with("planet-terrain-repro 2\n"), "{text}");
+    assert!(text.starts_with("planet-terrain-repro 3\n") && text.contains("\nmaterial_hash "), "{text}");
     assert!(text.contains("height_field cpu-terrain-v1\nglobal_res 32\nworld_toml "), "the bundle records the field and the bake");
     // The replay needs no world file: the bundle carries it.
     std::fs::remove_file(&w).unwrap();
