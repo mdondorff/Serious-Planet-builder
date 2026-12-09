@@ -24,8 +24,8 @@ Sprint views: material views (E3, appended); stills with `--channels on` only (d
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
 | S1 | E2's far-row same-level tile-edge excess (+9.6 / +7.2 points, levels 11 / 12): attribute (geometry or raster); Tracked in status (explorer after E2) | S-GroundTex-2 E2 (owner, 2026-12-09) | no, because a far-row effect outside O3 and O4 | done (note 2026-12-09-s1) |
-| S2 | S-GroundTex-2 E2's owner look (bench sheet, flight of the LOD-stable normals) at this sprint's owner look (explorer prepares the sheet) | S-GroundTex-2 close (owner, 2026-12-09) | no, because a look of merged work | done (sheet ready: s2-look) |
-| S3 | `cargo xtask fetch-assets` for the library (ADR 0139; BUILD-090, TEST-228; spikes) | D3, spikes DEC-6 (the firewall) | no, because a fetch tool: no gate measures it, E5's methods read its files | open |
+| S2 | S-GroundTex-2 E2's owner look (bench sheet, flight of the LOD-stable normals) at this sprint's owner look (explorer prepares the sheet) | S-GroundTex-2 close (owner, 2026-12-09) | no, because a look of merged work | done (look: pass, owner 2026-12-09) |
+| S3 | `cargo xtask fetch-assets` for the library (ADR 0139; BUILD-090, TEST-228; spikes) | D3, spikes DEC-6 (the firewall) | no, because a fetch tool: no gate measures it, E5's methods read its files | done (PR 1953; 5 sets, 90 MB) |
 ## Changes
 - 2026-12-09 | Status | draft -> active | owner
 - 2026-12-09 | E5 Done when | fetch command -> S3 (firewall) | lead
