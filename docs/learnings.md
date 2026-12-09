@@ -182,3 +182,10 @@ Scope: frame water plan (REND-065)
 ## 2026-12-05 Judge a lake-shore change against the last good build
 Scope: frame water plan and replays (REND-065, REND-070)
 - #1818 dropped the lake bowl and tinted against the lake's level: green land was cut along node edges; its replays compared only the flood. Judge against the bench render of the last good build, candidates built on the change's code.
+
+## 2026-12-09 A pixel-pair seam statistic needs a control at the same distance
+Scope: ground shading LOD seam (REND-078, TEST-219; S-GroundTex-2 E2)
+- SPIKE-158's CPU twin read 0 % of boundary pairs over 2/255 at m = 1 against the coarse neighbour; on the GPU at 960 x 540 the same bench shows 25 % at the pair 11-12, and the interior pairs of the whole picture (8 %) are no control: far rows jump more than near rows. Compare a boundary pair with the interior pairs of the same axis within 8 rows.
+- With that control the fix leaves +1.3 and -2.1 points at the pairs 13-14 and 14-15 (baseline +7.9 and +11.5) and +7.5 and +5.4 at 11-12 and 12-13 (baseline +10.4 and +8.0). A blend factor of 2 or 4 times the morph factor changes none of them: the residual is not the morph band's width; cause unattributed.
+- The morph factor on the fine side of a boundary is 1 where the edge faces a coarser tile along the view (the far edge) and between 0 and 1 along lateral edges (about half of the lateral boundary pixels).
+- The tile build asks 357 more heights for the parent block (+29 %); the spike estimated +12 % (144) and did not measure it.
