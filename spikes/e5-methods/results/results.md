@@ -77,6 +77,30 @@ Status: open (2026-12-09 night: the twins rerun after the reorientation and the 
 - Rock030 is a dark set (mean albedo 0.08): the cone reads near black against today's climate rock; the library has no other rock.
 - The colours differ from today's column because the methods take the sets' albedo where today takes the climate's (the bench's climate is dry: sand); the sheet is not a like-for-like colour comparison.
 
+## The cost split (REND-088 (b); crusader, order #233, RTX window 19:21-20:55, `raw/cost-split.txt`; `PLANET_SPIKE_E5_SPLIT` masks)
+Each mask is read against its own run's compiled-out frame; mean over the five 30-degree poses, ms over that frame; a saving is against mask 0 with the other parts on (the parts overlap: single savings do not add up to mask 63's).
+
+| Part removed (mask) | M1 saving | M2 saving |
+|---|---|---|
+| the method (0) | 6.18 ms in all | 7.86 ms in all |
+| the second set (4) | 2.15 | 2.29 |
+| the normal map: its fetch and the reorientation (16) | 1.64 | 2.09 |
+| all taps but one (1) | 1.78 (M1's own cell) | 0.03 (see below) |
+| the break-up and the macro noise (8) | 0.25 | 0.23 |
+| the vertical planes (2) | 0.15 | -0.01 |
+| the sets' means as constants (32) | -0.12 | -0.42 |
+| all six (63): what is left | 1.67 | 2.27 |
+
+- M2's taps: the strongest tap differs from pixel to pixel inside a warp, so a warp still runs all three taps; mask 1 does not remove the taps' cost, it only moves it. The hex fetch's own cost is not measured (it needs a tap count uniform over a warp).
+- The macro tint and the break-up cost 0.2-0.3 ms; the planes about nothing at these poses (my reading, not measured: one plane is active almost everywhere, so the warps skip the others).
+- What is left with all six off (1.67 and 2.27 ms) is the projection itself per set and per tap: the position from the anchors, the cube-edge test, the five plane normals and weights, the cell frames, the tangent offsets and the hashes; for M2 three times (the taps still run).
+- Mask 0 here is 1-5 % (M1) and 10-34 % (M2, the cone most) below #231's run on the same code; not explained (the split commit is bit-identical by the pixels). The split is read within this window only.
+
+### The cheapest change towards 1.0 ms per method (from the split; none measured as a whole)
+- Neither method reaches 1.0 ms by removing measured parts: all six off still leaves 1.67 (M1) and 2.27 ms (M2).
+- M1: one set per pixel (a dithered pick of the two strongest by their weights, -2.15) plus the own cell only outside the 4 m fade (-1.78 where the fade is not), then the projection's fixed part (about 1.7 ms) remains; 1.0 ms needs that part computed once per fragment for both sets (the lattice, frames and plane weights depend on the position and normal only, not the set) and is not measured.
+- M2: one set per pixel (-2.29) and the normal map's reorientation simplified (part of -2.09); the three taps' projection (most of the 2.27 ms left) needs a warp-uniform tap rule or a shared frame per hex vertex; not measured. M2 is further from 1.0 ms than M1.
+
 ## The final sheet (crusader, `images/e5-final-sun30.jpg`, `e5-final-sun10.jpg`, index and readings beside them) and its look-review (`images/e5-final-look-review.md`)
 - M1: four canon findings, all "grids must be invisible": the 64 m cells as squares at a 10-degree sun (ramp 300 m, pad 30 m; faint at 30 degrees) and tiling stripes at the pad eye. Probable mechanism: the cell's turn rotates each normal map's mean tilt (measured on the maps: Rock030 3.8 deg, Ground037 1.16 deg, Grass004 0.7 deg), about 12 % of shading at a 10-degree sun between cells. Fix at the source (not built): remove the mean tilt at import.
 - M2: no canon finding.
