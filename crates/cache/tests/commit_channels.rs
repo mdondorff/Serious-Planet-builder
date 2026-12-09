@@ -708,6 +708,45 @@ fn the_slots_of_a_frame_keep_their_tiles_across_frames_evict_the_least_recently_
 
 // spec: STRM-090, TEST-221
 #[test]
+fn a_tile_the_store_cannot_give_is_skipped_and_registers_no_slot_the_renderer_never_received() {
+    use planet_cache::channel_atlas::AtlasSlots;
+    use planet_core::TileId as FaceTile;
+    let f = baked("cc-slot-error");
+    // One tile's record is under another key than the commit names: reading it is an error naming the tile.
+    let tiles = tiles_of(&f.commit);
+    let bad = tiles[0];
+    let good =
+        *tiles.iter().max_by_key(|t| (i64::from(t.ti) - i64::from(bad.ti)).abs() + (i64::from(t.tj) - i64::from(bad.tj)).abs()).unwrap();
+    assert!(
+        (i64::from(good.ti) - i64::from(bad.ti)).abs() + (i64::from(good.tj) - i64::from(bad.tj)).abs() >= 3,
+        "the good tile is away from the bad one"
+    );
+    let mut wrong = f.commit.clone();
+    wrong.channels.get_mut(&(bad.face.0, bad.ti, bad.tj)).unwrap().0[0] ^= 0xFF;
+    let src = layer_of(&f, &wrong).channels(1 << 26).expect("the commit names channels");
+    let readers = [&src];
+    // Level-4 nodes span 32 cells: a tile of 64 cells is two nodes a side. The nodes at the tiles' own corners.
+    let node = |t: TileId_| FaceTile::new(Face(2), 4, t.ti * 2, t.tj * 2).unwrap();
+    type TileId_ = planet_generators::bake::tile::TileId;
+    let (bad_node, good_node) = (node(bad), node(good));
+    let mut slots = AtlasSlots::new(2);
+    // Frame 1: the bad node first, then the good one: the bad one is skipped, the good one is built and uploaded.
+    let (e1, dropped) = slots.plan(&readers, &[(0, bad_node), (1, good_node)]).unwrap();
+    assert_eq!(dropped, 0);
+    assert_eq!(e1.len(), 1, "only the good node has a slot");
+    assert_eq!(e1[0].node, 1);
+    assert!(e1[0].texels.is_some(), "its texels are in this call's entries");
+    let e = slots.take_error().expect("the error of the bad tile is kept for the caller");
+    assert!(e.contains(&format!("{}/{}/{}", bad.face.0, bad.ti, bad.tj)), "the error names the tile: {e}");
+    assert_eq!((slots.used(), slots.take_error()), (1, None), "one slot is registered, and the error is taken once");
+    // Frame 2: the same nodes: the good one is a hit (no texels), the bad one is asked again and skipped again, and no slot is registered that nothing was uploaded to.
+    let (e2, _) = slots.plan(&readers, &[(0, bad_node), (1, good_node)]).unwrap();
+    assert_eq!((e2.len(), e2[0].slot == e1[0].slot, e2[0].texels.is_none(), slots.used()), (1, true, true, 1));
+    assert!(slots.take_error().is_some(), "the bad tile is asked again and fails again");
+}
+
+// spec: STRM-090, TEST-221
+#[test]
 fn a_window_of_cells_is_what_the_plane_reads_at_each_cell_centre_with_a_border_of_the_neighbours() {
     use planet_cache::commit_channels::{cell_over, window_over};
     let f = baked("cc-window");

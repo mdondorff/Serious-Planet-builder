@@ -10,7 +10,7 @@ Detail:
 - at levels 10 and coarser (`BOX_MAX_LEVEL`) each texel of the two depths, and of the soil code that holds the deposit (GEN-119), is the mean of the plane's values over the texel's footprint (the tile's edge over 8), taken at 8 x 8 points, the centres of an equal split of the footprint (`BOX_POINTS`); at finer levels the texel is the plane's value at its lattice point;
 - the mean is of the present values in a fixed order; a texel with none has none; a footprint that leaves the face (a texel on a face edge) is its lattice point alone, so two faces share the border texel;
 - `CHANNEL_BLOCK_VERSION` is 2, and `BOX_MAX_LEVEL` and `BOX_POINTS` enter the channel identity with it (ADR 0108: `BOX_MAX_LEVEL` 10 is the parent of the coarsest atlas level on the alpine commit, 82.4 m cells and 98,304 cells a face edge, source SPIKE-156 section 11);
-- the node of the coarsest atlas level carries its parent's block texels (STRM-090), so it ends its morph band on what the parent shows.
+- the node of the coarsest atlas level carries its parent's block texels (STRM-090), so it ends its morph band on what the parent shows, within the half step of the atlas code.
 
 #### Scenario: The channel block
 - **WHEN** a compact tile is built over a field that gives fill and erosion depths, over a field without channels, over fields wrapping one, with a failed read at a texel, and its slot is rebuilt from its bytes

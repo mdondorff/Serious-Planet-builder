@@ -173,6 +173,7 @@ pub struct AtlasSlots {
     empty: std::collections::HashSet<planet_core::TileId>,
     /// The slots a frame builds at most (the build is on the frame's path: the rest come on the next frames).
     pub builds_per_frame: usize,
+    error: Option<String>,
 }
 
 impl AtlasSlots {
@@ -184,7 +185,13 @@ impl AtlasSlots {
             free: (0..capacity).rev().collect(),
             empty: Default::default(),
             builds_per_frame: 16,
+            error: None,
         }
+    }
+
+    /// The first read error since the last call (a tile the store could not give), for the caller to report once; `None` when every tile was read.
+    pub fn take_error(&mut self) -> Option<String> {
+        self.error.take()
     }
 
     /// The slots in use.
@@ -251,8 +258,11 @@ impl AtlasSlots {
                     continue;
                 }
                 Err(e) => {
+                    // A tile the store cannot give is skipped (its node reads the blocks) and asked again next frame; the tiles built before it in this call keep their slots and their texels are in this call's entries, so
+                    // no slot is registered that the renderer never received. The first error of the call is kept for the caller ([`AtlasSlots::take_error`]).
                     self.free.push(slot);
-                    return Err(e);
+                    self.error.get_or_insert(e);
+                    continue;
                 }
             };
             built += 1;
