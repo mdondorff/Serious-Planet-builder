@@ -54,7 +54,7 @@ Specs, ADRs and working files are read by agents and the owner. Write definition
 - Before every push to a PR branch run `cargo xtask prepush` (check, test fast, and test gpu when the diff touches render, shaders or another golden-producing crate), while waiting is cheap. Lavapipe-only golden differences stay CI's job (owner, 2026-10-19).
 - After every push to a PR, start `gh pr checks <n> --watch` as a background command and act on its result (fix a failure, or verify and merge). Never end a turn with CI pending and no watch running.
 - Worktrees only under `.claude/worktrees/`, never inside `target/` or a scratchpad. Remove yours once its PR is merged (`cargo xtask worktrees --prune`).
-- Data only in the repo (`target/`: temp, spike bake) or `C:/DEV/SeriousPlanetData` (`worlds/`, `lanes/`, `tmp/`, `library/`; ADR 0121). Prepush and bake refuse below 20 GB free.
+- Data only in the repo (`target/`: temp, spike bake) or `C:/DEV/SeriousPlanetData` (`worlds/`, `lanes/`, `tmp/`, `library/`; ADR 0121, 0139). Prepush and bake refuse below 20 GB free.
 - Never force-push, never rewrite `main`'s history, never commit secrets or large binaries (goldens are small PNGs; over 1 MB needs an ADR).
 
 ## When to stop and report
