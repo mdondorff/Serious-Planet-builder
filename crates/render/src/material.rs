@@ -148,4 +148,96 @@ fn material_weights_of(v: array<f32, 11>, rule: u32) -> array<f32, 64> {
     w[mtab.head.z] = w[mtab.head.z] + left * max(1.0 - s, 0.0);
     return w;
 }
+
+// The fragment's offset from its node's break-up anchor in cells of 1/32 m, `32 R (u - u0)` with `u = normalize(up0 + l k)` (REND-080), formed without a
+// planet-scale number (CON-11): `R (u - u0) = up0 R (1/|v| - 1) + l rho / |v|`, `R delta = 2 rho (l . up0) + rho k |l|^2`, `R (1/|v| - 1) = -R delta / (s (1 + s))`.
+fn material_offset(node_index: u32, l: vec3<f32>) -> vec3<f32> {
+    let up0 = nodes[node_index].up.xyz;
+    let k = nodes[node_index].up.w;
+    let rho = nodes[node_index].mat.w;
+    let lu = dot(l, up0);
+    let ll = dot(l, l);
+    let s = sqrt(1.0 + 2.0 * k * lu + k * k * ll);
+    let r_delta = 2.0 * rho * lu + rho * k * ll;
+    let r_shift = up0 * (-r_delta / (s * (1.0 + s))) + l * (rho / s);
+    return nodes[node_index].mat.xyz + 32.0 * r_shift;
+}
+
+// The break-up at a fragment (GEN-222) from its node's anchor cells (the fourth lanes of phase[6..8]) and offset; `up` the fragment's direction.
+fn material_breakup(node_index: u32, l: vec3<f32>, up: vec3<f32>) -> f32 {
+    let c = vec3<i32>(bitcast<i32>(nodes[node_index].phase[6].w), bitcast<i32>(nodes[node_index].phase[7].w), bitcast<i32>(nodes[node_index].phase[8].w));
+    return breakup_from_cells(up, c, material_offset(node_index, l));
+}
+
+// The driver vector of a fragment (WDEF-021's channels, REND-080): the slope from the morph-blended normal (never the detail's), the height above the water
+// level, the liquid depth on a node the water plan marks, the climate, the drivers, the channels and the break-up.
+fn material_drivers(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> array<f32, 11> {
+    let n = normalize(tile_normal(in));
+    let h = in.height - g.extra.x;
+    let wet = (tile_refs[in.node_index].w & 0x80000000u) != 0u;
+    let liquid = select(0.0, max(-h, 0.0), wet);
+    return array<f32, 11>(dot(n, up), h, liquid, climate.x, climate.y, drv.x, drv.y, drv.z, chn.x, chn.y, material_breakup(in.node_index, in.local, up));
+}
+
+// The weights' mean of the materials' appearance (LOOK-015), the dominant material (the largest weight, the lower slot on a tie: the table's materials are by
+// id) and the three largest weights in the order of their size.
+struct MaterialShade {
+    albedo: vec3<f32>,
+    rough: f32,
+    dominant: u32,
+    top: vec3<f32>,
+};
+fn material_shade(v: array<f32, 11>, rule: u32) -> MaterialShade {
+    var w = material_weights_of(v, rule);
+    var out: MaterialShade;
+    out.albedo = vec3<f32>(0.0);
+    out.rough = 0.0;
+    out.dominant = 0u;
+    out.top = vec3<f32>(0.0);
+    var best = -1.0;
+    for (var m = 0u; m < mtab.head.y; m = m + 1u) {
+        let a = mtab.appearance[m];
+        out.albedo = out.albedo + w[m] * a.xyz;
+        out.rough = out.rough + w[m] * a.w;
+        if (w[m] > best) {
+            best = w[m];
+            out.dominant = m;
+        }
+        if (w[m] > out.top.x) {
+            out.top = vec3<f32>(w[m], out.top.x, out.top.y);
+        } else if (w[m] > out.top.y) {
+            out.top = vec3<f32>(out.top.x, w[m], out.top.y);
+        } else if (w[m] > out.top.z) {
+            out.top.z = w[m];
+        }
+    }
+    return out;
+}
+
+// The lit ground with the function on (REND-080): the albedo multiplier `dm` becomes the detail's `mul` times the materials' albedo over the climate albedo the
+// lighting carries, and the roughness the materials'. Off (the table's flag, or a view other than the lit and the albedo view) both come back unchanged, so the
+// frame is bit for bit what it was.
+struct MaterialLit {
+    mul: vec3<f32>,
+    rough: f32,
+};
+fn material_lit(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>, gd: GroundDetail, dm: vec3<f32>, ramp_min: f32) -> MaterialLit {
+    if (mtab.flags.x == 0u || g.mode.x > 1u) {
+        return MaterialLit(dm, gd.rough);
+    }
+    let ms = material_shade(material_drivers(in, up, climate, drv, chn), tile_refs[in.node_index].w & 0x7fffffffu);
+    let cs = clamp(dot(normalize(gd.normal), up), 0.0, 1.0);
+    let base = max(albedo_of(g.albedo, climate.x, climate.y, cs, in.height - g.extra.x, ramp_min), vec3<f32>(0.01));
+    return MaterialLit(gd.mul * ms.albedo / base, ms.rough);
+}
+
+// The two views of the function (REND-080), drawn whether or not the lit plan turns it on: 14 the dominant material's albedo, 15 the three largest weights as
+// red, green and blue.
+fn material_view_colour(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> vec3<f32> {
+    let ms = material_shade(material_drivers(in, up, climate, drv, chn), tile_refs[in.node_index].w & 0x7fffffffu);
+    if (g.mode.x == 14u) {
+        return mtab.appearance[ms.dominant].xyz;
+    }
+    return ms.top;
+}
 "#;

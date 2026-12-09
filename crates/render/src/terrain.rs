@@ -865,9 +865,13 @@ fn fs_lit_view(in: VsOut) -> LitOut {
     let drv = tile_drivers(in, cells);
     let chn = tile_channels(in, cells);
     // REND-068: the lit paths shade with the cell's bilinear texel normal, so the triangulation does not show
-    let gd = ground_detail(in.node_index, in.local, tile_normal(in), up, climate.x, climate.y, in.height - g.extra.x, drv, chn);
+    var gd = ground_detail(in.node_index, in.local, tile_normal(in), up, climate.x, climate.y, in.height - g.extra.x, drv, chn);
+    let ramp = shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local));
+    // The surface material function (REND-080): off, the multiplier and the roughness come back as they were.
+    let ml = material_lit(in, up, climate, drv, chn, gd, detail_mul(gd, g.mode.x, g.albedo, climate.x, climate.y, clamp(dot(normalize(gd.normal), up), 0.0, 1.0), in.height - g.extra.x, ramp), ramp);
+    gd.rough = ml.rough;
     // The direct sun term is unshadowed here: the shadow of the march applies to `sun-direct` in the shadow-apply pass (REND-051).
-    var rgb = shade_lit(g.mode.x, g.albedo, gd.normal, up, climate.x, climate.y, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)), sun, g.range.z) * detail_mul(gd, g.mode.x, g.albedo, climate.x, climate.y, clamp(dot(normalize(gd.normal), up), 0.0, 1.0), in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)));
+    var rgb = shade_lit(g.mode.x, g.albedo, gd.normal, up, climate.x, climate.y, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)), sun, g.range.z) * ml.mul;
     // The sum is clamped like the rest of the lit radiance: the scene target is f16.
     rgb = min(rgb + vec3<f32>(ground_gloss(in.node_index, in.local, gd, sun) * g.range.z), vec3<f32>(60000.0));
     rgb = river_tint(rgb, wet);
@@ -881,8 +885,13 @@ fn fs_lit_view(in: VsOut) -> LitOut {
         rgb = clamp(driver_colour(g.mode.x, drv, chn) * 0.31830988618 * g.range.z, vec3<f32>(0.0), vec3<f32>(60000.0));
         sunlit = false;
     }
-    if (g.mode.x >= 11u) {
+    if (g.mode.x >= 11u && g.mode.x < 14u) {
         rgb = clamp(endpoint_colour(g.mode.x, gd.w, gd.w2, gd.normal, gd.foot) * 0.31830988618 * g.range.z, vec3<f32>(0.0), vec3<f32>(60000.0));
+        sunlit = false;
+    }
+    // The surface material views (REND-080): the dominant material and the three largest weights.
+    if (g.mode.x >= 14u) {
+        rgb = clamp(material_view_colour(in, up, climate, drv, chn) * 0.31830988618 * g.range.z, vec3<f32>(0.0), vec3<f32>(60000.0));
         sunlit = false;
     }
     if (g.extra.y > 3.5) {
