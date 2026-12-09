@@ -1,7 +1,7 @@
-//! `cargo xtask fetch-assets` (BUILD-XXX, ADR 0139): fetch the asset sets pinned in `docs/tools/library/pins.txt` into the local library
+//! `cargo xtask fetch-assets` (BUILD-090, ADR 0139): fetch the asset sets pinned in `docs/tools/library/pins.txt` into the local library
 //! `SeriousPlanetData/library/assets/<source>/<set>/`, every file of the set's archive and a manifest of each file's URL, sha256 and size, the
-//! licence and the fetch date. An archive whose hash differs from its pin stops the fetch. std only (xtask's rule): the sha256, the CRC-32, the
-//! inflate and the zip reader are this module's own, each with known-answer tests.
+//! licence and the fetch date. An archive whose hash differs from its pin stops the fetch. The sha256, the CRC-32 and the zip reader are this
+//! module's own, each with known-answer tests; the inflate is flate2's (lead, 2026-12-09).
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -334,223 +334,28 @@ pub fn crc32(data: &[u8]) -> u32 {
     c ^ 0xFFFF_FFFF
 }
 
-// ---------------------------------------------------------------- inflate (RFC 1951), after zlib's puff.c
+// ---------------------------------------------------------------- inflate (RFC 1951) through flate2 (lead, 2026-12-09: no hand-written inflate)
 
-struct Bits<'a> {
-    data: &'a [u8],
-    pos: usize,
-    buf: u32,
-    cnt: u32,
-}
-
-impl Bits<'_> {
-    fn bits(&mut self, need: u32) -> Res<u32> {
-        let mut val = self.buf;
-        while self.cnt < need {
-            let b = *self.data.get(self.pos).ok_or("the deflate stream ends early")?;
-            self.pos += 1;
-            val |= u32::from(b) << self.cnt;
-            self.cnt += 8;
-        }
-        self.buf = if need >= 32 { 0 } else { val >> need };
-        self.cnt -= need;
-        Ok(if need >= 32 { val } else { val & ((1u32 << need) - 1) })
-    }
-}
-
-struct Huffman {
-    count: [u16; 16],
-    symbol: Vec<u16>,
-}
-
-impl Huffman {
-    /// The canonical code of `lengths`; an over-subscribed set is an error, an incomplete one is allowed (RFC 1951 permits one for a single distance code).
-    fn new(lengths: &[u8]) -> Res<(Huffman, i32)> {
-        let mut count = [0u16; 16];
-        for &l in lengths {
-            count[l as usize] += 1;
-        }
-        let mut left: i32 = 1;
-        for &c in count.iter().skip(1) {
-            left <<= 1;
-            left -= i32::from(c);
-            if left < 0 {
-                return Err("an over-subscribed Huffman code".into());
-            }
-        }
-        let mut offs = [0u16; 16];
-        for len in 1..15 {
-            offs[len + 1] = offs[len] + count[len];
-        }
-        let mut symbol = vec![0u16; lengths.len()];
-        for (sym, &l) in lengths.iter().enumerate() {
-            if l != 0 {
-                symbol[offs[l as usize] as usize] = sym as u16;
-                offs[l as usize] += 1;
-            }
-        }
-        Ok((Huffman { count, symbol }, left))
-    }
-
-    fn decode(&self, s: &mut Bits) -> Res<u16> {
-        let (mut code, mut first, mut index): (i32, i32, i32) = (0, 0, 0);
-        for len in 1..16 {
-            code |= s.bits(1)? as i32;
-            let count = i32::from(self.count[len]);
-            if code - count < first {
-                return self
-                    .symbol
-                    .get((index + (code - first)) as usize)
-                    .copied()
-                    .ok_or_else(|| "a Huffman code out of range".to_string());
-            }
-            index += count;
-            first += count;
-            first <<= 1;
-            code <<= 1;
-        }
-        Err("a Huffman code longer than 15 bits".into())
-    }
-}
-
-const LBASE: [u16; 29] =
-    [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
-const LEXT: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
-const DBASE: [u16; 30] = [
-    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385,
-    24577,
-];
-const DEXT: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
-
-fn codes(s: &mut Bits, out: &mut Vec<u8>, lencode: &Huffman, distcode: &Huffman, limit: usize) -> Res {
+/// Inflate a raw deflate stream (no zlib or gzip header), at most `limit` bytes of output; a stream that does not reach its end is an error.
+pub fn inflate(data: &[u8], limit: usize) -> Res<Vec<u8>> {
+    use flate2::{Decompress, FlushDecompress, Status};
+    let mut d = Decompress::new(false);
+    let mut out: Vec<u8> = Vec::new();
     loop {
-        let sym = lencode.decode(s)?;
-        if sym < 256 {
-            out.push(sym as u8);
-        } else if sym == 256 {
-            return Ok(());
-        } else {
-            let i = (sym - 257) as usize;
-            if i >= 29 {
-                return Err("an invalid length symbol".into());
-            }
-            let len = LBASE[i] as usize + s.bits(u32::from(LEXT[i]))? as usize;
-            let d = distcode.decode(s)? as usize;
-            if d >= 30 {
-                return Err("an invalid distance symbol".into());
-            }
-            let dist = DBASE[d] as usize + s.bits(u32::from(DEXT[d]))? as usize;
-            if dist > out.len() {
-                return Err("a distance before the start of the output".into());
-            }
-            for _ in 0..len {
-                out.push(out[out.len() - dist]);
-            }
+        if out.capacity() - out.len() < 4096 {
+            out.reserve(64 * 1024);
         }
+        let (in_before, out_before) = (d.total_in(), out.len());
+        let rest = &data[d.total_in() as usize..];
+        let status =
+            d.decompress_vec(rest, &mut out, FlushDecompress::Finish).map_err(|e| format!("the deflate stream is corrupt: {e}"))?;
         if out.len() > limit {
             return Err(format!("the stream inflates to more than {limit} bytes"));
         }
-    }
-}
-
-/// Inflate a raw deflate stream (no zlib or gzip header), at most `limit` bytes of output.
-pub fn inflate(data: &[u8], limit: usize) -> Res<Vec<u8>> {
-    let mut s = Bits { data, pos: 0, buf: 0, cnt: 0 };
-    let mut out = Vec::new();
-    loop {
-        let last = s.bits(1)?;
-        match s.bits(2)? {
-            0 => {
-                s.buf = 0;
-                s.cnt = 0;
-                let b = |i: usize| s.data.get(i).copied().ok_or_else(|| "a stored block ends early".to_string());
-                let len = usize::from(b(s.pos)?) | usize::from(b(s.pos + 1)?) << 8;
-                let nlen = usize::from(b(s.pos + 2)?) | usize::from(b(s.pos + 3)?) << 8;
-                if len != (!nlen & 0xFFFF) {
-                    return Err("a stored block's length does not match its complement".into());
-                }
-                let start = s.pos + 4;
-                let block = s.data.get(start..start + len).ok_or("a stored block ends early")?;
-                out.extend_from_slice(block);
-                s.pos = start + len;
-                if out.len() > limit {
-                    return Err(format!("the stream inflates to more than {limit} bytes"));
-                }
-            }
-            1 => {
-                let mut lengths = [0u8; 288];
-                for (i, l) in lengths.iter_mut().enumerate() {
-                    *l = match i {
-                        0..=143 => 8,
-                        144..=255 => 9,
-                        256..=279 => 7,
-                        _ => 8,
-                    };
-                }
-                let (lencode, _) = Huffman::new(&lengths)?;
-                let (distcode, _) = Huffman::new(&[5u8; 30])?;
-                codes(&mut s, &mut out, &lencode, &distcode, limit)?;
-            }
-            2 => {
-                let nlen = s.bits(5)? as usize + 257;
-                let ndist = s.bits(5)? as usize + 1;
-                let ncode = s.bits(4)? as usize + 4;
-                if nlen > 286 || ndist > 30 {
-                    return Err("a dynamic block with too many codes".into());
-                }
-                const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
-                let mut cl = [0u8; 19];
-                for &o in ORDER.iter().take(ncode) {
-                    cl[o] = s.bits(3)? as u8;
-                }
-                let (clcode, left) = Huffman::new(&cl)?;
-                if left != 0 {
-                    return Err("an incomplete code-length code".into());
-                }
-                let mut lengths = vec![0u8; nlen + ndist];
-                let mut i = 0;
-                while i < nlen + ndist {
-                    let sym = clcode.decode(&mut s)?;
-                    if sym < 16 {
-                        lengths[i] = sym as u8;
-                        i += 1;
-                    } else {
-                        let (val, rep) = match sym {
-                            16 => {
-                                if i == 0 {
-                                    return Err("a repeat with no length before it".into());
-                                }
-                                (lengths[i - 1], 3 + s.bits(2)? as usize)
-                            }
-                            17 => (0, 3 + s.bits(3)? as usize),
-                            _ => (0, 11 + s.bits(7)? as usize),
-                        };
-                        if i + rep > nlen + ndist {
-                            return Err("a repeat past the end of the lengths".into());
-                        }
-                        for l in lengths.iter_mut().skip(i).take(rep) {
-                            *l = val;
-                        }
-                        i += rep;
-                    }
-                }
-                if lengths[256] == 0 {
-                    return Err("a dynamic block with no end-of-block code".into());
-                }
-                let (lencode, left) = Huffman::new(&lengths[..nlen])?;
-                if left > 0 && nlen - lengths[..nlen].iter().filter(|&&l| l == 0).count() != 1 {
-                    return Err("an incomplete literal/length code".into());
-                }
-                let (distcode, left) = Huffman::new(&lengths[nlen..])?;
-                if left > 0 && ndist - lengths[nlen..].iter().filter(|&&l| l == 0).count() != 1 {
-                    return Err("an incomplete distance code".into());
-                }
-                codes(&mut s, &mut out, &lencode, &distcode, limit)?;
-            }
-            _ => return Err("a block of the reserved type 3".into()),
-        }
-        if last == 1 {
-            return Ok(out);
+        match status {
+            Status::StreamEnd => return Ok(out),
+            _ if d.total_in() == in_before && out.len() == out_before => return Err("the deflate stream ends early".into()),
+            _ => {}
         }
     }
 }
@@ -648,7 +453,7 @@ mod tests {
         (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
     }
 
-    // spec: BUILD-XXX (the codecs: FIPS 180-4 vectors)
+    // spec: BUILD-090, TEST-228 (the codecs: FIPS 180-4 vectors)
     #[test]
     fn sha256_gives_the_fips_answers() {
         assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
@@ -660,7 +465,7 @@ mod tests {
         assert_eq!(sha256_hex(&vec![b'a'; 1_000_000]), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
     }
 
-    // spec: BUILD-XXX (the codecs)
+    // spec: BUILD-090, TEST-228 (the codecs)
     #[test]
     fn crc32_gives_the_check_value() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
@@ -673,7 +478,7 @@ mod tests {
     const FIXED: &str = "4b4c4a4e44450a19a93939f9c82400";
     const DYNAMIC: &str = "85965d6ec3400884df7b0a5fcd4aadc8aa13ab767fd4db570136fbcd42d5173bbb0bec300c38b7fd98d7fb329d976359a68f79fb3ca763bfbc4dd7633ecfe96bdeb6e52716b7b0bdacc7fbe7e2666170def76ffa79207ffa8e5948505c161161c93be277bce0d66f6d302c8b735fb730f30dc922c29891b8c971b37adcd0f22e2829603aa8f5f5ba68a22d8a1f35475bb423c364fe9148e7ac40adbebeb27361b3a0dc83dfa4f2eefe57fd23627319df928c2c88c1b071db6b08c4c861e0ec61397065b0255537e8ca703a3b9314257164069a2e7a80bcaf0883d95e3b8606862e59610bc2759a2c897cf3c0f85017513ba559c8313f49e2d864e8cc281292ace6022a2c29fe3b50f20ca0688d9cc14d3b808a0b41a4a7456181140e842aa03b1d4335b2158502f5977ecf1522eb4b2c386620ebbeaec783c9e0d970e0814195cab1cdd320a71e3828b1af422dfa98f54226a45f3b8da6146bd170ded7bd9574cc70ab1ec72cab7c2a3a9b32260977e8768c767e780aee794ee95b98f22322c602a55a50a60513a04b58e48592b4e02ae5cbc64cadd439c97ccad8e2589132290bba4274c6aae2b377528db21cb30c8b36497f80d2e451ade18363315f7e01";
 
-    // spec: BUILD-XXX (the codecs: stored, fixed and dynamic blocks of a reference compressor)
+    // spec: BUILD-090, TEST-228 (the codecs: stored, fixed and dynamic blocks of a reference compressor)
     #[test]
     fn inflate_reads_the_three_block_types_of_a_reference_compressor() {
         assert_eq!(inflate(&hex(STORED), 1 << 20).unwrap(), b"hello stored deflate block");
@@ -686,7 +491,7 @@ mod tests {
         assert_eq!(sha256_hex(&out), "fe8063382863185fe336c40c30d83d0c99a84598310b3bc9dc2d46516e7e100c");
     }
 
-    // spec: BUILD-XXX (a truncated or corrupt stream is an error, never a panic)
+    // spec: BUILD-090, TEST-228 (a truncated or corrupt stream is an error, never a panic)
     #[test]
     fn inflate_refuses_truncated_and_corrupt_streams_without_panicking() {
         let d = hex(DYNAMIC);
@@ -780,7 +585,7 @@ mod tests {
         }
     }
 
-    // spec: BUILD-XXX (the zip reader)
+    // spec: BUILD-090, TEST-228 (the zip reader)
     #[test]
     fn unzip_reads_stored_and_deflated_members_and_checks_them() {
         let m = unzip(&good_zip()).unwrap();
@@ -800,7 +605,7 @@ mod tests {
         assert!(unzip(b"not a zip at all").is_err());
     }
 
-    // spec: BUILD-XXX (A pinned fetch from a mirror)
+    // spec: BUILD-090, TEST-228 (A pinned fetch from a mirror)
     #[test]
     fn a_pinned_fetch_from_a_mirror_writes_the_set_and_its_manifest_and_a_second_run_leaves_it() {
         let (mirror, lib) = (temp("mirror"), temp("lib"));
@@ -826,7 +631,7 @@ mod tests {
         assert_eq!(fetch(&pins, &lib, &src, &[], false).unwrap()[0].1, Outcome::Present);
     }
 
-    // spec: BUILD-XXX (A hash that differs)
+    // spec: BUILD-090, TEST-228 (A hash that differs)
     #[test]
     fn a_hash_that_differs_stops_the_fetch_and_writes_nothing() {
         let (mirror, lib) = (temp("mirror2"), temp("lib2"));
@@ -855,7 +660,7 @@ mod tests {
         assert!(e.contains("Set1.png differs"), "{e}");
     }
 
-    // spec: BUILD-XXX (A hostile or broken archive)
+    // spec: BUILD-090, TEST-228 (A hostile or broken archive)
     #[test]
     fn a_hostile_archive_writes_nothing_of_the_set() {
         let (mirror, lib) = (temp("mirror3"), temp("lib3"));
@@ -870,7 +675,7 @@ mod tests {
         );
     }
 
-    // spec: BUILD-XXX (--dry-run, --set and the pins file)
+    // spec: BUILD-090, TEST-228 (--dry-run, --set and the pins file)
     #[test]
     fn dry_run_writes_nothing_and_the_pins_file_is_checked() {
         let lib = temp("lib4");
@@ -894,7 +699,7 @@ mod tests {
         assert_eq!(civil_date(20_796), "2026-12-09");
     }
 
-    // spec: BUILD-XXX (the committed pins: SPIKE-32's five sets)
+    // spec: BUILD-090, TEST-228 (the committed pins: SPIKE-32's five sets)
     #[test]
     fn the_committed_pins_are_spike_32s_five_sets() {
         let root = crate::util::repo_root();

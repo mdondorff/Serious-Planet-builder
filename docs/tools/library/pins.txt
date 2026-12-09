@@ -1,4 +1,4 @@
-# Pinned asset sets of the local library (ADR 0139, BUILD-XXX). One line per set: source set url sha256 licence.
+# Pinned asset sets of the local library (ADR 0139, BUILD-090). One line per set: source set url sha256 licence.
 # The hashes are of the archive as downloaded (SPIKE-32 section 4, spikes/realism/results/raw-asset-sha256.txt). Re-pinning is the owner's (ADR 0139 point 3).
 ambientcg Rock030 https://ambientcg.com/get?file=Rock030_1K-PNG.zip d3e0dc55fc46b093631f4d0009c934003c601e69df9aa4ba41a43db3807056ee CC0 1.0
 ambientcg Gravel026 https://ambientcg.com/get?file=Gravel026_1K-PNG.zip 78849426f9e5b4da0c93ea21c464c8af5996d2be2fe562df945f35f0241dd264 CC0 1.0

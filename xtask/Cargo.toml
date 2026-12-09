@@ -7,6 +7,8 @@ publish.workspace = true
 rust-version.workspace = true
 
 # std only on purpose: xtask must build in a second and never drag a graphics crate in. planet-perf is GPU-free and std only: the
-# orchestration of `perf stream all` (one child per scene) is a pure function there, tested on fakes.
+# orchestration of `perf stream all` (one child per scene) is a pure function there, tested on fakes. flate2 (already in the lock, pure Rust)
+# inflates the library's archives for `fetch-assets` (BUILD-090; lead, 2026-12-09: no hand-written inflate).
 [dependencies]
 planet-perf.workspace = true
+flate2 = "1.1.10"

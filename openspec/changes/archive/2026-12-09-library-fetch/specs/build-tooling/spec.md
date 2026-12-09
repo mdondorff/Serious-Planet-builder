@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
-### Requirement: BUILD-XXX The library fetch command fetches pinned asset sets with every map and a manifest
+### Requirement: BUILD-090 The library fetch command fetches pinned asset sets with every map and a manifest
 `cargo xtask fetch-assets [--from DIR] [--dest DIR] [--pins FILE] [--set NAME]... [--dry-run]` SHALL fetch every set pinned in `docs/tools/library/pins.txt` into `<library>/assets/<source>/<set>/` (ADR 0139), with every file of the set's archive and a `manifest.txt` that names each file's archive URL, sha256 and size, the set's licence and the fetch date. An archive whose sha256 differs from its pin SHALL stop the command before anything of that set is written, and no further set SHALL be fetched.
 
 Verify: A
 Status: active
-Source: ADR 0139 (owner, 2026-12-09), ADR 0121, S-GroundTex-3 D3 and E5 (lead's order, 2026-12-09), SPIKE-32 section 4
+Source: ADR 0139 (owner, 2026-12-09), ADR 0121, S-GroundTex-3 D3 and side track S3 (lead's order #228 and the answer to spikes DEC-6, 2026-12-09), SPIKE-32 section 4, TEST-228
 Detail:
 - the pins file: one line per set, `<source> <set> <url> <sha256> <licence>` separated by spaces (the licence the rest of the line), `#` comments and blank lines ignored; a malformed line, a hash that is not 64 lowercase hex digits or a set named twice is an error naming the line; the first pins are SPIKE-32's five ambientCG CC0 sets at 1K (`<id>_1K-PNG.zip`, every map the source offers at that size) with the hashes SPIKE-32 recorded on its download; re-pinning (a changed hash) is the owner's (ADR 0139 point 3);
 - `<library>` is `--dest DIR`, else `library/` in the data root `SeriousPlanetData` of the nearest ancestor of the repository (ADR 0121); without a data root and without `--dest` the command refuses, naming both;
@@ -14,7 +14,7 @@ Detail:
 - a set is written into `<set>.partial/` and renamed to `<set>/` when every file and the manifest are written; a set folder that exists with a manifest whose files all match their sha256 and size is left as it is (no download); a set folder whose manifest is missing, or whose file differs from it, is an error naming the set and the file (the command never overwrites or deletes a set; the owner removes it);
 - `manifest.txt` holds the lines `source`, `set`, `url`, `archive_sha256`, `licence`, `fetched` (UTC date `YYYY-MM-DD`) and then one `file <sha256> <bytes> <name>` line per member in the archive's order; the file's URL is the archive URL with the member's name;
 - `--pins FILE` reads another pins file (a fixture; the library's pins stay `docs/tools/library/pins.txt`); `--set NAME` (repeatable) fetches only the named sets; `--dry-run` prints per set what it would do (present, fetch, refuse) and writes nothing;
-- std only (xtask's rule, `xtask/Cargo.toml`): the sha256 (FIPS 180-4), the CRC-32 (IEEE) and the inflate (RFC 1951: stored, fixed and dynamic Huffman blocks) are xtask's own, with known-answer tests;
+- the sha256 (FIPS 180-4) and the CRC-32 (IEEE) are xtask's own (std); the inflate (RFC 1951) is `flate2` (already in the lock, pure Rust; lead, 2026-12-09); a stream that does not reach its end, or inflates past the member's size, is an error;
 - not in this requirement: loading, validating or using the maps (E5's loader: licence, unit normals); other sources and resolutions (a pins line each, the owner's).
 
 #### Scenario: A pinned fetch from a mirror
