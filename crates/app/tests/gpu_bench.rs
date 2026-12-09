@@ -196,24 +196,28 @@ view = "material"
     );
 }
 
-/// The seam statistic of SPIKE-157 (`seam_levels.py`) in Rust: over every row and column triple of pixels `p, a, b, q` along a line, the jump `max |a - b|` over the channels minus the mean of the two same-side jumps `|a - p|`
-/// and `|q - b|`; a boundary pair has the level of `a` different from `b`'s with `p` on `a`'s level and `q` on `b`'s, an interior pair has the same level on all four. Pixels the mask does not colour as a level (sky,
-/// the pose label) are left out. Each pair is kept with its axis (0 down a column, 1 along a row) and the image row of its first pixel, so that a boundary pair can be compared with the interior pairs at the same distance from the eye
-/// (the far ground's pixels see relief finer than a pixel and their pairs jump more than the near ground's).
-struct Seams {
-    /// `(level pair, axis, row, jump)` of the boundary pairs.
-    boundary: Vec<((i32, i32), usize, usize, f64)>,
-    /// `interior[axis][row]` holds the jumps of the interior pairs of that axis at that row.
-    interior: [Vec<Vec<f64>>; 2],
-}
-
-fn seam_statistic(lit: &[Vec<u8>], mask: &[Vec<u8>], w: usize, h: usize) -> Seams {
+/// The seam statistic of SPIKE-157 (`seam_levels.py`) in Rust: over every row and column triple of pixels `p, a, b, q` along a line, the jump `max |a - b|` over the channels minus the mean of the two same-side jumps `|a - p|` and
+/// `|q - b|`. A boundary pair has the level of `a` different from `b`'s; a tile-edge pair the same level and a different tile; both with `p` in `a`'s tile and `q` in `b`'s (the tile mask colours a tile by its level and the parity of its
+/// coordinates, so a neighbour is told from a tile of the same level beside it). Pixels the masks do not colour as a tile (sky, the pose label) are left out. Returns the jumps of the boundary pairs by level pair and of the tile-edge pairs by level.
+fn seam_statistic(
+    lit: &[Vec<u8>],
+    levels: &[Vec<u8>],
+    tiles: &[Vec<u8>],
+    w: usize,
+    h: usize,
+) -> (std::collections::BTreeMap<(i32, i32), Vec<f64>>, std::collections::BTreeMap<i32, Vec<f64>>) {
     use planet_frame::terrain::level_color;
+    // the level mask colours a node by its level, the tile mask by the level plus 30 times the parity of its tile
     let table: std::collections::BTreeMap<[u8; 3], i32> =
         (0..26u8).map(|l| (level_color(l)[..3].try_into().unwrap(), i32::from(l))).collect();
-    let level: Vec<i32> = mask.iter().map(|px| table.get(&px[..3]).copied().unwrap_or(-1)).collect();
+    let tile_table: std::collections::BTreeMap<[u8; 3], i32> = (0..26u8)
+        .flat_map(|l| (0..4u8).map(move |p| (l, p)))
+        .map(|(l, p)| (level_color(l + 30 * p)[..3].try_into().unwrap(), i32::from(l) + 30 * i32::from(p)))
+        .collect();
+    let level: Vec<i32> = levels.iter().map(|px| table.get(&px[..3]).copied().unwrap_or(-1)).collect();
+    let tile: Vec<i32> = tiles.iter().map(|px| tile_table.get(&px[..3]).copied().unwrap_or(-1)).collect();
     let jump = |i: usize, j: usize| (0..3).map(|k| (f64::from(lit[i][k]) - f64::from(lit[j][k])).abs()).fold(0.0, f64::max);
-    let mut seams = Seams { boundary: Vec::new(), interior: [vec![Vec::new(); h], vec![Vec::new(); h]] };
+    let (mut boundary, mut edges) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
     for axis in 0..2usize {
         // axis 0: the pairs run down a column (the step is one row, `w` entries), axis 1: along a row
         let (lines, len, line_stride, step) = if axis == 0 { (w, h, 1usize, w) } else { (h, w, w, 1usize) };
@@ -221,30 +225,28 @@ fn seam_statistic(lit: &[Vec<u8>], mask: &[Vec<u8>], w: usize, h: usize) -> Seam
             for t in 1..len.saturating_sub(2) {
                 let at = |s: usize| line * line_stride + s * step;
                 let (p, a, b, q) = (at(t - 1), at(t), at(t + 1), at(t + 2));
-                let (lp, la, lb, lq) = (level[p], level[a], level[b], level[q]);
-                if la < 0 || lb < 0 || lp != la || lq != lb {
+                let (la, lb) = (level[a], level[b]);
+                if la < 0 || lb < 0 || tile[p] != tile[a] || tile[q] != tile[b] || tile[a] < 0 || tile[b] < 0 {
                     continue;
                 }
                 let seam = jump(a, b) - 0.5 * (jump(a, p) + jump(q, b));
-                let row = if axis == 0 { t } else { line };
                 if la != lb {
-                    seams.boundary.push(((la.min(lb), la.max(lb)), axis, row, seam));
-                } else {
-                    seams.interior[axis][row].push(seam);
+                    boundary.entry((la.min(lb), la.max(lb))).or_insert_with(Vec::new).push(seam);
+                } else if tile[a] != tile[b] {
+                    edges.entry(la).or_insert_with(Vec::new).push(seam);
                 }
             }
         }
     }
-    seams
+    (boundary, edges)
 }
 
 // spec: REND-078, TEST-219
 #[test]
-fn the_boundary_pixel_pairs_of_the_rough_pose_are_no_worse_than_the_interior_ones_at_the_same_rows_at_the_finest_pair_and_the_coarser_pairs_are_quarantined(
-) {
-    // REND-078, bound C: the boundary pixel pairs over 2/255 are at most 1 point more than the interior pairs of the same axis at the same distance from the eye (the rows within 8 of their own: the far ground jumps more than the near
-    // ground; the first control, the interior pairs of the whole picture, was unfit). It holds at the pair 14-15 and is asserted there. The pairs 11-12, 12-13 and 13-14 miss it (960 x 540: +7.5, +5.4 and +1.3 points; without the blend
-    // +10.4, +8.0 and +7.9): a quarantined case, tracked in docs/status.md (CON-31); they must have 30 pairs or more and their shares are printed. Without the blend the pair 14-15 is +11.5 and the test fails.
+fn the_boundary_pixel_pairs_of_the_rough_pose_are_no_worse_than_the_pairs_across_the_tile_edges_of_the_coarser_level() {
+    // REND-078, bound C: the boundary pixel pairs over 2/255 are at most 1 point more than the pairs across a tile edge of one level, the coarser level of the pair. A tile edge is a texel line of two texel fields, as a level boundary
+    // is, and the pixels of a pair across it jump more than the pairs inside a tile (the control tried first: 7 to 25 points more at the levels 11 to 13 where the level is the same on both sides); the interior pairs of the picture are no
+    // control. At 960 x 540 the baseline (the own normals only) shows 32.0, 24.9 and 17.6 % of the boundary pairs over 2/255 at the pairs 11-12, 12-13 and 13-14, against 25 to 30, 13 to 17 and 7 % with the blend.
     const POSES_ROUGH: &str = r#"
 level_mask = true
 
@@ -263,69 +265,48 @@ view = "lighting"
     std::fs::write(&file, POSES_ROUGH).unwrap();
     call(&dir, &file, &["--size", "960x540"]).expect("the bench draws the rough pose");
     let (w, h) = (960usize, 540usize);
-    let seams = seam_statistic(&pixels(&dir.join("rough-mid.png")), &pixels(&dir.join("rough-mid-levels.png")), w, h);
+    let (boundary, edges) = seam_statistic(
+        &pixels(&dir.join("rough-mid.png")),
+        &pixels(&dir.join("rough-mid-levels.png")),
+        &pixels(&dir.join("rough-mid-tiles.png")),
+        w,
+        h,
+    );
     let over = |v: &[f64]| v.iter().filter(|s| **s > 2.0).count() as f64 / v.len().max(1) as f64;
-    /// `(axis, row, jump)` of the boundary pairs of one level pair.
-    type PairJumps = Vec<(usize, usize, f64)>;
-    let mut pairs: std::collections::BTreeMap<(i32, i32), PairJumps> = std::collections::BTreeMap::new();
-    for (pair, axis, row, jump) in &seams.boundary {
-        pairs.entry(*pair).or_default().push((*axis, *row, *jump));
-    }
-    let mut judged = 0;
-    let mut fine_judged = 0;
-    for (pair, v) in &pairs {
-        if v.len() < 30 {
-            continue;
-        }
-        judged += 1;
-        let share = v.iter().filter(|(_, _, s)| *s > 2.0).count() as f64 / v.len() as f64;
-        // the control of each boundary pair: the interior pairs of its axis within 8 rows, their share over 2/255, averaged over the boundary pairs
-        let mut control = Vec::new();
-        for (axis, row, _) in v {
-            let near: Vec<f64> =
-                (row.saturating_sub(8)..(*row + 9).min(h)).flat_map(|r| seams.interior[*axis][r].iter().copied()).collect();
-            if near.len() >= 20 {
-                control.push(over(&near));
-            }
-        }
+    // the pairs 11-12 to 14-15 must have been judged, so that the test cannot pass by finding no boundary
+    for need in [(11, 12), (12, 13), (13, 14), (14, 15)] {
+        let (n_b, n_e) = (boundary.get(&need).map_or(0, Vec::len), edges.get(&need.0).map_or(0, Vec::len));
         assert!(
-            control.len() * 2 >= v.len(),
-            "levels {}-{}: most boundary pairs have no interior pairs to be compared with",
-            pair.0,
-            pair.1
-        );
-        let floor = control.iter().sum::<f64>() / control.len() as f64;
-        let (bar, kind) = if pair.1 >= 15 { (0.01, "asserted") } else { (f64::INFINITY, "quarantined") };
-        fine_judged += usize::from(pair.1 >= 15);
-        eprintln!(
-            "levels {}-{} ({kind}): {} boundary pairs, {:.1} % over 2/255, the interior at the same rows {:.1} % (bar +{:.0} point)",
-            pair.0,
-            pair.1,
-            v.len(),
-            100.0 * share,
-            100.0 * floor,
-            100.0 * bar
-        );
-        assert!(
-            share <= floor + bar,
-            "levels {}-{}: {:.1} % of {} boundary pairs over 2/255, the interior's {:.1} % at the same rows plus {:.0} point is the bound",
-            pair.0,
-            pair.1,
-            100.0 * share,
-            v.len(),
-            100.0 * floor,
-            100.0 * bar
-        );
-    }
-    // the pairs 11-12, 12-13 and 13-14 must have been judged, so that the test cannot pass by finding no boundary
-    for need in [(11, 12), (12, 13), (13, 14)] {
-        assert!(
-            pairs.get(&need).is_some_and(|v| v.len() >= 30),
-            "the rough pose has fewer than 30 boundary pairs at levels {}-{}: {:?}",
+            n_b >= 30 && n_e >= 30,
+            "the rough pose has {n_b} boundary pairs at levels {}-{} and {n_e} tile-edge pairs at level {}: {:?}",
             need.0,
             need.1,
-            pairs.iter().map(|(k, v)| (k, v.len())).collect::<Vec<_>>()
+            need.0,
+            (boundary.keys().collect::<Vec<_>>(), edges.keys().collect::<Vec<_>>())
         );
     }
-    assert!(judged >= 3 && fine_judged >= 1);
+    for (pair, v) in &boundary {
+        let Some(control) = edges.get(&pair.0).filter(|e| e.len() >= 30 && v.len() >= 30) else { continue };
+        let (share, floor) = (over(v), over(control));
+        eprintln!(
+            "levels {}-{}: {} boundary pairs, {:.1} % over 2/255; {} pairs across the tile edges of level {}: {:.1} % (bar +1 point)",
+            pair.0,
+            pair.1,
+            v.len(),
+            100.0 * share,
+            control.len(),
+            pair.0,
+            100.0 * floor
+        );
+        assert!(
+            share <= floor + 0.01,
+            "levels {}-{}: {:.1} % of {} boundary pairs over 2/255, the {:.1} % of the pairs across the tile edges of level {} plus 1 point is the bound",
+            pair.0,
+            pair.1,
+            100.0 * share,
+            v.len(),
+            100.0 * floor,
+            pair.0
+        );
+    }
 }

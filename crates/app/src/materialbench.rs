@@ -516,6 +516,17 @@ fn bench(
             r.read_color(ctx)
                 .write_png(&dir.join(format!("{}-levels.png", pose.name)))
                 .map_err(|e| format!("writing the level mask of {}: {e}", pose.name))?;
+            // The tile mask: the same plan with the colour of each node's level and of the parity of its tile (`x & 1`, `y & 1`: the colour of the level plus 30 times the parity), so that a pair of pixels across a tile edge of one level can be told
+            // from one inside a tile, the control of a boundary pair (REND-078): the pixels on both sides of any tile edge straddle a texel line of two texel fields.
+            let mut tiled = plan.clone();
+            for n in tiled.nodes.iter_mut() {
+                let parity = (n.tile.x() & 1) | ((n.tile.y() & 1) << 1);
+                n.color = planet_frame::terrain::level_color((u32::from(n.tile.level()) + 30 * parity) as u8);
+            }
+            r.render(ctx, &tiled, false).map_err(|e| e.to_string())?;
+            r.read_color(ctx)
+                .write_png(&dir.join(format!("{}-tiles.png", pose.name)))
+                .map_err(|e| format!("writing the tile mask of {}: {e}", pose.name))?;
         }
         planet_render::annotate::annotate_with_note(
             &mut shot,
