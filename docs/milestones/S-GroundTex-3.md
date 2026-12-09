@@ -16,8 +16,8 @@ Out of scope:
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
 | D1 | Accept the revised ground-class ADR | accept | pauses E2, E3 | 2026-12-10 | accepted (owner 12-09) |
-| D2 | E4's bars for the O4 gate | from E4's package | pauses E5 | 2026-12-12 | open |
-| D3 | A local asset library `SeriousPlanetData/library/assets/<source>/<set>/` (ADR 0121 gains `library/`): SPIKE-32's five CC0 sets with every map, licence, URL, sha256; fetched by an xtask command; the look picks files by manifest, no material system | yes | no download; E5 parks | 2026-12-11 | yes (owner 12-09); fetch runs when the owner approves it |
+| D2 | E4's bars for the O4 gate | from E4's package | pauses E5 | 2026-12-12 | answered (owner 12-09) |
+| D3 | The local asset library (ADR 0139): SPIKE-32's five CC0 sets, every map, a manifest | yes | no download; E5 parks | 2026-12-11 | yes; fetched (owner 12-09) |
 ## Side track (at most 3 open; outside the 4 KB)
 Stage versions: the material function's version (E2), a WorldDefinition migration step (E2, CON-10)
 Sprint views: material views (E3, appended); stills with `--channels on` only (default off: none, checked by E1)
@@ -30,4 +30,5 @@ Sprint views: material views (E3, appended); stills with `--channels on` only (d
 - 2026-12-09 | Status | draft -> active | owner
 - 2026-12-09 | E5 Done when | fetch command -> S3 (firewall) | lead
 - 2026-12-09 | E3 Gate | break-up bit-exact = cells, hashes; value in REND-080's bound | lead
+- 2026-12-09 | E5 Gate | D2: REND-081 split, REND-083 (c) to O5 | owner
 ## Close
