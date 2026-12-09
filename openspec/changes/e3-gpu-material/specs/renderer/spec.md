@@ -16,7 +16,7 @@ Detail:
 - the node record grows by one `vec4` (the anchor's fractions and `rho`; the cells in the fourth lanes of `phase[6..8]`): 224 bytes (REND-027);
 - turned on, the lit ground's albedo and roughness are the weights' mean of the materials' appearance (LOOK-015) in place of the climate albedo and the ground detail's tone; the detail's octaves and normal are unchanged;
 - two views, appended to the shade views after REND-075's (indices 14 and 15): `surface-material` (the dominant material's appearance colour; the lower id on a tie) and `surface-weights` (the three largest weights as red, green and blue in the order of their size), drawn with the function whether or not the lit plan turns it on; the plan carries the part when the look turns the function on or the view is one of the two, else none;
-- cost: the terrain pass with the function on against off at the ground baseline's poses on the discrete GPU, against REND-044's share, reported (a window on the reference machine), not gated here.
+- cost: the terrain pass with the function on against off at the ground baseline's poses on the discrete GPU (`cargo xtask perf stream ground-baseline` with and without a `--look` file that turns it on), against REND-044's share, reported (a window on the reference machine), not gated here.
 
 #### Scenario: Off
 - **WHEN** every golden view is drawn with the lit plan's material function off (the default)

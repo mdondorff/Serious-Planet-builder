@@ -1049,14 +1049,14 @@ fn perf_stream_args(args: &[String]) -> Result<Vec<String>, String> {
         match a.as_str() {
             "--smoke" => smoke = true,
             "--machine-ready" | "--loaded" | "--reserve" | "--allow-memory-bake" | "--lit" | "--no-horizon-jobs" | "--only-steady" => tail.push(a.clone()),
-            "--store" | "--global-res" | "--out" | "--upload" | "--prefill-levels" | "--gen-workers" | "--horizon-threads" | "--repeats" | "--gen-ahead" | "--gen-reserve" | "--gen-priority" | "--settle-ms" | "--share-bound" | "--steady-window-s" | "--altitudes-m" | "--places" | "--poses" | "--out-dir" | "--regions" | "--rivers" | "--channels" | "--views" | "--size" | "--seed" => {
+            "--store" | "--global-res" | "--out" | "--upload" | "--prefill-levels" | "--gen-workers" | "--horizon-threads" | "--repeats" | "--gen-ahead" | "--gen-reserve" | "--gen-priority" | "--settle-ms" | "--share-bound" | "--steady-window-s" | "--altitudes-m" | "--places" | "--poses" | "--out-dir" | "--regions" | "--rivers" | "--channels" | "--views" | "--size" | "--seed" | "--look" => {
                 let value = it.next().ok_or_else(|| format!("{a} needs a value"))?;
                 tail.push(a.clone());
                 tail.push(value.clone());
             }
             other => {
                 return Err(format!(
-                    "unknown perf stream option '{other}' (known: --regions FILE, --rivers, --channels, --views, --size, --seed (the ground-baseline and material-bench scenes), --store DIR, --allow-memory-bake, --global-res, --out, --upload per-slot|batched, --prefill-levels N, --lit (the lit path with the atmosphere and water, TEST-025), --gen-workers N, --gen-ahead N, --gen-reserve N, --gen-priority below-normal|normal, --settle-ms N (the refresh settle window of the edit-latency scene, default 25), --smoke, --machine-ready, the owner's override of a failed readiness gate)"
+                    "unknown perf stream option '{other}' (known: --regions FILE, --rivers, --channels, --views, --size, --seed, --look FILE (the ground-baseline and material-bench scenes; the look file's surface material switch measures REND-080 on against off), --store DIR, --allow-memory-bake, --global-res, --out, --upload per-slot|batched, --prefill-levels N, --lit (the lit path with the atmosphere and water, TEST-025), --gen-workers N, --gen-ahead N, --gen-reserve N, --gen-priority below-normal|normal, --settle-ms N (the refresh settle window of the edit-latency scene, default 25), --smoke, --machine-ready, the owner's override of a failed readiness gate)"
                 ))
             }
         }
@@ -1402,7 +1402,7 @@ mod tests {
         assert!(!STREAM_SCENES.contains(&COST_SCENE), "`perf stream all` does not run it");
     }
 
-    // spec: REND-077, TEST-218
+    // spec: REND-077, TEST-218, REND-080
     #[test]
     fn the_ground_baseline_scene_runs_by_name_with_the_regions_and_the_poses_and_is_not_part_of_all() {
         let a = perf_stream_args(&s(&[
@@ -1417,14 +1417,21 @@ mod tests {
             "off",
             "--channels",
             "on",
+            "--look",
+            "target/on.look.toml",
         ]))
         .unwrap();
         let at = a.iter().position(|x| x == "--scene").unwrap();
         assert_eq!(a[at + 1], "ground-baseline");
         assert!(a.contains(&"--perf".to_string()) && a.contains(&"hardware".to_string()));
-        for (k, v) in
-            [("--regions", "w/regions.toml"), ("--poses", "p.toml"), ("--out-dir", "target/gb"), ("--rivers", "off"), ("--channels", "on")]
-        {
+        for (k, v) in [
+            ("--regions", "w/regions.toml"),
+            ("--poses", "p.toml"),
+            ("--out-dir", "target/gb"),
+            ("--rivers", "off"),
+            ("--channels", "on"),
+            ("--look", "target/on.look.toml"),
+        ] {
             assert!(a.windows(2).any(|w| w[0] == k && w[1] == v), "{k} {v} reaches the scene: {a:?}");
         }
         assert!(!STREAM_SCENES.contains(&BASELINE_SCENE), "`perf stream all` does not run it");
