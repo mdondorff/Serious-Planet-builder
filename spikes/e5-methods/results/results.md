@@ -149,3 +149,17 @@ Switch: `PLANET_SPIKE_E5_LADDER=<n>` (cumulative levels, 0 = c2bbdb059's M2), so
 | 8 | per-pixel tap or weight pruning | change | REND-082 at most 0.15, REND-087 as 4 | `ground_reqs` |
 
 Gate (E3): M2's share over the function-off frame at most 1.0 ms at the 13 baseline poses (median, RTX, REND-088); `ground_reqs` REND-081 to 086 no worse than SPIKE-160; a before/after sheet. Each level is measured at the five 30-degree poses; the 13 poses at the end. Park: 2 lane-days (to 2026-12-11 night), then a record.
+
+### E3 results so far (2026-12-09 night, spikes lane; spike/e5-methods, unpushed)
+- F0 (a bug in E5's M1 and M2, twin and WGSL alike, so E5-O5 could not see it): on the up plane the uv turned by -r and the normal map's tangent axes by +r, so in 6 of the 8 in-plane turns (r = 1, 2, 3, 5, 6, 7) the normal map was turned against its albedo (at r = 2 and 6 by 180 degrees: the bumps lit from the wrong side). Every non-bedded set was affected (grass, scree, soil and sand, snow); Rock030 is bedded (no turn) and was not. The owner's E5 sheet (`images/e5-final-*`, `e5-sheet-draft-2.jpg`) carried it: the look verdict stands, the up-plane bumps of those sets were mis-lit on it (the lead, 2026-12-09). A fresh M2 sheet follows at E3's end. Fixed in both; E5-O5 passes (`raw/o5-f0t0.txt`).
+- T0: the mean tilt removed at import; M2's rock drift at 1 km, 30,000 points: +2.01 % -> +1.82 % (`raw/e3-drift-f0-tiltkept.txt`, `raw/e3-drift-t0.txt`); F0 alone leaves it at +2.01 %.
+
+| Level | Oracle result | ms (M2 over off, five 30-degree poses) |
+|---|---|---|
+| 0 | - | not yet measured on this code (E5: 7.86 mean, #233) |
+| 1 | bench within 1/255 at 16 poses; E5-O5 passes (`raw/o5-l1.txt`) | window pending |
+| 2 | bench bit-identical to 1; E5-O5 passes (`raw/o5-l2.txt`) | window pending |
+| 3 | bench bit-identical to 1 | window pending |
+| 4 | bench: the far field moves, at most 11/255 on 43 pixels at a material silhouette; REND-087 identical to T0's at 1 km (`raw/e3-drift-l4.txt`) | window pending |
+| 5 | bench within 1/255 of 4 | window pending |
+| 6 | bench bit-identical to 5; E5-O5 passes at 6 (`raw/o5-l6.txt`) | window pending |
