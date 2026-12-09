@@ -1006,14 +1006,7 @@ pub(crate) fn node_record_bytes(plan: &TerrainPlan) -> Vec<u8> {
         // The surface material's break-up anchor (REND-080): the cells of `32 R d0` on the reference sphere (GEN-222's cells) and their fraction, and
         // `rho = R / |origin|`, from the plan's body radius; zeros without the material part.
         let (mcell, mfrac, rho) = match &plan.surface_material {
-            Some(m) => {
-                let q = [o.x, o.y, o.z].map(|v| v / len * m.radius_m * 32.0);
-                (
-                    q.map(|v| v.floor().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32),
-                    q.map(|v| (v - v.floor()) as f32),
-                    (m.radius_m / len) as f32,
-                )
-            }
+            Some(m) => planet_frame::surface_material::material_anchor([o.x, o.y, o.z], m.radius_m),
             None => ([0; 3], [0.0; 3], 0.0),
         };
         for (k, p) in grid_phases([d.origin.0.x, d.origin.0.y, d.origin.0.z]).into_iter().enumerate() {
@@ -2867,6 +2860,28 @@ impl TerrainRenderer {
                 if !seen.insert(n.node) {
                     return Err(ExecError::BadRiverPlan(format!("river node {} appears twice", n.node)));
                 }
+            }
+        }
+        if let Some(m) = &plan.surface_material {
+            if plan.lit.is_none() {
+                return Err(ExecError::BadMaterialPlan(
+                    "the plan carries a surface material part but no lit part: the function belongs to the lit path".into(),
+                ));
+            }
+            if m.table.len() != crate::material::MATERIAL_TABLE_BYTES || m.node_words.len() != plan.nodes.len() {
+                return Err(ExecError::BadMaterialPlan(format!(
+                    "the surface material part has a table of {} bytes and {} node words; the uniform holds {} bytes and the plan has {} nodes",
+                    m.table.len(),
+                    m.node_words.len(),
+                    crate::material::MATERIAL_TABLE_BYTES,
+                    plan.nodes.len()
+                )));
+            }
+            if !(m.radius_m.is_finite() && m.radius_m > 0.0) {
+                return Err(ExecError::BadMaterialPlan(format!(
+                    "the surface material part's body radius {} m is not a positive length",
+                    m.radius_m
+                )));
             }
         }
         // A frame draws the water pass only when some node carries water.

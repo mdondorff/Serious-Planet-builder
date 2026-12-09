@@ -9,11 +9,21 @@ pub const GPU_ENTRIES: usize = 32;
 pub const GPU_RESPONSES: usize = 128;
 pub const GPU_MATERIALS: usize = MAX_MATERIALS;
 pub const GPU_RULES: usize = 16;
+/// The frame's distinct water levels W the uniform holds (four a vec4): a water node names its level by slot (REND-080).
+pub const GPU_LEVELS: usize = 256;
 /// The bytes of the packed table: a header vec4, a flags vec4 (x: the lit ground uses the weights), the entries, the responses' corners and channel words,
-/// the appearances, the rules' biases (three vec4 a rule for the eleven channels) and the rules' scales (sixteen vec4 a rule for sixty-four materials).
-pub const MATERIAL_TABLE_BYTES: usize = 16 * (2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES);
-/// Bit 31 of a node's material word: the water plan marks the node as carrying water (its liquid depth is read, REND-080); bits 0 to 30 the rule word.
+/// the appearances, the rules' biases (three vec4 a rule for the eleven channels), the rules' scales (sixteen vec4 a rule for sixty-four materials) and the
+/// frame's water levels (sixty-four vec4).
+pub const MATERIAL_TABLE_BYTES: usize =
+    16 * (2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES + GPU_LEVELS / 4);
+/// The first vec4 of the levels in the packed table.
+const LEVELS_VEC4: usize = 2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES;
+/// Bit 31 of a node's material word: the water plan marks the node as carrying water (its liquid depth `max(W - h, 0)` is read, W the level in the slot of
+/// bits 8 to 15, REND-080); bits 0 to 7 the rule word.
 pub const NODE_WATER_BIT: u32 = 1 << 31;
+/// The bits of the rule word and the shift of the level slot in a node's material word.
+pub const NODE_RULE_MASK: u32 = 0xff;
+pub const NODE_LEVEL_SHIFT: u32 = 8;
 
 /// The surface material part of a frame's plan (REND-080): the packed table (with the on flag and the appearances), the body's radius (the break-up's
 /// anchor cells, GEN-222) and each node's word (the rule word and the water bit), in the order of the plan's nodes. `None` in the plan draws what the plan
@@ -66,6 +76,8 @@ impl SurfaceMaterialPart {
 }
 const _: () = assert!(DRIVER_CHANNELS.len() <= 12, "three vec4 of biases a rule hold the driver vector");
 const _: () = assert!(GPU_MATERIALS == 64, "sixteen vec4 of scales a rule hold the materials");
+const _: () =
+    assert!(GPU_RULES < NODE_RULE_MASK as usize && GPU_LEVELS <= 256, "the rule word and the level slot fit their bits of the node word");
 
 /// The table packed for the shader's uniform, with each material's appearance `(albedo rgb, roughness)` in the table's material order and `on` (the lit
 /// ground uses the weights, LOOK-015), and the surface type of each GPU rule slot (in the rules' order). A table beyond the GPU's room is refused naming the
@@ -138,7 +150,67 @@ pub fn pack_table(table: &SurfaceMaterialTable, appearance: &[[f32; 4]], on: boo
     Ok((words.iter().flat_map(|w| w.to_le_bytes()).collect(), rule_slots))
 }
 
+/// The break-up anchor of a node (REND-080, GEN-222): the cells `floor(32 R d0)` of each axis as i32 and their fractions, `d0` the direction of the node's
+/// origin (planet-fixed, f64), and `rho = R / |origin|`; decided in f64 and rounded once. The shader forms a fragment's cells from them and a tile-local offset
+/// (CON-11). A cell beyond the i32 range saturates (a body beyond GEN-222's range is refused before).
+pub fn material_anchor(origin: [f64; 3], radius_m: f64) -> ([i32; 3], [f32; 3], f32) {
+    let len = libm::sqrt(origin[0] * origin[0] + origin[1] * origin[1] + origin[2] * origin[2]);
+    let q = origin.map(|v| v / len * radius_m * 32.0);
+    (
+        q.map(|v| libm::floor(v).clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32),
+        q.map(|v| (v - libm::floor(v)) as f32),
+        (radius_m / len) as f32,
+    )
+}
+
 /// The GPU rule word of a surface type (0 none, else the rule's slot + 1): `rule_slots` from [`pack_table`]; a surface type with no rule in the table is none.
 pub fn rule_word(rule_slots: &[usize], surface_type: Option<usize>) -> u32 {
     surface_type.and_then(|t| rule_slots.iter().position(|s| *s == t)).map_or(0, |k| k as u32 + 1)
+}
+
+/// The frame's part (REND-080) from the body's table, the appearances in the table's order (LOOK-015), the on flag, the body's radius and per plan node the
+/// surface type of the region at its origin (`None` outside every region) and the water level W the water plan gives it (`None` for a node without water).
+/// The distinct levels take the uniform's slots in the order of the nodes; a node past [`GPU_LEVELS`] distinct levels draws no liquid and is counted (the
+/// second value), never drawn with another node's level.
+pub fn build_part(
+    table: &SurfaceMaterialTable,
+    appearance: &[[f32; 4]],
+    on: bool,
+    radius_m: f64,
+    surface_types: &[Option<usize>],
+    levels: &[Option<f32>],
+) -> Result<(SurfaceMaterialPart, usize), String> {
+    if surface_types.len() != levels.len() {
+        return Err(format!("{} surface types for {} water levels", surface_types.len(), levels.len()));
+    }
+    if !(radius_m.is_finite() && radius_m > 0.0) {
+        return Err(format!("the body radius {radius_m} m is not a positive length"));
+    }
+    let (mut bytes, rule_slots) = pack_table(table, appearance, on)?;
+    let mut slots: Vec<u32> = Vec::new();
+    let mut dropped = 0usize;
+    let mut node_words = Vec::with_capacity(levels.len());
+    for (t, w) in surface_types.iter().zip(levels) {
+        let mut word = rule_word(&rule_slots, *t);
+        if let Some(w) = w {
+            let k = match slots.iter().position(|b| *b == w.to_bits()) {
+                Some(k) => Some(k),
+                None if slots.len() < GPU_LEVELS => {
+                    slots.push(w.to_bits());
+                    Some(slots.len() - 1)
+                }
+                None => None,
+            };
+            match k {
+                Some(k) => word |= NODE_WATER_BIT | ((k as u32) << NODE_LEVEL_SHIFT),
+                None => dropped += 1,
+            }
+        }
+        node_words.push(word);
+    }
+    for (k, b) in slots.iter().enumerate() {
+        let at = 16 * LEVELS_VEC4 + 4 * k;
+        bytes[at..at + 4].copy_from_slice(&b.to_le_bytes());
+    }
+    Ok((SurfaceMaterialPart { radius_m, table: bytes, node_words }, dropped))
 }

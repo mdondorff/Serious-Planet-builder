@@ -116,6 +116,8 @@ mod stamp_cache;
 mod stamp_steep;
 #[path = "steep.rs"]
 mod steep;
+#[path = "surface_material_part.rs"]
+mod surface_material_part;
 #[path = "terrain.rs"]
 mod terrain;
 #[path = "terrain_field.rs"]

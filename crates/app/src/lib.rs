@@ -25,6 +25,7 @@ pub mod litperf;
 pub mod lookload;
 pub mod manifest;
 pub mod materialbench;
+pub mod matplan;
 pub mod multiregion;
 pub mod panels;
 pub mod pathreplay;

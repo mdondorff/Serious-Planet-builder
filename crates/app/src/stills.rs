@@ -832,6 +832,7 @@ fn run_stills(
                 config.look.apply(l);
                 l.view = pose.view.unwrap_or(l.view);
             }
+            setup.attach_material(&world, &mut lit)?;
             r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
         }
         let mut lit = setup.plan(&world, rig.field, &plan, WATER_T0 + 2.0, 0.5, false)?;
@@ -840,6 +841,7 @@ fn run_stills(
             config.look.apply(l);
             l.view = pose.view.unwrap_or(l.view);
         }
+        setup.attach_material(&world, &mut lit)?;
         // With `--channels on` the pose's nodes of the atlas levels read the plane's own cells (STRM-090): the counts by level, so a sheet says which levels its pose shows.
         if let (Some(a), Some(run)) = (&setup.last_atlas, &setup.atlas) {
             // The first plan builds the pose's slots in the call (a still has no pool), the later ones are settled: their times on this thread (CON-22's figure for the build the window moves off its frame thread).

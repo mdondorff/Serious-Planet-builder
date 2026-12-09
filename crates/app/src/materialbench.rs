@@ -489,6 +489,7 @@ fn bench(
                 look.apply(l);
                 l.view = pose.view.unwrap_or(l.view);
             }
+            setup.attach_material(&world, &mut lit)?;
             r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
         }
         let mut lit = setup.plan(&world, rig.field, &plan, WATER_T0 + 2.0, 0.5, false)?;
@@ -497,6 +498,7 @@ fn bench(
             look.apply(l);
             l.view = pose.view.unwrap_or(l.view);
         }
+        setup.attach_material(&world, &mut lit)?;
         match march.as_mut() {
             Some(m) => {
                 let sun64 = Vec3::new(f64::from(sun[0]), f64::from(sun[1]), f64::from(sun[2]));
