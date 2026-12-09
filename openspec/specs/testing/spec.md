@@ -3202,12 +3202,12 @@ Detail:
 - tier A, pure functions: `MaterialBench::height_m`, `channels_at`, `bounds_m` (the `HeightField` bounds), `read_poses`, `level_steps` and the CPU plan of a pose (`plan_of_pose`, the same function the scene draws); no GPU;
 - the field is pure and deterministic, within `max_abs_height_m`, has every channel present, is exactly the plain farther than 100 km from every feature, and has no channel seam at the antimeridian;
 - the pad is flat inside its radius, the cone has a constant slope within 1 % between 1.2 and 2.8 km, the ridge is symmetric across the face edge and spans two faces;
-- the snowline check reads the climate formula of the field (`climate_from_elevation` over its own heights, GEN-021), not a constant: the foot is above the snow band's upper edge (-1 C of `AlbedoParams::EARTH`), the top below its lower edge (-8 C), at least 10 of 401 points of the ramp are inside the band, and the climate block of the ramp's tile spans more than 5 C;
+- the snowline check reads the climate formula of the field (`climate_from_elevation` over its own heights, GEN-021; the block's sea-level temperature less the fragment's lapse gives the same, GEN-220), not a constant: the foot is above the snow band's upper edge (-1 C of `AlbedoParams::EARTH`), the top below its lower edge (-8 C), at least 10 of 401 points of the ramp are inside the band, and the temperature over the ramp's tile (the block less the lapse of the field's height at each texel) spans more than 5 C;
 - the rough ramp's waves are at most `ROUGH_MAX_M`, reach at least 0.4 of it and have a root mean square slope between 0.05 and 0.4, and `lod-step` has none (exactly half way up at its anchor);
 - the bounds: 150 random caps on and beside each of the five features, 40 points of each inside its bounds, and an inner cap inside the bounds of the outer within `MONOTONE_SLACK_M`;
 - the plan's depth of each committed pose is tested at tier A (owner's P4: a defect found in a picture first gets a lower-tier test);
 - the committed poses file parses, names only features of the bench and each feature at least once; `level_mask` is read as true, false or absent and refused otherwise;
-- the twin (`tile_reads`) is the normal and the climate the shader reads from the compact tile of one level at a world point (REND-068, GEN-021), in f64 over the stored words: at tile texels the normal is within 1e-5 of the stored texel's decode and the climate within 1e-3 C and 1e-2 mm of the stored word's f16 decode; its agreement with the picture is the business of the views of REND-075;
+- the twin (`tile_reads`) is the normal and the climate the shader reads from the compact tile of one level at a world point (REND-068, GEN-021), in f64 over the stored words: at tile texels the normal is within 1e-5 of the stored texel's decode and the climate within 1e-3 C (of the stored word's f16 decode less the lapse of the field's height at the point, GEN-220) and 1e-2 mm of the stored word's f16 decode; its agreement with the picture is the business of the views of REND-075;
 - the measure (`lit_8bit`) is the default albedo table (`AlbedoParams::EARTH`) times the cosine of the normal to a sun 30 degrees above the horizon in the east, as 8-bit sRGB, with no exposure, atmosphere or ambient: 2/255 of it measures the seam and is not the picture's value;
 - the seam is read at 90 points along a ramp, 22 km either side of its anchor, alternately on its axis and 8 km east of it, as the change of the measure from level L to L+1;
 - smooth ramp: under 2/255 at every pair from 9 to 19; 2/255 is the visibility threshold of SPIKE-157 and of the sprint's gate, and a smooth surface has one normal at every scale;
@@ -3411,3 +3411,20 @@ Detail:
 #### Scenario: The module is gone
 - **WHEN** the module `repocheck` is renamed or holds fewer than 15 tests
 - **THEN** the test fails, because the step would pass without running a test
+
+### Requirement: TEST-220 The climate at sea level is tested on the CPU and against the shader
+The sea-level climate block and the lapse of GEN-220 SHALL be tested at tier A on the CPU and at tier B against the shader's own code.
+
+Verify: A, B
+Status: active
+Source: Lead 2026-12-08 (S-GroundTex-2 E3, order #217), GEN-220, GEN-021, TEST-214, REND-074
+Detail:
+- tier A (`generators/tests/climate`): the texels of a field with no bake do not change with the field's heights; over a lattice with a known elevation and temperature the block is the reader's value of `T + LAPSE * max(e, 0) / 1000` at the 81 positions; with a relief scale every lattice node's converted temperature less the lapse of its scaled elevation is the bake's own temperature (GEN-033: a relief scale moves no climate), and a gathered read of a scaled source equals the direct one; the G-RT fixture lattice converts to the coarse node's temperature at sea level inside its cell, whatever the exact elevation (`fixturebase`); `global::temperature_c(seed, d, h)` equals `temperature_c(seed, d, 0) - lapse_c(h)` to 1e-9 over random seeds, directions and heights from -4,000 to 9,000 m; the known answers of the content hashes and of the version word are re-recorded under `CLIMATE_VERSION` 2;
+- tier A (the knee fixture, `materialbench`): on a coast from which the ground rises 1 : 1 to 300 m (its height crosses 100 to 300 m over 200 m of ground), for the level pairs 8-9 to 16-17, the iso-line of five temperatures (at 120 to 280 m of ground) found from `sample_at` over each level's tile moves by less than 5 m per pair; the same search over the pre-change construction (the temperature texels made with the height) moves by more than 50 m at least once, so the bound is not vacuous;
+- tier A: the coupled lens's texels plus the lapse of the lens's height equal the lens colour;
+- tier B (compute entry `probe_climate` of `ground_probe`): the shader's `tile_climate` over a slot whose climate block holds random f16 words, at texel centres and between them and at heights from -100 to 9,000 m, is within 0.01 K of the twin (the block's bilinear read in f64 less `lapse_c`), and its precipitation within 0.01 mm (at a texel's centre exactly the texel's decode); the bounds are declared in the test's header before the cases;
+- a golden candidate of the temperature view or the lit views is a declared change of GEN-220 and goes through `golden-review`.
+
+#### Scenario: The oracle of the lapse
+- **WHEN** the shader's climate is read at a texel centre, between texels and at heights from below the datum to 9,000 m
+- **THEN** its temperature is within 0.01 K of the twin's and its precipitation within 0.01 mm
