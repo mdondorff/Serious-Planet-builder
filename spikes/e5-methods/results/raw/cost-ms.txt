@@ -1,0 +1,41 @@
+SPIKE-160 / S-GroundTex-3 E5, REND-088 (b): each method's terrain pass against the material-function-off frame, and against today's shading
+crusader, order #231, 2026-12-09 19:00-19:50 (RTX window, lead-authorized; explorer and spikes held). Branch spike/e5-gpu on c45b7c2b3.
+
+Machine: Vulkan NVIDIA GeForce RTX 3080 Ti Laptop GPU, 1440p; readiness gate ok on both runs (M2's first two tries were refused by the gate:
+GPU at 70.8 C after M1's run, then 27.8 % competing CPU load; the third passed).
+Command, per method (PLANET_SPIKE_E5=m1 or m2):
+  cargo xtask perf stream material-bench --poses spikes/e5-methods/results/poses-e5.toml
+    --views pad-eye-sun30,pad-30m-sun30,cone-oblique-sun30,ridge-crest-sun30,ramp-300m-sun30 --out target/e5-cost/<m>.json
+The ground baseline (REND-077) with the method as a third variant of every round (crates/app/src/stills.rs on this branch): each round
+times today's product shader, the build with the ground shading compiled out (MeasureVariant::NoMaterial) and the method's build
+(MeasureVariant::E5M1/E5M2), 41 waited frames each, 3 rounds interleaved, clipmap shadow on. Median of the round medians; a share is the
+median of the per-round differences.
+  terrain        today's product shading
+  no_material    the ground shading compiled out (the material-function-off frame)
+  method         the method's terrain pass
+  m - off        the method over the compiled-out frame (the method's whole ground shading)
+  m - today      the method over today's shading
+
+M1 (64 m cells), ms
+pose                 terrain  no_material  method  m - off  m - today  spread(method, m-off, m-today)
+pad-eye-sun30         2.717     1.616      5.857    4.260    3.160     3.8 % 5.2 % 8.3 %
+pad-30m-sun30         4.079     2.148      9.642    7.494    5.563     2.0 % 3.5 % 5.8 %
+cone-oblique-sun30    2.717     1.428      8.582    7.156    5.865     1.4 % 1.5 % 3.6 %
+ridge-crest-sun30     2.940     1.651      6.147    4.484    3.176     1.4 % 1.6 % 2.4 %
+ramp-300m-sun30       3.917     1.990     10.747    8.739    6.830     0.4 % 0.7 % 2.5 %
+
+M2 (hex fetch), ms
+pose                 terrain  no_material  method  m - off  m - today  spread(method, m-off, m-today)
+pad-eye-sun30         2.700     1.614      8.952    7.338    6.225     1.5 % 1.1 % 2.9 %
+pad-30m-sun30         3.913     2.067     13.472   11.419    9.576     2.0 % 2.8 % 3.2 %
+cone-oblique-sun30    2.725     1.435     13.840   12.406   11.039     3.1 % 3.5 % 3.9 %
+ridge-crest-sun30     2.878     1.677      7.645    5.962    4.782     0.7 % 0.8 % 0.3 %
+ramp-300m-sun30       3.962     1.960     14.430   12.434   10.468     4.2 % 4.6 % 7.1 %
+
+Summary
+- M1 over the compiled-out frame: 4.3 to 8.7 ms; over today: +3.2 to +6.8 ms.
+- M2 over the compiled-out frame: 6.0 to 12.4 ms; over today: +4.8 to +11.0 ms (1.3 to 1.9 x M1's share).
+- REND-044's share for all ground shading is 2.0 ms: neither method fits as built. Today's share at these poses is 1.1 to 1.9 ms.
+- No spread is flagged (all under 10 %).
+- On top of E3's function (REND-080 on) not measured: E3 on costs +14.6 to +36.6 ms by itself (#1964), and a rewrite is the next row.
+Logs: lanes/digest/sprints/S-GroundTex-3/e5-final/m1.log, m2.log (not committed).

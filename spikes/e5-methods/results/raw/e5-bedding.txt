@@ -1,0 +1,26 @@
+## REQ-5 bedded rock under rotation: coherence and the angle of the dominant gradient to the dip, over 12 azimuths
+method,place,dip_deg,coherence_p50,coherence_min,angle_p95_deg
+m1-rock,face-centre,45,0.329,0.272,88.9
+m1-rock,face-centre,60,0.198,0.114,82.1
+m1-rock,face-centre,75,0.137,0.025,87.6
+m1-rock,face-centre,90,0.071,0.037,69.5
+m1-rock,diagonal,45,0.166,0.067,26.1
+m1-rock,diagonal,60,0.267,0.118,27.4
+m1-rock,diagonal,75,0.377,0.319,22.0
+m1-rock,diagonal,90,0.484,0.365,25.3
+m1-rock,between,45,0.450,0.081,80.3
+m1-rock,between,60,0.292,0.181,71.9
+m1-rock,between,75,0.272,0.043,57.8
+m1-rock,between,90,0.312,0.036,63.1
+m2-rock,face-centre,45,0.356,0.288,89.4
+m2-rock,face-centre,60,0.173,0.127,77.8
+m2-rock,face-centre,75,0.115,0.023,86.0
+m2-rock,face-centre,90,0.088,0.032,76.2
+m2-rock,diagonal,45,0.141,0.068,32.8
+m2-rock,diagonal,60,0.253,0.154,27.2
+m2-rock,diagonal,75,0.361,0.318,25.4
+m2-rock,diagonal,90,0.466,0.364,25.0
+m2-rock,between,45,0.485,0.118,78.3
+m2-rock,between,60,0.278,0.135,72.9
+m2-rock,between,75,0.235,0.035,64.2
+m2-rock,between,90,0.307,0.012,58.8

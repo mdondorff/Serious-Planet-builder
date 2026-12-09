@@ -1,0 +1,10 @@
+## E5 oracles
+O1 set Rock030: 1024 px, period 2.8125 m, bedded true, mean albedo (0.084, 0.078, 0.066), normal length dev p99 0.5085, z below 0 0.1641 %
+O1 set Gravel026: 1024 px, period 1.875 m, bedded false, mean albedo (0.387, 0.334, 0.289), normal length dev p99 0.5014, z below 0 0.0000 %
+O1 set Snow006: 1024 px, period 2.8125 m, bedded false, mean albedo (0.575, 0.580, 0.583), normal length dev p99 0.2132, z below 0 0.0000 %
+O1 set Grass004: 1024 px, period 1.40625 m, bedded false, mean albedo (0.127, 0.161, 0.034), normal length dev p99 0.6516, z below 0 0.0000 %
+O1 set Ground037: 1024 px, period 1.875 m, bedded false, mean albedo (0.331, 0.306, 0.112), normal length dev p99 0.4038, z below 0 0.0000 %
+O1 PASS: accepts the set true; a changed byte: "Grass004_1K-PNG_Color.png: differs from its manifest"; a licence: "Grass004: the licence is \"CC-BY 4.0\", not CC0 1.0"; a missing map: "Grass004_1K-PNG_Roughness.png: Das System kann die angegebene Datei nicht finden. (os error 2)"; z flipped: "Grass004: the normal map points down (100.000 % of texels with z < 0, median z -0.624)"
+O2 PASS: mip 0 at texel centres 0.00e0; LOD 1 against the box mean 0.00e0; last mip against the mean 1.11e-8
+O3 PASS: sum - 1 at most 2.2e-16; a pure up normal gives the up plane 1, a pure vertical normal its plane 1; the largest weight step for a 1e-6 rad turn 1.23e-5 (Lipschitz 12.3)
+O4 PASS: the same point from two sums differs by 0.0e0; the hash is a function of (face, i, j, salt) only: true

@@ -1,0 +1,5 @@
+## REND-088 (a) texture samples a fragment, worst path, two materials (albedo and normal-roughness maps)
+method,interior,cell_edge,cell_corner,cube_edge_band,bar
+m1,8,16,32,64,24
+m2,24,24,24,48,24
+# up to two planes: the band of 0.10 admits a third plane only where three are within 0.10 of the best (the octant diagonal); the count with three planes is half as much again
