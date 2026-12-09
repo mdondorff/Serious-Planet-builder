@@ -214,6 +214,11 @@ pub fn load_set(dir: &Path, name: &str, period_m: f64, bedded: bool) -> Result<S
         planet_render::e5lib::flatten_low(w, &mut alb);
     }
     let albedo = mips(w, alb);
+    // the import's mean-tilt removal (T0; the loader's, shared with the GPU path)
+    let mut nr = nr;
+    if planet_render::e5lib::tilt_on() {
+        planet_render::e5lib::remove_mean_tilt(&mut nr);
+    }
     let nrm = mips(w, nr);
     let top = albedo.levels.last().unwrap()[0];
     Ok(Set {
@@ -478,8 +483,9 @@ fn cell_sample(set: &Set, nrm: V3, foot: f64, d: V3, height: f64, up: V3, e: V3,
         let t = sample(&set.nr, u, v, foot, set.period_m);
         // the tangent-space normal reoriented on the surface: the plane's axes (turned by rot) projected on the surface's tangent plane
         // (Gram-Schmidt), z along the surface normal; on the plane's normal the macro slope was lost (2026-12-09)
-        let tx0 = add(mul(ax, cr), mul(ay, sr));
-        let ty0 = add(mul(ax, -sr), mul(ay, cr));
+        // the texture's axes in the world: the gradients of u and v (F0, 2026-12-09: the axes turned by +r while the uv turned by -r)
+        let tx0 = sub(mul(ax, cr), mul(ay, sr));
+        let ty0 = add(mul(ax, sr), mul(ay, cr));
         let tx = unit(sub(tx0, mul(nrm, dot(tx0, nrm))));
         let ty = unit(sub(sub(ty0, mul(nrm, dot(ty0, nrm))), mul(tx, dot(ty0, tx))));
         let tn = add(add(mul(tx, t[0]), mul(ty, t[1])), mul(nrm, t[2]));

@@ -30,6 +30,24 @@ pub fn flatten_on() -> bool {
     std::env::var("PLANET_SPIKE_E5_FLAT").as_deref() != Ok("0")
 }
 
+/// The import's mean-tilt removal (T0; on unless `PLANET_SPIKE_E5_TILT=keep`): a normal map whose mean x and y are not zero tilts every cell
+/// the same way, and the cell turns then show the cells at a low sun (M1's squares) and bias the clamped cosine (REND-087's rock drift).
+pub fn tilt_on() -> bool {
+    std::env::var("PLANET_SPIKE_E5_TILT").as_deref() != Ok("keep")
+}
+
+/// Subtract the mean x and y of a decoded normal map (`[x, y, z, roughness]`, x and y in [-1, 1]) from every texel; z and the lengths'
+/// other parts stay (the map's mean then points along its plane's normal).
+pub fn remove_mean_tilt(px: &mut [[f32; 4]]) {
+    let n = px.len().max(1) as f64;
+    let mx = px.iter().map(|p| f64::from(p[0])).sum::<f64>() / n;
+    let my = px.iter().map(|p| f64::from(p[1])).sum::<f64>() / n;
+    for p in px.iter_mut() {
+        p[0] -= mx as f32;
+        p[1] -= my as f32;
+    }
+}
+
 /// Flatten the luminance of an `n` x `n` linear-light tile in place (see `flatten_on`).
 pub fn flatten_low(n: usize, px: &mut [[f32; 4]]) {
     let luma = |p: &[f32; 4]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
@@ -210,16 +228,17 @@ pub(crate) fn init(device: &wgpu::Device, queue: &wgpu::Queue) {
             flatten_low(n, &mut base);
         }
         let alb = mips(n, base);
-        let nr = mips(
-            n,
-            (0..n * n)
-                .map(|k| {
-                    let v = [2.0 * nor[k][0] - 1.0, 2.0 * nor[k][1] - 1.0, 2.0 * nor[k][2] - 1.0];
-                    // the source's own length is kept (the twin's rule)
-                    [v[0], v[1], v[2], rou[k][0]]
-                })
-                .collect(),
-        );
+        let mut nbase: Vec<[f32; 4]> = (0..n * n)
+            .map(|k| {
+                let v = [2.0 * nor[k][0] - 1.0, 2.0 * nor[k][1] - 1.0, 2.0 * nor[k][2] - 1.0];
+                // the source's own length is kept (the twin's rule)
+                [v[0], v[1], v[2], rou[k][0]]
+            })
+            .collect();
+        if tilt_on() {
+            remove_mean_tilt(&mut nbase);
+        }
+        let nr = mips(n, nbase);
         alb_layers.push(
             alb.iter()
                 .map(|lv| lv.iter().map(|p| [to_srgb(p[0]), to_srgb(p[1]), to_srgb(p[2]), 255]).collect())

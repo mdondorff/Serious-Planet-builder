@@ -225,8 +225,9 @@ fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: 
             let t = textureSampleLevel(e5_nr, e5_smp, uv, i32(k), lod);
             let tv = t.xyz * 2.0 - vec3<f32>(1.0);
             // reoriented on the surface (the twin rule): the plane's axes projected on the tangent plane, z along the surface normal
-            let tx0 = axu[q] * cr + ay * sr;
-            let ty0 = axu[q] * -sr + ay * cr;
+            // the texture's axes in the world: the gradients of u and v (F0: the twin's rule)
+            let tx0 = axu[q] * cr - ay * sr;
+            let ty0 = axu[q] * sr + ay * cr;
             let tx = normalize(tx0 - nrm * dot(tx0, nrm));
             let ty1 = ty0 - nrm * dot(ty0, nrm);
             let ty = normalize(ty1 - tx * dot(ty1, tx));
