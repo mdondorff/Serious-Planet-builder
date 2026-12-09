@@ -1178,16 +1178,28 @@ Detail:
 - **WHEN** `S0` is flat under the same transect, one side of a profile never rises 10 m, `final.f32` is missing, and `chain.txt` has no face line
 - **THEN** the table's `s0` line ends `stale`, the 10 m width is open, the final profile is tabled as missing, and without `--face` the command is refused naming `--face F` (TEST-141)
 
-### Requirement: BUILD-062 Companion agent guardrails and unified ID allocator
-`cargo xtask agent-guard` SHALL read a `PreToolUse` JSON payload on stdin and emit a JSON decision (`allow`, `deny`, or `force_ask`) enforcing read-only sibling workspaces, zoned writes under `SeriousPlanetData` (`tmp/heavy/**`, `tmp/ag2/**`, `lanes/ag2-*.md`), protected repository files, zero script files (`BUILD-002`), yielding cargo runs while `quiet` or an exclusive machine lock is active, and blocking direct `git push` to `main`/`master`, bare `git push`, force-pushes, and repository deletion while allowing explicit feature-branch pushes and commit messages. `cargo xtask next-id <PREFIX|ADR|SPIKE>` SHALL scan `openspec/`, `docs/`, and optional lane files to print the next contiguous `max + 1` identifier. `.agents/**` SHALL match `.claude/**` in `DOCS_PATTERNS` across both GitHub workflows and `prbody`.
+### Requirement: BUILD-062 Dual-mode agent guardrails and unified ID allocator
+`cargo xtask agent-guard` SHALL read a `PreToolUse` JSON payload (including `conversationId` and `workspacePaths`) on stdin and emit a JSON decision (`allow`, `deny`, or `force_ask`) enforcing a strict `<owned-root>` write allowlist, per-clone dual-mode (`companion` or `lead`) and `conversationId`-scoped role isolation from `<git-common-dir>/planet-harness/`, zoned `SeriousPlanetData` writes, zero script files (`BUILD-002`), cargo yielding under `quiet` or exclusive locks, and `git push` / `gh repo` safety. `cargo xtask ag2-mode [status|companion|lead] [--reset-lead]` SHALL manage per-clone mode and lead identity. `cargo xtask next-id <PREFIX|ADR|SPIKE>` SHALL print the next contiguous `max + 1` identifier. `.agents/**` SHALL match `.claude/**` in `DOCS_PATTERNS`.
 
 Verify: A
 Status: active
-Source: ADR 0128 (proposed), CON-25, BUILD-002, BUILD-026, BUILD-044
+Source: ADR 0128 (proposed), owner (2026-12-09 dual-mode harness), CON-23, CON-25, BUILD-002, BUILD-026, BUILD-044
+Detail:
+- Per-clone state lives under `<git-common-dir>/planet-harness/` (`mode.txt`, defaulting to `companion` when absent; `lead.cid`; `slots/*.lease`), shared across the clone root and its worktrees so any fresh clone boots in `companion` mode.
+- Hard-denied in every mode and role: `docs/constitution.md`, sibling workspaces outside `<owned-root>`, direct writes to `<git-common-dir>/planet-harness/**`, mutating `cargo xtask ag2-mode` invocations, Claude lane files (`lanes/{explorer,crusader,spikes,architect,bulldozer,planner}*`), direct/bare/force `git push` to `main`/`master`, `gh repo delete|archive`, repository scripts (`BUILD-002`), and `cargo` under `quiet` (< 60 min) or `exclusive` locks.
+- `companion` mode denies `docs/status.md`, `docs/milestones/<M>.md`, `lanes/digest/**`, `perf`, and `quiet off`, allowing owned-clone files, `tmp/{heavy,ag2}/**`, and `lanes/ag2-*.md`.
+- `lead` mode resolves role by `conversationId`:
+  - Lead (`cid == lead.cid`): allows root checkout, `docs/status.md`, `docs/milestones/<M>.md`, `docs/epics/*.md`, `docs/parking.md`, `lanes/digest/**`, `lanes/ag2-*.md`, `tmp/{heavy,ag2}/**`, and `slot <init|status|lease|release|destroy>`; `perf` and `quiet off` return `force_ask`.
+  - Leased worker (`cid` matches `slots/<slot>.lease`): confines writes and mutating commands to `<owned-root>/.agents/worktrees/<slot>/**` and `tmp/{heavy,ag2}/**`, denying root checkout, other slots, `docs/status.md`, `docs/milestones/<M>.md`, `lanes/digest/**`, and privileged `slot` subcommands.
+  - Unbound `cid` (or missing `conversationId`): denies all repo writes, allowing `lanes/digest/morning-*.md`, `tmp/{heavy,ag2}/**`, `slot status`, `slot claim`, and `slot register-lead` (only when `lead.cid` is unset).
 
 #### Scenario: Companion guardrails and sequential ID allocation
-- **WHEN** `agent-guard` receives writes targeting a read-only sibling repo, an unapproved `SeriousPlanetData` path, `cargo xtask check` while `quiet` is active, a direct `git push` to `main`/`master`, a bare `git push`, or a force-push, and `next-id` scans specs, lanes, and open PRs
-- **THEN** read-only paths, unapproved data paths, direct/bare/force pushes, and `cargo` under `quiet` or `exclusive` are denied, explicit feature-branch pushes, commit messages, and owned paths allow, and `next-id` prints `max + 1`
+- **WHEN** `agent-guard` receives writes targeting a sibling repo outside `<owned-root>`, an unapproved `SeriousPlanetData` path, `cargo xtask check` while `quiet` is active, a direct `git push` to `main`/`master`, a bare `git push`, or a force-push, and `next-id` scans specs, lanes, and open PRs
+- **THEN** sibling paths, unapproved data paths, direct/bare/force pushes, and `cargo` under `quiet` or `exclusive` are denied, explicit feature-branch pushes, commit messages, and owned paths allow, and `next-id` prints `max + 1`
+
+#### Scenario: Lead-mode conversationId isolation and anti-escalation
+- **WHEN** `mode.txt` is `lead` and `agent-guard` receives tool calls from the registered `lead.cid`, a worker `cid` bound to `slots/slot-a.lease`, and an unbound `cid`
+- **THEN** Lead writes to `docs/status.md` and `lanes/digest/**` allow and `perf`/`quiet off` return `force_ask`; the worker is confined to `.agents/worktrees/slot-a/**` and `tmp/{heavy,ag2}/**`; the unbound `cid` is denied repo writes while allowed `lanes/digest/morning-*.md`, `slot claim`, and unset `slot register-lead`; and mutating `ag2-mode` or `planet-harness/**` is denied in every role
 
 ### Requirement: BUILD-063 The code-generated pipeline catalog
 `planet_generators::pipeline_catalog` SHALL publish version pins, K-labelled scoped (`global`, `region`, `tile`) pipeline stages, separated M9 layer and K5-K7 commit erosion stages (including K5 `window_cut`), exhaustive `bake::probe::Stage` bindings (`probe_hooks`), preview command contracts, and runtime switch predictions as pure, non-authoritative metadata (`CON-06`, `CON-07`). All cited `spec_ids` SHALL resolve live in `openspec/specs/`, without committing a derived JSON file or changing `cargo xtask stages`. `planet generate --pipeline-json OUT` SHALL resolve a `--seed` or `--world` definition (with `--erosion`, `--channels`, or `--commit DIR`) into its live `HeightField` stack and emit JSON holding `base_node_hash`, `definition_hash`, `active_stages`, `walked_chain`, and the embedded catalog.
