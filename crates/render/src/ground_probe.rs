@@ -420,3 +420,158 @@ pub fn probe_endpoint_colour(ctx: &GpuContext, cases: &[EndpointCase]) -> Vec<[f
     let globals = vec![0u8; GLOBALS_BYTES as usize];
     run(ctx, "probe_endpoint", &globals, &[0u32; 4], &records, cases.len()).into_iter().map(|r| [r[0][0], r[0][1], r[0][2]]).collect()
 }
+
+// ------------------------------------------------------------------ S-GroundTex-3 E5-O5 (spike code on spike/e5-oracle, never merged)
+
+/// The probe of the E5 methods' `e5_sample`: its own storage bindings (11, 12), since `e5.wgsl` holds 8 to 10 for the library's arrays.
+/// The fragment's `E5Pos` is built from the record (face, plane coordinates in 1/32 m as an integer and a float part); the axes follow `e5_pos`.
+const E5_PROBE_SOURCE: &str = r#"
+struct E5Probe { a: vec4<u32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
+@group(0) @binding(11) var<storage, read> e5_probes: array<E5Probe>;
+@group(0) @binding(12) var<storage, read_write> e5_results: array<vec4<f32>>;
+
+@compute @workgroup_size(1)
+fn probe_e5(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a the face, xi, yi (i32 bits) and the set; b xf, yf, the height and the footprint; c the up; d the surface normal
+    let r = e5_probes[id.x];
+    var p: E5Pos;
+    p.face = r.a.x;
+    p.xi = bitcast<i32>(r.a.y);
+    p.yi = bitcast<i32>(r.a.z);
+    p.xf = r.b.x;
+    p.yf = r.b.y;
+    let axis = r.a.x / 2u;
+    if (axis == 0u) {
+        p.ax = vec3<f32>(0.0, 1.0, 0.0);
+        p.ay = vec3<f32>(0.0, 0.0, 1.0);
+        p.an = vec3<f32>(1.0, 0.0, 0.0);
+    } else if (axis == 1u) {
+        p.ax = vec3<f32>(1.0, 0.0, 0.0);
+        p.ay = vec3<f32>(0.0, 0.0, 1.0);
+        p.an = vec3<f32>(0.0, 1.0, 0.0);
+    } else {
+        p.ax = vec3<f32>(1.0, 0.0, 0.0);
+        p.ay = vec3<f32>(0.0, 1.0, 0.0);
+        p.an = vec3<f32>(0.0, 0.0, 1.0);
+    }
+    let s = e5_sample(r.a.w, p, r.d.xyz, r.c.xyz, r.b.z, r.b.w);
+    e5_results[id.x * 2u] = vec4<f32>(s.alb, s.rough);
+    e5_results[id.x * 2u + 1u] = vec4<f32>(s.n, 0.0);
+}
+"#;
+
+/// One call of `e5_sample` (E5-O5): the set, the face, the plane coordinates in 1/32 m (integer and float part), the height, the footprint in metres, the up and the surface normal.
+#[derive(Clone, Copy, Debug)]
+pub struct E5Case {
+    pub set: u32,
+    pub face: u32,
+    pub xi: i32,
+    pub yi: i32,
+    pub xf: f32,
+    pub yf: f32,
+    pub height: f32,
+    pub foot: f32,
+    pub up: [f32; 3],
+    pub nrm: [f32; 3],
+}
+
+/// What `e5_sample` returns: linear albedo, roughness and the unit normal.
+#[derive(Clone, Copy, Debug)]
+pub struct E5Out {
+    pub alb: [f32; 3],
+    pub rough: f32,
+    pub n: [f32; 3],
+}
+
+/// Evaluate the method `method` (1 M1, 2 M2) of `e5.wgsl` at each case over the library's arrays (`e5lib::init` must have loaded them: `PLANET_SPIKE_E5` set).
+pub fn probe_e5_sample(ctx: &GpuContext, method: u32, cases: &[E5Case]) -> Vec<E5Out> {
+    use wgpu::util::DeviceExt;
+    let device = &ctx.device;
+    crate::e5lib::init(device, &ctx.queue);
+    let (alb, nr, smp) = crate::e5lib::views(device);
+    let variant = if method == 1 { crate::terrain::MeasureVariant::E5M1 } else { crate::terrain::MeasureVariant::E5M2 };
+    let source = format!("{}\n{E5_PROBE_SOURCE}", crate::terrain::measure_source(crate::compact_terrain_shader(32), variant));
+    let module = device
+        .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("e5-probe"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+    let mut words: Vec<u32> = Vec::with_capacity(cases.len() * 16);
+    for c in cases {
+        words.extend([c.face, c.xi as u32, c.yi as u32, c.set]);
+        words.extend([c.xf, c.yf, c.height, c.foot].map(f32::to_bits));
+        words.extend([c.up[0], c.up[1], c.up[2], 0.0].map(f32::to_bits));
+        words.extend([c.nrm[0], c.nrm[1], c.nrm[2], 0.0].map(f32::to_bits));
+    }
+    let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let probes = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("e5-probe-records"),
+        contents: &bytes,
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let out_bytes = (cases.len() * 32) as u64;
+    let results = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("e5-probe-results"),
+        size: out_bytes,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
+    let array = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2Array,
+        multisampled: false,
+    };
+    let storage = |read_only| wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Storage { read_only },
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
+    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("e5-probe"),
+        entries: &[
+            entry(8, array),
+            entry(9, array),
+            entry(10, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+            entry(11, storage(true)),
+            entry(12, storage(false)),
+        ],
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("e5-probe"),
+        bind_group_layouts: &[Some(&bgl)],
+        immediate_size: 0,
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("e5-probe"),
+        layout: Some(&layout),
+        module: &module,
+        entry_point: Some("probe_e5"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("e5-probe"),
+        layout: &bgl,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&alb) },
+            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&nr) },
+            wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::Sampler(&smp) },
+            wgpu::BindGroupEntry { binding: 11, resource: probes.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 12, resource: results.as_entire_binding() },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("e5-probe") });
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("e5-probe"), timestamp_writes: None });
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        assert!(cases.len() <= 65535, "at most 65535 cases a call (one workgroup each, one dispatch dimension)");
+        pass.dispatch_workgroups(cases.len() as u32, 1, 1);
+    }
+    ctx.queue.submit([encoder.finish()]);
+    let data = read_buffer_bytes(ctx, &results, out_bytes);
+    let f = |c: &[u8; 32], i: usize| f32::from_le_bytes([c[4 * i], c[4 * i + 1], c[4 * i + 2], c[4 * i + 3]]);
+    data.as_chunks::<32>()
+        .0
+        .iter()
+        .map(|c| E5Out { alb: [f(c, 0), f(c, 1), f(c, 2)], rough: f(c, 3), n: [f(c, 4), f(c, 5), f(c, 6)] })
+        .collect()
+}
