@@ -262,13 +262,21 @@ fn sm_bias(rule: u32, k: u32) -> vec4<f32> {
     return mtab.bias[(rule - 1u) * 3u + k];
 }
 
+// The lever's ceiling (SPIKE-161, measurement only; the MaterialOnly source with PLANET_SPIKE_SM_CEIL=1): every response on a channel other than the slope,
+// the height and the break-up taken as 1, the bound of what any per-node evaluation of the others could save.
+const SM_CEILING: bool = false;
+
 // An entry's scale times its responses at `channel + bias + k (breakup - 0.5)` (GEN-221): `v0..v2` biased, `br` the unbiased break-up.
 fn sm_product(e: u32, v0: vec4<f32>, v1: vec4<f32>, v2: vec4<f32>, br: f32, rule: u32) -> f32 {
     let entry = mtab.entries[e];
     var p = material_scale(rule, entry.x);
     for (var r = entry.y; r < entry.y + entry.z; r = r + 1u) {
         let ck = mtab.ck[r];
-        p = p * sm_trap(mtab.trap[r], sm_channel(v0, v1, v2, u32(ck.x)) + ck.y * (br - 0.5));
+        let ch = u32(ck.x);
+        if (SM_CEILING && ch >= 2u && ch <= 9u) {
+            continue;
+        }
+        p = p * sm_trap(mtab.trap[r], sm_channel(v0, v1, v2, ch) + ck.y * (br - 0.5));
     }
     return p;
 }

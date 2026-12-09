@@ -56,6 +56,12 @@ pub enum MeasureVariant {
 /// The lit terrain shader with `variant` applied: `ground_detail` is replaced by a function returning the neutral detail (the original is
 /// kept under another name, unused). `Product` returns `source` unchanged.
 pub(crate) fn measure_source(source: String, variant: MeasureVariant) -> String {
+    // SPIKE-161's lever ceiling (measurement only): with PLANET_SPIKE_SM_CEIL=1 the function alone takes the responses on channels 2 to 9 as 1.
+    let source = if variant == MeasureVariant::MaterialOnly && std::env::var("PLANET_SPIKE_SM_CEIL").as_deref() == Ok("1") {
+        source.replace("const SM_CEILING: bool = false;", "const SM_CEILING: bool = true;")
+    } else {
+        source
+    };
     match variant {
         MeasureVariant::Product => return source,
         MeasureVariant::NoMaterial | MeasureVariant::MaterialOnly => {}
