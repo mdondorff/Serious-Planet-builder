@@ -1466,17 +1466,24 @@ pub(crate) fn measure_baseline(
     }
     let mut full: Vec<BaselineRound> = Vec::new();
     let mut without: Vec<BaselineRound> = Vec::new();
+    // S-GroundTex-3 E5 (spike/e5-gpu, REND-088 (b)): with `PLANET_SPIKE_E5=m1|m2` each round also times the method, interleaved with the two others.
+    let e5 = match planet_render::e5lib::method() {
+        Some(1) => Some(V::E5M1),
+        Some(2) => Some(V::E5M2),
+        _ => None,
+    };
+    let mut with_e5: Vec<BaselineRound> = Vec::new();
     let mut k = SHADOW_STILL_FRAMES;
     let mut first = true;
     for _ in 0..COST_ROUNDS {
-        for variant in [V::Product, V::NoMaterial] {
+        for variant in [V::Product, V::NoMaterial].into_iter().chain(e5) {
             r.set_measure_variant(ctx, variant)?;
             let warm = if std::mem::take(&mut first) { COST_WARM_FIRST_S } else { COST_WARM_S };
             let round = baseline_frames(ctx, r, m, camera, sun, lit, &mut k, warm)?;
-            if variant == V::Product {
-                full.push(round);
-            } else {
-                without.push(round);
+            match variant {
+                V::Product => full.push(round),
+                V::NoMaterial => without.push(round),
+                _ => with_e5.push(round),
             }
         }
     }
@@ -1507,7 +1514,15 @@ pub(crate) fn measure_baseline(
             _ => None,
         }
     };
-    Ok(PoseTimes { pose: pose.to_string(), times: NAMES.iter().map(|n| (*n, one(n))).collect() })
+    let mut times: Vec<(&'static str, Option<crate::baselinestats::Stat>)> = NAMES.iter().map(|n| (*n, one(n))).collect();
+    if e5.is_some() {
+        // The method's terrain pass, and its share both ways: over the frame with the ground shading compiled out, and over today's product shading.
+        let terrain_e5 = series(&with_e5, &pass(P::Terrain));
+        times.push(("terrain_e5", stat(&terrain_e5)));
+        times.push(("e5_over_no_material", share(&terrain_e5, &terrain_without)));
+        times.push(("e5_over_today", share(&terrain_e5, &terrain)));
+    }
+    Ok(PoseTimes { pose: pose.to_string(), times })
 }
 
 // spec: REND-077
