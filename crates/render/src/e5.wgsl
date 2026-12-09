@@ -8,6 +8,8 @@
 const E5_METHOD: u32 = E5_METHOD_VALUE;
 const E5_SIZE: f32 = 1024.0;
 const E5_TOP_LOD: f32 = 10.0;
+// The in-plane turn of a hex cell, scaled (1 the definition; 0 the swirl experiment, PLANET_SPIKE_E5_ROT=0).
+const E5_ROT_SCALE: f32 = E5_ROT_VALUE;
 // The break-up's octave cells in 1/32 m (set from the island counts of REND-083 (b)).
 const E5_BREAKUP_C1: i32 = 768;
 const E5_BREAKUP_C2: i32 = 192;
@@ -243,7 +245,7 @@ fn e5_m2(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32
         let dy = drv * hm;
         let bedded = e5_bedded(k);
         let turn = select(6.28318531 * e5_hash(p.face, i, j, 11u), 0.0, bedded);
-        let rot = select(6.28318531 * e5_hash(p.face, i, j, 12u), 0.0, bedded);
+        let rot = select(6.28318531 * E5_ROT_SCALE * e5_hash(p.face, i, j, 12u), 0.0, bedded);
         let fr2 = e5_frame(up, p.ax, turn);
         let d = e5_tangent(up, p, dx, dy);
         let offs = vec2<f32>(e5_hash(p.face, i, j, 13u), e5_hash(p.face, i, j, 14u));

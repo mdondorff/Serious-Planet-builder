@@ -63,7 +63,9 @@ pub(crate) fn measure_source(source: String, variant: MeasureVariant) -> String 
         MeasureVariant::E5M1 | MeasureVariant::E5M2 => {
             let method = if variant == MeasureVariant::E5M1 { "1u" } else { "2u" };
             let mut out = source.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");
-            out.push_str(&include_str!("e5.wgsl").replace("E5_METHOD_VALUE", method));
+            let rot = std::env::var("PLANET_SPIKE_E5_ROT").unwrap_or_else(|_| "1".into());
+            let rot = if rot == "0" { "0.0" } else { "1.0" };
+            out.push_str(&include_str!("e5.wgsl").replace("E5_METHOD_VALUE", method).replace("E5_ROT_VALUE", rot));
             return out;
         }
     }

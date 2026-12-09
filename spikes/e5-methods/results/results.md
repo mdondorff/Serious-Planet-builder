@@ -73,7 +73,7 @@ Status: open (2026-12-09 evening: the twins measured on every bar after four cor
 - The colours differ from today's column because the methods take the sets' albedo where today takes the climate's (the bench's climate is dry: sand); the sheet is not a like-for-like colour comparison.
 
 ## Open (before the owner's look on 2026-12-16)
-1. M2's swirl (the three candidates above) and a second sheet.
+1. M2's swirl (the three candidates above) and a second sheet. Tried 2026-12-09: no in-plane turn alone (`PLANET_SPIKE_E5_ROT=0`) leaves it as it was (the cell frame's own turn still rotates the up plane, and part of the pattern is Grass004's own dark clumps at about 10 pixels a 1.4 m period from 30 m); next: no frame turn either, and cells of two periods.
 2. A normal-strength variant for REND-087 and the mean-keeping break-up fade.
 3. E5-O5 (the WGSL against the twin through a compute entry): taken by sonnet-explorer on `spike/e5-oracle`.
 4. REND-088 (b) in a window the lead gives: each method's own cost against the material-function-off frame.
