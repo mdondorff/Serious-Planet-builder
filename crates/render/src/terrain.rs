@@ -85,6 +85,7 @@ pub(crate) fn measure_source(source: String, variant: MeasureVariant) -> String 
                         "E5_LADDER_VALUE",
                         &format!("{}u", std::env::var("PLANET_SPIKE_E5_LADDER").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0)),
                     )
+                    .replace("// E5_CONST_FNS", &crate::e5lib::consts_wgsl())
                     .replace("E5_COLOUR_VALUE", if std::env::var("PLANET_SPIKE_E5_COLOUR").as_deref() == Ok("set") { "0u" } else { "1u" }),
             );
             return out;

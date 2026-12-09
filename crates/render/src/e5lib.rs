@@ -23,6 +23,68 @@ pub fn method() -> Option<u32> {
 
 static RES: OnceLock<E5Res> = OnceLock::new();
 
+/// What the GPU's last mip of each set holds, decoded as the sampler returns it (E3 level 5): the linear mean albedo and the normal-roughness
+/// texel in [0, 1].
+static CONSTS: OnceLock<Vec<([f32; 3], [f32; 4])>> = OnceLock::new();
+
+fn wgsl_f(v: f32) -> String {
+    format!("{v:.8}")
+}
+
+/// The WGSL of `e5_mean_c(k)` and `e5_nrtop_c(k)` (E3 level 5): the sets' last-mip values as constants once the library is loaded, the reads
+/// otherwise.
+pub(crate) fn consts_wgsl() -> String {
+    let Some(c) = CONSTS.get() else {
+        return "fn e5_mean_c(k: u32) -> vec3<f32> {
+    return textureSampleLevel(e5_alb, e5_smp, vec2<f32>(0.5), i32(k), E5_TOP_LOD).xyz;
+}
+fn e5_nrtop_c(k: u32) -> vec4<f32> {
+    return textureSampleLevel(e5_nr, e5_smp, vec2<f32>(0.5), i32(k), E5_TOP_LOD);
+}
+"
+        .into();
+    };
+    let mut m = String::from(
+        "fn e5_mean_c(k: u32) -> vec3<f32> {
+    switch k {
+",
+    );
+    let mut n = String::from(
+        "fn e5_nrtop_c(k: u32) -> vec4<f32> {
+    switch k {
+",
+    );
+    for (k, (a, t)) in c.iter().enumerate() {
+        let case = if k + 1 == c.len() { "default".to_string() } else { format!("case {k}u") };
+        m.push_str(&format!(
+            "        {case}: {{ return vec3<f32>({}, {}, {}); }}
+",
+            wgsl_f(a[0]),
+            wgsl_f(a[1]),
+            wgsl_f(a[2])
+        ));
+        n.push_str(&format!(
+            "        {case}: {{ return vec4<f32>({}, {}, {}, {}); }}
+",
+            wgsl_f(t[0]),
+            wgsl_f(t[1]),
+            wgsl_f(t[2]),
+            wgsl_f(t[3])
+        ));
+    }
+    m.push_str(
+        "    }
+}
+",
+    );
+    n.push_str(
+        "    }
+}
+",
+    );
+    m + &n
+}
+
 /// The import's low-frequency flattening (on unless `PLANET_SPIKE_E5_FLAT=0`): a tile's own luminance structure above about 1/8 of its
 /// period repeats as a pattern under any lattice (the swirl and rows of Grass004's streaks, 2026-12-09), so the luminance is divided by its
 /// periodic blur (three box passes of radius `n / 16`, sigma about n / 16) and the set's mean kept; the hue stays. Linear light, the twin's.
@@ -257,6 +319,17 @@ pub(crate) fn init(device: &wgpu::Device, queue: &wgpu::Queue) {
                 .collect::<Vec<Vec<[u8; 4]>>>(),
         );
     }
+    let consts = alb_layers
+        .iter()
+        .zip(&nr_layers)
+        .map(|(a, t)| {
+            let a = a.last().expect("E5: a mip chain")[0];
+            let t = t.last().expect("E5: a mip chain")[0];
+            let lin8 = |u: u8| lin(f32::from(u) / 255.0);
+            ([lin8(a[0]), lin8(a[1]), lin8(a[2])], [0, 1, 2, 3].map(|c| f32::from(t[c]) / 255.0))
+        })
+        .collect();
+    let _ = CONSTS.set(consts);
     let albedo = array_texture(device, queue, "e5-albedo", wgpu::TextureFormat::Rgba8UnormSrgb, size as u32, &alb_layers);
     let nr = array_texture(device, queue, "e5-nr", wgpu::TextureFormat::Rgba8Unorm, size as u32, &nr_layers);
     let _ = RES.set(E5Res { albedo, nr, sampler: sampler(device) });

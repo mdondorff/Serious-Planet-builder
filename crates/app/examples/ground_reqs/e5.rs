@@ -542,7 +542,26 @@ fn m1_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
 /// normalised, the albedo blended with the variance-preserving rule around the set's mean, a random turn and in-plane rotation (none for a bedded set)
 /// and an offset per cell.
 pub fn m2_sample(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, f64) {
-    across_faces(p, 2.0 * set.period_m, &|pl| m2_on(set, p, nrm, foot, radius, pl))
+    let ladder = std::env::var("PLANET_SPIKE_E5_LADDER").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+    if ladder < 4 {
+        return across_faces(p, 2.0 * set.period_m, &|pl| m2_on(set, p, nrm, foot, radius, pl));
+    }
+    // S-GroundTex-4 E3 level 4: the distance fade over the texture LOD (8.5 to 9.5) to the last mip's value (e5.wgsl's e5_far)
+    let texel = set.period_m / set.albedo.size as f64;
+    let top = (set.albedo.levels.len() - 1) as f64;
+    let lod = (foot / texel).max(1e-12).log2().clamp(0.0, top);
+    let x = ((lod - 8.5) / 1.0).clamp(0.0, 1.0);
+    let tf = x * x * (3.0 - 2.0 * x);
+    let t = set.nr.levels.last().expect("a mip chain")[0];
+    let far = (set.mean_albedo, mul(nrm, f64::from(t[2])), f64::from(t[3]));
+    if tf >= 1.0 {
+        return far;
+    }
+    let m = across_faces(p, 2.0 * set.period_m, &|pl| m2_on(set, p, nrm, foot, radius, pl));
+    if tf <= 0.0 {
+        return m;
+    }
+    (add(mul(m.0, 1.0 - tf), mul(far.0, tf)), add(mul(m.1, 1.0 - tf), mul(far.1, tf)), m.2 * (1.0 - tf) + far.2 * tf)
 }
 
 fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64, V3, V3, V3)) -> (V3, V3, f64) {
