@@ -141,7 +141,11 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | preview stamp | an edit being dragged, drawn in the vertex stage on stale tiles until they regenerate (REND-033); a stale tile takes the delta only while it still holds the state it had when the preview began (REND-045) | frame, render | accepted |
 | look file | presentation parameters per body (exposure, materials' curves); outside the definition and every key | frame | accepted |
 | presentation data | what the GPU derives only for display (shading, atmosphere, water surface); no CPU twin (CON-14) | render | accepted |
-| material weights | per pixel shares of rock, sand, grass and soil from slope, height, climate and surface type | frame (reference), render | accepted |
+| material weights | per pixel shares of rock, sand, grass and soil from slope, height, climate and surface type | frame (reference), render | retiring (ADR 0138: the surface material replaces it at E3's switch) |
+| surface material | what the ground is on the heightfield: weights over the named materials of the body's table (stable ids), one CPU answer at a direction (GEN-221) that the renderer, placement, physics, sounds and effects share; not the look's appearance | world-def, generators | accepted (ADR 0138, WDEF-021) |
+| substrate, overlay, fallback | the table's entries: substrates share the ground by trapezoid responses over the driver vector; overlays cover what lies below them in order; the fallback takes what no substrate claims | world-def, generators | accepted (WDEF-021, GEN-221) |
+| surface material hash | the hash of a body's table, its regions and the readers' versions; outside the definition hash and every height key (WDEF-022) | world-def, generators | accepted (WDEF-022) |
+| break-up | integer-hash value noise on world cells at 1/32 m that shifts the material responses, continuous over the sphere (GEN-222) | generators | accepted (GEN-222) |
 | horizon map | per-chunk tables of the horizon angle used for terrain shadows, with a coarse horizon from the coupled run for far terrain (GEN-044/045, REND-038) | generators, streaming, render | retiring (ADR 0085) |
 | shadow march | per-pixel ray march toward the sun over the height clipmap, at half resolution, with a penumbra from the closest approach to the sun's disc (ADR 0085 layer 1) | render, frame | accepted, not built |
 | cascaded shadow maps | shadows cast by objects, near the camera (ADR 0085 layer 2) | render | accepted, not built |

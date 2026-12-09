@@ -30,7 +30,7 @@ Detail:
 - overlays: the coverage `c_k` of an overlay is its scale times the product of its responses, clamped to `[0, 1]`; from the topmost overlay down, an overlay's weight is `c_k` times what the overlays above it leave (`1` less their coverages, multiplied), and the substrates' shares are multiplied by what all overlays leave;
 - the query refuses a body whose radius is above 6.0e7 m (GEN-222's cell range) and a direction that is not a finite non-zero vector, naming it;
 - the query's cost (BUDG-003) is reported by a tier-A timing over 1,000 directions, not gated;
-- the current lit path is unchanged: LOOK-008, GEN-072, REND-055 and REND-056 stay as they are until E3's switch amends them (ADR 0138 consequences); LOOK-008's surface-type input is fed 0 today and reads no region (audit in the change's design);
+- the current lit path is unchanged: LOOK-008, GEN-072, REND-055 and REND-056 stay as they are until E3's switch amends them (ADR 0138 consequences); LOOK-008's surface-type input is fed 0 today and reads no region (audited in `openspec/changes/archive/2026-12-09-material-table/proposal.md`);
 - not covered: driver paint (ADR 0076, no paint layer yet); lake shores (the shore entries read the height above the sea level; `liquid_depth_m` covers a lake where the liquid source holds one); a lake source over the store (the trait is given; the store's lakes are a later reader).
 
 #### Scenario: Residency and partition

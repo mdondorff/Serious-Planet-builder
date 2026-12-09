@@ -17,10 +17,10 @@ ADR 0138 (accepted, owner 2026-12-09): what the ground is made of becomes world 
 
 ## Not covered (stated in the specs)
 - The shader's function, the debug view and the look's appearance per material id (E3).
-- The current lit path: LOOK-008, GEN-072, REND-055 and REND-056 stay as they are until E3's switch amends them; LOOK-008's surface-type input is fed 0 today and reads no region (design notes).
+- The current lit path: LOOK-008, GEN-072, REND-055 and REND-056 stay as they are until E3's switch amends them; LOOK-008's surface-type input is fed 0 by the shader and its CPU twin's callers read no region, and the region overlay (VIEW-030) builds its polygons per frame from the footprint, so no artefact keyed by the definition hash reads a region's surface type (audit of this change).
 - Driver paint (ADR 0076): no paint layer exists; the function takes none.
 - Lake shores: the shore entries read the height above the sea level; `liquid_depth_m` covers a lake where the liquid source holds one; a lake source over the store is a later reader.
-- The query's cost (BUDG-003) is reported by a tier-A timing, not gated.
+- The query's cost (BUDG-003) is reported by a tier-A timing, not gated: about 80 us a direction on one thread on the `Reference` field.
 
 ## Impact
 - Format: schema version 2 -> 3 (the identity step: a version-2 file loads, every body has the Earth preset, and it equals the version-3 fixture of the same content); `TERRAIN_BUNDLE_FORMAT_VERSION` 2 -> 3, `BUNDLE_FORMAT_VERSION` 1 -> 2.

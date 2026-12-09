@@ -46,7 +46,8 @@ Detail:
 | wetland | `moisture` 0.4 | wet 2 |
 | urban | - | grass 0.3 |
 
-- the Earth preset is the only preset: every body has a sea (WDEF-006); a body without a liquid surface writes its own table without `shore` and `seabed`.
+- the Earth preset is the only preset: every body has a sea (WDEF-006); a body without a liquid surface writes its own table without `shore` and `seabed`;
+- schema version 3 is this table's step only; ADR 0117 (proposed: driver regions as a world-level table) plans a step of its own and names no number, so when it is built it is the next version after 3 and its step runs after this one (an identity step here, so the order adds nothing to migrate).
 
 #### Scenario: The preset
 - **WHEN** a definition without a table is read, and one with the Earth preset written into its file
