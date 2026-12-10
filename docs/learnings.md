@@ -182,8 +182,3 @@ Scope: frame water plan (REND-065)
 ## 2026-12-05 Judge a lake-shore change against the last good build
 Scope: frame water plan and replays (REND-065, REND-070)
 - #1818 dropped the lake bowl and tinted against the lake's level: green land was cut along node edges; its replays compared only the flood. Judge against the bench render of the last good build, candidates built on the change's code.
-
-## 2026-12-10 BC5 normals miss a pre-set angle bound at 1024
-Scope: ground texture pack (REND-090, TEST-231)
-- x, y with z rebuilt: Rock030 p99 16.4 deg, Gravel026 10.6 deg against 8; the residue is BC5's eight steps per block over mip 0's micro-relief. Stereographic: 9.3 and 8.1 deg, for one division and a dot. Measure decode bounds on library sets before fixing them.
-- ambientCG's normal maps are not unit length (Grass004 median 0.68): a length-shaded set darkens as a whole by its mean g; the pack records it per set.
