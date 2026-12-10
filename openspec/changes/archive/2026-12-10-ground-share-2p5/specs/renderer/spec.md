@@ -1,3 +1,7 @@
+## RENAMED Requirements
+- FROM: `### Requirement: REND-044 The ground shading costs at most 2.0 ms of the terrain pass`
+- TO: `### Requirement: REND-044 The ground shading costs at most 2.5 ms of the terrain pass`
+
 ## MODIFIED Requirements
 
 ### Requirement: REND-044 The ground shading costs at most 2.5 ms of the terrain pass
