@@ -85,8 +85,13 @@ pub enum Verdict {
     Keep(String),
 }
 
-/// The prune decision (BUILD-039): removable only when it is not the current or the root worktree, not locked, clean, and either its branch's merged
-/// PR ended at its head commit or it is detached at an ancestor of `origin/main`.
+/// Whether `norm_path` is a persistent `ag2` warm worktree slot (`/.agents/worktrees/slot-*`).
+pub fn is_persistent_ag2_slot(norm_path: &str) -> bool {
+    norm_path.rsplit_once("/.agents/worktrees/").is_some_and(|(_, tail)| !tail.contains('/') && tail.starts_with("slot-"))
+}
+
+/// The prune decision (BUILD-039, BUILD-091): removable only when it is not the current or the root worktree, not a persistent `ag2` slot,
+/// not locked, clean, and either its branch's merged PR ended at its head commit or it is detached at an ancestor of `origin/main`.
 pub fn prune_verdict(i: &Info) -> Verdict {
     let keep = |why: &str| Verdict::Keep(why.to_string());
     if i.is_root {
@@ -94,6 +99,9 @@ pub fn prune_verdict(i: &Info) -> Verdict {
     }
     if i.is_current {
         return keep("the current worktree");
+    }
+    if is_persistent_ag2_slot(&norm(&i.entry.path)) {
+        return keep("persistent ag2 slot");
     }
     if i.entry.locked {
         return keep("locked");
@@ -179,7 +187,7 @@ pub fn collect(root: &Path, use_gh: bool, size_budget: Option<Duration>) -> Res<
             merged_pr: merged,
             head_in_main,
             size,
-            misplaced: idx > 0 && !n.contains("/.claude/worktrees/"),
+            misplaced: idx > 0 && !n.contains("/.claude/worktrees/") && !n.contains("/.agents/worktrees/"),
         });
     }
     Ok(out)
@@ -211,7 +219,7 @@ pub fn render(infos: &[Info]) -> String {
             tags.push("locked".into());
         }
         if i.misplaced {
-            tags.push("outside .claude/worktrees".into());
+            tags.push("outside .claude/worktrees or .agents/worktrees".into());
         }
         let pr = i.merged_pr.map(|n| format!("PR {n} merged")).unwrap_or_else(|| {
             if i.head_in_main {
@@ -315,7 +323,7 @@ mod tests {
         assert!(v[2].branch.is_none() && v[2].prunable && !v[2].locked);
     }
 
-    // spec: BUILD-039
+    // spec: BUILD-039, BUILD-091, TEST-229
     #[test]
     fn only_clean_merged_or_detached_ancestor_worktrees_are_removable() {
         let mut merged = info(Some("change/x"));
@@ -342,6 +350,15 @@ mod tests {
         let mut locked = merged.clone();
         locked.entry.locked = true;
         assert_eq!(prune_verdict(&locked), Verdict::Keep("locked".into()));
+
+        // Persistent ag2 slots under /.agents/worktrees/slot-* are always kept even when clean and detached at origin/main.
+        let mut slot_a = ancestor.clone();
+        slot_a.entry.path = "C:/DEV/R/.agents/worktrees/slot-a".into();
+        assert_eq!(prune_verdict(&slot_a), Verdict::Keep("persistent ag2 slot".into()));
+        assert!(is_persistent_ag2_slot(&norm("C:/DEV/R/.agents/worktrees/slot-rd")));
+        assert!(!is_persistent_ag2_slot(&norm("C:/DEV/R/.agents/worktrees/temp-branch")));
+        assert!(!is_persistent_ag2_slot(&norm("C:/DEV/R/.claude/worktrees/slot-a")));
+
         // A branch with a merged PR that kept growing after the merge: the PR's head is not the worktree's head, so no PR is found for it.
         assert_eq!(merged_pr_from_json(r#"[{"headRefOid":"old","number":5}]"#, "abc"), None);
     }
@@ -373,7 +390,7 @@ mod tests {
         capture(dir, "git", args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
     }
 
-    // spec: BUILD-039
+    // spec: BUILD-039, BUILD-091, TEST-229
     #[test]
     fn prune_in_a_real_repository_removes_the_finished_worktree_and_keeps_the_rest() {
         let base = std::env::temp_dir().join(format!("worktrees-{}", std::process::id()));
@@ -391,22 +408,27 @@ mod tests {
         let done = base.join("done");
         let dirty = base.join("dirty");
         let ahead = base.join("ahead");
+        let slot_a = root.join(".agents").join("worktrees").join("slot-a");
+        std::fs::create_dir_all(slot_a.parent().unwrap()).unwrap();
         git(&root, &["worktree", "add", "-q", "--detach", done.to_str().unwrap(), "HEAD"]);
         git(&root, &["worktree", "add", "-q", "--detach", dirty.to_str().unwrap(), "HEAD"]);
         git(&root, &["worktree", "add", "-q", "--detach", ahead.to_str().unwrap(), "HEAD"]);
+        git(&root, &["worktree", "add", "-q", "--detach", slot_a.to_str().unwrap(), "HEAD"]);
         std::fs::write(dirty.join("new.txt"), "wip").unwrap();
         std::fs::write(ahead.join("b.txt"), "b").unwrap();
         git(&ahead, &["add", "b.txt"]);
         git(&ahead, &["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "unmerged"]);
 
         let infos = collect(&root, false, None).unwrap();
-        assert_eq!(infos.len(), 4);
+        assert_eq!(infos.len(), 5);
+        assert!(infos.iter().find(|i| i.entry.path.contains("slot-a")).is_some_and(|i| !i.misplaced));
         let lines = prune(&root, &infos);
         assert!(lines.iter().any(|l| l.starts_with("removed") && l.contains("done")), "{lines:?}");
         assert!(lines.iter().any(|l| l.starts_with("kept") && l.contains("dirty") && l.contains("uncommitted")), "{lines:?}");
         assert!(lines.iter().any(|l| l.starts_with("kept") && l.contains("ahead") && l.contains("not in origin/main")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("kept") && l.contains("slot-a") && l.contains("persistent ag2 slot")), "{lines:?}");
         assert!(lines.iter().any(|l| l.starts_with("kept") && l.contains("the root")), "{lines:?}");
-        assert!(!done.exists() && dirty.exists() && ahead.exists() && root.exists());
+        assert!(!done.exists() && dirty.exists() && ahead.exists() && slot_a.exists() && root.exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -730,7 +730,7 @@ Source: Owner 2026-11-08 (C: reached 100 %; about 8,500 `planet-*` folders in th
 - **THEN** the scratch is empty again and the three variables name it
 
 ### Requirement: BUILD-039 Worktrees are listed and pruned safely, and the disk is gated
-`cargo xtask worktrees` SHALL list every worktree with size (time-limited), branch, uncommitted count, last commit and merged PR. `--prune` SHALL remove, through `git worktree remove` without `--force`, only a clean, unlocked worktree whose branch's merged PR ended at its head commit or that is detached at an ancestor of `origin/main`; never the current worktree or the root; it SHALL print what it removed and kept. `prepush` SHALL warn above 12 worktrees naming the prune command. `prepush`, `store` and `bake` SHALL refuse below 20 GB free on the worktree's drive, naming the free space, the largest folders of `target/` and the prune command, and warn below 50 GB.
+`cargo xtask worktrees` SHALL list every worktree with size (time-limited), branch, uncommitted count, last commit and merged PR. `--prune` SHALL remove, through `git worktree remove` without `--force`, only a clean, unlocked worktree whose branch's merged PR ended at its head commit or that is detached at an ancestor of `origin/main`; never the current worktree, the root, or a persistent `ag2` slot under `.agents/worktrees/slot-*` (BUILD-091); it SHALL print what it removed and kept. `prepush` SHALL warn above 12 worktrees naming the prune command. `prepush`, `store` and `bake` SHALL refuse below 20 GB free on the worktree's drive, naming the free space, the largest folders of `target/` and the prune command, and warn below 50 GB.
 
 Verify: A
 Status: active
@@ -767,7 +767,7 @@ Source: Owner 2026-11-09 (management rules become checks), planner inbox #94 (#1
 - **THEN** the first three are refused naming the gate or commit and the last passes; the summary names the gates measured by one lane
 
 ### Requirement: BUILD-043 The lanes are listed with their state
-`cargo xtask lanes` SHALL print, for each lane of `docs/tools/lanes.txt` (a lane name and the prefix of its worktree directory under `.claude/worktrees/`; no machine paths), the last commit of its worktree with its age, the open PR of its branch, the highest `## #N` heading of its inbox file (`PLANET_INBOX_DIR`, else `SeriousPlanetData/lanes` beside the main checkout) and the running `cargo`, `rustc`, `nextest` or `target/` executables whose path lies in its worktree; other build processes SHALL be listed as not attributed. A missing piece SHALL print `-` and the command SHALL NOT fail for it.
+`cargo xtask lanes` SHALL print, for each lane of `docs/tools/lanes.txt` (a lane name and the prefix of its worktree directory under `.claude/worktrees/` or `.agents/worktrees/`; no machine paths), the last commit of its worktree with its age, the open PR of its branch, the highest `## #N` heading of its inbox file (`PLANET_INBOX_DIR`, else `SeriousPlanetData/lanes` beside the main checkout) and the running `cargo`, `rustc`, `nextest` or `target/` executables whose path lies in its worktree; other build processes SHALL be listed as not attributed. A missing piece SHALL print `-` and the command SHALL NOT fail for it.
 
 Verify: A
 Status: active
@@ -1738,3 +1738,22 @@ Detail:
 #### Scenario: The codecs
 - **WHEN** the sha256, the CRC-32 and the inflate run on their known answers (the empty string, `abc`, the 448-bit FIPS vector, a million `a`; `123456789`; stored, fixed and dynamic deflate streams of a reference compressor)
 - **THEN** each gives the known answer, and a truncated or corrupt deflate stream is an error, never a panic
+
+### Requirement: BUILD-091 Persistent warm worktree slot pool
+`cargo xtask slot <init|register-lead|status|lease|claim|release|destroy>` SHALL manage persistent warm worktrees under `<owned-root>/.agents/worktrees/<slot>` (default `slot-a`, `slot-b`, `slot-rd`, gitignored) and per-clone state under `<git-common-dir>/planet-harness/` (`lead.cid`, `slots/<slot>.lease`), switching branches and detaching at `origin/main` in place without deleting `target/`. `cargo xtask worktrees` SHALL treat `.agents/worktrees/` as a valid worktree location and protect `.agents/worktrees/slot-*` from `--prune`. `cargo xtask lanes` SHALL match worktrees under both `.claude/worktrees/` and `.agents/worktrees/`.
+
+Verify: A
+Status: active
+Source: owner (2026-12-09 dual-mode harness), ADR 0128, BUILD-039, BUILD-043, BUILD-062, TEST-229
+Detail:
+- `init [names...]`: creates detached worktrees at `origin/main` if absent (default `slot-a`, `slot-b`, `slot-rd`), idempotent on existing slots.
+- `register-lead --cid <cid>`: refuses when `mode != lead` or `lead.cid` is already set; atomically creates `lead.cid`.
+- `status [--no-size]`: prints active mode, `lead.cid`, and per-slot branch/detached HEAD, dirty count, lease (`owner`, `cid` or `unclaimed`, age), `target/` size, and matching build PIDs.
+- `lease <slot> --owner <name> --branch <branch> [--no-fetch]`: refuses if uninitialized, leased, or dirty; fetches `origin main` (unless `--no-fetch`), runs `git checkout -B <branch> origin/main` in place preserving `target/`, and writes unclaimed `<slot>.lease` (`owner`, `branch`, empty `cid`, ISO-8601 UTC `leased_at`).
+- `claim <slot> --cid <cid>`: refuses if unleased or already claimed by a different `cid`; idempotent for the same `cid`; atomically replaces `<slot>.lease` with `cid=<cid>`.
+- `release <slot> [--force-clean]`: refuses uncommitted changes unless `--force-clean` (which resets and cleans untracked files with `-e target/`), detaches at `origin/main`, and deletes `<slot>.lease` while preserving warm `target/`.
+- `destroy <slot>`: refuses if leased or dirty; removes the worktree via `git worktree remove` (never `--force`) and removes any lease file.
+
+#### Scenario: Slot lease, claim, release, and warm target preservation
+- **WHEN** `slot init`, `slot lease`, `slot claim`, `slot status`, `slot release`, and `slot destroy` run on a repository with a warm `target/` artifact inside `slot-a`
+- **THEN** `lease` switches branches in place, `claim` atomically binds `cid` and rejects conflicting `cid`s, `release` (including `--force-clean`) detaches at `origin/main` while preserving `target/`, `worktrees --prune` keeps `slot-*` as `persistent ag2 slot`, and `destroy` refuses leased/dirty slots and removes clean unleased ones

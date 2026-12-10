@@ -1,0 +1,1 @@
+- 2026-12-09 **worktree-slots**: added persistent warm worktree slot pool `cargo xtask slot <init|register-lead|status|lease|claim|release|destroy>` under `.agents/worktrees/` with per-clone leases under `<git-common-dir>/planet-harness/`, protected `slot-*` from `worktrees --prune`, and extended `worktrees`/`lanes`/`.gitignore` for `.agents/worktrees/` (BUILD-091, TEST-229).

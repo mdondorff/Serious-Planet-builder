@@ -3534,3 +3534,14 @@ Detail:
 #### Scenario: Off
 - **WHEN** tier C runs with the default look
 - **THEN** no golden moves
+
+### Requirement: TEST-229 Persistent worktree slots, lease lifecycle, and worktree/lane discovery
+Tier-A tests in `xtask/src/slots.rs`, `xtask/src/worktrees.rs`, and `xtask/src/lanes.rs` SHALL cover BUILD-091, BUILD-039, and BUILD-043: lease format and ISO-8601 round-trip, `register-lead` mode and single-binding enforcement, idempotent `slot init`, `slot lease`/`claim`/`release`/`destroy` lifecycle preserving warm `target/` (including `--force-clean`), `slot status` output with matching build PIDs, `.agents/worktrees/slot-*` prune protection and misplaced classification, and `.agents/worktrees/` lane matching.
+
+Verify: A
+Status: active
+Source: owner (2026-12-09 dual-mode harness), BUILD-091, BUILD-039, BUILD-043
+
+#### Scenario: Slot pool fixtures
+- **WHEN** `cargo test -p xtask` runs the `slots`, `worktrees`, and `lanes` test suites
+- **THEN** every clause of BUILD-091 has a Tier-A assertion citing BUILD-091 and TEST-229
