@@ -6,7 +6,7 @@ use crate::util::{run, Res};
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: cargo xtask look-compare --poses FILE [--scene capture-stills|material-bench] [--size WxH] [--seed N] [--adapter software|hardware] [--run NAME] [--scale M] \
---variant NAME [--bin EXE] [--commit DIR | --store DIR] [--env KEY=VALUE]... [--what TEXT] [--crops DIR] --variant NAME ...  (two or more variants; the options after a --variant are that variant's)";
+--variant NAME [--bin EXE] [--commit DIR | --store DIR] [--env KEY=VALUE]... [--look FILE] [--what TEXT] [--crops DIR] --variant NAME ...  (two or more variants; the options after a --variant are that variant's)";
 
 /// One variant: how its stills are drawn.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -19,6 +19,8 @@ pub struct Variant {
     pub world: Option<(String, String)>,
     pub env: Vec<(String, String)>,
     pub crops: String,
+    /// spike/sgt4-e4: the variant's look file (`test-render --look`); empty: none.
+    pub look: String,
 }
 
 /// The parsed command line.
@@ -85,7 +87,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
                 }
                 o.variants.push(Variant { name, ..Variant::default() });
             }
-            "--bin" | "--commit" | "--store" | "--env" | "--what" | "--crops" => {
+            "--bin" | "--commit" | "--store" | "--env" | "--what" | "--crops" | "--look" => {
                 let v = value(a)?;
                 let cur = o.variants.last_mut().ok_or(format!("{a} comes before any --variant ({USAGE})"))?;
                 match a.as_str() {
@@ -97,6 +99,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
                         cur.what = v;
                     }
                     "--crops" => cur.crops = v,
+                    "--look" => cur.look = v,
                     "--env" => {
                         let (k, val) = v.split_once('=').ok_or(format!("--env wants KEY=VALUE, not `{v}` ({USAGE})"))?;
                         if k.is_empty() {
@@ -166,6 +169,9 @@ pub fn still_args(o: &Opts, v: &Variant, out: &Path) -> Vec<String> {
     }
     if let Some(s) = &o.seed {
         a.extend(["--seed".to_string(), s.clone()]);
+    }
+    if !v.look.is_empty() {
+        a.extend(["--look".to_string(), v.look.clone()]);
     }
     // Every still prints its variant (VIEW-069's `--note`): `<name> - <what>`, or the name alone when the variant says nothing of itself. The bench prints its own label and takes no note.
     if o.scene == "capture-stills" {

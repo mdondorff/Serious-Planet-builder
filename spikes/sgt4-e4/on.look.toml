@@ -1,0 +1,6 @@
+schema_version = 11
+kind = "look"
+
+# E3 cost window (REND-080 against REND-044): the function on, the Earth appearances.
+[body.0.surface_material]
+on = true

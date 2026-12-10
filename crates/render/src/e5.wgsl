@@ -946,10 +946,15 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
     var sk2 = 0.0;
     var wc1 = vec3<f32>(0.0);
     var wc2 = vec3<f32>(0.0);
-    if (E4_SM_TOP && SURFACE_MATERIAL && mtab.flags.x != 0u) {
+    if (E4_SM_TOP) {
         // S-GroundTex-4 E4 (spike): the surface material function (REND-080, GEN-221 with GEN-222's break-up; SPIKE-161's sm_mean, generated with
         // PLANET_SPIKE_SM_GEN=1) gives the top two materials; each takes its M2 set (E4_SETS) and its look appearance as the world colour. Two
-        // materials of one set (sand and soil) are one sample with their colours mixed by weight. No legacy weights, no E5 break-up of the slope.
+        // materials of one set (sand and soil) are one sample with their colours mixed by weight. E1's weights and break-up are the only ones (the
+        // owner, 2026-12-10): M2's own material_weights() and its slope break-up are cut from the source below (E4_LEGACY_BEGIN to _END).
+        // Without the function's table (or its pipelines) there is no ground detail.
+        if (!SURFACE_MATERIAL || mtab.flags.x == 0u) {
+            return out;
+        }
         let word = tile_refs[node_index].w;
         let ms = sm_mean(
             vec4<f32>(dot(n, up), h, material_liquid(word, h + g.extra.x), t),
@@ -970,7 +975,9 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
             sk2 = 0.0;
             k2 = select(0u, 1u, k1 == 0u);
         }
-    } else {
+    }
+    // E4_LEGACY_BEGIN
+    else {
         var bu = 0.0;
         if ((E5_SPLIT & 8u) == 0u) {
             bu = 0.65 * e5_noise(pos, E5_BREAKUP_C1, 21u, foot) + 0.35 * e5_noise(pos, E5_BREAKUP_C2, 22u, foot);
@@ -1044,6 +1051,7 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
             wc2 = world_c[k2];
         }
     }
+    // E4_LEGACY_END
     let wsum = sk1 + sk2;
     if (wsum <= 0.0) {
         return out;

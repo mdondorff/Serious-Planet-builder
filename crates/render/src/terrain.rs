@@ -108,6 +108,12 @@ pub(crate) fn measure_source(source: String, variant: MeasureVariant) -> String 
             // mean is not drawn); off (no table, a debug view, or M2 gave nothing) the multiplier stays the detail's as before.
             let lit_head = "fn material_lit(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>, gd: GroundDetail, dm: vec3<f32>, base: vec3<f32>) -> MaterialLit {\n    if (!SURFACE_MATERIAL) {\n        return MaterialLit(dm, gd.rough);\n    }\n    if (mtab.flags.x == 0u || g.mode.x > 1u) {\n        return MaterialLit(dm, gd.rough);\n    }\n";
             assert_eq!(out.matches(lit_head).count(), 1, "material_lit's head as SPIKE-161 left it");
+            if crate::e5lib::e4_on() {
+                // The owner (2026-12-10): E1's weights and break-up are the only ones; M2's material_weights() and slope break-up leave the source.
+                let (a, b) = (out.find("    // E4_LEGACY_BEGIN\n").expect("the legacy block's start"), out.find("    // E4_LEGACY_END\n").expect("its end"));
+                out.replace_range(a..b + "    // E4_LEGACY_END\n".len(), "");
+                assert!(!out.contains("material_weights(vec4<f32>(cs_w"), "no legacy weights in E4's ground detail");
+            }
             out = out.replace(
                 lit_head,
                 &format!("{lit_head}    if (E4_SM_TOP && gd.rough >= 0.0) {{\n        return MaterialLit(gd.mul * gd.tone / base, gd.rough);\n    }}\n    if (E4_SM_TOP) {{\n        return MaterialLit(dm, gd.rough);\n    }}\n"),
@@ -3286,7 +3292,9 @@ impl TerrainRenderer {
         let material_frame = plan.surface_material.is_some()
             && plan.lit.is_some()
             && self.lit.is_some()
-            && matches!(self.measure_variant, MeasureVariant::Product | MeasureVariant::MaterialOnly);
+            && (matches!(self.measure_variant, MeasureVariant::Product | MeasureVariant::MaterialOnly)
+                // S-GroundTex-4 E4 (spike): E4's M2 takes the function's top two, so it draws through the material pipelines.
+                || (self.measure_variant == MeasureVariant::E5M2 && crate::e5lib::e4_on()));
         if material_frame {
             let views = plan.lit.as_ref().is_some_and(|l| l.view.index() >= 14);
             // SPIKE-161 (b): with PLANET_SPIKE_SM_GEN=1 the material pipelines take `sm_mean` generated from the plan's table (made again when it changes).

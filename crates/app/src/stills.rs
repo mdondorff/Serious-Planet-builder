@@ -1544,6 +1544,11 @@ pub(crate) fn measure_baseline(
         times.push(("terrain_e5", stat(&terrain_e5)));
         times.push(("e5_over_no_material", share(&terrain_e5, &terrain_without)));
         times.push(("e5_over_today", share(&terrain_e5, &terrain)));
+        if sm.is_some() {
+            // S-GroundTex-4 E4 (spike/sgt4-e4): with the function alone timed too, M2's own share is E4's pass over the function's.
+            let terrain_sm = series(&with_sm, &pass(P::Terrain));
+            times.push(("e4_m2_over_sm", share(&terrain_e5, &terrain_sm)));
+        }
     }
     Ok(PoseTimes { pose: pose.to_string(), times })
 }

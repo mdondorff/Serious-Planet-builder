@@ -46,6 +46,17 @@ pub fn e4_sets_packed() -> u32 {
     t.materials.iter().enumerate().fold(0, |acc, (i, (_, name))| acc | (e4_set_of(name) << (3 * i)))
 }
 
+#[cfg(test)]
+mod e4_tests {
+    #[test]
+    fn e4_sets_of_the_earth_presets_slots() {
+        // rock, scree, soil, grass, sand, shore, seabed, wet, snow
+        let p = super::e4_sets_packed();
+        let v: Vec<u32> = (0..9).map(|i| (p >> (3 * i)) & 7).collect();
+        assert_eq!(v, [0, 1, 4, 3, 4, 4, 4, 4, 2]);
+    }
+}
+
 static RES: OnceLock<E5Res> = OnceLock::new();
 
 /// What the GPU's last mip of each set holds, decoded as the sampler returns it (E3 level 5): the linear mean albedo and the normal-roughness
