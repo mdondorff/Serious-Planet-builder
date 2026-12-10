@@ -3,7 +3,14 @@
 Opened: 2026-12-09
 Exit: S-GroundTex-4 E2 (mode P; the lead's order #235, 2026-12-09); park after 2 lane-days with this record.
 Question: how many fragments per pixel does the lit terrain pass shade at the 13 baseline poses, and if more than 1.5 anywhere, does a front-to-back block order (in the frame's plan, CON-03) or a depth pre-pass cut the pass's cost without changing the picture?
+Hypothesis: the terrain pass shades several fragments per pixel because the plan draws its nodes in tile order (coarse before fine within a face: back to front), so early depth rejects little; ordering the draws front to back leaves about one shaded fragment per pixel and cuts the pass's time where it is fragment-bound, without changing a pixel.
+Constraints: spike code on `spike/terrain-overdraw` (never merged); the order lives in the frame's plan (CON-03), behind a switch, default unchanged; counts on WARP (counting is not timing), times only in an RTX window the lead grants; the 13 baseline poses at 1440p (stills at 2560 x 1440).
 Out of scope: the material function and M2 themselves (E1, E3); water, sky and the shadow passes; changing the default draw path on main (spike branches never merge).
+Evaluation (quantitative): the sprint's gate, set before the code: G1, G2 and G3 below.
+Evaluation (visual): none beyond G3 (the stills byte-equal between the orders); no sheet, since the picture is not to change.
+Falsifier: the shaded count at most 1.5 at every pose (nothing to cut), or front-to-back leaving the shaded count or the terrain pass's time at alpine-30m-midday within the bars' margins (G2), or any still differing (G3).
+Code location: branch `spike/terrain-overdraw` (throwaway): `crates/render/src/overdraw.rs`, `crates/render/tests/gpu_overdraw.rs`, `crates/frame/src/terrain.rs` (`plan_terrain_keyed`), `crates/app/src/stills.rs` (the prints).
+Header fields (2026-12-10): Hypothesis to Code location were added for BUILD-076 after the first runs; they restate the order and the bars set before the code.
 
 ## Definitions (before the code)
 | Term | Definition |
