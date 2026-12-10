@@ -1,0 +1,59 @@
+$ PLANET_DEPTH_COMPLEXITY=1 [PLANET_SPIKE_FRONT_TO_BACK=1] target/release/planet.exe test-render --scene capture-stills --seed 14 --regions C:/DEV/SeriousPlanetData/worlds/s9-bench-c1/regions.toml --rivers off --poses docs/tools/poses/ground-baseline/<region>.toml   (WARP, 2560x1440; spike/terrain-overdraw f9368b2cb; four runs paused for other lanes' RTX windows)
+# today's order
+== default alpine
+adapter: Dx12 Microsoft Basic Render Driver (Cpu), key dx12-microsoft-basic-render-driver
+depth complexity alpine-300m-midday: 2082 nodes; covered 72.6 %; shaded mean 1.724 p95 5 max 31; rasterized mean 4.091 p95 16 max 81
+depth complexity alpine-300m-sunset: 2082 nodes; covered 72.6 %; shaded mean 1.724 p95 5 max 31; rasterized mean 4.091 p95 16 max 81
+depth complexity alpine-30m-midday: 2959 nodes; covered 73.8 %; shaded mean 2.533 p95 7 max 37; rasterized mean 5.373 p95 20 max 99
+== default hills
+adapter: Dx12 Microsoft Basic Render Driver (Cpu), key dx12-microsoft-basic-render-driver
+depth complexity hills-300m-midday: 1706 nodes; covered 72.2 %; shaded mean 1.384 p95 3 max 18; rasterized mean 3.483 p95 13 max 82
+depth complexity hills-300m-sunset: 1706 nodes; covered 72.2 %; shaded mean 1.384 p95 3 max 18; rasterized mean 3.483 p95 13 max 82
+depth complexity hills-30m-midday: 2184 nodes; covered 57.3 %; shaded mean 1.560 p95 4 max 25; rasterized mean 4.894 p95 21 max 118
+== default piedmont
+adapter: Dx12 Microsoft Basic Render Driver (Cpu), key dx12-microsoft-basic-render-driver
+depth complexity piedmont-300m-midday: 1564 nodes; covered 73.5 %; shaded mean 1.386 p95 4 max 23; rasterized mean 3.508 p95 14 max 80
+depth complexity piedmont-300m-sunset: 1564 nodes; covered 73.5 %; shaded mean 1.386 p95 4 max 23; rasterized mean 3.508 p95 14 max 80
+== default piedmont30
+depth complexity piedmont-30m-midday: 2026 nodes; covered 68.0 %; shaded mean 1.623 p95 4 max 16; rasterized mean 4.461 p95 18 max 78
+== default coast
+depth complexity coast-300m-midday: 1470 nodes; covered 72.3 %; shaded mean 1.326 p95 3 max 16; rasterized mean 3.237 p95 13 max 69
+depth complexity coast-300m-sunset: 1470 nodes; covered 72.3 %; shaded mean 1.326 p95 3 max 16; rasterized mean 3.237 p95 13 max 69
+depth complexity coast-30m-midday: 1862 nodes; covered 57.4 %; shaded mean 1.469 p95 4 max 24; rasterized mean 4.458 p95 17 max 108
+== default coastwest
+depth complexity coast-300m-west: 1451 nodes; covered 72.1 %; shaded mean 2.141 p95 8 max 43; rasterized mean 3.231 p95 14 max 69
+# front-to-back
+== ftb alpine
+depth complexity alpine-300m-midday: 2082 nodes; covered 72.6 %; shaded mean 1.014 p95 1 max 4; rasterized mean 4.091 p95 16 max 81
+== ftb alpine
+depth complexity alpine-300m-sunset: 2082 nodes; covered 72.6 %; shaded mean 1.014 p95 1 max 4; rasterized mean 4.091 p95 16 max 81
+depth complexity alpine-30m-midday: 2959 nodes; covered 73.8 %; shaded mean 1.028 p95 1 max 5; rasterized mean 5.373 p95 20 max 99
+== ftb hills
+depth complexity hills-300m-midday: 1706 nodes; covered 72.2 %; shaded mean 1.012 p95 1 max 7; rasterized mean 3.483 p95 13 max 82
+depth complexity hills-300m-sunset: 1706 nodes; covered 72.2 %; shaded mean 1.012 p95 1 max 7; rasterized mean 3.483 p95 13 max 82
+depth complexity hills-30m-midday: 2184 nodes; covered 57.3 %; shaded mean 1.012 p95 1 max 11; rasterized mean 4.894 p95 21 max 118
+== ftb piedmont
+depth complexity piedmont-300m-midday: 1564 nodes; covered 73.5 %; shaded mean 1.007 p95 1 max 8; rasterized mean 3.508 p95 14 max 80
+depth complexity piedmont-300m-sunset: 1564 nodes; covered 73.5 %; shaded mean 1.007 p95 1 max 8; rasterized mean 3.508 p95 14 max 80
+depth complexity piedmont-30m-midday: 2026 nodes; covered 68.0 %; shaded mean 1.009 p95 1 max 6; rasterized mean 4.461 p95 18 max 78
+== ftb coast
+depth complexity coast-300m-midday: 1470 nodes; covered 72.3 %; shaded mean 1.005 p95 1 max 12; rasterized mean 3.237 p95 13 max 69
+depth complexity coast-300m-sunset: 1470 nodes; covered 72.3 %; shaded mean 1.005 p95 1 max 12; rasterized mean 3.237 p95 13 max 69
+depth complexity coast-30m-midday: 1862 nodes; covered 57.4 %; shaded mean 1.006 p95 1 max 10; rasterized mean 4.458 p95 17 max 108
+depth complexity coast-300m-west: 1451 nodes; covered 72.1 %; shaded mean 1.006 p95 1 max 6; rasterized mean 3.231 p95 14 max 69
+== picture comparison
+alpine-300m-sunset.png: byte-equal
+alpine-30m-midday.png: byte-equal
+coast-300m-midday.png: byte-equal
+coast-300m-sunset.png: byte-equal
+coast-300m-west.png: byte-equal
+coast-30m-midday.png: byte-equal
+hills-300m-midday.png: byte-equal
+hills-300m-sunset.png: byte-equal
+hills-30m-midday.png: byte-equal
+piedmont-300m-midday.png: byte-equal
+piedmont-300m-sunset.png: byte-equal
+piedmont-30m-midday.png: byte-equal
+
+[exited with code 0]
+# (alpine-300m-midday front-to-back PNG byte-equal, checked with cmp at 07:25)
