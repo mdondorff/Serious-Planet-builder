@@ -101,3 +101,6 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 
 ## Render look, after O8 (ground-textures epic or the post-O8 look phase)
 - Water waves without a lattice (owner, 2026-12-07; look item #3's deep-water grid): ATMO-013's four fixed plane waves (60 / 37.2 / 22.8 / 13.8 m, fixed directions) cross into a regular lattice of about 35 m (explorer, `lanes/digest/look-S-Erosion-8-E1/item3-water-grid.md`). When built: A and B together, irregular wavelength ratios and directions plus more small waves, and a slow non-periodic spatial modulation so crests do not stripe across multi-km lakes; changes ATMO-013's numbers; golden and look review after. Pure runtime shading, outside S-Erosion-9's bake scope.
+
+## From S-GroundTex-4 (owner, 2026-12-10)
+- The bench world's crease band (GEN-109) draws hard curved outlines in the lit ground and steps the material weights (E4's geometry-only still, `lanes/digest/sprints/S-GroundTex-4/e4-look/`): landform-erosion, out of ground-textures.

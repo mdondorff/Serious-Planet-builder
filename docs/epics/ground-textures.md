@@ -19,14 +19,14 @@ Exit signal: rock and grass on the material bench and the 4-region flight, no le
 |---|---|---|---|---|
 | O1 | Bench and baseline | look loops need no bake; no cost numbers exist | bench scene over synthetic tiles, `lod-step`, compute-entry oracles, look reload; BUDG-002's 5.0 ms split measured; BC on lavapipe checked | done (S-GroundTex-2) |
 | O2 | LOD-stable inputs | the open LOD seam tears textures | edge texels consistent across levels; `lod-step` within its bound; slope: the blended normal | done (S-GroundTex-2) |
-| O3 | Surface material, new material system | shading is hard-coded and view-dependent | world table (own hash), substrates with ordered overlays, CPU point query, GPU twin in its bound; off until the owner's look | in S-GroundTex-4 |
-| O4 | Spike: rock + grass | projection and tiling decide the look | P on `spike/*`: methods judged against the O4 requirements, incl. hex fetch cost, frame flips at crests, bedded rock under rotation; the owner picks | in S-GroundTex-4 |
-| O5 | Port, world, sign-off | the winner reaches the product | X port; regions with the driver channels; 4-region flight and far views; budget; the owner's look | open |
+| O3 | Surface material, new material system | shading is hard-coded and view-dependent | world table (own hash), substrates with ordered overlays, CPU point query, GPU twin in its bound; off until the owner's look | done (S-GroundTex-4) |
+| O4 | Spike: rock + grass | projection and tiling decide the look | P on `spike/*`: methods judged against the O4 requirements, incl. hex fetch cost, frame flips at crests, bedded rock under rotation; the owner picks | done (S-GroundTex-4) |
+| O5 | Port, world, sign-off | the winner reaches the product | X port; regions with the driver channels; 4-region flight and far views; budget; the owner's look | in S-GroundTex-5 |
 
 ## Open tensions and guardrails
-- O1-O4 run on synthetic fixtures and the four-region bench `SeriousPlanetData/worlds/s9-bench-c1` (driver channels, S-Erosion-8 E2); landform-erosion O8 (the planet bake) returns as the gate before O5 (owner, 2026-12-07).
+- O1-O5 run on synthetic fixtures and the four-region bench `worlds/s9-bench-c1`; landform-erosion O8 (the planet bake) is the later gate before planet-wide use (owner, 2026-12-10).
 - Inputs at fixed scales: settled by O2 (S-GroundTex-2; T0, the atlas, the blended normal).
-- Budget: the ground share is 2.0 ms (REND-044, owner 2026-12-08).
+- Budget: the ground share is 2.5 ms (REND-044; owner, 2026-12-10).
 - Every outcome states its expected golden changes.
 - Each sprint close reports M1-M6 of `epic-drafts/ground-textures-process-experiment.md`; the epic's close compares them with S-Erosion-1 to 9.
 
@@ -37,3 +37,4 @@ Exit signal: rock and grass on the material bench and the 4-region flight, no le
 - 2026-12-08 | S-GroundTex-1 closed
 - 2026-12-09 | S-GroundTex-2 | O1, O2 done; next O3, O4
 - 2026-12-09 | S-GroundTex-3 | O3, O4 open (E5 parked, M2 carried); next S-GroundTex-4
+- 2026-12-10 | S-GroundTex-4 | O3, O4 done (E1, M2, front to back promoted); next O5
