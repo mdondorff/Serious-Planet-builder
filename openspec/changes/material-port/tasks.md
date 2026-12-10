@@ -1,6 +1,6 @@
 ## 1. Oracles first (TEST-232)
 - [x] 1.1 CPU twins: per-layer sums, the blend over the third, the flat share and the fade (the composite with 2.2)
-- [ ] 1.2 Tier-B compute entries: the set sums, the blend on the GPU's sums and against the CPU (by layer), the continuity paths (2-3 and 1-2 crossings, the three-way tie), M2's sample against E5-O5's twin, the composite
+- [x] 1.2 Tier-B compute entries: the set sums, the blend on the GPU's sums and against the CPU (by layer), the continuity paths (2-3 and 1-2 crossings, the three-way tie), M2's sample against E5-O5's twin, the composite
 - [ ] 1.3 Tier A: the uniform's second vec4 and per-set constants; the refusals (a missing layer, more than 8 layers, a mean luminance below 0.01); the product pipelines' source free of REND-091's symbols
 
 ## 2. Code (REND-091, REND-080's delta)
