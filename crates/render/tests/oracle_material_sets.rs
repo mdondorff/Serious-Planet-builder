@@ -30,7 +30,11 @@ fn ctx() -> GpuContext {
 const EARTH_LAYERS: [usize; 9] = [0, 1, 4, 3, 4, 4, 4, 4, 2];
 
 fn sets() -> Vec<SetConstants> {
-    (0..5).map(|k| SetConstants { mean_luminance: 0.1 + 0.05 * k as f32, mean_roughness: 0.5, period_m: 1.875 }).collect()
+    [90, 60, 90, 45, 60]
+        .iter()
+        .enumerate()
+        .map(|(k, &p)| SetConstants { mean_luminance: 0.1 + 0.05 * k as f32, mean_roughness: 0.5, period_u: p, bedded: k == 0 })
+        .collect()
 }
 
 fn random_vector(next: &mut impl FnMut() -> f64) -> [f32; 11] {

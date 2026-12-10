@@ -16,7 +16,7 @@ pub const GPU_LEVELS: usize = 256;
 /// the appearances, the rules' biases (three vec4 a rule for the eleven channels), the rules' scales (sixteen vec4 a rule for sixty-four materials) and the
 /// frame's water levels (sixty-four vec4), then (spike/sm-spillfree, S-GroundTex-4 E1) each response's trapezoid encoded for the branch- and division-free
 /// form ([`trap_encode`], one vec4 a response), then (REND-091) per material slot `(f0, metallic, layer, flags)` and per texture set `(mean luminance,
-/// mean roughness, period in m, 0)` ([`put_sets`]).
+/// mean roughness, period in 1/32 m, flags)` ([`put_sets`]).
 pub const MATERIAL_TABLE_BYTES: usize = 16
     * (2 + GPU_ENTRIES
         + 2 * GPU_RESPONSES
@@ -33,7 +33,7 @@ const LEVELS_VEC4: usize = 2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS +
 const TRAP_VEC4: usize = LEVELS_VEC4 + GPU_LEVELS / 4;
 /// The first vec4 of the per-slot `(f0, metallic, layer, flags)` (REND-091), after the trapezoids.
 pub const SLOT_AUX_VEC4: usize = TRAP_VEC4 + GPU_RESPONSES;
-/// The first vec4 of the per-set `(mean luminance, mean roughness, period m, 0)` (REND-091), after the slots'.
+/// The first vec4 of the per-set `(mean luminance, mean roughness, period in 1/32 m, flags: bit 0 bedded)` (REND-091), after the slots'.
 pub const SET_AUX_VEC4: usize = SLOT_AUX_VEC4 + GPU_MATERIALS;
 /// Bit 31 of a node's material word: the water plan marks the node as carrying water (its liquid depth `max(W - h, 0)` is read, W the level in the slot of
 /// bits 8 to 15, REND-080); bits 0 to 7 the rule word.
@@ -337,12 +337,14 @@ pub fn build_part(
     Ok((SurfaceMaterialPart { radius_m, table: bytes, node_words, levels_dropped: dropped as u32 }, dropped))
 }
 
-/// A texture set of the material texture pack as REND-091 reads it: its layer's mean luminance (Rec. 709, linear) and mean roughness, and its period.
+/// A texture set of the material texture pack as REND-091 reads it: its layer's mean luminance (Rec. 709, linear) and mean roughness, its period in
+/// 1/32 m (a multiple of 15: M2's hex row spacing is 13/15 of it) and whether it is bedded (no in-plane turn of its cells).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SetConstants {
     pub mean_luminance: f32,
     pub mean_roughness: f32,
-    pub period_m: f32,
+    pub period_u: i32,
+    pub bedded: bool,
 }
 
 /// The lowest mean luminance a set may have: the albedo is the function's mean times the texel's luminance over the set's mean (REND-091).
@@ -366,6 +368,9 @@ pub fn put_sets(table: &mut [u8], slots: &[(f32, f32, usize)], sets: &[SetConsta
         if !(c.mean_luminance >= MIN_SET_LUMINANCE) {
             return Err(format!("texture set {k} has a mean luminance of {}, below {MIN_SET_LUMINANCE}", c.mean_luminance));
         }
+        if c.period_u <= 0 || c.period_u % 15 != 0 {
+            return Err(format!("texture set {k} has a period of {}/32 m, not a positive multiple of 15/32 m", c.period_u));
+        }
     }
     let mut put = |vec4: usize, v: [f32; 4]| {
         for (lane, x) in v.iter().enumerate() {
@@ -380,7 +385,7 @@ pub fn put_sets(table: &mut [u8], slots: &[(f32, f32, usize)], sets: &[SetConsta
         put(SLOT_AUX_VEC4 + slot, [f0, metallic, layer as f32, 0.0]);
     }
     for (k, c) in sets.iter().enumerate() {
-        put(SET_AUX_VEC4 + k, [c.mean_luminance, c.mean_roughness, c.period_m, 0.0]);
+        put(SET_AUX_VEC4 + k, [c.mean_luminance, c.mean_roughness, c.period_u as f32, if c.bedded { 1.0 } else { 0.0 }]);
     }
     Ok(())
 }

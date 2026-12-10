@@ -133,7 +133,8 @@ struct MaterialTable {
     levels: array<vec4<f32>, 64>,
     // spike/sm-spillfree (S-GroundTex-4 E1): per response its trapezoid as `(a', 1/rise, d', 1/fall)` (`planet_frame::surface_material::trap_encode`).
     trap: array<vec4<f32>, 128>,
-    // REND-091: per material slot (f0, metallic, the texture set's layer, flags), per layer (mean luminance, mean roughness, period m, 0).
+    // REND-091: per material slot (f0, metallic, the texture set's layer, flags), per layer (mean luminance, mean roughness, period in 1/32 m,
+    // flags: bit 0 bedded).
     slot_aux: array<vec4<f32>, 64>,
     set_aux: array<vec4<f32>, 8>,
 };
