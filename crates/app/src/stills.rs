@@ -864,16 +864,24 @@ fn run_stills(
             )
             .map_err(err)?;
         }
+        let mut last_stats = None;
         match march.as_mut() {
             Some(m) => {
                 let sun64 = Vec3::new(f64::from(sun[0]), f64::from(sun[1]), f64::from(sun[2]));
                 for k in 0..SHADOW_STILL_FRAMES {
                     r.set_shadow_frame(m.frame(&camera, sun64, k));
-                    r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
+                    last_stats = Some(r.render(ctx, &lit, false).map_err(|e| e.to_string())?.1);
                 }
             }
             None => {
-                r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
+                last_stats = Some(r.render(ctx, &lit, false).map_err(|e| e.to_string())?.1);
+            }
+        }
+        // S-GroundTex-4 E2 (spike code): the settled frame's draws (the plan's nodes and the draws encoded: one multi-draw per run of one block
+        // in the indirect mode), so a front-to-back order's broken runs show beside its times.
+        if std::env::var("PLANET_SPIKE_DRAWS").as_deref() == Ok("1") {
+            if let Some(s) = &last_stats {
+                println!("draws {}: {} nodes, {} encoded draws", pose.name, s.draw_calls, s.encoded_draws);
             }
         }
         // S-GroundTex-4 E2 (spike code): the terrain pass's depth complexity of the settled frame, in its own submission (no timed frame).
