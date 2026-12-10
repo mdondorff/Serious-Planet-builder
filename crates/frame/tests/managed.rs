@@ -750,7 +750,7 @@ fn the_wants_are_the_delivered_plan_and_r_and_a_rotation_leaves_the_residency_wa
     assert!(rig.lp.wants().draw.is_empty() && rig.lp.wants().residency.is_empty());
     rig.settle(&a);
     let plan = plan_terrain_field(&a, &Reference(1)).unwrap();
-    // D in tile order: the plan draws nearest first (LOD-ORDER), the streaming priority stays the tile order.
+    // D in tile order: the plan draws nearest first (REND-089), the streaming priority stays the tile order.
     let mut tiles: Vec<TileId> = plan.nodes.iter().map(|n| n.tile).collect();
     tiles.sort();
     let want_draw: Vec<(TileId, f64)> = tiles.into_iter().enumerate().map(|(i, t)| (t, i as f64)).collect();

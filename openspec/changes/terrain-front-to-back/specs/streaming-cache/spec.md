@@ -27,7 +27,7 @@ Source: ADR 0032 point 5, ADR 0031 point 3, optimization review item A, STRM-002
 
 #### Scenario: Stand-ins
 - **WHEN** some tiles of a plan are not resident
-- **THEN** each such node is drawn by its deepest resident ancestor over the quadrant that holds it, no part is drawn twice (a tile lies under another only beside the quadrants the other draws), the tiles are in the draw order of LOD-ORDER (nearest first by their volumes in the cached bounds), and origins and matrix follow the frame's camera
+- **THEN** each such node is drawn by its deepest resident ancestor over the quadrant that holds it, no part is drawn twice (a tile lies under another only beside the quadrants the other draws), the tiles are in the draw order of REND-089 (nearest first by their volumes in the cached bounds), and origins and matrix follow the frame's camera
 
 #### Scenario: Cover
 - **WHEN** only the roots are resident, or part of a plan's tiles with their ancestors
@@ -82,7 +82,7 @@ Source: ADR 0031 points 2, 3, 4 and 6, ADR 0032 point 5, ADR 0033 points 1-3 and
 
 #### Scenario: Wants from the worker
 - **WHEN** the plan and R of a position are delivered
-- **THEN** the next iteration's wants are exactly that plan's nodes in tile order (the plan draws nearest first, LOD-ORDER; the streaming priority stays the tile order) and that R's tiles with their distances, and a rotation that delivers only a new plan leaves the residency wants unchanged
+- **THEN** the next iteration's wants are exactly that plan's nodes in tile order (the plan draws nearest first, REND-089; the streaming priority stays the tile order) and that R's tiles with their distances, and a rotation that delivers only a new plan leaves the residency wants unchanged
 
 #### Scenario: Per-frame counts
 - **WHEN** the pipelined terrain scene runs on the software adapter with `--out-dir`

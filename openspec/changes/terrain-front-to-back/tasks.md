@@ -1,6 +1,6 @@
 ## 1. Spec and IDs
-- [x] 1.1 LOD-ORDER, TEST-ORDER and the STRM-016 / STRM-017 deltas written before the code
-- [ ] 1.2 the lead's IDs in place of LOD-ORDER and TEST-ORDER (spec, code comments, tests)
+- [x] 1.1 REND-089, TEST-230 and the STRM-016 / STRM-017 deltas written before the code
+- [x] 1.2 the lead's IDs: REND-089 (renderer, REND-015 amended) and TEST-230; the owner's tie-break (TileId ascending)
 
 ## 2. Order
 - [x] 2.1 `order_front_to_back` (compact keys, one gather) and `cover_order_key` in `planet_frame`
@@ -12,7 +12,7 @@
 - [x] 3.2 tier C: the counter's oracles and the nearest-first oracle at the ten scripted views on WARP
 - [x] 3.3 the plan snapshots re-recorded (pure reorder checked), the floor record compared in tile order, the stand-in and wants tests on the new rule
 
-## 4. Before merge (after `decision: promote E2`)
+## 4. Before merge (decision: promote E2, owner 2026-12-10)
 - [ ] 4.1 prepush, test gpu on WARP and the RTX (no golden expected to move)
-- [ ] 4.2 the bench-pose oracle through an app seam, if the lead keeps it in scope
+- [x] 4.2 the indirect runs per view in both orders on REND-015's scattered multi-block fixture and on 3-, 128- and 576-slot pools (the owner's note): grouped by class and block, one run per block and class in both orders
 - [ ] 4.3 reviewers: numerics-reviewer (the sort's keys), spec-guardian, verifier

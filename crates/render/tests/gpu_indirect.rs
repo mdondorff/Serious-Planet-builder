@@ -119,3 +119,69 @@ fn frames_in_flight_keep_their_own_records() {
         assert_eq!(&r.read_color(&ctx), reference);
     }
 }
+
+/// `block_slots` slots a block, four blocks.
+fn pool_of(block_slots: u32) -> PoolConfig {
+    compact_format_pool_with(
+        FIXED_RESERVE_BYTES + 4 * u64::from(block_slots) * planet_generators::compact::slot_bytes(CELLS),
+        CELLS,
+        block_slots,
+        1,
+    )
+    .unwrap()
+}
+
+// spec: REND-015, REND-089, TEST-230
+#[test]
+fn the_nearest_first_order_keeps_one_indirect_run_per_block_and_class() {
+    // The tiles stream in tile order (STRM-017's wants keep it), so they are placed in tile order; the plan then draws them nearest first
+    // (REND-089) or in tile order. The pass groups its draws by class and block (REND-015): one multi-draw per block and class in both orders,
+    // on the fixture's scattered pool of 3 slots a block, on that pool filled by the free list, and on pools of 128 and 576 slots a block;
+    // the shaded fragments of each (the counter replays the grouped order) show what the grouping keeps of the front-to-back order.
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    if !ctx.indirect_draw_supported() {
+        println!("indirect draw not supported: no runs to count");
+        return;
+    }
+    for index in 0..10 {
+        let p = plan(index, TerrainView::Level);
+        let mut tile_order = p.clone();
+        tile_order.nodes.sort_by_key(|n| n.tile);
+        let placed = tiles(&tile_order);
+        let mut line = format!("view {index}: {} nodes;", p.nodes.len());
+        for (name, pool, scattered) in [
+            ("scattered 3", small_pool(), true),
+            ("free list 3", small_pool(), false),
+            ("free list 128", pool_of(128), false),
+            ("free list 576", pool_of(576), false),
+        ] {
+            let mut r = TerrainRenderer::with_pools(&ctx, SIZE, CELLS, pool);
+            let mut main = 5999u32;
+            for t in &placed {
+                if scattered {
+                    main -= 2;
+                    r.upload_tile_at(&ctx, t, SlotRef { pool: PoolKind::Main, index: main }).unwrap();
+                } else {
+                    r.upload_tile(&ctx, t).unwrap();
+                }
+            }
+            assert_eq!(r.set_draw_mode(&ctx, DrawMode::Indirect), DrawMode::Indirect);
+            let (_, tiles_stats) = r.render(&ctx, &tile_order, false).unwrap();
+            let tiles_frame = r.read_color(&ctx);
+            let tiles_shaded = r.depth_complexity(&ctx, &tile_order).shaded_stats().mean;
+            let (_, nearest_stats) = r.render(&ctx, &p, false).unwrap();
+            assert_eq!(r.read_color(&ctx), tiles_frame, "view {index} {name}: the orders draw different images");
+            let nearest_shaded = r.depth_complexity(&ctx, &p).shaded_stats().mean;
+            assert_eq!(
+                nearest_stats.encoded_draws, tiles_stats.encoded_draws,
+                "view {index} {name}: one run per block and class in both orders"
+            );
+            assert!(
+                nearest_shaded <= tiles_shaded,
+                "view {index} {name}: nearest first shades more ({nearest_shaded:.3}) than the tile order ({tiles_shaded:.3})"
+            );
+            line += &format!(" {name}: {} runs, shaded {tiles_shaded:.3} -> {nearest_shaded:.3};", nearest_stats.encoded_draws);
+        }
+        println!("{line}");
+    }
+}

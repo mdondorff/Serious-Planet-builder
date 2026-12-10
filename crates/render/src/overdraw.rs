@@ -1,4 +1,4 @@
-//! The depth complexity of the terrain pass (LOD-ORDER, TEST-ORDER; from SPIKE-162). A measurement-only
+//! The depth complexity of the terrain pass (REND-089, TEST-230; from SPIKE-162). A measurement-only
 //! counter view: the lit pass's own draws (the compact vertex stage, the plan's node order with the whole nodes first and the cut nodes after,
 //! the reversed-Z depth test and clear) with a fragment stage that adds 1 into an R16Float target by additive blending. Two counts per pixel:
 //! `shaded` with the pass's depth test and writes (the fragments early depth leaves to the fragment stage), `rasterized` without a depth
@@ -157,6 +157,15 @@ impl TerrainRenderer {
         let depth_view = depth.create_view(&Default::default());
         let set = &self.ring[(self.frame % super::RING as u64) as usize];
         let masked: Vec<bool> = plan.nodes.iter().map(|d| d.quadrants != planet_frame::ALL_QUADRANTS).collect();
+        let grouped = planet_frame::draw::build_draw_list_grouped(
+            &plan
+                .nodes
+                .iter()
+                .zip(&masked)
+                .map(|(d, &m)| (buffer_of(self.tiles[&d.tile].slot, self.pool.block_slots), m))
+                .collect::<Vec<_>>(),
+            self.index_count,
+        );
         let (shaded_tex, raster_tex) = (target("terrain-count-shaded"), target("terrain-count-rasterized"));
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("terrain-count") });
         for (tex, with_depth) in [(&shaded_tex, true), (&raster_tex, false)] {
@@ -182,17 +191,18 @@ impl TerrainRenderer {
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.set_bind_group(0, &set.bind, &[]);
             pass.set_bind_group(1, &set.frame_bind, &[]);
-            // The lit pass's order: the whole nodes in plan order, then the cut nodes in plan order.
-            for class in [false, true] {
-                pass.set_pipeline(if class { &cut } else { &whole });
-                let mut bound: Option<u32> = None;
-                for (i, d) in plan.nodes.iter().enumerate().filter(|(i, _)| masked[*i] == class) {
-                    let b = buffer_of(self.tiles[&d.tile].slot, self.pool.block_slots).0;
-                    if bound != Some(b) {
-                        pass.set_bind_group(2, &self.compact.blocks[b as usize].as_ref().expect("block of a resident tile").bind, &[]);
-                        bound = Some(b);
-                    }
-                    pass.draw_indexed(0..self.index_count, 0, i as u32..i as u32 + 1);
+            // The lit pass's order (REND-015, REND-089): grouped by class and block, the plan's order within each group.
+            let mut bound: Option<u32> = None;
+            for run in &grouped.runs {
+                let first = grouped.records[run.first as usize].first_instance as usize;
+                pass.set_pipeline(if masked[first] { &cut } else { &whole });
+                let b = run.buffer.0;
+                if bound != Some(b) {
+                    pass.set_bind_group(2, &self.compact.blocks[b as usize].as_ref().expect("block of a resident tile").bind, &[]);
+                    bound = Some(b);
+                }
+                for r in &grouped.records[run.first as usize..(run.first + run.count) as usize] {
+                    pass.draw_indexed(0..self.index_count, 0, r.first_instance..r.first_instance + 1);
                 }
             }
         }

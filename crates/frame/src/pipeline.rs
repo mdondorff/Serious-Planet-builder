@@ -429,7 +429,7 @@ pub fn draw_plan_states(
             shown.insert(t, TerrainDraw { quadrants, state, ..draw_of(req, t, r) });
         }
     }
-    // The draw order (LOD-ORDER): nearest first by the distance to each tile's volume in the cached bounds (the selection's own key, so a
+    // The draw order (REND-089): nearest first by the distance to each tile's volume in the cached bounds (the selection's own key, so a
     // cover of a fully resident R is the plan node for node), the level's radius bound around the origin for a tile the bounds lack.
     let nodes: Vec<TerrainDraw> = shown.into_values().collect();
     let keys: Vec<f64> = nodes

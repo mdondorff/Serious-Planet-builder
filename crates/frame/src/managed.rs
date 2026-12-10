@@ -624,7 +624,7 @@ impl ManagedLoop {
         Ok(ManagedFrame { pipeline, counts, scheduler_ms, upload_ms })
     }
 
-    /// The wants follow the newest delivered plan (D, in tile order: the plan's draw order is nearest first, LOD-ORDER, and the streaming
+    /// The wants follow the newest delivered plan (D, in tile order: the plan's draw order is nearest first, REND-089, and the streaming
     /// priority stays the tile order it had) and R (distance); rebuilt only when either changed.
     /// The prefetch wants are the worker's set for the newest R, capped by the free share (`free_slots` of the main pool).
     fn refresh_wants(&mut self, free_slots: usize, predicted: bool) {

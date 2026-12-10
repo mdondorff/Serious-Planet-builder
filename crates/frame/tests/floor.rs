@@ -205,7 +205,7 @@ fn an_explicit_floor_above_the_finest_level_is_refused_naming_both() {
 fn floor_zero_reproduces_the_plans_recorded_before_the_floor() {
     // The ten scripted views and the three view variants of the plan snapshot, planned at floor 0, equal what was committed before
     // render-floor-3 (`terrain_plans_floor0.txt`, the former `terrain_plans.txt`): node counts and plan hashes. The record predates the
-    // front-to-back draw order (LOD-ORDER), so each plan is compared in tile order: the order is LOD-ORDER's own test, the nodes are this one's.
+    // front-to-back draw order (REND-089), so each plan is compared in tile order: the order is REND-089's own test, the nodes are this one's.
     let lod = LodParams { cells: 16, viewport_h_px: 96.0, tau_px: 2.5, max_level: 26, min_level: 0, ..LodParams::earth_1080p() };
     let plan_in = |index: usize, view: TerrainView| {
         let (_, camera) = scripted_views(R, 4.0 / 3.0, 1)[index];

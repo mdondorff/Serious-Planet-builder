@@ -6,10 +6,10 @@ use crate::compact::{compact_terrain_shader, CompactGpu, REF_BYTES};
 use crate::lit::LitPath;
 use crate::water_gpu::{CompactLayouts, WaterGpu};
 use crate::{read_rgba8, ExecError, GpuContext, RgbaFrame};
-use planet_frame::draw::{buffer_of, build_draw_list_placed, DRAW_RECORD_BYTES};
+use planet_frame::draw::{buffer_of, build_draw_list_grouped, DRAW_RECORD_BYTES};
 use planet_frame::{TerrainPlan, TerrainView};
 
-// The depth complexity counter of the terrain pass (LOD-ORDER's oracle; measurement only, never on a product frame).
+// The depth complexity counter of the terrain pass (REND-089's oracle; measurement only, never on a product frame).
 #[path = "overdraw.rs"]
 pub mod overdraw;
 pub use overdraw::DepthComplexity;
@@ -3141,9 +3141,14 @@ impl TerrainRenderer {
             ctx.queue.write_buffer(&set.refs, 0, &bytes);
             stats.tile_ref_bytes = bytes.len() as u64;
         }
-        let indirect = (self.draw_mode == DrawMode::Indirect)
-            .then(|| build_draw_list_placed(plan.nodes.iter().map(|d| block_of(&self.tiles[&d.tile])), self.index_count));
-        if let Some(list) = &indirect {
+        // The pass's draws grouped by class (whole nodes, then the nodes drawn over some quadrants) and by block, the plan's order within
+        // each (REND-015, REND-089): both modes draw in this order, so they draw the same picture even where two tiles tie in depth.
+        let grouped = build_draw_list_grouped(
+            &plan.nodes.iter().map(|d| (block_of(&self.tiles[&d.tile]), d.quadrants != planet_frame::ALL_QUADRANTS)).collect::<Vec<_>>(),
+            self.index_count,
+        );
+        let indirect = (self.draw_mode == DrawMode::Indirect).then_some(&grouped);
+        if let Some(list) = indirect {
             ctx.queue.write_buffer(&set.args, 0, &list.record_bytes());
             stats.argument_bytes = list.argument_bytes();
         }
@@ -3241,10 +3246,9 @@ impl TerrainRenderer {
                 pass.set_bind_group(3, a.terrain_bind(), &[]);
             }
             // The block bound to group 2: a node of another block rebinds it (the lowest-slot-first free list keeps a settled view in
-            // one or two blocks).
+            // one or two blocks). One run per class and block (`grouped`): the whole nodes' runs, then the cut nodes' through the cut pipeline;
+            // the layouts are the same, so the bind groups stay bound across the switch.
             let mut bound: Option<u32> = None;
-            // The whole nodes, then (if there are any) the nodes drawn over some quadrants with the cut pipeline: the layouts are the
-            // same, so the bind groups stay bound across the switch.
             for class in [false, true] {
                 if class {
                     if !any_masked {
@@ -3252,46 +3256,22 @@ impl TerrainRenderer {
                     }
                     pass.set_pipeline(pipeline_cut);
                 }
-                match &indirect {
-                    Some(list) => {
-                        // One multi-draw per run of consecutive nodes of one class in one block; the node index is the first instance.
-                        for run in &list.runs {
-                            let b = run.buffer.0;
-                            let (mut i, end) = (run.first as usize, (run.first + run.count) as usize);
-                            while i < end {
-                                if masked[i] != class {
-                                    i += 1;
-                                    continue;
-                                }
-                                let from = i;
-                                while i < end && masked[i] == class {
-                                    i += 1;
-                                }
-                                if bound != Some(b) {
-                                    pass.set_bind_group(
-                                        2,
-                                        &self.compact.blocks[b as usize].as_ref().expect("block of a resident tile").bind,
-                                        &[],
-                                    );
-                                    bound = Some(b);
-                                }
-                                pass.multi_draw_indexed_indirect(&set.args, from as u64 * DRAW_RECORD_BYTES, (i - from) as u32);
-                                stats.encoded_draws += 1;
-                            }
-                        }
+                for run in &grouped.runs {
+                    if masked[grouped.records[run.first as usize].first_instance as usize] != class {
+                        continue;
                     }
-                    None => {
-                        for (i, d) in plan.nodes.iter().enumerate().filter(|(i, _)| masked[*i] == class) {
-                            let b = block_of(&self.tiles[&d.tile]).0;
-                            if bound != Some(b) {
-                                pass.set_bind_group(
-                                    2,
-                                    &self.compact.blocks[b as usize].as_ref().expect("block of a resident tile").bind,
-                                    &[],
-                                );
-                                bound = Some(b);
-                            }
-                            pass.draw_indexed(0..self.index_count, 0, i as u32..i as u32 + 1);
+                    let b = run.buffer.0;
+                    if bound != Some(b) {
+                        pass.set_bind_group(2, &self.compact.blocks[b as usize].as_ref().expect("block of a resident tile").bind, &[]);
+                        bound = Some(b);
+                    }
+                    if indirect.is_some() {
+                        // One multi-draw per run; each record's first instance is its node's index.
+                        pass.multi_draw_indexed_indirect(&set.args, u64::from(run.first) * DRAW_RECORD_BYTES, run.count);
+                        stats.encoded_draws += 1;
+                    } else {
+                        for r in &grouped.records[run.first as usize..(run.first + run.count) as usize] {
+                            pass.draw_indexed(0..self.index_count, 0, r.first_instance..r.first_instance + 1);
                             stats.encoded_draws += 1;
                         }
                     }

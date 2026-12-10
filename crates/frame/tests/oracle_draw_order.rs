@@ -1,5 +1,5 @@
-//! Tier B, LOD-ORDER: the plan's draw order (nearest first by the distance to each node's volume, ties by the finer level, then the tile)
-//! and the CPU time the order costs the plan builder. The bound is set before the code (TEST-ORDER): ordering 4,096 nodes (over the largest
+//! Tier B, REND-089: the plan's draw order (nearest first by the distance to each node's volume, equal distances by TileId ascending)
+//! and the CPU time the order costs the plan builder. The bound is set before the code (TEST-230): ordering 4,096 nodes (over the largest
 //! plan of the baseline poses, 2,959 nodes at alpine-30m-midday) takes at most 0.25 ms, the median of 31 runs: about 1.5 % of a 16.6 ms
 //! frame, on the plan worker (STRM-016), never the frame thread.
 
@@ -21,18 +21,25 @@ fn node(t: &TerrainDraw, level: u8, x: u32) -> TerrainDraw {
     TerrainDraw { tile: TileId::new(Face(0), level, x, 0).unwrap(), level, ..*t }
 }
 
-// spec: LOD-ORDER, TEST-ORDER
+// spec: REND-089, TEST-230
 #[test]
-fn the_order_is_by_key_then_finer_level_then_tile() {
+fn the_order_is_by_key_then_tile_id_ascending() {
     let t = template();
     let nodes = vec![node(&t, 5, 1), node(&t, 7, 2), node(&t, 7, 1), node(&t, 6, 3)];
     let keys = [10.0, 0.0, 0.0, 0.0];
     let out = order_front_to_back(nodes, &keys);
     let got: Vec<(u8, u32)> = out.iter().map(|n| (n.level, n.tile.x())).collect();
-    assert_eq!(got, vec![(7, 1), (7, 2), (6, 3), (5, 1)], "key first, then the finer level, then the tile");
+    // Equal keys (0.0) in TileId order: the coarser tile of a face sorts first (the level is above the path in the id), whatever the input order.
+    let mut want: Vec<TerrainDraw> = vec![node(&t, 7, 2), node(&t, 7, 1), node(&t, 6, 3)];
+    want.sort_by_key(|n| n.tile);
+    let want: Vec<(u8, u32)> = want.iter().map(|n| (n.level, n.tile.x())).chain([(5, 1)]).collect();
+    assert_eq!(got, want, "key first, then TileId ascending");
+    // Determinism: the same nodes in another input order give the same output.
+    let again = order_front_to_back(vec![node(&t, 6, 3), node(&t, 7, 1), node(&t, 5, 1), node(&t, 7, 2)], &[0.0, 0.0, 10.0, 0.0]);
+    assert!(again.iter().map(|n| n.tile).eq(out.iter().map(|n| n.tile)), "the order does not depend on the input order");
 }
 
-// spec: LOD-ORDER, TEST-ORDER
+// spec: REND-089, TEST-230
 #[test]
 fn ordering_a_large_plan_costs_at_most_its_bound() {
     let t = template();

@@ -96,10 +96,10 @@ fn the_depth_complexity_counter_applies_the_pass_depth_test_and_leaves_the_frame
     assert_eq!(checked, 4);
 }
 
-/// LOD-ORDER's bound on the shaded fragments of a nearest-first plan, per covered pixel (SPIKE-162: 1.01 to 1.03 at the 13 baseline poses).
+/// REND-089's bound on the shaded fragments of a nearest-first plan, per covered pixel (SPIKE-162: 1.01 to 1.03 at the 13 baseline poses).
 const NEAREST_FIRST_SHADED_MEAN: f64 = 1.10;
 
-// spec: LOD-ORDER, TEST-ORDER
+// spec: REND-089, TEST-230
 #[test]
 fn a_nearest_first_plan_shades_about_one_fragment_a_pixel_and_draws_the_frame_of_the_tile_order() {
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
