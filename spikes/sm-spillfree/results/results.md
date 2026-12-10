@@ -37,7 +37,7 @@ Code location: branch `spike/sm-spillfree` (throwaway).
 | SM-O5 | the WGSL trapezoid (compute entry) bit-equal to SM-O1's f32 formula at the same inputs | B |
 | SM-O6 | the off path: the product pipelines unchanged (#1964's unit test) and no golden moved | A, C |
 
-Status: parked (2026-12-10, the lead's #240: the lever's ceiling is over the gate at every pose); keep-off, with this record; the lead's check before D2 measured (below)
+Status: promoted into O5 (owner with Carbon, 2026-12-10, D1 of S-GroundTex-4; `docs/milestones/S-GroundTex-4/E1-record.md`); before it parked (2026-12-10, the lead's #240: the lever's ceiling is over the gate at every pose)
 
 ## Results (RTX window 2026-12-09 23:20 to 2026-12-10 00:10; `cost.txt`)
 | Bar | Result |

@@ -9,7 +9,8 @@ Out of scope: explorer's grouped front-to-back order (REND-089, in promotion); p
 Evaluation (quantitative): the owner's note 2, per pose, median and p95, front to back: no material, E1, M2, all ground shading against REND-044's 2.0 ms, the whole terrain pass against BUDG-002's 5.0 ms.
 Evaluation (visual): the RTX bench sheet (today, L11, E4 at E3's 10 bench poses) against L11's sheet (`spikes/e5-methods/results/images/e3-final-*`); the owner's 4-region flight (`lanes/digest/sprints/S-GroundTex-4/e4-flight/flight.md`).
 Falsifier: ground shading over 2.0 ms at a pose falsifies "E4 fits REND-044 there"; a terrain pass over 5.0 ms falsifies "E4 fits BUDG-002 there".
-Code location: `spike/sgt4-e4` 93091617f (merges spike/sm-spillfree cceee5aab, spike/e5-methods f1c21f5bc, spike/terrain-overdraw 6176171a3; `spikes/sgt4-e4/run.md` there holds the definition and the commands).
+Code location: `spike/sgt4-e4` 93091617f, the gloss fix on 47f74f2e3 (merges spike/sm-spillfree cceee5aab, spike/e5-methods f1c21f5bc, spike/terrain-overdraw 6176171a3; `spikes/sgt4-e4/run.md` there holds the definition and the commands).
+Status: promoted into O5 (owner with Carbon, 2026-12-10, D1 of S-GroundTex-4; `docs/milestones/S-GroundTex-4/E4-record.md`)
 
 ## E4's definition (spike/sgt4-e4)
 - `PLANET_SPIKE_E4=1` with `PLANET_SPIKE_E5=m2`: M2's ground detail takes `sm_mean`'s top two (slot, weight), computed from REND-080's drivers (the entry's tile normal, height, liquid depth, climate, drivers, channels, GEN-222's break-up).
