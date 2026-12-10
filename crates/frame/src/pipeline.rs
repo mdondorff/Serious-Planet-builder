@@ -429,16 +429,8 @@ pub fn draw_plan_states(
             shown.insert(t, TerrainDraw { quadrants, state, ..draw_of(req, t, r) });
         }
     }
-    // The draw order (REND-089): nearest first by the distance to each tile's volume in the cached bounds (the selection's own key, so a
-    // cover of a fully resident R is the plan node for node), the level's radius bound around the origin for a tile the bounds lack.
-    let nodes: Vec<TerrainDraw> = shown.into_values().collect();
-    let keys: Vec<f64> = nodes
-        .iter()
-        .map(|d| bounds.distance(d.tile, req.camera.position).unwrap_or_else(|| crate::terrain::cover_order_key(&req.camera, &req.lod, d)))
-        .collect();
-    let nodes = crate::terrain::order_front_to_back(nodes, &keys);
     let plan = match (kind, base) {
-        // The synchronous frame's plan, untouched (and so equal to it bit for bit).
+        // The synchronous frame's plan, untouched (and so equal to it bit for bit, in its own draw order).
         (DrawKind::Exact, Some((_, p))) if !transient_flags => p.clone(),
         _ => TerrainPlan {
             size: req.size,
@@ -449,7 +441,7 @@ pub fn draw_plan_states(
             height_range: HEIGHT_RANGE,
             cells: req.lod.cells,
             shore_ramp_per_m: req.lod.shore_ramp_per_m() as f32,
-            nodes,
+            nodes: drawn_in_order(req, bounds, shown.into_values().collect()),
             lit: None,
             water: None,
             rivers: None,
@@ -458,6 +450,17 @@ pub fn draw_plan_states(
         },
     };
     Ok(DrawPlan { plan, kind, substituted, blank, preview: all, preview_delta_len: preview.len(), preview_radius_m: req.lod.radius_m })
+}
+
+/// The nodes a frame draws in the draw order (REND-089): nearest first by the distance to each tile's volume in the cached bounds (the
+/// selection's own key, so a cover of a fully resident R is the plan node for node and in its order), the level's radius bound around
+/// the origin for a tile the bounds lack. It runs on the frame thread for a cover or stale frame only; an exact frame keeps its plan.
+fn drawn_in_order(req: &TerrainRequest, bounds: &TileBounds, nodes: Vec<TerrainDraw>) -> Vec<TerrainDraw> {
+    let keys: Vec<f64> = nodes
+        .iter()
+        .map(|d| bounds.distance(d.tile, req.camera.position).unwrap_or_else(|| crate::terrain::cover_order_key(&req.camera, &req.lod, d)))
+        .collect();
+    crate::terrain::order_front_to_back(nodes, &keys)
 }
 
 /// Whether the reach of a preview stamp touches the cap of `tile` (REND-033), with the halo the stamp stage declares its items with.

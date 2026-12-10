@@ -118,7 +118,7 @@ priority = 50
 filter = 'package(=planet-cache) and binary(it) and test(/^class_source_store::/)'
 threads-required = 4
 
-# LOD-ORDER's sort-time bound (TEST-ORDER) runs alone: it times a sort of 4,096 nodes against 0.25 ms (median of 31 runs, 0.15-0.18 ms on an idle
+# REND-089's sort-time bound (TEST-230) runs alone: it times a sort of 4,096 nodes against 0.25 ms (median of 31 runs, 0.15-0.18 ms on an idle
 # machine) and failed at 0.36 ms beside the rest of the frame crate's tests, which take the cores it is timed on. `threads-required =
 # "num-test-threads"` takes every slot while it runs (BUILD-070's second rule). No test is skipped, retried or changed.
 [[profile.default.overrides]]

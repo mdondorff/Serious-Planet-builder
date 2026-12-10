@@ -57,7 +57,7 @@ fn renderer(ctx: &GpuContext, plan: &TerrainPlan) -> TerrainRenderer {
     r
 }
 
-// spec: S-GroundTex-4 E2 (O1, O2, O3)
+// spec: REND-089, TEST-230
 #[test]
 fn the_depth_complexity_counter_applies_the_pass_depth_test_and_leaves_the_frame_alone() {
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");

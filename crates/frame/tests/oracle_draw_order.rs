@@ -1,7 +1,7 @@
 //! Tier B, REND-089: the plan's draw order (nearest first by the distance to each node's volume, equal distances by TileId ascending)
 //! and the CPU time the order costs the plan builder. The bound is set before the code (TEST-230): ordering 4,096 nodes (over the largest
 //! plan of the baseline poses, 2,959 nodes at alpine-30m-midday) takes at most 0.25 ms, the median of 31 runs: about 1.5 % of a 16.6 ms
-//! frame, on the plan worker (STRM-016), never the frame thread.
+//! frame. The plan builder sorts on the plan worker (STRM-016); a cover or stale frame sorts its drawn nodes on the frame thread.
 
 use planet_core::{Face, TileId};
 use planet_frame::{order_front_to_back, plan_terrain, scripted_views, LodParams, TerrainDraw, TerrainRequest, TerrainView};

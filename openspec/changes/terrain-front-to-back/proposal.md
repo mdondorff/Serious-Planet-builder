@@ -17,9 +17,14 @@ SPIKE-162 (S-GroundTex-4 E2): the plan lists its terrain nodes in tile order, so
   - `crates/frame/tests/floor.rs` `floor_zero_reproduces_the_plans_recorded_before_the_floor`: compares each plan in tile order against the unchanged pre-floor record (checked: the new plans sorted by tile give the recorded hashes exactly); the order is TEST-230's;
   - `crates/frame/tests/pipeline.rs` `a_plan_node_that_is_not_resident_is_drawn_by_its_deepest_resident_ancestor`: "ascending tile-id order" becomes "nearest first";
   - `crates/frame/tests/managed.rs` `the_wants_are_the_delivered_plan_and_r_and_a_rotation_leaves_the_residency_wants_alone`: the draw wants in tile order.
+  - `crates/frame/tests/cover.rs` (the cover with R resident): now also checks the cover's order against the plan's (REND-089), not only its set.
 - Streaming: unchanged. `scheduler_equivalence`'s loop digests are the ones of main (with the wants in plan order they moved: under the 500-tile cap the loop completed, cancelled and evicted other tiles).
-- Cost: the sort on the plan worker, 0.15 to 0.18 ms for 4,096 nodes (alone); no frame-thread cost. `.config/nextest.toml` runs the sort-time test alone.
+- Cost: the plan builder's sort on the plan worker, 0.15 to 0.18 ms for 4,096 nodes (alone); a cover or stale frame sorts the nodes it draws on the frame thread (an exact frame keeps its plan); the managed loop sorts the draw wants by tile in place when a plan arrives. `.config/nextest.toml` runs the sort-time test alone.
 
 ## Not covered
 - Nearest-first streaming priority (the wants in draw order): a separate decision with its own measurement (it changes which tiles load first under the upload cap).
 - The bench-pose oracle (`test-render --scene material-bench` in both orders) needs a seam in the app (a diagnostic draw-order option); the scripted views stand for it in TEST-230 (store-free, the same kinds of views), and SPIKE-162's record holds the 13 baseline poses in both orders.
+
+## Terms for docs/domain.md (the lead's file; proposed here)
+- draw order: the order in which the plan lists its terrain nodes, nearest first (REND-089).
+- depth complexity: per pixel, the terrain fragments the pass shades (passing the depth test) or rasterizes; TEST-230's counter.

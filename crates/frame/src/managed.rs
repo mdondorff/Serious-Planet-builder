@@ -634,7 +634,8 @@ impl ManagedLoop {
             self.wants.draw.clear();
             if let Some(c) = self.pipe.current() {
                 self.wants.draw.extend(c.plan.nodes.iter().map(|n| (n.tile, 0.0)));
-                self.wants.draw.sort_by_key(|w| w.0);
+                // The tiles of a plan are unique, so the unstable sort (in place, no allocation) is the stable one's order.
+                self.wants.draw.sort_unstable_by_key(|w| w.0);
                 for (i, w) in self.wants.draw.iter_mut().enumerate() {
                     w.1 = i as f64;
                 }
