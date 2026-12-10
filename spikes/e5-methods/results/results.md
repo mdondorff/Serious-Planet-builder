@@ -160,6 +160,8 @@ Gate (E3): M2's share over the function-off frame at most 1.0 ms at the 13 basel
 | 1 | bench within 1/255 at 16 poses; E5-O5 passes (`raw/o5-l1.txt`) | 5.64, 8.87, 6.79, 5.18, 9.28; mean 7.16 (00:25) |
 | 2 | bench bit-identical to 1; E5-O5 passes (`raw/o5-l2.txt`) | 4.81, 8.02, 6.27, 4.54, 8.33; mean 6.39 (04:31) |
 | 3 | bench bit-identical to 1 | 5.81, 8.91, 6.88, 5.34, 9.35; mean 7.26 (04:36): a regression, dropped (the lead, 2026-12-10); levels 4 to 6 restacked on 2 |
-| 4 | bench: the far field moves, at most 11/255 on 43 pixels at a material silhouette; REND-087 identical to T0's at 1 km (`raw/e3-drift-l4.txt`) | window pending |
-| 5 | bench within 1/255 of 4 | window pending |
-| 6 | bench bit-identical to 5; E5-O5 passes at 6 (`raw/o5-l6.txt`) | window pending |
+| 4 | bench: the far field moves, at most 11/255 on 43 pixels at a material silhouette; REND-087 identical to T0's at 1 km (`raw/e3-drift-l4.txt`) | on 2: 4.60, 6.85, 3.27, 3.30, 5.35; mean 4.67 (06:01) |
+| 5 | bench within 1/255 of 4 | 4.99, 7.35, 3.45, 3.40, 5.76; mean 4.99 (06:04): a regression of 0.32 (a run-time `switch` on the set for the constants costs more than the last-mip read; the split's mask 32 showed the same) |
+| 6 | bench bit-identical to 5; E5-O5 passes at 6 (`raw/o5-l6.txt`) | on 5: 5.03, 7.32, 3.72, 3.49, 6.22; mean 5.15 (06:10): no gain (one plane is active almost everywhere at these poses, so the skipped loop was already cheap) |
+- Unannounced runs (a fault, 2026-12-10): after the 04:41 CLOSED the ladder script's bash survived the stop and timed levels 4 and 5 at 04:43-04:48 (means 4.79 and 5.08, close to the window's) and tried level 6 twice inside crusader's window (refused at the gate); not used here.
+- Where the ladder stands: the best is level 4, 4.67 ms mean (3.27 to 6.85 ms per pose) against REND-088's 1.0 ms; the measured savings: the frame once per fragment 1.17, no integer division or indexed arrays 0.77, the distance fade 1.72; the one-call-site loop (+0.87), the constant means (+0.32) and the up-plane fast path (0) did not help.
