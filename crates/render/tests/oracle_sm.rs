@@ -5,7 +5,7 @@
 
 use planet_frame::surface_material::{trap_encode, trap_eval, SurfaceMaterialTable};
 use planet_generators::surface_material::material_weights;
-use planet_render::ground_probe::{probe_sm_mean, probe_sm_trap};
+use planet_render::ground_probe::{probe_sm_mean_with, probe_sm_trap};
 use planet_render::{AdapterPolicy, GpuContext};
 use planet_world_def::surface_material::{Entry, Response};
 
@@ -41,10 +41,16 @@ fn random_vector(next: &mut impl FnMut() -> f64) -> [f32; 11] {
 
 /// SM-O4's bounds over `cases`: returns (worst mean, worst weight, slots compared).
 #[allow(clippy::needless_range_loop)] // lanes of four arrays at once
-fn check(ctx: &GpuContext, table: &SurfaceMaterialTable, cases: &[([f32; 11], Option<usize>)], what: &str) -> (f64, f64, usize) {
+fn check(
+    ctx: &GpuContext,
+    table: &SurfaceMaterialTable,
+    cases: &[([f32; 11], Option<usize>)],
+    what: &str,
+    generated: bool,
+) -> (f64, f64, usize) {
     let app: Vec<[f32; 4]> =
         (0..table.materials.len()).map(|m| [0.1 * m as f32, 1.0 - 0.1 * m as f32, 0.05 * m as f32, 0.2 + 0.08 * m as f32]).collect();
-    let got = probe_sm_mean(ctx, table, &app, cases).expect("a table the GPU holds");
+    let got = probe_sm_mean_with(ctx, table, &app, cases, generated).expect("a table the GPU holds");
     let (mut worst_mean, mut worst_w, mut decided) = (0.0f64, 0.0f64, 0usize);
     for (k, ((v, rule), g)) in cases.iter().zip(&got).enumerate() {
         let w = material_weights(table, &v.map(f64::from), *rule);
@@ -102,9 +108,14 @@ fn sm_o4_the_one_pass_mean_and_top_two_of_the_shader_are_gen_221s_within_the_bou
             }
         }
     }
-    let (m, w, d) = check(&ctx, &earth, &cases, "earth");
-    assert!(d > 2_000, "only {d} slots compared");
-    eprintln!("SM-O4 earth ({} cases): mean worst {m:e}, top-two weights worst {w:e}, {d} slots compared", cases.len());
+    for generated in [false, true] {
+        let (m, w, d) = check(&ctx, &earth, &cases, "earth", generated);
+        assert!(d > 2_000, "only {d} slots compared");
+        eprintln!(
+            "SM-O4 earth (generated {generated}, {} cases): mean worst {m:e}, top-two weights worst {w:e}, {d} slots compared",
+            cases.len()
+        );
+    }
     // the narrowest ramps of REND-080's precondition (1/64 of their corners) at magnitudes 0.7 and 5,000
     let inf = f64::INFINITY;
     let up = |c: usize, a: f64| Response {
@@ -133,8 +144,10 @@ fn sm_o4_the_one_pass_mean_and_top_two_of_the_shader_are_gen_221s_within_the_bou
         v[10] = 0.5;
         nc.push((v, None));
     }
-    let (m, w, _) = check(&ctx, &narrow, &nc, "narrow");
-    eprintln!("SM-O4 narrowest ramps: mean worst {m:e}, top-two weights worst {w:e}");
+    for generated in [false, true] {
+        let (m, w, _) = check(&ctx, &narrow, &nc, "narrow", generated);
+        eprintln!("SM-O4 narrowest ramps (generated {generated}): mean worst {m:e}, top-two weights worst {w:e}");
+    }
 }
 
 // spec: REND-080

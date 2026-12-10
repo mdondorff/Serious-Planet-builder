@@ -222,6 +222,8 @@ struct Extra {
     material: Option<Vec<u8>>,
     /// The node records (`terrain::node_record_bytes`), one per probe record for the probes that read their node; one zero record when absent.
     nodes: Option<Vec<u8>>,
+    /// SPIKE-161 (b): the module's `sm_mean` generated from this packed table.
+    gen_table: Option<Vec<u8>>,
 }
 
 /// [`run`] with the product module built for tiles of `cells` cells and the extras.
@@ -255,7 +257,10 @@ fn run_with(
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
-    let source = format!("{}\n{PROBE_SOURCE}", crate::compact_terrain_shader(cells));
+    let mut source = format!("{}\n{PROBE_SOURCE}", crate::compact_terrain_shader(cells));
+    if let Some(t) = &extra.gen_table {
+        source = crate::material::with_generated_sm_mean(&source, t);
+    }
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("ground-probe"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -724,6 +729,17 @@ pub fn probe_sm_mean(
     appearance: &[[f32; 4]],
     cases: &[([f32; 11], Option<usize>)],
 ) -> Result<Vec<SmMeanOut>, String> {
+    probe_sm_mean_with(ctx, table, appearance, cases, false)
+}
+
+/// [`probe_sm_mean`] with `sm_mean` generated from the table (SPIKE-161 (b)) when `generated`.
+pub fn probe_sm_mean_with(
+    ctx: &GpuContext,
+    table: &planet_frame::surface_material::SurfaceMaterialTable,
+    appearance: &[[f32; 4]],
+    cases: &[([f32; 11], Option<usize>)],
+    generated: bool,
+) -> Result<Vec<SmMeanOut>, String> {
     let (bytes, rule_slots) = planet_frame::surface_material::pack_table(table, appearance, true)?;
     let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
     for (v, rule) in cases {
@@ -733,7 +749,8 @@ pub fn probe_sm_mean(
         records.resize(records.len() + RECORD - 13, 0.0);
     }
     let globals = vec![0u8; GLOBALS_BYTES as usize];
-    let extra = Extra { material: Some(bytes), ..Extra::default() };
+    let gen_table = generated.then(|| bytes.clone());
+    let extra = Extra { material: Some(bytes), gen_table, ..Extra::default() };
     let out = run_with(ctx, 32, "probe_sm_mean", &globals, &[0u32; 4], &records, cases.len(), &extra);
     Ok(out.iter().map(|r| SmMeanOut { acc: r[0], top: [(r[1][0].to_bits(), r[1][1]), (r[1][2].to_bits(), r[1][3])] }).collect())
 }

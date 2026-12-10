@@ -1445,8 +1445,9 @@ struct LitGpu {
     /// The same pipelines with the surface material function compiled in (REND-080; whole, cut), made on the first frame whose plan carries the part: a
     /// default frame runs the pipelines above, which leave the function out.
     /// SPIKE-161 (a): with the views flag they were made with (a plan drawing a material view has its own pipelines).
-    material: Option<(bool, (wgpu::RenderPipeline, wgpu::RenderPipeline))>,
-    atmosphere_material: Option<(bool, (wgpu::RenderPipeline, wgpu::RenderPipeline))>,
+    /// SPIKE-161 (b): and the key of the generated `sm_mean` (0 for the loop's).
+    material: Option<(bool, u64, (wgpu::RenderPipeline, wgpu::RenderPipeline))>,
+    atmosphere_material: Option<(bool, u64, (wgpu::RenderPipeline, wgpu::RenderPipeline))>,
     /// The scale references pass (REND-036).
     refs: crate::refs::RefPass,
 }
@@ -2044,7 +2045,7 @@ impl TerrainRenderer {
         if self.lit.is_some() {
             return;
         }
-        let (pipeline, pipeline_cut) = self.lit_terrain_pipelines(ctx, false, false);
+        let (pipeline, pipeline_cut) = self.lit_terrain_pipelines(ctx, false, false, None);
         let path = LitPath::new(ctx, self.size);
         // The scene target, `sun-direct` and its apply pipeline, the exposure buffers, three post pipelines and the terrain pipelines (whole nodes, nodes over some quadrants).
         self.lit_objects = 1 + 1 + 3 + 2 + 1 + 2 + 1;
@@ -2063,7 +2064,13 @@ impl TerrainRenderer {
 
     /// The terrain's lit pipelines without the atmosphere (whole nodes, nodes over some quadrants), with the surface material function compiled in when
     /// `material` (REND-080) or left out.
-    fn lit_terrain_pipelines(&self, ctx: &GpuContext, material: bool, views: bool) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+    fn lit_terrain_pipelines(
+        &self,
+        ctx: &GpuContext,
+        material: bool,
+        views: bool,
+        gen: Option<&[u8]>,
+    ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
         let device = &ctx.device;
         let hdr = crate::lit::HDR_FORMAT;
         let depth = wgpu::DepthStencilState {
@@ -2079,9 +2086,13 @@ impl TerrainRenderer {
             Some(wgpu::ColorTargetState { format: hdr, blend: None, write_mask: wgpu::ColorWrites::ALL }),
         ];
         let c = &self.compact;
+        let mut lit_source = compact_terrain_shader(self.cells);
+        if let Some(t) = gen {
+            lit_source = crate::material::with_generated_sm_mean(&lit_source, t);
+        }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain-compact-lit"),
-            source: wgpu::ShaderSource::Wgsl(compact_terrain_shader(self.cells).into()),
+            source: wgpu::ShaderSource::Wgsl(lit_source.into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("compact-lit-layout"),
@@ -2122,7 +2133,13 @@ impl TerrainRenderer {
 
     /// The terrain's lit pipelines with the atmosphere (whole nodes, nodes over some quadrants), made from the terrain shader with the
     /// measurement variant of [`set_measure_variant`](TerrainRenderer::set_measure_variant) applied (none: the product source).
-    fn atmosphere_terrain_pipelines(&self, ctx: &GpuContext, material: bool, views: bool) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+    fn atmosphere_terrain_pipelines(
+        &self,
+        ctx: &GpuContext,
+        material: bool,
+        views: bool,
+        gen: Option<&[u8]>,
+    ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
         let device = &ctx.device;
         let atmo_bgl = self.lit.as_ref().and_then(|l| l.path.atmosphere()).expect("the atmosphere is enabled").terrain_layout();
         let depth = wgpu::DepthStencilState {
@@ -2139,10 +2156,13 @@ impl TerrainRenderer {
         // The atmosphere's group is 3 (groups 1 and 2 are the tile references and the block), so one bind group set once per pass stays
         // bound for the whole pass.
         let c = &self.compact;
-        let source = measure_source(
+        let mut source = measure_source(
             format!("{}{}", compact_terrain_shader(self.cells), crate::atmosphere::terrain_atmosphere_source()),
             self.measure_variant,
         );
+        if let Some(t) = gen {
+            source = crate::material::with_generated_sm_mean(&source, t);
+        }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain-compact-lit-atmosphere"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -2198,7 +2218,7 @@ impl TerrainRenderer {
             };
         }
         self.measure_variant = variant;
-        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx, false, false);
+        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx, false, false, None);
         if let Some(lit) = self.lit.as_mut() {
             lit.atmosphere_pipeline = Some(pipeline);
             lit.atmosphere_pipeline_cut = Some(pipeline_cut);
@@ -2220,7 +2240,7 @@ impl TerrainRenderer {
         }
         lit.path.enable_atmosphere(ctx, &self.depth_view, atmosphere);
         self.atmosphere_body = Some(*atmosphere);
-        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx, false, false);
+        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx, false, false, None);
         // Counted by declaration: the atmosphere path's scene target, two tables, two products, the uniform buffer and three
         // pipelines (sky view, aerial perspective, composite) beside the two terrain pipelines made here.
         const ATMOSPHERE_PATH_OBJECTS: u32 = 9;
@@ -3184,21 +3204,24 @@ impl TerrainRenderer {
             && matches!(self.measure_variant, MeasureVariant::Product | MeasureVariant::MaterialOnly);
         if material_frame {
             let views = plan.lit.as_ref().is_some_and(|l| l.view.index() >= 14);
+            // SPIKE-161 (b): with PLANET_SPIKE_SM_GEN=1 the material pipelines take `sm_mean` generated from the plan's table (made again when it changes).
+            let gen = crate::material::sm_gen_on().then(|| plan.surface_material.as_ref().map(|m| m.table.as_slice())).flatten();
+            let key = gen.map_or(0, crate::material::sm_gen_key);
             let l = self.lit.as_ref().expect("checked");
-            if atmosphere_frame && l.atmosphere_material.as_ref().is_none_or(|(v, _)| *v != views) {
-                let made = self.atmosphere_terrain_pipelines(ctx, true, views);
-                self.lit.as_mut().expect("checked").atmosphere_material = Some((views, made));
+            if atmosphere_frame && l.atmosphere_material.as_ref().is_none_or(|(v, k, _)| *v != views || *k != key) {
+                let made = self.atmosphere_terrain_pipelines(ctx, true, views, gen);
+                self.lit.as_mut().expect("checked").atmosphere_material = Some((views, key, made));
                 self.lit_objects += 2;
-            } else if !atmosphere_frame && l.material.as_ref().is_none_or(|(v, _)| *v != views) {
-                let made = self.lit_terrain_pipelines(ctx, true, views);
-                self.lit.as_mut().expect("checked").material = Some((views, made));
+            } else if !atmosphere_frame && l.material.as_ref().is_none_or(|(v, k, _)| *v != views || *k != key) {
+                let made = self.lit_terrain_pipelines(ctx, true, views, gen);
+                self.lit.as_mut().expect("checked").material = Some((views, key, made));
                 self.lit_objects += 2;
             }
         }
         let lit_gpu = plan.lit.as_ref().and(self.lit.as_ref());
         let (color_target, pipeline, pipeline_cut) = match (lit_gpu, plan.lit.as_ref()) {
             (Some(l), Some(lit)) if atmosphere_frame && material_frame => {
-                let (_, (p, pc)) = l.atmosphere_material.as_ref().expect("made above");
+                let (_, _, (p, pc)) = l.atmosphere_material.as_ref().expect("made above");
                 (l.path.terrain_target(lit), p, pc)
             }
             (Some(l), Some(lit)) if atmosphere_frame => (
@@ -3207,7 +3230,7 @@ impl TerrainRenderer {
                 l.atmosphere_pipeline_cut.as_ref().expect("atmosphere enabled"),
             ),
             (Some(l), _) if material_frame => {
-                let (_, (p, pc)) = l.material.as_ref().expect("made above");
+                let (_, _, (p, pc)) = l.material.as_ref().expect("made above");
                 (l.path.hdr_view(), p, pc)
             }
             (Some(l), _) => (l.path.hdr_view(), &l.pipeline, &l.pipeline_cut),
