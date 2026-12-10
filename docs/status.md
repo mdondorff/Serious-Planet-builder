@@ -9,18 +9,19 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-09)
-S-GroundTex-3 closed 2026-12-09 (`docs/archive/S-GroundTex-3/`; E5 parked, M2 carried). S-GroundTex-4 open (owner, 2026-12-09; O3 + O4 within the ground share, 2.5 ms after D2, owner 2026-12-10).
+## Queue (2026-12-10)
+S-GroundTex-4 closed 2026-12-10 (`docs/archive/S-GroundTex-4/`; E1, E2, M2 promoted; REND-044 2.5 ms). S-GroundTex-5 open (owner, 2026-12-10; O5 on the four-region bench).
 
 | Exit | Step | Lane |
 |---|---|---|
-| E2 | promotion: change/terrain-front-to-back (REND-089, TEST-230) | explorer |
-| E4 | the owner's look stills (`e4-look/`), then D1 | crusader |
-| E1 | D1 (owner): promote into O5; REND-044 2.5 ms, BUDG-002 5.5 / headroom 2.6 after D2 (change/ground-share-2p5) | crusader |
-| E3 | D1 (owner): promote M2 L11 into O5 | spikes |
+| E1 | port the function and M2 against E3's bind group | crusader |
+| E2 | per-pixel liquid from the fragment's reads | explorer |
+| E3 | the bind-group layout first, then `pack-assets` and the CI pack | spikes |
+| E4 | look layers on `spike/*` after E2 | explorer |
+| E5 | M2 cuts on `spike/*` after E3 | spikes |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
-O8 returns as the integration gate before ground-textures O5. No erosion, lake or halo polish before then. Its entry list:
+O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
 - the planet stitch GEN-218 (beds, pockets, effective levels, drains across commit edges; ADR 0136 point 7; TEST-208); ADR 0117 (the schema version after the material table's 3, WDEF-021); ADR 0110-0115's production sign-off;
 - the LOD-aware halo (S-Erosion-8 E5; S-Erosion-9 S3: 2.4x the plain read against 1.5x), measured in O8's flight first;
 - lake and bowl residuals: lake 4653's dry H1 square, sq-1599's same-level lake boundary (Tracked look items 4, 5), the alpine flat-basin and GEN-213 fill-plane check;

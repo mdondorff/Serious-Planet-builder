@@ -22,7 +22,7 @@ Stage versions: the material function's version (E1, E2); the texture set format
 Sprint views: E1's material views; lit goldens only at D2
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
-| S1 | #1982 (front to back; its lavapipe difference cleared first) and the 2.5 ms change merge on their own | S-GroundTex-4 | yes: E1's gate runs on #1982's order | open |
+| S1 | #1982 (front to back; its lavapipe difference cleared first) and the 2.5 ms change merge on their own | S-GroundTex-4 | no, because separate PRs; E1's timing builds on #1982's order once merged | open |
 ## Changes
 - 2026-12-10 | Status | draft -> active | owner
 ## Close
