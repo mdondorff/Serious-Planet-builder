@@ -1,0 +1,25 @@
+S-GroundTex-4 E4 oracles on WARP (Microsoft Basic Render Driver), cargo nextest: the run summary lines.
+
+Run 1: 2026-12-10 16:30, spike/sgt4-e4 at 155ef6915 (the code of 93091617f, which adds rustfmt only), target/e4-oracles.txt:
+=== sm + e5 (E4 off): exit 0
+    Starting 3 tests across 1 binary (53 tests skipped)
+        PASS [   1.135s] (1/3) planet-render::oracle_all oracle_sm::sm_o5_the_shaders_trapezoid_is_the_cpu_twin_bit_for_bit
+        PASS [   2.136s] (2/3) planet-render::oracle_all oracle_sm::sm_o4_the_one_pass_mean_and_top_two_of_the_shader_are_gen_221s_within_the_bounds
+        PASS [  22.625s] (3/3) planet-render::oracle_all oracle_e5::e5_methods_match_the_twin_on_the_same_texels
+     Summary [  22.628s] 3 tests run: 3 passed, 53 skipped
+=== e5 with E4 on (PLANET_SPIKE_E4=1: the module with E4's ground detail compiles): exit 0
+    Starting 1 test across 1 binary (55 tests skipped)
+        PASS [  20.600s] (1/1) planet-render::oracle_all oracle_e5::e5_methods_match_the_twin_on_the_same_texels
+     Summary [  20.602s] 1 test run: 1 passed, 55 skipped
+=== overdraw O1-O3: exit 0
+    Starting 1 test across 1 binary (190 tests skipped)
+        PASS [   7.332s] (1/1) planet-render::gpu_all gpu_overdraw::the_depth_complexity_counter_applies_the_pass_depth_test_and_leaves_the_frame_alone
+     Summary [   7.339s] 1 test run: 1 passed, 190 skipped
+
+Run 2: 2026-12-10 ~16:35, the same tree: the slot-to-set map (unit test)
+        PASS [   0.033s] (1/1) planet-render e5lib::e4_tests::e4_sets_of_the_earth_presets_slots
+     Summary [   0.036s] 1 test run: 1 passed, 38 skipped
+
+Run 3: 2026-12-10 ~20:00, spike/sgt4-e4 at 47f74f2e3 (the gloss fix), PLANET_SPIKE_E4=1: the module with E4's ground detail compiles, E5-O5 passes
+        PASS [  20.285s] (1/1) planet-render::oracle_all oracle_e5::e5_methods_match_the_twin_on_the_same_texels
+     Summary [  20.287s] 1 test run: 1 passed, 55 skipped

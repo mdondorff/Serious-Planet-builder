@@ -66,3 +66,31 @@ Medians in ms.
 - Dry run, 75 s: the four regions opened in 2.0 to 3.1 s.
 - Two stall reports: a first frame of 4.3 s (pipelines made) and a present of 7.3 s.
 - No crash.
+- `flight.md` (a copy, here): the command; it now runs 47f74f2e3.
+
+## Oracles (`raw/oracles.txt`: the run summary lines, WARP)
+| Oracle | Commit | Result |
+|---|---|---|
+| SM-O4, SM-O5 | 155ef6915 (the code of 93091617f) | pass |
+| E5-O5, E4 off and on | 155ef6915 | pass |
+| E5-O5, E4 on | 47f74f2e3 (the gloss fix) | pass |
+| overdraw O1-O3 | 155ef6915 | pass |
+| the slot-to-set map | 155ef6915 | pass |
+
+## The owner's look (owner, 2026-12-10, in the lead's session)
+- "generally positive and promising"; too little variance at 20 to 100 m, not structural in the owner's view.
+- `look-index.md` (a copy of `lanes/digest/sprints/S-GroundTex-4/e4-look/index.md`): the 13-pose contact sheet, the descents, the orbit pan, the geometry check, and the F9 frame.
+- F9 frames (in `C:/Users/matth/target/review`, not committed):
+
+  | Frame | Where | Attribution |
+  |---|---|---|
+  | frame-27989 | the hills region's edge, 25.0 N 23.1 W, 56 km up, looking west | the staircase water and the straight edge are world data (also without E4); the square blocks come from E1's per-node liquid depth (REND-080) |
+  | frame-31857 | alpine, 37.47 S 161.98 W, 2.5 m up | a hard-edged ellipse of Ground037: E4's top-two cut by material slot (inferred, not measured) |
+
+- Coast at 2 to 15 m (e4-look): E4 is smoother than today. M2 replaces today's detail normal octaves; a look question to the owner.
+
+## The gloss fix and the cost table
+- The cost table (`cost.txt`) is 93091617f's. The gloss fix (47f74f2e3) changes only how the roughness value is formed: it reads each top set's last-mip roughness and the slot's appearance roughness, then divides and clamps once per set.
+- That adds up to two one-texel texture reads of the last mip (`e5_nrtop`, since the level-5 constants are off) and two uniform reads per fragment. No new texture reads at full resolution and no change to M2's taps.
+- The fix's cost is not measured; the table stands for 93091617f.
+- The redone descents (`look-index.md`, v2) show the fix: the sheen at today's level at every altitude.

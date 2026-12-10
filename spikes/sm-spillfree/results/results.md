@@ -38,6 +38,9 @@ Code location: branch `spike/sm-spillfree` (throwaway).
 | SM-O6 | the off path: the product pipelines unchanged (#1964's unit test) and no golden moved | A, C |
 
 Status: promoted into O5 (owner with Carbon, 2026-12-10, D1 of S-GroundTex-4; `docs/milestones/S-GroundTex-4/E1-record.md`); before it parked (2026-12-10, the lead's #240: the lever's ceiling is over the gate at every pose)
+Finding: the spill-free form with the generated `sm_mean` ((a)+(b)) costs 0.79 to 2.08 ms alone (alpine 1.55 to 2.08), 2.5 to 3 x under the first rewrite, inside every oracle bound; it misses 0.6 ms alone and costs 0.59 to 1.06 ms inside E4 (front to back).
+Decision: promote (owner, 2026-12-10, D1 of S-GroundTex-4)
+Research-Review: ready (research-review agent, 2026-12-10, 246e7cbe4)
 
 ## Results (RTX window 2026-12-09 23:20 to 2026-12-10 00:10; `cost.txt`)
 | Bar | Result |
