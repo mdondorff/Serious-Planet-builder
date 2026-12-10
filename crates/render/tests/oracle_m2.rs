@@ -4,7 +4,16 @@
 //! judged. Five synthetic sets in the uncompressed layout (Rgba8 sRGB, Rg8, Rg8), each level built in f32, quantised for the GPU and decoded for the
 //! twin, so both read the same texels.
 #[path = "m2_twin.rs"]
-#[allow(dead_code, clippy::too_many_arguments, clippy::type_complexity, clippy::needless_range_loop, clippy::identity_op)]
+#[allow(
+    dead_code,
+    clippy::disallowed_methods,
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::approx_constant,
+    clippy::needless_range_loop,
+    clippy::manual_memcpy,
+    clippy::identity_op
+)]
 mod m2_twin;
 
 use planet_frame::surface_material::{put_sets, SetConstants, MATERIAL_TABLE_BYTES};

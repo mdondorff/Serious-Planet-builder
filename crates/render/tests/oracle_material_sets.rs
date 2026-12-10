@@ -6,6 +6,8 @@
 //! - the blend against the CPU: each layer's weight, by layer, within `12 dS / (D + 0.02)` (TEST-232's derivation);
 //! - the continuity: along the twin's paths through the 2-3 and 1-2 crossings and a three-way tie, each layer's weight moves by at most
 //!   `12 ds / (D_min + 0.02) + 1e-6` between neighbouring steps.
+#![allow(clippy::needless_range_loop)]
+// the per-layer loops index several arrays of the same layer
 use planet_frame::material_sets::{layer_sums, ranks, set_blend, MAX_LAYERS};
 use planet_frame::surface_material::{SetConstants, SurfaceMaterialTable};
 use planet_generators::surface_material::material_weights;
