@@ -1,0 +1,1615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>__PAGE_TITLE__</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; min-height: 100%; }
+    .canvas-stage { touch-action: none; user-select: none; -webkit-user-select: none; }
+    input[type="range"].wipe-range { accent-color: var(--primary); }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .thin-scrollbar { scrollbar-width: thin; scrollbar-color: var(--muted-foreground) transparent; }
+    .thin-scrollbar::-webkit-scrollbar { height: 7px; }
+    .thin-scrollbar::-webkit-scrollbar-track { background: transparent; }
+    .thin-scrollbar::-webkit-scrollbar-thumb { background: var(--border); border-radius: 9999px; }
+    .thin-scrollbar::-webkit-scrollbar-thumb:hover { background: var(--muted-foreground); }
+
+    /* Rendered Markdown content (semantic theme tokens only, >= 12px floor) */
+    .md-content { font-size: 13px; line-height: 1.55; color: var(--foreground); }
+    .md-content h1, .md-content h2, .md-content h3, .md-content h4 {
+      font-weight: 600;
+      color: var(--foreground);
+      margin-top: 1rem;
+      margin-bottom: 0.4rem;
+      line-height: 1.3;
+    }
+    .md-content > :first-child { margin-top: 0; }
+    .md-content h1 { font-size: 16px; }
+    .md-content h2 { font-size: 14px; border-bottom: 1px solid var(--border); padding-bottom: 0.25rem; }
+    .md-content h3 { font-size: 13px; }
+    .md-content p { margin: 0.45rem 0; }
+    .md-content ul, .md-content ol { margin: 0.45rem 0; padding-left: 1.25rem; }
+    .md-content ul { list-style: disc; }
+    .md-content ol { list-style: decimal; }
+    .md-content li { margin: 0.25rem 0; }
+    .md-content code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      background: var(--secondary);
+      color: var(--secondary-foreground);
+      padding: 0.08rem 0.3rem;
+      border-radius: 0.25rem;
+      border: 1px solid var(--border);
+    }
+    .md-content pre {
+      margin: 0.5rem 0;
+      padding: 0.65rem 0.75rem;
+      border-radius: 0.5rem;
+      border: 1px solid var(--border);
+      background: var(--background);
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      white-space: pre;
+    }
+    .md-content pre code { background: transparent; border: none; padding: 0; }
+    .md-content .md-table-wrap {
+      overflow-x: auto;
+      margin: 0.6rem 0;
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+    }
+    .md-content table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      text-align: left;
+    }
+    .md-content th, .md-content td {
+      padding: 0.45rem 0.6rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    .md-content thead th {
+      background: var(--secondary);
+      color: var(--secondary-foreground);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .md-content tbody tr:last-child td { border-bottom: none; }
+    .md-content details {
+      margin: 0.5rem 0;
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      background: var(--background);
+      overflow: hidden;
+    }
+    .md-content details summary {
+      padding: 0.45rem 0.7rem;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      background: var(--secondary);
+      color: var(--secondary-foreground);
+    }
+    .md-content details pre {
+      margin: 0;
+      border: none;
+      border-radius: 0;
+      border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen flex flex-col">
+  <!-- build: packed -->
+
+  <!-- Top Header & Dataset Switcher -->
+  <header class="border-b border-[var(--border)] bg-[var(--card)] px-3 py-2.5 sm:px-4">
+    <div class="max-w-7xl mx-auto flex flex-col gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0">
+          <h1 id="page-title" class="text-sm sm:text-base font-semibold tracking-tight truncate">__PAGE_TITLE__</h1>
+          <p id="dataset-subtitle" class="text-xs text-[var(--muted-foreground)] truncate">Loading datasets…</p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="btn-jump-summary" class="hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90">
+            Summary
+          </button>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] cursor-pointer hover:opacity-90">
+            <span>+ Open PNGs</span>
+            <input id="file-input" type="file" accept="image/*" multiple class="hidden" />
+          </label>
+        </div>
+      </div>
+
+      <!-- Dataset Switcher Bar (Prev/Next + Dropdown + Scrollable Tabs) -->
+      <div id="dataset-nav" class="flex flex-col gap-1.5">
+        <div id="dataset-picker-row" class="hidden flex items-center gap-1.5">
+          <button type="button" id="btn-ds-prev" aria-label="Previous view" title="Previous view ([)" class="px-2 py-1 rounded-md text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 shrink-0">◀</button>
+          <select id="select-dataset" aria-label="Select view" class="flex-1 min-w-0 bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] rounded-md px-2 py-1 text-xs font-medium focus:outline-none cursor-pointer"></select>
+          <button type="button" id="btn-ds-next" aria-label="Next view" title="Next view (])" class="px-2 py-1 rounded-md text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 shrink-0">▶</button>
+        </div>
+        <div id="dataset-tabs" class="flex items-center gap-1.5 overflow-x-auto thin-scrollbar pb-1.5"></div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Controls Bar (hidden on Summary tab) -->
+  <section id="controls-bar" class="border-b border-[var(--border)] bg-[var(--background)] px-3 py-2 sm:px-4">
+    <div class="max-w-7xl mx-auto flex flex-col gap-2">
+
+      <!-- Row 1: Mode + Blink + Compare B -->
+      <div id="compare-controls-row" class="flex flex-wrap items-center justify-between gap-2">
+        <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5 gap-0.5" role="tablist" aria-label="View mode">
+          <button type="button" data-mode="flip" class="mode-btn px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors">Flip</button>
+          <button type="button" data-mode="wipe" class="mode-btn px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors">Wipe A|B</button>
+          <button type="button" data-mode="diff" class="mode-btn px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors">Diff ×4</button>
+          <button type="button" data-mode="grid" class="mode-btn px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors">Synced Grid</button>
+        </div>
+
+        <div id="ab-actions" class="flex flex-wrap items-center gap-1.5">
+          <button type="button" id="btn-blink" class="px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 active:scale-[0.98] transition-transform">
+            Blink A ↔ B
+          </button>
+          <button type="button" id="btn-autoblink" class="px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90">
+            Auto
+          </button>
+          <div class="inline-flex items-center gap-1.5 bg-[var(--card)] border border-[var(--border)] rounded-md px-2 py-1">
+            <span class="text-xs text-[var(--muted-foreground)] font-medium">B:</span>
+            <select id="select-b" aria-label="Compare variant B" class="bg-transparent text-xs font-medium text-[var(--foreground)] focus:outline-none cursor-pointer"></select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 2: Variant A Pills + Zoom Controls -->
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div id="variant-pills" class="flex items-center gap-1.5 overflow-x-auto thin-scrollbar pb-1"></div>
+
+        <div class="flex flex-wrap items-center gap-1">
+          <button type="button" data-zoom="fit" class="zoom-btn px-2 py-1 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Fit</button>
+          <button type="button" data-zoom="1" class="zoom-btn px-2 py-1 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">1×</button>
+          <button type="button" data-zoom="2" class="zoom-btn px-2 py-1 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">2×</button>
+          <button type="button" data-zoom="4" class="zoom-btn px-2 py-1 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">4×</button>
+          <button type="button" id="btn-crisp" class="px-2 py-1 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Crisp</button>
+          <button type="button" id="btn-grid-cols" class="hidden px-2 py-1 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">2 Cols</button>
+        </div>
+      </div>
+
+      <!-- Row 3: Wipe Slider (visible in Wipe mode) -->
+      <div id="wipe-bar" class="hidden flex items-center gap-3 bg-[var(--card)] border border-[var(--border)] rounded-lg px-3 py-2">
+        <span id="wipe-label-left" class="text-xs font-semibold shrink-0">A</span>
+        <input id="wipe-slider" type="range" min="0" max="1000" value="500" class="wipe-range flex-1 h-2 cursor-pointer" aria-label="Wipe split position" />
+        <span id="wipe-label-right" class="text-xs font-semibold shrink-0">B</span>
+      </div>
+
+      <!-- Row 3b: Diff Gain Bar (visible in Diff mode) -->
+      <div id="diff-bar" class="hidden flex items-center justify-between gap-3 bg-[var(--card)] border border-[var(--border)] rounded-lg px-3 py-1.5 text-xs">
+        <span class="text-[var(--muted-foreground)]">Red = B brighter · Blue = B darker · Grey = equal</span>
+        <div class="inline-flex items-center gap-1 shrink-0">
+          <button type="button" data-gain="2" class="gain-btn px-2 py-1 rounded border border-[var(--border)] text-xs font-medium">×2</button>
+          <button type="button" data-gain="4" class="gain-btn px-2 py-1 rounded border border-[var(--border)] text-xs font-medium">×4</button>
+          <button type="button" data-gain="8" class="gain-btn px-2 py-1 rounded border border-[var(--border)] text-xs font-medium">×8</button>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- Main Interactive Viewport -->
+  <main class="flex-1 flex flex-col max-w-7xl w-full mx-auto px-2 py-2 sm:px-4 sm:py-3 gap-2.5">
+    <!-- Single-Canvas Container (Flip, Wipe & Diff modes) -->
+    <div id="single-stage-wrap" class="relative w-full rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden" style="height: clamp(320px, 60vh, 740px);">
+      <canvas id="main-canvas" class="canvas-stage block w-full h-full"></canvas>
+
+      <!-- Corner Status Pills -->
+      <div class="pointer-events-none absolute top-2.5 left-2.5 right-2.5 flex items-start justify-between gap-2">
+        <div id="badge-left" class="px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm"></div>
+        <div id="badge-right" class="hidden px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm"></div>
+      </div>
+
+      <!-- Quick Floating Zoom +/- for Touch -->
+      <div class="absolute bottom-2.5 right-2.5 flex items-center gap-1">
+        <button type="button" id="btn-clear-box" class="hidden px-2 h-8 rounded-md text-xs font-medium bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm hover:opacity-90">Clear box</button>
+        <button type="button" id="btn-zoom-out" aria-label="Zoom out" class="w-8 h-8 rounded-md text-sm font-semibold bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm hover:opacity-90">−</button>
+        <button type="button" id="btn-zoom-in" aria-label="Zoom in" class="w-8 h-8 rounded-md text-sm font-semibold bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm hover:opacity-90">+</button>
+      </div>
+    </div>
+
+    <!-- Synced Tile Grid Container -->
+    <div id="grid-stage-wrap" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+
+    <!-- Per-Group / Per-Image Review Notes Drawer -->
+    <section id="notes-panel" class="hidden rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
+      <div class="px-3 py-2 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
+          <span id="notes-heading" class="text-xs font-semibold text-[var(--foreground)]">Notes</span>
+          <span id="notes-badge" class="hidden px-2 py-0.5 rounded-full text-xs font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)]"></span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="btn-notes-to-summary" class="hidden text-xs font-medium text-[var(--foreground)] underline hover:opacity-80">Full summary →</button>
+          <button type="button" id="btn-notes-toggle" class="px-2 py-0.5 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90">Hide</button>
+        </div>
+      </div>
+      <div id="notes-body" class="p-3 flex flex-col gap-2"></div>
+    </section>
+
+    <!-- Summary & Context View (last tab when markdown context is present) -->
+    <section id="summary-stage-wrap" class="hidden flex flex-col gap-3 pb-4"></section>
+
+    <!-- Footer Readout -->
+    <footer class="flex flex-wrap items-center justify-between gap-2 px-1 py-1 text-xs text-[var(--muted-foreground)]">
+      <div id="status-readout" class="font-mono">Ready</div>
+      <div id="shortcut-hint-desktop" class="hidden sm:block">Drag pan · Wheel/Pinch zoom · [ ] view · 1–9 pick A · Shift+Click pick B · Space blink · W wipe · D diff · G grid · 0 fit</div>
+      <div id="shortcut-hint-mobile" class="sm:hidden">Drag pan · Pinch zoom · Tap pills to flip</div>
+    </footer>
+  </main>
+
+  <script>
+    const EMBEDDED_DATASETS = /*__PAYLOAD__*/[];
+
+    const state = {
+      datasets: [],
+      datasetIdx: 0,
+      mode: "flip", // "flip" | "wipe" | "diff" | "grid"
+      idxA: 0,
+      idxB: 1,
+      wipeFrac: 0.5,
+      diffGain: 4,
+      zoom: 1,
+      fitMode: true,
+      cx: 0.5,
+      cy: 0.5,
+      crisp: false,
+      gridTwoColsMobile: false,
+      autoBlinkTimer: null,
+      gridCanvases: [],
+      diffCache: { key: null, canvas: null },
+      focusBox: null, // { nx0, ny0, nx1, ny1, label }
+      notesCollapsed: false,
+    };
+
+    const els = {
+      subtitle: document.getElementById("dataset-subtitle"),
+      btnJumpSummary: document.getElementById("btn-jump-summary"),
+      datasetPickerRow: document.getElementById("dataset-picker-row"),
+      selectDataset: document.getElementById("select-dataset"),
+      btnDsPrev: document.getElementById("btn-ds-prev"),
+      btnDsNext: document.getElementById("btn-ds-next"),
+      datasetTabs: document.getElementById("dataset-tabs"),
+      controlsBar: document.getElementById("controls-bar"),
+      compareControlsRow: document.getElementById("compare-controls-row"),
+      abActions: document.getElementById("ab-actions"),
+      variantPills: document.getElementById("variant-pills"),
+      selectB: document.getElementById("select-b"),
+      btnBlink: document.getElementById("btn-blink"),
+      btnAutoBlink: document.getElementById("btn-autoblink"),
+      btnCrisp: document.getElementById("btn-crisp"),
+      btnGridCols: document.getElementById("btn-grid-cols"),
+      btnClearBox: document.getElementById("btn-clear-box"),
+      btnZoomIn: document.getElementById("btn-zoom-in"),
+      btnZoomOut: document.getElementById("btn-zoom-out"),
+      wipeBar: document.getElementById("wipe-bar"),
+      wipeSlider: document.getElementById("wipe-slider"),
+      wipeLabelLeft: document.getElementById("wipe-label-left"),
+      wipeLabelRight: document.getElementById("wipe-label-right"),
+      diffBar: document.getElementById("diff-bar"),
+      singleWrap: document.getElementById("single-stage-wrap"),
+      mainCanvas: document.getElementById("main-canvas"),
+      gridWrap: document.getElementById("grid-stage-wrap"),
+      notesPanel: document.getElementById("notes-panel"),
+      notesHeading: document.getElementById("notes-heading"),
+      notesBadge: document.getElementById("notes-badge"),
+      notesBody: document.getElementById("notes-body"),
+      btnNotesToSummary: document.getElementById("btn-notes-to-summary"),
+      btnNotesToggle: document.getElementById("btn-notes-toggle"),
+      summaryWrap: document.getElementById("summary-stage-wrap"),
+      badgeLeft: document.getElementById("badge-left"),
+      badgeRight: document.getElementById("badge-right"),
+      status: document.getElementById("status-readout"),
+      hintDesktop: document.getElementById("shortcut-hint-desktop"),
+      hintMobile: document.getElementById("shortcut-hint-mobile"),
+      fileInput: document.getElementById("file-input"),
+    };
+
+    function currentDataset() {
+      return state.datasets[state.datasetIdx] || null;
+    }
+
+    function isSummaryDataset(ds) {
+      return Boolean(ds && ds.kind === "summary");
+    }
+
+    function getSummaryDatasetIdx() {
+      return state.datasets.findIndex((d) => d.kind === "summary");
+    }
+
+    function loadImage(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = (err) => reject(err);
+        img.src = src;
+      });
+    }
+
+    async function hydrateDataset(ds) {
+      if (!ds || ds._hydrated || isSummaryDataset(ds)) return;
+      await Promise.all((ds.panels || []).map(async (p) => {
+        if (p.img) return;
+        const src = p.src || ("./" + p.file);
+        try {
+          p.img = await loadImage(src);
+          p.w = p.img.naturalWidth || p.w;
+          p.h = p.img.naturalHeight || p.h;
+        } catch (_) {
+          p.img = null;
+        }
+      }));
+      ds._hydrated = true;
+    }
+
+    function getBaseFitScale(canvasCssW, canvasCssH, imgW, imgH) {
+      if (!imgW || !imgH || !canvasCssW || !canvasCssH) return 1;
+      return Math.min(canvasCssW / imgW, canvasCssH / imgH);
+    }
+
+    function getEffectiveScale(canvasCssW, canvasCssH, imgW, imgH) {
+      const fit = getBaseFitScale(canvasCssW, canvasCssH, imgW, imgH);
+      return state.fitMode ? fit : state.zoom;
+    }
+
+    function clampCenter() {
+      state.cx = Math.max(0.0, Math.min(1.0, state.cx));
+      state.cy = Math.max(0.0, Math.min(1.0, state.cy));
+    }
+
+    function getDiffCanvas(pA, pB, gain) {
+      const key = `${state.datasetIdx}:${state.idxA}:${state.idxB}:${gain}`;
+      if (state.diffCache.key === key && state.diffCache.canvas) {
+        return state.diffCache.canvas;
+      }
+      if (!pA.img || !pB.img) return null;
+      const w = pA.w;
+      const h = pA.h;
+      const ca = document.createElement("canvas");
+      ca.width = w; ca.height = h;
+      const ctxA = ca.getContext("2d");
+      ctxA.drawImage(pA.img, 0, 0, w, h);
+      const da = ctxA.getImageData(0, 0, w, h).data;
+
+      const cb = document.createElement("canvas");
+      cb.width = w; cb.height = h;
+      const ctxB = cb.getContext("2d");
+      ctxB.drawImage(pB.img, 0, 0, w, h);
+      const db = ctxB.getImageData(0, 0, w, h).data;
+
+      const out = ctxA.createImageData(w, h);
+      const od = out.data;
+      for (let i = 0; i < da.length; i += 4) {
+        const dr = db[i] - da[i];
+        const dg = db[i + 1] - da[i + 1];
+        const dbv = db[i + 2] - da[i + 2];
+        const mag = Math.max(Math.abs(dr), Math.abs(dg), Math.abs(dbv));
+        const signed = (dr + dg + dbv) / 3;
+        const amp = Math.min(255, Math.round(mag * gain));
+        if (mag <= 8) {
+          const g = Math.min(255, 24 + amp);
+          od[i] = g; od[i + 1] = g; od[i + 2] = g;
+        } else if (signed >= 0) {
+          od[i] = Math.min(255, 48 + amp);
+          od[i + 1] = Math.max(0, Math.round(amp * 0.25));
+          od[i + 2] = Math.max(0, Math.round(amp * 0.2));
+        } else {
+          od[i] = Math.max(0, Math.round(amp * 0.2));
+          od[i + 1] = Math.max(0, Math.round(amp * 0.45));
+          od[i + 2] = Math.min(255, 48 + amp);
+        }
+        od[i + 3] = 255;
+      }
+      ctxA.putImageData(out, 0, 0);
+      state.diffCache = { key, canvas: ca };
+      return ca;
+    }
+
+    function readCssVar(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
+    }
+
+    function drawFocusBoxOverlay(canvas, srcW, srcH, scale, cx, cy) {
+      if (!state.focusBox) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const cssW = canvas.clientWidth;
+      const cssH = canvas.clientHeight;
+      if (cssW <= 0 || cssH <= 0) return;
+
+      const drawW = srcW * scale;
+      const drawH = srcH * scale;
+      const dx = cssW * 0.5 - cx * drawW;
+      const dy = cssH * 0.5 - cy * drawH;
+
+      const rx = dx + state.focusBox.nx0 * drawW;
+      const ry = dy + state.focusBox.ny0 * drawH;
+      const rw = (state.focusBox.nx1 - state.focusBox.nx0) * drawW;
+      const rh = (state.focusBox.ny1 - state.focusBox.ny0) * drawH;
+
+      const ctx = canvas.getContext("2d");
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      const primary = readCssVar("--primary");
+      const primaryFg = readCssVar("--primary-foreground");
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.setLineDash([]);
+
+      if (state.focusBox.label) {
+        ctx.font = "600 12px system-ui, sans-serif";
+        const tw = ctx.measureText(state.focusBox.label).width;
+        const padX = 6;
+        const bh = 20;
+        const by = Math.max(4, ry - bh - 4);
+        const bx = Math.max(4, Math.min(cssW - tw - padX * 2 - 4, rx));
+        ctx.fillStyle = primary;
+        ctx.fillRect(bx, by, tw + padX * 2, bh);
+        ctx.fillStyle = primaryFg;
+        ctx.textBaseline = "middle";
+        ctx.fillText(state.focusBox.label, bx + padX, by + bh / 2);
+      }
+      ctx.restore();
+    }
+
+    function drawSourceOnCanvas(canvas, source, srcW, srcH, scale, cx, cy, clipRect) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const cssW = canvas.clientWidth;
+      const cssH = canvas.clientHeight;
+      if (cssW <= 0 || cssH <= 0) return;
+
+      const targetW = Math.round(cssW * dpr);
+      const targetH = Math.round(cssH * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      const ctx = canvas.getContext("2d");
+      ctx.save();
+      ctx.scale(dpr, dpr);
+
+      if (!clipRect) {
+        ctx.clearRect(0, 0, cssW, cssH);
+      } else {
+        ctx.beginPath();
+        ctx.rect(clipRect.x, clipRect.y, clipRect.w, clipRect.h);
+        ctx.clip();
+      }
+
+      if (source) {
+        ctx.imageSmoothingEnabled = !state.crisp;
+        if (!state.crisp) ctx.imageSmoothingQuality = "high";
+        const drawW = srcW * scale;
+        const drawH = srcH * scale;
+        const dx = cssW * 0.5 - cx * drawW;
+        const dy = cssH * 0.5 - cy * drawH;
+        ctx.drawImage(source, dx, dy, drawW, drawH);
+      }
+      ctx.restore();
+    }
+
+    function focusOnBox(box, label) {
+      const ds = currentDataset();
+      if (!ds || isSummaryDataset(ds) || !ds.panels.length) return;
+      const p = ds.panels[state.idxA] || ds.panels[0];
+      const refW = box.refW || p.w;
+      const refH = box.refH || p.h;
+      const nx0 = Math.max(0, Math.min(1, box.x0 / refW));
+      const ny0 = Math.max(0, Math.min(1, box.y0 / refH));
+      const nx1 = Math.max(nx0 + 0.01, Math.min(1, box.x1 / refW));
+      const ny1 = Math.max(ny0 + 0.01, Math.min(1, box.y1 / refH));
+
+      if (state.mode === "grid") state.mode = "flip";
+      state.cx = (nx0 + nx1) * 0.5;
+      state.cy = (ny0 + ny1) * 0.5;
+      const canvas = els.mainCanvas;
+      const cssW = Math.max(300, canvas.clientWidth);
+      const cssH = Math.max(200, canvas.clientHeight);
+      const boxImgW = (nx1 - nx0) * p.w;
+      const boxImgH = (ny1 - ny0) * p.h;
+      const desired = Math.min((cssW * 0.65) / Math.max(1, boxImgW), (cssH * 0.65) / Math.max(1, boxImgH));
+      state.fitMode = false;
+      state.zoom = Math.max(0.5, Math.min(8, desired));
+      state.focusBox = { nx0, ny0, nx1, ny1, label: label || "Finding box" };
+      updateChrome();
+      render();
+      els.singleWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    async function jumpToDatasetById(datasetId, panelIdx) {
+      const idx = state.datasets.findIndex((d) => d.id === datasetId);
+      if (idx < 0) return;
+      await selectDataset(idx);
+      const ds = currentDataset();
+      if (panelIdx != null && ds && !isSummaryDataset(ds) && panelIdx >= 0 && panelIdx < ds.panels.length) {
+        state.idxA = panelIdx;
+        if (ds.panels.length > 1 && state.idxB === state.idxA) {
+          state.idxB = (state.idxA + 1) % ds.panels.length;
+        }
+        updateChrome();
+        render();
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function renderNotesPanel() {
+      const ds = currentDataset();
+      if (!ds || isSummaryDataset(ds)) {
+        els.notesPanel.classList.add("hidden");
+        return;
+      }
+
+      const pA = ds.panels[state.idxA] || ds.panels[0];
+      const pB = ds.panels[state.idxB] || null;
+      const groupNotes = Array.isArray(ds.notes) ? ds.notes : [];
+      const activePanelNotes = [];
+      if (pA && pA.note) {
+        activePanelNotes.push({ slot: ds.panels.length > 1 ? `Active A · ${pA.label}` : pA.label, panel: pA });
+      }
+      if ((state.mode === "wipe" || state.mode === "diff") && pB && pB !== pA && pB.note) {
+        activePanelNotes.push({ slot: `Compare B · ${pB.label}`, panel: pB });
+      }
+
+      if (groupNotes.length === 0 && activePanelNotes.length === 0) {
+        els.notesPanel.classList.add("hidden");
+        return;
+      }
+
+      els.notesPanel.classList.remove("hidden");
+      els.notesHeading.textContent = `Notes · ${ds.title}`;
+
+      const findingCount = groupNotes.filter((n) => n.severity === "finding").length;
+      if (findingCount > 0) {
+        els.notesBadge.textContent = `${findingCount} finding${findingCount === 1 ? "" : "s"}`;
+        els.notesBadge.className = "px-2 py-0.5 rounded-full text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]";
+      } else if (groupNotes.some((n) => n.severity === "clean")) {
+        els.notesBadge.textContent = "No canon finding";
+        els.notesBadge.className = "px-2 py-0.5 rounded-full text-xs font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)]";
+      } else {
+        const total = groupNotes.length + activePanelNotes.length;
+        els.notesBadge.textContent = `${total} note${total === 1 ? "" : "s"}`;
+        els.notesBadge.className = "px-2 py-0.5 rounded-full text-xs font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)]";
+      }
+
+      const summaryIdx = getSummaryDatasetIdx();
+      els.btnNotesToSummary.classList.toggle("hidden", summaryIdx < 0);
+      els.btnNotesToggle.textContent = state.notesCollapsed ? "Show" : "Hide";
+      els.notesBody.classList.toggle("hidden", state.notesCollapsed);
+      els.notesBody.innerHTML = "";
+
+      if (state.notesCollapsed) return;
+
+      activePanelNotes.forEach(({ slot, panel }) => {
+        const card = document.createElement("div");
+        card.className = "rounded-lg border border-[var(--border)] border-l-2 border-l-[var(--primary)] bg-[var(--background)] px-3 py-2 flex flex-col gap-1";
+        const top = document.createElement("div");
+        top.className = "text-xs font-semibold text-[var(--foreground)]";
+        top.textContent = slot;
+        const body = document.createElement("p");
+        body.className = "text-xs text-[var(--foreground)] leading-relaxed m-0";
+        body.textContent = panel.note;
+        card.appendChild(top);
+        card.appendChild(body);
+        if (panel.meta) {
+          const meta = document.createElement("div");
+          meta.className = "text-xs text-[var(--muted-foreground)] font-mono";
+          meta.textContent = panel.meta;
+          card.appendChild(meta);
+        }
+        if (panel.linkDatasetId) {
+          const actions = document.createElement("div");
+          actions.className = "flex flex-wrap items-center gap-1.5 pt-0.5";
+          const linkBtn = document.createElement("button");
+          linkBtn.type = "button";
+          linkBtn.className = "px-2 py-0.5 rounded text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90";
+          linkBtn.textContent = `Open ${panel.linkLabel || panel.linkDatasetId} →`;
+          linkBtn.addEventListener("click", () => jumpToDatasetById(panel.linkDatasetId, panel.linkPanelIdx));
+          actions.appendChild(linkBtn);
+          card.appendChild(actions);
+        }
+        els.notesBody.appendChild(card);
+      });
+
+      groupNotes.forEach((note) => {
+        const isFinding = note.severity === "finding";
+        const card = document.createElement("div");
+        card.className = "rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 flex flex-col gap-1 " + (
+          isFinding ? "border-l-2 border-l-[var(--primary)]" : ""
+        );
+
+        if (note.badge) {
+          const badge = document.createElement("div");
+          badge.className = "text-xs font-semibold text-[var(--foreground)]";
+          badge.textContent = note.badge;
+          card.appendChild(badge);
+        }
+
+        if (note.body) {
+          const body = document.createElement("p");
+          body.className = "text-xs text-[var(--foreground)] leading-relaxed m-0";
+          body.textContent = note.body;
+          card.appendChild(body);
+        }
+
+        if (note.meta) {
+          const meta = document.createElement("div");
+          meta.className = "text-xs text-[var(--muted-foreground)] font-mono";
+          meta.textContent = note.meta;
+          card.appendChild(meta);
+        }
+
+        const hasFocus = Boolean(note.focusBox);
+        const hasLinks = Array.isArray(note.links) && note.links.length > 0;
+        const hasSingleLink = Boolean(note.linkDatasetId);
+        if (hasFocus || hasLinks || hasSingleLink) {
+          const actions = document.createElement("div");
+          actions.className = "flex flex-wrap items-center gap-1.5 pt-0.5";
+
+          if (hasFocus) {
+            const focusBtn = document.createElement("button");
+            focusBtn.type = "button";
+            focusBtn.className = "px-2 py-0.5 rounded text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90";
+            focusBtn.textContent = "Focus box";
+            focusBtn.addEventListener("click", () => focusOnBox(note.focusBox, note.badge || "Finding box"));
+            actions.appendChild(focusBtn);
+          }
+
+          if (hasSingleLink) {
+            const linkBtn = document.createElement("button");
+            linkBtn.type = "button";
+            linkBtn.className = "px-2 py-0.5 rounded text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90";
+            linkBtn.textContent = `Open ${note.linkLabel || note.linkDatasetId} →`;
+            linkBtn.addEventListener("click", () => jumpToDatasetById(note.linkDatasetId, note.linkPanelIdx));
+            actions.appendChild(linkBtn);
+          }
+
+          if (hasLinks) {
+            note.links.forEach((lk) => {
+              const linkBtn = document.createElement("button");
+              linkBtn.type = "button";
+              linkBtn.className = "px-2 py-0.5 rounded text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90";
+              linkBtn.textContent = `Open ${lk.label} →`;
+              linkBtn.addEventListener("click", () => jumpToDatasetById(lk.datasetId, lk.panelIdx));
+              actions.appendChild(linkBtn);
+            });
+          }
+
+          card.appendChild(actions);
+        }
+
+        els.notesBody.appendChild(card);
+      });
+    }
+
+    function renderSummaryStage(ds) {
+      els.summaryWrap.innerHTML = "";
+      const summary = ds.summary || {};
+
+      // 1. Highlights strip
+      if (Array.isArray(summary.highlights) && summary.highlights.length > 0) {
+        const grid = document.createElement("div");
+        grid.className = "grid grid-cols-2 sm:grid-cols-4 gap-2";
+        summary.highlights.forEach((h) => {
+          const card = document.createElement("div");
+          card.className = "rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 flex flex-col gap-0.5";
+          const lbl = document.createElement("span");
+          lbl.className = "text-xs text-[var(--muted-foreground)] font-medium";
+          lbl.textContent = h.label;
+          const val = document.createElement("span");
+          val.className = "text-sm font-semibold text-[var(--foreground)]";
+          val.textContent = h.value;
+          card.appendChild(lbl);
+          card.appendChild(val);
+          grid.appendChild(card);
+        });
+        els.summaryWrap.appendChild(grid);
+      }
+
+      // 2. Quick Jump to Review Groups
+      const imageDatasets = state.datasets.filter((d) => !isSummaryDataset(d));
+      if (imageDatasets.length > 0) {
+        const navCard = document.createElement("div");
+        navCard.className = "rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-col gap-2";
+        const h = document.createElement("div");
+        h.className = "text-xs font-semibold text-[var(--foreground)]";
+        h.textContent = "Jump to View";
+        const pills = document.createElement("div");
+        pills.className = "flex flex-wrap gap-1.5";
+        imageDatasets.forEach((d) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "px-2.5 py-1 rounded-md text-xs font-medium border transition-colors " + (
+            d.hasFindings
+              ? "bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent hover:opacity-90"
+              : "bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)] hover:opacity-90"
+          );
+          btn.textContent = d.hasFindings ? `${d.title} (!)` : d.title;
+          btn.addEventListener("click", () => jumpToDatasetById(d.id, 0));
+          pills.appendChild(btn);
+        });
+        navCard.appendChild(h);
+        navCard.appendChild(pills);
+        els.summaryWrap.appendChild(navCard);
+      }
+
+      // 3. Structured Findings Table (interactive jump links)
+      if (Array.isArray(summary.findings) && summary.findings.length > 0) {
+        const card = document.createElement("div");
+        card.className = "rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden";
+        const hdr = document.createElement("div");
+        hdr.className = "px-3 py-2 border-b border-[var(--border)] flex items-center justify-between gap-2";
+        const title = document.createElement("h2");
+        title.className = "text-xs sm:text-sm font-semibold text-[var(--foreground)]";
+        title.textContent = `Findings (${summary.findings.length})`;
+        hdr.appendChild(title);
+        card.appendChild(hdr);
+
+        const wrap = document.createElement("div");
+        wrap.className = "overflow-x-auto";
+        const table = document.createElement("table");
+        table.className = "w-full text-xs text-left border-collapse";
+        table.innerHTML = `
+          <thead>
+            <tr class="bg-[var(--secondary)] text-[var(--secondary-foreground)] border-b border-[var(--border)]">
+              <th class="px-3 py-2 font-semibold whitespace-nowrap">#</th>
+              <th class="px-3 py-2 font-semibold whitespace-nowrap">Pose</th>
+              <th class="px-3 py-2 font-semibold whitespace-nowrap">Canon line</th>
+              <th class="px-3 py-2 font-semibold">Mechanism / Details</th>
+              <th class="px-3 py-2 font-semibold whitespace-nowrap">Box / Ref</th>
+              <th class="px-3 py-2 font-semibold whitespace-nowrap">Crop</th>
+            </tr>
+          </thead>
+        `;
+        const tbody = document.createElement("tbody");
+        summary.findings.forEach((f) => {
+          const tr = document.createElement("tr");
+          tr.className = "border-b border-[var(--border)] last:border-b-0";
+
+          const tdNum = document.createElement("td");
+          tdNum.className = "px-3 py-2 font-mono font-semibold align-top";
+          tdNum.textContent = f.num || "—";
+
+          const tdPose = document.createElement("td");
+          tdPose.className = "px-3 py-2 align-top";
+          const poseText = document.createElement("div");
+          poseText.className = "font-medium text-[var(--foreground)]";
+          poseText.textContent = f.pose || "";
+          tdPose.appendChild(poseText);
+          if (Array.isArray(f.poseLinks) && f.poseLinks.length > 0) {
+            const row = document.createElement("div");
+            row.className = "flex flex-wrap gap-1 mt-1";
+            f.poseLinks.forEach((lk) => {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "px-2 py-0.5 rounded text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90";
+              btn.textContent = `${lk.label} →`;
+              btn.addEventListener("click", () => jumpToDatasetById(lk.datasetId, lk.panelIdx));
+              row.appendChild(btn);
+            });
+            tdPose.appendChild(row);
+          }
+
+          const tdCanon = document.createElement("td");
+          tdCanon.className = "px-3 py-2 font-medium align-top whitespace-nowrap";
+          tdCanon.textContent = f.canon || "—";
+
+          const tdMech = document.createElement("td");
+          tdMech.className = "px-3 py-2 align-top leading-relaxed min-w-[220px]";
+          tdMech.textContent = f.mechanism || "";
+
+          const tdBox = document.createElement("td");
+          tdBox.className = "px-3 py-2 align-top text-[var(--muted-foreground)] font-mono";
+          tdBox.textContent = [f.box, f.ref ? `ref: ${f.ref}` : ""].filter(Boolean).join(" · ") || "—";
+
+          const tdCrop = document.createElement("td");
+          tdCrop.className = "px-3 py-2 align-top whitespace-nowrap";
+          if (Array.isArray(f.cropLinks) && f.cropLinks.length > 0) {
+            const row = document.createElement("div");
+            row.className = "flex flex-wrap gap-1";
+            f.cropLinks.forEach((lk) => {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "px-2 py-0.5 rounded text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90";
+              btn.textContent = `${lk.label} →`;
+              btn.addEventListener("click", () => jumpToDatasetById(lk.datasetId, lk.panelIdx));
+              row.appendChild(btn);
+            });
+            tdCrop.appendChild(row);
+          } else {
+            tdCrop.textContent = f.crop || "—";
+          }
+
+          tr.appendChild(tdNum);
+          tr.appendChild(tdPose);
+          tr.appendChild(tdCanon);
+          tr.appendChild(tdMech);
+          tr.appendChild(tdBox);
+          tr.appendChild(tdCrop);
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        wrap.appendChild(table);
+        card.appendChild(wrap);
+        els.summaryWrap.appendChild(card);
+      }
+
+      // 4. Context Markdown Docs
+      (summary.docs || []).forEach((doc) => {
+        const card = document.createElement("article");
+        card.className = "rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden";
+
+        const hdr = document.createElement("div");
+        hdr.className = "px-3 py-2 border-b border-[var(--border)] bg-[var(--secondary)] flex flex-wrap items-center justify-between gap-2";
+        const title = document.createElement("h2");
+        title.className = "text-xs sm:text-sm font-semibold text-[var(--secondary-foreground)] truncate";
+        title.textContent = doc.title || doc.filename;
+        const badge = document.createElement("span");
+        badge.className = "text-xs font-mono text-[var(--muted-foreground)] shrink-0";
+        badge.textContent = doc.filename;
+        hdr.appendChild(title);
+        hdr.appendChild(badge);
+
+        const body = document.createElement("div");
+        body.className = "md-content p-3 sm:p-4";
+        body.innerHTML = doc.html || "";
+
+        card.appendChild(hdr);
+        card.appendChild(body);
+        els.summaryWrap.appendChild(card);
+      });
+    }
+
+    function render() {
+      const ds = currentDataset();
+      if (!ds) return;
+
+      if (isSummaryDataset(ds)) {
+        els.controlsBar.classList.add("hidden");
+        els.singleWrap.classList.add("hidden");
+        els.gridWrap.classList.add("hidden");
+        els.notesPanel.classList.add("hidden");
+        els.summaryWrap.classList.remove("hidden");
+        renderSummaryStage(ds);
+        const docCount = (ds.summary && ds.summary.docs ? ds.summary.docs.length : 0);
+        els.status.textContent = `Context summary · ${docCount} source${docCount === 1 ? "" : "s"}`;
+        return;
+      }
+
+      els.summaryWrap.classList.add("hidden");
+      els.controlsBar.classList.remove("hidden");
+
+      if (!ds.panels || !ds.panels.length) return;
+      const pA = ds.panels[state.idxA] || ds.panels[0];
+      const pB = ds.panels[state.idxB] || ds.panels[Math.min(1, ds.panels.length - 1)];
+
+      els.wipeBar.classList.add("hidden");
+      els.diffBar.classList.add("hidden");
+      els.btnClearBox.classList.toggle("hidden", !state.focusBox);
+
+      if (state.mode === "grid" && ds.panels.length > 1) {
+        els.singleWrap.classList.add("hidden");
+        els.gridWrap.classList.remove("hidden");
+        els.btnGridCols.classList.remove("hidden");
+        els.btnGridCols.classList.add("sm:hidden");
+
+        state.gridCanvases.forEach(({ canvas, panel }) => {
+          const cssW = canvas.clientWidth;
+          const cssH = canvas.clientHeight;
+          const sc = getEffectiveScale(cssW, cssH, panel.w, panel.h);
+          drawSourceOnCanvas(canvas, panel.img, panel.w, panel.h, sc, state.cx, state.cy, null);
+          drawFocusBoxOverlay(canvas, panel.w, panel.h, sc, state.cx, state.cy);
+        });
+      } else {
+        els.singleWrap.classList.remove("hidden");
+        els.gridWrap.classList.add("hidden");
+        els.btnGridCols.classList.add("hidden");
+
+        const canvas = els.mainCanvas;
+        const cssW = canvas.clientWidth;
+        const cssH = canvas.clientHeight;
+        const sc = getEffectiveScale(cssW, cssH, pA.w, pA.h);
+
+        if (state.mode === "flip" || ds.panels.length < 2) {
+          els.badgeLeft.textContent = ds.panels.length > 1 ? `A · ${pA.label}` : pA.label;
+          els.badgeRight.classList.add("hidden");
+          drawSourceOnCanvas(canvas, pA.img, pA.w, pA.h, sc, state.cx, state.cy, null);
+          drawFocusBoxOverlay(canvas, pA.w, pA.h, sc, state.cx, state.cy);
+        } else if (state.mode === "diff") {
+          els.diffBar.classList.remove("hidden");
+          els.badgeLeft.textContent = `DIFF ×${state.diffGain} · ${pB.label} − ${pA.label}`;
+          els.badgeRight.classList.add("hidden");
+          const diffCanvas = getDiffCanvas(pA, pB, state.diffGain);
+          drawSourceOnCanvas(canvas, diffCanvas, pA.w, pA.h, sc, state.cx, state.cy, null);
+          drawFocusBoxOverlay(canvas, pA.w, pA.h, sc, state.cx, state.cy);
+        } else if (state.mode === "wipe") {
+          els.wipeBar.classList.remove("hidden");
+          els.badgeLeft.textContent = `A · ${pA.label}`;
+          els.badgeRight.textContent = `B · ${pB.label}`;
+          els.badgeRight.classList.remove("hidden");
+          els.wipeLabelLeft.textContent = pA.label;
+          els.wipeLabelRight.textContent = pB.label;
+
+          const splitX = Math.round(cssW * state.wipeFrac);
+          drawSourceOnCanvas(canvas, pA.img, pA.w, pA.h, sc, state.cx, state.cy, null);
+          drawSourceOnCanvas(canvas, pB.img, pB.w, pB.h, sc, state.cx, state.cy, {
+            x: splitX, y: 0, w: cssW - splitX, h: cssH
+          });
+          drawFocusBoxOverlay(canvas, pA.w, pA.h, sc, state.cx, state.cy);
+
+          const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+          const ctx = canvas.getContext("2d");
+          ctx.save();
+          ctx.scale(dpr, dpr);
+          const primary = readCssVar("--primary");
+          const primaryFg = readCssVar("--primary-foreground");
+          ctx.strokeStyle = primary;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(splitX + 0.5, 0);
+          ctx.lineTo(splitX + 0.5, cssH);
+          ctx.stroke();
+
+          const hy = cssH * 0.5;
+          ctx.fillStyle = primary;
+          ctx.beginPath();
+          ctx.arc(splitX, hy, 14, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = primaryFg;
+          ctx.font = "600 12px system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("↔", splitX, hy + 0.5);
+          ctx.restore();
+        }
+      }
+
+      renderNotesPanel();
+
+      const refCanvas = state.mode === "grid" && state.gridCanvases[0]
+        ? state.gridCanvases[0].canvas
+        : els.mainCanvas;
+      const effScale = getEffectiveScale(refCanvas.clientWidth, refCanvas.clientHeight, pA.w, pA.h);
+      const px = Math.round(state.cx * pA.w);
+      const py = Math.round(state.cy * pA.h);
+      els.status.textContent = `${pA.w}×${pA.h} px · ${Math.round(effScale * 100)}% (${state.fitMode ? "Fit" : state.zoom.toFixed(2) + "×"}) · center (${px}, ${py})${state.crisp ? " · CRISP" : ""}`;
+    }
+
+    function updateChrome() {
+      const ds = currentDataset();
+      if (!ds) return;
+      const summaryMode = isSummaryDataset(ds);
+      const summaryIdx = getSummaryDatasetIdx();
+
+      els.subtitle.textContent = ds.subtitle || (summaryMode ? "Review summary and context" : `${ds.panels.length} panels`);
+      els.btnJumpSummary.classList.toggle("hidden", summaryIdx < 0 || summaryMode);
+
+      const showPicker = state.datasets.length > 1;
+      els.datasetPickerRow.classList.toggle("hidden", !showPicker);
+      els.selectDataset.innerHTML = "";
+      state.datasets.forEach((d, idx) => {
+        const opt = document.createElement("option");
+        opt.value = String(idx);
+        if (isSummaryDataset(d)) {
+          opt.textContent = `${idx + 1}/${state.datasets.length} · ${d.title} [Summary]`;
+        } else {
+          const flag = d.hasFindings ? " [!]" : "";
+          opt.textContent = `${idx + 1}/${state.datasets.length} · ${d.title} (${d.panels.length})${flag}`;
+        }
+        if (idx === state.datasetIdx) opt.selected = true;
+        els.selectDataset.appendChild(opt);
+      });
+
+      const prevScrollLeft = els.datasetTabs.scrollLeft;
+      els.datasetTabs.innerHTML = "";
+      let activeTabBtn = null;
+      state.datasets.forEach((d, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const active = idx === state.datasetIdx;
+        btn.className = "px-3 py-1.5 rounded-md text-xs font-medium shrink-0 border transition-colors " + (
+          active
+            ? "bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent"
+            : "bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)] hover:opacity-90"
+        );
+        if (isSummaryDataset(d)) {
+          btn.textContent = d.title;
+        } else {
+          btn.textContent = `${d.title} (${d.panels.length})${d.hasFindings ? " · !" : ""}`;
+        }
+        btn.addEventListener("click", () => selectDataset(idx));
+        els.datasetTabs.appendChild(btn);
+        if (active) activeTabBtn = btn;
+      });
+      els.datasetTabs.scrollLeft = prevScrollLeft;
+      if (activeTabBtn && typeof activeTabBtn.scrollIntoView === "function") {
+        activeTabBtn.scrollIntoView({ behavior: "auto", block: "nearest", inline: "nearest" });
+      }
+
+      if (summaryMode) {
+        els.hintDesktop.textContent = "[ ] switch view · Click any pose or crop pill to inspect";
+        els.hintMobile.textContent = "Tap any pose or crop pill to inspect";
+        return;
+      }
+
+      els.hintDesktop.textContent = "Drag pan · Wheel/Pinch zoom · [ ] view · 1–9 pick A · Shift+Click pick B · Space blink · W wipe · D diff · G grid · 0 fit";
+      els.hintMobile.textContent = "Drag pan · Pinch zoom · Tap pills to flip";
+
+      const multiPanel = ds.panels.length > 1;
+      els.compareControlsRow.classList.toggle("hidden", !multiPanel);
+
+      document.querySelectorAll(".mode-btn").forEach((btn) => {
+        const active = btn.dataset.mode === state.mode;
+        btn.className = "mode-btn px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors " + (
+          active
+            ? "bg-[var(--primary)] text-[var(--primary-foreground)]"
+            : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+        );
+      });
+
+      document.querySelectorAll(".gain-btn").forEach((btn) => {
+        const active = Number(btn.dataset.gain) === state.diffGain;
+        btn.className = "gain-btn px-2 py-1 rounded border text-xs font-medium transition-colors " + (
+          active
+            ? "bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent"
+            : "bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)]"
+        );
+      });
+
+      els.variantPills.innerHTML = "";
+      ds.panels.forEach((p, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const isA = idx === state.idxA;
+        const isB = multiPanel && idx === state.idxB;
+        btn.className = "px-2.5 py-1.5 rounded-md text-xs font-medium shrink-0 border transition-colors " + (
+          isA
+            ? "bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent"
+            : "bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)] hover:opacity-90"
+        );
+        btn.textContent = isB && !isA ? `${idx + 1}. ${p.label} [B]` : `${idx + 1}. ${p.label}`;
+        btn.addEventListener("click", (e) => {
+          if (e.shiftKey && multiPanel) state.idxB = idx;
+          else state.idxA = idx;
+          updateChrome();
+          render();
+        });
+        els.variantPills.appendChild(btn);
+      });
+
+      els.selectB.innerHTML = "";
+      ds.panels.forEach((p, idx) => {
+        const opt = document.createElement("option");
+        opt.value = String(idx);
+        opt.textContent = `${idx + 1}. ${p.label}`;
+        if (idx === state.idxB) opt.selected = true;
+        els.selectB.appendChild(opt);
+      });
+
+      els.btnCrisp.className = "px-2 py-1 rounded-md text-xs font-medium border transition-colors " + (
+        state.crisp
+          ? "bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent"
+          : "bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)]"
+      );
+
+      els.btnAutoBlink.className = "px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors " + (
+        state.autoBlinkTimer
+          ? "bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent"
+          : "bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)]"
+      );
+
+      document.querySelectorAll(".zoom-btn").forEach((btn) => {
+        const z = btn.dataset.zoom;
+        const active = (z === "fit" && state.fitMode) || (!state.fitMode && Math.abs(Number(z) - state.zoom) < 0.01);
+        btn.className = "zoom-btn px-2 py-1 rounded-md text-xs font-medium border transition-colors " + (
+          active
+            ? "bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent"
+            : "bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)]"
+        );
+      });
+
+      els.gridWrap.className = (state.mode === "grid" && multiPanel)
+        ? `grid ${state.gridTwoColsMobile ? "grid-cols-2" : "grid-cols-1"} sm:grid-cols-2 lg:grid-cols-3 gap-2.5`
+        : "hidden";
+      els.btnGridCols.textContent = state.gridTwoColsMobile ? "1 Col" : "2 Cols";
+    }
+
+    function rebuildGrid() {
+      const ds = currentDataset();
+      els.gridWrap.innerHTML = "";
+      state.gridCanvases = [];
+      if (!ds || isSummaryDataset(ds)) return;
+
+      ds.panels.forEach((panel, idx) => {
+        const card = document.createElement("div");
+        card.className = "rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden flex flex-col";
+
+        const header = document.createElement("div");
+        header.className = "px-2.5 py-1.5 border-b border-[var(--border)] flex items-center justify-between gap-2";
+        const title = document.createElement("span");
+        title.className = "text-xs font-semibold truncate";
+        title.textContent = `${idx + 1}. ${panel.label}`;
+        const pickBtn = document.createElement("button");
+        pickBtn.type = "button";
+        pickBtn.className = "text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] underline shrink-0";
+        pickBtn.textContent = "Solo";
+        pickBtn.addEventListener("click", () => {
+          state.idxA = idx;
+          state.mode = "flip";
+          updateChrome();
+          render();
+        });
+        header.appendChild(title);
+        header.appendChild(pickBtn);
+
+        const wrap = document.createElement("div");
+        wrap.className = "relative w-full";
+        wrap.style.aspectRatio = `${panel.w} / ${panel.h}`;
+        const canvas = document.createElement("canvas");
+        canvas.className = "canvas-stage block w-full h-full";
+        wrap.appendChild(canvas);
+
+        card.appendChild(header);
+        card.appendChild(wrap);
+        if (panel.note) {
+          const noteBar = document.createElement("div");
+          noteBar.className = "px-2.5 py-1.5 border-t border-[var(--border)] text-xs text-[var(--muted-foreground)]";
+          noteBar.textContent = panel.note;
+          card.appendChild(noteBar);
+        }
+        els.gridWrap.appendChild(card);
+
+        attachCanvasGestures(canvas, false);
+        state.gridCanvases.push({ canvas, panel });
+      });
+    }
+
+    function zoomAtPoint(canvas, factor, clientX, clientY) {
+      const ds = currentDataset();
+      if (!ds || isSummaryDataset(ds)) return;
+      const p = ds.panels[state.idxA] || ds.panels[0];
+      const rect = canvas.getBoundingClientRect();
+      const oldScale = getEffectiveScale(rect.width, rect.height, p.w, p.h);
+      const newScale = Math.max(0.15, Math.min(16, oldScale * factor));
+
+      if (clientX != null && clientY != null) {
+        const localX = clientX - rect.left;
+        const localY = clientY - rect.top;
+        const imgX = state.cx + (localX - rect.width * 0.5) / (p.w * oldScale);
+        const imgY = state.cy + (localY - rect.height * 0.5) / (p.h * oldScale);
+        state.cx = imgX - (localX - rect.width * 0.5) / (p.w * newScale);
+        state.cy = imgY - (localY - rect.height * 0.5) / (p.h * newScale);
+        clampCenter();
+      }
+
+      state.fitMode = false;
+      state.zoom = newScale;
+      updateChrome();
+      render();
+    }
+
+    function attachCanvasGestures(canvas, allowWipeDrag) {
+      const pointers = new Map();
+      let draggingWipe = false;
+      let lastCentroid = null;
+      let lastPinchDist = null;
+
+      canvas.addEventListener("pointerdown", (e) => {
+        canvas.setPointerCapture(e.pointerId);
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        if (allowWipeDrag && state.mode === "wipe" && pointers.size === 1) {
+          const rect = canvas.getBoundingClientRect();
+          const splitX = rect.left + rect.width * state.wipeFrac;
+          if (Math.abs(e.clientX - splitX) < 28) {
+            draggingWipe = true;
+            return;
+          }
+        }
+        draggingWipe = false;
+        lastCentroid = getCentroid(pointers);
+        lastPinchDist = getPinchDist(pointers);
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        if (!pointers.has(e.pointerId)) return;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        if (draggingWipe) {
+          const rect = canvas.getBoundingClientRect();
+          state.wipeFrac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+          els.wipeSlider.value = String(Math.round(state.wipeFrac * 1000));
+          render();
+          return;
+        }
+
+        const ds = currentDataset();
+        if (!ds || isSummaryDataset(ds)) return;
+        const p = ds.panels[state.idxA] || ds.panels[0];
+        const rect = canvas.getBoundingClientRect();
+        const centroid = getCentroid(pointers);
+
+        if (pointers.size >= 2) {
+          const dist = getPinchDist(pointers);
+          if (lastPinchDist && dist > 10) {
+            zoomAtPoint(canvas, dist / lastPinchDist, centroid.x, centroid.y);
+          }
+          lastPinchDist = dist;
+        }
+
+        if (lastCentroid) {
+          const dx = centroid.x - lastCentroid.x;
+          const dy = centroid.y - lastCentroid.y;
+          const sc = getEffectiveScale(rect.width, rect.height, p.w, p.h);
+          state.cx -= dx / (p.w * sc);
+          state.cy -= dy / (p.h * sc);
+          clampCenter();
+          render();
+        }
+        lastCentroid = centroid;
+      });
+
+      function endPointer(e) {
+        pointers.delete(e.pointerId);
+        if (pointers.size === 0) {
+          draggingWipe = false;
+          lastCentroid = null;
+          lastPinchDist = null;
+        } else {
+          lastCentroid = getCentroid(pointers);
+          lastPinchDist = getPinchDist(pointers);
+        }
+      }
+
+      canvas.addEventListener("pointerup", endPointer);
+      canvas.addEventListener("pointercancel", endPointer);
+
+      canvas.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        zoomAtPoint(canvas, e.deltaY < 0 ? 1.18 : 1 / 1.18, e.clientX, e.clientY);
+      }, { passive: false });
+    }
+
+    function getCentroid(map) {
+      let sx = 0, sy = 0;
+      map.forEach((p) => { sx += p.x; sy += p.y; });
+      return { x: sx / map.size, y: sy / map.size };
+    }
+
+    function getPinchDist(map) {
+      if (map.size < 2) return null;
+      const arr = Array.from(map.values());
+      return Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y);
+    }
+
+    function toggleBlink() {
+      const ds = currentDataset();
+      if (!ds || isSummaryDataset(ds) || ds.panels.length < 2) return;
+      const tmp = state.idxA;
+      state.idxA = state.idxB;
+      state.idxB = tmp;
+      if (state.mode === "grid") state.mode = "flip";
+      updateChrome();
+      render();
+    }
+
+    function toggleAutoBlink() {
+      const ds = currentDataset();
+      if (state.autoBlinkTimer) {
+        clearInterval(state.autoBlinkTimer);
+        state.autoBlinkTimer = null;
+      } else if (ds && !isSummaryDataset(ds) && ds.panels.length >= 2) {
+        if (state.mode === "grid") state.mode = "flip";
+        state.autoBlinkTimer = setInterval(toggleBlink, 700);
+      }
+      updateChrome();
+    }
+
+    async function selectDataset(idx) {
+      if (state.autoBlinkTimer) {
+        clearInterval(state.autoBlinkTimer);
+        state.autoBlinkTimer = null;
+      }
+      state.datasetIdx = idx;
+      state.focusBox = null;
+      const ds = currentDataset();
+      if (!isSummaryDataset(ds)) {
+        state.idxA = 0;
+        state.idxB = Math.min(1, ds.panels.length - 1);
+        if (ds.panels.length < 2) state.mode = "flip";
+        state.fitMode = true;
+        state.cx = 0.5;
+        state.cy = 0.5;
+        state.diffCache = { key: null, canvas: null };
+        await hydrateDataset(ds);
+        rebuildGrid();
+      }
+      updateChrome();
+      render();
+    }
+
+    function sliceImageAuto(img, fileName) {
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(0, 0, c.width, c.height).data;
+
+      if (c.width / Math.max(1, c.height) < 2.0) {
+        return [{ label: fileName.replace(/\.[^.]+$/, ""), w: img.naturalWidth, h: img.naturalHeight, img }];
+      }
+
+      const isConstCol = new Uint8Array(c.width);
+      const stepY = Math.max(1, Math.floor(c.height / 96));
+      for (let x = 0; x < c.width; x++) {
+        const i0 = x * 4;
+        const r0 = data[i0], g0 = data[i0 + 1], b0 = data[i0 + 2];
+        if (Math.max(r0, g0, b0) > 64) continue;
+        let ok = true;
+        for (let y = 0; y < c.height; y += stepY) {
+          const i = (y * c.width + x) * 4;
+          if (Math.abs(data[i] - r0) > 2 || Math.abs(data[i + 1] - g0) > 2 || Math.abs(data[i + 2] - b0) > 2) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) isConstCol[x] = 1;
+      }
+
+      const gutters = [];
+      for (let x = 0; x < c.width; ) {
+        if (isConstCol[x]) {
+          const x0 = x;
+          while (x < c.width && isConstCol[x]) x++;
+          if (x0 > 0 && x < c.width && (x - x0) >= 1 && (x - x0) <= 16) {
+            gutters.push([x0, x]);
+          }
+        } else {
+          x++;
+        }
+      }
+
+      const spans = [];
+      let cur = 0;
+      for (const [gx0, gx1] of gutters) {
+        if (gx0 - cur >= 200) spans.push([cur, gx0]);
+        cur = gx1;
+      }
+      if (c.width - cur >= 200) spans.push([cur, c.width]);
+
+      if (spans.length >= 2 && spans.length <= 8) {
+        return spans.map(([x0, x1], idx) => {
+          const pw = x1 - x0;
+          const pc = document.createElement("canvas");
+          pc.width = pw;
+          pc.height = c.height;
+          pc.getContext("2d").drawImage(c, x0, 0, pw, c.height, 0, 0, pw, c.height);
+          const src = pc.toDataURL("image/png");
+          return { label: `PANEL ${idx + 1}`, w: pw, h: c.height, _promise: loadImage(src) };
+        });
+      }
+      return [{ label: fileName.replace(/\.[^.]+$/, ""), w: img.naturalWidth, h: img.naturalHeight, img }];
+    }
+
+    els.fileInput.addEventListener("change", async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      const loaded = [];
+      for (const f of files) {
+        const url = URL.createObjectURL(f);
+        const img = await loadImage(url);
+        loaded.push({ f, img });
+      }
+
+      let panels = [];
+      if (loaded.length === 1) {
+        const sliced = sliceImageAuto(loaded[0].img, loaded[0].f.name);
+        for (const p of sliced) {
+          if (p._promise) p.img = await p._promise;
+          delete p._promise;
+        }
+        panels = sliced;
+      } else {
+        panels = loaded.map(({ f, img }) => ({
+          label: f.name.replace(/\.[^.]+$/, ""),
+          w: img.naturalWidth,
+          h: img.naturalHeight,
+          img
+        }));
+      }
+
+      const customDs = {
+        id: "custom-" + Date.now(),
+        kind: "images",
+        title: loaded.length === 1 ? loaded[0].f.name.slice(0, 24) : `Custom (${panels.length})`,
+        subtitle: `Loaded ${files.length} file(s) · ${panels.length} panel(s)`,
+        panels,
+        _hydrated: true
+      };
+      const summaryIdx = getSummaryDatasetIdx();
+      if (summaryIdx >= 0) {
+        state.datasets.splice(summaryIdx, 0, customDs);
+        await selectDataset(summaryIdx);
+      } else {
+        state.datasets.push(customDs);
+        await selectDataset(state.datasets.length - 1);
+      }
+      els.fileInput.value = "";
+    });
+
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.mode = btn.dataset.mode;
+        if (state.mode !== "flip" && state.autoBlinkTimer) toggleAutoBlink();
+        updateChrome();
+        render();
+      });
+    });
+
+    document.querySelectorAll(".gain-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.diffGain = Number(btn.dataset.gain);
+        updateChrome();
+        render();
+      });
+    });
+
+    document.querySelectorAll(".zoom-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const z = btn.dataset.zoom;
+        if (z === "fit") {
+          state.fitMode = true;
+          state.cx = 0.5;
+          state.cy = 0.5;
+          state.focusBox = null;
+        } else {
+          state.fitMode = false;
+          state.zoom = Number(z);
+        }
+        updateChrome();
+        render();
+      });
+    });
+
+    els.btnBlink.addEventListener("click", toggleBlink);
+    els.btnAutoBlink.addEventListener("click", toggleAutoBlink);
+
+    els.btnJumpSummary.addEventListener("click", () => {
+      const idx = getSummaryDatasetIdx();
+      if (idx >= 0) selectDataset(idx);
+    });
+    els.btnNotesToSummary.addEventListener("click", () => {
+      const idx = getSummaryDatasetIdx();
+      if (idx >= 0) selectDataset(idx);
+    });
+    els.btnNotesToggle.addEventListener("click", () => {
+      state.notesCollapsed = !state.notesCollapsed;
+      renderNotesPanel();
+    });
+    els.btnClearBox.addEventListener("click", () => {
+      state.focusBox = null;
+      render();
+    });
+
+    els.selectDataset.addEventListener("change", (e) => {
+      selectDataset(Number(e.target.value));
+    });
+    els.btnDsPrev.addEventListener("click", () => {
+      if (state.datasets.length < 2) return;
+      selectDataset((state.datasetIdx - 1 + state.datasets.length) % state.datasets.length);
+    });
+    els.btnDsNext.addEventListener("click", () => {
+      if (state.datasets.length < 2) return;
+      selectDataset((state.datasetIdx + 1) % state.datasets.length);
+    });
+    els.datasetTabs.addEventListener("wheel", (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && els.datasetTabs.scrollWidth > els.datasetTabs.clientWidth) {
+        e.preventDefault();
+        els.datasetTabs.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
+
+    els.selectB.addEventListener("change", (e) => {
+      state.idxB = Number(e.target.value);
+      updateChrome();
+      render();
+    });
+
+    els.btnCrisp.addEventListener("click", () => {
+      state.crisp = !state.crisp;
+      updateChrome();
+      render();
+    });
+
+    els.btnGridCols.addEventListener("click", () => {
+      state.gridTwoColsMobile = !state.gridTwoColsMobile;
+      updateChrome();
+      render();
+    });
+
+    els.btnZoomIn.addEventListener("click", () => zoomAtPoint(els.mainCanvas, 1.35, null, null));
+    els.btnZoomOut.addEventListener("click", () => zoomAtPoint(els.mainCanvas, 1 / 1.35, null, null));
+
+    els.wipeSlider.addEventListener("input", (e) => {
+      state.wipeFrac = Number(e.target.value) / 1000;
+      render();
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.target && ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+      const ds = currentDataset();
+      if (!ds) return;
+      if (e.key === "[" && state.datasets.length > 1) {
+        selectDataset((state.datasetIdx - 1 + state.datasets.length) % state.datasets.length);
+        return;
+      }
+      if (e.key === "]" && state.datasets.length > 1) {
+        selectDataset((state.datasetIdx + 1) % state.datasets.length);
+        return;
+      }
+      if (isSummaryDataset(ds)) return;
+
+      if (e.key >= "1" && e.key <= "9") {
+        const idx = Number(e.key) - 1;
+        if (idx < ds.panels.length) {
+          if (e.shiftKey && ds.panels.length > 1) state.idxB = idx;
+          else state.idxA = idx;
+          updateChrome();
+          render();
+        }
+      } else if (e.code === "Space") {
+        e.preventDefault();
+        toggleBlink();
+      } else if (e.key.toLowerCase() === "w" && ds.panels.length > 1) {
+        state.mode = state.mode === "wipe" ? "flip" : "wipe";
+        updateChrome();
+        render();
+      } else if (e.key.toLowerCase() === "d" && ds.panels.length > 1) {
+        state.mode = state.mode === "diff" ? "flip" : "diff";
+        updateChrome();
+        render();
+      } else if (e.key.toLowerCase() === "g" && ds.panels.length > 1) {
+        state.mode = state.mode === "grid" ? "flip" : "grid";
+        updateChrome();
+        render();
+      } else if (e.key === "0") {
+        state.fitMode = true;
+        state.cx = 0.5;
+        state.cy = 0.5;
+        state.focusBox = null;
+        updateChrome();
+        render();
+      } else if (e.key.toLowerCase() === "p") {
+        state.crisp = !state.crisp;
+        updateChrome();
+        render();
+      }
+    });
+
+    attachCanvasGestures(els.mainCanvas, true);
+    window.addEventListener("resize", () => render());
+
+    (async function init() {
+      state.datasets = EMBEDDED_DATASETS;
+      if (state.datasets.length > 0) {
+        await selectDataset(0);
+      } else {
+        els.subtitle.textContent = "Tap '+ Open PNGs' to load a comparison sheet or still pair";
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -3,14 +3,24 @@
     {
       "path": ".claude/skills",
       "include_only": [
+        "accept",
         "adr",
+        "bless",
         "challenge-adr",
-        "spike",
+        "golden-review",
+        "housekeeping",
         "learning",
+        "look-compare",
+        "look-review",
+        "openspec-apply-change",
+        "openspec-archive-change",
         "openspec-explore",
         "openspec-propose",
-        "openspec-apply-change",
-        "openspec-archive-change"
+        "openspec-sync-specs",
+        "openspec-update-change",
+        "spike",
+        "sprint-close",
+        "sprint-open"
       ]
     }
   ]

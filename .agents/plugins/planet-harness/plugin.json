@@ -1,0 +1,6 @@
+{
+  "name": "planet-harness",
+  "displayName": "Planet Builder Harness",
+  "version": "1.0.0",
+  "description": "Independent read-only review subagents for Serious Planet Builder (BUILD-075)."
+}
