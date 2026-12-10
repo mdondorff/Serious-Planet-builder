@@ -72,6 +72,7 @@ fn unorm8(x: f32) -> u8 {
 
 /// The set as the GPU holds it: every level packed as `e5lib` packs it and decoded.
 fn quantised(set: &e5::Set) -> e5::Set {
+    // at E3's level 7 the twin's levels already went through BC7 (e5::bc7_map, in load_set), which ends on the same 8-bit texels
     let alb = set
         .albedo
         .levels

@@ -76,6 +76,48 @@ pub struct Set {
     pub normal_neg_z_share: f64,
 }
 
+fn to_srgb8(c: f32) -> u8 {
+    let c = c.clamp(0.0, 1.0);
+    let s = if c <= 0.003_130_8 { 12.92 * c } else { 1.055 * libm::powf(c, 1.0 / 2.4) - 0.055 };
+    (s * 255.0 + 0.5) as u8
+}
+
+fn unorm8(x: f32) -> u8 {
+    (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+/// E3 level 7: a map's levels through 8 bits and BC7 and back, as the GPU decodes them (`srgb`: the albedo; else the signed normal and
+/// the roughness).
+pub fn bc7_map(map: &mut Map, srgb: bool) {
+    for (l, lv) in map.levels.iter_mut().enumerate() {
+        let s = (map.size >> l).max(1);
+        let mut px: Vec<[u8; 4]> = lv
+            .iter()
+            .map(|p| {
+                if srgb {
+                    [to_srgb8(p[0]), to_srgb8(p[1]), to_srgb8(p[2]), 255]
+                } else {
+                    [unorm8(p[0] * 0.5 + 0.5), unorm8(p[1] * 0.5 + 0.5), unorm8(p[2] * 0.5 + 0.5), unorm8(p[3])]
+                }
+            })
+            .collect();
+        planet_render::e5lib::bc7_roundtrip(s, &mut px);
+        for (o, q) in lv.iter_mut().zip(&px) {
+            *o = if srgb {
+                [
+                    srgb_to_linear(f32::from(q[0]) / 255.0),
+                    srgb_to_linear(f32::from(q[1]) / 255.0),
+                    srgb_to_linear(f32::from(q[2]) / 255.0),
+                    1.0,
+                ]
+            } else {
+                let n = |u: u8| 2.0 * (f32::from(u) / 255.0) - 1.0;
+                [n(q[0]), n(q[1]), n(q[2]), f32::from(q[3]) / 255.0]
+            };
+        }
+    }
+}
+
 /// The decoded pixels of a PNG as f32 per channel in [0, 1] (RGBA; grey and RGB are widened).
 fn decode_png(bytes: &[u8]) -> Result<(usize, usize, Vec<[f32; 4]>), String> {
     let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
@@ -218,7 +260,13 @@ pub fn load_set(dir: &Path, name: &str, period_m: f64, bedded: bool) -> Result<S
     if planet_render::e5lib::tilt_on() {
         planet_render::e5lib::remove_mean_tilt(&mut nr);
     }
-    let nrm = mips(w, nr);
+    let mut nrm = mips(w, nr);
+    let mut albedo = albedo;
+    if planet_render::e5lib::bc7_on() {
+        // E3 level 7: every level as the GPU holds it, through BC7 and back (sRGB8 albedo, (n + 1) / 2 normals, 8-bit roughness)
+        bc7_map(&mut albedo, true);
+        bc7_map(&mut nrm, false);
+    }
     let top = albedo.levels.last().unwrap()[0];
     Ok(Set {
         name: name.to_string(),
@@ -583,7 +631,20 @@ fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
     } else {
         [(1, 1, fq + fr - 1.0), (0, 1, 1.0 - fq), (1, 0, 1.0 - fr)]
     };
-    let ws: Vec<f64> = tri.iter().map(|t| t.2.max(0.0).powi(4)).collect();
+    let mut ws: Vec<f64> = tri.iter().map(|t| t.2.max(0.0).powi(4)).collect();
+    if planet_render::e5lib::ladder() >= 8 {
+        // E3 level 8: two taps, warp-uniform: the weakest tap (the first of equals) drops out continuously, w = (b - b_min)^4 (+1e-12)
+        let (b0, b1, b2) = (tri[0].2, tri[1].2, tri[2].2);
+        let m = if b0 <= b1 && b0 <= b2 {
+            0
+        } else if b1 <= b2 {
+            1
+        } else {
+            2
+        };
+        let bmin = tri[m].2;
+        ws = tri.iter().enumerate().map(|(k, t)| if k == m { 0.0 } else { (t.2 - bmin).max(0.0).powi(4) + 1e-12 }).collect();
+    }
     let wsum: f64 = ws.iter().sum();
     let (mut alb, mut wn, mut rough, mut w2) = ([0.0; 3], [0.0; 3], 0.0, 0.0);
     for (k, &(dq, dr, _)) in tri.iter().enumerate() {

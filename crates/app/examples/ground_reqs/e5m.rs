@@ -226,7 +226,8 @@ fn stretch_cells() {
 
 fn repeat_m() {
     println!("## REND-082 repetition of the methods: highest autocorrelation outside the central lobe (512 x 512 flat patch)");
-    println!("method,set,range,pitch_m,peak,peak_lag_m,lobe_m");
+    println!("# std_luma: the field's standard deviation (linear); under 1/255 (0.0039) the field is flat and the peak means nothing (E3 level 4's fade)");
+    println!("method,set,range,pitch_m,peak,peak_lag_m,lobe_m,std_luma");
     let n = 512;
     let lib = library();
     for (mk, mname) in [(0usize, "m1"), (1, "m2")] {
@@ -242,7 +243,9 @@ fn repeat_m() {
                     luma(a)
                 });
                 let (peak, lag, lobe) = secondary_peak(&field, n);
-                println!("{mname},{},{range},{pitch},{peak:.3},{:.2},{:.2}", lib[set].name, lag * pitch, lobe * pitch);
+                let mean = field.iter().sum::<f64>() / field.len() as f64;
+                let std = (field.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / field.len() as f64).sqrt();
+                println!("{mname},{},{range},{pitch},{peak:.3},{:.2},{:.2},{std:.5}", lib[set].name, lag * pitch, lobe * pitch);
             }
         }
     }
