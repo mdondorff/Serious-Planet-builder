@@ -19,14 +19,14 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 - Without it, SPIKE-160's normalised-shading runs drifted -1 to -11 %; the gate is at most 2 % per set.
 
 ## 3. The pack (BUILD-092)
-- `cargo xtask pack-assets` reads library sets (ADR 0139) through their manifests (CC0 1.0 only, sha256 checked) and writes a pack: `pack.toml` (version, size, mips, the sets in layer order with name, period, mean roughness, the source manifest's archive sha256) and three files, `albedo_height.bc`, `normal.bc`, `rough_ao.bc` (a 32-byte header: magic, version, format, size, layers, mips; then the blocks layer by layer, level by level), each pinned by sha256 in `pack.toml`.
+- `cargo xtask pack-assets` reads library sets (ADR 0139) through their manifests (CC0 1.0 only, sha256 checked) and writes a pack: `pack.toml` (version, size, mips, the sets in layer order with name, period, mean roughness, mean luminance (linear, Rec. 709, mip 0 after the flatten), the source manifest's archive sha256) and three files, `albedo_height.bc`, `normal.bc`, `rough_ao.bc` (a 32-byte header: magic, version, format, size, layers, mips; then the blocks layer by layer, level by level), each pinned by sha256 in `pack.toml`.
 - Per set, in f32 linear before the mips: the albedo's low frequencies flattened (SPIKE-160 (F)); the normal map's mean x and y removed (T0); the height from Displacement (16-bit) to [0, 1]; roughness and AO as read. Mips are box means in linear light; L per texel from the unnormalised normals.
 - The encoder: `intel_tex_2` 0.5.0 (ISPC, BC7 alpha profile "slow", BC5); offline only, never at runtime.
 - Packs live in `SeriousPlanetData/library/packs/<name>/` (ADR 0121, 0139); the committed CI pack `tests/assets/ground-pack/` holds the five sets at 128 x 128 (8 levels), under 1 MB, and is the only pack bytes CI reads.
 
 ## 4. What E1 adds in the material uniform (agreed, specified in E1's change)
 - Per material slot a second vec4 beside LOOK-015's (albedo, roughness): (f0, metallic, the set's layer index, flags), from LOOK-016; it replaces the spike's Earth-only slot-to-set map: +1 KB for 64 slots.
-- Per set: the mean roughness (the gloss fix takes the texel's roughness as a ratio to it, times the slot's appearance roughness; no last-mip read) and the period in metres.
+- Per set: the mean roughness, the mean luminance and the period in metres. Both levels come from the function's means and the sets' variation as ratios to their own means: the albedo is the function's mean albedo x the texel's luminance / the set's mean luminance, the roughness the function's mean roughness (REND-080's acc.w) x the texel's roughness / the set's mean roughness; no last-mip read, no set carries a colour of its own (E1, REND-091, `openspec/changes/material-port/`).
 
 ## 5. Oracles and bounds (TEST-231; set before the code)
 | Oracle | Bound |
