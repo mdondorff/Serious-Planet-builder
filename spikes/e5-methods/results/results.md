@@ -154,12 +154,12 @@ Gate (E3): M2's share over the function-off frame at most 1.0 ms at the 13 basel
 - F0 (a bug in E5's M1 and M2, twin and WGSL alike, so E5-O5 could not see it): on the up plane the uv turned by -r and the normal map's tangent axes by +r, so in 6 of the 8 in-plane turns (r = 1, 2, 3, 5, 6, 7) the normal map was turned against its albedo (at r = 2 and 6 by 180 degrees: the bumps lit from the wrong side). Every non-bedded set was affected (grass, scree, soil and sand, snow); Rock030 is bedded (no turn) and was not. The owner's E5 sheet (`images/e5-final-*`, `e5-sheet-draft-2.jpg`) carried it: the look verdict stands, the up-plane bumps of those sets were mis-lit on it (the lead, 2026-12-09). A fresh M2 sheet follows at E3's end. Fixed in both; E5-O5 passes (`raw/o5-f0t0.txt`).
 - T0: the mean tilt removed at import; M2's rock drift at 1 km, 30,000 points: +2.01 % -> +1.82 % (`raw/e3-drift-f0-tiltkept.txt`, `raw/e3-drift-t0.txt`); F0 alone leaves it at +2.01 %.
 
-| Level | Oracle result | ms (M2 over off, five 30-degree poses) |
+| Level | Oracle result | ms (M2 over the off frame; pad-eye, pad-30m, cone-oblique, ridge-crest, ramp-300m at 30 degrees; `target/e3-ladder/L<n>.json`) |
 |---|---|---|
-| 0 | - | not yet measured on this code (E5: 7.86 mean, #233) |
-| 1 | bench within 1/255 at 16 poses; E5-O5 passes (`raw/o5-l1.txt`) | window pending |
-| 2 | bench bit-identical to 1; E5-O5 passes (`raw/o5-l2.txt`) | window pending |
-| 3 | bench bit-identical to 1 | window pending |
+| 0 | - | 6.41, 10.42, 8.28, 5.59, 10.94; mean 8.33 (00:18, #237) |
+| 1 | bench within 1/255 at 16 poses; E5-O5 passes (`raw/o5-l1.txt`) | 5.64, 8.87, 6.79, 5.18, 9.28; mean 7.16 (00:25) |
+| 2 | bench bit-identical to 1; E5-O5 passes (`raw/o5-l2.txt`) | 4.81, 8.02, 6.27, 4.54, 8.33; mean 6.39 (04:31) |
+| 3 | bench bit-identical to 1 | 5.81, 8.91, 6.88, 5.34, 9.35; mean 7.26 (04:36): a regression, dropped (the lead, 2026-12-10); levels 4 to 6 restacked on 2 |
 | 4 | bench: the far field moves, at most 11/255 on 43 pixels at a material silhouette; REND-087 identical to T0's at 1 km (`raw/e3-drift-l4.txt`) | window pending |
 | 5 | bench within 1/255 of 4 | window pending |
 | 6 | bench bit-identical to 5; E5-O5 passes at 6 (`raw/o5-l6.txt`) | window pending |
