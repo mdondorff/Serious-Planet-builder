@@ -3,6 +3,8 @@
 Opened: 2026-12-09
 Exit: S-GroundTex-4 E2 (mode P; the lead's order #235, 2026-12-09); park after 2 lane-days with this record.
 Finding: the plan's tile order draws a face's coarse levels before its fine ones, so the terrain pass shades 1.33 to 2.53 fragments a covered pixel at the 13 baseline poses (over 1.5 at 6); drawn nearest first it shades 1.01 to 1.03 with all 13 stills byte-equal on WARP and the RTX, and alpine-30m's pass without the material falls 3.33 -> 2.21 ms (-34 %, G2's bar -20 %).
+Decision: promote (owner, 2026-12-10)
+Research-Review: ready (research-review agent, 2026-12-10, 4f0571e7d)
 Question: how many fragments per pixel does the lit terrain pass shade at the 13 baseline poses, and if more than 1.5 anywhere, does a front-to-back block order (in the frame's plan, CON-03) or a depth pre-pass cut the pass's cost without changing the picture?
 Hypothesis: the terrain pass shades several fragments per pixel because the plan draws its nodes in tile order (coarse before fine within a face: back to front), so early depth rejects little; ordering the draws front to back leaves about one shaded fragment per pixel and cuts the pass's time where it is fragment-bound, without changing a pixel.
 Constraints: spike code on `spike/terrain-overdraw` (never merged); the order lives in the frame's plan (CON-03), behind a switch, default unchanged; counts on WARP (counting is not timing), times only in an RTX window the lead grants; the 13 baseline poses at 1440p (stills at 2560 x 1440).
@@ -38,7 +40,7 @@ Header fields (2026-12-10): Hypothesis to Code location were added for BUILD-076
 | O3 | the frame with the switch off is byte-equal to the frame without the counter code (G3 for the counter itself) | C (WARP and RTX) |
 | O4 | any order change: the frame byte-equal to main's at the 13 poses (G3) | C (RTX), WARP where the store allows |
 
-Status: open (2026-12-10: G1, G2 and G3 met, G3 on WARP and the RTX; the owner's decision is promote; `Decision:`, `Research-Review:` and the closed status follow the research-review)
+Status: closed 2026-12-10
 
 ## Results (WARP, 2560 x 1440, `test-render --scene capture-stills` with `PLANET_DEPTH_COMPLEXITY=1`; `raw/depth-complexity-warp.txt`)
 Today's draw order is the selection's `TileId` order: within a face the coarse levels draw before the fine ones, roughly back to front. Front-to-back (`PLANET_SPIKE_FRONT_TO_BACK=1`) orders the plan's nodes by the selection's distance to their bounds, nearest first (in `planet_frame`, CON-03). The counts are fragments per covered pixel: shaded (with the pass's depth test) and rasterized (without it).
