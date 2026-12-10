@@ -61,9 +61,8 @@ fn e5_mean(k: u32) -> vec3<f32> {
 
 // A set's last normal-roughness mip (the far value of the distance fade, level 4).
 fn e5_nrtop(k: u32) -> vec4<f32> {
-    // the last mip's (encoded normal, roughness): the geometric z times g there, the manifest's mean roughness
-    let g = textureSampleLevel(rough_ao, material_sampler, vec2<f32>(0.5), i32(k), m2_top_lod()).g;
-    return vec4<f32>(0.5, 0.5, 0.5 * g + 0.5, mtab.set_aux[k].y);
+    // the last mip's (encoded normal: its direction times g, the manifest's mean roughness): one texel, the far value's normal length
+    return vec4<f32>(m2_nr(vec2<f32>(0.5), k, m2_top_lod()).xyz, mtab.set_aux[k].y);
 }
 
 // Level 4's distance fade over the texture LOD: the method between 0 and E5_FADE_LO, the set's far value from E5_FADE_HI (the last mip:

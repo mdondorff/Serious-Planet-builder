@@ -826,3 +826,207 @@ pub fn probe_sm_trap(ctx: &GpuContext, cases: &[([f32; 4], f32)]) -> Vec<f32> {
     let globals = vec![0u8; GLOBALS_BYTES as usize];
     run(ctx, "probe_sm_trap", &globals, &[0u32; 4], &records, cases.len()).into_iter().map(|r| r[0][0]).collect()
 }
+
+// ------------------------------------------------------------------ REND-091 (TEST-232): M2's sample against E5-O5's twin
+
+/// The probe of M2's `e5_sample` at level 11 (`m2.wgsl`) on REND-090's layout: its own storage bindings (13, 14), since 8, 9, 11 and 12 are the
+/// pack's arrays and sampler and 10 the material uniform (`set_aux`). Each case has a node record of its own whose anchor lanes hold the case's point;
+/// the fragment is the node's origin (`local = 0`).
+const M2_PROBE_SOURCE: &str = r#"
+struct M2Probe { a: vec4<u32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
+@group(0) @binding(13) var<storage, read> m2_probes: array<M2Probe>;
+@group(0) @binding(14) var<storage, read_write> m2_results: array<vec4<f32>>;
+
+@compute @workgroup_size(1)
+fn probe_m2(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a.x the layer; b the height and the footprint; c the up; d the surface normal
+    let r = m2_probes[id.x];
+    let s = e5_sample(r.a.x, id.x, vec3<f32>(0.0), r.d.xyz, r.c.xyz, r.b.x, r.b.y);
+    m2_results[id.x * 2u] = vec4<f32>(s.alb, s.rough);
+    m2_results[id.x * 2u + 1u] = vec4<f32>(s.n, 0.0);
+}
+"#;
+
+/// One mip level of a test pack in REND-090's uncompressed layout, every layer in order: `albedo` RGBA8 sRGB (a the height), `normal` RG8 (the
+/// direction's x, y), `rough_ao` RG8 (roughness, g).
+pub struct M2Level {
+    pub albedo: Vec<u8>,
+    pub normal: Vec<u8>,
+    pub rough_ao: Vec<u8>,
+}
+
+/// A test pack in REND-090's uncompressed layout (the fallback's formats), until `groundpack` loads the real ones: square `size`, `layers` sets, the
+/// mip chain from `size` down to 1.
+pub struct M2TestPack {
+    pub size: u32,
+    pub layers: u32,
+    pub levels: Vec<M2Level>,
+}
+
+/// One call of M2's `e5_sample` (REND-091): the layer, the point as an integer cell at 1/32 m per world axis and its fraction, the height, the
+/// footprint in metres, the up and the surface normal.
+#[derive(Clone, Copy, Debug)]
+pub struct M2Case {
+    pub layer: u32,
+    pub cell: [i32; 3],
+    pub frac: [f32; 3],
+    pub height: f32,
+    pub foot: f32,
+    pub up: [f32; 3],
+    pub nrm: [f32; 3],
+}
+
+/// What M2 returns: linear albedo, roughness and the (un-normalised) normal.
+#[derive(Clone, Copy, Debug)]
+pub struct M2Out {
+    pub alb: [f32; 3],
+    pub rough: f32,
+    pub n: [f32; 3],
+}
+
+/// Evaluate M2's `e5_sample` at each case over `pack`, the material uniform `table` (its `set_aux` and `flags.y` = the pack's size, `put_sets`).
+pub fn probe_m2_sample(ctx: &GpuContext, pack: &M2TestPack, table: &[u8], cases: &[M2Case]) -> Vec<M2Out> {
+    use wgpu::util::DeviceExt;
+    assert!(cases.len() <= 65535, "at most 65535 cases a call");
+    let device = &ctx.device;
+    let source = format!("{}\n{}\n{M2_PROBE_SOURCE}", crate::compact_terrain_shader(32), include_str!("m2.wgsl"));
+    let module = device
+        .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("m2-probe"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+    let array = |label: &str, format: wgpu::TextureFormat, bpp: u32, data: &dyn Fn(&M2Level) -> &Vec<u8>| {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d { width: pack.size, height: pack.size, depth_or_array_layers: pack.layers },
+            mip_level_count: pack.levels.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (l, level) in pack.levels.iter().enumerate() {
+            let side = (pack.size >> l).max(1);
+            ctx.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: l as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                data(level),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side * bpp), rows_per_image: Some(side) },
+                wgpu::Extent3d { width: side, height: side, depth_or_array_layers: pack.layers },
+            );
+        }
+        tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
+    };
+    let alb = array("m2-albedo-height", wgpu::TextureFormat::Rgba8UnormSrgb, 4, &|l| &l.albedo);
+    let nrm = array("m2-normal", wgpu::TextureFormat::Rg8Unorm, 2, &|l| &l.normal);
+    let rao = array("m2-rough-ao", wgpu::TextureFormat::Rg8Unorm, 2, &|l| &l.rough_ao);
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("m2-sampler"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        ..Default::default()
+    });
+    let mut words: Vec<u32> = Vec::with_capacity(cases.len() * 16);
+    let node_bytes = crate::terrain::NODE_BYTES as usize;
+    let mut nodes = vec![0u8; cases.len() * node_bytes];
+    for (i, c) in cases.iter().enumerate() {
+        words.extend([c.layer, 0, 0, 0]);
+        words.extend([c.height, c.foot, 0.0, 0.0].map(f32::to_bits));
+        words.extend([c.up[0], c.up[1], c.up[2], 0.0].map(f32::to_bits));
+        words.extend([c.nrm[0], c.nrm[1], c.nrm[2], 0.0].map(f32::to_bits));
+        let lanes = [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.frac[0].to_bits(), c.frac[1].to_bits(), c.frac[2].to_bits()];
+        for (k, w) in lanes.iter().enumerate() {
+            // the anchor lanes: the fourth lane of phase[0..6] (after origin_rel, color and morph: 48 bytes)
+            let at = i * node_bytes + 48 + 16 * k + 12;
+            nodes[at..at + 4].copy_from_slice(&w.to_le_bytes());
+        }
+    }
+    let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let init = |label: &str, contents: &[u8], usage| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
+    };
+    let probes = init("m2-probe-records", &bytes, wgpu::BufferUsages::STORAGE);
+    let node_buffer = init("m2-probe-nodes", &nodes, wgpu::BufferUsages::STORAGE);
+    let material = init("m2-probe-material", table, wgpu::BufferUsages::UNIFORM);
+    let out_bytes = (cases.len() * 32) as u64;
+    let results = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("m2-probe-results"),
+        size: out_bytes,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
+    let tex = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2Array,
+        multisampled: false,
+    };
+    let storage = |read_only| wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Storage { read_only },
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
+    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("m2-probe"),
+        entries: &[
+            entry(1, storage(true)),
+            entry(8, tex),
+            entry(9, tex),
+            entry(
+                10,
+                wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+            ),
+            entry(11, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+            entry(12, tex),
+            entry(13, storage(true)),
+            entry(14, storage(false)),
+        ],
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("m2-probe"),
+        bind_group_layouts: &[Some(&bgl)],
+        immediate_size: 0,
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("m2-probe"),
+        layout: Some(&layout),
+        module: &module,
+        entry_point: Some("probe_m2"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("m2-probe"),
+        layout: &bgl,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 1, resource: node_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&alb) },
+            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&nrm) },
+            wgpu::BindGroupEntry { binding: 10, resource: material.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&sampler) },
+            wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&rao) },
+            wgpu::BindGroupEntry { binding: 13, resource: probes.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 14, resource: results.as_entire_binding() },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("m2-probe") });
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("m2-probe"), timestamp_writes: None });
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.dispatch_workgroups(cases.len() as u32, 1, 1);
+    }
+    ctx.queue.submit([encoder.finish()]);
+    let data = read_buffer_bytes(ctx, &results, out_bytes);
+    let f = |c: &[u8; 32], i: usize| f32::from_le_bytes([c[4 * i], c[4 * i + 1], c[4 * i + 2], c[4 * i + 3]]);
+    data.as_chunks::<32>()
+        .0
+        .iter()
+        .map(|c| M2Out { alb: [f(c, 0), f(c, 1), f(c, 2)], rough: f(c, 3), n: [f(c, 4), f(c, 5), f(c, 6)] })
+        .collect()
+}
