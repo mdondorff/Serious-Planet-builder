@@ -49,3 +49,10 @@ Status: open (2026-12-10: the gate measured and missed; the lead decides the nex
 - The rewrite is 6 x faster than #1964 at alpine-30m (the whole frame with the function 44.2 to 13.0 ms; the function alone 5.85 ms), not 60 x: the spill was most of #1964's cost, not all of it.
 - The break-up (24 corner hashes) is 0.8 to 1.3 ms of it at alpine (one ablation run); the rest, 3.1 to 4.6 ms, is the responses and products (the Earth preset's 9 materials, 17 responses), the table's uniform reads and the second normal and driver reads; not split further.
 - The levers left (not built): the weights per node or per vertex (the sprint's parked option), the break-up per node or at fewer octaves, the responses of a node's ground evaluated once per node where their channel does not vary inside it (climate, liquid, the rule).
+
+## The lever (the lead's #239 and #240, 2026-12-10)
+- Chosen: the responses whose channel is constant over a node evaluated once per node on the CPU, into the plan (as the rule is); per pixel only the slope, the height and the break-up; the break-up's octaves kept; per-node weights stay out (D2, the owner's).
+- GEN-221's two limits on it:
+  - the break-up shift `k (breakup - 0.5)` moves a response's input per pixel; the Earth preset's climate and moisture responses carry one (precipitation 150 and 100, temperature 2, moisture 0.1), so only their input `x` (channel plus bias) is constant over a node, not their trapezoid's value; only the responses with `k = 0` (the liquid ones) are constant over a node as a whole;
+  - the liquid depth is `max(W - h, 0)` at the fragment's own height, so it varies inside a node that carries water.
+- So the full lever saves at most the cost of the responses on channels 2 to 9. Its ceiling is measured first (#240): `PLANET_SPIKE_SM_CEIL=1` takes every response on channels 2 to 9 as 1 per pixel in the MaterialOnly source (measurement only, 944ab6f6c). Over 0.6 ms at the poses: park with the record, the bench sheet and both numbers. Under: build the per-node path (`x` per node into the plan, the products of the `k = 0` responses per node) and measure it.
