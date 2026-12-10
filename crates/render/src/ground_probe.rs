@@ -191,6 +191,25 @@ fn probe_sm_trap(@builtin(global_invocation_id) id: vec3<u32>) {
     results[id.x * 2u + 1u] = vec4<f32>(0.0);
 }
 
+// REND-091 (TEST-232): the function's weights summed per layer, and the blend of the two largest sets.
+@compute @workgroup_size(1)
+fn probe_sm_sets(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record as probe_sm_mean's; back: the layer sums 0 to 3 and 4 to 7
+    let p = w_probes[id.x];
+    let m = sm_mean(p.a, p.b, vec4<f32>(p.c.xyz, 0.0), u32(p.d.x));
+    results[id.x * 2u] = m.l0;
+    results[id.x * 2u + 1u] = m.l1;
+}
+
+@compute @workgroup_size(1)
+fn probe_sm_blend(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a and b the layer sums 0 to 3 and 4 to 7; back: the per-layer weights after the fade
+    let p = w_probes[id.x];
+    let b = sm_set_blend(p.a, p.b);
+    results[id.x * 2u] = b.w0;
+    results[id.x * 2u + 1u] = b.w1;
+}
+
 @compute @workgroup_size(1)
 fn probe_drivers(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = w_probes[id.x];
@@ -756,6 +775,47 @@ pub fn probe_sm_mean_with(
 }
 
 /// Evaluate the shader's `sm_trap` at each `(encoded trapezoid, input)`.
+/// REND-091 (TEST-232): the shader's per-layer sums of the function's weights for each driver vector and rule, over `table` with `slots`' layers and
+/// `sets`' constants (`put_sets`); `generated` takes the `sm_mean` generated from the table.
+pub fn probe_sm_sets(
+    ctx: &GpuContext,
+    table: &planet_frame::surface_material::SurfaceMaterialTable,
+    appearance: &[[f32; 4]],
+    slots: &[(f32, f32, usize)],
+    sets: &[planet_frame::surface_material::SetConstants],
+    cases: &[([f32; 11], Option<usize>)],
+    generated: bool,
+) -> Result<Vec<[f32; 8]>, String> {
+    let (mut bytes, rule_slots) = planet_frame::surface_material::pack_table(table, appearance, true)?;
+    planet_frame::surface_material::put_sets(&mut bytes, slots, sets)?;
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for (v, rule) in cases {
+        records.extend(v);
+        records.push(0.0);
+        records.push(planet_frame::surface_material::rule_word(&rule_slots, *rule) as f32);
+        records.resize(records.len() + RECORD - 13, 0.0);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    let gen_table = generated.then(|| bytes.clone());
+    let extra = Extra { material: Some(bytes), gen_table, ..Extra::default() };
+    let out = run_with(ctx, 32, "probe_sm_sets", &globals, &[0u32; 4], &records, cases.len(), &extra);
+    Ok(out.iter().map(|r| [r[0][0], r[0][1], r[0][2], r[0][3], r[1][0], r[1][1], r[1][2], r[1][3]]).collect())
+}
+
+/// REND-091 (TEST-232): the shader's blend weights per layer for each eight layer sums.
+pub fn probe_sm_blend(ctx: &GpuContext, sums: &[[f32; 8]]) -> Vec<[f32; 8]> {
+    let mut records: Vec<f32> = Vec::with_capacity(sums.len() * RECORD);
+    for s in sums {
+        records.extend(s);
+        records.resize(records.len() + RECORD - 8, 0.0);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    run(ctx, "probe_sm_blend", &globals, &[0u32; 4], &records, sums.len())
+        .iter()
+        .map(|r| [r[0][0], r[0][1], r[0][2], r[0][3], r[1][0], r[1][1], r[1][2], r[1][3]])
+        .collect()
+}
+
 pub fn probe_sm_trap(ctx: &GpuContext, cases: &[([f32; 4], f32)]) -> Vec<f32> {
     let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
     for (t, x) in cases {

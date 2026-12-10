@@ -23,6 +23,7 @@ const SM_CK0: usize = SM_CORNERS0 + GPU_RESPONSES;
 const SM_APPEAR0: usize = SM_CK0 + GPU_RESPONSES;
 const SM_LEVELS0: usize = SM_APPEAR0 + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES;
 const SM_TRAP0: usize = SM_LEVELS0 + GPU_LEVELS / 4;
+const SM_SLOT_AUX0: usize = SM_TRAP0 + GPU_RESPONSES;
 
 fn sm_word(t: &[u8], vec4: usize, lane: usize) -> u32 {
     let at = 16 * vec4 + 4 * lane;
@@ -41,6 +42,8 @@ pub fn sm_gen_key(t: &[u8]) -> u64 {
     fold(0, SM_CORNERS0);
     fold(SM_CK0, SM_APPEAR0);
     fold(SM_TRAP0, SM_TRAP0 + GPU_RESPONSES);
+    // REND-091: the slots' layers are baked into the generated masks.
+    fold(SM_SLOT_AUX0, SM_SLOT_AUX0 + GPU_MATERIALS);
     h
 }
 
@@ -65,31 +68,42 @@ pub fn generated_sm_mean(t: &[u8]) -> String {
         }
         code
     };
+    let mask = |slot: u32| -> (String, String) {
+        let layer = f32::from_bits(sm_word(t, SM_SLOT_AUX0 + slot as usize, 2));
+        let m = |base: f32| -> String {
+            let v: Vec<&str> = (0..4).map(|i| if layer == base + i as f32 { "1.0" } else { "0.0" }).collect();
+            format!("vec4<f32>({})", v.join(", "))
+        };
+        (m(0.0), m(4.0))
+    };
     let mut out = String::from(
         "\n// SPIKE-161 (b): generated from the body's table at pipeline creation (`generated_sm_mean`); the loop's form is `sm_mean_loop`.\n\
-fn sm_mean(d0: vec4<f32>, d1: vec4<f32>, d2: vec4<f32>, rule: u32) -> SmMean {\n    let br = d2.z;\n    let v0 = d0 + sm_bias(rule, 0u);\n    let v1 = d1 + sm_bias(rule, 1u);\n    let v2 = d2 + sm_bias(rule, 2u);\n    var acc = vec4<f32>(0.0);\n    var left = 1.0;\n    var to = sm_none();\n",
+fn sm_mean(d0: vec4<f32>, d1: vec4<f32>, d2: vec4<f32>, rule: u32) -> SmMean {\n    let br = d2.z;\n    let v0 = d0 + sm_bias(rule, 0u);\n    let v1 = d1 + sm_bias(rule, 1u);\n    let v2 = d2 + sm_bias(rule, 2u);\n    var acc = vec4<f32>(0.0);\n    var left = 1.0;\n    var to = sm_none();\n    var l0 = vec4<f32>(0.0);\n    var l1 = vec4<f32>(0.0);\n",
     );
     for e in (0..n).rev() {
         if sm_word(t, SM_ENTRY0 + e, 3) == 1 {
             let slot = sm_word(t, SM_ENTRY0 + e, 0);
+            let (m0, m1) = mask(slot);
             out += &format!(
-                "    {{\n{}        let c = clamp(p, 0.0, 1.0);\n        let w = c * left;\n        acc = acc + w * mtab.appearance[{slot}u];\n        to = sm_push(to, {slot}u, w);\n        left = left * (1.0 - c);\n    }}\n",
+                "    {{\n{}        let c = clamp(p, 0.0, 1.0);\n        let w = c * left;\n        acc = acc + w * mtab.appearance[{slot}u];\n        to = sm_push(to, {slot}u, w);\n        l0 = l0 + w * {m0};\n        l1 = l1 + w * {m1};\n        left = left * (1.0 - c);\n    }}\n",
                 product(e)
             );
         }
     }
-    out += "    var acc_s = vec4<f32>(0.0);\n    var s = 0.0;\n    var ts = sm_none();\n";
+    out += "    var acc_s = vec4<f32>(0.0);\n    var s = 0.0;\n    var ts = sm_none();\n    var sl0 = vec4<f32>(0.0);\n    var sl1 = vec4<f32>(0.0);\n";
     for e in 0..n {
         if sm_word(t, SM_ENTRY0 + e, 3) == 0 {
             let slot = sm_word(t, SM_ENTRY0 + e, 0);
+            let (m0, m1) = mask(slot);
             out += &format!(
-                "    {{\n{}        s = s + p;\n        acc_s = acc_s + p * mtab.appearance[{slot}u];\n        ts = sm_push(ts, {slot}u, p);\n    }}\n",
+                "    {{\n{}        s = s + p;\n        acc_s = acc_s + p * mtab.appearance[{slot}u];\n        ts = sm_push(ts, {slot}u, p);\n        sl0 = sl0 + p * {m0};\n        sl1 = sl1 + p * {m1};\n    }}\n",
                 product(e)
             );
         }
     }
+    let (f0, f1) = mask(fallback);
     out += &format!(
-        "    let ds = left / max(s, 1.0);\n    let fb = left * max(1.0 - s, 0.0);\n    var out = sm_none();\n    out = sm_merge(out, ts.id0, ts.w0 * ds);\n    out = sm_merge(out, ts.id1, ts.w1 * ds);\n    out = sm_merge(out, {fallback}u, fb);\n    out = sm_merge(out, to.id0, to.w0);\n    out = sm_merge(out, to.id1, to.w1);\n    out.acc = acc + acc_s * ds + fb * mtab.appearance[{fallback}u];\n    return out;\n}}\n"
+        "    let ds = left / max(s, 1.0);\n    let fb = left * max(1.0 - s, 0.0);\n    var out = sm_none();\n    out = sm_merge(out, ts.id0, ts.w0 * ds);\n    out = sm_merge(out, ts.id1, ts.w1 * ds);\n    out = sm_merge(out, {fallback}u, fb);\n    out = sm_merge(out, to.id0, to.w0);\n    out = sm_merge(out, to.id1, to.w1);\n    out.acc = acc + acc_s * ds + fb * mtab.appearance[{fallback}u];\n    out.l0 = l0 + sl0 * ds + fb * {f0};\n    out.l1 = l1 + sl1 * ds + fb * {f1};\n    return out;\n}}\n"
     );
     out
 }
@@ -373,10 +387,18 @@ struct SmMean {
     w0: f32,
     id1: u32,
     w1: f32,
+    // REND-091: the weights summed per texture set (layers 0 to 3, 4 to 7).
+    l0: vec4<f32>,
+    l1: vec4<f32>,
 };
 
 fn sm_none() -> SmMean {
-    return SmMean(vec4<f32>(0.0), 0xffffffffu, -1.0, 0xffffffffu, -1.0);
+    return SmMean(vec4<f32>(0.0), 0xffffffffu, -1.0, 0xffffffffu, -1.0, vec4<f32>(0.0), vec4<f32>(0.0));
+}
+
+// REND-091: the one-hot mask of a layer in the vec4 of layers `base` to `base + 3` (a component compare, no index).
+fn sm_mask(layer: f32, base: f32) -> vec4<f32> {
+    return select(vec4<f32>(0.0), vec4<f32>(1.0), vec4<f32>(base, base + 1.0, base + 2.0, base + 3.0) == vec4<f32>(layer));
 }
 
 // Insert `(id, w)` into the top two (a larger weight first).
@@ -407,7 +429,7 @@ fn sm_merge(t: SmMean, id: u32, w: f32) -> SmMean {
     if (id == o.id1) {
         o.w1 = o.w1 + w;
         if (o.w1 > o.w0) {
-            o = SmMean(o.acc, o.id1, o.w1, o.id0, o.w0);
+            o = SmMean(o.acc, o.id1, o.w1, o.id0, o.w0, o.l0, o.l1);
         }
         return o;
     }
@@ -424,6 +446,8 @@ fn sm_mean(d0: vec4<f32>, d1: vec4<f32>, d2: vec4<f32>, rule: u32) -> SmMean {
     var acc = vec4<f32>(0.0);
     var left = 1.0;
     var to = sm_none();
+    var l0 = vec4<f32>(0.0);
+    var l1 = vec4<f32>(0.0);
     for (var e = n; e > 0u; e = e - 1u) {
         let en = mtab.entries[e - 1u];
         if (en.w == 1u) {
@@ -431,12 +455,17 @@ fn sm_mean(d0: vec4<f32>, d1: vec4<f32>, d2: vec4<f32>, rule: u32) -> SmMean {
             let w = c * left;
             acc = acc + w * mtab.appearance[en.x];
             to = sm_push(to, en.x, w);
+            let lay = mtab.slot_aux[en.x].z;
+            l0 = l0 + w * sm_mask(lay, 0.0);
+            l1 = l1 + w * sm_mask(lay, 4.0);
             left = left * (1.0 - c);
         }
     }
     var acc_s = vec4<f32>(0.0);
     var s = 0.0;
     var ts = sm_none();
+    var sl0 = vec4<f32>(0.0);
+    var sl1 = vec4<f32>(0.0);
     for (var e = 0u; e < n; e = e + 1u) {
         let en = mtab.entries[e];
         if (en.w == 0u) {
@@ -444,6 +473,9 @@ fn sm_mean(d0: vec4<f32>, d1: vec4<f32>, d2: vec4<f32>, rule: u32) -> SmMean {
             s = s + q;
             acc_s = acc_s + q * mtab.appearance[en.x];
             ts = sm_push(ts, en.x, q);
+            let lay = mtab.slot_aux[en.x].z;
+            sl0 = sl0 + q * sm_mask(lay, 0.0);
+            sl1 = sl1 + q * sm_mask(lay, 4.0);
         }
     }
     let ds = left / max(s, 1.0);
@@ -455,7 +487,57 @@ fn sm_mean(d0: vec4<f32>, d1: vec4<f32>, d2: vec4<f32>, rule: u32) -> SmMean {
     out = sm_merge(out, to.id0, to.w0);
     out = sm_merge(out, to.id1, to.w1);
     out.acc = acc + acc_s * ds + fb * mtab.appearance[mtab.head.z];
+    let fl = mtab.slot_aux[mtab.head.z].z;
+    out.l0 = l0 + sl0 * ds + fb * sm_mask(fl, 0.0);
+    out.l1 = l1 + sl1 * ds + fb * sm_mask(fl, 4.0);
     return out;
+}
+
+// REND-091's blend of the two largest sets over the third: with `D = s1 + s2 - 2 s3`, `w1 = (s1 - s3) / (D + 0.02)`, `w2 = (s2 - s3) / (D + 0.02)`,
+// the second faded by `smoothstep(0.03, 0.06, w2)`, the rest the flat share. Continuous in the sums everywhere (`planet_frame::material_sets`'s twin).
+struct SmBlend {
+    // the per-layer weights after the fade (layers 0 to 3, 4 to 7); the flat share is 1 less their sum
+    w0: vec4<f32>,
+    w1: vec4<f32>,
+    first: u32,
+    second: u32,
+    wa: f32,
+    wb: f32,
+};
+fn sm_layer_sum(l0: vec4<f32>, l1: vec4<f32>, k: u32) -> f32 {
+    let q = select(l0, l1, k >= 4u);
+    let c = k & 3u;
+    return select(select(q.x, q.y, c == 1u), select(q.z, q.w, c == 3u), c >= 2u);
+}
+fn sm_set_blend(l0: vec4<f32>, l1: vec4<f32>) -> SmBlend {
+    var s1 = -1.0;
+    var s2 = -1.0;
+    var s3 = -1.0;
+    var i1 = 0u;
+    var i2 = 0u;
+    for (var k = 0u; k < 8u; k = k + 1u) {
+        let v = sm_layer_sum(l0, l1, k);
+        if (v > s1) {
+            s3 = s2;
+            s2 = s1;
+            i2 = i1;
+            s1 = v;
+            i1 = k;
+        } else if (v > s2) {
+            s3 = s2;
+            s2 = v;
+            i2 = k;
+        } else if (v > s3) {
+            s3 = v;
+        }
+    }
+    let den = s1 + s2 - 2.0 * s3 + 0.02;
+    let wa = (s1 - s3) / den;
+    let w2 = (s2 - s3) / den;
+    let wb = smoothstep(0.03, 0.06, w2) * w2;
+    let f1 = f32(i1);
+    let f2 = f32(i2);
+    return SmBlend(wa * sm_mask(f1, 0.0) + wb * sm_mask(f2, 0.0), wa * sm_mask(f1, 4.0) + wb * sm_mask(f2, 4.0), i1, i2, wa, wb);
 }
 
 // The fragment's drivers in three vec4 (the channels of `material_drivers`, in WDEF-021's order).
