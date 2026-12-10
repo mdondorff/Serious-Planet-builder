@@ -35,3 +35,24 @@ Ablation (one run, alpine, the break-up held at 0.5 in sm_drivers; a temporary e
 The rest (3.1 to 4.6 ms at alpine) is the weights' responses and products, the table's uniform reads and the second normal and driver reads of
 sm_drivers; not split further in this window.
 Logs: lanes/digest/sprints/S-GroundTex-4/sm-cost/ (not committed).
+
+The lever's ceiling (#240; RTX window 2026-12-10 04:50 to 05:10, after the overnight restart; the release build of 7d42d7bb0; the gate ok on every
+region, no refusal): PLANET_SPIKE_SM=1 PLANET_SPIKE_SM_CEIL=1, the same command; every response on channels 2 to 9 taken as 1 per pixel (the bound of
+any per-node evaluation of them). Against the full function of the first window (the median, ms):
+pose                       off  ceiling  ceil-off     p95  spread    full   saved  gate 0.6 ms
+alpine-300m-midday       2.410    6.171     3.760   3.890    5.4%   3.963  +0.203  FAIL
+alpine-300m-sunset       2.470    6.236     3.760   4.067    5.4%   3.981  +0.221  FAIL
+alpine-30m-midday        3.338    8.674     5.338   5.592    4.9%   5.845  +0.507  FAIL
+hills-300m-midday        1.898    4.493     2.637   2.663    8.1%   2.668  +0.031  FAIL
+hills-300m-sunset        1.868    4.465     2.665   3.173   12.8%   2.721  +0.056  FAIL
+hills-30m-midday         1.902    4.115     2.192   2.249    3.9%   2.339  +0.147  FAIL
+piedmont-300m-midday     1.861    4.470     2.609   2.654    6.9%   2.593  -0.016  FAIL
+piedmont-300m-sunset     1.758    4.235     2.477   2.656   11.6%   2.620  +0.143  FAIL
+piedmont-30m-midday      2.137    4.891     2.747   2.835    1.4%   2.941  +0.194  FAIL
+coast-300m-midday        1.732    4.209     2.421   2.556    8.4%   2.534  +0.113  FAIL
+coast-300m-sunset        1.736    4.094     2.397   2.466    8.6%   2.508  +0.111  FAIL
+coast-30m-midday         1.762    3.782     2.019   2.029    1.8%   2.204  +0.185  FAIL
+coast-300m-west          2.304    5.726     3.414   3.645    2.5%   3.963  +0.549  FAIL
+The ceiling: 2.02 to 5.34 ms: over 0.6 ms at every pose, so no per-node evaluation of the channels 2 to 9 can pass the gate (#240: park).
+The responses on those channels cost about 0 to 0.5 ms of the function (the full minus the ceiling across two windows, -0.02 to +0.55 ms; two spreads
+over 10 % in this window, hills sunset 12.8 % and piedmont sunset 11.6 %; the two windows' off frames differ by up to 0.2 ms).

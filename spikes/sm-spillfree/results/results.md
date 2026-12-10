@@ -37,7 +37,7 @@ Code location: branch `spike/sm-spillfree` (throwaway).
 | SM-O5 | the WGSL trapezoid (compute entry) bit-equal to SM-O1's f32 formula at the same inputs | B |
 | SM-O6 | the off path: the product pipelines unchanged (#1964's unit test) and no golden moved | A, C |
 
-Status: open (2026-12-10: the gate measured and missed; the lead decides the next lever)
+Status: parked (2026-12-10, the lead's #240: the lever's ceiling is over the gate at every pose); keep-off, with this record
 
 ## Results (RTX window 2026-12-09 23:20 to 2026-12-10 00:10; `cost.txt`)
 | Bar | Result |
@@ -56,3 +56,20 @@ Status: open (2026-12-10: the gate measured and missed; the lead decides the nex
   - the break-up shift `k (breakup - 0.5)` moves a response's input per pixel; the Earth preset's climate and moisture responses carry one (precipitation 150 and 100, temperature 2, moisture 0.1), so only their input `x` (channel plus bias) is constant over a node, not their trapezoid's value; only the responses with `k = 0` (the liquid ones) are constant over a node as a whole;
   - the liquid depth is `max(W - h, 0)` at the fragment's own height, so it varies inside a node that carries water.
 - So the full lever saves at most the cost of the responses on channels 2 to 9. Its ceiling is measured first (#240): `PLANET_SPIKE_SM_CEIL=1` takes every response on channels 2 to 9 as 1 per pixel in the MaterialOnly source (measurement only, 944ab6f6c). Over 0.6 ms at the poses: park with the record, the bench sheet and both numbers. Under: build the per-node path (`x` per node into the plan, the products of the `k = 0` responses per node) and measure it.
+
+## The ceiling and the park (2026-12-10; `cost.txt`, second table)
+| Bar | Result |
+|---|---|
+| the lever's ceiling (every response on channels 2 to 9 taken as 1 per pixel) at most 0.6 ms at the 13 poses | 2.02 to 5.34 ms: FAIL at every pose |
+| what those responses cost | about 0 to 0.5 ms of the function (the full 2.20 to 5.84 ms against the ceiling) |
+- No per-node evaluation of the climate, liquid, drivers and channel responses can bring the function under 0.6 ms: their whole share is at most 0.5 ms. Not built (#240).
+- What the rest is, from the two windows and the alpine ablation: the break-up 0.8 to 1.3 ms; the slope and height responses, the entries' loop over the table's uniform, and `sm_drivers`' second normal and driver reads, about 1.5 to 3.5 ms together; not split further.
+- For D2 (the owner's): the function per pixel cannot meet 0.6 ms in this form; the options left are the sprint's parked per-node (or per-vertex) weights, a cheaper break-up (fewer octaves or per node: the look changes), or a wider share.
+
+## Visuals
+- `bench-sheet.jpg`: the material bench on the RTX at the five 30-degree poses of `spikes/e5-methods/results/poses-e5.toml` (pad at 1.8 m and 30 m, cone oblique, ridge crest, ramp at 300 m), 1280 x 720 each; columns: the function off (the default look), the spill-free function on (`[body.0.surface_material] on = true`), the dominant-material view, the top-two-weights view (red the first weight, green the second).
+- My readings (not measured): with the function on the pad reads soil-brown, the cone and the ramp grass-green, the ridge keeps its pale band on the flank; a dark band lies behind the cone and the ridge (the wet overlay where the bench's moisture is high, my reading); the views have no hole and their boundaries follow the weights view's yellow transitions. The look of the function on is the owner's (TEST-226: not tested).
+
+## Pick up
+- The spill-free form (three vec4 drivers, one pass, the top two in scalars, encoded trapezoids) is 6 x cheaper than #1964's and keeps every bound: carry it into any later per-pixel form; the encoding and the refusal of a material in two places with it.
+- Measure a material function alone with `MeasureVariant::MaterialOnly`; check a lever's ceiling before building it.
