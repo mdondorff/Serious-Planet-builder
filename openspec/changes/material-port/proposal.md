@@ -20,7 +20,7 @@ E4 cut the set choice by material slot, which draws hard edges where the second 
   - Tier A: the uniform's packing.
   - Tier C: off moves no golden; the bench draws with no hole.
   - RTX: the cost at the 10 non-alpine poses.
-- The texture layout is E3's (`openspec/changes/<E3's change>/design.md`, agreed with spikes on 2026-12-10). The per-material f0 and metallic are E3's LOOK-016; E1 reads them.
+- The texture layout is E3's REND-090 (`openspec/changes/texture-pack/design.md`, agreed with spikes on 2026-12-10). The per-material f0 and metallic are E3's LOOK-016; E1 reads them.
 - Off by default (until S-GroundTex-5's D2): the product pipelines hold none of the code, and no golden moves.
 
 ## Impact

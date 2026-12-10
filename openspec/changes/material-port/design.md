@@ -1,5 +1,11 @@
 ## Sources
-- E3's layout note: bind group 0 bindings 8 `albedo_height` (BC7 sRGB, a the height), 9 `normal` (BC5, z rebuilt), 12 `rough_ao` (BC5, g = AO x L), 11 the sampler (trilinear, repeat, no anisotropy); an uncompressed fallback decoded at load for adapters without BC. Agreed with spikes on 2026-12-10, the note in E3's change.
+- E3's layout note, `openspec/changes/texture-pack/design.md` (REND-090, LOOK-016, TEST-231, ADR 0140), agreed with spikes on 2026-12-10:
+  - bind group 0 binding 8 `albedo_height` (BC7 sRGB, a the height);
+  - binding 9 `normal` (BC5, z rebuilt);
+  - binding 12 `rough_ao` (BC5, g = AO x L);
+  - binding 11 the sampler (trilinear, repeat, no anisotropy);
+  - an uncompressed fallback decoded at load for adapters without BC;
+  - the pack's manifest gives each set's period, mean roughness and mean luminance.
 - SPIKE-161's generated `sm_mean` (`spike/sm-spillfree` cceee5aab) and E4's port (`spike/sgt4-e4` 47f74f2e3: `e5.wgsl` at level 11, the gloss fix).
 
 ## Decisions
