@@ -1,0 +1,36 @@
+S-GroundTex-4 E3 (spikes lane, 2026-12-10): M2's cost ladder on the RTX (1440p, the readiness gate ok on every recorded run; refusals retried after 240 s).
+Command per run: PLANET_SPIKE_E5=m2 PLANET_SPIKE_E5_LADDER=<n> [PLANET_SPIKE_E5_BC=0|1] cargo xtask perf stream material-bench --poses spikes/e5-methods/results/poses-e5.toml --views pad-eye-sun30,pad-30m-sun30,cone-oblique-sun30,ridge-crest-sun30,ramp-300m-sun30
+The 13 poses: cargo xtask perf stream ground-baseline --seed 14 --regions C:/DEV/SeriousPlanetData/worlds/s9-bench-c1/regions.toml --rivers off --poses docs/tools/poses/ground-baseline/<region>.toml (alpine, hills, piedmont, coast)
+Value: e5_over_no_material, the median of the per-round differences of the method's terrain pass and the compiled-out frame's (ms); logs in target/e3-ladder/ and target/e3-ground13/ (not committed).
+
+Five 30-degree bench poses: pad-eye, pad-30m, cone-oblique, ridge-crest, ramp-300m; mean
+L0  (c2bbdb059's M2)                       6.414 10.420  8.281  5.585 10.940  mean 8.33  (00:18)
+L1  (frame once per fragment)              5.637  8.870  6.788  5.181  9.278  mean 7.16  (00:25)
+L2  (no integer division, no indexed arrays) 4.811  8.023  6.267  4.538  8.328  mean 6.39  (04:31)
+L3  (one call site; dropped)               5.809  8.912  6.879  5.335  9.353  mean 7.26  (04:36)
+L4  (the distance fade, on 2)              4.598  6.853  3.271  3.303  5.348  mean 4.67  (06:01)
+L5  (the means as constants; dropped)      4.992  7.349  3.451  3.395  5.763  mean 4.99  (06:04)
+L6  (the up-plane fast path, on 5; dropped) 5.031  7.315  3.716  3.485  6.223  mean 5.15  (06:10)
+L7  (BC7, on 4)                            4.322  6.764  3.141  3.214  5.543  mean 4.60  (07:24)
+L8  (two taps), BC7 on                     3.962  6.356  3.186  3.112  5.129  mean 4.35  (07:25)
+L8  BC7 off                                4.164  6.362  3.330  3.129  5.131  mean 4.42  (07:31)
+L9  (the two-stage fade), BC7 off          4.008  5.961  3.064  2.901  4.465  mean 4.08  (07:33)
+L10 (UDN-like axes), BC7 off               3.416  4.874  2.552  2.418  3.681  mean 3.39  (07:39)
+L11 (the second-set threshold), BC7 off    3.398  5.250  2.617  2.362  3.663  mean 3.46  (07:41)
+L11 BC7 on                                 3.299  4.837  2.617  2.329  3.658  mean 3.35  (07:48)
+
+The 13 baseline poses, L11 BC7 off (07:52-08:10): material_map (today's share) / M2 over the off frame / M2 over today
+alpine-300m-midday    1.950  3.751  1.801
+alpine-300m-sunset    1.999  3.658  1.659
+alpine-30m-midday     2.933  5.979  3.024
+hills-300m-midday     1.402  3.173  1.782
+hills-300m-sunset     1.524  3.139  1.581
+hills-30m-midday      1.315  3.584  2.310
+piedmont-300m-midday  1.437  2.836  1.399
+piedmont-300m-sunset  1.448  2.719  1.278
+piedmont-30m-midday   1.686  3.457  1.775
+coast-300m-midday     1.392  2.728  1.382
+coast-300m-sunset     1.246  2.523  1.289
+coast-30m-midday      1.248  2.770  1.556
+coast-300m-west       1.997  4.005  1.973
+M2 over the off frame: 2.52 to 5.98 ms (median 3.17) against REND-088's 1.0 ms: fail at every pose.
