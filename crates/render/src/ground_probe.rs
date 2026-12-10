@@ -173,6 +173,24 @@ fn probe_material_shade(@builtin(global_invocation_id) id: vec3<u32>) {
     results[id.x * 2u + 1u] = vec4<f32>(ms.top, f32(ms.dominant));
 }
 
+// spike/sm-spillfree (S-GroundTex-4 E1): the spill-free function's compute entries (SM-O4, SM-O5).
+@compute @workgroup_size(1)
+fn probe_sm_mean(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a, b and c.xyz the driver vector (WDEF-021's order), d.x the rule word; back: the mean appearance, then the top two as (slot bits, weight)
+    let p = w_probes[id.x];
+    let m = sm_mean(p.a, p.b, vec4<f32>(p.c.xyz, 0.0), u32(p.d.x));
+    results[id.x * 2u] = m.acc;
+    results[id.x * 2u + 1u] = vec4<f32>(bitcast<f32>(m.id0), m.w0, bitcast<f32>(m.id1), m.w1);
+}
+
+@compute @workgroup_size(1)
+fn probe_sm_trap(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: a the encoded trapezoid, b.x the input
+    let p = w_probes[id.x];
+    results[id.x * 2u] = vec4<f32>(sm_trap(p.a, p.b.x), 0.0, 0.0, 0.0);
+    results[id.x * 2u + 1u] = vec4<f32>(0.0);
+}
+
 @compute @workgroup_size(1)
 fn probe_drivers(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = w_probes[id.x];
@@ -204,6 +222,8 @@ struct Extra {
     material: Option<Vec<u8>>,
     /// The node records (`terrain::node_record_bytes`), one per probe record for the probes that read their node; one zero record when absent.
     nodes: Option<Vec<u8>>,
+    /// SPIKE-161 (b): the module's `sm_mean` generated from this packed table.
+    gen_table: Option<Vec<u8>>,
 }
 
 /// [`run`] with the product module built for tiles of `cells` cells and the extras.
@@ -237,7 +257,10 @@ fn run_with(
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
-    let source = format!("{}\n{PROBE_SOURCE}", crate::compact_terrain_shader(cells));
+    let mut source = format!("{}\n{PROBE_SOURCE}", crate::compact_terrain_shader(cells));
+    if let Some(t) = &extra.gen_table {
+        source = crate::material::with_generated_sm_mean(&source, t);
+    }
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("ground-probe"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -689,4 +712,57 @@ pub fn probe_material_shade(
             dominant: r[1][3] as u32,
         })
         .collect())
+}
+
+/// What the spill-free `sm_mean` gives for one driver vector (spike/sm-spillfree, S-GroundTex-4 E1): the mean appearance and the top two `(slot, weight)`
+/// (`u32::MAX` for none).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SmMeanOut {
+    pub acc: [f32; 4],
+    pub top: [(u32, f32); 2],
+}
+
+/// Evaluate the shader's `sm_mean` over `table` with the appearances `appearance` for each driver vector and rule (a surface type, `None` for none).
+pub fn probe_sm_mean(
+    ctx: &GpuContext,
+    table: &planet_frame::surface_material::SurfaceMaterialTable,
+    appearance: &[[f32; 4]],
+    cases: &[([f32; 11], Option<usize>)],
+) -> Result<Vec<SmMeanOut>, String> {
+    probe_sm_mean_with(ctx, table, appearance, cases, false)
+}
+
+/// [`probe_sm_mean`] with `sm_mean` generated from the table (SPIKE-161 (b)) when `generated`.
+pub fn probe_sm_mean_with(
+    ctx: &GpuContext,
+    table: &planet_frame::surface_material::SurfaceMaterialTable,
+    appearance: &[[f32; 4]],
+    cases: &[([f32; 11], Option<usize>)],
+    generated: bool,
+) -> Result<Vec<SmMeanOut>, String> {
+    let (bytes, rule_slots) = planet_frame::surface_material::pack_table(table, appearance, true)?;
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for (v, rule) in cases {
+        records.extend(v);
+        records.push(0.0);
+        records.push(planet_frame::surface_material::rule_word(&rule_slots, *rule) as f32);
+        records.resize(records.len() + RECORD - 13, 0.0);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    let gen_table = generated.then(|| bytes.clone());
+    let extra = Extra { material: Some(bytes), gen_table, ..Extra::default() };
+    let out = run_with(ctx, 32, "probe_sm_mean", &globals, &[0u32; 4], &records, cases.len(), &extra);
+    Ok(out.iter().map(|r| SmMeanOut { acc: r[0], top: [(r[1][0].to_bits(), r[1][1]), (r[1][2].to_bits(), r[1][3])] }).collect())
+}
+
+/// Evaluate the shader's `sm_trap` at each `(encoded trapezoid, input)`.
+pub fn probe_sm_trap(ctx: &GpuContext, cases: &[([f32; 4], f32)]) -> Vec<f32> {
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for (t, x) in cases {
+        records.extend(t);
+        records.extend([*x, 0.0, 0.0, 0.0]);
+        records.resize(records.len() + RECORD - 8, 0.0);
+    }
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    run(ctx, "probe_sm_trap", &globals, &[0u32; 4], &records, cases.len()).into_iter().map(|r| r[0][0]).collect()
 }

@@ -20,5 +20,7 @@ mod oracle_material_node;
 mod oracle_morph;
 #[path = "oracle_shader_validation.rs"]
 mod oracle_shader_validation;
+#[path = "oracle_sm.rs"]
+mod oracle_sm;
 #[path = "oracle_water.rs"]
 mod oracle_water;
