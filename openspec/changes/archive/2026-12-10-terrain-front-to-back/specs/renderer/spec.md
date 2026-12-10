@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: REND-089 The plan draws its terrain nodes nearest first
-The plan builder SHALL list a plan's terrain nodes in draw order, nearest first by the distance from the camera to the node's height-bounds volume (the selection's distance, LOD-008), equal distances by TileId ascending. The nodes a frame draws for the cover of STRM-016 SHALL be ordered by the same key from its cached bounds, a tile the bounds lack by the distance to the sphere of its level's radius bound around its origin. The pass SHALL draw this order within each class and block (REND-015). Where no two nodes give a pixel the same depth, the order SHALL change no pixel, only which fragments early depth rejects. The selection's order (LOD-001) and the streaming wants (STRM-017) keep the tile order. Ordering 4,096 nodes SHALL take at most 0.25 ms (median).
+The plan builder SHALL list a plan's terrain nodes nearest first by the distance from the camera to the node's height-bounds volume (the selection's distance, LOD-008), equal distances by TileId ascending. The nodes a frame draws for the cover of STRM-016 SHALL be ordered by the same key from its cached bounds. The pass SHALL draw this order within each class and block (REND-015). Where no two nodes give a pixel the same depth, the order SHALL change no pixel, only which fragments early depth rejects. The selection's order (LOD-001) and the streaming wants (STRM-017) keep the tile order. Ordering 4,096 nodes SHALL take at most 0.25 ms (median).
 
 Verify: B, C
 Status: active
@@ -9,6 +9,7 @@ Source: SPIKE-162 (S-GroundTex-4 E2; decision: promote, owner 2026-12-10), CON-0
 Detail:
 - why: in tile order a face's coarse levels draw before its fine ones (back to front), so the fragment stage ran 1.33 to 2.53 times a covered pixel at the 13 baseline poses; nearest first it runs 1.01 to 1.03 times (SPIKE-162);
 - the key is the plan's own (the selection's distance to the volume), so a cover of a fully resident R is the plan node for node and in the same order (STRM-016);
+- a tile the cover's cached bounds lack is ordered by the distance to the sphere of its level's radius bound around its origin (`cover_order_key`);
 - the order is total and deterministic: equal distances (a camera inside several volumes gives 0) by TileId ascending; a tile is in a plan once;
 - where it runs: the plan builder sorts on the plan worker (STRM-016); a cover or stale frame sorts the nodes it draws on the frame thread (an exact frame keeps its plan's order);
 - equal depths: under the reversed-Z `Greater` test the first fragment at a depth wins, so two nodes giving a pixel the same depth could draw differently in another order; none was found at the 13 baseline poses (WARP, RTX) and the ten scripted views (TEST-230 keeps checking);
