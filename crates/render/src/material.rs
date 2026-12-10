@@ -38,6 +38,8 @@ struct MaterialTable {
 // The function is compiled into the material pipelines only (REND-080): the product pipelines keep this false, so a frame without the plan's part runs no
 // line of it (the backend drops the code behind the constant, and with it the registers it would hold).
 override SURFACE_MATERIAL: bool = false;
+// SPIKE-161 (a): the material views (modes 14 and 15) are compiled into the pipelines of a plan that draws one only; the lit pipelines leave their branch out.
+override MATERIAL_VIEWS: bool = false;
 
 // The break-up's 32-bit integer hash (GEN-222): the CPU's `breakup_hash` on the same cells, bit for bit.
 fn breakup_hash(i: i32, j: i32, plane: u32, salt: u32) -> u32 {
@@ -379,8 +381,9 @@ struct SmDrivers {
     d1: vec4<f32>,
     d2: vec4<f32>,
 };
-fn sm_drivers(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> SmDrivers {
-    let n = normalize(tile_normal(in));
+fn sm_drivers(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> SmDrivers {
+    // SPIKE-161 (a): the entry's own tile normal (REND-080's slope, never the detail's), not a second `tile_normal(in)`.
+    let n = normalize(tn);
     let h = in.height - g.extra.x;
     let liquid = material_liquid(tile_refs[in.node_index].w, in.height);
     return SmDrivers(
@@ -397,27 +400,26 @@ struct MaterialLit {
     mul: vec3<f32>,
     rough: f32,
 };
-fn material_lit(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>, gd: GroundDetail, dm: vec3<f32>, ramp_min: f32) -> MaterialLit {
+fn material_lit(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>, gd: GroundDetail, dm: vec3<f32>, base: vec3<f32>) -> MaterialLit {
     if (!SURFACE_MATERIAL) {
         return MaterialLit(dm, gd.rough);
     }
     if (mtab.flags.x == 0u || g.mode.x > 1u) {
         return MaterialLit(dm, gd.rough);
     }
-    let dv = sm_drivers(in, up, climate, drv, chn);
+    let dv = sm_drivers(in, up, tn, climate, drv, chn);
     let ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(tile_refs[in.node_index].w));
-    let cs = clamp(dot(normalize(gd.normal), up), 0.0, 1.0);
-    let base = max(albedo_of(g.albedo, climate.x, climate.y, cs, in.height - g.extra.x, ramp_min), vec3<f32>(0.01));
+    // SPIKE-161 (a): the climate albedo the entry already formed for the detail's multiplier (`base`), not a second `albedo_of`.
     return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w);
 }
 
 // The two views of the function (REND-080), drawn whether or not the lit plan turns it on: 14 the dominant material's albedo, 15 the two largest weights as
 // red and green (spike/sm-spillfree: the top two in scalars; #1964 drew three).
-fn material_view_colour(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> vec3<f32> {
+fn material_view_colour(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> vec3<f32> {
     if (!SURFACE_MATERIAL) {
         return vec3<f32>(0.0);
     }
-    let dv = sm_drivers(in, up, climate, drv, chn);
+    let dv = sm_drivers(in, up, tn, climate, drv, chn);
     let ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(tile_refs[in.node_index].w));
     if (g.mode.x == 14u) {
         return select(vec3<f32>(0.0), mtab.appearance[min(ms.id0, 63u)].xyz, ms.id0 != 0xffffffffu);
