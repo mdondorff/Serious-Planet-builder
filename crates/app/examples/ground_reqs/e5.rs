@@ -215,7 +215,6 @@ pub fn load_set(dir: &Path, name: &str, period_m: f64, bedded: bool) -> Result<S
     }
     let albedo = mips(w, alb);
     // the import's mean-tilt removal (T0; the loader's, shared with the GPU path)
-    let mut nr = nr;
     if planet_render::e5lib::tilt_on() {
         planet_render::e5lib::remove_mean_tilt(&mut nr);
     }
