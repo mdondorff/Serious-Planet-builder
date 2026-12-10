@@ -10,14 +10,14 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-09)
-S-GroundTex-3 closed 2026-12-09 (`docs/archive/S-GroundTex-3/`; E5 parked, M2 carried). S-GroundTex-4 open (owner, 2026-12-09; O3 + O4 within the 2.0 ms ground share).
+S-GroundTex-3 closed 2026-12-09 (`docs/archive/S-GroundTex-3/`; E5 parked, M2 carried). S-GroundTex-4 open (owner, 2026-12-09; O3 + O4 within the ground share, 2.5 ms after D2, owner 2026-12-10).
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | spill-free material function on `spike/*`, at most 0.6 ms alone | crusader |
-| E2 | depth complexity at the 13 poses, then the draw order or a pre-pass | explorer |
-| E3 | M2's cost ladder, projection once per fragment first | spikes |
-| E4 | E1 and M2 together, after E1 and E3 meet their shares | crusader |
+| E2 | promotion: change/terrain-front-to-back (REND-089, TEST-230) | explorer |
+| E4 | the owner's look stills (`e4-look/`), then D1 | crusader |
+| E1 | D1 (owner): promote into O5; REND-044 2.5 ms, BUDG-002 5.5 / headroom 2.6 after D2 (change/ground-share-2p5) | crusader |
+| E3 | D1 (owner): promote M2 L11 into O5 | spikes |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 returns as the integration gate before ground-textures O5. No erosion, lake or halo polish before then. Its entry list:
