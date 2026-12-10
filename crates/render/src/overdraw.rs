@@ -1,8 +1,9 @@
 //! The depth complexity of the terrain pass (REND-089, TEST-230; from SPIKE-162). A measurement-only
 //! counter view: the lit pass's own draws (the compact vertex stage, the plan's node order with the whole nodes first and the cut nodes after,
-//! the reversed-Z depth test and clear) with a fragment stage that adds 1 into an R16Float target by additive blending. Two counts per pixel:
-//! `shaded` with the pass's depth test and writes (the fragments early depth leaves to the fragment stage), `rasterized` without a depth
-//! attachment (the geometry's depth complexity). Read back after a [`TerrainRenderer::render`] of the same plan, in its own submission, so
+//! the reversed-Z depth test and clear) with a fragment stage that adds 1 into an R16Float target by additive blending. Three counts per pixel:
+//! `shaded` with the pass's depth test and writes (the fragments early depth leaves to the fragment stage), `tied` the fragments at the
+//! pixel's final depth (an `Equal` test against the shaded replay's depth, no writes; two or more is a pixel whose colour depends on the
+//! draw order, REND-089's equal depths), `rasterized` without a depth attachment (the geometry's depth complexity); and the final depth. Read back after a [`TerrainRenderer::render`] of the same plan, in its own submission, so
 //! no timed pass and no pixel of the frame changes.
 use super::{buffer_of, TerrainRenderer, DEPTH_COMPARE, DEPTH_FORMAT};
 use crate::GpuContext;
@@ -25,9 +26,12 @@ fn fs_count(in: VsOut) -> @location(0) vec4<f32> {
 pub struct DepthComplexity {
     pub width: u32,
     pub height: u32,
-    /// Per pixel, row-major: the shaded and the rasterized count.
+    /// Per pixel, row-major: the shaded, the tied and the rasterized count.
     pub shaded: Vec<u16>,
+    pub tied: Vec<u16>,
     pub rasterized: Vec<u16>,
+    /// Per pixel, row-major: the final reversed-Z depth (0 where nothing is drawn).
+    pub depth: Vec<f32>,
 }
 
 /// Mean, p95 and max of a count over the covered pixels.
@@ -54,6 +58,11 @@ impl DepthComplexity {
         CountStats { mean, p95: v[(v.len() - 1) * 95 / 100], max: *v.last().expect("not empty") }
     }
 
+    /// Pixels where two or more fragments reach the final depth: the draw order picks their colour (REND-089's equal depths).
+    pub fn tied_pixels(&self) -> usize {
+        self.tied.iter().filter(|&&c| c >= 2).count()
+    }
+
     pub fn shaded_stats(&self) -> CountStats {
         self.stats(&self.shaded)
     }
@@ -62,13 +71,14 @@ impl DepthComplexity {
         self.stats(&self.rasterized)
     }
 
-    /// One line for a log: the covered share, then shaded and rasterized mean, p95 and max.
+    /// One line for a log: the covered share, the tied pixels, then shaded and rasterized mean, p95 and max.
     pub fn line(&self) -> String {
         let (s, r) = (self.shaded_stats(), self.rasterized_stats());
         let all = (self.width as usize * self.height as usize).max(1);
         format!(
-            "covered {:.1} %; shaded mean {:.3} p95 {} max {}; rasterized mean {:.3} p95 {} max {}",
+            "covered {:.1} %; tied pixels {}; shaded mean {:.3} p95 {} max {}; rasterized mean {:.3} p95 {} max {}",
             100.0 * self.covered() as f64 / all as f64,
+            self.tied_pixels(),
             s.mean,
             s.p95,
             s.max,
@@ -99,7 +109,8 @@ impl TerrainRenderer {
             dst_factor: wgpu::BlendFactor::One,
             operation: wgpu::BlendOperation::Add,
         };
-        let make = |cut: bool, depth: bool| {
+        // The depth state of a replay: none (rasterized), the pass's test and writes (shaded), or equal to the final depth (tied).
+        let make = |cut: bool, depth: Option<(wgpu::CompareFunction, bool)>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("terrain-count"),
                 layout: Some(&layout),
@@ -120,10 +131,10 @@ impl TerrainRenderer {
                     })],
                 }),
                 primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
-                depth_stencil: depth.then(|| wgpu::DepthStencilState {
+                depth_stencil: depth.map(|(compare, write)| wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(DEPTH_COMPARE),
+                    depth_write_enabled: Some(write),
+                    depth_compare: Some(compare),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -151,7 +162,7 @@ impl TerrainRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let depth_view = depth.create_view(&Default::default());
@@ -166,11 +177,18 @@ impl TerrainRenderer {
                 .collect::<Vec<_>>(),
             self.index_count,
         );
-        let (shaded_tex, raster_tex) = (target("terrain-count-shaded"), target("terrain-count-rasterized"));
+        let (shaded_tex, tied_tex, raster_tex) =
+            (target("terrain-count-shaded"), target("terrain-count-tied"), target("terrain-count-rasterized"));
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("terrain-count") });
-        for (tex, with_depth) in [(&shaded_tex, true), (&raster_tex, false)] {
+        // In this order: the shaded replay leaves the final depth, which the tied replay tests for equality (clear 0 first, then load).
+        let replays = [
+            (&shaded_tex, Some((DEPTH_COMPARE, true)), wgpu::LoadOp::Clear(0.0)),
+            (&tied_tex, Some((wgpu::CompareFunction::Equal, false)), wgpu::LoadOp::Load),
+            (&raster_tex, None, wgpu::LoadOp::Clear(0.0)),
+        ];
+        for (tex, depth_state, depth_load) in replays {
             let view = tex.create_view(&Default::default());
-            let (whole, cut) = (make(false, with_depth), make(true, with_depth));
+            let (whole, cut) = (make(false, depth_state), make(true, depth_state));
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("terrain-count"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -179,9 +197,9 @@ impl TerrainRenderer {
                     resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
                 })],
-                depth_stencil_attachment: with_depth.then_some(wgpu::RenderPassDepthStencilAttachment {
+                depth_stencil_attachment: depth_state.map(|_| wgpu::RenderPassDepthStencilAttachment {
                     view: &depth_view,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
+                    depth_ops: Some(wgpu::Operations { load: depth_load, store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
@@ -207,13 +225,28 @@ impl TerrainRenderer {
             }
         }
         ctx.queue.submit([encoder.finish()]);
-        DepthComplexity { width: w, height: h, shaded: read_r16(ctx, &shaded_tex, w, h), rasterized: read_r16(ctx, &raster_tex, w, h) }
+        DepthComplexity {
+            width: w,
+            height: h,
+            shaded: read_r16(ctx, &shaded_tex, w, h),
+            tied: read_r16(ctx, &tied_tex, w, h),
+            rasterized: read_r16(ctx, &raster_tex, w, h),
+            depth: read_texels(ctx, &depth, wgpu::TextureAspect::DepthOnly, w, h).into_iter().map(f32::from_le_bytes).collect(),
+        }
     }
 }
 
 /// The counts of an R16Float target as integers (exact: every count is an integer below 2048).
 fn read_r16(ctx: &GpuContext, texture: &wgpu::Texture, w: u32, h: u32) -> Vec<u16> {
-    let unpadded = w * 2;
+    read_texels::<2>(ctx, texture, wgpu::TextureAspect::All, w, h)
+        .into_iter()
+        .map(|px| crate::lit::f16_bits_to_f32(u16::from_le_bytes(px)).round() as u16)
+        .collect()
+}
+
+/// The texels of one aspect of a texture of `N` bytes a texel, row-major.
+fn read_texels<const N: usize>(ctx: &GpuContext, texture: &wgpu::Texture, aspect: wgpu::TextureAspect, w: u32, h: u32) -> Vec<[u8; N]> {
+    let unpadded = w * N as u32;
     let padded = unpadded.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("terrain-count-readback"),
@@ -223,7 +256,7 @@ fn read_r16(ctx: &GpuContext, texture: &wgpu::Texture, w: u32, h: u32) -> Vec<u1
     });
     let mut encoder = ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("terrain-count-readback") });
     encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect },
         wgpu::TexelCopyBufferInfo {
             buffer: &readback,
             layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(h) },
@@ -237,10 +270,7 @@ fn read_r16(ctx: &GpuContext, texture: &wgpu::Texture, w: u32, h: u32) -> Vec<u1
     let data = slice.get_mapped_range().expect("readback range");
     let mut out = Vec::with_capacity((w * h) as usize);
     for row in data.chunks_exact(padded as usize) {
-        for px in row[..unpadded as usize].as_chunks::<2>().0 {
-            let v = crate::lit::f16_bits_to_f32(u16::from_le_bytes(*px));
-            out.push(v.round() as u16);
-        }
+        out.extend_from_slice(row[..unpadded as usize].as_chunks::<N>().0);
     }
     drop(data);
     readback.unmap();

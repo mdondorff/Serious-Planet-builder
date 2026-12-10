@@ -10,6 +10,7 @@ use planet_frame::pool::compact_format_pool_with;
 use planet_frame::{plan_terrain, scripted_views, LodParams, TerrainPlan, TerrainRequest, TerrainView};
 use planet_generators::compact::{compact_tile_field, CompactTile};
 use planet_generators::height::Reference;
+use planet_render::terrain::DepthComplexity;
 use planet_render::{AdapterPolicy, DrawMode, GpuContext, TerrainRenderer};
 use planet_streaming::budget::FIXED_RESERVE_BYTES;
 use planet_streaming::{PoolConfig, PoolKind, SlotRef};
@@ -120,6 +121,45 @@ fn frames_in_flight_keep_their_own_records() {
     }
 }
 
+/// The failure report of two orders' frames that differ: the differing pixels' count, the first 20 with their tied counts (fragments at
+/// the final depth, two or more: REND-089's equal depths) and final depths in both orders, and the frames and their difference written
+/// to `target/review/gpu_indirect/` (uploaded with CI's review images).
+fn order_report(index: usize, name: &str, a: &[u8], b: &[u8], ca: &DepthComplexity, cb: &DepthComplexity) -> String {
+    let differing: Vec<usize> =
+        a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).enumerate().filter(|(_, (x, y))| x != y).map(|(k, _)| k).collect();
+    let untied = differing.iter().filter(|&&k| ca.tied[k] < 2 || cb.tied[k] < 2).count();
+    let first: Vec<String> = differing
+        .iter()
+        .take(20)
+        .map(|&k| {
+            let (x, y) = (k as u32 % SIZE.0, k as u32 / SIZE.0);
+            format!("({x},{y}) tied {}/{} depth {:e}/{:e}", ca.tied[k], cb.tied[k], ca.depth[k], cb.depth[k])
+        })
+        .collect();
+    let path = save_difference(index, name, a, b);
+    format!(
+        "{} differing pixels, {untied} of them not tied in both orders (tile order/nearest first): {}; {} and {} tied pixels in the frames; {path}",
+        differing.len(),
+        first.join(", "),
+        ca.tied_pixels(),
+        cb.tied_pixels()
+    )
+}
+
+/// Writes the two frames and their difference (differing pixels red) to `target/review/gpu_indirect/`; returns the path.
+fn save_difference(index: usize, name: &str, a: &[u8], b: &[u8]) -> String {
+    use planet_testkit::{diff_image, repo_root, write_png, Image, Tolerance};
+    let dir = repo_root().join("target/review/gpu_indirect");
+    std::fs::create_dir_all(&dir).expect("review dir");
+    let (ia, ib) = (Image::new(SIZE.0, SIZE.1, a.to_vec()), Image::new(SIZE.0, SIZE.1, b.to_vec()));
+    let stem = format!("view{index}-{}", name.replace(' ', "-"));
+    let path = dir.join(format!("{stem}-diff.png"));
+    write_png(&path, &diff_image(&ia, &ib, Tolerance::Exact)).expect("diff png");
+    write_png(&dir.join(format!("{stem}-tile-order.png")), &ia).expect("png");
+    write_png(&dir.join(format!("{stem}-nearest-first.png")), &ib).expect("png");
+    path.display().to_string()
+}
+
 /// `block_slots` slots a block, four blocks.
 fn pool_of(block_slots: u32) -> PoolConfig {
     compact_format_pool_with(
@@ -168,10 +208,17 @@ fn the_nearest_first_order_keeps_one_indirect_run_per_block_and_class() {
             assert_eq!(r.set_draw_mode(&ctx, DrawMode::Indirect), DrawMode::Indirect);
             let (_, tiles_stats) = r.render(&ctx, &tile_order, false).unwrap();
             let tiles_frame = r.read_color(&ctx);
-            let tiles_shaded = r.depth_complexity(&ctx, &tile_order).shaded_stats().mean;
+            let tiles_count = r.depth_complexity(&ctx, &tile_order);
             let (_, nearest_stats) = r.render(&ctx, &p, false).unwrap();
-            assert_eq!(r.read_color(&ctx), tiles_frame, "view {index} {name}: the orders draw different images");
-            let nearest_shaded = r.depth_complexity(&ctx, &p).shaded_stats().mean;
+            let nearest_frame = r.read_color(&ctx);
+            let nearest_count = r.depth_complexity(&ctx, &p);
+            if nearest_frame != tiles_frame {
+                panic!(
+                    "view {index} {name}: the orders draw different images; {}",
+                    order_report(index, name, &tiles_frame.rgba, &nearest_frame.rgba, &tiles_count, &nearest_count)
+                );
+            }
+            let (tiles_shaded, nearest_shaded) = (tiles_count.shaded_stats().mean, nearest_count.shaded_stats().mean);
             assert_eq!(
                 nearest_stats.encoded_draws, tiles_stats.encoded_draws,
                 "view {index} {name}: one run per block and class in both orders"
@@ -180,7 +227,11 @@ fn the_nearest_first_order_keeps_one_indirect_run_per_block_and_class() {
                 nearest_shaded <= tiles_shaded,
                 "view {index} {name}: nearest first shades more ({nearest_shaded:.3}) than the tile order ({tiles_shaded:.3})"
             );
-            line += &format!(" {name}: {} runs, shaded {tiles_shaded:.3} -> {nearest_shaded:.3};", nearest_stats.encoded_draws);
+            line += &format!(
+                " {name}: {} runs, shaded {tiles_shaded:.3} -> {nearest_shaded:.3}, {} tied pixels;",
+                nearest_stats.encoded_draws,
+                nearest_count.tied_pixels()
+            );
         }
         println!("{line}");
     }

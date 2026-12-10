@@ -1,8 +1,9 @@
 //! Tier C, S-GroundTex-4 E2 (spike code on `spike/terrain-overdraw`, never merged): the depth complexity counter of the terrain pass
 //! (`TerrainRenderer::depth_complexity`) against its oracles, set in `spikes/terrain-overdraw/results/results.md` before the code:
-//! O1 at every pixel the shaded count is at most the rasterized one, and at least 1 where the pixel is covered;
-//! O2 every node drawn twice in a row doubles the rasterized count exactly and leaves the shaded count exactly as it was (the second copy
-//! fails the reversed-Z `Greater` test at its own depth: the counter applies the pass's depth test);
+//! O1 at every pixel the shaded count is at most the rasterized one, and at least 1 where the pixel is covered; the tied count (the
+//! fragments at the final depth, added after the spike for REND-089's equal depths) likewise;
+//! O2 every node drawn twice in a row doubles the rasterized and the tied count exactly and leaves the shaded count exactly as it was
+//! (the second copy fails the reversed-Z `Greater` test at its own depth: the counter applies the pass's depth test);
 //! O3 the frame's pixels are the same with and without the counter run after it.
 
 use planet_core::cube::TangentWarp;
@@ -73,9 +74,10 @@ fn the_depth_complexity_counter_applies_the_pass_depth_test_and_leaves_the_frame
         // O1
         let covered = once.covered();
         assert!(covered > 0, "view {index}: no terrain in the frame");
-        for (k, (&s, &ras)) in once.shaded.iter().zip(&once.rasterized).enumerate() {
+        for (k, ((&s, &t), &ras)) in once.shaded.iter().zip(&once.tied).zip(&once.rasterized).enumerate() {
             assert!(s <= ras, "view {index}: O1, pixel {k} shaded {s} over rasterized {ras}");
             assert!(ras == 0 || s >= 1, "view {index}: O1, pixel {k} covered ({ras}) but shaded 0");
+            assert!(t <= ras && (ras == 0 || t >= 1), "view {index}: O1, pixel {k} tied {t} outside 1..={ras} (rasterized)");
         }
         // O2: every node twice, consecutively
         let mut twice = plan.clone();
@@ -85,11 +87,12 @@ fn the_depth_complexity_counter_applies_the_pass_depth_test_and_leaves_the_frame
         let doubled = r2.depth_complexity(&ctx, &twice);
         let mut bad = 0usize;
         for k in 0..once.shaded.len() {
-            if doubled.rasterized[k] != 2 * once.rasterized[k] || doubled.shaded[k] != once.shaded[k] {
+            let tied_x2 = doubled.tied[k] == 2 * once.tied[k];
+            if doubled.rasterized[k] != 2 * once.rasterized[k] || doubled.shaded[k] != once.shaded[k] || !tied_x2 {
                 bad += 1;
             }
         }
-        assert_eq!(bad, 0, "view {index}: O2, {bad} pixels where the doubled plan is not rasterized x2 and shaded x1");
+        assert_eq!(bad, 0, "view {index}: O2, {bad} pixels where the doubled plan is not rasterized x2, tied x2 and shaded x1");
         println!("view {index}: {} nodes; {}", plan.nodes.len(), once.line());
         checked += 1;
     }
@@ -117,8 +120,9 @@ fn a_nearest_first_plan_shades_about_one_fragment_a_pixel_and_draws_the_frame_of
         let frame_tiles = r.read_color(&ctx).rgba;
         let (n, t) = (nearest.shaded_stats(), tiles.shaded_stats());
         println!(
-            "view {index}: {} nodes; nearest first shaded {:.3} p95 {}; tile order shaded {:.3} p95 {}",
+            "view {index}: {} nodes; tied pixels {}; nearest first shaded {:.3} p95 {}; tile order shaded {:.3} p95 {}",
             plan.nodes.len(),
+            nearest.tied_pixels(),
             n.mean,
             n.p95,
             t.mean,
