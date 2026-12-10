@@ -5,7 +5,7 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 | Binding | Name | Type | Format (BC adapter) | Fallback (no BC) | Content |
 |---|---|---|---|---|---|
 | 8 | `albedo_height` | `texture_2d_array<f32>` | `Bc7RgbaUnormSrgb` | `Rgba8UnormSrgb` | rgb the albedo (sRGB); a the height, linear (BC7's sRGB leaves alpha linear) |
-| 9 | `normal` | `texture_2d_array<f32>` | `Bc5RgUnorm` | `Rg8Unorm` | the tangent normal's direction x, y in [0, 1] -> [-1, 1]; z = sqrt(max(0, 1 - x^2 - y^2)) |
+| 9 | `normal` | `texture_2d_array<f32>` | `Bc5RgUnorm` | `Rg8Unorm` | the tangent normal's direction, stereographic: p = (x, y) / (1 + z) stored as p / 2 + 1/2; decode p = 2c - 1, n = (2p, 1 - |p|^2) / (1 + |p|^2) |
 | 10 | the material uniform | uniform | - | - | REND-080's table; E1 adds per slot a second vec4 and per set constants (section 4) |
 | 11 | `material_sampler` | sampler | filtering, repeat u and v, trilinear; no anisotropy (E5 measures it) | same | |
 | 12 | `rough_ao` | `texture_2d_array<f32>` | `Bc5RgUnorm` | `Rg8Unorm` | r the roughness; g = AO x L (section 2) |
@@ -14,8 +14,8 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 - Without a pack, one-layer 1 x 1 arrays of the same formats; the function stays off.
 
 ## 2. The normal's length in g (REND-087)
-- BC5 holds the direction's x and y only; the shader rebuilds a unit direction. M2's shading (SPIKE-160 L11) takes the diffuse as tone x |n|, |n| the length of the blended, unnormalised tangent normals: the mips' averaging shortens them, which keeps the mean lit luminance over footprints (REND-087).
-- So each mip texel stores L, the length of the box mean of the unnormalised tangent normals (at mip 0 the source's own length), folded into g: g = AO x L. The shader's tangent vector is (x, y, z) x g; tone x |blend| then is L11's shading with the AO applied.
+- BC5 holds the direction's stereographic projection only (5a); the shader decodes a unit direction. M2's shading (SPIKE-160 L11) takes the diffuse as tone x |n|, |n| the length of the blended, unnormalised tangent normals: the mips' averaging shortens them, which keeps the mean lit luminance over footprints (REND-087).
+- So each mip texel stores L, the length of the box mean of the unnormalised tangent normals (at mip 0 the source's length after T0, at most 1: numerics review F2), folded into g: g = AO x L. The shader's tangent vector is (x, y, z) x g; tone x |blend| then is L11's shading with the AO applied.
 - Without it, SPIKE-160's normalised-shading runs drifted -1 to -11 %; the gate is at most 2 % per set.
 
 ## 3. The pack (BUILD-092)
@@ -42,23 +42,23 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 - Reason: the three decode bounds above were set before data as proxies; the library's sets miss them at the encoder's best profile (intel_tex_2 0.5.0, BC7 alpha slow, BC5). The sprint gate rests on what they proxied: REND-087 per set with the decoded pack, E5-O5 on decoded texels, and the look.
 - The decode bounds become a guard: each set's measured worst level (below) is its reference; a set fails when any figure is more than 10 % worse. Encoder regressions still fail.
 - The synthetic fixtures stay structural (layout, mips, channels, rim); their BC7 figures are the encoder's worst cases (an independent gradient per channel; white noise), recorded as references, not quality targets.
-- The references (worst level per set; BC7 and rough_ao in /255, the normal in degrees; x, y normal encoding; Rasierklinge):
+- The references (worst level per set; BC7 and rough_ao in /255, the normal in degrees; the stereographic normal; Rasierklinge). The p99s in /255 are whole codes and get at least one code (`max(1.1 r, r + 1)`), else 10 % of a small one would pin one CPU's ISPC kernel (numerics review F1):
 
 | Set | Size | BC7 RMS | BC7 p99 | Normal RMS | Normal p99 | rough_ao RMS | rough_ao p99 |
 |---|---|---|---|---|---|---|---|
-| Rock030 | 128 | 2.65 | 7 | 2.91 | 7.44 | 2.07 | 6 |
-| Gravel026 | 128 | 4.84 | 13 | 2.48 | 4.79 | 3.40 | 9 |
-| Snow006 | 128 | 1.20 | 3 | 0.56 | 1.63 | 1.09 | 4 |
-| Grass004 | 128 | 4.18 | 11 | 1.01 | 1.92 | 1.54 | 4 |
-| Ground037 | 128 | 3.18 | 9 | 0.64 | 1.42 | 1.25 | 3 |
-| Rock030 | 1024 | 2.66 | 7 | 4.61 | 16.36 | 2.25 | 8 |
-| Gravel026 | 1024 | 4.84 | 13 | 3.58 | 10.61 | 4.04 | 12 |
-| Snow006 | 1024 | 1.20 | 3 | 1.47 | 3.85 | 1.09 | 4 |
-| Grass004 | 1024 | 6.24 | 17 | 2.81 | 5.82 | 3.90 | 10 |
-| Ground037 | 1024 | 5.09 | 15 | 2.88 | 6.04 | 2.24 | 7 |
-| Grad (fixture) | 64 | 20.37 | 54 | 1.25 | 2.44 | 1.13 | 2 |
-| Check (fixture) | 64 | 1.77 | 5 | 1.25 | 2.44 | 1.16 | 2 |
-| Noise (fixture) | 64 | 29.25 | 99 | 1.25 | 2.44 | 1.15 | 2 |
+| Rock030 | 128 | 2.65 | 7 | 3.01 | 7.40 | 2.07 | 6 |
+| Gravel026 | 128 | 4.84 | 13 | 2.54 | 5.05 | 3.40 | 9 |
+| Snow006 | 128 | 1.20 | 3 | 0.58 | 1.79 | 1.09 | 4 |
+| Grass004 | 128 | 4.18 | 11 | 1.05 | 2.01 | 1.54 | 4 |
+| Ground037 | 128 | 3.18 | 9 | 0.73 | 1.27 | 1.25 | 3 |
+| Rock030 | 1024 | 2.66 | 7 | 3.67 | 9.31 | 2.25 | 8 |
+| Gravel026 | 1024 | 4.84 | 13 | 3.48 | 8.08 | 4.05 | 12 |
+| Snow006 | 1024 | 1.20 | 3 | 1.51 | 3.96 | 1.09 | 4 |
+| Grass004 | 1024 | 6.24 | 17 | 2.87 | 5.94 | 3.90 | 10 |
+| Ground037 | 1024 | 5.09 | 15 | 2.94 | 6.21 | 2.24 | 7 |
+| Grad (fixture) | 64 | 20.37 | 54 | 1.14 | 1.99 | 1.13 | 2 |
+| Check (fixture) | 64 | 1.77 | 5 | 1.14 | 1.99 | 1.16 | 2 |
+| Noise (fixture) | 64 | 29.25 | 99 | 1.14 | 1.99 | 1.15 | 2 |
 
 - The normal encodings measured (lead's option (c)), worst level, normal RMS / p99 in degrees at 1024:
 
@@ -70,4 +70,4 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 | Grass004 | 2.81 / 5.82 | 2.91 / 6.75 | 2.87 / 5.94 |
 | Ground037 | 2.88 / 6.04 | 2.95 / 6.95 | 2.94 / 6.21 |
 
-- No encoding brings every set inside 3 deg / 8 deg: at 1024 the residue is BC5's eight steps per block across mip 0's micro-relief, not the rim. Stereographic halves Rock030's p99; x, y stays until the lead rules on it.
+- No encoding brings every set inside 3 deg / 8 deg: at 1024 the residue is BC5's eight steps per block across mip 0's micro-relief, not the rim. Stereographic halves Rock030's p99; the lead adopted stereographic (2026-12-10) for one division and a dot in the decode; the 3 deg / 8 deg targets stay unmet at 1024 (Rock030, Gravel026) and the 1.1 x guard covers them.

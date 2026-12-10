@@ -15,6 +15,8 @@ pub struct PackSet {
     pub bedded: bool,
     pub mean_roughness: f64,
     pub mean_luminance: f64,
+    /// The mean of g = AO x L over mip 0.
+    pub mean_g: f64,
 }
 
 /// A loaded pack: its sets and the three block files' blocks (after their 32-byte headers).
@@ -42,6 +44,10 @@ impl GroundPack {
         }
         let size = num(top("size")?, "size")? as u32;
         let levels = num(top("levels")?, "levels")? as u32;
+        // numerics review F6: a texture this device can make (BC: a power of two of at least 4; at most the full chain)
+        if !size.is_power_of_two() || size < 4 || levels == 0 || levels > size.trailing_zeros() + 1 {
+            return Err(format!("ground pack: pack.toml's size {size} and levels {levels} are not a power of two of at least 4 with 1 to log2(size) + 1 levels"));
+        }
         let mut sets = Vec::new();
         for s in &doc.sets {
             let get = |k: &str| s.iter().find(|(a, _)| a == k).map(|(_, v)| v.clone()).ok_or(format!("ground pack: a set has no `{k}`"));
@@ -62,6 +68,7 @@ impl GroundPack {
                 bedded,
                 mean_roughness: num(get("mean_roughness")?, "mean_roughness")?,
                 mean_luminance: num(get("mean_luminance")?, "mean_luminance")?,
+                mean_g: num(get("mean_g")?, "mean_g")?,
             });
         }
         if sets.is_empty() {
@@ -239,11 +246,18 @@ pub fn decode_level(blocks: &[u8], format: u32, s: usize) -> Vec<u8> {
 /// The three array views for bind group 0 (REND-090): the pack on BC where the device has it, else decoded; one-layer 1 x 1 arrays
 /// without a pack.
 pub(crate) fn views(device: &wgpu::Device, queue: &wgpu::Queue, pack: Option<&GroundPack>) -> [wgpu::TextureView; 3] {
-    views_with(device, queue, pack, device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC))
+    views_with(device, queue, pack, device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC), false)
 }
 
-/// [`views`] on a chosen path: `bc` true needs `TEXTURE_COMPRESSION_BC` (the probe builds both paths on one device).
-pub(crate) fn views_with(device: &wgpu::Device, queue: &wgpu::Queue, pack: Option<&GroundPack>, bc: bool) -> [wgpu::TextureView; 3] {
+/// [`views`] on a chosen path: `bc` true needs `TEXTURE_COMPRESSION_BC` (the probe builds both paths on one device); `raw` views the albedo array
+/// without its sRGB decode (the probe compares the block decode alone, numerics review F4).
+pub(crate) fn views_with(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pack: Option<&GroundPack>,
+    bc: bool,
+    raw: bool,
+) -> [wgpu::TextureView; 3] {
     let fmts = formats(bc);
     let mut out: Vec<wgpu::TextureView> = Vec::new();
     for (i, fmt) in fmts.iter().enumerate() {
@@ -254,6 +268,8 @@ pub(crate) fn views_with(device: &wgpu::Device, queue: &wgpu::Queue, pack: Optio
         // a 1 x 1 BC texture cannot exist (blocks are 4 x 4): the dummy takes the fallback's format, which the BGL accepts as the same
         // sample type (float, filterable)
         let fmt = if pack.is_none() { formats(false)[i] } else { *fmt };
+        let raw_fmt = fmt.remove_srgb_suffix();
+        let raw = raw && raw_fmt != fmt;
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(["ground-albedo-height", "ground-normal", "ground-rough-ao"][i]),
             size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
@@ -262,7 +278,7 @@ pub(crate) fn views_with(device: &wgpu::Device, queue: &wgpu::Queue, pack: Optio
             dimension: wgpu::TextureDimension::D2,
             format: fmt,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
+            view_formats: if raw { std::slice::from_ref(&raw_fmt) } else { &[] },
         });
         if let Some(p) = pack {
             let format_id = FILES[i].1;
@@ -297,9 +313,11 @@ pub(crate) fn views_with(device: &wgpu::Device, queue: &wgpu::Queue, pack: Optio
                 }
             }
         }
-        out.push(
-            tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
-        );
+        out.push(tex.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            format: raw.then_some(raw_fmt),
+            ..Default::default()
+        }));
     }
     [out.remove(0), out.remove(0), out.remove(0)]
 }
@@ -375,8 +393,8 @@ fn probe_ground_pack(@builtin(global_invocation_id) id: vec3<u32>) {
 pub fn probe_pack(ctx: &crate::GpuContext, pack: &GroundPack) -> PackProbe {
     let device = &ctx.device;
     let bc = device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
-    let fallback = views_with(device, &ctx.queue, Some(pack), false);
-    let primary = if bc { views_with(device, &ctx.queue, Some(pack), true) } else { views_with(device, &ctx.queue, Some(pack), false) };
+    let fallback = views_with(device, &ctx.queue, Some(pack), false, true);
+    let primary = views_with(device, &ctx.queue, Some(pack), bc, true);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("ground-pack-probe"),
         source: wgpu::ShaderSource::Wgsl(PROBE_WGSL.into()),
@@ -508,7 +526,7 @@ mod tests {
         let pu: Vec<(i32, bool)> = pack.sets().iter().map(|s| (s.period_u, s.bedded)).collect();
         assert_eq!(pu, [(90, true), (60, false), (90, false), (45, false), (60, false)]);
         for s in pack.sets() {
-            assert!(s.period_m > 0.0 && (0.0..=1.0).contains(&s.mean_roughness) && (0.0..=1.0).contains(&s.mean_luminance), "{s:?}");
+            assert!(s.period_m > 0.0 && [s.mean_roughness, s.mean_luminance, s.mean_g].iter().all(|v| (0.0..=1.0).contains(v)), "{s:?}");
         }
         assert_eq!(pack.level_blocks(1, 4, 7).len(), 16);
         let tmp = std::env::temp_dir().join(format!("planet-groundpack-{}", std::process::id()));
@@ -524,6 +542,14 @@ mod tests {
         std::fs::write(&f, &b).unwrap();
         let err = GroundPack::load(&tmp).err().expect("a changed byte is refused");
         assert!(err.contains("normal.bc differs from pack.toml"), "{err}");
+        // numerics review F6: a size or level count no texture can have is refused before any GPU call
+        std::fs::write(&f, std::fs::read(dir.join("normal.bc")).unwrap()).unwrap();
+        let toml = std::fs::read_to_string(dir.join("pack.toml")).unwrap();
+        for (from, to) in [("levels = 8", "levels = 9"), ("size = 128", "size = 96")] {
+            std::fs::write(tmp.join("pack.toml"), toml.replacen(from, to, 1)).unwrap();
+            let err = GroundPack::load(&tmp).err().expect("refused");
+            assert!(err.contains("not a power of two of at least 4 with 1 to log2(size) + 1 levels"), "{to}: {err}");
+        }
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

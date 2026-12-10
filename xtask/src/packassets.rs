@@ -30,6 +30,8 @@ pub struct SetLevels {
     pub rough_ao: Vec<Vec<[u8; 2]>>,
     pub mean_roughness: f64,
     pub mean_luminance: f64,
+    /// The mean of g = AO x L over mip 0 (numerics review F3: the sets' normal maps are not unit length, so a set's mean g darkens it as a whole).
+    pub mean_g: f64,
 }
 
 pub fn run(root: &Path, args: &[String]) -> Res {
@@ -127,7 +129,7 @@ pub fn pack(library: &Path, sets: &[String], size: usize, periods: &[SetCfg], ou
     for src in &srcs {
         let cfg = periods.iter().find(|c| c.name == src.name).ok_or(format!("pack-assets: {}: no period in {PERIODS}", src.name))?;
         let lv = process(src, size)?;
-        meta.push((cfg.clone(), lv.mean_roughness, lv.mean_luminance, src.archive_sha256.clone()));
+        meta.push((cfg.clone(), lv.mean_roughness, lv.mean_luminance, lv.mean_g, src.archive_sha256.clone()));
         levels.push(lv);
     }
     let files = encode(&levels, size);
@@ -135,11 +137,11 @@ pub fn pack(library: &Path, sets: &[String], size: usize, periods: &[SetCfg], ou
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| format!("pack-assets: {}: {e}", tmp.display()))?;
     let mut toml = format!("version = 1\nsize = {size}\nlevels = {}\n", levels[0].normal.len());
-    for (cfg, rough, lum, sha) in &meta {
+    for (cfg, rough, lum, mean_g, sha) in &meta {
         let (name, period_u, bedded) = (&cfg.name, cfg.period_u, cfg.bedded);
         let period = f64::from(period_u) / 32.0;
         toml.push_str(&format!(
-            "\n[[set]]\nname = \"{name}\"\nperiod_m = {period}\nperiod_u = {period_u}\nbedded = {bedded}\nmean_roughness = {rough:.6}\nmean_luminance = {lum:.6}\nsource_sha256 = \"{sha}\"\n"
+            "\n[[set]]\nname = \"{name}\"\nperiod_m = {period}\nperiod_u = {period_u}\nbedded = {bedded}\nmean_roughness = {rough:.6}\nmean_luminance = {lum:.6}\nmean_g = {mean_g:.6}\nsource_sha256 = \"{sha}\"\n"
         ));
     }
     for ((fname, _), bytes) in FILES.iter().zip(&files) {
@@ -316,52 +318,21 @@ pub fn flatten_low(n: usize, px: &mut [[f32; 4]]) {
 }
 
 /// The CPU processing of BUILD-092: to `size`, flatten, mean tilt, mips, and the GPU's 8-bit levels per map.
-/// The normal's encoding in BC5's two channels (TEST-231's (c) measurement, lead 2026-12-10): 0 x, y (z rebuilt), 1 hemi-octahedral
-/// turned 45 degrees (the whole square used), 2 stereographic. `PACK_NORMAL_ENC` = xy | oct | stereo while it is measured.
-pub fn normal_enc() -> u8 {
-    match std::env::var("PACK_NORMAL_ENC").as_deref() {
-        Ok("oct") => 1,
-        Ok("stereo") => 2,
-        _ => 0,
-    }
-}
-
-/// A unit direction (z >= 0 after clamping) as the two stored channels in [0, 1].
-pub fn enc_normal(d: [f32; 3], mode: u8) -> [f32; 2] {
+/// The normal's direction in BC5's two channels (REND-090, stereographic; lead 2026-12-10 after TEST-231's measurement, design 5a): the unit
+/// direction (z clamped to at least 0) projected from (0, 0, -1) onto the unit disc, p = (x, y) / (1 + z), stored as p / 2 + 1/2.
+pub fn enc_normal(d: [f32; 3]) -> [f32; 2] {
     let z = d[2].max(0.0);
-    let (x, y) = (d[0], d[1]);
-    match mode {
-        1 => {
-            let s = x.abs() + y.abs() + z;
-            let (px, py) = if s > 1e-9 { (x / s, y / s) } else { (0.0, 0.0) };
-            [(px + py) * 0.5 + 0.5, (px - py) * 0.5 + 0.5]
-        }
-        2 => {
-            let l = (x * x + y * y + z * z).sqrt().max(1e-9);
-            let (x, y, z) = (x / l, y / l, z / l);
-            [x / (1.0 + z) * 0.5 + 0.5, y / (1.0 + z) * 0.5 + 0.5]
-        }
-        _ => [x * 0.5 + 0.5, y * 0.5 + 0.5],
-    }
+    let l = (d[0] * d[0] + d[1] * d[1] + z * z).sqrt().max(1e-9);
+    let (x, y, z) = (d[0] / l, d[1] / l, z / l);
+    [x / (1.0 + z) * 0.5 + 0.5, y / (1.0 + z) * 0.5 + 0.5]
 }
 
-/// The stored channels (each in [0, 1]) back to a unit direction: the inverse of [`enc_normal`].
+/// The stored channels (each in [0, 1]) back to the unit direction: p = 2c - 1, n = (2p, 1 - |p|^2) / (1 + |p|^2), the shader's decode.
 #[cfg(test)]
-pub fn dec_normal(c: [f64; 2], mode: u8) -> [f64; 3] {
+pub fn dec_normal(c: [f64; 2]) -> [f64; 3] {
     let (u, v) = (c[0] * 2.0 - 1.0, c[1] * 2.0 - 1.0);
-    let n = match mode {
-        1 => {
-            let (px, py) = ((u + v) * 0.5, (u - v) * 0.5);
-            [px, py, 1.0 - px.abs() - py.abs()]
-        }
-        2 => {
-            let q = u * u + v * v;
-            [2.0 * u / (1.0 + q), 2.0 * v / (1.0 + q), (1.0 - q) / (1.0 + q)]
-        }
-        _ => [u, v, (1.0 - u * u - v * v).max(0.0).sqrt()],
-    };
-    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
-    [n[0] / l, n[1] / l, n[2] / l]
+    let q = u * u + v * v;
+    [2.0 * u / (1.0 + q), 2.0 * v / (1.0 + q), (1.0 - q) / (1.0 + q)]
 }
 
 pub fn process(src: &SetSrc, size: usize) -> Res<SetLevels> {
@@ -389,12 +360,24 @@ pub fn process(src: &SetSrc, size: usize) -> Res<SetLevels> {
         p[0] -= mx;
         p[1] -= my;
     }
+    // numerics review F2: mip 0's vectors at most unit length, so its stored L and the chain's averaging see the same vectors (no step in g between
+    // mip 0 and mip 1)
+    for p in nrm.iter_mut() {
+        let l = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+        if l > 1.0 {
+            p[0] /= l;
+            p[1] /= l;
+            p[2] /= l;
+        }
+    }
     // roughness, AO and height in one level: r, ao, height
     let rah: Vec<[f32; 4]> = reduce(src.rough.iter().zip(&src.ao).zip(&src.disp).map(|((r, a), d)| [r[0], a[0], d[0], 0.0]).collect());
     let mean_roughness = rah.iter().map(|p| f64::from(p[0])).sum::<f64>() / rah.len() as f64;
-    let mut out = SetLevels { albedo_height: vec![], normal: vec![], rough_ao: vec![], mean_roughness, mean_luminance };
+    let mean_g =
+        nrm.iter().zip(&rah).map(|(v, q)| f64::from(q[1] * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().min(1.0))).sum::<f64>()
+            / nrm.len() as f64;
+    let mut out = SetLevels { albedo_height: vec![], normal: vec![], rough_ao: vec![], mean_roughness, mean_luminance, mean_g };
     let (mut a, mut nv, mut r, mut n) = (alb, nrm, rah, size);
-    let mode = normal_enc();
     loop {
         out.albedo_height.push(
             a.iter().zip(&r).map(|(p, q)| [linear_to_srgb8(p[0]), linear_to_srgb8(p[1]), linear_to_srgb8(p[2]), unorm8(q[2])]).collect(),
@@ -404,7 +387,7 @@ pub fn process(src: &SetSrc, size: usize) -> Res<SetLevels> {
         for (v, q) in nv.iter().zip(&r) {
             let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             let d = if len > 1e-6 { [v[0] / len, v[1] / len, v[2] / len] } else { [0.0, 0.0, 1.0] };
-            let e = enc_normal(d, mode);
+            let e = enc_normal(d);
             nl.push([unorm8(e[0]), unorm8(e[1])]);
             rl.push([unorm8(q[0]), unorm8(q[1] * len.min(1.0))]);
         }
@@ -599,19 +582,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&lib);
     }
 
+    // spec: REND-090
+    // spec: BUILD-092
+    #[test]
+    fn the_mip_chain_averages_the_vectors_mip_0_stores() {
+        // numerics review F2: a checker of normals longer than 1, (+-0.9, 0, 0.9); mip 0 stores them at unit length, so mip 1's L is the length of
+        // the mean of the unit vectors (0.707), not of the unclamped ones (0.9)
+        let lib = tmp("f2");
+        make_set(&lib, "Grad", 16, 0, "CC0 1.0", None);
+        let mut src = read_set(&lib.join("assets/fixture/Grad"), "Grad").unwrap();
+        let n = src.size;
+        for (i, px) in src.normal.iter_mut().enumerate() {
+            let sx = if (i % n + i / n).is_multiple_of(2) { 0.9 } else { -0.9 };
+            *px = [sx * 0.5 + 0.5, 0.5, 0.9 * 0.5 + 0.5, 1.0];
+        }
+        for px in src.ao.iter_mut() {
+            *px = [1.0, 1.0, 1.0, 1.0];
+        }
+        let lv = process(&src, n).unwrap();
+        let mean_g = |l: usize| lv.rough_ao[l].iter().map(|p| f64::from(p[1])).sum::<f64>() / lv.rough_ao[l].len() as f64 / 255.0;
+        assert!((mean_g(0) - 1.0).abs() < 1.5 / 255.0, "mip 0 g {}", mean_g(0));
+        assert!((mean_g(1) - core::f64::consts::FRAC_1_SQRT_2).abs() < 1.5 / 255.0, "mip 1 g {}", mean_g(1));
+        assert!((lv.mean_g - 1.0).abs() < 1e-3, "mean_g {}", lv.mean_g);
+        let _ = std::fs::remove_dir_all(&lib);
+    }
+
     // spec: TEST-231
     #[test]
-    fn the_three_normal_encodings_round_trip() {
-        for mode in 0..3u8 {
-            for (x, y) in [(0.0f32, 0.0f32), (0.3, -0.2), (-0.6, 0.5), (0.9, 0.1), (0.0, -0.99)] {
-                let z = (1.0 - x * x - y * y).max(0.0).sqrt();
-                let e = enc_normal([x, y, z], mode);
-                assert!(e.iter().all(|c| (0.0..=1.0).contains(c)), "mode {mode}: {e:?}");
-                let d = dec_normal([f64::from(e[0]), f64::from(e[1])], mode);
-                let dot = d[0] * f64::from(x) + d[1] * f64::from(y) + d[2] * f64::from(z);
-                assert!(dot > 1.0 - 1e-6, "mode {mode} ({x}, {y}): {d:?}");
-            }
+    fn the_stereographic_normal_round_trips() {
+        for (x, y) in [(0.0f32, 0.0f32), (0.3, -0.2), (-0.6, 0.5), (0.9, 0.1), (0.0, -0.99), (1.0, 0.0)] {
+            let z = (1.0 - x * x - y * y).max(0.0).sqrt();
+            let e = enc_normal([x, y, z]);
+            assert!(e.iter().all(|c| (0.0..=1.0).contains(c)), "{e:?}");
+            let d = dec_normal([f64::from(e[0]), f64::from(e[1])]);
+            let dot = d[0] * f64::from(x) + d[1] * f64::from(y) + d[2] * f64::from(z);
+            assert!(dot > 1.0 - 1e-6, "({x}, {y}): {d:?}");
         }
+        // straight up is the middle code
+        assert_eq!(enc_normal([0.0, 0.0, 1.0]), [0.5, 0.5]);
     }
 
     // spec: BUILD-092
@@ -683,7 +691,7 @@ mod tests {
     }
 
     fn dir3(p: [u8; 4]) -> [f64; 3] {
-        dec_normal([f64::from(p[0]) / 255.0, f64::from(p[1]) / 255.0], normal_enc())
+        dec_normal([f64::from(p[0]) / 255.0, f64::from(p[1]) / 255.0])
     }
 
     /// Pack `names` from `lib` at `size` into `out` and return, per set, the worst level's (BC7 RMS, BC7 p99, normal RMS deg, normal p99 deg,
@@ -766,23 +774,23 @@ mod tests {
 
     /// TEST-231's references (lead 2026-12-10: the decode bounds set before data were proxies; the measured decode is the reference and a
     /// set fails when any figure is more than 10 % worse): per set and size the worst level's BC7 RMS and p99 (/255), the normal's angle
-    /// RMS and p99 (degrees), rough_ao's RMS and p99 (/255), intel_tex_2 0.5.0 on Rasierklinge, 2026-12-10, the x, y normal encoding.
+    /// RMS and p99 (degrees), rough_ao's RMS and p99 (/255), intel_tex_2 0.5.0 on Rasierklinge, 2026-12-10, the stereographic normal and mip 0 at most unit length (numerics review F2).
     const REFERENCE: [(&str, usize, [f64; 6]); 13] = [
-        ("Rock030", 128, [2.65, 7.0, 2.91, 7.44, 2.07, 6.0]),
-        ("Gravel026", 128, [4.84, 13.0, 2.48, 4.79, 3.40, 9.0]),
-        ("Snow006", 128, [1.20, 3.0, 0.56, 1.63, 1.09, 4.0]),
-        ("Grass004", 128, [4.18, 11.0, 1.01, 1.92, 1.54, 4.0]),
-        ("Ground037", 128, [3.18, 9.0, 0.64, 1.42, 1.25, 3.0]),
-        ("Rock030", 1024, [2.66, 7.0, 4.61, 16.36, 2.25, 8.0]),
-        ("Gravel026", 1024, [4.84, 13.0, 3.58, 10.61, 4.04, 12.0]),
-        ("Snow006", 1024, [1.20, 3.0, 1.47, 3.85, 1.09, 4.0]),
-        ("Grass004", 1024, [6.24, 17.0, 2.81, 5.82, 3.90, 10.0]),
-        ("Ground037", 1024, [5.09, 15.0, 2.88, 6.04, 2.24, 7.0]),
+        ("Rock030", 128, [2.65, 7.0, 3.01, 7.40, 2.07, 6.0]),
+        ("Gravel026", 128, [4.84, 13.0, 2.54, 5.05, 3.40, 9.0]),
+        ("Snow006", 128, [1.20, 3.0, 0.58, 1.79, 1.09, 4.0]),
+        ("Grass004", 128, [4.18, 11.0, 1.05, 2.01, 1.54, 4.0]),
+        ("Ground037", 128, [3.18, 9.0, 0.73, 1.27, 1.25, 3.0]),
+        ("Rock030", 1024, [2.66, 7.0, 3.67, 9.31, 2.25, 8.0]),
+        ("Gravel026", 1024, [4.84, 13.0, 3.48, 8.08, 4.05, 12.0]),
+        ("Snow006", 1024, [1.20, 3.0, 1.51, 3.96, 1.09, 4.0]),
+        ("Grass004", 1024, [6.24, 17.0, 2.87, 5.94, 3.90, 10.0]),
+        ("Ground037", 1024, [5.09, 15.0, 2.94, 6.21, 2.24, 7.0]),
         // the synthetic fixtures at 64: structure (layout, mips, channels, rim); their BC7 figures are the encoder's worst cases (an
         // independent gradient per channel, white noise), recorded, not quality targets
-        ("Grad", 64, [20.37, 54.0, 1.25, 2.44, 1.13, 2.0]),
-        ("Check", 64, [1.77, 5.0, 1.25, 2.44, 1.16, 2.0]),
-        ("Noise", 64, [29.25, 99.0, 1.25, 2.44, 1.15, 2.0]),
+        ("Grad", 64, [20.37, 54.0, 1.14, 1.99, 1.13, 2.0]),
+        ("Check", 64, [1.77, 5.0, 1.14, 1.99, 1.16, 2.0]),
+        ("Noise", 64, [29.25, 99.0, 1.14, 1.99, 1.15, 2.0]),
     ];
 
     /// The figures of `name` at `size` that are more than 10 % worse than the reference;
@@ -792,8 +800,11 @@ mod tests {
             return vec![format!("{name} at {size}: no reference")];
         };
         let what = ["BC7 RMS", "BC7 p99", "normal RMS deg", "normal p99 deg", "rough_ao RMS", "rough_ao p99"];
+        // the p99s in /255 are whole codes: 10 % of a small one is under a code, which would pin one CPU's ISPC kernel (numerics review F1), so they
+        // also get one code
+        let limit = |i: usize| if i == 1 || i == 5 { (r[i] * 1.1).max(r[i] + 1.0) } else { r[i] * 1.1 };
         (0..6)
-            .filter(|&i| w[i] > r[i] * 1.1 + 1e-9)
+            .filter(|&i| w[i] > limit(i) + 1e-9)
             .map(|i| format!("{name} at {size}: {} {:.2} > reference {:.2} x 1.1", what[i], w[i], r[i]))
             .collect()
     }

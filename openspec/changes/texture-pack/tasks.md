@@ -12,7 +12,7 @@ Order: each test first at the cheapest tier, then the code; every test cites its
 - [x] 2.2 The CPU processing: flatten (F), mean tilt (T0), height scale, box mips in linear light, direction and L; tests against hand-made levels
 - [x] 2.3 The encode (intel_tex_2) and the block files with headers; `pack.toml` with sha256; `docs/tools/library/periods.toml`
 - [x] 2.4 The decode tests (bcdec_rs) on the fixtures and the library; the bounds moved to references after the result (design 5a, lead 2026-12-10)
-- [ ] 2.6 The normal encoding: x, y kept unless the lead adopts stereographic (design 5a)
+- [x] 2.6 The normal encoding: stereographic (the lead, 2026-12-10; design 5a); the references re-measured
 - [x] 2.7 `period_u` and `bedded` per set (crusader, 2026-12-10: M2's integer row spacing; rock's level strata)
 - [x] 2.5 The CI pack `tests/assets/ground-pack/` (five sets, size 128), its size and hash tests
 
