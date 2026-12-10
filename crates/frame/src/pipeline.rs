@@ -429,7 +429,14 @@ pub fn draw_plan_states(
             shown.insert(t, TerrainDraw { quadrants, state, ..draw_of(req, t, r) });
         }
     }
+    // The draw order (LOD-ORDER): nearest first by the distance to each tile's volume in the cached bounds (the selection's own key, so a
+    // cover of a fully resident R is the plan node for node), the level's radius bound around the origin for a tile the bounds lack.
     let nodes: Vec<TerrainDraw> = shown.into_values().collect();
+    let keys: Vec<f64> = nodes
+        .iter()
+        .map(|d| bounds.distance(d.tile, req.camera.position).unwrap_or_else(|| crate::terrain::cover_order_key(&req.camera, &req.lod, d)))
+        .collect();
+    let nodes = crate::terrain::order_front_to_back(nodes, &keys);
     let plan = match (kind, base) {
         // The synchronous frame's plan, untouched (and so equal to it bit for bit).
         (DrawKind::Exact, Some((_, p))) if !transient_flags => p.clone(),

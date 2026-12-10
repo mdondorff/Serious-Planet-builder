@@ -278,7 +278,9 @@ fn a_plan_node_that_is_not_resident_is_drawn_by_its_deepest_resident_ancestor() 
     let expect: BTreeMap<TileId, u8> = expect.iter().filter(|(t, _)| !covered(**t, &expect)).map(|(t, m)| (*t, *m)).collect();
     assert_eq!(drawn, expect);
     assert!(d.substituted > 0 && d.kind == DrawKind::Stale);
-    assert!(d.plan.nodes.windows(2).all(|w| w[0].tile < w[1].tile), "ascending tile-id order like every plan");
+    // The draw order (LOD-ORDER): nearest first; these bounds are empty, so every key is the radius bound around the origin.
+    let key = |n: &planet_frame::TerrainDraw| planet_frame::cover_order_key(&far.camera, &far.lod, n);
+    assert!(d.plan.nodes.windows(2).all(|w| key(&w[0]) <= key(&w[1])), "the nodes are drawn nearest first like every plan");
     // The camera of the frame is in the plan: origins and matrix follow `far`, not the plan's camera.
     assert_eq!(d.plan.camera, far.camera);
     for n in &d.plan.nodes {

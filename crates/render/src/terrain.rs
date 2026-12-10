@@ -8,6 +8,11 @@ use crate::water_gpu::{CompactLayouts, WaterGpu};
 use crate::{read_rgba8, ExecError, GpuContext, RgbaFrame};
 use planet_frame::draw::{buffer_of, build_draw_list_placed, DRAW_RECORD_BYTES};
 use planet_frame::{TerrainPlan, TerrainView};
+
+// The depth complexity counter of the terrain pass (LOD-ORDER's oracle; measurement only, never on a product frame).
+#[path = "overdraw.rs"]
+pub mod overdraw;
+pub use overdraw::DepthComplexity;
 use planet_generators::compact::CompactTile;
 use planet_generators::mesh::grid_indices;
 use planet_streaming::{PoolConfig, PoolKind, SlotPools, SlotRef, Tier};

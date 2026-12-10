@@ -24,6 +24,8 @@ mod gpu_indirect;
 mod gpu_lit;
 #[path = "gpu_march.rs"]
 mod gpu_march;
+#[path = "gpu_overdraw.rs"]
+mod gpu_overdraw;
 #[path = "gpu_overlay.rs"]
 mod gpu_overlay;
 #[path = "gpu_pipelined.rs"]
