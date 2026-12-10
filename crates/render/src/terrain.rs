@@ -48,23 +48,14 @@ pub enum MeasureVariant {
     Product,
     /// The ground detail is the neutral value (no weights, no derivative, no specular).
     NoMaterial,
-    /// spike/sm-spillfree (S-GroundTex-4 E1): the `NoMaterial` source with the surface material function on (the material pipelines of a plan that carries
-    /// the part): the function alone, timed against `NoMaterial`.
-    MaterialOnly,
 }
 
 /// The lit terrain shader with `variant` applied: `ground_detail` is replaced by a function returning the neutral detail (the original is
 /// kept under another name, unused). `Product` returns `source` unchanged.
 pub(crate) fn measure_source(source: String, variant: MeasureVariant) -> String {
-    // SPIKE-161's lever ceiling (measurement only): with PLANET_SPIKE_SM_CEIL=1 the function alone takes the responses on channels 2 to 9 as 1.
-    let source = if variant == MeasureVariant::MaterialOnly && std::env::var("PLANET_SPIKE_SM_CEIL").as_deref() == Ok("1") {
-        source.replace("const SM_CEILING: bool = false;", "const SM_CEILING: bool = true;")
-    } else {
-        source
-    };
     match variant {
         MeasureVariant::Product => return source,
-        MeasureVariant::NoMaterial | MeasureVariant::MaterialOnly => {}
+        MeasureVariant::NoMaterial => {}
     }
     let mut out = source;
     out = out.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");
@@ -3198,14 +3189,12 @@ impl TerrainRenderer {
         let atmosphere_frame = plan.lit.as_ref().is_some_and(|l| l.atmosphere.is_some());
         // A plan that carries the surface material part draws through the pipelines with the function compiled in (REND-080), made on the first such frame;
         // a measurement variant never does (its share holds the function).
-        let material_frame = plan.surface_material.is_some()
-            && plan.lit.is_some()
-            && self.lit.is_some()
-            && matches!(self.measure_variant, MeasureVariant::Product | MeasureVariant::MaterialOnly);
+        let material_frame =
+            plan.surface_material.is_some() && plan.lit.is_some() && self.lit.is_some() && self.measure_variant == MeasureVariant::Product;
         if material_frame {
             let views = plan.lit.as_ref().is_some_and(|l| l.view.index() >= 14);
-            // SPIKE-161 (b): with PLANET_SPIKE_SM_GEN=1 the material pipelines take `sm_mean` generated from the plan's table (made again when it changes).
-            let gen = crate::material::sm_gen_on().then(|| plan.surface_material.as_ref().map(|m| m.table.as_slice())).flatten();
+            // The material pipelines take `sm_mean` generated from the plan's table (SPIKE-161 (b); made again when the table's baked words change).
+            let gen = plan.surface_material.as_ref().map(|m| m.table.as_slice());
             let key = gen.map_or(0, crate::material::sm_gen_key);
             let l = self.lit.as_ref().expect("checked");
             if atmosphere_frame && l.atmosphere_material.as_ref().is_none_or(|(v, k, _)| *v != views || *k != key) {

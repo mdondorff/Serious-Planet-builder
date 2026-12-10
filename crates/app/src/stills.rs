@@ -1466,20 +1466,17 @@ pub(crate) fn measure_baseline(
     }
     let mut full: Vec<BaselineRound> = Vec::new();
     let mut without: Vec<BaselineRound> = Vec::new();
-    // spike/sm-spillfree (S-GroundTex-4 E1): with `PLANET_SPIKE_SM=1` each round also times the surface material function alone (`MaterialOnly`), interleaved.
-    let sm = (std::env::var("PLANET_SPIKE_SM").as_deref() == Ok("1")).then_some(V::MaterialOnly);
-    let mut with_sm: Vec<BaselineRound> = Vec::new();
     let mut k = SHADOW_STILL_FRAMES;
     let mut first = true;
     for _ in 0..COST_ROUNDS {
-        for variant in [V::Product, V::NoMaterial].into_iter().chain(sm) {
+        for variant in [V::Product, V::NoMaterial] {
             r.set_measure_variant(ctx, variant)?;
             let warm = if std::mem::take(&mut first) { COST_WARM_FIRST_S } else { COST_WARM_S };
             let round = baseline_frames(ctx, r, m, camera, sun, lit, &mut k, warm)?;
-            match variant {
-                V::Product => full.push(round),
-                V::NoMaterial => without.push(round),
-                _ => with_sm.push(round),
+            if variant == V::Product {
+                full.push(round);
+            } else {
+                without.push(round);
             }
         }
     }
@@ -1510,14 +1507,7 @@ pub(crate) fn measure_baseline(
             _ => None,
         }
     };
-    let mut times: Vec<(&'static str, Option<crate::baselinestats::Stat>)> = NAMES.iter().map(|n| (*n, one(n))).collect();
-    if sm.is_some() {
-        // E1's gate: the function's terrain pass over the compiled-out frame (the function alone).
-        let terrain_sm = series(&with_sm, &pass(P::Terrain));
-        times.push(("terrain_sm", stat(&terrain_sm)));
-        times.push(("sm_over_no_material", share(&terrain_sm, &terrain_without)));
-    }
-    Ok(PoseTimes { pose: pose.to_string(), times })
+    Ok(PoseTimes { pose: pose.to_string(), times: NAMES.iter().map(|n| (*n, one(n))).collect() })
 }
 
 // spec: REND-077

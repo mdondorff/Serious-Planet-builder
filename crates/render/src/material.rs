@@ -29,11 +29,6 @@ fn sm_word(t: &[u8], vec4: usize, lane: usize) -> u32 {
     u32::from_le_bytes([t[at], t[at + 1], t[at + 2], t[at + 3]])
 }
 
-/// Whether the measurement switch asks for the generated `sm_mean` (`PLANET_SPIKE_SM_GEN=1`).
-pub fn sm_gen_on() -> bool {
-    std::env::var("PLANET_SPIKE_SM_GEN").as_deref() == Ok("1")
-}
-
 /// The key of a table's generated code: a hash of the words it bakes in (the header, the entries, the channels and break-up amplitudes, the trapezoids); the
 /// appearances, the rules and the levels stay uniform reads and do not enter it.
 pub fn sm_gen_key(t: &[u8]) -> u64 {
@@ -355,9 +350,6 @@ fn sm_bias(rule: u32, k: u32) -> vec4<f32> {
     return mtab.bias[(rule - 1u) * 3u + k];
 }
 
-// The lever's ceiling (SPIKE-161, measurement only; the MaterialOnly source with PLANET_SPIKE_SM_CEIL=1): every response on a channel other than the slope,
-// the height and the break-up taken as 1, the bound of what any per-node evaluation of the others could save.
-const SM_CEILING: bool = false;
 
 // An entry's scale times its responses at `channel + bias + k (breakup - 0.5)` (GEN-221): `v0..v2` biased, `br` the unbiased break-up.
 fn sm_product(e: u32, v0: vec4<f32>, v1: vec4<f32>, v2: vec4<f32>, br: f32, rule: u32) -> f32 {
@@ -366,9 +358,6 @@ fn sm_product(e: u32, v0: vec4<f32>, v1: vec4<f32>, v2: vec4<f32>, br: f32, rule
     for (var r = entry.y; r < entry.y + entry.z; r = r + 1u) {
         let ck = mtab.ck[r];
         let ch = u32(ck.x);
-        if (SM_CEILING && ch >= 2u && ch <= 9u) {
-            continue;
-        }
         p = p * sm_trap(mtab.trap[r], sm_channel(v0, v1, v2, ch) + ck.y * (br - 0.5));
     }
     return p;
