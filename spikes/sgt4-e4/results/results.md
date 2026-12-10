@@ -11,6 +11,9 @@ Evaluation (visual): the RTX bench sheet (today, L11, E4 at E3's 10 bench poses)
 Falsifier: ground shading over 2.0 ms at a pose falsifies "E4 fits REND-044 there"; a terrain pass over 5.0 ms falsifies "E4 fits BUDG-002 there".
 Code location: `spike/sgt4-e4` 93091617f, the gloss fix on 47f74f2e3 (merges spike/sm-spillfree cceee5aab, spike/e5-methods f1c21f5bc, spike/terrain-overdraw 6176171a3; `spikes/sgt4-e4/run.md` there holds the definition and the commands).
 Status: promoted into O5 (owner with Carbon, 2026-12-10, D1 of S-GroundTex-4; `docs/milestones/S-GroundTex-4/E4-record.md`)
+Finding: E1 feeding M2 at level 11, front to back, costs 2.11 to 3.39 ms of ground shading at the 13 poses (non-alpine 2.11 to 2.44 within D2's 2.5 ms, alpine 2.65 to 3.39 over), M2 about two thirds of it; the owner's look is positive, the gloss fixed on the tag, F9 27989 and 31857 carried to O5.
+Decision: promote (owner, 2026-12-10, D1 of S-GroundTex-4)
+Research-Review: ready (research-review agent, 2026-12-10, 925356dfb)
 
 ## E4's definition (spike/sgt4-e4)
 - `PLANET_SPIKE_E4=1` with `PLANET_SPIKE_E5=m2`: M2's ground detail takes `sm_mean`'s top two (slot, weight), computed from REND-080's drivers (the entry's tile normal, height, liquid depth, climate, drivers, channels, GEN-222's break-up).
@@ -91,6 +94,15 @@ Medians in ms.
 
 ## The gloss fix and the cost table
 - The cost table (`cost.txt`) is 93091617f's. The gloss fix (47f74f2e3) changes only how the roughness value is formed: it reads each top set's last-mip roughness and the slot's appearance roughness, then divides and clamps once per set.
-- That adds up to two one-texel texture reads of the last mip (`e5_nrtop`, since the level-5 constants are off) and two uniform reads per fragment. No new texture reads at full resolution and no change to M2's taps.
+- What the fix adds per fragment, exactly:
+
+  | Kind | Added |
+  |---|---|
+  | texture reads | up to two one-texel reads of the last mip (`e5_nrtop(k).w`, one per top set; the level-5 constants are off) |
+  | uniform reads | two (`mtab.appearance[id].w`) |
+  | ALU | per top set a max, a division, a multiply and a clamp; a weighted mix of the two appearance roughnesses where two slots share a set |
+  | removed | the moisture factor (a clamp, a multiply-add and a multiply) |
+
+- M2's taps are unchanged, and there are no new full-resolution reads.
 - The fix's cost is not measured; the table stands for 93091617f.
 - The redone descents (`look-index.md`, v2) show the fix: the sheen at today's level at every altitude.
