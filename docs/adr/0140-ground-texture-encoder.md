@@ -9,11 +9,11 @@ Status: proposed (spikes lane, 2026-12-10; the lead chose the encoder, 2026-12-1
 - CON-27: third-party code needs recorded provenance and compatible licences (`cargo deny`).
 
 ## Decision
-1. **The encoder is `intel_tex_2` 0.5.0** (MIT or Apache-2.0; Traverse Research's bindings of Intel's ISPC Texture Compressor; its prebuilt kernels, no ISPC toolchain): BC7 with the alpha profile `slow`, BC5; used by `cargo xtask pack-assets` only, never at runtime.
-2. **The decoder is `bcdec_rs` 0.2.1** (MIT; a pure-Rust port of bcdec): the renderer's fallback for adapters without BC and the tests' decode.
+1. **The encoder is `intel_tex_2`** (MIT or Apache-2.0; Traverse Research's bindings of Intel's ISPC Texture Compressor; its prebuilt kernels, no ISPC toolchain): BC7 and BC5; used by the pack command only, never at runtime.
+2. **The decoder is `bcdec_rs`** (MIT; a pure-Rust port of bcdec): the renderer's fallback for adapters without BC and the tests' decode.
 3. **Packs are pinned by sha256** in their `pack.toml`; every reader refuses a file that differs.
 4. **The committed CI pack is the only pack bytes CI reads**; CI checks decode error against TEST-231's bounds, never the encoder's bytes (the ISPC kernels may differ by CPU target).
-5. **Fallback:** `texture-compressor` 0.2.4 (MIT or Apache-2.0, pure Rust, deterministic) if the prebuilt kernels fail `cargo deny` or a platform.
+5. **Fallback:** `texture-compressor` (MIT or Apache-2.0, pure Rust, deterministic) if the prebuilt kernels fail `cargo deny` or a platform.
 
 ## Consequences
 - A pack re-made on another machine may differ in bytes; it is re-pinned in its `pack.toml` and must pass the same bounds.
@@ -21,5 +21,6 @@ Status: proposed (spikes lane, 2026-12-10; the lead chose the encoder, 2026-12-1
 - The encoder's quality is the reference the bounds of TEST-231 assume; a weaker fallback encoder may need its own run against them.
 
 ## Licences of adopted code or techniques
-- `intel_tex_2` 0.5.0: MIT OR Apache-2.0 (https://github.com/Traverse-Research/intel-tex-rs-2); the ISPC Texture Compressor kernels: MIT (Intel).
-- `bcdec_rs` 0.2.1: MIT (https://github.com/ScanMountGoat/image_dds).
+- `intel_tex_2`: MIT OR Apache-2.0 (https://github.com/Traverse-Research/intel-tex-rs-2), with `ispc_rt`; the ISPC Texture Compressor kernels: MIT (Intel). `cargo deny check licenses` passes (2026-12-10, Windows; challenge-adr F3: Linux CI on the first code push).
+- `bcdec_rs`: MIT (https://github.com/ScanMountGoat/image_dds).
+- Versions: `Cargo.lock`; the encoder's profiles: BUILD-092.

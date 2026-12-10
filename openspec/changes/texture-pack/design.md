@@ -10,7 +10,8 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 | 11 | `material_sampler` | sampler | filtering, repeat u and v, trilinear; no anisotropy (E5 measures it) | same | |
 | 12 | `rough_ao` | `texture_2d_array<f32>` | `Bc5RgUnorm` | `Rg8Unorm` | r the roughness; g = AO x L (section 2) |
 - One layer per set, the same layer order in all three, 1024 x 1024 with the full chain (11 levels); the layer order, each set's period in metres and mean roughness come from the pack manifest.
-- The fallback is chosen at device creation (`TEXTURE_COMPRESSION_BC` absent: lavapipe in CI), decoded from the same pack at load (`bcdec_rs`, ADR 0140); the same bindings and the same shader.
+- The fallback is chosen at device creation (`TEXTURE_COMPRESSION_BC` absent: lavapipe in CI), decoded from the same pack at load (`bcdec_rs`, ADR 0140); the same bindings and the same shader; BC7 texels equal, BC5 within 1/255 (hardware may interpolate BC5 above 8 bits).
+- Without a pack, one-layer 1 x 1 arrays of the same formats; the function stays off.
 
 ## 2. The normal's length in g (REND-087)
 - BC5 holds the direction's x and y only; the shader rebuilds a unit direction. M2's shading (SPIKE-160 L11) takes the diffuse as tone x |n|, |n| the length of the blended, unnormalised tangent normals: the mips' averaging shortens them, which keeps the mean lit luminance over footprints (REND-087).

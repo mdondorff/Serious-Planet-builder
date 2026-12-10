@@ -9,7 +9,7 @@ Source: Lead 2026-12-10 (S-GroundTex-5 E3, order #243; IDs), ADR 0139, ADR 0140,
 Detail:
 - the processing per set, in f32 linear light before the mips: the Color map's luminance divided by its periodic blur (three box passes of radius N/16), the set's mean kept (SPIKE-160 (F)); the NormalGL map's mean x and y subtracted (T0); the height from the Displacement map scaled to [0, 1]; roughness and AmbientOcclusion as read; a source larger than `N` is box-reduced to `N` first;
 - the mips are box means of the level above, in linear light; per texel the normal's direction (the unit of the mean unnormalised normal) and L (its length) are stored as REND-090 says, g = AO x L;
-- the encoder is `intel_tex_2` (ADR 0140): BC7 with the alpha profile `slow`, BC5 for the normal and for rough_ao; packing runs offline only;
+- the encoder is `intel_tex_2` 0.5.0 (ADR 0140): BC7 with the alpha profile `slow`, BC5 for the normal and for rough_ao; packing runs offline only;
 - a block file is a 32-byte header (`b"PBCK"`, version 1, the format id, size, layers, levels, reserved) and then the blocks layer by layer and level by level, a level of fewer than 4 texels padded to one block by its edge texels;
 - `pack.toml` holds `version = 1`, `size`, `levels`, per set in layer order `name`, `period_m` (from `docs/tools/library/periods.toml`), `mean_roughness` (the mean of the roughness map) and `source_sha256` (the set's archive hash), and per block file its sha256 and size; a pack whose file differs from `pack.toml` is refused by every reader, naming the file;
 - `--out DIR` defaults to `library/packs/<name>/` of the data root; the CI pack is `tests/assets/ground-pack/` (the five sets at `--size 128`), committed, under 1 MB, and the only pack bytes CI reads;

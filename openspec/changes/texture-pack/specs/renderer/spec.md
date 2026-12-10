@@ -9,11 +9,12 @@ Source: Lead 2026-12-10 (S-GroundTex-5 E3, order #243; IDs), the layout agreed b
 Detail:
 - L is the length of the box mean of the unnormalised tangent normals of the texel (at mip 0 the source map's own length), so a mip's g carries the shortening that the averaging of the directions gives;
 - the pack's layer order, each set's period in metres and mean roughness reach the shader through the material uniform (E1's change), never from a position;
-- the decoded fallback equals the BC decode texel for texel (`bcdec_rs`, the decoders agree on BC7 and BC5 exactly); the bindings stay at their numbers when the material function is off (the arrays bound, unread).
+- the decoded fallback equals the hardware's BC7 decode texel for texel (BC7's decode is integer-exact) and its BC5 decode within 1/255 (BC4 and BC5 may be interpolated above 8 bits; challenge-adr F1, 2026-12-10);
+- the bindings stay at their numbers when the material function is off (the arrays bound, unread); without a pack (a clone without the library, a missing pack path) they hold one-layer 1 x 1 arrays of the same formats and the function stays off.
 
 #### Scenario: The layout on both paths
 - **WHEN** the CI pack is bound on an adapter with BC and on the fallback path (lavapipe or WARP with the feature off)
-- **THEN** both bind group layouts are the four entries at 8, 9, 11 and 12 with the stated types, the arrays hold the pack's layers and levels, and a compute entry reads equal texels from both (the decode is exact)
+- **THEN** both bind group layouts are the four entries at 8, 9, 11 and 12 with the stated types, the arrays hold the pack's layers and levels, and a compute entry reads equal BC7 texels from both and BC5 texels within 1/255
 
 #### Scenario: The normal length
 - **WHEN** a set's tangent normals are averaged over a mip and stored as direction and g
