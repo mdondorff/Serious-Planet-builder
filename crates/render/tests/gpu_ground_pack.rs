@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use planet_render::groundpack::{probe_pack, GroundPack};
+use planet_render::groundpack::{layout, probe_pack, ArrayLayout, GroundPack};
 use planet_render::{AdapterPolicy, GpuContext};
 
 // spec: REND-090
@@ -26,5 +26,23 @@ fn the_bc_path_reads_what_the_decoded_fallback_reads() {
             "BC5 file {f}: the BC path differs from the decoded fallback by {} (> 1/255)",
             probe.max_diff[f]
         );
+    }
+}
+
+// spec: REND-090
+#[test]
+fn the_arrays_hold_one_layer_per_set_with_the_full_chain_or_one_texel_without_a_pack() {
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/assets/ground-pack");
+    let pack = GroundPack::load(&dir).expect("the CI pack loads");
+    let bc = probe_pack(&ctx, &pack).bc;
+    let with = layout(&ctx, Some(&pack));
+    let fmts: [&str; 3] = if bc { ["Bc7RgbaUnormSrgb", "Bc5RgUnorm", "Bc5RgUnorm"] } else { ["Rgba8UnormSrgb", "Rg8Unorm", "Rg8Unorm"] };
+    for (a, f) in with.iter().zip(fmts) {
+        assert_eq!(*a, ArrayLayout { format: f.into(), size: 128, layers: 5, levels: 8 });
+    }
+    let without = layout(&ctx, None);
+    for (a, f) in without.iter().zip(["Rgba8UnormSrgb", "Rg8Unorm", "Rg8Unorm"]) {
+        assert_eq!(*a, ArrayLayout { format: f.into(), size: 1, layers: 1, levels: 1 }, "no pack: the 1 x 1 arrays");
     }
 }

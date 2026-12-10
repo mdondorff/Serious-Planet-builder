@@ -258,8 +258,20 @@ pub(crate) fn views_with(
     bc: bool,
     raw: bool,
 ) -> [wgpu::TextureView; 3] {
+    let mut v: Vec<wgpu::TextureView> = arrays_with(device, queue, pack, bc, raw).into_iter().map(|(_, view)| view).collect();
+    [v.remove(0), v.remove(0), v.remove(0)]
+}
+
+/// The three arrays and their views (REND-090).
+fn arrays_with(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pack: Option<&GroundPack>,
+    bc: bool,
+    raw: bool,
+) -> Vec<(wgpu::Texture, wgpu::TextureView)> {
     let fmts = formats(bc);
-    let mut out: Vec<wgpu::TextureView> = Vec::new();
+    let mut out: Vec<(wgpu::Texture, wgpu::TextureView)> = Vec::new();
     for (i, fmt) in fmts.iter().enumerate() {
         let (size, layers, levels) = match pack {
             Some(p) => (p.size, p.sets.len() as u32, p.levels),
@@ -313,13 +325,53 @@ pub(crate) fn views_with(
                 }
             }
         }
-        out.push(tex.create_view(&wgpu::TextureViewDescriptor {
+        let view = tex.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             format: raw.then_some(raw_fmt),
             ..Default::default()
-        }));
+        });
+        out.push((tex, view));
     }
-    [out.remove(0), out.remove(0), out.remove(0)]
+    out
+}
+
+/// One bound array as the device made it (REND-090's layout scenario): its format's name, size, layers and levels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArrayLayout {
+    pub format: String,
+    pub size: u32,
+    pub layers: u32,
+    pub levels: u32,
+}
+
+/// The three arrays the terrain binds for `pack` on this device (BC where it has it), as made: albedo_height, normal, rough_ao.
+pub fn layout(ctx: &crate::GpuContext, pack: Option<&GroundPack>) -> Vec<ArrayLayout> {
+    let bc = ctx.device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+    arrays_with(&ctx.device, &ctx.queue, pack, bc, false)
+        .iter()
+        .map(|(t, _)| ArrayLayout {
+            format: format!("{:?}", t.format()),
+            size: t.width(),
+            layers: t.depth_or_array_layers(),
+            levels: t.mip_level_count(),
+        })
+        .collect()
+}
+
+/// The pack layer of each material's set (LOOK-016), by name: none for a material without a set; a set the pack does not hold is refused naming it.
+pub fn resolve_sets(pack: &GroundPack, names: &[Option<&str>]) -> Result<Vec<Option<u32>>, String> {
+    names
+        .iter()
+        .map(|n| match n {
+            None => Ok(None),
+            Some(name) => pack.sets.iter().position(|s| s.name == *name).map(|i| Some(i as u32)).ok_or_else(|| {
+                format!(
+                    "look: the set {name:?} is not in the bound ground pack (its sets: {})",
+                    pack.sets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
+                )
+            }),
+        })
+        .collect()
 }
 
 /// The ground textures as bind group 0 holds them (REND-090): the three array views and the sampler.
@@ -542,6 +594,10 @@ mod tests {
         std::fs::write(&f, &b).unwrap();
         let err = GroundPack::load(&tmp).err().expect("a changed byte is refused");
         assert!(err.contains("normal.bc differs from pack.toml"), "{err}");
+        // LOOK-016: a set name resolves to its layer; one the pack lacks is refused naming it
+        assert_eq!(resolve_sets(&pack, &[Some("Snow006"), None, Some("Rock030")]).unwrap(), [Some(2), None, Some(0)]);
+        let e = resolve_sets(&pack, &[Some("Marble001")]).unwrap_err();
+        assert!(e.contains("\"Marble001\" is not in the bound ground pack"), "{e}");
         // numerics review F6: a size or level count no texture can have is refused before any GPU call
         std::fs::write(&f, std::fs::read(dir.join("normal.bc")).unwrap()).unwrap();
         let toml = std::fs::read_to_string(dir.join("pack.toml")).unwrap();

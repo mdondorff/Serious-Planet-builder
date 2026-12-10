@@ -18,11 +18,13 @@ Order: each test first at the cheapest tier, then the code; every test cites its
 
 ## 3. The format and bind group (REND-090, TEST-231 tier C)
 - [x] 3.1 The pack reader in the renderer (sha256 checked), the BC arrays and the decoded fallback
-- [ ] 3.2 The bind-group entries 8, 9, 11, 12 (bound, unread while the function is off); the WARP test of both paths and the equal-texel compute entry
-- [ ] 3.3 numerics-reviewer on the processing and the shader's z and g
+- [x] 3.2 The bind-group entries 8, 9, 11, 12 (bound, unread while the function is off); the WARP test of both paths and the equal-texel compute entry
+- [x] 3.3 numerics-reviewer on the processing and the shader's z and g
 
 ## 4. The look (LOOK-016)
-- [ ] 4.1 `set`, `f0`, `metallic` keys, schema 12 and the migration; the Earth defaults
+- [x] 4.1 `set`, `f0`, `metallic` keys, schema 12 and the migration; the Earth defaults
+- [x] 4.2 `groundpack::resolve_sets`: a material's set name to its pack layer, a set the pack lacks refused naming it; E1 calls it where it binds the pack and fills the uniform
+- [ ] 4.3 E1: the pack as a `TerrainRenderer` constructor input resolved by the app, CLI and harness, replacing `PLANET_GROUND_PACK` (CON-04; the bindings are unread until then; spec-guardian 2026-12-10)
 
 ## 5. The sprint's gate (with E1)
 - [ ] 5.1 REND-087 at most 2 % per set: the twin reading the decoded 1K pack (`ground_reqs e5-drift`, 1 km, 30,000 points)

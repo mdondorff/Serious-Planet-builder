@@ -17,8 +17,8 @@ Status: proposed (spikes lane, 2026-12-10; the lead chose the encoder, 2026-12-1
 
 ## Consequences
 - A pack re-made on another machine may differ in bytes; it is re-pinned in its `pack.toml` and must pass the same bounds.
-- Two new dependencies: `intel_tex_2` in xtask (with its prebuilt static kernels), `bcdec_rs` in the renderer.
-- The encoder's quality is the reference the bounds of TEST-231 assume; a weaker fallback encoder may need its own run against them.
+- New dependencies: `intel_tex_2` (with its prebuilt static kernels), `png` and `libm` in xtask, which extends ADR 0005's exception for xtask beyond `flate2`; `bcdec_rs` in the renderer.
+- The encoder's measured quality is TEST-231's reference; a fallback encoder needs its own run against it.
 
 ## Licences of adopted code or techniques
 - `intel_tex_2`: MIT OR Apache-2.0 (https://github.com/Traverse-Research/intel-tex-rs-2), with `ispc_rt`; the ISPC Texture Compressor kernels: MIT (Intel). `cargo deny check licenses` passes (2026-12-10, Windows; challenge-adr F3: Linux CI on the first code push).
