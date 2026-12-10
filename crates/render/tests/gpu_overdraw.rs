@@ -79,7 +79,7 @@ fn the_depth_complexity_counter_applies_the_pass_depth_test_and_leaves_the_frame
         }
         // O2: every node twice, consecutively
         let mut twice = plan.clone();
-        twice.nodes = plan.nodes.iter().flat_map(|n| [n.clone(), n.clone()]).collect();
+        twice.nodes = plan.nodes.iter().flat_map(|n| [*n, *n]).collect();
         let mut r2 = renderer(&ctx, &twice);
         r2.render(&ctx, &twice, false).unwrap();
         let doubled = r2.depth_complexity(&ctx, &twice);
