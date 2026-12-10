@@ -1,1 +1,0 @@
-- 2026-12-10 **harness-plugin-skills**: exposed all 18 `.claude/skills/*` in `.agents/skills.json`, added `.agents/skills/sprint-lead/SKILL.md`, ported `look-viewer`, bundled the 5 read-only review subagents under `.agents/plugins/planet-harness/`, and updated `GEMINI.md` with first-turn `xtask-guard.exe` bootstrap and dual-mode `ag2-mode status` branching.
