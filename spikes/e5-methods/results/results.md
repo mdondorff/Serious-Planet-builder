@@ -161,7 +161,45 @@ Gate (E3): M2's share over the function-off frame at most 1.0 ms at the 13 basel
 | 2 | bench bit-identical to 1; E5-O5 passes (`raw/o5-l2.txt`) | 4.81, 8.02, 6.27, 4.54, 8.33; mean 6.39 (04:31) |
 | 3 | bench bit-identical to 1 | 5.81, 8.91, 6.88, 5.34, 9.35; mean 7.26 (04:36): a regression, dropped (the lead, 2026-12-10); levels 4 to 6 restacked on 2 |
 | 4 | bench: the far field moves, at most 11/255 on 43 pixels at a material silhouette; REND-087 identical to T0's at 1 km (`raw/e3-drift-l4.txt`) | on 2: 4.60, 6.85, 3.27, 3.30, 5.35; mean 4.67 (06:01) |
-| 5 | bench within 1/255 of 4 | 4.99, 7.35, 3.45, 3.40, 5.76; mean 4.99 (06:04): a regression of 0.32 (a run-time `switch` on the set for the constants costs more than the last-mip read; the split's mask 32 showed the same) |
-| 6 | bench bit-identical to 5; E5-O5 passes at 6 (`raw/o5-l6.txt`) | on 5: 5.03, 7.32, 3.72, 3.49, 6.22; mean 5.15 (06:10): no gain (one plane is active almost everywhere at these poses, so the skipped loop was already cheap) |
+| 5 | bench within 1/255 of 4 | 4.99, 7.35, 3.45, 3.40, 5.76; mean 4.99 (06:04): a regression of 0.32, dropped (the lead, 2026-12-10) (a run-time `switch` on the set for the constants costs more than the last-mip read; the split's mask 32 showed the same) |
+| 6 | bench bit-identical to 5; E5-O5 passes at 6 (`raw/o5-l6.txt`) | on 5: 5.03, 7.32, 3.72, 3.49, 6.22; mean 5.15 (06:10): no gain (one plane is active almost everywhere at these poses, so the skipped loop was already cheap); dropped |
+| 7 (BC7, on 4) | E5-O5 passes against the twin on the BC7-decoded texels (`raw/o5-l7.txt`); REND-087 misses (rock -2.40 %, the mix -2.35 % at 1 km, `raw/e3-drift-l7.txt`): an artifact of the spike's own mode-6 encoder (four channels on one line change the normals' lengths at middle mips; near frames lose relief); the product form (BC5 normals plus a separate roughness, or a full BC7 encoder) is O5's (the lead, 2026-12-10) | 4.32, 6.76, 3.14, 3.21, 5.54; mean 4.60: texture bandwidth is not the limit |
+| 8 (two warp-uniform taps, continuous weights) | E5-O5 passes (`raw/o5-l8.txt`); REND-082 near 0.009-0.018 (accepted); the aerial peaks are degenerate: the fields are flat (std under 1/255, `raw/e3-repeat-l*.txt`) | BC7 on: 4.35; off: 4.42 |
+| 9 (the two-stage fade: taps -> 1 tap over lod 4-6, -> the far value over 6.5-8; owner, 2026-12-10) | E5-O5 passes (`raw/o5-l9.txt`); bench at most 8/255 from 8 (0.53 % of pixels over 1/255) | BC7 off: 4.01, 5.96, 3.06, 2.90, 4.47; mean 4.08 |
+| 10 (UDN-like axes: projected, not normalised; owner) | E5-O5 passes (`raw/o5-l10.txt`, the twin's UDN for M2 only); bench bit-identical to 9 at these gentle poses | BC7 off: 3.42, 4.87, 2.55, 2.42, 3.68; mean 3.39 |
+| 11 (the smooth second-set threshold, 0.06 -> 0.03; owner) | bench at most 7/255 from 10 (0.24 % over 1/255) | BC7 off: mean 3.46; on: 3.30, 4.84, 2.62, 2.33, 3.66, mean 3.35 |
 - Unannounced runs (a fault, 2026-12-10): after the 04:41 CLOSED the ladder script's bash survived the stop and timed levels 4 and 5 at 04:43-04:48 (means 4.79 and 5.08, close to the window's) and tried level 6 twice inside crusader's window (refused at the gate); not used here.
 - Where the ladder stands: the best is level 4, 4.67 ms mean (3.27 to 6.85 ms per pose) against REND-088's 1.0 ms; the measured savings: the frame once per fragment 1.17, no integer division or indexed arrays 0.77, the distance fade 1.72; the one-call-site loop (+0.87), the constant means (+0.32) and the up-plane fast path (0) did not help.
+
+### The 13 baseline poses (level 11, BC7 off; `raw/e3-cost.txt`)
+| Pose | today's share | M2 over the off frame | M2 over today |
+|---|---|---|---|
+| alpine-300m-midday | 1.95 | 3.75 | 1.80 |
+| alpine-300m-sunset | 2.00 | 3.66 | 1.66 |
+| alpine-30m-midday | 2.93 | 5.98 | 3.02 |
+| hills-300m-midday | 1.40 | 3.17 | 1.78 |
+| hills-300m-sunset | 1.52 | 3.14 | 1.58 |
+| hills-30m-midday | 1.31 | 3.58 | 2.31 |
+| piedmont-300m-midday | 1.44 | 2.84 | 1.40 |
+| piedmont-300m-sunset | 1.45 | 2.72 | 1.28 |
+| piedmont-30m-midday | 1.69 | 3.46 | 1.77 |
+| coast-300m-midday | 1.39 | 2.73 | 1.38 |
+| coast-300m-sunset | 1.25 | 2.52 | 1.29 |
+| coast-30m-midday | 1.25 | 2.77 | 1.56 |
+| coast-300m-west | 2.00 | 4.00 | 1.97 |
+
+- REND-088: M2's share 2.52 to 5.98 ms (median 3.17) against 1.0 ms: fail at every pose. The ladder took the five bench poses from 8.33 to 3.39 ms (-59 %); what paid: the distance fade (-1.72), the frame once per fragment (-1.17), no integer division or indexed arrays (-0.77), the UDN axes (-0.69), the two-stage fade (-0.34), two taps (-0.25 with BC7); what did not: one call site (+0.87), constant means (+0.32), the up-plane fast path (0), BC7 (-0.07), the second-set threshold (0).
+
+### The fresh M2 sheet (E3's end; `images/e3-final-sun30.jpg`, `e3-final-sun10.jpg`, `e3-final-index.md`; full sheets in `lanes/digest/sprints/S-GroundTex-4/e3-final/`)
+- Drawn by `cargo xtask look-compare --scene material-bench --poses spikes/e5-methods/results/poses-e5.toml --size 2560x1440 --adapter hardware --run e3-final`, three variants: today; M2 as E5 left it with F0 and T0 (`PLANET_SPIKE_E5_LADDER=0`); M2 at level 11, BC7 off.
+- My reading, not measured: level 11 reads as E5's M2 at every pose and both suns (the two diff panels against today nearly match); no grid, no swirl, no cell outlines; the far field of the pad and the ramp a touch flatter (the fades); the bumps on the up plane now lit from the sun's side (F0).
+
+### The twin's bars at level 11 (BC7 off; `raw/e3-l11-*.txt`) against SPIKE-160
+| Bar | Level 11 | SPIKE-160 (M2) | Result |
+|---|---|---|---|
+| REND-081 stretch | flat 1.00, worst plane 1.56, weighted mean 1.45 at every place | the same | pass, no worse |
+| REND-082 repetition near | 0.009-0.018 | 0.009-0.020 | pass (the aerial fields are flat, std 0: the peaks are degenerate) |
+| REND-083 edge | 14.3 m excursion, 11.8 m correlation; 0 islands under 1 m | the same (the break-up unchanged) | no worse |
+| REND-084 crests (24 cases) | share over the flanks in 1; max over 1.2 x the flanks in 5; contrast under 0.85 in 0 | 1, 3, 0 | the max count up by 2 (an extreme-value statistic of a photo texture over 60 lines; noisy) |
+| REND-086 seam | rock 0.8 % at the edge vs 0.8 % inside; grass 2.8 vs 3.5 % | 1.2 vs 0.8; 2.5 vs 3.0 | pass |
+| REND-087 drift, 1 km, 30,000 points | rock +1.94 %, grass +1.01 %, scree +0.63 %, soil +0.63 %, snow +0.03 %; mixed -0.45 % | rock +2.01 %; mixed -0.42 % | pass (rock under 2 % with T0) |
