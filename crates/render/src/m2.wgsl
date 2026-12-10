@@ -922,3 +922,51 @@ fn e5_sample(k: u32, node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3
     return out;
 }
 
+
+// REND-091's composite of one fragment: the function's mean `acc` (albedo xyz, roughness w) and its per-layer sums `l0`, `l1` (SmMean); the
+// two largest sets blended over the third (`sm_set_blend`), each sampled with M2 and its distance fade; the rest the flat share (a ratio of 1,
+// the geometric normal `nrm`, a diffuse factor of 1). The albedo is the mean times the blend of each set's luminance over its mean luminance,
+// the roughness the mean times the blend of its roughness over its mean roughness, the diffuse factor the blend of the normals' lengths
+// (g = AO x L), the shading normal the normalised blend.
+struct GroundSets {
+    albedo: vec3<f32>,
+    rough: f32,
+    normal: vec3<f32>,
+    diffuse: f32,
+};
+fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32, acc: vec4<f32>, l0: vec4<f32>, l1: vec4<f32>) -> GroundSets {
+    let b = sm_set_blend(l0, l1);
+    let w0 = 1.0 - b.wa - b.wb;
+    var ratio = w0;
+    var rr = w0;
+    var nb = w0 * nrm;
+    var diffuse = w0;
+    let lw = vec3<f32>(0.2126, 0.7152, 0.0722);
+    // the frames once per fragment for both sets (the second face's only inside the wider band of the two)
+    let ed = e5_edge(node_index, local, up);
+    let fa = e5_frag(e5_pos_axis(node_index, local, up, ed.a), nrm, up);
+    var fb = fa;
+    if (ed.dist < max(e5_band(b.first), e5_band(b.second))) {
+        fb = e5_frag(e5_pos_axis(node_index, local, up, ed.b), nrm, up);
+    }
+    if (b.wa > 0.0) {
+        let s = e5_sample_f(b.first, ed, fa, fb, nrm, height, foot, true);
+        ratio = ratio + b.wa * dot(s.alb, lw) / mtab.set_aux[b.first].x;
+        rr = rr + b.wa * s.rough / max(mtab.set_aux[b.first].y, 0.02);
+        nb = nb + b.wa * s.n;
+        diffuse = diffuse + b.wa * length(s.n);
+    }
+    if (b.wb > 0.0) {
+        let s = e5_sample_f(b.second, ed, fa, fb, nrm, height, foot, true);
+        ratio = ratio + b.wb * dot(s.alb, lw) / mtab.set_aux[b.second].x;
+        rr = rr + b.wb * s.rough / max(mtab.set_aux[b.second].y, 0.02);
+        nb = nb + b.wb * s.n;
+        diffuse = diffuse + b.wb * length(s.n);
+    }
+    var out: GroundSets;
+    out.albedo = acc.xyz * ratio;
+    out.rough = clamp(acc.w * rr, 0.02, 1.0);
+    out.normal = normalize(nb);
+    out.diffuse = diffuse;
+    return out;
+}

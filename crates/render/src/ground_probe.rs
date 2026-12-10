@@ -845,6 +845,18 @@ fn probe_m2(@builtin(global_invocation_id) id: vec3<u32>) {
     m2_results[id.x * 2u] = vec4<f32>(s.alb, s.rough);
     m2_results[id.x * 2u + 1u] = vec4<f32>(s.n, 0.0);
 }
+
+struct M2CProbe { l0: vec4<f32>, l1: vec4<f32>, acc: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
+@group(0) @binding(15) var<storage, read> m2c_probes: array<M2CProbe>;
+
+@compute @workgroup_size(1)
+fn probe_m2_composite(@builtin(global_invocation_id) id: vec3<u32>) {
+    // the record: the layer sums, the function's mean, b the height and the footprint, c the up, d the surface normal
+    let r = m2c_probes[id.x];
+    let g = ground_sets(id.x, vec3<f32>(0.0), r.d.xyz, r.c.xyz, r.b.x, r.b.y, r.acc, r.l0, r.l1);
+    m2_results[id.x * 2u] = vec4<f32>(g.albedo, g.rough);
+    m2_results[id.x * 2u + 1u] = vec4<f32>(g.normal, g.diffuse);
+}
 "#;
 
 /// One mip level of a test pack in REND-090's uncompressed layout, every layer in order: `albedo` RGBA8 sRGB (a the height), `normal` RG8 (the
@@ -886,8 +898,39 @@ pub struct M2Out {
 
 /// Evaluate M2's `e5_sample` at each case over `pack`, the material uniform `table` (its `set_aux` and `flags.y` = the pack's size, `put_sets`).
 pub fn probe_m2_sample(ctx: &GpuContext, pack: &M2TestPack, table: &[u8], cases: &[M2Case]) -> Vec<M2Out> {
+    let mut words: Vec<u32> = Vec::with_capacity(cases.len() * 16);
+    let node_bytes = crate::terrain::NODE_BYTES as usize;
+    let mut nodes = vec![0u8; cases.len() * node_bytes];
+    for (i, c) in cases.iter().enumerate() {
+        words.extend([c.layer, 0, 0, 0]);
+        words.extend([c.height, c.foot, 0.0, 0.0].map(f32::to_bits));
+        words.extend([c.up[0], c.up[1], c.up[2], 0.0].map(f32::to_bits));
+        words.extend([c.nrm[0], c.nrm[1], c.nrm[2], 0.0].map(f32::to_bits));
+        let lanes = [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.frac[0].to_bits(), c.frac[1].to_bits(), c.frac[2].to_bits()];
+        for (k, w) in lanes.iter().enumerate() {
+            // the anchor lanes: the fourth lane of phase[0..6] (after origin_rel, color and morph: 48 bytes)
+            let at = i * node_bytes + 48 + 16 * k + 12;
+            nodes[at..at + 4].copy_from_slice(&w.to_le_bytes());
+        }
+    }
+    let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
+    run_m2(ctx, pack, table, "probe_m2", &bytes, &nodes, cases.len())
+        .iter()
+        .map(|r| M2Out { alb: [r[0][0], r[0][1], r[0][2]], rough: r[0][3], n: [r[1][0], r[1][1], r[1][2]] })
+        .collect()
+}
+
+fn run_m2(
+    ctx: &GpuContext,
+    pack: &M2TestPack,
+    table: &[u8],
+    entry_point: &str,
+    records: &[u8],
+    nodes: &[u8],
+    n: usize,
+) -> Vec<[[f32; 4]; 2]> {
     use wgpu::util::DeviceExt;
-    assert!(cases.len() <= 65535, "at most 65535 cases a call");
+    assert!(n <= 65535, "at most 65535 cases a call");
     let device = &ctx.device;
     let source = format!("{}\n{}\n{M2_PROBE_SOURCE}", crate::compact_terrain_shader(32), include_str!("m2.wgsl"));
     let module = device
@@ -931,29 +974,13 @@ pub fn probe_m2_sample(ctx: &GpuContext, pack: &M2TestPack, table: &[u8], cases:
         mipmap_filter: wgpu::MipmapFilterMode::Linear,
         ..Default::default()
     });
-    let mut words: Vec<u32> = Vec::with_capacity(cases.len() * 16);
-    let node_bytes = crate::terrain::NODE_BYTES as usize;
-    let mut nodes = vec![0u8; cases.len() * node_bytes];
-    for (i, c) in cases.iter().enumerate() {
-        words.extend([c.layer, 0, 0, 0]);
-        words.extend([c.height, c.foot, 0.0, 0.0].map(f32::to_bits));
-        words.extend([c.up[0], c.up[1], c.up[2], 0.0].map(f32::to_bits));
-        words.extend([c.nrm[0], c.nrm[1], c.nrm[2], 0.0].map(f32::to_bits));
-        let lanes = [c.cell[0] as u32, c.cell[1] as u32, c.cell[2] as u32, c.frac[0].to_bits(), c.frac[1].to_bits(), c.frac[2].to_bits()];
-        for (k, w) in lanes.iter().enumerate() {
-            // the anchor lanes: the fourth lane of phase[0..6] (after origin_rel, color and morph: 48 bytes)
-            let at = i * node_bytes + 48 + 16 * k + 12;
-            nodes[at..at + 4].copy_from_slice(&w.to_le_bytes());
-        }
-    }
-    let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
     let init = |label: &str, contents: &[u8], usage| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
     };
-    let probes = init("m2-probe-records", &bytes, wgpu::BufferUsages::STORAGE);
-    let node_buffer = init("m2-probe-nodes", &nodes, wgpu::BufferUsages::STORAGE);
+    let probes = init("m2-probe-records", records, wgpu::BufferUsages::STORAGE);
+    let node_buffer = init("m2-probe-nodes", nodes, wgpu::BufferUsages::STORAGE);
     let material = init("m2-probe-material", table, wgpu::BufferUsages::UNIFORM);
-    let out_bytes = (cases.len() * 32) as u64;
+    let out_bytes = (n * 32) as u64;
     let results = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("m2-probe-results"),
         size: out_bytes,
@@ -985,6 +1012,7 @@ pub fn probe_m2_sample(ctx: &GpuContext, pack: &M2TestPack, table: &[u8], cases:
             entry(12, tex),
             entry(13, storage(true)),
             entry(14, storage(false)),
+            entry(15, storage(true)),
         ],
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -996,7 +1024,7 @@ pub fn probe_m2_sample(ctx: &GpuContext, pack: &M2TestPack, table: &[u8], cases:
         label: Some("m2-probe"),
         layout: Some(&layout),
         module: &module,
-        entry_point: Some("probe_m2"),
+        entry_point: Some(entry_point),
         compilation_options: Default::default(),
         cache: None,
     });
@@ -1012,6 +1040,7 @@ pub fn probe_m2_sample(ctx: &GpuContext, pack: &M2TestPack, table: &[u8], cases:
             wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&rao) },
             wgpu::BindGroupEntry { binding: 13, resource: probes.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 14, resource: results.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 15, resource: probes.as_entire_binding() },
         ],
     });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("m2-probe") });
@@ -1019,14 +1048,63 @@ pub fn probe_m2_sample(ctx: &GpuContext, pack: &M2TestPack, table: &[u8], cases:
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("m2-probe"), timestamp_writes: None });
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &bind, &[]);
-        pass.dispatch_workgroups(cases.len() as u32, 1, 1);
+        pass.dispatch_workgroups(n as u32, 1, 1);
     }
     ctx.queue.submit([encoder.finish()]);
     let data = read_buffer_bytes(ctx, &results, out_bytes);
     let f = |c: &[u8; 32], i: usize| f32::from_le_bytes([c[4 * i], c[4 * i + 1], c[4 * i + 2], c[4 * i + 3]]);
-    data.as_chunks::<32>()
-        .0
+    data.as_chunks::<32>().0.iter().map(|c| [[f(c, 0), f(c, 1), f(c, 2), f(c, 3)], [f(c, 4), f(c, 5), f(c, 6), f(c, 7)]]).collect()
+}
+
+/// One fragment of REND-091's composite (TEST-232): the point and its frame as [`M2Case`] (its layer unused), the per-layer sums and the function's mean.
+#[derive(Clone, Copy, Debug)]
+pub struct M2CompositeCase {
+    pub at: M2Case,
+    pub sums: [f32; 8],
+    pub acc: [f32; 4],
+}
+
+/// What REND-091's composite gives: the albedo, roughness, shading normal and diffuse factor.
+#[derive(Clone, Copy, Debug)]
+pub struct M2CompositeOut {
+    pub albedo: [f32; 3],
+    pub rough: f32,
+    pub normal: [f32; 3],
+    pub diffuse: f32,
+}
+
+/// Evaluate `ground_sets` (REND-091's composite) at each case over `pack` and the material uniform `table`.
+pub fn probe_m2_composite(ctx: &GpuContext, pack: &M2TestPack, table: &[u8], cases: &[M2CompositeCase]) -> Vec<M2CompositeOut> {
+    let node_bytes = crate::terrain::NODE_BYTES as usize;
+    let mut nodes = vec![0u8; cases.len() * node_bytes];
+    let mut words: Vec<f32> = Vec::with_capacity(cases.len() * 24);
+    for (i, c) in cases.iter().enumerate() {
+        words.extend(c.sums);
+        words.extend(c.acc);
+        words.extend([c.at.height, c.at.foot, 0.0, 0.0]);
+        words.extend([c.at.up[0], c.at.up[1], c.at.up[2], 0.0]);
+        words.extend([c.at.nrm[0], c.at.nrm[1], c.at.nrm[2], 0.0]);
+        let lanes = [
+            c.at.cell[0] as u32,
+            c.at.cell[1] as u32,
+            c.at.cell[2] as u32,
+            c.at.frac[0].to_bits(),
+            c.at.frac[1].to_bits(),
+            c.at.frac[2].to_bits(),
+        ];
+        for (k, w) in lanes.iter().enumerate() {
+            let at = i * node_bytes + 48 + 16 * k + 12;
+            nodes[at..at + 4].copy_from_slice(&w.to_le_bytes());
+        }
+    }
+    let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
+    run_m2(ctx, pack, table, "probe_m2_composite", &bytes, &nodes, cases.len())
         .iter()
-        .map(|c| M2Out { alb: [f(c, 0), f(c, 1), f(c, 2)], rough: f(c, 3), n: [f(c, 4), f(c, 5), f(c, 6)] })
+        .map(|r| M2CompositeOut {
+            albedo: [r[0][0], r[0][1], r[0][2]],
+            rough: r[0][3],
+            normal: [r[1][0], r[1][1], r[1][2]],
+            diffuse: r[1][3],
+        })
         .collect()
 }

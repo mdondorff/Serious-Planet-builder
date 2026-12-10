@@ -112,6 +112,8 @@ fn the_uniform_takes_the_slots_layers_and_the_sets_constants_and_refuses_what_it
     assert!(e.contains("slot 0") && e.contains("layer 2"), "{e}");
     let e = put_sets(&mut t, &[], &[c(0.2, 0.5, 50)]).unwrap_err();
     assert!(e.contains("50/32") && e.contains("multiple of 15"), "{e}");
+    let e = put_sets(&mut t, &[], &[c(0.2, 0.01, 60)]).unwrap_err();
+    assert!(e.contains("mean roughness") && e.contains("0.01"), "{e}");
     let e = put_sets(&mut t, &[], &[c(0.005, 0.5, 60)]).unwrap_err();
     assert!(e.contains("set 0") && e.contains("0.005"), "{e}");
     let e = put_sets(&mut t, &[], &[c(0.2, 0.5, 60); 9]).unwrap_err();

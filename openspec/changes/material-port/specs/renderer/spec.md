@@ -19,8 +19,8 @@ Detail:
   | Output | Formula |
   |---|---|
   | albedo | the function's mean albedo (`acc.xyz`) times `w0 + w1 l1 / m1 + w2' l2 / m2`; `l` a set's texel luminance (Rec. 709, linear), `m` its mean luminance from the manifest (at least 0.01; a pack below is refused) |
-  | roughness | the function's mean roughness (`acc.w`) times the same blend of each set's texel roughness over its mean roughness, clamped to 0.02 to 1 |
-  | diffuse factor | `w0 + w1 g1 + w2' g2` |
+  | roughness | the function's mean roughness (`acc.w`) times the same blend of each set's texel roughness over its mean roughness (at least 0.02; a pack below is refused), clamped to 0.02 to 1 |
+  | diffuse factor | `w0 + w1 g1 + w2' g2`, `g` the length of a set's sampled tangent normal (its direction times `rough_ao.g`) |
   | shading normal | the normalised `w0 n_geo + w1 n1 + w2' n2` |
 
   f0 and metallic come from LOOK-016. With the pack bound, REND-080's lit multiplier and today's detail octaves, normal and tone are not applied;

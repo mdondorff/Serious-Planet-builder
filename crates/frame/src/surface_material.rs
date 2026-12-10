@@ -349,10 +349,12 @@ pub struct SetConstants {
 
 /// The lowest mean luminance a set may have: the albedo is the function's mean times the texel's luminance over the set's mean (REND-091).
 pub const MIN_SET_LUMINANCE: f32 = 0.01;
+/// The lowest mean roughness a set may have: the roughness is the function's mean times the texel's over the set's mean (REND-091).
+pub const MIN_SET_ROUGHNESS: f32 = 0.02;
 
 /// Write REND-091's regions into a packed table: per material slot (the table's order) its `(f0, metallic, layer)` (LOOK-016), per layer its
 /// constants. Refused, naming the cause: more layers than the shader sums, a slot naming a layer the pack lacks, a set's mean luminance below
-/// [`MIN_SET_LUMINANCE`], more slots than the uniform holds.
+/// [`MIN_SET_LUMINANCE`] or mean roughness below [`MIN_SET_ROUGHNESS`], a period not a positive multiple of 15/32 m, more slots than the uniform holds.
 pub fn put_sets(table: &mut [u8], slots: &[(f32, f32, usize)], sets: &[SetConstants]) -> Result<(), String> {
     use crate::material_sets::MAX_LAYERS;
     if table.len() != MATERIAL_TABLE_BYTES {
@@ -367,6 +369,9 @@ pub fn put_sets(table: &mut [u8], slots: &[(f32, f32, usize)], sets: &[SetConsta
     for (k, c) in sets.iter().enumerate() {
         if c.mean_luminance.is_nan() || c.mean_luminance < MIN_SET_LUMINANCE {
             return Err(format!("texture set {k} has a mean luminance of {}, below {MIN_SET_LUMINANCE}", c.mean_luminance));
+        }
+        if c.mean_roughness.is_nan() || c.mean_roughness < MIN_SET_ROUGHNESS {
+            return Err(format!("texture set {k} has a mean roughness of {}, below {MIN_SET_ROUGHNESS}", c.mean_roughness));
         }
         if c.period_u <= 0 || c.period_u % 15 != 0 {
             return Err(format!("texture set {k} has a period of {}/32 m, not a positive multiple of 15/32 m", c.period_u));

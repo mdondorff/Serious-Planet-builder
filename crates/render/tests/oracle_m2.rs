@@ -284,3 +284,93 @@ fn the_ported_m2_matches_e5_o5s_twin_on_the_same_texels() {
     }
     assert!(fails.is_empty(), "{} of {judged} judged cases over E5-O5's bounds (first 20 above)", fails.len());
 }
+
+// spec: TEST-232
+#[test]
+fn the_composite_is_the_cpus_from_the_twins_samples_within_the_derived_bound() {
+    use planet_frame::material_sets::set_blend;
+    use planet_render::ground_probe::{probe_m2_composite, M2CompositeCase};
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let (pack, sets, consts) = build();
+    let mut table = vec![0u8; MATERIAL_TABLE_BYTES];
+    put_sets(&mut table, &[], &consts).unwrap();
+    table[20..24].copy_from_slice(&(SIZE as u32).to_le_bytes());
+    let lw = [0.2126, 0.7152, 0.0722];
+    let (mut fails, mut judged, mut worst) = (Vec::new(), 0usize, [0.0f64; 4]);
+    for pass in PASSES.iter().take(3) {
+        let cs = cases(0, 0x0c0_0232, pass);
+        let mut rng = Rng(0x5e75);
+        let gpu_cases: Vec<M2CompositeCase> = cs
+            .iter()
+            .map(|c| {
+                let raw: Vec<f64> = (0..5).map(|_| rng.next()).collect();
+                let t: f64 = raw.iter().sum();
+                let mut sums = [0f32; 8];
+                for (k, v) in raw.iter().enumerate() {
+                    sums[k] = (v / t) as f32;
+                }
+                let acc = [
+                    0.05 + 0.6 * rng.next() as f32,
+                    0.05 + 0.6 * rng.next() as f32,
+                    0.05 + 0.6 * rng.next() as f32,
+                    0.3 + 0.6 * rng.next() as f32,
+                ];
+                M2CompositeCase { at: c.gpu, sums, acc }
+            })
+            .collect();
+        let got = probe_m2_composite(&ctx, &pack, &table, &gpu_cases);
+        for (i, ((c, g), gc)) in cs.iter().zip(&got).zip(&gpu_cases).enumerate() {
+            let b = set_blend(&gc.sums.map(f64::from));
+            let w0 = b.flat;
+            let (mut ratio, mut rr, mut nb, mut diffuse) = (w0, w0, c.nrm.map(|x| x * w0), w0);
+            let (mut ba, mut br, mut bn) = (0.0, 0.0, 0.0);
+            for (layer, w) in [(b.first, b.weight[b.first]), (b.second, b.weight[b.second])] {
+                if w <= 0.0 {
+                    continue;
+                }
+                let set = &sets[layer];
+                let (alb, n, rough) = m2_twin::m2_detail(set, c.p, c.nrm, c.foot, RADIUS);
+                let m = f64::from(consts[layer].mean_luminance);
+                let mr = f64::from(consts[layer].mean_roughness).max(0.02);
+                ratio += w * (lw[0] * alb[0] + lw[1] * alb[1] + lw[2] * alb[2]) / m;
+                rr += w * rough / mr;
+                for j in 0..3 {
+                    nb[j] += w * n[j];
+                }
+                diffuse += w * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                // the derived bound's parts: E5-O5's per-sample bounds, weighted
+                ba += w * ALBEDO_BOUND / m;
+                br += w * ALBEDO_BOUND / mr;
+                bn += w * NORMAL_BOUND * 3f64.sqrt();
+            }
+            let acc = gc.acc.map(f64::from);
+            let len = (nb[0] * nb[0] + nb[1] * nb[1] + nb[2] * nb[2]).sqrt();
+            let want_alb = [acc[0] * ratio, acc[1] * ratio, acc[2] * ratio];
+            let want_rough = (acc[3] * rr).clamp(0.02, 1.0);
+            let want_n = nb.map(|x| x / len);
+            let bound_alb = acc[0].max(acc[1]).max(acc[2]) * ba + 1e-5;
+            let bound_rough = acc[3] * br + 1e-5;
+            let bound_n = 2.0 * bn / len + 1e-5;
+            let bound_d = bn + 1e-5;
+            let ea = (0..3).map(|j| (f64::from(g.albedo[j]) - want_alb[j]).abs()).fold(0.0, f64::max);
+            let er = (f64::from(g.rough) - want_rough).abs();
+            let en = (0..3).map(|j| (f64::from(g.normal[j]) - want_n[j]).abs()).fold(0.0, f64::max);
+            let ed = (f64::from(g.diffuse) - diffuse).abs();
+            for (k, (e, bd)) in [(ea, bound_alb), (er, bound_rough), (en, bound_n), (ed, bound_d)].iter().enumerate() {
+                worst[k] = worst[k].max(e / bd);
+            }
+            if ea > bound_alb || er > bound_rough || en > bound_n || ed > bound_d {
+                fails.push(format!(
+                    "{} case {i}: albedo {ea:.2e}/{bound_alb:.2e} rough {er:.2e}/{bound_rough:.2e} normal {en:.2e}/{bound_n:.2e} diffuse {ed:.2e}/{bound_d:.2e}",
+                    pass.label
+                ));
+            }
+        }
+        judged += cs.len();
+    }
+    println!("composite: the worst error over its bound (albedo, roughness, normal, diffuse) {worst:.3?} over {judged} cases");
+    for f in fails.iter().take(20) {
+        println!("{f}");
+    }
+    assert!(fails.is_empty(), "{} of {judged} composite cases over their derived bounds", fails.len());
+}

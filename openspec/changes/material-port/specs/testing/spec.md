@@ -30,10 +30,12 @@ Detail:
   - judged only at heights within 5 m where a vertical plane is read (E5-O5's recorded f32 limit);
 - tier B, the composite: a fragment's albedo, roughness and diffuse factor against a CPU composite of the twin's samples and the CPU's weights, within a per-case bound derived from the parts and printed:
   - albedo: `|acc| x sum_i w_i (2/255) / m_i + 1e-3 x ratio + |acc| x sum_i |dw_i| (l_i / m_i + 1)`;
-  - roughness and the diffuse factor the same, with their own texel bounds;
+  - roughness and the diffuse factor the same, with their own texel bounds (the roughness E5-O5's 2/255 over the set's mean roughness; the diffuse factor `sum_i w_i 2e-2 sqrt(3)`);
+  - the shading normal per component within `2 x sum_i w_i 2e-2 sqrt(3) / |blend|` (normalising at most doubles an error over the blend's length);
+  - the probe feeds the same `acc` and per-layer sums to both sides, so the terms in `acc`'s and the weights' errors are measured as zero and 1e-6, and 1e-5 is added for f32;
 - tier A: the packing of the material uniform:
   - the second vec4 per slot (LOOK-016) and the per-set constants (mean luminance, mean roughness, period) from the look and the pack's manifest;
-  - refused, naming the cause: a slot naming a layer the pack lacks, more than 8 layers, a mean luminance below 0.01;
+  - refused, naming the cause: a slot naming a layer the pack lacks, more than 8 layers, a mean luminance below 0.01, a mean roughness below 0.02, a period that is not a positive multiple of 15/32 m;
 - tier A: the product pipelines' source holds none of REND-091's symbols (the static check of TEST-226's off path);
 - tier C (software adapter): every golden with the function off unchanged; the material bench with the function on and the CI pack bound draws with no hole;
 - on the reference machine: REND-091's cost at the 10 non-alpine poses on REND-089's order, in the PR;
