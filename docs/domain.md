@@ -172,6 +172,8 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | lowering budget, residual | the per-cell limit on lowering against the start surface `S0`, shared by KS, KV, KC in order; a residual records where a stage needed more than was left (GEN-189) | generators | proposed |
 | stored core | a tile's change as the L record stores it: K7's floored change with the bed's cells restored to their pre-floor values (GEN-214), quantised and decoded again; the surface a reader sees, held by the region writer between its passes (ADR 0136) | generators, cache | accepted |
 | cell set | the tiles one commit bakes: the domain of the lake stage's bed and pockets; it is part of the commit, not of a tile's key (ADR 0136) | generators, cache | accepted |
+| worktree slot | a persistent gitignored git worktree under `.agents/worktrees/` (`slot-a`, `slot-b`, `slot-rd`) that preserves Cargo `target/` across branch switches and is leased to one worker conversation at a time (ADR 0141 proposed, BUILD-091) | xtask | proposed |
+| companion mode, lead mode | the per-clone operating mode stored in harness state under `<git-common-dir>/planet-harness/` (`companion` default on fresh clones; `lead` enables Sprint & Epic Lead authority with Lead, leased worker, and unbound conversation roles; ADR 0141 proposed, BUILD-062) | xtask | proposed |
 
 ## 4. Same word, different things
 | Word | Meanings |
@@ -185,6 +187,7 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | plan | `TerrainPlan` (production); `FramePlan` (M1 debug views) |
 | window | the editor or viewer window; a perf window (section 3) |
 | gate | the no-degradation gate (section 3); a perf readiness gate (ADR 0020) |
+| slot | a GPU tile-pool slot (section 3, `pool`); a BUILD-026 heavy-run lock slot; a BUILD-091 persistent worktree slot (prefer `worktree slot` for the last) |
 
 ## 5. What runs where
 | When | What | Editor-off viewer |
