@@ -266,9 +266,9 @@ pub fn ladder() -> u32 {
     std::env::var("PLANET_SPIKE_E5_LADDER").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0)
 }
 
-/// Whether the sets are BC7 (level 7 and above).
+/// Whether the sets are BC7: level 7 and above, unless `PLANET_SPIKE_E5_BC=0` (the levels 8 to 11 measured with and without it).
 pub fn bc7_on() -> bool {
-    ladder() >= 7
+    ladder() >= 7 && std::env::var("PLANET_SPIKE_E5_BC").as_deref() != Ok("0")
 }
 
 const BC7_W4: [u32; 16] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];

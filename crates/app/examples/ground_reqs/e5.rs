@@ -508,7 +508,19 @@ pub fn plane_stretch(nrm: V3, pl: &[(V3, V3, V3); 5]) -> [f64; 5] {
 }
 
 /// One cell's sample of a set: the planes' albedo (linear RGB), the tangent-space normal turned into world space and the roughness, blended by the plane weights.
-fn cell_sample(set: &Set, nrm: V3, foot: f64, d: V3, height: f64, up: V3, e: V3, n: V3, offs: [f64; 2], rot: u32) -> (V3, V3, f64) {
+fn cell_sample(
+    set: &Set,
+    nrm: V3,
+    foot: f64,
+    d: V3,
+    height: f64,
+    up: V3,
+    e: V3,
+    n: V3,
+    offs: [f64; 2],
+    rot: u32,
+    udn: bool,
+) -> (V3, V3, f64) {
     let pl = planes(up, e, n);
     let w = plane_weights(nrm, &pl);
     let (mut alb, mut wn, mut rough) = ([0.0; 3], [0.0; 3], 0.0);
@@ -533,8 +545,13 @@ fn cell_sample(set: &Set, nrm: V3, foot: f64, d: V3, height: f64, up: V3, e: V3,
         // the texture's axes in the world: the gradients of u and v (F0, 2026-12-09: the axes turned by +r while the uv turned by -r)
         let tx0 = sub(mul(ax, cr), mul(ay, sr));
         let ty0 = add(mul(ax, sr), mul(ay, cr));
-        let tx = unit(sub(tx0, mul(nrm, dot(tx0, nrm))));
-        let ty = unit(sub(sub(ty0, mul(nrm, dot(ty0, nrm))), mul(tx, dot(ty0, tx))));
+        let (tx, ty) = if udn {
+            // E3 level 10 (UDN-like): the axes projected on the tangent plane, neither normalised nor made orthogonal
+            (sub(tx0, mul(nrm, dot(tx0, nrm))), sub(ty0, mul(nrm, dot(ty0, nrm))))
+        } else {
+            let tx = unit(sub(tx0, mul(nrm, dot(tx0, nrm))));
+            (tx, unit(sub(sub(ty0, mul(nrm, dot(ty0, nrm))), mul(tx, dot(ty0, tx)))))
+        };
         let tn = add(add(mul(tx, t[0]), mul(ty, t[1])), mul(nrm, t[2]));
         alb = add(alb, mul(sub([a[0], a[1], a[2]], set.mean_albedo), w[k]));
         wn = add(wn, mul(tn, w[k]));
@@ -575,7 +592,7 @@ fn m1_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
             let (e, n) = cell_frame(up, ax, turn);
             let d = tangent_offset(p, up, x, y, cx, cy, ax, ay, an);
             let offs = [hash01(face.0, i, j, 2), hash01(face.0, i, j, 3)];
-            let (a, nn, r) = cell_sample(set, nrm, foot, d, height, up, e, n, offs, 0);
+            let (a, nn, r) = cell_sample(set, nrm, foot, d, height, up, e, n, offs, 0, false);
             alb = add(alb, mul(a, w));
             wn = add(wn, mul(nn, w));
             rough += r * w;
@@ -646,10 +663,33 @@ fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
         ws = tri.iter().enumerate().map(|(k, t)| if k == m { 0.0 } else { (t.2 - bmin).max(0.0).powi(4) + 1e-12 }).collect();
     }
     let wsum: f64 = ws.iter().sum();
+    // E3 level 9: the two-stage fade over the set's lod (e5.wgsl's rule): the taps -> the strongest over 4 to 6, the strongest -> the far
+    // value over 6.5 to 8
+    let l9 = planet_render::e5lib::ladder() >= 9;
+    let lod = (foot / (l / set.albedo.size as f64)).max(1e-12).log2().clamp(0.0, (set.albedo.levels.len() - 1) as f64);
+    let sm = |a: f64, b: f64, x: f64| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let (ta, tb) = if l9 { (sm(4.0, 6.0, lod), sm(6.5, 8.0, lod)) } else { (0.0, 0.0) };
+    let top = set.nr.levels.last().expect("a mip chain")[0];
+    let far = (set.mean_albedo, mul(nrm, f64::from(top[2])), f64::from(top[3]));
+    if tb >= 1.0 {
+        return far;
+    }
+    let tbest = if ws[0] >= ws[1] && ws[0] >= ws[2] {
+        0
+    } else if ws[1] >= ws[2] {
+        1
+    } else {
+        2
+    };
+    let one = ta >= 1.0;
+    let mut sbest = ([0.0; 3], [0.0; 3], 0.0);
     let (mut alb, mut wn, mut rough, mut w2) = ([0.0; 3], [0.0; 3], 0.0, 0.0);
     for (k, &(dq, dr, _)) in tri.iter().enumerate() {
         let w = ws[k] / wsum;
-        if w <= 0.0 {
+        if w <= 0.0 || (one && k != tbest) {
             continue;
         }
         let (i, j) = (qi as i64 + dq, ri as i64 + dr);
@@ -659,7 +699,11 @@ fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
         let (e, n) = cell_frame(up, ax, turn);
         let d = tangent_offset(p, up, x, y, cx, cy, ax, ay, an);
         let offs = [hash01(face.0, i, j, 13), hash01(face.0, i, j, 14)];
-        let (a, nn, rr) = cell_sample(set, nrm, foot, d, height, up, e, n, offs, rot);
+        // E3 level 10 (UDN-like axes) is M2's only
+        let (a, nn, rr) = cell_sample(set, nrm, foot, d, height, up, e, n, offs, rot, planet_render::e5lib::ladder() >= 10);
+        if k == tbest {
+            sbest = (a.map(|c| c.clamp(0.0, 1.0)), nn, rr);
+        }
         alb = add(alb, mul(sub(a, set.mean_albedo), w));
         wn = add(wn, mul(nn, w));
         rough += rr * w;
@@ -667,5 +711,13 @@ fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
     }
     let gain = 1.0 / w2.sqrt();
     let out = [0, 1, 2].map(|c| (set.mean_albedo[c] + alb[c] * gain).clamp(0.0, 1.0));
-    (out, wn, rough)
+    if !l9 {
+        return (out, wn, rough);
+    }
+    let mix3 = |a: V3, b: V3, t: f64| add(mul(a, 1.0 - t), mul(b, t));
+    let mut r = if one { sbest } else { (mix3(out, sbest.0, ta), mix3(wn, sbest.1, ta), rough * (1.0 - ta) + sbest.2 * ta) };
+    if tb > 0.0 {
+        r = (mix3(r.0, far.0, tb), mix3(r.1, far.1, tb), r.2 * (1.0 - tb) + far.2 * tb);
+    }
+    r
 }

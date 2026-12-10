@@ -502,9 +502,15 @@ fn e5_frag(p: E5Pos, nrm: vec3<f32>, up: vec3<f32>) -> E5Frag {
     for (var k = 0u; k < 4u && verticals; k = k + 1u) {
         // the plane's horizontal axis cross(up, rot(e0, k 45 deg)) = cos n0 - sin e0, projected
         let cs = e5_dir8(k);
-        let tx = normalize(f.pn * cs.x - f.pe * cs.y);
-        f.tvx[k] = tx;
-        f.tvy[k] = normalize(pu - tx * dot(pu, tx));
+        if (E5_LADDER >= 10u) {
+            // level 10 (UDN-like): the plane's axes projected on the tangent plane, neither normalised nor made orthogonal
+            f.tvx[k] = f.pn * cs.x - f.pe * cs.y;
+            f.tvy[k] = pu;
+        } else {
+            let tx = normalize(f.pn * cs.x - f.pe * cs.y);
+            f.tvx[k] = tx;
+            f.tvy[k] = normalize(pu - tx * dot(pu, tx));
+        }
     }
     return f;
 }
@@ -529,9 +535,12 @@ fn e5_cell_f(k: u32, f: E5Frag, nrm: vec3<f32>, dx: f32, dy: f32, height: f32, t
         } else {
             let t = textureSampleLevel(e5_nr, e5_smp, uv, i32(k), lod);
             let tv = t.xyz * 2.0 - vec3<f32>(1.0);
-            let tx = normalize(f.pe * cs.x + f.pn * cs.y);
-            let ty1 = f.pn * cs.x - f.pe * cs.y;
-            let ty = normalize(ty1 - tx * dot(ty1, tx));
+            var tx = f.pe * cs.x + f.pn * cs.y;
+            var ty = f.pn * cs.x - f.pe * cs.y;
+            if (E5_LADDER < 10u) {
+                tx = normalize(tx);
+                ty = normalize(ty - tx * dot(ty, tx));
+            }
             out.n = out.n + (tx * tv.x + ty * tv.y + nrm * tv.z) * f.wup;
             out.rough = out.rough + t.w * f.wup;
         }
@@ -722,6 +731,17 @@ fn e5_m2_f2(k: u32, f: E5Frag, nrm: vec3<f32>, height: f32, foot: f32, mean: vec
         w2 = select(d2 * d2 * d2 * d2 + 1e-12, 0.0, mtap == 2u);
     }
     let wsum = w0 + w1 + w2;
+    // level 9: the two-stage fade over the set's lod (smooth over a warp): the taps -> the strongest tap over 4 to 6, the strongest tap
+    // -> the far value over 6.5 to 8; one tap from 6, none from 8
+    let l9 = E5_LADDER >= 9u;
+    let ta = select(0.0, smoothstep(4.0, 6.0, lod), l9);
+    let tb = select(0.0, smoothstep(6.5, 8.0, lod), l9);
+    if (tb >= 1.0) {
+        return e5_far(k, nrm);
+    }
+    let tbest = select(select(2u, 1u, w1 >= w2), 0u, w0 >= w1 && w0 >= w2);
+    let one = ta >= 1.0;
+    var sbest: E5Sample;
     var out: E5Sample;
     out.alb = vec3<f32>(0.0);
     out.n = vec3<f32>(0.0);
@@ -729,9 +749,9 @@ fn e5_m2_f2(k: u32, f: E5Frag, nrm: vec3<f32>, height: f32, foot: f32, mean: vec
     var wq = 0.0;
     let hm = f32(hu) / 32.0;
     let bedded = e5_bedded(k);
-    let ntaps = select(3u, 2u, l8);
+    let ntaps = select(select(3u, 2u, l8), 1u, one);
     for (var u = 0u; u < ntaps; u = u + 1u) {
-        let t = select(u, (mtap + 1u + u) % 3u, l8);
+        let t = select(select(u, (mtap + 1u + u) % 3u, l8), tbest, one);
         let wt = select(select(w0, w1, t == 1u), w2, t == 2u) / wsum;
         if (wt <= 0.0 && !l8) {
             continue;
@@ -747,12 +767,31 @@ fn e5_m2_f2(k: u32, f: E5Frag, nrm: vec3<f32>, height: f32, foot: f32, mean: vec
         let rot = select(e5_turn8(e5_hash(p.face, i, j, 12u)) * u32(E5_ROT_SCALE), 0u, bedded);
         let offs = vec2<f32>(e5_hash(p.face, i, j, 13u), e5_hash(p.face, i, j, 14u));
         let s = e5_cell_f(k, f, nrm, dx, dy, height, turn, rot, offs, lod, l, mean);
+        if (t == tbest) {
+            sbest = s;
+        }
         out.alb = out.alb + (s.alb - mean) * wt;
         out.n = out.n + s.n * wt;
         out.rough = out.rough + s.rough * wt;
         wq = wq + wt * wt;
     }
     out.alb = clamp(mean + out.alb / sqrt(wq), vec3<f32>(0.0), vec3<f32>(1.0));
+    if (l9) {
+        sbest.alb = clamp(sbest.alb, vec3<f32>(0.0), vec3<f32>(1.0));
+        if (one) {
+            out = sbest;
+        } else if (ta > 0.0) {
+            out.alb = mix(out.alb, sbest.alb, ta);
+            out.n = mix(out.n, sbest.n, ta);
+            out.rough = mix(out.rough, sbest.rough, ta);
+        }
+        if (tb > 0.0) {
+            let fv = e5_far(k, nrm);
+            out.alb = mix(out.alb, fv.alb, tb);
+            out.n = mix(out.n, fv.n, tb);
+            out.rough = mix(out.rough, fv.rough, tb);
+        }
+    }
     return out;
 }
 
@@ -1060,14 +1099,23 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
         alb = e5_colour(k1, a.alb, wc1);
         nn = a.n;
         rough = a.rough;
-        if (two) {
+        var w1 = sk1 / wsum;
+        var two_s = two;
+        if (E5_LADDER >= 11u && two) {
+            // level 11: the second set fades out between a normalised weight of 0.06 and 0.03 and is skipped below (transitions still
+            // blend two materials)
+            let w2n = sk2 / wsum;
+            let fs = smoothstep(0.03, 0.06, w2n);
+            two_s = fs > 0.0;
+            w1 = 1.0 - w2n * fs;
+        }
+        if (two_s) {
             var b: E5Sample;
             if (ladder) {
                 b = e5_sample_f(k2, ed, fa, fb, n, height, foot, true);
             } else {
                 b = e5_sample(k2, node_index, local, n, up, height, foot);
             }
-            let w1 = sk1 / wsum;
             alb = mix(e5_colour(k2, b.alb, wc2), alb, w1);
             nn = mix(b.n, a.n, w1);
             rough = mix(b.rough, a.rough, w1);

@@ -465,7 +465,19 @@ fn drift_patch(points: usize, patch: f64) {
             report(&format!("{mname},rock+grass {tag},{:.1}", th.to_degrees()), &|p, foot| {
                 let b = if bu { breakup(p, foot) } else { 0.0 };
                 let w = weights((cs_half + b).clamp(0.0, 1.0));
-                let (wr, wg) = (w[0] / (w[0] + w[2]).max(1e-12), w[2] / (w[0] + w[2]).max(1e-12));
+                let (mut wr, mut wg) = (w[0] / (w[0] + w[2]).max(1e-12), w[2] / (w[0] + w[2]).max(1e-12));
+                if planet_render::e5lib::ladder() >= 11 {
+                    // E3 level 11: the weaker set fades out between 0.06 and 0.03 (e5.wgsl's rule)
+                    let x = ((wr.min(wg) - 0.03) / 0.03).clamp(0.0, 1.0);
+                    let fs = x * x * (3.0 - 2.0 * x);
+                    if wr < wg {
+                        wr *= fs;
+                        wg = 1.0 - wr;
+                    } else {
+                        wg *= fs;
+                        wr = 1.0 - wg;
+                    }
+                }
                 let s = |k: usize| if mk == 0 { e5::m1_sample(&lib[k], p, n, foot, R) } else { e5::m2_detail(&lib[k], p, n, foot, R) };
                 let (ar, nr, _) = s(ROCK);
                 let (ag, ng, _) = s(GRASS);
