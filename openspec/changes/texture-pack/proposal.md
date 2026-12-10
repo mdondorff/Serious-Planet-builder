@@ -5,7 +5,7 @@ S-GroundTex-5 E3 (order #243): the product needs the library's PBR sets as GPU t
 - **REND-090** the ground textures' format and bind group: bindings 8 (BC7 albedo + height), 9 (BC5 normal), 12 (BC5 roughness + AO x L), 11 (the sampler); one layer per set; the normal-length-in-g rule that keeps REND-087; an uncompressed fallback for adapters without BC.
 - **BUILD-092** `cargo xtask pack-assets`: packs library sets (ADR 0139) offline into a pack with a manifest, flattening, mean-tilt removal and mips on the CPU.
 - **LOOK-016** f0, metallic and the texture set per surface material in the look.
-- **TEST-231** the packer's oracles: decode error bounds, the manifest's refusals, the CI pack.
+- **TEST-231** the packer's oracles: decode references (design 5a, moved after a result), the manifest's refusals, the CI pack.
 - **ADR 0140** (proposed): the encoder `intel_tex_2` and the decoder `bcdec_rs`; packs pinned by sha256; CI checks decode error, not encoder bytes.
 - One committed CI pack under 1 MB (`tests/assets/ground-pack/`).
 

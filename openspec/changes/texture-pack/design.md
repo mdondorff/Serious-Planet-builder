@@ -9,7 +9,7 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 | 10 | the material uniform | uniform | - | - | REND-080's table; E1 adds per slot a second vec4 and per set constants (section 4) |
 | 11 | `material_sampler` | sampler | filtering, repeat u and v, trilinear; no anisotropy (E5 measures it) | same | |
 | 12 | `rough_ao` | `texture_2d_array<f32>` | `Bc5RgUnorm` | `Rg8Unorm` | r the roughness; g = AO x L (section 2) |
-- One layer per set, the same layer order in all three, 1024 x 1024 with the full chain (11 levels); the layer order, each set's period in metres and mean roughness come from the pack manifest.
+- One layer per set, the same layer order in all three, 1024 x 1024 with the full chain (11 levels); the layer order, each set's period (metres and `period_u` in 1/32 m, a multiple of 15), its bedded flag and mean roughness come from the pack manifest.
 - The fallback is chosen at device creation (`TEXTURE_COMPRESSION_BC` absent: lavapipe in CI), decoded from the same pack at load (`bcdec_rs`, ADR 0140); the same bindings and the same shader; BC7 texels equal, BC5 within 1/255 (hardware may interpolate BC5 above 8 bits).
 - Without a pack, one-layer 1 x 1 arrays of the same formats; the function stays off.
 
@@ -19,14 +19,14 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 - Without it, SPIKE-160's normalised-shading runs drifted -1 to -11 %; the gate is at most 2 % per set.
 
 ## 3. The pack (BUILD-092)
-- `cargo xtask pack-assets` reads library sets (ADR 0139) through their manifests (CC0 1.0 only, sha256 checked) and writes a pack: `pack.toml` (version, size, mips, the sets in layer order with name, period, mean roughness, mean luminance (linear, Rec. 709, mip 0 after the flatten), the source manifest's archive sha256) and three files, `albedo_height.bc`, `normal.bc`, `rough_ao.bc` (a 32-byte header: magic, version, format, size, layers, mips; then the blocks layer by layer, level by level), each pinned by sha256 in `pack.toml`.
+- `cargo xtask pack-assets` reads library sets (ADR 0139) through their manifests (CC0 1.0 only, sha256 checked) and writes a pack: `pack.toml` (version, size, mips, the sets in layer order with name, period_m, period_u, bedded, mean roughness, mean luminance (linear, Rec. 709, mip 0 after the flatten), the source manifest's archive sha256) and three files, `albedo_height.bc`, `normal.bc`, `rough_ao.bc` (a 32-byte header: magic, version, format, size, layers, mips; then the blocks layer by layer, level by level), each pinned by sha256 in `pack.toml`.
 - Per set, in f32 linear before the mips: the albedo's low frequencies flattened (SPIKE-160 (F)); the normal map's mean x and y removed (T0); the height from Displacement (16-bit) to [0, 1]; roughness and AO as read. Mips are box means in linear light; L per texel from the unnormalised normals.
 - The encoder: `intel_tex_2` 0.5.0 (ISPC, BC7 alpha profile "slow", BC5); offline only, never at runtime.
 - Packs live in `SeriousPlanetData/library/packs/<name>/` (ADR 0121, 0139); the committed CI pack `tests/assets/ground-pack/` holds the five sets at 128 x 128 (8 levels), under 1 MB, and is the only pack bytes CI reads.
 
 ## 4. What E1 adds in the material uniform (agreed, specified in E1's change)
 - Per material slot a second vec4 beside LOOK-015's (albedo, roughness): (f0, metallic, the set's layer index, flags), from LOOK-016; it replaces the spike's Earth-only slot-to-set map: +1 KB for 64 slots.
-- Per set: the mean roughness, the mean luminance and the period in metres. Both levels come from the function's means and the sets' variation as ratios to their own means: the albedo is the function's mean albedo x the texel's luminance / the set's mean luminance, the roughness the function's mean roughness (REND-080's acc.w) x the texel's roughness / the set's mean roughness; no last-mip read, no set carries a colour of its own (E1, REND-091, `openspec/changes/material-port/`).
+- Per set: the mean roughness, the mean luminance, the period (`period_u`, 1/32 m, crusader 2026-12-10: M2's row spacing 13/15 of it is an integer) and the bedded flag (bit 0 of E1's `set_aux` flags). Both levels come from the function's means and the sets' variation as ratios to their own means: the albedo is the function's mean albedo x the texel's luminance / the set's mean luminance, the roughness the function's mean roughness (REND-080's acc.w) x the texel's roughness / the set's mean roughness; no last-mip read, no set carries a colour of its own (E1, REND-091, `openspec/changes/material-port/`).
 
 ## 5. Oracles and bounds (TEST-231; set before the code)
 | Oracle | Bound |
@@ -37,3 +37,37 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 | the pack's manifest | a changed byte, a missing file, a licence other than CC0, a set twice refused naming it |
 | the CI pack | under 1 MB; binds on WARP and the fallback path (lavapipe) |
 | the sprint's gate | REND-087 at most 2 % per set (the twin reading the decoded pack); E5-O5's bounds (the GPU against the twin on the decoded texels); M2 no slower than L11 (the RTX, a lead window) |
+
+### 5a. Bound moved after a result (lead, 2026-12-10)
+- Reason: the three decode bounds above were set before data as proxies; the library's sets miss them at the encoder's best profile (intel_tex_2 0.5.0, BC7 alpha slow, BC5). The sprint gate rests on what they proxied: REND-087 per set with the decoded pack, E5-O5 on decoded texels, and the look.
+- The decode bounds become a guard: each set's measured worst level (below) is its reference; a set fails when any figure is more than 10 % worse. Encoder regressions still fail.
+- The synthetic fixtures stay structural (layout, mips, channels, rim); their BC7 figures are the encoder's worst cases (an independent gradient per channel; white noise), recorded as references, not quality targets.
+- The references (worst level per set; BC7 and rough_ao in /255, the normal in degrees; x, y normal encoding; Rasierklinge):
+
+| Set | Size | BC7 RMS | BC7 p99 | Normal RMS | Normal p99 | rough_ao RMS | rough_ao p99 |
+|---|---|---|---|---|---|---|---|
+| Rock030 | 128 | 2.65 | 7 | 2.91 | 7.44 | 2.07 | 6 |
+| Gravel026 | 128 | 4.84 | 13 | 2.48 | 4.79 | 3.40 | 9 |
+| Snow006 | 128 | 1.20 | 3 | 0.56 | 1.63 | 1.09 | 4 |
+| Grass004 | 128 | 4.18 | 11 | 1.01 | 1.92 | 1.54 | 4 |
+| Ground037 | 128 | 3.18 | 9 | 0.64 | 1.42 | 1.25 | 3 |
+| Rock030 | 1024 | 2.66 | 7 | 4.61 | 16.36 | 2.25 | 8 |
+| Gravel026 | 1024 | 4.84 | 13 | 3.58 | 10.61 | 4.04 | 12 |
+| Snow006 | 1024 | 1.20 | 3 | 1.47 | 3.85 | 1.09 | 4 |
+| Grass004 | 1024 | 6.24 | 17 | 2.81 | 5.82 | 3.90 | 10 |
+| Ground037 | 1024 | 5.09 | 15 | 2.88 | 6.04 | 2.24 | 7 |
+| Grad (fixture) | 64 | 20.37 | 54 | 1.25 | 2.44 | 1.13 | 2 |
+| Check (fixture) | 64 | 1.77 | 5 | 1.25 | 2.44 | 1.16 | 2 |
+| Noise (fixture) | 64 | 29.25 | 99 | 1.25 | 2.44 | 1.15 | 2 |
+
+- The normal encodings measured (lead's option (c)), worst level, normal RMS / p99 in degrees at 1024:
+
+| Set | x, y (z rebuilt) | hemi-octahedral, turned 45 deg | stereographic |
+|---|---|---|---|
+| Rock030 | 4.61 / 16.36 | 3.83 / 10.67 | 3.67 / 9.32 |
+| Gravel026 | 3.58 / 10.61 | 3.75 / 10.01 | 3.48 / 8.08 |
+| Snow006 | 1.47 / 3.85 | 1.45 / 3.98 | 1.51 / 3.96 |
+| Grass004 | 2.81 / 5.82 | 2.91 / 6.75 | 2.87 / 5.94 |
+| Ground037 | 2.88 / 6.04 | 2.95 / 6.95 | 2.94 / 6.21 |
+
+- No encoding brings every set inside 3 deg / 8 deg: at 1024 the residue is BC5's eight steps per block across mip 0's micro-relief, not the rim. Stereographic halves Rock030's p99; x, y stays until the lead rules on it.

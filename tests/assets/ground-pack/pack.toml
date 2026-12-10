@@ -1,0 +1,63 @@
+version = 1
+size = 128
+levels = 8
+
+[[set]]
+name = "Rock030"
+period_m = 2.8125
+period_u = 90
+bedded = true
+mean_roughness = 0.692950
+mean_luminance = 0.078593
+source_sha256 = "d3e0dc55fc46b093631f4d0009c934003c601e69df9aa4ba41a43db3807056ee"
+
+[[set]]
+name = "Gravel026"
+period_m = 1.875
+period_u = 60
+bedded = false
+mean_roughness = 0.555018
+mean_luminance = 0.342005
+source_sha256 = "78849426f9e5b4da0c93ea21c464c8af5996d2be2fe562df945f35f0241dd264"
+
+[[set]]
+name = "Snow006"
+period_m = 2.8125
+period_u = 90
+bedded = false
+mean_roughness = 0.509895
+mean_luminance = 0.579558
+source_sha256 = "f993019a7e2a59bfdf3ddeb9b4e692bc2a734a5fb71f17581234f24065dbdac5"
+
+[[set]]
+name = "Grass004"
+period_m = 1.40625
+period_u = 45
+bedded = false
+mean_roughness = 0.263088
+mean_luminance = 0.144717
+source_sha256 = "9bdb8a28536f437e910824096dd8a3d8276d5186a27ad067dea4e2e762a6981b"
+
+[[set]]
+name = "Ground037"
+period_m = 1.875
+period_u = 60
+bedded = false
+mean_roughness = 0.462793
+mean_luminance = 0.297199
+source_sha256 = "cbd75f0660870b3299a68c4fe7fd54efb3951cf992d4295961209619eb284c47"
+
+[[file]]
+name = "albedo_height.bc"
+sha256 = "3bb413c7f669c1bbee8a48863d44b4ee6928309765a9c5642aac3145938abe7f"
+bytes = 109392
+
+[[file]]
+name = "normal.bc"
+sha256 = "8e5cf8e4edd9fee4f31a754f40780889e0864b6b5ed6c3f114edb1842f4d75a5"
+bytes = 109392
+
+[[file]]
+name = "rough_ao.bc"
+sha256 = "f572bc8e5eb8c3b59183403f4f3602b166d3275dc6825c1d17794bb372f04e03"
+bytes = 109392

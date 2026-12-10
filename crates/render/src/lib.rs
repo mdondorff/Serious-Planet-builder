@@ -13,6 +13,7 @@ pub mod gate;
 pub mod gpu_timing;
 pub mod graph;
 pub mod ground_probe;
+pub mod groundpack;
 pub mod lit;
 pub mod march;
 pub mod material;
@@ -151,7 +152,9 @@ impl GpuContext {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("planet"),
                 // Timestamp queries time the GPU in the performance harness; request them only when the adapter has them.
-                required_features: adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::INDIRECT_FIRST_INSTANCE),
+                // BC when the adapter has it: the ground textures' arrays (REND-090), else their decoded fallback
+                required_features: adapter.features()
+                    & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::TEXTURE_COMPRESSION_BC),
                 ..Default::default()
             })
             .await
