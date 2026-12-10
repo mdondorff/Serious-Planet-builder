@@ -11,6 +11,7 @@ use planet_frame::pool::compact_format_pool_with;
 use planet_frame::{plan_terrain, scripted_views, LodParams, TerrainPlan, TerrainRequest, TerrainView};
 use planet_generators::compact::{compact_tile_field, CompactTile};
 use planet_generators::height::Reference;
+use planet_render::terrain::DepthComplexity;
 use planet_render::{AdapterPolicy, GpuContext, TerrainRenderer};
 use planet_streaming::PoolConfig;
 
@@ -99,6 +100,61 @@ fn the_depth_complexity_counter_applies_the_pass_depth_test_and_leaves_the_frame
     assert_eq!(checked, 4);
 }
 
+/// TEST-230's bound on the tied pixels (two or more fragments at the final depth, where the draw order picks the colour), as a share of
+/// the covered pixels: the scripted views measured 0 to 1 of about 7,700 on WARP and lavapipe (lead, 2026-12-10, after lavapipe's run
+/// 48657386554 showed one such pixel at view 6).
+const TIED_SHARE_MAX: f64 = 0.001;
+
+/// TEST-230's comparison of two draw orders of one plan (`a` the tile order, `b` nearest first; frames RGBA8, counts from
+/// [`TerrainRenderer::depth_complexity`]): the same rasterized fragments, the same tied counts, tied pixels at most [`TIED_SHARE_MAX`] of
+/// the covered ones, and the same bytes at every pixel that is not tied (REND-089). A failure lists the differing pixels (their count, the
+/// first 20 with tied counts and final depths in both orders) and writes both frames and their difference to `target/review/draw-order/`
+/// (uploaded with CI's review images). Returns the tied and the differing (tied) pixels.
+pub(crate) fn check_orders(label: &str, a: &[u8], b: &[u8], ca: &DepthComplexity, cb: &DepthComplexity) -> (usize, usize) {
+    assert_eq!(ca.rasterized, cb.rasterized, "{label}: the orders rasterize different fragments");
+    let differing: Vec<usize> =
+        a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).enumerate().filter(|(_, (x, y))| x != y).map(|(k, _)| k).collect();
+    let untied = differing.iter().filter(|&&k| ca.tied[k] < 2 || cb.tied[k] < 2).count();
+    let tied = cb.tied_pixels();
+    let share = tied as f64 / cb.covered().max(1) as f64;
+    if untied > 0 || ca.tied != cb.tied || share > TIED_SHARE_MAX {
+        let first: Vec<String> = differing
+            .iter()
+            .take(20)
+            .map(|&k| {
+                let (x, y) = (k as u32 % SIZE.0, k as u32 / SIZE.0);
+                format!("({x},{y}) tied {}/{} depth {:e}/{:e}", ca.tied[k], cb.tied[k], ca.depth[k], cb.depth[k])
+            })
+            .collect();
+        panic!(
+            "{label}: the orders differ beyond REND-089's equal depths: {} differing pixels, {untied} of them not tied in both orders              (tile order/nearest first): {}; tied pixels {} and {} ({:.3} % of {} covered, at most {} %), tied counts {}; {}",
+            differing.len(),
+            first.join(", "),
+            ca.tied_pixels(),
+            tied,
+            100.0 * share,
+            cb.covered(),
+            100.0 * TIED_SHARE_MAX,
+            if ca.tied == cb.tied { "equal" } else { "different" },
+            save_difference(label, a, b)
+        );
+    }
+    (tied, differing.len())
+}
+
+/// Writes the two frames and their difference (differing pixels red) to `target/review/draw-order/`; returns the path.
+fn save_difference(label: &str, a: &[u8], b: &[u8]) -> String {
+    use planet_testkit::{diff_image, repo_root, write_png, Image, Tolerance};
+    let dir = repo_root().join("target/review/draw-order");
+    std::fs::create_dir_all(&dir).expect("review dir");
+    let (ia, ib) = (Image::new(SIZE.0, SIZE.1, a.to_vec()), Image::new(SIZE.0, SIZE.1, b.to_vec()));
+    let path = dir.join(format!("{label}-diff.png"));
+    write_png(&path, &diff_image(&ia, &ib, Tolerance::Exact)).expect("diff png");
+    write_png(&dir.join(format!("{label}-tile-order.png")), &ia).expect("png");
+    write_png(&dir.join(format!("{label}-nearest-first.png")), &ib).expect("png");
+    path.display().to_string()
+}
+
 /// REND-089's bound on the shaded fragments of a nearest-first plan, per covered pixel (SPIKE-162: 1.01 to 1.03 at the 13 baseline poses).
 const NEAREST_FIRST_SHADED_MEAN: f64 = 1.10;
 
@@ -128,8 +184,7 @@ fn a_nearest_first_plan_shades_about_one_fragment_a_pixel_and_draws_the_frame_of
             t.mean,
             t.p95
         );
-        assert!(frame == frame_tiles, "view {index}: the nearest-first frame differs from the tile-order frame");
-        assert_eq!(nearest.rasterized, tiles.rasterized, "view {index}: the orders rasterize different fragments");
+        check_orders(&format!("view{index}-overdraw"), &frame_tiles, &frame, &tiles, &nearest);
         assert!(
             n.mean <= NEAREST_FIRST_SHADED_MEAN,
             "view {index}: nearest first shades {:.3} fragments a pixel, over {NEAREST_FIRST_SHADED_MEAN}",

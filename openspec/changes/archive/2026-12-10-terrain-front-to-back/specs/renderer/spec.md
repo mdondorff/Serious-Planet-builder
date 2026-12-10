@@ -12,7 +12,7 @@ Detail:
 - a tile the cover's cached bounds lack is ordered by the distance to the sphere of its level's radius bound around its origin (`cover_order_key`);
 - the order is total and deterministic: equal distances (a camera inside several volumes gives 0) by TileId ascending; a tile is in a plan once;
 - where it runs: the plan builder sorts on the plan worker (STRM-016); a cover or stale frame sorts the nodes it draws on the frame thread (an exact frame keeps its plan's order);
-- equal depths: under the reversed-Z `Greater` test the first fragment at a depth wins, so two nodes giving a pixel the same depth could draw differently in another order; none was found at the 13 baseline poses (WARP, RTX) and the ten scripted views (TEST-230 keeps checking);
+- equal depths: under the reversed-Z `Greater` test the first fragment at a depth wins, so two nodes giving a pixel the same depth could draw differently in another order; TEST-230's tied count finds them: 0 to 1 pixels per scripted view on WARP and lavapipe, on node edges; lavapipe's colour there depends on the order;
 - the pass groups its draws by class (the whole nodes, then the cut nodes, STRM-016's two pipelines) and by block (the blocks in the order of their first node), in this order within each group, so a view spread over several blocks keeps one multi-draw per block and class (REND-015); both draw modes draw in the grouped order;
 - measured on the scripted views (TEST-230): nearest first, grouped, shades 1.004 to 1.082 fragments a covered pixel on pools of 3 to 576 slots a block, with the runs of the tile order (1 to 4 runs at 128 and 576 slots; without the grouping the nearest-first order split 2 runs into up to 191).
 
