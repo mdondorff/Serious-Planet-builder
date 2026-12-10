@@ -15,13 +15,26 @@ pub const GPU_LEVELS: usize = 256;
 /// The bytes of the packed table: a header vec4, a flags vec4 (x: the lit ground uses the weights), the entries, the responses' corners and channel words,
 /// the appearances, the rules' biases (three vec4 a rule for the eleven channels), the rules' scales (sixteen vec4 a rule for sixty-four materials) and the
 /// frame's water levels (sixty-four vec4), then (spike/sm-spillfree, S-GroundTex-4 E1) each response's trapezoid encoded for the branch- and division-free
-/// form ([`trap_encode`], one vec4 a response).
-pub const MATERIAL_TABLE_BYTES: usize =
-    16 * (2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES + GPU_LEVELS / 4 + GPU_RESPONSES);
+/// form ([`trap_encode`], one vec4 a response), then (REND-091) per material slot `(f0, metallic, layer, flags)` and per texture set `(mean luminance,
+/// mean roughness, period in m, 0)` ([`put_sets`]).
+pub const MATERIAL_TABLE_BYTES: usize = 16
+    * (2 + GPU_ENTRIES
+        + 2 * GPU_RESPONSES
+        + GPU_MATERIALS
+        + 3 * GPU_RULES
+        + 16 * GPU_RULES
+        + GPU_LEVELS / 4
+        + GPU_RESPONSES
+        + GPU_MATERIALS
+        + crate::material_sets::MAX_LAYERS);
 /// The first vec4 of the levels in the packed table.
 const LEVELS_VEC4: usize = 2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES;
 /// The first vec4 of the encoded trapezoids (after the levels).
 const TRAP_VEC4: usize = LEVELS_VEC4 + GPU_LEVELS / 4;
+/// The first vec4 of the per-slot `(f0, metallic, layer, flags)` (REND-091), after the trapezoids.
+pub const SLOT_AUX_VEC4: usize = TRAP_VEC4 + GPU_RESPONSES;
+/// The first vec4 of the per-set `(mean luminance, mean roughness, period m, 0)` (REND-091), after the slots'.
+pub const SET_AUX_VEC4: usize = SLOT_AUX_VEC4 + GPU_MATERIALS;
 /// Bit 31 of a node's material word: the water plan marks the node as carrying water (its liquid depth `max(W - h, 0)` is read, W the level in the slot of
 /// bits 8 to 15, REND-080); bits 0 to 7 the rule word.
 pub const NODE_WATER_BIT: u32 = 1 << 31;
@@ -322,4 +335,52 @@ pub fn build_part(
         bytes[at..at + 4].copy_from_slice(&b.to_le_bytes());
     }
     Ok((SurfaceMaterialPart { radius_m, table: bytes, node_words, levels_dropped: dropped as u32 }, dropped))
+}
+
+/// A texture set of the material texture pack as REND-091 reads it: its layer's mean luminance (Rec. 709, linear) and mean roughness, and its period.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SetConstants {
+    pub mean_luminance: f32,
+    pub mean_roughness: f32,
+    pub period_m: f32,
+}
+
+/// The lowest mean luminance a set may have: the albedo is the function's mean times the texel's luminance over the set's mean (REND-091).
+pub const MIN_SET_LUMINANCE: f32 = 0.01;
+
+/// Write REND-091's regions into a packed table: per material slot (the table's order) its `(f0, metallic, layer)` (LOOK-016), per layer its
+/// constants. Refused, naming the cause: more layers than the shader sums, a slot naming a layer the pack lacks, a set's mean luminance below
+/// [`MIN_SET_LUMINANCE`], more slots than the uniform holds.
+pub fn put_sets(table: &mut [u8], slots: &[(f32, f32, usize)], sets: &[SetConstants]) -> Result<(), String> {
+    use crate::material_sets::MAX_LAYERS;
+    if table.len() != MATERIAL_TABLE_BYTES {
+        return Err(format!("the packed table has {} bytes, not {MATERIAL_TABLE_BYTES}", table.len()));
+    }
+    if sets.len() > MAX_LAYERS {
+        return Err(format!("the material texture pack has {} layers; the shader sums at most {MAX_LAYERS}", sets.len()));
+    }
+    if slots.len() > GPU_MATERIALS {
+        return Err(format!("{} material slots; the uniform holds {GPU_MATERIALS}", slots.len()));
+    }
+    for (k, c) in sets.iter().enumerate() {
+        if !(c.mean_luminance >= MIN_SET_LUMINANCE) {
+            return Err(format!("texture set {k} has a mean luminance of {}, below {MIN_SET_LUMINANCE}", c.mean_luminance));
+        }
+    }
+    let mut put = |vec4: usize, v: [f32; 4]| {
+        for (lane, x) in v.iter().enumerate() {
+            let at = 16 * vec4 + 4 * lane;
+            table[at..at + 4].copy_from_slice(&x.to_le_bytes());
+        }
+    };
+    for (slot, &(f0, metallic, layer)) in slots.iter().enumerate() {
+        if layer >= sets.len() {
+            return Err(format!("material slot {slot} names layer {layer}, but the pack has {} layers", sets.len()));
+        }
+        put(SLOT_AUX_VEC4 + slot, [f0, metallic, layer as f32, 0.0]);
+    }
+    for (k, c) in sets.iter().enumerate() {
+        put(SET_AUX_VEC4 + k, [c.mean_luminance, c.mean_roughness, c.period_m, 0.0]);
+    }
+    Ok(())
 }

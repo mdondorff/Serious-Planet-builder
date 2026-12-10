@@ -119,6 +119,9 @@ struct MaterialTable {
     levels: array<vec4<f32>, 64>,
     // spike/sm-spillfree (S-GroundTex-4 E1): per response its trapezoid as `(a', 1/rise, d', 1/fall)` (`planet_frame::surface_material::trap_encode`).
     trap: array<vec4<f32>, 128>,
+    // REND-091: per material slot (f0, metallic, the texture set's layer, flags), per layer (mean luminance, mean roughness, period m, 0).
+    slot_aux: array<vec4<f32>, 64>,
+    set_aux: array<vec4<f32>, 8>,
 };
 @group(0) @binding(10) var<uniform> mtab: MaterialTable;
 // The function is compiled into the material pipelines only (REND-080): the product pipelines keep this false, so a frame without the plan's part runs no

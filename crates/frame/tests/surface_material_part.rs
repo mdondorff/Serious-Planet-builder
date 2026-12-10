@@ -72,8 +72,8 @@ fn a_node_word_holds_its_rule_and_a_water_node_its_level_slot_and_levels_past_th
     assert_eq!(part.node_words[3], NODE_WATER_BIT, "an equal level shares the slot");
     assert!(part.node_words.iter().all(|w| w & NODE_RULE_MASK <= 16));
     // The levels sit in the uniform's last 64 vec4, by slot.
-    // spike/sm-spillfree: the encoded trapezoids (one vec4 a response) follow the levels.
-    let levels0 = MATERIAL_TABLE_BYTES / 16 - GPU_LEVELS / 4 - planet_frame::surface_material::GPU_RESPONSES;
+    // The encoded trapezoids (one vec4 a response) follow the levels, then REND-091's per-slot and per-set regions.
+    let levels0 = planet_frame::surface_material::SLOT_AUX_VEC4 - planet_frame::surface_material::GPU_RESPONSES - GPU_LEVELS / 4;
     assert_eq!(f32::from_bits(word_at(&part.table, levels0, 1)), 312.5);
     // 300 distinct levels: the first 256 take slots, the rest draw no liquid and are counted.
     let many: Vec<Option<f32>> = (0..300).map(|k| Some(k as f32)).collect();
