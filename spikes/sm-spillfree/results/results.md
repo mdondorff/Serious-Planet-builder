@@ -37,7 +37,7 @@ Code location: branch `spike/sm-spillfree` (throwaway).
 | SM-O5 | the WGSL trapezoid (compute entry) bit-equal to SM-O1's f32 formula at the same inputs | B |
 | SM-O6 | the off path: the product pipelines unchanged (#1964's unit test) and no golden moved | A, C |
 
-Status: parked (2026-12-10, the lead's #240: the lever's ceiling is over the gate at every pose); keep-off, with this record
+Status: parked (2026-12-10, the lead's #240: the lever's ceiling is over the gate at every pose); keep-off, with this record; the lead's check before D2 measured (below)
 
 ## Results (RTX window 2026-12-09 23:20 to 2026-12-10 00:10; `cost.txt`)
 | Bar | Result |
@@ -73,3 +73,16 @@ Status: parked (2026-12-10, the lead's #240: the lever's ceiling is over the gat
 ## Pick up
 - The spill-free form (three vec4 drivers, one pass, the top two in scalars, encoded trapezoids) is 6 x cheaper than #1964's and keeps every bound: carry it into any later per-pixel form; the encoding and the refusal of a material in two places with it.
 - Measure a material function alone with `MeasureVariant::MaterialOnly`; check a lever's ceiling before building it.
+
+## The lead's check before D2 (2026-12-10, owner via Carbon's review; `cost.txt`, third table)
+| Variant | The function alone at the 13 poses (median over the compiled-out frame) |
+|---|---|
+| the first rewrite (baseline) | 2.20 to 5.84 ms |
+| (a) the tile normal and the climate albedo shared, the views out of the lit entry | 1.99 to 5.18 ms |
+| (a)+(b) and `sm_mean` generated from the body's table (entries unrolled, constants) | 0.79 to 2.08 ms: hills 0.80 to 0.98, piedmont 0.83 to 1.02, coast 0.79 to 1.12, alpine 1.55 to 2.08 |
+- (b) is most of it: the loop over the table's entries and responses, with their words read from the uniform, cost about 60 % of the function; the same arithmetic unrolled with constants costs a third.
+- The slope's input stays `tile_normal(in)` (REND-080: the morph-blended normal, never the detail's), bound once by the entry; the lead agreed.
+- Oracles on the generated form: SM-O4's worst errors are those of the loop (mean 4.0e-7, top two 9.2e-7), a still is bit-identical to the loop's, the bench's views pass.
+- Against the lead's line (over about 0.8 to 1.0 ms: per pixel ruled out): 8 of the 13 poses are at or under 1.0 ms, the alpine poses (the steepest, most tiles at the finest levels) are at 1.55 to 2.08 ms, none at 0.6 ms. The decision is D2's (the owner's).
+- The generated form's cost: one pipeline compile per table (a WorldDefinition edit of the table), the generated text a few kB for the Earth preset; not measured.
+
