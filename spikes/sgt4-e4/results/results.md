@@ -9,7 +9,11 @@ Out of scope: explorer's grouped front-to-back order (REND-089, in promotion); p
 Evaluation (quantitative): the owner's note 2, per pose, median and p95, front to back: no material, E1, M2, all ground shading against REND-044's 2.0 ms, the whole terrain pass against BUDG-002's 5.0 ms.
 Evaluation (visual): the RTX bench sheet (today, L11, E4 at E3's 10 bench poses) against L11's sheet (`spikes/e5-methods/results/images/e3-final-*`); the owner's 4-region flight (`lanes/digest/sprints/S-GroundTex-4/e4-flight/flight.md`).
 Falsifier: ground shading over 2.0 ms at a pose falsifies "E4 fits REND-044 there"; a terrain pass over 5.0 ms falsifies "E4 fits BUDG-002 there".
-Code location: `spike/sgt4-e4` 93091617f (merges spike/sm-spillfree cceee5aab, spike/e5-methods f1c21f5bc, spike/terrain-overdraw 6176171a3; `spikes/sgt4-e4/run.md` there holds the definition and the commands).
+Code location: `spike/sgt4-e4` 93091617f, the gloss fix on 47f74f2e3 (merges spike/sm-spillfree cceee5aab, spike/e5-methods f1c21f5bc, spike/terrain-overdraw 6176171a3; `spikes/sgt4-e4/run.md` there holds the definition and the commands).
+Status: promoted into O5 (owner with Carbon, 2026-12-10, D1 of S-GroundTex-4; `docs/milestones/S-GroundTex-4/E4-record.md`)
+Finding: E1 feeding M2 at level 11, front to back, costs 2.11 to 3.39 ms of ground shading at the 13 poses (non-alpine 2.11 to 2.44 within D2's 2.5 ms, alpine 2.65 to 3.39 over), M2 about two thirds of it; the owner's look is positive, the gloss fixed on the tag, F9 27989 and 31857 carried to O5.
+Decision: promote (owner, 2026-12-10, D1 of S-GroundTex-4)
+Research-Review: ready (research-review agent, 2026-12-10, 925356dfb)
 
 ## E4's definition (spike/sgt4-e4)
 - `PLANET_SPIKE_E4=1` with `PLANET_SPIKE_E5=m2`: M2's ground detail takes `sm_mean`'s top two (slot, weight), computed from REND-080's drivers (the entry's tile normal, height, liquid depth, climate, drivers, channels, GEN-222's break-up).
@@ -65,3 +69,40 @@ Medians in ms.
 - Dry run, 75 s: the four regions opened in 2.0 to 3.1 s.
 - Two stall reports: a first frame of 4.3 s (pipelines made) and a present of 7.3 s.
 - No crash.
+- `flight.md` (a copy, here): the command; it now runs 47f74f2e3.
+
+## Oracles (`raw/oracles.txt`: the run summary lines, WARP)
+| Oracle | Commit | Result |
+|---|---|---|
+| SM-O4, SM-O5 | 155ef6915 (the code of 93091617f) | pass |
+| E5-O5, E4 off and on | 155ef6915 | pass |
+| E5-O5, E4 on | 47f74f2e3 (the gloss fix) | pass |
+| overdraw O1-O3 | 155ef6915 | pass |
+| the slot-to-set map | 155ef6915 | pass |
+
+## The owner's look (owner, 2026-12-10, in the lead's session)
+- "generally positive and promising"; too little variance at 20 to 100 m, not structural in the owner's view.
+- `look-index.md` (a copy of `lanes/digest/sprints/S-GroundTex-4/e4-look/index.md`): the 13-pose contact sheet, the descents, the orbit pan, the geometry check, and the F9 frame.
+- F9 frames (in `C:/Users/matth/target/review`, not committed):
+
+  | Frame | Where | Attribution |
+  |---|---|---|
+  | frame-27989 | the hills region's edge, 25.0 N 23.1 W, 56 km up, looking west | the staircase water and the straight edge are world data (also without E4); the square blocks come from E1's per-node liquid depth (REND-080) |
+  | frame-31857 | alpine, 37.47 S 161.98 W, 2.5 m up | a hard-edged ellipse of Ground037: E4's top-two cut by material slot (inferred, not measured) |
+
+- Coast at 2 to 15 m (e4-look): E4 is smoother than today. M2 replaces today's detail normal octaves; a look question to the owner.
+
+## The gloss fix and the cost table
+- The cost table (`cost.txt`) is 93091617f's. The gloss fix (47f74f2e3) changes only how the roughness value is formed: it reads each top set's last-mip roughness and the slot's appearance roughness, then divides and clamps once per set.
+- What the fix adds per fragment, exactly:
+
+  | Kind | Added |
+  |---|---|
+  | texture reads | up to two one-texel reads of the last mip (`e5_nrtop(k).w`, one per top set; the level-5 constants are off) |
+  | uniform reads | two (`mtab.appearance[id].w`) |
+  | ALU | per top set a max, a division, a multiply and a clamp; a weighted mix of the two appearance roughnesses where two slots share a set |
+  | removed | the moisture factor (a clamp, a multiply-add and a multiply) |
+
+- M2's taps are unchanged, and there are no new full-resolution reads.
+- The fix's cost is not measured; the table stands for 93091617f.
+- The redone descents (`look-index.md`, v2) show the fix: the sheen at today's level at every altitude.
