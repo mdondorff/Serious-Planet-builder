@@ -110,7 +110,10 @@ pub(crate) fn measure_source(source: String, variant: MeasureVariant) -> String 
             assert_eq!(out.matches(lit_head).count(), 1, "material_lit's head as SPIKE-161 left it");
             if crate::e5lib::e4_on() {
                 // The owner (2026-12-10): E1's weights and break-up are the only ones; M2's material_weights() and slope break-up leave the source.
-                let (a, b) = (out.find("    // E4_LEGACY_BEGIN\n").expect("the legacy block's start"), out.find("    // E4_LEGACY_END\n").expect("its end"));
+                let (a, b) = (
+                    out.find("    // E4_LEGACY_BEGIN\n").expect("the legacy block's start"),
+                    out.find("    // E4_LEGACY_END\n").expect("its end"),
+                );
                 out.replace_range(a..b + "    // E4_LEGACY_END\n".len(), "");
                 assert!(!out.contains("material_weights(vec4<f32>(cs_w"), "no legacy weights in E4's ground detail");
             }
