@@ -8,6 +8,7 @@ pub mod annotate;
 pub mod atmosphere;
 pub mod burn;
 pub mod compact;
+pub mod e5lib;
 pub mod exec;
 pub mod gate;
 pub mod gpu_timing;
@@ -151,7 +152,11 @@ impl GpuContext {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("planet"),
                 // Timestamp queries time the GPU in the performance harness; request them only when the adapter has them.
-                required_features: adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::INDIRECT_FIRST_INSTANCE),
+                required_features: adapter.features()
+                    & (wgpu::Features::TIMESTAMP_QUERY
+                        | wgpu::Features::INDIRECT_FIRST_INSTANCE
+                        // S-GroundTex-4 E3 level 7 (spike): the BC7 sets, only with the E5 switch on
+                        | if crate::e5lib::method().is_some() { wgpu::Features::TEXTURE_COMPRESSION_BC } else { wgpu::Features::empty() }),
                 ..Default::default()
             })
             .await

@@ -5,7 +5,7 @@
 use crate::util::{run, Res};
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: cargo xtask look-compare --poses FILE [--size WxH] [--seed N] [--adapter software|hardware] [--run NAME] [--scale M] \
+const USAGE: &str = "usage: cargo xtask look-compare --poses FILE [--scene capture-stills|material-bench] [--size WxH] [--seed N] [--adapter software|hardware] [--run NAME] [--scale M] \
 --variant NAME [--bin EXE] [--commit DIR | --store DIR] [--env KEY=VALUE]... [--what TEXT] [--crops DIR] --variant NAME ...  (two or more variants; the options after a --variant are that variant's)";
 
 /// One variant: how its stills are drawn.
@@ -25,6 +25,8 @@ pub struct Variant {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opts {
     pub poses: String,
+    /// The scene that draws the stills: `capture-stills` (a world, the default) or `material-bench` (the synthetic bench of REND-073, no world; spike/e5-gpu, S-GroundTex-3 E5).
+    pub scene: String,
     pub size: Option<String>,
     pub seed: Option<String>,
     pub adapter: String,
@@ -42,6 +44,7 @@ fn plain(s: &str) -> bool {
 pub fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         poses: String::new(),
+        scene: "capture-stills".into(),
         size: None,
         seed: None,
         adapter: "hardware".into(),
@@ -65,6 +68,12 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
                 }
             }
             "--run" => o.run = value(a)?,
+            "--scene" => {
+                o.scene = value(a)?;
+                if o.scene != "capture-stills" && o.scene != "material-bench" {
+                    return Err(format!("--scene is capture-stills or material-bench, not `{}` ({USAGE})", o.scene));
+                }
+            }
             "--scale" => o.scale = Some(value(a)?),
             "--variant" => {
                 let name = value(a)?;
@@ -112,8 +121,12 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
     if o.variants.len() < 2 {
         return Err(format!("a comparison needs two or more variants, not {} ({USAGE})", o.variants.len()));
     }
-    if let Some(v) = o.variants.iter().find(|v| v.world.is_none()) {
-        return Err(format!("variant {}: --commit DIR or --store DIR is required ({USAGE})", v.name));
+    if o.scene == "capture-stills" {
+        if let Some(v) = o.variants.iter().find(|v| v.world.is_none()) {
+            return Err(format!("variant {}: --commit DIR or --store DIR is required ({USAGE})", v.name));
+        }
+    } else if let Some(v) = o.variants.iter().find(|v| v.world.is_some()) {
+        return Err(format!("variant {}: the material bench draws no world: no --commit or --store ({USAGE})", v.name));
     }
     if o.scale.is_some() && o.variants.iter().all(|v| v.crops.is_empty()) {
         return Err(format!("--scale sets the step column's scale: it needs a variant with --crops ({USAGE})"));
@@ -138,7 +151,7 @@ pub fn run_dir(root: &Path, o: &Opts) -> PathBuf {
 
 /// The arguments of `<bin> test-render ...` for one variant: the scene `capture-stills` over the variant's commit or store, its stills in `<out>/stills/<name>/`.
 pub fn still_args(o: &Opts, v: &Variant, out: &Path) -> Vec<String> {
-    let mut a: Vec<String> = ["test-render", "--scene", "capture-stills", "--adapter", &o.adapter].iter().map(|s| s.to_string()).collect();
+    let mut a: Vec<String> = ["test-render", "--scene", &o.scene, "--adapter", &o.adapter].iter().map(|s| s.to_string()).collect();
     if let Some((flag, dir)) = &v.world {
         a.extend([flag.clone(), dir.clone()]);
     }
@@ -154,8 +167,10 @@ pub fn still_args(o: &Opts, v: &Variant, out: &Path) -> Vec<String> {
     if let Some(s) = &o.seed {
         a.extend(["--seed".to_string(), s.clone()]);
     }
-    // Every still prints its variant (VIEW-069's `--note`): `<name> - <what>`, or the name alone when the variant says nothing of itself.
-    a.extend(["--note".to_string(), if v.what.is_empty() { v.name.clone() } else { format!("{} - {}", v.name, v.what) }]);
+    // Every still prints its variant (VIEW-069's `--note`): `<name> - <what>`, or the name alone when the variant says nothing of itself. The bench prints its own label and takes no note.
+    if o.scene == "capture-stills" {
+        a.extend(["--note".to_string(), if v.what.is_empty() { v.name.clone() } else { format!("{} - {}", v.name, v.what) }]);
+    }
     a
 }
 
@@ -390,5 +405,24 @@ mod tests {
         assert!(e(&["--poses", "p", "--colour", "red"]).contains("unknown option '--colour'"));
         assert!(e(&["--poses"]).contains("needs a value"));
         assert!(e(&["--poses", "p", "--variant", "A", "--what", "a\u{0a}b"]).contains("one line"));
+    }
+
+    // spec: BUILD-085
+    #[test]
+    fn the_material_bench_scene_draws_variants_without_a_world_and_without_a_note() {
+        let a =
+            s(&["--poses", "p.toml", "--scene", "material-bench", "--variant", "today", "--variant", "m1", "--env", "PLANET_SPIKE_E5=m1"]);
+        let o = parse(&a).unwrap();
+        assert_eq!(o.scene, "material-bench");
+        let args = still_args(&o, &o.variants[1], Path::new("target/r"));
+        assert_eq!(&args[..3], &["test-render", "--scene", "material-bench"]);
+        assert!(!args.contains(&"--note".to_string()), "the bench takes no note: {args:?}");
+        assert!(args.windows(2).any(|w| w[0] == "--out-dir" && w[1] == "target/r/stills/m1"));
+        let mut with_world = a.clone();
+        with_world.extend(s(&["--commit", "c/x"]));
+        assert!(parse(&with_world).unwrap_err().contains("draws no world"));
+        assert!(parse(&s(&["--poses", "p", "--scene", "bench", "--variant", "A", "--variant", "B"])).unwrap_err().contains("--scene"));
+        // the default scene still needs a world
+        assert!(parse(&s(&["--poses", "p", "--variant", "A", "--variant", "B"])).unwrap_err().contains("--commit DIR or --store DIR"));
     }
 }

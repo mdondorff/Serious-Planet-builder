@@ -51,6 +51,10 @@ pub enum MeasureVariant {
     /// spike/sm-spillfree (S-GroundTex-4 E1): the `NoMaterial` source with the surface material function on (the material pipelines of a plan that carries
     /// the part): the function alone, timed against `NoMaterial`.
     MaterialOnly,
+    /// S-GroundTex-3 E5 (spike): the ground detail is method M1 (64 m cells) on the library's sets.
+    E5M1,
+    /// S-GroundTex-3 E5 (spike): the ground detail is method M2 (the hex fetch) on the library's sets.
+    E5M2,
 }
 
 /// The lit terrain shader with `variant` applied: `ground_detail` is replaced by a function returning the neutral detail (the original is
@@ -65,6 +69,46 @@ pub(crate) fn measure_source(source: String, variant: MeasureVariant) -> String 
     match variant {
         MeasureVariant::Product => return source,
         MeasureVariant::NoMaterial | MeasureVariant::MaterialOnly => {}
+        MeasureVariant::E5M1 | MeasureVariant::E5M2 => {
+            let method = if variant == MeasureVariant::E5M1 { "1u" } else { "2u" };
+            let mut out = source.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");
+            let rot = std::env::var("PLANET_SPIKE_E5_ROT").unwrap_or_else(|_| "1".into());
+            let rot = if rot == "0" { "0.0" } else { "1.0" };
+            let turn = if std::env::var("PLANET_SPIKE_E5_TURN").as_deref() == Ok("0") { "0u" } else { "1u" };
+            let cells = match std::env::var("PLANET_SPIKE_E5_CELLS").as_deref() {
+                Ok("2") => "2",
+                Ok("4") => "4",
+                _ => "1",
+            };
+            out.push_str(
+                &include_str!("e5.wgsl")
+                    .replace("E5_METHOD_VALUE", method)
+                    .replace("E5_ROT_VALUE", rot)
+                    .replace("E5_TURN_VALUE", turn)
+                    .replace("E5_CELLS_VALUE", cells)
+                    .replace(
+                        "E5_SPLIT_VALUE",
+                        &format!("{}u", std::env::var("PLANET_SPIKE_E5_SPLIT").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) & 63),
+                    )
+                    .replace(
+                        "E5_LADDER_VALUE",
+                        &format!("{}u", std::env::var("PLANET_SPIKE_E5_LADDER").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0)),
+                    )
+                    .replace("// E5_CONST_FNS", &crate::e5lib::consts_wgsl())
+                    .replace("E5_COLOUR_VALUE", if std::env::var("PLANET_SPIKE_E5_COLOUR").as_deref() == Ok("set") { "0u" } else { "1u" })
+                    .replace("E4_SM_TOP_VALUE", if crate::e5lib::e4_on() { "true" } else { "false" })
+                    .replace("E4_SETS_VALUE", &format!("{}u", crate::e5lib::e4_sets_packed())),
+            );
+            // S-GroundTex-4 E4 (spike): with the function's top two in M2, the lit multiplier is M2's tone over the climate albedo (the function's own
+            // mean is not drawn); off (no table, a debug view, or M2 gave nothing) the multiplier stays the detail's as before.
+            let lit_head = "fn material_lit(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>, gd: GroundDetail, dm: vec3<f32>, base: vec3<f32>) -> MaterialLit {\n    if (!SURFACE_MATERIAL) {\n        return MaterialLit(dm, gd.rough);\n    }\n    if (mtab.flags.x == 0u || g.mode.x > 1u) {\n        return MaterialLit(dm, gd.rough);\n    }\n";
+            assert_eq!(out.matches(lit_head).count(), 1, "material_lit's head as SPIKE-161 left it");
+            out = out.replace(
+                lit_head,
+                &format!("{lit_head}    if (E4_SM_TOP && gd.rough >= 0.0) {{\n        return MaterialLit(gd.mul * gd.tone / base, gd.rough);\n    }}\n    if (E4_SM_TOP) {{\n        return MaterialLit(dm, gd.rough);\n    }}\n"),
+            );
+            return out;
+        }
     }
     let mut out = source;
     out = out.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");
@@ -1738,6 +1782,33 @@ impl TerrainRenderer {
                     },
                     count: None,
                 },
+                // S-GroundTex-3 E5 (spike): the library's albedo and normal-roughness arrays and their sampler.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 11,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let compact_gpu = Self::make_compact(ctx, &bgl, format, cells, &pool);
@@ -1755,6 +1826,7 @@ impl TerrainRenderer {
             view_formats: &[],
         });
         let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
+        crate::e5lib::init(device, &ctx.queue);
         // The surface material table (REND-080), one uniform for the ring like the atlas; zeros (no table, the function off) until a plan carries one.
         let material = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("surface-material"),
@@ -1831,7 +1903,11 @@ impl TerrainRenderer {
             used: UseMasks::default(),
             lit: None,
             lit_objects: 0,
-            measure_variant: MeasureVariant::Product,
+            measure_variant: match crate::e5lib::method() {
+                Some(1) => MeasureVariant::E5M1,
+                Some(2) => MeasureVariant::E5M2,
+                _ => MeasureVariant::Product,
+            },
             water: None,
             atmosphere_body: None,
         }
@@ -1930,6 +2006,7 @@ impl TerrainRenderer {
     ) -> wgpu::BindGroup {
         let [globals, nodes, water_nodes, water_globals] = buffers;
         let (river_layers, river_view, river_sampler) = river;
+        let (e5_alb, e5_nr, e5_smp) = crate::e5lib::views(device);
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("terrain-bind"),
             layout: bgl,
@@ -1942,7 +2019,10 @@ impl TerrainRenderer {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(river_view) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(river_sampler) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(atlas_view) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&e5_alb) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&e5_nr) },
                 wgpu::BindGroupEntry { binding: 10, resource: material.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&e5_smp) },
             ],
         })
     }
