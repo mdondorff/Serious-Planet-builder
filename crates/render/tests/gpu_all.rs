@@ -10,8 +10,6 @@ mod gpu_clipmap;
 mod gpu_compact;
 #[path = "gpu_compact_blocks.rs"]
 mod gpu_compact_blocks;
-#[path = "gpu_overdraw.rs"]
-mod gpu_overdraw;
 #[path = "gpu_debug_views.rs"]
 mod gpu_debug_views;
 #[path = "gpu_diagnostics.rs"]
@@ -26,6 +24,8 @@ mod gpu_indirect;
 mod gpu_lit;
 #[path = "gpu_march.rs"]
 mod gpu_march;
+#[path = "gpu_overdraw.rs"]
+mod gpu_overdraw;
 #[path = "gpu_overlay.rs"]
 mod gpu_overlay;
 #[path = "gpu_pipelined.rs"]
