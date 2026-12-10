@@ -60,6 +60,8 @@ mod lookfile;
 mod managed;
 #[path = "manager_real.rs"]
 mod manager_real;
+#[path = "material_sets.rs"]
+mod material_sets;
 #[path = "materials.rs"]
 mod materials;
 #[path = "morph.rs"]

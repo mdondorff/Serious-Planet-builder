@@ -1,0 +1,93 @@
+//! TEST-232 tier A: the CPU twin of REND-091's set sums and blend (S-GroundTex-5 E1): the scenarios, the weights' sum, the continuity bound the
+//! tier-B oracle judges the shader by, and the refusals.
+use planet_frame::material_sets::{layer_sums, ranks, set_blend, MAX_LAYERS};
+
+fn sums(v: &[f64]) -> [f64; MAX_LAYERS] {
+    let mut s = [0.0; MAX_LAYERS];
+    s[..v.len()].copy_from_slice(v);
+    s
+}
+
+// spec: REND-091
+#[test]
+fn a_set_leaves_where_the_second_and_third_tie() {
+    let b = set_blend(&sums(&[0.5, 0.25, 0.25]));
+    assert_eq!((b.first, b.second), (0, 1), "the lower layer first on a tie");
+    assert_eq!(b.weight[1], 0.0);
+    assert!(!b.sample_second);
+    assert!((b.weight[0] - 0.25 / 0.27).abs() < 1e-15, "{}", b.weight[0]);
+    assert!((b.flat - (1.0 - 0.25 / 0.27)).abs() < 1e-15);
+}
+
+// spec: REND-091
+#[test]
+fn three_equal_sets_take_the_flat_level() {
+    let b = set_blend(&sums(&[0.3, 0.3, 0.3, 0.1]));
+    assert_eq!(b.weight, [0.0; MAX_LAYERS]);
+    assert_eq!(b.flat, 1.0);
+    assert!(!b.sample_second);
+}
+
+// spec: REND-091
+#[test]
+fn the_weights_and_the_flat_share_sum_to_one_and_are_never_negative() {
+    let mut x = 0x2545f491u64;
+    let mut rnd = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    };
+    for _ in 0..20_000 {
+        let raw: Vec<f64> = (0..5).map(|_| rnd()).collect();
+        let t: f64 = raw.iter().sum();
+        let b = set_blend(&sums(&raw.iter().map(|v| v / t).collect::<Vec<_>>()));
+        let total: f64 = b.weight.iter().sum::<f64>() + b.flat;
+        assert!((total - 1.0).abs() < 1e-12, "{total}");
+        assert!(b.weight.iter().all(|w| *w >= 0.0) && b.flat >= 0.0, "{b:?}");
+    }
+}
+
+// spec: TEST-232
+#[test]
+fn every_layer_weight_obeys_the_continuity_bound_through_crossings_and_a_three_way_tie() {
+    // Paths in the sums (the shader's inputs), steps of 1e-3: the second and third crossing, the first and second crossing (the swap), and
+    // through a three-way tie. Each layer's weight moves by at most 12 ds / (D_min + 0.02) between neighbouring steps (TEST-232's bound).
+    let paths: [&dyn Fn(f64) -> [f64; MAX_LAYERS]; 3] =
+        [&|t| sums(&[0.6, 0.2 + 0.1 * t, 0.2 - 0.1 * t]), &|t| sums(&[0.4 + 0.1 * t, 0.4 - 0.1 * t, 0.2]), &|t| {
+            sums(&[1.0 / 3.0 + 0.1 * t, 1.0 / 3.0 - 0.05 * t, 1.0 / 3.0 - 0.05 * t])
+        }];
+    for (k, path) in paths.iter().enumerate() {
+        let mut prev = None;
+        let mut t = -1.0;
+        while t <= 1.0 + 1e-12 {
+            let s = path(t);
+            let b = set_blend(&s);
+            let [a, bb, c] = ranks(&s);
+            let d = s[a] + s[bb] - 2.0 * s[c];
+            if let Some((ps, pb, pd)) = prev {
+                let ps: [f64; MAX_LAYERS] = ps;
+                let pb: planet_frame::material_sets::SetBlend = pb;
+                let ds = (0..MAX_LAYERS).map(|i| (s[i] - ps[i]).abs()).fold(0.0, f64::max);
+                let bound = 12.0 * ds / (f64::min(d, pd) + 0.02) + 1e-6;
+                for i in 0..MAX_LAYERS {
+                    let dw = (b.weight[i] - pb.weight[i]).abs();
+                    assert!(dw <= bound, "path {k}, t {t:.3}, layer {i}: the weight moved {dw:.3e} over the bound {bound:.3e}");
+                }
+            }
+            prev = Some((s, b, d));
+            t += 1e-3;
+        }
+    }
+}
+
+// spec: TEST-232
+#[test]
+fn the_layer_sums_refuse_a_missing_layer_and_more_than_eight_layers() {
+    let s = layer_sums(&[0.2, 0.3, 0.5], &[0, 4, 4], 5).unwrap();
+    assert_eq!(&s[..5], &[0.2, 0.0, 0.0, 0.0, 0.8]);
+    let e = layer_sums(&[0.2, 0.8], &[0, 5], 5).unwrap_err();
+    assert!(e.contains("slot 1") && e.contains("layer 5") && e.contains("5 layers"), "{e}");
+    let e = layer_sums(&[1.0], &[0], 9).unwrap_err();
+    assert!(e.contains("9 layers") && e.contains("at most 8"), "{e}");
+}
