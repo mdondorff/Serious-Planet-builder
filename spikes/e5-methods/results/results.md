@@ -11,6 +11,8 @@ Evaluation (visual): the sheet `look/e5-methods.png` for the owner's look on 202
 Falsifier: M2's REND-082 peak over 0.15 at either range (hex fetch does not stop repetition on these sets), or the projection's REND-081 over its bars at a cube corner (per-cell frames do not remove the corner stretch), or a compute-entry oracle that cannot hold the bound below.
 Code location: branch `spike/e5-methods` (throwaway).
 Finding: both methods' projection removes the stretch (REND-081 flat 1.00, the cube diagonal included) and the cube-edge seam (REND-086); M2's hex fetch stops repetition (REND-082 at most 0.020) with no canon finding, M1 does not (0.22-0.62; its 64 m cells visible at a low sun); E3's ladder took M2 from 8.33 to 3.39 ms (mean, five bench poses; the distance fade, the frame once per fragment, no integer division or indexed arrays and UDN-like axes paid most), and at the 13 baseline poses M2 costs 2.52 to 5.98 ms (median 3.17) against REND-088's 1.0 ms with every look bar no worse than E5 except REND-084's max-over-flanks (5 of 24 against 3) and the rock drift at +1.94 % (the normal maps' mean tilt removed at import); two shader bugs found and fixed on the way (the macro slope lost on one-plane slopes; the up plane's normal map turned against its uv).
+Decision: promote (owner, 2026-12-10, D1 of S-GroundTex-4): M2 at E3's level 11 (BC7 off) and E1's spill-free function into O5; M1 stays dropped; REND-088's 1.0 ms is not met (2.52-5.98 ms) and stands as the measured cost the promotion carries.
+Research-Review: ready (research-review agent, 2026-12-10, 816303353)
 
 ## Changes to the definitions after the first run (2026-12-09, spikes lane; the old text stays above)
 - The validator's normal rule: the library's 1K NormalGL maps are not unit length (median length Rock030 0.87, Gravel026 0.96, Snow006 0.96, Grass004 0.68, Ground037 0.92; p1 0.35 to 0.79): the downsampling to 1K averaged the vectors. The rule "length within 0.9 to 1.1 at p99" refused all five sets. Revised: each texel is renormalised and the length distribution recorded (a Toksvig roughness hint, not used here); a map is refused only when it points down (over 1 % of texels with z < 0, or a median z under 0.5). Rock030 has 0.16 % of texels with z < 0 (min z -0.11), kept.
@@ -45,7 +47,7 @@ M2 (hex fetch): hex cells of one texture period on a triangle lattice whose row 
 | E5-O5 | the WGSL sampling and blend through a compute entry against the CPU twin on the same texels, LOD and weights: within 2/255 of each channel (f32 trilinear, 8-bit texels); the bound is set here before the probe runs | B |
 | E5-O6 | M1 tiled at its period and M2 at a period give REND-082 controls (M1 must show the period's peak; M2 must not) | A |
 
-Status: closed 2026-12-10 (S-GroundTex-4 E3; promoted by the owner's D1)
+Status: closed 2026-12-10
 
 ## Results so far (CPU twins, `raw/e5-*.txt`, after (R) and (F); the sheet: `images/e5-sheet-draft-2.jpg`)
 | Bar (D2) | M1 (64 m cells) | M2 (hex fetch) | Today (SPIKE-159) |
@@ -55,7 +57,7 @@ Status: closed 2026-12-10 (S-GroundTex-4 E3; promoted by the owner's D1)
 | REND-082 repetition, near / aerial (at most 0.15) | 0.22-0.47 / 0.33-0.62: fail (the flattening does not help: the period repeats inside a cell) | 0.009-0.020 / 0.008-0.009: pass | 0.06-0.10 / 0.045: pass |
 | REND-083 (a) band 3-8 deg | 12.6 deg: the table's band, not the method's | the same | the same |
 | REND-083 (b) excursion / correlation; islands under 1 m, under 2 m | break-up 24 m + 6 m: 14.3 m / 11.8 m; 0 and 2 of 4 islands (near range) | the same (the break-up is shared) | patch 0: a straight contour |
-| REND-084 crests (36 cases: share, max, contrast) | share within the flanks in every case; max over 1.2 x the flanks in 7 of 36 and contrast under 0.85 in 4 (extreme-value statistics of a photo texture over 60 lines; mostly at 45-degree flanks) | the same picture | pass |
+| REND-084 crests (36 cases: share, max, contrast) | share within the flanks in every case; max over 1.2 x the flanks in 7 of 36 and contrast under 0.85 in 4 (mostly at 45-degree flanks): fail (7 of 36: max over 1.2x the flanks) | the same picture: fail (7 of 36: max over 1.2x the flanks) | pass |
 | REND-085 bedding | Rock030 is not bedded (coherence 0.07-0.49, angles random): no library set can show the bar | the same | none |
 | REND-086 continuity (cube edges) | after the cross-fade: 0.2-3.0 % of pairs over 2/255 at the edge against 0.8-2.2 % inside: pass | 1.2-3.0 % against 0.8-2.5 %: pass | pass |
 | REND-087 drift (at most 2 %), slope 30 deg, the lead's patch of 1 km (40 cells of the 24 m octave), 30,000 points (noise about 0.3 %) | rock +2.74 %: fail; grass +0.88 %, scree +0.40 %, soil +0.52 %, snow +0.05 %; rock and grass mixed -0.33 %: pass | rock +2.01 %: on the bar; grass +0.99 %, scree +0.84 %, soil +0.59 %, snow -0.05 %; mixed -0.42 %: pass | rock -6.6 % (64 m patch) |
