@@ -287,7 +287,12 @@ fn bc7_quant(v: [f32; 4]) -> ([u8; 4], u8) {
     let mut best = ([0u8; 4], 0u8, f32::MAX);
     for p in 0..2u8 {
         let q = v.map(|x| (((x - f32::from(p)) / 2.0).round()).clamp(0.0, 127.0) as u8);
-        let e: f32 = (0..4).map(|c| (f32::from((q[c] << 1) | p) - v[c]).powi(2)).sum();
+        let e: f32 = (0..4)
+            .map(|c| {
+                let d = f32::from((q[c] << 1) | p) - v[c];
+                d * d
+            })
+            .sum();
         if e < best.2 {
             best = (q, p, e);
         }
@@ -663,7 +668,11 @@ mod tests {
         }
         let enc = bc7_encode_block(&noisy);
         let dec = bc7_decode_block(&enc);
-        let se: f64 = noisy.iter().zip(&dec).flat_map(|(x, y)| (0..4).map(move |c| (f64::from(x[c]) - f64::from(y[c])).powi(2))).sum();
+        let se: f64 = noisy
+            .iter()
+            .zip(&dec)
+            .flat_map(|(x, y)| (0..4).map(move |c| (f64::from(x[c]) - f64::from(y[c])) * (f64::from(x[c]) - f64::from(y[c]))))
+            .sum();
         let rms = (se / 64.0).sqrt();
         assert!(rms < 12.0, "a noisy line's RMS {rms}");
         // the anchor texel's index is stored in 3 bits: its top bit is zero, so the block decodes the same after the swap rule
