@@ -876,6 +876,11 @@ fn run_stills(
                 r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
             }
         }
+        // S-GroundTex-4 E2 (spike code): the terrain pass's depth complexity of the settled frame, in its own submission (no timed frame).
+        if std::env::var("PLANET_DEPTH_COMPLEXITY").as_deref() == Ok("1") {
+            let dc = r.depth_complexity(ctx, &lit);
+            println!("depth complexity {}: {} nodes; {}", pose.name, lit.nodes.len(), dc.line());
+        }
         if let Some(rows) = cost.as_deref_mut() {
             rows.push(measure_cost(ctx, &mut r, &mut lit, &pose.name)?);
         }

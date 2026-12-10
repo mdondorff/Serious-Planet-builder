@@ -365,6 +365,14 @@ pub(crate) fn plan_terrain_keyed(
         })
         .collect();
     edge_masks(&mut nodes, map.as_ref());
+    // S-GroundTex-4 E2 (spike code on spike/terrain-overdraw, never merged): `PLANET_SPIKE_FRONT_TO_BACK=1` orders the draws by the
+    // selection's distance to each node's bounds, nearest first (ties by tile), so early depth rejects the far tiles' hidden fragments.
+    // The default is the selection's tile order (coarse levels of a face before fine ones: back to front).
+    if std::env::var("PLANET_SPIKE_FRONT_TO_BACK").as_deref() == Ok("1") {
+        let mut keyed: Vec<(f64, TerrainDraw)> = selection.nodes.iter().map(|n| n.distance_m).zip(nodes).collect();
+        keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.tile.cmp(&b.1.tile)));
+        nodes = keyed.into_iter().map(|(_, d)| d).collect();
+    }
     Ok(TerrainPlan {
         size: req.size,
         view: req.view,
