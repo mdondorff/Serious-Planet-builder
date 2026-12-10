@@ -1,5 +1,5 @@
 # 0128 Multi-harness companion lane (`ag2`) alongside Claude Code
-Status: accepted (owner, 2026-11-27); proposed by ag2-antigravity, 2026-11-19
+Status: accepted (owner, 2026-11-27); proposed by ag2-antigravity, 2026-11-19; points 2, 4 and 5 amended by 0141 (proposed)
 Date: 2026-11-19
 Source: `docs/constitution.md` (`c0d6f479`, owner 2026-11-19), `ADR 0005`, `ADR 0120`, `ADR 0121`, `BUILD-062`
 

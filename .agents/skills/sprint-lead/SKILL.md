@@ -22,10 +22,10 @@ Use this skill ONLY when `cargo xtask ag2-mode status` prints `lead`. If it prin
 ## 2. Compute Profiles (Rasierklinge)
 Respect `CARGO_BUILD_JOBS=4`, `NEXTEST_TEST_THREADS=4`, and the machine-wide `BUILD-026` heavy-run lock (`PLANET_HEAVY_SLOTS=2`):
 
-| Profile | Active slots | When to use |
+| Profile | Active worktree slots | When to use |
 |---|---|---|
-| **Heavy Bake** | 1 heavy slot + 1 light/docs slot | Region bakes, full `test gpu`, or multi-GB chain runs; never two heavy bakes concurrently |
-| **Component / Shader** | 2 prod slots (`slot-a`, `slot-b`) + 1 R&D slot (`slot-rd`) | Standard sprint execution with independent exits |
+| **Heavy Bake** | 1 heavy-run job + 1 light/docs worktree slot | Region bakes, full `test gpu`, or multi-GB chain runs; never two heavy bakes concurrently |
+| **Component / Shader** | 2 prod worktree slots (`slot-a`, `slot-b`) + 1 R&D worktree slot (`slot-rd`) | Standard sprint execution with independent exits |
 | **Prep / Close** | 0 swarm workers | `/sprint-open`, `/sprint-close`, epic steering, ADR drafting, archiving |
 
 ## 3. Swarm Model Policy
@@ -51,22 +51,19 @@ Three persistent warm worktrees live under `.agents/worktrees/`: `slot-a`, `slot
    - **No look-direction production PRs (`routing.md` rule 5):** R/P exits stay on `spike/*` with picture sheets / `look-viewer` HTML artifacts until owner sign-off.
 3. **Close out & reuse slot (Lead):**
    After the worker notifies `@coordinator`:
-   - Update the sprint exit row (`docs/milestones/<M>.md`) and `docs/status.md` (and `docs/epics/*.md` at sprint open/close).
+   - Update the sprint exit row (`docs/milestones/<M>.md`) and `docs/status.md` (and `docs/epics/*.md` at sprint open/close), pushing Lead's docs-only bookkeeping PRs on `docs/<id>` branches with `Sprint: <M>` (never `ag2/*`, which `BUILD-087` blocks on lead files).
    - `swarm kill` the finished worker.
    - Run `cargo xtask slot release <slot>` (detaches at `origin/main` and removes lease while keeping warm `target/`).
 4. **Mid-sprint crash / stall handover:**
    `swarm kill` the stalled worker -> `cargo xtask slot release <slot> --force-clean` (resets/cleans with `-e target/`, preserving warm `target/` for `< 30 s` incremental rebuild) -> `cargo xtask slot lease <slot> ...` -> spawn replacement worker.
 
 ## 5. Cross-Model Adversarial ADR Gate (`docs/routing.md` rule 19)
-Before asking the owner to accept any new or amended ADR (`docs/adr/NNNN-*.md`), run headless read-only **Claude Opus** for `/challenge-adr <NNNN>`:
+Before asking the owner to accept any new or amended ADR (`docs/adr/NNNN-*.md`), run `/challenge-adr <NNNN>` via a **native read-only Antigravity reviewer of a different model family than the author's** (e.g. `claude-opus-5-5-high` when authored on Gemini, or a Gemini model when authored on Claude; never invoke external `claude.exe` or a separate Anthropic account):
 
-```powershell
-C:\Users\matth\.local\bin\claude.exe -p --model opus --permission-mode plan "<bounded prompt naming .claude/skills/challenge-adr/SKILL.md, docs/adr/NNNN-*.md, amended ADRs, touched specs, and diff>"
-```
-
-- Save the verbatim review to `C:/DEV/SeriousPlanetData/lanes/digest/review/<YYYY-MM-DD>-challenge-adr-<NNNN>-claude.md`.
+- Spawn a read-only swarm worker pinned to the cross-family model (`workspace: "inherit"`) whose brief instructs it to follow `.claude/skills/challenge-adr/SKILL.md` strictly (naming `docs/adr/NNNN-*.md`, amended ADRs, touched specs, and diff), edit zero files, and return the complete Step 3 Markdown review.
+- Save the verbatim review to `C:/DEV/SeriousPlanetData/lanes/digest/review/<YYYY-MM-DD>-challenge-adr-<NNNN>-claude.md` (or `C:/DEV/SeriousPlanetData/tmp/ag2/` when authored in `companion` mode), then `swarm kill` the reviewer.
 - Fix or answer every finding, and cite the review file in the PR / owner escalation.
-- If the headless CLI fails or hits quota, write an explicit `> [!WARNING]` banner naming the exact failure — never fail silently or pretend the gate passed (`CON-31`).
+- If the native Claude Opus model is unavailable or out of quota, write an explicit `> [!WARNING]` banner naming the exact failure — never fail silently or pretend the gate passed (`CON-31`).
 
 ## 6. Anti-Bloat & Sprint Boundaries
 - **One fresh Lead conversation per sprint:** during `/sprint-close`, write `C:/DEV/SeriousPlanetData/lanes/digest/lead-handoff-<YYYY-MM-DD>.md` (open exits/carryovers, slot status, active epics, pending owner decisions, next sprint draft path). After close, the owner resets identity via `cargo xtask ag2-mode lead --reset-lead` before opening the next sprint in a fresh conversation.
