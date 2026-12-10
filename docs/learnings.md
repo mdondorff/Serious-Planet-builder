@@ -182,7 +182,3 @@ Scope: frame water plan (REND-065)
 ## 2026-12-05 Judge a lake-shore change against the last good build
 Scope: frame water plan and replays (REND-065, REND-070)
 - #1818 dropped the lake bowl and tinted against the lake's level: green land was cut along node edges; its replays compared only the flood. Judge against the bench render of the last good build, candidates built on the change's code.
-
-## 2026-12-10 Lavapipe's colour at an equal-depth pixel is not stable from run to run
-Scope: renderer draw-order tests (REND-089, TEST-230)
-- Two nodes meeting at a node edge can give one pixel a bit-equal depth; under `Greater` the first drawn wins. With llvmpipe (LLVM 20.1.2) the same plan, order and driver drew view 6 equal in one CI run and different in the next (run 48657386554, pixel (125,36), depth 5.430354e-4); WARP drew it equal in both orders. Compare draw orders only at untied pixels (the counter's tied count), never byte for byte.
