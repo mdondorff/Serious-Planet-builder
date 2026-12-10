@@ -2,6 +2,7 @@
 
 Opened: 2026-12-09
 Exit: S-GroundTex-4 E2 (mode P; the lead's order #235, 2026-12-09); park after 2 lane-days with this record.
+Decision: promote (owner, 2026-12-10): REND-089 and TEST-230 in change `terrain-front-to-back`; the record is `docs/milestones/S-GroundTex-4/E2-record.md`.
 Question: how many fragments per pixel does the lit terrain pass shade at the 13 baseline poses, and if more than 1.5 anywhere, does a front-to-back block order (in the frame's plan, CON-03) or a depth pre-pass cut the pass's cost without changing the picture?
 Hypothesis: the terrain pass shades several fragments per pixel because the plan draws its nodes in tile order (coarse before fine within a face: back to front), so early depth rejects little; ordering the draws front to back leaves about one shaded fragment per pixel and cuts the pass's time where it is fragment-bound, without changing a pixel.
 Constraints: spike code on `spike/terrain-overdraw` (never merged); the order lives in the frame's plan (CON-03), behind a switch, default unchanged; counts on WARP (counting is not timing), times only in an RTX window the lead grants; the 13 baseline poses at 1440p (stills at 2560 x 1440).
@@ -37,7 +38,7 @@ Header fields (2026-12-10): Hypothesis to Code location were added for BUILD-076
 | O3 | the frame with the switch off is byte-equal to the frame without the counter code (G3 for the counter itself) | C (WARP and RTX) |
 | O4 | any order change: the frame byte-equal to main's at the 13 poses (G3) | C (RTX), WARP where the store allows |
 
-Status: open (2026-12-10: G1, G2 and G3 measured; the close and the promotion are the lead's)
+Status: closed (2026-12-10: promoted; G1, G2 and G3 met, G3 on WARP and the RTX)
 
 ## Results (WARP, 2560 x 1440, `test-render --scene capture-stills` with `PLANET_DEPTH_COMPLEXITY=1`; `raw/depth-complexity-warp.txt`)
 Today's draw order is the selection's `TileId` order: within a face the coarse levels draw before the fine ones, roughly back to front. Front-to-back (`PLANET_SPIKE_FRONT_TO_BACK=1`) orders the plan's nodes by the selection's distance to their bounds, nearest first (in `planet_frame`, CON-03). The counts are fragments per covered pixel: shaded (with the pass's depth test) and rasterized (without it).
@@ -61,7 +62,7 @@ Today's draw order is the selection's `TileId` order: within a face the coarse l
 |---|---|
 | G1 | reported at all 13 poses; today's order exceeds 1.5 at 6 (alpine-300m twice, alpine-30m, hills-30m, piedmont-30m, coast-300m-west); front-to-back at none (at most 1.03) |
 | G2 | the shaded count at alpine-30m-midday is 59 % lower; the times are in the section G2 below |
-| G3 | all 13 stills byte-equal between today's order and front-to-back (WARP); the counter itself leaves the frame byte-equal (O3) |
+| G3 | all 13 stills byte-equal between today's order and front-to-back on WARP (`raw/warp-completeness.md`) and on the RTX (`raw/stills-rtx.txt`, 2026-12-10); the counter itself leaves the frame byte-equal (O3) |
 
 Readings (mine, not measured): the rasterized count (3.2 to 5.4) is the skirts and the LOD tiles' overlap and does not change with the order; the shaded count falls to about 1.0 because near tiles now write depth before the far, coarse ones. The cost on the RTX depends on how many of today's extra fragments the hardware's coarse depth test already rejects, and on the extra draw calls: front-to-back breaks the indirect path's runs of one block (the counter view and the stills draw per node). The counts leave out the 2 x 2 quads' helper lanes.
 
