@@ -365,7 +365,7 @@ pub fn put_sets(table: &mut [u8], slots: &[(f32, f32, usize)], sets: &[SetConsta
         return Err(format!("{} material slots; the uniform holds {GPU_MATERIALS}", slots.len()));
     }
     for (k, c) in sets.iter().enumerate() {
-        if !(c.mean_luminance >= MIN_SET_LUMINANCE) {
+        if c.mean_luminance.is_nan() || c.mean_luminance < MIN_SET_LUMINANCE {
             return Err(format!("texture set {k} has a mean luminance of {}, below {MIN_SET_LUMINANCE}", c.mean_luminance));
         }
         if c.period_u <= 0 || c.period_u % 15 != 0 {

@@ -2,7 +2,6 @@
 //! f1c21f5bc, `crates/app/examples/ground_reqs/e5.rs`) into the render tests, on in-memory sets (no library read): the trilinear sampler, the cell
 //! frames and planes, and M2 (the hex fetch with the variance-preserving blend, the level 8 to 10 rules and the fades). The set's mean albedo is the
 //! grey of its mean luminance and its far roughness the manifest's mean, as the shader's `e5_mean` and `e5_nrtop` (REND-091).
-#![allow(dead_code)]
 use planet_core::cube::{direction_to_face, TangentWarp};
 use planet_core::{Face, Vec3};
 

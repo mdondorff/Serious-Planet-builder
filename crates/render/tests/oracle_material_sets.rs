@@ -59,7 +59,7 @@ fn the_shaders_layer_sums_are_gen_221s_weights_summed_by_layer() {
     let table = SurfaceMaterialTable::earth();
     let app = vec![[0.3f32, 0.3, 0.3, 0.6]; table.materials.len()];
     let slots: Vec<(f32, f32, usize)> = EARTH_LAYERS.iter().map(|&l| (0.04, 0.0, l)).collect();
-    let mut next = rng(0x5eed_e1);
+    let mut next = rng(0x005e_ede1);
     let rules: Vec<Option<usize>> = std::iter::once(None).chain(table.rules.keys().map(|k| Some(*k))).collect();
     let cases: Vec<([f32; 11], Option<usize>)> = (0..2000).map(|k| (random_vector(&mut next), rules[k % rules.len()])).collect();
     let n = slot_counts();
