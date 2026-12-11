@@ -89,9 +89,8 @@ impl SurfaceMaterialTable {
         let substrates = vec![
             e(1, vec![r("slope_cos", [NI, NI, 0.70, 0.80], 0.06)]),
             e(2, vec![r("slope_cos", [0.70, 0.78, 0.84, 0.90], 0.04)]),
-            e(
-                4,
-                vec![
+            e(4, {
+                let mut grass = vec![
                     r("slope_cos", [0.80, 0.88, PI, PI], 0.04),
                     r("precipitation_mm", [250.0, 500.0, PI, PI], 150.0),
                     r("temperature_c", [-4.0, 2.0, PI, PI], 2.0),
@@ -99,8 +98,13 @@ impl SurfaceMaterialTable {
                     // SPIKE-163 (the owner, 2026-12-11): grass wants the wetter, concave ground; on dry, convex ground of a baked region it gives way
                     // to soil (the fallback). Full at 0.45 and above, so the unbaked ground's neutral 0.5 keeps today's grass.
                     r("moisture", [0.2, 0.45, PI, PI], 0.05),
-                ],
-            ),
+                ];
+                // Spike only (SPIKE-163's cost split): PLANET_SPIKE_E4_NOMOIST drops the grass moisture response.
+                if std::env::var_os("PLANET_SPIKE_E4_NOMOIST").is_some() {
+                    grass.pop();
+                }
+                grass
+            }),
             e(
                 5,
                 vec![

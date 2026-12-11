@@ -128,6 +128,12 @@ fn m2_foot(local: vec3<f32>) -> f32 {
 }
 ",
     );
+    // Spike only (SPIKE-163's cost split): PLANET_SPIKE_E4_NOKM drops GEN-222's km octaves from the break-up in these pipelines.
+    if std::env::var_os("PLANET_SPIKE_E4_NOKM").is_some() {
+        let km = "let km = 0.5 * (breakup_octave(cu, cv, fu, fv, plane, 16u, 6u).x - 0.5) + 0.3 * (breakup_octave(cu, cv, fu, fv, plane, 14u, 7u).x - 0.5);";
+        assert_eq!(out.matches(km).count(), 1, "the break-up's km octaves");
+        out = out.replace(km, "let km = 0.0;");
+    }
     let mut m2 = include_str!("m2.wgsl").to_string();
     // Spike only (S-GroundTex-5 E4 on spike/look-layers): the look layers' constants from PLANET_SPIKE_E4_* (all off without them).
     for (key, name) in [
