@@ -8,7 +8,7 @@ Research package: `spikes/look-layers/results/results.md` on `spike/look-layers`
 |---|---|---|---|---|
 | Cost | num | at most 0.4 ms added ground shading, worst pose | first build +0.84 to +1.68 ms; the cut +0.35 to +1.09 ms (13 poses, RTX) | fail |
 | D2's bars | num | REND-081 to 086 no worse | not measured with the layers | open |
-| REND-083 (c) | num | at most 1 m on the ramp | first build (d 0.05, k 0.5), twin: p90 0.65 m in TEST-234's local form (the lead, 2026-12-11; the rows' mean form reads 40-47 m for any blend); the cut not run | pass (first build) |
+| REND-083 (c) | num | at most 1 m on the ramp | first build (d 0.05, k 0.5), twin: p90 0.65 m in TEST-234's local form (`change/look-layers-port`, unmerged; the lead, 2026-12-11; mean form 40-47 m for any blend); the cut not run | pass (first build) |
 | REND-087 | num | at most 2 % (owner, 2026-12-11) | rock + grass +1.39 % (first build, twin); single flat sets over (Rock030 +8.45, Gravel026 +4.90 %), the same with layers off | pass for the pair |
 | Look | look | descents and the 13 stills | finding 1 (first build); the cut's stills not made | fail |
 
@@ -46,7 +46,7 @@ Rows map to each variant's own dump (`target/shader-dump/<variant>/`, hashes in 
 - Flat rock (+8.45 %) and scree (+4.90 %) drift at slope 0: zero-mean layers cannot carry it; a per-set, per-level gain from the pack would cancel it (not built).
 
 ## What stays on the tag
-- Twin `ground_reqs e4-*`; `E4_*` in `m2.wgsl` from `PLANET_SPIKE_E4_*`; GEN-222 version 2 and the grass moisture response (deltas in `change/look-layers-port`, not merged).
+- Twin `ground_reqs e4-*`; `E4_*` in `m2.wgsl` from `PLANET_SPIKE_E4_*`; GEN-222 version 2 and grass moisture (deltas in `change/look-layers-port`).
 
 ## Seeds (owner, 2026-12-11)
 - Split the height blend (albedo_height.a already fetched) from the meso and macro noise (projection: nearly free at hills, 0 to 0.15 ms; 0.26 to 0.54 ms at alpine).
