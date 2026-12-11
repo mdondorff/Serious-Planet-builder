@@ -274,7 +274,8 @@ pub fn sea_levels(water: Option<&crate::water::WaterPlan>, nodes: usize) -> Vec<
 /// (`sea_level` its level, `None` on any other node) and `fill` the fragment's fill depth (0 where the tile has no bake). f32, as the shader computes it.
 pub fn liquid_depth(sea_level: Option<f32>, height: f32, fill: f32) -> f32 {
     let sea = match sea_level {
-        Some(w) => (w - height).max(0.0),
+        // -0 and +0 are one level, as `build_part` stores it (the shader reads +0).
+        Some(w) => ((w + 0.0) - height).max(0.0),
         None => 0.0,
     };
     sea.max(fill)

@@ -51,6 +51,10 @@ fn the_liquid_depth_is_the_sea_on_a_sea_node_and_the_fill_everywhere_and_a_dry_b
     assert_eq!(liquid_depth(None, -40.0, 0.0), 0.0);
     // The known limit: the same basin inside a sea node reads the sea (ADR 0051 option 1).
     assert_eq!(liquid_depth(Some(0.0), -40.0, 0.0), 40.0);
+    // A level of -0 is the level +0 the part stores (`build_part`): the same bits through the word.
+    let zero = part_of(1, &water(vec![node(0, -0.0, false)]));
+    assert_eq!(liquid_depth(Some(-0.0), 0.0, 0.0).to_bits(), node_liquid(&zero, 0, 0.0, 0.0).to_bits());
+    assert_eq!(liquid_depth(Some(-0.0), 0.0, 0.0).to_bits(), 0.0f32.to_bits());
     // f32 throughout: the subtraction is the shader's, one rounding.
     let (w, h) = (0.1f32, -0.3f32);
     assert_eq!(liquid_depth(Some(w), h, 0.0).to_bits(), (w - h).to_bits());
