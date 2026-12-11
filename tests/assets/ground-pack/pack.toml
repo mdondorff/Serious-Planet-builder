@@ -9,7 +9,7 @@ period_u = 90
 bedded = true
 mean_roughness = 0.692950
 mean_luminance = 0.078593
-mean_g = 0.643392
+mean_g = 0.718591
 source_sha256 = "d3e0dc55fc46b093631f4d0009c934003c601e69df9aa4ba41a43db3807056ee"
 
 [[set]]
@@ -19,7 +19,7 @@ period_u = 60
 bedded = false
 mean_roughness = 0.555018
 mean_luminance = 0.342005
-mean_g = 0.598809
+mean_g = 0.798898
 source_sha256 = "78849426f9e5b4da0c93ea21c464c8af5996d2be2fe562df945f35f0241dd264"
 
 [[set]]
@@ -29,7 +29,7 @@ period_u = 90
 bedded = false
 mean_roughness = 0.509895
 mean_luminance = 0.579558
-mean_g = 0.906306
+mean_g = 0.929873
 source_sha256 = "f993019a7e2a59bfdf3ddeb9b4e692bc2a734a5fb71f17581234f24065dbdac5"
 
 [[set]]
@@ -39,7 +39,7 @@ period_u = 45
 bedded = false
 mean_roughness = 0.263088
 mean_luminance = 0.144717
-mean_g = 0.510298
+mean_g = 0.630568
 source_sha256 = "9bdb8a28536f437e910824096dd8a3d8276d5186a27ad067dea4e2e762a6981b"
 
 [[set]]
@@ -49,7 +49,7 @@ period_u = 60
 bedded = false
 mean_roughness = 0.462793
 mean_luminance = 0.297199
-mean_g = 0.807411
+mean_g = 0.830804
 source_sha256 = "cbd75f0660870b3299a68c4fe7fd54efb3951cf992d4295961209619eb284c47"
 
 [[file]]
@@ -64,5 +64,5 @@ bytes = 109392
 
 [[file]]
 name = "rough_ao.bc"
-sha256 = "f572bc8e5eb8c3b59183403f4f3602b166d3275dc6825c1d17794bb372f04e03"
+sha256 = "7d2e084fdff44e984945012ec7d2339c8d3853734e7d4d515de66dfafec30145"
 bytes = 109392

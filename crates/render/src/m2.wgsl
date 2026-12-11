@@ -1,6 +1,6 @@
 // REND-091 (S-GroundTex-5 E1): M2, the hex fetch of SPIKE-160 at S-GroundTex-4 E3's level 11, ported from the E4 tag (spike/sgt4-e4 47f74f2e3,
 // `e5.wgsl`) against REND-090's material texture pack: 8 `albedo_height` (rgb the albedo), 9 the tangent normal's direction (x, y; z rebuilt), 12
-// `rough_ao` (r the roughness, g = AO x the mip's mean normal length), 11 the sampler. A tap's tangent normal is the direction times g, so the
+// `rough_ao` (r the roughness, g = the mip's mean normal length; AO out of g, owner 2026-12-11), 11 the sampler. A tap's tangent normal is the direction times g, so the
 // blended normal's length is L11's (E3's note, section 2). The sets' period, bedded flag and means come from the material uniform (`set_aux`).
 @group(0) @binding(8) var albedo_height: texture_2d_array<f32>;
 @group(0) @binding(9) var ground_normal_tex: texture_2d_array<f32>;
@@ -45,7 +45,7 @@ fn e4_mean_h(k: u32) -> f32 {
 }
 
 // A tap in the spike's normal-roughness form: xyz the tangent normal encoded `(n + 1) / 2`, n the direction (x, y from the BC5 texel, z rebuilt) times
-// g (AO x the mip's mean normal length), w the roughness.
+// g (the mip's mean normal length), w the roughness.
 fn m2_nr(uv: vec2<f32>, k: u32, lod: f32) -> vec4<f32> {
     // REND-090: the direction's stereographic projection p, decoded after the filter: n = (2p, 1 - |p|^2) / (1 + |p|^2)
     let p = textureSampleLevel(ground_normal_tex, material_sampler, uv, i32(k), lod).xy * 2.0 - vec2<f32>(1.0);
@@ -956,7 +956,7 @@ fn e5_sample(k: u32, node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3
 // two largest sets blended over the third (`sm_set_blend`), each sampled with M2 and its distance fade; the rest the flat share (a ratio of 1,
 // the geometric normal `nrm`, a diffuse factor of 1). The albedo is the mean times the blend of each set's luminance over its mean luminance,
 // the roughness the mean times the blend of its roughness over its mean roughness, the diffuse factor the blend of the normals' lengths
-// (g = AO x L), the shading normal the normalised blend.
+// (g = L), the shading normal the normalised blend.
 struct GroundSets {
     albedo: vec3<f32>,
     rough: f32,

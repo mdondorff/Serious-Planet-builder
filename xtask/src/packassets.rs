@@ -1,5 +1,5 @@
 //! BUILD-092: `cargo xtask pack-assets` packs library sets (ADR 0139) into the ground's block-compressed textures (REND-090) offline:
-//! three arrays, BC7 albedo + height, BC5 normal direction, BC5 roughness + AO x L, one layer per set, with `pack.toml` (ADR 0140).
+//! three arrays, BC7 albedo + height, BC5 normal direction, BC5 roughness + L, one layer per set, with `pack.toml` (ADR 0140).
 use crate::fetchassets::sha256_hex;
 use std::path::{Path, PathBuf};
 
@@ -30,7 +30,7 @@ pub struct SetLevels {
     pub rough_ao: Vec<Vec<[u8; 2]>>,
     pub mean_roughness: f64,
     pub mean_luminance: f64,
-    /// The mean of g = AO x L over mip 0 (numerics review F3: the sets' normal maps are not unit length, so a set's mean g darkens it as a whole).
+    /// The mean of g = L over mip 0 (numerics review F3: the sets' normal maps are not unit length, so a set's mean g darkens it as a whole).
     pub mean_g: f64,
 }
 
@@ -373,9 +373,9 @@ pub fn process(src: &SetSrc, size: usize) -> Res<SetLevels> {
     // roughness, AO and height in one level: r, ao, height
     let rah: Vec<[f32; 4]> = reduce(src.rough.iter().zip(&src.ao).zip(&src.disp).map(|((r, a), d)| [r[0], a[0], d[0], 0.0]).collect());
     let mean_roughness = rah.iter().map(|p| f64::from(p[0])).sum::<f64>() / rah.len() as f64;
-    let mean_g =
-        nrm.iter().zip(&rah).map(|(v, q)| f64::from(q[1] * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().min(1.0))).sum::<f64>()
-            / nrm.len() as f64;
+    // g = L, the normal's own length (owner, 2026-12-11: AO out of g; g = AO_mip x L made REND-087's rock +2.76 % and scree +5.33 % at 1 km;
+    // AO stays in the source library for a later re-pack: a linear BC7 with AO doubled the roughness and L errors)
+    let mean_g = nrm.iter().map(|v| f64::from((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().min(1.0))).sum::<f64>() / nrm.len() as f64;
     let mut out = SetLevels { albedo_height: vec![], normal: vec![], rough_ao: vec![], mean_roughness, mean_luminance, mean_g };
     let (mut a, mut nv, mut r, mut n) = (alb, nrm, rah, size);
     loop {
@@ -389,7 +389,7 @@ pub fn process(src: &SetSrc, size: usize) -> Res<SetLevels> {
             let d = if len > 1e-6 { [v[0] / len, v[1] / len, v[2] / len] } else { [0.0, 0.0, 1.0] };
             let e = enc_normal(d);
             nl.push([unorm8(e[0]), unorm8(e[1])]);
-            rl.push([unorm8(q[0]), unorm8(q[1] * len.min(1.0))]);
+            rl.push([unorm8(q[0]), unorm8(len.min(1.0))]);
         }
         out.normal.push(nl);
         out.rough_ao.push(rl);
@@ -596,8 +596,9 @@ mod tests {
             let sx = if (i % n + i / n).is_multiple_of(2) { 0.9 } else { -0.9 };
             *px = [sx * 0.5 + 0.5, 0.5, 0.9 * 0.5 + 0.5, 1.0];
         }
+        // AO 0.5 everywhere: g = L ignores it (owner, 2026-12-11, AO out of g); g = AO x L would halve every level's g
         for px in src.ao.iter_mut() {
-            *px = [1.0, 1.0, 1.0, 1.0];
+            *px = [0.5, 0.5, 0.5, 1.0];
         }
         let lv = process(&src, n).unwrap();
         let mean_g = |l: usize| lv.rough_ao[l].iter().map(|p| f64::from(p[1])).sum::<f64>() / lv.rough_ao[l].len() as f64 / 255.0;
@@ -643,7 +644,7 @@ mod tests {
         // the mean tilt removed: the last level's direction is straight up (x, y at the middle code)
         let top = lv.normal[4][0];
         assert!((i32::from(top[0]) - 128).abs() <= 1 && (i32::from(top[1]) - 128).abs() <= 1, "{top:?}");
-        // g = AO x L: L shrinks up the chain (the bumps average out), so the last level's g is below mip 0's mean
+        // g = L: L shrinks up the chain (the bumps average out), so the last level's g is below mip 0's mean
         let g0 = lv.rough_ao[0].iter().map(|p| f64::from(p[1])).sum::<f64>() / lv.rough_ao[0].len() as f64;
         assert!(f64::from(lv.rough_ao[4][0][1]) < g0, "g {} against {g0}", lv.rough_ao[4][0][1]);
         assert!((lv.mean_roughness - 0.62).abs() < 0.05, "{}", lv.mean_roughness);
@@ -774,23 +775,23 @@ mod tests {
 
     /// TEST-231's references (lead 2026-12-10: the decode bounds set before data were proxies; the measured decode is the reference and a
     /// set fails when any figure is more than 10 % worse): per set and size the worst level's BC7 RMS and p99 (/255), the normal's angle
-    /// RMS and p99 (degrees), rough_ao's RMS and p99 (/255), intel_tex_2 0.5.0 on Rasierklinge, 2026-12-10, the stereographic normal and mip 0 at most unit length (numerics review F2).
+    /// RMS and p99 (degrees), rough_ao's RMS and p99 (/255), intel_tex_2 0.5.0 on Rasierklinge, 2026-12-10, the stereographic normal and mip 0 at most unit length (numerics review F2); rough_ao with g = L (AO out, owner 2026-12-11).
     const REFERENCE: [(&str, usize, [f64; 6]); 13] = [
-        ("Rock030", 128, [2.65, 7.0, 3.01, 7.40, 2.07, 6.0]),
-        ("Gravel026", 128, [4.84, 13.0, 2.54, 5.05, 3.40, 9.0]),
-        ("Snow006", 128, [1.20, 3.0, 0.58, 1.79, 1.09, 4.0]),
-        ("Grass004", 128, [4.18, 11.0, 1.05, 2.01, 1.54, 4.0]),
-        ("Ground037", 128, [3.18, 9.0, 0.73, 1.27, 1.25, 3.0]),
-        ("Rock030", 1024, [2.66, 7.0, 3.67, 9.31, 2.25, 8.0]),
-        ("Gravel026", 1024, [4.84, 13.0, 3.48, 8.08, 4.05, 12.0]),
-        ("Snow006", 1024, [1.20, 3.0, 1.51, 3.96, 1.09, 4.0]),
-        ("Grass004", 1024, [6.24, 17.0, 2.87, 5.94, 3.90, 10.0]),
-        ("Ground037", 1024, [5.09, 15.0, 2.94, 6.21, 2.24, 7.0]),
+        ("Rock030", 128, [2.65, 7.0, 3.01, 7.40, 2.19, 7.0]),
+        ("Gravel026", 128, [4.84, 13.0, 2.54, 5.05, 2.23, 5.0]),
+        ("Snow006", 128, [1.20, 3.0, 0.58, 1.79, 0.71, 2.0]),
+        ("Grass004", 128, [4.18, 11.0, 1.05, 2.01, 1.50, 4.0]),
+        ("Ground037", 128, [3.18, 9.0, 0.73, 1.27, 1.13, 3.0]),
+        ("Rock030", 1024, [2.66, 7.0, 3.67, 9.31, 2.38, 8.0]),
+        ("Gravel026", 1024, [4.84, 13.0, 3.48, 8.08, 2.60, 8.0]),
+        ("Snow006", 1024, [1.20, 3.0, 1.51, 3.96, 0.96, 3.0]),
+        ("Grass004", 1024, [6.24, 17.0, 2.87, 5.94, 3.56, 9.0]),
+        ("Ground037", 1024, [5.09, 15.0, 2.94, 6.21, 2.19, 7.0]),
         // the synthetic fixtures at 64: structure (layout, mips, channels, rim); their BC7 figures are the encoder's worst cases (an
         // independent gradient per channel, white noise), recorded, not quality targets
-        ("Grad", 64, [20.37, 54.0, 1.14, 1.99, 1.13, 2.0]),
-        ("Check", 64, [1.77, 5.0, 1.14, 1.99, 1.16, 2.0]),
-        ("Noise", 64, [29.25, 99.0, 1.14, 1.99, 1.15, 2.0]),
+        ("Grad", 64, [20.37, 54.0, 1.14, 1.99, 0.79, 2.0]),
+        ("Check", 64, [1.77, 5.0, 1.14, 1.99, 0.82, 2.0]),
+        ("Noise", 64, [29.25, 99.0, 1.14, 1.99, 0.81, 2.0]),
     ];
 
     /// The figures of `name` at `size` that are more than 10 % worse than the reference;
