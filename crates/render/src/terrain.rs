@@ -128,7 +128,23 @@ fn m2_foot(local: vec3<f32>) -> f32 {
 }
 ",
     );
-    out.push_str(include_str!("m2.wgsl"));
+    let mut m2 = include_str!("m2.wgsl").to_string();
+    // Spike only (S-GroundTex-5 E4 on spike/look-layers): the look layers' constants from PLANET_SPIKE_E4_* (all off without them).
+    for (key, name) in [
+        ("PLANET_SPIKE_E4_HB", "E4_HB_D"),
+        ("PLANET_SPIKE_E4_HB_K", "E4_HB_K"),
+        ("PLANET_SPIKE_E4_MESO", "E4_MESO"),
+        ("PLANET_SPIKE_E4_MACRO", "E4_MACRO"),
+    ] {
+        if let Some(v) = std::env::var(key).ok().and_then(|v| v.parse::<f32>().ok()) {
+            let from = format!("const {name}: f32 = ");
+            if let Some(i) = m2.find(&from) {
+                let j = m2[i..].find(';').map(|j| i + j).unwrap_or(i);
+                m2.replace_range(i..j, &format!("{from}{v:?}"));
+            }
+        }
+    }
+    out.push_str(&m2);
     out
 }
 
