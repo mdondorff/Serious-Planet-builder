@@ -4,7 +4,7 @@
 The pack command (BUILD-092) and the format (REND-090) SHALL be tested at tier A on fixture sets and on the committed CI pack, and locally on the library's sets, against the decode references below (bound moved after a result, lead 2026-12-10): the decode of every level against its source level no more than 10 % worse than its set's reference, the manifest's refusals, and the CI pack's size; and at tier C the CI pack bound on the BC path and on the fallback path.
 
 Verify: A, C
-Status: planned
+Status: active
 Source: Lead 2026-12-10 (S-GroundTex-5 E3, order #243; IDs), BUILD-092, REND-090, ADR 0140
 Detail:
 - the figures per set, its worst level: BC7 albedo and height RMS and p99 (/255, all four channels); the BC5 normal direction's angle RMS and p99 (degrees); BC5 rough_ao RMS and p99 (/255); each RMS and degree figure at most 1.1 x its reference, each p99 in /255 (whole codes) at most max(1.1 x, + 1 code); a set or size without a reference fails;
