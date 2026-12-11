@@ -1,0 +1,1 @@
+- 2026-12-11 sort-time-wallclock: REND-089's sort-time check is a wall-clock check (TEST-230, BUILD-003): run alone in release by cargo xtask perf wallclock; CI and test no longer time it on shared runners

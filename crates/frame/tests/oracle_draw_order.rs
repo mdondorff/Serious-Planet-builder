@@ -2,6 +2,8 @@
 //! and the CPU time the order costs the plan builder. The bound is set before the code (TEST-230): ordering 4,096 nodes (over the largest
 //! plan of the baseline poses, 2,959 nodes at alpine-30m-midday) takes at most 0.25 ms, the median of 31 runs: about 1.5 % of a 16.6 ms
 //! frame. The plan builder sorts on the plan worker (STRM-016); a cover or stale frame sorts its drawn nodes on the frame thread.
+//! The sort-time check is a wall-clock check (BUILD-003): ignored here, run alone in release by `cargo xtask perf wallclock` under the
+//! readiness gate (on shared CI runners it measured 0.35 ms, the runner's CPU, not the order); the order checks stay tier B.
 
 use planet_core::{Face, TileId};
 use planet_frame::{order_front_to_back, plan_terrain, scripted_views, LodParams, TerrainDraw, TerrainRequest, TerrainView};
@@ -41,6 +43,7 @@ fn the_order_is_by_key_then_tile_id_ascending() {
 
 // spec: REND-089, TEST-230
 #[test]
+#[ignore = "wall clock: cargo xtask perf wallclock"]
 fn ordering_a_large_plan_costs_at_most_its_bound() {
     let t = template();
     let base: Vec<TerrainDraw> = (0..SORT_NODES as u32).map(|i| node(&t, 12, i)).collect();
