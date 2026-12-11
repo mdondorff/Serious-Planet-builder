@@ -7,8 +7,8 @@
 - [x] 2.3 ADR 0142 (proposed), the ADR index
 
 ## 3. Tests (TEST-236)
-- [ ] 3.1 tier A: options, layout, inputs and targets, pairing and refusals, decode and table, arguments, the dump
-- [ ] 3.2 the ignored real-driver test on Rasierklinge
+- [x] 3.1 tier A: options, layout, inputs and targets, pairing and refusals, decode and table, arguments, the dump
+- [x] 3.2 the ignored real-driver test on Rasierklinge
 
 ## 4. The skill
 - [x] 4.1 `.claude/skills/shader-cost/SKILL.md`

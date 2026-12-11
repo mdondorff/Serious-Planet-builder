@@ -4,7 +4,7 @@ Status: proposed (crusader, 2026-12-11, the lead's order for S-GroundTex-5 S4; t
 ## Context
 - The ground shading cost (E1, E4) is judged by REND-077 timing alone; nothing says why a change costs what it costs (register pressure, local memory).
 - Register counts depend on two compilers (naga to SPIR-V, the driver to its ISA) and on wgpu's options (bounds checks, loop bounding); reading WGSL cannot predict them.
-- `VK_KHR_pipeline_executable_properties` reports per-stage statistics; Rasierklinge's NVIDIA driver (621.01) gives register count, local memory, stack and binary size, and no instruction count (the probe, 2026-12-11).
+- `VK_KHR_pipeline_executable_properties` reports per-stage statistics: NVIDIA reports registers, local memory, stack and binary size, and no instruction count (probe 2026-12-11; details in BUILD-093).
 - ADR 0005 keeps xtask small; ADR 0140 extended its exception for the pack command.
 - The note's other vendors' tools (AMD RGA, Apple's Metal tools) need hardware this project does not use.
 

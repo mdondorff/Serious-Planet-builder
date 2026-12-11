@@ -762,7 +762,7 @@ struct FOut { @location(0) c: vec4<f32>, @location(1) id: vec4<u32> }
         m.entry_points.iter().position(|e| e.name == n).unwrap()
     }
 
-    // spec: BUILD-093
+    // spec: BUILD-093, TEST-236
     #[test]
     fn layout_holds_every_resource_the_module_declares() {
         let (m, _) = parsed();
@@ -780,7 +780,7 @@ struct FOut { @location(0) c: vec4<f32>, @location(1) id: vec4<u32> }
         assert_eq!(source_hash("a"), 0xaf63_dc4c_8601_ec8c);
     }
 
-    // spec: BUILD-093
+    // spec: BUILD-093, TEST-236
     #[test]
     fn vertex_inputs_are_one_buffer_by_location_and_targets_follow_the_outputs() {
         let (m, _) = parsed();
@@ -791,7 +791,7 @@ struct FOut { @location(0) c: vec4<f32>, @location(1) id: vec4<u32> }
         assert_eq!(t, vec![vk::Format::R16G16B16A16_SFLOAT, vk::Format::R32G32B32A32_UINT]);
     }
 
-    // spec: BUILD-093
+    // spec: BUILD-093, TEST-236
     #[test]
     fn plan_pairs_fragments_with_the_vertex_and_lists_compute() {
         let (m, _) = parsed();
@@ -805,7 +805,7 @@ struct FOut { @location(0) c: vec4<f32>, @location(1) id: vec4<u32> }
         assert!(plan(&m, Some("vs_none"), &[]).unwrap_err().contains("vs_none"));
     }
 
-    // spec: BUILD-093
+    // spec: BUILD-093, TEST-236
     #[test]
     fn options_match_wgpu_hal_and_follow_robustness() {
         let o = spv_options(Robustness { buffer_access2: true, image_access: false });
@@ -826,7 +826,7 @@ struct FOut { @location(0) c: vec4<f32>, @location(1) id: vec4<u32> }
         assert_eq!(words[1], 0x0001_0600, "SPIR-V 1.6");
     }
 
-    // spec: BUILD-093
+    // spec: BUILD-093, TEST-236
     #[test]
     fn nvidia_local_memory_reads_the_lower_half_and_the_table_shows_changes() {
         assert_eq!(decode(NVIDIA, "Local Memory Size", &Value::Uint(68_719_477_760)), Some(1024));
@@ -846,7 +846,7 @@ struct FOut { @location(0) c: vec4<f32>, @location(1) id: vec4<u32> }
         assert!(lines[2].trim_end().ends_with('-'), "no binary size given: {t}");
     }
 
-    // spec: BUILD-093
+    // spec: BUILD-093, TEST-236
     #[test]
     fn arguments_are_checked() {
         assert!(parse(&[]).unwrap_err().contains("no WGSL file"));
@@ -857,7 +857,7 @@ struct FOut { @location(0) c: vec4<f32>, @location(1) id: vec4<u32> }
         assert_eq!(a.files.len(), 2);
     }
 
-    // spec: BUILD-093
+    // spec: BUILD-093, TEST-236
     #[test]
     #[ignore = "needs a Vulkan 1.3 driver with VK_KHR_pipeline_executable_properties (BUILD-093); run locally on Rasierklinge"]
     fn the_driver_reports_registers_and_local_memory() {

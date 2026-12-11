@@ -20,6 +20,8 @@ mod real_store;
 mod residency_headroom;
 #[path = "river_flight.rs"]
 mod river_flight;
+#[path = "shader_dump_option.rs"]
+mod shader_dump_option;
 #[path = "shadow_rig.rs"]
 mod shadow_rig;
 #[path = "site_descent.rs"]

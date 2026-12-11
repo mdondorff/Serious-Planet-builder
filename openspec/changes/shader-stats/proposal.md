@@ -10,5 +10,5 @@ S-GroundTex-5 S4 (the lead's order, 2026-12-11; the owner's WGSL toolchain note 
 ## Impact
 - Specs: build-tooling (BUILD-093), testing (TEST-236).
 - Dependencies: `ash` 0.38.0 and `naga` 30.0.1 in xtask, both already in the lock through wgpu.
-- Renderer: three terrain module sites call the dump (a no-op without the option); no pixel, plan or pipeline changes, so no golden moves.
+- Renderer: three terrain module sites call the dump (a no-op without the option); no pixel, plan or pipeline changes, so no golden moves. The dump folder is a process-wide setting on purpose (set once by the CLI; the module sites are deep in pipeline creation); a per-renderer option is the alternative if tests ever need two folders at once.
 - The first run (main's E1 ground fragment against E4 and the cut) goes into the E4 record draft as a redesign seed.
