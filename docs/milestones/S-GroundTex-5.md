@@ -15,8 +15,8 @@ Out of scope:
 ## Decisions (at most 3 open)
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
-| D1 | Promote E4 and E5 into the port | when their gates pass | park, keep-off | 2026-12-16 | open |
-| D2 | Material on by default (one /bless of the lit goldens) | after D1, the flight and far views (1, 30, 300 km) | keep-off | 2026-12-17 | open |
+| D1 | Promote E4 and E5 into the port | when their gates pass | park, keep-off | 2026-12-16 | answered: park E4 (owner, 2026-12-11); E5 parked |
+| D2 | Material on by default (one /bless of the lit goldens) | after D1, the flight, far views (1, 30, 300 km) and S5 | keep-off | 2026-12-17 | open |
 ## Side track (at most 3 open; outside the 4 KB)
 Stage versions: the material function's version (E1, E2); the texture set format (E3)
 Sprint views: E1's material views; lit goldens only at D2
@@ -24,12 +24,15 @@ Sprint views: E1's material views; lit goldens only at D2
 |---|---|---|---|---|
 | S1 | #1982 (front to back) and the 2.5 ms change merge on their own | S-GroundTex-4 | no, because separate PRs | done (PRs 1989, 1986) |
 | S2 | The F9 chessboard: the fixture climate read bilinearly (GEN-223), explorer | owner's F9 look, 2026-12-11 | no, because the fixture world only | done (PR 2003) |
-| S3 | I1/I2 lake grass: E2 dropped the lake nodes' level and the fill channel does not hold the lake stage's lakes; take the lake's level where the per-pixel lake mask is wet, explorer | owner's flight, 2026-12-11 | no, because E2 is done and the fix restores the lake bed on the off-by-default path; D2's lit goldens come after it | open |
-| S4 | Shader statistics: `cargo xtask shader-stats`, the driver's register, spill and instruction counts per WGSL entry point (Vulkan pipeline executable properties; BUILD-093, ADR 0142) and a shader-cost skill; first run E1 against E4, crusader | owner, 2026-12-11 (the WGSL toolchain note) | no, because a measuring tool; timing stays the verdict | open |
+| S3 | I1/I2 lake grass: the lake's level where the lake mask is wet (REND-092), explorer | owner's flight, 2026-12-11 | no, because E2 is done; off by default | open |
+| S4 | `cargo xtask shader-stats` (driver register and spill counts; BUILD-093, ADR 0142) and a shader-cost skill; E1 against E4, crusader | owner, 2026-12-11 | no, because a measuring tool | open |
+| S5 | D2's far look, option 3: the Earth table's sand-grass ramp over 250-900 mm a year, a forest entry with its LOOK-015 appearance, snow's slope response, sand warmer; E1's cost rechecked, spikes | owner, 2026-12-11 | no, because no exit's gate changes; D2 waits on it | open |
 ## Changes
 - 2026-12-10 | Status | draft -> active | owner
 - 2026-12-11 | E5 Gate | alpine accepted over 2.5 ms until the per-tile flag (next sprint); tap2, biplanar dropped | owner
 - 2026-12-11 | E3 Done when | AO out of the normal's length (REND-087) | owner
 - 2026-12-11 | E4 Lane | explorer after E2 -> crusader (E1 done; explorer keeps F9) | lead
 - 2026-12-11 | E4 Done when | + km-scale break-up octaves (GEN-222), moisture responses in grass and soil | owner
+- 2026-12-11 | D1 | open -> park E4 | owner
+- 2026-12-11 | D2 condition | + S5, the far look option 3 | owner
 ## Close
