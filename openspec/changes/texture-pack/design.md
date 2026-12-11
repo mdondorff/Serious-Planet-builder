@@ -77,5 +77,5 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 - With g = L every set passes: rock +1.78, scree +1.05, grass -0.70, soil +0.76, snow -0.43 %, the mix -0.97 %; AO folded into the vectors before the mips left rock +2.07 %.
 - The owner's look: `lanes/digest/sprints/S-GroundTex-5/e3-ao/` (product against g = L at 15 poses; up to +5.7 sRGB lighter at midday).
 - AO in the pack: a linear BC7 `rough_ao` (r roughness, g L, b AO) at the same 1 B a texel doubled the roughness and L errors (1024, level 0, per channel: Grass004 r 7.92 g 6.58 /255; Gravel026 3.69 4.49), over TEST-231's references; so `rough_ao` stays BC5 (r roughness, g L) and AO stays in the library's sources for a later re-pack (indirect use: ambient x AO; the lighting epic after ground-textures, owner 2026-12-11): REND-090 names the path, a fourth one-channel BC4 array (0.5 B a texel) from the same sources, not measured here.
-- REND-091's `rough_ao` line (g = L) is changed in the open change `ground-pack-source`'s MODIFIED block (one block per requirement across open changes).
+- REND-091's `rough_ao` line (g = L): this change's MODIFIED block, built from the main spec after `ground-pack-source`'s archive (#1997).
 
