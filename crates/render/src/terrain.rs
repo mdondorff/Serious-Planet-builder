@@ -79,6 +79,98 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
     out
 }
 
+/// REND-091 (TEST-232): the two lit sources of the material pipelines with the ground pack bound (the lit pass and the lit pass with the
+/// atmosphere), and the two product sources, by name: for the validation oracle and the off path's static check.
+pub fn ground_sets_sources(cells: u32) -> Vec<(&'static str, String, bool)> {
+    let lit = compact_terrain_shader(cells);
+    let atmo = format!("{}{}", compact_terrain_shader(cells), crate::atmosphere::terrain_atmosphere_source());
+    vec![
+        ("terrain-lit-ground-sets", ground_sets_source(lit.clone()), true),
+        ("terrain-lit-atmosphere-ground-sets", ground_sets_source(atmo.clone()), true),
+        ("terrain-lit", lit, false),
+        ("terrain-lit-atmosphere", atmo, false),
+    ]
+}
+
+/// REND-091: the lit source of a material pipeline with the ground pack bound: `m2.wgsl` appended, `material_lit` returning REND-091's composite in
+/// place of REND-080's multiplier, and today's ground detail replaced by the neutral one in the lit views with the function on (a debug view, or the
+/// function off, keeps it). Only these pipelines hold the code; the product pipelines' sources have none of it (TEST-232).
+pub fn ground_sets_source(source: String) -> String {
+    let ret = "    return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w, gd.normal);\n";
+    assert_eq!(source.matches(ret).count(), 1, "material_lit's REND-080 return");
+    let mut out = source.replace(
+        ret,
+        "    // REND-091: the sets' composite over the function's mean; the diffuse factor (AO x the normals' length) on the multiplier. The lit paths form\n    // the climate albedo again from the normal they shade with (M2's), so the multiplier divides by that one and the climate albedo cancels.\n    let gs = ground_sets(in.node_index, in.local, normalize(tn), up, in.height - g.extra.x, m2_foot(in.local), ms.acc, ms.l0, ms.l1);\n    let gcs = clamp(dot(normalize(gs.normal), up), 0.0, 1.0);\n    let gbase = max(albedo_of(g.albedo, climate.x, climate.y, gcs, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local))), vec3<f32>(0.01));\n    return MaterialLit(gs.albedo * gs.diffuse / gbase, gs.rough, gs.normal);\n",
+    );
+    assert_eq!(out.matches("fn ground_detail(node_index: u32,").count(), 1, "today's ground detail");
+    out = out.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");
+    out.push_str(
+        "
+// REND-091: today's ground detail is not drawn in the lit views with the function on and the pack bound (the neutral detail; the specular takes M2's
+// roughness and normal); a debug view, or the function off, keeps today's detail (both branch on uniforms).
+fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<f32>, t: f32, p: f32, h: f32, drv: vec3<f32>, chn: vec2<f32>) -> GroundDetail {
+    if (g.mode.x > 1u || mtab.flags.x == 0u) {
+        return ground_detail_full(node_index, local, normal, up, t, p, h, drv, chn);
+    }
+    var out: GroundDetail;
+    out.mul = vec3<f32>(1.0);
+    out.normal = normal;
+    out.rough = 1.0;
+    out.tone = vec3<f32>(0.0);
+    out.w = vec4<f32>(0.0);
+    out.w2 = vec2<f32>(0.0);
+    out.foot = m2_foot(local);
+    return out;
+}
+// The fragment's footprint in metres: the largest screen derivative of its local position (E5's `foot`).
+fn m2_foot(local: vec3<f32>) -> f32 {
+    return max(abs(fwidth(local.x)), max(abs(fwidth(local.y)), abs(fwidth(local.z))));
+}
+",
+    );
+    out.push_str(include_str!("m2.wgsl"));
+    out
+}
+
+/// REND-091: the plan's material table with the per-slot `(f0, metallic, layer)` and the per-set constants of the bound pack (`put_sets`) and the
+/// pack's size in `flags.y`: each slot's set name (LOOK-016, the plan part's `pbr`) resolved against the pack's sets; a name the pack lacks is refused.
+pub fn ground_sets_table(
+    part: &planet_frame::surface_material::SurfaceMaterialPart,
+    pack: &(u32, Vec<crate::groundpack::PackSet>),
+) -> Result<Vec<u8>, String> {
+    use planet_frame::surface_material::{put_sets, SetConstants};
+    let (size, sets) = pack;
+    let slots = part
+        .pbr
+        .iter()
+        .map(|(name, f0, metallic)| {
+            let layer = match name {
+                None => None,
+                Some(n) => Some(sets.iter().position(|s| &s.name == n).ok_or_else(|| {
+                    format!(
+                        "the surface material names the texture set {n:?}, which the bound ground pack lacks (its sets: {})",
+                        sets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
+                    )
+                })?),
+            };
+            Ok((*f0, *metallic, layer))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let consts: Vec<SetConstants> = sets
+        .iter()
+        .map(|s| SetConstants {
+            mean_luminance: s.mean_luminance as f32,
+            mean_roughness: s.mean_roughness as f32,
+            period_u: s.period_u,
+            bedded: s.bedded,
+        })
+        .collect();
+    let mut table = part.table.clone();
+    put_sets(&mut table, &slots, &consts)?;
+    table[20..24].copy_from_slice(&size.to_le_bytes());
+    Ok(table)
+}
+
 /// The product shader up to the vertex stage: the globals, the node record, the vertex output and the declarations the stages share.
 /// The vertex stage itself is the compact tile's (`compact_terrain_shader`, REND-016) or the reference renderer's.
 pub(crate) const SHADER_HEAD: &str = concat!(
@@ -675,7 +767,7 @@ fn albedo_of(tab: array<vec4<f32>, 10>, t: f32, p: f32, cs: f32, h: f32, ramp_mi
 
 // The albedo multiplier of the lit view (GT): the detail's `mul`, and where the ground is land (no snow, no beach, no seabed) the albedo of the
 // materials there (`gd.tone`) in place of the climate's, by the detail strength. Off (strength 0, or the debug views) the multiplier is 1.
-fn detail_mul(gd: GroundDetail, view: u32, tab: array<vec4<f32>, 10>, t: f32, p: f32, cs: f32, h: f32, ramp_min: f32) -> vec3<f32> {
+fn detail_mul(gd: GroundDetail, view: u32, tab: array<vec4<f32>, 10>, t: f32, cs: f32, h: f32, ramp_min: f32, base: vec3<f32>) -> vec3<f32> {
     if (view > 1u || g.detail.x <= 0.0 || gd.rough < 0.0) {
         return select(vec3<f32>(1.0), gd.mul, view <= 1u);
     }
@@ -683,7 +775,7 @@ fn detail_mul(gd: GroundDetail, view: u32, tab: array<vec4<f32>, 10>, t: f32, p:
     let beach_w = (1.0 - smoothstep(tab[9].x, tab[9].x + tab[9].y, h)) * (1.0 - snow_w);
     let land_w = smoothstep(-max(tab[9].z, ramp_min), 0.0, h);
     let k = g.detail.x * land_w * (1.0 - snow_w) * (1.0 - beach_w);
-    let base = max(albedo_of(tab, t, p, cs, h, ramp_min), vec3<f32>(0.01));
+    // SPIKE-161 (a): the climate albedo `base` (`max(albedo_of(...), 0.01)`) formed once by the entry, shared with the material function.
     return gd.mul * mix(vec3<f32>(1.0), gd.tone / base, k);
 }
 
@@ -870,11 +962,15 @@ fn fs_lit_view(in: VsOut) -> LitOut {
     let drv = tile_drivers(in, cells);
     let chn = tile_channels(in, cells);
     // REND-068: the lit paths shade with the cell's bilinear texel normal, so the triangulation does not show
-    var gd = ground_detail(in.node_index, in.local, tile_normal(in), up, climate.x, climate.y, in.height - g.extra.x, drv, chn);
+    let tn = tile_normal(in);
+    var gd = ground_detail(in.node_index, in.local, tn, up, climate.x, climate.y, in.height - g.extra.x, drv, chn);
     let ramp = shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local));
+    let cs = clamp(dot(normalize(gd.normal), up), 0.0, 1.0);
+    let base = max(albedo_of(g.albedo, climate.x, climate.y, cs, in.height - g.extra.x, ramp), vec3<f32>(0.01));
     // The surface material function (REND-080): off, the multiplier and the roughness come back as they were.
-    let ml = material_lit(in, up, climate, drv, chn, gd, detail_mul(gd, g.mode.x, g.albedo, climate.x, climate.y, clamp(dot(normalize(gd.normal), up), 0.0, 1.0), in.height - g.extra.x, ramp), ramp);
+    let ml = material_lit(in, up, tn, climate, drv, chn, gd, detail_mul(gd, g.mode.x, g.albedo, climate.x, cs, in.height - g.extra.x, ramp, base), base);
     gd.rough = ml.rough;
+    gd.normal = ml.normal;
     // The direct sun term is unshadowed here: the shadow of the march applies to `sun-direct` in the shadow-apply pass (REND-051).
     var rgb = shade_lit(g.mode.x, g.albedo, gd.normal, up, climate.x, climate.y, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)), sun, g.range.z) * ml.mul;
     // The sum is clamped like the rest of the lit radiance: the scene target is f16.
@@ -895,8 +991,8 @@ fn fs_lit_view(in: VsOut) -> LitOut {
         sunlit = false;
     }
     // The surface material views (REND-080): the dominant material and the three largest weights.
-    if (g.mode.x >= 14u) {
-        rgb = clamp(material_view_colour(in, up, climate, drv, chn) * 0.31830988618 * g.range.z, vec3<f32>(0.0), vec3<f32>(60000.0));
+    if (MATERIAL_VIEWS && g.mode.x >= 14u) {
+        rgb = clamp(material_view_colour(in, up, tn, climate, drv, chn) * 0.31830988618 * g.range.z, vec3<f32>(0.0), vec3<f32>(60000.0));
         sunlit = false;
     }
     if (g.extra.y > 3.5) {
@@ -1439,8 +1535,10 @@ struct LitGpu {
     atmosphere_pipeline_cut: Option<wgpu::RenderPipeline>,
     /// The same pipelines with the surface material function compiled in (REND-080; whole, cut), made on the first frame whose plan carries the part: a
     /// default frame runs the pipelines above, which leave the function out.
-    material: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
-    atmosphere_material: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    /// SPIKE-161 (a): with the views flag they were made with (a plan drawing a material view has its own pipelines).
+    /// SPIKE-161 (b): and the key of the generated `sm_mean` (0 for the loop's).
+    material: Option<(bool, u64, (wgpu::RenderPipeline, wgpu::RenderPipeline))>,
+    atmosphere_material: Option<(bool, u64, (wgpu::RenderPipeline, wgpu::RenderPipeline))>,
     /// The scale references pass (REND-036).
     refs: crate::refs::RefPass,
 }
@@ -1450,18 +1548,23 @@ const CUT_CONSTANTS: [(&str, f64); 1] = [("CUT_QUADRANTS", 1.0)];
 /// The same for the lit pipelines with the surface material function compiled in (REND-080), whole and cut.
 const MATERIAL_CONSTANTS: [(&str, f64); 1] = [("SURFACE_MATERIAL", 1.0)];
 const MATERIAL_CUT_CONSTANTS: [(&str, f64); 2] = [("CUT_QUADRANTS", 1.0), ("SURFACE_MATERIAL", 1.0)];
+/// SPIKE-161 (a): the material pipelines of a plan that draws a material view (modes 14 and 15) compile the views' branch in.
+const MATERIAL_VIEW_CONSTANTS: [(&str, f64); 2] = [("SURFACE_MATERIAL", 1.0), ("MATERIAL_VIEWS", 1.0)];
+const MATERIAL_VIEW_CUT_CONSTANTS: [(&str, f64); 3] = [("CUT_QUADRANTS", 1.0), ("SURFACE_MATERIAL", 1.0), ("MATERIAL_VIEWS", 1.0)];
 
 fn fragment_options(cut: bool) -> wgpu::PipelineCompilationOptions<'static> {
     wgpu::PipelineCompilationOptions { constants: if cut { &CUT_CONSTANTS } else { &[] }, ..Default::default() }
 }
 
 /// The fragment options of a lit pipeline: the cut, and the surface material function compiled in or left out (REND-080).
-fn lit_fragment_options(cut: bool, material: bool) -> wgpu::PipelineCompilationOptions<'static> {
-    let constants: &'static [(&'static str, f64)] = match (cut, material) {
-        (false, false) => &[],
-        (true, false) => &CUT_CONSTANTS,
-        (false, true) => &MATERIAL_CONSTANTS,
-        (true, true) => &MATERIAL_CUT_CONSTANTS,
+fn lit_fragment_options(cut: bool, material: bool, views: bool) -> wgpu::PipelineCompilationOptions<'static> {
+    let constants: &'static [(&'static str, f64)] = match (cut, material, views) {
+        (false, false, _) => &[],
+        (true, false, _) => &CUT_CONSTANTS,
+        (false, true, false) => &MATERIAL_CONSTANTS,
+        (true, true, false) => &MATERIAL_CUT_CONSTANTS,
+        (false, true, true) => &MATERIAL_VIEW_CONSTANTS,
+        (true, true, true) => &MATERIAL_VIEW_CUT_CONSTANTS,
     };
     wgpu::PipelineCompilationOptions { constants, ..Default::default() }
 }
@@ -2083,7 +2186,7 @@ impl TerrainRenderer {
         if self.lit.is_some() {
             return;
         }
-        let (pipeline, pipeline_cut) = self.lit_terrain_pipelines(ctx, false);
+        let (pipeline, pipeline_cut) = self.lit_terrain_pipelines(ctx, false, false, None);
         let path = LitPath::new(ctx, self.size);
         // The scene target, `sun-direct` and its apply pipeline, the exposure buffers, three post pipelines and the terrain pipelines (whole nodes, nodes over some quadrants).
         self.lit_objects = 1 + 1 + 3 + 2 + 1 + 2 + 1;
@@ -2102,7 +2205,13 @@ impl TerrainRenderer {
 
     /// The terrain's lit pipelines without the atmosphere (whole nodes, nodes over some quadrants), with the surface material function compiled in when
     /// `material` (REND-080) or left out.
-    fn lit_terrain_pipelines(&self, ctx: &GpuContext, material: bool) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+    fn lit_terrain_pipelines(
+        &self,
+        ctx: &GpuContext,
+        material: bool,
+        views: bool,
+        gen: Option<&[u8]>,
+    ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
         let device = &ctx.device;
         let hdr = crate::lit::HDR_FORMAT;
         let depth = wgpu::DepthStencilState {
@@ -2118,9 +2227,16 @@ impl TerrainRenderer {
             Some(wgpu::ColorTargetState { format: hdr, blend: None, write_mask: wgpu::ColorWrites::ALL }),
         ];
         let c = &self.compact;
+        let mut lit_source = compact_terrain_shader(self.cells);
+        if let Some(t) = gen {
+            lit_source = crate::material::with_generated_sm_mean(&lit_source, t);
+        }
+        if material && self.ground.pack.is_some() {
+            lit_source = ground_sets_source(lit_source);
+        }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain-compact-lit"),
-            source: wgpu::ShaderSource::Wgsl(compact_terrain_shader(self.cells).into()),
+            source: wgpu::ShaderSource::Wgsl(lit_source.into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("compact-lit-layout"),
@@ -2146,7 +2262,7 @@ impl TerrainRenderer {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some("fs_lit"),
-                    compilation_options: lit_fragment_options(cut, material),
+                    compilation_options: lit_fragment_options(cut, material, views),
                     targets: &targets,
                 }),
                 primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
@@ -2161,7 +2277,13 @@ impl TerrainRenderer {
 
     /// The terrain's lit pipelines with the atmosphere (whole nodes, nodes over some quadrants), made from the terrain shader with the
     /// measurement variant of [`set_measure_variant`](TerrainRenderer::set_measure_variant) applied (none: the product source).
-    fn atmosphere_terrain_pipelines(&self, ctx: &GpuContext, material: bool) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+    fn atmosphere_terrain_pipelines(
+        &self,
+        ctx: &GpuContext,
+        material: bool,
+        views: bool,
+        gen: Option<&[u8]>,
+    ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
         let device = &ctx.device;
         let atmo_bgl = self.lit.as_ref().and_then(|l| l.path.atmosphere()).expect("the atmosphere is enabled").terrain_layout();
         let depth = wgpu::DepthStencilState {
@@ -2178,10 +2300,16 @@ impl TerrainRenderer {
         // The atmosphere's group is 3 (groups 1 and 2 are the tile references and the block), so one bind group set once per pass stays
         // bound for the whole pass.
         let c = &self.compact;
-        let source = measure_source(
+        let mut source = measure_source(
             format!("{}{}", compact_terrain_shader(self.cells), crate::atmosphere::terrain_atmosphere_source()),
             self.measure_variant,
         );
+        if let Some(t) = gen {
+            source = crate::material::with_generated_sm_mean(&source, t);
+        }
+        if material && self.ground.pack.is_some() {
+            source = ground_sets_source(source);
+        }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain-compact-lit-atmosphere"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -2210,7 +2338,7 @@ impl TerrainRenderer {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some("fs_lit_atmo"),
-                    compilation_options: lit_fragment_options(cut, material),
+                    compilation_options: lit_fragment_options(cut, material, views),
                     targets: &targets,
                 }),
                 primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
@@ -2237,7 +2365,7 @@ impl TerrainRenderer {
             };
         }
         self.measure_variant = variant;
-        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx, false);
+        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx, false, false, None);
         if let Some(lit) = self.lit.as_mut() {
             lit.atmosphere_pipeline = Some(pipeline);
             lit.atmosphere_pipeline_cut = Some(pipeline_cut);
@@ -2259,7 +2387,7 @@ impl TerrainRenderer {
         }
         lit.path.enable_atmosphere(ctx, &self.depth_view, atmosphere);
         self.atmosphere_body = Some(*atmosphere);
-        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx, false);
+        let (pipeline, pipeline_cut) = self.atmosphere_terrain_pipelines(ctx, false, false, None);
         // Counted by declaration: the atmosphere path's scene target, two tables, two products, the uniform buffer and three
         // pipelines (sky view, aerial perspective, composite) beside the two terrain pipelines made here.
         const ATMOSPHERE_PATH_OBJECTS: u32 = 9;
@@ -3154,7 +3282,15 @@ impl TerrainRenderer {
         }
         // The surface material table (REND-080): the plan's bytes when they differ from what the uniform holds; a plan without the part leaves zeros (no table,
         // the function off), so the frame is what it was before the function existed.
-        let material_bytes: &[u8] = plan.surface_material.as_ref().map_or(&[][..], |m| m.table.as_slice());
+        let with_sets;
+        let material_bytes: &[u8] = match (plan.surface_material.as_ref(), self.ground.pack.as_ref()) {
+            (Some(m), Some(pack)) => {
+                with_sets = ground_sets_table(m, pack).map_err(ExecError::BadMaterialPlan)?;
+                with_sets.as_slice()
+            }
+            (Some(m), None) => m.table.as_slice(),
+            (None, _) => &[][..],
+        };
         if material_bytes != self.material_bytes.as_slice() {
             let zeros;
             let write: &[u8] = if material_bytes.is_empty() {
@@ -3243,21 +3379,26 @@ impl TerrainRenderer {
         let material_frame =
             plan.surface_material.is_some() && plan.lit.is_some() && self.lit.is_some() && self.measure_variant == MeasureVariant::Product;
         if material_frame {
+            let views = plan.lit.as_ref().is_some_and(|l| l.view.index() >= 14);
+            // The material pipelines take `sm_mean` generated from the plan's table (SPIKE-161 (b); made again when the table's baked words change).
+            // REND-091: the uniform's bytes (with the pack bound, the slots' layers that the generated masks bake in), not the plan's raw table.
+            let gen = (!material_bytes.is_empty()).then_some(material_bytes);
+            let key = gen.map_or(0, crate::material::sm_gen_key);
             let l = self.lit.as_ref().expect("checked");
-            if atmosphere_frame && l.atmosphere_material.is_none() {
-                let made = self.atmosphere_terrain_pipelines(ctx, true);
-                self.lit.as_mut().expect("checked").atmosphere_material = Some(made);
+            if atmosphere_frame && l.atmosphere_material.as_ref().is_none_or(|(v, k, _)| *v != views || *k != key) {
+                let made = self.atmosphere_terrain_pipelines(ctx, true, views, gen);
+                self.lit.as_mut().expect("checked").atmosphere_material = Some((views, key, made));
                 self.lit_objects += 2;
-            } else if !atmosphere_frame && l.material.is_none() {
-                let made = self.lit_terrain_pipelines(ctx, true);
-                self.lit.as_mut().expect("checked").material = Some(made);
+            } else if !atmosphere_frame && l.material.as_ref().is_none_or(|(v, k, _)| *v != views || *k != key) {
+                let made = self.lit_terrain_pipelines(ctx, true, views, gen);
+                self.lit.as_mut().expect("checked").material = Some((views, key, made));
                 self.lit_objects += 2;
             }
         }
         let lit_gpu = plan.lit.as_ref().and(self.lit.as_ref());
         let (color_target, pipeline, pipeline_cut) = match (lit_gpu, plan.lit.as_ref()) {
             (Some(l), Some(lit)) if atmosphere_frame && material_frame => {
-                let (p, pc) = l.atmosphere_material.as_ref().expect("made above");
+                let (_, _, (p, pc)) = l.atmosphere_material.as_ref().expect("made above");
                 (l.path.terrain_target(lit), p, pc)
             }
             (Some(l), Some(lit)) if atmosphere_frame => (
@@ -3266,7 +3407,7 @@ impl TerrainRenderer {
                 l.atmosphere_pipeline_cut.as_ref().expect("atmosphere enabled"),
             ),
             (Some(l), _) if material_frame => {
-                let (p, pc) = l.material.as_ref().expect("made above");
+                let (_, _, (p, pc)) = l.material.as_ref().expect("made above");
                 (l.path.hdr_view(), p, pc)
             }
             (Some(l), _) => (l.path.hdr_view(), &l.pipeline, &l.pipeline_cut),
@@ -3741,7 +3882,11 @@ mod one_shot_tests {
         );
         assert!(body(&shader, "parent_normal").contains("PARENT_WORD"));
         // The ground detail and the shading take the blended normal (REND-078): the detail's input is `tile_normal(in)` and the lit colour is shaded with the detail's output.
-        assert!(lit.contains("ground_detail(in.node_index, in.local, tile_normal(in), up,"), "the ground detail reads the blended normal");
+        // SPIKE-161 (a): the entry binds `tile_normal(in)` once (`tn`), for the detail and the material function.
+        assert!(
+            lit.contains("let tn = tile_normal(in);") && lit.contains("ground_detail(in.node_index, in.local, tn, up,"),
+            "the ground detail reads the blended normal"
+        );
         assert!(lit.contains("shade_lit(g.mode.x, g.albedo, gd.normal, up,"), "the lit colour is shaded with the detail's normal");
         // The reference renderer has no lit path and keeps its `tile_normal`: the interpolated vertex normal, no blend, no parent read (REND-078).
         let reference = crate::reference::reference_shader();
@@ -4002,7 +4147,7 @@ mod river_atlas_tests {
     #[test]
     fn the_product_pipelines_compile_the_surface_material_function_out_and_only_the_material_pipelines_turn_it_on() {
         // The constant: false unless a pipeline sets it, and only the material pipelines do.
-        let set = |cut: bool, material: bool| -> Vec<(&str, f64)> { lit_fragment_options(cut, material).constants.to_vec() };
+        let set = |cut: bool, material: bool| -> Vec<(&str, f64)> { lit_fragment_options(cut, material, false).constants.to_vec() };
         assert_eq!(set(false, false), Vec::<(&str, f64)>::new());
         assert_eq!(set(true, false), vec![("CUT_QUADRANTS", 1.0)]);
         assert!(set(false, true).contains(&("SURFACE_MATERIAL", 1.0)) && set(true, true).contains(&("SURFACE_MATERIAL", 1.0)));

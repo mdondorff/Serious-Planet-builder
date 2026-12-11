@@ -8,6 +8,8 @@ mod graph_lit;
 mod graph_water;
 #[path = "grid_phase.rs"]
 mod grid_phase;
+#[path = "ground_sets_static.rs"]
+mod ground_sets_static;
 #[path = "march_scale.rs"]
 mod march_scale;
 #[path = "shader_scan.rs"]

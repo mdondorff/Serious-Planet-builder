@@ -60,6 +60,8 @@ mod lookfile;
 mod managed;
 #[path = "manager_real.rs"]
 mod manager_real;
+#[path = "material_sets.rs"]
+mod material_sets;
 #[path = "materials.rs"]
 mod materials;
 #[path = "morph.rs"]
@@ -110,6 +112,8 @@ mod scheduler_rotation;
 mod shading;
 #[path = "shadowview.rs"]
 mod shadowview;
+#[path = "sm_spillfree.rs"]
+mod sm_spillfree;
 #[path = "stamp_cache.rs"]
 mod stamp_cache;
 #[path = "stamp_steep.rs"]

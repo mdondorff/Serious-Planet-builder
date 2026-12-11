@@ -80,7 +80,10 @@ impl MaterialRules {
                 }
             }
         }
-        let (part, dropped) = build_part(&table, &look.appearance_for(&table), look.on, radius_m, &types, &levels)?;
+        let (mut part, dropped) = build_part(&table, &look.appearance_for(&table), look.on, radius_m, &types, &levels)?;
+        // REND-091: each slot's texture set, f0 and metallic (LOOK-016); the renderer resolves the names against its bound pack
+        part.pbr =
+            look.pbr_for(&table).iter().map(|m| (m.set.as_ref().map(|s| s.as_str().to_string()), m.f0 as f32, m.metallic as f32)).collect();
         self.dropped = dropped;
         plan.surface_material = Some(part);
         Ok(())
