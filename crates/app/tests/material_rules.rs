@@ -7,7 +7,7 @@ use planet_core::{PlanetFixed, TileId, Vec3};
 use planet_frame::look::file::{LookParams, SurfaceMaterialLook};
 use planet_frame::look::shading::ShadeView;
 use planet_frame::look::water::WAVES;
-use planet_frame::surface_material::{pack_table, rule_word, NODE_WATER_BIT};
+use planet_frame::surface_material::{pack_table, rule_word, NODE_SEA_BIT};
 use planet_frame::terrain::{TerrainDraw, TileState};
 use planet_frame::water::{empty_water_plan, WaterNode};
 use planet_frame::{Camera, TerrainPlan};
@@ -112,7 +112,7 @@ fn a_nodes_rule_is_the_region_last_in_application_order_at_its_origin_and_its_wa
     rules.attach(&def, BodyId::PLANET, &SurfaceMaterialLook::default(), &mut p).unwrap();
     let words = p.surface_material.as_ref().unwrap().node_words.clone();
     assert_eq!(words[0], rule_word(&slots, Some(a)), "the label's rule, no water");
-    assert_eq!(words[1], NODE_WATER_BIT, "outside every region; the sea in slot 0");
+    assert_eq!(words[1], NODE_SEA_BIT, "outside every region; the sea in slot 0");
     assert_eq!(words[2], rule_word(&slots, Some(a)), "a lake carries no level: its liquid is the fill depth (REND-092)");
     assert_eq!(rules.dropped, 0);
     // An edit that takes the label away gives a new definition: the clip's rule now, not the cached one.

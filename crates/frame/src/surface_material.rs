@@ -21,7 +21,7 @@ pub const MATERIAL_TABLE_BYTES: usize =
 const LEVELS_VEC4: usize = 2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES;
 /// Bit 31 of a node's material word: the sea mark, a node the water plan draws as the sea (its liquid depth reads `max(W - h, 0)`, W the level in the slot
 /// of bits 8 to 15, REND-080 and REND-092; a lake node carries no level, its liquid is the fragment's fill depth); bits 0 to 7 the rule word.
-pub const NODE_WATER_BIT: u32 = 1 << 31;
+pub const NODE_SEA_BIT: u32 = 1 << 31;
 /// The bits of the rule word and the shift of the level slot in a node's material word.
 pub const NODE_RULE_MASK: u32 = 0xff;
 pub const NODE_LEVEL_SHIFT: u32 = 8;
@@ -245,7 +245,7 @@ pub fn build_part(
                 None => None,
             };
             match k {
-                Some(k) => word |= NODE_WATER_BIT | ((k as u32) << NODE_LEVEL_SHIFT),
+                Some(k) => word |= NODE_SEA_BIT | ((k as u32) << NODE_LEVEL_SHIFT),
                 None => dropped += 1,
             }
         }
@@ -284,7 +284,7 @@ pub fn liquid_depth(sea_level: Option<f32>, height: f32, fill: f32) -> f32 {
 /// table's slots.
 pub fn node_liquid(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f32) -> f32 {
     let word = part.node_words[node];
-    let sea = (word & NODE_WATER_BIT != 0).then(|| {
+    let sea = (word & NODE_SEA_BIT != 0).then(|| {
         let slot = ((word >> NODE_LEVEL_SHIFT) & 0xff) as usize;
         let at = 16 * LEVELS_VEC4 + 4 * slot;
         f32::from_le_bytes(part.table[at..at + 4].try_into().expect("four bytes"))

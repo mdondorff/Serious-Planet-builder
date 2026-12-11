@@ -844,7 +844,7 @@ fn run_stills(
         setup.attach_material(&world, &mut lit)?;
         if let Some(m) = &lit.surface_material {
             // The surface material part (REND-080, REND-092): its sea nodes (a lake carries no level) past the uniform's level slots draw no sea.
-            let wet = m.node_words.iter().filter(|w| **w & planet_frame::surface_material::NODE_WATER_BIT != 0).count();
+            let wet = m.node_words.iter().filter(|w| **w & planet_frame::surface_material::NODE_SEA_BIT != 0).count();
             writeln!(out, "{}: surface material part: {wet} sea nodes, {} past the level slots", pose.name, setup.material.dropped)
                 .map_err(err)?;
         }

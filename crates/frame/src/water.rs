@@ -1037,8 +1037,9 @@ impl WaterPlan {
                         liquid: liquid.parse().map_err(|e| format!("bad liquid slot '{liquid}': {e}"))?,
                         phases: [p32(a)?, p32(b)?, p32(c)?, p32(d)?],
                         spacing_m: p32(sp)?,
+                        // A line without the token reads as a lake when it names a mask (plans written before REND-092; the sea never has one).
+                        lake: lake || mask.is_some(),
                         mask,
-                        lake,
                     });
                 }
                 ["wmask", size, hex] => {

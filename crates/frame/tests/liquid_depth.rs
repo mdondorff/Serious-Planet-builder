@@ -109,3 +109,22 @@ fn an_ocean_edge_has_no_step_and_a_dry_basin_off_the_sea_is_the_known_limit_only
     assert!(steps(&dry, &basin).is_empty());
     assert!(basin.iter().all(|&(h, f)| node_liquid(&dry, 0, h, f) == 0.0));
 }
+
+// spec: REND-092
+#[test]
+fn the_lake_flag_survives_the_text_form_and_an_older_line_with_a_mask_reads_as_a_lake() {
+    let mut w = water(vec![node(0, 0.0, false), node(1, 312.5, true), node(2, 40.0, true)]);
+    w.nodes[1].mask = Some(0);
+    w.masks.push(planet_frame::water::WaterMask { size: 3, codes: vec![0; 9] });
+    let text = w.to_text();
+    let read = |t: &str| {
+        let lines: Vec<Vec<&str>> = t.lines().map(|l| l.split_whitespace().collect()).collect();
+        WaterPlan::from_lines(&lines).unwrap()
+    };
+    assert_eq!(read(&text), w);
+    assert_eq!(text.matches(" lake").count(), 2, "{text}");
+    // A plan written before REND-092 has no token: a node with a mask is a lake, one without the sea.
+    let older = text.replace(" lake", "");
+    let lakes: Vec<bool> = read(&older).nodes.iter().map(|n| n.lake).collect();
+    assert_eq!(lakes, [false, true, false]);
+}

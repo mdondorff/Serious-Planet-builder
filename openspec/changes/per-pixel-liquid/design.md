@@ -1,6 +1,6 @@
 ## Decisions
 - Option (1) of 2026-12-11 (lead): the sea term gated by the node's sea mark, the fill depth per pixel everywhere. Ungated (option 2) would draw every dry depression under the sea as seabed; a mask (option 3) is new baked data.
-- The sea mark is the water plan's own fact: `WaterNode.mask == None` (the sea is drawn wherever `W - h_morph > 0`, REND-065); lake nodes have a mask.
+- The sea mark is the water plan's own fact: `WaterNode.lake` false, the node's body not a lake (`lake_of_body`); `mask == None` is not enough (a lake past the atlas's slots or without a lake source has none).
 - `max(sea, fill)`: on a sea node over a lake bed both apply; the larger wins (deeper water decides the material).
 - The CPU function is the authority (TEST-226's class): the shader computes the same f32 operations, bit-exact.
 
