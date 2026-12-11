@@ -237,7 +237,7 @@ fn cases(layer: u32, seed: u64, pass: &Pass) -> Vec<Case> {
     out
 }
 
-// spec: TEST-232
+// spec: REND-091, TEST-232
 #[test]
 fn the_ported_m2_matches_e5_o5s_twin_on_the_same_texels() {
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
@@ -286,7 +286,7 @@ fn the_ported_m2_matches_e5_o5s_twin_on_the_same_texels() {
     assert!(fails.is_empty(), "{} of {judged} judged cases over E5-O5's bounds (first 20 above)", fails.len());
 }
 
-// spec: TEST-232
+// spec: REND-091, TEST-232
 #[test]
 fn the_composite_is_the_cpus_from_the_twins_samples_within_the_derived_bound() {
     use planet_frame::material_sets::set_blend;

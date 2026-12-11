@@ -46,3 +46,7 @@ Detail:
 - tier C (software adapter): every golden with the function off unchanged; the material bench with the function on and the CI pack bound draws with no hole;
 - on the reference machine: REND-091's cost at the 10 non-alpine poses on REND-089's order, in the PR;
 - not tested: the look (the owner's), the alpine poses' cost (E5's cuts).
+
+#### Scenario: The pack unbound changes nothing
+- **WHEN** the tier-C goldens run with no ground pack bound
+- **THEN** every golden is unchanged and the product pipelines' sources hold none of REND-091's code
