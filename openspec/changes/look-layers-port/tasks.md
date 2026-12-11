@@ -1,7 +1,7 @@
 ## 1. Spec and IDs
 - [x] 1.1 IDs from the lead: REND-093 (the layers), LOOK-017 (the keys), TEST-234 (the oracles and the gate)
 - [x] 1.2 Spec deltas: REND-093, LOOK-017, TEST-234 added; BUILD-092 (mean_height) and REND-091 (pointer) modified
-- [ ] 1.3 design.md from crusader's mapping (`lanes/digest/sprints/S-GroundTex-5/e4-port-mapping.md`)
+- [x] 1.3 design.md from crusader's mapping (`lanes/digest/sprints/S-GroundTex-5/e4-port-mapping.md`)
 ## 2. Tests first
 - [ ] 2.1 Tier A: the look keys (defaults, refusals, migration of the look schema) and the uniform packing
 - [ ] 2.2 Tier B: the blend formula exactly (weights 0 and 1, the sum, continuity), the face-plane noise gradient, the composite's bounds, against CPU twins from compute entries
