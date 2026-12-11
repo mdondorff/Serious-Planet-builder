@@ -465,8 +465,8 @@ pub fn with_lake_mark(word: u32, marked: bool) -> u32 {
     }
 }
 
-/// The lake's liquid depth at a fragment (REND-092): `W_lake - h` where the water pass draws the lake (`W_lake - h > 0` and the lake's mask, its bilinear
-/// read at the fragment, wet: the shader's `water_drawn`), else 0. f32, as the shader computes it.
+/// The lake's liquid depth at a fragment (REND-092): `W_lake - h` where the water pass draws the lake (`W_lake - h > 0` and `mask`, the lake's cover at the
+/// fragment, wet: its mask's bilinear read, 1 for a node without a mask), else 0. The shader's `material_lake_depth` bit for bit.
 pub fn lake_liquid(lake_level: f32, mask: f32, height: f32) -> f32 {
     let d = lake_level - height;
     if mask >= LAKE_MASK_WET && d > 0.0 {
@@ -500,7 +500,7 @@ pub fn node_liquid(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f
 }
 
 /// [`node_liquid`] with the lake term (REND-092): `max(max(sea, fill), lake)` where the node's word carries the lake mark and `lake` = (its record's level,
-/// its mask's read at the fragment); the fill alone on a lake node without the mark.
+/// its cover at the fragment); the fill alone on a lake node without the mark.
 pub fn node_liquid_lake(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f32, lake: (f32, f32)) -> f32 {
     let base = node_liquid(part, node, height, fill);
     if part.node_words[node] & NODE_LAKE_BIT == 0 {

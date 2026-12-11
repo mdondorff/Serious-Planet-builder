@@ -356,13 +356,12 @@ pub fn lake_mask_words(rivers: u32, masks: &[planet_frame::water::WaterMask], ce
     (words, dropped)
 }
 
-/// Which plan nodes take the lake mark in their material word (REND-092): the lake nodes whose record carries an uploaded mask (`mask_words` from
-/// [`lake_mask_words`]); the renderer marks them only in a frame that writes the records.
-pub fn lake_marks(plan: &WaterPlan, node_count: usize, mask_words: &[u32]) -> Vec<bool> {
+/// Which plan nodes take the lake mark in their material word (REND-092): every lake node, its record written in the frame (with or without an uploaded
+/// mask: the lake term reads the record's cover as the water pass draws it); the renderer marks them only in a frame that writes the records.
+pub fn lake_marks(plan: &WaterPlan, node_count: usize) -> Vec<bool> {
     let mut marks = vec![false; node_count];
     for n in plan.nodes.iter().filter(|n| n.lake) {
-        let word = n.mask.and_then(|m| mask_words.get(m as usize).copied()).unwrap_or(NO_MASK);
-        if let (Some(m), false) = (marks.get_mut(n.node as usize), word == NO_MASK) {
+        if let Some(m) = marks.get_mut(n.node as usize) {
             *m = true;
         }
     }
@@ -412,6 +411,17 @@ mod tests {
 
     fn mask(size: u32) -> WaterMask {
         WaterMask { size, codes: vec![255; (size * size) as usize] }
+    }
+
+    // spec: REND-092
+    #[test]
+    fn every_lake_node_takes_the_lake_mark_with_or_without_a_mask_slot_and_no_sea_node_does() {
+        let mut p = empty_water_plan(&WaterLook::EARTH);
+        let n = |node: u32, mask: Option<u32>, lake: bool| WaterNode { node, level_m: 2.0, liquid: 0, phases: [0.0; 4], spacing_m: 1.0, mask, lake };
+        // Node 0 the sea, 1 a lake with a mask, 3 a lake whose mask got no slot (the water pass draws it wherever it is below its level), 5 a lake without a mask.
+        p.nodes = vec![n(0, None, false), n(1, Some(0), true), n(3, Some(1), true), n(5, None, true)];
+        assert_eq!(lake_marks(&p, 6), [false, true, false, true, false, true]);
+        assert_eq!(lake_marks(&p, 4), [false, true, false, true], "a node past the plan is ignored");
     }
 
     // spec: REND-065

@@ -258,11 +258,22 @@ fn lake_mask_at(word: u32, aux: vec2<f32>) -> f32 {
     return textureSampleLevel(river_cov, river_samp, uv, 0.0).r;
 }
 
-// The water pass's draw predicate (REND-065): a node's water is drawn over ground `depth` = W - h below its level where its lake mask (`mask_word`,
-// 0xffffffff none) is wet at `aux`, from one half. The water pass discards by it, and the surface material's lake term (REND-092) reads the lake only where
-// it holds, so the term changes no pixel the water pass leaves dry.
+// A node's lake cover at `aux` (REND-065): its lake mask's read (`mask_word`), 1 for a node without a mask (drawn wherever it is below its level).
+fn lake_cover(mask_word: u32, aux: vec2<f32>) -> f32 {
+    if (mask_word == 0xffffffffu) {
+        return 1.0;
+    }
+    return lake_mask_at(mask_word, aux);
+}
+
+// The water pass's draw predicate (REND-065): a node's water is drawn over ground `depth` = W - h below its level where its cover is wet, from one half.
+// The water pass discards by it (`water_drawn`), and the surface material's lake term (REND-092) reads the lake only where it holds, so the term changes no
+// pixel the water pass leaves dry. The CPU's `lake_liquid` is its twin.
+fn water_wet(depth: f32, cover: f32) -> bool {
+    return depth > 0.0 && cover >= 0.5;
+}
 fn water_drawn(mask_word: u32, depth: f32, aux: vec2<f32>) -> bool {
-    return depth > 0.0 && (mask_word == 0xffffffffu || lake_mask_at(mask_word, aux) >= 0.5);
+    return water_wet(depth, lake_cover(mask_word, aux));
 }
 "#,
     r#"
@@ -3261,13 +3272,13 @@ impl TerrainRenderer {
         ctx.queue.write_buffer(&set.globals, 0, &globals);
         // The lake masks (REND-065) take the coverage atlas's slots after the rivers' (REND-061 layout); a mask past the atlas gets no slot and its node draws without it (counted in the stats).
         let (mut lake_masks_dropped, mut lake_masks_uploaded) = (0u32, 0u32);
-        // The lake nodes whose record and mask this frame writes take the lake mark in their material word (REND-092); none without a water pass.
+        // The lake nodes whose record this frame writes take the lake mark in their material word (REND-092); none without a water pass.
         let mut lake_marks: Vec<bool> = Vec::new();
         if let (Some(w), true) = (&plan.water, water_frame) {
             let base = plan.rivers.as_ref().map_or(0, |r| r.nodes.len() as u32);
             let (cols, _) = river_atlas_grid();
             let (words, dropped) = crate::water::lake_mask_words(base, &w.masks, self.cells, RIVER_SLOTS);
-            lake_marks = crate::water::lake_marks(w, plan.nodes.len(), &words);
+            lake_marks = crate::water::lake_marks(w, plan.nodes.len());
             lake_masks_dropped = dropped;
             lake_masks_uploaded = w.masks.len() as u32 - dropped;
             for (m, &word) in w.masks.iter().zip(&words) {
@@ -3816,7 +3827,7 @@ mod one_shot_tests {
         }
         // The tint paths (both lightings) name neither the record, the mask nor the draw predicate.
         for (path, src) in [("lit tail", SHADER_TAIL.to_string()), ("atmosphere", crate::atmosphere::terrain_atmosphere_source())] {
-            for name in ["water_nodes", "lake_mask_at", "water_drawn", "material_lake"] {
+            for name in ["water_nodes", "lake_mask_at", "lake_cover", "water_wet", "water_drawn", "material_lake"] {
                 assert!(!src.contains(name), "the {path} tint path reads `{name}`");
             }
         }
@@ -3825,8 +3836,12 @@ mod one_shot_tests {
         assert_eq!(terrain.matches("water_nodes[").count(), 1, "one read of the water records");
         let lake = body(&terrain, "material_lake");
         assert!(lake.contains("water_nodes[node_index]"));
-        assert!(lake.contains("water_drawn(rec.mask, depth, aux)"), "the lake term uses the draw predicate");
-        assert!(!lake.contains("lake_mask_at"), "no second mask threshold");
+        assert!(lake.contains("material_lake_depth(rec.a.x, height, lake_cover(rec.mask, aux))"), "the lake term reads the water pass's cover");
+        assert!(body(&terrain, "material_lake_depth").contains("water_wet(d, cover)"), "the lake term uses the draw predicate");
+        assert!(body(&terrain, "water_drawn").contains("water_wet(depth, lake_cover(mask_word, aux))"));
+        for f in ["material_lake", "material_lake_depth"] {
+            assert!(!body(&terrain, f).contains(">= 0.5") && !body(&terrain, f).contains("lake_mask_at"), "no second threshold in {f}");
+        }
         // The lake term feeds only the surface material's drivers.
         assert_eq!(terrain.matches("material_lake(").count(), 3, "the definition and the two driver paths");
         assert!(body(&terrain, "material_drivers").contains("material_lake(in.node_index, word, in.height, in.aux)"));
@@ -3837,6 +3852,7 @@ mod one_shot_tests {
         assert!(fs.contains("!water_drawn(rec.mask, in.depth, in.aux)"));
         assert!(!fs.contains("lake_mask_at"));
         assert_eq!(water.matches("fn water_drawn(").count(), 1);
+        assert_eq!(water.matches("fn water_wet(").count(), 1);
     }
 
     // spec: REND-057
