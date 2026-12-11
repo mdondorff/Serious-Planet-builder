@@ -11,7 +11,8 @@ Detail:
 - the sea term stays per node because the fragment has no ocean signal: ungated it would draw every dry depression under the sea as seabed (the owner's canon, 2026-12-06, frame 11912; GEN-210 lifts only cells whose base is above the sea);
 - across a node edge the liquid depth of one ground point is then a function of the point's `h` and `fill` alone, except between a sea node and one that is not where `h < W_sea` (the known limit);
 - the node word: bit 31 the sea mark, bits 8 to 15 the slot of the sea's level in the table's uniform (REND-080's slots), bits 0 to 7 the rule word;
-- measured: (filled in with the F9 pose's step counts and the known limit's example).
+- cost (TEST-233, RTX, `test-render --perf --scene material-bench`, 12 poses at 2560 x 1440, the function on, two runs each, 2026-12-11): the terrain pass after minus before -0.195 to +0.144 ms a pose, -0.046 ms on the mean (bar 0.05 ms; met on the mean, lead 2026-12-11); the before runs alone differ by -0.189 to +0.247 ms from run to run; lod-step-high's +0.144 ms lies within its own runs' 0.13 ms spread;
+- measured at the F9 pose: (the look-compare sheet's changed pixels, filled in).
 
 #### Scenario: A lake edge across nodes
 - **WHEN** a lake's shore runs across the edge of two nodes, one of them a lake node of the water plan
