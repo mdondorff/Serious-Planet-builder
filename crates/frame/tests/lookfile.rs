@@ -20,6 +20,7 @@ const FIXTURE_V8: &str = include_str!("data/look_v8_scree_wet.toml");
 const FIXTURE_V9: &str = include_str!("data/look_v9_octaves.toml");
 const FIXTURE_V10: &str = include_str!("data/look_v10_channels.toml");
 const FIXTURE_V11: &str = include_str!("data/look_v11_surface.toml");
+const FIXTURE_V12: &str = include_str!("data/look_v12_pbr.toml");
 
 fn err(text: &str) -> String {
     parse_look(text).unwrap_err().to_string()
@@ -79,7 +80,7 @@ fn canonical_text_is_deterministic_and_round_trips_bit_for_bit() {
     let text = to_toml(&f);
     assert_eq!(parse_look(&text).unwrap(), f);
     assert_eq!(to_toml(&parse_look(&text).unwrap()), text, "writing what was read gives the same text");
-    assert!(text.starts_with("schema_version = 11\nkind = \"look\"\n"));
+    assert!(text.starts_with(&format!("schema_version = {SCHEMA_VERSION}\nkind = \"look\"\n")));
     let order: Vec<usize> = ["[body.0.units]", "[body.7.units]", "[body.12.units]"].iter().map(|k| text.find(k).unwrap()).collect();
     assert!(order[0] < order[1] && order[1] < order[2], "bodies are written in id order");
     // The same content from a differently formatted file writes the same text.
@@ -258,13 +259,13 @@ fn migration_failures_name_the_step_and_the_gap() {
 #[test]
 fn the_production_chain_reads_the_version_1_fixture_and_writes_the_current_layout() {
     assert_eq!(
-        SCHEMA_VERSION, 11,
+        SCHEMA_VERSION, 12,
         "a new table or key needs a new version, an identity step in MIGRATIONS and a fixture of this version kept"
     );
     assert_eq!(MIGRATIONS.len() as u32, SCHEMA_VERSION - 1, "one step per older version");
     assert_eq!(
         MIGRATIONS.iter().map(|m| m.from).collect::<Vec<_>>(),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
         "the steps run from version 1 up without a gap"
     );
     // The version 1 fixture goes through the real chain (the identity step 1 to 2) and reads as written.
@@ -892,4 +893,72 @@ fn a_bad_surface_material_appearance_is_refused_naming_its_key() {
         let e = err(&text);
         assert!(e.contains(key), "{key}: {e}");
     }
+}
+
+// spec: LOOK-016
+#[test]
+fn each_material_names_its_texture_set_f0_and_metallic_and_a_version_11_file_reads_with_none() {
+    use planet_world_def::surface_material::SurfaceMaterialTable;
+    let head = format!("schema_version = {SCHEMA_VERSION}\nkind = \"look\"\n[body.0.surface_material]\n");
+    let text = FIXTURE_V12;
+    let f = parse_look(text).unwrap();
+    let sm = f.body(BodyId(0)).surface_material;
+    assert_eq!(sm.fallback_pbr, MaterialPbr { set: None, f0: 0.03, metallic: 0.0 });
+    assert_eq!(sm.pbr[0], MaterialPbr { set: SetName::new("Rock030"), f0: 0.05, metallic: 0.0 });
+    assert_eq!(
+        sm.pbr[1],
+        MaterialPbr { set: None, f0: 0.04, metallic: 0.25 },
+        "an entry's keys default to none, 0.04, 0, not the fallback's"
+    );
+    assert_eq!(parse_look(&to_toml(&f)).unwrap(), f, "reads and writes back equal");
+    assert_eq!(to_toml(&parse_look(&to_toml(&f)).unwrap()), to_toml(&f));
+    // the plan's order: rock its entry, grass its entry, every other material the fallback
+    let earth = SurfaceMaterialTable::earth();
+    let pbr = sm.pbr_for(&earth);
+    assert_eq!(pbr.len(), earth.materials.len());
+    assert_eq!(pbr[0].set.map(|s| s.as_str().to_string()), Some("Rock030".to_string()));
+    for (k, (id, _)) in earth.materials.iter().enumerate() {
+        if ![1, 4].contains(id) {
+            assert_eq!(pbr[k], sm.fallback_pbr, "material {id}");
+        }
+    }
+    // out of range and bad names are refused naming the key
+    let entry =
+        |body: &str| format!("{head}[[body.0.surface_material.material]]\nid = 4\nalbedo = [0.1, 0.2, 0.05]\nroughness = 0.9\n{body}");
+    for (bad, key) in [
+        (entry("metallic = 1.5\n"), "surface_material.material.metallic"),
+        (entry("f0 = -0.1\n"), "surface_material.material.f0"),
+        (entry("set = \"no spaces\"\n"), "surface_material.material[0].set"),
+        (entry("set = 3\n"), "surface_material.material[0].set"),
+        (
+            format!("{head}fallback = {{ albedo = [0.2, 0.2, 0.2], roughness = 0.7, metallic = 2.0 }}\n"),
+            "surface_material.fallback.metallic",
+        ),
+    ] {
+        let e = err(&bad);
+        assert!(e.contains(key), "{key}: {e}");
+    }
+    // the Earth defaults name the library's sets (SPIKE-160's mapping); shore and seabed none; f0 0.04 and metallic 0
+    let d = SurfaceMaterialLook::default();
+    let names: Vec<(u16, Option<String>)> =
+        d.listed().iter().zip(&d.pbr).map(|((id, _), m)| (*id, m.set.map(|s| s.as_str().to_string()))).collect();
+    let want = [
+        (1, Some("Rock030")),
+        (2, Some("Gravel026")),
+        (3, Some("Ground037")),
+        (4, Some("Grass004")),
+        (5, Some("Ground037")),
+        (6, None),
+        (7, None),
+        (8, Some("Ground037")),
+        (9, Some("Snow006")),
+    ];
+    assert_eq!(names, want.iter().map(|(i, n)| (*i, n.map(str::to_string))).collect::<Vec<_>>());
+    assert!(d.pbr[..d.count].iter().all(|m| m.f0 == 0.04 && m.metallic == 0.0));
+    assert_eq!(parse_look(&to_toml(&LookFile::empty())).unwrap(), LookFile::empty());
+    // a version 11 file migrates: its fallback and listed materials with no set, f0 0.04, metallic 0
+    let v11 = parse_look(FIXTURE_V11).unwrap().body(BodyId(1)).surface_material;
+    assert_eq!(v11.fallback_pbr, MaterialPbr::default());
+    assert!(v11.pbr[..v11.count].iter().all(|m| *m == MaterialPbr::default()));
+    assert_eq!(parse_with(text, 11, &MIGRATIONS[..10]).unwrap_err(), LookError::NewerSchema { found: 12, known: 11 });
 }
