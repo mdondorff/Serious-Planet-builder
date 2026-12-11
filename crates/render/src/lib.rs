@@ -23,6 +23,7 @@ pub mod material;
 pub mod reference;
 pub(crate) mod refs;
 pub mod resolve;
+pub mod shaderdump;
 pub mod shadow;
 pub mod shadow_path;
 pub mod terrain;

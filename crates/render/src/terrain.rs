@@ -2040,9 +2040,11 @@ impl TerrainRenderer {
             pool.slot_bytes,
             planet_frame::pool::COMPACT_BLOCK_BYTES
         );
+        let source = compact_terrain_shader(cells);
+        crate::shaderdump::dump("terrain-compact", &source);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain-compact"),
-            source: wgpu::ShaderSource::Wgsl(compact_terrain_shader(cells).into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         // The tile references and the block are read by the fragment stage too (the climate block of the slot, ADR 0039, GEN-025).
         let storage = |binding| wgpu::BindGroupLayoutEntry {
@@ -2288,6 +2290,7 @@ impl TerrainRenderer {
         if material && self.ground.pack.is_some() {
             lit_source = ground_sets_source(lit_source);
         }
+        crate::shaderdump::dump("terrain-compact-lit", &lit_source);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain-compact-lit"),
             source: wgpu::ShaderSource::Wgsl(lit_source.into()),
@@ -2364,6 +2367,7 @@ impl TerrainRenderer {
         if material && self.ground.pack.is_some() {
             source = ground_sets_source(source);
         }
+        crate::shaderdump::dump("terrain-compact-lit-atmosphere", &source);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain-compact-lit-atmosphere"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
