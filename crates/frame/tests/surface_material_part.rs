@@ -4,7 +4,7 @@
 use planet_core::Vec3;
 use planet_frame::surface_material::{
     build_part, material_anchor, pack_table, rule_word, SurfaceMaterialPart, GPU_LEVELS, GPU_RESPONSES, MATERIAL_TABLE_BYTES,
-    NODE_LEVEL_SHIFT, NODE_RULE_MASK, NODE_WATER_BIT,
+    NODE_LEVEL_SHIFT, NODE_RULE_MASK, NODE_SEA_BIT,
 };
 use planet_world_def::surface_material::{Entry, Response, SurfaceMaterialTable};
 
@@ -56,9 +56,9 @@ fn the_table_is_packed_for_the_uniform_and_a_table_beyond_the_room_is_refused_na
     assert!(pack_table(&t, &app[1..], true).unwrap_err().contains("appearances"));
 }
 
-// spec: REND-080, TEST-226
+// spec: REND-080, REND-092, TEST-226
 #[test]
-fn a_node_word_holds_its_rule_and_a_water_node_its_level_slot_and_levels_past_the_room_draw_no_liquid() {
+fn a_node_word_holds_its_rule_and_a_sea_node_its_level_slot_and_levels_past_the_room_draw_no_sea() {
     let t = SurfaceMaterialTable::earth();
     let app = grey(t.materials.len());
     let (_, slots) = pack_table(&t, &app, false).unwrap();
@@ -66,10 +66,10 @@ fn a_node_word_holds_its_rule_and_a_water_node_its_level_slot_and_levels_past_th
     let levels = [Some(0.0f32), None, Some(312.5), Some(0.0)];
     let (part, dropped) = build_part(&t, &app, false, 6.371e6, &types, &levels).unwrap();
     assert_eq!(dropped, 0);
-    assert_eq!(part.node_words[0], NODE_WATER_BIT, "the sea: level slot 0, no rule");
+    assert_eq!(part.node_words[0], NODE_SEA_BIT, "the sea: level slot 0, no rule");
     assert_eq!(part.node_words[1], 1, "a rule, no water");
-    assert_eq!(part.node_words[2], 2 | NODE_WATER_BIT | (1 << NODE_LEVEL_SHIFT), "a lake: its own slot");
-    assert_eq!(part.node_words[3], NODE_WATER_BIT, "an equal level shares the slot");
+    assert_eq!(part.node_words[2], 2 | NODE_SEA_BIT | (1 << NODE_LEVEL_SHIFT), "a second sea level: its own slot");
+    assert_eq!(part.node_words[3], NODE_SEA_BIT, "an equal level shares the slot");
     assert!(part.node_words.iter().all(|w| w & NODE_RULE_MASK <= 16));
     // The levels sit in the uniform's last 64 vec4, by slot.
     // The encoded trapezoids (one vec4 a response) follow the levels, then REND-091's per-slot and per-set regions.
@@ -84,14 +84,14 @@ fn a_node_word_holds_its_rule_and_a_water_node_its_level_slot_and_levels_past_th
     let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split_whitespace().collect()).collect();
     assert!(lines.iter().any(|l| l.as_slice() == ["smatd", "44"]), "the text carries the count");
     assert_eq!(SurfaceMaterialPart::from_lines(&lines, 300).unwrap(), p);
-    assert_eq!(p.node_words[255], NODE_WATER_BIT | (255 << NODE_LEVEL_SHIFT));
+    assert_eq!(p.node_words[255], NODE_SEA_BIT | (255 << NODE_LEVEL_SHIFT));
     assert_eq!(p.node_words[256], 0, "past the room: no water bit, never another node's level");
     assert!(build_part(&t, &app, true, 6.371e6, &[None], &[]).is_err(), "one level per node");
     assert!(build_part(&t, &app, true, f64::NAN, &[None], &[None]).is_err());
     assert!(build_part(&t, &app, true, 7.0e7, &[None], &[None]).unwrap_err().contains("GEN-222"), "a body beyond the break-up's cells");
     assert!(build_part(&t, &app, true, 6.371e6, &[None], &[Some(f32::NAN)]).unwrap_err().contains("finite"));
     let (p, _) = build_part(&t, &app, true, 6.371e6, &[None, None], &[Some(-0.0), Some(0.0)]).unwrap();
-    assert_eq!(p.node_words, vec![NODE_WATER_BIT; 2], "-0 and +0 share a slot");
+    assert_eq!(p.node_words, vec![NODE_SEA_BIT; 2], "-0 and +0 share a slot");
 }
 
 // spec: REND-080, GEN-222, TEST-226

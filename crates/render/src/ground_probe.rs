@@ -156,11 +156,11 @@ fn probe_surface_weights(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(1)
 fn probe_material_node(@builtin(global_invocation_id) id: vec3<u32>) {
-    // the record: a.xyz the offset from the node's origin, a.w the fragment's height, b.xyz the fragment's up; the node and its tile reference are the record's own
+    // the record: a.xyz the offset from the node's origin, a.w the fragment's height, b.xyz the fragment's up, b.w its fill depth; the node and its tile reference are the record's own
     let p = w_probes[id.x];
     let word = tile_refs[id.x].w;
     results[id.x * 2u] = vec4<f32>(material_offset(id.x, p.a.xyz), material_breakup(id.x, p.a.xyz, p.b.xyz));
-    results[id.x * 2u + 1u] = vec4<f32>(material_liquid(word, p.a.w), f32(material_rule(word)), 0.0, 0.0);
+    results[id.x * 2u + 1u] = vec4<f32>(material_liquid(word, p.a.w, p.b.w), f32(material_rule(word)), 0.0, 0.0);
 }
 
 @compute @workgroup_size(1)
@@ -647,13 +647,14 @@ pub fn probe_material_weights(
         .collect())
 }
 
-/// One fragment of a node for [`probe_material_node`]: its offset `l` from the node's origin (m), its height above the datum and its up direction (as the
-/// fragment forms it).
+/// One fragment of a node for [`probe_material_node`]: its offset `l` from the node's origin (m), its height above the datum, its up direction (as the
+/// fragment forms it) and its fill depth (m, the channel block's read, REND-092).
 #[derive(Clone, Copy, Debug)]
 pub struct MaterialNodeCase {
     pub l: [f32; 3],
     pub height: f32,
     pub up: [f32; 3],
+    pub fill: f32,
 }
 
 /// What the shader makes of a node's record and word at one fragment (REND-080): the break-up's offset in cells from the anchor's fraction, the break-up,
@@ -679,7 +680,7 @@ pub fn probe_material_node(
     }
     let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
     for c in cases {
-        records.extend([c.l[0], c.l[1], c.l[2], c.height, c.up[0], c.up[1], c.up[2], 0.0]);
+        records.extend([c.l[0], c.l[1], c.l[2], c.height, c.up[0], c.up[1], c.up[2], c.fill]);
         records.resize(records.len() + RECORD - 8, 0.0);
     }
     let refs: Vec<u32> = part.node_words.iter().flat_map(|w| [0, 0, 0, *w]).collect();

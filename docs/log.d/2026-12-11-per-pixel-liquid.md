@@ -1,0 +1,1 @@
+- 2026-12-11 per-pixel-liquid: the surface material's liquid depth is the fragment's own (REND-092, TEST-233; S-GroundTex-5 E2): the sea on sea nodes, the fill depth everywhere; lake nodes carry no level, so F9 27989's node-shaped blocks go (owner's look passed)

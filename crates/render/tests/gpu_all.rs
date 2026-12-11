@@ -22,6 +22,8 @@ mod gpu_ground_pack;
 mod gpu_hello_triangle;
 #[path = "gpu_indirect.rs"]
 mod gpu_indirect;
+#[path = "gpu_liquid.rs"]
+mod gpu_liquid;
 #[path = "gpu_lit.rs"]
 mod gpu_lit;
 #[path = "gpu_march.rs"]
