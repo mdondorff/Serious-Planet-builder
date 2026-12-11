@@ -118,6 +118,12 @@ priority = 50
 filter = 'package(=planet-cache) and binary(it) and test(/^class_source_store::/)'
 threads-required = 4
 
+# REND-089's sort-time bound (TEST-230) runs alone: it times a sort of 4,096 nodes against 0.25 ms (median of 31 runs, 0.15-0.18 ms on an idle
+# machine) and failed at 0.36 ms beside the rest of the frame crate's tests, which take the cores it is timed on. `threads-required =
+# "num-test-threads"` takes every slot while it runs (BUILD-070's second rule). No test is skipped, retried or changed.
+[[profile.default.overrides]]
+filter = 'package(=planet-frame) and binary(oracle_all) and test(=oracle_draw_order::ordering_a_large_plan_costs_at_most_its_bound)'
+threads-required = "num-test-threads"
 # The slowest region-bake tests of the planet library run alone (BUILD-070's second rule; the lead's order S4, 2026-11-30). S1's 4 slots each did not stop the 180 s kill: each runs a
 # multi-threaded region bake, 61-75 s alone and over 180 s in a full `test fast` beside other work (the tracked entry in docs/status.md; two more hits on 2026-11-30 after #1755).
 # `threads-required = "num-test-threads"` takes every slot, so nothing else runs while one of them does. The slow-timeout stays 180 s; no test is skipped, retried or changed.

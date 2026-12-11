@@ -55,8 +55,8 @@ pub use plan::{plan_tiles, DebugView, FramePlan, PlanError, PlanRequest, TileDra
 pub use repro::ReproBundle;
 pub use residency::{residency_set, residency_set_field, ResidencyEntry, ResidencySet};
 pub use terrain::{
-    first_empty_morph_interval, flight_path, flight_path_field, level_color, plan_terrain, plan_terrain_cached, plan_terrain_field,
-    plan_terrain_par, plan_terrain_threaded, scripted_views, scripted_views_field, CountBudget, PlanCounts, TerrainDraw, TerrainPlan,
-    TerrainRequest, TerrainView, TileState,
+    cover_order_key, first_empty_morph_interval, flight_path, flight_path_field, level_color, order_front_to_back, plan_terrain,
+    plan_terrain_cached, plan_terrain_field, plan_terrain_par, plan_terrain_threaded, scripted_views, scripted_views_field, CountBudget,
+    PlanCounts, TerrainDraw, TerrainPlan, TerrainRequest, TerrainView, TileState,
 };
 pub use terrain_text::{BundleWorld, TerrainBundle};
