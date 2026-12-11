@@ -9,7 +9,7 @@ Source: Lead 2026-12-11 (S-GroundTex-5 E2, order #242; S3), REND-092, TEST-226
 Detail:
 - a step: the liquid depths of one ground point read through the two nodes of an edge differ by more than 1e-3 m;
 - the known limit is counted and reported, not gated (ADR 0051 point 6);
-- the lake term (S3): its arithmetic (`material_lake_depth`) at tier B bit-exact against `lake_liquid` (TEST-226's node oracle with a level and a cover about the threshold); its record and mask read, which the probe cannot bind, on frame 65416's material view (WARP, before and after S3): the lake's ground reads seabed under its water;
+- the lake term (S3): its arithmetic (`material_lake_depth`) at tier B bit-exact against `lake_liquid` (TEST-226's node oracle with a level and a cover about the threshold); its record and mask read, which the probe cannot bind, at tier C on REND-070's stripes with the material on (the pixels the water pass leaves dry unchanged, the bed under the drawn water the bed a sea at the lake's level draws, and the sea term past the drawn water counted); frame 65416's material view (WARP, before and after S3) for the owner's look;
 - the F9 pose: the owner's frame bundle cannot rebuild the world, so the pose is crusader's `f9.toml` over `worlds/s9-bench-c1` (seed 14); the sheets (dominant material and lit, WARP, a diff panel; the lit view also moves with the exposure) go to the owner's next look, and the plan's nodes classify the change (lead, 2026-12-11);
 - the cost: a perf window on Rasierklinge (the lead's), the bench's ground shading before and after.
 
