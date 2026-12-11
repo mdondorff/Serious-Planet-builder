@@ -1,6 +1,6 @@
 # Learnings
 
-Added with `/learning`. Each entry names its scope, the assumption it changes, the follow-up and when it becomes obsolete. A learning is promoted (a spec line, a `CLAUDE.md` line or a test that cites it), kept while still active and surprising, or archived with its milestone (ADR 0075). Cap: 20 KB. Archives: `docs/archive/M0-M3/learnings.md`, `docs/archive/M7/learnings.md`, `docs/archive/M9/learnings.md`, `docs/archive/P3/learnings.md`. The M4 and M6 learnings archives were deleted on 2026-11-27 (owner, D5); they are in git history at commit f666371d6.
+Added with `/learning`. Each entry names its scope, the assumption it changes, the follow-up and when it becomes obsolete. A learning is promoted (a spec line, a `CLAUDE.md` line or a test that cites it), kept while still active and surprising, or archived with its milestone (ADR 0075). Cap: 20 KB. Archives: `docs/archive/M0-M3/learnings.md`, `docs/archive/M7/learnings.md`, `docs/archive/M9/learnings.md`, `docs/archive/P3/learnings.md`, `docs/archive/S-Erosion-1/learnings.md`, `docs/archive/S-Erosion-3/learnings.md`. The M4 and M6 learnings archives were deleted on 2026-11-27 (owner, D5); they are in git history at commit f666371d6.
 
 ## 2026-10-15 GPU milliseconds depend on how long the GPU has been loaded
 Scope: project (perf comparisons)
@@ -97,12 +97,6 @@ Obsolete when: K7 reads region-wide inflow at the halo border.
 Scope: project
 - A push to PR 1482 went out after a failed prepush (a separate statement; again PR 1651: `prepush | tail && git push` returned tail's status). Run `set -o pipefail; cargo xtask prepush && git push`, no pipe before `&&`. Obsolete when a git pre-push hook runs the prepush.
 
-## 2026-11-15 GLO-30 is a surface model: its basins and flat-ground relief are canopy
-Scope: project (the GLO-30 benchmark, SPIKE-108's frozen pools, P3 E1)
-- Against USGS 3DEP bare earth on 4 tiles (SPIKE-119): GLO-30 stands 0.8-9.7 m above it at p50; basins on river length 1.3-2.9x (Appalachians 64.9 % against 22.1 %); floodplain relief over 10 x 10 cells 15.2 m against 4.7 m.
-- GLO-30 basin shares are an upper bound; low-gradient windows are judged against a DTM. Steep ground agrees within 2 % relief.
-- Obsolete when: the benchmark uses a bare-earth source for every tile.
-
 ## 2026-11-17 River-graph markers: own uniqueness class, walked through
 Scope: project (river graph, GEN-189)
 - A marker shares a cell only with its reach's up node (contract reading 1); validators follow a chain through a marker's reach, or cycles and outlet-less chains through junctions go unseen.
@@ -154,26 +148,12 @@ Scope: project (viewer bases; VIEW-052, VIEW-069)
 - The legacy `GlobalCoarseGenerator` bake differed from the class source's B by p95 1.3 km at a commit's margin (seed 14, grt-4x4). A base outside a region must be the same world, coarser: correct at each resolution, a step at the edge is fine.
 - Obsolete when: the legacy generator is retired.
 
-## 2026-11-29 Process gotchas from S-Erosion-1's side track
-Scope: process
-- The firewall (`plan --pr`) refused fixes that touched nothing the sprint measured: a code PR could only name an exit, so blocked lanes held finished branches until the close. The route landed (BUILD-086, #1752, 2026-11-30): rule 17.
-- A file list is no measure of interference: a change high in the pipeline reaches every later stage. Rule 17 checks outputs (version bumps, the stage manifest, goldens) instead (owner, 2026-11-29).
-- `gh run rerun` replays the original event: a PR body edited after the run still fails the rerun; rerun the run that the `edited` event started.
-- A process rule written as an ADR costs an ADR, a spec delta and code for one paragraph; process now lives in `docs/routing.md` (owner, 2026-11-29).
-- pr-gate asks for a `Numerics:` line on any change under `crates/core/`, also a comment-only citation change (S9, #1766): run the numerics-reviewer or keep citation moves out of core in one PR.
 
 Scope: metric calibration (TEST-155, TEST-177)
 - A curvature-orientation metric (the lattice pull) separates staircase floors from smooth valleys on flat and fBm but not on S0: S0's own relief puts its smooth readings at -0.13 to 0.13. A metric must be calibrated on S0 before it is trusted on a real surface.
 - An absolute share of channel chords near 0, 45, 90 and 135 degrees cannot be angle-invariant on one valley (a smooth valley along a lattice direction reads 1); it measures a population of valleys.
 - A channel path cannot tell a smooth valley from a D8 staircase one: the steepest-descent path of a smooth valley is the staircase's cells. Read the surface.
 - A lattice excess over a zone that holds a straight valley reads the valley, not the lattice (a valley along x puts all its kink energy on one y phase): read outside the zone.
-
-## 2026-12-01 Gate statistics need a check that removing a defect cannot worsen them, on the surface they gate
-Scope: generators (spike gates)
-- A p95 over closed-basin cells rose when shallow basins went (main 584 m, r4e 722 m; r4e's mean fill depth over land 64.5 -> 25.1 m). Read basins over all land (TEST-181).
-- X8 reads a smooth valley field registered to the 814 m lattice at 0.93-1.88, so X8 is read by sign (convex 0.30, concave 0.19, TEST-181).
-- Calibrated on S0, X8 by sign and a one-cell trench read do not carry to B + L or real terrain: a 4 m facet shows on GLO-30 only from 16 m (TEST-182, 2026-12-02). Calibrate a read on the surface it gates.
-- A 2D Hann window's energy is (3/8)^2, not 3/8: S-Erosion-3 E1's absolute rib figures read 1.633 times too low; its ratios hold.
 
 ## 2026-12-03 Plan height bounds outlive an edit
 Scope: frame water plan (REND-065)
@@ -182,3 +162,25 @@ Scope: frame water plan (REND-065)
 ## 2026-12-05 Judge a lake-shore change against the last good build
 Scope: frame water plan and replays (REND-065, REND-070)
 - #1818 dropped the lake bowl and tinted against the lake's level: green land was cut along node edges; its replays compared only the flood. Judge against the bench render of the last good build, candidates built on the change's code.
+
+## 2026-12-10 Lavapipe's colour at an equal-depth pixel is not stable from run to run
+Scope: renderer draw-order tests (REND-089, TEST-230)
+- Two nodes can give an edge pixel a bit-equal depth (first drawn wins under `Greater`). llvmpipe drew such a pixel equal in one CI run and different in the next (run 48657386554, view 6); WARP drew it equal. Compare draw orders only at untied pixels (the tied count).
+
+## 2026-12-11 pr-gate reads the side track from the PR's base as it was opened
+Scope: process (pr-gate, BUILD-086)
+- `pull_request.base.sha` stays at main as of the PR's opening, so a PR opened before a sprint never sees its side track (#1982; a close and reopen did not refresh it). Open a fresh PR. Obsolete when pr-gate reads the merge base.
+
+## 2026-12-11 Per-node sea gating cannot see a dry basin inside a sea node
+Scope: renderer surface material (REND-092)
+- The sea term is gated by the node's sea mark (the fragment has no ocean signal), so a dry basin below the sea inside a sea node reads wet, with a node-shaped edge. The fix is a per-texel ocean mask (ADR 0051 point 6).
+
+## 2026-12-11 Texture sets chosen by the top two slots step where one set's slots split the weight
+Scope: renderer surface material (REND-080, REND-091)
+- Choosing sets by the top two material slots steps wherever two slots of one set split the weight (F9 31857: an ellipse along a break-up-shifted precipitation contour, grass dropped as the third). Summing the weights per set first and blending over the third, `w_i = (s_i - s3) / (s1 + s2 - 2 s3 + 0.02)`, is continuous in the weights; a three-way tie gives the flat level.
+- Generate `sm_mean` from the uniform's bytes: from the plan's raw table every material fell into layer 0, which only a picture showed.
+
+## 2026-12-11 Library normal maps: proxy bounds miss, stereographic halves the error, lengths are not 1
+Scope: ground texture pack (REND-090, BUILD-092)
+- BC5 normals missed bounds set before data; a stereographic direction halves Rock030's p99 at 1024 (9.3 against 16.4 degrees).
+- ambientCG normal maps are not unit length: under M2's length shading each set darkens by its mean g (128 / 1024: Grass004 0.51 / 0.56 to Snow006 0.91 / 0.93); `pack.toml` records `mean_g`. Whether to divide by it is a look question (E4).
