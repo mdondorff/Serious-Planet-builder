@@ -149,7 +149,7 @@ impl Rig {
         first: &TerrainRequest,
         gen: planet_streaming::GenWorkers,
     ) -> Result<Rig, String> {
-        Rig::new_with_progress(ctx, world, first, gen, None, &mut |_, _| {})
+        Rig::new_with_progress(ctx, world, first, gen, None, None, &mut |_, _| {})
     }
 
     /// [`Rig::new`] reporting the start-up load of the roots: `progress(done, total)` as in
@@ -160,10 +160,12 @@ impl Rig {
         first: &TerrainRequest,
         gen: planet_streaming::GenWorkers,
         resident_cap: Option<usize>,
+        ground: Option<&planet_render::groundpack::GroundPack>,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<Rig, String> {
         crate::stall::phase_mark("rig start");
-        let mut renderer = TerrainRenderer::with_frames_in_flight(ctx, first.size, first.lod.cells, u64::from(MAX_FRAMES_IN_FLIGHT));
+        let mut renderer =
+            TerrainRenderer::with_frames_in_flight_and_ground(ctx, first.size, first.lod.cells, u64::from(MAX_FRAMES_IN_FLIGHT), ground);
         // REND-013: the pools' first block, the ring and every pipeline's first draw happen here, before frame 0 (frame 0 stays
         // a measured frame, ADR 0032).
         renderer.warm_up(ctx);

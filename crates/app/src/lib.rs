@@ -158,6 +158,8 @@ pub struct Options {
     pub world: Option<PathBuf>,
     /// `--look F`: the look file (LOOK-001); without it the file beside `--world`, else the Earth defaults (LOOK-005).
     pub look: Option<PathBuf>,
+    /// `--ground-pack DIR`: the ground texture pack the terrain renderer binds (REND-090, REND-091); none without it (owner, 2026-12-11).
+    pub ground_pack: Option<PathBuf>,
     /// `generate`: write the tiles of `--region` into the tile store in this directory (ADR 0019).
     pub cache_dir: Option<PathBuf>,
     /// `generate --cache-dir`: all tiles of one face at one level, `FACE,LEVEL`.
@@ -411,6 +413,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         pipeline_json: None,
         world: None,
         look: None,
+        ground_pack: None,
         cache_dir: None,
         region: None,
         verify_cache: None,
@@ -635,6 +638,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             }
             "--world" => o.world = Some(PathBuf::from(it.next().ok_or("--world needs a path to a definition file")?)),
             "--look" => o.look = Some(PathBuf::from(it.next().ok_or("--look needs a path to a look file")?)),
+            "--ground-pack" => o.ground_pack = Some(PathBuf::from(it.next().ok_or("--ground-pack needs a pack folder")?)),
             "--cache-dir" => o.cache_dir = Some(PathBuf::from(it.next().ok_or("--cache-dir needs a directory")?)),
             "--verify-cache" => o.verify_cache = Some(PathBuf::from(it.next().ok_or("--verify-cache needs a directory")?)),
             "--compact-cache" => o.compact_cache = Some(PathBuf::from(it.next().ok_or("--compact-cache needs a directory")?)),
@@ -1019,6 +1023,15 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
             return Err("--channels on only applies with --erosion on, --commit or --regions (the channels are read from the commit of the new chain)".into());
         }
     }
+    if matches!(o.mode, Mode::Generate) && o.given.contains("--ground-pack") {
+        return Err(
+            "--ground-pack only applies to `editor` and `test-render`: the pack is presentation data and never changes a generated tile"
+                .into(),
+        );
+    }
+    // The ground pack (REND-091) is loaded, and so checked, before any world is built or device opened: a folder without a loadable pack stops
+    // the run naming it.
+    ground_pack(&o)?;
     if matches!(o.mode, Mode::Generate) && o.given.contains("--look") {
         return Err(
             "--look only applies to `editor` and `test-render`: the look is presentation data and never changes a generated tile".into()
@@ -3238,5 +3251,16 @@ mod tests {
         assert_eq!(resolve_bookmarks_path(None, Some(OsStr::new("")), Some(&items), true), None);
         assert_eq!(resolve_bookmarks_path(None, None, Some(&items), false), Some(items.join("bookmarks.toml")));
         assert_eq!(resolve_bookmarks_path(None, None, None, false), Some(PathBuf::from("target/review/bookmarks.toml")));
+    }
+}
+
+/// The ground texture pack of `--ground-pack DIR` (REND-090, REND-091; owner, 2026-12-11), loaded for a terrain renderer; none without the
+/// option. A folder without a loadable pack is refused, naming it and the cause.
+pub fn ground_pack(o: &Options) -> Result<Option<planet_render::groundpack::GroundPack>, String> {
+    match &o.ground_pack {
+        None => Ok(None),
+        Some(dir) => {
+            planet_render::groundpack::GroundPack::load(dir).map(Some).map_err(|e| format!("--ground-pack {}: {e}", dir.display()))
+        }
     }
 }
