@@ -417,7 +417,15 @@ mod tests {
     #[test]
     fn every_lake_node_takes_the_lake_mark_with_or_without_a_mask_slot_and_no_sea_node_does() {
         let mut p = empty_water_plan(&WaterLook::EARTH);
-        let n = |node: u32, mask: Option<u32>, lake: bool| WaterNode { node, level_m: 2.0, liquid: 0, phases: [0.0; 4], spacing_m: 1.0, mask, lake };
+        let n = |node: u32, mask: Option<u32>, lake: bool| WaterNode {
+            node,
+            level_m: 2.0,
+            liquid: 0,
+            phases: [0.0; 4],
+            spacing_m: 1.0,
+            mask,
+            lake,
+        };
         // Node 0 the sea, 1 a lake with a mask, 3 a lake whose mask got no slot (the water pass draws it wherever it is below its level), 5 a lake without a mask.
         p.nodes = vec![n(0, None, false), n(1, Some(0), true), n(3, Some(1), true), n(5, None, true)];
         assert_eq!(lake_marks(&p, 6), [false, true, false, true, false, true]);

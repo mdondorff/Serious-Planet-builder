@@ -695,7 +695,13 @@ pub fn probe_material_node(
     let out = run_with(ctx, 32, "probe_material_node", &globals, &[0u32; 4], &records, cases.len(), &extra);
     Ok(out
         .iter()
-        .map(|r| MaterialNodeOut { offset: [r[0][0], r[0][1], r[0][2]], breakup: r[0][3], liquid: r[1][0], rule: r[1][1] as u32, lake: r[1][2] })
+        .map(|r| MaterialNodeOut {
+            offset: [r[0][0], r[0][1], r[0][2]],
+            breakup: r[0][3],
+            liquid: r[1][0],
+            rule: r[1][1] as u32,
+            lake: r[1][2],
+        })
         .collect())
 }
 

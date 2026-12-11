@@ -3408,7 +3408,8 @@ impl TerrainRenderer {
                 let r = &self.tiles[&d.tile];
                 let local = r.slot.index % self.pool.block_slots;
                 let material_word = plan.surface_material.as_ref().and_then(|m| m.node_words.get(i).copied()).unwrap_or(0);
-                let material_word = planet_frame::surface_material::with_lake_mark(material_word, lake_marks.get(i).copied().unwrap_or(false));
+                let material_word =
+                    planet_frame::surface_material::with_lake_mark(material_word, lake_marks.get(i).copied().unwrap_or(false));
                 let words = [local * slot_words, atlas_words[i], r.slot.index, material_word];
                 for (k, v) in words.iter().enumerate() {
                     bytes[i * REF_BYTES as usize + 4 * k..i * REF_BYTES as usize + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
@@ -3816,7 +3817,7 @@ mod one_shot_tests {
         assert_eq!(water.matches("fn lake_mask_at(").count(), 1);
     }
 
-    // spec: REND-070, REND-092, TEST-194
+    // spec: REND-070, REND-092, TEST-194, TEST-233
     #[test]
     fn the_tint_reads_no_water_record_and_only_the_lake_term_reads_one_under_the_water_pass_predicate() {
         // The body of the WGSL function `name` in `source` (to its closing brace at the line start).
@@ -3836,7 +3837,10 @@ mod one_shot_tests {
         assert_eq!(terrain.matches("water_nodes[").count(), 1, "one read of the water records");
         let lake = body(&terrain, "material_lake");
         assert!(lake.contains("water_nodes[node_index]"));
-        assert!(lake.contains("material_lake_depth(rec.a.x, height, lake_cover(rec.mask, aux))"), "the lake term reads the water pass's cover");
+        assert!(
+            lake.contains("material_lake_depth(rec.a.x, height, lake_cover(rec.mask, aux))"),
+            "the lake term reads the water pass's cover"
+        );
         assert!(body(&terrain, "material_lake_depth").contains("water_wet(d, cover)"), "the lake term uses the draw predicate");
         assert!(body(&terrain, "water_drawn").contains("water_wet(depth, lake_cover(mask_word, aux))"));
         for f in ["material_lake", "material_lake_depth"] {
@@ -3853,6 +3857,11 @@ mod one_shot_tests {
         assert!(!fs.contains("lake_mask_at"));
         assert_eq!(water.matches("fn water_drawn(").count(), 1);
         assert_eq!(water.matches("fn water_wet(").count(), 1);
+        // The constants are the frame's: the wet cover (the water pass's and the CPU's `lake_liquid`) and the lake mark.
+        let wet_cover = format!("cover >= {:?}", planet_frame::surface_material::LAKE_MASK_WET);
+        assert!(body(&terrain, "water_wet").contains(&wet_cover), "water_wet's threshold is not `{wet_cover}`");
+        let mark = format!("(word & {:#x}u)", planet_frame::surface_material::NODE_LAKE_BIT);
+        assert!(lake.contains(&mark), "material_lake does not test the lake mark as `{mark}`");
     }
 
     // spec: REND-057

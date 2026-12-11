@@ -4,8 +4,8 @@
 //! compares the two.
 
 pub use planet_frame::surface_material::{
-    GPU_ENTRIES, GPU_LEVELS, GPU_MATERIALS, GPU_RESPONSES, GPU_RULES, LAKE_MASK_WET, MATERIAL_TABLE_BYTES, NODE_LAKE_BIT, NODE_LEVEL_SHIFT, NODE_RULE_MASK,
-    NODE_SEA_BIT,
+    GPU_ENTRIES, GPU_LEVELS, GPU_MATERIALS, GPU_RESPONSES, GPU_RULES, LAKE_MASK_WET, MATERIAL_TABLE_BYTES, NODE_LAKE_BIT, NODE_LEVEL_SHIFT,
+    NODE_RULE_MASK, NODE_SEA_BIT,
 };
 
 // The WGSL arrays below hold the frame's room: a change of one is a change of the other.
@@ -14,7 +14,10 @@ const _: () = assert!(
     "the WGSL table's arrays"
 );
 const _: () = assert!(NODE_RULE_MASK == 0xff && NODE_LEVEL_SHIFT == 8, "the WGSL node word's fields");
-const _: () = assert!(NODE_SEA_BIT == 0x8000_0000 && NODE_LAKE_BIT == 0x4000_0000 && LAKE_MASK_WET == 0.5, "the WGSL node word's marks and the wet mask");
+const _: () = assert!(
+    NODE_SEA_BIT == 0x8000_0000 && NODE_LAKE_BIT == 0x4000_0000 && LAKE_MASK_WET == 0.5,
+    "the WGSL node word's marks and the wet mask"
+);
 
 // ---- SPIKE-161 (b): `sm_mean` generated from the body's packed table at pipeline creation (the entries unrolled, their words as constants).
 

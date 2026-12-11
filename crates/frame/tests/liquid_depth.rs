@@ -4,8 +4,8 @@
 
 use planet_frame::look::water::WaterLook;
 use planet_frame::surface_material::{
-    build_part, lake_liquid, liquid_depth, node_liquid, node_liquid_lake, sea_levels, with_lake_mark, SurfaceMaterialPart, LAKE_MASK_WET, NODE_LAKE_BIT,
-    NODE_SEA_BIT,
+    build_part, lake_liquid, liquid_depth, node_liquid, node_liquid_lake, sea_levels, with_lake_mark, SurfaceMaterialPart, LAKE_MASK_WET,
+    NODE_LAKE_BIT, NODE_SEA_BIT,
 };
 use planet_frame::water::{empty_water_plan, WaterNode, WaterPlan};
 use planet_world_def::surface_material::SurfaceMaterialTable;
@@ -136,7 +136,7 @@ fn the_lake_flag_survives_the_text_form_and_an_older_line_with_a_mask_reads_as_a
     assert_eq!(lakes, [false, true, false]);
 }
 
-// spec: REND-092
+// spec: REND-092, TEST-233
 #[test]
 fn the_renderer_marks_a_lake_node_and_the_word_keeps_bits_16_to_29_free() {
     let w = water(vec![node(0, 0.0, false), node(1, 312.5, true)]);
@@ -184,5 +184,7 @@ fn a_lake_node_with_its_mask_wet_reads_the_seabed_under_the_lake_and_with_the_ma
     let plain = part_of(1, &water(vec![node(0, 312.5, true)]));
     assert_eq!(node_liquid_lake(&plain, 0, 300.0, 0.0, (312.5, 1.0)), 0.0);
     // The edge to a dry neighbour, where the lake's mask is dry: no step (TEST-233).
-    assert!(ground.iter().all(|&h| (node_liquid_lake(&part, 0, h, 0.0, (312.5, 0.0)) - node_liquid_lake(&part, 1, h, 0.0, (312.5, 0.0))).abs() <= STEP_M));
+    assert!(ground
+        .iter()
+        .all(|&h| (node_liquid_lake(&part, 0, h, 0.0, (312.5, 0.0)) - node_liquid_lake(&part, 1, h, 0.0, (312.5, 0.0))).abs() <= STEP_M));
 }

@@ -155,7 +155,14 @@ fn the_shader_reads_the_anchor_offset_break_up_liquid_and_rule_of_its_node_recor
             assert_eq!(g.rule, w & 0xff, "R {radius}, node {k}: the rule word");
             // spec: REND-092, TEST-233 (the lake term's arithmetic under the water pass's predicate)
             let want_lake = lake_liquid(c.lake[0], c.lake[1], c.height);
-            assert_eq!(g.lake.to_bits(), want_lake.to_bits(), "R {radius}, node {k}: lake term {} against {want_lake} ({:?}, h {})", g.lake, c.lake, c.height);
+            assert_eq!(
+                g.lake.to_bits(),
+                want_lake.to_bits(),
+                "R {radius}, node {k}: lake term {} against {want_lake} ({:?}, h {})",
+                g.lake,
+                c.lake,
+                c.height
+            );
         }
     }
     assert!(small_cells >= 100, "only {small_cells} anchor cells under 2^23 were drawn");
