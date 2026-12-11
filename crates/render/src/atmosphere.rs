@@ -867,6 +867,7 @@ fn fs_lit_atmo_view(in: VsOut) -> LitOut {
     let base = max(albedo_of(g.albedo, climate.x, climate.y, cs, in.height - g.extra.x, ramp), vec3<f32>(0.01));
     let ml = material_lit(in, up, tn, climate, drv, chn, gd, detail_mul(gd, g.mode.x, g.albedo, climate.x, cs, in.height - g.extra.x, ramp, base), base);
     gd.rough = ml.rough;
+    gd.normal = ml.normal;
     let dm = ml.mul;
     // The ambient goes to the scene target, the direct term to `sun-direct`, where the shadow applies to it (REND-051).
     var amb = parts.amb * dm;

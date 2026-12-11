@@ -1,9 +1,9 @@
 //! TEST-232 tier B (S-GroundTex-5 E1, REND-091): M2's ported sample (`m2.wgsl` at level 11, REND-090's layout) against E5-O5's CPU twin
-//! (`m2_twin.rs`) on the same texels, within E5-O5's bounds: albedo (linear) 2/255 a channel, the un-normalised normal 2e-2 a component; points
+//! (`support/m2_twin.rs`) on the same texels, within E5-O5's bounds: albedo (linear) 2/255 a channel, the un-normalised normal 2e-2 a component; points
 //! closer than 1.5 m to a cube edge left out; the pass `limit` (heights to 4000 m, E5-O5's recorded f32 limit of the vertical planes) printed, not
 //! judged. Five synthetic sets in the uncompressed layout (Rgba8 sRGB, Rg8, Rg8), each level built in f32, quantised for the GPU and decoded for the
 //! twin, so both read the same texels.
-#[path = "m2_twin.rs"]
+#[path = "support/m2_twin.rs"]
 #[allow(
     dead_code,
     clippy::disallowed_methods,
@@ -108,7 +108,8 @@ fn build() -> (M2TestPack, Vec<m2_twin::Set>, Vec<SetConstants>) {
                 let p = a[i];
                 let q = n[i];
                 let len = libm::sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
-                let d = [q[0] / len, q[1] / len];
+                // REND-090: the unit direction's stereographic projection p = (x, y) / (1 + z)
+                let d = [q[0] / len / (1.0 + q[2] / len), q[1] / len / (1.0 + q[2] / len)];
                 let bytes = [to_srgb8(p[0]), to_srgb8(p[1]), to_srgb8(p[2])];
                 lvl.albedo.extend([bytes[0], bytes[1], bytes[2], 0]);
                 let (nx, ny) = (unorm8(d[0] * 0.5 + 0.5), unorm8(d[1] * 0.5 + 0.5));

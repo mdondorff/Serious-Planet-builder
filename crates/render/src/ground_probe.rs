@@ -860,7 +860,7 @@ fn probe_m2_composite(@builtin(global_invocation_id) id: vec3<u32>) {
 "#;
 
 /// One mip level of a test pack in REND-090's uncompressed layout, every layer in order: `albedo` RGBA8 sRGB (a the height), `normal` RG8 (the
-/// direction's x, y), `rough_ao` RG8 (roughness, g).
+/// direction's stereographic projection), `rough_ao` RG8 (roughness, g).
 pub struct M2Level {
     pub albedo: Vec<u8>,
     pub normal: Vec<u8>,

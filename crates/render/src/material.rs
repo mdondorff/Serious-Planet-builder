@@ -568,18 +568,20 @@ fn sm_drivers(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: 
 struct MaterialLit {
     mul: vec3<f32>,
     rough: f32,
+    // REND-091: the shading normal (the detail's, or M2's with the pack bound)
+    normal: vec3<f32>,
 };
 fn material_lit(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>, gd: GroundDetail, dm: vec3<f32>, base: vec3<f32>) -> MaterialLit {
     if (!SURFACE_MATERIAL) {
-        return MaterialLit(dm, gd.rough);
+        return MaterialLit(dm, gd.rough, gd.normal);
     }
     if (mtab.flags.x == 0u || g.mode.x > 1u) {
-        return MaterialLit(dm, gd.rough);
+        return MaterialLit(dm, gd.rough, gd.normal);
     }
     let dv = sm_drivers(in, up, tn, climate, drv, chn);
     let ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(tile_refs[in.node_index].w));
     // SPIKE-161 (a): the climate albedo the entry already formed for the detail's multiplier (`base`), not a second `albedo_of`.
-    return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w);
+    return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w, gd.normal);
 }
 
 // The two views of the function (REND-080), drawn whether or not the lit plan turns it on: 14 the dominant material's albedo, 15 the two largest weights as

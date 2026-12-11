@@ -36,7 +36,8 @@ Detail:
   - the probe feeds the same `acc` and per-layer sums to both sides, so the terms in `acc`'s and the weights' errors are measured as zero and 1e-6, and 1e-5 is added for f32;
 - tier A: the packing of the material uniform:
   - the second vec4 per slot (LOOK-016) and the per-set constants (mean luminance, mean roughness, period) from the look and the pack's manifest;
-  - refused, naming the cause: a slot naming a layer the pack lacks, more than 8 layers, a mean luminance below 0.01, a mean roughness below 0.02, a period that is not a positive multiple of 15/32 m;
+  - the plan part's set names (one `smats` line per slot) read back from its text and resolve against the pack into the per-slot layers and `flags.y`;
+  - refused, naming the cause: a slot naming a set or layer the pack lacks, more than 8 layers, a mean luminance below 0.01, a mean roughness below 0.02, a period that is not a positive multiple of 15/32 m;
 - tier A: the product pipelines' source holds none of REND-091's symbols (the static check of TEST-226's off path);
 - tier C (software adapter): every golden with the function off unchanged; the material bench with the function on and the CI pack bound draws with no hole;
 - on the reference machine: REND-091's cost at the 10 non-alpine poses on REND-089's order, in the PR;

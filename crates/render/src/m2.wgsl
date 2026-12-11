@@ -39,10 +39,11 @@ fn m2_alb(uv: vec2<f32>, k: u32, lod: f32) -> vec3<f32> {
 // A tap in the spike's normal-roughness form: xyz the tangent normal encoded `(n + 1) / 2`, n the direction (x, y from the BC5 texel, z rebuilt) times
 // g (AO x the mip's mean normal length), w the roughness.
 fn m2_nr(uv: vec2<f32>, k: u32, lod: f32) -> vec4<f32> {
-    let d = textureSampleLevel(ground_normal_tex, material_sampler, uv, i32(k), lod).xy * 2.0 - vec2<f32>(1.0);
-    let z = sqrt(max(0.0, 1.0 - dot(d, d)));
+    // REND-090: the direction's stereographic projection p, decoded after the filter: n = (2p, 1 - |p|^2) / (1 + |p|^2)
+    let p = textureSampleLevel(ground_normal_tex, material_sampler, uv, i32(k), lod).xy * 2.0 - vec2<f32>(1.0);
+    let q = dot(p, p);
     let ra = textureSampleLevel(rough_ao, material_sampler, uv, i32(k), lod).xy;
-    let n = vec3<f32>(d, z) * ra.y;
+    let n = vec3<f32>(2.0 * p, 1.0 - q) * (ra.y / (1.0 + q));
     return vec4<f32>(n * 0.5 + vec3<f32>(0.5), ra.x);
 }
 

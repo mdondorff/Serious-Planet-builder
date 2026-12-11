@@ -52,6 +52,9 @@ pub struct SurfaceMaterialPart {
     pub node_words: Vec<u32>,
     /// The plan's diagnostic: water nodes past the uniform's [`GPU_LEVELS`] distinct levels, drawn with no liquid (never with another node's level).
     pub levels_dropped: u32,
+    /// REND-091: per material slot (the table's order) its texture set's name, f0 and metallic (LOOK-016); the renderer resolves the names against
+    /// its bound pack (REND-090) into the uniform's per-slot and per-set regions. Empty: no set for any slot.
+    pub pbr: Vec<(Option<String>, f32, f32)>,
 }
 
 impl SurfaceMaterialPart {
@@ -65,6 +68,9 @@ impl SurfaceMaterialPart {
         }
         for (i, w) in self.node_words.iter().enumerate().filter(|(_, w)| **w != 0) {
             s += &format!("smatn {i} {w:08x}\n");
+        }
+        for (i, (name, f0, metallic)) in self.pbr.iter().enumerate() {
+            s += &format!("smats {i} {:08x} {:08x} {}\n", f0.to_bits(), metallic.to_bits(), name.as_deref().unwrap_or("-"));
         }
         s.pop();
         s
@@ -83,8 +89,13 @@ impl SurfaceMaterialPart {
                         .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| format!("smat: bad hex: {e}")))
                         .collect::<Result<Vec<u8>, String>>()?;
                     let bits = u64::from_str_radix(radius, 16).map_err(|e| format!("smat: bad radius '{radius}': {e}"))?;
-                    part =
-                        Some(SurfaceMaterialPart { radius_m: f64::from_bits(bits), table, node_words: vec![0; nodes], levels_dropped: 0 });
+                    part = Some(SurfaceMaterialPart {
+                        radius_m: f64::from_bits(bits),
+                        table,
+                        node_words: vec![0; nodes],
+                        levels_dropped: 0,
+                        pbr: Vec::new(),
+                    });
                 }
                 ["smatd", n] => {
                     let p = part.as_mut().ok_or("an smatd line before the smat line")?;
@@ -95,6 +106,15 @@ impl SurfaceMaterialPart {
                     let i: usize = i.parse().map_err(|e| format!("smatn: bad node '{i}': {e}"))?;
                     let w = u32::from_str_radix(w, 16).map_err(|e| format!("smatn: bad word '{w}': {e}"))?;
                     *p.node_words.get_mut(i).ok_or(format!("smatn: node {i} of a plan of {nodes}"))? = w;
+                }
+                ["smats", i, f0, metallic, name] => {
+                    let p = part.as_mut().ok_or("an smats line before the smat line")?;
+                    let i: usize = i.parse().map_err(|e| format!("smats: bad slot '{i}': {e}"))?;
+                    let bits = |v: &str| u32::from_str_radix(v, 16).map(f32::from_bits).map_err(|e| format!("smats: bad value '{v}': {e}"));
+                    if p.pbr.len() <= i {
+                        p.pbr.resize(i + 1, (None, 0.04, 0.0));
+                    }
+                    p.pbr[i] = (if *name == "-" { None } else { Some(name.to_string()) }, bits(f0)?, bits(metallic)?);
                 }
                 _ => return Err(format!("cannot parse surface material line '{}'", t.join(" "))),
             }
@@ -334,7 +354,7 @@ pub fn build_part(
         let at = 16 * LEVELS_VEC4 + 4 * k;
         bytes[at..at + 4].copy_from_slice(&b.to_le_bytes());
     }
-    Ok((SurfaceMaterialPart { radius_m, table: bytes, node_words, levels_dropped: dropped as u32 }, dropped))
+    Ok((SurfaceMaterialPart { radius_m, table: bytes, node_words, levels_dropped: dropped as u32, pbr: Vec::new() }, dropped))
 }
 
 /// A texture set of the material texture pack as REND-091 reads it: its layer's mean luminance (Rec. 709, linear) and mean roughness, its period in

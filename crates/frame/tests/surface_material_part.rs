@@ -183,6 +183,19 @@ fn the_part_reads_back_from_its_text_and_a_table_of_the_wrong_size_is_refused() 
     assert!(SurfaceMaterialPart::from_lines(&lines, 3).unwrap_err().contains("hex digits"));
 }
 
+// spec: REND-091, TEST-232
+#[test]
+fn the_parts_texture_sets_read_back_from_its_text_with_a_material_without_a_set() {
+    let t = SurfaceMaterialTable::earth();
+    let app = grey(t.materials.len());
+    let (mut part, _) = build_part(&t, &app, true, 6.371e6, &[None], &[None]).unwrap();
+    part.pbr = vec![(Some("Grass004".to_string()), 0.04, 0.0), (None, 0.02, 0.0), (Some("Rock030".to_string()), 0.045, 0.25)];
+    let text = part.to_text();
+    let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split_whitespace().collect()).collect();
+    assert_eq!(SurfaceMaterialPart::from_lines(&lines, 1).unwrap(), part);
+    assert_eq!(lines.iter().filter(|l| l[0] == "smats").count(), 3, "one smats line per slot");
+}
+
 // spec: REND-080, TEST-226
 #[test]
 fn every_preset_table_meets_the_ramp_width_of_the_weight_bound() {

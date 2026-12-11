@@ -379,11 +379,13 @@ pub fn resolve_sets(pack: &GroundPack, names: &[Option<&str>]) -> Result<Vec<Opt
 pub(crate) struct GroundTex {
     pub(crate) views: [wgpu::TextureView; 3],
     pub(crate) sampler: wgpu::Sampler,
+    /// REND-091: the bound pack's size and sets (layer order), none with the 1 x 1 dummies.
+    pub(crate) pack: Option<(u32, Vec<PackSet>)>,
 }
 
 impl GroundTex {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, pack: Option<&GroundPack>) -> GroundTex {
-        GroundTex { views: views(device, queue, pack), sampler: sampler(device) }
+        GroundTex { views: views(device, queue, pack), sampler: sampler(device), pack: pack.map(|p| (p.size, p.sets().to_vec())) }
     }
 }
 

@@ -74,6 +74,94 @@ fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<
     out
 }
 
+/// REND-091 (TEST-232): the two lit sources of the material pipelines with the ground pack bound (the lit pass and the lit pass with the
+/// atmosphere), and the two product sources, by name: for the validation oracle and the off path's static check.
+pub fn ground_sets_sources(cells: u32) -> Vec<(&'static str, String, bool)> {
+    let lit = compact_terrain_shader(cells);
+    let atmo = format!("{}{}", compact_terrain_shader(cells), crate::atmosphere::terrain_atmosphere_source());
+    vec![
+        ("terrain-lit-ground-sets", ground_sets_source(lit.clone()), true),
+        ("terrain-lit-atmosphere-ground-sets", ground_sets_source(atmo.clone()), true),
+        ("terrain-lit", lit, false),
+        ("terrain-lit-atmosphere", atmo, false),
+    ]
+}
+
+/// REND-091: the lit source of a material pipeline with the ground pack bound: `m2.wgsl` appended, `material_lit` returning REND-091's composite in
+/// place of REND-080's multiplier, and today's ground detail compiled out (the neutral detail, as `MeasureVariant::NoMaterial`'s). Only these
+/// pipelines hold the code; the product pipelines' sources have none of it (TEST-232).
+pub fn ground_sets_source(source: String) -> String {
+    let ret = "    return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w, gd.normal);\n";
+    assert_eq!(source.matches(ret).count(), 1, "material_lit's REND-080 return");
+    let mut out = source.replace(
+        ret,
+        "    // REND-091: the sets' composite over the function's mean; the diffuse factor (AO x the normals' length) on the multiplier\n    let gs = ground_sets(in.node_index, in.local, normalize(tn), up, in.height - g.extra.x, m2_foot(in.local), ms.acc, ms.l0, ms.l1);\n    return MaterialLit(gs.albedo * gs.diffuse / base, gs.rough, gs.normal);\n",
+    );
+    assert_eq!(out.matches("fn ground_detail(node_index: u32,").count(), 1, "today's ground detail");
+    out = out.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");
+    out.push_str(
+        "
+// REND-091: today's ground detail is not drawn with the pack bound (the neutral detail; the specular takes M2's roughness and normal).
+fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<f32>, t: f32, p: f32, h: f32, drv: vec3<f32>, chn: vec2<f32>) -> GroundDetail {
+    var out: GroundDetail;
+    out.mul = vec3<f32>(1.0);
+    out.normal = normal;
+    out.rough = 1.0;
+    out.tone = vec3<f32>(0.0);
+    out.w = vec4<f32>(0.0);
+    out.w2 = vec2<f32>(0.0);
+    out.foot = m2_foot(local);
+    return out;
+}
+// The fragment's footprint in metres: the largest screen derivative of its local position (E5's `foot`).
+fn m2_foot(local: vec3<f32>) -> f32 {
+    return max(abs(fwidth(local.x)), max(abs(fwidth(local.y)), abs(fwidth(local.z))));
+}
+",
+    );
+    out.push_str(include_str!("m2.wgsl"));
+    out
+}
+
+/// REND-091: the plan's material table with the per-slot `(f0, metallic, layer)` and the per-set constants of the bound pack (`put_sets`) and the
+/// pack's size in `flags.y`: each slot's set name (LOOK-016, the plan part's `pbr`) resolved against the pack's sets; a name the pack lacks is refused.
+pub fn ground_sets_table(
+    part: &planet_frame::surface_material::SurfaceMaterialPart,
+    pack: &(u32, Vec<crate::groundpack::PackSet>),
+) -> Result<Vec<u8>, String> {
+    use planet_frame::surface_material::{put_sets, SetConstants};
+    let (size, sets) = pack;
+    let slots = part
+        .pbr
+        .iter()
+        .map(|(name, f0, metallic)| {
+            let layer = match name {
+                None => None,
+                Some(n) => Some(sets.iter().position(|s| &s.name == n).ok_or_else(|| {
+                    format!(
+                        "the surface material names the texture set {n:?}, which the bound ground pack lacks (its sets: {})",
+                        sets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
+                    )
+                })?),
+            };
+            Ok((*f0, *metallic, layer))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let consts: Vec<SetConstants> = sets
+        .iter()
+        .map(|s| SetConstants {
+            mean_luminance: s.mean_luminance as f32,
+            mean_roughness: s.mean_roughness as f32,
+            period_u: s.period_u,
+            bedded: s.bedded,
+        })
+        .collect();
+    let mut table = part.table.clone();
+    put_sets(&mut table, &slots, &consts)?;
+    table[20..24].copy_from_slice(&size.to_le_bytes());
+    Ok(table)
+}
+
 /// The product shader up to the vertex stage: the globals, the node record, the vertex output and the declarations the stages share.
 /// The vertex stage itself is the compact tile's (`compact_terrain_shader`, REND-016) or the reference renderer's.
 pub(crate) const SHADER_HEAD: &str = concat!(
@@ -873,6 +961,7 @@ fn fs_lit_view(in: VsOut) -> LitOut {
     // The surface material function (REND-080): off, the multiplier and the roughness come back as they were.
     let ml = material_lit(in, up, tn, climate, drv, chn, gd, detail_mul(gd, g.mode.x, g.albedo, climate.x, cs, in.height - g.extra.x, ramp, base), base);
     gd.rough = ml.rough;
+    gd.normal = ml.normal;
     // The direct sun term is unshadowed here: the shadow of the march applies to `sun-direct` in the shadow-apply pass (REND-051).
     var rgb = shade_lit(g.mode.x, g.albedo, gd.normal, up, climate.x, climate.y, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)), sun, g.range.z) * ml.mul;
     // The sum is clamped like the rest of the lit radiance: the scene target is f16.
@@ -2133,6 +2222,9 @@ impl TerrainRenderer {
         if let Some(t) = gen {
             lit_source = crate::material::with_generated_sm_mean(&lit_source, t);
         }
+        if material && self.ground.pack.is_some() {
+            lit_source = ground_sets_source(lit_source);
+        }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain-compact-lit"),
             source: wgpu::ShaderSource::Wgsl(lit_source.into()),
@@ -2205,6 +2297,9 @@ impl TerrainRenderer {
         );
         if let Some(t) = gen {
             source = crate::material::with_generated_sm_mean(&source, t);
+        }
+        if material && self.ground.pack.is_some() {
+            source = ground_sets_source(source);
         }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain-compact-lit-atmosphere"),
@@ -3178,7 +3273,15 @@ impl TerrainRenderer {
         }
         // The surface material table (REND-080): the plan's bytes when they differ from what the uniform holds; a plan without the part leaves zeros (no table,
         // the function off), so the frame is what it was before the function existed.
-        let material_bytes: &[u8] = plan.surface_material.as_ref().map_or(&[][..], |m| m.table.as_slice());
+        let with_sets;
+        let material_bytes: &[u8] = match (plan.surface_material.as_ref(), self.ground.pack.as_ref()) {
+            (Some(m), Some(pack)) => {
+                with_sets = ground_sets_table(m, pack).map_err(ExecError::BadMaterialPlan)?;
+                with_sets.as_slice()
+            }
+            (Some(m), None) => m.table.as_slice(),
+            (None, _) => &[][..],
+        };
         if material_bytes != self.material_bytes.as_slice() {
             let zeros;
             let write: &[u8] = if material_bytes.is_empty() {

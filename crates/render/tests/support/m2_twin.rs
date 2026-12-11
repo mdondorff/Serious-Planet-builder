@@ -7,18 +7,19 @@ use planet_core::{Face, Vec3};
 
 pub type V3 = [f64; 3];
 
-/// A map's mip chain: `levels[l]` is `size >> l` square, RGBA in linear values (albedo: linear RGB; normal-roughness: REND-090's direction x, y,
+/// A map's mip chain: `levels[l]` is `size >> l` square, RGBA in linear values (albedo: linear RGB; normal-roughness: REND-090's stereographic direction p,
 /// g = AO x the mip's mean normal length, roughness; see [`nr_texel`]).
 pub struct Map {
     pub size: usize,
     pub levels: Vec<Vec<[f32; 4]>>,
 }
 
-/// A filtered normal-roughness texel of REND-090's layout `(dx, dy, g, roughness)` as the shader turns it into `(n, roughness)`: z rebuilt from the
-/// filtered x, y, the direction times the filtered g (`m2.wgsl`'s `m2_nr`).
+/// A filtered normal-roughness texel of REND-090's layout `(px, py, g, roughness)` as the shader turns it into `(n, roughness)`: the filtered
+/// stereographic projection decoded, `n = (2p, 1 - |p|^2) / (1 + |p|^2)`, times the filtered g (`m2.wgsl`'s `m2_nr`).
 pub fn nr_texel(t: [f64; 4]) -> [f64; 4] {
-    let z = (1.0 - t[0] * t[0] - t[1] * t[1]).max(0.0).sqrt();
-    [t[0] * t[2], t[1] * t[2], z * t[2], t[3]]
+    let q = t[0] * t[0] + t[1] * t[1];
+    let k = t[2] / (1.0 + q);
+    [2.0 * t[0] * k, 2.0 * t[1] * k, (1.0 - q) * k, t[3]]
 }
 
 pub struct Set {
@@ -267,7 +268,7 @@ fn cell_sample(
         };
         let (u, v) = (cr * u0 - sr * v0 + offs[0], sr * u0 + cr * v0 + offs[1]);
         let a = sample(&set.albedo, u, v, foot, set.period_m);
-        // REND-090's layout: the direction's x, y and g filtered apart, z rebuilt after the filter, the tangent normal the direction times g
+        // REND-090's layout: the direction's stereographic projection and g filtered apart, decoded after the filter, the tangent normal the direction times g
         let t = nr_texel(sample(&set.nr, u, v, foot, set.period_m));
         // the tangent-space normal reoriented on the surface: the plane's axes (turned by rot) projected on the surface's tangent plane
         // (Gram-Schmidt), z along the surface normal; on the plane's normal the macro slope was lost (2026-12-09)
