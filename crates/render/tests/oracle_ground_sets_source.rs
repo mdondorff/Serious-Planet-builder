@@ -1,6 +1,6 @@
 //! TEST-232 (S-GroundTex-5 E1, REND-091): the material pipelines' sources with the ground pack bound validate on the adapter (tier B).
 
-// spec: TEST-232
+// spec: REND-091, TEST-232
 #[test]
 fn the_ground_sets_sources_validate() {
     let ctx = planet_render::GpuContext::new(planet_render::AdapterPolicy::from_env()).expect("adapter");

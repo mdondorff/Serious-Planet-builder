@@ -55,7 +55,7 @@ fn slot_counts() -> [usize; MAX_LAYERS] {
     n
 }
 
-// spec: TEST-232
+// spec: REND-091, TEST-232
 #[test]
 fn the_shaders_layer_sums_are_gen_221s_weights_summed_by_layer() {
     let ctx = ctx();
@@ -91,7 +91,7 @@ fn the_shaders_layer_sums_are_gen_221s_weights_summed_by_layer() {
     }
 }
 
-// spec: TEST-232
+// spec: REND-091, TEST-232
 #[test]
 fn the_shaders_blend_is_the_twins_on_its_own_sums_and_within_the_derived_bound_of_the_cpus() {
     let ctx = ctx();
@@ -135,7 +135,7 @@ fn the_shaders_blend_is_the_twins_on_its_own_sums_and_within_the_derived_bound_o
     }
 }
 
-// spec: TEST-232
+// spec: REND-091, TEST-232
 #[test]
 fn the_shaders_blend_moves_no_more_than_the_bound_through_crossings_and_a_three_way_tie() {
     let ctx = ctx();
