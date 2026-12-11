@@ -10,6 +10,7 @@ Detail:
 - why: the fixture read the climate of the cell corner (`i / ratio`), constant over each coarse cell; the coarse in-memory lattice has 1,024 cells a face edge (about 9.8 km on Earth), its cells on the tile grid, so the surface material's precipitation responses drew one material per node: the 8 to 10 km squares of F9 27989;
 - the blend runs in the order the elevation was always blended, so the elevation's bits are unchanged; the continent stays the cell corner's;
 - the fixture lives in memory (sampled before the first frame of a run, no stored key), so no cache holds the old climate;
+- the field's climate version word does not change with this rule: a persistent mesh cache over the `--regions` world would need it (or a fixture version folded in) to change;
 - production stores read their bake with `read_lattice`, bilinear in every channel: only the `--regions` world changes.
 
 #### Scenario: Between coarse nodes
