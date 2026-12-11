@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: TEST-233 The per-pixel liquid depth is tested at node edges, against the CPU and for its cost
-REND-092 SHALL be tested: at tier A, `liquid_depth` on the sea, a fill, both, a dry basin below the sea and the known limit, a lake node with its mask wet (the lake's depth over the ground) and dry (unchanged), and fixtures of a lake edge and an ocean edge across two nodes with no step at the edge; at tier B, the shader's liquid read against `liquid_depth` bit-exact (TEST-226's node oracle with the fill depth); at the F9 pose (frame 27989) sheets of main against the change, with every node whose word changes a lake node; and the terrain pass's cost with the function on at most 0.05 ms above main's on the mean over the bench's poses, on the RTX.
+REND-092 SHALL be tested: at tier A, `liquid_depth` on the sea, a fill, both, a dry basin below the sea and the known limit, a marked lake node with its mask wet (the lake's depth over the ground) and dry (unchanged), the word's free bits 16 to 29, and fixtures of a lake edge and an ocean edge across two nodes with no step at the edge; at tier B, the shader's liquid read against `liquid_depth` bit-exact (TEST-226's node oracle with the fill depth); at the F9 pose (frame 27989) sheets of main against the change, with every node whose word changes a lake node; and the terrain pass's cost with the function on at most 0.05 ms above main's on the mean over the bench's poses, on the RTX.
 
 Verify: A, B, C, D
 Status: active
@@ -9,7 +9,7 @@ Source: Lead 2026-12-11 (S-GroundTex-5 E2, order #242; S3), REND-092, TEST-226
 Detail:
 - a step: the liquid depths of one ground point read through the two nodes of an edge differ by more than 1e-3 m;
 - the known limit is counted and reported, not gated (ADR 0051 point 6);
-- the lake term's GPU read (S3): the tier-B probe binds no coverage atlas, so it is checked on frame 65416's material view (WARP, before and after S3): the lake's ground reads seabed under its water;
+- the lake term's GPU read (S3): the tier-B probe binds no water records or coverage atlas, so it is checked on frame 65416's material view (WARP, before and after S3): the lake's ground reads seabed under its water;
 - the F9 pose: the owner's frame bundle cannot rebuild the world, so the pose is crusader's `f9.toml` over `worlds/s9-bench-c1` (seed 14); the sheets (dominant material and lit, WARP, a diff panel; the lit view also moves with the exposure) go to the owner's next look, and the plan's nodes classify the change (lead, 2026-12-11);
 - the cost: a perf window on Rasierklinge (the lead's), the bench's ground shading before and after.
 

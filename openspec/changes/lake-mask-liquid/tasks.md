@@ -1,12 +1,11 @@
 ## 1. Frame
-- [x] 1.1 Tier A: a lake node with its mask wet reads the lake's depth over the ground; with the mask dry it is unchanged; the word's marks and slot (TEST-233)
-- [x] 1.2 `NodeLiquid`, `liquid_levels`, `build_part_liquid`, `with_lake_mask_slot`, `lake_liquid`, `node_liquid_masked`
+- [x] 1.1 Tier A: a marked lake node with its mask wet reads the lake's depth over the ground; with the mask dry it is unchanged; the word's free bits (TEST-233)
+- [x] 1.2 `NODE_LAKE_BIT`, `LAKE_MASK_WET`, `with_lake_mark`, `lake_liquid`, `node_liquid_lake`
 
-## 2. Render and app
-- [x] 2.1 matplan passes `liquid_levels`
-- [x] 2.2 The terrain pass writes each lake node's mask slot into its material word (`water::lake_mask_slots`)
-- [x] 2.3 WGSL `material_lake` in `material_drivers` and `sm_drivers`
-- [ ] 2.4 Frame 65416's material view (WARP) before and after: the lake's ground reads seabed under its water
+## 2. Render
+- [x] 2.1 The terrain pass marks the lake nodes whose record and mask it writes (`water::lake_marks`)
+- [x] 2.2 The water record and `lake_mask_at` in the terrain shader's head; WGSL `material_lake` in `material_drivers` and `sm_drivers`
+- [ ] 2.3 Frame 65416's material view (WARP) before and after: the lake's ground reads seabed under its water
 
 ## 3. Close
 - [ ] 3.1 numerics-reviewer, spec-guardian, verifier; prepush

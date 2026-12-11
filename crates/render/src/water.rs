@@ -133,14 +133,6 @@ fn water_surface(liq: WLiquid, la: vec4<f32>, lb: vec4<f32>, n: vec3<f32>, v: ve
 /// Declarations and the stages common to both tile formats and both lightings. They follow the terrain shader's own (`g`, `nodes`,
 /// `VsOut`, `up_at`).
 const WATER_GLUE: &str = r#"
-struct WaterNodeRec {
-    // x: the water level W, y: the liquid slot (as a float), z: the tile's sample spacing in metres.
-    a: vec3<f32>,
-    // The lake mask word (REND-065): the slot of the coverage atlas in the low 16 bits, the samples a side in the top 8; 0xffffffff: no mask, the node is drawn
-    // wherever W - h_morph > 0. A u32 of its own at byte 12 (a flag carried as float bits could meet a NaN-canonicalising backend).
-    mask: u32,
-    phases: vec4<f32>,
-};
 
 struct WaterGlobals {
     // x: shore fade, y: foam width, z: foam strength, w: choppy.
@@ -152,7 +144,6 @@ struct WaterGlobals {
     liquids: array<WLiquid, 4>,
 };
 
-@group(0) @binding(2) var<storage, read> water_nodes: array<WaterNodeRec>;
 @group(0) @binding(3) var<uniform> WG: WaterGlobals;
 
 struct WOut {
@@ -187,19 +178,6 @@ fn water_vertex(t: VsOut) -> WOut {
     out.aux = t.aux;
     out.node_index = t.node_index;
     return out;
-}
-
-// The lake mask of a node at its position `aux` (0 to 1 over the tile): a slot of the coverage atlas the rivers use (REND-061 layout, the slots after the rivers'), 1 wet, 0 dry.
-fn lake_mask_at(word: u32, aux: vec2<f32>) -> f32 {
-    let slot = word & 0xffffu;
-    let size = max((word >> 24u) & 0xffu, 2u);
-    let dims = textureDimensions(river_cov);
-    let edge = f32(size - 1u);
-    let stride = size + 2u;
-    let cols = max(dims.x / stride, 1u);
-    let origin = vec2<f32>(f32((slot % cols) * stride + 1u), f32((slot / cols) * stride + 1u));
-    let uv = (origin + clamp(aux, vec2<f32>(0.0), vec2<f32>(1.0)) * edge + 0.5) / vec2<f32>(dims);
-    return textureSampleLevel(river_cov, river_samp, uv, 0.0).r;
 }
 
 struct WLight {
@@ -381,18 +359,17 @@ pub fn lake_mask_words(rivers: u32, masks: &[planet_frame::water::WaterMask], ce
     (words, dropped)
 }
 
-/// Each plan node's lake mask slot in the coverage atlas (REND-092, for its material word): the slot of its mask's word for a lake node with an uploaded
-/// mask, [`planet_frame::surface_material::NODE_MASK_NONE`] for every other node. `mask_words` from [`lake_mask_words`].
-pub fn lake_mask_slots(plan: &WaterPlan, node_count: usize, mask_words: &[u32]) -> Vec<u32> {
-    let none = planet_frame::surface_material::NODE_MASK_NONE;
-    let mut slots = vec![none; node_count];
+/// Which plan nodes take the lake mark in their material word (REND-092): the lake nodes whose record carries an uploaded mask (`mask_words` from
+/// [`lake_mask_words`]); the renderer marks them only in a frame that writes the records.
+pub fn lake_marks(plan: &WaterPlan, node_count: usize, mask_words: &[u32]) -> Vec<bool> {
+    let mut marks = vec![false; node_count];
     for n in plan.nodes.iter().filter(|n| n.lake) {
         let word = n.mask.and_then(|m| mask_words.get(m as usize).copied()).unwrap_or(NO_MASK);
-        if let (Some(s), false) = (slots.get_mut(n.node as usize), word == NO_MASK) {
-            *s = (word & 0xffff).min(none);
+        if let (Some(m), false) = (marks.get_mut(n.node as usize), word == NO_MASK) {
+            *m = true;
         }
     }
-    slots
+    marks
 }
 
 /// The node records of a frame, dense over the terrain plan's `node_count` nodes (the water draws with the terrain's instance index);

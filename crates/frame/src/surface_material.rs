@@ -36,15 +36,13 @@ pub const SLOT_AUX_VEC4: usize = TRAP_VEC4 + GPU_RESPONSES;
 /// The first vec4 of the per-set `(mean luminance, mean roughness, period in 1/32 m, flags: bit 0 bedded)` (REND-091), after the slots'.
 pub const SET_AUX_VEC4: usize = SLOT_AUX_VEC4 + GPU_MATERIALS;
 /// Bit 31 of a node's material word: the sea mark, a node the water plan draws as the sea (its liquid depth reads `max(W - h, 0)`, W the level in the slot
-/// of bits 8 to 15, REND-080 and REND-092; a lake node takes [`NODE_LAKE_BIT`] instead); bits 0 to 7 the rule word.
+/// of bits 8 to 15, REND-080 and REND-092; a lake node carries no level); bits 0 to 7 the rule word. The word's map is REND-092's.
 pub const NODE_SEA_BIT: u32 = 1 << 31;
-/// Bit 30 of a node's material word: the lake mark, a lake node of the water plan (REND-092): its level in the slot of bits 8 to 15, and in bits 16 to 29
-/// the coverage atlas slot of its lake mask, written by the renderer when it uploads the mask ([`NODE_MASK_NONE`] until then, and for a node whose mask has
-/// no slot).
+/// Bit 30 of a node's material word: the lake mark (REND-092), set by the renderer on a lake node whose water record and lake mask it wrote in the frame
+/// ([`with_lake_mark`]); the fragment reads the lake's level and mask from that record. Bits 16 to 29 are free.
 pub const NODE_LAKE_BIT: u32 = 1 << 30;
-/// The shift of the lake mask's atlas slot in a lake node's word, and the slot that means none.
-pub const NODE_MASK_SHIFT: u32 = 16;
-pub const NODE_MASK_NONE: u32 = 0x3fff;
+/// The mask value from which a lake's mask is wet: the water pass draws the lake there (REND-065), and the material reads the lake's depth there (REND-092).
+pub const LAKE_MASK_WET: f32 = 0.5;
 /// The bits of the rule word and the shift of the level slot in a node's material word.
 pub const NODE_RULE_MASK: u32 = 0xff;
 pub const NODE_LEVEL_SHIFT: u32 = 8;
@@ -335,34 +333,6 @@ pub fn build_part(
     surface_types: &[Option<usize>],
     levels: &[Option<f32>],
 ) -> Result<(SurfaceMaterialPart, usize), String> {
-    let liquid: Vec<NodeLiquid> = levels.iter().map(|l| l.map_or(NodeLiquid::None, NodeLiquid::Sea)).collect();
-    build_part_liquid(table, appearance, on, radius_m, surface_types, &liquid)
-}
-
-/// The liquid a plan node carries into its material word (REND-092): none, the sea at its level, or a lake at its level (read under the lake's mask).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum NodeLiquid {
-    None,
-    Sea(f32),
-    Lake(f32),
-}
-
-/// [`build_part`] with each node's liquid ([`liquid_levels`]): a sea node takes the sea mark, a lake node the lake mark, each with its level's slot.
-pub fn build_part_liquid(
-    table: &SurfaceMaterialTable,
-    appearance: &[[f32; 4]],
-    on: bool,
-    radius_m: f64,
-    surface_types: &[Option<usize>],
-    liquid: &[NodeLiquid],
-) -> Result<(SurfaceMaterialPart, usize), String> {
-    let levels: Vec<Option<f32>> = liquid
-        .iter()
-        .map(|l| match l {
-            NodeLiquid::None => None,
-            NodeLiquid::Sea(w) | NodeLiquid::Lake(w) => Some(*w),
-        })
-        .collect();
     if surface_types.len() != levels.len() {
         return Err(format!("{} surface types for {} water levels", surface_types.len(), levels.len()));
     }
@@ -378,9 +348,8 @@ pub fn build_part_liquid(
     let mut slots: Vec<u32> = Vec::new();
     let mut dropped = 0usize;
     let mut node_words = Vec::with_capacity(levels.len());
-    for ((t, w), l) in surface_types.iter().zip(&levels).zip(liquid) {
+    for (t, w) in surface_types.iter().zip(levels) {
         let mut word = rule_word(&rule_slots, *t);
-        let mark = if matches!(l, NodeLiquid::Lake(_)) { NODE_LAKE_BIT | (NODE_MASK_NONE << NODE_MASK_SHIFT) } else { NODE_SEA_BIT };
         if let Some(w) = w {
             // -0 and +0 are one level (one slot).
             let w = *w + 0.0;
@@ -393,7 +362,7 @@ pub fn build_part_liquid(
                 None => None,
             };
             match k {
-                Some(k) => word |= mark | ((k as u32) << NODE_LEVEL_SHIFT),
+                Some(k) => word |= NODE_SEA_BIT | ((k as u32) << NODE_LEVEL_SHIFT),
                 None => dropped += 1,
             }
         }
@@ -487,33 +456,21 @@ pub fn sea_levels(water: Option<&crate::water::WaterPlan>, nodes: usize) -> Vec<
     levels
 }
 
-/// Each plan node's liquid for [`build_part_liquid`] (REND-092): the sea at its level on a water node that is not a lake, a lake at its level on a lake node,
-/// none elsewhere. `nodes` the plan's node count; `water` the plan's water part.
-pub fn liquid_levels(water: Option<&crate::water::WaterPlan>, nodes: usize) -> Vec<NodeLiquid> {
-    let mut liquid = vec![NodeLiquid::None; nodes];
-    for n in water.map(|w| w.nodes.as_slice()).unwrap_or_default() {
-        if let Some(l) = liquid.get_mut(n.node as usize) {
-            *l = if n.lake { NodeLiquid::Lake(n.level_m) } else { NodeLiquid::Sea(n.level_m) };
-        }
+/// A lake node's word with the lake mark (the renderer's, REND-092); `marked` false leaves the word as it is.
+pub fn with_lake_mark(word: u32, marked: bool) -> u32 {
+    if marked {
+        word | NODE_LAKE_BIT
+    } else {
+        word
     }
-    liquid
 }
 
-/// A lake node's word with its lake mask's coverage atlas slot (the renderer's, when it uploads the mask); any other word as it is.
-pub fn with_lake_mask_slot(word: u32, slot: u32) -> u32 {
-    if word & NODE_LAKE_BIT == 0 || slot >= NODE_MASK_NONE {
-        return word;
-    }
-    (word & !(NODE_MASK_NONE << NODE_MASK_SHIFT)) | (slot << NODE_MASK_SHIFT)
-}
-
-/// The mask value from which a lake mask is wet: the water pass draws the lake there (REND-065), and the material reads the lake's level there (REND-092).
-pub const LAKE_MASK_WET: f32 = 0.5;
-
-/// The lake's liquid at a fragment (REND-092): `max(W_lake - h, 0)` where its mask (the atlas's bilinear read, 0 dry to 1 wet) is wet, 0 where it is dry.
+/// The lake's liquid depth at a fragment (REND-092): `max(W_lake - h, 0)` where the lake's mask (its bilinear read at the fragment, 0 dry to 1 wet) is wet, 0
+/// where it is dry. f32, as the shader computes it (a zero depth may carry either sign there).
 pub fn lake_liquid(lake_level: f32, mask: f32, height: f32) -> f32 {
-    if mask >= LAKE_MASK_WET {
-        ((lake_level + 0.0) - height).max(0.0)
+    let d = lake_level - height;
+    if mask >= LAKE_MASK_WET && d > 0.0 {
+        d
     } else {
         0.0
     }
@@ -542,16 +499,12 @@ pub fn node_liquid(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f
     liquid_depth(sea, height, fill)
 }
 
-/// [`node_liquid`] with the lake term of a lake node whose mask reads `mask` at the fragment: `max(max(sea, fill), lake_liquid)`, as the
-/// fragment stage forms it. A lake node without a mask slot reads the fill alone.
-pub fn node_liquid_masked(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f32, mask: f32) -> f32 {
-    let word = part.node_words[node];
+/// [`node_liquid`] with the lake term (REND-092): `max(max(sea, fill), lake)` where the node's word carries the lake mark and `lake` = (its record's level,
+/// its mask's read at the fragment); the fill alone on a lake node without the mark.
+pub fn node_liquid_lake(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f32, lake: (f32, f32)) -> f32 {
     let base = node_liquid(part, node, height, fill);
-    if word & NODE_LAKE_BIT == 0 || (word >> NODE_MASK_SHIFT) & NODE_MASK_NONE == NODE_MASK_NONE {
+    if part.node_words[node] & NODE_LAKE_BIT == 0 {
         return base;
     }
-    let slot = ((word >> NODE_LEVEL_SHIFT) & 0xff) as usize;
-    let at = 16 * LEVELS_VEC4 + 4 * slot;
-    let level = f32::from_le_bytes(part.table[at..at + 4].try_into().expect("four bytes"));
-    base.max(lake_liquid(level, mask, height))
+    base.max(lake_liquid(lake.0, lake.1, height))
 }

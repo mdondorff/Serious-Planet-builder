@@ -232,6 +232,31 @@ struct Node {
 @group(0) @binding(4) var<storage, read> river_layers: array<u32>;
 @group(0) @binding(5) var river_cov: texture_2d<f32>;
 @group(0) @binding(6) var river_samp: sampler;
+
+// The water pass's node records (REND-065), dense over the plan's nodes; written only in a frame with a water pass. The terrain pass reads a record only
+// for the surface material's lake term (REND-092), on a node whose material word carries the lake mark; the tint never reads them (REND-070).
+struct WaterNodeRec {
+    // x: the water level W, y: the liquid slot (as a float), z: the tile's sample spacing in metres.
+    a: vec3<f32>,
+    // The lake mask word (REND-065): the slot of the coverage atlas in the low 16 bits, the samples a side in the top 8; 0xffffffff: no mask, the node is drawn
+    // wherever W - h_morph > 0. A u32 of its own at byte 12 (a flag carried as float bits could meet a NaN-canonicalising backend).
+    mask: u32,
+    phases: vec4<f32>,
+};
+@group(0) @binding(2) var<storage, read> water_nodes: array<WaterNodeRec>;
+
+// The lake mask of a node at its position `aux` (0 to 1 over the tile): a slot of the coverage atlas the rivers use (REND-061 layout, the slots after the rivers'), 1 wet, 0 dry.
+fn lake_mask_at(word: u32, aux: vec2<f32>) -> f32 {
+    let slot = word & 0xffffu;
+    let size = max((word >> 24u) & 0xffu, 2u);
+    let dims = textureDimensions(river_cov);
+    let edge = f32(size - 1u);
+    let stride = size + 2u;
+    let cols = max(dims.x / stride, 1u);
+    let origin = vec2<f32>(f32((slot % cols) * stride + 1u), f32((slot / cols) * stride + 1u));
+    let uv = (origin + clamp(aux, vec2<f32>(0.0), vec2<f32>(1.0)) * edge + 0.5) / vec2<f32>(dims);
+    return textureSampleLevel(river_cov, river_samp, uv, 0.0).r;
+}
 "#,
     r#"
 struct VsOut {
@@ -3229,13 +3254,13 @@ impl TerrainRenderer {
         ctx.queue.write_buffer(&set.globals, 0, &globals);
         // The lake masks (REND-065) take the coverage atlas's slots after the rivers' (REND-061 layout); a mask past the atlas gets no slot and its node draws without it (counted in the stats).
         let (mut lake_masks_dropped, mut lake_masks_uploaded) = (0u32, 0u32);
-        // Each lake node's mask slot for its material word (REND-092: the material reads the lake's level where the mask is wet); none without an upload.
-        let mut lake_mask_slots: Vec<u32> = Vec::new();
+        // The lake nodes whose record and mask this frame writes take the lake mark in their material word (REND-092); none without a water pass.
+        let mut lake_marks: Vec<bool> = Vec::new();
         if let (Some(w), true) = (&plan.water, water_frame) {
             let base = plan.rivers.as_ref().map_or(0, |r| r.nodes.len() as u32);
             let (cols, _) = river_atlas_grid();
             let (words, dropped) = crate::water::lake_mask_words(base, &w.masks, self.cells, RIVER_SLOTS);
-            lake_mask_slots = crate::water::lake_mask_slots(w, plan.nodes.len(), &words);
+            lake_marks = crate::water::lake_marks(w, plan.nodes.len(), &words);
             lake_masks_dropped = dropped;
             lake_masks_uploaded = w.masks.len() as u32 - dropped;
             for (m, &word) in w.masks.iter().zip(&words) {
@@ -3365,10 +3390,7 @@ impl TerrainRenderer {
                 let r = &self.tiles[&d.tile];
                 let local = r.slot.index % self.pool.block_slots;
                 let material_word = plan.surface_material.as_ref().and_then(|m| m.node_words.get(i).copied()).unwrap_or(0);
-                let material_word = match lake_mask_slots.get(i) {
-                    Some(&slot) => planet_frame::surface_material::with_lake_mask_slot(material_word, slot),
-                    None => material_word,
-                };
+                let material_word = planet_frame::surface_material::with_lake_mark(material_word, lake_marks.get(i).copied().unwrap_or(false));
                 let words = [local * slot_words, atlas_words[i], r.slot.index, material_word];
                 for (k, v) in words.iter().enumerate() {
                     bytes[i * REF_BYTES as usize + 4 * k..i * REF_BYTES as usize + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
@@ -3768,7 +3790,8 @@ mod one_shot_tests {
             atmo.contains("climate.x, climate.y, in.height - g.extra.x"),
             "the atmosphere path tints by the height above the sea's level"
         );
-        // The water module declares the record and the lake mask read itself (the water pass reads them; the terrain shader does not).
+        // The shared head declares the record and the lake mask read once (the water pass reads them, and the surface material's lake term, REND-092; never
+        // the tint).
         let water = crate::water::water_compact_source(32, false);
         assert_eq!(water.matches("var<storage, read> water_nodes").count(), 1);
         assert_eq!(water.matches("struct WaterNodeRec").count(), 1);

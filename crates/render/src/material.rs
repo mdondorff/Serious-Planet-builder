@@ -4,8 +4,8 @@
 //! compares the two.
 
 pub use planet_frame::surface_material::{
-    GPU_ENTRIES, GPU_LEVELS, GPU_MATERIALS, GPU_RESPONSES, GPU_RULES, LAKE_MASK_WET, MATERIAL_TABLE_BYTES, NODE_LAKE_BIT, NODE_LEVEL_SHIFT, NODE_MASK_NONE,
-    NODE_MASK_SHIFT, NODE_RULE_MASK, NODE_SEA_BIT,
+    GPU_ENTRIES, GPU_LEVELS, GPU_MATERIALS, GPU_RESPONSES, GPU_RULES, LAKE_MASK_WET, MATERIAL_TABLE_BYTES, NODE_LAKE_BIT, NODE_LEVEL_SHIFT, NODE_RULE_MASK,
+    NODE_SEA_BIT,
 };
 
 // The WGSL arrays below hold the frame's room: a change of one is a change of the other.
@@ -14,10 +14,7 @@ const _: () = assert!(
     "the WGSL table's arrays"
 );
 const _: () = assert!(NODE_RULE_MASK == 0xff && NODE_LEVEL_SHIFT == 8, "the WGSL node word's fields");
-const _: () = assert!(
-    NODE_SEA_BIT == 0x8000_0000 && NODE_LAKE_BIT == 0x4000_0000 && NODE_MASK_SHIFT == 16 && NODE_MASK_NONE == 0x3fff && LAKE_MASK_WET == 0.5,
-    "the WGSL node word's marks and lake mask field"
-);
+const _: () = assert!(NODE_SEA_BIT == 0x8000_0000 && NODE_LAKE_BIT == 0x4000_0000 && LAKE_MASK_WET == 0.5, "the WGSL node word's marks and the wet mask");
 
 // ---- SPIKE-161 (b): `sm_mean` generated from the body's packed table at pipeline creation (the entries unrolled, their words as constants).
 
@@ -306,32 +303,23 @@ fn material_liquid(word: u32, height: f32, fill: f32) -> f32 {
     return max(sea, fill);
 }
 
-// A lake node's liquid at a fragment (REND-092, the CPU's `lake_liquid`): `max(W - h, 0)` with W the lake's level in the slot of bits 8 to 15 where its
-// lake mask is wet (from 0.5, where the water pass draws the lake, REND-065), 0 where it is dry, on any other node and on a lake node whose mask has no slot
-// (bits 16 to 29, 0x3fff). The mask is the coverage atlas's slot (REND-061 layout, `CELLS + 1` samples a side, as the water pass's `lake_mask_at`) read at
-// `aux`. Fragment stages only: it reads the coverage atlas.
-fn material_lake(word: u32, height: f32, aux: vec2<f32>) -> f32 {
-    let slot = (word >> 16u) & 0x3fffu;
-    let size = u32(CELLS) + 1u;
-    let dims = textureDimensions(river_cov);
-    let edge = f32(size - 1u);
-    let stride = size + 2u;
-    let cols = max(dims.x / stride, 1u);
-    let origin = vec2<f32>(f32((slot % cols) * stride + 1u), f32((slot / cols) * stride + 1u));
-    let uv = (origin + clamp(aux, vec2<f32>(0.0), vec2<f32>(1.0)) * edge + 0.5) / vec2<f32>(dims);
-    let mask = textureSampleLevel(river_cov, river_samp, uv, 0.0).r;
-    let level = (word >> 8u) & 0xffu;
-    let lake = (word & 0x40000000u) != 0u && slot != 0x3fffu && mask >= 0.5;
-    return select(0.0, max(mtab.levels[level >> 2u][level & 3u] - height, 0.0), lake);
+// A node's lake term (REND-092, the CPU's `lake_liquid`): on a node whose word carries the lake mark (30), `max(W - h, 0)` with W the level of the node's
+// water record where its lake mask is wet at `aux` (from 0.5, where the water pass draws the lake, REND-065), else 0. Fragment stages only: it reads the
+// water records and the coverage atlas.
+fn material_lake(node_index: u32, word: u32, height: f32, aux: vec2<f32>) -> f32 {
+    let rec = water_nodes[node_index];
+    let lake = (word & 0x40000000u) != 0u && lake_mask_at(rec.mask, aux) >= 0.5;
+    return select(0.0, max(rec.a.x - height, 0.0), lake);
 }
 
 // The driver vector of a fragment (WDEF-021's channels, REND-080): the slope from the morph-blended normal (never the detail's), the height above the water
-// level, the liquid depth (the sea on a sea node, the lake under its wet mask on a lake node, the fill depth everywhere: REND-092), the climate, the drivers, the channels and the break-up.
+// level, the liquid depth (the sea on a sea node, the lake under its wet mask on a lake node, the fill depth everywhere: REND-092), the climate, the
+// drivers, the channels and the break-up.
 fn material_drivers(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> array<f32, 11> {
     let n = normalize(tile_normal(in));
     let h = in.height - g.extra.x;
     let word = tile_refs[in.node_index].w;
-    let liquid = max(material_liquid(word, in.height, chn.x), material_lake(word, in.height, in.aux));
+    let liquid = max(material_liquid(word, in.height, chn.x), material_lake(in.node_index, word, in.height, in.aux));
     return array<f32, 11>(dot(n, up), h, liquid, climate.x, climate.y, drv.x, drv.y, drv.z, chn.x, chn.y, material_breakup(in.node_index, in.local, up));
 }
 
@@ -582,7 +570,7 @@ fn sm_drivers(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: 
     let n = normalize(tn);
     let h = in.height - g.extra.x;
     let word = tile_refs[in.node_index].w;
-    let liquid = max(material_liquid(word, in.height, chn.x), material_lake(word, in.height, in.aux));
+    let liquid = max(material_liquid(word, in.height, chn.x), material_lake(in.node_index, word, in.height, in.aux));
     return SmDrivers(
         vec4<f32>(dot(n, up), h, liquid, climate.x),
         vec4<f32>(climate.y, drv.x, drv.y, drv.z),
