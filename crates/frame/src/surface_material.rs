@@ -38,8 +38,8 @@ pub const SET_AUX_VEC4: usize = SLOT_AUX_VEC4 + GPU_MATERIALS;
 /// Bit 31 of a node's material word: the sea mark, a node the water plan draws as the sea (its liquid depth reads `max(W - h, 0)`, W the level in the slot
 /// of bits 8 to 15, REND-080 and REND-092; a lake node carries no level); bits 0 to 7 the rule word. The word's map is REND-092's.
 pub const NODE_SEA_BIT: u32 = 1 << 31;
-/// Bit 30 of a node's material word: the lake mark (REND-092), set by the renderer on a lake node whose water record and lake mask it wrote in the frame
-/// ([`with_lake_mark`]); the fragment reads the lake's level and mask from that record. Bits 16 to 29 are free.
+/// Bit 30 of a node's material word: the lake mark (REND-092), set by the renderer on a lake node whose water record it wrote in the frame, with or
+/// without a mask slot ([`with_lake_mark`]); the fragment reads the lake's level and mask from that record. Bits 16 to 29 are free.
 pub const NODE_LAKE_BIT: u32 = 1 << 30;
 /// The mask value from which a lake's mask is wet: the water pass draws the lake there (REND-065), and the material reads the lake's depth there (REND-092).
 pub const LAKE_MASK_WET: f32 = 0.5;

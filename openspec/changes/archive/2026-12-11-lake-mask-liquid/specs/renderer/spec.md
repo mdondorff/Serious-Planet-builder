@@ -12,16 +12,20 @@ Detail:
 - history: #1818 tinted a lake node's ground against the lake's own level where its mask was wet and gave ground under the sea's level the sea-level height where the mask was dry or the node had no record; that cut the tint along the cells of the mask and the nodes of the plan
 
 #### Scenario: Ground between the stripes
-- **WHEN** a lake's mask is wet on diagonal stripes over ground under the level
+- **WHEN** a lake's mask is wet on diagonal stripes over ground under the level, with the surface material off
 - **THEN** every pixel the water pass draws no water on is the pixel of the same frame without the water plan: no cut along the stripes
 
 ### Requirement: REND-092 The surface material's liquid depth is the fragment's own
-The surface material function (REND-080) SHALL read a fragment's liquid depth as `max(sea, fill, lake)`: `sea` is `max(W_sea - h, 0)` on a sea node (a water node of the plan whose body is not a lake, `WaterNode.lake` false), W_sea that node's level and h the fragment's height, else 0; `fill` is the fragment's fill depth (`tile_channels`, REND-079; 0 where the tile has no bake); `lake` is `max(W_lake - h, 0)` on a node whose material word carries the lake mark where the water pass draws its water (REND-065's predicate: below the level, its lake mask wet), W_lake the level of its water pass record, else 0. A lake node SHALL carry no level in its material word; the renderer SHALL set its lake mark only in a frame that writes its water record. The CPU functions `liquid_depth` and `lake_liquid` are the authority; the shader SHALL compute them bit-exact, the lake term from the cover it samples. Known limit: a dry basin below the sea inside a sea node is drawn wet; the fix is a per-texel ocean mask (ADR 0051 point 6, the tile-local mask).
+The surface material function (REND-080) SHALL read a fragment's liquid depth as `max(sea, fill, lake)` (terms in the Detail): the sea's depth on a sea node, the fragment's fill depth, and the lake's depth on a node with the lake mark where the water pass draws its water. A lake node SHALL carry no level in its material word; the renderer SHALL set its lake mark only in a frame that writes its water record. The CPU functions `liquid_depth` and `lake_liquid` are the authority; the shader SHALL compute them bit-exact, the lake term from the cover it samples. Known limit: a dry basin below the sea inside a sea node is drawn wet (ADR 0051 point 6).
 
 Verify: A, B, C
 Status: active
 Source: Lead 2026-12-11 (S-GroundTex-5 E2, order #242; the sea term gated by the node's sea mark; S3, the lake's level under its mask, frame 65416; the word's free bits for E5), owner's F9 frame 27989 (2026-12-10), REND-080, REND-079, REND-065, ADR 0051 point 6
 Detail:
+- `sea` = `max(W_sea - h, 0)` on a sea node (a water node of the plan whose body is not a lake, `WaterNode.lake` false), W_sea that node's level, h the fragment's height; else 0;
+- `fill` = the fragment's fill depth (`tile_channels`, REND-079; 0 where the tile has no bake);
+- `lake` = `W_lake - h` on a node whose material word carries the lake mark, where REND-065's predicate holds (below the level, the lake mask wet), W_lake the level of its water pass record; else 0;
+- the known limit's fix: a per-texel ocean mask (ADR 0051 point 6, the tile-local mask);
 - why: REND-080 read `max(W - h, 0)` over every node the water plan marks as wet, W that node's level, so a lake node took shore or seabed materials over all its ground below the lake's level and its neighbour did not: node-shaped blocks along the hills region's coast (F9 27989);
 - the sea term stays per node because the fragment has no ocean signal: ungated it would draw every dry depression under the sea as seabed (the owner's canon, 2026-12-06, frame 11912; GEN-210 lifts only cells whose base is above the sea);
 - across a node edge the liquid depth of one ground point is then a function of the point's `h` and `fill` alone, except between a sea node and one that is not where `h < W_sea` (the known limit), and at a lake node's edge where the water pass draws its water there (the water's own edge);
@@ -45,6 +49,7 @@ Detail:
 - the fill is read per node (its channel block or its atlas level, REND-079), so across an edge of two levels the two reads of one ground point can differ by their bilinear difference: a step there predates REND-092 (the `fill_depth_m` driver reads the same);
 - the water plan's text form writes ` lake` on a lake node's `wnode` line; a line without it reads as a lake when it names a mask (plans written before REND-092);
 - cost before the lake term (E2), RTX, `material-bench --perf`, 12 poses at 2560 x 1440, the function on (2026-12-11): after minus before -0.046 ms on the mean (bar 0.05 ms), -0.195 to +0.144 ms a pose, within the before runs' own spread of -0.189 to +0.247 ms;
+- cost of the lake term (S3), RTX, `ground-baseline --perf` at frame 65416's pose (a lake in view), 2560 x 1369, the function on, three rounds of main (fb1816ffd) and S3 interleaved (2026-12-11): the terrain pass +0.007 ms on the mean (bar 0.05 ms; rounds -0.014, +0.048, -0.013 ms), the material map +0.030 ms;
 - the F9 pose (2026-12-11): main's 91 nodes with a level were all lake nodes; with REND-092 no lake node carries a level; the dominant-material view changes 6.6 % of its pixels.
 
 #### Scenario: A lake edge across nodes

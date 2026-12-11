@@ -1,12 +1,16 @@
 ## MODIFIED Requirements
 
 ### Requirement: TEST-233 The per-pixel liquid depth is tested at node edges, against the CPU and for its cost
-REND-092 SHALL be tested: at tier A, `liquid_depth` on the sea, a fill, both, a dry basin below the sea and the known limit, a marked lake node with its mask wet (the lake's depth over the ground) and dry (unchanged), the word's free bits 16 to 29, the tint paths naming no water record and the lake term gated by the water pass's predicate, and fixtures of a lake edge and an ocean edge across two nodes with no step at the edge; at tier B, the shader's liquid read against `liquid_depth` and its lake term against `lake_liquid` bit-exact (TEST-226's node oracle with the fill depth); at the F9 pose (frame 27989) sheets of main against the change, with every node whose word changes a lake node; and the terrain pass's cost with the function on at most 0.05 ms above main's on the mean over the bench's poses, on the RTX.
+REND-092 SHALL be tested: at tier A, `liquid_depth`, `lake_liquid` and the node word on the cases of the Detail, and fixtures of a lake edge and an ocean edge across two nodes with no step at the edge; at tier B, the shader's liquid read against `liquid_depth` and its lake term against `lake_liquid` bit-exact (TEST-226's node oracle); at tier C, the lake bed with the material on; at the F9 pose (frame 27989) sheets of main against the change; and the terrain pass's cost with the function on at most 0.05 ms above main's on the mean, on the RTX.
 
 Verify: A, B, C, D
 Status: active
 Source: Lead 2026-12-11 (S-GroundTex-5 E2, order #242; S3), REND-092, TEST-226
 Detail:
+- tier A cases: the sea, a fill, both, a dry basin below the sea and the known limit; a marked lake node with its mask wet (the lake's depth over the ground) and dry (unchanged); the word's free bits 16 to 29; the tint paths naming no water record and the lake term gated by the water pass's predicate;
+- tier B: TEST-226's node oracle with the fill depth, a lake level and a cover;
+- the F9 sheets: every node whose word changes is a lake node;
+- the cost: over the bench's poses (E2), at frame 65416's pose (S3);
 - a step: the liquid depths of one ground point read through the two nodes of an edge differ by more than 1e-3 m;
 - the known limit is counted and reported, not gated (ADR 0051 point 6);
 - the lake term (S3): its arithmetic (`material_lake_depth`) at tier B bit-exact against `lake_liquid` (TEST-226's node oracle with a level and a cover about the threshold); its record and mask read, which the probe cannot bind, at tier C on 16-cell lake mask stripes with the material on (the bed under the drawn water the bed a sea at the lake's level draws; the pixels the water pass leaves dry unchanged but the rim: each changed one touches drawn water (8-neighbour), and each drawn-water pixel with another bed touches a pixel without water, each side at most 1 % of the drawn-water pixels, the counts reported; the sea term past the drawn water counted); the bound is the material-on case's only: TEST-194's material-off stripes stay exact; frame 65416's material view (WARP, before and after S3) for the owner's look;
