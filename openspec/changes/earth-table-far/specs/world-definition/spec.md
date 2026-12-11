@@ -84,7 +84,7 @@ Detail:
 - **THEN** both bodies have version 4's table above, entry by entry, version 3's preset is the former table entry by entry, and the two surface material hashes (WDEF-022) are equal
 
 #### Scenario: Migration
-- **WHEN** the version-2 and version-3 fixtures are loaded and written back, a version-3 file with body 0 left out, body 1 listed and body 2 with its own table is loaded, and the version-4 fixture is loaded
+- **WHEN** the version-1, version-2 and version-3 fixtures are loaded and written back, a version-3 file with body 0 left out, body 1 listed and body 2 with its own table is loaded, and the version-4 fixture is loaded
 - **THEN** the older fixtures migrate to version 4 with version 3's preset written into their body, equal each other, keep the definition hash, base hash and class inputs of a built world, have version 3's preset's material hash, and write version 4 text with the table; bodies 0 and 1 get version 3's preset and body 2 keeps its table; the version-4 fixture has version 4's preset and equals the built world
 
 #### Scenario: Refusal
