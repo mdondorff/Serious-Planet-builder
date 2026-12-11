@@ -1234,7 +1234,7 @@ pub const WALLCLOCK_IGNORE: &str = "wall clock: cargo xtask perf wallclock";
 
 /// The wall-clock checks `cargo xtask perf wallclock` runs, in release, under the readiness gate (ADR 0020): the package, the cargo target
 /// and the test's path in it. Each is an ignored test with [`WALLCLOCK_IGNORE`] (a tier-A test checks that every one exists).
-pub const WALLCLOCK: [(&str, &str, &str); 3] = [
+pub const WALLCLOCK: [(&str, &str, &str); 4] = [
     ("planet-perf", "--lib", "reserve::tests::the_real_spin_takes_its_milliseconds_within_five_percent"),
     (
         "planet-world-def",
@@ -1242,6 +1242,7 @@ pub const WALLCLOCK: [(&str, &str, &str); 3] = [
         "the_margin_of_a_cell_on_a_face_edge_or_a_cube_corner_costs_a_small_multiple_of_one_inside_a_face",
     ),
     ("planet", "--lib", "stall::tests::a_lock_another_thread_holds_for_40_ms_is_recorded_with_a_wait_of_at_least_20_ms"),
+    ("planet-frame", "--test=oracle_all", "oracle_draw_order::ordering_a_large_plan_costs_at_most_its_bound"),
 ];
 
 /// The cargo arguments of one wall-clock check: only that test, the ignored one, in release.
