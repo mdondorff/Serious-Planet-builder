@@ -12,6 +12,7 @@
 - `crates/render`: `TerrainRenderer` takes the pack at creation (`groundpack::env_pack` removed).
 - `crates/app`: the option, its parsing and the renderer sites (editor, viewer, test-render, stills, perf scenes).
 - Tests: TEST-232's tier-C bench draws with the option; a tier-A test of the option's parsing and refusal.
+- `.config/nextest.toml` (the lead, 2026-12-11): TEST-232's tier-C bench runs one at a time (`warp-heavy`) with a 450 s limit: 80 s alone, cut off at 300 s under a full parallel tier C.
 - No golden moves: without the option nothing is bound, as today without the variable.
 
 Expected golden changes: none.
