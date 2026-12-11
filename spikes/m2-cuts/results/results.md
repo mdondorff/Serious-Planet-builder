@@ -86,6 +86,11 @@ Constraints: the twin (`ground_reqs`) for REND-081 to 087, level 11, BC7 off; th
 - Fails REND-087 (at most 2 %): the product pack (rock, scree) and AO folded (rock +2.07). AO out of g (g = L) passes every set at 1 km and at 64 m (rock +1.92 %).
 - Proposed (REND-090, for the lead and the owner): g = L, AO kept out of the normal's length; the look change (no AO near) needs the owner's look.
 
+## Decisions (owner, 2026-12-11) and the per-tile flag's design note
+- tap2 and biplanar dropped (no measurable gain); alpine: option A (REND-044 stays 2.5 ms; alpine over until the per-tile flag, next sprint).
+- AO out of g (REND-090, E3): `rough_ao` BC5 with g = L (texture-pack design 5b).
+- The per-tile one-material flag (the owner's direction): a one-material bit and the material index in free bits of the per-frame node word (`tile_refs[node].w`), not in the compact tile slot; set by the plan on the CPU, conservatively (one-material only when no point of the tile can carry a second material weight over level 11's fade of 0.03), so a mixed tile never loses a transition; where the bit is set the shader skips `sm_mean` and the second set; its saving re-measured with the full three-round interleaved REND-077 protocol (this window's `one` is one pass and an upper bound).
+
 ## Reading
 - All three cuts keep D2's bars on the twin; `biplanar` slightly improves REND-081.
 - On the RTX only `one` pays; tap2 and biplanar show no measurable gain.
