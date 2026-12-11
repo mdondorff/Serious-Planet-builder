@@ -533,9 +533,12 @@ fn sm_set_blend(l0: vec4<f32>, l1: vec4<f32>) -> SmBlend {
         }
     }
     let den = s1 + s2 - 2.0 * s3 + 0.02;
-    let wa = (s1 - s3) / den;
+    let wa0 = (s1 - s3) / den;
     let w2 = (s2 - s3) / den;
-    let wb = smoothstep(0.03, 0.06, w2) * w2;
+    // REND-091: scaled by the layers' total (the weight of the materials with a set; one without adds to no layer, LOOK-016)
+    let tw = min(dot(l0, vec4<f32>(1.0)) + dot(l1, vec4<f32>(1.0)), 1.0);
+    let wb = tw * smoothstep(0.03, 0.06, w2) * w2;
+    let wa = tw * wa0;
     let f1 = f32(i1);
     let f2 = f32(i2);
     return SmBlend(wa * sm_mask(f1, 0.0) + wb * sm_mask(f2, 0.0), wa * sm_mask(f1, 4.0) + wb * sm_mask(f2, 4.0), i1, i2, wa, wb);

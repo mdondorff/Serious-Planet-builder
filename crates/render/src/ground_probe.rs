@@ -781,7 +781,7 @@ pub fn probe_sm_sets(
     ctx: &GpuContext,
     table: &planet_frame::surface_material::SurfaceMaterialTable,
     appearance: &[[f32; 4]],
-    slots: &[(f32, f32, usize)],
+    slots: &[(f32, f32, Option<usize>)],
     sets: &[planet_frame::surface_material::SetConstants],
     cases: &[([f32; 11], Option<usize>)],
     generated: bool,

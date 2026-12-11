@@ -10,9 +10,9 @@ pub const BLEND_E: f64 = 0.02;
 pub const FADE_LO: f64 = 0.03;
 pub const FADE_HI: f64 = 0.06;
 
-/// The function's weights summed per layer: `weights[i]` is slot `i`'s weight, `layer_of_slot[i]` its layer. A layer at or past
-/// `layers` (the pack's count), or a pack of more than [`MAX_LAYERS`] layers, is refused naming it.
-pub fn layer_sums(weights: &[f64], layer_of_slot: &[usize], layers: usize) -> Result<[f64; MAX_LAYERS], String> {
+/// The function's weights summed per layer: `weights[i]` is slot `i`'s weight, `layer_of_slot[i]` its layer, none for a material without a set
+/// (LOOK-016: it adds to no layer). A layer at or past `layers` (the pack's count), or a pack of more than [`MAX_LAYERS`] layers, is refused naming it.
+pub fn layer_sums(weights: &[f64], layer_of_slot: &[Option<usize>], layers: usize) -> Result<[f64; MAX_LAYERS], String> {
     if layers > MAX_LAYERS {
         return Err(format!("the material texture pack has {layers} layers; the shader sums at most {MAX_LAYERS}"));
     }
@@ -21,6 +21,7 @@ pub fn layer_sums(weights: &[f64], layer_of_slot: &[usize], layers: usize) -> Re
     }
     let mut s = [0.0; MAX_LAYERS];
     for (slot, (&w, &layer)) in weights.iter().zip(layer_of_slot).enumerate() {
+        let Some(layer) = layer else { continue };
         if layer >= layers {
             return Err(format!("material slot {slot} names layer {layer}, but the pack has {layers} layers"));
         }
@@ -56,7 +57,7 @@ pub fn ranks(sums: &[f64; MAX_LAYERS]) -> [usize; 3] {
 }
 
 /// REND-091's blend: with `D = s1 + s2 - 2 s3`, `w1 = (s1 - s3) / (D + e)`, `w2 = (s2 - s3) / (D + e)`; the second faded by
-/// `f = smoothstep(0.03, 0.06, w2)`; the rest is the flat share.
+/// `f = smoothstep(0.03, 0.06, w2)`; both scaled by `T`, the layers' total (the weight of the materials with a set, at most 1); the rest is the flat share.
 pub fn set_blend(sums: &[f64; MAX_LAYERS]) -> SetBlend {
     let [first, second, third] = ranks(sums);
     let (s1, s2, s3) = (sums[first], sums[second], sums[third]);
@@ -64,8 +65,9 @@ pub fn set_blend(sums: &[f64; MAX_LAYERS]) -> SetBlend {
     let w1 = (s1 - s3) / (d + BLEND_E);
     let w2 = (s2 - s3) / (d + BLEND_E);
     let f = smoothstep(FADE_LO, FADE_HI, w2);
+    let t = sums.iter().sum::<f64>().min(1.0);
     let mut weight = [0.0; MAX_LAYERS];
-    weight[first] = w1;
-    weight[second] = f * w2;
-    SetBlend { first, second, weight, flat: 1.0 - w1 - f * w2, sample_second: f > 0.0 }
+    weight[first] = t * w1;
+    weight[second] = t * f * w2;
+    SetBlend { first, second, weight, flat: 1.0 - t * (w1 + f * w2), sample_second: f > 0.0 }
 }

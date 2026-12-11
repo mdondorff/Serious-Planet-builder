@@ -28,8 +28,9 @@ fn ctx() -> GpuContext {
     GpuContext::new(AdapterPolicy::from_env()).expect("adapter")
 }
 
-/// The Earth preset's slots (rock, scree, soil, grass, sand, shore, seabed, wet, snow) on five layers: rock 0, scree 1, snow 2, grass 3, the rest 4.
-const EARTH_LAYERS: [usize; 9] = [0, 1, 4, 3, 4, 4, 4, 4, 2];
+/// The Earth preset's slots (rock, scree, soil, grass, sand, shore, seabed, wet, snow) on five layers as LOOK-016's default: rock 0, scree 1, snow 2,
+/// grass 3, soil, sand and wet ground 4; shore and seabed without a set.
+const EARTH_LAYERS: [Option<usize>; 9] = [Some(0), Some(1), Some(4), Some(3), Some(4), None, None, Some(4), Some(2)];
 
 fn sets() -> Vec<SetConstants> {
     [90, 60, 90, 45, 60]
@@ -48,7 +49,7 @@ fn random_vector(next: &mut impl FnMut() -> f64) -> [f32; 11] {
 
 fn slot_counts() -> [usize; MAX_LAYERS] {
     let mut n = [0; MAX_LAYERS];
-    for l in EARTH_LAYERS {
+    for l in EARTH_LAYERS.into_iter().flatten() {
         n[l] += 1;
     }
     n
@@ -60,7 +61,7 @@ fn the_shaders_layer_sums_are_gen_221s_weights_summed_by_layer() {
     let ctx = ctx();
     let table = SurfaceMaterialTable::earth();
     let app = vec![[0.3f32, 0.3, 0.3, 0.6]; table.materials.len()];
-    let slots: Vec<(f32, f32, usize)> = EARTH_LAYERS.iter().map(|&l| (0.04, 0.0, l)).collect();
+    let slots: Vec<(f32, f32, Option<usize>)> = EARTH_LAYERS.iter().map(|&l| (0.04, 0.0, l)).collect();
     let mut next = rng(0x005e_ede1);
     let rules: Vec<Option<usize>> = std::iter::once(None).chain(table.rules.keys().map(|k| Some(*k))).collect();
     let cases: Vec<([f32; 11], Option<usize>)> = (0..2000).map(|k| (random_vector(&mut next), rules[k % rules.len()])).collect();
@@ -123,7 +124,7 @@ fn the_shaders_blend_is_the_twins_on_its_own_sums_and_within_the_derived_bound_o
         let [a, b, c] = ranks(s);
         let d = s[a] + s[b] - 2.0 * s[c];
         let ds = s.iter().map(|v| (v - f64::from(*v as f32)).abs()).fold(0.0, f64::max);
-        let bound = 12.0 * ds / (d + 0.02) + 1e-6;
+        let bound = 12.0 * ds / (d + 0.02) + 8.0 * ds + 1e-6;
         let want = set_blend(s);
         for l in 0..MAX_LAYERS {
             assert!((f64::from(g[l]) - want.weight[l]).abs() <= bound, "{s:?}: layer {l}");
@@ -151,7 +152,7 @@ fn the_shaders_blend_moves_no_more_than_the_bound_through_crossings_and_a_three_
             };
             let dmin = dd(&s).min(dd(&p));
             let ds = (0..MAX_LAYERS).map(|l| (s[l] - p[l]).abs()).fold(0.0, f64::max);
-            let bound = 12.0 * ds / (dmin + 0.02) + 1e-6;
+            let bound = 12.0 * ds / (dmin + 0.02) + 8.0 * ds + 1e-6;
             for l in 0..MAX_LAYERS {
                 let dw = (f64::from(got[i][l]) - f64::from(got[i - 1][l])).abs();
                 assert!(dw <= bound, "path {k}, step {i}, layer {l}: moved {dw:.3e} over {bound:.3e}");
