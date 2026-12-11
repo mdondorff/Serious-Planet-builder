@@ -1,5 +1,5 @@
 # ADR 0140: The ground textures' block encoder and decoder
-Status: proposed (spikes lane, 2026-12-10; the lead chose the encoder, 2026-12-10; the owner decides)
+Status: accepted (owner, 2026-12-11; drafted by the spikes lane and the lead, 2026-12-10)
 
 ## Context
 - S-GroundTex-5 E3 packs the library's PBR sets (ADR 0139) into BC7 and BC5 arrays (REND-090, BUILD-092).
@@ -21,6 +21,6 @@ Status: proposed (spikes lane, 2026-12-10; the lead chose the encoder, 2026-12-1
 - The encoder's measured quality is TEST-231's reference; a fallback encoder needs its own run against it.
 
 ## Licences of adopted code or techniques
-- `intel_tex_2`: MIT OR Apache-2.0 (https://github.com/Traverse-Research/intel-tex-rs-2), with `ispc_rt`; the ISPC Texture Compressor kernels: MIT (Intel). `cargo deny check licenses` passes (2026-12-10, Windows; challenge-adr F3: Linux CI on the first code push).
+- `intel_tex_2`: MIT OR Apache-2.0 (https://github.com/Traverse-Research/intel-tex-rs-2), with `ispc_rt`; the ISPC Texture Compressor kernels: MIT (Intel). `cargo deny check licenses` passes (2026-12-10, Windows); Linux CI passed (#1988).
 - `bcdec_rs`: MIT (https://github.com/ScanMountGoat/image_dds).
 - Versions: `Cargo.lock`; the encoder's profiles: BUILD-092.
