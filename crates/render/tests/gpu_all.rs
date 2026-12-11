@@ -16,6 +16,8 @@ mod gpu_debug_views;
 mod gpu_diagnostics;
 #[path = "gpu_ground_look.rs"]
 mod gpu_ground_look;
+#[path = "gpu_ground_pack.rs"]
+mod gpu_ground_pack;
 #[path = "gpu_hello_triangle.rs"]
 mod gpu_hello_triangle;
 #[path = "gpu_indirect.rs"]

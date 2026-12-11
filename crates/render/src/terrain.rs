@@ -1369,6 +1369,8 @@ pub struct TerrainRenderer {
     /// The surface material table (binding 10 of every ring set's group 0, REND-080) and the bytes last written to it (written when a plan's differ).
     material: wgpu::Buffer,
     material_bytes: Vec<u8>,
+    /// The ground textures (bindings 8, 9, 11 and 12, REND-090): the pack of `PLANET_GROUND_PACK`, or 1 x 1 arrays.
+    ground: crate::groundpack::GroundTex,
     /// The shadow pass (REND-050), once enabled, and the frame's data for it (set by the app).
     shadow: Option<crate::shadow_path::ShadowPath>,
     shadow_frame: Option<crate::shadow_path::ShadowFrame>,
@@ -1724,6 +1726,46 @@ impl TerrainRenderer {
                     },
                     count: None,
                 },
+                // The ground textures (REND-090): albedo + height, BC7 sRGB or Rgba8UnormSrgb, one layer per set.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                // The normal's direction x, y (REND-090): BC5 or Rg8Unorm.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                // The ground textures' sampler (REND-090): filtering, repeat, trilinear.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 11,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                // Roughness and AO x L (REND-090): BC5 or Rg8Unorm.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 12,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let compact_gpu = Self::make_compact(ctx, &bgl, format, cells, &pool);
@@ -1748,7 +1790,8 @@ impl TerrainRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let ring = Self::make_ring(device, &bgl, node_capacity, &compact_gpu, cells, &atlas_view, &material);
+        let ground = crate::groundpack::GroundTex::new(device, &ctx.queue, crate::groundpack::env_pack().as_ref());
+        let ring = Self::make_ring(device, &bgl, node_capacity, &compact_gpu, cells, &atlas_view, &material, &ground);
         let index_data = grid_indices(cells);
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain-indices"),
@@ -1787,6 +1830,7 @@ impl TerrainRenderer {
             atlas_view,
             material,
             material_bytes: Vec::new(),
+            ground,
             shadow: None,
             shadow_frame: None,
             shadow_unresident: Vec::new(),
@@ -1913,6 +1957,7 @@ impl TerrainRenderer {
         river: (&wgpu::Buffer, &wgpu::TextureView, &wgpu::Sampler),
         atlas_view: &wgpu::TextureView,
         material: &wgpu::Buffer,
+        ground: &crate::groundpack::GroundTex,
     ) -> wgpu::BindGroup {
         let [globals, nodes, water_nodes, water_globals] = buffers;
         let (river_layers, river_view, river_sampler) = river;
@@ -1929,11 +1974,16 @@ impl TerrainRenderer {
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(river_sampler) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(atlas_view) },
                 wgpu::BindGroupEntry { binding: 10, resource: material.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&ground.views[0]) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&ground.views[1]) },
+                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&ground.sampler) },
+                wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&ground.views[2]) },
             ],
         })
     }
 
     /// The ring of per-frame buffers for plans of up to `capacity` nodes.
+    #[allow(clippy::too_many_arguments)]
     fn make_ring(
         device: &wgpu::Device,
         bgl: &wgpu::BindGroupLayout,
@@ -1942,6 +1992,7 @@ impl TerrainRenderer {
         cells: u32,
         atlas_view: &wgpu::TextureView,
         material: &wgpu::Buffer,
+        ground: &crate::groundpack::GroundTex,
     ) -> Vec<FrameSet> {
         let river_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("river-sampler"),
@@ -2000,6 +2051,7 @@ impl TerrainRenderer {
                     (&river_layers, &river_view, &river_sampler),
                     atlas_view,
                     material,
+                    ground,
                 );
                 let refs = buffer("tile-refs", REF_BYTES * capacity as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
                 let frame_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -2338,7 +2390,16 @@ impl TerrainRenderer {
         let warm_nodes = WARM_NODES.min(self.max_nodes);
         if warm_nodes > self.node_capacity {
             self.node_capacity = warm_nodes;
-            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells, &self.atlas_view, &self.material);
+            self.ring = Self::make_ring(
+                device,
+                &self.bgl,
+                self.node_capacity,
+                &self.compact,
+                self.cells,
+                &self.atlas_view,
+                &self.material,
+                &self.ground,
+            );
             self.init.ring_builds += 1;
         }
         self.compact.block(device, 0, &mut self.init);
@@ -2947,7 +3008,16 @@ impl TerrainRenderer {
         if plan.nodes.len() > self.node_capacity {
             self.node_capacity = plan.nodes.len().next_power_of_two().min(self.max_nodes);
             // Frames in flight keep the buffers they use alive; the new ring serves the frames from here on.
-            self.ring = Self::make_ring(device, &self.bgl, self.node_capacity, &self.compact, self.cells, &self.atlas_view, &self.material);
+            self.ring = Self::make_ring(
+                device,
+                &self.bgl,
+                self.node_capacity,
+                &self.compact,
+                self.cells,
+                &self.atlas_view,
+                &self.material,
+                &self.ground,
+            );
             self.init.ring_builds += 1;
             self.used.ring = 0;
         }
