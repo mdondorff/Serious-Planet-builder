@@ -1,6 +1,6 @@
 ## 1. Spec and IDs
-- [ ] 1.1 IDs from the lead: REND-0xx (the layers), LOOK-0xx (the keys), TEST-2xx (the oracles and the gate)
-- [ ] 1.2 Spec deltas: REND-0xx, LOOK-0xx, TEST-2xx added; BUILD-092 (mean_height) and REND-091 (pointer) modified
+- [x] 1.1 IDs from the lead: REND-093 (the layers), LOOK-017 (the keys), TEST-234 (the oracles and the gate)
+- [x] 1.2 Spec deltas: REND-093, LOOK-017, TEST-234 added; BUILD-092 (mean_height) and REND-091 (pointer) modified
 - [ ] 1.3 design.md from crusader's mapping (`lanes/digest/sprints/S-GroundTex-5/e4-port-mapping.md`)
 ## 2. Tests first
 - [ ] 2.1 Tier A: the look keys (defaults, refusals, migration of the look schema) and the uniform packing
