@@ -10,6 +10,6 @@
 
 ## 3. Measure and review
 - [ ] 3.1 The RTX window: all ground shading at most 2.5 ms at the 10 non-alpine poses of REND-077's baseline, on REND-089's order
-- [ ] 3.2 Tier C on the software adapter once E3's CI pack is in: off moves no golden; the bench draws with no hole
+- [x] 3.2 Tier C on the software adapter once E3's CI pack is in: off moves no golden; the bench draws with no hole (prepush bad1a4cc6: every golden passes; known WARP abort class only)
 - [ ] 3.3 numerics-reviewer, spec-guardian, verifier, prepush
 - [ ] 3.4 archive after REND-090, LOOK-016, REND-089 and the 2.5 ms change are on main: sync the deltas, delete design.md and tasks.md, a learnings entry (F9 31857: the cut by slot steps; the blend over the third is continuous), log fragment
