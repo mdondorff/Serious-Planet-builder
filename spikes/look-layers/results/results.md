@@ -31,7 +31,7 @@ Weights 0 and 1 untouched, the sum kept (`ground_reqs e4-blend`, 100,000 cases; 
 - Rock + grass with the break-up at 42.3 deg (the blend's case): off -0.90 %; height blend uncentred d 0.1 k 1 +20.69 %; centred k 1: d 0.1 +2.62, d 0.05 +2.77, d 0.2 +2.43, d 0.3 +2.17; centred and spread-normalised: +3.18 / +3.35; centred k 0.5: d 0.05 +1.46, d 0.1 +1.41, d 0.2 +1.30 %.
 - Cause: the blend maps the weight through an S-curve near (heights) and keeps it far (the heights flatten to their means); centring removes the sets' offset, k 0.5 halves the curve.
 - The candidate d 0.05, k 0.5, meso 0.3, macro 0.15, single sets (flat / 30 deg): Rock030 +8.45 / +1.67, Grass004 -0.74 / -0.71, Gravel026 +4.90 / +1.16, Ground037 +0.69 / +0.46, Snow006 -0.74 / -0.81 %; rock + grass +1.39 %. Layers off: Rock030 +8.50 / +1.72, Gravel026 +4.95 / +1.20, Ground037 +0.94 / +0.83, Snow006 -0.45 / -0.45 %.
-- The flat rock and scree drift is not carried by meso or macro (both zero-mean); a per-set, per-level gain from the pack would cancel it (not built).
+- Finding for the owner (the lead, 2026-12-11): the flat rock (+8.45 %) and scree (+4.90 %) drift at slope 0 is not carried by the meso or the macro layer. Both are zero-mean at every range, so they cannot offset a near-range brightening. A per-set, per-level gain from the pack (the mean lit luminance of each mip against the last) would cancel it; not built.
 
 ## Open
 - REND-081, 082, 084, 085, 086 on the twin with the layers (the height blend reads no new projection; the noise is world-anchored on the face plane, cross-faded at cube edges as the sets).
