@@ -3547,7 +3547,7 @@ Source: owner (2026-12-09 dual-mode harness), BUILD-091, BUILD-039, BUILD-043
 - **THEN** every clause of BUILD-091 has a Tier-A assertion citing BUILD-091 and TEST-229
 
 ### Requirement: TEST-230 The draw order is tested by its depth complexity, its frames and its sort time
-REND-089 SHALL be tested at tier C on the software adapter with the depth complexity counter (per pixel the shaded, rasterized and tied fragments, the last those at the final depth). At every scripted view the nearest-first plan SHALL shade at most 1.10 fragments a covered pixel and no more than the tile order, rasterize the same fragments, tie at the same pixels (two or more) and draw the same bytes at every other pixel; tied pixels SHALL be at most 0.1 % of the covered ones. The counter SHALL meet its own oracles. At tier B the order by key and TileId SHALL be checked, and ordering 4,096 nodes SHALL take at most 0.25 ms (median, alone).
+REND-089 SHALL be tested at tier C on the software adapter with the depth complexity counter (per pixel the shaded, rasterized and tied fragments, the last those at the final depth). At every scripted view the nearest-first plan SHALL shade at most 1.10 fragments a covered pixel and no more than the tile order, rasterize the same fragments, tie at the same pixels (two or more) and draw the same bytes at every other pixel; tied pixels SHALL be at most 0.1 % of the covered ones. The counter SHALL meet its own oracles. At tier B the order by key and TileId SHALL be checked; ordering 4,096 nodes SHALL take at most 0.25 ms (median, a BUILD-003 wall-clock check).
 
 Verify: B, C
 Status: active
@@ -3557,14 +3557,14 @@ Detail:
 - tied pixels: REND-089 leaves their colour to the order; bound moved after a result (lead, 2026-12-10): lavapipe's run 48657386554 drew one tied pixel at view 6 differently in the two orders (equal depth 5.430354e-4 in both); 0 to 1 tied pixels per view of about 7,700 covered on WARP and lavapipe; the same check runs on REND-015's multi-block pools; a failure lists the pixels and writes the frames and their difference to `target/review/draw-order/`;
 - the 1.10 bound: SPIKE-162 measured 1.01 to 1.03 at the 13 baseline poses (2560 x 1440) and 1.004 to 1.060 at the ten scripted views (128 x 96), against 1.15 to 2.53 in tile order;
 - the counts leave out the 2 x 2 quads' helper lanes; they count fragments, not shading cost;
-- the sort-time test runs alone (`threads-required = "num-test-threads"`, BUILD-070's second rule): beside the crate's other tests it measured 0.36 ms.
+- the sort time is a wall-clock check (BUILD-003): `cargo xtask perf wallclock` runs it alone, in release, under the readiness gate; CI and `test` do not run it (in a nextest slot of its own it still measured 0.35 ms on CI's runner, the runner's CPU: lead, 2026-12-11).
 
 #### Scenario: A nearest-first plan at a scripted view
 - **WHEN** a scripted view's plan and the same plan in tile order are drawn on the software adapter with the counter
 - **THEN** the rasterized and tied counts are equal, the frames are equal at every untied pixel, tied pixels are at most 0.1 % of the covered ones, and the plan's shaded mean is at most 1.10 and at most the tile order's
 
 #### Scenario: The sort's time
-- **WHEN** 4,096 nodes with shuffled keys are ordered 31 times, alone
+- **WHEN** `cargo xtask perf wallclock` orders 4,096 nodes with shuffled keys 31 times, alone, in release
 - **THEN** the median time is at most 0.25 ms
 
 ### Requirement: TEST-233 The per-pixel liquid depth is tested at node edges, against the CPU and for its cost
@@ -3586,3 +3586,54 @@ Detail:
 #### Scenario: The F9 pose
 - **WHEN** the F9 pose is drawn by main and by the change with the function on, dominant material and lit
 - **THEN** only lake nodes change their words, the dominant-material view's changed pixels are counted, and the sheet goes to the owner's look
+
+### Requirement: TEST-232 The ported ground textures are tested against the CPU, off and on
+REND-091 SHALL be tested before its WGSL is written (Detail):
+- the set sums, the blend and M2's sampling at tier B, against CPU twins from compute entries;
+- the uniform's packing, the refusals and the off path's source at tier A;
+- the off state and the bench's draw at tier C;
+- the cost on the reference machine.
+
+Verify: A, B, C
+Status: active
+Source: Lead 2026-12-10 (S-GroundTex-5 E1, order #241), REND-091, REND-080, REND-090, TEST-226, E5-O5 (`spike/e5-methods` f1c21f5bc `crates/render/tests/oracle_e5.rs`; `docs/archive/S-GroundTex-4/E3-record.md`), SM-O4
+Detail:
+- tier B, the function: TEST-226's oracle and SM-O4 run unchanged on the generated form (the weights within 1e-4, the hash and cells bit-exact, the break-up within 2e-6);
+- tier B, the set sums: a compute entry over the Earth preset under every rule and none, every response's corners hit, with layers of two slots and of one. Each per-layer sum is within `n x 1e-4` of the CPU's GEN-221 weights summed by layer, `n` the layer's slot count (REND-080's weight bound, summed);
+- tier B, the blend on the GPU's own sums: each layer's weight against the formula in f64 on the same sums, within 1e-6 (worst case about 8e-7: the denominator's rounding over `(D + e)^2` at `D = e` 3.75e-7, the division 1.5e-7, the `T` sum 1.8e-7, the fade's slope at most 3);
+- tier B, the blend against the CPU: each layer's weight, compared by layer and not by rank, within `12 x dS / (D + 0.02) + 8 dS`:
+  - `dS` is the largest per-layer sum error above;
+  - `3 / (D + 0.02)` bounds the sum of a weight's partial derivatives in the three sums;
+  - the fade multiplies the second's by at most 4 (`f <= 1`, plus `w2 f' <= 0.06 x 50`);
+  - the scale `T` (the layers' total, at most 1) adds at most `8 dS` (eight layers);
+  - comparing by layer keeps a rank swap within `dS` from failing;
+- tier B, the continuity: along driver paths through a crossing of the second and third sums, a crossing of the first and second, and a three-way tie, sampled at steps of 1e-3:
+  - each layer's weight changes between neighbouring steps by at most `12 x ds / (D_min + 0.02) + 8 ds + 1e-6`;
+  - `ds` is the largest per-layer sum change between the steps (measured), `D_min` the smaller `D` of the two;
+  - a step of the weights beyond that bound fails;
+- tier B, the sampling: M2's ported sample of one set against E5-O5's CPU twin on the same texels (the decoded CI pack of REND-090, or its uncompressed form on an adapter without BC), within E5-O5's bounds:
+  - albedo (linear) within 2/255 per channel;
+  - the un-normalised normal within 2e-2 per component;
+  - fragments closer than 1.5 m to a cube edge left out;
+  - judged only at heights within 5 m where a vertical plane is read (E5-O5's recorded f32 limit);
+- tier B, the composite: a fragment's albedo, roughness, diffuse factor and shading normal against a CPU composite of the twin's samples and the CPU's weights, within per-case bounds derived from the parts and printed; both sides take the same `acc` and per-layer sums (their error terms 0 and 1e-6), plus 1e-5 for f32; a normal whose bound exceeds 1 (a blend shorter than about 0.07) tests nothing and is counted and printed:
+
+  | Output | Bound |
+  |---|---|
+  | albedo | `abs(acc) x sum_i w_i (2/255) / m_i + abs(acc) x sum_i abs(dw_i) (l_i / m_i + 1)` |
+  | roughness | the albedo's form with E5-O5's 2/255 over the set's mean roughness |
+  | diffuse factor | `sum_i w_i 2e-2 sqrt(3)` plus the weights' term |
+  | shading normal, per component | `2 x sum_i w_i 2e-2 sqrt(3) / abs(blend)` (normalising at most doubles an error over the blend's length) |
+
+- tier A: the packing of the material uniform:
+  - the second vec4 per slot (LOOK-016) and the per-set constants (mean luminance, mean roughness, period) from the look and the pack's manifest;
+  - the plan part's set names (one `smats` line per slot) read back from its text and resolve against the pack into the per-slot layers and `flags.y`;
+  - refused, naming the cause: a slot naming a set or layer the pack lacks, more than 8 layers, a mean luminance below 0.01, a mean roughness below 0.02, a period that is not a positive multiple of 15/32 m;
+- tier A: the product pipelines' source holds none of REND-091's symbols (the static check of TEST-226's off path);
+- tier C (software adapter): every golden with the function off unchanged; the material bench with the function on and the CI pack bound draws with no hole;
+- on the reference machine: REND-091's cost at the 10 non-alpine poses on REND-089's order, in the PR;
+- not tested: the look (the owner's), the alpine poses' cost (E5's cuts).
+
+#### Scenario: The pack unbound changes nothing
+- **WHEN** the tier-C goldens run with no ground pack bound
+- **THEN** every golden is unchanged and the product pipelines' sources hold none of REND-091's code
