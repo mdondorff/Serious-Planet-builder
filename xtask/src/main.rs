@@ -36,6 +36,7 @@ mod retired;
 mod retiredids;
 mod rivergate;
 mod scratch;
+mod shaderstats;
 #[cfg(test)]
 mod silentdefault;
 mod slots;
@@ -122,6 +123,7 @@ const USAGE: &str = "cargo xtask <command>
   slot <init|register-lead|status|lease|claim|release|destroy>   persistent warm worktree slot pool under .agents/worktrees/ (BUILD-091)
   fetch-assets [--from DIR] [--dest DIR] [--pins FILE] [--set NAME]... [--dry-run]   fetch the asset sets pinned in docs/tools/library/pins.txt into SeriousPlanetData/library/assets/<source>/<set>/ with every file of the set's archive and a manifest of each file's URL, sha256, size, the licence and the date; a hash that differs from its pin stops the fetch; --from reads a local mirror instead of downloading with curl (BUILD-090, ADR 0139)
   pack-assets --sets A,B,... [--library DIR] [--out DIR] [--size N]   pack library sets into the ground's BC7/BC5 texture arrays with pack.toml (BUILD-092, REND-090, ADR 0140)
+  shader-stats [--vertex NAME] [--fragment NAME[,NAME]...] [--format F] [--adapter TEXT] [--raw] FILE.wgsl...   the Vulkan driver's registers, local memory, stack and binary size per stage of each entry point, compiled as wgpu does; a second file shows its change against the first (BUILD-093, ADR 0142); test-render --shader-dump DIR writes the terrain's composed WGSL
   next-id <PREFIX|ADR|SPIKE> [--lanes-dir DIR] [--no-lanes] [--gh]   print next contiguous max+1 requirement, ADR, or spike ID (BUILD-062)
 
 options for test: --strict (a missing golden fails), --real (use the discrete GPU), extra args after `--` go to nextest";
@@ -229,6 +231,7 @@ fn main() -> ExitCode {
         Some("next-id") => nextid::run(&root, &args[1..]),
         Some("fetch-assets") => fetchassets::run(&root, &args[1..]),
         Some("pack-assets") => packassets::run(&root, &args[1..]),
+        Some("shader-stats") => shaderstats::run(&root, &args[1..]),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
