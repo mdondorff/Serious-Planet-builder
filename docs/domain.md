@@ -174,9 +174,9 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | cell set | the tiles one commit bakes: the domain of the lake stage's bed and pockets; it is part of the commit, not of a tile's key (ADR 0136) | generators, cache | accepted |
 | draw order | the order in which the plan lists its terrain nodes for the pass: nearest first by the distance to each node's volume, equal distances by TileId (REND-089); the selection and the streaming wants keep the tile order | frame, render | accepted |
 | depth complexity | per covered pixel, the terrain fragments the pass shades (passing the depth test) or rasterizes, counted by the counter view of TEST-230 | render | accepted |
-| sea node | a water node of the plan whose body is not a lake (`WaterNode.lake` false, REND-065); its material word carries the sea mark | frame, render | proposed |
-| lake node | a water node of the plan whose body is a lake (`WaterNode.lake` true); it carries no level in its material word, its liquid is the fragment's fill depth (REND-092) | frame, render | proposed |
-| sea mark | bit 31 of a node's surface material word: the node is a sea node, and bits 8 to 15 hold the slot of the sea's level (REND-080, REND-092) | frame, render | proposed |
+| sea node | a water node of the plan whose body is not a lake (`WaterNode.lake` false, REND-065); its material word carries the sea mark | frame, render | accepted |
+| lake node | a water node of the plan whose body is a lake (`WaterNode.lake` true); it carries no level in its material word, its liquid is the fragment's fill depth (REND-092) | frame, render | accepted |
+| sea mark | bit 31 of a node's surface material word: the node is a sea node, and bits 8 to 15 hold the slot of the sea's level (REND-080, REND-092) | frame, render | accepted |
 
 ## 4. Same word, different things
 | Word | Meanings |
