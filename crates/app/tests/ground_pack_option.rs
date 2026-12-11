@@ -34,3 +34,11 @@ fn a_folder_without_a_loadable_pack_is_refused_before_a_device_opens() {
     assert!(e.contains(dir.to_str().unwrap()) && e.contains("pack.toml"), "{e}");
     assert!(!String::from_utf8_lossy(&out).contains("adapter:"), "the run opened a device before refusing the pack");
 }
+
+// spec: REND-091
+#[test]
+fn generate_refuses_the_ground_pack() {
+    let mut out = Vec::new();
+    let e = planet::run(&args(&["generate", "--tile", "0,0,0,0", "--ground-pack", "some/pack"]), &mut out).unwrap_err();
+    assert!(e.contains("--ground-pack") && e.contains("generate"), "{e}");
+}

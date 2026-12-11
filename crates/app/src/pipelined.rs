@@ -142,14 +142,16 @@ impl ResidencyLog {
 }
 
 impl Rig {
-    /// A rig for requests like `first`: one tile size (cells) and one finest level, the pools sized for the first request.
+    /// A rig for requests like `first`: one tile size (cells) and one finest level, the pools sized for the first request; `ground` the
+    /// pack of `--ground-pack` (REND-091) for a run that draws the lit plan, none for the unlit debug paths.
     pub(crate) fn new(
         ctx: &GpuContext,
         world: &Arc<WorldTerrain>,
         first: &TerrainRequest,
         gen: planet_streaming::GenWorkers,
+        ground: Option<&planet_render::groundpack::GroundPack>,
     ) -> Result<Rig, String> {
-        Rig::new_with_progress(ctx, world, first, gen, None, None, &mut |_, _| {})
+        Rig::new_with_progress(ctx, world, first, gen, None, ground, &mut |_, _| {})
     }
 
     /// [`Rig::new`] reporting the start-up load of the roots: `progress(done, total)` as in
@@ -273,7 +275,7 @@ pub fn run_script(
         ));
     }
     // The job system stays bound for the whole run: dropping it ends the workers.
-    let Rig { mut renderer, mut managed, mut fi, pool, _system, .. } = Rig::new(ctx, world, first, gen)?;
+    let Rig { mut renderer, mut managed, mut fi, pool, _system, .. } = Rig::new(ctx, world, first, gen, None)?;
     let mut log: Vec<FrameLog> = Vec::new();
     let mut last_drawn: Option<TerrainPlan> = None;
     let mut iteration = 0u64;
