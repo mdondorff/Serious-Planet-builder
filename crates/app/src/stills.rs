@@ -843,9 +843,9 @@ fn run_stills(
         }
         setup.attach_material(&world, &mut lit)?;
         if let Some(m) = &lit.surface_material {
-            // The surface material part (REND-080): its water nodes past the uniform's level slots draw no liquid.
+            // The surface material part (REND-080, REND-092): its sea nodes (a lake carries no level) past the uniform's level slots draw no sea.
             let wet = m.node_words.iter().filter(|w| **w & planet_frame::surface_material::NODE_WATER_BIT != 0).count();
-            writeln!(out, "{}: surface material part: {wet} water nodes, {} past the level slots", pose.name, setup.material.dropped)
+            writeln!(out, "{}: surface material part: {wet} sea nodes, {} past the level slots", pose.name, setup.material.dropped)
                 .map_err(err)?;
         }
         // With `--channels on` the pose's nodes of the atlas levels read the plane's own cells (STRM-090): the counts by level, so a sheet says which levels its pose shows.
