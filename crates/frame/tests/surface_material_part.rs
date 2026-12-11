@@ -56,9 +56,9 @@ fn the_table_is_packed_for_the_uniform_and_a_table_beyond_the_room_is_refused_na
     assert!(pack_table(&t, &app[1..], true).unwrap_err().contains("appearances"));
 }
 
-// spec: REND-080, TEST-226
+// spec: REND-080, REND-092, TEST-226
 #[test]
-fn a_node_word_holds_its_rule_and_a_water_node_its_level_slot_and_levels_past_the_room_draw_no_liquid() {
+fn a_node_word_holds_its_rule_and_a_sea_node_its_level_slot_and_levels_past_the_room_draw_no_sea() {
     let t = SurfaceMaterialTable::earth();
     let app = grey(t.materials.len());
     let (_, slots) = pack_table(&t, &app, false).unwrap();
@@ -68,7 +68,7 @@ fn a_node_word_holds_its_rule_and_a_water_node_its_level_slot_and_levels_past_th
     assert_eq!(dropped, 0);
     assert_eq!(part.node_words[0], NODE_SEA_BIT, "the sea: level slot 0, no rule");
     assert_eq!(part.node_words[1], 1, "a rule, no water");
-    assert_eq!(part.node_words[2], 2 | NODE_SEA_BIT | (1 << NODE_LEVEL_SHIFT), "a lake: its own slot");
+    assert_eq!(part.node_words[2], 2 | NODE_SEA_BIT | (1 << NODE_LEVEL_SHIFT), "a second sea level: its own slot");
     assert_eq!(part.node_words[3], NODE_SEA_BIT, "an equal level shares the slot");
     assert!(part.node_words.iter().all(|w| w & NODE_RULE_MASK <= 16));
     // The levels sit in the uniform's last 64 vec4, by slot.
