@@ -146,6 +146,13 @@ fn the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens
             None,
         ),
     ];
+    // One renderer for the four views (the material pipelines compile once; WARP took over 300 s with one renderer a view under load); the pool
+    // holds every view's tiles.
+    let block_slots = 4096u32;
+    let pool = compact_format_pool_with((256 << 20) + 4 * u64::from(block_slots) * slot_bytes(CELLS), CELLS, block_slots, 1).expect("pool");
+    let mut r = TerrainRenderer::with_pools_and_ground(&ctx, SIZE, CELLS, pool, Some(&pack));
+    r.enable_lit(&ctx);
+    r.enable_atmosphere(&ctx, &Atmosphere::earth(R));
     for (golden, camera, sea_level) in views {
         let mut plan = plan_terrain_cached(
             &TerrainRequest { camera, size: SIZE, view: TerrainView::Level, lod: lod.clone(), face_mapping: "tangent-v1".into(), seed: 1 },
@@ -154,12 +161,6 @@ fn the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens
         )
         .expect("plan");
         let n = plan.nodes.len();
-        let block_slots = (n as u32 + 64).max(1024);
-        let pool =
-            compact_format_pool_with((256 << 20) + 4 * u64::from(block_slots) * slot_bytes(CELLS), CELLS, block_slots, 1).expect("pool");
-        let mut r = TerrainRenderer::with_pools_and_ground(&ctx, SIZE, CELLS, pool, Some(&pack));
-        r.enable_lit(&ctx);
-        r.enable_atmosphere(&ctx, &Atmosphere::earth(R));
         for node in &plan.nodes {
             if r.slot_of(node.tile).is_none() {
                 let mut t = compact_tile_field(&field, &TangentWarp, node.tile, CELLS, R);
