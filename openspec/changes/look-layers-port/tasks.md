@@ -9,7 +9,7 @@
 ## 3. Code (from spike/look-layers, crusader's mapping)
 - [ ] 3.1 m2.wgsl: `E5Sample.h` plumbing, `e4_height_blend`, `e4_noise_grad`, `e4_fields`, macro; constants from the uniform, no env switch
 - [ ] 3.2 frame/look: the keys, the packing into `slot_aux`, `set_aux`, the flags
-- [ ] 3.3 xtask pack-assets: `mean_height` per set (with spikes)
+- [ ] 3.3 xtask pack-assets (spikes, after D1): `mean_height` per set, the mean of `rah[..][2]` before the chain; `groundpack::PackSet.mean_height` with a 0-1 range check
 ## 4. Gate and review
 - [ ] 4.1 REND-081 to 086 on the twin with the layers; REND-083 (c) local form; REND-087 per set
 - [ ] 4.2 RTX cost at the 13 poses (a window from the lead), at most 0.4 ms
