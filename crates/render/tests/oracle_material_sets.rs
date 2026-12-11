@@ -78,9 +78,12 @@ fn the_shaders_layer_sums_are_gen_221s_weights_summed_by_layer() {
             }
             let want = layer_sums(&by_slot, &EARTH_LAYERS, 5).unwrap();
             for l in 0..MAX_LAYERS {
-                let bound = n[l].max(1) as f64 * 1e-4;
+                // a layer no slot names sums nothing: exactly 0 (numerics review N5)
+                let bound = n[l] as f64 * 1e-4;
                 let d = (f64::from(g[l]) - want[l]).abs();
-                worst = worst.max(d / bound);
+                if bound > 0.0 {
+                    worst = worst.max(d / bound);
+                }
                 assert!(d <= bound, "generated {generated}, layer {l}: {} against {} (bound {bound})", g[l], want[l]);
             }
         }

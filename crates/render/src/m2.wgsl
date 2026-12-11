@@ -668,8 +668,9 @@ fn e5_m2_f(k: u32, f: E5Frag, nrm: vec3<f32>, height: f32, foot: f32) -> E5Sampl
 }
 
 // ---- S-GroundTex-4 E3, ladder level 2 (M2): no indexed local arrays, no integer division.
-// floor(a / b) without the integer divide: the f32 quotient is within 1 of it for |a| < 2^31 and b >= 39 (f32(a) is within |a| 2^-24 of a,
-// so the quotient's error is under (2^31 2^-24 / 39) + 1 ulp < 1); one remainder test corrects it.
+// floor(a / b) without the integer divide: the f32 quotient is within |a| 2^-24 / b + 1 ulp of it (f32(a) is within |a| 2^-24 of a). For
+// b >= 39 and |a| < 2^31 that is under 1, and one remainder test corrects it. A smaller b (a period of 15/32 m gives 13) may leave it a few
+// off; its caller `e5_split` re-floors the remainder over b (an integer of a few b, exact in f32), which corrects that (numerics review N7).
 fn e5_fdiv2(a: i32, b: i32) -> i32 {
     var q = i32(floor(f32(a) / f32(b)));
     let r = a - q * b;

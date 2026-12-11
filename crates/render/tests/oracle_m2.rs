@@ -297,7 +297,7 @@ fn the_composite_is_the_cpus_from_the_twins_samples_within_the_derived_bound() {
     put_sets(&mut table, &[], &consts).unwrap();
     table[20..24].copy_from_slice(&(SIZE as u32).to_le_bytes());
     let lw = [0.2126, 0.7152, 0.0722];
-    let (mut fails, mut judged, mut worst) = (Vec::new(), 0usize, [0.0f64; 4]);
+    let (mut fails, mut judged, mut worst, mut loose) = (Vec::new(), 0usize, [0.0f64; 4], 0usize);
     for pass in PASSES.iter().take(3) {
         let cs = cases(0, 0x0c0_0232, pass);
         let mut rng = Rng(0x5e75);
@@ -352,6 +352,8 @@ fn the_composite_is_the_cpus_from_the_twins_samples_within_the_derived_bound() {
             let bound_alb = acc[0].max(acc[1]).max(acc[2]) * ba + 1e-5;
             let bound_rough = acc[3] * br + 1e-5;
             let bound_n = 2.0 * bn / len + 1e-5;
+            // a blend shorter than about 0.07: the normal's bound exceeds 1 and tests nothing (TEST-232); counted
+            loose += usize::from(bound_n >= 1.0);
             let bound_d = bn + 1e-5;
             let ea = (0..3).map(|j| (f64::from(g.albedo[j]) - want_alb[j]).abs()).fold(0.0, f64::max);
             let er = (f64::from(g.rough) - want_rough).abs();
@@ -369,7 +371,7 @@ fn the_composite_is_the_cpus_from_the_twins_samples_within_the_derived_bound() {
         }
         judged += cs.len();
     }
-    println!("composite: the worst error over its bound (albedo, roughness, normal, diffuse) {worst:.3?} over {judged} cases");
+    println!("composite: the worst error over its bound (albedo, roughness, normal, diffuse) {worst:.3?} over {judged} cases; {loose} normals with a bound of 1 or more (untested)");
     for f in fails.iter().take(20) {
         println!("{f}");
     }

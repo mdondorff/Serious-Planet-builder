@@ -88,21 +88,25 @@ pub fn ground_sets_sources(cells: u32) -> Vec<(&'static str, String, bool)> {
 }
 
 /// REND-091: the lit source of a material pipeline with the ground pack bound: `m2.wgsl` appended, `material_lit` returning REND-091's composite in
-/// place of REND-080's multiplier, and today's ground detail compiled out (the neutral detail, as `MeasureVariant::NoMaterial`'s). Only these
-/// pipelines hold the code; the product pipelines' sources have none of it (TEST-232).
+/// place of REND-080's multiplier, and today's ground detail replaced by the neutral one in the lit views with the function on (a debug view, or the
+/// function off, keeps it). Only these pipelines hold the code; the product pipelines' sources have none of it (TEST-232).
 pub fn ground_sets_source(source: String) -> String {
     let ret = "    return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w, gd.normal);\n";
     assert_eq!(source.matches(ret).count(), 1, "material_lit's REND-080 return");
     let mut out = source.replace(
         ret,
-        "    // REND-091: the sets' composite over the function's mean; the diffuse factor (AO x the normals' length) on the multiplier\n    let gs = ground_sets(in.node_index, in.local, normalize(tn), up, in.height - g.extra.x, m2_foot(in.local), ms.acc, ms.l0, ms.l1);\n    return MaterialLit(gs.albedo * gs.diffuse / base, gs.rough, gs.normal);\n",
+        "    // REND-091: the sets' composite over the function's mean; the diffuse factor (AO x the normals' length) on the multiplier. The lit paths form\n    // the climate albedo again from the normal they shade with (M2's), so the multiplier divides by that one and the climate albedo cancels.\n    let gs = ground_sets(in.node_index, in.local, normalize(tn), up, in.height - g.extra.x, m2_foot(in.local), ms.acc, ms.l0, ms.l1);\n    let gcs = clamp(dot(normalize(gs.normal), up), 0.0, 1.0);\n    let gbase = max(albedo_of(g.albedo, climate.x, climate.y, gcs, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local))), vec3<f32>(0.01));\n    return MaterialLit(gs.albedo * gs.diffuse / gbase, gs.rough, gs.normal);\n",
     );
     assert_eq!(out.matches("fn ground_detail(node_index: u32,").count(), 1, "today's ground detail");
     out = out.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");
     out.push_str(
         "
-// REND-091: today's ground detail is not drawn with the pack bound (the neutral detail; the specular takes M2's roughness and normal).
+// REND-091: today's ground detail is not drawn in the lit views with the function on and the pack bound (the neutral detail; the specular takes M2's
+// roughness and normal); a debug view, or the function off, keeps today's detail (both branch on uniforms).
 fn ground_detail(node_index: u32, local: vec3<f32>, normal: vec3<f32>, up: vec3<f32>, t: f32, p: f32, h: f32, drv: vec3<f32>, chn: vec2<f32>) -> GroundDetail {
+    if (g.mode.x > 1u || mtab.flags.x == 0u) {
+        return ground_detail_full(node_index, local, normal, up, t, p, h, drv, chn);
+    }
     var out: GroundDetail;
     out.mul = vec3<f32>(1.0);
     out.normal = normal;
@@ -3367,7 +3371,8 @@ impl TerrainRenderer {
         if material_frame {
             let views = plan.lit.as_ref().is_some_and(|l| l.view.index() >= 14);
             // The material pipelines take `sm_mean` generated from the plan's table (SPIKE-161 (b); made again when the table's baked words change).
-            let gen = plan.surface_material.as_ref().map(|m| m.table.as_slice());
+            // REND-091: the uniform's bytes (with the pack bound, the slots' layers that the generated masks bake in), not the plan's raw table.
+            let gen = (!material_bytes.is_empty()).then_some(material_bytes);
             let key = gen.map_or(0, crate::material::sm_gen_key);
             let l = self.lit.as_ref().expect("checked");
             if atmosphere_frame && l.atmosphere_material.as_ref().is_none_or(|(v, k, _)| *v != views || *k != key) {

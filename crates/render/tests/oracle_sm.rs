@@ -179,6 +179,13 @@ fn sm_o5_the_shaders_trapezoid_is_the_cpu_twin_bit_for_bit() {
             cases.push((t, ((next() - 0.5) * 2.0 * 1_000.0) as f32));
         }
     }
+    // Steps at 0 (numerics review S1), at the normal inputs round 0 (the GPU may flush subnormals, so none is probed): GEN-221's value, finite.
+    for at in [[0.0, 0.0, inf, inf], [-inf, -inf, 0.0, 0.0]] {
+        let t = trap_encode(at);
+        for x in [-1.0, -2.0 * f32::MIN_POSITIVE, -0.0, 0.0, 2.0 * f32::MIN_POSITIVE, 1.0] {
+            cases.push((t, x));
+        }
+    }
     let got = probe_sm_trap(&ctx, &cases);
     for ((t, x), g) in cases.iter().zip(&got) {
         let want = trap_eval(*t, *x);

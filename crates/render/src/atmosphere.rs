@@ -859,8 +859,6 @@ fn fs_lit_atmo_view(in: VsOut) -> LitOut {
     // REND-068: the lit paths shade with the cell's bilinear texel normal, so the triangulation does not show
     let tn = tile_normal(in);
     var gd = ground_detail(in.node_index, in.local, tn, up, climate.x, climate.y, in.height - g.extra.x, drv, chn);
-    // The direct sun term is unshadowed here: the shadow of the march applies to `sun-direct` in the shadow-apply pass (REND-051).
-    let parts = atm_shade_lit_parts(g.mode.x, g.albedo, gd.normal, up, climate.x, climate.y, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local)), in.height, sun, g.range.z);
     // The surface material function (REND-080): off, the multiplier and the roughness come back as they were.
     let ramp = shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local));
     let cs = clamp(dot(normalize(gd.normal), up), 0.0, 1.0);
@@ -868,6 +866,9 @@ fn fs_lit_atmo_view(in: VsOut) -> LitOut {
     let ml = material_lit(in, up, tn, climate, drv, chn, gd, detail_mul(gd, g.mode.x, g.albedo, climate.x, cs, in.height - g.extra.x, ramp, base), base);
     gd.rough = ml.rough;
     gd.normal = ml.normal;
+    // The light with the shading normal material_lit returns (REND-091: M2's with the pack bound; the detail's otherwise, unchanged).
+    // The direct sun term is unshadowed here: the shadow of the march applies to `sun-direct` in the shadow-apply pass (REND-051).
+    let parts = atm_shade_lit_parts(g.mode.x, g.albedo, gd.normal, up, climate.x, climate.y, in.height - g.extra.x, ramp, in.height, sun, g.range.z);
     let dm = ml.mul;
     // The ambient goes to the scene target, the direct term to `sun-direct`, where the shadow applies to it (REND-051).
     var amb = parts.amb * dm;

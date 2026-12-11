@@ -29,9 +29,14 @@ fn sm_o1_the_encoded_trapezoid_is_gen_221s_at_every_f32_for_steps_and_open_ends_
         [-inf, -inf, inf, inf],
         [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3],
         [-0.3, -0.3, -0.3, -0.3],
+        // steps at 0, the commonest depth on dry land (numerics review S1): every encoded word finite
+        [0.0, 0.0, inf, inf],
+        [-inf, -inf, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0],
     ];
     for at in &exact {
         let t = trap_encode(*at);
+        assert!(t.iter().all(|w| w.is_finite()), "{at:?}: an encoded word is not finite: {t:?}");
         // every f32 near each finite corner, and a spread of others
         let mut xs: Vec<f32> = vec![-1.0e30, -1.0e6, -1.0, 0.0, 1.0, 1.0e6, 1.0e30];
         for c in at.iter().filter(|c| c.is_finite()) {
@@ -45,6 +50,10 @@ fn sm_o1_the_encoded_trapezoid_is_gen_221s_at_every_f32_for_steps_and_open_ends_
             }
         }
         for x in xs {
+            // inputs within 2^-125 of 0 other than +-0 lie inside the 2^-126 ramp of a step at 0 (`trap_encode`); the GPU flushes the subnormal ones to 0
+            if x != 0.0 && x.abs() < 2.0 * f32::MIN_POSITIVE {
+                continue;
+            }
             let want = trapezoid(*at, f64::from(x));
             let got = f64::from(trap_eval(t, x));
             assert_eq!(got, want, "{at:?} at {x:e} (encoded {t:?})");

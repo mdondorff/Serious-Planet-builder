@@ -279,7 +279,14 @@ pub fn trap_encode(at: [f64; 4]) -> [f32; 4] {
     } else {
         let t = first_at_or_above(b);
         let lo = t.next_down();
-        (lo, 1.0 / (t - lo))
+        if t - lo < f32::MIN_POSITIVE {
+            // a step within 2^-125 of 0: the f32 below is a subnormal step away, whose reciprocal is infinite; a ramp 2^-126 wide below `t` instead
+            // (finite, a power of two; inputs inside it are subnormal or within 2^-125 of 0)
+            let lo = t - f32::MIN_POSITIVE;
+            (lo, 1.0 / (t - lo))
+        } else {
+            (lo, 1.0 / (t - lo))
+        }
     };
     let (d1, fall) = if !d.is_finite() {
         (f32::MAX, 1.0)
@@ -288,7 +295,13 @@ pub fn trap_encode(at: [f64; 4]) -> [f32; 4] {
     } else {
         let t = last_at_or_below(c);
         let hi = t.next_up();
-        (hi, 1.0 / (hi - t))
+        if hi - t < f32::MIN_POSITIVE {
+            // the mirror of the rising step within 2^-125 of 0
+            let hi = t + f32::MIN_POSITIVE;
+            (hi, 1.0 / (hi - t))
+        } else {
+            (hi, 1.0 / (hi - t))
+        }
     };
     [a1, r, d1, fall]
 }
@@ -389,10 +402,10 @@ pub fn put_sets(table: &mut [u8], slots: &[(f32, f32, Option<usize>)], sets: &[S
         return Err(format!("{} material slots; the uniform holds {GPU_MATERIALS}", slots.len()));
     }
     for (k, c) in sets.iter().enumerate() {
-        if c.mean_luminance.is_nan() || c.mean_luminance < MIN_SET_LUMINANCE {
+        if !c.mean_luminance.is_finite() || c.mean_luminance < MIN_SET_LUMINANCE {
             return Err(format!("texture set {k} has a mean luminance of {}, below {MIN_SET_LUMINANCE}", c.mean_luminance));
         }
-        if c.mean_roughness.is_nan() || c.mean_roughness < MIN_SET_ROUGHNESS {
+        if !c.mean_roughness.is_finite() || c.mean_roughness < MIN_SET_ROUGHNESS {
             return Err(format!("texture set {k} has a mean roughness of {}, below {MIN_SET_ROUGHNESS}", c.mean_roughness));
         }
         if c.period_u <= 0 || c.period_u % 15 != 0 {
@@ -405,6 +418,10 @@ pub fn put_sets(table: &mut [u8], slots: &[(f32, f32, Option<usize>)], sets: &[S
             table[at..at + 4].copy_from_slice(&x.to_le_bytes());
         }
     };
+    // every slot the list does not name has no set (numerics review S3): lane z NO_LAYER, so it adds to no layer
+    for slot in slots.len()..GPU_MATERIALS {
+        put(SLOT_AUX_VEC4 + slot, [0.04, 0.0, NO_LAYER, 0.0]);
+    }
     for (slot, &(f0, metallic, layer)) in slots.iter().enumerate() {
         // a material without a set (LOOK-016) names layer NO_LAYER: the shader's masks hold no bit for it
         let lane = match layer {

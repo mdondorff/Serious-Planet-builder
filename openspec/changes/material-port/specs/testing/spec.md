@@ -13,7 +13,7 @@ Source: Lead 2026-12-10 (S-GroundTex-5 E1, order #241), REND-091, REND-080, REND
 Detail:
 - tier B, the function: TEST-226's oracle and SM-O4 run unchanged on the generated form (the weights within 1e-4, the hash and cells bit-exact, the break-up within 2e-6);
 - tier B, the set sums: a compute entry over the Earth preset under every rule and none, every response's corners hit, with layers of two slots and of one. Each per-layer sum is within `n x 1e-4` of the CPU's GEN-221 weights summed by layer, `n` the layer's slot count (REND-080's weight bound, summed);
-- tier B, the blend on the GPU's own sums: each layer's weight against the formula in f64 on the same sums, within 1e-6 (a handful of f32 operations on values at most 1 over a denominator of at least 0.02);
+- tier B, the blend on the GPU's own sums: each layer's weight against the formula in f64 on the same sums, within 1e-6 (worst case about 8e-7: the denominator's rounding over `(D + e)^2` at `D = e` 3.75e-7, the division 1.5e-7, the `T` sum 1.8e-7, the fade's slope at most 3);
 - tier B, the blend against the CPU: each layer's weight, compared by layer and not by rank, within `12 x dS / (D + 0.02) + 8 dS`:
   - `dS` is the largest per-layer sum error above;
   - `3 / (D + 0.02)` bounds the sum of a weight's partial derivatives in the three sums;
@@ -29,11 +29,15 @@ Detail:
   - the un-normalised normal within 2e-2 per component;
   - fragments closer than 1.5 m to a cube edge left out;
   - judged only at heights within 5 m where a vertical plane is read (E5-O5's recorded f32 limit);
-- tier B, the composite: a fragment's albedo, roughness and diffuse factor against a CPU composite of the twin's samples and the CPU's weights, within a per-case bound derived from the parts and printed:
-  - albedo: `|acc| x sum_i w_i (2/255) / m_i + 1e-3 x ratio + |acc| x sum_i |dw_i| (l_i / m_i + 1)`;
-  - roughness and the diffuse factor the same, with their own texel bounds (the roughness E5-O5's 2/255 over the set's mean roughness; the diffuse factor `sum_i w_i 2e-2 sqrt(3)`);
-  - the shading normal per component within `2 x sum_i w_i 2e-2 sqrt(3) / |blend|` (normalising at most doubles an error over the blend's length);
-  - the probe feeds the same `acc` and per-layer sums to both sides, so the terms in `acc`'s and the weights' errors are measured as zero and 1e-6, and 1e-5 is added for f32;
+- tier B, the composite: a fragment's albedo, roughness, diffuse factor and shading normal against a CPU composite of the twin's samples and the CPU's weights, within per-case bounds derived from the parts and printed; both sides take the same `acc` and per-layer sums (their error terms 0 and 1e-6), plus 1e-5 for f32; a normal whose bound exceeds 1 (a blend shorter than about 0.07) tests nothing and is counted and printed:
+
+  | Output | Bound |
+  |---|---|
+  | albedo | `abs(acc) x sum_i w_i (2/255) / m_i + 1e-3 x ratio + abs(acc) x sum_i abs(dw_i) (l_i / m_i + 1)` |
+  | roughness | the albedo's form with E5-O5's 2/255 over the set's mean roughness |
+  | diffuse factor | `sum_i w_i 2e-2 sqrt(3)` plus the weights' term |
+  | shading normal, per component | `2 x sum_i w_i 2e-2 sqrt(3) / abs(blend)` (normalising at most doubles an error over the blend's length) |
+
 - tier A: the packing of the material uniform:
   - the second vec4 per slot (LOOK-016) and the per-set constants (mean luminance, mean roughness, period) from the look and the pack's manifest;
   - the plan part's set names (one `smats` line per slot) read back from its text and resolve against the pack into the per-slot layers and `flags.y`;

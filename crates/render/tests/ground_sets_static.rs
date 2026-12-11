@@ -14,6 +14,28 @@ fn the_product_sources_hold_none_of_rend_091s_code() {
     }
 }
 
+// spec: REND-091, TEST-232
+#[test]
+fn both_lit_entries_shade_with_the_normal_material_lit_returns() {
+    // Numerics review B2: the light takes M2's normal in the lit entry and in the lit entry with the atmosphere, so the light is formed after
+    // `material_lit` in both; the climate albedo it forms again cancels against the multiplier's (S2).
+    for (name, source, ground_sets) in planet_render::terrain::ground_sets_sources(32) {
+        let (entry, shade) = if name.contains("atmosphere") {
+            ("fn fs_lit_atmo_view(", "atm_shade_lit_parts(g.mode.x, g.albedo, gd.normal,")
+        } else {
+            ("fn fs_lit_view(", "shade_lit(g.mode.x, g.albedo, gd.normal,")
+        };
+        let body = &source[source.find(entry).unwrap_or_else(|| panic!("{name}: {entry}"))..];
+        let ml = body.find("let ml = material_lit(").unwrap_or_else(|| panic!("{name}: material_lit"));
+        let normal = body.find("gd.normal = ml.normal;").unwrap_or_else(|| panic!("{name}: the normal taken"));
+        let lit = body.find(shade).unwrap_or_else(|| panic!("{name}: {shade}"));
+        assert!(ml < normal && normal < lit, "{name}: the light is formed before material_lit's normal");
+        if ground_sets {
+            assert!(source.contains("gs.albedo * gs.diffuse / gbase"), "{name}: the multiplier divides by the shaded normal's albedo");
+        }
+    }
+}
+
 fn set(name: &str, period_u: i32, bedded: bool) -> PackSet {
     PackSet {
         name: name.to_string(),
@@ -23,6 +45,17 @@ fn set(name: &str, period_u: i32, bedded: bool) -> PackSet {
         mean_roughness: 0.6,
         mean_luminance: 0.25,
         mean_g: 0.9,
+    }
+}
+
+struct SurfaceMaterialPartLike;
+
+impl SurfaceMaterialPartLike {
+    /// The part without its set names, as a plan text without `smats` lines reads back.
+    fn bare(p: &planet_frame::surface_material::SurfaceMaterialPart) -> planet_frame::surface_material::SurfaceMaterialPart {
+        let mut b = p.clone();
+        b.pbr.clear();
+        b
     }
 }
 
@@ -44,6 +77,18 @@ fn the_plans_set_names_resolve_against_the_pack_and_a_name_it_lacks_is_refused()
     assert_eq!([f(&table, SLOT_AUX_VEC4, 2), f(&table, SLOT_AUX_VEC4 + 1, 2), f(&table, SLOT_AUX_VEC4 + 2, 2)], [1.0, NO_LAYER, 0.0]);
     assert_eq!([f(&table, SLOT_AUX_VEC4, 0), f(&table, SLOT_AUX_VEC4, 1)], [0.045, 0.25]);
     assert_eq!([f(&table, SET_AUX_VEC4 + 1, 0), f(&table, SET_AUX_VEC4 + 1, 1)], [0.25, 0.6]);
+    // The generated `sm_mean` bakes the layers of the uniform's table (numerics review B1): slot 0's layer 1 is a one-hot mask there, and the plan's
+    // raw table (no layers written) holds none.
+    let one_hot_1 = "vec4<f32>(0.0, 1.0, 0.0, 0.0)";
+    assert!(planet_render::material::generated_sm_mean(&table).contains(one_hot_1), "the sets' table bakes slot 0's layer 1");
+    assert!(!planet_render::material::generated_sm_mean(&part.table).contains(one_hot_1), "the raw table has no layers");
+    assert_ne!(planet_render::material::sm_gen_key(&table), planet_render::material::sm_gen_key(&part.table));
+    // A part with no set names (a plan text without `smats` lines): every slot adds to no layer (numerics review S3).
+    let bare = SurfaceMaterialPartLike::bare(&part);
+    let t2 = planet_render::terrain::ground_sets_table(&bare, &pack).unwrap();
+    for slot in 0..8 {
+        assert_eq!(f(&t2, SLOT_AUX_VEC4 + slot, 2), NO_LAYER, "slot {slot} of a part without set names");
+    }
     part.pbr[0].0 = Some("Sand001".to_string());
     let e = planet_render::terrain::ground_sets_table(&part, &pack).unwrap_err();
     assert!(e.contains("\"Sand001\"") && e.contains("Grass004, Rock030"), "{e}");
