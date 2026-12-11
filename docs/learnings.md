@@ -184,9 +184,3 @@ Scope: renderer surface material (REND-080, REND-091)
 Scope: ground texture pack (REND-090, BUILD-092)
 - BC5 normals missed bounds set before data; a stereographic direction halves Rock030's p99 at 1024 (9.3 against 16.4 degrees).
 - ambientCG normal maps are not unit length: under M2's length shading each set darkens by its mean g (128 / 1024: Grass004 0.51 / 0.56 to Snow006 0.91 / 0.93); `pack.toml` records `mean_g`. Whether to divide by it is a look question (E4).
-
-## 2026-12-11 NVIDIA's pipeline statistics: no instruction count, a constant in local memory's upper half
-Scope: shader statistics (BUILD-093)
-- VK_KHR_pipeline_executable_properties on NVIDIA 621.01 gives registers, local memory, stack and binary size per stage; no instruction count, no ISA text.
-- "Local Memory Size" carries 16 in its upper 32 bits; the bytes are the lower half (0, 768, 1,024 for 0, 48, 64 indexed vec4).
-- wgpu-hal renumbers each group's bindings to 0, 1, 2 ... in SPIR-V; naga without that binding map refuses ("mapping ... is missing").
