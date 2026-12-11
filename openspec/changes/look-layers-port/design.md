@@ -34,7 +34,7 @@
 | meso strength per material | `slot_aux.w` (today 0) |
 | mean height per set | `set_aux` (a fourth float: `set_aux.w` holds the bedded bit; the period moves to an integer lane or the mean height takes a new vec4 per set) |
 
-## Tests (TEST-2xx)
+## Tests (TEST-234)
 - Tier A: the keys' defaults, ranges and refusals; the look schema's migration; the uniform packing (values at their offsets).
 - Tier B: the blend formula against f64 (weights 0 and 1 exact, the sum within 1e-6, the slope bound); the noise gradient against a CPU twin of the 2D face-plane noise (finite differences within a derived bound); the composite with the layers against the CPU composite within TEST-232's bounds plus the layers' terms.
 - The gate (twin): REND-083 (c) local form at most 1 m p90 on the ramp (SPIKE-163 defines the form: the runs where the blended rock share is between 0.1 and 0.9; the row-mean form stays about 40 m for any blend); REND-087 at most 2 % per set at 30 degrees; REND-081, 082, 084 to 086 no worse.
