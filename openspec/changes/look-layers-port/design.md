@@ -20,18 +20,18 @@
 |---|---|---|
 | `E5Sample.h` and its plumbing (m2.wgsl) | as is | no extra read |
 | `e4_height_blend`, `e4_noise_grad`, `e4_fields`, the composite in `ground_sets` (m2.wgsl) | as is | constants become uniform reads |
-| `E4_HB_D`, `E4_HB_K`, `E4_MACRO` constants and the env override in `terrain.rs::ground_sets_source` | LOOK keys per body, in the material uniform (the flags vec4's spare lanes or one new vec4) | the env override is dropped (CON-04) |
-| `E4_MESO`, `E4_MESO_SETS` (a set-index mask) | a LOOK key per material (meso strength, 0 to 1) in `slot_aux.w` (spare), summed with the slots' weights per layer like the sets | the mask is dropped |
-| `e4_mean_h(k)` (top-mip alpha read) | `set_aux` lane from the manifest's `mean_height` | `set_aux.w`'s bits stay the bedded flag |
+| `E4_HB_D`, `E4_HB_K`, `E4_MACRO` constants and the env override in `terrain.rs::ground_sets_source` | LOOK-017 `blend_d`, `blend_k`, `macro` per body, in the material uniform (the flags vec4's spare lanes or one new vec4) | the env override is dropped (CON-04) |
+| `E4_MESO`, `E4_MESO_SETS` (a set-index mask) | LOOK-017 `meso` per material (0 to 1) in `slot_aux.w` (spare), summed with the slots' weights per layer like the sets | the mask is dropped |
+| `e4_mean_h(k)` (top-mip alpha read) | `set_aux` lane from the manifest's `mean_height` (BUILD-092, pack version 2: the mean of the f32 linear height at mip 0) | `set_aux.w`'s bits stay the bedded flag |
 | `E4_MEANG` and the spike's `set_aux.w` packing of mean_g | only if the owner keeps it at D1: a look switch and a `set_aux` lane from the manifest's `mean_g` | else dropped |
 | `ground_reqs` `e4-edge`, `e4-drift`, `e4-blend` | tier-B oracles from compute entries against CPU twins (TEST-232's form), tier A for the keys and the packing | the gate's twin bars stay on the spike's tool |
 | `crates/render/src/e5lib.rs`, `crates/app/examples/ground_reqs/*`, `bcdec_rs` | not ported | spike tooling |
 
-## Uniform packing (proposal; the IDs and LOOK's key names come with the deltas)
+## Uniform packing (LOOK-017's keys: `blend_d`, `blend_k`, `macro` per body, `meso` per material)
 | Field | Home |
 |---|---|
-| `d`, `k`, macro `a` per body | a new vec4 after `set_aux` (with one spare lane), or the flags vec4's lanes z and w plus one |
-| meso strength per material | `slot_aux.w` (today 0) |
+| `blend_d`, `blend_k`, `macro` per body | a new vec4 after `set_aux` (with one spare lane), or the flags vec4's lanes z and w plus one |
+| `meso` per material | `slot_aux.w` (today 0) |
 | mean height per set | `set_aux` (a fourth float: `set_aux.w` holds the bedded bit; the period moves to an integer lane or the mean height takes a new vec4 per set) |
 
 ## Tests (TEST-234)
