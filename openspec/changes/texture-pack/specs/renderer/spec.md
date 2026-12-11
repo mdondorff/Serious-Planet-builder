@@ -8,6 +8,7 @@ Status: planned
 Source: Lead 2026-12-10 (S-GroundTex-5 E3, order #243; IDs), the layout agreed by spikes and sonnet-crusader (2026-12-10, `openspec/changes/texture-pack/design.md`), SPIKE-160 (L11, T0, (F)), REND-080, REND-087, REND-088, ADR 0139, ADR 0140
 Detail:
 - L is the length of the box mean of the unnormalised tangent normals of the texel (at mip 0 the source map's length after T0, at most 1), so a mip's g carries the shortening that the averaging of the directions gives;
+- AO is not in the pack (owner, 2026-12-11: AO out of g; a linear BC7 `rough_ao` with AO in b doubled the roughness and L errors, design 5b); it stays in the library's sources, which the pack command reads and checks (BUILD-092); the lighting epic's ambient x AO takes it by a re-pack of the same sources (a fourth array of one channel, BC4, 0.5 B a texel, beside the three), with no new source asset format;
 - the pack's layer order, each set's period (in 1/32 m, `period_u`), bedded flag, mean roughness and mean luminance reach the shader through the material uniform (E1's change, REND-091), never from a position;
 - the decoded fallback equals the hardware's BC7 decode texel for texel (BC7's decode is integer-exact) and its BC5 decode within 1/255 (BC4 and BC5 may be interpolated above 8 bits; challenge-adr F1, 2026-12-10);
 - the bindings stay at their numbers when the material function is off (the arrays bound, unread); without a pack (a clone without the library, a missing pack path) they hold one-layer 1 x 1 arrays of the same formats and the function stays off.
