@@ -1,0 +1,27 @@
+$ target/release/examples/ground_reqs.exe e5-bedding
+## REQ-5 bedded rock under rotation: coherence and the angle of the dominant gradient to the dip, over 12 azimuths
+method,place,dip_deg,coherence_p50,coherence_min,angle_p95_deg
+m1-rock,face-centre,45,0.336,0.264,89.1
+m1-rock,face-centre,60,0.206,0.122,80.4
+m1-rock,face-centre,75,0.134,0.021,88.0
+m1-rock,face-centre,90,0.072,0.052,65.8
+m1-rock,diagonal,45,0.156,0.060,22.4
+m1-rock,diagonal,60,0.283,0.122,26.3
+m1-rock,diagonal,75,0.372,0.302,22.4
+m1-rock,diagonal,90,0.479,0.386,25.8
+m1-rock,between,45,0.453,0.059,81.0
+m1-rock,between,60,0.285,0.183,69.0
+m1-rock,between,75,0.278,0.047,66.5
+m1-rock,between,90,0.300,0.013,56.8
+m2-rock,face-centre,45,0.354,0.279,88.4
+m2-rock,face-centre,60,0.187,0.133,76.9
+m2-rock,face-centre,75,0.104,0.034,86.8
+m2-rock,face-centre,90,0.084,0.056,71.2
+m2-rock,diagonal,45,0.147,0.057,29.7
+m2-rock,diagonal,60,0.261,0.163,27.8
+m2-rock,diagonal,75,0.367,0.305,24.5
+m2-rock,diagonal,90,0.473,0.364,24.9
+m2-rock,between,45,0.492,0.117,79.3
+m2-rock,between,60,0.296,0.153,66.9
+m2-rock,between,75,0.268,0.034,61.7
+m2-rock,between,90,0.304,0.017,62.4

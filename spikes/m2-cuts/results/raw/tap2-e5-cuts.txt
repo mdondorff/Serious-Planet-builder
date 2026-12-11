@@ -1,0 +1,18 @@
+$ target/release/examples/ground_reqs.exe e5-cuts --points 20000
+## E5 tap2: the 2 mm step of the lit luminance of a rock + grass mix (cut "tap2")
+grass_w,mean_rel_step,p99,p999,max
+0.1,0.2005,0.9847,1.6174,2.2996
+0.2,0.1865,0.8392,1.2892,1.8126
+0.3,0.1812,0.7465,1.1372,1.5349
+0.4,0.1820,0.7050,0.9947,1.3292
+0.5,0.1847,0.6844,0.9429,1.2051
+## E5 tile1: share of tiles with one material (second weight under 0.03 at every 0.5 m point)
+ground,tile_m,tiles,one_material_share
+ramp 20-50 deg,8,200,0.480
+ramp 20-50 deg,16,48,0.396
+ramp 20-50 deg,32,12,0.333
+ramp 20-50 deg,64,3,0.000
+pad 5 deg,8,200,1.000
+pad 5 deg,16,48,1.000
+pad 5 deg,32,12,1.000
+pad 5 deg,64,3,1.000

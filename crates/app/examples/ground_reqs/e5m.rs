@@ -40,6 +40,90 @@ pub fn run(what: &str, points: usize) {
     if all || what == "e5-cost" {
         cost();
     }
+    if what == "e5-cuts" {
+        cuts_m(points);
+    }
+}
+
+/// S-GroundTex-5 E5's own measures (run with and without `PLANET_SPIKE_E5_CUT`):
+/// - `tap2`'s step: rock and grass mixed length-preserving on the 37-degree slope, the grass at weight 0.1 to 0.5; the relative change of the lit
+///   luminance between two points 2 mm apart (a cell edge of a one-tap set shows as a heavier tail), its p99, p99.9 and max, at a 2 mm footprint;
+/// - `tile1`'s share: on REND-083's ramp (20 -> 50 deg over 200 m, the break-up at a 0.5 m footprint) and on a 5-degree pad, the share of square
+///   tiles of 8 to 64 m on which every point's second material weight (normalised over the six) is under 0.03 (level 11's fade: then one set is read).
+fn cuts_m(points: usize) {
+    let lib = library();
+    let (_, d) = places()[2];
+    let (east, north) = frame_at(d);
+    let sun = unit(add(mul(d, 0.5), mul(east, 0.866)));
+    let cs_half = (0.62f64 + 0.86) / 2.0;
+    let th = cs_half.acos();
+    let (n, _, _) = tilted(d, th, 0.7);
+    println!(
+        "## E5 tap2: the 2 mm step of the lit luminance of a rock + grass mix (cut {:?})",
+        std::env::var("PLANET_SPIKE_E5_CUT").unwrap_or_default()
+    );
+    println!("grass_w,mean_rel_step,p99,p999,max");
+    for wg in [0.1, 0.2, 0.3, 0.4, 0.5] {
+        let wr = 1.0 - wg;
+        let lum = |p: V3| {
+            let (ar, nr, _) = e5::with_set_w(wr, || e5::m2_detail(&lib[ROCK], p, n, 0.002, R));
+            let (ag, ng, _) = e5::with_set_w(wg, || e5::m2_detail(&lib[GRASS], p, n, 0.002, R));
+            let a = add(mul(ar, wr), mul(ag, wg));
+            let ns = add(mul(nr, wr), mul(ng, wg));
+            luma(a) * dot(ns, sun).max(0.0)
+        };
+        let mut rng = super::Rng(23);
+        let mut steps = Vec::with_capacity(points);
+        let mut mean = 0.0;
+        for _ in 0..points {
+            let p = add(mul(d, R), add(mul(east, rng.next() * 64.0), mul(north, rng.next() * 64.0)));
+            let (l0, l1) = (lum(p), lum(add(p, mul(east, 0.002))));
+            mean += l0;
+            steps.push((l1 - l0).abs());
+        }
+        mean /= points as f64;
+        steps.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let q = |f: f64| steps[((steps.len() - 1) as f64 * f) as usize] / mean;
+        let avg = steps.iter().sum::<f64>() / steps.len() as f64 / mean;
+        println!("{wg},{avg:.4},{:.4},{:.4},{:.4}", q(0.99), q(0.999), steps.last().unwrap() / mean);
+    }
+    println!("## E5 tile1: share of tiles with one material (second weight under 0.03 at every 0.5 m point)");
+    println!("ground,tile_m,tiles,one_material_share");
+    let second = |cs: f64| {
+        let w = weights(cs.clamp(0.0, 1.0));
+        let s: f64 = w.iter().sum();
+        let mut v: Vec<f64> = w.iter().map(|x| x / s.max(1e-12)).collect();
+        v.sort_by(|a, b| b.partial_cmp(a).unwrap());
+        v[1]
+    };
+    let grounds: [(&str, &(dyn Fn(f64) -> f64 + Sync)); 2] =
+        [("ramp 20-50 deg", &|x: f64| (20.0 + 30.0 * x / 200.0f64).to_radians()), ("pad 5 deg", &|_x: f64| 5f64.to_radians())];
+    for (gname, slope_at) in grounds {
+        let (nx, ny, dx) = (400usize, 128usize, 0.5);
+        let sec: Vec<f64> = super::par_rows(nx * ny, &|k: usize| {
+            let (i, j) = (k % nx, k / nx);
+            let (x, y) = (i as f64 * dx, j as f64 * dx);
+            let p = add(mul(d, R), add(mul(east, x), mul(north, y)));
+            second(slope_at(x).cos() + breakup(p, 0.5))
+        });
+        for tile in [8.0, 16.0, 32.0, 64.0f64] {
+            let t = (tile / dx) as usize;
+            let (tx, ty) = (nx / t, ny / t);
+            let mut one = 0usize;
+            for bj in 0..ty {
+                for bi in 0..tx {
+                    let worst = (0..t)
+                        .flat_map(|j| (0..t).map(move |i| (bi * t + i, bj * t + j)))
+                        .map(|(i, j)| sec[j * nx + i])
+                        .fold(0.0, f64::max);
+                    if worst < 0.03 {
+                        one += 1;
+                    }
+                }
+            }
+            println!("{gname},{tile},{},{:.3}", tx * ty, one as f64 / (tx * ty).max(1) as f64);
+        }
+    }
 }
 
 fn oracles() {
@@ -454,8 +538,8 @@ fn drift_patch(points: usize, patch: f64) {
             let w = weights((cs_half + breakup(p, foot)).clamp(0.0, 1.0));
             let (wr, wg) = (w[0] / (w[0] + w[2]).max(1e-12), w[2] / (w[0] + w[2]).max(1e-12));
             let s = |k: usize| if mk == 0 { e5::m1_sample(&lib[k], p, n, foot, R) } else { e5::m2_detail(&lib[k], p, n, foot, R) };
-            let (ar, nr, _) = s(ROCK);
-            let (ag, ng, _) = s(GRASS);
+            let (ar, nr, _) = e5::with_set_w(wr, || s(ROCK));
+            let (ag, ng, _) = e5::with_set_w(wg, || s(GRASS));
             let a = add(mul(ar, wr), mul(ag, wg));
             let ns = unit(add(mul(nr, wr), mul(ng, wg)));
             luma(a) * dot(ns, sun).max(0.0)
@@ -479,8 +563,8 @@ fn drift_patch(points: usize, patch: f64) {
                     }
                 }
                 let s = |k: usize| if mk == 0 { e5::m1_sample(&lib[k], p, n, foot, R) } else { e5::m2_detail(&lib[k], p, n, foot, R) };
-                let (ar, nr, _) = s(ROCK);
-                let (ag, ng, _) = s(GRASS);
+                let (ar, nr, _) = e5::with_set_w(wr, || s(ROCK));
+                let (ag, ng, _) = e5::with_set_w(wg, || s(GRASS));
                 let a = add(mul(ar, wr), mul(ag, wg));
                 let ns = add(mul(nr, wr), mul(ng, wg));
                 luma(a) * dot(ns, sun).max(0.0)

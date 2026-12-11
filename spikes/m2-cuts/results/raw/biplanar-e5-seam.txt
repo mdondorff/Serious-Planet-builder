@@ -1,0 +1,7 @@
+$ target/release/examples/ground_reqs.exe e5-seam
+## The methods across a cube edge (the lattice is the face's): lit pairs at 0.3 mm (footprint 0.3 mm) across the edge, against the same statistic 1 m inside
+method,set,edge_over2_pct,edge_max,inside_over2_pct,inside_max
+m1,Rock030,0.2,3.6,1.0,7.4
+m1,Grass004,2.0,5.9,2.2,4.4
+m2,Rock030,0.8,5.9,0.8,4.9
+m2,Grass004,2.8,7.3,3.5,5.0

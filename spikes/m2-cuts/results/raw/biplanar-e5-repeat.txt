@@ -1,0 +1,24 @@
+$ target/release/examples/ground_reqs.exe e5-repeat
+## REND-082 repetition of the methods: highest autocorrelation outside the central lobe (512 x 512 flat patch)
+# std_luma: the field's standard deviation (linear); under 1/255 (0.0039) the field is flat and the peak means nothing (E3 level 4's fade)
+method,set,range,pitch_m,peak,peak_lag_m,lobe_m,std_luma
+m1,Rock030,near,0.125,0.216,21.97,0.12,0.02800
+m1,Rock030,aerial,4,0.624,11.31,4.00,0.00035
+m1,Grass004,near,0.125,0.299,12.97,0.12,0.03403
+m1,Grass004,aerial,4,0.390,31.24,4.00,0.00002
+m1,Gravel026,near,0.125,0.465,6.75,0.12,0.15123
+m1,Gravel026,aerial,4,0.550,24.33,4.00,0.00045
+m1,Ground037,near,0.125,0.266,22.58,0.12,0.05165
+m1,Ground037,aerial,4,0.553,24.33,4.00,0.00043
+m1,Snow006,near,0.125,0.452,10.13,0.12,0.02079
+m1,Snow006,aerial,4,0.329,29.12,4.00,0.00045
+m2,Rock030,near,0.125,0.016,0.91,0.12,0.02855
+m2,Rock030,aerial,4,1.000,512.00,512.00,0.00000
+m2,Grass004,near,0.125,0.009,0.18,0.12,0.03461
+m2,Grass004,aerial,4,1.000,512.00,512.00,0.00000
+m2,Gravel026,near,0.125,0.010,1.18,0.12,0.15379
+m2,Gravel026,aerial,4,1.000,512.00,512.00,0.00000
+m2,Ground037,near,0.125,0.012,0.12,0.12,0.05236
+m2,Ground037,aerial,4,1.000,512.00,512.00,0.00000
+m2,Snow006,near,0.125,0.018,0.25,0.12,0.02118
+m2,Snow006,aerial,4,1.000,512.00,512.00,0.00000

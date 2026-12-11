@@ -475,6 +475,28 @@ pub fn cell_frame(up: V3, ax: V3, turn: u32) -> (V3, V3) {
 }
 
 /// The five planes of a cell (the up plane, then four vertical planes at 45-degree steps): each plane's normal and in-plane axes (u, v).
+/// S-GroundTex-5 E5: M2's cuts on the twin, `PLANET_SPIKE_E5_CUT` = a comma list of `tap2` (one tap on a set under weight 0.5), `biplanar`
+/// (at most two planes) and `tile1` (a per-tile one-material flag; exact by construction, its share reported by `e5-cuts`).
+pub fn cut_on(name: &str) -> bool {
+    static CUTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    CUTS.get_or_init(|| std::env::var("PLANET_SPIKE_E5_CUT").unwrap_or_default().split(',').map(|c| c.trim().to_string()).collect())
+        .iter()
+        .any(|c| c == name)
+}
+
+thread_local! {
+    /// The weight of the set being sampled in a two-set blend (1 when alone): `tap2` reads it.
+    pub static SET_W: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
+}
+
+/// Run `f` with the sampled set's blend weight `w` (the `tap2` cut).
+pub fn with_set_w<T>(w: f64, f: impl FnOnce() -> T) -> T {
+    let old = SET_W.with(|c| c.replace(w));
+    let r = f();
+    SET_W.with(|c| c.set(old));
+    r
+}
+
 pub fn planes(up: V3, e: V3, n: V3) -> [(V3, V3, V3); 5] {
     let mut out = [(up, e, n); 5];
     for k in 0..4 {
@@ -490,11 +512,26 @@ pub fn planes(up: V3, e: V3, n: V3) -> [(V3, V3, V3); 5] {
 pub fn plane_weights(nrm: V3, pl: &[(V3, V3, V3); 5]) -> [f64; 5] {
     let c: Vec<f64> = pl.iter().map(|p| dot(nrm, p.0).abs()).collect();
     let best = c.iter().copied().fold(0.0, f64::max);
+    // E5 cut `biplanar`: the third plane's cosine becomes the floor, so at most two planes stay and each fades out continuously
+    let floor = if cut_on("biplanar") {
+        let mut s = c.clone();
+        s.sort_by(|a, b| b.partial_cmp(a).unwrap());
+        (best - 0.10).max(s[2])
+    } else {
+        best - 0.10
+    };
     let mut w = [0.0; 5];
     for k in 0..5 {
-        w[k] = (c[k] - (best - 0.10)).max(0.0).powi(2);
+        w[k] = (c[k] - floor).max(0.0).powi(2);
     }
     let s: f64 = w.iter().sum();
+    if s <= 0.0 {
+        // three planes tied at the best: the best one alone
+        let k = (0..5).find(|&k| c[k] == best).unwrap_or(0);
+        let mut one = [0.0; 5];
+        one[k] = 1.0;
+        return one;
+    }
     w.map(|x| x / s)
 }
 
@@ -672,6 +709,8 @@ fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
         t * t * (3.0 - 2.0 * t)
     };
     let (ta, tb) = if l9 { (sm(4.0, 6.0, lod), sm(6.5, 8.0, lod)) } else { (0.0, 0.0) };
+    // E5 cut `tap2`: a set under weight 0.5 takes its strongest tap alone, faded in over its weight 0.5 -> 0.4 (no step where two sets cross)
+    let ta = if cut_on("tap2") { ta.max(sm(0.5, 0.4, SET_W.with(|c| c.get()))) } else { ta };
     let top = set.nr.levels.last().expect("a mip chain")[0];
     let far = (set.mean_albedo, mul(nrm, f64::from(top[2])), f64::from(top[3]));
     if tb >= 1.0 {
