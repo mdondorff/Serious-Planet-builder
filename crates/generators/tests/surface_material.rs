@@ -293,9 +293,10 @@ fn a_surface_type_biases_a_driver_and_scales_a_suitability_and_sets_no_weight() 
     let rocky = material_weights(&earth, &v, Some(ty("rock")));
     assert!(weight(&rocky, 1) > weight(&plain, 1), "{plain:?} -> {rocky:?}");
     // A rule never sets a material: a type whose rule scales a material that does not respond leaves it at 0.
-    v[ch("slope_cos")] = 1.0;
+    // (1,000 mm: past the Earth preset's sand ramp, which ends at 900 mm since version 4 of WDEF-021)
+    (v[ch("slope_cos")], v[ch("precipitation_mm")]) = (1.0, 1000.0);
     let sandy = material_weights(&earth, &v, Some(ty("sand")));
-    assert_eq!(weight(&sandy, 5), 0.0, "sand does not respond under 800 mm of rain, whatever its scale");
+    assert_eq!(weight(&sandy, 5), 0.0, "sand does not respond at 1,000 mm of rain, whatever its scale");
     let _ = SurfaceTypeRule::default();
 }
 
