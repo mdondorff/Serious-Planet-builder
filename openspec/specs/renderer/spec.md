@@ -1456,7 +1456,14 @@ Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); SPIKE-1
 Detail:
 - the metric: the highest autocorrelation outside the central lobe (FFT); the controls, a set tiled at 4 m and at 32 m, read 0.87 to 0.997;
 - tiers: A the twin, C the bench's top-down pose (REND-073), the same statistic on the picture;
-- results: before the ground textures 0.045 to 0.104 (pass); M2 0.009 to 0.020 near, 0.008 to 0.009 aerial (SPIKE-160), 0.009 to 0.018 near (S-GroundTex-4 E3); M1 (dropped) 0.22 to 0.62.
+- results:
+
+  | Method | Near | Aerial | Source |
+  |---|---|---|---|
+  | before the ground textures | 0.060 to 0.104 | 0.045 | SPIKE-159 |
+  | M2 (the product's) | 0.009 to 0.020 | 0.008 to 0.009 | SPIKE-160 |
+  | M2 after the cost ladder | 0.009 to 0.018 | - | S-GroundTex-4 E3 |
+  | M1 (dropped) | 0.22 to 0.47 | 0.33 to 0.62 | SPIKE-160 |
 
 #### Scenario: A tiled control
 - **WHEN** the metric runs on a set tiled at 4 m
@@ -1493,7 +1500,13 @@ Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); SPIKE-1
 Detail:
 - tiers: A the twin, C the bench's ridge pose;
 - the control: a hard frame switch reads a maximum of 47 to 103 where the dominant plane changes;
-- results: before the ground textures pass; M2 the maximum over 1.2 times the flanks in 7 of 36 cases and the contrast under 0.85 in 4 (SPIKE-160: extreme-value statistics of a photo texture over 60 lines, mostly at 45-degree flanks); S-GroundTex-4 E3 5 of 24 against 3 (accepted by the lead, 2026-12-10, for E4's gate to recheck).
+- results:
+
+  | Method | Maximum over 1.2 x the flanks | Contrast under 0.85 | Source |
+  |---|---|---|---|
+  | before the ground textures | none | none | SPIKE-159 |
+  | M2 | 7 of 36 cases | 4 of 36 | SPIKE-160 |
+  | M2 after the cost ladder | 5 of 24 (3 before) | - | S-GroundTex-4 E3; the lead accepted it 2026-12-10 |
 
 #### Scenario: A 45-degree crest
 - **WHEN** the pattern is lit across a crest of 45-degree flanks
@@ -1508,7 +1521,11 @@ Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); SPIKE-1
 Detail:
 - tier A, the twin, 12 azimuths; a material not declared bedded is exempt;
 - the control: a bedded synthetic set reads a coherence of 0.48 to 0.82 and an angle p95 of 0.7 to 5.1 degrees;
-- results: no set of the library is bedded (Rock030: coherence 0.07 to 0.49, random angles), so the bar is not testable on the library yet.
+- results:
+
+  | Set | Coherence | Angle | Verdict |
+  |---|---|---|---|
+  | Rock030 (the library's rock) | 0.07 to 0.49 | random | not bedded: the bar is not testable on the library |
 
 #### Scenario: A bedded set on a cliff
 - **WHEN** a material declared bedded is drawn on a 70-degree face at 12 azimuths
@@ -1522,14 +1539,19 @@ Status: planned
 Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); SPIKE-159; SPIKE-160 (E5-O5); the lead's IDs (2026-12-09)
 Detail:
 - the metric: `|P_A - P_B|` from the tiles of two faces and of two levels (13/14, 16/17); the f32 part is TEST-217's;
-- results: before the ground textures exactly 0 in the twin; M2 1.2 to 3.0 % of pairs over 2/255 at a cube edge against 0.8 to 2.5 % inside, after the edge cross-fade; E5-O5 passes on WARP and RTX (SPIKE-160).
+- results:
+
+  | Method | Twin | Pairs over 2/255 at a cube edge | Inside | Source |
+  |---|---|---|---|---|
+  | before the ground textures | 0 | - | - | SPIKE-159 |
+  | M2, after the edge cross-fade | - | 1.2 to 3.0 % | 0.8 to 2.5 % | SPIKE-160; E5-O5 passes on WARP and RTX |
 
 #### Scenario: A cube edge
 - **WHEN** a world point on a cube edge is read from the tiles of both faces
 - **THEN** the twin's two values agree within 1e-9 of its range
 
 ### Requirement: REND-087 The ground's mean luminance does not drift with distance
-The mean lit luminance of a ground patch per material SHALL drift by at most 2 % as the footprint grows from 2 mm to 100 m, at the lead's 1 km patch (40 cells of the 24 m octave).
+The mean lit luminance of a ground patch per material SHALL drift by at most 2 % as the footprint grows from 2 mm to 100 m, at a 1 km patch (40 cells of the 24 m octave).
 
 Verify: A, C
 Status: planned
@@ -1541,7 +1563,7 @@ Detail:
   | Set | Before the ground textures | M2 (SPIKE-160) | M2, normal maps' mean tilt removed (S-GroundTex-4 E3) | The decoded pack (REND-090) |
   |---|---|---|---|---|
   | rock | -6.6 % (the cracks) | +2.01 % | +1.94 % | passes every set (AO out of g) |
-  | grass, scree, soil, snow | +0.05 to +1.4 % | within 1 % | - | passes |
+  | grass, scree, soil | +0.7 to +1.4 % | within 1 % | - | passes |
 
 #### Scenario: Rock at 1 km
 - **WHEN** the rock's mean lit luminance is measured from a 2 mm to a 100 m footprint over the 1 km patch
@@ -1561,7 +1583,7 @@ Detail:
   |---|---|---|
   | (a) | 24 on the worst path; 48 in the cube-edge band (about 1e-6 of the surface) | SPIKE-160 |
   | (b) | 2.52 to 5.98 ms over the function-off frame at the 13 baseline poses (RTX, 1440p) | S-GroundTex-4 E3, 2026-12-10 |
-- D1 (owner, 2026-12-10) promoted M2 with (b) not met; the ground shading's whole cost is REND-044's (2.5 ms); S-GroundTex-5 E1 measured all ground shading at 1.88 to 2.31 ms at the 10 non-alpine poses.
+- D1 (owner, 2026-12-10) promoted M2 with (b) not met; the ground shading's whole cost is bounded by REND-044 (2.5 ms).
 
 #### Scenario: The worst path
 - **WHEN** the WGSL of the method is counted on its worst path outside the cube-edge band
