@@ -232,6 +232,49 @@ struct Node {
 @group(0) @binding(4) var<storage, read> river_layers: array<u32>;
 @group(0) @binding(5) var river_cov: texture_2d<f32>;
 @group(0) @binding(6) var river_samp: sampler;
+
+// The water pass's node records (REND-065), dense over the plan's nodes; written only in a frame with a water pass. The terrain pass reads a record only
+// for the surface material's lake term (REND-092), on a node whose material word carries the lake mark; the tint never reads them (REND-070).
+struct WaterNodeRec {
+    // x: the water level W, y: the liquid slot (as a float), z: the tile's sample spacing in metres.
+    a: vec3<f32>,
+    // The lake mask word (REND-065): the slot of the coverage atlas in the low 16 bits, the samples a side in the top 8; 0xffffffff: no mask, the node is drawn
+    // wherever W - h_morph > 0. A u32 of its own at byte 12 (a flag carried as float bits could meet a NaN-canonicalising backend).
+    mask: u32,
+    phases: vec4<f32>,
+};
+@group(0) @binding(2) var<storage, read> water_nodes: array<WaterNodeRec>;
+
+// The lake mask of a node at its position `aux` (0 to 1 over the tile): a slot of the coverage atlas the rivers use (REND-061 layout, the slots after the rivers'), 1 wet, 0 dry.
+fn lake_mask_at(word: u32, aux: vec2<f32>) -> f32 {
+    let slot = word & 0xffffu;
+    let size = max((word >> 24u) & 0xffu, 2u);
+    let dims = textureDimensions(river_cov);
+    let edge = f32(size - 1u);
+    let stride = size + 2u;
+    let cols = max(dims.x / stride, 1u);
+    let origin = vec2<f32>(f32((slot % cols) * stride + 1u), f32((slot / cols) * stride + 1u));
+    let uv = (origin + clamp(aux, vec2<f32>(0.0), vec2<f32>(1.0)) * edge + 0.5) / vec2<f32>(dims);
+    return textureSampleLevel(river_cov, river_samp, uv, 0.0).r;
+}
+
+// A node's lake cover at `aux` (REND-065): its lake mask's read (`mask_word`), 1 for a node without a mask (drawn wherever it is below its level).
+fn lake_cover(mask_word: u32, aux: vec2<f32>) -> f32 {
+    if (mask_word == 0xffffffffu) {
+        return 1.0;
+    }
+    return lake_mask_at(mask_word, aux);
+}
+
+// The water pass's draw predicate (REND-065): a node's water is drawn over ground `depth` = W - h below its level where its cover is wet, from one half.
+// The water pass discards by it (`water_drawn`), and the surface material's lake term (REND-092) reads the lake only where it holds, so the term changes no
+// pixel the water pass leaves dry. The CPU's `lake_liquid` is its twin.
+fn water_wet(depth: f32, cover: f32) -> bool {
+    return depth > 0.0 && cover >= 0.5;
+}
+fn water_drawn(mask_word: u32, depth: f32, aux: vec2<f32>) -> bool {
+    return water_wet(depth, lake_cover(mask_word, aux));
+}
 "#,
     r#"
 struct VsOut {
@@ -3229,10 +3272,13 @@ impl TerrainRenderer {
         ctx.queue.write_buffer(&set.globals, 0, &globals);
         // The lake masks (REND-065) take the coverage atlas's slots after the rivers' (REND-061 layout); a mask past the atlas gets no slot and its node draws without it (counted in the stats).
         let (mut lake_masks_dropped, mut lake_masks_uploaded) = (0u32, 0u32);
+        // The lake nodes whose record this frame writes take the lake mark in their material word (REND-092); none without a water pass.
+        let mut lake_marks: Vec<bool> = Vec::new();
         if let (Some(w), true) = (&plan.water, water_frame) {
             let base = plan.rivers.as_ref().map_or(0, |r| r.nodes.len() as u32);
             let (cols, _) = river_atlas_grid();
             let (words, dropped) = crate::water::lake_mask_words(base, &w.masks, self.cells, RIVER_SLOTS);
+            lake_marks = crate::water::lake_marks(w, plan.nodes.len());
             lake_masks_dropped = dropped;
             lake_masks_uploaded = w.masks.len() as u32 - dropped;
             for (m, &word) in w.masks.iter().zip(&words) {
@@ -3362,6 +3408,8 @@ impl TerrainRenderer {
                 let r = &self.tiles[&d.tile];
                 let local = r.slot.index % self.pool.block_slots;
                 let material_word = plan.surface_material.as_ref().and_then(|m| m.node_words.get(i).copied()).unwrap_or(0);
+                let material_word =
+                    planet_frame::surface_material::with_lake_mark(material_word, lake_marks.get(i).copied().unwrap_or(false));
                 let words = [local * slot_words, atlas_words[i], r.slot.index, material_word];
                 for (k, v) in words.iter().enumerate() {
                     bytes[i * REF_BYTES as usize + 4 * k..i * REF_BYTES as usize + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
@@ -3761,11 +3809,59 @@ mod one_shot_tests {
             atmo.contains("climate.x, climate.y, in.height - g.extra.x"),
             "the atmosphere path tints by the height above the sea's level"
         );
-        // The water module declares the record and the lake mask read itself (the water pass reads them; the terrain shader does not).
+        // The shared head declares the record and the lake mask read once (the water pass reads them, and the surface material's lake term, REND-092; never
+        // the tint).
         let water = crate::water::water_compact_source(32, false);
         assert_eq!(water.matches("var<storage, read> water_nodes").count(), 1);
         assert_eq!(water.matches("struct WaterNodeRec").count(), 1);
         assert_eq!(water.matches("fn lake_mask_at(").count(), 1);
+    }
+
+    // spec: REND-070, REND-092, TEST-194, TEST-233
+    #[test]
+    fn the_tint_reads_no_water_record_and_only_the_lake_term_reads_one_under_the_water_pass_predicate() {
+        // The body of the WGSL function `name` in `source` (to its closing brace at the line start).
+        fn body<'a>(source: &'a str, name: &str) -> &'a str {
+            let i = source.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no fn {name}"));
+            let j = source[i..].find("\n}\n").expect("the function's end") + i;
+            &source[i..j]
+        }
+        // The tint paths (both lightings) name neither the record, the mask nor the draw predicate.
+        for (path, src) in [("lit tail", SHADER_TAIL.to_string()), ("atmosphere", crate::atmosphere::terrain_atmosphere_source())] {
+            for name in ["water_nodes", "lake_mask_at", "lake_cover", "water_wet", "water_drawn", "material_lake"] {
+                assert!(!src.contains(name), "the {path} tint path reads `{name}`");
+            }
+        }
+        // In the terrain shader the record is read once, by the lake term, and the term is gated by the water pass's own predicate.
+        let terrain = crate::compact::compact_terrain_shader(32);
+        assert_eq!(terrain.matches("water_nodes[").count(), 1, "one read of the water records");
+        let lake = body(&terrain, "material_lake");
+        assert!(lake.contains("water_nodes[node_index]"));
+        assert!(
+            lake.contains("material_lake_depth(rec.a.x, height, lake_cover(rec.mask, aux))"),
+            "the lake term reads the water pass's cover"
+        );
+        assert!(body(&terrain, "material_lake_depth").contains("water_wet(d, cover)"), "the lake term uses the draw predicate");
+        assert!(body(&terrain, "water_drawn").contains("water_wet(depth, lake_cover(mask_word, aux))"));
+        for f in ["material_lake", "material_lake_depth"] {
+            assert!(!body(&terrain, f).contains(">= 0.5") && !body(&terrain, f).contains("lake_mask_at"), "no second threshold in {f}");
+        }
+        // The lake term feeds only the surface material's drivers.
+        assert_eq!(terrain.matches("material_lake(").count(), 3, "the definition and the two driver paths");
+        assert!(body(&terrain, "material_drivers").contains("material_lake(in.node_index, word, in.height, in.aux)"));
+        assert!(body(&terrain, "sm_drivers").contains("material_lake(in.node_index, word, in.height, in.aux)"));
+        // The water pass discards by the same predicate and has no threshold of its own.
+        let water = crate::water::water_compact_source(32, false);
+        let fs = body(&water, "fs_water");
+        assert!(fs.contains("!water_drawn(rec.mask, in.depth, in.aux)"));
+        assert!(!fs.contains("lake_mask_at"));
+        assert_eq!(water.matches("fn water_drawn(").count(), 1);
+        assert_eq!(water.matches("fn water_wet(").count(), 1);
+        // The constants are the frame's: the wet cover (the water pass's and the CPU's `lake_liquid`) and the lake mark.
+        let wet_cover = format!("cover >= {:?}", planet_frame::surface_material::LAKE_MASK_WET);
+        assert!(body(&terrain, "water_wet").contains(&wet_cover), "water_wet's threshold is not `{wet_cover}`");
+        let mark = format!("(word & {:#x}u)", planet_frame::surface_material::NODE_LAKE_BIT);
+        assert!(lake.contains(&mark), "material_lake does not test the lake mark as `{mark}`");
     }
 
     // spec: REND-057

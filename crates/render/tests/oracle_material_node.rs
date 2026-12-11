@@ -10,13 +10,13 @@
 //!   plus the offset's error (2 x 1e-3 cells on a plane) times the break-up's slope (0.65 x 1.5 / 1024 + 0.35 x 1.5 / 256 = 3.0e-3 a cell), plus the plane
 //!   weights' share of the f32 `up` (a rounding of about 3e-8 at a slope of up to about 6 near a cube corner: a few 1e-7 over the planes);
 //! - the liquid depth: bit-exact against the CPU's `liquid_depth` (REND-092: `max(max(W - h, 0), fill)` on a sea node, the fill on another); the rule word:
-//!   exact;
+//!   exact; the lake term (`material_lake_depth`, REND-092: `W - h` under the water pass's predicate): bit-exact against the CPU's `lake_liquid`;
 //! - the shade: the mean albedo and roughness within 1e-3 of the CPU weights' mean (nine materials, each weight within 1e-4, appearances at most 1); the
 //!   three largest weights within 1e-4; the dominant material the CPU's where its two largest weights differ by more than 2e-4.
 
 use planet_core::{PlanetFixed, TileId, Vec3};
 use planet_frame::look::file::LookParams;
-use planet_frame::surface_material::{build_part, liquid_depth, pack_table, SurfaceMaterialTable};
+use planet_frame::surface_material::{build_part, lake_liquid, liquid_depth, pack_table, SurfaceMaterialTable};
 use planet_frame::terrain::{TerrainDraw, TileState};
 use planet_frame::{Camera, TerrainPlan};
 use planet_generators::surface_material::{breakup, material_weights};
@@ -108,7 +108,10 @@ fn the_shader_reads_the_anchor_offset_break_up_liquid_and_rule_of_its_node_recor
             let height = (h0 + (next() * 2.0 - 1.0) * 30.0) as f32;
             // Half the fragments without a fill (dry ground or the sea alone), half with one of up to 40 m (a lake, or a lake bed under the sea).
             let fill = if k % 2 == 0 { 0.0 } else { (next() * 40.0) as f32 };
-            cases.push(MaterialNodeCase { l: l32, height, up: [u.x as f32, u.y as f32, u.z as f32], fill });
+            // The lake term's inputs (REND-092): a level within 5 m of the ground (on it every seventh case) and a cover about the wet threshold.
+            let lake_level = if k % 7 == 3 { height } else { height + ((next() * 2.0 - 1.0) * 5.0) as f32 };
+            let cover = [0.0f32, 0.25, 0.4999, 0.5, 0.5001, 0.75, 1.0][k % 7];
+            cases.push(MaterialNodeCase { l: l32, height, up: [u.x as f32, u.y as f32, u.z as f32], fill, lake: [lake_level, cover] });
             exact.push((o, u, reach));
         }
         let mut plan = planet_frame::viewer::lit_warm_plan(
@@ -150,6 +153,16 @@ fn the_shader_reads_the_anchor_offset_break_up_liquid_and_rule_of_its_node_recor
                 g.liquid
             );
             assert_eq!(g.rule, w & 0xff, "R {radius}, node {k}: the rule word");
+            // spec: REND-092, TEST-233 (the lake term's arithmetic under the water pass's predicate)
+            let want_lake = lake_liquid(c.lake[0], c.lake[1], c.height);
+            assert_eq!(
+                g.lake.to_bits(),
+                want_lake.to_bits(),
+                "R {radius}, node {k}: lake term {} against {want_lake} ({:?}, h {})",
+                g.lake,
+                c.lake,
+                c.height
+            );
         }
     }
     assert!(small_cells >= 100, "only {small_cells} anchor cells under 2^23 were drawn");

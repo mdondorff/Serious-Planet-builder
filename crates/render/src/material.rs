@@ -4,7 +4,8 @@
 //! compares the two.
 
 pub use planet_frame::surface_material::{
-    GPU_ENTRIES, GPU_LEVELS, GPU_MATERIALS, GPU_RESPONSES, GPU_RULES, MATERIAL_TABLE_BYTES, NODE_LEVEL_SHIFT, NODE_RULE_MASK,
+    GPU_ENTRIES, GPU_LEVELS, GPU_MATERIALS, GPU_RESPONSES, GPU_RULES, LAKE_MASK_WET, MATERIAL_TABLE_BYTES, NODE_LAKE_BIT, NODE_LEVEL_SHIFT,
+    NODE_RULE_MASK, NODE_SEA_BIT,
 };
 
 // The WGSL arrays below hold the frame's room: a change of one is a change of the other.
@@ -13,6 +14,10 @@ const _: () = assert!(
     "the WGSL table's arrays"
 );
 const _: () = assert!(NODE_RULE_MASK == 0xff && NODE_LEVEL_SHIFT == 8, "the WGSL node word's fields");
+const _: () = assert!(
+    NODE_SEA_BIT == 0x8000_0000 && NODE_LAKE_BIT == 0x4000_0000 && LAKE_MASK_WET == 0.5,
+    "the WGSL node word's marks and the wet mask"
+);
 
 // ---- SPIKE-161 (b): `sm_mean` generated from the body's packed table at pipeline creation (the entries unrolled, their words as constants).
 
@@ -301,12 +306,31 @@ fn material_liquid(word: u32, height: f32, fill: f32) -> f32 {
     return max(sea, fill);
 }
 
+// The lake term's arithmetic (REND-092, the CPU's `lake_liquid` bit for bit): `W - h` where the water pass's predicate holds (`water_wet`: below the level
+// and the cover wet), else 0.
+fn material_lake_depth(level: f32, height: f32, cover: f32) -> f32 {
+    let d = level - height;
+    return select(0.0, d, water_wet(d, cover));
+}
+
+// A node's lake term: on a node whose word carries the lake mark (30), `material_lake_depth` of its water record's level and its cover at `aux` (the water
+// pass's `lake_cover`), else 0. Fragment stages only: it reads the water records and the coverage atlas; an unmarked node reads neither.
+fn material_lake(node_index: u32, word: u32, height: f32, aux: vec2<f32>) -> f32 {
+    if ((word & 0x40000000u) == 0u) {
+        return 0.0;
+    }
+    let rec = water_nodes[node_index];
+    return material_lake_depth(rec.a.x, height, lake_cover(rec.mask, aux));
+}
+
 // The driver vector of a fragment (WDEF-021's channels, REND-080): the slope from the morph-blended normal (never the detail's), the height above the water
-// level, the liquid depth (the sea on a sea node, the fill depth everywhere: REND-092), the climate, the drivers, the channels and the break-up.
+// level, the liquid depth (the sea on a sea node, the lake under its wet mask on a lake node, the fill depth everywhere: REND-092), the climate, the
+// drivers, the channels and the break-up.
 fn material_drivers(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> array<f32, 11> {
     let n = normalize(tile_normal(in));
     let h = in.height - g.extra.x;
-    let liquid = material_liquid(tile_refs[in.node_index].w, in.height, chn.x);
+    let word = tile_refs[in.node_index].w;
+    let liquid = max(material_liquid(word, in.height, chn.x), material_lake(in.node_index, word, in.height, in.aux));
     return array<f32, 11>(dot(n, up), h, liquid, climate.x, climate.y, drv.x, drv.y, drv.z, chn.x, chn.y, material_breakup(in.node_index, in.local, up));
 }
 
@@ -556,7 +580,8 @@ fn sm_drivers(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: 
     // SPIKE-161 (a): the entry's own tile normal (REND-080's slope, never the detail's), not a second `tile_normal(in)`.
     let n = normalize(tn);
     let h = in.height - g.extra.x;
-    let liquid = material_liquid(tile_refs[in.node_index].w, in.height, chn.x);
+    let word = tile_refs[in.node_index].w;
+    let liquid = max(material_liquid(word, in.height, chn.x), material_lake(in.node_index, word, in.height, in.aux));
     return SmDrivers(
         vec4<f32>(dot(n, up), h, liquid, climate.x),
         vec4<f32>(climate.y, drv.x, drv.y, drv.z),
