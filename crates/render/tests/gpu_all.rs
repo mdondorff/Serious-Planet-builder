@@ -28,6 +28,8 @@ mod gpu_liquid;
 mod gpu_lit;
 #[path = "gpu_march.rs"]
 mod gpu_march;
+#[path = "gpu_material_lit.rs"]
+mod gpu_material_lit;
 #[path = "gpu_overdraw.rs"]
 mod gpu_overdraw;
 #[path = "gpu_overlay.rs"]
