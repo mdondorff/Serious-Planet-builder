@@ -9,13 +9,14 @@
 //! - the break-up at a fragment up to 20 m from its node's origin: within 8e-6 of the CPU's `breakup` at the exact direction: the 2e-6 of identical inputs
 //!   plus the offset's error (2 x 1e-3 cells on a plane) times the break-up's slope (0.65 x 1.5 / 1024 + 0.35 x 1.5 / 256 = 3.0e-3 a cell), plus the plane
 //!   weights' share of the f32 `up` (a rounding of about 3e-8 at a slope of up to about 6 near a cube corner: a few 1e-7 over the planes);
-//! - the liquid depth: bit-exact against `max(W - h, 0)` in f32 for a water node, 0 for another; the rule word: exact;
+//! - the liquid depth: bit-exact against the CPU's `liquid_depth` (REND-092: `max(max(W - h, 0), fill)` on a sea node, the fill on another); the rule word:
+//!   exact;
 //! - the shade: the mean albedo and roughness within 1e-3 of the CPU weights' mean (nine materials, each weight within 1e-4, appearances at most 1); the
 //!   three largest weights within 1e-4; the dominant material the CPU's where its two largest weights differ by more than 2e-4.
 
 use planet_core::{PlanetFixed, TileId, Vec3};
 use planet_frame::look::file::LookParams;
-use planet_frame::surface_material::{build_part, pack_table, SurfaceMaterialTable};
+use planet_frame::surface_material::{build_part, liquid_depth, pack_table, SurfaceMaterialTable};
 use planet_frame::terrain::{TerrainDraw, TileState};
 use planet_frame::{Camera, TerrainPlan};
 use planet_generators::surface_material::{breakup, material_weights};
@@ -59,7 +60,7 @@ fn node(k: u32, origin: Vec3) -> TerrainDraw {
     }
 }
 
-// spec: REND-080, TEST-226
+// spec: REND-080, REND-092, TEST-226, TEST-233
 #[test]
 fn the_shader_reads_the_anchor_offset_break_up_liquid_and_rule_of_its_node_record_and_word_like_the_cpu() {
     let ctx = ctx();
@@ -105,7 +106,9 @@ fn the_shader_reads_the_anchor_offset_break_up_liquid_and_rule_of_its_node_recor
             let p = o + l;
             let u = p.normalized();
             let height = (h0 + (next() * 2.0 - 1.0) * 30.0) as f32;
-            cases.push(MaterialNodeCase { l: l32, height, up: [u.x as f32, u.y as f32, u.z as f32] });
+            // Half the fragments without a fill (dry ground or the sea alone), half with one of up to 40 m (a lake, or a lake bed under the sea).
+            let fill = if k % 2 == 0 { 0.0 } else { (next() * 40.0) as f32 };
+            cases.push(MaterialNodeCase { l: l32, height, up: [u.x as f32, u.y as f32, u.z as f32], fill });
             exact.push((o, u, reach));
         }
         let mut plan = planet_frame::viewer::lit_warm_plan(
@@ -139,10 +142,7 @@ fn the_shader_reads_the_anchor_offset_break_up_liquid_and_rule_of_its_node_recor
                 assert!(e <= 8e-6, "R {radius}, node {k}: break-up {} against the CPU's {want} (|d| {e:e})", g.breakup);
             }
             let w = words[k];
-            let want_liquid = match levels[k] {
-                Some(level) => (level - c.height).max(0.0),
-                None => 0.0,
-            };
+            let want_liquid = liquid_depth(levels[k], c.height, c.fill);
             assert_eq!(
                 g.liquid.to_bits(),
                 want_liquid.to_bits(),

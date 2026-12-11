@@ -180,23 +180,25 @@ fn material_breakup(node_index: u32, l: vec3<f32>, up: vec3<f32>) -> f32 {
     return breakup_from_cells(up, c, material_offset(node_index, l));
 }
 
-// A node's material word (lane w of its tile reference): its rule word (bits 0 to 7), and over ground at `height` the liquid depth `max(W - h, 0)` with W the
-// level in the slot of bits 8 to 15 when the water bit (31) is set, else 0 (REND-080).
+// A node's material word (lane w of its tile reference): its rule word (bits 0 to 7); over ground at `height` with the fill depth `fill` the liquid depth
+// `max(sea, fill)`, `sea` = `max(W - h, 0)` with W the sea's level in the slot of bits 8 to 15 when the sea mark (31) is set, else 0 (REND-092; the CPU's
+// `liquid_depth`, bit for bit).
 fn material_rule(word: u32) -> u32 {
     return word & 0xffu;
 }
-fn material_liquid(word: u32, height: f32) -> f32 {
-    let wet = (word & 0x80000000u) != 0u;
+fn material_liquid(word: u32, height: f32, fill: f32) -> f32 {
+    let sea_node = (word & 0x80000000u) != 0u;
     let slot = (word >> 8u) & 0xffu;
-    return select(0.0, max(mtab.levels[slot >> 2u][slot & 3u] - height, 0.0), wet);
+    let sea = select(0.0, max(mtab.levels[slot >> 2u][slot & 3u] - height, 0.0), sea_node);
+    return max(sea, fill);
 }
 
 // The driver vector of a fragment (WDEF-021's channels, REND-080): the slope from the morph-blended normal (never the detail's), the height above the water
-// level, the liquid depth on a node the water plan marks, the climate, the drivers, the channels and the break-up.
+// level, the liquid depth (the sea on a sea node, the fill depth everywhere: REND-092), the climate, the drivers, the channels and the break-up.
 fn material_drivers(in: VsOut, up: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> array<f32, 11> {
     let n = normalize(tile_normal(in));
     let h = in.height - g.extra.x;
-    let liquid = material_liquid(tile_refs[in.node_index].w, in.height);
+    let liquid = material_liquid(tile_refs[in.node_index].w, in.height, chn.x);
     return array<f32, 11>(dot(n, up), h, liquid, climate.x, climate.y, drv.x, drv.y, drv.z, chn.x, chn.y, material_breakup(in.node_index, in.local, up));
 }
 

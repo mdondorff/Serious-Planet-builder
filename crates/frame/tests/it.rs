@@ -40,6 +40,8 @@ mod lake_cull;
 mod level_normal;
 #[path = "level_pop.rs"]
 mod level_pop;
+#[path = "liquid_depth.rs"]
+mod liquid_depth;
 #[path = "lod.rs"]
 mod lod;
 #[path = "lod_capping.rs"]

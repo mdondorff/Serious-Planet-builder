@@ -72,14 +72,8 @@ impl MaterialRules {
             };
             types.push(t);
         }
-        let mut levels = vec![None; plan.nodes.len()];
-        if let Some(w) = &plan.water {
-            for n in &w.nodes {
-                if let Some(l) = levels.get_mut(n.node as usize) {
-                    *l = Some(n.level_m);
-                }
-            }
-        }
+        // The sea's level on sea nodes only; a lake's liquid is the fragment's fill depth (REND-092).
+        let levels = planet_frame::surface_material::sea_levels(plan.water.as_ref(), plan.nodes.len());
         let (part, dropped) = build_part(&table, &look.appearance_for(&table), look.on, radius_m, &types, &levels)?;
         self.dropped = dropped;
         plan.surface_material = Some(part);

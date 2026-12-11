@@ -441,7 +441,15 @@ mod tests {
     #[test]
     fn the_node_record_holds_the_mask_word_as_a_u32_at_byte_12_and_the_sea_holds_none() {
         let mut p = empty_water_plan(&WaterLook::EARTH);
-        let node = |i: u32, mask: Option<u32>| WaterNode { node: i, level_m: 2.0, liquid: 0, phases: [0.0; 4], spacing_m: 1.0, mask };
+        let node = |i: u32, mask: Option<u32>| WaterNode {
+            node: i,
+            level_m: 2.0,
+            liquid: 0,
+            phases: [0.0; 4],
+            spacing_m: 1.0,
+            mask,
+            lake: mask.is_some(),
+        };
         p.nodes = vec![node(0, None), node(2, Some(0))];
         p.masks = vec![mask(17)];
         let bytes = node_records(&p, 3, &[7 | (17 << 24)]);

@@ -7,7 +7,7 @@ use planet_core::{PlanetFixed, TileId, Vec3};
 use planet_frame::look::file::{LookParams, SurfaceMaterialLook};
 use planet_frame::look::shading::ShadeView;
 use planet_frame::look::water::WAVES;
-use planet_frame::surface_material::{pack_table, rule_word, NODE_LEVEL_SHIFT, NODE_WATER_BIT};
+use planet_frame::surface_material::{pack_table, rule_word, NODE_WATER_BIT};
 use planet_frame::terrain::{TerrainDraw, TileState};
 use planet_frame::water::{empty_water_plan, WaterNode};
 use planet_frame::{Camera, TerrainPlan};
@@ -94,7 +94,7 @@ fn a_frame_carries_the_part_only_when_the_look_turns_it_on_or_the_view_is_one_of
     assert_eq!(debug.surface_material, None, "the debug path carries none");
 }
 
-// spec: REND-080, TEST-226
+// spec: REND-080, REND-092, TEST-226
 #[test]
 fn a_nodes_rule_is_the_region_last_in_application_order_at_its_origin_and_its_water_level_the_water_plans() {
     let table = SurfaceMaterialTable::earth();
@@ -106,14 +106,14 @@ fn a_nodes_rule_is_the_region_last_in_application_order_at_its_origin_and_its_wa
     let mut rules = MaterialRules::default();
     let mut p = plan(ShadeView::SurfaceWeights);
     let mut water = empty_water_plan(&LookParams::default().water);
-    let wn = |node, level_m| WaterNode { node, level_m, liquid: 0, phases: [0.0; WAVES], spacing_m: 1.0, mask: None };
-    water.nodes = vec![wn(1, 0.0), wn(2, 142.5)];
+    let wn = |node, level_m, lake| WaterNode { node, level_m, liquid: 0, phases: [0.0; WAVES], spacing_m: 1.0, mask: None, lake };
+    water.nodes = vec![wn(1, 0.0, false), wn(2, 142.5, true)];
     p.water = Some(water);
     rules.attach(&def, BodyId::PLANET, &SurfaceMaterialLook::default(), &mut p).unwrap();
     let words = p.surface_material.as_ref().unwrap().node_words.clone();
     assert_eq!(words[0], rule_word(&slots, Some(a)), "the label's rule, no water");
     assert_eq!(words[1], NODE_WATER_BIT, "outside every region; the sea in slot 0");
-    assert_eq!(words[2], rule_word(&slots, Some(a)) | NODE_WATER_BIT | (1 << NODE_LEVEL_SHIFT), "a lake at its own level's slot");
+    assert_eq!(words[2], rule_word(&slots, Some(a)), "a lake carries no level: its liquid is the fill depth (REND-092)");
     assert_eq!(rules.dropped, 0);
     // An edit that takes the label away gives a new definition: the clip's rule now, not the cached one.
     let edited = world(&[region(2, "stamps", b, 2.0)]);

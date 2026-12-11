@@ -87,8 +87,12 @@ pub struct WaterNode {
     /// The sample spacing of the node's tile (m, `LodParams::sample_spacing`): the shader multiplies it by `1 + morph` for the
     /// vertex's own spacing, which decides which waves the grid can hold.
     pub spacing_m: f32,
-    /// The node's lake mask (REND-065): an index into [`WaterPlan::masks`] for a lake node, `None` for a node drawn wherever `W - h_morph > 0` (the sea).
+    /// The node's lake mask (REND-065): an index into [`WaterPlan::masks`] for a lake node, `None` for a node drawn wherever `W - h_morph > 0` (the sea,
+    /// or a lake past the atlas's slots or without a lake source).
     pub mask: Option<u32>,
+    /// Whether the node's water is a lake (its body a lake's, `lake_of_body`); `false` the sea. The surface material reads the sea's level only on a
+    /// node that is not a lake (REND-092).
+    pub lake: bool,
 }
 
 /// Slots of the lake mask atlas a frame holds (REND-065): a lake node takes one; past it the plan counts the rest in [`WaterPlan::mask_dropped`] (drawn without the mask, never silent).
@@ -870,6 +874,7 @@ pub fn plan_water(req: &WaterRequest<'_>, cache: &mut WaterTileCache, terrain: &
             phases: tile_phases(&liquids[slot], [o.x, o.y, o.z], req.time_s),
             spacing_m: req.lod.sample_spacing(n.level) as f32,
             mask,
+            lake: lake_of_body(w.body).is_some(),
         });
     }
     Ok(WaterPlan { look: *req.look, time_s: req.time_s, view: req.view, liquids, nodes, masks, mask_dropped })
@@ -950,13 +955,14 @@ impl WaterPlan {
         }
         for n in &self.nodes {
             s += &format!(
-                "wnode {} level {} liquid {} phases {} spacing {}{}\n",
+                "wnode {} level {} liquid {} phases {} spacing {}{}{}\n",
                 n.node,
                 h32(n.level_m),
                 n.liquid,
                 n.phases.map(h32).join(" "),
                 h32(n.spacing_m),
-                n.mask.map(|m| format!(" mask {m}")).unwrap_or_default()
+                n.mask.map(|m| format!(" mask {m}")).unwrap_or_default(),
+                if n.lake { " lake" } else { "" }
             );
         }
         // The lake masks (REND-065): one line each, the codes as hex; a plan without lakes writes none (the text of every older plan is unchanged).
@@ -1016,6 +1022,10 @@ impl WaterPlan {
                 }
                 ["wnode", node, "level", level, "liquid", liquid, "phases", a, b, c, d, "spacing", sp, rest @ ..] => {
                     let p = plan.as_mut().ok_or("a wnode line before the water line")?;
+                    let (rest, lake) = match rest {
+                        [head @ .., "lake"] => (head, true),
+                        _ => (rest, false),
+                    };
                     let mask = match rest {
                         [] => None,
                         ["mask", m] => Some(m.parse().map_err(|e| format!("bad lake mask index '{m}': {e}"))?),
@@ -1028,6 +1038,7 @@ impl WaterPlan {
                         phases: [p32(a)?, p32(b)?, p32(c)?, p32(d)?],
                         spacing_m: p32(sp)?,
                         mask,
+                        lake,
                     });
                 }
                 ["wmask", size, hex] => {

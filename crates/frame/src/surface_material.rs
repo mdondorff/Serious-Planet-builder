@@ -19,8 +19,8 @@ pub const MATERIAL_TABLE_BYTES: usize =
     16 * (2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES + GPU_LEVELS / 4);
 /// The first vec4 of the levels in the packed table.
 const LEVELS_VEC4: usize = 2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES;
-/// Bit 31 of a node's material word: the water plan marks the node as carrying water (its liquid depth `max(W - h, 0)` is read, W the level in the slot of
-/// bits 8 to 15, REND-080); bits 0 to 7 the rule word.
+/// Bit 31 of a node's material word: the sea mark, a node the water plan draws as the sea (its liquid depth reads `max(W - h, 0)`, W the level in the slot
+/// of bits 8 to 15, REND-080 and REND-092; a lake node carries no level, its liquid is the fragment's fill depth); bits 0 to 7 the rule word.
 pub const NODE_WATER_BIT: u32 = 1 << 31;
 /// The bits of the rule word and the shift of the level slot in a node's material word.
 pub const NODE_RULE_MASK: u32 = 0xff;
@@ -205,7 +205,7 @@ pub fn rule_word(rule_slots: &[usize], surface_type: Option<usize>) -> u32 {
 }
 
 /// The frame's part (REND-080) from the body's table, the appearances in the table's order (LOOK-015), the on flag, the body's radius and per plan node the
-/// surface type of the region at its origin (`None` outside every region) and the water level W the water plan gives it (`None` for a node without water).
+/// surface type of the region at its origin (`None` outside every region) and the sea level W of a sea node ([`sea_levels`]; `None` for any other node).
 /// The distinct levels take the uniform's slots in the order of the nodes; a node past [`GPU_LEVELS`] distinct levels draws no liquid and is counted (the
 /// second value), never drawn with another node's level.
 pub fn build_part(
@@ -256,4 +256,38 @@ pub fn build_part(
         bytes[at..at + 4].copy_from_slice(&b.to_le_bytes());
     }
     Ok((SurfaceMaterialPart { radius_m, table: bytes, node_words, levels_dropped: dropped as u32 }, dropped))
+}
+
+/// The sea level per plan node for [`build_part`] (REND-092): a water node that is not a lake (the sea) gives its level, a lake node and a node without
+/// water give `None` (a lake's liquid is the fragment's fill depth). `nodes` the plan's node count; `water` the plan's water part.
+pub fn sea_levels(water: Option<&crate::water::WaterPlan>, nodes: usize) -> Vec<Option<f32>> {
+    let mut levels = vec![None; nodes];
+    for n in water.map(|w| w.nodes.as_slice()).unwrap_or_default() {
+        if let (Some(l), false) = (levels.get_mut(n.node as usize), n.lake) {
+            *l = Some(n.level_m);
+        }
+    }
+    levels
+}
+
+/// A fragment's liquid depth (REND-092), the authority the shader matches bit for bit: `max(sea, fill)` with `sea` = `max(W_sea - h, 0)` on a sea node
+/// (`sea_level` its level, `None` on any other node) and `fill` the fragment's fill depth (0 where the tile has no bake). f32, as the shader computes it.
+pub fn liquid_depth(sea_level: Option<f32>, height: f32, fill: f32) -> f32 {
+    let sea = match sea_level {
+        Some(w) => (w - height).max(0.0),
+        None => 0.0,
+    };
+    sea.max(fill)
+}
+
+/// [`liquid_depth`] of node `node` of `part` read as the shader reads it: the sea mark (bit 31) and the level slot of the node's word, the level from the
+/// table's slots.
+pub fn node_liquid(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f32) -> f32 {
+    let word = part.node_words[node];
+    let sea = (word & NODE_WATER_BIT != 0).then(|| {
+        let slot = ((word >> NODE_LEVEL_SHIFT) & 0xff) as usize;
+        let at = 16 * LEVELS_VEC4 + 4 * slot;
+        f32::from_le_bytes(part.table[at..at + 4].try_into().expect("four bytes"))
+    });
+    liquid_depth(sea, height, fill)
 }
