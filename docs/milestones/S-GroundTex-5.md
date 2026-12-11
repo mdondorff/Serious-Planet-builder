@@ -25,4 +25,6 @@ Sprint views: E1's material views; lit goldens only at D2
 | S1 | #1982 (front to back; its lavapipe difference cleared first) and the 2.5 ms change merge on their own | S-GroundTex-4 | no, because separate PRs; E1's timing builds on #1982's order once merged | open |
 ## Changes
 - 2026-12-10 | Status | draft -> active | owner
+- 2026-12-11 | E5 Gate | alpine accepted over 2.5 ms until the per-tile flag (next sprint); tap2, biplanar dropped | owner
+- 2026-12-11 | E3 Done when | AO out of the normal's length (REND-087) | owner
 ## Close
