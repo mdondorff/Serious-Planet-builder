@@ -33,7 +33,7 @@ Detail:
 
   | Output | Bound |
   |---|---|
-  | albedo | `abs(acc) x sum_i w_i (2/255) / m_i + 1e-3 x ratio + abs(acc) x sum_i abs(dw_i) (l_i / m_i + 1)` |
+  | albedo | `abs(acc) x sum_i w_i (2/255) / m_i + abs(acc) x sum_i abs(dw_i) (l_i / m_i + 1)` |
   | roughness | the albedo's form with E5-O5's 2/255 over the set's mean roughness |
   | diffuse factor | `sum_i w_i 2e-2 sqrt(3)` plus the weights' term |
   | shading normal, per component | `2 x sum_i w_i 2e-2 sqrt(3) / abs(blend)` (normalising at most doubles an error over the blend's length) |
