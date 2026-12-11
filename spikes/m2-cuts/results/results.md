@@ -69,6 +69,23 @@ Constraints: the twin (`ground_reqs`) for REND-081 to 087, level 11, BC7 off; th
 - The gate (E1 + E4 + E5 at most 2.5 ms at every pose) misses at alpine: alpine-30m 3.48 ms with E1, 2.58 ms with `one`, before E4's up to 0.4 ms; alpine-300m-midday 2.40 ms + E4. The other 11 poses: e1 1.87-2.30 ms. The miss goes to the owner as a decision (lead, 2026-12-11).
 - M2 against L11 (E3's gate row): E1's port 1.87-3.48 ms of all ground shading over the compiled-out frame; L11 (S-GroundTex-4 E3) M2 alone 2.52-5.98 ms over the function-off frame: no slower, on different bases.
 
+## E3's REND-087 on the decoded 1K pack, and its attribution (2026-12-11; the twin, 30 deg, 30,000 points; `raw/pack1024-*`, `raw/attr-*`)
+- The twin reads a BUILD-092 pack (`PLANET_SPIKE_E5_PACK`): BC7 albedo, BC5 normal (stereographic) x g, BC5 roughness; every level decoded with bcdec_rs as the GPU reads it.
+- Attribution switches on the PNG twin: the mip-0 unit clamp (`PLANET_SPIKE_E5_CLAMP=1`), AO folded into the vector at mip 0 (`PLANET_SPIKE_E5_AO=1`), the pack's per-level g = AO_mip x L (`=2`); pack variants from `pack-assets` with `PACK_AO_MODE=none|fold` (spike branch `spike/pack-ao`, not product).
+
+| 1 km, % | PNG twin (L11) | + clamp | + AO at mip 0 | + clamp + pack's g | pack (product) | pack, AO out of g | pack, AO folded |
+|---|---|---|---|---|---|---|---|
+| Rock030 | 1.94 | 1.87 | 2.41 | 2.61 | 2.76 | 1.78 | 2.07 |
+| Gravel026 | 0.63 | 0.62 | 1.81 | 5.30 | 5.33 | 1.05 | 1.83 |
+| Grass004 | 1.01 | 1.01 | 1.85 | 2.84 | 1.98 | -0.70 | 1.38 |
+| Ground037 | 0.63 | 0.63 | 1.03 | 1.00 | 1.02 | 0.76 | 1.01 |
+| Snow006 | 0.03 | 0.03 | 0.13 | 0.21 | -0.41 | -0.43 | -0.40 |
+| rock + grass, shader rule | -0.45 | -0.47 | -0.50 | +1.04 | -0.98 | -0.97 | -1.11 |
+
+- The cause: the pack's g = AO_mip x L (each level's mean AO times its normals' length). The mip-0 clamp is neutral; BC compression adds +0.15 (rock) and +0.03 (scree) points.
+- Fails REND-087 (at most 2 %): the product pack (rock, scree) and AO folded (rock +2.07). AO out of g (g = L) passes every set at 1 km and at 64 m (rock +1.92 %).
+- Proposed (REND-090, for the lead and the owner): g = L, AO kept out of the normal's length; the look change (no AO near) needs the owner's look.
+
 ## Reading
 - All three cuts keep D2's bars on the twin; `biplanar` slightly improves REND-081.
 - On the RTX only `one` pays; tap2 and biplanar show no measurable gain.
