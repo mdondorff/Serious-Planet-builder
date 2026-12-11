@@ -55,7 +55,7 @@ pub(crate) fn dump(label: &str, source: &str) {
 mod tests {
     use super::*;
 
-    // spec: BUILD-093
+    // the spike copy of change/shader-stats (its requirement lives there)
     #[test]
     fn dump_writes_each_source_once_and_indexes_it() {
         let dir = std::env::temp_dir().join(format!("planet-shaderdump-{}", std::process::id()));
