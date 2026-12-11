@@ -371,7 +371,21 @@ pub fn process(src: &SetSrc, size: usize) -> Res<SetLevels> {
         }
     }
     // roughness, AO and height in one level: r, ao, height
-    let rah: Vec<[f32; 4]> = reduce(src.rough.iter().zip(&src.ao).zip(&src.disp).map(|((r, a), d)| [r[0], a[0], d[0], 0.0]).collect());
+    let mut rah: Vec<[f32; 4]> = reduce(src.rough.iter().zip(&src.ao).zip(&src.disp).map(|((r, a), d)| [r[0], a[0], d[0], 0.0]).collect());
+    // spike (E3's REND-087 attribution, not product): PACK_AO_MODE=none keeps AO out of g (g = L); fold multiplies each mip-0 vector by its AO before
+    // the chain, so g = |box mean of AO x n| and the direction is the AO-weighted mean's
+    match std::env::var("PACK_AO_MODE").as_deref() {
+        Ok("none") => rah.iter_mut().for_each(|q| q[1] = 1.0),
+        Ok("fold") => {
+            for (v, q) in nrm.iter_mut().zip(rah.iter_mut()) {
+                v[0] *= q[1];
+                v[1] *= q[1];
+                v[2] *= q[1];
+                q[1] = 1.0;
+            }
+        }
+        _ => {}
+    }
     let mean_roughness = rah.iter().map(|p| f64::from(p[0])).sum::<f64>() / rah.len() as f64;
     let mean_g =
         nrm.iter().zip(&rah).map(|(v, q)| f64::from(q[1] * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().min(1.0))).sum::<f64>()
