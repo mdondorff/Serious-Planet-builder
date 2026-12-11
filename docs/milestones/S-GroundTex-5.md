@@ -22,11 +22,13 @@ Stage versions: the material function's version (E1, E2); the texture set format
 Sprint views: E1's material views; lit goldens only at D2
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
-| S1 | #1982 (front to back; its lavapipe difference cleared first) and the 2.5 ms change merge on their own | S-GroundTex-4 | no, because separate PRs; E1's timing builds on #1982's order once merged | open |
-| S2 | The F9 chessboard: the fixture base reads temperature and precipitation from one coarse node (FixtureLattice::at); bilinear with the sea-level rule (GEN-223), explorer | owner's F9 look, 2026-12-11 | no, because the fixture world only; production stores read bilinearly | open |
+| S1 | #1982 (front to back; its lavapipe difference cleared first) and the 2.5 ms change merge on their own | S-GroundTex-4 | no, because separate PRs; E1's timing builds on #1982's order once merged | done (PRs 1989, 1986) |
+| S2 | The F9 chessboard: the fixture base reads temperature and precipitation from one coarse node (FixtureLattice::at); bilinear with the sea-level rule (GEN-223), explorer | owner's F9 look, 2026-12-11 | no, because the fixture world only; production stores read bilinearly | done (PR 2003) |
+| S3 | I1/I2 lake grass: E2 dropped the lake nodes' level and the fill channel does not hold the lake stage's lakes; take the lake's level where the per-pixel lake mask is wet, explorer | owner's flight, 2026-12-11 | no, because E2 is done and the fix restores the lake bed on the off-by-default path; D2's lit goldens come after it | open |
 ## Changes
 - 2026-12-10 | Status | draft -> active | owner
 - 2026-12-11 | E5 Gate | alpine accepted over 2.5 ms until the per-tile flag (next sprint); tap2, biplanar dropped | owner
 - 2026-12-11 | E3 Done when | AO out of the normal's length (REND-087) | owner
 - 2026-12-11 | E4 Lane | explorer after E2 -> crusader (E1 done; explorer keeps F9) | lead
+- 2026-12-11 | E4 Done when | + km-scale break-up octaves (GEN-222), moisture responses in grass and soil | owner
 ## Close
