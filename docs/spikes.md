@@ -12,3 +12,4 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
 
 Every exploration gets a `SPIKE-NN` entry.
+| SPIKE-163 | S-GroundTex-5 E4: look layers (height blend of the two sets, meso-normal, 10-64 m macro) on E1's port | open (crusader, 2026-12-11; park 2 lane-days) | `spikes/look-layers/results/results.md` (branch `spike/look-layers`) |

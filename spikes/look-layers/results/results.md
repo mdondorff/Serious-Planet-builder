@@ -1,5 +1,5 @@
 # S-GroundTex-5 E4: look layers (spike/look-layers)
-Spike: ID asked from the lead (2026-12-11). Lane: crusader (from explorer, the lead's order 2026-12-11). Park: 2 lane-days, then the record.
+Spike: SPIKE-163 (the lead, 2026-12-11). Lane: crusader (from explorer, the lead's order 2026-12-11). Park: 2 lane-days, then the record.
 Question: do a height blend of the two sets, a per-material meso-normal and a 10-64 m macro layer pass E4's gate on E1's port?
 Gate (sprint file): at most 0.4 ms; REND-081 to 086 no worse; REND-083 (c) at most 1 m on the ramp; look: descents and the 13 stills.
 Inputs: per-set brightness spread (mean_g 0.51 to 0.93, up to 1.8x unauthored; spikes); flat rock +8.8 % at 1 km (spikes, `e5-drift`).
@@ -36,4 +36,4 @@ Weights 0 and 1 untouched, the sum kept (`ground_reqs e4-blend`, 100,000 cases; 
 ## Open
 - REND-081, 082, 084, 085, 086 on the twin with the layers (the height blend reads no new projection; the noise is world-anchored on the face plane, cross-faded at cube edges as the sets).
 - The RTX cost (E1 against E1 + E4 at the 13 poses) and the look (descents and the 13 stills): a window asked.
-- mean_g: dividing each set's albedo by its mean_g is a look variant for the owner.
+- mean_g (the lead, 2026-12-11: answered at the look): the variant `e4g` divides each set's diffuse factor by its mean_g (`PLANET_SPIKE_E4_MEANG=1`; spike: mean_g in set_aux.w above the bedded flag); default off.

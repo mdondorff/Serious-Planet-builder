@@ -969,6 +969,13 @@ const E4_HB_D: f32 = 0.0;
 const E4_HB_K: f32 = 0.5;
 const E4_MESO: f32 = 0.0;
 const E4_MACRO: f32 = 0.0;
+// 1: each set's diffuse factor divided by its mean_g (the pack's mean normal length at mip 0; the owner's look question, default off)
+const E4_MEANG: f32 = 0.0;
+
+// A set's mean_g (spike: set_aux.w's bits above the bedded flag, w = bedded + 2 round(1000 mean_g)).
+fn e4_mean_g(k: u32) -> f32 {
+    return max(f32(u32(mtab.set_aux[k].w) >> 1u) / 1000.0, 0.05);
+}
 // the layers (bit per set index) that take the meso-normal: soil and snow of the pack's order (spike: Snow006 2, Ground037 4)
 const E4_MESO_SETS: u32 = 20u;
 
@@ -1072,13 +1079,13 @@ fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>,
         ratio = ratio + b.wa * dot(sa.alb, lw) / mtab.set_aux[b.first].x;
         rr = rr + b.wa * sa.rough / max(mtab.set_aux[b.first].y, 0.02);
         nb = nb + b.wa * sa.n;
-        diffuse = diffuse + b.wa * length(sa.n);
+        diffuse = diffuse + b.wa * length(sa.n) / mix(1.0, e4_mean_g(b.first), E4_MEANG);
     }
     if (b.wb > 0.0) {
         ratio = ratio + b.wb * dot(sb.alb, lw) / mtab.set_aux[b.second].x;
         rr = rr + b.wb * sb.rough / max(mtab.set_aux[b.second].y, 0.02);
         nb = nb + b.wb * sb.n;
-        diffuse = diffuse + b.wb * length(sb.n);
+        diffuse = diffuse + b.wb * length(sb.n) / mix(1.0, e4_mean_g(b.second), E4_MEANG);
     }
     // E4: the meso-normal and the macro layer, from both faces' frames inside the edge band (as the sets), so no cube-edge seam
     var macro_m = 1.0;

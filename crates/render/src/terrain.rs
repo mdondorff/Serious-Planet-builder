@@ -135,6 +135,7 @@ fn m2_foot(local: vec3<f32>) -> f32 {
         ("PLANET_SPIKE_E4_HB_K", "E4_HB_K"),
         ("PLANET_SPIKE_E4_MESO", "E4_MESO"),
         ("PLANET_SPIKE_E4_MACRO", "E4_MACRO"),
+        ("PLANET_SPIKE_E4_MEANG", "E4_MEANG"),
     ] {
         if let Some(v) = std::env::var(key).ok().and_then(|v| v.parse::<f32>().ok()) {
             let from = format!("const {name}: f32 = ");
@@ -183,6 +184,12 @@ pub fn ground_sets_table(
         .collect();
     let mut table = part.table.clone();
     put_sets(&mut table, &slots, &consts)?;
+    // Spike only (S-GroundTex-5 E4): each set's mean_g in set_aux.w's bits above the bedded flag, w = bedded + 2 round(1000 mean_g)
+    for (k, s) in sets.iter().enumerate() {
+        let at = 16 * (planet_frame::surface_material::SET_AUX_VEC4 + k) + 12;
+        let w = f32::from(u8::from(s.bedded)) + 2.0 * (1000.0 * s.mean_g).round() as f32;
+        table[at..at + 4].copy_from_slice(&w.to_le_bytes());
+    }
     table[20..24].copy_from_slice(&size.to_le_bytes());
     Ok(table)
 }
