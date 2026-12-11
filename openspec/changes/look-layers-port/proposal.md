@@ -14,3 +14,8 @@ S-GroundTex-5 E4 (SPIKE-163, `spike/look-layers`, crusader): three look layers o
 - Not carried: the flat rock and scree drift at slope 0 (+8.45 / +4.90 %): a finding for the owner (zero-mean layers cannot offset a near-range brightening).
 
 Expected golden changes: none with the function off (the default); the material views and the lit ground with the function on move by design (declared per golden once the IDs and the test list exist; the owner's /bless at O5).
+
+## Additions (the lead, 2026-12-11, 15:10)
+- GEN-222 (modified, `BREAKUP_VERSION` 2): two km octaves centred about their mean (2,048 m and 512 m); the range becomes [-0.4, 1.4] with mean 1/2; CPU canonical and WGSL together.
+- WDEF-021 (modified, the Earth preset): grass gains `moisture` [0.2, 0.45, inf, inf] k 0.05 (a new schema version).
+- REND-093's macro layer reads the break-up's km part and its meso-normal the gradient of the 8 m octave; the separate value noise is gone.

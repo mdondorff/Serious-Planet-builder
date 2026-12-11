@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: REND-093 The ground's look layers blend the sets by height and add a meso-normal and a zero-mean macro layer
-On the ground sets of REND-091, with LOOK-017's keys, the lit ground SHALL: blend the top two sets by height, `b_i = w_i max(a_i - max(a) + d, 0)` with `a_i = w_i + k (h_i - mean_i + 0.5)`, renormalised to the sum of the two weights (weights 0 and 1 untouched, the sum kept, continuous in the weights; `h` E3's height through M2's planes, taps and fades, `mean_i` the set's mean height from the pack); tilt the shading normal by the tangential gradient of face-plane value noise at 4 m and 1.3 m, weighted by each material's meso strength; and multiply the albedo by `1 + a (0.7 n48 + 0.3 n16)`, each octave faded by the pixel's footprint, so the layer's mean is 0 at every range. With every key at 0 the frame SHALL be REND-091's.
+On the ground sets of REND-091, with LOOK-017's keys, the lit ground SHALL: blend the top two sets by height, `b_i = w_i max(a_i - max(a) + d, 0)` with `a_i = w_i + k (h_i - mean_i + 0.5)`, renormalised to the sum of the two weights (weights 0 and 1 untouched, the sum kept, continuous in the weights; `h` E3's height through M2's planes, taps and fades, `mean_i` the set's mean height from the pack); tilt the shading normal by the gradient of GEN-222's 8 m octave read as a 4 m height, faded by the footprint over 0.06 to 0.25 of 8 m and weighted by each material's meso strength; and multiply the albedo by `1 + a km / 0.4`, `km` GEN-222's km part (zero mean), so the layer keeps the mean. Both come from the material function's one break-up evaluation. With every key at 0 the frame SHALL be REND-091's.
 
 Verify: A, B, C
 Status: planned
@@ -9,7 +9,7 @@ Source: Lead 2026-12-11 (S-GroundTex-5 E4, the IDs), SPIKE-163 (`spike/look-laye
 Detail:
 - why: the sets' edge on a slope band was a straight blend over 61 to 96 m (REND-083 (c), local form); the height blend puts it at 0.10 m median, 0.95 m at most (d 0.05, k 1) on SPIKE-163's ramp;
 - centred heights (`h - mean + 0.5`): uncentred, the blend's S-curve near and the flattened heights far gave rock + grass +20.69 % drift; centred with k 0.5, +1.46 % at most (SPIKE-163);
-- the noise is world-anchored on the face plane and cross-faded at cube edges as the sets are; it reads no texture;
+- the layers read GEN-222's break-up (world cells, continuous over the sphere, CON-11) from the function's one evaluation: no separate noise and no texture read;
 - not carried: the flat rock and scree drift at slope 0 (+8.45 / +4.90 %), a finding for the owner: zero-mean layers cannot offset a near-range brightening.
 
 #### Scenario: Keys at zero

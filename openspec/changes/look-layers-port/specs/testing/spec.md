@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: TEST-234 The look layers are tested against CPU twins, at the gate's bars and for their cost
-REND-093 SHALL be tested: at tier A, LOOK-017's keys (defaults, ranges, migration) and their packing into the uniform; at tier B, against CPU twins from compute entries, the height blend (the formula exactly: weights 0 and 1, the sum, continuity), the face-plane noise and its gradient, and the composite's bounds as in TEST-232; at tier C, the keys at 0 drawing REND-091's frame byte for byte; and at the gate: REND-081, 082, 084, 085 and 086 no worse than REND-091's, REND-083 (c) in its local form at most 1 m on the ramp, REND-087 at most 2 % per set at 30 degrees, and the lit ground's cost at most 0.4 ms above REND-091's on the RTX.
+REND-093 SHALL be tested: at tier A, LOOK-017's keys (defaults, ranges, migration) and their packing into the uniform; at tier B, against CPU twins from compute entries, the height blend (the formula exactly: weights 0 and 1, the sum, continuity), GEN-222's km octaves (within TEST-226's 2e-6) and the 8 m octave's gradient against the CPU's derivative, and the composite's bounds as in TEST-232; at tier C, the keys at 0 drawing REND-091's frame byte for byte; and at the gate: REND-081, 082, 084, 085 and 086 no worse than REND-091's, REND-083 (c) in its local form at most 1 m on the ramp, REND-087 at most 2 % per set at 30 degrees, and the lit ground's cost at most 0.4 ms above REND-091's on the RTX.
 
 Verify: A, B, C, D
 Status: planned
