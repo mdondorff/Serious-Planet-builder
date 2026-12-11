@@ -4,6 +4,8 @@ mod coarse_horizon_world;
 mod coupled_remake;
 #[path = "edit_keys.rs"]
 mod edit_keys;
+#[path = "ground_pack_option.rs"]
+mod ground_pack_option;
 #[path = "horizon_world.rs"]
 mod horizon_world;
 #[path = "lake_flood_edit.rs"]

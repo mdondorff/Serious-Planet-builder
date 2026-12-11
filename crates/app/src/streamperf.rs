@@ -561,11 +561,12 @@ fn run_case(
     smoke_frames: usize,
     gen: planet_streaming::GenWorkers,
     lit: Option<crate::litperf::LitSetup>,
+    ground: Option<&planet_render::groundpack::GroundPack>,
     out: &mut dyn Write,
 ) -> Result<CaseRun, String> {
     let first = req(script.prelude.unwrap_or(script.cameras[0]));
     let rig_started = Instant::now();
-    let mut rig = Rig::new(ctx, world, &first, gen)?;
+    let mut rig = Rig::new(ctx, world, &first, gen, ground)?;
     // `enable_lit` is not part of `warm_up`: the lit and atmosphere passes (and the water pass) are enabled and used once per ring set
     // here, before any frame, so no measured frame pays for them (REND-017).
     if let Some(setup) = &lit {
@@ -844,6 +845,8 @@ fn stamp(smoke: bool) -> String {
 /// tracked for the teleport), writes `<scene>.json` (compared with the last valid log of the same scene and source), the per-frame
 /// columns in `<scene>.frames.txt`, and fails the run, after writing both, if any frame drew a blank tile.
 pub fn perf_streaming(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
+    // The ground texture pack of `--ground-pack` (REND-091), loaded once for the lit scenes' renderers.
+    let gpack = crate::ground_pack(o)?;
     use planet_perf::compare;
     let smoke = o.perf_smoke;
     let smoke_frames = if o.given.contains("--frames") { o.frames } else { SMOKE_FRAMES };
@@ -987,8 +990,20 @@ pub fn perf_streaming(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Res
         crate::stall::phase_mark_owned(format!("{} script built", scene.name()));
         let case_started = Instant::now();
         let lit_setup = if o.lit { Some(crate::litperf::LitSetup::new(o, &scene_world, &lod)?) } else { None };
-        let run =
-            run_case(ctx, &scene_world, &script, &req_of, smoke, o.calibrate, o.reserve, smoke_frames, o.gen_workers(), lit_setup, out)?;
+        let run = run_case(
+            ctx,
+            &scene_world,
+            &script,
+            &req_of,
+            smoke,
+            o.calibrate,
+            o.reserve,
+            smoke_frames,
+            o.gen_workers(),
+            lit_setup,
+            gpack.as_ref(),
+            out,
+        )?;
         writeln!(
             out,
             "{}: case ran in {:.1} s (teardown {:.2} s){}",
@@ -1334,7 +1349,8 @@ pub fn lit_stream_stills(o: &Options, ctx: &GpuContext, size: (u32, u32), frames
         seed,
     };
     let (held, turned) = (req_of(camera), req_of(yawed(camera, turn_deg)));
-    let mut rig = Rig::new(ctx, &world, &held, o.gen_workers())?;
+    let gpack = crate::ground_pack(o)?;
+    let mut rig = Rig::new(ctx, &world, &held, o.gen_workers(), gpack.as_ref())?;
     rig.renderer
         .warm_up_lit(ctx, &setup.warm_plan(held.camera, held.size, held.lod.cells)?)
         .map_err(|e| format!("warming the lit path: {e}"))?;

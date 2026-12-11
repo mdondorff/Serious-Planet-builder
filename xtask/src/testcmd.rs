@@ -755,7 +755,7 @@ fn perf_lit_args(scene: &str, args: &[String]) -> Result<Vec<String>, String> {
         match a.as_str() {
             "--smoke" => smoke = true,
             "--machine-ready" | "--loaded" | "--allow-memory-bake" => tail.push(a.clone()),
-            "--store" | "--global-res" | "--out" | "--frames" | "--flight-frames" | "--views" | "--prefill-levels" | "--look" | "--world" => {
+            "--store" | "--global-res" | "--out" | "--frames" | "--flight-frames" | "--views" | "--prefill-levels" | "--look" | "--ground-pack" | "--world" => {
                 let value = it.next().ok_or_else(|| format!("{a} needs a value"))?;
                 tail.push(a.clone());
                 tail.push(value.clone());
@@ -840,7 +840,7 @@ fn capture_args(args: &[String]) -> Result<(Vec<String>, String), String> {
             "--smoke" => smoke = true,
             "--allow-memory-bake" => tail.push(a.clone()),
             "--out-dir" => out_dir = it.next().ok_or("--out-dir needs a directory")?.clone(),
-            "--store" | "--global-res" | "--size" | "--flight-frames" | "--poses" | "--views" | "--look" | "--world" | "--prefill-levels" => {
+            "--store" | "--global-res" | "--size" | "--flight-frames" | "--poses" | "--views" | "--look" | "--ground-pack" | "--world" | "--prefill-levels" => {
                 let value = it.next().ok_or_else(|| format!("{a} needs a value"))?;
                 tail.push(a.clone());
                 tail.push(value.clone());
@@ -1049,7 +1049,7 @@ fn perf_stream_args(args: &[String]) -> Result<Vec<String>, String> {
         match a.as_str() {
             "--smoke" => smoke = true,
             "--machine-ready" | "--loaded" | "--reserve" | "--allow-memory-bake" | "--lit" | "--no-horizon-jobs" | "--only-steady" => tail.push(a.clone()),
-            "--store" | "--global-res" | "--out" | "--upload" | "--prefill-levels" | "--gen-workers" | "--horizon-threads" | "--repeats" | "--gen-ahead" | "--gen-reserve" | "--gen-priority" | "--settle-ms" | "--share-bound" | "--steady-window-s" | "--altitudes-m" | "--places" | "--poses" | "--out-dir" | "--regions" | "--rivers" | "--channels" | "--views" | "--size" | "--seed" | "--look" => {
+            "--store" | "--global-res" | "--out" | "--upload" | "--prefill-levels" | "--gen-workers" | "--horizon-threads" | "--repeats" | "--gen-ahead" | "--gen-reserve" | "--gen-priority" | "--settle-ms" | "--share-bound" | "--steady-window-s" | "--altitudes-m" | "--places" | "--poses" | "--out-dir" | "--regions" | "--rivers" | "--channels" | "--views" | "--size" | "--seed" | "--look" | "--ground-pack" => {
                 let value = it.next().ok_or_else(|| format!("{a} needs a value"))?;
                 tail.push(a.clone());
                 tail.push(value.clone());
@@ -1403,7 +1403,7 @@ mod tests {
         assert!(!STREAM_SCENES.contains(&COST_SCENE), "`perf stream all` does not run it");
     }
 
-    // spec: REND-077, TEST-218, REND-080
+    // spec: REND-077, TEST-218, REND-080, REND-091
     #[test]
     fn the_ground_baseline_scene_runs_by_name_with_the_regions_and_the_poses_and_is_not_part_of_all() {
         let a = perf_stream_args(&s(&[
@@ -1420,6 +1420,8 @@ mod tests {
             "on",
             "--look",
             "target/on.look.toml",
+            "--ground-pack",
+            "packs/ground-1024",
         ]))
         .unwrap();
         let at = a.iter().position(|x| x == "--scene").unwrap();
@@ -1432,6 +1434,8 @@ mod tests {
             ("--rivers", "off"),
             ("--channels", "on"),
             ("--look", "target/on.look.toml"),
+            // REND-091: the ground pack reaches the scene (ground-pack-source)
+            ("--ground-pack", "packs/ground-1024"),
         ] {
             assert!(a.windows(2).any(|w| w[0] == k && w[1] == v), "{k} {v} reaches the scene: {a:?}");
         }
@@ -2014,6 +2018,8 @@ mod tests {
             "a_still_runs_the_clipmap_shadow_by_default_and_not_with_the_flag",
             "the_gate_passes_on_a_small_world_without_the_chunk_stage_which_is_the_default",
             "the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either",
+            // TEST-232's tier-C bench with the CI pack (the lead, 2026-12-11)
+            "the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture",
         ] {
             let at = position(&|o| o.filter.contains(&format!("test({name})")), name);
             assert!(at < gpu, "{name}: its limit comes after the gpu_ override and would never apply");
@@ -2033,6 +2039,8 @@ mod tests {
             "the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back",
             // The draw-flag loop test of `gpu_skeleton`: five relief runs, cut off at 300 s beside two of the above (planner, 2026-11-03).
             "the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either",
+            // TEST-232's tier-C bench with the CI pack: eight bench stills, cut off at 300 s under a full tier C (the lead, 2026-12-11).
+            "the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture",
         ] {
             assert!(defaults[warp].filter.contains(&format!("test({member})")), "{member} is not in warp-heavy");
         }

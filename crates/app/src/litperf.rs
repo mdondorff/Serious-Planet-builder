@@ -306,6 +306,8 @@ pub(crate) struct Rig<'a> {
     pub(crate) frames: usize,
     pub(crate) cells: u32,
     pub(crate) radius_m: f64,
+    /// The ground texture pack of `--ground-pack` (REND-091), bound by [`new_renderer`]; none binds the 1 x 1 arrays.
+    pub(crate) ground: Option<&'a planet_render::groundpack::GroundPack>,
 }
 
 fn frame_of(t: &planet_render::FrameTiming) -> LitFrame {
@@ -329,7 +331,7 @@ pub(crate) fn request(rig: &Rig<'_>, camera: Camera) -> TerrainRequest {
 
 /// A renderer for the run, with the pools of the tier and the lit path warmed before the first measured frame.
 pub(crate) fn new_renderer(rig: &Rig<'_>, setup: &LitSetup, camera: Camera) -> Result<TerrainRenderer, String> {
-    let mut r = TerrainRenderer::with_frames_in_flight(rig.ctx, rig.size, rig.cells, 1);
+    let mut r = TerrainRenderer::with_frames_in_flight_and_ground(rig.ctx, rig.size, rig.cells, 1, rig.ground);
     r.warm_up(rig.ctx);
     r.warm_up_lit(rig.ctx, &setup.warm_plan(camera, rig.size, rig.cells)?).map_err(|e| format!("warming the lit path: {e}"))?;
     Ok(r)
@@ -685,6 +687,8 @@ fn print_view(res: &ViewResult, gpu: &planet_perf::clock::GpuValidity, smoke: bo
 /// `test-render --perf --scene lit`: the lit path's GPU time by pass over the viewer's views and the coastal flights at
 /// 1440p, on the reference GPU after the readiness gate; `--perf-smoke` proves the path on any adapter and is never a measurement.
 pub fn perf_lit(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
+    // The ground texture pack of `--ground-pack` (REND-091), loaded once for the run's renderers.
+    let gpack = crate::ground_pack(o)?;
     use planet_perf::compare;
     let smoke = o.perf_smoke;
     crate::streamperf::check_options(o)?;
@@ -755,6 +759,7 @@ pub fn perf_lit(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<()
         return Err("--views names no view".into());
     }
     let rig = Rig {
+        ground: gpack.as_ref(),
         ctx,
         world: &world,
         field: field.as_ref(),
@@ -1042,6 +1047,8 @@ pub fn is_capture_scene(name: &str) -> bool {
 /// It takes no timestamp, no clock reading and no gate, prints no budget and writes no perf log: it is a separate tool beside the
 /// harness and must not run during a perf window. `cargo xtask capture flights` runs it and encodes the videos when `ffmpeg` exists.
 pub fn capture_flights(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
+    // The ground texture pack of `--ground-pack` (REND-091), loaded once for the run's renderers.
+    let gpack = crate::ground_pack(o)?;
     let dir = o.out_dir.clone().ok_or("capture-flights needs --out-dir")?;
     let from_store = o.store.is_some();
     let world = crate::streamperf::open_world(o, false)?.bounding_water();
@@ -1071,6 +1078,7 @@ pub fn capture_flights(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Re
         views.retain(|v| v.kind == ViewKind::Static || names.iter().any(|n| n == v.name));
     }
     let rig = Rig {
+        ground: gpack.as_ref(),
         ctx,
         world: &world,
         field: field.as_ref(),
@@ -1150,6 +1158,8 @@ pub fn capture_flights(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Re
 /// before each frame, so the river is drawn at full sample count; a frame whose plan dropped a river node FAILS the run. Never a measurement, no gate, no log. The rivers are straight between the
 /// graph points of H1 (about 816 m apart at the regional grid): the report says so, as the pictures show it. The scene is for the owner's look review; whether to add shape below that resolution is the architect's call.
 pub fn capture_river_frames(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
+    // The ground texture pack of `--ground-pack` (REND-091), loaded once for the run's renderers.
+    let gpack = crate::ground_pack(o)?;
     let dir = o.out_dir.clone().ok_or("river-frames needs --out-dir")?;
     crate::riverperf::check_options(o)?;
     let world = crate::riverperf::open_world(out)?.bounding_water();
@@ -1169,6 +1179,7 @@ pub fn capture_river_frames(o: &Options, ctx: &GpuContext, out: &mut dyn Write) 
         }
     }
     let rig = Rig {
+        ground: gpack.as_ref(),
         ctx,
         world: &world,
         field: field.as_ref(),
@@ -1253,6 +1264,8 @@ pub struct LitStillRun {
 /// after the exposure has adapted to its target (the state is read back; it is not hidden). The cases are the plain view, the sun ahead (the glint
 /// report) and the terrain debug overlay on the tiles (each with a sun above the horizon: the look's own sun is below it at this coast); the world is the in-memory bake of the options.
 pub fn lit_still_frames(o: &Options, ctx: &GpuContext, size: (u32, u32), frames: usize) -> Result<Vec<LitStillRun>, String> {
+    // The ground texture pack of `--ground-pack` (REND-091), loaded once for the run's renderers.
+    let gpack = crate::ground_pack(o)?;
     let world = crate::streamperf::open_world(o, false)?.bounding_water();
     if !world.has_water() {
         return Err("the lit stills need the water: this world has no ocean channel".into());
@@ -1266,6 +1279,7 @@ pub fn lit_still_frames(o: &Options, ctx: &GpuContext, size: (u32, u32), frames:
     let views = lit_views(radius_m, aspect, field.as_ref(), setup.level_m, &is_sea, 1)?;
     let camera = views.iter().find(|v| v.name == "coast-2km").ok_or("no coast-2km view")?.cameras[0];
     let rig = Rig {
+        ground: gpack.as_ref(),
         ctx,
         world: &world,
         field: field.as_ref(),

@@ -251,6 +251,8 @@ pub fn set_held(held: &mut Held, code: KeyCode, down: bool) -> bool {
 /// What the run needs besides the window.
 struct Config {
     size: (u32, u32),
+    /// The ground texture pack of `--ground-pack` (REND-091), loaded once before the device opens.
+    ground: Option<planet_render::groundpack::GroundPack>,
     lod: LodParams,
     seed: u64,
     smoke: bool,
@@ -646,9 +648,10 @@ impl App<'_> {
         }
         let first = self.request(self.cameras[0], TerrainView::ALL[cfg.initial_view], false);
         // The 384 floor tiles load here, before frame 0 (STRM-001): the title shows how many are in.
-        let mut rig = Rig::new_with_progress(&ctx, self.world, &first, cfg.gen, Some(cfg.resident_cap), &mut |done, total| {
-            window.set_title(&planet_frame::viewer::roots_title(done, total));
-        })?;
+        let mut rig =
+            Rig::new_with_progress(&ctx, self.world, &first, cfg.gen, Some(cfg.resident_cap), cfg.ground.as_ref(), &mut |done, total| {
+                window.set_title(&planet_frame::viewer::roots_title(done, total));
+            })?;
         crate::stall::phase_mark("floor tiles");
         // `enable_lit` is not part of `warm_up`: the lit and atmosphere passes are enabled and used once per ring set here, before the
         // first measured frame, whether the window starts lit or on the debug path (REND-017, VIEW-007).
@@ -2569,6 +2572,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         policy,
         gen: o.gen_workers(),
         resident_cap: o.resident_cap.unwrap_or(crate::pipelined::VIEWER_RESIDENT_CAP),
+        ground: crate::ground_pack(o)?,
         open_commit: o.commit.as_ref().map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone()).to_string_lossy().into_owned()),
         open_site: o.site.map(|(la, lo)| format!("{la},{lo}")),
         initial_view,

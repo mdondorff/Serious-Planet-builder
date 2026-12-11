@@ -690,6 +690,8 @@ fn run_stills(
     mut layer1: Option<&mut Vec<Layer1Row>>,
     mut baseline: Option<&mut Vec<crate::baselinestats::PoseTimes>>,
 ) -> Result<(), String> {
+    // The ground texture pack of `--ground-pack` (REND-091), loaded once for the run's renderers.
+    let gpack = crate::ground_pack(o)?;
     let dir = o.out_dir.clone().ok_or("capture-stills needs --out-dir")?;
     let file = o.poses.clone().ok_or("capture-stills needs --poses FILE")?;
     let text = std::fs::read_to_string(&file).map_err(|e| format!("--poses {}: {e}", file.display()))?;
@@ -797,6 +799,7 @@ fn run_stills(
         // A still draws one view: the atlas builds every slot of the pose on its first frame (STRM-090).
         setup.atlas_builds_per_frame = Some(usize::MAX);
         let rig = Rig {
+            ground: gpack.as_ref(),
             ctx,
             world: &world,
             field: field.as_ref(),
