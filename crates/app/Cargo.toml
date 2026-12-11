@@ -45,6 +45,8 @@ egui-winit.workspace = true
 [dev-dependencies]
 planet-testkit.workspace = true
 png.workspace = true
+# the ground_reqs twin reads a BUILD-092 pack decoded (S-GroundTex-5 E3's REND-087 check, spike only)
+bcdec_rs = "0.2.1"
 planet-generators = { workspace = true, features = ["stress"] }
 # The flight differential draws the same plans with the test-only reference renderer (REND-031).
 planet-render = { workspace = true, features = ["reference-renderer"] }

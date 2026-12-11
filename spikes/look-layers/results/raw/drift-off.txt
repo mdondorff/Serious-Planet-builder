@@ -1,0 +1,13 @@
+## E4 REND-087 with the layers: hb 0 meso 0 macro 0; patch 1000 m
+case,slope_deg,max_rel_drift_pct,at_foot_m
+Rock030,0,8.50,0.002
+Rock030,30,1.72,0.002
+Grass004,0,-0.71,0.030
+Grass004,30,-0.69,0.030
+Gravel026,0,4.95,0.002
+Gravel026,30,1.20,0.002
+Ground037,0,0.94,0.002
+Ground037,30,0.83,0.002
+Snow006,0,-0.45,0.059
+Snow006,30,-0.45,0.059
+rock+grass with break-up,42.3,-0.90,0.030

@@ -1,0 +1,4 @@
+## E4 REND-083 (c) with the height blend d 0.05 k 1, meso 0, macro 0
+band of the mean weight: x 104.1 to 187.8 m; sampled x 84.1 to 200.0 m at 0.05 m, 64 rows 1.5 m apart, footprint 0.05 m
+(c) old form (rows' mean luminance 10-90 %): 47.0 m; local form (one transition's width): median 0.10 m, p90 0.30 m, max 0.95 m over 1623 transitions
+partial blend share of the sampled ground: 3.3 %; rock islands under 1 m along rows: 541 (1.01 per row and 10 m of band)

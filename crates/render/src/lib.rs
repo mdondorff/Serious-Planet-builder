@@ -14,6 +14,8 @@ pub mod gpu_timing;
 pub mod graph;
 pub mod ground_probe;
 pub mod groundpack;
+// Spike only (S-GroundTex-5 E4 on spike/look-layers): the E5 twin's library of the ground_reqs example.
+pub mod e5lib;
 pub mod lit;
 pub mod march;
 pub mod material;
