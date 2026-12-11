@@ -25,6 +25,7 @@ O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 
 - K5 and K7 rib follow-ups (S-Erosion-9 E4 record: K5's 814 m family, a receiver-free K7 incision) and any kind-21 channel-range change ground-textures O1-O4 finds.
 
 ## Tracked
+- **Local tier C: lit-stream flicker settle under parallel load** (lead, 2026-12-11): `gpu_lit_stream_flicker` hit its 300 s settle wall-clock in three local prepushes under parallel tier C (2026-12-11); passes alone in 82-161 s; a known class in `xtask/known-tier-c.txt`. CI still runs it; reopen if CI fails it.
 - **E2 bound at 11-12, 12-13** (quarantined, CON-31): +3.6, +1.1 points over the bar against the direction-matched inside of a tile; the same-level tile-edge excess (+9.6, +7.2 at 11, 12) is raster at grazing incidence: only the horizon band where a coarsest tile is 2-5 rows tall, data continuous (S1, 2026-12-09); low priority.
 - **Region bake's BUDG requirement** (ADR 0136 point 6): bytes a cell, tile ceiling and the refusal of a set over the allowance; before the next region-size decision and any planet bake.
 - **E1's residual streaming lag** (owner, 2026-12-05): ready-to-stable +14 s at the owner's pose against +5 s before #1822; addressed before O8's 20-minute flight (S-Erosion-8 E5, target <= +7.5 s).
