@@ -14,11 +14,7 @@ S-GroundTex-4 closed 2026-12-10 (`docs/archive/S-GroundTex-4/`; E1, E2, M2 promo
 
 | Exit | Step | Lane |
 |---|---|---|
-| E1 | port the function and M2 against E3's bind group | crusader |
-| E2 | per-pixel liquid from the fragment's reads | explorer |
-| E3 | the bind-group layout first, then `pack-assets` and the CI pack | spikes |
-| E4 | look layers on `spike/*` after E2 | explorer |
-| E5 | M2 cuts on `spike/*` after E3 | spikes |
+| E4 | look layers on spike/look-layers (SPIKE-163), then D1 | crusader |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
