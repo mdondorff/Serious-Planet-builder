@@ -16,3 +16,8 @@
 - No golden moves: without the option nothing is bound, as today without the variable.
 
 Expected golden changes: none.
+
+## The owner's direction after D2 (not built here; owner, 2026-12-11, via the lead)
+- Once D2 switches the material on, the default pack is discovered under `SeriousPlanetData/library/packs/`.
+- `--ground-pack DIR` overrides the discovered one.
+- With no pack found, the run falls back gracefully: REND-091 off, today's ground detail, a one-line notice.
