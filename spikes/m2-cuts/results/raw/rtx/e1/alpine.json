@@ -1,0 +1,58 @@
+{
+  "scene": "ground-baseline",
+  "adapter": "NVIDIA GeForce RTX 3080 Ti Laptop GPU",
+  "texture_compression_bc": true,
+  "owner_override": [],
+  "size": [2560, 1440],
+  "frames_per_round": 41,
+  "rounds": 3,
+  "flag_spread": 0.1,
+  "flag_floor_ms": 0.05,
+  "poses": [
+    {"pose": "alpine-300m-midday", "times": {
+      "terrain": {"median_ms": 4.1984, "p95_ms": 4.4083, "spread": 0.0278, "spread_ms": 0.1167, "flag": false, "frames": 123},
+      "terrain_no_material": {"median_ms": 1.8012, "p95_ms": 1.8442, "spread": 0.0051, "spread_ms": 0.0092, "flag": false, "frames": 123},
+      "material_map": {"median_ms": 2.3972, "p95_ms": 2.5641, "spread": 0.0525, "spread_ms": 0.1260, "flag": false, "frames": 123},
+      "layer1": {"median_ms": 3.3089, "p95_ms": 3.7099, "spread": 0.0917, "spread_ms": 0.3033, "flag": false, "frames": 123},
+      "water": {"median_ms": 0.0143, "p95_ms": 0.0154, "spread": 0.1429, "spread_ms": 0.0020, "flag": false, "frames": 123},
+      "sky_view": {"median_ms": 0.0340, "p95_ms": 0.0360, "spread": 0.0282, "spread_ms": 0.0010, "flag": false, "frames": 123},
+      "aerial_perspective": {"median_ms": 0.0634, "p95_ms": 0.0675, "spread": 0.0283, "spread_ms": 0.0018, "flag": false, "frames": 123},
+      "sky_composite": {"median_ms": 0.1679, "p95_ms": 0.1731, "spread": 0.1280, "spread_ms": 0.0215, "flag": false, "frames": 123},
+      "exposure_histogram": {"median_ms": 0.0613, "p95_ms": 0.0644, "spread": 0.0695, "spread_ms": 0.0043, "flag": false, "frames": 123},
+      "exposure_adapt": {"median_ms": 0.0144, "p95_ms": 0.0154, "spread": 0.0533, "spread_ms": 0.0008, "flag": false, "frames": 123},
+      "tonemap": {"median_ms": 0.0553, "p95_ms": 0.0553, "spread": 0.2222, "spread_ms": 0.0123, "flag": false, "frames": 123},
+      "scene_copy": {"median_ms": 3.5953, "p95_ms": 3.9987, "spread": 0.0929, "spread_ms": 0.3338, "flag": false, "frames": 123},
+      "span": {"median_ms": 8.2411, "p95_ms": 8.8004, "spread": 0.0552, "spread_ms": 0.4552, "flag": false, "frames": 123}
+    }},
+    {"pose": "alpine-300m-sunset", "times": {
+      "terrain": {"median_ms": 3.9137, "p95_ms": 4.6602, "spread": 0.1685, "spread_ms": 0.6595, "flag": true, "frames": 123},
+      "terrain_no_material": {"median_ms": 1.7869, "p95_ms": 1.9149, "spread": 0.0057, "spread_ms": 0.0102, "flag": false, "frames": 123},
+      "material_map": {"median_ms": 2.1268, "p95_ms": 2.7453, "spread": 0.3149, "spread_ms": 0.6697, "flag": true, "frames": 123},
+      "layer1": {"median_ms": 4.7825, "p95_ms": 5.7882, "spread": 0.1875, "spread_ms": 0.8967, "flag": true, "frames": 123},
+      "water": {"median_ms": 0.0133, "p95_ms": 0.0143, "spread": 0.0769, "spread_ms": 0.0010, "flag": false, "frames": 123},
+      "sky_view": {"median_ms": 0.0349, "p95_ms": 0.0399, "spread": 0.1218, "spread_ms": 0.0043, "flag": false, "frames": 123},
+      "aerial_perspective": {"median_ms": 0.0622, "p95_ms": 0.0749, "spread": 0.1943, "spread_ms": 0.0121, "flag": false, "frames": 123},
+      "sky_composite": {"median_ms": 0.1577, "p95_ms": 0.1710, "spread": 0.1039, "spread_ms": 0.0164, "flag": false, "frames": 123},
+      "exposure_histogram": {"median_ms": 0.0577, "p95_ms": 0.0640, "spread": 0.1160, "spread_ms": 0.0067, "flag": false, "frames": 123},
+      "exposure_adapt": {"median_ms": 0.0137, "p95_ms": 0.0160, "spread": 0.1678, "spread_ms": 0.0023, "flag": false, "frames": 123},
+      "tonemap": {"median_ms": 0.0471, "p95_ms": 0.0563, "spread": 0.1957, "spread_ms": 0.0092, "flag": false, "frames": 123},
+      "scene_copy": {"median_ms": 6.0969, "p95_ms": 8.1674, "spread": 0.2052, "spread_ms": 1.2513, "flag": true, "frames": 123},
+      "span": {"median_ms": 10.8663, "p95_ms": 12.8185, "spread": 0.0775, "spread_ms": 0.8426, "flag": false, "frames": 123}
+    }},
+    {"pose": "alpine-30m-midday", "times": {
+      "terrain": {"median_ms": 5.7078, "p95_ms": 6.0047, "spread": 0.0274, "spread_ms": 0.1567, "flag": false, "frames": 123},
+      "terrain_no_material": {"median_ms": 2.2262, "p95_ms": 2.3071, "spread": 0.0276, "spread_ms": 0.0614, "flag": false, "frames": 123},
+      "material_map": {"median_ms": 3.4816, "p95_ms": 3.6977, "spread": 0.0626, "spread_ms": 0.2181, "flag": false, "frames": 123},
+      "layer1": {"median_ms": 4.9572, "p95_ms": 5.2534, "spread": 0.0200, "spread_ms": 0.0990, "flag": false, "frames": 123},
+      "water": {"median_ms": 0.0123, "p95_ms": 0.0133, "spread": 0.0833, "spread_ms": 0.0010, "flag": false, "frames": 123},
+      "sky_view": {"median_ms": 0.0347, "p95_ms": 0.0365, "spread": 0.0323, "spread_ms": 0.0011, "flag": false, "frames": 123},
+      "aerial_perspective": {"median_ms": 0.0642, "p95_ms": 0.0682, "spread": 0.0259, "spread_ms": 0.0017, "flag": false, "frames": 123},
+      "sky_composite": {"median_ms": 0.1628, "p95_ms": 0.1690, "spread": 0.0189, "spread_ms": 0.0031, "flag": false, "frames": 123},
+      "exposure_histogram": {"median_ms": 0.0636, "p95_ms": 0.0666, "spread": 0.0171, "spread_ms": 0.0011, "flag": false, "frames": 123},
+      "exposure_adapt": {"median_ms": 0.0150, "p95_ms": 0.0158, "spread": 0.0171, "spread_ms": 0.0003, "flag": false, "frames": 123},
+      "tonemap": {"median_ms": 0.0584, "p95_ms": 0.0584, "spread": 0.0175, "spread_ms": 0.0010, "flag": false, "frames": 123},
+      "scene_copy": {"median_ms": 5.2490, "p95_ms": 5.5439, "spread": 0.0224, "spread_ms": 0.1178, "flag": false, "frames": 123},
+      "span": {"median_ms": 11.4154, "p95_ms": 11.9676, "spread": 0.0258, "spread_ms": 0.2948, "flag": false, "frames": 123}
+    }}
+  ]
+}

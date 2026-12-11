@@ -1,0 +1,16 @@
+ground shading (material_map) median ms; * spread flagged
+pose                                   e1            tap2        biplanar             one   tap2+biplanar
+alpine-300m-midday                  2.40            2.60            2.57            2.19            2.58 
+alpine-300m-sunset                  2.13*           2.71            2.70            2.35            2.74 
+alpine-30m-midday                   3.48            3.12            3.16            2.58            3.36 
+hills-300m-midday                   2.08            2.00            2.16            1.87            2.15 
+hills-300m-sunset                   2.04            2.04            2.14            1.89            2.19 
+hills-30m-midday                    1.99*           2.05*           1.97            1.78            2.09 
+piedmont-300m-midday                1.94            1.95            1.92            1.80            2.06 
+piedmont-300m-sunset                1.87*           1.91            1.98            1.78*           2.04 
+piedmont-30m-midday                 2.30*           2.09*           2.35*           1.96*           2.33*
+coast-300m-midday                   2.00            2.01            2.07            1.78*           2.02 
+coast-300m-sunset                   1.92*           2.04            2.14            1.86            1.99*
+coast-30m-midday                    2.03            1.88            1.94*           1.68            1.89*
+coast-300m-west                     2.01            1.95*           2.17*           1.77            1.99 
+over 2.5 ms (all 13 poses): e1 1 of 13, tap2 3 of 13, biplanar 3 of 13, one 1 of 13, tap2+biplanar 3 of 13

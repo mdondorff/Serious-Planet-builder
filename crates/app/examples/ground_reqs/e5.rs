@@ -260,7 +260,51 @@ pub fn load_set(dir: &Path, name: &str, period_m: f64, bedded: bool) -> Result<S
     if planet_render::e5lib::tilt_on() {
         planet_render::e5lib::remove_mean_tilt(&mut nr);
     }
+    // S-GroundTex-5 E3's REND-087 attribution (spike): the pack's mip-0 unit clamp (PLANET_SPIKE_E5_CLAMP=1, numerics review F2) and its AO folded
+    // into the normal's length (PLANET_SPIKE_E5_AO=1, g = AO x L; here AO x n at mip 0, then box mips)
+    if std::env::var("PLANET_SPIKE_E5_CLAMP").as_deref() == Ok("1") {
+        for t in nr.iter_mut() {
+            let l = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
+            if l > 1.0 {
+                t[0] /= l;
+                t[1] /= l;
+                t[2] /= l;
+            }
+        }
+    }
+    let ao_mode = std::env::var("PLANET_SPIKE_E5_AO").unwrap_or_default();
+    let ao_levels = if ao_mode == "2" {
+        // the pack's formula (BUILD-092): AO box-mipped on its own, each level's vector the unit of the box-mipped normals times |n| x AO (g = AO x L)
+        let (wa, ha, ao) = decode_png(&read("AmbientOcclusion")?)?;
+        if (wa, ha) != (w, h) {
+            return Err(format!("{name}: AO is {wa}x{ha}"));
+        }
+        Some(mips(w, ao.iter().map(|a| [a[0], 0.0, 0.0, 0.0]).collect()))
+    } else {
+        None
+    };
+    if ao_mode == "1" {
+        let (wa, ha, ao) = decode_png(&read("AmbientOcclusion")?)?;
+        if (wa, ha) != (w, h) {
+            return Err(format!("{name}: AO is {wa}x{ha}"));
+        }
+        for (t, a) in nr.iter_mut().zip(&ao) {
+            t[0] *= a[0];
+            t[1] *= a[0];
+            t[2] *= a[0];
+        }
+    }
     let mut nrm = mips(w, nr);
+    if let Some(ao) = &ao_levels {
+        for (lv, al) in nrm.levels.iter_mut().zip(&ao.levels) {
+            for (t, a) in lv.iter_mut().zip(al) {
+                // |n| x AO along n: the box-mipped vector keeps its direction and length L, times the level's AO
+                t[0] *= a[0];
+                t[1] *= a[0];
+                t[2] *= a[0];
+            }
+        }
+    }
     let mut albedo = albedo;
     if planet_render::e5lib::bc7_on() {
         // E3 level 7: every level as the GPU holds it, through BC7 and back (sRGB8 albedo, (n + 1) / 2 normals, 8-bit roughness)
@@ -280,7 +324,93 @@ pub fn load_set(dir: &Path, name: &str, period_m: f64, bedded: bool) -> Result<S
     })
 }
 
-/// The five sets of the methods (rock, scree, snow, grass, soil), loaded once.
+/// S-GroundTex-5 E3's REND-087 check: one set of a BUILD-092 pack (REND-090), every level decoded as the GPU reads it: the albedo from BC7 sRGB to
+/// linear, the tangent normal the stereographic direction times g (AO x L), the roughness from `rough_ao`'s r. The pack's own processing (flatten,
+/// T0, mip 0 at most unit length) is in its texels, so none is applied here.
+pub fn load_pack_set(dir: &Path, name: &str) -> Result<Set, String> {
+    let toml = std::fs::read_to_string(dir.join("pack.toml")).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let top = |k: &str| -> usize {
+        toml.lines().find_map(|l| l.strip_prefix(&format!("{k} = ")).and_then(|v| v.trim().parse().ok())).expect("a pack.toml key")
+    };
+    let (size, levels) = (top("size"), top("levels"));
+    // the sets in layer order: each `[[set]]` block's keys
+    let sets: Vec<Vec<(String, String)>> = toml
+        .split("[[set]]")
+        .skip(1)
+        .map(|b| {
+            b.split("[[file]]")
+                .next()
+                .unwrap_or("")
+                .lines()
+                .filter_map(|l| l.split_once(" = "))
+                .map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()))
+                .collect()
+        })
+        .collect();
+    let layer =
+        sets.iter().position(|s| s.iter().any(|(k, v)| k == "name" && v == name)).ok_or_else(|| format!("{name}: not in the pack"))?;
+    let get = |k: &str| sets[layer].iter().find(|(a, _)| a == k).map(|(_, v)| v.clone()).unwrap_or_default();
+    let period_m = get("period_u").parse::<f64>().map_err(|_| "period_u")? / 32.0;
+    let bedded = get("bedded") == "true";
+    let level_bytes = |l: usize| {
+        let nb = (size >> l).max(1).div_ceil(4);
+        nb * nb * 16
+    };
+    let per_layer: usize = (0..levels).map(level_bytes).sum();
+    let file = |f: &str| std::fs::read(dir.join(f)).map_err(|e| format!("{f}: {e}"));
+    let (ah, nm, ra) = (file("albedo_height.bc")?, file("normal.bc")?, file("rough_ao.bc")?);
+    // one level of a block file, decoded to `s` x `s` texels of `ch` bytes
+    let decode = |data: &[u8], l: usize, bc7: bool| -> Vec<u8> {
+        let s = (size >> l).max(1);
+        let m = s.max(4);
+        let nb = m / 4;
+        let ch = if bc7 { 4 } else { 2 };
+        let start = 32 + layer * per_layer + (0..l).map(level_bytes).sum::<usize>();
+        let mut full = vec![0u8; m * m * ch];
+        for by in 0..nb {
+            for bx in 0..nb {
+                let blk = &data[start + (by * nb + bx) * 16..start + (by * nb + bx + 1) * 16];
+                let dst = &mut full[(by * 4 * m + bx * 4) * ch..];
+                if bc7 {
+                    bcdec_rs::bc7(blk, dst, m * ch);
+                } else {
+                    bcdec_rs::bc5(blk, dst, m * ch, false);
+                }
+            }
+        }
+        (0..s).flat_map(|y| full[y * m * ch..(y * m + s) * ch].to_vec()).collect()
+    };
+    let (mut alb_levels, mut nr_levels) = (Vec::new(), Vec::new());
+    for l in 0..levels {
+        let (a, n, r) = (decode(&ah, l, true), decode(&nm, l, false), decode(&ra, l, false));
+        let s = (size >> l).max(1);
+        let mut al = Vec::with_capacity(s * s);
+        let mut nl = Vec::with_capacity(s * s);
+        for t in 0..s * s {
+            let c = |v: u8| f32::from(v) / 255.0;
+            al.push([srgb_to_linear(c(a[4 * t])), srgb_to_linear(c(a[4 * t + 1])), srgb_to_linear(c(a[4 * t + 2])), 1.0]);
+            let (u, v) = (c(n[2 * t]) * 2.0 - 1.0, c(n[2 * t + 1]) * 2.0 - 1.0);
+            let q = u * u + v * v;
+            let g = c(r[2 * t + 1]);
+            nl.push([2.0 * u / (1.0 + q) * g, 2.0 * v / (1.0 + q) * g, (1.0 - q) / (1.0 + q) * g, c(r[2 * t])]);
+        }
+        alb_levels.push(al);
+        nr_levels.push(nl);
+    }
+    let topa = alb_levels.last().unwrap()[0];
+    Ok(Set {
+        name: name.to_string(),
+        period_m,
+        bedded,
+        albedo: Map { size, levels: alb_levels },
+        nr: Map { size, levels: nr_levels },
+        mean_albedo: [f64::from(topa[0]), f64::from(topa[1]), f64::from(topa[2])],
+        normal_len_p99_dev: 0.0,
+        normal_neg_z_share: 0.0,
+    })
+}
+
+/// The five sets of the methods (rock, scree, snow, grass, soil), loaded once; from a pack when `PLANET_SPIKE_E5_PACK` names one.
 pub fn library() -> &'static Vec<Set> {
     static LIB: OnceLock<Vec<Set>> = OnceLock::new();
     LIB.get_or_init(|| {
@@ -292,7 +422,10 @@ pub fn library() -> &'static Vec<Set> {
             ("Ground037", 60.0 / 32.0, false),
         ]
         .iter()
-        .map(|&(n, p, b)| load_set(&Path::new(LIBRARY).join(n), n, p, b).unwrap_or_else(|e| panic!("the library: {e}")))
+        .map(|&(n, p, b)| match std::env::var("PLANET_SPIKE_E5_PACK") {
+            Ok(pack) => load_pack_set(Path::new(&pack), n).unwrap_or_else(|e| panic!("the pack: {e}")),
+            Err(_) => load_set(&Path::new(LIBRARY).join(n), n, p, b).unwrap_or_else(|e| panic!("the library: {e}")),
+        })
         .collect()
     })
 }

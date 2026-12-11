@@ -1,5 +1,5 @@
 # M2 cuts (S-GroundTex-5 E5)
-Status: running (twin done 2026-12-11; GPU on E1's port waits for crusader's push and an RTX window)
+Status: measured (twin and RTX done 2026-12-11); the record closes with the lead's and the owner's decisions
 Row: E5, P, spikes lane; branch `spike/e5-cuts` (from `spike/e5-methods` f1c21f5bc), never merged
 Question: which of three cost cuts of M2 keep D2's bars, and what each saves on the ported path (E1 + E4 + E5 at most 2.5 ms at every pose)
 Constraints: the twin (`ground_reqs`) for REND-081 to 087, level 11, BC7 off; the GPU cost only on E1's ported function (lead, 2026-12-11); park after 2 lane-days (2026-12-12 night) with this record
@@ -35,6 +35,40 @@ Constraints: the twin (`ground_reqs`) for REND-081 to 087, level 11, BC7 off; th
 
 - Not a cut's effect: flat rock drifts +8.8 % at 1 km in every variant (E3's slope-0 row; E3's gate read the 30-degree rows).
 
-## Reading (twin only)
+## The RTX window (2026-12-11 04:52-06:25; `raw/rtx/`: table.txt, driver.txt, per variant and region JSON)
+- Code: `spike/e5-cuts-gpu` 3dd6dd4c0 on crusader's `change/material-port` ba94aad7f (E1's port), `PLANET_SPIKE_E5_CUT` into m2.wgsl's `E5_CUT`; the default draws E1 unchanged (oracle_m2 passes; TEST-232's sources validate with every cut).
+- Measure: crusader's E1 timing (`e1_run.py`): `cargo xtask perf stream ground-baseline`, the 13 baseline poses, the function on, the 1K pack (`library/packs/ground-1024`); `material_map` = the product frame minus the frame with the ground shading compiled out (REND-044's share). One pass a variant.
+- `one` is tile1's upper bound: the port already skips the second set where its weight is 0 per fragment; a real per-tile flag needs a per-node bit from the plan (CPU), a design step, not a spike edit.
+
+| Pose | e1 | tap2 | biplanar | one | tap2+biplanar |
+|---|---|---|---|---|---|
+| alpine-300m-midday | 2.40 | 2.60 | 2.57 | 2.19 | 2.58 |
+| alpine-300m-sunset | 2.13 | 2.71 | 2.70 | 2.35 | 2.74 |
+| alpine-30m-midday | 3.48 | 3.12 | 3.16 | 2.58 | 3.36 |
+| hills-300m-midday | 2.08 | 2.00 | 2.16 | 1.87 | 2.15 |
+| hills-300m-sunset | 2.04 | 2.04 | 2.14 | 1.89 | 2.19 |
+| hills-30m-midday | 1.99 | 2.05 | 1.97 | 1.78 | 2.09 |
+| piedmont-300m-midday | 1.94 | 1.95 | 1.92 | 1.80 | 2.06 |
+| piedmont-300m-sunset | 1.87 | 1.91 | 1.98 | 1.78 | 2.04 |
+| piedmont-30m-midday | 2.30 | 2.09 | 2.35 | 1.96 | 2.33 |
+| coast-300m-midday | 2.00 | 2.01 | 2.07 | 1.78 | 2.02 |
+| coast-300m-sunset | 1.92 | 2.04 | 2.14 | 1.86 | 1.99 |
+| coast-30m-midday | 2.03 | 1.88 | 1.94 | 1.68 | 1.89 |
+| coast-300m-west | 2.01 | 1.95 | 2.17 | 1.77 | 1.99 |
+
+| Variant | Mean delta vs e1 | Median | Range | At the 30 m poses | Over 2.5 ms |
+|---|---|---|---|---|---|
+| e1 | - | - | - | - | 1 of 13 |
+| tap2 | +0.01 | +0.01 | -0.36 to +0.58 | -0.16 | 3 of 13 |
+| biplanar | +0.08 | +0.07 | -0.33 to +0.57 | -0.10 | 3 of 13 |
+| one | -0.22 | -0.21 | -0.90 to +0.22 | -0.45 | 1 of 13 |
+| tap2+biplanar | +0.10 | +0.07 | -0.14 to +0.61 | -0.03 | 3 of 13 |
+
+- tap2 and biplanar: no measurable gain (within the single-pass spread of about +-0.3 to 0.6 ms).
+- `one`: the only lever (-0.22 ms mean, -0.45 ms at the 30 m poses); its product form is the per-node one-material flag (the design step above).
+- The gate (E1 + E4 + E5 at most 2.5 ms at every pose) misses at alpine: alpine-30m 3.48 ms with E1, 2.58 ms with `one`, before E4's up to 0.4 ms; alpine-300m-midday 2.40 ms + E4. The other 11 poses: e1 1.87-2.30 ms. The miss goes to the owner as a decision (lead, 2026-12-11).
+- M2 against L11 (E3's gate row): E1's port 1.87-3.48 ms of all ground shading over the compiled-out frame; L11 (S-GroundTex-4 E3) M2 alone 2.52-5.98 ms over the function-off frame: no slower, on different bases.
+
+## Reading
 - All three cuts keep D2's bars on the twin; `biplanar` slightly improves REND-081.
-- The cost of each is unmeasured: the GPU cuts go onto crusader's `change/material-port` (E1) and are timed at the 13 poses in an RTX window from the lead.
+- On the RTX only `one` pays; tap2 and biplanar show no measurable gain.

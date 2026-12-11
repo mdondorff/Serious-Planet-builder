@@ -1,0 +1,24 @@
+04:44:00 E5 window: pack C:/DEV/SeriousPlanetData/library/packs/ground-1024
+04:45:29 alpine e1: refused or failed; one retry after 300 s
+04:55:38 alpine e1: ok
+04:55:52 alpine tap2: refused or failed; one retry after 300 s
+05:05:14 alpine tap2: ok
+05:09:32 alpine biplanar: ok
+05:13:52 alpine one: ok
+05:18:10 alpine tap2,biplanar: ok
+05:22:08 hills e1: ok
+05:26:06 hills tap2: ok
+05:30:05 hills biplanar: ok
+05:34:02 hills one: ok
+05:38:02 hills tap2,biplanar: ok
+05:42:01 piedmont e1: ok
+05:46:03 piedmont tap2: ok
+05:50:03 piedmont biplanar: ok
+05:54:03 piedmont one: ok
+05:58:03 piedmont tap2,biplanar: ok
+06:02:47 coast e1: ok
+06:07:31 coast tap2: ok
+06:12:14 coast biplanar: ok
+06:17:18 coast one: ok
+06:22:02 coast tap2,biplanar: ok
+06:22:02 E5 window done
