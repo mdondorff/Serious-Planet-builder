@@ -2,8 +2,8 @@
 //! goldens per adapter. The ground site of `gpu_ground_look` (20 N, 30 E, two stamped hills and a crater) on the lit path with the atmosphere;
 //! the tiles carry a temperate climate (15 C, 800 mm a year) so the Earth table's substrates decide by slope (rock and scree on the flanks,
 //! grass on the flats); every node is the grass surface type; the part is built as the app's material plan builds it (`build_part`, the look's
-//! appearances and texture sets, LOOK-015, LOOK-016). Four views: the pad at eye height, a hill flank from 30 m, the shore (a sea level 2 m over
-//! the pad: the material's liquid term, no water surface), and the site from 3 km.
+//! appearances and texture sets, LOOK-015, LOOK-016). Four views: the pad at eye height, a hill flank from 30 m, the shore (the field's first coast east of
+//! the site, the sea level 0 m: the shore band and the seabed; no water surface), and the site from 3 km.
 
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -36,6 +36,32 @@ const FINEST: u8 = 26;
 const EV: f32 = 14.5;
 /// The grass surface type (WDEF-012's order): its rule weights grass up; rock and scree still take the flanks by slope.
 const GRASS_TYPE: usize = 2;
+
+/// The first coast of `field` east of `lon0` along the latitude `lat` (radians): where the height crosses 0 m from above, bisected to a millimetre;
+/// the direction and the unit vector east there (the sea's side).
+fn coast(field: &dyn HeightField, lat: f64, lon0: f64) -> (Vec3, Vec3) {
+    let dir = |lon: f64| Vec3::new(libm::cos(lat) * libm::cos(lon), libm::cos(lat) * libm::sin(lon), libm::sin(lat));
+    let step = 1e-3; // about 6 km at 20 degrees
+    let mut lon = lon0;
+    for _ in 0..(std::f64::consts::TAU / step) as usize {
+        let (a, b) = (field.height(dir(lon)), field.height(dir(lon + step)));
+        if a > 0.0 && b <= 0.0 {
+            let (mut lo, mut hi) = (lon, lon + step);
+            for _ in 0..40 {
+                let mid = 0.5 * (lo + hi);
+                if field.height(dir(mid)) > 0.0 {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let d = dir(lo);
+            return (d, Vec3::new(0.0, 0.0, 1.0).cross(d).normalized());
+        }
+        lon += step;
+    }
+    panic!("no coast along the latitude {lat} rad");
+}
 
 fn item(id: u128, at: Vec3, reach_m: f64, kind: StampKind, amount: f64) -> ItemSpec {
     ItemSpec {
@@ -105,10 +131,15 @@ fn the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens
             0.05,
         )
     };
+    // The shore: the field's first coast east of the site along its latitude, the eye 60 m over the waterline looking east, 15 degrees down, out to sea (the sea level
+    // 0 m: the material's shore band and the seabed under the liquid; no water surface is drawn).
+    let (coast_dir, sea_side) = coast(&field, lat, lon);
+    let shore =
+        Camera::at_surface_point(PlanetFixed(coast_dir * (R + 60.0)), sea_side, f64::to_radians(15.0), 60f64.to_radians(), aspect, 0.05);
     let views: [(&str, Camera, Option<f32>); 4] = [
         ("lit_material_pad_eye1p8m", surface(1.8, 5.0), None),
         ("lit_material_flank_30m", surface(30.0, 8.0), None),
-        ("lit_material_shore_eye1p8m", surface(1.8, 5.0), Some((ground + 2.0) as f32)),
+        ("lit_material_shore_60m", shore, Some(0.0)),
         (
             "lit_material_site_3km",
             Camera::looking_at_centre(PlanetFixed(up * (R + ground + 3_000.0)), Vec3::new(0.0, 0.0, 1.0), 1.0, aspect, 1.0),

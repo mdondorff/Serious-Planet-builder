@@ -8,3 +8,9 @@ D2 (S-GroundTex-5) switches the surface material function on by default with a g
 
 ## Impact
 - `crates/render/tests/` (one test file, the tier-C aggregator), `tests/goldens/` (four goldens per adapter after the owner's bless).
+
+## Expected golden changes:
+- lit_material_pad_eye1p8m: new (TEST-235, the material on with the CI pack: the pad at eye height); first golden, the owner's /bless
+- lit_material_flank_30m: new (TEST-235: a hill flank from 30 m, rock and grass by slope); first golden, the owner's /bless
+- lit_material_shore_60m: new (TEST-235: the reference field's first coast, the shore band and the seabed); first golden, the owner's /bless
+- lit_material_site_3km: new (TEST-235: the site from 3 km); first golden, the owner's /bless

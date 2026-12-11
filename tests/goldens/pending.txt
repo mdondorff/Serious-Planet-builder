@@ -1,1 +1,5 @@
 # Goldens that are waiting for the owner's /bless (one name per line). /bless removes a line when it promotes the golden.
+lit_material_pad_eye1p8m
+lit_material_flank_30m
+lit_material_shore_60m
+lit_material_site_3km

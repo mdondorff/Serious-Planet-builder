@@ -10,7 +10,7 @@ Detail:
 - the site: `gpu_ground_look`'s (20 N, 30 E, two stamped hills and a crater), the lit path with the atmosphere, exposure fixed at EV 14.5, the sun 40 degrees up, 640 x 360;
 - the tiles carry a temperate climate in every climate texel (15 C, 800 mm a year), so the Earth table's substrates decide by slope; every node is the grass surface type;
 - the part is built as the app's material plan builds it: `build_part` with the default look's appearances, its texture sets, f0 and metallic (LOOK-015, LOOK-016), the function on;
-- the shore: every node's sea level 2 m over the pad's ground, so the material's liquid term (shore and seabed) shows; no water surface is drawn;
+- the shore: the reference field's first coast east of the site along its latitude (where the height crosses 0 m), the eye 60 m over the waterline looking out to sea, 15 degrees down, every node's sea level 0 m: the material's shore band and the seabed under the liquid; no water surface is drawn;
 - the goldens are exact per adapter (ADR 0017); their first candidates are the owner's `/bless`.
 
 #### Scenario: The four views
