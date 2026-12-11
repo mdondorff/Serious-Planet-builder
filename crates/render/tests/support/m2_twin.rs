@@ -8,7 +8,7 @@ use planet_core::{Face, Vec3};
 pub type V3 = [f64; 3];
 
 /// A map's mip chain: `levels[l]` is `size >> l` square, RGBA in linear values (albedo: linear RGB; normal-roughness: REND-090's stereographic direction p,
-/// g = AO x the mip's mean normal length, roughness; see [`nr_texel`]).
+/// g = the mip's mean normal length, roughness; see [`nr_texel`]).
 pub struct Map {
     pub size: usize,
     pub levels: Vec<Vec<[f32; 4]>>,

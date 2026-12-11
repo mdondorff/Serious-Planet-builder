@@ -14,19 +14,19 @@ Detail:
 
 | Set | Size | BC7 RMS | BC7 p99 | Normal RMS (deg) | Normal p99 (deg) | rough_ao RMS | rough_ao p99 |
 |---|---|---|---|---|---|---|---|
-| Rock030 | 128 | 2.65 | 7 | 3.01 | 7.40 | 2.07 | 6 |
-| Gravel026 | 128 | 4.84 | 13 | 2.54 | 5.05 | 3.40 | 9 |
-| Snow006 | 128 | 1.20 | 3 | 0.58 | 1.79 | 1.09 | 4 |
-| Grass004 | 128 | 4.18 | 11 | 1.05 | 2.01 | 1.54 | 4 |
-| Ground037 | 128 | 3.18 | 9 | 0.73 | 1.27 | 1.25 | 3 |
-| Rock030 | 1024 | 2.66 | 7 | 3.67 | 9.31 | 2.25 | 8 |
-| Gravel026 | 1024 | 4.84 | 13 | 3.48 | 8.08 | 4.05 | 12 |
-| Snow006 | 1024 | 1.20 | 3 | 1.51 | 3.96 | 1.09 | 4 |
-| Grass004 | 1024 | 6.24 | 17 | 2.87 | 5.94 | 3.90 | 10 |
-| Ground037 | 1024 | 5.09 | 15 | 2.94 | 6.21 | 2.24 | 7 |
-| Grad (fixture) | 64 | 20.37 | 54 | 1.14 | 1.99 | 1.13 | 2 |
-| Check (fixture) | 64 | 1.77 | 5 | 1.14 | 1.99 | 1.16 | 2 |
-| Noise (fixture) | 64 | 29.25 | 99 | 1.14 | 1.99 | 1.15 | 2 |
+| Rock030 | 128 | 2.65 | 7 | 3.01 | 7.40 | 2.19 | 7 |
+| Gravel026 | 128 | 4.84 | 13 | 2.54 | 5.05 | 2.23 | 5 |
+| Snow006 | 128 | 1.20 | 3 | 0.58 | 1.79 | 0.71 | 2 |
+| Grass004 | 128 | 4.18 | 11 | 1.05 | 2.01 | 1.50 | 4 |
+| Ground037 | 128 | 3.18 | 9 | 0.73 | 1.27 | 1.13 | 3 |
+| Rock030 | 1024 | 2.66 | 7 | 3.67 | 9.31 | 2.38 | 8 |
+| Gravel026 | 1024 | 4.84 | 13 | 3.48 | 8.08 | 2.60 | 8 |
+| Snow006 | 1024 | 1.20 | 3 | 1.51 | 3.96 | 0.96 | 3 |
+| Grass004 | 1024 | 6.24 | 17 | 2.87 | 5.94 | 3.56 | 9 |
+| Ground037 | 1024 | 5.09 | 15 | 2.94 | 6.21 | 2.19 | 7 |
+| Grad (fixture) | 64 | 20.37 | 54 | 1.14 | 1.99 | 0.79 | 2 |
+| Check (fixture) | 64 | 1.77 | 5 | 1.14 | 1.99 | 0.82 | 2 |
+| Noise (fixture) | 64 | 29.25 | 99 | 1.14 | 1.99 | 0.81 | 2 |
 
 - the fixtures' BC7 figures are the encoder's worst cases (an independent gradient per channel; white noise), not quality targets;
 - the tests decode with `bcdec_rs` and compare with the pack command's own pre-encode levels; they check decode error, never the encoder's bytes (ADR 0140: the ISPC kernels may differ by CPU target);

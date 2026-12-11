@@ -100,7 +100,7 @@ pub fn ground_sets_source(source: String) -> String {
     assert_eq!(source.matches(ret).count(), 1, "material_lit's REND-080 return");
     let mut out = source.replace(
         ret,
-        "    // REND-091: the sets' composite over the function's mean; the diffuse factor (AO x the normals' length) on the multiplier. The lit paths form\n    // the climate albedo again from the normal they shade with (M2's), so the multiplier divides by that one and the climate albedo cancels.\n    let gs = ground_sets(in.node_index, in.local, normalize(tn), up, in.height - g.extra.x, m2_foot(in.local), ms.acc, ms.l0, ms.l1);\n    let gcs = clamp(dot(normalize(gs.normal), up), 0.0, 1.0);\n    let gbase = max(albedo_of(g.albedo, climate.x, climate.y, gcs, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local))), vec3<f32>(0.01));\n    return MaterialLit(gs.albedo * gs.diffuse / gbase, gs.rough, gs.normal);\n",
+        "    // REND-091: the sets' composite over the function's mean; the diffuse factor (the normals' length) on the multiplier. The lit paths form\n    // the climate albedo again from the normal they shade with (M2's), so the multiplier divides by that one and the climate albedo cancels.\n    let gs = ground_sets(in.node_index, in.local, normalize(tn), up, in.height - g.extra.x, m2_foot(in.local), ms.acc, ms.l0, ms.l1);\n    let gcs = clamp(dot(normalize(gs.normal), up), 0.0, 1.0);\n    let gbase = max(albedo_of(g.albedo, climate.x, climate.y, gcs, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local))), vec3<f32>(0.01));\n    return MaterialLit(gs.albedo * gs.diffuse / gbase, gs.rough, gs.normal);\n",
     );
     assert_eq!(out.matches("fn ground_detail(node_index: u32,").count(), 1, "today's ground detail");
     out = out.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");
@@ -1881,7 +1881,7 @@ impl TerrainRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-                // Roughness and AO x L (REND-090): BC5 or Rg8Unorm.
+                // Roughness and L (REND-090): BC5 or Rg8Unorm.
                 wgpu::BindGroupLayoutEntry {
                     binding: 12,
                     visibility: wgpu::ShaderStages::FRAGMENT,
