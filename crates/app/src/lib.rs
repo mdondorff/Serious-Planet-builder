@@ -1322,6 +1322,17 @@ fn perf_skeleton(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(
     writeln!(out, "wrote {}", path.display()).map_err(err)
 }
 
+/// The ground texture pack of `--ground-pack DIR` (REND-090, REND-091; owner, 2026-12-11), loaded for a terrain renderer; none without the
+/// option. A folder without a loadable pack is refused, naming it and the cause.
+pub fn ground_pack(o: &Options) -> Result<Option<planet_render::groundpack::GroundPack>, String> {
+    match &o.ground_pack {
+        None => Ok(None),
+        Some(dir) => {
+            planet_render::groundpack::GroundPack::load(dir).map(Some).map_err(|e| format!("--ground-pack {}: {e}", dir.display()))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3252,16 +3263,5 @@ mod tests {
         assert_eq!(resolve_bookmarks_path(None, Some(OsStr::new("")), Some(&items), true), None);
         assert_eq!(resolve_bookmarks_path(None, None, Some(&items), false), Some(items.join("bookmarks.toml")));
         assert_eq!(resolve_bookmarks_path(None, None, None, false), Some(PathBuf::from("target/review/bookmarks.toml")));
-    }
-}
-
-/// The ground texture pack of `--ground-pack DIR` (REND-090, REND-091; owner, 2026-12-11), loaded for a terrain renderer; none without the
-/// option. A folder without a loadable pack is refused, naming it and the cause.
-pub fn ground_pack(o: &Options) -> Result<Option<planet_render::groundpack::GroundPack>, String> {
-    match &o.ground_pack {
-        None => Ok(None),
-        Some(dir) => {
-            planet_render::groundpack::GroundPack::load(dir).map(Some).map_err(|e| format!("--ground-pack {}: {e}", dir.display()))
-        }
     }
 }
