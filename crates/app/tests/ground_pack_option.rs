@@ -40,5 +40,5 @@ fn a_folder_without_a_loadable_pack_is_refused_before_a_device_opens() {
 fn generate_refuses_the_ground_pack() {
     let mut out = Vec::new();
     let e = planet::run(&args(&["generate", "--tile", "0,0,0,0", "--ground-pack", "some/pack"]), &mut out).unwrap_err();
-    assert!(e.contains("--ground-pack") && e.contains("generate"), "{e}");
+    assert!(e.contains("--ground-pack only applies to `editor` and `test-render`"), "{e}");
 }
