@@ -72,7 +72,8 @@ fn a_node_word_holds_its_rule_and_a_water_node_its_level_slot_and_levels_past_th
     assert_eq!(part.node_words[3], NODE_SEA_BIT, "an equal level shares the slot");
     assert!(part.node_words.iter().all(|w| w & NODE_RULE_MASK <= 16));
     // The levels sit in the uniform's last 64 vec4, by slot.
-    let levels0 = MATERIAL_TABLE_BYTES / 16 - GPU_LEVELS / 4;
+    // The encoded trapezoids (one vec4 a response) follow the levels, then REND-091's per-slot and per-set regions.
+    let levels0 = planet_frame::surface_material::SLOT_AUX_VEC4 - planet_frame::surface_material::GPU_RESPONSES - GPU_LEVELS / 4;
     assert_eq!(f32::from_bits(word_at(&part.table, levels0, 1)), 312.5);
     // 300 distinct levels: the first 256 take slots, the rest draw no liquid and are counted.
     let many: Vec<Option<f32>> = (0..300).map(|k| Some(k as f32)).collect();
@@ -180,6 +181,19 @@ fn the_part_reads_back_from_its_text_and_a_table_of_the_wrong_size_is_refused() 
     let short = format!("smat {:016x} 00", 6.371e6f64.to_bits());
     let lines: Vec<Vec<&str>> = short.lines().map(|l| l.split_whitespace().collect()).collect();
     assert!(SurfaceMaterialPart::from_lines(&lines, 3).unwrap_err().contains("hex digits"));
+}
+
+// spec: REND-091, TEST-232
+#[test]
+fn the_parts_texture_sets_read_back_from_its_text_with_a_material_without_a_set() {
+    let t = SurfaceMaterialTable::earth();
+    let app = grey(t.materials.len());
+    let (mut part, _) = build_part(&t, &app, true, 6.371e6, &[None], &[None]).unwrap();
+    part.pbr = vec![(Some("Grass004".to_string()), 0.04, 0.0), (None, 0.02, 0.0), (Some("Rock030".to_string()), 0.045, 0.25)];
+    let text = part.to_text();
+    let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split_whitespace().collect()).collect();
+    assert_eq!(SurfaceMaterialPart::from_lines(&lines, 1).unwrap(), part);
+    assert_eq!(lines.iter().filter(|l| l[0] == "smats").count(), 3, "one smats line per slot");
 }
 
 // spec: REND-080, TEST-226

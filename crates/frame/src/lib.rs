@@ -15,6 +15,7 @@ pub mod litscenes;
 pub mod lod;
 pub mod look;
 pub mod managed;
+pub mod material_sets;
 pub mod mouselook;
 pub mod overlay;
 pub mod pathlog;

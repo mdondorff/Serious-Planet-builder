@@ -9,7 +9,14 @@ rust-version.workspace = true
 # Small on purpose: xtask must build in a second and never drag a graphics crate in. planet-perf is GPU-free and std only: the
 # orchestration of `perf stream all` (one child per scene) is a pure function there, tested on fakes. The one third-party crate is flate2
 # (already in the lock, pure Rust), which inflates the library's archives for `fetch-assets` (BUILD-090; lead, 2026-12-09: no hand-written
-# inflate); ADR 0005's "std-only" predates it.
+# inflate); ADR 0005's "std-only" predates it. `pack-assets` (BUILD-092, ADR 0140) adds the block encoder intel_tex_2 (ISPC, prebuilt
+# kernels), png (already in the lock) and libm; bcdec_rs decodes in its tests.
 [dependencies]
 planet-perf.workspace = true
 flate2 = "1.1.10"
+intel_tex_2 = "0.5.0"
+png.workspace = true
+libm.workspace = true
+
+[dev-dependencies]
+bcdec_rs = "0.2.1"

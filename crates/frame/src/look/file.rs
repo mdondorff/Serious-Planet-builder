@@ -55,7 +55,7 @@
 //!
 //! Bodies are addressed by id as in the world definition (`body.<n>`). Unknown tables and keys are errors that name them (a typo
 //! must not silently fall back to a default). Extension points for the coming M5 items are new optional tables under `body.<n>`
-//! (`albedo` and `sun` for ADR 0039 since schema version 2, `atmosphere` for ADR 0040 since schema version 3, `water` for ADR 0041 since schema version 4, `ground` for LOOK-011 since schema version 5). **Every
+//! (`albedo` and `sun` for ADR 0039 since schema version 2, `atmosphere` for ADR 0040 since schema version 3, `water` for ADR 0041 since schema version 4, `ground` for LOOK-011 since schema version 5, `surface_material` for LOOK-015 since 11, its `set`, `f0` and `metallic` for LOOK-016 since 12). **Every
 //! change that adds a table or a key raises `schema_version` and adds an identity migration step** (the planner's rule after the
 //! review of the look file change): an older build then says "newer schema version N" instead of "unknown key", the clearer failure
 //! under CON-10. Moving or renaming a key needs a real migration step as well. Version 1 files load unchanged through the identity
@@ -71,7 +71,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 /// Schema version this build writes and reads without migration.
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 12;
 
 const VERSION_KEY: &str = "schema_version";
 const KIND_KEY: &str = "kind";
@@ -190,14 +190,67 @@ pub const SURFACE_APPEARANCES: usize = planet_world_def::surface_material::MAX_M
 /// The roughness range of an appearance (LOOK-015).
 pub const APPEARANCE_ROUGHNESS: (f64, f64) = (0.02, 1.0);
 
+/// The longest name of a texture set (LOOK-016).
+pub const SET_NAME_MAX: usize = 32;
+
+/// The name of a set of the ground's texture pack (LOOK-016, REND-090): 1 to [`SET_NAME_MAX`] ASCII letters, digits, `_` or `-`. A name, never a position
+/// or a layer index: the pack's layer order is the renderer's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SetName {
+    len: u8,
+    bytes: [u8; SET_NAME_MAX],
+}
+
+impl SetName {
+    /// The name, or none when it is empty, too long or holds another character.
+    pub fn new(name: &str) -> Option<SetName> {
+        let b = name.as_bytes();
+        if b.is_empty() || b.len() > SET_NAME_MAX || !b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-') {
+            return None;
+        }
+        let mut bytes = [0u8; SET_NAME_MAX];
+        bytes[..b.len()].copy_from_slice(b);
+        Some(SetName { len: b.len() as u8, bytes })
+    }
+
+    pub fn as_str(&self) -> &str {
+        // only ASCII is stored (`new`)
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or("")
+    }
+}
+
+impl fmt::Debug for SetName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}", self.as_str())
+    }
+}
+
+/// A material's texture set and its specular terms (LOOK-016): the set of the pack (none: the albedo and roughness alone), f0 and metallic, each from 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialPbr {
+    pub set: Option<SetName>,
+    pub f0: f64,
+    pub metallic: f64,
+}
+
+impl Default for MaterialPbr {
+    /// No set, f0 0.04 (a dielectric), metallic 0.
+    fn default() -> Self {
+        Self { set: None, f0: 0.04, metallic: 0.0 }
+    }
+}
+
 /// The appearance of the surface materials (LOOK-015): whether the lit plan turns the shader's material function on (REND-080), the fallback appearance, and
 /// per material id an appearance `(albedo r, g, b, roughness)`, in id order (the first `count` of `entries`). Look data keyed by the stable id, never by position.
+/// LOOK-016 adds each one's texture set, f0 and metallic: `fallback_pbr` and `pbr` (in the order of `entries`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceMaterialLook {
     pub on: bool,
     pub fallback: [f64; 4],
     pub count: usize,
     pub entries: [(u16, [f64; 4]); SURFACE_APPEARANCES],
+    pub fallback_pbr: MaterialPbr,
+    pub pbr: [MaterialPbr; SURFACE_APPEARANCES],
 }
 
 impl Default for SurfaceMaterialLook {
@@ -221,7 +274,13 @@ impl Default for SurfaceMaterialLook {
         ];
         let mut entries = [(0u16, [0.0; 4]); SURFACE_APPEARANCES];
         entries[..earth.len()].copy_from_slice(&earth);
-        Self { on: false, fallback: [0.18, 0.18, 0.18, 0.8], count: earth.len(), entries }
+        // LOOK-016: the library's sets (SPIKE-160's mapping) for rock, scree, soil, grass, sand, wet ground and snow; shore and seabed none
+        let sets = ["Rock030", "Gravel026", "Ground037", "Grass004", "Ground037", "", "", "Ground037", "Snow006"];
+        let mut pbr = [MaterialPbr::default(); SURFACE_APPEARANCES];
+        for (m, name) in pbr.iter_mut().zip(sets) {
+            m.set = SetName::new(name);
+        }
+        Self { on: false, fallback: [0.18, 0.18, 0.18, 0.8], count: earth.len(), entries, fallback_pbr: MaterialPbr::default(), pbr }
     }
 }
 
@@ -240,9 +299,26 @@ impl SurfaceMaterialLook {
             .collect()
     }
 
-    /// An albedo is three numbers from 0 to 1 and a roughness from 0.02 to 1; an id from 1 to 65,535, listed once; a violation names the key under
-    /// `surface_material`.
+    /// The texture set, f0 and metallic of each material of a body's table, in the table's material order: its entry's, or the fallback's (LOOK-016).
+    pub fn pbr_for(&self, table: &planet_world_def::surface_material::SurfaceMaterialTable) -> Vec<MaterialPbr> {
+        table
+            .materials
+            .iter()
+            .map(|(id, _)| self.listed().iter().position(|(m, _)| m == id).map_or(self.fallback_pbr, |i| self.pbr[i]))
+            .collect()
+    }
+
+    /// An albedo is three numbers from 0 to 1 and a roughness from 0.02 to 1; f0 and metallic from 0 to 1 (LOOK-016); an id from 1 to 65,535, listed once;
+    /// a violation names the key under `surface_material`.
     pub fn validate(&self) -> Result<(), ParamError> {
+        let unit = |f0_key: &'static str, metal_key: &'static str, m: &MaterialPbr| -> Result<(), ParamError> {
+            check_range(f0_key, m.f0, 0.0, 1.0, "f0")?;
+            check_range(metal_key, m.metallic, 0.0, 1.0, "metallic")
+        };
+        unit("surface_material.fallback.f0", "surface_material.fallback.metallic", &self.fallback_pbr)?;
+        for m in &self.pbr[..self.count.min(SURFACE_APPEARANCES)] {
+            unit("surface_material.material.f0", "surface_material.material.metallic", m)?;
+        }
         let check = |key: &'static str, a: [f64; 4]| -> Result<(), ParamError> {
             for v in &a[..3] {
                 if !(0.0..=1.0).contains(v) {
@@ -569,6 +645,12 @@ fn v10_to_v11(_: &mut toml::Table) -> Result<(), String> {
     Ok(())
 }
 
+/// Version 11 to 12 adds the optional `set`, `f0` and `metallic` keys of the fallback and of each material (LOOK-016): no existing key moves; the fallback and
+/// every listed material of an older file read with no set, f0 0.04 and metallic 0.
+fn v11_to_v12(_: &mut toml::Table) -> Result<(), String> {
+    Ok(())
+}
+
 /// Migrations from every older version to the current one.
 pub const MIGRATIONS: &[Migration] = &[
     Migration { from: 1, apply: v1_to_v2 },
@@ -581,6 +663,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { from: 8, apply: v8_to_v9 },
     Migration { from: 9, apply: v9_to_v10 },
     Migration { from: 10, apply: v10_to_v11 },
+    Migration { from: 11, apply: v11_to_v12 },
 ];
 
 /// The look of every body that has an entry. A body without an entry has the Earth default.
@@ -845,16 +928,30 @@ fn read_surface_material(k: &str, s: &mut toml::Table) -> Result<SurfaceMaterial
         Some(toml::Value::Boolean(b)) => out.on = b,
         Some(other) => return Err(LookError::WrongType { key: format!("{k}.on"), expected: "true or false", found: other.type_str() }),
     }
-    let appearance = |key: &str, mut t: toml::Table, a: &mut [f64; 4]| -> Result<(), LookError> {
+    let appearance = |key: &str, mut t: toml::Table, a: &mut [f64; 4], m: &mut MaterialPbr| -> Result<(), LookError> {
         let mut rgb = [a[0], a[1], a[2]];
         take_array(key, &mut t, "albedo", &mut rgb)?;
         take_f64(key, &mut t, "roughness", &mut a[3])?;
         a[..3].copy_from_slice(&rgb);
+        // LOOK-016: the texture set by name, f0 and metallic
+        match t.remove("set") {
+            None => {}
+            Some(toml::Value::String(name)) => {
+                m.set = Some(SetName::new(&name).ok_or_else(|| LookError::BadValue {
+                    key: format!("{key}.set"),
+                    value: name.clone(),
+                    why: format!("a set name is 1 to {SET_NAME_MAX} letters, digits, '_' or '-'"),
+                })?)
+            }
+            Some(other) => return Err(LookError::WrongType { key: format!("{key}.set"), expected: "a string", found: other.type_str() }),
+        }
+        take_f64(key, &mut t, "f0", &mut m.f0)?;
+        take_f64(key, &mut t, "metallic", &mut m.metallic)?;
         no_more(key, &t)
     };
     match s.remove("fallback") {
         None => {}
-        Some(toml::Value::Table(t)) => appearance(&format!("{k}.fallback"), t, &mut out.fallback)?,
+        Some(toml::Value::Table(t)) => appearance(&format!("{k}.fallback"), t, &mut out.fallback, &mut out.fallback_pbr)?,
         Some(other) => return Err(LookError::WrongType { key: format!("{k}.fallback"), expected: "a table", found: other.type_str() }),
     }
     match s.remove("material") {
@@ -862,6 +959,7 @@ fn read_surface_material(k: &str, s: &mut toml::Table) -> Result<SurfaceMaterial
         Some(toml::Value::Array(items)) => {
             out.count = 0;
             out.entries = [(0, [0.0; 4]); SURFACE_APPEARANCES];
+            out.pbr = [MaterialPbr::default(); SURFACE_APPEARANCES];
             if items.len() > SURFACE_APPEARANCES {
                 return Err(LookError::BadValue {
                     key: format!("{k}.material"),
@@ -898,11 +996,19 @@ fn read_surface_material(k: &str, s: &mut toml::Table) -> Result<SurfaceMaterial
                     return Err(LookError::BadValue { key: format!("{mk}.id"), value: id.to_string(), why: "an id is listed once".into() });
                 }
                 let mut a = out.fallback;
-                appearance(&mk, t, &mut a)?;
+                // an entry's set, f0 and metallic start at the defaults, not the fallback's (LOOK-016): what the file does not name is none, 0.04, 0
+                let mut m = MaterialPbr::default();
+                appearance(&mk, t, &mut a, &mut m)?;
                 out.entries[out.count] = (id, a);
+                out.pbr[out.count] = m;
                 out.count += 1;
             }
-            out.entries[..out.count].sort_by_key(|e| e.0);
+            let mut both: Vec<((u16, [f64; 4]), MaterialPbr)> = (0..out.count).map(|i| (out.entries[i], out.pbr[i])).collect();
+            both.sort_by_key(|e| e.0 .0);
+            for (i, (e, m)) in both.into_iter().enumerate() {
+                out.entries[i] = e;
+                out.pbr[i] = m;
+            }
         }
         Some(other) => {
             return Err(LookError::WrongType { key: format!("{k}.material"), expected: "an array of tables", found: other.type_str() })
@@ -1168,8 +1274,24 @@ pub fn to_toml(file: &LookFile) -> String {
         // The surface materials' appearance (LOOK-015): `on`, the fallback, then the materials by id.
         let sm = &p.surface_material;
         let f = sm.fallback;
+        // LOOK-016's keys only when not the default (none, 0.04, 0)
+        let pbr_keys = |m: &MaterialPbr| -> Vec<(&'static str, String)> {
+            let d = MaterialPbr::default();
+            let mut v = Vec::new();
+            if let Some(s) = m.set {
+                v.push(("set", format!("{:?}", s.as_str())));
+            }
+            if m.f0 != d.f0 {
+                v.push(("f0", format!("{:?}", m.f0)));
+            }
+            if m.metallic != d.metallic {
+                v.push(("metallic", format!("{:?}", m.metallic)));
+            }
+            v
+        };
+        let inline: String = pbr_keys(&sm.fallback_pbr).iter().map(|(k, v)| format!(", {k} = {v}")).collect();
         out.push_str(&format!(
-            "\n[body.{b}.surface_material]\non = {}\nfallback = {{ albedo = [{:?}, {:?}, {:?}], roughness = {:?} }}\n",
+            "\n[body.{b}.surface_material]\non = {}\nfallback = {{ albedo = [{:?}, {:?}, {:?}], roughness = {:?}{inline} }}\n",
             sm.on, f[0], f[1], f[2], f[3]
         ));
         if sm.listed().is_empty() {
@@ -1179,11 +1301,14 @@ pub fn to_toml(file: &LookFile) -> String {
 ",
             );
         }
-        for (id, a) in sm.listed() {
+        for (i, (id, a)) in sm.listed().iter().enumerate() {
             out.push_str(&format!(
                 "\n[[body.{b}.surface_material.material]]\nid = {id}\nalbedo = [{:?}, {:?}, {:?}]\nroughness = {:?}\n",
                 a[0], a[1], a[2], a[3]
             ));
+            for (k, v) in pbr_keys(&sm.pbr[i]) {
+                out.push_str(&format!("{k} = {v}\n"));
+            }
         }
     }
     out
