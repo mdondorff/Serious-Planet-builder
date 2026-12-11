@@ -1,0 +1,15 @@
+pose                      main    cut-off    cut   cut - main (ms medians; gate 0.4 at the worst pose)
+alpine-300m-midday          2.36     3.06     3.31    +0.95
+alpine-300m-sunset          2.37     2.92     3.47    +1.09
+alpine-30m-midday           3.05     3.58     4.00    +0.95
+hills-300m-midday           2.00     2.36     2.63    +0.63
+hills-300m-sunset           1.94     2.23     2.61    +0.67
+hills-30m-midday            1.89     2.18     2.52    +0.63
+piedmont-300m-midday        2.00     2.23     2.50    +0.50
+piedmont-300m-sunset        1.78     2.22     2.38    +0.60
+piedmont-30m-midday         2.20     2.43     2.62    +0.43
+coast-300m-midday           1.97     2.25     2.57    +0.60
+coast-300m-sunset           1.80     2.07     2.45    +0.65
+coast-30m-midday            2.05     1.98     2.40    +0.35
+coast-300m-west             1.97     2.23     2.60    +0.63
+worst cut - main: +1.09 ms (gate 0.4)

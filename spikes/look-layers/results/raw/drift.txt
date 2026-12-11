@@ -1,0 +1,5 @@
+paired drift, hills-30m-midday, A B A B (main 073e0d79f against the pre-cut spike e22b318b9 + attribution switch, layers off):
+0 main  ground 1.984 ms (p95 2.044), no-material 1.704, terrain 3.687
+1 pre   ground 2.038 ms (p95 2.124), no-material 1.664, terrain 3.702
+2 main  ground 1.963 ms (p95 2.072), no-material 1.689, terrain 3.652
+3 pre   ground 2.160 ms (p95 2.213), no-material 1.698, terrain 3.857

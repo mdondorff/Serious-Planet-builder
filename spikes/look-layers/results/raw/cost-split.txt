@@ -1,0 +1,7 @@
+the cut per component at the three worst poses (ground shading, material_map median, ms; RTX)
+pose                   main a/b      base   +km   +moist  layers-off |  blend   meso  macro   all (over layers-off) | all - main
+alpine-300m-midday      2.38/ 2.44   +0.10  +0.51  +0.20   +0.65    |  +0.26  +0.11  +0.06  +0.51             |  +1.16
+alpine-300m-sunset      2.53/ 2.47   +0.15  +0.18  +0.21   +0.45    |  +0.54  +0.31  +0.16  +0.62             |  +1.07
+alpine-30m-midday       3.06/ 3.21   +0.08  +0.47  +0.06   +0.41    |  +0.39  +0.17  +0.17  +0.73             |  +1.14
+base = the split binary with the km octaves and moisture off (the spike build's own offset over main);
++km, +moist = each alone over base; layers-off = both on, over main; blend, meso, macro, all = over layers-off.

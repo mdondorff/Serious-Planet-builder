@@ -33,7 +33,14 @@ Weights 0 and 1 untouched, the sum kept (`ground_reqs e4-blend`, 100,000 cases; 
 - The candidate d 0.05, k 0.5, meso 0.3, macro 0.15, single sets (flat / 30 deg): Rock030 +8.45 / +1.67, Grass004 -0.74 / -0.71, Gravel026 +4.90 / +1.16, Ground037 +0.69 / +0.46, Snow006 -0.74 / -0.81 %; rock + grass +1.39 %. Layers off: Rock030 +8.50 / +1.72, Gravel026 +4.95 / +1.20, Ground037 +0.94 / +0.83, Snow006 -0.45 / -0.45 %.
 - Finding for the owner (the lead, 2026-12-11): the flat rock (+8.45 %) and scree (+4.90 %) drift at slope 0 is not carried by the meso or the macro layer. Both are zero-mean at every range, so they cannot offset a near-range brightening. A per-set, per-level gain from the pack (the mean lit luminance of each mip against the last) would cancel it; not built.
 
-## Open
-- REND-081, 082, 084, 085, 086 on the twin with the layers (the height blend reads no new projection; the noise is world-anchored on the face plane, cross-faded at cube edges as the sets).
-- The RTX cost (E1 against E1 + E4 at the 13 poses) and the look (descents and the 13 stills): a window asked.
+## Cost on the RTX (ground shading, `material_map` median; raw in `raw/cost-*.txt`, `raw/drift.txt`)
+- First build (value noise on the face plane): +0.84 to +1.68 ms over E1 at the 13 poses; per layer at hills: blend 0 to 0.15, meso 0.26 to 0.56, macro 0.37 to 0.47 (`raw/cost-per-layer-hills.md`).
+- The cut (commit bac4428c3: one noise source, GEN-222 version 2 with km octaves 2,048 m and 512 m; meso from the 8 m octave's gradient; macro one multiply; grass moisture response): +0.35 to +1.09 ms over main; worst alpine-300m-sunset.
+- Split at the three alpine poses (`raw/cost-split.txt`, switches `PLANET_SPIKE_E4_NOKM`, `_NOMOIST`, commit c2e5882ee): km octaves +0.18 to +0.51, moisture +0.06 to +0.21, spike offset +0.08 to +0.15; over layers off: blend +0.26 to +0.54, meso +0.11 to +0.31, macro +0.06 to +0.17.
+- Paired drift (hills-30m, A B A B): main 1.98 / 1.96, spike layers off 2.04 / 2.16 ms; main's E1 is not slower.
+- Verdict: fail (gate 0.4 ms). Parked, keep-off (the lead, 2026-12-11); record `docs/milestones/S-GroundTex-5/E4-record.md`.
+
+## Not done (parked)
+- REND-081, 082, 084, 085, 086 on the twin with the layers; REND-087 with the cut's meso and macro.
+- The look (descents and the 13 stills) with the cut.
 - mean_g (the lead, 2026-12-11: answered at the look): the variant `e4g` divides each set's diffuse factor by its mean_g (`PLANET_SPIKE_E4_MEANG=1`; spike: mean_g in set_aux.w above the bedded flag); default off.

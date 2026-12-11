@@ -1,0 +1,25 @@
+14:04:22 cost e1 alpine: FAILED
+14:14:12 cost e1 alpine: ok
+14:18:45 cost e4 alpine: ok
+14:22:57 cost e1 hills: ok
+14:27:11 cost e4 hills: ok
+14:31:20 cost e1 piedmont: ok
+14:35:32 cost e4 piedmont: ok
+14:40:30 cost e1 coast: ok
+14:44:41 cost e4 coast: ok
+pose                      E1 ground   E4 ground   E4 - E1 (ms, medians; budget 0.4)
+alpine-300m-midday             2.56        3.95     +1.39
+alpine-300m-sunset             2.70        3.81     +1.12
+alpine-30m-midday              3.21        4.89     +1.68
+hills-300m-midday              2.34        3.42     +1.08
+hills-300m-sunset              2.38        3.34     +0.96
+hills-30m-midday               2.15        3.19     +1.03
+piedmont-300m-midday           2.16        3.24     +1.08
+piedmont-300m-sunset           1.98        3.10     +1.13
+piedmont-30m-midday            2.23        3.60     +1.36
+coast-300m-midday              2.23        3.14     +0.91
+coast-300m-sunset              2.18        3.02     +0.84
+coast-30m-midday               2.04        3.09     +1.05
+coast-300m-west                2.24        3.10     +0.87
+worst E4 - E1: +1.68 ms (gate at most 0.4 ms)
+
