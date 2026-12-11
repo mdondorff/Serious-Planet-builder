@@ -1,7 +1,7 @@
 # S-GroundTex-5 E4 record: look layers (parked)
 Row: E4 [ground-textures O5], mode P, lane crusader (from explorer, 2026-12-11)
 Final state: parked, keep-off (owner, 2026-12-11: "decision: park E4")
-Research package: `spikes/look-layers/results/results.md` on `spike/look-layers` 0ebf0302d (tag `spike/look-layers-final`, pushed with the branch)
+Research package: `spikes/look-layers/results/results.md` on `spike/look-layers` 3e0871c25 (tag `spike/look-layers-final`, pushed with the branch)
 
 ## Criteria (set at the sprint's opening, 2026-12-10)
 | Criterion | Class | Value | Result | Verdict |
