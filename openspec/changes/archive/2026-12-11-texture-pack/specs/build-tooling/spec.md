@@ -4,7 +4,7 @@
 `cargo xtask pack-assets --sets NAME[,NAME]... [--library DIR] [--out DIR] [--size N]` SHALL read each named set from the library (ADR 0139) through its `manifest.txt`, refuse a set whose licence is not CC0 1.0 or whose file's sha256 or size differs from the manifest, and write a pack: `pack.toml` and three block files `albedo_height.bc` (BC7), `normal.bc` (BC5) and `rough_ao.bc` (BC5), one layer per set in the order given, `N` x `N` texels (default 1024, a power of two of at least 4) with the full mip chain.
 
 Verify: A
-Status: planned
+Status: active
 Source: Lead 2026-12-10 (S-GroundTex-5 E3, order #243; IDs), ADR 0139, ADR 0140, BUILD-090, REND-090, SPIKE-160 ((F), T0)
 Detail:
 - the processing per set, in f32 linear light before the mips: the Color map's luminance divided by its periodic blur (three box passes of radius N/16), the set's mean kept (SPIKE-160 (F)); the NormalGL map's mean x and y subtracted (T0), then each vector longer than 1 scaled to length 1 (so mip 0's L and the chain's averaging see the same vectors); the direction stored stereographically (REND-090); the height from the Displacement map scaled to [0, 1]; roughness and AmbientOcclusion as read; a source larger than `N` is box-reduced to `N` first;
