@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: BUILD-093 The shader statistics command reports the driver's counts per stage of a WGSL entry point
-`cargo xtask shader-stats [--vertex NAME] [--fragment NAME[,NAME]...] [--format F] [--adapter TEXT] [--constant NAME=VALUE]... [--raw] FILE.wgsl...` SHALL compile each file's entry points with naga to SPIR-V with the options wgpu-hal passes on Vulkan, create a pipeline per fragment entry point (with the vertex entry point) and per compute entry point on a Vulkan device with `VK_KHR_pipeline_executable_properties`, and print per stage the driver's register count, local memory, stack and binary size; it draws and times nothing. `test-render` and `editor` SHALL write the terrain's composed WGSL modules into DIR with `--shader-dump DIR`, and only then.
+`cargo xtask shader-stats [--vertex NAME] [--fragment NAME[,NAME]...] [--format F] [--adapter TEXT] [--constant NAME=VALUE]... [--raw] FILE.wgsl...` SHALL run the `planet-render` example `shader_stats` (ash and naga stay render's, ADR 0004), which SHALL compile each file's entry points with naga to SPIR-V with the options wgpu-hal passes on Vulkan, create a pipeline per fragment entry point (with the vertex entry point) and per compute entry point on a Vulkan device with `VK_KHR_pipeline_executable_properties`, and print per stage the driver's register count, local memory, stack and binary size; it draws and times nothing. `test-render` and `editor` SHALL write the terrain's composed WGSL modules into DIR with `--shader-dump DIR`, and only then.
 
 Verify: A
 Status: active

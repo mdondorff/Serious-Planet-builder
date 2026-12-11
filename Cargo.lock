@@ -1572,10 +1572,12 @@ version = "0.0.0"
 name = "planet-render"
 version = "0.0.0"
 dependencies = [
+ "ash",
  "bcdec_rs",
  "egui",
  "egui-wgpu",
  "libm",
+ "naga",
  "planet-core",
  "planet-frame",
  "planet-generators",
@@ -2728,12 +2730,10 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
- "ash",
  "bcdec_rs",
  "flate2",
  "intel_tex_2",
  "libm",
- "naga",
  "planet-perf",
  "png",
 ]

@@ -11,16 +11,12 @@ rust-version.workspace = true
 # (already in the lock, pure Rust), which inflates the library's archives for `fetch-assets` (BUILD-090; lead, 2026-12-09: no hand-written
 # inflate); ADR 0005's "std-only" predates it. `pack-assets` (BUILD-092, ADR 0140) adds the block encoder intel_tex_2 (ISPC, prebuilt
 # kernels), png (already in the lock) and libm; bcdec_rs decodes in its tests.
-# `shader-stats` (BUILD-093, ADR 0142) adds ash and naga, both already in the lock through wgpu: naga writes SPIR-V as wgpu-hal does and ash
-# asks the Vulkan driver for each stage's statistics.
 [dependencies]
 planet-perf.workspace = true
 flate2 = "1.1.10"
 intel_tex_2 = "0.5.0"
 png.workspace = true
 libm.workspace = true
-ash = "=0.38.0"
-naga = { version = "=30.0.1", features = ["wgsl-in", "spv-out"] }
 
 [dev-dependencies]
 bcdec_rs = "0.2.1"

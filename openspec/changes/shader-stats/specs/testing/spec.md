@@ -7,7 +7,7 @@ Verify: A
 Status: active
 Source: Lead 2026-12-11 (S-GroundTex-5 S4; IDs), BUILD-093, ADR 0142
 Detail:
-- the tier A tests run without a GPU (naga only); the ignored test runs on Rasierklinge (`cargo test -p xtask -- --ignored the_driver_reports`);
+- the tier A tests run without a GPU (naga only) in render's `it` binary, which includes the example; the ignored test runs on Rasierklinge (`cargo test -p planet-render --test it -- --ignored the_driver_reports`); xtask's launcher test checks that WGSL paths are made absolute;
 - the options test pins the values wgpu-hal 30 sets (`spv_options` against `wgpu-hal/src/vulkan/adapter.rs`'s `naga_options`); a naga or wgpu upgrade updates both in one change (ADR 0142).
 
 #### Scenario: The fixture's layout
