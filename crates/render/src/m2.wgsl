@@ -969,6 +969,9 @@ const E4_HB_D: f32 = 0.0;
 const E4_HB_K: f32 = 0.5;
 const E4_MESO: f32 = 0.0;
 const E4_MACRO: f32 = 0.0;
+// SPIKE-163's cut (default on): macro and meso from GEN-222's break-up as the material function left it (`e4_bkm`, `e4_bgrad`): no second noise,
+// no second position; 0 keeps the first build's e4_fields (value noise on the face plane).
+const E4_CUT: f32 = 1.0;
 // attribution only (the owner's finding 1, 2026-12-11): 1 shades the sets with the geometric normal and a diffuse factor of 1 (the normal maps off)
 const E4_NONORMAL: f32 = 0.0;
 // 1: each set's diffuse factor divided by its mean_g (the pack's mean normal length at mip 0; the owner's look question, default off)
@@ -1095,7 +1098,20 @@ fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>,
     }
     // E4: the meso-normal and the macro layer, from both faces' frames inside the edge band (as the sets), so no cube-edge seam
     var macro_m = 1.0;
-    if (E4_MESO > 0.0 || E4_MACRO > 0.0) {
+    if (E4_CUT > 0.0 && (E4_MESO > 0.0 || E4_MACRO > 0.0)) {
+        // macro: the km part (2,048 m and 512 m about their mean, in [-0.4, 0.4]) scaled to [-1, 1]
+        macro_m = 1.0 + E4_MACRO * e4_bkm / 0.4;
+        let mw = select(0.0, b.wa, ((E4_MESO_SETS >> b.first) & 1u) != 0u) + select(0.0, b.wb, ((E4_MESO_SETS >> b.second) & 1u) != 0u);
+        if (mw > 0.0) {
+            // meso: the 8 m octave's gradient as a height of 4 m, faded by the footprint as e5_noise fades an 8 m octave
+            let fo = 1.0 - smoothstep(0.06, 0.25, foot / 8.0);
+            let len = length(nb);
+            let nu = nb / max(len, 1e-6);
+            let g = e4_bgrad * (4.0 * fo);
+            let gt = g - nu * dot(g, nu);
+            nb = normalize(nu - gt * (E4_MESO * mw)) * len;
+        }
+    } else if (E4_MESO > 0.0 || E4_MACRO > 0.0) {
         let pa = e5_pos_axis(node_index, local, up, ed.a);
         var fl = e4_fields(pa, foot);
         let t = clamp(ed.dist / 96.0, 0.0, 1.0);

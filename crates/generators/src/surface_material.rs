@@ -19,14 +19,15 @@ pub const MATERIAL_FUNCTION_VERSION: u32 = 1;
 /// The one implementation of the function (CON-07): the CPU canonical one.
 pub const MATERIAL_IMPLEMENTATION_ID: &str = "surface-material-v1";
 /// Version of the break-up noise (GEN-222): part of the surface material hash.
-pub const BREAKUP_VERSION: u32 = 1;
+pub const BREAKUP_VERSION: u32 = 2;
 /// The level and cells of the fixed tiles the slope and the climate are read from (GEN-221): the landform scale, about 38 m on the Earth.
 pub const MATERIAL_SLOPE_LEVEL: u8 = 13;
 pub const MATERIAL_SLOPE_CELLS: u32 = 32;
 /// The largest body radius the break-up's cells cover (GEN-222): `32 R` stays under 2^31 with 10 % margin.
 pub const MAX_BREAKUP_RADIUS_M: f64 = 6.0e7;
-/// The break-up's octaves: `(shift, salt, amplitude)` in 1/32 m cells (GEN-222).
-pub const BREAKUP_OCTAVES: [(u32, u32, f64); 2] = [(10, 4, 0.65), (8, 5, 0.35)];
+/// The break-up's octaves: `(shift, salt, amplitude, centred)` in 1/32 m cells (GEN-222): 32 m and 8 m summing to 1, then the km octaves
+/// (2,048 m and 512 m, version 2) added about their mean (`amplitude x (value - 1/2)`), so the mean stays 1/2 and the value lies in [-0.4, 1.4].
+pub const BREAKUP_OCTAVES: [(u32, u32, f64, bool); 4] = [(10, 4, 0.65, false), (8, 5, 0.35, false), (16, 6, 0.5, true), (14, 7, 0.3, true)];
 
 /// The liquid over a direction (GEN-221): the depth of liquid at `d` over ground at height `h_m`. The caller always gives one: the body's connected sea
 /// from its ocean mask, and lakes where it holds them.
@@ -104,15 +105,16 @@ pub fn breakup_from_cells(d: Vec3, c: [i64; 3], f: [f64; 3]) -> f64 {
             continue;
         }
         let mut value = 0.0;
-        for (shift, salt, amp) in BREAKUP_OCTAVES {
-            value += amp * breakup_octave(c[*u], c[*v], f[*u], f[*v], plane as u32, shift, salt);
+        for (shift, salt, amp, centred) in BREAKUP_OCTAVES {
+            let o = breakup_octave(c[*u], c[*v], f[*u], f[*v], plane as u32, shift, salt);
+            value += amp * if centred { o - 0.5 } else { o };
         }
         b += w[plane] / sum * value;
     }
     b
 }
 
-/// The break-up at the unit direction `d` of a body of radius `radius_m` (GEN-222), in `[0, 1]`.
+/// The break-up at the unit direction `d` of a body of radius `radius_m` (GEN-222), in `[-0.4, 1.4]` with mean 1/2 (version 2).
 pub fn breakup(d: Vec3, radius_m: f64) -> f64 {
     debug_assert!(radius_m <= MAX_BREAKUP_RADIUS_M, "a body beyond the break-up's cell range (GEN-222)");
     let q = [d.x * radius_m * 32.0, d.y * radius_m * 32.0, d.z * radius_m * 32.0];

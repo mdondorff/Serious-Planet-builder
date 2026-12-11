@@ -66,7 +66,7 @@ fn the_break_up_hash_of_the_shader_is_the_cpu_hash_bit_for_bit() {
     for &i in &[0i32, -1, 1, i32::MAX, i32::MIN, MAX_CELL as i32, -(MAX_CELL as i32)] {
         for &j in &[0i32, -1, i32::MAX, i32::MIN] {
             for plane in 0..3 {
-                for (_, salt, _) in BREAKUP_OCTAVES {
+                for (_, salt, _, _) in BREAKUP_OCTAVES {
                     cases.push((i, j, plane, salt));
                 }
             }
@@ -89,13 +89,13 @@ fn an_octave_of_the_shader_has_the_cpu_cells_bit_for_bit_and_its_value_within_th
         cases.push(BreakupOctaveCase { cu: cu as i32, cv: cv as i32, fu, fv, plane, shift, salt });
     };
     for _ in 0..3_000 {
-        let (shift, salt, _) = BREAKUP_OCTAVES[(next() * 2.0) as usize];
+        let (shift, salt, _, _) = BREAKUP_OCTAVES[(next() * BREAKUP_OCTAVES.len() as f64) as usize];
         let cu = ((next() - 0.5) * 2.0 * MAX_CELL as f64) as i64;
         let cv = ((next() - 0.5) * 2.0 * MAX_CELL as f64) as i64;
         push(cu, cv, next() as f32, next() as f32, (next() * 3.0) as u32, shift, salt);
     }
     // Negative cells, the cell edges of both octaves (t = 0 and t just under 1), and the largest cells.
-    for (shift, salt, _) in BREAKUP_OCTAVES {
+    for (shift, salt, _, _) in BREAKUP_OCTAVES {
         let step = 1i64 << shift;
         for &c in &[0i64, -1, -step, -step - 1, step - 1, step, MAX_CELL, -MAX_CELL, MAX_CELL - 1] {
             for &f in &[0.0f32, 0.5, 0.999_999_9] {
@@ -172,7 +172,8 @@ fn the_break_up_of_the_shader_from_an_anchor_and_an_offset_is_the_cpu_break_up_w
             c.cell,
             c.frac
         );
-        assert!((0.0..=1.0).contains(b), "case {k}: {b} is outside [0, 1]");
+        // GEN-222 version 2: the km octaves about their mean widen the range to [-0.4, 1.4]
+        assert!((-0.4..=1.4).contains(b), "case {k}: {b} is outside [-0.4, 1.4]");
     }
     eprintln!("the whole break-up: worst |GPU - CPU| {worst:e} against the bound {BREAKUP_BOUND:e}");
 }

@@ -73,14 +73,15 @@ fn oracle_breakup(d: Vec3, radius: f64) -> f64 {
             continue;
         }
         let mut value = 0.0;
-        for (shift, salt, amp) in [(10u32, 4u32, 0.65), (8, 5, 0.35)] {
+        for (shift, salt, amp, centred) in [(10u32, 4u32, 0.65, false), (8, 5, 0.35, false), (16, 6, 0.5, true), (14, 7, 0.3, true)] {
             let (i, j) = (c[*u].div_euclid(1 << shift), c[*v].div_euclid(1 << shift));
             let tu = ((c[*u] - i * (1 << shift)) as f64 + f[*u]) / f64::from(1u32 << shift);
             let tv = ((c[*v] - j * (1 << shift)) as f64 + f[*v]) / f64::from(1u32 << shift);
             let (su, sv) = (tu * tu * (3.0 - 2.0 * tu), tv * tv * (3.0 - 2.0 * tv));
             let val = |a: i64, bb: i64| f64::from(oracle_hash(a, bb, plane as u32, salt)) / 4_294_967_296.0;
             let lerp = |p: f64, q: f64, t: f64| p + (q - p) * t;
-            value += amp * lerp(lerp(val(i, j), val(i + 1, j), su), lerp(val(i, j + 1), val(i + 1, j + 1), su), sv);
+            let o = lerp(lerp(val(i, j), val(i + 1, j), su), lerp(val(i, j + 1), val(i + 1, j + 1), su), sv);
+            value += amp * if centred { o - 0.5 } else { o };
         }
         b += w[plane] / sum * value;
     }
@@ -100,7 +101,8 @@ fn the_break_up_is_the_noise_of_the_spec_bit_for_bit_and_in_range() {
         let d = Vec3::new(next() - 0.5, next() - 0.5, next() - 0.5).normalized();
         let b = breakup(d, R);
         assert_eq!(b.to_bits(), oracle_breakup(d, R).to_bits(), "at {d:?}");
-        assert!((0.0..=1.0).contains(&b), "{b} at {d:?}");
+        // version 2: the km octaves about their mean widen the range to [-0.4, 1.4] (GEN-222)
+        assert!((-0.4..=1.4).contains(&b), "{b} at {d:?}");
     }
 }
 
@@ -647,7 +649,7 @@ fn the_heights_over_a_label_are_the_same_bits_when_a_point_other_than_its_anchor
 fn the_material_hash_is_the_documented_encoding_of_the_readers_versions_and_the_definition_s_words() {
     use planet_core::hash::hash_u64s;
     let def = world(&[region_spec(3, "regions", 3.0, 0.0, &square())]);
-    // The encoding of WDEF-022 written out: the function's version 1, the implementation id's word, the break-up's version 1, then the words.
+    // The encoding of WDEF-022 written out: the function's version 1, the implementation id's word, the break-up's version 2 (GEN-222 v2), then the words.
     let id_word = hash_u64s(3, &"surface-material-v1".bytes().map(u64::from).collect::<Vec<_>>());
     let encode = |versions: [u64; 3], words: &[u64]| {
         let mut v = versions.to_vec();
@@ -655,11 +657,11 @@ fn the_material_hash_is_the_documented_encoding_of_the_readers_versions_and_the_
         hash_u64s(0x0073_6d68, &v)
     };
     let words = def.surface_material_words(BodyId::PLANET);
-    let want = encode([1, id_word, 1], &words);
+    let want = encode([1, id_word, 2], &words);
     assert_eq!(surface_material_hash(&def, BodyId::PLANET), want);
     // Each reader version word is in it: another value of any one gives another hash.
     for k in 0..3 {
-        let mut versions = [1, id_word, 1];
+        let mut versions = [1, id_word, 2];
         versions[k] = versions[k].wrapping_add(1);
         assert_ne!(encode(versions, &words), want, "version word {k}");
     }

@@ -96,6 +96,9 @@ impl SurfaceMaterialTable {
                     r("precipitation_mm", [250.0, 500.0, PI, PI], 150.0),
                     r("temperature_c", [-4.0, 2.0, PI, PI], 2.0),
                     r("liquid_depth_m", [NI, NI, 0.0, 0.25], 0.0),
+                    // SPIKE-163 (the owner, 2026-12-11): grass wants the wetter, concave ground; on dry, convex ground of a baked region it gives way
+                    // to soil (the fallback). Full at 0.45 and above, so the unbaked ground's neutral 0.5 keeps today's grass.
+                    r("moisture", [0.2, 0.45, PI, PI], 0.05),
                 ],
             ),
             e(

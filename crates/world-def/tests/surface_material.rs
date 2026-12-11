@@ -59,6 +59,8 @@ fn the_earth_preset_is_the_table_of_the_spec_entry_by_entry() {
                 resp("precipitation_mm", [250.0, 500.0, PI, PI], 150.0),
                 resp("temperature_c", [-4.0, 2.0, PI, PI], 2.0),
                 resp("liquid_depth_m", [NI, NI, 0.0, 0.25], 0.0),
+                // WDEF-021 (SPIKE-163, the owner 2026-12-11): grass wants the wetter, concave ground
+                resp("moisture", [0.2, 0.45, PI, PI], 0.05),
             ],
         },
         Entry {

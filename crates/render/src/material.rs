@@ -177,6 +177,41 @@ fn breakup_octave(cu: i32, cv: i32, fu: f32, fv: f32, plane: u32, shift: u32, sa
 
 // The break-up from an anchor's cells `c` (1/32 m, integer) and an offset `f` in cells (GEN-222): the offset's whole part moves into the cell first, the three
 // planes (x over (y, z), y over (z, x), z over (x, y)) are blended by `max(|d_a| - 1/2, 0)^2` normalised, two octaves (shift 10, salt 4, 0.65; shift 8, salt 5, 0.35).
+// SPIKE-163 (E4's cut): what the break-up leaves for the look layers, once per fragment: its km part (macro) and the 8 m octave's gradient along
+// the world axes, per metre (meso). Private, so set by the drivers' call before `ground_sets` reads them.
+var<private> e4_bkm: f32 = 0.0;
+var<private> e4_bgrad: vec3<f32> = vec3<f32>(0.0);
+
+// One octave's value and its gradient in the plane's (u, v), per cell of the octave: `(value, d/dtu, d/dtv)` (the smoothstep's derivative).
+fn breakup_octave_d(cu: i32, cv: i32, fu: f32, fv: f32, plane: u32, shift: u32, salt: u32) -> vec3<f32> {
+    let i = cu >> shift;
+    let j = cv >> shift;
+    let scale = f32(1u << shift);
+    let tu = (f32(cu - (i << shift)) + fu) / scale;
+    let tv = (f32(cv - (j << shift)) + fv) / scale;
+    let su = tu * tu * (3.0 - 2.0 * tu);
+    let sv = tv * tv * (3.0 - 2.0 * tv);
+    let dsu = 6.0 * tu * (1.0 - tu);
+    let dsv = 6.0 * tv * (1.0 - tv);
+    let v00 = ldexp(f32(breakup_hash(i, j, plane, salt)), -32);
+    let v10 = ldexp(f32(breakup_hash(i + 1, j, plane, salt)), -32);
+    let v01 = ldexp(f32(breakup_hash(i, j + 1, plane, salt)), -32);
+    let v11 = ldexp(f32(breakup_hash(i + 1, j + 1, plane, salt)), -32);
+    let a = v00 + (v10 - v00) * su;
+    let b = v01 + (v11 - v01) * su;
+    return vec3<f32>(a + (b - a) * sv, dsu * ((v10 - v00) + ((v11 - v01) - (v10 - v00)) * sv), dsv * (b - a));
+}
+
+// One plane's value (GEN-222 version 2: the 32 m and 8 m octaves, then the km octaves about their mean) and, for E4, its km part and the 8 m
+// octave's (u, v) gradient per metre: `(value, km, du, dv)`.
+fn breakup_plane(cu: i32, cv: i32, fu: f32, fv: f32, plane: u32) -> vec4<f32> {
+    let o8 = breakup_octave_d(cu, cv, fu, fv, plane, 8u, 5u);
+    let km = 0.5 * (breakup_octave(cu, cv, fu, fv, plane, 16u, 6u).x - 0.5) + 0.3 * (breakup_octave(cu, cv, fu, fv, plane, 14u, 7u).x - 0.5);
+    let value = 0.65 * breakup_octave(cu, cv, fu, fv, plane, 10u, 4u).x + 0.35 * o8.x + km;
+    // the 8 m octave's cell is 256 cells of 1/32 m: 8 m
+    return vec4<f32>(value, km, o8.y / 8.0, o8.z / 8.0);
+}
+
 fn breakup_from_cells(d: vec3<f32>, c0: vec3<i32>, f0: vec3<f32>) -> f32 {
     let k = floor(f0);
     let c = c0 + vec3<i32>(k);
@@ -185,15 +220,28 @@ fn breakup_from_cells(d: vec3<f32>, c0: vec3<i32>, f0: vec3<f32>) -> f32 {
     let w = r * r;
     let sum = w.x + w.y + w.z;
     var b = 0.0;
+    var km = 0.0;
+    var g = vec3<f32>(0.0);
     if (w.x > 0.0) {
-        b = b + w.x / sum * (0.65 * breakup_octave(c.y, c.z, f.y, f.z, 0u, 10u, 4u).x + 0.35 * breakup_octave(c.y, c.z, f.y, f.z, 0u, 8u, 5u).x);
+        let p = breakup_plane(c.y, c.z, f.y, f.z, 0u);
+        b = b + w.x / sum * p.x;
+        km = km + w.x / sum * p.y;
+        g = g + w.x / sum * vec3<f32>(0.0, p.z, p.w);
     }
     if (w.y > 0.0) {
-        b = b + w.y / sum * (0.65 * breakup_octave(c.z, c.x, f.z, f.x, 1u, 10u, 4u).x + 0.35 * breakup_octave(c.z, c.x, f.z, f.x, 1u, 8u, 5u).x);
+        let p = breakup_plane(c.z, c.x, f.z, f.x, 1u);
+        b = b + w.y / sum * p.x;
+        km = km + w.y / sum * p.y;
+        g = g + w.y / sum * vec3<f32>(p.w, 0.0, p.z);
     }
     if (w.z > 0.0) {
-        b = b + w.z / sum * (0.65 * breakup_octave(c.x, c.y, f.x, f.y, 2u, 10u, 4u).x + 0.35 * breakup_octave(c.x, c.y, f.x, f.y, 2u, 8u, 5u).x);
+        let p = breakup_plane(c.x, c.y, f.x, f.y, 2u);
+        b = b + w.z / sum * p.x;
+        km = km + w.z / sum * p.y;
+        g = g + w.z / sum * vec3<f32>(p.z, p.w, 0.0);
     }
+    e4_bkm = km;
+    e4_bgrad = g;
     return b;
 }
 
