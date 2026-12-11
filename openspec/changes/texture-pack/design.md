@@ -8,19 +8,19 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 | 9 | `normal` | `texture_2d_array<f32>` | `Bc5RgUnorm` | `Rg8Unorm` | the tangent normal's direction, stereographic: p = (x, y) / (1 + z) stored as p / 2 + 1/2; decode p = 2c - 1, n = (2p, 1 - |p|^2) / (1 + |p|^2) |
 | 10 | the material uniform | uniform | - | - | REND-080's table; E1 adds per slot a second vec4 and per set constants (section 4) |
 | 11 | `material_sampler` | sampler | filtering, repeat u and v, trilinear; no anisotropy (E5 measures it) | same | |
-| 12 | `rough_ao` | `texture_2d_array<f32>` | `Bc5RgUnorm` | `Rg8Unorm` | r the roughness; g = AO x L (section 2) |
+| 12 | `rough_ao` | `texture_2d_array<f32>` | `Bc5RgUnorm` | `Rg8Unorm` | r the roughness; g = L (section 2; AO out of g, owner 2026-12-11) |
 - One layer per set, the same layer order in all three, 1024 x 1024 with the full chain (11 levels); the layer order, each set's period (metres and `period_u` in 1/32 m, a multiple of 15), its bedded flag and mean roughness come from the pack manifest.
 - The fallback is chosen at device creation (`TEXTURE_COMPRESSION_BC` absent: lavapipe in CI), decoded from the same pack at load (`bcdec_rs`, ADR 0140); the same bindings and the same shader; BC7 texels equal, BC5 within 1/255 (hardware may interpolate BC5 above 8 bits).
 - Without a pack, one-layer 1 x 1 arrays of the same formats; the function stays off.
 
 ## 2. The normal's length in g (REND-087)
 - BC5 holds the direction's stereographic projection only (5a); the shader decodes a unit direction. M2's shading (SPIKE-160 L11) takes the diffuse as tone x |n|, |n| the length of the blended, unnormalised tangent normals: the mips' averaging shortens them, which keeps the mean lit luminance over footprints (REND-087).
-- So each mip texel stores L, the length of the box mean of the unnormalised tangent normals (at mip 0 the source's length after T0, at most 1: numerics review F2), folded into g: g = AO x L. The shader's tangent vector is (x, y, z) x g; tone x |blend| then is L11's shading with the AO applied.
+- So each mip texel stores L, the length of the box mean of the unnormalised tangent normals (at mip 0 the source's length after T0, at most 1: numerics review F2), stored as g = L. The shader's tangent vector is (x, y, z) x g; tone x |blend| then is L11's shading. AO is not stored (owner, 2026-12-11, section 5b).
 - Without it, SPIKE-160's normalised-shading runs drifted -1 to -11 %; the gate is at most 2 % per set.
 
 ## 3. The pack (BUILD-092)
 - `cargo xtask pack-assets` reads library sets (ADR 0139) through their manifests (CC0 1.0 only, sha256 checked) and writes a pack: `pack.toml` (version, size, mips, the sets in layer order with name, period_m, period_u, bedded, mean roughness, mean luminance (linear, Rec. 709, mip 0 after the flatten), the source manifest's archive sha256) and three files, `albedo_height.bc`, `normal.bc`, `rough_ao.bc` (a 32-byte header: magic, version, format, size, layers, mips; then the blocks layer by layer, level by level), each pinned by sha256 in `pack.toml`.
-- Per set, in f32 linear before the mips: the albedo's low frequencies flattened (SPIKE-160 (F)); the normal map's mean x and y removed (T0); the height from Displacement (16-bit) to [0, 1]; roughness and AO as read. Mips are box means in linear light; L per texel from the unnormalised normals.
+- Per set, in f32 linear before the mips: the albedo's low frequencies flattened (SPIKE-160 (F)); the normal map's mean x and y removed (T0); the height from Displacement (16-bit) to [0, 1]; roughness as read; AO read and validated, not stored (5b). Mips are box means in linear light; L per texel from the unnormalised normals.
 - The encoder: `intel_tex_2` 0.5.0 (ISPC, BC7 alpha profile "slow", BC5); offline only, never at runtime.
 - Packs live in `SeriousPlanetData/library/packs/<name>/` (ADR 0121, 0139); the committed CI pack `tests/assets/ground-pack/` holds the five sets at 128 x 128 (8 levels), under 1 MB, and is the only pack bytes CI reads.
 
@@ -46,19 +46,19 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 
 | Set | Size | BC7 RMS | BC7 p99 | Normal RMS | Normal p99 | rough_ao RMS | rough_ao p99 |
 |---|---|---|---|---|---|---|---|
-| Rock030 | 128 | 2.65 | 7 | 3.01 | 7.40 | 2.07 | 6 |
-| Gravel026 | 128 | 4.84 | 13 | 2.54 | 5.05 | 3.40 | 9 |
-| Snow006 | 128 | 1.20 | 3 | 0.58 | 1.79 | 1.09 | 4 |
-| Grass004 | 128 | 4.18 | 11 | 1.05 | 2.01 | 1.54 | 4 |
-| Ground037 | 128 | 3.18 | 9 | 0.73 | 1.27 | 1.25 | 3 |
-| Rock030 | 1024 | 2.66 | 7 | 3.67 | 9.31 | 2.25 | 8 |
-| Gravel026 | 1024 | 4.84 | 13 | 3.48 | 8.08 | 4.05 | 12 |
-| Snow006 | 1024 | 1.20 | 3 | 1.51 | 3.96 | 1.09 | 4 |
-| Grass004 | 1024 | 6.24 | 17 | 2.87 | 5.94 | 3.90 | 10 |
-| Ground037 | 1024 | 5.09 | 15 | 2.94 | 6.21 | 2.24 | 7 |
-| Grad (fixture) | 64 | 20.37 | 54 | 1.14 | 1.99 | 1.13 | 2 |
-| Check (fixture) | 64 | 1.77 | 5 | 1.14 | 1.99 | 1.16 | 2 |
-| Noise (fixture) | 64 | 29.25 | 99 | 1.14 | 1.99 | 1.15 | 2 |
+| Rock030 | 128 | 2.65 | 7 | 3.01 | 7.40 | 2.19 | 7 |
+| Gravel026 | 128 | 4.84 | 13 | 2.54 | 5.05 | 2.23 | 5 |
+| Snow006 | 128 | 1.20 | 3 | 0.58 | 1.79 | 0.71 | 2 |
+| Grass004 | 128 | 4.18 | 11 | 1.05 | 2.01 | 1.50 | 4 |
+| Ground037 | 128 | 3.18 | 9 | 0.73 | 1.27 | 1.13 | 3 |
+| Rock030 | 1024 | 2.66 | 7 | 3.67 | 9.31 | 2.38 | 8 |
+| Gravel026 | 1024 | 4.84 | 13 | 3.48 | 8.08 | 2.60 | 8 |
+| Snow006 | 1024 | 1.20 | 3 | 1.51 | 3.96 | 0.96 | 3 |
+| Grass004 | 1024 | 6.24 | 17 | 2.87 | 5.94 | 3.56 | 9 |
+| Ground037 | 1024 | 5.09 | 15 | 2.94 | 6.21 | 2.19 | 7 |
+| Grad (fixture) | 64 | 20.37 | 54 | 1.14 | 1.99 | 0.79 | 2 |
+| Check (fixture) | 64 | 1.77 | 5 | 1.14 | 1.99 | 0.82 | 2 |
+| Noise (fixture) | 64 | 29.25 | 99 | 1.14 | 1.99 | 0.81 | 2 |
 
 - The normal encodings measured (lead's option (c)), worst level, normal RMS / p99 in degrees at 1024:
 
@@ -71,3 +71,10 @@ Agreed with sonnet-crusader (E1, the port) on 2026-12-10 before either codes; E1
 | Ground037 | 2.88 / 6.04 | 2.95 / 6.95 | 2.94 / 6.21 |
 
 - No encoding brings every set inside 3 deg / 8 deg: at 1024 the residue is BC5's eight steps per block across mip 0's micro-relief, not the rim. Stereographic halves Rock030's p99; the lead adopted stereographic (2026-12-10) for one division and a dot in the decode; the 3 deg / 8 deg targets stay unmet at 1024 (Rock030, Gravel026) and the 1.1 x guard covers them.
+
+### 5b. AO out of g (owner, 2026-12-11)
+- REND-087 on the decoded 1K pack failed with g = AO_mip x L: rock +2.76 %, scree +5.33 % (1 km, 30 deg; the twin reading the pack). The cause: each level's mean AO times its normals' length; the mip-0 clamp is neutral, BC adds at most +0.15 points (`spikes/m2-cuts/results/results.md`, spike/e5-cuts).
+- With g = L every set passes: rock +1.78, scree +1.05, grass -0.70, soil +0.76, snow -0.43 %, the mix -0.97 %; AO folded into the vectors before the mips left rock +2.07 %.
+- The owner's look: `lanes/digest/sprints/S-GroundTex-5/e3-ao/` (product against g = L at 15 poses; up to +5.7 sRGB lighter at midday).
+- AO in the pack: a linear BC7 `rough_ao` (r roughness, g L, b AO) at the same 1 B a texel doubled the roughness and L errors (1024, level 0, per channel: Grass004 r 7.92 g 6.58 /255; Gravel026 3.69 4.49), over TEST-231's references; so `rough_ao` stays BC5 (r roughness, g L) and AO stays in the library's sources for a later re-pack (indirect use: ambient x AO).
+

@@ -1,5 +1,5 @@
 //! REND-090: the ground's texture pack (BUILD-092, ADR 0140) as three `texture_2d_array`s and their sampler: binding 8 albedo + height
-//! (BC7 sRGB), 9 the normal's direction (BC5), 12 roughness and AO x L (BC5), 11 the sampler. On an adapter without
+//! (BC7 sRGB), 9 the normal's direction (BC5), 12 roughness and L (BC5; AO out of g, owner 2026-12-11), 11 the sampler. On an adapter without
 //! `TEXTURE_COMPRESSION_BC` the same pack is decoded at load (`bcdec_rs`) into `Rgba8UnormSrgb`, `Rg8Unorm` and `Rg8Unorm`; without a
 //! pack the bindings hold one-layer 1 x 1 arrays and the material function stays off.
 use std::path::Path;
@@ -15,7 +15,7 @@ pub struct PackSet {
     pub bedded: bool,
     pub mean_roughness: f64,
     pub mean_luminance: f64,
-    /// The mean of g = AO x L over mip 0.
+    /// The mean of g = L over mip 0.
     pub mean_g: f64,
 }
 
