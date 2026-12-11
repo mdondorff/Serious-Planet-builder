@@ -1,0 +1,1 @@
+- 2026-12-11 fixture-climate-bilinear: the --regions world's fixture base blends its climate bilinearly between the coarse nodes (GEN-223), removing the 8 to 10 km node-aligned material squares of the owner's F9 frame 27989

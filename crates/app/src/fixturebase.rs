@@ -92,35 +92,37 @@ impl LatticeSource for FixtureLattice {
         if i > self.res || j > self.res {
             return Err(ReadError::Source(format!("node ({}, {i}, {j}) is outside the {} cells of the lattice", face.0, self.res)));
         }
-        // The coarse lattice at the finer node: bilinear in the elevation between its four vertices, the other channels of the nearest.
+        // The coarse lattice at the finer node (GEN-223): bilinear between its four vertices in the elevation, the precipitation and the temperature at sea level
+        // (GEN-220: each vertex's temperature plus the lapse of its own elevation, blended, less the lapse of the finer node's elevation); the continent is the
+        // cell corner's. A coarse node off the rectangles reads as it is.
         let ratio = self.res / self.coarse.res();
         let (ci, cj) = (i / ratio, j / ratio);
         let (fi, fj) = (f64::from(i % ratio) / f64::from(ratio), f64::from(j % ratio) / f64::from(ratio));
         let coarse_res = self.coarse.res();
         let (ci1, cj1) = ((ci + 1).min(coarse_res), (cj + 1).min(coarse_res));
         let s = self.coarse.at(face, ci, cj)?;
-        // The coarse node's temperature was made with the coarse node's elevation. The sea-level conversion of the climate (GEN-220) adds the lapse of the elevation it reads, which here is the finer one, so the
-        // temperature carries the difference: the converted value is the coarse node's temperature at sea level, constant inside the coarse cell like the other channels.
-        let (coarse_e, coarse_t) = (f64::from(s.elevation_m), f64::from(s.temperature_c));
-        let with_elevation = |mut s: GlobalSample, z: f32| {
-            s.elevation_m = z;
-            s.temperature_c =
-                (coarse_t + planet_generators::global::lapse_c(coarse_e) - planet_generators::global::lapse_c(f64::from(z))) as f32;
-            s
+        let exact = self.exact(face, i, j);
+        if fi == 0.0 && fj == 0.0 && exact.is_none() {
+            return Ok(s);
+        }
+        let c = if fi == 0.0 && fj == 0.0 {
+            [s, s, s, s]
+        } else {
+            [s, self.coarse.at(face, ci1, cj)?, self.coarse.at(face, ci, cj1)?, self.coarse.at(face, ci1, cj1)?]
         };
-        if let Some(z) = self.exact(face, i, j) {
-            return Ok(with_elevation(s, z));
-        }
-        if fi != 0.0 || fj != 0.0 {
-            let (a, b, c, d) = (
-                f64::from(s.elevation_m),
-                f64::from(self.coarse.at(face, ci1, cj)?.elevation_m),
-                f64::from(self.coarse.at(face, ci, cj1)?.elevation_m),
-                f64::from(self.coarse.at(face, ci1, cj1)?.elevation_m),
-            );
-            return Ok(with_elevation(s, (a * (1.0 - fi) * (1.0 - fj) + b * fi * (1.0 - fj) + c * (1.0 - fi) * fj + d * fi * fj) as f32));
-        }
-        Ok(s)
+        // One blend for every channel, in the order the elevation was always blended (its bits are unchanged).
+        let blend = |v: &dyn Fn(&GlobalSample) -> f64| {
+            v(&c[0]) * (1.0 - fi) * (1.0 - fj) + v(&c[1]) * fi * (1.0 - fj) + v(&c[2]) * (1.0 - fi) * fj + v(&c[3]) * fi * fj
+        };
+        let z = exact.unwrap_or_else(|| blend(&|g| f64::from(g.elevation_m)) as f32);
+        let lapse = planet_generators::global::lapse_c;
+        let t0 = blend(&|g| f64::from(g.temperature_c) + lapse(f64::from(g.elevation_m)));
+        Ok(GlobalSample {
+            continent: s.continent,
+            elevation_m: z,
+            temperature_c: (t0 - lapse(f64::from(z))) as f32,
+            precipitation_mm: blend(&|g| f64::from(g.precipitation_mm)) as f32,
+        })
     }
 }
 
@@ -201,19 +203,100 @@ mod tests {
         assert!(l.at(Face(2), 65, 0).is_err() && l.at(Face(3), 0, 0).is_err());
     }
 
-    // spec: GEN-220
+    // spec: GEN-220, GEN-223
     #[test]
-    fn the_sea_level_temperature_of_the_fixture_is_the_coarse_nodes_inside_its_cell_whatever_the_exact_elevation() {
+    fn the_sea_level_temperature_of_the_fixture_is_the_bilinear_blend_of_the_coarse_nodes_whatever_the_exact_elevation() {
         use planet_generators::climate::SeaLevelLattice;
         use planet_generators::global::lapse_c;
         let l = lattice(1);
         let sea = SeaLevelLattice(&l);
-        // Inside the rectangle (exact elevations that differ from the coarse node's) and outside it (the bilinear elevation): T0 is the coarse node's temperature (5 C) plus the lapse of the coarse node's own elevation.
+        // Inside the rectangle (exact elevations that differ from the coarse node's) and outside it (the bilinear elevation): T0 is the bilinear blend of the four
+        // coarse nodes' T0, each its temperature (5 C) plus the lapse of its own elevation (GEN-220, GEN-223; before GEN-223 it was the cell corner's, constant over
+        // the coarse cell: the F9 frame 27989's node-aligned plateaus).
         for (i, j) in [(16, 24), (25, 29), (20, 27), (26, 24), (3, 5), (61, 2), (40, 56)] {
-            let coarse_e = f64::from(10 * (i / 8) + 100 * (j / 8));
-            let want = 5.0 + lapse_c(coarse_e);
+            let t0 = |ci: u32, cj: u32| 5.0 + lapse_c(f64::from(10 * ci.min(8) + 100 * cj.min(8)));
+            let (ci, cj, fi, fj) = (i / 8, j / 8, f64::from(i % 8) / 8.0, f64::from(j % 8) / 8.0);
+            let want = t0(ci, cj) * (1.0 - fi) * (1.0 - fj)
+                + t0(ci + 1, cj) * fi * (1.0 - fj)
+                + t0(ci, cj + 1) * (1.0 - fi) * fj
+                + t0(ci + 1, cj + 1) * fi * fj;
             let got = f64::from(sea.at(Face(2), i, j).unwrap().temperature_c);
             assert!((got - want).abs() < 1e-4, "node ({i}, {j}): T0 {got} against {want}");
+        }
+    }
+
+    /// A coarse lattice of 8 cells whose climate varies over the face (2): the temperature `20 - i + 0.5 j` C at the node's own elevation `10 i + 100 j` m and the
+    /// precipitation `100 + 40 i + 25 j` mm.
+    struct ClimateCoarse;
+
+    impl LatticeSource for ClimateCoarse {
+        fn res(&self) -> u32 {
+            8
+        }
+        fn at(&self, face: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
+            if face != Face(2) || i > 8 || j > 8 {
+                return Err(ReadError::Source(format!("coarse node ({}, {i}, {j})", face.0)));
+            }
+            let (fi, fj) = (f64::from(i), f64::from(j));
+            Ok(GlobalSample {
+                continent: 1.0,
+                elevation_m: (10.0 * fi + 100.0 * fj) as f32,
+                temperature_c: (20.0 - fi + 0.5 * fj) as f32,
+                precipitation_mm: (100.0 + 40.0 * fi + 25.0 * fj) as f32,
+            })
+        }
+    }
+
+    // spec: GEN-223
+    #[test]
+    fn the_climate_channels_are_bilinear_between_the_coarse_nodes_with_no_step_at_a_cell_edge_and_the_corners_kept() {
+        use planet_generators::climate::SeaLevelLattice;
+        use planet_generators::global::lapse_c;
+        let l = FixtureLattice::sample(64, Face(2), (16, 24, 10, 6), &direction, &base, Arc::new(ClimateCoarse), 1).unwrap();
+        let sea = SeaLevelLattice(&l);
+        let coarse = |ci: u32, cj: u32| ClimateCoarse.at(Face(2), ci.min(8), cj.min(8)).unwrap();
+        let coarse_t0 = |ci: u32, cj: u32| {
+            let c = coarse(ci, cj);
+            f64::from(c.temperature_c) + lapse_c(f64::from(c.elevation_m))
+        };
+        let blend = |v: &dyn Fn(u32, u32) -> f64, i: u32, j: u32| {
+            let (ci, cj, fi, fj) = (i / 8, j / 8, f64::from(i % 8) / 8.0, f64::from(j % 8) / 8.0);
+            v(ci, cj) * (1.0 - fi) * (1.0 - fj)
+                + v(ci + 1, cj) * fi * (1.0 - fj)
+                + v(ci, cj + 1) * (1.0 - fi) * fj
+                + v(ci + 1, cj + 1) * fi * fj
+        };
+        let p_of = |ci: u32, cj: u32| f64::from(coarse(ci, cj).precipitation_mm);
+        // Every node of rows across the rectangle and outside it: the precipitation and the sea-level temperature are the blend (f32 rounding).
+        for j in [0u32, 7, 8, 9, 26, 63, 64] {
+            for i in 0..=64u32 {
+                let got = l.at(Face(2), i, j).unwrap();
+                let (p, t0) = (blend(&p_of, i, j), blend(&coarse_t0, i, j));
+                assert!(
+                    (f64::from(got.precipitation_mm) - p).abs() < 1e-3,
+                    "node ({i}, {j}): precipitation {} against {p}",
+                    got.precipitation_mm
+                );
+                let got_t0 = f64::from(sea.at(Face(2), i, j).unwrap().temperature_c);
+                assert!((got_t0 - t0).abs() < 1e-3, "node ({i}, {j}): T0 {got_t0} against {t0}");
+            }
+        }
+        // The coarse nodes keep their own values (a corner of four cells, off the rectangle).
+        for (ci, cj) in [(0u32, 0u32), (1, 1), (7, 2), (8, 8)] {
+            let got = l.at(Face(2), 8 * ci, 8 * cj).unwrap();
+            let want = coarse(ci, cj);
+            assert_eq!(
+                (got.precipitation_mm.to_bits(), got.temperature_c.to_bits()),
+                (want.precipitation_mm.to_bits(), want.temperature_c.to_bits()),
+                "coarse node ({ci}, {cj})"
+            );
+        }
+        // No step at a cell edge: neighbouring nodes of a row differ by at most the coarse step over the ratio (40 mm / 8 = 5 mm), never by a coarse step.
+        for j in [3u32, 30] {
+            for i in 0..64u32 {
+                let (a, b) = (l.at(Face(2), i, j).unwrap().precipitation_mm, l.at(Face(2), i + 1, j).unwrap().precipitation_mm);
+                assert!((b - a - 5.0).abs() < 1e-3, "nodes ({i}, {j}) to ({}, {j}): {a} -> {b}", i + 1);
+            }
         }
     }
 
