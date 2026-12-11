@@ -596,8 +596,9 @@ mod tests {
             let sx = if (i % n + i / n).is_multiple_of(2) { 0.9 } else { -0.9 };
             *px = [sx * 0.5 + 0.5, 0.5, 0.9 * 0.5 + 0.5, 1.0];
         }
+        // AO 0.5 everywhere: g = L ignores it (owner, 2026-12-11, AO out of g); g = AO x L would halve every level's g
         for px in src.ao.iter_mut() {
-            *px = [1.0, 1.0, 1.0, 1.0];
+            *px = [0.5, 0.5, 0.5, 1.0];
         }
         let lv = process(&src, n).unwrap();
         let mean_g = |l: usize| lv.rough_ao[l].iter().map(|p| f64::from(p[1])).sum::<f64>() / lv.rough_ao[l].len() as f64 / 255.0;
