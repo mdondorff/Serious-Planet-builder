@@ -119,8 +119,8 @@ pub(crate) const SURFACE_MATERIAL_WGSL: &str = r#"
 // The surface material function (REND-080, GEN-221, GEN-222). Group 0 binding 10: the body's table (packed by `planet_frame::surface_material::pack_table`): head x the entries,
 // y the materials, z the fallback's slot, w the rules; flags x 1 when the lit ground uses the weights; an entry x its material's slot, y its first response, z its responses, w 0 for a substrate and 1 for an
 // overlay; a response's corners `(a, b, c, d)` (open ends as the largest f32) and `(channel, break-up amplitude, -, -)`; per material slot its appearance
-// `(albedo rgb, roughness)`; per rule three vec4 of channel biases and sixteen of material scales (1 where the rule names none); the frame's water levels W,
-// four a vec4, by the slot in bits 8 to 15 of a water node's word (lane w of its tile reference: bits 0 to 7 the rule word, bit 31 water).
+// `(albedo rgb, roughness)`; per rule three vec4 of channel biases and sixteen of material scales (1 where the rule names none); the frame's sea levels W,
+// four a vec4, by the slot in bits 8 to 15 of a sea node's word (lane w of its tile reference: bits 0 to 7 the rule word, bit 31 the sea mark, REND-092).
 struct MaterialTable {
     head: vec4<u32>,
     flags: vec4<u32>,
