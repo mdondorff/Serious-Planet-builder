@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 pub type Res<T = ()> = Result<T, String>;
 
-const USAGE: &str = "shader-stats [--vertex NAME] [--fragment NAME[,NAME]...] [--format F] [--adapter TEXT] [--raw] FILE.wgsl...";
+const USAGE: &str = "shader-stats [--vertex NAME] [--fragment NAME[,NAME]...] [--format F] [--adapter TEXT] [--constant NAME=VALUE]... [--raw] FILE.wgsl...";
 
 /// The colour format of a float fragment output (`--format`), Vulkan's name in lower case.
 const FORMATS: [(&str, vk::Format); 4] = [
@@ -27,6 +27,7 @@ struct Args {
     format: Option<vk::Format>,
     adapter: Option<String>,
     raw: bool,
+    constants: Vec<(String, f64)>,
 }
 
 fn parse(args: &[String]) -> Res<Args> {
@@ -46,6 +47,16 @@ fn parse(args: &[String]) -> Res<Args> {
             }
             "--adapter" => a.adapter = Some(value("part of an adapter name")?),
             "--raw" => a.raw = true,
+            "--constant" => {
+                let c = value("NAME=VALUE")?;
+                let (n, v) = c.split_once('=').ok_or_else(|| format!("--constant {c}: NAME=VALUE"))?;
+                let v = match v {
+                    "true" => 1.0,
+                    "false" => 0.0,
+                    v => v.parse::<f64>().map_err(|e| format!("--constant {c}: {e}"))?,
+                };
+                a.constants.push((n.to_string(), v));
+            }
             f if f.starts_with("--") => return Err(format!("unknown option {f}; usage: {USAGE}")),
             f => a.files.push(PathBuf::from(f)),
         }
@@ -351,9 +362,18 @@ fn load(path: &Path) -> Res<(naga::Module, naga::valid::ModuleInfo, u64)> {
 }
 
 /// One stage's SPIR-V as wgpu-hal 30 makes it: overrides processed for the entry point, then written for it alone.
-pub fn stage_spirv(module: &naga::Module, info: &naga::valid::ModuleInfo, ep: usize, options: &spv::Options) -> Res<Vec<u32>> {
+pub fn stage_spirv(
+    module: &naga::Module,
+    info: &naga::valid::ModuleInfo,
+    ep: usize,
+    options: &spv::Options,
+    overrides: &[(String, f64)],
+) -> Res<Vec<u32>> {
     let e = &module.entry_points[ep];
-    let constants: naga::back::PipelineConstants = Default::default();
+    let mut constants: naga::back::PipelineConstants = Default::default();
+    for (n, v) in overrides {
+        constants.insert(n.clone(), *v);
+    }
     let (m, i) = naga::back::pipeline_constants::process_overrides(module, info, Some((e.stage, e.name.as_str())), &constants)
         .map_err(|err| format!("{}: overrides: {err}", e.name))?;
     let po = spv::PipelineOptions { entry_point: e.name.clone(), shader_stage: e.stage };
@@ -368,6 +388,8 @@ struct Gpu {
     vendor: u32,
     robust: Robustness,
     header: String,
+    /// The pipeline's override constants (`--constant`), as wgpu's `PipelineCompilationOptions::constants`.
+    constants: Vec<(String, f64)>,
 }
 
 impl Drop for Gpu {
@@ -467,7 +489,7 @@ fn open(adapter: Option<&str>) -> Res<Gpu> {
             if robust.buffer_access2 { "unchecked (robustBufferAccess2)" } else { "restrict" },
             if robust.image_access { "unchecked (robustImageAccess)" } else { "restrict" },
         );
-        Ok(Gpu { _entry: entry, inst, dev, pep, vendor: p.vendor_id, robust, header })
+        Ok(Gpu { _entry: entry, inst, dev, pep, vendor: p.vendor_id, robust, header, constants: Vec::new() })
     }
 }
 
@@ -549,8 +571,8 @@ impl Gpu {
     ) -> Res<Vec<Executable>> {
         let (map, b) = vulkan_bindings(&bindings(module)?);
         let options = spv::Options { binding_map: map, ..spv_options(self.robust) };
-        let vwords = stage_spirv(module, info, vs, &options)?;
-        let fwords = stage_spirv(module, info, fs, &options)?;
+        let vwords = stage_spirv(module, info, vs, &options, &self.constants)?;
+        let fwords = stage_spirv(module, info, fs, &options, &self.constants)?;
         let (attrs, stride) = vertex_inputs(module, vs)?;
         let targets = fragment_targets(module, fs, float);
         unsafe {
@@ -626,7 +648,7 @@ impl Gpu {
 
     fn compute(&self, module: &naga::Module, info: &naga::valid::ModuleInfo, cs: usize) -> Res<Vec<Executable>> {
         let (map, b) = vulkan_bindings(&bindings(module)?);
-        let words = stage_spirv(module, info, cs, &spv::Options { binding_map: map, ..spv_options(self.robust) })?;
+        let words = stage_spirv(module, info, cs, &spv::Options { binding_map: map, ..spv_options(self.robust) }, &self.constants)?;
         unsafe {
             let (layout, sets) = self.layout(&b, vk::ShaderStageFlags::COMPUTE)?;
             let m = self.module(&words)?;
@@ -691,8 +713,17 @@ pub fn plan(module: &naga::Module, vertex: Option<&str>, fragments: &[String]) -
 
 pub fn run(_root: &Path, args: &[String]) -> Res {
     let a = parse(args)?;
-    let gpu = open(a.adapter.as_deref())?;
+    let mut gpu = open(a.adapter.as_deref())?;
+    gpu.constants = a.constants.clone();
     println!("{}", gpu.header);
+    println!(
+        "override constants: {}",
+        if a.constants.is_empty() {
+            "none (each override at its default)".to_string()
+        } else {
+            a.constants.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join(", ")
+        }
+    );
     let mut rows = Vec::new();
     for file in &a.files {
         let (module, info, hash) = load(file)?;
@@ -821,7 +852,7 @@ struct FOut { @location(0) c: vec4<f32>, @location(1) id: vec4<u32> }
         let (map, vb) = vulkan_bindings(&bindings(&m).unwrap());
         assert_eq!(vb[1], (0, 1, vk::DescriptorType::STORAGE_BUFFER, 1), "group 0's binding 2 is Vulkan binding 1, as wgpu-hal numbers it");
         let words =
-            stage_spirv(&m, &i, ep(&m, "fs_main"), &spv::Options { binding_map: map, ..spv_options(Robustness::default()) }).unwrap();
+            stage_spirv(&m, &i, ep(&m, "fs_main"), &spv::Options { binding_map: map, ..spv_options(Robustness::default()) }, &[]).unwrap();
         assert_eq!(words[0], 0x0723_0203, "SPIR-V magic");
         assert_eq!(words[1], 0x0001_0600, "SPIR-V 1.6");
     }
@@ -848,6 +879,24 @@ struct FOut { @location(0) c: vec4<f32>, @location(1) id: vec4<u32> }
 
     // spec: BUILD-093, TEST-236
     #[test]
+    fn override_constants_reach_the_spirv() {
+        let src = "override HEAVY: bool = false;
+@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    var x = p.x;
+    if (HEAVY) { for (var k = 0u; k < 8u; k++) { x = sin(x * 1.3 + f32(k)); } }
+    return vec4<f32>(x);
+}
+";
+        let m = naga::front::wgsl::parse_str(src).unwrap();
+        let i = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).unwrap();
+        let o = spv_options(Robustness::default());
+        let off = stage_spirv(&m, &i, 0, &o, &[]).unwrap();
+        let on = stage_spirv(&m, &i, 0, &o, &[("HEAVY".into(), 1.0)]).unwrap();
+        assert_ne!(off, on, "the renderer's material pipelines set SURFACE_MATERIAL this way; without it the function is dead code");
+    }
+
+    // spec: BUILD-093, TEST-236
+    #[test]
     fn arguments_are_checked() {
         assert!(parse(&[]).unwrap_err().contains("no WGSL file"));
         assert!(parse(&["--format".into(), "rgb9".into(), "a.wgsl".into()]).unwrap_err().contains("rgba16float"));
@@ -855,6 +904,10 @@ struct FOut { @location(0) c: vec4<f32>, @location(1) id: vec4<u32> }
         let a = parse(&["--fragment".into(), "fs_a,fs_b".into(), "x.wgsl".into(), "y.wgsl".into()]).unwrap();
         assert_eq!(a.fragments, vec!["fs_a", "fs_b"]);
         assert_eq!(a.files.len(), 2);
+        let c =
+            parse(&["--constant".into(), "SURFACE_MATERIAL=true".into(), "--constant".into(), "K=0.5".into(), "x.wgsl".into()]).unwrap();
+        assert_eq!(c.constants, vec![("SURFACE_MATERIAL".to_string(), 1.0), ("K".to_string(), 0.5)]);
+        assert!(parse(&["--constant".into(), "K".into(), "x.wgsl".into()]).unwrap_err().contains("NAME=VALUE"));
     }
 
     // spec: BUILD-093, TEST-236

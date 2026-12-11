@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: TEST-236 The shader statistics command is tested against wgpu's options and a real driver
-The shader statistics command (BUILD-093) SHALL be tested at tier A for its SPIR-V options against wgpu-hal 30's, its pipeline layout (every declared resource), vertex inputs and colour targets from a fixture WGSL, its source hash against the shader dump's, its entry point pairing and refusals, NVIDIA's local-memory decode and the change column; the shader dump for writing each new source once with its index line and nothing when off; and locally by an ignored test on a driver with `VK_KHR_pipeline_executable_properties` that a small fragment shader reports registers and no local memory and an indexed 64-element `vec4` array reports at least its own size (64 x 16 bytes); and that `generate` refuses `--shader-dump`.
+The shader statistics command (BUILD-093) SHALL be tested at tier A for its SPIR-V options against wgpu-hal 30's, its pipeline layout (every declared resource), vertex inputs and colour targets from a fixture WGSL, its source hash against the shader dump's, its entry point pairing and refusals, an override constant reaching the SPIR-V, NVIDIA's local-memory decode and the change column; the shader dump for writing each new source once with its index line and nothing when off; and locally by an ignored test on a driver with `VK_KHR_pipeline_executable_properties` that a small fragment shader reports registers and no local memory and an indexed 64-element `vec4` array reports at least its own size (64 x 16 bytes); and that `generate` refuses `--shader-dump`.
 
 Verify: A
 Status: active

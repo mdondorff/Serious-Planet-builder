@@ -6,7 +6,7 @@ Never judge register pressure or spills from WGSL alone: naga and the driver dec
 
 **1. Baseline.** Dump the exact source and measure it.
 - `planet test-render ... --shader-dump target/shader-dump/<name>` (the same scene, look, pack and switches as the timing run); `index.txt` names each module file.
-- `cargo xtask shader-stats --vertex <vs> --fragment <fs> target/shader-dump/<name>/<file>.wgsl`: registers, local B, stack B, binary B per stage; the header names the adapter and driver.
+- `cargo xtask shader-stats --fragment <fs> --constant <NAME=VALUE>... target/shader-dump/<name>/<file>.wgsl` with the pipeline's override constants (the terrain's material pipelines: `--constant SURFACE_MATERIAL=1`; see `MATERIAL_CONSTANTS` in `terrain.rs`): without them the gated code is dead and every variant measures the same: registers, local B, stack B, binary B per stage; the header names the adapter and driver.
 - Local B above 0 means spills or an indexed array in local memory; NVIDIA does not separate the two.
 
 **2. One change at a time.** Change one thing, dump again, and pass both files: `shader-stats ... before.wgsl after.wgsl` prints each count's change.
