@@ -1431,9 +1431,14 @@ When the lit plan turns the surface material function on (REND-080) and the mate
 
 Verify: A, B, C
 Status: active
-Source: Lead 2026-12-10 (S-GroundTex-5 E1, order #241); owner with Carbon 2026-12-10 (D1 of S-GroundTex-4: E1 and M2 promoted into O5); `spikes/sgt4-e4/results/` (E4; F9 31857's hard edge from the cut by slot); SPIKE-161, SPIKE-160, REND-080, REND-044, REND-089, REND-090, LOOK-015, LOOK-016, GEN-221
+Source: Lead 2026-12-10 (S-GroundTex-5 E1, order #241); owner with Carbon 2026-12-10 (D1 of S-GroundTex-4: E1 and M2 promoted into O5); `spikes/sgt4-e4/results/` (E4; F9 31857's hard edge from the cut by slot); SPIKE-161, SPIKE-160, REND-080, REND-044, REND-089, REND-090, LOOK-015, LOOK-016, GEN-221; owner 2026-12-11 via the lead (#244: the pack's source, E3's task 4.3)
 Detail:
 - depends on REND-090 (E3's layout, the pack and its manifest), LOOK-016 (E3's per-material set, f0 and metallic), REND-089 (#1982's draw order) and REND-044 at 2.5 ms (the change `ground-share-2p5`); archived only after they are on main;
+- the pack's source:
+  - the folder named by `--ground-pack DIR` (`planet editor`, the viewer, `planet test-render`, `cargo xtask perf`), loaded by the app (REND-090's loader) before any device opens and passed to the terrain renderer when it is made, fixed for the renderer's life;
+  - without the option no pack is bound; no look key and no environment variable name it (CON-04);
+  - a folder that holds no loadable pack refuses the run, naming the folder and the cause; `planet generate` refuses the option (the pack never changes a tile);
+  - the unlit debug paths (the edit and envelope perf scenes, the pipelined script) draw no lit plan and bind none;
 - the textures (REND-090): group 0 binding 8 `albedo_height` (rgb the albedo in sRGB, a the height), 9 `normal` (the direction's stereographic projection, decoded after the filter), 12 `rough_ao` (r the roughness, g = AO x the mip's mean normal length), 11 the sampler (trilinear, repeat), one layer per set in all three; binding 10 stays REND-080's table;
 - the weights: GEN-221's on REND-080's drivers in SPIKE-161's generated form (`sm_mean` built from the body's table when the pipeline is made); each material slot names its set by its LOOK-016 entry's name, carried in the plan's material part and resolved by the renderer against its bound pack (a name the pack lacks refused, naming it and the pack's sets); a material without a set (LOOK-016's shore and seabed) adds to no layer;
 - the sets: the slots' weights summed per layer in two vec4 accumulators, added by a component mask, never an indexed local array; at most 8 layers, a pack or table naming more refused at plan time naming the count; the largest sum `s1`, the second `s2` and the third `s3` by comparisons (the lower layer first on a tie);
@@ -1466,3 +1471,11 @@ Detail:
 #### Scenario: Off by default
 - **WHEN** the lit plan carries no surface material part, or the part with the function off, or the pack is not bound
 - **THEN** every golden is unchanged and the product pipelines hold none of REND-091's code
+
+#### Scenario: The pack comes from the command line
+- **WHEN** `planet test-render` runs the material bench with `--ground-pack` naming the CI pack, and again without the option with `PLANET_GROUND_PACK` set
+- **THEN** the first run binds the pack and draws the sets; the second binds none and draws as with the function's pack unbound
+
+#### Scenario: A bad pack folder is refused
+- **WHEN** `--ground-pack` names a folder with no `pack.toml`
+- **THEN** the run is refused before a device opens, naming the folder and the missing manifest

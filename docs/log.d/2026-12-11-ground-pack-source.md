@@ -1,0 +1,1 @@
+- 2026-12-11 **ground-pack-source**: the ground texture pack comes from `--ground-pack DIR` (editor, viewer, test-render, perf) and is given to the terrain renderer at creation; `PLANET_GROUND_PACK` removed, no look key, none by default until D2; a bad folder refused before a device opens (REND-091; owner, 2026-12-11; #1996). TEST-232's tier-C bench runs alone with a 450 s limit.
