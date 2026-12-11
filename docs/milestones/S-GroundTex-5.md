@@ -23,6 +23,7 @@ Sprint views: E1's material views; lit goldens only at D2
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
 | S1 | #1982 (front to back; its lavapipe difference cleared first) and the 2.5 ms change merge on their own | S-GroundTex-4 | no, because separate PRs; E1's timing builds on #1982's order once merged | open |
+| S2 | The F9 chessboard: the fixture base reads temperature and precipitation from one coarse node (FixtureLattice::at); bilinear with the sea-level rule (GEN-223), explorer | owner's F9 look, 2026-12-11 | no, because the fixture world only; production stores read bilinearly | open |
 ## Changes
 - 2026-12-10 | Status | draft -> active | owner
 - 2026-12-11 | E5 Gate | alpine accepted over 2.5 ms until the per-tile flag (next sprint); tap2, biplanar dropped | owner
