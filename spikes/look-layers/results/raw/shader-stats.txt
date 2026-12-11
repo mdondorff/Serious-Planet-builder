@@ -1,0 +1,6 @@
+override constants: SURFACE_MATERIAL=1
+terrain-compact-lit-atmosphere-5e32c2212e356451.wgsl vs+fs_lit_atmo               FS              168           80            0       176896
+terrain-compact-lit-atmosphere-18808eb445572c93.wgsl vs+fs_lit_atmo               FS              168     96 (+16)            0 177664 (+768)
+terrain-compact-lit-atmosphere-03d2ba230bc0e528.wgsl vs+fs_lit_atmo               FS              168     96 (+16)            0 186624 (+9728)
+terrain-compact-lit-atmosphere-20f22cba43bdda86.wgsl vs+fs_lit_atmo               FS              168    144 (+64)            0 191872 (+14976)
+terrain-compact-lit-atmosphere-183f51fe5b90339b.wgsl vs+fs_lit_atmo               FS              168    176 (+96)            0 200576 (+23680)

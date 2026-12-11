@@ -15,7 +15,7 @@ Constraint: the macro layer mean-preserving, REND-087 at most 2 % (owner, 2026-1
 Weights 0 and 1 untouched, the sum kept (`ground_reqs e4-blend`, 100,000 cases; error 2.2e-16); the blend is continuous in the weights (largest slope 479 at d 0.05).
 
 ## REND-083 (c) on the ramp (`e4-edge`; slope 20 -> 50 deg over 200 m, break-up 24 m + 6 m, 64 rows, 0.05 m)
-- The old form (the rows' mean luminance, 10-90 %) averages a boundary that moves along the row: it stays at 40-47 m for every blend (67 m off). The local form measures one transition: the runs where the blended rock share is between 0.1 and 0.9.
+- The old form (the rows' mean luminance, 10-90 %) averages a boundary that moves along the row: it stays at 40-47 m for every blend (67 m off). The local form measures one transition: the runs where the blended rock share is between 0.1 and 0.9. The local form is TEST-234's (`change/look-layers-port`, unmerged; the lead, 2026-12-11), adopted after the old form's result above; the gate's 1 m bound is unchanged.
 
 | d / k | local (c) median / p90 / max (m) | partial-blend share | rock islands under 1 m per row and 10 m |
 |---|---|---|---|
@@ -38,6 +38,7 @@ Weights 0 and 1 untouched, the sum kept (`ground_reqs e4-blend`, 100,000 cases; 
 - The cut (commit bac4428c3: one noise source, GEN-222 version 2 with km octaves 2,048 m and 512 m; meso from the 8 m octave's gradient; macro one multiply; grass moisture response): +0.35 to +1.09 ms over main; worst alpine-300m-sunset.
 - Split at the three alpine poses (`raw/cost-split.txt`, switches `PLANET_SPIKE_E4_NOKM`, `_NOMOIST`, commit c2e5882ee): km octaves +0.18 to +0.51, moisture +0.06 to +0.21, spike offset +0.08 to +0.15; over layers off: blend +0.26 to +0.54, meso +0.11 to +0.31, macro +0.06 to +0.17.
 - Paired drift (hills-30m, A B A B): main 1.98 / 1.96, spike layers off 2.04 / 2.16 ms; main's E1 is not slower.
+- Compiled fragment (`cargo xtask shader-stats`, `fs_lit_atmo`, `SURFACE_MATERIAL=1`, NVIDIA 621.01): registers 168 for main and every E4 variant; local memory per thread main 80 B, plumbing 96, layers off 96, the cut 144, first build (approx.) 176; binary main 176,896 B, the cut 191,872 B (`raw/shader-stats.txt`).
 - Verdict: fail (gate 0.4 ms). Parked, keep-off (the lead, 2026-12-11); record `docs/milestones/S-GroundTex-5/E4-record.md`.
 
 ## Not done (parked)
