@@ -22,6 +22,12 @@ path = "tests/oracle_all.rs"
 name = "gpu_all"
 path = "tests/gpu_all.rs"
 
+# The shader statistics tool (BUILD-093): its unit tests are a tier A binary of their own (`shader_stats`, not gpu_ or oracle_).
+[[example]]
+name = "shader_stats"
+path = "examples/shader_stats.rs"
+test = true
+
 [dependencies]
 planet-core.workspace = true
 planet-frame.workspace = true
