@@ -81,8 +81,39 @@ const NI: f64 = f64::NEG_INFINITY;
 const PI: f64 = f64::INFINITY;
 
 impl SurfaceMaterialTable {
-    /// The Earth preset (WDEF-021's tables): the table of a body that has none in its definition.
+    /// The Earth preset (WDEF-021's tables, schema version 4): the table of a body that has none in its definition. Version 3's preset with today's climate
+    /// ramps (ADR 0039's albedo, REND-026): grass rises over 250 to 900 mm a year and falls over 1,000 to 2,200 mm, sand falls over 900 to 250 mm, forest (id 10)
+    /// rises over 1,000 to 2,200 mm with grass's other responses, and snow sticks by the slope as the climate albedo's does (`slope_cos` 0.55 to 0.80).
     pub fn earth() -> SurfaceMaterialTable {
+        let mut t = Self::earth_v3();
+        t.materials.push((10, "forest".to_string()));
+        for s in &mut t.substrates {
+            match s.material {
+                4 => s.responses[1] = r("precipitation_mm", [250.0, 900.0, 1000.0, 2200.0], 150.0),
+                5 => s.responses[1] = r("precipitation_mm", [NI, NI, 250.0, 900.0], 100.0),
+                _ => {}
+            }
+        }
+        t.substrates.push(Entry {
+            material: 10,
+            responses: vec![
+                r("slope_cos", [0.80, 0.88, PI, PI], 0.04),
+                r("precipitation_mm", [1000.0, 2200.0, PI, PI], 150.0),
+                r("temperature_c", [-4.0, 2.0, PI, PI], 2.0),
+                r("liquid_depth_m", [NI, NI, 0.0, 0.25], 0.0),
+            ],
+        });
+        for o in &mut t.overlays {
+            if o.material == 9 {
+                o.responses.push(r("slope_cos", [0.55, 0.80, PI, PI], 0.0));
+            }
+        }
+        t
+    }
+
+    /// The Earth preset of schema version 3 (WDEF-021): what a body without a table meant in a file of version 3 or older. The step from version 3 writes it
+    /// into every such body (WDEF-002), so an older world keeps its look.
+    pub fn earth_v3() -> SurfaceMaterialTable {
         let names = ["rock", "scree", "soil", "grass", "sand", "shore", "seabed", "wet", "snow"];
         let materials: Vec<(u16, String)> = names.iter().enumerate().map(|(i, n)| (i as u16 + 1, n.to_string())).collect();
         let e = |m: u16, responses: Vec<Response>| Entry { material: m, responses };

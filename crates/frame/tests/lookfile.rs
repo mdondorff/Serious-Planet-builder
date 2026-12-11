@@ -847,15 +847,20 @@ fn the_surface_material_appearance_is_read_written_by_id_and_a_version_10_file_r
     for a in &app[1..] {
         assert_eq!(*a, [0.2f32, 0.19, 0.18, 0.7], "a material the file does not list takes the fallback");
     }
-    // A body the file leaves out has the defaults: off, the 0.18 fallback, the Earth preset's nine materials.
+    // A body the file leaves out has the defaults: off, the 0.18 fallback, the Earth preset's ten materials.
     let d = f.body(BodyId(0)).surface_material;
     assert_eq!(d, SurfaceMaterialLook::default());
     assert!(!d.on);
     assert_eq!(d.fallback, [0.18, 0.18, 0.18, 0.8]);
-    assert_eq!(d.listed().iter().map(|e| e.0).collect::<Vec<_>>(), (1..=9).collect::<Vec<u16>>());
+    assert_eq!(d.listed().iter().map(|e| e.0).collect::<Vec<_>>(), (1..=10).collect::<Vec<u16>>());
     let rock_rough = planet_frame::look::materials::GlossParams::EARTH.roughness[0];
     assert_eq!(d.listed()[0].1, [0.285, 0.275, 0.265, rock_rough], "rock is the ground detail's tone");
     assert_eq!(d.listed()[8].1[..3], AlbedoParams::EARTH.snow[..], "snow is LOOK-001's snow albedo");
+    // S5 (owner, 2026-12-11): sand a third of the way toward LOOK-001's desert; forest LOOK-001's forest albedo with grass's roughness
+    let gloss = planet_frame::look::materials::GlossParams::EARTH.roughness;
+    assert_eq!(d.listed()[4].1, [0.53, 0.44, 0.31, gloss[1]], "sand");
+    let forest = AlbedoParams::EARTH.forest;
+    assert_eq!(d.listed()[9].1, [forest[0], forest[1], forest[2], gloss[2]], "forest");
     // A table that sets only `on` keeps the Earth materials; an empty list replaces them and writes back as one.
     let only_on = parse_look("schema_version = 11\nkind = \"look\"\n[body.2.surface_material]\non = true\n").unwrap();
     assert_eq!(only_on.body(BodyId(2)).surface_material.listed(), SurfaceMaterialLook::default().listed());
@@ -952,6 +957,7 @@ fn each_material_names_its_texture_set_f0_and_metallic_and_a_version_11_file_rea
         (7, None),
         (8, Some("Ground037")),
         (9, Some("Snow006")),
+        (10, Some("Grass004")),
     ];
     assert_eq!(names, want.iter().map(|(i, n)| (*i, n.map(str::to_string))).collect::<Vec<_>>());
     assert!(d.pbr[..d.count].iter().all(|m| m.f0 == 0.04 && m.metallic == 0.0));
