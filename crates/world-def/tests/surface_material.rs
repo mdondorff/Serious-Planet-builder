@@ -317,13 +317,24 @@ fn the_version_2_and_3_fixtures_migrate_to_version_4_with_the_version_3_preset_w
     assert_eq!(a.explicit_surface_material(BodyId::PLANET), Some(&SurfaceMaterialTable::earth_v3()), "the version-3 preset is written in");
     let mut kept = WorldDefinition::single_planet(R, 42);
     kept.set_surface_material(BodyId::PLANET, SurfaceMaterialTable::earth_v3()).unwrap();
-    assert_eq!(a.surface_material_words(BodyId::PLANET), kept.surface_material_words(BodyId::PLANET), "the material hash is version 3's preset's");
+    assert_eq!(
+        a.surface_material_words(BodyId::PLANET),
+        kept.surface_material_words(BodyId::PLANET),
+        "the material hash is version 3's preset's"
+    );
     let built = WorldDefinition::single_planet(R, 42);
-    assert_ne!(a.surface_material_words(BodyId::PLANET), built.surface_material_words(BodyId::PLANET), "a built world has the version-4 preset");
+    assert_ne!(
+        a.surface_material_words(BodyId::PLANET),
+        built.surface_material_words(BodyId::PLANET),
+        "a built world has the version-4 preset"
+    );
     assert_eq!((a.hash(), a.base_hash()), (built.hash(), built.base_hash()), "the table is beside the nodes");
     assert!(a.nodes().eq(built.nodes()), "the class inputs read the nodes, which are the version-2 nodes");
     let text = to_toml(&a).unwrap();
-    assert!(text.starts_with("schema_version = 4\n") && text.contains("[surface_material.0]"), "written back, the file is version 4 with the table: {text}");
+    assert!(
+        text.starts_with("schema_version = 4\n") && text.contains("[surface_material.0]"),
+        "written back, the file is version 4 with the table: {text}"
+    );
     assert_eq!(parse_definition(&text).unwrap(), a, "and reads back the same");
     // A version-4 file without a table has the version-4 preset.
     let c = parse_definition(&v4).unwrap();
@@ -340,7 +351,10 @@ fn the_step_from_3_writes_the_former_preset_into_every_body_without_a_table_and_
     // Body 0 left out of the file, body 1 listed, body 2 with a table of its own (version 3's preset without its surface-type rules).
     let mut own = SurfaceMaterialTable::earth_v3();
     own.rules.clear();
-    let text = format!("schema_version = 3\n[world]\nseed = 7\n[body.1]\nradius_m = 1737400.0\n[body.2]\nradius_m = 3389500.0\n{}", own.to_text("2"));
+    let text = format!(
+        "schema_version = 3\n[world]\nseed = 7\n[body.1]\nradius_m = 1737400.0\n[body.2]\nradius_m = 3389500.0\n{}",
+        own.to_text("2")
+    );
     let d = parse_definition(&text).unwrap();
     for b in [0u32, 1] {
         assert_eq!(d.explicit_surface_material(BodyId(b)), Some(&SurfaceMaterialTable::earth_v3()), "body {b} gets version 3's preset");
