@@ -3229,10 +3229,13 @@ impl TerrainRenderer {
         ctx.queue.write_buffer(&set.globals, 0, &globals);
         // The lake masks (REND-065) take the coverage atlas's slots after the rivers' (REND-061 layout); a mask past the atlas gets no slot and its node draws without it (counted in the stats).
         let (mut lake_masks_dropped, mut lake_masks_uploaded) = (0u32, 0u32);
+        // Each lake node's mask slot for its material word (REND-092: the material reads the lake's level where the mask is wet); none without an upload.
+        let mut lake_mask_slots: Vec<u32> = Vec::new();
         if let (Some(w), true) = (&plan.water, water_frame) {
             let base = plan.rivers.as_ref().map_or(0, |r| r.nodes.len() as u32);
             let (cols, _) = river_atlas_grid();
             let (words, dropped) = crate::water::lake_mask_words(base, &w.masks, self.cells, RIVER_SLOTS);
+            lake_mask_slots = crate::water::lake_mask_slots(w, plan.nodes.len(), &words);
             lake_masks_dropped = dropped;
             lake_masks_uploaded = w.masks.len() as u32 - dropped;
             for (m, &word) in w.masks.iter().zip(&words) {
@@ -3362,6 +3365,10 @@ impl TerrainRenderer {
                 let r = &self.tiles[&d.tile];
                 let local = r.slot.index % self.pool.block_slots;
                 let material_word = plan.surface_material.as_ref().and_then(|m| m.node_words.get(i).copied()).unwrap_or(0);
+                let material_word = match lake_mask_slots.get(i) {
+                    Some(&slot) => planet_frame::surface_material::with_lake_mask_slot(material_word, slot),
+                    None => material_word,
+                };
                 let words = [local * slot_words, atlas_words[i], r.slot.index, material_word];
                 for (k, v) in words.iter().enumerate() {
                     bytes[i * REF_BYTES as usize + 4 * k..i * REF_BYTES as usize + 4 * k + 4].copy_from_slice(&v.to_le_bytes());

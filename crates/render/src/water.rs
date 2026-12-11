@@ -381,6 +381,20 @@ pub fn lake_mask_words(rivers: u32, masks: &[planet_frame::water::WaterMask], ce
     (words, dropped)
 }
 
+/// Each plan node's lake mask slot in the coverage atlas (REND-092, for its material word): the slot of its mask's word for a lake node with an uploaded
+/// mask, [`planet_frame::surface_material::NODE_MASK_NONE`] for every other node. `mask_words` from [`lake_mask_words`].
+pub fn lake_mask_slots(plan: &WaterPlan, node_count: usize, mask_words: &[u32]) -> Vec<u32> {
+    let none = planet_frame::surface_material::NODE_MASK_NONE;
+    let mut slots = vec![none; node_count];
+    for n in plan.nodes.iter().filter(|n| n.lake) {
+        let word = n.mask.and_then(|m| mask_words.get(m as usize).copied()).unwrap_or(NO_MASK);
+        if let (Some(s), false) = (slots.get_mut(n.node as usize), word == NO_MASK) {
+            *s = (word & 0xffff).min(none);
+        }
+    }
+    slots
+}
+
 /// The node records of a frame, dense over the terrain plan's `node_count` nodes (the water draws with the terrain's instance index);
 /// nodes without water hold zeros and are never drawn. `mask_words` gives each lake mask of the plan its atlas word ([`NO_MASK`] for a mask without a slot).
 pub fn node_records(plan: &WaterPlan, node_count: usize, mask_words: &[u32]) -> Vec<u8> {

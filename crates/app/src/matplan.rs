@@ -5,7 +5,7 @@
 use planet_core::TileId;
 use planet_frame::look::file::SurfaceMaterialLook;
 use planet_frame::look::shading::ShadeView;
-use planet_frame::surface_material::build_part;
+use planet_frame::surface_material::build_part_liquid;
 use planet_frame::TerrainPlan;
 use planet_world_def::{BodyId, WorldDefinition};
 use std::collections::HashMap;
@@ -72,9 +72,9 @@ impl MaterialRules {
             };
             types.push(t);
         }
-        // The sea's level on sea nodes only; a lake's liquid is the fragment's fill depth (REND-092).
-        let levels = planet_frame::surface_material::sea_levels(plan.water.as_ref(), plan.nodes.len());
-        let (mut part, dropped) = build_part(&table, &look.appearance_for(&table), look.on, radius_m, &types, &levels)?;
+        // The sea's level on sea nodes, the lake's on lake nodes (read under the lake's mask), REND-092.
+        let liquid = planet_frame::surface_material::liquid_levels(plan.water.as_ref(), plan.nodes.len());
+        let (mut part, dropped) = build_part_liquid(&table, &look.appearance_for(&table), look.on, radius_m, &types, &liquid)?;
         // REND-091: each slot's texture set, f0 and metallic (LOOK-016); the renderer resolves the names against its bound pack
         part.pbr =
             look.pbr_for(&table).iter().map(|m| (m.set.as_ref().map(|s| s.as_str().to_string()), m.f0 as f32, m.metallic as f32)).collect();
