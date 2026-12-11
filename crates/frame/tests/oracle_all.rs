@@ -1,3 +1,5 @@
+#[path = "oracle_draw_order.rs"]
+mod oracle_draw_order;
 #[path = "oracle_frustum_cut.rs"]
 mod oracle_frustum_cut;
 #[path = "oracle_frustum_cut_sweep.rs"]

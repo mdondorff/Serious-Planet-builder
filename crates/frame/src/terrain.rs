@@ -58,6 +58,25 @@ impl TerrainView {
     }
 }
 
+/// The draw order of a plan's nodes (REND-089): nearest first by `keys` (one per node, metres from the camera to the node's bounds),
+/// equal distances by TileId ascending (the owner's tie-break, 2026-12-10). The picture does not depend on the order (each pixel keeps the nearest fragment); the
+/// fragment stage runs about once a pixel instead of once per covering node, because early depth rejects what nearer tiles already hid.
+pub fn order_front_to_back(nodes: Vec<TerrainDraw>, keys: &[f64]) -> Vec<TerrainDraw> {
+    assert_eq!(nodes.len(), keys.len(), "one order key per node");
+    // A sort of compact keys, then one gather: the nodes are large, so moving or reading them in the sort costs more than the comparisons
+    // (TEST-230's bound).
+    // The index is the last tie, so the order is total and the same for the same input.
+    let mut order: Vec<(f64, TileId, u32)> = nodes.iter().zip(keys).enumerate().map(|(i, (n, &k))| (k, n.tile, i as u32)).collect();
+    order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    order.into_iter().map(|(_, _, i)| nodes[i as usize]).collect()
+}
+
+/// The fallback order key of a node whose tile the cached bounds do not hold (a viewer's cover, REND-089): the distance from the camera
+/// to the sphere of the level's radius bound around the node's origin, metres (0 inside).
+pub fn cover_order_key(camera: &Camera, lod: &LodParams, d: &TerrainDraw) -> f64 {
+    ((d.origin.0 - camera.position.0).length() - lod.node_radius_bound(d.level)).max(0.0)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TerrainDraw {
     pub tile: TileId,
@@ -365,6 +384,10 @@ pub(crate) fn plan_terrain_keyed(
         })
         .collect();
     edge_masks(&mut nodes, map.as_ref());
+    // The draw order (REND-089): nearest first by the selection's distance to each node's volume, so early depth rejects what the near
+    // tiles hide.
+    let keys: Vec<f64> = selection.nodes.iter().map(|n| n.distance_m).collect();
+    let nodes = order_front_to_back(nodes, &keys);
     Ok(TerrainPlan {
         size: req.size,
         view: req.view,

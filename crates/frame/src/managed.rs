@@ -624,7 +624,8 @@ impl ManagedLoop {
         Ok(ManagedFrame { pipeline, counts, scheduler_ms, upload_ms })
     }
 
-    /// The wants follow the newest delivered plan (D, in plan order) and R (distance); rebuilt only when either changed.
+    /// The wants follow the newest delivered plan (D, in tile order: the plan's draw order is nearest first, REND-089, and the streaming
+    /// priority stays the tile order it had) and R (distance); rebuilt only when either changed.
     /// The prefetch wants are the worker's set for the newest R, capped by the free share (`free_slots` of the main pool).
     fn refresh_wants(&mut self, free_slots: usize, predicted: bool) {
         let plan_seq = self.pipe.current().map(|c| c.seq);
@@ -632,7 +633,12 @@ impl ManagedLoop {
             // In the list the last delivery left: no allocation of a draw set's size per delivered plan.
             self.wants.draw.clear();
             if let Some(c) = self.pipe.current() {
-                self.wants.draw.extend(c.plan.nodes.iter().enumerate().map(|(i, n)| (n.tile, i as f64)));
+                self.wants.draw.extend(c.plan.nodes.iter().map(|n| (n.tile, 0.0)));
+                // The tiles of a plan are unique, so the unstable sort (in place, no allocation) is the stable one's order.
+                self.wants.draw.sort_unstable_by_key(|w| w.0);
+                for (i, w) in self.wants.draw.iter_mut().enumerate() {
+                    w.1 = i as f64;
+                }
             }
             self.extra.scanned += self.wants.draw.len() as u64;
             self.wants_plan = plan_seq;

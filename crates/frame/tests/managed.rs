@@ -750,8 +750,11 @@ fn the_wants_are_the_delivered_plan_and_r_and_a_rotation_leaves_the_residency_wa
     assert!(rig.lp.wants().draw.is_empty() && rig.lp.wants().residency.is_empty());
     rig.settle(&a);
     let plan = plan_terrain_field(&a, &Reference(1)).unwrap();
-    let want_draw: Vec<(TileId, f64)> = plan.nodes.iter().enumerate().map(|(i, n)| (n.tile, i as f64)).collect();
-    assert_eq!(rig.lp.wants().draw, want_draw, "D: the plan's nodes in plan order");
+    // D in tile order: the plan draws nearest first (REND-089), the streaming priority stays the tile order.
+    let mut tiles: Vec<TileId> = plan.nodes.iter().map(|n| n.tile).collect();
+    tiles.sort();
+    let want_draw: Vec<(TileId, f64)> = tiles.into_iter().enumerate().map(|(i, t)| (t, i as f64)).collect();
+    assert_eq!(rig.lp.wants().draw, want_draw, "D: the plan's nodes in tile order");
     let r = residency_set_field(&TangentWarp, here(), &Reference(1), &lod(), &mut SelectionCache::new());
     assert_eq!(rig.lp.wants().residency, r.wants(), "R: its tiles with their distances");
     let residency_before = rig.lp.wants().residency.clone();
@@ -760,7 +763,9 @@ fn the_wants_are_the_delivered_plan_and_r_and_a_rotation_leaves_the_residency_wa
         rig.step(&b);
     }
     let plan_b = plan_terrain_field(&b, &Reference(1)).unwrap();
-    assert_eq!(rig.lp.wants().draw.iter().map(|w| w.0).collect::<Vec<_>>(), plan_b.nodes.iter().map(|n| n.tile).collect::<Vec<_>>());
+    let mut tiles_b: Vec<TileId> = plan_b.nodes.iter().map(|n| n.tile).collect();
+    tiles_b.sort();
+    assert_eq!(rig.lp.wants().draw.iter().map(|w| w.0).collect::<Vec<_>>(), tiles_b);
     assert_eq!(rig.lp.wants().residency, residency_before, "a plan-only delivery leaves the residency wants alone");
 }
 
