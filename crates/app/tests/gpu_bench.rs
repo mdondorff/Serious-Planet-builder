@@ -463,3 +463,40 @@ fn the_surface_material_views_of_the_bench_draw_with_no_hole_and_the_dominant_ma
     let colours: std::collections::BTreeSet<&Vec<u8>> = below.iter().copied().collect();
     assert!(colours.len() > 20, "the weights view holds {} colours: it does not follow the weights", colours.len());
 }
+
+// spec: REND-091, TEST-232
+#[test]
+fn the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture() {
+    // The function on with the default look's texture sets (LOOK-016), the CI pack bound by PLANET_GROUND_PACK (REND-090) and not: nextest runs each
+    // test in its own process, and the renderer reads the variable when it is made.
+    let look = "schema_version = 12\nkind = \"look\"\n\n[body.0.surface_material]\non = true\n";
+    let poses = "\n[[pose]]\nfeature = \"pad\"\nname = \"eye\"\naltitude_m = 3\nback_m = 300\nheading_deg = 90\npitch_deg = 50\nsun_local_hours = 15\n\n[[pose]]\nfeature = \"cone\"\nname = \"flank\"\naltitude_m = 60\nback_m = 1200\nheading_deg = 0\npitch_deg = 89.9\nsun_local_hours = 10\n";
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/assets/ground-pack");
+    let (file, look_file) = (tmp("sets.toml"), tmp("sets.look.toml"));
+    std::fs::write(&file, poses).unwrap();
+    std::fs::write(&look_file, look).unwrap();
+    let draw = |name: &str, with_pack: bool| {
+        if with_pack {
+            std::env::set_var("PLANET_GROUND_PACK", &pack);
+        } else {
+            std::env::remove_var("PLANET_GROUND_PACK");
+        }
+        let dir = tmp(name);
+        call(&dir, &file, &["--look", look_file.to_str().unwrap()]).unwrap_or_else(|e| panic!("the bench draws ({name}): {e}"));
+        dir
+    };
+    let (on, off) = (draw("sets-on", true), draw("sets-off", false));
+    std::env::remove_var("PLANET_GROUND_PACK");
+    for name in ["eye", "flank"] {
+        let (a, b) = (pixels(&on.join(format!("{name}.png"))), pixels(&off.join(format!("{name}.png"))));
+        // No hole: every pixel below the pose label (its text and scale bar end above row 78) is lit ground, so no NaN or zero reached the picture.
+        let rows = 78 * 160..90 * 160;
+        for i in rows.clone() {
+            let p = &a[i];
+            assert!(p[..3].iter().any(|v| *v > 8), "{name} with the pack: a hole at ({}, {}): {p:?}", i % 160, i / 160);
+        }
+        let moved = rows.clone().filter(|&i| a[i][..3] != b[i][..3]).count();
+        eprintln!("{name}: {moved} of {} pixels below the label moved by the pack", rows.len());
+        assert!(moved * 4 > rows.len(), "{name}: the pack moved only {moved} of {} pixels: the sets were not drawn", rows.len());
+    }
+}
