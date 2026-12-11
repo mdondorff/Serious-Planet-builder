@@ -18,6 +18,7 @@ S-GroundTex-4 closed 2026-12-10 (`docs/archive/S-GroundTex-4/`; E1, E2, M2 promo
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
+- the wobbly, wormy local relief (owner, 2026-12-11, S-GroundTex-5 flight: frames 35510, 47911, 58210; the crease band GEN-109 on the parking list): attribute the stage (base, crease band, detail octaves) and fix it before the planet bake; the owner rates it soon a priority
 - the planet stitch GEN-218 (beds, pockets, effective levels, drains across commit edges; ADR 0136 point 7; TEST-208); ADR 0117 (the schema version after the material table's 3, WDEF-021); ADR 0110-0115's production sign-off;
 - the LOD-aware halo (S-Erosion-8 E5; S-Erosion-9 S3: 2.4x the plain read against 1.5x), measured in O8's flight first;
 - lake and bowl residuals: lake 4653's dry H1 square, sq-1599's same-level lake boundary (Tracked look items 4, 5), the alpine flat-basin and GEN-213 fill-plane check;
