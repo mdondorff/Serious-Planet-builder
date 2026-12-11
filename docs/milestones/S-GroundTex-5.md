@@ -29,4 +29,5 @@ Sprint views: E1's material views; lit goldens only at D2
 - 2026-12-11 | E5 Gate | alpine accepted over 2.5 ms until the per-tile flag (next sprint); tap2, biplanar dropped | owner
 - 2026-12-11 | E3 Done when | AO out of the normal's length (REND-087) | owner
 - 2026-12-11 | E4 Lane | explorer after E2 -> crusader (E1 done; explorer keeps F9) | lead
+- 2026-12-11 | E4 Done when | + km-scale break-up octaves (GEN-222), moisture responses in grass and soil | owner
 ## Close
