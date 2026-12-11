@@ -104,3 +104,6 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 
 ## From S-GroundTex-4 (owner, 2026-12-10)
 - The bench world's crease band (GEN-109) draws hard curved outlines in the lit ground and steps the material weights (E4's geometry-only still, `lanes/digest/sprints/S-GroundTex-4/e4-look/`): landform-erosion, out of ground-textures.
+
+## Next sprint (owner, 2026-12-11)
+- Displacement research row (R, next sprint): near-field vertex displacement of the finest ground ring (about 50 m) from the pack's height (REND-090) against a short parallax pass on rock only; reports cost against REND-044's 2.5 ms, the look on the 13 stills, and the gap to the CPU height (CON-28 to CON-30). Today a non-goal of `docs/epics/ground-textures.md`; ADR 0091 point 2 names steep-face displacement its own decision; SPIKE-94 sized it 4-8 agent-weeks. Source: owner, 2026-12-11.
