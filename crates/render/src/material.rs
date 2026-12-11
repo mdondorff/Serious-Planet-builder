@@ -303,13 +303,14 @@ fn material_liquid(word: u32, height: f32, fill: f32) -> f32 {
     return max(sea, fill);
 }
 
-// A node's lake term (REND-092, the CPU's `lake_liquid`): on a node whose word carries the lake mark (30), `max(W - h, 0)` with W the level of the node's
-// water record where its lake mask is wet at `aux` (from 0.5, where the water pass draws the lake, REND-065), else 0. Fragment stages only: it reads the
-// water records and the coverage atlas.
+// A node's lake term (REND-092, the CPU's `lake_liquid`): on a node whose word carries the lake mark (30), `W - h` with W the level of the node's water
+// record where the water pass draws its water (`water_drawn`: below the level, the lake mask wet at `aux`), else 0. Fragment stages only: it reads the water
+// records and the coverage atlas.
 fn material_lake(node_index: u32, word: u32, height: f32, aux: vec2<f32>) -> f32 {
     let rec = water_nodes[node_index];
-    let lake = (word & 0x40000000u) != 0u && lake_mask_at(rec.mask, aux) >= 0.5;
-    return select(0.0, max(rec.a.x - height, 0.0), lake);
+    let depth = rec.a.x - height;
+    let lake = (word & 0x40000000u) != 0u && water_drawn(rec.mask, depth, aux);
+    return select(0.0, depth, lake);
 }
 
 // The driver vector of a fragment (WDEF-021's channels, REND-080): the slope from the morph-blended normal (never the detail's), the height above the water

@@ -465,8 +465,8 @@ pub fn with_lake_mark(word: u32, marked: bool) -> u32 {
     }
 }
 
-/// The lake's liquid depth at a fragment (REND-092): `max(W_lake - h, 0)` where the lake's mask (its bilinear read at the fragment, 0 dry to 1 wet) is wet, 0
-/// where it is dry. f32, as the shader computes it (a zero depth may carry either sign there).
+/// The lake's liquid depth at a fragment (REND-092): `W_lake - h` where the water pass draws the lake (`W_lake - h > 0` and the lake's mask, its bilinear
+/// read at the fragment, wet: the shader's `water_drawn`), else 0. f32, as the shader computes it.
 pub fn lake_liquid(lake_level: f32, mask: f32, height: f32) -> f32 {
     let d = lake_level - height;
     if mask >= LAKE_MASK_WET && d > 0.0 {

@@ -193,13 +193,10 @@ fn fs_water(in: WOut) -> @location(0) vec4<f32> {
     // The derivative first, in uniform control flow (before the discard).
     let depth_width = WG.b.z * fwidth(in.depth);
     let footprint = max(length(dpdx(in.local)), length(dpdy(in.local)));
-    if (in.depth <= 0.0 || quadrant_cut_at(in.node_index, in.aux)) {
-        discard;
-    }
     let rec = water_nodes[in.node_index];
-    // A lake node draws only where its lake's mask is wet (REND-065): the mask's samples interpolated over the node, wet from one half.
-    let mword = rec.mask;
-    if (mword != 0xffffffffu && lake_mask_at(mword, in.aux) < 0.5) {
+    // Above the ground, and on a lake node only where its lake's mask is wet (REND-065): the mask's samples interpolated over the node, wet from one half
+    // (`water_drawn`, the predicate the surface material's lake term shares, REND-092).
+    if (quadrant_cut_at(in.node_index, in.aux) || !water_drawn(rec.mask, in.depth, in.aux)) {
         discard;
     }
     let node = nodes[in.node_index];

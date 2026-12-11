@@ -4,7 +4,7 @@
 
 ## 2. Render
 - [x] 2.1 The terrain pass marks the lake nodes whose record and mask it writes (`water::lake_marks`)
-- [x] 2.2 The water record and `lake_mask_at` in the terrain shader's head; WGSL `material_lake` in `material_drivers` and `sm_drivers`
+- [x] 2.2 The water record, `lake_mask_at` and the shared draw predicate `water_drawn` in the terrain shader's head; WGSL `material_lake` in `material_drivers` and `sm_drivers`; tier A: the tint paths name no record
 - [ ] 2.3 Frame 65416's material view (WARP) before and after: the lake's ground reads seabed under its water
 
 ## 3. Close

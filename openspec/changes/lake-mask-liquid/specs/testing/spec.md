@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: TEST-233 The per-pixel liquid depth is tested at node edges, against the CPU and for its cost
-REND-092 SHALL be tested: at tier A, `liquid_depth` on the sea, a fill, both, a dry basin below the sea and the known limit, a marked lake node with its mask wet (the lake's depth over the ground) and dry (unchanged), the word's free bits 16 to 29, and fixtures of a lake edge and an ocean edge across two nodes with no step at the edge; at tier B, the shader's liquid read against `liquid_depth` bit-exact (TEST-226's node oracle with the fill depth); at the F9 pose (frame 27989) sheets of main against the change, with every node whose word changes a lake node; and the terrain pass's cost with the function on at most 0.05 ms above main's on the mean over the bench's poses, on the RTX.
+REND-092 SHALL be tested: at tier A, `liquid_depth` on the sea, a fill, both, a dry basin below the sea and the known limit, a marked lake node with its mask wet (the lake's depth over the ground) and dry (unchanged), the word's free bits 16 to 29, the tint paths naming no water record and the lake term gated by the water pass's predicate, and fixtures of a lake edge and an ocean edge across two nodes with no step at the edge; at tier B, the shader's liquid read against `liquid_depth` bit-exact (TEST-226's node oracle with the fill depth); at the F9 pose (frame 27989) sheets of main against the change, with every node whose word changes a lake node; and the terrain pass's cost with the function on at most 0.05 ms above main's on the mean over the bench's poses, on the RTX.
 
 Verify: A, B, C, D
 Status: active
