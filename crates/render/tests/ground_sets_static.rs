@@ -93,3 +93,25 @@ fn the_plans_set_names_resolve_against_the_pack_and_a_name_it_lacks_is_refused()
     let e = planet_render::terrain::ground_sets_table(&part, &pack).unwrap_err();
     assert!(e.contains("\"Sand001\"") && e.contains("Grass004, Rock030"), "{e}");
 }
+
+// spec: REND-091
+#[test]
+fn the_renderer_reads_no_ground_pack_from_the_environment() {
+    // ground-pack-source (owner, 2026-12-11): the pack comes from the command line alone (CON-04), never PLANET_GROUND_PACK.
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut dirs = vec![crates.join("render").join("src"), crates.join("app").join("src")];
+    let mut files = 0;
+    while let Some(d) = dirs.pop() {
+        for f in std::fs::read_dir(&d).unwrap().flatten() {
+            let path = f.path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            files += 1;
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(!text.contains("PLANET_GROUND_PACK"), "{} reads the ground pack from the environment", path.display());
+        }
+    }
+    assert!(files > 20, "the check read {files} files: the crates' sources were not found");
+}

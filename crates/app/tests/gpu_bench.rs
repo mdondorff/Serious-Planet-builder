@@ -467,8 +467,9 @@ fn the_surface_material_views_of_the_bench_draw_with_no_hole_and_the_dominant_ma
 // spec: REND-091, TEST-232
 #[test]
 fn the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture() {
-    // The function on with the default look's texture sets (LOOK-016), the CI pack bound by PLANET_GROUND_PACK (REND-090) and not: nextest runs each
-    // test in its own process, and the renderer reads the variable when it is made.
+    // The function on with the default look's texture sets (LOOK-016), the CI pack bound by `--ground-pack` (REND-090, REND-091) and not. The
+    // run without the option sets the former variable PLANET_GROUND_PACK, which binds nothing any more (ground-pack-source): nextest runs each test
+    // in its own process.
     let look = "schema_version = 12\nkind = \"look\"\n\n[body.0.surface_material]\non = true\n";
     let poses = "\n[[pose]]\nfeature = \"pad\"\nname = \"eye\"\naltitude_m = 3\nback_m = 300\nheading_deg = 90\npitch_deg = 50\nsun_local_hours = 15\n\n[[pose]]\nfeature = \"cone\"\nname = \"flank\"\naltitude_m = 60\nback_m = 1200\nheading_deg = 0\npitch_deg = 89.9\nsun_local_hours = 10\n\n[[pose]]\nfeature = \"cone\"\nname = \"dbg-normal\"\naltitude_m = 60\nback_m = 1200\nheading_deg = 0\npitch_deg = 89.9\nsun_local_hours = 10\nview = \"normal\"\n\n[[pose]]\nfeature = \"cone\"\nname = \"dbg-lighting\"\naltitude_m = 60\nback_m = 1200\nheading_deg = 0\npitch_deg = 89.9\nsun_local_hours = 10\nview = \"lighting\"\n";
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/assets/ground-pack");
@@ -476,17 +477,18 @@ fn the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves
     std::fs::write(&file, poses).unwrap();
     std::fs::write(&look_file, look).unwrap();
     let draw = |name: &str, with_pack: bool| {
-        if with_pack {
-            std::env::set_var("PLANET_GROUND_PACK", &pack);
-        } else {
-            std::env::remove_var("PLANET_GROUND_PACK");
-        }
         let dir = tmp(name);
-        call(&dir, &file, &["--look", look_file.to_str().unwrap()]).unwrap_or_else(|e| panic!("the bench draws ({name}): {e}"));
+        let mut extra = vec!["--look", look_file.to_str().unwrap()];
+        if with_pack {
+            extra.extend(["--ground-pack", pack.to_str().unwrap()]);
+        } else {
+            std::env::set_var("PLANET_GROUND_PACK", &pack);
+        }
+        call(&dir, &file, &extra).unwrap_or_else(|e| panic!("the bench draws ({name}): {e}"));
+        std::env::remove_var("PLANET_GROUND_PACK");
         dir
     };
     let (on, off) = (draw("sets-on", true), draw("sets-off", false));
-    std::env::remove_var("PLANET_GROUND_PACK");
     for name in ["eye", "flank"] {
         let (a, b) = (pixels(&on.join(format!("{name}.png"))), pixels(&off.join(format!("{name}.png"))));
         // No hole: every pixel below the pose label (its text and scale bar end above row 78) is lit ground, so no NaN or zero reached the picture.

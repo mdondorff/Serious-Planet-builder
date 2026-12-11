@@ -389,18 +389,6 @@ impl GroundTex {
     }
 }
 
-/// The pack named by `PLANET_GROUND_PACK` (a pack folder), or none; a pack that fails to load is reported and none is bound.
-pub fn env_pack() -> Option<GroundPack> {
-    let dir = std::env::var("PLANET_GROUND_PACK").ok()?;
-    match GroundPack::load(Path::new(&dir)) {
-        Ok(p) => Some(p),
-        Err(e) => {
-            eprintln!("{e}; the ground textures stay unbound (REND-090: 1 x 1 arrays)");
-            None
-        }
-    }
-}
-
 /// Binding 11: filtering, repeat in u and v, trilinear, no anisotropy (REND-090).
 pub(crate) fn sampler(device: &wgpu::Device) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {

@@ -1465,7 +1465,7 @@ pub struct TerrainRenderer {
     /// The surface material table (binding 10 of every ring set's group 0, REND-080) and the bytes last written to it (written when a plan's differ).
     material: wgpu::Buffer,
     material_bytes: Vec<u8>,
-    /// The ground textures (bindings 8, 9, 11 and 12, REND-090): the pack of `PLANET_GROUND_PACK`, or 1 x 1 arrays.
+    /// The ground textures (bindings 8, 9, 11 and 12, REND-090): the pack given at creation (the app's `--ground-pack`), or 1 x 1 arrays.
     ground: crate::groundpack::GroundTex,
     /// The shadow pass (REND-050), once enabled, and the frame's data for it (set by the app).
     shadow: Option<crate::shadow_path::ShadowPath>,
@@ -1718,15 +1718,38 @@ impl TerrainRenderer {
     /// [`new`](TerrainRenderer::new) for a loop that keeps up to `frames_in_flight` frames in flight (STRM-016): a released slot is
     /// reusable that many frames later, so no frame that may still read it is running.
     pub fn with_frames_in_flight(ctx: &GpuContext, size: (u32, u32), cells: u32, frames_in_flight: u64) -> Self {
+        Self::with_frames_in_flight_and_ground(ctx, size, cells, frames_in_flight, None)
+    }
+
+    /// [`with_frames_in_flight`](TerrainRenderer::with_frames_in_flight) with the ground texture pack bound (REND-090, REND-091): the pack of
+    /// the app's `--ground-pack`, fixed for the renderer's life; none binds the 1 x 1 arrays.
+    pub fn with_frames_in_flight_and_ground(
+        ctx: &GpuContext,
+        size: (u32, u32),
+        cells: u32,
+        frames_in_flight: u64,
+        ground: Option<&crate::groundpack::GroundPack>,
+    ) -> Self {
         let pool = planet_frame::pool::tier_compact_pool(Tier::Mid, cells, frames_in_flight)
             .unwrap_or_else(|e| panic!("terrain pools for cells {cells}: {e}"));
-        Self::with_pools(ctx, size, cells, pool)
+        Self::with_pools_and_ground(ctx, size, cells, pool, ground)
     }
 
     /// A renderer whose pool follows `pool` (a tier's share, or a small one for tests): storage-buffer blocks of compact slots (header,
     /// climate block and texels, GEN-025; REND-016, ADR 0033). `pool` comes from `planet_frame::pool::compact_format_pool` (or a
     /// small one for tests): its slot is the slot of one tile and its block is one storage buffer.
     pub fn with_pools(ctx: &GpuContext, size: (u32, u32), cells: u32, pool: PoolConfig) -> Self {
+        Self::with_pools_and_ground(ctx, size, cells, pool, None)
+    }
+
+    /// [`with_pools`](TerrainRenderer::with_pools) with the ground texture pack bound (REND-090, REND-091), fixed for the renderer's life.
+    pub fn with_pools_and_ground(
+        ctx: &GpuContext,
+        size: (u32, u32),
+        cells: u32,
+        pool: PoolConfig,
+        ground: Option<&crate::groundpack::GroundPack>,
+    ) -> Self {
         assert_eq!(
             pool.slot_bytes,
             planet_generators::compact::slot_bytes(cells),
@@ -1735,10 +1758,10 @@ impl TerrainRenderer {
         if let Err(why) = river_atlas_fits(cells, ctx.device.limits().max_texture_dimension_2d) {
             panic!("{why}");
         }
-        Self::build(ctx, size, cells, pool)
+        Self::build(ctx, size, cells, pool, ground)
     }
 
-    fn build(ctx: &GpuContext, size: (u32, u32), cells: u32, pool: PoolConfig) -> Self {
+    fn build(ctx: &GpuContext, size: (u32, u32), cells: u32, pool: PoolConfig, ground: Option<&crate::groundpack::GroundPack>) -> Self {
         use wgpu::util::DeviceExt;
         let device = &ctx.device;
         let format = wgpu::TextureFormat::Rgba8Unorm;
@@ -1893,7 +1916,7 @@ impl TerrainRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let ground = crate::groundpack::GroundTex::new(device, &ctx.queue, crate::groundpack::env_pack().as_ref());
+        let ground = crate::groundpack::GroundTex::new(device, &ctx.queue, ground);
         let ring = Self::make_ring(device, &bgl, node_capacity, &compact_gpu, cells, &atlas_view, &material, &ground);
         let index_data = grid_indices(cells);
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

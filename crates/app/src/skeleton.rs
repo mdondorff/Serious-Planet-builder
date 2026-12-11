@@ -1714,7 +1714,8 @@ pub fn render_flight(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Resu
     lod.validate().map_err(|e| format!("--cells {} --tau {}: {e}", o.cells, o.tau))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let cameras = flight_path_field(radius_m, f64::from(size.0) / f64::from(size.1), field.as_ref(), frames);
-    let mut renderer = TerrainRenderer::with_frames_in_flight(ctx, size, o.cells, 1);
+    let ground = crate::ground_pack(o)?;
+    let mut renderer = TerrainRenderer::with_frames_in_flight_and_ground(ctx, size, o.cells, 1, ground.as_ref());
     let mut index = String::from("# frame altitude_above_terrain_m nodes plan_hash finest_level\n");
     let on_sheet = crate::sheet::sheet_indices(frames, SHEET_FRAMES);
     let mut sheet = Vec::new();
@@ -1723,7 +1724,7 @@ pub fn render_flight(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Resu
         let plan = plan_terrain_field(&req, field.as_ref()).map_err(|e| format!("frame {i}: {e}"))?;
         let missing = plan.nodes.iter().filter(|n| !renderer.has_mesh(n.tile, n.mesh_key)).count();
         if renderer.resident_tiles() > 0 && renderer.resident_tiles() + missing > FLIGHT_RESIDENT_CAP {
-            renderer = TerrainRenderer::with_frames_in_flight(ctx, size, o.cells, 1);
+            renderer = TerrainRenderer::with_frames_in_flight_and_ground(ctx, size, o.cells, 1, ground.as_ref());
         }
         upload_missing_meshes(ctx, None, &mut renderer, &plan, field.as_ref(), radius_m, o.cells)?;
         renderer.render(ctx, &plan, false).map_err(|e| format!("frame {i}: {e}"))?;
@@ -1801,7 +1802,8 @@ pub fn perf_terrain(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Resul
         ..Protocol::default()
     };
     let views = scripted_views_field(radius_m, f64::from(size.0) / f64::from(size.1), field.as_ref());
-    let mut renderer = TerrainRenderer::with_frames_in_flight(ctx, size, o.cells, 1);
+    let ground = crate::ground_pack(o)?;
+    let mut renderer = TerrainRenderer::with_frames_in_flight_and_ground(ctx, size, o.cells, 1, ground.as_ref());
     let mut reports: Vec<RunReport> = Vec::new();
     let mut budget_lines = Vec::new();
     let mut plan_lines: Vec<(&str, f64)> = Vec::new();
