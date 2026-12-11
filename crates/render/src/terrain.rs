@@ -136,6 +136,7 @@ fn m2_foot(local: vec3<f32>) -> f32 {
         ("PLANET_SPIKE_E4_MESO", "E4_MESO"),
         ("PLANET_SPIKE_E4_MACRO", "E4_MACRO"),
         ("PLANET_SPIKE_E4_MEANG", "E4_MEANG"),
+        ("PLANET_SPIKE_E4_NONORMAL", "E4_NONORMAL"),
     ] {
         if let Some(v) = std::env::var(key).ok().and_then(|v| v.parse::<f32>().ok()) {
             let from = format!("const {name}: f32 = ");

@@ -969,6 +969,8 @@ const E4_HB_D: f32 = 0.0;
 const E4_HB_K: f32 = 0.5;
 const E4_MESO: f32 = 0.0;
 const E4_MACRO: f32 = 0.0;
+// attribution only (the owner's finding 1, 2026-12-11): 1 shades the sets with the geometric normal and a diffuse factor of 1 (the normal maps off)
+const E4_NONORMAL: f32 = 0.0;
 // 1: each set's diffuse factor divided by its mean_g (the pack's mean normal length at mip 0; the owner's look question, default off)
 const E4_MEANG: f32 = 0.0;
 
@@ -1070,6 +1072,10 @@ fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>,
         sb = e5_sample_f(b.second, ed, fa, fb, nrm, height, foot, true);
     }
     // E4: the height blend where both sets are read (weights 0 and 1 untouched)
+    if (E4_NONORMAL > 0.0) {
+        sa.n = nrm;
+        sb.n = nrm;
+    }
     if (E4_HB_D > 0.0 && b.wa > 0.0 && b.wb > 0.0) {
         let hw = e4_height_blend(b.wa, b.wb, sa.h - e4_mean_h(b.first) + 0.5, sb.h - e4_mean_h(b.second) + 0.5);
         b.wa = hw.x;
