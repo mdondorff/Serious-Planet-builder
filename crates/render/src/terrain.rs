@@ -128,7 +128,18 @@ fn m2_foot(local: vec3<f32>) -> f32 {
 }
 ",
     );
-    out.push_str(include_str!("m2.wgsl"));
+    // S-GroundTex-5 E5 (spike): the cuts from PLANET_SPIKE_E5_CUT (tap2, biplanar, one) as E5_CUT's bits
+    let cut: u32 = std::env::var("PLANET_SPIKE_E5_CUT")
+        .unwrap_or_default()
+        .split(',')
+        .map(|c| match c.trim() {
+            "tap2" => 1,
+            "biplanar" => 2,
+            "one" => 4,
+            _ => 0,
+        })
+        .sum();
+    out.push_str(&include_str!("m2.wgsl").replace("const E5_CUT: u32 = 0u;", &format!("const E5_CUT: u32 = {cut}u;")));
     out
 }
 

@@ -22,6 +22,12 @@ const E5_WORLD_COLOUR: u32 = 1u;
 const E5_SPLIT: u32 = 0u;
 // S-GroundTex-4 E3's cost ladder (M2; PLANET_SPIKE_E5_LADDER, cumulative levels, 0 = c2bbdb059's code; results.md's E3 table).
 const E5_LADDER: u32 = 11u;
+// S-GroundTex-5 E5's cuts (spike; PLANET_SPIKE_E5_CUT, a comma list -> bits): 1 tap2 (a set under weight 0.5 reads its strongest tap, faded in
+// over its weight 0.5 -> 0.4), 2 biplanar (the third plane's cosine is the floor: at most two planes), 4 one set (tile1's upper bound: the second
+// set is never read, its weight moves to the first).
+const E5_CUT: u32 = 0u;
+// tap2: the blend weight of the set being sampled (ground_sets sets it; 1 elsewhere).
+var<private> e5_set_w: f32 = 1.0;
 
 // The pack's texture size (`mtab.flags.y`, square, a power of two) and its top mip.
 fn m2_size() -> f32 {
@@ -490,12 +496,44 @@ fn e5_frag(p: E5Pos, nrm: vec3<f32>, up: vec3<f32>) -> E5Frag {
     for (var k = 0u; k < 5u; k = k + 1u) {
         best = max(best, x[k]);
     }
+    var floor_x = best - 0.10;
+    if ((E5_CUT & 2u) != 0u) {
+        // E5 biplanar: the third-largest cosine as the floor (the twin's rule)
+        var t1 = 0.0;
+        var t2 = 0.0;
+        var t3 = 0.0;
+        for (var k = 0u; k < 5u; k = k + 1u) {
+            let v = x[k];
+            if (v > t1) {
+                t3 = t2;
+                t2 = t1;
+                t1 = v;
+            } else if (v > t2) {
+                t3 = t2;
+                t2 = v;
+            } else if (v > t3) {
+                t3 = v;
+            }
+        }
+        floor_x = max(floor_x, t3);
+    }
     var w: array<f32, 5>;
     var ws = 0.0;
     for (var k = 0u; k < 5u; k = k + 1u) {
-        let y = max(x[k] - (best - 0.10), 0.0);
+        let y = max(x[k] - floor_x, 0.0);
         w[k] = y * y;
         ws = ws + w[k];
+    }
+    if (ws <= 0.0) {
+        // three planes tied at the best: the first best alone
+        var done = false;
+        for (var k = 0u; k < 5u; k = k + 1u) {
+            if (!done && x[k] == best) {
+                w[k] = 1.0;
+                ws = 1.0;
+                done = true;
+            }
+        }
     }
     var w2 = 0.0;
     for (var k = 0u; k < 5u; k = k + 1u) {
@@ -745,7 +783,11 @@ fn e5_m2_f2(k: u32, f: E5Frag, nrm: vec3<f32>, height: f32, foot: f32, mean: vec
     // level 9: the two-stage fade over the set's lod (smooth over a warp): the taps -> the strongest tap over 4 to 6, the strongest tap
     // -> the far value over 6.5 to 8; one tap from 6, none from 8
     let l9 = E5_LADDER >= 9u;
-    let ta = select(0.0, smoothstep(4.0, 6.0, lod), l9);
+    var ta = select(0.0, smoothstep(4.0, 6.0, lod), l9);
+    if ((E5_CUT & 1u) != 0u) {
+        // E5 tap2: a set under weight 0.5 takes its strongest tap alone, faded in over 0.5 -> 0.4 (the twin's rule)
+        ta = max(ta, 1.0 - smoothstep(0.4, 0.5, e5_set_w));
+    }
     let tb = select(0.0, smoothstep(6.5, 8.0, lod), l9);
     if (tb >= 1.0) {
         return e5_far(k, nrm);
@@ -937,7 +979,13 @@ struct GroundSets {
     diffuse: f32,
 };
 fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32, acc: vec4<f32>, l0: vec4<f32>, l1: vec4<f32>) -> GroundSets {
-    let b = sm_set_blend(l0, l1);
+    let b0 = sm_set_blend(l0, l1);
+    var b = b0;
+    if ((E5_CUT & 4u) != 0u) {
+        // E5 one set (tile1's upper bound): the second set's weight moves to the first
+        b.wa = b0.wa + b0.wb;
+        b.wb = 0.0;
+    }
     let w0 = 1.0 - b.wa - b.wb;
     var ratio = w0;
     var rr = w0;
@@ -952,6 +1000,7 @@ fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>,
         fb = e5_frag(e5_pos_axis(node_index, local, up, ed.b), nrm, up);
     }
     if (b.wa > 0.0) {
+        e5_set_w = b.wa;
         let s = e5_sample_f(b.first, ed, fa, fb, nrm, height, foot, true);
         ratio = ratio + b.wa * dot(s.alb, lw) / mtab.set_aux[b.first].x;
         rr = rr + b.wa * s.rough / max(mtab.set_aux[b.first].y, 0.02);
@@ -959,6 +1008,7 @@ fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>,
         diffuse = diffuse + b.wa * length(s.n);
     }
     if (b.wb > 0.0) {
+        e5_set_w = b.wb;
         let s = e5_sample_f(b.second, ed, fa, fb, nrm, height, foot, true);
         ratio = ratio + b.wb * dot(s.alb, lw) / mtab.set_aux[b.second].x;
         rr = rr + b.wb * s.rough / max(mtab.set_aux[b.second].y, 0.02);
