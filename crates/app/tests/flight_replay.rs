@@ -1,0 +1,102 @@
+//! Tier A: the flight replay's clock, lines and totals (BUILD-094, TEST-237).
+
+use planet::flightreplay::{header, percentile, pose_at, summary, totals, FrameLine, COLUMNS, GPU_NAMES};
+use planet_frame::pathlog::PathSample;
+
+fn sample(t_ms: u64, x: f64, forward: [f64; 3], altitude_m: f64) -> PathSample {
+    PathSample { t_ms, position: [x, 0.0, 0.0], forward, up: [0.0, 0.0, 1.0], altitude_m, frame_ms: 16.0 }
+}
+
+// spec: BUILD-094, TEST-237
+#[test]
+fn the_pose_follows_the_paths_own_clock_between_its_samples_and_ends_at_the_last() {
+    let s = [sample(1000, 0.0, [1.0, 0.0, 0.0], 100.0), sample(1100, 10.0, [0.0, 1.0, 0.0], 200.0), sample(1300, 30.0, [0.0, 1.0, 0.0], 300.0)];
+    // Before the first sample (elapsed 0): the first pose, not ended.
+    let (p, i, end) = pose_at(&s, 0.0);
+    assert_eq!((p.position, i, end, p.t_ms), (s[0].position, 0, false, 1000));
+    // Halfway between the first two: position and altitude linear, forward a normalised blend.
+    let (p, i, end) = pose_at(&s, 50.0);
+    assert_eq!((i, end, p.t_ms), (0, false, 1050));
+    assert_eq!(p.position, [5.0, 0.0, 0.0]);
+    assert_eq!(p.altitude_m, 150.0);
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    assert!((p.forward[0] - h).abs() < 1e-12 && (p.forward[1] - h).abs() < 1e-12, "{:?}", p.forward);
+    // On a sample's time: that sample's index.
+    let (p, i, _) = pose_at(&s, 100.0);
+    assert_eq!((i, p.position), (1, s[1].position));
+    // A quarter into a longer interval.
+    let (p, i, _) = pose_at(&s, 150.0);
+    assert_eq!((i, p.position), (1, [15.0, 0.0, 0.0]));
+    // At and past the last sample: the last pose, ended.
+    for e in [300.0, 1e6] {
+        let (p, i, end) = pose_at(&s, e);
+        assert_eq!((p, i, end), (s[2], 2, true));
+    }
+}
+
+fn frame(frame: u64, wall_ms: f64, substituted: usize, age: Option<u64>, plan_ms: f64, record_ms: f64) -> FrameLine {
+    FrameLine { frame, wall_ms, kind: "stale", substituted, plan_age_frames: age, plan_ms, record_ms, resident: 10 + frame as usize, ..Default::default() }
+}
+
+// spec: BUILD-094, TEST-237
+#[test]
+fn a_frames_line_has_the_columns_and_the_gpu_times_only_on_a_waited_frame() {
+    let h = header();
+    assert_eq!(h.split(' ').count(), COLUMNS.len() + GPU_NAMES.len());
+    assert!(h.starts_with("frame wall_ms t_ms pose kind") && h.ends_with("layer1 span"), "{h}");
+    let mut f = frame(7, 116.5, 3, Some(2), 4.25, 1.5);
+    f.evicted = 4;
+    let l = f.line();
+    let w: Vec<&str> = l.split(' ').collect();
+    assert_eq!(w.len(), COLUMNS.len() + GPU_NAMES.len(), "{l}");
+    assert_eq!((w[0], w[1], w[4], w[8], w[12], w[14], w[15]), ("7", "116.500", "stale", "4", "3", "2", "4.250"));
+    assert_eq!(w[19], "-", "an unwaited frame");
+    assert!(w[20..].iter().all(|v| *v == "-"));
+    // A cover has no plan age; a waited frame carries its GPU times.
+    let mut c = frame(8, 133.0, 0, None, 0.0, 1.0);
+    c.kind = "cover";
+    let mut g = [None; 10];
+    g[0] = Some(2.5);
+    g[9] = Some(6.0);
+    c.gpu = Some(g);
+    let w: Vec<String> = c.line().split(' ').map(str::to_string).collect();
+    assert_eq!((w[14].as_str(), w[19].as_str(), w[20].as_str(), w[29].as_str(), w[21].as_str()), ("-", "gpu", "2.500", "6.000", "-"));
+}
+
+// spec: BUILD-094, TEST-237
+#[test]
+fn the_totals_count_p1_and_p2_runs_and_the_cpus_percentiles() {
+    // Frames 16.7 ms apart: 0-1 clean, 2-4 with substituted nodes (P1), 5 clean, 6 blank; the plan stale over frames 3-6.
+    let mut v: Vec<FrameLine> = (0..8).map(|k| frame(k, k as f64 * 16.7, 0, Some(0), 0.0, 1.0 + k as f64)).collect();
+    for k in 2..=4 {
+        v[k].substituted = 5;
+    }
+    v[6].blank = 1;
+    for k in 3..=6 {
+        v[k].plan_age_frames = Some(k as u64 - 2);
+    }
+    v[7].plan_age_frames = None; // a cover
+    v[1].plan_ms = 12.0;
+    v[5].plan_ms = 20.0;
+    v[2].evicted = 3;
+    v[6].evicted = 2;
+    let mut g = [None; 10];
+    g[9] = Some(9.0);
+    v[4].gpu = Some(g);
+    let t = totals(&v);
+    assert_eq!((t.frames, t.max_resident, t.evicted), (8, 17, 5));
+    assert_eq!(t.p1_frames, 4);
+    assert_eq!(t.p1_run.0, 3, "frames 2 to 4");
+    assert!((t.p1_run.1 - 3.0 * 16.7 / 1000.0).abs() < 1e-9, "{}", t.p1_run.1);
+    assert_eq!((t.p2_max_age, t.p2_run.0), (4, 4));
+    assert_eq!(t.plan_ms, (Some(12.0), Some(20.0)), "the frames that delivered a plan");
+    assert_eq!(t.record_ms, (Some(4.0), Some(8.0)));
+    assert_eq!(t.first_gpu, Some(g));
+    let s = summary(&t);
+    assert!(s.contains("P1") && s.contains("P2") && s.contains("CPU") && s.contains("span 9.000"), "{s}");
+    // A run that ends the replay counts to its last frame.
+    let tail: Vec<FrameLine> = (0..3).map(|k| frame(k, k as f64 * 10.0, 1, Some(1), 0.0, 1.0)).collect();
+    assert_eq!(totals(&tail).p1_run, (3, 0.02));
+    assert_eq!(percentile(&[], 0.5), None);
+    assert_eq!(percentile(&[3.0, 1.0, 2.0], 0.5), Some(2.0));
+}

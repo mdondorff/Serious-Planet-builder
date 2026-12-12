@@ -9,6 +9,7 @@ pub mod coupledworld;
 pub mod crash;
 pub mod editperf;
 pub mod editscale;
+pub mod flightreplay;
 pub mod editwin;
 pub mod envelopeperf;
 pub mod fixturebase;
