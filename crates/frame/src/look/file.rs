@@ -280,7 +280,8 @@ impl Default for SurfaceMaterialLook {
         for (m, name) in pbr.iter_mut().zip(sets) {
             m.set = SetName::new(name);
         }
-        Self { on: false, fallback: [0.18, 0.18, 0.18, 0.8], count: earth.len(), entries, fallback_pbr: MaterialPbr::default(), pbr }
+        // On by default (owner's D2, S-GroundTex-5; REND-080): a file that sets `on` keeps its value.
+        Self { on: true, fallback: [0.18, 0.18, 0.18, 0.8], count: earth.len(), entries, fallback_pbr: MaterialPbr::default(), pbr }
     }
 }
 
