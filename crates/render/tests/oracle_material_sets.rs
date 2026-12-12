@@ -180,8 +180,10 @@ fn the_shaders_blend_is_the_twins_on_its_own_sums_and_within_the_derived_bound_o
 #[test]
 fn the_shaders_blend_moves_no_more_than_the_bound_through_crossings_and_a_three_way_tie() {
     let ctx = ctx();
-    // the paths: the second and third crossing, the first and second crossing far from the third (s1 - s3 = 0.2) and near it (s1 - s3 = 0.018, a share
-    // of the second near 0.32: numerics review 2026-12-12, where a fade on the second's share alone jumps), and a three-way tie
+    // the paths: the second and third crossing, the first and second crossing far from the third (s1 - s3 = 0.2), near it (s1 - s3 = 0.018, a share
+    // of the second near 0.32: numerics review 2026-12-12, where a fade on the second's share alone jumps), and a three-way tie. The swap within 1e-6 of
+    // the third (where a ratio floor of 1e-6 jumped by up to 2.2e-5) is the CPU twin's path: at f32 sums an f32 step's bound exceeds that jump, and at
+    // small sums T scales it below 1e-6, so this oracle cannot see it; the static test ties the shader's floor to the twin's.
     let paths: [&dyn Fn(f64) -> [f64; MAX_LAYERS]; 4] = [
         &|t| [0.6, 0.2 + 0.1 * t, 0.2 - 0.1 * t, 0.0, 0.0, 0.0, 0.0, 0.0],
         &|t| [0.4 + 0.1 * t, 0.4 - 0.1 * t, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0],

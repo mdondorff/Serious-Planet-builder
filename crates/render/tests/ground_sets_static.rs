@@ -121,8 +121,8 @@ fn the_renderer_reads_no_ground_pack_from_the_environment() {
 fn the_sources_fade_the_second_set_over_the_twins_shares() {
     // The shader writes the fade's corners and the ratio's floor as literals; the CPU twin names them (`FADE_LO`, `FADE_HI`, `RATIO_FLOOR`): the same numbers.
     let (lo, hi) = (planet_frame::material_sets::FADE_LO, planet_frame::material_sets::FADE_HI);
-    assert_eq!(planet_frame::material_sets::RATIO_FLOOR, 1e-6);
-    let fade = format!("let wb = tw * smoothstep({lo:?}, {hi:?}, (s2 - s3) / max(s1 - s3, 1e-6)) * w2;");
+    let floor = planet_frame::material_sets::RATIO_FLOOR;
+    let fade = format!("let wb = tw * smoothstep({lo:?}, {hi:?}, (s2 - s3) / max(s1 - s3, {floor:?})) * w2;");
     let mut seen = 0;
     for (name, source, ground_sets) in planet_render::terrain::ground_sets_sources(32) {
         if ground_sets {
