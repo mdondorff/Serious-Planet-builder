@@ -1,0 +1,1 @@
+- 2026-12-12 **rock-grass-bars**: REND-081 to REND-088 and TEST-227 written into the specs (O5 sign-off; the owner's D2 bars of 2026-12-09 from SPIKE-159's package, with M2's results from SPIKE-160 and S-GroundTex-4 E3 and D1's known miss of REND-088 (b)); status planned until TEST-227's tool is on main.
