@@ -4,8 +4,8 @@
 The lit terrain path with a surface material part and the committed CI pack bound (REND-090, REND-091) SHALL be checked against goldens per adapter at four views: the pad at eye height, a hill flank from 30 m, the shore and the site from 3 km.
 
 Verify: C
-Status: planned
-Source: Lead 2026-12-11 (D2 prep of S-GroundTex-5; the golden dry list found no golden drawing the material path), REND-090, REND-091, LOOK-015, LOOK-016, ADR 0017
+Status: active
+Source: Lead 2026-12-11 (D2 prep of S-GroundTex-5; the golden dry list found no golden drawing the material path), S-GroundTex-5 D2, REND-090, REND-091, LOOK-015, LOOK-016, TEST-231 (the CI pack), ADR 0017; first goldens blessed by the owner 2026-12-12
 Detail:
 - the site: `gpu_ground_look`'s (20 N, 30 E, two stamped hills and a crater), the lit path with the atmosphere, exposure fixed at EV 14.5, the sun 40 degrees up, 640 x 360;
 - the tiles carry a temperate climate in every climate texel (15 C, 800 mm a year), so the Earth table's substrates decide by slope; every node is the grass surface type;
