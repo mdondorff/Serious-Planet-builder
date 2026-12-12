@@ -1,7 +1,12 @@
-# S-GroundTex-6 E2 record: the height blend alone (promoted)
+# S-GroundTex-6 E2 record: the height blend alone (draft, waiting for the owner)
 Row: E2 [ground-textures O5], mode P, lane crusader
-Final state: promoted at S1's cut (owner, 2026-12-12: "D1 promote both", answering the lead's "D1: promote E1 and E2 (at S5's cut)?"), into the port with E1; the low cut stays a later option
+Final state: draft; row `waiting-owner` (the lead, 2026-12-12 23:4x): the owner's "D1 promote both" (2026-12-12, answering the lead's "D1: promote E1 and E2 (at S5's cut)?") awaits the three answers below; at S1's cut, into the port with E1; the low cut stays a later option
 Branch: tag `spike/sgt6-e12-look` (a1b0fa63d; E2 on `spike/sgt6-e2` 6584c7570 on main 3f49b0b86 with S1); tables in `lanes/digest/sprints/S-GroundTex-6/`
+
+## Waiting for the owner (research-review NOT READY f582b5452; the lead asks in the morning summary)
+1. Which launch "Alpine low" was: B (S1's cut) or C (the low cut); the look verdict rests on the cut promoted.
+2. REND-083 (c) and the no-pop check over LOD 6.5 to 8: waived, or deferred to the port.
+3. The cost: E2 alone fails 0.15 ms (+0.20 to +0.39); an exception that E1 pays (net -0.08 to -0.31 at all 13).
 
 ## Criteria (set at the sprint's opening, 2026-12-12)
 | Criterion | Class | Value | Result | Verdict |
