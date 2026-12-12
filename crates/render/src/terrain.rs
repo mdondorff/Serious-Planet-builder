@@ -128,7 +128,20 @@ fn m2_foot(local: vec3<f32>) -> f32 {
 }
 ",
     );
-    out.push_str(include_str!("m2.wgsl"));
+    let mut m2 = include_str!("m2.wgsl").to_string();
+    // Spike only (S-GroundTex-6 E2, off by default): PLANET_SPIKE_E2_HB=1 turns the height blend on; PLANET_SPIKE_E2_CUT=low lowers S1's ratio fade
+    // of the second set from [0.44, 0.54] to [0.05, 0.10] (the owner's cut, the lead 2026-12-12).
+    if std::env::var("PLANET_SPIKE_E2_HB").is_ok_and(|v| v == "1") {
+        let c = "const E2_HB_ON: bool = false;";
+        assert_eq!(m2.matches(c).count(), 1, "E2's switch");
+        m2 = m2.replace(c, "const E2_HB_ON: bool = true;");
+    }
+    if std::env::var("PLANET_SPIKE_E2_CUT").is_ok_and(|v| v == "low") {
+        let c = "smoothstep(0.44, 0.54, (s2 - s3) / max(s1 - s3, 1e-30))";
+        assert_eq!(out.matches(c).count(), 1, "S1's ratio fade");
+        out = out.replace(c, "smoothstep(0.05, 0.10, (s2 - s3) / max(s1 - s3, 1e-30))");
+    }
+    out.push_str(&m2);
     out
 }
 
@@ -167,6 +180,14 @@ pub fn ground_sets_table(
         .collect();
     let mut table = part.table.clone();
     put_sets(&mut table, &slots, &consts)?;
+    // Spike (S-GroundTex-6 E2): each set's mean height in set_aux.w above the bedded bit (w = bedded + 2 round(mean x 65535)).
+    for (k, s) in sets.iter().enumerate() {
+        if let Some(h) = crate::groundpack::mean_height(&s.name) {
+            let w = f32::from(u8::from(s.bedded)) + 2.0 * (h.clamp(0.0, 1.0) * 65535.0).round();
+            let at = 16 * (planet_frame::surface_material::SET_AUX_VEC4 + k) + 12;
+            table[at..at + 4].copy_from_slice(&w.to_le_bytes());
+        }
+    }
     table[20..24].copy_from_slice(&size.to_le_bytes());
     Ok(table)
 }
