@@ -83,9 +83,31 @@ fn the_viewer_discovers_the_largest_ground_pack_under_the_nearest_data_root_and_
     for skipped in ["ground-1024", "ground-512"] {
         assert!(log.iter().any(|l| l.contains("skipped") && l.contains(skipped)), "{skipped}: {log:?}");
     }
-    // The first start with a data root wins; a later one is not read.
-    assert_eq!(discover(&[root.join("nowhere"), deep]).0, Some(packs.join("ground-2048")));
+    // The first start with a data root wins, a later one is not read: two separate data roots, each start under its own.
+    let other = scratch("pack-discovery-other");
+    let other_packs = other.join("SeriousPlanetData").join("library").join("packs");
+    std::fs::create_dir_all(other_packs.join("ground-64")).unwrap();
+    assert_eq!(discover(&[deep.clone(), other.clone()]).0, Some(packs.join("ground-2048")));
+    assert_eq!(discover(&[other.clone(), deep]).0, Some(other_packs.join("ground-64")));
     let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&other);
+}
+
+// spec: REND-091
+#[test]
+fn only_the_viewer_window_discovers_its_pack() {
+    // The viewer window discovers; its offscreen, no-window, smoke and repro runs and test-render bind none without the option.
+    let o = |a: &[&str]| planet::parse_args(&args(a)).unwrap();
+    assert!(planet::discovers_ground_pack(&o(&["editor"])));
+    for a in [
+        &["editor", "--offscreen"][..],
+        &["editor", "--no-window"][..],
+        &["editor", "--smoke"][..],
+        &["editor", "--repro", "some.bundle"][..],
+        &["test-render", "--scene", "material-bench"][..],
+    ] {
+        assert!(!planet::discovers_ground_pack(&o(a)), "{a:?}");
+    }
 }
 
 // spec: REND-091
