@@ -140,6 +140,12 @@ fn m2_foot(local: vec3<f32>) -> f32 {
             1,
         );
     }
+    // Spike only: PLANET_SPIKE_E1_FLAGTINT paints flagged nodes red (proves the flagged path runs on the GPU).
+    if std::env::var_os("PLANET_SPIKE_E1_FLAGTINT").is_some() {
+        let c = "        ms.acc = mtab.appearance[slot];";
+        assert_eq!(out.matches(c).count(), 1, "the flagged path");
+        out = out.replace(c, "        ms.acc = vec4<f32>(1.0, 0.0, 0.0, 0.5);");
+    }
     if std::env::var_os("PLANET_SPIKE_E1_NOFB").is_some() {
         let band = "    if (ed.dist < max(e5_band(b.first), e5_band(b.second))) {\n        fb = ";
         assert!(m2.contains(band), "ground_sets' second frame");
