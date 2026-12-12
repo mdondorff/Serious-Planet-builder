@@ -2808,7 +2808,7 @@ Source: Lead 2026-12-03 (E5 follow-up; the owner's frames 4604, 11912, 19035), l
 Detail:
 - tier A, the flood: a bay dug into the bank floods from the lake's edge through the edited cells and an unedited notch beside it stays dry; a pit the lake does not reach stays dry, and so does ground the edit left above the level; the flood is the same for the discs in any order and covers a face dug everywhere; a flood stops at its caps and says so; a bay dug across the edge of a face floods on the neighbouring face; a lower lake does not keep a higher one from flooding a channel above its own level; `LiveLakes` serves the baked water, the flood and the bowl whole, counts the changes of the flood, and drops it with the edit
 - tier A, the plan (`water_lake`): a lake node over the source is planned where no sample is baked wet and its mask is the source's cells; an edit makes the plan forget the named tiles only; the liquid of the source is the sea's
-- tier A, the shader and the poses file: both lit fragments tint by the height above the sea's level and the terrain shader reads no water record or lake mask (REND-070); the water module declares the records once; `[place] items_from` is parsed and refused naming the key when it is not a file name
+- tier A, the shader and the poses file: both lit fragments tint by the height above the sea's level and the tint paths read no water record or lake mask (REND-070; only REND-092's lake term reads them, under `water_wet`); the terrain shader's head declares the records once; `[place] items_from` is parsed and refused naming the key when it is not a file name
 - the world test: a world with a stub lake (a disc of baked water at a level over the ground): before an edit the bank, the bay's cells and the untouched ring are dry; after a dug hollow the bay is wet through the world's water field and the plan's masks gain wet samples, the untouched ring stays dry; a ridge raised across the bay's channel dries the bay and the plan's masks lose wet samples; taking the ridge back floods it again; an island raised in the water dries; taking the edits back dries the bay; a world that opens with the items in its definition gives the same lakes as an edited one; with no item the live and the baked surface agree and nothing floods
 - tier C, the flood: the unedited scene's water, then a bay of 1.5 km radius and 1,500 m depth whose disc reaches the shore: without the edit in the flood list the water is unchanged, with it the water grows by at least 40 px and keeps every pixel it had; a bay 9 km away is not reached; an island of 900 m radius raised 4,000 m removes at least 40 px and adds none
 - tier C, the tint: see TEST-194 (every pixel the water pass draws no water on is the pixel of the frame without the water plan)
@@ -2965,7 +2965,7 @@ Detail:
 - tier A (`lake_flood`): `LiveLakes::bowl_at` answers the water and the flood first and the commit's bowl whole otherwise, none past its rim or on another face; `lake_at` stays the water
 - tier A (`water_lake`): a node over the bowl carries the lake and every sample over the bowl is in its mask, up to the rim and not beyond it
 - tier A (`lake_water`): the lake producer over `LiveLakes` with the live surface answers wet in a bowl cell the bake left dry where the surface is under the level, dry where it is above and past the rim (CON-28)
-- tier A (`terrain`): the lit fragments tint by `in.height - g.extra.x` and the terrain shader reads no water record
+- tier A (`terrain`): the lit fragments tint by `in.height - g.extra.x` and the tint paths (the lit tail, the atmosphere path) read no water record; only REND-092's lake term reads one
 - tier C (`gpu_water`): with the mask wet on stripes over ground under the level, no pixel the water pass draws no water on differs from the frame without the water plan
 - replays: `capture-stills` over the S6 bench (`items_from` is not read by builds before #1818, so the reference ignores the edits) shows 55698, 7317, 19035, 27391 and 11912 as the build before #1818 (3c70983f1) draws them, plus the water over the dug ground
 
@@ -3473,6 +3473,21 @@ Detail:
 - **WHEN** the tier-A suite runs
 - **THEN** every test above passes on every platform, and none takes its expected value from the function it checks
 
+### Requirement: TEST-227 The rock and grass metrics run as one CPU tool with a control each
+The metrics of REND-081 to REND-088 SHALL run as one CPU tool over a method's twin (SPIKE-159's method interface) at tier A, each beside its synthetic control; a metric whose control does not separate is a failure of the metric, not a pass of the method.
+
+Verify: A
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3); SPIKE-159 (the tool `ground_reqs` and the controls); SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- the tool (SPIKE-159's `ground_reqs`) is not on main; main holds parts of M2's twin (`crates/render/tests/support/m2_twin.rs`, REND-081's plane stretch); the status turns active when the tool merges;
+- the controls: REND-081 an anisotropic map; REND-082 sets tiled at 4 m and 32 m; REND-084 a hard frame switch; REND-085 a bedded synthetic set;
+- two metrics were revised after their controls failed to separate (SPIKE-159, 2026-12-09): REND-081 from the black-box tensor to the white-box plane stretch; REND-084 from a 1 cm to a 2 mm pitch.
+
+#### Scenario: A control that does not separate
+- **WHEN** a metric's control reads within the bar
+- **THEN** the run fails, naming the metric
+
 ### Requirement: TEST-228 The library fetch command is tested at tier A on fixtures
 The fetch command (BUILD-090) SHALL be tested at tier A in xtask, on archives the tests build and on a local mirror, with no network: its codecs on known answers, its zip reader on stored and deflated members and on hostile archives, and its fetch on a mirror for the first run, the second run, a hash that differs, a file that differs from its manifest and a dry run.
 
@@ -3568,14 +3583,19 @@ Detail:
 - **THEN** the median time is at most 0.25 ms
 
 ### Requirement: TEST-233 The per-pixel liquid depth is tested at node edges, against the CPU and for its cost
-REND-092 SHALL be tested: at tier A, `liquid_depth` on the sea, a fill, both, a dry basin below the sea and the known limit, and fixtures of a lake edge and an ocean edge across two nodes with no step at the edge; at tier B, the shader's liquid read against `liquid_depth` bit-exact (TEST-226's node oracle with the fill depth); at the F9 pose (frame 27989) sheets of main against the change, with every node whose word changes a lake node; and the terrain pass's cost with the function on at most 0.05 ms above main's on the mean over the bench's poses, on the RTX.
+REND-092 SHALL be tested: at tier A, `liquid_depth`, `lake_liquid` and the node word on the cases of the Detail, and fixtures of a lake edge and an ocean edge across two nodes with no step at the edge; at tier B, the shader's liquid read against `liquid_depth` and its lake term against `lake_liquid` bit-exact (TEST-226's node oracle); at tier C, the lake bed with the material on; at the F9 pose (frame 27989) sheets of main against the change; and the terrain pass's cost with the function on at most 0.05 ms above main's on the mean, on the RTX.
 
 Verify: A, B, C, D
 Status: active
-Source: Lead 2026-12-11 (S-GroundTex-5 E2, order #242), REND-092, TEST-226
+Source: Lead 2026-12-11 (S-GroundTex-5 E2, order #242; S3), REND-092, TEST-226
 Detail:
+- tier A cases: the sea, a fill, both, a dry basin below the sea and the known limit; a marked lake node with its mask wet (the lake's depth over the ground) and dry (unchanged); the word's free bits 16 to 29; the tint paths naming no water record and the lake term gated by the water pass's predicate;
+- tier B: TEST-226's node oracle with the fill depth, a lake level and a cover;
+- the F9 sheets: every node whose word changes is a lake node;
+- the cost: over the bench's poses (E2), at frame 65416's pose (S3);
 - a step: the liquid depths of one ground point read through the two nodes of an edge differ by more than 1e-3 m;
 - the known limit is counted and reported, not gated (ADR 0051 point 6);
+- the lake term (S3): its arithmetic (`material_lake_depth`) at tier B bit-exact against `lake_liquid` (TEST-226's node oracle with a level and a cover about the threshold); its record and mask read, which the probe cannot bind, at tier C on 16-cell lake mask stripes with the material on (the bed under the drawn water the bed a sea at the lake's level draws; the pixels the water pass leaves dry unchanged but the rim: each changed one touches drawn water (8-neighbour), and each drawn-water pixel with another bed touches a pixel without water, each side at most 1 % of the drawn-water pixels, the counts reported; the sea term past the drawn water counted); the bound is the material-on case's only: TEST-194's material-off stripes stay exact; frame 65416's material view (WARP, before and after S3) for the owner's look;
 - the F9 pose: the owner's frame bundle cannot rebuild the world, so the pose is crusader's `f9.toml` over `worlds/s9-bench-c1` (seed 14); the sheets (dominant material and lit, WARP, a diff panel; the lit view also moves with the exposure) go to the owner's next look, and the plan's nodes classify the change (lead, 2026-12-11);
 - the cost: a perf window on Rasierklinge (the lead's), the bench's ground shading before and after.
 
