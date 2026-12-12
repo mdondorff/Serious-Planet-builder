@@ -156,11 +156,12 @@ fn probe_surface_weights(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(1)
 fn probe_material_node(@builtin(global_invocation_id) id: vec3<u32>) {
-    // the record: a.xyz the offset from the node's origin, a.w the fragment's height, b.xyz the fragment's up, b.w its fill depth; the node and its tile reference are the record's own
+    // the record: a.xyz the offset from the node's origin, a.w the fragment's height, b.xyz the fragment's up, b.w its fill depth, c.x a lake's level and c.y its cover (REND-092's lake
+    // term, no atlas read); the node and its tile reference are the record's own
     let p = w_probes[id.x];
     let word = tile_refs[id.x].w;
     results[id.x * 2u] = vec4<f32>(material_offset(id.x, p.a.xyz), material_breakup(id.x, p.a.xyz, p.b.xyz));
-    results[id.x * 2u + 1u] = vec4<f32>(material_liquid(word, p.a.w, p.b.w), f32(material_rule(word)), 0.0, 0.0);
+    results[id.x * 2u + 1u] = vec4<f32>(material_liquid(word, p.a.w, p.b.w), f32(material_rule(word)), material_lake_depth(p.c.x, p.a.w, p.c.y), 0.0);
 }
 
 @compute @workgroup_size(1)
@@ -655,6 +656,8 @@ pub struct MaterialNodeCase {
     pub height: f32,
     pub up: [f32; 3],
     pub fill: f32,
+    /// The lake term's inputs (REND-092): a lake's level and its cover at the fragment.
+    pub lake: [f32; 2],
 }
 
 /// What the shader makes of a node's record and word at one fragment (REND-080): the break-up's offset in cells from the anchor's fraction, the break-up,
@@ -665,6 +668,8 @@ pub struct MaterialNodeOut {
     pub breakup: f32,
     pub liquid: f32,
     pub rule: u32,
+    /// `material_lake_depth` of the case's lake level, height and cover.
+    pub lake: f32,
 }
 
 /// Evaluate the shader's `material_offset`, `material_breakup`, `material_liquid` and `material_rule` on the real node records and words of `plan` (its
@@ -680,8 +685,8 @@ pub fn probe_material_node(
     }
     let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
     for c in cases {
-        records.extend([c.l[0], c.l[1], c.l[2], c.height, c.up[0], c.up[1], c.up[2], c.fill]);
-        records.resize(records.len() + RECORD - 8, 0.0);
+        records.extend([c.l[0], c.l[1], c.l[2], c.height, c.up[0], c.up[1], c.up[2], c.fill, c.lake[0], c.lake[1]]);
+        records.resize(records.len() + RECORD - 10, 0.0);
     }
     let refs: Vec<u32> = part.node_words.iter().flat_map(|w| [0, 0, 0, *w]).collect();
     let extra =
@@ -690,7 +695,13 @@ pub fn probe_material_node(
     let out = run_with(ctx, 32, "probe_material_node", &globals, &[0u32; 4], &records, cases.len(), &extra);
     Ok(out
         .iter()
-        .map(|r| MaterialNodeOut { offset: [r[0][0], r[0][1], r[0][2]], breakup: r[0][3], liquid: r[1][0], rule: r[1][1] as u32 })
+        .map(|r| MaterialNodeOut {
+            offset: [r[0][0], r[0][1], r[0][2]],
+            breakup: r[0][3],
+            liquid: r[1][0],
+            rule: r[1][1] as u32,
+            lake: r[1][2],
+        })
         .collect())
 }
 
