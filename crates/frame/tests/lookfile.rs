@@ -856,9 +856,9 @@ fn the_surface_material_appearance_is_read_written_by_id_and_a_version_10_file_r
     let rock_rough = planet_frame::look::materials::GlossParams::EARTH.roughness[0];
     assert_eq!(d.listed()[0].1, [0.285, 0.275, 0.265, rock_rough], "rock is the ground detail's tone");
     assert_eq!(d.listed()[8].1[..3], AlbedoParams::EARTH.snow[..], "snow is LOOK-001's snow albedo");
-    // S5 (owner, 2026-12-11): sand a third of the way toward LOOK-001's desert; forest LOOK-001's forest albedo with grass's roughness
+    // S5 (owner, 2026-12-11 and 2026-12-12): sand half way toward LOOK-001's desert; forest LOOK-001's forest albedo with grass's roughness
     let gloss = planet_frame::look::materials::GlossParams::EARTH.roughness;
-    assert_eq!(d.listed()[4].1, [0.53, 0.44, 0.31, gloss[1]], "sand");
+    assert_eq!(d.listed()[4].1, [0.48, 0.39, 0.27, gloss[1]], "sand");
     let forest = AlbedoParams::EARTH.forest;
     assert_eq!(d.listed()[9].1, [forest[0], forest[1], forest[2], gloss[2]], "forest");
     // A table that sets only `on` keeps the Earth materials; an empty list replaces them and writes back as one.

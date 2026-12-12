@@ -45,7 +45,7 @@ Detail:
   - an unknown key anywhere in the table;
   - a table in a file of schema version 2 or older;
 - a finite `a = b` or `c = d` is a step: allowed, and the weights are then not continuous at it (GEN-221);
-- the Earth preset of version 4 (materials by id; trapezoid corners `[a, b, c, d]`; `k` the break-up amplitude; "-" none; grass, sand and forest on the climate albedo's ramps of ADR 0039: desert to vegetation over 250 to 900 mm a year, vegetation to forest over 1,000 to 2,200 mm; snow sticks by the slope as the climate albedo's snow does):
+- the Earth preset of version 4 (materials by id; trapezoid corners `[a, b, c, d]`; `k` the break-up amplitude; "-" none; grass, sand and forest on the climate albedo's ramps of ADR 0039: desert to vegetation over 250 to 900 mm a year, vegetation to forest over 1,000 to 2,200 mm; snow lies as the climate albedo's does: from -1 C, full at -8 C, sticking by the slope; the owner, 2026-12-12):
 
 | id | name | as | responses |
 |---|---|---|---|
@@ -57,10 +57,10 @@ Detail:
 | 6 | shore | substrate | `height_m` [-0.5, 0, 1.5, 3] k 1; `slope_cos` [0.85, 0.92, inf, inf]; `liquid_depth_m` [-inf, -inf, 0, 0.25] |
 | 7 | seabed | substrate | `liquid_depth_m` [0.25, 1, inf, inf] |
 | 8 | wet | overlay 1 | `moisture` [0.65, 0.85, inf, inf] k 0.1; `slope_cos` [0.90, 0.96, inf, inf] |
-| 9 | snow | overlay 2 | `temperature_c` [-inf, -inf, -4, 0] k 2; `slope_cos` [0.55, 0.80, inf, inf] |
+| 9 | snow | overlay 2 | `temperature_c` [-inf, -inf, -8, -1] k 2; `slope_cos` [0.55, 0.80, inf, inf] |
 | 10 | forest | substrate (after seabed) | `slope_cos` [0.80, 0.88, inf, inf] k 0.04; `precipitation_mm` [1000, 2200, inf, inf] k 150; `temperature_c` [-4, 2, inf, inf] k 2; `liquid_depth_m` [-inf, -inf, 0, 0.25] |
 
-- the Earth preset of version 3 (what the step from 3 writes): ids 1 to 9 of the table above, grass's `precipitation_mm` [250, 500, inf, inf] k 150, sand's `precipitation_mm` [-inf, -inf, 200, 350] k 100, snow without the `slope_cos` response, and no forest; the same surface-type rules;
+- the Earth preset of version 3 (what the step from 3 writes): ids 1 to 9 of the table above, grass's `precipitation_mm` [250, 500, inf, inf] k 150, sand's `precipitation_mm` [-inf, -inf, 200, 350] k 100, snow's `temperature_c` [-inf, -inf, -4, 0] k 2 without the `slope_cos` response, and no forest; the same surface-type rules;
 
 - the Earth preset's surface-type rules (WDEF-012's names; unlisted entries have no bias and scale 1; the same in versions 3 and 4):
 

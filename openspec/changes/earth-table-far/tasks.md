@@ -1,10 +1,10 @@
 ## 1. The preset and the schema step
-- [x] 1.1 WDEF-021: `SurfaceMaterialTable::earth` is version 4's preset; `earth_v3` keeps version 3's (tests: the two presets entry by entry)
+- [x] 1.1 WDEF-021: `SurfaceMaterialTable::earth` is version 4's preset (snow from -1 C, full at -8 C, the owner 2026-12-12); `earth_v3` keeps version 3's (tests: the two presets entry by entry)
 - [x] 1.2 WDEF-002: schema version 4; the step from 3 writes version 3's preset into every body without a table (tests: fixtures v1 to v4, bodies left out, listed and explicit)
 - [x] 1.3 m9r2.world.toml rewritten as version 4
 
 ## 2. The look defaults
-- [x] 2.1 LOOK-015: sand 0.53, 0.44, 0.31; forest (id 10) 0.045, 0.075, 0.03 with grass's roughness
+- [x] 2.1 LOOK-015: sand 0.48, 0.39, 0.27 (half way; the owner, 2026-12-12); forest (id 10) 0.045, 0.075, 0.03 with grass's roughness
 - [x] 2.2 LOOK-016: forest's set Grass004
 
 ## 3. Checks
@@ -18,4 +18,4 @@
 ## 4. Follow-ups (not in this change; the lead, 2026-12-12)
 - [ ] 4.1 sand's break-up amplitude k 100 against grass's k 150: the flat-ground sum of sand's fall and grass's rise over 250-900 mm is 1 only at break-up 0.5, off by up to 0.038 at its ends (soil fills the shortfall); equal amplitudes make it exact (numerics review, 2026-12-12)
 - [ ] 4.2 the `forest` surface-type rule still scales grass (x 2), not the forest material (id 10) of version 4
-- [ ] 4.3 the owner's look questions of the option 3 sheet (sand's brightness, the table's snow temperature, vegetation's teal from orbit): no tweak before the owner's look (the lead, 2026-12-12)
+- [x] 4.3 the owner's look questions (2026-12-12): sand half way (2.1), snow on today's line (1.1), vegetation's tone kept (its attribution goes to S-GroundTex-6)

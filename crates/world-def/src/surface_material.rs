@@ -83,7 +83,8 @@ const PI: f64 = f64::INFINITY;
 impl SurfaceMaterialTable {
     /// The Earth preset (WDEF-021's tables, schema version 4): the table of a body that has none in its definition. Version 3's preset with today's climate
     /// ramps (ADR 0039's albedo, REND-026): grass rises over 250 to 900 mm a year and falls over 1,000 to 2,200 mm, sand falls over 900 to 250 mm, forest (id 10)
-    /// rises over 1,000 to 2,200 mm with grass's other responses, and snow sticks by the slope as the climate albedo's does (`slope_cos` 0.55 to 0.80).
+    /// rises over 1,000 to 2,200 mm with grass's other responses, and snow lies as the climate albedo's does: from -1 C, full at -8 C, sticking by the slope
+    /// (`slope_cos` 0.55 to 0.80; the owner, 2026-12-12).
     pub fn earth() -> SurfaceMaterialTable {
         let mut t = Self::earth_v3();
         t.materials.push((10, "forest".to_string()));
@@ -105,6 +106,7 @@ impl SurfaceMaterialTable {
         });
         for o in &mut t.overlays {
             if o.material == 9 {
+                o.responses[0] = r("temperature_c", [NI, NI, -8.0, -1.0], 2.0);
                 o.responses.push(r("slope_cos", [0.55, 0.80, PI, PI], 0.0));
             }
         }

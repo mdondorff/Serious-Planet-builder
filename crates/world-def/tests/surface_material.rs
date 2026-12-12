@@ -141,8 +141,10 @@ fn the_earth_preset_is_version_3_with_today_s_ramps_forest_and_snow_by_the_slope
         .chain([forest])
         .collect();
     assert_eq!(t.substrates, want, "the substrates in version 3's order, forest last");
-    // snow: version 3's temperature response, and it sticks by the slope as today's climate albedo does (`snow_cos_none` 0.55, `snow_cos_full` 0.80)
+    // snow: on today's climate albedo's line (`snow_c_none` -1 C, `snow_c_full` -8 C; the owner, 2026-12-12) with version 3's break-up amplitude, and it
+    // sticks by the slope as the climate albedo's does (`snow_cos_none` 0.55, `snow_cos_full` 0.80)
     let mut snow = entry(&v3.overlays, 9);
+    snow.responses[0] = resp("temperature_c", [NI, NI, -8.0, -1.0], 2.0);
     snow.responses.push(resp("slope_cos", [0.55, 0.80, PI, PI], 0.0));
     assert_eq!(t.overlays, vec![entry(&v3.overlays, 8), snow]);
     assert_eq!(t.refusal(), None);
