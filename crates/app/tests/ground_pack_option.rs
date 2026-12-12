@@ -1,6 +1,6 @@
 //! REND-091 (ground-pack-source): the ground pack comes from `--ground-pack DIR`, parsed on every mode that draws and loaded before a device opens; a
-//! folder without a loadable pack refuses the run, naming it. Without the option the viewer binds the one pack under the data root's
-//! `library/packs/` (owner's D2, S-GroundTex-5) and `test-render` none.
+//! folder without a loadable pack refuses the run, naming it. Without the option the viewer binds the largest `ground-<N>` under the
+//! data root's `library/packs/` (owner's D2, S-GroundTex-5; the lead, 2026-12-12) and `test-render` none.
 
 fn args(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
@@ -54,25 +54,37 @@ fn scratch(name: &str) -> std::path::PathBuf {
 
 // spec: REND-091
 #[test]
-fn the_viewer_discovers_the_one_pack_under_the_data_root_and_refuses_several() {
+fn the_viewer_discovers_the_largest_ground_pack_under_the_nearest_data_root_and_logs_its_choice() {
     let root = scratch("pack-discovery");
     let deep = root.join("repo").join(".claude").join("worktrees").join("w");
     std::fs::create_dir_all(&deep).unwrap();
+    let discover = |starts: &[std::path::PathBuf]| planet::discover_ground_pack(starts).unwrap();
     // The nearest data root wins: an empty packs folder of its own gives no pack, though a data root further up (this machine's, when the temporary
     // folder lies under one) may hold packs.
     let packs = root.join("SeriousPlanetData").join("library").join("packs");
     std::fs::create_dir_all(&packs).unwrap();
-    assert_eq!(planet::discover_ground_pack(&[deep.clone()]).unwrap(), None);
-    // One pack folder: that one, found from any depth below the data root's parent (a file beside it is no pack).
+    assert_eq!(discover(&[deep.clone()]), (None, Vec::new()));
+    // A folder not named ground-<N> and a file: ignored, each with a log line; no pack.
+    std::fs::create_dir_all(packs.join("experiments")).unwrap();
+    std::fs::write(packs.join("ground-4096"), "a file, not a pack").unwrap();
+    let (none, log) = discover(&[deep.clone()]);
+    assert_eq!(none, None);
+    assert_eq!(log.iter().filter(|l| l.contains("ignored")).count(), 2, "{log:?}");
+    // One pack: that one, found from any depth below the data root's parent, its choice logged.
     std::fs::create_dir_all(packs.join("ground-1024")).unwrap();
-    std::fs::write(packs.join("README.txt"), "not a pack").unwrap();
-    assert_eq!(planet::discover_ground_pack(&[deep.clone()]).unwrap(), Some(packs.join("ground-1024")));
-    // The first start with a data root wins; a later one is not read.
-    assert_eq!(planet::discover_ground_pack(&[root.join("nowhere"), deep.clone()]).unwrap(), Some(packs.join("ground-1024")));
-    // Several: refused, naming each and the option.
+    let (one, log) = discover(&[deep.clone()]);
+    assert_eq!(one, Some(packs.join("ground-1024")));
+    assert!(log.iter().any(|l| l.contains("bound") && l.contains("ground-1024")), "{log:?}");
+    // Several: the largest N (numerically, not by name), the others logged as skipped.
+    std::fs::create_dir_all(packs.join("ground-512")).unwrap();
     std::fs::create_dir_all(packs.join("ground-2048")).unwrap();
-    let e = planet::discover_ground_pack(&[deep]).unwrap_err();
-    assert!(e.contains("ground-1024") && e.contains("ground-2048") && e.contains("--ground-pack"), "{e}");
+    let (big, log) = discover(&[deep.clone()]);
+    assert_eq!(big, Some(packs.join("ground-2048")));
+    for skipped in ["ground-1024", "ground-512"] {
+        assert!(log.iter().any(|l| l.contains("skipped") && l.contains(skipped)), "{skipped}: {log:?}");
+    }
+    // The first start with a data root wins; a later one is not read.
+    assert_eq!(discover(&[root.join("nowhere"), deep]).0, Some(packs.join("ground-2048")));
     let _ = std::fs::remove_dir_all(&root);
 }
 

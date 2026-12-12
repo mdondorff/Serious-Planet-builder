@@ -4,8 +4,8 @@ D2 of S-GroundTex-5 (material on by default, one /bless of the lit goldens) is t
 ## What Changes
 - LOOK-015 (modified): `surface_material.on` defaults to true; a look file that writes `on` keeps its value (the canonical text always writes it).
 - REND-080 (modified): the function is on by default.
-- REND-091 (modified): without `--ground-pack` the viewer (`planet editor`) binds the one pack folder under the first `SeriousPlanetData/library/packs/` above the working directory or the executable; several are refused, naming them; none binds no pack. `planet test-render` and `cargo xtask perf` keep binding none without the option, so no scene's pixels depend on the data a machine holds.
+- REND-091 (modified): without `--ground-pack` the viewer (`planet editor`) binds the folder `ground-<N>` of the largest `N` under the first `SeriousPlanetData/library/packs/` above the working directory or the executable, and logs the pack bound and the ones skipped or ignored; none binds no pack. `planet test-render` and `cargo xtask perf` keep binding none without the option, so no scene's pixels depend on the data a machine holds.
 - Code: `SurfaceMaterialLook::default().on = true`; `planet::discover_ground_pack`; `ground_pack` discovers in the editor mode only.
-- Tests: the look file's default switch (on); the viewer's discovery on a temporary data root (nearest wins, one bound, several refused); test-render binds none without the option.
+- Tests: the look file's default switch (on); the viewer's discovery on a temporary data root (nearest wins, the largest `ground-<N>`, the others logged); test-render binds none without the option.
 
 Expected golden changes: the lit goldens drawn with the default look move with the function on; they are blessed once through TEST-235 (spikes, change/material-goldens) before this merges, and this branch rebases onto that bless.
