@@ -830,7 +830,7 @@ fn the_channel_curves_are_read_written_and_a_version_9_file_reads_with_them_off(
 
 // spec: LOOK-015, TEST-226
 #[test]
-fn the_surface_material_appearance_is_read_written_by_id_and_a_version_10_file_reads_with_the_function_off() {
+fn the_surface_material_appearance_is_read_written_by_id_and_a_version_10_file_reads_with_the_default_switch() {
     use planet_world_def::surface_material::SurfaceMaterialTable;
     let f = parse_look(FIXTURE_V11).unwrap();
     let sm = f.body(BodyId(1)).surface_material;
@@ -847,10 +847,11 @@ fn the_surface_material_appearance_is_read_written_by_id_and_a_version_10_file_r
     for a in &app[1..] {
         assert_eq!(*a, [0.2f32, 0.19, 0.18, 0.7], "a material the file does not list takes the fallback");
     }
-    // A body the file leaves out has the defaults: off, the 0.18 fallback, the Earth preset's nine materials.
+    // A body the file leaves out has the defaults: on (owner's D2, S-GroundTex-5; was off before D2), the 0.18 fallback, the Earth preset's nine
+    // materials.
     let d = f.body(BodyId(0)).surface_material;
     assert_eq!(d, SurfaceMaterialLook::default());
-    assert!(!d.on);
+    assert!(d.on);
     assert_eq!(d.fallback, [0.18, 0.18, 0.18, 0.8]);
     assert_eq!(d.listed().iter().map(|e| e.0).collect::<Vec<_>>(), (1..=9).collect::<Vec<u16>>());
     let rock_rough = planet_frame::look::materials::GlossParams::EARTH.roughness[0];
@@ -862,7 +863,7 @@ fn the_surface_material_appearance_is_read_written_by_id_and_a_version_10_file_r
     let empty = parse_look("schema_version = 11\nkind = \"look\"\n[body.2.surface_material]\nmaterial = []\n").unwrap();
     assert!(empty.body(BodyId(2)).surface_material.listed().is_empty());
     assert_eq!(parse_look(&to_toml(&empty)).unwrap(), empty, "an empty list survives the round trip");
-    // A version 10 file migrates with no table: the function off and the default fallback (REND-080 off draws what it drew); a build that knows only
+    // A version 10 file migrates with no table: the default switch (on since D2) and the default fallback; a build that knows only
     // version 10 refuses the version 11 file as newer.
     let v10 = parse_look(FIXTURE_V10).unwrap();
     assert_eq!(v10.body(BodyId(1)).surface_material, SurfaceMaterialLook::default());
