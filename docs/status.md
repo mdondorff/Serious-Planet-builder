@@ -9,12 +9,16 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-10)
-S-GroundTex-4 closed 2026-12-10 (`docs/archive/S-GroundTex-4/`; E1, E2, M2 promoted; REND-044 2.5 ms). S-GroundTex-5 open (owner, 2026-12-10; O5 on the four-region bench).
+## Queue (2026-12-12)
+S-GroundTex-5 closed 2026-12-12 (`docs/archive/S-GroundTex-5/`; E1-E3 done, E4 and E5 parked, D2 carried). S-GroundTex-6 open (owner, 2026-12-12; closes 2026-12-13 07:30). Row 0 (D3): S1 #2019 and TEST-235's /bless (spikes), S2 #2021 (explorer).
 
 | Exit | Step | Lane |
 |---|---|---|
-| E4 | look layers on spike/look-layers (SPIKE-163), then D1 | crusader |
+| E1 | the 80 B spill fix timed alone, then the per-tile flag (spike/*) | crusader |
+| E2 | the height blend alone, after E1's spill fix (spike/*) | crusader |
+| E3 | the far vegetation tone, after row 0 | spikes |
+| E4 | the flight replay scene (BUILD-094, TEST-237) | explorer |
+| E5 | SPIKE-164 displacement research, after E3 | spikes |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
@@ -50,7 +54,6 @@ O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 
 - **Look item: long straight thin line across the hills plateau** (S-Erosion-8 E1 look-review row 4; owner 2026-12-06: tracked): the hills bench commit's east edge (spikes, `look-S-Erosion-8-E1/item4-region-edge.md`); absent in a planet bake; the stitch is GEN-218 (O8).
 - **Near-limit `planet-generators classes::the_mask_has_no_jump_where_the_nearest_or_the_second_plate_changes`** (2026-12-06, explorer E3): 180 s kill in the full parallel test-fast run, 20 s alone; prepush stops at the first failure; lanes rerun with `--no-fail-fast`. A BUILD item (one retry, or a longer limit) is due. Each further hit adds to the count.
 - **Near-limit `water_cut::the_exact_minimum_cuts_a_node_at_its_bound`** (planet-frame, 2026-11-27, spikes #1684): 180 s timeout hit in two full-thread local prepushes; 3 s alone, 9.8 s at 10 test threads. Each further hit adds to the count, with no limit change.
-- **Flake `gpu_lit_stream_flicker`** (2026-11-24): the 300 s settle limit was hit three times in local prepushes under three lanes' load (crusader #195; spikes #1674, 2026-11-27; crusader change/lake-mask-node, 2026-11-29, 301 s). It passed on the reruns. Each further hit adds to the count, with no limit change.
 - **Load timeout `gpu_world_field` streamed against sync** (2026-11-27, spikes #1674): 300 s in a local prepush under three lanes' load; 24 s alone. Not a known class yet; on a recurrence keep the full output.
 - **Older flakes** (WARP, loaded runner): `gpu_window` flight test (once, 7.5 s). On a recurrence keep the full output.
 - **Fill depth across a mountain cube edge** (keep-pits-seams, #1201): the seam gate passed on a tile seam; no mountain cube edge was in the stored faces. Blocks the planet bake (I6); run with the integrated-preview re-run.
