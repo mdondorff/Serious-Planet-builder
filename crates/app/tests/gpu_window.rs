@@ -380,6 +380,32 @@ fn the_editor_mode_places_drags_types_undoes_and_deletes_in_the_real_window_and_
     if !rows.lines().find(|l| !l.starts_with('#')).is_some_and(|l| l.contains(" REFUSED ")) {
         assert!(replay_dir.join("pose_0000.png").is_file(), "pose 0 is rendered");
     }
+    // spec: BUILD-094, TEST-237
+    // The same bundle and path through the viewer's managed loop: a line per frame, the GPU times on every 5th frame only, the totals.
+    let flight_dir = repro.join("flight");
+    let flight = Command::new(planet_exe())
+        .args(["test-render", "--adapter", "software", "--perf-smoke", "--scene", "flight-replay", "--gpu-every", "5"])
+        .arg("--repro")
+        .arg(repro.join(&bundle_name))
+        .arg("--replay-path")
+        .arg(repro.join(path_name))
+        .arg("--out-dir")
+        .arg(&flight_dir)
+        .output()
+        .expect("the planet binary starts");
+    let flown = String::from_utf8_lossy(&flight.stdout).into_owned();
+    assert!(flight.status.success(), "the flight replay failed: {flown}{}", String::from_utf8_lossy(&flight.stderr));
+    assert!(flown.contains("smoke: never a measurement") && flown.contains("P1 (plan nodes not resident)"), "{flown}");
+    let table = std::fs::read_to_string(flight_dir.join("flight.txt")).expect("the flight table");
+    let mut rows = table.lines();
+    assert_eq!(rows.next(), Some(planet::flightreplay::header().as_str()));
+    let rows: Vec<Vec<&str>> = rows.map(|l| l.split(' ').collect()).collect();
+    assert!(!rows.is_empty() && rows.len() as u64 <= planet::flightreplay::SMOKE_FRAMES, "{} frames", rows.len());
+    for (k, r) in rows.iter().enumerate() {
+        assert_eq!(r[0], k.to_string());
+        assert_eq!(r[19] == "gpu", k % 5 == 0, "frame {k}: the waited frames are every 5th: {r:?}");
+        assert!(["exact", "stale", "cover"].contains(&r[4]), "{r:?}");
+    }
     let _ = std::fs::remove_dir_all(&repro);
     // The run ends with the edit back (the last command undid the delete): one file, written through by every command.
     let files: Vec<_> =

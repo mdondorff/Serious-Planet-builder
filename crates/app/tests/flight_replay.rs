@@ -10,7 +10,8 @@ fn sample(t_ms: u64, x: f64, forward: [f64; 3], altitude_m: f64) -> PathSample {
 // spec: BUILD-094, TEST-237
 #[test]
 fn the_pose_follows_the_paths_own_clock_between_its_samples_and_ends_at_the_last() {
-    let s = [sample(1000, 0.0, [1.0, 0.0, 0.0], 100.0), sample(1100, 10.0, [0.0, 1.0, 0.0], 200.0), sample(1300, 30.0, [0.0, 1.0, 0.0], 300.0)];
+    let s =
+        [sample(1000, 0.0, [1.0, 0.0, 0.0], 100.0), sample(1100, 10.0, [0.0, 1.0, 0.0], 200.0), sample(1300, 30.0, [0.0, 1.0, 0.0], 300.0)];
     // Before the first sample (elapsed 0): the first pose, not ended.
     let (p, i, end) = pose_at(&s, 0.0);
     assert_eq!((p.position, i, end, p.t_ms), (s[0].position, 0, false, 1000));
@@ -35,7 +36,17 @@ fn the_pose_follows_the_paths_own_clock_between_its_samples_and_ends_at_the_last
 }
 
 fn frame(frame: u64, wall_ms: f64, substituted: usize, age: Option<u64>, plan_ms: f64, record_ms: f64) -> FrameLine {
-    FrameLine { frame, wall_ms, kind: "stale", substituted, plan_age_frames: age, plan_ms, record_ms, resident: 10 + frame as usize, ..Default::default() }
+    FrameLine {
+        frame,
+        wall_ms,
+        kind: "stale",
+        substituted,
+        plan_age_frames: age,
+        plan_ms,
+        record_ms,
+        resident: 10 + frame as usize,
+        ..Default::default()
+    }
 }
 
 // spec: BUILD-094, TEST-237
@@ -99,4 +110,16 @@ fn the_totals_count_p1_and_p2_runs_and_the_cpus_percentiles() {
     assert_eq!(totals(&tail).p1_run, (3, 0.02));
     assert_eq!(percentile(&[], 0.5), None);
     assert_eq!(percentile(&[3.0, 1.0, 2.0], 0.5), Some(2.0));
+}
+
+// spec: BUILD-094, TEST-237
+#[test]
+fn the_gpu_period_is_the_flight_replays_alone_and_the_scene_needs_its_bundle() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    let e = planet::run(&args(&["test-render", "--scene", "material-bench", "--gpu-every", "5"]), &mut out).unwrap_err();
+    assert!(e.contains("--gpu-every only applies to the scene flight-replay"), "{e}");
+    let o = planet::parse_args(&args(&["test-render", "--perf-smoke", "--scene", "flight-replay", "--gpu-every", "7"])).unwrap();
+    assert_eq!(o.gpu_every, Some(7));
+    assert!(planet::flightreplay::is_scene(&o.scene));
 }

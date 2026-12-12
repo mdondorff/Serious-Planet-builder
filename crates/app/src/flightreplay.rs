@@ -5,8 +5,18 @@
 use planet_frame::pathlog::PathSample;
 
 /// The GPU times a waited frame logs, in the order of REND-077's names (the ones a replay frame draws).
-pub const GPU_NAMES: [&str; 10] =
-    ["terrain", "water", "sky_view", "aerial_perspective", "sky_composite", "exposure_histogram", "exposure_adapt", "tonemap", "layer1", "span"];
+pub const GPU_NAMES: [&str; 10] = [
+    "terrain",
+    "water",
+    "sky_view",
+    "aerial_perspective",
+    "sky_composite",
+    "exposure_histogram",
+    "exposure_adapt",
+    "tonemap",
+    "layer1",
+    "span",
+];
 
 /// The columns of a frame's line before the GPU times.
 pub const COLUMNS: [&str; 20] = [
@@ -237,4 +247,135 @@ pub fn summary(t: &Totals) -> String {
         None => s.push_str("GPU: no waited frame\n"),
     }
     s
+}
+
+/// The scene's name (`test-render --perf --scene flight-replay`, BUILD-094).
+pub const SCENE: &str = "flight-replay";
+
+/// The waited frame's period when `--gpu-every` is not given.
+pub const GPU_EVERY_DEFAULT: u64 = 30;
+
+/// The frames a smoke run draws at most (`--perf-smoke`, the software adapter).
+pub const SMOKE_FRAMES: u64 = 40;
+
+pub fn is_scene(s: &str) -> bool {
+    s == SCENE
+}
+
+/// The GPU times of a waited frame in [`GPU_NAMES`]' order (layer 1 is not timed by a replay frame: `-`).
+fn gpu_times(p: &planet_render::gpu_timing::PassTimes) -> [Option<f64>; 10] {
+    use planet_render::gpu_timing::GpuPass;
+    let passes = [
+        GpuPass::Terrain,
+        GpuPass::Water,
+        GpuPass::SkyView,
+        GpuPass::AerialPerspective,
+        GpuPass::SkyComposite,
+        GpuPass::ExposureHistogram,
+        GpuPass::ExposureAdapt,
+        GpuPass::Tonemap,
+    ];
+    let mut g = [None; 10];
+    for (k, pass) in passes.iter().enumerate() {
+        g[k] = p.get(*pass);
+    }
+    g[9] = p.span_ms;
+    g
+}
+
+/// The scene (BUILD-094): the bundle's world through the viewer's managed loop, the camera on the path's own clock, a line per frame in
+/// `DIR/flight.txt` and the totals printed. A perf run passes the reference-adapter check and the readiness gate first.
+pub(crate) fn run(o: &crate::Options, ctx: &planet_render::GpuContext, out: &mut dyn std::io::Write) -> Result<(), String> {
+    use crate::err;
+    use std::sync::Arc;
+    let bundle = o.repro.as_deref().ok_or("flight-replay needs --repro BUNDLE (the terrain bundle F9 wrote)")?;
+    let path = o.replay_path.as_deref().ok_or("flight-replay needs --replay-path PATH (the path file F9 wrote)")?;
+    let dir = o.out_dir.as_deref().ok_or("flight-replay needs --out-dir DIR")?;
+    let text = std::fs::read_to_string(bundle).map_err(|e| format!("{}: {e}", bundle.display()))?;
+    if !text.starts_with("planet-terrain-repro") {
+        return Err(format!("{} is not a terrain repro bundle", bundle.display()));
+    }
+    let (b, world) = crate::skeleton::open_terrain_bundle(&text, bundle, o.store.as_deref())?;
+    let world = Arc::new(world.ok_or_else(|| {
+        format!("{} records no world (a seed-only bundle): the managed loop needs a world (BUILD-094)", bundle.display())
+    })?);
+    let log_text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let log = planet_frame::pathlog::PathLog::from_text(&log_text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let samples: Vec<PathSample> = log.samples().copied().collect();
+    if samples.is_empty() {
+        return Err(format!("{} holds no pose", path.display()));
+    }
+    let smoke = o.perf_smoke;
+    if !smoke {
+        planet_perf::check_reference_adapter(&crate::facts(ctx)).map_err(|r| r.to_string())?;
+        for l in crate::readiness_gate(o, ctx, out)? {
+            writeln!(out, "{l}").map_err(err)?;
+        }
+    }
+    let request = |s: &PathSample| planet_frame::TerrainRequest { camera: s.camera(&b.request.camera), ..b.request.clone() };
+    let first = request(&samples[0]);
+    let setup = crate::litperf::LitSetup::new(o, &world, &b.request.lod)?;
+    let ground = crate::ground_pack(o)?;
+    let mut d = crate::streamperf::lit_driver(ctx, &world, &first, o.gen_workers(), setup, ground.as_ref())?;
+    let gpu_every = o.gpu_every.unwrap_or(GPU_EVERY_DEFAULT).max(1);
+    writeln!(
+        out,
+        "{SCENE}: {} poses over {:.1} s, {}x{}, the waited frame every {gpu_every}{}",
+        samples.len(),
+        (samples[samples.len() - 1].t_ms - samples[0].t_ms) as f64 / 1000.0,
+        first.size.0,
+        first.size.1,
+        if smoke { " (smoke: never a measurement)" } else { "" }
+    )
+    .map_err(err)?;
+    let started = std::time::Instant::now();
+    let mut lines: Vec<FrameLine> = Vec::new();
+    for frame in 0u64.. {
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let (pose, index, end) = pose_at(&samples, elapsed);
+        if frame % gpu_every == 0 {
+            d.wait_next();
+        }
+        let t = d.tick(&request(&pose))?;
+        lines.push(FrameLine {
+            frame,
+            wall_ms: elapsed,
+            t_ms: pose.t_ms,
+            pose: index,
+            kind: match t.kind {
+                planet_frame::pipeline::DrawKind::Exact => "exact",
+                planet_frame::pipeline::DrawKind::Stale => "stale",
+                planet_frame::pipeline::DrawKind::Cover => "cover",
+            },
+            resident: t.record.resident,
+            slots_in_use: t.slots_in_use,
+            main_free: t.main_free,
+            evicted: t.evicted,
+            uploaded: t.record.uploaded,
+            queued: t.record.queued,
+            in_flight: t.record.in_flight,
+            substituted: t.substituted,
+            blank: t.record.blank_nodes,
+            plan_age_frames: t.plan_age,
+            plan_ms: t.record.plan_ms,
+            scheduler_ms: t.record.scheduler_ms,
+            upload_ms: t.record.upload_ms,
+            record_ms: t.record.record_ms,
+            gpu: t.passes.as_ref().map(gpu_times),
+        });
+        if end || (smoke && frame + 1 >= SMOKE_FRAMES) {
+            break;
+        }
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut text = header();
+    text.push('\n');
+    for l in &lines {
+        text.push_str(&l.line());
+        text.push('\n');
+    }
+    let file = dir.join("flight.txt");
+    std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+    write!(out, "{}", summary(&totals(&lines))).map_err(err)?;
+    writeln!(out, "wrote {}", file.display()).map_err(err)
 }

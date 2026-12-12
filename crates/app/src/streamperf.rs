@@ -219,6 +219,36 @@ pub(crate) fn print_store_check(world: &WorldTerrain, o: &Options, out: &mut dyn
     writeln!(out, "  store check ok").map_err(err)
 }
 
+/// A driver of the lit path over the viewer's rig (BUILD-094): `world`'s rig with the viewer's resident cap, the lit and water passes warmed
+/// at `first`'s camera before any frame, the look's lit setup.
+pub(crate) fn lit_driver<'a>(
+    ctx: &'a GpuContext,
+    world: &'a Arc<WorldTerrain>,
+    first: &TerrainRequest,
+    gen: planet_streaming::GenWorkers,
+    setup: crate::litperf::LitSetup,
+    ground: Option<&planet_render::groundpack::GroundPack>,
+) -> Result<Driver<'a>, String> {
+    let mut rig = Rig::new_with_progress(ctx, world, first, gen, Some(crate::pipelined::VIEWER_RESIDENT_CAP), ground, &mut |_, _| {})?;
+    rig.renderer
+        .warm_up_lit(ctx, &setup.warm_plan(first.camera, first.size, first.lod.cells)?)
+        .map_err(|e| format!("warming the lit path: {e}"))?;
+    Ok(Driver {
+        ctx,
+        rig,
+        next_deadline: Instant::now(),
+        lit: Some((setup, Arc::clone(world))),
+        cut_field: Some(world.field()?),
+        ticks: 0,
+        horizon: None,
+        hold: None,
+        sun: None,
+        reserve: None,
+        spins: Vec::new(),
+        wait_next: false,
+    })
+}
+
 /// What one frame of the loop produced, besides its [`FrameRecord`].
 pub(crate) struct Tick {
     pub(crate) record: FrameRecord,
@@ -232,6 +262,15 @@ pub(crate) struct Tick {
     /// The frame's draw kind and whether the plan worker was busy: with the record's counts, the conditions of `settled`.
     pub(crate) kind: DrawKind,
     pub(crate) worker_busy: bool,
+    /// The flight replay's facts (BUILD-094): main-pool slots in use and free, tiles evicted this frame, plan nodes drawn as a resident
+    /// ancestor, the frame minus the frame whose camera the drawn plan was made for (`None` for a cover), and the GPU pass times of a
+    /// waited frame ([`Driver::wait_next`]).
+    pub(crate) slots_in_use: usize,
+    pub(crate) main_free: u32,
+    pub(crate) evicted: u64,
+    pub(crate) substituted: usize,
+    pub(crate) plan_age: Option<u64>,
+    pub(crate) passes: Option<planet_render::gpu_timing::PassTimes>,
 }
 
 /// The error of a settle that did not get `need` quiet ticks in a row: the run of quiet ticks it reached, which limit stopped it (the tick
@@ -289,6 +328,8 @@ pub(crate) struct Driver<'a> {
     /// The synthetic loads of the reserve test (`--reserve`, BUDG-012): their main-thread spin and burns run in every frame, and `spins` keeps the milliseconds the spin took.
     reserve: Option<crate::reserveload::ReserveRun>,
     spins: Vec<f64>,
+    /// The next tick renders waited with GPU timing instead of submitting (the flight replay's sampled frames, BUILD-094).
+    wait_next: bool,
 }
 
 impl<'a> Driver<'a> {
@@ -306,6 +347,7 @@ impl<'a> Driver<'a> {
             sun: None,
             reserve: None,
             spins: Vec::new(),
+            wait_next: false,
         }
     }
 
@@ -340,6 +382,11 @@ impl<'a> Driver<'a> {
 }
 
 impl Driver<'_> {
+    /// The next tick renders waited with GPU timing (BUILD-094's sampled frames).
+    pub(crate) fn wait_next(&mut self) {
+        self.wait_next = true;
+    }
+
     /// One iteration of the loop for `req`: never waits for a plan; waits for the GPU only at the frames-in-flight bound.
     /// The time of the iteration is `wall_ms` (the pacing sleep and the lag bookkeeping, which follow it, are not in it).
     /// The GPU time of the terrain pass at `req`'s camera, `n` timed renders of its plan (each waits for the GPU), with the loads' burns submitted before each when the
@@ -413,8 +460,11 @@ impl Driver<'_> {
         if let Some(r) = &self.reserve {
             self.spins.push(r.frame(ctx));
         }
-        let (timing, _) =
-            self.rig.renderer.submit(ctx, lit_plan.as_ref().unwrap_or(&frame.pipeline.draw.plan)).map_err(|e| e.to_string())?;
+        let drawn_plan = lit_plan.as_ref().unwrap_or(&frame.pipeline.draw.plan);
+        // A waited frame (the flight replay's sampled frames) renders with GPU timing; it counts as a submitted frame that has retired.
+        let waited = std::mem::take(&mut self.wait_next);
+        let (timing, _) = if waited { self.rig.renderer.render(ctx, drawn_plan, true) } else { self.rig.renderer.submit(ctx, drawn_plan) }
+            .map_err(|e| e.to_string())?;
         self.rig.fi.submit();
         let wall_ms = started.elapsed().as_secs_f64() * 1000.0;
         // Bookkeeping, outside the frame's time: the drawn tile ids (the lag is judged after the case, against the fresh plan of
@@ -463,8 +513,25 @@ impl Driver<'_> {
             encode_ms: timing.cpu_phases.encode_ms,
             submit_ms: timing.cpu_phases.submit_ms,
         };
+        let main_free = self.rig.renderer.main_slot_counts().2;
+        let plan_age = frame.pipeline.base_seq.map(|b| frame.pipeline.frame.saturating_sub(b));
+        let passes = waited.then_some(timing.passes);
         self.pace();
-        Ok(Tick { record, settled, drawn, horizon_busy, water_nodes, kind, worker_busy })
+        Ok(Tick {
+            record,
+            settled,
+            drawn,
+            horizon_busy,
+            water_nodes,
+            kind,
+            worker_busy,
+            slots_in_use: c.slots_in_use,
+            main_free,
+            evicted: c.evicted,
+            substituted: draw.substituted,
+            plan_age,
+            passes,
+        })
     }
 
     /// Hold the loop to the frame step of script time: the next iteration starts one step after this one was due (a late frame
@@ -587,6 +654,7 @@ fn run_case(
         sun: None,
         reserve: None,
         spins: Vec::new(),
+        wait_next: false,
     };
     if reserve {
         let r = crate::reserveload::ReserveRun::start(ctx)?;
@@ -1367,6 +1435,7 @@ pub fn lit_stream_stills(o: &Options, ctx: &GpuContext, size: (u32, u32), frames
         sun: None,
         reserve: None,
         spins: Vec::new(),
+        wait_next: false,
     };
     // The look's own sun is below the horizon at this coast (night, a black picture): a sun from the side at 35 degrees.
     let side = (camera.forward.cross(camera.up).normalized() * libm::cos(35f64.to_radians()) + camera.up * libm::sin(35f64.to_radians()))
@@ -1477,6 +1546,12 @@ mod tests {
             water_nodes: 0,
             kind,
             worker_busy,
+            slots_in_use: 0,
+            main_free: 0,
+            evicted: 0,
+            substituted: 0,
+            plan_age: None,
+            passes: None,
         };
         // The wall clock stops it with streaming drained: what is left busy is named (here the plan worker and a deferred upload).
         let e = settle_error("streaming settle", 264, 302.4, (12, 60), 900, &tick(DrawKind::Exact, 0, 3, true), 15.89);
