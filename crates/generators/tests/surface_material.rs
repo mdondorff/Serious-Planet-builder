@@ -279,23 +279,24 @@ fn the_weights_sum_to_one_over_random_inputs_and_each_is_in_the_unit_interval() 
 fn a_surface_type_biases_a_driver_and_scales_a_suitability_and_sets_no_weight() {
     let earth = SurfaceMaterialTable::earth();
     let ty = |n: &str| planet_world_def::region::surface_type_index(n).unwrap();
-    // Snow at 2 C: no snow without a rule (the coverage starts under 0 C); the snow type's bias of -8 C covers it.
+    // Snow at -1 C: no snow without a rule (the coverage starts under -1 C since WDEF-021 version 4); the snow type's bias of -8 C covers it.
     let mut v = [0.0; 11];
     (v[ch("slope_cos")], v[ch("height_m")], v[ch("precipitation_mm")], v[ch("temperature_c")], v[ch("breakup")]) =
-        (1.0, 100.0, 800.0, 2.0, 0.5);
+        (1.0, 100.0, 800.0, -1.0, 0.5);
     let plain = material_weights(&earth, &v, None);
     let snowy = material_weights(&earth, &v, Some(ty("snow")));
     assert_eq!(weight(&plain, 9), 0.0);
-    assert_eq!(weight(&snowy, 9), 1.0, "-6 C is under snow's -4 C corner");
+    assert_eq!(weight(&snowy, 9), 1.0, "-9 C is under snow's -8 C corner");
     // Rock on a gentle slope: rock's response at 0.78 is 0.2; the rock type scales it by 3.
     v[ch("slope_cos")] = 0.78;
     let plain = material_weights(&earth, &v, None);
     let rocky = material_weights(&earth, &v, Some(ty("rock")));
     assert!(weight(&rocky, 1) > weight(&plain, 1), "{plain:?} -> {rocky:?}");
     // A rule never sets a material: a type whose rule scales a material that does not respond leaves it at 0.
-    v[ch("slope_cos")] = 1.0;
+    // (1,000 mm: past the Earth preset's sand ramp, which ends at 900 mm since version 4 of WDEF-021)
+    (v[ch("slope_cos")], v[ch("precipitation_mm")]) = (1.0, 1000.0);
     let sandy = material_weights(&earth, &v, Some(ty("sand")));
-    assert_eq!(weight(&sandy, 5), 0.0, "sand does not respond under 800 mm of rain, whatever its scale");
+    assert_eq!(weight(&sandy, 5), 0.0, "sand does not respond at 1,000 mm of rain, whatever its scale");
     let _ = SurfaceTypeRule::default();
 }
 

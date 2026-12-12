@@ -361,8 +361,9 @@ impl planet_generators::channels::ChannelSource for BenchChannels {
 }
 
 /// The appearance of each material id of the Earth preset in the bench's look for the view test: a pattern of full and empty channels, so the tone map keeps
-/// which channels are lit. Shore, seabed and snow share white (the bench stands above the sea, and the test asks that shore and seabed never dominate).
-const VIEW_PATTERNS: [(u16, [u8; 3]); 9] = [
+/// which channels are lit. Shore, seabed and snow share white (the bench stands above the sea, and the test asks that shore and seabed never dominate); forest
+/// (WDEF-021 version 4) shares it too, since the seven lit patterns are taken (no pose of the test decides forest).
+const VIEW_PATTERNS: [(u16, [u8; 3]); 10] = [
     (1, [1, 0, 0]),
     (2, [0, 1, 0]),
     (3, [0, 0, 1]),
@@ -372,6 +373,7 @@ const VIEW_PATTERNS: [(u16, [u8; 3]); 9] = [
     (7, [1, 1, 1]),
     (8, [0, 1, 1]),
     (9, [1, 1, 1]),
+    (10, [1, 1, 1]),
 ];
 
 // spec: REND-080, TEST-226
@@ -384,9 +386,10 @@ fn the_surface_material_views_of_the_bench_draw_with_no_hole_and_the_dominant_ma
             &format!("\n[[body.0.surface_material.material]]\nid = {id}\nalbedo = [{}.0, {}.0, {}.0]\nroughness = 0.5\n", p[0], p[1], p[2]);
     }
     // (feature, metres back from it, heading): the eye stands back from the feature against the heading, so heading 180 puts it up the ramp to the north.
-    // Three poses that decide three materials (wet ground on the pad, grass on the cone's flank, snow up the ramp), small enough for the software adapter
-    // under a full parallel run.
-    let poses = [("pad", 0.0, 0.0), ("cone", 1_200.0, 0.0), ("lod-step", 30_000.0, 180.0)];
+    // Three poses that decide three materials (wet ground on the pad, scree on the pad's skirt 2,200 m south of its centre, snow up the ramp), small enough
+    // for the software adapter under a full parallel run. The cone's flank (grass in WDEF-021's version-3 preset) lies at about 600 mm a year, inside
+    // version 4's grass-sand ramp, so it decides nothing now (sand 0.43, grass 0.34).
+    let poses = [("pad", 0.0, 0.0), ("pad", 2_200.0, 0.0), ("lod-step", 30_000.0, 180.0)];
     let mut text = String::new();
     for (k, (feature, back, heading)) in poses.iter().enumerate() {
         text += &format!(

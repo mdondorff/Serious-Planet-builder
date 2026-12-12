@@ -255,27 +255,30 @@ pub struct SurfaceMaterialLook {
 
 impl Default for SurfaceMaterialLook {
     /// Off, the fallback of albedo 0.18 and roughness 0.8, and the Earth preset's materials (WDEF-021) from today's ground look: the ground detail's tone
-    /// for rock, sand, grass, soil, scree and wet ground, LOOK-001's beach, seabed and snow albedo for shore, seabed and snow; the roughness LOOK-010's where
-    /// the look has one, else 0.8.
+    /// for rock, grass, soil, scree and wet ground, LOOK-001's beach, seabed and snow albedo for shore, seabed and snow; sand half way between S5's
+    /// first value (0.53, 0.44, 0.31) and LOOK-001's desert (0.42, 0.33, 0.22): 0.48, 0.39, 0.27 (the owner, 2026-12-12) and forest (WDEF-021's id 10) LOOK-001's forest albedo with grass's roughness (S-GroundTex-5 S5,
+    /// owner 2026-12-11); the roughness LOOK-010's where the look has one, else 0.8.
     fn default() -> Self {
         let a = AlbedoParams::EARTH;
         let r = super::materials::GlossParams::EARTH.roughness;
         let e = |rgb: [f64; 3], rough: f64| [rgb[0], rgb[1], rgb[2], rough];
-        let earth: [(u16, [f64; 4]); 9] = [
+        let earth: [(u16, [f64; 4]); 10] = [
             (1, e([0.285, 0.275, 0.265], r[0])),
             (2, e([0.33, 0.31, 0.29], r[4])),
             (3, e([0.12, 0.08, 0.05], r[3])),
             (4, e([0.10, 0.20, 0.045], r[2])),
-            (5, e([0.58, 0.50, 0.36], r[1])),
+            (5, e([0.48, 0.39, 0.27], r[1])),
             (6, e(a.beach, 0.8)),
             (7, e(a.seabed, 0.8)),
             (8, e([0.07, 0.06, 0.05], r[5])),
             (9, e(a.snow, 0.8)),
+            (10, e(a.forest, r[2])),
         ];
         let mut entries = [(0u16, [0.0; 4]); SURFACE_APPEARANCES];
         entries[..earth.len()].copy_from_slice(&earth);
-        // LOOK-016: the library's sets (SPIKE-160's mapping) for rock, scree, soil, grass, sand, wet ground and snow; shore and seabed none
-        let sets = ["Rock030", "Gravel026", "Ground037", "Grass004", "Ground037", "", "", "Ground037", "Snow006"];
+        // LOOK-016: the library's sets (SPIKE-160's mapping) for rock, scree, soil, grass, sand, wet ground and snow; shore and seabed none; forest the
+        // nearest set, Grass004 (the pack has no forest set: near the camera forest draws Grass004's luminance and normals in forest's colour)
+        let sets = ["Rock030", "Gravel026", "Ground037", "Grass004", "Ground037", "", "", "Ground037", "Snow006", "Grass004"];
         let mut pbr = [MaterialPbr::default(); SURFACE_APPEARANCES];
         for (m, name) in pbr.iter_mut().zip(sets) {
             m.set = SetName::new(name);

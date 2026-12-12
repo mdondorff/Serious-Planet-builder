@@ -173,7 +173,7 @@ fn the_table_and_the_sea_round_trip_through_the_file_and_the_fixture_describes_a
     d.set_liquid(LiquidKindId(1), &lava()).unwrap();
     d.set_sea(BodyId::PLANET, &SeaParams { level_m: 0.0, liquid: LiquidKindId(1), min_area_fraction: 0.01 });
     let text = to_toml(&d).unwrap();
-    assert!(text.starts_with("schema_version = 3\n"), "written in the current version (3 since WDEF-021)");
+    assert!(text.starts_with("schema_version = 4\n"), "written in the current version (4 since WDEF-021's version-4 preset)");
     assert!(text.contains("[liquid.1]\n") && text.contains("emission_r = 40.0\n") && text.contains("[body.0]\n"));
     assert!(text.contains("liquid = 1\n"), "the kind id is an integer: {text}");
     let back = parse_definition(&text).unwrap();
@@ -185,8 +185,12 @@ fn the_table_and_the_sea_round_trip_through_the_file_and_the_fixture_describes_a
     assert_eq!(fx.liquids().unwrap().len(), 2);
     assert_eq!(fx.liquids().unwrap().get(LiquidKindId(1)).unwrap(), &lava());
     assert_eq!(fx.sea(BodyId::PLANET).unwrap(), SeaParams { level_m: 0.0, liquid: LiquidKindId(1), min_area_fraction: 0.01 });
-    assert_eq!(fx, d);
-    assert_eq!(to_toml(&fx).unwrap(), text, "canonical");
+    // the fixture is a version-2 file: it means version 3's Earth preset, which the step from 3 writes in (WDEF-021)
+    let mut dv3 = d.clone();
+    dv3.set_surface_material(BodyId::PLANET, planet_world_def::surface_material::SurfaceMaterialTable::earth_v3()).unwrap();
+    assert_eq!(fx, dv3);
+    assert_eq!(fx.hash(), d.hash(), "the table is beside the nodes");
+    assert_eq!(to_toml(&fx).unwrap(), to_toml(&dv3).unwrap(), "canonical");
 }
 
 // spec: WDEF-002
@@ -204,16 +208,20 @@ fn the_types_of_the_new_nodes_are_fixed_where_the_program_reads_them() {
 // spec: WDEF-002
 #[test]
 fn version_one_files_load_through_the_identity_step_and_a_build_that_knows_version_two_names_newer_ones() {
-    // Version 3 (WDEF-021) added the identity step from 2; the step from 1 is still the first.
-    assert_eq!(SCHEMA_VERSION, 3);
-    assert_eq!(MIGRATIONS.len(), 2);
-    assert_eq!((MIGRATIONS[0].from, MIGRATIONS[1].from), (1, 2));
+    // Version 3 (WDEF-021) added the identity step from 2, version 4 the step from 3 that writes version 3's preset; the step from 1 is still the first.
+    assert_eq!(SCHEMA_VERSION, 4);
+    assert_eq!(MIGRATIONS.len(), 3);
+    assert_eq!((MIGRATIONS[0].from, MIGRATIONS[1].from, MIGRATIONS[2].from), (1, 2, 3));
     let v1 = "schema_version = 1\n[world]\nseed = 42\n[body.0]\nradius_m = 6371000.0\n";
     let v2 = "schema_version = 2\n[world]\nseed = 42\n[body.0]\nradius_m = 6371000.0\n";
     let (a, b) = (parse_definition(v1).unwrap(), parse_definition(v2).unwrap());
     assert_eq!(a, b);
     assert_eq!(a.hash(), b.hash());
-    assert_eq!(a, planet());
+    // the step from 3 writes version 3's Earth preset into the body (WDEF-021); the nodes are the built planet's
+    let mut want = planet();
+    want.set_surface_material(BodyId::PLANET, planet_world_def::surface_material::SurfaceMaterialTable::earth_v3()).unwrap();
+    assert_eq!(a, want);
+    assert_eq!(a.hash(), planet().hash());
     assert_eq!(a.liquids().unwrap(), LiquidTable::earth(), "a migrated world has the Earth table");
     // A build of version 1 (simulated: the engine with current = 1) says the file is newer, not that a key is unknown.
     let older = parse_with("schema_version = 2\n[liquid.0]\nviscosity_pa_s = 1\n", 1, &[]).unwrap_err();

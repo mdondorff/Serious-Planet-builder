@@ -54,11 +54,18 @@ fn the_weights_and_the_flat_share_sum_to_one_and_are_never_negative() {
 #[test]
 fn every_layer_weight_obeys_the_continuity_bound_through_crossings_and_a_three_way_tie() {
     // Paths in the sums (the shader's inputs), steps of 1e-3: the second and third crossing, the first and second crossing (the swap), and
-    // through a three-way tie. Each layer's weight moves by at most 12 ds / (D_min + 0.02) between neighbouring steps (TEST-232's bound).
-    let paths: [&dyn Fn(f64) -> [f64; MAX_LAYERS]; 3] =
-        [&|t| sums(&[0.6, 0.2 + 0.1 * t, 0.2 - 0.1 * t]), &|t| sums(&[0.4 + 0.1 * t, 0.4 - 0.1 * t, 0.2]), &|t| {
-            sums(&[1.0 / 3.0 + 0.1 * t, 1.0 / 3.0 - 0.05 * t, 1.0 / 3.0 - 0.05 * t])
-        }];
+    // through a three-way tie, and the first and second crossing near the third (s1 - s3 = 0.018: numerics review 2026-12-12, where a fade on the
+    // second's share alone jumps) and within 1e-6 of it (s1 - s3 = 4.4e-7: where a ratio floor of 1e-6 jumps by up to 2.2e-5). Each layer's weight moves by at most C ds / (D_min + 0.02) + 8 ds between neighbouring steps, C = 3 + 3 FADE_HI /
+    // (FADE_HI - FADE_LO) (TEST-232: the shares' partials and the ratio fade's slope).
+    use planet_frame::material_sets::{FADE_HI, FADE_LO};
+    let coefficient = 3.0 + 3.0 * FADE_HI / (FADE_HI - FADE_LO);
+    let paths: [&dyn Fn(f64) -> [f64; MAX_LAYERS]; 5] = [
+        &|t| sums(&[0.6, 0.2 + 0.1 * t, 0.2 - 0.1 * t]),
+        &|t| sums(&[0.4 + 0.1 * t, 0.4 - 0.1 * t, 0.2]),
+        &|t| sums(&[0.3393 + 1e-4 * t, 0.3393 - 1e-4 * t, 0.3213]),
+        &|t| sums(&[0.3213 + 4.4e-7 + 3e-8 * t, 0.3213 + 4.4e-7 - 3e-8 * t, 0.3213]),
+        &|t| sums(&[1.0 / 3.0 + 0.1 * t, 1.0 / 3.0 - 0.05 * t, 1.0 / 3.0 - 0.05 * t]),
+    ];
     for (k, path) in paths.iter().enumerate() {
         let mut prev = None;
         let mut t = -1.0;
@@ -71,7 +78,7 @@ fn every_layer_weight_obeys_the_continuity_bound_through_crossings_and_a_three_w
                 let ps: [f64; MAX_LAYERS] = ps;
                 let pb: planet_frame::material_sets::SetBlend = pb;
                 let ds = (0..MAX_LAYERS).map(|i| (s[i] - ps[i]).abs()).fold(0.0, f64::max);
-                let bound = 12.0 * ds / (f64::min(d, pd) + 0.02) + 8.0 * ds + 1e-6;
+                let bound = coefficient * ds / (f64::min(d, pd) + 0.02) + 8.0 * ds + 1e-6;
                 for i in 0..MAX_LAYERS {
                     let dw = (b.weight[i] - pb.weight[i]).abs();
                     assert!(dw <= bound, "path {k}, t {t:.3}, layer {i}: the weight moved {dw:.3e} over the bound {bound:.3e}");
