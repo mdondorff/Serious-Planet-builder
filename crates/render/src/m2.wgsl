@@ -465,9 +465,9 @@ struct E5Frag {
     // e0 and n0 projected on the surface's tangent plane (the up plane's turned axes are their combinations)
     pe: vec3<f32>,
     pn: vec3<f32>,
-    // the vertical planes' reoriented axes: x for the plane of normal +rot(e0, k 45 deg) (its negative for -), y for both
-    tvx: array<vec3<f32>, 4>,
-    tvy: array<vec3<f32>, 4>,
+    // up projected on the surface's tangent plane: a vertical tap rebuilds its plane's axes from pe, pn and pu (S-GroundTex-6 E1: eight stored axes
+    // per frame held 80 B of local memory at 168 registers, BUILD-093's counts)
+    pu: vec3<f32>,
 };
 
 fn e5_frag(p: E5Pos, nrm: vec3<f32>, up: vec3<f32>) -> E5Frag {
@@ -507,22 +507,19 @@ fn e5_frag(p: E5Pos, nrm: vec3<f32>, up: vec3<f32>) -> E5Frag {
     f.gain = 1.0 / sqrt(w2);
     f.pe = e0 - nrm * dot(e0, nrm);
     f.pn = n0 - nrm * dot(n0, nrm);
-    let pu = up - nrm * dot(up, nrm);
-    let verticals = !(E5_L6_ON && E5_LADDER >= 6u) || any(f.wv > vec4<f32>(0.0));
-    for (var k = 0u; k < 4u && verticals; k = k + 1u) {
-        // the plane's horizontal axis cross(up, rot(e0, k 45 deg)) = cos n0 - sin e0, projected
-        let cs = e5_dir8(k);
-        if (E5_LADDER >= 10u) {
-            // level 10 (UDN-like): the plane's axes projected on the tangent plane, neither normalised nor made orthogonal
-            f.tvx[k] = f.pn * cs.x - f.pe * cs.y;
-            f.tvy[k] = pu;
-        } else {
-            let tx = normalize(f.pn * cs.x - f.pe * cs.y);
-            f.tvx[k] = tx;
-            f.tvy[k] = normalize(pu - tx * dot(pu, tx));
-        }
-    }
+    f.pu = up - nrm * dot(up, nrm);
     return f;
+}
+
+// The reoriented axes of the vertical plane of normal rot(e0, m 45 deg), m in 0..3: x for the plane of normal + (its negative for -), y for both.
+// The plane's horizontal axis cross(up, rot(e0, m 45 deg)) = cos n0 - sin e0, projected; level 10 (UDN-like) neither normalises nor orthogonalises.
+fn e5_vaxes(f: E5Frag, cs: vec2<f32>) -> array<vec3<f32>, 2> {
+    let x = f.pn * cs.x - f.pe * cs.y;
+    if (E5_LADDER >= 10u) {
+        return array<vec3<f32>, 2>(x, f.pu);
+    }
+    let tx = normalize(x);
+    return array<vec3<f32>, 2>(tx, normalize(f.pu - tx * dot(f.pu, tx)));
 }
 
 // One hex tap of set `k` from the fragment's frame: (dx, dy) the point's offset from the tap's vertex (metres on the face plane).
@@ -580,16 +577,9 @@ fn e5_cell_f(k: u32, f: E5Frag, nrm: vec3<f32>, dx: f32, dy: f32, height: f32, t
         } else {
             let t = m2_nr(uv, k, lod);
             let tv = t.xyz * 2.0 - vec3<f32>(1.0);
-            var tvx: vec3<f32>;
-            var tvy: vec3<f32>;
-            if (E5_LADDER >= 2u) {
-                tvx = e5_pick4v(f.tvx[0], f.tvx[1], f.tvx[2], f.tvx[3], m);
-                tvy = e5_pick4v(f.tvy[0], f.tvy[1], f.tvy[2], f.tvy[3], m);
-            } else {
-                tvx = f.tvx[m];
-                tvy = f.tvy[m];
-            }
-            out.n = out.n + (tvx * (s * tv.x) + tvy * tv.y + nrm * tv.z) * w;
+            // rebuilt per tap from the frame (cs is the plane's direction, e5_dir8(m))
+            let ax = e5_vaxes(f, cs);
+            out.n = out.n + (ax[0] * (s * tv.x) + ax[1] * tv.y + nrm * tv.z) * w;
             out.rough = out.rough + t.w * w;
         }
     }
