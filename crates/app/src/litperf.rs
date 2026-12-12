@@ -275,7 +275,13 @@ impl LitSetup {
 
     /// The surface material part of `plan` for its look and view (REND-080); a caller that changes the view after [`LitSetup::plan`] calls it again.
     pub(crate) fn attach_material(&mut self, world: &WorldTerrain, plan: &mut TerrainPlan) -> Result<(), String> {
-        self.material.attach(&world.definition(), planet_world_def::BodyId::PLANET, &self.look.surface_material, plan)
+        self.material.attach(&world.definition(), planet_world_def::BodyId::PLANET, &self.look.surface_material, plan)?;
+        // Spike only (S-GroundTex-6 E1 step 2): the per-tile one-material flag into the node words.
+        if crate::flagbits::enabled() && plan.surface_material.is_some() {
+            let field = world.field()?;
+            crate::flagbits::apply(&world.definition(), field.as_ref(), plan, world.radius_m());
+        }
+        Ok(())
     }
 }
 

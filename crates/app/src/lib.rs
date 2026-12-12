@@ -44,6 +44,8 @@ pub mod sheet;
 pub mod skeleton;
 pub mod stall;
 pub mod stills;
+pub mod flagcount;
+pub mod flagbits;
 pub mod streamperf;
 pub mod sweep;
 pub mod terrainscore;
