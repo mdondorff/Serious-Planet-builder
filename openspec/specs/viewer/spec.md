@@ -1426,15 +1426,17 @@ Source: Lead 2026-11-13 (E1, option b; E4 is the owner flying it), TEST-128, REN
 - **THEN** the camera starts over the centre of the commit's tiles or the site, the log says "inside the region", and over the default site it would say "outside the region: coarse base"
 
 ### Requirement: VIEW-071 An F9 bundle records the commit and the site of the run
-An F9 repro bundle written by a window started with `--commit DIR` or `--site LAT,LON` SHALL record them in the bundle's head as `open_commit PATH` (absolute, escaped as a world line) and `open_site LAT,LON` (degrees), so that a replay opens the same world at the same place. A run without them records neither line. The bundle format stays version 2; a bundle without the lines reads as before, and the lines survive a write and a read. The lines are read by `cargo xtask repro --window` (BUILD-054) and decide nothing in the plan replay of VIEW-026.
+An F9 repro bundle written by a window SHALL record in its head the options it was started with (the lines of the Detail), each path absolute and escaped as a world line, so that a replay opens the same world, look and pack at the same place. A run without an option records no line for it. The bundle format stays version 3; a bundle without the lines reads as before, the lines survive a write and a read, and a build that predates a line refuses a bundle that holds it. `open_commit` and `open_site` are read by `cargo xtask repro --window` (BUILD-054), the others by the flight replay (BUILD-094); none decides anything in the plan replay of VIEW-026.
 
 Verify: A
 Status: active
-Source: Lead 2026-11-13 (P2 E3), crusader's #124 diagnosis (a bundle without --commit cannot be replayed faithfully), VIEW-024, VIEW-069
+Source: Lead 2026-11-13 (P2 E3), crusader's #124 diagnosis (a bundle without --commit cannot be replayed faithfully), VIEW-024, VIEW-069; Lead 2026-12-12 (S-GroundTex-6 E4: the bundle of frame 47911 named no regions file, so its replay could not rebuild the regions world; the gap fixed at its source)
+Detail:
+- the lines: `open_commit PATH` (`--commit`), `open_site LAT,LON` (`--site`, degrees), `open_regions PATH` (`--regions`) with `open_rivers on|off` (its `--rivers`), `open_look PATH` (`--look`), `open_ground_pack PATH` (the pack bound, given or discovered, REND-091).
 
 #### Scenario: A bundle of a commit flight
-- **WHEN** a bundle records `open_commit` and `open_site` and is written and read back
-- **THEN** both values are equal after the read, a path with a space and a backslash included, and a bundle of a run without them has neither line
+- **WHEN** a bundle records `open_commit`, `open_site`, `open_regions`, `open_rivers off`, `open_look` and `open_ground_pack` and is written and read back
+- **THEN** every value is equal after the read, paths with a space and a backslash included, and a bundle of a run without the options has none of the lines
 
 ### Requirement: VIEW-070 The viewer keeps at most a capped number of tiles resident
 The viewer's streamer SHALL count its capacity as the smaller of the renderer's pool slots (STRM-006) and the resident-tile cap, 24,000 tiles by default (`--resident-cap N` overrides it). At the cap the streamer evicts by STRM-007; the draw set with its ancestors and the roots are never evicted. The cap is above R of the standard views (20,517 slots, 10 % of the mid tier), so with every tile of R resident eviction changes no pixel. The perf scenes keep the pool as their capacity. A window prints on closing `planet editor: resident tiles at most N, evicted M (cap C)` and the device allocator's memory at the start and the end (allocated, reserved, the largest allocations).
