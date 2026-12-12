@@ -12,6 +12,7 @@ pub mod editscale;
 pub mod editwin;
 pub mod envelopeperf;
 pub mod fixturebase;
+pub mod flightreplay;
 pub mod gate;
 pub mod globalperf;
 pub mod gpumem;
@@ -152,6 +153,8 @@ pub struct Options {
     /// `--replay-path F`: with `--repro`, drive the bundle's terrain through the camera path file F (VIEW-026); `--replay-every N` renders every Nth pose.
     pub replay_path: Option<PathBuf>,
     pub replay_every: usize,
+    /// `--gpu-every N`: the flight replay's waited frame period (BUILD-094; default 30).
+    pub gpu_every: Option<u64>,
     pub face_net: Option<PathBuf>,
     pub manifest: Option<PathBuf>,
     /// `generate --pipeline-json OUT`: writes resolved pipeline descriptor JSON (`-` for stdout, BUILD-063).
@@ -412,6 +415,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         repro: None,
         replay_path: None,
         replay_every: 0,
+        gpu_every: None,
         face_net: None,
         manifest: None,
         pipeline_json: None,
@@ -638,6 +642,9 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--bundle" => o.bundle_out = Some(PathBuf::from(it.next().ok_or("--bundle needs a path")?)),
             "--repro" => o.repro = Some(PathBuf::from(it.next().ok_or("--repro needs a path")?)),
             "--replay-path" => o.replay_path = Some(PathBuf::from(it.next().ok_or("--replay-path needs a camera path file")?)),
+            "--gpu-every" => {
+                o.gpu_every = Some(it.next().ok_or("--gpu-every needs a count")?.parse().map_err(|e| format!("--gpu-every: {e}"))?)
+            }
             "--replay-every" => {
                 o.replay_every = it.next().ok_or("--replay-every needs a count")?.parse().map_err(|e| format!("--replay-every: {e}"))?
             }
@@ -890,6 +897,15 @@ fn check_flight_options(o: &Options) -> Result<(), String> {
         }
     } else if o.given.contains("--replay-every") {
         return Err("--replay-every only applies to --replay-path".into());
+    }
+    if o.given.contains("--gpu-every") && !flightreplay::is_scene(&o.scene) {
+        return Err(format!("--gpu-every only applies to the scene {}", flightreplay::SCENE));
+    }
+    if o.gpu_every == Some(0) {
+        return Err("--gpu-every needs a period of 1 or more frames, got 0".into());
+    }
+    if flightreplay::is_scene(&o.scene) && !o.perf && !o.perf_smoke {
+        return Err(format!("the scene {} runs with --perf or --perf-smoke", flightreplay::SCENE));
     }
     if o.lockstep && !o.pipelined {
         return Err("--lockstep only applies to --pipelined".into());
@@ -1201,8 +1217,9 @@ fn test_render(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         && !streamperf::is_stream_scene(&o.scene)
         && !litperf::is_lit_scene(&o.scene)
         && !preflightperf::is_preflight_scene(&o.scene)
+        && !flightreplay::is_scene(&o.scene)
     {
-        return Err("--perf-smoke is only available for --scene terrain, a streaming scene (dive, dive-fast, teleport-1m, teleport-2km, look-1m, look-2km, streaming), the lit scene (lit) or preflight".into());
+        return Err("--perf-smoke is only available for --scene terrain, a streaming scene (dive, dive-fast, teleport-1m, teleport-2km, look-1m, look-2km, streaming), the lit scene (lit), preflight or flight-replay".into());
     }
     if o.lit && !streamperf::is_stream_scene(&o.scene) {
         return Err("--lit applies to the streaming perf scenes (dive, dive-fast, teleport-1m, teleport-2km, look-1m, look-2km, dive-cold, streaming); the scene `lit` is always lit".into());
@@ -1256,6 +1273,7 @@ fn test_render(o: &Options, out: &mut dyn Write) -> Result<(), String> {
             s if stills::is_layer1_scene(s) => stills::perf_shadow_layer1(o, &ctx, out),
             s if stills::is_baseline_scene(s) => stills::perf_ground_baseline(o, &ctx, out),
             s if materialbench::is_bench_scene(s) => materialbench::perf_material_bench(o, &ctx, out),
+            s if flightreplay::is_scene(s) => flightreplay::run(o, &ctx, out),
             s if streamperf::is_stream_scene(s) => streamperf::perf_streaming(o, &ctx, out),
             s if litperf::is_lit_scene(s) => litperf::perf_lit(o, &ctx, out),
             _ => perf_skeleton(o, &ctx, out),
