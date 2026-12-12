@@ -11,7 +11,7 @@ Out of scope:
 | E2 | [ground-textures O5] Height blend alone | P | on `spike/*`: zero-mean height (`albedo_height.a` - mean) times the fade weight, no noise; second-set cut 0.05-0.10 | num: at most 0.15 ms at 13 poses and shader-stats, before the stills; num: REND-083 (c) at most 1 m, no pop at LOD 6.5-8; look: the owner's flight on the spike build | hours 6 -> park, record | crusader after E1 (1) | open | - |
 | E3 | [ground-textures O5] Far vegetation tone | P | attribute S5's teal (first `gs.diffuse = length(s.n)`, Grass004 0.68); fix at its stage for every LOD (e.g. pack-time normal strength) | num: one term named, its variant removes at least half the shift; num: REND-087 at most 2 % near to far per set; look: the owner's flight (300, 3,000, 12,000 km) | hours 6 -> park, record | spikes after row 0 | open | - |
 | E4 | [flight] Replay scene for P1/P2 | X | test-render replays frame-47911-path.txt (525 samples) through the managed loop; per frame residency, slots, evictions, CPU plan and record, GPU passes (BUILD-094, TEST-237) | func: the path end to end on the RTX; num: first-pose totals within 10 % of ground-baseline | hours 8 -> carried | explorer | open | - |
-| E5 | [ground-textures] Displacement research | R | SPIKE-164: vertex displacement of the finest ring against parallax on rock; ms over E1 inside BUDG-002 without lighting's reserve; the gap to the CPU height (CON-28); the GPU features wgpu lacks (compute and indirect multi-draw exist), a switch's rewrite and WARP/lavapipe parity (CON-26) | func: a research package with a `Decision:` line | hours 8 -> close as is | spikes after E3 | parked E5-record.md | owner: lower machine load |
+| E5 | [ground-textures] Displacement research | R | SPIKE-164: vertex displacement of the finest ring against parallax on rock; ms over E1 inside BUDG-002 without lighting's reserve; the gap to the CPU height (CON-28); the GPU features wgpu lacks (compute and indirect multi-draw exist), a switch's rewrite and WARP/lavapipe parity (CON-26) | func: a research package with a `Decision:` line | hours 8 -> close as is | spikes after E3 | running | filler only: desk part first, machine only when idle; stop 2026-12-13 04:00 |
 ## Decisions (at most 3 open)
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
@@ -31,4 +31,5 @@ Sprint views: TEST-235's four lit views (S1); E1's flag-on against flag-off view
 - 2026-12-12 | E5 | open -> parked (heavy on the shared machine) | owner
 - 2026-12-12 | E2, E3 Gate | look: stills -> the owner's flight on the spike build | owner
 - 2026-12-12 | D3 | open -> material on by default (TEST-235 blessed) | owner
+- 2026-12-12 | E5 | parked -> running as filler on spare machine time | owner
 ## Close
