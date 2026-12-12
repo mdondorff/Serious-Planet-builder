@@ -104,7 +104,7 @@ fn derivative_coefficient() -> f64 {
 /// the operands' magnitudes) carried to the weights:
 /// - `s2 - s3`, `s1 - s3` and the denominator `s1 + s2 - 2 s3 + e` round by at most u (s2 + s3), u (s1 + s3) and 3 u (s1 + s2 + 2 s3 + e);
 /// - so the shares `w1`, `w2` move by at most `dw = u (s1 + s2 + 2 s3) / (D + e) + w 3 u (s1 + s2 + 2 s3 + e) / (D + e) + u` each;
-/// - the ratio moves by at most `dr = (u (s2 + s3) + r u (s1 + s3)) / max(s1 - s3, 1e-6) + u`, and `f` by `f'max dr` plus the corners' f32 rounding (`f'max` x u);
+/// - the ratio moves by at most `dr = (u (s2 + s3) + r u (s1 + s3)) / max(s1 - s3, RATIO_FLOOR) + u`, and `f` by `f'max dr` plus the corners' f32 rounding (`f'max` x u);
 /// - the second's weight `T f w2` by `f dw2 + w2 df + 8 u` (T's sum of eight layers), the first's by `dw1 + 8 u`; times 2 for the products' own rounding.
 fn own_sums_bound(s: &[f64; MAX_LAYERS]) -> f64 {
     use planet_frame::material_sets::{FADE_HI, FADE_LO, RATIO_FLOOR};
@@ -181,13 +181,14 @@ fn the_shaders_blend_is_the_twins_on_its_own_sums_and_within_the_derived_bound_o
 fn the_shaders_blend_moves_no_more_than_the_bound_through_crossings_and_a_three_way_tie() {
     let ctx = ctx();
     // the paths: the second and third crossing, the first and second crossing far from the third (s1 - s3 = 0.2), near it (s1 - s3 = 0.018, a share
-    // of the second near 0.32: numerics review 2026-12-12, where a fade on the second's share alone jumps), and a three-way tie. The swap within 1e-6 of
-    // the third (where a ratio floor of 1e-6 jumped by up to 2.2e-5) is the CPU twin's path: at f32 sums an f32 step's bound exceeds that jump, and at
-    // small sums T scales it below 1e-6, so this oracle cannot see it; the static test ties the shader's floor to the twin's.
-    let paths: [&dyn Fn(f64) -> [f64; MAX_LAYERS]; 4] = [
+    // of the second near 0.32: numerics review 2026-12-12, where a fade on the second's share alone jumps), within 1e-6 of it (s1 - s3 = 3e-7, the top
+    // three just under 0.125 so that an f32 step is 7.45e-9, the other five layers at 0.123 keeping T near 0.99: where a ratio floor of 1e-6 jumps by
+    // about 1.5e-5, over the step's bound of about 8.2e-6; numerics review 2026-12-12), and a three-way tie
+    let paths: [&dyn Fn(f64) -> [f64; MAX_LAYERS]; 5] = [
         &|t| [0.6, 0.2 + 0.1 * t, 0.2 - 0.1 * t, 0.0, 0.0, 0.0, 0.0, 0.0],
         &|t| [0.4 + 0.1 * t, 0.4 - 0.1 * t, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0],
         &|t| [0.3393 + 1e-4 * t, 0.3393 - 1e-4 * t, 0.3213, 0.0, 0.0, 0.0, 0.0, 0.0],
+        &|t| [0.124 + 3e-7 + 1.5e-6 * t, 0.124 + 3e-7 - 1.5e-6 * t, 0.124, 0.123, 0.123, 0.123, 0.123, 0.123],
         &|t| [1.0 / 3.0 + 0.1 * t, 1.0 / 3.0 - 0.05 * t, 1.0 / 3.0 - 0.05 * t, 0.0, 0.0, 0.0, 0.0, 0.0],
     ];
     for (k, path) in paths.iter().enumerate() {
