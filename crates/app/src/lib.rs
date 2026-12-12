@@ -66,7 +66,7 @@ modes:
   test-render   headless render harness
     --scene hello-triangle|tiles|terrain   render a scene (default hello-triangle)
     --script N|name          scripted terrain camera 0..9 or its name (default 3 = aerial-20km)
-    --ground-pack DIR        the ground texture pack (REND-090) the lit scenes' terrain binds (REND-091); none by default; a folder without a loadable pack is refused before a device opens
+    --ground-pack DIR        the ground texture pack (REND-090) the lit scenes' terrain binds (REND-091); without it the viewer window binds the folder `ground-<N>` of the largest `N` under the first `SeriousPlanetData/library/packs/` above the working directory or the executable (logged, with the ones skipped; none binds no pack), every other run none; a folder without a loadable pack is refused before a device opens
     --shader-dump DIR        write the terrain's composed WGSL modules into DIR with an index.txt, for `cargo xtask shader-stats` (BUILD-093); also for `editor`
     --cells N --tau PX --frames N   terrain perf workload parameters (defaults 32, 6, 300)
     --floor-level N          the render floor (LOD-011, default 3): levels below it are not drawn, its 384 tiles at level 3 are the roots; test-render's terrain, streaming and lit scenes and generate's pre-fill take it, the viewer takes no flag; above --finest-level it is refused (the effective floor is the lower of the two)
@@ -163,7 +163,7 @@ pub struct Options {
     pub world: Option<PathBuf>,
     /// `--look F`: the look file (LOOK-001); without it the file beside `--world`, else the Earth defaults (LOOK-005).
     pub look: Option<PathBuf>,
-    /// `--ground-pack DIR`: the ground texture pack the terrain renderer binds (REND-090, REND-091); none without it (owner, 2026-12-11).
+    /// `--ground-pack DIR`: the ground texture pack the terrain renderer binds (REND-090, REND-091); without it the discovered one ([`discover_ground_pack`]).
     pub ground_pack: Option<PathBuf>,
     /// `--shader-dump DIR`: write the terrain's composed WGSL modules into DIR (BUILD-093); off without it.
     pub shader_dump: Option<PathBuf>,
@@ -1060,8 +1060,8 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
         );
     }
     // The ground pack (REND-091) is loaded, and so checked, before any world is built or device opened: a folder without a loadable pack stops
-    // the run naming it.
-    ground_pack(&o)?;
+    // the run naming it. Quiet here: the run's own load logs the discovered pack's choice once.
+    ground_pack_logged(&o, false)?;
     if matches!(o.mode, Mode::Generate) && o.given.contains("--shader-dump") {
         return Err("--shader-dump only applies to `editor` and `test-render`: generate compiles no shader".into());
     }
@@ -1358,15 +1358,87 @@ fn perf_skeleton(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(
     writeln!(out, "wrote {}", path.display()).map_err(err)
 }
 
-/// The ground texture pack of `--ground-pack DIR` (REND-090, REND-091; owner, 2026-12-11), loaded for a terrain renderer; none without the
-/// option. A folder without a loadable pack is refused, naming it and the cause.
+/// The ground texture pack of `--ground-pack DIR` (REND-090, REND-091), loaded for a terrain renderer; without the option the viewer (`editor`) binds
+/// the discovered one ([`discover_ground_pack`] from the working directory and the executable) and `test-render` none, so a scene's pixels never depend
+/// on the data a machine holds. A folder without a loadable pack is refused, naming it and the cause.
 pub fn ground_pack(o: &Options) -> Result<Option<planet_render::groundpack::GroundPack>, String> {
-    match &o.ground_pack {
-        None => Ok(None),
-        Some(dir) => {
-            planet_render::groundpack::GroundPack::load(dir).map(Some).map_err(|e| format!("--ground-pack {}: {e}", dir.display()))
+    ground_pack_logged(o, true)
+}
+
+/// [`ground_pack`], with the discovery's log lines printed or not (the start-up check loads the pack once silently; the run's own load logs it).
+fn ground_pack_logged(o: &Options, log_choice: bool) -> Result<Option<planet_render::groundpack::GroundPack>, String> {
+    Ok(ground_pack_and_folder(o, log_choice)?.map(|(pack, _)| pack))
+}
+
+/// [`ground_pack_logged`] with the folder the pack was loaded from (the viewer records it in an F9 bundle, VIEW-071).
+pub(crate) fn ground_pack_and_folder(
+    o: &Options,
+    log_choice: bool,
+) -> Result<Option<(planet_render::groundpack::GroundPack, PathBuf)>, String> {
+    let starts: Vec<PathBuf> = [std::env::current_dir().ok(), std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))]
+        .into_iter()
+        .flatten()
+        .collect();
+    let (dir, how) = match &o.ground_pack {
+        Some(dir) => (dir.clone(), "--ground-pack"),
+        None if !discovers_ground_pack(o) => return Ok(None),
+        None => {
+            let (found, log) = discover_ground_pack(&starts)?;
+            for l in log.iter().filter(|_| log_choice) {
+                eprintln!("{l}");
+            }
+            match found {
+                Some(dir) => (dir, "the discovered ground pack (name another with --ground-pack)"),
+                None => return Ok(None),
+            }
+        }
+    };
+    planet_render::groundpack::GroundPack::load(&dir)
+        .map(|pack| Some((pack, dir.clone())))
+        .map_err(|e| format!("{how} {}: {e}", dir.display()))
+}
+
+/// Whether a run discovers its ground pack without `--ground-pack` (REND-091): the viewer window only, not its offscreen, no-window, smoke or repro runs
+/// nor `test-render`, so no scene a test or a replay draws depends on the data a machine holds.
+pub fn discovers_ground_pack(o: &Options) -> bool {
+    o.mode == Mode::Editor && !o.offscreen && !o.no_window && !o.smoke && o.repro.is_none()
+}
+
+/// The ground pack folder the viewer binds without `--ground-pack` (REND-091; owner's D2, the lead 2026-12-12): the first
+/// `SeriousPlanetData/library/packs/` among the ancestors of `starts`, in order (ADR 0121's data root), and in it the folder `ground-<N>` of the
+/// largest `N`; none when no data root is found or it holds no such folder. Returns the folder and the log lines: the pack bound, each `ground-<N>`
+/// skipped and each other entry ignored. No environment variable or look key names a pack (CON-04).
+pub fn discover_ground_pack(starts: &[PathBuf]) -> Result<(Option<PathBuf>, Vec<String>), String> {
+    let Some(packs) = starts
+        .iter()
+        .flat_map(|s| s.ancestors().map(|a| a.join("SeriousPlanetData").join("library").join("packs")).collect::<Vec<_>>())
+        .find(|p| p.is_dir())
+    else {
+        return Ok((None, Vec::new()));
+    };
+    let mut log = Vec::new();
+    let mut sized: Vec<(u64, PathBuf)> = Vec::new();
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(&packs)
+        .map_err(|e| format!("the ground packs folder {}: {e}", packs.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    entries.sort();
+    for p in entries {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match name.strip_prefix("ground-").and_then(|n| n.parse::<u64>().ok()).filter(|_| p.is_dir()) {
+            Some(n) => sized.push((n, p)),
+            None => log.push(format!("ground pack: ignored {} (not a folder named ground-<N>)", p.display())),
         }
     }
+    sized.sort();
+    let bound = sized.pop().map(|(_, p)| p);
+    if let Some(b) = &bound {
+        log.push(format!("ground pack: bound {} (the largest ground-<N> under {}; --ground-pack overrides)", b.display(), packs.display()));
+    }
+    for (_, p) in sized.iter().rev() {
+        log.push(format!("ground pack: skipped {}", p.display()));
+    }
+    Ok((bound, log))
 }
 
 #[cfg(test)]

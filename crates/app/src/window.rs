@@ -2551,6 +2551,11 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     let look = crate::lookload::load(o)?.params(planet_world_def::BodyId::PLANET);
     let atmosphere_note = crate::lookload::atmosphere_fit(&look, radius_m);
     let atmosphere = atmosphere_note.is_none();
+    // The pack the window binds (REND-091) and its folder, which an F9 bundle records (VIEW-071).
+    let (ground, ground_folder) = match crate::ground_pack_and_folder(o, true)? {
+        Some((pack, dir)) => (Some(pack), Some(dir)),
+        None => (None, None),
+    };
     let cfg = Config {
         size,
         lod,
@@ -2587,13 +2592,13 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         policy,
         gen: o.gen_workers(),
         resident_cap: o.resident_cap.unwrap_or(crate::pipelined::VIEWER_RESIDENT_CAP),
-        ground: crate::ground_pack(o)?,
+        ground,
         open_commit: o.commit.as_ref().map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone()).to_string_lossy().into_owned()),
         open_site: o.site.map(|(la, lo)| format!("{la},{lo}")),
         open_regions: o.regions.as_deref().map(absolute_text),
         open_rivers: o.regions.as_ref().map(|_| o.rivers),
         open_look: o.look.as_deref().map(absolute_text),
-        open_ground_pack: o.ground_pack.as_deref().map(absolute_text),
+        open_ground_pack: ground_folder.as_deref().map(absolute_text),
         initial_view,
         world_label,
         base_readiness: Readiness { bake_done, bake_total, prefill_done, prefill_total, view: ViewCoverage::default() },
