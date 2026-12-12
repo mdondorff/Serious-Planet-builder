@@ -1,7 +1,7 @@
 # S-GroundTex-6 E3 record: the far vegetation tone (promoted)
 Row: E3 [ground-textures O5], mode P, lane spikes
-Final state: promoted (owner, 2026-12-12: "decision: D1 (E3) = promote into the port"; after the owner's flight on the spike build)
-Evidence: stills and the flight build on `spike/e3-tone` 53a39535b (never merged; `PLANET_SPIKE_E3=amb|nog|norm|fix`); the flight note and sheets in the lanes' digest (`sprints/S-GroundTex-6/e3-flight.md`, `e3/`)
+Final state: promoted (owner, 2026-12-12: "decision: D1 (E3) = promote into the port")
+Evidence: `spike/e3-tone` 53a39535b (`PLANET_SPIKE_E3=amb|nog|norm|fix`); the digest's `sprints/S-GroundTex-6/e3-flight.md` and `e3/`
 ## Criteria (the sprint's gate, set at the sprint's opening, 2026-12-12, before the code)
 | Criterion | Class | Value and date set | Result | Verdict |
 |---|---|---|---|---|
@@ -15,7 +15,7 @@ Evidence: stills and the flight build on `spike/e3-tone` 53a39535b (never merged
 | planet-3000km | (-0.003, +0.009, +0.019) | 22 % | 67 % | 67 % | -3 % |
 | alpine-300km | (-0.005, +0.010, +0.036) | 34 % | 76 % | 76 % | 5 % |
 - The term: `MaterialLit`'s multiplier carries `gs.diffuse`, the blended normals' length, on the direct and the ambient light. The pack's stored normals are short already at mip 0 (`mean_g`: Grass004 0.681) and the mips shorten them further, so the ground is lit below its albedo at every distance; from orbit the blue aerial perspective then dominates.
-- The rest of the shift (about a quarter to a third) is the Earth table's colours, not the factor.
+- The rest (a quarter to a third) is the Earth table's colours.
 
 ## The fix as flown
 - The diffuse factor divided by the sets' blend of their last-mip normal length (each set's length at the pack's last level); the direct light keeps the ratio, the ambient light takes no factor (`PLANET_SPIKE_E3=fix`).
