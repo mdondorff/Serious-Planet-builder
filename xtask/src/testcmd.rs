@@ -1013,6 +1013,8 @@ const LAYER1_SCENE: &str = "shadow-layer1";
 const BASELINE_SCENE: &str = "ground-baseline";
 /// The material bench run as a baseline (REND-077): the store-free second run, by name (`perf stream material-bench`), not part of `all`.
 const BENCH_SCENE: &str = "material-bench";
+/// The flight replay (BUILD-094): run by name (`perf stream flight-replay --repro B --replay-path P --out-dir D`), not part of `all`.
+const REPLAY_SCENE: &str = "flight-replay";
 
 const STREAM_SCENES: [&str; 7] = ["dive", "dive-fast", "teleport-1m", "teleport-2km", "look-1m", "look-2km", "dive-cold"];
 
@@ -1032,11 +1034,12 @@ fn perf_stream_args(args: &[String]) -> Result<Vec<String>, String> {
             || first == LAYER1_SCENE
             || first == BASELINE_SCENE
             || first == BENCH_SCENE
+            || first == REPLAY_SCENE
         {
             scene = first.clone();
         } else {
             return Err(format!(
-                "unknown streaming scene '{first}' (known: {}, {EDIT_SCENE}, {ENVELOPE_SCENE}, {COST_SCENE}, {LAYER1_SCENE}, {BASELINE_SCENE}, {BENCH_SCENE}, all)",
+                "unknown streaming scene '{first}' (known: {}, {EDIT_SCENE}, {ENVELOPE_SCENE}, {COST_SCENE}, {LAYER1_SCENE}, {BASELINE_SCENE}, {BENCH_SCENE}, {REPLAY_SCENE}, all)",
                 STREAM_SCENES.join(", ")
             ));
         }
@@ -1049,7 +1052,7 @@ fn perf_stream_args(args: &[String]) -> Result<Vec<String>, String> {
         match a.as_str() {
             "--smoke" => smoke = true,
             "--machine-ready" | "--loaded" | "--reserve" | "--allow-memory-bake" | "--lit" | "--no-horizon-jobs" | "--only-steady" => tail.push(a.clone()),
-            "--store" | "--global-res" | "--out" | "--upload" | "--prefill-levels" | "--gen-workers" | "--horizon-threads" | "--repeats" | "--gen-ahead" | "--gen-reserve" | "--gen-priority" | "--settle-ms" | "--share-bound" | "--steady-window-s" | "--altitudes-m" | "--places" | "--poses" | "--out-dir" | "--regions" | "--rivers" | "--channels" | "--views" | "--size" | "--seed" | "--look" | "--ground-pack" => {
+            "--store" | "--global-res" | "--out" | "--upload" | "--prefill-levels" | "--gen-workers" | "--horizon-threads" | "--repeats" | "--gen-ahead" | "--gen-reserve" | "--gen-priority" | "--settle-ms" | "--share-bound" | "--steady-window-s" | "--altitudes-m" | "--places" | "--poses" | "--out-dir" | "--regions" | "--rivers" | "--channels" | "--views" | "--size" | "--seed" | "--look" | "--ground-pack" | "--repro" | "--replay-path" | "--gpu-every" => {
                 let value = it.next().ok_or_else(|| format!("{a} needs a value"))?;
                 tail.push(a.clone());
                 tail.push(value.clone());
@@ -1480,6 +1483,30 @@ mod tests {
         std::fs::write(packs.join("ground-4096"), "a file").unwrap();
         assert_eq!(discover_ground_pack(&root).unwrap(), Some(packs.join("ground-2048")));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // spec: BUILD-094
+    #[test]
+    fn the_flight_replay_runs_by_name_with_its_bundle_path_and_period_and_is_not_part_of_all() {
+        let a = perf_stream_args(&s(&[
+            "flight-replay",
+            "--repro",
+            "f.bundle",
+            "--replay-path",
+            "f-path.txt",
+            "--out-dir",
+            "target/fr",
+            "--gpu-every",
+            "10",
+        ]))
+        .unwrap();
+        let at = a.iter().position(|x| x == "--scene").unwrap();
+        assert_eq!(a[at + 1], "flight-replay");
+        assert!(a.contains(&"--perf".to_string()) && a.contains(&"hardware".to_string()));
+        for (k, v) in [("--repro", "f.bundle"), ("--replay-path", "f-path.txt"), ("--out-dir", "target/fr"), ("--gpu-every", "10")] {
+            assert!(a.windows(2).any(|w| w[0] == k && w[1] == v), "{k} {v}: {a:?}");
+        }
+        assert!(!STREAM_SCENES.contains(&REPLAY_SCENE), "`perf stream all` does not run it");
     }
 
     // spec: REND-044

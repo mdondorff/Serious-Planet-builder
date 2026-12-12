@@ -17,7 +17,7 @@ Out of scope:
 |---|---|---|---|---|---|
 | D1 | Promote E1, E2, E3 each on its own | at the owner's look tonight; later rows stay on spike/* | keep-off | 2026-12-12 evening | open |
 | D2 | Renderer decision from E5 | none before the owner reads it | keep today's | 2026-12-13 | dropped (E5 parked) |
-| D3 | Row 0, carried: material on by default (TEST-235's /bless) | after S1 and the bless | keep-off | 2026-12-12 | open |
+| D3 | Row 0, carried: material on by default (TEST-235's /bless) | after S1 and the bless | keep-off | 2026-12-12 | answered: on by default (owner, 2026-12-12) |
 ## Side track (at most 3 open; outside the 4 KB)
 Stage versions: the material function's version (E1, E2, E3, S1); the Earth preset's schema (S1)
 Sprint views: TEST-235's four lit views (S1); E1's flag-on against flag-off view
@@ -30,4 +30,5 @@ Sprint views: TEST-235's four lit views (S1); E1's flag-on against flag-off view
 - 2026-12-12 | Status | draft -> active | owner
 - 2026-12-12 | E5 | open -> parked (heavy on the shared machine) | owner
 - 2026-12-12 | E2, E3 Gate | look: stills -> the owner's flight on the spike build | owner
+- 2026-12-12 | D3 | open -> material on by default (TEST-235 blessed) | owner
 ## Close
