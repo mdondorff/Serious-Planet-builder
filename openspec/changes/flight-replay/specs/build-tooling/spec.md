@@ -5,7 +5,7 @@
 
 Verify: A, C
 Status: active
-Source: Lead 2026-12-12 (S-GroundTex-6 E4: the owner's P1, P2 and the 20 ms CPU of the flight of 2026-12-11, frame 47911), VIEW-024, VIEW-026, STRM-016, REND-077, REND-028
+Source: Lead 2026-12-12 (S-GroundTex-6 E4: the owner's P1, P2 and the 20 ms CPU of the flight of 2026-12-11, frame 47911; the regions world and the bundle's launch options after the first RTX attempt), VIEW-024, VIEW-026, STRM-016, REND-077, REND-028
 Detail:
 - the inputs, checked before any GPU work: a terrain repro bundle with a world and its F9 path file (`frame-<n>-path.txt`); refused, naming the file or option: a missing `--repro`, `--replay-path` or `--out-dir`, a file that is not a terrain bundle, a seed-only bundle, a path that does not parse or holds no pose;
 - the clock: frame k shows the pose at `t0 + elapsed`, `t0` the path's first sample time, `elapsed` the replay's wall time since its first frame; positions interpolate linearly, forward and up by a normalised linear blend; the replay ends at the last sample's time;
@@ -15,6 +15,8 @@ Detail:
   - `plan_ms` the worker time of a plan delivered in the frame (0 when none), `record_ms` the renderer's CPU record time;
 - the waited frame: every Nth frame renders waited (`render(..., true)`) instead of submitting, which stalls the loop for that frame; its line says `gpu`, the others `-`; `--gpu-every 0` is refused;
 - the totals: frames, the largest `resident`, the evictions, the frames with `substituted` or `blank` above 0 and the longest such run (P1), the largest `plan_age_frames` and the longest run above 0 in seconds (P2), the p50 and p95 of `plan_ms` over the frames that delivered a plan and of `record_ms` over all frames (the CPU), and the first waited frame's GPU times;
+- the world: with `--regions FILE` the bundle's definition over the file's ready regions, opened as the viewer opens them (VIEW-079; `--rivers`, `--items` as there), its height field id checked against the bundle's (a difference is refused, naming both); without it the bundle's own world (VIEW-026's rebuild);
+- the launch options: the regions file with its rivers mode, the look and the ground pack the window recorded (VIEW-071) are taken for each the command line does not give, each named in the log (`flight-replay: from the bundle: ...`);
 - `cargo xtask perf stream flight-replay` passes `--repro`, `--replay-path`, `--out-dir` and `--gpu-every` through;
 - `--perf-smoke` stops after 40 frames or at the path's end, and labels its totals never a measurement.
 

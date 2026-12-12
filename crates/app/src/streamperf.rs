@@ -177,20 +177,7 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
             Some(p) => crate::worldfield::load_world(p)?,
             None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
         };
-        let (ready, not) = crate::regionedit::ready_commits(
-            file,
-            &planet_cache::regions_file::RegionLayout::PRODUCTION,
-            &def,
-            o.items.as_deref(),
-            o.rivers,
-        )?;
-        if ready.is_empty() {
-            let why: Vec<String> = not.iter().map(|(name, state)| format!("{name}: {}", state.id())).collect();
-            return Err(format!("--regions {}: no ready region ({})", file.display(), why.join(", ")));
-        }
-        let threads = planet_streaming::topology::bake_threads(o.threads)?.0;
-        let dirs: Vec<PathBuf> = ready.iter().map(|(_, d)| d.clone()).collect();
-        return WorldTerrain::open_regions_in_memory_with(def, &dirs, threads, o.channels).map(|(w, _)| if cold { w.cold() } else { w });
+        return open_regions_world(def, file, o.items.as_deref(), o.rivers, o.threads, o.channels).map(|w| if cold { w.cold() } else { w });
     }
     match &o.store {
         Some(dir) => {
@@ -203,6 +190,26 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
         }
         None => WorldTerrain::of_perf_options(o, crate::skeleton::RADIUS_M),
     }
+}
+
+/// The ready regions of `file` over the production base of `def` computed in memory, as the viewer opens them (VIEW-079, REND-077,
+/// BUILD-094); a file with no ready region is refused, naming each region's state.
+pub(crate) fn open_regions_world(
+    def: planet_world_def::WorldDefinition,
+    file: &std::path::Path,
+    items: Option<&std::path::Path>,
+    rivers: bool,
+    threads: usize,
+    channels: bool,
+) -> Result<WorldTerrain, String> {
+    let (ready, not) = crate::regionedit::ready_commits(file, &planet_cache::regions_file::RegionLayout::PRODUCTION, &def, items, rivers)?;
+    if ready.is_empty() {
+        let why: Vec<String> = not.iter().map(|(name, state)| format!("{name}: {}", state.id())).collect();
+        return Err(format!("--regions {}: no ready region ({})", file.display(), why.join(", ")));
+    }
+    let threads = planet_streaming::topology::bake_threads(threads)?.0;
+    let dirs: Vec<PathBuf> = ready.iter().map(|(_, d)| d.clone()).collect();
+    WorldTerrain::open_regions_in_memory_with(def, &dirs, threads, channels).map(|(w, _)| w)
 }
 
 /// The read-only check of a stored world that a smoke run starts with (TEST-024): prints it and fails on a problem.

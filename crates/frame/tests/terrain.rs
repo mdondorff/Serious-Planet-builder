@@ -524,6 +524,11 @@ fn a_world_bundle_records_the_definition_and_bake_and_a_version_one_bundle_still
         // The options of the run that wrote it (VIEW-071): a replay in a window opens the same world at the same place.
         open_commit: Some("C:\\data\\stores\\r3a e1".into()),
         open_site: Some("-36.7498,-162.2827".into()),
+        // The regions world, the look and the pack of the window (VIEW-071): a flight replay opens what the owner flew (BUILD-094).
+        open_regions: Some("C:\\data\\worlds\\s9 bench\\regions.toml".into()),
+        open_rivers: Some(false),
+        open_look: Some("C:\\data\\flight\\on.look.toml".into()),
+        open_ground_pack: Some("C:\\data\\packs\\ground-1024".into()),
     };
     let bundle = TerrainBundle {
         generator_version: 2,
@@ -543,13 +548,29 @@ fn a_world_bundle_records_the_definition_and_bake_and_a_version_one_bundle_still
     assert!(text.starts_with("planet-terrain-repro 3\n"), "{}", text.lines().next().unwrap());
     assert!(text.contains("height_field cpu-erosion-v1\nglobal_res 256\n"), "{text}");
     assert!(text.contains("\nopen_commit C:\\\\data\\\\stores\\\\r3a e1\nopen_site -36.7498,-162.2827\n"), "{text}");
+    assert!(text.contains("\nopen_regions C:\\\\data\\\\worlds\\\\s9 bench\\\\regions.toml\nopen_rivers off\n"), "{text}");
+    assert!(
+        text.contains("\nopen_look C:\\\\data\\\\flight\\\\on.look.toml\nopen_ground_pack C:\\\\data\\\\packs\\\\ground-1024\n"),
+        "{text}"
+    );
     let back = TerrainBundle::from_text(&text).unwrap();
     assert_eq!(back.world.as_ref(), Some(&world), "the definition text and the item texts survive with their newlines");
     assert_eq!(back, bundle);
-    // A run without --commit and --site records neither line.
-    let plain = TerrainBundle { world: Some(BundleWorld { open_commit: None, open_site: None, ..world.clone() }), ..bundle.clone() };
+    // A run without --commit, --site, --regions, --look and a pack records none of the lines.
+    let plain = TerrainBundle {
+        world: Some(BundleWorld {
+            open_commit: None,
+            open_site: None,
+            open_regions: None,
+            open_rivers: None,
+            open_look: None,
+            open_ground_pack: None,
+            ..world.clone()
+        }),
+        ..bundle.clone()
+    };
     let plain_text = plain.to_text();
-    assert!(!plain_text.contains("open_commit") && !plain_text.contains("open_site"), "{plain_text}");
+    assert!(!plain_text.contains("open_"), "a run without the options records no open_ line: {plain_text}");
     assert_eq!(TerrainBundle::from_text(&plain_text).unwrap(), plain);
     // A version-1 bundle (before worlds) is the seed-only reference field: it reads, with no world.
     let seed_only = TerrainBundle { world: None, ..bundle.clone() };

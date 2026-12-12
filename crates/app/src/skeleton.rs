@@ -1270,13 +1270,8 @@ fn commit_advice(commit: Option<&str>) -> String {
 }
 
 /// Read a terrain repro bundle and refuse it on a version mismatch; rebuild the world it recorded (none for a seed-only bundle).
-pub(crate) fn open_terrain_bundle(
-    text: &str,
-    path: &Path,
-    store: Option<&Path>,
-) -> Result<(planet_frame::TerrainBundle, Option<WorldTerrain>), String> {
-    use planet_frame::TerrainBundle;
-    let b = TerrainBundle::from_text(text).map_err(|e| format!("{}: {e}", path.display()))?;
+/// A bundle's generator and mesh versions against this build's (a bundle of another build is refused, naming the commit to replay it at).
+pub(crate) fn check_bundle_build(b: &planet_frame::TerrainBundle) -> Result<(), String> {
     let mesh_version = planet_generators::mesh::MESH_VERSION;
     if b.generator_version != GENERATOR_VERSION || b.implementation_id != IMPLEMENTATION_ID || b.mesh_version != mesh_version {
         return Err(format!(
@@ -1290,6 +1285,17 @@ pub(crate) fn open_terrain_bundle(
             commit_advice(b.commit.as_deref())
         ));
     }
+    Ok(())
+}
+
+pub(crate) fn open_terrain_bundle(
+    text: &str,
+    path: &Path,
+    store: Option<&Path>,
+) -> Result<(planet_frame::TerrainBundle, Option<WorldTerrain>), String> {
+    use planet_frame::TerrainBundle;
+    let b = TerrainBundle::from_text(text).map_err(|e| format!("{}: {e}", path.display()))?;
+    check_bundle_build(&b)?;
     // A bundle that recorded a world rebuilds its field from the recorded definition and bake size; one that recorded none is
     // the seed-only reference field of its seed (version 1 bundles and runs without `--world`).
     let world = match &b.world {

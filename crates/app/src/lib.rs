@@ -966,7 +966,14 @@ fn parse_size(s: &str) -> Result<(u32, u32), String> {
 }
 
 pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
-    let o = parse_args(args)?;
+    let mut o = parse_args(args)?;
+    // The flight replay opens what the window flew (BUILD-094): the launch options its bundle records, for those the command line leaves out.
+    if matches!(o.mode, Mode::TestRender) && flightreplay::is_scene(&o.scene) {
+        for taken in flightreplay::fill_from_bundle(&mut o) {
+            writeln!(out, "flight-replay: from the bundle: {taken}").map_err(err)?;
+        }
+    }
+    let o = o;
     check_floor_option(&o)?;
     if !matches!(o.mode, Mode::Generate) {
         // The global-bake perf scene takes the definition, grid size and thread count of the global commands.
@@ -1007,9 +1014,10 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
         && (stills::is_stills_scene(&o.scene)
             || stills::is_cost_scene(&o.scene)
             || stills::is_layer1_scene(&o.scene)
-            || stills::is_baseline_scene(&o.scene));
+            || stills::is_baseline_scene(&o.scene)
+            || flightreplay::is_scene(&o.scene));
     if o.regions.is_some() && !matches!(o.mode, Mode::Editor) && !stills_scene {
-        return Err("--regions only applies to `editor` and to the stills scenes `capture-stills`, `shadow-cost`, `shadow-layer1` and `ground-baseline`".into());
+        return Err("--regions only applies to `editor`, to the stills scenes `capture-stills`, `shadow-cost`, `shadow-layer1` and `ground-baseline`, and to `flight-replay`".into());
     }
     if o.regions.is_some() && !matches!(o.mode, Mode::Editor) {
         let clash: Vec<&str> = [

@@ -158,8 +158,7 @@ fn bundle_text(world: bool) -> String {
             global_res: 64,
             definition_toml: "schema_version = 3\n".into(),
             items: Vec::new(),
-            open_commit: None,
-            open_site: None,
+            ..Default::default()
         }),
         sun: None,
         request,
@@ -202,4 +201,81 @@ fn the_scenes_inputs_are_refused_before_any_gpu_work_naming_what_is_wrong() {
     assert!(b.world.is_some());
     assert_eq!(samples.len(), 1);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+// spec: BUILD-094, VIEW-071, TEST-237
+#[test]
+fn the_replay_takes_the_windows_regions_rivers_look_and_pack_from_the_bundle_unless_given() {
+    let dir = std::env::temp_dir().join(format!("planet-flight-launch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = bundle_text(true);
+    let mut b = planet_frame::TerrainBundle::from_text(&text).unwrap();
+    let w = b.world.as_mut().unwrap();
+    w.open_regions = Some("C:/data/worlds/s9/regions.toml".into());
+    w.open_rivers = Some(false);
+    w.open_look = Some("C:/data/flight/on.look.toml".into());
+    w.open_ground_pack = Some("C:/data/packs/ground-1024".into());
+    let path = dir.join("launch.bundle");
+    std::fs::write(&path, b.to_text()).unwrap();
+    let args = |extra: &[&str]| {
+        let mut a: Vec<String> =
+            ["test-render", "--perf-smoke", "--scene", "flight-replay", "--repro"].iter().map(|s| s.to_string()).collect();
+        a.push(path.to_string_lossy().into_owned());
+        a.extend(extra.iter().map(|s| s.to_string()));
+        a
+    };
+    // Nothing given: each recorded option is taken and named.
+    let mut o = planet::parse_args(&args(&[])).unwrap();
+    let taken = planet::flightreplay::fill_from_bundle(&mut o);
+    assert_eq!(o.regions.as_deref(), Some(std::path::Path::new("C:/data/worlds/s9/regions.toml")));
+    assert!(!o.rivers, "the window flew with --rivers off");
+    assert_eq!(o.look.as_deref(), Some(std::path::Path::new("C:/data/flight/on.look.toml")));
+    assert_eq!(o.ground_pack.as_deref(), Some(std::path::Path::new("C:/data/packs/ground-1024")));
+    assert_eq!(taken.len(), 4, "{taken:?}");
+    // An option on the command line wins over the bundle's.
+    let mut o = planet::parse_args(&args(&["--regions", "mine.toml", "--rivers", "on", "--look", "my.look.toml"])).unwrap();
+    let taken = planet::flightreplay::fill_from_bundle(&mut o);
+    assert_eq!(o.regions.as_deref(), Some(std::path::Path::new("mine.toml")));
+    assert!(o.rivers);
+    assert_eq!(o.look.as_deref(), Some(std::path::Path::new("my.look.toml")));
+    assert_eq!(taken, vec!["--ground-pack C:/data/packs/ground-1024".to_string()]);
+    // A bundle without the lines takes nothing.
+    let plain = dir.join("plain.bundle");
+    std::fs::write(&plain, bundle_text(true)).unwrap();
+    let mut a = args(&[]);
+    a[5] = plain.to_string_lossy().into_owned();
+    let mut o = planet::parse_args(&a).unwrap();
+    assert!(planet::flightreplay::fill_from_bundle(&mut o).is_empty() && o.regions.is_none());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// spec: BUILD-094, TEST-237
+#[test]
+fn the_flight_replay_accepts_regions_and_refuses_a_stored_world_beside_them() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    // --regions passes the option checks for the scene (the run then fails on the missing bundle file, not on the option).
+    let e = planet::run(
+        &args(&[
+            "test-render",
+            "--perf-smoke",
+            "--scene",
+            "flight-replay",
+            "--repro",
+            "nowhere.bundle",
+            "--replay-path",
+            "p",
+            "--out-dir",
+            "d",
+            "--regions",
+            "r.toml",
+        ]),
+        &mut out,
+    )
+    .unwrap_err();
+    assert!(!e.contains("--regions only applies"), "{e}");
+    let e =
+        planet::run(&args(&["test-render", "--perf-smoke", "--scene", "flight-replay", "--regions", "r.toml", "--store", "s"]), &mut out)
+            .unwrap_err();
+    assert!(e.contains("--regions opens the ready regions over the base computed in memory"), "{e}");
 }
