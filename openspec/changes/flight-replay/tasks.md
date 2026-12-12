@@ -7,7 +7,7 @@
 - [x] 2.1 `flight-replay` in streamperf.rs over the lit Driver (the bundle's world, the viewer's resident cap)
 - [x] 2.2 Every Nth frame waited with the GPU pass times
 - [x] 2.3 Registration: lib.rs scene tables, `cargo xtask perf stream flight-replay`
-- [x] 2.4 Tier C: a short path over a small world, --perf-smoke on the software adapter
+- [x] 2.4 Tier C: VIEW-026's window test replays its own bundle and path with --perf-smoke on the software adapter
 
 ## 3. On the RTX (the lead's window)
 - [ ] 3.1 The owner's path end to end; the first waited frame against ground-baseline at the first pose (10 %)
