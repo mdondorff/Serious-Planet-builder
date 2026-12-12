@@ -11,10 +11,17 @@ fn planet() -> WorldDefinition {
     WorldDefinition::single_planet(6_371_000.0, 42)
 }
 
+/// The planet as a file of schema version 3 or older means it: version 3's Earth preset written in by the step from 3 (WDEF-021).
+fn planet_v3() -> WorldDefinition {
+    let mut d = planet();
+    d.set_surface_material(BodyId::PLANET, planet_world_def::surface_material::SurfaceMaterialTable::earth_v3()).unwrap();
+    d
+}
+
 // spec: WDEF-002
 #[test]
 fn the_committed_fixture_loads_to_the_definition_it_describes() {
-    assert_eq!(parse_definition(FIXTURE).unwrap(), planet());
+    assert_eq!(parse_definition(FIXTURE).unwrap(), planet_v3());
 }
 
 // spec: WDEF-002
@@ -22,8 +29,8 @@ fn the_committed_fixture_loads_to_the_definition_it_describes() {
 #[test]
 fn the_canonical_text_is_pinned_and_round_trips() {
     let text = to_toml(&planet()).unwrap();
-    assert_eq!(text, "schema_version = 3\n\n[body.0]\nradius_m = 6371000.0\n\n[world]\nseed = 42\n");
-    assert_eq!(SCHEMA_VERSION, 3, "a new schema version needs a migration, a fixture and a new pinned text");
+    assert_eq!(text, "schema_version = 4\n\n[body.0]\nradius_m = 6371000.0\n\n[world]\nseed = 42\n");
+    assert_eq!(SCHEMA_VERSION, 4, "a new schema version needs a migration, a fixture and a new pinned text");
     assert_eq!(parse_definition(&text).unwrap(), planet());
 }
 
@@ -123,7 +130,7 @@ fn the_version_is_required_and_checked_before_anything_else() {
     assert_eq!(parse_definition("[world]\nseed = 1\n"), Err(LoadError::MissingSchemaVersion));
     assert!(matches!(parse_definition("schema_version = \"1\"\n"), Err(LoadError::BadSchemaVersion(_))));
     assert!(matches!(parse_definition("schema_version = -1\n"), Err(LoadError::BadSchemaVersion(_))));
-    assert_eq!(parse_definition("schema_version = 4\n[world]\nseed = 1\n"), Err(LoadError::NewerSchema { found: 4, known: 3 }));
+    assert_eq!(parse_definition("schema_version = 5\n[world]\nseed = 1\n"), Err(LoadError::NewerSchema { found: 5, known: 4 }));
     assert!(matches!(parse_definition("schema_version = 1\n[world\n"), Err(LoadError::Syntax(_))));
     assert!(parse_definition("schema_version = 1\n[world\n").unwrap_err().to_string().starts_with("not valid TOML"));
 }
@@ -185,7 +192,8 @@ fn a_gap_in_the_chain_or_a_failing_step_is_a_named_error_not_a_guess() {
 fn a_float_node_accepts_an_exact_integer_literal_and_an_integer_node_rejects_a_float() {
     let hand_written = "schema_version = 1\n[world]\nseed = 42\n[body.0]\nradius_m = 6371000\n";
     let d = parse_definition(hand_written).unwrap();
-    assert_eq!(d, planet());
+    // a version-1 file means version 3's Earth preset, written in by the step from 3 (WDEF-021); the table is beside the nodes
+    assert_eq!(d, planet_v3());
     assert_eq!(d.hash(), planet().hash());
     assert_eq!(d.get("body.0.radius_m"), Some(NodeValue::F64(6_371_000.0)));
     let e = parse_definition("schema_version = 1\n[world]\nseed = 42.0\n").unwrap_err();
@@ -249,7 +257,9 @@ fn every_schema_version_has_a_frozen_fixture_and_exactly_one_migration() {
         for fx in fixtures {
             let text = std::fs::read_to_string(dir.join(fx)).unwrap();
             assert!(text.contains(&format!("schema_version = {n}")), "{fx} must be written in schema version {n}");
-            assert_eq!(parse_definition(&text).unwrap(), planet(), "{fx} must load to the current definition of its content");
+            // a file of version 3 or older means version 3's Earth preset, which the step from 3 writes in (WDEF-021)
+            let want = if n <= 3 { planet_v3() } else { planet() };
+            assert_eq!(parse_definition(&text).unwrap(), want, "{fx} must load to the current definition of its content");
         }
     }
     let current = std::hint::black_box(SCHEMA_VERSION);
@@ -309,7 +319,7 @@ fn a_definition_with_authored_items_is_not_written_as_a_file_that_would_lose_the
 // spec: WDEF-003
 #[test]
 fn the_height_field_id_loads_round_trips_and_enters_the_hash() {
-    let text = "schema_version = 3\n\n[body.0]\nradius_m = 6371000.0\n\n[world]\nheight_field = \"cpu-terrain-v1\"\nseed = 42\n";
+    let text = "schema_version = 4\n\n[body.0]\nradius_m = 6371000.0\n\n[world]\nheight_field = \"cpu-terrain-v1\"\nseed = 42\n";
     let mut named = planet();
     named.set_height_field("cpu-terrain-v1");
     assert_eq!(parse_definition(text).unwrap(), named);
@@ -365,7 +375,7 @@ fn the_height_field_path_cannot_be_a_node() {
 // spec: GEN-108
 #[test]
 fn the_descent_site_loads_round_trips_and_enters_no_hash() {
-    let text = "schema_version = 3\n\n[body.0]\nradius_m = 6371000.0\n\n[world]\nseed = 42\nsite = [10.0946, -26.2573]\n";
+    let text = "schema_version = 4\n\n[body.0]\nradius_m = 6371000.0\n\n[world]\nseed = 42\nsite = [10.0946, -26.2573]\n";
     let mut named = planet();
     named.set_site(10.0946, -26.2573);
     assert_eq!(parse_definition(text).unwrap(), named);
