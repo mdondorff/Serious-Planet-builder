@@ -1,1 +1,0 @@
-- 2026-12-10 **ground-share-2p5**: REND-044 2.0 -> 2.5 ms of per-pixel ground shading, BUDG-002 terrain, water and shadows 5.0 -> 5.5 ms and headroom 3.1 -> 2.6 ms (the 16.6 ms frame unchanged), `COST_BUDGET_MS` 2.5 (owner, 2026-12-10, D2 of S-GroundTex-4, on E4's numbers).

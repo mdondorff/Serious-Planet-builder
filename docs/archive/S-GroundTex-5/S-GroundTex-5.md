@@ -1,5 +1,5 @@
 # S-GroundTex-5: the surface material in the product, on the four-region bench
-Status: active (owner, 2026-12-10)
+Status: closed (owner, 2026-12-12)
 Opened: 2026-12-10   Closes by: 2026-12-17   Owner look: 2026-12-17   R&D lane: spikes
 Objective: the material function and M2 replace today's ground detail in the product on the four-region bench, inside REND-044's 2.5 ms away from alpine, with per-pixel liquid, the full PBR texture set and the owner's look items.
 Out of scope:
@@ -16,7 +16,7 @@ Out of scope:
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
 | D1 | Promote E4 and E5 into the port | when their gates pass | park, keep-off | 2026-12-16 | answered: park E4 (owner, 2026-12-11); E5 parked |
-| D2 | Material on by default (one /bless of the lit goldens) | after D1, the flight, far views (1, 30, 300 km) and S5 | keep-off | 2026-12-17 | open |
+| D2 | Material on by default (one /bless of the lit goldens) | after D1, the flight, far views (1, 30, 300 km) and S5 | keep-off | 2026-12-17 | carried S-GroundTex-6 |
 ## Side track (at most 3 open; outside the 4 KB)
 Stage versions: the material function's version (E1, E2); the texture set format (E3)
 Sprint views: E1's material views; lit goldens only at D2
@@ -25,11 +25,11 @@ Sprint views: E1's material views; lit goldens only at D2
 | S1 | #1982 (front to back) and the 2.5 ms change | S-GroundTex-4 | no, because separate PRs | done (PRs 1989, 1986) |
 | S2 | F9 chessboard: fixture climate bilinear (GEN-223) | owner, 2026-12-11 | no, because the fixture only | done (PR 2003) |
 | S3 | I1/I2 lake grass: the lake mask's level (REND-092) | owner, 2026-12-11 | no, because E2 is done | done (PR 2008) |
-| S4 | `cargo xtask shader-stats` (BUILD-093, ADR 0142), crusader | owner, 2026-12-11 | no, because a measuring tool | open |
-| S5 | D2's far look option 3: the Earth table (ramp 250-900 mm a year, forest, snow slope, sand), spikes | owner, 2026-12-11 | no, because no exit's gate changes | open |
+| S4 | `cargo xtask shader-stats` (BUILD-093, ADR 0142), crusader | owner, 2026-12-11 | no, because a measuring tool | done (PR 2020) |
+| S5 | D2's far look option 3: the Earth table (ramp 250-900 mm a year, forest, snow slope, sand), spikes | owner, 2026-12-11 | no, because no exit's gate changes | carried S-GroundTex-6 |
 | S6 | The flicker test's local tier-C class (BUILD-056), explorer | lead, 2026-12-11 | no, because CI still runs it | done (PR 2012) |
 | S7 | The O5 bar sync (REND-081 to 088, TEST-227), explorer | lead, 2026-12-11 | no, because spec text | done (PR 2015) |
-| S8 | D2's switch: material on, the pack found; merges on D2, explorer | owner, 2026-12-11 | no, because D2's own answer | open |
+| S8 | D2's switch: material on, the pack found; merges on D2, explorer | owner, 2026-12-11 | no, because D2's own answer | carried S-GroundTex-6 |
 ## Changes
 - 2026-12-10 | Status | draft -> active | owner
 - 2026-12-11 | E5 Gate | alpine accepted over 2.5 ms until the per-tile flag (next sprint); tap2, biplanar dropped | owner
@@ -38,4 +38,6 @@ Sprint views: E1's material views; lit goldens only at D2
 - 2026-12-11 | E4 Done when | + km-scale break-up octaves (GEN-222), moisture responses in grass and soil | owner
 - 2026-12-11 | D1 | open -> park E4 | owner
 - 2026-12-11 | D2 condition | + S5, the far look option 3 | owner
+- 2026-12-12 | Close | D2 carried to S-GroundTex-6 with S5 and S8 | owner
 ## Close
+- 2026-12-12: closed by the owner (`decision: close S-GroundTex-5 with D2 carried`); report `S-GroundTex-5-report.md`; E1-E3 done, E4 and E5 parked, D2 carried.
