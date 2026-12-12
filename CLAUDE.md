@@ -12,16 +12,16 @@ A planet-scale generator, editor and real-time renderer: Rust + wgpu, one binary
 Working files: `docs/status.md` (forward state only: owner items, queue, stop report, tracked), `docs/log.md` and `docs/log.d/` (the current milestone's log; read it with `cargo xtask log`), `docs/spikes.md` (spike register), `docs/learnings.md` (findings, each with a scope). Finished milestones are archived in `docs/archive/<M>/` by the `housekeeping` skill. `docs/README.md` maps every folder.
 
 ## Commands (always via xtask)
-- `cargo xtask` alone lists every command.
+- `cargo xtask` lists every command.
 - `cargo xtask test fast`: tier A for changed crates (<= 20 s)
 - `cargo xtask test`: tiers A + B on the software adapter
 - `cargo xtask test gpu`: tier C goldens and debug views
-- `cargo xtask test gpu --real`: the same on the discrete GPU. Run it yourself when real-GPU evidence helps, never in a perf window. Its golden candidates go through `golden-review` (ADR 0017).
+- `cargo xtask test gpu --real`: the same on the discrete GPU, never in a perf window; its candidates go through `golden-review` (ADR 0017).
 - `cargo xtask spec-lint`: trace IDs, tiers, requirement coverage
 - `cargo xtask accept <milestone>`: milestone acceptance
-- `cargo xtask repro <bundle>`: replay a repro bundle
-- `cargo xtask golden-review [--proposal <file>] [--extra <dir>]... [--apply]`: classify golden candidates under ADR 0017 (the `golden-review` skill)
-- `cargo xtask shader-stats`: the driver's registers, local memory, stack and code size per WGSL entry point (BUILD-093); every shader cost change goes through the `shader-cost` skill: measure, one change, re-measure, then REND-077 timing
+- `cargo xtask repro <bundle>`: replay a bundle
+- `cargo xtask golden-review [--proposal F] [--extra D]... [--apply]`: classify golden candidates (ADR 0017; skill `golden-review`)
+- `cargo xtask shader-stats`: register, spill counts (BUILD-093; skill `shader-cost`)
 - `cargo xtask perf`: Rasierklinge only; the readiness gate (ADR 0020) refuses an unready machine (`--machine-ready`: the owner's override). Runs only in a window the lead authorizes (`docs/routing.md`)
 
 Until an xtask command exists, create it in `xtask/`, not a script. The shell is Git Bash on Windows; keep commands portable, never add `.sh` or `.ps1` files.
@@ -31,7 +31,7 @@ Until an xtask command exists, create it in `xtask/`, not a script. The shell is
 ## How to work
 1. Pick up work as an OpenSpec change (`openspec/changes/<id>/`): proposal, design, tasks, spec deltas. Keep changes small (one subsystem, one step).
 2. For each task: write the failing test at the cheapest tier that can falsify it, then implement. Every test cites its requirement ID (`// spec: COORD-003`).
-3. Run the `numerics-reviewer` agent for changes in `core`, `generators` or shaders, and the `spec-guardian` agent before archiving a change. A shader change that touches a cost gate follows the `shader-cost` skill before its timing.
+3. Run the `numerics-reviewer` agent for changes in `core`, `generators` or shaders, and the `spec-guardian` agent before archiving a change.
 4. Run the `verifier` agent before declaring any task done. Fix what it finds.
 5. Archive the change in OpenSpec when all its requirements pass; in the same PR delete the archived change's `design.md` and `tasks.md` (keep `proposal.md` and the spec deltas; ADR 0055). Then add a log fragment `docs/log.d/<YYYY-MM-DD>-<id>.md` holding one line (never edit `docs/log.md`; `cargo xtask log` prints both).
 6. A new decision → `/adr` (process decisions: `docs/routing.md`). Time-boxed experiment → `/spike`. Surprise or wrong assumption → `/learning`. Implementation notes stay in the change's design notes; write an ADR only for a new or changed decision (ADR 0055).
