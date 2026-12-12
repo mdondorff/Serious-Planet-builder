@@ -605,8 +605,23 @@ fn material_lit(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv
     if (mtab.flags.x == 0u || g.mode.x > 1u) {
         return MaterialLit(dm, gd.rough, gd.normal);
     }
-    let dv = sm_drivers(in, up, tn, climate, drv, chn);
-    let ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(tile_refs[in.node_index].w));
+    // Spike (S-GroundTex-6 E1 step 2): a node the plan flagged one-material (word bit 29, the slot in bits 16-21) takes that material whole: no
+    // drivers, no sm_mean. The plan sets the bit only where the material holds at least 1 - 0.005 everywhere on the tile (conservative, on the CPU).
+    let mword = tile_refs[in.node_index].w;
+    var ms: SmMean;
+    if ((mword & 0x20000000u) != 0u) {
+        let slot = (mword >> 16u) & 63u;
+        ms = sm_none();
+        ms.acc = mtab.appearance[slot];
+        ms.id0 = slot;
+        ms.w0 = 1.0;
+        let layer = mtab.slot_aux[slot].z;
+        ms.l0 = sm_mask(layer, 0.0);
+        ms.l1 = sm_mask(layer, 4.0);
+    } else {
+        let dv = sm_drivers(in, up, tn, climate, drv, chn);
+        ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(mword));
+    }
     // SPIKE-161 (a): the climate albedo the entry already formed for the detail's multiplier (`base`), not a second `albedo_of`.
     return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w, gd.normal);
 }

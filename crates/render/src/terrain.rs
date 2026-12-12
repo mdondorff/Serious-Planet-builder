@@ -128,7 +128,24 @@ fn m2_foot(local: vec3<f32>) -> f32 {
 }
 ",
     );
-    out.push_str(include_str!("m2.wgsl"));
+    let mut m2 = include_str!("m2.wgsl").to_string();
+    // Spike only (S-GroundTex-6 E1, the ceilings; cost variants that draw wrong pixels on purpose): PLANET_SPIKE_E1_ONE makes material_lit take
+    // material slot 0 everywhere (no sm_mean, no drivers: the one-material flag at full coverage); PLANET_SPIKE_E1_NOFB drops the second face's frame.
+    if std::env::var_os("PLANET_SPIKE_E1_ONE").is_some() {
+        let call = "        let dv = sm_drivers(in, up, tn, climate, drv, chn);\n        ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(mword));";
+        assert_eq!(out.matches(call).count(), 1, "material_lit's sm_mean call");
+        out = out.replacen(
+            call,
+            "        ms = sm_none(); ms.acc = mtab.appearance[0u]; ms.id0 = 0u; ms.w0 = 1.0; ms.l0 = vec4<f32>(1.0, 0.0, 0.0, 0.0);",
+            1,
+        );
+    }
+    if std::env::var_os("PLANET_SPIKE_E1_NOFB").is_some() {
+        let band = "    if (ed.dist < max(e5_band(b.first), e5_band(b.second))) {\n        fb = ";
+        assert!(m2.contains(band), "ground_sets' second frame");
+        m2 = m2.replacen(band, "    if (false) {\n        fb = ", 1);
+    }
+    out.push_str(&m2);
     out
 }
 
