@@ -115,3 +115,16 @@ Scope: project (the GLO-30 benchmark, SPIKE-108's frozen pools, P3 E1)
 - Against USGS 3DEP bare earth on 4 tiles (SPIKE-119): GLO-30 stands 0.8-9.7 m above it at p50; basins on river length 1.3-2.9x (Appalachians 64.9 % against 22.1 %); floodplain relief over 10 x 10 cells 15.2 m against 4.7 m.
 - GLO-30 basin shares are an upper bound; low-gradient windows are judged against a DTM. Steep ground agrees within 2 % relief.
 - Obsolete when: the benchmark uses a bare-earth source for every tile.
+
+Added 2026-12-12 (the cap of ADR 0075): entries whose scope closed with the river graphs' parking (ADR 0129; the chain on `archive/rg-parked-2026-11-26`) and the deprecation of `--rivers on` (owner, 2026-12-02); verbatim.
+
+## 2026-11-10 H1 without the runoff returns areas, not discharges
+Scope: project (GEN-165, GEN-145, A3 5.5)
+What happened: `hydrology(.., runoff None, ..)` makes `Q` and `Q_w` true areas in m2 (every local term is 1); `k7_region` called it that way and passed `hy.qw` to the width law `w = 7.2 Q^0.5` (m3/s), which cut trenches of tens to hundreds of km and 95,820,316 lowerings; the G-SURF-I bisect (ea6b1b2b..760bf0e7) found the first commit, 59a7deaa. With the runoff in m/s the widest channel of the prototype tile is 93.5 m (0.92 cells), the burn count is 4,631 again and the G-SURF-I numbers equal the old row.
+Assumption it changes: that a `Q` read from H1 is a discharge. `Hydro.q_unit` records which it is; the width law (`burn_channels_wide`) refuses a channel whose `q_unit` is an area.
+Obsolete when: H1 has no path without the runoff.
+
+## 2026-11-17 River-graph markers: own uniqueness class, walked through
+Scope: project (river graph, GEN-189)
+- A marker shares a cell only with its reach's up node (contract reading 1); validators follow a chain through a marker's reach, or cycles and outlet-less chains through junctions go unseen.
+- Obsolete when: never.
