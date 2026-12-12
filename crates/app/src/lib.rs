@@ -65,7 +65,7 @@ modes:
   test-render   headless render harness
     --scene hello-triangle|tiles|terrain   render a scene (default hello-triangle)
     --script N|name          scripted terrain camera 0..9 or its name (default 3 = aerial-20km)
-    --ground-pack DIR        the ground texture pack (REND-090) the lit scenes' terrain binds (REND-091); without it `editor` binds the folder `ground-<N>` of the largest `N` under the first `SeriousPlanetData/library/packs/` above the working directory or the executable (logged, with the ones skipped; none binds no pack) and `test-render` none; a folder without a loadable pack is refused before a device opens
+    --ground-pack DIR        the ground texture pack (REND-090) the lit scenes' terrain binds (REND-091); without it the viewer window binds the folder `ground-<N>` of the largest `N` under the first `SeriousPlanetData/library/packs/` above the working directory or the executable (logged, with the ones skipped; none binds no pack), every other run none; a folder without a loadable pack is refused before a device opens
     --shader-dump DIR        write the terrain's composed WGSL modules into DIR with an index.txt, for `cargo xtask shader-stats` (BUILD-093); also for `editor`
     --cells N --tau PX --frames N   terrain perf workload parameters (defaults 32, 6, 300)
     --floor-level N          the render floor (LOD-011, default 3): levels below it are not drawn, its 384 tiles at level 3 are the roots; test-render's terrain, streaming and lit scenes and generate's pre-fill take it, the viewer takes no flag; above --finest-level it is refused (the effective floor is the lower of the two)
@@ -1342,19 +1342,25 @@ pub fn ground_pack(o: &Options) -> Result<Option<planet_render::groundpack::Grou
         .collect();
     let (dir, how) = match &o.ground_pack {
         Some(dir) => (dir.clone(), "--ground-pack"),
-        None if o.mode != Mode::Editor => return Ok(None),
+        None if !discovers_ground_pack(o) => return Ok(None),
         None => {
             let (found, log) = discover_ground_pack(&starts)?;
             for l in &log {
                 eprintln!("{l}");
             }
             match found {
-                Some(dir) => (dir, "the discovered ground pack"),
+                Some(dir) => (dir, "the discovered ground pack (name another with --ground-pack)"),
                 None => return Ok(None),
             }
         }
     };
     planet_render::groundpack::GroundPack::load(&dir).map(Some).map_err(|e| format!("{how} {}: {e}", dir.display()))
+}
+
+/// Whether a run discovers its ground pack without `--ground-pack` (REND-091): the viewer window only, not its offscreen, no-window, smoke or repro runs
+/// nor `test-render`, so no scene a test or a replay draws depends on the data a machine holds.
+pub fn discovers_ground_pack(o: &Options) -> bool {
+    o.mode == Mode::Editor && !o.offscreen && !o.no_window && !o.smoke && o.repro.is_none()
 }
 
 /// The ground pack folder the viewer binds without `--ground-pack` (REND-091; owner's D2, the lead 2026-12-12): the first
