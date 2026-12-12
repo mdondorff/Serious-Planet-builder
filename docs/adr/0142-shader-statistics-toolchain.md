@@ -1,5 +1,5 @@
 # ADR 0142: The shader statistics toolchain
-Status: proposed (crusader, 2026-12-11, the lead's order for S-GroundTex-5 S4; the owner's WGSL toolchain note as input)
+Status: accepted (the lead, 2026-12-12; drafted by crusader, 2026-12-11)
 
 ## Context
 - The ground shading cost (E1, E4) is judged by REND-077 timing alone; nothing says why a change costs what it costs (register pressure, local memory).

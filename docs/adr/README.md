@@ -144,6 +144,6 @@ Refreshed by the `adr` skill whenever an ADR is added or its status changes, and
 | 0138 | [The surface material is world data, read by the renderer and the game alike](0138-surface-material-is-world-data.md) | accepted (owner, 2026-12-09) | amends 0039 point 3 and 0042 point 6 in part; decides 0076 points 4 and 5 for ground materials (points 1 and 7 kept, point 3 not adopted) |
 | 0139 | [The local asset library is a root of SeriousPlanetData](0139-local-asset-library.md) | accepted (owner, 2026-12-09) | amends 0121 (a fourth root); S-GroundTex-3 D3 |
 | 0140 | [The ground textures' block encoder and decoder](0140-ground-texture-encoder.md) | accepted (owner, 2026-12-11) | CON-27; REND-090, BUILD-092; S-GroundTex-5 E3 |
-| 0142 | [The shader statistics toolchain](0142-shader-statistics-toolchain.md) | proposed (crusader, 2026-12-11) | a render example (0004 and 0005 unchanged); BUILD-093, TEST-236; S-GroundTex-5 S4 |
+| 0142 | [The shader statistics toolchain](0142-shader-statistics-toolchain.md) | accepted (the lead, 2026-12-12) | a render example (0004 and 0005 unchanged); BUILD-093, TEST-236; S-GroundTex-5 S4 |
 
 Numbers without a file in this folder: 0095 (a sunset-shadow draft that never reached the repo; the item is in `docs/parking.md`), 0123 (draft PR #1499, closed as superseded by 0129), 0124 (drainage at L in one scaled round: B's path, proposed, in the lanes digest), 0125-0127 (river hierarchy, regions, lakes and basins: drafts in the lanes digest `review-v4/`, parked by 0129).
