@@ -103,6 +103,14 @@ pub fn ground_sets_source(source: String) -> String {
         "    // REND-091: the sets' composite over the function's mean; the diffuse factor (the normals' length) on the multiplier. The lit paths form\n    // the climate albedo again from the normal they shade with (M2's), so the multiplier divides by that one and the climate albedo cancels.\n    let gs = ground_sets(in.node_index, in.local, normalize(tn), up, in.height - g.extra.x, m2_foot(in.local), ms.acc, ms.l0, ms.l1);\n    let gcs = clamp(dot(normalize(gs.normal), up), 0.0, 1.0);\n    let gbase = max(albedo_of(g.albedo, climate.x, climate.y, gcs, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local))), vec3<f32>(0.01));\n    return MaterialLit(gs.albedo * gs.diffuse / gbase, gs.rough, gs.normal, gs.diffuse);\n",
     );
     // SPIKE (S-GroundTex-6 E3, never merged): PLANET_SPIKE_E3=nog drops the ground sets' diffuse factor (a diagnostic).
+    // =norm divides the factor by the sets' far length (the set's mean, as the albedo divides by its mean luminance) on both terms; =fix does
+    // that on the direct term and leaves the ambient without the factor (material.rs).
+    if matches!(std::env::var("PLANET_SPIKE_E3").as_deref(), Ok("norm") | Ok("fix")) {
+        let g = "MaterialLit(gs.albedo * gs.diffuse / gbase, gs.rough, gs.normal, gs.diffuse)";
+        assert!(out.contains(g), "the ground sets' return");
+        out = out.replace(g, "MaterialLit(gs.albedo * (gs.diffuse / max(gs.gnorm, 1e-3)) / gbase, gs.rough, gs.normal, gs.diffuse / max(gs.gnorm, 1e-3))");
+        eprintln!("SPIKE E3: the diffuse factor over the sets' far length");
+    }
     if std::env::var("PLANET_SPIKE_E3").as_deref() == Ok("nog") {
         let g = "MaterialLit(gs.albedo * gs.diffuse / gbase, gs.rough, gs.normal, gs.diffuse)";
         assert!(out.contains(g), "the ground sets' return");

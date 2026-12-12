@@ -120,7 +120,7 @@ pub fn with_generated_sm_mean(source: &str, table: &[u8]) -> String {
     // it back out); =nog drops the factor everywhere (a diagnostic, not a fix).
     let spiked: String;
     let source: &str = match std::env::var("PLANET_SPIKE_E3").as_deref() {
-        Ok("amb") => {
+        Ok("amb") | Ok("fix") => {
             spiked = source.replace("var amb = parts.amb * dm;", "var amb = parts.amb * dm / max(ml.diffuse, 1e-3);");
             if spiked != source {
                 eprintln!("SPIKE E3: the diffuse factor on the direct term only");

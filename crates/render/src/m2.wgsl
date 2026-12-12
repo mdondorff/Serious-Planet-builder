@@ -935,6 +935,8 @@ struct GroundSets {
     rough: f32,
     normal: vec3<f32>,
     diffuse: f32,
+    // SPIKE (S-GroundTex-6 E3, never merged): the blend of the sets' far normal lengths (the last mip's), the diffuse factor's value past the fade
+    gnorm: f32,
 };
 fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32, acc: vec4<f32>, l0: vec4<f32>, l1: vec4<f32>) -> GroundSets {
     let b = sm_set_blend(l0, l1);
@@ -943,6 +945,7 @@ fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>,
     var rr = w0;
     var nb = w0 * nrm;
     var diffuse = w0;
+    var gnorm = w0;
     let lw = vec3<f32>(0.2126, 0.7152, 0.0722);
     // the frames once per fragment for both sets (the second face's only inside the wider band of the two)
     let ed = e5_edge(node_index, local, up);
@@ -957,6 +960,7 @@ fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>,
         rr = rr + b.wa * s.rough / max(mtab.set_aux[b.first].y, 0.02);
         nb = nb + b.wa * s.n;
         diffuse = diffuse + b.wa * length(s.n);
+        gnorm = gnorm + b.wa * abs(e5_nrtop(b.first).z * 2.0 - 1.0);
     }
     if (b.wb > 0.0) {
         let s = e5_sample_f(b.second, ed, fa, fb, nrm, height, foot, true);
@@ -964,11 +968,13 @@ fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>,
         rr = rr + b.wb * s.rough / max(mtab.set_aux[b.second].y, 0.02);
         nb = nb + b.wb * s.n;
         diffuse = diffuse + b.wb * length(s.n);
+        gnorm = gnorm + b.wb * abs(e5_nrtop(b.second).z * 2.0 - 1.0);
     }
     var out: GroundSets;
     out.albedo = acc.xyz * ratio;
     out.rough = clamp(acc.w * rr, 0.02, 1.0);
     out.normal = normalize(nb);
     out.diffuse = diffuse;
+    out.gnorm = gnorm;
     return out;
 }
