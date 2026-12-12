@@ -1036,8 +1036,8 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
         );
     }
     // The ground pack (REND-091) is loaded, and so checked, before any world is built or device opened: a folder without a loadable pack stops
-    // the run naming it.
-    ground_pack(&o)?;
+    // the run naming it. Quiet here: the run's own load logs the discovered pack's choice once.
+    ground_pack_logged(&o, false)?;
     if matches!(o.mode, Mode::Generate) && o.given.contains("--shader-dump") {
         return Err("--shader-dump only applies to `editor` and `test-render`: generate compiles no shader".into());
     }
@@ -1336,6 +1336,11 @@ fn perf_skeleton(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(
 /// the discovered one ([`discover_ground_pack`] from the working directory and the executable) and `test-render` none, so a scene's pixels never depend
 /// on the data a machine holds. A folder without a loadable pack is refused, naming it and the cause.
 pub fn ground_pack(o: &Options) -> Result<Option<planet_render::groundpack::GroundPack>, String> {
+    ground_pack_logged(o, true)
+}
+
+/// [`ground_pack`], with the discovery's log lines printed or not (the start-up check loads the pack once silently; the run's own load logs it).
+fn ground_pack_logged(o: &Options, log_choice: bool) -> Result<Option<planet_render::groundpack::GroundPack>, String> {
     let starts: Vec<PathBuf> = [std::env::current_dir().ok(), std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))]
         .into_iter()
         .flatten()
@@ -1345,7 +1350,7 @@ pub fn ground_pack(o: &Options) -> Result<Option<planet_render::groundpack::Grou
         None if !discovers_ground_pack(o) => return Ok(None),
         None => {
             let (found, log) = discover_ground_pack(&starts)?;
-            for l in &log {
+            for l in log.iter().filter(|_| log_choice) {
                 eprintln!("{l}");
             }
             match found {
