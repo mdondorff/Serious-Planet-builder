@@ -17,15 +17,15 @@ Out of scope:
 |---|---|---|---|---|---|
 | D1 | Promote E1, E2, E3 each on its own | at the owner's look tonight; later rows stay on spike/* | keep-off | 2026-12-12 evening | open |
 | D2 | Renderer decision from E5 | none before the owner reads it | keep today's | 2026-12-13 | dropped (E5 parked) |
-| D3 | Row 0, carried: material on by default (TEST-235's /bless) | after S1 and the bless | keep-off | 2026-12-12 | answered: on by default (owner, 2026-12-12) |
+| D3 | Row 0, carried: material on by default (TEST-235's /bless) | after S1 and the bless | keep-off | 2026-12-12 | done: on by default (PR 2027; owner, 2026-12-12) |
 ## Side track (at most 3 open; outside the 4 KB)
 Stage versions: the material function's version (E1, E2, E3, S1); the Earth preset's schema (S1)
 Sprint views: TEST-235's four lit views (S1); E1's flag-on against flag-off view
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
-| S1 | Row 0: S5's Earth table, sand 3, snow 2, the ratio fade (#2019), then TEST-235's candidates, spikes | S-GroundTex-5, owner 2026-12-12 | no, because carried D2 work | open |
-| S2 | Row 0: D2's switch, material on, the pack found (#2021), explorer; merges on D3 | S-GroundTex-5 | no, because D3's own answer | open |
-| S3 | gpu_water_coverage's horizon test into nextest's warp-heavy group (450 s; four CI timeouts on 2026-12-11/12, 92-302 s), explorer | lead, 2026-12-12 | no, because no assertion changes | open |
+| S1 | Row 0: S5's Earth table, sand 3, snow 2, the ratio fade (#2019), then TEST-235's candidates, spikes | S-GroundTex-5, owner 2026-12-12 | no, because carried D2 work | done (PRs 2025, 2028, 2029) |
+| S2 | Row 0: D2's switch, material on, the pack found (#2021), explorer; merges on D3 | S-GroundTex-5 | no, because D3's own answer | done (PR 2027) |
+| S3 | gpu_water_coverage's horizon test into nextest's warp-heavy group (450 s; four CI timeouts on 2026-12-11/12, 92-302 s), explorer | lead, 2026-12-12 | no, because no assertion changes | done (PR 2024) |
 ## Changes
 - 2026-12-12 | Status | draft -> active | owner
 - 2026-12-12 | E5 | open -> parked (heavy on the shared machine) | owner
