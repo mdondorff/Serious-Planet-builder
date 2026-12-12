@@ -28,9 +28,9 @@ fn ctx() -> GpuContext {
     GpuContext::new(AdapterPolicy::from_env()).expect("adapter")
 }
 
-/// The Earth preset's slots (rock, scree, soil, grass, sand, shore, seabed, wet, snow) on five layers as LOOK-016's default: rock 0, scree 1, snow 2,
-/// grass 3, soil, sand and wet ground 4; shore and seabed without a set.
-const EARTH_LAYERS: [Option<usize>; 9] = [Some(0), Some(1), Some(4), Some(3), Some(4), None, None, Some(4), Some(2)];
+/// The Earth preset's slots (rock, scree, soil, grass, sand, shore, seabed, wet, snow, forest) on five layers as LOOK-016's default: rock 0, scree 1, snow 2,
+/// grass and forest 3 (forest's set is Grass004, WDEF-021 version 4), soil, sand and wet ground 4; shore and seabed without a set.
+const EARTH_LAYERS: [Option<usize>; 10] = [Some(0), Some(1), Some(4), Some(3), Some(4), None, None, Some(4), Some(2), Some(3)];
 
 fn sets() -> Vec<SetConstants> {
     [90, 60, 90, 45, 60]
@@ -43,7 +43,8 @@ fn sets() -> Vec<SetConstants> {
 fn random_vector(next: &mut impl FnMut() -> f64) -> [f32; 11] {
     // slope_cos, height_m, liquid_depth_m, temperature_c, precipitation_mm, soil_depth_m, moisture, insolation, fill, erosion, breakup
     let lo = [0.5, -20.0, 0.0, -10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let hi = [1.0, 40.0, 1.5, 10.0, 800.0, 3.0, 1.0, 1.0, 5.0, 5.0, 1.0];
+    // precipitation to 2,400 mm: past the preset's grass-to-forest ramp (1,000 to 2,200 mm, WDEF-021 version 4), so every substrate's response is drawn
+    let hi = [1.0, 40.0, 1.5, 10.0, 2400.0, 3.0, 1.0, 1.0, 5.0, 5.0, 1.0];
     std::array::from_fn(|i| (lo[i] + (hi[i] - lo[i]) * next()) as f32)
 }
 
