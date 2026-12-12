@@ -74,8 +74,10 @@ fn plan(view: ShadeView) -> TerrainPlan {
 // spec: REND-080, TEST-226
 #[test]
 fn a_frame_carries_the_part_only_when_the_look_turns_it_on_or_the_view_is_one_of_the_functions_two() {
-    let off = SurfaceMaterialLook::default();
-    let on = SurfaceMaterialLook { on: true, ..off };
+    // On by default since the owner's D2 (LOOK-015); off is a look that writes `on = false`.
+    let on = SurfaceMaterialLook::default();
+    assert!(on.on, "the switch's default is on");
+    let off = SurfaceMaterialLook { on: false, ..on };
     assert!(!wanted(&off, ShadeView::Lit));
     assert!(wanted(&on, ShadeView::Lit));
     assert!(wanted(&off, ShadeView::SurfaceMaterial) && wanted(&off, ShadeView::SurfaceWeights));
