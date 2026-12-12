@@ -79,12 +79,12 @@ fn a_frames_line_has_the_columns_and_the_gpu_times_only_on_a_waited_frame() {
 fn the_totals_count_p1_and_p2_runs_and_the_cpus_percentiles() {
     // Frames 16.7 ms apart: 0-1 clean, 2-4 with substituted nodes (P1), 5 clean, 6 blank; the plan stale over frames 3-6.
     let mut v: Vec<FrameLine> = (0..8).map(|k| frame(k, k as f64 * 16.7, 0, Some(0), 0.0, 1.0 + k as f64)).collect();
-    for k in 2..=4 {
-        v[k].substituted = 5;
+    for f in &mut v[2..=4] {
+        f.substituted = 5;
     }
     v[6].blank = 1;
-    for k in 3..=6 {
-        v[k].plan_age_frames = Some(k as u64 - 2);
+    for (k, f) in v.iter_mut().enumerate().take(7).skip(3) {
+        f.plan_age_frames = Some(k as u64 - 2);
     }
     v[7].plan_age_frames = None; // a cover
     v[1].plan_ms = 12.0;
