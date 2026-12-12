@@ -1257,8 +1257,10 @@ fn judged_pack_args(
             out.push(dir.to_string_lossy().into_owned());
             Ok(out)
         }
-        None => Err("perf: this run judges REND-044 or BUDG-002 and draws the owner's ground pack, but no `ground-<N>` folder was found under a                      `SeriousPlanetData/library/packs/` above the repository: pass --ground-pack DIR"
-            .into()),
+        None => Err(
+            "perf: this run judges REND-044 or BUDG-002 and draws the owner's ground pack, but no `ground-<N>` folder was found under a `SeriousPlanetData/library/packs/` above the repository: pass --ground-pack DIR"
+                .into(),
+        ),
     }
 }
 
@@ -1458,6 +1460,26 @@ mod tests {
         // No pack found: refused, naming the remedy.
         let e = judged_pack_args(&s(&["ground-baseline"]), true, || Ok(None)).unwrap_err();
         assert!(e.contains("--ground-pack") && e.contains("REND-044"), "{e}");
+    }
+
+    // spec: REND-091
+    #[test]
+    fn perf_discovers_the_largest_ground_pack_above_the_repository_by_the_viewers_rule() {
+        let base = std::env::temp_dir().join(format!("xtask-pack-discovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("repo").join(".claude").join("worktrees").join("w");
+        std::fs::create_dir_all(&root).unwrap();
+        // The nearest data root's packs folder, empty: none (a data root further up does not count).
+        let packs = base.join("SeriousPlanetData").join("library").join("packs");
+        std::fs::create_dir_all(&packs).unwrap();
+        assert_eq!(discover_ground_pack(&root).unwrap(), None);
+        // The largest ground-<N> numerically; another folder and a file named like a pack are no pack.
+        for d in ["ground-512", "ground-2048", "ground-1024", "experiments"] {
+            std::fs::create_dir_all(packs.join(d)).unwrap();
+        }
+        std::fs::write(packs.join("ground-4096"), "a file").unwrap();
+        assert_eq!(discover_ground_pack(&root).unwrap(), Some(packs.join("ground-2048")));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     // spec: REND-044

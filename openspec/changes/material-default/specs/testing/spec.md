@@ -18,7 +18,7 @@ Detail:
 - **THEN** the hash and the octave cells are bit-exact, the break-up within 2e-6, the weights within 1e-4
 
 #### Scenario: Off
-- **WHEN** tier C runs with the default look
+- **WHEN** tier C runs with a look that writes `on = false`
 - **THEN** no golden moves
 
 ### Requirement: TEST-232 The ported ground textures are tested against the CPU, off and on
