@@ -6,7 +6,7 @@ Evidence: stills and the flight build on `spike/e3-tone` 53a39535b (never merged
 | Criterion | Class | Value and date set | Result | Verdict |
 |---|---|---|---|---|
 | One term named | num | its variant removes at least half the shift (2026-12-12) | the ground sets' diffuse factor (the blended normals' length): the fix removes 67 % at planet-3000km and 76 % at alpine-300km | pass |
-| REND-087 | num | at most 2 % near to far per set (2026-12-12) | per set unchanged by construction (a constant per set cancels in the ratio): rock +1.78, scree +1.05, grass -0.70, soil +0.76, snow -0.43 %; the rock-grass mix (-0.97 % before) not rerun | pass per set; mix open |
+| REND-087 | num | at most 2 % near to far per set (2026-12-12) | per set unchanged by construction (a constant per set cancels in the ratio): rock +1.78, scree +1.05, grass -0.70, soil +0.76, snow -0.43 % (S-GroundTex-5's decoded-pack run, 2026-12-11); the rock-grass mix (-0.97 % before) not rerun | pass per set; mix open |
 | The owner's flight | look | 300, 3,000, 12,000 km on the spike build (owner, 2026-12-12) | flown 2026-12-12 evening | promote |
 
 ## Attribution (RTX stills, 2560x1440, bench s9-bench-c1, land pixels, linear RGB; shift removed = 1 - |variant - today| / |S1 - today|)
@@ -28,7 +28,7 @@ Evidence: stills and the flight build on `spike/e3-tone` 53a39535b (never merged
 2. REND-087 on the rock-grass mix at most 2 % (the twin, 1 km, 30 degrees).
 - The owner's condition named `mean_g`. The spike's normaliser is the last-mip length, which is shorter, so 1/`mean_g` leaves far ground at last_len / mean_g of its albedo:
 
-| Set | mean_g (pack.toml) | Last-mip length (pack, decoded) | Far factor left with 1/mean_g |
+| Set | mean_g (pack.toml) | Last-mip length (`rough_ao.bc` g at the last level, BC5 decoded) | Far factor left with 1/mean_g |
 |---|---|---|---|
 | Rock030 | 0.849 | 0.655 | 0.772 |
 | Gravel026 | 0.919 | 0.753 | 0.819 |
