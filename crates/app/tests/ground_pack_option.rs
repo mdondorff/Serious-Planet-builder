@@ -63,22 +63,22 @@ fn the_viewer_discovers_the_largest_ground_pack_under_the_nearest_data_root_and_
     // folder lies under one) may hold packs.
     let packs = root.join("SeriousPlanetData").join("library").join("packs");
     std::fs::create_dir_all(&packs).unwrap();
-    assert_eq!(discover(&[deep.clone()]), (None, Vec::new()));
+    assert_eq!(discover(std::slice::from_ref(&deep)), (None, Vec::new()));
     // A folder not named ground-<N> and a file: ignored, each with a log line; no pack.
     std::fs::create_dir_all(packs.join("experiments")).unwrap();
     std::fs::write(packs.join("ground-4096"), "a file, not a pack").unwrap();
-    let (none, log) = discover(&[deep.clone()]);
+    let (none, log) = discover(std::slice::from_ref(&deep));
     assert_eq!(none, None);
     assert_eq!(log.iter().filter(|l| l.contains("ignored")).count(), 2, "{log:?}");
     // One pack: that one, found from any depth below the data root's parent, its choice logged.
     std::fs::create_dir_all(packs.join("ground-1024")).unwrap();
-    let (one, log) = discover(&[deep.clone()]);
+    let (one, log) = discover(std::slice::from_ref(&deep));
     assert_eq!(one, Some(packs.join("ground-1024")));
     assert!(log.iter().any(|l| l.contains("bound") && l.contains("ground-1024")), "{log:?}");
     // Several: the largest N (numerically, not by name), the others logged as skipped.
     std::fs::create_dir_all(packs.join("ground-512")).unwrap();
     std::fs::create_dir_all(packs.join("ground-2048")).unwrap();
-    let (big, log) = discover(&[deep.clone()]);
+    let (big, log) = discover(std::slice::from_ref(&deep));
     assert_eq!(big, Some(packs.join("ground-2048")));
     for skipped in ["ground-1024", "ground-512"] {
         assert!(log.iter().any(|l| l.contains("skipped") && l.contains(skipped)), "{skipped}: {log:?}");
