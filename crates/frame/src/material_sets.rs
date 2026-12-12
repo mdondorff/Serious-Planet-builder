@@ -6,11 +6,14 @@
 pub const MAX_LAYERS: usize = 8;
 /// The blend's floor `e`: the denominator `D + e` is at least it, so the weights are continuous in the sums everywhere (REND-091).
 pub const BLEND_E: f64 = 0.02;
-/// The second set's fade over its blend share: skipped below `FADE_LO`, full from `FADE_HI` (REND-091; [0.32, 0.35] since S-GroundTex-5 S5, the lead
-/// 2026-12-12: WDEF-021's version-4 ramps blend two sets over wide areas, and a second set's sample below a share of 0.35 kept ground shading over
-/// 2.5 ms at hills-30m-midday; the fade's width, 0.03, is S-GroundTex-3 E3's).
-pub const FADE_LO: f64 = 0.32;
-pub const FADE_HI: f64 = 0.35;
+/// The second set's fade over its ratio to the first, `r = (s2 - s3) / max(s1 - s3, 1e-6)`: skipped below `FADE_LO`, full from `FADE_HI` (REND-091
+/// since S-GroundTex-5 S5, the owner and the lead 2026-12-12: WDEF-021's version-4 ramps blend two sets over wide areas and the second set's sample kept
+/// ground shading over 2.5 ms at hills-30m-midday; the ratio is 1 where the first and second swap, so the blend stays continuous there, which a fade on
+/// the second's share alone is not).
+pub const FADE_LO: f64 = 0.44;
+pub const FADE_HI: f64 = 0.54;
+/// The floor of the ratio's denominator `s1 - s3` (a three-way tie: `w2` is 0 there, so the fade does not matter).
+pub const RATIO_FLOOR: f64 = 1e-6;
 
 /// The function's weights summed per layer: `weights[i]` is slot `i`'s weight, `layer_of_slot[i]` its layer, none for a material without a set
 /// (LOOK-016: it adds to no layer). A layer at or past `layers` (the pack's count), or a pack of more than [`MAX_LAYERS`] layers, is refused naming it.
@@ -59,14 +62,15 @@ pub fn ranks(sums: &[f64; MAX_LAYERS]) -> [usize; 3] {
 }
 
 /// REND-091's blend: with `D = s1 + s2 - 2 s3`, `w1 = (s1 - s3) / (D + e)`, `w2 = (s2 - s3) / (D + e)`; the second faded by
-/// `f = smoothstep(FADE_LO, FADE_HI, w2)` (0.32, 0.35); both scaled by `T`, the layers' total (the weight of the materials with a set, at most 1); the rest is the flat share.
+/// `f = smoothstep(FADE_LO, FADE_HI, r)` (0.44, 0.54) of the ratio `r = (s2 - s3) / max(s1 - s3, 1e-6)`; both scaled by `T`, the layers' total (the weight of the materials with a set, at most 1); the rest is the flat share.
 pub fn set_blend(sums: &[f64; MAX_LAYERS]) -> SetBlend {
     let [first, second, third] = ranks(sums);
     let (s1, s2, s3) = (sums[first], sums[second], sums[third]);
     let d = s1 + s2 - 2.0 * s3;
     let w1 = (s1 - s3) / (d + BLEND_E);
     let w2 = (s2 - s3) / (d + BLEND_E);
-    let f = smoothstep(FADE_LO, FADE_HI, w2);
+    let r = (s2 - s3) / (s1 - s3).max(RATIO_FLOOR);
+    let f = smoothstep(FADE_LO, FADE_HI, r);
     let t = sums.iter().sum::<f64>().min(1.0);
     let mut weight = [0.0; MAX_LAYERS];
     weight[first] = t * w1;

@@ -29,15 +29,15 @@ Source: Lead 2026-12-10 (S-GroundTex-5 E1, order #241), REND-091, REND-080, REND
 Detail:
 - tier B, the function: TEST-226's oracle and SM-O4 run unchanged on the generated form (the weights within 1e-4, the hash and cells bit-exact, the break-up within 2e-6);
 - tier B, the set sums: a compute entry over the Earth preset under every rule and none, every response's corners hit, with layers of two slots and of one. Each per-layer sum is within `n x 1e-4` of the CPU's GEN-221 weights summed by layer, `n` the layer's slot count (REND-080's weight bound, summed);
-- tier B, the blend on the GPU's own sums: each layer's weight against the formula in f64 on the same sums, within 3e-6 (the second set's weight `f w2` moves by at most `1 + w2 f' <= 18.5` times the share's rounding, about 1e-7, at REND-091's fade over [0.32, 0.35]; the `T` sum 1.8e-7; under the former fade over [0.03, 0.06] the bound was 1e-6 with `w2 f'` at most 3);
-- tier B, the blend against the CPU: each layer's weight, compared by layer and not by rank, within `56 x dS / (D + 0.02) + 8 dS`:
+- tier B, the blend on the GPU's own sums: each layer's weight against the formula in f64 on the same sums, within a bound derived per sample (`own_sums_bound`): each step's f32 rounding (u = 2^-24, the operands' magnitudes) carried through the shares (`u (s1 + s2 + 2 s3) / (D + e)` plus the denominator's `3 u (s1 + s2 + 2 s3 + e) w / (D + e)` plus u), the ratio (`(u (s2 + s3) + r u (s1 + s3)) / max(s1 - s3, 1e-6) + u`), the fade (`f'max` times the ratio's error plus the corners' rounding, `f'max = 1.5 / (FADE_HI - FADE_LO)`) and `T` (8 u), doubled for the products' rounding, plus 1e-7; never a measured worst case;
+- tier B, the blend against the CPU: each layer's weight, compared by layer and not by rank, within `C x dS / (D + 0.02) + 8 dS`, `C = 3 + 3 FADE_HI / (FADE_HI - FADE_LO)` (19.2 at REND-091's [0.44, 0.54]):
   - `dS` is the largest per-layer sum error above;
   - `3 / (D + 0.02)` bounds the sum of a weight's partial derivatives in the three sums;
-  - the fade multiplies the second's by at most 18.5 (`f <= 1`, plus `w2 f' <= 0.35 x 50`; REND-091's fade over [0.32, 0.35]), so `3 x 18.5 <= 56`;
+  - the fade on the ratio adds `w2 |df| <= f'max x 2 r / (D + e)` with `r <= FADE_HI` where `f' > 0` (the ratio's partials sum to `2 / (s1 - s3)`, and `w2 = r (s1 - s3) / (D + e)`), so `C = 3 + 2 x 1.5 FADE_HI / (FADE_HI - FADE_LO)`;
   - the scale `T` (the layers' total, at most 1) adds at most `8 dS` (eight layers);
   - comparing by layer keeps a rank swap within `dS` from failing;
 - tier B, the continuity: along driver paths through a crossing of the second and third sums, a crossing of the first and second, and a three-way tie, sampled at steps of 1e-3:
-  - each layer's weight changes between neighbouring steps by at most `56 x ds / (D_min + 0.02) + 8 ds + 1e-6`;
+  - each layer's weight changes between neighbouring steps by at most `C x ds / (D_min + 0.02) + 8 ds + 1e-6`; the paths include a first and second crossing near the third (`s1 - s3 = 0.018`, steps of 1e-7), where a fade on the second's share alone jumps;
   - `ds` is the largest per-layer sum change between the steps (measured), `D_min` the smaller `D` of the two;
   - a step of the weights beyond that bound fails;
 - tier B, the sampling: M2's ported sample of one set against E5-O5's CPU twin on the same texels (the decoded CI pack of REND-090, or its uncompressed form on an adapter without BC), within E5-O5's bounds:

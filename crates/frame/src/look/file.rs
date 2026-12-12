@@ -255,8 +255,8 @@ pub struct SurfaceMaterialLook {
 
 impl Default for SurfaceMaterialLook {
     /// Off, the fallback of albedo 0.18 and roughness 0.8, and the Earth preset's materials (WDEF-021) from today's ground look: the ground detail's tone
-    /// for rock, grass, soil, scree and wet ground, LOOK-001's beach, seabed and snow albedo for shore, seabed and snow; sand half way from the
-    /// detail's tone toward LOOK-001's desert (0.48, 0.39, 0.27; the owner, 2026-12-12) and forest (WDEF-021's id 10) LOOK-001's forest albedo with grass's roughness (S-GroundTex-5 S5,
+    /// for rock, grass, soil, scree and wet ground, LOOK-001's beach, seabed and snow albedo for shore, seabed and snow; sand half way between S5's
+    /// first value (0.53, 0.44, 0.31) and LOOK-001's desert (0.42, 0.33, 0.22): 0.48, 0.39, 0.27 (the owner, 2026-12-12) and forest (WDEF-021's id 10) LOOK-001's forest albedo with grass's roughness (S-GroundTex-5 S5,
     /// owner 2026-12-11); the roughness LOOK-010's where the look has one, else 0.8.
     fn default() -> Self {
         let a = AlbedoParams::EARTH;

@@ -92,6 +92,40 @@ fn the_shaders_layer_sums_are_gen_221s_weights_summed_by_layer() {
     }
 }
 
+/// TEST-232's derivative coefficient: the sum of a weight's partial derivatives in the three sums is at most 3 / (D + e) for the shares, plus, for the
+/// second's `f w2`, `w2 |df|` <= `f'max` x 2 r / (D + e) with r <= FADE_HI where `f' > 0` (the ratio's partials sum to 2 / (s1 - s3), and `w2` carries the
+/// factor `(s2 - s3) / (D + e)` = r (s1 - s3) / (D + e)); `f'max` = 1.5 / (FADE_HI - FADE_LO).
+fn derivative_coefficient() -> f64 {
+    use planet_frame::material_sets::{FADE_HI, FADE_LO};
+    3.0 + 3.0 * FADE_HI / (FADE_HI - FADE_LO)
+}
+
+/// TEST-232's own-sums bound for sums `s` (the GPU and the f64 twin on the same f32 sums), each step's f32 rounding (u = 2^-24, at most 2 u a step with
+/// the operands' magnitudes) carried to the weights:
+/// - `s2 - s3`, `s1 - s3` and the denominator `s1 + s2 - 2 s3 + e` round by at most u (s2 + s3), u (s1 + s3) and 3 u (s1 + s2 + 2 s3 + e);
+/// - so the shares `w1`, `w2` move by at most `dw = u (s1 + s2 + 2 s3) / (D + e) + w 3 u (s1 + s2 + 2 s3 + e) / (D + e) + u` each;
+/// - the ratio moves by at most `dr = (u (s2 + s3) + r u (s1 + s3)) / max(s1 - s3, 1e-6) + u`, and `f` by `f'max dr` plus the corners' f32 rounding (`f'max` x u);
+/// - the second's weight `T f w2` by `f dw2 + w2 df + 8 u` (T's sum of eight layers), the first's by `dw1 + 8 u`; times 2 for the products' own rounding.
+fn own_sums_bound(s: &[f64; MAX_LAYERS]) -> f64 {
+    use planet_frame::material_sets::{FADE_HI, FADE_LO, RATIO_FLOOR};
+    let u = f64::from(f32::EPSILON) / 2.0;
+    let [a, b, c] = ranks(s);
+    let (s1, s2, s3) = (s[a], s[b], s[c]);
+    let d = s1 + s2 - 2.0 * s3;
+    let e = 0.02;
+    let w1 = (s1 - s3) / (d + e);
+    let w2 = (s2 - s3) / (d + e);
+    let mag = s1 + s2 + 2.0 * s3;
+    let dw = |w: f64| u * mag / (d + e) + w * 3.0 * u * (mag + e) / (d + e) + u;
+    let r = (s2 - s3) / (s1 - s3).max(RATIO_FLOOR);
+    let fmax = 1.5 / (FADE_HI - FADE_LO);
+    let dr = (u * (s2 + s3) + r * u * (s1 + s3)) / (s1 - s3).max(RATIO_FLOOR) + u;
+    let df = fmax * (dr + 2.0 * u);
+    let second = dw(w2) + w2 * df + 8.0 * u;
+    let first = dw(w1) + 8.0 * u;
+    2.0 * second.max(first) + 1e-7
+}
+
 // spec: REND-091, TEST-232
 #[test]
 fn the_shaders_blend_is_the_twins_on_its_own_sums_and_within_the_derived_bound_of_the_cpus() {
@@ -116,24 +150,25 @@ fn the_shaders_blend_is_the_twins_on_its_own_sums_and_within_the_derived_bound_o
     }
     let input: Vec<[f32; MAX_LAYERS]> = sums.iter().map(|s| s.map(|v| v as f32)).collect();
     let got = probe_sm_blend(&ctx, &input);
-    // TEST-232's own-sums bound, 3e-6: the second set's weight `f w2` moves by at most 1 + w2 f' <= 18.5 times the share's rounding (about 1e-7) at the
-    // fade's [0.32, 0.35] (REND-091 since S5), plus the T sum's 1.8e-7
+    // TEST-232's own-sums bound, per sample (`own_sums_bound`): the f32 rounding of each step of the blend, carried through the fade's slope
     let mut worst = 0.0f64;
     for (s32, g) in input.iter().zip(&got) {
-        let own = set_blend(&s32.map(f64::from));
+        let s = s32.map(f64::from);
+        let own = set_blend(&s);
+        let bound = own_sums_bound(&s);
         for l in 0..MAX_LAYERS {
             let d = (f64::from(g[l]) - own.weight[l]).abs();
-            worst = worst.max(d);
-            assert!(d <= 3e-6, "on its own sums {s32:?}: layer {l} {} against {}", g[l], own.weight[l]);
+            worst = worst.max(d / bound);
+            assert!(d <= bound, "on its own sums {s32:?}: layer {l} {} against {} (bound {bound:.2e})", g[l], own.weight[l]);
         }
     }
-    println!("the blend on its own sums: the worst error is {worst:.2e} (bound 3e-6)");
+    println!("the blend on its own sums: the worst error is {worst:.3} of its per-sample bound");
     // against the CPU's f64 sums: dS is the f32 rounding of the sums here (the sums' own bound is the test above)
     for (s, g) in sums.iter().zip(&got) {
         let [a, b, c] = ranks(s);
         let d = s[a] + s[b] - 2.0 * s[c];
         let ds = s.iter().map(|v| (v - f64::from(*v as f32)).abs()).fold(0.0, f64::max);
-        let bound = 56.0 * ds / (d + 0.02) + 8.0 * ds + 1e-6;
+        let bound = derivative_coefficient() * ds / (d + 0.02) + 8.0 * ds + 1e-6;
         let want = set_blend(s);
         for l in 0..MAX_LAYERS {
             assert!((f64::from(g[l]) - want.weight[l]).abs() <= bound, "{s:?}: layer {l}");
@@ -145,9 +180,12 @@ fn the_shaders_blend_is_the_twins_on_its_own_sums_and_within_the_derived_bound_o
 #[test]
 fn the_shaders_blend_moves_no_more_than_the_bound_through_crossings_and_a_three_way_tie() {
     let ctx = ctx();
-    let paths: [&dyn Fn(f64) -> [f64; MAX_LAYERS]; 3] = [
+    // the paths: the second and third crossing, the first and second crossing far from the third (s1 - s3 = 0.2) and near it (s1 - s3 = 0.018, a share
+    // of the second near 0.32: numerics review 2026-12-12, where a fade on the second's share alone jumps), and a three-way tie
+    let paths: [&dyn Fn(f64) -> [f64; MAX_LAYERS]; 4] = [
         &|t| [0.6, 0.2 + 0.1 * t, 0.2 - 0.1 * t, 0.0, 0.0, 0.0, 0.0, 0.0],
         &|t| [0.4 + 0.1 * t, 0.4 - 0.1 * t, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+        &|t| [0.3393 + 1e-4 * t, 0.3393 - 1e-4 * t, 0.3213, 0.0, 0.0, 0.0, 0.0, 0.0],
         &|t| [1.0 / 3.0 + 0.1 * t, 1.0 / 3.0 - 0.05 * t, 1.0 / 3.0 - 0.05 * t, 0.0, 0.0, 0.0, 0.0, 0.0],
     ];
     for (k, path) in paths.iter().enumerate() {
@@ -161,7 +199,7 @@ fn the_shaders_blend_moves_no_more_than_the_bound_through_crossings_and_a_three_
             };
             let dmin = dd(&s).min(dd(&p));
             let ds = (0..MAX_LAYERS).map(|l| (s[l] - p[l]).abs()).fold(0.0, f64::max);
-            let bound = 56.0 * ds / (dmin + 0.02) + 8.0 * ds + 1e-6;
+            let bound = derivative_coefficient() * ds / (dmin + 0.02) + 8.0 * ds + 1e-6;
             for l in 0..MAX_LAYERS {
                 let dw = (f64::from(got[i][l]) - f64::from(got[i - 1][l])).abs();
                 assert!(dw <= bound, "path {k}, step {i}, layer {l}: moved {dw:.3e} over {bound:.3e}");
