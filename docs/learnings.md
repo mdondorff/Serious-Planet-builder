@@ -70,12 +70,6 @@ What happened: the sediment pass flooded with the plain `priority_flood` (FIFO f
 Assumption it changes: that the two floods differ only by tie order at epsilon scale; a statistic or sweep on the plain flood (K7, `deposit_on_own_route`, `fill_depth`) can be inflated on large flats.
 Obsolete when: the plain flood has no caller.
 
-## 2026-11-10 H1 without the runoff returns areas, not discharges
-Scope: project (GEN-165, GEN-145, A3 5.5)
-What happened: `hydrology(.., runoff None, ..)` makes `Q` and `Q_w` true areas in m2 (every local term is 1); `k7_region` called it that way and passed `hy.qw` to the width law `w = 7.2 Q^0.5` (m3/s), which cut trenches of tens to hundreds of km and 95,820,316 lowerings; the G-SURF-I bisect (ea6b1b2b..760bf0e7) found the first commit, 59a7deaa. With the runoff in m/s the widest channel of the prototype tile is 93.5 m (0.92 cells), the burn count is 4,631 again and the G-SURF-I numbers equal the old row.
-Assumption it changes: that a `Q` read from H1 is a discharge. `Hydro.q_unit` records which it is; the width law (`burn_channels_wide`) refuses a channel whose `q_unit` is an area.
-Obsolete when: H1 has no path without the runoff.
-
 ## 2026-11-12 The carve amplifies sub-millimetre differences at large relief
 Scope: project (GEN-175, GEN-166)
 What happened: on a synthetic 60 km world (40 km cone, 384 x 384 cells of 800 m, 4 rounds) f64 at flood epsilon 1.95e-3 m against 1e-3 m differs by a p99 of 77 m, and a 0.2 mm random perturbation of the f64 start by 1,400 m (p50 3.6 m; 4 km control: p99 104 m); a midpoint datum (f32 about 20 km) made f32 differ from f64 by a p99 of 75 m after 4 rounds because it coarsened the rounding grid near the sea (1 mm instead of 1e-7 m), where the ties are; in the sea frame f32 against f64 at the same epsilon is within 0.011 m (p99) after 4 rounds. Differences between runs grow from round 3 as cascades of breach and flat routes.
@@ -96,11 +90,6 @@ Obsolete when: K7 reads region-wide inflow at the halo border.
 ## 2026-11-13 A push is gated on the prepush in the same command
 Scope: project
 - A push to PR 1482 went out after a failed prepush (a separate statement; again PR 1651: `prepush | tail && git push` returned tail's status). Run `set -o pipefail; cargo xtask prepush && git push`, no pipe before `&&`. Obsolete when a git pre-push hook runs the prepush.
-
-## 2026-11-17 River-graph markers: own uniqueness class, walked through
-Scope: project (river graph, GEN-189)
-- A marker shares a cell only with its reach's up node (contract reading 1); validators follow a chain through a marker's reach, or cycles and outlet-less chains through junctions go unseen.
-- Obsolete when: never.
 
 ## 2026-11-26 River-graph fixes ran only downstream; S0, the base and the climate were treated as fixed
 Scope: project (any pipeline gated on a look or on bars measured against a stage's own input)
@@ -167,9 +156,10 @@ Scope: frame water plan and replays (REND-065, REND-070)
 Scope: renderer draw-order tests (REND-089, TEST-230)
 - Two nodes can give an edge pixel a bit-equal depth (first drawn wins under `Greater`). llvmpipe drew such a pixel equal in one CI run and different in the next (run 48657386554, view 6); WARP drew it equal. Compare draw orders only at untied pixels (the tied count).
 
-## 2026-12-11 pr-gate reads the side track from the PR's base as it was opened
+## 2026-12-11 pr-gate reads the side track from the PR's base and wants a row in the title
 Scope: process (pr-gate, BUILD-086)
 - `pull_request.base.sha` stays at main as of the PR's opening, so a PR opened before a sprint never sees its side track (#1982; a close and reopen did not refresh it). Open a fresh PR. Obsolete when pr-gate reads the merge base.
+- A change/* PR's title must name an exit or a side-track row of the active sprint, docs-only PRs too (#2012, #2014, 2026-12-12). Ask the lead for the row before opening.
 
 ## 2026-12-11 Per-node sea gating cannot see a dry basin inside a sea node
 Scope: renderer surface material (REND-092)
@@ -184,3 +174,15 @@ Scope: renderer surface material (REND-080, REND-091)
 Scope: ground texture pack (REND-090, BUILD-092)
 - BC5 normals missed bounds set before data; a stereographic direction halves Rock030's p99 at 1024 (9.3 against 16.4 degrees).
 - ambientCG normal maps are not unit length: under M2's length shading each set darkens by its mean g (128 / 1024: Grass004 0.51 / 0.56 to Snow006 0.91 / 0.93); `pack.toml` records `mean_g`. Whether to divide by it is a look question (E4).
+
+## 2026-12-11 wgpu-hal renumbers each bind group's bindings in SPIR-V
+Scope: shader tooling (S4, BUILD-093)
+- The SPIR-V wgpu-hal hands the driver numbers each group's bindings 0, 1, 2 ...; naga without the same binding map refuses ("mapping ... is missing"). A tool that compiles WGSL for driver statistics passes wgpu-hal's map.
+
+## 2026-12-11 NVIDIA's Local Memory Size carries a flag in its upper 32 bits
+Scope: shader tooling (S4, ADR 0142)
+- The pipeline statistic holds 16 in its upper 32 bits; the spill bytes are the lower half. Read the low 32 bits.
+
+## 2026-12-12 A waiter's stop pattern matched "ok" in another lane's line
+Scope: process (lane waiters on shared outboxes and logs)
+- A bare "ok" stopped a waiter early on another lane's line. Match a whole line with the lane and the event (for example `^## .* explorer: prepush done`).

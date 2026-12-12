@@ -958,18 +958,18 @@ Detail:
 - **THEN** the two samples whose footprints hold it are wet (when another lake's probe is nearer to a sample, that lake owns it) and no sample farther than half a spacing plus the dilation from it is, and the fine node reads each sample at its nearest cell and the 2 cells round it
 
 ### Requirement: REND-070 The terrain tint is the height above the sea's level
-The terrain pass SHALL tint the ground of both lit fragments by its height above the sea's level, whatever the water pass records. It SHALL read neither the water pass's node records nor the lake mask, so no node edge, mask edge or record boundary cuts the tint. The water pass alone draws a lake's water over ground the live terrain puts under the lake's level (REND-065).
+The terrain pass SHALL tint the ground of both lit fragments by its height above the sea's level, whatever the water pass records. The tint SHALL read neither the water pass's node records nor the lake mask, so no node edge, mask edge or record boundary cuts the tint; only the surface material's liquid term (REND-092) reads them, gated by the water pass's own draw predicate. The water pass alone draws a lake's water over ground the live terrain puts under the lake's level (REND-065).
 
 Verify: A, C
 Status: active
-Source: Lead 2026-12-03 (E5 follow-up, option D; owner's frames 4604 and 11912), lead 2026-12-05 (the regression of #1818: the lake-level tint cut green land and sand along node edges; owner's frames 55698, 7317, 19035), REND-030, REND-065, CON-07, CON-28
+Source: Lead 2026-12-03 (E5 follow-up, option D; owner's frames 4604 and 11912), lead 2026-12-11 (S3, owner's I1/I2; a downstream fix by the fix-at-source rule's reason: lakes are live (GEN-204 flood, LiveLakes), so the baked fill channel cannot hold them, and the water pass's mask is the live answer, REND-065), lead 2026-12-05 (the regression of #1818: the lake-level tint cut green land and sand along node edges; owner's frames 55698, 7317, 19035), REND-030, REND-065, CON-07, CON-28
 Detail:
-- the terrain shader takes `in.height - g.extra.x` (the sea's level) for the shading and the detail of both lighting paths; the water pass's per-node record and the lake mask function are declared in the water module only
+- the terrain shader takes `in.height - g.extra.x` (the sea's level) for the shading and the detail of both lighting paths; the water pass's per-node record, the lake mask function and the draw predicate (`water_drawn`) are declared once in the terrain shader's head; the tint reads none of them (the lit tail and the atmosphere path name none), the surface material's lake term reads the record under the predicate
 - the tint of ground under a lake's level that the water pass covers shallowly, or not at all, is the sea-level tint (green land stays green where the lake is shallower than the water's transparency); a tint against the lake's own level, continuous at a mask edge, is a separate decision of the owner
 - history: #1818 tinted a lake node's ground against the lake's own level where its mask was wet and gave ground under the sea's level the sea-level height where the mask was dry or the node had no record; that cut the tint along the cells of the mask and the nodes of the plan
 
 #### Scenario: Ground between the stripes
-- **WHEN** a lake's mask is wet on diagonal stripes over ground under the level
+- **WHEN** a lake's mask is wet on diagonal stripes over ground under the level, with the surface material off
 - **THEN** every pixel the water pass draws no water on is the pixel of the same frame without the water plan: no cut along the stripes
 
 ### Requirement: REND-071 The frustum cut keeps the water of a lake above a bed the view does not see
@@ -1412,7 +1412,7 @@ Detail:
 - the bound's table: every ramp at least 2^-6 of its larger corner's magnitude wide (`b - a >= max(|a|, |b|) / 64`; a response's f32 error is then under about 1.5e-5; the Earth preset's narrowest is 0.067); a narrower ramp's error grows as the f32 step at its corners over its width, and a step (`a == b`) at a corner that is not an f32 number moves by one f32 step (presentation; the world table is not refused for it);
 - the table on the GPU: a uniform of its own (group 0, binding 10) with room for 32 entries (substrates, overlays), 128 responses, 64 materials' appearance, 16 surface-type rules and the frame's 256 sea levels; a table beyond that is a plan error naming the count, never drawn wrong;
 - the sea's levels: the frame's distinct sea levels take the uniform's slots, a slot per sea node in its word; a sea node past the slots draws no sea and is counted in the plan's part (`levels_dropped`, the text line `smatd`) and in the stills' and the bench's log;
-- the surface-type rule of a node: chosen on the CPU, the rule of the region that holds the node's origin direction (WDEF-012's application order), carried in lane w of the node's tile reference (bits 0 to 7 the rule, 8 to 15 the sea's level slot, bit 31 the sea mark); it acts as a bias on a driver and a scale on a suitability (ADR 0138 point 9), never as an override; near a region's edge the weights are presentation;
+- the surface-type rule of a node: chosen on the CPU, the rule of the region that holds the node's origin direction (WDEF-012's application order), carried in lane w of the node's tile reference (the word's map: REND-092); it acts as a bias on a driver and a scale on a suitability (ADR 0138 point 9), never as an override; near a region's edge the weights are presentation;
 - the node record grows by one `vec4` (the anchor's fractions and `rho`; the cells in the fourth lanes of `phase[6..8]`): 224 bytes (REND-027);
 - turned on, the lit ground's albedo and roughness are the weights' mean of the materials' appearance (LOOK-015) in place of the climate albedo and the ground detail's tone; without the material texture pack the detail's octaves and normal are unchanged; with the pack bound, REND-091 replaces the detail (its octaves, normal and tone) and this multiplier;
 - two views, appended to the shade views after REND-075's (indices 14 and 15): `surface-material` (the dominant material's appearance colour; the lower id on a tie) and `surface-weights` (the three largest weights as red, green and blue in the order of their size), drawn with the function whether or not the lit plan turns it on; the plan carries the part when the look turns the function on or the view is one of the two, else none;
@@ -1427,26 +1427,212 @@ Detail:
 - **WHEN** compute entries run the shader's hash, octave, break-up and weights over the inputs the CPU function is given
 - **THEN** the hash words and the octave cells are the CPU's bit for bit, the break-up is within 2e-6 and every weight within 1e-4
 
+### Requirement: REND-081 The ground's rock and grass pattern keeps its proportions
+The largest stretch of any projection the ground's rock and grass method uses with a weight over 0.05 (`1 / |n . e|` for a planar map; the ratio of the singular values of the map's Jacobian on the tangent plane in general) SHALL be at most the bar at every place on the planet: (a) at most 1.25 on slopes of 0 to 30 degrees; (b) on slopes of 0 to 90 degrees, at most 1.75 for the worst active plane and at most 1.50 for the weight-averaged mean.
+
+Verify: A, B
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: REND-081 split into (a) and (b)); SPIKE-159 (the metric and its control); SPIKE-160 (M2's projection); the lead's IDs (2026-12-09)
+Detail:
+- the metric: the white-box plane stretch, p99 over 72 azimuths (TEST-227); a black-box structure tensor of the summed pattern does not see a blend's stretch (SPIKE-159's revision) and is a second column only;
+- tiers: A the method's twin (TEST-227), B the WGSL map against the twin;
+- results:
+
+  | Method | (a) 0-30 deg | (b) worst / mean | Source |
+  |---|---|---|---|
+  | before the ground textures | 1.04 to 1.92; 1.73 flat at a cube diagonal | 1.92 | SPIKE-159 |
+  | M2 (the product's) | 1.00 to 1.155 | 1.574 / 1.448 | SPIKE-160; S-GroundTex-4 E3 no worse |
+
+#### Scenario: A cube diagonal
+- **WHEN** the pattern is measured on flat ground at a cube diagonal, where three face planes meet
+- **THEN** the largest active stretch is at most 1.25
+
+### Requirement: REND-082 The ground's pattern does not repeat
+No secondary autocorrelation peak of the ground pattern's luminance on flat ground SHALL exceed 0.15, at near range (64 m, 12.5 cm pitch) and at aerial range (2 km, 4 m pitch).
+
+Verify: A, C
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); SPIKE-159; SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- the metric: the highest autocorrelation outside the central lobe (FFT); the controls, a set tiled at 4 m and at 32 m, read 0.87 to 0.997;
+- tiers: A the twin, C the bench's top-down pose (REND-073), the same statistic on the picture;
+- results:
+
+  | Method | Near | Aerial | Source |
+  |---|---|---|---|
+  | before the ground textures | 0.060 to 0.104 | 0.045 | SPIKE-159 |
+  | M2 (the product's) | 0.009 to 0.020 | 0.008 to 0.009 | SPIKE-160 |
+  | M2 after the cost ladder | 0.009 to 0.018 | - | S-GroundTex-4 E3 |
+  | M1 (dropped) | 0.22 to 0.47 | 0.33 to 0.62 | SPIKE-160 |
+
+#### Scenario: A tiled control
+- **WHEN** the metric runs on a set tiled at 4 m
+- **THEN** it reads over 0.15, so the metric separates (TEST-227)
+
+### Requirement: REND-083 The rock/grass edge is a narrow, ragged band
+Where the rock weight crosses 0.5 with the slope, the boundary SHALL (a) lie within a slope band of 3 to 8 degrees from 10 % to 90 % rock, (b) wander laterally by at least 2 m at correlation lengths of 4 to 40 m, and (c) change luminance within at most 1 m.
+
+Verify: A, C
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: (b) with islands of 1 to 2 m reported, (c) measured in O5); SPIKE-159; SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- tiers: A the material function's point query, C the bench's cone pose (REND-073);
+- islands under 1 m and under 2 m across are counted and reported with (b), not gated (D2);
+- (c) is measured in ground-textures O5 (S-GroundTex-5 E4's ramp, parked 2026-12-11);
+- results:
+
+  | Part | Before the ground textures | M2 | Note |
+  |---|---|---|---|
+  | (a) | 12.6 deg at patch 0, 5.9 deg at 0.5 | 12.6 deg | the material table's band, not the method's |
+  | (b) | 0 m at patch 0 (a straight contour) | 14.3 m excursion, 11.8 m correlation; islands: 0 under 1 m, 2 of 4 under 2 m | the shared break-up (GEN-222) |
+  | (c) | 75 m | not measured | O5 |
+
+#### Scenario: The slope band
+- **WHEN** the rock weight is read along a slope ramp
+- **THEN** its rise from 10 % to 90 % spans 3 to 8 degrees
+
+### Requirement: REND-084 A crest shows no frame flip
+Across a crest of flanks of 30 to 80 degrees, the lit pattern's boundary pairs at a 2 mm pitch SHALL stay within the flanks' own statistic: the crest zone's maximum at most 1.2 times the flanks' maximum and its share at most the flanks' share plus 1 point; the contrast at the crest SHALL be at least 0.85 of the flanks'.
+
+Verify: A, C
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); SPIKE-159 (the 2 mm pitch after the control); SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- tiers: A the twin, C the bench's ridge pose;
+- the control: a hard frame switch reads a maximum of 47 to 103 where the dominant plane changes;
+- results:
+
+  | Method | Maximum over 1.2 x the flanks | Contrast under 0.85 | Source |
+  |---|---|---|---|
+  | before the ground textures | none | none | SPIKE-159 |
+  | M2 | 7 of 36 cases | 4 of 36 | SPIKE-160 |
+  | M2 after the cost ladder | 5 of 24 (3 before) | - | S-GroundTex-4 E3; the lead accepted it 2026-12-10 |
+
+#### Scenario: A 45-degree crest
+- **WHEN** the pattern is lit across a crest of 45-degree flanks
+- **THEN** the zone's maximum is at most 1.2 times the flanks' and its contrast at least 0.85 of theirs
+
+### Requirement: REND-085 A bedded rock keeps its layers level
+A material declared bedded SHALL keep its layers level on faces of 45 to 90 degrees at every azimuth: a coherence of at least 0.4 and an angle of the dominant gradient to the dip of at most 5 degrees at p95.
+
+Verify: A
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); SPIKE-159; SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- tier A, the twin, 12 azimuths; a material not declared bedded is exempt;
+- the control: a bedded synthetic set reads a coherence of 0.48 to 0.82 and an angle p95 of 0.7 to 5.1 degrees;
+- results:
+
+  | Set | Coherence | Angle | Verdict |
+  |---|---|---|---|
+  | Rock030 (the library's rock) | 0.07 to 0.49 | random | not bedded: the bar is not testable on the library |
+
+#### Scenario: A bedded set on a cliff
+- **WHEN** a material declared bedded is drawn on a 70-degree face at 12 azimuths
+- **THEN** its coherence is at least 0.4 and its angle p95 at most 5 degrees
+
+### Requirement: REND-086 The ground's pattern is continuous across faces and levels
+The ground pattern at a world point SHALL be the same from the tiles of the two faces at a cube edge and from the tiles of neighbouring levels: the twin within 1e-9 of its range, the WGSL within its compute-entry bound (REND-076).
+
+Verify: A, B
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); SPIKE-159; SPIKE-160 (E5-O5); the lead's IDs (2026-12-09)
+Detail:
+- the metric: `|P_A - P_B|` from the tiles of two faces and of two levels (13/14, 16/17); the f32 part is TEST-217's;
+- results:
+
+  | Method | Twin | Pairs over 2/255 at a cube edge | Inside | Source |
+  |---|---|---|---|---|
+  | before the ground textures | 0 | - | - | SPIKE-159 |
+  | M2, after the edge cross-fade | - | 1.2 to 3.0 % | 0.8 to 2.5 % | SPIKE-160; E5-O5 passes on WARP and RTX |
+
+#### Scenario: A cube edge
+- **WHEN** a world point on a cube edge is read from the tiles of both faces
+- **THEN** the twin's two values agree within 1e-9 of its range
+
+### Requirement: REND-087 The ground's mean luminance does not drift with distance
+The mean lit luminance of a ground patch per material SHALL drift by at most 2 % as the footprint grows from 2 mm to 100 m, at a 1 km patch (40 cells of the 24 m octave).
+
+Verify: A, C
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); the lead 2026-12-09 (the 1 km patch); owner 2026-12-11 (AO out of g: REND-090); SPIKE-159; SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- tiers: A the twin (slope 30 degrees, 30,000 points, noise about 0.3 %), C the bench's altitude series;
+- results:
+
+  | Set | Before the ground textures | M2 (SPIKE-160) | M2, normal maps' mean tilt removed (S-GroundTex-4 E3) | The decoded pack (REND-090) |
+  |---|---|---|---|---|
+  | rock | -6.6 % (the cracks) | +2.01 % | +1.94 % | passes every set (AO out of g) |
+  | grass, scree, soil | +0.7 to +1.4 % | within 1 % | - | passes |
+
+#### Scenario: Rock at 1 km
+- **WHEN** the rock's mean lit luminance is measured from a 2 mm to a 100 m footprint over the 1 km patch
+- **THEN** it drifts by at most 2 %
+
+### Requirement: REND-088 The ground's rock and grass sampling has a sample and time budget
+The rock and grass sampling SHALL take (a) at most 24 texture samples on its worst path and (b) at most 1.0 ms of the method's share, within REND-044's ground shading, at every pose of the ground baseline (REND-077).
+
+Verify: A, C
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); owner with Carbon 2026-12-10 (D1 of S-GroundTex-4: M2 promoted with (b) not met); SPIKE-159; SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- tiers: A a WGSL count test for (a); C `cargo xtask perf stream ground-baseline` in a perf window for (b);
+- results:
+
+  | Part | M2 | Source |
+  |---|---|---|
+  | (a) | 24 on the worst path; 48 in the cube-edge band (about 1e-6 of the surface) | SPIKE-160 |
+  | (b) | 2.52 to 5.98 ms over the function-off frame at the 13 baseline poses (RTX, 1440p) | S-GroundTex-4 E3, 2026-12-10 |
+- D1 (owner, 2026-12-10) promoted M2 with (b) not met; the ground shading's whole cost is bounded by REND-044 (2.5 ms).
+
+#### Scenario: The worst path
+- **WHEN** the WGSL of the method is counted on its worst path outside the cube-edge band
+- **THEN** it takes at most 24 texture samples
+
 ### Requirement: REND-092 The surface material's liquid depth is the fragment's own
-The surface material function (REND-080) SHALL read a fragment's liquid depth as `max(sea, fill)`: `sea` is `max(W_sea - h, 0)` on a sea node (a water node of the plan whose body is not a lake, `WaterNode.lake` false), W_sea that node's level and h the fragment's height, else 0; `fill` is the fragment's fill depth (`tile_channels`, REND-079; 0 where the tile has no bake). A lake node SHALL carry no level in its material word. The CPU function `liquid_depth` is the authority; the shader SHALL compute it bit-exact. Known limit: a dry basin below the sea inside a sea node is drawn wet; the fix is a per-texel ocean mask (ADR 0051 point 6, the tile-local mask).
+The surface material function (REND-080) SHALL read a fragment's liquid depth as `max(sea, fill, lake)` (terms in the Detail): the sea's depth on a sea node, the fragment's fill depth, and the lake's depth on a node with the lake mark where the water pass draws its water. A lake node SHALL carry no level in its material word; the renderer SHALL set its lake mark only in a frame that writes its water record. The CPU functions `liquid_depth` and `lake_liquid` are the authority; the shader SHALL compute them bit-exact, the lake term from the cover it samples. Known limit: a dry basin below the sea inside a sea node is drawn wet (ADR 0051 point 6).
 
 Verify: A, B, C
 Status: active
-Source: Lead 2026-12-11 (S-GroundTex-5 E2, order #242; the sea term gated by the node's sea mark), owner's F9 frame 27989 (2026-12-10), REND-080, REND-079, REND-065, ADR 0051 point 6
+Source: Lead 2026-12-11 (S-GroundTex-5 E2, order #242; the sea term gated by the node's sea mark; S3, the lake's level under its mask, frame 65416; the word's free bits for E5), owner's F9 frame 27989 (2026-12-10), REND-080, REND-079, REND-065, ADR 0051 point 6
 Detail:
+- `sea` = `max(W_sea - h, 0)` on a sea node (a water node of the plan whose body is not a lake, `WaterNode.lake` false), W_sea that node's level, h the fragment's height; else 0;
+- `fill` = the fragment's fill depth (`tile_channels`, REND-079; 0 where the tile has no bake);
+- `lake` = `W_lake - h` on a node whose material word carries the lake mark, where REND-065's predicate holds (below the level, the lake mask wet), W_lake the level of its water pass record; else 0;
+- the known limit's fix: a per-texel ocean mask (ADR 0051 point 6, the tile-local mask);
 - why: REND-080 read `max(W - h, 0)` over every node the water plan marks as wet, W that node's level, so a lake node took shore or seabed materials over all its ground below the lake's level and its neighbour did not: node-shaped blocks along the hills region's coast (F9 27989);
 - the sea term stays per node because the fragment has no ocean signal: ungated it would draw every dry depression under the sea as seabed (the owner's canon, 2026-12-06, frame 11912; GEN-210 lifts only cells whose base is above the sea);
-- across a node edge the liquid depth of one ground point is then a function of the point's `h` and `fill` alone, except between a sea node and one that is not where `h < W_sea` (the known limit);
-- the node word: bit 31 the sea mark, bits 8 to 15 the slot of the sea's level in the table's uniform (REND-080's slots), bits 0 to 7 the rule word;
-- GEN-221's CPU liquid (the body's connected sea by its ocean mask, and lakes where the source holds them) stays the authority; REND-092's presentation stands the fill depth in for a lake's liquid and the sea node's mark in for the ocean mask;
+- across a node edge the liquid depth of one ground point is then a function of the point's `h` and `fill` alone, except between a sea node and one that is not where `h < W_sea` (the known limit), and at a lake node's edge where the water pass draws its water there (the water's own edge);
+- the node material word (lane w of the node's tile reference):
+
+  | Bits | Field | Written by |
+  |---|---|---|
+  | 0 to 7 | the rule word (REND-080) | the material plan |
+  | 8 to 15 | a sea node's level slot in the table's uniform (REND-080's slots) | the material plan |
+  | 16 to 29 | free (E5 plans a per-tile one-material flag and a material index here) | none |
+  | 30 | the lake mark | the renderer, on every lake node in a frame that writes the water records |
+  | 31 | the sea mark | the material plan |
+- why the lake term (S3): the baked fill (GEN-120's pit depth) does not hold the lake stage's lakes, so under the piedmont lake of frame 65416 the fill alone drew grass under the water;
+- the lake term reads the node's water pass record: its level and its mask word (group 0 binding 2);
+- it gates by the water pass's own draw predicate, one WGSL function: `water_wet`, `W - h > 0` and the cover wet from 0.5;
+- the cover is the lake mask's read, 1 on a lake node whose mask has no atlas slot (the water pass draws such a node wherever it is below its level);
+- the rim: the term changes pixels the water pass leaves dry, and leaves dry ground under drawn water, only in a one-pixel band at the drawn water's edge;
+- the rim's cause: one predicate at two sample points, where the view ray meets the water's surface (the water pass) and where it meets the ground (the lake term), apart by the parallax over `W - h` and the surface's displacement; at a shoreline `W - h` is near 0 and so is the rim (the lead, 2026-12-11: bounded, no exact form now);
+- the renderer marks every lake node in a frame with a water pass; a lake node without the mark (no water pass in the frame) reads the fill alone;
+- GEN-221's CPU liquid (the body's connected sea by its ocean mask, and lakes where the source holds them) stays the authority; REND-092's presentation stands the lake's mask in for a lake's extent and the sea node's mark in for the ocean mask;
 - the fill is read per node (its channel block or its atlas level, REND-079), so across an edge of two levels the two reads of one ground point can differ by their bilinear difference: a step there predates REND-092 (the `fill_depth_m` driver reads the same);
 - the water plan's text form writes ` lake` on a lake node's `wnode` line; a line without it reads as a lake when it names a mask (plans written before REND-092);
-- cost, RTX, `material-bench --perf`, 12 poses at 2560 x 1440, the function on (2026-12-11): after minus before -0.046 ms on the mean (bar 0.05 ms), -0.195 to +0.144 ms a pose, within the before runs' own spread of -0.189 to +0.247 ms;
-- the F9 pose (2026-12-11): main's 91 nodes with a level were all lake nodes; with REND-092 none carries one; the dominant-material view changes 6.6 % of its pixels.
+- cost before the lake term (E2), RTX, `material-bench --perf`, 12 poses at 2560 x 1440, the function on (2026-12-11): after minus before -0.046 ms on the mean (bar 0.05 ms), -0.195 to +0.144 ms a pose, within the before runs' own spread of -0.189 to +0.247 ms;
+- cost of the lake term (S3), RTX, `ground-baseline --perf` at frame 65416's pose (a lake in view), 2560 x 1369, the function on, three rounds of main (fb1816ffd) and S3 interleaved (2026-12-11): the terrain pass +0.007 ms on the mean (bar 0.05 ms; rounds -0.014, +0.048, -0.013 ms), the material map +0.030 ms;
+- the F9 pose (2026-12-11): main's 91 nodes with a level were all lake nodes; with REND-092 no lake node carries a level; the dominant-material view changes 6.6 % of its pixels.
 
 #### Scenario: A lake edge across nodes
-- **WHEN** a lake's shore runs across the edge of two nodes, one of them a lake node of the water plan
+- **WHEN** a lake's shore runs across the edge of two nodes, one of them a lake node of the water plan whose mask is dry at the edge
 - **THEN** each ground point of the edge has the same liquid depth from either node, the fill depth there
+
+#### Scenario: A lake node under its mask
+- **WHEN** a marked lake node's mask is wet at a fragment below the lake's level
+- **THEN** its liquid depth is at least `W_lake - h` (the seabed under the water), and where the water pass draws no water it is the same as without the lake term, but for the rim
 
 #### Scenario: A dry basin below the sea
 - **WHEN** a node that is not sea holds ground below the sea level and no fill

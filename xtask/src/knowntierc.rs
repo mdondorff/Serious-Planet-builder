@@ -378,7 +378,7 @@ pub fn gpu_step(root: &Path, declared: Option<&Path>) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const STATUS: &str = "## Tracked\n- **Local `test gpu` worse since the display changes** (2026-11-09): ...\n";
+    const STATUS: &str = "## Tracked\n- **Local `test gpu` worse since the display changes** (2026-11-09): ...\n- **Local tier C: lit-stream flicker settle under parallel load** (lead, 2026-12-11): ...\n";
 
     fn list() -> Vec<Known> {
         parse_list(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("known-tier-c.txt")).unwrap()).unwrap()
@@ -408,9 +408,12 @@ mod tests {
     #[test]
     fn the_tracked_list_parses_and_every_line_names_its_tracked_entry() {
         let l = list();
-        assert_eq!(l.len(), 5);
+        assert_eq!(l.len(), 6);
         assert_eq!(l[4].outcome, Outcome::Timeout, "the upload-flag loop (S7)");
-        assert!(l.iter().all(|k| k.tracked == "Local `test gpu` worse since the display changes"));
+        assert!(l[..5].iter().all(|k| k.tracked == "Local `test gpu` worse since the display changes"));
+        // The streamed lit stills' settle wall-clock under parallel tier C (the lead, 2026-12-11).
+        assert_eq!(l[5].tracked, "Local tier C: lit-stream flicker settle under parallel load");
+        assert_eq!(l[5].outcome, Outcome::PanicAt("gpu_lit_stream_flicker.rs:42".into()));
         assert_eq!(l[0].outcome, Outcome::Abort("0xc0000005".into()));
         assert_eq!(l[2].outcome, Outcome::PanicAt("gpu_preflight.rs:24".into()));
         assert!(parse_list("a | maybe | b").unwrap_err().contains("outcome `maybe`"));
@@ -477,6 +480,23 @@ mod tests {
         assert!(judge(&log(ABORT), &l, without, 0).is_err(), "no Tracked entry: no class");
         assert_eq!(untracked(&l, without).len(), l.len());
         assert!(untracked(&l, STATUS).is_empty());
+    }
+
+    // spec: BUILD-056
+    #[test]
+    fn the_lit_stream_settle_under_load_is_a_known_class_only_at_its_line() {
+        // The failure of 2026-12-11 (test-gpu-20261211-221840.log): the streamed lit stills stopped by their 300 s settle wall-clock.
+        let settle = "        FAIL [ 354.899s] (211/259) planet::gpu_all gpu_lit_stream_flicker::the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back\n    thread 'gpu_lit_stream_flicker::the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back' (14100) panicked at crates\\app\\tests\\gpu_lit_stream_flicker.rs:42:87:";
+        let l = list();
+        let s = judge(&log(settle), &l, STATUS, 0).expect("the settle panic is a known class");
+        assert!(
+            s.iter()
+                .any(|x| x.contains("gpu_lit_stream_flicker::") && x.contains("panic at crates/app/tests/gpu_lit_stream_flicker.rs:42")),
+            "{s:?}"
+        );
+        // The test failing at another line (its own pixel assertions): no class.
+        let elsewhere = settle.replace("gpu_lit_stream_flicker.rs:42:87", "gpu_lit_stream_flicker.rs:60:5");
+        assert!(judge(&log(&elsewhere), &l, STATUS, 0).is_err());
     }
 
     // spec: BUILD-056

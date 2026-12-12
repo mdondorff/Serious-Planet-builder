@@ -36,8 +36,13 @@ pub const SLOT_AUX_VEC4: usize = TRAP_VEC4 + GPU_RESPONSES;
 /// The first vec4 of the per-set `(mean luminance, mean roughness, period in 1/32 m, flags: bit 0 bedded)` (REND-091), after the slots'.
 pub const SET_AUX_VEC4: usize = SLOT_AUX_VEC4 + GPU_MATERIALS;
 /// Bit 31 of a node's material word: the sea mark, a node the water plan draws as the sea (its liquid depth reads `max(W - h, 0)`, W the level in the slot
-/// of bits 8 to 15, REND-080 and REND-092; a lake node carries no level, its liquid is the fragment's fill depth); bits 0 to 7 the rule word.
+/// of bits 8 to 15, REND-080 and REND-092; a lake node carries no level); bits 0 to 7 the rule word. The word's map is REND-092's.
 pub const NODE_SEA_BIT: u32 = 1 << 31;
+/// Bit 30 of a node's material word: the lake mark (REND-092), set by the renderer on a lake node whose water record it wrote in the frame, with or
+/// without a mask slot ([`with_lake_mark`]); the fragment reads the lake's level and mask from that record. Bits 16 to 29 are free.
+pub const NODE_LAKE_BIT: u32 = 1 << 30;
+/// The mask value from which a lake's mask is wet: the water pass draws the lake there (REND-065), and the material reads the lake's depth there (REND-092).
+pub const LAKE_MASK_WET: f32 = 0.5;
 /// The bits of the rule word and the shift of the level slot in a node's material word.
 pub const NODE_RULE_MASK: u32 = 0xff;
 pub const NODE_LEVEL_SHIFT: u32 = 8;
@@ -451,6 +456,26 @@ pub fn sea_levels(water: Option<&crate::water::WaterPlan>, nodes: usize) -> Vec<
     levels
 }
 
+/// A lake node's word with the lake mark (the renderer's, REND-092); `marked` false leaves the word as it is.
+pub fn with_lake_mark(word: u32, marked: bool) -> u32 {
+    if marked {
+        word | NODE_LAKE_BIT
+    } else {
+        word
+    }
+}
+
+/// The lake's liquid depth at a fragment (REND-092): `W_lake - h` where the water pass draws the lake (`W_lake - h > 0` and `mask`, the lake's cover at the
+/// fragment, wet: its mask's bilinear read, 1 for a node without a mask), else 0. The shader's `material_lake_depth` bit for bit.
+pub fn lake_liquid(lake_level: f32, mask: f32, height: f32) -> f32 {
+    let d = lake_level - height;
+    if mask >= LAKE_MASK_WET && d > 0.0 {
+        d
+    } else {
+        0.0
+    }
+}
+
 /// A fragment's liquid depth (REND-092), the authority the shader matches bit for bit: `max(sea, fill)` with `sea` = `max(W_sea - h, 0)` on a sea node
 /// (`sea_level` its level, `None` on any other node) and `fill` the fragment's fill depth (0 where the tile has no bake). f32, as the shader computes it.
 pub fn liquid_depth(sea_level: Option<f32>, height: f32, fill: f32) -> f32 {
@@ -472,4 +497,14 @@ pub fn node_liquid(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f
         f32::from_le_bytes(part.table[at..at + 4].try_into().expect("four bytes"))
     });
     liquid_depth(sea, height, fill)
+}
+
+/// [`node_liquid`] with the lake term (REND-092): `max(max(sea, fill), lake)` where the node's word carries the lake mark and `lake` = (its record's level,
+/// its cover at the fragment); the fill alone on a lake node without the mark.
+pub fn node_liquid_lake(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f32, lake: (f32, f32)) -> f32 {
+    let base = node_liquid(part, node, height, fill);
+    if part.node_words[node] & NODE_LAKE_BIT == 0 {
+        return base;
+    }
+    base.max(lake_liquid(lake.0, lake.1, height))
 }

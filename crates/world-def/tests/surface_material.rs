@@ -40,8 +40,8 @@ fn the_driver_vector_has_the_eleven_channels_of_the_spec_in_order() {
 
 // spec: WDEF-021
 #[test]
-fn the_earth_preset_is_the_table_of_the_spec_entry_by_entry() {
-    let t = SurfaceMaterialTable::earth();
+fn the_version_3_earth_preset_is_the_former_table_of_the_spec_entry_by_entry() {
+    let t = SurfaceMaterialTable::earth_v3();
     let names: Vec<(u16, &str)> = t.materials.iter().map(|(i, n)| (*i, n.as_str())).collect();
     assert_eq!(
         names,
@@ -103,6 +103,52 @@ fn the_earth_preset_is_the_table_of_the_spec_entry_by_entry() {
     ]);
     assert_eq!(t.rules, want_rules);
     assert_eq!(t.refusal(), None);
+}
+
+// spec: WDEF-021
+#[test]
+fn the_earth_preset_is_version_3_with_today_s_ramps_forest_and_snow_by_the_slope() {
+    let (t, v3) = (SurfaceMaterialTable::earth(), SurfaceMaterialTable::earth_v3());
+    let resp = |c: &str, at: [f64; 4], k: f64| Response { channel: ch(c), at, breakup: k };
+    let mut materials = v3.materials.clone();
+    materials.push((10, "forest".to_string()));
+    assert_eq!(t.materials, materials, "forest is id 10, after version 3's nine");
+    assert_eq!((t.fallback, &t.rules), (v3.fallback, &v3.rules), "the fallback and the surface-type rules are version 3's");
+    let entry = |list: &[Entry], m: u16| list.iter().find(|e| e.material == m).cloned().expect("an entry");
+    // grass: version 3's responses with the precipitation on today's ramp, falling where forest rises
+    let mut grass = entry(&v3.substrates, 4);
+    grass.responses[1] = resp("precipitation_mm", [250.0, 900.0, 1000.0, 2200.0], 150.0);
+    // sand: falls over today's ramp
+    let mut sand = entry(&v3.substrates, 5);
+    sand.responses[1] = resp("precipitation_mm", [NI, NI, 250.0, 900.0], 100.0);
+    let forest = Entry {
+        material: 10,
+        responses: vec![
+            resp("slope_cos", [0.80, 0.88, PI, PI], 0.04),
+            resp("precipitation_mm", [1000.0, 2200.0, PI, PI], 150.0),
+            resp("temperature_c", [-4.0, 2.0, PI, PI], 2.0),
+            resp("liquid_depth_m", [NI, NI, 0.0, 0.25], 0.0),
+        ],
+    };
+    let want: Vec<Entry> = v3
+        .substrates
+        .iter()
+        .map(|e| match e.material {
+            4 => grass.clone(),
+            5 => sand.clone(),
+            _ => e.clone(),
+        })
+        .chain([forest])
+        .collect();
+    assert_eq!(t.substrates, want, "the substrates in version 3's order, forest last");
+    // snow: on today's climate albedo's line (`snow_c_none` -1 C, `snow_c_full` -8 C; the owner, 2026-12-12) with version 3's break-up amplitude, and it
+    // sticks by the slope as the climate albedo's does (`snow_cos_none` 0.55, `snow_cos_full` 0.80)
+    let mut snow = entry(&v3.overlays, 9);
+    snow.responses[0] = resp("temperature_c", [NI, NI, -8.0, -1.0], 2.0);
+    snow.responses.push(resp("slope_cos", [0.55, 0.80, PI, PI], 0.0));
+    assert_eq!(t.overlays, vec![entry(&v3.overlays, 8), snow]);
+    assert_eq!(t.refusal(), None);
+    assert_ne!(t.words(), v3.words(), "the two presets hash apart");
 }
 
 // spec: WDEF-021
@@ -262,21 +308,60 @@ fn every_fault_of_the_spec_is_refused_naming_the_body_the_entry_and_the_fault() 
 
 // spec: WDEF-002, WDEF-021
 #[test]
-fn the_version_2_fixture_migrates_to_version_3_with_the_preset_and_the_same_hashes() {
+fn the_version_2_and_3_fixtures_migrate_to_version_4_with_the_version_3_preset_written_and_the_same_hashes() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let v2 = std::fs::read_to_string(dir.join("v2_single_planet.toml")).unwrap();
     let v3 = std::fs::read_to_string(dir.join("v3_single_planet.toml")).unwrap();
+    let v4 = std::fs::read_to_string(dir.join("v4_single_planet.toml")).unwrap();
     let (a, b) = (parse_definition(&v2).unwrap(), parse_definition(&v3).unwrap());
     assert_eq!(a, b);
-    assert_eq!(*a.surface_material(BodyId::PLANET), SurfaceMaterialTable::earth(), "every body the file has holds the preset");
-    assert_eq!(a.surface_material_words(BodyId::PLANET), WorldDefinition::single_planet(R, 42).surface_material_words(BodyId::PLANET));
+    // The step from 3 writes the former preset into the body that had none: the file means what it meant.
+    assert_eq!(a.explicit_surface_material(BodyId::PLANET), Some(&SurfaceMaterialTable::earth_v3()), "the version-3 preset is written in");
+    let mut kept = WorldDefinition::single_planet(R, 42);
+    kept.set_surface_material(BodyId::PLANET, SurfaceMaterialTable::earth_v3()).unwrap();
+    assert_eq!(
+        a.surface_material_words(BodyId::PLANET),
+        kept.surface_material_words(BodyId::PLANET),
+        "the material hash is version 3's preset's"
+    );
     let built = WorldDefinition::single_planet(R, 42);
-    assert_eq!((a.hash(), a.base_hash()), (built.hash(), built.base_hash()));
+    assert_ne!(
+        a.surface_material_words(BodyId::PLANET),
+        built.surface_material_words(BodyId::PLANET),
+        "a built world has the version-4 preset"
+    );
+    assert_eq!((a.hash(), a.base_hash()), (built.hash(), built.base_hash()), "the table is beside the nodes");
     assert!(a.nodes().eq(built.nodes()), "the class inputs read the nodes, which are the version-2 nodes");
-    assert!(to_toml(&a).unwrap().starts_with("schema_version = 3\n"), "written back, the file is version 3");
-    // A build that reads only version 2 refuses a version-3 file, naming the version.
-    let older = planet_world_def::toml_io::parse_with(&v3, 2, &planet_world_def::toml_io::MIGRATIONS[..1]).unwrap_err();
+    let text = to_toml(&a).unwrap();
+    assert!(
+        text.starts_with("schema_version = 4\n") && text.contains("[surface_material.0]"),
+        "written back, the file is version 4 with the table: {text}"
+    );
+    assert_eq!(parse_definition(&text).unwrap(), a, "and reads back the same");
+    // A version-4 file without a table has the version-4 preset.
+    let c = parse_definition(&v4).unwrap();
+    assert_eq!(c, built);
+    assert_eq!(*c.surface_material(BodyId::PLANET), SurfaceMaterialTable::earth());
+    // A build that reads only version 3 refuses a version-4 file, naming the version.
+    let older = planet_world_def::toml_io::parse_with(&v4, 3, &planet_world_def::toml_io::MIGRATIONS[..2]).unwrap_err();
     assert!(older.to_string().contains("newer"), "{older}");
+}
+
+// spec: WDEF-002, WDEF-021
+#[test]
+fn the_step_from_3_writes_the_former_preset_into_every_body_without_a_table_and_keeps_an_explicit_one() {
+    // Body 0 left out of the file, body 1 listed, body 2 with a table of its own (version 3's preset without its surface-type rules).
+    let mut own = SurfaceMaterialTable::earth_v3();
+    own.rules.clear();
+    let text = format!(
+        "schema_version = 3\n[world]\nseed = 7\n[body.1]\nradius_m = 1737400.0\n[body.2]\nradius_m = 3389500.0\n{}",
+        own.to_text("2")
+    );
+    let d = parse_definition(&text).unwrap();
+    for b in [0u32, 1] {
+        assert_eq!(d.explicit_surface_material(BodyId(b)), Some(&SurfaceMaterialTable::earth_v3()), "body {b} gets version 3's preset");
+    }
+    assert_eq!(d.explicit_surface_material(BodyId(2)), Some(&own), "an explicit table is kept as it was");
 }
 
 fn unit(lat_deg: f64, lon_deg: f64) -> Vec3 {

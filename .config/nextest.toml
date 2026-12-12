@@ -28,6 +28,17 @@ slow-timeout = { period = "90s", terminate-after = 5 }
 filter = 'binary(gpu_all) and test(the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens)'
 slow-timeout = { period = "90s", terminate-after = 5 }
 
+# Declared limit (the lead, 2026-12-12, BUILD-003; S-GroundTex-6 S3). `gpu_water_coverage::the_water_class_covers_every_ocean_connected_sea_pixel_of_a_real_world_out_to_the_horizon`
+# draws the class view of a real world out to the horizon. On the Windows CI runner (WARP, partition `C 2/4`) it took 92 s to 302 s in a day:
+# main 4c3b2bbae 145.2 s, #2020 a15baf584 143.6 s and 41046dfdc 92.2 s, #2021 d3a27efcc 264.3 s; and it was cut off at the 300 s limit of the `gpu_`
+# tier four times (#2019, #2020 twice, #2021 fb43ad5aa at 302.6 s; S5's ed784d78a at 300.3 s), passing on re-run: runner load, not a hang (its plans
+# draw no material part, so no change of that day reaches it). It runs one at a time (it joins `warp-heavy` below, on Windows) with 450 s
+# (5 x 90 s), the slowest seen plus 50 %: it still catches a hang. The first matching override sets each value, so this limit comes before the
+# `gpu_` one. No test is skipped, retried or changed.
+[[profile.default.overrides]]
+filter = 'binary(gpu_all) and test(the_water_class_covers_every_ocean_connected_sea_pixel_of_a_real_world_out_to_the_horizon)'
+slow-timeout = { period = "90s", terminate-after = 5 }
+
 # Declared limit (approved by the planner, 2026-10-29, BUILD-003). `gpu_water::a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it`
 # flies a coastal descent on the lit path and is the last test of the Windows CI partition `C 1/2`, running alone. Its durations on the Windows CI
 # runner: 95.7 s (#887), 180.0 s (#888), then more than 300 s in three runs of #889 (300.2 s, 300.1 s, 300.1 s, the limit of the `gpu_` tier), while the
@@ -281,6 +292,7 @@ binary(gpu_all) and (
     or test(the_indirect_path_draws_the_image_of_the_per_draw_loop)
     or test(the_overlay_inspection_images_are_written_for_a_look)
     or test(ten_scripted_views_on_steep_terrain_have_no_holes)
+    or test(the_water_class_covers_every_ocean_connected_sea_pixel_of_a_real_world_out_to_the_horizon)
 )
 '''
 test-group = "warp-heavy"

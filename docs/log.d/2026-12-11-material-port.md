@@ -1,1 +1,0 @@
-- 2026-12-11 **material-port**: REND-091 ground texture sets in the material pipelines when a ground pack is bound (S-GroundTex-5 E1, #1990): the function's weights summed per set, the top two blended over the third with the second faded, M2 at L11 per set; all ground shading 1.88-2.31 ms at the 10 non-alpine poses on the RTX (REND-044 2.5 ms), off moves no golden; TEST-232.

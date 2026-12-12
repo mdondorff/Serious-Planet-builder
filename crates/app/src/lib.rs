@@ -66,6 +66,7 @@ modes:
     --scene hello-triangle|tiles|terrain   render a scene (default hello-triangle)
     --script N|name          scripted terrain camera 0..9 or its name (default 3 = aerial-20km)
     --ground-pack DIR        the ground texture pack (REND-090) the lit scenes' terrain binds (REND-091); none by default; a folder without a loadable pack is refused before a device opens
+    --shader-dump DIR        write the terrain's composed WGSL modules into DIR with an index.txt, for `cargo xtask shader-stats` (BUILD-093); also for `editor`
     --cells N --tau PX --frames N   terrain perf workload parameters (defaults 32, 6, 300)
     --floor-level N          the render floor (LOD-011, default 3): levels below it are not drawn, its 384 tiles at level 3 are the roots; test-render's terrain, streaming and lit scenes and generate's pre-fill take it, the viewer takes no flag; above --finest-level it is refused (the effective floor is the lower of the two)
     --finest-level N         the LOD cap, the finest geometry level of the single views, --stream, --pipelined, --flight and --perf (default 27 - ceil(log2(cells)): 22 at cells 32, 21 at 64, equal vertex spacing of about 7.5 cm; 26 reproduces the SPIKE-07 reference)
@@ -161,6 +162,8 @@ pub struct Options {
     pub look: Option<PathBuf>,
     /// `--ground-pack DIR`: the ground texture pack the terrain renderer binds (REND-090, REND-091); none without it (owner, 2026-12-11).
     pub ground_pack: Option<PathBuf>,
+    /// `--shader-dump DIR`: write the terrain's composed WGSL modules into DIR (BUILD-093); off without it.
+    pub shader_dump: Option<PathBuf>,
     /// `generate`: write the tiles of `--region` into the tile store in this directory (ADR 0019).
     pub cache_dir: Option<PathBuf>,
     /// `generate --cache-dir`: all tiles of one face at one level, `FACE,LEVEL`.
@@ -415,6 +418,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         world: None,
         look: None,
         ground_pack: None,
+        shader_dump: None,
         cache_dir: None,
         region: None,
         verify_cache: None,
@@ -640,6 +644,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--world" => o.world = Some(PathBuf::from(it.next().ok_or("--world needs a path to a definition file")?)),
             "--look" => o.look = Some(PathBuf::from(it.next().ok_or("--look needs a path to a look file")?)),
             "--ground-pack" => o.ground_pack = Some(PathBuf::from(it.next().ok_or("--ground-pack needs a pack folder")?)),
+            "--shader-dump" => o.shader_dump = Some(PathBuf::from(it.next().ok_or("--shader-dump needs a folder")?)),
             "--cache-dir" => o.cache_dir = Some(PathBuf::from(it.next().ok_or("--cache-dir needs a directory")?)),
             "--verify-cache" => o.verify_cache = Some(PathBuf::from(it.next().ok_or("--verify-cache needs a directory")?)),
             "--compact-cache" => o.compact_cache = Some(PathBuf::from(it.next().ok_or("--compact-cache needs a directory")?)),
@@ -1033,6 +1038,11 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     // The ground pack (REND-091) is loaded, and so checked, before any world is built or device opened: a folder without a loadable pack stops
     // the run naming it.
     ground_pack(&o)?;
+    if matches!(o.mode, Mode::Generate) && o.given.contains("--shader-dump") {
+        return Err("--shader-dump only applies to `editor` and `test-render`: generate compiles no shader".into());
+    }
+    // BUILD-093: the terrain's composed WGSL, written as its modules are made.
+    planet_render::shaderdump::set_shader_dump(o.shader_dump.as_deref())?;
     if matches!(o.mode, Mode::Generate) && o.given.contains("--look") {
         return Err(
             "--look only applies to `editor` and `test-render`: the look is presentation data and never changes a generated tile".into()
