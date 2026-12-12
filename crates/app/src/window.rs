@@ -178,6 +178,18 @@ pub fn editor_starts_on(edit: bool, regions_given: bool, regions_file: Option<&P
     edit || regions_given || regions_file.is_some_and(Path::is_file)
 }
 
+/// The launch options an F9 bundle records (VIEW-071): the regions file with its rivers mode, the look and the folder of the pack bound
+/// (`ground`, given or discovered), as absolute paths; the commit and the site stay in their own fields.
+pub fn launch_record(o: &crate::Options, ground: Option<&Path>) -> planet_frame::BundleWorld {
+    planet_frame::BundleWorld {
+        open_regions: o.regions.as_deref().map(absolute_text),
+        open_rivers: o.regions.as_ref().map(|_| o.rivers),
+        open_look: o.look.as_deref().map(absolute_text),
+        open_ground_pack: ground.map(absolute_text),
+        ..Default::default()
+    }
+}
+
 /// A path as an F9 bundle records it (VIEW-071): absolute, so a replay from another folder finds it.
 fn absolute_text(p: &Path) -> String {
     std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().into_owned()
@@ -2556,6 +2568,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         Some((pack, dir)) => (Some(pack), Some(dir)),
         None => (None, None),
     };
+    let launch = launch_record(o, ground_folder.as_deref());
     let cfg = Config {
         size,
         lod,
@@ -2595,10 +2608,10 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         ground,
         open_commit: o.commit.as_ref().map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone()).to_string_lossy().into_owned()),
         open_site: o.site.map(|(la, lo)| format!("{la},{lo}")),
-        open_regions: o.regions.as_deref().map(absolute_text),
-        open_rivers: o.regions.as_ref().map(|_| o.rivers),
-        open_look: o.look.as_deref().map(absolute_text),
-        open_ground_pack: ground_folder.as_deref().map(absolute_text),
+        open_regions: launch.open_regions,
+        open_rivers: launch.open_rivers,
+        open_look: launch.open_look,
+        open_ground_pack: launch.open_ground_pack,
         initial_view,
         world_label,
         base_readiness: Readiness { bake_done, bake_total, prefill_done, prefill_total, view: ViewCoverage::default() },

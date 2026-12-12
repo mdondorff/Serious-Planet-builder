@@ -310,6 +310,21 @@ pub fn read_inputs(
     Ok((text, b, samples))
 }
 
+/// The options that name another world than the regions (`--regions` excludes each, VIEW-079).
+const WORLD_OPTIONS: [&str; 6] = ["--store", "--commit", "--global-res", "--erosion", "--erosion-store", "--allow-memory-bake"];
+
+/// The regions world's height field against the bundle's (BUILD-094): a difference is refused, naming both, the regions file and the rivers mode.
+pub fn check_height_field(bundle: &str, recorded: &str, world: &str, file: &std::path::Path, rivers: bool) -> Result<(), String> {
+    if world == recorded {
+        return Ok(());
+    }
+    Err(format!(
+        "{bundle} records height field {recorded}, but the regions of {} (rivers {}) resolve to {world} in this build",
+        file.display(),
+        if rivers { "on" } else { "off" }
+    ))
+}
+
 /// The launch options of the window that wrote the bundle (VIEW-071), taken for each one the command line does not give: the regions file
 /// and its rivers mode, the look and the ground pack. Returns one line per option taken; a bundle that cannot be read takes none
 /// ([`read_inputs`] refuses it later, naming the cause).
@@ -324,13 +339,19 @@ pub fn fill_from_bundle(o: &mut crate::Options) -> Vec<String> {
         return Vec::new();
     };
     let mut taken = Vec::new();
+    // A world named on the command line wins over the recorded regions (they exclude each other, so the bundle's are left out).
+    let named_world: Vec<&str> = WORLD_OPTIONS.iter().copied().filter(|f| o.given.contains(*f)).collect();
     if let (Some(file), false) = (&w.open_regions, o.given.contains("--regions")) {
-        o.regions = Some(std::path::PathBuf::from(file));
-        taken.push(format!("--regions {file}"));
-        if let (Some(on), false) = (w.open_rivers, o.given.contains("--rivers")) {
-            o.rivers = on;
-            taken.push(format!("--rivers {}", if on { "on" } else { "off" }));
+        if named_world.is_empty() {
+            o.regions = Some(std::path::PathBuf::from(file));
+            taken.push(format!("--regions {file}"));
+        } else {
+            taken.push(format!("not --regions {file}: {} given", named_world.join(", ")));
         }
+    }
+    if let (Some(on), false, true) = (w.open_rivers, o.given.contains("--rivers"), o.regions.is_some()) {
+        o.rivers = on;
+        taken.push(format!("--rivers {}", if on { "on" } else { "off" }));
     }
     if let (Some(file), false) = (&w.open_look, o.given.contains("--look")) {
         o.look = Some(std::path::PathBuf::from(file));
@@ -366,16 +387,7 @@ pub(crate) fn run(o: &crate::Options, ctx: &planet_render::GpuContext, out: &mut
                 ));
             }
             let world = crate::streamperf::open_regions_world(def, file, o.items.as_deref(), o.rivers, o.threads, o.channels)?;
-            if world.id() != w.height_field {
-                return Err(format!(
-                    "{} records height field {}, but the regions of {} (rivers {}) resolve to {} in this build",
-                    bundle.display(),
-                    w.height_field,
-                    file.display(),
-                    if o.rivers { "on" } else { "off" },
-                    world.id()
-                ));
-            }
+            check_height_field(&bundle.display().to_string(), &w.height_field, world.id(), file, o.rivers)?;
             (parsed, world)
         }
         None => {

@@ -8,7 +8,8 @@ use planet_core::hash::hash_u64s;
 use planet_core::{PlanetFixed, TileId, Vec3};
 
 pub const TERRAIN_PLAN_FORMAT_VERSION: u32 = 1;
-/// Version 2 adds the optional world section ([`BundleWorld`]); version 1 bundles (the seed-only reference field) still read.
+/// Version 2 adds the optional world section ([`BundleWorld`]), version 3 the material hash; version 1 bundles (the seed-only reference field)
+/// still read. The world's `open_*` lines (VIEW-071) add no version: a build that predates a line refuses a bundle that holds it.
 pub const TERRAIN_BUNDLE_FORMAT_VERSION: u32 = 3;
 
 fn h64(v: f64) -> String {

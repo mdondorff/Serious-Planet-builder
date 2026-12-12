@@ -279,3 +279,61 @@ fn the_flight_replay_accepts_regions_and_refuses_a_stored_world_beside_them() {
             .unwrap_err();
     assert!(e.contains("--regions opens the ready regions over the base computed in memory"), "{e}");
 }
+
+// spec: BUILD-094, TEST-237
+#[test]
+fn the_regions_worlds_height_field_must_be_the_bundles() {
+    let file = std::path::Path::new("C:/data/s9/regions.toml");
+    assert!(
+        planet::flightreplay::check_height_field("f.bundle", "cpu-erosion-v2+band+layer", "cpu-erosion-v2+band+layer", file, false).is_ok()
+    );
+    let e =
+        planet::flightreplay::check_height_field("f.bundle", "cpu-erosion-v2+band+layer", "cpu-erosion-v2+relief+band+layer", file, true)
+            .unwrap_err();
+    assert!(
+        e.contains("f.bundle records height field cpu-erosion-v2+band+layer")
+            && e.contains("C:/data/s9/regions.toml (rivers on)")
+            && e.contains("resolve to cpu-erosion-v2+relief+band+layer"),
+        "{e}"
+    );
+}
+
+// spec: VIEW-071, TEST-237
+#[test]
+fn a_window_records_its_regions_rivers_look_and_bound_pack_as_absolute_paths() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let o = planet::parse_args(&args(&["editor", "--regions", "r.toml", "--rivers", "off", "--look", "on.look.toml"])).unwrap();
+    let r = planet::window::launch_record(&o, Some(std::path::Path::new("packs/ground-1024")));
+    let abs = |s: &Option<String>| s.as_deref().is_some_and(|p| std::path::Path::new(p).is_absolute());
+    assert!(abs(&r.open_regions) && r.open_regions.as_deref().unwrap().ends_with("r.toml"), "{r:?}");
+    assert_eq!(r.open_rivers, Some(false));
+    assert!(abs(&r.open_look) && abs(&r.open_ground_pack), "{r:?}");
+    // Without regions no rivers mode, without a pack no pack line.
+    let o = planet::parse_args(&args(&["editor", "--rivers", "off"])).unwrap();
+    let r = planet::window::launch_record(&o, None);
+    assert_eq!((r.open_regions, r.open_rivers, r.open_look, r.open_ground_pack), (None, None, None, None));
+}
+
+// spec: BUILD-094, TEST-237
+#[test]
+fn a_world_named_on_the_command_line_leaves_the_recorded_regions_out() {
+    let dir = std::env::temp_dir().join(format!("planet-flight-world-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut b = planet_frame::TerrainBundle::from_text(&bundle_text(true)).unwrap();
+    let w = b.world.as_mut().unwrap();
+    w.open_regions = Some("C:/data/s9/regions.toml".into());
+    w.open_rivers = Some(false);
+    let path = dir.join("w.bundle");
+    std::fs::write(&path, b.to_text()).unwrap();
+    let a: Vec<String> = ["test-render", "--perf-smoke", "--scene", "flight-replay", "--store", "s", "--repro"]
+        .iter()
+        .map(|s| s.to_string())
+        .chain([path.to_string_lossy().into_owned()])
+        .collect();
+    let mut o = planet::parse_args(&a).unwrap();
+    let rivers = o.rivers;
+    let taken = planet::flightreplay::fill_from_bundle(&mut o);
+    assert!(o.regions.is_none() && o.rivers == rivers, "neither the regions nor their rivers mode are taken");
+    assert_eq!(taken, vec!["not --regions C:/data/s9/regions.toml: --store given".to_string()]);
+    std::fs::remove_dir_all(&dir).ok();
+}
