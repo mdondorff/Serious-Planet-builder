@@ -186,7 +186,3 @@ Scope: shader tooling (S4, ADR 0142)
 ## 2026-12-12 A waiter's stop pattern matched "ok" in another lane's line
 Scope: process (lane waiters on shared outboxes and logs)
 - A bare "ok" stopped a waiter early on another lane's line. Match a whole line with the lane and the event (for example `^## .* explorer: prepush done`).
-
-## 2026-12-12 A repro bundle must record every launch option that selects the world, look or pack
-Scope: replay and repro tooling (VIEW-071, BUILD-094)
-- Frame 47911's bundle recorded the regions world's height field but not `--regions`, so no replay could rebuild it (I3 of 2026-12-11 hit the same gap). The F9 bundle now records the regions, rivers, look and pack; a new option that selects what is drawn joins VIEW-071.
