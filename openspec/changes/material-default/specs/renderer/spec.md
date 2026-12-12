@@ -75,9 +75,9 @@ Detail:
 - **WHEN** a fragment's three largest set sums are equal
 - **THEN** `w1` and `w2` are 0, and the fragment takes the function's mean with no texture variation
 
-#### Scenario: Off by default
-- **WHEN** the lit plan carries no surface material part, or the part with the function off, or the pack is not bound
-- **THEN** every golden is unchanged and the product pipelines hold none of REND-091's code
+#### Scenario: Off without the function or the pack
+- **WHEN** the look writes `on = false`, or the function is on and no pack is bound
+- **THEN** the draw is today's ground detail with the function off and REND-080's with it on and no pack, and the product pipelines hold none of REND-091's code
 
 #### Scenario: The pack comes from the command line
 - **WHEN** `planet test-render` runs the material bench with `--ground-pack` naming the CI pack, and again without the option with `PLANET_GROUND_PACK` set

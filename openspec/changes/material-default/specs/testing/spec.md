@@ -64,6 +64,7 @@ Detail:
   - the plan part's set names (one `smats` line per slot) read back from its text and resolve against the pack into the per-slot layers and `flags.y`;
   - refused, naming the cause: a slot naming a set or layer the pack lacks, more than 8 layers, a mean luminance below 0.01, a mean roughness below 0.02, a period that is not a positive multiple of 15/32 m;
 - tier A: the product pipelines' source holds none of REND-091's symbols (the static check of TEST-226's off path);
+- tier A, the pack's source (`crates/app/tests/ground_pack_option.rs`, xtask's `judged_pack_args` tests): the viewer window's discovery (the nearest data root, the largest `ground-<N>`, the others logged, the window only), `planet test-render` binding none without the option, and `cargo xtask perf` passing the discovered pack to the runs that judge REND-044 or BUDG-002 and refusing them when none is found;
 - tier C (software adapter): every golden drawn with a look that writes `on = false` unchanged; the material bench with the function on and the CI pack bound draws with no hole;
 - on the reference machine: REND-091's cost at the 10 non-alpine poses on REND-089's order, in the PR;
 - not tested: the look (the owner's), the alpine poses' cost (E5's cuts).
