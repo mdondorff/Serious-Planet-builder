@@ -123,3 +123,83 @@ fn the_gpu_period_is_the_flight_replays_alone_and_the_scene_needs_its_bundle() {
     assert_eq!(o.gpu_every, Some(7));
     assert!(planet::flightreplay::is_scene(&o.scene));
 }
+
+// spec: BUILD-094, TEST-237
+#[test]
+fn a_zero_period_and_the_scene_without_a_perf_flag_are_refused() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    let e = planet::run(&args(&["test-render", "--perf-smoke", "--scene", "flight-replay", "--gpu-every", "0"]), &mut out).unwrap_err();
+    assert!(e.contains("--gpu-every needs a period of 1 or more frames, got 0"), "{e}");
+    let e =
+        planet::run(&args(&["test-render", "--scene", "flight-replay", "--repro", "b", "--replay-path", "p", "--out-dir", "d"]), &mut out)
+            .unwrap_err();
+    assert!(e.contains("the scene flight-replay runs with --perf or --perf-smoke"), "{e}");
+}
+
+/// A bundle of a small seed-only request; `world` records a world in it.
+fn bundle_text(world: bool) -> String {
+    use planet_frame::{plan_terrain, scripted_views, BundleWorld, LodParams, TerrainBundle, TerrainRequest, TerrainView};
+    let (_, camera) = scripted_views(6_371_000.0, 4.0 / 3.0, 1)[4];
+    let lod = LodParams { cells: 16, viewport_h_px: 96.0, tau_px: 2.5, max_level: 26, ..LodParams::earth_1080p() };
+    let request = TerrainRequest { camera, size: (64, 48), view: TerrainView::Morph, lod, face_mapping: "tangent-v1".into(), seed: 7 };
+    let plan = plan_terrain(&request).unwrap();
+    TerrainBundle {
+        generator_version: 2,
+        implementation_id: "cpu-ref-height-v2".into(),
+        mesh_version: planet_generators::mesh::MESH_VERSION,
+        definition_hash: 0,
+        material_hash: None,
+        adapter: "test-adapter".into(),
+        commit: None,
+        build: None,
+        world: world.then(|| BundleWorld {
+            height_field: "cpu-ref".into(),
+            global_res: 64,
+            definition_toml: "schema_version = 3\n".into(),
+            items: Vec::new(),
+            open_commit: None,
+            open_site: None,
+        }),
+        sun: None,
+        request,
+        plan,
+    }
+    .to_text()
+}
+
+// spec: BUILD-094, TEST-237
+#[test]
+fn the_scenes_inputs_are_refused_before_any_gpu_work_naming_what_is_wrong() {
+    use planet::flightreplay::read_inputs;
+    let dir = std::env::temp_dir().join(format!("planet-flight-inputs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, text: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, text).unwrap();
+        p
+    };
+    let world = file("world.bundle", &bundle_text(true));
+    let seed_only = file("seed.bundle", &bundle_text(false));
+    let not_terrain = file("other.bundle", "planet-repro 1\n");
+    let mut log = planet_frame::pathlog::PathLog::new();
+    let (_, camera) = planet_frame::scripted_views(6_371_000.0, 4.0 / 3.0, 1)[4];
+    assert!(log.record(0, &camera, 100.0, 16.0));
+    let path = file("p.txt", &log.to_text());
+    let empty = file("empty.txt", &planet_frame::pathlog::PathLog::new().to_text());
+    let broken = file("broken.txt", "planet-path 1\nsamples x\n");
+    let out = Some(dir.as_path());
+    let refused = |r: Result<(String, planet_frame::TerrainBundle, Vec<planet_frame::pathlog::PathSample>), String>| r.unwrap_err();
+    assert!(refused(read_inputs(None, Some(&path), out)).contains("needs --repro"));
+    assert!(refused(read_inputs(Some(&world), None, out)).contains("needs --replay-path"));
+    assert!(refused(read_inputs(Some(&world), Some(&path), None)).contains("needs --out-dir"));
+    assert!(refused(read_inputs(Some(&not_terrain), Some(&path), out)).contains("is not a terrain repro bundle"));
+    let e = refused(read_inputs(Some(&seed_only), Some(&path), out));
+    assert!(e.contains("records no world (a seed-only bundle)") && e.contains("seed.bundle"), "{e}");
+    assert!(refused(read_inputs(Some(&world), Some(&broken), out)).contains("broken.txt"));
+    assert!(refused(read_inputs(Some(&world), Some(&empty), out)).contains("holds no pose"));
+    let (_, b, samples) = read_inputs(Some(&world), Some(&path), out).unwrap();
+    assert!(b.world.is_some());
+    assert_eq!(samples.len(), 1);
+    std::fs::remove_dir_all(&dir).ok();
+}

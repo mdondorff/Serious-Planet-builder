@@ -901,6 +901,12 @@ fn check_flight_options(o: &Options) -> Result<(), String> {
     if o.given.contains("--gpu-every") && !flightreplay::is_scene(&o.scene) {
         return Err(format!("--gpu-every only applies to the scene {}", flightreplay::SCENE));
     }
+    if o.gpu_every == Some(0) {
+        return Err("--gpu-every needs a period of 1 or more frames, got 0".into());
+    }
+    if flightreplay::is_scene(&o.scene) && !o.perf && !o.perf_smoke {
+        return Err(format!("the scene {} runs with --perf or --perf-smoke", flightreplay::SCENE));
+    }
     if o.lockstep && !o.pipelined {
         return Err("--lockstep only applies to --pipelined".into());
     }
@@ -1213,7 +1219,7 @@ fn test_render(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         && !preflightperf::is_preflight_scene(&o.scene)
         && !flightreplay::is_scene(&o.scene)
     {
-        return Err("--perf-smoke is only available for --scene terrain, a streaming scene (dive, dive-fast, teleport-1m, teleport-2km, look-1m, look-2km, streaming), the lit scene (lit) or preflight".into());
+        return Err("--perf-smoke is only available for --scene terrain, a streaming scene (dive, dive-fast, teleport-1m, teleport-2km, look-1m, look-2km, streaming), the lit scene (lit), preflight or flight-replay".into());
     }
     if o.lit && !streamperf::is_stream_scene(&o.scene) {
         return Err("--lit applies to the streaming perf scenes (dive, dive-fast, teleport-1m, teleport-2km, look-1m, look-2km, dive-cold, streaming); the scene `lit` is always lit".into());

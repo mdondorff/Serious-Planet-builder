@@ -1,6 +1,6 @@
 //! The flight replay's pure parts (BUILD-094): the path's clock (the pose at an elapsed replay time), the line of one frame of
 //! `flight.txt` and the run's totals (P1: plan nodes not resident; P2: the drawn plan's age; the CPU's plan and record times). The scene
-//! that drives the managed loop is `streamperf::flight_replay`.
+//! that drives the managed loop is [`run`]; [`read_inputs`] checks its inputs before any GPU work.
 
 use planet_frame::pathlog::PathSample;
 
@@ -283,28 +283,43 @@ fn gpu_times(p: &planet_render::gpu_timing::PassTimes) -> [Option<f64>; 10] {
     g
 }
 
-/// The scene (BUILD-094): the bundle's world through the viewer's managed loop, the camera on the path's own clock, a line per frame in
-/// `DIR/flight.txt` and the totals printed. A perf run passes the reference-adapter check and the readiness gate first.
-pub(crate) fn run(o: &crate::Options, ctx: &planet_render::GpuContext, out: &mut dyn std::io::Write) -> Result<(), String> {
-    use crate::err;
-    use std::sync::Arc;
-    let bundle = o.repro.as_deref().ok_or("flight-replay needs --repro BUNDLE (the terrain bundle F9 wrote)")?;
-    let path = o.replay_path.as_deref().ok_or("flight-replay needs --replay-path PATH (the path file F9 wrote)")?;
-    let dir = o.out_dir.as_deref().ok_or("flight-replay needs --out-dir DIR")?;
+/// The replay's inputs (BUILD-094), read and checked before any GPU work: the bundle's text (a terrain bundle that records a world), its
+/// parsed form and the path's samples. Each missing option, unreadable file, seed-only bundle or empty path is refused, naming it.
+pub fn read_inputs(
+    repro: Option<&std::path::Path>,
+    path: Option<&std::path::Path>,
+    out_dir: Option<&std::path::Path>,
+) -> Result<(String, planet_frame::TerrainBundle, Vec<PathSample>), String> {
+    let bundle = repro.ok_or("flight-replay needs --repro BUNDLE (the terrain bundle F9 wrote)")?;
+    let path = path.ok_or("flight-replay needs --replay-path PATH (the path file F9 wrote)")?;
+    out_dir.ok_or("flight-replay needs --out-dir DIR")?;
     let text = std::fs::read_to_string(bundle).map_err(|e| format!("{}: {e}", bundle.display()))?;
     if !text.starts_with("planet-terrain-repro") {
         return Err(format!("{} is not a terrain repro bundle", bundle.display()));
     }
-    let (b, world) = crate::skeleton::open_terrain_bundle(&text, bundle, o.store.as_deref())?;
-    let world = Arc::new(world.ok_or_else(|| {
-        format!("{} records no world (a seed-only bundle): the managed loop needs a world (BUILD-094)", bundle.display())
-    })?);
+    let b = planet_frame::TerrainBundle::from_text(&text).map_err(|e| format!("{}: {e}", bundle.display()))?;
+    if b.world.is_none() {
+        return Err(format!("{} records no world (a seed-only bundle): the managed loop needs a world (BUILD-094)", bundle.display()));
+    }
     let log_text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let log = planet_frame::pathlog::PathLog::from_text(&log_text).map_err(|e| format!("{}: {e}", path.display()))?;
     let samples: Vec<PathSample> = log.samples().copied().collect();
     if samples.is_empty() {
         return Err(format!("{} holds no pose", path.display()));
     }
+    Ok((text, b, samples))
+}
+
+/// The scene (BUILD-094): the bundle's world through the viewer's managed loop, the camera on the path's own clock, a line per frame in
+/// `DIR/flight.txt` and the totals printed. A perf run passes the reference-adapter check and the readiness gate first.
+pub(crate) fn run(o: &crate::Options, ctx: &planet_render::GpuContext, out: &mut dyn std::io::Write) -> Result<(), String> {
+    use crate::err;
+    use std::sync::Arc;
+    let (text, _, samples) = read_inputs(o.repro.as_deref(), o.replay_path.as_deref(), o.out_dir.as_deref())?;
+    let none = std::path::Path::new("");
+    let (bundle, dir) = (o.repro.as_deref().unwrap_or(none), o.out_dir.as_deref().unwrap_or(none));
+    let (b, world) = crate::skeleton::open_terrain_bundle(&text, bundle, o.store.as_deref())?;
+    let world = Arc::new(world.ok_or_else(|| format!("{} records no world (a seed-only bundle)", bundle.display()))?);
     let smoke = o.perf_smoke;
     if !smoke {
         planet_perf::check_reference_adapter(&crate::facts(ctx)).map_err(|r| r.to_string())?;
@@ -317,7 +332,7 @@ pub(crate) fn run(o: &crate::Options, ctx: &planet_render::GpuContext, out: &mut
     let setup = crate::litperf::LitSetup::new(o, &world, &b.request.lod)?;
     let ground = crate::ground_pack(o)?;
     let mut d = crate::streamperf::lit_driver(ctx, &world, &first, o.gen_workers(), setup, ground.as_ref())?;
-    let gpu_every = o.gpu_every.unwrap_or(GPU_EVERY_DEFAULT).max(1);
+    let gpu_every = o.gpu_every.unwrap_or(GPU_EVERY_DEFAULT);
     writeln!(
         out,
         "{SCENE}: {} poses over {:.1} s, {}x{}, the waited frame every {gpu_every}{}",
@@ -376,6 +391,9 @@ pub(crate) fn run(o: &crate::Options, ctx: &planet_render::GpuContext, out: &mut
     }
     let file = dir.join("flight.txt");
     std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+    if smoke {
+        writeln!(out, "the totals of a smoke run (smoke: never a measurement):").map_err(err)?;
+    }
     write!(out, "{}", summary(&totals(&lines))).map_err(err)?;
     writeln!(out, "wrote {}", file.display()).map_err(err)
 }
