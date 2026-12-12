@@ -24,9 +24,10 @@ Sprint views: E1's material views; lit goldens only at D2
 |---|---|---|---|---|
 | S1 | #1982 (front to back) and the 2.5 ms change merge on their own | S-GroundTex-4 | no, because separate PRs | done (PRs 1989, 1986) |
 | S2 | The F9 chessboard: the fixture climate read bilinearly (GEN-223), explorer | owner's F9 look, 2026-12-11 | no, because the fixture world only | done (PR 2003) |
-| S3 | I1/I2 lake grass: the lake's level where the lake mask is wet (REND-092), explorer | owner's flight, 2026-12-11 | no, because E2 is done; off by default | open |
+| S3 | I1/I2 lake grass: the lake's level where the lake mask is wet (REND-092), explorer | owner's flight, 2026-12-11 | no, because E2 is done | done (PR 2008) |
 | S4 | `cargo xtask shader-stats` (driver register and spill counts; BUILD-093, ADR 0142) and a shader-cost skill; E1 against E4, crusader | owner, 2026-12-11 | no, because a measuring tool | open |
 | S5 | D2's far look, option 3: the Earth table's sand-grass ramp over 250-900 mm a year, a forest entry with its LOOK-015 appearance, snow's slope response, sand warmer; E1's cost rechecked, spikes | owner, 2026-12-11 | no, because no exit's gate changes; D2 waits on it | open |
+| S6 | gpu_lit_stream_flicker's settle under parallel tier C as a known local class (BUILD-056), explorer | lead, 2026-12-11 | no, because CI still runs it in full | open |
 ## Changes
 - 2026-12-10 | Status | draft -> active | owner
 - 2026-12-11 | E5 Gate | alpine accepted over 2.5 ms until the per-tile flag (next sprint); tap2, biplanar dropped | owner
