@@ -25,6 +25,7 @@ Sprint views: TEST-235's four lit views (S1); E1's flag-on against flag-off view
 |---|---|---|---|---|
 | S1 | Row 0: S5's Earth table, sand 3, snow 2, the ratio fade (#2019), then TEST-235's candidates, spikes | S-GroundTex-5, owner 2026-12-12 | no, because carried D2 work | open |
 | S2 | Row 0: D2's switch, material on, the pack found (#2021), explorer; merges on D3 | S-GroundTex-5 | no, because D3's own answer | open |
+| S3 | gpu_water_coverage's horizon test into nextest's warp-heavy group (450 s; four CI timeouts on 2026-12-11/12, 92-302 s), explorer | lead, 2026-12-12 | no, because no assertion changes | open |
 ## Changes
 - 2026-12-12 | Status | draft -> active | owner
 ## Close
