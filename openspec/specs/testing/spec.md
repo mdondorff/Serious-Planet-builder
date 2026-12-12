@@ -3538,7 +3538,7 @@ Source: Lead 2026-12-09 (S-GroundTex-3 E3, order #226), REND-080, LOOK-015, GEN-
 Detail:
 - tier B (`crates/render/tests/oracle_material.rs`, written before the WGSL by explorer): the hash over random cells of the whole i32 range and its limits, bit-exact; 3,000 octaves and cell edges, negative cells and cells of 1.92e9, the cells bit-exact and the values within 2e-6; 3,000 directions as anchor and offset (offsets -3.7, 5.2 and 17.875, directions on the planes' blend edges, cube edges and corners), within 2e-6 of `breakup_from_cells`; the Earth preset under each of its nine rules and none over 2,000 random driver vectors with every corner hit, a zero-sum table (the fallback 1) and shares around S = 1 with overlays, every weight within 1e-4 and the sum 1 within 1e-4; a table whose ramps are at the narrowest width of REND-080's bound (2^-6 of their corners) at magnitudes of 0.7 and 5,000, within 1e-4; at tier A every preset table meets that width; a table beyond the GPU's room refused; the shader's node reads on real node records and words (the offset, the break-up, the liquid depth, the rule; origins whose anchor cells are NaN or subnormal bit patterns) and its shade (the mean appearance within 1e-3, the three largest weights within 1e-4, the dominant material);
 - tier A: the plan's table packing and its refusal beyond the room; the node's rule chosen from the region that holds its origin direction (application order, two layers); the anchor cells and fractions from f64 against `breakup`'s own cells; the fragment's offset formula against an f64 `32 R (u - u0)` at offsets up to 2 km on bodies of 1,737 km and 6,371 km (the bound derived: at 2 km the offset is 64,000 cells, where an f32 step is 3.9e-3 cells; the formula rounds about five times at that size, and its f32 inputs `up0`, `rho` and `1/|origin|` once each, about 1.8e-2 in all: within 2e-2 cells; the first value of 1e-2 was under that derivation, measured 1.2e-2; presentation, not the oracle's identical inputs); the look table's reads, refusals and migration;
-- tier C (software adapter): every golden view with the function off is unchanged (the whole tier-C suite); the `surface-material` and `surface-weights` views of the material bench draw with no hole and give the dominant material the CPU function gives at the bench's feature points;
+- tier C (software adapter): every golden view drawn with a look that writes `on = false` is unchanged; the suite's default-look goldens moved once with the owner's D2 (the function on by default), through TEST-235's bless; the `surface-material` and `surface-weights` views of the material bench draw with no hole and give the dominant material the CPU function gives at the bench's feature points;
 - on the reference machine: the terrain pass with the function on against off at the ground baseline's poses (REND-044), reported in the PR;
 - not tested: a region's edge on the GPU (presentation by REND-080), the look of the function turned on (the owner's look).
 
@@ -3547,7 +3547,7 @@ Detail:
 - **THEN** the hash and the octave cells are bit-exact, the break-up within 2e-6, the weights within 1e-4
 
 #### Scenario: Off
-- **WHEN** tier C runs with the default look
+- **WHEN** tier C runs with a look that writes `on = false`
 - **THEN** no golden moves
 
 ### Requirement: TEST-229 Persistent worktree slots, lease lifecycle, and worktree/lane discovery
@@ -3650,13 +3650,14 @@ Detail:
   - the plan part's set names (one `smats` line per slot) read back from its text and resolve against the pack into the per-slot layers and `flags.y`;
   - refused, naming the cause: a slot naming a set or layer the pack lacks, more than 8 layers, a mean luminance below 0.01, a mean roughness below 0.02, a period that is not a positive multiple of 15/32 m;
 - tier A: the product pipelines' source holds none of REND-091's symbols (the static check of TEST-226's off path);
-- tier C (software adapter): every golden with the function off unchanged; the material bench with the function on and the CI pack bound draws with no hole;
+- tier A, the pack's source (`crates/app/tests/ground_pack_option.rs`, xtask's `judged_pack_args` tests): the viewer window's discovery (the nearest data root, the largest `ground-<N>`, the others logged, the window only), `planet test-render` binding none without the option, and `cargo xtask perf` passing the discovered pack to the runs that judge REND-044 or BUDG-002 and refusing them when none is found;
+- tier C (software adapter): every golden drawn with a look that writes `on = false` unchanged; the material bench with the function on and the CI pack bound draws with no hole;
 - on the reference machine: REND-091's cost at the 10 non-alpine poses on REND-089's order, in the PR;
 - not tested: the look (the owner's), the alpine poses' cost (E5's cuts).
 
 #### Scenario: The pack unbound changes nothing
 - **WHEN** the tier-C goldens run with no ground pack bound
-- **THEN** every golden is unchanged and the product pipelines' sources hold none of REND-091's code
+- **THEN** every golden is REND-080's without REND-091 (the function on by default since D2, blessed through TEST-235) and the product pipelines' sources hold none of REND-091's code
 
 ### Requirement: TEST-231 The pack command and the ground texture format are tested against decode references
 The pack command (BUILD-092) and the format (REND-090) SHALL be tested at tier A on fixture sets and on the committed CI pack, and locally on the library's sets, against the decode references below (bound moved after a result, lead 2026-12-10): the decode of every level against its source level no more than 10 % worse than its set's reference, the manifest's refusals, and the CI pack's size; and at tier C the CI pack bound on the BC path and on the fallback path.

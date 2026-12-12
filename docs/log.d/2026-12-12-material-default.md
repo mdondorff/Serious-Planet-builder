@@ -1,0 +1,1 @@
+- 2026-12-12 **material-default**: LOOK-015, REND-080, REND-091, TEST-226, TEST-232: the surface material on by default (the owner's D3, 2026-12-12), the viewer window binds the largest `ground-<N>` pack and logs its choice, the perf runs that judge REND-044 or BUDG-002 pass that pack; S-GroundTex-6 S2 (#2027).
