@@ -144,7 +144,8 @@ fn m2_foot(local: vec3<f32>) -> f32 {
     // Spike only (S-GroundTex-6 E1, the ceilings; cost variants that draw wrong pixels on purpose): PLANET_SPIKE_E1_ONE makes material_lit take
     // material slot 0 everywhere (no sm_mean, no drivers: the one-material flag at full coverage); PLANET_SPIKE_E1_NOFB drops the second face's frame.
     if std::env::var_os("PLANET_SPIKE_E1_ONE").is_some() {
-        let call = "        let dv = sm_drivers(in, up, tn, climate, drv, chn);\n        ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(mword));";
+        let call =
+            "        let dv = sm_drivers(in, up, tn, climate, drv, chn);\n        ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(mword));";
         assert_eq!(out.matches(call).count(), 1, "material_lit's sm_mean call");
         out = out.replacen(
             call,

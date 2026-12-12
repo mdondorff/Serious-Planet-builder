@@ -20,6 +20,8 @@ pub mod horizonworld;
 /// The default cells a face edge of the level-1 preview's H0 grid (`--preview-l1`): about a second a preview.
 pub const PREVIEW_GRID_DEFAULT: usize = 768;
 
+pub mod flagbits;
+pub mod flagcount;
 pub mod hoverpick;
 pub mod litperf;
 pub mod lookload;
@@ -44,8 +46,6 @@ pub mod sheet;
 pub mod skeleton;
 pub mod stall;
 pub mod stills;
-pub mod flagcount;
-pub mod flagbits;
 pub mod streamperf;
 pub mod sweep;
 pub mod terrainscore;

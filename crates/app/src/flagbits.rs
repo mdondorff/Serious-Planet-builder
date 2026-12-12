@@ -142,19 +142,7 @@ fn tile_ranges(t: &CompactTile, sea_level_m: f64, sea: Option<f64>, lake: bool) 
         None => Iv(0.0, 0.0),
     };
     let liquid = Iv(sea_depth.0.max(fill.0), sea_depth.1.max(fill.1));
-    Some([
-        slope,
-        Iv(height.0 - sea_level_m, height.1 - sea_level_m),
-        liquid,
-        temp,
-        prec,
-        soil,
-        moist,
-        insol,
-        fill,
-        erosion,
-        Iv(0.0, 1.0),
-    ])
+    Some([slope, Iv(height.0 - sea_level_m, height.1 - sea_level_m), liquid, temp, prec, soil, moist, insol, fill, erosion, Iv(0.0, 1.0)])
 }
 
 /// The flag bits of a drawn tile: `FLAG_BIT | slot << SLOT_SHIFT` when one material holds at least 1 - EPS everywhere on it, else 0.
@@ -173,7 +161,12 @@ pub fn tile_bits(def: &WorldDefinition, t: &CompactTile, sea_level_m: f64, sea: 
 static CACHE: Mutex<Option<HashMap<(TileId, u32, u32), u32>>> = Mutex::new(None);
 
 /// Sets the flag bits of every node word of the plan's surface material part (the plan's nodes in order), building each tile on the CPU once (cached).
-pub fn apply(def: &WorldDefinition, field: &dyn planet_generators::height::HeightField, plan: &mut planet_frame::TerrainPlan, radius_m: f64) {
+pub fn apply(
+    def: &WorldDefinition,
+    field: &dyn planet_generators::height::HeightField,
+    plan: &mut planet_frame::TerrainPlan,
+    radius_m: f64,
+) {
     let sea_level_m = def.sea(BodyId::PLANET).map(|s| s.level_m).unwrap_or(0.0);
     let cells = plan.cells;
     let Some(part) = plan.surface_material.as_mut() else { return };
