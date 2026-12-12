@@ -1,0 +1,47 @@
+SPIKE-164 (S-GroundTex-6 E5) shader-stats, 2026-12-12 19:52, spikes lane. Cost proxies, not a correct mapping.
+Base: main 5831373f4, composed source of `test-render --scene capture-stills --look flight/on.look.toml --ground-pack ground-1024 --shader-dump`
+(terrain-compact-lit-atmosphere-5e4e6803318e9a74.wgsl). disp1/disp3: the vertex `terrain_vertex` moves `local` along the vertex's up by
+0.1 m x (albedo_height.a - 0.5) x (1 - morph), with 1 or 3 textureSampleLevel taps (M2's hex count) at lod 0; the uv is the tile's grid (a proxy).
+Generator: the script at the end of this file (run on the dumped file, then `cargo xtask shader-stats --fragment fs_lit_atmo --vertex vs --constant SURFACE_MATERIAL=1 base disp1 disp3`).
+
+adapter: NVIDIA GeForce RTX 3080 Ti Laptop GPU (vendor 0x10de, driver 621.01, Vulkan 1.4.357); naga 30.0.1 SPIR-V 1.6 as wgpu-hal 30 (bounds: index restrict, buffer unchecked (robustBufferAccess2), image unchecked (robustImageAccess)); counts are this driver's, examples only
+override constants: SURFACE_MATERIAL=1
+file                                         entry point                  stage     registers      local B      stack B     binary B
+terrain-compact-lit-atmosphere (base)        vs+fs_lit_atmo               VS              116            0            0        42112
+terrain-compact-lit-atmosphere (base)        vs+fs_lit_atmo               FS              168           80            0       178560
+disp1.wgsl                                   vs+fs_lit_atmo               VS         118 (+2)            0            0 42368 (+256)
+disp1.wgsl                                   vs+fs_lit_atmo               FS              168           80            0       178560
+disp3.wgsl                                   vs+fs_lit_atmo               VS         120 (+4)            0            0 42752 (+640)
+disp3.wgsl                                   vs+fs_lit_atmo               FS              168           80            0       178560
+
+Notes:
+- The fragment shader is unchanged (the FS's 80 B local memory is main's; E1's spill fix is not on main yet).
+- A correct mapping adds M2's position setup (the cell, the hex weights, the frame) to the vertex: more registers than this proxy; the proxy bounds the taps only.
+- Every pass that draws the tile needs the same displacement (the lit and debug paths); the shadows read CPU heights (REND-051/052).
+
+The script (e5_disp.py):
+"""SPIKE-164 E5 filler: cost proxies of vertex displacement in the compact terrain vertex shader (not a correct mapping: the uv is the tile's
+grid, the layer fixed); 1 tap and 3 taps (M2's hex count) of the albedo_height alpha, faded by the morph factor, along the vertex's up."""
+import sys
+src, d = sys.argv[1], sys.argv[2]
+s = open(src, encoding="utf-8").read()
+a = "    let local = mix(pos, cpos, m);\n    let p = node.origin_rel.xyz + local;\n"
+assert s.count(a) == 1
+b = "    out.local = local;\n"
+assert s.count(b) == 1
+taps = {
+    1: "    let hgt = textureSampleLevel(albedo_height, material_sampler, duv, 0, 0.0).w - 0.5;\n",
+    3: ("    let hgt = 0.5 * textureSampleLevel(albedo_height, material_sampler, duv, 0, 0.0).w"
+        " + 0.3 * textureSampleLevel(albedo_height, material_sampler, duv * 0.87 + vec2<f32>(0.31, 0.17), 0, 0.0).w"
+        " + 0.2 * textureSampleLevel(albedo_height, material_sampler, duv.yx * 1.13 + vec2<f32>(0.53, 0.71), 0, 0.0).w - 0.5;\n"),
+}
+for n, tap in taps.items():
+    ins = ("    let local0 = mix(pos, cpos, m);\n"
+           "    let up_d = normalize(node.up.xyz + own.xyz * node.up.w);\n"
+           "    let duv = (vec2<f32>(f32(i), f32(j)) / f32(CELLS)) * 1.37 + vec2<f32>(f32(inst & 255u) * 0.618, 0.0);\n"
+           + tap +
+           "    let local = local0 + up_d * (0.1 * hgt * (1.0 - m));\n"
+           "    let p = node.origin_rel.xyz + local;\n")
+    t = s.replace(a, ins)
+    open(f"{d}/disp{n}.wgsl", "w", encoding="utf-8", newline="\n").write(t)
+print("ok")
