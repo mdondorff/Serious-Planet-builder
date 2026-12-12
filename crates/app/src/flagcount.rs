@@ -130,7 +130,7 @@ pub fn count(
                 }
             }
         }
-        let wts = [1.0, 0.25f64.powi(i32::from(level)), pixels(camera, &points, size)];
+        let wts = [1.0, libm::pow(0.25, f64::from(level)), pixels(camera, &points, size)];
         for (t, x) in total.iter_mut().zip(wts) {
             *t += x;
         }

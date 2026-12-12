@@ -158,7 +158,9 @@ pub fn tile_bits(def: &WorldDefinition, t: &CompactTile, sea_level_m: f64, sea: 
     }
 }
 
-static CACHE: Mutex<Option<HashMap<(TileId, u32, u32), u32>>> = Mutex::new(None);
+/// Flag bits by (tile, cells, the word's sea and lake bits).
+type FlagCache = HashMap<(TileId, u32, u32), u32>;
+static CACHE: Mutex<Option<FlagCache>> = Mutex::new(None);
 
 /// Sets the flag bits of every node word of the plan's surface material part (the plan's nodes in order), building each tile on the CPU once (cached).
 pub fn apply(
