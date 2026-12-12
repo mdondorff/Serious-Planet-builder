@@ -1,0 +1,1 @@
+- 2026-12-12 **material-goldens**: TEST-235, the lit ground with the surface material function and the CI pack pinned by four goldens (pad at eye height, a hill flank from 30 m, the shore from 60 m, the site from 3 km) on NVIDIA, WARP and lavapipe; first goldens blessed by the owner (2026-12-12); S-GroundTex-6 S1, D3's path (#2029).
