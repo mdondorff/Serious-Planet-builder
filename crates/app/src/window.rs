@@ -178,6 +178,23 @@ pub fn editor_starts_on(edit: bool, regions_given: bool, regions_file: Option<&P
     edit || regions_given || regions_file.is_some_and(Path::is_file)
 }
 
+/// The launch options an F9 bundle records (VIEW-071): the regions file with its rivers mode, the look and the folder of the pack bound
+/// (`ground`, given or discovered), as absolute paths; the commit and the site stay in their own fields.
+pub fn launch_record(o: &crate::Options, ground: Option<&Path>) -> planet_frame::BundleWorld {
+    planet_frame::BundleWorld {
+        open_regions: o.regions.as_deref().map(absolute_text),
+        open_rivers: o.regions.as_ref().map(|_| o.rivers),
+        open_look: o.look.as_deref().map(absolute_text),
+        open_ground_pack: ground.map(absolute_text),
+        ..Default::default()
+    }
+}
+
+/// A path as an F9 bundle records it (VIEW-071): absolute, so a replay from another folder finds it.
+fn absolute_text(p: &Path) -> String {
+    std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().into_owned()
+}
+
 /// What to do when the default store cannot be read: the ways to a world without it.
 pub fn default_store_ways_out(dir: &Path) -> String {
     format!(
@@ -287,6 +304,12 @@ struct Config {
     /// The run's `--commit` (absolute) and `--site` (`LAT,LON` degrees), recorded in an F9 bundle so that a window replay reopens the same world (VIEW-071).
     open_commit: Option<String>,
     open_site: Option<String>,
+    /// The run's `--regions`, `--rivers` (with the regions), `--look` and ground pack, recorded in an F9 bundle so that a flight replay opens the
+    /// world, look and pack the window drew (VIEW-071, BUILD-094).
+    open_regions: Option<String>,
+    open_rivers: Option<bool>,
+    open_look: Option<String>,
+    open_ground_pack: Option<String>,
     initial_view: usize,
     /// Where the terrain comes from, for the title: the store the editor opened, or the in-memory preview bake (VIEW-052).
     world_label: String,
@@ -615,6 +638,10 @@ impl App<'_> {
                 items: item_texts,
                 open_commit: self.cfg.open_commit.clone(),
                 open_site: self.cfg.open_site.clone(),
+                open_regions: self.cfg.open_regions.clone(),
+                open_rivers: self.cfg.open_rivers,
+                open_look: self.cfg.open_look.clone(),
+                open_ground_pack: self.cfg.open_ground_pack.clone(),
             }),
             request,
             plan,
@@ -2536,6 +2563,12 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     let look = crate::lookload::load(o)?.params(planet_world_def::BodyId::PLANET);
     let atmosphere_note = crate::lookload::atmosphere_fit(&look, radius_m);
     let atmosphere = atmosphere_note.is_none();
+    // The pack the window binds (REND-091) and its folder, which an F9 bundle records (VIEW-071).
+    let (ground, ground_folder) = match crate::ground_pack_and_folder(o, true)? {
+        Some((pack, dir)) => (Some(pack), Some(dir)),
+        None => (None, None),
+    };
+    let launch = launch_record(o, ground_folder.as_deref());
     let cfg = Config {
         size,
         lod,
@@ -2572,9 +2605,13 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         policy,
         gen: o.gen_workers(),
         resident_cap: o.resident_cap.unwrap_or(crate::pipelined::VIEWER_RESIDENT_CAP),
-        ground: crate::ground_pack(o)?,
+        ground,
         open_commit: o.commit.as_ref().map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone()).to_string_lossy().into_owned()),
         open_site: o.site.map(|(la, lo)| format!("{la},{lo}")),
+        open_regions: launch.open_regions,
+        open_rivers: launch.open_rivers,
+        open_look: launch.open_look,
+        open_ground_pack: launch.open_ground_pack,
         initial_view,
         world_label,
         base_readiness: Readiness { bake_done, bake_total, prefill_done, prefill_total, view: ViewCoverage::default() },

@@ -81,6 +81,7 @@ fn synthetic_terrain_bundle(
             items: Vec::new(),
             open_commit: open_commit.map(str::to_string),
             open_site: open_site.map(str::to_string),
+            ..Default::default()
         }),
         request,
         plan,

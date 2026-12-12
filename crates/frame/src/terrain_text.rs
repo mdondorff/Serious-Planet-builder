@@ -8,7 +8,8 @@ use planet_core::hash::hash_u64s;
 use planet_core::{PlanetFixed, TileId, Vec3};
 
 pub const TERRAIN_PLAN_FORMAT_VERSION: u32 = 1;
-/// Version 2 adds the optional world section ([`BundleWorld`]); version 1 bundles (the seed-only reference field) still read.
+/// Version 2 adds the optional world section ([`BundleWorld`]), version 3 the material hash; version 1 bundles (the seed-only reference field)
+/// still read. The world's `open_*` lines (VIEW-071) add no version: a build that predates a line refuses a bundle that holds it.
 pub const TERRAIN_BUNDLE_FORMAT_VERSION: u32 = 3;
 
 fn h64(v: f64) -> String {
@@ -311,6 +312,12 @@ pub struct BundleWorld {
     /// a window opens the same world at the same place. `None` when the run had no such option.
     pub open_commit: Option<String>,
     pub open_site: Option<String>,
+    /// The run's `--regions FILE`, `--look FILE` and ground pack folder (absolute paths) and, with the regions, its `--rivers` mode (VIEW-071): a
+    /// replay opens the regions world, the look and the pack the window drew. `None` when the run had no such option (or no pack).
+    pub open_regions: Option<String>,
+    pub open_rivers: Option<bool>,
+    pub open_look: Option<String>,
+    pub open_ground_pack: Option<String>,
 }
 
 /// One line: backslash, newline and carriage return escaped.
@@ -395,6 +402,18 @@ impl TerrainBundle {
             if let Some(site) = &w.open_site {
                 s += &format!("open_site {site}\n");
             }
+            if let Some(file) = &w.open_regions {
+                s += &format!("open_regions {}\n", escape_line(file));
+            }
+            if let Some(on) = w.open_rivers {
+                s += &format!("open_rivers {}\n", if on { "on" } else { "off" });
+            }
+            if let Some(file) = &w.open_look {
+                s += &format!("open_look {}\n", escape_line(file));
+            }
+            if let Some(dir) = &w.open_ground_pack {
+                s += &format!("open_ground_pack {}\n", escape_line(dir));
+            }
         }
         s += &format!("face_mapping {}\nview {}\nsize {} {}\n", r.face_mapping, r.view.name(), r.size.0, r.size.1);
         let c = &r.camera;
@@ -442,6 +461,7 @@ impl TerrainBundle {
         let (mut field_id, mut global_res, mut world_toml) = (None, None, None);
         let mut world_items = Vec::new();
         let (mut open_commit, mut open_site) = (None, None);
+        let (mut open_regions, mut open_rivers, mut open_look, mut open_ground_pack) = (None, None, None, None);
         let plan = TerrainPlan::from_text(plan_text)?;
         let (mut gv, mut imp, mut mv, mut seed, mut dh, mut adapter) = (None, None, None, None, 0u64, String::new());
         let mut commit = None;
@@ -470,6 +490,11 @@ impl TerrainBundle {
                 ["world_item", ..] => world_items.push(unescape_line(line.strip_prefix("world_item ").unwrap_or(""))?),
                 ["open_commit", ..] => open_commit = Some(unescape_line(line.strip_prefix("open_commit ").unwrap_or(""))?),
                 ["open_site", v] => open_site = Some(v.to_string()),
+                ["open_regions", ..] => open_regions = Some(unescape_line(line.strip_prefix("open_regions ").unwrap_or(""))?),
+                ["open_rivers", "on"] => open_rivers = Some(true),
+                ["open_rivers", "off"] => open_rivers = Some(false),
+                ["open_look", ..] => open_look = Some(unescape_line(line.strip_prefix("open_look ").unwrap_or(""))?),
+                ["open_ground_pack", ..] => open_ground_pack = Some(unescape_line(line.strip_prefix("open_ground_pack ").unwrap_or(""))?),
                 ["face_mapping", v] => mapping = Some(v.to_string()),
                 ["view", v] => view = Some(TerrainView::parse(v).ok_or(format!("unknown view '{v}'"))?),
                 ["size", w, h] => size = Some((w.parse::<u32>().map_err(bad)?, h.parse::<u32>().map_err(bad)?)),
@@ -510,9 +535,18 @@ impl TerrainBundle {
         }
         let world = match (field_id, global_res, world_toml) {
             (None, None, None) => None,
-            (Some(height_field), Some(global_res), Some(definition_toml)) if version >= 2 => {
-                Some(BundleWorld { height_field, global_res, definition_toml, items: world_items, open_commit, open_site })
-            }
+            (Some(height_field), Some(global_res), Some(definition_toml)) if version >= 2 => Some(BundleWorld {
+                height_field,
+                global_res,
+                definition_toml,
+                items: world_items,
+                open_commit,
+                open_site,
+                open_regions,
+                open_rivers,
+                open_look,
+                open_ground_pack,
+            }),
             (Some(_), Some(_), Some(_)) => {
                 return Err("a version 1 bundle cannot record a world (version 1 is the seed-only reference field)".into())
             }

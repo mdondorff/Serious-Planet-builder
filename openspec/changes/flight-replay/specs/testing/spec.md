@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: TEST-237 The flight replay is tested on its clock, its lines and its totals, and on the owner's path
-BUILD-094 SHALL be tested: at tier A, the pose at an elapsed time (before the first sample, between two, after the last), the line's columns, the totals over synthetic frames and each refusal of BUILD-094's inputs and options; at tier C, the window test of VIEW-026 replays its own bundle and path with `--perf-smoke` on the software adapter (at most 40 frames or to the path's end, a line per frame, GPU times on the Nth frames only); and on the reference machine the owner's path (frame 47911) end to end, with the first waited frame's `terrain` and `span` within 10 % of the ground baseline (REND-077) at the path's first pose.
+BUILD-094 SHALL be tested: at tier A, the pose at an elapsed time (before the first sample, between two, after the last), the line's columns, the totals over synthetic frames, each refusal of BUILD-094's inputs and options, the height-field check of the regions world, the launch options taken from a bundle unless given, and the launch record a window writes (VIEW-071); at tier C, the window test of VIEW-026 replays its own bundle and path with `--perf-smoke` on the software adapter (at most 40 frames or to the path's end, a line per frame, GPU times on the Nth frames only); and on the reference machine the owner's path (frame 47911) end to end, with the first waited frame's `terrain` and `span` within 10 % of the ground baseline (REND-077) at the path's first pose.
 
 Verify: A, C
 Status: active

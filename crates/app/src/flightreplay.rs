@@ -310,16 +310,92 @@ pub fn read_inputs(
     Ok((text, b, samples))
 }
 
+/// The options that name another world than the regions (`--regions` excludes each, VIEW-079).
+const WORLD_OPTIONS: [&str; 6] = ["--store", "--commit", "--global-res", "--erosion", "--erosion-store", "--allow-memory-bake"];
+
+/// The regions world's height field against the bundle's (BUILD-094): a difference is refused, naming both, the regions file and the rivers mode.
+pub fn check_height_field(bundle: &str, recorded: &str, world: &str, file: &std::path::Path, rivers: bool) -> Result<(), String> {
+    if world == recorded {
+        return Ok(());
+    }
+    Err(format!(
+        "{bundle} records height field {recorded}, but the regions of {} (rivers {}) resolve to {world} in this build",
+        file.display(),
+        if rivers { "on" } else { "off" }
+    ))
+}
+
+/// The launch options of the window that wrote the bundle (VIEW-071), taken for each one the command line does not give: the regions file
+/// and its rivers mode, the look and the ground pack. Returns one line per option taken; a bundle that cannot be read takes none
+/// ([`read_inputs`] refuses it later, naming the cause).
+pub fn fill_from_bundle(o: &mut crate::Options) -> Vec<String> {
+    let Some(w) = o
+        .repro
+        .as_deref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| planet_frame::TerrainBundle::from_text(&t).ok())
+        .and_then(|b| b.world)
+    else {
+        return Vec::new();
+    };
+    let mut taken = Vec::new();
+    // A world named on the command line wins over the recorded regions (they exclude each other, so the bundle's are left out).
+    let named_world: Vec<&str> = WORLD_OPTIONS.iter().copied().filter(|f| o.given.contains(*f)).collect();
+    if let (Some(file), false) = (&w.open_regions, o.given.contains("--regions")) {
+        if named_world.is_empty() {
+            o.regions = Some(std::path::PathBuf::from(file));
+            taken.push(format!("--regions {file}"));
+        } else {
+            taken.push(format!("not --regions {file}: {} given", named_world.join(", ")));
+        }
+    }
+    if let (Some(on), false, true) = (w.open_rivers, o.given.contains("--rivers"), o.regions.is_some()) {
+        o.rivers = on;
+        taken.push(format!("--rivers {}", if on { "on" } else { "off" }));
+    }
+    if let (Some(file), false) = (&w.open_look, o.given.contains("--look")) {
+        o.look = Some(std::path::PathBuf::from(file));
+        taken.push(format!("--look {file}"));
+    }
+    if let (Some(dir), false) = (&w.open_ground_pack, o.given.contains("--ground-pack")) {
+        o.ground_pack = Some(std::path::PathBuf::from(dir));
+        taken.push(format!("--ground-pack {dir}"));
+    }
+    taken
+}
+
 /// The scene (BUILD-094): the bundle's world through the viewer's managed loop, the camera on the path's own clock, a line per frame in
 /// `DIR/flight.txt` and the totals printed. A perf run passes the reference-adapter check and the readiness gate first.
 pub(crate) fn run(o: &crate::Options, ctx: &planet_render::GpuContext, out: &mut dyn std::io::Write) -> Result<(), String> {
     use crate::err;
     use std::sync::Arc;
-    let (text, _, samples) = read_inputs(o.repro.as_deref(), o.replay_path.as_deref(), o.out_dir.as_deref())?;
+    let (text, parsed, samples) = read_inputs(o.repro.as_deref(), o.replay_path.as_deref(), o.out_dir.as_deref())?;
     let none = std::path::Path::new("");
     let (bundle, dir) = (o.repro.as_deref().unwrap_or(none), o.out_dir.as_deref().unwrap_or(none));
-    let (b, world) = crate::skeleton::open_terrain_bundle(&text, bundle, o.store.as_deref())?;
-    let world = Arc::new(world.ok_or_else(|| format!("{} records no world (a seed-only bundle)", bundle.display()))?);
+    let (b, world) = match &o.regions {
+        // The regions world the window flew (VIEW-079): the bundle's definition over the regions file's ready commits; its height field must be the bundle's.
+        Some(file) => {
+            crate::skeleton::check_bundle_build(&parsed)?;
+            let w = parsed.world.as_ref().ok_or_else(|| format!("{} records no world (a seed-only bundle)", bundle.display()))?;
+            let def = crate::reproworld::rebuild_world(&w.definition_toml, &w.items)?;
+            if def.hash() != parsed.definition_hash {
+                return Err(format!(
+                    "{}: the recorded definition hashes to {:016x}, the bundle records {:016x}",
+                    bundle.display(),
+                    def.hash(),
+                    parsed.definition_hash
+                ));
+            }
+            let world = crate::streamperf::open_regions_world(def, file, o.items.as_deref(), o.rivers, o.threads, o.channels)?;
+            check_height_field(&bundle.display().to_string(), &w.height_field, world.id(), file, o.rivers)?;
+            (parsed, world)
+        }
+        None => {
+            let (b, world) = crate::skeleton::open_terrain_bundle(&text, bundle, o.store.as_deref())?;
+            (b, world.ok_or_else(|| format!("{} records no world (a seed-only bundle)", bundle.display()))?)
+        }
+    };
+    let world = Arc::new(world);
     let smoke = o.perf_smoke;
     if !smoke {
         planet_perf::check_reference_adapter(&crate::facts(ctx)).map_err(|r| r.to_string())?;
