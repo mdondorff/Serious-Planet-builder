@@ -20,6 +20,14 @@ slow-timeout = { period = "90s", terminate-after = 5 }
 filter = 'binary(gpu_all) and test(the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture)'
 slow-timeout = { period = "90s", terminate-after = 5 }
 
+# TEST-235's lit goldens with the material and the CI pack (`gpu_material_lit::the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens`) draw four lit views with
+# the material pipelines: 110 s alone on WARP, cut off at 301 s under a full parallel tier C with RTX stills beside it (spikes, 2026-12-11). It runs one
+# at a time (it joins `warp-heavy` below) with 450 s (5 x 90 s), four times its 110 s alone: it still catches a hang. The first matching override sets
+# each value, so this limit comes before the `gpu_` one (the lead, 2026-12-11). No test is skipped, retried or changed.
+[[profile.default.overrides]]
+filter = 'binary(gpu_all) and test(the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens)'
+slow-timeout = { period = "90s", terminate-after = 5 }
+
 # Declared limit (the lead, 2026-12-12, BUILD-003; S-GroundTex-6 S3). `gpu_water_coverage::the_water_class_covers_every_ocean_connected_sea_pixel_of_a_real_world_out_to_the_horizon`
 # draws the class view of a real world out to the horizon. On the Windows CI runner (WARP, partition `C 2/4`) it took 92 s to 302 s in a day:
 # main 4c3b2bbae 145.2 s, #2020 a15baf584 143.6 s and 41046dfdc 92.2 s, #2021 d3a27efcc 264.3 s; and it was cut off at the 300 s limit of the `gpu_`
@@ -259,9 +267,11 @@ test-group = "real-gpu-heavy"
 #   It moved here from `heavy-window`.
 # - `gpu_bench::the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture` (TEST-232; the lead, 2026-12-11):
 #   eight bench stills with and without the CI pack, 80 s alone, cut off at 300 s under a full parallel tier C.
+# - `gpu_material_lit::the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens` (TEST-235; the lead, 2026-12-11):
+#   four lit views with the material and the CI pack, 110 s alone, cut off at 301 s under a full parallel tier C.
 # nextest's slow timer starts when a test starts, not while it waits for the group, so their limits stay as they are.
 [[profile.default.overrides]]
-filter = 'binary(gpu_all) and (test(a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it) or test(/^gpu_window::/) or test(a_lit_view_a_lit_flight_and_a_stream_scene_log_their_cpu_calibration_when_asked_even_in_a_smoke_run) or test(a_streaming_scene_on_the_lit_path_logs_beside_the_debug_path_under_its_own_name) or test(the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back) or test(the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either) or test(the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture))'
+filter = 'binary(gpu_all) and (test(a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it) or test(/^gpu_window::/) or test(a_lit_view_a_lit_flight_and_a_stream_scene_log_their_cpu_calibration_when_asked_even_in_a_smoke_run) or test(a_streaming_scene_on_the_lit_path_logs_beside_the_debug_path_under_its_own_name) or test(the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back) or test(the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either) or test(the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture) or test(the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens))'
 test-group = "warp-heavy"
 
 # The tests over 60 s on the Windows CI runner run one at a time (BUILD-049; architect's decision D2, 2026-11-10). In the failed attempt of CI run 42780685812 (Windows WARP
