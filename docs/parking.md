@@ -2,6 +2,9 @@
 
 Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one line each. Nobody works on them. Only the owner moves an item into a milestone; when one moves in, another moves out or the date moves. New owner ideas land here by default. Each line ends with its source and, where useful, its trigger.
 
+## Next sprint (from S-GroundTex-6, 2026-12-12)
+- The port of E1 and E2 (owner, 2026-12-12: D1 promote both): the spill fix, the per-tile one-material flag and the height blend at S1's cut from tag `spike/sgt6-e12-look`; entry criteria in `docs/milestones/S-GroundTex-6/E1-record.md` and `E2-record.md`; the next lever, per-node pruning of the material function (`lanes/digest/sprints/S-GroundTex-6/sm-mean-cpu-note.md`).
+
 ## Owner items moved from docs/status.md at P3's closure (2026-11-27)
 - For later planning: owner test 2026-10-27 groups F and G scope, the 1 m / 500 m exception (`docs/milestones/M8/owner-test-2026-10-27/README.md`).
 - Sunset shadow look: the sky ambient as a hemisphere average is dark at a 7 degree sun; options: sky light plus a lift, sky light as is, or the old term. Every lit and sky golden moves with it; SPIKE-96 follows. The ADR 0095 draft never reached the repo.
