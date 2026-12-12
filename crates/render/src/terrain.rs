@@ -96,11 +96,11 @@ pub fn ground_sets_sources(cells: u32) -> Vec<(&'static str, String, bool)> {
 /// place of REND-080's multiplier, and today's ground detail replaced by the neutral one in the lit views with the function on (a debug view, or the
 /// function off, keeps it). Only these pipelines hold the code; the product pipelines' sources have none of it (TEST-232).
 pub fn ground_sets_source(source: String) -> String {
-    let ret = "    return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w, gd.normal);\n";
+    let ret = "    return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w, gd.normal, 1.0);\n";
     assert_eq!(source.matches(ret).count(), 1, "material_lit's REND-080 return");
     let mut out = source.replace(
         ret,
-        "    // REND-091: the sets' composite over the function's mean; the diffuse factor (the normals' length) on the multiplier. The lit paths form\n    // the climate albedo again from the normal they shade with (M2's), so the multiplier divides by that one and the climate albedo cancels.\n    let gs = ground_sets(in.node_index, in.local, normalize(tn), up, in.height - g.extra.x, m2_foot(in.local), ms.acc, ms.l0, ms.l1);\n    let gcs = clamp(dot(normalize(gs.normal), up), 0.0, 1.0);\n    let gbase = max(albedo_of(g.albedo, climate.x, climate.y, gcs, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local))), vec3<f32>(0.01));\n    return MaterialLit(gs.albedo * gs.diffuse / gbase, gs.rough, gs.normal);\n",
+        "    // REND-091: the sets' composite over the function's mean; the diffuse factor (the normals' length) on the multiplier. The lit paths form\n    // the climate albedo again from the normal they shade with (M2's), so the multiplier divides by that one and the climate albedo cancels.\n    let gs = ground_sets(in.node_index, in.local, normalize(tn), up, in.height - g.extra.x, m2_foot(in.local), ms.acc, ms.l0, ms.l1);\n    let gcs = clamp(dot(normalize(gs.normal), up), 0.0, 1.0);\n    let gbase = max(albedo_of(g.albedo, climate.x, climate.y, gcs, in.height - g.extra.x, shore_ramp_at(g.extra.z, camera_distance(nodes[in.node_index].origin_rel, in.local))), vec3<f32>(0.01));\n    return MaterialLit(gs.albedo * gs.diffuse / gbase, gs.rough, gs.normal, gs.diffuse);\n",
     );
     assert_eq!(out.matches("fn ground_detail(node_index: u32,").count(), 1, "today's ground detail");
     out = out.replace("fn ground_detail(node_index: u32,", "fn ground_detail_full(node_index: u32,");

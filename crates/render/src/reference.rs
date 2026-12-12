@@ -66,7 +66,7 @@ struct MaterialLit {
 };
 override MATERIAL_VIEWS: bool = false;
 fn material_lit(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>, gd: GroundDetail, dm: vec3<f32>, base: vec3<f32>) -> MaterialLit {
-    return MaterialLit(dm, gd.rough, gd.normal);
+    return MaterialLit(dm, gd.rough, gd.normal, 1.0);
 }
 fn material_view_colour(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(0.0);

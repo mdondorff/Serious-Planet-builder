@@ -116,6 +116,26 @@ fn sm_mean(d0: vec4<f32>, d1: vec4<f32>, d2: vec4<f32>, rule: u32) -> SmMean {\n
 /// A terrain source with `sm_mean` replaced by the one generated from `table` (the loop's form kept as `sm_mean_loop`).
 pub fn with_generated_sm_mean(source: &str, table: &[u8]) -> String {
     assert!(source.contains("fn sm_mean(d0"), "the source holds the loop's sm_mean");
+    // SPIKE (S-GroundTex-6 E3, never merged): PLANET_SPIKE_E3=amb applies the ground sets' diffuse factor to the direct term only (the ambient divides
+    // it back out); =nog drops the factor everywhere (a diagnostic, not a fix).
+    let spiked: String;
+    let source: &str = match std::env::var("PLANET_SPIKE_E3").as_deref() {
+        Ok("amb") => {
+            spiked = source.replace("var amb = parts.amb * dm;", "var amb = parts.amb * dm / max(ml.diffuse, 1e-3);");
+            if spiked != source {
+                eprintln!("SPIKE E3: the diffuse factor on the direct term only");
+            }
+            &spiked
+        }
+        Ok("nog") => {
+            spiked = source.replace("return MaterialLit(gs.albedo * gs.diffuse / gbase, gs.rough, gs.normal, gs.diffuse);", "return MaterialLit(gs.albedo / gbase, gs.rough, gs.normal, 1.0);");
+            if spiked != source {
+                eprintln!("SPIKE E3: no diffuse factor");
+            }
+            &spiked
+        }
+        _ => source,
+    };
     source.replacen("fn sm_mean(d0", "fn sm_mean_loop(d0", 1) + &generated_sm_mean(table)
 }
 
@@ -598,18 +618,20 @@ struct MaterialLit {
     rough: f32,
     // REND-091: the shading normal (the detail's, or M2's with the pack bound)
     normal: vec3<f32>,
+    // SPIKE (S-GroundTex-6 E3, never merged): the ground sets' diffuse factor carried in `mul` (1 off the pack path)
+    diffuse: f32,
 };
 fn material_lit(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>, gd: GroundDetail, dm: vec3<f32>, base: vec3<f32>) -> MaterialLit {
     if (!SURFACE_MATERIAL) {
-        return MaterialLit(dm, gd.rough, gd.normal);
+        return MaterialLit(dm, gd.rough, gd.normal, 1.0);
     }
     if (mtab.flags.x == 0u || g.mode.x > 1u) {
-        return MaterialLit(dm, gd.rough, gd.normal);
+        return MaterialLit(dm, gd.rough, gd.normal, 1.0);
     }
     let dv = sm_drivers(in, up, tn, climate, drv, chn);
     let ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(tile_refs[in.node_index].w));
     // SPIKE-161 (a): the climate albedo the entry already formed for the detail's multiplier (`base`), not a second `albedo_of`.
-    return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w, gd.normal);
+    return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w, gd.normal, 1.0);
 }
 
 // The two views of the function (REND-080), drawn whether or not the lit plan turns it on: 14 the dominant material's albedo, 15 the two largest weights as
