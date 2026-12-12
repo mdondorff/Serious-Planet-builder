@@ -6,9 +6,11 @@
 pub const MAX_LAYERS: usize = 8;
 /// The blend's floor `e`: the denominator `D + e` is at least it, so the weights are continuous in the sums everywhere (REND-091).
 pub const BLEND_E: f64 = 0.02;
-/// The second set's fade over its weight: skipped below `FADE_LO`, full from `FADE_HI` (S-GroundTex-3 E3's level 11 threshold).
-pub const FADE_LO: f64 = 0.03;
-pub const FADE_HI: f64 = 0.06;
+/// The second set's fade over its blend share: skipped below `FADE_LO`, full from `FADE_HI` (REND-091; [0.32, 0.35] since S-GroundTex-5 S5, the lead
+/// 2026-12-12: WDEF-021's version-4 ramps blend two sets over wide areas, and a second set's sample below a share of 0.35 kept ground shading over
+/// 2.5 ms at hills-30m-midday; the fade's width, 0.03, is S-GroundTex-3 E3's).
+pub const FADE_LO: f64 = 0.32;
+pub const FADE_HI: f64 = 0.35;
 
 /// The function's weights summed per layer: `weights[i]` is slot `i`'s weight, `layer_of_slot[i]` its layer, none for a material without a set
 /// (LOOK-016: it adds to no layer). A layer at or past `layers` (the pack's count), or a pack of more than [`MAX_LAYERS`] layers, is refused naming it.
@@ -57,7 +59,7 @@ pub fn ranks(sums: &[f64; MAX_LAYERS]) -> [usize; 3] {
 }
 
 /// REND-091's blend: with `D = s1 + s2 - 2 s3`, `w1 = (s1 - s3) / (D + e)`, `w2 = (s2 - s3) / (D + e)`; the second faded by
-/// `f = smoothstep(0.03, 0.06, w2)`; both scaled by `T`, the layers' total (the weight of the materials with a set, at most 1); the rest is the flat share.
+/// `f = smoothstep(FADE_LO, FADE_HI, w2)` (0.32, 0.35); both scaled by `T`, the layers' total (the weight of the materials with a set, at most 1); the rest is the flat share.
 pub fn set_blend(sums: &[f64; MAX_LAYERS]) -> SetBlend {
     let [first, second, third] = ranks(sums);
     let (s1, s2, s3) = (sums[first], sums[second], sums[third]);

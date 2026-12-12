@@ -9,6 +9,9 @@
 
 ## 3. Checks
 - [ ] 3.1 tier A and B green; prepush
+- [x] 3.2a the paired cost at the 10 non-alpine poses: 1 of 10 over 2.5 ms (hills-30m-midday 2.55); option (b), the second set cut below 0.35, measured at the hills poses (2.11 at hills-30m)
+- [x] 3.2b REND-091's fade over [0.32, 0.35], the twin, the tie test and TEST-232's bounds (if the owner takes (b))
+- [ ] 3.2c re-time the 7 other non-alpine poses with the cut after merge (if (b))
 - [ ] 3.2 shader stats of the generated `sm_mean` with ten entries against nine (S4's tool, when merged); one paired REND-077 run in a window from the lead (E1's non-alpine cost at most 2.5 ms)
 - [ ] 3.3 the far views (alpine and hills at 300 and 30 km, planet-3000km, planet-12000km, coast-300km) on the product build for the owner's sheet
 

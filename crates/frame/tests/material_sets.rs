@@ -54,7 +54,8 @@ fn the_weights_and_the_flat_share_sum_to_one_and_are_never_negative() {
 #[test]
 fn every_layer_weight_obeys_the_continuity_bound_through_crossings_and_a_three_way_tie() {
     // Paths in the sums (the shader's inputs), steps of 1e-3: the second and third crossing, the first and second crossing (the swap), and
-    // through a three-way tie. Each layer's weight moves by at most 12 ds / (D_min + 0.02) between neighbouring steps (TEST-232's bound).
+    // through a three-way tie. Each layer's weight moves by at most 56 ds / (D_min + 0.02) + 8 ds between neighbouring steps (TEST-232's bound: 3 / (D + e)
+    // times the fade's 1 + w2 f' <= 18.5 at REND-091's [0.32, 0.35]).
     let paths: [&dyn Fn(f64) -> [f64; MAX_LAYERS]; 3] =
         [&|t| sums(&[0.6, 0.2 + 0.1 * t, 0.2 - 0.1 * t]), &|t| sums(&[0.4 + 0.1 * t, 0.4 - 0.1 * t, 0.2]), &|t| {
             sums(&[1.0 / 3.0 + 0.1 * t, 1.0 / 3.0 - 0.05 * t, 1.0 / 3.0 - 0.05 * t])
@@ -71,7 +72,7 @@ fn every_layer_weight_obeys_the_continuity_bound_through_crossings_and_a_three_w
                 let ps: [f64; MAX_LAYERS] = ps;
                 let pb: planet_frame::material_sets::SetBlend = pb;
                 let ds = (0..MAX_LAYERS).map(|i| (s[i] - ps[i]).abs()).fold(0.0, f64::max);
-                let bound = 12.0 * ds / (f64::min(d, pd) + 0.02) + 8.0 * ds + 1e-6;
+                let bound = 56.0 * ds / (f64::min(d, pd) + 0.02) + 8.0 * ds + 1e-6;
                 for i in 0..MAX_LAYERS {
                     let dw = (b.weight[i] - pb.weight[i]).abs();
                     assert!(dw <= bound, "path {k}, t {t:.3}, layer {i}: the weight moved {dw:.3e} over the bound {bound:.3e}");

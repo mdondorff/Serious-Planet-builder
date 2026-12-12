@@ -116,19 +116,24 @@ fn the_shaders_blend_is_the_twins_on_its_own_sums_and_within_the_derived_bound_o
     }
     let input: Vec<[f32; MAX_LAYERS]> = sums.iter().map(|s| s.map(|v| v as f32)).collect();
     let got = probe_sm_blend(&ctx, &input);
+    // TEST-232's own-sums bound, 3e-6: the second set's weight `f w2` moves by at most 1 + w2 f' <= 18.5 times the share's rounding (about 1e-7) at the
+    // fade's [0.32, 0.35] (REND-091 since S5), plus the T sum's 1.8e-7
+    let mut worst = 0.0f64;
     for (s32, g) in input.iter().zip(&got) {
         let own = set_blend(&s32.map(f64::from));
         for l in 0..MAX_LAYERS {
             let d = (f64::from(g[l]) - own.weight[l]).abs();
-            assert!(d <= 1e-6, "on its own sums {s32:?}: layer {l} {} against {}", g[l], own.weight[l]);
+            worst = worst.max(d);
+            assert!(d <= 3e-6, "on its own sums {s32:?}: layer {l} {} against {}", g[l], own.weight[l]);
         }
     }
+    println!("the blend on its own sums: the worst error is {worst:.2e} (bound 3e-6)");
     // against the CPU's f64 sums: dS is the f32 rounding of the sums here (the sums' own bound is the test above)
     for (s, g) in sums.iter().zip(&got) {
         let [a, b, c] = ranks(s);
         let d = s[a] + s[b] - 2.0 * s[c];
         let ds = s.iter().map(|v| (v - f64::from(*v as f32)).abs()).fold(0.0, f64::max);
-        let bound = 12.0 * ds / (d + 0.02) + 8.0 * ds + 1e-6;
+        let bound = 56.0 * ds / (d + 0.02) + 8.0 * ds + 1e-6;
         let want = set_blend(s);
         for l in 0..MAX_LAYERS {
             assert!((f64::from(g[l]) - want.weight[l]).abs() <= bound, "{s:?}: layer {l}");
@@ -156,7 +161,7 @@ fn the_shaders_blend_moves_no_more_than_the_bound_through_crossings_and_a_three_
             };
             let dmin = dd(&s).min(dd(&p));
             let ds = (0..MAX_LAYERS).map(|l| (s[l] - p[l]).abs()).fold(0.0, f64::max);
-            let bound = 12.0 * ds / (dmin + 0.02) + 8.0 * ds + 1e-6;
+            let bound = 56.0 * ds / (dmin + 0.02) + 8.0 * ds + 1e-6;
             for l in 0..MAX_LAYERS {
                 let dw = (f64::from(got[i][l]) - f64::from(got[i - 1][l])).abs();
                 assert!(dw <= bound, "path {k}, step {i}, layer {l}: moved {dw:.3e} over {bound:.3e}");

@@ -115,3 +115,19 @@ fn the_renderer_reads_no_ground_pack_from_the_environment() {
     }
     assert!(files > 20, "the check read {files} files: the crates' sources were not found");
 }
+
+// spec: REND-091, TEST-232
+#[test]
+fn the_sources_fade_the_second_set_over_the_twins_shares() {
+    // The shader writes the fade's corners as literals; the CPU twin names them (`FADE_LO`, `FADE_HI`): the two must be the same numbers.
+    let (lo, hi) = (planet_frame::material_sets::FADE_LO, planet_frame::material_sets::FADE_HI);
+    let fade = format!("let wb = tw * smoothstep({lo:?}, {hi:?}, w2) * w2;");
+    let mut seen = 0;
+    for (name, source, ground_sets) in planet_render::terrain::ground_sets_sources(32) {
+        if ground_sets {
+            assert!(source.contains(&fade), "{name}: the second set's fade is not `{fade}`");
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "no source draws the ground sets");
+}

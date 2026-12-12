@@ -521,7 +521,7 @@ fn sm_mean(d0: vec4<f32>, d1: vec4<f32>, d2: vec4<f32>, rule: u32) -> SmMean {
 }
 
 // REND-091's blend of the two largest sets over the third: with `D = s1 + s2 - 2 s3`, `w1 = (s1 - s3) / (D + 0.02)`, `w2 = (s2 - s3) / (D + 0.02)`,
-// the second faded by `smoothstep(0.03, 0.06, w2)`, the rest the flat share. Continuous in the sums everywhere (`planet_frame::material_sets`'s twin).
+// the second faded by `smoothstep(0.32, 0.35, w2)` (`planet_frame::material_sets::FADE_LO` and `FADE_HI`), the rest the flat share. Continuous in the sums everywhere (`planet_frame::material_sets`'s twin).
 struct SmBlend {
     // the per-layer weights after the fade (layers 0 to 3, 4 to 7); the flat share is 1 less their sum
     w0: vec4<f32>,
@@ -563,7 +563,7 @@ fn sm_set_blend(l0: vec4<f32>, l1: vec4<f32>) -> SmBlend {
     let w2 = (s2 - s3) / den;
     // REND-091: scaled by the layers' total (the weight of the materials with a set; one without adds to no layer, LOOK-016)
     let tw = min(dot(l0, vec4<f32>(1.0)) + dot(l1, vec4<f32>(1.0)), 1.0);
-    let wb = tw * smoothstep(0.03, 0.06, w2) * w2;
+    let wb = tw * smoothstep(0.32, 0.35, w2) * w2;
     let wa = tw * wa0;
     let f1 = f32(i1);
     let f2 = f32(i2);
