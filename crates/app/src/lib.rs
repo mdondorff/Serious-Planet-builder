@@ -65,7 +65,7 @@ modes:
   test-render   headless render harness
     --scene hello-triangle|tiles|terrain   render a scene (default hello-triangle)
     --script N|name          scripted terrain camera 0..9 or its name (default 3 = aerial-20km)
-    --ground-pack DIR        the ground texture pack (REND-090) the lit scenes' terrain binds (REND-091); without it `editor` binds the one pack folder under the first `SeriousPlanetData/library/packs/` above the working directory or the executable (several refused, naming them; none binds no pack) and `test-render` none; a folder without a loadable pack is refused before a device opens
+    --ground-pack DIR        the ground texture pack (REND-090) the lit scenes' terrain binds (REND-091); without it `editor` binds the folder `ground-<N>` of the largest `N` under the first `SeriousPlanetData/library/packs/` above the working directory or the executable (logged, with the ones skipped; none binds no pack) and `test-render` none; a folder without a loadable pack is refused before a device opens
     --shader-dump DIR        write the terrain's composed WGSL modules into DIR with an index.txt, for `cargo xtask shader-stats` (BUILD-093); also for `editor`
     --cells N --tau PX --frames N   terrain perf workload parameters (defaults 32, 6, 300)
     --floor-level N          the render floor (LOD-011, default 3): levels below it are not drawn, its 384 tiles at level 3 are the roots; test-render's terrain, streaming and lit scenes and generate's pre-fill take it, the viewer takes no flag; above --finest-level it is refused (the effective floor is the lower of the two)
@@ -1343,41 +1343,55 @@ pub fn ground_pack(o: &Options) -> Result<Option<planet_render::groundpack::Grou
     let (dir, how) = match &o.ground_pack {
         Some(dir) => (dir.clone(), "--ground-pack"),
         None if o.mode != Mode::Editor => return Ok(None),
-        None => match discover_ground_pack(&starts)? {
-            Some(dir) => (dir, "the discovered ground pack"),
-            None => return Ok(None),
-        },
+        None => {
+            let (found, log) = discover_ground_pack(&starts)?;
+            for l in &log {
+                eprintln!("{l}");
+            }
+            match found {
+                Some(dir) => (dir, "the discovered ground pack"),
+                None => return Ok(None),
+            }
+        }
     };
     planet_render::groundpack::GroundPack::load(&dir).map(Some).map_err(|e| format!("{how} {}: {e}", dir.display()))
 }
 
-/// The ground pack folder a run binds without `--ground-pack` (REND-091; owner's D2): the first `SeriousPlanetData/library/packs/` among the
-/// ancestors of `starts`, in order (ADR 0121's data root); its one subfolder, none when it holds none or no data root is found. Several are refused,
-/// naming them: the run then names its pack with `--ground-pack`. No environment variable or look key names a pack (CON-04).
-pub fn discover_ground_pack(starts: &[PathBuf]) -> Result<Option<PathBuf>, String> {
+/// The ground pack folder the viewer binds without `--ground-pack` (REND-091; owner's D2, the lead 2026-12-12): the first
+/// `SeriousPlanetData/library/packs/` among the ancestors of `starts`, in order (ADR 0121's data root), and in it the folder `ground-<N>` of the
+/// largest `N`; none when no data root is found or it holds no such folder. Returns the folder and the log lines: the pack bound, each `ground-<N>`
+/// skipped and each other entry ignored. No environment variable or look key names a pack (CON-04).
+pub fn discover_ground_pack(starts: &[PathBuf]) -> Result<(Option<PathBuf>, Vec<String>), String> {
     let Some(packs) = starts
         .iter()
         .flat_map(|s| s.ancestors().map(|a| a.join("SeriousPlanetData").join("library").join("packs")).collect::<Vec<_>>())
         .find(|p| p.is_dir())
     else {
-        return Ok(None);
+        return Ok((None, Vec::new()));
     };
-    let mut found: Vec<PathBuf> = std::fs::read_dir(&packs)
+    let mut log = Vec::new();
+    let mut sized: Vec<(u64, PathBuf)> = Vec::new();
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(&packs)
         .map_err(|e| format!("the ground packs folder {}: {e}", packs.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_dir())
         .collect();
-    found.sort();
-    match found.len() {
-        0 => Ok(None),
-        1 => Ok(found.pop()),
-        _ => Err(format!(
-            "{} holds {} ground packs ({}): name one with --ground-pack",
-            packs.display(),
-            found.len(),
-            found.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect::<Vec<_>>().join(", ")
-        )),
+    entries.sort();
+    for p in entries {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match name.strip_prefix("ground-").and_then(|n| n.parse::<u64>().ok()).filter(|_| p.is_dir()) {
+            Some(n) => sized.push((n, p)),
+            None => log.push(format!("ground pack: ignored {} (not a folder named ground-<N>)", p.display())),
+        }
     }
+    sized.sort();
+    let bound = sized.pop().map(|(_, p)| p);
+    if let Some(b) = &bound {
+        log.push(format!("ground pack: bound {} (the largest ground-<N> under {}; --ground-pack overrides)", b.display(), packs.display()));
+    }
+    for (_, p) in sized.iter().rev() {
+        log.push(format!("ground pack: skipped {}", p.display()));
+    }
+    Ok((bound, log))
 }
 
 #[cfg(test)]

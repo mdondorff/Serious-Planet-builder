@@ -39,7 +39,7 @@ Detail:
 - depends on REND-090 (E3's layout, the pack and its manifest), LOOK-016 (E3's per-material set, f0 and metallic), REND-089 (#1982's draw order) and REND-044 at 2.5 ms (the change `ground-share-2p5`); archived only after they are on main;
 - the pack's source:
   - the folder named by `--ground-pack DIR` (`planet editor`, the viewer, `planet test-render`, `cargo xtask perf`), loaded by the app (REND-090's loader) before any device opens and passed to the terrain renderer when it is made, fixed for the renderer's life;
-  - without the option the viewer (`planet editor`) binds the one pack folder under the first `SeriousPlanetData/library/packs/` among the ancestors of the working directory, then of the executable (ADR 0121's data root): none when there is no data root or no pack folder; several refused, naming them, so the run names one with the option (owner's D2, S-GroundTex-5);
+  - without the option the viewer (`planet editor`) binds the folder `ground-<N>` of the largest `N` under the first `SeriousPlanetData/library/packs/` among the ancestors of the working directory, then of the executable (ADR 0121's data root); it logs the pack bound, each `ground-<N>` skipped and each other entry ignored; none when there is no data root or no such folder (owner's D2, S-GroundTex-5; the lead, 2026-12-12: a deterministic pick, not a refused start);
   - without the option `planet test-render` and `cargo xtask perf` bind none, so a scene's pixels never depend on the data a machine holds; tests and goldens that draw a pack name the committed CI pack (`tests/assets/ground-pack`);
   - no look key and no environment variable name a pack (CON-04);
   - a folder that holds no loadable pack refuses the run, naming the folder and the cause; `planet generate` refuses the option (the pack never changes a tile);
@@ -82,8 +82,8 @@ Detail:
 - **THEN** the first run binds the pack and draws the sets; the second binds none and draws as with the function's pack unbound
 
 #### Scenario: The viewer discovers the pack
-- **WHEN** `planet editor` starts without `--ground-pack` below a data root whose `library/packs/` holds one pack folder, then two
-- **THEN** it binds that pack; with two it refuses the run, naming both and the option
+- **WHEN** `planet editor` starts without `--ground-pack` below a data root whose `library/packs/` holds `ground-512`, `ground-2048` and a folder `experiments`
+- **THEN** it binds `ground-2048` and logs `ground-512` as skipped and `experiments` as ignored
 
 #### Scenario: A bad pack folder is refused
 - **WHEN** `--ground-pack` names a folder with no `pack.toml`
