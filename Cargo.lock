@@ -1572,10 +1572,12 @@ version = "0.0.0"
 name = "planet-render"
 version = "0.0.0"
 dependencies = [
+ "ash",
  "bcdec_rs",
  "egui",
  "egui-wgpu",
  "libm",
+ "naga",
  "planet-core",
  "planet-frame",
  "planet-generators",

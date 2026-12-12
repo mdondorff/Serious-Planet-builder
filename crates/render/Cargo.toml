@@ -22,6 +22,12 @@ path = "tests/oracle_all.rs"
 name = "gpu_all"
 path = "tests/gpu_all.rs"
 
+# The shader statistics tool (BUILD-093): its unit tests are a tier A binary of their own (`shader_stats`, not gpu_ or oracle_).
+[[example]]
+name = "shader_stats"
+path = "examples/shader_stats.rs"
+test = true
+
 [dependencies]
 planet-core.workspace = true
 planet-frame.workspace = true
@@ -44,6 +50,9 @@ planet-testkit.workspace = true
 planet-world-def.workspace = true
 # Test builds enable the test-only reference renderer (REND-031); no non-dev dependency edge may.
 planet-render = { workspace = true, features = ["reference-renderer"] }
+# The shader statistics example (BUILD-093, ADR 0142): naga writes SPIR-V as wgpu-hal does, ash asks the Vulkan driver for its statistics.
+ash = "=0.38.0"
+naga = { version = "=30.0.1", features = ["wgsl-in", "spv-out"] }
 
 [features]
 # The test-only reference renderer (ADR 0062 point 1, REND-031): a minimal debug-view renderer from CPU meshes, the independent reference of the
