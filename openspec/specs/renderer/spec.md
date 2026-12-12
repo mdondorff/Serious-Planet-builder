@@ -1399,11 +1399,11 @@ Detail:
 - **THEN** every lane is bit-equal except at morph 1 of a blending node, where the value is the quadrant's read within the bound
 
 ### Requirement: REND-080 The terrain shader evaluates the surface material function as presentation
-When the lit plan turns it on (off by default), the terrain shader SHALL evaluate the surface material function of GEN-221 per fragment as presentation data (ADR 0138 points 10, 11 and 14): over the driver vector of the fragment's own reads, the break-up of GEN-222 from the node's integer anchor, and the body's table and the node's surface-type rule carried by the plan (CON-03). On identical inputs its hash words and octave cells SHALL be the CPU's bit for bit, its break-up within 2e-6 and its weights within 1e-4 (on a table of the ramp width of the Detail). Turned off, no pixel SHALL change, and the product pipelines SHALL hold none of its code.
+When the lit plan turns it on (by default, LOOK-015), the terrain shader SHALL evaluate the surface material function of GEN-221 per fragment as presentation data (ADR 0138 points 10, 11 and 14): over the driver vector of the fragment's own reads, the break-up of GEN-222 from the node's integer anchor, and the body's table and the node's surface-type rule carried by the plan (CON-03). On identical inputs its hash words and octave cells SHALL be the CPU's bit for bit, its break-up within 2e-6 and its weights within 1e-4 (on a table of the ramp width of the Detail). Turned off, no pixel SHALL change, and the product pipelines SHALL hold none of its code.
 
 Verify: A, B, C
 Status: active
-Source: Lead 2026-12-09 (S-GroundTex-3 E3, order #226; the readings of the gate), ADR 0138 points 8, 10, 11, 13 and 14, ADR 0137, GEN-221, GEN-222, WDEF-021, REND-044, REND-079, LOOK-015, CON-03, CON-11; Lead 2026-12-10 (S-GroundTex-5 E1: with the pack bound, REND-091 replaces the detail)
+Source: Lead 2026-12-09 (S-GroundTex-3 E3, order #226; the readings of the gate), ADR 0138 points 8, 10, 11, 13 and 14, ADR 0137, GEN-221, GEN-222, WDEF-021, REND-044, REND-079, LOOK-015, CON-03, CON-11; Lead 2026-12-10 (S-GroundTex-5 E1: with the pack bound, REND-091 replaces the detail); the owner's D2 of S-GroundTex-5 (on by default)
 Detail:
 - the driver vector (WDEF-021's channels) from the fragment's reads: `slope_cos` the dot of the normalised `tile_normal(in)` (the morph-blended normal of ADR 0137, never the look's detail normal) with up; `height_m` the fragment's height less the water level; `liquid_depth_m` the fragment's own (REND-092); `temperature_c` and `precipitation_mm` from `tile_climate`; `soil_depth_m`, `moisture` and `insolation` from `tile_drivers`; `fill_depth_m` and `erosion_depth_m` from `tile_channels` (the fragment's one atlas read, REND-079); `breakup` the GPU's own GEN-222;
 - the break-up's anchor: per node the cell `floor(32 R d0)` of each axis as an i32 and its fraction, `d0` the direction of the node's origin, from f64 on the CPU, and `rho = R / |origin|`; the fragment's offset in 1/32 m is `32 R (u - u0)`, `u = normalize(up0 + l k)`, formed without a planet-scale value as `R (u - u0) = up0 R (1/|v| - 1) + l rho / |v|` with `R delta = 2 rho (l . up0) + rho k |l|^2` and `R (1/|v| - 1) = -R delta / (s (1 + s))`, `s = sqrt(1 + delta)` (CON-11); the cells and the hash are the CPU's for the same anchor and offset; the offset of a fragment is presentation;
@@ -1420,7 +1420,7 @@ Detail:
 - cost: the terrain pass with the function on against off at the ground baseline's poses on the discrete GPU (`cargo xtask perf stream ground-baseline` with and without a `--look` file that turns it on), against REND-044's share, reported (a window on the reference machine), not gated here.
 
 #### Scenario: Off
-- **WHEN** every golden view is drawn with the lit plan's material function off (the default)
+- **WHEN** every golden view is drawn with the lit plan's material function off (a look file that writes `on = false`)
 - **THEN** no golden changes
 
 #### Scenario: The function against the CPU
@@ -1647,12 +1647,15 @@ When the lit plan turns the surface material function on (REND-080) and the mate
 
 Verify: A, B, C
 Status: active
-Source: Lead 2026-12-10 (S-GroundTex-5 E1, order #241); owner 2026-12-11 (AO out of g: REND-090, #2000); owner with Carbon 2026-12-10 (D1 of S-GroundTex-4: E1 and M2 promoted into O5); `spikes/sgt4-e4/results/` (E4; F9 31857's hard edge from the cut by slot); SPIKE-161, SPIKE-160, REND-080, REND-044, REND-089, REND-090, LOOK-015, LOOK-016, GEN-221; owner 2026-12-11 via the lead (#244: the pack's source, E3's task 4.3)
+Source: Lead 2026-12-10 (S-GroundTex-5 E1, order #241); the owner's D2 of S-GroundTex-5 and the lead, 2026-12-12 (the viewer discovers the pack); owner 2026-12-11 (AO out of g: REND-090, #2000); owner with Carbon 2026-12-10 (D1 of S-GroundTex-4: E1 and M2 promoted into O5); `spikes/sgt4-e4/results/` (E4; F9 31857's hard edge from the cut by slot); SPIKE-161, SPIKE-160, REND-080, REND-044, REND-089, REND-090, LOOK-015, LOOK-016, GEN-221; owner 2026-12-11 via the lead (#244: the pack's source, E3's task 4.3)
 Detail:
 - depends on REND-090 (E3's layout, the pack and its manifest), LOOK-016 (E3's per-material set, f0 and metallic), REND-089 (#1982's draw order) and REND-044 at 2.5 ms (the change `ground-share-2p5`); archived only after they are on main;
 - the pack's source:
   - the folder named by `--ground-pack DIR` (`planet editor`, the viewer, `planet test-render`, `cargo xtask perf`), loaded by the app (REND-090's loader) before any device opens and passed to the terrain renderer when it is made, fixed for the renderer's life;
-  - without the option no pack is bound; no look key and no environment variable name it (CON-04);
+  - without the option the viewer window (`planet editor` with a window: not `--offscreen`, `--no-window`, `--smoke` or `--repro`) binds the folder `ground-<N>` of the largest `N` under the first `SeriousPlanetData/library/packs/` among the ancestors of the working directory, then of the executable (ADR 0121's data root); it logs the pack bound, each `ground-<N>` skipped and each other entry ignored; none when there is no data root or no such folder (owner's D2, S-GroundTex-5; the lead, 2026-12-12: a deterministic pick, not a refused start);
+  - without the option every other app run (`planet test-render`, the editor's offscreen, no-window, smoke and repro runs) binds none, so a scene's pixels never depend on the data a machine holds; tests and goldens that draw a pack name the committed CI pack (`tests/assets/ground-pack`);
+  - a `cargo xtask perf` run that judges REND-044 or BUDG-002 (the cost, layer-1, baseline and bench scenes, `perf lit`, and the streaming scenes with `--lit`) passes the pack by the viewer's rule explicitly as `--ground-pack` and logs it, so its timings measure what the owner sees; with none found it is refused, naming the option; a smoke run and a run that names its pack are unchanged (the lead, 2026-12-12);
+  - no look key and no environment variable name a pack (CON-04);
   - a folder that holds no loadable pack refuses the run, naming the folder and the cause; `planet generate` refuses the option (the pack never changes a tile);
   - the unlit debug paths (the edit and envelope perf scenes, the pipelined script) draw no lit plan and bind none;
 - the textures (REND-090): group 0 binding 8 `albedo_height` (rgb the albedo in sRGB, a the height), 9 `normal` (the direction's stereographic projection, decoded after the filter), 12 `rough_ao` (r the roughness, g = the mip's mean normal length; AO out of g, owner 2026-12-11), 11 the sampler (trilinear, repeat), one layer per set in all three; binding 10 stays REND-080's table;
@@ -1685,13 +1688,17 @@ Detail:
 - **WHEN** a fragment's three largest set sums are equal
 - **THEN** `w1` and `w2` are 0, and the fragment takes the function's mean with no texture variation
 
-#### Scenario: Off by default
-- **WHEN** the lit plan carries no surface material part, or the part with the function off, or the pack is not bound
-- **THEN** every golden is unchanged and the product pipelines hold none of REND-091's code
+#### Scenario: Off without the function or the pack
+- **WHEN** the look writes `on = false`, or the function is on and no pack is bound
+- **THEN** the draw is today's ground detail with the function off and REND-080's with it on and no pack, and the product pipelines hold none of REND-091's code
 
 #### Scenario: The pack comes from the command line
 - **WHEN** `planet test-render` runs the material bench with `--ground-pack` naming the CI pack, and again without the option with `PLANET_GROUND_PACK` set
 - **THEN** the first run binds the pack and draws the sets; the second binds none and draws as with the function's pack unbound
+
+#### Scenario: The viewer discovers the pack
+- **WHEN** the viewer window starts without `--ground-pack` below a data root whose `library/packs/` holds `ground-512`, `ground-2048` and a folder `experiments`
+- **THEN** it binds `ground-2048` and logs `ground-512` as skipped and `experiments` as ignored
 
 #### Scenario: A bad pack folder is refused
 - **WHEN** `--ground-pack` names a folder with no `pack.toml`
