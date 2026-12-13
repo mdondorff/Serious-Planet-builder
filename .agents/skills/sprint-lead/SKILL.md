@@ -12,7 +12,7 @@ Use this skill ONLY when `cargo xtask ag2-mode status` prints `lead`. If it prin
 2. **Bind `conversationId`:** run `cargo xtask slot register-lead --cid <own-cid>` (succeeds once per sprint when `<git-common-dir>/planet-harness/lead.cid` is unset; unlocks Lead permissions in `agent-guard`, `BUILD-062`).
 3. **Load live state:** read:
    - `docs/constitution.md` (`CON-01`..`CON-31`)
-   - `docs/routing.md` (roles, communication tiers, rules 1–20)
+   - `docs/routing.md` (roles, communication tiers, rules 1–21)
    - Active sprint `docs/milestones/<M>.md` (or draft between sprints)
    - Active epics under `docs/epics/*.md`
    - `docs/status.md`
