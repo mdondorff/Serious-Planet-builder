@@ -1,21 +1,16 @@
-# S-GroundTex-6 E2 record: the height blend alone (draft, waiting for the owner)
+# S-GroundTex-6 E2 record: the height blend alone (promoted)
 Row: E2 [ground-textures O5], mode P, lane crusader
-Final state: draft; row `waiting-owner` (the lead, 2026-12-12 23:4x): the owner's "D1 promote both" (2026-12-12, answering the lead's "D1: promote E1 and E2 (at S5's cut)?") awaits the three answers below; at S1's cut, into the port with E1; the low cut stays a later option
+Final state: promoted at S1's cut (owner, 2026-12-12: "D1 promote both"; owner, 2026-12-13: "B; defer both; accept"), into the port with E1; the low cut stays a later option
 Branch: tag `spike/sgt6-e12-look` (a1b0fa63d; E2 on `spike/sgt6-e2` 6584c7570 on main 3f49b0b86 with S1); tables in `lanes/digest/sprints/S-GroundTex-6/`
-
-## Waiting for the owner (research-review NOT READY f582b5452; the lead asks in the morning summary)
-1. Which launch "Alpine low" was: B (S1's cut) or C (the low cut); the look verdict rests on the cut promoted.
-2. REND-083 (c) and the no-pop check over LOD 6.5 to 8: waived, or deferred to the port.
-3. The cost: E2 alone fails 0.15 ms (+0.20 to +0.39); an exception that E1 pays (net -0.08 to -0.31 at all 13).
 
 ## Criteria (set at the sprint's opening, 2026-12-12)
 | Criterion | Class | Value | Result | Verdict |
 |---|---|---|---|---|
-| Cost | num | at most 0.15 ms at the 13 poses (E2 alone) | at S1's cut +0.20 to +0.39 ms | owner exception (2026-12-12, D1 promote both): paid by E1 (net -0.08 to -0.31 at all 13, `e12-net-table.txt`) |
+| Cost | num | at most 0.15 ms at the 13 poses (E2 alone) | at S1's cut +0.20 to +0.39 ms | owner exception (2026-12-13, "accept"): E2 alone fails; paid by E1 (net -0.08 to -0.31 at all 13, `e12-net-table.txt`) |
 | shader-stats | num | before the stills, no register step (BUILD-093) | 168 registers both ways; +32 B local, +2.7 KB code | pass |
-| REND-083 (c) | num | at most 1 m on the ramp | not run on this build | not run; owner asked 2026-12-12 |
-| No pop at LOD 6.5 to 8 | num | the owner's flight | not named in the owner's verdict (inferred: the term fades with M2's distance fade) | not run; owner asked 2026-12-12 |
-| Look | look | the owner's flight on the spike build (owner, 2026-12-12) | "Alpine low: looking correct afaict", other areas reasonable (22:25); which launch "Alpine low" was (B at S1's cut or C at the low cut): owner asked 2026-12-12 | pass at the owner's word (D1) |
+| REND-083 (c) | num | at most 1 m on the ramp | not run on this build | deferred to the port as an entry criterion (owner, 2026-12-13) |
+| No pop at LOD 6.5 to 8 | num | the owner's flight | not named in the owner's verdict (inferred: the term fades with M2's distance fade) | deferred to the port as an entry criterion (owner, 2026-12-13) |
+| Look | look | the owner's flight on the spike build (owner, 2026-12-12) | "Alpine low: looking correct afaict", other areas reasonable (22:25); "Alpine low" was launch B, S1's cut (owner, 2026-12-13) | pass |
 
 ## The change
 - Each set's height (the albedo's alpha) rides M2's taps, planes and fades as its albedo does, faded to the set's mean with M2's distance fade.
