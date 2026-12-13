@@ -19,7 +19,7 @@ pub const EPS: f64 = 0.005;
 const SLOPE_MARGIN: f64 = 0.02;
 
 pub fn enabled() -> bool {
-    std::env::var_os("PLANET_SPIKE_E1_FLAG").is_some()
+    planet_render::spike_flag(planet_render::SPIKE_FLAG_E1_FLAG) || std::env::var_os("PLANET_SPIKE_E1_FLAG").is_some()
 }
 
 #[derive(Clone, Copy)]

@@ -2,7 +2,23 @@
 //! that draw the plan: compact terrain, atmosphere, lit post, water, the window and the egui layer, with the render graph and the GPU timing.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// Spike-only runtime flags (`spike/sgt7-e3-pruning`): bit 0 = E1 flag, bit 1 = E2 height blend, bit 2 = E3 3-entry ceiling, bit 3 = E1 one-material ceiling, bit 4 = E3 exact pruning, bit 5 = no breakup, bit 6 = 1-set M2 only, bit 7 = lazy drv/chn in fs_lit_atmo_view.
+pub static SPIKE_FLAGS: AtomicU32 = AtomicU32::new(0);
+pub const SPIKE_FLAG_E1_FLAG: u32 = 1 << 0;
+pub const SPIKE_FLAG_E2_HB: u32 = 1 << 1;
+pub const SPIKE_FLAG_E3_CEIL: u32 = 1 << 2;
+pub const SPIKE_FLAG_E1_ONE: u32 = 1 << 3;
+pub const SPIKE_FLAG_E3_PRUNE: u32 = 1 << 4;
+pub const SPIKE_FLAG_E3_NOBR: u32 = 1 << 5;
+pub const SPIKE_FLAG_E3_ONESET: u32 = 1 << 6;
+pub const SPIKE_FLAG_E3_NODRV: u32 = 1 << 7;
+
+pub fn spike_flag(bit: u32) -> bool {
+    (SPIKE_FLAGS.load(Ordering::Relaxed) & bit) != 0
+}
 
 pub mod annotate;
 pub mod atmosphere;

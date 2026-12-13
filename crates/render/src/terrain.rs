@@ -131,7 +131,7 @@ fn m2_foot(local: vec3<f32>) -> f32 {
     let mut m2 = include_str!("m2.wgsl").to_string();
     // Spike only (S-GroundTex-6 E2, off by default): PLANET_SPIKE_E2_HB=1 turns the height blend on; PLANET_SPIKE_E2_CUT=low lowers S1's ratio fade
     // of the second set from [0.44, 0.54] to [0.05, 0.10] (the owner's cut, the lead 2026-12-12).
-    if std::env::var("PLANET_SPIKE_E2_HB").is_ok_and(|v| v == "1") {
+    if crate::spike_flag(crate::SPIKE_FLAG_E2_HB) || std::env::var("PLANET_SPIKE_E2_HB").is_ok_and(|v| v == "1") {
         let c = "const E2_HB_ON: bool = false;";
         assert_eq!(m2.matches(c).count(), 1, "E2's switch");
         m2 = m2.replace(c, "const E2_HB_ON: bool = true;");
@@ -143,7 +143,7 @@ fn m2_foot(local: vec3<f32>) -> f32 {
     }
     // Spike only (S-GroundTex-6 E1, the ceilings; cost variants that draw wrong pixels on purpose): PLANET_SPIKE_E1_ONE makes material_lit take
     // material slot 0 everywhere (no sm_mean, no drivers: the one-material flag at full coverage); PLANET_SPIKE_E1_NOFB drops the second face's frame.
-    if std::env::var_os("PLANET_SPIKE_E1_ONE").is_some() {
+    if crate::spike_flag(crate::SPIKE_FLAG_E1_ONE) || std::env::var_os("PLANET_SPIKE_E1_ONE").is_some() {
         let call =
             "        let dv = sm_drivers(in, up, tn, climate, drv, chn);\n        ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(mword));";
         assert_eq!(out.matches(call).count(), 1, "material_lit's sm_mean call");
@@ -152,6 +152,44 @@ fn m2_foot(local: vec3<f32>) -> f32 {
             "        ms = sm_none(); ms.acc = mtab.appearance[0u]; ms.id0 = 0u; ms.w0 = 1.0; ms.l0 = vec4<f32>(1.0, 0.0, 0.0, 0.0);",
             1,
         );
+    }
+    // Spike only (S-GroundTex-7 E3 phase 1, ceiling): PLANET_SPIKE_E3_CEIL=1 evaluates only the 3 alpine entries (rock, scree, snow) and their 3 used channels (slope, temp, breakup).
+    if crate::spike_flag(crate::SPIKE_FLAG_E3_CEIL) || std::env::var("PLANET_SPIKE_E3_CEIL").is_ok_and(|v| v == "1") {
+        let call =
+            "        let dv = sm_drivers(in, up, tn, climate, drv, chn);\n        ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(mword));";
+        assert_eq!(out.matches(call).count(), 1, "material_lit's sm_mean call");
+        let br_expr = if crate::spike_flag(crate::SPIKE_FLAG_E3_NOBR) {
+            "0.5"
+        } else {
+            "material_breakup(in.node_index, in.local, up)"
+        };
+        out = out.replacen(
+            call,
+            &format!(
+                "        let dv = SmDrivers(vec4<f32>(dot(normalize(tn), up), 0.0, 0.0, climate.x), vec4<f32>(0.0), vec4<f32>(0.0, 0.0, {br_expr}, 0.0));\n        ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(mword));"
+            ),
+            1,
+        );
+    } else if crate::spike_flag(crate::SPIKE_FLAG_E3_NOBR) {
+        let br_call = "material_breakup(in.node_index, in.local, up)";
+        assert!(out.contains(br_call), "sm_drivers breakup call");
+        out = out.replace(br_call, "0.5");
+    }
+    // Spike only (S-GroundTex-7 E3 attribution): skip atlas_cells/tile_drivers/tile_channels in lit material view (g.mode.x <= 1u && mtab.flags.x != 0u) to check whether driver hoists them.
+    if crate::spike_flag(crate::SPIKE_FLAG_E3_NODRV) {
+        let reads = "    let cells = atlas_cells(in);\n    let drv = tile_drivers(in, cells);\n    let chn = tile_channels(in, cells);\n";
+        let lazy = "    var drv = vec3<f32>(0.0);\n    var chn = vec2<f32>(0.0);\n    if (g.mode.x > 1u || mtab.flags.x == 0u) {\n        let cells = atlas_cells(in);\n        drv = tile_drivers(in, cells);\n        chn = tile_channels(in, cells);\n    }\n";
+        assert!(out.contains(reads), "fs_lit drv/chn reads");
+        out = out.replace(reads, lazy);
+    }
+    // Spike only (S-GroundTex-7 E3 attribution): skip M2's second texture set while keeping full sm_mean + sm_drivers + breakup live.
+    if crate::spike_flag(crate::SPIKE_FLAG_E3_ONESET) {
+        let wb_check = "    if (b.wb > 0.0) {\n        sb = e5_sample_f(b.second, ed, fa, fb, nrm, height, foot, true);\n    }";
+        assert_eq!(m2.matches(wb_check).count(), 1, "ground_sets second set");
+        m2 = m2.replacen(wb_check, "    if (false && b.wb > 0.0) {\n        sb = e5_sample_f(b.second, ed, fa, fb, nrm, height, foot, true);\n    }", 1);
+        let wb_init = "    var wb = b.wb;";
+        assert_eq!(m2.matches(wb_init).count(), 1, "ground_sets wb init");
+        m2 = m2.replacen(wb_init, "    var wb = 0.0;", 1);
     }
     // Spike only: PLANET_SPIKE_E1_FLAGTINT paints flagged nodes red (proves the flagged path runs on the GPU).
     if std::env::var_os("PLANET_SPIKE_E1_FLAGTINT").is_some() {

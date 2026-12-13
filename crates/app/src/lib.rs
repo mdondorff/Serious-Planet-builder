@@ -654,6 +654,24 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--look" => o.look = Some(PathBuf::from(it.next().ok_or("--look needs a path to a look file")?)),
             "--ground-pack" => o.ground_pack = Some(PathBuf::from(it.next().ok_or("--ground-pack needs a pack folder")?)),
             "--shader-dump" => o.shader_dump = Some(PathBuf::from(it.next().ok_or("--shader-dump needs a folder")?)),
+            "--spike-flags" => {
+                let raw = it.next().ok_or("--spike-flags needs comma-separated flags")?;
+                let mut bits = 0u32;
+                for tok in raw.split(',').filter(|s| !s.is_empty()) {
+                    bits |= match tok {
+                        "flag" => planet_render::SPIKE_FLAG_E1_FLAG,
+                        "hb" => planet_render::SPIKE_FLAG_E2_HB,
+                        "ceil3" => planet_render::SPIKE_FLAG_E3_CEIL,
+                        "one" => planet_render::SPIKE_FLAG_E1_ONE,
+                        "prune" => planet_render::SPIKE_FLAG_E3_PRUNE,
+                        "nobr" => planet_render::SPIKE_FLAG_E3_NOBR,
+                        "oneset" => planet_render::SPIKE_FLAG_E3_ONESET,
+                        "nodrv" => planet_render::SPIKE_FLAG_E3_NODRV,
+                        other => return Err(format!("--spike-flags: unknown flag '{other}'")),
+                    };
+                }
+                planet_render::SPIKE_FLAGS.store(bits, std::sync::atomic::Ordering::Relaxed);
+            }
             "--cache-dir" => o.cache_dir = Some(PathBuf::from(it.next().ok_or("--cache-dir needs a directory")?)),
             "--verify-cache" => o.verify_cache = Some(PathBuf::from(it.next().ok_or("--verify-cache needs a directory")?)),
             "--compact-cache" => o.compact_cache = Some(PathBuf::from(it.next().ok_or("--compact-cache needs a directory")?)),

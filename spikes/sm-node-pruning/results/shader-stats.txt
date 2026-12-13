@@ -1,0 +1,17 @@
+S-GroundTex-7 E3 (SPIKE-165): shader-stats (BUILD-093, ADR 0142)
+Adapter: NVIDIA GeForce RTX 3080 Ti Laptop GPU (vendor 0x10de, driver 621.01, Vulkan 1.4.357)
+Toolchain: naga 30.0.1 SPIR-V 1.6 as wgpu-hal 30 (bounds: index restrict, buffer unchecked (robustBufferAccess2), image unchecked (robustImageAccess))
+Override constants: SURFACE_MATERIAL=1
+Entry point: vs+fs_lit_atmo (VS unchanged across all variants: 116 regs, 0 B local, 0 B stack, 42,112 B)
+Note: counts are this driver's, examples only; REND-077 timing decides cost.
+
+Variant          Hash              Stage  Regs  Local B  Stack B  Binary B  Delta vs base-nohb  Notes
+base-nohb        a2d251b1a43197a2  FS      168        0        0    180096                   0  E1 spill fix + flag, E2_HB off (9 entries, 21 resp, 11 ch)
+ceil3-nohb       3613c9102d7e09f8  FS      168        0        0    176384               -3712  3 alpine entries {rock,scree,snow}, 4 resp, 3 ch {slope,temp,breakup}
+ceil3-nodrv      faad26efbef1f776  FS      168        0        0    176640               -3456  ceil3 + explicit lazy drv/chn guard (confirms driver already sinks drv/chn)
+ceil3-nobr       8c18cfb6d7f075fb  FS      168        0        0    166016              -14080  ceil3 + material_breakup=0.5 (breakup alone = -10,368 B)
+oneset           f8ce8fa8765c8d02  FS      168        0        0    151552              -28544  full sm_mean + breakup, M2 2nd set (b.wb) compiled out (-28,544 B)
+one-nohb         37f213187a2efe7f  FS      168        0        0    164608              -15488  PLANET_SPIKE_E1_ONE (E2_HB off): no sm_mean/breakup, 2nd set skipped at runtime
+base-hb          51c6f315a7311299  FS      168       80        0    182272               +2176  E1 spill fix + flag + E2_HB=1 (sa: E5Sample live across 2nd e5_sample_f -> +80 B)
+ceil3-hb         fd1c5b69167fb77f  FS      168       80        0    178560               -1536  E1 + E2_HB=1 + ceil3 (-3,712 B vs base-hb)
+one-hb           8fe2552d1ce51b0e  FS      168       80        0    166784              -13312  E1_ONE + E2_HB=1 (-15,488 B vs base-hb; +80 B local persists inside m2.wgsl)

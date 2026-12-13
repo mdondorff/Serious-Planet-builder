@@ -85,9 +85,15 @@ pub fn generated_sm_mean(t: &[u8]) -> String {
         "\n// SPIKE-161 (b): generated from the body's table at pipeline creation (`generated_sm_mean`); the loop's form is `sm_mean_loop`.\n\
 fn sm_mean(d0: vec4<f32>, d1: vec4<f32>, d2: vec4<f32>, rule: u32) -> SmMean {\n    let br = d2.z;\n    let v0 = d0 + sm_bias(rule, 0u);\n    let v1 = d1 + sm_bias(rule, 1u);\n    let v2 = d2 + sm_bias(rule, 2u);\n    var acc = vec4<f32>(0.0);\n    var left = 1.0;\n    var to = sm_none();\n    var l0 = vec4<f32>(0.0);\n    var l1 = vec4<f32>(0.0);\n",
     );
+    // Spike only (S-GroundTex-7 E3 phase 1, ceiling): PLANET_SPIKE_E3_CEIL=1 or --spike-flags ceil3 keeps only the 3 dominant alpine entries (slots 0 rock, 1 scree, 8 snow).
+    let ceil3 = crate::spike_flag(crate::SPIKE_FLAG_E3_CEIL) || std::env::var("PLANET_SPIKE_E3_CEIL").is_ok_and(|v| v == "1");
+    let keep = |slot: u32| !ceil3 || matches!(slot, 0 | 1 | 8);
     for e in (0..n).rev() {
         if sm_word(t, SM_ENTRY0 + e, 3) == 1 {
             let slot = sm_word(t, SM_ENTRY0 + e, 0);
+            if !keep(slot) {
+                continue;
+            }
             let (m0, m1) = mask(slot);
             out += &format!(
                 "    {{\n{}        let c = clamp(p, 0.0, 1.0);\n        let w = c * left;\n        acc = acc + w * mtab.appearance[{slot}u];\n        to = sm_push(to, {slot}u, w);\n        l0 = l0 + w * {m0};\n        l1 = l1 + w * {m1};\n        left = left * (1.0 - c);\n    }}\n",
@@ -99,6 +105,9 @@ fn sm_mean(d0: vec4<f32>, d1: vec4<f32>, d2: vec4<f32>, rule: u32) -> SmMean {\n
     for e in 0..n {
         if sm_word(t, SM_ENTRY0 + e, 3) == 0 {
             let slot = sm_word(t, SM_ENTRY0 + e, 0);
+            if !keep(slot) {
+                continue;
+            }
             let (m0, m1) = mask(slot);
             out += &format!(
                 "    {{\n{}        s = s + p;\n        acc_s = acc_s + p * mtab.appearance[{slot}u];\n        ts = sm_push(ts, {slot}u, p);\n        sl0 = sl0 + p * {m0};\n        sl1 = sl1 + p * {m1};\n    }}\n",
