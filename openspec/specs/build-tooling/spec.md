@@ -1183,10 +1183,10 @@ Detail:
 
 Verify: A
 Status: active
-Source: ADR 0128, owner (2026-12-09 dual-mode harness; 2026-12-13 routing rule 21), CON-23, CON-25, BUILD-002, BUILD-026, BUILD-044
+Source: ADR 0128, owner (2026-12-09 dual-mode harness; 2026-12-13 routing rule 21; 2026-12-13 the Claude companion), CON-23, CON-25, BUILD-002, BUILD-026, BUILD-044
 Detail:
 - Per-clone state lives under `<git-common-dir>/planet-harness/` (`mode.txt`, defaulting to `companion` when absent; `lead.cid`; `slots/*.lease`), shared across the clone root and its worktrees so any fresh clone boots in `companion` mode.
-- Hard-denied in every mode and role: `docs/constitution.md`, sibling workspaces outside `<owned-root>`, direct writes to `<git-common-dir>/planet-harness/**`, mutating `cargo xtask ag2-mode` invocations, Claude lane files (`lanes/{explorer,crusader,spikes,architect,bulldozer,planner}*`), direct/bare/force `git push` to `main`/`master`, `gh repo delete|archive`, repository scripts (`BUILD-002`), and `cargo` under `quiet` (< 60 min) or `exclusive` locks.
+- Hard-denied in every mode and role: `docs/constitution.md`, sibling workspaces outside `<owned-root>`, direct writes to `<git-common-dir>/planet-harness/**`, mutating `cargo xtask ag2-mode` invocations, Claude lane files (`lanes/{explorer,crusader,spikes,architect,bulldozer,planner,cc}*`, `cc` the Claude companion's backlog files), direct/bare/force `git push` to `main`/`master`, `gh repo delete|archive`, repository scripts (`BUILD-002`), and `cargo` under `quiet` (< 60 min) or `exclusive` locks.
 - `companion` mode denies `docs/status.md`, `docs/milestones/<M>.md`, `lanes/digest/**`, `perf`, `quiet off`, and lead-only `slot <lease|claim|release|destroy|register-lead>`, allowing owned-clone files, `tmp/{heavy,ag2}/**`, `lanes/ag2-*.md`, `slot status`, and pre-cutover `slot init`.
 - `lead` mode resolves role by `conversationId`:
   - Lead (`cid == lead.cid`): allows root checkout, `docs/status.md`, `docs/milestones/<M>.md`, `docs/epics/*.md`, `docs/parking.md`, `lanes/digest/**`, `lanes/ag2-*.md`, `tmp/{heavy,ag2}/**`, and `slot <init|status|lease|release|destroy>`; `perf` and `quiet off` return `force_ask`.
@@ -1463,7 +1463,7 @@ Source: ADR 0130 points 1-6 (proposed, applied while proposed; owner 2026-11-27)
 - **THEN** plan fails as in BUILD-053
 
 #### Scenario: The firewall
-- **WHEN** `plan --pr TITLE [--branch B] [--body-file F] [--files F] PATH...` names an R or P exit that is not promoted (in the title or on a body `Exit:` line) and a path neither docs-only nor under `spikes/`, a `change/*` branch names no X or M exit, no promoted P exit and no open side-track item (BUILD-086), an off-sprint `ag2/*` branch touches a path blocked by BUILD-087, or the sprint is past `Closes by` and the PR is not docs-only and does not change the sprint file (the stand-in for closing, carrying or parking an exit)
+- **WHEN** `plan --pr TITLE [--branch B] [--body-file F] [--files F] PATH...` names an R or P exit that is not promoted (in the title or on a body `Exit:` line) and a path neither docs-only nor under `spikes/`, a `change/*` branch names no X or M exit, no promoted P exit and no open side-track item (BUILD-086), an off-sprint companion branch (`ag2/*`, `cc/*`) touches a path blocked by BUILD-087, or the sprint is past `Closes by` and the PR is not docs-only and does not change the sprint file (the stand-in for closing, carrying or parking an exit)
 - **THEN** it fails with a line per refusal; docs-only paths are `docs/`, `openspec/`, `.claude/`, `.agents/`, a root `*.md`, `spikes/**/results/**` and `spikes/README.md`; without an active sprint file it checks nothing
 
 #### Scenario: Not checked
@@ -1657,19 +1657,19 @@ Detail:
 - **WHEN** a `change/*` PR is titled with a done, dropped or vetoed item, an `S<n>` the section does not list, or no exit and no item
 - **THEN** `plan --pr` refuses it as before
 
-### Requirement: BUILD-087 The companion route (`ag2/*`) lands cold-zone PRs during an active sprint
-`cargo xtask plan --pr` SHALL admit an `ag2/*` branch during an active sprint without naming an exit or side-track item only when every changed path stays out of hot engine crates (`crates/core/`, `crates/generators/`, `crates/cache/`, `crates/render/`, `crates/frame/`, `*.wgsl`), protected lead files (`docs/status.md`, `docs/milestones/`), `docs/tools/stages/manifest.txt`, `tests/goldens/`, and any constant listed on `Stage versions:`. `cargo xtask pr-body-check` SHALL accept `Sprint: companion` (beside `Sprint: <M>`) on `ag2/*` branches only, while keeping all BUILD-044 and BUILD-075 review stamps, the R/P firewall, and the overdue rule enforced.
+### Requirement: BUILD-087 The companion route (`ag2/*`, `cc/*`) lands cold-zone PRs during an active sprint
+`cargo xtask plan --pr` SHALL admit a companion branch (`ag2/*` for the Antigravity companion, `cc/*` for the Claude companion) during an active sprint without naming an exit or side-track item only when every changed path stays out of hot engine crates (`crates/core/`, `crates/generators/`, `crates/cache/`, `crates/render/`, `crates/frame/`, `*.wgsl`), protected lead files (`docs/status.md`, `docs/milestones/`), `docs/tools/stages/manifest.txt`, `tests/goldens/`, and any constant listed on `Stage versions:`. `cargo xtask pr-body-check` SHALL accept `Sprint: companion` (beside `Sprint: <M>`) on companion branches only, while keeping all BUILD-044 and BUILD-075 review stamps, the R/P firewall, and the overdue rule enforced.
 
 Verify: A
 Status: active
-Source: owner 2026-12-04 (Option A; routing rule 20), ADR 0128, BUILD-062, BUILD-074, BUILD-075, BUILD-086
+Source: owner 2026-12-04 (Option A; routing rule 20), owner 2026-12-13 (the Claude companion's `cc/*`), ADR 0128, BUILD-062, BUILD-074, BUILD-075, BUILD-086
 
 #### Scenario: Cold-zone companion PR
-- **WHEN** an `ag2/*` PR during an active sprint changes cold companion paths (`crates/editor/`, `crates/app/`, `crates/world-def/`, `xtask/`, `openspec/`, `.agents/`, `GEMINI.md`) and carries `Sprint: companion` (or `Sprint: <M>`) plus required `Verifier:` and `Spec-Guardian:` stamps
+- **WHEN** an `ag2/*` or `cc/*` PR during an active sprint changes cold companion paths (`crates/editor/`, `crates/app/`, `crates/world-def/`, `xtask/`, `openspec/`, `.agents/`, `GEMINI.md`) and carries `Sprint: companion` (or `Sprint: <M>`) plus required `Verifier:` and `Spec-Guardian:` stamps
 - **THEN** `pr-body-check` and `plan --pr` pass it without requiring an active sprint exit or side-track row
 
 #### Scenario: Blocked paths and non-companion branches
-- **WHEN** an off-sprint `ag2/*` PR changes a hot crate, `*.wgsl`, `docs/status.md`, `docs/milestones/`, `docs/tools/stages/manifest.txt`, `tests/goldens/`, or a `Stage versions:` constant, or when a `change/*` branch carries `Sprint: companion`
+- **WHEN** an off-sprint `ag2/*` or `cc/*` PR changes a hot crate, `*.wgsl`, `docs/status.md`, `docs/milestones/`, `docs/tools/stages/manifest.txt`, `tests/goldens/`, or a `Stage versions:` constant, or when a `change/*` or `claude/*` branch carries `Sprint: companion`
 - **THEN** `plan --pr` or `pr-body-check` refuses the PR, naming the blocked path, constant, or branch rule; overdue non-docs PRs and unpromoted R/P exit PRs remain refused as in BUILD-074
 
 ### Requirement: BUILD-088 A production source names no silent default driver outside a short list

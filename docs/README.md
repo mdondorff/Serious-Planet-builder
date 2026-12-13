@@ -7,6 +7,7 @@ The documentation strategy (owner, 2026-11-27): a fixed set of live entries at t
 |---|---|---|
 | `constitution.md` | the rules that never bend | rule |
 | `routing.md` | who does what, who merges, where a lane reports (read at session start) | rule |
+| `routing-companion-cc.md` | the Claude companion: its backlog files, PR tiers and machine rules (detail of `routing.md` rules 20-21) | rule |
 | `domain.md` | what a term means (tile, patch, field, stage...) and the pictures of the model | rule |
 | `status.md` | what is happening now, what waits for the owner | state |
 | `parking.md` | what is outside the current milestone, one line each | state |

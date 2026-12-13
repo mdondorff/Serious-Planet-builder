@@ -85,7 +85,7 @@ pub fn sprint_line(body: &str) -> Option<&str> {
 }
 
 /// The review lines of BUILD-075 beyond the verifier line: the problems, one line each. `sprint` is the active sprint file's name (none in the
-/// old milestone form, a draft or between sprints); `branch` is the PR head ref (`ag2/*` also accepts `Sprint: companion`, BUILD-087);
+/// old milestone form, a draft or between sprints); `branch` is the PR head ref (a companion branch, `ag2/*` or `cc/*`, also accepts `Sprint: companion`, BUILD-087);
 /// `read` gives a changed file's text at the PR's head.
 pub fn review_errors(
     body: &str,
@@ -123,12 +123,16 @@ pub fn review_errors(
         }
     }
     if let Some(m) = sprint {
-        let is_ag2 = branch.is_some_and(|b| b.starts_with("ag2/"));
+        let is_companion = branch.is_some_and(crate::sprintfile::is_companion_branch);
         match sprint_line(body) {
-            None if is_ag2 => errs.push(format!("the sprint {m} is active, and the body has no `Sprint: {m}` or `Sprint: companion` line")),
+            None if is_companion => {
+                errs.push(format!("the sprint {m} is active, and the body has no `Sprint: {m}` or `Sprint: companion` line"))
+            }
             None => errs.push(format!("the sprint {m} is active, and the body has no `Sprint: {m}` line")),
-            Some(s) if s == m || (is_ag2 && s == "companion") => {}
-            Some(s) if is_ag2 => errs.push(format!("`Sprint: {s}` is not the active sprint {m} (or `companion` on an `ag2/*` branch)")),
+            Some(s) if s == m || (is_companion && s == "companion") => {}
+            Some(s) if is_companion => {
+                errs.push(format!("`Sprint: {s}` is not the active sprint {m} (or `companion` on an `ag2/*` or `cc/*` branch)"))
+            }
             Some(s) => errs.push(format!("`Sprint: {s}` is not the active sprint {m}")),
         }
     }
@@ -643,6 +647,55 @@ mod tests {
             .unwrap(),
         );
         assert!(p.len() == 1 && p[0].contains("companion `ag2/*`") && p[0].contains("crates/generators/src/a.rs"), "{p:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // spec: BUILD-087
+    #[test]
+    fn cc_companion_branches_accept_sprint_companion_like_ag2() {
+        let d = std::env::temp_dir().join(format!("xtask-prbody-cc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("docs/milestones")).unwrap();
+        std::fs::write(d.join("docs/milestones/S-Test.md"), active_sprint_fixture()).unwrap();
+        let commits = paths(&[B, A]);
+        let none = |_: &str| None;
+        let live = |v: Vec<String>| v.into_iter().filter(|e| !e.contains("overdue")).collect::<Vec<_>>();
+        let tool = paths(&["xtask/src/x.rs"]);
+        let ok = format!(
+            "Sprint: companion
+Verifier: PASS {}
+",
+            &B[..8]
+        );
+        assert!(live(problems(&d, &ok, &commits, &tool, "xtask: x", Some("cc/x"), &PrFacts::default(), &none).unwrap()).is_empty());
+        // the review stamps stay: no Verifier line fails
+        let p = live(
+            problems(
+                &d,
+                "Sprint: companion
+",
+                &commits,
+                &tool,
+                "xtask: x",
+                Some("cc/x"),
+                &PrFacts::default(),
+                &none,
+            )
+            .unwrap(),
+        );
+        assert!(p.len() == 1 && p[0].contains("Verifier: PASS <sha>"), "{p:?}");
+        // a wrong Sprint: line names both companion prefixes
+        let wrong = format!(
+            "Sprint: S-Old
+Verifier: PASS {}
+",
+            &B[..8]
+        );
+        let p = live(problems(&d, &wrong, &commits, &tool, "xtask: x", Some("cc/x"), &PrFacts::default(), &none).unwrap());
+        assert!(p.len() == 1 && p[0].contains("`cc/*`"), "{p:?}");
+        // a claude/* session branch does not get `Sprint: companion`
+        let p = live(problems(&d, &ok, &commits, &tool, "xtask: x", Some("claude/x"), &PrFacts::default(), &none).unwrap());
+        assert!(p.iter().any(|m| m.contains("is not the active sprint")), "{p:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

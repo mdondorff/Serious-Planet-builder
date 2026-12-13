@@ -1,0 +1,1 @@
+- 2026-12-13 **Claude companion route** (owner): `cc/*` beside `ag2/*` on the companion route (BUILD-087, BUILD-074), `lanes/cc-*` denied to agent-guard (BUILD-062); `docs/routing-companion-cc.md`, the `companion` skill; the Claude lane sessions archived.
