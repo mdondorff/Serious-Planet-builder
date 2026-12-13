@@ -128,7 +128,43 @@ fn m2_foot(local: vec3<f32>) -> f32 {
 }
 ",
     );
-    out.push_str(include_str!("m2.wgsl"));
+    let mut m2 = include_str!("m2.wgsl").to_string();
+    // Spike only (S-GroundTex-6 E2, off by default): PLANET_SPIKE_E2_HB=1 turns the height blend on; PLANET_SPIKE_E2_CUT=low lowers S1's ratio fade
+    // of the second set from [0.44, 0.54] to [0.05, 0.10] (the owner's cut, the lead 2026-12-12).
+    if std::env::var("PLANET_SPIKE_E2_HB").is_ok_and(|v| v == "1") {
+        let c = "const E2_HB_ON: bool = false;";
+        assert_eq!(m2.matches(c).count(), 1, "E2's switch");
+        m2 = m2.replace(c, "const E2_HB_ON: bool = true;");
+    }
+    if std::env::var("PLANET_SPIKE_E2_CUT").is_ok_and(|v| v == "low") {
+        let c = "smoothstep(0.44, 0.54, (s2 - s3) / max(s1 - s3, 1e-30))";
+        assert_eq!(out.matches(c).count(), 1, "S1's ratio fade");
+        out = out.replace(c, "smoothstep(0.05, 0.10, (s2 - s3) / max(s1 - s3, 1e-30))");
+    }
+    // Spike only (S-GroundTex-6 E1, the ceilings; cost variants that draw wrong pixels on purpose): PLANET_SPIKE_E1_ONE makes material_lit take
+    // material slot 0 everywhere (no sm_mean, no drivers: the one-material flag at full coverage); PLANET_SPIKE_E1_NOFB drops the second face's frame.
+    if std::env::var_os("PLANET_SPIKE_E1_ONE").is_some() {
+        let call =
+            "        let dv = sm_drivers(in, up, tn, climate, drv, chn);\n        ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(mword));";
+        assert_eq!(out.matches(call).count(), 1, "material_lit's sm_mean call");
+        out = out.replacen(
+            call,
+            "        ms = sm_none(); ms.acc = mtab.appearance[0u]; ms.id0 = 0u; ms.w0 = 1.0; ms.l0 = vec4<f32>(1.0, 0.0, 0.0, 0.0);",
+            1,
+        );
+    }
+    // Spike only: PLANET_SPIKE_E1_FLAGTINT paints flagged nodes red (proves the flagged path runs on the GPU).
+    if std::env::var_os("PLANET_SPIKE_E1_FLAGTINT").is_some() {
+        let c = "        ms.acc = mtab.appearance[slot];";
+        assert_eq!(out.matches(c).count(), 1, "the flagged path");
+        out = out.replace(c, "        ms.acc = vec4<f32>(1.0, 0.0, 0.0, 0.5);");
+    }
+    if std::env::var_os("PLANET_SPIKE_E1_NOFB").is_some() {
+        let band = "    if (ed.dist < max(e5_band(b.first), e5_band(b.second))) {\n        fb = ";
+        assert!(m2.contains(band), "ground_sets' second frame");
+        m2 = m2.replacen(band, "    if (false) {\n        fb = ", 1);
+    }
+    out.push_str(&m2);
     out
 }
 
@@ -167,6 +203,14 @@ pub fn ground_sets_table(
         .collect();
     let mut table = part.table.clone();
     put_sets(&mut table, &slots, &consts)?;
+    // Spike (S-GroundTex-6 E2): each set's mean height in set_aux.w above the bedded bit (w = bedded + 2 round(mean x 65535)).
+    for (k, s) in sets.iter().enumerate() {
+        if let Some(h) = crate::groundpack::mean_height(&s.name) {
+            let w = f32::from(u8::from(s.bedded)) + 2.0 * (h.clamp(0.0, 1.0) * 65535.0).round();
+            let at = 16 * (planet_frame::surface_material::SET_AUX_VEC4 + k) + 12;
+            table[at..at + 4].copy_from_slice(&w.to_le_bytes());
+        }
+    }
     table[20..24].copy_from_slice(&size.to_le_bytes());
     Ok(table)
 }

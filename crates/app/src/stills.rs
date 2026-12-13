@@ -817,6 +817,16 @@ fn run_stills(
             let report = capped_report(&plan.nodes, &|d| field.height(d), radius_m);
             std::fs::write(dir.join("capped.txt"), report).map_err(err)?;
         }
+        // Spike only (S-GroundTex-6 E1 step 2): the one-material flag's sampled coverage of the pose's plan, then the next pose (no upload, no render).
+        if crate::flagcount::enabled() {
+            let mut lit = setup.plan(&world, rig.field, &plan, WATER_T0 + 2.0, 0.5, true)?;
+            setup.attach_material(&world, &mut lit)?;
+            let pbr = lit.surface_material.as_ref().map(|m| m.pbr.clone()).unwrap_or_default();
+            let nodes: Vec<(TileId, u8)> = lit.nodes.iter().map(|n| (n.tile, n.level)).collect();
+            let line = crate::flagcount::count(&world.definition(), rig.field, &nodes, &pbr, radius_m, level_m, &camera, size)?;
+            writeln!(out, "{}: {line}", pose.name).map_err(err)?;
+            continue;
+        }
         let tiles: Vec<TileId> = plan.nodes.iter().map(|n| n.tile).collect();
         let mut r = new_renderer(&rig, &setup, camera)?;
         crate::skeleton::upload_missing_meshes(ctx, Some(&world), &mut r, &plan, rig.field, radius_m, o.cells)?;

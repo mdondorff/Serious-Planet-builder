@@ -27,6 +27,13 @@ pub struct GroundPack {
     blocks: [Vec<u8>; 3],
 }
 
+static MEAN_HEIGHTS: std::sync::Mutex<std::collections::BTreeMap<String, f32>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Spike (S-GroundTex-6 E2): the mean height of a loaded set, by name.
+pub fn mean_height(name: &str) -> Option<f32> {
+    MEAN_HEIGHTS.lock().unwrap().get(name).copied()
+}
+
 /// The block files and their format ids (BUILD-092's header word 2).
 pub const FILES: [(&str, u32); 3] = [("albedo_height.bc", 7), ("normal.bc", 5), ("rough_ao.bc", 5)];
 
@@ -103,7 +110,34 @@ impl GroundPack {
             }
             blocks[i] = data[32..].to_vec();
         }
-        Ok(GroundPack { size, levels, sets, blocks })
+        let pack = GroundPack { size, levels, sets, blocks };
+        pack.note_mean_heights();
+        Ok(pack)
+    }
+
+    /// Spike (S-GroundTex-6 E2): each set's mean height, the mean alpha of its level of 8 x 8 texels (the smallest at least 8 wide), noted by set
+    /// name for `ground_sets_table` (pack version 1 holds no mean height).
+    fn note_mean_heights(&self) {
+        let l = (0..self.levels).rev().find(|&l| (self.size >> l) >= 8).unwrap_or(0);
+        let n = (self.size >> l) as usize;
+        let mut map = MEAN_HEIGHTS.lock().unwrap();
+        for (k, s) in self.sets.iter().enumerate() {
+            let blocks = self.level_blocks(0, k, l);
+            let nb = n.div_ceil(4);
+            let mut sum = 0.0f64;
+            for (bi, block) in blocks.chunks(16).enumerate() {
+                let mut rgba = [0u8; 64];
+                bcdec_rs::bc7(block, &mut rgba, 16);
+                let (bx, by) = (bi % nb, bi / nb);
+                for t in 0..16 {
+                    let (x, y) = (4 * bx + t % 4, 4 * by + t / 4);
+                    if x < n && y < n {
+                        sum += f64::from(rgba[4 * t + 3]) / 255.0;
+                    }
+                }
+            }
+            map.insert(s.name.clone(), (sum / (n * n) as f64) as f32);
+        }
     }
 
     /// The pack's sets in layer order.
