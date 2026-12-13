@@ -16,14 +16,22 @@ mod gpu_debug_views;
 mod gpu_diagnostics;
 #[path = "gpu_ground_look.rs"]
 mod gpu_ground_look;
+#[path = "gpu_ground_pack.rs"]
+mod gpu_ground_pack;
 #[path = "gpu_hello_triangle.rs"]
 mod gpu_hello_triangle;
 #[path = "gpu_indirect.rs"]
 mod gpu_indirect;
+#[path = "gpu_liquid.rs"]
+mod gpu_liquid;
 #[path = "gpu_lit.rs"]
 mod gpu_lit;
 #[path = "gpu_march.rs"]
 mod gpu_march;
+#[path = "gpu_material_lit.rs"]
+mod gpu_material_lit;
+#[path = "gpu_overdraw.rs"]
+mod gpu_overdraw;
 #[path = "gpu_overlay.rs"]
 mod gpu_overlay;
 #[path = "gpu_pipelined.rs"]

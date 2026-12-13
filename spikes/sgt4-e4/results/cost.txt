@@ -1,0 +1,39 @@
+S-GroundTex-4 E4 (spike/sgt4-e4 93091617f): the ground baseline at the 13 poses, RTX 3080 Ti Laptop, 2560x1440, 2026-12-10 17:34 to
+17:54, the readiness gate ok on every region, no retry. Front to back (SPIKE-162's ungrouped spike order, 6176171a3). Each round four
+variants interleaved: today's product (REND-080 with the generated sm_mean and today's detail), the ground shading compiled out, E1 alone,
+E4. Switches: PLANET_SPIKE_FRONT_TO_BACK=1 PLANET_SPIKE_SM=1 PLANET_SPIKE_SM_GEN=1 PLANET_SPIKE_E5=m2 PLANET_SPIKE_E5_LADDER=11
+PLANET_SPIKE_E4=1; look: the function on, the Earth appearances.
+
+pose                                no material                    E1                    M2          ground (2.0)         terrain (5.0)
+                                median / p95 ms       median / p95 ms       median / p95 ms       median / p95 ms       median / p95 ms
+alpine-300m-midday                 1.88 / 1.97           0.98 / 0.99           1.73 / 1.78           2.65 / 2.77           4.56 / 4.75 
+alpine-300m-sunset                 1.93 / 2.00           1.06 / 1.11           1.76 / 1.79           2.78 / 2.90           4.72 / 4.91 
+alpine-30m-midday                  2.23 / 2.26           0.91 / 0.98           2.49 / 2.64           3.39 / 3.62           5.63 / 5.89 
+hills-300m-midday                  1.75 / 1.78           0.69 / 0.97*          1.44 / 1.36*          2.26 / 2.33           3.94 / 4.12 
+hills-300m-sunset                  1.70 / 1.75           0.76 / 0.79           1.50 / 1.57           2.26 / 2.36           3.98 / 4.11 
+hills-30m-midday                   1.71 / 1.74           0.63 / 0.65           1.49 / 1.56           2.12 / 2.21           3.83 / 3.95 
+piedmont-300m-midday               1.64 / 1.70           0.80 / 0.82*          1.33 / 1.35*          2.12 / 2.17           3.75 / 3.87 
+piedmont-300m-sunset               1.58 / 1.61           0.68 / 0.72           1.40 / 1.46*          2.11 / 2.18           3.69 / 3.79 
+piedmont-30m-midday                1.82 / 1.91           0.64 / 0.76*          1.77 / 1.80*          2.44 / 2.56           4.30 / 4.47 
+coast-300m-midday                  1.60 / 1.67           0.71 / 0.79*          1.43 / 1.36*          2.14 / 2.15           3.74 / 3.82 
+coast-300m-sunset                  1.54 / 1.57           0.66 / 0.72*          1.45 / 1.54*          2.11 / 2.26           3.65 / 3.83 
+coast-30m-midday                   1.56 / 1.67           0.59 / 0.56*          1.56 / 1.55           2.16 / 2.11*          3.71 / 3.78 
+coast-300m-west                    1.48 / 1.58           0.88 / 0.90*          1.51 / 1.53*          2.42 / 2.44           3.90 / 4.02 
+medians over the line: ground shading 13 of 13 over 2.0 ms (REND-044); terrain pass 1 of 13 over 5.0 ms (BUDG-002)
+* spread flagged (10 % and 0.05 ms or more). E1 = E1's pass minus the compiled-out pass; M2 = E4's pass minus E1's; ground = E4's minus the compiled-out.
+
+Today's product in the same rounds, median / p95 ms (terrain pass; its ground shading over the compiled-out pass), and E4 over it:
+pose                          today terrain      today ground  E4 - today
+alpine-300m-midday              4.03 / 4.21       2.16 / 2.24       +0.63
+alpine-300m-sunset              4.24 / 4.54       2.30 / 2.53       +0.47
+alpine-30m-midday               4.41 / 4.61       2.17 / 2.35       +1.22
+hills-300m-midday               3.50 / 3.61       1.77 / 1.82       +0.45
+hills-300m-sunset               3.44 / 3.62       1.74 / 1.87       +0.48
+hills-30m-midday                3.18 / 3.28       1.48 / 1.54       +0.64
+piedmont-300m-midday            3.35 / 3.43       1.71 / 1.73       +0.41
+piedmont-300m-sunset            3.17 / 3.43       1.63 / 1.82       +0.47
+piedmont-30m-midday             3.59 / 3.76       1.72 / 1.85       +0.68
+coast-300m-midday               3.35 / 3.57       1.76 / 1.90       +0.37
+coast-300m-sunset               3.17 / 3.27       1.62 / 1.70       +0.48
+coast-30m-midday                2.90 / 3.05       1.35 / 1.38       +0.81
+coast-300m-west                 3.22 / 3.35       1.73 / 1.77       +0.68

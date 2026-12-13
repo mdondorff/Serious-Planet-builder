@@ -361,8 +361,9 @@ impl planet_generators::channels::ChannelSource for BenchChannels {
 }
 
 /// The appearance of each material id of the Earth preset in the bench's look for the view test: a pattern of full and empty channels, so the tone map keeps
-/// which channels are lit. Shore, seabed and snow share white (the bench stands above the sea, and the test asks that shore and seabed never dominate).
-const VIEW_PATTERNS: [(u16, [u8; 3]); 9] = [
+/// which channels are lit. Shore, seabed and snow share white (the bench stands above the sea, and the test asks that shore and seabed never dominate); forest
+/// (WDEF-021 version 4) shares it too, since the seven lit patterns are taken (no pose of the test decides forest).
+const VIEW_PATTERNS: [(u16, [u8; 3]); 10] = [
     (1, [1, 0, 0]),
     (2, [0, 1, 0]),
     (3, [0, 0, 1]),
@@ -372,6 +373,7 @@ const VIEW_PATTERNS: [(u16, [u8; 3]); 9] = [
     (7, [1, 1, 1]),
     (8, [0, 1, 1]),
     (9, [1, 1, 1]),
+    (10, [1, 1, 1]),
 ];
 
 // spec: REND-080, TEST-226
@@ -384,9 +386,10 @@ fn the_surface_material_views_of_the_bench_draw_with_no_hole_and_the_dominant_ma
             &format!("\n[[body.0.surface_material.material]]\nid = {id}\nalbedo = [{}.0, {}.0, {}.0]\nroughness = 0.5\n", p[0], p[1], p[2]);
     }
     // (feature, metres back from it, heading): the eye stands back from the feature against the heading, so heading 180 puts it up the ramp to the north.
-    // Three poses that decide three materials (wet ground on the pad, grass on the cone's flank, snow up the ramp), small enough for the software adapter
-    // under a full parallel run.
-    let poses = [("pad", 0.0, 0.0), ("cone", 1_200.0, 0.0), ("lod-step", 30_000.0, 180.0)];
+    // Three poses that decide three materials (wet ground on the pad, scree on the pad's skirt 2,200 m south of its centre, snow up the ramp), small enough
+    // for the software adapter under a full parallel run. The cone's flank (grass in WDEF-021's version-3 preset) lies at about 600 mm a year, inside
+    // version 4's grass-sand ramp, so it decides nothing now (sand 0.43, grass 0.34).
+    let poses = [("pad", 0.0, 0.0), ("pad", 2_200.0, 0.0), ("lod-step", 30_000.0, 180.0)];
     let mut text = String::new();
     for (k, (feature, back, heading)) in poses.iter().enumerate() {
         text += &format!(
@@ -462,4 +465,49 @@ fn the_surface_material_views_of_the_bench_draw_with_no_hole_and_the_dominant_ma
     assert_eq!(red_first, below.len(), "the largest weight is not the brightest channel in {} pixels", below.len() - red_first);
     let colours: std::collections::BTreeSet<&Vec<u8>> = below.iter().copied().collect();
     assert!(colours.len() > 20, "the weights view holds {} colours: it does not follow the weights", colours.len());
+}
+
+// spec: REND-091, TEST-232
+#[test]
+fn the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture() {
+    // The function on with the default look's texture sets (LOOK-016), the CI pack bound by `--ground-pack` (REND-090, REND-091) and not. The
+    // run without the option sets the former variable PLANET_GROUND_PACK, which binds nothing any more (ground-pack-source): nextest runs each test
+    // in its own process.
+    let look = "schema_version = 12\nkind = \"look\"\n\n[body.0.surface_material]\non = true\n";
+    let poses = "\n[[pose]]\nfeature = \"pad\"\nname = \"eye\"\naltitude_m = 3\nback_m = 300\nheading_deg = 90\npitch_deg = 50\nsun_local_hours = 15\n\n[[pose]]\nfeature = \"cone\"\nname = \"flank\"\naltitude_m = 60\nback_m = 1200\nheading_deg = 0\npitch_deg = 89.9\nsun_local_hours = 10\n\n[[pose]]\nfeature = \"cone\"\nname = \"dbg-normal\"\naltitude_m = 60\nback_m = 1200\nheading_deg = 0\npitch_deg = 89.9\nsun_local_hours = 10\nview = \"normal\"\n\n[[pose]]\nfeature = \"cone\"\nname = \"dbg-lighting\"\naltitude_m = 60\nback_m = 1200\nheading_deg = 0\npitch_deg = 89.9\nsun_local_hours = 10\nview = \"lighting\"\n";
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/assets/ground-pack");
+    let (file, look_file) = (tmp("sets.toml"), tmp("sets.look.toml"));
+    std::fs::write(&file, poses).unwrap();
+    std::fs::write(&look_file, look).unwrap();
+    let draw = |name: &str, with_pack: bool| {
+        let dir = tmp(name);
+        let mut extra = vec!["--look", look_file.to_str().unwrap()];
+        if with_pack {
+            extra.extend(["--ground-pack", pack.to_str().unwrap()]);
+        } else {
+            std::env::set_var("PLANET_GROUND_PACK", &pack);
+        }
+        call(&dir, &file, &extra).unwrap_or_else(|e| panic!("the bench draws ({name}): {e}"));
+        std::env::remove_var("PLANET_GROUND_PACK");
+        dir
+    };
+    let (on, off) = (draw("sets-on", true), draw("sets-off", false));
+    for name in ["eye", "flank"] {
+        let (a, b) = (pixels(&on.join(format!("{name}.png"))), pixels(&off.join(format!("{name}.png"))));
+        // No hole: every pixel below the pose label (its text and scale bar end above row 78) is lit ground, so no NaN or zero reached the picture.
+        let rows = 78 * 160..90 * 160;
+        for i in rows.clone() {
+            let p = &a[i];
+            assert!(p[..3].iter().any(|v| *v > 8), "{name} with the pack: a hole at ({}, {}): {p:?}", i % 160, i / 160);
+        }
+        let moved = rows.clone().filter(|&i| a[i][..3] != b[i][..3]).count();
+        eprintln!("{name}: {moved} of {} pixels below the label moved by the pack", rows.len());
+        assert!(moved * 4 > rows.len(), "{name}: the pack moved only {moved} of {} pixels: the sets were not drawn", rows.len());
+    }
+    // A debug view other than the albedo view keeps today's ground detail with the pack bound (REND-091): its picture is the one without the pack.
+    for name in ["dbg-normal", "dbg-lighting"] {
+        let (a, b) = (pixels(&on.join(format!("{name}.png"))), pixels(&off.join(format!("{name}.png"))));
+        let moved = a.iter().zip(&b).filter(|(p, q)| p != q).count();
+        assert_eq!(moved, 0, "{name}: the pack moved {moved} pixels of a debug view");
+    }
 }

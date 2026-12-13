@@ -755,7 +755,7 @@ fn perf_lit_args(scene: &str, args: &[String]) -> Result<Vec<String>, String> {
         match a.as_str() {
             "--smoke" => smoke = true,
             "--machine-ready" | "--loaded" | "--allow-memory-bake" => tail.push(a.clone()),
-            "--store" | "--global-res" | "--out" | "--frames" | "--flight-frames" | "--views" | "--prefill-levels" | "--look" | "--world" => {
+            "--store" | "--global-res" | "--out" | "--frames" | "--flight-frames" | "--views" | "--prefill-levels" | "--look" | "--ground-pack" | "--world" => {
                 let value = it.next().ok_or_else(|| format!("{a} needs a value"))?;
                 tail.push(a.clone());
                 tail.push(value.clone());
@@ -840,7 +840,7 @@ fn capture_args(args: &[String]) -> Result<(Vec<String>, String), String> {
             "--smoke" => smoke = true,
             "--allow-memory-bake" => tail.push(a.clone()),
             "--out-dir" => out_dir = it.next().ok_or("--out-dir needs a directory")?.clone(),
-            "--store" | "--global-res" | "--size" | "--flight-frames" | "--poses" | "--views" | "--look" | "--world" | "--prefill-levels" => {
+            "--store" | "--global-res" | "--size" | "--flight-frames" | "--poses" | "--views" | "--look" | "--ground-pack" | "--world" | "--prefill-levels" => {
                 let value = it.next().ok_or_else(|| format!("{a} needs a value"))?;
                 tail.push(a.clone());
                 tail.push(value.clone());
@@ -1013,6 +1013,8 @@ const LAYER1_SCENE: &str = "shadow-layer1";
 const BASELINE_SCENE: &str = "ground-baseline";
 /// The material bench run as a baseline (REND-077): the store-free second run, by name (`perf stream material-bench`), not part of `all`.
 const BENCH_SCENE: &str = "material-bench";
+/// The flight replay (BUILD-094): run by name (`perf stream flight-replay --repro B --replay-path P --out-dir D`), not part of `all`.
+const REPLAY_SCENE: &str = "flight-replay";
 
 const STREAM_SCENES: [&str; 7] = ["dive", "dive-fast", "teleport-1m", "teleport-2km", "look-1m", "look-2km", "dive-cold"];
 
@@ -1032,11 +1034,12 @@ fn perf_stream_args(args: &[String]) -> Result<Vec<String>, String> {
             || first == LAYER1_SCENE
             || first == BASELINE_SCENE
             || first == BENCH_SCENE
+            || first == REPLAY_SCENE
         {
             scene = first.clone();
         } else {
             return Err(format!(
-                "unknown streaming scene '{first}' (known: {}, {EDIT_SCENE}, {ENVELOPE_SCENE}, {COST_SCENE}, {LAYER1_SCENE}, {BASELINE_SCENE}, {BENCH_SCENE}, all)",
+                "unknown streaming scene '{first}' (known: {}, {EDIT_SCENE}, {ENVELOPE_SCENE}, {COST_SCENE}, {LAYER1_SCENE}, {BASELINE_SCENE}, {BENCH_SCENE}, {REPLAY_SCENE}, all)",
                 STREAM_SCENES.join(", ")
             ));
         }
@@ -1049,7 +1052,7 @@ fn perf_stream_args(args: &[String]) -> Result<Vec<String>, String> {
         match a.as_str() {
             "--smoke" => smoke = true,
             "--machine-ready" | "--loaded" | "--reserve" | "--allow-memory-bake" | "--lit" | "--no-horizon-jobs" | "--only-steady" => tail.push(a.clone()),
-            "--store" | "--global-res" | "--out" | "--upload" | "--prefill-levels" | "--gen-workers" | "--horizon-threads" | "--repeats" | "--gen-ahead" | "--gen-reserve" | "--gen-priority" | "--settle-ms" | "--share-bound" | "--steady-window-s" | "--altitudes-m" | "--places" | "--poses" | "--out-dir" | "--regions" | "--rivers" | "--channels" | "--views" | "--size" | "--seed" | "--look" => {
+            "--store" | "--global-res" | "--out" | "--upload" | "--prefill-levels" | "--gen-workers" | "--horizon-threads" | "--repeats" | "--gen-ahead" | "--gen-reserve" | "--gen-priority" | "--settle-ms" | "--share-bound" | "--steady-window-s" | "--altitudes-m" | "--places" | "--poses" | "--out-dir" | "--regions" | "--rivers" | "--channels" | "--views" | "--size" | "--seed" | "--look" | "--ground-pack" | "--repro" | "--replay-path" | "--gpu-every" => {
                 let value = it.next().ok_or_else(|| format!("{a} needs a value"))?;
                 tail.push(a.clone());
                 tail.push(value.clone());
@@ -1218,6 +1221,8 @@ impl planet_perf::session::ChildRunner for CargoChildren<'_> {
 /// The readiness gate (ADR 0020) runs in every child, before its measured case: each scene is gated on the machine as it is then.
 /// A failing scene does not stop the others; the exit is non-zero if any failed.
 fn perf_stream_all(root: &Path, rest: &[String], settle: bool) -> Res {
+    // The streaming scenes judge BUDG-002 on the lit path (`--lit`): they draw the owner's pack.
+    let rest = &judged_pack_args(rest, rest.iter().any(|a| a == "--lit"), || discover_ground_pack(root))?;
     let mut runner = CargoChildren { root, settle, last_run_s: None };
     let outcomes = planet_perf::session::run_scenes(&mut runner, &STREAM_SCENES, &|scene| perf_stream_child_args(scene, rest))?;
     let (text, ok) = planet_perf::session::summary(&outcomes);
@@ -1229,12 +1234,66 @@ fn perf_stream_all(root: &Path, rest: &[String], settle: bool) -> Res {
     }
 }
 
+/// The perf scenes that judge REND-044 (the ground shading's share) by their timings: the cost, layer-1, baseline and bench scenes; and every scene on
+/// the lit path (`--lit`, BUDG-002's frame). `lit` names the `perf lit` command.
+fn judges_ground(rest: &[String], lit: bool) -> bool {
+    lit || rest.first().is_some_and(|s| [COST_SCENE, LAYER1_SCENE, BASELINE_SCENE, BENCH_SCENE].contains(&s.as_str()))
+        || rest.iter().any(|a| a == "--lit")
+}
+
+/// A perf run that judges REND-044 or BUDG-002 draws the owner's ground pack (REND-091; the lead, 2026-12-12): without `--ground-pack` it gets the
+/// discovered one, passed explicitly and logged; with none found it is refused, naming the remedy. A smoke run, a run that names its pack and a run that
+/// judges neither pass through unchanged.
+fn judged_pack_args(
+    rest: &[String],
+    judged: bool,
+    discover: impl FnOnce() -> Result<Option<PathBuf>, String>,
+) -> Result<Vec<String>, String> {
+    let mut out = rest.to_vec();
+    if !judged || rest.iter().any(|a| a == "--smoke" || a == "--ground-pack") {
+        return Ok(out);
+    }
+    match discover()? {
+        Some(dir) => {
+            println!("perf: --ground-pack {} (the largest ground-<N> under the data root's library/packs/; REND-091)", dir.display());
+            out.push("--ground-pack".into());
+            out.push(dir.to_string_lossy().into_owned());
+            Ok(out)
+        }
+        None => Err(
+            "perf: this run judges REND-044 or BUDG-002 and draws the owner's ground pack, but no `ground-<N>` folder was found under a `SeriousPlanetData/library/packs/` above the repository: pass --ground-pack DIR"
+                .into(),
+        ),
+    }
+}
+
+/// The ground pack a perf run draws by the viewer's rule (REND-091): the folder `ground-<N>` of the largest `N` under the first
+/// `SeriousPlanetData/library/packs/` above the repository (ADR 0121); none when there is no such folder.
+fn discover_ground_pack(root: &Path) -> Result<Option<PathBuf>, String> {
+    let Some(packs) = root.ancestors().map(|a| a.join("SeriousPlanetData").join("library").join("packs")).find(|p| p.is_dir()) else {
+        return Ok(None);
+    };
+    let entries = std::fs::read_dir(&packs).map_err(|e| format!("perf: {}: {e}", packs.display()))?;
+    Ok(entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+        .filter_map(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix("ground-"))
+                .and_then(|n| n.parse::<u64>().ok())
+                .map(|n| (n, p))
+        })
+        .max()
+        .map(|(_, p)| p))
+}
+
 /// The `#[ignore]` reason of a wall-clock check: a test that times real work, which tier A does not (BUILD-003; it flaked on shared runners).
 pub const WALLCLOCK_IGNORE: &str = "wall clock: cargo xtask perf wallclock";
 
 /// The wall-clock checks `cargo xtask perf wallclock` runs, in release, under the readiness gate (ADR 0020): the package, the cargo target
 /// and the test's path in it. Each is an ignored test with [`WALLCLOCK_IGNORE`] (a tier-A test checks that every one exists).
-pub const WALLCLOCK: [(&str, &str, &str); 3] = [
+pub const WALLCLOCK: [(&str, &str, &str); 4] = [
     ("planet-perf", "--lib", "reserve::tests::the_real_spin_takes_its_milliseconds_within_five_percent"),
     (
         "planet-world-def",
@@ -1242,6 +1301,7 @@ pub const WALLCLOCK: [(&str, &str, &str); 3] = [
         "the_margin_of_a_cell_on_a_face_edge_or_a_cube_corner_costs_a_small_multiple_of_one_inside_a_face",
     ),
     ("planet", "--lib", "stall::tests::a_lock_another_thread_holds_for_40_ms_is_recorded_with_a_wait_of_at_least_20_ms"),
+    ("planet-frame", "--test=oracle_all", "oracle_draw_order::ordering_a_large_plan_costs_at_most_its_bound"),
 ];
 
 /// The cargo arguments of one wall-clock check: only that test, the ignored one, in release.
@@ -1317,12 +1377,14 @@ pub fn perf(root: &Path, args: &[String]) -> Res {
             let rest = if args.get(1).is_some_and(|a| a == "all") { &args[2..] } else { &args[1..] };
             return perf_stream_all(root, rest, false);
         }
-        let cargo_args = perf_stream_args(&args[1..])?;
+        let rest = judged_pack_args(&args[1..], judges_ground(&args[1..], false), || discover_ground_pack(root))?;
+        let cargo_args = perf_stream_args(&rest)?;
         let refs: Vec<&str> = cargo_args.iter().map(String::as_str).collect();
         return run(root, "cargo", &refs, &[]);
     }
     if let Some(scene) = args.first().filter(|a| LIT_SCENES.contains(&a.as_str())) {
-        let cargo_args = perf_lit_args(scene, &args[1..])?;
+        let rest = judged_pack_args(&args[1..], true, || discover_ground_pack(root))?;
+        let cargo_args = perf_lit_args(scene, &rest)?;
         let refs: Vec<&str> = cargo_args.iter().map(String::as_str).collect();
         return run(root, "cargo", &refs, &[]);
     }
@@ -1378,6 +1440,75 @@ mod tests {
         assert!(line.contains("Tracked item in docs/status.md"), "{line}");
     }
 
+    // spec: REND-091, REND-044, BUDG-002
+    #[test]
+    fn a_perf_run_that_judges_the_ground_share_or_the_frame_draws_the_owners_pack_explicitly() {
+        let found = || Ok(Some(PathBuf::from("D:/data/library/packs/ground-1024")));
+        let pack = |v: &[String]| v.windows(2).find(|w| w[0] == "--ground-pack").map(|w| w[1].clone());
+        // The judging scenes and the lit path get the discovered pack, passed explicitly.
+        for (rest, lit) in
+            [(&["ground-baseline"][..], false), (&["shadow-cost"][..], false), (&["dive", "--lit"][..], false), (&[][..], true)]
+        {
+            let r = s(rest);
+            assert!(judges_ground(&r, lit), "{rest:?}");
+            assert_eq!(pack(&judged_pack_args(&r, true, found).unwrap()).as_deref(), Some("D:/data/library/packs/ground-1024"), "{rest:?}");
+        }
+        // A run that names its pack, a smoke run and a scene that judges neither pass through unchanged (no discovery).
+        let never = || -> Result<Option<PathBuf>, String> { panic!("no discovery") };
+        let named = s(&["ground-baseline", "--ground-pack", "my/pack"]);
+        assert_eq!(judged_pack_args(&named, true, never).unwrap(), named);
+        let smoke = s(&["shadow-cost", "--smoke"]);
+        assert_eq!(judged_pack_args(&smoke, true, never).unwrap(), smoke);
+        assert!(!judges_ground(&s(&["dive"]), false) && !judges_ground(&s(&["edit-latency"]), false));
+        // No pack found: refused, naming the remedy.
+        let e = judged_pack_args(&s(&["ground-baseline"]), true, || Ok(None)).unwrap_err();
+        assert!(e.contains("--ground-pack") && e.contains("REND-044"), "{e}");
+    }
+
+    // spec: REND-091
+    #[test]
+    fn perf_discovers_the_largest_ground_pack_above_the_repository_by_the_viewers_rule() {
+        let base = std::env::temp_dir().join(format!("xtask-pack-discovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("repo").join(".claude").join("worktrees").join("w");
+        std::fs::create_dir_all(&root).unwrap();
+        // The nearest data root's packs folder, empty: none (a data root further up does not count).
+        let packs = base.join("SeriousPlanetData").join("library").join("packs");
+        std::fs::create_dir_all(&packs).unwrap();
+        assert_eq!(discover_ground_pack(&root).unwrap(), None);
+        // The largest ground-<N> numerically; another folder and a file named like a pack are no pack.
+        for d in ["ground-512", "ground-2048", "ground-1024", "experiments"] {
+            std::fs::create_dir_all(packs.join(d)).unwrap();
+        }
+        std::fs::write(packs.join("ground-4096"), "a file").unwrap();
+        assert_eq!(discover_ground_pack(&root).unwrap(), Some(packs.join("ground-2048")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // spec: BUILD-094
+    #[test]
+    fn the_flight_replay_runs_by_name_with_its_bundle_path_and_period_and_is_not_part_of_all() {
+        let a = perf_stream_args(&s(&[
+            "flight-replay",
+            "--repro",
+            "f.bundle",
+            "--replay-path",
+            "f-path.txt",
+            "--out-dir",
+            "target/fr",
+            "--gpu-every",
+            "10",
+        ]))
+        .unwrap();
+        let at = a.iter().position(|x| x == "--scene").unwrap();
+        assert_eq!(a[at + 1], "flight-replay");
+        assert!(a.contains(&"--perf".to_string()) && a.contains(&"hardware".to_string()));
+        for (k, v) in [("--repro", "f.bundle"), ("--replay-path", "f-path.txt"), ("--out-dir", "target/fr"), ("--gpu-every", "10")] {
+            assert!(a.windows(2).any(|w| w[0] == k && w[1] == v), "{k} {v}: {a:?}");
+        }
+        assert!(!STREAM_SCENES.contains(&REPLAY_SCENE), "`perf stream all` does not run it");
+    }
+
     // spec: REND-044
     #[test]
     fn the_shadow_cost_scene_runs_by_name_with_the_poses_and_the_stream_options_and_is_not_part_of_all() {
@@ -1402,7 +1533,7 @@ mod tests {
         assert!(!STREAM_SCENES.contains(&COST_SCENE), "`perf stream all` does not run it");
     }
 
-    // spec: REND-077, TEST-218, REND-080
+    // spec: REND-077, TEST-218, REND-080, REND-091
     #[test]
     fn the_ground_baseline_scene_runs_by_name_with_the_regions_and_the_poses_and_is_not_part_of_all() {
         let a = perf_stream_args(&s(&[
@@ -1419,6 +1550,8 @@ mod tests {
             "on",
             "--look",
             "target/on.look.toml",
+            "--ground-pack",
+            "packs/ground-1024",
         ]))
         .unwrap();
         let at = a.iter().position(|x| x == "--scene").unwrap();
@@ -1431,6 +1564,8 @@ mod tests {
             ("--rivers", "off"),
             ("--channels", "on"),
             ("--look", "target/on.look.toml"),
+            // REND-091: the ground pack reaches the scene (ground-pack-source)
+            ("--ground-pack", "packs/ground-1024"),
         ] {
             assert!(a.windows(2).any(|w| w[0] == k && w[1] == v), "{k} {v} reaches the scene: {a:?}");
         }
@@ -2013,6 +2148,8 @@ mod tests {
             "a_still_runs_the_clipmap_shadow_by_default_and_not_with_the_flag",
             "the_gate_passes_on_a_small_world_without_the_chunk_stage_which_is_the_default",
             "the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either",
+            // TEST-232's tier-C bench with the CI pack (the lead, 2026-12-11)
+            "the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture",
         ] {
             let at = position(&|o| o.filter.contains(&format!("test({name})")), name);
             assert!(at < gpu, "{name}: its limit comes after the gpu_ override and would never apply");
@@ -2032,6 +2169,8 @@ mod tests {
             "the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back",
             // The draw-flag loop test of `gpu_skeleton`: five relief runs, cut off at 300 s beside two of the above (planner, 2026-11-03).
             "the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either",
+            // TEST-232's tier-C bench with the CI pack: eight bench stills, cut off at 300 s under a full tier C (the lead, 2026-12-11).
+            "the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture",
         ] {
             assert!(defaults[warp].filter.contains(&format!("test({member})")), "{member} is not in warp-heavy");
         }

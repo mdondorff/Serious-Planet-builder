@@ -1,0 +1,7 @@
+# Per library set (BUILD-092): the world size of one texture period, metres, a multiple of 15/32 m so M2's hex row spacing of 13/15
+# of a period is an integer number of 1/32 m (SPIKE-160); bedded: no in-plane turn or rotation of the cells, the strata stay level.
+Rock030 = { period_m = 2.8125, bedded = true }
+Gravel026 = { period_m = 1.875, bedded = false }
+Snow006 = { period_m = 2.8125, bedded = false }
+Grass004 = { period_m = 1.40625, bedded = false }
+Ground037 = { period_m = 1.875, bedded = false }

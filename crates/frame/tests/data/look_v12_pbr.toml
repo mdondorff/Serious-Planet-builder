@@ -1,0 +1,21 @@
+# A hand-written look file, schema version 12 (the version that added `set`, `f0` and `metallic` to the fallback and to each surface material, LOOK-016):
+# comments, key order and spacing never matter.
+# Body 0 gives the fallback an f0 of 0.03, rock (id 1) the library's Rock030 set and an f0 of 0.05, grass (id 4) a metallic of 0.25 and no set.
+schema_version = 12
+kind = "look"
+
+[body.0.surface_material]
+fallback = { albedo = [0.2, 0.2, 0.2], roughness = 0.7, f0 = 0.03 }
+
+[[body.0.surface_material.material]]
+id = 4
+albedo = [0.1, 0.2, 0.05]
+roughness = 0.9
+metallic = 0.25
+
+[[body.0.surface_material.material]]
+id = 1
+albedo = [0.3, 0.29, 0.28]
+roughness = 0.85
+set = "Rock030"
+f0 = 0.05

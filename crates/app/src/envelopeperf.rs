@@ -357,7 +357,7 @@ fn fly(
         enable_stage(world, st)?;
     }
     let first = req_of(cameras[0]);
-    let rig = Rig::new(ctx, world, &first, gen)?;
+    let rig = Rig::new(ctx, world, &first, gen, None)?;
     let mut d = Driver::plain(ctx, rig);
     if let Some(st) = stage {
         d.drive_horizon(world.clone(), st.horizon);

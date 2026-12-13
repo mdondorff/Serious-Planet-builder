@@ -1,0 +1,9 @@
+# Schema version 4 changes the Earth preset (WDEF-021: today's climate ramps, forest, snow by the slope); a body without a table has the version-4 preset.
+# The step from 3 writes version 3's preset into the older fixtures' body, so they load as this content with that table.
+schema_version = 4
+
+[world]
+seed = 42
+
+[body.0]
+radius_m = 6371000.0

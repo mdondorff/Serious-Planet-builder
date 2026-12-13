@@ -14,14 +14,35 @@ pub const GPU_RULES: usize = 16;
 pub const GPU_LEVELS: usize = 256;
 /// The bytes of the packed table: a header vec4, a flags vec4 (x: the lit ground uses the weights), the entries, the responses' corners and channel words,
 /// the appearances, the rules' biases (three vec4 a rule for the eleven channels), the rules' scales (sixteen vec4 a rule for sixty-four materials) and the
-/// frame's water levels (sixty-four vec4).
-pub const MATERIAL_TABLE_BYTES: usize =
-    16 * (2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES + GPU_LEVELS / 4);
+/// frame's water levels (sixty-four vec4), then (spike/sm-spillfree, S-GroundTex-4 E1) each response's trapezoid encoded for the branch- and division-free
+/// form ([`trap_encode`], one vec4 a response), then (REND-091) per material slot `(f0, metallic, layer, flags)` and per texture set `(mean luminance,
+/// mean roughness, period in 1/32 m, flags)` ([`put_sets`]).
+pub const MATERIAL_TABLE_BYTES: usize = 16
+    * (2 + GPU_ENTRIES
+        + 2 * GPU_RESPONSES
+        + GPU_MATERIALS
+        + 3 * GPU_RULES
+        + 16 * GPU_RULES
+        + GPU_LEVELS / 4
+        + GPU_RESPONSES
+        + GPU_MATERIALS
+        + crate::material_sets::MAX_LAYERS);
 /// The first vec4 of the levels in the packed table.
 const LEVELS_VEC4: usize = 2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES;
-/// Bit 31 of a node's material word: the water plan marks the node as carrying water (its liquid depth `max(W - h, 0)` is read, W the level in the slot of
-/// bits 8 to 15, REND-080); bits 0 to 7 the rule word.
-pub const NODE_WATER_BIT: u32 = 1 << 31;
+/// The first vec4 of the encoded trapezoids (after the levels).
+const TRAP_VEC4: usize = LEVELS_VEC4 + GPU_LEVELS / 4;
+/// The first vec4 of the per-slot `(f0, metallic, layer, flags)` (REND-091), after the trapezoids.
+pub const SLOT_AUX_VEC4: usize = TRAP_VEC4 + GPU_RESPONSES;
+/// The first vec4 of the per-set `(mean luminance, mean roughness, period in 1/32 m, flags: bit 0 bedded)` (REND-091), after the slots'.
+pub const SET_AUX_VEC4: usize = SLOT_AUX_VEC4 + GPU_MATERIALS;
+/// Bit 31 of a node's material word: the sea mark, a node the water plan draws as the sea (its liquid depth reads `max(W - h, 0)`, W the level in the slot
+/// of bits 8 to 15, REND-080 and REND-092; a lake node carries no level); bits 0 to 7 the rule word. The word's map is REND-092's.
+pub const NODE_SEA_BIT: u32 = 1 << 31;
+/// Bit 30 of a node's material word: the lake mark (REND-092), set by the renderer on a lake node whose water record it wrote in the frame, with or
+/// without a mask slot ([`with_lake_mark`]); the fragment reads the lake's level and mask from that record. Bits 16 to 29 are free.
+pub const NODE_LAKE_BIT: u32 = 1 << 30;
+/// The mask value from which a lake's mask is wet: the water pass draws the lake there (REND-065), and the material reads the lake's depth there (REND-092).
+pub const LAKE_MASK_WET: f32 = 0.5;
 /// The bits of the rule word and the shift of the level slot in a node's material word.
 pub const NODE_RULE_MASK: u32 = 0xff;
 pub const NODE_LEVEL_SHIFT: u32 = 8;
@@ -36,6 +57,9 @@ pub struct SurfaceMaterialPart {
     pub node_words: Vec<u32>,
     /// The plan's diagnostic: water nodes past the uniform's [`GPU_LEVELS`] distinct levels, drawn with no liquid (never with another node's level).
     pub levels_dropped: u32,
+    /// REND-091: per material slot (the table's order) its texture set's name, f0 and metallic (LOOK-016); the renderer resolves the names against
+    /// its bound pack (REND-090) into the uniform's per-slot and per-set regions. Empty: no set for any slot.
+    pub pbr: Vec<(Option<String>, f32, f32)>,
 }
 
 impl SurfaceMaterialPart {
@@ -49,6 +73,9 @@ impl SurfaceMaterialPart {
         }
         for (i, w) in self.node_words.iter().enumerate().filter(|(_, w)| **w != 0) {
             s += &format!("smatn {i} {w:08x}\n");
+        }
+        for (i, (name, f0, metallic)) in self.pbr.iter().enumerate() {
+            s += &format!("smats {i} {:08x} {:08x} {}\n", f0.to_bits(), metallic.to_bits(), name.as_deref().unwrap_or("-"));
         }
         s.pop();
         s
@@ -67,8 +94,13 @@ impl SurfaceMaterialPart {
                         .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| format!("smat: bad hex: {e}")))
                         .collect::<Result<Vec<u8>, String>>()?;
                     let bits = u64::from_str_radix(radius, 16).map_err(|e| format!("smat: bad radius '{radius}': {e}"))?;
-                    part =
-                        Some(SurfaceMaterialPart { radius_m: f64::from_bits(bits), table, node_words: vec![0; nodes], levels_dropped: 0 });
+                    part = Some(SurfaceMaterialPart {
+                        radius_m: f64::from_bits(bits),
+                        table,
+                        node_words: vec![0; nodes],
+                        levels_dropped: 0,
+                        pbr: Vec::new(),
+                    });
                 }
                 ["smatd", n] => {
                     let p = part.as_mut().ok_or("an smatd line before the smat line")?;
@@ -79,6 +111,15 @@ impl SurfaceMaterialPart {
                     let i: usize = i.parse().map_err(|e| format!("smatn: bad node '{i}': {e}"))?;
                     let w = u32::from_str_radix(w, 16).map_err(|e| format!("smatn: bad word '{w}': {e}"))?;
                     *p.node_words.get_mut(i).ok_or(format!("smatn: node {i} of a plan of {nodes}"))? = w;
+                }
+                ["smats", i, f0, metallic, name] => {
+                    let p = part.as_mut().ok_or("an smats line before the smat line")?;
+                    let i: usize = i.parse().map_err(|e| format!("smats: bad slot '{i}': {e}"))?;
+                    let bits = |v: &str| u32::from_str_radix(v, 16).map(f32::from_bits).map_err(|e| format!("smats: bad value '{v}': {e}"));
+                    if p.pbr.len() <= i {
+                        p.pbr.resize(i + 1, (None, 0.04, 0.0));
+                    }
+                    p.pbr[i] = (if *name == "-" { None } else { Some(name.to_string()) }, bits(f0)?, bits(metallic)?);
                 }
                 _ => return Err(format!("cannot parse surface material line '{}'", t.join(" "))),
             }
@@ -109,6 +150,16 @@ pub fn pack_table(table: &SurfaceMaterialTable, appearance: &[[f32; 4]], on: boo
     if appearance.len() != table.materials.len() {
         return Err(format!("{} appearances for {} materials", appearance.len(), table.materials.len()));
     }
+    // spike/sm-spillfree (SPIKE-161): the shader's top two are exact only where each material has one entry and the fallback none; a table that breaks it is
+    // refused naming the material, so the top two cannot drift without notice.
+    for (id, _) in &table.materials {
+        let n = entries.iter().filter(|(e, _)| e.material == *id).count() + usize::from(table.fallback == *id);
+        if n > 1 {
+            return Err(format!(
+                "material {id} has {n} places (entries, or an entry and the fallback): the spill-free function's top two need one (SPIKE-161)"
+            ));
+        }
+    }
     let slot = |id: u16| table.materials.iter().position(|(m, _)| *m == id).ok_or(format!("material {id} is not in the table"));
     let mut words = vec![0u32; MATERIAL_TABLE_BYTES / 4];
     let put = |words: &mut [u32], vec4: usize, lane: usize, w: u32| words[vec4 * 4 + lane] = w;
@@ -137,6 +188,9 @@ pub fn pack_table(table: &SurfaceMaterialTable, appearance: &[[f32; 4]], on: boo
             }
             put(&mut words, ck0 + r, 0, (resp.channel as f32).to_bits());
             put(&mut words, ck0 + r, 1, f(resp.breakup));
+            for (lane, x) in trap_encode(resp.at).iter().enumerate() {
+                put(&mut words, TRAP_VEC4 + r, lane, x.to_bits());
+            }
             r += 1;
         }
     }
@@ -199,13 +253,76 @@ pub fn ramp_width_refusal(table: &SurfaceMaterialTable) -> Option<String> {
     None
 }
 
+/// A trapezoid of GEN-221 `(a, b, c, d)` encoded for the shader's branch- and division-free form `clamp(min((x - a') r, (d' - x) f), 0, 1)` (spike/sm-spillfree,
+/// S-GroundTex-4 E1): `(a', r, d', f)`.
+/// - a ramp: `a' = a`, `r = 1 / (b - a)` from f64, rounded once; the falling side the same with `d` and `c`;
+/// - a step (`a == b`): with `t` the first f32 at or above `a` (GEN-221's `b <= x`), `a'` the f32 below `t` and `r = 1 / (t - a')`, a power of two: 0 below `t`
+///   and 1 from `t` on at every f32 input; the falling step the mirror (`x <= c`: the last f32 at or below `c`);
+/// - an open end (infinite): `a' = -f32::MAX`, `r = 1` (the term is at least 1 at every finite input); the falling side the mirror.
+pub fn trap_encode(at: [f64; 4]) -> [f32; 4] {
+    let [a, b, c, d] = at;
+    let first_at_or_above = |v: f64| -> f32 {
+        let t = v as f32;
+        if f64::from(t) < v {
+            t.next_up()
+        } else {
+            t
+        }
+    };
+    let last_at_or_below = |v: f64| -> f32 {
+        let t = v as f32;
+        if f64::from(t) > v {
+            t.next_down()
+        } else {
+            t
+        }
+    };
+    let (a1, r) = if !a.is_finite() {
+        (-f32::MAX, 1.0)
+    } else if b > a {
+        (a as f32, (1.0 / (b - a)) as f32)
+    } else {
+        let t = first_at_or_above(b);
+        let lo = t.next_down();
+        if t - lo < f32::MIN_POSITIVE {
+            // a step within 2^-125 of 0: the f32 below is a subnormal step away, whose reciprocal is infinite; a ramp 2^-126 wide below `t` instead
+            // (finite, a power of two; inputs inside it are subnormal or within 2^-125 of 0)
+            let lo = t - f32::MIN_POSITIVE;
+            (lo, 1.0 / (t - lo))
+        } else {
+            (lo, 1.0 / (t - lo))
+        }
+    };
+    let (d1, fall) = if !d.is_finite() {
+        (f32::MAX, 1.0)
+    } else if d > c {
+        (d as f32, (1.0 / (d - c)) as f32)
+    } else {
+        let t = last_at_or_below(c);
+        let hi = t.next_up();
+        if hi - t < f32::MIN_POSITIVE {
+            // the mirror of the rising step within 2^-125 of 0
+            let hi = t + f32::MIN_POSITIVE;
+            (hi, 1.0 / (hi - t))
+        } else {
+            (hi, 1.0 / (hi - t))
+        }
+    };
+    [a1, r, d1, fall]
+}
+
+/// The shader's trapezoid (spike/sm-spillfree) in f32, the CPU twin of the WGSL: `clamp(min((x - a') r, (d' - x) f), 0, 1)` over [`trap_encode`]'s words.
+pub fn trap_eval(t: [f32; 4], x: f32) -> f32 {
+    ((x - t[0]) * t[1]).min((t[2] - x) * t[3]).clamp(0.0, 1.0)
+}
+
 /// The GPU rule word of a surface type (0 none, else the rule's slot + 1): `rule_slots` from [`pack_table`]; a surface type with no rule in the table is none.
 pub fn rule_word(rule_slots: &[usize], surface_type: Option<usize>) -> u32 {
     surface_type.and_then(|t| rule_slots.iter().position(|s| *s == t)).map_or(0, |k| k as u32 + 1)
 }
 
 /// The frame's part (REND-080) from the body's table, the appearances in the table's order (LOOK-015), the on flag, the body's radius and per plan node the
-/// surface type of the region at its origin (`None` outside every region) and the water level W the water plan gives it (`None` for a node without water).
+/// surface type of the region at its origin (`None` outside every region) and the sea level W of a sea node ([`sea_levels`]; `None` for any other node).
 /// The distinct levels take the uniform's slots in the order of the nodes; a node past [`GPU_LEVELS`] distinct levels draws no liquid and is counted (the
 /// second value), never drawn with another node's level.
 pub fn build_part(
@@ -245,7 +362,7 @@ pub fn build_part(
                 None => None,
             };
             match k {
-                Some(k) => word |= NODE_WATER_BIT | ((k as u32) << NODE_LEVEL_SHIFT),
+                Some(k) => word |= NODE_SEA_BIT | ((k as u32) << NODE_LEVEL_SHIFT),
                 None => dropped += 1,
             }
         }
@@ -255,5 +372,139 @@ pub fn build_part(
         let at = 16 * LEVELS_VEC4 + 4 * k;
         bytes[at..at + 4].copy_from_slice(&b.to_le_bytes());
     }
-    Ok((SurfaceMaterialPart { radius_m, table: bytes, node_words, levels_dropped: dropped as u32 }, dropped))
+    Ok((SurfaceMaterialPart { radius_m, table: bytes, node_words, levels_dropped: dropped as u32, pbr: Vec::new() }, dropped))
+}
+
+/// A texture set of the material texture pack as REND-091 reads it: its layer's mean luminance (Rec. 709, linear) and mean roughness, its period in
+/// 1/32 m (a multiple of 15: M2's hex row spacing is 13/15 of it) and whether it is bedded (no in-plane turn of its cells).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SetConstants {
+    pub mean_luminance: f32,
+    pub mean_roughness: f32,
+    pub period_u: i32,
+    pub bedded: bool,
+}
+
+/// The lowest mean luminance a set may have: the albedo is the function's mean times the texel's luminance over the set's mean (REND-091).
+pub const MIN_SET_LUMINANCE: f32 = 0.01;
+/// The layer lane of a material without a texture set (LOOK-016): past every layer, so it adds to no layer's sum (REND-091).
+pub const NO_LAYER: f32 = 255.0;
+/// The lowest mean roughness a set may have: the roughness is the function's mean times the texel's over the set's mean (REND-091).
+pub const MIN_SET_ROUGHNESS: f32 = 0.02;
+
+/// Write REND-091's regions into a packed table: per material slot (the table's order) its `(f0, metallic, layer)` (LOOK-016), per layer its
+/// constants. Refused, naming the cause: more layers than the shader sums, a slot naming a layer the pack lacks, a set's mean luminance below
+/// [`MIN_SET_LUMINANCE`] or mean roughness below [`MIN_SET_ROUGHNESS`], a period not a positive multiple of 15/32 m, more slots than the uniform holds.
+pub fn put_sets(table: &mut [u8], slots: &[(f32, f32, Option<usize>)], sets: &[SetConstants]) -> Result<(), String> {
+    use crate::material_sets::MAX_LAYERS;
+    if table.len() != MATERIAL_TABLE_BYTES {
+        return Err(format!("the packed table has {} bytes, not {MATERIAL_TABLE_BYTES}", table.len()));
+    }
+    if sets.len() > MAX_LAYERS {
+        return Err(format!("the material texture pack has {} layers; the shader sums at most {MAX_LAYERS}", sets.len()));
+    }
+    if slots.len() > GPU_MATERIALS {
+        return Err(format!("{} material slots; the uniform holds {GPU_MATERIALS}", slots.len()));
+    }
+    for (k, c) in sets.iter().enumerate() {
+        if !c.mean_luminance.is_finite() || c.mean_luminance < MIN_SET_LUMINANCE {
+            return Err(format!("texture set {k} has a mean luminance of {}, below {MIN_SET_LUMINANCE}", c.mean_luminance));
+        }
+        if !c.mean_roughness.is_finite() || c.mean_roughness < MIN_SET_ROUGHNESS {
+            return Err(format!("texture set {k} has a mean roughness of {}, below {MIN_SET_ROUGHNESS}", c.mean_roughness));
+        }
+        if c.period_u <= 0 || c.period_u % 15 != 0 {
+            return Err(format!("texture set {k} has a period of {}/32 m, not a positive multiple of 15/32 m", c.period_u));
+        }
+    }
+    let mut put = |vec4: usize, v: [f32; 4]| {
+        for (lane, x) in v.iter().enumerate() {
+            let at = 16 * vec4 + 4 * lane;
+            table[at..at + 4].copy_from_slice(&x.to_le_bytes());
+        }
+    };
+    // every slot the list does not name has no set (numerics review S3): lane z NO_LAYER, so it adds to no layer
+    for slot in slots.len()..GPU_MATERIALS {
+        put(SLOT_AUX_VEC4 + slot, [0.04, 0.0, NO_LAYER, 0.0]);
+    }
+    for (slot, &(f0, metallic, layer)) in slots.iter().enumerate() {
+        // a material without a set (LOOK-016) names layer NO_LAYER: the shader's masks hold no bit for it
+        let lane = match layer {
+            Some(l) if l >= sets.len() => {
+                return Err(format!("material slot {slot} names layer {l}, but the pack has {} layers", sets.len()))
+            }
+            Some(l) => l as f32,
+            None => NO_LAYER,
+        };
+        put(SLOT_AUX_VEC4 + slot, [f0, metallic, lane, 0.0]);
+    }
+    for (k, c) in sets.iter().enumerate() {
+        put(SET_AUX_VEC4 + k, [c.mean_luminance, c.mean_roughness, c.period_u as f32, if c.bedded { 1.0 } else { 0.0 }]);
+    }
+    Ok(())
+}
+
+/// The sea level per plan node for [`build_part`] (REND-092): a water node that is not a lake (the sea) gives its level, a lake node and a node without
+/// water give `None` (a lake's liquid is the fragment's fill depth). `nodes` the plan's node count; `water` the plan's water part.
+pub fn sea_levels(water: Option<&crate::water::WaterPlan>, nodes: usize) -> Vec<Option<f32>> {
+    let mut levels = vec![None; nodes];
+    for n in water.map(|w| w.nodes.as_slice()).unwrap_or_default() {
+        if let (Some(l), false) = (levels.get_mut(n.node as usize), n.lake) {
+            *l = Some(n.level_m);
+        }
+    }
+    levels
+}
+
+/// A lake node's word with the lake mark (the renderer's, REND-092); `marked` false leaves the word as it is.
+pub fn with_lake_mark(word: u32, marked: bool) -> u32 {
+    if marked {
+        word | NODE_LAKE_BIT
+    } else {
+        word
+    }
+}
+
+/// The lake's liquid depth at a fragment (REND-092): `W_lake - h` where the water pass draws the lake (`W_lake - h > 0` and `mask`, the lake's cover at the
+/// fragment, wet: its mask's bilinear read, 1 for a node without a mask), else 0. The shader's `material_lake_depth` bit for bit.
+pub fn lake_liquid(lake_level: f32, mask: f32, height: f32) -> f32 {
+    let d = lake_level - height;
+    if mask >= LAKE_MASK_WET && d > 0.0 {
+        d
+    } else {
+        0.0
+    }
+}
+
+/// A fragment's liquid depth (REND-092), the authority the shader matches bit for bit: `max(sea, fill)` with `sea` = `max(W_sea - h, 0)` on a sea node
+/// (`sea_level` its level, `None` on any other node) and `fill` the fragment's fill depth (0 where the tile has no bake). f32, as the shader computes it.
+pub fn liquid_depth(sea_level: Option<f32>, height: f32, fill: f32) -> f32 {
+    let sea = match sea_level {
+        // -0 and +0 are one level, as `build_part` stores it (the shader reads +0).
+        Some(w) => ((w + 0.0) - height).max(0.0),
+        None => 0.0,
+    };
+    sea.max(fill)
+}
+
+/// [`liquid_depth`] of node `node` of `part` read as the shader reads it: the sea mark (bit 31) and the level slot of the node's word, the level from the
+/// table's slots.
+pub fn node_liquid(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f32) -> f32 {
+    let word = part.node_words[node];
+    let sea = (word & NODE_SEA_BIT != 0).then(|| {
+        let slot = ((word >> NODE_LEVEL_SHIFT) & 0xff) as usize;
+        let at = 16 * LEVELS_VEC4 + 4 * slot;
+        f32::from_le_bytes(part.table[at..at + 4].try_into().expect("four bytes"))
+    });
+    liquid_depth(sea, height, fill)
+}
+
+/// [`node_liquid`] with the lake term (REND-092): `max(max(sea, fill), lake)` where the node's word carries the lake mark and `lake` = (its record's level,
+/// its cover at the fragment); the fill alone on a lake node without the mark.
+pub fn node_liquid_lake(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f32, lake: (f32, f32)) -> f32 {
+    let base = node_liquid(part, node, height, fill);
+    if part.node_words[node] & NODE_LAKE_BIT == 0 {
+        return base;
+    }
+    base.max(lake_liquid(lake.0, lake.1, height))
 }

@@ -110,7 +110,7 @@ Source: ADR 0009, report §16, ADR 0020, planner inbox #44 (2026-11-01), opus-pl
 - **WHEN** a test would assert on the time real work takes (a timing ratio, a spin's milliseconds, a lock wait on real threads)
 - **THEN** it is an ignored test with the reason `wall clock: cargo xtask perf wallclock`, listed in xtask's `WALLCLOCK`, and `cargo xtask perf wallclock` runs each alone in release, naming each PASS or FAIL; tier A asserts the counts, the results and the order of events instead, and a tier-A test checks that every listed check exists as such an ignored test
 - **AND** a wall-clock check is evidence of the reference machine outside the tiers: its `// spec:` citation does not stand in for a tier-A test of the same scenario, and CI and `test` do not run it
-- **AND** today the list is the real spin within 5 % (BUDG-011), the lock held 40 ms (VIEW-056) and the cost of the margin of a seam cell against an interior one (the picking query of VIEW-022; no spec states its number, the check guards the seam form of `with_margin` against a return to the geometric walk); a hang guard (a deadline after which a test fails rather than stalls) is not a wall-clock check
+- **AND** today the list is the real spin within 5 % (BUDG-011), the lock held 40 ms (VIEW-056), the order of 4,096 nodes within 0.25 ms (REND-089, TEST-230) and the cost of the margin of a seam cell against an interior one (the picking query of VIEW-022; no spec states its number, the check guards the seam form of `with_margin` against a return to the geometric walk); a hang guard (a deadline after which a test fails rather than stalls) is not a wall-clock check
 
 #### Scenario: The wall-clock checks run under the readiness gate
 - **WHEN** `cargo xtask perf wallclock` runs, on its own or as the last step of `cargo xtask accept`
@@ -1757,3 +1757,85 @@ Detail:
 #### Scenario: Slot lease, claim, release, and warm target preservation
 - **WHEN** `slot init`, `slot lease`, `slot claim`, `slot status`, `slot release`, and `slot destroy` run on a repository with a warm `target/` artifact inside `slot-a`
 - **THEN** `lease` switches branches in place, `claim` atomically binds `cid` and rejects conflicting `cid`s, `release` (including `--force-clean`) detaches at `origin/main` while preserving `target/`, `worktrees --prune` keeps `slot-*` as `persistent ag2 slot`, and `destroy` refuses leased/dirty slots and removes clean unleased ones
+
+### Requirement: BUILD-092 The pack command packs library sets into block-compressed ground textures offline
+`cargo xtask pack-assets --sets NAME[,NAME]... [--library DIR] [--out DIR] [--size N]` SHALL read each named set from the library (ADR 0139) through its `manifest.txt`, refuse a set whose licence is not CC0 1.0 or whose file's sha256 or size differs from the manifest, and write a pack: `pack.toml` and three block files `albedo_height.bc` (BC7), `normal.bc` (BC5) and `rough_ao.bc` (BC5), one layer per set in the order given, `N` x `N` texels (default 1024, a power of two of at least 4) with the full mip chain.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-10 (S-GroundTex-5 E3, order #243; IDs), ADR 0139, ADR 0140, BUILD-090, REND-090, SPIKE-160 ((F), T0)
+Detail:
+- the processing per set, in f32 linear light before the mips: the Color map's luminance divided by its periodic blur (three box passes of radius N/16), the set's mean kept (SPIKE-160 (F)); the NormalGL map's mean x and y subtracted (T0), then each vector longer than 1 scaled to length 1 (so mip 0's L and the chain's averaging see the same vectors); the direction stored stereographically (REND-090); the height from the Displacement map scaled to [0, 1]; roughness and AmbientOcclusion as read; a source larger than `N` is box-reduced to `N` first;
+- the mips are box means of the level above, in linear light; per texel the normal's direction (the unit of the mean unnormalised normal) and L (its length) are stored as REND-090 says, g = L; the AO map is read and checked against its manifest but not stored (owner, 2026-12-11);
+- the encoder is `intel_tex_2` 0.5.0 (ADR 0140): BC7 with the alpha profile `slow`, BC5 for the normal and for rough_ao; packing runs offline only;
+- a block file is a 32-byte header (`b"PBCK"`, version 1, the format id, size, layers, levels, reserved) and then the blocks layer by layer and level by level, a level of fewer than 4 texels padded to one block by its edge texels;
+- `pack.toml` holds `version = 1`, `size`, `levels`, per set in layer order `name`, `period_m` and `period_u` (the period in 1/32 m, a multiple of 15, so M2's hex row spacing of 13/15 of a period is an integer; from `docs/tools/library/periods.toml`, which refuses any other period), `bedded` (true or false: no in-plane turn or rotation of the set's cells), `mean_roughness` (the mean of the roughness map), `mean_luminance` (the linear Rec. 709 luminance of the albedo's mip 0 after the flatten, its mean), `mean_g` (the mean of g = L over mip 0: the sets' normal maps are not unit length, so a set's mean g darkens it as a whole) and `source_sha256` (the set's archive hash), and per block file its sha256 and size; a pack whose file differs from `pack.toml` is refused by every reader, naming the file;
+- `--out DIR` defaults to `library/packs/<name>/` of the data root; the CI pack is `tests/assets/ground-pack/` (the five sets at `--size 128`), committed, under 1 MB, and the only pack bytes CI reads;
+- a set named twice, an unknown set or a missing map is an error naming it; nothing is written for a refused run.
+
+#### Scenario: A pack from fixtures
+- **WHEN** the command packs two fixture sets at size 16 into a temp folder, twice
+- **THEN** the files and `pack.toml` are written, each block file's sha256 matches `pack.toml`, and the second run's decode equals the first's
+
+#### Scenario: Refusals
+- **WHEN** a fixture set has a changed byte, a CC-BY licence, a missing Roughness map, or is named twice
+- **THEN** the command fails naming the set and the file and writes nothing
+
+### Requirement: BUILD-093 The shader statistics command reports the driver's counts per stage of a WGSL entry point
+`cargo xtask shader-stats [--vertex NAME] [--fragment NAME[,NAME]...] [--format F] [--adapter TEXT] [--constant NAME=VALUE]... [--raw] FILE.wgsl...` SHALL run the `planet-render` example `shader_stats` (ash and naga stay render's, ADR 0004), which SHALL compile each file's entry points with naga to SPIR-V with the options wgpu-hal passes on Vulkan, create a pipeline per fragment entry point (with the vertex entry point) and per compute entry point on a Vulkan device with `VK_KHR_pipeline_executable_properties`, and print per stage the driver's register count, local memory, stack and binary size; it draws and times nothing. `test-render` and `editor` SHALL write the terrain's composed WGSL modules into DIR with `--shader-dump DIR`, and only then.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-11 (S-GroundTex-5 S4; IDs), owner 2026-12-11 (the WGSL toolchain note), ADR 0142
+Detail:
+- the SPIR-V options are wgpu-hal 30's for a Vulkan 1.3 device of a release build: SPIR-V 1.6, `LABEL_VARYINGS` and `FORCE_POINT_SIZE`, loop bounding on, the overrides processed per entry point, index bounds checks `Restrict`, buffer and image-load checks `Unchecked` where the device has `robustBufferAccess2` and robust image access, else `Restrict`; the device is opened with the robustness features wgpu-hal enables;
+- each fragment entry point is paired with the module's vertex stage and a pipeline layout holding every resource the module declares (as the renderer's bind group layouts do), since register allocation can depend on the interface (lead, 2026-12-11); the Vulkan bindings and naga's binding map are wgpu-hal's renumbering (each group's WGSL bindings, in ascending order, become 0, 1, 2 ...); the vertex inputs are one interleaved buffer by location, a float colour output takes `--format` (default `rgba16float`) and an integer output RGBA32 of its kind; a depth attachment is bound;
+- `--constant NAME=VALUE` sets a pipeline override constant as wgpu's `PipelineCompilationOptions::constants` does (`true` is 1, `false` 0), and the output names them; the renderer's material pipelines set `SURFACE_MATERIAL` to 1, without which the surface material function is dead code;
+- the vertex entry point is `--vertex`, else the file's only one; several without `--vertex` is an error naming them; an unknown entry point is an error naming it;
+- the device is the first Vulkan 1.3 device with the extension, a discrete GPU first; `--adapter` picks by part of the name; none is an error listing every device and what it lacks;
+- for every row to be reproducible the output prints the adapter, vendor, driver version, naga version and the bounds-check policies, and per file its FNV-1a 64 source hash (the dump's file-name hash); then one line per stage with `registers`, `local B`, `stack B` and `binary B` (a missing statistic is `-`); each file after the first shows its change against the first file's same entry point and stage; `--raw` prints every statistic as the driver names it;
+- caveats, stated in the output on NVIDIA: (1) "Local Memory Size" is decoded from the lower 32 bits of the driver's value (driver 621.01 puts the constant 16 in the upper half: 0, 768 and 1,024 bytes read for 0, 48 and 64 indexed `vec4`); (2) local memory counts register spills and indexed arrays together; (3) the driver reports no instruction count and no ISA, so binary size is the only size measure;
+- the counts are one driver's; specs cite them only as examples (no occupancy threshold as a rule);
+- the dump writes `<label>-<fnv64 of the source>.wgsl` per new source of the modules `terrain-compact`, `terrain-compact-lit` and `terrain-compact-lit-atmosphere` and a line `<label> <file> <bytes>` to `index.txt`; a write error is printed, never raised; `generate` refuses the option.
+
+#### Scenario: A file with two fragment entry points
+- **WHEN** the command runs on a file with one vertex and two fragment entry points
+- **THEN** it prints the adapter line and four stage lines (VS and FS of each pipeline) with registers and local memory
+
+#### Scenario: Before and after
+- **WHEN** the command runs on the dump of main's terrain module and a changed copy
+- **THEN** the second file's lines show the change of each count against the first's
+
+### Requirement: BUILD-094 The flight replay drives a logged camera path through the viewer's managed loop
+`test-render --perf --scene flight-replay --repro BUNDLE --replay-path PATH --out-dir DIR [--gpu-every N]` SHALL replay the path's poses (VIEW-024) through the viewer's managed loop: the pipelined rig over the bundle's world with the viewer's resident cap and the lit path, the camera on the path's own clock (Detail). It SHALL write `DIR/flight.txt`, one line per frame with the columns of the Detail, a waited frame's GPU time per pass on every Nth frame (default 30), and print the run's totals. `--perf` SHALL run it on the reference adapter after the readiness gate, `--perf-smoke` on the software adapter labelled never a measurement; without either flag it SHALL be refused.
+
+Verify: A, C
+Status: active
+Source: Lead 2026-12-12 (S-GroundTex-6 E4: the owner's P1, P2 and the 20 ms CPU of the flight of 2026-12-11, frame 47911; the regions world and the bundle's launch options after the first RTX attempt), VIEW-024, VIEW-026, STRM-016, REND-077, REND-028
+Detail:
+- the order of the checks: the inputs, then (with `--perf`) the reference-adapter check and the readiness gate;
+- the inputs, checked before any GPU work: a terrain repro bundle with a world and its F9 path file (`frame-<n>-path.txt`); refused, naming the file or option: a missing `--repro`, `--replay-path` or `--out-dir`, a file that is not a terrain bundle, a seed-only bundle, a path that does not parse or holds no pose;
+- the clock: frame k shows the pose at `t0 + elapsed`, `t0` the path's first sample time, `elapsed` the replay's wall time since its first frame; positions interpolate linearly, forward and up by a normalised linear blend; the replay ends at the last sample's time;
+- the line columns, in order: `frame wall_ms t_ms pose kind resident slots_in_use main_free evicted uploaded queued in_flight substituted blank plan_age_frames plan_ms scheduler_ms upload_ms record_ms gpu` and, on a waited frame, the named GPU times of REND-077 (`terrain water sky_view aerial_perspective sky_composite exposure_histogram exposure_adapt tonemap layer1 span`), else `-`; a replay frame does not time layer 1 (`-`);
+  - `kind`: the drawn plan's `exact`, `stale` or `cover`; `substituted`: the plan's nodes drawn as a resident ancestor; `blank`: with nothing resident;
+  - `plan_age_frames`: the frame minus the frame whose camera the drawn plan was made for; `-` for a cover;
+  - `plan_ms` the worker time of a plan delivered in the frame (0 when none), `record_ms` the renderer's CPU record time;
+- the waited frame: every Nth frame renders waited (`render(..., true)`) instead of submitting, which stalls the loop for that frame; its line says `gpu`, the others `-`; `--gpu-every 0` is refused;
+- the totals: frames, the largest `resident`, the evictions, the frames with `substituted` or `blank` above 0 and the longest such run (P1), the largest `plan_age_frames` and the longest run above 0 in seconds (P2), the p50 and p95 of `plan_ms` over the frames that delivered a plan and of `record_ms` over all frames (the CPU), and the first waited frame's GPU times;
+- the world: with `--regions FILE` the bundle's definition over the file's ready regions, opened as the viewer opens them (VIEW-079; `--rivers`, `--items` as there), its height field id checked against the bundle's (a difference is refused, naming both); without it the bundle's own world (VIEW-026's rebuild);
+- the launch options: the regions file, the rivers mode (with regions), the look and the ground pack the window recorded (VIEW-071) are taken for each the command line does not give, each named in the log (`flight-replay: from the bundle: ...`); the recorded regions are left out, and named, when the command line names another world (`--store`, `--commit`, `--global-res`, `--erosion`, `--erosion-store`, `--allow-memory-bake`);
+- not covered: a commit flight (`open_commit` is `cargo xtask repro --window`'s, BUILD-054); a pack folder changed in place since the flight (only its path is recorded); a recorded path missing on another machine refuses the run naming it, and the option overrides it;
+- `cargo xtask perf stream flight-replay` passes `--repro`, `--replay-path`, `--out-dir` and `--gpu-every` through;
+- `--perf-smoke` stops after 40 frames or at the path's end, and labels its totals never a measurement.
+
+#### Scenario: The owner's flight
+- **WHEN** the scene replays `frame-47911-path.txt` with its bundle on the reference machine
+- **THEN** it draws every frame to the path's end and writes `flight.txt` and the totals
+
+#### Scenario: A seed-only bundle
+- **WHEN** the bundle holds no world
+- **THEN** the run is refused before any GPU work, naming the bundle
+
+#### Scenario: Without a perf flag
+- **WHEN** `--scene flight-replay` is given without `--perf` or `--perf-smoke`
+- **THEN** the run is refused, naming the two flags

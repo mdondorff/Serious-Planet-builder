@@ -431,6 +431,8 @@ fn bench(
     out: &mut dyn Write,
     mut baseline: Option<&mut Vec<crate::baselinestats::PoseTimes>>,
 ) -> Result<(), String> {
+    // The ground texture pack of `--ground-pack` (REND-091), loaded once for the run's renderers.
+    let gpack = crate::ground_pack(o)?;
     let dir = match (&o.out_dir, baseline.is_some()) {
         (Some(d), _) => d.clone(),
         (None, true) => std::path::PathBuf::new(),
@@ -469,8 +471,19 @@ fn bench(
         let pose = &Pose { heading_deg: pose.heading_deg.rem_euclid(360.0), ..pose.clone() };
         let (camera, lod, plan) = plan_of_pose(o, size, &field, feature, pose, level_m)?;
         let mut setup = LitSetup::new(o, &world, &lod)?;
-        let rig =
-            Rig { ctx, world: &world, field: &field, lod: &lod, size, smoke: true, calibrate: false, frames: 0, cells: o.cells, radius_m };
+        let rig = Rig {
+            ctx,
+            world: &world,
+            field: &field,
+            lod: &lod,
+            size,
+            smoke: true,
+            calibrate: false,
+            frames: 0,
+            cells: o.cells,
+            radius_m,
+            ground: gpack.as_ref(),
+        };
         let tiles: Vec<TileId> = plan.nodes.iter().map(|n| n.tile).collect();
         let mut r = new_renderer(&rig, &setup, camera)?;
         crate::skeleton::upload_missing_meshes(ctx, None, &mut r, &plan, rig.field, radius_m, o.cells)?;
@@ -500,9 +513,9 @@ fn bench(
         }
         setup.attach_material(&world, &mut lit)?;
         if let Some(m) = &lit.surface_material {
-            // The surface material part (REND-080): its water nodes past the uniform's level slots draw no liquid.
-            let wet = m.node_words.iter().filter(|w| **w & planet_frame::surface_material::NODE_WATER_BIT != 0).count();
-            writeln!(out, "{}: surface material part: {wet} water nodes, {} past the level slots", pose.name, setup.material.dropped)
+            // The surface material part (REND-080, REND-092): its sea nodes (a lake carries no level) past the uniform's level slots draw no sea.
+            let wet = m.node_words.iter().filter(|w| **w & planet_frame::surface_material::NODE_SEA_BIT != 0).count();
+            writeln!(out, "{}: surface material part: {wet} sea nodes, {} past the level slots", pose.name, setup.material.dropped)
                 .map_err(err)?;
         }
         match march.as_mut() {

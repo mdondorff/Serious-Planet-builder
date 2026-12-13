@@ -4,6 +4,10 @@ mod coarse_horizon_world;
 mod coupled_remake;
 #[path = "edit_keys.rs"]
 mod edit_keys;
+#[path = "flight_replay.rs"]
+mod flight_replay;
+#[path = "ground_pack_option.rs"]
+mod ground_pack_option;
 #[path = "horizon_world.rs"]
 mod horizon_world;
 #[path = "lake_flood_edit.rs"]
@@ -18,6 +22,8 @@ mod real_store;
 mod residency_headroom;
 #[path = "river_flight.rs"]
 mod river_flight;
+#[path = "shader_dump_option.rs"]
+mod shader_dump_option;
 #[path = "shadow_rig.rs"]
 mod shadow_rig;
 #[path = "site_descent.rs"]

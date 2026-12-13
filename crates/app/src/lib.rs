@@ -12,6 +12,7 @@ pub mod editscale;
 pub mod editwin;
 pub mod envelopeperf;
 pub mod fixturebase;
+pub mod flightreplay;
 pub mod gate;
 pub mod globalperf;
 pub mod gpumem;
@@ -60,11 +61,13 @@ use planet_render::{AdapterPolicy, GpuContext};
 
 pub const USAGE: &str = "usage: planet <mode> [options]
 modes:
-  editor        the viewer window (VIEW-001..VIEW-007): the scripted orbit-to-1 m flight on the pipelined loop; keys P/Space pause, R restart, L lit (with the atmosphere) or debug path, V debug view, T vsync, C flight or free camera (WASD move, Q/E down/up, arrows look, Shift boost), Esc quit; the window opens on the lit path with the atmosphere, the look file drawn (sun, adaptive exposure); the title shows frame rate, CPU and GPU time, the path (or the debug view), on the lit path the exposure, and the readiness report; runs on a discrete GPU only (an integrated GPU, a software adapter or an adapter missing a feature or limit is refused with the reason); [--world F --global-res N | --store DIR | --commit DIR] (--commit: a commit of the new chain over the production base computed in memory for --seed or --world, VIEW-069; no --store, --erosion or --global-res beside it; the window starts held still 25 km over the commit's region, 20 km south of the centre of its tiles or of --site, and the start line of the log says inside the region or outside the region: coarse base) [--look F] [--size WxH] [--view NAME] [--cells N --tau PX --finest-level N] [--no-vsync] [--erosion on|off] (draw the erosion layer of a region commit over the stored world, off by default, VIEW-062: --store holds the world, the layer is read through the commit record of --erosion-store DIR, a region bake's output folder, or of the same store; a commit's shape and fill plane come from its record, and --erosion-face-res and --erosion-res of the legacy layer store are removed (ADR 0135); the run refuses a folder with no commit record and a store that holds the legacy generator's bake unless --erosion-unchecked; the title and the log say what is on and name the field source, VIEW-065) [--channels on|off] (fills the tiles' driver block from the kind 21 channels of the commit the world reads, STRM-075, GEN-119; off by default; needs --erosion on, --commit or --regions, and the run refuses a commit that names no channels, VIEW-066) [--class-source | --legacy-source] (which bake to open when the store holds both, STRM-073; the store's recorded source otherwise) [--no-shadow-march] (turn the clipmap shadow off: the march shades the terrain and the water by default, REND-051; J shows its visibility; --shadow-march is accepted and does nothing) [--no-ui] (the editor UI, an egui layer drawn after the tone map, VIEW-011) [--edit] (start in the editor mode, VIEW-022; with --site it turns on where the scripted descent over the site ends: Tab toggles it; the panels, stamps by 2-4 and a click, handles on the planet, Ctrl+Z / Ctrl+Y) [--items DIR] (the edits as one TOML file each in DIR, loaded at the start) [--bookmarks FILE] (saved site bookmarks TOML outside any WorldDefinition, VIEW-073, VIEW-075) [--regions FILE] (the region boxes the Sites tab places, resizes and deletes, WDEF-019, VIEW-077; else the regions.toml beside --world; none under --smoke) [--rivers on|off] (the bake mode of the region commits that open as ready, GEN-177, VIEW-077; on by default) [--editor-layout F] (the panel layout, VIEW-018) [--marker LAT,LON[,RADIUS_M]]... (item markers of the globe overview, G, VIEW-013) [--site LAT,LON] (the scripted flight descends over this point; without it the world definition's `[world] site = [lat, lon]`, else 20,30 where that is land, else the first shore of the walk from there, GEN-108); --smoke opens the window, drives the keys for a few dozen frames and closes it (test mode: PLANET_ADAPTER or --adapter, software by default; exits with `no display` where there is none); --no-window starts and exits without a window; --offscreen runs the skeleton without a window
+  editor        the viewer window (VIEW-001..VIEW-007): the scripted orbit-to-1 m flight on the pipelined loop; keys P/Space pause, R restart, L lit (with the atmosphere) or debug path, V debug view, T vsync, C flight or free camera (WASD move, Q/E down/up, arrows look, Shift boost), Esc quit; the window opens on the lit path with the atmosphere, the look file drawn (sun, adaptive exposure); the title shows frame rate, CPU and GPU time, the path (or the debug view), on the lit path the exposure, and the readiness report; runs on a discrete GPU only (an integrated GPU, a software adapter or an adapter missing a feature or limit is refused with the reason); [--world F --global-res N | --store DIR | --commit DIR] (--commit: a commit of the new chain over the production base computed in memory for --seed or --world, VIEW-069; no --store, --erosion or --global-res beside it; the window starts held still 25 km over the commit's region, 20 km south of the centre of its tiles or of --site, and the start line of the log says inside the region or outside the region: coarse base) [--look F] [--ground-pack DIR] (the ground texture pack the terrain binds, REND-091; none by default) [--size WxH] [--view NAME] [--cells N --tau PX --finest-level N] [--no-vsync] [--erosion on|off] (draw the erosion layer of a region commit over the stored world, off by default, VIEW-062: --store holds the world, the layer is read through the commit record of --erosion-store DIR, a region bake's output folder, or of the same store; a commit's shape and fill plane come from its record, and --erosion-face-res and --erosion-res of the legacy layer store are removed (ADR 0135); the run refuses a folder with no commit record and a store that holds the legacy generator's bake unless --erosion-unchecked; the title and the log say what is on and name the field source, VIEW-065) [--channels on|off] (fills the tiles' driver block from the kind 21 channels of the commit the world reads, STRM-075, GEN-119; off by default; needs --erosion on, --commit or --regions, and the run refuses a commit that names no channels, VIEW-066) [--class-source | --legacy-source] (which bake to open when the store holds both, STRM-073; the store's recorded source otherwise) [--no-shadow-march] (turn the clipmap shadow off: the march shades the terrain and the water by default, REND-051; J shows its visibility; --shadow-march is accepted and does nothing) [--no-ui] (the editor UI, an egui layer drawn after the tone map, VIEW-011) [--edit] (start in the editor mode, VIEW-022; with --site it turns on where the scripted descent over the site ends: Tab toggles it; the panels, stamps by 2-4 and a click, handles on the planet, Ctrl+Z / Ctrl+Y) [--items DIR] (the edits as one TOML file each in DIR, loaded at the start) [--bookmarks FILE] (saved site bookmarks TOML outside any WorldDefinition, VIEW-073, VIEW-075) [--regions FILE] (the region boxes the Sites tab places, resizes and deletes, WDEF-019, VIEW-077; else the regions.toml beside --world; none under --smoke) [--rivers on|off] (the bake mode of the region commits that open as ready, GEN-177, VIEW-077; on by default) [--editor-layout F] (the panel layout, VIEW-018) [--marker LAT,LON[,RADIUS_M]]... (item markers of the globe overview, G, VIEW-013) [--site LAT,LON] (the scripted flight descends over this point; without it the world definition's `[world] site = [lat, lon]`, else 20,30 where that is land, else the first shore of the walk from there, GEN-108); --smoke opens the window, drives the keys for a few dozen frames and closes it (test mode: PLANET_ADAPTER or --adapter, software by default; exits with `no display` where there is none); --no-window starts and exits without a window; --offscreen runs the skeleton without a window
   generate      headless generator CLI: --tile F,L,X,Y [--seed N --res N --out height.png --face-net net.png]; --manifest <file> writes the determinism manifest (GEN-003); --pipeline-json <file|-> [--seed N | --world F] [--erosion on|off [--channels on|off] | --commit DIR] dumps the resolved pipeline JSON (BUILD-063); --cache-dir <dir> --region F,L [--res N] writes a tile face region into a tile store; --verify-cache <dir> [--sample N] regenerates stored tiles and compares (both take --world <definition.toml> or --seed N; --verify-cache fails when nothing could be compared, --allow-stale accepts that); --global-dir <dir> [--global-res N, default 256] bakes the global-coarse field (continents, elevation, climate) of N cells per face edge into a tile store as blocks in the canonical layout (blocks of min(N, 1024) cells) together with its ocean-connectivity channel (one bit per vertex; the area threshold is the definition's `body.0.sea.min_area_fraction`) and prints the time per sample and the channel's cost; --class-source (with --global-dir or --verify-global) samples the class source's surface instead of the legacy generator's and keys the store by it (GEN-115, STRM-073); --verify-global <dir> [--sample N] regenerates stored blocks and compares; --global-products <dir> [--global-res N] writes cube nets and maps of an in-memory bake (these take --world or --seed and --threads N); --coupled-run <dir> --global-res N (required) makes the coupled run of the bake stored in <dir> (or finds it there) and stores it, with a progress line at most every 10 s during the reduction of the bake and the wall time (STRM-051); --coarse-horizon <dir> --global-res N (required) [--threads N] makes the coarse horizon (far-field shadows, STRM-045) from the coupled run stored beside the bake in <dir> and stores it there, with a progress line and the wall time (the coupled run is made and stored by the viewer or `test-render --scene coupled`); --plan-check <dir> --global-res N (required) plans the standard flight at cells 32 and viewport / tau 240 over the stored bake with the terrain and the eroded field and fails if a view is rejected (M3 acceptance); --prefill-dir <dir> --global-res N [--prefill-levels L] [--floor-level F] writes the coarse tiles of levels F..=L (F the render floor, default 3; L default 4; an L below F writes nothing and says so; the tiles of cells 32, finest level 22, compact form, as the streamer generates them) of the stored bake into its tile pack, skipping what is there; --global-dir pre-fills the same way after the bake (--prefill-levels 0 disables; --floor-level takes both); --smoke starts and exits
   test-render   headless render harness
     --scene hello-triangle|tiles|terrain   render a scene (default hello-triangle)
     --script N|name          scripted terrain camera 0..9 or its name (default 3 = aerial-20km)
+    --ground-pack DIR        the ground texture pack (REND-090) the lit scenes' terrain binds (REND-091); without it the viewer window binds the folder `ground-<N>` of the largest `N` under the first `SeriousPlanetData/library/packs/` above the working directory or the executable (logged, with the ones skipped; none binds no pack), every other run none; a folder without a loadable pack is refused before a device opens
+    --shader-dump DIR        write the terrain's composed WGSL modules into DIR with an index.txt, for `cargo xtask shader-stats` (BUILD-093); also for `editor`
     --cells N --tau PX --frames N   terrain perf workload parameters (defaults 32, 6, 300)
     --floor-level N          the render floor (LOD-011, default 3): levels below it are not drawn, its 384 tiles at level 3 are the roots; test-render's terrain, streaming and lit scenes and generate's pre-fill take it, the viewer takes no flag; above --finest-level it is refused (the effective floor is the lower of the two)
     --finest-level N         the LOD cap, the finest geometry level of the single views, --stream, --pipelined, --flight and --perf (default 27 - ceil(log2(cells)): 22 at cells 32, 21 at 64, equal vertex spacing of about 7.5 cm; 26 reproduces the SPIKE-07 reference)
@@ -150,6 +153,8 @@ pub struct Options {
     /// `--replay-path F`: with `--repro`, drive the bundle's terrain through the camera path file F (VIEW-026); `--replay-every N` renders every Nth pose.
     pub replay_path: Option<PathBuf>,
     pub replay_every: usize,
+    /// `--gpu-every N`: the flight replay's waited frame period (BUILD-094; default 30).
+    pub gpu_every: Option<u64>,
     pub face_net: Option<PathBuf>,
     pub manifest: Option<PathBuf>,
     /// `generate --pipeline-json OUT`: writes resolved pipeline descriptor JSON (`-` for stdout, BUILD-063).
@@ -158,6 +163,10 @@ pub struct Options {
     pub world: Option<PathBuf>,
     /// `--look F`: the look file (LOOK-001); without it the file beside `--world`, else the Earth defaults (LOOK-005).
     pub look: Option<PathBuf>,
+    /// `--ground-pack DIR`: the ground texture pack the terrain renderer binds (REND-090, REND-091); without it the discovered one ([`discover_ground_pack`]).
+    pub ground_pack: Option<PathBuf>,
+    /// `--shader-dump DIR`: write the terrain's composed WGSL modules into DIR (BUILD-093); off without it.
+    pub shader_dump: Option<PathBuf>,
     /// `generate`: write the tiles of `--region` into the tile store in this directory (ADR 0019).
     pub cache_dir: Option<PathBuf>,
     /// `generate --cache-dir`: all tiles of one face at one level, `FACE,LEVEL`.
@@ -406,11 +415,14 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         repro: None,
         replay_path: None,
         replay_every: 0,
+        gpu_every: None,
         face_net: None,
         manifest: None,
         pipeline_json: None,
         world: None,
         look: None,
+        ground_pack: None,
+        shader_dump: None,
         cache_dir: None,
         region: None,
         verify_cache: None,
@@ -630,11 +642,16 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--bundle" => o.bundle_out = Some(PathBuf::from(it.next().ok_or("--bundle needs a path")?)),
             "--repro" => o.repro = Some(PathBuf::from(it.next().ok_or("--repro needs a path")?)),
             "--replay-path" => o.replay_path = Some(PathBuf::from(it.next().ok_or("--replay-path needs a camera path file")?)),
+            "--gpu-every" => {
+                o.gpu_every = Some(it.next().ok_or("--gpu-every needs a count")?.parse().map_err(|e| format!("--gpu-every: {e}"))?)
+            }
             "--replay-every" => {
                 o.replay_every = it.next().ok_or("--replay-every needs a count")?.parse().map_err(|e| format!("--replay-every: {e}"))?
             }
             "--world" => o.world = Some(PathBuf::from(it.next().ok_or("--world needs a path to a definition file")?)),
             "--look" => o.look = Some(PathBuf::from(it.next().ok_or("--look needs a path to a look file")?)),
+            "--ground-pack" => o.ground_pack = Some(PathBuf::from(it.next().ok_or("--ground-pack needs a pack folder")?)),
+            "--shader-dump" => o.shader_dump = Some(PathBuf::from(it.next().ok_or("--shader-dump needs a folder")?)),
             "--cache-dir" => o.cache_dir = Some(PathBuf::from(it.next().ok_or("--cache-dir needs a directory")?)),
             "--verify-cache" => o.verify_cache = Some(PathBuf::from(it.next().ok_or("--verify-cache needs a directory")?)),
             "--compact-cache" => o.compact_cache = Some(PathBuf::from(it.next().ok_or("--compact-cache needs a directory")?)),
@@ -881,6 +898,15 @@ fn check_flight_options(o: &Options) -> Result<(), String> {
     } else if o.given.contains("--replay-every") {
         return Err("--replay-every only applies to --replay-path".into());
     }
+    if o.given.contains("--gpu-every") && !flightreplay::is_scene(&o.scene) {
+        return Err(format!("--gpu-every only applies to the scene {}", flightreplay::SCENE));
+    }
+    if o.gpu_every == Some(0) {
+        return Err("--gpu-every needs a period of 1 or more frames, got 0".into());
+    }
+    if flightreplay::is_scene(&o.scene) && !o.perf && !o.perf_smoke {
+        return Err(format!("the scene {} runs with --perf or --perf-smoke", flightreplay::SCENE));
+    }
     if o.lockstep && !o.pipelined {
         return Err("--lockstep only applies to --pipelined".into());
     }
@@ -940,7 +966,14 @@ fn parse_size(s: &str) -> Result<(u32, u32), String> {
 }
 
 pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
-    let o = parse_args(args)?;
+    let mut o = parse_args(args)?;
+    // The flight replay opens what the window flew (BUILD-094): the launch options its bundle records, for those the command line leaves out.
+    if matches!(o.mode, Mode::TestRender) && flightreplay::is_scene(&o.scene) {
+        for taken in flightreplay::fill_from_bundle(&mut o) {
+            writeln!(out, "flight-replay: from the bundle: {taken}").map_err(err)?;
+        }
+    }
+    let o = o;
     check_floor_option(&o)?;
     if !matches!(o.mode, Mode::Generate) {
         // The global-bake perf scene takes the definition, grid size and thread count of the global commands.
@@ -981,9 +1014,10 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
         && (stills::is_stills_scene(&o.scene)
             || stills::is_cost_scene(&o.scene)
             || stills::is_layer1_scene(&o.scene)
-            || stills::is_baseline_scene(&o.scene));
+            || stills::is_baseline_scene(&o.scene)
+            || flightreplay::is_scene(&o.scene));
     if o.regions.is_some() && !matches!(o.mode, Mode::Editor) && !stills_scene {
-        return Err("--regions only applies to `editor` and to the stills scenes `capture-stills`, `shadow-cost`, `shadow-layer1` and `ground-baseline`".into());
+        return Err("--regions only applies to `editor`, to the stills scenes `capture-stills`, `shadow-cost`, `shadow-layer1` and `ground-baseline`, and to `flight-replay`".into());
     }
     if o.regions.is_some() && !matches!(o.mode, Mode::Editor) {
         let clash: Vec<&str> = [
@@ -1019,6 +1053,20 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
             return Err("--channels on only applies with --erosion on, --commit or --regions (the channels are read from the commit of the new chain)".into());
         }
     }
+    if matches!(o.mode, Mode::Generate) && o.given.contains("--ground-pack") {
+        return Err(
+            "--ground-pack only applies to `editor` and `test-render`: the pack is presentation data and never changes a generated tile"
+                .into(),
+        );
+    }
+    // The ground pack (REND-091) is loaded, and so checked, before any world is built or device opened: a folder without a loadable pack stops
+    // the run naming it. Quiet here: the run's own load logs the discovered pack's choice once.
+    ground_pack_logged(&o, false)?;
+    if matches!(o.mode, Mode::Generate) && o.given.contains("--shader-dump") {
+        return Err("--shader-dump only applies to `editor` and `test-render`: generate compiles no shader".into());
+    }
+    // BUILD-093: the terrain's composed WGSL, written as its modules are made.
+    planet_render::shaderdump::set_shader_dump(o.shader_dump.as_deref())?;
     if matches!(o.mode, Mode::Generate) && o.given.contains("--look") {
         return Err(
             "--look only applies to `editor` and `test-render`: the look is presentation data and never changes a generated tile".into()
@@ -1177,8 +1225,9 @@ fn test_render(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         && !streamperf::is_stream_scene(&o.scene)
         && !litperf::is_lit_scene(&o.scene)
         && !preflightperf::is_preflight_scene(&o.scene)
+        && !flightreplay::is_scene(&o.scene)
     {
-        return Err("--perf-smoke is only available for --scene terrain, a streaming scene (dive, dive-fast, teleport-1m, teleport-2km, look-1m, look-2km, streaming), the lit scene (lit) or preflight".into());
+        return Err("--perf-smoke is only available for --scene terrain, a streaming scene (dive, dive-fast, teleport-1m, teleport-2km, look-1m, look-2km, streaming), the lit scene (lit), preflight or flight-replay".into());
     }
     if o.lit && !streamperf::is_stream_scene(&o.scene) {
         return Err("--lit applies to the streaming perf scenes (dive, dive-fast, teleport-1m, teleport-2km, look-1m, look-2km, dive-cold, streaming); the scene `lit` is always lit".into());
@@ -1232,6 +1281,7 @@ fn test_render(o: &Options, out: &mut dyn Write) -> Result<(), String> {
             s if stills::is_layer1_scene(s) => stills::perf_shadow_layer1(o, &ctx, out),
             s if stills::is_baseline_scene(s) => stills::perf_ground_baseline(o, &ctx, out),
             s if materialbench::is_bench_scene(s) => materialbench::perf_material_bench(o, &ctx, out),
+            s if flightreplay::is_scene(s) => flightreplay::run(o, &ctx, out),
             s if streamperf::is_stream_scene(s) => streamperf::perf_streaming(o, &ctx, out),
             s if litperf::is_lit_scene(s) => litperf::perf_lit(o, &ctx, out),
             _ => perf_skeleton(o, &ctx, out),
@@ -1306,6 +1356,89 @@ fn perf_skeleton(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(
     }
     std::fs::write(&path, json).map_err(err)?;
     writeln!(out, "wrote {}", path.display()).map_err(err)
+}
+
+/// The ground texture pack of `--ground-pack DIR` (REND-090, REND-091), loaded for a terrain renderer; without the option the viewer (`editor`) binds
+/// the discovered one ([`discover_ground_pack`] from the working directory and the executable) and `test-render` none, so a scene's pixels never depend
+/// on the data a machine holds. A folder without a loadable pack is refused, naming it and the cause.
+pub fn ground_pack(o: &Options) -> Result<Option<planet_render::groundpack::GroundPack>, String> {
+    ground_pack_logged(o, true)
+}
+
+/// [`ground_pack`], with the discovery's log lines printed or not (the start-up check loads the pack once silently; the run's own load logs it).
+fn ground_pack_logged(o: &Options, log_choice: bool) -> Result<Option<planet_render::groundpack::GroundPack>, String> {
+    Ok(ground_pack_and_folder(o, log_choice)?.map(|(pack, _)| pack))
+}
+
+/// [`ground_pack_logged`] with the folder the pack was loaded from (the viewer records it in an F9 bundle, VIEW-071).
+pub(crate) fn ground_pack_and_folder(
+    o: &Options,
+    log_choice: bool,
+) -> Result<Option<(planet_render::groundpack::GroundPack, PathBuf)>, String> {
+    let starts: Vec<PathBuf> = [std::env::current_dir().ok(), std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))]
+        .into_iter()
+        .flatten()
+        .collect();
+    let (dir, how) = match &o.ground_pack {
+        Some(dir) => (dir.clone(), "--ground-pack"),
+        None if !discovers_ground_pack(o) => return Ok(None),
+        None => {
+            let (found, log) = discover_ground_pack(&starts)?;
+            for l in log.iter().filter(|_| log_choice) {
+                eprintln!("{l}");
+            }
+            match found {
+                Some(dir) => (dir, "the discovered ground pack (name another with --ground-pack)"),
+                None => return Ok(None),
+            }
+        }
+    };
+    planet_render::groundpack::GroundPack::load(&dir)
+        .map(|pack| Some((pack, dir.clone())))
+        .map_err(|e| format!("{how} {}: {e}", dir.display()))
+}
+
+/// Whether a run discovers its ground pack without `--ground-pack` (REND-091): the viewer window only, not its offscreen, no-window, smoke or repro runs
+/// nor `test-render`, so no scene a test or a replay draws depends on the data a machine holds.
+pub fn discovers_ground_pack(o: &Options) -> bool {
+    o.mode == Mode::Editor && !o.offscreen && !o.no_window && !o.smoke && o.repro.is_none()
+}
+
+/// The ground pack folder the viewer binds without `--ground-pack` (REND-091; owner's D2, the lead 2026-12-12): the first
+/// `SeriousPlanetData/library/packs/` among the ancestors of `starts`, in order (ADR 0121's data root), and in it the folder `ground-<N>` of the
+/// largest `N`; none when no data root is found or it holds no such folder. Returns the folder and the log lines: the pack bound, each `ground-<N>`
+/// skipped and each other entry ignored. No environment variable or look key names a pack (CON-04).
+pub fn discover_ground_pack(starts: &[PathBuf]) -> Result<(Option<PathBuf>, Vec<String>), String> {
+    let Some(packs) = starts
+        .iter()
+        .flat_map(|s| s.ancestors().map(|a| a.join("SeriousPlanetData").join("library").join("packs")).collect::<Vec<_>>())
+        .find(|p| p.is_dir())
+    else {
+        return Ok((None, Vec::new()));
+    };
+    let mut log = Vec::new();
+    let mut sized: Vec<(u64, PathBuf)> = Vec::new();
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(&packs)
+        .map_err(|e| format!("the ground packs folder {}: {e}", packs.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    entries.sort();
+    for p in entries {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match name.strip_prefix("ground-").and_then(|n| n.parse::<u64>().ok()).filter(|_| p.is_dir()) {
+            Some(n) => sized.push((n, p)),
+            None => log.push(format!("ground pack: ignored {} (not a folder named ground-<N>)", p.display())),
+        }
+    }
+    sized.sort();
+    let bound = sized.pop().map(|(_, p)| p);
+    if let Some(b) = &bound {
+        log.push(format!("ground pack: bound {} (the largest ground-<N> under {}; --ground-pack overrides)", b.display(), packs.display()));
+    }
+    for (_, p) in sized.iter().rev() {
+        log.push(format!("ground pack: skipped {}", p.display()));
+    }
+    Ok((bound, log))
 }
 
 #[cfg(test)]

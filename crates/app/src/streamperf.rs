@@ -177,20 +177,7 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
             Some(p) => crate::worldfield::load_world(p)?,
             None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
         };
-        let (ready, not) = crate::regionedit::ready_commits(
-            file,
-            &planet_cache::regions_file::RegionLayout::PRODUCTION,
-            &def,
-            o.items.as_deref(),
-            o.rivers,
-        )?;
-        if ready.is_empty() {
-            let why: Vec<String> = not.iter().map(|(name, state)| format!("{name}: {}", state.id())).collect();
-            return Err(format!("--regions {}: no ready region ({})", file.display(), why.join(", ")));
-        }
-        let threads = planet_streaming::topology::bake_threads(o.threads)?.0;
-        let dirs: Vec<PathBuf> = ready.iter().map(|(_, d)| d.clone()).collect();
-        return WorldTerrain::open_regions_in_memory_with(def, &dirs, threads, o.channels).map(|(w, _)| if cold { w.cold() } else { w });
+        return open_regions_world(def, file, o.items.as_deref(), o.rivers, o.threads, o.channels).map(|w| if cold { w.cold() } else { w });
     }
     match &o.store {
         Some(dir) => {
@@ -203,6 +190,26 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
         }
         None => WorldTerrain::of_perf_options(o, crate::skeleton::RADIUS_M),
     }
+}
+
+/// The ready regions of `file` over the production base of `def` computed in memory, as the viewer opens them (VIEW-079, REND-077,
+/// BUILD-094); a file with no ready region is refused, naming each region's state.
+pub(crate) fn open_regions_world(
+    def: planet_world_def::WorldDefinition,
+    file: &std::path::Path,
+    items: Option<&std::path::Path>,
+    rivers: bool,
+    threads: usize,
+    channels: bool,
+) -> Result<WorldTerrain, String> {
+    let (ready, not) = crate::regionedit::ready_commits(file, &planet_cache::regions_file::RegionLayout::PRODUCTION, &def, items, rivers)?;
+    if ready.is_empty() {
+        let why: Vec<String> = not.iter().map(|(name, state)| format!("{name}: {}", state.id())).collect();
+        return Err(format!("--regions {}: no ready region ({})", file.display(), why.join(", ")));
+    }
+    let threads = planet_streaming::topology::bake_threads(threads)?.0;
+    let dirs: Vec<PathBuf> = ready.iter().map(|(_, d)| d.clone()).collect();
+    WorldTerrain::open_regions_in_memory_with(def, &dirs, threads, channels).map(|(w, _)| w)
 }
 
 /// The read-only check of a stored world that a smoke run starts with (TEST-024): prints it and fails on a problem.
@@ -219,6 +226,36 @@ pub(crate) fn print_store_check(world: &WorldTerrain, o: &Options, out: &mut dyn
     writeln!(out, "  store check ok").map_err(err)
 }
 
+/// A driver of the lit path over the viewer's rig (BUILD-094): `world`'s rig with the viewer's resident cap, the lit and water passes warmed
+/// at `first`'s camera before any frame, the look's lit setup.
+pub(crate) fn lit_driver<'a>(
+    ctx: &'a GpuContext,
+    world: &'a Arc<WorldTerrain>,
+    first: &TerrainRequest,
+    gen: planet_streaming::GenWorkers,
+    setup: crate::litperf::LitSetup,
+    ground: Option<&planet_render::groundpack::GroundPack>,
+) -> Result<Driver<'a>, String> {
+    let mut rig = Rig::new_with_progress(ctx, world, first, gen, Some(crate::pipelined::VIEWER_RESIDENT_CAP), ground, &mut |_, _| {})?;
+    rig.renderer
+        .warm_up_lit(ctx, &setup.warm_plan(first.camera, first.size, first.lod.cells)?)
+        .map_err(|e| format!("warming the lit path: {e}"))?;
+    Ok(Driver {
+        ctx,
+        rig,
+        next_deadline: Instant::now(),
+        lit: Some((setup, Arc::clone(world))),
+        cut_field: Some(world.field()?),
+        ticks: 0,
+        horizon: None,
+        hold: None,
+        sun: None,
+        reserve: None,
+        spins: Vec::new(),
+        wait_next: false,
+    })
+}
+
 /// What one frame of the loop produced, besides its [`FrameRecord`].
 pub(crate) struct Tick {
     pub(crate) record: FrameRecord,
@@ -232,6 +269,15 @@ pub(crate) struct Tick {
     /// The frame's draw kind and whether the plan worker was busy: with the record's counts, the conditions of `settled`.
     pub(crate) kind: DrawKind,
     pub(crate) worker_busy: bool,
+    /// The flight replay's facts (BUILD-094): main-pool slots in use and free, tiles evicted this frame, plan nodes drawn as a resident
+    /// ancestor, the frame minus the frame whose camera the drawn plan was made for (`None` for a cover), and the GPU pass times of a
+    /// waited frame ([`Driver::wait_next`]).
+    pub(crate) slots_in_use: usize,
+    pub(crate) main_free: u32,
+    pub(crate) evicted: u64,
+    pub(crate) substituted: usize,
+    pub(crate) plan_age: Option<u64>,
+    pub(crate) passes: Option<planet_render::gpu_timing::PassTimes>,
 }
 
 /// The error of a settle that did not get `need` quiet ticks in a row: the run of quiet ticks it reached, which limit stopped it (the tick
@@ -289,6 +335,8 @@ pub(crate) struct Driver<'a> {
     /// The synthetic loads of the reserve test (`--reserve`, BUDG-012): their main-thread spin and burns run in every frame, and `spins` keeps the milliseconds the spin took.
     reserve: Option<crate::reserveload::ReserveRun>,
     spins: Vec<f64>,
+    /// The next tick renders waited with GPU timing instead of submitting (the flight replay's sampled frames, BUILD-094).
+    wait_next: bool,
 }
 
 impl<'a> Driver<'a> {
@@ -306,6 +354,7 @@ impl<'a> Driver<'a> {
             sun: None,
             reserve: None,
             spins: Vec::new(),
+            wait_next: false,
         }
     }
 
@@ -340,6 +389,11 @@ impl<'a> Driver<'a> {
 }
 
 impl Driver<'_> {
+    /// The next tick renders waited with GPU timing (BUILD-094's sampled frames).
+    pub(crate) fn wait_next(&mut self) {
+        self.wait_next = true;
+    }
+
     /// One iteration of the loop for `req`: never waits for a plan; waits for the GPU only at the frames-in-flight bound.
     /// The time of the iteration is `wall_ms` (the pacing sleep and the lag bookkeeping, which follow it, are not in it).
     /// The GPU time of the terrain pass at `req`'s camera, `n` timed renders of its plan (each waits for the GPU), with the loads' burns submitted before each when the
@@ -413,8 +467,11 @@ impl Driver<'_> {
         if let Some(r) = &self.reserve {
             self.spins.push(r.frame(ctx));
         }
-        let (timing, _) =
-            self.rig.renderer.submit(ctx, lit_plan.as_ref().unwrap_or(&frame.pipeline.draw.plan)).map_err(|e| e.to_string())?;
+        let drawn_plan = lit_plan.as_ref().unwrap_or(&frame.pipeline.draw.plan);
+        // A waited frame (the flight replay's sampled frames) renders with GPU timing; it counts as a submitted frame that has retired.
+        let waited = std::mem::take(&mut self.wait_next);
+        let (timing, _) = if waited { self.rig.renderer.render(ctx, drawn_plan, true) } else { self.rig.renderer.submit(ctx, drawn_plan) }
+            .map_err(|e| e.to_string())?;
         self.rig.fi.submit();
         let wall_ms = started.elapsed().as_secs_f64() * 1000.0;
         // Bookkeeping, outside the frame's time: the drawn tile ids (the lag is judged after the case, against the fresh plan of
@@ -463,8 +520,25 @@ impl Driver<'_> {
             encode_ms: timing.cpu_phases.encode_ms,
             submit_ms: timing.cpu_phases.submit_ms,
         };
+        let main_free = self.rig.renderer.main_slot_counts().2;
+        let plan_age = frame.pipeline.base_seq.map(|b| frame.pipeline.frame.saturating_sub(b));
+        let passes = waited.then_some(timing.passes);
         self.pace();
-        Ok(Tick { record, settled, drawn, horizon_busy, water_nodes, kind, worker_busy })
+        Ok(Tick {
+            record,
+            settled,
+            drawn,
+            horizon_busy,
+            water_nodes,
+            kind,
+            worker_busy,
+            slots_in_use: c.slots_in_use,
+            main_free,
+            evicted: c.evicted,
+            substituted: draw.substituted,
+            plan_age,
+            passes,
+        })
     }
 
     /// Hold the loop to the frame step of script time: the next iteration starts one step after this one was due (a late frame
@@ -561,11 +635,12 @@ fn run_case(
     smoke_frames: usize,
     gen: planet_streaming::GenWorkers,
     lit: Option<crate::litperf::LitSetup>,
+    ground: Option<&planet_render::groundpack::GroundPack>,
     out: &mut dyn Write,
 ) -> Result<CaseRun, String> {
     let first = req(script.prelude.unwrap_or(script.cameras[0]));
     let rig_started = Instant::now();
-    let mut rig = Rig::new(ctx, world, &first, gen)?;
+    let mut rig = Rig::new(ctx, world, &first, gen, ground)?;
     // `enable_lit` is not part of `warm_up`: the lit and atmosphere passes (and the water pass) are enabled and used once per ring set
     // here, before any frame, so no measured frame pays for them (REND-017).
     if let Some(setup) = &lit {
@@ -586,6 +661,7 @@ fn run_case(
         sun: None,
         reserve: None,
         spins: Vec::new(),
+        wait_next: false,
     };
     if reserve {
         let r = crate::reserveload::ReserveRun::start(ctx)?;
@@ -844,6 +920,8 @@ fn stamp(smoke: bool) -> String {
 /// tracked for the teleport), writes `<scene>.json` (compared with the last valid log of the same scene and source), the per-frame
 /// columns in `<scene>.frames.txt`, and fails the run, after writing both, if any frame drew a blank tile.
 pub fn perf_streaming(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<(), String> {
+    // The ground texture pack of `--ground-pack` (REND-091), loaded once for the lit scenes' renderers.
+    let gpack = crate::ground_pack(o)?;
     use planet_perf::compare;
     let smoke = o.perf_smoke;
     let smoke_frames = if o.given.contains("--frames") { o.frames } else { SMOKE_FRAMES };
@@ -987,8 +1065,20 @@ pub fn perf_streaming(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Res
         crate::stall::phase_mark_owned(format!("{} script built", scene.name()));
         let case_started = Instant::now();
         let lit_setup = if o.lit { Some(crate::litperf::LitSetup::new(o, &scene_world, &lod)?) } else { None };
-        let run =
-            run_case(ctx, &scene_world, &script, &req_of, smoke, o.calibrate, o.reserve, smoke_frames, o.gen_workers(), lit_setup, out)?;
+        let run = run_case(
+            ctx,
+            &scene_world,
+            &script,
+            &req_of,
+            smoke,
+            o.calibrate,
+            o.reserve,
+            smoke_frames,
+            o.gen_workers(),
+            lit_setup,
+            gpack.as_ref(),
+            out,
+        )?;
         writeln!(
             out,
             "{}: case ran in {:.1} s (teardown {:.2} s){}",
@@ -1334,7 +1424,8 @@ pub fn lit_stream_stills(o: &Options, ctx: &GpuContext, size: (u32, u32), frames
         seed,
     };
     let (held, turned) = (req_of(camera), req_of(yawed(camera, turn_deg)));
-    let mut rig = Rig::new(ctx, &world, &held, o.gen_workers())?;
+    let gpack = crate::ground_pack(o)?;
+    let mut rig = Rig::new(ctx, &world, &held, o.gen_workers(), gpack.as_ref())?;
     rig.renderer
         .warm_up_lit(ctx, &setup.warm_plan(held.camera, held.size, held.lod.cells)?)
         .map_err(|e| format!("warming the lit path: {e}"))?;
@@ -1351,6 +1442,7 @@ pub fn lit_stream_stills(o: &Options, ctx: &GpuContext, size: (u32, u32), frames
         sun: None,
         reserve: None,
         spins: Vec::new(),
+        wait_next: false,
     };
     // The look's own sun is below the horizon at this coast (night, a black picture): a sun from the side at 35 degrees.
     let side = (camera.forward.cross(camera.up).normalized() * libm::cos(35f64.to_radians()) + camera.up * libm::sin(35f64.to_radians()))
@@ -1461,6 +1553,12 @@ mod tests {
             water_nodes: 0,
             kind,
             worker_busy,
+            slots_in_use: 0,
+            main_free: 0,
+            evicted: 0,
+            substituted: 0,
+            plan_age: None,
+            passes: None,
         };
         // The wall clock stops it with streaming drained: what is left busy is named (here the plan worker and a deferred upload).
         let e = settle_error("streaming settle", 264, 302.4, (12, 60), 900, &tick(DrawKind::Exact, 0, 3, true), 15.89);

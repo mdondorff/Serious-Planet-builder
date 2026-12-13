@@ -56,3 +56,27 @@ coast-300m-west          2.304    5.726     3.414   3.645    2.5%   3.963  +0.54
 The ceiling: 2.02 to 5.34 ms: over 0.6 ms at every pose, so no per-node evaluation of the channels 2 to 9 can pass the gate (#240: park).
 The responses on those channels cost about 0 to 0.5 ms of the function (the full minus the ceiling across two windows, -0.02 to +0.55 ms; two spreads
 over 10 % in this window, hills sunset 12.8 % and piedmont sunset 11.6 %; the two windows' off frames differ by up to 0.2 ms).
+
+The lead's check before D2 (2026-12-10; RTX window 06:28 to 07:11; spike/sm-spillfree at bb71aaa0e; the gate ok on every region, one refusal for another
+lane's cargo.exe at 06:29, retried after 300 s): the function alone (PLANET_SPIKE_SM=1, the same command), median over the compiled-out frame, ms.
+(a): the entry's tile normal and climate albedo shared with the function (no second tile_normal or albedo_of), the material views out of the lit entry
+(MATERIAL_VIEWS). (a)+(b): and sm_mean generated from the body's table at pipeline creation (PLANET_SPIKE_SM_GEN=1: the entries unrolled, their words
+as constants, no loop over the table).
+pose                   baseline  (a) median (p95, spread)   (a)+(b) median (p95, spread)
+alpine-300m-midday       3.963   3.659 (3.810, 6.7%)   1.555 (1.570, 2.2%)
+alpine-300m-sunset       3.981   3.581 (3.772, 8.3%)   1.547 (1.615, 7.1%)
+alpine-30m-midday        5.845   5.178 (5.381, 3.7%)   2.077 (2.290, 7.1%)
+hills-300m-midday        2.668   2.505 (2.594, 0.9%)   0.975 (1.025, 22.7%)
+hills-300m-sunset        2.721   2.469 (2.527, 3.2%)   0.930 (0.922, 5.0%)
+hills-30m-midday         2.339   2.142 (2.196, 0.8%)   0.802 (0.847, 7.3%)
+piedmont-300m-midday     2.593   2.487 (2.829, 13.0%)   1.018 (1.193, 13.9%)
+piedmont-300m-sunset     2.620   2.257 (2.434, 8.1%)   0.826 (0.871, 8.9%)
+piedmont-30m-midday      2.941   2.591 (2.679, 2.1%)   0.995 (1.025, 5.7%)
+coast-300m-midday        2.534   2.462 (2.435, 16.6%)   0.822 (0.657, 22.7%)
+coast-300m-sunset        2.508   2.378 (2.426, 6.0%)   0.788 (0.788, 6.4%)
+coast-30m-midday         2.204   1.994 (1.979, 5.8%)   0.830 (0.825, 18.7%)
+coast-300m-west          3.963   3.445 (3.582, 6.5%)   1.123 (1.004, 21.1%)
+(a): 1.99 to 5.18 ms (5 to 12 % under the baseline). (a)+(b): 0.79 to 2.08 ms (2.5 to 3 x under it): 8 of the 13 poses at or under 1.0 ms
+(hills 0.80 to 0.98, piedmont 0.83 to 1.02, coast 0.79 to 1.12), the alpine poses 1.55 to 2.08 ms; one pose at or under 0.8 ms (coast sunset 0.79); none at
+0.6 ms. Five (a)+(b) spreads are over 10 % (13.9 to 22.7 %: small medians, the round-to-round differences of 0.1 to 0.2 ms).
+

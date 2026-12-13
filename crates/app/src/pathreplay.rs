@@ -91,7 +91,9 @@ pub fn replay_path(ctx: &GpuContext, o: &Options, bundle: &Path, out: &mut dyn W
         None => &reference,
     };
     let (size, cells, radius) = (b.request.size, b.request.lod.cells, b.request.lod.radius_m);
-    let mut renderer = (o.replay_every > 0).then(|| TerrainRenderer::with_frames_in_flight(ctx, size, cells, 1));
+    let ground = crate::ground_pack(o)?;
+    let mut renderer =
+        (o.replay_every > 0).then(|| TerrainRenderer::with_frames_in_flight_and_ground(ctx, size, cells, 1, ground.as_ref()));
     let mut index = String::from("# t_ms altitude_m nodes plan_hash finest_level plan_ms logged_frame_ms\n");
     let mut rows = Vec::new();
     let mut refused: Vec<Refused> = Vec::new();

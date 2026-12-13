@@ -236,15 +236,15 @@ Source: CON-11, ADR 0014, ADR 0016
 - **THEN** at visible interior vertices whose pixel centre is within 0.15 px, the grey value equals the CPU value (morph factor times the vertex's coarse-minus-own height, as a fraction of the window) within the derived neighbour bound (interpolation share scaled by 5, because adjacent vertices alternate between morphed and not) plus 2/255, the worst error stays below a quarter of the window, at least 60 compared vertices show a morph, and a shader that leaves the height unmorphed fails
 
 ### Requirement: REND-015 Indirect multi-draw
-The terrain renderer SHALL be able to submit a plan's draws as indirect multi-draws built from the plan on the CPU: one `DrawIndexedIndirect` record per planned node in the plan's order (`first_instance` = the node's index, `base_vertex` 0, because a compact tile has no vertex buffer and the vertex stage pulls from the block (ADR 0054), `instance_count` 1, the index count of the tile grid), grouped into runs of consecutive nodes that sit in one block of the pool, one `multi_draw_indexed_indirect` per run, with the per-node records in a storage buffer the shader indexes with the instance index. The per-draw loop SHALL remain, selectable (`--draw per-draw|indirect`), as the fallback where the adapter lacks `INDIRECT_FIRST_INSTANCE` or indirect execution, and as the reference: both paths SHALL draw identical images for the same plan. The records SHALL come from the plan and the slots alone (no GPU-side culling or decisions, CON-03); per-frame globals, node records and argument records SHALL live in a ring so a frame in flight is never overwritten (STRM-016); shaders SHALL read only camera-relative and tile-local values (REND-005). The bytes written per frame for node and argument records SHALL be reported (TEST-011).
+The terrain renderer SHALL be able to submit a plan's draws as indirect multi-draws built from the plan on the CPU: one `DrawIndexedIndirect` record per planned node (`first_instance` = the node's index, `base_vertex` 0, because a compact tile has no vertex buffer and the vertex stage pulls from the block (ADR 0054), `instance_count` 1, the index count of the tile grid), grouped by class and block, REND-089's order within each, one `multi_draw_indexed_indirect` per run of one class and block, with the per-node records in a storage buffer the shader indexes with the instance index. The per-draw loop SHALL remain, selectable (`--draw per-draw|indirect`), as the fallback where the adapter lacks `INDIRECT_FIRST_INSTANCE` or indirect execution, and as the reference: both paths SHALL draw identical images for the same plan. The records SHALL come from the plan and the slots alone (no GPU-side culling or decisions, CON-03); per-frame globals, node records and argument records SHALL live in a ring so a frame in flight is never overwritten (STRM-016); shaders SHALL read only camera-relative and tile-local values (REND-005). The bytes written per frame for node and argument records SHALL be reported (TEST-011).
 
 Verify: A, C
 Status: active
-Source: CON-03, CON-11, ADR 0033, M4 item 7 (review item C), REND-080
+Source: CON-03, CON-11, ADR 0033, M4 item 7 (review item C), REND-080, REND-089
 
 #### Scenario: Records equal the plan
 - **WHEN** the draw list of a standard view's plan is built from the slots of its tiles
-- **THEN** there is one record per node in the plan's order, `first_instance` equals the node index, `base_vertex` is 0, the runs cover the records, and the bytes per frame (224 B node record, the 192 B of origin, colour, morph interval and grid phases, the 16 B up vector of ADR 0039 and the 16 B break-up anchor of REND-080, plus 20 B argument record per node) stay within nodes x 244 B (the pin moved from 212 and 228 with the record) for each of the ten views (a declared addition to the pinned counts)
+- **THEN** there is one record per node, grouped by class and block in REND-089's order, `first_instance` equals the node index, `base_vertex` is 0, the runs cover the records, and the bytes per frame (224 B node record, the 192 B of origin, colour, morph interval and grid phases, the 16 B up vector of ADR 0039 and the 16 B break-up anchor of REND-080, plus 20 B argument record per node) stay within nodes x 244 B (the pin moved from 212 and 228 with the record) for each of the ten views (a declared addition to the pinned counts)
 
 #### Scenario: Identical images
 - **WHEN** the ten scripted views are rendered in the level and relief views, with the tiles placed by the free list and scattered over blocks, once per-draw and once indirect, on the software adapter and on the discrete GPU
@@ -257,6 +257,34 @@ Source: CON-03, CON-11, ADR 0033, M4 item 7 (review item C), REND-080
 #### Scenario: Frames in flight
 - **WHEN** more frames than the ring is deep are submitted without waiting, alternating two plans
 - **THEN** the last frame shows its own plan, and `--stream` and `--pipelined` runs on either path settle on the same image
+
+### Requirement: REND-089 The plan draws its terrain nodes nearest first
+The plan builder SHALL list a plan's terrain nodes nearest first by the distance from the camera to the node's height-bounds volume (the selection's distance, LOD-008), equal distances by TileId ascending. The nodes a frame draws for the cover of STRM-016 SHALL be ordered by the same key from its cached bounds. The pass SHALL draw this order within each class and block (REND-015). Where no two nodes give a pixel the same depth, the order SHALL change no pixel, only which fragments early depth rejects. The selection's order (LOD-001) and the streaming wants (STRM-017) keep the tile order. Ordering 4,096 nodes SHALL take at most 0.25 ms (median).
+
+Verify: B, C
+Status: active
+Source: SPIKE-162 (S-GroundTex-4 E2; decision: promote, owner 2026-12-10), CON-03, REND-015, STRM-016, LOD-008
+Detail:
+- why: in tile order a face's coarse levels draw before its fine ones (back to front), so the fragment stage ran 1.33 to 2.53 times a covered pixel at the 13 baseline poses; nearest first it runs 1.01 to 1.03 times (SPIKE-162);
+- the key is the plan's own (the selection's distance to the volume), so a cover of a fully resident R is the plan node for node and in the same order (STRM-016);
+- a tile the cover's cached bounds lack is ordered by the distance to the sphere of its level's radius bound around its origin (`cover_order_key`);
+- the order is total and deterministic: equal distances (a camera inside several volumes gives 0) by TileId ascending; a tile is in a plan once;
+- where it runs: the plan builder sorts on the plan worker (STRM-016); a cover or stale frame sorts the nodes it draws on the frame thread (an exact frame keeps its plan's order);
+- equal depths: under the reversed-Z `Greater` test the first fragment at a depth wins, so two nodes giving a pixel the same depth could draw differently in another order; TEST-230's tied count finds them: 0 to 1 pixels per scripted view on WARP and lavapipe, on node edges; lavapipe's colour there depends on the order;
+- the pass groups its draws by class (the whole nodes, then the cut nodes, STRM-016's two pipelines) and by block (the blocks in the order of their first node), in this order within each group, so a view spread over several blocks keeps one multi-draw per block and class (REND-015); both draw modes draw in the grouped order;
+- measured on the scripted views (TEST-230): nearest first, grouped, shades 1.004 to 1.082 fragments a covered pixel on pools of 3 to 576 slots a block, with the runs of the tile order (1 to 4 runs at 128 and 576 slots; without the grouping the nearest-first order split 2 runs into up to 191).
+
+#### Scenario: Nearest first
+- **WHEN** a plan is built for a camera over terrain whose tiles overlap on screen
+- **THEN** its nodes are in non-decreasing order of the distance to their volumes, equal distances by TileId ascending
+
+#### Scenario: The picture is the tile order's
+- **WHEN** a plan and the same plan re-ordered by tile are drawn
+- **THEN** the two frames are equal byte for byte and rasterize the same fragments, and the plan shades no more fragments than the re-ordered one
+
+#### Scenario: Cover
+- **WHEN** every tile of R is resident
+- **THEN** the cover lists the plan's nodes in the plan's order
 
 ### Requirement: REND-016 Compact tile rendering
 The terrain renderer SHALL hold every drawn tile, levels 3 and finer (the render floor, LOD-011), in the compact format (GEN-019), the only tile format, in pooled slots of storage-buffer blocks and draw them with a vertex stage that places each vertex from the texels of its tile and of the neighbours the morph needs (the exact morph target). A block of the main pool SHALL be one storage buffer of at most 128 MiB (`block_slots x slot_bytes`: 12,237 slots of 10,968 bytes at cells 32, allocated on first use or by the warm-up of REND-017), its slots following one another and the texels row-major in the slot (the slot of GEN-025: a 128-byte header, the 324-byte climate block, the driver block, the channel block and wide texels, a 32-bit height step count and two 15-bit octahedral normal components; `MESH_VERSION` 11); the vertex stage SHALL read the slot's header and the texel `j x (cells + 1) + i` at the offsets of GEN-025 from the block bound for the run and decode the height as `hr_min + f32(q) * hr_step` and the normal by `extractBits`, and the fragment stage the slot's climate block (GEN-021) and driver block; there is no separate record buffer; a draw SHALL name its block by being in a run of that block (consecutive nodes in one block form one run, in the plan's order) and its slot through a per-frame 16-byte tile reference (the slot's first word in its block, reserved, the slot index, reserved) indexed by the instance index (`first_instance` = the node index). The per-draw loop SHALL remain the reference: both submission paths SHALL draw identical images for the same plan whatever the slots, and the image SHALL equal the reference renderer's (REND-031: the same plan drawn from the CPU meshes) within the model tolerance of the compact tile (position model error, 15-bit normals): in the level view at most 0.05 % of the pixels differ by more than 12 levels, in the relief and normals views at most 0.2 %, and on the steep stress field at most 1 %. With every vertex morphed to the parent grid the images SHALL still agree, so a wrong morph target in the shader fails. A tile below the render floor (a compact tile of level 2 or coarser) or a slot outside the pool SHALL be refused, not written. There is no fallback form: a tile whose relief the wide texel cannot hold is a generator concern (GEN-019), never drawn in another format. The product paths (`test-render` single views, `--stream`, `--pipelined`, `--flight`, `--perf`, the repro replay) SHALL build and draw the compact format only (there is no `--tile-format`); a flight SHALL equal the reference renderer's frames of the same plans within 0.1 % of the pixels over 12 levels. Shaders SHALL read only camera-relative and tile-local values (REND-005 scans the compact shader for every tile size). The allocation SHALL equal the pure model of the pool configuration: compact blocks (buffer bytes), index buffer, and node records, and the mid and high shares SHALL hold 15 and 23 blocks (183,555 and 281,451 slots at cells 32, STRM-006). The known-answer pixel hashes of the buffer path (the ten scripted views in every debug view, persistent renderers per slot and batched, the lit frame with the atmosphere, the lit water frames) SHALL be re-recorded for the wide texel under `MESH_VERSION` 11 on WARP and on the discrete GPU, each change through `golden-review` as rounding noise (ADR 0017), and the pixels SHALL equal them.
@@ -722,16 +750,16 @@ Source: REND-038, GEN-045, the owner's frame of 2026-10-25 (dark spots near the 
 - **WHEN** a coarse map with a horizon of 10 degrees is probed for a sun at 5 degrees at distances from 0 to 6,000 km
 - **THEN** the factor is 0 near, 1 far, monotone between, and equal to the CPU reference with `coarse_fade` within 0.02
 
-### Requirement: REND-044 The ground shading costs at most 2.0 ms of the terrain pass
-At 1440p at each pose of the pose stills (TEST-048), the per-pixel ground shading (today's material map, LOOK-008 and LOOK-009, and the materials of the ground-textures epic, O3) SHALL cost at most 2.0 ms of terrain-pass GPU time, measured by `cargo xtask perf stream shadow-cost` as the median over three round-robin rounds of the median of 41 waited frames of the full draw minus the same draw with the ground shading compiled out of the shader (`MeasureVariant::NoMaterial`, a measurement build; the product source is unchanged). The runtime-off draw is logged beside it; a pose within 20 % of the budget by it SHALL NOT be called met before the compiled-out draw is measured. The shadows have their own limit (REND-052).
+### Requirement: REND-044 The ground shading costs at most 2.5 ms of the terrain pass
+At 1440p at each pose of the pose stills (TEST-048), the per-pixel ground shading (today's material map, LOOK-008 and LOOK-009, and the materials of the ground-textures epic, O3) SHALL cost at most 2.5 ms of terrain-pass GPU time, measured by `cargo xtask perf stream shadow-cost` as the median over three round-robin rounds of the median of 41 waited frames of the full draw minus the same draw with the ground shading compiled out of the shader (`MeasureVariant::NoMaterial`, a measurement build; the product source is unchanged). The runtime-off draw is logged beside it; a pose within 20 % of the budget by it SHALL NOT be called met before the compiled-out draw is measured. The shadows have their own limit (REND-052).
 
 Verify: A, C
 Status: active
-Source: owner (2026-10-23, D4), opus-planner (2026-10-27), M8 exit criterion 5, ADR 0085; owner (2026-12-08, D1 of S-GroundTex-1: the ground share is 2.0 ms of per-pixel ground shading, replacing 1.5 ms of the material map; BUDG-002's terrain, water and shadows share stays 5.0 ms), the E2 baseline (REND-077: today's material map 1.2 to 2.9 ms)
+Source: owner (2026-10-23, D4), opus-planner (2026-10-27), M8 exit criterion 5, ADR 0085; owner (2026-12-08, D1 of S-GroundTex-1: the ground share is 2.0 ms of per-pixel ground shading, replacing 1.5 ms of the material map), the E2 baseline (REND-077: today's material map 1.2 to 2.9 ms); owner (2026-12-10, D2 of S-GroundTex-4, option A: the ground share is 2.5 ms, the extra 0.5 ms out of BUDG-002's headroom), E4's numbers (E1 feeding M2 at level 11, front to back: 2.11 to 3.39 ms at the 13 baseline poses)
 
 #### Scenario: The verdict
-- **WHEN** a pose's full draw takes 5.5 ms and the draw without the ground shading 3 ms
-- **THEN** the pose fails the budget (2.5 ms), and a pose at 1.7 ms is flagged as within 20 % of it
+- **WHEN** a pose's full draw takes 6.0 ms and the draw without the ground shading 3 ms
+- **THEN** the pose fails the budget (3.0 ms), and a pose at 2.1 ms is flagged as within 20 % of it
 
 ### Requirement: REND-045 The preview delta is applied only to a tile at the oldest state
 A stale node SHALL be flagged by the delta of REND-033 only while its resident key is the key its tile had when the preview began and no stamp the delta left out at the cap (`PreviewList::left_out`) touches it. Any other stale node (a tile refreshed at an intermediate state of a drag, loaded since, refreshed ahead of the plan, or under a left-out stamp) SHALL be drawn as it is, stale and counted as substituted. The keys SHALL be recorded by the first non-empty `ManagedLoop::set_preview` or `set_preview_list` since the preview ended, kept by an empty `set_preview_list`, and forgotten by `set_preview` with an empty list.
@@ -930,18 +958,18 @@ Detail:
 - **THEN** the two samples whose footprints hold it are wet (when another lake's probe is nearer to a sample, that lake owns it) and no sample farther than half a spacing plus the dilation from it is, and the fine node reads each sample at its nearest cell and the 2 cells round it
 
 ### Requirement: REND-070 The terrain tint is the height above the sea's level
-The terrain pass SHALL tint the ground of both lit fragments by its height above the sea's level, whatever the water pass records. It SHALL read neither the water pass's node records nor the lake mask, so no node edge, mask edge or record boundary cuts the tint. The water pass alone draws a lake's water over ground the live terrain puts under the lake's level (REND-065).
+The terrain pass SHALL tint the ground of both lit fragments by its height above the sea's level, whatever the water pass records. The tint SHALL read neither the water pass's node records nor the lake mask, so no node edge, mask edge or record boundary cuts the tint; only the surface material's liquid term (REND-092) reads them, gated by the water pass's own draw predicate. The water pass alone draws a lake's water over ground the live terrain puts under the lake's level (REND-065).
 
 Verify: A, C
 Status: active
-Source: Lead 2026-12-03 (E5 follow-up, option D; owner's frames 4604 and 11912), lead 2026-12-05 (the regression of #1818: the lake-level tint cut green land and sand along node edges; owner's frames 55698, 7317, 19035), REND-030, REND-065, CON-07, CON-28
+Source: Lead 2026-12-03 (E5 follow-up, option D; owner's frames 4604 and 11912), lead 2026-12-11 (S3, owner's I1/I2; a downstream fix by the fix-at-source rule's reason: lakes are live (GEN-204 flood, LiveLakes), so the baked fill channel cannot hold them, and the water pass's mask is the live answer, REND-065), lead 2026-12-05 (the regression of #1818: the lake-level tint cut green land and sand along node edges; owner's frames 55698, 7317, 19035), REND-030, REND-065, CON-07, CON-28
 Detail:
-- the terrain shader takes `in.height - g.extra.x` (the sea's level) for the shading and the detail of both lighting paths; the water pass's per-node record and the lake mask function are declared in the water module only
+- the terrain shader takes `in.height - g.extra.x` (the sea's level) for the shading and the detail of both lighting paths; the water pass's per-node record, the lake mask function and the draw predicate (`water_drawn`) are declared once in the terrain shader's head; the tint reads none of them (the lit tail and the atmosphere path name none), the surface material's lake term reads the record under the predicate
 - the tint of ground under a lake's level that the water pass covers shallowly, or not at all, is the sea-level tint (green land stays green where the lake is shallower than the water's transparency); a tint against the lake's own level, continuous at a mask edge, is a separate decision of the owner
 - history: #1818 tinted a lake node's ground against the lake's own level where its mask was wet and gave ground under the sea's level the sea-level height where the mask was dry or the node had no record; that cut the tint along the cells of the mask and the nodes of the plan
 
 #### Scenario: Ground between the stripes
-- **WHEN** a lake's mask is wet on diagonal stripes over ground under the level
+- **WHEN** a lake's mask is wet on diagonal stripes over ground under the level, with the surface material off
 - **THEN** every pixel the water pass draws no water on is the pixel of the same frame without the water plan: no cut along the stripes
 
 ### Requirement: REND-071 The frustum cut keeps the water of a lake above a bed the view does not see
@@ -1371,29 +1399,338 @@ Detail:
 - **THEN** every lane is bit-equal except at morph 1 of a blending node, where the value is the quadrant's read within the bound
 
 ### Requirement: REND-080 The terrain shader evaluates the surface material function as presentation
-When the lit plan turns it on (off by default), the terrain shader SHALL evaluate the surface material function of GEN-221 per fragment as presentation data (ADR 0138 points 10, 11 and 14): over the driver vector of the fragment's own reads, the break-up of GEN-222 from the node's integer anchor, and the body's table and the node's surface-type rule carried by the plan (CON-03). On identical inputs its hash words and octave cells SHALL be the CPU's bit for bit, its break-up within 2e-6 and its weights within 1e-4 (on a table of the ramp width of the Detail). Turned off, no pixel SHALL change, and the product pipelines SHALL hold none of its code.
+When the lit plan turns it on (by default, LOOK-015), the terrain shader SHALL evaluate the surface material function of GEN-221 per fragment as presentation data (ADR 0138 points 10, 11 and 14): over the driver vector of the fragment's own reads, the break-up of GEN-222 from the node's integer anchor, and the body's table and the node's surface-type rule carried by the plan (CON-03). On identical inputs its hash words and octave cells SHALL be the CPU's bit for bit, its break-up within 2e-6 and its weights within 1e-4 (on a table of the ramp width of the Detail). Turned off, no pixel SHALL change, and the product pipelines SHALL hold none of its code.
 
 Verify: A, B, C
 Status: active
-Source: Lead 2026-12-09 (S-GroundTex-3 E3, order #226; the readings of the gate), ADR 0138 points 8, 10, 11, 13 and 14, ADR 0137, GEN-221, GEN-222, WDEF-021, REND-044, REND-079, LOOK-015, CON-03, CON-11
+Source: Lead 2026-12-09 (S-GroundTex-3 E3, order #226; the readings of the gate), ADR 0138 points 8, 10, 11, 13 and 14, ADR 0137, GEN-221, GEN-222, WDEF-021, REND-044, REND-079, LOOK-015, CON-03, CON-11; Lead 2026-12-10 (S-GroundTex-5 E1: with the pack bound, REND-091 replaces the detail); the owner's D2 of S-GroundTex-5 (on by default)
 Detail:
-- the driver vector (WDEF-021's channels) from the fragment's reads: `slope_cos` the dot of the normalised `tile_normal(in)` (the morph-blended normal of ADR 0137, never the look's detail normal) with up; `height_m` the fragment's height less the water level; `liquid_depth_m` `max(W - h, 0)` on a node the water plan marks as carrying water, W that node's level (the frame's distinct levels in the table's uniform, 256 slots, a slot per water node in its word; a water node past the slots draws no liquid and is counted in the plan's part (`levels_dropped`, the text line `smatd`) and the stills' and the bench's log), else 0; `temperature_c` and `precipitation_mm` from `tile_climate`; `soil_depth_m`, `moisture` and `insolation` from `tile_drivers`; `fill_depth_m` and `erosion_depth_m` from `tile_channels` (the fragment's one atlas read, REND-079); `breakup` the GPU's own GEN-222;
+- the driver vector (WDEF-021's channels) from the fragment's reads: `slope_cos` the dot of the normalised `tile_normal(in)` (the morph-blended normal of ADR 0137, never the look's detail normal) with up; `height_m` the fragment's height less the water level; `liquid_depth_m` the fragment's own (REND-092); `temperature_c` and `precipitation_mm` from `tile_climate`; `soil_depth_m`, `moisture` and `insolation` from `tile_drivers`; `fill_depth_m` and `erosion_depth_m` from `tile_channels` (the fragment's one atlas read, REND-079); `breakup` the GPU's own GEN-222;
 - the break-up's anchor: per node the cell `floor(32 R d0)` of each axis as an i32 and its fraction, `d0` the direction of the node's origin, from f64 on the CPU, and `rho = R / |origin|`; the fragment's offset in 1/32 m is `32 R (u - u0)`, `u = normalize(up0 + l k)`, formed without a planet-scale value as `R (u - u0) = up0 R (1/|v| - 1) + l rho / |v|` with `R delta = 2 rho (l . up0) + rho k |l|^2` and `R (1/|v| - 1) = -R delta / (s (1 + s))`, `s = sqrt(1 + delta)` (CON-11); the cells and the hash are the CPU's for the same anchor and offset; the offset of a fragment is presentation;
 - the break-up bound, declared before the oracle: an octave's position is an integer under `2^s` plus a fraction, one f32 rounding at a magnitude under 1,024 (at most 6.1e-5) before the exact division by `2^s >= 256` (2.4e-7); the weight `3t^2 - 2t^3` has a slope of at most 1.5 (3.6e-7, plus three roundings of values under 1, 1.8e-7); a corner value `hash / 2^32` rounds once (6e-8); the bilinear blend adds four roundings and the corners' and weights' errors (about 1.1e-6 an octave); the octaves' amplitudes sum to 1 and the plane weights round relatively (2e-7 after the division): about 1.4e-6 in all, 2e-6 with margin;
 - the weights' bound: the responses' corners and the driver vector are f32, the products and the overlays' remainders f32: 1e-4 absolute covers 16 responses of an entry and the normalisation; the weights sum to 1 within 1e-4;
 - the bound's table: every ramp at least 2^-6 of its larger corner's magnitude wide (`b - a >= max(|a|, |b|) / 64`; a response's f32 error is then under about 1.5e-5; the Earth preset's narrowest is 0.067); a narrower ramp's error grows as the f32 step at its corners over its width, and a step (`a == b`) at a corner that is not an f32 number moves by one f32 step (presentation; the world table is not refused for it);
-- the table on the GPU: a uniform of its own (group 0, binding 10) with room for 32 entries (substrates, overlays), 128 responses, 64 materials' appearance, 16 surface-type rules and the frame's 256 water levels; a table beyond that is a plan error naming the count, never drawn wrong;
-- the surface-type rule of a node: chosen on the CPU, the rule of the region that holds the node's origin direction (WDEF-012's application order), carried in lane w of the node's tile reference (bits 0 to 7 the rule, 8 to 15 the level slot, bit 31 water); it acts as a bias on a driver and a scale on a suitability (ADR 0138 point 9), never as an override; near a region's edge the weights are presentation;
+- the table on the GPU: a uniform of its own (group 0, binding 10) with room for 32 entries (substrates, overlays), 128 responses, 64 materials' appearance, 16 surface-type rules and the frame's 256 sea levels; a table beyond that is a plan error naming the count, never drawn wrong;
+- the sea's levels: the frame's distinct sea levels take the uniform's slots, a slot per sea node in its word; a sea node past the slots draws no sea and is counted in the plan's part (`levels_dropped`, the text line `smatd`) and in the stills' and the bench's log;
+- the surface-type rule of a node: chosen on the CPU, the rule of the region that holds the node's origin direction (WDEF-012's application order), carried in lane w of the node's tile reference (the word's map: REND-092); it acts as a bias on a driver and a scale on a suitability (ADR 0138 point 9), never as an override; near a region's edge the weights are presentation;
 - the node record grows by one `vec4` (the anchor's fractions and `rho`; the cells in the fourth lanes of `phase[6..8]`): 224 bytes (REND-027);
-- turned on, the lit ground's albedo and roughness are the weights' mean of the materials' appearance (LOOK-015) in place of the climate albedo and the ground detail's tone; the detail's octaves and normal are unchanged;
+- turned on, the lit ground's albedo and roughness are the weights' mean of the materials' appearance (LOOK-015) in place of the climate albedo and the ground detail's tone; without the material texture pack the detail's octaves and normal are unchanged; with the pack bound, REND-091 replaces the detail (its octaves, normal and tone) and this multiplier;
 - two views, appended to the shade views after REND-075's (indices 14 and 15): `surface-material` (the dominant material's appearance colour; the lower id on a tie) and `surface-weights` (the three largest weights as red, green and blue in the order of their size), drawn with the function whether or not the lit plan turns it on; the plan carries the part when the look turns the function on or the view is one of the two, else none;
 - the pipelines: the function is compiled in only by a pipeline-overridable constant (`SURFACE_MATERIAL`) of the material pipelines, made on the first frame whose plan carries the part; the product pipelines leave it out (compiled in but unexecuted, it cost 0.9 to 1.5 ms of the terrain pass at the alpine poses, 2026-12-09); a measurement variant (REND-044's `NoMaterial`) never draws the material pipelines, so its share holds the function;
 - cost: the terrain pass with the function on against off at the ground baseline's poses on the discrete GPU (`cargo xtask perf stream ground-baseline` with and without a `--look` file that turns it on), against REND-044's share, reported (a window on the reference machine), not gated here.
 
 #### Scenario: Off
-- **WHEN** every golden view is drawn with the lit plan's material function off (the default)
+- **WHEN** every golden view is drawn with the lit plan's material function off (a look file that writes `on = false`)
 - **THEN** no golden changes
 
 #### Scenario: The function against the CPU
 - **WHEN** compute entries run the shader's hash, octave, break-up and weights over the inputs the CPU function is given
 - **THEN** the hash words and the octave cells are the CPU's bit for bit, the break-up is within 2e-6 and every weight within 1e-4
+
+### Requirement: REND-081 The ground's rock and grass pattern keeps its proportions
+The largest stretch of any projection the ground's rock and grass method uses with a weight over 0.05 (`1 / |n . e|` for a planar map; the ratio of the singular values of the map's Jacobian on the tangent plane in general) SHALL be at most the bar at every place on the planet: (a) at most 1.25 on slopes of 0 to 30 degrees; (b) on slopes of 0 to 90 degrees, at most 1.75 for the worst active plane and at most 1.50 for the weight-averaged mean.
+
+Verify: A, B
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: REND-081 split into (a) and (b)); SPIKE-159 (the metric and its control); SPIKE-160 (M2's projection); the lead's IDs (2026-12-09)
+Detail:
+- the metric: the white-box plane stretch, p99 over 72 azimuths (TEST-227); a black-box structure tensor of the summed pattern does not see a blend's stretch (SPIKE-159's revision) and is a second column only;
+- tiers: A the method's twin (TEST-227), B the WGSL map against the twin;
+- results:
+
+  | Method | (a) 0-30 deg | (b) worst / mean | Source |
+  |---|---|---|---|
+  | before the ground textures | 1.04 to 1.92; 1.73 flat at a cube diagonal | 1.92 | SPIKE-159 |
+  | M2 (the product's) | 1.00 to 1.155 | 1.574 / 1.448 | SPIKE-160; S-GroundTex-4 E3 no worse |
+
+#### Scenario: A cube diagonal
+- **WHEN** the pattern is measured on flat ground at a cube diagonal, where three face planes meet
+- **THEN** the largest active stretch is at most 1.25
+
+### Requirement: REND-082 The ground's pattern does not repeat
+No secondary autocorrelation peak of the ground pattern's luminance on flat ground SHALL exceed 0.15, at near range (64 m, 12.5 cm pitch) and at aerial range (2 km, 4 m pitch).
+
+Verify: A, C
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); SPIKE-159; SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- the metric: the highest autocorrelation outside the central lobe (FFT); the controls, a set tiled at 4 m and at 32 m, read 0.87 to 0.997;
+- tiers: A the twin, C the bench's top-down pose (REND-073), the same statistic on the picture;
+- results:
+
+  | Method | Near | Aerial | Source |
+  |---|---|---|---|
+  | before the ground textures | 0.060 to 0.104 | 0.045 | SPIKE-159 |
+  | M2 (the product's) | 0.009 to 0.020 | 0.008 to 0.009 | SPIKE-160 |
+  | M2 after the cost ladder | 0.009 to 0.018 | - | S-GroundTex-4 E3 |
+  | M1 (dropped) | 0.22 to 0.47 | 0.33 to 0.62 | SPIKE-160 |
+
+#### Scenario: A tiled control
+- **WHEN** the metric runs on a set tiled at 4 m
+- **THEN** it reads over 0.15, so the metric separates (TEST-227)
+
+### Requirement: REND-083 The rock/grass edge is a narrow, ragged band
+Where the rock weight crosses 0.5 with the slope, the boundary SHALL (a) lie within a slope band of 3 to 8 degrees from 10 % to 90 % rock, (b) wander laterally by at least 2 m at correlation lengths of 4 to 40 m, and (c) change luminance within at most 1 m.
+
+Verify: A, C
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: (b) with islands of 1 to 2 m reported, (c) measured in O5); SPIKE-159; SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- tiers: A the material function's point query, C the bench's cone pose (REND-073);
+- islands under 1 m and under 2 m across are counted and reported with (b), not gated (D2);
+- (c) is measured in ground-textures O5 (S-GroundTex-5 E4's ramp, parked 2026-12-11);
+- results:
+
+  | Part | Before the ground textures | M2 | Note |
+  |---|---|---|---|
+  | (a) | 12.6 deg at patch 0, 5.9 deg at 0.5 | 12.6 deg | the material table's band, not the method's |
+  | (b) | 0 m at patch 0 (a straight contour) | 14.3 m excursion, 11.8 m correlation; islands: 0 under 1 m, 2 of 4 under 2 m | the shared break-up (GEN-222) |
+  | (c) | 75 m | not measured | O5 |
+
+#### Scenario: The slope band
+- **WHEN** the rock weight is read along a slope ramp
+- **THEN** its rise from 10 % to 90 % spans 3 to 8 degrees
+
+### Requirement: REND-084 A crest shows no frame flip
+Across a crest of flanks of 30 to 80 degrees, the lit pattern's boundary pairs at a 2 mm pitch SHALL stay within the flanks' own statistic: the crest zone's maximum at most 1.2 times the flanks' maximum and its share at most the flanks' share plus 1 point; the contrast at the crest SHALL be at least 0.85 of the flanks'.
+
+Verify: A, C
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); SPIKE-159 (the 2 mm pitch after the control); SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- tiers: A the twin, C the bench's ridge pose;
+- the control: a hard frame switch reads a maximum of 47 to 103 where the dominant plane changes;
+- results:
+
+  | Method | Maximum over 1.2 x the flanks | Contrast under 0.85 | Source |
+  |---|---|---|---|
+  | before the ground textures | none | none | SPIKE-159 |
+  | M2 | 7 of 36 cases | 4 of 36 | SPIKE-160 |
+  | M2 after the cost ladder | 5 of 24 (3 before) | - | S-GroundTex-4 E3; the lead accepted it 2026-12-10 |
+
+#### Scenario: A 45-degree crest
+- **WHEN** the pattern is lit across a crest of 45-degree flanks
+- **THEN** the zone's maximum is at most 1.2 times the flanks' and its contrast at least 0.85 of theirs
+
+### Requirement: REND-085 A bedded rock keeps its layers level
+A material declared bedded SHALL keep its layers level on faces of 45 to 90 degrees at every azimuth: a coherence of at least 0.4 and an angle of the dominant gradient to the dip of at most 5 degrees at p95.
+
+Verify: A
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); SPIKE-159; SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- tier A, the twin, 12 azimuths; a material not declared bedded is exempt;
+- the control: a bedded synthetic set reads a coherence of 0.48 to 0.82 and an angle p95 of 0.7 to 5.1 degrees;
+- results:
+
+  | Set | Coherence | Angle | Verdict |
+  |---|---|---|---|
+  | Rock030 (the library's rock) | 0.07 to 0.49 | random | not bedded: the bar is not testable on the library |
+
+#### Scenario: A bedded set on a cliff
+- **WHEN** a material declared bedded is drawn on a 70-degree face at 12 azimuths
+- **THEN** its coherence is at least 0.4 and its angle p95 at most 5 degrees
+
+### Requirement: REND-086 The ground's pattern is continuous across faces and levels
+The ground pattern at a world point SHALL be the same from the tiles of the two faces at a cube edge and from the tiles of neighbouring levels: the twin within 1e-9 of its range, the WGSL within its compute-entry bound (REND-076).
+
+Verify: A, B
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); SPIKE-159; SPIKE-160 (E5-O5); the lead's IDs (2026-12-09)
+Detail:
+- the metric: `|P_A - P_B|` from the tiles of two faces and of two levels (13/14, 16/17); the f32 part is TEST-217's;
+- results:
+
+  | Method | Twin | Pairs over 2/255 at a cube edge | Inside | Source |
+  |---|---|---|---|---|
+  | before the ground textures | 0 | - | - | SPIKE-159 |
+  | M2, after the edge cross-fade | - | 1.2 to 3.0 % | 0.8 to 2.5 % | SPIKE-160; E5-O5 passes on WARP and RTX |
+
+#### Scenario: A cube edge
+- **WHEN** a world point on a cube edge is read from the tiles of both faces
+- **THEN** the twin's two values agree within 1e-9 of its range
+
+### Requirement: REND-087 The ground's mean luminance does not drift with distance
+The mean lit luminance of a ground patch per material SHALL drift by at most 2 % as the footprint grows from 2 mm to 100 m, at a 1 km patch (40 cells of the 24 m octave).
+
+Verify: A, C
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); the lead 2026-12-09 (the 1 km patch); owner 2026-12-11 (AO out of g: REND-090); SPIKE-159; SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- tiers: A the twin (slope 30 degrees, 30,000 points, noise about 0.3 %), C the bench's altitude series;
+- results:
+
+  | Set | Before the ground textures | M2 (SPIKE-160) | M2, normal maps' mean tilt removed (S-GroundTex-4 E3) | The decoded pack (REND-090) |
+  |---|---|---|---|---|
+  | rock | -6.6 % (the cracks) | +2.01 % | +1.94 % | passes every set (AO out of g) |
+  | grass, scree, soil | +0.7 to +1.4 % | within 1 % | - | passes |
+
+#### Scenario: Rock at 1 km
+- **WHEN** the rock's mean lit luminance is measured from a 2 mm to a 100 m footprint over the 1 km patch
+- **THEN** it drifts by at most 2 %
+
+### Requirement: REND-088 The ground's rock and grass sampling has a sample and time budget
+The rock and grass sampling SHALL take (a) at most 24 texture samples on its worst path and (b) at most 1.0 ms of the method's share, within REND-044's ground shading, at every pose of the ground baseline (REND-077).
+
+Verify: A, C
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3: as proposed); owner with Carbon 2026-12-10 (D1 of S-GroundTex-4: M2 promoted with (b) not met); SPIKE-159; SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- tiers: A a WGSL count test for (a); C `cargo xtask perf stream ground-baseline` in a perf window for (b);
+- results:
+
+  | Part | M2 | Source |
+  |---|---|---|
+  | (a) | 24 on the worst path; 48 in the cube-edge band (about 1e-6 of the surface) | SPIKE-160 |
+  | (b) | 2.52 to 5.98 ms over the function-off frame at the 13 baseline poses (RTX, 1440p) | S-GroundTex-4 E3, 2026-12-10 |
+- D1 (owner, 2026-12-10) promoted M2 with (b) not met; the ground shading's whole cost is bounded by REND-044 (2.5 ms).
+
+#### Scenario: The worst path
+- **WHEN** the WGSL of the method is counted on its worst path outside the cube-edge band
+- **THEN** it takes at most 24 texture samples
+
+### Requirement: REND-092 The surface material's liquid depth is the fragment's own
+The surface material function (REND-080) SHALL read a fragment's liquid depth as `max(sea, fill, lake)` (terms in the Detail): the sea's depth on a sea node, the fragment's fill depth, and the lake's depth on a node with the lake mark where the water pass draws its water. A lake node SHALL carry no level in its material word; the renderer SHALL set its lake mark only in a frame that writes its water record. The CPU functions `liquid_depth` and `lake_liquid` are the authority; the shader SHALL compute them bit-exact, the lake term from the cover it samples. Known limit: a dry basin below the sea inside a sea node is drawn wet (ADR 0051 point 6).
+
+Verify: A, B, C
+Status: active
+Source: Lead 2026-12-11 (S-GroundTex-5 E2, order #242; the sea term gated by the node's sea mark; S3, the lake's level under its mask, frame 65416; the word's free bits for E5), owner's F9 frame 27989 (2026-12-10), REND-080, REND-079, REND-065, ADR 0051 point 6
+Detail:
+- `sea` = `max(W_sea - h, 0)` on a sea node (a water node of the plan whose body is not a lake, `WaterNode.lake` false), W_sea that node's level, h the fragment's height; else 0;
+- `fill` = the fragment's fill depth (`tile_channels`, REND-079; 0 where the tile has no bake);
+- `lake` = `W_lake - h` on a node whose material word carries the lake mark, where REND-065's predicate holds (below the level, the lake mask wet), W_lake the level of its water pass record; else 0;
+- the known limit's fix: a per-texel ocean mask (ADR 0051 point 6, the tile-local mask);
+- why: REND-080 read `max(W - h, 0)` over every node the water plan marks as wet, W that node's level, so a lake node took shore or seabed materials over all its ground below the lake's level and its neighbour did not: node-shaped blocks along the hills region's coast (F9 27989);
+- the sea term stays per node because the fragment has no ocean signal: ungated it would draw every dry depression under the sea as seabed (the owner's canon, 2026-12-06, frame 11912; GEN-210 lifts only cells whose base is above the sea);
+- across a node edge the liquid depth of one ground point is then a function of the point's `h` and `fill` alone, except between a sea node and one that is not where `h < W_sea` (the known limit), and at a lake node's edge where the water pass draws its water there (the water's own edge);
+- the node material word (lane w of the node's tile reference):
+
+  | Bits | Field | Written by |
+  |---|---|---|
+  | 0 to 7 | the rule word (REND-080) | the material plan |
+  | 8 to 15 | a sea node's level slot in the table's uniform (REND-080's slots) | the material plan |
+  | 16 to 29 | free (E5 plans a per-tile one-material flag and a material index here) | none |
+  | 30 | the lake mark | the renderer, on every lake node in a frame that writes the water records |
+  | 31 | the sea mark | the material plan |
+- why the lake term (S3): the baked fill (GEN-120's pit depth) does not hold the lake stage's lakes, so under the piedmont lake of frame 65416 the fill alone drew grass under the water;
+- the lake term reads the node's water pass record: its level and its mask word (group 0 binding 2);
+- it gates by the water pass's own draw predicate, one WGSL function: `water_wet`, `W - h > 0` and the cover wet from 0.5;
+- the cover is the lake mask's read, 1 on a lake node whose mask has no atlas slot (the water pass draws such a node wherever it is below its level);
+- the rim: the term changes pixels the water pass leaves dry, and leaves dry ground under drawn water, only in a one-pixel band at the drawn water's edge;
+- the rim's cause: one predicate at two sample points, where the view ray meets the water's surface (the water pass) and where it meets the ground (the lake term), apart by the parallax over `W - h` and the surface's displacement; at a shoreline `W - h` is near 0 and so is the rim (the lead, 2026-12-11: bounded, no exact form now);
+- the renderer marks every lake node in a frame with a water pass; a lake node without the mark (no water pass in the frame) reads the fill alone;
+- GEN-221's CPU liquid (the body's connected sea by its ocean mask, and lakes where the source holds them) stays the authority; REND-092's presentation stands the lake's mask in for a lake's extent and the sea node's mark in for the ocean mask;
+- the fill is read per node (its channel block or its atlas level, REND-079), so across an edge of two levels the two reads of one ground point can differ by their bilinear difference: a step there predates REND-092 (the `fill_depth_m` driver reads the same);
+- the water plan's text form writes ` lake` on a lake node's `wnode` line; a line without it reads as a lake when it names a mask (plans written before REND-092);
+- cost before the lake term (E2), RTX, `material-bench --perf`, 12 poses at 2560 x 1440, the function on (2026-12-11): after minus before -0.046 ms on the mean (bar 0.05 ms), -0.195 to +0.144 ms a pose, within the before runs' own spread of -0.189 to +0.247 ms;
+- cost of the lake term (S3), RTX, `ground-baseline --perf` at frame 65416's pose (a lake in view), 2560 x 1369, the function on, three rounds of main (fb1816ffd) and S3 interleaved (2026-12-11): the terrain pass +0.007 ms on the mean (bar 0.05 ms; rounds -0.014, +0.048, -0.013 ms), the material map +0.030 ms;
+- the F9 pose (2026-12-11): main's 91 nodes with a level were all lake nodes; with REND-092 no lake node carries a level; the dominant-material view changes 6.6 % of its pixels.
+
+#### Scenario: A lake edge across nodes
+- **WHEN** a lake's shore runs across the edge of two nodes, one of them a lake node of the water plan whose mask is dry at the edge
+- **THEN** each ground point of the edge has the same liquid depth from either node, the fill depth there
+
+#### Scenario: A lake node under its mask
+- **WHEN** a marked lake node's mask is wet at a fragment below the lake's level
+- **THEN** its liquid depth is at least `W_lake - h` (the seabed under the water), and where the water pass draws no water it is the same as without the lake term, but for the rim
+
+#### Scenario: A dry basin below the sea
+- **WHEN** a node that is not sea holds ground below the sea level and no fill
+- **THEN** its liquid depth is 0 (dry ground, not seabed)
+
+#### Scenario: The CPU and the GPU
+- **WHEN** the shader's liquid read runs on the draw's node words, heights and fill depths
+- **THEN** it equals `liquid_depth` bit for bit
+
+### Requirement: REND-091 The ground's material textures follow the function's sets
+When the lit plan turns the surface material function on (REND-080) and the material texture pack is bound (REND-090), the terrain shader SHALL replace today's ground detail with M2's hex sampling of the two largest texture sets of the function's weights summed per set (Detail). The sets' weights SHALL be continuous in the function's weights everywhere. The albedo and roughness levels SHALL be the function's mean, and the sets their variation. Turned off, no pixel SHALL change, and the product pipelines SHALL hold none of its code.
+
+Verify: A, B, C
+Status: active
+Source: Lead 2026-12-10 (S-GroundTex-5 E1, order #241); the owner's D2 of S-GroundTex-5 and the lead, 2026-12-12 (the viewer discovers the pack); owner 2026-12-11 (AO out of g: REND-090, #2000); owner with Carbon 2026-12-10 (D1 of S-GroundTex-4: E1 and M2 promoted into O5); `spikes/sgt4-e4/results/` (E4; F9 31857's hard edge from the cut by slot); SPIKE-161, SPIKE-160, REND-080, REND-044, REND-089, REND-090, LOOK-015, LOOK-016, GEN-221; owner 2026-12-11 via the lead (#244: the pack's source, E3's task 4.3)
+Detail:
+- depends on REND-090 (E3's layout, the pack and its manifest), LOOK-016 (E3's per-material set, f0 and metallic), REND-089 (#1982's draw order) and REND-044 at 2.5 ms (the change `ground-share-2p5`); archived only after they are on main;
+- the pack's source:
+  - the folder named by `--ground-pack DIR` (`planet editor`, the viewer, `planet test-render`, `cargo xtask perf`), loaded by the app (REND-090's loader) before any device opens and passed to the terrain renderer when it is made, fixed for the renderer's life;
+  - without the option the viewer window (`planet editor` with a window: not `--offscreen`, `--no-window`, `--smoke` or `--repro`) binds the folder `ground-<N>` of the largest `N` under the first `SeriousPlanetData/library/packs/` among the ancestors of the working directory, then of the executable (ADR 0121's data root); it logs the pack bound, each `ground-<N>` skipped and each other entry ignored; none when there is no data root or no such folder (owner's D2, S-GroundTex-5; the lead, 2026-12-12: a deterministic pick, not a refused start);
+  - without the option every other app run (`planet test-render`, the editor's offscreen, no-window, smoke and repro runs) binds none, so a scene's pixels never depend on the data a machine holds; tests and goldens that draw a pack name the committed CI pack (`tests/assets/ground-pack`);
+  - a `cargo xtask perf` run that judges REND-044 or BUDG-002 (the cost, layer-1, baseline and bench scenes, `perf lit`, and the streaming scenes with `--lit`) passes the pack by the viewer's rule explicitly as `--ground-pack` and logs it, so its timings measure what the owner sees; with none found it is refused, naming the option; a smoke run and a run that names its pack are unchanged (the lead, 2026-12-12);
+  - no look key and no environment variable name a pack (CON-04);
+  - a folder that holds no loadable pack refuses the run, naming the folder and the cause; `planet generate` refuses the option (the pack never changes a tile);
+  - the unlit debug paths (the edit and envelope perf scenes, the pipelined script) draw no lit plan and bind none;
+- the textures (REND-090): group 0 binding 8 `albedo_height` (rgb the albedo in sRGB, a the height), 9 `normal` (the direction's stereographic projection, decoded after the filter), 12 `rough_ao` (r the roughness, g = the mip's mean normal length; AO out of g, owner 2026-12-11), 11 the sampler (trilinear, repeat), one layer per set in all three; binding 10 stays REND-080's table;
+- the weights: GEN-221's on REND-080's drivers in SPIKE-161's generated form (`sm_mean` built from the body's table when the pipeline is made); each material slot names its set by its LOOK-016 entry's name, carried in the plan's material part and resolved by the renderer against its bound pack (a name the pack lacks refused, naming it and the pack's sets); a material without a set (LOOK-016's shore and seabed) adds to no layer;
+- the sets: the slots' weights summed per layer in two vec4 accumulators, added by a component mask, never an indexed local array; at most 8 layers, a pack or table naming more refused at plan time naming the count; the largest sum `s1`, the second `s2` and the third `s3` by comparisons (the lower layer first on a tie);
+- the blend, with `D = s1 + s2 - 2 s3` and `e = 0.02`: `w1 = (s1 - s3) / (D + e)` and `w2 = (s2 - s3) / (D + e)`; the rest `w0` is the flat share (a ratio of 1, the geometric normal, a diffuse factor of 1);
+- the scale: `w1` and the faded `w2` are multiplied by `T`, the layers' total (the weight of the materials with a set, at most 1), so the textured share never exceeds it; `w0 = 1 - T (w1 + f w2)`, at least `e / (D + e)`;
+- continuity: the denominator is at least `e`, so every weight is continuous in the sums; where two sets swap rank the formula is symmetric; where the second and third swap, the departing set's weight is 0; a three-way tie gives `w1 = w2 = 0`;
+- the second set's fade on its ratio to the first: `r = (s2 - s3) / max(s1 - s3, 1e-30)`, `f = smoothstep(0.44, 0.54, r)`; the second set is sampled only where `f > 0`; its weight becomes `f w2`, and `(1 - f) w2` moves to the flat share, so the weights still sum to 1; where the first and second swap `r = 1` (both full), so the blend stays continuous; the floor 1e-30 only guards 0 / 0 (at `s1 = s3`, `w2 = 0`) and keeps `r` within [0, 1], so `r = 1` at every swap;
+- why the ratio over [0.44, 0.54] (S-GroundTex-6 S1, formerly S-GroundTex-5 S5; the owner's "cost b" and the lead's pick of the range, 2026-12-12; formerly the share `w2` over [0.03, 0.06]): WDEF-021's version-4 ramps (250 to 900 mm) mix sand and grass over wide areas, so two sets were sampled almost everywhere there; ground shading at hills-30m-midday rose from 1.95 ms (main) to 2.55 ms; with this fade it is 2.24 ms, the 300 m hills poses 2.14 to 2.23 ms (medians of three runs, RTX); a fade on the share alone (2.10 ms) jumps by up to 0.32 where the first and second swap near the third (numerics review); the look change at hills-30m against that share fade is at most 4/255;
+- a set's sample: M2 at E3's level 11 of S-GroundTex-3 (the hex fetch with its cube-edge cross-fade, the two-stage fade over the set's lod 4 to 6 and 6.5 to 8, the distance fade to the set's far value); each set's period from the pack's manifest;
+- the composite:
+
+  | Output | Formula |
+  |---|---|
+  | albedo | the function's mean albedo (`acc.xyz`) times `w0 + w1 l1 / m1 + w2' l2 / m2`; `l` a set's texel luminance (Rec. 709, linear), `m` its mean luminance from the manifest (at least 0.01; a pack below is refused) |
+  | roughness | the function's mean roughness (`acc.w`) times the same blend of each set's texel roughness over its mean roughness (at least 0.02; a pack below is refused), clamped to 0.02 to 1 |
+  | diffuse factor | `w0 + w1 g1 + w2' g2`, `g` the length of a set's sampled tangent normal (its direction times `rough_ao.g`) |
+  | shading normal | the normalised `w0 n_geo + w1 n1 + w2' n2` |
+
+  f0 and metallic come from LOOK-016. With the pack bound, REND-080's lit multiplier and today's detail octaves, normal and tone are not applied. Both lit entries (with and without the atmosphere) light the fragment with the shading normal; they form the climate albedo from it, and the multiplier divides by that albedo, so it cancels;
+- off: the function off, the pack not bound, or a debug view other than the albedo view (which shows the lit albedo, as under REND-080): today's ground detail and REND-080's multiplier as before;
+- cost: all ground shading (REND-044's share) at most 2.5 ms, the median at each of the 10 non-alpine poses of the ground baseline (REND-077), RTX, with REND-089's order.
+
+#### Scenario: A set leaves where the second and third tie
+- **WHEN** a fragment's set sums are 0.5, 0.25 and 0.25
+- **THEN** `w2` is 0, the second set is not sampled, and `w1` is 0.25 / 0.27
+
+#### Scenario: Three equal sets
+- **WHEN** a fragment's three largest set sums are equal
+- **THEN** `w1` and `w2` are 0, and the fragment takes the function's mean with no texture variation
+
+#### Scenario: Off without the function or the pack
+- **WHEN** the look writes `on = false`, or the function is on and no pack is bound
+- **THEN** the draw is today's ground detail with the function off and REND-080's with it on and no pack, and the product pipelines hold none of REND-091's code
+
+#### Scenario: The pack comes from the command line
+- **WHEN** `planet test-render` runs the material bench with `--ground-pack` naming the CI pack, and again without the option with `PLANET_GROUND_PACK` set
+- **THEN** the first run binds the pack and draws the sets; the second binds none and draws as with the function's pack unbound
+
+#### Scenario: The viewer discovers the pack
+- **WHEN** the viewer window starts without `--ground-pack` below a data root whose `library/packs/` holds `ground-512`, `ground-2048` and a folder `experiments`
+- **THEN** it binds `ground-2048` and logs `ground-512` as skipped and `experiments` as ignored
+
+#### Scenario: A bad pack folder is refused
+- **WHEN** `--ground-pack` names a folder with no `pack.toml`
+- **THEN** the run is refused before a device opens, naming the folder and the missing manifest
+
+### Requirement: REND-090 The ground textures are three block-compressed arrays in one bind-group layout
+The terrain renderer SHALL bind the ground's texture sets from one pack (BUILD-092) as three `texture_2d_array<f32>` in terrain bind group 0, one layer per set in the pack's layer order, each with the full mip chain, at bindings 8, 9 and 12 with their sampler at 11 (Detail). The shader SHALL decode the normal's direction from its stereographic projection and take the tangent vector as the direction times g, so the length of the blended vectors scales the diffuse as SPIKE-160's level 11 did (REND-087). An adapter without `TEXTURE_COMPRESSION_BC` SHALL bind the same pack decoded at load, with the same bindings and the same shader.
+
+Verify: A, C
+Status: active
+Source: Lead 2026-12-10 (S-GroundTex-5 E3, order #243; IDs), the layout agreed by spikes and sonnet-crusader (2026-12-10, the change `texture-pack`, archived 2026-12-11), SPIKE-160 (L11, T0, (F)), REND-080, REND-087, REND-088, ADR 0139, ADR 0140
+Detail:
+- the arrays:
+
+  | Binding | Name | Format (BC) | Fallback | Content |
+  |---|---|---|---|---|
+  | 8 | `albedo_height` | `Bc7RgbaUnormSrgb` | `Rgba8UnormSrgb` | rgb the albedo, a the height (linear) |
+  | 9 | `normal` | `Bc5RgUnorm` | `Rg8Unorm` | the tangent normal's direction as its stereographic projection c |
+  | 12 | `rough_ao` | `Bc5RgUnorm` | `Rg8Unorm` | r the roughness, g = L (AO out of g, owner 2026-12-11) |
+  | 11 | the sampler | - | - | filtering, repeat in u and v, trilinear, no anisotropy |
+
+- the decode: p = 2c - 1, n = (2p, 1 - |p|^2) / (1 + |p|^2) (stereographic, lead 2026-12-10 after TEST-231's measurement of three encodings: Rock030's p99 16.4 deg with x, y and z rebuilt, 9.3 deg stereographic);
+- L is the length of the box mean of the unnormalised tangent normals of the texel (at mip 0 the source map's length after T0, at most 1), so a mip's g carries the shortening that the averaging of the directions gives;
+- AO is not in the pack (owner, 2026-12-11: AO out of g; a linear BC7 `rough_ao` with AO in b doubled the roughness and L errors; g = AO_mip x L had failed REND-087 on the decoded pack, rock +2.76 % and scree +5.33 % at 1 km, against +1.78 and +1.05 % with g = L; #2000); it stays in the library's sources, which the pack command reads and checks (BUILD-092); the lighting epic's ambient x AO takes it by a re-pack of the same sources (a fourth array of one channel, BC4, 0.5 B a texel, beside the three), with no new source asset format;
+- the pack's layer order, each set's period (in 1/32 m, `period_u`), bedded flag, mean roughness and mean luminance reach the shader through the material uniform (E1's change, REND-091), never from a position;
+- the decoded fallback equals the hardware's BC7 decode texel for texel (BC7's decode is integer-exact) and its BC5 decode within 1/255 (BC4 and BC5 may be interpolated above 8 bits; challenge-adr F1, 2026-12-10);
+- the bindings stay at their numbers when the material function is off (the arrays bound, unread); without a pack (a clone without the library, a missing pack path) they hold one-layer 1 x 1 arrays of the same formats and the function stays off.
+
+#### Scenario: The layout on both paths
+- **WHEN** the CI pack is bound on an adapter with BC and on the fallback path (lavapipe or WARP with the feature off)
+- **THEN** both bind group layouts are the four entries at 8, 9, 11 and 12 with the stated types, the arrays hold the pack's layers and levels, and a compute entry reads equal BC7 texels from both and BC5 texels within 1/255
+
+#### Scenario: The normal length
+- **WHEN** a set's tangent normals are averaged over a mip and stored as direction and g
+- **THEN** the direction times g equals the averaged unnormalised normal within TEST-231's references

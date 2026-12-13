@@ -11,6 +11,34 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 filter = 'binary(gpu_all) and test(the_window_path_opens_runs_the_flight_lit_with_the_atmosphere_and_closes)'
 slow-timeout = { period = "90s", terminate-after = 5 }
 
+# TEST-232's tier-C bench (REND-091, `gpu_bench::the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture`)
+# draws eight bench stills with the CI pack and without it: 80 s alone, cut off at 300 s under a full parallel tier C (explorer, 4 of 4 prepush
+# runs, 2026-12-11). It runs one at a time (it joins `warp-heavy` below, as alone) with 450 s (5 x 90 s), over five times its 80 s alone: it still
+# catches a hang. The first matching override sets each value, so this limit comes before the `gpu_` one (the lead, 2026-12-11). No test is
+# skipped, retried or changed.
+[[profile.default.overrides]]
+filter = 'binary(gpu_all) and test(the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture)'
+slow-timeout = { period = "90s", terminate-after = 5 }
+
+# TEST-235's lit goldens with the material and the CI pack (`gpu_material_lit::the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens`) draw four lit views with
+# the material pipelines: 110 s alone on WARP, cut off at 301 s under a full parallel tier C with RTX stills beside it (spikes, 2026-12-11). It runs one
+# at a time (it joins `warp-heavy` below) with 450 s (5 x 90 s), four times its 110 s alone: it still catches a hang. The first matching override sets
+# each value, so this limit comes before the `gpu_` one (the lead, 2026-12-11). No test is skipped, retried or changed.
+[[profile.default.overrides]]
+filter = 'binary(gpu_all) and test(the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens)'
+slow-timeout = { period = "90s", terminate-after = 5 }
+
+# Declared limit (the lead, 2026-12-12, BUILD-003; S-GroundTex-6 S3). `gpu_water_coverage::the_water_class_covers_every_ocean_connected_sea_pixel_of_a_real_world_out_to_the_horizon`
+# draws the class view of a real world out to the horizon. On the Windows CI runner (WARP, partition `C 2/4`) it took 92 s to 302 s in a day:
+# main 4c3b2bbae 145.2 s, #2020 a15baf584 143.6 s and 41046dfdc 92.2 s, #2021 d3a27efcc 264.3 s; and it was cut off at the 300 s limit of the `gpu_`
+# tier four times (#2019, #2020 twice, #2021 fb43ad5aa at 302.6 s; S5's ed784d78a at 300.3 s), passing on re-run: runner load, not a hang (its plans
+# draw no material part, so no change of that day reaches it). It runs one at a time (it joins `warp-heavy` below, on Windows) with 450 s
+# (5 x 90 s), the slowest seen plus 50 %: it still catches a hang. The first matching override sets each value, so this limit comes before the
+# `gpu_` one. No test is skipped, retried or changed.
+[[profile.default.overrides]]
+filter = 'binary(gpu_all) and test(the_water_class_covers_every_ocean_connected_sea_pixel_of_a_real_world_out_to_the_horizon)'
+slow-timeout = { period = "90s", terminate-after = 5 }
+
 # Declared limit (approved by the planner, 2026-10-29, BUILD-003). `gpu_water::a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it`
 # flies a coastal descent on the lit path and is the last test of the Windows CI partition `C 1/2`, running alone. Its durations on the Windows CI
 # runner: 95.7 s (#887), 180.0 s (#888), then more than 300 s in three runs of #889 (300.2 s, 300.1 s, 300.1 s, the limit of the `gpu_` tier), while the
@@ -237,9 +265,13 @@ test-group = "real-gpu-heavy"
 # - `gpu_skeleton::the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either` (planner, 2026-11-03; #1108) is not lit: five
 #   relief runs whose WARP time swings 57 s to 200 s with the tests beside it, cut off at 300.3 s beside two members of this group (its limit above).
 #   It moved here from `heavy-window`.
+# - `gpu_bench::the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture` (TEST-232; the lead, 2026-12-11):
+#   eight bench stills with and without the CI pack, 80 s alone, cut off at 300 s under a full parallel tier C.
+# - `gpu_material_lit::the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens` (TEST-235; the lead, 2026-12-11):
+#   four lit views with the material and the CI pack, 110 s alone, cut off at 301 s under a full parallel tier C.
 # nextest's slow timer starts when a test starts, not while it waits for the group, so their limits stay as they are.
 [[profile.default.overrides]]
-filter = 'binary(gpu_all) and (test(a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it) or test(/^gpu_window::/) or test(a_lit_view_a_lit_flight_and_a_stream_scene_log_their_cpu_calibration_when_asked_even_in_a_smoke_run) or test(a_streaming_scene_on_the_lit_path_logs_beside_the_debug_path_under_its_own_name) or test(the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back) or test(the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either))'
+filter = 'binary(gpu_all) and (test(a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it) or test(/^gpu_window::/) or test(a_lit_view_a_lit_flight_and_a_stream_scene_log_their_cpu_calibration_when_asked_even_in_a_smoke_run) or test(a_streaming_scene_on_the_lit_path_logs_beside_the_debug_path_under_its_own_name) or test(the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back) or test(the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either) or test(the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture) or test(the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens))'
 test-group = "warp-heavy"
 
 # The tests over 60 s on the Windows CI runner run one at a time (BUILD-049; architect's decision D2, 2026-11-10). In the failed attempt of CI run 42780685812 (Windows WARP
@@ -260,6 +292,7 @@ binary(gpu_all) and (
     or test(the_indirect_path_draws_the_image_of_the_per_draw_loop)
     or test(the_overlay_inspection_images_are_written_for_a_look)
     or test(ten_scripted_views_on_steep_terrain_have_no_holes)
+    or test(the_water_class_covers_every_ocean_connected_sea_pixel_of_a_real_world_out_to_the_horizon)
 )
 '''
 test-group = "warp-heavy"

@@ -9,24 +9,19 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-09)
-S-GroundTex-3 closed 2026-12-09 (`docs/archive/S-GroundTex-3/`; E5 parked, M2 carried). S-GroundTex-4 open (owner, 2026-12-09; O3 + O4 within the 2.0 ms ground share).
-
-| Exit | Step | Lane |
-|---|---|---|
-| E1 | spill-free material function on `spike/*`, at most 0.6 ms alone | crusader |
-| E2 | depth complexity at the 13 poses, then the draw order or a pre-pass | explorer |
-| E3 | M2's cost ladder, projection once per fragment first | spikes |
-| E4 | E1 and M2 together, after E1 and E3 meet their shares | crusader |
+## Queue (2026-12-13)
+S-GroundTex-6 closed 2026-12-13 (`docs/archive/S-GroundTex-6/`; D3 material on by default; E1-E3 promoted, port next; E4 replay record `lanes/digest/sprints/S-GroundTex-6/e4-flight-replay-47911.md`; E5 parked). No sprint active; from 2026-12-13 Antigravity leads and drafts the next one (owner, 2026-12-12). The next sprint's candidates: `docs/parking.md` "Next sprint".
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
-O8 returns as the integration gate before ground-textures O5. No erosion, lake or halo polish before then. Its entry list:
+O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
+- the wobbly, wormy local relief (owner, 2026-12-11, S-GroundTex-5 flight: frames 35510, 47911, 58210; the crease band GEN-109 on the parking list): attribute the stage (base, crease band, detail octaves) and fix it before the planet bake; the owner rates it soon a priority
 - the planet stitch GEN-218 (beds, pockets, effective levels, drains across commit edges; ADR 0136 point 7; TEST-208); ADR 0117 (the schema version after the material table's 3, WDEF-021); ADR 0110-0115's production sign-off;
 - the LOD-aware halo (S-Erosion-8 E5; S-Erosion-9 S3: 2.4x the plain read against 1.5x), measured in O8's flight first;
 - lake and bowl residuals: lake 4653's dry H1 square, sq-1599's same-level lake boundary (Tracked look items 4, 5), the alpine flat-basin and GEN-213 fill-plane check;
 - K5 and K7 rib follow-ups (S-Erosion-9 E4 record: K5's 814 m family, a receiver-free K7 incision) and any kind-21 channel-range change ground-textures O1-O4 finds.
 
 ## Tracked
+- **Local tier C: lit-stream flicker settle under parallel load** (lead, 2026-12-11): `gpu_lit_stream_flicker` hit its 300 s settle wall-clock in three local prepushes under parallel tier C (2026-12-11); passes alone in 82-161 s; a known class in `xtask/known-tier-c.txt`. CI still runs it; reopen if CI fails it.
 - **E2 bound at 11-12, 12-13** (quarantined, CON-31): +3.6, +1.1 points over the bar against the direction-matched inside of a tile; the same-level tile-edge excess (+9.6, +7.2 at 11, 12) is raster at grazing incidence: only the horizon band where a coarsest tile is 2-5 rows tall, data continuous (S1, 2026-12-09); low priority.
 - **Region bake's BUDG requirement** (ADR 0136 point 6): bytes a cell, tile ceiling and the refusal of a set over the allowance; before the next region-size decision and any planet bake.
 - **E1's residual streaming lag** (owner, 2026-12-05): ready-to-stable +14 s at the owner's pose against +5 s before #1822; addressed before O8's 20-minute flight (S-Erosion-8 E5, target <= +7.5 s).
@@ -51,7 +46,6 @@ O8 returns as the integration gate before ground-textures O5. No erosion, lake o
 - **Look item: long straight thin line across the hills plateau** (S-Erosion-8 E1 look-review row 4; owner 2026-12-06: tracked): the hills bench commit's east edge (spikes, `look-S-Erosion-8-E1/item4-region-edge.md`); absent in a planet bake; the stitch is GEN-218 (O8).
 - **Near-limit `planet-generators classes::the_mask_has_no_jump_where_the_nearest_or_the_second_plate_changes`** (2026-12-06, explorer E3): 180 s kill in the full parallel test-fast run, 20 s alone; prepush stops at the first failure; lanes rerun with `--no-fail-fast`. A BUILD item (one retry, or a longer limit) is due. Each further hit adds to the count.
 - **Near-limit `water_cut::the_exact_minimum_cuts_a_node_at_its_bound`** (planet-frame, 2026-11-27, spikes #1684): 180 s timeout hit in two full-thread local prepushes; 3 s alone, 9.8 s at 10 test threads. Each further hit adds to the count, with no limit change.
-- **Flake `gpu_lit_stream_flicker`** (2026-11-24): the 300 s settle limit was hit three times in local prepushes under three lanes' load (crusader #195; spikes #1674, 2026-11-27; crusader change/lake-mask-node, 2026-11-29, 301 s). It passed on the reruns. Each further hit adds to the count, with no limit change.
 - **Load timeout `gpu_world_field` streamed against sync** (2026-11-27, spikes #1674): 300 s in a local prepush under three lanes' load; 24 s alone. Not a known class yet; on a recurrence keep the full output.
 - **Older flakes** (WARP, loaded runner): `gpu_window` flight test (once, 7.5 s). On a recurrence keep the full output.
 - **Fill depth across a mountain cube edge** (keep-pits-seams, #1201): the seam gate passed on a tile seam; no mountain cube edge was in the stored faces. Blocks the planet bake (I6); run with the integrated-preview re-run.

@@ -1348,7 +1348,7 @@ pub fn perf_edit_latency(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> 
         let first = &cases[0];
         let rho = (1.5 * first.size_m).max(altitude);
         let first_req = req_of(camera_for(first.centre, &ground, radius_m, rho, altitude, aspect));
-        let mut rig = Rig::new(ctx, &world, &first_req, o.gen_workers())?;
+        let mut rig = Rig::new(ctx, &world, &first_req, o.gen_workers(), None)?;
         // The editor's refresh settle window, or the one the run names (ADR 0072): a run at 0 and a run at 40 show its share of a case.
         rig.managed.set_refresh_settle(o.settle_ms);
         let mut h = Harness {
@@ -1531,7 +1531,7 @@ pub fn still_frames(
         face_mapping: TangentWarp.id().to_string(),
         seed: field.seed(),
     };
-    let rig = Rig::new(ctx, &world, &req, o.gen_workers())?;
+    let rig = Rig::new(ctx, &world, &req, o.gen_workers(), None)?;
     let mut h = Harness {
         ctx,
         rig,
@@ -1633,7 +1633,7 @@ pub fn pair_frames(
         face_mapping: TangentWarp.id().to_string(),
         seed: field.seed(),
     };
-    let rig = Rig::new(ctx, &world, &req, o.gen_workers())?;
+    let rig = Rig::new(ctx, &world, &req, o.gen_workers(), None)?;
     let mut h = Harness {
         ctx,
         rig,

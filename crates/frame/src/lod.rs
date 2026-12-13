@@ -1119,6 +1119,12 @@ pub struct TileBounds {
 }
 
 impl TileBounds {
+    /// The distance from `camera` to the tile's height-bounds volume, metres (0 inside), as the selection computes it for the plan's draw order
+    /// (REND-089); `None` for a tile the bounds do not hold.
+    pub fn distance(&self, tile: TileId, camera: PlanetFixed) -> Option<f64> {
+        self.tiles.get(&tile).map(|(_, v)| ((camera.0 - v.centre).length() - v.radius).max(0.0))
+    }
+
     /// These bounds with the ceiling R was selected with (ADR 0074).
     pub fn with_ceiling(mut self, ceiling: std::sync::Arc<Ceiling>) -> TileBounds {
         self.ceiling = ceiling;

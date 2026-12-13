@@ -1,0 +1,15 @@
+$ target/overdraw/planet-spike.exe test-render --scene capture-stills --adapter hardware --seed 14 --regions C:/DEV/SeriousPlanetData/worlds/s9-bench-c1/regions.toml --rivers off --poses docs/tools/poses/ground-baseline/<region>.toml   [PLANET_SPIKE_FRONT_TO_BACK=1]   (the spike build of spike/terrain-overdraw 6176171a3; RTX, the lead's slot 2026-12-10 15:54-16:21)
+# adapter: Vulkan NVIDIA GeForce RTX 3080 Ti Laptop GPU (DiscreteGpu), 2560 x 1440; each still compared with cmp between the two orders
+alpine-300m-midday.png: byte-equal
+alpine-300m-sunset.png: byte-equal
+alpine-30m-midday.png: byte-equal
+coast-300m-midday.png: byte-equal
+coast-300m-sunset.png: byte-equal
+coast-300m-west.png: byte-equal
+coast-30m-midday.png: byte-equal
+hills-300m-midday.png: byte-equal
+hills-300m-sunset.png: byte-equal
+hills-30m-midday.png: byte-equal
+piedmont-300m-midday.png: byte-equal
+piedmont-300m-sunset.png: byte-equal
+piedmont-30m-midday.png: byte-equal

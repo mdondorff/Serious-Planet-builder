@@ -1,0 +1,14 @@
+$ PLANET_SPIKE_DRAWS=1 [PLANET_SPIKE_FRONT_TO_BACK=1] cargo xtask perf stream ground-baseline --seed 14 --regions C:/DEV/SeriousPlanetData/worlds/s9-bench-c1/regions.toml --rivers off --poses docs/tools/poses/ground-baseline/<region>.toml   (RTX 3080 Ti Laptop, spike/terrain-overdraw; today's order, then front-to-back)
+alpine-300m-midday: terrain 4.482 -> 3.295 ms; terrain_no_material 2.455 -> 1.919 ms; nodes 2082; encoded draws 1 / 1
+alpine-300m-sunset: terrain 4.687 -> 3.475 ms; terrain_no_material 2.482 -> 1.980 ms; nodes 2082; encoded draws 1 / 1
+alpine-30m-midday: terrain 6.410 -> 3.688 ms; terrain_no_material 3.328 -> 2.211 ms; nodes 2959; encoded draws 1 / 1
+hills-300m-midday: terrain 3.451 -> 2.973 ms; terrain_no_material 1.887 -> 1.703 ms; nodes 1706; encoded draws 1 / 1
+hills-300m-sunset: terrain 3.369 -> 2.982 ms; terrain_no_material 1.842 -> 1.689 ms; nodes 1706; encoded draws 1 / 1
+hills-30m-midday: terrain 3.298 -> 2.769 ms; terrain_no_material 1.882 -> 1.672 ms; nodes 2184; encoded draws 1 / 1
+piedmont-300m-midday: terrain 3.374 -> 2.791 ms; terrain_no_material 1.940 -> 1.589 ms; nodes 1564; encoded draws 1 / 1
+piedmont-300m-sunset: terrain 3.253 -> 2.686 ms; terrain_no_material 1.754 -> 1.531 ms; nodes 1564; encoded draws 1 / 1
+piedmont-30m-midday: terrain 3.923 -> 3.066 ms; terrain_no_material 2.190 -> 1.799 ms; nodes 2026; encoded draws 1 / 1
+coast-300m-midday: terrain 3.250 -> 2.745 ms; terrain_no_material 1.781 -> 1.657 ms; nodes 1470; encoded draws 1 / 1
+coast-300m-sunset: terrain 3.232 -> 2.701 ms; terrain_no_material 1.738 -> 1.538 ms; nodes 1470; encoded draws 1 / 1
+coast-30m-midday: terrain 3.103 -> 2.594 ms; terrain_no_material 1.779 -> 1.581 ms; nodes 1862; encoded draws 1 / 1
+coast-300m-west: terrain 4.258 -> 2.716 ms; terrain_no_material 2.328 -> 1.571 ms; nodes 1451; encoded draws 1 / 1

@@ -289,7 +289,9 @@ fn the_coverage_lands_where_its_samples_are_along_both_axes_of_the_node() {
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
     let (plan, field) = scene();
     let rp = river_plan(&plan, RIVER_SLOTS as usize);
-    let node = rp.nodes[0].node;
+    // The river node of the lowest tile: the one this test was written for when plans were in tile order (REND-089 draws them nearest
+    // first, so the first river node is now another tile, one the strip barely shows on).
+    let node = rp.nodes.iter().min_by_key(|n| plan.nodes[n.node as usize].tile).expect("the scene has a river node").node;
     let tile = plan.nodes[node as usize].tile;
     let mut r = renderer(&ctx, &plan, &field);
     let (base, _) = frame(&ctx, &mut r, &plan, None);

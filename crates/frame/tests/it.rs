@@ -40,6 +40,8 @@ mod lake_cull;
 mod level_normal;
 #[path = "level_pop.rs"]
 mod level_pop;
+#[path = "liquid_depth.rs"]
+mod liquid_depth;
 #[path = "lod.rs"]
 mod lod;
 #[path = "lod_capping.rs"]
@@ -60,6 +62,8 @@ mod lookfile;
 mod managed;
 #[path = "manager_real.rs"]
 mod manager_real;
+#[path = "material_sets.rs"]
+mod material_sets;
 #[path = "materials.rs"]
 mod materials;
 #[path = "morph.rs"]
@@ -110,6 +114,8 @@ mod scheduler_rotation;
 mod shading;
 #[path = "shadowview.rs"]
 mod shadowview;
+#[path = "sm_spillfree.rs"]
+mod sm_spillfree;
 #[path = "stamp_cache.rs"]
 mod stamp_cache;
 #[path = "stamp_steep.rs"]

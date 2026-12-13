@@ -1680,6 +1680,146 @@ fn the_ground_tint_is_the_sea_levels_whatever_the_water_pass_draws_so_a_mask_edg
     assert!(kept > 200, "the stripes leave dry ground to compare: {kept} px");
 }
 
+// spec: REND-092, REND-070, TEST-233
+#[test]
+fn a_lake_bed_reads_its_lake_only_where_the_water_pass_draws_its_water() {
+    // S3 (the lead, 2026-12-11; frame 65416): with the surface material on, a lake node reads its lake's depth where the water pass draws its water (the
+    // record's level, the mask's draw predicate), and elsewhere only in a one-pixel rim at the drawn water's edge (REND-092: one predicate at two sample
+    // points, the water surface's and the ground's). The stripes of `a_lake_node_draws_its_water_only_where_its_mask_is_wet` (16 cells, about 2.4 km: at 8
+    // cells the masks' two-cell reach closes the gaps, and no dry ground under the level stays in view); the tiles carry no bake, so the fill is 0 and only
+    // the lake term can draw a seabed. Declared bound (the lead, 2026-12-11; material on only, TEST-194's material-off check stays exact): every changed
+    // dry pixel touches drawn water (8-neighbour) and they are at most 1 % of the drawn-water pixels.
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let field = Reference(1);
+    let size = (256, 160);
+    let aspect = f64::from(size.0) / f64::from(size.1);
+    let (c, heading) = coast(&field, 0.0);
+    let (face, _, _) = planet_core::cube::direction_to_face(&TangentWarp, c);
+    let table = LiquidTable::earth();
+    let scene = Scene { camera: coast_camera(c, heading, 0.0, 2000.0, 4000.0, 0.0, 25.0, aspect), size, field: &field };
+    let plan = scene.terrain();
+    let lake = HeightLake { sea: HeightSea { field: &field, level: 0.0 }, body: planet_generators::lake_water::lake_body(face, 0) };
+    let stripes = HalfLake { face, stripe: 16 };
+    let look = LookParams::default();
+    let wplan = |view: WaterView| {
+        let req = WaterRequest {
+            source: &lake,
+            map: &TangentWarp,
+            liquids: &table,
+            look: &look.water,
+            lod: &lod_for(size),
+            time_s: 0.0,
+            view,
+            cut: None,
+            lakes: Some(&stripes),
+        };
+        plan_water(&req, &mut WaterTileCache::new(), &plan).unwrap()
+    };
+    let water = wplan(WaterView::Lit);
+    assert!(water.nodes.iter().any(|n| n.lake), "the stripes' nodes are lake nodes");
+    let mut r = new_renderer(&ctx, size);
+    upload_all(&ctx, &mut r, &plan, &field);
+    r.enable_water(&ctx);
+    // The pixels the water pass draws water on (the class view against the frame without water).
+    let no_water = frame(&ctx, &mut r, &plan, None, false);
+    let class = frame(&ctx, &mut r, &plan, Some(&wplan(WaterView::Class)), false);
+    let wet: Vec<bool> = class_map(&no_water, &class, size).class.iter().map(|c| *c != 0).collect();
+    // The Earth table without its overlays (the tiles carry no climate: snow would hold every pixel), a distinct albedo per material, one rule.
+    let mut mtable = planet_world_def::surface_material::SurfaceMaterialTable::earth();
+    mtable.overlays.clear();
+    let appearance: Vec<[f32; 4]> = (0..mtable.materials.len()).map(|k| [0.08 + 0.1 * k as f32, 0.5 - 0.05 * k as f32, 0.3, 0.5]).collect();
+    let grey: Vec<[f32; 4]> = vec![[0.4, 0.4, 0.4, 0.5]; mtable.materials.len()];
+    let (_, slots) = planet_frame::surface_material::pack_table(&mtable, &appearance, true).expect("table");
+    let n = plan.nodes.len();
+    // `sea`: every node a sea node at the lake's level (the sea term, REND-080's node-wide liquid); else no level (the material plan's words for lake nodes).
+    let part = |app: &[[f32; 4]], sea: bool| {
+        let levels = if sea { vec![Some(0.0f32); n] } else { vec![None; n] };
+        let (part, dropped) =
+            planet_frame::surface_material::build_part(&mtable, app, true, R, &vec![Some(slots[0]); n], &levels).expect("part");
+        assert_eq!(dropped, 0);
+        part
+    };
+    let mframe = |r: &mut TerrainRenderer, part: &planet_frame::surface_material::SurfaceMaterialPart, water: Option<&WaterPlan>| {
+        let mut p = plan.clone();
+        let mut l = lit_plan(false);
+        l.materials = planet_frame::look::materials::MaterialParams::EARTH;
+        l.view = planet_frame::look::shading::ShadeView::SurfaceMaterial;
+        p.lit = Some(l);
+        p.surface_material = Some(part.clone());
+        p.water = water.cloned();
+        r.render(&ctx, &p, false).unwrap();
+        r.lit_path().unwrap().read_hdr(&ctx)
+    };
+    let (dry_part, sea_part) = (part(&appearance, false), part(&appearance, true));
+    let lake_bed = mframe(&mut r, &dry_part, Some(&water)); // the lake nodes, marked by the renderer: the lake term
+    let sea_bed = mframe(&mut r, &sea_part, Some(&water)); // the same water over a sea term on every node
+    let dry_ground = mframe(&mut r, &dry_part, None); // no water pass: no mark, the fill alone
+    let sea_ground = mframe(&mut r, &sea_part, None);
+    let grey_bed = mframe(&mut r, &part(&grey, false), Some(&water));
+    let count = |f: &dyn Fn(usize) -> bool| (0..wet.len()).filter(|&i| f(i)).count();
+    let (n_wet, n_dry) = (count(&|i| wet[i]), count(&|i| !wet[i]));
+    eprintln!("{n} nodes; {n_wet} px under drawn water, {n_dry} px without");
+    assert!(n_wet > 200 && n_dry > 200, "the stripes draw water and leave dry ground: {n_wet} and {n_dry} px");
+    // The pixels the water pass leaves dry are the frame without the water plan, but for the rim: each changed one touches drawn water (8-neighbour), and
+    // they are at most 1 % of the drawn-water pixels.
+    let (w, h) = (size.0 as i64, size.1 as i64);
+    let touches_water = |i: usize| {
+        let (x, y) = (i as i64 % w, i as i64 / w);
+        (-1..=1).any(|dy| {
+            (-1..=1).any(|dx| {
+                let (xx, yy) = (x + dx, y + dy);
+                xx >= 0 && yy >= 0 && xx < w && yy < h && wet[(yy * w + xx) as usize]
+            })
+        })
+    };
+    let cut: Vec<usize> = (0..wet.len()).filter(|&i| !wet[i] && lake_bed[i] != dry_ground[i]).collect();
+    let apart: Vec<(i64, i64)> = cut.iter().filter(|&&i| !touches_water(i)).map(|&i| (i as i64 % w, i as i64 / w)).collect();
+    eprintln!(
+        "the rim: {} px the water pass leaves dry changed with the lake term, all next to drawn water: {}",
+        cut.len(),
+        apart.is_empty()
+    );
+    assert!(apart.is_empty(), "{} changed dry px do not touch drawn water (more than the rim), first at {:?}", apart.len(), apart.first());
+    assert!(cut.len() * 100 <= n_wet, "the rim is {} px, over 1 % of the {n_wet} drawn-water px", cut.len());
+    // Under the drawn water the bed is the sea term's: the lake's depth over the ground, the seabed (I1/I2: grass under the lake).
+    // The same rim from inside: a drawn-water pixel at the edge whose ground point the predicate leaves dry touches a pixel without water.
+    let off: Vec<usize> = (0..wet.len()).filter(|&i| wet[i] && lake_bed[i] != sea_bed[i]).collect();
+    let inside: Vec<(i64, i64)> = off
+        .iter()
+        .filter(|&&i| {
+            let (x, y) = (i as i64 % w, i as i64 / w);
+            !(-1..=1).any(|dy| {
+                (-1..=1).any(|dx| {
+                    let (xx, yy) = (x + dx, y + dy);
+                    xx >= 0 && yy >= 0 && xx < w && yy < h && !wet[(yy * w + xx) as usize]
+                })
+            })
+        })
+        .map(|&i| (i as i64 % w, i as i64 / w))
+        .collect();
+    eprintln!(
+        "the rim inside the water: {} px read another bed than a sea at the lake's level, all at the edge: {}",
+        off.len(),
+        inside.is_empty()
+    );
+    assert!(
+        inside.is_empty(),
+        "{} px under the lake's water away from its edge are not the bed a sea at its level draws, first at {:?}",
+        inside.len(),
+        inside.first()
+    );
+    assert!(off.len() * 100 <= n_wet, "the inner rim is {} px, over 1 % of the {n_wet} drawn-water px", off.len());
+    // The checks see something: the seabed and the dry ground differ under the stripes, the bed shows through the water, and the sea term (node-wide)
+    // paints ground the water pass leaves dry, which the lake term does not.
+    let bed_differs = count(&|i| wet[i] && sea_ground[i] != dry_ground[i]);
+    let seen = count(&|i| wet[i] && grey_bed[i] != lake_bed[i]);
+    let node_wide = count(&|i| !wet[i] && sea_bed[i] != lake_bed[i]);
+    eprintln!("bed differs {bed_differs} px, seen through the water {seen} px, the sea term past the drawn water {node_wide} px");
+    assert!(bed_differs > n_wet / 2, "the seabed and the dry ground differ on only {bed_differs} of {n_wet} px");
+    assert!(seen > n_wet / 2, "the bed shows through the water on only {seen} of {n_wet} px");
+    assert!(node_wide > 200, "the sea term reaches only {node_wide} px the water leaves dry: the stripes test no node-wide liquid");
+}
+
 /// A flat bed 140 m under the lake's level (0 m); `named` makes the field name the lake's level to the frustum cut (REND-071). The sea of the world is elsewhere: no level is named for the whole field.
 struct DeepBed {
     named: bool,

@@ -1270,13 +1270,8 @@ fn commit_advice(commit: Option<&str>) -> String {
 }
 
 /// Read a terrain repro bundle and refuse it on a version mismatch; rebuild the world it recorded (none for a seed-only bundle).
-pub(crate) fn open_terrain_bundle(
-    text: &str,
-    path: &Path,
-    store: Option<&Path>,
-) -> Result<(planet_frame::TerrainBundle, Option<WorldTerrain>), String> {
-    use planet_frame::TerrainBundle;
-    let b = TerrainBundle::from_text(text).map_err(|e| format!("{}: {e}", path.display()))?;
+/// A bundle's generator and mesh versions against this build's (a bundle of another build is refused, naming the commit to replay it at).
+pub(crate) fn check_bundle_build(b: &planet_frame::TerrainBundle) -> Result<(), String> {
     let mesh_version = planet_generators::mesh::MESH_VERSION;
     if b.generator_version != GENERATOR_VERSION || b.implementation_id != IMPLEMENTATION_ID || b.mesh_version != mesh_version {
         return Err(format!(
@@ -1290,6 +1285,17 @@ pub(crate) fn open_terrain_bundle(
             commit_advice(b.commit.as_deref())
         ));
     }
+    Ok(())
+}
+
+pub(crate) fn open_terrain_bundle(
+    text: &str,
+    path: &Path,
+    store: Option<&Path>,
+) -> Result<(planet_frame::TerrainBundle, Option<WorldTerrain>), String> {
+    use planet_frame::TerrainBundle;
+    let b = TerrainBundle::from_text(text).map_err(|e| format!("{}: {e}", path.display()))?;
+    check_bundle_build(&b)?;
     // A bundle that recorded a world rebuilds its field from the recorded definition and bake size; one that recorded none is
     // the seed-only reference field of its seed (version 1 bundles and runs without `--world`).
     let world = match &b.world {
@@ -1714,7 +1720,8 @@ pub fn render_flight(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Resu
     lod.validate().map_err(|e| format!("--cells {} --tau {}: {e}", o.cells, o.tau))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let cameras = flight_path_field(radius_m, f64::from(size.0) / f64::from(size.1), field.as_ref(), frames);
-    let mut renderer = TerrainRenderer::with_frames_in_flight(ctx, size, o.cells, 1);
+    let ground = crate::ground_pack(o)?;
+    let mut renderer = TerrainRenderer::with_frames_in_flight_and_ground(ctx, size, o.cells, 1, ground.as_ref());
     let mut index = String::from("# frame altitude_above_terrain_m nodes plan_hash finest_level\n");
     let on_sheet = crate::sheet::sheet_indices(frames, SHEET_FRAMES);
     let mut sheet = Vec::new();
@@ -1723,7 +1730,7 @@ pub fn render_flight(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Resu
         let plan = plan_terrain_field(&req, field.as_ref()).map_err(|e| format!("frame {i}: {e}"))?;
         let missing = plan.nodes.iter().filter(|n| !renderer.has_mesh(n.tile, n.mesh_key)).count();
         if renderer.resident_tiles() > 0 && renderer.resident_tiles() + missing > FLIGHT_RESIDENT_CAP {
-            renderer = TerrainRenderer::with_frames_in_flight(ctx, size, o.cells, 1);
+            renderer = TerrainRenderer::with_frames_in_flight_and_ground(ctx, size, o.cells, 1, ground.as_ref());
         }
         upload_missing_meshes(ctx, None, &mut renderer, &plan, field.as_ref(), radius_m, o.cells)?;
         renderer.render(ctx, &plan, false).map_err(|e| format!("frame {i}: {e}"))?;
@@ -1801,7 +1808,8 @@ pub fn perf_terrain(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Resul
         ..Protocol::default()
     };
     let views = scripted_views_field(radius_m, f64::from(size.0) / f64::from(size.1), field.as_ref());
-    let mut renderer = TerrainRenderer::with_frames_in_flight(ctx, size, o.cells, 1);
+    let ground = crate::ground_pack(o)?;
+    let mut renderer = TerrainRenderer::with_frames_in_flight_and_ground(ctx, size, o.cells, 1, ground.as_ref());
     let mut reports: Vec<RunReport> = Vec::new();
     let mut budget_lines = Vec::new();
     let mut plan_lines: Vec<(&str, f64)> = Vec::new();

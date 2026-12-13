@@ -1,10 +1,10 @@
 //! The argument records of an indirect multi-draw (REND-015, review item C): GPU-free and built from a plan's slots, so the
 //! renderer only copies them into a buffer (CON-03: the CPU decides what is drawn, the GPU culls nothing).
 //!
-//! One record per plan node, in the plan's order: `first_instance` is the node's index (the shader reads its node record at
-//! that index). A compact tile has no vertex buffer (the vertex stage pulls from the block, ADR 0054), so `base_vertex` is 0. A draw
+//! One record per plan node: `first_instance` is the node's index (the shader reads its node record at that index). The pass's
+//! records are grouped by class and block, the plan's order (nearest first, REND-089) within each group ([`build_draw_list_grouped`]). A compact tile has no vertex buffer (the vertex stage pulls from the block, ADR 0054), so `base_vertex` is 0. A draw
 //! names its block by being in a *run*: consecutive nodes whose slots are in the same block of the pool form one run, and the
-//! renderer binds that block once and issues one multi-draw per run. The order of the draws is the plan's, so the picture is the
+//! renderer binds that block once and issues one multi-draw per run. Both draw modes draw in the grouped order, so the picture is the
 //! per-draw loop's even where two tiles tie in depth.
 
 use planet_streaming::{PoolKind, SlotRef};
@@ -103,12 +103,58 @@ pub fn build_draw_list_placed(nodes: impl IntoIterator<Item = DrawBuffer>, index
     list
 }
 
+/// The records of a plan grouped for the pass (REND-015, REND-089): the whole nodes first, then the nodes drawn over some quadrants
+/// (`nodes[i].1`, STRM-016's two pipelines); within a class by block, the blocks in the order of their first node; within a block in the
+/// plan's order (nearest first). One run per class and block, so a view spread over blocks keeps as many multi-draws as it has blocks
+/// (the plan's own order would split a run wherever two neighbouring nodes sit in different blocks). `first_instance` stays the node's index.
+pub fn build_draw_list_grouped(nodes: &[(DrawBuffer, bool)], index_count: u32) -> DrawList {
+    let mut rank: std::collections::HashMap<DrawBuffer, u32> = std::collections::HashMap::new();
+    for (b, _) in nodes {
+        let next = rank.len() as u32;
+        rank.entry(*b).or_insert(next);
+    }
+    let mut order: Vec<u32> = (0..nodes.len() as u32).collect();
+    order.sort_by_key(|&i| (nodes[i as usize].1, rank[&nodes[i as usize].0]));
+    let mut list = DrawList { records: Vec::with_capacity(nodes.len()), runs: Vec::new() };
+    let mut last: Option<(DrawBuffer, bool)> = None;
+    for (k, &i) in order.iter().enumerate() {
+        let (buffer, cut) = nodes[i as usize];
+        list.records.push(DrawRecord { index_count, instance_count: 1, first_index: 0, base_vertex: 0, first_instance: i });
+        match list.runs.last_mut() {
+            Some(run) if last == Some((buffer, cut)) => run.count += 1,
+            _ => list.runs.push(DrawRun { buffer, first: k as u32, count: 1 }),
+        }
+        last = Some((buffer, cut));
+    }
+    list
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn main(index: u32) -> SlotRef {
         SlotRef { pool: PoolKind::Main, index }
+    }
+
+    // spec: REND-015, REND-089
+    #[test]
+    fn grouped_records_keep_the_plan_order_within_each_class_and_block_and_make_one_run_each() {
+        // Nodes 0..6 in plan order (nearest first), their blocks interleaved; node 4 drawn over some quadrants.
+        let nodes = [
+            (DrawBuffer(1), false),
+            (DrawBuffer(0), false),
+            (DrawBuffer(1), false),
+            (DrawBuffer(0), false),
+            (DrawBuffer(1), true),
+            (DrawBuffer(1), false),
+        ];
+        let list = build_draw_list_grouped(&nodes, 6_144);
+        let order: Vec<u32> = list.records.iter().map(|r| r.first_instance).collect();
+        assert_eq!(order, [0, 2, 5, 1, 3, 4], "block 1 first (it holds node 0), the plan's order within a block, the cut node last");
+        let runs: Vec<(DrawBuffer, u32, u32)> = list.runs.iter().map(|r| (r.buffer, r.first, r.count)).collect();
+        assert_eq!(runs, [(DrawBuffer(1), 0, 3), (DrawBuffer(0), 3, 2), (DrawBuffer(1), 5, 1)], "one run per class and block");
+        assert!(list.records.iter().all(|r| (r.index_count, r.instance_count, r.first_index, r.base_vertex) == (6_144, 1, 0, 0)));
     }
 
     // spec: REND-015

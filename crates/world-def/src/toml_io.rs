@@ -20,8 +20,10 @@ use crate::{is_height_field_path, valid_implementation_id, NodeValue, WorldDefin
 /// Schema version this build writes and reads without migration.
 /// History: 1 = the first layout; 2 = adds the liquid table (`liquid.<k>.*`) and the sea of a body (`body.<n>.sea.*`), WDEF-006; `world.site` (GEN-108) was added within 2: an optional key, so
 /// older files load unchanged (the migration is the identity), and a build from before it refuses a file that has it, naming the path; 3 = adds the surface
-/// material table of a body (`surface_material.<n>`, WDEF-021): a body without one has the Earth preset of version 3, so the step from 2 is the identity too.
-pub const SCHEMA_VERSION: u32 = 3;
+/// material table of a body (`surface_material.<n>`, WDEF-021): a body without one has the Earth preset of version 3, so the step from 2 is the identity too;
+/// 4 = the Earth preset of version 4 (WDEF-021: today's climate ramps, forest, snow by the slope): the step from 3 writes version 3's preset into every body of
+/// the file that has no table, so the file means what it meant.
+pub const SCHEMA_VERSION: u32 = 4;
 
 const VERSION_KEY: &str = "schema_version";
 /// The top-level key of the surface material tables (WDEF-021).
@@ -38,8 +40,33 @@ pub struct Migration {
 /// liquid table and the sea of a body, both optional with Earth defaults), so a version 1 file means the same definition. The
 /// step exists so that an older build says "newer schema version" instead of "unknown key" (the rule of ADR 0049 point 4).
 /// Version 2 to 3 is the identity as well: a body without a surface material table has the Earth preset of version 3 (WDEF-021), so a version-2 file means
-/// the same definition with that preset in every body. A later change of the preset is a new version whose step writes the former preset into the files.
-pub const MIGRATIONS: &[Migration] = &[Migration { from: 1, apply: |_| Ok(()) }, Migration { from: 2, apply: |_| Ok(()) }];
+/// the same definition with that preset in every body. A later change of the preset is a new version whose step writes the former preset into the files:
+/// version 3 to 4 is that step ([`write_earth_v3`]).
+pub const MIGRATIONS: &[Migration] =
+    &[Migration { from: 1, apply: |_| Ok(()) }, Migration { from: 2, apply: |_| Ok(()) }, Migration { from: 3, apply: write_earth_v3 }];
+
+/// The step from schema version 3 to 4 (WDEF-002, WDEF-021): every body of the file without a surface material table gets version 3's Earth preset written
+/// in, so the definition keeps the table it had. The bodies are body 0 (every world has its planet; a file may leave `[body.0]` out) and every `body.<n>`
+/// the file lists.
+fn write_earth_v3(table: &mut toml::Table) -> Result<(), String> {
+    let mut bodies: Vec<String> = vec!["0".to_string()];
+    if let Some(toml::Value::Table(listed)) = table.get("body") {
+        for k in listed.keys() {
+            if !bodies.contains(k) {
+                bodies.push(k.clone());
+            }
+        }
+    }
+    let preset = crate::surface_material::SurfaceMaterialTable::earth_v3().to_value();
+    let materials = table.entry(SURFACE_MATERIAL_KEY.to_string()).or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let toml::Value::Table(materials) = materials else {
+        return Err(format!("`{SURFACE_MATERIAL_KEY}` is not a table of bodies"));
+    };
+    for b in bodies {
+        materials.entry(b).or_insert_with(|| preset.clone());
+    }
+    Ok(())
+}
 
 /// Why a definition file could not be loaded or written. Every variant names what to fix.
 #[derive(Clone, Debug, PartialEq, Eq)]

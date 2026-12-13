@@ -12,15 +12,16 @@ A planet-scale generator, editor and real-time renderer: Rust + wgpu, one binary
 Working files: `docs/status.md` (forward state only: owner items, queue, stop report, tracked), `docs/log.md` and `docs/log.d/` (the current milestone's log; read it with `cargo xtask log`), `docs/spikes.md` (spike register), `docs/learnings.md` (findings, each with a scope). Finished milestones are archived in `docs/archive/<M>/` by the `housekeeping` skill. `docs/README.md` maps every folder.
 
 ## Commands (always via xtask)
-- `cargo xtask` alone lists every command.
+- `cargo xtask` lists every command.
 - `cargo xtask test fast`: tier A for changed crates (<= 20 s)
 - `cargo xtask test`: tiers A + B on the software adapter
 - `cargo xtask test gpu`: tier C goldens and debug views
-- `cargo xtask test gpu --real`: the same on the discrete GPU. Run it yourself when real-GPU evidence helps, never in a perf window. Its golden candidates go through `golden-review` (ADR 0017).
+- `cargo xtask test gpu --real`: the same on the discrete GPU, never in a perf window; its candidates go through `golden-review` (ADR 0017).
 - `cargo xtask spec-lint`: trace IDs, tiers, requirement coverage
 - `cargo xtask accept <milestone>`: milestone acceptance
-- `cargo xtask repro <bundle>`: replay a repro bundle
-- `cargo xtask golden-review [--proposal <file>] [--extra <dir>]... [--apply]`: classify golden candidates under ADR 0017 (the `golden-review` skill)
+- `cargo xtask repro <bundle>`: replay a bundle
+- `cargo xtask golden-review [--proposal F] [--extra D]... [--apply]`: classify golden candidates (ADR 0017; skill `golden-review`)
+- `cargo xtask shader-stats`: register, spill counts (BUILD-093; skill `shader-cost`)
 - `cargo xtask perf`: Rasierklinge only; the readiness gate (ADR 0020) refuses an unready machine (`--machine-ready`: the owner's override). Runs only in a window the lead authorizes (`docs/routing.md`)
 
 Until an xtask command exists, create it in `xtask/`, not a script. The shell is Git Bash on Windows; keep commands portable, never add `.sh` or `.ps1` files.

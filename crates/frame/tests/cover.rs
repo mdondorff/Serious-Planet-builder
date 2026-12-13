@@ -206,7 +206,7 @@ fn a_plan_of_an_earlier_camera_is_drawn_where_it_covers_the_frame_and_the_cover_
     assert!(stale > 0 && cover_frames > 0, "the fixture must draw the plan on some frames and the cover on others: {stale}/{cover_frames}");
 }
 
-// spec: STRM-069, STRM-016
+// spec: STRM-069, STRM-016, REND-089
 #[test]
 fn while_the_camera_only_turns_the_cover_tiles_at_the_plans_level_are_exact_and_only_what_stands_in_for_a_missing_tile_is_a_stand_in() {
     // The owner saw every tile turn "stand-in" in the F3 overlay while the camera only turned: the frame draws the cover when the plan of an
@@ -220,6 +220,13 @@ fn while_the_camera_only_turns_the_cover_tiles_at_the_plans_level_are_exact_and_
     let d = draw_from(&from, &away, &set, &bounds);
     assert_eq!(d.kind, DrawKind::Cover);
     assert_eq!(levels(d.plan.nodes.iter().map(|n| n.tile)), plan);
+    // REND-089: the cover draws the plan's nodes in the plan's order (the same key, the volumes of the cached bounds), not only the same set.
+    let plan_order: Vec<TileId> = plan_terrain_field(&request(away), &Reference(1)).unwrap().nodes.iter().map(|n| n.tile).collect();
+    assert_eq!(
+        d.plan.nodes.iter().map(|n| n.tile).collect::<Vec<_>>(),
+        plan_order,
+        "with R resident the cover is drawn in the plan's order"
+    );
     let stand_ins: Vec<TileId> = d.plan.nodes.iter().filter(|n| n.state != TileState::Exact).map(|n| n.tile).collect();
     assert!(stand_ins.is_empty(), "with R resident no cover tile stands in: {} of {} do", stand_ins.len(), d.plan.nodes.len());
     // Tiles missing: a tile of the plan that is resident is exact, a tile drawn for one that is not (a coarser one, or a part of one) is a

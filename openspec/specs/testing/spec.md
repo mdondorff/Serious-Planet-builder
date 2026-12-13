@@ -2808,7 +2808,7 @@ Source: Lead 2026-12-03 (E5 follow-up; the owner's frames 4604, 11912, 19035), l
 Detail:
 - tier A, the flood: a bay dug into the bank floods from the lake's edge through the edited cells and an unedited notch beside it stays dry; a pit the lake does not reach stays dry, and so does ground the edit left above the level; the flood is the same for the discs in any order and covers a face dug everywhere; a flood stops at its caps and says so; a bay dug across the edge of a face floods on the neighbouring face; a lower lake does not keep a higher one from flooding a channel above its own level; `LiveLakes` serves the baked water, the flood and the bowl whole, counts the changes of the flood, and drops it with the edit
 - tier A, the plan (`water_lake`): a lake node over the source is planned where no sample is baked wet and its mask is the source's cells; an edit makes the plan forget the named tiles only; the liquid of the source is the sea's
-- tier A, the shader and the poses file: both lit fragments tint by the height above the sea's level and the terrain shader reads no water record or lake mask (REND-070); the water module declares the records once; `[place] items_from` is parsed and refused naming the key when it is not a file name
+- tier A, the shader and the poses file: both lit fragments tint by the height above the sea's level and the tint paths read no water record or lake mask (REND-070; only REND-092's lake term reads them, under `water_wet`); the terrain shader's head declares the records once; `[place] items_from` is parsed and refused naming the key when it is not a file name
 - the world test: a world with a stub lake (a disc of baked water at a level over the ground): before an edit the bank, the bay's cells and the untouched ring are dry; after a dug hollow the bay is wet through the world's water field and the plan's masks gain wet samples, the untouched ring stays dry; a ridge raised across the bay's channel dries the bay and the plan's masks lose wet samples; taking the ridge back floods it again; an island raised in the water dries; taking the edits back dries the bay; a world that opens with the items in its definition gives the same lakes as an edited one; with no item the live and the baked surface agree and nothing floods
 - tier C, the flood: the unedited scene's water, then a bay of 1.5 km radius and 1,500 m depth whose disc reaches the shore: without the edit in the flood list the water is unchanged, with it the water grows by at least 40 px and keeps every pixel it had; a bay 9 km away is not reached; an island of 900 m radius raised 4,000 m removes at least 40 px and adds none
 - tier C, the tint: see TEST-194 (every pixel the water pass draws no water on is the pixel of the frame without the water plan)
@@ -2965,7 +2965,7 @@ Detail:
 - tier A (`lake_flood`): `LiveLakes::bowl_at` answers the water and the flood first and the commit's bowl whole otherwise, none past its rim or on another face; `lake_at` stays the water
 - tier A (`water_lake`): a node over the bowl carries the lake and every sample over the bowl is in its mask, up to the rim and not beyond it
 - tier A (`lake_water`): the lake producer over `LiveLakes` with the live surface answers wet in a bowl cell the bake left dry where the surface is under the level, dry where it is above and past the rim (CON-28)
-- tier A (`terrain`): the lit fragments tint by `in.height - g.extra.x` and the terrain shader reads no water record
+- tier A (`terrain`): the lit fragments tint by `in.height - g.extra.x` and the tint paths (the lit tail, the atmosphere path) read no water record; only REND-092's lake term reads one
 - tier C (`gpu_water`): with the mask wet on stripes over ground under the level, no pixel the water pass draws no water on differs from the frame without the water plan
 - replays: `capture-stills` over the S6 bench (`items_from` is not read by builds before #1818, so the reference ignores the edits) shows 55698, 7317, 19035, 27391 and 11912 as the build before #1818 (3c70983f1) draws them, plus the water over the dug ground
 
@@ -3464,7 +3464,7 @@ Verify: A
 Status: active
 Source: S-GroundTex-3 E2, owner 2026-12-07 (P1 to P4), WDEF-021, WDEF-022, GEN-221, GEN-222, CON-29, CON-30
 Detail:
-- `crates/world-def/tests/surface_material.rs`: the preset table entry by entry against WDEF-021's tables; the round trip; every refusal; the migration of the version-2 fixture and its equality with the version-3 fixture; the hash scenarios of WDEF-022 (what moves it, what does not) and the region content-hash rule of WDEF-012;
+- `crates/world-def/tests/surface_material.rs`: both presets (versions 3 and 4) entry by entry against WDEF-021's tables; the round trip; every refusal; the migration of the version-2 and version-3 fixtures to version 4 with version 3's preset written in, their equality, and the version-4 fixture; the step from 3 on a body left out, a body listed and a body with its own table; the hash scenarios of WDEF-022 (what moves it, what does not) and the region content-hash rule of WDEF-012;
 - `crates/generators/tests/surface_material.rs`: the trapezoid at its corners, open ends, steps and break-up shift; the shares on hand-made suitabilities (`S` below 1, at 1, above 1, zero), the overlays' attenuation, the sum within 1e-12 over 10,000 random inputs; a region's bias and scale and the order of overlapping regions; the query on a synthetic field, channel source and liquid source at directions over the whole sphere: bits equal on 1 and 8 threads, in two orders, with a memoising cache evicted at random, and after an edit and its revert; the height tile over a mode-0 region before and after a non-anchor point moves; the break-up's continuity, range and world anchoring (GEN-222's scenarios); the cost timing printed;
 - `crates/cache/tests/commit_channels.rs`: the query over the channel planes of one commit and of the same planes split into two commits at a tile boundary gives the same bits;
 - `crates/frame/tests/plan.rs` and `crates/frame/tests/terrain.rs`: the material hash in both bundles, and an older bundle loading with none.
@@ -3472,6 +3472,21 @@ Detail:
 #### Scenario: The oracles
 - **WHEN** the tier-A suite runs
 - **THEN** every test above passes on every platform, and none takes its expected value from the function it checks
+
+### Requirement: TEST-227 The rock and grass metrics run as one CPU tool with a control each
+The metrics of REND-081 to REND-088 SHALL run as one CPU tool over a method's twin (SPIKE-159's method interface) at tier A, each beside its synthetic control; a metric whose control does not separate is a failure of the metric, not a pass of the method.
+
+Verify: A
+Status: planned
+Source: Owner with Carbon 2026-12-09 (D2 of S-GroundTex-3); SPIKE-159 (the tool `ground_reqs` and the controls); SPIKE-160; the lead's IDs (2026-12-09)
+Detail:
+- the tool (SPIKE-159's `ground_reqs`) is not on main; main holds parts of M2's twin (`crates/render/tests/support/m2_twin.rs`, REND-081's plane stretch); the status turns active when the tool merges;
+- the controls: REND-081 an anisotropic map; REND-082 sets tiled at 4 m and 32 m; REND-084 a hard frame switch; REND-085 a bedded synthetic set;
+- two metrics were revised after their controls failed to separate (SPIKE-159, 2026-12-09): REND-081 from the black-box tensor to the white-box plane stretch; REND-084 from a 1 cm to a 2 mm pitch.
+
+#### Scenario: A control that does not separate
+- **WHEN** a metric's control reads within the bar
+- **THEN** the run fails, naming the metric
 
 ### Requirement: TEST-228 The library fetch command is tested at tier A on fixtures
 The fetch command (BUILD-090) SHALL be tested at tier A in xtask, on archives the tests build and on a local mirror, with no network: its codecs on known answers, its zip reader on stored and deflated members and on hostile archives, and its fetch on a mirror for the first run, the second run, a hash that differs, a file that differs from its manifest and a dry run.
@@ -3523,7 +3538,7 @@ Source: Lead 2026-12-09 (S-GroundTex-3 E3, order #226), REND-080, LOOK-015, GEN-
 Detail:
 - tier B (`crates/render/tests/oracle_material.rs`, written before the WGSL by explorer): the hash over random cells of the whole i32 range and its limits, bit-exact; 3,000 octaves and cell edges, negative cells and cells of 1.92e9, the cells bit-exact and the values within 2e-6; 3,000 directions as anchor and offset (offsets -3.7, 5.2 and 17.875, directions on the planes' blend edges, cube edges and corners), within 2e-6 of `breakup_from_cells`; the Earth preset under each of its nine rules and none over 2,000 random driver vectors with every corner hit, a zero-sum table (the fallback 1) and shares around S = 1 with overlays, every weight within 1e-4 and the sum 1 within 1e-4; a table whose ramps are at the narrowest width of REND-080's bound (2^-6 of their corners) at magnitudes of 0.7 and 5,000, within 1e-4; at tier A every preset table meets that width; a table beyond the GPU's room refused; the shader's node reads on real node records and words (the offset, the break-up, the liquid depth, the rule; origins whose anchor cells are NaN or subnormal bit patterns) and its shade (the mean appearance within 1e-3, the three largest weights within 1e-4, the dominant material);
 - tier A: the plan's table packing and its refusal beyond the room; the node's rule chosen from the region that holds its origin direction (application order, two layers); the anchor cells and fractions from f64 against `breakup`'s own cells; the fragment's offset formula against an f64 `32 R (u - u0)` at offsets up to 2 km on bodies of 1,737 km and 6,371 km (the bound derived: at 2 km the offset is 64,000 cells, where an f32 step is 3.9e-3 cells; the formula rounds about five times at that size, and its f32 inputs `up0`, `rho` and `1/|origin|` once each, about 1.8e-2 in all: within 2e-2 cells; the first value of 1e-2 was under that derivation, measured 1.2e-2; presentation, not the oracle's identical inputs); the look table's reads, refusals and migration;
-- tier C (software adapter): every golden view with the function off is unchanged (the whole tier-C suite); the `surface-material` and `surface-weights` views of the material bench draw with no hole and give the dominant material the CPU function gives at the bench's feature points;
+- tier C (software adapter): every golden view drawn with a look that writes `on = false` is unchanged; the suite's default-look goldens moved once with the owner's D2 (the function on by default), through TEST-235's bless; the `surface-material` and `surface-weights` views of the material bench draw with no hole and give the dominant material the CPU function gives at the bench's feature points;
 - on the reference machine: the terrain pass with the function on against off at the ground baseline's poses (REND-044), reported in the PR;
 - not tested: a region's edge on the GPU (presentation by REND-080), the look of the function turned on (the owner's look).
 
@@ -3532,7 +3547,7 @@ Detail:
 - **THEN** the hash and the octave cells are bit-exact, the break-up within 2e-6, the weights within 1e-4
 
 #### Scenario: Off
-- **WHEN** tier C runs with the default look
+- **WHEN** tier C runs with a look that writes `on = false`
 - **THEN** no golden moves
 
 ### Requirement: TEST-229 Persistent worktree slots, lease lifecycle, and worktree/lane discovery
@@ -3545,3 +3560,191 @@ Source: owner (2026-12-09 dual-mode harness), BUILD-091, BUILD-039, BUILD-043
 #### Scenario: Slot pool fixtures
 - **WHEN** `cargo test -p xtask` runs the `slots`, `worktrees`, and `lanes` test suites
 - **THEN** every clause of BUILD-091 has a Tier-A assertion citing BUILD-091 and TEST-229
+
+### Requirement: TEST-230 The draw order is tested by its depth complexity, its frames and its sort time
+REND-089 SHALL be tested at tier C on the software adapter with the depth complexity counter (per pixel the shaded, rasterized and tied fragments, the last those at the final depth). At every scripted view the nearest-first plan SHALL shade at most 1.10 fragments a covered pixel and no more than the tile order, rasterize the same fragments, tie at the same pixels (two or more) and draw the same bytes at every other pixel; tied pixels SHALL be at most 0.1 % of the covered ones. The counter SHALL meet its own oracles. At tier B the order by key and TileId SHALL be checked; ordering 4,096 nodes SHALL take at most 0.25 ms (median, a BUILD-003 wall-clock check).
+
+Verify: B, C
+Status: active
+Source: REND-089, SPIKE-162
+Detail:
+- the counter's oracles: at every pixel shaded is at most rasterized and at least 1 where the pixel is covered, and so is tied (the fragments at the pixel's final depth); every node drawn twice in a row doubles the rasterized and the tied count exactly and leaves the shaded count exactly as it was (the second copy fails the reversed-Z `Greater` test at its own depth); the frame after the counter is the frame before;
+- tied pixels: REND-089 leaves their colour to the order; bound moved after a result (lead, 2026-12-10): lavapipe's run 48657386554 drew one tied pixel at view 6 differently in the two orders (equal depth 5.430354e-4 in both); 0 to 1 tied pixels per view of about 7,700 covered on WARP and lavapipe; the same check runs on REND-015's multi-block pools; a failure lists the pixels and writes the frames and their difference to `target/review/draw-order/`;
+- the 1.10 bound: SPIKE-162 measured 1.01 to 1.03 at the 13 baseline poses (2560 x 1440) and 1.004 to 1.060 at the ten scripted views (128 x 96), against 1.15 to 2.53 in tile order;
+- the counts leave out the 2 x 2 quads' helper lanes; they count fragments, not shading cost;
+- the sort time is a wall-clock check (BUILD-003): `cargo xtask perf wallclock` runs it alone, in release, under the readiness gate; CI and `test` do not run it (in a nextest slot of its own it still measured 0.35 ms on CI's runner, the runner's CPU: lead, 2026-12-11).
+
+#### Scenario: A nearest-first plan at a scripted view
+- **WHEN** a scripted view's plan and the same plan in tile order are drawn on the software adapter with the counter
+- **THEN** the rasterized and tied counts are equal, the frames are equal at every untied pixel, tied pixels are at most 0.1 % of the covered ones, and the plan's shaded mean is at most 1.10 and at most the tile order's
+
+#### Scenario: The sort's time
+- **WHEN** `cargo xtask perf wallclock` orders 4,096 nodes with shuffled keys 31 times, alone, in release
+- **THEN** the median time is at most 0.25 ms
+
+### Requirement: TEST-233 The per-pixel liquid depth is tested at node edges, against the CPU and for its cost
+REND-092 SHALL be tested: at tier A, `liquid_depth`, `lake_liquid` and the node word on the cases of the Detail, and fixtures of a lake edge and an ocean edge across two nodes with no step at the edge; at tier B, the shader's liquid read against `liquid_depth` and its lake term against `lake_liquid` bit-exact (TEST-226's node oracle); at tier C, the lake bed with the material on; at the F9 pose (frame 27989) sheets of main against the change; and the terrain pass's cost with the function on at most 0.05 ms above main's on the mean, on the RTX.
+
+Verify: A, B, C, D
+Status: active
+Source: Lead 2026-12-11 (S-GroundTex-5 E2, order #242; S3), REND-092, TEST-226
+Detail:
+- tier A cases: the sea, a fill, both, a dry basin below the sea and the known limit; a marked lake node with its mask wet (the lake's depth over the ground) and dry (unchanged); the word's free bits 16 to 29; the tint paths naming no water record and the lake term gated by the water pass's predicate;
+- tier B: TEST-226's node oracle with the fill depth, a lake level and a cover;
+- the F9 sheets: every node whose word changes is a lake node;
+- the cost: over the bench's poses (E2), at frame 65416's pose (S3);
+- a step: the liquid depths of one ground point read through the two nodes of an edge differ by more than 1e-3 m;
+- the known limit is counted and reported, not gated (ADR 0051 point 6);
+- the lake term (S3): its arithmetic (`material_lake_depth`) at tier B bit-exact against `lake_liquid` (TEST-226's node oracle with a level and a cover about the threshold); its record and mask read, which the probe cannot bind, at tier C on 16-cell lake mask stripes with the material on (the bed under the drawn water the bed a sea at the lake's level draws; the pixels the water pass leaves dry unchanged but the rim: each changed one touches drawn water (8-neighbour), and each drawn-water pixel with another bed touches a pixel without water, each side at most 1 % of the drawn-water pixels, the counts reported; the sea term past the drawn water counted); the bound is the material-on case's only: TEST-194's material-off stripes stay exact; frame 65416's material view (WARP, before and after S3) for the owner's look;
+- the F9 pose: the owner's frame bundle cannot rebuild the world, so the pose is crusader's `f9.toml` over `worlds/s9-bench-c1` (seed 14); the sheets (dominant material and lit, WARP, a diff panel; the lit view also moves with the exposure) go to the owner's next look, and the plan's nodes classify the change (lead, 2026-12-11);
+- the cost: a perf window on Rasierklinge (the lead's), the bench's ground shading before and after.
+
+#### Scenario: The fixtures
+- **WHEN** the lake-edge and ocean-edge fixtures are read through both nodes of their edge
+- **THEN** no point of the edge has a step
+
+#### Scenario: The F9 pose
+- **WHEN** the F9 pose is drawn by main and by the change with the function on, dominant material and lit
+- **THEN** only lake nodes change their words, the dominant-material view's changed pixels are counted, and the sheet goes to the owner's look
+
+### Requirement: TEST-232 The ported ground textures are tested against the CPU, off and on
+REND-091 SHALL be tested before its WGSL is written (Detail):
+- the set sums, the blend and M2's sampling at tier B, against CPU twins from compute entries;
+- the uniform's packing, the refusals and the off path's source at tier A;
+- the off state and the bench's draw at tier C;
+- the cost on the reference machine.
+
+Verify: A, B, C
+Status: active
+Source: Lead 2026-12-10 (S-GroundTex-5 E1, order #241), REND-091, REND-080, REND-090, TEST-226, E5-O5 (`spike/e5-methods` f1c21f5bc `crates/render/tests/oracle_e5.rs`; `docs/archive/S-GroundTex-4/E3-record.md`), SM-O4
+Detail:
+- tier B, the function: TEST-226's oracle and SM-O4 run unchanged on the generated form (the weights within 1e-4, the hash and cells bit-exact, the break-up within 2e-6);
+- tier B, the set sums: a compute entry over the Earth preset under every rule and none, every response's corners hit, with layers of two slots and of one. Each per-layer sum is within `n x 1e-4` of the CPU's GEN-221 weights summed by layer, `n` the layer's slot count (REND-080's weight bound, summed);
+- tier B, the blend on the GPU's own sums: each layer's weight against the formula in f64 on the same sums, within a bound derived per sample (`own_sums_bound`): each step's f32 rounding (u = 2^-24, the operands' magnitudes) carried through the shares (`u (s1 + s2 + 2 s3) / (D + e)` plus the denominator's `3 u (s1 + s2 + 2 s3 + e) w / (D + e)` plus u), the ratio (`(u (s2 + s3) + r u (s1 + s3)) / max(s1 - s3, 1e-30) + u`), the fade (`f'max` times the ratio's error plus the corners' rounding, `f'max = 1.5 / (FADE_HI - FADE_LO)`) and `T` (8 u), doubled for the products' rounding, plus 1e-7; never a measured worst case;
+- tier B, the blend against the CPU: each layer's weight, compared by layer and not by rank, within `C x dS / (D + 0.02) + 8 dS`, `C = 3 + 3 FADE_HI / (FADE_HI - FADE_LO)` (19.2 at REND-091's [0.44, 0.54]):
+  - `dS` is the largest per-layer sum error above;
+  - `3 / (D + 0.02)` bounds the sum of a weight's partial derivatives in the three sums;
+  - the fade on the ratio adds `w2 |df| <= f'max x 2 r / (D + e)` with `r <= FADE_HI` where `f' > 0` (the ratio's partials sum to `2 / (s1 - s3)`, and `w2 = r (s1 - s3) / (D + e)`), so `C = 3 + 2 x 1.5 FADE_HI / (FADE_HI - FADE_LO)`;
+  - the scale `T` (the layers' total, at most 1) adds at most `8 dS` (eight layers);
+  - comparing by layer keeps a rank swap within `dS` from failing;
+- tier B, the continuity: along driver paths through a crossing of the second and third sums, a crossing of the first and second, and a three-way tie, sampled at steps of 1e-3:
+  - each layer's weight changes between neighbouring steps by at most `C x ds / (D_min + 0.02) + 8 ds + 1e-6`; the paths include a first and second crossing near the third (`s1 - s3 = 0.018`, steps of 1e-7), where a fade on the second's share alone jumps, and within 1e-6 of it, where a ratio floor of 1e-6 jumps: in the CPU twin's test at `s1 - s3 = 4.4e-7` (a jump of up to 2.2e-5), on the GPU at `s1 - s3 = 3e-7` with the top three just under 0.125 (an f32 step 7.45e-9) and the other five layers at 0.123 (`T` near 0.99), where the jump (about 1.5e-5) exceeds a step's bound (about 8.2e-6); the static test ties the shader's floor literal to the twin's `RATIO_FLOOR`;
+  - `ds` is the largest per-layer sum change between the steps (measured), `D_min` the smaller `D` of the two;
+  - a step of the weights beyond that bound fails;
+- tier B, the sampling: M2's ported sample of one set against E5-O5's CPU twin on the same texels (the decoded CI pack of REND-090, or its uncompressed form on an adapter without BC), within E5-O5's bounds:
+  - albedo (linear) within 2/255 per channel;
+  - the un-normalised normal within 2e-2 per component;
+  - fragments closer than 1.5 m to a cube edge left out;
+  - judged only at heights within 5 m where a vertical plane is read (E5-O5's recorded f32 limit);
+- tier B, the composite: a fragment's albedo, roughness, diffuse factor and shading normal against a CPU composite of the twin's samples and the CPU's weights, within per-case bounds derived from the parts and printed; both sides take the same `acc` and per-layer sums (their error terms 0 and 1e-6), plus 1e-5 for f32; a normal whose bound exceeds 1 (a blend shorter than about 0.07) tests nothing and is counted and printed:
+
+  | Output | Bound |
+  |---|---|
+  | albedo | `abs(acc) x sum_i w_i (2/255) / m_i + abs(acc) x sum_i abs(dw_i) (l_i / m_i + 1)` |
+  | roughness | the albedo's form with E5-O5's 2/255 over the set's mean roughness |
+  | diffuse factor | `sum_i w_i 2e-2 sqrt(3)` plus the weights' term |
+  | shading normal, per component | `2 x sum_i w_i 2e-2 sqrt(3) / abs(blend)` (normalising at most doubles an error over the blend's length) |
+
+- tier A: the packing of the material uniform:
+  - the second vec4 per slot (LOOK-016) and the per-set constants (mean luminance, mean roughness, period) from the look and the pack's manifest;
+  - the plan part's set names (one `smats` line per slot) read back from its text and resolve against the pack into the per-slot layers and `flags.y`;
+  - refused, naming the cause: a slot naming a set or layer the pack lacks, more than 8 layers, a mean luminance below 0.01, a mean roughness below 0.02, a period that is not a positive multiple of 15/32 m;
+- tier A: the product pipelines' source holds none of REND-091's symbols (the static check of TEST-226's off path);
+- tier A, the pack's source (`crates/app/tests/ground_pack_option.rs`, xtask's `judged_pack_args` tests): the viewer window's discovery (the nearest data root, the largest `ground-<N>`, the others logged, the window only), `planet test-render` binding none without the option, and `cargo xtask perf` passing the discovered pack to the runs that judge REND-044 or BUDG-002 and refusing them when none is found;
+- tier C (software adapter): every golden drawn with a look that writes `on = false` unchanged; the material bench with the function on and the CI pack bound draws with no hole;
+- on the reference machine: REND-091's cost at the 10 non-alpine poses on REND-089's order, in the PR;
+- not tested: the look (the owner's), the alpine poses' cost (E5's cuts).
+
+#### Scenario: The pack unbound changes nothing
+- **WHEN** the tier-C goldens run with no ground pack bound
+- **THEN** every golden is REND-080's without REND-091 (the function on by default since D2, blessed through TEST-235) and the product pipelines' sources hold none of REND-091's code
+
+### Requirement: TEST-231 The pack command and the ground texture format are tested against decode references
+The pack command (BUILD-092) and the format (REND-090) SHALL be tested at tier A on fixture sets and on the committed CI pack, and locally on the library's sets, against the decode references below (bound moved after a result, lead 2026-12-10): the decode of every level against its source level no more than 10 % worse than its set's reference, the manifest's refusals, and the CI pack's size; and at tier C the CI pack bound on the BC path and on the fallback path.
+
+Verify: A, C
+Status: active
+Source: Lead 2026-12-10 (S-GroundTex-5 E3, order #243; IDs), BUILD-092, REND-090, ADR 0140
+Detail:
+- the figures per set, its worst level: BC7 albedo and height RMS and p99 (/255, all four channels); the BC5 normal direction's angle RMS and p99 (degrees); BC5 rough_ao RMS and p99 (/255); each RMS and degree figure at most 1.1 x its reference, each p99 in /255 (whole codes) at most max(1.1 x, + 1 code); a set or size without a reference fails;
+- the bounds set before data (BC7 4/255 and 16/255, the normal 3 and 8 degrees, rough_ao 4/255 and 16/255) stay the targets; the library misses them at 1024: BC7 RMS Grass004 6.24, Ground037 5.09, Gravel026 4.84, BC7 p99 Grass004 17; the normal Rock030 3.67 / 9.31 deg, Gravel026 3.48 / 8.08 deg; rough_ao RMS Gravel026 4.05; at 128 BC7 RMS Gravel026 4.84 and Grass004 4.18;
+- the library sets are checked at 128 and 1024 by an ignored test that reads `SeriousPlanetData/library` (ADR 0139);
+- the references (worst level per set; intel_tex_2 0.5.0's profiles of BUILD-092; the stereographic normal; mip 0 at most unit length; Rasierklinge, 2026-12-10):
+
+| Set | Size | BC7 RMS | BC7 p99 | Normal RMS (deg) | Normal p99 (deg) | rough_ao RMS | rough_ao p99 |
+|---|---|---|---|---|---|---|---|
+| Rock030 | 128 | 2.65 | 7 | 3.01 | 7.40 | 2.19 | 7 |
+| Gravel026 | 128 | 4.84 | 13 | 2.54 | 5.05 | 2.23 | 5 |
+| Snow006 | 128 | 1.20 | 3 | 0.58 | 1.79 | 0.71 | 2 |
+| Grass004 | 128 | 4.18 | 11 | 1.05 | 2.01 | 1.50 | 4 |
+| Ground037 | 128 | 3.18 | 9 | 0.73 | 1.27 | 1.13 | 3 |
+| Rock030 | 1024 | 2.66 | 7 | 3.67 | 9.31 | 2.38 | 8 |
+| Gravel026 | 1024 | 4.84 | 13 | 3.48 | 8.08 | 2.60 | 8 |
+| Snow006 | 1024 | 1.20 | 3 | 1.51 | 3.96 | 0.96 | 3 |
+| Grass004 | 1024 | 6.24 | 17 | 2.87 | 5.94 | 3.56 | 9 |
+| Ground037 | 1024 | 5.09 | 15 | 2.94 | 6.21 | 2.19 | 7 |
+| Grad (fixture) | 64 | 20.37 | 54 | 1.14 | 1.99 | 0.79 | 2 |
+| Check (fixture) | 64 | 1.77 | 5 | 1.14 | 1.99 | 0.82 | 2 |
+| Noise (fixture) | 64 | 29.25 | 99 | 1.14 | 1.99 | 0.81 | 2 |
+
+- the fixtures' BC7 figures are the encoder's worst cases (an independent gradient per channel; white noise), not quality targets;
+- the tests decode with `bcdec_rs` and compare with the pack command's own pre-encode levels; they check decode error, never the encoder's bytes (ADR 0140: the ISPC kernels may differ by CPU target);
+- the CI pack: under 1 MB in all, its sha256 values equal `pack.toml`'s, the five sets and eight levels present;
+- tier C: on WARP the arrays bind at 8, 9 and 12 with BC and with the fallback, and a compute entry reads equal BC7 texels from both and BC5 texels within 1/255; without a pack the 1 x 1 arrays bind and the function stays off.
+
+#### Scenario: References on fixtures
+- **WHEN** fixture sets with a gradient, a checker, a noise albedo and a bumpy normal map are packed at size 64
+- **THEN** every set's worst figures are at most 1.1 x their recorded references, the test prints each worst value, and two runs give the same bytes
+
+### Requirement: TEST-235 The lit ground with the surface material and the CI pack is pinned by goldens
+The lit terrain path with a surface material part and the committed CI pack bound (REND-090, REND-091) SHALL be checked against goldens per adapter at four views: the pad at eye height, a hill flank from 30 m, the shore and the site from 3 km.
+
+Verify: C
+Status: active
+Source: Lead 2026-12-11 (D2 prep of S-GroundTex-5; the golden dry list found no golden drawing the material path), S-GroundTex-5 D2, REND-090, REND-091, LOOK-015, LOOK-016, TEST-231 (the CI pack), ADR 0017; first goldens blessed by the owner 2026-12-12
+Detail:
+- the site: `gpu_ground_look`'s (20 N, 30 E, two stamped hills and a crater), the lit path with the atmosphere, exposure fixed at EV 14.5, the sun 40 degrees up, 640 x 360;
+- the tiles carry a temperate climate in every climate texel (15 C, 800 mm a year), so the Earth table's substrates decide by slope; every node is the grass surface type;
+- the part is built as the app's material plan builds it: `build_part` with the default look's appearances, its texture sets, f0 and metallic (LOOK-015, LOOK-016), the function on;
+- the shore: the reference field's first coast east of the site along its latitude (where the height crosses 0 m), the eye 60 m over the waterline looking out to sea, 15 degrees down, every node's sea level 0 m: the material's shore band and the seabed under the liquid; no water surface is drawn;
+- the goldens are exact per adapter (ADR 0017); their first candidates are the owner's `/bless`.
+
+#### Scenario: The four views
+- **WHEN** the test draws the four views with the CI pack bound and the part on
+- **THEN** each view covers more than 10,000 terrain pixels with more than 1,000 colours and matches its golden exactly
+
+### Requirement: TEST-236 The shader statistics command is tested against wgpu's options and a real driver
+The shader statistics command (BUILD-093) SHALL be tested at tier A for its SPIR-V options against wgpu-hal 30's, its pipeline layout (every declared resource), vertex inputs and colour targets from a fixture WGSL, its source hash against the shader dump's, its entry point pairing and refusals, an override constant reaching the SPIR-V, NVIDIA's local-memory decode and the change column; the shader dump for writing each new source once with its index line and nothing when off; and locally by an ignored test on a driver with `VK_KHR_pipeline_executable_properties` that a small fragment shader reports registers and no local memory and an indexed 64-element `vec4` array reports at least its own size (64 x 16 bytes); and that `generate` refuses `--shader-dump`.
+
+Verify: A
+Status: active
+Source: Lead 2026-12-11 (S-GroundTex-5 S4; IDs), BUILD-093, ADR 0142
+Detail:
+- the tier A tests run without a GPU (naga only) in the example's own test binary (`shader_stats`, `test = true`); the ignored test runs on Rasierklinge (`cargo test -p planet-render --example shader_stats -- --ignored the_driver_reports`); xtask's launcher test checks that WGSL paths are made absolute;
+- the options test pins the values wgpu-hal 30 sets (`spv_options` against `wgpu-hal/src/vulkan/adapter.rs`'s `naga_options`); a naga or wgpu upgrade updates both in one change (ADR 0142).
+
+#### Scenario: The fixture's layout
+- **WHEN** the layout is reflected for a module that declares a uniform, a storage buffer, a texture array, a sampler and a texture no entry point uses
+- **THEN** all five bindings are listed by group and binding with their descriptor types
+
+### Requirement: TEST-237 The flight replay is tested on its clock, its lines and its totals, and on the owner's path
+BUILD-094 SHALL be tested at tier A, at tier C and on the reference machine, each as the Detail lists.
+
+Verify: A, C
+Status: active
+Source: Lead 2026-12-12 (S-GroundTex-6 E4's gates), BUILD-094, REND-077
+Detail:
+- tier A: the pose at an elapsed time (before the first sample, between two, after the last), the line's columns, the totals over synthetic frames, each refusal of BUILD-094's inputs and options, the height-field check of the regions world, the launch options taken from a bundle unless given, and the launch record a window writes (VIEW-071);
+- tier C: the window test of VIEW-026 replays its own bundle and path with `--perf-smoke` on the software adapter (at most 40 frames or to the path's end, a line per frame, GPU times on the Nth frames only);
+- the reference machine: the owner's path (frame 47911) end to end, with the first waited frame's `terrain` and `span` within 10 % of the ground baseline (REND-077) at the path's first pose;
+- the 10 % comparison: the ground baseline's medians at the first pose (a poses file written from the path's first sample) against the replay's first waited frame, on the same build and pack;
+- the owner's path runs in a window the lead grants (not in CI: the bundle and the path are the owner's capture, kept outside the repository); its two gates are recorded in the row, not asserted by a test;
+- the tier-C smoke is part of VIEW-026's window test and is skipped with it where no display exists (`PLANET_NO_DISPLAY`).
+
+#### Scenario: The clock
+- **WHEN** samples at t 0 ms and t 100 ms are read at elapsed 50 ms and at elapsed 250 ms
+- **THEN** the first pose is halfway between the two samples and the second is the last sample, with the replay at its end
+
+#### Scenario: The smoke
+- **WHEN** the window test replays its bundle and path with `--perf-smoke --gpu-every 5`
+- **THEN** `flight.txt` holds at most 40 frame lines, the line of frame k says `gpu` exactly when k is a multiple of 5, and the run prints the smoke label and the totals

@@ -9,3 +9,5 @@ gpu_skeleton::the_pipelined_loop_* | timeout | Local `test gpu` worse since the 
 gpu_preflight::the_preflight_smoke_prints_the_host_facts_and_a_reading_and_never_refuses | panic at gpu_preflight.rs:24 | Local `test gpu` worse since the display changes
 gpu_skeleton::the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either | timeout | Local `test gpu` worse since the display changes
 gpu_skeleton::the_upload_flag_selects_the_write_path_and_the_batched_loop_draws_the_same_frames_in_fewer_calls | timeout | Local `test gpu` worse since the display changes
+# gpu_lit_stream_flicker: the streamed lit stills' 300 s settle wall-clock (the panic at line 42) failed three local prepushes under parallel tier C on 2026-12-11 and passed alone in 82-161 s (lead, 2026-12-11); CI still runs it.
+gpu_lit_stream_flicker::the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back | panic at gpu_lit_stream_flicker.rs:42 | Local tier C: lit-stream flicker settle under parallel load
