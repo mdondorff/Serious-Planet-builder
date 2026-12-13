@@ -345,7 +345,7 @@ pub(crate) fn scan_base(
         let mut e = Vec::with_capacity(w * h);
         for j in j0..=j1 {
             for i in i0..=i1 {
-                e.push(f64::from(src.at(face, i, j)?.elevation_m));
+                e.push(f64::from(src.elevation_at(face, i, j)?));
             }
         }
         let (flo, fhi) = (e.iter().copied().fold(f64::INFINITY, f64::min), e.iter().copied().fold(f64::NEG_INFINITY, f64::max));
@@ -455,7 +455,7 @@ fn tight_c1_range(
     let mut e = Vec::with_capacity(w * (j1 - j0 + 1) as usize);
     for j in j0..=j1 {
         for i in i0..=i1 {
-            e.push(f64::from(src.at(face, i as u32, j as u32)?.elevation_m));
+            e.push(f64::from(src.elevation_at(face, i as u32, j as u32)?));
         }
     }
     let at = |i: i64, j: i64| e[(j - j0) as usize * w + (i - i0) as usize];

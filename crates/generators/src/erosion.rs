@@ -1466,7 +1466,7 @@ impl ErosionField<'_> {
         let st = layer.cap_hull(centre, angular_radius)?;
         let mut vals = Vec::with_capacity(st.centres.len());
         for (cell, dir) in &st.centres {
-            let v = self.centre_detail(&self.src, *dir, *cell, false);
+            let v = self.centre_detail(&self.src, *dir, *cell, true);
             if !v.is_finite() {
                 return None;
             }
@@ -1503,7 +1503,7 @@ impl ErosionField<'_> {
             if vals.is_none() {
                 let mut v = Vec::with_capacity(stencil.centres.len());
                 for (cell, dir) in &stencil.centres {
-                    let d = self.centre_detail(&self.src, *dir, *cell, false);
+                    let d = self.centre_detail(&self.src, *dir, *cell, true);
                     if !d.is_finite() {
                         return None;
                     }
@@ -1567,7 +1567,7 @@ impl ErosionField<'_> {
             match scan_base(&self.src, centre, (angular_radius + delta) * (1.0 + 1e-9), self.c1) {
                 Ok(Some(wide)) => {
                     let lip = f64::from(self.src.res()) * (wide.max_du + wide.max_dv);
-                    let g_centre = self.gradient(centre);
+                    let g_centre = self.gradient_via_c(&self.src, centre, true);
                     if g_centre.is_nan() {
                         return None;
                     }

@@ -108,6 +108,10 @@ impl LatticeSource for SharedLattice {
         self.0.at(face, i, j)
     }
 
+    fn elevation_at(&self, face: Face, i: u32, j: u32) -> Result<f32, ReadError> {
+        self.0.elevation_at(face, i, j)
+    }
+
     fn block_cells(&self) -> u32 {
         self.0.block_cells()
     }
@@ -127,6 +131,10 @@ impl LatticeSource for SharedStore {
 
     fn at(&self, face: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
         self.0.at(face, i, j)
+    }
+
+    fn elevation_at(&self, face: Face, i: u32, j: u32) -> Result<f32, ReadError> {
+        self.0.elevation_at(face, i, j)
     }
 
     fn block_cells(&self) -> u32 {
@@ -1147,12 +1155,13 @@ impl WorldTerrain {
         world.src = Box::new(SharedLattice(Arc::clone(&exact)));
         world.bake_base = Some((exact, spec.base_id));
         let stored = Arc::new(GlobalWorld::from_definition(&def).map_err(|e| format!("the definition cannot be generated: {e}"))?);
-        // One cache budget for all regions (12 GB rule): the layer's tiles in one cache of `LAYER_CACHE_TILES`, the rivers' bytes and the lakes' masks split between the commits.
+        // One cache budget for all regions (12 GB rule): the layer's tiles in one cache of `LAYER_CACHE_TILES`, the lake masks in one shared cache of `DEFAULT_MASK_TILES`, and the rivers' bytes split between the commits.
         let n = dirs.len();
         let mut layers = Vec::with_capacity(n);
         let mut lakes = Vec::with_capacity(n);
         let mut readers = Vec::with_capacity(n);
         let mut no_graph = Vec::new();
+        let mask_cache = Arc::new(planet_cache::lake_read::LakeMaskCache::new(planet_cache::lake_read::DEFAULT_MASK_TILES));
         for d in dirs {
             let layer = planet_cache::l_layer::CommitLayer::open(d, stored.clone(), 1).map_err(|e| format!("{}: {e}", d.display()))?;
             // A commit without a channel graph draws no river (as one commit alone); the note names it.
@@ -1161,9 +1170,7 @@ impl WorldTerrain {
                 Err(_) => no_graph.push(d.display().to_string()),
             }
             lakes.push(Arc::new(
-                layer
-                    .lakes((planet_cache::lake_read::DEFAULT_MASK_TILES / n).max(2))
-                    .map_err(|e| format!("{}: the lakes of the commit: {e}", d.display()))?,
+                layer.lakes_shared(Arc::clone(&mask_cache)).map_err(|e| format!("{}: the lakes of the commit: {e}", d.display()))?,
             ));
             layers.push(layer);
         }

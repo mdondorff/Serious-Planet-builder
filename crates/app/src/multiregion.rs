@@ -2,7 +2,7 @@
 //! commit that holds it, and every other tile has no change. The decoded tiles of all commits share one cache budget, and the lakes of two commits keep apart in the water's identity.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 use planet_cache::commit_channels::{channel_over, Plane};
 use planet_cache::l_layer::CommitLayer;
@@ -41,11 +41,12 @@ fn owners(tiles: &[Vec<TileKey>]) -> Result<HashMap<TileKey, usize>, String> {
 pub struct MultiLayer {
     layers: Vec<CommitLayer>,
     owner: HashMap<TileKey, usize>,
+    face_bounds: [Option<(u32, u32, u32, u32)>; 6],
     grid: TileGrid,
     range: (f64, f64),
     id: u64,
     capacity: usize,
-    cache: Mutex<TileCache>,
+    cache: RwLock<TileCache>,
 }
 
 /// The decoded tiles and their order of use (the oldest first).
@@ -127,18 +128,36 @@ impl MultiLayer {
             return Err(format!("region {k}'s commit is of another tile grid than region 0's: they cannot open together"));
         }
         let owner = owners(&layers.iter().map(|l| l.commit().tiles.keys().copied().collect()).collect::<Vec<_>>())?;
+        let mut face_bounds: [Option<(u32, u32, u32, u32)>; 6] = [None; 6];
+        for &(f, ti, tj) in owner.keys() {
+            if let Some(slot) = face_bounds.get_mut(usize::from(f)) {
+                *slot = Some(match *slot {
+                    Some((x0, y0, x1, y1)) => (x0.min(ti), y0.min(tj), x1.max(ti), y1.max(tj)),
+                    None => (ti, tj, ti, tj),
+                });
+            }
+        }
         let range = layers.iter().fold((0.0_f64, 0.0_f64), |(lo, hi), l| {
             let (a, b) = l.global_range();
             (lo.min(a), hi.max(b))
         });
         // The identity of the set: the commits in order (another set, or another order of the same, is another layer for the fields that read it).
         let id = layers.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, l| (h ^ l.id()).wrapping_mul(0x0000_0100_0000_01b3));
-        Ok(MultiLayer { layers, owner, grid, range, id, capacity: capacity.max(1), cache: Mutex::new((HashMap::new(), VecDeque::new())) })
+        Ok(MultiLayer {
+            layers,
+            owner,
+            face_bounds,
+            grid,
+            range,
+            id,
+            capacity: capacity.max(1),
+            cache: RwLock::new((HashMap::new(), VecDeque::new())),
+        })
     }
 
     /// The decoded tiles the shared cache holds now.
     pub fn cached(&self) -> usize {
-        self.cache.lock().expect("the layer cache").0.len()
+        self.cache.read().expect("the layer cache").0.len()
     }
 }
 
@@ -150,12 +169,12 @@ impl LayerSource for MultiLayer {
     fn tile(&self, face: Face, ti: u32, tj: u32) -> Result<Option<Arc<LayerTile>>, String> {
         let key = (face.0, ti, tj);
         let Some(&k) = self.owner.get(&key) else { return Ok(None) };
-        if let Some(t) = self.cache.lock().expect("the layer cache").0.get(&key).cloned() {
+        if let Some(t) = self.cache.read().expect("the layer cache").0.get(&key).cloned() {
             return Ok(Some(t));
         }
         // Decoded outside the lock (CON-22): the commit's own lock keeps two decodes of one tile apart.
         let Some(t) = self.layers[k].tile(face, ti, tj)? else { return Ok(None) };
-        let mut c = self.cache.lock().expect("the layer cache");
+        let mut c = self.cache.write().expect("the layer cache");
         let (tiles, order) = &mut *c;
         if let std::collections::hash_map::Entry::Vacant(v) = tiles.entry(key) {
             v.insert(t.clone());
@@ -175,6 +194,10 @@ impl LayerSource for MultiLayer {
 
     fn id(&self) -> u64 {
         self.id
+    }
+
+    fn face_tile_bounds(&self, face: Face) -> Option<(u32, u32, u32, u32)> {
+        self.face_bounds.get(usize::from(face.0)).copied().flatten()
     }
 }
 
@@ -282,8 +305,21 @@ impl LakeMaskSource for MultiLakes {
     }
 
     fn lake_free_box(&self, face: Face, i0: i64, j0: i64, i1: i64, j1: i64) -> bool {
-        // a commit that does not hold a tile has no lake there, so the box is free where every commit says so
-        self.parts.iter().all(|p| p.lake_free_box(face, i0, j0, i1, j1))
+        let (n, t) = (self.cells as i64, self.tile);
+        let (i0, j0, i1, j1) = (i0.max(0), j0.max(0), i1.min(n - 1), j1.min(n - 1));
+        if i0 > i1 || j0 > j1 {
+            return true;
+        }
+        for tj in j0 / t..=j1 / t {
+            for ti in i0 / t..=i1 / t {
+                let Some(k) = self.part(face, ti * t, tj * t) else { continue };
+                let (a, b, c, d) = ((ti * t).max(i0), (tj * t).max(j0), ((ti + 1) * t - 1).min(i1), ((tj + 1) * t - 1).min(j1));
+                if !self.parts[k].lake_free_box(face, a, b, c, d) {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     fn lake_at(&self, face: Face, i: i64, j: i64) -> Result<Option<LakeCell>, ReadError> {

@@ -46,12 +46,22 @@ pub struct CommitLayer {
     decodes: std::sync::atomic::AtomicU64,
     capacity: usize,
     range: (f64, f64),
+    face_bounds: [Option<(u32, u32, u32, u32)>; 6],
 }
 
 impl CommitLayer {
     /// The layer of `commit` in `store` beside the bake `world`, with `capacity` decoded tiles cached and `range` the change's range ([`l_change_range`] when nothing narrower is known).
     pub fn with_commit(store: Arc<TileStore>, world: Arc<GlobalWorld>, commit: Commit, capacity: usize, range: (f64, f64)) -> CommitLayer {
         let spec = commit.spec.l_spec();
+        let mut face_bounds: [Option<(u32, u32, u32, u32)>; 6] = [None; 6];
+        for &(f, ti, tj) in commit.tiles.keys() {
+            if let Some(slot) = face_bounds.get_mut(usize::from(f)) {
+                *slot = Some(match *slot {
+                    Some((x0, y0, x1, y1)) => (x0.min(ti), y0.min(tj), x1.max(ti), y1.max(tj)),
+                    None => (ti, tj, ti, tj),
+                });
+            }
+        }
         CommitLayer {
             store,
             world,
@@ -63,6 +73,7 @@ impl CommitLayer {
             decodes: 0.into(),
             capacity: capacity.max(1),
             range,
+            face_bounds,
         }
     }
 
@@ -119,6 +130,11 @@ impl CommitLayer {
         crate::lake_read::CommitLakes::new(self.store.clone(), self.world.clone(), self.commit.clone(), capacity)
     }
 
+    /// [`CommitLayer::lakes`] backed by a shared [`crate::lake_read::LakeMaskCache`], so several regions share one bounded mask budget (VIEW-079).
+    pub fn lakes_shared(&self, cache: Arc<crate::lake_read::LakeMaskCache>) -> Result<crate::lake_read::CommitLakes, String> {
+        crate::lake_read::CommitLakes::new_shared(self.store.clone(), self.world.clone(), self.commit.clone(), cache)
+    }
+
     /// Whether the record of a tile the commit names is in the store (a tile the commit does not name is no land: present).
     pub fn tile_present(&self, id: PassTile) -> Result<bool, String> {
         let Some(&key) = self.commit.tiles.get(&(id.face.0, id.ti, id.tj)) else { return Ok(true) };
@@ -139,6 +155,9 @@ impl LayerSource for CommitLayer {
     }
 
     fn tile(&self, face: Face, ti: u32, tj: u32) -> Result<Option<Arc<LayerTile>>, String> {
+        if !self.commit.tiles.contains_key(&(face.0, ti, tj)) {
+            return Ok(None);
+        }
         let id = PassTile { face, ti, tj };
         {
             let mut g = self.built.lock().expect("built lock");
@@ -216,6 +235,10 @@ impl LayerSource for CommitLayer {
     fn id(&self) -> u64 {
         // The commit id covers the spec and every key: another commit is another layer for the fields that read it.
         self.commit.id
+    }
+
+    fn face_tile_bounds(&self, face: Face) -> Option<(u32, u32, u32, u32)> {
+        self.face_bounds.get(usize::from(face.0)).copied().flatten()
     }
 }
 

@@ -759,6 +759,12 @@ impl std::error::Error for ReadError {}
 pub trait LatticeSource: Sync {
     fn res(&self) -> u32;
     fn at(&self, face: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError>;
+    /// Elevation channel at `(face, i, j)`. Defaults to `self.at(face, i, j)?.elevation_m`; a source that stores
+    /// exact elevations separately from coarse climate channels (such as `FixtureLattice`) can return the exact
+    /// elevation directly without blending temperature or precipitation (bit-for-bit identical to `at(..).elevation_m`).
+    fn elevation_at(&self, face: Face, i: u32, j: u32) -> Result<f32, ReadError> {
+        Ok(self.at(face, i, j)?.elevation_m)
+    }
     /// Cells per block edge of the source's storage (the unit it fetches and decodes at once), or 0 when it has no block
     /// structure (an in-memory grid). Only a hint for the order of batch reads (GEN-020); it never changes a value.
     fn block_cells(&self) -> u32 {
@@ -805,6 +811,14 @@ impl LatticeSource for ScaledLattice<'_> {
             s.elevation_m = (f64::from(s.elevation_m) * self.scale) as f32;
         }
         Ok(s)
+    }
+
+    fn elevation_at(&self, face: Face, i: u32, j: u32) -> Result<f32, ReadError> {
+        let mut e = self.inner.elevation_at(face, i, j)?;
+        if self.scale != 1.0 {
+            e = (f64::from(e) * self.scale) as f32;
+        }
+        Ok(e)
     }
 
     fn block_cells(&self) -> u32 {
@@ -973,7 +987,7 @@ pub(crate) fn catmull_rom(t: f64) -> [f64; 4] {
 fn c1_node(src: &dyn LatticeSource, map: &dyn FaceMapping, face: Face, i: i64, j: i64) -> Result<f64, ReadError> {
     let res = i64::from(src.res());
     if (0..=res).contains(&i) && (0..=res).contains(&j) {
-        return Ok(f64::from(src.at(face, i as u32, j as u32)?.elevation_m));
+        return Ok(f64::from(src.elevation_at(face, i as u32, j as u32)?));
     }
     let half = f64::from(src.res()) * 0.5;
     let d = face_to_direction(map, face, i as f64 / half - 1.0, j as f64 / half - 1.0);
