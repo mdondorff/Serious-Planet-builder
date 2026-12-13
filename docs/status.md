@@ -10,7 +10,14 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-13)
-S-GroundTex-6 closed 2026-12-13 (`docs/archive/S-GroundTex-6/`; D3 material on by default; E1-E3 promoted, port next; E4 replay record `lanes/digest/sprints/S-GroundTex-6/e4-flight-replay-47911.md`; E5 parked). No sprint active; from 2026-12-13 Antigravity leads and drafts the next one (owner, 2026-12-12). The next sprint's candidates: `docs/parking.md` "Next sprint".
+S-GroundTex-7 active (`docs/milestones/S-GroundTex-7.md`, 2026-12-13 to 2026-12-16, `ag2-lead`).
+
+| Exit | Step | Lane |
+|---|---|---|
+| E1 | Port E1-E3 (`spike/sgt6-e12-look`, `spike/e3-tone`) + pack manifest v2 (`BUILD-092`) | slot-a |
+| E2 | Earth preset v5 (`SCHEMA_VERSION` 4->5, shallow-water, sand k=150, forest id 10), one `/bless` | slot-a |
+| E3 | Per-node material-function pruning (`spike/*`, `sm-mean-cpu-note.md`) + `look-viewer` diff | slot-rd |
+| E4 | `frame-65416` replay + P2 25.2 s stall & 40-60 s plan gap attribution/fix | slot-b |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
