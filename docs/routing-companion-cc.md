@@ -29,7 +29,7 @@ Owner, 2026-12-13. Detail of `docs/routing.md` rules 20 and 21 for the Claude co
 | 1 | cold zones (`xtask/`, `crates/{app,editor,world-def}/`, `openspec/`, `.claude/`, docs other than the lead's) | `cc/<id>`, `Sprint: companion`, merged by the companion on green CI plus `Verifier:` (rule 3) |
 | 2 | hot crates (`crates/{core,generators,cache,render,frame}/`), `*.wgsl`, ADRs, formats, looks, goldens, `docs/routing.md` | draft PR; the owner or the lead merges |
 
-- pr-gate refuses an off-sprint `cc/*` PR on Tier 2 paths, the stage manifest and `Stage versions:` constants (BUILD-087).
+- pr-gate refuses an off-sprint `cc/*` PR on hot crates, `*.wgsl`, `docs/status.md`, `docs/milestones/`, the stage manifest, `tests/goldens/` and `Stage versions:` constants (BUILD-087); ADRs, formats, looks and `docs/routing.md` go Tier 2 by judgement.
 - The review stamps of BUILD-075 apply as on any PR.
 
 ## Machine

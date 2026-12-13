@@ -1987,6 +1987,8 @@ mod tests {
             r"c:\dev\ag2_serious-planet-builder\.git\planet-harness\slots\slot-a.lease",
             r"c:\dev\seriousplanetdata\lanes\explorer.md",
             r"c:\dev\seriousplanetdata\lanes\architect-state.md",
+            r"c:\dev\seriousplanetdata\lanes\cc-backlog.md",
+            r"c:\dev\seriousplanetdata\lanes\cc-outbox.md",
             r"c:\dev\seriousplanetdata\lanes\digest\2026-11-19-morning.md",
             r"c:\dev\seriousplanetdata\worlds\earth\pack.bin",
             r"c:\dev\ag2_serious-planet-builder\docs\constitution.md",
