@@ -31,7 +31,15 @@ pub fn is_docs_path(p: &str) -> bool {
         || (p.starts_with("spikes/") && p.split('/').nth(2) == Some("results"))
 }
 
-/// Hot engine crates, protected lead files and sprint outputs that an off-sprint `ag2/*` companion PR may not change (routing rule 20, BUILD-087).
+/// The companion route's branch prefixes (routing rule 20, BUILD-087): `ag2/*` for the Antigravity companion, `cc/*` for the Claude companion.
+pub const COMPANION_BRANCH_PREFIXES: [&str; 2] = ["ag2/", "cc/"];
+
+/// Whether a PR head ref is on the companion route ([`COMPANION_BRANCH_PREFIXES`]).
+pub fn is_companion_branch(branch: &str) -> bool {
+    COMPANION_BRANCH_PREFIXES.iter().any(|p| branch.starts_with(p))
+}
+
+/// Hot engine crates, protected lead files and sprint outputs that an off-sprint companion PR (`ag2/*`, `cc/*`) may not change (routing rule 20, BUILD-087).
 pub const COMPANION_BLOCKED_PREFIXES: [&str; 7] =
     ["crates/core/", "crates/generators/", "crates/cache/", "crates/render/", "crates/frame/", "docs/milestones/", "tests/goldens/"];
 
@@ -397,7 +405,7 @@ pub fn side_output_errors(s: &Sprint, id: &str, paths: &[String], diff: &str) ->
     e
 }
 
-/// The refusals of an off-sprint `ag2/*` companion PR (routing rule 20, BUILD-087): it stays in cold companion zones and moves nothing the sprint measures.
+/// The refusals of an off-sprint companion PR (`ag2/*`, `cc/*`) (routing rule 20, BUILD-087): it stays in cold companion zones and moves nothing the sprint measures.
 pub fn companion_path_errors(s: &Sprint, paths: &[String], diff: &str) -> Vec<String> {
     let mut e = Vec::new();
     for p in paths.iter().map(|p| p.replace('\\', "/")) {
@@ -407,14 +415,16 @@ pub fn companion_path_errors(s: &Sprint, paths: &[String], diff: &str) -> Vec<St
             || p == "docs/tools/stages/manifest.txt"
         {
             e.push(format!(
-                "companion `ag2/*` PR may not change `{p}` without naming an active X/M exit, promoted P exit or open side-track item (routing rule 20, BUILD-087)"
+                "companion `ag2/*`/`cc/*` PR may not change `{p}` without naming an active X/M exit, promoted P exit or open side-track item (routing rule 20, BUILD-087)"
             ));
         }
     }
     if let Some(st) = &s.side_track {
         let used = st.stage_versions.clone().unwrap_or_default();
         for c in changed_consts(diff).into_iter().filter(|c| used.contains(c)) {
-            e.push(format!("companion `ag2/*` PR changes the version constant {c}, which a stage the exits use carries (BUILD-087)"));
+            e.push(format!(
+                "companion `ag2/*`/`cc/*` PR changes the version constant {c}, which a stage the exits use carries (BUILD-087)"
+            ));
         }
     }
     e
@@ -678,7 +688,7 @@ pub fn render(name: &str, s: &Sprint, today: i64) -> String {
 /// - A `change/*` PR names an X or M exit, or a promoted P exit (its promotion record), or an open item `S<n>` of the sprint file's `## Side track` section
 ///   (routing rule 17, BUILD-086): then it may not change `docs/tools/stages/manifest.txt` (BUILD-048), a golden named in `Sprint views:`, or the declaration of a
 ///   constant named in `Stage versions:` (`diff`: the unified diff of the PR's Rust files, `-U0`).
-/// - An `ag2/*` companion PR (routing rule 20, BUILD-087) that names no X/M exit, promoted P exit or open side-track item is admitted in cold zones and refused on
+/// - A companion PR (`ag2/*`, `cc/*`; routing rule 20, BUILD-087) that names no X/M exit, promoted P exit or open side-track item is admitted in cold zones and refused on
 ///   hot crates, `*.wgsl`, protected lead files, `docs/tools/stages/manifest.txt`, `tests/goldens/` and `Stage versions:` constants.
 /// - Past `Closes by`, a PR that is not docs-only must also change the sprint file: changing it is the mechanical stand-in for closing,
 ///   carrying or parking an exit (ADR 0130 point 6). A docs-only PR never fails.
@@ -709,7 +719,7 @@ pub fn pr_errors(name: &str, s: &Sprint, title: &str, branch: Option<&str>, path
                 e.push(format!("side-track item {} is `{}`: only an open item takes a PR", i.id, i.state));
             }
         }
-    } else if branch.is_some_and(|b| b.starts_with("ag2/")) && !names_production_exit {
+    } else if branch.is_some_and(is_companion_branch) && !names_production_exit {
         let side: Vec<&SideItem> =
             s.side_track.iter().flat_map(|st| st.items.iter()).filter(|i| crate::plancmd::names(title, &i.id)).collect();
         if !side.is_empty() {
@@ -1189,5 +1199,25 @@ mod tests {
         let overdue_code = pr_errors("S-Test", &plain, "editor: tweak", Some("ag2/tweak"), &p(&["crates/editor/src/x.rs"]), "", late);
         assert!(overdue_code.iter().any(|m| m.contains("overdue")), "{overdue_code:?}");
         assert!(pr_errors("S-Test", &plain, "docs: sync", Some("ag2/docs"), &p(&[".agents/hooks.json", "GEMINI.md"]), "", late).is_empty());
+    }
+
+    // spec: BUILD-087
+    #[test]
+    fn a_cc_companion_pr_follows_the_same_route_as_ag2() {
+        let plain = parse(GOOD).unwrap();
+        let t = day("2026-12-02");
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(is_companion_branch("cc/hang-dump") && is_companion_branch("ag2/ui"));
+        assert!(!is_companion_branch("claude/quizzical-tu") && !is_companion_branch("change/cc") && !is_companion_branch("docs/cc"));
+        // cold zones pass without naming an exit or side-track item
+        let cold = &["xtask/src/hangdump.rs", "crates/app/src/window.rs", ".claude/skills/companion/SKILL.md", "CLAUDE.md"];
+        assert!(pr_errors("S-Test", &plain, "xtask: hang-dump", Some("cc/hang-dump"), &p(cold), "", t).is_empty());
+        // hot crates, shaders and lead files are refused with the same message as on ag2/*
+        for bad in ["crates/render/src/terrain.rs", "crates/app/src/overlay.wgsl", "docs/status.md", "tests/goldens/vulkan-nvidia/x.png"] {
+            let e = pr_errors("S-Test", &plain, "companion: sneak", Some("cc/sneak"), &p(&[bad]), "", t);
+            assert!(e.iter().any(|m| m.contains("`cc/*`") && m.contains(bad)), "{bad}: {e:?}");
+        }
+        // a claude/* session branch is not the companion route: it falls through to no route check (neither change/* nor companion)
+        assert!(pr_errors("S-Test", &plain, "tidy", Some("claude/x"), &p(&["crates/render/src/terrain.rs"]), "", t).is_empty());
     }
 }

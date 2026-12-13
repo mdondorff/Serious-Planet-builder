@@ -26,7 +26,7 @@ Working files: `docs/status.md` (forward state only: owner items, queue, stop re
 
 Until an xtask command exists, create it in `xtask/`, not a script. The shell is Git Bash on Windows; keep commands portable, never add `.sh` or `.ps1` files.
 
-**Sessions and routing:** read `docs/routing.md` at session start; a lane reports per its table. Work only on exit items of the current milestone (ADR 0120).
+**Sessions and routing:** read `docs/routing.md` at session start. Lead and lanes take only exit items of the current milestone (ADR 0120); the companion (`cc/*`): owner requests and `lanes/cc-backlog.md` (skill `companion`).
 
 ## How to work
 1. Pick up work as an OpenSpec change (`openspec/changes/<id>/`): proposal, design, tasks, spec deltas. Keep changes small (one subsystem, one step).
@@ -51,19 +51,18 @@ Specs, ADRs and working files are read by agents and the owner. Write definition
 
 ## Git
 - One branch per OpenSpec change (`change/<id>`). Small commits.
-- Push the branch, open a PR with `gh pr create`. Merge (squash; who merges: `docs/routing.md`) only when CI is green on Windows and Linux and the verifier passed; the PR body carries `Verifier: PASS <sha>` and the review lines it needs (BUILD-075: `Numerics:`, `Spec-Guardian:`, `Research-Review:`, `Owner-Look:`, `Sprint:`). A docs-only PR (the paths `ci.yml` ignores) needs only the `docs` check (spec-lint) green (owner, 2026-10-16).
-- Before every push to a PR branch run `cargo xtask prepush` (check, test fast, and test gpu when the diff touches render, shaders or another golden-producing crate), while waiting is cheap. Lavapipe-only golden differences stay CI's job (owner, 2026-10-19).
+- Push the branch, open a PR with `gh pr create`. Merge (squash; who merges: `docs/routing.md`) only when CI is green on Windows and Linux and the verifier passed; the PR body carries `Verifier: PASS <sha>` and the review lines it needs (BUILD-075: `Numerics:`, `Spec-Guardian:`, `Research-Review:`, `Owner-Look:`, `Sprint:`). A docs-only PR (the paths `ci.yml` ignores) needs only the `docs` check (spec-lint) green.
+- Before every push to a PR branch run `cargo xtask prepush` (check, test fast, and test gpu when the diff touches render, shaders or another golden-producing crate), while waiting is cheap. Lavapipe-only golden differences stay CI's job.
 - After every push to a PR, start `gh pr checks <n> --watch` as a background command and act on its result (fix a failure, or verify and merge). Never end a turn with CI pending and no watch running.
 - Worktrees only under `.claude/worktrees/`, never inside `target/` or a scratchpad. Remove yours once its PR is merged (`cargo xtask worktrees --prune`).
 - Data only in the repo (`target/`: temp, spike bake) or `C:/DEV/SeriousPlanetData` (`worlds/`, `lanes/`, `tmp/`, `library/`; ADR 0121, 0139). Prepush and bake refuse below 20 GB free.
 - Never force-push, never rewrite `main`'s history, never commit secrets or large binaries (goldens are small PNGs; over 1 MB needs an ADR).
 
 ## When to stop and report
-Write a stop report in `docs/status.md` (what was done, what is blocked, what you need) and stop when:
+Write a stop report in `docs/status.md` (companion: `lanes/cc-outbox.md`; what was done, what is blocked, what you need) and stop when:
 - a test can't be made deterministic;
 - a decision is needed that no ADR or spec covers **and** it is hard to reverse (draft the ADR as "proposed" first). Easy-to-reverse decisions: draft a "proposed" ADR and keep going. Proposed ADRs from the background report's "decide now" list may be built on before acceptance;
 - golden images are waiting for blessing and further work depends on them;
 - a performance measurement is needed on Rasierklinge: ask the lead for a perf window; never run `cargo xtask perf` without that (`test gpu --real` correctness runs are not measurements);
-- a milestone go/no-go gate is reached (after M2 and after M5);
 - the constitution would have to change.
 Otherwise, keep going.
