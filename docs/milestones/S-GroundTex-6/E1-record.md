@@ -6,7 +6,7 @@ Branch: tag `spike/sgt6-e12-look` (a1b0fa63d; E1 on `spike/sgt6-e1` 6102e6b10, m
 ## Criteria (set at the sprint's opening, 2026-12-12)
 | Criterion | Class | Value | Result | Verdict |
 |---|---|---|---|---|
-| Cost | num | ground at most 2.5 ms at all 13 poses (REND-044, REND-077) | with the fix, the flag and E2 (`e12-net-table.txt`): 12 of 13 at most 2.5; alpine-30m 2.92 | owner exception (2026-12-12, D1 promote both): alpine-30m a named limit |
+| Cost | num | ground at most 2.5 ms at all 13 poses (REND-044, REND-077) | with the fix, the flag and E2 (`e12-net-table.txt`): 12 of 13 at most 2.5; alpine-30m 2.92 | owner exception (2026-12-13, "accept"): alpine-30m 2.92 a named limit |
 | TEST-226 | num | the material function's bounds | render tier A+B 99/99 and the flag's tests 2/2 at the tag a1b0fa63d; its prepush OK (`tag-tests-a1b0fa63d.txt`) | pass |
 | Flag on against off | func | 13 poses, 0 px over 2/255 (tier C) | 0 px differ at all 13 on `spike/sgt6-e1` 6102e6b10 (E1 alone; the tag adds E2, off by default); the flagged path proven live (red tint, hills-30m 625 of 731 nodes) | pass |
 
