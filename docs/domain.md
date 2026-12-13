@@ -178,8 +178,8 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | lake node | a water node of the plan whose body is a lake (`WaterNode.lake` true); it carries no level in its material word; its liquid is the larger of the fill depth and, under the lake mark, the lake's depth where the water pass draws its water (REND-092) | frame, render | accepted |
 | sea mark | bit 31 of a node's surface material word: the node is a sea node, and bits 8 to 15 hold the slot of the sea's level (REND-080, REND-092) | frame, render | accepted |
 | lake mark | bit 30 of a node's surface material word, set by the renderer on every lake node in a frame that writes the water records; the liquid term then reads the node's water record (REND-092) | frame, render | accepted |
-| worktree slot | a persistent gitignored git worktree under `.agents/worktrees/` (`slot-a`, `slot-b`, `slot-rd`) that preserves Cargo `target/` across branch switches and is leased to one worker conversation at a time (ADR 0141 proposed, BUILD-091) | xtask | proposed |
-| companion mode, lead mode | the per-clone operating mode stored in harness state under `<git-common-dir>/planet-harness/` (`companion` default on fresh clones; `lead` enables Sprint & Epic Lead authority with Lead, leased worker, and unbound conversation roles; ADR 0141 proposed, BUILD-062) | xtask | proposed |
+| worktree slot | a persistent gitignored git worktree under `.agents/worktrees/` (`slot-a`, `slot-b`, `slot-rd`) that preserves Cargo `target/` across branch switches and is leased to one worker conversation at a time (BUILD-091) | xtask | accepted |
+| companion mode, lead mode | the per-clone operating mode stored in harness state under `<git-common-dir>/planet-harness/` (`companion` default on fresh clones; `lead` enables Sprint & Epic Lead authority with Lead, leased worker, and unbound conversation roles; BUILD-062, `docs/routing.md` rule 21) | xtask | accepted |
 
 ## 4. Same word, different things
 | Word | Meanings |
