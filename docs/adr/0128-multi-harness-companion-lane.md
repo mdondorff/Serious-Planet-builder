@@ -1,5 +1,5 @@
 # 0128 Multi-harness companion lane (`ag2`) alongside Claude Code
-Status: accepted (owner, 2026-11-27); proposed by ag2-antigravity, 2026-11-19; points 2, 4 and 5 amended by 0141 (proposed)
+Status: accepted (owner, 2026-11-27); proposed by ag2-antigravity, 2026-11-19
 Date: 2026-11-19
 Source: `docs/constitution.md` (`c0d6f479`, owner 2026-11-19), `ADR 0005`, `ADR 0120`, `ADR 0121`, `BUILD-062`
 
@@ -27,4 +27,4 @@ Source: `docs/constitution.md` (`c0d6f479`, owner 2026-11-19), `ADR 0005`, `ADR 
 ## Licences of adopted code or techniques
 Pure Rust standard library only (`xtask`).
 
-Maintained: 2026-11-28, erratum: point 5's `docs/milestones/P3.md` marked; the protected file is the sprint file (ADR 0130, BUILD-062).
+Maintained: 2026-11-28, erratum: point 5's `docs/milestones/P3.md` marked; the protected file is the sprint file (ADR 0130, BUILD-062). 2026-12-13, process: per-clone dual-mode operation (`companion` and `lead`), lead handover, and cross-model ADR review live in `docs/routing.md` rules 19-21 and `BUILD-062` / `BUILD-091` (owner, 2026-12-13; ADR 0141 withdrawn).

@@ -1,5 +1,5 @@
 # 0120 A lead and lanes; short milestones with an exit list; a parking list for new ideas
-Status: accepted (owner, 2026-11-12: "The plan is accepted", the lean proposal of the same evening); points 3, 5, 6, 8 and 9 amended by ADR 0130 (2026-11-28); point 1 amended by ADR 0141 (proposed)
+Status: accepted (owner, 2026-11-12: "The plan is accepted", the lean proposal of the same evening); points 3, 5, 6, 8 and 9 amended by ADR 0130 (2026-11-28)
 Date: 2026-11-12
 Source: owner, 2026-11-12; supersedes ADR 0118 point 1 and point 5's bulldozer clauses; replaces the architect and bulldozer split of `docs/routing.md` (owner, 2026-11-09)
 
@@ -53,4 +53,4 @@ Source: owner, 2026-11-12; supersedes ADR 0118 point 1 and point 5's bulldozer c
   - the lead's context clears.
 - Fallback if the lead's context cannot carry the load: a thin executor that runs the lead's queue and owns nothing.
 
-Maintained: 2026-11-30, terms: process: current rules in docs/routing.md (S-Erosion-2 E2; owner, 2026-11-29, routing rules 17 and 18).
+Maintained: 2026-11-30, terms: process: current rules in docs/routing.md (S-Erosion-2 E2; owner, 2026-11-29, routing rules 17 and 18). 2026-12-13, process: point 1 single-lead handover across harnesses lives in docs/routing.md rule 21 (owner, 2026-12-13; ADR 0141 withdrawn).

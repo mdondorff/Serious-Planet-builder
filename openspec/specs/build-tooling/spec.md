@@ -1183,7 +1183,7 @@ Detail:
 
 Verify: A
 Status: active
-Source: ADR 0128, ADR 0141 (proposed), owner (2026-12-09 dual-mode harness), CON-23, CON-25, BUILD-002, BUILD-026, BUILD-044
+Source: ADR 0128, owner (2026-12-09 dual-mode harness; 2026-12-13 routing rule 21), CON-23, CON-25, BUILD-002, BUILD-026, BUILD-044
 Detail:
 - Per-clone state lives under `<git-common-dir>/planet-harness/` (`mode.txt`, defaulting to `companion` when absent; `lead.cid`; `slots/*.lease`), shared across the clone root and its worktrees so any fresh clone boots in `companion` mode.
 - Hard-denied in every mode and role: `docs/constitution.md`, sibling workspaces outside `<owned-root>`, direct writes to `<git-common-dir>/planet-harness/**`, mutating `cargo xtask ag2-mode` invocations, Claude lane files (`lanes/{explorer,crusader,spikes,architect,bulldozer,planner}*`), direct/bare/force `git push` to `main`/`master`, `gh repo delete|archive`, repository scripts (`BUILD-002`), and `cargo` under `quiet` (< 60 min) or `exclusive` locks.
@@ -1744,7 +1744,7 @@ Detail:
 
 Verify: A
 Status: active
-Source: owner (2026-12-09 dual-mode harness), ADR 0128, ADR 0141 (proposed), BUILD-039, BUILD-043, BUILD-062, TEST-229
+Source: owner (2026-12-09 dual-mode harness; 2026-12-13 routing rule 21), ADR 0128, BUILD-039, BUILD-043, BUILD-062, TEST-229
 Detail:
 - `init [names...]`: creates detached worktrees at `origin/main` if absent (default `slot-a`, `slot-b`, `slot-rd`), idempotent on existing slots.
 - `register-lead --cid <cid>`: refuses when `mode != lead` or `lead.cid` is already set; atomically creates `lead.cid`.
