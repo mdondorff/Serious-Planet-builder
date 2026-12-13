@@ -17,7 +17,7 @@ Using dedicated `f32` lanes avoids bit-packing into `set_aux[k].w` and eliminate
      - `eb = b.wb + 0.5 * (sb.h - mean_h(second))`
      - `em = max(ea, eb)`
      - `ba = b.wa * max(ea - em + 0.05, 0.0)`, `bb = b.wb * max(eb - em + 0.05, 0.0)`
-     - `t = (b.wa + b.wb) / max(ba + bb, 1e-12)`, `wa = ba * t`, `wb = bb * t`.
+     - `t = (b.wa + b.wb) / max(ba + bb, 1e-30)`, `wa = ba * t`, `wb = bb * t`.
    - At far LOD (`tf == 1`), `sa.h == mean_h(first)` and `sb.h == mean_h(second)`, so `ea == b.wa`, `eb == b.wb`, and the blend smoothly collapses with M2's distance fade without popping over LOD 6.5-8.
 3. **`far_g` normaliser (`REND-091`):**
    - `e5_far(k, nrm)` sets `s.n = nrm * e5_far_g(k)` (no texture fetch).
@@ -36,8 +36,8 @@ Using dedicated `f32` lanes avoids bit-packing into `set_aux[k].w` and eliminate
     - **Climate:** `[min, max]` of the 9x9 `climate_words` temperature and precipitation; lapse subtracts `lapse_c(h_max)` from `temp_min` and `lapse_c(h_min)` from `temp_max`.
     - **Drivers & channels:** `[min, max]` of the 9x9 `driver_words` (`soil`, `moisture`, `insolation`) and `channel_words` (`fill`, `erosion`).
   - **Plan-time exclusions & unions:**
-    - Lake nodes (`plan.water` with `wn.lake == true`) are never flagged (lake cover reads the water mask).
-    - Previewed nodes (`node.state == TileState::Previewed`) are never flagged (live edit preview overrides `tile_normal`).
+    - Lake nodes (`plan.water` with `wn.lake == true` or `NODE_LAKE_BIT` in `part.node_words`) are never flagged (lake cover reads the water mask).
+    - Previewed nodes (`node.preview` or `node.state == TileState::Previewed`) are never flagged (live edit preview overrides `tile_normal`).
     - Nodes with fine-channel atlas entries (`plan.channel_atlas`) union the decoded atlas `(soil, fill, erosion)` ranges (cached when `texels` are uploaded; conservatively unflagged if an atlas node has unseen texels).
     - `liquid_depth_m` is `[max(sea_lo, fill_lo), max(sea_hi, fill_hi)]`; `height_m` is `[h_lo - water_level_m, h_hi - water_level_m]`; `breakup` is `[0, 1]`.
   - **Interval evaluation (`weight_bounds`):** exact unimodal trapezoid bounds (`trap_range`) + monotonic interval bounds on overlays, substrates (`p_lo / max(p_lo + sum_{j!=i} p_j_hi, 1)`), and fallback. If any material slot `s < 64` has `lo >= 1.0 - 0.005`, set `NODE_ONE_MATERIAL_BIT | (s << 16)`.

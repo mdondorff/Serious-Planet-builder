@@ -16,7 +16,7 @@ Detail:
   - `breakup`: always `[0, 1]`.
 - `trap_range` computes the exact min/max of each unimodal trapezoid response over an interval (with break-up widening `[-k/2, +k/2]`); `weight_bounds` propagates exact monotonic bounds through overlays, substrates (`p_lo / max(p_lo + sum_{j != i} p_j_hi, 1)`), and fallback.
 - Flagging condition: `lo[slot] >= 1.0 - 0.005` and `slot < 64`.
-- On a flagged node, `material_lit` skips `sm_drivers` and `sm_mean`, sets `acc = mtab.appearances[slot]`, and sets a single layer's weight to `1.0` when `mtab.slot_aux[slot].w` has bit 0 set (`layer = u32(mtab.slot_aux[slot].z)`), feeding `ground_sets` identically to a weight-1.0 unflagged fragment.
+- On a flagged node, `material_lit` skips `sm_drivers` and `sm_mean`, sets `ms.acc = mtab.appearance[slot]`, and sets `ms.l0 = sm_mask(layer, 0.0)` and `ms.l1 = sm_mask(layer, 4.0)` from `layer = mtab.slot_aux[slot].z` (with `NO_LAYER = 255.0` producing zero masks for materials without a set), feeding `ground_sets` identically to a weight-1.0 unflagged fragment.
 
 #### Scenario: Flagged tile has zero violations under CPU fuzzing
 - **WHEN** `one_material_bits` flags a tile across Earth v5 rules and sea levels
