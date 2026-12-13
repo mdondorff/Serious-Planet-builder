@@ -22,8 +22,10 @@ use crate::{is_height_field_path, valid_implementation_id, NodeValue, WorldDefin
 /// older files load unchanged (the migration is the identity), and a build from before it refuses a file that has it, naming the path; 3 = adds the surface
 /// material table of a body (`surface_material.<n>`, WDEF-021): a body without one has the Earth preset of version 3, so the step from 2 is the identity too;
 /// 4 = the Earth preset of version 4 (WDEF-021: today's climate ramps, forest, snow by the slope): the step from 3 writes version 3's preset into every body of
-/// the file that has no table, so the file means what it meant.
-pub const SCHEMA_VERSION: u32 = 4;
+/// the file that has no table, so the file means what it meant;
+/// 5 = the Earth preset of version 5 (WDEF-021: shallow-water shore/seabed 0.0-1.0 m overlap, sand k=150, forest rule scaling id 10): the step from 4 writes
+/// version 4's preset into every body of the file that has no table, so version-4 files keep their look.
+pub const SCHEMA_VERSION: u32 = 5;
 
 const VERSION_KEY: &str = "schema_version";
 /// The top-level key of the surface material tables (WDEF-021).
@@ -41,14 +43,16 @@ pub struct Migration {
 /// step exists so that an older build says "newer schema version" instead of "unknown key" (the rule of ADR 0049 point 4).
 /// Version 2 to 3 is the identity as well: a body without a surface material table has the Earth preset of version 3 (WDEF-021), so a version-2 file means
 /// the same definition with that preset in every body. A later change of the preset is a new version whose step writes the former preset into the files:
-/// version 3 to 4 is that step ([`write_earth_v3`]).
-pub const MIGRATIONS: &[Migration] =
-    &[Migration { from: 1, apply: |_| Ok(()) }, Migration { from: 2, apply: |_| Ok(()) }, Migration { from: 3, apply: write_earth_v3 }];
+/// version 3 to 4 writes version 3's preset ([`write_earth_v3`]), and version 4 to 5 writes version 4's preset ([`write_earth_v4`]).
+pub const MIGRATIONS: &[Migration] = &[
+    Migration { from: 1, apply: |_| Ok(()) },
+    Migration { from: 2, apply: |_| Ok(()) },
+    Migration { from: 3, apply: write_earth_v3 },
+    Migration { from: 4, apply: write_earth_v4 },
+];
 
-/// The step from schema version 3 to 4 (WDEF-002, WDEF-021): every body of the file without a surface material table gets version 3's Earth preset written
-/// in, so the definition keeps the table it had. The bodies are body 0 (every world has its planet; a file may leave `[body.0]` out) and every `body.<n>`
-/// the file lists.
-fn write_earth_v3(table: &mut toml::Table) -> Result<(), String> {
+/// Write `preset` into every body of `table` without an explicit surface material table (body 0 and every listed `body.<n>`).
+fn write_earth_preset(table: &mut toml::Table, preset: toml::Value) -> Result<(), String> {
     let mut bodies: Vec<String> = vec!["0".to_string()];
     if let Some(toml::Value::Table(listed)) = table.get("body") {
         for k in listed.keys() {
@@ -57,7 +61,6 @@ fn write_earth_v3(table: &mut toml::Table) -> Result<(), String> {
             }
         }
     }
-    let preset = crate::surface_material::SurfaceMaterialTable::earth_v3().to_value();
     let materials = table.entry(SURFACE_MATERIAL_KEY.to_string()).or_insert_with(|| toml::Value::Table(toml::Table::new()));
     let toml::Value::Table(materials) = materials else {
         return Err(format!("`{SURFACE_MATERIAL_KEY}` is not a table of bodies"));
@@ -66,6 +69,18 @@ fn write_earth_v3(table: &mut toml::Table) -> Result<(), String> {
         materials.entry(b).or_insert_with(|| preset.clone());
     }
     Ok(())
+}
+
+/// The step from schema version 3 to 4 (WDEF-002, WDEF-021): every body of the file without a surface material table gets version 3's Earth preset written
+/// in, so the definition keeps the table it had.
+fn write_earth_v3(table: &mut toml::Table) -> Result<(), String> {
+    write_earth_preset(table, crate::surface_material::SurfaceMaterialTable::earth_v3().to_value())
+}
+
+/// The step from schema version 4 to 5 (WDEF-002, WDEF-021): every body of the file without a surface material table gets version 4's Earth preset written
+/// in, so a version-4 file keeps its table while older files (already given version 3's table in step 3 -> 4) stay untouched.
+fn write_earth_v4(table: &mut toml::Table) -> Result<(), String> {
+    write_earth_preset(table, crate::surface_material::SurfaceMaterialTable::earth_v4().to_value())
 }
 
 /// Why a definition file could not be loaded or written. Every variant names what to fix.

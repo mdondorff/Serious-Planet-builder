@@ -36,6 +36,23 @@ fn m2_alb(uv: vec2<f32>, k: u32, lod: f32) -> vec3<f32> {
     return textureSampleLevel(albedo_height, material_sampler, uv, i32(k), lod).xyz;
 }
 
+// REND-091 (S-GroundTex-6 E2): a tap's albedo (linear rgb) and displacement height (alpha).
+fn m2_ah(uv: vec2<f32>, k: u32, lod: f32) -> vec4<f32> {
+    return textureSampleLevel(albedo_height, material_sampler, uv, i32(k), lod);
+}
+
+// REND-091 (BUILD-092 v2): a set's mean displacement height in `[0, 1]` and 1x1 last-mip normal length `far_g`, from `set_aux2`.
+fn e2_mean_h(k: u32) -> f32 {
+    return mtab.set_aux2[k].x;
+}
+fn e5_far_g(k: u32) -> f32 {
+    return mtab.set_aux2[k].y;
+}
+
+// REND-091 (S-GroundTex-6 E2): height-blend parameters at S1's cut (depth d, height weight k).
+const E2_HB_D: f32 = 0.05;
+const E2_HB_K: f32 = 0.5;
+
 // A tap in the spike's normal-roughness form: xyz the tangent normal encoded `(n + 1) / 2`, n the direction (x, y from the BC5 texel, z rebuilt) times
 // g (the mip's mean normal length), w the roughness.
 fn m2_nr(uv: vec2<f32>, k: u32, lod: f32) -> vec4<f32> {
@@ -60,24 +77,17 @@ fn e5_mean(k: u32) -> vec3<f32> {
     return vec3<f32>(mtab.set_aux[k].x);
 }
 
-// A set's last normal-roughness mip (the far value of the distance fade, level 4).
-fn e5_nrtop(k: u32) -> vec4<f32> {
-    // the last mip's (encoded normal: its direction times g, the manifest's mean roughness): one texel, the far value's normal length
-    return vec4<f32>(m2_nr(vec2<f32>(0.5), k, m2_top_lod()).xyz, mtab.set_aux[k].y);
-}
-
-// Level 4's distance fade over the texture LOD: the method between 0 and E5_FADE_LO, the set's far value from E5_FADE_HI (the last mip:
-// the mean albedo, the geometric normal times the mean z, the mean roughness; what the method returns at the last mip once the mean tilt is
-// removed at import, T0).
+// Level 4's distance fade over the texture LOD: the method between 0 and E5_FADE_LO, the set's far value from E5_FADE_HI (the manifest's
+// mean albedo, mean roughness, mean height, and last-mip normal length `far_g` from `set_aux2`; zero texture fetch).
 const E5_FADE_LO: f32 = 8.5;
 const E5_FADE_HI: f32 = 9.5;
 
 fn e5_far(k: u32, nrm: vec3<f32>) -> E5Sample {
-    let t = e5_nrtop(k);
     var s: E5Sample;
     s.alb = e5_mean(k);
-    s.n = nrm * (t.z * 2.0 - 1.0);
-    s.rough = t.w;
+    s.n = nrm * e5_far_g(k);
+    s.rough = mtab.set_aux[k].y;
+    s.h = e2_mean_h(k);
     return s;
 }
 // The break-up's octave cells in 1/32 m (set from the island counts of REND-083 (b)).
@@ -224,6 +234,8 @@ struct E5Sample {
     alb: vec3<f32>,
     n: vec3<f32>,
     rough: f32,
+    // REND-091 (S-GroundTex-6 E2): the set's displacement height (blended as albedo; mean height at far)
+    h: f32,
 };
 
 // One cell of a set: the up plane and four vertical planes, weights max(0, |n.a| - (best - 0.10))^2, trilinear at `lod`.
@@ -252,7 +264,9 @@ fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: 
     out.alb = vec3<f32>(0.0);
     out.n = vec3<f32>(0.0);
     out.rough = 0.0;
+    out.h = 0.0;
     let mean = e5_mean(k);
+    let mh = e2_mean_h(k);
     var w2 = 0.0;
     for (var q = 0u; q < 5u; q = q + 1u) {
         let wq = w[q] / ws;
@@ -267,8 +281,10 @@ fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: 
         let u0 = dot(d, axu[q]) / l;
         let v0 = select(height, dot(d, ay), q == 0u) / l;
         let uv = vec2<f32>(cr * u0 - sr * v0 + offs.x, sr * u0 + cr * v0 + offs.y);
-        let a = m2_alb(uv, k, lod);
+        let a4 = m2_ah(uv, k, lod);
+        let a = a4.xyz;
         out.alb = out.alb + (a - mean) * wq;
+        out.h = out.h + (a4.w - mh) * wq;
         if ((E5_SPLIT & 16u) != 0u) {
             out.n = out.n + nrm * wq;
             out.rough = out.rough + 0.8 * wq;
@@ -288,7 +304,9 @@ fn e5_cell(k: u32, nrm: vec3<f32>, up: vec3<f32>, d: vec3<f32>, height: f32, e: 
         w2 = w2 + wq * wq;
     }
     // the variance-preserving blend over the planes (as over the hex taps)
-    out.alb = mean + out.alb / sqrt(w2);
+    let gain = 1.0 / sqrt(w2);
+    out.alb = mean + out.alb * gain;
+    out.h = mh + out.h * gain;
     return out;
 }
 
@@ -347,10 +365,12 @@ fn e5_m2(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32
         wsum = wsum + w[t];
     }
     let mean = e5_mean(k);
+    let mh = e2_mean_h(k);
     var out: E5Sample;
     out.alb = vec3<f32>(0.0);
     out.n = vec3<f32>(0.0);
     out.rough = 0.0;
+    out.h = 0.0;
     var w2 = 0.0;
     let hm = f32(hu) / 32.0;
     for (var t = 0u; t < 3u; t = t + 1u) {
@@ -375,9 +395,12 @@ fn e5_m2(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32
         out.alb = out.alb + (s.alb - mean) * wt;
         out.n = out.n + s.n * wt;
         out.rough = out.rough + s.rough * wt;
+        out.h = out.h + (s.h - mh) * wt;
         w2 = w2 + wt * wt;
     }
-    out.alb = clamp(mean + out.alb / sqrt(w2), vec3<f32>(0.0), vec3<f32>(1.0));
+    let inv_w = 1.0 / sqrt(w2);
+    out.alb = clamp(mean + out.alb * inv_w, vec3<f32>(0.0), vec3<f32>(1.0));
+    out.h = mh + out.h * inv_w;
     // the normal stays un-normalised: its length (the mips' averaging) scales the diffuse cosine, so the mean holds over the footprints
     return out;
 }
@@ -392,6 +415,7 @@ fn e5_m1(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32
     out.alb = vec3<f32>(0.0);
     out.n = vec3<f32>(0.0);
     out.rough = 0.0;
+    out.h = 0.0;
     var wsum = 0.0;
     for (var di = -1; di <= 1; di = di + 1) {
         for (var dj = -1; dj <= 1; dj = dj + 1) {
@@ -415,12 +439,14 @@ fn e5_m1(k: u32, p: E5Pos, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32
             out.alb = out.alb + s.alb * w;
             out.n = out.n + s.n * w;
             out.rough = out.rough + s.rough * w;
+            out.h = out.h + s.h * w;
             wsum = wsum + w;
         }
     }
     out.alb = out.alb / wsum;
     out.n = out.n / wsum;
     out.rough = out.rough / wsum;
+    out.h = out.h / wsum;
     return out;
 }
 
@@ -465,9 +491,8 @@ struct E5Frag {
     // e0 and n0 projected on the surface's tangent plane (the up plane's turned axes are their combinations)
     pe: vec3<f32>,
     pn: vec3<f32>,
-    // the vertical planes' reoriented axes: x for the plane of normal +rot(e0, k 45 deg) (its negative for -), y for both
-    tvx: array<vec3<f32>, 4>,
-    tvy: array<vec3<f32>, 4>,
+    // up projected on the surface's tangent plane: vertical taps rebuild their plane axes from pe, pn and pu (REND-091 spill fix: 0 B local)
+    pu: vec3<f32>,
 };
 
 fn e5_frag(p: E5Pos, nrm: vec3<f32>, up: vec3<f32>) -> E5Frag {
@@ -507,38 +532,38 @@ fn e5_frag(p: E5Pos, nrm: vec3<f32>, up: vec3<f32>) -> E5Frag {
     f.gain = 1.0 / sqrt(w2);
     f.pe = e0 - nrm * dot(e0, nrm);
     f.pn = n0 - nrm * dot(n0, nrm);
-    let pu = up - nrm * dot(up, nrm);
-    let verticals = !(E5_L6_ON && E5_LADDER >= 6u) || any(f.wv > vec4<f32>(0.0));
-    for (var k = 0u; k < 4u && verticals; k = k + 1u) {
-        // the plane's horizontal axis cross(up, rot(e0, k 45 deg)) = cos n0 - sin e0, projected
-        let cs = e5_dir8(k);
-        if (E5_LADDER >= 10u) {
-            // level 10 (UDN-like): the plane's axes projected on the tangent plane, neither normalised nor made orthogonal
-            f.tvx[k] = f.pn * cs.x - f.pe * cs.y;
-            f.tvy[k] = pu;
-        } else {
-            let tx = normalize(f.pn * cs.x - f.pe * cs.y);
-            f.tvx[k] = tx;
-            f.tvy[k] = normalize(pu - tx * dot(pu, tx));
-        }
-    }
+    f.pu = up - nrm * dot(up, nrm);
     return f;
+}
+
+// Reoriented axes of the vertical plane of normal rot(e0, m 45 deg): rebuilt per tap from pe, pn, pu (REND-091 spill fix).
+fn e5_vaxes(f: E5Frag, cs: vec2<f32>) -> array<vec3<f32>, 2> {
+    let x = f.pn * cs.x - f.pe * cs.y;
+    if (E5_LADDER >= 10u) {
+        return array<vec3<f32>, 2>(x, f.pu);
+    }
+    let tx = normalize(x);
+    return array<vec3<f32>, 2>(tx, normalize(f.pu - tx * dot(f.pu, tx)));
 }
 
 // One hex tap of set `k` from the fragment's frame: (dx, dy) the point's offset from the tap's vertex (metres on the face plane).
 fn e5_cell_f(k: u32, f: E5Frag, nrm: vec3<f32>, dx: f32, dy: f32, height: f32, turn: u32, rot: u32, offs: vec2<f32>, lod: f32, l: f32, mean: vec3<f32>) -> E5Sample {
     let de = f.m.x * dx + f.m.y * dy;
     let dn = f.m.z * dx + f.m.w * dy;
+    let mh = e2_mean_h(k);
     var out: E5Sample;
     out.alb = vec3<f32>(0.0);
     out.n = vec3<f32>(0.0);
     out.rough = 0.0;
+    out.h = 0.0;
     if (f.wup > 0.0) {
         // the up plane's uv and axes along rot(e0, (turn - rot) 45 deg) (the cell's turn and its in-plane turn)
         let cs = e5_dir8((turn + 8u - rot) & 7u);
         let uv = vec2<f32>((cs.x * de + cs.y * dn) / l + offs.x, (cs.x * dn - cs.y * de) / l + offs.y);
-        let a = m2_alb(uv, k, lod);
+        let a4 = m2_ah(uv, k, lod);
+        let a = a4.xyz;
         out.alb = out.alb + (a - mean) * f.wup;
+        out.h = out.h + (a4.w - mh) * f.wup;
         if ((E5_SPLIT & 16u) != 0u) {
             out.n = out.n + nrm * f.wup;
             out.rough = out.rough + 0.8 * f.wup;
@@ -572,28 +597,23 @@ fn e5_cell_f(k: u32, f: E5Frag, nrm: vec3<f32>, dx: f32, dy: f32, height: f32, t
         let s = select(1.0, -1.0, j >= 4u);
         let cs = e5_dir8(m);
         let uv = vec2<f32>(s * (cs.x * dn - cs.y * de) / l + offs.x, height / l + offs.y);
-        let a = m2_alb(uv, k, lod);
+        let a4 = m2_ah(uv, k, lod);
+        let a = a4.xyz;
         out.alb = out.alb + (a - mean) * w;
+        out.h = out.h + (a4.w - mh) * w;
         if ((E5_SPLIT & 16u) != 0u) {
             out.n = out.n + nrm * w;
             out.rough = out.rough + 0.8 * w;
         } else {
             let t = m2_nr(uv, k, lod);
             let tv = t.xyz * 2.0 - vec3<f32>(1.0);
-            var tvx: vec3<f32>;
-            var tvy: vec3<f32>;
-            if (E5_LADDER >= 2u) {
-                tvx = e5_pick4v(f.tvx[0], f.tvx[1], f.tvx[2], f.tvx[3], m);
-                tvy = e5_pick4v(f.tvy[0], f.tvy[1], f.tvy[2], f.tvy[3], m);
-            } else {
-                tvx = f.tvx[m];
-                tvy = f.tvy[m];
-            }
-            out.n = out.n + (tvx * (s * tv.x) + tvy * tv.y + nrm * tv.z) * w;
+            let ax = e5_vaxes(f, cs);
+            out.n = out.n + (ax[0] * (s * tv.x) + ax[1] * tv.y + nrm * tv.z) * w;
             out.rough = out.rough + t.w * w;
         }
     }
     out.alb = mean + out.alb * f.gain;
+    out.h = mh + out.h * f.gain;
     return out;
 }
 
@@ -636,10 +656,12 @@ fn e5_m2_f(k: u32, f: E5Frag, nrm: vec3<f32>, height: f32, foot: f32) -> E5Sampl
         wsum = wsum + w[t];
     }
     let mean = e5_mean(k);
+    let mh = e2_mean_h(k);
     var out: E5Sample;
     out.alb = vec3<f32>(0.0);
     out.n = vec3<f32>(0.0);
     out.rough = 0.0;
+    out.h = 0.0;
     var w2 = 0.0;
     let hm = f32(hu) / 32.0;
     let bedded = e5_bedded(k);
@@ -661,9 +683,12 @@ fn e5_m2_f(k: u32, f: E5Frag, nrm: vec3<f32>, height: f32, foot: f32) -> E5Sampl
         out.alb = out.alb + (s.alb - mean) * wt;
         out.n = out.n + s.n * wt;
         out.rough = out.rough + s.rough * wt;
+        out.h = out.h + (s.h - mh) * wt;
         w2 = w2 + wt * wt;
     }
-    out.alb = clamp(mean + out.alb / sqrt(w2), vec3<f32>(0.0), vec3<f32>(1.0));
+    let inv_w = 1.0 / sqrt(w2);
+    out.alb = clamp(mean + out.alb * inv_w, vec3<f32>(0.0), vec3<f32>(1.0));
+    out.h = mh + out.h * inv_w;
     return out;
 }
 
@@ -757,6 +782,7 @@ fn e5_m2_f2(k: u32, f: E5Frag, nrm: vec3<f32>, height: f32, foot: f32, mean: vec
     out.alb = vec3<f32>(0.0);
     out.n = vec3<f32>(0.0);
     out.rough = 0.0;
+    out.h = 0.0;
     var wq = 0.0;
     let hm = f32(hu) / 32.0;
     let bedded = e5_bedded(k);
@@ -784,21 +810,25 @@ fn e5_m2_f2(k: u32, f: E5Frag, nrm: vec3<f32>, height: f32, foot: f32, mean: vec
         out.alb = out.alb + (s.alb - mean) * wt;
         out.n = out.n + s.n * wt;
         out.rough = out.rough + s.rough * wt;
+        out.h = out.h + (s.h - e2_mean_h(k)) * wt;
         wq = wq + wt * wt;
     }
     out.alb = clamp(mean + out.alb / sqrt(wq), vec3<f32>(0.0), vec3<f32>(1.0));
+    out.h = e2_mean_h(k) + out.h / sqrt(wq);
     if (l9) {
         sbest.alb = clamp(sbest.alb, vec3<f32>(0.0), vec3<f32>(1.0));
         if (one) {
             out = sbest;
         } else if (ta > 0.0) {
             out.alb = mix(out.alb, sbest.alb, ta);
+            out.h = mix(out.h, sbest.h, ta);
             out.n = mix(out.n, sbest.n, ta);
             out.rough = mix(out.rough, sbest.rough, ta);
         }
         if (tb > 0.0) {
             let fv = e5_far(k, nrm);
             out.alb = mix(out.alb, fv.alb, tb);
+            out.h = mix(out.h, fv.h, tb);
             out.n = mix(out.n, fv.n, tb);
             out.rough = mix(out.rough, fv.rough, tb);
         }
@@ -850,6 +880,7 @@ fn e5_sample_f(k: u32, ed: E5Edge, fa: E5Frag, fb: E5Frag, nrm: vec3<f32>, heigh
         if (tf < 1.0) {
             let m = e5_sample_faces(k, ed, fa, fb, nrm, height, foot);
             s.alb = mix(m.alb, s.alb, tf);
+            s.h = mix(m.h, s.h, tf);
             s.n = mix(m.n, s.n, tf);
             s.rough = mix(m.rough, s.rough, tf);
         }
@@ -878,6 +909,7 @@ fn e5_sample_faces(k: u32, ed: E5Edge, fa: E5Frag, fb: E5Frag, nrm: vec3<f32>, h
     }
     var out: E5Sample;
     out.alb = mix(s_b.alb, s_a.alb, wa);
+    out.h = mix(s_b.h, s_a.h, wa);
     out.n = mix(s_b.n, s_a.n, wa);
     out.rough = mix(s_b.rough, s_a.rough, wa);
     return out;
@@ -919,6 +951,7 @@ fn e5_sample(k: u32, node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3
     let s_b = e5_sample_on(k, e5_pos_axis(node_index, local, up, b), nrm, up, height, foot);
     var out: E5Sample;
     out.alb = mix(s_b.alb, s_a.alb, wa);
+    out.h = mix(s_b.h, s_a.h, wa);
     out.n = mix(s_b.n, s_a.n, wa);
     out.rough = mix(s_b.rough, s_a.rough, wa);
     return out;
@@ -935,14 +968,11 @@ struct GroundSets {
     rough: f32,
     normal: vec3<f32>,
     diffuse: f32,
+    // REND-091 (S-GroundTex-6 E3): the blend of the sets' far normal lengths (`far_g` from `set_aux2`), equal to `diffuse` past the fade
+    gnorm: f32,
 };
 fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>, height: f32, foot: f32, acc: vec4<f32>, l0: vec4<f32>, l1: vec4<f32>) -> GroundSets {
     let b = sm_set_blend(l0, l1);
-    let w0 = 1.0 - b.wa - b.wb;
-    var ratio = w0;
-    var rr = w0;
-    var nb = w0 * nrm;
-    var diffuse = w0;
     let lw = vec3<f32>(0.2126, 0.7152, 0.0722);
     // the frames once per fragment for both sets (the second face's only inside the wider band of the two)
     let ed = e5_edge(node_index, local, up);
@@ -951,24 +981,62 @@ fn ground_sets(node_index: u32, local: vec3<f32>, nrm: vec3<f32>, up: vec3<f32>,
     if (ed.dist < max(e5_band(b.first), e5_band(b.second))) {
         fb = e5_frag(e5_pos_axis(node_index, local, up, ed.b), nrm, up);
     }
+    // Collapse the first set immediately to scalar luminance/roughness/ea + normal so `sa.alb` and `sb` never stay live across the second `e5_sample_f`
+    // (eliminates E2 height-blend local-memory spill at 168 regs, BUILD-093).
+    var sa_lum = 0.0;
+    var sa_rough = 0.0;
+    var sa_n = vec3<f32>(0.0);
+    var ea = 0.0;
     if (b.wa > 0.0) {
-        let s = e5_sample_f(b.first, ed, fa, fb, nrm, height, foot, true);
-        ratio = ratio + b.wa * dot(s.alb, lw) / mtab.set_aux[b.first].x;
-        rr = rr + b.wa * s.rough / max(mtab.set_aux[b.first].y, 0.02);
-        nb = nb + b.wa * s.n;
-        diffuse = diffuse + b.wa * length(s.n);
+        let sa = e5_sample_f(b.first, ed, fa, fb, nrm, height, foot, true);
+        sa_lum = dot(sa.alb, lw) / mtab.set_aux[b.first].x;
+        sa_rough = sa.rough / max(mtab.set_aux[b.first].y, 0.02);
+        sa_n = sa.n;
+        ea = b.wa + E2_HB_K * (sa.h - e2_mean_h(b.first));
     }
+    var wa = b.wa;
+    var ratio = 0.0;
+    var rr = 0.0;
+    var nb = vec3<f32>(0.0);
+    var diffuse = 0.0;
+    var gnorm = 0.0;
     if (b.wb > 0.0) {
-        let s = e5_sample_f(b.second, ed, fa, fb, nrm, height, foot, true);
-        ratio = ratio + b.wb * dot(s.alb, lw) / mtab.set_aux[b.second].x;
-        rr = rr + b.wb * s.rough / max(mtab.set_aux[b.second].y, 0.02);
-        nb = nb + b.wb * s.n;
-        diffuse = diffuse + b.wb * length(s.n);
+        let sb = e5_sample_f(b.second, ed, fa, fb, nrm, height, foot, true);
+        var wb = b.wb;
+        if (b.wa > 0.0) {
+            // REND-091 (S-GroundTex-6 E2): height blend at S1's cut, preserving wa + wb and collapsing to mean height at far LOD
+            let eb = b.wb + E2_HB_K * (sb.h - e2_mean_h(b.second));
+            let em = max(ea, eb);
+            let ba = b.wa * max(ea - em + E2_HB_D, 0.0);
+            let bb = b.wb * max(eb - em + E2_HB_D, 0.0);
+            let t = (b.wa + b.wb) / max(ba + bb, 1e-30);
+            wa = ba * t;
+            wb = bb * t;
+        }
+        ratio = wb * dot(sb.alb, lw) / mtab.set_aux[b.second].x;
+        rr = wb * sb.rough / max(mtab.set_aux[b.second].y, 0.02);
+        nb = wb * sb.n;
+        diffuse = wb * length(sb.n);
+        gnorm = wb * e5_far_g(b.second);
+    }
+    let w0 = 1.0 - b.wa - b.wb;
+    ratio = ratio + w0;
+    rr = rr + w0;
+    nb = nb + w0 * nrm;
+    diffuse = diffuse + w0;
+    gnorm = gnorm + w0;
+    if (wa > 0.0) {
+        ratio = ratio + wa * sa_lum;
+        rr = rr + wa * sa_rough;
+        nb = nb + wa * sa_n;
+        diffuse = diffuse + wa * length(sa_n);
+        gnorm = gnorm + wa * e5_far_g(b.first);
     }
     var out: GroundSets;
     out.albedo = acc.xyz * ratio;
     out.rough = clamp(acc.w * rr, 0.02, 1.0);
     out.normal = normalize(nb);
     out.diffuse = diffuse;
+    out.gnorm = gnorm;
     return out;
 }

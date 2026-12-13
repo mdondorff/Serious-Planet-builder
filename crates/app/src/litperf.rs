@@ -273,9 +273,17 @@ impl LitSetup {
         Ok(plan)
     }
 
-    /// The surface material part of `plan` for its look and view (REND-080); a caller that changes the view after [`LitSetup::plan`] calls it again.
+    /// The surface material part of `plan` for its look and view (REND-080, REND-094); a caller that changes the view after [`LitSetup::plan`] calls it again.
     pub(crate) fn attach_material(&mut self, world: &WorldTerrain, plan: &mut TerrainPlan) -> Result<(), String> {
-        self.material.attach(&world.definition(), planet_world_def::BodyId::PLANET, &self.look.surface_material, plan)
+        let field = world.field()?;
+        self.material.attach_with_field(
+            &world.definition(),
+            planet_world_def::BodyId::PLANET,
+            &self.look.surface_material,
+            field.as_ref(),
+            world.radius_m(),
+            plan,
+        )
     }
 }
 

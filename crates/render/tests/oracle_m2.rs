@@ -111,13 +111,15 @@ fn build() -> (M2TestPack, Vec<m2_twin::Set>, Vec<SetConstants>) {
                 // REND-090: the unit direction's stereographic projection p = (x, y) / (1 + z)
                 let d = [q[0] / len / (1.0 + q[2] / len), q[1] / len / (1.0 + q[2] / len)];
                 let bytes = [to_srgb8(p[0]), to_srgb8(p[1]), to_srgb8(p[2])];
-                lvl.albedo.extend([bytes[0], bytes[1], bytes[2], 0]);
+                // REND-091 (E2 height blend): varying height stored in albedo alpha
+                let h8 = unorm8(0.5 + 0.35 * (p[3] - 0.45));
+                lvl.albedo.extend([bytes[0], bytes[1], bytes[2], h8]);
                 let (nx, ny) = (unorm8(d[0] * 0.5 + 0.5), unorm8(d[1] * 0.5 + 0.5));
                 let (r8, g8) = (unorm8(p[3]), unorm8(len));
                 lvl.normal.extend([nx, ny]);
                 lvl.rough_ao.extend([r8, g8]);
                 // the twin's texel: decoded as the shader decodes it
-                al.push([srgb8_to_linear(bytes[0]), srgb8_to_linear(bytes[1]), srgb8_to_linear(bytes[2]), 1.0]);
+                al.push([srgb8_to_linear(bytes[0]), srgb8_to_linear(bytes[1]), srgb8_to_linear(bytes[2]), f32::from(h8) / 255.0]);
                 let (dx, dy) = (2.0 * (f32::from(nx) / 255.0) - 1.0, 2.0 * (f32::from(ny) / 255.0) - 1.0);
                 nl.push([dx, dy, f32::from(g8) / 255.0, f32::from(r8) / 255.0]);
             }
@@ -131,8 +133,11 @@ fn build() -> (M2TestPack, Vec<m2_twin::Set>, Vec<SetConstants>) {
         }
         let top_a = ta.last().unwrap()[0];
         let lum = 0.2126 * top_a[0] + 0.7152 * top_a[1] + 0.0722 * top_a[2];
-        let top_r = tn.last().unwrap()[0][3];
-        consts.push(SetConstants { mean_luminance: lum, mean_roughness: top_r, period_u, bedded: layer == 0 });
+        let mean_h = top_a[3];
+        let top_n = tn.last().unwrap()[0];
+        let top_r = top_n[3];
+        let far_g = top_n[2].clamp(0.01, 1.0);
+        consts.push(SetConstants { mean_luminance: lum, mean_roughness: top_r, period_u, bedded: layer == 0, mean_height: mean_h, far_g });
         twins.push(m2_twin::Set {
             name: format!("synthetic {layer}"),
             period_m: f64::from(period_u) / 32.0,
@@ -141,6 +146,8 @@ fn build() -> (M2TestPack, Vec<m2_twin::Set>, Vec<SetConstants>) {
             nr: m2_twin::Map { size: SIZE, levels: tn },
             mean_albedo: [f64::from(lum); 3],
             mean_roughness: f64::from(top_r),
+            mean_height: f64::from(mean_h),
+            far_g: f64::from(far_g),
         });
     }
     (M2TestPack { size: SIZE as u32, layers: PERIODS.len() as u32, levels: gpu }, twins, consts)
@@ -237,7 +244,7 @@ fn cases(layer: u32, seed: u64, pass: &Pass) -> Vec<Case> {
     out
 }
 
-// spec: REND-091, TEST-232
+// spec: REND-091, TEST-232, TEST-239
 #[test]
 fn the_ported_m2_matches_e5_o5s_twin_on_the_same_texels() {
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
@@ -253,23 +260,26 @@ fn the_ported_m2_matches_e5_o5s_twin_on_the_same_texels() {
             let cs = cases(k as u32, 0x0e1_0232 + k as u64, pass);
             let gpu_cases: Vec<M2Case> = cs.iter().map(|c| c.gpu).collect();
             let got = probe_m2_sample(&ctx, &pack, &table, &gpu_cases);
-            let (mut ea, mut en, mut er, mut over) = (0.0f64, 0.0f64, 0.0f64, 0usize);
+            let (mut ea, mut en, mut er, mut eh, mut over) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0usize);
             for (i, (c, g)) in cs.iter().zip(&got).enumerate() {
-                let (alb, n, rough) = m2_twin::m2_sample(set, c.p, c.nrm, c.foot, RADIUS);
+                let (alb, n, rough, h) = m2_twin::m2_sample(set, c.p, c.nrm, c.foot, RADIUS);
                 let a = (0..3).map(|j| (f64::from(g.alb[j]) - alb[j]).abs()).fold(0.0, f64::max);
                 let nn = (0..3).map(|j| (f64::from(g.n[j]) - n[j]).abs()).fold(0.0, f64::max);
-                let finite = g.alb.iter().chain(&g.n).all(|v| v.is_finite());
+                let hh = (f64::from(g.h) - h).abs();
+                let finite = g.alb.iter().chain(&g.n).chain(&[g.h]).all(|v| v.is_finite());
                 er = er.max((f64::from(g.rough) - rough).abs());
                 ea = ea.max(a);
                 en = en.max(nn);
-                if !finite || a > ALBEDO_BOUND || nn > NORMAL_BOUND {
+                eh = eh.max(hh);
+                if !finite || a > ALBEDO_BOUND || nn > NORMAL_BOUND || hh > ALBEDO_BOUND {
                     over += 1;
                     if pass.judged {
                         fails.push(format!(
-                            "{} {} case {i}: albedo {:.2}/255, normal {nn:.2e}; gpu {g:?} twin {alb:?} {n:?}",
+                            "{} {} case {i}: albedo {:.2}/255, height {:.2}/255, normal {nn:.2e}; gpu {g:?} twin {alb:?} {n:?} {h}",
                             pass.label,
                             set.name,
-                            a * 255.0
+                            a * 255.0,
+                            hh * 255.0
                         ));
                     }
                 }
@@ -277,7 +287,15 @@ fn the_ported_m2_matches_e5_o5s_twin_on_the_same_texels() {
             if pass.judged {
                 judged += cs.len();
             }
-            println!("| {} | {} | {:.3} | {:.2e} | {:.3} | {over} |", pass.label, set.name, ea * 255.0, en, er * 255.0);
+            println!(
+                "| {} | {} | {:.3} | {:.2e} | {:.3} | h {:.3} | {over} |",
+                pass.label,
+                set.name,
+                ea * 255.0,
+                en,
+                er * 255.0,
+                eh * 255.0
+            );
         }
     }
     for f in fails.iter().take(20) {
@@ -286,7 +304,7 @@ fn the_ported_m2_matches_e5_o5s_twin_on_the_same_texels() {
     assert!(fails.is_empty(), "{} of {judged} judged cases over E5-O5's bounds (first 20 above)", fails.len());
 }
 
-// spec: REND-091, TEST-232
+// spec: REND-091, TEST-232, TEST-239
 #[test]
 fn the_composite_is_the_cpus_from_the_twins_samples_within_the_derived_bound() {
     use planet_frame::material_sets::set_blend;
@@ -303,12 +321,19 @@ fn the_composite_is_the_cpus_from_the_twins_samples_within_the_derived_bound() {
         let mut rng = Rng(0x5e75);
         let gpu_cases: Vec<M2CompositeCase> = cs
             .iter()
-            .map(|c| {
+            .enumerate()
+            .map(|(i, c)| {
                 let raw: Vec<f64> = (0..5).map(|_| rng.next()).collect();
                 let t: f64 = raw.iter().sum();
                 let mut sums = [0f32; 8];
-                for (k, v) in raw.iter().enumerate() {
-                    sums[k] = (v / t) as f32;
+                if i == 0 {
+                    // Numerics review F2: near r = 0.44 isoline where b.wb ~ 5e-14 > 0 (tests 1e-30 height-blend floor, no pinhole drop).
+                    sums[0] = 0.25;
+                    sums[1] = 0.11000001;
+                } else {
+                    for (k, v) in raw.iter().enumerate() {
+                        sums[k] = (v / t) as f32;
+                    }
                 }
                 let acc = [
                     0.05 + 0.6 * rng.next() as f32,
@@ -323,42 +348,78 @@ fn the_composite_is_the_cpus_from_the_twins_samples_within_the_derived_bound() {
         for (i, ((c, g), gc)) in cs.iter().zip(&got).zip(&gpu_cases).enumerate() {
             let b = set_blend(&gc.sums.map(f64::from));
             let w0 = b.flat;
-            let (mut ratio, mut rr, mut nb, mut diffuse) = (w0, w0, c.nrm.map(|x| x * w0), w0);
+            let (wa0, wb0) = (b.weight[b.first], b.weight[b.second]);
+            let sa = (wa0 > 0.0).then(|| m2_twin::m2_detail(&sets[b.first], c.p, c.nrm, c.foot, RADIUS));
+            let sb = (wb0 > 0.0).then(|| m2_twin::m2_detail(&sets[b.second], c.p, c.nrm, c.foot, RADIUS));
+            // REND-091 (E2): height blend weights on the twin's heights, plus exact monotonic weight-error bound for |dh| <= ALBEDO_BOUND
+            let hb = |delta: f64| -> (f64, f64) {
+                let (d, em) = (0.05, delta.max(0.0));
+                let ba = wa0 * (delta - em + d).max(0.0);
+                let bb = wb0 * (-em + d).max(0.0);
+                let t = (wa0 + wb0) / (ba + bb).max(1e-30);
+                (ba * t, bb * t)
+            };
+            let (wa, wb, dw) = match (sa, sb) {
+                (Some(a), Some(b_s)) => {
+                    let delta = (wa0 + 0.5 * (a.3 - f64::from(consts[b.first].mean_height)))
+                        - (wb0 + 0.5 * (b_s.3 - f64::from(consts[b.second].mean_height)));
+                    let (wa, wb) = hb(delta);
+                    let d_delta = 0.5 * (2.0 * ALBEDO_BOUND);
+                    let (wa_lo, _) = hb(delta - d_delta);
+                    let (wa_hi, _) = hb(delta + d_delta);
+                    (wa, wb, (wa_hi - wa).abs().max((wa - wa_lo).abs()))
+                }
+                _ => (wa0, wb0, 0.0),
+            };
+            let (mut ratio, mut rr, mut nb, mut diffuse, mut gnorm) = (w0, w0, c.nrm.map(|x| x * w0), w0, w0);
             let (mut ba, mut br, mut bn) = (0.0, 0.0, 0.0);
-            for (layer, w) in [(b.first, b.weight[b.first]), (b.second, b.weight[b.second])] {
-                if w <= 0.0 {
-                    continue;
+            let mut terms = [(0.0, 0.0, [0.0; 3], 0.0, 0.0); 2];
+            for (idx, (layer, w, samp)) in [(b.first, wa, sa), (b.second, wb, sb)].into_iter().enumerate() {
+                if let Some((alb, n, rough, _)) = samp {
+                    let m = f64::from(consts[layer].mean_luminance);
+                    let mr = f64::from(consts[layer].mean_roughness).max(0.02);
+                    let fg = f64::from(consts[layer].far_g);
+                    let l_r = (lw[0] * alb[0] + lw[1] * alb[1] + lw[2] * alb[2]) / m;
+                    let r_r = rough / mr;
+                    let nl = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                    terms[idx] = (l_r, r_r, n, nl, fg);
+                    if w > 0.0 {
+                        ratio += w * l_r;
+                        rr += w * r_r;
+                        for j in 0..3 {
+                            nb[j] += w * n[j];
+                        }
+                        diffuse += w * nl;
+                        gnorm += w * fg;
+                        ba += w * ALBEDO_BOUND / m;
+                        br += w * ALBEDO_BOUND / mr;
+                        bn += w * NORMAL_BOUND * 3f64.sqrt();
+                    }
                 }
-                let set = &sets[layer];
-                let (alb, n, rough) = m2_twin::m2_detail(set, c.p, c.nrm, c.foot, RADIUS);
-                let m = f64::from(consts[layer].mean_luminance);
-                let mr = f64::from(consts[layer].mean_roughness).max(0.02);
-                ratio += w * (lw[0] * alb[0] + lw[1] * alb[1] + lw[2] * alb[2]) / m;
-                rr += w * rough / mr;
-                for j in 0..3 {
-                    nb[j] += w * n[j];
-                }
-                diffuse += w * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-                // the derived bound's parts: E5-O5's per-sample bounds, weighted
-                ba += w * ALBEDO_BOUND / m;
-                br += w * ALBEDO_BOUND / mr;
-                bn += w * NORMAL_BOUND * 3f64.sqrt();
+            }
+            if dw > 0.0 {
+                ba += dw * (terms[0].0 - terms[1].0).abs();
+                br += dw * (terms[0].1 - terms[1].1).abs();
+                let dn = [0, 1, 2].map(|j| terms[0].2[j] - terms[1].2[j]);
+                bn += dw * (dn[0] * dn[0] + dn[1] * dn[1] + dn[2] * dn[2]).sqrt();
             }
             let acc = gc.acc.map(f64::from);
             let len = (nb[0] * nb[0] + nb[1] * nb[1] + nb[2] * nb[2]).sqrt();
             let want_alb = [acc[0] * ratio, acc[1] * ratio, acc[2] * ratio];
             let want_rough = (acc[3] * rr).clamp(0.02, 1.0);
             let want_n = nb.map(|x| x / len);
+            let want_d = diffuse / gnorm.max(1e-3);
             let bound_alb = acc[0].max(acc[1]).max(acc[2]) * ba + 1e-5;
             let bound_rough = acc[3] * br + 1e-5;
             let bound_n = 2.0 * bn / len + 1e-5;
-            // a blend shorter than about 0.07: the normal's bound exceeds 1 and tests nothing (TEST-232); counted
             loose += usize::from(bound_n >= 1.0);
-            let bound_d = bn + 1e-5;
+            let d_diff = bn + dw * (terms[0].3 - terms[1].3).abs();
+            let d_gnorm = dw * (terms[0].4 - terms[1].4).abs();
+            let bound_d = (d_diff + want_d * d_gnorm) / gnorm.max(1e-3) + 1e-5;
             let ea = (0..3).map(|j| (f64::from(g.albedo[j]) - want_alb[j]).abs()).fold(0.0, f64::max);
             let er = (f64::from(g.rough) - want_rough).abs();
             let en = (0..3).map(|j| (f64::from(g.normal[j]) - want_n[j]).abs()).fold(0.0, f64::max);
-            let ed = (f64::from(g.diffuse) - diffuse).abs();
+            let ed = (f64::from(g.diffuse) - want_d).abs();
             for (k, (e, bd)) in [(ea, bound_alb), (er, bound_rough), (en, bound_n), (ed, bound_d)].iter().enumerate() {
                 worst[k] = worst[k].max(e / bd);
             }

@@ -2,11 +2,15 @@
 //! radius, and per node the surface-type rule of the region at its origin (chosen on the CPU, the lead 2026-12-09) and the water level the water plan
 //! gives it. The renderer uploads what the part says (CON-03).
 
+use planet_core::cube::TangentWarp;
 use planet_core::TileId;
 use planet_frame::look::file::SurfaceMaterialLook;
 use planet_frame::look::shading::ShadeView;
+use planet_frame::one_material::{apply_one_material_flags, AtlasCellRanges, TileDriverRanges};
 use planet_frame::surface_material::build_part;
 use planet_frame::TerrainPlan;
+use planet_generators::compact::compact_tile_field;
+use planet_generators::height::HeightField;
 use planet_world_def::{BodyId, WorldDefinition};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,19 +21,42 @@ pub fn wanted(look: &SurfaceMaterialLook, view: ShadeView) -> bool {
 }
 
 /// Per tile the surface type of the region that holds its origin direction, kept while the definition is the same one (an edit of a region gives a new
-/// definition, and the cache starts over).
+/// definition, and the cache starts over). Also caches tile driver ranges and fine-channel atlas cell ranges for the per-tile one-material flag (REND-094).
 #[derive(Default)]
 pub struct MaterialRules {
     def: Option<Arc<WorldDefinition>>,
     by_tile: HashMap<TileId, Option<usize>>,
+    tile_ranges: HashMap<(TileId, u32), TileDriverRanges>,
+    atlas_ranges: HashMap<TileId, AtlasCellRanges>,
+    last_types: Vec<Option<usize>>,
     /// Water nodes of the last part past the uniform's distinct levels (drawn with no liquid, never with another node's level).
     pub dropped: usize,
+    /// Nodes flagged one-material on the last `attach_with_*` call (REND-094).
+    pub one_material_flagged: usize,
 }
 
 /// The cache's tile count at which it starts over (a long flight visits more tiles than any frame draws).
 const MAX_TILES: usize = 65_536;
 
 impl MaterialRules {
+    fn record_atlas_ranges(&mut self, plan: &TerrainPlan) {
+        if self.atlas_ranges.len() > MAX_TILES {
+            self.atlas_ranges.clear();
+        }
+        let Some(atlas) = plan.channel_atlas.as_ref() else {
+            return;
+        };
+        for an in &atlas.nodes {
+            if let (Some(texels), Some(node)) = (an.texels.as_ref(), plan.nodes.get(an.node as usize)) {
+                if let Some(r) = AtlasCellRanges::from_atlas_texels(texels) {
+                    self.atlas_ranges.insert(node.tile, r);
+                } else {
+                    self.atlas_ranges.remove(&node.tile);
+                }
+            }
+        }
+    }
+
     /// Sets `plan.surface_material` for a lit plan whose look or view wants it (else `None`, so the frame is what it was before the function existed).
     /// A table beyond the GPU's room or a body beyond the break-up's range is an error naming it.
     pub fn attach(
@@ -39,6 +66,8 @@ impl MaterialRules {
         look: &SurfaceMaterialLook,
         plan: &mut TerrainPlan,
     ) -> Result<(), String> {
+        self.one_material_flagged = 0;
+        self.last_types.clear();
         let Some(view) = plan.lit.as_ref().map(|l| l.view) else {
             plan.surface_material = None;
             return Ok(());
@@ -50,6 +79,8 @@ impl MaterialRules {
         if !self.def.as_ref().is_some_and(|d| Arc::ptr_eq(d, def)) || self.by_tile.len() > MAX_TILES {
             self.def = Some(Arc::clone(def));
             self.by_tile.clear();
+            self.tile_ranges.clear();
+            self.atlas_ranges.clear();
         }
         let table = def.surface_material(body);
         let radius_m = def.body_radius(body).map_err(|e| e.to_string())?;
@@ -79,7 +110,69 @@ impl MaterialRules {
         part.pbr =
             look.pbr_for(&table).iter().map(|m| (m.set.as_ref().map(|s| s.as_str().to_string()), m.f0 as f32, m.metallic as f32)).collect();
         self.dropped = dropped;
+        self.last_types = types;
         plan.surface_material = Some(part);
+        Ok(())
+    }
+
+    /// [`attach`](MaterialRules::attach) plus REND-094's per-tile one-material flag using a caller-supplied tile-range lookup (e.g., from
+    /// `TerrainRenderer::tile_driver_ranges` in the live viewer so zero tiles are rebuilt on the frame thread).
+    pub fn attach_with_ranges(
+        &mut self,
+        def: &Arc<WorldDefinition>,
+        body: BodyId,
+        look: &SurfaceMaterialLook,
+        plan: &mut TerrainPlan,
+        lookup: impl FnMut(TileId) -> Option<TileDriverRanges>,
+    ) -> Result<(), String> {
+        self.attach(def, body, look, plan)?;
+        if plan.surface_material.is_none() || !look.on {
+            return Ok(());
+        }
+        self.record_atlas_ranges(plan);
+        let table = def.surface_material(body);
+        let atlas_ranges = &self.atlas_ranges;
+        let (flagged, _) = apply_one_material_flags(&table, plan, &self.last_types, lookup, |tile| atlas_ranges.get(&tile).copied());
+        self.one_material_flagged = flagged;
+        Ok(())
+    }
+
+    /// [`attach`](MaterialRules::attach) plus REND-094's per-tile one-material flag, computing and caching tile ranges on demand from `field`
+    /// (for offscreen stills, perf scenes, and benches where tiles upload after planning).
+    pub fn attach_with_field(
+        &mut self,
+        def: &Arc<WorldDefinition>,
+        body: BodyId,
+        look: &SurfaceMaterialLook,
+        field: &dyn HeightField,
+        radius_m: f64,
+        plan: &mut TerrainPlan,
+    ) -> Result<(), String> {
+        self.attach(def, body, look, plan)?;
+        if plan.surface_material.is_none() || !look.on {
+            return Ok(());
+        }
+        self.record_atlas_ranges(plan);
+        let cells = plan.cells;
+        if self.tile_ranges.len() > MAX_TILES {
+            self.tile_ranges.clear();
+        }
+        let table = def.surface_material(body);
+        let tile_ranges = &mut self.tile_ranges;
+        let atlas_ranges = &self.atlas_ranges;
+        let (flagged, _) = apply_one_material_flags(
+            &table,
+            plan,
+            &self.last_types,
+            |tile| {
+                Some(*tile_ranges.entry((tile, cells)).or_insert_with(|| {
+                    let ct = compact_tile_field(field, &TangentWarp, tile, cells, radius_m);
+                    TileDriverRanges::from_compact_tile(&ct)
+                }))
+            },
+            |tile| atlas_ranges.get(&tile).copied(),
+        );
+        self.one_material_flagged = flagged;
         Ok(())
     }
 }

@@ -17,6 +17,10 @@ pub struct PackSet {
     pub mean_luminance: f64,
     /// The mean of g = L over mip 0.
     pub mean_g: f64,
+    /// BUILD-092 v2: the mean displacement height in `[0, 1]` (REND-091 height blend).
+    pub mean_height: f64,
+    /// BUILD-092 v2: the 1 x 1 last mip's normal length `L` in `[0.01, 1.0]` (REND-091 far normaliser and `e5_far`).
+    pub far_g: f64,
 }
 
 /// A loaded pack: its sets and the three block files' blocks (after their 32-byte headers).
@@ -39,8 +43,9 @@ impl GroundPack {
         let top =
             |k: &str| doc.top.iter().find(|(a, _)| a == k).map(|(_, v)| v.clone()).ok_or(format!("ground pack: pack.toml has no `{k}`"));
         let num = |s: String, k: &str| s.parse::<f64>().map_err(|_| format!("ground pack: pack.toml's `{k}` is not a number"));
-        if top("version")? != "1" {
-            return Err("ground pack: pack.toml's version is not 1".into());
+        let ver = top("version")?;
+        if ver != "2" {
+            return Err(format!("ground pack: pack.toml's version is {ver}, expected 2 (repack with `cargo xtask pack-assets`)"));
         }
         let size = num(top("size")?, "size")? as u32;
         let levels = num(top("levels")?, "levels")? as u32;
@@ -61,6 +66,14 @@ impl GroundPack {
                 "false" => false,
                 other => return Err(format!("ground pack: a set's bedded is {other:?}, not true or false")),
             };
+            let mean_height = num(get("mean_height")?, "mean_height")?;
+            if !(0.0..=1.0).contains(&mean_height) {
+                return Err(format!("ground pack: a set's mean_height {mean_height} is not in [0, 1]"));
+            }
+            let far_g = num(get("far_g")?, "far_g")?;
+            if !(0.01..=1.0).contains(&far_g) {
+                return Err(format!("ground pack: a set's far_g {far_g} is not in [0.01, 1.0]"));
+            }
             sets.push(PackSet {
                 name: get("name")?,
                 period_m,
@@ -69,6 +82,8 @@ impl GroundPack {
                 mean_roughness: num(get("mean_roughness")?, "mean_roughness")?,
                 mean_luminance: num(get("mean_luminance")?, "mean_luminance")?,
                 mean_g: num(get("mean_g")?, "mean_g")?,
+                mean_height,
+                far_g,
             });
         }
         if sets.is_empty() {
@@ -568,7 +583,12 @@ mod tests {
         let pu: Vec<(i32, bool)> = pack.sets().iter().map(|s| (s.period_u, s.bedded)).collect();
         assert_eq!(pu, [(90, true), (60, false), (90, false), (45, false), (60, false)]);
         for s in pack.sets() {
-            assert!(s.period_m > 0.0 && [s.mean_roughness, s.mean_luminance, s.mean_g].iter().all(|v| (0.0..=1.0).contains(v)), "{s:?}");
+            assert!(
+                s.period_m > 0.0
+                    && [s.mean_roughness, s.mean_luminance, s.mean_g, s.mean_height].iter().all(|v| (0.0..=1.0).contains(v))
+                    && (0.01..=1.0).contains(&s.far_g),
+                "{s:?}"
+            );
         }
         assert_eq!(pack.level_blocks(1, 4, 7).len(), 16);
         let tmp = std::env::temp_dir().join(format!("planet-groundpack-{}", std::process::id()));
@@ -596,6 +616,17 @@ mod tests {
             let err = GroundPack::load(&tmp).err().expect("refused");
             assert!(err.contains("not a power of two of at least 4 with 1 to log2(size) + 1 levels"), "{to}: {err}");
         }
+        // BUILD-092 v2: version 1 is refused naming pack-assets; out-of-range mean_height and far_g are refused
+        std::fs::write(tmp.join("pack.toml"), toml.replacen("version = 2", "version = 1", 1)).unwrap();
+        let err = GroundPack::load(&tmp).err().expect("version 1 refused");
+        assert!(err.contains("pack-assets"), "{err}");
+        let bad_h =
+            toml.lines().map(|l| if l.starts_with("mean_height =") { "mean_height = 1.5" } else { l }).collect::<Vec<_>>().join("\n");
+        std::fs::write(tmp.join("pack.toml"), bad_h).unwrap();
+        assert!(GroundPack::load(&tmp).err().expect("bad mean_height refused").contains("mean_height"));
+        let bad_fg = toml.lines().map(|l| if l.starts_with("far_g =") { "far_g = 0.0" } else { l }).collect::<Vec<_>>().join("\n");
+        std::fs::write(tmp.join("pack.toml"), bad_fg).unwrap();
+        assert!(GroundPack::load(&tmp).err().expect("bad far_g refused").contains("far_g"));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

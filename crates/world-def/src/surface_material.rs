@@ -81,11 +81,35 @@ const NI: f64 = f64::NEG_INFINITY;
 const PI: f64 = f64::INFINITY;
 
 impl SurfaceMaterialTable {
-    /// The Earth preset (WDEF-021's tables, schema version 4): the table of a body that has none in its definition. Version 3's preset with today's climate
-    /// ramps (ADR 0039's albedo, REND-026): grass rises over 250 to 900 mm a year and falls over 1,000 to 2,200 mm, sand falls over 900 to 250 mm, forest (id 10)
-    /// rises over 1,000 to 2,200 mm with grass's other responses, and snow lies as the climate albedo's does: from -1 C, full at -8 C, sticking by the slope
-    /// (`slope_cos` 0.55 to 0.80; the owner, 2026-12-12).
+    /// The Earth preset (WDEF-021's tables, schema version 5): the table of a body that has none in its definition. Version 4's preset with:
+    /// - shallow-water overlap across 0.0 to 1.0 m liquid depth (`shore` height `[-2.0, -1.5, 1.5, 3.0]` k=1 and `liquid_depth_m [-inf, -inf, 0, 1]`,
+    ///   `seabed` `liquid_depth_m [0, 1, inf, inf]`), closing the brown soil fallback dead zone between 0.25 and 1.0 m;
+    /// - `sand` precipitation break-up `k = 150` matching `grass`'s `k = 150`;
+    /// - the `forest` surface-type rule scaling `forest` (id 10) instead of `grass` (id 4).
     pub fn earth() -> SurfaceMaterialTable {
+        let mut t = Self::earth_v4();
+        for s in &mut t.substrates {
+            match s.material {
+                5 => s.responses[1] = r("precipitation_mm", [NI, NI, 250.0, 900.0], 150.0),
+                6 => {
+                    s.responses[0] = r("height_m", [-2.0, -1.5, 1.5, 3.0], 1.0);
+                    s.responses[2] = r("liquid_depth_m", [NI, NI, 0.0, 1.0], 0.0);
+                }
+                7 => s.responses[0] = r("liquid_depth_m", [0.0, 1.0, PI, PI], 0.0),
+                _ => {}
+            }
+        }
+        let forest_ty = SURFACE_TYPES.iter().position(|s| s.name == "forest").expect("a surface type of WDEF-012");
+        if let Some(rule) = t.rules.get_mut(&forest_ty) {
+            rule.scale.clear();
+            rule.scale.insert(10, 2.0);
+        }
+        t
+    }
+
+    /// The Earth preset of schema version 4 (WDEF-021): what a body without a table meant in a file of version 4. The step from version 4 writes it
+    /// into every such body (WDEF-002), so a version-4 world keeps its look.
+    pub fn earth_v4() -> SurfaceMaterialTable {
         let mut t = Self::earth_v3();
         t.materials.push((10, "forest".to_string()));
         for s in &mut t.substrates {

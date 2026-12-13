@@ -1,4 +1,4 @@
-version = 1
+version = 2
 size = 128
 levels = 8
 
@@ -10,6 +10,8 @@ bedded = true
 mean_roughness = 0.692950
 mean_luminance = 0.078593
 mean_g = 0.718591
+mean_height = 0.671806
+far_g = 0.654517
 source_sha256 = "d3e0dc55fc46b093631f4d0009c934003c601e69df9aa4ba41a43db3807056ee"
 
 [[set]]
@@ -20,6 +22,8 @@ bedded = false
 mean_roughness = 0.555018
 mean_luminance = 0.342005
 mean_g = 0.798898
+mean_height = 0.446836
+far_g = 0.756227
 source_sha256 = "78849426f9e5b4da0c93ea21c464c8af5996d2be2fe562df945f35f0241dd264"
 
 [[set]]
@@ -30,6 +34,8 @@ bedded = false
 mean_roughness = 0.509895
 mean_luminance = 0.579558
 mean_g = 0.929873
+mean_height = 0.648984
+far_g = 0.927230
 source_sha256 = "f993019a7e2a59bfdf3ddeb9b4e692bc2a734a5fb71f17581234f24065dbdac5"
 
 [[set]]
@@ -40,6 +46,8 @@ bedded = false
 mean_roughness = 0.263088
 mean_luminance = 0.144717
 mean_g = 0.630568
+mean_height = 0.342062
+far_g = 0.625446
 source_sha256 = "9bdb8a28536f437e910824096dd8a3d8276d5186a27ad067dea4e2e762a6981b"
 
 [[set]]
@@ -50,6 +58,8 @@ bedded = false
 mean_roughness = 0.462793
 mean_luminance = 0.297199
 mean_g = 0.830804
+mean_height = 0.525710
+far_g = 0.828120
 source_sha256 = "cbd75f0660870b3299a68c4fe7fd54efb3951cf992d4295961209619eb284c47"
 
 [[file]]

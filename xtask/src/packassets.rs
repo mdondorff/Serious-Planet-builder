@@ -32,6 +32,10 @@ pub struct SetLevels {
     pub mean_luminance: f64,
     /// The mean of g = L over mip 0 (numerics review F3: the sets' normal maps are not unit length, so a set's mean g darkens it as a whole).
     pub mean_g: f64,
+    /// BUILD-092 v2: the mean of the displacement height map in `[0, 1]` (replaces load-time BC7 alpha decode for REND-091's height blend).
+    pub mean_height: f64,
+    /// BUILD-092 v2: the 1 x 1 last mip's normal length `L` in `(0, 1]` (replaces per-pixel last-mip fetches for REND-091's far tone normaliser and `e5_far`).
+    pub far_g: f64,
 }
 
 pub fn run(root: &Path, args: &[String]) -> Res {
@@ -129,19 +133,19 @@ pub fn pack(library: &Path, sets: &[String], size: usize, periods: &[SetCfg], ou
     for src in &srcs {
         let cfg = periods.iter().find(|c| c.name == src.name).ok_or(format!("pack-assets: {}: no period in {PERIODS}", src.name))?;
         let lv = process(src, size)?;
-        meta.push((cfg.clone(), lv.mean_roughness, lv.mean_luminance, lv.mean_g, src.archive_sha256.clone()));
+        meta.push((cfg.clone(), lv.mean_roughness, lv.mean_luminance, lv.mean_g, lv.mean_height, lv.far_g, src.archive_sha256.clone()));
         levels.push(lv);
     }
     let files = encode(&levels, size);
     let tmp = out.with_extension("partial");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| format!("pack-assets: {}: {e}", tmp.display()))?;
-    let mut toml = format!("version = 1\nsize = {size}\nlevels = {}\n", levels[0].normal.len());
-    for (cfg, rough, lum, mean_g, sha) in &meta {
+    let mut toml = format!("version = 2\nsize = {size}\nlevels = {}\n", levels[0].normal.len());
+    for (cfg, rough, lum, mean_g, mean_height, far_g, sha) in &meta {
         let (name, period_u, bedded) = (&cfg.name, cfg.period_u, cfg.bedded);
         let period = f64::from(period_u) / 32.0;
         toml.push_str(&format!(
-            "\n[[set]]\nname = \"{name}\"\nperiod_m = {period}\nperiod_u = {period_u}\nbedded = {bedded}\nmean_roughness = {rough:.6}\nmean_luminance = {lum:.6}\nmean_g = {mean_g:.6}\nsource_sha256 = \"{sha}\"\n"
+            "\n[[set]]\nname = \"{name}\"\nperiod_m = {period}\nperiod_u = {period_u}\nbedded = {bedded}\nmean_roughness = {rough:.6}\nmean_luminance = {lum:.6}\nmean_g = {mean_g:.6}\nmean_height = {mean_height:.6}\nfar_g = {far_g:.6}\nsource_sha256 = \"{sha}\"\n"
         ));
     }
     for ((fname, _), bytes) in FILES.iter().zip(&files) {
@@ -373,10 +377,20 @@ pub fn process(src: &SetSrc, size: usize) -> Res<SetLevels> {
     // roughness, AO and height in one level: r, ao, height
     let rah: Vec<[f32; 4]> = reduce(src.rough.iter().zip(&src.ao).zip(&src.disp).map(|((r, a), d)| [r[0], a[0], d[0], 0.0]).collect());
     let mean_roughness = rah.iter().map(|p| f64::from(p[0])).sum::<f64>() / rah.len() as f64;
+    let mean_height = rah.iter().map(|p| f64::from(p[2])).sum::<f64>() / rah.len() as f64;
     // g = L, the normal's own length (owner, 2026-12-11: AO out of g; g = AO_mip x L made REND-087's rock +2.76 % and scree +5.33 % at 1 km;
     // AO stays in the source library for a later re-pack: a linear BC7 with AO doubled the roughness and L errors)
     let mean_g = nrm.iter().map(|v| f64::from((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().min(1.0))).sum::<f64>() / nrm.len() as f64;
-    let mut out = SetLevels { albedo_height: vec![], normal: vec![], rough_ao: vec![], mean_roughness, mean_luminance, mean_g };
+    let mut out = SetLevels {
+        albedo_height: vec![],
+        normal: vec![],
+        rough_ao: vec![],
+        mean_roughness,
+        mean_luminance,
+        mean_g,
+        mean_height,
+        far_g: 0.0,
+    };
     let (mut a, mut nv, mut r, mut n) = (alb, nrm, rah, size);
     loop {
         out.albedo_height.push(
@@ -394,6 +408,8 @@ pub fn process(src: &SetSrc, size: usize) -> Res<SetLevels> {
         out.normal.push(nl);
         out.rough_ao.push(rl);
         if n == 1 {
+            let v = nv[0];
+            out.far_g = f64::from((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().min(1.0));
             break;
         }
         a = box_down(n, &a);
@@ -648,6 +664,10 @@ mod tests {
         let g0 = lv.rough_ao[0].iter().map(|p| f64::from(p[1])).sum::<f64>() / lv.rough_ao[0].len() as f64;
         assert!(f64::from(lv.rough_ao[4][0][1]) < g0, "g {} against {g0}", lv.rough_ao[4][0][1]);
         assert!((lv.mean_roughness - 0.62).abs() < 0.05, "{}", lv.mean_roughness);
+        // BUILD-092 v2: mean_height and far_g match the mip-0 displacement mean and the 1x1 last mip's g
+        assert!((0.0..=1.0).contains(&lv.mean_height), "mean_height {}", lv.mean_height);
+        assert!((lv.far_g - f64::from(lv.rough_ao[4][0][1]) / 255.0).abs() <= 1.0 / 255.0, "far_g {} vs last mip", lv.far_g);
+        assert!(lv.far_g < lv.mean_g, "far_g {} < mean_g {}", lv.far_g, lv.mean_g);
         let _ = std::fs::remove_dir_all(&lib);
     }
 
@@ -702,6 +722,8 @@ mod tests {
         pack(lib, &sets, size, periods, out).unwrap();
         let files: Vec<Vec<u8>> = FILES.iter().map(|(f, _)| std::fs::read(out.join(f)).unwrap()).collect();
         let toml = std::fs::read_to_string(out.join("pack.toml")).unwrap();
+        assert!(toml.starts_with("version = 2\n"), "BUILD-092 v2 manifest: {toml}");
+        assert!(toml.contains("mean_height = ") && toml.contains("far_g = "), "v2 fields in pack.toml: {toml}");
         for ((f, _), bytes) in FILES.iter().zip(&files) {
             assert!(toml.contains(&format!("name = \"{f}\"\nsha256 = \"{}\"", sha256_hex(bytes))), "the sha256 of {f} in pack.toml");
         }

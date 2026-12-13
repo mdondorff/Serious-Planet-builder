@@ -871,8 +871,9 @@ fn fs_lit_atmo_view(in: VsOut) -> LitOut {
     let parts = atm_shade_lit_parts(g.mode.x, g.albedo, gd.normal, up, climate.x, climate.y, in.height - g.extra.x, ramp, in.height, sun, g.range.z);
     let dm = ml.mul;
     // The ambient goes to the scene target, the direct term to `sun-direct`, where the shadow applies to it (REND-051).
+    // REND-091 (S-GroundTex-6 E3): direct sunlight keeps the normalised diffuse ratio `ml.diffuse`; ambient light and albedo view take no factor.
     var amb = parts.amb * dm;
-    var dir = parts.dir * dm;
+    var dir = parts.dir * (dm * ml.diffuse);
     let gloss = ground_gloss(in.node_index, in.local, gd, sun);
     if (gloss > 0.0) {
         dir = dir + atm_sun_direct(up, in.height, sun) * (gloss * g.range.z);

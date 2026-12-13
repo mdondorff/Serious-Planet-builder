@@ -107,9 +107,16 @@ fn the_layer_sums_refuse_a_missing_layer_and_more_than_eight_layers() {
 // spec: TEST-232
 #[test]
 fn the_uniform_takes_the_slots_layers_and_the_sets_constants_and_refuses_what_it_cannot_hold() {
-    use planet_frame::surface_material::{put_sets, SetConstants, MATERIAL_TABLE_BYTES, SET_AUX_VEC4, SLOT_AUX_VEC4};
+    use planet_frame::surface_material::{put_sets, SetConstants, MATERIAL_TABLE_BYTES, SET_AUX2_VEC4, SET_AUX_VEC4, SLOT_AUX_VEC4};
     let mut t = vec![0u8; MATERIAL_TABLE_BYTES];
-    let c = |l: f32, r: f32, p: i32| SetConstants { mean_luminance: l, mean_roughness: r, period_u: p, bedded: p == 90 };
+    let c = |l: f32, r: f32, p: i32| SetConstants {
+        mean_luminance: l,
+        mean_roughness: r,
+        period_u: p,
+        bedded: p == 90,
+        mean_height: 0.5,
+        far_g: 0.75,
+    };
     let sets = [c(0.2, 0.7, 90), c(0.3, 0.55, 60)];
     put_sets(&mut t, &[(0.04, 0.0, Some(1)), (0.04, 0.0, Some(0)), (0.04, 0.0, None)], &sets).unwrap();
     let f = |vec4: usize, lane: usize| {
@@ -119,7 +126,8 @@ fn the_uniform_takes_the_slots_layers_and_the_sets_constants_and_refuses_what_it
     assert_eq!([f(SLOT_AUX_VEC4, 0), f(SLOT_AUX_VEC4, 2), f(SLOT_AUX_VEC4 + 1, 2), f(SLOT_AUX_VEC4 + 2, 2)], [0.04, 1.0, 0.0, 255.0]);
     assert_eq!([f(SET_AUX_VEC4 + 1, 0), f(SET_AUX_VEC4 + 1, 1), f(SET_AUX_VEC4 + 1, 2), f(SET_AUX_VEC4 + 1, 3)], [0.3, 0.55, 60.0, 0.0]);
     assert_eq!(f(SET_AUX_VEC4, 3), 1.0, "the bedded flag");
-    assert_eq!(SET_AUX_VEC4 + 8, MATERIAL_TABLE_BYTES / 16, "the per-set region ends the uniform");
+    assert_eq!([f(SET_AUX2_VEC4, 0), f(SET_AUX2_VEC4, 1)], [0.5, 0.75], "set_aux2 carries mean_height and far_g");
+    assert_eq!(SET_AUX2_VEC4 + 8, MATERIAL_TABLE_BYTES / 16, "set_aux2 ends the uniform");
     let e = put_sets(&mut t, &[(0.04, 0.0, Some(2))], &sets).unwrap_err();
     assert!(e.contains("slot 0") && e.contains("layer 2"), "{e}");
     let e = put_sets(&mut t, &[], &[c(0.2, 0.5, 50)]).unwrap_err();
@@ -128,6 +136,12 @@ fn the_uniform_takes_the_slots_layers_and_the_sets_constants_and_refuses_what_it
     assert!(e.contains("mean roughness") && e.contains("0.01"), "{e}");
     let e = put_sets(&mut t, &[], &[c(0.005, 0.5, 60)]).unwrap_err();
     assert!(e.contains("set 0") && e.contains("0.005"), "{e}");
+    let mut bad_h = c(0.2, 0.5, 60);
+    bad_h.mean_height = 1.2;
+    assert!(put_sets(&mut t, &[], &[bad_h]).unwrap_err().contains("mean height"));
+    let mut bad_fg = c(0.2, 0.5, 60);
+    bad_fg.far_g = 0.005;
+    assert!(put_sets(&mut t, &[], &[bad_fg]).unwrap_err().contains("far_g"));
     let e = put_sets(&mut t, &[], &[c(0.2, 0.5, 60); 9]).unwrap_err();
     assert!(e.contains("9 layers"), "{e}");
 }

@@ -17,6 +17,7 @@ pub mod look;
 pub mod managed;
 pub mod material_sets;
 pub mod mouselook;
+pub mod one_material;
 pub mod overlay;
 pub mod pathlog;
 pub mod pick;
