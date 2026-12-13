@@ -1,5 +1,5 @@
 # S-GroundTex-6 report
-Sprint: S-GroundTex-6 (2026-12-12 to 2026-12-13)   Signed off: pending (owner)
+Sprint: S-GroundTex-6 (2026-12-12 to 2026-12-13)   Signed off: owner, 2026-12-13
 ## Exits
 | # | Item | Mode | Final state | Gate result | Record |
 |---|---|---|---|---|---|
