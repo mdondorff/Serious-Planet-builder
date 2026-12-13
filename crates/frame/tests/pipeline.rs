@@ -783,3 +783,51 @@ fn the_tiles_held_back_from_refinement_print_one_line_in_five_seconds_and_none_w
     assert!(again.starts_with("30 tiles"), "{again}");
     assert_eq!(r.observe(0, 100_000), None);
 }
+
+// spec: STRM-016
+#[test]
+fn stationary_camera_marks_plan_matches_request_and_cover_clears_base_seq() {
+    let spawner = Arc::new(ManualSpawner::default());
+    let mut pipe = PlanPipeline::new(worker(spawner.clone(), 1));
+    let resident = roots();
+    let req = request(camera_at(2000.0, 0.0));
+    // Frame 1: no plan yet -> cover, base_seq is None and plan_matches_request is false.
+    let f1 = pipe.begin_frame(&req, &resident).unwrap();
+    assert_eq!(f1.draw.kind, DrawKind::Cover);
+    assert!(f1.base_seq.is_none() && !f1.plan_matches_request);
+    assert_eq!(spawner.run(1), 1);
+    // Frame 2: plan for `req` lands while tiles are still streaming -> Stale (P1), but plan_matches_request is true (zero P2 lag).
+    let f2 = pipe.begin_frame(&req, &resident).unwrap();
+    assert_eq!(f2.draw.kind, DrawKind::Stale);
+    assert!(f2.draw.substituted > 0);
+    assert_eq!(f2.base_seq, Some(f1.frame));
+    assert!(f2.plan_matches_request, "plan was made for this exact camera");
+    // Stationary frames keep plan_matches_request == true without requesting new plans.
+    let f3 = pipe.begin_frame(&req, &resident).unwrap();
+    assert!(!f3.requested && f3.draw.kind == DrawKind::Stale && f3.plan_matches_request);
+    // Slight camera rotation within STALE_ROTATION_RAD: plan is for an older camera, so plan_matches_request is false.
+    let mut turned = req.clone();
+    turned.camera.forward = (turned.camera.forward + turned.camera.up * 0.002).normalized();
+    let f4 = pipe.begin_frame(&turned, &resident).unwrap();
+    assert!(!f4.plan_matches_request);
+    if f4.draw.kind == DrawKind::Cover {
+        assert!(f4.base_seq.is_none(), "cover must report base_seq None even when plan_usable was true");
+    } else {
+        assert_eq!(f4.base_seq, Some(f1.frame));
+    }
+}
+
+// spec: CON-14
+#[test]
+fn parallel_selection_and_plan_match_single_threaded_bit_for_bit() {
+    use planet_frame::{plan_terrain_par, SelectionCache};
+    let req = request(camera_at(150.0, 0.0));
+    let field = planet_generators::height::Reference(req.seed);
+    let mut cache1 = SelectionCache::new();
+    let mut cache4 = SelectionCache::new();
+    let p1 = plan_terrain_par(&req, &field, &mut cache1, &1usize).unwrap();
+    let p4 = plan_terrain_par(&req, &field, &mut cache4, &4usize).unwrap();
+    assert_eq!(p1.plan_hash(), p4.plan_hash(), "parallel selection/plan must match single-threaded bit-for-bit");
+    assert_eq!(p1.nodes.len(), p4.nodes.len());
+    assert!(p1.nodes.len() > 20, "non-trivial selection exercised ({} nodes)", p1.nodes.len());
+}

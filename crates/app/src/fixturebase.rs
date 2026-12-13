@@ -124,6 +124,31 @@ impl LatticeSource for FixtureLattice {
             precipitation_mm: blend(&|g| f64::from(g.precipitation_mm)) as f32,
         })
     }
+
+    fn elevation_at(&self, face: Face, i: u32, j: u32) -> Result<f32, ReadError> {
+        if i > self.res || j > self.res {
+            return Err(ReadError::Source(format!("node ({}, {i}, {j}) is outside the {} cells of the lattice", face.0, self.res)));
+        }
+        if let Some(z) = self.exact(face, i, j) {
+            return Ok(z);
+        }
+        let ratio = self.res / self.coarse.res();
+        let (ci, cj) = (i / ratio, j / ratio);
+        let (fi, fj) = (f64::from(i % ratio) / f64::from(ratio), f64::from(j % ratio) / f64::from(ratio));
+        let e0 = self.coarse.elevation_at(face, ci, cj)?;
+        if fi == 0.0 && fj == 0.0 {
+            return Ok(e0);
+        }
+        let coarse_res = self.coarse.res();
+        let (ci1, cj1) = ((ci + 1).min(coarse_res), (cj + 1).min(coarse_res));
+        let e1 = self.coarse.elevation_at(face, ci1, cj)?;
+        let e2 = self.coarse.elevation_at(face, ci, cj1)?;
+        let e3 = self.coarse.elevation_at(face, ci1, cj1)?;
+        Ok((f64::from(e0) * (1.0 - fi) * (1.0 - fj)
+            + f64::from(e1) * fi * (1.0 - fj)
+            + f64::from(e2) * (1.0 - fi) * fj
+            + f64::from(e3) * fi * fj) as f32)
+    }
 }
 
 #[cfg(test)]
@@ -309,6 +334,18 @@ mod tests {
         assert!(bad((60, 0, 10, 4)), "past the edge");
         assert!(bad((0, 0, 0, 4)), "empty");
         assert!(FixtureLattice::sample(60, Face(2), (0, 0, 2, 2), &direction, &base, Arc::new(Coarse), 1).is_err(), "8 does not divide 60");
+    }
+
+    // spec: GEN-177
+    #[test]
+    fn elevation_at_matches_at_elevation_m_bit_for_bit_inside_and_outside_rectangles() {
+        let l = lattice(2);
+        for (i, j) in [(0, 0), (16, 24), (20, 27), (25, 29), (26, 24), (30, 10), (64, 64)] {
+            let a = l.at(Face(2), i, j).unwrap().elevation_m;
+            let b = l.elevation_at(Face(2), i, j).unwrap();
+            assert_eq!(a.to_bits(), b.to_bits(), "node ({i}, {j}): elevation_at must match at().elevation_m bit-for-bit");
+        }
+        assert!(l.elevation_at(Face(2), 65, 0).is_err());
     }
 }
 

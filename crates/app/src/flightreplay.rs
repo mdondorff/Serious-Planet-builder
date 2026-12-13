@@ -74,11 +74,14 @@ pub fn pose_at(samples: &[PathSample], elapsed_ms: f64) -> (PathSample, usize, b
     let (a, b) = (samples[i], samples[i + 1]);
     let span = (b.t_ms - a.t_ms) as f64;
     let f = if span > 0.0 { (t - a.t_ms as f64) / span } else { 0.0 };
+    let position = if f == 0.0 || a.position == b.position { a.position } else { lerp3(a.position, b.position, f) };
+    let forward = if f == 0.0 || a.forward == b.forward { a.forward } else { unit(lerp3(a.forward, b.forward, f)) };
+    let up = if f == 0.0 || a.up == b.up { a.up } else { unit(lerp3(a.up, b.up, f)) };
     let pose = PathSample {
         t_ms: t as u64,
-        position: lerp3(a.position, b.position, f),
-        forward: unit(lerp3(a.forward, b.forward, f)),
-        up: unit(lerp3(a.up, b.up, f)),
+        position,
+        forward,
+        up,
         altitude_m: a.altitude_m + (b.altitude_m - a.altitude_m) * f,
         frame_ms: a.frame_ms,
     };

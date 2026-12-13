@@ -9,8 +9,8 @@
 //! The lakes are the baked ones (the commit's mask), not the live flood of an edit (GEN-204): a halo made from the flood would move drawn heights beyond the edit's
 //! footprint, where the tiles are neither refreshed nor re-keyed (CON-29); the flood is decided on the drawn surface.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Condvar, Mutex};
 
 use crate::lake_water::LakeMaskSource;
 
@@ -37,18 +37,80 @@ pub type BlockWeights = Arc<Vec<f32>>;
 /// What a block's weights are keyed by: the field's content, the face and the block.
 type Key = (u64, u8, i32, i32);
 
+struct ShardState<V> {
+    map: HashMap<Key, V>,
+    inflight: HashSet<Key>,
+}
+
+/// One shard of a halo memo with per-key in-flight deduplication: concurrent misses on the same block
+/// compute it once while waiters park on `ready` (CON-14: every reader gets the same `Arc`).
+struct MemoShard<V> {
+    state: Mutex<ShardState<V>>,
+    ready: Condvar,
+}
+
+impl<V> MemoShard<V> {
+    fn new() -> Self {
+        Self { state: Mutex::new(ShardState { map: HashMap::new(), inflight: HashSet::new() }), ready: Condvar::new() }
+    }
+}
+
+impl<T> MemoShard<Arc<T>> {
+    fn get_or_make(&self, key: Key, cap: usize, make: &mut dyn FnMut() -> Option<T>) -> Option<Arc<T>> {
+        struct InflightGuard<'a, T> {
+            shard: &'a MemoShard<Arc<T>>,
+            key: Key,
+            active: bool,
+        }
+        impl<T> Drop for InflightGuard<'_, T> {
+            fn drop(&mut self) {
+                if self.active {
+                    let mut st = self.shard.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    st.inflight.remove(&self.key);
+                    self.shard.ready.notify_all();
+                }
+            }
+        }
+        {
+            let mut st = self.state.lock().expect("the halo memo");
+            loop {
+                if let Some(v) = st.map.get(&key) {
+                    return Some(Arc::clone(v));
+                }
+                if st.inflight.insert(key) {
+                    break;
+                }
+                st = self.ready.wait(st).expect("the halo memo");
+            }
+        }
+        let mut guard = InflightGuard { shard: self, key, active: true };
+        let made = make();
+        let mut st = self.state.lock().expect("the halo memo");
+        guard.active = false;
+        st.inflight.remove(&key);
+        let out = made.map(|v| {
+            if st.map.len() >= cap {
+                st.map.clear();
+            }
+            Arc::clone(st.map.entry(key).or_insert_with(|| Arc::new(v)))
+        });
+        self.ready.notify_all();
+        out
+    }
+}
+
 /// The lake mask and the memo of the weights, shared by the fields of one world.
 pub struct WaterHalo {
     /// Names this halo in a thread's last-block cache (one per built halo).
     id: u64,
     lakes: Option<Arc<dyn LakeMaskSource + Send + Sync>>,
-    memo: Vec<Mutex<HashMap<Key, BlockWeights>>>,
+    memo: Vec<MemoShard<BlockWeights>>,
     /// Cells the wet test was asked about (a test's counter of the work a block costs; no value depends on it).
     wet_reads: std::sync::atomic::AtomicU64,
     /// The slope factors of the blocks (GEN-205): a pure function of the field's content and the block, kept so that the blocks round a block do not make them again.
     carves: Mutex<HashMap<Key, f64>>,
     /// The wet flags of the blocks' own cells (GEN-205): a block's window holds the cells of its eight neighbours, so each block's flags are made once and read by the nine blocks that need them.
-    cores: Vec<Mutex<HashMap<Key, Arc<Vec<u8>>>>>,
+    cores: Vec<MemoShard<Arc<Vec<u8>>>>,
     /// Whether a block reads its neighbours' wet flags from the memo (a test turns it off to compare the two paths; no value depends on it).
     core_memo: bool,
 }
@@ -65,10 +127,10 @@ impl WaterHalo {
         WaterHalo {
             id: NEXT_HALO_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             lakes,
-            memo: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            memo: (0..SHARDS).map(|_| MemoShard::new()).collect(),
             wet_reads: std::sync::atomic::AtomicU64::new(0),
             carves: Mutex::new(HashMap::new()),
-            cores: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            cores: (0..SHARDS).map(|_| MemoShard::new()).collect(),
             core_memo: true,
         }
     }
@@ -130,46 +192,26 @@ impl WaterHalo {
         self.core_memo
     }
 
-    /// The wet flags of the cells of the block `(bi, bj)` of `face` for the field with content `id` (`BLOCK_CELLS` rows of `BLOCK_CELLS`, 1 for a wet cell): from the memo, or made by `make` and kept; a pure function of
-    /// the content and the block, so two threads that make it at once store the same bits.
+    /// The wet flags of the cells of the block `(bi, bj)` of `face` for the field with content `id` (`BLOCK_CELLS` rows of `BLOCK_CELLS`, 1 for a wet cell): from the memo, or made once by `make` and kept; a pure function of
+    /// the content and the block (concurrent misses on the same block compute it once and share the `Arc`).
     pub fn wet_core(&self, id: u64, face: u8, bi: i32, bj: i32, make: &mut dyn FnMut() -> Option<Vec<u8>>) -> Option<Arc<Vec<u8>>> {
         let key = (id, face, bi, bj);
         let h = id.wrapping_mul(0x9e37_79b9_7f4a_7c15)
             ^ u64::from(face).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
             ^ (bi as u64).wrapping_mul(0x1656_67b1_9e37_79f9)
             ^ (bj as u64).wrapping_mul(0x27d4_eb2f_1656_67c5);
-        let shard = &self.cores[((h >> 24) as usize) % SHARDS];
-        if let Some(c) = shard.lock().expect("the halo cores").get(&key) {
-            return Some(Arc::clone(c));
-        }
-        let made = Arc::new(make()?);
-        let mut held = shard.lock().expect("the halo cores");
-        if held.len() >= 4 * SHARD_BLOCKS {
-            held.clear();
-        }
-        Some(Arc::clone(held.entry(key).or_insert(made)))
+        self.cores[((h >> 24) as usize) % SHARDS].get_or_make(key, 4 * SHARD_BLOCKS, make)
     }
 
-    /// The weights of the block `(bi, bj)` of `face` for the field with content `id`: from the memo, or made by `make` (which gets the block's first cell) and kept.
+    /// The weights of the block `(bi, bj)` of `face` for the field with content `id`: from the memo, or made once by `make` (which gets the block's first cell) and kept.
     pub fn block(&self, id: u64, face: u8, bi: i32, bj: i32, make: &mut dyn FnMut(i64, i64) -> Option<Vec<f32>>) -> Option<BlockWeights> {
         let key = (id, face, bi, bj);
-        let shard = {
-            let h = id.wrapping_mul(0x9e37_79b9_7f4a_7c15)
-                ^ u64::from(face).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
-                ^ (bi as u64).wrapping_mul(0x1656_67b1_9e37_79f9)
-                ^ (bj as u64).wrapping_mul(0x27d4_eb2f_1656_67c5);
-            &self.memo[((h >> 24) as usize) % SHARDS]
-        };
-        if let Some(w) = shard.lock().expect("the halo memo").get(&key) {
-            return Some(Arc::clone(w));
-        }
-        // made outside the lock: the same value whoever makes it, so two threads that miss at once store the same bits
-        let made = Arc::new(make(i64::from(bi) * BLOCK_CELLS, i64::from(bj) * BLOCK_CELLS)?);
-        let mut held = shard.lock().expect("the halo memo");
-        if held.len() >= SHARD_BLOCKS {
-            held.clear();
-        }
-        Some(Arc::clone(held.entry(key).or_insert(made)))
+        let h = id.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ u64::from(face).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
+            ^ (bi as u64).wrapping_mul(0x1656_67b1_9e37_79f9)
+            ^ (bj as u64).wrapping_mul(0x27d4_eb2f_1656_67c5);
+        let (ci, cj) = (i64::from(bi) * BLOCK_CELLS, i64::from(bj) * BLOCK_CELLS);
+        self.memo[((h >> 24) as usize) % SHARDS].get_or_make(key, SHARD_BLOCKS, &mut || make(ci, cj))
     }
 }
 
@@ -351,5 +393,48 @@ mod tests {
         }
         assert_eq!(made[0], (n * n) as u32, "the first pass makes every factor once");
         assert!(made[1] > 0 && made[1] <= made[0], "the memo that was full started over ({}), none made more than once a pass", made[1]);
+    }
+
+    // spec: GEN-205, TEST-189, CON-14
+    #[test]
+    fn concurrent_misses_on_the_same_block_or_core_compute_it_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Barrier;
+        let halo = Arc::new(WaterHalo::sea_only());
+        let block_makes = Arc::new(AtomicUsize::new(0));
+        let core_makes = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(Barrier::new(8));
+        let results: Vec<(BlockWeights, Arc<Vec<u8>>)> = std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for _ in 0..8 {
+                let (halo, bm, cm, barrier) = (Arc::clone(&halo), Arc::clone(&block_makes), Arc::clone(&core_makes), Arc::clone(&barrier));
+                handles.push(s.spawn(move || {
+                    barrier.wait();
+                    let w = halo
+                        .block(42, 1, 7, 9, &mut |_, _| {
+                            bm.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(15));
+                            Some(vec![0.5f32; 1024])
+                        })
+                        .unwrap();
+                    barrier.wait();
+                    let c = halo
+                        .wet_core(42, 1, 7, 9, &mut || {
+                            cm.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(15));
+                            Some(vec![1u8; 1024])
+                        })
+                        .unwrap();
+                    (w, c)
+                }));
+            }
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(block_makes.load(Ordering::SeqCst), 1, "8 concurrent threads compute one cold weight block once");
+        assert_eq!(core_makes.load(Ordering::SeqCst), 1, "8 concurrent threads compute one cold wet core once");
+        for (w, c) in &results[1..] {
+            assert!(Arc::ptr_eq(&results[0].0, w), "all waiters share the one block Arc");
+            assert!(Arc::ptr_eq(&results[0].1, c), "all waiters share the one core Arc");
+        }
     }
 }

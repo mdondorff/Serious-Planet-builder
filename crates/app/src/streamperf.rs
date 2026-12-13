@@ -521,7 +521,11 @@ impl Driver<'_> {
             submit_ms: timing.cpu_phases.submit_ms,
         };
         let main_free = self.rig.renderer.main_slot_counts().2;
-        let plan_age = frame.pipeline.base_seq.map(|b| frame.pipeline.frame.saturating_sub(b));
+        let plan_age = if frame.pipeline.plan_matches_request {
+            Some(0)
+        } else {
+            frame.pipeline.base_seq.map(|b| frame.pipeline.frame.saturating_sub(b))
+        };
         let passes = waited.then_some(timing.passes);
         self.pace();
         Ok(Tick {

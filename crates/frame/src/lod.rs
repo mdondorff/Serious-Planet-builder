@@ -912,24 +912,24 @@ impl HeightField for Flat {
 
 /// Select the nodes to draw for a camera position over flat terrain, ignoring view direction (whole visible hemisphere).
 pub fn select_nodes(map: &dyn FaceMapping, camera: PlanetFixed, p: &LodParams) -> NodeSelection {
-    select_impl(map, camera, None, &Flat, p, &mut SelectionCache::new())
+    select_impl(map, camera, None, &Flat, p, &mut SelectionCache::new(), &1usize)
 }
 
 /// Select the nodes to draw for a camera over flat terrain, also dropping nodes outside its side frustum planes (the
 /// reference sphere plus the skirts: for real terrain use the `_field` variants, which cut with the tiles' height bounds).
 pub fn select_nodes_in_view(map: &dyn FaceMapping, camera: &Camera, p: &LodParams) -> NodeSelection {
-    select_impl(map, camera.position, Some(camera.frustum()), &Flat, p, &mut SelectionCache::new())
+    select_impl(map, camera.position, Some(camera.frustum()), &Flat, p, &mut SelectionCache::new(), &1usize)
 }
 
 /// [`select_nodes`] over the terrain of `field`: distances go to bounding volumes that include each node's height
 /// bounds (LOD-008).
 pub fn select_nodes_field(map: &dyn FaceMapping, camera: PlanetFixed, field: &dyn HeightField, p: &LodParams) -> NodeSelection {
-    select_impl(map, camera, None, field, p, &mut SelectionCache::new())
+    select_impl(map, camera, None, field, p, &mut SelectionCache::new(), &1usize)
 }
 
 /// [`select_nodes`] reusing the per-tile work of earlier selections in `cache`: the result is identical.
 pub fn select_nodes_cached(map: &dyn FaceMapping, camera: PlanetFixed, p: &LodParams, cache: &mut SelectionCache) -> NodeSelection {
-    select_impl(map, camera, None, &Flat, p, cache)
+    select_impl(map, camera, None, &Flat, p, cache, &1usize)
 }
 
 /// [`select_nodes_field`] reusing the per-tile work of earlier selections in `cache`: the result is identical.
@@ -940,12 +940,12 @@ pub fn select_nodes_field_cached(
     p: &LodParams,
     cache: &mut SelectionCache,
 ) -> NodeSelection {
-    select_impl(map, camera, None, field, p, cache)
+    select_impl(map, camera, None, field, p, cache, &1usize)
 }
 
 /// [`select_nodes_in_view`] over the terrain of `field`.
 pub fn select_nodes_in_view_field(map: &dyn FaceMapping, camera: &Camera, field: &dyn HeightField, p: &LodParams) -> NodeSelection {
-    select_impl(map, camera.position, Some(camera.frustum()), field, p, &mut SelectionCache::new())
+    select_impl(map, camera.position, Some(camera.frustum()), field, p, &mut SelectionCache::new(), &1usize)
 }
 
 /// [`select_nodes_in_view_field`] reusing the per-tile work of earlier selections in `cache`: the result is identical.
@@ -956,7 +956,20 @@ pub fn select_nodes_in_view_cached(
     p: &LodParams,
     cache: &mut SelectionCache,
 ) -> NodeSelection {
-    select_impl(map, camera.position, Some(camera.frustum()), field, p, cache)
+    select_impl(map, camera.position, Some(camera.frustum()), field, p, cache, &1usize)
+}
+
+/// [`select_nodes_in_view_cached`] evaluating cold tile volumes and steepness certificates in parallel across `par`
+/// level-by-level: the result is bit-for-bit identical for every thread count (CON-14).
+pub fn select_nodes_in_view_cached_par(
+    map: &dyn FaceMapping,
+    camera: &Camera,
+    field: &dyn HeightField,
+    p: &LodParams,
+    cache: &mut SelectionCache,
+    par: &dyn planet_core::par::Par,
+) -> NodeSelection {
+    select_impl(map, camera.position, Some(camera.frustum()), field, p, cache, par)
 }
 
 /// The roots of the draw set (LOD-011): every tile of the effective render floor level, `6 * 4^floor` of them (the six face tiles at
@@ -976,6 +989,55 @@ pub fn floor_tiles(p: &LodParams) -> Vec<TileId> {
     out
 }
 
+fn ensure_volumes_par(geoms: &mut GeomCache<'_>, tiles: &[TileId], par: &dyn planet_core::par::Par) {
+    let mut seen: IdSet = IdSet::default();
+    let mut missing: Vec<(TileId, TileGeom)> = Vec::new();
+    for &t in tiles {
+        if geoms.hashes.verify(t, geoms.map, geoms.field) {
+            geoms.volumes.remove(&t);
+        }
+        if !geoms.volumes.contains_key(&t) && seen.insert(t) {
+            let g = geoms.get(t);
+            missing.push((t, g));
+        }
+    }
+    if missing.is_empty() {
+        return;
+    }
+    let threads = par.threads();
+    if threads <= 1 || missing.len() < 8 {
+        for (t, g) in missing {
+            let v = tile_volume(&g, geoms.field, geoms.p);
+            geoms.volumes.insert(t, v);
+        }
+        return;
+    }
+    let workers = threads.min(missing.len().div_ceil(4)).max(1);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let slots: Vec<std::sync::Mutex<Vec<(TileId, Volume)>>> = (0..workers).map(|_| std::sync::Mutex::new(Vec::new())).collect();
+    let field = geoms.field;
+    let p = geoms.p;
+    par.run(workers, &|slot| {
+        let mut mine = Vec::new();
+        loop {
+            let start = next.fetch_add(8, std::sync::atomic::Ordering::Relaxed);
+            if start >= missing.len() {
+                break;
+            }
+            let end = (start + 8).min(missing.len());
+            for &(t, g) in &missing[start..end] {
+                mine.push((t, tile_volume(&g, field, p)));
+            }
+        }
+        *slots[slot].lock().expect("volume worker slot") = mine;
+    });
+    for slot in slots {
+        for (t, v) in slot.into_inner().expect("volume worker slot") {
+            geoms.volumes.insert(t, v);
+        }
+    }
+}
+
 fn select_impl(
     map: &dyn FaceMapping,
     camera: PlanetFixed,
@@ -983,6 +1045,7 @@ fn select_impl(
     field: &dyn HeightField,
     p: &LodParams,
     cache: &mut SelectionCache,
+    par: &dyn planet_core::par::Par,
 ) -> NodeSelection {
     cache.prepare(map, field, p);
     let SelectionCache { tiles, volumes, misses, hashes, certs, caps, .. } = cache;
@@ -995,15 +1058,15 @@ fn select_impl(
     // Where the field's bounds nest, a position-only walk that meets only certified subtrees (`certified`) proves that no tile is too steep
     // without balancing or judging the tiles of the selection: the ceiling is empty and the walk below is the only one.
     if steep_possible(field, p) && !(field.bounds_monotone() && none_steep(&mut geoms, camera)) {
-        let position_leaves = walk_leaves(&mut geoms, camera, None, &Ceiling::default()).0;
-        ceiling = Ceiling::of_unmorphable(&mut geoms, &position_leaves);
+        let position_leaves = walk_leaves(&mut geoms, camera, None, &Ceiling::default(), par).0;
+        ceiling = Ceiling::of_unmorphable(&mut geoms, &position_leaves, par);
         if ceiling.is_empty() && frustum.is_none() {
             uncapped = Some(position_leaves);
         }
     }
     let (mut leaves, mut capped) = match uncapped {
         Some(leaves) => (leaves, BTreeSet::new()),
-        None => walk_leaves(&mut geoms, camera, frustum.as_ref(), &ceiling),
+        None => walk_leaves(&mut geoms, camera, frustum.as_ref(), &ceiling, par),
     };
     if !ceiling.is_empty() {
         // The walk keeps the tiles whose children the ceiling forbids and the balance splits what a finer neighbour asks; whatever is still
@@ -1012,6 +1075,24 @@ fn select_impl(
         leaves = clamped;
         capped.extend(more);
         capped.retain(|t| leaves.contains(t));
+    }
+    if par.threads() > 1 {
+        let h = field.max_abs_height_m();
+        let mut need_final: Vec<TileId> = Vec::with_capacity(leaves.len() * 2);
+        for &tile in &leaves {
+            need_final.push(tile);
+            if tile.level() > floor {
+                if let Some(parent) = tile.parent() {
+                    need_final.push(parent);
+                }
+                if reads_bounds(p, tile.level(), h) {
+                    for side in Side::ALL {
+                        need_final.push(tile.neighbor(map, side));
+                    }
+                }
+            }
+        }
+        ensure_volumes_par(&mut geoms, &need_final, par);
     }
     let mut nodes: Vec<SelectedNode> = leaves
         .iter()
@@ -1053,41 +1134,59 @@ fn walk_leaves(
     camera: PlanetFixed,
     frustum: Option<&Frustum>,
     ceiling: &Ceiling,
+    par: &dyn planet_core::par::Par,
 ) -> (BTreeSet<TileId>, BTreeSet<TileId>) {
     let (map, p) = (geoms.map, geoms.p);
     let mut leaves: BTreeSet<TileId> = BTreeSet::new();
     let mut capped: BTreeSet<TileId> = BTreeSet::new();
     let floor = p.floor_level();
-    let mut stack: Vec<TileId> = Face::ALL.iter().map(|&f| TileId::new(f, 0, 0, 0).expect("root")).collect();
-    while let Some(t) = stack.pop() {
-        let g = geoms.get(t);
-        if p.cull_horizon && below_horizon_at(g.centre, g.angular_radius, camera, p) {
-            continue;
-        }
-        if let Some(fr) = frustum {
-            // The padded reference sphere rules out most tiles without height bounds; the tile's own volume (LOD-007)
-            // then decides; both add the skirts' depth so that no drawn triangle of the tile can lie outside them.
-            if fr.culls_sphere(g.centre, g.radius + p.max_height_m + skirt_depth(t, p)) {
+    let mut frontier: Vec<TileId> = Face::ALL.iter().map(|&f| TileId::new(f, 0, 0, 0).expect("root")).collect();
+    let mut survivors: Vec<TileId> = Vec::new();
+    let mut need_vol: Vec<TileId> = Vec::new();
+    while !frontier.is_empty() {
+        survivors.clear();
+        need_vol.clear();
+        for &t in &frontier {
+            let g = geoms.get(t);
+            if p.cull_horizon && below_horizon_at(g.centre, g.angular_radius, camera, p) {
                 continue;
             }
-            let v = geoms.volume(t);
-            if fr.culls_sphere(v.cull_centre, v.cull_radius + skirt_depth(t, p)) {
-                continue;
+            if let Some(fr) = frustum {
+                // The padded reference sphere rules out most tiles without height bounds; the tile's own volume (LOD-007)
+                // then decides; both add the skirts' depth so that no drawn triangle of the tile can lie outside them.
+                if fr.culls_sphere(g.centre, g.radius + p.max_height_m + skirt_depth(t, p)) {
+                    continue;
+                }
+                need_vol.push(t);
+            } else if t.level() >= floor && t.level() < p.max_level && geoms.distance_lower_bound(t, camera) < p.split_distance(t.level()) {
+                need_vol.push(t);
+            }
+            survivors.push(t);
+        }
+        ensure_volumes_par(geoms, &need_vol, par);
+        let mut next: Vec<TileId> = Vec::new();
+        for &t in &survivors {
+            if let Some(fr) = frustum {
+                let v = geoms.volume(t);
+                if fr.culls_sphere(v.cull_centre, v.cull_radius + skirt_depth(t, p)) {
+                    continue;
+                }
+            }
+            let split = p.split_distance(t.level());
+            // A tile below the render floor is split whatever the distance (LOD-011); the floor level is never above the finest level.
+            // The bound that needs no height bounds rules most tiles out before the bounds are computed.
+            let wanted = t.level() < floor
+                || (t.level() < p.max_level && geoms.distance_lower_bound(t, camera) < split && geoms.distance(t, camera) < split);
+            if wanted && t.level() >= floor && ceiling.forbids_split(t) {
+                leaves.insert(t);
+                capped.insert(t);
+            } else if wanted {
+                next.extend(children_of(t));
+            } else {
+                leaves.insert(t);
             }
         }
-        let split = p.split_distance(t.level());
-        // A tile below the render floor is split whatever the distance (LOD-011); the floor level is never above the finest level.
-        // The bound that needs no height bounds rules most tiles out before the bounds are computed.
-        let wanted = t.level() < floor
-            || (t.level() < p.max_level && geoms.distance_lower_bound(t, camera) < split && geoms.distance(t, camera) < split);
-        if wanted && t.level() >= floor && ceiling.forbids_split(t) {
-            leaves.insert(t);
-            capped.insert(t);
-        } else if wanted {
-            stack.extend(children_of(t));
-        } else {
-            leaves.insert(t);
-        }
+        frontier = next;
     }
     balance_leaves(map, &mut leaves);
     capped.retain(|t| leaves.contains(t));
@@ -1486,9 +1585,8 @@ fn certified(geoms: &mut GeomCache<'_>, a: TileId) -> bool {
     c
 }
 
-fn certify(geoms: &mut GeomCache<'_>, a: TileId) -> bool {
-    let (map, p, field) = (geoms.map, geoms.p, geoms.field);
-    let h = field.max_abs_height_m();
+fn certify_cap_params(geoms: &mut GeomCache<'_>, a: TileId) -> (Vec3, f64) {
+    let map = geoms.map;
     let ga = geoms.get(a);
     let mut pad = 3.0 * ga.angular_radius;
     for side in Side::ALL {
@@ -1496,14 +1594,17 @@ fn certify(geoms: &mut GeomCache<'_>, a: TileId) -> bool {
         let between = ga.dir.angle_to(gs.dir);
         pad = pad.max(between + 3.0 * gs.angular_radius);
     }
-    let pad = pad * 1.05 + 1e-9;
-    let (lo, hi) = field.height_bounds(ga.dir, pad);
+    (ga.dir, pad * 1.05 + 1e-9)
+}
+
+fn certify_cap(field: &dyn HeightField, p: &LodParams, h: f64, tile_level: u8, dir: Vec3, pad: f64) -> bool {
+    let (lo, hi) = field.height_bounds(dir, pad);
     if !(lo.is_finite() && hi.is_finite() && lo <= hi && pad.is_finite()) {
         return false;
     }
     let (lo, hi) = (lo - planet_generators::height::MONOTONE_SLACK_M, hi + planet_generators::height::MONOTONE_SLACK_M);
     let half = 0.5 * (hi - lo);
-    for level in a.level().max(1)..=p.max_level {
+    for level in tile_level.max(1)..=p.max_level {
         if !reads_bounds(p, level, h) {
             continue;
         }
@@ -1515,6 +1616,12 @@ fn certify(geoms: &mut GeomCache<'_>, a: TileId) -> bool {
         }
     }
     true
+}
+
+fn certify(geoms: &mut GeomCache<'_>, a: TileId) -> bool {
+    let (dir, pad) = certify_cap_params(geoms, a);
+    let (p, field) = (geoms.p, geoms.field);
+    certify_cap(field, p, field.max_abs_height_m(), a.level(), dir, pad)
 }
 
 /// Whether no tile of the position-only selection (the balanced walk of `walk_leaves` without a frustum or a ceiling) can be too steep to
@@ -1827,7 +1934,7 @@ impl Ceiling {
     }
 
     /// The ceiling of the tiles of the selection `leaves` (and their ancestors) that are too steep to morph.
-    fn of_unmorphable(geoms: &mut GeomCache<'_>, leaves: &BTreeSet<TileId>) -> Ceiling {
+    fn of_unmorphable(geoms: &mut GeomCache<'_>, leaves: &BTreeSet<TileId>, par: &dyn planet_core::par::Par) -> Ceiling {
         let (map, p) = (geoms.map, geoms.p);
         let floor = p.floor_level();
         let h = geoms.field.max_abs_height_m();
@@ -1850,24 +1957,93 @@ impl Ceiling {
         let monotone = geoms.field.bounds_monotone();
         let mut dead: IdSet = IdSet::default();
         let mut unmorphable: Vec<TileId> = Vec::new();
-        for t in tree {
-            // The parent was judged first: under an unmorphable tile nothing is looked at.
-            if t.parent().is_some_and(|a| dead.contains(&a)) {
-                dead.insert(t);
+        let mut active: Vec<TileId> = Vec::new();
+        let mut need_cert: Vec<(TileId, Vec3, f64)> = Vec::new();
+        let mut uncertified: Vec<TileId> = Vec::new();
+        let mut need_neighbors: Vec<TileId> = Vec::new();
+        for group in tree.chunk_by(|a, b| a.level() == b.level()) {
+            let level = group[0].level();
+            active.clear();
+            for &t in group {
+                // The parent was judged first: under an unmorphable or certified tile nothing is looked at.
+                if t.parent().is_some_and(|a| dead.contains(&a)) {
+                    dead.insert(t);
+                    continue;
+                }
+                if !always(level) {
+                    active.push(t);
+                }
+            }
+            if active.is_empty() {
                 continue;
             }
-            if always(t.level()) {
+            if monotone {
+                need_cert.clear();
+                for &t in &active {
+                    if !geoms.certs.contains_key(&t) {
+                        let (dir, pad) = certify_cap_params(geoms, t);
+                        need_cert.push((t, dir, pad));
+                    }
+                }
+                if need_cert.len() >= 8 && par.threads() > 1 {
+                    let workers = par.threads().min(need_cert.len().div_ceil(4)).max(1);
+                    let next = std::sync::atomic::AtomicUsize::new(0);
+                    let slots: Vec<std::sync::Mutex<Vec<(TileId, bool)>>> =
+                        (0..workers).map(|_| std::sync::Mutex::new(Vec::new())).collect();
+                    let field = geoms.field;
+                    par.run(workers, &|slot| {
+                        let mut mine = Vec::new();
+                        loop {
+                            let start = next.fetch_add(8, std::sync::atomic::Ordering::Relaxed);
+                            if start >= need_cert.len() {
+                                break;
+                            }
+                            let end = (start + 8).min(need_cert.len());
+                            for &(t, dir, pad) in &need_cert[start..end] {
+                                mine.push((t, certify_cap(field, p, h, t.level(), dir, pad)));
+                            }
+                        }
+                        *slots[slot].lock().expect("cert worker slot") = mine;
+                    });
+                    for slot in slots {
+                        for (t, c) in slot.into_inner().expect("cert worker slot") {
+                            geoms.certs.insert(t, c);
+                        }
+                    }
+                } else {
+                    for &(t, dir, pad) in &need_cert {
+                        let c = certify_cap(geoms.field, p, h, t.level(), dir, pad);
+                        geoms.certs.insert(t, c);
+                    }
+                }
+            }
+            uncertified.clear();
+            for &t in &active {
+                // A certified subtree holds no unmorphable tile: neither it nor anything below it is judged.
+                if monotone && certified(geoms, t) {
+                    dead.insert(t);
+                    continue;
+                }
+                uncertified.push(t);
+            }
+            if uncertified.is_empty() {
                 continue;
             }
-            // A certified subtree holds no unmorphable tile: neither it nor anything below it is judged.
-            if monotone && certified(geoms, t) {
-                dead.insert(t);
-                continue;
+            if par.threads() > 1 {
+                need_neighbors.clear();
+                for &t in &uncertified {
+                    for side in Side::ALL {
+                        need_neighbors.push(t.neighbor(map, side));
+                    }
+                }
+                ensure_volumes_par(geoms, &need_neighbors, par);
             }
-            let (start, end) = morph_interval_for(geoms, t);
-            if !morph_room(start, end, 0.0) {
-                unmorphable.push(t);
-                dead.insert(t);
+            for &t in &uncertified {
+                let (start, end) = morph_interval_for(geoms, t);
+                if !morph_room(start, end, 0.0) {
+                    unmorphable.push(t);
+                    dead.insert(t);
+                }
             }
         }
         if unmorphable.is_empty() {

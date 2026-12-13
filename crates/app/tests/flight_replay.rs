@@ -337,3 +337,26 @@ fn a_world_named_on_the_command_line_leaves_the_recorded_regions_out() {
     assert_eq!(taken, vec!["not --regions C:/data/s9/regions.toml: --store given".to_string()]);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// spec: BUILD-094, TEST-237
+#[test]
+fn stationary_pose_at_matches_the_last_sample_bit_for_bit_without_unit_drift() {
+    let s = PathSample {
+        t_ms: 1_145_455,
+        position: [-4_753_488.789_280_455, -1_601_773.303_041_781_8, -3_929_220.466_284_281_6],
+        forward: [0.217_464_282_628_513_78, -0.570_211_609_140_500_7, 0.792_191_900_098_875_6],
+        up: [-0.746_017_277_489_978_9, -0.251_383_901_732_572_13, -0.616_655_783_753_098_4],
+        altitude_m: 6.459_331_342_950_463,
+        frame_ms: 20.0,
+    };
+    let samples = [s, PathSample { t_ms: s.t_ms + 1000, ..s }];
+    let (end_pose, _, ended) = pose_at(&samples, 1000.0);
+    assert!(ended);
+    for elapsed in [0.0, 250.0, 500.0, 999.0] {
+        let (p, _, end) = pose_at(&samples, elapsed);
+        assert!(!end);
+        assert_eq!(p.position, end_pose.position, "position bit-exact at {elapsed} ms");
+        assert_eq!(p.forward, end_pose.forward, "forward bit-exact at {elapsed} ms");
+        assert_eq!(p.up, end_pose.up, "up bit-exact at {elapsed} ms");
+    }
+}

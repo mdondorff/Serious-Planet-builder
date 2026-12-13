@@ -271,3 +271,91 @@ fn the_window_flags_equal_the_cell_reads_and_a_window_takes_the_mask_lock_once_a
     }
     assert!(l.lock_takes() - before >= 2 * 9 * 7, "the cell reads take the lock a read: {}", l.lock_takes() - before);
 }
+
+// spec: GEN-205, REND-071, TEST-189, TEST-188
+#[test]
+fn a_dry_sub_box_inside_a_lake_tile_is_certified_lake_free_and_matches_cell_scan() {
+    use crate::l_writer::{expected_bowl_floored, expected_wet_with_bowl, lakes_with_bowl};
+    let (d, w) = (Dir::new("lake-sub-box"), world());
+    let c = bake(&d, &w, spec(7), &Feed(true), &lakes_with_bowl(), 2).expect("the bake");
+    let store = TileStore::open(d.path(), w.params()).unwrap();
+    let l = CommitLakes::new(Arc::new(store), Arc::new(w), c, 16).expect("the lakes of the commit");
+    let t = T as i64;
+    let wet_tile = tiles()
+        .into_iter()
+        .find(|id| {
+            let b = expected_bowl_floored(id.ti, id.tj);
+            b.iter().any(|&x| x != NO_LAKE) && b.contains(&NO_LAKE)
+        })
+        .expect("fixture has a partially wet/bowl tile");
+    let (ti0, tj0) = (i64::from(wet_tile.ti) * t, i64::from(wet_tile.tj) * t);
+    let want_bowl = expected_bowl_floored(wet_tile.ti, wet_tile.tj);
+    let want_wet = expected_wet_with_bowl(wet_tile.ti, wet_tile.tj);
+    // The whole tile is not lake-free, yet dry sub-boxes inside that same tile ARE certified lake-free.
+    assert!(!l.lake_free_box(Face(2), ti0, tj0, ti0 + t - 1, tj0 + t - 1));
+    let mut dry_certified = 0usize;
+    let mut non_free = 0usize;
+    for y0 in (0..T).step_by(4) {
+        for x0 in (0..T).step_by(4) {
+            let x1 = (x0 + 3).min(T - 1);
+            let y1 = (y0 + 3).min(T - 1);
+            let mut has_bowl_or_wet = false;
+            let mut has_wet = false;
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let k = y * T + x;
+                    has_bowl_or_wet |= want_bowl[k] != NO_LAKE || want_wet[k] != NO_LAKE;
+                    has_wet |= want_wet[k] != NO_LAKE;
+                }
+            }
+            let free = l.lake_free_box(Face(2), ti0 + x0 as i64, tj0 + y0 as i64, ti0 + x1 as i64, tj0 + y1 as i64);
+            assert_eq!(free, !has_bowl_or_wet, "sub-box ({x0}..={x1}, {y0}..={y1}) inside lake tile");
+            if free {
+                dry_certified += 1;
+            } else {
+                non_free += 1;
+            }
+            let lvl = l.highest_level_in(Face(2), ti0 + x0 as i64, tj0 + y0 as i64, ti0 + x1 as i64, tj0 + y1 as i64).unwrap();
+            assert_eq!(lvl, has_wet.then_some(lake().level_m), "highest_level_in sub-box ({x0}..={x1}, {y0}..={y1})");
+        }
+    }
+    assert!(dry_certified > 0 && non_free > 0, "lake tile has both dry ({dry_certified}) and wet/bowl ({non_free}) sub-boxes");
+}
+
+// spec: GEN-205, VIEW-079, CON-14
+#[test]
+fn concurrent_reads_of_one_cold_lake_tile_decode_it_once_and_shared_cache_avoids_thrashing() {
+    use planet_cache::lake_read::LakeMaskCache;
+    let d = Dir::new("lake-concurrent");
+    let w = world();
+    let c = bake(&d, &w, spec(7), &Feed(true), &lakes(), 2).expect("the bake");
+    let store = Arc::new(TileStore::open(d.path(), w.params()).unwrap());
+    let shared = Arc::new(LakeMaskCache::new(16));
+    let l = Arc::new(CommitLakes::new_shared(Arc::clone(&store), Arc::new(w), c, Arc::clone(&shared)).unwrap());
+    let wet = tiles().into_iter().find(|id| expected(id.ti, id.tj).iter().any(|&x| x != NO_LAKE)).unwrap();
+    let (i0, j0) = (i64::from(wet.ti) * T as i64, i64::from(wet.tj) * T as i64);
+    let barrier = Arc::new(std::sync::Barrier::new(8));
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            let (l, barrier) = (Arc::clone(&l), Arc::clone(&barrier));
+            s.spawn(move || {
+                barrier.wait();
+                let _ = l.lake_free_box(Face(2), i0, j0, i0 + 3, j0 + 3);
+                let _ = l.lake_at(Face(2), i0, j0).unwrap();
+            });
+        }
+    });
+    assert_eq!(l.decodes(), 1, "8 concurrent readers of one cold tile must decode it once");
+    assert_eq!(shared.decodes(), 1);
+    // Reading all fixture tiles fits inside the shared cache without evicting and re-decoding the first tile.
+    for id in tiles() {
+        let (x, y) = (i64::from(id.ti) * T as i64, i64::from(id.tj) * T as i64);
+        let _ = l.lake_at(Face(2), x, y).unwrap();
+    }
+    let after_first_pass = shared.decodes();
+    for id in tiles() {
+        let (x, y) = (i64::from(id.ti) * T as i64, i64::from(id.tj) * T as i64);
+        let _ = l.lake_at(Face(2), x, y).unwrap();
+    }
+    assert_eq!(shared.decodes(), after_first_pass, "second pass over cached tiles decodes nothing");
+}

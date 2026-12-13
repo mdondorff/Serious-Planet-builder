@@ -221,6 +221,11 @@ pub trait LayerSource: Send + Sync {
     fn global_range(&self) -> (f64, f64);
     /// An identity of the layer's content (its key in the store, or a hash of a synthetic layer): the keys of a field that reads it follow it.
     fn id(&self) -> u64;
+    /// Optional inclusive tile bounding box `(tx0, ty0, tx1, ty1)` of tiles present on `face`, or `None` when `face`
+    /// holds no tile at all (change is identically 0 across the whole face). Default returns the full face range.
+    fn face_tile_bounds(&self, _face: Face) -> Option<(u32, u32, u32, u32)> {
+        Some((0, 0, u32::MAX, u32::MAX))
+    }
 }
 
 /// The cell centres a cap's reads of the pinned term's interpolant lie between ([`ErosionLayer::cap_stencil`]).
@@ -446,15 +451,56 @@ impl ErosionLayer {
         let margin = (EDGE_BLEND_CELLS + 2.0) * cell_angle;
         let fine = angular_radius <= FINE_CAP_CELLS * cell_angle;
         let radius = angular_radius * (1.0 + 1e-9) + 1e-12 + margin;
-        let mut acc = [f64::INFINITY, f64::NEG_INFINITY];
-        let mut visited = 0usize;
+        let mut tiles: Vec<(Face, u32, u32)> = Vec::with_capacity(MAX_CAP_TILES);
         let per_edge = g.tiles_per_edge();
+        let mut had_empty = false;
         for f in 0..6u8 {
-            if !self.face_reached(Face(f), centre, radius) {
+            let face = Face(f);
+            if !self.face_reached(face, centre, radius) {
                 continue;
             }
-            if !self.descend_tiles(Face(f), (0, 0, per_edge, per_edge), centre, (radius, fine), &mut acc, &mut visited)? {
+            let Some((bx0, by0, bx1, by1)) = self.src.face_tile_bounds(face) else {
+                had_empty = true;
+                continue;
+            };
+            let (x0, y0) = ((bx0 as usize).min(per_edge), (by0 as usize).min(per_edge));
+            let (x1, y1) = ((bx1 as usize).saturating_add(1).min(per_edge), (by1 as usize).saturating_add(1).min(per_edge));
+            if x0 >= x1 || y0 >= y1 {
+                had_empty = true;
+                continue;
+            }
+            if x0 > 0 || y0 > 0 || x1 < per_edge || y1 < per_edge {
+                // Monotone containment test: whenever the cap may touch any tile outside the populated box,
+                // include 0.0 (the absent-tile value) in the union without scanning empty tiles.
+                let w = centre.dot(face.normal());
+                let rw = FACE_LIPSCHITZ * radius;
+                let inside = if w > 0.0 && rw <= 0.1 {
+                    let s = libm::atan(centre.dot(face.u_axis()) / w) / core::f64::consts::FRAC_PI_4;
+                    let t = libm::atan(centre.dot(face.v_axis()) / w) / core::f64::consts::FRAC_PI_4;
+                    let to_face = |a: usize| -1.0 + 2.0 * a as f64 / per_edge as f64;
+                    s - rw >= to_face(x0) && s + rw <= to_face(x1) && t - rw >= to_face(y0) && t + rw <= to_face(y1)
+                } else {
+                    false
+                };
+                if !inside {
+                    had_empty = true;
+                }
+            }
+            if !self.collect_tiles(face, (x0, y0, x1, y1), centre, radius, &mut tiles) {
                 return Ok(None);
+            }
+        }
+        let mut acc = if had_empty { [0.0, 0.0] } else { [f64::INFINITY, f64::NEG_INFINITY] };
+        for (face, ti, tj) in tiles {
+            match self.src.tile(face, ti, tj)? {
+                None => {
+                    acc[0] = acc[0].min(0.0);
+                    acc[1] = acc[1].max(0.0);
+                }
+                Some(tile) => {
+                    let top = tile.levels.len() - 1;
+                    self.descend_tile(face, (ti as usize, tj as usize), &tile, top, (0, 0), centre, (radius, fine), &mut acc);
+                }
             }
         }
         if acc[0] > acc[1] {
@@ -715,54 +761,41 @@ impl ErosionLayer {
         (c.angle_to(centre), corner_radius)
     }
 
-    /// The tiles `[x0, x1) x [y0, y1)` of `face` against the cap, halved until one tile is left; false when the cap reaches too many tiles.
-    #[allow(clippy::too_many_arguments)]
-    fn descend_tiles(
+    /// The tiles `[x0, x1) x [y0, y1)` of `face` against the cap, halved until one tile is left; returns `false` before decoding any tile when the cap reaches more than [`MAX_CAP_TILES`].
+    fn collect_tiles(
         &self,
         face: Face,
         rect: (usize, usize, usize, usize),
         centre: Vec3,
-        cap: (f64, bool),
-        acc: &mut [f64; 2],
-        visited: &mut usize,
-    ) -> Result<bool, String> {
-        let (radius, fine) = cap;
+        radius: f64,
+        tiles: &mut Vec<(Face, u32, u32)>,
+    ) -> bool {
         let g = self.src.grid();
         let (x0, y0, x1, y1) = rect;
         let per_edge = g.tiles_per_edge() as f64;
         let to_face = |a: usize| -1.0 + 2.0 * a as f64 / per_edge;
         let (apart, corner_radius) = Self::square_against(face, (to_face(x0), to_face(y0), to_face(x1), to_face(y1)), centre);
         if apart > radius + corner_radius {
-            return Ok(true);
+            return true;
         }
         if x1 - x0 == 1 && y1 - y0 == 1 {
-            *visited += 1;
-            if *visited > MAX_CAP_TILES {
-                return Ok(false);
+            if tiles.len() >= MAX_CAP_TILES {
+                return false;
             }
-            match self.src.tile(face, x0 as u32, y0 as u32)? {
-                None => {
-                    acc[0] = acc[0].min(0.0);
-                    acc[1] = acc[1].max(0.0);
-                }
-                Some(tile) => {
-                    let top = tile.levels.len() - 1;
-                    self.descend_tile(face, (x0, y0), &tile, top, (0, 0), centre, (radius, fine), acc);
-                }
-            }
-            return Ok(true);
+            tiles.push((face, x0 as u32, y0 as u32));
+            return true;
         }
         let (mx, my) = (x0 + (x1 - x0).div_ceil(2), y0 + (y1 - y0).div_ceil(2));
-        let xs = if x1 - x0 == 1 { vec![(x0, x1)] } else { vec![(x0, mx), (mx, x1)] };
-        let ys = if y1 - y0 == 1 { vec![(y0, y1)] } else { vec![(y0, my), (my, y1)] };
-        for &(a, b) in &xs {
-            for &(c, d) in &ys {
-                if !self.descend_tiles(face, (a, c, b, d), centre, cap, acc, visited)? {
-                    return Ok(false);
+        let (xs, xn) = if x1 - x0 == 1 { ([(x0, x1), (0, 0)], 1) } else { ([(x0, mx), (mx, x1)], 2) };
+        let (ys, yn) = if y1 - y0 == 1 { ([(y0, y1), (0, 0)], 1) } else { ([(y0, my), (my, y1)], 2) };
+        for &(a, b) in &xs[..xn] {
+            for &(c, d) in &ys[..yn] {
+                if !self.collect_tiles(face, (a, c, b, d), centre, radius, tiles) {
+                    return false;
                 }
             }
         }
-        Ok(true)
+        true
     }
 
     /// The node `(x, y)` of level `level` of `tile` against the cap: skipped when apart, taken whole when inside, split down to the blocks and then to nodes of [`MIN_NODE_CELLS`] cells.
@@ -778,6 +811,10 @@ impl ErosionLayer {
         cap: (f64, bool),
         acc: &mut [f64; 2],
     ) {
+        let nr = tile.levels[level].1[node.1 * tile.levels[level].0 + node.0];
+        if f64::from(nr[0]) >= acc[0] && f64::from(nr[1]) <= acc[1] {
+            return;
+        }
         let (radius, fine) = cap;
         let g = self.src.grid();
         let size = tile.block << level;

@@ -2,7 +2,7 @@
 //! Everything the terrain renderer needs is decided here (CON-03).
 
 use crate::camera::Camera;
-use crate::lod::{select_nodes_in_view_cached, LodParams, SelectionCache};
+use crate::lod::{select_nodes_in_view_cached_par, LodParams, SelectionCache};
 use crate::plan::{face_mapping_by_id, PlanError, CLEAR_COLOR, HEIGHT_RANGE};
 use planet_core::hash::hash_u64s;
 use planet_core::{PlanetFixed, TileId, Vec3};
@@ -324,7 +324,7 @@ pub(crate) fn plan_terrain_keyed(
         return Err(PlanError::FrameTooSmall { size: req.size, tiles: 0 });
     }
     req.lod.validate().map_err(PlanError::InvalidLod)?;
-    let selection = select_nodes_in_view_cached(map.as_ref(), &req.camera, field, &req.lod, cache);
+    let selection = select_nodes_in_view_cached_par(map.as_ref(), &req.camera, field, &req.lod, cache, par);
     // A morph interval that cannot be crack-free (the neighbourhood's height extent leaves no room) is an error, never a
     // narrowed interval: relief this steep at this tile size needs a larger viewport_h_px / tau_px or fewer cells.
     if let Some(n) = first_empty_morph_interval(&selection.nodes, req.lod.floor_level()) {

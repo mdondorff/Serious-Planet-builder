@@ -2841,3 +2841,112 @@ fn with_the_fill_added_back_the_smoothed_read_the_halo_and_the_bounds_read_the_f
     }
     assert!(caps == 200 && higher > 20, "the bounds took the added-back pits into account ({higher} caps above the unfilled bound)");
 }
+
+// spec: GEN-102, LOD-012
+#[test]
+fn a_cap_reaching_past_max_cap_tiles_returns_none_without_decoding_any_tile() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct CountingSource {
+        grid: TileGrid,
+        calls: AtomicUsize,
+    }
+    impl LayerSource for CountingSource {
+        fn grid(&self) -> &TileGrid {
+            &self.grid
+        }
+        fn tile(&self, face: Face, ti: u32, tj: u32) -> Result<Option<Arc<LayerTile>>, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let t = self.grid.tile;
+            let result = Arc::new(TileResult {
+                id: PassTile { face, ti, tj },
+                core: vec![1.0f32; t * t],
+                deposited: Vec::new(),
+                fill: Vec::new(),
+                heights: Vec::new(),
+                stats: zero_stats(),
+            });
+            Ok(Some(Arc::new(LayerTile::new(result, t)?)))
+        }
+        fn global_range(&self) -> (f64, f64) {
+            (-10.0, 10.0)
+        }
+        fn id(&self) -> u64 {
+            0x0c0b
+        }
+    }
+    let src = Arc::new(CountingSource {
+        grid: TileGrid { cells: 128 * 32, tile: 32, halo: 2, radius_m: 6_371_000.0 },
+        calls: AtomicUsize::new(0),
+    });
+    let layer = ErosionLayer::new(src.clone()).unwrap();
+    // Wide cap reaching far more than MAX_CAP_TILES (36) tiles: returns None with 0 tile decodes.
+    assert_eq!(layer.range_over_cap(Face(0).normal(), 0.25).unwrap(), None);
+    assert_eq!(src.calls.load(Ordering::SeqCst), 0, "oversized cap must not decode any tile before returning None");
+    // Narrow cap reaching <= 4 tiles: decodes only those tiles and returns their range.
+    let small = layer.range_over_cap(Face(0).normal(), 0.001).unwrap();
+    assert_eq!(small, Some((1.0, 1.0)));
+    let calls = src.calls.load(Ordering::SeqCst);
+    assert!(calls > 0 && calls <= 4, "small cap decoded {calls} tiles");
+}
+
+// spec: GEN-102, LOD-012
+#[test]
+fn face_tile_bounds_prunes_empty_faces_and_stays_sound_and_monotone() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct SparseSource {
+        grid: TileGrid,
+        bounded: bool,
+        calls: AtomicUsize,
+    }
+    impl LayerSource for SparseSource {
+        fn grid(&self) -> &TileGrid {
+            &self.grid
+        }
+        fn tile(&self, face: Face, ti: u32, tj: u32) -> Result<Option<Arc<LayerTile>>, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if face != Face(1) || !(10..=11).contains(&ti) || !(10..=11).contains(&tj) {
+                return Ok(None);
+            }
+            let t = self.grid.tile;
+            let result = Arc::new(TileResult {
+                id: PassTile { face, ti, tj },
+                core: vec![25.0f32; t * t],
+                deposited: Vec::new(),
+                fill: Vec::new(),
+                heights: Vec::new(),
+                stats: zero_stats(),
+            });
+            Ok(Some(Arc::new(LayerTile::new(result, t)?)))
+        }
+        fn global_range(&self) -> (f64, f64) {
+            (-100.0, 100.0)
+        }
+        fn id(&self) -> u64 {
+            0x0c0c
+        }
+        fn face_tile_bounds(&self, face: Face) -> Option<(u32, u32, u32, u32)> {
+            if !self.bounded {
+                return Some((0, 0, u32::MAX, u32::MAX));
+            }
+            (face == Face(1)).then_some((10, 10, 11, 11))
+        }
+    }
+    let grid = TileGrid { cells: 64 * 32, tile: 32, halo: 2, radius_m: 6_371_000.0 };
+    let bounded_src = Arc::new(SparseSource { grid, bounded: true, calls: AtomicUsize::new(0) });
+    let unbounded_src = Arc::new(SparseSource { grid, bounded: false, calls: AtomicUsize::new(0) });
+    let bounded = ErosionLayer::new(bounded_src.clone()).unwrap();
+    let unbounded = ErosionLayer::new(unbounded_src.clone()).unwrap();
+    // On an empty face, bounded returns (0.0, 0.0) with 0 tile calls.
+    assert_eq!(bounded.range_over_cap(Face(0).normal(), 0.2).unwrap(), Some((0.0, 0.0)));
+    assert_eq!(bounded_src.calls.load(Ordering::SeqCst), 0);
+    // Inside the populated box on face 1: matches unbounded bit-for-bit, and wider caps nest monotonically.
+    let s = -1.0 + 2.0 * 11.0 / 64.0;
+    let c = face_to_direction(&TangentWarp, Face(1), s, s);
+    let r_small = bounded.range_over_cap(c, 0.002).unwrap().unwrap();
+    let r_unbounded = unbounded.range_over_cap(c, 0.002).unwrap().unwrap();
+    assert_eq!(r_small, r_unbounded);
+    assert_eq!(r_small, (25.0, 25.0));
+    let r_cross = bounded.range_over_cap(c, 0.08).unwrap().unwrap();
+    assert!(r_cross.0 <= r_small.0 && r_cross.1 >= r_small.1, "outer {r_cross:?} must contain inner {r_small:?}");
+    assert_eq!(r_cross, (0.0, 25.0), "cap crossing outside populated box includes absent-tile 0.0");
+}

@@ -911,6 +911,8 @@ pub struct PipelineFrame {
     pub draw: DrawPlan,
     /// The frame whose camera the drawn plan was made for (`None` for a cover).
     pub base_seq: Option<u64>,
+    /// Whether the drawn plan was made for this frame's exact request (same camera, size, view and LOD; true on a stationary camera once its plan has landed, even while P1 tiles are still streaming).
+    pub plan_matches_request: bool,
     /// A plan was delivered by the worker this frame: its request frame and its worker time.
     pub delivered: Option<(u64, f64)>,
     /// R was delivered this frame: its request frame, its worker time and whether it was the previous one reused.
@@ -1179,7 +1181,17 @@ impl PlanPipeline {
         .map_err(|e| e.to_string())?;
         let wanted =
             self.current.as_ref().map(|c| c.plan.nodes.iter().enumerate().map(|(i, n)| (n.tile, i as f64)).collect()).unwrap_or_default();
-        Ok(PipelineFrame { frame: self.frame, base_seq: base.map(|c| c.seq), draw, delivered, residency_delivered, requested, wanted })
+        let drawn_base = (draw.kind != DrawKind::Cover).then_some(base).flatten();
+        Ok(PipelineFrame {
+            frame: self.frame,
+            base_seq: drawn_base.map(|c| c.seq),
+            plan_matches_request: drawn_base.is_some_and(|c| c.request == *req),
+            draw,
+            delivered,
+            residency_delivered,
+            requested,
+            wanted,
+        })
     }
 }
 
