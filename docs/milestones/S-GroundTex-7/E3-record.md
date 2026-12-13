@@ -8,7 +8,7 @@ Branch & package: `spike/sgt7-e3-pruning`; results in `spikes/sm-node-pruning/re
 |---|---|---|---|---|
 | Cost | num | `alpine-30m <= 2.5 ms` (`REND-077`, 2026-12-13) | static 3-entry ceiling at `0 B local`: `3.078 -> 2.999 ms` (`-0.079 ms`, `-2.6%`); with `E2_HB` (`80 B local`): `3.380 -> 3.440 ms` (`+0.060 ms`, 300 m `-0.023..-0.076 ms`) | fail (early park) |
 | Shader counts | num | `BUILD-093 <= 168 regs, 0 B local` (2026-12-13) | `base-nohb` and `ceil3-nohb`: `168 regs, 0 B local, 0 B stack` (`180,096 -> 176,384 B`, `-3,712 B`); `E2_HB=1` adds `+80 B local` (`sa: E5Sample` live across 2nd `e5_sample_f`) | pass (`nohb`) |
-| Parity + fuzz + viewer | func | `0 px > 2/255` (13 poses) + CPU fuzz + `look-viewer` HTML diff | Phase 2 CPU interval pruning skipped on Phase 1 gate fail; `sgt7-e3-look-viewer.html` built comparing `base` vs `ceil3` (`nohb` & `hb`) | parked (Phase 1 gate) |
+| Parity + fuzz + viewer | func | `0 px > 2/255` (13 poses) + CPU fuzz + `look-viewer` HTML diff | Phase 2 CPU interval pruning skipped on Phase 1 gate fail; `sgt7_e3_look_viewer.html` built comparing `base-nohb` vs `ceil3-nohb` (3 alpine poses) | parked (Phase 1 gate) |
 
 ## Phase 1 `shader-stats` Attribution (`fs_lit_atmo`, `SURFACE_MATERIAL=1`, RTX 3080 Ti, driver 621.01, naga 30.0.1)
 | Variant | Hash | Regs | Local B | Binary B | Delta vs `base-nohb` |
@@ -29,4 +29,4 @@ Branch & package: `spike/sgt7-e3-pruning`; results in `spikes/sm-node-pruning/re
 ## Recommendation for `D3` & Next Levers
 - **Decision (`D3`):** keep per-node `sm_mean` pruning parked; do not port.
 - **Next levers to attack `alpine-30m <= 2.5 ms`:** (1) `material_breakup` (`-10,368 B`, 24 hashes/px, used by all 3 alpine materials so never pruned by entry masks); (2) M2's second texture set (`-28,544 B`, single-layer flag or cheaper 2nd-set sampling).
-- Owner's look: `sgt7-e3-look-viewer.html` (visual confirmation that `ceil3` drops valley materials while barely moving GPU time).
+- Owner's look: `sgt7_e3_look_viewer.html` (visual confirmation that `ceil3` drops valley materials while barely moving GPU time).
