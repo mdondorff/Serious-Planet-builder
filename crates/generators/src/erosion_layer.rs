@@ -376,6 +376,54 @@ impl ErosionLayer {
         self.change_pair(d).map(|(_, smooth)| smooth)
     }
 
+    /// SPIKE-166: the plain change's tangent gradient at `d` in metres per radian, from one stencil of the own face: the monotone read differenced a
+    /// thousandth of a cell either way along the face's two axes, solved in the tangent plane (no cube-edge blend: an interior read).
+    pub fn change_gradient(&self, d: Vec3) -> Result<Vec3, String> {
+        let g = self.src.grid();
+        let (face, _, _) = direction_to_face(&TangentWarp, d);
+        let w = d.dot(face.normal());
+        let plane = |u: f64| libm::atan(u) / core::f64::consts::FRAC_PI_4;
+        let (s, t) = (plane(d.dot(face.u_axis()) / w), plane(d.dot(face.v_axis()) / w));
+        let n = g.cells;
+        let top = (n - 1) as f64;
+        let (x, y) = (((s + 1.0) * 0.5 * n as f64 - 0.5).clamp(0.0, top), ((t + 1.0) * 0.5 * n as f64 - 0.5).clamp(0.0, top));
+        let (i, j) = ((x as usize).min(n - 2), (y as usize).min(n - 2));
+        let (fx, fy) = (x - i as f64, y - j as f64);
+        let mut held: Vec<HeldTile> = Vec::with_capacity(4);
+        let mut cell = |a: i64, b: i64| -> Result<f64, String> {
+            let (a, b) = (a.clamp(0, n as i64 - 1) as usize, b.clamp(0, n as i64 - 1) as usize);
+            let key = ((a / g.tile) as u32, (b / g.tile) as u32);
+            let pos = match held.iter().position(|(k, _)| *k == key) {
+                Some(p) => p,
+                None => {
+                    held.push((key, self.src.tile(face, key.0, key.1)?));
+                    held.len() - 1
+                }
+            };
+            Ok(held[pos].1.as_ref().map_or(0.0, |tile| f64::from(tile.cell(a % g.tile, b % g.tile))))
+        };
+        let (ii, jj) = (i as i64, j as i64);
+        let mut p = [[0.0; 4]; 4];
+        for (row, dj) in p.iter_mut().zip(-1..=2) {
+            *row = [cell(ii - 1, jj + dj)?, cell(ii, jj + dj)?, cell(ii + 1, jj + dj)?, cell(ii + 2, jj + dj)?];
+        }
+        let e = 1e-3;
+        let (x0, x1) = ((fx - e).max(0.0), (fx + e).min(1.0));
+        let (y0, y1) = ((fy - e).max(0.0), (fy + e).min(1.0));
+        let dfx = (monotone_read(p, x1, fy) - monotone_read(p, x0, fy)) / (x1 - x0);
+        let dfy = (monotone_read(p, fx, y1) - monotone_read(p, fx, y0)) / (y1 - y0);
+        // the tangent of a cell step along each axis (radians a cell)
+        let at =
+            |xx: f64, yy: f64| face_to_direction(&TangentWarp, face, 2.0 * (xx + 0.5) / n as f64 - 1.0, 2.0 * (yy + 0.5) / n as f64 - 1.0);
+        let tan = |v: Vec3| v - d * v.dot(d);
+        let a = tan(at(x + 0.5, y) - at(x - 0.5, y));
+        let b = tan(at(x, y + 0.5) - at(x, y - 0.5));
+        let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
+        let det = aa * bb - ab * ab;
+        let (al, be) = ((dfx * bb - dfy * ab) / det, (dfy * aa - dfx * ab) / det);
+        Ok(a * al + b * be)
+    }
+
     /// The plain read of GEN-188 and the smoothed read of GEN-205 at `d`, from the same stencils (one lookup of the tiles).
     pub fn change_pair(&self, d: Vec3) -> Result<(f64, f64), String> {
         let n = self.src.grid().cells as f64;

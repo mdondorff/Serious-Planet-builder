@@ -34,14 +34,20 @@ thread_local! {
     /// takes the memo's lock once for thousands of heights (GEN-205). The value is the memo's, so it changes no bit.
     static HALO_LAST: std::cell::RefCell<Option<(HaloKey, crate::water_halo::BlockWeights)>> = const { std::cell::RefCell::new(None) };
     /// SPIKE-166: the relief drivers at the layer's cell centres (gradient, height over the sea, recipe weights), for one field (its id).
-    static DRIVER_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), ([f64; 3], f64, [f64; 4])>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
+    static DRIVER_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), NodeRecord>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
     /// SPIKE-166: the last quad of driver nodes this thread read (field id, face, node indices, the four records).
-    static LAST_QUAD: std::cell::RefCell<Option<(u64, u8, i64, i64, [([f64; 3], f64, [f64; 4]); 4])>> = const { std::cell::RefCell::new(None) };
+    static LAST_QUAD: std::cell::RefCell<Option<(u64, u8, i64, i64, [NodeRecord; 4])>> = const { std::cell::RefCell::new(None) };
     /// SPIKE-166: the pre-relief height at the layer's cell centres, for one field (its id).
     static PRE_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), f64>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
     /// SPIKE-166: the fall line at the stamps' hex vertices, for one field (its id).
     static FALL_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, i64, i64, u64), [f64; 2]>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
 }
+
+/// SPIKE-166: a driver node's record: the height over the sea and the recipe weights at each slope cosine of [`RELIEF_SLOPE_COS`].
+type NodeRecord = (f64, [[f64; 4]; 9]);
+
+/// SPIKE-166: the slope cosines a driver node tabulates the recipe weights at (descending; a point interpolates between them).
+pub const RELIEF_SLOPE_COS: [f64; 9] = [1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.45];
 
 /// SPIKE-166: the relief fades in over this height above the sea level of the base (the creases stay below it).
 pub const RELIEF_COAST_M: f64 = 10.0;
@@ -930,7 +936,7 @@ impl ErosionField<'_> {
         // the fall line from the driver lattice where the drivers are read there (no reads of its own), else from the vertex's own gradient
         let g = match &self.layer {
             Some((_, sea)) if lr.file.centre_drivers > 0.0 => {
-                let p = self.relief_point_centres(lr, vd, *sea);
+                let p = self.relief_point_centres(lr, vd, *sea, self.gradient_vec_via_c(&self.src, vd, false));
                 Vec3::new(p.grad[0], p.grad[1], p.grad[2])
             }
             _ => self.surface_gradient(vd, self.gradient_vec_via_c(&self.src, vd, false)),
@@ -1083,19 +1089,9 @@ impl ErosionField<'_> {
         v
     }
 
-    /// SPIKE-166: the drivers at a node of the driver lattice (every `k`-th layer cell centre): the gradient from the neighbouring nodes' stored heights
-    /// (a 2 x 2 Gram solve in the tangent plane), the height over the sea and the recipe weights; memoised by this thread.
-    #[allow(clippy::too_many_arguments)]
-    fn node_drivers(
-        &self,
-        lr: &crate::local_relief::LocalRelief,
-        face: u8,
-        n: f64,
-        k: i64,
-        i: i64,
-        j: i64,
-        sea: f64,
-    ) -> ([f64; 3], f64, [f64; 4]) {
+    /// SPIKE-166: the drivers at a node of the driver lattice (every `k`-th layer cell centre): the height over the sea and the recipe weights
+    /// tabulated over [`RELIEF_SLOPE_COS`] (every driver of the node but the slope, which the point gives); memoised by this thread.
+    fn node_drivers(&self, lr: &crate::local_relief::LocalRelief, face: u8, n: f64, i: i64, j: i64, sea: f64) -> NodeRecord {
         let key = (face, i as u32, j as u32);
         if let Some(r) = DRIVER_MEMO.with(|m| {
             let m = m.borrow();
@@ -1107,33 +1103,20 @@ impl ErosionField<'_> {
         }) {
             return r;
         }
-        let top = n as i64 - 1;
         let d = Self::node_dir(face, n, i, j);
         let h = self.node_h(face, n, i, j);
-        // the neighbouring layer centres (one cell apart, whatever the driver lattice's spacing: the slope at the stored cell's scale)
-        let (i0, i1) = ((i - 1).max(0), (i + 1).min(top));
-        let (j0, j1) = ((j - 1).max(0), (j + 1).min(top));
-        let tan = |v: Vec3| v - d * v.dot(d);
-        let a = tan(Self::node_dir(face, n, i1, j) - Self::node_dir(face, n, i0, j)) * self.radius_m;
-        let b = tan(Self::node_dir(face, n, i, j1) - Self::node_dir(face, n, i, j0)) * self.radius_m;
-        let (da, db) =
-            (self.node_h(face, n, i1, j) - self.node_h(face, n, i0, j), self.node_h(face, n, i, j1) - self.node_h(face, n, i, j0));
-        let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
-        let det = aa * bb - ab * ab;
-        let (al, be) = ((da * bb - db * ab) / det, (db * aa - da * ab) / det);
-        let g = if lr.file.node_gradient > 0.0 {
-            self.surface_gradient(d, self.gradient_vec_via_c(&self.src, d, true))
-        } else {
-            a * al + b * be
-        };
-        let _ = k;
-        let rw = self.recipe_weights_at(lr, &self.src, d, h, g, sea);
-        let mut w4 = [0.0; 4];
-        for (k, w) in rw.iter().take(4).enumerate() {
-            w4[k] = *w;
+        let (e1, _) = d.tangent_basis();
+        let mut tab = [[0.0; 4]; RELIEF_SLOPE_COS.len()];
+        for (row, c) in tab.iter_mut().zip(RELIEF_SLOPE_COS) {
+            // a gradient of slope cosine `c` (its direction does not reach the weights)
+            let g = e1 * libm::sqrt(1.0 / (c * c) - 1.0);
+            let rw = self.recipe_weights_at(lr, &self.src, d, h, g, sea);
+            for (k, w) in rw.iter().take(4).enumerate() {
+                row[k] = *w;
+            }
         }
-        let r = ([g.x, g.y, g.z], h - sea, w4);
-        if r.1.is_finite() {
+        let r = (h - sea, tab);
+        if r.0.is_finite() {
             DRIVER_MEMO.with(|m| {
                 let mut m = m.borrow_mut();
                 if m.0 != self.id || m.1.len() >= PIN_MEMO_CAP {
@@ -1146,9 +1129,10 @@ impl ErosionField<'_> {
         r
     }
 
-    /// SPIKE-166: the drivers at `dir`, bilinear over the four nodes of the driver lattice around it (every `centre_drivers`-th layer cell centre of the
-    /// point's face): the driver interface on the stored samples' cells (ADR 0138 point 7's fixed reads), so no driver is read per point.
-    fn relief_point_centres(&self, lr: &crate::local_relief::LocalRelief, dir: Vec3, sea: f64) -> crate::local_relief::PointIn {
+    /// SPIKE-166: the relief's inputs at `dir` with the drivers on the driver lattice (every `centre_drivers`-th layer cell centre of the point's face,
+    /// bilinear between the four nodes around it; ADR 0138 point 7's fixed reads) and the slope the point's own: the bake's gradient `gvec` (m/rad)
+    /// plus the layer change's from one stencil read; the weights are read from each node's table at the point's slope cosine.
+    fn relief_point_centres(&self, lr: &crate::local_relief::LocalRelief, dir: Vec3, sea: f64, gvec: Vec3) -> crate::local_relief::PointIn {
         let Some((layer, _)) = &self.layer else { unreachable!("the relief needs the layer") };
         let n = layer.cells() as f64;
         let k = (lr.file.centre_drivers as i64).max(1);
@@ -1157,10 +1141,23 @@ impl ErosionField<'_> {
         let (x, y) = ((((s + 1.0) * 0.5 * n - 0.5) / k as f64).max(0.0), (((t + 1.0) * 0.5 * n - 0.5) / k as f64).max(0.0));
         let (xi, yi) = ((libm::floor(x) as i64 * k).min(top - k), (libm::floor(y) as i64 * k).min(top - k));
         let (fx, fy) = ((x - (xi / k) as f64).clamp(0.0, 1.0), (y - (yi / k) as f64).clamp(0.0, 1.0));
-        let nr = lr.file.recipes.len();
-        let mut g = [0.0; 3];
-        let mut hos = 0.0;
-        let mut rw = vec![0.0; nr];
+        // the point's slope
+        let mut g = gvec * (1.0 / self.radius_m);
+        match layer.change_gradient(dir) {
+            Ok(gl) => g = g + gl * (1.0 / self.radius_m),
+            Err(e) => self.fail_text(&e),
+        }
+        let c = 1.0 / libm::sqrt(1.0 + g.dot(g));
+        // its place in the slope table: index and fraction (the table runs down from 1)
+        let last = RELIEF_SLOPE_COS.len() - 1;
+        let mut ti = last - 1;
+        for q in 0..last {
+            if c >= RELIEF_SLOPE_COS[q + 1] {
+                ti = q;
+                break;
+            }
+        }
+        let tf = ((RELIEF_SLOPE_COS[ti] - c) / (RELIEF_SLOPE_COS[ti] - RELIEF_SLOPE_COS[ti + 1])).clamp(0.0, 1.0);
         // the four nodes' records: this thread's last quad when the point lies in it (neighbouring vertices almost always do)
         let quad = match LAST_QUAD
             .with(|q| q.borrow().filter(|(id, f, a, b, _)| *id == self.id && *f == face.0 && *a == xi && *b == yi).map(|x| x.4))
@@ -1168,43 +1165,40 @@ impl ErosionField<'_> {
             Some(q) => q,
             None => {
                 let q = [
-                    self.node_drivers(lr, face.0, n, k, xi, yi, sea),
-                    self.node_drivers(lr, face.0, n, k, xi + k, yi, sea),
-                    self.node_drivers(lr, face.0, n, k, xi, yi + k, sea),
-                    self.node_drivers(lr, face.0, n, k, xi + k, yi + k, sea),
+                    self.node_drivers(lr, face.0, n, xi, yi, sea),
+                    self.node_drivers(lr, face.0, n, xi + k, yi, sea),
+                    self.node_drivers(lr, face.0, n, xi, yi + k, sea),
+                    self.node_drivers(lr, face.0, n, xi + k, yi + k, sea),
                 ];
-                LAST_QUAD.with(|c| *c.borrow_mut() = Some((self.id, face.0, xi, yi, q)));
+                LAST_QUAD.with(|cq| *cq.borrow_mut() = Some((self.id, face.0, xi, yi, q)));
                 q
             }
         };
+        let nr = lr.file.recipes.len().min(4);
+        let mut hos = 0.0;
+        let mut rw = vec![0.0; lr.file.recipes.len()];
         for (qi, w) in [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy].into_iter().enumerate() {
             if w <= 0.0 {
                 continue;
             }
             let rec = quad[qi];
-            for c in 0..3 {
-                g[c] += w * rec.0[c];
-            }
-            hos += w * rec.1;
-            for c in 0..nr.min(4) {
-                rw[c] += w * rec.2[c];
+            hos += w * rec.0;
+            for cc in 0..nr {
+                rw[cc] += w * (rec.1[ti][cc] + tf * (rec.1[ti + 1][cc] - rec.1[ti][cc]));
             }
         }
-        // the interpolated gradient back into the point's tangent plane
-        let gd = g[0] * dir.x + g[1] * dir.y + g[2] * dir.z;
-        let g = [g[0] - gd * dir.x, g[1] - gd * dir.y, g[2] - gd * dir.z];
         let kk = self.radius_m * core::f64::consts::FRAC_PI_4;
         let (px, py) = (s * kk, t * kk);
         let turn = crate::local_relief::HEX_TURN_DEG.to_radians();
-        let (c, sn) = (libm::cos(turn), libm::sin(turn));
+        let (cs, sn) = (libm::cos(turn), libm::sin(turn));
         crate::local_relief::PointIn {
             p: [dir.x * self.radius_m, dir.y * self.radius_m, dir.z * self.radius_m],
             d: dir,
-            grad: g,
+            grad: [g.x, g.y, g.z],
             height_over_sea_m: hos,
             recipe_weights: rw,
             face: face.0,
-            plane: [px * c - py * sn, px * sn + py * c],
+            plane: [px * cs - py * sn, px * sn + py * cs],
         }
     }
 
@@ -1222,7 +1216,7 @@ impl ErosionField<'_> {
             return 0.0;
         }
         let pt = if lr.file.centre_drivers > 0.0 {
-            self.relief_point_centres(lr, dir, sea)
+            self.relief_point_centres(lr, dir, sea, gvec)
         } else {
             self.relief_point(lr, src, dir, e, sea, gvec)
         };
