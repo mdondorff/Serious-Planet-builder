@@ -1759,27 +1759,32 @@ Detail:
 - **THEN** `lease` switches branches in place, `claim` atomically binds `cid` and rejects conflicting `cid`s, `release` (including `--force-clean`) detaches at `origin/main` while preserving `target/`, `worktrees --prune` keeps `slot-*` as `persistent ag2 slot`, and `destroy` refuses leased/dirty slots and removes clean unleased ones
 
 ### Requirement: BUILD-092 The pack command packs library sets into block-compressed ground textures offline
-`cargo xtask pack-assets --sets NAME[,NAME]... [--library DIR] [--out DIR] [--size N]` SHALL read each named set from the library (ADR 0139) through its `manifest.txt`, refuse a set whose licence is not CC0 1.0 or whose file's sha256 or size differs from the manifest, and write a pack: `pack.toml` and three block files `albedo_height.bc` (BC7), `normal.bc` (BC5) and `rough_ao.bc` (BC5), one layer per set in the order given, `N` x `N` texels (default 1024, a power of two of at least 4) with the full mip chain.
+`cargo xtask pack-assets --sets NAME[,NAME]... [--library DIR] [--out DIR] [--size N]` SHALL read each named set from the library (ADR 0139) through its `manifest.txt`, refuse a set whose licence is not CC0 1.0 or whose file's sha256 or size differs from the manifest, and write a pack: `pack.toml` (manifest version 2) and three block files `albedo_height.bc` (BC7), `normal.bc` (BC5) and `rough_ao.bc` (BC5), one layer per set in the order given, `N` x `N` texels (default 1024, a power of two of at least 4) with the full mip chain.
 
 Verify: A
 Status: active
-Source: Lead 2026-12-10 (S-GroundTex-5 E3, order #243; IDs), ADR 0139, ADR 0140, BUILD-090, REND-090, SPIKE-160 ((F), T0)
+Source: Lead 2026-12-10 (S-GroundTex-5 E3, order #243; IDs), S-GroundTex-7 E1 (pack manifest v2 storing `mean_height` and `far_g`, `docs/archive/S-GroundTex-6/{E2,E3}-record.md`), ADR 0139, ADR 0140, BUILD-090, REND-090, REND-091, SPIKE-160 ((F), T0)
 Detail:
 - the processing per set, in f32 linear light before the mips: the Color map's luminance divided by its periodic blur (three box passes of radius N/16), the set's mean kept (SPIKE-160 (F)); the NormalGL map's mean x and y subtracted (T0), then each vector longer than 1 scaled to length 1 (so mip 0's L and the chain's averaging see the same vectors); the direction stored stereographically (REND-090); the height from the Displacement map scaled to [0, 1]; roughness and AmbientOcclusion as read; a source larger than `N` is box-reduced to `N` first;
 - the mips are box means of the level above, in linear light; per texel the normal's direction (the unit of the mean unnormalised normal) and L (its length) are stored as REND-090 says, g = L; the AO map is read and checked against its manifest but not stored (owner, 2026-12-11);
 - the encoder is `intel_tex_2` 0.5.0 (ADR 0140): BC7 with the alpha profile `slow`, BC5 for the normal and for rough_ao; packing runs offline only;
 - a block file is a 32-byte header (`b"PBCK"`, version 1, the format id, size, layers, levels, reserved) and then the blocks layer by layer and level by level, a level of fewer than 4 texels padded to one block by its edge texels;
-- `pack.toml` holds `version = 1`, `size`, `levels`, per set in layer order `name`, `period_m` and `period_u` (the period in 1/32 m, a multiple of 15, so M2's hex row spacing of 13/15 of a period is an integer; from `docs/tools/library/periods.toml`, which refuses any other period), `bedded` (true or false: no in-plane turn or rotation of the set's cells), `mean_roughness` (the mean of the roughness map), `mean_luminance` (the linear Rec. 709 luminance of the albedo's mip 0 after the flatten, its mean), `mean_g` (the mean of g = L over mip 0: the sets' normal maps are not unit length, so a set's mean g darkens it as a whole) and `source_sha256` (the set's archive hash), and per block file its sha256 and size; a pack whose file differs from `pack.toml` is refused by every reader, naming the file;
-- `--out DIR` defaults to `library/packs/<name>/` of the data root; the CI pack is `tests/assets/ground-pack/` (the five sets at `--size 128`), committed, under 1 MB, and the only pack bytes CI reads;
+- `pack.toml` holds `version = 2`, `size`, `levels`, per set in layer order `name`, `period_m` and `period_u` (the period in 1/32 m, a multiple of 15, so M2's hex row spacing of 13/15 of a period is an integer; from `docs/tools/library/periods.toml`, which refuses any other period), `bedded` (true or false: no in-plane turn or rotation of the set's cells), `mean_roughness` (the mean of the roughness map), `mean_luminance` (the linear Rec. 709 luminance of the albedo's mip 0 after the flatten, its mean), `mean_g` (the mean of g = L over mip 0: the sets' normal maps are not unit length, so a set's mean g darkens it as a whole), `mean_height` (the mean of the mip-0 displacement height in `[0, 1]`, replacing load-time BC7 decode), `far_g` (the 1 x 1 last-mip normal length `L` in `[0.01, 1.0]`, replacing per-pixel last-mip fetches), and `source_sha256` (the set's archive hash), and per block file its sha256 and size;
+- `GroundPack::load` requires `version = 2`, validates `mean_height` in `[0, 1]` and `far_g` in `[0.01, 1.0]`, and refuses any other manifest version (including version 1) with an error naming `cargo xtask pack-assets`; a pack whose file differs from `pack.toml` is refused by every reader, naming the file;
+- `--out DIR` defaults to `library/packs/<name>/` of the data root; the CI pack is `tests/assets/ground-pack/` (the five sets at `--size 128`, manifest version 2), committed, under 1 MB, and the only pack bytes CI reads;
 - a set named twice, an unknown set or a missing map is an error naming it; nothing is written for a refused run.
 
 #### Scenario: A pack from fixtures
 - **WHEN** the command packs two fixture sets at size 16 into a temp folder, twice
-- **THEN** the files and `pack.toml` are written, each block file's sha256 matches `pack.toml`, and the second run's decode equals the first's
+- **THEN** the files and `pack.toml` (`version = 2` with `mean_height` and `far_g`) are written, each block file's sha256 matches `pack.toml`, and the second run's decode equals the first's
 
 #### Scenario: Refusals
 - **WHEN** a fixture set has a changed byte, a CC-BY licence, a missing Roughness map, or is named twice
 - **THEN** the command fails naming the set and the file and writes nothing
+
+#### Scenario: Manifest v2 fields and v1 refusal
+- **WHEN** a version 2 pack is loaded, and when a version 1 manifest or out-of-range `mean_height` / `far_g` is loaded
+- **THEN** version 2 loads `mean_height` and `far_g` directly without BC decode, and version 1 or invalid bounds are refused naming `cargo xtask pack-assets` or the bad field
 
 ### Requirement: BUILD-093 The shader statistics command reports the driver's counts per stage of a WGSL entry point
 `cargo xtask shader-stats [--vertex NAME] [--fragment NAME[,NAME]...] [--format F] [--adapter TEXT] [--constant NAME=VALUE]... [--raw] FILE.wgsl...` SHALL run the `planet-render` example `shader_stats` (ash and naga stay render's, ADR 0004), which SHALL compile each file's entry points with naga to SPIR-V with the options wgpu-hal passes on Vulkan, create a pipeline per fragment entry point (with the vertex entry point) and per compute entry point on a Vulkan device with `VK_KHR_pipeline_executable_properties`, and print per stage the driver's register count, local memory, stack and binary size; it draws and times nothing. `test-render` and `editor` SHALL write the terrain's composed WGSL modules into DIR with `--shader-dump DIR`, and only then.
@@ -1811,14 +1816,14 @@ Detail:
 
 Verify: A, C
 Status: active
-Source: Lead 2026-12-12 (S-GroundTex-6 E4: the owner's P1, P2 and the 20 ms CPU of the flight of 2026-12-11, frame 47911; the regions world and the bundle's launch options after the first RTX attempt), VIEW-024, VIEW-026, STRM-016, REND-077, REND-028
+Source: Lead 2026-12-12 (S-GroundTex-6 E4: the owner's P1, P2 and the 20 ms CPU of the flight of 2026-12-11, frame 47911; the regions world and the bundle's launch options after the first RTX attempt), Lead 2026-12-13 (S-GroundTex-7 E4: stationary-camera `plan_age_frames` and bit-exact `pose_at`), VIEW-024, VIEW-026, STRM-016, REND-077, REND-028
 Detail:
 - the order of the checks: the inputs, then (with `--perf`) the reference-adapter check and the readiness gate;
 - the inputs, checked before any GPU work: a terrain repro bundle with a world and its F9 path file (`frame-<n>-path.txt`); refused, naming the file or option: a missing `--repro`, `--replay-path` or `--out-dir`, a file that is not a terrain bundle, a seed-only bundle, a path that does not parse or holds no pose;
-- the clock: frame k shows the pose at `t0 + elapsed`, `t0` the path's first sample time, `elapsed` the replay's wall time since its first frame; positions interpolate linearly, forward and up by a normalised linear blend; the replay ends at the last sample's time;
+- the clock: frame k shows the pose at `t0 + elapsed`, `t0` the path's first sample time, `elapsed` the replay's wall time since its first frame; positions interpolate linearly, forward and up by a normalised linear blend (equal consecutive samples keep their bit-exact vectors without re-normalisation); the replay ends at the last sample's time;
 - the line columns, in order: `frame wall_ms t_ms pose kind resident slots_in_use main_free evicted uploaded queued in_flight substituted blank plan_age_frames plan_ms scheduler_ms upload_ms record_ms gpu` and, on a waited frame, the named GPU times of REND-077 (`terrain water sky_view aerial_perspective sky_composite exposure_histogram exposure_adapt tonemap layer1 span`), else `-`; a replay frame does not time layer 1 (`-`);
   - `kind`: the drawn plan's `exact`, `stale` or `cover`; `substituted`: the plan's nodes drawn as a resident ancestor; `blank`: with nothing resident;
-  - `plan_age_frames`: the frame minus the frame whose camera the drawn plan was made for; `-` for a cover;
+  - `plan_age_frames`: `0` when the drawn plan was made for this frame's exact camera (e.g. a stationary camera whose tiles are still streaming, P1), otherwise the frame minus the frame whose camera the drawn plan was made for; `-` for a cover;
   - `plan_ms` the worker time of a plan delivered in the frame (0 when none), `record_ms` the renderer's CPU record time;
 - the waited frame: every Nth frame renders waited (`render(..., true)`) instead of submitting, which stalls the loop for that frame; its line says `gpu`, the others `-`; `--gpu-every 0` is refused;
 - the totals: frames, the largest `resident`, the evictions, the frames with `substituted` or `blank` above 0 and the longest such run (P1), the largest `plan_age_frames` and the longest run above 0 in seconds (P2), the p50 and p95 of `plan_ms` over the frames that delivered a plan and of `record_ms` over all frames (the CPU), and the first waited frame's GPU times;
@@ -1831,6 +1836,10 @@ Detail:
 #### Scenario: The owner's flight
 - **WHEN** the scene replays `frame-47911-path.txt` with its bundle on the reference machine
 - **THEN** it draws every frame to the path's end and writes `flight.txt` and the totals
+
+#### Scenario: A stationary camera with tiles still streaming
+- **WHEN** the camera stops moving and its plan has landed while P1 tiles are still streaming
+- **THEN** `plan_age_frames` is `0` and consecutive equal poses stay bit-exact through the final sample
 
 #### Scenario: A seed-only bundle
 - **WHEN** the bundle holds no world

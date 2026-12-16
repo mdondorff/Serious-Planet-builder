@@ -9,14 +9,8 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-13)
-S-GroundTex-7 active (`docs/milestones/S-GroundTex-7.md`, 2026-12-13 to 2026-12-16, `ag2-lead`).
-
-| Exit | Step | Lane |
-|---|---|---|
-| E1 | Port E1-E3 (`spike/sgt6-e12-look`, `spike/e3-tone`) + pack manifest v2 (`BUILD-092`) | slot-a |
-| E2 | Earth preset v5 (`SCHEMA_VERSION` 4->5, shallow-water, sand k=150, forest id 10), one `/bless` | slot-a |
-| E4 | `frame-65416` replay + P2 25.2 s stall & 40-60 s plan gap attribution/fix | slot-b |
+## Queue (2026-12-15)
+Between sprints: `S-GroundTex-7` closed 2026-12-15 (`docs/archive/S-GroundTex-7/S-GroundTex-7-report.md`). No active queue rows.
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:

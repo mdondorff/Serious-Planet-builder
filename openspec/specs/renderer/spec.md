@@ -1589,12 +1589,38 @@ Detail:
 - **WHEN** the WGSL of the method is counted on its worst path outside the cube-edge band
 - **THEN** it takes at most 24 texture samples
 
+### Requirement: REND-094 Per-tile one-material flag skips the shader material function
+The CPU frame plan SHALL conservatively bound all eleven surface-material drivers (GEN-221) over every drawn tile and evaluate the body's surface-material table (WDEF-021) in interval arithmetic. Whenever a single material slot's lower weight bound is at least `1 - 0.005` (`ONE_MATERIAL_EPS = 0.005`), the plan SHALL set bit 29 (`NODE_ONE_MATERIAL_BIT`) and write the 6-bit material slot index in bits 16..21 of `tile_refs[node].w` (`SurfaceMaterialPart::node_words`). Lake nodes (from `plan.water` or `NODE_LAKE_BIT` in `part.node_words`), previewed nodes (`node.preview` or `TileState::Previewed`), and fine-channel atlas nodes with unseen texels SHALL remain unflagged. When bit 29 is set, `material_lit` in the terrain fragment shader SHALL bypass `sm_drivers` and `sm_mean` and read that material slot's appearance and texture layer directly.
+
+Verify: A, C
+Status: active
+Source: S-GroundTex-7 E1 (promoted from S-GroundTex-6 E1, `docs/archive/S-GroundTex-6/E1-record.md`, `tag spike/sgt6-e12-look` a1b0fa63d), REND-080, REND-091, REND-092, GEN-221, CON-03, CON-14
+Detail:
+- `TileDriverRanges::from_compact_tile` summarizes each `CompactTile` once on upload (cached per resident tile in `TerrainRenderer` for O(1) live-viewer lookup without rebuilding tiles on the frame thread, CON-22):
+  - `slope_cos`: spherical-cone bound enclosing all fine and parent unit normals (`phi = max_i acos(n_i . mean_n)`), tile sample directions (`alpha = max_ij acos(d_ij . up_center)`), and a `1e-4` rad rounding margin (`libm` in f64, CON-14), falling back to `[-1, 1]` if `cos(phi) <= 0`; because a cone around `mean_n` is convex and scale-invariant, every bilinear interpolation, normalization, and fine/parent morph stays inside the bound;
+  - `height_m`: `[min, max]` of fine heights;
+  - climate: `[min, max]` of 9x9 `climate_words`, with lapse applied conservatively (`[temp_min - lapse(h_max), temp_max - lapse(h_min)]`);
+  - drivers and channels: `[min, max]` of 9x9 `driver_words` (`soil`, `moisture`, `insolation`) and `channel_words` (`fill`, `erosion`), unioned with decoded fine-channel atlas texels (`AtlasCellRanges::from_atlas_texels`) when a node uses `plan.channel_atlas`;
+  - `sea`: decoded directly from `part.node_words[k]` (`NODE_SEA_BIT` and bits 8..15 indexing `part.table` at `LEVELS_VEC4`, matching `node_liquid` and `material.rs`), so `liquid_depth_m` is `[max(sea_lo, fill_lo), max(sea_hi, fill_hi)]`;
+  - `breakup`: always `[0, 1]`.
+- `trap_range` computes the exact min/max of each unimodal trapezoid response over an interval (with break-up widening `[-k/2, +k/2]`); `weight_bounds` propagates exact monotonic bounds through overlays, substrates (`p_lo / max(p_lo + sum_{j != i} p_j_hi, 1)`), and fallback.
+- Flagging condition: `lo[slot] >= 1.0 - 0.005` and `slot < 64`.
+- On a flagged node, `material_lit` skips `sm_drivers` and `sm_mean`, sets `ms.acc = mtab.appearance[slot]`, and sets `ms.l0 = sm_mask(layer, 0.0)` and `ms.l1 = sm_mask(layer, 4.0)` from `layer = mtab.slot_aux[slot].z` (with `NO_LAYER = 255.0` producing zero masks for materials without a set), feeding `ground_sets` identically to a weight-1.0 unflagged fragment.
+
+#### Scenario: Flagged tile has zero violations under CPU fuzzing
+- **WHEN** `one_material_bits` flags a tile across Earth v5 rules and sea levels
+- **THEN** no sampled point on that tile (including interior bilinear positions, parent morphs, and break-up extremes) weighs any second material at `>= 0.005`
+
+#### Scenario: Flagged renders match unflagged renders
+- **WHEN** terrain poses are rendered with `NODE_ONE_MATERIAL_BIT` enabled versus cleared
+- **THEN** `0` pixels differ by more than `2/255` across all 13 tested poses
+
 ### Requirement: REND-092 The surface material's liquid depth is the fragment's own
 The surface material function (REND-080) SHALL read a fragment's liquid depth as `max(sea, fill, lake)` (terms in the Detail): the sea's depth on a sea node, the fragment's fill depth, and the lake's depth on a node with the lake mark where the water pass draws its water. A lake node SHALL carry no level in its material word; the renderer SHALL set its lake mark only in a frame that writes its water record. The CPU functions `liquid_depth` and `lake_liquid` are the authority; the shader SHALL compute them bit-exact, the lake term from the cover it samples. Known limit: a dry basin below the sea inside a sea node is drawn wet (ADR 0051 point 6).
 
 Verify: A, B, C
 Status: active
-Source: Lead 2026-12-11 (S-GroundTex-5 E2, order #242; the sea term gated by the node's sea mark; S3, the lake's level under its mask, frame 65416; the word's free bits for E5), owner's F9 frame 27989 (2026-12-10), REND-080, REND-079, REND-065, ADR 0051 point 6
+Source: Lead 2026-12-11 (S-GroundTex-5 E2, order #242; the sea term gated by the node's sea mark; S3, the lake's level under its mask, frame 65416; the word's free bits for E5), S-GroundTex-7 E1 (REND-094 bit 29 + bits 16..21), owner's F9 frame 27989 (2026-12-10), REND-080, REND-079, REND-065, REND-094, ADR 0051 point 6
 Detail:
 - `sea` = `max(W_sea - h, 0)` on a sea node (a water node of the plan whose body is not a lake, `WaterNode.lake` false), W_sea that node's level, h the fragment's height; else 0;
 - `fill` = the fragment's fill depth (`tile_channels`, REND-079; 0 where the tile has no bake);
@@ -1609,7 +1635,9 @@ Detail:
   |---|---|---|
   | 0 to 7 | the rule word (REND-080) | the material plan |
   | 8 to 15 | a sea node's level slot in the table's uniform (REND-080's slots) | the material plan |
-  | 16 to 29 | free (E5 plans a per-tile one-material flag and a material index here) | none |
+  | 16 to 21 | one-material slot index `0..63` (REND-094, valid when bit 29 is set) | the material plan |
+  | 22 to 28 | free | none |
+  | 29 | the one-material mark (REND-094; never set on a lake or previewed node) | the material plan |
   | 30 | the lake mark | the renderer, on every lake node in a frame that writes the water records |
   | 31 | the sea mark | the material plan |
 - why the lake term (S3): the baked fill (GEN-120's pit depth) does not hold the lake stage's lakes, so under the piedmont lake of frame 65416 the fill alone drew grass under the water;
@@ -1642,12 +1670,16 @@ Detail:
 - **WHEN** the shader's liquid read runs on the draw's node words, heights and fill depths
 - **THEN** it equals `liquid_depth` bit for bit
 
+#### Scenario: One-material bit coexists with sea and lake marks
+- **WHEN** a sea node carries a level slot in bits 8..15 and `NODE_ONE_MATERIAL_BIT` (bit 29) with a slot in bits 16..21
+- **THEN** the sea mark (bit 31), level slot (bits 8..15), rule word (bits 0..7), and one-material slot (bits 16..21, bit 29) do not overlap, and a lake node never sets bit 29
+
 ### Requirement: REND-091 The ground's material textures follow the function's sets
-When the lit plan turns the surface material function on (REND-080) and the material texture pack is bound (REND-090), the terrain shader SHALL replace today's ground detail with M2's hex sampling of the two largest texture sets of the function's weights summed per set (Detail). The sets' weights SHALL be continuous in the function's weights everywhere. The albedo and roughness levels SHALL be the function's mean, and the sets their variation. Turned off, no pixel SHALL change, and the product pipelines SHALL hold none of its code.
+When the lit plan turns the surface material function on (REND-080) and the material texture pack is bound (REND-090), the terrain shader SHALL replace today's ground detail with M2's hex sampling of the two largest texture sets of the function's weights summed per set (Detail), height-blended at S1's cut using `albedo_height.a` and normalized on direct light by each set's far normal length `far_g` from the material uniform. The sets' weights SHALL be continuous in the function's weights everywhere. The albedo and roughness levels SHALL be the function's mean, and the sets their variation. Turned off, no pixel SHALL change, and the product pipelines SHALL hold none of its code.
 
 Verify: A, B, C
 Status: active
-Source: Lead 2026-12-10 (S-GroundTex-5 E1, order #241); the owner's D2 of S-GroundTex-5 and the lead, 2026-12-12 (the viewer discovers the pack); owner 2026-12-11 (AO out of g: REND-090, #2000); owner with Carbon 2026-12-10 (D1 of S-GroundTex-4: E1 and M2 promoted into O5); `spikes/sgt4-e4/results/` (E4; F9 31857's hard edge from the cut by slot); SPIKE-161, SPIKE-160, REND-080, REND-044, REND-089, REND-090, LOOK-015, LOOK-016, GEN-221; owner 2026-12-11 via the lead (#244: the pack's source, E3's task 4.3)
+Source: Lead 2026-12-10 (S-GroundTex-5 E1, order #241); the owner's D2 of S-GroundTex-5 and the lead, 2026-12-12 (the viewer discovers the pack); owner 2026-12-11 (AO out of g: REND-090, #2000); owner with Carbon 2026-12-10 (D1 of S-GroundTex-4: E1 and M2 promoted into O5); S-GroundTex-7 E1 (promoted from S-GroundTex-6 E1 spill fix, E2 height blend at S1's cut, E3 `far_g` direct-light normaliser: `docs/archive/S-GroundTex-6/{E1,E2,E3}-record.md`, `tag spike/sgt6-e12-look` a1b0fa63d, `origin/spike/e3-tone` 53a39535b; owner 2026-12-12, 2026-12-13, and 2026-12-15); `spikes/sgt4-e4/results/` (E4; F9 31857's hard edge from the cut by slot); SPIKE-161, SPIKE-160, REND-080, REND-044, REND-089, REND-090, REND-094, BUILD-092, BUILD-093, LOOK-015, LOOK-016, GEN-221, ADR 0142; owner 2026-12-11 via the lead (#244: the pack's source, E3's task 4.3)
 Detail:
 - depends on REND-090 (E3's layout, the pack and its manifest), LOOK-016 (E3's per-material set, f0 and metallic), REND-089 (#1982's draw order) and REND-044 at 2.5 ms (the change `ground-share-2p5`); archived only after they are on main;
 - the pack's source:
@@ -1667,18 +1699,23 @@ Detail:
 - the second set's fade on its ratio to the first: `r = (s2 - s3) / max(s1 - s3, 1e-30)`, `f = smoothstep(0.44, 0.54, r)`; the second set is sampled only where `f > 0`; its weight becomes `f w2`, and `(1 - f) w2` moves to the flat share, so the weights still sum to 1; where the first and second swap `r = 1` (both full), so the blend stays continuous; the floor 1e-30 only guards 0 / 0 (at `s1 = s3`, `w2 = 0`) and keeps `r` within [0, 1], so `r = 1` at every swap;
 - why the ratio over [0.44, 0.54] (S-GroundTex-6 S1, formerly S-GroundTex-5 S5; the owner's "cost b" and the lead's pick of the range, 2026-12-12; formerly the share `w2` over [0.03, 0.06]): WDEF-021's version-4 ramps (250 to 900 mm) mix sand and grass over wide areas, so two sets were sampled almost everywhere there; ground shading at hills-30m-midday rose from 1.95 ms (main) to 2.55 ms; with this fade it is 2.24 ms, the 300 m hills poses 2.14 to 2.23 ms (medians of three runs, RTX); a fade on the share alone (2.10 ms) jumps by up to 0.32 where the first and second swap near the third (numerics review); the look change at hills-30m against that share fade is at most 4/255;
 - a set's sample: M2 at E3's level 11 of S-GroundTex-3 (the hex fetch with its cube-edge cross-fade, the two-stage fade over the set's lod 4 to 6 and 6.5 to 8, the distance fade to the set's far value); each set's period from the pack's manifest;
-- the composite:
+- spill fix (S-GroundTex-6 E1): `E5Frag` stores tangent-projected `pu = up - nrm * dot(up, nrm)` instead of `tvx[4]`/`tvy[4]`, and vertical taps rebuild their plane axes via `e5_vaxes(f, cs)`; in `ground_sets`, the first set's sample is collapsed to scalar luminance, roughness, height-blend elevation `ea`, and normal before calling `e5_sample_f(b.second, ...)` to avoid local-memory spills (example measurement on `NVIDIA GeForce RTX 3080 Ti Laptop GPU`, driver `621.01`, naga `30.0.1`, `fs_lit_atmo`, `SURFACE_MATERIAL=1`: `168 regs, 0 B local, 0 B stack, 181,632 B`, ADR 0142);
+- uniform per-set constants (`set_aux2`, BUILD-092 v2): `MaterialTable` carries `set_aux2: array<vec4<f32>, 8>` (`MATERIAL_TABLE_BYTES = 14,880`) holding `(mean_height, far_g, 0, 0)` per set; `e5_far` uses `far_g` directly with zero texture fetches;
+- height blend at S1's cut (S-GroundTex-6 E2): each set's height (`albedo_height.a`) rides M2's taps, planes, variance-preserving blend, and distance fades (`E5Sample.h`, faded to manifest `mean_height` at far). When both `wa0 > 0` and `wb0 > 0` (at S1's `[0.44, 0.54]` cut), `ea = wa0 + 0.5 * (ha - mean_h[first])`, `eb = wb0 + 0.5 * (hb - mean_h[second])`, `em = max(ea, eb)`, `ba = wa0 * max(ea - em + 0.05, 0)`, `bb = wb0 * max(eb - em + 0.05, 0)`, `t = (wa0 + wb0) / max(ba + bb, 1e-30)`, `wa = ba * t`, `wb = bb * t`; at far LOD (`ha == mean_h`, `hb == mean_h`) the blend collapses smoothly with M2's distance fade;
+- the composite and `far_g` direct-light normaliser (S-GroundTex-6 E3):
 
   | Output | Formula |
   |---|---|
-  | albedo | the function's mean albedo (`acc.xyz`) times `w0 + w1 l1 / m1 + w2' l2 / m2`; `l` a set's texel luminance (Rec. 709, linear), `m` its mean luminance from the manifest (at least 0.01; a pack below is refused) |
+  | albedo | the function's mean albedo (`acc.xyz`) times `w0 + wa l1 / m1 + wb l2 / m2`; `l` a set's texel luminance (Rec. 709, linear), `m` its mean luminance from the manifest (at least 0.01; a pack below is refused) |
   | roughness | the function's mean roughness (`acc.w`) times the same blend of each set's texel roughness over its mean roughness (at least 0.02; a pack below is refused), clamped to 0.02 to 1 |
-  | diffuse factor | `w0 + w1 g1 + w2' g2`, `g` the length of a set's sampled tangent normal (its direction times `rough_ao.g`) |
-  | shading normal | the normalised `w0 n_geo + w1 n1 + w2' n2` |
+  | diffuse factor | `w0 + wa g1 + wb g2`, `g` the length of a set's sampled tangent normal (its direction times `rough_ao.g`) |
+  | far normal length (`gnorm`) | `w0 + wa far_g[first] + wb far_g[second]`, `far_g` the set's 1 x 1 last-mip normal length from `set_aux2` (at least 0.01) |
+  | direct-light diffuse ratio | `diffuse / max(gnorm, 1e-3)` on direct sun light only (`parts.dir * (dm * ml.diffuse)` in `fs_lit_atmo_view`; `select(ml.mul, ml.mul * ml.diffuse, g.mode.x == 0u)` in `fs_lit_view`), equal to `1.0` past the distance fade; ambient light and the albedo debug view take `1.0` (no diffuse factor) |
+  | shading normal | the normalised `w0 n_geo + wa n1 + wb n2` |
 
   f0 and metallic come from LOOK-016. With the pack bound, REND-080's lit multiplier and today's detail octaves, normal and tone are not applied. Both lit entries (with and without the atmosphere) light the fragment with the shading normal; they form the climate albedo from it, and the multiplier divides by that albedo, so it cancels;
 - off: the function off, the pack not bound, or a debug view other than the albedo view (which shows the lit albedo, as under REND-080): today's ground detail and REND-080's multiplier as before;
-- cost: all ground shading (REND-044's share) at most 2.5 ms, the median at each of the 10 non-alpine poses of the ground baseline (REND-077), RTX, with REND-089's order.
+- cost: all ground shading (REND-044's share) at most 2.5 ms, the median at each of the 10 non-alpine poses of the ground baseline (REND-077), RTX, with REND-089's order. Measured on S-GroundTex-7 E1+E2 (`NVIDIA GeForce RTX 3080 Ti Laptop GPU`, 1440p, 3 rounds x 41 frames, Earth v5, `ground-1024` v2): all 10 non-alpine poses 1.766-2.208 ms and `alpine-300m-midday` 2.450 ms (11/13 <= 2.5 ms); `alpine-300m-sunset` 2.589 ms and `alpine-30m-midday` 2.991 ms (Earth v5 alpine named limits accepted by owner 2026-12-15; Earth v4/v5 flags 0/2,959 alpine nodes vs v3's 429/2,959; -0.389 ms faster than v4 `base-hb` 3.380 ms).
 
 #### Scenario: A set leaves where the second and third tie
 - **WHEN** a fragment's set sums are 0.5, 0.25 and 0.25
@@ -1703,6 +1740,10 @@ Detail:
 #### Scenario: A bad pack folder is refused
 - **WHEN** `--ground-pack` names a folder with no `pack.toml`
 - **THEN** the run is refused before a device opens, naming the folder and the missing manifest
+
+#### Scenario: Height blend preserves weights and collapses at far LOD
+- **WHEN** two sets are active at S1's cut with heights `(h_a, h_b)` near and `(mean_h_a, mean_h_b)` past M2's distance fade
+- **THEN** `wa + wb == wa0 + wb0` at every fragment (even near `r = 0.44` via the `1e-30` normalisation floor), direct-light diffuse ratio approaches `1.0` past the distance fade, and ambient light / albedo view take no diffuse factor
 
 ### Requirement: REND-090 The ground textures are three block-compressed arrays in one bind-group layout
 The terrain renderer SHALL bind the ground's texture sets from one pack (BUILD-092) as three `texture_2d_array<f32>` in terrain bind group 0, one layer per set in the pack's layer order, each with the full mip chain, at bindings 8, 9 and 12 with their sampler at 11 (Detail). The shader SHALL decode the normal's direction from its stereographic projection and take the tangent vector as the direction times g, so the length of the blended vectors scales the diffuse as SPIKE-160's level 11 did (REND-087). An adapter without `TEXTURE_COMPRESSION_BC` SHALL bind the same pack decoded at load, with the same bindings and the same shader.
