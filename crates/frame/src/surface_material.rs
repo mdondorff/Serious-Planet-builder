@@ -15,8 +15,8 @@ pub const GPU_LEVELS: usize = 256;
 /// The bytes of the packed table: a header vec4, a flags vec4 (x: the lit ground uses the weights), the entries, the responses' corners and channel words,
 /// the appearances, the rules' biases (three vec4 a rule for the eleven channels), the rules' scales (sixteen vec4 a rule for sixty-four materials) and the
 /// frame's water levels (sixty-four vec4), then (spike/sm-spillfree, S-GroundTex-4 E1) each response's trapezoid encoded for the branch- and division-free
-/// form ([`trap_encode`], one vec4 a response), then (REND-091) per material slot `(f0, metallic, layer, flags)` and per texture set `(mean luminance,
-/// mean roughness, period in 1/32 m, flags)` ([`put_sets`]).
+/// form ([`trap_encode`], one vec4 a response), then (REND-091) per material slot `(f0, metallic, layer, flags)`, per texture set `(mean luminance,
+/// mean roughness, period in 1/32 m, flags)` and `(mean height, far_g, 0, 0)` ([`put_sets`]).
 pub const MATERIAL_TABLE_BYTES: usize = 16
     * (2 + GPU_ENTRIES
         + 2 * GPU_RESPONSES
@@ -26,7 +26,7 @@ pub const MATERIAL_TABLE_BYTES: usize = 16
         + GPU_LEVELS / 4
         + GPU_RESPONSES
         + GPU_MATERIALS
-        + crate::material_sets::MAX_LAYERS);
+        + 2 * crate::material_sets::MAX_LAYERS);
 /// The first vec4 of the levels in the packed table.
 const LEVELS_VEC4: usize = 2 + GPU_ENTRIES + 2 * GPU_RESPONSES + GPU_MATERIALS + 3 * GPU_RULES + 16 * GPU_RULES;
 /// The first vec4 of the encoded trapezoids (after the levels).
@@ -35,12 +35,22 @@ const TRAP_VEC4: usize = LEVELS_VEC4 + GPU_LEVELS / 4;
 pub const SLOT_AUX_VEC4: usize = TRAP_VEC4 + GPU_RESPONSES;
 /// The first vec4 of the per-set `(mean luminance, mean roughness, period in 1/32 m, flags: bit 0 bedded)` (REND-091), after the slots'.
 pub const SET_AUX_VEC4: usize = SLOT_AUX_VEC4 + GPU_MATERIALS;
+/// The first vec4 of the per-set `(mean height, far_g, 0, 0)` (REND-091, BUILD-092 v2), after `set_aux`.
+pub const SET_AUX2_VEC4: usize = SET_AUX_VEC4 + crate::material_sets::MAX_LAYERS;
 /// Bit 31 of a node's material word: the sea mark, a node the water plan draws as the sea (its liquid depth reads `max(W - h, 0)`, W the level in the slot
 /// of bits 8 to 15, REND-080 and REND-092; a lake node carries no level); bits 0 to 7 the rule word. The word's map is REND-092's.
 pub const NODE_SEA_BIT: u32 = 1 << 31;
 /// Bit 30 of a node's material word: the lake mark (REND-092), set by the renderer on a lake node whose water record it wrote in the frame, with or
-/// without a mask slot ([`with_lake_mark`]); the fragment reads the lake's level and mask from that record. Bits 16 to 29 are free.
+/// without a mask slot ([`with_lake_mark`]); the fragment reads the lake's level and mask from that record.
 pub const NODE_LAKE_BIT: u32 = 1 << 30;
+/// Bit 29 of a node's material word: the per-tile one-material flag (REND-094), set by the plan when one material holds at least `1 - ONE_MATERIAL_EPS`
+/// everywhere on the tile; bits 16 to 21 carry its material slot index (`0..63`). Bits 22 to 28 are free.
+pub const NODE_ONE_MATERIAL_BIT: u32 = 1 << 29;
+/// Bit shift and mask of the one-material slot index in a node's material word (REND-094).
+pub const NODE_ONE_MATERIAL_SHIFT: u32 = 16;
+pub const NODE_ONE_MATERIAL_MASK: u32 = 0x3f;
+/// Maximum allowed weight of any other material on a node flagged with [`NODE_ONE_MATERIAL_BIT`] (REND-094).
+pub const ONE_MATERIAL_EPS: f64 = 0.005;
 /// The mask value from which a lake's mask is wet: the water pass draws the lake there (REND-065), and the material reads the lake's depth there (REND-092).
 pub const LAKE_MASK_WET: f32 = 0.5;
 /// The bits of the rule word and the shift of the level slot in a node's material word.
@@ -376,13 +386,16 @@ pub fn build_part(
 }
 
 /// A texture set of the material texture pack as REND-091 reads it: its layer's mean luminance (Rec. 709, linear) and mean roughness, its period in
-/// 1/32 m (a multiple of 15: M2's hex row spacing is 13/15 of it) and whether it is bedded (no in-plane turn of its cells).
+/// 1/32 m (a multiple of 15: M2's hex row spacing is 13/15 of it), whether it is bedded (no in-plane turn of its cells), its mean displacement height
+/// in `[0, 1]` (height blend), and its last-mip normal length `far_g` in `[MIN_SET_FAR_G, 1]` (far tone normaliser and `e5_far`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SetConstants {
     pub mean_luminance: f32,
     pub mean_roughness: f32,
     pub period_u: i32,
     pub bedded: bool,
+    pub mean_height: f32,
+    pub far_g: f32,
 }
 
 /// The lowest mean luminance a set may have: the albedo is the function's mean times the texel's luminance over the set's mean (REND-091).
@@ -391,10 +404,13 @@ pub const MIN_SET_LUMINANCE: f32 = 0.01;
 pub const NO_LAYER: f32 = 255.0;
 /// The lowest mean roughness a set may have: the roughness is the function's mean times the texel's over the set's mean (REND-091).
 pub const MIN_SET_ROUGHNESS: f32 = 0.02;
+/// The lowest far normal length `far_g` a set may have (REND-091 divides direct diffuse by the sets' blended `far_g`).
+pub const MIN_SET_FAR_G: f32 = 0.01;
 
 /// Write REND-091's regions into a packed table: per material slot (the table's order) its `(f0, metallic, layer)` (LOOK-016), per layer its
-/// constants. Refused, naming the cause: more layers than the shader sums, a slot naming a layer the pack lacks, a set's mean luminance below
-/// [`MIN_SET_LUMINANCE`] or mean roughness below [`MIN_SET_ROUGHNESS`], a period not a positive multiple of 15/32 m, more slots than the uniform holds.
+/// constants (`set_aux` and `set_aux2`). Refused, naming the cause: more layers than the shader sums, a slot naming a layer the pack lacks, a set's
+/// mean luminance below [`MIN_SET_LUMINANCE`], mean roughness below [`MIN_SET_ROUGHNESS`], mean height outside `[0, 1]`, `far_g` outside
+/// `[MIN_SET_FAR_G, 1]`, a period not a positive multiple of 15/32 m, more slots than the uniform holds.
 pub fn put_sets(table: &mut [u8], slots: &[(f32, f32, Option<usize>)], sets: &[SetConstants]) -> Result<(), String> {
     use crate::material_sets::MAX_LAYERS;
     if table.len() != MATERIAL_TABLE_BYTES {
@@ -415,6 +431,12 @@ pub fn put_sets(table: &mut [u8], slots: &[(f32, f32, Option<usize>)], sets: &[S
         }
         if c.period_u <= 0 || c.period_u % 15 != 0 {
             return Err(format!("texture set {k} has a period of {}/32 m, not a positive multiple of 15/32 m", c.period_u));
+        }
+        if !c.mean_height.is_finite() || !(0.0..=1.0).contains(&c.mean_height) {
+            return Err(format!("texture set {k} has a mean height of {}, outside [0, 1]", c.mean_height));
+        }
+        if !c.far_g.is_finite() || !(MIN_SET_FAR_G..=1.0).contains(&c.far_g) {
+            return Err(format!("texture set {k} has a far_g of {}, outside [{MIN_SET_FAR_G}, 1]", c.far_g));
         }
     }
     let mut put = |vec4: usize, v: [f32; 4]| {
@@ -440,6 +462,7 @@ pub fn put_sets(table: &mut [u8], slots: &[(f32, f32, Option<usize>)], sets: &[S
     }
     for (k, c) in sets.iter().enumerate() {
         put(SET_AUX_VEC4 + k, [c.mean_luminance, c.mean_roughness, c.period_u as f32, if c.bedded { 1.0 } else { 0.0 }]);
+        put(SET_AUX2_VEC4 + k, [c.mean_height, c.far_g, 0.0, 0.0]);
     }
     Ok(())
 }
@@ -487,16 +510,20 @@ pub fn liquid_depth(sea_level: Option<f32>, height: f32, fill: f32) -> f32 {
     sea.max(fill)
 }
 
-/// [`liquid_depth`] of node `node` of `part` read as the shader reads it: the sea mark (bit 31) and the level slot of the node's word, the level from the
-/// table's slots.
-pub fn node_liquid(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f32) -> f32 {
-    let word = part.node_words[node];
-    let sea = (word & NODE_SEA_BIT != 0).then(|| {
+/// The sea level `W` carried by node `node` of `part`, decoded exactly as the shader reads `NODE_SEA_BIT` and `mtab.levels` (REND-092).
+pub fn node_sea_level(part: &SurfaceMaterialPart, node: usize) -> Option<f32> {
+    let word = *part.node_words.get(node)?;
+    (word & NODE_SEA_BIT != 0).then(|| {
         let slot = ((word >> NODE_LEVEL_SHIFT) & 0xff) as usize;
         let at = 16 * LEVELS_VEC4 + 4 * slot;
         f32::from_le_bytes(part.table[at..at + 4].try_into().expect("four bytes"))
-    });
-    liquid_depth(sea, height, fill)
+    })
+}
+
+/// [`liquid_depth`] of node `node` of `part` read as the shader reads it: the sea mark (bit 31) and the level slot of the node's word, the level from the
+/// table's slots.
+pub fn node_liquid(part: &SurfaceMaterialPart, node: usize, height: f32, fill: f32) -> f32 {
+    liquid_depth(node_sea_level(part, node), height, fill)
 }
 
 /// [`node_liquid`] with the lake term (REND-092): `max(max(sea, fill), lake)` where the node's word carries the lake mark and `lake` = (its record's level,

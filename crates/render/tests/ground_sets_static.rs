@@ -1,7 +1,7 @@
 //! TEST-232 (S-GroundTex-5 E1, REND-091), tier A: the product pipelines' sources hold none of REND-091's code (the static check of TEST-226's off
 //! path), and the plan's set names resolve against the bound pack into the uniform's regions, a name the pack lacks refused naming it.
 
-use planet_frame::surface_material::{build_part, SurfaceMaterialTable, NO_LAYER, SET_AUX_VEC4, SLOT_AUX_VEC4};
+use planet_frame::surface_material::{build_part, SurfaceMaterialTable, NO_LAYER, SET_AUX2_VEC4, SET_AUX_VEC4, SLOT_AUX_VEC4};
 use planet_render::groundpack::PackSet;
 
 // spec: TEST-232
@@ -31,7 +31,21 @@ fn both_lit_entries_shade_with_the_normal_material_lit_returns() {
         let lit = body.find(shade).unwrap_or_else(|| panic!("{name}: {shade}"));
         assert!(ml < normal && normal < lit, "{name}: the light is formed before material_lit's normal");
         if ground_sets {
-            assert!(source.contains("gs.albedo * gs.diffuse / gbase"), "{name}: the multiplier divides by the shaded normal's albedo");
+            assert!(
+                source.contains("return MaterialLit(gs.albedo / gbase, gs.rough, gs.normal, gs.diffuse / max(gs.gnorm, 1e-3));"),
+                "{name}: the multiplier divides by the shaded normal's albedo and passes diffuse/gnorm separately"
+            );
+            if name.contains("atmosphere") {
+                assert!(
+                    source.contains("var amb = parts.amb * dm;") && source.contains("var dir = parts.dir * (dm * ml.diffuse);"),
+                    "{name}: ambient takes no diffuse factor, direct takes ml.diffuse"
+                );
+            } else {
+                assert!(
+                    source.contains("let mul = select(ml.mul, ml.mul * ml.diffuse, g.mode.x == 0u);"),
+                    "{name}: direct lit takes ml.diffuse, albedo view takes ml.mul"
+                );
+            }
         }
     }
 }
@@ -45,6 +59,8 @@ fn set(name: &str, period_u: i32, bedded: bool) -> PackSet {
         mean_roughness: 0.6,
         mean_luminance: 0.25,
         mean_g: 0.9,
+        mean_height: 0.45,
+        far_g: 0.72,
     }
 }
 
@@ -77,6 +93,7 @@ fn the_plans_set_names_resolve_against_the_pack_and_a_name_it_lacks_is_refused()
     assert_eq!([f(&table, SLOT_AUX_VEC4, 2), f(&table, SLOT_AUX_VEC4 + 1, 2), f(&table, SLOT_AUX_VEC4 + 2, 2)], [1.0, NO_LAYER, 0.0]);
     assert_eq!([f(&table, SLOT_AUX_VEC4, 0), f(&table, SLOT_AUX_VEC4, 1)], [0.045, 0.25]);
     assert_eq!([f(&table, SET_AUX_VEC4 + 1, 0), f(&table, SET_AUX_VEC4 + 1, 1)], [0.25, 0.6]);
+    assert_eq!([f(&table, SET_AUX2_VEC4 + 1, 0), f(&table, SET_AUX2_VEC4 + 1, 1)], [0.45, 0.72]);
     // The generated `sm_mean` bakes the layers of the uniform's table (numerics review B1): slot 0's layer 1 is a one-hot mask there, and the plan's
     // raw table (no layers written) holds none.
     let one_hot_1 = "vec4<f32>(0.0, 1.0, 0.0, 0.0)";

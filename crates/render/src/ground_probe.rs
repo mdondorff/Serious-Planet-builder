@@ -855,7 +855,7 @@ fn probe_m2(@builtin(global_invocation_id) id: vec3<u32>) {
     let r = m2_probes[id.x];
     let s = e5_sample(r.a.x, id.x, vec3<f32>(0.0), r.d.xyz, r.c.xyz, r.b.x, r.b.y);
     m2_results[id.x * 2u] = vec4<f32>(s.alb, s.rough);
-    m2_results[id.x * 2u + 1u] = vec4<f32>(s.n, 0.0);
+    m2_results[id.x * 2u + 1u] = vec4<f32>(s.n, s.h);
 }
 
 struct M2CProbe { l0: vec4<f32>, l1: vec4<f32>, acc: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
@@ -867,7 +867,7 @@ fn probe_m2_composite(@builtin(global_invocation_id) id: vec3<u32>) {
     let r = m2c_probes[id.x];
     let g = ground_sets(id.x, vec3<f32>(0.0), r.d.xyz, r.c.xyz, r.b.x, r.b.y, r.acc, r.l0, r.l1);
     m2_results[id.x * 2u] = vec4<f32>(g.albedo, g.rough);
-    m2_results[id.x * 2u + 1u] = vec4<f32>(g.normal, g.diffuse);
+    m2_results[id.x * 2u + 1u] = vec4<f32>(g.normal, g.diffuse / max(g.gnorm, 1e-3));
 }
 "#;
 
@@ -900,12 +900,13 @@ pub struct M2Case {
     pub nrm: [f32; 3],
 }
 
-/// What M2 returns: linear albedo, roughness and the (un-normalised) normal.
+/// What M2 returns: linear albedo, roughness, un-normalised normal, and displacement height.
 #[derive(Clone, Copy, Debug)]
 pub struct M2Out {
     pub alb: [f32; 3],
     pub rough: f32,
     pub n: [f32; 3],
+    pub h: f32,
 }
 
 /// Evaluate M2's `e5_sample` at each case over `pack`, the material uniform `table` (its `set_aux` and `flags.y` = the pack's size, `put_sets`).
@@ -928,7 +929,7 @@ pub fn probe_m2_sample(ctx: &GpuContext, pack: &M2TestPack, table: &[u8], cases:
     let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
     run_m2(ctx, pack, table, "probe_m2", &bytes, &nodes, cases.len())
         .iter()
-        .map(|r| M2Out { alb: [r[0][0], r[0][1], r[0][2]], rough: r[0][3], n: [r[1][0], r[1][1], r[1][2]] })
+        .map(|r| M2Out { alb: [r[0][0], r[0][1], r[0][2]], rough: r[0][3], n: [r[1][0], r[1][1], r[1][2]], h: r[1][3] })
         .collect()
 }
 

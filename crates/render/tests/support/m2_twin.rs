@@ -30,6 +30,8 @@ pub struct Set {
     pub nr: Map,
     pub mean_albedo: V3,
     pub mean_roughness: f64,
+    pub mean_height: f64,
+    pub far_g: f64,
 }
 
 // ------------------------------------------------------------------ the sampler (C7 CPU reference)
@@ -155,14 +157,19 @@ pub fn face_weights(p: V3, band: f64) -> (usize, usize, f64) {
 }
 
 /// A method across the cube edges: the face's lattice, cross-faded with the neighbouring face's within `band` metres of the edge (twice the samples there).
-fn across_faces(p: V3, band: f64, f: &dyn Fn((Face, f64, f64, V3, V3, V3)) -> (V3, V3, f64)) -> (V3, V3, f64) {
+fn across_faces(p: V3, band: f64, f: &dyn Fn((Face, f64, f64, V3, V3, V3)) -> (V3, V3, f64, f64)) -> (V3, V3, f64, f64) {
     let (a, b, wa) = face_weights(p, band);
     let sa = f(face_plane_axis(p, a));
     if wa >= 1.0 {
         return sa;
     }
     let sb = f(face_plane_axis(p, b));
-    (add(mul(sa.0, wa), mul(sb.0, 1.0 - wa)), add(mul(sa.1, wa), mul(sb.1, 1.0 - wa)), sa.2 * wa + sb.2 * (1.0 - wa))
+    (
+        add(mul(sa.0, wa), mul(sb.0, 1.0 - wa)),
+        add(mul(sa.1, wa), mul(sb.1, 1.0 - wa)),
+        sa.2 * wa + sb.2 * (1.0 - wa),
+        sa.3 * wa + sb.3 * (1.0 - wa),
+    )
 }
 
 /// The tangent-plane offset from a lattice point `(xc, yc)` of the face plane to the point `p`: the vector `d` with the plane components
@@ -249,10 +256,10 @@ fn cell_sample(
     offs: [f64; 2],
     rot: u32,
     udn: bool,
-) -> (V3, V3, f64) {
+) -> (V3, V3, f64, f64) {
     let pl = planes(up, e, n);
     let w = plane_weights(nrm, &pl);
-    let (mut alb, mut wn, mut rough) = ([0.0; 3], [0.0; 3], 0.0);
+    let (mut alb, mut wn, mut rough, mut h_acc) = ([0.0; 3], [0.0; 3], 0.0, 0.0);
     for k in 0..5 {
         if w[k] <= 0.0 {
             continue;
@@ -284,37 +291,37 @@ fn cell_sample(
         };
         let tn = add(add(mul(tx, t[0]), mul(ty, t[1])), mul(nrm, t[2]));
         alb = add(alb, mul(sub([a[0], a[1], a[2]], set.mean_albedo), w[k]));
+        h_acc += (a[3] - set.mean_height) * w[k];
         wn = add(wn, mul(tn, w[k]));
         rough += w[k] * t[3];
     }
     // the variance-preserving blend over the planes (as over the hex taps): a two-plane mix keeps the contrast of one plane
     let w2: f64 = w.iter().map(|x| x * x).sum();
     let gain = 1.0 / w2.sqrt();
-    (add(set.mean_albedo, mul(alb, gain)), wn, rough)
+    (add(set.mean_albedo, mul(alb, gain)), wn, rough, set.mean_height + h_acc * gain)
 }
 
 /// M1: cells of 64 m with a 4 m cross-fade (a partition of unity of smoothstep ramps; up to four cells at a corner), on the face plane's coordinates.
 /// M2: the hex fetch: the three hex cells around the point (centres on a triangle lattice of one period in the face plane), weights `b_i^4`
 /// normalised, the albedo blended with the variance-preserving rule around the set's mean, a random turn and in-plane rotation (none for a bedded set)
 /// and an offset per cell.
-pub fn m2_sample(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, f64) {
+pub fn m2_sample(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, f64, f64) {
     across_faces(p, 2.0 * set.period_m, &|pl| m2_on(set, p, nrm, foot, radius, pl))
 }
 
 /// M2 as the shader's ground detail uses it per set: `m2_sample` (the twin of `e5_sample`), and from E3's ladder level 4 the distance fade.
-pub fn m2_detail(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, f64) {
+pub fn m2_detail(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, f64, f64) {
     let ladder = 11u32;
     if ladder < 4 {
         return m2_sample(set, p, nrm, foot, radius);
     }
-    // S-GroundTex-4 E3 level 4: the distance fade over the texture LOD (8.5 to 9.5) to the last mip's value (e5.wgsl's e5_far)
+    // S-GroundTex-4 E3 level 4: the distance fade over the texture LOD (8.5 to 9.5) to the manifest's far value (`e5_far`)
     let texel = set.period_m / set.albedo.size as f64;
     let top = (set.albedo.levels.len() - 1) as f64;
     let lod = (foot / texel).max(1e-12).log2().clamp(0.0, top);
     let x = ((lod - 8.5) / 1.0).clamp(0.0, 1.0);
     let tf = x * x * (3.0 - 2.0 * x);
-    let t = nr_texel(set.nr.levels.last().expect("a mip chain")[0].map(f64::from));
-    let far = (set.mean_albedo, mul(nrm, t[2]), set.mean_roughness);
+    let far = (set.mean_albedo, mul(nrm, set.far_g), set.mean_roughness, set.mean_height);
     if tf >= 1.0 {
         return far;
     }
@@ -322,10 +329,15 @@ pub fn m2_detail(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64) -> (V3, V3, 
     if tf <= 0.0 {
         return m;
     }
-    (add(mul(m.0, 1.0 - tf), mul(far.0, tf)), add(mul(m.1, 1.0 - tf), mul(far.1, tf)), m.2 * (1.0 - tf) + far.2 * tf)
+    (
+        add(mul(m.0, 1.0 - tf), mul(far.0, tf)),
+        add(mul(m.1, 1.0 - tf), mul(far.1, tf)),
+        m.2 * (1.0 - tf) + far.2 * tf,
+        m.3 * (1.0 - tf) + far.3 * tf,
+    )
 }
 
-fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64, V3, V3, V3)) -> (V3, V3, f64) {
+fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64, V3, V3, V3)) -> (V3, V3, f64, f64) {
     let l = set.period_m;
     let (face, x, y, ax, ay, an) = pl;
     let up = unit(p);
@@ -364,8 +376,7 @@ fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
         t * t * (3.0 - 2.0 * t)
     };
     let (ta, tb) = if l9 { (sm(4.0, 6.0, lod), sm(6.5, 8.0, lod)) } else { (0.0, 0.0) };
-    let top = nr_texel(set.nr.levels.last().expect("a mip chain")[0].map(f64::from));
-    let far = (set.mean_albedo, mul(nrm, top[2]), set.mean_roughness);
+    let far = (set.mean_albedo, mul(nrm, set.far_g), set.mean_roughness, set.mean_height);
     if tb >= 1.0 {
         return far;
     }
@@ -377,8 +388,8 @@ fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
         2
     };
     let one = ta >= 1.0;
-    let mut sbest = ([0.0; 3], [0.0; 3], 0.0);
-    let (mut alb, mut wn, mut rough, mut w2) = ([0.0; 3], [0.0; 3], 0.0, 0.0);
+    let mut sbest = ([0.0; 3], [0.0; 3], 0.0, 0.0);
+    let (mut alb, mut wn, mut rough, mut h_acc, mut w2) = ([0.0; 3], [0.0; 3], 0.0, 0.0, 0.0);
     for (k, &(dq, dr, _)) in tri.iter().enumerate() {
         let w = ws[k] / wsum;
         if w <= 0.0 || (one && k != tbest) {
@@ -392,24 +403,30 @@ fn m2_on(set: &Set, p: V3, nrm: V3, foot: f64, radius: f64, pl: (Face, f64, f64,
         let d = tangent_offset(p, up, x, y, cx, cy, ax, ay, an);
         let offs = [hash01(face.0, i, j, 13), hash01(face.0, i, j, 14)];
         // E3 level 10 (UDN-like axes) is M2's only
-        let (a, nn, rr) = cell_sample(set, nrm, foot, d, height, up, e, n, offs, rot, true);
+        let (a, nn, rr, hh) = cell_sample(set, nrm, foot, d, height, up, e, n, offs, rot, true);
         if k == tbest {
-            sbest = (a.map(|c| c.clamp(0.0, 1.0)), nn, rr);
+            sbest = (a.map(|c| c.clamp(0.0, 1.0)), nn, rr, hh);
         }
         alb = add(alb, mul(sub(a, set.mean_albedo), w));
         wn = add(wn, mul(nn, w));
         rough += rr * w;
+        h_acc += (hh - set.mean_height) * w;
         w2 += w * w;
     }
     let gain = 1.0 / w2.sqrt();
     let out = [0, 1, 2].map(|c| (set.mean_albedo[c] + alb[c] * gain).clamp(0.0, 1.0));
+    let out_h = set.mean_height + h_acc * gain;
     if !l9 {
-        return (out, wn, rough);
+        return (out, wn, rough, out_h);
     }
     let mix3 = |a: V3, b: V3, t: f64| add(mul(a, 1.0 - t), mul(b, t));
-    let mut r = if one { sbest } else { (mix3(out, sbest.0, ta), mix3(wn, sbest.1, ta), rough * (1.0 - ta) + sbest.2 * ta) };
+    let mut r = if one {
+        sbest
+    } else {
+        (mix3(out, sbest.0, ta), mix3(wn, sbest.1, ta), rough * (1.0 - ta) + sbest.2 * ta, out_h * (1.0 - ta) + sbest.3 * ta)
+    };
     if tb > 0.0 {
-        r = (mix3(r.0, far.0, tb), mix3(r.1, far.1, tb), r.2 * (1.0 - tb) + far.2 * tb);
+        r = (mix3(r.0, far.0, tb), mix3(r.1, far.1, tb), r.2 * (1.0 - tb) + far.2 * tb, r.3 * (1.0 - tb) + far.3 * tb);
     }
     r
 }

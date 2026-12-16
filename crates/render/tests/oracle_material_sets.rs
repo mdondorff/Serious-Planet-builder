@@ -36,7 +36,14 @@ fn sets() -> Vec<SetConstants> {
     [90, 60, 90, 45, 60]
         .iter()
         .enumerate()
-        .map(|(k, &p)| SetConstants { mean_luminance: 0.1 + 0.05 * k as f32, mean_roughness: 0.5, period_u: p, bedded: k == 0 })
+        .map(|(k, &p)| SetConstants {
+            mean_luminance: 0.1 + 0.05 * k as f32,
+            mean_roughness: 0.5,
+            period_u: p,
+            bedded: k == 0,
+            mean_height: 0.5,
+            far_g: 0.75,
+        })
         .collect()
 }
 

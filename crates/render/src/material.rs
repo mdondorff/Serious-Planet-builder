@@ -5,7 +5,7 @@
 
 pub use planet_frame::surface_material::{
     GPU_ENTRIES, GPU_LEVELS, GPU_MATERIALS, GPU_RESPONSES, GPU_RULES, LAKE_MASK_WET, MATERIAL_TABLE_BYTES, NODE_LAKE_BIT, NODE_LEVEL_SHIFT,
-    NODE_RULE_MASK, NODE_SEA_BIT,
+    NODE_ONE_MATERIAL_BIT, NODE_ONE_MATERIAL_MASK, NODE_ONE_MATERIAL_SHIFT, NODE_RULE_MASK, NODE_SEA_BIT,
 };
 
 // The WGSL arrays below hold the frame's room: a change of one is a change of the other.
@@ -15,7 +15,12 @@ const _: () = assert!(
 );
 const _: () = assert!(NODE_RULE_MASK == 0xff && NODE_LEVEL_SHIFT == 8, "the WGSL node word's fields");
 const _: () = assert!(
-    NODE_SEA_BIT == 0x8000_0000 && NODE_LAKE_BIT == 0x4000_0000 && LAKE_MASK_WET == 0.5,
+    NODE_SEA_BIT == 0x8000_0000
+        && NODE_LAKE_BIT == 0x4000_0000
+        && NODE_ONE_MATERIAL_BIT == 0x2000_0000
+        && NODE_ONE_MATERIAL_SHIFT == 16
+        && NODE_ONE_MATERIAL_MASK == 0x3f
+        && LAKE_MASK_WET == 0.5,
     "the WGSL node word's marks and the wet mask"
 );
 
@@ -139,9 +144,10 @@ struct MaterialTable {
     // spike/sm-spillfree (S-GroundTex-4 E1): per response its trapezoid as `(a', 1/rise, d', 1/fall)` (`planet_frame::surface_material::trap_encode`).
     trap: array<vec4<f32>, 128>,
     // REND-091: per material slot (f0, metallic, the texture set's layer, flags), per layer (mean luminance, mean roughness, period in 1/32 m,
-    // flags: bit 0 bedded).
+    // flags: bit 0 bedded), and per layer (mean height, far_g, 0, 0) (BUILD-092 v2).
     slot_aux: array<vec4<f32>, 64>,
     set_aux: array<vec4<f32>, 8>,
+    set_aux2: array<vec4<f32>, 8>,
 };
 @group(0) @binding(10) var<uniform> mtab: MaterialTable;
 // The function is compiled into the material pipelines only (REND-080): the product pipelines keep this false, so a frame without the plan's part runs no
@@ -598,18 +604,34 @@ struct MaterialLit {
     rough: f32,
     // REND-091: the shading normal (the detail's, or M2's with the pack bound)
     normal: vec3<f32>,
+    // REND-091 (S-GroundTex-6 E3): direct-light diffuse normaliser (`gs.diffuse / max(gs.gnorm, 1e-3)` on pack path; 1.0 off pack path)
+    diffuse: f32,
 };
 fn material_lit(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: vec3<f32>, chn: vec2<f32>, gd: GroundDetail, dm: vec3<f32>, base: vec3<f32>) -> MaterialLit {
     if (!SURFACE_MATERIAL) {
-        return MaterialLit(dm, gd.rough, gd.normal);
+        return MaterialLit(dm, gd.rough, gd.normal, 1.0);
     }
     if (mtab.flags.x == 0u || g.mode.x > 1u) {
-        return MaterialLit(dm, gd.rough, gd.normal);
+        return MaterialLit(dm, gd.rough, gd.normal, 1.0);
     }
-    let dv = sm_drivers(in, up, tn, climate, drv, chn);
-    let ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(tile_refs[in.node_index].w));
+    // REND-094: a node the plan flagged one-material (bit 29, slot in bits 16-21) skips sm_drivers and sm_mean.
+    let mword = tile_refs[in.node_index].w;
+    var ms: SmMean;
+    if ((mword & 0x20000000u) != 0u) {
+        let slot = (mword >> 16u) & 63u;
+        ms = sm_none();
+        ms.acc = mtab.appearance[slot];
+        ms.id0 = slot;
+        ms.w0 = 1.0;
+        let layer = mtab.slot_aux[slot].z;
+        ms.l0 = sm_mask(layer, 0.0);
+        ms.l1 = sm_mask(layer, 4.0);
+    } else {
+        let dv = sm_drivers(in, up, tn, climate, drv, chn);
+        ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(mword));
+    }
     // SPIKE-161 (a): the climate albedo the entry already formed for the detail's multiplier (`base`), not a second `albedo_of`.
-    return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w, gd.normal);
+    return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w, gd.normal, 1.0);
 }
 
 // The two views of the function (REND-080), drawn whether or not the lit plan turns it on: 14 the dominant material's albedo, 15 the two largest weights as

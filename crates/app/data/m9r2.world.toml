@@ -1,8 +1,8 @@
 # The world of the shared store `global16384-m9r2` (seed 1, the default world's radius), with the descent site the viewer opens over (GEN-108): the hills of the
 # m9r2 world, ground 1,353 m with 948 m of relief within 3 km. The site is presentation: this definition hashes as the default seed-1 world does, so it opens the same store.
 # Use: `planet editor --store <the m9r2 store directory> --world crates/app/data/m9r2.world.toml`
-# Version 4 (S-GroundTex-5 S5, owner 2026-12-11): the world takes the version-4 Earth preset (WDEF-021), the far look the owner chose.
-schema_version = 4
+# Version 5 (S-GroundTex-7 E2, owner 2026-12-13): the world takes the version-5 Earth preset (WDEF-021: shallow-water overlap, sand k=150, forest rule id 10).
+schema_version = 5
 
 [body.0]
 radius_m = 6371000.0

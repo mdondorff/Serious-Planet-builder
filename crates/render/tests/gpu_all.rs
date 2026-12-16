@@ -30,6 +30,8 @@ mod gpu_lit;
 mod gpu_march;
 #[path = "gpu_material_lit.rs"]
 mod gpu_material_lit;
+#[path = "gpu_one_material_and_nopop.rs"]
+mod gpu_one_material_and_nopop;
 #[path = "gpu_overdraw.rs"]
 mod gpu_overdraw;
 #[path = "gpu_overlay.rs"]

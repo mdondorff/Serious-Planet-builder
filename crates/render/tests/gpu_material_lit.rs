@@ -177,6 +177,13 @@ fn the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens
         assert_eq!(dropped, 0, "{golden}: water levels dropped");
         part.pbr = pbr.clone();
         plan.surface_material = Some(part);
+        planet_frame::one_material::apply_one_material_flags(
+            &table,
+            &mut plan,
+            &vec![Some(GRASS_TYPE); n],
+            |tile| r.tile_driver_ranges(tile),
+            |_| None,
+        );
         // Two renders: the second sees the settled exposure and caches.
         for _ in 0..2 {
             r.render(&ctx, &plan, false).expect("render");

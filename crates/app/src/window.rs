@@ -1394,12 +1394,14 @@ impl App<'_> {
                     let atlas = st.atlas_slots.get_or_insert_with(|| crate::atlasplan::RunAtlas::new(readers.clone(), None, Some(share)));
                     atlas.plan(&mut plan)?;
                 }
-                // The surface material part (REND-080): when the look turns the function on or the view is one of its two; after the water, whose levels it reads.
-                st.material_rules.attach(
+                // The surface material part (REND-080, REND-094): when the look turns the function on or the view is one of its two; after the water and atlas.
+                let renderer = &st.rig.renderer;
+                st.material_rules.attach_with_ranges(
                     &self.world.definition(),
                     planet_world_def::BodyId::PLANET,
                     &st.look.surface_material,
                     &mut plan,
+                    |tile| renderer.tile_driver_ranges(tile),
                 )?;
                 Some(plan)
             } else {

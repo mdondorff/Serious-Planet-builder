@@ -70,6 +70,8 @@ mod materials;
 mod morph;
 #[path = "mouselook_replay.rs"]
 mod mouselook_replay;
+#[path = "one_material.rs"]
+mod one_material;
 #[path = "overlay.rs"]
 mod overlay;
 #[path = "par_cost.rs"]
