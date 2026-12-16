@@ -7,6 +7,7 @@
 sub12_min_wavelength_m = 1.0   # the sub-12 m prototype column goes down to 1 m cells
 sub12_gain = 0.55
 pin_compensation = 1.0         # 1 / sqrt(1 + sum w^2) on the pinned residual
+centre_drivers = 1.0           # drivers (material, gradient, height) read at the layer cell centres and interpolated
 
 [recipe rock]
 amplitude_m = 3.0
@@ -29,12 +30,12 @@ slope_deg = 5, 35, 90, 91
 slope_floor = 0.35
 
 [recipe meadow]
-amplitude_m = 0.7
+amplitude_m = 0.6
 basis = perlin
 wavelength_m = 48
 min_wavelength_m = 12
 lacunarity = 1.93
-gain = 0.45
+gain = 0.35
 erosion_k = 0.0
 warp_m = 20
 warp_wavelength_m = 120

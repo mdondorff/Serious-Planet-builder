@@ -103,6 +103,10 @@ pub struct RecipeFile {
     pub sub12_gain: f64,
     /// Variance compensation of the pin (`1 / sqrt(1 + sum w^2)`); 0 off, 1 on.
     pub pin_compensation: f64,
+    /// The pin at the layer's centres (1, the default); 0 leaves the relief unpinned (the grid check's estimator floor only: the store's samples move).
+    pub pin: f64,
+    /// The drivers read at the layer's cell centres and interpolated (1), or at every point (0, the default).
+    pub centre_drivers: f64,
 }
 
 fn parse_num(v: &str, at: &str) -> Result<f64, String> {
@@ -124,7 +128,15 @@ fn parse_list<const N: usize>(v: &str, at: &str) -> Result<[f64; N], String> {
 /// Parses the recipe text: `[recipe NAME]` sections of `key = value` lines, a `[material]` section of `material = recipe [scale]` lines, a `[run]`
 /// section; `#` starts a comment. An unknown key or section is an error naming the line.
 pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
-    let mut f = RecipeFile { recipes: Vec::new(), map: Vec::new(), sub12_min_wavelength_m: 1.0, sub12_gain: 0.5, pin_compensation: 0.0 };
+    let mut f = RecipeFile {
+        recipes: Vec::new(),
+        map: Vec::new(),
+        sub12_min_wavelength_m: 1.0,
+        sub12_gain: 0.5,
+        pin_compensation: 0.0,
+        pin: 1.0,
+        centre_drivers: 0.0,
+    };
     enum Sec {
         None,
         Recipe(usize),
@@ -165,6 +177,8 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
                 "sub12_min_wavelength_m" => f.sub12_min_wavelength_m = parse_num(v, &at)?,
                 "sub12_gain" => f.sub12_gain = parse_num(v, &at)?,
                 "pin_compensation" => f.pin_compensation = parse_num(v, &at)?,
+                "pin" => f.pin = parse_num(v, &at)?,
+                "centre_drivers" => f.centre_drivers = parse_num(v, &at)?,
                 _ => return Err(format!("{at}: unknown run key `{k}`")),
             },
             Sec::Material => {
@@ -538,7 +552,12 @@ pub fn noise_relief_plan(r: &Recipe, plan: &NoisePlan, pt: &PointIn) -> f64 {
     let mut gully = 0.0;
     let g = pt.grad;
     let gl = libm::sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
-    if !plan.gully.is_empty() && gl > 1e-9 {
+    let gully_share = if plan.gully.is_empty() || gl <= 1e-9 {
+        0.0
+    } else {
+        smoothstep(r.gully_slope_deg[0], r.gully_slope_deg[1], libm::atan(gl).to_degrees())
+    };
+    if gully_share > 0.0 {
         let fall = [-g[0] / gl, -g[1] / gl, -g[2] / gl];
         let d = [pt.d.x, pt.d.y, pt.d.z];
         let across = [d[1] * fall[2] - d[2] * fall[1], d[2] * fall[0] - d[0] * fall[2], d[0] * fall[1] - d[1] * fall[0]];
@@ -555,8 +574,8 @@ pub fn noise_relief_plan(r: &Recipe, plan: &NoisePlan, pt: &PointIn) -> f64 {
                 let h = hash3(c[0] + o[0], c[1] + o[1], c[2] + o[2], t.salt);
                 // each corner's grooves turn up to GULLY_TURN off the fall line and take their own spacing, so the blend is no corrugation
                 let ha = hash3(c[0] + o[0], c[1] + o[1], c[2] + o[2], t.salt ^ 0x5151);
-                let ang = (unit(ha) * 2.0 - 1.0) * GULLY_TURN;
-                let freq = 0.75 + 0.55 * unit(hash3(c[0] + o[0], c[1] + o[1], c[2] + o[2], t.salt ^ 0xa3a3));
+                let ang = (f64::from(ha & 0xffff) / 65536.0 * 2.0 - 1.0) * GULLY_TURN;
+                let freq = 0.75 + 0.55 * (f64::from(ha >> 16) / 65536.0);
                 let (ca, sa) = (libm::cos(ang), libm::sin(ang));
                 let dirk = [ac[0] * ca + af[0] * sa, ac[1] * ca + af[1] * sa, ac[2] * ca + af[2] * sa];
                 let off = [f[0] - o[0] as f64, f[1] - o[1] as f64, f[2] - o[2] as f64];
@@ -567,8 +586,7 @@ pub fn noise_relief_plan(r: &Recipe, plan: &NoisePlan, pt: &PointIn) -> f64 {
             }
             gully += t.a * gully_profile(wave);
         }
-        gully =
-            gully * plan.inv_gully_norm * r.gully_m * smoothstep(r.gully_slope_deg[0], r.gully_slope_deg[1], libm::atan(gl).to_degrees());
+        gully = gully * plan.inv_gully_norm * r.gully_m * gully_share;
     }
     r.amplitude_m * fbm + gully
 }
@@ -626,7 +644,7 @@ impl ExParams {
         if kind == 0 {
             ExParams { tilt: 0.35, relief_m: 22.0, k_sp: 0.004, diffusion: 0.03, talus: 1.2, steps: 100, mfd_p: 1.5 }
         } else {
-            ExParams { tilt: 0.1, relief_m: 6.0, k_sp: 0.0012, diffusion: 0.2, talus: 10.0, steps: 70, mfd_p: 1.1 }
+            ExParams { tilt: 0.08, relief_m: 6.0, k_sp: 0.0006, diffusion: 0.2, talus: 10.0, steps: 60, mfd_p: 1.1 }
         }
     }
 }
@@ -922,7 +940,7 @@ impl LocalRelief {
         let mut out = 0.0;
         for (i, r) in self.file.recipes.iter().enumerate() {
             let w = pt.recipe_weights[i];
-            if w <= 0.0 {
+            if w <= 1e-3 {
                 continue;
             }
             let resp = response(r, sd, pt.height_over_sea_m);
@@ -985,6 +1003,12 @@ pub fn reload() -> Result<Option<Arc<LocalRelief>>, String> {
     let lr = Arc::new(LocalRelief::new(cur.method, cur.sub12, &text, cur.table.clone(), cur.seed, cur.radius_m, cur.guard)?);
     *ACTIVE.write().unwrap() = Some(lr.clone());
     Ok(Some(lr))
+}
+
+/// SPIKE-166's cost switches (`PLANET_RELIEF_PROF`, bits): 1 no layer gradient, 2 fixed material weights, 4 the inputs alone, 8 nothing.
+pub fn prof() -> u32 {
+    static P: OnceLock<u32> = OnceLock::new();
+    *P.get_or_init(|| std::env::var("PLANET_RELIEF_PROF").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 
 /// The installed relief, if any.

@@ -33,6 +33,8 @@ thread_local! {
     /// The last block of halo weights this thread read, with its key (halo, field content, face, block): the four cells of a point lie in one block almost always, so a thread meshing a tile
     /// takes the memo's lock once for thousands of heights (GEN-205). The value is the memo's, so it changes no bit.
     static HALO_LAST: std::cell::RefCell<Option<(HaloKey, crate::water_halo::BlockWeights)>> = const { std::cell::RefCell::new(None) };
+    /// SPIKE-166: the relief drivers at the layer's cell centres (gradient, height over the sea, recipe weights), for one field (its id).
+    static DRIVER_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), ([f64; 3], f64, Vec<f64>)>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
     /// SPIKE-166: the fall line at the stamps' hex vertices, for one field (its id).
     static FALL_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, i64, i64, u64), [f64; 2]>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
 }
@@ -731,6 +733,7 @@ impl ErosionField<'_> {
         // surrounding cell centres of the layer, so it is 0 at every centre and the ground there is the stored base plus the change.
         let detail = match &self.layer {
             None => detail,
+            Some(_) if matches!(&self.local_relief, Some(lr) if lr.file.pin == 0.0) => detail,
             Some((layer, _)) => {
                 let stencil = layer.centres_around(dir);
                 if stencil.at_centre {
@@ -883,6 +886,9 @@ impl ErosionField<'_> {
     /// a quarter of a layer cell apart along the three tangent projections.
     fn surface_gradient(&self, d: Vec3, gvec: Vec3) -> Vec3 {
         let mut g = gvec * (1.0 / self.radius_m);
+        if crate::local_relief::prof() & 1 != 0 {
+            return g;
+        }
         if let Some((layer, _)) = &self.layer {
             let delta = 0.25 * core::f64::consts::FRAC_PI_2 / layer.cells() as f64;
             let mut gl = Vec3::new(0.0, 0.0, 0.0);
@@ -951,6 +957,19 @@ impl ErosionField<'_> {
     ) -> crate::local_relief::PointIn {
         let g = self.surface_gradient(dir, gvec);
         let h = e + self.change_plain(dir);
+        if crate::local_relief::prof() & 2 != 0 {
+            let mut rw = vec![0.0; lr.file.recipes.len()];
+            rw.iter_mut().take(2).for_each(|w| *w = 0.5);
+            return crate::local_relief::PointIn {
+                p: [dir.x * self.radius_m, dir.y * self.radius_m, dir.z * self.radius_m],
+                d: dir,
+                grad: [g.x, g.y, g.z],
+                height_over_sea_m: h - sea,
+                recipe_weights: rw,
+                face: 0,
+                plane: [0.0, 0.0],
+            };
+        }
         let gl2 = g.dot(g);
         let slope_cos = 1.0 / libm::sqrt(1.0 + gl2);
         let (t0, precip) = match read_direction(&crate::climate::SeaLevelLattice(src), &TangentWarp, dir) {
@@ -1001,6 +1020,74 @@ impl ErosionField<'_> {
         }
     }
 
+    /// SPIKE-166: the drivers at the layer's cell centres (the pin's stencil), memoised by this thread: the gradient, the height over the sea and
+    /// the recipe weights at each centre, bilinear between them (the driver interface on the stored samples' cells, ADR 0138 point 7's fixed reads).
+    fn relief_point_centres(&self, lr: &crate::local_relief::LocalRelief, dir: Vec3, sea: f64) -> crate::local_relief::PointIn {
+        let Some((layer, _)) = &self.layer else { unreachable!("the relief needs the layer") };
+        let stencil = layer.centres_around(dir);
+        let nr = lr.file.recipes.len();
+        let mut g = [0.0; 3];
+        let mut hos = 0.0;
+        let mut rw = vec![0.0; nr];
+        for ((centre, w), cell) in stencil.centres.iter().zip(&stencil.cells) {
+            if *w <= 0.0 {
+                continue;
+            }
+            let rec = DRIVER_MEMO.with(|m| {
+                let m = m.borrow();
+                if m.0 == self.id {
+                    m.1.get(cell).cloned()
+                } else {
+                    None
+                }
+            });
+            let rec = match rec {
+                Some(r) => r,
+                None => {
+                    let e = self.base_via_c(&self.src, *centre, true);
+                    let gv = self.gradient_vec_via_c(&self.src, *centre, true);
+                    let p = self.relief_point(lr, &self.src, *centre, e, sea, gv);
+                    let r = (p.grad, p.height_over_sea_m, p.recipe_weights);
+                    if r.1.is_finite() {
+                        DRIVER_MEMO.with(|m| {
+                            let mut m = m.borrow_mut();
+                            if m.0 != self.id || m.1.len() >= PIN_MEMO_CAP {
+                                m.0 = self.id;
+                                m.1.clear();
+                            }
+                            m.1.insert(*cell, r.clone());
+                        });
+                    }
+                    r
+                }
+            };
+            for k in 0..3 {
+                g[k] += w * rec.0[k];
+            }
+            hos += w * rec.1;
+            for k in 0..nr {
+                rw[k] += w * rec.2[k];
+            }
+        }
+        // the interpolated gradient back into the point's tangent plane
+        let gd = g[0] * dir.x + g[1] * dir.y + g[2] * dir.z;
+        let g = [g[0] - gd * dir.x, g[1] - gd * dir.y, g[2] - gd * dir.z];
+        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
+        let k = self.radius_m * core::f64::consts::FRAC_PI_4;
+        let (x, y) = (s * k, t * k);
+        let turn = crate::local_relief::HEX_TURN_DEG.to_radians();
+        let (c, sn) = (libm::cos(turn), libm::sin(turn));
+        crate::local_relief::PointIn {
+            p: [dir.x * self.radius_m, dir.y * self.radius_m, dir.z * self.radius_m],
+            d: dir,
+            grad: g,
+            height_over_sea_m: hos,
+            recipe_weights: rw,
+            face: face.0,
+            plane: [x * c - y * sn, x * sn + y * c],
+        }
+    }
+
     /// SPIKE-166: the unpinned local relief at `dir`.
     fn local_relief_at(
         &self,
@@ -1011,7 +1098,17 @@ impl ErosionField<'_> {
         sea: f64,
         gvec: Vec3,
     ) -> f64 {
-        let pt = self.relief_point(lr, src, dir, e, sea, gvec);
+        if crate::local_relief::prof() & 8 != 0 {
+            return 0.0;
+        }
+        let pt = if lr.file.centre_drivers > 0.0 {
+            self.relief_point_centres(lr, dir, sea)
+        } else {
+            self.relief_point(lr, src, dir, e, sea, gvec)
+        };
+        if crate::local_relief::prof() & 4 != 0 {
+            return pt.height_over_sea_m * 1e-9;
+        }
         let fall = |cell: f64, i: i64, j: i64| self.hex_fall(lr, pt.face, i, j, cell);
         lr.relief(&pt, &fall)
     }

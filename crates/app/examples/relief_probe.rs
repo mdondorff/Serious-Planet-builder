@@ -22,6 +22,7 @@ struct Cfg {
     task: String,
     threads: usize,
     variants: String,
+    reloads: usize,
 }
 
 fn args() -> Result<Cfg, String> {
@@ -33,6 +34,7 @@ fn args() -> Result<Cfg, String> {
         task: "all".into(),
         threads: std::thread::available_parallelism().map_or(8, |n| n.get()),
         variants: "main,noise,stamps,sub12".into(),
+        reloads: 1,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -45,6 +47,7 @@ fn args() -> Result<Cfg, String> {
             "--task" => c.task = v()?,
             "--threads" => c.threads = v()?.parse().map_err(|_| "--threads")?,
             "--variants" => c.variants = v()?,
+            "--reloads" => c.reloads = v()?.parse().map_err(|_| "--reloads")?,
             other => return Err(format!("unknown option {other}")),
         }
     }
@@ -151,6 +154,20 @@ fn hillshade(h: &[f64], n: usize, step: f64) -> Vec<u8> {
 
 fn variant(name: &str, text: &str, world: &WorldTerrain, seed: u64, guard: bool) -> Result<Option<Arc<LocalRelief>>, String> {
     let table = world.definition().surface_material(BodyId::PLANET).into_owned();
+    // `noise+pin=0+pin_compensation=0`: a variant with run keys over the recipe file
+    let mut parts = name.split('+');
+    let name = parts.next().unwrap_or("");
+    let mut text = text.to_string();
+    for kv in parts {
+        let (k, v) = kv.split_once('=').ok_or(format!("variant key {kv}: k=v"))?;
+        text.push_str(&format!(
+            "
+[run]
+{k} = {v}
+"
+        ));
+    }
+    let text = text.as_str();
     let (m, sub) = match name {
         "main" => return Ok(None),
         "noise" => (Method::Noise, false),
@@ -244,33 +261,45 @@ fn timing(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result
             }
         }
     }
-    let mut report = format!("{} tiles (levels 12-17, 3x3 around each of {} places), 32 cells; ms a tile\n\n| variant | 1 thread | {} threads (wall / tile) | vs main 1T | vs main {}T |\n|---|---|---|---|---|\n", tiles.len(), pl.len(), cfg.threads, cfg.threads);
-    let mut base: Option<(f64, f64)> = None;
-    let order: Vec<&str> = names.iter().copied().chain(std::iter::once("main")).collect();
-    for vname in order {
-        let lr = variant(vname, text, world, cfg.seed, true)?;
-        let field = world.spike166_field(lr.clone())?;
-        let t = Instant::now();
-        for tile in &tiles {
-            let _ = planet_generators::mesh::tile_mesh_field(&field, &TangentWarp, *tile, 32, R);
+    let mut report = format!("{} tiles (levels 12-17, 3x3 around each of {} places), 32 cells; ms a tile\n\n| variant | 1 thread | {} threads (wall / tile) | vs main 1T | vs main {}T | tiles bit-equal on 1 and N threads |\n|---|---|---|---|---|---|\n", tiles.len(), pl.len(), cfg.threads, cfg.threads);
+    // three rounds, the variants interleaved, the least time of each kept (the machine is shared: the least is the least disturbed)
+    let mut best: Vec<(f64, f64, bool)> = vec![(f64::INFINITY, f64::INFINITY, true); names.len()];
+    let digest = |m: &planet_generators::mesh::TileMesh| {
+        let w: Vec<u64> = m.vertices.iter().map(|v| u64::from(v.height.to_bits()) ^ (u64::from(v.pos[0].to_bits()) << 32)).collect();
+        planet_core::hash::hash_u64s(1, &w)
+    };
+    for round in 0..3 {
+        for (vi, vname) in names.iter().enumerate() {
+            let lr = variant(vname, text, world, cfg.seed, true)?;
+            let field = world.spike166_field(lr.clone())?;
+            let t = Instant::now();
+            let mut d1 = Vec::with_capacity(tiles.len());
+            for tile in &tiles {
+                d1.push(digest(&planet_generators::mesh::tile_mesh_field(&field, &TangentWarp, *tile, 32, R)));
+            }
+            let one = t.elapsed().as_secs_f64() * 1000.0 / tiles.len() as f64;
+            let field = world.spike166_field(lr)?;
+            let t = Instant::now();
+            let dn = par_map(tiles.len(), cfg.threads, |k| {
+                digest(&planet_generators::mesh::tile_mesh_field(&field, &TangentWarp, tiles[k], 32, R))
+            });
+            let many = t.elapsed().as_secs_f64() * 1000.0 / tiles.len() as f64;
+            let same = d1 == dn;
+            best[vi] = (best[vi].0.min(one), best[vi].1.min(many), best[vi].2 && same);
+            eprintln!("timing round {round} {vname}: {one:.2} ms 1T, {many:.3} ms {}T, bit-equal {same}", cfg.threads);
         }
-        let one = t.elapsed().as_secs_f64() * 1000.0 / tiles.len() as f64;
-        let field = world.spike166_field(lr)?;
-        let t = Instant::now();
-        let _ = par_map(tiles.len(), cfg.threads, |k| {
-            planet_generators::mesh::tile_mesh_field(&field, &TangentWarp, tiles[k], 32, R).vertices.len()
-        });
-        let many = t.elapsed().as_secs_f64() * 1000.0 / tiles.len() as f64;
-        if vname == "main" && base.is_none() {
-            base = Some((one, many));
-        }
+    }
+    let base = names.iter().position(|n| *n == "main").map(|i| (best[i].0, best[i].1));
+    for (vi, vname) in names.iter().enumerate() {
+        let (one, many, same) = best[vi];
         let (b1, bn) = base.unwrap_or((one, many));
         report.push_str(&format!(
-            "| {vname} | {one:.2} | {many:.3} | {:+.0} % | {:+.0} % |\n",
+            "| {vname} | {one:.2} | {many:.3} | {:+.0} % | {:+.0} % | {} |
+",
             (one / b1 - 1.0) * 100.0,
-            (many / bn - 1.0) * 100.0
+            (many / bn - 1.0) * 100.0,
+            if same { "yes" } else { "NO" }
         ));
-        eprintln!("timing {vname}: {one:.2} ms 1T, {many:.3} ms {}T", cfg.threads);
     }
     std::fs::write(cfg.out.join("timing.md"), &report).map_err(|e| e.to_string())?;
     println!("{report}");
@@ -438,6 +467,98 @@ fn spots(cfg: &Cfg, world: &WorldTerrain, text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The recipe loop: watches the recipe file; on each change re-reads it, regenerates the tiles of the owner's frame f47911 (levels 13-17, 3 x 3)
+/// for each variant and prints the cost readout against main, and redraws that place's crops. Stops after `--reloads N` changes (default 1).
+fn watch(cfg: &Cfg, world: &WorldTerrain, names: &[&str]) -> Result<(), String> {
+    let d = Vec3::from_lat_lon((-38.072516624f64).to_radians(), (-161.378062363f64).to_radians());
+    let mut tiles = Vec::new();
+    for level in 13u8..=17 {
+        let c = TileId::from_direction(&TangentWarp, d, level);
+        for dy in -1i64..=1 {
+            for dx in -1i64..=1 {
+                if let Some(t) = TileId::new(c.face(), level, (c.x() as i64 + dx) as u32, (c.y() as i64 + dy) as u32) {
+                    tiles.push(t);
+                }
+            }
+        }
+    }
+    let gen = |lr: Option<Arc<LocalRelief>>| -> Result<f64, String> {
+        let field = world.spike166_field(lr)?;
+        let t = Instant::now();
+        let _ = par_map(tiles.len(), cfg.threads, |k| {
+            planet_generators::mesh::tile_mesh_field(&field, &TangentWarp, tiles[k], 32, R).vertices.len()
+        });
+        Ok(t.elapsed().as_secs_f64() * 1000.0)
+    };
+    let main_ms = gen(None)?;
+    let stamp = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let mut last = stamp(&cfg.recipe);
+    eprintln!("watching {} ({} tiles of f47911; main {main_ms:.0} ms)", cfg.recipe.display(), tiles.len());
+    let mut reloads = 0;
+    while reloads < cfg.reloads {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let now = stamp(&cfg.recipe);
+        if now == last {
+            continue;
+        }
+        last = now;
+        reloads += 1;
+        let text = match std::fs::read_to_string(&cfg.recipe) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("reload: {e}");
+                continue;
+            }
+        };
+        let t0 = Instant::now();
+        for v in names.iter().filter(|v| **v != "main") {
+            match variant(v, &text, world, cfg.seed, true) {
+                Ok(lr) => {
+                    let ms = gen(lr)?;
+                    println!(
+                        "reload {reloads}: {v}: {} tiles regenerated in {ms:.0} ms ({:+.0} % against main's {main_ms:.0} ms, {} threads)",
+                        tiles.len(),
+                        (ms / main_ms - 1.0) * 100.0,
+                        cfg.threads
+                    );
+                }
+                Err(e) => println!("reload {reloads}: {v}: the recipe is refused: {e}"),
+            }
+        }
+        eprintln!("reload {reloads} done in {:.1} s", t0.elapsed().as_secs_f64());
+    }
+    Ok(())
+}
+
+/// The cost split: one thread, 30,000 heights of the alpine box per variant, in microseconds a height.
+fn cost(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(), String> {
+    // a 180 x 180 grid at 2 m around f47911, twice (the second pass is timed: warm caches, as a tile's neighbours find them)
+    let c = Vec3::from_lat_lon((-38.072516624f64).to_radians(), (-161.378062363f64).to_radians());
+    let (east, north) = east_north(c);
+    let pts: Vec<Vec3> = (0..180 * 180)
+        .map(|k| (c + (east * (((k % 180) as f64 - 90.0) * 2.0) + north * (((k / 180) as f64 - 90.0) * 2.0)) * (1.0 / R)).normalized())
+        .collect();
+    for v in names {
+        let lr = variant(v, text, world, cfg.seed, true)?;
+        let field = world.spike166_field(lr)?;
+        for d in pts.iter().step_by(7) {
+            let _ = planet_generators::height::HeightField::height(&field, *d);
+        }
+        let field = world.spike166_field(variant(v, text, world, cfg.seed, true)?)?;
+        let t = Instant::now();
+        let mut acc = 0.0;
+        for d in &pts {
+            acc += planet_generators::height::HeightField::height(&field, *d);
+        }
+        println!(
+            "cost {v} prof {}: {:.2} us a height ({acc:.0})",
+            planet_generators::local_relief::prof(),
+            t.elapsed().as_secs_f64() * 1e6 / pts.len() as f64
+        );
+    }
+    Ok(())
+}
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("relief_probe: {e}");
@@ -454,6 +575,12 @@ fn run() -> Result<(), String> {
     eprintln!("world open in {:.1} s", t.elapsed().as_secs_f64());
     let names: Vec<&str> = cfg.variants.split(',').collect();
     let all = cfg.task == "all";
+    if cfg.task == "cost" {
+        return cost(&cfg, &world, &text, &names);
+    }
+    if cfg.task == "watch" {
+        return watch(&cfg, &world, &names);
+    }
     if all || cfg.task == "spots" {
         spots(&cfg, &world, &text)?;
     }

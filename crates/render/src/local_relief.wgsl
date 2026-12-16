@@ -189,8 +189,8 @@ fn lr_noise_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let oi = vec3<i32>(o);
                 let h = lr_hash(l.c.x + oi.x, l.c.y + oi.y, l.c.z + oi.z, salt);
                 let ha = lr_hash(l.c.x + oi.x, l.c.y + oi.y, l.c.z + oi.z, salt ^ 0x5151u);
-                let ang = (lr_unit(ha) * 2.0 - 1.0) * 0.45;
-                let freq = 0.75 + 0.55 * lr_unit(lr_hash(l.c.x + oi.x, l.c.y + oi.y, l.c.z + oi.z, salt ^ 0xa3a3u));
+                let ang = (f32(ha & 0xffffu) / 65536.0 * 2.0 - 1.0) * 0.45;
+                let freq = 0.75 + 0.55 * (f32(ha >> 16u) / 65536.0);
                 let dirk = ac * cos(ang) + af * sin(ang);
                 let along = dot(l.f - vec3<f32>(o), dirk) * freq;
                 let w = select(1.0 - u, u, o == vec3<u32>(1u));
