@@ -862,6 +862,8 @@ fn the_surface_material_appearance_is_read_written_by_id_and_a_version_10_file_r
     assert_eq!(d.listed()[4].1, [0.48, 0.39, 0.27, gloss[1]], "sand");
     let forest = AlbedoParams::EARTH.forest;
     assert_eq!(d.listed()[9].1, [forest[0], forest[1], forest[2], gloss[2]], "forest");
+    // S-GroundTex-8 E1 (lead, 2026-12-16): grass is the ground detail's tone with 15 % less chroma at the same luminance
+    assert_eq!(d.listed()[3].1, [0.110, 0.195, 0.063, gloss[2]], "grass");
     // A table that sets only `on` keeps the Earth materials; an empty list replaces them and writes back as one.
     let only_on = parse_look("schema_version = 11\nkind = \"look\"\n[body.2.surface_material]\non = true\n").unwrap();
     assert_eq!(only_on.body(BodyId(2)).surface_material.listed(), SurfaceMaterialLook::default().listed());
