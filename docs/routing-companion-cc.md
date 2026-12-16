@@ -1,6 +1,6 @@
 # Claude companion (`cc`)
 
-Owner, 2026-12-13. Detail of `docs/routing.md` rules 20 and 21 for the Claude companion. Process, not an ADR: changed on the owner's word with a dated line.
+Dormant from 2026-12-16 (owner): `opus-architect` leads again (rule 21). Owner, 2026-12-13. Detail of `docs/routing.md` rules 20 and 21 for the Claude companion. Process, not an ADR: changed on the owner's word with a dated line.
 
 ## Role
 - Session `claude-companion` (Opus). Active while `ag2-lead` leads; after a reverse handover (rule 21) the session returns to `opus-architect`.

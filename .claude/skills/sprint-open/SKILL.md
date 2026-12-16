@@ -9,7 +9,7 @@ The sprint is the milestone (ADR 0130, proposed, applied on the owner's word of 
 ```
 # <M>: <topic in one line>
 Status: draft (lead, <date>)
-Opened: <date>   Closes by: <date, at most Opened + 7>   Owner look: <date> | none   R&D lane: <lane>
+Opened: <date>   Closes by: <date, at most Opened + 7>   Owner look: <date> | none   R&D lane: <lane | lead subagents>
 Objective: <one falsifiable sentence>
 Out of scope: <one line each; everything else goes to docs/parking.md>
 ## Exit items (at most 5)
@@ -30,6 +30,7 @@ Sprint views: <the golden names the exits' views use, or none>
 - **State:** `open`, `running`, `look-pending`, `waiting-owner`, `done <date>`, `promoted <record>`, `parked <record>`, `carried <M>`.
 - **Decisions:** each has a recommendation, a default and a `By` date. Only park, keep-off or keep-today's defaults fire on silence; a scope, bar, trade-off or promotion decision pauses its row (`waiting-owner`) until the owner answers. No irreversible action is a default.
 - **Side track (routing rule 17, BUILD-086):** when the exits are likely to wait on the owner, list up to 3 no-regret fixes (about a lane-day each) from `docs/status.md` Tracked or `docs/parking.md` after a relevance check. Each row: ID `S<n>`, the item, its source, `no, because ...` in the cell that asks whether it affects the sprint's work, state `open`. `Stage versions:` names the version constants of the stages the exits use (e.g. `EROSION_VERSION`), `Sprint views:` the golden file stems the exits' views use; a side-track PR (title `S<n>: ...`) may change neither, nor `docs/tools/stages/manifest.txt`. The owner may veto an item (state `vetoed`). The section has a cap of 1,536 bytes of its own.
+- **Research rows (R, P) run by lead subagents** (owner, 2026-12-16): the row's Lane cell reads `lead (opus)` or `lead (sonnet)`; its brief in `lanes/research-log.md` names the model (Opus by default; Sonnet only for lookups, data collection or a rerun of a known measurement), the order (prototype first on `spike/*`, or research first when literature must narrow the options), the time box and `Done when`. At most one research row runs at a time.
 - Rows come from the owner's topic and the top of `docs/parking.md`; a row a lane can't finish in the sprint is split or left out.
 - **Epics (ADR 0131, BUILD-079):** also read the live epics: `cargo xtask plan` prints one line per file of `docs/epics/`, and their `open` outcomes come before `docs/parking.md`. A sprint takes one or two outcomes from one or more epics, or none. An exit row that advances an outcome starts its Item cell with `[<epic> O<n>]`.
 - Carried rows of the previous sprint come first.
