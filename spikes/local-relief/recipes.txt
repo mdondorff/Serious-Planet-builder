@@ -7,7 +7,7 @@
 sub12_min_wavelength_m = 1.0   # the sub-12 m prototype column goes down to 1 m cells
 sub12_gain = 0.55
 pin_compensation = 1.0         # 1 / sqrt(1 + sum w^2) on the pinned residual
-centre_drivers = 1.0           # drivers (material, gradient, height) read at the layer cell centres and interpolated
+centre_drivers = 2.0           # drivers (material, gradient, height) read at every 2nd layer cell centre (203 m) and interpolated
 
 [recipe rock]
 amplitude_m = 3.0
@@ -21,7 +21,7 @@ warp_m = 22
 warp_wavelength_m = 150
 gully_m = 2.5
 gully_wavelength_m = 44
-gully_octaves = 2
+gully_octaves = 1
 gully_slope_deg = 8, 30
 stamp_kind = rock
 stamp_cell_m = 112

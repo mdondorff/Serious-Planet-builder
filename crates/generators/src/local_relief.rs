@@ -138,6 +138,7 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
         pin_compensation: 0.0,
         pin: 1.0,
         centre_drivers: 0.0,
+        node_gradient: 1.0,
     };
     enum Sec {
         None,
@@ -902,6 +903,8 @@ pub struct LocalRelief {
     /// A key of everything above (enters the field's inputs).
     pub key: u64,
     pub exemplars: Option<Arc<Vec<Vec<Exemplar>>>>,
+    /// The recipes' noise plans, made once (the sub-12 m column's when `sub12`).
+    pub plans: Vec<NoisePlan>,
 }
 
 impl LocalRelief {
@@ -923,7 +926,9 @@ impl LocalRelief {
         words.extend([u64::from(method == Method::Stamps), u64::from(sub12), u64::from(guard), seed, radius_m.to_bits()]);
         let key = planet_core::hash::hash_u64s(0x6c72_6c66, &words);
         let exemplars = if method == Method::Stamps { Some(exemplars(seed)) } else { None };
-        Ok(LocalRelief { method, sub12, file, material_recipe, table, seed, radius_m, guard, key, exemplars })
+        let sub = sub12.then_some((file.sub12_min_wavelength_m, file.sub12_gain));
+        let plans = file.recipes.iter().enumerate().map(|(i, r)| noise_plan(seed, i, r, sub)).collect();
+        Ok(LocalRelief { method, sub12, file, material_recipe, table, seed, radius_m, guard, key, exemplars, plans })
     }
 
     /// The per-recipe weights from the material weights (in the table's order).
@@ -951,14 +956,8 @@ impl LocalRelief {
                 continue;
             }
             let v = match (self.method, &self.exemplars) {
-                (Method::Stamps, Some(ex)) => {
-                    let mut v = stamp_relief(self.seed, i, r, ex, pt, fall);
-                    if self.sub12 {
-                        v += noise_relief(self.seed, i, &Recipe { amplitude_m: 0.0, ..r.clone() }, pt, None);
-                    }
-                    v
-                }
-                _ => noise_relief(self.seed, i, r, pt, self.sub12.then_some((self.file.sub12_min_wavelength_m, self.file.sub12_gain))),
+                (Method::Stamps, Some(ex)) => stamp_relief(self.seed, i, r, ex, pt, fall),
+                _ => noise_relief_plan(r, &self.plans[i], pt),
             };
             out += w * resp * v;
         }

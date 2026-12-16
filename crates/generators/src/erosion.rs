@@ -34,7 +34,9 @@ thread_local! {
     /// takes the memo's lock once for thousands of heights (GEN-205). The value is the memo's, so it changes no bit.
     static HALO_LAST: std::cell::RefCell<Option<(HaloKey, crate::water_halo::BlockWeights)>> = const { std::cell::RefCell::new(None) };
     /// SPIKE-166: the relief drivers at the layer's cell centres (gradient, height over the sea, recipe weights), for one field (its id).
-    static DRIVER_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), ([f64; 3], f64, Vec<f64>)>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
+    static DRIVER_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), ([f64; 3], f64, [f64; 4])>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
+    /// SPIKE-166: the last quad of driver nodes this thread read (field id, face, node indices, the four records).
+    static LAST_QUAD: std::cell::RefCell<Option<(u64, u8, i64, i64, [([f64; 3], f64, [f64; 4]); 4])>> = const { std::cell::RefCell::new(None) };
     /// SPIKE-166: the pre-relief height at the layer's cell centres, for one field (its id).
     static PRE_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), f64>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
     /// SPIKE-166: the fall line at the stamps' hex vertices, for one field (its id).
@@ -925,7 +927,14 @@ impl ErosionField<'_> {
         let k = self.radius_m * core::f64::consts::FRAC_PI_4;
         let f = planet_core::Face(face);
         let vd = planet_core::cube::face_to_direction(&TangentWarp, f, x / k, y / k);
-        let g = self.surface_gradient(vd, self.gradient_vec_via_c(&self.src, vd, false));
+        // the fall line from the driver lattice where the drivers are read there (no reads of its own), else from the vertex's own gradient
+        let g = match &self.layer {
+            Some((_, sea)) if lr.file.centre_drivers > 0.0 => {
+                let p = self.relief_point_centres(lr, vd, *sea);
+                Vec3::new(p.grad[0], p.grad[1], p.grad[2])
+            }
+            _ => self.surface_gradient(vd, self.gradient_vec_via_c(&self.src, vd, false)),
+        };
         let (u, v) = (f.u_axis(), f.v_axis());
         let (gu, gv) = (g.dot(u), g.dot(v));
         let (gx, gy) = (gu * c - gv * s, gu * s + gv * c);
@@ -1086,12 +1095,12 @@ impl ErosionField<'_> {
         i: i64,
         j: i64,
         sea: f64,
-    ) -> ([f64; 3], f64, Vec<f64>) {
+    ) -> ([f64; 3], f64, [f64; 4]) {
         let key = (face, i as u32, j as u32);
         if let Some(r) = DRIVER_MEMO.with(|m| {
             let m = m.borrow();
             if m.0 == self.id {
-                m.1.get(&key).cloned()
+                m.1.get(&key).copied()
             } else {
                 None
             }
@@ -1112,10 +1121,18 @@ impl ErosionField<'_> {
         let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
         let det = aa * bb - ab * ab;
         let (al, be) = ((da * bb - db * ab) / det, (db * aa - da * ab) / det);
-        let g = if lr.file.node_gradient > 0.0 { self.surface_gradient(d, self.gradient_vec_via_c(&self.src, d, true)) } else { a * al + b * be };
+        let g = if lr.file.node_gradient > 0.0 {
+            self.surface_gradient(d, self.gradient_vec_via_c(&self.src, d, true))
+        } else {
+            a * al + b * be
+        };
         let _ = k;
         let rw = self.recipe_weights_at(lr, &self.src, d, h, g, sea);
-        let r = ([g.x, g.y, g.z], h - sea, rw);
+        let mut w4 = [0.0; 4];
+        for (k, w) in rw.iter().take(4).enumerate() {
+            w4[k] = *w;
+        }
+        let r = ([g.x, g.y, g.z], h - sea, w4);
         if r.1.is_finite() {
             DRIVER_MEMO.with(|m| {
                 let mut m = m.borrow_mut();
@@ -1123,7 +1140,7 @@ impl ErosionField<'_> {
                     m.0 = self.id;
                     m.1.clear();
                 }
-                m.1.insert(key, r.clone());
+                m.1.insert(key, r);
             });
         }
         r
@@ -1144,16 +1161,32 @@ impl ErosionField<'_> {
         let mut g = [0.0; 3];
         let mut hos = 0.0;
         let mut rw = vec![0.0; nr];
-        for (di, dj, w) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (k, 0, fx * (1.0 - fy)), (0, k, (1.0 - fx) * fy), (k, k, fx * fy)] {
+        // the four nodes' records: this thread's last quad when the point lies in it (neighbouring vertices almost always do)
+        let quad = match LAST_QUAD
+            .with(|q| q.borrow().filter(|(id, f, a, b, _)| *id == self.id && *f == face.0 && *a == xi && *b == yi).map(|x| x.4))
+        {
+            Some(q) => q,
+            None => {
+                let q = [
+                    self.node_drivers(lr, face.0, n, k, xi, yi, sea),
+                    self.node_drivers(lr, face.0, n, k, xi + k, yi, sea),
+                    self.node_drivers(lr, face.0, n, k, xi, yi + k, sea),
+                    self.node_drivers(lr, face.0, n, k, xi + k, yi + k, sea),
+                ];
+                LAST_QUAD.with(|c| *c.borrow_mut() = Some((self.id, face.0, xi, yi, q)));
+                q
+            }
+        };
+        for (qi, w) in [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy].into_iter().enumerate() {
             if w <= 0.0 {
                 continue;
             }
-            let rec = self.node_drivers(lr, face.0, n, k, xi + di, yi + dj, sea);
+            let rec = quad[qi];
             for c in 0..3 {
                 g[c] += w * rec.0[c];
             }
             hos += w * rec.1;
-            for c in 0..nr {
+            for c in 0..nr.min(4) {
                 rw[c] += w * rec.2[c];
             }
         }
