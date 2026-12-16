@@ -1,5 +1,5 @@
 # S-GroundTex-8: O5 flight sign-off, alpine shader levers, and an O8 local-relief prototype
-Status: draft (lead, 2026-12-16; opus-architect after the reverse handover, rewritten from ag2-lead's 2026-12-15 draft; E3 and the owner's answers, 2026-12-16)
+Status: active (owner, 2026-12-16)
 Opened: 2026-12-16   Closes by: 2026-12-22   Owner look: 2026-12-18 evening (E1 flight, E3 sheet)   R&D lane: lead subagents (E3, then E2)
 Objective: Complete ground-textures O5 flight sign-off on the rebaked 4 regions (with optional grass look-config tune), attack alpine <= 2.5 ms via `material_breakup` / M2 2nd texture set, and start landform-erosion O8's local relief: attribute the wormy relief and prototype driver-chosen 12-200 m relief.
 Out of scope:
