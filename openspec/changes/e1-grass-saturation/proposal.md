@@ -6,7 +6,10 @@
 - A look file that lists grass keeps its value; a file without the list takes the new default (LOOK-015's rule for a changed default).
 
 ## Expected golden changes:
-- the lit goldens of TEST-235 that draw grass with the Earth default: the grass albedo moves by 15 % chroma; `affects=lit`.
+- lit_material_pad_eye1p8m: grass albedo 15 % less chroma (the pad's grass); affects=lit
+- lit_material_flank_30m: grass albedo 15 % less chroma; affects=lit
+- lit_material_shore_60m: grass albedo 15 % less chroma; affects=lit
+- lit_material_site_3km: grass albedo 15 % less chroma; affects=lit
 
 ## Impact
 - crates/frame (look defaults), spec look (LOOK-015).
