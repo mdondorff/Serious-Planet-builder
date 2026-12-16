@@ -204,6 +204,11 @@ impl GpuContext {
     }
 
     /// Why the device was lost (a driver reset, a GPU timeout), if it was; a deliberate destroy is not a loss (REND-029).
+    /// SPIKE-166 (spike branch only): the device and the queue, for the local relief twin's oracle.
+    pub fn spike_device_queue(&self) -> (&wgpu::Device, &wgpu::Queue) {
+        (&self.device, &self.queue)
+    }
+
     pub fn device_lost(&self) -> Option<String> {
         self.diagnostics.lost.lock().ok()?.clone()
     }

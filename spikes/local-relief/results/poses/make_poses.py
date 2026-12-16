@@ -19,7 +19,7 @@ def hour(lat, e=20.0, dec=20.0):
 
 def write(out, name, lat, lon, heading):
     h = hour(lat)
-    poses = [("eye", 1.8, 0.0, 6.0), ("m30", 30.0, 60.0, 25.0), ("m300", 300.0, 400.0, 40.0)]
+    poses = [("eye", 1.8, 0.0, 4.0), ("m30", 30.0, 150.0, 15.0), ("m300", 300.0, 900.0, 20.0)]
     with open(os.path.join(out, f"poses-{name}.toml"), "w") as f:
         f.write(f"# SPIKE-166 sheet poses: {name} (make_poses.py); sun 20 deg up, declination 20, local hour {h:.3f}\n\n")
         f.write(f"[place]\nlat = {lat}\nlon = {lon}\n")

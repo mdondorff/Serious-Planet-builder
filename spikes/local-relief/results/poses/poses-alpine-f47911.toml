@@ -9,24 +9,24 @@ name = "alpine-f47911-eye"
 altitude_m = 1.8
 back_m = 0.0
 heading_deg = 122.3085
-pitch_deg = 6.0
+pitch_deg = 4.0
 sun_local_hours = 14.775
 sun_declination_deg = 20.0
 
 [[pose]]
 name = "alpine-f47911-m30"
 altitude_m = 30.0
-back_m = 60.0
+back_m = 150.0
 heading_deg = 122.3085
-pitch_deg = 25.0
+pitch_deg = 15.0
 sun_local_hours = 14.775
 sun_declination_deg = 20.0
 
 [[pose]]
 name = "alpine-f47911-m300"
 altitude_m = 300.0
-back_m = 400.0
+back_m = 900.0
 heading_deg = 122.3085
-pitch_deg = 40.0
+pitch_deg = 20.0
 sun_local_hours = 14.775
 sun_declination_deg = 20.0

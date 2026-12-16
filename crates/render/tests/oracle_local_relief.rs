@@ -19,8 +19,9 @@ const RECIPES: &str = include_str!("../../../spikes/local-relief/recipes.txt");
 
 fn run(ctx: &GpuContext, entry: &str, params: &[u32], cases: &[u32], ex: &[f32], n: usize) -> Vec<f32> {
     use wgpu::util::DeviceExt;
-    let device = &ctx.device;
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("lr"), source: wgpu::ShaderSource::Wgsl(SOURCE.into()) });
+    let (device, queue) = ctx.spike_device_queue();
+    let module =
+        device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("lr"), source: wgpu::ShaderSource::Wgsl(SOURCE.into()) });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("lr"),
         layout: None,
@@ -29,7 +30,13 @@ fn run(ctx: &GpuContext, entry: &str, params: &[u32], cases: &[u32], ex: &[f32],
         compilation_options: Default::default(),
         cache: None,
     });
-    let init = |label: &str, bytes: &[u8]| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytes, usage: wgpu::BufferUsages::STORAGE });
+    let init = |label: &str, bytes: &[u8]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+        })
+    };
     let words = |w: &[u32]| w.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
     let rot: Vec<f32> = (0..32).flat_map(|k| rotation(k).map(|v| v as f32)).collect();
     let pb = init("lr-params", &words(params));
@@ -53,7 +60,11 @@ fn run(ctx: &GpuContext, entry: &str, params: &[u32], cases: &[u32], ex: &[f32],
         entries.retain(|e| e.binding != 1);
         entries.push(wgpu::BindGroupEntry { binding: 4, resource: exb.as_entire_binding() });
     }
-    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("lr"), layout: &pipeline.get_bind_group_layout(0), entries: &entries });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("lr"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &entries,
+    });
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("lr-readback"),
         size: bytes,
@@ -68,7 +79,7 @@ fn run(ctx: &GpuContext, entry: &str, params: &[u32], cases: &[u32], ex: &[f32],
         pass.dispatch_workgroups(n as u32, 1, 1);
     }
     enc.copy_buffer_to_buffer(&out, 0, &readback, 0, bytes);
-    ctx.queue.submit([enc.finish()]);
+    queue.submit([enc.finish()]);
     let slice = readback.slice(..);
     slice.map_async(wgpu::MapMode::Read, |r| r.expect("map"));
     device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
@@ -193,7 +204,16 @@ fn the_stamp_twin_agrees_with_the_cpu_within_a_millimetre() {
         let s = salt(SEED, i, 300);
         let face = 1u8;
         let reach = EXEMPLAR_N as f64 * 0.5 - r.stamp_cell_m / r.stamp_texel_m - 1.0;
-        let params = vec![f(r.amplitude_m), f(r.stamp_cell_m), f(r.stamp_texel_m), family.len() as u32, EXEMPLAR_N as u32, f(reach), s, u32::from(face)];
+        let params = vec![
+            f(r.amplitude_m),
+            f(r.stamp_cell_m),
+            f(r.stamp_texel_m),
+            family.len() as u32,
+            EXEMPLAR_N as u32,
+            f(reach),
+            s,
+            u32::from(face),
+        ];
         // the fall table: a fixed function of the vertex (the field gives the fall line there)
         let fall = |vi: i64, vj: i64| {
             let a = unit(hash3(vi, vj, 5, 77)) * core::f64::consts::TAU;
@@ -209,14 +229,29 @@ fn the_stamp_twin_agrees_with_the_cpu_within_a_millimetre() {
             let ra = a[1] / hh;
             let qa = a[0] / l - ra * 0.5;
             let (qi, ri) = (libm::floor(qa), libm::floor(ra));
-            cases.extend([qi as i64 as i32 as u32, ri as i64 as i32 as u32, f(qa - qi), f(ra - ri), f(plane[0] - a[0]), f(plane[1] - a[1])]);
+            cases.extend([
+                qi as i64 as i32 as u32,
+                ri as i64 as i32 as u32,
+                f(qa - qi),
+                f(ra - ri),
+                f(plane[0] - a[0]),
+                f(plane[1] - a[1]),
+            ]);
             for dj in -2..=2i64 {
                 for di in -2..=2i64 {
                     let fv = fall(qi as i64 + di, ri as i64 + dj);
                     cases.extend([f(fv[0]), f(fv[1])]);
                 }
             }
-            let pt = PointIn { p: [0.0; 3], d: Vec3::new(0.0, 0.0, 1.0), grad: [0.0; 3], height_over_sea_m: 100.0, recipe_weights: vec![1.0], face, plane };
+            let pt = PointIn {
+                p: [0.0; 3],
+                d: Vec3::new(0.0, 0.0, 1.0),
+                grad: [0.0; 3],
+                height_over_sea_m: 100.0,
+                recipe_weights: vec![1.0],
+                face,
+                plane,
+            };
             cpu.push(stamp_relief(SEED, i, r, &ex, &pt, &|_, vi, vj| fall(vi, vj)));
         }
         let gpu = run(&ctx, "lr_stamp_probe", &params, &cases, &flat, CASES);

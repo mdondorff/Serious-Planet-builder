@@ -107,6 +107,8 @@ pub struct RecipeFile {
     pub pin: f64,
     /// The drivers read at the layer's cell centres and interpolated (1), or at every point (0, the default).
     pub centre_drivers: f64,
+    /// The slope at a driver node: 0 from the neighbouring stored samples (two cells apart), 1 from quarter-cell differences of base and change.
+    pub node_gradient: f64,
 }
 
 fn parse_num(v: &str, at: &str) -> Result<f64, String> {
@@ -179,6 +181,7 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
                 "pin_compensation" => f.pin_compensation = parse_num(v, &at)?,
                 "pin" => f.pin = parse_num(v, &at)?,
                 "centre_drivers" => f.centre_drivers = parse_num(v, &at)?,
+                "node_gradient" => f.node_gradient = parse_num(v, &at)?,
                 _ => return Err(format!("{at}: unknown run key `{k}`")),
             },
             Sec::Material => {

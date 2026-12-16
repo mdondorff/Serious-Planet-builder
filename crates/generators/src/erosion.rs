@@ -35,6 +35,8 @@ thread_local! {
     static HALO_LAST: std::cell::RefCell<Option<(HaloKey, crate::water_halo::BlockWeights)>> = const { std::cell::RefCell::new(None) };
     /// SPIKE-166: the relief drivers at the layer's cell centres (gradient, height over the sea, recipe weights), for one field (its id).
     static DRIVER_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), ([f64; 3], f64, Vec<f64>)>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
+    /// SPIKE-166: the pre-relief height at the layer's cell centres, for one field (its id).
+    static PRE_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), f64>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
     /// SPIKE-166: the fall line at the stamps' hex vertices, for one field (its id).
     static FALL_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, i64, i64, u64), [f64; 2]>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
 }
@@ -945,31 +947,16 @@ impl ErosionField<'_> {
         out
     }
 
-    /// SPIKE-166: the material drivers and the relief's point inputs at `dir` (base `e`, sea level `sea`, bake gradient `gvec` in m/rad).
-    pub fn relief_point(
+    /// SPIKE-166: the recipe weights at `dir` from ADR 0138's material weights over the driver vector of the pre-relief height `h` and gradient `g` (m/m).
+    fn recipe_weights_at(
         &self,
         lr: &crate::local_relief::LocalRelief,
         src: &dyn LatticeSource,
         dir: Vec3,
-        e: f64,
+        h: f64,
+        g: Vec3,
         sea: f64,
-        gvec: Vec3,
-    ) -> crate::local_relief::PointIn {
-        let g = self.surface_gradient(dir, gvec);
-        let h = e + self.change_plain(dir);
-        if crate::local_relief::prof() & 2 != 0 {
-            let mut rw = vec![0.0; lr.file.recipes.len()];
-            rw.iter_mut().take(2).for_each(|w| *w = 0.5);
-            return crate::local_relief::PointIn {
-                p: [dir.x * self.radius_m, dir.y * self.radius_m, dir.z * self.radius_m],
-                d: dir,
-                grad: [g.x, g.y, g.z],
-                height_over_sea_m: h - sea,
-                recipe_weights: rw,
-                face: 0,
-                plane: [0.0, 0.0],
-            };
-        }
+    ) -> Vec<f64> {
         let gl2 = g.dot(g);
         let slope_cos = 1.0 / libm::sqrt(1.0 + gl2);
         let (t0, precip) = match read_direction(&crate::climate::SeaLevelLattice(src), &TangentWarp, dir) {
@@ -1004,6 +991,35 @@ impl ErosionField<'_> {
         let v = [slope_cos, h - sea, 0.0, temperature, precip, soil, moisture, insolation, fill, erosion, b];
         let mw = crate::surface_material::material_weights(&lr.table, &v, None);
         let rw = lr.recipe_weights(&mw);
+        rw
+    }
+
+    /// SPIKE-166: the material drivers and the relief's point inputs at `dir` (base `e`, sea level `sea`, bake gradient `gvec` in m/rad).
+    pub fn relief_point(
+        &self,
+        lr: &crate::local_relief::LocalRelief,
+        src: &dyn LatticeSource,
+        dir: Vec3,
+        e: f64,
+        sea: f64,
+        gvec: Vec3,
+    ) -> crate::local_relief::PointIn {
+        let g = self.surface_gradient(dir, gvec);
+        let h = e + self.change_plain(dir);
+        if crate::local_relief::prof() & 2 != 0 {
+            let mut rw = vec![0.0; lr.file.recipes.len()];
+            rw.iter_mut().take(2).for_each(|w| *w = 0.5);
+            return crate::local_relief::PointIn {
+                p: [dir.x * self.radius_m, dir.y * self.radius_m, dir.z * self.radius_m],
+                d: dir,
+                grad: [g.x, g.y, g.z],
+                height_over_sea_m: h - sea,
+                recipe_weights: rw,
+                face: 0,
+                plane: [0.0, 0.0],
+            };
+        }
+        let rw = self.recipe_weights_at(lr, src, dir, h, g, sea);
         let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
         let k = self.radius_m * core::f64::consts::FRAC_PI_4;
         let (x, y) = (s * k, t * k);
@@ -1020,61 +1036,132 @@ impl ErosionField<'_> {
         }
     }
 
-    /// SPIKE-166: the drivers at the layer's cell centres (the pin's stencil), memoised by this thread: the gradient, the height over the sea and
-    /// the recipe weights at each centre, bilinear between them (the driver interface on the stored samples' cells, ADR 0138 point 7's fixed reads).
+    /// SPIKE-166: the direction of driver lattice node `(i, j)` of `face` (the layer's cell centres; `n` cells an edge).
+    fn node_dir(face: u8, n: f64, i: i64, j: i64) -> Vec3 {
+        planet_core::cube::face_to_direction(
+            &TangentWarp,
+            planet_core::Face(face),
+            2.0 * (i as f64 + 0.5) / n - 1.0,
+            2.0 * (j as f64 + 0.5) / n - 1.0,
+        )
+    }
+
+    /// SPIKE-166: the pre-relief height at a layer cell centre (base plus the plain change: the stored sample), memoised by this thread.
+    fn node_h(&self, face: u8, n: f64, i: i64, j: i64) -> f64 {
+        let key = (face, i as u32, j as u32);
+        if let Some(v) = PRE_MEMO.with(|m| {
+            let m = m.borrow();
+            if m.0 == self.id {
+                m.1.get(&key).copied()
+            } else {
+                None
+            }
+        }) {
+            return v;
+        }
+        let d = Self::node_dir(face, n, i, j);
+        let v = self.base_via_c(&self.src, d, true) + self.change_plain(d);
+        if v.is_finite() {
+            PRE_MEMO.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.0 != self.id || m.1.len() >= PIN_MEMO_CAP {
+                    m.0 = self.id;
+                    m.1.clear();
+                }
+                m.1.insert(key, v);
+            });
+        }
+        v
+    }
+
+    /// SPIKE-166: the drivers at a node of the driver lattice (every `k`-th layer cell centre): the gradient from the neighbouring nodes' stored heights
+    /// (a 2 x 2 Gram solve in the tangent plane), the height over the sea and the recipe weights; memoised by this thread.
+    #[allow(clippy::too_many_arguments)]
+    fn node_drivers(
+        &self,
+        lr: &crate::local_relief::LocalRelief,
+        face: u8,
+        n: f64,
+        k: i64,
+        i: i64,
+        j: i64,
+        sea: f64,
+    ) -> ([f64; 3], f64, Vec<f64>) {
+        let key = (face, i as u32, j as u32);
+        if let Some(r) = DRIVER_MEMO.with(|m| {
+            let m = m.borrow();
+            if m.0 == self.id {
+                m.1.get(&key).cloned()
+            } else {
+                None
+            }
+        }) {
+            return r;
+        }
+        let top = n as i64 - 1;
+        let d = Self::node_dir(face, n, i, j);
+        let h = self.node_h(face, n, i, j);
+        // the neighbouring layer centres (one cell apart, whatever the driver lattice's spacing: the slope at the stored cell's scale)
+        let (i0, i1) = ((i - 1).max(0), (i + 1).min(top));
+        let (j0, j1) = ((j - 1).max(0), (j + 1).min(top));
+        let tan = |v: Vec3| v - d * v.dot(d);
+        let a = tan(Self::node_dir(face, n, i1, j) - Self::node_dir(face, n, i0, j)) * self.radius_m;
+        let b = tan(Self::node_dir(face, n, i, j1) - Self::node_dir(face, n, i, j0)) * self.radius_m;
+        let (da, db) =
+            (self.node_h(face, n, i1, j) - self.node_h(face, n, i0, j), self.node_h(face, n, i, j1) - self.node_h(face, n, i, j0));
+        let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
+        let det = aa * bb - ab * ab;
+        let (al, be) = ((da * bb - db * ab) / det, (db * aa - da * ab) / det);
+        let g = if lr.file.node_gradient > 0.0 { self.surface_gradient(d, self.gradient_vec_via_c(&self.src, d, true)) } else { a * al + b * be };
+        let _ = k;
+        let rw = self.recipe_weights_at(lr, &self.src, d, h, g, sea);
+        let r = ([g.x, g.y, g.z], h - sea, rw);
+        if r.1.is_finite() {
+            DRIVER_MEMO.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.0 != self.id || m.1.len() >= PIN_MEMO_CAP {
+                    m.0 = self.id;
+                    m.1.clear();
+                }
+                m.1.insert(key, r.clone());
+            });
+        }
+        r
+    }
+
+    /// SPIKE-166: the drivers at `dir`, bilinear over the four nodes of the driver lattice around it (every `centre_drivers`-th layer cell centre of the
+    /// point's face): the driver interface on the stored samples' cells (ADR 0138 point 7's fixed reads), so no driver is read per point.
     fn relief_point_centres(&self, lr: &crate::local_relief::LocalRelief, dir: Vec3, sea: f64) -> crate::local_relief::PointIn {
         let Some((layer, _)) = &self.layer else { unreachable!("the relief needs the layer") };
-        let stencil = layer.centres_around(dir);
+        let n = layer.cells() as f64;
+        let k = (lr.file.centre_drivers as i64).max(1);
+        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
+        let top = ((n as i64 - 1) / k) * k;
+        let (x, y) = ((((s + 1.0) * 0.5 * n - 0.5) / k as f64).max(0.0), (((t + 1.0) * 0.5 * n - 0.5) / k as f64).max(0.0));
+        let (xi, yi) = ((libm::floor(x) as i64 * k).min(top - k), (libm::floor(y) as i64 * k).min(top - k));
+        let (fx, fy) = ((x - (xi / k) as f64).clamp(0.0, 1.0), (y - (yi / k) as f64).clamp(0.0, 1.0));
         let nr = lr.file.recipes.len();
         let mut g = [0.0; 3];
         let mut hos = 0.0;
         let mut rw = vec![0.0; nr];
-        for ((centre, w), cell) in stencil.centres.iter().zip(&stencil.cells) {
-            if *w <= 0.0 {
+        for (di, dj, w) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (k, 0, fx * (1.0 - fy)), (0, k, (1.0 - fx) * fy), (k, k, fx * fy)] {
+            if w <= 0.0 {
                 continue;
             }
-            let rec = DRIVER_MEMO.with(|m| {
-                let m = m.borrow();
-                if m.0 == self.id {
-                    m.1.get(cell).cloned()
-                } else {
-                    None
-                }
-            });
-            let rec = match rec {
-                Some(r) => r,
-                None => {
-                    let e = self.base_via_c(&self.src, *centre, true);
-                    let gv = self.gradient_vec_via_c(&self.src, *centre, true);
-                    let p = self.relief_point(lr, &self.src, *centre, e, sea, gv);
-                    let r = (p.grad, p.height_over_sea_m, p.recipe_weights);
-                    if r.1.is_finite() {
-                        DRIVER_MEMO.with(|m| {
-                            let mut m = m.borrow_mut();
-                            if m.0 != self.id || m.1.len() >= PIN_MEMO_CAP {
-                                m.0 = self.id;
-                                m.1.clear();
-                            }
-                            m.1.insert(*cell, r.clone());
-                        });
-                    }
-                    r
-                }
-            };
-            for k in 0..3 {
-                g[k] += w * rec.0[k];
+            let rec = self.node_drivers(lr, face.0, n, k, xi + di, yi + dj, sea);
+            for c in 0..3 {
+                g[c] += w * rec.0[c];
             }
             hos += w * rec.1;
-            for k in 0..nr {
-                rw[k] += w * rec.2[k];
+            for c in 0..nr {
+                rw[c] += w * rec.2[c];
             }
         }
         // the interpolated gradient back into the point's tangent plane
         let gd = g[0] * dir.x + g[1] * dir.y + g[2] * dir.z;
         let g = [g[0] - gd * dir.x, g[1] - gd * dir.y, g[2] - gd * dir.z];
-        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
-        let k = self.radius_m * core::f64::consts::FRAC_PI_4;
-        let (x, y) = (s * k, t * k);
+        let kk = self.radius_m * core::f64::consts::FRAC_PI_4;
+        let (px, py) = (s * kk, t * kk);
         let turn = crate::local_relief::HEX_TURN_DEG.to_radians();
         let (c, sn) = (libm::cos(turn), libm::sin(turn));
         crate::local_relief::PointIn {
@@ -1084,7 +1171,7 @@ impl ErosionField<'_> {
             height_over_sea_m: hos,
             recipe_weights: rw,
             face: face.0,
-            plane: [x * c - y * sn, x * sn + y * c],
+            plane: [px * c - py * sn, px * sn + py * c],
         }
     }
 
