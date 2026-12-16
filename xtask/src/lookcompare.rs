@@ -31,6 +31,9 @@ pub struct Opts {
     pub run: String,
     pub scale: Option<String>,
     pub variants: Vec<Variant>,
+    /// SPIKE-166 (spike branch): a regions world and a ground pack for every variant (`--regions FILE`, `--ground-pack DIR`).
+    pub regions: Option<String>,
+    pub ground_pack: Option<String>,
 }
 
 fn plain(s: &str) -> bool {
@@ -48,6 +51,8 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
         run: String::new(),
         scale: None,
         variants: Vec::new(),
+        regions: None,
+        ground_pack: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -66,6 +71,8 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
             }
             "--run" => o.run = value(a)?,
             "--scale" => o.scale = Some(value(a)?),
+            "--regions" => o.regions = Some(value(a)?),
+            "--ground-pack" => o.ground_pack = Some(value(a)?),
             "--variant" => {
                 let name = value(a)?;
                 if !plain(&name) {
@@ -112,7 +119,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
     if o.variants.len() < 2 {
         return Err(format!("a comparison needs two or more variants, not {} ({USAGE})", o.variants.len()));
     }
-    if let Some(v) = o.variants.iter().find(|v| v.world.is_none()) {
+    if let Some(v) = o.variants.iter().find(|v| v.world.is_none() && o.regions.is_none()) {
         return Err(format!("variant {}: --commit DIR or --store DIR is required ({USAGE})", v.name));
     }
     if o.scale.is_some() && o.variants.iter().all(|v| v.crops.is_empty()) {
@@ -141,6 +148,12 @@ pub fn still_args(o: &Opts, v: &Variant, out: &Path) -> Vec<String> {
     let mut a: Vec<String> = ["test-render", "--scene", "capture-stills", "--adapter", &o.adapter].iter().map(|s| s.to_string()).collect();
     if let Some((flag, dir)) = &v.world {
         a.extend([flag.clone(), dir.clone()]);
+    }
+    if let Some(r) = &o.regions {
+        a.extend(["--regions".to_string(), r.clone()]);
+    }
+    if let Some(g) = &o.ground_pack {
+        a.extend(["--ground-pack".to_string(), g.clone()]);
     }
     a.extend([
         "--poses".to_string(),

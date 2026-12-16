@@ -192,6 +192,12 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
     }
 }
 
+/// SPIKE-166: the regions world of `file` as the editor opens it (`--regions FILE --seed SEED`, rivers at their default, channels off), for the relief probe.
+pub fn spike166_open_regions(file: &std::path::Path, seed: u64, threads: usize) -> Result<WorldTerrain, String> {
+    let def = planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, seed);
+    open_regions_world(def, file, None, planet_cache::regions_file::RIVERS_DEFAULT, threads, false)
+}
+
 /// The ready regions of `file` over the production base of `def` computed in memory, as the viewer opens them (VIEW-079, REND-077,
 /// BUILD-094); a file with no ready region is refused, naming each region's state.
 pub(crate) fn open_regions_world(

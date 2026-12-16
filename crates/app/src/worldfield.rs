@@ -1210,6 +1210,21 @@ impl WorldTerrain {
             halo,
             plain_read: false,
         });
+        // SPIKE-166: the local relief of the run (`PLANET_RELIEF`), over the body's surface material table.
+        let radius = def.body_radius(BodyId::PLANET).map_err(|e| format!("the body radius: {e}"))?;
+        if let Some(lr) =
+            planet_generators::local_relief::install_from_env(def.surface_material(BodyId::PLANET).into_owned(), seed, radius)?
+        {
+            let note = format!(
+                "local relief {:?}{} from {} (guard {})",
+                lr.method,
+                if lr.sub12 { " with the sub-12 m column" } else { "" },
+                planet_generators::local_relief::recipe_path().display(),
+                if lr.guard { "on" } else { "off" }
+            );
+            eprintln!("SPIKE-166: {note}");
+            world.source = format!("{} + {note}", world.source);
+        }
         world.start_region = Some(CommitRegion::new(spec.cells, spec.tile, commits[0].tiles.keys().copied()));
         world.commit_region = Some(CommitRegion::new(spec.cells, spec.tile, commits.iter().flat_map(|c| c.tiles.keys().copied())));
         world.fixture_note = format!(
@@ -1555,6 +1570,28 @@ impl WorldTerrain {
     /// Batches the warm-up thread has read so far.
     pub fn warmed_batches(&self) -> u64 {
         self.warmed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// SPIKE-166: the eroded field of the regions world as its concrete type, with `relief` (none: main's field), for the probe.
+    pub fn spike166_field(
+        &self,
+        relief: Option<Arc<planet_generators::local_relief::LocalRelief>>,
+    ) -> Result<planet_generators::erosion::ErosionField<'_>, String> {
+        let def = self.definition();
+        let ctx = planet_world_def::GenContext::new(&def);
+        let e = self.erosion.as_ref().ok_or("SPIKE-166's probe needs the regions world (an erosion layer)")?;
+        let f = planet_generators::erosion::ErosionGenerator
+            .field_c1(&ctx, BodyId::PLANET, self.src.as_ref(), self.bake_key)
+            .map_err(|e| format!("the definition cannot be generated: {e}"))?;
+        let f = f.with_layer(e.layer.clone(), e.sea_level_m)?.with_water_halo(e.halo.clone())?;
+        let f = match &e.channels {
+            Some(c) => f.with_channels(c.clone()),
+            None => f,
+        };
+        Ok(match relief {
+            Some(r) => f.with_local_relief(r),
+            None => f,
+        })
     }
 
     /// Build the field (a fresh context per field: its key covers what it read).

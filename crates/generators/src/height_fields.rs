@@ -139,6 +139,11 @@ pub fn build_field_erosion<'a>(
     };
     let field = field.with_layer(erosion.layer.clone(), erosion.sea_level_m)?.with_water_halo(erosion.halo.clone())?;
     let field = if erosion.plain_read { field.with_plain_read() } else { field };
+    // SPIKE-166: the local relief the run installed (`PLANET_RELIEF`), on every eroded field built after.
+    let field = match crate::local_relief::active() {
+        Some(lr) => field.with_local_relief(lr),
+        None => field,
+    };
     Ok(Box::new(match &erosion.channels {
         Some(c) => field.with_channels(c.clone()),
         None => field,

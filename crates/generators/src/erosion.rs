@@ -33,6 +33,24 @@ thread_local! {
     /// The last block of halo weights this thread read, with its key (halo, field content, face, block): the four cells of a point lie in one block almost always, so a thread meshing a tile
     /// takes the memo's lock once for thousands of heights (GEN-205). The value is the memo's, so it changes no bit.
     static HALO_LAST: std::cell::RefCell<Option<(HaloKey, crate::water_halo::BlockWeights)>> = const { std::cell::RefCell::new(None) };
+    /// SPIKE-166: the fall line at the stamps' hex vertices, for one field (its id).
+    static FALL_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, i64, i64, u64), [f64; 2]>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
+}
+
+/// SPIKE-166: the relief fades in over this height above the sea level of the base (the creases stay below it).
+pub const RELIEF_COAST_M: f64 = 10.0;
+
+/// SPIKE-166: what the probe reads at a point.
+#[derive(Clone, Copy, Debug)]
+pub struct ReliefProbe {
+    /// The base elevation, the pinned detail (the relief on land), the drawn height and the height without the water guard.
+    pub e: f64,
+    pub detail: f64,
+    pub h: f64,
+    pub h_unguarded: f64,
+    /// The guard's band weight and the level it keeps, where a lake's bowl is within a cell.
+    pub band: f64,
+    pub level: f64,
 }
 
 /// What names a block of halo weights: the halo, the field's content, the face and the block's indices.
@@ -359,6 +377,9 @@ pub struct ErosionField<'a> {
     smooth_read: bool,
     /// The baked channels the tile's driver block is filled from (GEN-119), off unless [`ErosionField::with_channels`] is called.
     channels: Option<Arc<dyn crate::channels::ChannelSource>>,
+    /// SPIKE-166: the local relief chosen by the surface material, replacing the crease detail on land (pinned like it), off unless
+    /// [`ErosionField::with_local_relief`] is called.
+    local_relief: Option<Arc<crate::local_relief::LocalRelief>>,
 }
 
 impl ErosionField<'_> {
@@ -378,6 +399,14 @@ impl ErosionField<'_> {
         );
         self.relief_channels = Some(channels);
         Ok(self)
+    }
+
+    /// SPIKE-166: turns the local relief on: on land (from the sea level plus [`RELIEF_COAST_M`] of the base) the crease detail is replaced by the
+    /// relief of the surface material's recipe, pinned at the layer's centres as the detail is (GEN-187). Needs the layer; the relief's key enters the inputs.
+    pub fn with_local_relief(mut self, lr: Arc<crate::local_relief::LocalRelief>) -> Self {
+        self.inputs = hash_u64s(0x6c6f_6372, &[self.inputs, lr.key]);
+        self.local_relief = Some(lr);
+        self
     }
 
     /// Turns the crease band on (GEN-109, ADR 0098): the creases above the layer's grid are dropped where the base is at or above the band's sea level. The band is what the runtime
@@ -595,6 +624,11 @@ impl ErosionField<'_> {
     }
 
     fn gradient_via_c(&self, src: &dyn LatticeSource, d: Vec3, cached: bool) -> f64 {
+        self.gradient_vec_via_c(src, d, cached).length()
+    }
+
+    /// The bake's gradient vector at `d` in metres per radian (tangent): what [`Self::gradient`] takes the magnitude of.
+    fn gradient_vec_via_c(&self, src: &dyn LatticeSource, d: Vec3, cached: bool) -> Vec3 {
         let delta = self.delta();
         let mut g = Vec3::new(0.0, 0.0, 0.0);
         for a in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)] {
@@ -603,7 +637,7 @@ impl ErosionField<'_> {
                 self.base_via_c(src, (d + t * delta).normalized(), cached) - self.base_via_c(src, (d - t * delta).normalized(), cached);
             g = g + t * (rise / (2.0 * delta));
         }
-        g.length()
+        g
     }
 }
 
@@ -615,13 +649,79 @@ impl ErosionField<'_> {
 
     fn height_via_c(&self, src: &dyn LatticeSource, dir: Vec3, cached: bool) -> f64 {
         let (e, detail) = self.pinned_detail_via_c(src, dir, cached);
-        self.compose(dir, e, detail)
+        let h = self.compose(dir, e, detail);
+        match &self.local_relief {
+            Some(lr) if lr.guard && detail < 0.0 => self.water_guard(dir, h, detail).0,
+            _ => h,
+        }
+    }
+
+    /// SPIKE-166's water guard: where a lake's bowl lies within a cell of the point (a weight bilinear over the four cell centres around it, so the guard
+    /// fades in over a cell), the relief may raise the ground but not cut it below the lake's level (`max(h, min(h_pre, level))`, `h_pre` the ground
+    /// without the detail). Returns the guarded height, the band weight and the level (NaN without a bowl).
+    fn water_guard(&self, dir: Vec3, h: f64, detail: f64) -> (f64, f64, f64) {
+        let none = (h, 0.0, f64::NAN);
+        let Some(halo) = &self.halo else { return none };
+        let Some(lakes) = halo.lakes() else { return none };
+        let n = lakes.cells() as f64;
+        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
+        let (x, y) = ((s + 1.0) * 0.5 * n - 0.5, (t + 1.0) * 0.5 * n - 0.5);
+        let (i0, j0) = (libm::floor(x) as i64, libm::floor(y) as i64);
+        let (fx, fy) = (x - i0 as f64, y - j0 as f64);
+        if lakes.lake_free_box(face, i0 - 2, j0 - 2, i0 + 3, j0 + 3) {
+            return none;
+        }
+        let corner = |ci: i64, cj: i64| -> Option<f64> {
+            let mut best: Option<f64> = None;
+            for dj in -1..=1 {
+                for di in -1..=1 {
+                    if let Ok(Some(c)) = lakes.bowl_at(face, ci + di, cj + dj) {
+                        best = Some(best.map_or(c.level_m, |b: f64| b.max(c.level_m)));
+                    }
+                }
+            }
+            best
+        };
+        let c = [corner(i0, j0), corner(i0 + 1, j0), corner(i0, j0 + 1), corner(i0 + 1, j0 + 1)];
+        let wts = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
+        let mut w = 0.0;
+        let mut level = f64::NEG_INFINITY;
+        for k in 0..4 {
+            if let Some(l) = c[k] {
+                w += wts[k];
+                level = level.max(l);
+            }
+        }
+        if w <= 0.0 {
+            return none;
+        }
+        let h_pre = h - detail;
+        let floor = h_pre.min(level);
+        (h + w * (h.max(floor) - h), w, level)
+    }
+
+    /// SPIKE-166: the layer's cells a face edge and the sea level, if the layer is read.
+    pub fn layer_cells_and_sea(&self) -> Option<(usize, f64)> {
+        self.layer.as_ref().map(|(l, sea)| (l.cells(), *sea))
+    }
+
+    /// SPIKE-166: the probe's reads at `dir` (the full source).
+    pub fn relief_probe(&self, dir: Vec3) -> ReliefProbe {
+        let (e, detail) = self.pinned_detail_via_c(&self.src, dir, true);
+        let h0 = self.compose(dir, e, detail);
+        let (h, band, level) = self.water_guard(dir, h0, detail);
+        let guarded = matches!(&self.local_relief, Some(lr) if lr.guard) && detail < 0.0;
+        ReliefProbe { e, detail, h: if guarded { h } else { h0 }, h_unguarded: h0, band, level }
     }
 
     /// The plain surface at `dir` (GEN-188's read of the change, no halo weight): what the field draws on water and its shore, and what a direct read of the ground under the sea measures (GEN-205's second wet test).
     fn plain_surface_at(&self, dir: Vec3) -> f64 {
         let (e, detail) = self.pinned_detail_via_c(&self.src, dir, true);
-        self.compose_with(dir, e, detail, true)
+        let h = self.compose_with(dir, e, detail, true);
+        match &self.local_relief {
+            Some(lr) if lr.guard && detail < 0.0 => self.water_guard(dir, h, detail).0,
+            _ => h,
+        }
     }
 
     /// The base elevation and the detail at `dir`, the detail pinned to the stored samples where the layer is read (GEN-187, ADR 0122 point 1).
@@ -644,7 +744,15 @@ impl ErosionField<'_> {
                             interpolant += w * self.centre_detail(src, *centre, *cell, cached);
                         }
                     }
-                    detail - interpolant
+                    match &self.local_relief {
+                        Some(lr) if lr.file.pin_compensation > 0.0 => {
+                            // SPIKE-166: the residual's variance grows by `1 + sum w^2` between the centres for relief finer than a cell; scale it back.
+                            let w2: f64 = stencil.centres.iter().map(|(_, w)| w * w).sum();
+                            let k = 1.0 + lr.file.pin_compensation * (1.0 / libm::sqrt(1.0 + w2) - 1.0);
+                            (detail - interpolant) * k
+                        }
+                        _ => detail - interpolant,
+                    }
                 }
             }
         };
@@ -709,6 +817,14 @@ impl ErosionField<'_> {
 
     /// The base elevation at `dir` and the fine-detail term there as ADR 0098 sets it (the crease octaves, banded where the band is on).
     fn detail_via_c(&self, src: &dyn LatticeSource, dir: Vec3, cached: bool) -> (f64, f64) {
+        if let (Some(lr), Some((_, sea))) = (&self.local_relief, &self.layer) {
+            let e = self.base_via_c(src, dir, cached);
+            let gvec = self.gradient_vec_via_c(src, dir, cached);
+            let f = smoothstep(*sea, *sea + RELIEF_COAST_M, e);
+            let plain = if f < 1.0 { self.crease_detail(dir, e, gvec.length() / self.radius_m) } else { 0.0 };
+            let rel = if f > 0.0 { self.local_relief_at(lr, src, dir, e, *sea, gvec) } else { 0.0 };
+            return (e, (1.0 - f) * plain + f * rel);
+        }
         let e = self.base_via_c(src, dir, cached);
         let slope = self.gradient_via_c(src, dir, cached) / self.radius_m;
         let c = carve(slope);
@@ -728,6 +844,190 @@ impl ErosionField<'_> {
             None => detail_m(self.seed, dir, e, c, l),
         };
         (e, detail)
+    }
+
+    /// The crease detail at `dir` of base `e` and bake slope `slope` (what [`Self::detail_via_c`] computes without the local relief).
+    fn crease_detail(&self, dir: Vec3, e: f64, slope: f64) -> f64 {
+        let c = carve(slope);
+        let l = if c >= 1.0 { 0.0 } else { self.landform().at(dir) };
+        match &self.crease_band {
+            Some((band, weights)) => {
+                let s = band.share(e);
+                if s <= 0.0 {
+                    detail_m(self.seed, dir, e, c, l)
+                } else if s >= 1.0 {
+                    detail_m_weighted(self.seed, dir, e, c, l, Some(weights))
+                } else {
+                    (1.0 - s) * detail_m(self.seed, dir, e, c, l) + s * detail_m_weighted(self.seed, dir, e, c, l, Some(weights))
+                }
+            }
+            None => detail_m(self.seed, dir, e, c, l),
+        }
+    }
+
+    /// SPIKE-166: the layer's plain change at `d`, NaN (recorded) on a failed read.
+    fn change_plain(&self, d: Vec3) -> f64 {
+        match &self.layer {
+            None => 0.0,
+            Some((layer, _)) => match layer.change_at(d) {
+                Ok(c) => c,
+                Err(e) => {
+                    self.fail_text(&e);
+                    f64::NAN
+                }
+            },
+        }
+    }
+
+    /// SPIKE-166: the tangent gradient (m/m) of the pre-relief surface at `d`: the bake's (`gvec`, m/rad) plus the layer change's, central differences
+    /// a quarter of a layer cell apart along the three tangent projections.
+    fn surface_gradient(&self, d: Vec3, gvec: Vec3) -> Vec3 {
+        let mut g = gvec * (1.0 / self.radius_m);
+        if let Some((layer, _)) = &self.layer {
+            let delta = 0.25 * core::f64::consts::FRAC_PI_2 / layer.cells() as f64;
+            let mut gl = Vec3::new(0.0, 0.0, 0.0);
+            for a in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)] {
+                let t = a - d * a.dot(d);
+                let rise = self.change_plain((d + t * delta).normalized()) - self.change_plain((d - t * delta).normalized());
+                gl = gl + t * (rise / (2.0 * delta));
+            }
+            g = g + gl * (1.0 / self.radius_m);
+        }
+        g
+    }
+
+    /// SPIKE-166: the fall line at a stamps' hex vertex `(i, j)` of `face` (a unit vector on the turned face plane), from the gradient there (the full
+    /// source: a vertex lies outside a gathered batch's footprint), with a hashed direction where the ground is flat; memoised by this thread.
+    fn hex_fall(&self, lr: &crate::local_relief::LocalRelief, face: u8, i: i64, j: i64, cell_m: f64) -> [f64; 2] {
+        if let Some(v) = FALL_MEMO.with(|m| {
+            let m = m.borrow();
+            if m.0 == self.id {
+                m.1.get(&(face, i, j, cell_m.to_bits())).copied()
+            } else {
+                None
+            }
+        }) {
+            return v;
+        }
+        let pl = crate::local_relief::hex_vertex(i, j, cell_m);
+        let turn = crate::local_relief::HEX_TURN_DEG.to_radians();
+        let (c, s) = (libm::cos(turn), libm::sin(turn));
+        // undo the turn: plane = R(turn) (x, y)
+        let (x, y) = (pl[0] * c + pl[1] * s, -pl[0] * s + pl[1] * c);
+        let k = self.radius_m * core::f64::consts::FRAC_PI_4;
+        let f = planet_core::Face(face);
+        let vd = planet_core::cube::face_to_direction(&TangentWarp, f, x / k, y / k);
+        let g = self.surface_gradient(vd, self.gradient_vec_via_c(&self.src, vd, false));
+        let (u, v) = (f.u_axis(), f.v_axis());
+        let (gu, gv) = (g.dot(u), g.dot(v));
+        let (gx, gy) = (gu * c - gv * s, gu * s + gv * c);
+        let h = crate::local_relief::hash3(i, j, i64::from(face), (lr.seed & 0xffff_ffff) as u32 ^ 0x0066_616c);
+        let ang = crate::local_relief::unit(h) * core::f64::consts::TAU;
+        let (fx, fy) = (-gx + 0.03 * libm::cos(ang), -gy + 0.03 * libm::sin(ang));
+        let l = libm::sqrt(fx * fx + fy * fy);
+        let out = [fx / l, fy / l];
+        if out[0].is_finite() {
+            FALL_MEMO.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.0 != self.id || m.1.len() >= PIN_MEMO_CAP {
+                    m.0 = self.id;
+                    m.1.clear();
+                }
+                m.1.insert((face, i, j, cell_m.to_bits()), out);
+            });
+        }
+        out
+    }
+
+    /// SPIKE-166: the material drivers and the relief's point inputs at `dir` (base `e`, sea level `sea`, bake gradient `gvec` in m/rad).
+    pub fn relief_point(
+        &self,
+        lr: &crate::local_relief::LocalRelief,
+        src: &dyn LatticeSource,
+        dir: Vec3,
+        e: f64,
+        sea: f64,
+        gvec: Vec3,
+    ) -> crate::local_relief::PointIn {
+        let g = self.surface_gradient(dir, gvec);
+        let h = e + self.change_plain(dir);
+        let gl2 = g.dot(g);
+        let slope_cos = 1.0 / libm::sqrt(1.0 + gl2);
+        let (t0, precip) = match read_direction(&crate::climate::SeaLevelLattice(src), &TangentWarp, dir) {
+            Ok(s) => (f64::from(s.temperature_c), f64::from(s.precipitation_mm)),
+            Err(er) => {
+                self.fail(&er);
+                (f64::NAN, f64::NAN)
+            }
+        };
+        let temperature = t0 - crate::global::lapse_c(h);
+        let (mut soil, mut moisture, mut fill, mut erosion) = (crate::drivers::NEUTRAL_SOIL_M, crate::drivers::NEUTRAL_MOISTURE, 0.0, 0.0);
+        if let Some(ch) = &self.channels {
+            let rd = |r: Result<Option<f32>, String>| r.ok().flatten().filter(|x| x.is_finite()).map(f64::from);
+            if let Some(x) = rd(ch.deposited_depth_m(dir)) {
+                soil = x;
+            }
+            if let Some(m) = rd(ch.moisture(dir)) {
+                moisture = m;
+            } else if let Some(a) = rd(ch.area_log2_cells(dir)) {
+                moisture = crate::drivers::wetness_of_area_log2(a);
+            }
+            if let Some(x) = rd(ch.fill_depth_m(dir)) {
+                fill = x;
+            }
+            if let Some(x) = rd(ch.erosion_depth_m(dir)) {
+                erosion = x;
+            }
+        }
+        let lat = libm::asin(dir.z.clamp(-1.0, 1.0));
+        let insolation = crate::drivers::neutral_insolation(lat);
+        let b = crate::surface_material::breakup(dir, self.radius_m);
+        let v = [slope_cos, h - sea, 0.0, temperature, precip, soil, moisture, insolation, fill, erosion, b];
+        let mw = crate::surface_material::material_weights(&lr.table, &v, None);
+        let rw = lr.recipe_weights(&mw);
+        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
+        let k = self.radius_m * core::f64::consts::FRAC_PI_4;
+        let (x, y) = (s * k, t * k);
+        let turn = crate::local_relief::HEX_TURN_DEG.to_radians();
+        let (c, sn) = (libm::cos(turn), libm::sin(turn));
+        crate::local_relief::PointIn {
+            p: [dir.x * self.radius_m, dir.y * self.radius_m, dir.z * self.radius_m],
+            d: dir,
+            grad: [g.x, g.y, g.z],
+            height_over_sea_m: h - sea,
+            recipe_weights: rw,
+            face: face.0,
+            plane: [x * c - y * sn, x * sn + y * c],
+        }
+    }
+
+    /// SPIKE-166: the unpinned local relief at `dir`.
+    fn local_relief_at(
+        &self,
+        lr: &crate::local_relief::LocalRelief,
+        src: &dyn LatticeSource,
+        dir: Vec3,
+        e: f64,
+        sea: f64,
+        gvec: Vec3,
+    ) -> f64 {
+        let pt = self.relief_point(lr, src, dir, e, sea, gvec);
+        let fall = |cell: f64, i: i64, j: i64| self.hex_fall(lr, pt.face, i, j, cell);
+        lr.relief(&pt, &fall)
+    }
+
+    /// SPIKE-166: the point inputs at `dir` through the full source (the GPU twin's oracle cases), `None` without the relief or the layer.
+    pub fn relief_inputs(&self, dir: Vec3) -> Option<crate::local_relief::PointIn> {
+        let (Some(lr), Some((_, sea))) = (&self.local_relief, &self.layer) else { return None };
+        let e = self.base_via_c(&self.src, dir, true);
+        let gvec = self.gradient_vec_via_c(&self.src, dir, true);
+        Some(self.relief_point(lr, &self.src, dir, e, *sea, gvec))
+    }
+
+    /// SPIKE-166: the fall line the stamps read at a hex vertex (the GPU twin's per-vertex input).
+    pub fn relief_fall(&self, face: u8, i: i64, j: i64, cell_m: f64) -> Option<[f64; 2]> {
+        let lr = self.local_relief.as_ref()?;
+        Some(self.hex_fall(lr, face, i, j, cell_m))
     }
 
     /// The height from the base elevation `e` and the detail term: the relief base, then the layer's change.
@@ -1763,6 +2063,7 @@ impl ErosionGenerator {
             smooth_read: true,
             halo_key: 0,
             channels: None,
+            local_relief: None,
         })
     }
 }

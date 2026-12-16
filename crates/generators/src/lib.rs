@@ -36,6 +36,7 @@ pub mod lake_flood;
 pub mod lake_water;
 pub mod lithology;
 pub mod lithology_preview;
+pub mod local_relief;
 pub mod manifest;
 pub mod mesh;
 pub mod normals;
