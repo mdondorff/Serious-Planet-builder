@@ -2,8 +2,9 @@
 
 Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one line each. Nobody works on them. Only the owner moves an item into a milestone; when one moves in, another moves out or the date moves. New owner ideas land here by default. Each line ends with its source and, where useful, its trigger.
 
-## Next sprint (from S-GroundTex-6, 2026-12-12)
-- The port of E1 and E2 (owner, 2026-12-12: D1 promote both): the spill fix, the per-tile one-material flag and the height blend at S1's cut from tag `spike/sgt6-e12-look`; entry criteria in `docs/archive/S-GroundTex-6/E1-record.md` and `E2-record.md`; the next lever, per-node pruning of the material function (`lanes/digest/sprints/S-GroundTex-6/sm-mean-cpu-note.md`).
+## Next sprint (from S-GroundTex-7, 2026-12-15)
+- Alpine `<= 2.5 ms` cost levers (owner, 2026-12-15: D3 parked `SPIKE-165` per-node `sm_mean` pruning because static 3-entry `ceil3` saved only `-0.079 ms` / `-3,712 B` at `0 B local`, `docs/archive/S-GroundTex-7/E3-record.md`): attack `material_breakup` (`-10,368 B`, 24 hashes/px) and/or M2's 2nd texture set (`-28,544 B`, second `e5_sample_f` on blended pixels).
+- Ground-textures O5 look polish & flight sign-off (owner, 2026-12-15): fly the rebaked 4 regions on merged `E1+E2` + `E4`, and optionally desaturate Earth default `grass` albedo in `SurfaceMaterialLook` config (`[0.10, 0.20, 0.045]` -> warmer olive, pure look data, zero shader change).
 
 ## Owner items moved from docs/status.md at P3's closure (2026-11-27)
 - For later planning: owner test 2026-10-27 groups F and G scope, the 1 m / 500 m exception (`docs/milestones/M8/owner-test-2026-10-27/README.md`).
