@@ -1,0 +1,439 @@
+diff --git a/crates/app/examples/e3_attr.rs b/crates/app/examples/e3_attr.rs
+new file mode 100644
+index 000000000..ac79316e0
+--- /dev/null
++++ b/crates/app/examples/e3_attr.rs
+@@ -0,0 +1,287 @@
++//! E3 attribution (S-GroundTex-8, SPIKE-166): which term of the field carries the wormy local relief at an F9 pose? Opens the baked regions as the viewer does, reads the field's own terms
++//! (`ErosionField::height_terms`: the base, the layer's faded change, each crease octave after the pin of GEN-187) over a square footprint around the pose's place, and writes per pose:
++//! hillshade panels of the heights with one term switched off or kept alone, the RMS of each term per wavelength band, the drivers' range (base elevation, slope factor, landform, band share) and the
++//! pin's modulation by the distance to the layer's grid. CPU only, read only; the panels are CPU hillshades, not the renderer's stills.
++//! Usage: `e3_attr REGIONS_TOML POSE.toml[,POSE.toml...] --out DIR [--half 192] [--step 1.5] [--seed 14] [--threads 8]`.
++use std::path::PathBuf;
++
++use planet::worldfield::WorldTerrain;
++use planet_cache::regions_file::{commit_dir, RegionsFile};
++use planet_core::{Vec3, EARTH_RADIUS_M as R};
++use planet_generators::erosion::HeightTerms;
++use planet_generators::height::HeightField;
++use planet_world_def::WorldDefinition;
++
++fn place(text: &str) -> (f64, f64) {
++    let get = |k: &str| -> f64 {
++        text.lines()
++            .find_map(|l| l.trim().strip_prefix(k).and_then(|r| r.trim().strip_prefix('=')).map(|v| v.trim().parse().expect("number")))
++            .unwrap_or_else(|| panic!("no {k} in the pose file"))
++    };
++    (get("lat"), get("lon"))
++}
++
++/// Separable Gaussian low pass of an `n x n` grid, `sigma` in cells, edges clamped.
++fn gauss(g: &[f64], n: usize, sigma: f64) -> Vec<f64> {
++    let r = (3.0 * sigma).ceil() as i64;
++    let k: Vec<f64> = (-r..=r).map(|i| (-0.5 * (i as f64 / sigma).powi(2)).exp()).collect();
++    let norm: f64 = k.iter().sum();
++    let pass = |src: &[f64], horizontal: bool| -> Vec<f64> {
++        let mut out = vec![0.0; n * n];
++        for y in 0..n {
++            for x in 0..n {
++                let mut a = 0.0;
++                for (j, w) in k.iter().enumerate() {
++                    let d = j as i64 - r;
++                    let (xx, yy) = if horizontal {
++                        ((x as i64 + d).clamp(0, n as i64 - 1) as usize, y)
++                    } else {
++                        (x, (y as i64 + d).clamp(0, n as i64 - 1) as usize)
++                    };
++                    a += w * src[yy * n + xx];
++                }
++                out[y * n + x] = a / norm;
++            }
++        }
++        out
++    };
++    pass(&pass(g, true), false)
++}
++
++/// RMS of the band `[l1, l2]` m of a grid (Gaussian band pass at the half-power wavelengths), the margin of `3 sigma(l2)` cut off.
++fn band_rms(g: &[f64], n: usize, step: f64, l1: f64, l2: f64) -> f64 {
++    let s = |l: f64| 0.187 * l / step;
++    let (a, b) = (gauss(g, n, s(l1)), gauss(g, n, s(l2)));
++    let m = (3.0 * s(l2)).ceil() as usize;
++    let (mut sum, mut cnt) = (0.0, 0usize);
++    for y in m..n.saturating_sub(m) {
++        for x in m..n.saturating_sub(m) {
++            let v = a[y * n + x] - b[y * n + x];
++            sum += v * v;
++            cnt += 1;
++        }
++    }
++    (sum / cnt.max(1) as f64).sqrt()
++}
++
++/// RMS of the gradient magnitude (rise over run) of a grid over its interior, central differences at `step`.
++fn slope_rms(g: &[f64], n: usize, step: f64) -> f64 {
++    let (mut sum, mut cnt) = (0.0, 0usize);
++    for y in 1..n - 1 {
++        for x in 1..n - 1 {
++            let dx = (g[y * n + x + 1] - g[y * n + x - 1]) / (2.0 * step);
++            let dy = (g[(y + 1) * n + x] - g[(y - 1) * n + x]) / (2.0 * step);
++            sum += dx * dx + dy * dy;
++            cnt += 1;
++        }
++    }
++    (sum / cnt as f64).sqrt()
++}
++
++fn hillshade(h: &[f64], n: usize, step: f64, az_deg: f64, el_deg: f64) -> Vec<u8> {
++    let (az, el) = (az_deg.to_radians(), el_deg.to_radians());
++    let l = (el.cos() * az.sin(), el.cos() * az.cos(), el.sin());
++    let mut out = vec![0u8; n * n];
++    for y in 1..n - 1 {
++        for x in 1..n - 1 {
++            let dzdx = (h[y * n + x + 1] - h[y * n + x - 1]) / (2.0 * step);
++            // image rows run south: north is up
++            let dzdy = (h[(y - 1) * n + x] - h[(y + 1) * n + x]) / (2.0 * step);
++            let nn = (1.0 + dzdx * dzdx + dzdy * dzdy).sqrt();
++            let s = (-dzdx * l.0 - dzdy * l.1 + l.2) / nn;
++            out[y * n + x] = (s.clamp(0.0, 1.0) * 255.0) as u8;
++        }
++    }
++    out
++}
++
++fn write_png(path: &std::path::Path, w: usize, h: usize, gray: &[u8]) {
++    let f = std::fs::File::create(path).expect("create png");
++    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w as u32, h as u32);
++    enc.set_color(png::ColorType::Grayscale);
++    enc.set_depth(png::BitDepth::Eight);
++    enc.write_header().expect("png header").write_image_data(gray).expect("png data");
++}
++
++fn main() {
++    let a: Vec<String> = std::env::args().skip(1).collect();
++    let path = PathBuf::from(a.first().expect("REGIONS_TOML"));
++    let poses = a.get(1).expect("POSE.toml[,POSE.toml...]").clone();
++    let get = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
++    let out = PathBuf::from(get("--out").expect("--out DIR"));
++    std::fs::create_dir_all(&out).expect("out dir");
++    let half: f64 = get("--half").map_or(192.0, |s| s.parse().expect("--half"));
++    let step: f64 = get("--step").map_or(1.5, |s| s.parse().expect("--step"));
++    let seed: u64 = get("--seed").map_or(14, |s| s.parse().expect("--seed"));
++    let threads: usize = get("--threads").map_or(8, |s| s.parse().expect("--threads"));
++    let file = RegionsFile::read(&path).expect("regions.toml");
++    let dirs: Vec<PathBuf> = file.regions.iter().map(|e| commit_dir(&path, &e.name)).collect();
++    let def = WorldDefinition::single_planet(R, seed);
++    let (world, _) = WorldTerrain::open_regions_in_memory(def, &dirs, threads).unwrap_or_else(|e| panic!("opening the regions: {e}"));
++    let field = world.erosion_probe().expect("the eroded field");
++    let n = (2.0 * half / step).round() as usize;
++    for pose in poses.split(',') {
++        let text = std::fs::read_to_string(pose).unwrap_or_else(|e| panic!("{pose}: {e}"));
++        let name = std::path::Path::new(pose).file_stem().expect("stem").to_string_lossy().to_string();
++        let (lat, lon) = place(&text);
++        let c = Vec3::from_lat_lon(lat.to_radians(), lon.to_radians());
++        let north = (Vec3::new(0.0, 0.0, 1.0) - c * c.z).normalized();
++        let east = north.cross(c).normalized();
++        let dir_at = |x: usize, y: usize| -> Vec3 {
++            let (dx, dy) = ((x as f64 - n as f64 / 2.0) * step, (n as f64 / 2.0 - y as f64) * step);
++            (c + east * (dx / R) + north * (dy / R)).normalized()
++        };
++        let t0 = std::time::Instant::now();
++        let mut terms: Vec<Option<HeightTerms>> = vec![None; n * n];
++        let chunk = (n * n).div_ceil(threads);
++        std::thread::scope(|s| {
++            for (ci, slot) in terms.chunks_mut(chunk).enumerate() {
++                let (field, dir_at) = (&field, &dir_at);
++                s.spawn(move || {
++                    for (k, t) in slot.iter_mut().enumerate() {
++                        let i = ci * chunk + k;
++                        *t = Some(field.height_terms(dir_at(i % n, i / n)));
++                    }
++                });
++            }
++        });
++        let terms: Vec<HeightTerms> = terms.into_iter().map(|t| t.expect("read")).collect();
++        println!("{name}: {n}x{n} points at {step} m in {:.0} s", t0.elapsed().as_secs_f64());
++        // the sum against the field's own height
++        let mut worst = 0.0_f64;
++        for i in (0..n * n).step_by(97) {
++            let h = field.height(dir_at(i % n, i / n));
++            worst = worst.max((h - terms[i].height()).abs());
++        }
++        println!("  terms sum vs field.height: worst {worst:.2e} m over {} points", (n * n).div_ceil(97));
++        let eps: f64 = get("--smooth-eps").map_or(0.1, |s| s.parse().expect("--smooth-eps"));
++        let smooth: Vec<HeightTerms> = {
++            let mut v: Vec<Option<HeightTerms>> = vec![None; n * n];
++            std::thread::scope(|s| {
++                for (ci, slot) in v.chunks_mut(chunk).enumerate() {
++                    let (field, dir_at) = (&field, &dir_at);
++                    s.spawn(move || {
++                        for (k, t) in slot.iter_mut().enumerate() {
++                            let i = ci * chunk + k;
++                            *t = Some(field.height_terms_eps(dir_at(i % n, i / n), eps));
++                        }
++                    });
++                }
++            });
++            v.into_iter().map(|t| t.expect("read")).collect()
++        };
++        let grid = |f: &dyn Fn(&HeightTerms) -> f64| -> Vec<f64> { terms.iter().map(f).collect() };
++        let pin_sum = |t: &HeightTerms, keep: &dyn Fn(usize) -> bool| -> f64 { (0..12).filter(|&o| keep(o)).map(|o| t.pinned[o]).sum() };
++        let raw_sum = |t: &HeightTerms| -> f64 { t.at.terms.iter().sum() };
++        let mut variants: Vec<(String, Vec<f64>)> = vec![
++            ("full".into(), grid(&|t| t.height())),
++            ("no_pin_unpinned_detail".into(), grid(&|t| t.at.base_m + t.change_m + raw_sum(t))),
++            ("no_detail_base_plus_change".into(), grid(&|t| t.at.base_m + t.change_m)),
++            ("base_only".into(), grid(&|t| t.at.base_m)),
++            ("no_change_base_plus_detail".into(), grid(&|t| t.at.base_m + pin_sum(t, &|_| true))),
++        ];
++        for o in (7..12).rev() {
++            variants.push((format!("full_minus_oct{o}"), grid(&|t| t.height() - t.pinned[o])));
++        }
++        variants.push(("full_minus_oct7_8".into(), grid(&|t| t.height() - t.pinned[7] - t.pinned[8])));
++        variants.push(("only_oct7_8_on_base_change".into(), grid(&|t| t.at.base_m + t.change_m + t.pinned[7] + t.pinned[8])));
++        variants.push(("only_oct0_6_on_base_change".into(), grid(&|t| t.at.base_m + t.change_m + pin_sum(t, &|o| o < 7))));
++        variants.push((format!("smooth_crease_eps{eps}"), smooth.iter().map(|t| t.height()).collect()));
++        let cols = 4;
++        let rows = variants.len().div_ceil(cols);
++        let mut sheet = vec![0u8; cols * n * rows * n];
++        let mut index = String::new();
++        for (v, (label, h)) in variants.iter().enumerate() {
++            let shade = hillshade(h, n, step, 225.0, 18.0);
++            write_png(&out.join(format!("{name}-{label}.png")), n, n, &shade);
++            let (cx, cy) = (v % cols, v / cols);
++            for y in 0..n {
++                let dst = (cy * n + y) * cols * n + cx * n;
++                sheet[dst..dst + n].copy_from_slice(&shade[y * n..(y + 1) * n]);
++            }
++            index.push_str(&format!("panel {} (row {} col {}): {label}\n", v + 1, cy + 1, cx + 1));
++        }
++        write_png(&out.join(format!("{name}-sheet.png")), cols * n, rows * n, &sheet);
++        let mut rep = String::new();
++        rep.push_str(&format!("# {name}: lat {lat} lon {lon}, {n}x{n} points at {step} m ({:.0} m square), seed {seed}\n\n", 2.0 * half));
++        rep.push_str(&format!("terms sum vs field.height: worst {worst:.2e} m\n\n"));
++        rep.push_str(&index);
++        let bands = [(12.0, 25.0), (25.0, 50.0), (50.0, 100.0), (100.0, 200.0)];
++        rep.push_str("\n## RMS per wavelength band (m; Gaussian band pass, half-power wavelengths)\n| term | 12-25 | 25-50 | 50-100 | 100-200 |\n|---|---|---|---|---|\n");
++        let mut row = |label: &str, g: Vec<f64>| {
++            rep.push_str(&format!("| {label} |"));
++            for (l1, l2) in bands {
++                rep.push_str(&format!(" {:.3} |", band_rms(&g, n, step, l1, l2)));
++            }
++            rep.push('\n');
++        };
++        row("base (bake C1 read)", grid(&|t| t.at.base_m));
++        row("layer change (faded)", grid(&|t| t.change_m));
++        row("base + change", grid(&|t| t.at.base_m + t.change_m));
++        for o in (6..12).rev() {
++            row(&format!("crease oct {o} pinned (lambda {:.1} m)", R / (256.0 * f64::from(1u32 << o))), grid(&|t| t.pinned[o]));
++        }
++        row("crease oct 0-5 pinned", grid(&|t| pin_sum(t, &|o| o < 6)));
++        row("crease all pinned", grid(&|t| pin_sum(t, &|_| true)));
++        row("crease all unpinned", grid(&|t| raw_sum(t)));
++        row("full height", grid(&|t| t.height()));
++        rep.push_str("
++## Slope RMS (rise over run) of each term alone, and of the height without one octave
++| term | slope RMS | share of the crease slope energy |
++|---|---|---|
++");
++        let all_pinned = slope_rms(&grid(&|t| pin_sum(t, &|_| true)), n, step);
++        for o in (6..12).rev() {
++            let sl = slope_rms(&grid(&|t| t.pinned[o]), n, step);
++            rep.push_str(&format!("| crease oct {o} pinned (lambda {:.1} m) | {sl:.4} | {:.0} % |
++", R / (256.0 * f64::from(1u32 << o)), 100.0 * sl * sl / (all_pinned * all_pinned)));
++        }
++        rep.push_str(&format!("| crease all pinned | {all_pinned:.4} | 100 % |
++"));
++        rep.push_str(&format!("| base + change | {:.4} | |
++", slope_rms(&grid(&|t| t.at.base_m + t.change_m), n, step)));
++        rep.push_str(&format!("| full height | {:.4} | |
++", slope_rms(&grid(&|t| t.height()), n, step)));
++        for (label, h) in &variants {
++            // the regional tilt is not relief: the variant less its 400 m low pass
++            let lp = gauss(h, n, 0.187 * 400.0 / step);
++            let hp: Vec<f64> = h.iter().zip(&lp).map(|(a, b)| a - b).collect();
++            rep.push_str(&format!("| variant {label} (less 400 m low pass; margin kept) | {:.4} | |
++", slope_rms(&hp, n, step)));
++        }
++        let stat = |f: &dyn Fn(&HeightTerms) -> f64| -> (f64, f64, f64) {
++            let mut v: Vec<f64> = terms.iter().map(f).collect();
++            v.sort_by(f64::total_cmp);
++            (v[0], v[v.len() / 2], v[v.len() - 1])
++        };
++        rep.push_str("\n## Drivers over the footprint (min / median / max)\n");
++        let drivers: Vec<(&str, Box<dyn Fn(&HeightTerms) -> f64>)> = vec![
++            ("base elevation m", Box::new(|t| t.at.base_m)),
++            ("base slope (rise/run)", Box::new(|t| t.at.slope)),
++            ("slope factor carve", Box::new(|t| t.at.carve)),
++            ("landform l", Box::new(|t| t.at.landform)),
++            ("crease band share", Box::new(|t| t.at.share)),
++            ("layer change m", Box::new(|t| t.change_m)),
++        ];
++        for (label, f) in &drivers {
++            let (lo, md, hi) = stat(&**f);
++            rep.push_str(&format!("- {label}: {lo:.4} / {md:.4} / {hi:.4}\n"));
++        }
++        rep.push_str("\n## Pin modulation: RMS of oct 7-11 pinned and unpinned by the nearest layer-centre weight (1 at a centre, 0.25 in the middle of four cells)\n| nearest w | points | pinned RMS m | unpinned RMS m |\n|---|---|---|---|\n");
++        for (lo, hi) in [(0.0, 0.4), (0.4, 0.55), (0.55, 0.7), (0.7, 0.85), (0.85, 0.97), (0.97, 1.01)] {
++            let sel: Vec<&HeightTerms> = terms.iter().filter(|t| t.nearest_w >= lo && t.nearest_w < hi).collect();
++            if sel.is_empty() {
++                continue;
++            }
++            let rms = |f: &dyn Fn(&HeightTerms) -> f64| (sel.iter().map(|t| f(t).powi(2)).sum::<f64>() / sel.len() as f64).sqrt();
++            rep.push_str(&format!(
++                "| {lo:.2}-{hi:.2} | {} | {:.3} | {:.3} |\n",
++                sel.len(),
++                rms(&|t| (7..12).map(|o| t.pinned[o]).sum()),
++                rms(&|t| (7..12).map(|o| t.at.terms[o]).sum())
++            ));
++        }
++        std::fs::write(out.join(format!("{name}-report.md")), &rep).expect("report");
++        println!("{rep}");
++    }
++}
+diff --git a/crates/app/src/worldfield.rs b/crates/app/src/worldfield.rs
+index 0a5c4fece..3ce2a653a 100644
+--- a/crates/app/src/worldfield.rs
++++ b/crates/app/src/worldfield.rs
+@@ -1558,6 +1558,26 @@ impl WorldTerrain {
+     }
+ 
+     /// Build the field (a fresh context per field: its key covers what it read).
++    /// The eroded field itself, before the water and stamp stages, for E3's attribution probe (SPIKE-166): `None` for a world without the erosion layer or of another kind. Read only.
++    #[doc(hidden)]
++    pub fn erosion_probe(&self) -> Result<planet_generators::erosion::ErosionField<'_>, String> {
++        use planet_generators::erosion::ErosionGenerator;
++        let sw = self.erosion.as_ref().ok_or("the world has no erosion layer")?;
++        let def = self.definition();
++        let ctx = GenContext::new(&def);
++        let field = match self.kind {
++            HeightFieldKind::ErodedC1 => ErosionGenerator.field_c1(&ctx, BodyId::PLANET, self.src.as_ref(), self.bake_key),
++            HeightFieldKind::Eroded => ErosionGenerator.field(&ctx, BodyId::PLANET, self.src.as_ref(), self.bake_key),
++            _ => return Err("the world's field is not an eroded one".into()),
++        }
++        .map_err(|e| format!("{e}"))?;
++        let field = match &sw.relief {
++            Some(r) => field.with_relief(r.clone())?,
++            None => field,
++        };
++        field.with_layer(sw.layer.clone(), sw.sea_level_m)?.with_water_halo(sw.halo.clone())
++    }
++
+     pub fn field(&self) -> Result<Box<dyn HeightField + '_>, String> {
+         let started = std::time::Instant::now();
+         let def = self.definition();
+diff --git a/crates/generators/src/erosion.rs b/crates/generators/src/erosion.rs
+index 8deda5a04..7359e9bc2 100644
+--- a/crates/generators/src/erosion.rs
++++ b/crates/generators/src/erosion.rs
+@@ -325,6 +325,38 @@ impl CreaseBand {
+     }
+ }
+ 
++/// The detail's octaves at a point (E3 attribution): see [`ErosionField::height_terms`].
++#[doc(hidden)]
++#[derive(Clone, Debug)]
++pub struct OctaveTerms {
++    pub base_m: f64,
++    pub slope: f64,
++    pub carve: f64,
++    pub landform: f64,
++    /// The crease band's share of the banded detail at the point (GEN-109).
++    pub share: f64,
++    /// Octave 0 (about 25 km) to 11 (12 m): the term in metres, band weight and amplitudes applied, before the pin.
++    pub terms: [f64; OCTAVES as usize],
++}
++
++/// One height as its terms (E3 attribution): the base elevation, the layer's faded change and the pinned octave terms.
++#[doc(hidden)]
++#[derive(Clone, Debug)]
++pub struct HeightTerms {
++    pub at: OctaveTerms,
++    pub pinned: [f64; OCTAVES as usize],
++    pub change_m: f64,
++    /// The largest bilinear weight of the pin's centres (1 at a layer cell centre, 0.25 in the middle of four): how far the point is from the layer's grid.
++    pub nearest_w: f64,
++}
++
++impl HeightTerms {
++    /// The height: base + change + the pinned octaves.
++    pub fn height(&self) -> f64 {
++        self.at.base_m + self.change_m + self.pinned.iter().sum::<f64>()
++    }
++}
++
+ /// The eroded terrain field of one body over a baked global-coarse grid.
+ pub struct ErosionField<'a> {
+     seed: u64,
+@@ -730,6 +762,71 @@ impl ErosionField<'_> {
+         (e, detail)
+     }
+ 
++    /// The octave terms of the detail at `dir` in metres (the crease band's weights and the slope and landform amplitudes applied, GEN-109), their sum being the detail of [`Self::detail_via_c`]:
++    /// the base elevation, the slope factor, the landform, the band's share and the 12 terms.
++    fn octave_terms_via(&self, src: &dyn LatticeSource, dir: Vec3, cached: bool, eps: f64) -> OctaveTerms {
++        let e = self.base_via_c(src, dir, cached);
++        let slope = self.gradient_via_c(src, dir, cached) / self.radius_m;
++        let c = carve(slope);
++        let l = if c >= 1.0 { 0.0 } else { self.landform().at(dir) };
++        let (share, weights) = match &self.crease_band {
++            Some((band, w)) => (band.share(e), Some(w)),
++            None => (0.0, None),
++        };
++        let turned = turned_noise();
++        let (a_coarse, a_fine) = (amplitude_m(e, c), amplitude_m(e, fine_carve(c, l)));
++        let norm: f64 = (0..OCTAVES).map(|o| libm::pow(PERSISTENCE, f64::from(o))).sum();
++        let mut terms = [0.0; OCTAVES as usize];
++        for o in 0..OCTAVES {
++            let w = weights.map_or(1.0, |w| (1.0 - share) + share * w[o as usize]);
++            if w == 0.0 {
++                continue;
++            }
++            let amp = libm::pow(PERSISTENCE, f64::from(o));
++            let freq = BASE_FREQUENCY * f64::from(1u32 << o);
++            let a = if o < CREASE_SPLIT { a_coarse } else { a_fine };
++            let n = layer_noise_t(turned, self.seed, LAYER_CREASE, o, dir * freq);
++            // `eps` > 0 rounds the crease's cusp at n = 0 (the probe's shape test): |n| becomes sqrt(n^2 + eps^2) - eps
++            let n = if eps > 0.0 { libm::sqrt(n * n + eps * eps) - eps } else { n };
++            terms[o as usize] = w * amp / norm * crease(n) * a;
++        }
++        OctaveTerms { base_m: e, slope, carve: c, landform: l, share, terms }
++    }
++
++    /// The height at `dir` split into the terms of E3's attribution (SPIKE-166): the base elevation, the layer's faded change, and each crease octave's pinned term (GEN-187). Their sum is
++    /// the height (to rounding). For probes.
++    #[doc(hidden)]
++    pub fn height_terms(&self, dir: Vec3) -> HeightTerms {
++        self.height_terms_eps(dir, 0.0)
++    }
++
++    /// [`Self::height_terms`] with the crease's cusp rounded by `eps` (0: the field's own): the probe's test whether the shape of the crease carries the look. Not the field.
++    #[doc(hidden)]
++    pub fn height_terms_eps(&self, dir: Vec3, eps: f64) -> HeightTerms {
++        let at = self.octave_terms_via(&self.src, dir, true, eps);
++        let mut pinned = at.terms;
++        let mut nearest_w = 1.0_f64;
++        if let Some((layer, _)) = &self.layer {
++            let stencil = layer.centres_around(dir);
++            nearest_w = stencil.centres.iter().fold(0.0_f64, |m, (_, w)| m.max(*w));
++            if stencil.at_centre {
++                pinned = [0.0; OCTAVES as usize];
++            } else {
++                for (centre, w) in &stencil.centres {
++                    let w = *w;
++                    if w > 0.0 {
++                        let ct = self.octave_terms_via(&self.src, *centre, true, eps);
++                        for o in 0..OCTAVES as usize {
++                            pinned[o] -= w * ct.terms[o];
++                        }
++                    }
++                }
++            }
++        }
++        let change_m = self.compose(dir, at.base_m, 0.0) - at.base_m;
++        HeightTerms { at, pinned, change_m, nearest_w }
++    }
++
+     /// The height from the base elevation `e` and the detail term: the relief base, then the layer's change.
+     fn compose(&self, dir: Vec3, e: f64, detail: f64) -> f64 {
+         self.compose_with(dir, e, detail, false)
