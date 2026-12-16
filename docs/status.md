@@ -9,8 +9,15 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-15)
-Between sprints: `S-GroundTex-7` closed 2026-12-15 (`docs/archive/S-GroundTex-7/S-GroundTex-7-report.md`). No active queue rows.
+## Queue (2026-12-16)
+S-GroundTex-8 active (`docs/milestones/S-GroundTex-8.md`, 2026-12-16 to 2026-12-22, `opus-architect`). Owner look 2026-12-18 evening.
+
+| Exit | Step | Lane |
+|---|---|---|
+| E1 | grass saturation cut + flight `.look.toml`; lead's real-window dry run; owner flight with 300 km poses | explorer |
+| E3 | attribute the wormy relief (frames 35510, 47911, 58210), then a CPU probe for the variants | explorer |
+| E3 | relief recipe prototype on `spike/local-relief` (SPIKE-166): rock, meadow, noise against stamps, sub-12 m column | lead (opus) |
+| E2 | `material_breakup` / M2 2nd set on `spike/*`, after E3's prototype; lead perf window | lead (opus) |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
