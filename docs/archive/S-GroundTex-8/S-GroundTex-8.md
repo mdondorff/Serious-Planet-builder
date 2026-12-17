@@ -1,5 +1,5 @@
 # S-GroundTex-8: O5 flight sign-off, alpine shader levers, and an O8 local-relief prototype
-Status: active (owner, 2026-12-16)
+Status: closed (owner, 2026-12-17)
 Opened: 2026-12-16   Closes by: 2026-12-22   Owner look: 2026-12-18 evening (E1 flight, E3 sheet)   R&D lane: lead subagents (E3, then E2)
 Objective: Complete ground-textures O5 flight sign-off on the rebaked 4 regions (with optional grass look-config tune), attack alpine <= 2.5 ms via `material_breakup` / M2 2nd texture set, and start landform-erosion O8's local relief: attribute the wormy relief and prototype driver-chosen 12-200 m relief.
 Out of scope:
@@ -22,3 +22,4 @@ Sprint views: lit_material_pad_eye1p8m, lit_material_flank_30m, lit_material_sho
 ## Changes
 - 2026-12-17 | E3 Done when | relief chosen by surface material -> round 2: chosen by the stage drivers (no material cycle), coarse-map reads with no grid form, coarse-tile band-limit tried; sheet by 2026-12-18 12:00 | owner
 ## Close
+- 2026-12-17 (owner: decision: close): E1 done, E2 carried to S-Erosion-10 (draft), E3 parked; report `docs/milestones/S-GroundTex-8-report.md`.
