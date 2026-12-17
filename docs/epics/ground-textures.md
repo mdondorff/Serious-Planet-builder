@@ -21,7 +21,7 @@ Exit signal: rock and grass on the material bench and the 4-region flight, no le
 | O2 | LOD-stable inputs | the open LOD seam tears textures | edge texels consistent across levels; `lod-step` within its bound; slope: the blended normal | done (S-GroundTex-2) |
 | O3 | Surface material, new material system | shading is hard-coded and view-dependent | world table (own hash), substrates with ordered overlays, CPU point query, GPU twin in its bound; off until the owner's look | done (S-GroundTex-4) |
 | O4 | Spike: rock + grass | projection and tiling decide the look | P on `spike/*`: methods judged against the O4 requirements, incl. hex fetch cost, frame flips at crests, bedded rock under rotation; the owner picks | done (S-GroundTex-4) |
-| O5 | Port, world, sign-off | the winner reaches the product | X port; regions with the driver channels; 4-region flight and far views; budget; the owner's look | in S-GroundTex-8 |
+| O5 | Port, world, sign-off | the winner reaches the product | X port; regions with the driver channels; 4-region flight and far views; budget; the owner's look | open |
 
 ## Open tensions and guardrails
 - O1-O5 run on synthetic fixtures and the four-region bench `worlds/s9-bench-c1`; landform-erosion O8 (the planet bake) is the later gate before planet-wide use (owner, 2026-12-10).
@@ -34,3 +34,4 @@ Exit signal: rock and grass on the material bench and the 4-region flight, no le
 - 2026-12-05..13 | S-GroundTex-1 to 6 | draft 12-05; O1, O2 done (S2, 3); O3, O4 done (S4); O5 open, material default on (S5, 6)
 - 2026-12-15 | S-GroundTex-7 | E1+E2 port and v5 (#2049); E3 parked (#2047); O5 open for flight sign-off
 - 2026-12-16 | S-GroundTex-8 | opened on O5
+- 2026-12-17 | S-GroundTex-8 | E1 4-region flight signed off (owner); O5 open for the alpine budget (E2 carried)
