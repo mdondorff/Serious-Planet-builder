@@ -10,7 +10,14 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-17)
-S-GroundTex-8 closed (owner, 2026-12-17; `docs/archive/S-GroundTex-8/`). S-Erosion-10 drafted (`docs/milestones/S-Erosion-10.md`), waits for the owner's `decision: open`. Housekeeping 2026-12-17 done.
+S-Erosion-10 active (`docs/milestones/S-Erosion-10.md`, 2026-12-17 to 2026-12-24, `opus-architect`). Owner look 2026-12-23. ADR 0144 accepted (owner, 2026-12-17).
+
+| Exit | Step | Lane |
+|---|---|---|
+| E1 | shore-fade prototype (rims, flat coasts) and spec deltas; then CPU stage, recipes as data, driver lattice, twin | lead (opus) |
+| E2 | band-limited tiles with the partial-sum morph; CPU-caller audit; quiet timing 12-17 and 14-17; cutover PR | lead (opus) |
+| E3 | stretch: after E1 and E2 are look-pending | lead (opus) |
+
 - **Coder pass (housekeeping 2026-12-17)**: "proposed" for accepted ADRs in specs: ADR 0135 in GEN-110, GEN-111, STRM-072; ADR 0136 in GEN-214 (twice). Frozen spike packages link sprint records now under `docs/archive/<M>/`: belt-spine, displacement, erosion-input-sanity, sgt4-e4, sm-spillfree. No glossary renames.
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)

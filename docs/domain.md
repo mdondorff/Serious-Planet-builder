@@ -121,8 +121,8 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | cache key | a hash of everything a result depends on: field, version, implementation, read set, upstream keys | cache, generators | accepted |
 | field | a pure function from a direction on the sphere to a value (height in metres for `HeightField`) | generators | accepted |
 | HeightField | the interface every height function implements: value, key parts, bounds | generators | accepted |
-| erosion field | the default base field: bake elevation plus ridged creases where the bake is steep | generators | accepted |
-| local relief | the field's 12-200 m relief on land after the bake, a sum of recipes weighted by driver responses (ADR 0144) | generators | proposed |
+| erosion field | the default base field: bake elevation plus the erosion layer; on land, local relief (ADR 0144) where the world has relief recipes, else ridged creases | generators | accepted |
+| local relief | the field's 12-200 m relief on land after the bake, a sum of recipes weighted by driver responses (ADR 0144) | generators | accepted |
 | coupled lens | the K view: shows the global coupled run's channels (heights, drainage area) instead of the shaded terrain | app, frame | accepted |
 | stamp stage | adds one layer's items to a base field, stamps then lines | generators | accepted |
 | field chain | base field, then stamp stages per layer, then the water bound; assembled in `app` today (SPIKE-37) | generators, app | accepted |
