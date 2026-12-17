@@ -18,7 +18,6 @@ S-Erosion-10 active (`docs/milestones/S-Erosion-10.md`, 2026-12-17 to 2026-12-24
 | E2 | band-limited tiles with the partial-sum morph; CPU-caller audit; quiet timing 12-17 and 14-17; cutover PR | lead (opus) |
 | E3 | stretch: after E1 and E2 are look-pending | lead (opus) |
 
-- **Coder pass (housekeeping 2026-12-17)**: "proposed" for accepted ADRs in specs: ADR 0135 in GEN-110, GEN-111, STRM-072; ADR 0136 in GEN-214 (twice). Frozen spike packages link sprint records now under `docs/archive/<M>/`: belt-spine, displacement, erosion-input-sanity, sgt4-e4, sm-spillfree. No glossary renames.
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
