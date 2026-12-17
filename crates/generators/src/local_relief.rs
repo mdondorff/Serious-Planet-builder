@@ -62,7 +62,28 @@ pub struct Recipe {
     pub slope_floor: f64,
     /// Driver response over the height above the sea level.
     pub height_m: [f64; 4],
+    /// Round 2: the recipe's weight from the stage drivers (index into [`DRIVERS`], trapezoid), multiplied; empty in a round-1 file.
+    pub when: Vec<(usize, [f64; 4])>,
 }
+
+/// Round 2: the stage drivers a recipe's weight reads. The first [`POINT_DRIVERS`] are the point's own (pre-relief slope in degrees, pre-relief
+/// curvature as the Laplacian of the height in 1/m, positive in a hollow); the rest are read at the driver lattice's nodes.
+pub const DRIVERS: [&str; 10] = [
+    "slope_deg",
+    "curvature",
+    "height_m",
+    "temperature_c",
+    "precipitation_mm",
+    "hardness",
+    "soil_depth_m",
+    "moisture",
+    "erosion_depth_m",
+    "fill_depth_m",
+];
+/// The drivers the point gives itself.
+pub const POINT_DRIVERS: usize = 2;
+/// The most recipes a round-2 file holds.
+pub const MAX_RECIPES: usize = 8;
 
 impl Recipe {
     fn named(name: &str) -> Recipe {
@@ -87,6 +108,7 @@ impl Recipe {
             slope_deg: [-1.0, 0.0, 90.0, 91.0],
             slope_floor: 1.0,
             height_m: [-1.0e9, -1.0e9, 1.0e9, 1.0e9],
+            when: Vec::new(),
         }
     }
 }
@@ -113,6 +135,17 @@ pub struct RecipeFile {
     pub pin_kernel: f64,
     /// One warp for every recipe (the first recipe's warp terms, each recipe's own `warp_m`): 1 on, 0 off.
     pub shared_warp: f64,
+    /// Round 2: the height blend between recipes: each recipe's value biased by `blend_m ln w`, the highest wins over `blend_soft_m` (0: the linear blend of round 1).
+    pub blend_m: f64,
+    pub blend_soft_m: f64,
+    /// Round 2: the recipe that takes what the others leave (its index), if any.
+    pub fallback: Option<usize>,
+    /// Round 2: the driver lattice read through a noise-displaced point: the displacement's largest share of a node spacing (0: no displacement, bilinear).
+    pub node_jitter: f64,
+    /// Round 2: the local pin's radius varies by this share either way with a noise (0: constant).
+    pub pin_kernel_var: f64,
+    /// Round 2: the contrast blend's power (1: linear).
+    pub blend_power: f64,
 }
 
 fn parse_num(v: &str, at: &str) -> Result<f64, String> {
@@ -145,7 +178,14 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
         node_gradient: 1.0,
         pin_kernel: 0.0,
         shared_warp: 0.0,
+        blend_m: 0.0,
+        blend_soft_m: 0.5,
+        fallback: None,
+        node_jitter: 0.0,
+        pin_kernel_var: 0.0,
+        blend_power: 1.0,
     };
+    let mut fallback_name: Option<String> = None;
     enum Sec {
         None,
         Recipe(usize),
@@ -191,6 +231,12 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
                 "node_gradient" => f.node_gradient = parse_num(v, &at)?,
                 "pin_kernel" => f.pin_kernel = parse_num(v, &at)?,
                 "shared_warp" => f.shared_warp = parse_num(v, &at)?,
+                "blend_m" => f.blend_m = parse_num(v, &at)?,
+                "blend_soft_m" => f.blend_soft_m = parse_num(v, &at)?,
+                "node_jitter" => f.node_jitter = parse_num(v, &at)?,
+                "pin_kernel_var" => f.pin_kernel_var = parse_num(v, &at)?,
+                "blend_power" => f.blend_power = parse_num(v, &at)?,
+                "fallback" => fallback_name = Some(v.to_string()),
                 _ => return Err(format!("{at}: unknown run key `{k}`")),
             },
             Sec::Material => {
@@ -237,10 +283,24 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
                     "slope_deg" => r.slope_deg = parse_list::<4>(v, &at)?,
                     "slope_floor" => r.slope_floor = parse_num(v, &at)?,
                     "height_m" => r.height_m = parse_list::<4>(v, &at)?,
+                    _ if k.starts_with("when_") => {
+                        let d = DRIVERS.iter().position(|n| *n == &k[5..]).ok_or(format!(
+                            "{at}: unknown driver `{}` (known: {})",
+                            &k[5..],
+                            DRIVERS.join(", ")
+                        ))?;
+                        r.when.push((d, parse_list::<4>(v, &at)?));
+                    }
                     _ => return Err(format!("{at}: unknown recipe key `{k}`")),
                 }
             }
         }
+    }
+    if let Some(name) = fallback_name {
+        f.fallback = Some(f.recipes.iter().position(|r| r.name == name).ok_or(format!("fallback: no recipe `{name}`"))?);
+    }
+    if f.recipes.len() > MAX_RECIPES {
+        return Err(format!("at most {MAX_RECIPES} recipes"));
     }
     for (m, recipe, scale, line) in pending_map {
         if recipe == "none" {
@@ -539,6 +599,27 @@ pub fn noise_relief_plan(r: &Recipe, plan: &NoisePlan, pt: &PointIn) -> f64 {
     noise_relief_plan_with(r, plan, pt, None)
 }
 
+thread_local! {
+    /// Round 2's coarse-tile band limit (spike only): lattice terms with a cell under this many metres are left out (0: none). Set by whoever builds a
+    /// tile, from its vertex spacing (two spacings).
+    static BAND_MIN_CELL: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// Sets this thread's band limit (see [`BAND_MIN_CELL`]).
+pub fn set_band_min_cell(m: f64) {
+    BAND_MIN_CELL.with(|c| {
+        if c.get().to_bits() != m.to_bits() {
+            c.set(m);
+            crate::erosion::clear_pin_memo();
+        }
+    });
+}
+
+/// This thread's band limit.
+pub fn band_min_cell() -> f64 {
+    BAND_MIN_CELL.with(|c| c.get())
+}
+
 /// The tangent warp direction of a plan's warp terms at a point (three noise reads), before the recipe's `warp_m`.
 pub fn warp_unit(plan: &NoisePlan, pt: &PointIn) -> [f64; 3] {
     let mut w = [0.0; 3];
@@ -559,7 +640,11 @@ pub fn noise_relief_plan_with(r: &Recipe, plan: &NoisePlan, pt: &PointIn, shared
     // fBm with derivative damping.
     let mut sum = 0.0;
     let mut slope = [0.0; 3];
+    let band = band_min_cell();
     for t in &plan.octaves {
+        if t.cell_m < band {
+            continue;
+        }
         let (n, dn) = perlin_world(p, t.cell_m, t.rot, t.salt);
         let (v, dv) = basis(r.basis, n, dn);
         let dv = tangent(dv, pt.d);
@@ -584,6 +669,9 @@ pub fn noise_relief_plan_with(r: &Recipe, plan: &NoisePlan, pt: &PointIn, shared
         let d = [pt.d.x, pt.d.y, pt.d.z];
         let across = [d[1] * fall[2] - d[2] * fall[1], d[2] * fall[0] - d[0] * fall[2], d[0] * fall[1] - d[1] * fall[0]];
         for t in &plan.gully {
+            if t.cell_m < band {
+                continue;
+            }
             let m = rotation(t.rot);
             let q = mat_mul(&m, p);
             let (c, f) = split([q[0] / t.cell_m, q[1] / t.cell_m, q[2] / t.cell_m]);
@@ -964,6 +1052,8 @@ pub struct LocalRelief {
     pub exemplars: Option<Arc<Vec<Vec<Exemplar>>>>,
     /// The recipes' noise plans, made once (the sub-12 m column's when `sub12`).
     pub plans: Vec<NoisePlan>,
+    /// Round 2: the seed's lithology (rock hardness), when a recipe reads it.
+    pub lithology: Option<Arc<crate::lithology::Lithology>>,
 }
 
 impl LocalRelief {
@@ -987,7 +1077,12 @@ impl LocalRelief {
         let exemplars = if method == Method::Stamps { Some(exemplars(seed)) } else { None };
         let sub = sub12.then_some((file.sub12_min_wavelength_m, file.sub12_gain));
         let plans = file.recipes.iter().enumerate().map(|(i, r)| noise_plan(seed, i, r, sub)).collect();
-        Ok(LocalRelief { method, sub12, file, material_recipe, table, seed, radius_m, guard, key, exemplars, plans })
+        let lithology = if file.recipes.iter().any(|r| r.when.iter().any(|(d, _)| DRIVERS[*d] == "hardness")) {
+            Some(lithology_of(seed))
+        } else {
+            None
+        };
+        Ok(LocalRelief { method, sub12, file, material_recipe, table, seed, radius_m, guard, key, exemplars, plans, lithology })
     }
 
     /// The recipe weights at slope cosine `c` from a node's (interpolated) factors: GEN-221's normalisation and overlays as `material_weights` makes them.
@@ -1043,6 +1138,70 @@ impl LocalRelief {
         rw
     }
 
+    /// The largest lattice cell any recipe's relief holds (its first octave, its gullies, its stamps' finest useful scale), for the band limit.
+    pub fn max_cell(&self) -> f64 {
+        self.file
+            .recipes
+            .iter()
+            .map(|r| {
+                let stamps = if self.method == Method::Stamps { 8.0 * r.stamp_texel_m } else { 0.0 };
+                r.wavelength_m.max(if r.gully_m > 0.0 { r.gully_wavelength_m } else { 0.0 }).max(stamps)
+            })
+            .fold(0.0, f64::max)
+    }
+
+    /// Round 2: whether the file keys its recipes on the stage drivers.
+    pub fn drivers_mode(&self) -> bool {
+        self.file.recipes.iter().any(|r| !r.when.is_empty())
+    }
+
+    /// Round 2: each recipe's product of its node-driver responses, from the node drivers `nd` (indexed as [`DRIVERS`]; the point drivers unused).
+    pub fn node_products(&self, nd: &[f64; 10]) -> [f64; MAX_RECIPES] {
+        let mut out = [0.0; MAX_RECIPES];
+        for (i, r) in self.file.recipes.iter().enumerate().take(MAX_RECIPES) {
+            let mut p = 1.0;
+            for (d, at) in &r.when {
+                if *d >= POINT_DRIVERS {
+                    p *= trapezoid(*at, nd[*d]);
+                }
+            }
+            out[i] = p;
+        }
+        out
+    }
+
+    /// Round 2: the recipe weights at a point from the (interpolated) node products and the point's slope and curvature: each recipe's product,
+    /// normalised when they sum over 1, the remainder to the fallback recipe.
+    pub fn point_weights(&self, prod: &[f64; MAX_RECIPES], slope_deg: f64, curvature: f64) -> Vec<f64> {
+        let nr = self.file.recipes.len().min(MAX_RECIPES);
+        let mut w = vec![0.0; self.file.recipes.len()];
+        let mut sum = 0.0;
+        for (i, r) in self.file.recipes.iter().enumerate().take(nr) {
+            if Some(i) == self.file.fallback {
+                continue;
+            }
+            let mut p = prod[i];
+            for (d, at) in &r.when {
+                match *d {
+                    0 => p *= trapezoid(*at, slope_deg),
+                    1 => p *= trapezoid(*at, curvature),
+                    _ => {}
+                }
+            }
+            w[i] = p;
+            sum += p;
+        }
+        if sum > 1.0 {
+            for x in w.iter_mut() {
+                *x /= sum;
+            }
+        }
+        if let Some(f) = self.file.fallback {
+            w[f] = (1.0 - sum).max(0.0) * prod[f];
+        }
+        w
+    }
+
     /// The per-recipe weights from the material weights (in the table's order).
     pub fn recipe_weights(&self, material_weights: &[(u16, f64)]) -> Vec<f64> {
         let mut w = vec![0.0; self.file.recipes.len()];
@@ -1059,6 +1218,14 @@ impl LocalRelief {
         let sd = slope_deg(pt.grad);
         let mut out = 0.0;
         let mut shared: Option<[f64; 3]> = None;
+        // round 2's height blend: each recipe's value and log-weight bias
+        let mut vals = [(0.0f64, 0.0f64); MAX_RECIPES];
+        let mut nv = 0;
+        let wland: f64 = pt.recipe_weights.iter().sum::<f64>().min(1.0);
+        // round 2's contrast blend: the weights raised to `blend_power` and normalised (a recipe with a small weight shows a vanishing share of its
+        // relief: no rock channel cut into a meadow), times the land weight
+        let pw = self.file.blend_power;
+        let wpow_sum: f64 = if pw > 1.0 { pt.recipe_weights.iter().map(|w| libm::pow(w.max(0.0), pw)).sum() } else { 0.0 };
         for (i, r) in self.file.recipes.iter().enumerate() {
             let w = pt.recipe_weights[i];
             if w <= 1e-3 {
@@ -1069,14 +1236,40 @@ impl LocalRelief {
                 continue;
             }
             let v = match (self.method, &self.exemplars) {
-                (Method::Stamps, Some(ex)) => stamp_relief(self.seed, i, r, ex, pt, fall),
+                (Method::Stamps, Some(ex)) if band_min_cell() <= 8.0 * r.stamp_texel_m => stamp_relief(self.seed, i, r, ex, pt, fall),
+                (Method::Stamps, Some(_)) => 0.0,
                 _ if self.file.shared_warp > 0.0 && !self.plans[0].warp.is_empty() => {
                     let w = *shared.get_or_insert_with(|| warp_unit(&self.plans[0], pt));
                     noise_relief_plan_with(r, &self.plans[i], pt, Some(w))
                 }
                 _ => noise_relief_plan(r, &self.plans[i], pt),
             };
-            out += w * resp * v;
+            if self.file.blend_m > 0.0 {
+                if nv < MAX_RECIPES {
+                    vals[nv] = (resp * v, resp * v + self.file.blend_m * libm::log(w));
+                    nv += 1;
+                }
+            } else {
+                if pw > 1.0 && wpow_sum > 0.0 {
+                    out += wland * libm::pow(w, pw) / wpow_sum * resp * v;
+                } else {
+                    out += w * resp * v;
+                }
+            }
+        }
+        if self.file.blend_m > 0.0 && nv > 0 {
+            // the highest biased value wins; within `blend_soft_m` of it the recipes mix by the square of their lead (C1 across a switch)
+            let top = vals[..nv].iter().map(|x| x.1).fold(f64::NEG_INFINITY, f64::max);
+            let d = self.file.blend_soft_m.max(1e-6);
+            let (mut num, mut den) = (0.0, 0.0);
+            for &(v, sb) in &vals[..nv] {
+                let a = (sb - (top - d)).max(0.0);
+                let a = a * a;
+                num += a * v;
+                den += a;
+            }
+            // where the recipes' weights sum under 1 (no recipe applies) the relief fades with their sum
+            out = wland * num / den;
         }
         out
     }
@@ -1128,6 +1321,22 @@ pub fn reload() -> Result<Option<Arc<LocalRelief>>, String> {
 pub fn prof() -> u32 {
     static P: OnceLock<u32> = OnceLock::new();
     *P.get_or_init(|| std::env::var("PLANET_RELIEF_PROF").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+/// The lithology of a seed (round 2's hardness driver), made once a process.
+pub fn lithology_of(seed: u64) -> Arc<crate::lithology::Lithology> {
+    static MADE: OnceLock<RwLock<Vec<(u64, Arc<crate::lithology::Lithology>)>>> = OnceLock::new();
+    let lock = MADE.get_or_init(|| RwLock::new(Vec::new()));
+    if let Some((_, l)) = lock.read().unwrap().iter().find(|(s, _)| *s == seed) {
+        return l.clone();
+    }
+    let mut w = lock.write().unwrap();
+    if let Some((_, l)) = w.iter().find(|(s, _)| *s == seed) {
+        return l.clone();
+    }
+    let l = Arc::new(crate::lithology::Lithology::new(&crate::classes::ClassSource::new(seed), 8));
+    w.push((seed, l.clone()));
+    l
 }
 
 /// The installed relief, if any.

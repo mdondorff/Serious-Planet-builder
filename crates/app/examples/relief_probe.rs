@@ -157,8 +157,18 @@ fn variant(name: &str, text: &str, world: &WorldTerrain, seed: u64, guard: bool)
     // `noise+pin=0+pin_compensation=0`: a variant with run keys over the recipe file
     let mut parts = name.split('+');
     let name = parts.next().unwrap_or("");
-    let mut text = text.to_string();
+    // `r2noise`, `r2stamps`, `r2sub12`: the round-2 recipe file (spikes/local-relief/recipes-r2.txt or PLANET_RELIEF_RECIPE2)
+    let (name, mut text) = match name.strip_prefix("r2") {
+        Some(rest) => {
+            let path = std::env::var("PLANET_RELIEF_RECIPE2").unwrap_or_else(|_| "spikes/local-relief/recipes-r2.txt".into());
+            (rest, std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?)
+        }
+        None => (name, text.to_string()),
+    };
     for kv in parts {
+        if kv == "band=1" {
+            continue;
+        }
         let (k, v) = kv.split_once('=').ok_or(format!("variant key {kv}: k=v"))?;
         text.push_str(&format!(
             "
@@ -281,7 +291,10 @@ fn timing(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result
             let t = Instant::now();
             let mut d1 = Vec::with_capacity(tiles.len());
             let mut per = [0.0f64; 6];
+            let band = vname.contains("+band=1");
+            let spacing = |t: &TileId| R * core::f64::consts::FRAC_PI_2 / f64::from(1u32 << t.level()) / 32.0;
             for tile in &tiles {
+                planet_generators::local_relief::set_band_min_cell(if band { 2.0 * spacing(tile) } else { 0.0 });
                 let tt = Instant::now();
                 d1.push(if compact {
                     cdigest(&planet_generators::compact::compact_tile_field(&field, &TangentWarp, *tile, 32, R))
@@ -296,7 +309,9 @@ fn timing(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result
             let one = t.elapsed().as_secs_f64() * 1000.0 / tiles.len() as f64;
             let field = world.spike166_field(lr)?;
             let t = Instant::now();
+            planet_generators::local_relief::set_band_min_cell(0.0);
             let dn = par_map(tiles.len(), cfg.threads, |k| {
+                planet_generators::local_relief::set_band_min_cell(if band { 2.0 * spacing(&tiles[k]) } else { 0.0 });
                 if compact {
                     cdigest(&planet_generators::compact::compact_tile_field(&field, &TangentWarp, tiles[k], 32, R))
                 } else {
@@ -397,7 +412,7 @@ fn guard(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<
 fn grid(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(), String> {
     let bx = boxes(&cfg.regions)?;
     let per = 120_000usize;
-    let mut report = format!("{per} random land points a region (the detail not 0); bins: the point's phase in the layer cell, 8 x 8; modulation: highest bin RMS over lowest outside the centre bins; centre: the RMS of the bins nearest a centre over the mean; alignment: sum |g|^2 cos 4 theta over sum |g|^2 (theta the gradient's angle to the face axes; 0 isotropic, 1 all along the axes)\n\n| variant | region | points | detail RMS m | modulation | centre / mean | alignment |\n|---|---|---|---|---|---|---|\n");
+    let mut report = format!("{per} random land points a region (the detail not 0); bins: the point's phase in the layer cell, 8 x 8; modulation: highest bin RMS over lowest outside the centre bins; centre: the RMS of the bins nearest a centre over the mean; alignment: sum |g|^2 cos 4 theta over sum |g|^2 (theta the gradient's angle to the face axes; 0 isotropic, 1 all along the axes)\n\n| variant | region | points | detail RMS m | modulation | centre / mean | alignment | 2-cell modulation |\n|---|---|---|---|---|---|---|---|\n");
     for vname in names {
         let lr = variant(vname, text, world, cfg.seed, true)?;
         let field = world.spike166_field(lr)?;
@@ -414,15 +429,21 @@ fn grid(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(
                 let gs = det(s + step_st, t) - det(s - step_st, t);
                 let gt = det(s, t + step_st) - det(s, t - step_st);
                 let (x, y) = ((s + 1.0) * 0.5 * nf - 0.5, (t + 1.0) * 0.5 * nf - 0.5);
-                (v, gs, gt, x - libm::floor(x), y - libm::floor(y))
+                (v, gs, gt, x - libm::floor(x), y - libm::floor(y), x * 0.5 - libm::floor(x * 0.5), y * 0.5 - libm::floor(y * 0.5))
             });
             let mut ss = [[0.0f64; 8]; 8];
             let mut cnt = [[0usize; 8]; 8];
+            // the same over the driver lattice's 2-cell phase (all bins)
+            let mut ss2 = [[0.0f64; 8]; 8];
+            let mut cnt2 = [[0usize; 8]; 8];
             let (mut num, mut den, mut tot, mut tn) = (0.0, 0.0, 0.0, 0usize);
-            for (v, gs, gt, fx, fy) in rows {
+            for (v, gs, gt, fx, fy, fx2, fy2) in rows {
                 if v == 0.0 || !v.is_finite() {
                     continue;
                 }
+                let (b2i, b2j) = (((fx2 * 8.0) as usize).min(7), ((fy2 * 8.0) as usize).min(7));
+                ss2[b2j][b2i] += v * v;
+                cnt2[b2j][b2i] += 1;
                 let (bi, bj) = (((fx * 8.0) as usize).min(7), ((fy * 8.0) as usize).min(7));
                 ss[bj][bi] += v * v;
                 cnt[bj][bi] += 1;
@@ -450,12 +471,23 @@ fn grid(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(
                 }
             }
             let mean = libm::sqrt(tot / tn.max(1) as f64);
+            let (mut hi2, mut lo2) = (0.0f64, f64::INFINITY);
+            for j in 0..8 {
+                for i in 0..8 {
+                    if cnt2[j][i] > 0 {
+                        let r = libm::sqrt(ss2[j][i] / cnt2[j][i] as f64);
+                        hi2 = hi2.max(r);
+                        lo2 = lo2.min(r);
+                    }
+                }
+            }
             report.push_str(&format!(
-                "| {vname} | {} | {tn} | {mean:.2} | {:.2} | {:.2} | {:+.3} |\n",
+                "| {vname} | {} | {tn} | {mean:.2} | {:.2} | {:.2} | {:+.3} | {:.2} |\n",
                 b.0,
                 hi / lo,
                 centre / mean,
-                num / den
+                num / den,
+                hi2 / lo2
             ));
             eprintln!("grid {vname} {}: modulation {:.2}, alignment {:+.3}", b.0, hi / lo, num / den);
         }
@@ -624,6 +656,50 @@ fn pin(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<()
     Ok(())
 }
 
+/// Round 2: the drivers' spread per region (20,000 land points): pre-relief slope, curvature, hardness and the rock weight's share.
+fn drivers(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(), String> {
+    let lr = variant(names.get(1).copied().unwrap_or("noise"), text, world, cfg.seed, true)?.ok_or("drivers needs a relief variant")?;
+    let field = world.spike166_field(Some(lr.clone()))?;
+    let mut out = String::from("| region | slope p5 / p50 / p95 deg | curvature p5 / p50 / p95 1/m | hardness p5 / p50 / p95 | rock weight > 0.5 share |\n|---|---|---|---|---|\n");
+    for b in &boxes(&cfg.regions)? {
+        let pts = box_points(b, 20000, 0x6472);
+        let rows = par_map(pts.len(), cfg.threads, |k| {
+            field
+                .relief_r2_debug(pts[k])
+                .map(|(s, c, w)| (s, c, w.first().copied().unwrap_or(0.0), lr.lithology.as_ref().map_or(f64::NAN, |l| l.hardness(pts[k]))))
+        });
+        let mut sl: Vec<f64> = rows.iter().flatten().map(|r| r.0).collect();
+        let mut cu: Vec<f64> = rows.iter().flatten().map(|r| r.1).filter(|x| x.is_finite()).collect();
+        let mut ha: Vec<f64> = rows.iter().flatten().map(|r| r.3).filter(|x| x.is_finite()).collect();
+        let rock = rows.iter().flatten().filter(|r| r.2 > 0.5).count() as f64 / rows.iter().flatten().count().max(1) as f64;
+        let q = |v: &mut Vec<f64>, f: f64| {
+            v.sort_by(f64::total_cmp);
+            if v.is_empty() {
+                f64::NAN
+            } else {
+                v[((v.len() - 1) as f64 * f) as usize]
+            }
+        };
+        out.push_str(&format!(
+            "| {} | {:.1} / {:.1} / {:.1} | {:.5} / {:.5} / {:.5} | {:.2} / {:.2} / {:.2} | {:.3} |\n",
+            b.0,
+            q(&mut sl, 0.05),
+            q(&mut sl, 0.5),
+            q(&mut sl, 0.95),
+            q(&mut cu, 0.05),
+            q(&mut cu, 0.5),
+            q(&mut cu, 0.95),
+            q(&mut ha, 0.05),
+            q(&mut ha, 0.5),
+            q(&mut ha, 0.95),
+            rock
+        ));
+    }
+    std::fs::write(cfg.out.join("drivers.md"), &out).map_err(|e| e.to_string())?;
+    println!("{out}");
+    Ok(())
+}
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("relief_probe: {e}");
@@ -640,6 +716,9 @@ fn run() -> Result<(), String> {
     eprintln!("world open in {:.1} s", t.elapsed().as_secs_f64());
     let names: Vec<&str> = cfg.variants.split(',').collect();
     let all = cfg.task == "all";
+    if cfg.task == "drivers" {
+        return drivers(&cfg, &world, &text, &names);
+    }
     if cfg.task == "pin" {
         return pin(&cfg, &world, &text, &names);
     }

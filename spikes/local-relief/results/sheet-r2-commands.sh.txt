@@ -1,0 +1,15 @@
+# SPIKE-166 round 2 sheet: look-compare of main and the two round-2 picks with the round-2 binary (BIN2), a place at a time; the round-1 columns
+# (noise, stamps) are taken from round 1's stills of the same poses and binary 025537e1f, and compose_r2.py puts the five columns on one sheet a pose.
+# Stop between places: create $STOP.
+BIN2=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/planet-r2.exe
+REC2=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/recipes-r2.txt
+STOP=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/STOP-SHEET
+for P in alpine-f47911 alpine-f35510 hills piedmont coast; do
+  [ -e $STOP ] && break
+  cargo xtask look-compare --poses spikes/local-relief/results/poses/poses-$P.toml --size 1920x1080 --seed 14 --run sgt8-e3r2-$P \
+    --regions C:/DEV/SeriousPlanetData/tmp/ag2/sgt7-rebake/regions.toml --ground-pack C:/DEV/SeriousPlanetData/tmp/ag2/sgt7-ground-1024-v2 \
+    --variant main --bin $BIN2 --what "main: crease band (GEN-109)" \
+    --variant r2noise --bin $BIN2 --env PLANET_RELIEF=noise --env PLANET_RELIEF_RECIPE=$REC2 --what "r2 noise: driver-keyed" \
+    --variant r2stamps --bin $BIN2 --env PLANET_RELIEF=stamps --env PLANET_RELIEF_RECIPE=$REC2 --what "r2 stamps: driver-keyed"
+done
+echo SHEET-END

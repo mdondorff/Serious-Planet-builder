@@ -37,6 +37,8 @@ thread_local! {
     static DRIVER_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), NodeRecord>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
     /// SPIKE-166: the last quad of driver nodes this thread read (field id, face, node indices, the four records).
     static LAST_QUAD: std::cell::RefCell<Option<(u64, u8, i64, i64, [NodeRecord; 4])>> = const { std::cell::RefCell::new(None) };
+    /// SPIKE-166 round 2: the driver nodes' height over the sea and recipe products, for one field (its id).
+    static NODE2_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), (f64, [f64; crate::local_relief::MAX_RECIPES])>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
     /// SPIKE-166: the pre-relief height at the layer's cell centres, for one field (its id).
     static PRE_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), f64>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
     /// SPIKE-166: the fall line at the stamps' hex vertices, for one field (its id).
@@ -48,6 +50,15 @@ type NodeRecord = (f64, crate::local_relief::Factors);
 
 /// SPIKE-166: the slope cosines a driver node tabulates the recipe weights at (descending; a point interpolates between them).
 pub const RELIEF_SLOPE_COS: [f64; 9] = [1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.45];
+
+/// SPIKE-166 round 2: forgets this thread's pinned centres (their relief depends on the band limit, which a tile builder changes by level).
+pub(crate) fn clear_pin_memo() {
+    PIN_MEMO.with(|m| {
+        let mut m = m.borrow_mut();
+        m.0 = 0;
+        m.1.clear();
+    });
+}
 
 /// SPIKE-166: the relief fades in over this height above the sea level of the base (the creases stay below it).
 pub const RELIEF_COAST_M: f64 = 10.0;
@@ -744,49 +755,77 @@ impl ErosionField<'_> {
         let detail = match &self.layer {
             None => detail,
             Some(_) if matches!(&self.local_relief, Some(lr) if lr.file.pin == 0.0) => detail,
-            Some((layer, _)) => {
+            Some((layer, sea)) => {
                 let stencil = layer.centres_around(dir);
                 let kernel = self.local_relief.as_ref().map_or(0.0, |lr| lr.file.pin_kernel);
                 if stencil.at_centre {
                     0.0
-                } else if kernel > 0.0 {
-                    // SPIKE-166's local pin: only the nearest centre's value, faded out by `(1 - (d / r)^2)^3` within `r` cells of it, so the relief is
-                    // 0 at every centre and untouched beyond `r` (no cell-wide amplitude pattern; one centre read instead of four)
-                    let n = layer.cells() as f64;
-                    let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
-                    let (x, y) = (((s + 1.0) * 0.5 * n - 0.5).clamp(0.0, n - 1.0), ((t + 1.0) * 0.5 * n - 0.5).clamp(0.0, n - 1.0));
-                    let (ri, rj) = (libm::round(x), libm::round(y));
-                    let d2 = ((x - ri) * (x - ri) + (y - rj) * (y - rj)) / (kernel * kernel);
-                    if d2 >= 1.0 {
-                        detail
-                    } else {
-                        let k = (1.0 - d2) * (1.0 - d2) * (1.0 - d2);
-                        let cell = (face.0, ri as u32, rj as u32);
-                        let centre = Self::node_dir(face.0, n, ri as i64, rj as i64);
-                        detail - k * self.centre_detail(src, centre, cell, cached)
-                    }
                 } else {
-                    let mut interpolant = 0.0;
-                    for ((centre, w), cell) in stencil.centres.iter().zip(&stencil.cells) {
-                        if *w > 0.0 {
-                            // The centres' reads are in a gathered batch's footprint (`gather_footprint`). A centre's detail is a pure function of the field and
-                            // the cell, so this thread keeps it for the points around it (a neighbouring sample reads the same four).
-                            interpolant += w * self.centre_detail(src, *centre, *cell, cached);
+                    // SPIKE-166's local pin on land (the sea floor's creases keep the bilinear pin: their long wavelengths need it), blended in over
+                    // 10 to 60 m above the sea level of the base; both pins are 0 at every centre, so the blend is too
+                    let b = if kernel > 0.0 { smoothstep(*sea + RELIEF_COAST_M, *sea + RELIEF_COAST_M + 50.0, e) } else { 0.0 };
+                    let kernel_pinned = if b > 0.0 { self.kernel_pinned(src, dir, detail, kernel, cached) } else { 0.0 };
+                    let bilinear_pinned = if b < 1.0 {
+                        let mut interpolant = 0.0;
+                        for ((centre, w), cell) in stencil.centres.iter().zip(&stencil.cells) {
+                            if *w > 0.0 {
+                                // The centres' reads are in a gathered batch's footprint (`gather_footprint`). A centre's detail is a pure function of the field and
+                                // the cell, so this thread keeps it for the points around it (a neighbouring sample reads the same four).
+                                interpolant += w * self.centre_detail(src, *centre, *cell, cached);
+                            }
                         }
-                    }
-                    match &self.local_relief {
-                        Some(lr) if lr.file.pin_compensation > 0.0 => {
-                            // SPIKE-166: the residual's variance grows by `1 + sum w^2` between the centres for relief finer than a cell; scale it back.
-                            let w2: f64 = stencil.centres.iter().map(|(_, w)| w * w).sum();
-                            let k = 1.0 + lr.file.pin_compensation * (1.0 / libm::sqrt(1.0 + w2) - 1.0);
-                            (detail - interpolant) * k
+                        match &self.local_relief {
+                            Some(lr) if lr.file.pin_compensation > 0.0 => {
+                                // SPIKE-166: the residual's variance grows by `1 + sum w^2` between the centres for relief finer than a cell; scale it back.
+                                let w2: f64 = stencil.centres.iter().map(|(_, w)| w * w).sum();
+                                let k = 1.0 + lr.file.pin_compensation * (1.0 / libm::sqrt(1.0 + w2) - 1.0);
+                                (detail - interpolant) * k
+                            }
+                            _ => detail - interpolant,
                         }
-                        _ => detail - interpolant,
+                    } else {
+                        0.0
+                    };
+                    if b >= 1.0 {
+                        kernel_pinned
+                    } else if b <= 0.0 {
+                        bilinear_pinned
+                    } else {
+                        (1.0 - b) * bilinear_pinned + b * kernel_pinned
                     }
                 }
             }
         };
         (e, detail)
+    }
+
+    /// SPIKE-166's local pin: only the nearest centre's value, faded out by `(1 - (d / r)^2)^3` within `r` cells of it (`r` varying by `pin_kernel_var`
+    /// with a noise in round 2), so the relief is 0 at every centre and untouched beyond `r`: no cell-wide amplitude pattern, one centre read.
+    fn kernel_pinned(&self, src: &dyn LatticeSource, dir: Vec3, detail: f64, kernel: f64, cached: bool) -> f64 {
+        let Some((layer, _)) = &self.layer else { return detail };
+        let n = layer.cells() as f64;
+        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
+        let (x, y) = (((s + 1.0) * 0.5 * n - 0.5).clamp(0.0, n - 1.0), ((t + 1.0) * 0.5 * n - 0.5).clamp(0.0, n - 1.0));
+        let (ri, rj) = (libm::round(x), libm::round(y));
+        let r = match &self.local_relief {
+            Some(lr) if lr.file.pin_kernel_var > 0.0 => {
+                let pp = [dir.x * self.radius_m, dir.y * self.radius_m, dir.z * self.radius_m];
+                kernel
+                    * (1.0
+                        + lr.file.pin_kernel_var * crate::local_relief::perlin_world(pp, 150.0, 31, (lr.seed as u32) ^ 0x7069_6e72).0 * 2.0)
+                        .max(0.2)
+            }
+            _ => kernel,
+        };
+        let d2 = ((x - ri) * (x - ri) + (y - rj) * (y - rj)) / (r * r);
+        if d2 >= 1.0 {
+            detail
+        } else {
+            let k = (1.0 - d2) * (1.0 - d2) * (1.0 - d2);
+            let cell = (face.0, ri as u32, rj as u32);
+            let centre = Self::node_dir(face.0, n, ri as i64, rj as i64);
+            detail - k * self.centre_detail(src, centre, cell, cached)
+        }
     }
 
     /// The unpinned detail at a layer cell centre, from this thread's memo of the field's centres (GEN-187): the same value as evaluating it, bit for bit.
@@ -852,7 +891,10 @@ impl ErosionField<'_> {
             let gvec = self.gradient_vec_via_c(src, dir, cached);
             let f = smoothstep(*sea, *sea + RELIEF_COAST_M, e);
             let plain = if f < 1.0 { self.crease_detail(dir, e, gvec.length() / self.radius_m) } else { 0.0 };
-            let rel = if f > 0.0 { self.local_relief_at(lr, src, dir, e, *sea, gvec) } else { 0.0 };
+            // round 2's coarse-tile band limit: nothing of the relief is at or above the limit, so nothing is read
+            let band = crate::local_relief::band_min_cell();
+            let rel =
+                if f > 0.0 && (band <= 0.0 || lr.max_cell() >= band) { self.local_relief_at(lr, src, dir, e, *sea, gvec) } else { 0.0 };
             return (e, (1.0 - f) * plain + f * rel);
         }
         let e = self.base_via_c(src, dir, cached);
@@ -1156,6 +1198,9 @@ impl ErosionField<'_> {
     /// bilinear between the four nodes around it; ADR 0138 point 7's fixed reads) and the slope the point's own: the bake's gradient `gvec` (m/rad)
     /// plus the layer change's from one stencil read; the weights are read from each node's table at the point's slope cosine.
     fn relief_point_centres(&self, lr: &crate::local_relief::LocalRelief, dir: Vec3, sea: f64, gvec: Vec3) -> crate::local_relief::PointIn {
+        if lr.drivers_mode() {
+            return self.relief_point_r2(lr, dir, sea, gvec);
+        }
         let Some((layer, _)) = &self.layer else { unreachable!("the relief needs the layer") };
         let n = layer.cells() as f64;
         let k = (lr.file.centre_drivers as i64).max(1);
@@ -1212,6 +1257,136 @@ impl ErosionField<'_> {
         }
     }
 
+    /// SPIKE-166 round 2: a driver node's height over the sea and recipe products (the stage drivers at the node: height, temperature, precipitation,
+    /// rock hardness, the channels when present); memoised by this thread.
+    fn node_drivers_r2(
+        &self,
+        lr: &crate::local_relief::LocalRelief,
+        face: u8,
+        n: f64,
+        i: i64,
+        j: i64,
+        sea: f64,
+    ) -> (f64, [f64; crate::local_relief::MAX_RECIPES]) {
+        let key = (face, i as u32, j as u32);
+        if let Some(r) = NODE2_MEMO.with(|m| {
+            let m = m.borrow();
+            if m.0 == self.id {
+                m.1.get(&key).copied()
+            } else {
+                None
+            }
+        }) {
+            return r;
+        }
+        let d = Self::node_dir(face, n, i, j);
+        let h = self.node_h(face, n, i, j);
+        let (t0, precip) = match read_direction(&crate::climate::SeaLevelLattice(&self.src), &TangentWarp, d) {
+            Ok(s) => (f64::from(s.temperature_c), f64::from(s.precipitation_mm)),
+            Err(er) => {
+                self.fail(&er);
+                (f64::NAN, f64::NAN)
+            }
+        };
+        let hardness = lr.lithology.as_ref().map_or(0.5, |l| l.hardness(d));
+        let (mut soil, mut moisture, mut fill, mut erosion) = (crate::drivers::NEUTRAL_SOIL_M, crate::drivers::NEUTRAL_MOISTURE, 0.0, 0.0);
+        if let Some(ch) = &self.channels {
+            let rd = |r: Result<Option<f32>, String>| r.ok().flatten().filter(|x| x.is_finite()).map(f64::from);
+            if let Some(x) = rd(ch.deposited_depth_m(d)) {
+                soil = x;
+            }
+            if let Some(m) = rd(ch.moisture(d)) {
+                moisture = m;
+            } else if let Some(a) = rd(ch.area_log2_cells(d)) {
+                moisture = crate::drivers::wetness_of_area_log2(a);
+            }
+            if let Some(x) = rd(ch.fill_depth_m(d)) {
+                fill = x;
+            }
+            if let Some(x) = rd(ch.erosion_depth_m(d)) {
+                erosion = x;
+            }
+        }
+        let nd = [0.0, 0.0, h - sea, t0 - crate::global::lapse_c(h), precip, hardness, soil, moisture, erosion, fill];
+        let r = (h - sea, lr.node_products(&nd));
+        if r.0.is_finite() {
+            NODE2_MEMO.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.0 != self.id || m.1.len() >= PIN_MEMO_CAP {
+                    m.0 = self.id;
+                    m.1.clear();
+                }
+                m.1.insert(key, r);
+            });
+        }
+        r
+    }
+
+    /// SPIKE-166 round 2: the relief's inputs at `dir` from the stage drivers (not the material weights: material stays downstream of the final
+    /// surface). The node drivers are read through a noise-displaced point (displacement up to `node_jitter` node spacings, its amplitude varying
+    /// with a second noise) with quadratic B-spline weights over 3 x 3 nodes (C1, no straight seam along a node row); the slope and the curvature
+    /// are the point's own, of the pre-relief surface (the bake's gradient plus the layer change's gradient and Laplacian from one stencil).
+    fn relief_point_r2(&self, lr: &crate::local_relief::LocalRelief, dir: Vec3, sea: f64, gvec: Vec3) -> crate::local_relief::PointIn {
+        let Some((layer, _)) = &self.layer else { unreachable!("the relief needs the layer") };
+        let n = layer.cells() as f64;
+        let k = (lr.file.centre_drivers as i64).max(1);
+        let kf = k as f64;
+        let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
+        let p = [dir.x * self.radius_m, dir.y * self.radius_m, dir.z * self.radius_m];
+        // the displaced read point in node units
+        let (mut x, mut y) = (((s + 1.0) * 0.5 * n - 0.5) / kf, ((t + 1.0) * 0.5 * n - 0.5) / kf);
+        if lr.file.node_jitter > 0.0 {
+            let cell_m = kf * self.radius_m * core::f64::consts::FRAC_PI_2 / n;
+            let salt = (lr.seed as u32) ^ 0x6a69_7474;
+            let amp = 0.5 + 0.5 * crate::local_relief::perlin_world(p, 1.7 * 2.0 * cell_m, 30, salt ^ 3).0;
+            x += lr.file.node_jitter * amp * crate::local_relief::perlin_world(p, 2.0 * cell_m, 28, salt ^ 1).0 * 2.0;
+            y += lr.file.node_jitter * amp * crate::local_relief::perlin_world(p, 2.0 * cell_m, 29, salt ^ 2).0 * 2.0;
+        }
+        let top = ((n as i64 - 1) / k) as f64;
+        let (x, y) = (x.clamp(1.0, top - 1.0), y.clamp(1.0, top - 1.0));
+        let (ic, jc) = (libm::round(x), libm::round(y));
+        let (tx, ty) = (x - ic, y - jc);
+        let bs = |t: f64| [0.5 * (0.5 - t) * (0.5 - t), 0.75 - t * t, 0.5 * (0.5 + t) * (0.5 + t)];
+        let (wx, wy) = (bs(tx), bs(ty));
+        let mut prod = [0.0; crate::local_relief::MAX_RECIPES];
+        let mut hos = 0.0;
+        for (b, wyb) in wy.iter().enumerate() {
+            for (a, wxa) in wx.iter().enumerate() {
+                let w = wxa * wyb;
+                let rec = self.node_drivers_r2(lr, face.0, n, (ic as i64 + a as i64 - 1) * k, (jc as i64 + b as i64 - 1) * k, sea);
+                hos += w * rec.0;
+                for c in 0..crate::local_relief::MAX_RECIPES {
+                    prod[c] += w * rec.1[c];
+                }
+            }
+        }
+        // the point's slope and curvature
+        let mut g = gvec * (1.0 / self.radius_m);
+        let mut lap = 0.0;
+        match layer.change_gradient_lap(dir) {
+            Ok((gl, l)) => {
+                g = g + gl * (1.0 / self.radius_m);
+                lap = l / (self.radius_m * self.radius_m);
+            }
+            Err(e) => self.fail_text(&e),
+        }
+        let sd = libm::atan(libm::sqrt(g.dot(g))).to_degrees();
+        let rw = lr.point_weights(&prod, sd, lap);
+        let kk = self.radius_m * core::f64::consts::FRAC_PI_4;
+        let (px, py) = (s * kk, t * kk);
+        let turn = crate::local_relief::HEX_TURN_DEG.to_radians();
+        let (cs, sn) = (libm::cos(turn), libm::sin(turn));
+        crate::local_relief::PointIn {
+            p,
+            d: dir,
+            grad: [g.x, g.y, g.z],
+            height_over_sea_m: hos,
+            recipe_weights: rw,
+            face: face.0,
+            plane: [px * cs - py * sn, px * sn + py * cs],
+        }
+    }
+
     /// SPIKE-166: the unpinned local relief at `dir`.
     fn local_relief_at(
         &self,
@@ -1243,6 +1418,15 @@ impl ErosionField<'_> {
         let e = self.base_via_c(&self.src, dir, true);
         let gvec = self.gradient_vec_via_c(&self.src, dir, true);
         Some(self.relief_point(lr, &self.src, dir, e, *sea, gvec))
+    }
+
+    /// SPIKE-166 round 2: the probe's view of the drivers at `dir`: the pre-relief slope (degrees), curvature (1/m) and the recipe weights.
+    pub fn relief_r2_debug(&self, dir: Vec3) -> Option<(f64, f64, Vec<f64>)> {
+        let (Some(lr), Some((layer, sea))) = (&self.local_relief, &self.layer) else { return None };
+        let gvec = self.gradient_vec_via_c(&self.src, dir, true);
+        let pt = self.relief_point_r2(lr, dir, *sea, gvec);
+        let lap = layer.change_gradient_lap(dir).map_or(f64::NAN, |(_, l)| l / (self.radius_m * self.radius_m));
+        Some((crate::local_relief::slope_deg(pt.grad), lap, pt.recipe_weights))
     }
 
     /// SPIKE-166: the fall line the stamps read at a hex vertex (the GPU twin's per-vertex input).

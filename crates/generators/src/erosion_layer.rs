@@ -384,6 +384,12 @@ impl ErosionLayer {
     /// SPIKE-166: the plain change's tangent gradient at `d` in metres per radian, from one stencil of the own face: the monotone read differenced a
     /// thousandth of a cell either way along the face's two axes, solved in the tangent plane (no cube-edge blend: an interior read).
     pub fn change_gradient(&self, d: Vec3) -> Result<Vec3, String> {
+        self.change_gradient_lap(d).map(|(g, _)| g)
+    }
+
+    /// SPIKE-166 round 2: [`Self::change_gradient`] and the change's Laplacian in metres per radian squared: the discrete Laplacian of the cells at
+    /// the stencil's four inner cells, bilinear between them (continuous across cells).
+    pub fn change_gradient_lap(&self, d: Vec3) -> Result<(Vec3, f64), String> {
         let g = self.src.grid();
         let (face, _, _) = direction_to_face(&TangentWarp, d);
         let w = d.dot(face.normal());
@@ -436,7 +442,11 @@ impl ErosionLayer {
         let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
         let det = aa * bb - ab * ab;
         let (al, be) = ((dfx * bb - dfy * ab) / det, (dfy * aa - dfx * ab) / det);
-        Ok(a * al + b * be)
+        let lap_at = |r: usize, c: usize| p[r - 1][c] + p[r + 1][c] + p[r][c - 1] + p[r][c + 1] - 4.0 * p[r][c];
+        // p[row][col]: row is j (y), col is i (x); the inner cells are (1, 1), (1, 2), (2, 1), (2, 2)
+        let (l00, l10, l01, l11) = (lap_at(1, 1), lap_at(1, 2), lap_at(2, 1), lap_at(2, 2));
+        let lap_cells = (l00 + fx * (l10 - l00)) + fy * ((l01 + fx * (l11 - l01)) - (l00 + fx * (l10 - l00)));
+        Ok((a * al + b * be, lap_cells / libm::sqrt(aa * bb)))
     }
 
     /// The plain read of GEN-188 and the smoothed read of GEN-205 at `d`, from the same stencils (one lookup of the tiles).
