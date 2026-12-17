@@ -16,7 +16,7 @@ Sprint: S-GroundTex-8 (2026-12-16 to 2026-12-17)   Signed off: pending
 ## Process
 | Measure | Target | This sprint | Previous |
 |---|---|---|---|
-| Rules without a check | 0 | unknown: spec-lint runs in this PR | 0 |
+| Rules without a check | 0 | 0 (`spec-lint`: only the 3 BUILD-079 links the archive resolves) | 0 |
 | Most open decisions at once | at most 3 | 0 in the sprint file; 8 at once in the E3 port review file | 3 |
 | Decisions defaulted against answered | - | 0 / 10 | 0 / 3 |
 | Defaults fired against rows paused on silence | - | 0 | 0 |
@@ -26,7 +26,7 @@ Sprint: S-GroundTex-8 (2026-12-16 to 2026-12-17)   Signed off: pending
 | Rows run per exit against its park counter | within | within (E1 1 d of 1; E3 2 d of 3; E2 0) | within |
 | Records for every closed P row | all | 1 of 1 (E3, parked) | 1 of 1 |
 | Planned against used lane-days | - | planned 6; used about 3 (explorer 1, lead subagents 2) | 7 / 3.5 |
-| Merged or run work `plan` did not see | 0 | unknown: `plan` runs in this PR | 0 |
+| Merged or run work `plan` did not see | 0 | 0 (every merged PR after the open carries `Sprint:`; #2052, #2053 are pre-open drafts) | 0 |
 
 Side track: 0 rows.
 ## What the lead would change

@@ -1,6 +1,6 @@
 # S-Erosion-10: port the local relief (ADR 0144) and the alpine shader levers
 Status: draft (lead, 2026-12-17)
-Opened: -   Closes by: Opened + 7   Owner look: - (the ported relief on a 4-region sheet and flight)   R&D lane: lead subagents
+Opened: 2026-12-18   Closes by: 2026-12-25   Owner look: 2026-12-23 (the ported relief: 4-region sheet and flight)   R&D lane: lead subagents
 Objective: The local relief of ADR 0144 replaces the crease band on land in main within +25 % tile generation and no visible step at a level edge, water level or cube edge.
 Out of scope:
 - placement layer (outcrops, dunes with crests), heightmap stamp packs (seam only), editor hot reload of recipes.
@@ -15,8 +15,8 @@ Out of scope:
 ## Decisions (at most 3 open)
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
-| D1 | Accept ADR 0144 (store and water contract, tile class) | accept as challenged | none: E1 and E2 wait | open + 1 d | open |
-| D2 | Meadow method: noise (decided) or stamps (levels 14-17: +26 % against +12 %) | keep noise unless E2's quiet run misses +25 % at 14-17, then stamps | keep noise | E2's first timing | open |
+| D1 | Accept ADR 0144 (store and water contract, tile class) | accept as challenged | none: E1 and E2 wait | 2026-12-19 | open |
+| D2 | Meadow method: noise (decided) or stamps (levels 14-17: +26 % against +12 %) | keep noise unless E2's quiet run misses +25 % at 14-17, then stamps | keep noise | 2026-12-22 | open |
 ## Side track (at most 3 open; outside the 4 KB)
 Stage versions: EROSION_VERSION, the field version of the relief term
 Sprint views: lit goldens over the layer (declared change)
