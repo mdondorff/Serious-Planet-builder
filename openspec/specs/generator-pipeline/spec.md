@@ -2233,7 +2233,7 @@ Pass 1 SHALL return, with the face's change, the drainage area of the face's own
 
 Verify: A
 Status: deprecated
-Source: owner 2026-11-04 (planner inbox #58.3, M9 plan I5a(c)); GEN-100; legacy chain: retires with the one bake path (ADR 0135, proposed), whose channels are GEN-208's and STRM-088's; retired with the legacy chain (ADR 0135, S-Erosion-8 E3, change o9-legacy-removal): pass 1's area byte; the region bake's drainage plane is GEN-208's, the discharge Q
+Source: owner 2026-11-04 (planner inbox #58.3, M9 plan I5a(c)); GEN-100; legacy chain: retires with the one bake path (ADR 0135, accepted), whose channels are GEN-208's and STRM-088's; retired with the legacy chain (ADR 0135, S-Erosion-8 E3, change o9-legacy-removal): pass 1's area byte; the region bake's drainage plane is GEN-208's, the discharge Q
 
 #### Scenario: The area codes
 - **WHEN** pass 1 runs on a synthetic face on 1 and on 2 threads, with and without the area
@@ -2244,7 +2244,7 @@ Pass 2 SHALL return, with the core's change, one byte plane over the core: the d
 
 Verify: A
 Status: deprecated
-Source: owner 2026-11-04 (planner inbox #58.3, M9 plan I5a(c); the one-plane, 1 m form chosen on the sizes); GEN-101; legacy chain: retires with the one bake path (ADR 0135, proposed), whose channels are GEN-208's and STRM-088's; retired with the legacy chain (ADR 0135, S-Erosion-8 E3, change o9-legacy-removal): pass 2's deposit plane; the region bake's is GEN-208's, K7's deposited depth
+Source: owner 2026-11-04 (planner inbox #58.3, M9 plan I5a(c); the one-plane, 1 m form chosen on the sizes); GEN-101; legacy chain: retires with the one bake path (ADR 0135, accepted), whose channels are GEN-208's and STRM-088's; retired with the legacy chain (ADR 0135, S-Erosion-8 E3, change o9-legacy-removal): pass 2's deposit plane; the region bake's is GEN-208's, K7's deposited depth
 
 Detail: - deposited is the deposition sweep's rise plus thermal's gain, `max(0, z_final - z_thermal) + max(0, z_thermal - ref)`, `ref` the base plus the pass-1 change where it is positive (a raise by uplift or a filled pit is not a deposit);
 - the depth removed is not stored: a reader derives it as `max(0, deposited - change)` with the layer's change at the cell (`removed_depth_m`); it is exact where pass 1 did not raise the cell, short by the raise where it did (15 % of mountain land and 35 % of hills in seed 14's samples), and clipped where the deposited depth is at the code's end (451.6 m); on a cell that only gained material the derived removal is at most half a step of the code plus half a step of the change (0.21 m at 1 m of deposit; the change is stored in steps of 0.25 m), so a rock or scree mask must threshold above that, not at `> 0`;
@@ -3178,7 +3178,7 @@ The bake SHALL make wet, for lake l, every cell of l's bed: a cell joined to a w
 
 Verify: A
 Status: active
-Source: Owner 2026-12-06 (S-Erosion-8 E4, frame 34611: option B, the lake extent follows the fine surface), lead 2026-12-06 (the brief `e4-34611-brief-2026-12-06`), GEN-167, GEN-206, GEN-209, GEN-210, ADR 0119 (K7's tile layout; its reading of CON-30 is for K7 only), ADR 0136 (proposed), GEN-219
+Source: Owner 2026-12-06 (S-Erosion-8 E4, frame 34611: option B, the lake extent follows the fine surface), lead 2026-12-06 (the brief `e4-34611-brief-2026-12-06`), GEN-167, GEN-206, GEN-209, GEN-210, ADR 0119 (K7's tile layout; its reading of CON-30 is for K7 only), ADR 0136 (accepted), GEN-219
 Detail:
 - A bed cell is wet with its lake's label and is in the bowl.
 - The floors of GEN-206 and GEN-210 SHALL NOT raise a bed cell: its stored value is K7's own.
@@ -3192,7 +3192,7 @@ Detail:
 - the flood is set-wide: its reach beyond the 64 steps of GEN-209 is needed (piedmont lake 24: 838 of 1,542 bed cells beyond 64 steps from the zone's water; coast lake 26 3,604 of 5,328, lake 33 2,509 of 3,503, lake 8 1,197 of 3,079), and a capped flood would end on a square of the grid
 - the cell set is part of the result: a bed stops at a cell of no baked tile (the writer bakes the commit's whole tile set together, ADR 0136); a lake whose bed crosses the commit's edge is cut there, a known limit like the cube face's edge. This is the bench rule, not the final one: the stitch across commit edges is a requirement of the planet bake, before any planet bake (ADR 0136 point 7, `docs/status.md`); on the bench 20 bed cells of one coast lake lie next to a cell of no baked tile
 - the writer holds K7's pre-floor value of every cell a floor raised (`K7Result::raised`, sparse) beside the stored cores; the base is read at the visited cells only
-- GEN-182 is about K7's result and holds: K7's change of a tile is the same bits in any region. What the writer stores is not K7's result alone: the floors' lifts and, with this rule, the bed's restored cells (a tile's core and change) and the water section depend on the commit's cell set; two commits of different cell sets can store different bytes under one tile key (the key carries no cell set: every commit has a store directory of its own). ADR 0136 (proposed) carries this reading of CON-30 for the writer and the region-edge seam (the stitch across commit edges is tracked in `docs/status.md`, before any planet bake)
+- GEN-182 is about K7's result and holds: K7's change of a tile is the same bits in any region. What the writer stores is not K7's result alone: the floors' lifts and, with this rule, the bed's restored cells (a tile's core and change) and the water section depend on the commit's cell set; two commits of different cell sets can store different bytes under one tile key (the key carries no cell set: every commit has a store directory of its own). ADR 0136 (accepted) carries this reading of CON-30 for the writer and the region-edge seam (the stitch across commit edges is tracked in `docs/status.md`, before any planet bake)
 - the bed runs with the pocket switch of the writer (`LBake::holes`, a halo of 64 or more): a layout with it off (fixtures with a halo under 64) has no bed, and its floors bind as before
 - the stage order of the bake is K7 on every tile, the level stage and the refloor (GEN-219), the bed, the basin tables, the masks, the fill plane (GEN-213 reads the writer's lake cells with the bed's cells in them and fills none of them)
 - K7's tile stats (`LTileStats`) describe the pass's floored surface, as before; a bed cell's restored value is not in them
