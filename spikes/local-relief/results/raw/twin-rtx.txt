@@ -1,0 +1,7 @@
+test oracle_local_relief::the_noise_twin_agrees_with_the_cpu_within_a_millimetre ... SPIKE-166 twin noise rock: 4000 cases, value RMS 3.187 m, |GPU - CPU| max 1.727e-5 m, p99 1.078e-5 m, over the 1 mm bound 0
+SPIKE-166 twin noise rock sub-12 m: 4000 cases, value RMS 3.208 m, |GPU - CPU| max 3.533e-5 m, p99 1.660e-5 m, over the 1 mm bound 0
+SPIKE-166 twin noise meadow: 4000 cases, value RMS 0.609 m, |GPU - CPU| max 4.075e-6 m, p99 2.358e-6 m, over the 1 mm bound 0
+SPIKE-166 twin noise meadow sub-12 m: 4000 cases, value RMS 0.611 m, |GPU - CPU| max 5.692e-6 m, p99 2.818e-6 m, over the 1 mm bound 0
+test oracle_local_relief::the_stamp_twin_agrees_with_the_cpu_within_a_millimetre ... SPIKE-166 twin stamps rock: 4000 cases, value RMS 2.952 m, |GPU - CPU| max 7.480e-5 m, p99 3.686e-5 m, over the 1 mm bound 0
+SPIKE-166 twin stamps meadow: 4000 cases, value RMS 0.618 m, |GPU - CPU| max 3.596e-6 m, p99 2.024e-6 m, over the 1 mm bound 0
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 31.80s

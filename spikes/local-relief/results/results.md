@@ -11,4 +11,132 @@ Evaluation (visual): look-compare sheets, columns main, noise, stamps, sub-12 m;
 Falsifier: the variants keep the worms or show a grid form, or cost over +25 % with no lever left.
 Code location: branch `spike/local-relief` (throwaway; never merged).
 
-RESULTS_BODY
+## Answer (2026-12-17; sheet and numbers at `spike/local-relief` 025537e1f unless a row says otherwise)
+- **Worms: gone in both methods.** On land the crease band (GEN-109) is replaced, not retuned (E3 attribution, `spikes/local-relief/results/attribution.md` on `spike/e3-attribution`: the worms are the crease form over octaves 7-11). Rock and meadow get their own relief from ADR 0138's material weights; the CPU hillshades show no loop-and-branch valleys in either method (Visuals).
+- **Look, my reading (not measured):** stamps rock reads as gullied bands with ribs down the fall line; noise rock reads craggy; both meadows read as soft hummocks; stamps meadow carries faint thin lines where a little rock weight mixes in. The owner picks from the sheet.
+- **Store:** relief pinned at the layer's centres (GEN-187's bilinear pin): at 16,000 random stored samples the drawn ground equals base plus change exactly, every variant (`raw/store-check.md`). Per the attribution no recipe term sits above a 64 m lattice cell; the 100-200 m band stays with the layer's change.
+- **Water guard:** 0 cuts under a lake's level in the band, every variant and region; without the guard the relief would cut at 110-118 of 57,456 band points; main's creases cut at 105.
+- **GPU twin:** within the 1 mm bound declared before measuring: max |GPU - CPU| 0.11 mm on WARP, 0.075 mm on the RTX, 24,000 cases a run, 0 over the bound.
+- **Grid check:** no axis alignment (four-fold index -0.03 to +0.05 for the variants, +0.03 to +0.06 for main); the pin leaves a cell-periodic amplitude pattern in every pinned variant and in main (RMS near a stored sample about half the mean; modulation 1.5-1.8 against 1.1-1.3 unpinned). Its own finding below.
+- **Tile generation: the +25 % gate is not met.** Compact tiles of levels 12-17 at the sheet's code: noise +67 % (1 thread) / +65 % (20 threads), stamps +83 % / +76 %; with the local pin +45 % / +61 %. Machine shared with other lanes' prepush; least of three interleaved rounds; not a quiet measurement.
+- **Frame time:** unchanged by construction: the relief changes vertex heights only; same vertex and index counts, no new pass, nothing per pixel (the twin is a compute oracle outside the frame). Not measured (no perf window).
+- **Flight streaming lag:** worse, by the tile-generation share, most on coarse tiles; capture-stills draw times (RTX, shared machine, not a measurement), alpine-f47911: eye main 150 s, noise 203 s; 300 m main 77 s, noise 234 s.
+- **Recommendation:** show the owner stamps first (rock reads as eroded rock, not texture), with noise beside it; port only after the cost levers below bring tile generation under +25 %.
+
+## Method
+- **Stage:** in the eroded field's height (`crates/generators/src/erosion.rs`), on land (blended in over 10 m above the sea level of the base) the crease detail is replaced by the recipe relief; the GEN-187 pin then subtracts its bilinear interpolant at the layer's four centres; then the water guard. Every eroded field built after the run installs it (`PLANET_RELIEF=noise|stamps|sub12`, `PLANET_RELIEF_RECIPE=FILE`). The relief's text is in the field's key, so a changed recipe keys new tiles.
+- **Recipe file:** `spikes/local-relief/recipes.txt` (the sheet's copy: `C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/recipes-025537e1f.txt`). `[recipe NAME]`: amplitude, noise basis, octaves, derivative damping, domain warp, gullies, stamp family and hex cell, driver response trapezoids over slope and height over the sea. `[material]`: each ADR 0138 material to a recipe and a scale (rock, scree, snow to rock; grass, soil, forest, sand, wet to meadow; shore and seabed to none). `[run]`: the stage's switches (sub-12 m floor, pin, driver lattice).
+- **Drivers:** on a fixed lattice, every 2nd layer cell centre (203 m): each node holds ADR 0138's driver vector (temperature from the bake and the lapse rate, precipitation, height over the sea, break-up; the channels when present) folded into per-entry factors of the material function without its slope response. A point interpolates the four nodes' factors and multiplies in the slope response at its own slope (the bake's gradient plus the layer change's from one stencil read). Unit test: at a node the factors give `material_weights` to 1e-12 at any slope. Liquid depth is 0 (the guard handles water); the region surface-type rule is not applied.
+- **Noise method:** domain-warped 3D gradient noise (integer hash, quintic fade, a fixed rotation per octave so no lattice axis lines up), derivative damping of later octaves by the slope the earlier made (smooth hollows, sharp ridges), and for rock a gully term: per corner of a rotated lattice a cosine across the fall line, each corner turned up to 0.45 rad and with its own spacing, a profile with narrow V floors.
+- **Stamps method:** 3 exemplars a family (rock, meadow), 256 x 256 at 2 m, made at start by a deterministic landscape-evolution run (stream power over multiple-flow-direction routing, hillslope diffusion, a talus limit) on a tilted noise surface, high-passed (sigma 16 m), plane removed, unit RMS (`images/exemplars-*.png`); hex tiling on the face plane turned 17 degrees (three cells, weights b^4, variance-preserving blend); each hex vertex's exemplar turned so its downhill axis follows the fall line there, offset by a hash.
+- **Sub-12 m column:** the noise method continued from 12 m down to 1 m lattice cells (gain 0.55); prototype, not product.
+- **Water guard:** within one cell of a lake's bowl (bilinear weight over the four cell centres, so it fades in over a cell) the drawn ground is `max(h, min(h_pre, level))`: relief may raise ground and never cuts below the level where the ground without it stands at or above the level. Band below: weight 1.
+- **Probe:** `cargo run --release -p planet --example relief_probe -- --task crops|grid|guard|pin|timing|cost|spots|watch` on the editor's world (`--regions .../sgt7-rebake/regions.toml`, seed 14, rivers default, channels off).
+- **Twin:** `crates/render/src/local_relief.wgsl`, compute entries `lr_noise_probe`, `lr_stamp_probe`; test `crates/render/tests/oracle_local_relief.rs` (in `oracle_all`), 4,000 cases a recipe and mode, positions as an integer anchor split per lattice term plus an f32 offset (CON-11), the CPU's own plan of terms.
+
+## Numbers
+### Relief at five places (768 m squares at 1.5 m, `raw/crops.md`)
+| place | main RMS m | noise RMS m | stamps RMS m | main slope RMS | noise slope RMS | stamps slope RMS |
+|---|---|---|---|---|---|---|
+| f35510 (alpine) | 0.82 | 0.44 | 0.48 | 0.082 | 0.041 | 0.079 |
+| f47911 (alpine) | 1.31 | 0.86 | 0.94 | 0.128 | 0.101 | 0.185 |
+| hills | 0.22 | 0.27 | 0.27 | 0.021 | 0.022 | 0.022 |
+| piedmont | 0.22 | 0.38 | 0.37 | 0.021 | 0.033 | 0.031 |
+| coast | 0.13 | 0.14 | 0.14 | 0.010 | 0.012 | 0.011 |
+
+### Water guard (300,000 random points a region, `raw/guard.md`)
+| variant | band points | cuts drawn | cuts without the guard |
+|---|---|---|---|
+| main | 57,456 | 105 | 105 |
+| noise | 57,456 | 0 | 114 |
+| stamps | 57,456 | 0 | 118 |
+| sub-12 m | 57,456 | 0 | 110 |
+
+### GPU twin (bound 1 mm, declared before measuring; `raw/twin-*.txt`)
+| case | WARP max / p99 m | RTX max / p99 m | over the bound |
+|---|---|---|---|
+| noise rock | 1.0e-4 / 8.0e-5 | 1.7e-5 / 1.1e-5 | 0 |
+| noise rock, sub-12 m | 1.1e-4 / 8.1e-5 | 3.5e-5 / 1.7e-5 | 0 |
+| noise meadow | 4.4e-6 / 2.8e-6 | 4.1e-6 / 2.4e-6 | 0 |
+| stamps rock | 8.7e-5 / 3.7e-5 | 7.5e-5 / 3.7e-5 | 0 |
+| stamps meadow | 3.5e-6 / 2.1e-6 | 3.6e-6 / 2.0e-6 | 0 |
+
+### Grid check (120,000 random land points a region; `raw/grid-*.md`)
+| variant | cell-phase RMS modulation (hills / piedmont / coast) | RMS near a stored sample / mean | four-fold alignment (range over the 4 regions) |
+|---|---|---|---|
+| main (creases, pinned) | 1.64 / 1.79 / 1.73 | 0.46-0.50 | +0.031 to +0.064 |
+| noise | 1.60 / 1.72 / 1.56 | 0.42-0.47 | -0.019 to +0.022 |
+| stamps | 1.53 / 1.73 / 1.58 | 0.45-0.47 | +0.005 to +0.050 |
+| sub-12 m | 1.60 / 1.72 / 1.55 | 0.43-0.48 | -0.031 to -0.002 |
+| noise, unpinned (estimator floor; moves the store) | 1.17 / 1.29 / 1.12 | 0.93-1.02 | -0.020 to +0.020 |
+| noise, pin without the variance compensation | 1.47 / 1.53 / 1.41 | 0.47-0.53 | -0.020 to +0.022 |
+| noise, local pin r 0.35 cell | 1.32 / 1.46 / - | 0.56 | -0.015 to +0.020 |
+
+- Modulation: the highest RMS of the 8 x 8 bins of the point's phase in the layer cell over the lowest (the four corner bins left out); alpine is left out of the column (its rock bands make the estimator's own spread 2.8 unpinned). Alignment: sum |g|^2 cos 4 theta over sum |g|^2 of the relief's gradient against the face axes (0 isotropic, 1 all along the axes).
+- The local pin's coast row is not valid: there it left the sea floor's creases unpinned (see Findings).
+
+### Tile generation (270 tiles: levels 12-17, 3 x 3 around five places, 32 cells; least of three interleaved rounds; tiles bit-equal on 1 and 20 threads in every row)
+| prototype step | tile | noise 1T / 20T | stamps 1T / 20T | sub-12 m 1T / 20T |
+|---|---|---|---|---|
+| a: drivers read at every point (first build, loaded machine) | mesh | +231 % / +366 % | +340 % / +553 % | +568 % / +869 % |
+| b: drivers read in full at each layer centre (heavy --exclusive) | mesh | +81 % / +80 % | +86 % / +100 % | +92 % / +85 % |
+| c: node lattice 2 cells, factors, slope at the point (sheet, 025537e1f) | compact | +67 % / +65 % | +83 % / +76 % | +82 % / +81 % |
+| d: c with the local pin (r 0.35 cell) | compact | +45 % / +61 % | +51 % / +74 % | +53 % / +70 % |
+
+- Main: 5.3-6.1 ms a tile on one thread, 1.0-1.2 ms wall a tile on 20 threads. Per height on a dense 2 m grid (one thread): main 4.6-6.1 us, noise 7.2-7.4 us, stamps 6.2 us (`raw/cost-split.txt`).
+- Where the time went (step a, per height): driver reads 10 us (layer gradient 2.7, material function 4.5, the rest the climate and change reads); the relief itself 0.3-2 us; the creases it replaces 0.7 us.
+- Coarse tiles pay most: the pin reads the relief at four centres for each vertex once the vertex spacing passes the cell, so a level-12 tile evaluates the relief about four times a vertex (main does the same with its cheaper creases).
+
+## Findings
+- **The pin draws the layer's grid as amplitude, in main too.** Subtracting the bilinear interpolant of the centres zeroes the relief at every stored sample and halves its RMS near them; over a cell the RMS varies 1.5-1.8 x (unpinned 1.1-1.3 x). That is a 101.8 m lattice of calmer spots, no axis-aligned line (alignment index under 0.06). The variance compensation tried here (1 / sqrt(1 + sum w^2)) makes it worse; a local pin (the nearest centre faded out within 0.35 cell) lowers it a little and costs less; the sea floor must keep the bilinear pin (the local pin left the creases' long wavelengths there: a -3 m offset on the coast).
+- **Drivers must be read on fixed cells, not per point.** Read per point the drivers cost twice the whole height; on a lattice of nodes with the slope applied per point they cost about 1 us. Material from node slopes alone (no per-point slope) lost the rock bands narrower than about 200 m (f47911's rock RMS fell from 0.86 to 0.46 m).
+- **Stamps are cheaper than noise per point on fine tiles** (6.2 against 7.3 us a height: one exemplar read per hex tap against about a dozen gradient-noise reads) and dearer on coarse tiles, where the fall line per hex vertex is read for few vertices.
+- **Relief of 12-64 m changes slope more than height:** at f47911 stamps raise the relief's slope RMS from main's 0.128 to 0.185 at a lower height RMS (0.94 against 1.31 m).
+
+## Cost levers (not built; each with its expected share)
+| lever | expected | needs |
+|---|---|---|
+| local pin (built, measured) | -20 points of the 67 | a pin decision; sea floor keeps the bilinear pin |
+| fewer noise reads: one shared warp, gullies only on rock, three octaves | -10 to -15 points (estimate) | recipe changes |
+| tiles coarser than the relief sample band-limited relief (octaves under two vertex spacings left out) | most of the coarse-tile share | a decision whether a tile's vertex heights may be a filtered field (CON-05, CON-07); collision reads the full function |
+| GPU generation of the relief part through the twin | the relief's CPU share | CON-28: the relief is presentation only if no CPU system reads it, else an ADR |
+
+## Toward the vision
+The aim (owner, 2026-12-16): an author shapes relief below 200 m through recipes that see the stage's inputs, with fast pictures and a cost and implications readout; variety by driver (rock, meadow, dunes, more later), blended into the coarse maps with the right local variance; the hard constraints as above.
+
+What this structure gives a later authoring interface:
+
+| part | today (text) | what a graph UI would do with it |
+|---|---|---|
+| recipe | `[recipe NAME]` blocks: generators (noise, gullies, stamp family) and driver response trapezoids | a node per generator, curves as editable trapezoids; the text stays the saved form and the key |
+| compiled plan | `noise_plan`: the recipe's lattice terms (cell, weight, rotation, salt), made once | the graph compiles to plans; the CPU function and the GPU twin both run the plan, so a new node is one CPU function, one WGSL function and its oracle case |
+| material map | `[material]`: surface material to recipe and scale | a column per material of ADR 0138's table; sand or scree maps to a recipe without code |
+| driver interface | a fixed node lattice on the stored layer's cells: per node the driver vector folded into the material function's factors; per point only the slope response | the curve editor's inputs; fixed cells keep every answer independent of what is resident (CON-29, CON-30) and cost about 1 us a height |
+| stage boundary | after the bake, inside the eroded field's height: base + change + pinned relief, then the water guard | unchanged; O8's lake extent and sill on the final surface read the field after this stage |
+| cost readout | `relief_probe --task watch` regenerates the 45 tiles around f47911 on a saved recipe and prints ms against main; `--task cost` splits a height's cost | a cost bar per recipe and per node, from the same probe |
+| look loop | `relief_probe --task crops`: CPU hillshades of five places in about 10 s a variant | the preview pane; the renderer's stills stay the final check |
+
+What it would have to change:
+- **The pin.** The bilinear pin keeps the store bit-equal but draws the layer's grid as amplitude and removes everything near two cells and above. A stage that owns the band below 200 m wants either a local pin (built here: one centre, faded within 0.35 cell) or a store contract that does not freeze the drawn ground at the centres (routing and lakes read the store; O8 re-derives lake extent on the final surface). A decision for an ADR, not taken here.
+- **Features with identity.** Outcrops, dunes with a crest line, boulder fields are not a noise field. The stamps' hex vertices are already placement sites with a turn from the fall line; a placement layer (jittered sites chosen by drivers, each a stamp with its own scale and turn, read through the same node lattice) is the bolder structure, and dunes belong there. Not built; the stamps are its first step.
+- **Coarse tiles.** The relief is a pure function sampled at every vertex; at coarse levels that is aliasing at full cost. Band-limiting by level needs a decision on whether a tile's heights may be a filtered field.
+- **Hot reload in the editor:** reload re-keys every eroded field (the recipe text is in the key); the editor must drop resident tiles on a key change.
+
+## Could not do
+- Dunes (time); the region surface-type rule and liquid depth in the relief's material drivers; cube-edge blending of the driver lattice, the hex tiling and the layer gradient (the four bench regions lie inside faces).
+- Hot reload in the editor: the CPU loop (`--task watch`) regenerates the 45 tiles around f47911 on a saved recipe and prints the cost readout (`raw/watch-reload.txt`); the editor would have to drop resident tiles when the field's key changes.
+- A quiet timing run: every timing shared the machine with other lanes' prepush.
+
+## Recommendation
+- Park, with stamps first in the owner's look: worms gone, store unchanged, water guard and twin met; the tile-generation gate is not.
+- A port needs, in order: the pin decision (local pin or a store contract that does not freeze the samples at the centres), the noise-read reductions, then a quiet REND-077/BUDG timing of tile generation and flight lag. Estimate: 2-3 PRs for the stage, recipe parser and twin with oracle; 1 PR for the driver lattice; plus the pin ADR.
+
+## Visuals
+VISUALS
+
+## Reproduce
+- Branch `spike/local-relief`; binary of the sheet `C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/planet-025537e1f.exe`, recipe `.../recipes-025537e1f.txt`.
+- Sheet: `bash spikes/local-relief/results/sheet-commands.sh.txt` (look-compare with `--regions` and `--ground-pack`, added on the branch); poses `results/poses/` (`make_poses.py`).
+- Numbers: `cargo run --release -p planet --example relief_probe -- --task crops|guard|grid|pin|timing [--variants main,noise,stamps,sub12]`; a variant takes run keys after `+` (`noise+pin_kernel=0.35`); `PLANET_PROBE_COMPACT=1` times compact tiles.
+- Twin: `cargo test --release -p planet-render --test oracle_all oracle_local_relief -- --nocapture` (`PLANET_ADAPTER=hardware` for the RTX).
+
