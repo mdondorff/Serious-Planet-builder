@@ -723,6 +723,8 @@ fn run() -> Result<(), String> {
         "dimples" => return dimples(&cfg, &world, &text, &names),
         "slope-cost" => return slope_cost(&cfg, &world, &text, &names),
         "line" => return line(&cfg, &world, &text, &names),
+        "align" => return align(&cfg, &world, &text, &names),
+        "lattice" => return lattice(&cfg, &world, &text, &names),
         _ => {}
     }
     if cfg.task == "drivers" {
@@ -1067,7 +1069,7 @@ fn strips_regions(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -
 fn shore(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(), String> {
     let bx = boxes(&cfg.regions)?;
     let per = 400_000usize;
-    let mut report = format!("{per} random points a region. Lake zone: a bowl cell within 2 cells (reach weight > 0, the nearest bowl's lake). rim: lake-zone points with h_pre at or above the level; bind: the net acted (h_pre >= level, the faded ground under it; for the round-1 guard: the guard acted); lift: in a bowl cell, h_pre under the level and the drawn ground above it. Coast: h_pre 0 to 20 m above the sea; flat coast: 0.05 to 2 m. cross: the drawn ground and h_pre on different sides of the sea. faded land: land points (h_pre > sea) with fade < 0.5. steep rim: rim points with the pre-relief slope over 20 deg. A/Anom: the most negative relief over the nominal amplitude.\n\n| variant | region | lake zone | rim | rim binds (steep) | worst rim cut m | bowl pts | lifts | coast | flat coast | coast binds (flat) | worst coast cut m | cross | faded land % | max -rel/A_nom | max -rel/A_bnd |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    let mut report = format!("{per} random points a region. Lake zone: a bowl cell within 2 cells (reach weight > 0, the nearest bowl's lake). rim: lake-zone points with h_pre at or above the level; bind: the net acted (h_pre >= level, the faded ground under it; for the round-1 guard: the guard acted); lift: in a bowl cell, h_pre under the level and the drawn ground above it. Coast: h_pre 0 to 20 m above the sea; flat coast: 0.05 to 2 m. cross: the drawn ground and h_pre on different sides of the sea. faded land: land points (h_pre > sea) with fade < 0.5. steep rim: rim points with the pre-relief slope over 20 deg. A/Anom: the most negative relief over the nominal amplitude.\n\n| variant | region | lake zone | rim | rim binds (steep) | worst rim cut m | bowl pts | lifts | coast | flat coast | coast binds (flat) | worst coast cut m | cross | faded land % | max -rel/A_nom | max -rel/A_bnd | max -rel/A_neg / rel/A_pos (over) | reach edge pts / step > 5 cm / worst step m | h_pre vs B+L sea flips | relief share coast / flat coast |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     let mut wet = String::from("\n\nWet test: the halo weight (GEN-205) at coast points (h_pre within -5..30 m of the sea, and lake-zone points) against the first variant's.\n\n| variant | region | points | weight differs | max |dw| |\n|---|---|---|---|---|\n");
     let mut ref_w: Vec<Vec<(Vec3, f64)>> = Vec::new();
     for (vi, vname) in names.iter().enumerate() {
@@ -1081,6 +1083,10 @@ fn shore(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<
             let (mut coast, mut flat, mut cbind, mut cbind_flat, mut worst_c, mut cross, mut land, mut faded) =
                 (0, 0, 0, 0, 0.0f64, 0, 0, 0);
             let (mut rn, mut rb) = (0.0f64, 0.0f64);
+            // E1 step 0b: the relief against the proven bounds; the reach edge's step; the land split
+            let (mut rneg, mut rpos, mut over) = (0.0f64, 0.0f64, 0usize);
+            let (mut edge, mut edge_step, mut worst_step) = (0usize, 0usize, 0.0f64);
+            let (mut crease_cross, mut share_sum, mut share_n, mut share_flat, mut share_flat_n) = (0usize, 0.0f64, 0usize, 0.0f64, 0usize);
             let mut rim_bind_reach = 0;
             let mut wet_pts: Vec<Vec3> = Vec::new();
             for (k, p) in probes.iter().enumerate() {
@@ -1138,6 +1144,43 @@ fn shore(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<
                         faded += 1;
                     }
                 }
+                if p.a_neg.is_finite() && p.relief != 0.0 {
+                    if p.relief < 0.0 && p.a_neg > 0.0 {
+                        rneg = rneg.max(-p.relief / p.a_neg);
+                    }
+                    if p.relief > 0.0 && p.a_pos > 0.0 {
+                        rpos = rpos.max(p.relief / p.a_pos);
+                    }
+                    if p.relief < -p.a_neg * (1.0 + 1e-9) || p.relief > p.a_pos * (1.0 + 1e-9) {
+                        over += 1;
+                    }
+                }
+                if p.lake_d.is_finite() && (1.9..2.0).contains(&p.lake_d) && p.h_pre >= p.lake_level {
+                    edge += 1;
+                    let xl = p.h_pre - p.lake_level;
+                    let t = (xl / p.band_m).clamp(0.0, 1.0);
+                    let phi = t * t * (3.0 - 2.0 * t);
+                    let ts = ((p.h_pre - sea) / p.band_m).clamp(0.0, 1.0);
+                    let s_sea = ts * ts * (3.0 - 2.0 * ts);
+                    let step = (1.0 - phi) * s_sea * p.relief.abs();
+                    worst_step = worst_step.max(step);
+                    if step > 0.05 {
+                        edge_step += 1;
+                    }
+                }
+                if p.h0.is_finite() {
+                    if (p.h_pre < sea) != (p.h0 < sea) {
+                        crease_cross += 1;
+                    }
+                    if (0.0..20.0).contains(&x) {
+                        share_sum += p.split;
+                        share_n += 1;
+                        if (0.05..2.0).contains(&x) {
+                            share_flat += p.split;
+                            share_flat_n += 1;
+                        }
+                    }
+                }
                 if p.relief < 0.0 && x > 0.0 {
                     if p.a_nom > 0.0 {
                         rn = rn.max(-p.relief / p.a_nom);
@@ -1148,9 +1191,11 @@ fn shore(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<
                 }
             }
             report.push_str(&format!(
-                "| {vname} | {} | {zone} | {rim} | {rim_bind} ({rim_bind_steep}; {rim_bind_reach} reach<1) | {worst_rim:.2} | {bowl} | {lifts} | {coast} | {flat} | {cbind} ({cbind_flat}) | {worst_c:.2} | {cross} | {:.1} | {rn:.2} | {rb:.2} |\n",
+                "| {vname} | {} | {zone} | {rim} | {rim_bind} ({rim_bind_steep}; {rim_bind_reach} reach<1) | {worst_rim:.2} | {bowl} | {lifts} | {coast} | {flat} | {cbind} ({cbind_flat}) | {worst_c:.2} | {cross} | {:.1} | {rn:.2} | {rb:.2} | {rneg:.3} / {rpos:.3} ({over}) | {edge} / {edge_step} / {worst_step:.2} | {crease_cross} | {:.3} / {:.3} |\n",
                 b.0,
-                100.0 * faded as f64 / land.max(1) as f64
+                100.0 * faded as f64 / land.max(1) as f64,
+                share_sum / share_n.max(1) as f64,
+                share_flat / share_flat_n.max(1) as f64
             ));
             eprintln!("shore {vname} {}: rim {rim} binds {rim_bind}, lifts {lifts}, coast {coast} binds {cbind}", b.0);
             // the wet test: halo weights at the coast and lake points
@@ -1362,6 +1407,224 @@ fn line(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(
             libm::atan(tp).to_degrees(),
             libm::atan(ts).to_degrees()
         );
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// S-Erosion-10 E1 step 0b (1): the residual four-fold alignment of the slope driver: which part carries it.
+
+/// Four-fold alignment accumulator: `sum |g|^2 cos 4 theta`, `sum |g|^2 sin 4 theta`, `sum |g|^2`.
+#[derive(Default, Clone, Copy)]
+struct Al {
+    c: f64,
+    s: f64,
+    e: f64,
+}
+
+impl Al {
+    fn add(&mut self, gx: f64, gy: f64) {
+        let e = gx * gx + gy * gy;
+        if !e.is_finite() || e == 0.0 {
+            return;
+        }
+        let th = libm::atan2(gy, gx);
+        self.c += e * libm::cos(4.0 * th);
+        self.s += e * libm::sin(4.0 * th);
+        self.e += e;
+    }
+    fn txt(&self) -> String {
+        if self.e > 0.0 {
+            format!("{:+.3} ({:+.3})", self.c / self.e, self.s / self.e)
+        } else {
+            "-".into()
+        }
+    }
+}
+
+type AlignRow = (f64, [(f64, f64, f64, f64); 4], [[f64; 4]; 4], [f64; 4], (f64, f64), (f64, f64), u32, f64, f64, (i64, i64));
+
+fn align(cfg: &Cfg, world: &WorldTerrain, text: &str, _names: &[&str]) -> Result<(), String> {
+    let per = 40_000usize;
+    let lr = variant("r2noise+pin=0+slope_read=1", text, world, cfg.seed, true)?;
+    let field = world.spike166_field(lr)?;
+    let main = world.spike166_field(None)?;
+    let (cells, sea) = field.layer_cells_and_sea().ok_or("no layer")?;
+    let nl = cells as f64;
+    let mut report = format!(
+        "{per} random land points a region (bake base over sea + 10 m). Four-fold alignment `sum |g|^2 cos 4 theta / sum |g|^2` (in brackets the sin 4 theta term) of each field's gradient; theta against the face's x axis (face frame) or east (geographic frame). Slope-of rows: the gradient (5-point stencil 1.5 m along the face axes) of the slope magnitude (the slope driver's form); grad rows: the vector itself. Node rows: central differences of stored values one cell apart (no read kernel; isotropic data gives 0 +- 0.02 there, synthetic check).\n\n| region | face | x axis from east deg | field | face frame | geographic frame |\n|---|---|---|---|---|---|\n"
+    );
+    for b in &boxes(&cfg.regions)? {
+        let pts = box_points(b, per, 0x7374);
+        let e = 1.5 / (R * core::f64::consts::FRAC_PI_4);
+        let rows: Vec<Option<AlignRow>> = par_map(pts.len(), cfg.threads, |k| {
+            let d = pts[k];
+            if !(field.base_elevation(d) > sea + 10.0) {
+                return None;
+            }
+            let (f, s, t) = direction_to_face(&TangentWarp, d);
+            let dir = |ds: f64, dt: f64| face_to_direction(&TangentWarp, f, s + ds, t + dt);
+            let xa = (dir(e, 0.0) - dir(-e, 0.0)).normalized();
+            let ya = d.cross(xa).normalized();
+            let (east, north) = east_north(d);
+            let ang = libm::atan2(xa.dot(north), xa.dot(east)).to_degrees();
+            let (g, p, q, bres) = field.slope_parts(d)?;
+            let vf = |v: Vec3| (v.dot(xa), v.dot(ya), v.dot(east), v.dot(north));
+            let sp = |ds: f64, dt: f64| -> Option<[f64; 4]> {
+                let (g, p, q, _) = field.slope_parts(dir(ds, dt))?;
+                Some([(g + q).length(), g.length(), q.length(), (g + p).length()])
+            };
+            let c5 = [sp(e, 0.0)?, sp(-e, 0.0)?, sp(0.0, e)?, sp(0.0, -e)?];
+            let h = |ds: f64, dt: f64| planet_generators::height::HeightField::height(&main, dir(ds, dt));
+            let ms = |ds: f64, dt: f64| {
+                let gx = (h(ds + e, dt) - h(ds - e, dt)) / 3.0;
+                let gy = (h(ds, dt + e) - h(ds, dt - e)) / 3.0;
+                libm::sqrt(gx * gx + gy * gy)
+            };
+            let mslope = [ms(e, 0.0), ms(-e, 0.0), ms(0.0, e), ms(0.0, -e)];
+            let (_, cx, cy) = cell_xy(d, cells);
+            let (ci, cj) = (libm::floor(cx), libm::floor(cy));
+            let node = |di: f64, dj: f64| {
+                field.layer_change_plain(face_to_direction(&TangentWarp, f, 2.0 * (ci + di + 0.5) / nl - 1.0, 2.0 * (cj + dj + 0.5) / nl - 1.0))
+            };
+            let ln = (node(1.0, 0.0) - node(-1.0, 0.0), node(0.0, 1.0) - node(0.0, -1.0));
+            let bc = 2.0 / f64::from(bres);
+            let be = |ds: f64, dt: f64| field.base_elevation(dir(ds, dt));
+            let bn = (be(bc, 0.0) - be(-bc, 0.0), be(0.0, bc) - be(0.0, -bc));
+            Some((ang, [vf(g), vf(q), vf(p), vf(g + q)], c5, mslope, ln, bn, bres, node(0.0, 0.0), libm::atan((g + q).length()).to_degrees(), (ci as i64, cj as i64)))
+        });
+        let mut names: Vec<&'static str> = Vec::new();
+        let mut acc: Vec<(Al, Al)> = Vec::new();
+        let mut put = |name: &'static str, fx: f64, fy: f64, gx: f64, gy: f64| {
+            let k = match names.iter().position(|n| *n == name) {
+                Some(k) => k,
+                None => {
+                    names.push(name);
+                    acc.push((Al::default(), Al::default()));
+                    names.len() - 1
+                }
+            };
+            acc[k].0.add(fx, fy);
+            acc[k].1.add(gx, gy);
+        };
+        let (mut angs, mut nang, mut bres) = (0.0, 0usize, 0u32);
+        let (mut ph4, mut ph6, mut ph24) = (vec![0.0f64; 4], vec![0.0f64; 6], vec![0.0f64; 24]);
+        for r in rows.iter().flatten() {
+            let (ang, vs, c5, ms, ln, bn, br, l0, sdeg, cij) = r;
+            for (m, bins) in [(4usize, &mut ph4), (6usize, &mut ph6), (24usize, &mut ph24)] {
+                if ln.0.is_finite() && ln.1.is_finite() {
+                    bins[(cij.0.rem_euclid(m as i64)) as usize] += ln.0 * ln.0;
+                    bins[(cij.1.rem_euclid(m as i64)) as usize] += ln.1 * ln.1;
+                }
+            }
+            angs += ang;
+            nang += 1;
+            bres = *br;
+            let (ca, sa) = (libm::cos(ang.to_radians()), libm::sin(ang.to_radians()));
+            let geo = |fx: f64, fy: f64| (fx * ca - fy * sa, fx * sa + fy * ca);
+            let vnames = ["grad: bake base", "grad: layer change, smoothed read", "grad: layer change, plain read", "grad: bake + smoothed layer"];
+            for (name, v) in vnames.iter().zip(vs) {
+                put(name, v.0, v.1, v.2, v.3);
+            }
+            let fields: [(&'static str, usize); 4] = [
+                ("slope of: bake + smoothed layer (the driver)", 0),
+                ("slope of: bake base alone", 1),
+                ("slope of: smoothed layer alone", 2),
+                ("slope of: bake + plain layer (GEN-188)", 3),
+            ];
+            for (name, i) in fields {
+                let (fx, fy) = (c5[0][i] - c5[1][i], c5[2][i] - c5[3][i]);
+                let (gx, gy) = geo(fx, fy);
+                put(name, fx, fy, gx, gy);
+            }
+            let (fx, fy) = (ms[0] - ms[1], ms[2] - ms[3]);
+            let (gx, gy) = geo(fx, fy);
+            put("slope of: main's drawn ground", fx, fy, gx, gy);
+            let (gx, gy) = geo(ln.0, ln.1);
+            put("nodes: layer change (stored)", ln.0, ln.1, gx, gy);
+            let by_change: &'static str = if *l0 < -2.0 {
+                "nodes: layer change, cut over 2 m"
+            } else if *l0 > 2.0 {
+                "nodes: layer change, fill over 2 m"
+            } else {
+                "nodes: layer change, within 2 m"
+            };
+            put(by_change, ln.0, ln.1, gx, gy);
+            let by_slope: &'static str = if *sdeg < 3.0 {
+                "nodes: layer change, slope under 3 deg"
+            } else if *sdeg < 15.0 {
+                "nodes: layer change, slope 3-15 deg"
+            } else {
+                "nodes: layer change, slope over 15 deg"
+            };
+            put(by_slope, ln.0, ln.1, gx, gy);
+            let (gx, gy) = geo(bn.0, bn.1);
+            put("nodes: bake base (read at bake cells)", bn.0, bn.1, gx, gy);
+        }
+        let ang = angs / nang.max(1) as f64;
+        for (k, n) in names.iter().enumerate() {
+            report.push_str(&format!("| {} | {} | {ang:.1} | {n} | {} | {} |\n", b.0, b.1, acc[k].0.txt(), acc[k].1.txt()));
+        }
+        let modr = |b: &Vec<f64>| {
+            let mean = b.iter().sum::<f64>() / b.len() as f64;
+            b.iter().map(|v| format!("{:.2}", v / mean)).collect::<Vec<_>>().join(" ")
+        };
+        report.push_str(&format!("| {} | | | node gradient energy by cell index mod 4: {} | mod 6: {} | |\n", b.0, modr(&ph4), modr(&ph6)));
+        report.push_str(&format!("| {} | | | mod 24: {} | | |\n", b.0, modr(&ph24)));
+        report.push_str(&format!("| {} | | | (land points {nang}, bake res {bres}, layer cells {cells}) | | |\n", b.0));
+        eprintln!("align {} done", b.0);
+    }
+    std::fs::write(cfg.out.join("align.md"), &report).map_err(|e| e.to_string())?;
+    println!("{report}");
+    Ok(())
+}
+
+/// E1 step 0b (1): crops of the stored surface at two regions: hillshade of `B + L`, the slope driver (bake + smoothed layer, 0-45 deg) and the layer
+/// change's own slope (0-30 deg), with the regional grid's cell edges (every 8 layer cells, red) and the bake's (every 6, blue) marked.
+fn lattice(cfg: &Cfg, world: &WorldTerrain, text: &str, _names: &[&str]) -> Result<(), String> {
+    let n = 400usize;
+    let step = 7.5;
+    let lr = variant("r2noise+pin=0+slope_read=1+shore=1+relief_scale=0", text, world, cfg.seed, true)?;
+    let field = world.spike166_field(lr)?;
+    let (cells, _) = field.layer_cells_and_sea().ok_or("no layer")?;
+    for b in &boxes(&cfg.regions)? {
+        if b.0 != "piedmont" && b.0 != "hills" {
+            continue;
+        }
+        let d = face_to_direction(&TangentWarp, Face(b.1), 0.5 * (b.2 + b.3), 0.5 * (b.4 + b.5));
+        let (pts, _, _, _, _) = face_grid(d, n, step);
+        let vals = par_map(pts.len(), cfg.threads, |k| {
+            let p = field.relief_probe(pts[k]);
+            let (g, _, q, _) = field.slope_parts(pts[k]).unwrap_or((Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0), 0));
+            (p.h0, libm::atan((g + q).length()).to_degrees(), libm::atan(q.length()).to_degrees())
+        });
+        let h: Vec<f64> = vals.iter().map(|v| v.0).collect();
+        let s: Vec<f64> = vals.iter().map(|v| v.1).collect();
+        let l: Vec<f64> = vals.iter().map(|v| v.2).collect();
+        let mut imgs = vec![hillshade(&h, n, step), grey(&s, n, 0.0, 45.0), grey(&l, n, 0.0, 30.0)];
+        let xy: Vec<(f64, f64)> = pts.iter().map(|d| {
+            let (_, x, y) = cell_xy(*d, cells);
+            (x, y)
+        }).collect();
+        for img in imgs.iter_mut().skip(1) {
+            for y in 0..n {
+                for x in 0..n {
+                    let (cx, cy) = xy[y * n + x];
+                    let crosses = |a: f64, b: f64, m: f64| libm::floor(a / m) != libm::floor(b / m);
+                    for (m, col, every) in [(8.0, [255u8, 40, 40], 3usize), (6.0, [60u8, 120, 255], 7usize)] {
+                        let on_x = x + 1 < n && crosses(cx, xy[y * n + x + 1].0, m);
+                        let on_y = y + 1 < n && crosses(cy, xy[(y + 1) * n + x].1, m);
+                        if (on_x && y % every == 0) || (on_y && x % every == 0) {
+                            let k = ((n - 1 - y) * n + x) * 3;
+                            img[k..k + 3].copy_from_slice(&col);
+                        }
+                    }
+                }
+            }
+        }
+        let row = row_of(&imgs, n);
+        write_png(&cfg.out.join(format!("lattice-{}.png", b.0)), n * imgs.len(), n, &row)?;
+        eprintln!("lattice {} done", b.0);
     }
     Ok(())
 }

@@ -91,6 +91,12 @@ pub struct ReliefProbe {
     pub h_nonet: f64,
     pub bind_sea: bool,
     pub bind_lake: bool,
+    /// E1 step 0b: the proven bounds, the distance to the nearest bowl cell (cells), the stored surface `B + L` and the land split's relief share.
+    pub a_neg: f64,
+    pub a_pos: f64,
+    pub lake_d: f64,
+    pub h0: f64,
+    pub split: f64,
 }
 
 /// E1 step 0: the shore fade's result at a point.
@@ -111,6 +117,11 @@ pub struct ShoreEval {
     pub h: f64,
     pub bind_sea: bool,
     pub bind_lake: bool,
+    pub a_neg: f64,
+    pub a_pos: f64,
+    pub lake_d: f64,
+    pub h0: f64,
+    pub split: f64,
 }
 
 /// What names a block of halo weights: the halo, the field's content, the face and the block's indices.
@@ -774,18 +785,24 @@ impl ErosionField<'_> {
     /// E1 step 0: the nearest bowl cell's lake within 2 cells of `dir` (F13: the lake whose bowl is nearest, not the highest level): its level, the
     /// reach weight (1 within 1 cell of the bowl cell's square, a smoothstep to 0 at 2 cells) and whether the point's own cell is that bowl cell.
     pub fn nearest_bowl(&self, dir: Vec3) -> Option<(f64, f64, bool)> {
+        self.nearest_bowl_rule(dir, 0.0).map(|(l, w, b, _)| (l, w, b))
+    }
+
+    /// E1 step 0b: [`Self::nearest_bowl`] under the reach rule `rule` (`lake_reach`), with the distance in cells.
+    pub fn nearest_bowl_rule(&self, dir: Vec3, rule: f64) -> Option<(f64, f64, bool, f64)> {
+        let reach: i64 = if rule >= 2.0 { 3 } else { 2 };
         let halo = self.halo.as_ref()?;
         let lakes = halo.lakes()?;
         let n = lakes.cells() as f64;
         let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
         let (x, y) = ((s + 1.0) * 0.5 * n, (t + 1.0) * 0.5 * n);
         let (i0, j0) = (libm::floor(x) as i64, libm::floor(y) as i64);
-        if lakes.lake_free_box(face, i0 - 3, j0 - 3, i0 + 3, j0 + 3) {
+        if lakes.lake_free_box(face, i0 - reach - 1, j0 - reach - 1, i0 + reach + 1, j0 + reach + 1) {
             return None;
         }
         let mut best: Option<(f64, f64, i64, i64)> = None;
-        for dj in -2..=2i64 {
-            for di in -2..=2i64 {
+        for dj in -reach..=reach {
+            for di in -reach..=reach {
                 let (ci, cj) = (i0 + di, j0 + dj);
                 if let Ok(Some(c)) = lakes.bowl_at(face, ci, cj) {
                     // the distance from the point to the cell's square, in cells
@@ -804,10 +821,18 @@ impl ErosionField<'_> {
             }
         }
         let (d, level, _, _) = best?;
-        if d >= 2.0 {
+        let end = if rule >= 2.0 { 3.0 } else { 2.0 };
+        if d >= end {
             return None;
         }
-        Some((level, 1.0 - smoothstep(1.0, 2.0, d), d == 0.0))
+        let wr = if rule >= 2.0 {
+            1.0 - smoothstep(2.0, 3.0, d)
+        } else if rule >= 1.0 {
+            1.0
+        } else {
+            1.0 - smoothstep(1.0, 2.0, d)
+        };
+        Some((level, wr, d == 0.0, d))
     }
 
     /// E1 step 0: the shore fade of ADR 0144 point 6: the relief scaled by `smoothstep(0, band, h_pre - level)` at the sea level and at the nearest
@@ -824,10 +849,11 @@ impl ErosionField<'_> {
         let sea = *sea;
         let e = self.base_via_c(src, dir, cached);
         let gvec = self.gradient_vec_via_c(src, dir, cached);
-        let f = smoothstep(sea, sea + RELIEF_COAST_M, e);
+        let h0 = self.compose_with(dir, e, 0.0, plain_only);
+        let f = if lr.file.split_pre > 0.0 { smoothstep(sea, sea + lr.file.split_m, h0) } else { smoothstep(sea, sea + RELIEF_COAST_M, e) };
         let crease = if f < 1.0 { (1.0 - f) * self.crease_detail(dir, e, gvec.length() / self.radius_m) } else { 0.0 };
         let band_cell = crate::local_relief::band_min_cell();
-        let (rel, a_nom, a_bnd) = if f > 0.0 && (band_cell <= 0.0 || lr.max_cell() >= band_cell) && crate::local_relief::prof() & 8 == 0 {
+        let (rel, a_nom, a_bnd, a_neg, a_pos) = if f > 0.0 && (band_cell <= 0.0 || lr.max_cell() >= band_cell) && crate::local_relief::prof() & 8 == 0 {
             let pt = if lr.file.centre_drivers > 0.0 {
                 self.relief_point_centres(lr, dir, sea, gvec)
             } else {
@@ -835,13 +861,21 @@ impl ErosionField<'_> {
             };
             let fall = |cell: f64, i: i64, j: i64| self.hex_fall(lr, pt.face, i, j, cell);
             let (an, ab) = lr.amplitude_at(&pt);
-            (f * lr.relief(&pt, &fall), f * an, f * ab)
+            let (pn, pp) = lr.amplitude_proven(&pt);
+            (f * lr.relief(&pt, &fall), f * an, f * ab, f * pn, f * pp)
         } else {
-            (0.0, 0.0, 0.0)
+            (0.0, 0.0, 0.0, 0.0, 0.0)
         };
         let h_pre = self.compose_with(dir, e, crease, plain_only);
         let band_m = if lr.file.shore_band_mult > 0.0 {
-            (lr.file.shore_band_mult * if lr.file.shore_amp > 0.0 { a_bnd } else { a_nom }).max(lr.file.shore_band_m)
+            (lr.file.shore_band_mult * if lr.file.shore_amp >= 2.0 {
+                a_neg
+            } else if lr.file.shore_amp > 0.0 {
+                a_bnd
+            } else {
+                a_nom
+            })
+            .max(lr.file.shore_band_m)
         } else {
             lr.file.shore_band_m
         };
@@ -855,8 +889,8 @@ impl ErosionField<'_> {
             }
         };
         let s_sea = fade_at(h_pre - sea);
-        let lake = self.nearest_bowl(dir);
-        let (lake_level, lake_wr, in_bowl) = lake.unwrap_or((f64::NAN, 0.0, false));
+        let lake = self.nearest_bowl_rule(dir, lr.file.lake_reach);
+        let (lake_level, lake_wr, in_bowl, lake_d) = lake.unwrap_or((f64::NAN, 0.0, false, f64::NAN));
         let s_lake = if lake.is_some() { 1.0 - lake_wr * (1.0 - fade_at(h_pre - lake_level)) } else { 1.0 };
         let fade = s_sea * s_lake;
         let h_nonet = if rel == 0.0 { h_pre } else { h_pre + fade * rel };
@@ -888,6 +922,11 @@ impl ErosionField<'_> {
             h,
             bind_sea,
             bind_lake,
+            a_neg,
+            a_pos,
+            lake_d,
+            h0,
+            split: f,
         }
     }
 
@@ -919,6 +958,11 @@ impl ErosionField<'_> {
                 h_nonet: s.h_nonet,
                 bind_sea: s.bind_sea,
                 bind_lake: s.bind_lake,
+                a_neg: s.a_neg,
+                a_pos: s.a_pos,
+                lake_d: s.lake_d,
+                h0: s.h0,
+                split: s.split,
             };
         }
         let (e, detail) = self.pinned_detail_via_c(&self.src, dir, true);
@@ -948,6 +992,11 @@ impl ErosionField<'_> {
             h_nonet: h0,
             bind_sea: false,
             bind_lake: hd != h0,
+            a_neg: f64::NAN,
+            a_pos: f64::NAN,
+            lake_d: f64::NAN,
+            h0: f64::NAN,
+            split: f64::NAN,
         }
     }
 
@@ -1684,6 +1733,11 @@ impl ErosionField<'_> {
         let p = layer.change_gradient_lap(dir).ok()?.0 * (1.0 / self.radius_m);
         let q = layer.change_gradient_lap_smoothed(dir).ok()?.0 * (1.0 / self.radius_m);
         Some((g, p, q, self.src.res()))
+    }
+
+    /// E1 step 0b: the layer change's plain read at `dir` (its stored value at a cell centre), NaN without the layer.
+    pub fn layer_change_plain(&self, dir: Vec3) -> f64 {
+        self.layer.as_ref().and_then(|(l, _)| l.change_at(dir).ok()).unwrap_or(f64::NAN)
     }
 
     /// SPIKE-166: the fall line the stamps read at a hex vertex (the GPU twin's per-vertex input).

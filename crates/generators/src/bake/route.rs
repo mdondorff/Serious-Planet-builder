@@ -220,6 +220,12 @@ fn receivers(grid: &Grid, filled: &[f64], outlet: &[bool], seed: u64) -> Vec<u32
     receiver
 }
 
+/// E1 step 0b (spike only): the receiver jitter's amplitude, `PLANET_SPIKE_JITTER` (default 0.5, today's).
+fn spike_jitter_amp() -> f64 {
+    static A: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *A.get_or_init(|| std::env::var("PLANET_SPIKE_JITTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5))
+}
+
 /// The receiver of the non-outlet cell `p`: the neighbour of the steepest jittered slope on the filled surface (it reads `p` and its 8 neighbours only).
 pub(super) fn receiver_of(grid: &Grid, filled: &[f64], p: usize, seed: u64) -> u32 {
     let mut best = (0.0f64, NONE);
@@ -227,7 +233,7 @@ pub(super) fn receiver_of(grid: &Grid, filled: &[f64], p: usize, seed: u64) -> u
         let Some(q) = grid.neighbour(p, d) else { continue };
         let mut s = (filled[p] - filled[q]) / grid.distance_at(p, d);
         if s > 0.0 {
-            s *= 1.0 + 0.5 * jitter(seed, grid.global_id(p), d);
+            s *= 1.0 + spike_jitter_amp() * jitter(seed, grid.global_id(p), d);
         }
         if s > best.0 {
             best = (s, q as u32);

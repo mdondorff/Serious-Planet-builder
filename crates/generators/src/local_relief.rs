@@ -164,6 +164,13 @@ pub struct RecipeFile {
     pub relief_scale: f64,
     /// E1 step 0: GEN-205's sea wet test reads the ground without the relief (1) or the drawn plain surface (0).
     pub wet_pre: f64,
+    /// E1 step 0b: the lake reach rule: 0 the step-0 reach (weight 1 within 1 cell, smoothstep to 0 at 2), 1 weight 1 over the whole 2-cell reach and
+    /// none beyond (a step at 2 cells where the ground there lies within the band), 2 weight 1 within 2 cells and a smoothstep to 0 at 3.
+    pub lake_reach: f64,
+    /// E1 step 0b: the crease/relief split on land: 0 by the bake base `e` (step 0), 1 by the stored surface `B + L` without crease and relief (ADR 0144
+    /// point 1's `h_pre` before the crease); the split's width in metres `split_m`.
+    pub split_pre: f64,
+    pub split_m: f64,
 }
 
 fn parse_num(v: &str, at: &str) -> Result<f64, String> {
@@ -211,6 +218,9 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
         slope_read: 0.0,
         relief_scale: 1.0,
         wet_pre: 0.0,
+        lake_reach: 0.0,
+        split_pre: 0.0,
+        split_m: 10.0,
     };
     let mut fallback_name: Option<String> = None;
     enum Sec {
@@ -272,6 +282,9 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
                 "slope_read" => f.slope_read = parse_num(v, &at)?,
                 "relief_scale" => f.relief_scale = parse_num(v, &at)?,
                 "wet_pre" => f.wet_pre = parse_num(v, &at)?,
+                "lake_reach" => f.lake_reach = parse_num(v, &at)?,
+                "split_pre" => f.split_pre = parse_num(v, &at)?,
+                "split_m" => f.split_m = parse_num(v, &at)?,
                 "fallback" => fallback_name = Some(v.to_string()),
                 _ => return Err(format!("{at}: unknown run key `{k}`")),
             },
@@ -416,6 +429,48 @@ fn mat_mul(m: &[f64; 9], v: [f64; 3]) -> [f64; 3] {
 
 fn mat_t_mul(m: &[f64; 9], v: [f64; 3]) -> [f64; 3] {
     [m[0] * v[0] + m[3] * v[1] + m[6] * v[2], m[1] * v[0] + m[4] * v[1] + m[7] * v[2], m[2] * v[0] + m[5] * v[1] + m[8] * v[2]]
+}
+
+/// E1 step 0b: the proven bound of [`perlin_cf`]: `max over f, over every corner's gradient choice, of sum_k w_k(f) max_g g . p_k` = 1.036354 (at
+/// f = (0.3553, 0.4815, 0.5) and its mirror images; the gradient table is symmetric, so the lower bound is its negative), times [`PERLIN_SCALE`],
+/// rounded up.
+pub const PERLIN_BOUND: f64 = 1.036_36 * PERLIN_SCALE;
+
+/// E1 step 0b: the lower bound of [`gully_profile`] (at wave -1): `2 sqrt(0.03 / 1.03) - 1`; its upper bound is 1.
+pub fn gully_profile_min() -> f64 {
+    2.0 * libm::sqrt(0.03 / 1.03) - 1.0
+}
+
+/// E1 step 0b: a basis' value bounds `(lo, hi)` from the noise bound `PERLIN_BOUND`.
+pub fn basis_bounds(b: Basis) -> (f64, f64) {
+    let n = PERLIN_BOUND;
+    let top = 2.0 * libm::sqrt(n * n + 0.01) - 0.9;
+    match b {
+        Basis::Perlin => (-n, n),
+        Basis::Billow => (-0.7, top),
+        Basis::Ridged => (-top, 0.7),
+    }
+}
+
+/// E1 step 0b: the proven bounds `(neg, pos)` (both >= 0; the term lies in `[-neg, pos]`) of a recipe's noise relief at response 1, over every octave
+/// of its plan (a band limit leaves terms out; each term's range holds 0, so the bound stands): the octaves' basis bounds times `2 a inv_norm`
+/// (the derivative damping lies in (0, 1]; the warp moves the point only), plus the gullies' `[min profile, 1] gully_m`.
+pub fn noise_bounds(r: &Recipe, plan: &NoisePlan) -> (f64, f64) {
+    let (lo, hi) = basis_bounds(r.basis);
+    let sa: f64 = plan.octaves.iter().map(|t| t.a).sum();
+    let k = 2.0 * sa * plan.inv_norm * r.amplitude_m;
+    let g = if plan.gully.is_empty() { 0.0 } else { r.gully_m };
+    ((-lo).max(0.0) * k + (-gully_profile_min()) * g, hi.max(0.0) * k + g)
+}
+
+/// E1 step 0b: the proven bounds `(neg, pos)` of a recipe's stamp relief at response 1: the blend `sum wt e / sqrt(sum wt^2)` of three taps with
+/// `sum wt = 1` lies within `[sqrt 3 min e, sqrt 3 max e]` (the factor `1 / sqrt(sum wt^2)` is at most `sqrt 3`, at equal weights; a bilinear read lies
+/// within its texels), `e` over every exemplar of the family.
+pub fn stamp_bounds(r: &Recipe, family: &[Exemplar]) -> (f64, f64) {
+    let lo = family.iter().flat_map(|e| e.h.iter()).fold(f64::INFINITY, |a, v| a.min(f64::from(*v)));
+    let hi = family.iter().flat_map(|e| e.h.iter()).fold(f64::NEG_INFINITY, |a, v| a.max(f64::from(*v)));
+    let s3 = libm::sqrt(3.0);
+    ((-lo).max(0.0) * s3 * r.amplitude_m, hi.max(0.0) * s3 * r.amplitude_m)
 }
 
 /// Scale of the gradient noise so its RMS is about 0.5 (measured over random points: `perlin_rms` test).
@@ -1090,6 +1145,8 @@ pub struct LocalRelief {
     pub plans: Vec<NoisePlan>,
     /// Round 2: the seed's lithology (rock hardness), when a recipe reads it.
     pub lithology: Option<Arc<crate::lithology::Lithology>>,
+    /// E1 step 0b: each recipe's proven term bounds `(neg, pos)` at response 1 (noise or stamps, by the method).
+    pub term_bounds: Vec<(f64, f64)>,
 }
 
 impl LocalRelief {
@@ -1112,13 +1169,22 @@ impl LocalRelief {
         let key = planet_core::hash::hash_u64s(0x6c72_6c66, &words);
         let exemplars = if method == Method::Stamps { Some(exemplars(seed)) } else { None };
         let sub = sub12.then_some((file.sub12_min_wavelength_m, file.sub12_gain));
-        let plans = file.recipes.iter().enumerate().map(|(i, r)| noise_plan(seed, i, r, sub)).collect();
+        let plans: Vec<NoisePlan> = file.recipes.iter().enumerate().map(|(i, r)| noise_plan(seed, i, r, sub)).collect();
         let lithology = if file.recipes.iter().any(|r| r.when.iter().any(|(d, _)| DRIVERS[*d] == "hardness")) {
             Some(lithology_of(seed))
         } else {
             None
         };
-        Ok(LocalRelief { method, sub12, file, material_recipe, table, seed, radius_m, guard, key, exemplars, plans, lithology })
+        let term_bounds = file
+            .recipes
+            .iter()
+            .enumerate()
+            .map(|(i, r)| match (&exemplars, method) {
+                (Some(ex), Method::Stamps) => stamp_bounds(r, &ex[(r.stamp_kind as usize).min(ex.len() - 1)]),
+                _ => noise_bounds(r, &plans[i]),
+            })
+            .collect();
+        Ok(LocalRelief { method, sub12, file, material_recipe, table, seed, radius_m, guard, key, exemplars, plans, lithology, term_bounds })
     }
 
     /// The recipe weights at slope cosine `c` from a node's (interpolated) factors: GEN-221's normalisation and overlays as `material_weights` makes them.
@@ -1274,6 +1340,31 @@ impl LocalRelief {
             bnd += share * resp * (r.amplitude_m * hard + r.gully_m);
         }
         (nom * self.file.relief_scale, bnd * self.file.relief_scale)
+    }
+
+    /// E1 step 0b: the proven bounds `(neg, pos)` of the relief at a point: each recipe's share (as [`Self::relief`] weighs it) times its driver
+    /// response times its term bounds ([`noise_bounds`], [`stamp_bounds`]), times `relief_scale`.
+    pub fn amplitude_proven(&self, pt: &PointIn) -> (f64, f64) {
+        let sd = slope_deg(pt.grad);
+        let wland: f64 = pt.recipe_weights.iter().sum::<f64>().min(1.0);
+        let pw = self.file.blend_power;
+        let wpow_sum: f64 = if pw > 1.0 { pt.recipe_weights.iter().map(|w| libm::pow(w.max(0.0), pw)).sum() } else { 0.0 };
+        let (mut neg, mut pos) = (0.0, 0.0);
+        for (i, r) in self.file.recipes.iter().enumerate() {
+            let w = pt.recipe_weights[i];
+            if w <= 1e-3 {
+                continue;
+            }
+            let resp = response(r, sd, pt.height_over_sea_m);
+            if resp <= 0.0 {
+                continue;
+            }
+            let share = if pw > 1.0 && wpow_sum > 0.0 { wland * libm::pow(w, pw) / wpow_sum } else { w };
+            let (n, p) = self.term_bounds[i];
+            neg += share * resp * n;
+            pos += share * resp * p;
+        }
+        (neg * self.file.relief_scale.abs(), pos * self.file.relief_scale.abs())
     }
 
     /// The relief at a point (metres, unpinned): each recipe with a weight, at its driver response.
