@@ -746,8 +746,25 @@ impl ErosionField<'_> {
             Some(_) if matches!(&self.local_relief, Some(lr) if lr.file.pin == 0.0) => detail,
             Some((layer, _)) => {
                 let stencil = layer.centres_around(dir);
+                let kernel = self.local_relief.as_ref().map_or(0.0, |lr| lr.file.pin_kernel);
                 if stencil.at_centre {
                     0.0
+                } else if kernel > 0.0 {
+                    // SPIKE-166's local pin: only the nearest centre's value, faded out by `(1 - (d / r)^2)^3` within `r` cells of it, so the relief is
+                    // 0 at every centre and untouched beyond `r` (no cell-wide amplitude pattern; one centre read instead of four)
+                    let n = layer.cells() as f64;
+                    let (face, s, t) = planet_core::cube::direction_to_face(&TangentWarp, dir);
+                    let (x, y) = (((s + 1.0) * 0.5 * n - 0.5).clamp(0.0, n - 1.0), ((t + 1.0) * 0.5 * n - 0.5).clamp(0.0, n - 1.0));
+                    let (ri, rj) = (libm::round(x), libm::round(y));
+                    let d2 = ((x - ri) * (x - ri) + (y - rj) * (y - rj)) / (kernel * kernel);
+                    if d2 >= 1.0 {
+                        detail
+                    } else {
+                        let k = (1.0 - d2) * (1.0 - d2) * (1.0 - d2);
+                        let cell = (face.0, ri as u32, rj as u32);
+                        let centre = Self::node_dir(face.0, n, ri as i64, rj as i64);
+                        detail - k * self.centre_detail(src, centre, cell, cached)
+                    }
                 } else {
                     let mut interpolant = 0.0;
                     for ((centre, w), cell) in stencil.centres.iter().zip(&stencil.cells) {

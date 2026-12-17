@@ -1,7 +1,7 @@
-# SPIKE-166 sheet: one look-compare run a place (Git Bash; the binary is spike/local-relief dd20310fe built release; the recipe copied beside it).
+# SPIKE-166 sheet: one look-compare run a place (Git Bash; the binary is spike/local-relief 025537e1f built release; the recipe copied beside it).
 # Columns: main (no switch), noise, stamps, sub-12 m. Poses: spikes/local-relief/results/poses/ (make_poses.py). Stop between places: create $STOP.
-BIN=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/planet-dd20310fe.exe
-REC=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/recipes-dd20310fe.txt
+BIN=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/planet-025537e1f.exe
+REC=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/recipes-025537e1f.txt
 STOP=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/STOP-SHEET
 for P in alpine-f47911 alpine-f35510 hills piedmont coast; do
   [ -e $STOP ] && break

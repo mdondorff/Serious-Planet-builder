@@ -109,6 +109,8 @@ pub struct RecipeFile {
     pub centre_drivers: f64,
     /// The slope at a driver node: 0 from the neighbouring stored samples (two cells apart), 1 from quarter-cell differences of base and change.
     pub node_gradient: f64,
+    /// The pin's kernel: 0 the bilinear interpolant of the four centres (GEN-187's), else the nearest centre alone, faded out within this many cells.
+    pub pin_kernel: f64,
 }
 
 fn parse_num(v: &str, at: &str) -> Result<f64, String> {
@@ -139,6 +141,7 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
         pin: 1.0,
         centre_drivers: 0.0,
         node_gradient: 1.0,
+        pin_kernel: 0.0,
     };
     enum Sec {
         None,
@@ -183,6 +186,7 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
                 "pin" => f.pin = parse_num(v, &at)?,
                 "centre_drivers" => f.centre_drivers = parse_num(v, &at)?,
                 "node_gradient" => f.node_gradient = parse_num(v, &at)?,
+                "pin_kernel" => f.pin_kernel = parse_num(v, &at)?,
                 _ => return Err(format!("{at}: unknown run key `{k}`")),
             },
             Sec::Material => {

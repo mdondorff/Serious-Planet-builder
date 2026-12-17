@@ -503,6 +503,7 @@ fn watch(cfg: &Cfg, world: &WorldTerrain, names: &[&str]) -> Result<(), String> 
         });
         Ok(t.elapsed().as_secs_f64() * 1000.0)
     };
+    let _ = gen(None)?; // warm the caches first: the readout compares warm tiles
     let main_ms = gen(None)?;
     let stamp = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let mut last = stamp(&cfg.recipe);
@@ -572,6 +573,34 @@ fn cost(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(
     Ok(())
 }
 
+/// The store check: at 4,000 random layer cell centres a region the drawn ground minus base and change (the pinned detail) must be exactly 0 (SPIKE-113's rule).
+fn pin(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(), String> {
+    let bx = boxes(&cfg.regions)?;
+    let mut report = String::from("| variant | region | centres | detail exactly 0 |\n|---|---|---|---|\n");
+    for vname in names {
+        let lr = variant(vname, text, world, cfg.seed, true)?;
+        let field = world.spike166_field(lr)?;
+        let (cells, _) = field.layer_cells_and_sea().ok_or("no layer")?;
+        let n = cells as f64;
+        for b in &bx {
+            let (i0, i1) = (((b.2 + 1.0) * 0.5 * n) as i64, ((b.3 + 1.0) * 0.5 * n) as i64);
+            let (j0, j1) = (((b.4 + 1.0) * 0.5 * n) as i64, ((b.5 + 1.0) * 0.5 * n) as i64);
+            let dirs: Vec<Vec3> = (0..4000i64)
+                .map(|k| {
+                    let i = i0 + (unit(hash3(k, 1, 0, 0x7069)) * (i1 - i0) as f64) as i64;
+                    let j = j0 + (unit(hash3(k, 2, 0, 0x7069)) * (j1 - j0) as f64) as i64;
+                    face_to_direction(&TangentWarp, Face(b.1), 2.0 * (i as f64 + 0.5) / n - 1.0, 2.0 * (j as f64 + 0.5) / n - 1.0)
+                })
+                .collect();
+            let zero = par_map(dirs.len(), cfg.threads, |k| field.relief_probe(dirs[k]).detail == 0.0).iter().filter(|z| **z).count();
+            report.push_str(&format!("| {vname} | {} | {} | {zero} |\n", b.0, dirs.len()));
+        }
+    }
+    std::fs::write(cfg.out.join("pin.md"), &report).map_err(|e| e.to_string())?;
+    println!("{report}");
+    Ok(())
+}
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("relief_probe: {e}");
@@ -588,6 +617,9 @@ fn run() -> Result<(), String> {
     eprintln!("world open in {:.1} s", t.elapsed().as_secs_f64());
     let names: Vec<&str> = cfg.variants.split(',').collect();
     let all = cfg.task == "all";
+    if cfg.task == "pin" {
+        return pin(&cfg, &world, &text, &names);
+    }
     if cfg.task == "cost" {
         return cost(&cfg, &world, &text, &names);
     }
