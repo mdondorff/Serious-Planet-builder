@@ -36,3 +36,5 @@ Side track: 0 rows.
 - The port review missed the LOD morph rule that the ADR challenge found. Run the challenge on the option paper before the owner decides, not after.
 ## Next sprint
 `docs/milestones/S-Erosion-10.md` (draft)
+## Process review
+- CI median per job (`cargo xtask ci-stats`, 2026-12-17, last 20 main runs; 4 runs a code job, 16 docs): docs 1.0 min; determinism 0.6; linux A+B 9.5 / 12.4 / 14.9, C 13.1; windows A+B 14.6 / 18.1 / 22.6, C 11.2 / 7.9 / 10.0 / 14.6, C build 3.8. BUDGET EXCEEDED: windows A+B 2/3 (18.1) and 3/3 (22.6) over 16 min: Tracked in `docs/status.md`.

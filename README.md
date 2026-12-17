@@ -4,17 +4,19 @@ A planet-scale generator, editor and real-time renderer, written in Rust with wg
 
 ## Status
 
-M0 to M8 are done; M8 (Natural landscape) was accepted on 2026-10-30 ([report](docs/archive/M8/M8-report.md)). M8 shipped less than planned: the chunk stage (fine erosion and rivers per 5 km chunk) was removed from the code (B6, ADR 0086); realistic hills and rivers move to M9. The week from 2026-11-02 runs Option B: automated owner checks, one job system, test robustness and M9 groundwork ([week plan](docs/archive/M9/briefings/week-2026-11-02.md)); then the new shadows (ADR 0085) and M9's terrain steps. Current work, open owner decisions and the queue are in [docs/status.md](docs/status.md).
+M0 to M8 are done (M8 accepted 2026-10-30, [report](docs/archive/M8/M8-report.md)); M9's groundwork and the prototype phases P1 to P3 followed (P3 closed 2026-11-27, [report](docs/archive/P3/P3-report.md)). Since 2026-11-28 work runs as one-week sprints under two epics ([docs/epics/](docs/epics/)): S-Region-Authoring, S-Erosion-1 to S-Erosion-9 (landform erosion: outcomes O1, O3, O5, O6, O7, O9 and O10 done, O2 and O4 dropped) and S-GroundTex-1 to S-GroundTex-8 (ground textures: O1 to O4 done; O5's four-region flight signed off 2026-12-17, the alpine cost lever still open). Sprint reports: `docs/archive/<sprint>/`. Next: S-Erosion-10 (draft), the local relief of ADR 0144 (proposed) on main, before O8's planet bake. Current work, open owner decisions and the queue are in [docs/status.md](docs/status.md).
 
 What works today:
-- A whole planet from a global bake (16384 cells per cube face, about 0.6 km) with erosion, climate (temperature, precipitation) and an ocean connected through low ground.
-- A global coupled run (erosion and drainage at 2048 cells per face, about 20 s from the bake), stored beside the bake; K shows its heights and its river network.
-- Real-time rendering from orbit down to a crouched eye at 0.5 m: height-aware CDLOD with morphing and streaming, a Hillaire atmosphere, HDR with adaptive exposure, Gerstner-wave water with shorelines, horizon-map terrain shadows with a sun you can move ([ and ]), procedural ground detail (F6), a look file for the ground (F8), and scale references of known size (F7).
+- A whole planet from a field bake of the class source (relief classes, plates, climate, rock and soil drivers) with an ocean connected through low ground; `cargo xtask preview world` draws it as maps.
+- Region bakes (`cargo xtask bake-region` over a `regions.toml`): regional and local erosion (K5, K7), lakes and their bowls, and the tiles' driver channels in one bake path; the editor opens them with `--regions` or `--commit`.
+- Real-time rendering from orbit down to a crouched eye at 0.5 m: height-aware CDLOD with morphing and streaming, a Hillaire atmosphere, HDR with adaptive exposure, Gerstner-wave water with shorelines and lakes, terrain shadows with a sun you can move ([ and ]), scale references of known size (F7).
+- The ground: a surface material function that is world data (ADR 0138), shaded with a BC7/BC5 ground texture pack (`cargo xtask pack-assets`, `--ground-pack DIR`; the window binds the largest pack it finds), and a look file reloaded while the window runs (F8).
+- Flights recorded with F9 replay headlessly (`test-render --scene flight-replay`) with a line per frame.
 - An interactive editor: stamps (crater, hill, plateau), lines (ridge, channel), regions, a brush (raise, lower, smooth, flatten), handles, an inspector, layers, undo and redo, a globe overview, and a Problems tab for edits the engine cannot draw fully or that stack too heavily (Fly to, Reduce, Merge strokes, Delete).
 - `cargo xtask store` builds the production store once and points the editor at it; `--relief-scale S` (1 to 4) builds an exaggerated world into its own store.
 - A headless harness with golden images, repro bundles (also replayed from a stored bake), the no-degradation gate on the real store, and a performance harness with a readiness gate.
 
-Not there yet: realistic hills and river valleys (M9), driver maps (soil, moisture) with the plants and rocks they place, instancing, the generator editor, cities.
+Not there yet: the planet bake with the final store schema (O8), local relief under 200 m on land (ADR 0144), cliffs, plants and rocks placed by the drivers, instancing, the lighting and GI epic, the generator editor, cities.
 
 ## Prerequisites
 
@@ -56,13 +58,14 @@ cargo run --release -p planet -- test-render --scene terrain --view normals --ou
 | L | lit path (atmosphere) or debug path |
 | V | next debug view (debug path) |
 | J | shade view: normal, shadow, soil, moisture, insolation (the sun's shadow, and the tile's soil depth, moisture and insolation; lit path; the drivers need a chunk stage) |
-| [ / ] | the sun half an hour earlier / later in local solar time at the camera (the title shows the time) |
+| [ / ] | the sun half an hour earlier / later in local solar time at the camera (the overlay shows the time) |
 | `\` | back to the look's sun |
 | H | editing light: a sun fixed over your shoulder, so no slope is black (off by default) |
 | K | what the climate shows: the climate, the coupled run's heights, its drainage area (the global river network; lit path) |
+| F2 | debug overlay: the variant label, build commit and branch, frame rate and times, altitude, stream status (on at the start; F9's picture carries it) |
 | F3 | overlay: off, tiles, mesh, regions, stale tiles (lit path) |
 | F4 | coarse LOD (error bound x4) |
-| F6 | ground detail: natural, full, off |
+| F6 | ground detail: natural, full, off (the procedural detail and gloss of the ground) |
 | F7 | scale references: a chair 0.9 m, a house 8 m, a boat 10 m, a tower 291 m and a block of boxes 1 km across, dropped in front of you |
 | F8 | ground look: default, or the look file's ground table |
 | F9 | write the camera path of the last minute and a repro bundle to `target/review/` |
@@ -139,7 +142,11 @@ Everything goes through `cargo xtask`:
 | `cargo xtask heavy [--exclusive] <command>` | run a command under the machine-wide heavy-run lock (`--exclusive`: every slot, for timing and window runs) |
 | `cargo xtask quiet on\|off\|status` | the owner's flag: while it is up every heavy command waits |
 | `cargo xtask perf [stream\|lit\|preflight\|envelope\|coupled\|global-bake\|preview\|wallclock\|window\|reserve\|--ab]` | performance harness on the reference machine; it measures readiness and refuses otherwise; runs only in a window the lead authorizes |
-| `cargo xtask agent-guard` | the agent tool guardrail hook (reads a hook's JSON on stdin) |
+| `cargo xtask fetch-assets [--set NAME]...` | fetch the pinned asset sets into `SeriousPlanetData/library/assets/` with a manifest of URLs, hashes and licences (BUILD-090, ADR 0139) |
+| `cargo xtask pack-assets --sets A,B,...` | pack library sets into the ground's BC7/BC5 texture arrays with `pack.toml` (BUILD-092, ADR 0140) |
+| `cargo xtask shader-stats FILE.wgsl...` | the Vulkan driver's registers, local memory, stack and binary size per entry point (BUILD-093, ADR 0142) |
+| `cargo xtask slot <init\|status\|lease\|...>`, `ag2-mode` | the warm worktree slot pool (BUILD-091); the owner's per-clone harness mode (BUILD-062) |
+| `cargo xtask agent-guard` | the Antigravity guardrail hook (reads a hook's JSON on stdin; BUILD-062) |
 
 Measuring tools outside xtask: `cargo run --release -p planet-generators --example landmass_scale -- K THREADS MODE` runs the prototype landmass at `3072 K` cells a face edge (needs `target/landmass_base_3072.f32` from the `landmass_region` example). Modes include `plan` (the production phase plan), `h1`, `full`, `sed`, `part` and `bwave1` (B's wave 1 measured: peak heap, peak working set and commit per stage; `G36_WINDOW=1` adds the 16 GB start check and the 10.26 GB guard).
 
@@ -168,6 +175,6 @@ The renderer only executes a `FramePlan`; all decisions live in GPU-free crates.
 2. [docs/adr/](docs/adr/README.md): accepted and proposed architecture decisions.
 3. [openspec/specs/](openspec/specs/): requirements per subsystem; each test cites its requirement ID.
 4. [docs/status.md](docs/status.md): what waits for the owner, the current queue, tracked items.
-5. [docs/milestones/](docs/milestones/): per-milestone acceptance reports.
+5. [docs/milestones/](docs/milestones/): the current sprint file; finished sprints and milestones with their reports are in [docs/archive/](docs/archive/README.md).
 6. [CLAUDE.md](CLAUDE.md): the agent operating manual (workflow, git rules, when to stop).
 7. [docs/background/](docs/background/): frozen research and setup documents; read only when an ADR or spec points at a section.
