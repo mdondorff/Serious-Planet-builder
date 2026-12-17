@@ -68,7 +68,7 @@ pub struct Recipe {
 
 /// Round 2: the stage drivers a recipe's weight reads. The first [`POINT_DRIVERS`] are the point's own (pre-relief slope in degrees, pre-relief
 /// curvature as the Laplacian of the height in 1/m, positive in a hollow); the rest are read at the driver lattice's nodes.
-pub const DRIVERS: [&str; 10] = [
+pub const DRIVERS: [&str; 11] = [
     "slope_deg",
     "curvature",
     "height_m",
@@ -79,6 +79,7 @@ pub const DRIVERS: [&str; 10] = [
     "moisture",
     "erosion_depth_m",
     "fill_depth_m",
+    "node_noise",
 ];
 /// The drivers the point gives itself.
 pub const POINT_DRIVERS: usize = 2;
@@ -146,6 +147,8 @@ pub struct RecipeFile {
     pub pin_kernel_var: f64,
     /// Round 2: the contrast blend's power (1: linear).
     pub blend_power: f64,
+    /// Round 2: the driver nodes' interpolation: 1 quadratic B-spline (the default), 0 bilinear.
+    pub node_interp: f64,
 }
 
 fn parse_num(v: &str, at: &str) -> Result<f64, String> {
@@ -184,6 +187,7 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
         node_jitter: 0.0,
         pin_kernel_var: 0.0,
         blend_power: 1.0,
+        node_interp: 1.0,
     };
     let mut fallback_name: Option<String> = None;
     enum Sec {
@@ -236,6 +240,7 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
                 "node_jitter" => f.node_jitter = parse_num(v, &at)?,
                 "pin_kernel_var" => f.pin_kernel_var = parse_num(v, &at)?,
                 "blend_power" => f.blend_power = parse_num(v, &at)?,
+                "node_interp" => f.node_interp = parse_num(v, &at)?,
                 "fallback" => fallback_name = Some(v.to_string()),
                 _ => return Err(format!("{at}: unknown run key `{k}`")),
             },
@@ -1156,7 +1161,7 @@ impl LocalRelief {
     }
 
     /// Round 2: each recipe's product of its node-driver responses, from the node drivers `nd` (indexed as [`DRIVERS`]; the point drivers unused).
-    pub fn node_products(&self, nd: &[f64; 10]) -> [f64; MAX_RECIPES] {
+    pub fn node_products(&self, nd: &[f64; 11]) -> [f64; MAX_RECIPES] {
         let mut out = [0.0; MAX_RECIPES];
         for (i, r) in self.file.recipes.iter().enumerate().take(MAX_RECIPES) {
             let mut p = 1.0;

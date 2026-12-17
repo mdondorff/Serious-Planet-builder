@@ -1,0 +1,25 @@
+# SPIKE-166 round 2 grid test (not a look recipe): one recipe whose weight is a steep ramp over a node driver that varies at the node scale
+# (moisture from the channels, PLANET_PROBE_CHANNELS=1), unpinned, so the probe sees only what the driver lattice draws.
+[run]
+pin = 0
+centre_drivers = 2.0
+node_jitter = 0.6
+blend_power = 1.0
+fallback = flat
+
+[recipe wet]
+when_node_noise = 0.3, 0.7, 2, 3
+amplitude_m = 5.0
+basis = perlin
+wavelength_m = 50000
+min_wavelength_m = 40000
+lacunarity = 1.93
+gain = 0.5
+
+[recipe flat]
+amplitude_m = 0.05
+basis = perlin
+wavelength_m = 24
+min_wavelength_m = 12
+lacunarity = 1.93
+gain = 0.5

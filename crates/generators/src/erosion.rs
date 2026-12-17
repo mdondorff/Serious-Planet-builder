@@ -37,6 +37,8 @@ thread_local! {
     static DRIVER_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), NodeRecord>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
     /// SPIKE-166: the last quad of driver nodes this thread read (field id, face, node indices, the four records).
     static LAST_QUAD: std::cell::RefCell<Option<(u64, u8, i64, i64, [NodeRecord; 4])>> = const { std::cell::RefCell::new(None) };
+    /// SPIKE-166 round 2: the last 3 x 3 driver nodes this thread read (field id, face, centre node, records).
+    static LAST_NINE: std::cell::RefCell<Option<(u64, u8, i64, i64, [(f64, [f64; crate::local_relief::MAX_RECIPES]); 9])>> = const { std::cell::RefCell::new(None) };
     /// SPIKE-166 round 2: the driver nodes' height over the sea and recipe products, for one field (its id).
     static NODE2_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), (f64, [f64; crate::local_relief::MAX_RECIPES])>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
     /// SPIKE-166: the pre-relief height at the layer's cell centres, for one field (its id).
@@ -1307,7 +1309,9 @@ impl ErosionField<'_> {
                 erosion = x;
             }
         }
-        let nd = [0.0, 0.0, h - sea, t0 - crate::global::lapse_c(h), precip, hardness, soil, moisture, erosion, fill];
+        // `node_noise`: white noise a node in [0, 1) (the grid test's worst case: a driver that changes from node to node)
+        let node_noise = crate::local_relief::unit(crate::local_relief::hash3(i, j, i64::from(face), 0x6e6f_6465));
+        let nd = [0.0, 0.0, h - sea, t0 - crate::global::lapse_c(h), precip, hardness, soil, moisture, erosion, fill, node_noise];
         let r = (h - sea, lr.node_products(&nd));
         if r.0.is_finite() {
             NODE2_MEMO.with(|m| {
@@ -1346,14 +1350,40 @@ impl ErosionField<'_> {
         let (x, y) = (x.clamp(1.0, top - 1.0), y.clamp(1.0, top - 1.0));
         let (ic, jc) = (libm::round(x), libm::round(y));
         let (tx, ty) = (x - ic, y - jc);
-        let bs = |t: f64| [0.5 * (0.5 - t) * (0.5 - t), 0.75 - t * t, 0.5 * (0.5 + t) * (0.5 + t)];
+        // quadratic B-spline (C1) by default; `node_interp = 0` the bilinear read for comparison
+        let bspline = lr.file.node_interp > 0.0;
+        let bs = |t: f64| {
+            if bspline {
+                [0.5 * (0.5 - t) * (0.5 - t), 0.75 - t * t, 0.5 * (0.5 + t) * (0.5 + t)]
+            } else if t >= 0.0 {
+                [0.0, 1.0 - t, t]
+            } else {
+                [-t, 1.0 + t, 0.0]
+            }
+        };
         let (wx, wy) = (bs(tx), bs(ty));
         let mut prod = [0.0; crate::local_relief::MAX_RECIPES];
         let mut hos = 0.0;
+        // this thread's last 3 x 3 nodes (neighbouring vertices share them): the same records as reading the memo
+        let (ici, jci) = (ic as i64, jc as i64);
+        let nine = match LAST_NINE
+            .with(|c| c.borrow().filter(|(id, f, a, b, _)| *id == self.id && *f == face.0 && *a == ici && *b == jci).map(|x| x.4))
+        {
+            Some(q) => q,
+            None => {
+                let mut q = [(0.0, [0.0; crate::local_relief::MAX_RECIPES]); 9];
+                for (m, slot) in q.iter_mut().enumerate() {
+                    let (a, b) = ((m % 3) as i64, (m / 3) as i64);
+                    *slot = self.node_drivers_r2(lr, face.0, n, (ici + a - 1) * k, (jci + b - 1) * k, sea);
+                }
+                LAST_NINE.with(|c| *c.borrow_mut() = Some((self.id, face.0, ici, jci, q)));
+                q
+            }
+        };
         for (b, wyb) in wy.iter().enumerate() {
             for (a, wxa) in wx.iter().enumerate() {
                 let w = wxa * wyb;
-                let rec = self.node_drivers_r2(lr, face.0, n, (ic as i64 + a as i64 - 1) * k, (jc as i64 + b as i64 - 1) * k, sea);
+                let rec = nine[b * 3 + a];
                 hos += w * rec.0;
                 for c in 0..crate::local_relief::MAX_RECIPES {
                     prod[c] += w * rec.1[c];
