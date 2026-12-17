@@ -716,6 +716,15 @@ fn run() -> Result<(), String> {
     eprintln!("world open in {:.1} s", t.elapsed().as_secs_f64());
     let names: Vec<&str> = cfg.variants.split(',').collect();
     let all = cfg.task == "all";
+    match cfg.task.as_str() {
+        "shore" => return shore(&cfg, &world, &text, &names),
+        "strips" => return strips(&cfg, &world, &text, &names),
+        "strips-regions" => return strips_regions(&cfg, &world, &text, &names),
+        "dimples" => return dimples(&cfg, &world, &text, &names),
+        "slope-cost" => return slope_cost(&cfg, &world, &text, &names),
+        "line" => return line(&cfg, &world, &text, &names),
+        _ => {}
+    }
     if cfg.task == "drivers" {
         return drivers(&cfg, &world, &text, &names);
     }
@@ -742,6 +751,617 @@ fn run() -> Result<(), String> {
     }
     if all || cfg.task == "timing" {
         timing(&cfg, &world, &text, &names)?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// S-Erosion-10 E1 step 0: the shore fade, the slope source (strips) and the dimples.
+
+const FLIGHT: &str = "C:/DEV/SeriousPlanetData/lanes/digest/sprints/S-GroundTex-8/flight-2026-12-17";
+
+/// The camera of a flight frame: its last path sample (position m, forward, radial up, altitude).
+fn frame_camera(frame: &str) -> Result<(Vec3, Vec3, Vec3, f64), String> {
+    let path = format!("{FLIGHT}/frame-{frame}-path.txt");
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+    let last = text.lines().filter(|l| l.split_whitespace().count() >= 11).last().ok_or("no sample")?;
+    let v: Vec<f64> = last.split_whitespace().map(|x| x.parse::<f64>().unwrap_or(f64::NAN)).collect();
+    Ok((Vec3::new(v[1], v[2], v[3]), Vec3::new(v[4], v[5], v[6]), Vec3::new(v[7], v[8], v[9]), v[10]))
+}
+
+/// Marches a ray from `p` along `dir` (unit) until it meets the ground; the ground direction, or None within 5 km.
+fn ray_hit(field: &dyn planet_generators::height::HeightField, p: Vec3, dir: Vec3) -> Option<Vec3> {
+    let above = |q: Vec3| q.length() - R - field.height(q.normalized());
+    let mut t = 0.0;
+    let mut prev = above(p);
+    while t < 5000.0 {
+        let step = (prev * 0.3).clamp(0.05, 5.0);
+        let q = p + dir * (t + step);
+        let a = above(q);
+        if a <= 0.0 {
+            // bisect
+            let (mut lo, mut hi) = (t, t + step);
+            for _ in 0..40 {
+                let m = 0.5 * (lo + hi);
+                if above(p + dir * m) > 0.0 {
+                    lo = m
+                } else {
+                    hi = m
+                }
+            }
+            return Some((p + dir * hi).normalized());
+        }
+        t += step;
+        prev = a;
+    }
+    None
+}
+
+/// The pixel ray of a 1280 x 720 frame (vertical fov 60 degrees, the camera's up in the plane of forward and the radial up).
+fn pixel_ray(fwd: Vec3, up: Vec3, px: f64, py: f64) -> Vec3 {
+    let f = fwd.normalized();
+    let r = f.cross(up).normalized();
+    let u = r.cross(f);
+    let th = libm::tan(30f64.to_radians());
+    let (w, h) = (1280.0, 720.0);
+    let x = ((2.0 * px + 1.0) / w - 1.0) * th * (w / h);
+    let y = (1.0 - (2.0 * py + 1.0) / h) * th;
+    (f + r * x + u * y).normalized()
+}
+
+/// The layer cell coordinates of a direction (centres at `i + 0.5`): face, x, y.
+fn cell_xy(d: Vec3, cells: usize) -> (u8, f64, f64) {
+    let (f, s, t) = direction_to_face(&TangentWarp, d);
+    let n = cells as f64;
+    (f.0, (s + 1.0) * 0.5 * n, (t + 1.0) * 0.5 * n)
+}
+
+/// A face-aligned grid of `n` x `n` points `step` metres apart centred at `d`: x along the face's u axis, y along v.
+fn face_grid(d: Vec3, n: usize, step: f64) -> (Vec<Vec3>, u8, f64, f64, f64) {
+    let (f, s, t) = direction_to_face(&TangentWarp, d);
+    // the metres a unit of face coordinate spans here (numerically)
+    let e = 1e-6;
+    let a = face_to_direction(&TangentWarp, f, s + e, t);
+    let b = face_to_direction(&TangentWarp, f, s - e, t);
+    let ms = (a - b).length() * R / (2.0 * e);
+    let a = face_to_direction(&TangentWarp, f, s, t + e);
+    let b = face_to_direction(&TangentWarp, f, s, t - e);
+    let mt = (a - b).length() * R / (2.0 * e);
+    let pts = (0..n * n)
+        .map(|k| {
+            let (x, y) = ((k % n) as f64 - n as f64 / 2.0, (k / n) as f64 - n as f64 / 2.0);
+            face_to_direction(&TangentWarp, f, s + x * step / ms, t + y * step / mt)
+        })
+        .collect();
+    (pts, f.0, s, t, ms)
+}
+
+/// A grey image of a scalar grid in [lo, hi], row 0 at the top (+v up).
+fn grey(v: &[f64], n: usize, lo: f64, hi: f64) -> Vec<u8> {
+    let mut out = vec![0u8; n * n * 3];
+    for y in 0..n {
+        for x in 0..n {
+            let t = ((v[y * n + x] - lo) / (hi - lo)).clamp(0.0, 1.0);
+            let g = (t * 255.0) as u8;
+            let k = ((n - 1 - y) * n + x) * 3;
+            out[k] = g;
+            out[k + 1] = g;
+            out[k + 2] = g;
+        }
+    }
+    out
+}
+
+/// Marks the layer's cell-centre lines (red dots every 4th pixel) on an image of a face grid.
+fn mark_centres(img: &mut [u8], pts: &[Vec3], n: usize, cells: usize) {
+    let xy: Vec<(f64, f64)> = pts
+        .iter()
+        .map(|d| {
+            let (_, x, y) = cell_xy(*d, cells);
+            (x - 0.5, y - 0.5)
+        })
+        .collect();
+    for y in 0..n {
+        for x in 0..n {
+            let (cx, cy) = xy[y * n + x];
+            let crosses = |a: f64, b: f64| libm::floor(a) != libm::floor(b);
+            let on_x = x + 1 < n && crosses(cx, xy[y * n + x + 1].0);
+            let on_y = y + 1 < n && crosses(cy, xy[(y + 1) * n + x].1);
+            if (on_x && y % 4 == 0) || (on_y && x % 4 == 0) {
+                let k = ((n - 1 - y) * n + x) * 3;
+                img[k] = 255;
+                img[k + 1] = 40;
+                img[k + 2] = 40;
+            }
+        }
+    }
+}
+
+/// Side by side images (each n x n) into one row.
+fn row_of(imgs: &[Vec<u8>], n: usize) -> Vec<u8> {
+    let mut row = vec![0u8; n * imgs.len() * n * 3];
+    for (i, img) in imgs.iter().enumerate() {
+        for y in 0..n {
+            let dst = (y * n * imgs.len() + i * n) * 3;
+            row[dst..dst + n * 3].copy_from_slice(&img[y * n * 3..(y + 1) * n * 3]);
+        }
+    }
+    row
+}
+
+/// The strip statistics of a scalar grid on a face grid: the four-fold alignment of its gradient with the face axes (`sum |g|^2 cos 4 theta / sum |g|^2`),
+/// and the phase modulation of its across-line gradient energy: `|g_x|^2` binned by the x phase in the layer cell (16 bins) and `|g_y|^2` by the
+/// y phase, the highest bin over the mean, and the phase of that bin (0 = a cell-centre line).
+fn strip_stats(v: &[f64], pts: &[Vec3], n: usize, cells: usize) -> (f64, f64, f64, f64) {
+    let mut num = 0.0;
+    let mut den = 0.0;
+    let mut bx = [0.0f64; 16];
+    let mut by = [0.0f64; 16];
+    for y in 1..n - 1 {
+        for x in 1..n - 1 {
+            let gx = v[y * n + x + 1] - v[y * n + x - 1];
+            let gy = v[(y + 1) * n + x] - v[(y - 1) * n + x];
+            let g2 = gx * gx + gy * gy;
+            if !g2.is_finite() {
+                continue;
+            }
+            let th = libm::atan2(gy, gx);
+            num += g2 * libm::cos(4.0 * th);
+            den += g2;
+            let (_, cx, cy) = cell_xy(pts[y * n + x], cells);
+            let px = (cx - 0.5) - libm::floor(cx - 0.5);
+            let py = (cy - 0.5) - libm::floor(cy - 0.5);
+            bx[((px * 16.0) as usize).min(15)] += gx * gx;
+            by[((py * 16.0) as usize).min(15)] += gy * gy;
+        }
+    }
+    let modu = |b: &[f64; 16]| {
+        let mean = b.iter().sum::<f64>() / 16.0;
+        let (k, mx) = b.iter().enumerate().fold((0, 0.0), |a, (k, v)| if *v > a.1 { (k, *v) } else { a });
+        (if mean > 0.0 { mx / mean } else { f64::NAN }, (k as f64 + 0.5) / 16.0)
+    };
+    let (mx, kx) = modu(&bx);
+    let (my, _ky) = modu(&by);
+    (if den > 0.0 { num / den } else { f64::NAN }, mx, my, kx)
+}
+
+/// The places of the flight frames: the ground point the frame's centre pixel sees (or under the camera when the ray misses).
+fn frame_places(world: &WorldTerrain, text: &str, cfg: &Cfg, frames: &[&str]) -> Result<Vec<(String, Vec3)>, String> {
+    let lr = variant("r2noise", text, world, cfg.seed, true)?;
+    let field = world.spike166_field(lr)?;
+    let mut out = Vec::new();
+    for fr in frames {
+        let (p, f, u, alt) = frame_camera(fr)?;
+        let hit = ray_hit(&field, p, f.normalized()).unwrap_or(p.normalized());
+        let (lat, lon) = hit.lat_lon();
+        let (cells, _) = field.layer_cells_and_sea().ok_or("no layer")?;
+        let (face, x, y) = cell_xy(hit, cells);
+        let under = p.normalized();
+        let alt_m = p.length() - R - planet_generators::height::HeightField::height(&field, under);
+        eprintln!(
+            "frame {fr}: camera alt {alt:.1} m (path) / {alt_m:.1} m (field); look point lat {:.6} lon {:.6} face {face} cell x {x:.3} y {y:.3}, {:.0} m away; up.radial {:.4}",
+            lat.to_degrees(),
+            lon.to_degrees(),
+            (hit * (R) - p).length(),
+            u.normalized().dot(p.normalized())
+        );
+        out.push((format!("f{fr}"), hit));
+    }
+    Ok(out)
+}
+
+/// E1 step 0 (b): the slope source. For each place: face-aligned crops of the pre-relief slope driver, the rock weight and the drawn ground for the
+/// plain-read slope (variant A) and the smoothed-read slope (variant B), their strip statistics, and a sheet.
+fn strips(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(), String> {
+    let n = 512usize;
+    let step: f64 = std::env::var("STRIP_STEP").ok().and_then(|v| v.parse().ok()).unwrap_or(1.5);
+    let mut pl = frame_places(world, text, cfg, &["12418", "13341", "51129"])?;
+    pl.extend(places(&cfg.regions)?.into_iter().filter(|p| p.0 == "f47911" || p.0 == "piedmont"));
+    let mut report = String::from("Face-aligned 768 m squares at 1.5 m around each place (x along the face's u axis). align: sum |g|^2 cos 4theta / sum |g|^2 of the field's gradient (0 isotropic, 1 all along the face axes); mod x / mod y: the across-line gradient energy binned by the phase in the layer cell (16 bins), highest bin over the mean (1 flat); peak: the phase of the highest x bin (0 or 1 = a cell-centre line, 0.5 = a cell edge).\n\n| place | variant | field | align | mod x | mod y | peak phase |\n|---|---|---|---|---|---|---|\n");
+    let mut sheet: Vec<Vec<u8>> = Vec::new();
+    for (pname, d) in &pl {
+        let (pts, _, _, _, _) = face_grid(*d, n, step);
+        let mut imgs = Vec::new();
+        for vname in names {
+            let lr = variant(vname, text, world, cfg.seed, true)?;
+            let field = world.spike166_field(lr)?;
+            let (cells, _) = field.layer_cells_and_sea().ok_or("no layer")?;
+            let rows = par_map(pts.len(), cfg.threads, |k| {
+                let dbg = field.relief_r2_debug(pts[k]);
+                let pr = field.relief_probe(pts[k]);
+                (dbg, pr.h, pr.h_pre)
+            });
+            let slope: Vec<f64> = rows.iter().map(|r| r.0.as_ref().map_or(f64::NAN, |x| x.0)).collect();
+            let rock: Vec<f64> = rows.iter().map(|r| r.0.as_ref().map_or(f64::NAN, |x| x.2.first().copied().unwrap_or(0.0))).collect();
+            let curv: Vec<f64> = rows.iter().map(|r| r.0.as_ref().map_or(f64::NAN, |x| x.1)).collect();
+            let h: Vec<f64> = rows.iter().map(|r| r.1).collect();
+            let hpre: Vec<f64> = rows.iter().map(|r| r.2).collect();
+            let rel: Vec<f64> = h.iter().zip(&hpre).map(|(a, b)| a - b).collect();
+            for (fname, v) in [("slope", &slope), ("curvature", &curv), ("rock weight", &rock), ("relief", &rel), ("drawn", &h)] {
+                let (al, mx, my, pk) = strip_stats(v, &pts, n, cells);
+                report.push_str(&format!("| {pname} | {vname} | {fname} | {al:+.3} | {mx:.2} | {my:.2} | {pk:.2} |\n"));
+            }
+            let mut hs = stretch(hillshade_high(&h, n, step));
+            let mut sl = grey(&slope, n, 10.0, 45.0);
+            let mut rk = grey(&rock, n, 0.0, 1.0);
+            mark_centres(&mut sl, &pts, n, cells);
+            mark_centres(&mut rk, &pts, n, cells);
+            write_png(&cfg.out.join(format!("strip-{pname}-{}-hill.png", vname.replace(['+', '='], "_"))), n, n, &hs)?;
+            mark_centres(&mut hs, &pts, n, cells);
+            imgs.push(hs);
+            imgs.push(sl);
+            imgs.push(rk);
+            eprintln!("strips {pname} {vname} done");
+        }
+        let row = row_of(&imgs, n);
+        write_png(&cfg.out.join(format!("strips-{pname}.png")), n * imgs.len(), n, &row)?;
+        sheet.push(row);
+    }
+    std::fs::write(cfg.out.join("strips.md"), &report).map_err(|e| e.to_string())?;
+    println!("{report}");
+    Ok(())
+}
+
+/// E1 step 0 (b): the strip statistics over random land points of every region (each point's 5-point stencil 1.5 m apart along the face axes):
+/// the across-line gradient energy of the slope driver and the rock weight by phase.
+fn strips_regions(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(), String> {
+    let per = 40_000usize;
+    let mut report = format!("{per} random points a region (rock weight or slope driver defined); per point a 5-point face-axis stencil 1.5 m apart; mod: the across-line gradient energy binned by the phase in the layer cell (16 bins), highest bin over the mean; centre share: the energy in the 4 bins around a cell-centre line over 4/16; align: the four-fold alignment of the gradient\n\n| variant | region | field | align | mod x | mod y | centre-line share x / y |\n|---|---|---|---|---|---|---|\n");
+    for vname in names {
+        let lr = variant(vname, text, world, cfg.seed, true)?;
+        let field = world.spike166_field(lr)?;
+        let (cells, _) = field.layer_cells_and_sea().ok_or("no layer")?;
+        for b in &boxes(&cfg.regions)? {
+            let pts = box_points(b, per, 0x7374);
+            let rows = par_map(pts.len(), cfg.threads, |k| {
+                let d = pts[k];
+                let (f, s, t) = direction_to_face(&TangentWarp, d);
+                let e = 1.5 / (R * core::f64::consts::FRAC_PI_4);
+                let at = |ds: f64, dt: f64| field.relief_r2_debug(face_to_direction(&TangentWarp, f, s + ds, t + dt));
+                let c = at(0.0, 0.0)?;
+                let (xp, xm, yp, ym) = (at(e, 0.0)?, at(-e, 0.0)?, at(0.0, e)?, at(0.0, -e)?);
+                let w = |r: &(f64, f64, Vec<f64>)| r.2.first().copied().unwrap_or(0.0);
+                let (_, cx, cy) = cell_xy(d, cells);
+                Some((c.0, xp.0 - xm.0, yp.0 - ym.0, w(&xp) - w(&xm), w(&yp) - w(&ym), cx, cy))
+            });
+            for (fname, sel) in [("slope", 0usize), ("rock weight", 1usize)] {
+                let (mut bx, mut by) = ([0.0f64; 16], [0.0f64; 16]);
+                let (mut num, mut den) = (0.0, 0.0);
+                for r in rows.iter().flatten() {
+                    let (gx, gy) = if sel == 0 { (r.1, r.2) } else { (r.3, r.4) };
+                    if !(gx.is_finite() && gy.is_finite()) {
+                        continue;
+                    }
+                    let px = (r.5 - 0.5) - libm::floor(r.5 - 0.5);
+                    let py = (r.6 - 0.5) - libm::floor(r.6 - 0.5);
+                    bx[((px * 16.0) as usize).min(15)] += gx * gx;
+                    by[((py * 16.0) as usize).min(15)] += gy * gy;
+                    let th = libm::atan2(gy, gx);
+                    num += (gx * gx + gy * gy) * libm::cos(4.0 * th);
+                    den += gx * gx + gy * gy;
+                }
+                let stat = |b: &[f64; 16]| {
+                    let tot: f64 = b.iter().sum();
+                    let mx = b.iter().cloned().fold(0.0, f64::max);
+                    let centre = b[0] + b[1] + b[14] + b[15];
+                    (mx / (tot / 16.0), centre / tot * 4.0)
+                };
+                let (mx, cxs) = stat(&bx);
+                let (my, cys) = stat(&by);
+                report.push_str(&format!(
+                    "| {vname} | {} | {fname} | {:+.3} | {mx:.2} | {my:.2} | {cxs:.2} / {cys:.2} |\n",
+                    b.0,
+                    if den > 0.0 { num / den } else { f64::NAN }
+                ));
+            }
+            eprintln!("strips-regions {vname} {} done", b.0);
+        }
+    }
+    std::fs::write(cfg.out.join("strips-regions.md"), &report).map_err(|e| e.to_string())?;
+    println!("{report}");
+    Ok(())
+}
+
+/// E1 step 0 (a): the shore fade's counts per variant and region. The first variant is the reference of the wet test (its halo weights are compared
+/// with every other variant's at the coast points).
+fn shore(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(), String> {
+    let bx = boxes(&cfg.regions)?;
+    let per = 400_000usize;
+    let mut report = format!("{per} random points a region. Lake zone: a bowl cell within 2 cells (reach weight > 0, the nearest bowl's lake). rim: lake-zone points with h_pre at or above the level; bind: the net acted (h_pre >= level, the faded ground under it; for the round-1 guard: the guard acted); lift: in a bowl cell, h_pre under the level and the drawn ground above it. Coast: h_pre 0 to 20 m above the sea; flat coast: 0.05 to 2 m. cross: the drawn ground and h_pre on different sides of the sea. faded land: land points (h_pre > sea) with fade < 0.5. steep rim: rim points with the pre-relief slope over 20 deg. A/Anom: the most negative relief over the nominal amplitude.\n\n| variant | region | lake zone | rim | rim binds (steep) | worst rim cut m | bowl pts | lifts | coast | flat coast | coast binds (flat) | worst coast cut m | cross | faded land % | max -rel/A_nom | max -rel/A_bnd |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    let mut wet = String::from("\n\nWet test: the halo weight (GEN-205) at coast points (h_pre within -5..30 m of the sea, and lake-zone points) against the first variant's.\n\n| variant | region | points | weight differs | max |dw| |\n|---|---|---|---|---|\n");
+    let mut ref_w: Vec<Vec<(Vec3, f64)>> = Vec::new();
+    for (vi, vname) in names.iter().enumerate() {
+        let lr = variant(vname, text, world, cfg.seed, true)?;
+        let field = world.spike166_field(lr)?;
+        let (_, sea) = field.layer_cells_and_sea().ok_or("no layer")?;
+        for (bi, b) in bx.iter().enumerate() {
+            let pts = box_points(b, per, 0x6775);
+            let probes = par_map(pts.len(), cfg.threads, |k| field.relief_probe(pts[k]));
+            let (mut zone, mut rim, mut rim_bind, mut rim_bind_steep, mut worst_rim, mut bowl, mut lifts) = (0, 0, 0, 0, 0.0f64, 0, 0);
+            let (mut coast, mut flat, mut cbind, mut cbind_flat, mut worst_c, mut cross, mut land, mut faded) =
+                (0, 0, 0, 0, 0.0f64, 0, 0, 0);
+            let (mut rn, mut rb) = (0.0f64, 0.0f64);
+            let mut rim_bind_reach = 0;
+            let mut wet_pts: Vec<Vec3> = Vec::new();
+            for (k, p) in probes.iter().enumerate() {
+                if !p.h.is_finite() {
+                    continue;
+                }
+                if p.lake_wr > 0.0 && p.lake_level.is_finite() {
+                    zone += 1;
+                    if p.h_pre >= p.lake_level {
+                        rim += 1;
+                        if p.h_nonet < p.lake_level {
+                            rim_bind += 1;
+                            if p.lake_wr < 1.0 {
+                                rim_bind_reach += 1;
+                            }
+                            worst_rim = worst_rim.max(p.lake_level - p.h_nonet);
+                            let steep = field.relief_r2_debug(pts[k]).is_some_and(|x| x.0 > 20.0);
+                            if steep {
+                                rim_bind_steep += 1;
+                            }
+                        }
+                    }
+                    if p.in_bowl {
+                        bowl += 1;
+                        if p.h_pre < p.lake_level && p.h > p.lake_level + 1e-9 {
+                            lifts += 1;
+                        }
+                    }
+                    wet_pts.push(pts[k]);
+                }
+                let x = p.h_pre - sea;
+                if (0.0..20.0).contains(&x) {
+                    coast += 1;
+                    let fl = (0.05..2.0).contains(&x);
+                    if fl {
+                        flat += 1;
+                    }
+                    if p.h_nonet < sea {
+                        cbind += 1;
+                        worst_c = worst_c.max(sea - p.h_nonet);
+                        if fl {
+                            cbind_flat += 1;
+                        }
+                    }
+                }
+                if (-5.0..30.0).contains(&x) && wet_pts.last() != Some(&pts[k]) {
+                    wet_pts.push(pts[k]);
+                }
+                if (p.h < sea) != (p.h_pre < sea) {
+                    cross += 1;
+                }
+                if x > 0.0 && p.relief != 0.0 {
+                    land += 1;
+                    if p.fade < 0.5 {
+                        faded += 1;
+                    }
+                }
+                if p.relief < 0.0 && x > 0.0 {
+                    if p.a_nom > 0.0 {
+                        rn = rn.max(-p.relief / p.a_nom);
+                    }
+                    if p.a_bnd > 0.0 {
+                        rb = rb.max(-p.relief / p.a_bnd);
+                    }
+                }
+            }
+            report.push_str(&format!(
+                "| {vname} | {} | {zone} | {rim} | {rim_bind} ({rim_bind_steep}; {rim_bind_reach} reach<1) | {worst_rim:.2} | {bowl} | {lifts} | {coast} | {flat} | {cbind} ({cbind_flat}) | {worst_c:.2} | {cross} | {:.1} | {rn:.2} | {rb:.2} |\n",
+                b.0,
+                100.0 * faded as f64 / land.max(1) as f64
+            ));
+            eprintln!("shore {vname} {}: rim {rim} binds {rim_bind}, lifts {lifts}, coast {coast} binds {cbind}", b.0);
+            // the wet test: halo weights at the coast and lake points
+            wet_pts.truncate(20_000);
+            let ws = par_map(wet_pts.len(), cfg.threads, |k| field.halo_weight_at(wet_pts[k]));
+            if vi == 0 {
+                ref_w.push(wet_pts.iter().cloned().zip(ws).collect());
+            } else {
+                let r = &ref_w[bi];
+                // compare at the reference's points
+                let rw = par_map(r.len(), cfg.threads, |k| field.halo_weight_at(r[k].0));
+                let mut diff = 0;
+                let mut mx = 0.0f64;
+                for (a, (_, b2)) in rw.iter().zip(r) {
+                    let d = (a - b2).abs();
+                    if d > 0.0 {
+                        diff += 1;
+                        mx = mx.max(d);
+                    }
+                }
+                wet.push_str(&format!("| {vname} | {} | {} | {diff} | {mx:.3} |\n", b.0, r.len()));
+            }
+        }
+    }
+    report.push_str(&wet);
+    std::fs::write(cfg.out.join("shore.md"), &report).map_err(|e| e.to_string())?;
+    println!("{report}");
+    Ok(())
+}
+
+/// E1 step 0 (c): the dimples: crops at the frames 38661 and 48076 with the round-2 local pin and with pin = 0; the pin's difference field, its
+/// local minima's distance to the nearest layer cell centre and their spacing; and the frame's own dimple pixels projected to the ground.
+fn dimples(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(), String> {
+    let n = 512usize;
+    let step = 1.0;
+    let pl = frame_places(world, text, cfg, &["38661", "48076"])?;
+    let mut report = String::new();
+    // the frame's dimples (pixel positions read off frame-38661-clean.png by eye)
+    let px38661: [(f64, f64); 7] =
+        [(557.0, 218.0), (930.0, 245.0), (570.0, 385.0), (395.0, 445.0), (218.0, 508.0), (800.0, 545.0), (1255.0, 372.0)];
+    {
+        let lr = variant(names[0], text, world, cfg.seed, true)?;
+        let field = world.spike166_field(lr)?;
+        let (cells, _) = field.layer_cells_and_sea().ok_or("no layer")?;
+        let (p, f, u, _) = frame_camera("38661")?;
+        report.push_str("Frame 38661: dimple pixels projected to the ground (vertical fov 60 deg, 1280 x 720), their phase in the layer cell (0 = a cell centre) and the distance to the nearest centre in metres\n\n| pixel | lat | lon | phase x | phase y | to centre m |\n|---|---|---|---|---|---|\n");
+        let cell_m = R * core::f64::consts::FRAC_PI_2 / cells as f64;
+        let mut hits = Vec::new();
+        for (px, py) in px38661 {
+            if let Some(h) = ray_hit(&field, p, pixel_ray(f, u, px, py)) {
+                let (_, x, y) = cell_xy(h, cells);
+                let (fx, fy) = (x - 0.5 - libm::round(x - 0.5), y - 0.5 - libm::round(y - 0.5));
+                let (lat, lon) = h.lat_lon();
+                report.push_str(&format!(
+                    "| {px:.0},{py:.0} | {:.6} | {:.6} | {fx:+.2} | {fy:+.2} | {:.1} |\n",
+                    lat.to_degrees(),
+                    lon.to_degrees(),
+                    libm::sqrt(fx * fx + fy * fy) * cell_m
+                ));
+                hits.push(h);
+            }
+        }
+        let mut nn = Vec::new();
+        for (i, a) in hits.iter().enumerate() {
+            let m = hits.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, b)| (*a - *b).length() * R).fold(f64::INFINITY, f64::min);
+            nn.push(m);
+        }
+        report.push_str(&format!(
+            "\nNearest-neighbour spacing of the projected dimples (m): {:?}; layer cell {cell_m:.1} m\n\n",
+            nn.iter().map(|x| (x * 10.0).round() / 10.0).collect::<Vec<_>>()
+        ));
+    }
+    report.push_str("| place | variant | pin field RMS m | minima under -0.1 m | mean distance to a centre (cells) | share within 0.1 cell | median NN spacing m |\n|---|---|---|---|---|---|---|\n");
+    for (pname, d) in &pl {
+        let (pts, _, _, _, _) = face_grid(*d, n, step);
+        let mut hs: Vec<Vec<f64>> = Vec::new();
+        let mut imgs = Vec::new();
+        let mut cells = 0;
+        for vname in names {
+            let lr = variant(vname, text, world, cfg.seed, true)?;
+            let field = world.spike166_field(lr)?;
+            cells = field.layer_cells_and_sea().ok_or("no layer")?.0;
+            let h = par_map(pts.len(), cfg.threads, |k| field.relief_probe(pts[k]).h);
+            let mut img = hillshade(&h, n, step);
+            write_png(&cfg.out.join(format!("dimple-{pname}-{}.png", vname.replace(['+', '='], "_"))), n, n, &img)?;
+            mark_centres(&mut img, &pts, n, cells);
+            imgs.push(img);
+            hs.push(h);
+        }
+        // the pin's field: the first variant minus the second (pinned minus unpinned)
+        let diff: Vec<f64> = hs[0].iter().zip(&hs[1]).map(|(a, b)| a - b).collect();
+        let rms = libm::sqrt(diff.iter().map(|v| v * v).sum::<f64>() / diff.len() as f64);
+        let mut minima = Vec::new();
+        for y in 2..n - 2 {
+            for x in 2..n - 2 {
+                let v = diff[y * n + x];
+                if v > -0.1 {
+                    continue;
+                }
+                let mut is_min = true;
+                for dy in -2i64..=2 {
+                    for dx in -2i64..=2 {
+                        if (dx, dy) != (0, 0) && diff[((y as i64 + dy) as usize) * n + (x as i64 + dx) as usize] < v {
+                            is_min = false;
+                        }
+                    }
+                }
+                if is_min {
+                    minima.push(y * n + x);
+                }
+            }
+        }
+        let dist: Vec<f64> = minima
+            .iter()
+            .map(|k| {
+                let (_, x, y) = cell_xy(pts[*k], cells);
+                let (fx, fy) = (x - 0.5 - libm::round(x - 0.5), y - 0.5 - libm::round(y - 0.5));
+                libm::sqrt(fx * fx + fy * fy)
+            })
+            .collect();
+        let mut nn: Vec<f64> = minima
+            .iter()
+            .map(|a| minima.iter().filter(|b| *b != a).map(|b| (pts[*a] - pts[*b]).length() * R).fold(f64::INFINITY, f64::min))
+            .collect();
+        nn.sort_by(f64::total_cmp);
+        report.push_str(&format!(
+            "| {pname} | {} minus {} | {rms:.3} | {} | {:.3} | {:.2} | {:.1} |\n",
+            names[0],
+            names[1],
+            minima.len(),
+            dist.iter().sum::<f64>() / dist.len().max(1) as f64,
+            dist.iter().filter(|d| **d < 0.1).count() as f64 / dist.len().max(1) as f64,
+            nn.get(nn.len() / 2).copied().unwrap_or(f64::NAN)
+        ));
+        let mut dimg = grey(&diff, n, -1.0, 1.0);
+        mark_centres(&mut dimg, &pts, n, cells);
+        imgs.push(dimg);
+        write_png(&cfg.out.join(format!("dimples-{pname}.png")), n * imgs.len(), n, &row_of(&imgs, n))?;
+    }
+    std::fs::write(cfg.out.join("dimples.md"), &report).map_err(|e| e.to_string())?;
+    println!("{report}");
+    Ok(())
+}
+
+/// E1 step 0 (b): the cost of the slope source: one thread, a 180 x 180 grid at 2 m around f47911, warm, per variant (us a height).
+fn slope_cost(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(), String> {
+    cost(cfg, world, text, names)
+}
+
+/// A grey image stretched so its 1st and 99th percentiles span the range (steep crops otherwise shade nearly flat).
+fn stretch(mut img: Vec<u8>) -> Vec<u8> {
+    let mut v: Vec<u8> = img.iter().step_by(3).cloned().collect();
+    v.sort_unstable();
+    let (lo, hi) = (f64::from(v[v.len() / 100]), f64::from(v[v.len() * 99 / 100]).max(f64::from(v[v.len() / 100]) + 1.0));
+    for x in img.iter_mut() {
+        *x = (((f64::from(*x) - lo) / (hi - lo)).clamp(0.0, 1.0) * 255.0) as u8;
+    }
+    img
+}
+
+/// A hillshade with the sun 55 degrees up (azimuth 225): steep crops keep their texture instead of falling into shadow.
+fn hillshade_high(h: &[f64], n: usize, step: f64) -> Vec<u8> {
+    let (az, el) = (225f64.to_radians(), 55f64.to_radians());
+    let sun = [libm::cos(el) * libm::sin(az), libm::cos(el) * libm::cos(az), libm::sin(el)];
+    let mut out = vec![0u8; n * n * 3];
+    for y in 0..n {
+        for x in 0..n {
+            let at = |a: usize, b: usize| h[b.min(n - 1) * n + a.min(n - 1)];
+            let (xm, xp, ym, yp) = (x.saturating_sub(1), x + 1, y.saturating_sub(1), y + 1);
+            let dx = (at(xp, y) - at(xm, y)) / ((xp.min(n - 1) - xm) as f64 * step);
+            let dy = (at(x, yp) - at(x, ym)) / ((yp.min(n - 1) - ym) as f64 * step);
+            let l = libm::sqrt(dx * dx + dy * dy + 1.0);
+            let c = ((-dx * sun[0] - dy * sun[1] + sun[2]) / l).max(0.0);
+            let v = (255.0 * c).min(255.0) as u8;
+            let k = ((n - 1 - y) * n + x) * 3;
+            out[k] = v;
+            out[k + 1] = v;
+            out[k + 2] = v;
+        }
+    }
+    out
+}
+
+/// E1 step 0 (b): the slope's parts along a face-x line through the f13341 fin (0.25 m steps, 40 m), at the row 47.5 m south of the look point.
+fn line(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result<(), String> {
+    let pl = frame_places(world, text, cfg, &["13341"])?;
+    let lr = variant(names[0], text, world, cfg.seed, true)?;
+    let field = world.spike166_field(lr)?;
+    let (cells, _) = field.layer_cells_and_sea().ok_or("no layer")?;
+    let y_off: f64 = std::env::var("LINE_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(-47.5);
+    let (pts, _, _, _, _) = face_grid(pl[0].1, 2, 1.0);
+    let _ = pts;
+    let (f, s, t) = direction_to_face(&TangentWarp, pl[0].1);
+    let k = R * core::f64::consts::FRAC_PI_4;
+    println!("x_m | layer cell x | bake cell x | bake slope | layer plain |g| | layer smooth |g| | total plain deg | total smooth deg");
+    for i in 0..160 {
+        let x = -20.0 + 0.25 * i as f64;
+        let d = face_to_direction(&TangentWarp, f, s + x / k, t + y_off / k);
+        let Some((g, p, q, res)) = field.slope_parts(d) else { continue };
+        let (_, cx, _) = cell_xy(d, cells);
+        let (_, bx, _) = cell_xy(d, res as usize);
+        let tp = (g + p).length();
+        let ts = (g + q).length();
+        println!(
+            "{x:.2} | {cx:.3} | {bx:.3} | {:.4} | {:.4} | {:.4} | {:.2} | {:.2}",
+            g.length(),
+            p.length(),
+            q.length(),
+            libm::atan(tp).to_degrees(),
+            libm::atan(ts).to_degrees()
+        );
     }
     Ok(())
 }

@@ -390,6 +390,16 @@ impl ErosionLayer {
     /// SPIKE-166 round 2: [`Self::change_gradient`] and the change's Laplacian in metres per radian squared: the discrete Laplacian of the cells at
     /// the stencil's four inner cells, bilinear between them (continuous across cells).
     pub fn change_gradient_lap(&self, d: Vec3) -> Result<(Vec3, f64), String> {
+        self.change_gradient_lap_read(d, false)
+    }
+
+    /// E1 step 0: [`Self::change_gradient_lap`] of the smoothed read (GEN-205's cubic B-spline, C2): its analytic gradient and Laplacian over the
+    /// same stencil (no cube-edge blend: an interior read).
+    pub fn change_gradient_lap_smoothed(&self, d: Vec3) -> Result<(Vec3, f64), String> {
+        self.change_gradient_lap_read(d, true)
+    }
+
+    fn change_gradient_lap_read(&self, d: Vec3, smoothed: bool) -> Result<(Vec3, f64), String> {
         let g = self.src.grid();
         let (face, _, _) = direction_to_face(&TangentWarp, d);
         let w = d.dot(face.normal());
@@ -428,11 +438,39 @@ impl ErosionLayer {
                 p
             }
         };
-        let e = 1e-3;
-        let (x0, x1) = ((fx - e).max(0.0), (fx + e).min(1.0));
-        let (y0, y1) = ((fy - e).max(0.0), (fy + e).min(1.0));
-        let dfx = (monotone_read(p, x1, fy) - monotone_read(p, x0, fy)) / (x1 - x0);
-        let dfy = (monotone_read(p, fx, y1) - monotone_read(p, fx, y0)) / (y1 - y0);
+        let (dfx, dfy, lap_smooth) = if smoothed {
+            // the cubic B-spline's weights, first and second derivatives (rows are y, columns x)
+            let w = |t: f64| {
+                let (t2, t3) = (t * t, t * t * t);
+                [
+                    (1.0 - t) * (1.0 - t) * (1.0 - t) / 6.0,
+                    (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0,
+                    (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0,
+                    t3 / 6.0,
+                ]
+            };
+            let w1 = |t: f64| [-0.5 * (1.0 - t) * (1.0 - t), 1.5 * t * t - 2.0 * t, -1.5 * t * t + t + 0.5, 0.5 * t * t];
+            let w2 = |t: f64| [1.0 - t, 3.0 * t - 2.0, 1.0 - 3.0 * t, t];
+            let (wx, wy, dx, dy, ddx, ddy) = (w(fx), w(fy), w1(fx), w1(fy), w2(fx), w2(fy));
+            let (mut gx, mut gy, mut l) = (0.0, 0.0, 0.0);
+            for r in 0..4 {
+                for c in 0..4 {
+                    gx += wy[r] * dx[c] * p[r][c];
+                    gy += dy[r] * wx[c] * p[r][c];
+                    l += (wy[r] * ddx[c] + ddy[r] * wx[c]) * p[r][c];
+                }
+            }
+            (gx, gy, Some(l))
+        } else {
+            let e = 1e-3;
+            let (x0, x1) = ((fx - e).max(0.0), (fx + e).min(1.0));
+            let (y0, y1) = ((fy - e).max(0.0), (fy + e).min(1.0));
+            (
+                (monotone_read(p, x1, fy) - monotone_read(p, x0, fy)) / (x1 - x0),
+                (monotone_read(p, fx, y1) - monotone_read(p, fx, y0)) / (y1 - y0),
+                None,
+            )
+        };
         // the tangent of a cell step along each axis (radians a cell)
         let at =
             |xx: f64, yy: f64| face_to_direction(&TangentWarp, face, 2.0 * (xx + 0.5) / n as f64 - 1.0, 2.0 * (yy + 0.5) / n as f64 - 1.0);
@@ -445,7 +483,10 @@ impl ErosionLayer {
         let lap_at = |r: usize, c: usize| p[r - 1][c] + p[r + 1][c] + p[r][c - 1] + p[r][c + 1] - 4.0 * p[r][c];
         // p[row][col]: row is j (y), col is i (x); the inner cells are (1, 1), (1, 2), (2, 1), (2, 2)
         let (l00, l10, l01, l11) = (lap_at(1, 1), lap_at(1, 2), lap_at(2, 1), lap_at(2, 2));
-        let lap_cells = (l00 + fx * (l10 - l00)) + fy * ((l01 + fx * (l11 - l01)) - (l00 + fx * (l10 - l00)));
+        let lap_cells = match lap_smooth {
+            Some(l) => l,
+            None => (l00 + fx * (l10 - l00)) + fy * ((l01 + fx * (l11 - l01)) - (l00 + fx * (l10 - l00))),
+        };
         Ok((a * al + b * be, lap_cells / libm::sqrt(aa * bb)))
     }
 

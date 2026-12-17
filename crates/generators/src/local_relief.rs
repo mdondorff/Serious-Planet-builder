@@ -149,6 +149,21 @@ pub struct RecipeFile {
     pub blend_power: f64,
     /// Round 2: the driver nodes' interpolation: 1 quadratic B-spline (the default), 0 bilinear.
     pub node_interp: f64,
+    /// E1 step 0: the shore rule: 0 the round-1 water guard, 1 the shore fade of ADR 0144 point 6 (needs `pin = 0`).
+    pub shore: f64,
+    /// E1 step 0: the shore fade's band: a fixed height in metres (when `shore_band_mult` is 0) ...
+    pub shore_band_m: f64,
+    /// ... or this multiple of the local relief amplitude (`shore_amp` 0: nominal, 1: the hard bound), floored at `shore_band_m`.
+    pub shore_band_mult: f64,
+    pub shore_amp: f64,
+    /// E1 step 0: the safety net `max(h, level)` where `h_pre >= level` (1 on, 0 off: to count what it would bind).
+    pub shore_net: f64,
+    /// E1 step 0: the pre-relief slope and curvature from the layer's plain read (0, GEN-188, C1) or its smoothed read (1, GEN-205, C2).
+    pub slope_read: f64,
+    /// E1 step 0: a factor on the whole relief (0: the relief term off with every other path unchanged).
+    pub relief_scale: f64,
+    /// E1 step 0: GEN-205's sea wet test reads the ground without the relief (1) or the drawn plain surface (0).
+    pub wet_pre: f64,
 }
 
 fn parse_num(v: &str, at: &str) -> Result<f64, String> {
@@ -188,6 +203,14 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
         pin_kernel_var: 0.0,
         blend_power: 1.0,
         node_interp: 1.0,
+        shore: 0.0,
+        shore_band_m: 4.0,
+        shore_band_mult: 0.0,
+        shore_amp: 0.0,
+        shore_net: 1.0,
+        slope_read: 0.0,
+        relief_scale: 1.0,
+        wet_pre: 0.0,
     };
     let mut fallback_name: Option<String> = None;
     enum Sec {
@@ -241,6 +264,14 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
                 "pin_kernel_var" => f.pin_kernel_var = parse_num(v, &at)?,
                 "blend_power" => f.blend_power = parse_num(v, &at)?,
                 "node_interp" => f.node_interp = parse_num(v, &at)?,
+                "shore" => f.shore = parse_num(v, &at)?,
+                "shore_band_m" => f.shore_band_m = parse_num(v, &at)?,
+                "shore_band_mult" => f.shore_band_mult = parse_num(v, &at)?,
+                "shore_amp" => f.shore_amp = parse_num(v, &at)?,
+                "shore_net" => f.shore_net = parse_num(v, &at)?,
+                "slope_read" => f.slope_read = parse_num(v, &at)?,
+                "relief_scale" => f.relief_scale = parse_num(v, &at)?,
+                "wet_pre" => f.wet_pre = parse_num(v, &at)?,
                 "fallback" => fallback_name = Some(v.to_string()),
                 _ => return Err(format!("{at}: unknown run key `{k}`")),
             },
@@ -1218,8 +1249,39 @@ impl LocalRelief {
         w
     }
 
+    /// E1 step 0: the local relief amplitude at a point: each recipe's share of the blend (as [`Self::relief`] weighs it) times its driver response
+    /// times its amplitude plus its gully depth: `(nominal, bound)`, the bound with the fBm's hard factor `2 sum a / sqrt(sum a^2)` (noise values within 1).
+    pub fn amplitude_at(&self, pt: &PointIn) -> (f64, f64) {
+        let sd = slope_deg(pt.grad);
+        let wland: f64 = pt.recipe_weights.iter().sum::<f64>().min(1.0);
+        let pw = self.file.blend_power;
+        let wpow_sum: f64 = if pw > 1.0 { pt.recipe_weights.iter().map(|w| libm::pow(w.max(0.0), pw)).sum() } else { 0.0 };
+        let (mut nom, mut bnd) = (0.0, 0.0);
+        for (i, r) in self.file.recipes.iter().enumerate() {
+            let w = pt.recipe_weights[i];
+            if w <= 1e-3 {
+                continue;
+            }
+            let resp = response(r, sd, pt.height_over_sea_m);
+            if resp <= 0.0 {
+                continue;
+            }
+            let share = if pw > 1.0 && wpow_sum > 0.0 { wland * libm::pow(w, pw) / wpow_sum } else { w };
+            let plan = &self.plans[i];
+            let sa: f64 = plan.octaves.iter().map(|t| t.a).sum();
+            let hard = 2.0 * sa * plan.inv_norm;
+            nom += share * resp * (r.amplitude_m + r.gully_m);
+            bnd += share * resp * (r.amplitude_m * hard + r.gully_m);
+        }
+        (nom * self.file.relief_scale, bnd * self.file.relief_scale)
+    }
+
     /// The relief at a point (metres, unpinned): each recipe with a weight, at its driver response.
     pub fn relief(&self, pt: &PointIn, fall: &dyn Fn(f64, i64, i64) -> [f64; 2]) -> f64 {
+        self.relief_unscaled(pt, fall) * self.file.relief_scale
+    }
+
+    fn relief_unscaled(&self, pt: &PointIn, fall: &dyn Fn(f64, i64, i64) -> [f64; 2]) -> f64 {
         let sd = slope_deg(pt.grad);
         let mut out = 0.0;
         let mut shared: Option<[f64; 3]> = None;
