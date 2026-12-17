@@ -1,0 +1,61 @@
+# SPIKE-166 round 2 recipes (spike/local-relief). One recipe section per landform; its weight is read from the stage drivers, never from the
+# surface material (material follows the final surface: material -> relief -> slope -> material would be a cycle; owner, 2026-12-17).
+# when_<driver> = a, b, c, d: a trapezoid over the driver, multiplied. Point drivers: slope_deg and curvature (the pre-relief surface's slope in
+# degrees and Laplacian in 1/m, positive in a hollow). Node drivers: height_m (over the sea), temperature_c, precipitation_mm, hardness (the
+# seed's lithology, 0 soft to 1 hard), soil_depth_m, moisture, erosion_depth_m, fill_depth_m (the channels; neutral without them).
+# The recipes' weights sum to at most 1; the fallback recipe takes the rest. Lengths in metres, slopes in degrees.
+
+[run]
+sub12_min_wavelength_m = 1.0
+sub12_gain = 0.55
+pin_compensation = 0.0
+centre_drivers = 2.0          # driver nodes every 2nd layer cell centre (203 m)
+node_jitter = 0.6             # the nodes read through a noise-displaced point, up to 0.6 node spacing, its amplitude varying
+pin_kernel = 0.3              # the local pin on land: the nearest centre faded out within 0.3 cell ...
+pin_kernel_var = 0.4          # ... the radius varying 0.4 either way with a noise
+blend_m = 0.0                 # height blend off (measured: hard rims at rock edges); the contrast blend instead
+blend_power = 3.0             # weights cubed and normalised: a recipe of small weight shows a vanishing share (no rock channel in a meadow)
+fallback = meadow
+
+[recipe rock]
+when_slope_deg = 22, 34, 90, 91
+when_curvature = -1, -1, 0.0015, 0.006
+when_hardness = 0.0, 0.3, 2, 3
+amplitude_m = 3.0
+basis = perlin
+wavelength_m = 64
+min_wavelength_m = 12
+lacunarity = 1.93
+gain = 0.55
+erosion_k = 4.0
+warp_m = 22
+warp_wavelength_m = 150
+gully_m = 2.5
+gully_wavelength_m = 44
+gully_octaves = 1
+gully_slope_deg = 8, 30
+stamp_kind = rock
+stamp_cell_m = 112
+stamp_texel_m = 2
+slope_deg = 20, 45, 90, 91
+slope_floor = 0.6
+
+[recipe meadow]
+amplitude_m = 0.6
+basis = perlin
+wavelength_m = 48
+min_wavelength_m = 12
+lacunarity = 1.93
+gain = 0.35
+erosion_k = 0.0
+warp_m = 20
+warp_wavelength_m = 120
+gully_m = 0.0
+gully_wavelength_m = 56
+gully_octaves = 1
+gully_slope_deg = 6, 25
+stamp_kind = meadow
+stamp_cell_m = 96
+stamp_texel_m = 2
+slope_deg = -1, 12, 90, 91
+slope_floor = 0.5
