@@ -1,6 +1,6 @@
 # Learnings
 
-Added with `/learning`. Each entry names its scope, the assumption it changes, the follow-up and when it becomes obsolete. A learning is promoted (a spec line, a `CLAUDE.md` line or a test that cites it), kept while still active and surprising, or archived with its milestone (ADR 0075). Cap: 20 KB. Archives: `docs/archive/M0-M3/learnings.md`, `docs/archive/M7/learnings.md`, `docs/archive/M9/learnings.md`, `docs/archive/P3/learnings.md`, `docs/archive/S-Erosion-1/learnings.md`, `docs/archive/S-Erosion-3/learnings.md`. The M4 and M6 learnings archives were deleted on 2026-11-27 (owner, D5); they are in git history at commit f666371d6.
+Added with `/learning`. Each entry names its scope, the assumption it changes, the follow-up and when it becomes obsolete. A learning is promoted (a spec line, a `CLAUDE.md` line or a test that cites it), kept while still active and surprising, or archived with its milestone (ADR 0075). Cap: 20 KB. Archives: `docs/archive/M0-M3/learnings.md`, `docs/archive/M7/learnings.md`, `docs/archive/M9/learnings.md`, `docs/archive/P3/learnings.md`, `docs/archive/S-Erosion-1/learnings.md`, `docs/archive/S-Erosion-3/learnings.md`, `docs/archive/S-GroundTex-5/learnings.md`. The M4 and M6 learnings archives were deleted on 2026-11-27 (owner, D5); they are in git history at commit f666371d6.
 
 ## 2026-10-15 GPU milliseconds depend on how long the GPU has been loaded
 Scope: project (perf comparisons)
@@ -137,7 +137,7 @@ Scope: project (viewer bases; VIEW-052, VIEW-069)
 - The legacy `GlobalCoarseGenerator` bake differed from the class source's B by p95 1.3 km at a commit's margin (seed 14, grt-4x4). A base outside a region must be the same world, coarser: correct at each resolution, a step at the edge is fine.
 - Obsolete when: the legacy generator is retired.
 
-
+## 2026-11-30 A metric is calibrated on S0 before it is trusted on a real surface
 Scope: metric calibration (TEST-155, TEST-177)
 - A curvature-orientation metric (the lattice pull) separates staircase floors from smooth valleys on flat and fBm but not on S0: S0's own relief puts its smooth readings at -0.13 to 0.13. A metric must be calibrated on S0 before it is trusted on a real surface.
 - An absolute share of channel chords near 0, 45, 90 and 135 degrees cannot be angle-invariant on one valley (a smooth valley along a lattice direction reads 1); it measures a population of valleys.
@@ -164,16 +164,6 @@ Scope: process (pr-gate, BUILD-086)
 ## 2026-12-11 Per-node sea gating cannot see a dry basin inside a sea node
 Scope: renderer surface material (REND-092)
 - The sea term is gated by the node's sea mark (the fragment has no ocean signal), so a dry basin below the sea inside a sea node reads wet, with a node-shaped edge. The fix is a per-texel ocean mask (ADR 0051 point 6).
-
-## 2026-12-11 Texture sets chosen by the top two slots step where one set's slots split the weight
-Scope: renderer surface material (REND-080, REND-091)
-- Choosing sets by the top two material slots steps wherever two slots of one set split the weight (F9 31857: an ellipse along a break-up-shifted precipitation contour, grass dropped as the third). Summing the weights per set first and blending over the third, `w_i = (s_i - s3) / (s1 + s2 - 2 s3 + 0.02)`, is continuous in the weights; a three-way tie gives the flat level.
-- Generate `sm_mean` from the uniform's bytes: from the plan's raw table every material fell into layer 0, which only a picture showed.
-
-## 2026-12-11 Library normal maps: proxy bounds miss, stereographic halves the error, lengths are not 1
-Scope: ground texture pack (REND-090, BUILD-092)
-- BC5 normals missed bounds set before data; a stereographic direction halves Rock030's p99 at 1024 (9.3 against 16.4 degrees).
-- ambientCG normal maps are not unit length: under M2's length shading each set darkens by its mean g (128 / 1024: Grass004 0.51 / 0.56 to Snow006 0.91 / 0.93); `pack.toml` records `mean_g`. Whether to divide by it is a look question (E4).
 
 ## 2026-12-11 wgpu-hal renumbers each bind group's bindings in SPIR-V
 Scope: shader tooling (S4, BUILD-093)
