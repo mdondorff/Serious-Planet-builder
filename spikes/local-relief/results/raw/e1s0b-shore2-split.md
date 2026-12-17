@@ -1,0 +1,30 @@
+400000 random points a region. Lake zone: a bowl cell within 2 cells (reach weight > 0, the nearest bowl's lake). rim: lake-zone points with h_pre at or above the level; bind: the net acted (h_pre >= level, the faded ground under it; for the round-1 guard: the guard acted); lift: in a bowl cell, h_pre under the level and the drawn ground above it. Coast: h_pre 0 to 20 m above the sea; flat coast: 0.05 to 2 m. cross: the drawn ground and h_pre on different sides of the sea. faded land: land points (h_pre > sea) with fade < 0.5. steep rim: rim points with the pre-relief slope over 20 deg. A/Anom: the most negative relief over the nominal amplitude.
+
+| variant | region | lake zone | rim | rim binds (steep) | worst rim cut m | bowl pts | lifts | coast | flat coast | coast binds (flat) | worst coast cut m | cross | faded land % | max -rel/A_nom | max -rel/A_bnd | max -rel/A_neg / rel/A_pos (over) | reach edge pts / step > 5 cm / worst step m | h_pre vs B+L sea flips | relief share coast / flat coast |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| r2noise+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+relief_scale=0 | alpine | 572 | 99 | 0 (0; 0 reach<1) | 0.00 | 525 | 0 | 3699 | 173 | 0 (0) | 0.00 | 0 | 0.0 | 0.00 | 0.00 | 0.000 / 0.000 (0) | 1 / 0 / 0.00 | 2325 | 0.918 / 0.455 |
+| r2noise+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+relief_scale=0 | hills | 53910 | 31736 | 0 (0; 0 reach<1) | 0.00 | 49245 | 0 | 4102 | 414 | 0 (0) | 0.00 | 0 | 0.0 | 0.00 | 0.00 | 0.000 / 0.000 (0) | 151 / 0 / 0.00 | 83 | 0.694 / 0.061 |
+| r2noise+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+relief_scale=0 | piedmont | 12035 | 8817 | 0 (0; 0 reach<1) | 0.00 | 10652 | 0 | 2334 | 277 | 0 (0) | 0.00 | 0 | 0.0 | 0.00 | 0.00 | 0.000 / 0.000 (0) | 47 / 0 / 0.00 | 68 | 0.640 / 0.063 |
+| r2noise+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+relief_scale=0 | coast | 17801 | 9837 | 0 (0; 0 reach<1) | 0.00 | 14492 | 0 | 64390 | 8096 | 0 (0) | 0.00 | 0 | 0.0 | 0.00 | 0.00 | 0.000 / 0.000 (0) | 86 / 0 / 0.00 | 87678 | 0.684 / 0.214 |
+| r2noise+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | alpine | 572 | 99 | 0 (0; 0 reach<1) | 0.00 | 525 | 0 | 3699 | 173 | 0 (0) | 0.00 | 0 | 0.0 | 3.62 | 1.31 | 0.684 / 0.745 (0) | 1 / 0 / 0.00 | 2325 | 0.918 / 0.455 |
+| r2noise+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | hills | 53910 | 31736 | 0 (0; 0 reach<1) | 0.00 | 49245 | 0 | 4102 | 414 | 0 (0) | 0.00 | 0 | 5.6 | 3.56 | 1.29 | 0.672 / 0.761 (0) | 151 / 1 / 0.30 | 83 | 0.694 / 0.061 |
+| r2noise+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | piedmont | 12035 | 8817 | 0 (0; 0 reach<1) | 0.00 | 10652 | 0 | 2334 | 277 | 0 (0) | 0.00 | 0 | 0.8 | 3.65 | 1.32 | 0.690 / 0.694 (0) | 47 / 2 / 0.14 | 68 | 0.640 / 0.063 |
+| r2noise+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | coast | 17801 | 9837 | 1 (0; 1 reach<1) | 0.00 | 14492 | 0 | 64390 | 8096 | 0 (0) | 0.00 | 0 | 2.1 | 3.50 | 1.27 | 0.708 / 0.737 (0) | 86 / 1 / 0.30 | 87678 | 0.684 / 0.214 |
+| r2stamps+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | alpine | 572 | 99 | 0 (0; 0 reach<1) | 0.00 | 525 | 0 | 3699 | 173 | 0 (0) | 0.00 | 0 | 0.0 | 3.97 | 1.58 | 0.632 / 0.615 (0) | 1 / 0 / 0.00 | 2325 | 0.918 / 0.455 |
+| r2stamps+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | hills | 53910 | 31736 | 0 (0; 0 reach<1) | 0.00 | 49245 | 0 | 4102 | 414 | 0 (0) | 0.00 | 0 | 5.6 | 4.28 | 1.55 | 0.681 / 0.643 (0) | 151 / 2 / 0.33 | 83 | 0.694 / 0.061 |
+| r2stamps+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | piedmont | 12035 | 8817 | 0 (0; 0 reach<1) | 0.00 | 10652 | 0 | 2334 | 277 | 0 (0) | 0.00 | 0 | 0.8 | 4.16 | 1.51 | 0.662 / 0.665 (0) | 47 / 2 / 0.47 | 68 | 0.640 / 0.063 |
+| r2stamps+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | coast | 17801 | 9837 | 1 (0; 1 reach<1) | 0.03 | 14492 | 0 | 64390 | 8096 | 0 (0) | 0.00 | 0 | 2.2 | 3.99 | 1.44 | 0.647 / 0.664 (0) | 86 / 4 / 0.21 | 87678 | 0.684 / 0.214 |
+
+
+Wet test: the halo weight (GEN-205) at coast points (h_pre within -5..30 m of the sea, and lake-zone points) against the first variant's.
+
+| variant | region | points | weight differs | max |dw| |
+|---|---|---|---|---|
+| r2noise+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | alpine | 6687 | 0 | 0.000 |
+| r2noise+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | hills | 20000 | 0 | 0.000 |
+| r2noise+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | piedmont | 12041 | 0 | 0.000 |
+| r2noise+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | coast | 20000 | 0 | 0.000 |
+| r2stamps+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | alpine | 6687 | 0 | 0.000 |
+| r2stamps+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | hills | 20000 | 0 | 0.000 |
+| r2stamps+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | piedmont | 12041 | 0 | 0.000 |
+| r2stamps+pin=0+shore=1+wet_pre=1+slope_read=1+shore_band_m=0.5+lake_reach=2+split_pre=1+shore_band_mult=1.125+shore_amp=2 | coast | 20000 | 0 | 0.000 |

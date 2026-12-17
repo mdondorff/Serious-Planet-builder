@@ -1,0 +1,44 @@
+# Four-fold alignment of a cubic B-spline (approximating, no prefilter) read of isotropic lattice data.
+import numpy as np
+rng = np.random.default_rng(14)
+N = 1024
+def field(beta, kcut=np.pi):
+    kx = np.fft.fftfreq(N) * 2 * np.pi
+    KX, KY = np.meshgrid(kx, kx)
+    k = np.hypot(KX, KY)
+    amp = np.where((k > 0) & (k <= kcut), np.maximum(k, 1e-9) ** (-beta / 2), 0.0)
+    z = (rng.standard_normal((N, N)) + 1j * rng.standard_normal((N, N))) * amp
+    return np.real(np.fft.ifft2(z))
+def align(gx, gy):
+    e = gx * gx + gy * gy
+    th = np.arctan2(gy, gx)
+    return float((e * np.cos(4 * th)).sum() / e.sum()), float((e * np.sin(4 * th)).sum() / e.sum())
+def w(t): return np.stack([(1-t)**3/6, (3*t**3-6*t**2+4)/6, (-3*t**3+3*t**2+3*t+1)/6, t**3/6])
+def w1(t): return np.stack([-0.5*(1-t)**2, 1.5*t*t-2*t, -1.5*t*t+t+0.5, 0.5*t*t])
+def bs_grad(P, x, y):
+    i = np.floor(x).astype(int); j = np.floor(y).astype(int); fx = x - i; fy = y - j
+    wx, wy, dx, dy = w(fx), w(fy), w1(fx), w1(fy)
+    gx = np.zeros_like(x); gy = np.zeros_like(x)
+    for r in range(4):
+        for c in range(4):
+            p = P[j + r - 1, i + c - 1]
+            gx += wy[r] * dx[c] * p; gy += dy[r] * wx[c] * p
+    return gx, gy
+M = 200000
+for beta, kc, name in [(0, np.pi*1.5, "white lattice"), (2, np.pi, "beta 2"), (3, np.pi, "beta 3"), (4, np.pi, "beta 4"), (3, np.pi/2, "beta 3, k<pi/2"), (3, np.pi/4, "beta 3, k<pi/4")]:
+    P = field(beta, kc) if beta or kc <= np.pi else rng.standard_normal((N, N))
+    # discrete central differences at nodes
+    dgx = (P[2:-2, 3:-1] - P[2:-2, 1:-3]) / 2; dgy = (P[3:-1, 2:-2] - P[1:-3, 2:-2]) / 2
+    a_disc = align(dgx, dgy)
+    x = rng.uniform(4, N - 5, M); y = rng.uniform(4, N - 5, M)
+    gx, gy = bs_grad(P, x, y)
+    a_bs = align(gx, gy)
+    # slope-of-slope (the slope driver's gradient): 5-point stencil
+    h = 0.015
+    s = lambda xx, yy: np.hypot(*bs_grad(P, xx, yy))
+    sgx = (s(x + h, y) - s(x - h, y)) / (2*h); sgy = (s(x, y + h) - s(x, y - h)) / (2*h)
+    a_ss = align(sgx, sgy)
+    # the same slope-of-slope from the exact (band-limited) field: Fourier interpolation at the points is costly; use the discrete node slope instead
+    ns = np.hypot(dgx, dgy)
+    a_nss = align((ns[1:-1, 2:] - ns[1:-1, :-2]) / 2, (ns[2:, 1:-1] - ns[:-2, 1:-1]) / 2)
+    print(f"{name:16s} grad: nodes cdiff {a_disc[0]:+.3f} (sin {a_disc[1]:+.3f}) | bspline {a_bs[0]:+.3f} (sin {a_bs[1]:+.3f})   slope-grad: bspline {a_ss[0]:+.3f} (sin {a_ss[1]:+.3f}) | nodes {a_nss[0]:+.3f}")

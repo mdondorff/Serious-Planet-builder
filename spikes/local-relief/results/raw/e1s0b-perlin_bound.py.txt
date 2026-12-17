@@ -1,0 +1,36 @@
+# The proven bound of perlin_cf: max over f in [0,1]^3 and every gradient choice of sum_k w_k(f) max_g g.p_k (each corner's gradient chosen freely
+# from the table, the set symmetric so the negative bound is the same), times PERLIN_SCALE.
+import numpy as np
+def fade(t): return t*t*t*(t*(t*6-15)+10)
+G = np.array([[1,1,0],[-1,1,0],[1,-1,0],[-1,-1,0],[1,0,1],[-1,0,1],[1,0,-1],[-1,0,-1],[0,1,1],[0,-1,1],[0,1,-1],[0,-1,-1],[1,1,0],[-1,1,0],[0,-1,1],[0,-1,-1]],float)
+def B(fx, fy, fz):
+    u = [fade(fx), fade(fy), fade(fz)]
+    tot = 0.0
+    for k in range(8):
+        o = [(k>>a)&1 for a in range(3)]
+        p = np.stack([fx-o[0], fy-o[1], fz-o[2]], -1)
+        w = 1.0
+        for a in range(3): w = w * (u[a] if o[a] else 1-u[a])
+        best = (p @ G.T).max(-1)          # max over the table
+        worst = (p @ G.T).min(-1)
+        tot = tot + w * best
+    return tot
+n = 161
+t = np.linspace(0, 1, n)
+X, Y, Z = np.meshgrid(t, t, t, indexing='ij')
+v = B(X, Y, Z)
+i = np.unravel_index(v.argmax(), v.shape)
+print("grid max", v.max(), "at", X[i], Y[i], Z[i])
+# refine locally
+from itertools import product
+best = (v.max(), X[i], Y[i], Z[i])
+h = 1/(n-1)
+for it in range(6):
+    c = best[1:]
+    tt = [np.clip(np.linspace(c[a]-h, c[a]+h, 41), 0, 1) for a in range(3)]
+    XX, YY, ZZ = np.meshgrid(*tt, indexing='ij')
+    vv = B(XX, YY, ZZ); j = np.unravel_index(vv.argmax(), vv.shape)
+    best = (vv.max(), XX[j], YY[j], ZZ[j]); h /= 10
+print("refined max", best)
+# Lipschitz margin: |dB| <= sum_k (|dw| |gp| + w |g|) <= about 5 per unit; grid step 1/160 gives <= 0.016 at the coarse level, refined far below
+print("N = 1.85 * max =", 1.85*best[0])

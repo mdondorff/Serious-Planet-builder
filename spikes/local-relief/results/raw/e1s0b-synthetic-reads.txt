@@ -1,0 +1,12 @@
+white lattice    grad: nodes cdiff +0.001 (sin +0.000) | bspline +0.012 (sin +0.000)   slope-grad: bspline +0.052 (sin -0.002) | nodes -0.082
+beta 2           grad: nodes cdiff -0.000 (sin -0.001) | bspline +0.002 (sin -0.000)   slope-grad: bspline +0.045 (sin +0.001) | nodes -0.118
+beta 3           grad: nodes cdiff -0.001 (sin -0.000) | bspline -0.002 (sin +0.000)   slope-grad: bspline +0.032 (sin -0.001) | nodes -0.151
+beta 4           grad: nodes cdiff -0.020 (sin -0.016) | bspline -0.024 (sin -0.018)   slope-grad: bspline +0.014 (sin -0.001) | nodes -0.127
+beta 3, k<pi/2   grad: nodes cdiff +0.000 (sin +0.001) | bspline -0.002 (sin +0.003)   slope-grad: bspline +0.006 (sin -0.003) | nodes -0.116
+beta 3, k<pi/4   grad: nodes cdiff -0.001 (sin -0.004) | bspline -0.001 (sin -0.007)   slope-grad: bspline -0.000 (sin -0.002) | nodes -0.038
+beta 3 cr-clamped align +0.026  energy by local index mod 8: 1.26 1.13 0.91 0.69 0.70 0.91 1.14 1.26
+beta 3 cr         align +0.026  energy by local index mod 8: 1.26 1.13 0.91 0.70 0.70 0.91 1.13 1.26
+beta 3 bspline    align +0.005  energy by local index mod 8: 1.03 1.01 0.99 0.97 0.97 0.99 1.02 1.03
+beta 4 cr-clamped align -0.020  energy by local index mod 8: 1.07 1.04 0.98 0.92 0.92 0.98 1.04 1.07
+beta 4 cr         align -0.020  energy by local index mod 8: 1.07 1.04 0.98 0.92 0.92 0.98 1.04 1.07
+beta 4 bspline    align -0.030  energy by local index mod 8: 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00

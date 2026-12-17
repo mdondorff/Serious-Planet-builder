@@ -1,0 +1,39 @@
+# K7 reads the regional change (814 m, 8 local cells) by a clamped Catmull-Rom: the alignment and phase modulation that read leaves at the local nodes,
+# against an unclamped Catmull-Rom and a cubic B-spline, on isotropic regional data.
+import numpy as np
+rng = np.random.default_rng(14)
+N = 256; L = 8
+def field(beta, kcut=np.pi):
+    kx = np.fft.fftfreq(N) * 2 * np.pi
+    KX, KY = np.meshgrid(kx, kx); k = np.hypot(KX, KY)
+    amp = np.where((k > 0) & (k <= kcut), np.maximum(k, 1e-9) ** (-beta / 2), 0.0)
+    z = (rng.standard_normal((N, N)) + 1j * rng.standard_normal((N, N))) * amp
+    return np.real(np.fft.ifft2(z))
+def cr_w(t): return np.stack([0.5*(-t+2*t*t-t**3), 0.5*(2-5*t*t+3*t**3), 0.5*(t+4*t*t-3*t**3), 0.5*(-t*t+t**3)])
+def bs_w(t): return np.stack([(1-t)**3/6, (3*t**3-6*t**2+4)/6, (-3*t**3+3*t**2+3*t+1)/6, t**3/6])
+def read(P, kind):
+    M = (N - 8) * L
+    loc = (np.arange(M) + 0.5) / L - 0.5 + 4  # local node centres in regional cell units (centres at integers)
+    i = np.floor(loc).astype(int); f = loc - i
+    W = cr_w(f) if kind.startswith("cr") else bs_w(f)
+    # separable: rows then columns
+    tmp = sum(W[c][None, :] * P[:, i + c - 1] for c in range(4))           # (N, M)
+    out = sum(W[r][:, None] * tmp[i + r - 1, :] for r in range(4))         # (M, M)
+    if kind == "cr-clamped":
+        a = P[np.ix_(i, i)]; b = P[np.ix_(i, i + 1)]; c = P[np.ix_(i + 1, i)]; d = P[np.ix_(i + 1, i + 1)]
+        lo = np.minimum(np.minimum(a, b), np.minimum(c, d)); hi = np.maximum(np.maximum(a, b), np.maximum(c, d))
+        out = np.clip(out, lo, hi)
+    return out, np.arange(M)
+def stats(Z, idx):
+    gx = (Z[1:-1, 2:] - Z[1:-1, :-2]); gy = (Z[2:, 1:-1] - Z[:-2, 1:-1])
+    e = gx*gx + gy*gy; th = np.arctan2(gy, gx)
+    al = (e*np.cos(4*th)).sum()/e.sum()
+    ph = idx[1:-1] % L
+    bins = np.array([(gx[:, ph == k]**2).sum() for k in range(L)]); bins /= bins.mean()
+    return al, bins
+for beta in [3, 4]:
+    P = field(beta)
+    for kind in ["cr-clamped", "cr", "bspline"]:
+        Z, idx = read(P, kind)
+        al, bins = stats(Z, idx)
+        print(f"beta {beta} {kind:10s} align {al:+.3f}  energy by local index mod 8: " + " ".join(f"{b:.2f}" for b in bins))
