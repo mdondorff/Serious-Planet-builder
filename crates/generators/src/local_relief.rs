@@ -1000,10 +1000,12 @@ impl LocalRelief {
                 None => 1.0,
             }
         };
-        let mut mw: Vec<(u16, f64)> = t.materials.iter().map(|(id, _)| (*id, 0.0)).collect();
+        // fixed arrays, the same sums in the same order as `material_weights` (no allocation a point)
+        let nm = t.materials.len().min(64);
+        let mut mw = [0.0f64; 64];
         let mut add = |id: u16, w: f64| {
-            if let Some(slot) = mw.iter_mut().find(|(i, _)| *i == id) {
-                slot.1 += w;
+            if let Some(k) = t.materials[..nm].iter().position(|(i, _)| *i == id) {
+                mw[k] += w;
             }
         };
         let mut suit = [0.0; MAX_ENTRIES];
@@ -1014,21 +1016,31 @@ impl LocalRelief {
         }
         let denom = s.max(1.0);
         let mut left = 1.0;
-        let mut ow: Vec<(u16, f64)> = Vec::with_capacity(t.overlays.len());
+        let mut ow = [(0u16, 0.0f64); MAX_ENTRIES];
+        let mut no = 0;
         for (j, e) in t.overlays.iter().enumerate().rev() {
             let k = ns + j;
             let cov = if k < MAX_ENTRIES { (f.p[k] * slope(k, e)).clamp(0.0, 1.0) } else { 0.0 };
-            ow.push((e.material, cov * left));
+            if no < MAX_ENTRIES {
+                ow[no] = (e.material, cov * left);
+                no += 1;
+            }
             left *= 1.0 - cov;
         }
         for (k, e) in t.substrates.iter().enumerate().take(MAX_ENTRIES) {
             add(e.material, left * suit[k] / denom);
         }
         add(t.fallback, left * (1.0 - s).max(0.0));
-        for (id, w) in ow {
+        for &(id, w) in &ow[..no] {
             add(id, w);
         }
-        self.recipe_weights(&mw)
+        let mut rw = vec![0.0; self.file.recipes.len()];
+        for (k, w) in mw[..nm].iter().enumerate() {
+            if let Some(Some((i, sc))) = self.material_recipe.get(k) {
+                rw[*i] += w * sc;
+            }
+        }
+        rw
     }
 
     /// The per-recipe weights from the material weights (in the table's order).

@@ -18,7 +18,7 @@ Code location: branch `spike/local-relief` (throwaway; never merged).
 - **Water guard:** 0 cuts under a lake's level in the band, every variant and region; without the guard the relief would cut at 110-118 of 57,456 band points; main's creases cut at 105.
 - **GPU twin:** within the 1 mm bound declared before measuring: max |GPU - CPU| 0.11 mm on WARP, 0.075 mm on the RTX, 24,000 cases a run, 0 over the bound.
 - **Grid check:** no axis alignment (four-fold index -0.03 to +0.05 for the variants, +0.03 to +0.06 for main); the pin leaves a cell-periodic amplitude pattern in every pinned variant and in main (RMS near a stored sample about half the mean; modulation 1.5-1.8 against 1.1-1.3 unpinned). Its own finding below.
-- **Tile generation: the +25 % gate is not met.** Compact tiles of levels 12-17 at the sheet's code: noise +51 % (1 thread) / +65 % (20 threads), stamps +57 % / +81 %; about +45 % at every level from 13 to 17 and +70 % (noise) to +119 % (stamps) at level 12. Machine shared with other lanes' prepush; least of three interleaved rounds; not a quiet measurement.
+- **Tile generation: the +25 % gate is not met.** Compact tiles of levels 12-17: noise +44 % (1 thread) / +57 % (20 threads), stamps +47 % / +73 % after two output-neutral fixes (run g); +34 to +40 % at levels 13 to 17, +65 % (noise) and +108 % (stamps) at level 12. Machine shared with other lanes' prepush; least of three interleaved rounds; not a quiet measurement.
 - **Frame time:** unchanged by construction: the relief changes vertex heights only; same vertex and index counts, no new pass, nothing per pixel (the twin is a compute oracle outside the frame). Not measured (no perf window).
 - **Flight streaming lag:** worse, by the tile-generation share, most on coarse tiles; capture-stills draw times (RTX, shared machine, not a measurement), alpine-f47911: eye main 150 s, noise 203 s; 300 m main 77 s, noise 234 s.
 - **Recommendation:** show the owner stamps first (rock reads as eroded rock, not texture), with noise beside it; port only after the cost levers below bring tile generation under +25 %.
@@ -82,7 +82,8 @@ Code location: branch `spike/local-relief` (throwaway; never merged).
 | b: drivers read in full at each layer centre (heavy --exclusive) | mesh | +81 % / +80 % | +86 % / +100 % | +92 % / +85 % |
 | c: node lattice 2 cells, factors, slope at the point (sheet, 025537e1f) | compact | +67 % / +65 % | +83 % / +76 % | +82 % / +81 % |
 | d: c with the local pin (r 0.35 cell) | compact | +45 % / +61 % | +51 % / +74 % | +53 % / +70 % |
-| e: c again, by level below (latest run) | compact | +51 % / +65 % | +57 % / +81 % | - |
+| e: c again, by level below | compact | +51 % / +65 % | +57 % / +81 % | - |
+| g: e with the slope's stencil kept per thread and no allocation a point (same output, a9246530d+) | compact | +44 % / +57 % | +47 % / +73 % | +73 % / +70 % |
 
 One thread, ms a tile by level (run e, `raw/timing-e-compact-by-level.md`):
 
@@ -92,6 +93,15 @@ One thread, ms a tile by level (run e, `raw/timing-e-compact-by-level.md`):
 | noise | 12.55 | 8.00 | 7.98 | 8.01 | 8.25 | 8.66 |
 | stamps | 16.11 | 7.81 | 7.80 | 7.81 | 7.84 | 8.12 |
 | noise, local pin | 11.30 | 8.55 | 8.18 | 8.06 | 8.37 | 8.67 |
+
+Run g, same layout (`raw/timing-g-stencil-cache-no-alloc.md`):
+
+| variant | 12 | 13 | 14 | 15 | 16 | 17 |
+|---|---|---|---|---|---|---|
+| main | 7.43 | 5.57 | 5.61 | 5.69 | 5.56 | 5.73 |
+| noise | 12.27 | 7.95 | 7.65 | 7.64 | 7.92 | 8.04 |
+| stamps | 15.44 | 7.69 | 7.51 | 7.33 | 7.30 | 7.67 |
+| sub-12 m | 14.67 | 8.34 | 8.22 | 8.26 | 8.49 | 8.63 |
 
 - Main: 5.3-6.1 ms a tile on one thread, 1.0-1.2 ms wall a tile on 20 threads. Per height on a dense 2 m grid (one thread): main 4.6-6.1 us, noise 7.2-7.4 us, stamps 6.2 us (`raw/cost-split.txt`).
 - Where the time went, per height on a dense grid (one thread): step a: driver reads 10 us (layer gradient 2.7, material function 4.5, the rest the climate and change reads). At the sheet's code: main 6.2-6.7 us; the stage without relief 5.5 us (the creases it replaces cost 0.7 us); inputs alone (node factors, the slope's stencil read) 7.6-8.0 us; noise reads about 1 us, the slope's read about 1 us (`raw/cost-split-factors.txt`).
@@ -108,8 +118,8 @@ One thread, ms a tile by level (run e, `raw/timing-e-compact-by-level.md`):
 | lever | expected | needs |
 |---|---|---|
 | local pin (built, measured) | none at levels 13-17, -10 % at level 12 (run e) | a pin decision; the sea floor keeps the bilinear pin |
-| the point's slope from the stencil the height already reads (today a second read of the layer) | about 1 us of the 2 us a vertex (cost split, `raw/cost-split-factors.txt`) | an `ErosionLayer` read that returns change and gradient together |
-| no allocations per point (weights and point inputs in arrays) | a few tenths of a us (estimate) | code only |
+| the slope's stencil kept per thread, no allocation a point (built, run g, output unchanged) | -7 points (1 thread) | - |
+| the slope's tangent frame per layer cell instead of per point (four face mappings a point today) | a few tenths of a us (estimate) | the slope changes in the last bits |
 | one warp shared by the recipes (built, measured) | none: +60 % against +59 % (`raw/timing-f-shared-warp.md`) | - |
 | tiles coarser than the relief sample band-limited relief (octaves under two vertex spacings left out) | most of the coarse-tile share | a decision whether a tile's vertex heights may be a filtered field (CON-05, CON-07); collision reads the full function |
 | GPU generation of the relief part through the twin | the relief's CPU share | CON-28: the relief is presentation only if no CPU system reads it, else an ADR |

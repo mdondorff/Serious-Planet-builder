@@ -321,16 +321,21 @@ fn timing(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result
             if same { "yes" } else { "NO" }
         ));
     }
-    report.push_str("
+    report.push_str(
+        "
 One thread, ms a tile by level (least of the rounds):
 
 | variant | 12 | 13 | 14 | 15 | 16 | 17 |
 |---|---|---|---|---|---|---|
-");
+",
+    );
     for (vi, vname) in names.iter().enumerate() {
         let l = levels[vi];
-        report.push_str(&format!("| {vname} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} |
-", l[0], l[1], l[2], l[3], l[4], l[5]));
+        report.push_str(&format!(
+            "| {vname} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} |
+",
+            l[0], l[1], l[2], l[3], l[4], l[5]
+        ));
     }
     std::fs::write(cfg.out.join("timing.md"), &report).map_err(|e| e.to_string())?;
     println!("{report}");

@@ -11,6 +11,11 @@ use planet_core::hash::hash_u64s;
 use planet_core::{smoothstep, Face, Vec3};
 use std::sync::Arc;
 
+thread_local! {
+    /// SPIKE-166: the last 4 x 4 stencil of the change this thread read for a gradient (layer id, face, cell, values).
+    static LAST_STENCIL: std::cell::RefCell<Option<(u64, u8, i64, i64, [[f64; 4]; 4])>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Version of the runtime read (the C1 read, the fade and the range): part of the keys of a field that reads a layer.
 pub const LAYER_READ_VERSION: u32 = 3;
 /// The height above the sea level, in metres, within which the layer's change is faded to 0 (the owner's coast remedy: a coastal plain keeps its sea level).
@@ -389,24 +394,34 @@ impl ErosionLayer {
         let (x, y) = (((s + 1.0) * 0.5 * n as f64 - 0.5).clamp(0.0, top), ((t + 1.0) * 0.5 * n as f64 - 0.5).clamp(0.0, top));
         let (i, j) = ((x as usize).min(n - 2), (y as usize).min(n - 2));
         let (fx, fy) = (x - i as f64, y - j as f64);
-        let mut held: Vec<HeldTile> = Vec::with_capacity(4);
-        let mut cell = |a: i64, b: i64| -> Result<f64, String> {
-            let (a, b) = (a.clamp(0, n as i64 - 1) as usize, b.clamp(0, n as i64 - 1) as usize);
-            let key = ((a / g.tile) as u32, (b / g.tile) as u32);
-            let pos = match held.iter().position(|(k, _)| *k == key) {
-                Some(p) => p,
-                None => {
-                    held.push((key, self.src.tile(face, key.0, key.1)?));
-                    held.len() - 1
-                }
-            };
-            Ok(held[pos].1.as_ref().map_or(0.0, |tile| f64::from(tile.cell(a % g.tile, b % g.tile))))
-        };
+        // SPIKE-166: this thread's last stencil (neighbouring vertices share a cell): the same 16 values, read once
         let (ii, jj) = (i as i64, j as i64);
-        let mut p = [[0.0; 4]; 4];
-        for (row, dj) in p.iter_mut().zip(-1..=2) {
-            *row = [cell(ii - 1, jj + dj)?, cell(ii, jj + dj)?, cell(ii + 1, jj + dj)?, cell(ii + 2, jj + dj)?];
-        }
+        let hit = LAST_STENCIL
+            .with(|c| c.borrow().filter(|(id, f, a, b, _)| *id == self.id && *f == face.0 && *a == ii && *b == jj).map(|x| x.4));
+        let p = match hit {
+            Some(p) => p,
+            None => {
+                let mut held: Vec<HeldTile> = Vec::with_capacity(4);
+                let mut cell = |a: i64, b: i64| -> Result<f64, String> {
+                    let (a, b) = (a.clamp(0, n as i64 - 1) as usize, b.clamp(0, n as i64 - 1) as usize);
+                    let key = ((a / g.tile) as u32, (b / g.tile) as u32);
+                    let pos = match held.iter().position(|(k, _)| *k == key) {
+                        Some(p) => p,
+                        None => {
+                            held.push((key, self.src.tile(face, key.0, key.1)?));
+                            held.len() - 1
+                        }
+                    };
+                    Ok(held[pos].1.as_ref().map_or(0.0, |tile| f64::from(tile.cell(a % g.tile, b % g.tile))))
+                };
+                let mut p = [[0.0; 4]; 4];
+                for (row, dj) in p.iter_mut().zip(-1..=2) {
+                    *row = [cell(ii - 1, jj + dj)?, cell(ii, jj + dj)?, cell(ii + 1, jj + dj)?, cell(ii + 2, jj + dj)?];
+                }
+                LAST_STENCIL.with(|c| *c.borrow_mut() = Some((self.id, face.0, ii, jj, p)));
+                p
+            }
+        };
         let e = 1e-3;
         let (x0, x1) = ((fx - e).max(0.0), (fx + e).min(1.0));
         let (y0, y1) = ((fy - e).max(0.0), (fy + e).min(1.0));
