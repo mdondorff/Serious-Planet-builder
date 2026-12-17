@@ -1,5 +1,5 @@
 # 0144 Local relief after the bake: driver-keyed recipes, unpinned on land, band-limited tiles
-Status: proposed
+Status: accepted (owner, 2026-12-17; S-Erosion-10 D1)
 Date: 2026-12-17
 Source: SPIKE-166 (`spikes/local-relief/results/results.md`, rounds 1 and 2, #2058, #2061); owner decisions D1-D8 of 2026-12-17 (`lanes/digest/review/2026-12-17-e3-port-questions.md`); challenge review `lanes/digest/review/2026-12-17-challenge-adr-0144.md`; ADR 0098, ADR 0122, ADR 0133, ADR 0138
 
