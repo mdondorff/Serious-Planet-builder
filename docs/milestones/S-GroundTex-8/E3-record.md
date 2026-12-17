@@ -19,4 +19,6 @@ Package: `spikes/local-relief/results/results.md` (rounds 1 and 2; #2058, #2061)
 - Not to port: the thread-local band limit, recipes from environment variables, the local pin (ADR 0144 point 5).
 
 ## Owner flight
-- E3 flight on the spike binary 2026-12-17 evening: see `lanes/digest/sprints/S-GroundTex-8/flight-2026-12-17/notes.md`.
+- Spike binary, both methods, 2026-12-17 evening (owner); frames and the lead's readings in `lanes/digest/sprints/S-GroundTex-8/flight-2026-12-17/notes.md`.
+- Owner: a direction worth taking: variety one can shape, the missing roughness, strong local variety at 1-2 km. Stamps: harsh, repetitive contrast in places, an unnatural rock-meadow mix, 10+ m borderline cliff (about 8 m acceptable). Noise: smoother, more natural blends, less contrast. Both: relief under 100 m too calm.
+- Faults for the port: knife-thin fins and faint straight lines in both methods (hypothesis: the slope driver read from the layer's C0 plain read switches relief in straight strips); dimples at the layer centres (the local pin, removed by D2 = c); tiles held back as too steep to morph (ADR 0074), so a slope limit per recipe; rock flecks on relief flanks (N2, material side).
