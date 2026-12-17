@@ -1,0 +1,62 @@
+# SPIKE-166 local relief recipes (spike/local-relief). One recipe section per relief family; the material section maps each surface material
+# of the body's table (ADR 0138) to a recipe and an amplitude scale ("none": no relief). Lengths in metres, slopes in degrees.
+# Pinned band (E3 attribution, lead 2026-12-16): no recipe term above about 64 m cells, so nothing pinned sits near the layer cell (101.8 m);
+# the 100-200 m band stays with the layer's change.
+
+[run]
+sub12_min_wavelength_m = 1.0   # the sub-12 m prototype column goes down to 1 m cells
+sub12_gain = 0.55
+pin_compensation = 1.0         # 1 / sqrt(1 + sum w^2) on the pinned residual
+centre_drivers = 2.0           # drivers (material, gradient, height) read at every 2nd layer cell centre (203 m) and interpolated
+
+[recipe rock]
+amplitude_m = 3.0
+basis = perlin
+wavelength_m = 64
+min_wavelength_m = 12
+lacunarity = 1.93
+gain = 0.55
+erosion_k = 4.0
+warp_m = 22
+warp_wavelength_m = 150
+gully_m = 2.5
+gully_wavelength_m = 44
+gully_octaves = 1
+gully_slope_deg = 8, 30
+stamp_kind = rock
+stamp_cell_m = 112
+stamp_texel_m = 2
+slope_deg = 5, 35, 90, 91
+slope_floor = 0.35
+
+[recipe meadow]
+amplitude_m = 0.6
+basis = perlin
+wavelength_m = 48
+min_wavelength_m = 12
+lacunarity = 1.93
+gain = 0.35
+erosion_k = 0.0
+warp_m = 20
+warp_wavelength_m = 120
+gully_m = 0.0
+gully_wavelength_m = 56
+gully_octaves = 1
+gully_slope_deg = 6, 25
+stamp_kind = meadow
+stamp_cell_m = 96
+stamp_texel_m = 2
+slope_deg = -1, 12, 90, 91
+slope_floor = 0.5
+
+[material]
+rock = rock 1.0
+scree = rock 0.6
+snow = rock 0.5
+grass = meadow 1.0
+soil = meadow 1.0
+forest = meadow 0.8
+sand = meadow 0.4
+wet = meadow 0.3
+shore = none
+seabed = none

@@ -1,0 +1,7 @@
+$ ./target/release/examples/relief_probe.exe --task watch --recipe C:/DEV/SeriousPlanetData/tmp/sgt8-e3/watch-recipe.txt --variants main,noise,stamps --reloads 1
+world open in 48.9 s
+watching C:/DEV/SeriousPlanetData/tmp/sgt8-e3/watch-recipe.txt (45 tiles of f47911; main 498 ms)
+reload 1: noise: 45 tiles regenerated in 97 ms (-80 % against main's 498 ms, 20 threads)
+reload 1: stamps: 45 tiles regenerated in 85 ms (-83 % against main's 498 ms, 20 threads)
+reload 1 done in 23.3 s
+WATCH-END
