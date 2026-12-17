@@ -10,6 +10,6 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | Id | Title | Status | Results |
 |---|---|---|---|
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
-| SPIKE-166 | Natural local relief: driver-chosen 12-200 m relief after the bake (S-GroundTex-8 E3) | park proposed (lead, 2026-12-17); owner look 2026-12-18 | `spikes/local-relief/results/results.md` |
+| SPIKE-166 | Natural local relief: driver-chosen 12-200 m relief after the bake (S-GroundTex-8 E3) | round 2 done (lead, 2026-12-17); owner look 2026-12-18 | `spikes/local-relief/results/results.md` |
 
 Every exploration gets a `SPIKE-NN` entry.
