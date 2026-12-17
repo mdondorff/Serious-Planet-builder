@@ -1,8 +1,10 @@
-# SPIKE-166 sheet: one look-compare run a place (Git Bash; the binary is spike/local-relief 5082d6ec5 built release; recipe copied beside it).
-# Columns: main (no switch), noise, stamps, sub-12 m. Poses: spikes/local-relief/results/poses/ (make_poses.py).
-BIN=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/planet-5082d6ec5.exe
-REC=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/recipes-sheet1.txt
+# SPIKE-166 sheet: one look-compare run a place (Git Bash; the binary is spike/local-relief dd20310fe built release; the recipe copied beside it).
+# Columns: main (no switch), noise, stamps, sub-12 m. Poses: spikes/local-relief/results/poses/ (make_poses.py). Stop between places: create $STOP.
+BIN=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/planet-dd20310fe.exe
+REC=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/recipes-dd20310fe.txt
+STOP=C:/DEV/SeriousPlanetData/tmp/sgt8-e3/STOP-SHEET
 for P in alpine-f47911 alpine-f35510 hills piedmont coast; do
+  [ -e $STOP ] && break
   cargo xtask look-compare --poses spikes/local-relief/results/poses/poses-$P.toml --size 1920x1080 --seed 14 --run sgt8-e3-$P \
     --regions C:/DEV/SeriousPlanetData/tmp/ag2/sgt7-rebake/regions.toml --ground-pack C:/DEV/SeriousPlanetData/tmp/ag2/sgt7-ground-1024-v2 \
     --variant main --bin $BIN --what "main: crease band (GEN-109)" \
@@ -10,3 +12,4 @@ for P in alpine-f47911 alpine-f35510 hills piedmont coast; do
     --variant stamps --bin $BIN --env PLANET_RELIEF=stamps --env PLANET_RELIEF_RECIPE=$REC --what "rock+meadow stamps" \
     --variant sub12 --bin $BIN --env PLANET_RELIEF=sub12 --env PLANET_RELIEF_RECIPE=$REC --what "noise + sub-12 m prototype (not product)"
 done
+echo SHEET-END

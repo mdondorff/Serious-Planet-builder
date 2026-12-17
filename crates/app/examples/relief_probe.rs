@@ -268,6 +268,11 @@ fn timing(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result
         let w: Vec<u64> = m.vertices.iter().map(|v| u64::from(v.height.to_bits()) ^ (u64::from(v.pos[0].to_bits()) << 32)).collect();
         planet_core::hash::hash_u64s(1, &w)
     };
+    // PLANET_PROBE_COMPACT=1: the viewer's compact tile (its parent block, driver block and bounds) instead of the mesh tile
+    let compact = std::env::var("PLANET_PROBE_COMPACT").is_ok_and(|v| v == "1");
+    let cdigest = |c: &planet_generators::compact::CompactTile| {
+        planet_core::hash::hash_u64s(2, &[u64::from(c.h_origin.to_bits()), u64::from(c.hr_min.to_bits()), c.origin.0.x.to_bits(), c.key])
+    };
     for round in 0..3 {
         for (vi, vname) in names.iter().enumerate() {
             let lr = variant(vname, text, world, cfg.seed, true)?;
@@ -275,13 +280,21 @@ fn timing(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result
             let t = Instant::now();
             let mut d1 = Vec::with_capacity(tiles.len());
             for tile in &tiles {
-                d1.push(digest(&planet_generators::mesh::tile_mesh_field(&field, &TangentWarp, *tile, 32, R)));
+                d1.push(if compact {
+                    cdigest(&planet_generators::compact::compact_tile_field(&field, &TangentWarp, *tile, 32, R))
+                } else {
+                    digest(&planet_generators::mesh::tile_mesh_field(&field, &TangentWarp, *tile, 32, R))
+                });
             }
             let one = t.elapsed().as_secs_f64() * 1000.0 / tiles.len() as f64;
             let field = world.spike166_field(lr)?;
             let t = Instant::now();
             let dn = par_map(tiles.len(), cfg.threads, |k| {
-                digest(&planet_generators::mesh::tile_mesh_field(&field, &TangentWarp, tiles[k], 32, R))
+                if compact {
+                    cdigest(&planet_generators::compact::compact_tile_field(&field, &TangentWarp, tiles[k], 32, R))
+                } else {
+                    digest(&planet_generators::mesh::tile_mesh_field(&field, &TangentWarp, tiles[k], 32, R))
+                }
             });
             let many = t.elapsed().as_secs_f64() * 1000.0 / tiles.len() as f64;
             let same = d1 == dn;

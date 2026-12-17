@@ -44,7 +44,7 @@ thread_local! {
 }
 
 /// SPIKE-166: a driver node's record: the height over the sea and the recipe weights at each slope cosine of [`RELIEF_SLOPE_COS`].
-type NodeRecord = (f64, [[f64; 4]; 9]);
+type NodeRecord = (f64, crate::local_relief::Factors);
 
 /// SPIKE-166: the slope cosines a driver node tabulates the recipe weights at (descending; a point interpolates between them).
 pub const RELIEF_SLOPE_COS: [f64; 9] = [1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.45];
@@ -963,7 +963,7 @@ impl ErosionField<'_> {
     }
 
     /// SPIKE-166: the recipe weights at `dir` from ADR 0138's material weights over the driver vector of the pre-relief height `h` and gradient `g` (m/m).
-    fn recipe_weights_at(
+    fn driver_vec(
         &self,
         lr: &crate::local_relief::LocalRelief,
         src: &dyn LatticeSource,
@@ -971,7 +971,7 @@ impl ErosionField<'_> {
         h: f64,
         g: Vec3,
         sea: f64,
-    ) -> Vec<f64> {
+    ) -> [f64; 11] {
         let gl2 = g.dot(g);
         let slope_cos = 1.0 / libm::sqrt(1.0 + gl2);
         let (t0, precip) = match read_direction(&crate::climate::SeaLevelLattice(src), &TangentWarp, dir) {
@@ -1004,9 +1004,23 @@ impl ErosionField<'_> {
         let insolation = crate::drivers::neutral_insolation(lat);
         let b = crate::surface_material::breakup(dir, self.radius_m);
         let v = [slope_cos, h - sea, 0.0, temperature, precip, soil, moisture, insolation, fill, erosion, b];
+        let _ = lr;
+        v
+    }
+
+    /// SPIKE-166: the recipe weights at `dir` from ADR 0138's material weights over the driver vector of the pre-relief height `h` and gradient `g` (m/m).
+    fn recipe_weights_at(
+        &self,
+        lr: &crate::local_relief::LocalRelief,
+        src: &dyn LatticeSource,
+        dir: Vec3,
+        h: f64,
+        g: Vec3,
+        sea: f64,
+    ) -> Vec<f64> {
+        let v = self.driver_vec(lr, src, dir, h, g, sea);
         let mw = crate::surface_material::material_weights(&lr.table, &v, None);
-        let rw = lr.recipe_weights(&mw);
-        rw
+        lr.recipe_weights(&mw)
     }
 
     /// SPIKE-166: the material drivers and the relief's point inputs at `dir` (base `e`, sea level `sea`, bake gradient `gvec` in m/rad).
@@ -1105,16 +1119,8 @@ impl ErosionField<'_> {
         }
         let d = Self::node_dir(face, n, i, j);
         let h = self.node_h(face, n, i, j);
-        let (e1, _) = d.tangent_basis();
-        let mut tab = [[0.0; 4]; RELIEF_SLOPE_COS.len()];
-        for (row, c) in tab.iter_mut().zip(RELIEF_SLOPE_COS) {
-            // a gradient of slope cosine `c` (its direction does not reach the weights)
-            let g = e1 * libm::sqrt(1.0 / (c * c) - 1.0);
-            let rw = self.recipe_weights_at(lr, &self.src, d, h, g, sea);
-            for (k, w) in rw.iter().take(4).enumerate() {
-                row[k] = *w;
-            }
-        }
+        let v = self.driver_vec(lr, &self.src, d, h, Vec3::new(0.0, 0.0, 0.0), sea);
+        let tab = crate::local_relief::node_factors(&lr.table, &v);
         let r = (h - sea, tab);
         if r.0.is_finite() {
             DRIVER_MEMO.with(|m| {
@@ -1148,16 +1154,6 @@ impl ErosionField<'_> {
             Err(e) => self.fail_text(&e),
         }
         let c = 1.0 / libm::sqrt(1.0 + g.dot(g));
-        // its place in the slope table: index and fraction (the table runs down from 1)
-        let last = RELIEF_SLOPE_COS.len() - 1;
-        let mut ti = last - 1;
-        for q in 0..last {
-            if c >= RELIEF_SLOPE_COS[q + 1] {
-                ti = q;
-                break;
-            }
-        }
-        let tf = ((RELIEF_SLOPE_COS[ti] - c) / (RELIEF_SLOPE_COS[ti] - RELIEF_SLOPE_COS[ti + 1])).clamp(0.0, 1.0);
         // the four nodes' records: this thread's last quad when the point lies in it (neighbouring vertices almost always do)
         let quad = match LAST_QUAD
             .with(|q| q.borrow().filter(|(id, f, a, b, _)| *id == self.id && *f == face.0 && *a == xi && *b == yi).map(|x| x.4))
@@ -1174,19 +1170,16 @@ impl ErosionField<'_> {
                 q
             }
         };
-        let nr = lr.file.recipes.len().min(4);
         let mut hos = 0.0;
-        let mut rw = vec![0.0; lr.file.recipes.len()];
+        let mut fac = crate::local_relief::Factors::default();
         for (qi, w) in [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy].into_iter().enumerate() {
             if w <= 0.0 {
                 continue;
             }
-            let rec = quad[qi];
-            hos += w * rec.0;
-            for cc in 0..nr {
-                rw[cc] += w * (rec.1[ti][cc] + tf * (rec.1[ti + 1][cc] - rec.1[ti][cc]));
-            }
+            hos += w * quad[qi].0;
+            fac.lerp_add(&quad[qi].1, w);
         }
+        let rw = lr.weights_from_factors(&fac, c);
         let kk = self.radius_m * core::f64::consts::FRAC_PI_4;
         let (px, py) = (s * kk, t * kk);
         let turn = crate::local_relief::HEX_TURN_DEG.to_radians();

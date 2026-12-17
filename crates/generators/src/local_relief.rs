@@ -884,6 +884,47 @@ pub fn stamp_relief(seed: u64, i: usize, r: &Recipe, ex: &[Vec<Exemplar>], pt: &
     r.amplitude_m * acc / libm::sqrt(w2)
 }
 
+/// The most table entries (substrates and overlays) a node's factors hold.
+pub const MAX_ENTRIES: usize = 16;
+
+/// A driver node's material factors (GEN-221's function split at the slope): per table entry (substrates, then overlays) the product of every
+/// response but the slope cosine's, and the slope response's break-up offset. A point multiplies in its own slope response.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Factors {
+    pub p: [f64; MAX_ENTRIES],
+    pub off: [f64; MAX_ENTRIES],
+}
+
+impl Factors {
+    /// `self (1 - t) + other t`, entry by entry.
+    pub fn lerp_add(&mut self, other: &Factors, w: f64) {
+        for k in 0..MAX_ENTRIES {
+            self.p[k] += w * other.p[k];
+            self.off[k] += w * other.off[k];
+        }
+    }
+}
+
+/// The factors of driver vector `v` (its slope channel unused) over `table`.
+pub fn node_factors(table: &SurfaceMaterialTable, v: &[f64; 11]) -> Factors {
+    let mut f = Factors::default();
+    for (k, e) in table.substrates.iter().chain(table.overlays.iter()).enumerate().take(MAX_ENTRIES) {
+        let mut prod = 1.0;
+        let mut off = 0.0;
+        for r in &e.responses {
+            let b = r.breakup * (v[planet_world_def::surface_material::BREAKUP_CHANNEL] - 0.5);
+            if r.channel == 0 {
+                off = b;
+                continue;
+            }
+            prod *= trapezoid(r.at, v[r.channel] + b);
+        }
+        f.p[k] = prod;
+        f.off[k] = off;
+    }
+    f
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 // The run's relief: recipes, the material map over the body's table, the method.
 
@@ -929,6 +970,47 @@ impl LocalRelief {
         let sub = sub12.then_some((file.sub12_min_wavelength_m, file.sub12_gain));
         let plans = file.recipes.iter().enumerate().map(|(i, r)| noise_plan(seed, i, r, sub)).collect();
         Ok(LocalRelief { method, sub12, file, material_recipe, table, seed, radius_m, guard, key, exemplars, plans })
+    }
+
+    /// The recipe weights at slope cosine `c` from a node's (interpolated) factors: GEN-221's normalisation and overlays as `material_weights` makes them.
+    pub fn weights_from_factors(&self, f: &Factors, c: f64) -> Vec<f64> {
+        let t = &self.table;
+        let ns = t.substrates.len();
+        let slope = |k: usize, e: &planet_world_def::surface_material::Entry| -> f64 {
+            match e.responses.iter().find(|r| r.channel == 0) {
+                Some(r) => trapezoid(r.at, c + f.off[k]),
+                None => 1.0,
+            }
+        };
+        let mut mw: Vec<(u16, f64)> = t.materials.iter().map(|(id, _)| (*id, 0.0)).collect();
+        let mut add = |id: u16, w: f64| {
+            if let Some(slot) = mw.iter_mut().find(|(i, _)| *i == id) {
+                slot.1 += w;
+            }
+        };
+        let mut suit = [0.0; MAX_ENTRIES];
+        let mut s = 0.0;
+        for (k, e) in t.substrates.iter().enumerate().take(MAX_ENTRIES) {
+            suit[k] = f.p[k] * slope(k, e);
+            s += suit[k];
+        }
+        let denom = s.max(1.0);
+        let mut left = 1.0;
+        let mut ow: Vec<(u16, f64)> = Vec::with_capacity(t.overlays.len());
+        for (j, e) in t.overlays.iter().enumerate().rev() {
+            let k = ns + j;
+            let cov = if k < MAX_ENTRIES { (f.p[k] * slope(k, e)).clamp(0.0, 1.0) } else { 0.0 };
+            ow.push((e.material, cov * left));
+            left *= 1.0 - cov;
+        }
+        for (k, e) in t.substrates.iter().enumerate().take(MAX_ENTRIES) {
+            add(e.material, left * suit[k] / denom);
+        }
+        add(t.fallback, left * (1.0 - s).max(0.0));
+        for (id, w) in ow {
+            add(id, w);
+        }
+        self.recipe_weights(&mw)
     }
 
     /// The per-recipe weights from the material weights (in the table's order).
@@ -1074,5 +1156,25 @@ mod tests {
         assert_eq!(f.recipes[0].basis, Basis::Billow);
         assert!(parse_recipes("[recipe a]\nfoo = 1\n").unwrap_err().contains("foo"));
         assert!(parse_recipes("[material]\nrock = nothing\n").unwrap_err().contains("nothing"));
+    }
+    #[test]
+    fn the_node_factors_give_the_material_function_at_any_slope() {
+        let table = SurfaceMaterialTable::earth();
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../spikes/local-relief/recipes.txt")).unwrap();
+        let lr = LocalRelief::new(Method::Noise, false, &text, table.clone(), 14, 6.371e6, true).unwrap();
+        for k in 0..400i64 {
+            let u = |c: i64| unit(hash3(k, c, 3, 5));
+            let v = [0.0, u(1) * 3000.0 - 50.0, 0.0, u(2) * 40.0 - 15.0, u(3) * 2500.0, u(4) * 3.0, u(5), u(6), 0.0, 0.0, u(7)];
+            let f = node_factors(&table, &v);
+            for c in [1.0, 0.93, 0.85, 0.78, 0.71, 0.6, 0.4] {
+                let mut vc = v;
+                vc[0] = c;
+                let want = lr.recipe_weights(&crate::surface_material::material_weights(&table, &vc, None));
+                let got = lr.weights_from_factors(&f, c);
+                for (a, b) in want.iter().zip(&got) {
+                    assert!((a - b).abs() < 1e-12, "case {k} slope {c}: {want:?} vs {got:?}");
+                }
+            }
+        }
     }
 }
