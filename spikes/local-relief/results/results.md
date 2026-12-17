@@ -18,7 +18,7 @@ Code location: branch `spike/local-relief` (throwaway; never merged).
 - **Water guard:** 0 cuts under a lake's level in the band, every variant and region; without the guard the relief would cut at 110-118 of 57,456 band points; main's creases cut at 105.
 - **GPU twin:** within the 1 mm bound declared before measuring: max |GPU - CPU| 0.11 mm on WARP, 0.075 mm on the RTX, 24,000 cases a run, 0 over the bound.
 - **Grid check:** no axis alignment (four-fold index -0.03 to +0.05 for the variants, +0.03 to +0.06 for main); the pin leaves a cell-periodic amplitude pattern in every pinned variant and in main (RMS near a stored sample about half the mean; modulation 1.5-1.8 against 1.1-1.3 unpinned). Its own finding below.
-- **Tile generation: the +25 % gate is not met.** Compact tiles of levels 12-17 at the sheet's code: noise +67 % (1 thread) / +65 % (20 threads), stamps +83 % / +76 %; with the local pin +45 % / +61 %. Machine shared with other lanes' prepush; least of three interleaved rounds; not a quiet measurement.
+- **Tile generation: the +25 % gate is not met.** Compact tiles of levels 12-17 at the sheet's code: noise +51 % (1 thread) / +65 % (20 threads), stamps +57 % / +81 %; about +45 % at every level from 13 to 17 and +70 % (noise) to +119 % (stamps) at level 12. Machine shared with other lanes' prepush; least of three interleaved rounds; not a quiet measurement.
 - **Frame time:** unchanged by construction: the relief changes vertex heights only; same vertex and index counts, no new pass, nothing per pixel (the twin is a compute oracle outside the frame). Not measured (no perf window).
 - **Flight streaming lag:** worse, by the tile-generation share, most on coarse tiles; capture-stills draw times (RTX, shared machine, not a measurement), alpine-f47911: eye main 150 s, noise 203 s; 300 m main 77 s, noise 234 s.
 - **Recommendation:** show the owner stamps first (rock reads as eroded rock, not texture), with noise beside it; port only after the cost levers below bring tile generation under +25 %.
@@ -82,13 +82,24 @@ Code location: branch `spike/local-relief` (throwaway; never merged).
 | b: drivers read in full at each layer centre (heavy --exclusive) | mesh | +81 % / +80 % | +86 % / +100 % | +92 % / +85 % |
 | c: node lattice 2 cells, factors, slope at the point (sheet, 025537e1f) | compact | +67 % / +65 % | +83 % / +76 % | +82 % / +81 % |
 | d: c with the local pin (r 0.35 cell) | compact | +45 % / +61 % | +51 % / +74 % | +53 % / +70 % |
+| e: c again, by level below (latest run) | compact | +51 % / +65 % | +57 % / +81 % | - |
+
+One thread, ms a tile by level (run e, `raw/timing-e-compact-by-level.md`):
+
+| variant | 12 | 13 | 14 | 15 | 16 | 17 |
+|---|---|---|---|---|---|---|
+| main | 7.36 | 5.55 | 5.52 | 5.50 | 5.72 | 5.77 |
+| noise | 12.55 | 8.00 | 7.98 | 8.01 | 8.25 | 8.66 |
+| stamps | 16.11 | 7.81 | 7.80 | 7.81 | 7.84 | 8.12 |
+| noise, local pin | 11.30 | 8.55 | 8.18 | 8.06 | 8.37 | 8.67 |
 
 - Main: 5.3-6.1 ms a tile on one thread, 1.0-1.2 ms wall a tile on 20 threads. Per height on a dense 2 m grid (one thread): main 4.6-6.1 us, noise 7.2-7.4 us, stamps 6.2 us (`raw/cost-split.txt`).
-- Where the time went (step a, per height): driver reads 10 us (layer gradient 2.7, material function 4.5, the rest the climate and change reads); the relief itself 0.3-2 us; the creases it replaces 0.7 us.
-- Coarse tiles pay most: the pin reads the relief at four centres for each vertex once the vertex spacing passes the cell, so a level-12 tile evaluates the relief about four times a vertex (main does the same with its cheaper creases).
+- Where the time went, per height on a dense grid (one thread): step a: driver reads 10 us (layer gradient 2.7, material function 4.5, the rest the climate and change reads). At the sheet's code: main 6.2-6.7 us; the stage without relief 5.5 us (the creases it replaces cost 0.7 us); inputs alone (node factors, the slope's stencil read) 7.6-8.0 us; noise reads about 1 us, the slope's read about 1 us (`raw/cost-split-factors.txt`).
+- The overhead is about 2 us a vertex at every level (the relief's noise reads, one layer stencil read for the slope, the node factors); level 12 adds the pin's centre reads (four centres a vertex once the vertex spacing passes the cell; main does the same with its cheaper creases) and, for stamps, the fall line at many hex vertices.
+- Runs c, d and e of the same code differ by up to 16 points: the machine was shared; the rows are not a quiet measurement.
 
 ## Findings
-- **The pin draws the layer's grid as amplitude, in main too.** Subtracting the bilinear interpolant of the centres zeroes the relief at every stored sample and halves its RMS near them; over a cell the RMS varies 1.5-1.8 x (unpinned 1.1-1.3 x). That is a 101.8 m lattice of calmer spots, no axis-aligned line (alignment index under 0.06). The variance compensation tried here (1 / sqrt(1 + sum w^2)) makes it worse; a local pin (the nearest centre faded out within 0.35 cell) lowers it a little and costs less; the sea floor must keep the bilinear pin (the local pin left the creases' long wavelengths there: a -3 m offset on the coast).
+- **The pin draws the layer's grid as amplitude, in main too.** Subtracting the bilinear interpolant of the centres zeroes the relief at every stored sample and halves its RMS near them; over a cell the RMS varies 1.5-1.8 x (unpinned 1.1-1.3 x). That is a 101.8 m lattice of calmer spots, no axis-aligned line (alignment index under 0.06). The variance compensation tried here (1 / sqrt(1 + sum w^2)) makes it worse; a local pin (the nearest centre faded out within 0.35 cell) lowers it a little and costs less only at level 12; the sea floor must keep the bilinear pin (the local pin left the creases' long wavelengths there: a -3 m offset on the coast).
 - **Drivers must be read on fixed cells, not per point.** Read per point the drivers cost twice the whole height; on a lattice of nodes with the slope applied per point they cost about 1 us. Material from node slopes alone (no per-point slope) lost the rock bands narrower than about 200 m (f47911's rock RMS fell from 0.86 to 0.46 m).
 - **Stamps are cheaper than noise per point on fine tiles** (6.2 against 7.3 us a height: one exemplar read per hex tap against about a dozen gradient-noise reads) and dearer on coarse tiles, where the fall line per hex vertex is read for few vertices.
 - **Relief of 12-64 m changes slope more than height:** at f47911 stamps raise the relief's slope RMS from main's 0.128 to 0.185 at a lower height RMS (0.94 against 1.31 m).
@@ -96,8 +107,10 @@ Code location: branch `spike/local-relief` (throwaway; never merged).
 ## Cost levers (not built; each with its expected share)
 | lever | expected | needs |
 |---|---|---|
-| local pin (built, measured) | -20 points of the 67 | a pin decision; sea floor keeps the bilinear pin |
-| fewer noise reads: one shared warp, gullies only on rock, three octaves | -10 to -15 points (estimate) | recipe changes |
+| local pin (built, measured) | none at levels 13-17, -10 % at level 12 (run e) | a pin decision; the sea floor keeps the bilinear pin |
+| the point's slope from the stencil the height already reads (today a second read of the layer) | about 1 us of the 2 us a vertex (cost split, `raw/cost-split-factors.txt`) | an `ErosionLayer` read that returns change and gradient together |
+| no allocations per point (weights and point inputs in arrays) | a few tenths of a us (estimate) | code only |
+| one warp shared by the recipes (built, measured) | none: +60 % against +59 % (`raw/timing-f-shared-warp.md`) | - |
 | tiles coarser than the relief sample band-limited relief (octaves under two vertex spacings left out) | most of the coarse-tile share | a decision whether a tile's vertex heights may be a filtered field (CON-05, CON-07); collision reads the full function |
 | GPU generation of the relief part through the twin | the relief's CPU share | CON-28: the relief is presentation only if no CPU system reads it, else an ADR |
 

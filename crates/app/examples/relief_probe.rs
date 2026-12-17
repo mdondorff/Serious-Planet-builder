@@ -273,18 +273,25 @@ fn timing(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result
     let cdigest = |c: &planet_generators::compact::CompactTile| {
         planet_core::hash::hash_u64s(2, &[u64::from(c.h_origin.to_bits()), u64::from(c.hr_min.to_bits()), c.origin.0.x.to_bits(), c.key])
     };
+    let mut levels: Vec<[f64; 6]> = vec![[f64::INFINITY; 6]; names.len()];
     for round in 0..3 {
         for (vi, vname) in names.iter().enumerate() {
             let lr = variant(vname, text, world, cfg.seed, true)?;
             let field = world.spike166_field(lr.clone())?;
             let t = Instant::now();
             let mut d1 = Vec::with_capacity(tiles.len());
+            let mut per = [0.0f64; 6];
             for tile in &tiles {
+                let tt = Instant::now();
                 d1.push(if compact {
                     cdigest(&planet_generators::compact::compact_tile_field(&field, &TangentWarp, *tile, 32, R))
                 } else {
                     digest(&planet_generators::mesh::tile_mesh_field(&field, &TangentWarp, *tile, 32, R))
                 });
+                per[(tile.level() as usize).saturating_sub(12).min(5)] += tt.elapsed().as_secs_f64() * 1000.0;
+            }
+            for (l, v) in per.iter().enumerate() {
+                levels[vi][l] = levels[vi][l].min(*v * 6.0 / tiles.len() as f64);
             }
             let one = t.elapsed().as_secs_f64() * 1000.0 / tiles.len() as f64;
             let field = world.spike166_field(lr)?;
@@ -313,6 +320,17 @@ fn timing(cfg: &Cfg, world: &WorldTerrain, text: &str, names: &[&str]) -> Result
             (many / bn - 1.0) * 100.0,
             if same { "yes" } else { "NO" }
         ));
+    }
+    report.push_str("
+One thread, ms a tile by level (least of the rounds):
+
+| variant | 12 | 13 | 14 | 15 | 16 | 17 |
+|---|---|---|---|---|---|---|
+");
+    for (vi, vname) in names.iter().enumerate() {
+        let l = levels[vi];
+        report.push_str(&format!("| {vname} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} |
+", l[0], l[1], l[2], l[3], l[4], l[5]));
     }
     std::fs::write(cfg.out.join("timing.md"), &report).map_err(|e| e.to_string())?;
     println!("{report}");

@@ -111,6 +111,8 @@ pub struct RecipeFile {
     pub node_gradient: f64,
     /// The pin's kernel: 0 the bilinear interpolant of the four centres (GEN-187's), else the nearest centre alone, faded out within this many cells.
     pub pin_kernel: f64,
+    /// One warp for every recipe (the first recipe's warp terms, each recipe's own `warp_m`): 1 on, 0 off.
+    pub shared_warp: f64,
 }
 
 fn parse_num(v: &str, at: &str) -> Result<f64, String> {
@@ -142,6 +144,7 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
         centre_drivers: 0.0,
         node_gradient: 1.0,
         pin_kernel: 0.0,
+        shared_warp: 0.0,
     };
     enum Sec {
         None,
@@ -187,6 +190,7 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
                 "centre_drivers" => f.centre_drivers = parse_num(v, &at)?,
                 "node_gradient" => f.node_gradient = parse_num(v, &at)?,
                 "pin_kernel" => f.pin_kernel = parse_num(v, &at)?,
+                "shared_warp" => f.shared_warp = parse_num(v, &at)?,
                 _ => return Err(format!("{at}: unknown run key `{k}`")),
             },
             Sec::Material => {
@@ -532,14 +536,24 @@ pub fn noise_relief(seed: u64, i: usize, r: &Recipe, pt: &PointIn, min_cell_m: O
 
 /// [`noise_relief`] over a made plan.
 pub fn noise_relief_plan(r: &Recipe, plan: &NoisePlan, pt: &PointIn) -> f64 {
+    noise_relief_plan_with(r, plan, pt, None)
+}
+
+/// The tangent warp direction of a plan's warp terms at a point (three noise reads), before the recipe's `warp_m`.
+pub fn warp_unit(plan: &NoisePlan, pt: &PointIn) -> [f64; 3] {
+    let mut w = [0.0; 3];
+    for (a, t) in plan.warp.iter().enumerate() {
+        w[a] = perlin_world(pt.p, t.cell_m, t.rot, t.salt).0;
+    }
+    tangent(w, pt.d)
+}
+
+/// [`noise_relief_plan`] with the warp direction given (one warp shared by the recipes, `shared_warp`), or made from the plan's own terms.
+pub fn noise_relief_plan_with(r: &Recipe, plan: &NoisePlan, pt: &PointIn, shared: Option<[f64; 3]>) -> f64 {
     // Domain warp: a tangent displacement from three noise reads.
     let mut p = pt.p;
     if !plan.warp.is_empty() {
-        let mut w = [0.0; 3];
-        for (a, t) in plan.warp.iter().enumerate() {
-            w[a] = perlin_world(pt.p, t.cell_m, t.rot, t.salt).0;
-        }
-        let w = tangent(w, pt.d);
+        let w = shared.unwrap_or_else(|| warp_unit(plan, pt));
         p = [p[0] + r.warp_m * w[0], p[1] + r.warp_m * w[1], p[2] + r.warp_m * w[2]];
     }
     // fBm with derivative damping.
@@ -1032,6 +1046,7 @@ impl LocalRelief {
     pub fn relief(&self, pt: &PointIn, fall: &dyn Fn(f64, i64, i64) -> [f64; 2]) -> f64 {
         let sd = slope_deg(pt.grad);
         let mut out = 0.0;
+        let mut shared: Option<[f64; 3]> = None;
         for (i, r) in self.file.recipes.iter().enumerate() {
             let w = pt.recipe_weights[i];
             if w <= 1e-3 {
@@ -1043,6 +1058,10 @@ impl LocalRelief {
             }
             let v = match (self.method, &self.exemplars) {
                 (Method::Stamps, Some(ex)) => stamp_relief(self.seed, i, r, ex, pt, fall),
+                _ if self.file.shared_warp > 0.0 && !self.plans[0].warp.is_empty() => {
+                    let w = *shared.get_or_insert_with(|| warp_unit(&self.plans[0], pt));
+                    noise_relief_plan_with(r, &self.plans[i], pt, Some(w))
+                }
                 _ => noise_relief_plan(r, &self.plans[i], pt),
             };
             out += w * resp * v;

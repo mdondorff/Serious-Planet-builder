@@ -1166,7 +1166,7 @@ impl ErosionField<'_> {
         let (fx, fy) = ((x - (xi / k) as f64).clamp(0.0, 1.0), (y - (yi / k) as f64).clamp(0.0, 1.0));
         // the point's slope
         let mut g = gvec * (1.0 / self.radius_m);
-        match layer.change_gradient(dir) {
+        match if crate::local_relief::prof() & 1 != 0 { Ok(Vec3::new(0.0, 0.0, 0.0)) } else { layer.change_gradient(dir) } {
             Ok(gl) => g = g + gl * (1.0 / self.radius_m),
             Err(e) => self.fail_text(&e),
         }
