@@ -1,0 +1,1 @@
+- 2026-12-17 E1 (S-GroundTex-8): Earth default grass albedo [0.110, 0.195, 0.063] (15 % less chroma, same luminance), LOOK-015, 4 lit_material goldens blessed on three adapters (#2057); change e1-grass-saturation archived.
