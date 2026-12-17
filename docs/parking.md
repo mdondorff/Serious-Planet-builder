@@ -4,7 +4,7 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 
 ## Next sprint (from S-GroundTex-7, 2026-12-15)
 - Alpine `<= 2.5 ms` cost levers (owner, 2026-12-15: D3 parked `SPIKE-165` per-node `sm_mean` pruning because static 3-entry `ceil3` saved only `-0.079 ms` / `-3,712 B` at `0 B local`, `docs/archive/S-GroundTex-7/E3-record.md`): attack `material_breakup` (`-10,368 B`, 24 hashes/px) and/or M2's 2nd texture set (`-28,544 B`, second `e5_sample_f` on blended pixels).
-- Ground-textures O5 look polish & flight sign-off (owner, 2026-12-15): fly the rebaked 4 regions on merged `E1+E2` + `E4`, and optionally desaturate Earth default `grass` albedo in `SurfaceMaterialLook` config (`[0.10, 0.20, 0.045]` -> warmer olive, pure look data, zero shader change).
+- Ground-textures O5 look polish & flight sign-off (owner, 2026-12-15): fly the rebaked 4 regions on merged `E1+E2` + `E4`; the grass desaturation is done (S-GroundTex-8 E1, #2057).
 
 ## Owner items moved from docs/status.md at P3's closure (2026-11-27)
 - For later planning: owner test 2026-10-27 groups F and G scope, the 1 m / 500 m exception (`docs/milestones/M8/owner-test-2026-10-27/README.md`).
