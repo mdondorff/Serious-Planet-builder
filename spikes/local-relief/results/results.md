@@ -10,10 +10,12 @@ Evaluation (quantitative): tile generation against main on the same tiles, 1 thr
 Evaluation (visual): look-compare sheets, columns main, noise, stamps, sub-12 m; poses at 1.8 m, 30 m and 300 m over the four bench regions (alpine at the owner's f47911 and f35510); sun 20 degrees up; CPU hillshade crops of five places.
 Falsifier: the variants keep the worms or show a grid form, or cost over +25 % with no lever left.
 Code location: branch `spike/local-relief` (throwaway; never merged).
+Finding: recipe relief chosen by ADR 0138's material removes the worms in both methods, keeps the store bit-equal, meets the water guard (0 cuts) and the twin bound (0.11 mm against 1 mm); tile generation costs +44 % (noise) and +47 % (stamps) against the +25 % gate, and the GEN-187 pin draws the layer's grid as amplitude in main and in every pinned variant.
+Decision: park (proposed to the lead): stamps first in the owner's look; the port waits for the pin decision and the cost levers.
 
 ## Answer (2026-12-17; sheet and numbers at `spike/local-relief` 025537e1f unless a row says otherwise)
-- **Worms: gone in both methods.** On land the crease band (GEN-109) is replaced, not retuned (E3 attribution, `spikes/local-relief/results/attribution.md` on `spike/e3-attribution`: the worms are the crease form over octaves 7-11). Rock and meadow get their own relief from ADR 0138's material weights; the CPU hillshades show no loop-and-branch valleys in either method (Visuals).
-- **Look, my reading (not measured):** stamps rock reads as gullied bands with ribs down the fall line; noise rock reads craggy; both meadows read as soft hummocks; stamps meadow carries faint thin lines where a little rock weight mixes in. The owner picks from the sheet.
+- **Worms: gone in both methods.** On land the crease band (GEN-109) is replaced, not retuned (E3 attribution, `attribution.md` beside this record, #2056: the worms are the crease form over octaves 7-11). Rock and meadow get their own relief from ADR 0138's material weights; the CPU hillshades show no loop-and-branch valleys in either method (Visuals).
+- **Look, my reading (not measured):** stamps rock reads as gullied bands with ribs down the fall line (piedmont, f47911); noise rock reads mottled and craggy; both meadows read as soft hummocks, smoother than main; on soil (f35510) the variants are calm where main shows its worm network, perhaps too calm (the meadow recipe's 0.6 m). Faults: stamps draw a thin bright gouge where a little rock weight mixes into meadow (f35510 30 m). No grid-aligned form seen in any still. The owner picks from the sheet.
 - **Store:** relief pinned at the layer's centres (GEN-187's bilinear pin): at 16,000 random stored samples the drawn ground equals base plus change exactly, every variant (`raw/store-check.md`). Per the attribution no recipe term sits above a 64 m lattice cell; the 100-200 m band stays with the layer's change.
 - **Water guard:** 0 cuts under a lake's level in the band, every variant and region; without the guard the relief would cut at 110-118 of 57,456 band points; main's creases cut at 105.
 - **GPU twin:** within the 1 mm bound declared before measuring: max |GPU - CPU| 0.11 mm on WARP, 0.075 mm on the RTX, 24,000 cases a run, 0 over the bound.
@@ -114,7 +116,7 @@ Run g, same layout (`raw/timing-g-stencil-cache-no-alloc.md`):
 - **Stamps are cheaper than noise per point on fine tiles** (6.2 against 7.3 us a height: one exemplar read per hex tap against about a dozen gradient-noise reads) and dearer on coarse tiles, where the fall line per hex vertex is read for few vertices.
 - **Relief of 12-64 m changes slope more than height:** at f47911 stamps raise the relief's slope RMS from main's 0.128 to 0.185 at a lower height RMS (0.94 against 1.31 m).
 
-## Cost levers (not built; each with its expected share)
+## Cost levers (measured where built)
 | lever | expected | needs |
 |---|---|---|
 | local pin (built, measured) | none at levels 13-17, -10 % at level 12 (run e) | a pin decision; the sea floor keeps the bilinear pin |
@@ -155,7 +157,66 @@ What it would have to change:
 - A port needs, in order: the pin decision (local pin or a store contract that does not freeze the samples at the centres), the noise-read reductions, then a quiet REND-077/BUDG timing of tile generation and flight lag. Estimate: 2-3 PRs for the stage, recipe parser and twin with oracle; 1 PR for the driver lattice; plus the pin ADR.
 
 ## Visuals
-VISUALS
+Full sheets (look-compare, with the diff panels against main and `index.md`): `C:/DEV/SeriousPlanetData/tmp/sgt8-e3/sheet/sgt8-e3-<place>/` (113 MB, not committed); RTX 3080 Ti, 1920 x 1080 a still, capture-stills over the regions world with the ground pack `sgt7-ground-1024-v2`, binary 025537e1f. Below, each pose as a 2 x 2 grid: main (top left), noise (top right), stamps (bottom left), sub-12 m prototype (bottom right). Poses: eye 1.8 m, pitch 4 degrees; 30 m, 150 m behind, pitch 15; 300 m, 900 m behind, pitch 20; sun 20 degrees up (`results/poses/`).
+
+![CPU hillshades of five places](images/crops-hillshade.jpg)
+CPU hillshade, 768 m squares at 1.5 m, north up; columns main, noise, stamps, sub-12 m; rows f35510, f47911, hills, piedmont, coast. Geometry only: main's loops, the variants' rock bands and meadows.
+
+![exemplars rock](images/exemplars-rock.png)
+The three rock exemplars (256 x 256 at 2 m, downhill to the bottom), hillshaded at 4 m RMS.
+
+![exemplars meadow](images/exemplars-meadow.png)
+The three meadow exemplars, same scale.
+
+### Alpine, the owner's frame f47911 (grass slope near rock bands)
+![alpine-f47911 eye](images/alpine-f47911-eye.jpg)
+eye height: the grass slope uphill; the creases' ripples in main, smoother ground in the variants. My reading, not measured.
+
+![alpine-f47911 m30](images/alpine-f47911-m30.jpg)
+30 m: rounded meadow; main's worm ripples gone in the variants. My reading, not measured.
+
+![alpine-f47911 m300](images/alpine-f47911-m300.jpg)
+300 m: the valley and the rock-banded peak; differences small at this distance. My reading, not measured.
+
+### Alpine, the owner's frame f35510 (soil and scree dome)
+![alpine-f35510 eye](images/alpine-f35510-eye.jpg)
+eye height: main's crease ridge across the view; the variants flat-rolling. My reading, not measured.
+
+![alpine-f35510 m30](images/alpine-f35510-m30.jpg)
+30 m: main's worm network on the dome; noise smooth; stamps one bright gouge where a rock exemplar mixes in (the thin-line fault). My reading, not measured.
+
+![alpine-f35510 m300](images/alpine-f35510-m300.jpg)
+300 m: the dome from above; main reticulated, the variants calm. My reading, not measured.
+
+### Hills (dry sand and soil)
+![hills eye](images/hills-eye.jpg)
+eye height: low relief everywhere; little to choose. My reading, not measured.
+
+![hills m30](images/hills-m30.jpg)
+30 m: main's faint crease ripples against soft hummocks. My reading, not measured.
+
+![hills m300](images/hills-m300.jpg)
+300 m: the plain; the differences are near the threshold of seeing. My reading, not measured.
+
+### Piedmont (a 33-degree slope with rock bands)
+![piedmont eye](images/piedmont-eye.jpg)
+eye height on the rock-meadow slope. My reading, not measured.
+
+![piedmont m30](images/piedmont-m30.jpg)
+30 m (looking over the slope): noise rock mottled; stamps rock streaked down the fall line; main crease-textured. My reading, not measured.
+
+![piedmont m300](images/piedmont-m300.jpg)
+300 m: the slope and the valley; stamps' rock bands read as gullied rock. My reading, not measured.
+
+### Coast (a flat sand plain 2 m above the sea)
+![coast eye](images/coast-eye.jpg)
+eye height: the relief fades near the sea level; all four nearly alike. My reading, not measured.
+
+![coast m30](images/coast-m30.jpg)
+30 m: flat; differences small. My reading, not measured.
+
+![coast m300](images/coast-m300.jpg)
+300 m: the plain and the shore line; no puddle or cut at the shore. My reading, not measured.
 
 ## Reproduce
 - Branch `spike/local-relief`; binary of the sheet `C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/planet-025537e1f.exe`, recipe `.../recipes-025537e1f.txt`.
