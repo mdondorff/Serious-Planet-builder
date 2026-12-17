@@ -11,7 +11,8 @@ Evaluation (visual): look-compare sheets, columns main, noise, stamps, sub-12 m;
 Falsifier: the variants keep the worms or show a grid form, or cost over +25 % with no lever left.
 Code location: branch `spike/local-relief` (throwaway; never merged).
 Finding: recipe relief chosen by ADR 0138's material removes the worms in both methods, keeps the store bit-equal, meets the water guard (0 cuts) and the twin bound (0.11 mm against 1 mm); tile generation costs +44 % (noise) and +47 % (stamps) against the +25 % gate, and the GEN-187 pin draws the layer's grid as amplitude in main and in every pinned variant.
-Decision: park (proposed to the lead): stamps first in the owner's look; the port waits for the pin decision and the cost levers.
+Decision: revise (lead, 2026-12-17; row parked unless the owner rules otherwise at the look): tile generation fails +25 %; the port waits for a pin ADR, the cost levers and a quiet timing run; the owner picks noise or stamps on the sheet.
+Round 2 finding (2026-12-17): relief keyed on the stage drivers (no material cycle); gouge N1 gone (contrast blend), N2 traced to the drawn material on the relief's own flanks; the driver lattice draws no grid (stress test: alignment +0.02 with the displaced B-spline read against +0.10 bilinear); the local pin cuts the pin's amplitude pattern about two thirds of the way to the unpinned floor; tile generation +16 % (r2 stamps) / +21 % (r2 noise) at one thread with the coarse-tile band limit, +52 % / +45 % without it.
 
 ## Answer (2026-12-17; sheet and numbers at `spike/local-relief` 025537e1f unless a row says otherwise)
 - **Worms: gone in both methods.** On land the crease band (GEN-109) is replaced, not retuned (E3 attribution, `attribution.md` beside this record, #2056: the worms are the crease form over octaves 7-11). Rock and meadow get their own relief from ADR 0138's material weights; the CPU hillshades show no loop-and-branch valleys in either method (Visuals).
@@ -224,3 +225,100 @@ eye height: the relief fades near the sea level; all four nearly alike. My readi
 - Numbers: `cargo run --release -p planet --example relief_probe -- --task crops|guard|grid|pin|timing [--variants main,noise,stamps,sub12]`; a variant takes run keys after `+` (`noise+pin_kernel=0.35`); `PLANET_PROBE_COMPACT=1` times compact tiles.
 - Twin: `cargo test --release -p planet-render --test oracle_all oracle_local_relief -- --nocapture` (`PLANET_ADAPTER=hardware` for the RTX).
 
+## Round 2 (2026-12-17): driver-keyed relief, coarse reads without a grid, band limit
+Brief: research log, 2026-12-17 (the owner: material follows the surface, so relief chosen by the material weights is a cycle, material -> relief -> slope -> material; grids from coarse reads must be invisible). Code at `spike/local-relief` 892e99b6f plus the 3 x 3 node cache (output unchanged); recipe `spikes/local-relief/recipes-r2.txt`; sheet binary `C:/DEV/SeriousPlanetData/tmp/sgt8-e3/bin/planet-r2.exe`.
+
+### Answer
+- **No cycle:** a recipe's weight is now a product of trapezoid responses over the stage drivers (`when_<driver> = a, b, c, d` in the recipe): the pre-relief slope and curvature at the point, and at the driver nodes height over the sea, temperature, precipitation, the seed's rock hardness (lithology), and the channels' soil depth, moisture, erosion and fill depth (neutral in the editor's world: channels off). The surface material function is not read; the drawn material stays downstream of the final surface. The weights sum to at most 1; the fallback recipe (meadow) takes the rest. `[material]` is gone from the round-2 file.
+- **Gouge (N1): gone, and explained.** Round 1 added each recipe's relief times its weight, so a rock weight of 0.1 on meadow cut 10 % of the rock exemplar's channels (up to 0.3-0.5 m deep, 2-4 m wide) into the meadow: a thin bright line at low sun. Round 2 blends with the weights cubed and normalised (`blend_power = 3`): a rock weight of 0.1 against meadow 0.9 shows 0.14 % of the rock relief. f35510's hillshade and the 30 m still show no gouge. A height blend (the higher biased value wins: rock crests poke through meadow) was tried first and dropped: hard rims along every rock edge (`images/r2-crops-hillshade.jpg` keeps the contrast blend).
+- **N2 (blobby rock edge, piedmont 30 m):** still there, and mostly not the relief's edge. In the 30 m still the soft, molten-looking patches are rock-coloured texture on the steep flanks of each hummock and hollow: the drawn material follows the final surface's per-pixel slope (ADR 0138, point 11: the morph-blended normal), so relief of 12-64 m flips the material to rock on its own steep faces, in r1 and r2 alike. The CPU hillshades (geometry only) show no blob at the rock edge. Removing it is a material-side choice (read the material's slope at a scale above the relief's, ADR 0138's landform scale), outside E3; named, not done. Crop: `images/r2-n2-piedmont-m30.jpg` (main, r1 stamps, r2 stamps).
+- **Grid from coarse reads:** the node lattice now carries only drivers that vary over kilometres (climate, hardness, height); everything that varies at the cell scale (slope, curvature) is the point's own. Read through a noise-displaced point (up to 0.6 node spacing, its amplitude varying) with quadratic B-spline weights (C1, 3 x 3 nodes). Measured: the unpinned relief's cell-phase modulation equals the floor of round 1's unpinned relief (hills / piedmont / coast 1.15 / 1.26 / 1.12 against 1.17 / 1.29 / 1.12), and switching the displacement off changes no digit: on this world the lattice draws nothing either way. Stress test (`raw/recipes-r2-gridtest.txt`: one recipe's weight a steep ramp over white noise a node, the worst a node driver can do; unpinned): the relief gradient's four-fold alignment is +0.07 to +0.10 with the bilinear read, +0.045 to +0.063 with the B-spline read, +0.018 to +0.023 with the B-spline read through the displaced point (the noise floor of this probe is about +0.02; `raw/r2-grid-stress-node-noise.md`). So the displaced B-spline read removes the lattice's axis bias where a node driver does vary at the node scale (the channels, when on); on this world's drivers it changes nothing and costs 0.5 ms a tile (8 points).
+- **The pin:** the local pin (the nearest stored sample's value faded out within 0.3 cell, the radius varying 0.4 either way with a noise; the sea floor keeps the bilinear pin, blended over 10-60 m above the sea) lowers the pin's amplitude pattern from round 1's 1.60 / 1.72 / 1.56 to 1.21 / 1.35 / 1.35 (r2 noise), against the unpinned floor 1.15 / 1.26 / 1.12; RMS near a stored sample rises from 0.45 to 0.56-0.66 of the mean. Within the store contract (drawn ground = stored sample at every centre, 16,000 of 16,000 exact) this is about two thirds of the way to the floor; the rest needs a contract that lets the drawn ground leave the stored samples (the pin ADR).
+- **Band limit:** tiles leave out lattice terms under two vertex spacings (levels 12 and 13 then hold no relief at all, so no centre is read). Tile generation: r2 stamps +16 % (1 thread) / +19 % (20 threads), r2 noise +21 % / +25 %; without the displaced read +10 % / +18 % and +16 % / +21 %. Without the band limit: +52 % / +68 % and +45 % / +49 %. **The +25 % gate is met only with the band limit**, on a shared machine. The question it raises (not decided here): a tile of level L then holds a filtered height, not the field's `height(dir)` (CON-05 says tiles are disposable runtime caches; CON-07 says data that CPU systems read is a field): if collision, picking or placement ever read a coarse tile's vertex heights, the band-limited tile is a second implementation of the field and needs CON-07's declared equivalence, or those systems must read the field itself.
+- **Store, water, twin:** store bit-equal at 16,000 of 16,000 centres (r2 noise and stamps); water guard 0 cuts (unguarded 192 and 177 of 57,456 band points); the twin's noise and stamp functions are unchanged from round 1 (0.11 / 0.075 mm); the round-2 weights and blend are CPU arithmetic not yet in the WGSL twin.
+- **main redrawn with the round-2 binary equals round 1's main pixel for pixel** at every pose (`sheet-r2/index.md`): the round-2 code leaves main untouched and the stills are deterministic.
+
+### Look (my reading, not measured)
+- alpine f35510 (soil dome): r1 stamps' gouge (N1) is gone in r2 stamps; both r2 columns show gentle swales, a little more relief than r1 (the meadow recipe now has the whole weight where r1 split it over soil, scree and grass at lower scales).
+- alpine f47911 (grass slope, rock bands): r2 meadow slightly more textured than r1; the rock bands read as in r1; at 300 m the change from main stays small (the 100-200 m band stays with the layer, N4).
+- piedmont (rock-grass slope): rock bands as in r1; the N2 blotches remain (above).
+- hills and coast (low, dry): small differences; r2 a little rougher than r1 (fallback meadow at full weight).
+- No grid-aligned form seen in any round-2 still or hillshade.
+
+### Numbers
+| measure | main | r1 noise | r1 stamps | r2 noise | r2 stamps |
+|---|---|---|---|---|---|
+| relief RMS m, f35510 / f47911 / piedmont | 0.82 / 1.31 / 0.22 | 0.44 / 0.86 / 0.38 | 0.48 / 0.94 / 0.37 | 0.63 / 1.14 / 0.47 | 0.68 / 1.18 / 0.45 |
+| pin modulation, hills / piedmont / coast (floor 1.15 / 1.26 / 1.12) | 1.64 / 1.79 / 1.73 | 1.60 / 1.72 / 1.56 | 1.53 / 1.73 / 1.58 | 1.21 / 1.35 / 1.35 | 1.21 / 1.44 / 1.42 |
+| RMS near a stored sample / mean | 0.46-0.50 | 0.42-0.47 | 0.45-0.47 | 0.56-0.64 | 0.54-0.66 |
+| four-fold alignment, range of 4 regions | +0.031 to +0.064 | -0.019 to +0.022 | +0.005 to +0.050 | -0.025 to +0.021 | -0.006 to +0.131 |
+| tile generation 1T / 20T, no band limit | - | +44 % / +53 % | +47 % / +73 % | +45 % / +49 % | +52 % / +68 % |
+| tile generation 1T / 20T, band limit | - | - | - | +21 % / +25 % | +16 % / +19 % |
+| store centres exact | 16,000 | 16,000 | 16,000 | 16,000 | 16,000 |
+| water cuts in the band | 105 | 0 | 0 | 0 | 0 |
+
+- r2 stamps' piedmont alignment (+0.131) is the fall line: the stamps turn their gullies down the slope, and that slope runs near a face axis there; not a lattice form.
+- The 2-cell modulation (the driver lattice's phase) follows the 1-cell one in every row: r2 noise unpinned 1.11 / 1.23 / 1.09 (`raw/r2-grid.md`).
+- Rock weight over 0.5 on 2.7 % of the alpine region, 1.1 % of piedmont (`raw/r2-drivers.md`): pre-relief slope p95 is 25 and 20 degrees there; the rock recipe's slope ramp 22-34 degrees, hardness ramp 0-0.3.
+- Timing: least of three interleaved rounds, compact tiles, 270 tiles of levels 12-17 (`raw/r2-timing.md`); by level, the band limit brings levels 12-13 to main's cost and leaves levels 14-17 at +20-41 %.
+
+### What a port would need (round 2)
+1. The pin ADR (local pin within the store contract, or a contract that frees the drawn ground at the centres).
+2. A decision on band-limited coarse tiles (CON-05 / CON-07 above); without it the stage misses +25 %.
+3. The round-2 weights and blend in the WGSL twin with their oracle case.
+4. The driver interface as a spec: the driver list, units, where each is read (point or node), the fallback rule.
+5. A quiet timing run (every timing here shared the machine).
+
+### Visuals (round 2)
+Sheet: `C:/DEV/SeriousPlanetData/tmp/sgt8-e3/sheet-r2/sheet-<place>-<pose>.png` (five columns), `index.md`. Below, each pose as main | r1 noise | r1 stamps (top) and r2 noise | r2 stamps (bottom).
+
+![round 2 hillshades](images/r2-crops-hillshade.jpg)
+CPU hillshade, 768 m at 1.5 m: columns main, r1 noise, r1 stamps, r2 noise, r2 stamps; rows f35510, f47911, hills, piedmont, coast.
+
+![N2 at piedmont 30 m](images/r2-n2-piedmont-m30.jpg)
+N2 box at piedmont 30 m: main, r1 stamps, r2 stamps (left to right): rock-coloured patches on the relief's steep flanks, in r1 and r2.
+
+![alpine f47911 eye 1.8 m](images/r2-alpine-f47911-eye.jpg)
+alpine f47911, eye 1.8 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![alpine f47911 30 m](images/r2-alpine-f47911-m30.jpg)
+alpine f47911, 30 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![alpine f47911 300 m](images/r2-alpine-f47911-m300.jpg)
+alpine f47911, 300 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![alpine f35510 eye 1.8 m](images/r2-alpine-f35510-eye.jpg)
+alpine f35510, eye 1.8 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![alpine f35510 30 m](images/r2-alpine-f35510-m30.jpg)
+alpine f35510, 30 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![alpine f35510 300 m](images/r2-alpine-f35510-m300.jpg)
+alpine f35510, 300 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![hills eye 1.8 m](images/r2-hills-eye.jpg)
+hills, eye 1.8 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![hills 30 m](images/r2-hills-m30.jpg)
+hills, 30 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![hills 300 m](images/r2-hills-m300.jpg)
+hills, 300 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![piedmont eye 1.8 m](images/r2-piedmont-eye.jpg)
+piedmont, eye 1.8 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![piedmont 30 m](images/r2-piedmont-m30.jpg)
+piedmont, 30 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![piedmont 300 m](images/r2-piedmont-m300.jpg)
+piedmont, 300 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![coast eye 1.8 m](images/r2-coast-eye.jpg)
+coast, eye 1.8 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![coast 30 m](images/r2-coast-m30.jpg)
+coast, 30 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
+
+![coast 300 m](images/r2-coast-m300.jpg)
+coast, 300 m: main | r1 noise | r1 stamps (top), r2 noise | r2 stamps (bottom). RTX, 1920 x 1080 a still.
