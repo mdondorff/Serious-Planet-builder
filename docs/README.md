@@ -40,6 +40,7 @@ Kept where they are (the owner's guardrails, 2026-11-27):
 | A proposed later river project (assisted rivers after erosion) and the seams it needs | `docs/design/rivers-after-erosion.md` (proposal, non-normative) |
 | Downstream (`M10`–`M13` / game) producer seams for `G3` and `P4` | `docs/design/hydrology-downstream-seams.md` (parked) |
 | The driver regions (ADR 0117, proposed) | `docs/design/driver-regions.md` |
+| An epic's components, oracles and design seeds | `docs/design/<epic>-testability.md` (proposed concept, non-binding) |
 | The current rules, numbers and budgets per subsystem | `openspec/specs/<subsystem>/spec.md` |
 | Work in progress on a subsystem | `openspec/changes/<id>/` |
 | Requirement IDs that must never be issued again | `openspec/retired-ids.txt` |
