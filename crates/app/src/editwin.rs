@@ -583,6 +583,13 @@ impl EditRuntime {
 
     fn rebuild_materials_view(&mut self) {
         let (fb_albedo, fb_roughness, _) = self.material_look.fallback();
+        let selected_region_surface_type = self.session.selected_item().and_then(|item| {
+            if item.kind != "region" {
+                return None;
+            }
+            let idx = item.params.get("surface_type").copied().unwrap_or(0.0).max(0.0) as usize;
+            (idx < planet_world_def::region::SURFACE_TYPES.len()).then_some(idx)
+        });
         self.materials_view = MaterialsView {
             probe: self.cursor_material.clone(),
             look_on: self.material_look.on(),
@@ -600,6 +607,7 @@ impl EditRuntime {
             relief_is_sample: self.relief_is_sample,
             world_path: self.world_path.as_ref().map(|p| p.display().to_string()),
             curve_status: self.curve_status.clone(),
+            selected_region_surface_type,
         };
     }
 
@@ -1438,12 +1446,17 @@ impl EditRuntime {
                 Event::Select(id) => {
                     self.session.select(id);
                     self.stats.selected += 1;
+                    self.rebuild_materials_view();
                 }
                 Event::FlyTo(id) => {
                     self.session.select(id);
                     self.fly = Some(id);
+                    self.rebuild_materials_view();
                 }
-                Event::Deselect => self.session.deselect(),
+                Event::Deselect => {
+                    self.session.deselect();
+                    self.rebuild_materials_view();
+                }
                 Event::Undo => match self.session.undo() {
                     Ok(Some(a)) => {
                         self.stats.undone += 1;
@@ -1514,7 +1527,10 @@ impl EditRuntime {
                     self.note(r.map_err(SessionError::Refused));
                 }
                 Event::SurfaceType(index) => match self.session.set_surface_type(index) {
-                    Ok(a) => self.affected.extend(a),
+                    Ok(a) => {
+                        self.affected.extend(a);
+                        self.rebuild_materials_view();
+                    }
                     Err(e) => self.note(Err(e)),
                 },
                 Event::Mask { inside, layer } => match self.session.set_mask(inside, layer.as_deref()) {
@@ -1923,6 +1939,47 @@ impl EditRuntime {
                     }
                     self.rebuild_materials_view();
                 }
+                Event::RuleSetBias { surface_type, channel, bias } => {
+                    match self.material_curves.set_rule_bias(surface_type, channel, bias) {
+                        Ok(()) => self.apply_live_material_curve_change(),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    }
+                }
+                Event::RuleRemoveBias { surface_type, channel } => match self.material_curves.remove_rule_bias(surface_type, channel) {
+                    Ok(()) => self.apply_live_material_curve_change(),
+                    Err(msg) => {
+                        self.curve_status = msg;
+                        self.rebuild_materials_view();
+                    }
+                },
+                Event::RuleSetScale { surface_type, material_id, scale } => {
+                    match self.material_curves.set_rule_scale(surface_type, material_id, scale) {
+                        Ok(()) => self.apply_live_material_curve_change(),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    }
+                }
+                Event::RuleRemoveScale { surface_type, material_id } => {
+                    match self.material_curves.remove_rule_scale(surface_type, material_id) {
+                        Ok(()) => self.apply_live_material_curve_change(),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    }
+                }
+                Event::RuleClear(surface_type) => match self.material_curves.clear_rule(surface_type) {
+                    Ok(()) => self.apply_live_material_curve_change(),
+                    Err(msg) => {
+                        self.curve_status = msg;
+                        self.rebuild_materials_view();
+                    }
+                },
             }
         }
     }
@@ -3707,6 +3764,94 @@ mod tests {
         assert_eq!(e.session.editor().definition().hash(), hash_before);
         assert_eq!(e.session.editor().definition().base_hash(), base_hash_before);
         assert!(e.take_changed_definition().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: WDEF-021, WDEF-022, CON-19
+    #[test]
+    fn region_rule_events_live_apply_save_atomically_and_never_mutate_world_hash() {
+        use planet_world_def::toml_io::{parse_definition, to_toml};
+
+        let dir = temp_dir("region-rules-runtime");
+        std::fs::create_dir_all(&dir).unwrap();
+        let world_file = dir.join("world.toml");
+        let initial_def = WorldDefinition::single_planet(R, 7);
+        std::fs::write(&world_file, to_toml(&initial_def).unwrap()).unwrap();
+
+        let mut e = runtime(None);
+        e.set_world_path(Some(world_file.clone()));
+        let hash_before = e.session.editor().definition().hash();
+        let base_hash_before = e.session.editor().definition().base_hash();
+        let refused_before = e.stats.refused;
+        assert!(e.take_live_surface_material_table().is_none());
+        assert!(!e.take_world_saved());
+        assert_eq!(e.panel_data("").materials.selected_region_surface_type, None);
+
+        // RuleSetBias & RuleSetScale hot-swap live with zero tile republish and zero hash mutation.
+        e.apply(vec![
+            Event::RuleSetBias { surface_type: 3, channel: 3, bias: -12.5 },
+            Event::RuleSetScale { surface_type: 3, material_id: 9, scale: 2.25 },
+        ]);
+        let live = e.take_live_surface_material_table().expect("live surface material table emitted");
+        assert!(e.take_live_surface_material_table().is_none(), "consumed once");
+        let snow_rule = live.rules.get(&3).expect("snow rule present");
+        assert_eq!(snow_rule.bias.get(&3), Some(&-12.5));
+        assert_eq!(snow_rule.scale.get(&9), Some(&2.25));
+        assert!(e.take_changed_definition().is_none(), "zero tile republish on region rule edit");
+        assert_eq!(e.session.editor().definition().hash(), hash_before);
+        assert_eq!(e.session.editor().definition().base_hash(), base_hash_before);
+        assert!(e.panel_data("").materials.material_curves_dirty);
+
+        // Validation errors roll back cleanly, surface curve_status, emit no live swap, and keep stats.refused intact.
+        e.apply(vec![
+            Event::RuleSetBias { surface_type: 3, channel: 3, bias: f64::NAN },
+            Event::RuleSetScale { surface_type: 3, material_id: 9, scale: -0.5 },
+            Event::RuleSetScale { surface_type: 3, material_id: live.fallback, scale: 2.0 },
+        ]);
+        assert!(e.take_live_surface_material_table().is_none(), "invalid edits emit no live swap");
+        assert!(!e.panel_data("").materials.curve_status.is_empty(), "validation refusal surfaced");
+        assert_eq!(e.stats.refused, refused_before, "rule validation does not bump stats.refused");
+
+        // RuleClear removes a rule live and prunes it from the table.
+        e.apply(vec![Event::RuleClear(8)]); // urban
+        let live_after_clear = e.take_live_surface_material_table().expect("RuleClear emits live swap");
+        assert!(!live_after_clear.rules.contains_key(&8), "urban rule cleared");
+        assert!(e.take_changed_definition().is_none());
+
+        // RuleRemoveBias & RuleRemoveScale remove individual entries.
+        e.apply(vec![Event::RuleRemoveScale { surface_type: 3, material_id: 9 }]);
+        let live_after_rem = e.take_live_surface_material_table().expect("RuleRemoveScale emits live swap");
+        assert!(!live_after_rem.rules[&3].scale.contains_key(&9));
+        assert_eq!(live_after_rem.rules[&3].bias.get(&3), Some(&-12.5));
+
+        // Save atomically to world.toml and verify round-trip + take_world_saved() + invariant base_hash.
+        e.apply(vec![Event::CurveMaterialSaveWorld]);
+        assert!(e.take_world_saved());
+        assert!(!e.take_world_saved());
+        assert!(!e.panel_data("").materials.material_curves_dirty);
+        let parsed = parse_definition(&std::fs::read_to_string(&world_file).unwrap()).unwrap();
+        let saved_sm = parsed.surface_material(BodyId::PLANET);
+        assert_eq!(saved_sm.rules.get(&3).and_then(|r| r.bias.get(&3)), Some(&-12.5));
+        assert!(!saved_sm.rules.contains_key(&8));
+        assert_eq!(parsed.base_hash(), base_hash_before);
+        assert_eq!(e.session.editor().definition().hash(), hash_before);
+        assert_eq!(e.session.editor().definition().base_hash(), base_hash_before);
+        assert!(e.take_changed_definition().is_none());
+
+        // Selecting a region edit populates MaterialsView::selected_region_surface_type.
+        e.toggle();
+        e.apply(vec![Event::Tool(Tool::Region)]);
+        e.session.add_draft_point(unit(10.0, 10.0)).unwrap();
+        e.session.add_draft_point(unit(10.0, 10.05)).unwrap();
+        e.session.add_draft_point(unit(10.05, 10.0)).unwrap();
+        let (region_id, _) = e.session.finish_draft().unwrap();
+        e.apply(vec![Event::Select(region_id)]);
+        assert_eq!(e.panel_data("").materials.selected_region_surface_type, Some(0));
+        e.apply(vec![Event::SurfaceType(4)]);
+        assert_eq!(e.panel_data("").materials.selected_region_surface_type, Some(4));
+        e.apply(vec![Event::Deselect]);
+        assert_eq!(e.panel_data("").materials.selected_region_surface_type, None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
