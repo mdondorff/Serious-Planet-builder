@@ -442,6 +442,25 @@ impl<S: ItemStore> Editor<S> {
         &self.def
     }
 
+    /// Replaces `body`'s surface material table inside the definition without touching authored
+    /// items or undo/redo history (`WDEF-021`).
+    pub fn set_surface_material(
+        &mut self,
+        body: BodyId,
+        table: planet_world_def::surface_material::SurfaceMaterialTable,
+    ) -> Result<(), String> {
+        self.def.set_surface_material(body, table)?;
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// Replaces `body`'s relief recipe table inside the definition without touching authored
+    /// items or undo/redo history (`WDEF-023`).
+    pub fn set_relief(&mut self, body: BodyId, table: planet_world_def::relief::ReliefTable) {
+        self.def.set_relief(body, table);
+        self.revision += 1;
+    }
+
     /// The hash of the definition.
     /// How many times the definition has been changed (zero at the start): equal revisions are the same definition.
     pub fn revision(&self) -> u64 {

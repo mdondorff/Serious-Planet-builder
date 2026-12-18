@@ -114,6 +114,12 @@ impl MaterialLookEditor {
         &self.table
     }
 
+    /// Replaces the body's [`SurfaceMaterialTable`] (e.g. after a live `world.toml` reload)
+    /// while preserving `baseline`, `current`, `dirty`, `available_sets`, and `save_path`.
+    pub fn set_table(&mut self, table: SurfaceMaterialTable) {
+        self.table = table;
+    }
+
     /// Whether the surface material shader function is enabled for this body (`REND-080`, `LOOK-015`).
     pub fn on(&self) -> bool {
         self.surface_look().on

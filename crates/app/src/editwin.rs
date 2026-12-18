@@ -246,6 +246,8 @@ pub struct EditRuntime {
     look_changed: bool,
     /// Pending self-save signal so `LookWatcher::note_saved()` suppresses a redundant self-reload.
     look_saved: bool,
+    /// Optional `--world` file path associated with this session (for live reload and atomic saves).
+    world_path: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -400,6 +402,7 @@ impl EditRuntime {
             materials_view: MaterialsView::default(),
             look_changed: false,
             look_saved: false,
+            world_path: None,
         };
         rt.rebuild_sites_view();
         rt.rebuild_materials_view();
@@ -588,6 +591,45 @@ impl EditRuntime {
         self.look_changed = false;
         self.material_status.clear();
         self.rebuild_materials_view();
+    }
+
+    /// Sets the `--world` TOML path associated with this editor session.
+    pub fn set_world_path(&mut self, path: Option<PathBuf>) {
+        self.world_path = path;
+    }
+
+    /// The `--world` TOML path associated with this editor session, if any.
+    pub fn world_path(&self) -> Option<&Path> {
+        self.world_path.as_deref()
+    }
+
+    /// Syncs an external `world.toml` `[surface_material.*]` reload into the editor's definition and
+    /// Materials tab without triggering an unnecessary tile refresh when no item edits are pending.
+    pub fn sync_external_surface_material(
+        &mut self,
+        table: planet_world_def::surface_material::SurfaceMaterialTable,
+    ) -> Result<(), String> {
+        let was_synced = self.published == self.session.editor().revision();
+        self.session.editor_mut().set_surface_material(BodyId::PLANET, table.clone())?;
+        if was_synced {
+            self.published = self.session.editor().revision();
+        }
+        self.material_look.set_table(table);
+        self.cursor_material = None;
+        self.rebuild_materials_view();
+        Ok(())
+    }
+
+    /// Syncs an external `world.toml` `[relief.*]` table into the editor's definition metadata without
+    /// triggering a tile refresh (`WDEF-023`).
+    pub fn sync_external_relief(&mut self, table: Option<planet_world_def::relief::ReliefTable>) {
+        if let Some(table) = table {
+            let was_synced = self.published == self.session.editor().revision();
+            self.session.editor_mut().set_relief(BodyId::PLANET, table);
+            if was_synced {
+                self.published = self.session.editor().revision();
+            }
+        }
     }
 
     /// Sets the texture pack set names offered by the Materials tab (`GroundPack::sets()`).
@@ -3292,5 +3334,85 @@ mod tests {
         assert_eq!(e.session.editor().definition().hash(), hash_before, "WorldDefinition::hash() is untouched (CON-19)");
         assert!(e.take_changed_definition().is_none(), "no terrain definition change published");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: WDEF-021, WDEF-023, CON-19
+    #[test]
+    fn sync_external_surface_material_updates_look_rows_without_triggering_tile_republish_and_preserves_pending_edits() {
+        use planet_frame::look::file::LookFile;
+        use planet_world_def::relief::{Basis, Method, NoiseTerms, Recipe, ReliefTable};
+        use planet_world_def::surface_material::SurfaceMaterialTable;
+
+        let mut e = runtime(None);
+        assert!(e.world_path().is_none());
+        let world_file = PathBuf::from("worlds/demo.toml");
+        e.set_world_path(Some(world_file.clone()));
+        assert_eq!(e.world_path(), Some(world_file.as_path()));
+
+        e.set_look_file(LookFile::empty(), Some(PathBuf::from("worlds/demo.look.toml")));
+        let first_id = e.panel_data("").materials.rows[0].id;
+        e.apply(vec![Event::MaterialSetRoughness { id: first_id, roughness: 0.42 }]);
+        assert!(e.panel_data("").materials.dirty);
+        assert!(e.take_changed_definition().is_none());
+
+        // External surface_material reload updates Materials rows and editor def while keeping dirty/look overrides and NOT triggering tile republish.
+        let mut renamed = SurfaceMaterialTable::earth();
+        renamed.materials[0].1 = "granite".to_string();
+        e.sync_external_surface_material(renamed).unwrap();
+        assert!(e.take_changed_definition().is_none(), "synced reload must not trigger tile refresh");
+        assert!(e.cursor_material().is_none());
+        let mat_view = &e.panel_data("").materials;
+        assert_eq!(mat_view.rows[0].name, "granite");
+        assert!((mat_view.rows[0].roughness - 0.42).abs() < 1e-6);
+        assert!(mat_view.dirty, "dirty look overrides are preserved");
+        assert_eq!(e.session.editor().definition().surface_material(BodyId::PLANET).name(1), Some("granite"));
+
+        // External relief metadata sync also avoids triggering tile republish.
+        let relief = ReliefTable {
+            blend_power: 1,
+            recipes: vec![Recipe {
+                name: "base".into(),
+                fallback: true,
+                when: Vec::new(),
+                response_slope_deg: None,
+                response_height_over_sea_m: None,
+                slope_floor: 0.0,
+                amplitude_m: 15.0,
+                slope_max_deg: 90.0,
+                method: Method::Noise(NoiseTerms {
+                    basis: Basis::Perlin,
+                    wavelength_m: 100.0,
+                    min_wavelength_m: 2.0,
+                    lacunarity: 2.0,
+                    gain: 0.5,
+                    damping: 0.0,
+                    warp_m: 0.0,
+                    warp_wavelength_m: 100.0,
+                    gully_m: 0.0,
+                    gully_wavelength_m: 50.0,
+                    gully_octaves: 1,
+                    gully_slope_deg: [8.0, 30.0],
+                }),
+            }],
+        };
+        e.sync_external_relief(Some(relief.clone()));
+        assert!(e.take_changed_definition().is_none(), "relief metadata sync must not trigger tile refresh");
+        assert_eq!(e.session.editor().definition().relief(BodyId::PLANET), Some(&relief));
+
+        // When an unpublished stamp edit IS pending, sync_external_surface_material preserves the pending publish carrying the new surface material.
+        e.toggle();
+        let cam = above(unit(0.0, 0.0), 10_000.0);
+        e.apply(vec![Event::Tool(Tool::Stamp("hill".to_string()))]);
+        e.press(&cam, VIEWPORT, CENTRE, &limits(), &Flat);
+        e.release();
+        assert_eq!(e.edit_count(), 1);
+
+        let mut renamed2 = SurfaceMaterialTable::earth();
+        renamed2.materials[0].1 = "basalt".to_string();
+        e.sync_external_surface_material(renamed2).unwrap();
+        let published_def = e.take_changed_definition().expect("pending stamp edit still publishes");
+        assert!(published_def.has_items());
+        assert_eq!(published_def.surface_material(BodyId::PLANET).name(1), Some("basalt"));
+        assert!(e.take_changed_definition().is_none());
     }
 }
