@@ -331,6 +331,10 @@ struct Config {
     atmosphere: bool,
     /// The watcher of the look file (LOOK-014): `--look F`, else the file beside `--world`; none for a run without either.
     look_watch: Option<crate::lookload::LookWatcher>,
+    /// The `--world` file path when opened from a definition file, for the editor and watcher.
+    world_path: Option<PathBuf>,
+    /// The watcher of the `--world` file for live `[surface_material.*]` hot-swap; none without `--world`.
+    world_watch: Option<crate::worldload::WorldWatcher>,
     /// The liquid table of the world definition (WDEF-006): what the water tiles are made of.
     liquids: planet_world_def::LiquidTable,
     /// The item markers of the globe overview (`--marker`, VIEW-013).
@@ -467,6 +471,8 @@ struct Running {
     /// The look file's watcher and what its reloads did.
     look_watch: Option<crate::lookload::LookWatcher>,
     look_reloads: LookReloads,
+    /// The `--world` file's watcher for live `[surface_material.*]` hot-swap without tile re-bake.
+    world_watch: Option<crate::worldload::WorldWatcher>,
     /// The last title set (the smoke run prints it).
     last_title: String,
     /// The exposure the last sampled lit frame was shown at (the title).
@@ -729,6 +735,7 @@ impl App<'_> {
             let material_sets = cfg.ground.as_ref().map(|g| g.sets().iter().map(|s| s.name.clone()).collect()).unwrap_or_default();
             e.set_available_material_sets(material_sets);
             e.set_look_file(cfg.look_file.clone(), cfg.look_save_path.clone());
+            e.set_world_path(cfg.world_path.clone());
             // The brush guard limits the stack of strokes by what these parameters can draw (VIEW-043).
             e.session.set_drawable_slope(cfg.lod.drawable_slope());
             e.set_bookmarks_file(cfg.bookmarks.clone())?;
@@ -786,6 +793,7 @@ impl App<'_> {
             look: cfg.look,
             look_watch: cfg.look_watch.clone(),
             look_reloads: LookReloads::default(),
+            world_watch: cfg.world_watch.clone(),
             counts: SmokeCounts::default(),
             water_cache: WaterTileCache::with_book(self.world.water_book()),
             river_cov: None,
@@ -914,6 +922,63 @@ impl App<'_> {
                 st.look_reloads.refused += 1;
                 format!("{why}; the look stays")
             }
+        };
+        eprintln!("{text}");
+        st.notice = Some((text, now_ms + NOTICE_MS));
+        Ok(())
+    }
+
+    /// Poll the `--world` file watcher and apply `[surface_material.*]` edits live with zero tile re-bake.
+    /// `[relief.*]` and base generator changes leave resident tiles untouched and notify the user to reopen.
+    fn reload_world(&self, st: &mut Running, now_ms: u64) -> Result<(), String> {
+        let Some(found) = st.world_watch.as_mut().and_then(|w| w.poll(now_ms)) else { return Ok(()) };
+        let path = st.world_watch.as_ref().map(|w| w.path().display().to_string()).unwrap_or_default();
+        let body = planet_world_def::BodyId::PLANET;
+        let text = match found {
+            crate::worldload::WorldReload::Loaded { def, .. } => {
+                let current = self.world.definition();
+                match crate::worldload::classify_world_change(&current, &def, body) {
+                    crate::worldload::WorldChange::Unchanged => return Ok(()),
+                    crate::worldload::WorldChange::SurfaceMaterialOnly => {
+                        let table = def.surface_material(body).into_owned();
+                        let updated = crate::worldload::apply_surface_material_preserving_items(&current, table.clone(), body)?;
+                        self.world.set_definition(Arc::new(updated))?;
+                        if let Some(e) = st.edit.as_mut() {
+                            let _ = e.sync_external_surface_material(table);
+                        }
+                        format!("world reloaded: {path} (surface_material updated, zero re-bake)")
+                    }
+                    crate::worldload::WorldChange::ReliefChanged { surface_material_changed } => {
+                        if let Some(e) = st.edit.as_mut() {
+                            e.sync_external_relief(def.relief(body).cloned());
+                        }
+                        if surface_material_changed {
+                            let table = def.surface_material(body).into_owned();
+                            let updated = crate::worldload::apply_surface_material_preserving_items(&current, table.clone(), body)?;
+                            self.world.set_definition(Arc::new(updated))?;
+                            if let Some(e) = st.edit.as_mut() {
+                                let _ = e.sync_external_surface_material(table);
+                            }
+                            format!(
+                                "world reloaded: {path} (surface_material updated, zero re-bake; [relief] changed on disk, reopen to rebuild terrain relief)"
+                            )
+                        } else {
+                            format!("world changed: {path} ([relief] changed on disk; reopen to rebuild terrain relief)")
+                        }
+                    }
+                    crate::worldload::WorldChange::BaseChanged { changed_keys } => {
+                        let keys = if changed_keys.len() > 4 {
+                            format!("{}, +{} more", changed_keys[..4].join(", "), changed_keys.len() - 4)
+                        } else if changed_keys.is_empty() {
+                            "base definition".to_string()
+                        } else {
+                            changed_keys.join(", ")
+                        };
+                        format!("world changed: {path} ({keys}); reopen to apply base generator changes")
+                    }
+                }
+            }
+            crate::worldload::WorldReload::Refused(why) => format!("{why}; the world stays"),
         };
         eprintln!("{text}");
         st.notice = Some((text, now_ms + NOTICE_MS));
@@ -1068,6 +1133,8 @@ impl App<'_> {
             }
             // A look file that changed on disk is read and applied before this frame's plan is made (LOOK-014).
             self.reload_look(&mut st, now_ms)?;
+            // A world file that changed on disk hot-swaps `[surface_material.*]` live with zero re-bake.
+            self.reload_world(&mut st, now_ms)?;
             // `--edit --site`: the flight descends over the site first and the editor mode turns on where it ends (a Tab before then turns it on at once).
             if st.descent_wait {
                 let t_s = st.viewer.clock.time_s(now_ms);
@@ -2442,6 +2509,8 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
             "--class-source and --legacy-source choose between the bakes of a stored world: they need --store (or a default store)".into(),
         );
     }
+    // Capture the world file's initial stamp before loading it so an edit between startup and load is read on the first poll.
+    let world_watch = crate::worldload::WorldWatcher::for_options(o);
     let world = Arc::new(
         match (&o.commit, &store) {
             (Some(commit), _) => {
@@ -2648,6 +2717,8 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         look_save_path,
         atmosphere,
         look_watch,
+        world_path: o.world.clone(),
+        world_watch,
         liquids: world.definition().liquids().map_err(|e| format!("the liquid table of the definition: {e}"))?,
         markers: parse_markers(&o.markers)?,
     };

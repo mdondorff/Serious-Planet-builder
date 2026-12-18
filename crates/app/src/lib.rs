@@ -51,6 +51,7 @@ pub mod terrainscore;
 pub mod ui;
 pub mod window;
 pub mod worldfield;
+pub mod worldload;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
