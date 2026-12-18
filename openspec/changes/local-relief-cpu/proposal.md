@@ -9,7 +9,7 @@
 - GEN-187: the pin applies to the crease share only; the local relief is not pinned; the centre equality holds where the relief term weighs 0.
 - GEN-203: the relief's proven per-term bounds; every term's range holds 0 over any cap the bounds use; the stamp factor `sqrt n` by taps.
 - GEN-205: the sea wet test reads `h_pre` (the ground without the relief); the margin stays an over-estimate under the crease share.
-- New GEN-230: the local relief stage, the land split `f = smoothstep(sea, sea + 2.5 m, B + L)`, keys, the default world unchanged, cube edges.
+- New GEN-230: the local relief stage, the land split `f = smoothstep(sea, sea + 2.5 m, B + L)` on the stored surface (base plus faded plain change, no halo weight), keys, the default world unchanged, cube edges.
 - New GEN-231: the driver interface: point drivers from the smoothed read, node drivers on a fixed lattice through a noise-displaced kernel, the declared node reach and the widened edit footprint.
 - New GEN-232: recipes as world data, weights, per-recipe method (noise or stamps), per-recipe slope limit, the stamp-source seam `Heightmap(stamp_id)` with a pack-hash slot.
 - New GEN-233: stamp packs: exemplars soft-clipped to +-3.5 RMS, the manifest's per-family range in the pack's hash.

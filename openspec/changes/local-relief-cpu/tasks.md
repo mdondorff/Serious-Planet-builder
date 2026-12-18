@@ -2,7 +2,7 @@
 
 PR 1: this change's docs (proposal, design, spec deltas). PR 2: the CPU stage (tasks 1-6). PR 3: the oracle twin (task 7). Tasks 8-9 close E1.
 
-## 1. Provenance of the spike code (CON-27), before any code PR
+## 1. Provenance of the spike code (CON-27), before PR 1's code follow-ups (lead, 2026-12-18: the milestone's "before PR 1" is read as before the first code PR; this docs PR carries no spike code)
 - [ ] 1.1 Read every file the spike adds or changes that the port takes (`crates/generators/src/local_relief.rs`, the relief parts of `erosion.rs` and `erosion_layer.rs`, the twin's WGSL, `crates/app/examples/relief_probe.rs`): no copied third-party source (Heitz and Neyret 2018 is a technique, ADR 0144's licence section).
 - [ ] 1.2 Record the result (files, method, finding) in the PR 2 body; a finding of copied source stops the port and goes to the lead.
 
@@ -18,14 +18,14 @@ PR 1: this change's docs (proposal, design, spec deltas). PR 2: the CPU stage (t
 - [ ] 3.4 Stamp pack: soft clip `c(e)`, manifest `[min, max]` per family, SHA-256 content hash; regenerate the spike's family.
 
 ## 4. Drivers and weights (GEN-231, GEN-232)
-- [ ] 4.1 Point drivers from `kernel_read`'s analytic gradient and Laplacian on `B + L_s`.
+- [ ] 4.1 Point drivers from `B_s + L_s`: a cubic B-spline read of the bake base (new, drivers only) and `kernel_read`, both with analytic gradient and Laplacian.
 - [ ] 4.2 Node lattice (stride 2), node products, displaced quadratic B-spline read, cube-edge cross-fade.
-- [ ] 4.3 `NODE_REACH_CELLS` 7 in the field's read reach (WDEF-007, STRM-034).
+- [ ] 4.3 `NODE_REACH_CELLS` 7 in the field's read reach; locate the quantity the commit's invalidation and STRM-034 widen by, and write its streaming-spec delta.
 - [ ] 4.4 Slope bound `S_i`: prove `G_N` (numeric maximum 6.9375) and the warp, damping, gully and stamp factors; numerics review; report `S_i` of recipes-r2 to the lead before choosing refuse or per-point cap.
 
 ## 5. Stage, fade, bounds (GEN-230, GEN-234, GEN-203, GEN-205, GEN-187, GEN-109)
 - [ ] 5.1 The split, `h_pre` with the pinned crease share, `R`, keys (`LOCAL_RELIEF_VERSION` 1, `+relief`); a world without recipes bit-equal.
-- [ ] 5.2 Shore fade: band `max(0.5, 1.125 A_neg)`, lake reach rule 2, cascades by the nearest bowl's level, the net with bind counters; river-line factor.
+- [ ] 5.2 Shore fade: band `max(0.5, 1.125 A_neg)` with the stamps' face-weight factor, lake reach rule 2, cascades by the nearest bowl's level, the net `h += w max(0, min(h_pre, level) - h)` with bind counters; river-line factor.
 - [ ] 5.3 GEN-205: the sea wet test reads `h_pre` on the plain read.
 - [ ] 5.4 GEN-203: per-term bounds, the share's corners, the recipe set per cap with the node-product pyramid, `sqrt(n)` stamp factor.
 - [ ] 5.5 Rewrite the tier-A tests that GEN-187's unpinned land term changes (`crates/generators/tests/runtime_layer.rs` centre cases, the pinned-term bounds in `erosion.rs`) for worlds with recipes; keep them as they are for worlds without (CON-31: rewritten with the ADR, not weakened).
