@@ -114,6 +114,44 @@ pub enum Event {
     SwapRuler,
     /// Clear the active ruler anchor/measurement (VIEW-076).
     ClearRuler,
+    /// Toggle surface-material shading on/off in `.look.toml` (LOOK-015).
+    MaterialToggleOn(bool),
+    /// Update fallback albedo and roughness in `.look.toml` (LOOK-015).
+    MaterialSetFallback {
+        albedo: [f32; 3],
+        roughness: f32,
+    },
+    /// Update linear RGB albedo for material `id` (LOOK-015).
+    MaterialSetAlbedo {
+        id: u16,
+        albedo: [f32; 3],
+    },
+    /// Update roughness for material `id` (LOOK-015).
+    MaterialSetRoughness {
+        id: u16,
+        roughness: f32,
+    },
+    /// Update dielectric F0 for material `id` (LOOK-016).
+    MaterialSetF0 {
+        id: u16,
+        f0: f32,
+    },
+    /// Update metallic factor for material `id` (LOOK-016).
+    MaterialSetMetallic {
+        id: u16,
+        metallic: f32,
+    },
+    /// Bind or clear the texture pack set name for material `id` (LOOK-016).
+    MaterialSetTextureSet {
+        id: u16,
+        set: Option<String>,
+    },
+    /// Reset material `id` back to its baseline look entry (LOOK-015).
+    MaterialReset(u16),
+    /// Reset all surface-material look edits back to baseline (LOOK-015).
+    MaterialResetAll,
+    /// Atomically save the current `.look.toml` to disk (LOOK-015, CON-05).
+    MaterialSaveLook,
 }
 
 /// The keys of the editor mode as the help window lists them: the key, what it does.
@@ -196,6 +234,12 @@ pub struct PanelState {
     pub sites_open_repros: bool,
     /// Optional state filter applied to the Regions list.
     pub region_filter: RegionStateFilter,
+    /// Material id selected in `Tab::Materials` for look editing and response inspection.
+    pub selected_material: Option<u16>,
+    /// Disclosure states of `Tab::Materials` sections.
+    pub materials_open_probe: bool,
+    pub materials_open_drivers: bool,
+    pub materials_open_look: bool,
 }
 
 impl PanelState {
@@ -222,6 +266,10 @@ impl PanelState {
             sites_open_regions: true,
             sites_open_repros: true,
             region_filter: RegionStateFilter::All,
+            selected_material: None,
+            materials_open_probe: true,
+            materials_open_drivers: false,
+            materials_open_look: true,
         }
     }
 
@@ -270,6 +318,20 @@ pub struct SitesView {
     pub broken_repros: usize,
 }
 
+/// Plain data backing the Materials tab (`Tab::Materials`, GEN-221, LOOK-015, LOOK-016).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MaterialsView {
+    pub probe: Option<planet_editor::material_probe::MaterialProbe>,
+    pub look_on: bool,
+    pub fallback_albedo: [f32; 3],
+    pub fallback_roughness: f32,
+    pub rows: Vec<planet_editor::material_look::MaterialLookRow>,
+    pub available_sets: Vec<String>,
+    pub dirty: bool,
+    pub save_path: Option<String>,
+    pub status: String,
+}
+
 /// What the panels show.
 pub struct PanelData<'a> {
     pub layout: &'a Layout,
@@ -310,6 +372,8 @@ pub struct PanelData<'a> {
     pub ruler: Option<&'a planet_editor::ruler::TransectProfile>,
     /// True while `ruler` is a live rubber-band preview (point B not pinned yet).
     pub ruler_rubber: bool,
+    /// Live cursor material probe and surface-material `.look.toml` editor data (`Tab::Materials`).
+    pub materials: &'a MaterialsView,
 }
 
 fn kind_color(kind: &str) -> egui::Color32 {
@@ -562,6 +626,7 @@ fn left_panel(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Ve
         }
         Tab::Problems => problems_tab(ui, st, d, ev),
         Tab::Sites => sites_tab(ui, st, d, ev),
+        Tab::Materials => materials_tab(ui, st, d, ev),
         Tab::Keys => keys_tab(ui, st, d),
         Tab::Graph => {
             ui.label(egui::RichText::new("Chain, top applies first").small().weak());
@@ -861,6 +926,369 @@ fn sites_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
                     });
                 });
             }
+        }
+    }
+}
+
+/// Converts linear RGB (`0.0..=1.0`) to an sRGB `egui::Color32` for material swatches.
+fn linear_rgb_swatch(rgb: [f32; 3]) -> egui::Color32 {
+    egui::Rgba::from_rgb(rgb[0].clamp(0.0, 1.0), rgb[1].clamp(0.0, 1.0), rgb[2].clamp(0.0, 1.0)).into()
+}
+
+fn draw_swatch(ui: &mut egui::Ui, color: egui::Color32, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 2.0, color);
+    ui.painter().rect_stroke(rect, 2.0, egui::Stroke::new(1.0, egui::Color32::from_gray(90)), egui::StrokeKind::Inside);
+}
+
+fn material_swatch_color(rows: &[planet_editor::material_look::MaterialLookRow], id: u16, fallback: [f32; 3]) -> egui::Color32 {
+    let rgb = rows.iter().find(|r| r.id == id).map_or(fallback, |r| [r.albedo[0] as f32, r.albedo[1] as f32, r.albedo[2] as f32]);
+    linear_rgb_swatch(rgb)
+}
+
+fn materials_section_header(
+    ui: &mut egui::Ui,
+    st: &mut PanelState,
+    key: &str,
+    title: &str,
+    open: &mut bool,
+    badges: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let shown = *open;
+    ui.horizontal_wrapped(|ui| {
+        let label = format!("{} {title}", if shown { "▾" } else { "▸" });
+        let r = ui.selectable_label(false, egui::RichText::new(label).strong());
+        st.marks.push((format!("materials:toggle:{key}"), r.rect));
+        if r.clicked() {
+            *open = !*open;
+        }
+        badges(ui);
+    });
+    *open
+}
+
+/// The Materials tab (GEN-221, LOOK-015, LOOK-016): live off-thread cursor material/driver probe and interactive `.look.toml` look editor.
+fn materials_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
+    use planet_editor::material_probe::{EntryRole, ResponseState};
+
+    let m = d.materials;
+    ui.spacing_mut().slider_width = 128.0;
+
+    // 1. Live Cursor Probe
+    let mut open_probe = st.materials_open_probe;
+    let show_probe = materials_section_header(ui, st, "probe", "Live Cursor Probe", &mut open_probe, |ui| {
+        if let Some(p) = &m.probe {
+            ui.weak(format!("{} {:.0}%", p.dominant_name, p.dominant_weight * 100.0));
+        }
+    });
+    st.materials_open_probe = open_probe;
+    if show_probe {
+        if let Some(p) = &m.probe {
+            let dom_col = material_swatch_color(&m.rows, p.dominant_id, m.fallback_albedo);
+            ui.horizontal_wrapped(|ui| {
+                draw_swatch(ui, dom_col, 13.0);
+                ui.strong(format!("{} {:.0}%", p.dominant_name, p.dominant_weight * 100.0));
+                if p.fallback_active && p.dominant_id == p.fallback_id {
+                    ui.colored_label(AMBER, "(fallback)");
+                }
+                if let Some(st_name) = &p.surface_type_name {
+                    ui.colored_label(TEAL, format!("region: {st_name}"));
+                }
+            });
+            let sum_r = ui.label(egui::RichText::new(p.summary()).small().weak());
+            st.marks.push(("materials:probe:summary".to_string(), sum_r.rect));
+
+            let mut shown_weights: Vec<&planet_editor::material_probe::MaterialWeightRow> =
+                p.weights.iter().filter(|w| w.weight > 0.001).take(6).collect();
+            if shown_weights.is_empty() {
+                if let Some(first) = p.weights.first() {
+                    shown_weights.push(first);
+                }
+            }
+            for w in shown_weights {
+                let col = material_swatch_color(&m.rows, w.id, m.fallback_albedo);
+                let role_tag = match w.role {
+                    EntryRole::Substrate => "",
+                    EntryRole::Overlay => " [ovl]",
+                    EntryRole::Fallback => " [fb]",
+                };
+                ui.horizontal(|ui| {
+                    draw_swatch(ui, col, 10.0);
+                    let is_sel = st.selected_material == Some(w.id);
+                    let label = format!("{} {:.1}%{role_tag}", w.name, w.weight * 100.0);
+                    let r = ui.selectable_label(is_sel, label);
+                    st.marks.push((format!("materials:probe:row:{}", w.id), r.rect));
+                    if r.clicked() {
+                        st.selected_material = Some(w.id);
+                    }
+                });
+                let bar_w = ui.available_width().max(60.0);
+                let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 4.0), egui::Sense::hover());
+                let painter = ui.painter();
+                painter.rect_filled(bar_rect, 1.5, egui::Color32::from_gray(36));
+                let fill_w = (bar_rect.width() * (w.weight as f32).clamp(0.0, 1.0)).max(0.0);
+                if fill_w > 0.0 {
+                    let fill_rect = egui::Rect::from_min_size(bar_rect.min, egui::vec2(fill_w, bar_rect.height()));
+                    painter.rect_filled(fill_rect, 1.5, col);
+                }
+            }
+
+            ui.add_space(4.0);
+            let mut open_drivers = st.materials_open_drivers;
+            let show_drivers = materials_section_header(ui, st, "drivers", "Drivers & Responses", &mut open_drivers, |ui| {
+                ui.weak(format!("{}", p.drivers.len()));
+            });
+            st.materials_open_drivers = open_drivers;
+            if show_drivers {
+                let grid_r = egui::Grid::new("materials-drivers-grid").num_columns(3).spacing([6.0, 2.0]).show(ui, |ui| {
+                    for dr in &p.drivers {
+                        ui.small(dr.label);
+                        ui.label(egui::RichText::new(&dr.formatted).monospace().small());
+                        if dr.bias != 0.0 {
+                            ui.colored_label(TEAL, egui::RichText::new(format!("{:+.2}", dr.bias)).monospace().small());
+                        } else {
+                            ui.label("");
+                        }
+                        ui.end_row();
+                    }
+                });
+                st.marks.push(("materials:drivers:table".to_string(), grid_r.response.rect));
+
+                let target_id = st.selected_material.filter(|id| p.weights.iter().any(|w| w.id == *id)).unwrap_or(p.dominant_id);
+                if let Some(row) = p.weights.iter().find(|w| w.id == target_id) {
+                    ui.add_space(3.0);
+                    ui.label(
+                        egui::RichText::new(format!("Responses: #{} {} (scale {:.2})", row.id, row.name, row.rule_scale)).small().strong(),
+                    );
+                    if row.responses.is_empty() {
+                        ui.weak("No response rules (fallback or unconstrained).");
+                    } else {
+                        for tr in &row.responses {
+                            let (tag, color) = match tr.state {
+                                ResponseState::Plateau => ("plateau", GREEN),
+                                ResponseState::Rising => ("rising", TEAL),
+                                ResponseState::Falling => ("falling", AMBER),
+                                ResponseState::ZeroBelow => ("zero<", ORANGE),
+                                ResponseState::ZeroAbove => ("zero>", ORANGE),
+                            };
+                            ui.horizontal_wrapped(|ui| {
+                                ui.colored_label(color, egui::RichText::new(tag).monospace().small());
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} x={:.2} [{:.1},{:.1},{:.1},{:.1}] -> {:.2}",
+                                        tr.channel_name, tr.effective_x, tr.at[0], tr.at[1], tr.at[2], tr.at[3], tr.value
+                                    ))
+                                    .monospace()
+                                    .small(),
+                                );
+                            });
+                        }
+                    }
+                }
+            }
+        } else {
+            let r = ui.weak("Hover over the planet to inspect live materials and drivers.");
+            st.marks.push(("materials:probe:empty".to_string(), r.rect));
+        }
+    }
+
+    ui.separator();
+
+    // 2. Surface-Material Look (LOOK-015 / LOOK-016)
+    let mut open_look = st.materials_open_look;
+    let show_look = materials_section_header(ui, st, "look", "Surface-Material Look", &mut open_look, |ui| {
+        if m.dirty {
+            ui.colored_label(AMBER, "modified");
+        } else {
+            ui.weak("saved");
+        }
+    });
+    st.materials_open_look = open_look;
+    if show_look {
+        let mut on = m.look_on;
+        let on_r = ui.checkbox(&mut on, "Surface materials on");
+        st.marks.push(("materials:on".to_string(), on_r.rect));
+        if on_r.changed() {
+            ev.push(Event::MaterialToggleOn(on));
+        }
+
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            draw_swatch(ui, linear_rgb_swatch(m.fallback_albedo), 12.0);
+            ui.label(egui::RichText::new("Fallback").small().strong());
+        });
+        let mut fb_albedo = m.fallback_albedo;
+        let mut fb_rough = m.fallback_roughness;
+        let mut fb_changed = false;
+        egui::Grid::new("materials-fallback-grid").num_columns(2).spacing([6.0, 2.0]).show(ui, |ui| {
+            for (ch, (label, mark)) in
+                [("R", "materials:fallback_r"), ("G", "materials:fallback_g"), ("B", "materials:fallback_b")].into_iter().enumerate()
+            {
+                ui.small(label);
+                let r = ui.add(egui::Slider::new(&mut fb_albedo[ch], 0.0..=1.0).fixed_decimals(3));
+                st.marks.push((mark.to_string(), r.rect));
+                fb_changed |= r.changed();
+                ui.end_row();
+            }
+            ui.small("Rough");
+            let r = ui.add(egui::Slider::new(&mut fb_rough, 0.02..=1.0).fixed_decimals(3));
+            st.marks.push(("materials:fallback_roughness".to_string(), r.rect));
+            fb_changed |= r.changed();
+            ui.end_row();
+        });
+        if fb_changed {
+            ev.push(Event::MaterialSetFallback { albedo: fb_albedo, roughness: fb_rough });
+        }
+
+        ui.separator();
+
+        // Keep selection valid against the active table.
+        if st.selected_material.is_none_or(|id| !m.rows.iter().any(|r| r.id == id)) {
+            st.selected_material = m.rows.first().map(|r| r.id);
+        }
+
+        if m.rows.is_empty() {
+            ui.weak("No materials in body table.");
+        } else {
+            ui.label(egui::RichText::new("Materials").small().weak());
+            for row in &m.rows {
+                let col = linear_rgb_swatch([row.albedo[0] as f32, row.albedo[1] as f32, row.albedo[2] as f32]);
+                ui.horizontal(|ui| {
+                    draw_swatch(ui, col, 11.0);
+                    let r = ui.selectable_label(st.selected_material == Some(row.id), format!("#{} {}", row.id, row.name));
+                    st.marks.push((format!("materials:select:{}", row.id), r.rect));
+                    if r.clicked() {
+                        st.selected_material = Some(row.id);
+                    }
+                    if row.modified {
+                        ui.colored_label(AMBER, "*");
+                    }
+                    if row.uses_fallback {
+                        ui.weak("fb");
+                    }
+                    if let Some(set) = &row.set {
+                        ui.colored_label(TEAL, egui::RichText::new(set).small());
+                    }
+                });
+            }
+
+            if let Some(row) = st.selected_material.and_then(|id| m.rows.iter().find(|r| r.id == id)) {
+                ui.separator();
+                let mut albedo = [row.albedo[0] as f32, row.albedo[1] as f32, row.albedo[2] as f32];
+                let mut roughness = row.roughness as f32;
+                let mut f0 = row.f0 as f32;
+                let mut metallic = row.metallic as f32;
+                ui.horizontal_wrapped(|ui| {
+                    draw_swatch(ui, linear_rgb_swatch(albedo), 13.0);
+                    ui.strong(format!("#{} {}", row.id, row.name));
+                    if row.uses_fallback {
+                        ui.weak("(fallback)");
+                    }
+                });
+
+                let mut albedo_changed = false;
+                egui::Grid::new("materials-edit-grid").num_columns(2).spacing([6.0, 3.0]).show(ui, |ui| {
+                    for (ch, (label, mark)) in
+                        [("Albedo R", "materials:albedo_r"), ("Albedo G", "materials:albedo_g"), ("Albedo B", "materials:albedo_b")]
+                            .into_iter()
+                            .enumerate()
+                    {
+                        ui.small(label);
+                        let r = ui.add(egui::Slider::new(&mut albedo[ch], 0.0..=1.0).fixed_decimals(3));
+                        st.marks.push((mark.to_string(), r.rect));
+                        albedo_changed |= r.changed();
+                        ui.end_row();
+                    }
+                    ui.small("Roughness");
+                    let r = ui.add(egui::Slider::new(&mut roughness, 0.02..=1.0).fixed_decimals(3));
+                    st.marks.push(("materials:roughness".to_string(), r.rect));
+                    if r.changed() {
+                        ev.push(Event::MaterialSetRoughness { id: row.id, roughness });
+                    }
+                    ui.end_row();
+
+                    ui.small("F0");
+                    let r = ui.add(egui::Slider::new(&mut f0, 0.0..=1.0).fixed_decimals(3));
+                    st.marks.push(("materials:f0".to_string(), r.rect));
+                    if r.changed() {
+                        ev.push(Event::MaterialSetF0 { id: row.id, f0 });
+                    }
+                    ui.end_row();
+
+                    ui.small("Metallic");
+                    let r = ui.add(egui::Slider::new(&mut metallic, 0.0..=1.0).fixed_decimals(3));
+                    st.marks.push(("materials:metallic".to_string(), r.rect));
+                    if r.changed() {
+                        ev.push(Event::MaterialSetMetallic { id: row.id, metallic });
+                    }
+                    ui.end_row();
+
+                    ui.small("Texture set");
+                    let current_set = row.set.as_deref().unwrap_or("None");
+                    let combo = egui::ComboBox::from_id_salt("materials-texture-set").selected_text(current_set).show_ui(ui, |ui| {
+                        let none_r = ui.selectable_label(row.set.is_none(), "None");
+                        st.marks.push(("materials:set:none".to_string(), none_r.rect));
+                        if none_r.clicked() && row.set.is_some() {
+                            ev.push(Event::MaterialSetTextureSet { id: row.id, set: None });
+                        }
+                        for name in &m.available_sets {
+                            let is_cur = row.set.as_deref() == Some(name.as_str());
+                            let resp = ui.selectable_label(is_cur, name);
+                            st.marks.push((format!("materials:set:{name}"), resp.rect));
+                            if resp.clicked() && !is_cur {
+                                ev.push(Event::MaterialSetTextureSet { id: row.id, set: Some(name.clone()) });
+                            }
+                        }
+                        if let Some(cur) = &row.set {
+                            if !m.available_sets.iter().any(|s| s == cur) {
+                                let resp = ui.selectable_label(true, format!("{cur} (custom)"));
+                                st.marks.push((format!("materials:set:{cur}"), resp.rect));
+                            }
+                        }
+                    });
+                    st.marks.push(("materials:texture_set".to_string(), combo.response.rect));
+                    ui.end_row();
+                });
+                if albedo_changed {
+                    ev.push(Event::MaterialSetAlbedo { id: row.id, albedo });
+                }
+                if m.available_sets.is_empty() {
+                    ui.label(egui::RichText::new("No ground pack bound (--ground-pack DIR).").small().weak());
+                }
+
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    let reset = ui.button("Reset");
+                    st.marks.push(("materials:reset".to_string(), reset.rect));
+                    if reset.clicked() {
+                        ev.push(Event::MaterialReset(row.id));
+                    }
+                    let reset_all = ui.button("Reset all");
+                    st.marks.push(("materials:reset_all".to_string(), reset_all.rect));
+                    if reset_all.clicked() {
+                        ev.push(Event::MaterialResetAll);
+                    }
+                });
+            }
+        }
+
+        ui.separator();
+        ui.label(egui::RichText::new(m.save_path.as_deref().unwrap_or("no look file path (--look or --world)")).small().weak());
+        ui.horizontal_wrapped(|ui| {
+            if m.dirty {
+                ui.colored_label(AMBER, "modified");
+            } else {
+                ui.weak("saved");
+            }
+            let save = ui.add_enabled(m.save_path.is_some(), egui::Button::new("Save .look.toml"));
+            st.marks.push(("materials:save".to_string(), save.rect));
+            if save.clicked() {
+                ev.push(Event::MaterialSaveLook);
+            }
+        });
+        if !m.status.is_empty() {
+            let r = ui.label(egui::RichText::new(&m.status).small());
+            st.marks.push(("materials:status".to_string(), r.rect));
         }
     }
 }
@@ -1826,6 +2254,7 @@ mod tests {
         cursor: Option<planet_editor::ruler::CursorReadout>,
         ruler: Option<planet_editor::ruler::TransectProfile>,
         ruler_rubber: bool,
+        materials: MaterialsView,
     }
 
     fn held(f: &Fixture, layout: Layout) -> Held {
@@ -1846,6 +2275,7 @@ mod tests {
             cursor: None,
             ruler: None,
             ruler_rubber: false,
+            materials: MaterialsView::default(),
         }
     }
 
@@ -1876,6 +2306,7 @@ mod tests {
             cursor: h.cursor,
             ruler: h.ruler.as_ref(),
             ruler_rubber: h.ruler_rubber,
+            materials: &h.materials,
         }
     }
 
@@ -2900,5 +3331,125 @@ mod tests {
         rig.click(&data(&h), p);
         rig.settle(&data(&h));
         assert!(rig.st.sites_open_bookmarks && rig.st.mark("bookmark:jump:1").is_some());
+    }
+
+    // spec: GEN-221, LOOK-015, LOOK-016
+    #[test]
+    fn materials_tab_renders_live_probe_drivers_and_emits_look_edit_events() {
+        use planet_editor::material_look::MaterialLookEditor;
+        use planet_editor::material_probe::MaterialProbe;
+        use planet_frame::look::file::LookFile;
+        use planet_world_def::surface_material::SurfaceMaterialTable;
+
+        let f = fixture();
+        let layout = Layout::default();
+        assert!(layout.tabs.contains(&Tab::Materials), "Materials tab is in default layout");
+        assert_eq!(layout.tabs.last(), Some(&Tab::Keys), "Keys tab stays last (VIEW-057)");
+
+        let table = SurfaceMaterialTable::earth();
+        let probe = MaterialProbe::from_drivers(&table, [0.98, 250.0, 0.0, 12.0, 1100.0, 0.5, 0.6, 0.5, 0.0, 0.0, 0.5], Some(0));
+        let editor = MaterialLookEditor::new(
+            BodyId::PLANET,
+            table.clone(),
+            LookFile::empty(),
+            vec!["grass_pack".into(), "rock_pack".into()],
+            Some(std::path::PathBuf::from("world.look.toml")),
+        );
+        let (fb_albedo, fb_rough, _) = editor.fallback();
+        let rows = editor.rows();
+        assert!(rows.len() >= 2, "default table has multiple materials");
+        let second_id = rows[1].id;
+        let probed_id = probe.weights.iter().find(|w| w.weight > 0.001).map(|w| w.id).unwrap_or(probe.dominant_id);
+
+        let mut h = held(&f, layout.clone());
+        h.materials = MaterialsView {
+            probe: Some(probe),
+            look_on: false,
+            fallback_albedo: [fb_albedo[0] as f32, fb_albedo[1] as f32, fb_albedo[2] as f32],
+            fallback_roughness: fb_rough as f32,
+            rows,
+            available_sets: vec!["grass_pack".into(), "rock_pack".into()],
+            dirty: true,
+            save_path: Some("world.look.toml".into()),
+            status: "edited".into(),
+        };
+
+        let mut rig = Rig::new(&layout);
+        rig.settle(&data(&h));
+        rig.click(&data(&h), rig.mark("tab:materials"));
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.tab, Tab::Materials);
+
+        // Live probe summary and weight rows render; Drivers & Responses starts collapsed and expands on click.
+        assert!(rig.st.mark("materials:probe:summary").is_some());
+        assert!(rig.st.mark("materials:drivers:table").is_none(), "drivers table starts collapsed");
+        let p = rig.mark("materials:toggle:drivers");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert!(rig.st.materials_open_drivers && rig.st.mark("materials:drivers:table").is_some());
+        // Collapse drivers again so lower look controls stay within the 1080p viewport without scrolling.
+        let p = rig.mark("materials:toggle:drivers");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+
+        // Clicking a probed material row selects it in the Look Editor.
+        let p = rig.mark(&format!("materials:probe:row:{probed_id}"));
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.selected_material, Some(probed_id));
+
+        // Clicking a material in the selector list selects it too.
+        let p = rig.mark(&format!("materials:select:{second_id}"));
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.selected_material, Some(second_id));
+
+        // Master on/off toggle emits MaterialToggleOn.
+        let p = rig.mark("materials:on");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::MaterialToggleOn(true)]);
+
+        // Adjusting roughness and albedo sliders emits MaterialSetRoughness / MaterialSetAlbedo.
+        let drag_slider = |rig: &mut Rig, d: &PanelData, mark: &str, to_x_offset: f32| -> Vec<Event> {
+            let rect = rig.st.mark(mark).unwrap_or_else(|| panic!("missing slider {mark}"));
+            let p0 = Pos2::new(rect.left() + 8.0, rect.center().y);
+            let p1 = Pos2::new((rect.left() + to_x_offset).min(rect.right() - 4.0), rect.center().y);
+            let btn = |pos, down| Raw::PointerButton { pos, button: PointerButton::Primary, pressed: down, modifiers: Modifiers::NONE };
+            let mut ev = rig.pass(d, vec![Raw::PointerMoved(p0)]);
+            ev.extend(rig.pass(d, vec![btn(p0, true)]));
+            ev.extend(rig.pass(d, vec![Raw::PointerMoved(p1)]));
+            ev.extend(rig.pass(d, vec![btn(p1, false)]));
+            ev.extend(rig.pass(d, vec![]));
+            ev
+        };
+
+        let ev = drag_slider(&mut rig, &data(&h), "materials:roughness", 80.0);
+        assert!(
+            ev.iter().any(|e| matches!(e, Event::MaterialSetRoughness { id, .. } if *id == second_id)),
+            "roughness slider drag emits MaterialSetRoughness: {ev:?}"
+        );
+
+        let ev = drag_slider(&mut rig, &data(&h), "materials:albedo_r", 96.0);
+        assert!(
+            ev.iter().any(|e| matches!(e, Event::MaterialSetAlbedo { id, .. } if *id == second_id)),
+            "albedo slider drag emits MaterialSetAlbedo: {ev:?}"
+        );
+
+        // Texture set combo box opens and emits MaterialSetTextureSet.
+        let p = rig.mark("materials:texture_set");
+        rig.click(&data(&h), p);
+        let p = rig.mark("materials:set:grass_pack");
+        let ev = rig.click(&data(&h), p);
+        assert!(
+            ev.contains(&Event::MaterialSetTextureSet { id: second_id, set: Some("grass_pack".into()) }),
+            "texture set selection emits MaterialSetTextureSet: {ev:?}"
+        );
+
+        // Reset, Reset all, and Save .look.toml emit their respective events.
+        let p = rig.mark("materials:reset");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::MaterialReset(second_id)]);
+        let p = rig.mark("materials:reset_all");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::MaterialResetAll]);
+        let p = rig.mark("materials:save");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::MaterialSaveLook]);
     }
 }

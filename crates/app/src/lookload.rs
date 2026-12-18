@@ -160,6 +160,13 @@ impl LookWatcher {
         self.counts
     }
 
+    /// Records the current on-disk stamp after the editor itself saved the watched look file,
+    /// suppressing a redundant self-reload while still detecting subsequent external edits (LOOK-014, LOOK-015).
+    pub fn note_saved(&mut self) {
+        self.seen = stamp_of(&self.path);
+        self.last_io_error = None;
+    }
+
     /// One poll on the frame clock: at most one stat every [`LOOK_POLL_MS`], a read only when the stamp differs from the last read's. A
     /// removed file keeps the look and answers nothing; a file that cannot be parsed answers once for its stamp; a file that cannot be
     /// read (locked while the editor saves) answers once and is read again at every poll until it can be.
@@ -486,5 +493,29 @@ mod tests {
         let big = viewer_lit_plan(&set.params(BodyId::PLANET), 6_371_000.0, 0.016, true, true).unwrap();
         assert_ne!(big, viewer_lit_plan(&LookParams::default(), 6_371_000.0, 0.016, true, true).unwrap(), "the edit reaches the plan");
         assert!(viewer_lit_plan(&set.params(BodyId::PLANET), 60_000.0, 0.016, true, true).is_err(), "the small body has no atmosphere");
+    }
+
+    // spec: LOOK-014, LOOK-015
+    #[test]
+    fn note_saved_suppresses_self_reload_while_external_edit_still_reloads() {
+        let d = scratch("watch-note-saved");
+        let f = d.join("a.look.toml");
+        std::fs::write(&f, LOOK).unwrap();
+        let mut w = watcher_of(&f);
+        assert_eq!(w.poll(0), None);
+        // Editor writes the file itself and calls note_saved(): no redundant reload.
+        std::fs::write(&f, LOOK.replace("50000.0", "65000.0")).unwrap();
+        push_mtime(&f, 10);
+        w.note_saved();
+        assert_eq!(w.poll(250), None);
+        assert_eq!(w.counts().reads, 0, "self-save must not trigger a reload read");
+        // A later external edit still reloads cleanly.
+        std::fs::write(&f, LOOK.replace("50000.0", "82000.0")).unwrap();
+        push_mtime(&f, 20);
+        match w.poll(500) {
+            Some(Reload::Loaded { set, .. }) => assert_eq!(set.params(BodyId(0)).units.solar_illuminance_lux, 82_000.0),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(w.counts().reads, 1);
     }
 }

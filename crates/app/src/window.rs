@@ -323,6 +323,10 @@ struct Config {
     /// The body's look at the start (`--look`, the file beside `--world`, else the Earth defaults): the sun, units, exposure range and
     /// atmosphere of the lit path (VIEW-007); the running window's is `Running::look` (LOOK-014).
     look: LookParams,
+    /// Full loaded look file (all sections and bodies preserved when the Materials tab saves `.look.toml`, LOOK-015).
+    look_file: planet_frame::look::file::LookFile,
+    /// Target `.look.toml` save path (`--look`, else beside `--world`, else `None`).
+    look_save_path: Option<PathBuf>,
     /// Whether the lit path draws the atmosphere at the start (the look's atmosphere fits the body); the lit path starts on, the debug path with L.
     atmosphere: bool,
     /// The watcher of the look file (LOOK-014): `--look F`, else the file beside `--world`; none for a run without either.
@@ -719,8 +723,12 @@ impl App<'_> {
                 let field = world.field().ok()?;
                 let hit = planet_frame::pick::pick_surface(&ray, &limits, &|d| field.height(d))?;
                 let readout = planet_editor::ruler::cursor_readout(hit.dir, hit.height_m, limits.radius_m, &|d| field.height(d));
-                Some(crate::hoverpick::HoverSample { hit, readout })
+                let material = world.surface_material_probe_with(field.as_ref(), hit.dir);
+                Some(crate::hoverpick::HoverSample { hit, readout, material })
             }));
+            let material_sets = cfg.ground.as_ref().map(|g| g.sets().iter().map(|s| s.name.clone()).collect()).unwrap_or_default();
+            e.set_available_material_sets(material_sets);
+            e.set_look_file(cfg.look_file.clone(), cfg.look_save_path.clone());
             // The brush guard limits the stack of strokes by what these parameters can draw (VIEW-043).
             e.session.set_drawable_slope(cfg.lod.drawable_slope());
             e.set_bookmarks_file(cfg.bookmarks.clone())?;
@@ -885,6 +893,9 @@ impl App<'_> {
                 let flag_changed = atmosphere != st.atmosphere;
                 st.look_reloads.flag_changes += u64::from(flag_changed);
                 st.look = look;
+                if let Some(e) = st.edit.as_mut() {
+                    e.sync_external_look(set.file());
+                }
                 st.atmosphere = atmosphere;
                 st.viewer.reset_exposure();
                 if flag_changed {
@@ -1540,6 +1551,14 @@ impl App<'_> {
             // What the panels asked for, and camera jumps (bookmark, coordinate target, repro capture, or Fly to).
             if let Some(e) = st.edit.as_mut() {
                 e.apply(panel_events);
+                if let Some(sm) = e.take_live_surface_material_look() {
+                    st.look.surface_material = sm;
+                }
+                if e.take_look_saved() {
+                    if let Some(w) = st.look_watch.as_mut() {
+                        w.note_saved();
+                    }
+                }
                 if e.take_capture_repro() {
                     let flight = planet_frame::viewer::camera_at(self.cameras, st.viewer.clock.time_s(now_ms));
                     st.viewer.command(Command::SaveRepro, now_ms, &flight);
@@ -2562,7 +2581,10 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     // lit path without the atmosphere, and the run says so.
     // The watcher takes its stamp first, so an edit between the stamp and the load is read at the first poll (LOOK-014).
     let look_watch = crate::lookload::LookWatcher::for_options(o);
-    let look = crate::lookload::load(o)?.params(planet_world_def::BodyId::PLANET);
+    let look_set = crate::lookload::load(o)?;
+    let look_file = look_set.file().clone();
+    let look_save_path = o.look.clone().or_else(|| o.world.as_deref().map(crate::lookload::beside_world));
+    let look = look_set.params(planet_world_def::BodyId::PLANET);
     let atmosphere_note = crate::lookload::atmosphere_fit(&look, radius_m);
     let atmosphere = atmosphere_note.is_none();
     // The pack the window binds (REND-091) and its folder, which an F9 bundle records (VIEW-071).
@@ -2622,6 +2644,8 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         draw: o.draw,
         upload: o.upload,
         look,
+        look_file,
+        look_save_path,
         atmosphere,
         look_watch,
         liquids: world.definition().liquids().map_err(|e| format!("the liquid table of the definition: {e}"))?,
