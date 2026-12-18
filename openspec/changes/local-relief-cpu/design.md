@@ -96,3 +96,18 @@ Step 0b ran `pin = 0` everywhere. The port pins the crease share (ADR 0122 point
 - The nearest-lake switch at a cascade can step `s_lake` where two lakes' bowls are equally near; TEST-241 reports it; a product rule over lakes would be continuous but bald on a lower lake's shore (F13).
 - ADR 0144 point 1 says land is where the ground without relief stands above the sea; the spec splits on the stored surface `B + L` over 2.5 m and keeps a crease share there (owner, 2026-12-18). Whether the ADR needs an amendment line is the lead's call (ADR 0078).
 - F14 (non-zero-mean billow and ridged bases shift a filtered tile's mean) is E2's.
+
+## PR 2 port notes (the CPU stage; lead subagent, 2026-12-18)
+- Origins (CON-27): the integer hash's finalizer is the "lowbias32" parameter set (C. Wellons, hash-prospector, public domain; the same function as `surface_material.rs`); the gradient noise with its quintic fade and 12 edge gradients is K. Perlin, "Improving Noise", SIGGRAPH 2002; the hex tiling is Heitz and Neyret 2018 (ADR 0144); derivative damping and domain warping are known procedural-terrain techniques. All own code; SHA-256 (FIPS 180-4) is written in `local_relief/sha256.rs`, no new dependency.
+- Provenance check of the ported spike files (task 1): `results/e1-step0c.md` section 1 (no copied third-party source).
+- Modules: `local_relief/{noise,stamps,plan,sha256}.rs` (pure arithmetic over the plan), `erosion_relief.rs` (a child module of `erosion`: split, crease share, `h_pre`, drivers, lattice, fade, net).
+- Plan buffer: `u32` words, a header of 8, 8 fixed slots of 512 words, 8 words of SHA-256 per pack; an `f64` as two words. The CPU decodes the words (`ReliefPlan::from_words`) and evaluates the decoded recipes.
+- Dropped from the spike: the shared warp (owner, 2026-12-18), the band limit, the env-var install, the static holder, the sub-12 m column, the local pin, the weight cut.
+- The node read's displacement is normalised by the noise's value bound so it is at most `NODE_JITTER` (the spike's could reach about 3 spacings, beyond the declared reach).
+- Nodes beyond a face's edge are the face plane's continuation: the drivers at that direction (a function of the direction alone); the faces' lattice reads are cross-faded convexly.
+- The response's height `height_over_sea_m` is read at the point (`B + L` minus the sea), not through the lattice: continuous and one read fewer.
+- The fallback's weight is `max(0, 1 - S)` times its lattice product and its point trapezoids (a fallback without point trapezoids, as both fixtures, takes the node product alone).
+- Implementation ids: the layered ids with `+relief` appended (`cpu-erosion-v2+band+layer+relief`); the relief channels' `+relief` sits earlier in the id.
+- `B_s` reads the bake's elevation without the relief channels' `k` and `m` (drivers only).
+- Not in PR 2 (PR 2b): GEN-203's per-cap recipe set (the node-product pyramid; PR 2 bounds every cap with the global relief range, stamps at the corner factor 3), TEST-242, TEST-243 (and the streaming invalidation code of the STRM-034 delta), TEST-245, TEST-240's cross-fade RMS statistic, the river line's `s_river` (no line placement reaches the field; `s_river = 1`).
+- Measured: the slope bounds of the fixtures from the compiled plan: noise rock 19.39 (87.05 deg), meadow 1.064 (46.78 deg); stamps rock 14.37 (86.02 deg) with the built-in clipped pack. The built-in pack: rock `[-3.4997, 2.7893]`, meadow `[-3.3104, 3.3785]`.

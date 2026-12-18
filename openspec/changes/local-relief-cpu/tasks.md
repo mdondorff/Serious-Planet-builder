@@ -14,25 +14,25 @@ PR 1: this change's docs (proposal, design, spec deltas). PR 2: the CPU stage (t
 ## 3. Recipe table and plan (GEN-232, GEN-233)
 - [x] 3.1 WDEF-023 (reserved by the lead, 2026-12-18): write the WDEF delta (the table's place `[relief.<n>]`, schema step, canonical text).
 - [x] 3.2 Parser and faults; canonical text; round trip.
-- [ ] 3.3 `ReliefPlan`: flat versioned buffer; per-recipe method; stamp slots; plan bytes a pure function of the table and the manifests.
-- [ ] 3.4 Stamp pack: soft clip `c(e)`, manifest `[min, max]` per family, SHA-256 content hash; regenerate the spike's family.
+- [x] 3.3 `ReliefPlan`: flat versioned buffer; per-recipe method; stamp slots; plan bytes a pure function of the table and the manifests.
+- [x] 3.4 Stamp pack: soft clip `c(e)`, manifest `[min, max]` per family, SHA-256 content hash; regenerate the spike's family.
 
 ## 4. Drivers and weights (GEN-231, GEN-232)
-- [ ] 4.1 Point drivers from `B_s + L_s`: a cubic B-spline read of the bake base (new, drivers only) and `kernel_read`, both with analytic gradient and Laplacian.
-- [ ] 4.2 Node lattice (stride 2), node products, displaced quadratic B-spline read, cube-edge cross-fade.
-- [ ] 4.3 `NODE_REACH_CELLS` 7 in the field's read reach; locate the quantity the commit's invalidation and STRM-034 widen by, and write its streaming-spec delta (a prerequisite of PR 2's merge).
-- [ ] 4.4 Slope bound `S_i`: prove `G_N` (numeric maximum 6.9375) and the warp, damping, gully and stamp factors; numerics review; report `S_i` of recipes-r2 to the lead before choosing refuse or per-point cap.
+- [x] 4.1 Point drivers from `B_s + L_s`: a cubic B-spline read of the bake base (new, drivers only) and `kernel_read`, both with analytic gradient and Laplacian.
+- [x] 4.2 Node lattice (stride 2), node products, displaced quadratic B-spline read, cube-edge cross-fade.
+- [x] 4.3 `NODE_REACH_CELLS` 7 in the field's read reach; locate the quantity the commit's invalidation and STRM-034 widen by, and write its streaming-spec delta (a prerequisite of PR 2's merge).
+- [x] 4.4 Slope bound `S_i`: prove `G_N` (numeric maximum 6.9375) and the warp, damping, gully and stamp factors; numerics review; report `S_i` of recipes-r2 to the lead before choosing refuse or per-point cap.
 
 ## 5. Stage, fade, bounds (GEN-230, GEN-234, GEN-203, GEN-205, GEN-187, GEN-109)
-- [ ] 5.1 The split, `h_pre` with the pinned crease share, `R`, keys (`LOCAL_RELIEF_VERSION` 1, `+relief`); a world without recipes bit-equal.
-- [ ] 5.2 Shore fade: band `max(0.5, 1.125 A_neg)` with the stamps' face-weight factor, lake reach rule 2, cascades by the nearest bowl's level, the net `h += w max(0, min(h_pre, level) - h)` with bind counters; river-line factor.
-- [ ] 5.3 GEN-205: the sea wet test reads `h_pre` on the plain read.
+- [x] 5.1 The split, `h_pre` with the pinned crease share, `R`, keys (`LOCAL_RELIEF_VERSION` 1, `+relief`); a world without recipes bit-equal.
+- [x] 5.2 Shore fade: band `max(0.5, 1.125 A_neg)` with the stamps' face-weight factor, lake reach rule 2, cascades by the nearest bowl's level, the net `h += w max(0, min(h_pre, level) - h)` with bind counters; river-line factor.
+- [x] 5.3 GEN-205: the sea wet test reads `h_pre` on the plain read.
 - [ ] 5.4 GEN-203: per-term bounds, the share's corners, the recipe set per cap with the node-product pyramid, `sqrt(n)` stamp factor.
 - [ ] 5.5 Rewrite the tier-A tests that GEN-187's unpinned land term changes (`crates/generators/tests/runtime_layer.rs` centre cases, the pinned-term bounds in `erosion.rs`) for worlds with recipes; keep them as they are for worlds without (CON-31: rewritten with the ADR, not weakened).
 
 ## 6. Tests (TEST-240 to TEST-243, TEST-245)
-- [ ] 6.1 TEST-240 tier A.
-- [ ] 6.2 TEST-241 tier A fixtures; bench counts in the PR body.
+- [x] 6.1 TEST-240 tier A.
+- [x] 6.2 TEST-241 tier A fixtures; bench counts in the PR body.
 - [ ] 6.3 TEST-242 tier A; width table in the PR body.
 - [ ] 6.4 TEST-243 tier B.
 - [ ] 6.5 TEST-245 tier A synthetic and tier B bench.
