@@ -150,10 +150,14 @@ impl ErosionField<'_> {
     /// The field's read reach in layer cells (GEN-231): the larger of its reach without recipes and `NODE_REACH_CELLS` where the relief is on.
     pub fn relief_read_reach_cells(&self) -> u32 {
         let without = (super::HALO_READ_REACH_CELLS).max(super::PIN_REACH_CELLS as u32);
-        if self.local_relief.is_some() {
-            without.max(local_relief::NODE_REACH_CELLS)
-        } else {
-            without
+        match (&self.local_relief, &self.layer) {
+            (Some(st), Some((layer, _))) => {
+                // a stamp tiling reads the point drivers at hex vertices up to a cell away, and their stencils 2 cells more
+                let cell_m = self.radius_m * core::f64::consts::FRAC_PI_2 / layer.cells() as f64;
+                let stamps = libm::ceil(st.lr.max_stamp_cell_m() / cell_m) as u32 + 3;
+                without.max(local_relief::NODE_REACH_CELLS).max(stamps)
+            }
+            _ => without,
         }
     }
 
@@ -258,11 +262,11 @@ impl ErosionField<'_> {
         let big_f = s_sea * s_lake * s_river;
         let h_nonet = h_pre + big_f * f * rel.r;
         let mut h = h_nonet;
-        h += (h_pre.min(sea) - h).max(0.0);
+        h = h.max(h_pre.min(sea));
         if let Some((level, w_r, _, _)) = lake {
             if w_r > 0.0 {
                 out.bind_lake = h_pre >= level && h_nonet < level;
-                h += w_r * (h_pre.min(level) - h).max(0.0);
+                h = if w_r >= 1.0 { h.max(h_pre.min(level)) } else { h + w_r * (h_pre.min(level) - h).max(0.0) };
             }
         }
         out.bind_sea = h_pre >= sea && h_nonet < sea;
@@ -308,7 +312,7 @@ impl ErosionField<'_> {
                 *v = crate::global::c1_node(&self.src, &TangentWarp, face, i0 + c as i64, j0 + r as i64).map_err(|e| format!("{e:?}"))?;
             }
         }
-        let (v, gx, gy, lxx, lyy) = crate::erosion_layer::bspline_value_gradient_lap(&p, tu, tv);
+        let (v, gx, gy, lxx, lyy, lxy) = crate::erosion_layer::bspline_value_gradient_lap(&p, tu, tv);
         let at = |xx: f64, yy: f64| face_to_direction(&TangentWarp, face, xx / half - 1.0, yy / half - 1.0);
         let tan = |q: Vec3| q - dir * q.dot(dir);
         let a = tan(at(x + 0.5, y) - at(x - 0.5, y));
@@ -316,7 +320,7 @@ impl ErosionField<'_> {
         let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
         let det = aa * bb - ab * ab;
         let (al, be) = ((gx * bb - gy * ab) / det, (gy * aa - gx * ab) / det);
-        Ok((v, a * al + b * be, lxx / aa + lyy / bb))
+        Ok((v, a * al + b * be, (bb * lxx - 2.0 * ab * lxy + aa * lyy) / det))
     }
 
     /// The relief's inputs at `dir` (GEN-231): the point drivers, the lattice read of the node products and the stamps' face planes.
@@ -364,7 +368,7 @@ impl ErosionField<'_> {
         let (s, t) = face_coords(face, dir).ok_or("a lattice face behind the point")?;
         let (mut x, mut y) = (((s + 1.0) * 0.5 * n - 0.5) / stride, ((t + 1.0) * 0.5 * n - 0.5) / stride);
         let node_m = stride * self.radius_m * core::f64::consts::FRAC_PI_2 / n;
-        let salt = (self.seed as u32) ^ 0x6a69_7474;
+        let salt = noise::salt(self.seed, 0, 0x6a69_7474);
         let nb = noise::PERLIN_VALUE_BOUND;
         let amp = 0.5 + 0.5 * noise::perlin_world(p, 3.4 * node_m, 30, salt ^ 3).0 / nb;
         x += local_relief::NODE_JITTER * amp * noise::perlin_world(p, 2.0 * node_m, 28, salt ^ 1).0 / nb;
@@ -407,12 +411,14 @@ impl ErosionField<'_> {
         let d = face_to_direction(&TangentWarp, face, 2.0 * (ci + 0.5) / n - 1.0, 2.0 * (cj + 0.5) / n - 1.0);
         let lr = &stage.lr;
         let mut nd = [f64::NAN; local_relief::plan::DRIVERS];
+        let mut failed = false;
         let e = self.base_via_c(&self.src, d, true);
         let km = self.relief_channels.as_ref().map(|r| r.at(d));
         let bl = match layer.change_pair(d) {
             Ok((plain, _)) => Self::relief_base(e, 0.0, km) + crate::erosion_layer::coast_fade(e, *sea) * plain,
             Err(er) => {
                 self.fail_text(&er);
+                failed = true;
                 f64::NAN
             }
         };
@@ -423,7 +429,10 @@ impl ErosionField<'_> {
                     nd[3] = f64::from(s.temperature_c) - crate::global::lapse_c(bl);
                     nd[4] = f64::from(s.precipitation_mm);
                 }
-                Err(er) => self.fail(&er),
+                Err(er) => {
+                    self.fail(&er);
+                    failed = true;
+                }
             }
         }
         if lr.reads_driver(5) {
@@ -433,7 +442,14 @@ impl ErosionField<'_> {
         }
         let (mut soil, mut moisture, mut erosion, mut fill) = (crate::drivers::NEUTRAL_SOIL_M, crate::drivers::NEUTRAL_MOISTURE, 0.0, 0.0);
         if let Some(ch) = &self.channels {
-            let rd = |r: Result<Option<f32>, String>| r.ok().flatten().filter(|x| x.is_finite()).map(f64::from);
+            let mut rd = |r: Result<Option<f32>, String>| match r {
+                Ok(v) => v.filter(|x| x.is_finite()).map(f64::from),
+                Err(er) => {
+                    self.fail_text(&er);
+                    failed = true;
+                    None
+                }
+            };
             if let Some(x) = rd(ch.deposited_depth_m(d)) {
                 soil = x;
             }
@@ -453,9 +469,9 @@ impl ErosionField<'_> {
         nd[7] = moisture;
         nd[8] = erosion;
         nd[9] = fill;
-        nd[10] = noise::unit(noise::hash3(i, j, i64::from(face.0), 0x6e6f_6465));
+        nd[10] = noise::unit(noise::hash3(i, j, i64::from(face.0), noise::salt(self.seed, 0, 0x6e6f_6465)));
         let v = lr.node_products(&nd);
-        if v.iter().all(|x| x.is_finite()) {
+        if !failed && v.iter().all(|x| x.is_finite()) {
             NODE_MEMO.with(|m| {
                 let mut m = m.borrow_mut();
                 if m.0 != self.id || m.1.len() >= MEMO_CAP {
@@ -488,10 +504,16 @@ impl ErosionField<'_> {
         let (x, y) = (pl[0] * c + pl[1] * s, -pl[0] * s + pl[1] * c);
         let k = self.radius_m * core::f64::consts::FRAC_PI_4;
         let vd = face_to_direction(&TangentWarp, face, x / k, y / k);
-        let g = self.relief_point_drivers(vd).map(|(g, _)| g).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+        let g = match self.relief_point_drivers(vd) {
+            Ok((g, _)) => g,
+            Err(er) => {
+                self.fail_text(&er);
+                return [f64::NAN, f64::NAN];
+            }
+        };
         let (gu, gv) = (g.dot(face.u_axis()), g.dot(face.v_axis()));
         let (gx, gy) = (gu * c - gv * s, gu * s + gv * c);
-        let h = noise::hash3(i, j, i64::from(face.0), (self.seed as u32) ^ 0x0066_616c);
+        let h = noise::hash3(i, j, i64::from(face.0), noise::salt(self.seed, 0, 0x0066_616c));
         let ang = noise::unit(h) * core::f64::consts::TAU;
         let (fx, fy) = (-gx + 0.03 * libm::cos(ang), -gy + 0.03 * libm::sin(ang));
         let l = libm::sqrt(fx * fx + fy * fy);

@@ -24,7 +24,7 @@ Detail:
 | `RELIEF_SPLIT_M` | 2.5 m | the land split's width over the sea level |
 | `LOCAL_RELIEF_VERSION` | 1 | the stage's version, in the field's keys |
 
-- keys: `LOCAL_RELIEF_VERSION`, the hash of the recipe table's canonical text and the content hash of every stamp pack the table names (GEN-233) enter the field's inputs hash and implementation id (`+relief`); a world without a recipe table adds nothing;
+- keys: `LOCAL_RELIEF_VERSION`, the hash of the recipe table's canonical text and the content hash of every stamp pack the table names (GEN-233) enter the field's inputs hash, and the implementation id carries `+relief` appended last (the relief channels' `+relief` is the earlier one); a world without a recipe table adds nothing;
 - no process-global state: the recipes reach the field through the world definition alone; no environment variable, static or thread-local selects, scales or band-limits them; a memo is a pure cache (the same bits whether it held a value or not);
 - cube edges and corners: `R`, the driver lattice (GEN-231) and the stamp tiling (GEN-232) cross every cube edge and corner without a step and without a calm band: the noise terms read the world point (no face); a face-plane term is cross-faded over the 2 layer cells next to the edge by face weights `w_f >= 0`, `sum w_f = 1`, each a smoothstep (C1) of the distance to the edge, one blend of the three faces at a corner (no nested pairs);
 - the blend's form: the zero-mean relief terms of independent faces (the stamps' face results) take the variance-preserving `sum w_f x_f / sqrt(sum w_f^2)`, so the relief's variance is kept; correlated or non-zero-mean values (the driver lattice's node products, the node read's displacement) take the convex `sum w_f x_f`, so a weight stays in `[0, 1]` and the displacement within `NODE_JITTER`;
@@ -103,14 +103,14 @@ Verify: A
 Status: planned
 Source: ADR 0144 points 2 and 4 (accepted, owner 2026-12-17), owner D3 and D5 and the stamps-data note (2026-12-17: recipes from runtime data hashed into the field key, the plan to the twin as a buffer, a `Heightmap(stamp_id)` seam), S-Erosion-10 E1 (noise and stamps per recipe, a slope limit per recipe; owner flight 2026-12-17: tiles held back as too steep over stamps), SPIKE-166 round 2 (`recipes-r2.txt`), WDEF-021, GEN-221, CON-05, CON-06
 Detail:
-- weights: `w_i`, for each recipe but the fallback, is the lattice read of its node products (GEN-231) times its point-driver trapezoids; `S = sum w_i`; where `S > 1` each `w_i` is divided by `S`; the fallback's `w` is `max(0, 1 - S)` times its node product; with `m = max_j w_j` the shares are `s_i = W (w_i / m)^p / sum_j (w_j / m)^p`, `W = min(1, sum_j w_j)`, `p` the table's blend power, an integer from 1 to 4 (1 linear), the power by repeated multiplication; every `s_i` is 0 where `m = 0`; so `sum s_i = W <= 1`;
+- weights: `w_i`, for each recipe but the fallback, is the lattice read of its node products (GEN-231) times its point-driver trapezoids; `S = sum w_i`; where `S > 1` each `w_i` is divided by `S`; the fallback's `w` is `max(0, 1 - S)` times its node product and its point-driver trapezoids (a fallback without any takes the node product alone); with `m = max_j w_j` the shares are `s_i = W (w_i / m)^p / sum_j (w_j / m)^p`, `W = min(1, sum_j w_j)`, `p` the table's blend power, an integer from 1 to 4 (1 linear), the power by repeated multiplication; every `s_i` is 0 where `m = 0`; so `sum s_i = W <= 1`;
 - a trapezoid `[a, b, c, d]` is GEN-221's response: 1 on `[b, c]`, linear on `(a, b)` and `(c, d)`, 0 elsewhere;
 - `r_i` in `[0, 1]`: the recipe's amplitude response, a trapezoid over `slope_deg` floored at the recipe's slope floor, times a trapezoid over `height_over_sea_m`;
 - a recipe's bounds `[-neg_i, pos_i]` at response 1 are the sum of its method's rows of GEN-203's table (noise: the fBm row plus the gully row; stamps: the stamp row), computed from the plan; `A_neg` (GEN-234) and `R` use the same `s_i r_i` bits;
 - `v_i`: the method's value at response 1: `noise`: the recipe's octaves of a basis (perlin, billow or ridged) times `2 a_o inv_norm A`, with derivative damping and a domain warp, plus fall-line gullies; `stamps`: a hex tiling of exemplars of one pack family (GEN-233), three taps blended by `sum wt e / sqrt(sum wt^2)` with `sum wt = 1`, each tap a bilinear read, turned and offset per hex vertex, times `A`;
 - the method is per recipe: one table may hold noise and stamp recipes;
 - the stamp-source seam: a stamp recipe names `stamp = Heightmap(<stamp_id>)`; the plan holds per stamp id a pack slot (the pack's content hash, its family and the manifest's `[min, max]`, GEN-233); a stamp id no pack supplies is refused;
-- the slope limit is a guard (owner, 2026-12-18): each recipe has `slope_max_deg` (default 90, no limit); the compiler refuses a recipe whose proven slope bound `S_i` exceeds `tan(slope_max_deg)`, naming the recipe, `S_i` and the limit; there is no per-point cap; `S_i` bounds the slope of `v_i` at response 1 inside one face's tiling only, not the drawn slope (the gradients of `s_i`, `r_i`, `f`, `F` and the stamps' cube-edge face weights times their values add to it); `S_i` is computed from the compiled plan over every octave it holds, by the factors below (proofs: `results/e1-step0c.md` section 3):
+- the slope limit is a guard (owner, 2026-12-18): each recipe has `slope_max_deg` (default 90, no limit); the compiler refuses a recipe whose proven slope bound `S_i` exceeds `tan(slope_max_deg)`, naming the recipe, `S_i` and the limit; there is no per-point cap; `S_i` bounds the slope of `v_i` at response 1 inside one face's tiling only, not the drawn slope (the gradients of `s_i`, `r_i`, `f`, `F` and the stamps' cube-edge face weights times their values add to it); `S_i` is computed from the compiled plan over every octave it holds, by the factors below (proofs: `spike/local-relief` at ca5e1c8c4, `results/e1-step0c.md` section 3; their summary in design.md):
 
 | factor | bound |
 |---|---|
@@ -136,7 +136,7 @@ Detail:
 
 #### Scenario: The shares
 - **WHEN** weights are read over random drivers, with `S` under 1, at 1 and over 1, with blend powers 1 and 3, with every weight 0 and with every weight 1e-120
-- **THEN** every share is finite and lies in `[0, 1]`, the shares sum to `min(1, sum w)` within 1e-12, a recipe of weight 0 adds exactly 0, all-zero weights give all-zero shares, and the fallback's weight is `max(0, 1 - S)` times its node product
+- **THEN** every share is finite and lies in `[0, 1]`, the shares sum to `min(1, sum w)` within 1e-12, a recipe of weight 0 adds exactly 0, all-zero weights give all-zero shares, and the fallback's weight is `max(0, 1 - S)` times its node product and point trapezoids
 
 #### Scenario: The slope limit
 - **WHEN** a recipe is compiled with a limit above its slope bound and with one below it

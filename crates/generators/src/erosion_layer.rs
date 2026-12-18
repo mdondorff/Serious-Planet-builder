@@ -115,14 +115,15 @@ pub fn kernel_read(p: [[f64; 4]; 4], fx: f64, fy: f64) -> f64 {
 }
 
 /// The cubic B-spline over the 4 x 4 stencil `p[row][column]` at `(fx, fy)` with its derivatives in cell units: value, `d/dx`, `d/dy`, `d2/dx2`,
-/// `d2/dy2` (GEN-231's driver surface; the value is [`kernel_read`]'s weights, summed in the same order).
-pub fn bspline_value_gradient_lap(p: &[[f64; 4]; 4], fx: f64, fy: f64) -> (f64, f64, f64, f64, f64) {
+/// `d2/dy2`, `d2/dxdy` (GEN-231's driver surface; the value is [`kernel_read`]'s weights, summed in the same order).
+pub fn bspline_value_gradient_lap(p: &[[f64; 4]; 4], fx: f64, fy: f64) -> (f64, f64, f64, f64, f64, f64) {
     let w1 = |t: f64| [-0.5 * (1.0 - t) * (1.0 - t), 1.5 * t * t - 2.0 * t, -1.5 * t * t + t + 0.5, 0.5 * t * t];
     let w2 = |t: f64| [1.0 - t, 3.0 * t - 2.0, 1.0 - 3.0 * t, t];
     let (wx, wy, dx, dy, ddx, ddy) = (bspline_weights(fx), bspline_weights(fy), w1(fx), w1(fy), w2(fx), w2(fy));
-    let (mut v, mut gx, mut gy, mut lxx, mut lyy) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut v, mut gx, mut gy, mut lxx, mut lyy, mut lxy) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     for r in 0..4 {
         for c in 0..4 {
+            lxy += dy[r] * dx[c] * p[r][c];
             v += wy[r] * wx[c] * p[r][c];
             gx += wy[r] * dx[c] * p[r][c];
             gy += dy[r] * wx[c] * p[r][c];
@@ -130,7 +131,7 @@ pub fn bspline_value_gradient_lap(p: &[[f64; 4]; 4], fx: f64, fy: f64) -> (f64, 
             lyy += ddy[r] * wx[c] * p[r][c];
         }
     }
-    (v, gx, gy, lxx, lyy)
+    (v, gx, gy, lxx, lyy, lxy)
 }
 
 /// The fade of the change at a point whose bake elevation is `e` over a sea at `sea_level_m`: 0 at the sea level and below, 1 from [`COAST_FADE_M`] above it, a smoothstep between.
@@ -458,7 +459,7 @@ impl ErosionLayer {
         for (row, dj) in p.iter_mut().zip(-1..=2) {
             *row = [cell(ii - 1, jj + dj)?, cell(ii, jj + dj)?, cell(ii + 1, jj + dj)?, cell(ii + 2, jj + dj)?];
         }
-        let (v, gx, gy, lxx, lyy) = bspline_value_gradient_lap(&p, fx, fy);
+        let (v, gx, gy, lxx, lyy, lxy) = bspline_value_gradient_lap(&p, fx, fy);
         // the tangent of a cell step along each axis at the point (radians a cell)
         let at =
             |xx: f64, yy: f64| face_to_direction(&TangentWarp, face, 2.0 * (xx + 0.5) / n as f64 - 1.0, 2.0 * (yy + 0.5) / n as f64 - 1.0);
@@ -468,7 +469,8 @@ impl ErosionLayer {
         let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
         let det = aa * bb - ab * ab;
         let (al, be) = ((gx * bb - gy * ab) / det, (gy * aa - gx * ab) / det);
-        Ok((v, a * al + b * be, lxx / aa + lyy / bb))
+        // the Laplacian by the inverse metric of the face's (non-orthogonal) cell axes
+        Ok((v, a * al + b * be, (bb * lxx - 2.0 * ab * lxy + aa * lyy) / det))
     }
 
     /// The change of one face read at a direction on the plane of that face (a direction of a neighbouring face reads at the plane's continuation, clamped to the face's cells).

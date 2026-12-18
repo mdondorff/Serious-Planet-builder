@@ -109,6 +109,14 @@ impl LocalRelief {
         self.plan.recipes().iter().any(|r| r.when[k].is_some())
     }
 
+    /// The largest tiling cell of the stamp recipes in metres (0 without one): the stamps read the drivers at hex vertices up to a cell away.
+    pub fn max_stamp_cell_m(&self) -> f64 {
+        self.plan.recipes().iter().fold(0.0, |a, r| match r.method {
+            CompiledMethod::Stamps { cell_m, .. } => a.max(cell_m),
+            CompiledMethod::Noise(_) => a,
+        })
+    }
+
     /// Whether any recipe is a stamp recipe.
     pub fn has_stamps(&self) -> bool {
         self.plan.recipes().iter().any(|r| matches!(r.method, CompiledMethod::Stamps { .. }))

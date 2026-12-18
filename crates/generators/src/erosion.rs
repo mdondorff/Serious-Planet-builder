@@ -489,6 +489,14 @@ impl ErosionField<'_> {
     /// This field with the driver block of its tiles filled from the baked channels `src` (GEN-119): the deposited depth into the soil code, the drainage area into the moisture code. The heights, their keys
     /// and the climate are unchanged; the field's climate version word changes (and with it every mesh key), so a tile made without the channels is never mixed with one made with them.
     pub fn with_channels(mut self, src: Arc<dyn crate::channels::ChannelSource>) -> Self {
+        // GEN-231: where the local relief reads a channel driver (soil, moisture, erosion, fill depth), the heights follow the channels: their identity enters
+        // the keys, and the field takes a fresh id so no memo holds node products read without them
+        if let Some(st) = &self.local_relief {
+            if (6..10).any(|k| st.lr.reads_driver(k)) {
+                self.inputs = hash_u64s(0x6c72_6368, &[self.inputs, src.identity()]);
+                self.id = NEXT_FIELD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         self.channels = Some(src);
         self
     }

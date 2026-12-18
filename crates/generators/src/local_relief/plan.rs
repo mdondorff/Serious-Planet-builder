@@ -33,7 +33,7 @@ pub const MAX_GULLY: usize = 4;
 /// `G_N`: the proven bound of the gradient noise's gradient per lattice unit before [`noise::PERLIN_SCALE`] (interval branch and bound, `results/e1-step0c.md` 3.1).
 pub const GRADIENT_NOISE_GRADIENT_RAW: f64 = 3.80;
 /// `H`: the Hessian bound of the gradient noise per lattice unit squared before the scale (maximal row sum, `results/e1-step0c.md` 3.2).
-pub const GRADIENT_NOISE_HESSIAN_RAW: f64 = 30.594 + 2.0 * 35.625;
+pub const GRADIENT_NOISE_HESSIAN_RAW: f64 = 30.5941 + 2.0 * 35.625;
 /// The largest `|B''|` of the billow and ridged bases (`0.02 / 0.01^1.5`, at `n = 0`).
 pub const BASIS_SECOND_DERIVATIVE: f64 = 20.0;
 /// `max_x 2 x / (1 + x^2)^2 = 9 / (8 sqrt 3)`: the damping's derivative factor.
@@ -174,6 +174,7 @@ pub fn noise_slope_bound(r: &NoiseRecipe, radius_m: f64) -> f64 {
     let (lo, hi) = noise::basis_bounds(r.basis);
     let nb = (-lo).max(hi);
     let s3 = libm::sqrt(3.0);
+    // the three warp terms share one wavelength (`noise_terms`)
     let j = match r.warp.first() {
         Some(w) if r.warp_m > 0.0 => 1.0 + r.warp_m * (s3 * g / w.cell_m + 2.0 * s3 * n / radius_m),
         _ => 1.0,
