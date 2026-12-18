@@ -5,8 +5,6 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 ## Waiting for the owner
 - **A new global store for the default world, seed 14**: every store on disk is refused by its keys; E1 ran on the in-memory production base (VIEW-069). Its format waits for ADR 0117, which is still proposed. Dormant; trigger: O8's pre-bake list.
 
-- **14 drifted RTX goldens wait for an optional `/bless`** (explorer, 2026-12-17; E1's `gpu --real` run): lit, sky and water views over rounding, `river_lit_near` (no class line), `terrain_orbit_tile_id` (1 px); includes the 2 skipped at the 2026-12-08 bless (`lit_orbit_ev_bands`, `river_lit_near`); 4 more are rounding noise. Table: `lanes/digest/sprints/S-GroundTex-8/rtx-drift.md` (SeriousPlanetData). RTX goldens have no CI guard.
-
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-17)
@@ -15,13 +13,14 @@ S-Erosion-10 active (`docs/milestones/S-Erosion-10.md`, 2026-12-17 to 2026-12-24
 | Exit | Step | Lane |
 |---|---|---|
 | E1 | shore-fade prototype (rims, flat coasts) and spec deltas; then CPU stage, recipes as data, driver lattice, twin | lead (opus) |
-| E2 | band-limited tiles with the partial-sum morph; CPU-caller audit; quiet timing 12-17 and 14-17; cutover PR | lead (opus) |
+| E2 | band-limited tiles with the partial-sum morph; CPU-caller audit; quiet timing 12-17 and 14-17; cutover PR; its golden review takes the 14 drifted RTX goldens (deferred, owner, 2026-12-18; `lanes/digest/sprints/S-GroundTex-8/rtx-drift.md`) | lead (opus) |
 | E3 | stretch: after E1 and E2 are look-pending | lead (opus) |
 
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
-- the wobbly, wormy local relief (owner, 2026-12-11; frames 35510, 47911, 58210): attributed and prototyped in S-GroundTex-8 E3 (SPIKE-166, parked); the port is ADR 0144 (proposed); O8's target: lake extent and sill recomputed on the final surface (owner, 2026-12-16)
+- the wobbly, wormy local relief (owner, 2026-12-11; frames 35510, 47911, 58210): attributed and prototyped in S-GroundTex-8 E3 (SPIKE-166, parked); the port is ADR 0144 (accepted), S-Erosion-10; O8's target: lake extent and sill recomputed on the final surface (owner, 2026-12-16)
+- the region bake's grid form in L (S-Erosion-10 E1 step 0b; owner, 2026-12-18): K7 reads the regional change with the cubic B-spline, not the clamped Catmull-Rom (814 m lattice at regional cell edges); locate the four-fold part on slopes over 15 deg with stage dumps (K5, K6, K7); re-bake only on the owner's approval; E1's relative alignment gate tightens with it
 - the planet stitch GEN-218 (beds, pockets, effective levels, drains across commit edges; ADR 0136 point 7; TEST-208); ADR 0117 (the schema version after the material table's 3, WDEF-021); ADR 0110-0115's production sign-off;
 - the LOD-aware halo (S-Erosion-8 E5; S-Erosion-9 S3: 2.4x the plain read against 1.5x), measured in O8's flight first;
 - lake and bowl residuals: lake 4653's dry H1 square, sq-1599's same-level lake boundary (Tracked look items 4, 5), the alpine flat-basin and GEN-213 fill-plane check;
