@@ -138,6 +138,15 @@ pub fn build_field_erosion<'a>(
         None => field,
     };
     let field = field.with_layer(erosion.layer.clone(), erosion.sea_level_m)?.with_water_halo(erosion.halo.clone())?;
+    // GEN-230: a body with a relief recipe table draws the local relief; the built-in stamp pack is made only for a table with stamp recipes.
+    let field = match ctx.relief_table(body) {
+        Some(table) => {
+            let stamps = table.recipes.iter().any(|r| matches!(r.method, planet_world_def::relief::Method::Stamps(_)));
+            let packs = if stamps { vec![crate::local_relief::stamps::builtin()] } else { Vec::new() };
+            field.with_relief_table(table, &packs)?
+        }
+        None => field,
+    };
     let field = if erosion.plain_read { field.with_plain_read() } else { field };
     Ok(Box::new(match &erosion.channels {
         Some(c) => field.with_channels(c.clone()),

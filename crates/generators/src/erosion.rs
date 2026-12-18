@@ -105,6 +105,9 @@ pub const PINNED_DETAIL_VERSION: u32 = 1;
 /// face with a weight lies less than one cell away along each face axis, and the arc of a step along either axis of `TangentWarp` is at most one cell per cell, so it lies within 2
 /// cells; within the edge blend (2 cells of an edge) the neighbouring face's centres lie within the blend plus that, so 4.
 const PIN_REACH_CELLS: f64 = 4.0;
+/// The read reach of the water halo's weights in layer cells (GEN-205): the smoothstep's 6 centre distances, the rim ring of a bowl and the bilinear
+/// read's cell (GEN-231's reach without recipes; TEST-243 measures it).
+const HALO_READ_REACH_CELLS: u32 = 8;
 
 /// The implementation id of a field that reads the erosion layer (GEN-112) over the v1 base.
 pub const EROSION_LAYER_IMPLEMENTATION_ID: &str = "cpu-erosion-v1+relief+band+layer";
@@ -118,6 +121,14 @@ pub const EROSION_LAYER_ONLY_IMPLEMENTATION_ID: &str = "cpu-erosion-v1+band+laye
 pub const EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID: &str = "cpu-erosion-v2+band+layer";
 /// [`EROSION_LAYER_IMPLEMENTATION_ID`] over the C1 base.
 pub const EROSION_C1_LAYER_IMPLEMENTATION_ID: &str = "cpu-erosion-v2+relief+band+layer";
+/// [`EROSION_LAYER_ONLY_IMPLEMENTATION_ID`] with the local relief of a recipe table (GEN-230: the id carries `+relief` last).
+pub const EROSION_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID: &str = "cpu-erosion-v1+band+layer+relief";
+/// [`EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID`] with the local relief (GEN-230).
+pub const EROSION_C1_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID: &str = "cpu-erosion-v2+band+layer+relief";
+/// [`EROSION_LAYER_IMPLEMENTATION_ID`] with the local relief (GEN-230).
+pub const EROSION_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID: &str = "cpu-erosion-v1+relief+band+layer+relief";
+/// [`EROSION_C1_LAYER_IMPLEMENTATION_ID`] with the local relief (GEN-230).
+pub const EROSION_C1_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID: &str = "cpu-erosion-v2+relief+band+layer+relief";
 
 /// Domain tag of the crease lattice.
 const LAYER_CREASE: u64 = 0x4552_0001;
@@ -359,7 +370,13 @@ pub struct ErosionField<'a> {
     smooth_read: bool,
     /// The baked channels the tile's driver block is filled from (GEN-119), off unless [`ErosionField::with_channels`] is called.
     channels: Option<Arc<dyn crate::channels::ChannelSource>>,
+    /// The local relief of a world with a relief recipe table (GEN-230), off unless [`ErosionField::with_local_relief`] is called.
+    local_relief: Option<Arc<relief_stage::ReliefStage>>,
 }
+
+#[path = "erosion_relief.rs"]
+mod relief_stage;
+pub use relief_stage::ReliefSample;
 
 impl ErosionField<'_> {
     /// Turns the relief channels on (GEN-099, the m9-bake switch, off by default): the field reads `k` and `m` once at each point and its keys change (the channels' content
@@ -525,7 +542,13 @@ impl ErosionField<'_> {
             let (lo, hi) = l.global_range();
             lo.abs().max(hi.abs())
         });
+        // GEN-203: the local relief adds at most its global range (and its crease share only scales the detail toward 0).
+        let local = self.local_relief.as_ref().map_or(0.0, |s| {
+            let (n, p) = s.lr.global_range();
+            n.max(p)
+        });
         layer
+            + local
             + match &self.relief_channels {
                 None => today,
                 // `m + k (e - m) + k detail = (1 - k) m + k (e + detail)`: with `|e + detail|` inside `today` and `k`, `m` inside the channels' planet range, `|1 - k| m + k today`.
@@ -614,12 +637,18 @@ impl ErosionField<'_> {
     }
 
     fn height_via_c(&self, src: &dyn LatticeSource, dir: Vec3, cached: bool) -> f64 {
+        if self.local_relief.is_some() {
+            return self.relief_sample(src, dir, cached).h;
+        }
         let (e, detail) = self.pinned_detail_via_c(src, dir, cached);
         self.compose(dir, e, detail)
     }
 
     /// The plain surface at `dir` (GEN-188's read of the change, no halo weight): what the field draws on water and its shore, and what a direct read of the ground under the sea measures (GEN-205's second wet test).
     fn plain_surface_at(&self, dir: Vec3) -> f64 {
+        if self.local_relief.is_some() {
+            return self.relief_plain_surface(dir);
+        }
         let (e, detail) = self.pinned_detail_via_c(&self.src, dir, true);
         self.compose_with(dir, e, detail, true)
     }
@@ -1314,6 +1343,14 @@ impl HeightField for ErosionField<'_> {
     }
 
     fn implementation_id(&self) -> &'static str {
+        if self.local_relief.is_some() {
+            return match (self.relief_channels.is_some(), self.c1) {
+                (false, true) => EROSION_C1_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+                (false, false) => EROSION_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+                (true, true) => EROSION_C1_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+                (true, false) => EROSION_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            };
+        }
         match (self.relief_channels.is_some(), self.c1) {
             (false, true) if self.layer.is_some() => EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID,
             (false, false) if self.layer.is_some() => EROSION_LAYER_ONLY_IMPLEMENTATION_ID,
@@ -1399,6 +1436,8 @@ impl HeightField for ErosionField<'_> {
                 }
             }
         };
+        // GEN-203 with a recipe table: the crease share `1 - f` in [0, 1] times the pinned term lies between 0 and the term's range.
+        let (dlo, dhi) = if self.local_relief.is_some() { (dlo.min(0.0), dhi.max(0.0)) } else { (dlo, dhi) };
         let pad = |x: f64| 1e-6 + x.abs() * 1.2e-7;
         let (l, h) = match &self.relief_channels {
             None => (blo + dlo, bhi + dhi),
@@ -1439,6 +1478,15 @@ impl HeightField for ErosionField<'_> {
                 let p = [flo * clo, flo * chi, fhi * clo, fhi * chi];
                 (l + p.iter().cloned().fold(f64::INFINITY, f64::min), h + p.iter().cloned().fold(f64::NEG_INFINITY, f64::max))
             }
+        };
+        // GEN-203: the relief term `F f R` lies in the relief's range `[-neg, pos]` (both >= 0; `F f` in [0, 1]); the net's result lies between the drawn
+        // height and `h_pre`. The per-cap recipe set (the node-product pyramid) is not taken: every recipe counts, stamps at the corner factor 3.
+        let (l, h) = match &self.local_relief {
+            Some(s) => {
+                let (n, p) = s.lr.global_range();
+                (l - n, h + p)
+            }
+            None => (l, h),
         };
         ((l - pad(l)).max(global.0), (h + pad(h)).min(global.1))
     }
@@ -1763,6 +1811,7 @@ impl ErosionGenerator {
             smooth_read: true,
             halo_key: 0,
             channels: None,
+            local_relief: None,
         })
     }
 }

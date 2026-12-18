@@ -114,6 +114,25 @@ pub fn kernel_read(p: [[f64; 4]; 4], fx: f64, fy: f64) -> f64 {
     v
 }
 
+/// The cubic B-spline over the 4 x 4 stencil `p[row][column]` at `(fx, fy)` with its derivatives in cell units: value, `d/dx`, `d/dy`, `d2/dx2`,
+/// `d2/dy2` (GEN-231's driver surface; the value is [`kernel_read`]'s weights, summed in the same order).
+pub fn bspline_value_gradient_lap(p: &[[f64; 4]; 4], fx: f64, fy: f64) -> (f64, f64, f64, f64, f64) {
+    let w1 = |t: f64| [-0.5 * (1.0 - t) * (1.0 - t), 1.5 * t * t - 2.0 * t, -1.5 * t * t + t + 0.5, 0.5 * t * t];
+    let w2 = |t: f64| [1.0 - t, 3.0 * t - 2.0, 1.0 - 3.0 * t, t];
+    let (wx, wy, dx, dy, ddx, ddy) = (bspline_weights(fx), bspline_weights(fy), w1(fx), w1(fy), w2(fx), w2(fy));
+    let (mut v, mut gx, mut gy, mut lxx, mut lyy) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for r in 0..4 {
+        for c in 0..4 {
+            v += wy[r] * wx[c] * p[r][c];
+            gx += wy[r] * dx[c] * p[r][c];
+            gy += dy[r] * wx[c] * p[r][c];
+            lxx += wy[r] * ddx[c] * p[r][c];
+            lyy += ddy[r] * wx[c] * p[r][c];
+        }
+    }
+    (v, gx, gy, lxx, lyy)
+}
+
 /// The fade of the change at a point whose bake elevation is `e` over a sea at `sea_level_m`: 0 at the sea level and below, 1 from [`COAST_FADE_M`] above it, a smoothstep between.
 pub fn coast_fade(e: f64, sea_level_m: f64) -> f64 {
     smoothstep(0.0, COAST_FADE_M, e - sea_level_m)
@@ -403,6 +422,53 @@ impl ErosionLayer {
             total += w;
         }
         Ok((sum.0 / total, sum.1 / total))
+    }
+
+    /// The smoothed read `L_s` (GEN-205's cubic B-spline) of `face` at `d`, on the plane of that face as [`Self::read_face`] reads it (no centre snap),
+    /// with its analytic tangent gradient in metres per radian and its Laplacian in metres per radian squared (GEN-231's point drivers; the cube-edge
+    /// cross-fade is the caller's).
+    pub fn smoothed_on_face(&self, face: Face, d: Vec3) -> Result<(f64, Vec3, f64), String> {
+        let g = self.src.grid();
+        let w = d.dot(face.normal());
+        if w <= 0.0 || !w.is_finite() {
+            return Err(format!("direction {d:?} is not in front of face {}", face.0));
+        }
+        let plane = |u: f64| libm::atan(u) / core::f64::consts::FRAC_PI_4;
+        let (s, t) = (plane(d.dot(face.u_axis()) / w), plane(d.dot(face.v_axis()) / w));
+        let n = g.cells;
+        let top = (n - 1) as f64;
+        let (x, y) = (((s + 1.0) * 0.5 * n as f64 - 0.5).clamp(0.0, top), ((t + 1.0) * 0.5 * n as f64 - 0.5).clamp(0.0, top));
+        let (i, j) = ((x as usize).min(n - 2), (y as usize).min(n - 2));
+        let (fx, fy) = (x - i as f64, y - j as f64);
+        let mut held: Vec<HeldTile> = Vec::with_capacity(4);
+        let mut cell = |a: i64, b: i64| -> Result<f64, String> {
+            let (a, b) = (a.clamp(0, n as i64 - 1) as usize, b.clamp(0, n as i64 - 1) as usize);
+            let key = ((a / g.tile) as u32, (b / g.tile) as u32);
+            let pos = match held.iter().position(|(k, _)| *k == key) {
+                Some(p) => p,
+                None => {
+                    held.push((key, self.src.tile(face, key.0, key.1)?));
+                    held.len() - 1
+                }
+            };
+            Ok(held[pos].1.as_ref().map_or(0.0, |tile| f64::from(tile.cell(a % g.tile, b % g.tile))))
+        };
+        let (ii, jj) = (i as i64, j as i64);
+        let mut p = [[0.0; 4]; 4];
+        for (row, dj) in p.iter_mut().zip(-1..=2) {
+            *row = [cell(ii - 1, jj + dj)?, cell(ii, jj + dj)?, cell(ii + 1, jj + dj)?, cell(ii + 2, jj + dj)?];
+        }
+        let (v, gx, gy, lxx, lyy) = bspline_value_gradient_lap(&p, fx, fy);
+        // the tangent of a cell step along each axis at the point (radians a cell)
+        let at =
+            |xx: f64, yy: f64| face_to_direction(&TangentWarp, face, 2.0 * (xx + 0.5) / n as f64 - 1.0, 2.0 * (yy + 0.5) / n as f64 - 1.0);
+        let tan = |q: Vec3| q - d * q.dot(d);
+        let a = tan(at(x + 0.5, y) - at(x - 0.5, y));
+        let b = tan(at(x, y + 0.5) - at(x, y - 0.5));
+        let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
+        let det = aa * bb - ab * ab;
+        let (al, be) = ((gx * bb - gy * ab) / det, (gy * aa - gx * ab) / det);
+        Ok((v, a * al + b * be, lxx / aa + lyy / bb))
     }
 
     /// The change of one face read at a direction on the plane of that face (a direction of a neighbouring face reads at the plane's continuation, clamped to the face's cells).
