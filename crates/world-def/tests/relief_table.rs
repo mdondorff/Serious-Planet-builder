@@ -15,7 +15,7 @@ fn load(text: &str) -> WorldDefinition {
 
 fn refused(text: &str) -> String {
     match parse_definition(text) {
-        Err(LoadError::Material { why, .. }) => why,
+        Err(LoadError::Relief { why, .. }) => why,
         Err(other) => other.to_string(),
         Ok(_) => panic!("the table was accepted"),
     }
@@ -228,4 +228,44 @@ fn the_section_is_read_per_body_and_a_bad_body_index_is_refused() {
     assert_eq!(back.relief(BodyId(3)), Some(&t));
     let bad = NOISE.replace("[relief.0]", "[relief.00]").replace("[[relief.0.recipe]]", "[[relief.00.recipe]]");
     assert!(parse_definition(&bad).is_err());
+}
+
+// spec: GEN-232
+#[test]
+fn the_remaining_refusals_of_the_detail_are_each_named() {
+    let cases: Vec<(String, &str)> = vec![
+        // non-finite values in a trapezoid and in the gully ramp
+        (edit("response_slope_deg = [20, 45, 90, 91]", "response_slope_deg = [20, 45, 90, inf]"), "response_slope_deg"),
+        (edit("gully_slope_deg = [8, 30]", "gully_slope_deg = [8, nan]"), "gully_slope_deg"),
+        // decreasing corners of both responses
+        (edit("response_slope_deg = [20, 45, 90, 91]", "response_slope_deg = [45, 20, 90, 91]"), "response_slope_deg"),
+        (edit("amplitude_m = 3.0", "amplitude_m = 3.0\nresponse_height_over_sea_m = [0, 10, 5, 20]"), "response_height_over_sea_m"),
+        // the gully ramp's second corner, octave count, wavelengths
+        (edit("gully_slope_deg = [8, 30]", "gully_slope_deg = [8, 8]"), "gully_slope_deg"),
+        (edit("gully_octaves = 1\ngully_slope_deg = [8, 30]", "gully_octaves = 5\ngully_slope_deg = [8, 30]"), "gully_octaves"),
+        (edit("gully_wavelength_m = 44", "gully_wavelength_m = 0"), "gully_wavelength_m"),
+        (edit("warp_wavelength_m = 150", "warp_wavelength_m = -3"), "warp_wavelength_m"),
+        (
+            edit("min_wavelength_m = 12\nlacunarity = 1.93\ngain = 0.55", "min_wavelength_m = 0\nlacunarity = 1.93\ngain = 0.55"),
+            "min_wavelength_m",
+        ),
+        // the weight table is a table, and its trapezoid has four numbers
+        (
+            edit(
+                "when = { slope_deg = [22, 34, 90, 91], curvature",
+                "when = [1, 2]\nwhen_unused = { slope_deg = [22, 34, 90, 91], curvature",
+            ),
+            "when",
+        ),
+        (edit("when = { slope_deg = [22, 34, 90, 91]", "when = { slope_deg = [22, 34, 90]"), "when.slope_deg"),
+        // a key of the table that is not one
+        (edit("blend_power = 3", "blend_power = 3\nfoo = 1"), "foo"),
+    ];
+    for (text, key) in cases {
+        let why = refused(&text);
+        assert!(why.contains("relief.0") && why.contains(key), "`{key}` not named: {why}");
+    }
+    // a stamp id with a character outside letters, digits, - and _
+    let why = refused(&STAMPS.replacen("stamp = \"rock\"", "stamp = \"rock pack\"", 1));
+    assert!(why.contains("rock") && why.contains("stamp"), "{why}");
 }

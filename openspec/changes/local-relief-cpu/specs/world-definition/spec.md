@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: WDEF-023 The relief recipe table of a body
-The definition file SHALL hold, per body, an optional relief recipe table in the top-level table `relief`: `[relief.<body>]` with `blend_power` and the recipes in their order as `[[relief.<body>.recipe]]`. The section adds no schema step: `SCHEMA_VERSION` stays 5 and a definition without the section parses and hashes bit for bit as it did. A build before this requirement refuses a file that has the section, naming the key. The table is world data beside the nodes: it SHALL enter no node hash, no definition hash and no base hash, and its canonical bytes SHALL enter the height field's inputs hash (GEN-232).
+The definition file SHALL hold, per body, an optional relief recipe table in the top-level table `relief`: `[relief.<body>]` with `blend_power` and the recipes in their order as `[[relief.<body>.recipe]]`. The section adds no schema step: `SCHEMA_VERSION` stays 5 and a definition without the section parses and hashes bit for bit as it did. The table is world data beside the nodes: it SHALL enter no node hash, no definition hash and no base hash, and its canonical bytes SHALL enter the height field's inputs hash (GEN-232).
 
 Verify: A
 Status: planned
@@ -11,7 +11,7 @@ Detail:
 - a recipe's keys: `name` (letters, digits, `-` and `_`, unique), `method` (`noise` or `stamps`), `fallback` (default false), `when` (an inline table of weight trapezoids by driver name: `slope_deg`, `curvature`, `height_over_sea_m`, `temperature_c`, `precipitation_mm`, `hardness`, `soil_depth_m`, `moisture`, `erosion_depth_m`, `fill_depth_m`, `node_noise`; GEN-231), `response_slope_deg` and `response_height_over_sea_m` (trapezoids, absent = 1), `slope_floor` (0 to 1, default 0), `amplitude_m`, `slope_max_deg` (default 90);
 - a `noise` recipe adds `basis` (`perlin`, `billow`, `ridged`; default `perlin`), `wavelength_m`, `min_wavelength_m` (default 1), `lacunarity` (default 2), `gain` (default 0.5), `damping` (default 0), `warp_m` (default 0), `warp_wavelength_m` (default `wavelength_m`), `gully_m` (default 0), `gully_wavelength_m` (default 50), `gully_octaves` (1 to 4, default 1), `gully_slope_deg` (two corners, default 8 and 30);
 - a `stamps` recipe adds `stamp` (the stamp id: letters, digits, `-`, `_`), `cell_m` and `texel_m`; a key of the other method is unknown;
-- the refusals are GEN-232's, each naming the body, the recipe and the key; a number may be an integer or a float literal in the file;
+- the refusals are GEN-232's, each naming the body and the key, and the recipe where one is involved (a fault of the table as a whole names none: the recipe count, the fallback count, `blend_power`); a number may be an integer or a float literal in the file; a build before this requirement refuses a file that has the section as an unknown top-level key;
 - canonical text: `[relief.<body>]` and the recipes in order, every key written (defaults resolved), numbers as the shortest round-trip float, `-0.0` as `0.0`, the weight trapezoids in the driver order above; it follows the surface material tables in the file; parse(canonical(x)) equals x and the same table gives the same bytes;
 - the accessor `WorldDefinition::relief_canonical_bytes(body)` gives the canonical text of the body's section as bytes, `None` for a body without a table; the stage that reads the bytes is GEN-232's change, not this requirement's.
 
@@ -25,4 +25,4 @@ Detail:
 
 #### Scenario: Faults
 - **WHEN** a table with each fault of GEN-232's Detail is loaded
-- **THEN** each is refused naming the body, the recipe and the key, and no table is held
+- **THEN** each is refused naming the body and the key (and the recipe where one is involved), and no table is held

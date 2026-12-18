@@ -135,6 +135,11 @@ pub enum LoadError {
         path: String,
         why: String,
     },
+    /// A relief recipe table that cannot be one (WDEF-023, GEN-232): the body, the recipe and the key.
+    Relief {
+        path: String,
+        why: String,
+    },
 }
 
 impl fmt::Display for LoadError {
@@ -164,6 +169,7 @@ impl fmt::Display for LoadError {
             LoadError::WrongType { path, expected, found } => write!(f, "`{path}` must be {expected}, found {found}"),
             LoadError::NotCanonical { path, hint } => write!(f, "`{path}`: {hint}"),
             LoadError::Material { why, .. } => write!(f, "{why}"),
+            LoadError::Relief { why, .. } => write!(f, "{why}"),
             LoadError::Conflict { path, other } => write!(f, "`{path}` is a value and `{other}` is below it: a path cannot be both"),
         }
     }
@@ -244,7 +250,7 @@ pub fn parse_with(text: &str, current: u32, migrations: &[Migration]) -> Result<
                 .ok()
                 .filter(|_| body == "0" || !body.starts_with('0'))
                 .ok_or(LoadError::BadPath { path: path.clone(), why: "a body index (a whole number without leading zeros)" })?;
-            let t = crate::relief::ReliefTable::from_value(body, v).map_err(|why| LoadError::Material { path: path.clone(), why })?;
+            let t = crate::relief::ReliefTable::from_value(body, v).map_err(|why| LoadError::Relief { path: path.clone(), why })?;
             def.set_relief(crate::BodyId(index), t);
         }
     }
