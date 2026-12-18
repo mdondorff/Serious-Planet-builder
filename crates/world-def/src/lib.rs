@@ -1352,6 +1352,12 @@ impl<'a> GenContext<'a> {
         Ok(v)
     }
 
+    /// The relief recipe table of `body` (WDEF-023), if the definition holds one. Not a node read: the table enters no read record; its canonical
+    /// bytes enter the field's inputs hash (GEN-230, GEN-232).
+    pub fn relief_table(&self, body: BodyId) -> Option<&relief::ReliefTable> {
+        self.def.relief(body)
+    }
+
     pub fn world_seed(&self) -> Result<u64, MissingNode> {
         match self.read(WorldDefinition::SEED_PATH)? {
             NodeValue::U64(s) => Ok(s),

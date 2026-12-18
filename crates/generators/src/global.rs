@@ -984,7 +984,7 @@ pub(crate) fn catmull_rom(t: f64) -> [f64; 4] {
 /// The elevation of lattice node `(i, j)` of `face`, where the node may lie one cell beyond a face edge (a ghost: the far nodes of a stencil are skipped at weight zero): there it is the bilinear read
 /// ([`read_direction`]) of the direction of the extended face coordinates, that is the neighbour face's own samples (at a cube corner the
 /// third face's, on the diagonal beyond both edges).
-fn c1_node(src: &dyn LatticeSource, map: &dyn FaceMapping, face: Face, i: i64, j: i64) -> Result<f64, ReadError> {
+pub(crate) fn c1_node(src: &dyn LatticeSource, map: &dyn FaceMapping, face: Face, i: i64, j: i64) -> Result<f64, ReadError> {
     let res = i64::from(src.res());
     if (0..=res).contains(&i) && (0..=res).contains(&j) {
         return Ok(f64::from(src.elevation_at(face, i as u32, j as u32)?));

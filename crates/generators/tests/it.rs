@@ -136,6 +136,8 @@ mod lattice_normals;
 mod line_stage;
 #[path = "lithology.rs"]
 mod lithology;
+#[path = "local_relief.rs"]
+mod local_relief;
 #[path = "manifest.rs"]
 mod manifest;
 #[path = "mesh.rs"]
@@ -158,6 +160,8 @@ mod relief_channels;
 mod relief_field;
 #[path = "relief_scale.rs"]
 mod relief_scale;
+#[path = "relief_shore.rs"]
+mod relief_shore;
 #[path = "river_graph.rs"]
 mod river_graph;
 #[path = "runtime_layer.rs"]

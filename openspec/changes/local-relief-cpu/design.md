@@ -96,3 +96,26 @@ Step 0b ran `pin = 0` everywhere. The port pins the crease share (ADR 0122 point
 - The nearest-lake switch at a cascade can step `s_lake` where two lakes' bowls are equally near; TEST-241 reports it; a product rule over lakes would be continuous but bald on a lower lake's shore (F13).
 - ADR 0144 point 1 says land is where the ground without relief stands above the sea; the spec splits on the stored surface `B + L` over 2.5 m and keeps a crease share there (owner, 2026-12-18). Whether the ADR needs an amendment line is the lead's call (ADR 0078).
 - F14 (non-zero-mean billow and ridged bases shift a filtered tile's mean) is E2's.
+
+## PR 2 port notes (the CPU stage; lead subagent, 2026-12-18)
+- Origins (CON-27): the integer hash's finalizer is the "lowbias32" parameter set (C. Wellons, hash-prospector, public domain; the same function as `surface_material.rs`); the gradient noise with its quintic fade and 12 edge gradients is K. Perlin, "Improving Noise", SIGGRAPH 2002; the hex tiling is Heitz and Neyret 2018 (ADR 0144); derivative damping and domain warping are known procedural-terrain techniques. All own code; SHA-256 (FIPS 180-4) is written in `local_relief/sha256.rs`, no new dependency.
+- Provenance check of the ported spike files (task 1): `results/e1-step0c.md` section 1 (no copied third-party source).
+- Modules: `local_relief/{noise,stamps,plan,sha256}.rs` (pure arithmetic over the plan), `erosion_relief.rs` (a child module of `erosion`: split, crease share, `h_pre`, drivers, lattice, fade, net).
+- Plan buffer: `u32` words, a header of 8, 8 fixed slots of 512 words, 8 words of SHA-256 per pack; an `f64` as two words. The CPU decodes the words (`ReliefPlan::from_words`) and evaluates the decoded recipes.
+- Dropped from the spike: the shared warp (owner, 2026-12-18), the band limit, the env-var install, the static holder, the sub-12 m column, the local pin, the weight cut.
+- The node read's displacement is normalised by the noise's value bound so it is at most `NODE_JITTER` (the spike's could reach about 3 spacings, beyond the declared reach).
+- Nodes beyond a face's edge are the face plane's continuation: the drivers at that direction (a function of the direction alone); the faces' lattice reads are cross-faded convexly.
+- The response's height `height_over_sea_m` is read at the point (`B + L` minus the sea), not through the lattice: continuous and one read fewer.
+- The fallback's weight is `max(0, 1 - S)` times its lattice product and its point trapezoids (a fallback without point trapezoids, as both fixtures, takes the node product alone).
+- Implementation ids: the layered ids with `+relief` appended (`cpu-erosion-v2+band+layer+relief`); the relief channels' `+relief` sits earlier in the id.
+- `B_s` reads the bake's elevation without the relief channels' `k` and `m` (drivers only).
+- Not in PR 2 (PR 2b): GEN-203's per-cap recipe set (the node-product pyramid; PR 2 bounds every cap with the global relief range, stamps at the corner factor 3), TEST-242, TEST-243 (and the streaming invalidation code of the STRM-034 delta), TEST-245, TEST-240's cross-fade RMS statistic, the river line's `s_river` (no line placement reaches the field; `s_river = 1`).
+- Measured: the slope bounds of the fixtures from the compiled plan: noise rock 19.39 (87.05 deg), meadow 1.064 (46.78 deg); stamps rock 14.37 (86.02 deg) with the built-in clipped pack. The built-in pack: rock `[-3.4997, 2.7893]`, meadow `[-3.3104, 3.3785]`.
+
+### PR 2 review answers (2026-12-18)
+- Superseded above: "`G_N` ... Not yet a proof" and the per-point cap alternative (section "Slope limit per recipe"): `G_N <= 3.80` is proven and the rule is a guard only (owner, 2026-12-18; GEN-232's table).
+- Proof summary of GEN-232's factors (`spike/local-relief` ca5e1c8c4, `results/e1-step0c.md` 3): `G_N` by interval branch and bound over `f in [0, 1/2]^3` sorted and the three cube faces of `w` (42.5 M boxes under 3.80; lower bound 3.75 at the cell centre); `H` the maximal row sum `2 x 2 x 5.7735 + 2 x 3.75` and `2 x 4 x 1.875^2 + 2 x 3.75` (5.7735 = max |fade''|, 1.875 = max |fade'|); `B''` = `0.02 / 0.01^1.5` at `n = 0`; damping `max_x 2x / (1 + x^2)^2 = 9 / (8 sqrt 3)`; gully profile `1 / (2 sqrt 1.03 sqrt 0.03)`, wave `2 sqrt 3 x 1.875 + 2 pi x 1.3`; hex weights `12 sqrt 3 / hh` at the centroid (analytic), face plane 1.5 at a face corner (1.4999995 by grid search), each with 1 % margin.
+- The curvature driver uses the inverse metric of the face's cell axes (`(bb lxx - 2 ab lxy + aa lyy) / det`; numerics review M1).
+- Where a recipe reads a channel driver (soil, moisture, erosion or fill depth) the channels' identity enters the keys and the field takes a fresh id (numerics review H1).
+- Open for PR 2b: the lake reach across a face edge measures the distance to the own face's continued cell square, not the neighbour's cell (near a corner `w_r` can step); the drivers freeze in the clamped edge half-cell (as `read_face`); the drivers ignore the relief channels' `k`.
+- ADR 0144 points 1 and 5 against the spec's split on `B + L` and the pinned crease share: an amendment line is the lead's call (ADR 0078).
