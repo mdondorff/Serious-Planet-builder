@@ -119,9 +119,9 @@ impl LocalRelief {
         let mut out = [0.0; MAX_RECIPES];
         for (o, r) in out.iter_mut().zip(self.plan.recipes()) {
             let mut p = 1.0;
-            for k in FIRST_NODE_DRIVER..DRIVERS {
-                if r.when[k].is_some() {
-                    p *= trap(r.when[k], nd[k]);
+            for (t, x) in r.when[FIRST_NODE_DRIVER..].iter().zip(&nd[FIRST_NODE_DRIVER..]) {
+                if t.is_some() {
+                    p *= trap(*t, *x);
                 }
             }
             *o = p;
