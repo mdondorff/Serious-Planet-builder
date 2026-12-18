@@ -1626,6 +1626,16 @@ impl App<'_> {
                         w.note_saved();
                     }
                 }
+                if let Some(table) = e.take_live_surface_material_table() {
+                    let body = planet_world_def::BodyId::PLANET;
+                    let updated = crate::worldload::apply_surface_material_preserving_items(&self.world.definition(), table, body)?;
+                    self.world.set_definition(Arc::new(updated))?;
+                }
+                if e.take_world_saved() {
+                    if let Some(w) = st.world_watch.as_mut() {
+                        w.note_saved();
+                    }
+                }
                 if e.take_capture_repro() {
                     let flight = planet_frame::viewer::camera_at(self.cameras, st.viewer.clock.time_s(now_ms));
                     st.viewer.command(Command::SaveRepro, now_ms, &flight);
