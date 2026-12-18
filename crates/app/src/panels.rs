@@ -226,6 +226,33 @@ pub enum Event {
     },
     /// Clear all biases and scale multipliers on a region surface-type rule (`WDEF-021`).
     RuleClear(usize),
+    /// Set the draft world generator seed in `Tab::World` (`1O-2`, never mutates live `WorldDefinition`).
+    WorldSetSeed(u64),
+    /// Advance the draft world generator seed by 1 (`Tab::World`).
+    WorldNextSeed,
+    /// Deterministically reroll the draft world generator seed (`Tab::World`).
+    WorldRerollSeed,
+    /// Set the draft planetary radius in metres (`Tab::World`).
+    WorldSetRadiusM(f64),
+    /// Set the draft sea level offset in metres (`Tab::World`).
+    WorldSetSeaLevelM(f64),
+    /// Set the draft sea minimum-area fraction (`Tab::World`).
+    WorldSetSeaMinArea(f64),
+    /// Set the draft relief scale factor (`Tab::World`).
+    WorldSetReliefScale(f64),
+    /// Set or clear the draft `[world] site` descent coordinate (`Tab::World`).
+    WorldSetSite(Option<(f64, f64)>),
+    /// Reset all draft world generator fields back to the baseline definition (`Tab::World`).
+    WorldReset,
+    /// Force a fresh off-thread global preview render (`Tab::World`).
+    WorldRefreshPreview,
+    /// Atomically save the draft world generator parameters to `world.toml` (`CON-05`, `Tab::World`).
+    WorldSave,
+    /// Fly camera over the geographic coordinate clicked on the global preview map (`Tab::World`).
+    WorldClickMap {
+        lat_deg: f64,
+        lon_deg: f64,
+    },
 }
 
 /// The keys of the editor mode as the help window lists them: the key, what it does.
@@ -361,6 +388,12 @@ pub struct PanelState {
     pub rule_add_channel: usize,
     /// Material id selected for `+ Add scale` in the Region Rules sub-view (`0` auto-picks first unmapped).
     pub rule_add_material: u16,
+    /// Active visual layer shown on the global preview map in `Tab::World`.
+    pub world_layer: planet_editor::world_explorer::WorldMapLayer,
+    /// Editable seed text box in `Tab::World`, synced whenever `draft.seed` changes externally.
+    pub world_seed_text: String,
+    /// Last `draft.seed` synced into `world_seed_text`.
+    world_seed_synced: Option<u64>,
 }
 
 impl PanelState {
@@ -406,6 +439,9 @@ impl PanelState {
             rule_surface_type: 0,
             rule_add_channel: 0,
             rule_add_material: 0,
+            world_layer: planet_editor::world_explorer::WorldMapLayer::Elevation,
+            world_seed_text: String::new(),
+            world_seed_synced: None,
         }
     }
 
@@ -476,6 +512,46 @@ pub struct MaterialsView {
     pub selected_region_surface_type: Option<usize>,
 }
 
+/// Plain data backing the World Generator & Seed Explorer tab (`Tab::World`, `1O-2`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorldView {
+    pub draft: planet_editor::world_explorer::WorldDraft,
+    pub dirty: bool,
+    pub preview: Option<planet_editor::world_explorer::WorldMapPreview>,
+    pub preview_busy: bool,
+    pub preview_stale: bool,
+    pub world_path: Option<String>,
+    pub world_toml: String,
+    pub status: String,
+    pub camera_geo: Option<planet_editor::polyline::GeoPoint>,
+    pub material_names: Vec<(u16, String)>,
+}
+
+impl Default for WorldView {
+    fn default() -> Self {
+        Self {
+            draft: planet_editor::world_explorer::WorldDraft {
+                seed: 0,
+                radius_m: 6_371_000.0,
+                sea_level_m: planet_world_def::DEFAULT_SEA_LEVEL_M,
+                sea_min_area_fraction: planet_world_def::EARTH_OCEAN_MIN_AREA_FRACTION,
+                relief_scale: 1.0,
+                height_field: None,
+                site: None,
+            },
+            dirty: false,
+            preview: None,
+            preview_busy: false,
+            preview_stale: false,
+            world_path: None,
+            world_toml: String::new(),
+            status: String::new(),
+            camera_geo: None,
+            material_names: Vec::new(),
+        }
+    }
+}
+
 /// What the panels show.
 pub struct PanelData<'a> {
     pub layout: &'a Layout,
@@ -518,6 +594,8 @@ pub struct PanelData<'a> {
     pub ruler_rubber: bool,
     /// Live cursor material probe and surface-material `.look.toml` editor data (`Tab::Materials`).
     pub materials: &'a MaterialsView,
+    /// Interactive World Generator & Seed Explorer draft, preview, and stats (`Tab::World`).
+    pub world: &'a WorldView,
 }
 
 fn kind_color(kind: &str) -> egui::Color32 {
@@ -771,6 +849,7 @@ fn left_panel(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Ve
         Tab::Problems => problems_tab(ui, st, d, ev),
         Tab::Sites => sites_tab(ui, st, d, ev),
         Tab::Materials => materials_tab(ui, st, d, ev),
+        Tab::World => world_tab(ui, st, d, ev),
         Tab::Keys => keys_tab(ui, st, d),
         Tab::Graph => {
             ui.label(egui::RichText::new("Chain, top applies first").small().weak());
@@ -2794,6 +2873,357 @@ fn region_rules_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &
     }
 }
 
+/// Short chip label for each [`planet_editor::world_explorer::WorldMapLayer`] so all 8 fit in two compact rows.
+fn world_layer_chip(layer: planet_editor::world_explorer::WorldMapLayer) -> &'static str {
+    use planet_editor::world_explorer::WorldMapLayer;
+    match layer {
+        WorldMapLayer::Elevation => "Elev",
+        WorldMapLayer::Continents => "Cont",
+        WorldMapLayer::ReliefClass => "Class",
+        WorldMapLayer::Temperature => "Temp",
+        WorldMapLayer::Precipitation => "Rain",
+        WorldMapLayer::Hardness => "Hard",
+        WorldMapLayer::Uplift => "Uplift",
+        WorldMapLayer::DominantMaterial => "Mat",
+    }
+}
+
+fn world_material_name(names: &[(u16, String)], id: u16) -> String {
+    names.iter().find(|(k, _)| *k == id).map(|(_, n)| n.clone()).unwrap_or_else(|| format!("#{id}"))
+}
+
+/// The World tab (`Tab::World`, `1O-2`): interactive seed & base parameter draft editor, off-thread
+/// 8-layer equirectangular global map preview with click-to-fly and hover readout, area-weighted
+/// summary stats, and Copy/Save `world.toml`.
+fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
+    use planet_editor::polyline::GeoPoint;
+    use planet_editor::world_explorer::{
+        equirect_uv_to_geo, geo_to_equirect_uv, WorldMapLayer, MAX_RADIUS_M, MAX_RELIEF_SCALE, MAX_SEA_LEVEL_M, MAX_SEA_MIN_AREA_FRACTION,
+        MIN_RADIUS_M, MIN_RELIEF_SCALE, MIN_SEA_LEVEL_M, MIN_SEA_MIN_AREA_FRACTION, RELIEF_CLASS_NAMES,
+    };
+
+    let w = d.world;
+
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("World Explorer");
+        if w.dirty {
+            ui.colored_label(AMBER, "modified");
+        }
+        if w.preview_busy {
+            ui.colored_label(TEAL, "Computing...");
+        } else if w.preview_stale {
+            ui.colored_label(AMBER, "Updating...");
+        }
+    });
+
+    // 1. Seed & Base Parameters Card
+    ui.group(|ui| {
+        if st.world_seed_synced != Some(w.draft.seed) {
+            st.world_seed_text = w.draft.seed.to_string();
+            st.world_seed_synced = Some(w.draft.seed);
+        }
+        ui.horizontal(|ui| {
+            ui.small("Seed");
+            let sr = ui.add(egui::TextEdit::singleline(&mut st.world_seed_text).desired_width(108.0));
+            st.marks.push(("world:seed_input".to_string(), sr.rect));
+            let commit_seed = sr.lost_focus() || (sr.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+            if commit_seed {
+                if let Ok(parsed) = st.world_seed_text.trim().parse::<u64>() {
+                    if parsed != w.draft.seed {
+                        ev.push(Event::WorldSetSeed(parsed));
+                    }
+                    st.world_seed_text = parsed.to_string();
+                    st.world_seed_synced = Some(parsed);
+                } else {
+                    st.world_seed_text = w.draft.seed.to_string();
+                }
+            }
+            let next_btn = ui.small_button("+1").on_hover_text("Next seed (+1)");
+            st.marks.push(("world:seed_next".to_string(), next_btn.rect));
+            if next_btn.clicked() {
+                ev.push(Event::WorldNextSeed);
+            }
+            let reroll_btn = ui.small_button("Reroll").on_hover_text("Deterministic SplitMix64 reroll");
+            st.marks.push(("world:seed_reroll".to_string(), reroll_btn.rect));
+            if reroll_btn.clicked() {
+                ev.push(Event::WorldRerollSeed);
+            }
+        });
+
+        egui::Grid::new("world-params-grid").num_columns(2).spacing([6.0, 2.0]).show(ui, |ui| {
+            ui.small("Sea level (m)");
+            let mut sea_level = w.draft.sea_level_m;
+            let r = ui.add(egui::DragValue::new(&mut sea_level).range(MIN_SEA_LEVEL_M..=MAX_SEA_LEVEL_M).speed(10.0).fixed_decimals(0));
+            st.marks.push(("world:sea_level".to_string(), r.rect));
+            if r.changed() {
+                ev.push(Event::WorldSetSeaLevelM(sea_level));
+            }
+            ui.end_row();
+
+            ui.small("Relief scale");
+            let mut relief_scale = w.draft.relief_scale;
+            let r =
+                ui.add(egui::DragValue::new(&mut relief_scale).range(MIN_RELIEF_SCALE..=MAX_RELIEF_SCALE).speed(0.05).fixed_decimals(2));
+            st.marks.push(("world:relief_scale".to_string(), r.rect));
+            if r.changed() {
+                ev.push(Event::WorldSetReliefScale(relief_scale));
+            }
+            ui.end_row();
+
+            ui.small("Radius (km)");
+            let mut radius_km = w.draft.radius_m / 1000.0;
+            let r = ui.add(
+                egui::DragValue::new(&mut radius_km).range((MIN_RADIUS_M / 1000.0)..=(MAX_RADIUS_M / 1000.0)).speed(50.0).fixed_decimals(1),
+            );
+            st.marks.push(("world:radius_km".to_string(), r.rect));
+            if r.changed() {
+                ev.push(Event::WorldSetRadiusM(radius_km * 1000.0));
+            }
+            ui.end_row();
+
+            ui.small("Sea min area");
+            let mut sea_min_area = w.draft.sea_min_area_fraction;
+            let r = ui.add(
+                egui::DragValue::new(&mut sea_min_area)
+                    .range(MIN_SEA_MIN_AREA_FRACTION..=MAX_SEA_MIN_AREA_FRACTION)
+                    .speed(0.005)
+                    .fixed_decimals(3),
+            );
+            st.marks.push(("world:sea_min_area".to_string(), r.rect));
+            if r.changed() {
+                ev.push(Event::WorldSetSeaMinArea(sea_min_area));
+            }
+            ui.end_row();
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            ui.small("Site:");
+            match w.draft.site {
+                Some((lat, lon)) => {
+                    ui.monospace(format!("{lat:.2}°, {lon:.2}°"));
+                }
+                None => {
+                    ui.weak("auto");
+                }
+            }
+            let use_cam = ui
+                .add_enabled(w.camera_geo.is_some(), egui::Button::new("Use camera").small())
+                .on_hover_text("Set [world] site to current camera lat/lon");
+            st.marks.push(("world:site_camera".to_string(), use_cam.rect));
+            if use_cam.clicked() {
+                if let Some(cam) = w.camera_geo {
+                    ev.push(Event::WorldSetSite(Some((cam.lat_deg, cam.lon_deg))));
+                }
+            }
+            if w.draft.site.is_some() {
+                let clr = ui.small_button("Clear").on_hover_text("Clear [world] site");
+                st.marks.push(("world:site_clear".to_string(), clr.rect));
+                if clr.clicked() {
+                    ev.push(Event::WorldSetSite(None));
+                }
+            }
+        });
+    });
+
+    // 2. Global Map Preview Card
+    ui.group(|ui| {
+        ui.horizontal(|ui| {
+            ui.small("Global map");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let ref_btn = ui.small_button("Refresh").on_hover_text("Re-sample global preview off-thread");
+                st.marks.push(("world:refresh".to_string(), ref_btn.rect));
+                if ref_btn.clicked() {
+                    ev.push(Event::WorldRefreshPreview);
+                }
+            });
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for layer in WorldMapLayer::ALL {
+                let r = ui.selectable_value(&mut st.world_layer, layer, world_layer_chip(layer)).on_hover_text(layer.title());
+                st.marks.push((format!("world:layer:{}", layer.key()), r.rect));
+            }
+        });
+
+        let map_w = ui.available_width().clamp(160.0, 268.0);
+        let map_h = (map_w * 0.5).max(80.0);
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(map_w, map_h), egui::Sense::click_and_drag());
+        st.marks.push(("world:map".to_string(), rect));
+
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 2.0, egui::Color32::from_rgb(16, 22, 34));
+
+        if let Some(preview) = &w.preview {
+            let rgb = preview.render_layer(st.world_layer);
+            let cw = rect.width() / preview.width as f32;
+            let ch = rect.height() / preview.height as f32;
+            for row in 0..preview.height {
+                let y0 = rect.min.y + row as f32 * ch;
+                let y1 = (y0 + ch + 0.5).min(rect.max.y);
+                let row_start = row * preview.width;
+                for col in 0..preview.width {
+                    let x0 = rect.min.x + col as f32 * cw;
+                    let x1 = (x0 + cw + 0.5).min(rect.max.x);
+                    let [r, g, b] = rgb[row_start + col];
+                    painter.rect_filled(
+                        egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1)),
+                        0.0,
+                        egui::Color32::from_rgb(r, g, b),
+                    );
+                }
+            }
+
+            // Equator and prime meridian hairlines.
+            let grid_stroke = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(48));
+            let mid_y = rect.center().y;
+            let mid_x = rect.center().x;
+            painter.line_segment([egui::pos2(rect.min.x, mid_y), egui::pos2(rect.max.x, mid_y)], grid_stroke);
+            painter.line_segment([egui::pos2(mid_x, rect.min.y), egui::pos2(mid_x, rect.max.y)], grid_stroke);
+
+            // Descent site marker (amber diamond).
+            if let Some((lat, lon)) = w.draft.site {
+                let [u, v] = geo_to_equirect_uv(GeoPoint::new(lat, lon));
+                let cx = rect.min.x + u as f32 * rect.width();
+                let cy = rect.min.y + v as f32 * rect.height();
+                let r = 4.0_f32;
+                let pts = vec![egui::pos2(cx, cy - r), egui::pos2(cx + r, cy), egui::pos2(cx, cy + r), egui::pos2(cx - r, cy)];
+                painter.add(egui::Shape::convex_polygon(pts, AMBER, egui::Stroke::new(1.2, egui::Color32::BLACK)));
+            }
+
+            // Current camera position marker (cyan dot).
+            if let Some(cam) = w.camera_geo {
+                let [u, v] = geo_to_equirect_uv(cam);
+                let pt = egui::pos2(rect.min.x + u as f32 * rect.width(), rect.min.y + v as f32 * rect.height());
+                painter.circle(pt, 3.8, TEAL, egui::Stroke::new(1.2, egui::Color32::BLACK));
+            }
+
+            // Hover inspection tooltip.
+            if let Some(pos) = resp.hover_pos() {
+                let u = f64::from((pos.x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
+                let v = f64::from((pos.y - rect.min.y) / rect.height()).clamp(0.0, 1.0);
+                if let Some((geo, cell)) = preview.cell_at_uv(u, v) {
+                    let cls_name = RELIEF_CLASS_NAMES[(cell.relief_class as usize).min(RELIEF_CLASS_NAMES.len() - 1)];
+                    let mat_name = world_material_name(&w.material_names, cell.dominant_material_id);
+                    let kind = if cell.is_land { "land" } else { "sea" };
+                    let tip = format!(
+                        "{:.2}°, {:.2}°  ({kind})\nElev: {:.0} m  |  Class: {cls_name}\nTemp: {:.1} °C  |  Rain: {:.0} mm/yr\nHardness: {:.2}  |  Uplift: {:.1}\nMaterial: {mat_name}",
+                        geo.lat_deg,
+                        geo.lon_deg,
+                        cell.elevation_m,
+                        cell.temperature_c,
+                        cell.precipitation_mm,
+                        cell.hardness,
+                        cell.uplift,
+                    );
+                    resp.clone().on_hover_text_at_pointer(tip);
+                }
+            }
+
+            // Click-to-fly (or Shift+click to set descent site).
+            if resp.clicked() {
+                if let Some(pos) = resp.interact_pointer_pos() {
+                    let u = f64::from((pos.x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
+                    let v = f64::from((pos.y - rect.min.y) / rect.height()).clamp(0.0, 1.0);
+                    let geo = equirect_uv_to_geo(u, v);
+                    if ui.input(|i| i.modifiers.shift) {
+                        ev.push(Event::WorldSetSite(Some((geo.lat_deg, geo.lon_deg))));
+                    } else {
+                        ev.push(Event::WorldClickMap { lat_deg: geo.lat_deg, lon_deg: geo.lon_deg });
+                    }
+                }
+            }
+        } else {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Click Refresh or open World tab\nto compute global preview.",
+                egui::FontId::proportional(11.0),
+                egui::Color32::from_gray(165),
+            );
+        }
+
+        painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0, egui::Color32::from_gray(75)), egui::StrokeKind::Inside);
+        ui.label(egui::RichText::new("Click map to fly · Shift+click to set site").small().weak());
+    });
+
+    // 3. Global Summary Stats
+    if let Some(preview) = &w.preview {
+        let stats = &preview.stats;
+        ui.group(|ui| {
+            let mean_land = stats.mean_land_elevation_m.map_or_else(|| "—".to_string(), |m| format!("{m:.0} m"));
+            let r = ui.label(
+                egui::RichText::new(format!(
+                    "Land {:.1}% · Elev {:.0}..{:.0} m (land avg {mean_land})",
+                    stats.land_fraction * 100.0,
+                    stats.min_elevation_m,
+                    stats.max_elevation_m
+                ))
+                .small(),
+            );
+            st.marks.push(("world:stats".to_string(), r.rect));
+            ui.label(
+                egui::RichText::new(format!("Climate {:.1} °C · {:.0} mm/yr", stats.mean_temperature_c, stats.mean_precipitation_mm))
+                    .small()
+                    .weak(),
+            );
+            if !stats.top_classes.is_empty() {
+                let classes: Vec<String> = stats
+                    .top_classes
+                    .iter()
+                    .map(|(cls, share)| {
+                        let name = RELIEF_CLASS_NAMES[(*cls as usize).min(RELIEF_CLASS_NAMES.len() - 1)];
+                        format!("{name} {:.0}%", share * 100.0)
+                    })
+                    .collect();
+                ui.label(egui::RichText::new(format!("Classes: {}", classes.join(", "))).small().weak());
+            }
+            if !stats.top_materials.is_empty() {
+                let mats: Vec<String> = stats
+                    .top_materials
+                    .iter()
+                    .map(|(id, share)| format!("{} {:.0}%", world_material_name(&w.material_names, *id), share * 100.0))
+                    .collect();
+                ui.label(egui::RichText::new(format!("Materials: {}", mats.join(", "))).small().weak());
+            }
+        });
+    }
+
+    // 4. Export / Save Footer
+    ui.group(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            let reset_btn = ui.add_enabled(w.dirty, egui::Button::new("Reset"));
+            st.marks.push(("world:reset".to_string(), reset_btn.rect));
+            if reset_btn.clicked() {
+                ev.push(Event::WorldReset);
+            }
+            let copy_btn = ui.add_enabled(!w.world_toml.is_empty(), egui::Button::new("Copy world.toml"));
+            st.marks.push(("world:copy".to_string(), copy_btn.rect));
+            if copy_btn.clicked() {
+                ui.ctx().copy_text(w.world_toml.clone());
+            }
+            let save_btn = ui.add_enabled(w.world_path.is_some(), egui::Button::new("Save world.toml"));
+            st.marks.push(("world:save".to_string(), save_btn.rect));
+            if save_btn.clicked() {
+                ev.push(Event::WorldSave);
+            }
+        });
+        match &w.world_path {
+            Some(path) => {
+                ui.label(egui::RichText::new(format!("{path} (reopen to apply base changes)")).small().weak());
+            }
+            None => {
+                ui.label(egui::RichText::new("No --world file open (use Copy world.toml)").small().weak());
+            }
+        }
+        if !w.status.is_empty() {
+            let sr = ui.label(egui::RichText::new(&w.status).small());
+            st.marks.push(("world:status".to_string(), sr.rect));
+        }
+    });
+}
+
 /// The Keys tab (VIEW-057): the keys the window accepts, by group, each with what it does and the state it is in.
 fn keys_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData) {
     if d.keys.is_empty() {
@@ -3756,6 +4186,7 @@ mod tests {
         ruler: Option<planet_editor::ruler::TransectProfile>,
         ruler_rubber: bool,
         materials: MaterialsView,
+        world: WorldView,
     }
 
     fn held(f: &Fixture, layout: Layout) -> Held {
@@ -3777,6 +4208,7 @@ mod tests {
             ruler: None,
             ruler_rubber: false,
             materials: MaterialsView::default(),
+            world: WorldView::default(),
         }
     }
 
@@ -3808,6 +4240,7 @@ mod tests {
             ruler: h.ruler.as_ref(),
             ruler_rubber: h.ruler_rubber,
             materials: &h.materials,
+            world: &h.world,
         }
     }
 
@@ -5157,5 +5590,101 @@ mod tests {
         assert_eq!(rig.click(&data(&h), p), vec![Event::CurveMaterialReset]);
         let p = rig.mark("rules:save");
         assert_eq!(rig.click(&data(&h), p), vec![Event::CurveMaterialSaveWorld]);
+    }
+
+    // spec: VIEW-018, VIEW-057
+    #[test]
+    fn world_tab_renders_map_stats_and_emits_explorer_events() {
+        use planet_editor::polyline::GeoPoint;
+        use planet_editor::world_explorer::{WorldExplorer, WorldMapLayer, WorldMapPreview, WorldSampleCell};
+        use planet_world_def::WorldDefinition;
+
+        let f = fixture();
+        let layout = Layout::default();
+        assert_eq!(layout.tabs.last(), Some(&Tab::Keys), "Keys tab stays last (VIEW-057)");
+        assert_eq!(layout.tabs[layout.tabs.len() - 2], Tab::World, "World tab sits immediately before Keys");
+
+        let def = WorldDefinition::single_planet(6_371_000.0, 42);
+        let mut explorer =
+            WorldExplorer::from_definition(&def, BodyId::PLANET, Some(std::path::PathBuf::from("worlds/demo.toml"))).unwrap();
+        explorer.set_sea_level_m(150.0).unwrap();
+        let draft = explorer.draft().clone();
+        let canonical_toml = explorer.to_toml().unwrap();
+
+        let cells = vec![
+            WorldSampleCell {
+                continent: 0.4,
+                elevation_m: 850.0,
+                is_land: true,
+                temperature_c: 14.0,
+                precipitation_mm: 900.0,
+                relief_class: 2,
+                hardness: 0.65,
+                uplift: 32.0,
+                dominant_material_id: 2,
+                dominant_material_rgb: [90, 140, 80],
+            };
+            8 * 4
+        ];
+        let preview = WorldMapPreview::from_cells(draft.clone(), 8, 4, cells).unwrap();
+
+        let mut h = held(&f, layout.clone());
+        h.world = WorldView {
+            draft,
+            dirty: true,
+            preview: Some(preview),
+            preview_busy: false,
+            preview_stale: false,
+            world_path: Some("worlds/demo.toml".into()),
+            world_toml: canonical_toml,
+            status: "ready".into(),
+            camera_geo: Some(GeoPoint::new(20.0, 30.0)),
+            material_names: vec![(1, "rock".into()), (2, "grass".into())],
+        };
+
+        let mut rig = Rig::new(&layout);
+        rig.settle(&data(&h));
+        rig.click(&data(&h), rig.mark("tab:world"));
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.tab, Tab::World);
+
+        // Left panel stays within exact layout width.
+        let left = rig.st.covered.iter().find(|r| (r.width() - layout.left_width).abs() < 2.0).expect("left panel");
+        assert!((left.width() - layout.left_width).abs() < 2.0, "{left:?}");
+
+        // Map canvas, layer chips, and stats render.
+        assert!(rig.st.mark("world:map").is_some(), "equirectangular map canvas rendered");
+        assert!(rig.st.mark("world:stats").is_some(), "global summary stats rendered");
+        for layer in WorldMapLayer::ALL {
+            assert!(rig.st.mark(&format!("world:layer:{}", layer.key())).is_some(), "layer chip {} rendered", layer.key());
+        }
+
+        // Switch map layer chip.
+        let p = rig.mark("world:layer:temperature");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.world_layer, WorldMapLayer::Temperature);
+
+        // Seed buttons, Refresh, Reset, Copy world.toml, Save world.toml.
+        assert_eq!(rig.click(&data(&h), rig.mark("world:seed_next")), vec![Event::WorldNextSeed]);
+        assert_eq!(rig.click(&data(&h), rig.mark("world:seed_reroll")), vec![Event::WorldRerollSeed]);
+        assert_eq!(rig.click(&data(&h), rig.mark("world:refresh")), vec![Event::WorldRefreshPreview]);
+        assert_eq!(rig.click(&data(&h), rig.mark("world:reset")), vec![Event::WorldReset]);
+        assert_eq!(rig.click(&data(&h), rig.mark("world:save")), vec![Event::WorldSave]);
+        assert_eq!(rig.click(&data(&h), rig.mark("world:site_camera")), vec![Event::WorldSetSite(Some((20.0, 30.0)))]);
+
+        rig.click(&data(&h), rig.mark("world:copy"));
+        assert!(rig.copied.last().is_some_and(|s| s.contains("seed = 42")), "Copy world.toml copies canonical TOML: {:?}", rig.copied);
+
+        // Clicking center of the equirectangular map emits WorldClickMap near (0°, 0°).
+        let center = rig.mark("world:map");
+        let events = rig.click(&data(&h), center);
+        assert_eq!(events.len(), 1);
+        match events[0] {
+            Event::WorldClickMap { lat_deg, lon_deg } => {
+                assert!(lat_deg.abs() < 5.0 && lon_deg.abs() < 5.0, "center click near equator/meridian: ({lat_deg}, {lon_deg})");
+            }
+            ref other => panic!("expected WorldClickMap, got {other:?}"),
+        }
     }
 }

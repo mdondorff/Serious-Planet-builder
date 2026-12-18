@@ -2,15 +2,16 @@
 //! panels' data each frame, and the camera flight to an edit. The window (`window.rs`) is glue around this: it hands over the camera, the
 //! cursor and the events, and draws what comes back. Nothing here names a window or a GPU type, so the flows are tested without either.
 
-use crate::panels::{BookmarkRow, Event, MaterialsView, PanelData, PanelState, ReproRow, SitesView};
+use crate::panels::{BookmarkRow, Event, MaterialsView, PanelData, PanelState, ReproRow, SitesView, WorldView};
 use crate::regionedit::{Placing, RegionEditor, RegionLine, RegionsView, WorldArgs};
+use crate::worldpreview::{PreviewRequest, WorldPreviewWorker, DEFAULT_PREVIEW_HEIGHT, DEFAULT_PREVIEW_WIDTH};
 use planet_core::{PlanetFixed, TileId, Vec3};
 use planet_editor::bookmarks::{parse_jump_target, Bookmark, BookmarkShelf, CameraReadout, MIN_ALTITUDE_M};
 use planet_editor::commands::{Affected, Editor};
 use planet_editor::curve_studio::{material_axis_spec, sample_relief_table, MaterialCurveStudio, ReliefCurveStudio};
 use planet_editor::ids::IdMaker;
 use planet_editor::interaction::{Interaction, PointerView, Pressed};
-use planet_editor::layout::Layout;
+use planet_editor::layout::{Layout, Tab};
 use planet_editor::lists::{LayerGroup, Row};
 use planet_editor::material_look::MaterialLookEditor;
 use planet_editor::material_probe::MaterialProbe;
@@ -23,6 +24,7 @@ use planet_editor::repro_shelf::ReproShelf;
 use planet_editor::ruler::{self, CursorReadout, RulerOverlay, RulerState, TransectProfile};
 use planet_editor::session::{Session, SessionError, Tool, LINE_KINDS};
 use planet_editor::shape::{self, Handle};
+use planet_editor::world_explorer::{WorldDraft, WorldExplorer, WorldMapPreview};
 use planet_frame::freecam::FreePose;
 use planet_frame::globe::{faces_camera, project, Marker, Viewport};
 use planet_frame::pick::{cursor_ray, pick_surface, PickLimits, SurfaceHit};
@@ -261,6 +263,22 @@ pub struct EditRuntime {
     live_surface_material_changed: Option<planet_world_def::surface_material::SurfaceMaterialTable>,
     /// Pending self-save signal so `WorldWatcher::note_saved()` suppresses a redundant self-reload.
     world_saved: bool,
+    /// Interactive World Generator & Seed Explorer draft state (`Tab::World`, never mutates live `WorldDefinition`).
+    world_explorer: WorldExplorer,
+    /// Lazily spawned off-thread equirectangular world preview worker (`CON-22`).
+    world_preview_worker: WorldPreviewWorker,
+    /// Latest finished global preview grid.
+    world_preview: Option<WorldMapPreview>,
+    /// Monotonic ticket of the latest preview request.
+    world_preview_ticket: u64,
+    /// Draft for which the latest preview request was dispatched.
+    world_preview_requested_draft: Option<WorldDraft>,
+    /// Cached canonical TOML of the current `world_explorer` draft (refreshed on draft changes only).
+    world_toml: String,
+    /// Last World Explorer validation error, jump, or save notice.
+    world_status: String,
+    /// Cached World tab view data.
+    world_view: WorldView,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -354,6 +372,8 @@ impl EditRuntime {
         let relief_curves = session.editor().definition().relief(BodyId::PLANET).cloned().map(ReliefCurveStudio::new);
         let material_look =
             MaterialLookEditor::new(BodyId::PLANET, material_table, planet_frame::look::file::LookFile::empty(), Vec::new(), None);
+        let world_explorer = WorldExplorer::from_definition(session.editor().definition(), BodyId::PLANET, None)?;
+        let world_toml = world_explorer.to_toml().unwrap_or_default();
         let mut rt = EditRuntime {
             interaction: Interaction::new(layout.handle_hit_px),
             panels: PanelState::new(&layout),
@@ -424,9 +444,18 @@ impl EditRuntime {
             curve_status: String::new(),
             live_surface_material_changed: None,
             world_saved: false,
+            world_explorer,
+            world_preview_worker: WorldPreviewWorker::new(),
+            world_preview: None,
+            world_preview_ticket: 0,
+            world_preview_requested_draft: None,
+            world_toml,
+            world_status: String::new(),
+            world_view: WorldView::default(),
         };
         rt.rebuild_sites_view();
         rt.rebuild_materials_view();
+        rt.rebuild_world_view();
         Ok(rt)
     }
 
@@ -631,8 +660,90 @@ impl EditRuntime {
 
     /// Sets the `--world` TOML path associated with this editor session.
     pub fn set_world_path(&mut self, path: Option<PathBuf>) {
+        self.world_explorer.set_save_path(path.clone());
         self.world_path = path;
         self.rebuild_materials_view();
+        self.rebuild_world_view();
+    }
+
+    /// Syncs an external `world.toml` base-definition change into the World Explorer without mutating
+    /// the live session's [`WorldDefinition`] or triggering any tile refresh (`CON-19`).
+    pub fn sync_external_world_base(&mut self, def: &WorldDefinition) -> Result<(), String> {
+        self.world_explorer.sync_external(def)?;
+        self.world_preview_requested_draft = None;
+        self.world_status.clear();
+        self.refresh_world_toml();
+        self.rebuild_world_view();
+        Ok(())
+    }
+
+    fn linear_to_srgb_unit(rgb: [f64; 3]) -> [f32; 3] {
+        let c: egui::Color32 =
+            egui::Rgba::from_rgb((rgb[0] as f32).clamp(0.0, 1.0), (rgb[1] as f32).clamp(0.0, 1.0), (rgb[2] as f32).clamp(0.0, 1.0)).into();
+        [f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0]
+    }
+
+    fn refresh_world_toml(&mut self) {
+        self.world_toml = self.world_explorer.to_toml().unwrap_or_default();
+    }
+
+    fn dispatch_world_preview(&mut self) {
+        self.world_preview_ticket += 1;
+        let draft = self.world_explorer.draft().clone();
+        let table = self.material_curves.table().clone();
+        let palette: Vec<(u16, [f32; 3])> =
+            self.material_look.rows().into_iter().map(|row| (row.id, Self::linear_to_srgb_unit(row.albedo))).collect();
+        let (fb_albedo, _, _) = self.material_look.fallback();
+        let fallback_rgb = Self::linear_to_srgb_unit(fb_albedo);
+        self.world_preview_requested_draft = Some(draft.clone());
+        self.world_preview_worker.request(PreviewRequest {
+            ticket: self.world_preview_ticket,
+            draft,
+            table,
+            palette,
+            fallback_rgb,
+            width: DEFAULT_PREVIEW_WIDTH,
+            height: DEFAULT_PREVIEW_HEIGHT,
+        });
+    }
+
+    fn drive_world_preview(&mut self) {
+        if let Some((ticket, answer)) = self.world_preview_worker.poll() {
+            match answer {
+                Ok(preview) => {
+                    self.world_preview = Some(preview);
+                    if ticket == self.world_preview_ticket && self.world_status.starts_with("preview:") {
+                        self.world_status.clear();
+                    }
+                }
+                Err(err) => {
+                    if ticket == self.world_preview_ticket {
+                        self.world_status = format!("preview: {err}");
+                    }
+                }
+            }
+        }
+        if self.panels.tab == Tab::World && self.world_preview_requested_draft.as_ref() != Some(self.world_explorer.draft()) {
+            self.dispatch_world_preview();
+        }
+    }
+
+    fn rebuild_world_view(&mut self) {
+        let draft = self.world_explorer.draft().clone();
+        let preview_stale = self.world_preview.as_ref().is_none_or(|p| p.draft != draft);
+        let camera_geo = self.camera_pose.map(|p| GeoPoint::of_dir(p.up()).canonical());
+        self.world_view = WorldView {
+            draft,
+            dirty: self.world_explorer.is_dirty(),
+            preview: self.world_preview.clone(),
+            preview_busy: self.world_preview_worker.busy(),
+            preview_stale,
+            world_path: self.world_explorer.save_path().map(|p| p.display().to_string()),
+            world_toml: self.world_toml.clone(),
+            status: self.world_status.clone(),
+            camera_geo,
+            material_names: self.material_curves.table().materials.clone(),
+        };
     }
 
     /// The `--world` TOML path associated with this editor session, if any.
@@ -1050,6 +1161,7 @@ impl EditRuntime {
         };
         self.stats.shown_max = self.stats.shown_max.max(self.shown.len());
         self.drive_preview();
+        self.drive_world_preview();
         // The outlines read the ground at each edit: the heights are kept while the field's items are the same.
         let ground = |d: Vec3| -> f64 {
             let mut cache = self.ground.borrow_mut();
@@ -1138,6 +1250,7 @@ impl EditRuntime {
         self.update_ruler(&view, hit, field);
         self.rebuild_sites_view();
         self.rebuild_materials_view();
+        self.rebuild_world_view();
     }
 
     /// Run the hover pick on a thread of its own: `source` makes the field and picks against it.
@@ -1196,6 +1309,7 @@ impl EditRuntime {
             ruler: self.ruler_profile.as_ref().map(|(_, _, _, p)| p).or(self.ruler_rubber_profile.as_ref()),
             ruler_rubber: self.ruler_rubber_profile.is_some(),
             materials: &self.materials_view,
+            world: &self.world_view,
         }
     }
 
@@ -1980,6 +2094,113 @@ impl EditRuntime {
                         self.rebuild_materials_view();
                     }
                 },
+                Event::WorldSetSeed(seed) => {
+                    self.world_explorer.set_seed(seed);
+                    self.world_status.clear();
+                    self.refresh_world_toml();
+                    self.rebuild_world_view();
+                }
+                Event::WorldNextSeed => {
+                    self.world_explorer.next_seed();
+                    self.world_status.clear();
+                    self.refresh_world_toml();
+                    self.rebuild_world_view();
+                }
+                Event::WorldRerollSeed => {
+                    self.world_explorer.reroll_seed();
+                    self.world_status.clear();
+                    self.refresh_world_toml();
+                    self.rebuild_world_view();
+                }
+                Event::WorldSetRadiusM(radius_m) => {
+                    match self.world_explorer.set_radius_m(radius_m) {
+                        Ok(()) => {
+                            self.world_status.clear();
+                            self.refresh_world_toml();
+                        }
+                        Err(msg) => self.world_status = msg,
+                    }
+                    self.rebuild_world_view();
+                }
+                Event::WorldSetSeaLevelM(sea_level_m) => {
+                    match self.world_explorer.set_sea_level_m(sea_level_m) {
+                        Ok(()) => {
+                            self.world_status.clear();
+                            self.refresh_world_toml();
+                        }
+                        Err(msg) => self.world_status = msg,
+                    }
+                    self.rebuild_world_view();
+                }
+                Event::WorldSetSeaMinArea(frac) => {
+                    match self.world_explorer.set_sea_min_area_fraction(frac) {
+                        Ok(()) => {
+                            self.world_status.clear();
+                            self.refresh_world_toml();
+                        }
+                        Err(msg) => self.world_status = msg,
+                    }
+                    self.rebuild_world_view();
+                }
+                Event::WorldSetReliefScale(scale) => {
+                    match self.world_explorer.set_relief_scale(scale) {
+                        Ok(()) => {
+                            self.world_status.clear();
+                            self.refresh_world_toml();
+                        }
+                        Err(msg) => self.world_status = msg,
+                    }
+                    self.rebuild_world_view();
+                }
+                Event::WorldSetSite(site) => {
+                    match self.world_explorer.set_site(site) {
+                        Ok(()) => {
+                            self.world_status.clear();
+                            self.refresh_world_toml();
+                        }
+                        Err(msg) => self.world_status = msg,
+                    }
+                    self.rebuild_world_view();
+                }
+                Event::WorldReset => {
+                    self.world_explorer.reset();
+                    self.world_status.clear();
+                    self.refresh_world_toml();
+                    self.rebuild_world_view();
+                }
+                Event::WorldRefreshPreview => {
+                    self.world_status.clear();
+                    self.dispatch_world_preview();
+                    self.rebuild_world_view();
+                }
+                Event::WorldSave => {
+                    match self.world_explorer.save() {
+                        Ok(path) => {
+                            self.world_saved = true;
+                            self.world_status = format!("saved {} (reopen to apply base changes)", path.display());
+                            self.session.set_status(self.world_status.clone());
+                            self.refresh_world_toml();
+                        }
+                        Err(msg) => self.world_status = msg,
+                    }
+                    self.rebuild_world_view();
+                }
+                Event::WorldClickMap { lat_deg, lon_deg } => {
+                    if lat_deg.is_finite() && lon_deg.is_finite() {
+                        let lat = lat_deg.clamp(-90.0, 90.0);
+                        let lon = lon_deg.clamp(-180.0, 180.0);
+                        self.pending_jump = Some(PendingJump::Geo {
+                            lat_deg: lat,
+                            lon_deg: lon,
+                            altitude_m: self.last_altitude_m.max(25_000.0),
+                            yaw_deg: 0.0,
+                            pitch_deg: -60.0,
+                        });
+                        self.world_status = format!("flying to {lat:.2}°, {lon:.2}°");
+                        self.session.set_status(self.world_status.clone());
+                        self.rebuild_world_view();
+                    }
+                }
             }
         }
     }
@@ -3852,6 +4073,99 @@ mod tests {
         assert_eq!(e.panel_data("").materials.selected_region_surface_type, Some(4));
         e.apply(vec![Event::Deselect]);
         assert_eq!(e.panel_data("").materials.selected_region_surface_type, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: CON-05, CON-19, CON-22
+    #[test]
+    fn world_explorer_events_update_draft_save_atomically_queue_jump_and_never_mutate_world_hash() {
+        use planet_world_def::surface_material::SurfaceMaterialTable;
+        use planet_world_def::toml_io::{parse_definition, to_toml};
+
+        let dir = temp_dir("world-explorer-runtime");
+        std::fs::create_dir_all(&dir).unwrap();
+        let world_file = dir.join("world.toml");
+        let mut initial_def = WorldDefinition::single_planet(R, 7);
+        let mut custom_sm = SurfaceMaterialTable::earth();
+        custom_sm.materials[0].1 = "granite".to_string();
+        initial_def.set_surface_material(BodyId::PLANET, custom_sm).unwrap();
+        std::fs::write(&world_file, to_toml(&initial_def).unwrap()).unwrap();
+
+        let mut e = runtime(None);
+        e.set_world_path(Some(world_file.clone()));
+        let hash_before = e.session.editor().definition().hash();
+        let base_hash_before = e.session.editor().definition().base_hash();
+        let refused_before = e.stats.refused;
+        assert!(!e.panel_data("").world.dirty);
+        assert!(!e.take_world_saved());
+        assert!(e.panel_data("").world.world_toml.contains("seed = 7"));
+
+        // Draft edits mutate only WorldExplorer, never session WorldDefinition::hash() or base_hash().
+        e.apply(vec![
+            Event::WorldRerollSeed,
+            Event::WorldSetSeaLevelM(250.0),
+            Event::WorldSetReliefScale(1.75),
+            Event::WorldSetSite(Some((22.5, 31.25))),
+        ]);
+        let rerolled_seed = e.panel_data("").world.draft.seed;
+        assert_ne!(rerolled_seed, 7);
+        assert!(e.panel_data("").world.dirty);
+        assert_eq!(e.panel_data("").world.draft.sea_level_m, 250.0);
+        assert_eq!(e.panel_data("").world.draft.relief_scale, 1.75);
+        assert_eq!(e.panel_data("").world.draft.site, Some((22.5, 31.25)));
+        assert_eq!(e.session.editor().definition().hash(), hash_before);
+        assert_eq!(e.session.editor().definition().base_hash(), base_hash_before);
+        assert!(e.take_changed_definition().is_none());
+
+        // Invalid bounds roll back cleanly, surface status, and do not bump stats.refused.
+        e.apply(vec![Event::WorldSetReliefScale(99.0)]);
+        assert_eq!(e.panel_data("").world.draft.relief_scale, 1.75);
+        assert!(!e.panel_data("").world.status.is_empty());
+        assert_eq!(e.stats.refused, refused_before);
+
+        // Click on the global map queues a geographic jump over the clicked point.
+        e.apply(vec![Event::WorldClickMap { lat_deg: 15.0, lon_deg: 45.0 }]);
+        let pose = e.take_jump_pose(&|_| 0.0).expect("WorldClickMap queues a camera jump");
+        let geo = GeoPoint::of_dir(pose.up()).canonical();
+        assert!((geo.lat_deg - 15.0).abs() < 0.05 && (geo.lon_deg - 45.0).abs() < 0.05, "jumped to {geo:?}");
+        assert!(e.take_jump_pose(&|_| 0.0).is_none());
+
+        // Save atomically writes canonical TOML, sets take_world_saved(), preserves [surface_material.0] on disk,
+        // and leaves the live session WorldDefinition untouched.
+        e.apply(vec![Event::WorldSave]);
+        assert!(e.take_world_saved());
+        assert!(!e.take_world_saved());
+        assert!(!e.panel_data("").world.dirty);
+        let parsed = parse_definition(&std::fs::read_to_string(&world_file).unwrap()).unwrap();
+        let saved_draft = WorldDraft::from_definition(&parsed, BodyId::PLANET).unwrap();
+        assert_eq!(saved_draft.seed, rerolled_seed);
+        assert_eq!(saved_draft.sea_level_m, 250.0);
+        assert_eq!(saved_draft.relief_scale, 1.75);
+        assert_eq!(saved_draft.site, Some((22.5, 31.25)));
+        assert_eq!(
+            parsed.surface_material(BodyId::PLANET).name(1),
+            Some("granite"),
+            "[surface_material.0] already on disk is preserved across WorldSave"
+        );
+        assert_eq!(e.session.editor().definition().hash(), hash_before);
+        assert_eq!(e.session.editor().definition().base_hash(), base_hash_before);
+        assert!(e.take_changed_definition().is_none());
+
+        // Reset after another edit restores the saved baseline.
+        e.apply(vec![Event::WorldNextSeed]);
+        assert_eq!(e.panel_data("").world.draft.seed, rerolled_seed.wrapping_add(1));
+        assert!(e.panel_data("").world.dirty);
+        e.apply(vec![Event::WorldReset]);
+        assert_eq!(e.panel_data("").world.draft.seed, rerolled_seed);
+        assert!(!e.panel_data("").world.dirty);
+
+        // External base reload syncs WorldExplorer without touching session definition.
+        let ext_def = WorldDefinition::single_planet(R, 999);
+        e.sync_external_world_base(&ext_def).unwrap();
+        assert_eq!(e.panel_data("").world.draft.seed, 999);
+        assert!(!e.panel_data("").world.dirty);
+        assert_eq!(e.session.editor().definition().hash(), hash_before);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

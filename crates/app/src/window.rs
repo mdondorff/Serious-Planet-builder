@@ -967,6 +967,9 @@ impl App<'_> {
                         }
                     }
                     crate::worldload::WorldChange::BaseChanged { changed_keys } => {
+                        if let Some(e) = st.edit.as_mut() {
+                            let _ = e.sync_external_world_base(&def);
+                        }
                         let keys = if changed_keys.len() > 4 {
                             format!("{}, +{} more", changed_keys[..4].join(", "), changed_keys.len() - 4)
                         } else if changed_keys.is_empty() {
