@@ -28,7 +28,7 @@ Exit signal: the bench and the 4-region flight from 1.8 m to 2 km, orbit and 300
 ## Open tensions and guardrails
 - Order: O1 and O2 (synthetic, no O1 input) start together; O2 before lighting O3; O3 after O1; O5 after lighting O3; O6 after lighting O5.
 - BUDG-002 has no vegetation line; the game share is reserved for lighting (owner, 2026-12-11); lighting's budget ADR sets it from O2.
-- Two lanes in all with lighting; O2 before O1 with one.
+- One lane at a time (lead model, 2026-12-16): O2 before O1.
 - O2-O3 off by default; no golden moves before O6.
 
 ## Sprint steering log

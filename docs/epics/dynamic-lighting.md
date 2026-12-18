@@ -27,7 +27,7 @@ Exit signal: noon, sunset, twilight and night on the bench and the 4-region flig
 - No lighting pass lands before layer 1 meets REND-052; a shortfall comes out of headroom first.
 - Budget ADR floors: objects >= 2.0 ms, headroom >= 1.0 ms; instancing O2 locks the vegetation line before O3.
 - No new frame target before O3's ADR; GPU binning needs a CON-03 amendment.
-- One lane at a time (lead model, 2026-12-16); instancing O1-O2 before O3.
+- One lane at a time (lead model, 2026-12-16); instancing O2 before O3.
 - Golden rounds: O1 if a still changes, O2, O5.
 
 ## Sprint steering log
