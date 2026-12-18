@@ -202,6 +202,30 @@ pub enum Event {
     CurveReliefReset,
     /// Atomically save `[relief.0]` to the active `--world` TOML file (`CON-05`).
     CurveReliefSaveWorld,
+    /// Set a driver-channel bias on a region surface-type rule (`WDEF-021`).
+    RuleSetBias {
+        surface_type: usize,
+        channel: usize,
+        bias: f64,
+    },
+    /// Remove a driver-channel bias from a region surface-type rule (`WDEF-021`).
+    RuleRemoveBias {
+        surface_type: usize,
+        channel: usize,
+    },
+    /// Set a material weight scale multiplier on a region surface-type rule (`WDEF-021`).
+    RuleSetScale {
+        surface_type: usize,
+        material_id: u16,
+        scale: f64,
+    },
+    /// Remove a material weight scale multiplier from a region surface-type rule (`WDEF-021`).
+    RuleRemoveScale {
+        surface_type: usize,
+        material_id: u16,
+    },
+    /// Clear all biases and scale multipliers on a region surface-type rule (`WDEF-021`).
+    RuleClear(usize),
 }
 
 /// The keys of the editor mode as the help window lists them: the key, what it does.
@@ -246,12 +270,13 @@ pub enum RegionStateFilter {
     Unbaked,
 }
 
-/// Sub-view of the Materials tab (`Tab::Materials`): live probe & look editor, or visual trapezoid Curve Studio (`WDEF-021`, `WDEF-023`).
+/// Sub-view of the Materials tab (`Tab::Materials`): live probe & look editor, visual trapezoid Curve Studio (`WDEF-021`, `WDEF-023`), or Region `SurfaceTypeRule` authoring (`WDEF-021`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MaterialsSection {
     #[default]
     ProbeLook,
     CurveStudio,
+    RegionRules,
 }
 
 /// Active trapezoid domain inside the Curve Studio sub-view of `Tab::Materials`.
@@ -330,6 +355,12 @@ pub struct PanelState {
     pub curve_use_probe_drivers: bool,
     /// Disclosure state of the collapsible 2D synthetic blend swatch.
     pub curve_show_swatch: bool,
+    /// Selected surface-type index (`0..SURFACE_TYPES.len()`) in the Region Rules sub-view.
+    pub rule_surface_type: usize,
+    /// Driver channel selected for `+ Add bias` in the Region Rules sub-view.
+    pub rule_add_channel: usize,
+    /// Material id selected for `+ Add scale` in the Region Rules sub-view (`0` auto-picks first unmapped).
+    pub rule_add_material: u16,
 }
 
 impl PanelState {
@@ -372,6 +403,9 @@ impl PanelState {
             curve_relief_recipe: 0,
             curve_use_probe_drivers: true,
             curve_show_swatch: true,
+            rule_surface_type: 0,
+            rule_add_channel: 0,
+            rule_add_material: 0,
         }
     }
 
@@ -439,6 +473,7 @@ pub struct MaterialsView {
     pub relief_is_sample: bool,
     pub world_path: Option<String>,
     pub curve_status: String,
+    pub selected_region_surface_type: Option<usize>,
 }
 
 /// What the panels show.
@@ -1083,19 +1118,29 @@ fn materials_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut
     let m = d.materials;
     ui.spacing_mut().slider_width = 128.0;
 
-    // Compact 2-button sub-view switcher keeping Tab::Materials uncluttered (VIEW-057).
+    // Compact 3-button sub-view switcher keeping Tab::Materials uncluttered (VIEW-057).
     ui.horizontal_wrapped(|ui| {
         let probe_r = ui.selectable_value(&mut st.materials_section, MaterialsSection::ProbeLook, "Probe & Look");
         st.marks.push(("materials:section:probe".to_string(), probe_r.rect));
         let curves_label = if m.material_curves_dirty || m.relief_curves_dirty { "Curve Studio *" } else { "Curve Studio" };
         let curves_r = ui.selectable_value(&mut st.materials_section, MaterialsSection::CurveStudio, curves_label);
         st.marks.push(("materials:section:curves".to_string(), curves_r.rect));
+        let rules_label = if m.material_curves_dirty { "Region Rules *" } else { "Region Rules" };
+        let rules_r = ui.selectable_value(&mut st.materials_section, MaterialsSection::RegionRules, rules_label);
+        st.marks.push(("materials:section:rules".to_string(), rules_r.rect));
     });
     ui.separator();
 
-    if st.materials_section == MaterialsSection::CurveStudio {
-        curve_studio_tab(ui, st, d, ev);
-        return;
+    match st.materials_section {
+        MaterialsSection::CurveStudio => {
+            curve_studio_tab(ui, st, d, ev);
+            return;
+        }
+        MaterialsSection::RegionRules => {
+            region_rules_tab(ui, st, d, ev);
+            return;
+        }
+        MaterialsSection::ProbeLook => {}
     }
 
     // 1. Live Cursor Probe
@@ -2424,6 +2469,329 @@ fn curve_studio_relief(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev
         }
     });
     ui.label(egui::RichText::new("(reopen to apply relief changes to terrain)").small().weak());
+}
+
+fn rule_bias_step_and_default(channel: usize) -> (f64, f64, [f64; 2]) {
+    match channel {
+        0 | 6 | 7 | 10 => (0.01, 0.1, [-1.0, 1.0]),
+        1 => (10.0, 100.0, [-10_000.0, 10_000.0]),
+        2 | 5 | 8 | 9 => (0.1, 0.5, [-100.0, 100.0]),
+        3 => (1.0, 5.0, [-100.0, 100.0]),
+        4 => (10.0, 100.0, [-3_000.0, 3_000.0]),
+        _ => (0.1, 0.1, [-1_000.0, 1_000.0]),
+    }
+}
+
+/// Interactive `SurfaceTypeRule` bias & scale authoring sub-view inside `Tab::Materials` (`WDEF-021`, `ADR 0138`).
+fn region_rules_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
+    use planet_editor::curve_studio::{material_axis_spec, MaterialCurveStudio, MATERIAL_AXIS_COUNT};
+    use planet_world_def::region::{surface_type_index, SURFACE_TYPES};
+
+    let m = d.materials;
+    let Some(table) = &m.material_table else {
+        ui.weak("No surface-material table loaded.");
+        return;
+    };
+
+    st.rule_surface_type = st.rule_surface_type.min(SURFACE_TYPES.len() - 1);
+    let probe_surface_type = m.probe.as_ref().and_then(|p| p.surface_type_name.as_deref()).and_then(surface_type_index);
+    let selected_region_st = m.selected_region_surface_type.filter(|&idx| idx < SURFACE_TYPES.len());
+
+    // 1. Surface-Type Selector Chips across all 9 WDEF-012 surface types.
+    ui.label(egui::RichText::new("Surface type").small().weak());
+    ui.horizontal_wrapped(|ui| {
+        let text_color = ui.visuals().text_color();
+        let weak_color = ui.visuals().weak_text_color();
+        for (idx, st_def) in SURFACE_TYPES.iter().enumerate() {
+            let entry_count = table.rules.get(&idx).map_or(0, |r| r.bias.len() + r.scale.len());
+            let tint = egui::Color32::from_rgb(st_def.tint[0], st_def.tint[1], st_def.tint[2]);
+            let mut job = egui::text::LayoutJob::default();
+            job.append("● ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), tint));
+            job.append(st_def.name, 0.0, egui::TextFormat::simple(egui::FontId::proportional(12.0), text_color));
+            if entry_count > 0 {
+                job.append(&format!(" ({entry_count})"), 0.0, egui::TextFormat::simple(egui::FontId::proportional(10.5), weak_color));
+            }
+            let is_cur = st.rule_surface_type == idx;
+            let matches_cursor = probe_surface_type == Some(idx);
+            let matches_selected = selected_region_st == Some(idx);
+            let mut resp = ui.selectable_label(is_cur, job);
+            if matches_selected {
+                ui.painter().rect_stroke(resp.rect, 2.0, egui::Stroke::new(1.2, GREEN), egui::StrokeKind::Inside);
+                resp = resp.on_hover_text("Matches selected region edit");
+            } else if matches_cursor {
+                ui.painter().rect_stroke(resp.rect, 2.0, egui::Stroke::new(1.2, TEAL), egui::StrokeKind::Inside);
+                resp = resp.on_hover_text("Matches live cursor region");
+            }
+            st.marks.push((format!("rules:type:{}", st_def.name), resp.rect));
+            if resp.clicked() && st.rule_surface_type != idx {
+                st.rule_surface_type = idx;
+                st.rule_add_channel = 0;
+                st.rule_add_material = 0;
+            }
+        }
+    });
+
+    if selected_region_st.is_some_and(|idx| idx != st.rule_surface_type)
+        || probe_surface_type.is_some_and(|idx| idx != st.rule_surface_type)
+    {
+        ui.horizontal_wrapped(|ui| {
+            if let Some(sel_idx) = selected_region_st.filter(|&idx| idx != st.rule_surface_type) {
+                let btn = ui.small_button(format!("Use selected region ({})", SURFACE_TYPES[sel_idx].name));
+                st.marks.push(("rules:use_selected_region".to_string(), btn.rect));
+                if btn.clicked() {
+                    st.rule_surface_type = sel_idx;
+                    st.rule_add_channel = 0;
+                    st.rule_add_material = 0;
+                }
+            }
+            if let Some(cur_idx) = probe_surface_type.filter(|&idx| idx != st.rule_surface_type) {
+                let btn = ui.small_button(format!("Use cursor region ({})", SURFACE_TYPES[cur_idx].name));
+                st.marks.push(("rules:use_cursor_region".to_string(), btn.rect));
+                if btn.clicked() {
+                    st.rule_surface_type = cur_idx;
+                    st.rule_add_channel = 0;
+                    st.rule_add_material = 0;
+                }
+            }
+        });
+    }
+
+    let surface_type = st.rule_surface_type.min(SURFACE_TYPES.len() - 1);
+    let active_st = &SURFACE_TYPES[surface_type];
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        draw_swatch(ui, egui::Color32::from_rgb(active_st.tint[0], active_st.tint[1], active_st.tint[2]), 12.0);
+        ui.strong(active_st.name);
+        if selected_region_st == Some(surface_type) {
+            ui.colored_label(GREEN, egui::RichText::new("selected region").small());
+        }
+        if probe_surface_type == Some(surface_type) {
+            ui.colored_label(TEAL, egui::RichText::new("cursor region").small());
+        }
+    });
+
+    ui.separator();
+
+    let rule = table.rules.get(&surface_type);
+
+    // 2. Driver Biases (bias) Section.
+    ui.label(egui::RichText::new("Driver biases").small().strong());
+    if let Some(r) = rule.filter(|r| !r.bias.is_empty()) {
+        egui::Grid::new("rules-bias-grid").num_columns(3).spacing([6.0, 2.0]).show(ui, |ui| {
+            for (&ch, &val) in &r.bias {
+                let spec = material_axis_spec(ch);
+                let (step, _, [lo, hi]) = rule_bias_step_and_default(ch);
+                let key = spec.map_or("?", |s| s.key);
+                let label = spec.map_or_else(|| format!("ch {ch}"), curve_axis_title);
+                ui.small(label);
+                let mut edited = val;
+                let drag = ui.add(egui::DragValue::new(&mut edited).speed(step).range(lo..=hi).max_decimals(3));
+                st.marks.push((format!("rules:bias:val:{key}"), drag.rect));
+                if drag.changed() {
+                    ev.push(Event::RuleSetBias { surface_type, channel: ch, bias: edited });
+                }
+                let rem = ui.small_button("×").on_hover_text(format!("Remove {key} bias"));
+                st.marks.push((format!("rules:bias:remove:{key}"), rem.rect));
+                if rem.clicked() {
+                    ev.push(Event::RuleRemoveBias { surface_type, channel: ch });
+                }
+                ui.end_row();
+            }
+        });
+    } else {
+        ui.weak("No driver biases on this surface type.");
+    }
+
+    let avail_channels: Vec<usize> = (0..MATERIAL_AXIS_COUNT).filter(|ch| rule.is_none_or(|r| !r.bias.contains_key(ch))).collect();
+    if !avail_channels.is_empty() {
+        if !avail_channels.contains(&st.rule_add_channel) {
+            st.rule_add_channel = avail_channels[0];
+        }
+        let sel_ch = st.rule_add_channel;
+        let sel_title = material_axis_spec(sel_ch).map_or_else(|| format!("ch {sel_ch}"), curve_axis_title);
+        ui.horizontal_wrapped(|ui| {
+            let combo = egui::ComboBox::from_id_salt("rules-bias-add-ch").selected_text(sel_title).show_ui(ui, |ui| {
+                for &ch in &avail_channels {
+                    if let Some(s) = material_axis_spec(ch) {
+                        let resp = ui.selectable_value(&mut st.rule_add_channel, ch, curve_axis_title(s));
+                        st.marks.push((format!("rules:bias:add_ch:{}", s.key), resp.rect));
+                    }
+                }
+            });
+            st.marks.push(("rules:bias:add_combo".to_string(), combo.response.rect));
+            let add_r = ui.small_button("+ Add bias");
+            st.marks.push(("rules:bias:add".to_string(), add_r.rect));
+            if add_r.clicked() {
+                let (_, default_bias, _) = rule_bias_step_and_default(st.rule_add_channel);
+                ev.push(Event::RuleSetBias { surface_type, channel: st.rule_add_channel, bias: default_bias });
+            }
+        });
+    }
+
+    ui.separator();
+
+    // 3. Material Weight Multipliers (scale) Section.
+    ui.label(egui::RichText::new("Material weight multipliers").small().strong());
+    if let Some(r) = rule.filter(|r| !r.scale.is_empty()) {
+        egui::Grid::new("rules-scale-grid").num_columns(3).spacing([6.0, 2.0]).show(ui, |ui| {
+            for (&mat_id, &val) in &r.scale {
+                let mat_name = table.name(mat_id).unwrap_or("?");
+                let col = material_swatch_color(&m.rows, mat_id, m.fallback_albedo);
+                ui.horizontal(|ui| {
+                    draw_swatch(ui, col, 10.0);
+                    ui.small(format!("#{mat_id} {mat_name}"));
+                });
+                let mut edited = val;
+                let drag = ui.add(egui::DragValue::new(&mut edited).speed(0.05).range(0.0..=5.0).max_decimals(2).prefix("×"));
+                st.marks.push((format!("rules:scale:val:{mat_id}"), drag.rect));
+                if drag.changed() {
+                    ev.push(Event::RuleSetScale { surface_type, material_id: mat_id, scale: edited });
+                }
+                let rem = ui.small_button("×").on_hover_text(format!("Remove #{mat_id} {mat_name} scale"));
+                st.marks.push((format!("rules:scale:remove:{mat_id}"), rem.rect));
+                if rem.clicked() {
+                    ev.push(Event::RuleRemoveScale { surface_type, material_id: mat_id });
+                }
+                ui.end_row();
+            }
+        });
+    } else {
+        ui.weak("No material scale multipliers on this surface type.");
+    }
+
+    let avail_mats: Vec<(u16, &str)> = table
+        .materials
+        .iter()
+        .filter(|(id, _)| *id != table.fallback && rule.is_none_or(|r| !r.scale.contains_key(id)))
+        .map(|(id, name)| (*id, name.as_str()))
+        .collect();
+    if !avail_mats.is_empty() {
+        if !avail_mats.iter().any(|(id, _)| *id == st.rule_add_material) {
+            st.rule_add_material = avail_mats[0].0;
+        }
+        let sel_mat = st.rule_add_material;
+        let sel_name = table.name(sel_mat).unwrap_or("?");
+        ui.horizontal_wrapped(|ui| {
+            let combo =
+                egui::ComboBox::from_id_salt("rules-scale-add-mat").selected_text(format!("#{sel_mat} {sel_name}")).show_ui(ui, |ui| {
+                    for &(id, name) in &avail_mats {
+                        let resp = ui.selectable_value(&mut st.rule_add_material, id, format!("#{id} {name}"));
+                        st.marks.push((format!("rules:scale:add_mat:{id}"), resp.rect));
+                    }
+                });
+            st.marks.push(("rules:scale:add_combo".to_string(), combo.response.rect));
+            let add_r = ui.small_button("+ Add scale");
+            st.marks.push(("rules:scale:add".to_string(), add_r.rect));
+            if add_r.clicked() {
+                ev.push(Event::RuleSetScale { surface_type, material_id: st.rule_add_material, scale: 1.5 });
+            }
+        });
+    }
+
+    ui.separator();
+
+    // 4. Live Before -> After Probe Delta Preview.
+    let using_probe = m.probe.is_some() && st.curve_use_probe_drivers;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new("Before → After").small().strong());
+        ui.weak(if using_probe { "Drivers: live cursor" } else { "Drivers: Earth neutral" });
+    });
+    if m.probe.is_some() {
+        let chk = ui.checkbox(&mut st.curve_use_probe_drivers, "Use cursor drivers");
+        st.marks.push(("rules:use_probe".to_string(), chk.rect));
+    }
+
+    let (drivers, _) = probe_material_drivers(m.probe.as_ref(), st.curve_use_probe_drivers);
+    let studio = MaterialCurveStudio::new(table.clone());
+    match studio.probe_rule_delta(surface_type, &drivers) {
+        Ok(delta) => {
+            let dom_changed = delta.before_dominant_id != delta.after_dominant_id;
+            let dom_resp = ui.horizontal_wrapped(|ui| {
+                ui.small("Dominant:");
+                ui.small(&delta.before_dominant_name);
+                ui.small("→");
+                if dom_changed {
+                    ui.colored_label(GREEN, egui::RichText::new(&delta.after_dominant_name).small().strong());
+                } else {
+                    ui.small(&delta.after_dominant_name);
+                }
+            });
+            st.marks.push(("rules:delta:dominant".to_string(), dom_resp.response.rect));
+
+            let mut shown: Vec<&planet_editor::curve_studio::MaterialWeightDelta> =
+                delta.rows.iter().filter(|r| r.before > 0.005 || r.after > 0.005 || r.delta.abs() > 0.001).collect();
+            if shown.is_empty() {
+                if let Some(first) = delta.rows.first() {
+                    shown.push(first);
+                }
+            }
+            let grid_r = egui::Grid::new("rules-delta-grid").num_columns(4).spacing([6.0, 2.0]).show(ui, |ui| {
+                ui.label(egui::RichText::new("Material").small().weak());
+                ui.label(egui::RichText::new("Before").small().weak());
+                ui.label(egui::RichText::new("After").small().weak());
+                ui.label(egui::RichText::new("Δ").small().weak());
+                ui.end_row();
+                for row in shown {
+                    let col = material_swatch_color(&m.rows, row.id, m.fallback_albedo);
+                    ui.horizontal(|ui| {
+                        draw_swatch(ui, col, 9.0);
+                        ui.small(&row.name);
+                    });
+                    ui.label(egui::RichText::new(format!("{:.1}%", row.before * 100.0)).monospace().small());
+                    ui.label(egui::RichText::new(format!("{:.1}%", row.after * 100.0)).monospace().small());
+                    let dp = row.delta * 100.0;
+                    if dp > 0.05 {
+                        ui.colored_label(GREEN, egui::RichText::new(format!("+{dp:.1}%")).monospace().small());
+                    } else if dp < -0.05 {
+                        ui.colored_label(ORANGE, egui::RichText::new(format!("{dp:.1}%")).monospace().small());
+                    } else {
+                        ui.label(egui::RichText::new("0.0%").monospace().small().weak());
+                    }
+                    ui.end_row();
+                }
+            });
+            st.marks.push(("rules:delta:table".to_string(), grid_r.response.rect));
+        }
+        Err(why) => {
+            ui.colored_label(AMBER, why);
+        }
+    }
+
+    ui.separator();
+
+    // 5. Action Footer.
+    let has_rule = rule.is_some_and(|r| !r.bias.is_empty() || !r.scale.is_empty());
+    ui.label(egui::RichText::new(m.world_path.as_deref().unwrap_or("no --world file (use Copy rule TOML)")).small().weak());
+    ui.horizontal_wrapped(|ui| {
+        let clear_r = ui.add_enabled(has_rule, egui::Button::new("Clear rule"));
+        st.marks.push(("rules:clear".to_string(), clear_r.rect));
+        if clear_r.clicked() {
+            ev.push(Event::RuleClear(surface_type));
+        }
+        let reset_r = ui.add_enabled(m.material_curves_dirty, egui::Button::new("Reset"));
+        st.marks.push(("rules:reset".to_string(), reset_r.rect));
+        if reset_r.clicked() {
+            ev.push(Event::CurveMaterialReset);
+        }
+        let copy_r = ui.button("Copy rule TOML");
+        st.marks.push(("rules:copy".to_string(), copy_r.rect));
+        if copy_r.clicked() {
+            if let Ok(snippet) = studio.rule_to_toml(planet_world_def::BodyId::PLANET, surface_type) {
+                ui.ctx().copy_text(snippet);
+            }
+        }
+        let save_r = ui.add_enabled(m.world_path.is_some(), egui::Button::new("Save to world.toml"));
+        st.marks.push(("rules:save".to_string(), save_r.rect));
+        if save_r.clicked() {
+            ev.push(Event::CurveMaterialSaveWorld);
+        }
+    });
+
+    if !m.curve_status.is_empty() {
+        ui.add_space(3.0);
+        let r = ui.label(egui::RichText::new(&m.curve_status).small());
+        st.marks.push(("rules:status".to_string(), r.rect));
+    }
 }
 
 /// The Keys tab (VIEW-057): the keys the window accepts, by group, each with what it does and the state it is in.
@@ -4687,5 +5055,107 @@ mod tests {
         assert_eq!(rig.click(&data(&h), p), vec![Event::CurveReliefReset]);
         let p = rig.mark("curves:relief:save");
         assert_eq!(rig.click(&data(&h), p), vec![Event::CurveReliefSaveWorld]);
+    }
+
+    // spec: WDEF-021, WDEF-022, GEN-221
+    #[test]
+    fn region_rules_subview_renders_delta_and_emits_bias_scale_events() {
+        use planet_editor::material_look::MaterialLookEditor;
+        use planet_editor::material_probe::MaterialProbe;
+        use planet_frame::look::file::LookFile;
+        use planet_world_def::region::SURFACE_TYPES;
+        use planet_world_def::surface_material::SurfaceMaterialTable;
+
+        let f = fixture();
+        let layout = Layout::default();
+        assert_eq!(layout.tabs.last(), Some(&Tab::Keys), "Keys tab stays last (VIEW-057)");
+
+        let table = SurfaceMaterialTable::earth();
+        let probe = MaterialProbe::from_drivers(&table, [0.95, 350.0, 0.0, 1.0, 800.0, 0.5, 0.4, 0.6, 0.0, 0.0, 0.5], Some(3));
+        let editor = MaterialLookEditor::new(BodyId::PLANET, table.clone(), LookFile::empty(), Vec::new(), None);
+        let (fb_albedo, fb_rough, _) = editor.fallback();
+
+        let mut h = held(&f, layout.clone());
+        h.materials = MaterialsView {
+            probe: Some(probe),
+            look_on: true,
+            fallback_albedo: [fb_albedo[0] as f32, fb_albedo[1] as f32, fb_albedo[2] as f32],
+            fallback_roughness: fb_rough as f32,
+            rows: editor.rows(),
+            material_table: Some(table),
+            material_curves_dirty: true,
+            world_path: Some("worlds/demo.toml".into()),
+            curve_status: String::new(),
+            selected_region_surface_type: Some(4), // forest
+            ..MaterialsView::default()
+        };
+
+        let mut rig = Rig::new(&layout);
+        rig.settle(&data(&h));
+        rig.click(&data(&h), rig.mark("tab:materials"));
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.materials_section, MaterialsSection::ProbeLook);
+
+        // Switch into Region Rules sub-view.
+        let p = rig.mark("materials:section:rules");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.materials_section, MaterialsSection::RegionRules);
+        assert_eq!(rig.st.rule_surface_type, 0);
+
+        // Left panel stays within exact layout width.
+        let left = rig.st.covered.iter().find(|r| (r.width() - layout.left_width).abs() < 2.0).expect("left panel");
+        assert!((left.width() - layout.left_width).abs() < 2.0, "{left:?}");
+
+        // Every WDEF-012 surface-type chip is rendered.
+        for st_def in SURFACE_TYPES {
+            assert!(rig.st.mark(&format!("rules:type:{}", st_def.name)).is_some(), "missing chip for {}", st_def.name);
+        }
+
+        // Quick-jump to selected region (forest = 4) works.
+        let p = rig.mark("rules:use_selected_region");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.rule_surface_type, 4);
+
+        // Switch to snow (index 3), which has temperature_c bias and empty scale.
+        let p = rig.mark("rules:type:snow");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.rule_surface_type, 3);
+
+        // Before -> After delta renders dominant line and delta table.
+        assert!(rig.st.mark("rules:delta:dominant").is_some(), "dominant delta rendered");
+        assert!(rig.st.mark("rules:delta:table").is_some(), "delta table rendered");
+
+        // Remove existing bias, add a new bias, and add a scale multiplier.
+        let p = rig.mark("rules:bias:remove:temperature_c");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::RuleRemoveBias { surface_type: 3, channel: 3 }]);
+        let p = rig.mark("rules:bias:add");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::RuleSetBias { surface_type: 3, channel: 0, bias: 0.1 }]);
+        let p = rig.mark("rules:scale:add");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::RuleSetScale { surface_type: 3, material_id: 1, scale: 1.5 }]);
+
+        // Switch to rock (index 0) and test scale remove, Copy rule TOML, Clear rule, Reset, and Save.
+        let p = rig.mark("rules:type:rock");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.rule_surface_type, 0);
+
+        let p = rig.mark("rules:scale:remove:1");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::RuleRemoveScale { surface_type: 0, material_id: 1 }]);
+        let p = rig.mark("rules:copy");
+        rig.click(&data(&h), p);
+        assert!(
+            rig.copied.last().is_some_and(|s| s.starts_with("[surface_material.0.surface_type.rock]\n")),
+            "Copy rule TOML copies canonical single-rule table: {:?}",
+            rig.copied
+        );
+        let p = rig.mark("rules:clear");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::RuleClear(0)]);
+        let p = rig.mark("rules:reset");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::CurveMaterialReset]);
+        let p = rig.mark("rules:save");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::CurveMaterialSaveWorld]);
     }
 }

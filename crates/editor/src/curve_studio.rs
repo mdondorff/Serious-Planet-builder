@@ -7,8 +7,11 @@
 //! integer multiplication for `blend_power` in `1..=4`, and `libm::round` for deterministic
 //! quantization (`CON-11`, `CON-14`).
 
+use std::fmt::Write as _;
+
+use planet_world_def::region::SURFACE_TYPES;
 use planet_world_def::relief::{driver_names, ReliefTable, Trapezoid, NODE_DRIVERS, POINT_DRIVERS};
-use planet_world_def::surface_material::{Entry, Response, SurfaceMaterialTable, BREAKUP_CHANNEL, DRIVER_CHANNELS};
+use planet_world_def::surface_material::{Entry, Response, SurfaceMaterialTable, SurfaceTypeRule, BREAKUP_CHANNEL, DRIVER_CHANNELS};
 use planet_world_def::BodyId;
 
 use crate::material_probe::{evaluate_trapezoid, MaterialProbe};
@@ -305,6 +308,28 @@ pub struct Swatch2D {
     pub height: usize,
     pub dominant_ids: Vec<u16>,
     pub rgb: Vec<[u8; 3]>,
+}
+
+/// One material's before-vs-after weight change under a region `SurfaceTypeRule` (`WDEF-021`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaterialWeightDelta {
+    pub id: u16,
+    pub name: String,
+    pub before: f64,
+    pub after: f64,
+    pub delta: f64,
+}
+
+/// Before-vs-after material probe delta produced by applying one region surface-type rule (`WDEF-021`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuleProbeDelta {
+    pub surface_type: usize,
+    pub surface_type_name: &'static str,
+    pub before_dominant_id: u16,
+    pub before_dominant_name: String,
+    pub after_dominant_id: u16,
+    pub after_dominant_name: String,
+    pub rows: Vec<MaterialWeightDelta>,
 }
 
 /// Pure-CPU stateful trapezoid curve studio over a body's [`SurfaceMaterialTable`] (`WDEF-021`).
@@ -626,6 +651,146 @@ impl MaterialCurveStudio {
     /// Canonical `[surface_material.<body>]` TOML section (`WDEF-021`).
     pub fn to_toml_section(&self, body: BodyId) -> String {
         self.current.to_text(&body.0.to_string())
+    }
+
+    /// Inserts or updates a driver-channel `bias` on `surface_type`'s rule (`WDEF-021`), validating
+    /// bounds, finiteness, and [`SurfaceMaterialTable::refusal`] with rollback on error.
+    ///
+    /// A `0.0` (or `-0.0`) bias removes `channel` from the rule and prunes `surface_type` from
+    /// `rules` if both `bias` and `scale` become empty.
+    pub fn set_rule_bias(&mut self, surface_type: usize, channel: usize, bias: f64) -> Result<(), String> {
+        if surface_type >= SURFACE_TYPES.len() {
+            return Err(format!("surface type index {surface_type} is out of range (expected < {})", SURFACE_TYPES.len()));
+        }
+        if channel >= DRIVER_CHANNELS.len() {
+            return Err(format!("driver channel {channel} is out of range (expected < {})", DRIVER_CHANNELS.len()));
+        }
+        if !bias.is_finite() {
+            return Err(format!("rule bias for `{}` must be finite", DRIVER_CHANNELS[channel]));
+        }
+        let bias = clean_zero(bias);
+        let mut candidate = self.current.clone();
+        if bias == 0.0 {
+            if let Some(rule) = candidate.rules.get_mut(&surface_type) {
+                rule.bias.remove(&channel);
+                if rule.bias.is_empty() && rule.scale.is_empty() {
+                    candidate.rules.remove(&surface_type);
+                }
+            }
+        } else {
+            candidate.rules.entry(surface_type).or_default().bias.insert(channel, bias);
+        }
+        self.commit_candidate(candidate)
+    }
+
+    /// Removes driver-channel `channel` from `surface_type`'s bias map and prunes the rule if empty.
+    pub fn remove_rule_bias(&mut self, surface_type: usize, channel: usize) -> Result<(), String> {
+        self.set_rule_bias(surface_type, channel, 0.0)
+    }
+
+    /// Inserts or updates a material weight multiplier `scale` on `surface_type`'s rule (`WDEF-021`),
+    /// validating bounds, known material id, non-negative finiteness, and [`SurfaceMaterialTable::refusal`]
+    /// with rollback on error.
+    ///
+    /// An exact `1.0` scale removes `material_id` from the rule and prunes `surface_type` from
+    /// `rules` if both `bias` and `scale` become empty.
+    pub fn set_rule_scale(&mut self, surface_type: usize, material_id: u16, scale: f64) -> Result<(), String> {
+        if surface_type >= SURFACE_TYPES.len() {
+            return Err(format!("surface type index {surface_type} is out of range (expected < {})", SURFACE_TYPES.len()));
+        }
+        if self.current.name(material_id).is_none() {
+            return Err(format!("material id {material_id} is not in the surface material table"));
+        }
+        if !(scale.is_finite() && scale >= 0.0) {
+            return Err(format!("rule scale {scale} for material #{material_id} must be finite and >= 0"));
+        }
+        let scale = clean_zero(scale);
+        let mut candidate = self.current.clone();
+        if (scale - 1.0).abs() == 0.0 {
+            if let Some(rule) = candidate.rules.get_mut(&surface_type) {
+                rule.scale.remove(&material_id);
+                if rule.bias.is_empty() && rule.scale.is_empty() {
+                    candidate.rules.remove(&surface_type);
+                }
+            }
+        } else {
+            candidate.rules.entry(surface_type).or_default().scale.insert(material_id, scale);
+        }
+        self.commit_candidate(candidate)
+    }
+
+    /// Removes `material_id` from `surface_type`'s scale map and prunes the rule if empty.
+    pub fn remove_rule_scale(&mut self, surface_type: usize, material_id: u16) -> Result<(), String> {
+        self.set_rule_scale(surface_type, material_id, 1.0)
+    }
+
+    /// Removes all biases and scale multipliers for `surface_type` (`WDEF-021`).
+    pub fn clear_rule(&mut self, surface_type: usize) -> Result<(), String> {
+        if surface_type >= SURFACE_TYPES.len() {
+            return Err(format!("surface type index {surface_type} is out of range (expected < {})", SURFACE_TYPES.len()));
+        }
+        let mut candidate = self.current.clone();
+        candidate.rules.remove(&surface_type);
+        self.commit_candidate(candidate)
+    }
+
+    /// Evaluates the exact `GEN-221` before-vs-after material weight delta caused by applying
+    /// `surface_type`'s rule on `drivers`, sorted by descending `|delta|`, then descending `after`,
+    /// then ascending material `id`.
+    pub fn probe_rule_delta(&self, surface_type: usize, drivers: &[f64; 11]) -> Result<RuleProbeDelta, String> {
+        let surface = SURFACE_TYPES
+            .get(surface_type)
+            .ok_or_else(|| format!("surface type index {surface_type} is out of range (expected < {})", SURFACE_TYPES.len()))?;
+        validate_drivers(drivers)?;
+
+        let before = MaterialProbe::from_drivers(&self.current, *drivers, None);
+        let after = MaterialProbe::from_drivers(&self.current, *drivers, Some(surface_type));
+
+        let mut rows: Vec<MaterialWeightDelta> = self
+            .current
+            .materials
+            .iter()
+            .map(|(id, name)| {
+                let b_w = clean_zero(before.weights.iter().find(|r| r.id == *id).map_or(0.0, |r| r.weight));
+                let a_w = clean_zero(after.weights.iter().find(|r| r.id == *id).map_or(0.0, |r| r.weight));
+                MaterialWeightDelta { id: *id, name: name.clone(), before: b_w, after: a_w, delta: clean_zero(a_w - b_w) }
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            b.delta.abs().total_cmp(&a.delta.abs()).then_with(|| b.after.total_cmp(&a.after)).then_with(|| a.id.cmp(&b.id))
+        });
+
+        Ok(RuleProbeDelta {
+            surface_type,
+            surface_type_name: surface.name,
+            before_dominant_id: before.dominant_id,
+            before_dominant_name: before.dominant_name,
+            after_dominant_id: after.dominant_id,
+            after_dominant_name: after.dominant_name,
+            rows,
+        })
+    }
+
+    /// Emits the canonical `[surface_material.<body>.surface_type.<name>]` TOML snippet matching
+    /// [`SurfaceMaterialTable::to_text`] verbatim (`WDEF-021`).
+    pub fn rule_to_toml(&self, body: BodyId, surface_type: usize) -> Result<String, String> {
+        let surface = SURFACE_TYPES
+            .get(surface_type)
+            .ok_or_else(|| format!("surface type index {surface_type} is out of range (expected < {})", SURFACE_TYPES.len()))?;
+        let empty = SurfaceTypeRule::default();
+        let rule = self.current.rules.get(&surface_type).unwrap_or(&empty);
+        let name = |id: u16| self.current.name(id).unwrap_or("?").to_string();
+        let f = |x: f64| format!("{x:?}");
+        let mut bias: Vec<(&str, f64)> = rule.bias.iter().map(|(c, v)| (DRIVER_CHANNELS[*c], *v)).collect();
+        bias.sort_by(|a, b| a.0.cmp(b.0));
+        let mut scale: Vec<(String, f64)> = rule.scale.iter().map(|(m, v)| (name(*m), *v)).collect();
+        scale.sort_by(|a, b| a.0.cmp(&b.0));
+        let inline = |kv: Vec<String>| format!("{{ {} }}", kv.join(", "));
+        let mut out = String::new();
+        let _ = writeln!(out, "[surface_material.{}.surface_type.{}]", body.0, surface.name);
+        let _ = writeln!(out, "bias = {}", inline(bias.iter().map(|(k, v)| format!("{k} = {}", f(*v))).collect()));
+        let _ = writeln!(out, "scale = {}", inline(scale.iter().map(|(k, v)| format!("{k} = {}", f(*v))).collect()));
+        Ok(out)
     }
 }
 

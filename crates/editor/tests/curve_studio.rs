@@ -3,6 +3,7 @@ use planet_editor::curve_studio::{
     sample_relief_table, MaterialCurveStudio, MaterialListKind, ReliefCurveStudio, MATERIAL_AXIS_COUNT, RELIEF_AXIS_COUNT,
 };
 use planet_editor::material_probe::MaterialProbe;
+use planet_world_def::region::SURFACE_TYPES;
 use planet_world_def::relief::{driver_names, ReliefTable};
 use planet_world_def::surface_material::{SurfaceMaterialTable, DRIVER_CHANNELS};
 use planet_world_def::BodyId;
@@ -412,4 +413,173 @@ fn relief_sweep_1d_blend_power_sharpening_and_swatch_2d() {
     assert!(studio.swatch_2d(0, [0.0, 50.0], 2, [0.0, 3000.0], 0, 8, &base, &palette).is_err());
     assert!(studio.swatch_2d(0, [0.0, 50.0], 2, [0.0, 3000.0], 8, 257, &base, &palette).is_err());
     assert!(studio.swatch_2d(11, [0.0, 50.0], 2, [0.0, 3000.0], 8, 8, &base, &palette).is_err());
+}
+
+// spec: WDEF-021, WDEF-022
+#[test]
+fn region_rule_mutations_pruning_and_validation_rollbacks() {
+    let table = SurfaceMaterialTable::earth();
+    let mut studio = MaterialCurveStudio::new(table.clone());
+    assert!(!studio.is_dirty());
+
+    // Invalid inputs fail with rollback leaving table and dirty state untouched.
+    assert!(studio.set_rule_bias(SURFACE_TYPES.len(), 0, 0.1).is_err());
+    assert!(studio.remove_rule_bias(SURFACE_TYPES.len(), 0).is_err());
+    assert!(studio.set_rule_bias(0, DRIVER_CHANNELS.len(), 0.1).is_err());
+    assert!(studio.remove_rule_bias(0, DRIVER_CHANNELS.len()).is_err());
+    assert!(studio.set_rule_bias(0, 3, f64::NAN).is_err());
+    assert!(studio.set_rule_bias(0, 3, f64::INFINITY).is_err());
+    assert!(studio.set_rule_bias(0, 3, f64::NEG_INFINITY).is_err());
+
+    assert!(studio.set_rule_scale(SURFACE_TYPES.len(), 1, 2.0).is_err());
+    assert!(studio.remove_rule_scale(SURFACE_TYPES.len(), 1).is_err());
+    assert!(studio.set_rule_scale(0, 999, 2.0).is_err());
+    assert!(studio.remove_rule_scale(0, 999).is_err());
+    assert!(studio.set_rule_scale(0, 1, -0.01).is_err());
+    assert!(studio.set_rule_scale(0, 1, f64::NAN).is_err());
+    assert!(studio.set_rule_scale(0, 1, f64::INFINITY).is_err());
+    // WDEF-021 forbids scaling the fallback material (soil, id 3).
+    assert!(studio.set_rule_scale(0, table.fallback, 2.0).is_err());
+
+    assert!(studio.clear_rule(SURFACE_TYPES.len()).is_err());
+    assert!(!studio.is_dirty());
+    assert_eq!(studio.table(), &table);
+
+    // Clear snow rule (index 3) and verify removal.
+    studio.clear_rule(3).expect("clear snow rule");
+    assert!(studio.is_dirty());
+    assert!(!studio.table().rules.contains_key(&3));
+
+    // Add a bias and a zero-scale (normalizing -0.0 -> 0.0).
+    studio.set_rule_bias(3, 3, -6.5).expect("set temperature bias");
+    studio.set_rule_scale(3, 4, -0.0).expect("set zero scale normalized from -0.0");
+    let snow_rule = studio.table().rules.get(&3).expect("snow rule exists");
+    assert_eq!(snow_rule.bias.get(&3), Some(&-6.5));
+    let zero_scale = *snow_rule.scale.get(&4).expect("scale entry present");
+    assert_eq!(zero_scale, 0.0);
+    assert!(!zero_scale.is_sign_negative(), "-0.0 normalized to +0.0");
+
+    // Setting bias to -0.0 removes only that channel; scale keeps rule alive.
+    studio.set_rule_bias(3, 3, -0.0).expect("remove bias via -0.0");
+    let snow_rule = studio.table().rules.get(&3).expect("rule kept while scale non-empty");
+    assert!(snow_rule.bias.is_empty());
+    assert_eq!(snow_rule.scale.get(&4), Some(&0.0));
+
+    // Setting scale to exact 1.0 removes the scale and prunes the now-empty rule completely.
+    studio.set_rule_scale(3, 4, 1.0).expect("remove scale via 1.0");
+    assert!(!studio.table().rules.contains_key(&3), "empty rule pruned from map");
+
+    // Explicit remove_rule_bias / remove_rule_scale also prune empty rules.
+    studio.set_rule_bias(3, 6, 0.25).expect("add moisture bias");
+    studio.set_rule_scale(3, 9, 1.75).expect("add snow scale");
+    studio.remove_rule_bias(3, 6).expect("remove moisture bias");
+    assert!(studio.table().rules.contains_key(&3));
+    studio.remove_rule_scale(3, 9).expect("remove snow scale");
+    assert!(!studio.table().rules.contains_key(&3), "rule pruned after removing last scale");
+
+    // Reset restores baseline and clears dirty.
+    studio.reset();
+    assert!(!studio.is_dirty());
+    assert_eq!(studio.table(), &table);
+}
+
+// spec: WDEF-021, GEN-221
+#[test]
+fn region_rule_probe_delta_matches_before_after_and_sorts_by_abs_delta() {
+    let table = SurfaceMaterialTable::earth();
+    let studio = MaterialCurveStudio::new(table.clone());
+
+    // Cool temperate meadow: without rule grass dominates; with snow rule (-8 °C bias), snow takes over.
+    let mut drivers = default_material_drivers();
+    drivers[0] = 0.95; // slope_cos (flat)
+    drivers[3] = 1.0; // temperature_c: +1 °C before -> -7 °C after snow rule
+    drivers[4] = 800.0; // precipitation_mm
+
+    let delta = studio.probe_rule_delta(3, &drivers).expect("valid snow delta");
+    assert_eq!(delta.surface_type, 3);
+    assert_eq!(delta.surface_type_name, "snow");
+    assert_eq!(delta.before_dominant_name, "grass");
+    assert_eq!(delta.after_dominant_name, "snow");
+    assert_ne!(delta.before_dominant_id, delta.after_dominant_id);
+    assert_eq!(delta.rows.len(), table.materials.len());
+
+    let before_probe = MaterialProbe::from_drivers(&table, drivers, None);
+    let after_probe = MaterialProbe::from_drivers(&table, drivers, Some(3));
+    assert_eq!(delta.before_dominant_id, before_probe.dominant_id);
+    assert_eq!(delta.after_dominant_id, after_probe.dominant_id);
+
+    let mut sum_before = 0.0;
+    let mut sum_after = 0.0;
+    let mut sum_delta = 0.0;
+    for row in &delta.rows {
+        let exp_b = before_probe.weights.iter().find(|r| r.id == row.id).map_or(0.0, |r| r.weight);
+        let exp_a = after_probe.weights.iter().find(|r| r.id == row.id).map_or(0.0, |r| r.weight);
+        assert!((row.before - exp_b).abs() < 1e-12);
+        assert!((row.after - exp_a).abs() < 1e-12);
+        assert!((row.delta - (exp_a - exp_b)).abs() < 1e-12);
+        sum_before += row.before;
+        sum_after += row.after;
+        sum_delta += row.delta;
+    }
+    assert!((sum_before - 1.0).abs() < 1e-12);
+    assert!((sum_after - 1.0).abs() < 1e-12);
+    assert!(sum_delta.abs() < 1e-12);
+
+    // Verify descending |delta|, then descending after, then ascending id ordering.
+    for pair in delta.rows.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        let ord = b.delta.abs().total_cmp(&a.delta.abs()).then_with(|| b.after.total_cmp(&a.after)).then_with(|| a.id.cmp(&b.id));
+        assert!(ord != std::cmp::Ordering::Greater, "rows out of order: {a:?} before {b:?}");
+    }
+    // Snow and grass should be the top two shifted rows.
+    assert!(delta.rows[0].delta.abs() > 0.5);
+
+    // Invalid surface_type or non-finite driver returns error.
+    assert!(studio.probe_rule_delta(SURFACE_TYPES.len(), &drivers).is_err());
+    let mut bad_drivers = drivers;
+    bad_drivers[3] = f64::NAN;
+    assert!(studio.probe_rule_delta(3, &bad_drivers).is_err());
+}
+
+// spec: WDEF-021
+#[test]
+fn region_rule_to_toml_matches_surface_material_table_to_text_verbatim() {
+    let mut studio = MaterialCurveStudio::new(SurfaceMaterialTable::earth());
+    let full = studio.to_toml_section(BodyId::PLANET);
+
+    for (idx, st) in SURFACE_TYPES.iter().enumerate() {
+        let snippet = studio.rule_to_toml(BodyId::PLANET, idx).expect("valid surface type");
+        assert!(
+            snippet.starts_with(&format!("[surface_material.0.surface_type.{}]\n", st.name)),
+            "unexpected header for {}: {snippet}",
+            st.name
+        );
+        assert!(
+            full.contains(&snippet),
+            "rule_to_toml for {} must match SurfaceMaterialTable::to_text verbatim:\n--- snippet ---\n{snippet}\n--- full ---\n{full}",
+            st.name
+        );
+        let parsed: toml::Table = snippet.parse().expect("snippet parses as valid TOML");
+        assert!(parsed["surface_material"]["0"]["surface_type"][st.name].is_table());
+    }
+
+    // Multiple biases and scales added in reverse alphabetical order still emit sorted canonical keys.
+    studio.set_rule_bias(0, 3, -5.0).expect("add temperature_c bias");
+    studio.set_rule_bias(0, 1, 250.0).expect("add height_m bias");
+    studio.set_rule_scale(0, 9, 1.5).expect("add snow scale");
+    let edited_snippet = studio.rule_to_toml(BodyId::PLANET, 0).expect("edited rock snippet");
+    let edited_full = studio.to_toml_section(BodyId::PLANET);
+    assert!(edited_full.contains(&edited_snippet), "edited snippet matches to_text verbatim");
+    assert!(edited_snippet.contains("bias = { height_m = 250.0, temperature_c = -5.0 }\n"));
+    assert!(edited_snippet.contains("scale = { rock = 3.0, scree = 2.0, snow = 1.5 }\n"));
+
+    // Cleared rule emits empty bias/scale maps and still parses cleanly.
+    studio.clear_rule(0).expect("clear rock");
+    let cleared_snippet = studio.rule_to_toml(BodyId::PLANET, 0).expect("cleared snippet");
+    assert_eq!(cleared_snippet, "[surface_material.0.surface_type.rock]\nbias = {  }\nscale = {  }\n");
+    let parsed: toml::Table = cleared_snippet.parse().expect("empty rule snippet parses");
+    assert!(parsed["surface_material"]["0"]["surface_type"]["rock"]["bias"].as_table().unwrap().is_empty());
+    assert!(parsed["surface_material"]["0"]["surface_type"]["rock"]["scale"].as_table().unwrap().is_empty());
+
+    assert!(studio.rule_to_toml(BodyId::PLANET, SURFACE_TYPES.len()).is_err());
 }
