@@ -17,6 +17,8 @@ pub enum Tab {
     Problems,
     /// Saved camera bookmarks, coordinate jump, and the F9 repro shelf (VIEW-073..VIEW-075).
     Sites,
+    /// Live cursor surface-material probe and `.look.toml` appearance editor (GEN-221, LOOK-015, LOOK-016).
+    Materials,
     /// The keys the window accepts, by group, with their state (VIEW-055, VIEW-057).
     Keys,
 }
@@ -29,6 +31,7 @@ impl Tab {
             Tab::Graph => "graph",
             Tab::Problems => "problems",
             Tab::Sites => "sites",
+            Tab::Materials => "materials",
             Tab::Keys => "keys",
         }
     }
@@ -40,12 +43,13 @@ impl Tab {
             Tab::Graph => "Graph",
             Tab::Problems => "Problems",
             Tab::Sites => "Sites",
+            Tab::Materials => "Materials",
             Tab::Keys => "Keys",
         }
     }
 
     fn of_key(s: &str) -> Option<Tab> {
-        [Tab::Near, Tab::Layers, Tab::Graph, Tab::Problems, Tab::Sites, Tab::Keys].into_iter().find(|t| t.key() == s)
+        [Tab::Near, Tab::Layers, Tab::Graph, Tab::Problems, Tab::Sites, Tab::Materials, Tab::Keys].into_iter().find(|t| t.key() == s)
     }
 }
 
@@ -80,7 +84,7 @@ impl Default for Layout {
             left_width: 300.0,
             inspector_width: 320.0,
             inspector_side: Side::Right,
-            tabs: vec![Tab::Near, Tab::Layers, Tab::Graph, Tab::Problems, Tab::Sites, Tab::Keys],
+            tabs: vec![Tab::Near, Tab::Layers, Tab::Graph, Tab::Problems, Tab::Sites, Tab::Materials, Tab::Keys],
             status_bar: true,
             handle_hit_px: 10.0,
         }
@@ -157,7 +161,7 @@ impl Layout {
             for t in a {
                 let s = t.as_str().ok_or_else(|| bad("tabs", "a list of tab names"))?;
                 let tab = Tab::of_key(s)
-                    .ok_or_else(|| bad("tabs", format!("'{s}' is not a tab (near, layers, graph, problems, sites, keys)")))?;
+                    .ok_or_else(|| bad("tabs", format!("'{s}' is not a tab (near, layers, graph, problems, sites, materials, keys)")))?;
                 if tabs.contains(&tab) {
                     return Err(bad("tabs", format!("'{s}' is listed twice")));
                 }

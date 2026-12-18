@@ -1373,6 +1373,60 @@ impl WorldTerrain {
         self.ocean.is_some()
     }
 
+    /// Live cursor surface-material and driver probe at `d` (`GEN-221`, `WDEF-021`), reusing an already-built `field`.
+    /// Returns `None` on invalid directions or any underlying read error without panicking.
+    pub fn surface_material_probe_with(
+        &self,
+        field: &dyn HeightField,
+        d: planet_core::Vec3,
+    ) -> Option<planet_editor::material_probe::MaterialProbe> {
+        use planet_generators::lake_water::LakeMaskSource;
+        use planet_generators::surface_material::{surface_material_at, LiquidSource, MaterialSources, SeaLiquid};
+
+        struct WorldLiquid<'a> {
+            sea: Option<SeaLiquid<'a>>,
+            lakes: Option<&'a planet_generators::lake_flood::LiveLakes>,
+        }
+
+        impl LiquidSource for WorldLiquid<'_> {
+            fn identity(&self) -> u64 {
+                let sea_id = self.sea.as_ref().map_or(0, LiquidSource::identity);
+                let (lake_id, lake_rev) = self.lakes.map_or((0, 0), |l| (l.identity(), l.revision()));
+                planet_core::hash::hash_u64s(0x776c_6971, &[sea_id, lake_id, lake_rev])
+            }
+
+            fn depth_m(&self, d: planet_core::Vec3, h_m: f64) -> Result<f64, String> {
+                let mut depth = match &self.sea {
+                    Some(sea) => sea.depth_m(d, h_m)?,
+                    None => 0.0,
+                };
+                if let Some(lakes) = self.lakes {
+                    let (face, i, j) = planet_generators::lake_flood::direction_cell(&TangentWarp, lakes.cells() as i64, d);
+                    if let Some(cell) = lakes.lake_at(face, i, j).map_err(|e| format!("the lake mask at {d:?}: {e:?}"))? {
+                        depth = depth.max((cell.level_m - h_m).max(0.0));
+                    }
+                }
+                Ok(depth)
+            }
+        }
+
+        let def = self.definition();
+        let sea_level_m = def.sea(BodyId::PLANET).ok()?.level_m;
+        let ocean_identity = u64::from_le_bytes(self.bake_key[..8].try_into().ok()?);
+        let sea = self.ocean.as_deref().map(|ocean| SeaLiquid { ocean, ocean_identity, level_m: sea_level_m });
+        let liquid = WorldLiquid { sea, lakes: self.lakes.as_deref() };
+        let sources = MaterialSources { field, channels: self.erosion.as_ref().and_then(|e| e.channels.as_deref()), liquid: &liquid };
+        let answer = surface_material_at(&def, BodyId::PLANET, &sources, d).ok()?;
+        let table = def.surface_material(BodyId::PLANET);
+        Some(planet_editor::material_probe::MaterialProbe::from_drivers(&table, answer.drivers, answer.surface_type))
+    }
+
+    /// Live cursor surface-material and driver probe at `d` (`GEN-221`, `WDEF-021`).
+    pub fn surface_material_probe(&self, d: planet_core::Vec3) -> Option<planet_editor::material_probe::MaterialProbe> {
+        let field = self.field().ok()?;
+        self.surface_material_probe_with(field.as_ref(), d)
+    }
+
     /// Run `f` with the water field W of this world (the sea of the definition over the bake's ocean channel), `None` when the world
     /// has no water. The field is cheap to assemble, so it is built per call and borrows the bake.
     pub fn with_water<R>(&self, f: impl FnOnce(&WaterField<'_>) -> R) -> Result<Option<R>, String> {
@@ -1779,5 +1833,20 @@ mod default_store_tests {
             "a variable that names no folder falls through"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // spec: GEN-221
+    #[test]
+    fn surface_material_probe_evaluates_live_drivers_and_handles_bad_directions() {
+        let def = WorldDefinition::single_planet(crate::skeleton::RADIUS_M, 7);
+        let world = WorldTerrain::open(def, 16).unwrap();
+        let d = planet_core::Vec3::from_lat_lon(35.0_f64.to_radians(), 12.0_f64.to_radians());
+        let probe = world.surface_material_probe(d).expect("valid direction produces a material probe");
+        assert_eq!(probe.drivers.len(), 11);
+        assert!(!probe.weights.is_empty());
+        let sum: f64 = probe.weights.iter().map(|w| w.weight).sum();
+        assert!((sum - 1.0).abs() < 1e-6, "weights sum to 1: {sum}");
+        assert!(world.surface_material_probe(planet_core::Vec3::new(0.0, 0.0, 0.0)).is_none());
+        assert!(world.surface_material_probe(planet_core::Vec3::new(f64::NAN, 0.0, 1.0)).is_none());
     }
 }

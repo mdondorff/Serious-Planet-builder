@@ -2,7 +2,7 @@
 //! panels' data each frame, and the camera flight to an edit. The window (`window.rs`) is glue around this: it hands over the camera, the
 //! cursor and the events, and draws what comes back. Nothing here names a window or a GPU type, so the flows are tested without either.
 
-use crate::panels::{BookmarkRow, Event, PanelData, PanelState, ReproRow, SitesView};
+use crate::panels::{BookmarkRow, Event, MaterialsView, PanelData, PanelState, ReproRow, SitesView};
 use crate::regionedit::{Placing, RegionEditor, RegionLine, RegionsView, WorldArgs};
 use planet_core::{PlanetFixed, TileId, Vec3};
 use planet_editor::bookmarks::{parse_jump_target, Bookmark, BookmarkShelf, CameraReadout, MIN_ALTITUDE_M};
@@ -11,6 +11,8 @@ use planet_editor::ids::IdMaker;
 use planet_editor::interaction::{Interaction, PointerView, Pressed};
 use planet_editor::layout::Layout;
 use planet_editor::lists::{LayerGroup, Row};
+use planet_editor::material_look::MaterialLookEditor;
+use planet_editor::material_probe::MaterialProbe;
 use planet_editor::overlay::{self, BrushOverlay, DraftOverlay, OverlayItem};
 use planet_editor::params::{kind_title, Inspector, STAMP_KINDS};
 use planet_editor::polyline::GeoPoint;
@@ -230,6 +232,20 @@ pub struct EditRuntime {
     ruler_rubber_profile: Option<TransectProfile>,
     /// Projected 3D ruler overlay drawn over the viewport.
     ruler_overlay: RulerOverlay,
+    /// Latest off-thread live cursor surface-material probe (GEN-221).
+    cursor_material: Option<MaterialProbe>,
+    /// Interactive `.look.toml` surface-material look editor (LOOK-015, LOOK-016).
+    material_look: MaterialLookEditor,
+    /// Texture set names available from the bound ground pack.
+    material_sets: Vec<String>,
+    /// Last save or validation notice shown in the Materials tab.
+    material_status: String,
+    /// Cached Materials tab view data.
+    materials_view: MaterialsView,
+    /// Pending live `SurfaceMaterialLook` update for the viewer's next lit frame (zero terrain re-bake).
+    look_changed: bool,
+    /// Pending self-save signal so `LookWatcher::note_saved()` suppresses a redundant self-reload.
+    look_saved: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -318,6 +334,9 @@ impl EditRuntime {
             (n, 0) => format!("{n} edits loaded"),
             (n, k) => format!("{n} edits loaded, {k} re-keyed under the current stage version"),
         });
+        let material_table = session.editor().definition().surface_material(BodyId::PLANET).into_owned();
+        let material_look =
+            MaterialLookEditor::new(BodyId::PLANET, material_table, planet_frame::look::file::LookFile::empty(), Vec::new(), None);
         let mut rt = EditRuntime {
             interaction: Interaction::new(layout.handle_hit_px),
             panels: PanelState::new(&layout),
@@ -374,8 +393,16 @@ impl EditRuntime {
             ruler_profile: None,
             ruler_rubber_profile: None,
             ruler_overlay: RulerOverlay::default(),
+            cursor_material: None,
+            material_look,
+            material_sets: Vec::new(),
+            material_status: String::new(),
+            materials_view: MaterialsView::default(),
+            look_changed: false,
+            look_saved: false,
         };
         rt.rebuild_sites_view();
+        rt.rebuild_materials_view();
         Ok(rt)
     }
 
@@ -530,6 +557,60 @@ impl EditRuntime {
         &self.repros
     }
 
+    fn rebuild_materials_view(&mut self) {
+        let (fb_albedo, fb_roughness, _) = self.material_look.fallback();
+        self.materials_view = MaterialsView {
+            probe: self.cursor_material.clone(),
+            look_on: self.material_look.on(),
+            fallback_albedo: [fb_albedo[0] as f32, fb_albedo[1] as f32, fb_albedo[2] as f32],
+            fallback_roughness: fb_roughness as f32,
+            rows: self.material_look.rows(),
+            available_sets: self.material_sets.clone(),
+            dirty: self.material_look.is_dirty(),
+            save_path: self.material_look.save_path().map(|p| p.display().to_string()),
+            status: self.material_status.clone(),
+        };
+    }
+
+    /// Binds the full `.look.toml` file and optional save path for the Materials tab (LOOK-015, LOOK-016).
+    pub fn set_look_file(&mut self, file: planet_frame::look::file::LookFile, save_path: Option<PathBuf>) {
+        let table = self.session.editor().definition().surface_material(BodyId::PLANET).into_owned();
+        self.material_look = MaterialLookEditor::new(BodyId::PLANET, table, file, self.material_sets.clone(), save_path);
+        self.look_changed = false;
+        self.look_saved = false;
+        self.material_status.clear();
+        self.rebuild_materials_view();
+    }
+
+    /// Syncs the Materials tab baseline and current look state after an external `.look.toml` reload (LOOK-014).
+    pub fn sync_external_look(&mut self, file: &planet_frame::look::file::LookFile) {
+        self.material_look.sync_external(file.clone());
+        self.look_changed = false;
+        self.material_status.clear();
+        self.rebuild_materials_view();
+    }
+
+    /// Sets the texture pack set names offered by the Materials tab (`GroundPack::sets()`).
+    pub fn set_available_material_sets(&mut self, sets: Vec<String>) {
+        self.material_sets = sets;
+        self.rebuild_materials_view();
+    }
+
+    /// Consumes a pending live `SurfaceMaterialLook` edit once for the viewer's next lit frame (zero re-bake).
+    pub fn take_live_surface_material_look(&mut self) -> Option<planet_frame::look::file::SurfaceMaterialLook> {
+        std::mem::take(&mut self.look_changed).then(|| self.material_look.surface_look())
+    }
+
+    /// Consumes a pending self-save notification so `LookWatcher::note_saved()` suppresses a redundant reload.
+    pub fn take_look_saved(&mut self) -> bool {
+        std::mem::take(&mut self.look_saved)
+    }
+
+    /// Latest off-thread live cursor surface-material probe.
+    pub fn cursor_material(&self) -> Option<&MaterialProbe> {
+        self.cursor_material.as_ref()
+    }
+
     /// The tiles the last plan holds back, for the problems list (VIEW-047); call before [`update`](EditRuntime::update).
     pub fn set_capped_tiles(&mut self, tiles: Vec<TileId>) {
         self.capped_tiles = tiles;
@@ -556,6 +637,8 @@ impl EditRuntime {
             // The edit of an abandoned drag goes back, and its places are still to refresh.
             self.cancel_drag();
             self.session.set_hover(None);
+            self.cursor_material = None;
+            self.rebuild_materials_view();
         }
     }
 
@@ -863,26 +946,27 @@ impl EditRuntime {
         self.draft = overlay::draft(&self.session, &view, &|d| field.height(d), (!over_ui).then_some(cursor));
         // The hover pick finds the ground along the whole ray: its first read of a bake block nobody has touched decodes it, so with a source it runs on its own
         // thread and the frame takes the last pick that finished (VIEW-059, CON-22).
-        let (hit, readout) = match (over_ui, self.hover.as_mut()) {
+        let (hit, readout, material) = match (over_ui, self.hover.as_mut()) {
             (true, Some(h)) => {
                 h.clear();
-                (None, None)
+                (None, None, None)
             }
-            (true, None) => (None, None),
+            (true, None) => (None, None, None),
             (false, Some(h)) => {
                 let ray = cursor_ray(camera, cursor[0], cursor[1], viewport.width_px, viewport.height_px);
                 match h.poll_sample((ray, *limits)) {
-                    Some(sample) => (Some(sample.hit), Some(sample.readout)),
-                    None => (None, None),
+                    Some(sample) => (Some(sample.hit), Some(sample.readout), sample.material),
+                    None => (None, None, None),
                 }
             }
             (false, None) => {
                 let hit = Self::hit_at(camera, viewport, cursor, limits, field);
                 let readout = hit.map(|h| ruler::cursor_readout(h.dir, h.height_m, self.radius_m, &|d| field.height(d)));
-                (hit, readout)
+                (hit, readout, None)
             }
         };
         self.cursor_readout = readout;
+        self.cursor_material = material;
         self.brush = overlay::brush(&self.session, &view, &|d| field.height(d), hit.map(|h| h.dir));
         // The region boxes on the ground, the placement box under the cursor and the margin of its face (VIEW-077).
         let see = |d: Vec3| -> Option<[f64; 2]> {
@@ -933,6 +1017,7 @@ impl EditRuntime {
         self.last_altitude_m = if alt.is_finite() { alt.max(MIN_ALTITUDE_M) } else { MIN_ALTITUDE_M };
         self.update_ruler(&view, hit, field);
         self.rebuild_sites_view();
+        self.rebuild_materials_view();
     }
 
     /// Run the hover pick on a thread of its own: `source` makes the field and picks against it.
@@ -990,6 +1075,7 @@ impl EditRuntime {
             cursor: self.cursor_readout,
             ruler: self.ruler_profile.as_ref().map(|(_, _, _, p)| p).or(self.ruler_rubber_profile.as_ref()),
             ruler_rubber: self.ruler_rubber_profile.is_some(),
+            materials: &self.materials_view,
         }
     }
 
@@ -1496,6 +1582,100 @@ impl EditRuntime {
                 Event::ClearRuler => {
                     self.clear_ruler();
                     self.session.set_status("ruler cleared");
+                }
+                Event::MaterialToggleOn(on) => {
+                    self.material_look.set_on(on);
+                    self.look_changed = true;
+                    self.material_status.clear();
+                    self.rebuild_materials_view();
+                }
+                Event::MaterialSetFallback { albedo, roughness } => {
+                    let (_, _, pbr) = self.material_look.fallback();
+                    match self.material_look.set_fallback(
+                        [f64::from(albedo[0]), f64::from(albedo[1]), f64::from(albedo[2])],
+                        f64::from(roughness),
+                        pbr,
+                    ) {
+                        Ok(()) => {
+                            self.look_changed = true;
+                            self.material_status.clear();
+                        }
+                        Err(msg) => self.material_status = msg,
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::MaterialSetAlbedo { id, albedo } => {
+                    match self.material_look.set_albedo(id, [f64::from(albedo[0]), f64::from(albedo[1]), f64::from(albedo[2])]) {
+                        Ok(()) => {
+                            self.look_changed = true;
+                            self.material_status.clear();
+                        }
+                        Err(msg) => self.material_status = msg,
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::MaterialSetRoughness { id, roughness } => {
+                    match self.material_look.set_roughness(id, f64::from(roughness)) {
+                        Ok(()) => {
+                            self.look_changed = true;
+                            self.material_status.clear();
+                        }
+                        Err(msg) => self.material_status = msg,
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::MaterialSetF0 { id, f0 } => {
+                    match self.material_look.set_f0(id, f64::from(f0)) {
+                        Ok(()) => {
+                            self.look_changed = true;
+                            self.material_status.clear();
+                        }
+                        Err(msg) => self.material_status = msg,
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::MaterialSetMetallic { id, metallic } => {
+                    match self.material_look.set_metallic(id, f64::from(metallic)) {
+                        Ok(()) => {
+                            self.look_changed = true;
+                            self.material_status.clear();
+                        }
+                        Err(msg) => self.material_status = msg,
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::MaterialSetTextureSet { id, set } => {
+                    match self.material_look.set_texture_set(id, set.as_deref()) {
+                        Ok(()) => {
+                            self.look_changed = true;
+                            self.material_status.clear();
+                        }
+                        Err(msg) => self.material_status = msg,
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::MaterialReset(id) => {
+                    self.material_look.reset_material(id);
+                    self.look_changed = true;
+                    self.material_status.clear();
+                    self.rebuild_materials_view();
+                }
+                Event::MaterialResetAll => {
+                    self.material_look.reset_all();
+                    self.look_changed = true;
+                    self.material_status.clear();
+                    self.rebuild_materials_view();
+                }
+                Event::MaterialSaveLook => {
+                    match self.material_look.save() {
+                        Ok(path) => {
+                            self.look_saved = true;
+                            self.material_status = format!("saved {}", path.display());
+                            self.session.set_status(self.material_status.clone());
+                        }
+                        Err(msg) => self.material_status = msg,
+                    }
+                    self.rebuild_materials_view();
                 }
             }
         }
@@ -3027,5 +3207,90 @@ mod tests {
         e.key(EditKey::Escape);
         assert_eq!(e.session.tool(), &Tool::Select);
         assert_eq!(e.session.editor().definition().hash(), hash_before);
+    }
+
+    // spec: LOOK-015, LOOK-016, CON-19
+    #[test]
+    fn material_look_events_update_live_look_preserve_other_sections_save_atomically_and_never_mutate_world_hash() {
+        use planet_frame::look::file::{parse_look, LookFile, LookParams};
+
+        let dir = temp_dir("materials-look");
+        std::fs::create_dir_all(&dir).unwrap();
+        let save_path = dir.join("world.look.toml");
+
+        let mut file = LookFile::empty();
+        let mut p0 = LookParams::default();
+        p0.units.solar_illuminance_lux = 88_000.0;
+        p0.atmosphere.mie_g = 0.72;
+        file.set_body(BodyId::PLANET, p0).unwrap();
+        let mut p1 = LookParams::default();
+        p1.water.fresnel_f0 = 0.035;
+        file.set_body(BodyId(1), p1).unwrap();
+
+        let mut e = runtime(None);
+        let hash_before = e.session.editor().definition().hash();
+        let refused_before = e.stats.refused;
+        e.set_available_material_sets(vec!["grass_pack".into(), "rock_pack".into()]);
+        e.set_look_file(file, Some(save_path.clone()));
+        assert!(e.take_live_surface_material_look().is_none());
+        assert!(!e.take_look_saved());
+
+        let first_id = e.panel_data("").materials.rows[0].id;
+        e.apply(vec![
+            Event::MaterialToggleOn(true),
+            Event::MaterialSetFallback { albedo: [0.3, 0.35, 0.4], roughness: 0.75 },
+            Event::MaterialSetAlbedo { id: first_id, albedo: [0.2, 0.5, 0.25] },
+            Event::MaterialSetRoughness { id: first_id, roughness: 0.62 },
+            Event::MaterialSetF0 { id: first_id, f0: 0.06 },
+            Event::MaterialSetMetallic { id: first_id, metallic: 0.15 },
+            Event::MaterialSetTextureSet { id: first_id, set: Some("grass_pack".into()) },
+        ]);
+
+        let live = e.take_live_surface_material_look().expect("live SurfaceMaterialLook updated");
+        assert!(e.take_live_surface_material_look().is_none(), "consumed once");
+        assert!(live.on);
+        assert!((live.fallback[3] - 0.75).abs() < 1e-6);
+        let idx = live.listed().iter().position(|(id, _)| *id == first_id).expect("edited material present");
+        assert!((live.entries[idx].1[1] - 0.5).abs() < 1e-6);
+        assert!((live.entries[idx].1[3] - 0.62).abs() < 1e-6);
+        assert!((live.pbr[idx].f0 - 0.06).abs() < 1e-6);
+        assert!((live.pbr[idx].metallic - 0.15).abs() < 1e-6);
+        assert_eq!(live.pbr[idx].set.map(|s| s.as_str().to_string()), Some("grass_pack".into()));
+
+        // Validation error surfaces in status without corrupting state or bumping stats.refused.
+        e.apply(vec![Event::MaterialSetRoughness { id: first_id, roughness: 0.001 }]);
+        assert!(!e.panel_data("").materials.status.is_empty(), "validation error surfaced");
+        assert!(e.take_live_surface_material_look().is_none(), "invalid edit does not publish");
+        assert_eq!(e.stats.refused, refused_before, "look validation does not mutate edit stats.refused");
+
+        // Save writes valid canonical TOML preserving unrelated sections and other bodies, and sets take_look_saved.
+        e.apply(vec![Event::MaterialSaveLook]);
+        assert!(e.take_look_saved());
+        assert!(!e.take_look_saved());
+        assert!(!e.panel_data("").materials.dirty);
+        let written = std::fs::read_to_string(&save_path).unwrap();
+        let parsed = parse_look(&written).expect("saved look parses cleanly");
+        assert_eq!(parsed.body(BodyId::PLANET).units.solar_illuminance_lux, 88_000.0);
+        assert_eq!(parsed.body(BodyId::PLANET).atmosphere.mie_g, 0.72);
+        assert_eq!(parsed.body(BodyId(1)).water.fresnel_f0, 0.035);
+        assert!(parsed.body(BodyId::PLANET).surface_material.on);
+
+        // Reset material and Reset all emit live updates; external sync replaces baseline and clears dirty.
+        e.apply(vec![Event::MaterialSetRoughness { id: first_id, roughness: 0.9 }]);
+        assert!(e.panel_data("").materials.dirty);
+        e.apply(vec![Event::MaterialReset(first_id)]);
+        assert!(e.take_live_surface_material_look().is_some());
+        assert!(!e.panel_data("").materials.dirty);
+
+        e.apply(vec![Event::MaterialToggleOn(false)]);
+        assert!(e.panel_data("").materials.dirty);
+        e.sync_external_look(&parsed);
+        assert!(!e.panel_data("").materials.dirty);
+        assert!(e.panel_data("").materials.look_on);
+        assert!(e.take_live_surface_material_look().is_none(), "external sync does not echo back");
+
+        assert_eq!(e.session.editor().definition().hash(), hash_before, "WorldDefinition::hash() is untouched (CON-19)");
+        assert!(e.take_changed_definition().is_none(), "no terrain definition change published");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

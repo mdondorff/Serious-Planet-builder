@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 
-/// Surface pick result plus off-thread local slope and coordinate readout (VIEW-059, VIEW-076).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Surface pick result plus off-thread local slope, coordinate, and surface-material readout (VIEW-059, VIEW-076, GEN-221).
+#[derive(Clone, Debug, PartialEq)]
 pub struct HoverSample {
     pub hit: SurfaceHit,
     pub readout: CursorReadout,
+    pub material: Option<planet_editor::material_probe::MaterialProbe>,
 }
 
 /// Legacy hit-only pick callback.
@@ -42,7 +43,7 @@ impl HoverPicker {
             let hit = source(ray, limits)?;
             let point = planet_editor::polyline::GeoPoint::of_dir(hit.dir).canonical();
             let readout = CursorReadout { point, height_m: hit.height_m, gradient: 0.0, slope_deg: 0.0, over_limit: false };
-            Some(HoverSample { hit, readout })
+            Some(HoverSample { hit, readout, material: None })
         }))
     }
 
@@ -76,7 +77,7 @@ impl HoverPicker {
         if !self.busy.swap(true, Ordering::AcqRel) && self.tx.send((self.epoch.load(Ordering::Acquire), request)).is_err() {
             self.busy.store(false, Ordering::Release);
         }
-        self.last
+        self.last.clone()
     }
 
     /// One frame: the last hit that finished (backwards-compatible wrapper around [`HoverPicker::poll_sample`]).
@@ -170,7 +171,7 @@ mod tests {
                 slope_deg: 51.3,
                 over_limit: true,
             };
-            Some(HoverSample { hit, readout })
+            Some(HoverSample { hit, readout, material: None })
         });
         let mut picker = HoverPicker::with_samples(source);
         let start = std::time::Instant::now();
@@ -183,5 +184,41 @@ mod tests {
         };
         assert_eq!(got.hit.distance_m, 12.0);
         assert!(got.readout.over_limit && got.readout.slope_deg > 50.0);
+        assert!(got.material.is_none());
+    }
+
+    // spec: GEN-221
+    #[test]
+    fn with_samples_delivers_material_probe_off_thread_and_clears_on_clear() {
+        let table = planet_world_def::surface_material::SurfaceMaterialTable::earth();
+        let expected = planet_editor::material_probe::MaterialProbe::from_drivers(
+            &table,
+            [0.99, 120.0, 0.0, 14.0, 900.0, 0.4, 0.5, 0.6, 0.0, 0.0, 0.5],
+            None,
+        );
+        let expected_clone = expected.clone();
+        let source: SampleSource = Arc::new(move |_, _| {
+            let hit = hit(18.0);
+            let readout = CursorReadout {
+                point: planet_editor::polyline::GeoPoint::new(15.0, 25.0),
+                height_m: 120.0,
+                gradient: 0.1,
+                slope_deg: 5.7,
+                over_limit: false,
+            };
+            Some(HoverSample { hit, readout, material: Some(expected_clone.clone()) })
+        });
+        let mut picker = HoverPicker::with_samples(source);
+        let start = std::time::Instant::now();
+        let got = loop {
+            if let Some(s) = picker.poll_sample(request()) {
+                break s;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(5), "material sample never arrived");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        assert_eq!(got.material, Some(expected));
+        picker.clear();
+        assert_eq!(picker.last, None, "clear drops the cached material probe immediately");
     }
 }
