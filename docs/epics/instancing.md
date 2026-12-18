@@ -1,6 +1,6 @@
 # Epic: Instancing: rocks, ground cover and shrubs
 Created: 2026-12-11
-Status: draft (cartographer, after Fable's and Carbon's reviews; for the owner)
+Status: draft (cartographer, 2026-12-18)
 Vision: rocks, grass and shrubs stand where the world data puts them, from 1.8 m to 2 km without a visible handover, lit and shadowed like the ground, inside triangle, memory and upload budgets.
 Unlocks: dynamic-lighting O3, layer 2 shadows, forests, cliff meshes, rock collision.
 Directions:
@@ -33,5 +33,4 @@ Exit signal: the bench and the 4-region flight from 1.8 m to 2 km, orbit and 300
 
 ## Sprint steering log
 - 2026-12-11 | draft | owner's question on order with dynamic lighting
-- 2026-12-11 | revised | Fable's review; the rocks-and-plants notes merged
-- 2026-12-11 | revised | Carbon's review F1-F10
+- 2026-12-18 | revised | Fable's and Carbon's reviews; the 2026-12-05 rocks-and-plants notes merged
