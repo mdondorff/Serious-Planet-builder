@@ -4,7 +4,7 @@
 Where the erosion layer is read (GEN-112) on a body with a sea level and a relief recipe table (GEN-232), the erosion field SHALL draw `h = h_pre + F f R` and then apply the safety net of GEN-234:
 - `B + L`: the stored surface: the base composed as GEN-099 composes it, without detail, plus the faded plain change (GEN-188, GEN-113); no halo weight, no crease, no relief;
 - `f = smoothstep(sea, sea + 2.5 m, B + L)`: the relief share; `1 - f`: the crease share;
-- `h_pre`: the ground without the relief: `B + L` with the crease detail of GEN-109, pinned as GEN-187 pins it, times `1 - f`, composed as GEN-099 composes the detail;
+- `h_pre`: the ground without the relief: the base plus GEN-205's faded change (the halo-blended read), with the crease detail of GEN-109, pinned as GEN-187 pins it, times `1 - f`, composed as GEN-099 composes the detail; where `h_pre` stands under the sea while `B + L` stands over it (GEN-205's ramp), `s_sea = 0` (GEN-234) and no relief is drawn;
 - `R`: the blended relief of GEN-232, added after the composition (not scaled by the relief factor `k`);
 - `F`: the shore and river fade of GEN-234.
 A world without a recipe table, and a body without a sea level, SHALL draw today's field bit for bit, with today's keys.
@@ -51,7 +51,7 @@ A recipe's weight (GEN-232) SHALL read only the drivers of the Detail's table. P
 
 Verify: A, B
 Status: planned
-Source: ADR 0144 points 2 and 3 (accepted, owner 2026-12-17), owner D4 and D5 (2026-12-17: keep the displaced B-spline read; the driver table with cube-edge cross-fade), SPIKE-166 round 2, `results/e1-step0.md` (b) (the plain read's C0 gradient draws face-axis fins; the smoothed read removes them), challenge review of ADR 0144 F7 (the reach), GEN-119, GEN-205, GEN-220, GEN-221, WDEF-007, STRM-034, CON-29, CON-30
+Source: ADR 0144 points 2 and 3 (accepted, owner 2026-12-17), owner D4 and D5 (2026-12-17: keep the displaced B-spline read; the driver table with cube-edge cross-fade), SPIKE-166 round 2, `results/e1-step0.md` (b) (the plain read's C0 gradient draws face-axis fins; the smoothed read removes them), challenge review of ADR 0144 F7 (the reach), numerics review 2026-12-18 (the C1 base's Laplacian steps at bake lattice lines: drivers read `B_s`, a C2 read, with C2 cube-edge weights; not measured in the spike, which read the C1 base), GEN-119, GEN-205, GEN-220, GEN-221, WDEF-007, STRM-034, CON-29, CON-30
 Detail:
 
 | driver | read at | unit | source | without channels |
@@ -75,7 +75,8 @@ Detail:
 | `NODE_REACH_CELLS` | 7 | the declared reach of the relief's reads, in layer cells |
 
 - the driver names are the relief's own set, distinct from WDEF-021's driver vector (`slope_cos`, `height_m`, GEN-221);
-- the point drivers read `B_s + L_s` whatever GEN-205's halo weight is (also on water and its ring, where the drawn change is the plain read): the drivers have no gradient kink on the layer's or the bake's grid; `B_s` serves the drivers only, the drawn base stays GEN-099's;
+- the point drivers read `B_s + L_s` whatever GEN-205's halo weight is (also on water and its ring, where the drawn change is the plain read): the drivers have no gradient kink on the layer's or the bake's grid; `B_s` serves the drivers only, the drawn base stays GEN-099's, and no height bound (GEN-203) reads it;
+- `B_s` is the cubic B-spline of the bake's samples: positive weights summing to 1 over the 4 x 4 stencil (within its range, reproducing a plane, C2), the bake's own `kernel_read`; across a cube edge `B_s` and `L_s` of the faces are cross-faded by face weights that are C2 (the quintic `t^3 (6 t^2 - 15 t + 10)` of the distance over 2 cells), so the curvature driver has no step at the band's ends;
 - no driver reads GEN-205's halo weight;
 - the lattice read: per recipe the product of its node-driver trapezoids is formed at each node, and those products are read at the point by a quadratic B-spline over 3 x 3 nodes, at the point displaced in face coordinates by a smooth noise of its own lattice (amplitude up to `NODE_JITTER` spacings); the point drivers' trapezoids multiply after the read (GEN-232);
 - across a cube edge the faces' lattice reads, and their displacements, are cross-faded by the convex blend of GEN-230; a node beyond a face's edge is the neighbouring face's node at that direction;
@@ -84,7 +85,7 @@ Detail:
 - the surface material table (WDEF-021) and the point query (GEN-221) are not read: material follows the final slope (ADR 0138), so reading it would close a cycle.
 
 #### Scenario: The point drivers
-- **WHEN** the slope and curvature drivers are read over a non-flat bake base along scans across layer cell lines, cell-centre lines and bake lattice lines, on water, on its ring and away from it, and at pairs 1e-7 cells apart across those lines
+- **WHEN** the slope and curvature drivers are read over a non-flat bake base along scans across layer cell lines, cell-centre lines and bake lattice lines, on water, on its ring and away from it, and at pairs 1e-7 cells apart across those lines and across both ends of a cube edge's cross-fade band
 - **THEN** they equal the slope and Laplacian of `B_s + L_s` from the analytic gradients within 1e-9, and no pair's curvature differs by more than 1e-6 1/m
 
 #### Scenario: Residency
@@ -111,7 +112,7 @@ Detail:
 - the stamp-source seam: a stamp recipe names `stamp = Heightmap(<stamp_id>)`; the plan holds per stamp id a pack slot (the pack's content hash, its family and the manifest's `[min, max]`, GEN-233); a stamp id no pack supplies is refused;
 - the slope limit: each recipe has `slope_max_deg` (default 90, no limit); the compiler refuses a recipe whose proven slope bound `S_i` exceeds `tan(slope_max_deg)`, naming the recipe, `S_i` and the limit; `S_i` bounds the slope of `v_i` at response 1 only, not the drawn slope (the gradients of `s_i`, `r_i`, `f` and `F` times `R` add to it); `S_i` takes the gradient noise's gradient bound `G_N` per lattice unit, the basis' derivative factor (1 perlin, 2 billow and ridged), the warp's Jacobian, the derivative damping and its derivative, the gullies and the stamps' bilinear and hex-weight gradients; the constants and their proofs enter this Detail with the compiler's change (design.md: the numeric maximum `G_N = 3.75 x 1.85 = 6.9375`, not yet proven), and the rule is testable from then;
 - the plan: per recipe its terms (cell in metres, weight, rotation index, salt), trapezoids, method, stamp slot and slope bound; its version and bytes are a pure function of the table and the packs' manifests; the CPU reads its terms from the plan, not from the text;
-- faults loading refuses: a value that is not finite; an unknown section, key, driver, basis or method; more than 8 recipes (the plan's fixed slot count, SPIKE-166's `MAX_RECIPES`); no fallback or more than one; a trapezoid whose corners decrease; an amplitude, a cell or a texel at or under 0; a min wavelength above the wavelength; a gain at or under 0; a lacunarity at or under 1; a derivative damping, a warp or a gully depth under 0; a gully slope ramp whose first corner is at or under 0 degrees (the fall line is undefined on flat ground); a blend power outside the integers 1 to 4; a stamp recipe without a stamp id; a slope limit outside (0, 90];
+- faults loading refuses: a value that is not finite; an unknown section, key, driver, basis or method; more than 8 recipes (the plan's fixed slot count, SPIKE-166's `MAX_RECIPES`); no fallback or more than one; a trapezoid whose corners decrease; an amplitude, a cell or a texel at or under 0; a min wavelength above the wavelength; a gain at or under 0; a lacunarity at or under 1; a derivative damping, a warp or a gully depth under 0; a gully slope ramp whose first corner is at or under 0 degrees (the fall line is undefined on flat ground); a blend power outside the integers 1 to 4 (recipes-r2 uses 3; integer powers keep the CPU and the twin on exact multiplications, numerics review 2026-12-18); a stamp recipe without a stamp id; a slope limit outside (0, 90];
 - the table enters no node hash (as WDEF-021's); it enters the field's inputs hash through GEN-230, so a table edit re-keys every tile of the body over the layer (CON-05, CON-06); its place in the definition file and the schema step are a WDEF delta of the parser's change (a WDEF ID reserved before it).
 
 #### Scenario: The table
@@ -148,7 +149,7 @@ The relief SHALL be scaled by `F = s_sea s_lake s_river`, each in `[0, 1]`, from
 - `band = max(0.5 m, 1.125 A_neg)`, `A_neg` the point's proven negative bound of the blended relief (GEN-203: `sum_i s_i r_i neg_i`, continuous in the point);
 - `level` the baked level of the lake of the nearest bowl cell within 3 layer cells, `w_r` its reach weight (Detail);
 - `s_river` 0 on a river line's trench and 1 a cell outside it.
-After the fade the safety net SHALL raise the height by `w max(0, min(h_pre, level) - h)`, `w = 1` for the sea and `w = w_r` for the lake, continuous in `h_pre` and in the distance. A bind is a point whose `h_pre` stands at or over a level and whose height before the net lies under it. Over the land points of a world, binds SHALL number at most 5 per 10^6 points, none deeper than 0.1 m under its level, and after the net no point whose `h_pre` stands at or over the sea, or over a lake's level where `w_r = 1`, SHALL lie under that level.
+After the fade the safety net SHALL raise the height by `w max(0, min(h_pre, level) - h)`, `w = 1` for the sea and `w = w_r` for the lake, continuous in `h_pre` and in the distance. A bind is a point whose `h_pre` stands at or over a level and whose height before the net lies under it. Over a sample of at least 10^6 random land points of a world (TEST-241: synthetic fixtures; the bench regions as reported evidence), binds SHALL number at most 5 per 10^6 points, none deeper than 0.1 m under its level, and after the net no point whose `h_pre` stands at or over the sea, or over a lake's level where `w_r = 1`, SHALL lie under that level.
 
 Verify: A
 Status: planned

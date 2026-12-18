@@ -20,7 +20,7 @@ PR 1: this change's docs (proposal, design, spec deltas). PR 2: the CPU stage (t
 ## 4. Drivers and weights (GEN-231, GEN-232)
 - [ ] 4.1 Point drivers from `B_s + L_s`: a cubic B-spline read of the bake base (new, drivers only) and `kernel_read`, both with analytic gradient and Laplacian.
 - [ ] 4.2 Node lattice (stride 2), node products, displaced quadratic B-spline read, cube-edge cross-fade.
-- [ ] 4.3 `NODE_REACH_CELLS` 7 in the field's read reach; locate the quantity the commit's invalidation and STRM-034 widen by, and write its streaming-spec delta.
+- [ ] 4.3 `NODE_REACH_CELLS` 7 in the field's read reach; locate the quantity the commit's invalidation and STRM-034 widen by, and write its streaming-spec delta (a prerequisite of PR 2's merge).
 - [ ] 4.4 Slope bound `S_i`: prove `G_N` (numeric maximum 6.9375) and the warp, damping, gully and stamp factors; numerics review; report `S_i` of recipes-r2 to the lead before choosing refuse or per-point cap.
 
 ## 5. Stage, fade, bounds (GEN-230, GEN-234, GEN-203, GEN-205, GEN-187, GEN-109)
