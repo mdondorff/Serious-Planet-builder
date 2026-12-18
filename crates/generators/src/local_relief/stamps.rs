@@ -323,20 +323,18 @@ impl StampPack {
 }
 
 /// The built-in pack: families "rock" (kind 0) and "meadow" (kind 1), `EXEMPLARS_PER_FAMILY` exemplars each, texel 2 m. Made once a process (a pure
-/// cache); the six exemplars are pure functions made on scoped threads and joined in a fixed order, so the bytes do not depend on scheduling.
+/// cache); the six exemplars are pure functions made in a fixed order on the calling thread.
 pub fn builtin() -> Arc<StampPack> {
     static PACK: OnceLock<Arc<StampPack>> = OnceLock::new();
     PACK.get_or_init(|| {
-        let made: Vec<Vec<Exemplar>> = std::thread::scope(|s| {
-            let handles: Vec<Vec<_>> = (0..2u32)
-                .map(|kind| {
-                    (0..EXEMPLARS_PER_FAMILY)
-                        .map(|index| s.spawn(move || make_exemplar_with(BUILTIN_PACK_SEED, kind, index, &ExParams::of(kind), EXEMPLAR_N)))
-                        .collect()
-                })
-                .collect();
-            handles.into_iter().map(|row| row.into_iter().map(|h| h.join().expect("exemplar thread")).collect()).collect()
-        });
+        // made on the calling thread (BUDG-004: no thread outside the job system); once a process
+        let made: Vec<Vec<Exemplar>> = (0..2u32)
+            .map(|kind| {
+                (0..EXEMPLARS_PER_FAMILY)
+                    .map(|index| make_exemplar_with(BUILTIN_PACK_SEED, kind, index, &ExParams::of(kind), EXEMPLAR_N))
+                    .collect()
+            })
+            .collect();
         let mut it = made.into_iter();
         let families = vec![
             ("rock".to_string(), 2.0, it.next().expect("rock exemplars")),

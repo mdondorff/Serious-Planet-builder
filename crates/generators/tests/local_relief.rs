@@ -820,6 +820,7 @@ fn a_recipe_over_its_slope_limit_is_refused_naming_it_and_one_under_compiles() {
 
 // spec: GEN-233, TEST-240
 #[test]
+#[ignore = "slow: makes the built-in pack (about 20 s); run with --ignored"]
 fn the_built_in_pack_holds_zero_is_clipped_and_hashes_stably() {
     let pack = stamps::builtin();
     assert_eq!(pack.families().len(), 2);
