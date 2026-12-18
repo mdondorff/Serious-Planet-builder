@@ -7,6 +7,7 @@ use crate::regionedit::{Placing, RegionEditor, RegionLine, RegionsView, WorldArg
 use planet_core::{PlanetFixed, TileId, Vec3};
 use planet_editor::bookmarks::{parse_jump_target, Bookmark, BookmarkShelf, CameraReadout, MIN_ALTITUDE_M};
 use planet_editor::commands::{Affected, Editor};
+use planet_editor::curve_studio::{material_axis_spec, sample_relief_table, MaterialCurveStudio, ReliefCurveStudio};
 use planet_editor::ids::IdMaker;
 use planet_editor::interaction::{Interaction, PointerView, Pressed};
 use planet_editor::layout::Layout;
@@ -248,6 +249,18 @@ pub struct EditRuntime {
     look_saved: bool,
     /// Optional `--world` file path associated with this session (for live reload and atomic saves).
     world_path: Option<PathBuf>,
+    /// Interactive `WDEF-021` surface-material trapezoid curve studio state.
+    material_curves: MaterialCurveStudio,
+    /// Interactive `WDEF-023` relief recipe trapezoid curve studio state (`None` if world has no `[relief.0]` and sample not loaded).
+    relief_curves: Option<ReliefCurveStudio>,
+    /// True when `relief_curves` currently holds the unloaded sample `[relief.0]` table.
+    relief_is_sample: bool,
+    /// Last Curve Studio validation error, live-apply, or save notice.
+    curve_status: String,
+    /// Pending live `SurfaceMaterialTable` hot-swap for `window.rs` (zero terrain re-bake).
+    live_surface_material_changed: Option<planet_world_def::surface_material::SurfaceMaterialTable>,
+    /// Pending self-save signal so `WorldWatcher::note_saved()` suppresses a redundant self-reload.
+    world_saved: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -337,6 +350,8 @@ impl EditRuntime {
             (n, k) => format!("{n} edits loaded, {k} re-keyed under the current stage version"),
         });
         let material_table = session.editor().definition().surface_material(BodyId::PLANET).into_owned();
+        let material_curves = MaterialCurveStudio::new(material_table.clone());
+        let relief_curves = session.editor().definition().relief(BodyId::PLANET).cloned().map(ReliefCurveStudio::new);
         let material_look =
             MaterialLookEditor::new(BodyId::PLANET, material_table, planet_frame::look::file::LookFile::empty(), Vec::new(), None);
         let mut rt = EditRuntime {
@@ -403,6 +418,12 @@ impl EditRuntime {
             look_changed: false,
             look_saved: false,
             world_path: None,
+            material_curves,
+            relief_curves,
+            relief_is_sample: false,
+            curve_status: String::new(),
+            live_surface_material_changed: None,
+            world_saved: false,
         };
         rt.rebuild_sites_view();
         rt.rebuild_materials_view();
@@ -572,6 +593,13 @@ impl EditRuntime {
             dirty: self.material_look.is_dirty(),
             save_path: self.material_look.save_path().map(|p| p.display().to_string()),
             status: self.material_status.clone(),
+            material_table: Some(self.material_curves.table().clone()),
+            material_curves_dirty: self.material_curves.is_dirty(),
+            relief_table: self.relief_curves.as_ref().map(|r| r.table().clone()),
+            relief_curves_dirty: self.relief_curves.as_ref().is_some_and(ReliefCurveStudio::is_dirty),
+            relief_is_sample: self.relief_is_sample,
+            world_path: self.world_path.as_ref().map(|p| p.display().to_string()),
+            curve_status: self.curve_status.clone(),
         };
     }
 
@@ -596,6 +624,7 @@ impl EditRuntime {
     /// Sets the `--world` TOML path associated with this editor session.
     pub fn set_world_path(&mut self, path: Option<PathBuf>) {
         self.world_path = path;
+        self.rebuild_materials_view();
     }
 
     /// The `--world` TOML path associated with this editor session, if any.
@@ -614,22 +643,63 @@ impl EditRuntime {
         if was_synced {
             self.published = self.session.editor().revision();
         }
-        self.material_look.set_table(table);
+        self.material_look.set_table(table.clone());
+        self.material_curves.sync_external(table);
+        self.live_surface_material_changed = None;
+        self.curve_status.clear();
         self.cursor_material = None;
         self.rebuild_materials_view();
         Ok(())
     }
 
-    /// Syncs an external `world.toml` `[relief.*]` table into the editor's definition metadata without
-    /// triggering a tile refresh (`WDEF-023`).
+    /// Syncs an external `world.toml` `[relief.*]` table into the editor's definition metadata and
+    /// Curve Studio without triggering a tile refresh (`WDEF-023`).
     pub fn sync_external_relief(&mut self, table: Option<planet_world_def::relief::ReliefTable>) {
         if let Some(table) = table {
             let was_synced = self.published == self.session.editor().revision();
-            self.session.editor_mut().set_relief(BodyId::PLANET, table);
+            self.session.editor_mut().set_relief(BodyId::PLANET, table.clone());
             if was_synced {
                 self.published = self.session.editor().revision();
             }
+            match self.relief_curves.as_mut() {
+                Some(studio) => studio.sync_external(table),
+                None => self.relief_curves = Some(ReliefCurveStudio::new(table)),
+            }
+        } else {
+            self.relief_curves = None;
         }
+        self.relief_is_sample = false;
+        self.rebuild_materials_view();
+    }
+
+    /// Applies a validated Curve Studio surface-material edit into the editor definition and live
+    /// viewer hot-swap slot without triggering a terrain tile republish or re-bake (`WDEF-021`, `CON-19`).
+    fn apply_live_material_curve_change(&mut self) {
+        let table = self.material_curves.table().clone();
+        let was_synced = self.published == self.session.editor().revision();
+        if let Err(msg) = self.session.editor_mut().set_surface_material(BodyId::PLANET, table.clone()) {
+            self.curve_status = msg;
+            self.rebuild_materials_view();
+            return;
+        }
+        if was_synced {
+            self.published = self.session.editor().revision();
+        }
+        self.material_look.set_table(table.clone());
+        self.live_surface_material_changed = Some(table);
+        self.cursor_material = None;
+        self.curve_status.clear();
+        self.rebuild_materials_view();
+    }
+
+    /// Consumes a pending live `SurfaceMaterialTable` edit once for instant zero-rebake viewer hot-swap.
+    pub fn take_live_surface_material_table(&mut self) -> Option<planet_world_def::surface_material::SurfaceMaterialTable> {
+        self.live_surface_material_changed.take()
+    }
+
+    /// Consumes a pending self-save notification so `WorldWatcher::note_saved()` suppresses a redundant reload.
+    pub fn take_world_saved(&mut self) -> bool {
+        std::mem::take(&mut self.world_saved)
     }
 
     /// Sets the texture pack set names offered by the Materials tab (`GroundPack::sets()`).
@@ -1716,6 +1786,140 @@ impl EditRuntime {
                             self.session.set_status(self.material_status.clone());
                         }
                         Err(msg) => self.material_status = msg,
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::CurveMaterialSetResponse { kind, entry_idx, response_idx, at, breakup } => {
+                    match self.material_curves.set_response(kind, entry_idx, response_idx, at, breakup) {
+                        Ok(()) => self.apply_live_material_curve_change(),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    }
+                }
+                Event::CurveMaterialAddResponse { kind, entry_idx, channel } => {
+                    let at = material_axis_spec(channel).map_or([0.0, 0.25, 0.75, 1.0], |s| {
+                        let [lo, hi] = s.default_range;
+                        let span = (hi - lo).max(1e-6);
+                        [lo + 0.15 * span, lo + 0.30 * span, lo + 0.70 * span, lo + 0.85 * span]
+                    });
+                    match self.material_curves.add_response(kind, entry_idx, channel, at, 0.0) {
+                        Ok(new_idx) => {
+                            self.panels.curve_mat_response = new_idx;
+                            self.apply_live_material_curve_change();
+                        }
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    }
+                }
+                Event::CurveMaterialRemoveResponse { kind, entry_idx, response_idx } => {
+                    match self.material_curves.remove_response(kind, entry_idx, response_idx) {
+                        Ok(()) => {
+                            self.panels.curve_mat_response = self.panels.curve_mat_response.saturating_sub(1);
+                            self.apply_live_material_curve_change();
+                        }
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    }
+                }
+                Event::CurveMaterialReset => {
+                    self.material_curves.reset();
+                    self.apply_live_material_curve_change();
+                }
+                Event::CurveMaterialSaveWorld => {
+                    if let Some(path) = self.world_path.clone() {
+                        let table = self.material_curves.table().clone();
+                        match crate::worldload::save_world_surface_material(&path, BodyId::PLANET, table.clone()) {
+                            Ok(()) => {
+                                self.material_curves.sync_external(table);
+                                self.world_saved = true;
+                                self.curve_status = format!("saved [surface_material.0] to {}", path.display());
+                                self.session.set_status(self.curve_status.clone());
+                            }
+                            Err(msg) => self.curve_status = msg,
+                        }
+                    } else {
+                        self.curve_status = "no --world file to save to (use Copy TOML)".to_string();
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::CurveReliefLoadSample => {
+                    self.relief_curves = Some(ReliefCurveStudio::new(sample_relief_table()));
+                    self.relief_is_sample = true;
+                    self.panels.curve_relief_recipe = 0;
+                    self.curve_status = "loaded sample [relief.0] table".to_string();
+                    self.rebuild_materials_view();
+                }
+                Event::CurveReliefSetBlendPower(power) => {
+                    match self.relief_curves.as_mut() {
+                        Some(studio) => match studio.set_blend_power(power) {
+                            Ok(()) => self.curve_status.clear(),
+                            Err(msg) => self.curve_status = msg,
+                        },
+                        None => self.curve_status = "no relief table loaded".to_string(),
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::CurveReliefSetWhen { recipe_idx, driver, at } => {
+                    match self.relief_curves.as_mut() {
+                        Some(studio) => match studio.set_when_trapezoid(recipe_idx, driver, at) {
+                            Ok(()) => self.curve_status.clear(),
+                            Err(msg) => self.curve_status = msg,
+                        },
+                        None => self.curve_status = "no relief table loaded".to_string(),
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::CurveReliefRemoveWhen { recipe_idx, driver } => {
+                    match self.relief_curves.as_mut() {
+                        Some(studio) => match studio.remove_when_trapezoid(recipe_idx, &driver) {
+                            Ok(()) => self.curve_status.clear(),
+                            Err(msg) => self.curve_status = msg,
+                        },
+                        None => self.curve_status = "no relief table loaded".to_string(),
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::CurveReliefSetParams { recipe_idx, slope_floor, amplitude_m, slope_max_deg } => {
+                    match self.relief_curves.as_mut() {
+                        Some(studio) => match studio.set_recipe_params(recipe_idx, slope_floor, amplitude_m, slope_max_deg) {
+                            Ok(()) => self.curve_status.clear(),
+                            Err(msg) => self.curve_status = msg,
+                        },
+                        None => self.curve_status = "no relief table loaded".to_string(),
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::CurveReliefReset => {
+                    if let Some(studio) = self.relief_curves.as_mut() {
+                        studio.reset();
+                        self.curve_status.clear();
+                    }
+                    self.rebuild_materials_view();
+                }
+                Event::CurveReliefSaveWorld => {
+                    match (self.world_path.clone(), self.relief_curves.as_mut()) {
+                        (Some(path), Some(studio)) => {
+                            let table = studio.table().clone();
+                            match crate::worldload::save_world_relief(&path, BodyId::PLANET, table.clone()) {
+                                Ok(()) => {
+                                    studio.sync_external(table);
+                                    self.world_saved = true;
+                                    self.relief_is_sample = false;
+                                    self.curve_status =
+                                        format!("saved [relief.0] to {} (reopen to apply relief changes to terrain)", path.display());
+                                    self.session.set_status(self.curve_status.clone());
+                                }
+                                Err(msg) => self.curve_status = msg,
+                            }
+                        }
+                        (None, _) => self.curve_status = "no --world file to save to (use Copy TOML)".to_string(),
+                        (_, None) => self.curve_status = "no relief table loaded".to_string(),
                     }
                     self.rebuild_materials_view();
                 }
@@ -3414,5 +3618,96 @@ mod tests {
         assert!(published_def.has_items());
         assert_eq!(published_def.surface_material(BodyId::PLANET).name(1), Some("basalt"));
         assert!(e.take_changed_definition().is_none());
+    }
+
+    // spec: WDEF-021, WDEF-023, CON-19
+    #[test]
+    fn curve_studio_events_live_apply_materials_save_atomically_and_never_mutate_world_hash() {
+        use planet_editor::curve_studio::MaterialListKind;
+        use planet_world_def::toml_io::{parse_definition, to_toml};
+
+        let dir = temp_dir("curve-studio-runtime");
+        std::fs::create_dir_all(&dir).unwrap();
+        let world_file = dir.join("world.toml");
+        let initial_def = WorldDefinition::single_planet(R, 7);
+        std::fs::write(&world_file, to_toml(&initial_def).unwrap()).unwrap();
+
+        let mut e = runtime(None);
+        e.set_world_path(Some(world_file.clone()));
+        let hash_before = e.session.editor().definition().hash();
+        let base_hash_before = e.session.editor().definition().base_hash();
+        let refused_before = e.stats.refused;
+        assert!(e.take_live_surface_material_table().is_none());
+        assert!(!e.take_world_saved());
+        assert!(e.panel_data("").materials.relief_table.is_none());
+
+        // Valid surface-material curve edit hot-swaps live without triggering tile republish or hash mutation.
+        let edited_at = [f64::NEG_INFINITY, f64::NEG_INFINITY, 0.65, 0.78];
+        e.apply(vec![Event::CurveMaterialSetResponse {
+            kind: MaterialListKind::Substrate,
+            entry_idx: 0,
+            response_idx: 0,
+            at: edited_at,
+            breakup: 0.05,
+        }]);
+        let live = e.take_live_surface_material_table().expect("live surface material table emitted");
+        assert!(e.take_live_surface_material_table().is_none(), "consumed once");
+        assert_eq!(live.substrates[0].responses[0].at, edited_at);
+        assert_eq!(live.substrates[0].responses[0].breakup, 0.05);
+        assert!(e.take_changed_definition().is_none(), "zero tile republish on surface_material curve edit");
+        assert_eq!(e.session.editor().definition().hash(), hash_before);
+        assert_eq!(e.session.editor().definition().base_hash(), base_hash_before);
+        assert!(e.panel_data("").materials.material_curves_dirty);
+
+        // Invalid trapezoid corners roll back cleanly, surface curve_status, and do not bump stats.refused.
+        e.apply(vec![Event::CurveMaterialSetResponse {
+            kind: MaterialListKind::Substrate,
+            entry_idx: 0,
+            response_idx: 0,
+            at: [0.9, 0.5, 0.8, 1.0],
+            breakup: 0.0,
+        }]);
+        assert!(e.take_live_surface_material_table().is_none(), "invalid edit must not emit live swap");
+        assert!(!e.panel_data("").materials.curve_status.is_empty(), "validation refusal surfaced");
+        assert_eq!(e.stats.refused, refused_before, "curve validation does not bump edit stats.refused");
+        assert_eq!(e.panel_data("").materials.material_table.as_ref().unwrap().substrates[0].responses[0].at, edited_at);
+
+        // Save [surface_material.0] atomically to world.toml and verify round-trip + take_world_saved().
+        e.apply(vec![Event::CurveMaterialSaveWorld]);
+        assert!(e.take_world_saved());
+        assert!(!e.take_world_saved());
+        assert!(!e.panel_data("").materials.material_curves_dirty);
+        let parsed_after_sm = parse_definition(&std::fs::read_to_string(&world_file).unwrap()).unwrap();
+        assert_eq!(parsed_after_sm.surface_material(BodyId::PLANET).substrates[0].responses[0].at, edited_at);
+        assert_eq!(parsed_after_sm.base_hash(), base_hash_before);
+
+        // Load sample relief table, edit blend_power + params + when trapezoid, save atomically to world.toml.
+        e.apply(vec![
+            Event::CurveReliefLoadSample,
+            Event::CurveReliefSetBlendPower(3),
+            Event::CurveReliefSetParams { recipe_idx: 0, slope_floor: 0.25, amplitude_m: 52.0, slope_max_deg: 72.0 },
+            Event::CurveReliefSetWhen { recipe_idx: 0, driver: "slope_deg", at: [18.0, 32.0, 90.0, 90.0] },
+        ]);
+        assert!(e.take_changed_definition().is_none(), "relief curve edits must not trigger tile rebuilds");
+        assert!(e.take_live_surface_material_table().is_none());
+        assert!(e.panel_data("").materials.relief_curves_dirty);
+        assert!(e.panel_data("").materials.relief_is_sample);
+
+        e.apply(vec![Event::CurveReliefSaveWorld]);
+        assert!(e.take_world_saved());
+        assert!(!e.panel_data("").materials.relief_curves_dirty);
+        assert!(!e.panel_data("").materials.relief_is_sample);
+        let parsed_after_relief = parse_definition(&std::fs::read_to_string(&world_file).unwrap()).unwrap();
+        let saved_relief = parsed_after_relief.relief(BodyId::PLANET).expect("saved [relief.0] round-trips");
+        assert_eq!(saved_relief.blend_power, 3);
+        assert_eq!(saved_relief.recipes[0].amplitude_m, 52.0);
+        assert_eq!(saved_relief.recipes[0].slope_floor, 0.25);
+        assert_eq!(saved_relief.recipes[0].slope_max_deg, 72.0);
+        assert_eq!(parsed_after_relief.surface_material(BodyId::PLANET).substrates[0].responses[0].at, edited_at);
+        assert_eq!(e.session.editor().definition().hash(), hash_before);
+        assert_eq!(e.session.editor().definition().base_hash(), base_hash_before);
+        assert!(e.take_changed_definition().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

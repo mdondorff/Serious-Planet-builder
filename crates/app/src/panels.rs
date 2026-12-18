@@ -152,6 +152,56 @@ pub enum Event {
     MaterialResetAll,
     /// Atomically save the current `.look.toml` to disk (LOOK-015, CON-05).
     MaterialSaveLook,
+    /// Update one surface-material trapezoid response (`WDEF-021`) with live zero-rebake application.
+    CurveMaterialSetResponse {
+        kind: planet_editor::curve_studio::MaterialListKind,
+        entry_idx: usize,
+        response_idx: usize,
+        at: [f64; 4],
+        breakup: f64,
+    },
+    /// Append a new trapezoid response on `channel` to a surface-material entry (`WDEF-021`).
+    CurveMaterialAddResponse {
+        kind: planet_editor::curve_studio::MaterialListKind,
+        entry_idx: usize,
+        channel: usize,
+    },
+    /// Remove a trapezoid response from a surface-material entry (`WDEF-021`).
+    CurveMaterialRemoveResponse {
+        kind: planet_editor::curve_studio::MaterialListKind,
+        entry_idx: usize,
+        response_idx: usize,
+    },
+    /// Reset surface-material curves back to baseline.
+    CurveMaterialReset,
+    /// Atomically save `[surface_material.0]` to the active `--world` TOML file (`CON-05`).
+    CurveMaterialSaveWorld,
+    /// Load the validated sample `[relief.0]` recipe table into Curve Studio (`WDEF-023`).
+    CurveReliefLoadSample,
+    /// Update `[relief.0]` `blend_power` in `1..=4` (`WDEF-023`).
+    CurveReliefSetBlendPower(u32),
+    /// Insert or update a `when` driver trapezoid on a relief recipe (`WDEF-023`).
+    CurveReliefSetWhen {
+        recipe_idx: usize,
+        driver: &'static str,
+        at: [f64; 4],
+    },
+    /// Remove a `when` driver trapezoid from a relief recipe (`WDEF-023`).
+    CurveReliefRemoveWhen {
+        recipe_idx: usize,
+        driver: String,
+    },
+    /// Update `slope_floor`, `amplitude_m`, and `slope_max_deg` on a relief recipe (`WDEF-023`).
+    CurveReliefSetParams {
+        recipe_idx: usize,
+        slope_floor: f64,
+        amplitude_m: f64,
+        slope_max_deg: f64,
+    },
+    /// Reset relief curves back to baseline.
+    CurveReliefReset,
+    /// Atomically save `[relief.0]` to the active `--world` TOML file (`CON-05`).
+    CurveReliefSaveWorld,
 }
 
 /// The keys of the editor mode as the help window lists them: the key, what it does.
@@ -194,6 +244,22 @@ pub enum RegionStateFilter {
     Ready,
     Stale,
     Unbaked,
+}
+
+/// Sub-view of the Materials tab (`Tab::Materials`): live probe & look editor, or visual trapezoid Curve Studio (`WDEF-021`, `WDEF-023`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MaterialsSection {
+    #[default]
+    ProbeLook,
+    CurveStudio,
+}
+
+/// Active trapezoid domain inside the Curve Studio sub-view of `Tab::Materials`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CurveDomain {
+    #[default]
+    SurfaceMaterial,
+    Relief,
 }
 
 /// What the panels remember between frames.
@@ -240,6 +306,30 @@ pub struct PanelState {
     pub materials_open_probe: bool,
     pub materials_open_drivers: bool,
     pub materials_open_look: bool,
+    /// Active sub-view inside `Tab::Materials` (`Probe & Look` vs `Curve Studio`).
+    pub materials_section: MaterialsSection,
+    /// Active domain inside Curve Studio (`Surface Materials` vs `Relief Recipes`).
+    pub curve_domain: CurveDomain,
+    /// Swept X driver channel index (`0..11`) for surface-material curves (`slope_cos` default).
+    pub curve_mat_axis: usize,
+    /// Secondary Y driver channel index (`0..11`) for the 2D surface-material swatch (`height_m` default).
+    pub curve_mat_y_axis: usize,
+    /// Active surface-material entry list (`Substrate` vs `Overlay`).
+    pub curve_mat_list: planet_editor::curve_studio::MaterialListKind,
+    /// Selected surface-material entry index inside `curve_mat_list`.
+    pub curve_mat_entry: usize,
+    /// Selected trapezoid response index inside the selected surface-material entry.
+    pub curve_mat_response: usize,
+    /// Swept X driver index (`0..11`) for relief curves (`slope_deg` default).
+    pub curve_relief_axis: usize,
+    /// Secondary Y driver index (`0..11`) for the 2D relief swatch (`height_over_sea_m` default).
+    pub curve_relief_y_axis: usize,
+    /// Selected relief recipe index inside `ReliefTable::recipes`.
+    pub curve_relief_recipe: usize,
+    /// When true and a live cursor probe exists, hold non-swept drivers at the probed cursor values.
+    pub curve_use_probe_drivers: bool,
+    /// Disclosure state of the collapsible 2D synthetic blend swatch.
+    pub curve_show_swatch: bool,
 }
 
 impl PanelState {
@@ -270,6 +360,18 @@ impl PanelState {
             materials_open_probe: true,
             materials_open_drivers: false,
             materials_open_look: true,
+            materials_section: MaterialsSection::ProbeLook,
+            curve_domain: CurveDomain::SurfaceMaterial,
+            curve_mat_axis: 0,
+            curve_mat_y_axis: 1,
+            curve_mat_list: planet_editor::curve_studio::MaterialListKind::Substrate,
+            curve_mat_entry: 0,
+            curve_mat_response: 0,
+            curve_relief_axis: 0,
+            curve_relief_y_axis: 2,
+            curve_relief_recipe: 0,
+            curve_use_probe_drivers: true,
+            curve_show_swatch: true,
         }
     }
 
@@ -318,7 +420,7 @@ pub struct SitesView {
     pub broken_repros: usize,
 }
 
-/// Plain data backing the Materials tab (`Tab::Materials`, GEN-221, LOOK-015, LOOK-016).
+/// Plain data backing the Materials tab (`Tab::Materials`, GEN-221, LOOK-015, LOOK-016, WDEF-021, WDEF-023).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MaterialsView {
     pub probe: Option<planet_editor::material_probe::MaterialProbe>,
@@ -330,6 +432,13 @@ pub struct MaterialsView {
     pub dirty: bool,
     pub save_path: Option<String>,
     pub status: String,
+    pub material_table: Option<planet_world_def::surface_material::SurfaceMaterialTable>,
+    pub material_curves_dirty: bool,
+    pub relief_table: Option<planet_world_def::relief::ReliefTable>,
+    pub relief_curves_dirty: bool,
+    pub relief_is_sample: bool,
+    pub world_path: Option<String>,
+    pub curve_status: String,
 }
 
 /// What the panels show.
@@ -967,12 +1076,27 @@ fn materials_section_header(
     *open
 }
 
-/// The Materials tab (GEN-221, LOOK-015, LOOK-016): live off-thread cursor material/driver probe and interactive `.look.toml` look editor.
+/// The Materials tab (GEN-221, LOOK-015, LOOK-016, WDEF-021, WDEF-023): sub-view switcher between live probe + `.look.toml` editor and interactive trapezoid Curve Studio.
 fn materials_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
     use planet_editor::material_probe::{EntryRole, ResponseState};
 
     let m = d.materials;
     ui.spacing_mut().slider_width = 128.0;
+
+    // Compact 2-button sub-view switcher keeping Tab::Materials uncluttered (VIEW-057).
+    ui.horizontal_wrapped(|ui| {
+        let probe_r = ui.selectable_value(&mut st.materials_section, MaterialsSection::ProbeLook, "Probe & Look");
+        st.marks.push(("materials:section:probe".to_string(), probe_r.rect));
+        let curves_label = if m.material_curves_dirty || m.relief_curves_dirty { "Curve Studio *" } else { "Curve Studio" };
+        let curves_r = ui.selectable_value(&mut st.materials_section, MaterialsSection::CurveStudio, curves_label);
+        st.marks.push(("materials:section:curves".to_string(), curves_r.rect));
+    });
+    ui.separator();
+
+    if st.materials_section == MaterialsSection::CurveStudio {
+        curve_studio_tab(ui, st, d, ev);
+        return;
+    }
 
     // 1. Live Cursor Probe
     let mut open_probe = st.materials_open_probe;
@@ -1291,6 +1415,1015 @@ fn materials_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut
             st.marks.push(("materials:status".to_string(), r.rect));
         }
     }
+}
+
+const RELIEF_PALETTE: [[f32; 3]; 8] = [
+    [0.90, 0.45, 0.25],
+    [0.30, 0.72, 0.85],
+    [0.42, 0.78, 0.40],
+    [0.88, 0.74, 0.28],
+    [0.72, 0.48, 0.88],
+    [0.92, 0.48, 0.68],
+    [0.52, 0.64, 0.92],
+    [0.76, 0.72, 0.56],
+];
+
+fn relief_recipe_color(index: usize) -> egui::Color32 {
+    let rgb = RELIEF_PALETTE[index % RELIEF_PALETTE.len()];
+    egui::Color32::from_rgb((rgb[0] * 255.0) as u8, (rgb[1] * 255.0) as u8, (rgb[2] * 255.0) as u8)
+}
+
+fn curve_axis_title(spec: planet_editor::curve_studio::DriverAxisSpec) -> String {
+    if spec.unit.is_empty() {
+        spec.label.to_string()
+    } else {
+        format!("{} ({})", spec.label, spec.unit)
+    }
+}
+
+fn curve_format_num(v: f64) -> String {
+    let abs = v.abs();
+    if abs >= 100.0 {
+        format!("{v:.0}")
+    } else if abs >= 10.0 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.2}")
+    }
+}
+
+fn default_interior_trapezoid(range: [f64; 2]) -> [f64; 4] {
+    let span = (range[1] - range[0]).max(1e-6);
+    [range[0] + 0.15 * span, range[0] + 0.30 * span, range[0] + 0.70 * span, range[0] + 0.85 * span]
+}
+
+fn probe_material_drivers(
+    probe: Option<&planet_editor::material_probe::MaterialProbe>,
+    use_probe: bool,
+) -> ([f64; planet_editor::curve_studio::MATERIAL_AXIS_COUNT], Option<usize>) {
+    let mut drivers = planet_editor::curve_studio::default_material_drivers();
+    let mut surface_type = None;
+    if use_probe {
+        if let Some(p) = probe {
+            for dr in &p.drivers {
+                if dr.index < drivers.len() && dr.value.is_finite() {
+                    drivers[dr.index] = dr.value;
+                }
+            }
+            if let Some(name) = p.surface_type_name.as_deref() {
+                surface_type = planet_world_def::region::SURFACE_TYPES.iter().position(|s| s.name == name);
+            }
+        }
+    }
+    (drivers, surface_type)
+}
+
+/// Maps shared live cursor probe channels into the 11-channel `WDEF-023` relief driver vector.
+fn probe_relief_channel(probe: &planet_editor::material_probe::MaterialProbe, relief_axis: usize) -> Option<f64> {
+    let val = match relief_axis {
+        0 => probe.drivers.first().map(|d| libm::acos(d.value.clamp(-1.0, 1.0)).to_degrees()),
+        2 => probe.drivers.get(1).map(|d| d.value),
+        3 => probe.drivers.get(3).map(|d| d.value),
+        4 => probe.drivers.get(4).map(|d| d.value),
+        6 => probe.drivers.get(5).map(|d| d.value),
+        7 => probe.drivers.get(6).map(|d| d.value),
+        8 => probe.drivers.get(9).map(|d| d.value),
+        9 => probe.drivers.get(8).map(|d| d.value),
+        _ => None,
+    };
+    val.filter(|v| v.is_finite())
+}
+
+fn probe_relief_drivers(
+    probe: Option<&planet_editor::material_probe::MaterialProbe>,
+    use_probe: bool,
+) -> [f64; planet_editor::curve_studio::RELIEF_AXIS_COUNT] {
+    let mut drivers = planet_editor::curve_studio::default_relief_drivers();
+    if use_probe {
+        if let Some(p) = probe {
+            for (idx, dst) in drivers.iter_mut().enumerate() {
+                if let Some(v) = probe_relief_channel(p, idx) {
+                    *dst = v;
+                }
+            }
+        }
+    }
+    drivers
+}
+
+fn draw_curve_plot_frame(
+    ui: &mut egui::Ui,
+    st: &mut PanelState,
+    mark: &str,
+    range: [f64; 2],
+    dead_zones: &[planet_editor::curve_studio::DeadZone],
+) -> (egui::Rect, egui::Rect) {
+    let w = ui.available_width().clamp(160.0, 290.0);
+    let h = 140.0_f32;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    st.marks.push((mark.to_string(), rect));
+
+    let plot =
+        egui::Rect::from_min_max(egui::pos2(rect.left() + 2.0, rect.top() + 10.0), egui::pos2(rect.right() - 2.0, rect.bottom() - 14.0));
+    let painter = ui.painter();
+    painter.rect_filled(rect, 2.0, egui::Color32::from_gray(24));
+    painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0, egui::Color32::from_gray(55)), egui::StrokeKind::Inside);
+
+    let span = (range[1] - range[0]).max(1e-9);
+    let x_of = |x: f64| plot.left() + (((x - range[0]) / span).clamp(0.0, 1.0) as f32) * plot.width();
+
+    // Shade fallback dead-zone spans in translucent amber.
+    let dz_fill = egui::Color32::from_rgba_unmultiplied(240, 169, 59, 45);
+    for dz in dead_zones {
+        let x0 = x_of(dz.start_x);
+        let x1 = x_of(dz.end_x).max(x0 + 2.0).min(plot.right());
+        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x0, plot.top()), egui::pos2(x1, plot.bottom())), 0.0, dz_fill);
+    }
+
+    // Horizontal reference lines at 0.0, 0.5, 1.0.
+    let grid_stroke = egui::Stroke::new(0.8, egui::Color32::from_gray(58));
+    for (lvl, label) in [(1.0_f32, "1.0"), (0.5_f32, "0.5"), (0.0_f32, "0.0")] {
+        let y = plot.bottom() - lvl * plot.height();
+        painter.hline(plot.x_range(), y, grid_stroke);
+        painter.text(
+            egui::pos2(plot.right() - 2.0, y),
+            egui::Align2::RIGHT_CENTER,
+            label,
+            egui::FontId::monospace(8.5),
+            egui::Color32::from_gray(135),
+        );
+    }
+
+    // Bottom axis range labels.
+    painter.text(
+        egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0),
+        egui::Align2::LEFT_BOTTOM,
+        curve_format_num(range[0]),
+        egui::FontId::monospace(9.0),
+        egui::Color32::from_gray(170),
+    );
+    painter.text(
+        egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0),
+        egui::Align2::RIGHT_BOTTOM,
+        curve_format_num(range[1]),
+        egui::FontId::monospace(9.0),
+        egui::Color32::from_gray(170),
+    );
+
+    (rect, plot)
+}
+
+fn draw_curve_polyline(
+    painter: &egui::Painter,
+    plot: egui::Rect,
+    range: [f64; 2],
+    x_values: &[f64],
+    weights: &[f64],
+    stroke: egui::Stroke,
+    dashed: bool,
+) {
+    let span = (range[1] - range[0]).max(1e-9);
+    let pt = |x: f64, w: f64| {
+        let px = plot.left() + (((x - range[0]) / span).clamp(0.0, 1.0) as f32) * plot.width();
+        let py = plot.bottom() - (w.clamp(0.0, 1.0) as f32) * plot.height();
+        egui::pos2(px, py)
+    };
+    for (i, pair) in x_values.windows(2).enumerate() {
+        if dashed && (i % 2 == 1) {
+            continue;
+        }
+        let p0 = pt(pair[0], weights[i]);
+        let p1 = pt(pair[1], weights[i + 1]);
+        painter.line_segment([p0, p1], stroke);
+    }
+}
+
+fn draw_curve_overlays(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    plot: egui::Rect,
+    range: [f64; 2],
+    cursor_x: Option<f64>,
+    corners: Option<[f64; 4]>,
+) {
+    let span = (range[1] - range[0]).max(1e-9);
+    let x_of = |x: f64| plot.left() + (((x - range[0]) / span).clamp(0.0, 1.0) as f32) * plot.width();
+
+    if let Some(cx) = cursor_x {
+        if cx.is_finite() && cx >= range[0] && cx <= range[1] {
+            let px = x_of(cx);
+            painter.vline(px, plot.y_range(), egui::Stroke::new(1.2, TEAL));
+            let align = if px > rect.center().x { egui::Align2::RIGHT_TOP } else { egui::Align2::LEFT_TOP };
+            let tx = if px > rect.center().x { px - 3.0 } else { px + 3.0 };
+            painter.text(
+                egui::pos2(tx, rect.top() + 1.0),
+                align,
+                format!("cursor {}", curve_format_num(cx)),
+                egui::FontId::monospace(9.0),
+                TEAL,
+            );
+        }
+    }
+
+    if let Some(at) = corners {
+        let labels = ["a", "b", "c", "d"];
+        for (idx, &val) in at.iter().enumerate() {
+            if !val.is_finite() || val < range[0] || val > range[1] {
+                continue;
+            }
+            let px = x_of(val);
+            let top_edge = idx == 1 || idx == 2;
+            let py = if top_edge { plot.top() + 2.0 } else { plot.bottom() - 2.0 };
+            painter.circle(egui::pos2(px, py), 3.2, AMBER, egui::Stroke::new(1.0, egui::Color32::BLACK));
+            let label_pos = egui::pos2(px, if top_edge { py + 5.0 } else { py - 5.0 });
+            let align = if top_edge { egui::Align2::CENTER_TOP } else { egui::Align2::CENTER_BOTTOM };
+            painter.text(label_pos, align, labels[idx], egui::FontId::monospace(8.5), AMBER);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_swatch_2d(
+    ui: &mut egui::Ui,
+    st: &mut PanelState,
+    mark: &str,
+    swatch: &planet_editor::curve_studio::Swatch2D,
+    x_spec: planet_editor::curve_studio::DriverAxisSpec,
+    y_spec: planet_editor::curve_studio::DriverAxisSpec,
+    cursor_xy: Option<(f64, f64)>,
+    linear_rgb: bool,
+    name_of_id: impl Fn(u16) -> String,
+) {
+    let w = ui.available_width().clamp(144.0, 240.0);
+    let h = (w * (swatch.height as f32) / (swatch.width.max(1) as f32)).clamp(84.0, 144.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    st.marks.push((mark.to_string(), rect));
+
+    let painter = ui.painter();
+    let cell_w = rect.width() / (swatch.width.max(1) as f32);
+    let cell_h = rect.height() / (swatch.height.max(1) as f32);
+
+    for iy in 0..swatch.height {
+        let y_top = rect.bottom() - ((iy + 1) as f32) * cell_h;
+        let y_bot = rect.bottom() - (iy as f32) * cell_h;
+        for ix in 0..swatch.width {
+            let rgb = swatch.rgb[iy * swatch.width + ix];
+            let col = if linear_rgb {
+                linear_rgb_swatch([f32::from(rgb[0]) / 255.0, f32::from(rgb[1]) / 255.0, f32::from(rgb[2]) / 255.0])
+            } else {
+                egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+            };
+            let x_left = rect.left() + (ix as f32) * cell_w;
+            let x_right = rect.left() + ((ix + 1) as f32) * cell_w;
+            let cell = egui::Rect::from_min_max(egui::pos2(x_left, y_top), egui::pos2(x_right, y_bot));
+            painter.rect_filled(cell, 0.0, col);
+        }
+    }
+    painter.rect_stroke(rect, 1.0, egui::Stroke::new(1.0, egui::Color32::from_gray(75)), egui::StrokeKind::Inside);
+
+    if let Some((cx, cy)) = cursor_xy {
+        let x_span = (swatch.x_range[1] - swatch.x_range[0]).max(1e-9);
+        let y_span = (swatch.y_range[1] - swatch.y_range[0]).max(1e-9);
+        if cx.is_finite()
+            && cy.is_finite()
+            && cx >= swatch.x_range[0]
+            && cx <= swatch.x_range[1]
+            && cy >= swatch.y_range[0]
+            && cy <= swatch.y_range[1]
+        {
+            let px = rect.left() + (((cx - swatch.x_range[0]) / x_span).clamp(0.0, 1.0) as f32) * rect.width();
+            let py = rect.bottom() - (((cy - swatch.y_range[0]) / y_span).clamp(0.0, 1.0) as f32) * rect.height();
+            painter.circle(egui::pos2(px, py), 4.0, LIGHT, egui::Stroke::new(1.5, egui::Color32::BLACK));
+        }
+    }
+
+    if let Some(pos) = resp.hover_pos() {
+        let fx = f64::from((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+        let fy = f64::from((rect.bottom() - pos.y) / rect.height().max(1.0)).clamp(0.0, 1.0);
+        let ix = ((fx * (swatch.width.saturating_sub(1) as f64)).round() as usize).min(swatch.width.saturating_sub(1));
+        let iy = ((fy * (swatch.height.saturating_sub(1) as f64)).round() as usize).min(swatch.height.saturating_sub(1));
+        let dom_id = swatch.dominant_ids[iy * swatch.width + ix];
+        let x_val = swatch.x_range[0] + fx * (swatch.x_range[1] - swatch.x_range[0]);
+        let y_val = swatch.y_range[0] + fy * (swatch.y_range[1] - swatch.y_range[0]);
+        resp.on_hover_text(format!(
+            "{} = {}, {} = {}\nDominant: {}",
+            x_spec.key,
+            curve_format_num(x_val),
+            y_spec.key,
+            curve_format_num(y_val),
+            name_of_id(dom_id)
+        ));
+    }
+}
+
+fn dead_zone_badge(ui: &mut egui::Ui, st: &mut PanelState, mark: &str, zones: &[planet_editor::curve_studio::DeadZone]) {
+    if zones.is_empty() {
+        let r = ui.colored_label(GREEN, egui::RichText::new("No fallback dead zones").small());
+        st.marks.push((mark.to_string(), r.rect));
+    } else {
+        let details: Vec<String> = zones
+            .iter()
+            .map(|z| format!("[{}..{}] (fb {:.0}%)", curve_format_num(z.start_x), curve_format_num(z.end_x), z.max_fallback * 100.0))
+            .collect();
+        let r =
+            ui.colored_label(AMBER, egui::RichText::new(format!("Dead zones: {}", zones.len())).small()).on_hover_text(details.join("\n"));
+        st.marks.push((mark.to_string(), r.rect));
+    }
+}
+
+/// Interactive visual trapezoid Curve Studio inside `Tab::Materials` (`WDEF-021` surface materials & `WDEF-023` relief recipes).
+fn curve_studio_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
+    ui.horizontal_wrapped(|ui| {
+        let mat_r = ui.selectable_value(&mut st.curve_domain, CurveDomain::SurfaceMaterial, "Surface Materials (WDEF-021)");
+        st.marks.push(("curves:domain:material".to_string(), mat_r.rect));
+        let rel_r = ui.selectable_value(&mut st.curve_domain, CurveDomain::Relief, "Relief Recipes (WDEF-023)");
+        st.marks.push(("curves:domain:relief".to_string(), rel_r.rect));
+    });
+    ui.separator();
+
+    match st.curve_domain {
+        CurveDomain::SurfaceMaterial => curve_studio_materials(ui, st, d, ev),
+        CurveDomain::Relief => curve_studio_relief(ui, st, d, ev),
+    }
+
+    if !d.materials.curve_status.is_empty() {
+        ui.add_space(3.0);
+        let r = ui.label(egui::RichText::new(&d.materials.curve_status).small());
+        st.marks.push(("curves:status".to_string(), r.rect));
+    }
+}
+
+fn curve_studio_materials(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
+    use planet_editor::curve_studio::{material_axis_spec, MaterialCurveStudio, MaterialListKind, MATERIAL_AXIS_COUNT};
+
+    let m = d.materials;
+    let Some(table) = &m.material_table else {
+        ui.weak("No surface-material table loaded.");
+        return;
+    };
+
+    st.curve_mat_axis = st.curve_mat_axis.min(MATERIAL_AXIS_COUNT - 1);
+    st.curve_mat_y_axis = st.curve_mat_y_axis.min(MATERIAL_AXIS_COUNT - 1);
+    let axis = st.curve_mat_axis;
+    let spec = material_axis_spec(axis).expect("valid material axis");
+
+    // Sweep axis selector & cursor driver toggle.
+    ui.horizontal_wrapped(|ui| {
+        ui.small("Axis");
+        let combo = egui::ComboBox::from_id_salt("curves-mat-axis").selected_text(curve_axis_title(spec)).show_ui(ui, |ui| {
+            for ch in 0..MATERIAL_AXIS_COUNT {
+                if let Some(s) = material_axis_spec(ch) {
+                    let r = ui.selectable_value(&mut st.curve_mat_axis, ch, curve_axis_title(s));
+                    st.marks.push((format!("curves:mat:axis:{}", s.key), r.rect));
+                }
+            }
+        });
+        st.marks.push(("curves:mat:axis".to_string(), combo.response.rect));
+    });
+    if m.probe.is_some() {
+        let chk = ui.checkbox(&mut st.curve_use_probe_drivers, "Use cursor drivers");
+        st.marks.push(("curves:mat:use_probe".to_string(), chk.rect));
+    }
+
+    let axis = st.curve_mat_axis.min(MATERIAL_AXIS_COUNT - 1);
+    let spec = material_axis_spec(axis).expect("valid material axis");
+    let range = spec.default_range;
+    let (base_drivers, surface_type) = probe_material_drivers(m.probe.as_ref(), st.curve_use_probe_drivers);
+
+    let entries = match st.curve_mat_list {
+        MaterialListKind::Substrate => &table.substrates,
+        MaterialListKind::Overlay => &table.overlays,
+    };
+    if !entries.is_empty() {
+        st.curve_mat_entry = st.curve_mat_entry.min(entries.len() - 1);
+    } else {
+        st.curve_mat_entry = 0;
+    }
+    let selected_entry = entries.get(st.curve_mat_entry);
+    let selected_mat_id = selected_entry.map(|e| e.material);
+    let selected_corners = selected_entry.and_then(|e| {
+        if e.responses.is_empty() {
+            return None;
+        }
+        let r_idx = st.curve_mat_response.min(e.responses.len() - 1);
+        let resp = &e.responses[r_idx];
+        (resp.channel == axis).then_some(resp.at)
+    });
+
+    let studio = MaterialCurveStudio::new(table.clone());
+    match studio.sweep_1d(axis, range, 96, &base_drivers, surface_type, 0.5) {
+        Ok(sweep) => {
+            let (rect, plot) = draw_curve_plot_frame(ui, st, "curves:mat:plot", range, &sweep.dead_zones);
+            let painter = ui.painter();
+            for s in &sweep.series {
+                let is_sel = selected_mat_id == Some(s.id);
+                let active = is_sel || s.is_fallback || s.weights.iter().any(|&w| w > 0.001);
+                if !active {
+                    continue;
+                }
+                let mut col = material_swatch_color(&m.rows, s.id, m.fallback_albedo);
+                let (width, dashed) = if s.is_fallback {
+                    col = col.gamma_multiply(0.85);
+                    (1.2, true)
+                } else if is_sel {
+                    (2.5, false)
+                } else {
+                    (1.5, false)
+                };
+                draw_curve_polyline(painter, plot, range, &sweep.x_values, &s.weights, egui::Stroke::new(width, col), dashed);
+            }
+            let cursor_x = m.probe.as_ref().and_then(|p| p.drivers.get(axis)).map(|dr| dr.value);
+            draw_curve_overlays(painter, rect, plot, range, cursor_x, selected_corners);
+
+            dead_zone_badge(ui, st, "curves:mat:deadzones", &sweep.dead_zones);
+            ui.horizontal_wrapped(|ui| {
+                for s in &sweep.series {
+                    if !s.is_fallback && selected_mat_id != Some(s.id) && !s.weights.iter().any(|&w| w > 0.01) {
+                        continue;
+                    }
+                    let col = material_swatch_color(&m.rows, s.id, m.fallback_albedo);
+                    draw_swatch(ui, col, 8.0);
+                    let suffix = if s.is_fallback { " [fb]" } else { "" };
+                    ui.small(format!("{}{suffix}", s.name));
+                }
+            });
+        }
+        Err(why) => {
+            ui.colored_label(AMBER, why);
+        }
+    }
+
+    ui.separator();
+
+    // Entry list switcher, entry selector, and response controls.
+    ui.horizontal_wrapped(|ui| {
+        let sub_r = ui.selectable_label(st.curve_mat_list == MaterialListKind::Substrate, "Substrates");
+        st.marks.push(("curves:mat:list:substrate".to_string(), sub_r.rect));
+        if sub_r.clicked() && st.curve_mat_list != MaterialListKind::Substrate {
+            st.curve_mat_list = MaterialListKind::Substrate;
+            st.curve_mat_entry = 0;
+            st.curve_mat_response = 0;
+        }
+        let ov_r = ui.selectable_label(st.curve_mat_list == MaterialListKind::Overlay, "Overlays");
+        st.marks.push(("curves:mat:list:overlay".to_string(), ov_r.rect));
+        if ov_r.clicked() && st.curve_mat_list != MaterialListKind::Overlay {
+            st.curve_mat_list = MaterialListKind::Overlay;
+            st.curve_mat_entry = 0;
+            st.curve_mat_response = 0;
+        }
+    });
+
+    let entries = match st.curve_mat_list {
+        MaterialListKind::Substrate => &table.substrates,
+        MaterialListKind::Overlay => &table.overlays,
+    };
+    if entries.is_empty() {
+        ui.weak("No entries in this list.");
+    } else {
+        st.curve_mat_entry = st.curve_mat_entry.min(entries.len() - 1);
+        let entry_idx = st.curve_mat_entry;
+        let entry = &entries[entry_idx];
+        let entry_label = format!("#{} {}", entry.material, table.name(entry.material).unwrap_or("?"));
+        ui.horizontal_wrapped(|ui| {
+            ui.small("Entry");
+            let combo = egui::ComboBox::from_id_salt("curves-mat-entry").selected_text(entry_label).show_ui(ui, |ui| {
+                for (idx, e) in entries.iter().enumerate() {
+                    let lbl = format!("#{} {}", e.material, table.name(e.material).unwrap_or("?"));
+                    let r = ui.selectable_label(idx == st.curve_mat_entry, lbl);
+                    st.marks.push((format!("curves:mat:entry:{idx}"), r.rect));
+                    if r.clicked() {
+                        st.curve_mat_entry = idx;
+                        st.curve_mat_response = 0;
+                    }
+                }
+            });
+            st.marks.push(("curves:mat:entry".to_string(), combo.response.rect));
+        });
+
+        let entry_idx = st.curve_mat_entry.min(entries.len() - 1);
+        let entry = &entries[entry_idx];
+        if !entry.responses.is_empty() {
+            st.curve_mat_response = st.curve_mat_response.min(entry.responses.len() - 1);
+        } else {
+            st.curve_mat_response = 0;
+        }
+
+        ui.horizontal_wrapped(|ui| {
+            for (r_idx, resp) in entry.responses.iter().enumerate() {
+                let ch_name = material_axis_spec(resp.channel).map_or("?", |s| s.key);
+                let r = ui.selectable_label(st.curve_mat_response == r_idx, format!("{r_idx}:{ch_name}"));
+                st.marks.push((format!("curves:mat:resp:{r_idx}"), r.rect));
+                if r.clicked() {
+                    st.curve_mat_response = r_idx;
+                    st.curve_mat_axis = resp.channel;
+                }
+            }
+            let add_r = ui.small_button("+ Add response").on_hover_text(format!("Add response on {}", spec.key));
+            st.marks.push(("curves:mat:add".to_string(), add_r.rect));
+            if add_r.clicked() {
+                ev.push(Event::CurveMaterialAddResponse { kind: st.curve_mat_list, entry_idx, channel: axis });
+            }
+            let rem_r = ui.add_enabled(!entry.responses.is_empty(), egui::Button::new("Remove").small());
+            st.marks.push(("curves:mat:remove".to_string(), rem_r.rect));
+            if rem_r.clicked() && !entry.responses.is_empty() {
+                ev.push(Event::CurveMaterialRemoveResponse { kind: st.curve_mat_list, entry_idx, response_idx: st.curve_mat_response });
+            }
+        });
+
+        if let Some(resp) = entry.responses.get(st.curve_mat_response) {
+            let r_spec = material_axis_spec(resp.channel).unwrap_or(spec);
+            let r_span = (r_spec.default_range[1] - r_spec.default_range[0]).max(1e-3);
+            let drag_speed = (r_span / 200.0).max(0.001);
+
+            let mut at = resp.at;
+            let mut breakup = resp.breakup;
+            let mut open_low = at[0] == f64::NEG_INFINITY && at[1] == f64::NEG_INFINITY;
+            let mut open_high = at[2] == f64::INFINITY && at[3] == f64::INFINITY;
+            let mut changed = false;
+
+            ui.horizontal_wrapped(|ui| {
+                let low_r = ui.checkbox(&mut open_low, "Open low (-∞)");
+                st.marks.push(("curves:mat:open_low".to_string(), low_r.rect));
+                if low_r.changed() {
+                    if open_low {
+                        at[0] = f64::NEG_INFINITY;
+                        at[1] = f64::NEG_INFINITY;
+                    } else {
+                        let [lo, hi] = r_spec.default_range;
+                        let cap = if at[2].is_finite() { at[2] } else { hi };
+                        let b = cap.min(lo + 0.30 * r_span);
+                        let a = (b - 0.15 * r_span).min(b);
+                        at[0] = a;
+                        at[1] = b;
+                    }
+                    changed = true;
+                }
+                let high_r = ui.checkbox(&mut open_high, "Open high (+∞)");
+                st.marks.push(("curves:mat:open_high".to_string(), high_r.rect));
+                if high_r.changed() {
+                    if open_high {
+                        at[2] = f64::INFINITY;
+                        at[3] = f64::INFINITY;
+                    } else {
+                        let lo = r_spec.default_range[0];
+                        let floor = if at[1].is_finite() { at[1] } else { lo };
+                        let c = floor.max(lo + 0.70 * r_span);
+                        let d_val = (c + 0.15 * r_span).max(c);
+                        at[2] = c;
+                        at[3] = d_val;
+                    }
+                    changed = true;
+                }
+            });
+
+            egui::Grid::new("curves-mat-corners").num_columns(4).spacing([6.0, 2.0]).show(ui, |ui| {
+                ui.small("a");
+                if open_low {
+                    ui.monospace("-∞");
+                } else {
+                    let r = ui.add(egui::DragValue::new(&mut at[0]).speed(drag_speed).max_decimals(3));
+                    st.marks.push(("curves:mat:corner:a".to_string(), r.rect));
+                    if r.changed() {
+                        if at[1].is_finite() && at[0] > at[1] {
+                            at[1] = at[0];
+                        }
+                        if at[2].is_finite() && at[1] > at[2] {
+                            at[2] = at[1];
+                        }
+                        if at[3].is_finite() && at[2] > at[3] {
+                            at[3] = at[2];
+                        }
+                        changed = true;
+                    }
+                }
+                ui.small("b");
+                if open_low {
+                    ui.monospace("-∞");
+                } else {
+                    let r = ui.add(egui::DragValue::new(&mut at[1]).speed(drag_speed).max_decimals(3));
+                    st.marks.push(("curves:mat:corner:b".to_string(), r.rect));
+                    if r.changed() {
+                        if at[0].is_finite() && at[1] < at[0] {
+                            at[0] = at[1];
+                        }
+                        if at[2].is_finite() && at[1] > at[2] {
+                            at[2] = at[1];
+                        }
+                        if at[3].is_finite() && at[2] > at[3] {
+                            at[3] = at[2];
+                        }
+                        changed = true;
+                    }
+                }
+                ui.end_row();
+
+                ui.small("c");
+                if open_high {
+                    ui.monospace("+∞");
+                } else {
+                    let r = ui.add(egui::DragValue::new(&mut at[2]).speed(drag_speed).max_decimals(3));
+                    st.marks.push(("curves:mat:corner:c".to_string(), r.rect));
+                    if r.changed() {
+                        if at[1].is_finite() && at[2] < at[1] {
+                            at[1] = at[2];
+                        }
+                        if at[0].is_finite() && at[1] < at[0] {
+                            at[0] = at[1];
+                        }
+                        if at[3].is_finite() && at[2] > at[3] {
+                            at[3] = at[2];
+                        }
+                        changed = true;
+                    }
+                }
+                ui.small("d");
+                if open_high {
+                    ui.monospace("+∞");
+                } else {
+                    let r = ui.add(egui::DragValue::new(&mut at[3]).speed(drag_speed).max_decimals(3));
+                    st.marks.push(("curves:mat:corner:d".to_string(), r.rect));
+                    if r.changed() {
+                        if at[2].is_finite() && at[3] < at[2] {
+                            at[2] = at[3];
+                        }
+                        if at[1].is_finite() && at[2] < at[1] {
+                            at[1] = at[2];
+                        }
+                        if at[0].is_finite() && at[1] < at[0] {
+                            at[0] = at[1];
+                        }
+                        changed = true;
+                    }
+                }
+                ui.end_row();
+
+                ui.small("breakup");
+                let r = ui.add(egui::DragValue::new(&mut breakup).speed(drag_speed).max_decimals(3));
+                st.marks.push(("curves:mat:breakup".to_string(), r.rect));
+                changed |= r.changed();
+                ui.label("");
+                ui.label("");
+                ui.end_row();
+            });
+
+            if changed {
+                ev.push(Event::CurveMaterialSetResponse {
+                    kind: st.curve_mat_list,
+                    entry_idx,
+                    response_idx: st.curve_mat_response,
+                    at,
+                    breakup,
+                });
+            }
+        }
+    }
+
+    ui.separator();
+
+    // Collapsible 2D synthetic blend swatch (< 1 ms CPU).
+    let sw_toggle = ui.checkbox(&mut st.curve_show_swatch, "2D Blend Swatch");
+    st.marks.push(("curves:mat:swatch_toggle".to_string(), sw_toggle.rect));
+    if st.curve_show_swatch {
+        let y_axis = st.curve_mat_y_axis.min(MATERIAL_AXIS_COUNT - 1);
+        let y_spec = material_axis_spec(y_axis).expect("valid material y axis");
+        ui.horizontal_wrapped(|ui| {
+            ui.small("Y axis");
+            let combo = egui::ComboBox::from_id_salt("curves-mat-y-axis").selected_text(curve_axis_title(y_spec)).show_ui(ui, |ui| {
+                for ch in 0..MATERIAL_AXIS_COUNT {
+                    if let Some(s) = material_axis_spec(ch) {
+                        ui.selectable_value(&mut st.curve_mat_y_axis, ch, curve_axis_title(s));
+                    }
+                }
+            });
+            st.marks.push(("curves:mat:swatch_y".to_string(), combo.response.rect));
+        });
+        let y_axis = st.curve_mat_y_axis.min(MATERIAL_AXIS_COUNT - 1);
+        let y_spec = material_axis_spec(y_axis).expect("valid material y axis");
+        let palette: Vec<(u16, [f32; 3])> =
+            m.rows.iter().map(|r| (r.id, [r.albedo[0] as f32, r.albedo[1] as f32, r.albedo[2] as f32])).collect();
+        match studio.swatch_2d(axis, range, y_axis, y_spec.default_range, 36, 24, &base_drivers, surface_type, &palette, m.fallback_albedo)
+        {
+            Ok(swatch) => {
+                let cursor_xy = m.probe.as_ref().and_then(|p| {
+                    let cx = p.drivers.get(axis)?.value;
+                    let cy = p.drivers.get(y_axis)?.value;
+                    Some((cx, cy))
+                });
+                draw_swatch_2d(ui, st, "curves:mat:swatch", &swatch, spec, y_spec, cursor_xy, true, |id| {
+                    table.name(id).map(str::to_string).unwrap_or_else(|| format!("#{id}"))
+                });
+            }
+            Err(why) => {
+                ui.colored_label(AMBER, why);
+            }
+        }
+    }
+
+    ui.separator();
+
+    // Export / Save footer.
+    ui.label(egui::RichText::new(m.world_path.as_deref().unwrap_or("no --world file (use Copy TOML)")).small().weak());
+    ui.horizontal_wrapped(|ui| {
+        let reset_r = ui.add_enabled(m.material_curves_dirty, egui::Button::new("Reset"));
+        st.marks.push(("curves:mat:reset".to_string(), reset_r.rect));
+        if reset_r.clicked() {
+            ev.push(Event::CurveMaterialReset);
+        }
+        let copy_r = ui.button("Copy TOML");
+        st.marks.push(("curves:mat:copy".to_string(), copy_r.rect));
+        if copy_r.clicked() {
+            ui.ctx().copy_text(studio.to_toml_section(planet_world_def::BodyId::PLANET));
+        }
+        let save_r = ui.add_enabled(m.world_path.is_some(), egui::Button::new("Save to world.toml"));
+        st.marks.push(("curves:mat:save".to_string(), save_r.rect));
+        if save_r.clicked() {
+            ev.push(Event::CurveMaterialSaveWorld);
+        }
+    });
+}
+
+fn curve_studio_relief(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
+    use planet_editor::curve_studio::{relief_axis_index, relief_axis_spec, ReliefCurveStudio, RELIEF_AXIS_COUNT};
+
+    let m = d.materials;
+    let Some(table) = &m.relief_table else {
+        ui.weak("This world defines no [relief.0] recipe table yet.");
+        ui.add_space(4.0);
+        let load_r = ui.button("Load sample relief table");
+        st.marks.push(("curves:relief:load_sample".to_string(), load_r.rect));
+        if load_r.clicked() {
+            ev.push(Event::CurveReliefLoadSample);
+        }
+        return;
+    };
+
+    if m.relief_is_sample {
+        ui.colored_label(TEAL, egui::RichText::new("Sample [relief.0] table (save to write into world.toml)").small());
+    }
+
+    // Blend power selector (1..=4).
+    ui.horizontal_wrapped(|ui| {
+        ui.small("Blend power");
+        let mut power = table.blend_power;
+        let combo = egui::ComboBox::from_id_salt("curves-relief-power").selected_text(format!("{power}")).show_ui(ui, |ui| {
+            for p in 1..=4u32 {
+                let r = ui.selectable_value(&mut power, p, format!("{p}"));
+                st.marks.push((format!("curves:relief:power:{p}"), r.rect));
+            }
+        });
+        st.marks.push(("curves:relief:power".to_string(), combo.response.rect));
+        if power != table.blend_power {
+            ev.push(Event::CurveReliefSetBlendPower(power));
+        }
+    });
+
+    st.curve_relief_axis = st.curve_relief_axis.min(RELIEF_AXIS_COUNT - 1);
+    st.curve_relief_y_axis = st.curve_relief_y_axis.min(RELIEF_AXIS_COUNT - 1);
+    let axis = st.curve_relief_axis;
+    let spec = relief_axis_spec(axis).expect("valid relief axis");
+
+    ui.horizontal_wrapped(|ui| {
+        ui.small("Axis");
+        let combo = egui::ComboBox::from_id_salt("curves-relief-axis").selected_text(curve_axis_title(spec)).show_ui(ui, |ui| {
+            for idx in 0..RELIEF_AXIS_COUNT {
+                if let Some(s) = relief_axis_spec(idx) {
+                    let r = ui.selectable_value(&mut st.curve_relief_axis, idx, curve_axis_title(s));
+                    st.marks.push((format!("curves:relief:axis:{}", s.key), r.rect));
+                }
+            }
+        });
+        st.marks.push(("curves:relief:axis".to_string(), combo.response.rect));
+    });
+    if m.probe.is_some() {
+        let chk = ui.checkbox(&mut st.curve_use_probe_drivers, "Use cursor drivers");
+        st.marks.push(("curves:relief:use_probe".to_string(), chk.rect));
+    }
+
+    let axis = st.curve_relief_axis.min(RELIEF_AXIS_COUNT - 1);
+    let spec = relief_axis_spec(axis).expect("valid relief axis");
+    let range = spec.default_range;
+    let base_drivers = probe_relief_drivers(m.probe.as_ref(), st.curve_use_probe_drivers);
+
+    if !table.recipes.is_empty() {
+        st.curve_relief_recipe = st.curve_relief_recipe.min(table.recipes.len() - 1);
+    } else {
+        st.curve_relief_recipe = 0;
+    }
+    let recipe_idx = st.curve_relief_recipe;
+    let selected_corners = table.recipes.get(recipe_idx).and_then(|r| r.when.iter().find(|(d, _)| *d == spec.key).map(|(_, at)| *at));
+
+    let studio = ReliefCurveStudio::new(table.clone());
+    match studio.sweep_1d(axis, range, 96, &base_drivers, 0.5) {
+        Ok(sweep) => {
+            let (rect, plot) = draw_curve_plot_frame(ui, st, "curves:relief:plot", range, &sweep.dead_zones);
+            let painter = ui.painter();
+            for (idx, s) in sweep.series.iter().enumerate() {
+                let mut col = relief_recipe_color(idx);
+                let (width, dashed) = if s.is_fallback {
+                    col = col.gamma_multiply(0.85);
+                    (1.3, true)
+                } else if idx == recipe_idx {
+                    (2.5, false)
+                } else {
+                    (1.5, false)
+                };
+                draw_curve_polyline(painter, plot, range, &sweep.x_values, &s.weights, egui::Stroke::new(width, col), dashed);
+            }
+            let cursor_x = m.probe.as_ref().and_then(|p| probe_relief_channel(p, axis));
+            draw_curve_overlays(painter, rect, plot, range, cursor_x, selected_corners);
+
+            ui.horizontal_wrapped(|ui| {
+                dead_zone_badge(ui, st, "curves:relief:deadzones", &sweep.dead_zones);
+                if let Some(sel) = sweep.series.get(recipe_idx) {
+                    let peak_amp = sel.effective_amplitudes_m.iter().copied().fold(0.0_f64, f64::max);
+                    ui.weak(format!("· peak eff. amp {:.1} m", peak_amp));
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (idx, s) in sweep.series.iter().enumerate() {
+                    draw_swatch(ui, relief_recipe_color(idx), 8.0);
+                    let suffix = if s.is_fallback { " [fb]" } else { "" };
+                    ui.small(format!("{}{suffix}", s.name));
+                }
+            });
+        }
+        Err(why) => {
+            ui.colored_label(AMBER, why);
+        }
+    }
+
+    ui.separator();
+
+    // Recipe selector & editable parameters.
+    if let Some(recipe) = table.recipes.get(recipe_idx) {
+        let recipe_label = if recipe.fallback { format!("{} [fallback]", recipe.name) } else { recipe.name.clone() };
+        ui.horizontal_wrapped(|ui| {
+            ui.small("Recipe");
+            let combo = egui::ComboBox::from_id_salt("curves-relief-recipe").selected_text(recipe_label).show_ui(ui, |ui| {
+                for (idx, r) in table.recipes.iter().enumerate() {
+                    let lbl = if r.fallback { format!("{} [fallback]", r.name) } else { r.name.clone() };
+                    let resp = ui.selectable_value(&mut st.curve_relief_recipe, idx, lbl);
+                    st.marks.push((format!("curves:relief:recipe:{idx}"), resp.rect));
+                }
+            });
+            st.marks.push(("curves:relief:recipe".to_string(), combo.response.rect));
+        });
+
+        let recipe_idx = st.curve_relief_recipe.min(table.recipes.len() - 1);
+        let recipe = &table.recipes[recipe_idx];
+
+        let mut slope_floor = recipe.slope_floor;
+        let mut amplitude_m = recipe.amplitude_m;
+        let mut slope_max_deg = recipe.slope_max_deg;
+        let mut params_changed = false;
+
+        egui::Grid::new("curves-relief-params").num_columns(2).spacing([6.0, 2.0]).show(ui, |ui| {
+            ui.small("slope_floor");
+            let r = ui.add(egui::DragValue::new(&mut slope_floor).speed(0.01).range(0.0..=1.0).max_decimals(3));
+            st.marks.push(("curves:relief:slope_floor".to_string(), r.rect));
+            params_changed |= r.changed();
+            ui.end_row();
+
+            ui.small("amplitude_m");
+            let r = ui.add(egui::DragValue::new(&mut amplitude_m).speed(0.5).range(0.01..=5000.0).max_decimals(2));
+            st.marks.push(("curves:relief:amplitude_m".to_string(), r.rect));
+            params_changed |= r.changed();
+            ui.end_row();
+
+            ui.small("slope_max_deg");
+            let r = ui.add(egui::DragValue::new(&mut slope_max_deg).speed(0.5).range(1.0..=90.0).max_decimals(1));
+            st.marks.push(("curves:relief:slope_max_deg".to_string(), r.rect));
+            params_changed |= r.changed();
+            ui.end_row();
+        });
+        if params_changed {
+            ev.push(Event::CurveReliefSetParams { recipe_idx, slope_floor, amplitude_m, slope_max_deg });
+        }
+
+        ui.add_space(3.0);
+        if recipe.fallback {
+            ui.small("Fallback recipe activates where other recipes sum below 1.0.");
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("When trapezoids").small().strong());
+                let has_current = recipe.when.iter().any(|(d, _)| *d == spec.key);
+                if !has_current {
+                    let add_r = ui.small_button(format!("+ Add when ({})", spec.key));
+                    st.marks.push(("curves:relief:when_add".to_string(), add_r.rect));
+                    if add_r.clicked() {
+                        ev.push(Event::CurveReliefSetWhen {
+                            recipe_idx,
+                            driver: spec.key,
+                            at: default_interior_trapezoid(spec.default_range),
+                        });
+                    }
+                }
+            });
+            for &(driver_name, orig_at) in &recipe.when {
+                let d_spec = relief_axis_index(driver_name).and_then(relief_axis_spec).unwrap_or(spec);
+                let step = ((d_spec.default_range[1] - d_spec.default_range[0]) / 200.0).max(0.001);
+                let mut at = orig_at;
+                let mut changed = false;
+                ui.push_id((recipe_idx, driver_name), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.small(driver_name);
+                        let rem = ui.small_button("Remove");
+                        st.marks.push((format!("curves:relief:when_remove:{driver_name}"), rem.rect));
+                        if rem.clicked() {
+                            ev.push(Event::CurveReliefRemoveWhen { recipe_idx, driver: driver_name.to_string() });
+                        }
+                    });
+                    egui::Grid::new("when-corners").num_columns(4).spacing([4.0, 2.0]).show(ui, |ui| {
+                        for (c_idx, lbl) in ["a", "b", "c", "d"].into_iter().enumerate() {
+                            ui.small(lbl);
+                            let r = ui.add(egui::DragValue::new(&mut at[c_idx]).speed(step).max_decimals(2));
+                            if r.changed() {
+                                for prev in (0..c_idx).rev() {
+                                    if at[prev] > at[prev + 1] {
+                                        at[prev] = at[prev + 1];
+                                    }
+                                }
+                                for next in (c_idx + 1)..4 {
+                                    if at[next] < at[next - 1] {
+                                        at[next] = at[next - 1];
+                                    }
+                                }
+                                changed = true;
+                            }
+                            if c_idx == 1 || c_idx == 3 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                });
+                if changed {
+                    ev.push(Event::CurveReliefSetWhen { recipe_idx, driver: driver_name, at });
+                }
+            }
+        }
+    }
+
+    ui.separator();
+
+    // Collapsible 2D Relief Blend Swatch.
+    let sw_toggle = ui.checkbox(&mut st.curve_show_swatch, "2D Relief Swatch");
+    st.marks.push(("curves:relief:swatch_toggle".to_string(), sw_toggle.rect));
+    if st.curve_show_swatch {
+        let y_axis = st.curve_relief_y_axis.min(RELIEF_AXIS_COUNT - 1);
+        let y_spec = relief_axis_spec(y_axis).expect("valid relief y axis");
+        ui.horizontal_wrapped(|ui| {
+            ui.small("Y axis");
+            let combo = egui::ComboBox::from_id_salt("curves-relief-y-axis").selected_text(curve_axis_title(y_spec)).show_ui(ui, |ui| {
+                for idx in 0..RELIEF_AXIS_COUNT {
+                    if let Some(s) = relief_axis_spec(idx) {
+                        ui.selectable_value(&mut st.curve_relief_y_axis, idx, curve_axis_title(s));
+                    }
+                }
+            });
+            st.marks.push(("curves:relief:swatch_y".to_string(), combo.response.rect));
+        });
+        let y_axis = st.curve_relief_y_axis.min(RELIEF_AXIS_COUNT - 1);
+        let y_spec = relief_axis_spec(y_axis).expect("valid relief y axis");
+        let palette: Vec<[f32; 3]> = (0..table.recipes.len()).map(|i| RELIEF_PALETTE[i % RELIEF_PALETTE.len()]).collect();
+        match studio.swatch_2d(axis, range, y_axis, y_spec.default_range, 36, 24, &base_drivers, &palette) {
+            Ok(swatch) => {
+                let cursor_xy = m.probe.as_ref().and_then(|p| {
+                    let cx = probe_relief_channel(p, axis)?;
+                    let cy = probe_relief_channel(p, y_axis)?;
+                    Some((cx, cy))
+                });
+                draw_swatch_2d(ui, st, "curves:relief:swatch", &swatch, spec, y_spec, cursor_xy, false, |id| {
+                    table.recipes.get(usize::from(id).saturating_sub(1)).map(|r| r.name.clone()).unwrap_or_else(|| format!("recipe #{id}"))
+                });
+            }
+            Err(why) => {
+                ui.colored_label(AMBER, why);
+            }
+        }
+    }
+
+    ui.separator();
+
+    // Export / Save footer.
+    ui.label(egui::RichText::new(m.world_path.as_deref().unwrap_or("no --world file (use Copy TOML)")).small().weak());
+    ui.horizontal_wrapped(|ui| {
+        let reset_r = ui.add_enabled(m.relief_curves_dirty, egui::Button::new("Reset"));
+        st.marks.push(("curves:relief:reset".to_string(), reset_r.rect));
+        if reset_r.clicked() {
+            ev.push(Event::CurveReliefReset);
+        }
+        let copy_r = ui.button("Copy TOML");
+        st.marks.push(("curves:relief:copy".to_string(), copy_r.rect));
+        if copy_r.clicked() {
+            ui.ctx().copy_text(studio.to_toml_section(planet_world_def::BodyId::PLANET));
+        }
+        let save_r = ui.add_enabled(m.world_path.is_some(), egui::Button::new("Save to world.toml"));
+        st.marks.push(("curves:relief:save".to_string(), save_r.rect));
+        if save_r.clicked() {
+            ev.push(Event::CurveReliefSaveWorld);
+        }
+    });
+    ui.label(egui::RichText::new("(reopen to apply relief changes to terrain)").small().weak());
 }
 
 /// The Keys tab (VIEW-057): the keys the window accepts, by group, each with what it does and the state it is in.
@@ -3372,6 +4505,7 @@ mod tests {
             dirty: true,
             save_path: Some("world.look.toml".into()),
             status: "edited".into(),
+            ..MaterialsView::default()
         };
 
         let mut rig = Rig::new(&layout);
@@ -3451,5 +4585,107 @@ mod tests {
         assert_eq!(rig.click(&data(&h), p), vec![Event::MaterialResetAll]);
         let p = rig.mark("materials:save");
         assert_eq!(rig.click(&data(&h), p), vec![Event::MaterialSaveLook]);
+    }
+
+    // spec: WDEF-021, WDEF-023, GEN-221, GEN-232
+    #[test]
+    fn curve_studio_subview_renders_material_and_relief_plots_and_emits_events() {
+        use planet_editor::curve_studio::{sample_relief_table, MaterialListKind};
+        use planet_editor::material_look::MaterialLookEditor;
+        use planet_editor::material_probe::MaterialProbe;
+        use planet_frame::look::file::LookFile;
+        use planet_world_def::surface_material::SurfaceMaterialTable;
+
+        let f = fixture();
+        let layout = Layout::default();
+        assert_eq!(layout.tabs.last(), Some(&Tab::Keys), "Keys tab stays last (VIEW-057)");
+
+        let table = SurfaceMaterialTable::earth();
+        let probe = MaterialProbe::from_drivers(&table, [0.92, 350.0, 0.0, 12.0, 950.0, 0.5, 0.55, 0.6, 0.0, 0.0, 0.5], Some(0));
+        let editor = MaterialLookEditor::new(BodyId::PLANET, table.clone(), LookFile::empty(), Vec::new(), None);
+        let (fb_albedo, fb_rough, _) = editor.fallback();
+
+        let mut h = held(&f, layout.clone());
+        h.materials = MaterialsView {
+            probe: Some(probe),
+            look_on: true,
+            fallback_albedo: [fb_albedo[0] as f32, fb_albedo[1] as f32, fb_albedo[2] as f32],
+            fallback_roughness: fb_rough as f32,
+            rows: editor.rows(),
+            material_table: Some(table),
+            material_curves_dirty: true,
+            relief_table: None,
+            relief_curves_dirty: false,
+            relief_is_sample: false,
+            world_path: Some("worlds/demo.toml".into()),
+            curve_status: String::new(),
+            ..MaterialsView::default()
+        };
+
+        let mut rig = Rig::new(&layout);
+        rig.settle(&data(&h));
+        rig.click(&data(&h), rig.mark("tab:materials"));
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.materials_section, MaterialsSection::ProbeLook);
+
+        // Switch into Curve Studio sub-view.
+        let p = rig.mark("materials:section:curves");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.materials_section, MaterialsSection::CurveStudio);
+        assert_eq!(rig.st.curve_domain, CurveDomain::SurfaceMaterial);
+
+        // 1D material curve plot, dead-zone badge, and 2D swatch render.
+        assert!(rig.st.mark("curves:mat:plot").is_some(), "1D material curve plot rendered");
+        assert!(rig.st.mark("curves:mat:deadzones").is_some(), "dead-zone badge rendered");
+        assert!(rig.st.mark("curves:mat:swatch").is_some(), "2D material swatch rendered");
+
+        // Trigger Add response, Remove response, Copy TOML, Reset, and Save to world.toml.
+        let p = rig.mark("curves:mat:add");
+        assert_eq!(
+            rig.click(&data(&h), p),
+            vec![Event::CurveMaterialAddResponse { kind: MaterialListKind::Substrate, entry_idx: 0, channel: 0 }]
+        );
+        let p = rig.mark("curves:mat:remove");
+        assert_eq!(
+            rig.click(&data(&h), p),
+            vec![Event::CurveMaterialRemoveResponse { kind: MaterialListKind::Substrate, entry_idx: 0, response_idx: 0 }]
+        );
+        let p = rig.mark("curves:mat:copy");
+        rig.click(&data(&h), p);
+        assert!(
+            rig.copied.last().is_some_and(|s| s.contains("[surface_material.0]")),
+            "Copy TOML copies canonical [surface_material.0]: {:?}",
+            rig.copied
+        );
+        let p = rig.mark("curves:mat:reset");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::CurveMaterialReset]);
+        let p = rig.mark("curves:mat:save");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::CurveMaterialSaveWorld]);
+
+        // Switch to Relief Recipes domain: empty state offers "Load sample relief table".
+        let p = rig.mark("curves:domain:relief");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.curve_domain, CurveDomain::Relief);
+        let p = rig.mark("curves:relief:load_sample");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::CurveReliefLoadSample]);
+
+        // Populate relief table and verify 1D relief plot, 2D relief swatch, Copy TOML, Reset, and Save.
+        h.materials.relief_table = Some(sample_relief_table());
+        h.materials.relief_curves_dirty = true;
+        h.materials.relief_is_sample = true;
+        rig.settle(&data(&h));
+        assert!(rig.st.mark("curves:relief:plot").is_some(), "1D relief plot rendered");
+        assert!(rig.st.mark("curves:relief:deadzones").is_some(), "relief dead-zone badge rendered");
+        assert!(rig.st.mark("curves:relief:swatch").is_some(), "2D relief swatch rendered");
+
+        let p = rig.mark("curves:relief:copy");
+        rig.click(&data(&h), p);
+        assert!(rig.copied.last().is_some_and(|s| s.contains("[relief.0]")), "Copy TOML copies canonical [relief.0]: {:?}", rig.copied);
+        let p = rig.mark("curves:relief:reset");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::CurveReliefReset]);
+        let p = rig.mark("curves:relief:save");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::CurveReliefSaveWorld]);
     }
 }
