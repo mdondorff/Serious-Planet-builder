@@ -89,6 +89,7 @@ The editor changes items in the WorldDefinition; the keys of the tiles those ite
 | Bake lattice cell | one interval of the global bake's grid | `res` cells per face edge: 16,384 in the store (611 m), at most 1,024 in memory | fixed per world | accepted |
 | Bake storage block | a tile-shaped piece of the bake lattice, the unit the store reads and writes | up to 1,024 cells per edge | fixed | accepted |
 | World-def cell | a tile at one fixed level (8 on Earth) used to index items | about 40 km | fixed | accepted |
+| Placement cell | the unit of cover placement: a cell of fixed physical edge per range band, derived from the body radius, keyed by the regions whose reach touches it (ADR 0145) | edge per band in the spec | fixed: never by LOD | proposed |
 | Height clipmap level | a camera-centred square raster of terrain heights, curvature applied on the CPU, with max mips; 10 to 12 levels, each twice the extent of the last (ADR 0085) | 1024 x 1024 texels per level | by camera position, not by LOD | accepted, not built |
 | Chunk | a fixed square of whole bake cells (the area of a level-11 tile, about 5 km); the A-net erosion stage that ran on it is removed after M8 (owner, 2026-10-29); the lattice stays only as the horizon maps' key until ADR 0085's build | 5 km | fixed: never by LOD | retiring |
 
@@ -151,6 +152,10 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | substrate, overlay, fallback | the table's entries: substrates share the ground by trapezoid responses over the driver vector; overlays cover what lies below them in order; the fallback takes what no substrate claims | world-def, generators | accepted (WDEF-021, GEN-221) |
 | surface material hash | the hash of a body's table, its regions and the readers' versions; outside the definition hash and every height key (WDEF-022) | world-def, generators | accepted (WDEF-022) |
 | break-up | integer-hash value noise on world cells at 1/32 m that shifts the material responses, continuous over the sphere (GEN-222) | generators | accepted (GEN-222) |
+| cover | instanced rocks, low ground cover and shrubs placed on the ground; no trees; a CPU field (CON-07), drawn by the GPU (ADR 0145) | generators, render | proposed (ADR 0145) |
+| kind (cover) | one cover archetype in the body's kind table (world data): stable id, class (rock, ground cover, shrub), spacing, driver responses, compatibility per surface material (ADR 0145) | world-def, generators | proposed (ADR 0145) |
+| placement cell | see section 2; what "per tile" meant in the owner's 2026-12-05 scope (owner, 2026-12-18) | generators | proposed (ADR 0145) |
+| suitability (cover) | a kind's share at a direction: compatibility-weighted surface material times its driver responses, divided by `max(S_class, 1)` over its class (ADR 0145 point 5) | generators | proposed (ADR 0145) |
 | horizon map | per-chunk tables of the horizon angle used for terrain shadows, with a coarse horizon from the coupled run for far terrain (GEN-044/045, REND-038) | generators, streaming, render | retiring (ADR 0085) |
 | shadow march | per-pixel ray march toward the sun over the height clipmap, at half resolution, with a penumbra from the closest approach to the sun's disc (ADR 0085 layer 1) | render, frame | accepted, not built |
 | cascaded shadow maps | shadows cast by objects, near the camera (ADR 0085 layer 2) | render | accepted, not built |
@@ -191,7 +196,8 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 |---|---|
 | reach | an item's distance of effect (section 3); a river reach (section 3) |
 | block | the bake's storage unit; a former name of the chunk (section 8) |
-| cell | a bake lattice interval; a world-def index cell (about 40 km); a tile has 32 cells per edge |
+| cell | a bake lattice interval; a world-def index cell (about 40 km); a tile has 32 cells per edge; a placement cell (cover, fixed per range band) |
+| kind | an item's kind (stamp, brush, line, region); a cover kind (section 3) |
 | chunk | CON-08's generic fixed-grid unit; the 5 km lattice that keys horizon maps (retiring); in old ADRs and logs, the A-net erosion unit (retired, section 8) |
 | node | a definition parameter; a summary hash node; a selected LOD node (a drawn tile); a river node (section 3) |
 | summary | the item hash tree; the bake's water summary channel; the editor's health summary |
