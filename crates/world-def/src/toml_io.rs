@@ -30,6 +30,8 @@ pub const SCHEMA_VERSION: u32 = 5;
 const VERSION_KEY: &str = "schema_version";
 /// The top-level key of the surface material tables (WDEF-021).
 pub const SURFACE_MATERIAL_KEY: &str = "surface_material";
+/// The top-level key of the relief recipe tables (WDEF-023): optional, no schema step.
+pub const RELIEF_KEY: &str = "relief";
 
 /// One step of the migration chain: rewrites a table of schema version `from` into the layout of `from + 1`. The
 /// engine sets `schema_version` itself.
@@ -209,6 +211,7 @@ pub fn parse_with(text: &str, current: u32, migrations: &[Migration]) -> Result<
     let mut def = WorldDefinition::empty();
     // The surface material tables follow their own keys (WDEF-021), not the node rules.
     let materials = table.remove(SURFACE_MATERIAL_KEY);
+    let reliefs = table.remove(RELIEF_KEY);
     flatten("", &table, &mut def)?;
     if let Some(value) = materials {
         let bodies = value.as_table().ok_or(LoadError::WrongType {
@@ -226,6 +229,23 @@ pub fn parse_with(text: &str, current: u32, migrations: &[Migration]) -> Result<
             let t = crate::surface_material::SurfaceMaterialTable::from_value(body, v)
                 .map_err(|why| LoadError::Material { path: path.clone(), why })?;
             def.set_surface_material(crate::BodyId(index), t).map_err(|why| LoadError::Material { path: path.clone(), why })?;
+        }
+    }
+    if let Some(value) = reliefs {
+        let bodies = value.as_table().ok_or(LoadError::WrongType {
+            path: RELIEF_KEY.into(),
+            expected: "a table of bodies",
+            found: value.type_str(),
+        })?;
+        for (body, v) in bodies {
+            let path = format!("{RELIEF_KEY}.{body}");
+            let index: u32 = body
+                .parse()
+                .ok()
+                .filter(|_| body == "0" || !body.starts_with('0'))
+                .ok_or(LoadError::BadPath { path: path.clone(), why: "a body index (a whole number without leading zeros)" })?;
+            let t = crate::relief::ReliefTable::from_value(body, v).map_err(|why| LoadError::Material { path: path.clone(), why })?;
+            def.set_relief(crate::BodyId(index), t);
         }
     }
     Ok(def)
@@ -427,6 +447,11 @@ pub fn to_toml(def: &WorldDefinition) -> Result<String, LoadError> {
     // The surface material tables the definition holds explicitly, by body (WDEF-021); a body without one is not written (it has the preset).
     for body in def.surface_material_bodies() {
         let table = def.explicit_surface_material(body).expect("a body listed holds a table");
+        out.push_str(&table.to_text(&body.0.to_string()));
+    }
+    // The relief recipe tables (WDEF-023), by body; a definition without one writes nothing, so its text is today's.
+    for body in def.relief_bodies() {
+        let table = def.relief(body).expect("a body listed holds a table");
         out.push_str(&table.to_text(&body.0.to_string()));
     }
     Ok(out)

@@ -1,0 +1,42 @@
+# The same table as relief_r2_noise.toml with the rock as a stamp recipe (stamp id `rock`, cell 112 m, texel 2 m, the spike's values) and the meadow
+# as noise: the mixed table of GEN-232 ("one table may hold noise and stamp recipes"). WDEF-023.
+schema_version = 5
+
+[world]
+seed = 14
+
+[body.0]
+radius_m = 6371000
+
+[relief.0]
+blend_power = 3
+
+[[relief.0.recipe]]
+name = "rock"
+method = "stamps"
+when = { slope_deg = [22, 34, 90, 91], curvature = [-1, -1, 0.0015, 0.006], hardness = [0.0, 0.3, 2, 3] }
+response_slope_deg = [20, 45, 90, 91]
+slope_floor = 0.6
+amplitude_m = 3.0
+stamp = "rock"
+cell_m = 112
+texel_m = 2
+
+[[relief.0.recipe]]
+name = "meadow"
+method = "noise"
+fallback = true
+response_slope_deg = [-1, 12, 90, 91]
+amplitude_m = 0.6
+basis = "perlin"
+wavelength_m = 48
+min_wavelength_m = 12
+lacunarity = 1.93
+gain = 0.35
+damping = 0.0
+warp_m = 20
+warp_wavelength_m = 120
+gully_m = 0.0
+gully_wavelength_m = 56
+gully_octaves = 1
+gully_slope_deg = [6, 25]

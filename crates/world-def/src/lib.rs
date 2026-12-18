@@ -13,6 +13,7 @@ pub mod item_id;
 pub mod item_store;
 pub mod reach_index;
 pub mod region;
+pub mod relief;
 pub mod revision;
 pub mod stamp;
 pub mod summary;
@@ -389,6 +390,8 @@ pub struct WorldDefinition {
     /// The surface material tables the definition holds explicitly (WDEF-021); a body without one has the Earth preset. Beside the nodes, not nodes: no node
     /// hash, so no height key, depends on them; their words enter the surface material hash (WDEF-022).
     surface_materials: BTreeMap<BodyId, surface_material::SurfaceMaterialTable>,
+    /// The relief recipe tables the definition holds (WDEF-023); beside the nodes, not nodes: no node, definition or base hash reads them; their canonical bytes enter the field's inputs hash (GEN-232).
+    reliefs: BTreeMap<BodyId, relief::ReliefTable>,
     /// Changes to this instance (STRM-027); not part of the content.
     revision: revision::Revision,
 }
@@ -456,6 +459,7 @@ impl WorldDefinition {
             site: None,
             chunk_stages: BTreeMap::new(),
             surface_materials: BTreeMap::new(),
+            reliefs: BTreeMap::new(),
             revision: revision::Revision::new(),
         }
     }
@@ -543,6 +547,27 @@ impl WorldDefinition {
         self.revision.bump();
         self.surface_materials.insert(body, table);
         Ok(())
+    }
+
+    /// Hold `table` as the relief recipe table of `body` (WDEF-023).
+    pub fn set_relief(&mut self, body: BodyId, table: relief::ReliefTable) {
+        self.revision.bump();
+        self.reliefs.insert(body, table);
+    }
+
+    /// The relief recipe table `body` holds, if it holds one (WDEF-023).
+    pub fn relief(&self, body: BodyId) -> Option<&relief::ReliefTable> {
+        self.reliefs.get(&body)
+    }
+
+    /// The bodies with a relief recipe table, in order.
+    pub fn relief_bodies(&self) -> impl Iterator<Item = BodyId> + '_ {
+        self.reliefs.keys().copied()
+    }
+
+    /// The canonical bytes of the relief recipe table of `body` (GEN-232): what the field's inputs hash reads; `None` for a body without one.
+    pub fn relief_canonical_bytes(&self, body: BodyId) -> Option<Vec<u8>> {
+        self.reliefs.get(&body).map(|t| t.canonical_bytes(&body.0.to_string()))
     }
 
     /// The surface material table `body` holds explicitly, if it holds one.
