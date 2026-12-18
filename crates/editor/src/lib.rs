@@ -9,6 +9,7 @@
 pub mod bookmarks;
 pub mod brush;
 pub mod commands;
+pub mod curve_studio;
 pub mod feed;
 pub mod health;
 pub mod ids;
