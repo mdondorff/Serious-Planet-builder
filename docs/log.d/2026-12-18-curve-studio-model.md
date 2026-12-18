@@ -1,0 +1,1 @@
+- 2026-12-18 curve-studio-model (`1L-1`): added pure-CPU `MaterialCurveStudio` (`WDEF-021` `SurfaceMaterialTable`) and `ReliefCurveStudio` (`WDEF-023` `ReliefTable`) in `crates/editor/src/curve_studio.rs` with axis metadata, validated rollback editing, 1D sweeps with dead-zone detection, fast 2D blend swatches, and canonical TOML export plus Tier-A tests
