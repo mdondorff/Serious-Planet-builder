@@ -1,0 +1,51 @@
+# The recipes of SPIKE-166 round 2 (spike/local-relief, recipes-r2.txt) as a relief recipe table, WDEF-023: rock and meadow, both noise. Written from the
+# spec's keys (GEN-232), the values from the spike's file. The meadow is the fallback and takes what the rock leaves. Weights read stage drivers only.
+schema_version = 5
+
+[world]
+seed = 14
+
+[body.0]
+radius_m = 6371000
+
+[relief.0]
+blend_power = 3
+
+[[relief.0.recipe]]
+name = "rock"
+method = "noise"
+when = { slope_deg = [22, 34, 90, 91], curvature = [-1, -1, 0.0015, 0.006], hardness = [0.0, 0.3, 2, 3] }
+response_slope_deg = [20, 45, 90, 91]
+slope_floor = 0.6
+amplitude_m = 3.0
+basis = "perlin"
+wavelength_m = 64
+min_wavelength_m = 12
+lacunarity = 1.93
+gain = 0.55
+damping = 4.0
+warp_m = 22
+warp_wavelength_m = 150
+gully_m = 2.5
+gully_wavelength_m = 44
+gully_octaves = 1
+gully_slope_deg = [8, 30]
+
+[[relief.0.recipe]]
+name = "meadow"
+method = "noise"
+fallback = true
+response_slope_deg = [-1, 12, 90, 91]
+amplitude_m = 0.6
+basis = "perlin"
+wavelength_m = 48
+min_wavelength_m = 12
+lacunarity = 1.93
+gain = 0.35
+damping = 0.0
+warp_m = 20
+warp_wavelength_m = 120
+gully_m = 0.0
+gully_wavelength_m = 56
+gully_octaves = 1
+gully_slope_deg = [6, 25]

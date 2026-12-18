@@ -12,8 +12,8 @@ PR 1: this change's docs (proposal, design, spec deltas). PR 2: the CPU stage (t
 - [ ] 2.3 Sanity check 2 probe: add the crease share's bilinear pin to `shore_eval` (today unpinned, `pin` ignored); rerun step 0b's land-split rows (`B + L`, 2.5 m) with the pin on; expect `f` bit-equal pin on/off, wet test 0 of 7,632-20,000 points differ, cuts and lifts 0; record as `results/e1-step0c.md`.
 
 ## 3. Recipe table and plan (GEN-232, GEN-233)
-- [ ] 3.1 WDEF-023 (reserved by the lead, 2026-12-18): write the WDEF delta (the table's place `[relief.<n>]`, schema step, canonical text).
-- [ ] 3.2 Parser and faults; canonical text; round trip.
+- [x] 3.1 WDEF-023 (reserved by the lead, 2026-12-18): write the WDEF delta (the table's place `[relief.<n>]`, schema step, canonical text).
+- [x] 3.2 Parser and faults; canonical text; round trip.
 - [ ] 3.3 `ReliefPlan`: flat versioned buffer; per-recipe method; stamp slots; plan bytes a pure function of the table and the manifests.
 - [ ] 3.4 Stamp pack: soft clip `c(e)`, manifest `[min, max]` per family, SHA-256 content hash; regenerate the spike's family.
 
