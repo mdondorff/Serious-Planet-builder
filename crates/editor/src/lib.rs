@@ -15,6 +15,8 @@ pub mod ids;
 pub mod interaction;
 pub mod layout;
 pub mod lists;
+pub mod material_look;
+pub mod material_probe;
 pub mod overlay;
 pub mod params;
 pub mod polyline;
