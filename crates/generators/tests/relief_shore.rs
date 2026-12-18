@@ -671,14 +671,77 @@ fn rims(kind: Kind) {
     assert_eq!(t.rim_binds, 0, "steep rim points within 2 cells of a bowl cell with a bind");
 }
 
-macro_rules! per_kind {
-    ($($name:ident),*) => {
-        mod noise_counts { use super::*; $( #[test] fn $name() { super::$name(Kind::Noise); } )* }
-        mod stamps_counts { use super::*; $( #[test] fn $name() { super::$name(Kind::Stamps); } )* }
-    };
+// spec: GEN-234, TEST-241
+#[test]
+fn noise_bowl_lift() {
+    bowl_lift(Kind::Noise);
 }
 
-per_kind!(bowl_lift, cut_sea, cut_lake, binds, bind_depth, rims);
+// spec: GEN-234, TEST-241
+#[test]
+fn noise_cut_sea() {
+    cut_sea(Kind::Noise);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn noise_cut_lake() {
+    cut_lake(Kind::Noise);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn noise_binds() {
+    binds(Kind::Noise);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn noise_bind_depth() {
+    bind_depth(Kind::Noise);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn noise_rims() {
+    rims(Kind::Noise);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn stamps_bowl_lift() {
+    bowl_lift(Kind::Stamps);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn stamps_cut_sea() {
+    cut_sea(Kind::Stamps);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn stamps_cut_lake() {
+    cut_lake(Kind::Stamps);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn stamps_binds() {
+    binds(Kind::Stamps);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn stamps_bind_depth() {
+    bind_depth(Kind::Stamps);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn stamps_rims() {
+    rims(Kind::Stamps);
+}
 
 // ---------------------------------------------------------------------------------------------------------------- continuity
 
@@ -929,14 +992,65 @@ fn cascade_switch(kind: Kind) {
     assert!(switches > 10, "{switches} switches found");
 }
 
-macro_rules! per_kind_cont {
-    ($($name:ident),*) => {
-        mod noise_continuity { use super::*; $( #[test] fn $name() { super::$name(Kind::Noise); } )* }
-        mod stamps_continuity { use super::*; $( #[test] fn $name() { super::$name(Kind::Stamps); } )* }
-    };
+// spec: GEN-234, TEST-241
+#[test]
+fn noise_reach_continuity() {
+    reach_continuity(Kind::Noise);
 }
 
-per_kind_cont!(reach_continuity, level_continuity, band_continuity, cube_edge_continuity, cascade_switch);
+// spec: GEN-234, TEST-241
+#[test]
+fn noise_level_continuity() {
+    level_continuity(Kind::Noise);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn noise_band_continuity() {
+    band_continuity(Kind::Noise);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn noise_cube_edge_continuity() {
+    cube_edge_continuity(Kind::Noise);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn noise_cascade_switch() {
+    cascade_switch(Kind::Noise);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn stamps_reach_continuity() {
+    reach_continuity(Kind::Stamps);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn stamps_level_continuity() {
+    level_continuity(Kind::Stamps);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn stamps_band_continuity() {
+    band_continuity(Kind::Stamps);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn stamps_cube_edge_continuity() {
+    cube_edge_continuity(Kind::Stamps);
+}
+
+// spec: GEN-234, TEST-241
+#[test]
+fn stamps_cascade_switch() {
+    cascade_switch(Kind::Stamps);
+}
 
 #[test]
 #[ignore = "GEN-234 river line: no line placement in the field (PR 2b)"]
