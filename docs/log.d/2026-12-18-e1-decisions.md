@@ -1,0 +1,1 @@
+- 2026-12-18 S-Erosion-10 E1 decisions (owner): bake grid fix on O8's pre-bake list; E1 gate adds relative alignment (+0.05) and modulation <= 2.6; stamp packs soft-clipped at +-3.5 RMS with exact per-family min and max in the hash; RTX drift deferred to E2
