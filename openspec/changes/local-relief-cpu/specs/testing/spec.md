@@ -36,7 +36,7 @@ Status: planned
 Source: S-Erosion-10 E1 (gate: bowl lift 0, water-level cut 0, net binds counted), owner 2026-12-18 (sanity check 1: post-net cuts and pre-net binds as two checks), `results/e1-step0b.md` section 3, GEN-234, GEN-205
 Detail:
 - bowl lift: points of bowl cells whose `h_pre` is under their lake's level, drawn above it: 0;
-- water-level cut after the net: points whose `h_pre` stands at or over the sea, or over a lake's level where `w_r = 1`, and whose drawn ground lies under it: 0; partial cuts where `0 < w_r < 1` are counted and reported (GEN-234);
+- water-level cut after the net: points whose `h_pre` stands at or over the sea, or over a lake's level where `w_r = 1`, and whose drawn ground lies under it: 0; partial cuts where `0 < w_r < 1` are counted and reported; each is also a pre-net bind, so the bind gate below bounds their number and depth (GEN-234);
 - safety-net binds before the net: points whose `h_pre` stands at or over a level and whose height before the net lies under it, counted per 10^6 land points (`h_pre` over the sea): at most 5, none deeper than 0.1 m under the level (GEN-234);
 - steep rims and flat coasts are counted apart; a rim point within 2 cells of a bowl cell has 0 binds;
 - continuity: pairs 1e-7 cells apart across the reach's 2- and 3-cell distances, across `h_pre = level` in the 2-3 cell ring with a forced bind, across the band's top, across a cross-fade band's edge on a coast at a cube edge and across a trench's fade differ by under 1 mm;
