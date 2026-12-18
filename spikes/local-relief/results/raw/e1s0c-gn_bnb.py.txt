@@ -1,0 +1,114 @@
+# E1 Stop A (task 4.4): a computer-assisted proof of G_N, the gradient bound of `perlin_cf` per lattice unit (before PERLIN_SCALE 1.85).
+# G_N = max over the fraction f in [0,1]^3, the unit direction u and every corner's gradient choice g_k (12 edge vectors) of
+#   D_u n = sum_k g_k . v_k,  v_k = (u . grad W_k) p_k + W_k u,  W_k = prod_a w_a(f_a), p_k = f - o_k.
+# For fixed (f, u) the choice is free per corner: max_g g . v = the sum of the two largest |v_a|  =: M(v).
+# F(f, u) = sum_k M(v_k(f, u)) is even and 1-homogeneous in u, so max over |u| = 1 equals max over w on the cube faces of F(f, w) / |w|.
+# Symmetry: mirroring axis a (f_a -> 1 - f_a, w_a -> -w_a) and w -> -w leave F unchanged (the 12 vectors are closed under sign flips), so
+# f in [0, 1/2]^3 and the three faces w_a = 1 (the other two in [-1, 1]) cover every case.
+# Permuting the axes of f and w together leaves F unchanged too, so only boxes meeting f_x <= f_y <= f_z are kept.
+# Branch and bound: an interval upper bound of F / |w| on each box; boxes whose bound is <= T are discarded; the rest are split.
+# Every interval operation is outward-rounded by a relative 1e-12 plus 1e-15 (far above f64 rounding of these few operations).
+import numpy as np, sys, time
+
+T = float(sys.argv[1]) if len(sys.argv) > 1 else 3.80
+EPS = 1e-12
+
+def fade(t): return t**3 * (t * (t * 6 - 15) + 10)
+def dfade(t): return 30 * t * t * (t - 1) ** 2
+
+def imul(alo, ahi, blo, bhi):
+    c = np.stack([alo * blo, alo * bhi, ahi * blo, ahi * bhi])
+    return c.min(0), c.max(0)
+
+def widen(lo, hi):
+    m = np.maximum(np.abs(lo), np.abs(hi)) * EPS + 1e-15
+    return lo - m, hi + m
+
+def upper(fl, fh, face, wl, wh):
+    # fl, fh: (n, 3) in [0, 1/2]; w: (n, 3) with w[face] = 1
+    # on [0, 1/2] fade and dfade are increasing
+    Ul, Uh = fade(fl), fade(fh)
+    dUl, dUh = dfade(fl), dfade(fh)
+    tot = np.zeros(fl.shape[0])
+    for k in range(8):
+        o = [(k >> a) & 1 for a in range(3)]
+        # w_a = U or 1 - U (nonnegative)
+        wlo = np.where(np.array(o) == 1, Ul, 1 - Uh)
+        whi = np.where(np.array(o) == 1, Uh, 1 - Ul)
+        Wlo, Whi = wlo.prod(1), whi.prod(1)
+        # u . grad W_k = sum_a u_a s_a dU_a prod_{b != a} w_b, s_a = +1 if o_a = 1 else -1
+        glo = np.zeros(fl.shape[0]); ghi = np.zeros(fl.shape[0])
+        for a in range(3):
+            pl = dUl[:, a].copy(); ph = dUh[:, a].copy()
+            for b in range(3):
+                if b != a:
+                    pl = pl * wlo[:, b]; ph = ph * whi[:, b]
+            s = 1.0 if o[a] == 1 else -1.0
+            ql, qh = (pl, ph) if s > 0 else (-ph, -pl)
+            ml, mh = imul(wl[:, a], wh[:, a], ql, qh)
+            glo += ml; ghi += mh
+        glo, ghi = widen(glo, ghi)
+        mags = []
+        for a in range(3):
+            pa_l, pa_h = fl[:, a] - o[a], fh[:, a] - o[a]
+            t1l, t1h = imul(glo, ghi, pa_l, pa_h)
+            t2l, t2h = imul(Wlo, Whi, wl[:, a], wh[:, a])
+            vl, vh = widen(t1l + t2l, t1h + t2h)
+            mags.append(np.maximum(np.abs(vl), np.abs(vh)))
+        m = np.stack(mags, 1)
+        m.sort(1)
+        tot += m[:, 1] + m[:, 2]
+    # |w| >= sqrt(1 + min w_b^2 + min w_c^2)
+    mn = np.where((wl <= 0) & (wh >= 0), 0.0, np.minimum(wl * wl, wh * wh))
+    norm_lo = np.sqrt(mn.sum(1))
+    return tot * (1 + 1e-12) / norm_lo
+
+def value(f, w):
+    # the point value of F / |w| at box centres (a lower bound of the maximum)
+    U, dU = fade(f), dfade(f)
+    tot = np.zeros(f.shape[0])
+    for k in range(8):
+        o = np.array([(k >> a) & 1 for a in range(3)])
+        wv = np.where(o == 1, U, 1 - U); dw = np.where(o == 1, dU, -dU)
+        gW = np.stack([dw[:, 0] * wv[:, 1] * wv[:, 2], wv[:, 0] * dw[:, 1] * wv[:, 2], wv[:, 0] * wv[:, 1] * dw[:, 2]], 1)
+        v = (gW * w).sum(1)[:, None] * (f - o) + wv.prod(1)[:, None] * w
+        m = np.sort(np.abs(v), 1)
+        tot += m[:, 1] + m[:, 2]
+    return tot / np.linalg.norm(w, axis=1)
+
+t0 = time.time()
+boxes = []
+for face in range(3):
+    lo = np.array([0, 0, 0, -1, -1, -1], float); hi = np.array([0.5, 0.5, 0.5, 1, 1, 1], float)
+    lo[3 + face] = 1; hi[3 + face] = 1
+    boxes.append((face, lo, hi))
+best_lower = 0.0
+total_boxes = 0
+for face, lo0, hi0 in boxes:
+    L = lo0[None].copy(); H = hi0[None].copy()
+    it = 0
+    while L.shape[0] > 0:
+        it += 1
+        ub = upper(L[:, :3], H[:, :3], face, L[:, 3:], H[:, 3:])
+        c = (L + H) * 0.5
+        best_lower = max(best_lower, value(c[:, :3], c[:, 3:]).max())
+        # permutation symmetry (axes of f and w permuted together; the three faces cover every w): keep f_x <= f_y <= f_z
+        keep = (ub > T) & (L[:, 0] <= H[:, 1]) & (L[:, 1] <= H[:, 2])
+        total_boxes += L.shape[0]
+        L, H = L[keep], H[keep]
+        if L.shape[0] == 0:
+            break
+        if L.shape[0] > 4_000_000:
+            print("too many boxes", L.shape[0]); sys.exit(1)
+        # split each box along its widest dimension (the face's fixed axis has width 0)
+        wdt = H - L
+        wdt[:, :3] *= 4.0  # f weighs more (a unit of f moves F more than a unit of w)
+        d = wdt.argmax(1)
+        mid = (L[np.arange(len(d)), d] + H[np.arange(len(d)), d]) * 0.5
+        L2, H2 = L.copy(), H.copy()
+        H[np.arange(len(d)), d] = mid
+        L2[np.arange(len(d)), d] = mid
+        L = np.concatenate([L, L2]); H = np.concatenate([H, H2])
+        if it % 2 == 0:
+            print(f"face {face} it {it} live {L.shape[0]} best lower {best_lower:.6f} t {time.time()-t0:.0f}s", flush=True)
+print(f"PROVEN: F/|w| <= {T} over every box ({total_boxes} boxes evaluated); best point value found {best_lower:.6f}; {time.time()-t0:.0f} s")

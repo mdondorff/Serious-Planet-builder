@@ -1,0 +1,74 @@
+# E1 Stop A (task 4.4): the proven slope bound S_i of v_i (response 1, drivers frozen) for recipes-r2's recipes, from the factors of
+# results/e1-step0c.md section 3. Inputs: G_N (proven by gn_bnb.py), the plans and exemplar statistics printed by `slope_bound`.
+import math, sys
+GN_RAW = float(sys.argv[1]) if len(sys.argv) > 1 else 3.80   # proven upper bound of |grad perlin_cf| per lattice unit, before 1.85
+SCALE = 1.85
+G = GN_RAW * SCALE                                              # per lattice unit, after PERLIN_SCALE
+N = 1.9173                                                      # value bound of perlin_cf (GEN-203)
+H_RAW = 30.594 + 2 * 35.625                                     # Hessian operator-norm bound per lattice unit^2 (max row sum), before 1.85
+H = H_RAW * SCALE
+DAMP = 2 * 9 / (16 * math.sqrt(3))                              # max_x 2 x / (1 + x^2)^2 = 0.6495 (x = sqrt(k) |D|)
+PROFILE_D = 1 / (2 * math.sqrt(1.03) * math.sqrt(0.03))        # max |d profile / d wave| = 2.8444
+WAVE_D = 2 * 1.875 * math.sqrt(3) + 2 * math.pi * 1.3           # |grad wave| per lattice unit: 6.495 + 8.168
+R = 6_371_000.0
+HEX_W = 12 * math.sqrt(3)                                       # max sum |c_t| over the triangle, per 1 / hh (stamp_factors.py: 20.7846)
+L_FACE = 1.5                                                    # largest d plane / d ground on a face (stamp_factors.py)
+
+def deg(s): return math.degrees(math.atan(s))
+
+def noise(name, A, basis_d, k, octaves, warp_m, warp_c, gully_m, gully_c, inv_norm, nb=N, bdd=0.0):
+    # nb: the basis value bound N_B; bdd: max |B''(n)| (billow, ridged: 0.02 / 0.01^1.5 = 20; perlin 0), numerics review 2026-12-18
+    J = 1 + warp_m * math.sqrt(3) * G / warp_c + warp_m * 2 * math.sqrt(3) * N / R
+    plain = 0.0
+    damp_term = 0.0
+    dD = 0.0                 # bound of |grad D_o| (the damping's accumulated slope), per metre
+    damp_grad = 0.0          # bound of |grad damp_o|
+    terms = []
+    for o, (c, a) in enumerate(octaves):
+        if o > 0:
+            damp_grad = DAMP * math.sqrt(k) * dD
+        g_v = basis_d * G / c
+        t_plain = a * g_v
+        t_damp = a * nb * damp_grad
+        plain += t_plain
+        damp_term += t_damp
+        terms.append((c, a, t_plain, t_damp))
+        # D_{o+1} = D_o + A a_o damp_o T(dv_o): grad <= A a_o (H_o + |dv_o| |grad damp_o|)
+        dD += A * a * (basis_d * H / (c * c) + bdd * (G / c) ** 2 + g_v * damp_grad)
+    fbm_plain = A * 2 * inv_norm * plain
+    fbm_damp = A * 2 * inv_norm * damp_term
+    gully = gully_m * PROFILE_D * WAVE_D / gully_c if gully_m > 0 else 0.0
+    S = J * (fbm_plain + fbm_damp + gully)
+    print(f"{name} noise: |J| {J:.4f}; fBm {fbm_plain:.4f} (no damping derivative) + {fbm_damp:.4f} (damping derivative); gullies {gully:.4f}")
+    print(f"  S_i = {S:.3f} ({deg(S):.1f} deg); without the damping-derivative term {J * (fbm_plain + gully):.3f} ({deg(J * (fbm_plain + gully)):.1f} deg); fBm alone {J * (fbm_plain + fbm_damp):.3f} ({deg(J*(fbm_plain+fbm_damp)):.1f} deg); unwarped {fbm_plain + fbm_damp + gully:.3f}")
+    for c, a, tp, td in terms:
+        print(f"    octave cell {c:.3f} a {a:.4f}: grad part {tp:.5f} damping part {td:.5f}")
+    return S
+
+def stamps(name, A, cell, texel, du, dv, E):
+    hh = cell * math.sqrt(3) / 2
+    t1 = math.sqrt(3) * math.hypot(du, dv) / texel
+    t2 = E * HEX_W / hh
+    S = A * L_FACE * (t1 + t2)
+    print(f"{name} stamps: exemplar part {A*L_FACE*t1:.3f}, hex-weight part {A*L_FACE*t2:.3f}: S_i = {S:.3f} ({deg(S):.1f} deg)")
+    return S
+
+print(f"G_N raw <= {GN_RAW} -> G = {G:.4f} per lattice unit; H raw <= {H_RAW:.3f} -> {H:.2f}; damping factor {DAMP:.4f}; profile {PROFILE_D:.4f}; wave {WAVE_D:.4f}")
+rock_oct = [(64.0, 1.0), (33.161, 0.55), (17.182, 0.3025)]
+meadow_oct = [(48.0, 1.0), (24.870, 0.35), (12.886, 0.1225)]
+noise("rock", 3.0, 1.0, 4.0, rock_oct, 22, 150, 2.5, 44, 0.846969)
+noise("meadow", 0.6, 1.0, 0.0, meadow_oct, 20, 120, 0.0, 56, 0.937612)
+sub = lambda oct, gains: oct + gains
+print("with the sub-12 m column (recipes-r2 sub12_min_wavelength_m 1, sub12_gain 0.55; octaves outside inv_norm):")
+noise("rock sub12", 3.0, 1.0, 4.0, rock_oct + [(8.903, 0.166375), (4.613, 0.091506), (2.390, 0.050328), (1.238, 0.027681)], 22, 150, 2.5, 44, 0.846969)
+noise("meadow sub12", 0.6, 1.0, 0.0, meadow_oct + [(6.677, 0.067375), (3.459, 0.037056), (1.792, 0.020381)], 20, 120, 0.0, 56, 0.937612)
+print("a billow recipe with rock's numbers (not in recipes-r2; shows the B'' term):")
+noise("billow-rock", 3.0, 2.0, 4.0, rock_oct, 22, 150, 2.5, 44, 0.846969, nb=2.9399, bdd=20.0)
+print("raw exemplars (the spike's pack):")
+stamps("rock", 3.0, 112, 2, 2.9019, 1.9957, 6.9525)
+stamps("meadow", 0.6, 96, 2, 0.4794, 0.4321, 3.8692)
+print("soft-clipped exemplars (GEN-233, E = 3.5 bound):")
+stamps("rock", 3.0, 112, 2, 2.1465, 1.7593, 3.5)
+stamps("meadow", 0.6, 96, 2, 0.4794, 0.4321, 3.5)
+for lim in (35, 40, 45):
+    print(f"limit {lim} deg: tan = {math.tan(math.radians(lim)):.4f}")

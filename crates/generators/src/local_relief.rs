@@ -171,6 +171,13 @@ pub struct RecipeFile {
     /// point 1's `h_pre` before the crease); the split's width in metres `split_m`.
     pub split_pre: f64,
     pub split_m: f64,
+    /// E1 Stop A: the split's read of `B + L`: 0 the field's read (halo-blended where the halo weighs, step 0b), 1 the plain read (GEN-230: no halo weight).
+    pub split_read: f64,
+    /// E1 Stop A: the safety net: 0 step 0's `h = level` where `h_pre >= level`, 1 GEN-234's `h += w max(0, min(h_pre, level) - h)` (`w = 1` sea, `w_r` lake).
+    pub net_rule: f64,
+    /// E1 Stop A: the point drivers' base: 0 the C1 base's central difference over `SLOPE_CELLS` (step 0, no base curvature), 1 GEN-231's `B_s`
+    /// (the bake's cubic B-spline, analytic gradient and Laplacian).
+    pub driver_read: f64,
 }
 
 fn parse_num(v: &str, at: &str) -> Result<f64, String> {
@@ -221,6 +228,9 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
         lake_reach: 0.0,
         split_pre: 0.0,
         split_m: 10.0,
+        split_read: 0.0,
+        net_rule: 0.0,
+        driver_read: 0.0,
     };
     let mut fallback_name: Option<String> = None;
     enum Sec {
@@ -285,6 +295,9 @@ pub fn parse_recipes(text: &str) -> Result<RecipeFile, String> {
                 "lake_reach" => f.lake_reach = parse_num(v, &at)?,
                 "split_pre" => f.split_pre = parse_num(v, &at)?,
                 "split_m" => f.split_m = parse_num(v, &at)?,
+                "split_read" => f.split_read = parse_num(v, &at)?,
+                "net_rule" => f.net_rule = parse_num(v, &at)?,
+                "driver_read" => f.driver_read = parse_num(v, &at)?,
                 "fallback" => fallback_name = Some(v.to_string()),
                 _ => return Err(format!("{at}: unknown run key `{k}`")),
             },
@@ -1184,7 +1197,21 @@ impl LocalRelief {
                 _ => noise_bounds(r, &plans[i]),
             })
             .collect();
-        Ok(LocalRelief { method, sub12, file, material_recipe, table, seed, radius_m, guard, key, exemplars, plans, lithology, term_bounds })
+        Ok(LocalRelief {
+            method,
+            sub12,
+            file,
+            material_recipe,
+            table,
+            seed,
+            radius_m,
+            guard,
+            key,
+            exemplars,
+            plans,
+            lithology,
+            term_bounds,
+        })
     }
 
     /// The recipe weights at slope cosine `c` from a node's (interpolated) factors: GEN-221's normalisation and overlays as `material_weights` makes them.

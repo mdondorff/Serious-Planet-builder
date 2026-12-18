@@ -33,6 +33,10 @@ thread_local! {
     /// The last block of halo weights this thread read, with its key (halo, field content, face, block): the four cells of a point lie in one block almost always, so a thread meshing a tile
     /// takes the memo's lock once for thousands of heights (GEN-205). The value is the memo's, so it changes no bit.
     static HALO_LAST: std::cell::RefCell<Option<(HaloKey, crate::water_halo::BlockWeights)>> = const { std::cell::RefCell::new(None) };
+    /// E1 Stop A: the unpinned crease detail at the layer cell centres (the crease share's pin, GEN-187 on the crease), for one field (its id).
+    static CREASE_MEMO: std::cell::RefCell<PinMemo> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
+    /// E1 Stop A: the last bake stencil the B-spline driver read loaded (field id, face, i0, j0, the 16 nodes).
+    static BS_LAST: std::cell::RefCell<Option<(u64, u8, i64, i64, [[f64; 4]; 4])>> = const { std::cell::RefCell::new(None) };
     /// SPIKE-166: the relief drivers at the layer's cell centres (gradient, height over the sea, recipe weights), for one field (its id).
     static DRIVER_MEMO: std::cell::RefCell<(u64, std::collections::HashMap<(u8, u32, u32), NodeRecord>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
     /// SPIKE-166: the last quad of driver nodes this thread read (field id, face, node indices, the four records).
@@ -97,6 +101,12 @@ pub struct ReliefProbe {
     pub lake_d: f64,
     pub h0: f64,
     pub split: f64,
+    /// E1 Stop A: the split's share from the other read of `B + L` (plain where the run reads halo-blended, and the reverse), the crease share's
+    /// detail as drawn, and whether the safety net left the drawn ground under the sea or the lake level (post-net cut).
+    pub split_alt: f64,
+    pub crease: f64,
+    pub cut_sea: bool,
+    pub cut_lake: bool,
 }
 
 /// E1 step 0: the shore fade's result at a point.
@@ -122,6 +132,9 @@ pub struct ShoreEval {
     pub lake_d: f64,
     pub h0: f64,
     pub split: f64,
+    pub split_alt: f64,
+    pub cut_sea: bool,
+    pub cut_lake: bool,
 }
 
 /// What names a block of halo weights: the halo, the field's content, the face and the block's indices.
@@ -849,32 +862,45 @@ impl ErosionField<'_> {
         let sea = *sea;
         let e = self.base_via_c(src, dir, cached);
         let gvec = self.gradient_vec_via_c(src, dir, cached);
-        let h0 = self.compose_with(dir, e, 0.0, plain_only);
+        // E1 Stop A: `B + L` read as the field reads it (halo-blended where the halo weighs: step 0b) and plain (GEN-230); `split_read` picks one
+        let h0_field = self.compose_with(dir, e, 0.0, plain_only);
+        let h0_plain = if plain_only { h0_field } else { self.compose_with(dir, e, 0.0, true) };
+        let (h0, h0_alt) = if lr.file.split_read > 0.0 { (h0_plain, h0_field) } else { (h0_field, h0_plain) };
         let f = if lr.file.split_pre > 0.0 { smoothstep(sea, sea + lr.file.split_m, h0) } else { smoothstep(sea, sea + RELIEF_COAST_M, e) };
-        let crease = if f < 1.0 { (1.0 - f) * self.crease_detail(dir, e, gvec.length() / self.radius_m) } else { 0.0 };
-        let band_cell = crate::local_relief::band_min_cell();
-        let (rel, a_nom, a_bnd, a_neg, a_pos) = if f > 0.0 && (band_cell <= 0.0 || lr.max_cell() >= band_cell) && crate::local_relief::prof() & 8 == 0 {
-            let pt = if lr.file.centre_drivers > 0.0 {
-                self.relief_point_centres(lr, dir, sea, gvec)
-            } else {
-                self.relief_point(lr, src, dir, e, sea, gvec)
-            };
-            let fall = |cell: f64, i: i64, j: i64| self.hex_fall(lr, pt.face, i, j, cell);
-            let (an, ab) = lr.amplitude_at(&pt);
-            let (pn, pp) = lr.amplitude_proven(&pt);
-            (f * lr.relief(&pt, &fall), f * an, f * ab, f * pn, f * pp)
+        let f_alt = if lr.file.split_pre > 0.0 { smoothstep(sea, sea + lr.file.split_m, h0_alt) } else { f };
+        // E1 Stop A: the crease share's pin (`pin > 0`): `(1 - f) (c - I(c))`, `I` GEN-187's interpolant of the crease at the four layer centres
+        let crease = if f < 1.0 {
+            let c = self.crease_detail(dir, e, gvec.length() / self.radius_m);
+            let c = if lr.file.pin > 0.0 { c - self.crease_interpolant(src, dir, cached) } else { c };
+            (1.0 - f) * c
         } else {
-            (0.0, 0.0, 0.0, 0.0, 0.0)
+            0.0
         };
+        let band_cell = crate::local_relief::band_min_cell();
+        let (rel, a_nom, a_bnd, a_neg, a_pos) =
+            if f > 0.0 && (band_cell <= 0.0 || lr.max_cell() >= band_cell) && crate::local_relief::prof() & 8 == 0 {
+                let pt = if lr.file.centre_drivers > 0.0 {
+                    self.relief_point_centres(lr, dir, sea, gvec)
+                } else {
+                    self.relief_point(lr, src, dir, e, sea, gvec)
+                };
+                let fall = |cell: f64, i: i64, j: i64| self.hex_fall(lr, pt.face, i, j, cell);
+                let (an, ab) = lr.amplitude_at(&pt);
+                let (pn, pp) = lr.amplitude_proven(&pt);
+                (f * lr.relief(&pt, &fall), f * an, f * ab, f * pn, f * pp)
+            } else {
+                (0.0, 0.0, 0.0, 0.0, 0.0)
+            };
         let h_pre = self.compose_with(dir, e, crease, plain_only);
         let band_m = if lr.file.shore_band_mult > 0.0 {
-            (lr.file.shore_band_mult * if lr.file.shore_amp >= 2.0 {
-                a_neg
-            } else if lr.file.shore_amp > 0.0 {
-                a_bnd
-            } else {
-                a_nom
-            })
+            (lr.file.shore_band_mult
+                * if lr.file.shore_amp >= 2.0 {
+                    a_neg
+                } else if lr.file.shore_amp > 0.0 {
+                    a_bnd
+                } else {
+                    a_nom
+                })
             .max(lr.file.shore_band_m)
         } else {
             lr.file.shore_band_m
@@ -896,7 +922,17 @@ impl ErosionField<'_> {
         let h_nonet = if rel == 0.0 { h_pre } else { h_pre + fade * rel };
         let mut h = h_nonet;
         let (mut bind_sea, mut bind_lake) = (false, false);
-        if lr.file.shore_net > 0.0 {
+        if lr.file.net_rule > 0.0 {
+            // GEN-234: binds are counted before the net; the net raises by `w max(0, min(h_pre, level) - h)`
+            bind_sea = h_pre >= sea && h_nonet < sea;
+            bind_lake = lake.is_some() && lake_wr > 0.0 && h_pre >= lake_level && h_nonet < lake_level;
+            if lr.file.shore_net > 0.0 {
+                h += (h_pre.min(sea) - h).max(0.0);
+                if lake.is_some() && lake_wr > 0.0 {
+                    h += lake_wr * (h_pre.min(lake_level) - h).max(0.0);
+                }
+            }
+        } else if lr.file.shore_net > 0.0 {
             if h_pre >= sea && h < sea {
                 h = sea;
                 bind_sea = true;
@@ -906,6 +942,8 @@ impl ErosionField<'_> {
                 bind_lake = true;
             }
         }
+        let cut_sea = h_pre >= sea && h < sea;
+        let cut_lake = lake.is_some() && lake_wr > 0.0 && h_pre >= lake_level && h < lake_level;
         ShoreEval {
             e,
             crease,
@@ -927,7 +965,113 @@ impl ErosionField<'_> {
             lake_d,
             h0,
             split: f,
+            split_alt: f_alt,
+            cut_sea,
+            cut_lake,
         }
+    }
+
+    /// E1 Stop A: GEN-187's interpolant of the crease detail from the four layer cell centres around `dir` (cross-faded at a cube edge as the
+    /// layer's stencil is); 0 at a centre.
+    fn crease_interpolant(&self, src: &dyn LatticeSource, dir: Vec3, cached: bool) -> f64 {
+        let Some((layer, _)) = &self.layer else { return 0.0 };
+        let stencil = layer.centres_around(dir);
+        if stencil.at_centre {
+            return 0.0;
+        }
+        let mut interpolant = 0.0;
+        for ((centre, w), cell) in stencil.centres.iter().zip(&stencil.cells) {
+            if *w > 0.0 {
+                interpolant += w * self.crease_centre(src, *centre, *cell, cached);
+            }
+        }
+        interpolant
+    }
+
+    /// E1 Stop A: the unpinned crease detail at a layer cell centre (main's `centre_detail` without the spike's relief), memoised by this thread.
+    fn crease_centre(&self, src: &dyn LatticeSource, centre: Vec3, cell: (u8, u32, u32), cached: bool) -> f64 {
+        if let Some(v) = CREASE_MEMO.with(|m| {
+            let m = m.borrow();
+            if m.0 == self.id {
+                m.1.get(&cell).copied()
+            } else {
+                None
+            }
+        }) {
+            return v;
+        }
+        let e = self.base_via_c(src, centre, cached);
+        let g = self.gradient_vec_via_c(src, centre, cached).length() / self.radius_m;
+        let v = self.crease_detail(centre, e, g);
+        if v.is_finite() {
+            CREASE_MEMO.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.0 != self.id || m.1.len() >= PIN_MEMO_CAP {
+                    m.0 = self.id;
+                    m.1.clear();
+                }
+                m.1.insert(cell, v);
+            });
+        }
+        v
+    }
+
+    /// E1 Stop A: GEN-231's `B_s`: the cubic B-spline of the bake's 4 x 4 lattice stencil at `dir` (drivers only), with its tangent gradient in metres
+    /// per radian and its Laplacian in metres per radian squared (on the face's lattice axes; no cube-edge cross-fade: an interior read).
+    pub fn bspline_base(&self, src: &dyn LatticeSource, dir: Vec3) -> Result<(f64, Vec3, f64), String> {
+        let res = src.res();
+        let at = crate::global::locate_direction(res, &TangentWarp, dir).map_err(|e| format!("{e:?}"))?;
+        let (i0, j0) = (i64::from(at.i) - 1, i64::from(at.j) - 1);
+        let hit =
+            BS_LAST.with(|c| c.borrow().filter(|(id, f, a, b, _)| *id == self.id && *f == at.face.0 && *a == i0 && *b == j0).map(|x| x.4));
+        let p = match hit {
+            Some(p) => p,
+            None => {
+                let mut p = [[0.0f64; 4]; 4];
+                for (r, row) in p.iter_mut().enumerate() {
+                    for (c, v) in row.iter_mut().enumerate() {
+                        *v = crate::global::c1_node(src, &TangentWarp, at.face, i0 + c as i64, j0 + r as i64)
+                            .map_err(|e| format!("{e:?}"))?;
+                    }
+                }
+                BS_LAST.with(|c| *c.borrow_mut() = Some((self.id, at.face.0, i0, j0, p)));
+                p
+            }
+        };
+        let w = |t: f64| {
+            let (t2, t3) = (t * t, t * t * t);
+            [
+                (1.0 - t) * (1.0 - t) * (1.0 - t) / 6.0,
+                (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0,
+                (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0,
+                t3 / 6.0,
+            ]
+        };
+        let w1 = |t: f64| [-0.5 * (1.0 - t) * (1.0 - t), 1.5 * t * t - 2.0 * t, -1.5 * t * t + t + 0.5, 0.5 * t * t];
+        let w2 = |t: f64| [1.0 - t, 3.0 * t - 2.0, 1.0 - 3.0 * t, t];
+        let (tu, tv) = (at.wu, at.wv);
+        let (wx, wy, dx, dy, ddx, ddy) = (w(tu), w(tv), w1(tu), w1(tv), w2(tu), w2(tv));
+        let (mut v, mut gx, mut gy, mut lxx, mut lyy) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for r in 0..4 {
+            for c in 0..4 {
+                v += wy[r] * wx[c] * p[r][c];
+                gx += wy[r] * dx[c] * p[r][c];
+                gy += dy[r] * wx[c] * p[r][c];
+                lxx += wy[r] * ddx[c] * p[r][c];
+                lyy += ddy[r] * wx[c] * p[r][c];
+            }
+        }
+        // the tangent of a lattice step along each axis (radians a cell), at the point
+        let half = f64::from(res) * 0.5;
+        let (x, y) = (f64::from(at.i) + tu, f64::from(at.j) + tv);
+        let at_dir = |xx: f64, yy: f64| planet_core::cube::face_to_direction(&TangentWarp, at.face, xx / half - 1.0, yy / half - 1.0);
+        let tan = |q: Vec3| q - dir * q.dot(dir);
+        let a = tan(at_dir(x + 0.5, y) - at_dir(x - 0.5, y));
+        let b = tan(at_dir(x, y + 0.5) - at_dir(x, y - 0.5));
+        let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
+        let det = aa * bb - ab * ab;
+        let (al, be) = ((gx * bb - gy * ab) / det, (gy * aa - gx * ab) / det);
+        Ok((v, a * al + b * be, lxx / aa + lyy / bb))
     }
 
     /// SPIKE-166: the layer's cells a face edge and the sea level, if the layer is read.
@@ -963,6 +1107,10 @@ impl ErosionField<'_> {
                 lake_d: s.lake_d,
                 h0: s.h0,
                 split: s.split,
+                split_alt: s.split_alt,
+                crease: s.crease,
+                cut_sea: s.cut_sea,
+                cut_lake: s.cut_lake,
             };
         }
         let (e, detail) = self.pinned_detail_via_c(&self.src, dir, true);
@@ -997,6 +1145,10 @@ impl ErosionField<'_> {
             lake_d: f64::NAN,
             h0: f64::NAN,
             split: f64::NAN,
+            split_alt: f64::NAN,
+            crease: f64::NAN,
+            cut_sea: false,
+            cut_lake: false,
         }
     }
 
@@ -1658,6 +1810,16 @@ impl ErosionField<'_> {
         // the point's slope and curvature
         let mut g = gvec * (1.0 / self.radius_m);
         let mut lap = 0.0;
+        if lr.file.driver_read > 0.0 {
+            // E1 Stop A: GEN-231's `B_s + L_s`: the bake's B-spline gradient and Laplacian replace the C1 base's central difference
+            match self.bspline_base(&self.src, dir) {
+                Ok((_, gb, lb)) => {
+                    g = gb * (1.0 / self.radius_m);
+                    lap = lb / (self.radius_m * self.radius_m);
+                }
+                Err(e) => self.fail_text(&e),
+            }
+        }
         match if lr.file.slope_read > 0.0 { layer.change_gradient_lap_smoothed(dir) } else { layer.change_gradient_lap(dir) } {
             Ok((gl, l)) => {
                 g = g + gl * (1.0 / self.radius_m);
@@ -1722,11 +1884,21 @@ impl ErosionField<'_> {
         let pt = self.relief_point_r2(lr, dir, *sea, gvec);
         let lap = if lr.file.slope_read > 0.0 { layer.change_gradient_lap_smoothed(dir) } else { layer.change_gradient_lap(dir) }
             .map_or(f64::NAN, |(_, l)| l / (self.radius_m * self.radius_m));
+        let lap = if lr.file.driver_read > 0.0 {
+            lap + self.bspline_base(&self.src, dir).map_or(f64::NAN, |(_, _, l)| l / (self.radius_m * self.radius_m))
+        } else {
+            lap
+        };
         Some((crate::local_relief::slope_deg(pt.grad), lap, pt.recipe_weights))
     }
 
     /// E1 step 0: the slope's parts at `dir` (m/m): the bake's gradient, the layer change's plain-read gradient and its smoothed-read gradient (x, y in
     /// the tangent plane as world vectors), and the bake's cells a face edge.
+    pub fn bspline_slope(&self, dir: Vec3) -> Option<Vec3> {
+        self.bspline_base(&self.src, dir).ok().map(|(_, g, _)| g * (1.0 / self.radius_m))
+    }
+
+    /// E1 step 0: the slope's parts at `dir` (m/m): see [`Self::bspline_slope`] for GEN-231's `B_s` gradient.
     pub fn slope_parts(&self, dir: Vec3) -> Option<(Vec3, Vec3, Vec3, u32)> {
         let (layer, _) = self.layer.as_ref()?;
         let g = self.gradient_vec_via_c(&self.src, dir, false) * (1.0 / self.radius_m);

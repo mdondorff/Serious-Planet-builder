@@ -1,0 +1,10 @@
+family 0: range [-6.9525, 2.7978] clipped [-3.4997, 2.7893]; max adjacent difference u 2.9019 v 1.9957, clipped u 2.1465 v 1.7593
+family 1: range [-3.6282, 3.8692] clipped [-3.3104, 3.3785]; max adjacent difference u 0.4794 v 0.4321, clipped u 0.4794 v 0.4321
+recipe rock: A 3 basis Perlin k 4 warp 22 / 150 gully 2.5 / 44 (1 oct), inv_norm 0.846969, inv_gully_norm 1.000000, octaves [64.000: 1.0000, 33.161: 0.5500, 17.182: 0.3025]; stamps cell 112 texel 2
+measured rock noise: max 1.2348 (51.0 deg), p99.99 1.0436, p99 0.6997 (35.0 deg) over 200000 points
+measured rock noise without gullies: max 0.9644 (44.0 deg), p99.99 0.8364, p99 0.5906 (30.6 deg) over 200000 points
+measured rock stamps (raw exemplars): max 5.4039 (79.5 deg), p99.99 4.0463, p99 2.3866 (67.3 deg) over 200000 points
+recipe meadow: A 0.6 basis Perlin k 0 warp 20 / 120 gully 0 / 56 (0 oct), inv_norm 0.937612, inv_gully_norm 0.000000, octaves [48.000: 1.0000, 24.870: 0.3500, 12.886: 0.1225]; stamps cell 96 texel 2
+measured meadow noise: max 0.2556 (14.3 deg), p99.99 0.1984, p99 0.1320 (7.5 deg) over 200000 points
+measured meadow noise without gullies: max 0.2556 (14.3 deg), p99.99 0.1984, p99 0.1320 (7.5 deg) over 200000 points
+measured meadow stamps (raw exemplars): max 0.3047 (16.9 deg), p99.99 0.2494, p99 0.1446 (8.2 deg) over 200000 points

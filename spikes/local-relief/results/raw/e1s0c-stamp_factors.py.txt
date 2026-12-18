@@ -1,0 +1,64 @@
+# E1 Stop A (task 4.4): the stamps' geometric factors.
+# 1. Hex weights: wt_t = b_t^4 / sum_s b_s^4 over the three barycentrics of an equilateral triangle of height hh; |grad b_t| = 1 / hh.
+#    The weight part of grad(sum wt e / sqrt(sum wt^2)) is sum_t e_t c_t, c_t = grad wt_t / sqrt(S2) - wt_t (sum_s wt_s grad wt_s) / S2^1.5.
+#    Bound: E * max over the triangle of sum_t |c_t| (in units of 1 / hh). Also the value factor sum wt / sqrt(S2) <= sqrt 3.
+# 2. The face plane's metric: plane metres = s R pi/4 with s = (4/pi) atan(x / z) (TangentWarp); L_face = max over the face of the largest
+#    singular value of d(plane) / d(ground arc).
+import numpy as np
+
+# barycentric gradients of an equilateral triangle with unit height: three unit vectors at 120 degrees (pointing to each vertex from the opposite edge)
+G = np.array([[np.cos(a), np.sin(a)] for a in (np.pi / 2, np.pi / 2 + 2 * np.pi / 3, np.pi / 2 + 4 * np.pi / 3)])
+def factors(b):
+    b4 = b ** 4
+    B4 = b4.sum(-1, keepdims=True)
+    wt = b4 / B4
+    db4 = 4 * b[..., :, None] ** 3 * G[None, :, :]              # grad b_t^4, unit height
+    dB4 = db4.sum(-2, keepdims=True)
+    dwt = (db4 * B4[..., None] - b4[..., None] * dB4) / B4[..., None] ** 2
+    S2 = (wt ** 2).sum(-1, keepdims=True)
+    mix = (wt[..., None] * dwt).sum(-2, keepdims=True)
+    c = dwt / np.sqrt(S2)[..., None] - wt[..., None] * mix / S2[..., None] ** 1.5
+    return np.linalg.norm(c, axis=-1).sum(-1), (wt.sum(-1) / np.sqrt(S2[..., 0]))
+
+n = 2001
+u = np.linspace(0, 1, n)
+U, V = np.meshgrid(u, u, indexing='ij')
+mask = U + V <= 1
+b = np.stack([U[mask], V[mask], 1 - U[mask] - V[mask]], -1)
+c, vf = factors(b)
+k = c.argmax()
+print(f"hex weight-gradient factor max sum |c_t| = {c.max():.5f} / hh at b = {b[k]}; value factor max {vf.max():.5f} (sqrt 3 = {np.sqrt(3):.5f})")
+# local refinement around the maximum (the function is smooth inside the triangle)
+best = c.max(); bb = b[k]
+rng = np.random.default_rng(3)
+for it in range(20000):
+    s = 0.01 * 0.9995 ** it
+    x = bb[:2] + rng.normal(size=2) * s
+    if x.min() < 0 or x.sum() > 1:
+        continue
+    y = np.array([x[0], x[1], 1 - x.sum()])
+    v = factors(y[None])[0][0]
+    if v > best:
+        best, bb = v, y
+print(f"refined max {best:.6f} / hh at b = {bb}")
+
+# 2. face plane metric
+def plane_jac(x, y):
+    # point on the face z = 1 plane (x, y), direction d = (x, y, 1) / r; plane coords P = R pi/4 * (4/pi) atan(x), atan(y) = R atan(x), R atan(y) (R = 1)
+    d = np.array([x, y, 1.0]); r = np.linalg.norm(d); d /= r
+    # tangent basis of the sphere at d, and the derivative of (x, y) along it: x = d0 / d2, y = d1 / d2
+    t1 = np.cross(d, [0, 1, 0]); t1 /= np.linalg.norm(t1); t2 = np.cross(d, t1)
+    J = np.zeros((2, 2))
+    for j, t in enumerate((t1, t2)):
+        dx = (t[0] * d[2] - d[0] * t[2]) / d[2] ** 2
+        dy = (t[1] * d[2] - d[1] * t[2]) / d[2] ** 2
+        J[0, j] = dx / (1 + x * x)
+        J[1, j] = dy / (1 + y * y)
+    return np.linalg.svd(J, compute_uv=False)
+best = 0; arg = None
+for x in np.linspace(-1, 1, 201):
+    for y in np.linspace(-1, 1, 201):
+        sv = plane_jac(x, y)
+        if sv[0] > best:
+            best, arg = sv[0], (x, y)
+print(f"L_face (largest d plane / d ground over the face) = {best:.5f} at plane (x, y) = {arg}; smallest at centre {plane_jac(0, 0)}")

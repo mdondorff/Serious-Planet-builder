@@ -1,0 +1,44 @@
+G_N raw <= 3.8 -> G = 7.0300 per lattice unit; H raw <= 101.844 -> 188.41; damping factor 0.6495; profile 2.8444; wave 14.6633
+rock noise: |J| 2.7859; fBm 1.7797 (no damping derivative) + 2.8115 (damping derivative); gullies 2.3698
+  S_i = 19.392 (87.0 deg); without the damping-derivative term 11.560 (85.1 deg); fBm alone 12.791 (85.5 deg); unwarped 6.961
+    octave cell 64.000 a 1.0000: grad part 0.10984 damping part 0.00000
+    octave cell 33.161 a 0.5500: grad part 0.11660 damping part 0.18904
+    octave cell 17.182 a 0.3025: grad part 0.12377 damping part 0.36421
+meadow noise: |J| 3.0294; fBm 0.3513 (no damping derivative) + 0.0000 (damping derivative); gullies 0.0000
+  S_i = 1.064 (46.8 deg); without the damping-derivative term 1.064 (46.8 deg); fBm alone 1.064 (46.8 deg); unwarped 0.351
+    octave cell 48.000 a 1.0000: grad part 0.14646 damping part 0.00000
+    octave cell 24.870 a 0.3500: grad part 0.09893 damping part 0.00000
+    octave cell 12.886 a 0.1225: grad part 0.06683 damping part 0.00000
+with the sub-12 m column (recipes-r2 sub12_min_wavelength_m 1, sub12_gain 0.55; octaves outside inv_norm):
+rock sub12 noise: |J| 2.7859; fBm 4.7071 (no damping derivative) + 19.5942 (damping derivative); gullies 2.3698
+  S_i = 74.303 (89.2 deg); without the damping-derivative term 19.715 (87.1 deg); fBm alone 67.701 (89.2 deg); unwarped 26.671
+    octave cell 64.000 a 1.0000: grad part 0.10984 damping part 0.00000
+    octave cell 33.161 a 0.5500: grad part 0.11660 damping part 0.18904
+    octave cell 17.182 a 0.3025: grad part 0.12377 damping part 0.36421
+    octave cell 8.903 a 0.1664: grad part 0.13137 damping part 0.53693
+    octave cell 4.613 a 0.0915: grad part 0.13945 damping part 0.71690
+    octave cell 2.390 a 0.0503: grad part 0.14804 damping part 0.91325
+    octave cell 1.238 a 0.0277: grad part 0.15719 damping part 1.13543
+meadow sub12 noise: |J| 3.0294; fBm 0.6058 (no damping derivative) + 0.0000 (damping derivative); gullies 0.0000
+  S_i = 1.835 (61.4 deg); without the damping-derivative term 1.835 (61.4 deg); fBm alone 1.835 (61.4 deg); unwarped 0.606
+    octave cell 48.000 a 1.0000: grad part 0.14646 damping part 0.00000
+    octave cell 24.870 a 0.3500: grad part 0.09893 damping part 0.00000
+    octave cell 12.886 a 0.1225: grad part 0.06683 damping part 0.00000
+    octave cell 6.677 a 0.0674: grad part 0.07094 damping part 0.00000
+    octave cell 3.459 a 0.0371: grad part 0.07531 damping part 0.00000
+    octave cell 1.792 a 0.0204: grad part 0.07995 damping part 0.00000
+a billow recipe with rock's numbers (not in recipes-r2; shows the B'' term):
+billow-rock noise: |J| 2.7859; fBm 3.5594 (no damping derivative) + 33.9053 (damping derivative); gullies 2.3698
+  S_i = 110.974 (89.5 deg); without the damping-derivative term 16.518 (86.5 deg); fBm alone 104.372 (89.5 deg); unwarped 39.835
+    octave cell 64.000 a 1.0000: grad part 0.21969 damping part 0.00000
+    octave cell 33.161 a 0.5500: grad part 0.23320 damping part 2.10033
+    octave cell 17.182 a 0.3025: grad part 0.24754 damping part 4.57156
+raw exemplars (the spike's pack):
+rock stamps: exemplar part 13.725, hex-weight part 6.704: S_i = 20.429 (87.2 deg)
+meadow stamps: exemplar part 0.503, hex-weight part 0.871: S_i = 1.374 (53.9 deg)
+soft-clipped exemplars (GEN-233, E = 3.5 bound):
+rock stamps: exemplar part 10.816, hex-weight part 3.375: S_i = 14.191 (86.0 deg)
+meadow stamps: exemplar part 0.503, hex-weight part 0.787: S_i = 1.291 (52.2 deg)
+limit 35 deg: tan = 0.7002
+limit 40 deg: tan = 0.8391
+limit 45 deg: tan = 1.0000
