@@ -1,0 +1,1 @@
+- 2026-12-18 local-relief-cpu (S-Erosion-10 E1, PR 1): spec deltas of the local relief on the CPU (ADR 0144 points 1-7, 9): GEN-109, GEN-187, GEN-203, GEN-205 changed; GEN-230 to GEN-235 and TEST-240 to TEST-245 added
