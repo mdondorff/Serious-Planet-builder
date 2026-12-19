@@ -286,7 +286,7 @@ fn scoped_static(render: &'static [&'static str], app: &'static [&'static str]) 
 /// Conservative by design: global, core, toolchain, golden or unmapped low-level paths fall back to full tier C.
 fn map_golden_path(raw: &str) -> PathGpuEffect {
     let p = raw.replace('\\', "/");
-    if p == "Cargo.toml" || p == "Cargo.lock" || p.starts_with(".cargo/") || p.starts_with(".config/") || p.starts_with("tests/goldens/") {
+    if p == "Cargo.toml" || p == "Cargo.lock" || p.starts_with(".cargo/") || p.starts_with("tests/goldens/") {
         return PathGpuEffect::Full(format!("global/golden path `{p}`"));
     }
     if p == "crates/render/tests/relief_twin.wgsl" {
@@ -616,6 +616,9 @@ pub fn gpu_scope(changed: &[String], full: bool, declared: bool) -> GpuScope {
     }
     if declared {
         return GpuScope::Full { reason: "--declared (every declared golden candidate must run)".into() };
+    }
+    if let Some(cfg) = changed.iter().find(|p| p.replace('\\', "/").starts_with(".config/")) {
+        return GpuScope::Full { reason: format!("global/nextest config `{cfg}`") };
     }
     let triggers = golden_triggers(changed);
     if triggers.is_empty() {
@@ -1047,6 +1050,11 @@ R  a.md -> docs/b.md
         assert!(fw.1.contains("gpu_water") && fw.1.contains("gpu_water_coverage"));
         assert!(gpu_scope(&paths(&["crates/streaming/src/horizonjobs.rs"]), false, false).nextest_selection().is_some());
         assert!(gpu_scope(&paths(&["crates/cache/src/river_gate.rs"]), false, false).nextest_selection().is_some());
+
+        // `.config/` paired with a scoped golden path (or alone) falls back to full tier C (BUILD-095) without altering BUILD-016.
+        assert!(gpu_scope(&paths(&[".config/nextest.toml"]), false, false).nextest_selection().is_none());
+        assert!(gpu_scope(&paths(&[".config/nextest.toml", "crates/render/src/terrain.rs"]), false, false).nextest_selection().is_none());
+        assert!(gpu_scope(&paths(&[r".config\nextest.toml", "crates/render/src/terrain.rs"]), false, false).nextest_selection().is_none());
 
         // Full fallback: `--full`, `--declared`, global/toolchain/golden/core/world-def/testkit/orchestrator/unmapped files.
         assert!(gpu_scope(&paths(&["crates/render/src/terrain.rs"]), true, false).nextest_selection().is_none());

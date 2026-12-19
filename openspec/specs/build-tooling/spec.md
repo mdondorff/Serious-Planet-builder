@@ -1879,7 +1879,7 @@ Status: active
 Source: S-Erosion-10 side track S1 (lead handoff 2026-12-19: one heavy run at a time for prepush), BUILD-026, BUILD-080, BUILD-081, TEST-250
 Detail:
 - `prepush` uses `heavy::with_exclusive("prepush", ...)` (holding all `PLANET_HEAVY_SLOTS` slots, holder notes labelled `exclusive`), preventing concurrent heavy jobs from contending on CPU, RAM and WARP during prepush;
-- if another heavy job already holds any slot, `prepush` takes a FIFO ticket (`BUILD-081`) and prints `waiting for <holders>; 'prepush' is queued`;
+- if another heavy job already holds any slot, `prepush` takes a FIFO ticket (`BUILD-081`) and prints `waiting for <holders>; \`prepush\` is queued`;
 - when `--full` is passed, `prepush` includes `test gpu` and therefore needs the exclusive heavy lock even on a diff with no golden-producing crate path.
 
 #### Scenario: Prepush queues exclusively behind a running heavy job
