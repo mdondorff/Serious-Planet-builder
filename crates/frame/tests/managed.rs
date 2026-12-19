@@ -85,11 +85,13 @@ impl TileSource<CompactTile> for Source {
             skirt_depth: 0.0,
             flip: false,
             relief_m: 0.0,
+            deviation_bound_m: 0.0,
             climate_words: [0; planet_generators::climate::CLIMATE_TEXELS],
             driver_words: [0; planet_generators::drivers::DRIVER_TEXELS],
             channel_words: [0; planet_generators::drivers::DRIVER_TEXELS],
             texels: Vec::new(),
             parent_words: Vec::new(),
+            parent_heights: Vec::new(),
         })
     }
 }

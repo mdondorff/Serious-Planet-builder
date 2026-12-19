@@ -147,7 +147,14 @@ impl TileDriverRanges {
                 sum_n[1] += nf[1];
                 sum_n[2] += nf[2];
                 normals.push(nf);
+                height_m.add(f64::from(t.h_origin) + f64::from(t.parent_rel_height(i, j)));
             }
+        }
+        // GEN-237: widen height_m by the tile's band-limit deviation bound (and quantization / f32 origin slack) so TileDriverRanges encloses unfiltered heights and lapsed temperatures.
+        let origin_slack = 0.5 * f64::from(t.h_origin.abs()).max(1.0) * f64::from(f32::EPSILON);
+        let h_pad = t.deviation_bound_m + t.height_error_bound_m() + origin_slack;
+        if h_pad > 0.0 {
+            height_m = Iv(height_m.0 - h_pad, height_m.1 + h_pad);
         }
         let m_len = libm::sqrt(sum_n[0] * sum_n[0] + sum_n[1] * sum_n[1] + sum_n[2] * sum_n[2]);
         let slope_cos = if m_len <= 1e-12 {

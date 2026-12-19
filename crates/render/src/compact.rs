@@ -46,6 +46,7 @@ pub(crate) fn slot_access_wgsl(cells: u32) -> String {
         .replace("{CHANNEL_WORD}", &(SLOT_CHANNEL_OFFSET / 4).to_string())
         .replace("{TEXEL_WORD}", &(SLOT_TEXEL_OFFSET / 4).to_string())
         .replace("{PARENT_WORD}", &(planet_generators::compact::slot_parent_offset(cells) / 4).to_string())
+        .replace("{PARENT_HEIGHT_WORD}", &(planet_generators::compact::slot_parent_height_offset(cells) / 4).to_string())
         .replace("{NORMAL_SCALE}", &format!("{NORMAL_SCALE:?}"))
         .replace("{LAPSE_C_PER_M}", &format!("{:?}", (LAPSE_C_PER_KM / 1000.0) as f32))
 }
@@ -63,6 +64,7 @@ const DRIVER_WORD: u32 = {DRIVER_WORD}u;
 const CHANNEL_WORD: u32 = {CHANNEL_WORD}u;
 const TEXEL_WORD: u32 = {TEXEL_WORD}u;
 const PARENT_WORD: u32 = {PARENT_WORD}u;
+const PARENT_HEIGHT_WORD: u32 = {PARENT_HEIGHT_WORD}u;
 const NORMAL_SCALE: f32 = {NORMAL_SCALE};
 // The climate's lapse rate in degrees C per metre (GEN-220): the Rust constant `global::LAPSE_C_PER_KM` over 1,000, the one number of the CPU query and this shader (CON-28).
 const LAPSE_C_PER_M: f32 = {LAPSE_C_PER_M};
@@ -149,6 +151,13 @@ fn texel(i: i32, j: i32) -> vec2<u32> {
 
 fn rel_height(t: vec2<u32>) -> f32 {
     return hr_min + f32(t.x) * hr_step;
+}
+
+// Parent-band relative height of even lattice vertex (i, j) (GEN-025, LOD-015).
+fn parent_rel_height(i: i32, j: i32) -> f32 {
+    let half = CELLS / 2;
+    let k = origin + PARENT_HEIGHT_WORD + u32((j / 2) * (half + 1) + (i / 2));
+    return hr_min + f32(block[k]) * hr_step;
 }
 
 fn texel_normal(t: vec2<u32>) -> vec3<f32> {
@@ -262,9 +271,9 @@ fn preview_place(o_rel: vec3<f32>, nup: vec4<f32>, i: i32, j: i32, hr: f32, k0: 
     return vec4<f32>(p.xyz + up * b.delta, p.w + b.delta);
 }
 
-// A neighbour for the parent-grid target: the preview's displaced vertex for a previewed node, the plain one otherwise.
+// An even lattice vertex placed at its parent-band height (LOD-015): the preview's displaced vertex for a previewed node, the plain one otherwise.
 fn cplace(previewed: bool, o_rel: vec3<f32>, nup: vec4<f32>, i: i32, j: i32, k0: u32) -> vec4<f32> {
-    let hr = rel_height(texel(i, j));
+    let hr = parent_rel_height(i, j);
     if (previewed) {
         return preview_place(o_rel, nup, i, j, hr, k0);
     }
@@ -316,15 +325,17 @@ fn terrain_vertex(inst: u32, vi: u32) -> VsOut {
         flat_w = b0.flat_w;
         own = vec4<f32>(own.xyz + vup * b0.delta, own.w + b0.delta);
     }
-    // The parent-grid target (exact): the average of the neighbours' positions and heights, as tile_mesh_field builds it.
-    var coarse = own;
+    // The parent-grid target (LOD-015): even vertices morph to their parent-band height; odd vertices morph to the edge or diagonal midpoint of adjacent parent-band even vertices.
     let odd_i = (i & 1) == 1;
     let odd_j = (j & 1) == 1;
-    if (odd_i && !odd_j) {
+    var coarse: vec4<f32>;
+    if (!odd_i && !odd_j) {
+        coarse = cplace(previewed, node.origin_rel.xyz, node.up, i, j, k0);
+    } else if (odd_i && !odd_j) {
         coarse = 0.5 * (cplace(previewed, node.origin_rel.xyz, node.up, i - 1, j, k0) + cplace(previewed, node.origin_rel.xyz, node.up, i + 1, j, k0));
     } else if (!odd_i && odd_j) {
         coarse = 0.5 * (cplace(previewed, node.origin_rel.xyz, node.up, i, j - 1, k0) + cplace(previewed, node.origin_rel.xyz, node.up, i, j + 1, k0));
-    } else if (odd_i && odd_j) {
+    } else {
         coarse = 0.5 * (cplace(previewed, node.origin_rel.xyz, node.up, i - 1, j - 1, k0) + cplace(previewed, node.origin_rel.xyz, node.up, i + 1, j + 1, k0));
     }
     var pos = own.xyz;

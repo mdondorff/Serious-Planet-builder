@@ -23,10 +23,10 @@ const R: f64 = 6_371_000.0;
 const PIN_BAKE_RES: u32 = 256;
 const CELLS: u32 = 32;
 
-/// Slots of the compact tile at the mid / high share: 15 / 23 blocks of 12,237 slots (cells 32, 128 MiB, slot of 10,968 B, STRM-006).
-// MESH_VERSION 12, parent block, GEN-025: blocks of 12,237 slots of 10,968 B (13,678 of 9,812 B before): 183,555 and 281,451 slots.
-const COMPACT_MID_SLOTS: u64 = 15 * 12_237;
-const COMPACT_HIGH_SLOTS: u64 = 23 * 12_237;
+/// Slots of the compact tile at the mid / high share: 15 / 23 blocks of 11,070 slots (cells 32, 128 MiB, slot of 12,124 B, STRM-006).
+// MESH_VERSION 13, parent height block, GEN-025: blocks of 11,070 slots of 12,124 B (12,237 of 10,968 B before): 166,050 and 254,610 slots.
+const COMPACT_MID_SLOTS: u64 = 15 * 11_070;
+const COMPACT_HIGH_SLOTS: u64 = 23 * 11_070;
 
 /// The tiles with all their ancestors down to the render `floor` (LOD-011: no tile above the floor is ever a member).
 fn closure(tiles: impl IntoIterator<Item = TileId>, floor: u8) -> BTreeSet<TileId> {

@@ -516,6 +516,73 @@ pub trait HeightField: Send + Sync {
     fn water_cull_revision(&self) -> u64 {
         0
     }
+    /// Band-limit version for tile-level relief filtering (GEN-236): 0 without band-limited local relief (preserving non-recipe height keys),
+    /// `LOCAL_RELIEF_BAND_LIMIT_VERSION` when active. Every wrapper forwards it.
+    fn band_limit_version(&self) -> u32 {
+        0
+    }
+    /// Proven upper bound in metres on `|height(dir) - tile_height(dir, L)|` over `tile` at `cells` and `radius_m` (GEN-237):
+    /// `0.0` without band limiting and at fine levels where every term weighs 1. Every wrapper forwards it.
+    fn tile_deviation_bound_m(&self, _tile: TileId, _cells: u32, _radius_m: f64) -> f64 {
+        0.0
+    }
+    /// Band-limited heights of tile `id` on its `(res + 1)^2` lattice, row `l` major (GEN-236): defaults to unfiltered [`heights`](HeightField::heights).
+    fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+        let mut dirs = Vec::with_capacity(((res + 1) * (res + 1)) as usize);
+        for l in 0..=res {
+            for k in 0..=res {
+                dirs.push(id.sample_direction(map, res, k, l));
+            }
+        }
+        self.heights(&dirs)
+    }
+    /// Band-limited own (`s`) and parent (`2 s`) tile heights, unfiltered origin height (`LOD-009`) and climate of tile `id` in one batch (GEN-020, GEN-236).
+    /// Defaults to one deduplicated [`heights_and_climate`](HeightField::heights_and_climate) batch (unchanged bit for bit for fields without band limiting).
+    #[allow(clippy::too_many_arguments)]
+    fn tile_heights_and_climate(
+        &self,
+        map: &dyn FaceMapping,
+        id: TileId,
+        _cells: u32,
+        _radius_m: f64,
+        centre: Vec3,
+        own_dirs: &[Vec3],
+        parent_dirs: &[Vec3],
+        stop: &dyn Fn() -> bool,
+    ) -> (TileBandBatch, crate::climate::ClimateTexture) {
+        let mut dirs = Vec::with_capacity(1 + own_dirs.len() + parent_dirs.len());
+        dirs.push(centre);
+        dirs.extend_from_slice(own_dirs);
+        let parent_at: Vec<usize> = if parent_dirs.is_empty() {
+            Vec::new()
+        } else {
+            let key = |d: &Vec3| [d.x.to_bits(), d.y.to_bits(), d.z.to_bits()];
+            let mut seen: std::collections::HashMap<[u64; 3], usize> = dirs.iter().enumerate().map(|(i, d)| (key(d), i)).collect();
+            parent_dirs
+                .iter()
+                .map(|d| {
+                    *seen.entry(key(d)).or_insert_with(|| {
+                        dirs.push(*d);
+                        dirs.len() - 1
+                    })
+                })
+                .collect()
+        };
+        let (all, climate) = self.heights_and_climate(map, id, &dirs, stop);
+        let h_origin = all[0];
+        let own = all[1..1 + own_dirs.len()].to_vec();
+        let parent = parent_at.iter().map(|&i| all[i]).collect();
+        (TileBandBatch { h_origin, own, parent }, climate)
+    }
+}
+
+/// Band-limited height batch for one compact tile (GEN-236, LOD-009): unfiltered origin height, own-band (`s`) heights at `own_dirs`,
+/// and parent-band (`2 s`) heights at `parent_dirs` (empty when `parent_dirs` is empty).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TileBandBatch {
+    pub h_origin: f64,
+    pub own: Vec<f64>,
+    pub parent: Vec<f64>,
 }
 
 /// The reference generator ([`height_at`]) with a seed.
@@ -594,15 +661,10 @@ pub fn generate_tile(seed: u64, map: &dyn FaceMapping, id: TileId, res: u32) -> 
     generate_tile_field(&Reference(seed), map, id, res)
 }
 
-/// [`generate_tile`] for any height field: the field's heights at the tile's samples, rounded to `f32`. [`Reference`]
-/// gives exactly [`generate_tile`].
+/// [`generate_tile`] for any height field: the field's band-limited tile heights at the tile's samples, rounded to `f32` (GEN-236).
+/// [`Reference`] gives exactly [`generate_tile`].
 pub fn generate_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId, res: u32) -> TileData {
-    let mut heights = Vec::with_capacity(((res + 1) * (res + 1)) as usize);
-    for l in 0..=res {
-        for k in 0..=res {
-            heights.push(field.height(id.sample_direction(map, res, k, l)) as f32);
-        }
-    }
+    let heights = field.tile_heights_filtered(map, id, res).into_iter().map(|h| h as f32).collect();
     TileData { id, res, heights }
 }
 
@@ -649,6 +711,10 @@ pub fn cache_key_field(field: &dyn HeightField, map: &dyn FaceMapping, id: TileI
     v.push(hash_u64s(1, &fold_str(field.implementation_id())));
     v.push(hash_u64s(2, &fold_str(map.id())));
     v.extend_from_slice(&body_key_words(field));
+    let bl = field.band_limit_version();
+    if bl > 0 {
+        v.push(u64::from(bl));
+    }
     hash_u64s(0x006b_6579, &v)
 }
 
@@ -754,6 +820,28 @@ impl<F: HeightField> HeightField for Bound<F> {
     }
     fn bounds_monotone(&self) -> bool {
         self.field.bounds_monotone()
+    }
+    fn band_limit_version(&self) -> u32 {
+        self.field.band_limit_version()
+    }
+    fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
+        self.field.tile_deviation_bound_m(tile, cells, radius_m)
+    }
+    fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+        self.field.tile_heights_filtered(map, id, res)
+    }
+    fn tile_heights_and_climate(
+        &self,
+        map: &dyn FaceMapping,
+        id: TileId,
+        cells: u32,
+        radius_m: f64,
+        centre: Vec3,
+        own_dirs: &[Vec3],
+        parent_dirs: &[Vec3],
+        stop: &dyn Fn() -> bool,
+    ) -> (TileBandBatch, crate::climate::ClimateTexture) {
+        self.field.tile_heights_and_climate(map, id, cells, radius_m, centre, own_dirs, parent_dirs, stop)
     }
 }
 
@@ -864,6 +952,28 @@ impl<T: HeightField + ?Sized> HeightField for Box<T> {
     }
     fn water_cull_revision(&self) -> u64 {
         (**self).water_cull_revision()
+    }
+    fn band_limit_version(&self) -> u32 {
+        (**self).band_limit_version()
+    }
+    fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
+        (**self).tile_deviation_bound_m(tile, cells, radius_m)
+    }
+    fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+        (**self).tile_heights_filtered(map, id, res)
+    }
+    fn tile_heights_and_climate(
+        &self,
+        map: &dyn FaceMapping,
+        id: TileId,
+        cells: u32,
+        radius_m: f64,
+        centre: Vec3,
+        own_dirs: &[Vec3],
+        parent_dirs: &[Vec3],
+        stop: &dyn Fn() -> bool,
+    ) -> (TileBandBatch, crate::climate::ClimateTexture) {
+        (**self).tile_heights_and_climate(map, id, cells, radius_m, centre, own_dirs, parent_dirs, stop)
     }
 }
 /// A height generator (CON-06): it reads the definition only through a [`GenContext`] and returns the pure field it

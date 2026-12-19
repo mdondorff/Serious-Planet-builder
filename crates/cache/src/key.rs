@@ -375,6 +375,8 @@ pub const PARAM_BASIN_TABLE: u8 = 18;
 pub const PARAM_CHANNEL_GRAPH: u8 = 19;
 /// The parameters of a tile's channel record (the L layer's, the codes' version and the regional ratio; STRM-088).
 pub const PARAM_TILE_CHANNELS: u8 = 20;
+/// Band-limit version for tile-level local relief filtering (`HeightField::band_limit_version`, GEN-236; omitted when 0).
+pub const PARAM_BAND_LIMIT: u8 = 21;
 
 fn field_inputs(kind: Kind, field: &dyn HeightField, map: &dyn FaceMapping, tile: TileId, radius_m: f64) -> KeyInputs {
     assert!(
@@ -417,6 +419,10 @@ pub fn height_key(field: &dyn HeightField, map: &dyn FaceMapping, tile: TileId, 
     let field = planet_generators::height::key_source(field, tile, map);
     let mut inputs = field_inputs(Kind::Height, field, map, tile, radius_m);
     inputs.output_params.insert(PARAM_RESOLUTION, res.to_le_bytes().to_vec());
+    let bl = field.band_limit_version();
+    if bl > 0 {
+        inputs.output_params.insert(PARAM_BAND_LIMIT, bl.to_le_bytes().to_vec());
+    }
     // An authored stage chains the key of the same tile of the stage below, at the same resolution (STRM-027); the base's own key
     // carries a bake's stage key, so a stage has no field-wide source of its own.
     if let Some(upstream) = field.upstream() {

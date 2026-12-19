@@ -89,11 +89,11 @@ fn the_budget_is_the_provisional_1_mib_of_tile_data_and_node_records_are_inside_
 // spec: STRM-006
 #[test]
 fn a_full_ground_1m_fill_takes_the_frames_the_cap_allows_in_both_formats() {
-    // ADR 0033 point 9: a full ground-1m fill is 8,763 compact slots (96 MB at 10,968 B since MESH_VERSION 12, parent block, GEN-025; 86 MB at 9,812 B
-    // before). Whole tiles only: 95 per frame at 10,968 B (106 at 9,812 B).
+    // ADR 0033 point 9: a full ground-1m fill is 8,763 compact slots (106 MB at 12,124 B since MESH_VERSION 13, parent height block, GEN-025; 96 MB at 10,968 B
+    // before). Whole tiles only: 86 per frame at 12,124 B (95 at 10,968 B).
     let slots = 8_763u64;
     let compact = slot_bytes(32);
-    assert_eq!(compact, 10_968);
+    assert_eq!(compact, 12_124);
     let frames = |tile_bytes: u64| {
         let mut list: Vec<Waiting> = (0..slots).map(|i| w(tile(7, i), UploadClass::Draw, i as f64, tile_bytes)).collect();
         sort_waiting(&mut list);
@@ -105,12 +105,12 @@ fn a_full_ground_1m_fill_takes_the_frames_the_cap_allows_in_both_formats() {
         n
     };
     let per_frame = |b: u64| (DEFAULT_TILE_BYTES_PER_FRAME / b).max(1);
-    assert_eq!(per_frame(compact), 95);
-    assert_eq!(frames(compact), slots.div_ceil(95) as usize);
+    assert_eq!(per_frame(compact), 86);
+    assert_eq!(frames(compact), slots.div_ceil(86) as usize);
     assert_eq!(
         frames(compact),
-        93,
-        "96 MB / 1 MiB is 91.7 frames; whole tiles of 10,968 B make it 93 (STRM-006; 83 before MESH_VERSION 12)"
+        102,
+        "106 MB / 1 MiB is 101.3 frames; whole tiles of 12,124 B make it 102 (STRM-006; 93 before MESH_VERSION 13)"
     );
     let vertex = 58_608;
     assert_eq!(per_frame(vertex), 17);

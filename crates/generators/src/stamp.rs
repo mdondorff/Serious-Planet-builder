@@ -743,6 +743,43 @@ impl HeightField for StampStage<'_> {
             && map.id() == planet_world_def::cells::CELL_MAPPING_ID
             && self.items.footprint_empty(self.body, &self.layer, tile, STAGE_HALO)
     }
+
+    fn band_limit_version(&self) -> u32 {
+        self.base.band_limit_version()
+    }
+
+    fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
+        self.base.tile_deviation_bound_m(tile, cells, radius_m)
+    }
+
+    fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+        let mut dirs = Vec::with_capacity(((res + 1) * (res + 1)) as usize);
+        for l in 0..=res {
+            for k in 0..=res {
+                dirs.push(id.sample_direction(map, res, k, l));
+            }
+        }
+        let base = self.base.tile_heights_filtered(map, id, res);
+        self.add_stamps(&dirs, base, &|| false)
+    }
+
+    fn tile_heights_and_climate(
+        &self,
+        map: &dyn FaceMapping,
+        id: TileId,
+        cells: u32,
+        radius_m: f64,
+        centre: Vec3,
+        own_dirs: &[Vec3],
+        parent_dirs: &[Vec3],
+        stop: &dyn Fn() -> bool,
+    ) -> (crate::height::TileBandBatch, crate::climate::ClimateTexture) {
+        let (base, climate) = self.base.tile_heights_and_climate(map, id, cells, radius_m, centre, own_dirs, parent_dirs, stop);
+        let h_origin = self.add_stamps(&[centre], vec![base.h_origin], stop)[0];
+        let own = self.add_stamps(own_dirs, base.own, stop);
+        let parent = if parent_dirs.is_empty() { Vec::new() } else { self.add_stamps(parent_dirs, base.parent, stop) };
+        (crate::height::TileBandBatch { h_origin, own, parent }, climate)
+    }
 }
 
 impl StampStage<'_> {

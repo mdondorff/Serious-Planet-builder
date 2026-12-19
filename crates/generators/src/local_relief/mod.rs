@@ -18,6 +18,10 @@ use std::sync::Arc;
 
 /// The stage's version (GEN-230): it enters the field's keys.
 pub const LOCAL_RELIEF_VERSION: u32 = 1;
+/// The band-limit version (GEN-236): enters height and mesh keys when local relief is active.
+pub const LOCAL_RELIEF_BAND_LIMIT_VERSION: u32 = 1;
+/// Effective wavelength factor of a stamp recipe relative to its hex `cell_m` (GEN-236): `lambda_stamp = 0.5 * cell_m`.
+pub const STAMP_WAVELENGTH_FACTOR: f64 = 0.5;
 /// The land split's width over the sea level (GEN-230).
 pub const RELIEF_SPLIT_M: f64 = 2.5;
 /// The shore band's floor (GEN-234).
@@ -84,6 +88,26 @@ fn hash8(b: &[u8]) -> u64 {
     u64::from_le_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]])
 }
 
+/// Canonical vertex spacing in metres for a tile of `level` and `cells` cells on a body of radius `radius_m` (GEN-236),
+/// matching `LodParams::sample_spacing` bit for bit (`2.0 * band_spacing_m(L, cells, R) == band_spacing_m(L - 1, cells, R)`).
+pub fn band_spacing_m(level: u8, cells: u32, radius_m: f64) -> f64 {
+    radius_m * core::f64::consts::FRAC_PI_2 / (1u64 << level) as f64 / f64::from(cells)
+}
+
+/// Smooth band-limit weight `smoothstep(2 s, 4 s, lambda)` (GEN-236): `0.0` at and under `2 s`, `1.0` from `4 s`.
+pub fn band_weight(lambda_m: f64, spacing_m: f64) -> f64 {
+    let lo = 2.0 * spacing_m;
+    let hi = 4.0 * spacing_m;
+    if lambda_m <= lo {
+        0.0
+    } else if lambda_m >= hi {
+        1.0
+    } else {
+        let t = (lambda_m - lo) / (hi - lo);
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
 impl LocalRelief {
     /// Compiles `table` of body `body` (GEN-232) for a world of `seed` on a body of radius `radius_m`, the stamp ids supplied by `packs`.
     pub fn compile(table: &ReliefTable, body: &str, seed: u64, radius_m: f64, packs: &[Arc<StampPack>]) -> Result<LocalRelief, String> {
@@ -126,6 +150,48 @@ impl LocalRelief {
     /// Whether any recipe is a stamp recipe.
     pub fn has_stamps(&self) -> bool {
         self.plan.recipes().iter().any(|r| matches!(r.method, CompiledMethod::Stamps { .. }))
+    }
+
+    /// Whether any term of any recipe has `band_weight > 0` at vertex spacing `spacing_m` (GEN-236).
+    /// When false, coarse tiles skip driver reads, lattice reads, lake searches and relief evaluation.
+    pub fn has_active_terms(&self, spacing_m: f64) -> bool {
+        self.plan.recipes().iter().any(|r| match &r.method {
+            CompiledMethod::Noise(nr) => noise::noise_has_active_terms(nr, spacing_m),
+            CompiledMethod::Stamps { cell_m, .. } => band_weight(STAMP_WAVELENGTH_FACTOR * *cell_m, spacing_m) > 0.0,
+        })
+    }
+
+    /// Whether every term of every recipe has `band_weight == 1` at vertex spacing `spacing_m` (GEN-236).
+    pub fn is_full_band(&self, spacing_m: f64) -> bool {
+        self.plan.recipes().iter().all(|r| match &r.method {
+            CompiledMethod::Noise(nr) => noise::noise_is_full_band(nr, spacing_m),
+            CompiledMethod::Stamps { cell_m, .. } => band_weight(STAMP_WAVELENGTH_FACTOR * *cell_m, spacing_m) >= 1.0,
+        })
+    }
+
+    /// Proven upper bound on `|height(dir) - tile_height(dir, spacing_m)|` over a tile with stamp face-weight floor `sw2_min` (GEN-237).
+    /// Returns `0.0` at fine levels where every term has weight 1.
+    pub fn deviation_bound_m(&self, spacing_m: f64, sw2_min: f64) -> f64 {
+        if self.is_full_band(spacing_m) {
+            return 0.0;
+        }
+        let mut dev = 0.0f64;
+        for (i, r) in self.plan.recipes().iter().enumerate() {
+            let d = match &r.method {
+                CompiledMethod::Noise(nr) => noise::noise_deviation_bound_m(nr, spacing_m),
+                CompiledMethod::Stamps { cell_m, .. } => {
+                    let w = band_weight(STAMP_WAVELENGTH_FACTOR * *cell_m, spacing_m);
+                    if w >= 1.0 {
+                        0.0
+                    } else {
+                        let (neg, pos) = self.bounds_at(i, sw2_min);
+                        (1.0 - w) * neg.max(pos) * (1.0 + 1e-12)
+                    }
+                }
+            };
+            dev = dev.max(d);
+        }
+        dev
     }
 
     /// The product of recipe `i`'s node-driver trapezoids at a node with drivers `nd` (all drivers, point drivers ignored), per recipe (GEN-231).
@@ -229,6 +295,20 @@ impl LocalRelief {
     /// `sw2_min` (`1.0` interior, `0.5` edge band, `1.0 / 3.0` corner) and optional cap `height_over_sea_m` interval to prune recipes whose height
     /// response trapezoid is identically 0 over the cap.
     pub fn range_for_mask(&self, mask: u8, sw2_min: f64, height_over_sea_range: Option<(f64, f64)>) -> (f64, f64) {
+        self.range_for_cap(mask, sw2_min, height_over_sea_range, None, None)
+    }
+
+    /// Monotone per-cap relief range `(neg, pos)` (both `>= 0`, enclosing `0` so shore/fallback attenuation and band limiting stay sound, GEN-203, LOD-012):
+    /// prunes recipes whose `height_over_sea_m` response or `slope_deg` weight (`when[0]`) is identically 0 over the cap, scales by monotone upper
+    /// `response_slope_deg`, and uses per-cap Taylor noise bounds on small caps (`cap = Some((centre, angular_radius, radius_m))`).
+    pub fn range_for_cap(
+        &self,
+        mask: u8,
+        sw2_min: f64,
+        height_over_sea_range: Option<(f64, f64)>,
+        slope_max_deg: Option<f64>,
+        cap: Option<([f64; 3], f64, f64)>,
+    ) -> (f64, f64) {
         let (mut neg, mut pos) = (0.0f64, 0.0f64);
         for (i, r) in self.plan.recipes().iter().enumerate() {
             if (mask & (1u8 << i)) == 0 {
@@ -240,9 +320,28 @@ impl LocalRelief {
                     continue;
                 }
             }
-            let (n, p) = self.bounds_at(i, sw2_min);
-            neg = neg.max(n);
-            pos = pos.max(p);
+            if let (Some(smax), Some(tr)) = (slope_max_deg, r.when[0]) {
+                // Strict inequality: step trapezoid at tr[0] evaluates to 1.0 at tr[0].
+                if smax < tr[0] {
+                    continue;
+                }
+            }
+            let r_max = match (slope_max_deg, r.response_slope_deg) {
+                (Some(smax), Some(tr)) if smax <= tr[1] => {
+                    // On (-inf, tr[1]], trapezoid(tr, slope) is monotone non-decreasing, so evaluating at smax is a monotone upper bound.
+                    r.slope_floor + (1.0 - r.slope_floor) * crate::surface_material::trapezoid(tr, smax)
+                }
+                _ => 1.0,
+            };
+            let (n, p) = match (&r.method, cap) {
+                (CompiledMethod::Noise(nr), Some((c, ang, rad_m))) => {
+                    let (lo, hi) = noise::noise_cap_bounds(nr, c, ang, rad_m);
+                    ((-lo).max(0.0), hi.max(0.0))
+                }
+                _ => self.bounds_at(i, sw2_min),
+            };
+            neg = neg.max(r_max * n);
+            pos = pos.max(r_max * p);
         }
         (neg, pos)
     }
@@ -294,5 +393,81 @@ impl LocalRelief {
             a_pos += k * pos;
         }
         ReliefAt { r, a_neg, a_pos, shares }
+    }
+
+    /// Band-limited `v_i` at response 1 for spacing `spacing_m`, returning `(own, parent)` in one pass (GEN-236).
+    /// When `want_parent` is false, the second element is `0.0`.
+    pub fn value_band(
+        &self,
+        i: usize,
+        pt: &PointIn,
+        fall: &dyn Fn(u8, f64, i64, i64) -> [f64; 2],
+        spacing_m: f64,
+        want_parent: bool,
+    ) -> (f64, f64) {
+        let r = &self.plan.recipes()[i];
+        match &r.method {
+            CompiledMethod::Noise(nr) => noise::noise_value_band(nr, pt.p, pt.d, pt.grad, spacing_m, want_parent),
+            CompiledMethod::Stamps { pack, family, cell_m, texel_m, salt, .. } => {
+                let lambda = STAMP_WAVELENGTH_FACTOR * *cell_m;
+                let wc = band_weight(lambda, spacing_m);
+                if wc <= 0.0 {
+                    return (0.0, 0.0);
+                }
+                let wp = if want_parent { band_weight(lambda, 2.0 * spacing_m) } else { 0.0 };
+                let fam = &self.packs[*pack].families()[*family];
+                let (mut acc, mut w2) = (0.0, 0.0);
+                for &(face, plane, wf) in &pt.faces[..pt.nfaces] {
+                    if wf > 0.0 {
+                        let x = stamps::stamp_value(fam, *cell_m, *texel_m, *salt, face, plane, &|a, b| fall(face, *cell_m, a, b));
+                        acc += wf * x;
+                        w2 += wf * wf;
+                    }
+                }
+                let v = r.amplitude_m * acc / libm::sqrt(w2);
+                let vc = if wc >= 1.0 { v } else { wc * v };
+                let vp = if !want_parent || wp <= 0.0 {
+                    0.0
+                } else if wp >= 1.0 {
+                    v
+                } else {
+                    wp * v
+                };
+                (vc, vp)
+            }
+        }
+    }
+
+    /// Band-limited blended relief at `spacing_m` with single-pass parent band `2 * spacing_m` (GEN-236):
+    /// `a_neg` and `a_pos` stay unfiltered so `band` matches between child and parent.
+    pub fn relief_band(
+        &self,
+        pt: &PointIn,
+        fall: &dyn Fn(u8, f64, i64, i64) -> [f64; 2],
+        spacing_m: f64,
+        want_parent: bool,
+    ) -> (ReliefAt, f64) {
+        let w = self.weights(&pt.lattice, pt.slope_deg, pt.curvature);
+        let shares = self.shares(&w);
+        let sw2: f64 = pt.faces[..pt.nfaces].iter().map(|f| f.2 * f.2).sum();
+        let (mut r_c, mut r_p, mut a_neg, mut a_pos) = (0.0, 0.0, 0.0, 0.0);
+        for (i, &s) in shares.iter().enumerate().take(self.plan.recipes().len()) {
+            if s <= 0.0 {
+                continue;
+            }
+            let k = s * self.response(i, pt.slope_deg, pt.height_over_sea_m);
+            if k <= 0.0 {
+                continue;
+            }
+            let (neg, pos) = self.bounds_at(i, sw2);
+            let (vc, vp) = self.value_band(i, pt, fall, spacing_m, want_parent);
+            r_c += k * vc;
+            if want_parent {
+                r_p += k * vp;
+            }
+            a_neg += k * neg;
+            a_pos += k * pos;
+        }
+        (ReliefAt { r: r_c, a_neg, a_pos, shares }, r_p)
     }
 }

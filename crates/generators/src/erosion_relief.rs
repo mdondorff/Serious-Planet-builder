@@ -371,6 +371,100 @@ impl ErosionField<'_> {
         self.relief_sample(&self.src, dir, true)
     }
 
+    /// Band-limited read of the relief stage at `dir` for spacing `spacing_m` (GEN-236), returning `(h_own, h_parent)`. For tests and probes.
+    #[doc(hidden)]
+    pub fn relief_sample_band_at(&self, dir: Vec3, spacing_m: f64, want_parent: bool) -> (f64, f64) {
+        self.relief_sample_band(&self.src, dir, true, spacing_m, want_parent)
+    }
+
+    /// Band-limited relief stage at `dir` for vertex spacing `spacing_m` (GEN-236), returning `(h_own, h_parent)` in one pass.
+    /// When `want_parent` is false, the second element is `0.0`.
+    /// Coarse early-out: when every term of every recipe has `band_weight == 0` at `spacing_m`, skips lake/driver/lattice/relief reads and returns `(h_pre, h_pre)`.
+    pub(super) fn relief_sample_band(
+        &self,
+        src: &dyn LatticeSource,
+        dir: Vec3,
+        cached: bool,
+        spacing_m: f64,
+        want_parent: bool,
+    ) -> (f64, f64) {
+        let (Some((layer, sea)), Some(stage)) = (&self.layer, &self.local_relief) else {
+            return (f64::NAN, f64::NAN);
+        };
+        let sea = *sea;
+        let (e, pinned) = self.pinned_detail_via_c(src, dir, cached);
+        let (plain, smoothed) = match layer.change_pair(dir) {
+            Ok(p) => p,
+            Err(er) => {
+                self.fail_text(&er);
+                return (f64::NAN, f64::NAN);
+            }
+        };
+        let km = self.relief_channels.as_ref().map(|r| r.at(dir));
+        let fade = crate::erosion_layer::coast_fade(e, sea);
+        let bl = Self::relief_base(e, 0.0, km) + fade * plain;
+        let f = smoothstep(sea, sea + local_relief::RELIEF_SPLIT_M, bl);
+        let h_pre = Self::relief_base(e, (1.0 - f) * pinned, km) + fade * self.relief_blended_change(dir, plain, smoothed, fade);
+        if f <= 0.0 || h_pre <= sea || !h_pre.is_finite() {
+            return (h_pre, if want_parent { h_pre } else { 0.0 });
+        }
+        // Coarse early-out (GEN-236): zero active relief terms -> skip lake search, point drivers, lattice reads and relief evaluation.
+        if !stage.lr.has_active_terms(spacing_m) {
+            return (h_pre, if want_parent { h_pre } else { 0.0 });
+        }
+        let lake = self.relief_nearest_bowl(dir);
+        if let Some((level, w_r, _, _)) = lake {
+            if w_r >= 1.0 && h_pre <= level {
+                return (h_pre, if want_parent { h_pre } else { 0.0 });
+            }
+        }
+        let pt = match self.relief_point(stage, dir, bl - sea) {
+            Ok(p) => p,
+            Err(er) => {
+                self.fail_text(&er);
+                return (f64::NAN, f64::NAN);
+            }
+        };
+        let fall = |face: u8, cell: f64, i: i64, j: i64| self.relief_hex_fall(Face(face), cell, i, j);
+        let (rel, r_parent) = stage.lr.relief_band(&pt, &fall, spacing_m, want_parent);
+        let band = local_relief::SHORE_BAND_MIN_M.max(local_relief::SHORE_BAND_FACTOR * rel.a_neg);
+        let s_sea = shore_phi(h_pre - sea, band);
+        let s_lake = match lake {
+            Some((level, w_r, _, _)) => 1.0 - w_r * (1.0 - shore_phi(h_pre - level, band)),
+            None => 1.0,
+        };
+        let s_river = 1.0;
+        let big_f = s_sea * s_lake * s_river;
+        let apply_net = |r_val: f64| -> f64 {
+            let h_nonet = h_pre + big_f * f * r_val;
+            if !h_nonet.is_finite() {
+                self.fail_text("local relief produced a non-finite height before the safety net");
+                return f64::NAN;
+            }
+            let mut h = h_nonet.max(h_pre.min(sea));
+            if let Some((level, w_r, _, _)) = lake {
+                if w_r > 0.0 {
+                    h = if w_r >= 1.0 { h.max(h_pre.min(level)) } else { h + w_r * (h_pre.min(level) - h).max(0.0) };
+                }
+            }
+            if !h.is_finite() {
+                self.fail_text("local relief produced a non-finite height after the safety net");
+                return f64::NAN;
+            }
+            h
+        };
+        let h_own = apply_net(rel.r);
+        let h_parent = if !want_parent {
+            0.0
+        } else if !stage.lr.has_active_terms(2.0 * spacing_m) {
+            // Exact fixed point matching the parent tile's coarse early-out bit for bit.
+            h_pre
+        } else {
+            apply_net(r_parent)
+        };
+        (h_own, h_parent)
+    }
+
     /// The relief stage at `dir` (GEN-230, GEN-234): `h = h_pre + F f R`, then the net `h += w max(0, min(h_pre, level) - h)`.
     pub(super) fn relief_sample(&self, src: &dyn LatticeSource, dir: Vec3, cached: bool) -> ReliefSample {
         let nan = ReliefSample { h: f64::NAN, ..ReliefSample::default() };
@@ -834,6 +928,89 @@ impl ErosionField<'_> {
             return Arc::clone(guard.entry(key).or_insert_with(|| Arc::clone(&built)));
         }
         built
+    }
+
+    /// Monotone lower bound on `sum_f w_f^2` over `tile`'s face box (GEN-237).
+    pub(super) fn tile_cap_sw2_min(&self, tile: planet_core::TileId) -> f64 {
+        let tiles = (1u64 << tile.level()) as f64;
+        let s0 = -1.0 + 2.0 * f64::from(tile.x()) / tiles;
+        let s1 = -1.0 + 2.0 * f64::from(tile.x() + 1) / tiles;
+        let t0 = -1.0 + 2.0 * f64::from(tile.y()) / tiles;
+        let t1 = -1.0 + 2.0 * f64::from(tile.y() + 1) / tiles;
+        let (c, r) = face_box_cap(tile.face(), s0, t0, s1, t1);
+        self.relief_cap_sw2_min(c, r)
+    }
+
+    /// Monotone upper bound on the driver surface's slope `slope_deg = atan(|grad(B_s + L_s)|)` in degrees over the cap `(centre, angular_radius)` (GEN-203, LOD-012).
+    /// Returns `90.0` when the cap touches a cube-edge cross-fade band or spans too many stencil cells.
+    pub(super) fn relief_cap_slope_max_deg(&self, centre: Vec3, angular_radius: f64) -> f64 {
+        let Some((layer, _)) = &self.layer else { return 90.0 };
+        if !angular_radius.is_finite()
+            || angular_radius < 0.0
+            || angular_radius > 0.02
+            || !(centre.x.is_finite() && centre.y.is_finite() && centre.z.is_finite())
+            || centre.length() == 0.0
+            || self.relief_cap_sw2_min(centre, angular_radius) < 1.0
+        {
+            return 90.0;
+        }
+        let (face, s, t) = direction_to_face(&TangentWarp, centre);
+        let rho_st = NODE_FACE_LIPSCHITZ * (angular_radius * (1.0 + 1e-9) + 1e-12);
+        let (s0, s1) = (s - rho_st, s + rho_st);
+        let (t0, t1) = (t - rho_st, t + rho_st);
+        if s0 <= -1.0 || s1 >= 1.0 || t0 <= -1.0 || t1 >= 1.0 {
+            return 90.0;
+        }
+        // Bound |grad B_s| (metres per radian) from adjacent stencil differences of the cubic B-spline on `face`.
+        let res = self.src.res();
+        let half = f64::from(res) * 0.5;
+        let (bi0, bi1) = (libm::floor((s0 + 1.0) * half) as i64 - 1, libm::floor((s1 + 1.0) * half) as i64 + 2);
+        let (bj0, bj1) = (libm::floor((t0 + 1.0) * half) as i64 - 1, libm::floor((t1 + 1.0) * half) as i64 + 2);
+        if bi1 < bi0 || bj1 < bj0 || (bi1 - bi0) > 7 || (bj1 - bj0) > 7 {
+            return 90.0;
+        }
+        let bw = (bi1 - bi0 + 1) as usize;
+        let bh = (bj1 - bj0 + 1) as usize;
+        let mut bvals = Vec::with_capacity(bw * bh);
+        for nj in bj0..=bj1 {
+            for ni in bi0..=bi1 {
+                let Ok(e) = crate::global::c1_node(&self.src, &TangentWarp, face, ni, nj) else { return 90.0 };
+                let v = match &self.relief_channels {
+                    None => e,
+                    Some(rc) => {
+                        let nd = face_to_direction(&TangentWarp, face, ni as f64 / half - 1.0, nj as f64 / half - 1.0);
+                        let (k, m) = rc.at(nd);
+                        m + k * (e - m)
+                    }
+                };
+                if !v.is_finite() {
+                    return 90.0;
+                }
+                bvals.push(v);
+            }
+        }
+        let (mut bdx, mut bdy) = (0.0f64, 0.0f64);
+        for r in 0..bh {
+            for c in 0..bw {
+                if c + 1 < bw {
+                    bdx = bdx.max((bvals[r * bw + c + 1] - bvals[r * bw + c]).abs());
+                }
+                if r + 1 < bh {
+                    bdy = bdy.max((bvals[(r + 1) * bw + c] - bvals[r * bw + c]).abs());
+                }
+            }
+        }
+        let kb = core::f64::consts::FRAC_PI_4 / half;
+        let gb_rad = (1.5 * (1.0 + 1e-9) / kb) * libm::hypot(bdx, bdy);
+        // Bound |grad L_s| (metres per radian) from the layer's cubic B-spline stencil differences.
+        let Ok(Some(gl_rad)) = layer.smoothed_grad_bound_on_face(face, s0, s1, t0, t1) else {
+            return 90.0;
+        };
+        let g_max = (gb_rad + gl_rad) / self.radius_m;
+        if !g_max.is_finite() {
+            return 90.0;
+        }
+        libm::atan(g_max).to_degrees().min(90.0)
     }
 
     /// Monotone lower bound on `sum_f w_f^2` over the cap `(centre, angular_radius)` (GEN-203, LOD-012):

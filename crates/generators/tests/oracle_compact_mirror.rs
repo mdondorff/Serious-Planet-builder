@@ -42,8 +42,9 @@ fn mirror_error(field: &dyn HeightField, cells: u32, tiles: &[TileId]) -> (f64, 
         let built = compact_tile_field(field, &TangentWarp, *id, cells, R);
         // The mirror reads the tile back from its slot bytes at the layout's offsets (GEN-025): one byte string for the CPU, the pack
         // and the shader.
-        let ct = CompactTile::from_slot_data(*id, cells, built.key, built.origin, built.relief_m, &built.slot_data())
-            .unwrap_or_else(|e| panic!("{id:?}: {e}"));
+        let ct =
+            CompactTile::from_slot_data(*id, cells, built.key, built.origin, built.relief_m, built.deviation_bound_m, &built.slot_data())
+                .unwrap_or_else(|e| panic!("{id:?}: {e}"));
         assert_eq!(ct, built, "{id:?}: the slot bytes round-trip the tile");
         let edge = R * core::f64::consts::FRAC_PI_2 / f64::from(1u32 << id.level());
         let shaded = ct.shade_all();

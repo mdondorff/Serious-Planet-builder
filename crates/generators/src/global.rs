@@ -1493,13 +1493,27 @@ pub fn eval_gathered_with<R>(
     eval: &dyn Fn(&dyn LatticeSource, Vec3) -> f64,
     extra: &dyn Fn(&dyn LatticeSource) -> R,
 ) -> (Vec<f64>, R) {
-    let mut out = vec![0.0; dirs.len()];
+    eval_gathered_indexed(src, dirs, stop, footprint, reach, &|s, _, d| eval(s, d), extra)
+}
+
+/// [`eval_gathered_with`] generalized to a per-index evaluator `eval(src, k, dirs[k]) -> T` (GEN-020, GEN-236): gathers every block touched
+/// by `dirs` and `extra` once, then evaluates each direction once with its index so mixed-mode batches share one block-grouped gather.
+pub(crate) fn eval_gathered_indexed<T: Clone + Default, R>(
+    src: &dyn LatticeSource,
+    dirs: &[Vec3],
+    stop: &dyn Fn() -> bool,
+    footprint: &dyn Fn(&dyn LatticeSource, Vec3),
+    reach: Option<u32>,
+    eval: &dyn Fn(&dyn LatticeSource, usize, Vec3) -> T,
+    extra: &dyn Fn(&dyn LatticeSource) -> R,
+) -> (Vec<T>, R) {
+    let mut out = vec![T::default(); dirs.len()];
     if !gatherable(src, dirs.len(), 64) {
         for (k, &d) in dirs.iter().enumerate() {
             if k % 64 == 0 && stop() {
                 break;
             }
-            out[k] = eval(src, d);
+            out[k] = eval(src, k, d);
         }
         return (out, extra(src));
     }
@@ -1535,7 +1549,7 @@ pub fn eval_gathered_with<R>(
         if k % 64 == 0 && stop() {
             break;
         }
-        out[k] = eval(&table, d);
+        out[k] = eval(&table, k, d);
     }
     (out, extra(&table))
 }

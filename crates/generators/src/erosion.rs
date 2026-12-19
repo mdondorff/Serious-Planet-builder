@@ -1512,7 +1512,15 @@ impl HeightField for ErosionField<'_> {
                 } else {
                     let mask = self.relief_cap_recipe_mask(centre, angular_radius);
                     let sw2_min = self.relief_cap_sw2_min(centre, angular_radius);
-                    let (n, p) = s.lr.range_for_mask(mask, sw2_min, Some((bl_lo - *sea, bl_hi - *sea)));
+                    let slope_max_deg = self.relief_cap_slope_max_deg(centre, angular_radius);
+                    let c_unit = centre.normalized();
+                    let (n, p) = s.lr.range_for_cap(
+                        mask,
+                        sw2_min,
+                        Some((bl_lo - *sea, bl_hi - *sea)),
+                        Some(slope_max_deg),
+                        Some(([c_unit.x, c_unit.y, c_unit.z], angular_radius, self.radius_m)),
+                    );
                     (pre_lo - f_hi * n, pre_hi + f_hi * p)
                 }
             }
@@ -1525,6 +1533,157 @@ impl HeightField for ErosionField<'_> {
             }
         };
         ((l - pad(l)).max(global.0), (h + pad(h)).min(global.1))
+    }
+
+    fn band_limit_version(&self) -> u32 {
+        if self.local_relief.is_some() {
+            crate::local_relief::LOCAL_RELIEF_BAND_LIMIT_VERSION
+        } else {
+            0
+        }
+    }
+
+    fn tile_deviation_bound_m(&self, tile: planet_core::TileId, cells: u32, radius_m: f64) -> f64 {
+        let Some(stage) = &self.local_relief else {
+            return 0.0;
+        };
+        let spacing_m = crate::local_relief::band_spacing_m(tile.level(), cells, radius_m);
+        if stage.lr.is_full_band(spacing_m) {
+            return 0.0;
+        }
+        let sw2_min = self.tile_cap_sw2_min(tile);
+        stage.lr.deviation_bound_m(spacing_m, sw2_min)
+    }
+
+    fn tile_heights_filtered(&self, map: &dyn planet_core::cube::FaceMapping, id: planet_core::TileId, res: u32) -> Vec<f64> {
+        let mut dirs = Vec::with_capacity(((res + 1) * (res + 1)) as usize);
+        for l in 0..=res {
+            for k in 0..=res {
+                dirs.push(id.sample_direction(map, res, k, l));
+            }
+        }
+        let Some(stage) = &self.local_relief else {
+            return self.heights(&dirs);
+        };
+        let spacing_m = crate::local_relief::band_spacing_m(id.level(), res, self.radius_m);
+        if stage.lr.is_full_band(spacing_m) {
+            return self.heights(&dirs);
+        }
+        let footprint = |g: &dyn LatticeSource, d: Vec3| self.gather_footprint(g, d);
+        crate::global::eval_gathered(&self.src, &dirs, &|| false, &footprint, Some(self.gather_reach()), &|s, d| {
+            self.relief_sample_band(s, d, true, spacing_m, false).0
+        })
+    }
+
+    fn tile_heights_and_climate(
+        &self,
+        map: &dyn planet_core::cube::FaceMapping,
+        id: planet_core::TileId,
+        cells: u32,
+        radius_m: f64,
+        centre: Vec3,
+        own_dirs: &[Vec3],
+        parent_dirs: &[Vec3],
+        stop: &dyn Fn() -> bool,
+    ) -> (crate::height::TileBandBatch, crate::climate::ClimateTexture) {
+        let default_batch = || {
+            let mut dirs = Vec::with_capacity(1 + own_dirs.len() + parent_dirs.len());
+            dirs.push(centre);
+            dirs.extend_from_slice(own_dirs);
+            let parent_at: Vec<usize> = if parent_dirs.is_empty() {
+                Vec::new()
+            } else {
+                let key = |d: &Vec3| [d.x.to_bits(), d.y.to_bits(), d.z.to_bits()];
+                let mut seen: std::collections::HashMap<[u64; 3], usize> = dirs.iter().enumerate().map(|(i, d)| (key(d), i)).collect();
+                parent_dirs
+                    .iter()
+                    .map(|d| {
+                        *seen.entry(key(d)).or_insert_with(|| {
+                            dirs.push(*d);
+                            dirs.len() - 1
+                        })
+                    })
+                    .collect()
+            };
+            let (all, climate) = self.heights_and_climate(map, id, &dirs, stop);
+            let h_origin = all[0];
+            let own = all[1..1 + own_dirs.len()].to_vec();
+            let parent = parent_at.iter().map(|&i| all[i]).collect();
+            (crate::height::TileBandBatch { h_origin, own, parent }, climate)
+        };
+        let Some(stage) = &self.local_relief else {
+            return default_batch();
+        };
+        let spacing_m = crate::local_relief::band_spacing_m(id.level(), cells, radius_m);
+        let parent_spacing_m = 2.0 * spacing_m;
+        let both_full = if parent_dirs.is_empty() { stage.lr.is_full_band(spacing_m) } else { stage.lr.is_full_band(parent_spacing_m) };
+        if both_full {
+            return default_batch();
+        }
+        // Single block-grouped gather (GEN-020, GEN-236, LOD-009): unfiltered `centre` at index 0, own-band + single-pass parent
+        // at shared even vertices, and parent-only at the ~68 extra parent border-ring directions.
+        #[derive(Clone, Copy)]
+        enum Mode {
+            Unfiltered,
+            OwnOnly,
+            OwnAndParent,
+            ParentOnly,
+        }
+        let key = |d: &Vec3| [d.x.to_bits(), d.y.to_bits(), d.z.to_bits()];
+        let mut dirs = Vec::with_capacity(1 + own_dirs.len() + parent_dirs.len());
+        let mut modes = Vec::with_capacity(1 + own_dirs.len() + parent_dirs.len());
+        dirs.push(centre);
+        modes.push(Mode::Unfiltered);
+        let mut own_map: std::collections::HashMap<[u64; 3], usize> = std::collections::HashMap::with_capacity(own_dirs.len());
+        for &d in own_dirs {
+            let idx = dirs.len();
+            dirs.push(d);
+            modes.push(Mode::OwnOnly);
+            own_map.entry(key(&d)).or_insert(idx);
+        }
+        let mut parent_extra: std::collections::HashMap<[u64; 3], usize> = std::collections::HashMap::new();
+        let mut parent_at: Vec<usize> = Vec::with_capacity(parent_dirs.len());
+        for &d in parent_dirs {
+            let k = key(&d);
+            if let Some(&idx) = own_map.get(&k) {
+                modes[idx] = Mode::OwnAndParent;
+                parent_at.push(idx);
+            } else if let Some(&idx) = parent_extra.get(&k) {
+                parent_at.push(idx);
+            } else {
+                let idx = dirs.len();
+                dirs.push(d);
+                modes.push(Mode::ParentOnly);
+                parent_extra.insert(k, idx);
+                parent_at.push(idx);
+            }
+        }
+        let footprint = |g: &dyn LatticeSource, d: Vec3| self.gather_footprint(g, d);
+        let climate = |s: &dyn LatticeSource| match crate::climate::climate_tile_direct(s, id) {
+            Ok(c) => c,
+            Err(e) => {
+                self.fail(&e);
+                crate::climate::ClimateTexture::default()
+            }
+        };
+        let (vals, climate_tex) = crate::global::eval_gathered_indexed(
+            &self.src,
+            &dirs,
+            stop,
+            &footprint,
+            Some(self.gather_reach()),
+            &|s, idx, d| match modes[idx] {
+                Mode::Unfiltered => (self.height_via_c(s, d, true), 0.0),
+                Mode::OwnOnly => self.relief_sample_band(s, d, true, spacing_m, false),
+                Mode::OwnAndParent => self.relief_sample_band(s, d, true, spacing_m, true),
+                Mode::ParentOnly => (0.0, self.relief_sample_band(s, d, true, parent_spacing_m, false).0),
+            },
+            &climate,
+        );
+        let h_origin = vals[0].0;
+        let own = vals[1..1 + own_dirs.len()].iter().map(|v| v.0).collect();
+        let parent = parent_at.iter().map(|&idx| vals[idx].1).collect();
+        (crate::height::TileBandBatch { h_origin, own, parent }, climate_tex)
     }
 }
 

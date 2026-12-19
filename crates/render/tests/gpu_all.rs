@@ -1,5 +1,7 @@
 #[path = "gpu_atmosphere.rs"]
 mod gpu_atmosphere;
+#[path = "gpu_band_morph.rs"]
+mod gpu_band_morph;
 #[path = "gpu_burn.rs"]
 mod gpu_burn;
 #[path = "gpu_channel_atlas.rs"]

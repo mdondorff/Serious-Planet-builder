@@ -265,7 +265,7 @@ fn hex(b: [u8; 16]) -> String {
 
 const KNOWN_BASE: &str = "b00fa2b4b0f9accc87be74b4dd9d40ca";
 const KNOWN_HEIGHT: &str = "340480159ae2ca791db08d1cae1232ce";
-const KNOWN_MESH: &str = "83a51683e5a8c123a8116b8fad5afd68"; // moved with MESH_VERSION 12 (the parent block, GEN-025) and CLIMATE_VERSION 2 (GEN-220: the climate version word is in the key); was bd949e7242ab8e5b253406041eb398cc under 11 and 1, 4dd10d700b9a16187e2ea4cc532afbb8 with the parent block alone, fc11240f40b0d5a94d33c00db0a0f235 with CLIMATE_VERSION 2 alone, earlier with MESH_VERSION 11 (the channel block, GEN-126; was 4edba8989effcc04639e468142bd8803 under 10, 4843c471858a5aff0c6741d4cd9a60c0 under 9), earlier with GLOBAL_VERSION 5 (the hill band; the climate version word is in the key; was 6fd0a34f830ec27942c76fef014f2cdb); mesh version 9 (ADR 0073, the lattice normals; was c5e1668239aa1514b39bc992dd7c9318 under 8), earlier: mesh version 8 (the slot of GEN-025; was f077d99860608b088e1caf6509ca9d89 under 7: the climate version word is an output parameter); moved with GLOBAL_VERSION 4 (the ocean channel; 3 was the latitude axis), which the word folds in
+const KNOWN_MESH: &str = "b7bc0f347f9966504191488f7a7b8766"; // moved with MESH_VERSION 13 (parent height block, GEN-025, LOD-015, S-Erosion-10 E2; was 83a51683e5a8c123a8116b8fad5afd68 under MESH_VERSION 12 + CLIMATE_VERSION 2, bd949e7242ab8e5b253406041eb398cc under 11 and 1, 4edba8989effcc04639e468142bd8803 under 10, 4843c471858a5aff0c6741d4cd9a60c0 under 9)
 const KNOWN_NODE: &str = "dd934e9e858a828bb73c45e8a4eb4d45";
 const KNOWN_BODY: &str = "91f0cebc78907779e2f87196650d468e";
 const KNOWN_EMPTY_QUERY: &str = "a97668a9d9614a3f4a73f2fceae97219";
@@ -445,3 +445,44 @@ fn a_terrain_height_key_chains_the_bake_it_was_made_from() {
 }
 
 const KNOWN_CELL_RESULT: &str = "b37c2d466779663723ca2943a728a242";
+
+// spec: GEN-236, TEST-246
+#[test]
+fn band_limit_version_enters_persistent_height_and_mesh_keys_and_preserves_zero() {
+    struct BandLimited {
+        inner: Reference,
+        bl_ver: u32,
+    }
+    impl HeightField for BandLimited {
+        fn height(&self, d: Vec3) -> f64 {
+            self.inner.height(d)
+        }
+        fn seed(&self) -> u64 {
+            self.inner.seed()
+        }
+        fn implementation_id(&self) -> &'static str {
+            self.inner.implementation_id()
+        }
+        fn version(&self) -> u32 {
+            self.inner.version()
+        }
+        fn max_abs_height_m(&self) -> f64 {
+            self.inner.max_abs_height_m()
+        }
+        fn band_limit_version(&self) -> u32 {
+            self.bl_ver
+        }
+    }
+    let plain = Reference(7);
+    let v0 = BandLimited { inner: plain, bl_ver: 0 };
+    let v1 = BandLimited { inner: plain, bl_ver: 1 };
+    let v2 = BandLimited { inner: plain, bl_ver: 2 };
+    // band_limit_version == 0 preserves existing non-recipe height and mesh keys bit for bit.
+    assert_eq!(height_key(&v0, &TangentWarp, tile(), 32, R), height_key(&plain, &TangentWarp, tile(), 32, R));
+    assert_eq!(mesh_key(&v0, &TangentWarp, tile(), 32, R), mesh_key(&plain, &TangentWarp, tile(), 32, R));
+    // Non-zero band_limit_version enters PARAM_BAND_LIMIT and moves both height and mesh keys.
+    assert_ne!(height_key(&v1, &TangentWarp, tile(), 32, R), height_key(&v0, &TangentWarp, tile(), 32, R));
+    assert_ne!(height_key(&v2, &TangentWarp, tile(), 32, R), height_key(&v1, &TangentWarp, tile(), 32, R));
+    assert_ne!(mesh_key(&v1, &TangentWarp, tile(), 32, R), mesh_key(&v0, &TangentWarp, tile(), 32, R));
+    assert_ne!(mesh_key(&v2, &TangentWarp, tile(), 32, R), mesh_key(&v1, &TangentWarp, tile(), 32, R));
+}

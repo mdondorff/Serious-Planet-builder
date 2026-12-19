@@ -138,6 +138,8 @@ mod line_stage;
 mod lithology;
 #[path = "local_relief.rs"]
 mod local_relief;
+#[path = "local_relief_band_limit.rs"]
+mod local_relief_band_limit;
 #[path = "manifest.rs"]
 mod manifest;
 #[path = "mesh.rs"]

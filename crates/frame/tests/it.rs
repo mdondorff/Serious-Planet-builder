@@ -1,5 +1,7 @@
 #[path = "atmosphere.rs"]
 mod atmosphere;
+#[path = "band_limit_callers_and_lod012.rs"]
+mod band_limit_callers_and_lod012;
 #[path = "clipmap.rs"]
 mod clipmap;
 #[path = "coarsening_loop.rs"]
