@@ -134,16 +134,18 @@ impl BsplineBaseCache {
 }
 
 type BowlBoxKey = (u64, u64, u8, i64, i64);
+type BowlCell = (i64, i64, f64);
+type BowlBoxEntry = (BowlBoxKey, Vec<BowlCell>);
 struct BowlBoxCache {
     next: usize,
-    entries: [(BowlBoxKey, Vec<(i64, i64, f64)>); 8],
+    entries: [BowlBoxEntry; 8],
 }
 
 impl BowlBoxCache {
     fn empty() -> Self {
         Self { next: 0, entries: core::array::from_fn(|_| ((0, 0, 0, i64::MIN, i64::MIN), Vec::new())) }
     }
-    fn lookup<R>(&self, key: BowlBoxKey, f: impl FnOnce(&[(i64, i64, f64)]) -> R) -> Option<R> {
+    fn lookup<R>(&self, key: BowlBoxKey, f: impl FnOnce(&[BowlCell]) -> R) -> Option<R> {
         for (k, cells) in &self.entries {
             if *k == key {
                 return Some(f(cells));
@@ -151,7 +153,7 @@ impl BowlBoxCache {
         }
         None
     }
-    fn insert(&mut self, key: BowlBoxKey, cells: Vec<(i64, i64, f64)>) {
+    fn insert(&mut self, key: BowlBoxKey, cells: Vec<BowlCell>) {
         self.entries[self.next] = (key, cells);
         self.next = (self.next + 1) & 7;
     }
@@ -929,8 +931,8 @@ impl ErosionField<'_> {
                 return;
             }
             let f = face.0;
-            let key = (self.id, rev, f, i0, j0);
-            let mut apply_cells = |cells: &[(i64, i64, f64)]| {
+            let key = (halo.id(), rev, f, i0, j0);
+            let mut apply_cells = |cells: &[BowlCell]| {
                 for &(ci, cj, level_m) in cells {
                     let dx = (ci as f64 - x).max(x - (ci + 1) as f64).max(0.0);
                     let dy = (cj as f64 - y).max(y - (cj + 1) as f64).max(0.0);

@@ -366,6 +366,14 @@ mod tests {
         let mem = parse_args(&a(&["--allow-memory-bake", "--noise", "nope-noise.toml"]), "2026-12-19").unwrap();
         let err = check_inputs(&root, &mem).unwrap_err();
         assert!(err.contains("nope-noise.toml") && err.contains("--noise"), "{err}");
+
+        let ok_noise = root.join("ok-noise.toml");
+        std::fs::write(&ok_noise, "").unwrap();
+        let missing_stamps =
+            parse_args(&a(&["--allow-memory-bake", "--noise", "ok-noise.toml", "--stamps", "nope-stamps.toml"]), "2026-12-19").unwrap();
+        let err = check_inputs(&root, &missing_stamps).unwrap_err();
+        assert!(err.contains("nope-stamps.toml") && err.contains("--stamps"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // spec: TEST-248
