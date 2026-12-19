@@ -19,8 +19,10 @@ use crate::coarsehorizon::COARSE_HORIZON_VERSION;
 use crate::coupled::{COUPLED_VERSION, LENS_VERSION};
 use crate::drivers::{CHANNEL_BLOCK_VERSION, DRIVER_MAP_VERSION};
 use crate::erosion::{
-    CREASE_BAND_VERSION, EROSION_C1_LAYER_IMPLEMENTATION_ID, EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID, EROSION_C1_VERSION,
-    EROSION_LAYER_IMPLEMENTATION_ID, EROSION_LAYER_ONLY_IMPLEMENTATION_ID, EROSION_VERSION, PINNED_DETAIL_VERSION,
+    CREASE_BAND_VERSION, EROSION_C1_LAYER_IMPLEMENTATION_ID, EROSION_C1_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+    EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID, EROSION_C1_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID, EROSION_C1_VERSION,
+    EROSION_LAYER_IMPLEMENTATION_ID, EROSION_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID, EROSION_LAYER_ONLY_IMPLEMENTATION_ID,
+    EROSION_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID, EROSION_VERSION, PINNED_DETAIL_VERSION,
 };
 use crate::erosion_layer::{ErosionLayer, LayerSource, LayerTile, LAYER_READ_VERSION};
 use crate::global::{GLOBAL_VERSION, READER_C1_VERSION, READER_VERSION};
@@ -135,6 +137,7 @@ pub struct PipelineSwitches {
     pub erosion_mode: ErosionBakeMode,
     pub erosion_layer: bool,
     pub relief_lattice: bool,
+    pub local_relief: bool,
     pub channels: bool,
     pub stamp_layers: Vec<(String, u32)>,
     pub bound_water_level_m: Option<f64>,
@@ -862,6 +865,7 @@ pub fn switches_for_definition(
         erosion_mode: if erosion.is_some() { ErosionBakeMode::M9Layer } else { ErosionBakeMode::None },
         erosion_layer: erosion.is_some(),
         relief_lattice: erosion.is_some_and(|e| e.relief.is_some()),
+        local_relief: erosion.is_some() && def.relief(BodyId::PLANET).is_some(),
         channels: erosion.is_some_and(|e| e.channels.is_some()),
         stamp_layers,
         bound_water_level_m,
@@ -878,6 +882,7 @@ pub fn switches_for_commit(def: &WorldDefinition, bound_water: bool) -> Result<P
         erosion_mode: ErosionBakeMode::K5ToK7Commit,
         erosion_layer: true,
         relief_lattice: false,
+        local_relief: def.relief(BodyId::PLANET).is_some(),
         channels: false,
         stamp_layers,
         bound_water_level_m,
@@ -886,12 +891,16 @@ pub fn switches_for_commit(def: &WorldDefinition, bound_water: bool) -> Result<P
 
 fn base_chain_link(switches: &PipelineSwitches) -> Result<ChainLink, String> {
     let implementation_id = if switches.erosion_layer {
-        match (switches.height_field, switches.relief_lattice) {
-            (HeightFieldKind::Eroded, true) => EROSION_LAYER_IMPLEMENTATION_ID,
-            (HeightFieldKind::ErodedC1, true) => EROSION_C1_LAYER_IMPLEMENTATION_ID,
-            (HeightFieldKind::Eroded, false) => EROSION_LAYER_ONLY_IMPLEMENTATION_ID,
-            (HeightFieldKind::ErodedC1, false) => EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID,
-            (other, _) => return Err(format!("--erosion applies to the eroded fields, the world's is {}", other.id())),
+        match (switches.height_field, switches.relief_lattice, switches.local_relief) {
+            (HeightFieldKind::Eroded, true, true) => EROSION_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            (HeightFieldKind::ErodedC1, true, true) => EROSION_C1_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            (HeightFieldKind::Eroded, false, true) => EROSION_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            (HeightFieldKind::ErodedC1, false, true) => EROSION_C1_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            (HeightFieldKind::Eroded, true, false) => EROSION_LAYER_IMPLEMENTATION_ID,
+            (HeightFieldKind::ErodedC1, true, false) => EROSION_C1_LAYER_IMPLEMENTATION_ID,
+            (HeightFieldKind::Eroded, false, false) => EROSION_LAYER_ONLY_IMPLEMENTATION_ID,
+            (HeightFieldKind::ErodedC1, false, false) => EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID,
+            (other, _, _) => return Err(format!("--erosion applies to the eroded fields, the world's is {}", other.id())),
         }
     } else {
         switches.height_field.id()
@@ -1183,6 +1192,7 @@ pub fn resolved_world_json(def: &WorldDefinition, switches: &PipelineSwitches, w
     push_json_str(&mut out, switches.erosion_mode.as_str());
     let _ = writeln!(out, ",\n    \"erosion_layer\": {},", switches.erosion_layer);
     let _ = writeln!(out, "    \"relief_lattice\": {},", switches.relief_lattice);
+    let _ = writeln!(out, "    \"local_relief\": {},", switches.local_relief);
     let _ = writeln!(out, "    \"channels\": {},", switches.channels);
     let _ = write!(out, "    \"stamp_layers\": [");
     for (i, (layer, idx)) in switches.stamp_layers.iter().enumerate() {

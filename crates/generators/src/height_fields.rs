@@ -5,8 +5,10 @@
 //! build knows the id, otherwise an error that lists the known ids. [`build_field`] builds the field of a body over a bake.
 
 use crate::erosion::{
-    ErosionGenerator, EROSION_C1_IMPLEMENTATION_ID, EROSION_C1_LAYER_IMPLEMENTATION_ID, EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID,
-    EROSION_IMPLEMENTATION_ID, EROSION_LAYER_IMPLEMENTATION_ID, EROSION_LAYER_ONLY_IMPLEMENTATION_ID,
+    ErosionGenerator, EROSION_C1_IMPLEMENTATION_ID, EROSION_C1_LAYER_IMPLEMENTATION_ID, EROSION_C1_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+    EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID, EROSION_C1_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID, EROSION_IMPLEMENTATION_ID,
+    EROSION_LAYER_IMPLEMENTATION_ID, EROSION_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID, EROSION_LAYER_ONLY_IMPLEMENTATION_ID,
+    EROSION_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
 };
 use crate::erosion_layer::ErosionLayer;
 use crate::global::LatticeSource;
@@ -78,14 +80,23 @@ pub struct ErosionSwitch {
 }
 
 impl ErosionSwitch {
-    /// The implementation id of `kind`'s field with the switch on; the kind's own id for the kinds the switch does not apply to.
+    /// The implementation id of `kind`'s field with the switch on (without a local-relief table); the kind's own id for kinds the switch does not apply to.
     pub fn implementation_id(&self, kind: HeightFieldKind) -> &'static str {
-        match (kind, self.relief.is_some()) {
-            (HeightFieldKind::Eroded, true) => EROSION_LAYER_IMPLEMENTATION_ID,
-            (HeightFieldKind::ErodedC1, true) => EROSION_C1_LAYER_IMPLEMENTATION_ID,
-            (HeightFieldKind::Eroded, false) => EROSION_LAYER_ONLY_IMPLEMENTATION_ID,
-            (HeightFieldKind::ErodedC1, false) => EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID,
-            (other, _) => other.id(),
+        self.implementation_id_for(kind, false)
+    }
+
+    /// The implementation id of `kind`'s field with the switch on and `local_relief` active when the body holds a `[relief]` table (GEN-230, GEN-238).
+    pub fn implementation_id_for(&self, kind: HeightFieldKind, local_relief: bool) -> &'static str {
+        match (kind, self.relief.is_some(), local_relief) {
+            (HeightFieldKind::Eroded, true, true) => EROSION_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            (HeightFieldKind::ErodedC1, true, true) => EROSION_C1_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            (HeightFieldKind::Eroded, false, true) => EROSION_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            (HeightFieldKind::ErodedC1, false, true) => EROSION_C1_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            (HeightFieldKind::Eroded, true, false) => EROSION_LAYER_IMPLEMENTATION_ID,
+            (HeightFieldKind::ErodedC1, true, false) => EROSION_C1_LAYER_IMPLEMENTATION_ID,
+            (HeightFieldKind::Eroded, false, false) => EROSION_LAYER_ONLY_IMPLEMENTATION_ID,
+            (HeightFieldKind::ErodedC1, false, false) => EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID,
+            (other, _, _) => other.id(),
         }
     }
 }
