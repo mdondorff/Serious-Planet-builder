@@ -13,7 +13,7 @@ S-Erosion-10 active (`docs/milestones/S-Erosion-10.md`, 2026-12-17 to 2026-12-24
 | Exit | Step | Lane |
 |---|---|---|
 | E1 | shore-fade prototype (rims, flat coasts) and spec deltas; then CPU stage, recipes as data, driver lattice, twin | lead (opus) |
-| E2 | band-limited tiles with the partial-sum morph; CPU-caller audit; quiet timing 12-17 and 14-17; cutover PR; its golden review takes the 14 drifted RTX goldens (deferred, owner, 2026-12-18; `lanes/digest/sprints/S-GroundTex-8/rtx-drift.md`) | lead (opus) |
+| E2 | fine-cap bounds with recipes are wide (6 m cap p50 41 m against 1.2 m without; #2086 TEST-242): check LOD-012 held-back tiles and culling early; band-limited tiles with the partial-sum morph; CPU-caller audit; quiet timing 12-17 and 14-17; cutover PR; its golden review takes the 14 drifted RTX goldens (deferred, owner, 2026-12-18; `lanes/digest/sprints/S-GroundTex-8/rtx-drift.md`) | lead (opus) |
 | E3 | stretch: after E1 and E2 are look-pending | lead (opus) |
 
 
@@ -56,7 +56,7 @@ O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 
 - **Load timeout `gpu_world_field` streamed against sync** (2026-11-27, spikes #1674): 300 s in a local prepush under three lanes' load; 24 s alone. Not a known class yet; on a recurrence keep the full output.
 - **Older flakes** (WARP, loaded runner): `gpu_window` flight test (once, 7.5 s). On a recurrence keep the full output.
 - **Fill depth across a mountain cube edge** (keep-pits-seams, #1201): the seam gate passed on a tile seam; no mountain cube edge was in the stored faces. Blocks the planet bake (I6); run with the integrated-preview re-run.
-- **`test fast` 220-330 s** (BUILD-014): 320-329 s measured 2026-11-10 after the restart, machine busy.
+- **`test fast` 220-1,345 s** (BUILD-014): 320-329 s on 2026-11-10; 1,243-1,345 s per prepush on 2026-12-18 (E1 PR 2, parallel agents' load); cause not attributed.
 - **The WARP known-answer pins check nothing** (explorer, 2026-11-29): `gpu_water.rs:258` and `gpu_compact_blocks.rs:73` key their hash on WARP 10.0.26100.9711; CI's 33648 and this laptop's 9818 print "no hash recorded" and skip the comparison. Re-key per driver or compare against the recorded golden.
 - **Local WARP driver changed** (2026-11-29, crusader): 10.0.26100.9818 here against the recorded 10.0.26100.33648; 16 of the 18 local RTX candidates are byte-identical on main and on change/lake-mask-node, so it is drift, not a change's. Goes through golden-review at the close (driver changes escalate to the owner's `/bless`).
 - **Local `test gpu` worse since the display changes** (2026-11-09): solo on main 956-1,400 s: 2 WARP pins (`gpu_compact_blocks`, `gpu_water` lit frames), WARP aborts 0xc0000005 (intermittent), `gpu_skeleton` timeouts under CPU oversubscription (#1442; 10-14 s alone), `gpu_preflight`'s 8 s refusal limit load-sensitive (CON-31: the limit stays). A `gpu_skeleton` timeout on CI goes to the architect. CI judges tier C.

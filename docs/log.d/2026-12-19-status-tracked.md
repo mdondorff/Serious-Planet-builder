@@ -1,0 +1,1 @@
+- 2026-12-19 status: test fast figure from E1 PR 2; E2 note on wide fine-cap bounds with recipes (#2086)
