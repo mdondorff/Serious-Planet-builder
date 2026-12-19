@@ -124,10 +124,10 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | HeightField | the interface every height function implements: value, key parts, bounds | generators | accepted |
 | erosion field | the default base field: bake elevation plus the erosion layer; on land, local relief (ADR 0144) where the world has relief recipes, else ridged creases | generators | accepted |
 | local relief | the field's 12-200 m relief on land after the bake, a sum of recipes weighted by driver responses (ADR 0144) | generators | accepted |
-| relief recipe | one form of local relief (noise or stamps) with its driver responses and slope limit; a body's recipe table is world data (GEN-232) | generators, world-def | proposed |
-| driver node | a point of the fixed lattice (every 2nd layer cell centre) where the relief's node drivers are read (GEN-231) | generators | proposed |
-| stamp pack | exemplar heightmaps of one or more families with a manifest of their exact range and a content hash; a recipe names one by `Heightmap(stamp_id)` (GEN-233) | generators | proposed |
-| shore fade | the relief's scale by height over a water level, 0 at and under it (GEN-234) | generators | proposed |
+| relief recipe | one form of local relief (noise or stamps) with its driver responses and slope limit; a body's recipe table is world data (GEN-232) | generators, world-def | accepted |
+| driver node | a point of the fixed lattice (every 2nd layer cell centre) where the relief's node drivers are read (GEN-231) | generators | accepted |
+| stamp pack | exemplar heightmaps of one or more families with a manifest of their exact range and a content hash; a recipe names one by `Heightmap(stamp_id)` (GEN-233) | generators | accepted |
+| shore fade | the relief's scale by height over a water level, 0 at and under it (GEN-234) | generators | accepted |
 | coupled lens | the K view: shows the global coupled run's channels (heights, drainage area) instead of the shaded terrain | app, frame | accepted |
 | stamp stage | adds one layer's items to a base field, stamps then lines | generators | accepted |
 | field chain | base field, then stamp stages per layer, then the water bound; assembled in `app` today (SPIKE-37) | generators, app | accepted |
