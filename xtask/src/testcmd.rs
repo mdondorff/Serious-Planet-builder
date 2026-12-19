@@ -319,7 +319,6 @@ const WARP_SHARDS: [&[&str]; 4] = [
     &[
         "gpu_stills::a_still_runs_the_clipmap_shadow_by_default_and_not_with_the_flag",
         "gpu_bench::the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture",
-        "gpu_water_coverage::the_water_class_covers_every_ocean_connected_sea_pixel_of_a_real_world_out_to_the_horizon",
         "gpu_window::the_gate_passes_on_a_small_world_without_the_chunk_stage_which_is_the_default",
         "gpu_stills::the_stills_scene_draws_each_pose_with_its_horizon_maps_baked",
         "gpu_indirect::the_indirect_path_draws_the_image_of_the_per_draw_loop",
@@ -330,6 +329,7 @@ const WARP_SHARDS: [&[&str]; 4] = [
         "gpu_window::the_window_path_opens_runs_the_flight_lit_with_the_atmosphere_and_closes",
         "gpu_material_lit::the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens",
         "gpu_ground_look::the_hills_cast_the_march_shadow_onto_the_ground_at_eye_level_and_from_above_at_ten_and_two_degrees_of_sun_and_match_the_adapters_goldens",
+        "gpu_stream_perf::the_lit_scene_runs_every_view_and_both_flights_with_a_pass_row_each_and_logs_the_metrics_in_smoke_mode",
         "gpu_skeleton::the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either",
         "gpu_stills::the_stills_scene_draws_one_pose_by_name_and_refuses_a_bad_call",
         "gpu_steep_terrain::ten_scripted_views_on_steep_terrain_have_no_holes",
@@ -339,7 +339,6 @@ const WARP_SHARDS: [&[&str]; 4] = [
     &[
         "gpu_lit_stream_flicker::the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back",
         "gpu_stream_perf::a_streaming_scene_on_the_lit_path_logs_beside_the_debug_path_under_its_own_name",
-        "gpu_stream_perf::the_lit_scene_runs_every_view_and_both_flights_with_a_pass_row_each_and_logs_the_metrics_in_smoke_mode",
         "gpu_edit_perf::the_edit_latency_scene_runs_end_to_end_in_smoke_mode_and_prints_its_table",
         "gpu_still_flicker::a_still_camera_after_streaming_settles_draws_the_same_pixels_frame_after_frame",
         "gpu_overlay::the_overlay_inspection_images_are_written_for_a_look",
@@ -348,6 +347,7 @@ const WARP_SHARDS: [&[&str]; 4] = [
     ],
     &[
         "gpu_water::a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it",
+        "gpu_water_coverage::the_water_class_covers_every_ocean_connected_sea_pixel_of_a_real_world_out_to_the_horizon",
         "gpu_stream_perf::the_flight_capture_writes_a_png_sequence_per_flight_and_shore_filter_and_is_no_measurement",
         "gpu_stream_perf::a_lit_view_a_lit_flight_and_a_stream_scene_log_their_cpu_calibration_when_asked_even_in_a_smoke_run",
         "gpu_window::the_editor_mode_places_drags_types_undoes_and_deletes_in_the_real_window_and_writes_the_item_file",
@@ -455,8 +455,8 @@ pub fn test_timed(root: &Path, args: &[String]) -> Result<TestTiming, String> {
     if archive_out.is_some() && archive_in.is_some() {
         return Err("--archive-out builds an archive and --archive-file runs one: give one of them".to_string());
     }
-    if warp_shard.is_some() && (sub != Some("gpu") || real) {
-        return Err("--warp-shard belongs to software `test gpu` (BUILD-018)".to_string());
+    if warp_shard.is_some() && (sub != Some("gpu") || real || archive_out.is_some()) {
+        return Err("--warp-shard belongs to software `test gpu` runs (BUILD-018)".to_string());
     }
     // `test --archive-out FILE` / `test gpu --archive-out FILE`: one build into a nextest archive and nothing else (BUILD-018, BUILD-036).
     if let Some(out) = &archive_out {
@@ -492,6 +492,8 @@ pub fn test_timed(root: &Path, args: &[String]) -> Result<TestTiming, String> {
     }
     // A report left by an earlier run must not be taken for this one's.
     let _ = std::fs::remove_file(root.join(if real { JUNIT_REAL } else { JUNIT }));
+    // Compiled test binaries using `env!("CARGO_TARGET_TMPDIR")` expect `target/tmp` to exist even on clean archive-runner checkouts.
+    let _ = std::fs::create_dir_all(root.join("target").join("tmp"));
 
     let mut base_cmd: Vec<String> = vec!["nextest".into(), "run".into(), "--no-tests=pass".into()];
     let mut whole = sub != Some("fast");

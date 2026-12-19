@@ -88,6 +88,7 @@ mod tests {
             assert!(gpu.contains(needle), "the gpu jobs are missing `{needle}`");
         }
         assert!(!gpu.contains("Swatinem/rust-cache"), "archive-runner gpu jobs must not restore rust-cache");
+        assert_eq!(gpu.matches("needs: build").count(), 2, "both gpu and gpu-linux need `build`");
         assert_eq!(gpu.matches("os: windows-latest").count(), 4, "four Windows entries, one per part");
         assert_eq!(gpu.matches("os: ubuntu-24.04").count(), 1, "the Linux leg runs whole");
     }

@@ -46,6 +46,8 @@ jobs:
           toolchain: 1.99.0
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test
       # A runner fault (actions/partner-runner-images#169, "bash startup failure") fails the install now and then: one automatic
       # second attempt (BUILD-017). Any other failure fails the second attempt too, so it stays visible.
       - uses: taiki-e/install-action@v2
