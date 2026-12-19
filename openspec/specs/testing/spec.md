@@ -3895,3 +3895,14 @@ Detail:
 #### Scenario: Synthetic and bench
 - **WHEN** the tests run
 - **THEN** each region's driver alignment is at most its reference plus 0.05 and each crop's modulation at most 2.6, and the report prints both numbers per region and per crop
+
+### Requirement: TEST-250 Prepush tier-C scoping and exclusive heavy locking are verified by unit tests
+Tier-A tests in `xtask` SHALL verify `BUILD-095` and `BUILD-096`: affected GPU module selection for render, app, frame, generator, streaming, cache, shader and direct `gpu_*` test diffs; inclusion of the fixed smoke set; full-tier-C fallback on `--full`, `--declared` and global or unmapped paths; CLI flag parsing and refusals; registry agreement with `crates/render/tests/gpu_all.rs` and `crates/app/tests/gpu_all.rs`; exclusive heavy-lock queueing with a printed wait for `prepush`; and slotless docs-only `prepush`.
+
+Verify: A
+Status: active
+Source: S-Erosion-10 side track S1 (lead handoff 2026-12-19), BUILD-095, BUILD-096
+
+#### Scenario: Mapping, registry guard and exclusive lock
+- **WHEN** the `xtask` unit tests for `BUILD-095` and `BUILD-096` run
+- **THEN** scoped selections match affected modules plus the fixed smoke set, every mapped module exists in its `gpu_all.rs` aggregator, `--full` and `--declared` and global paths select full tier C, `prepush` acquires the heavy lock exclusively with FIFO waiting, and docs-only `prepush` without `--full` remains slotless
