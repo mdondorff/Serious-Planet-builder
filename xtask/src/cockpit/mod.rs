@@ -1,6 +1,7 @@
 //! `cargo xtask cockpit` (`BUILD-064`): offline pipeline DAG viewer, switch simulator, Global Authoring preview batch runner,
 //! and version/probe ledger built purely on `std` (`CON-02`, `CON-06`, `CON-07`).
 
+mod curves;
 mod html;
 
 use crate::util::{run, Res};
@@ -13,10 +14,14 @@ use std::path::{Component, Path, PathBuf};
 pub const DEFAULT_SEED: u64 = 14;
 /// Default output folder relative to repository root.
 pub const DEFAULT_OUT_DIR: &str = "target/review/cockpit";
+/// Default poses file for `--run bench` (`material-bench`, REND-073).
+pub const DEFAULT_BENCH_POSES: &str = "docs/tools/poses/material-bench.toml";
+/// Default adapter for `--run bench` (deterministic headless software adapter).
+pub const DEFAULT_BENCH_ADAPTER: &str = "software";
 
 const MAX_TXT_BYTES: usize = 64 * 1024;
 
-pub const USAGE: &str = "usage: cargo xtask cockpit [-h|--help] [--seed N | --world FILE] [--erosion on|off [--channels on|off] | --commit DIR] [--pipeline-json FILE] [--run <world|drivers|stages|all>] [--compare-seed N] [--chain DIR [--face F]] [--km N] [--threads N] [--out-dir DIR]";
+pub const USAGE: &str = "usage: cargo xtask cockpit [-h|--help] [--seed N | --world FILE] [--erosion on|off [--channels on|off] | --commit DIR] [--pipeline-json FILE] [--run <world|drivers|stages|bench|all>] [--compare-seed N] [--compare-world FILE] [--look FILE] [--compare-look FILE] [--bench-poses FILE] [--bench-adapter software|hardware] [--bench-size WxH] [--chain DIR [--face F]] [--km N] [--threads N] [--out-dir DIR]";
 
 /// One CLI option in the living flag registry (`BUILD-064`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,14 +58,40 @@ pub const FLAG_SPECS: &[FlagSpec] = &[
     },
     FlagSpec {
         flags: "--run",
-        value: Some("<world|drivers|stages|all>"),
-        summary: "Comma-separated or repeated preview/sheet generators to run before assembling HTML.",
+        value: Some("<world|drivers|stages|bench|all>"),
+        summary: "Comma-separated or repeated preview/sheet/bench generators to run before assembling HTML.",
     },
     FlagSpec {
         flags: "--compare-seed",
         value: Some("N"),
         summary: "Also run and index seed N alongside the primary target for comparison.",
     },
+    FlagSpec {
+        flags: "--compare-world",
+        value: Some("FILE"),
+        summary: "Compare a second WorldDefinition TOML (driver previews + material/relief trapezoid curves).",
+    },
+    FlagSpec {
+        flags: "--look",
+        value: Some("FILE"),
+        summary: "Primary .look.toml forwarded to `--run bench` and included in the Look diff table.",
+    },
+    FlagSpec {
+        flags: "--compare-look",
+        value: Some("FILE"),
+        summary: "Second .look.toml for side-by-side `--run bench` comparison and Look parameter diff.",
+    },
+    FlagSpec {
+        flags: "--bench-poses",
+        value: Some("FILE"),
+        summary: "Poses TOML for `--run bench` (default docs/tools/poses/material-bench.toml).",
+    },
+    FlagSpec {
+        flags: "--bench-adapter",
+        value: Some("software|hardware"),
+        summary: "GPU adapter for `--run bench` (default software for deterministic headless runs).",
+    },
+    FlagSpec { flags: "--bench-size", value: Some("WxH"), summary: "Output resolution WxH forwarded to `material-bench` (e.g. 1280x720)." },
     FlagSpec {
         flags: "--chain",
         value: Some("DIR"),
@@ -77,7 +108,8 @@ pub const RUN_TARGET_SPECS: &[(&str, &str)] = &[
     ("world", "Run `preview_world` (whole-planet continents, plates, relief classes, k, report.txt)."),
     ("drivers", "Run all 6 Global Authoring driver previews (`shelf`, `lithology`, `uplift`, `climate`, `arid`, `ice`)."),
     ("stages", "Run `stage_manifest` sheets and, with `--chain DIR`, `stage_sheet` + `transect_sheet`."),
-    ("all", "Shortcut expanding to `world,drivers,stages`."),
+    ("bench", "Run synthetic `material-bench` stills (primary and optional `--compare-look`) for Flip/Wipe/Diff x4 inspection."),
+    ("all", "Shortcut expanding to `world,drivers,stages` (CPU-only global/stage previews)."),
 ];
 
 /// Self-tested example workflows printed by `--help` and embedded inside the offline HTML help modal.
@@ -85,6 +117,21 @@ pub const EXAMPLE_INVOCATIONS: &[(&str, &[&str])] = &[
     ("Default seed 14 cockpit (re-indexes existing previews)", &[]),
     ("World TOML with M9 erosion and driver channels", &["--world", "worlds/earthlike.toml", "--erosion", "on", "--channels", "on"]),
     ("Run 6 driver previews side-by-side (seed 14 vs seed 7)", &["--seed", "14", "--compare-seed", "7", "--run", "drivers"]),
+    (
+        "Compare two world definitions with trapezoid curves and driver maps",
+        &[
+            "--world",
+            "crates/world-def/tests/fixtures/relief_r2_stamps.toml",
+            "--compare-world",
+            "crates/world-def/tests/fixtures/relief_r2_noise.toml",
+            "--run",
+            "drivers",
+        ],
+    ),
+    (
+        "Render material-bench A/B look comparison (Flip/Wipe/Diff x4)",
+        &["--run", "bench", "--look", "docs/tools/looks/earth.look.toml", "--compare-look", "custom.look.toml", "--bench-size", "960x540"],
+    ),
     ("Include river-graph chain sheets and face-4 transects", &["--seed", "15", "--chain", "chains/r1h", "--face", "4", "--run", "stages"]),
     ("Instant <100 ms offline HTML refresh from existing JSON", &["--pipeline-json", "target/review/cockpit/pipeline.json"]),
 ];
@@ -125,11 +172,12 @@ pub struct RunTargets {
     pub world: bool,
     pub drivers: bool,
     pub stages: bool,
+    pub bench: bool,
 }
 
 impl RunTargets {
     pub fn any(self) -> bool {
-        self.world || self.drivers || self.stages
+        self.world || self.drivers || self.stages || self.bench
     }
 }
 
@@ -145,6 +193,12 @@ pub struct Opts {
     pub pipeline_json: Option<String>,
     pub run: RunTargets,
     pub compare_seed: Option<u64>,
+    pub compare_world: Option<String>,
+    pub look: Option<String>,
+    pub compare_look: Option<String>,
+    pub bench_poses: Option<String>,
+    pub bench_adapter: Option<String>,
+    pub bench_size: Option<String>,
     pub chain: Option<String>,
     pub face: Option<u8>,
     pub km: Option<u32>,
@@ -164,6 +218,12 @@ impl Default for Opts {
             pipeline_json: None,
             run: RunTargets::default(),
             compare_seed: None,
+            compare_world: None,
+            look: None,
+            compare_look: None,
+            bench_poses: None,
+            bench_adapter: None,
+            bench_size: None,
             chain: None,
             face: None,
             km: None,
@@ -223,22 +283,35 @@ fn parse_nonzero_u32(flag: &str, val: &str) -> Result<u32, String> {
     Ok(n)
 }
 
+fn parse_bench_size(val: &str) -> Result<String, String> {
+    let Some((w, h)) = val.split_once('x').or_else(|| val.split_once('X')) else {
+        return Err(format!("--bench-size expects WxH (e.g. 1280x720), got '{val}'"));
+    };
+    let wn = w.parse::<u32>().ok().filter(|&n| n > 0);
+    let hn = h.parse::<u32>().ok().filter(|&n| n > 0);
+    match (wn, hn) {
+        (Some(wn), Some(hn)) => Ok(format!("{wn}x{hn}")),
+        _ => Err(format!("--bench-size expects positive integers WxH, got '{val}'")),
+    }
+}
+
 fn parse_run_targets(val: &str, run: &mut RunTargets) -> Res {
     let parts: Vec<&str> = val.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
     if parts.is_empty() {
-        return Err("--run needs one or more targets: world, drivers, stages, all".into());
+        return Err("--run needs one or more targets: world, drivers, stages, bench, all".into());
     }
     for part in parts {
         match part {
             "world" => run.world = true,
             "drivers" => run.drivers = true,
             "stages" => run.stages = true,
+            "bench" => run.bench = true,
             "all" => {
                 run.world = true;
                 run.drivers = true;
                 run.stages = true;
             }
-            other => return Err(format!("unknown --run target '{other}' (expected world, drivers, stages, all)")),
+            other => return Err(format!("unknown --run target '{other}' (expected world, drivers, stages, bench, all)")),
         }
     }
     Ok(())
@@ -268,6 +341,12 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--pipeline-json" => take_unique(&mut o.pipeline_json, "--pipeline-json", &mut it)?,
             "--run" => parse_run_targets(next_val("--run", &mut it)?, &mut o.run)?,
             "--compare-seed" => take_unique(&mut compare_raw, "--compare-seed", &mut it)?,
+            "--compare-world" => take_unique(&mut o.compare_world, "--compare-world", &mut it)?,
+            "--look" => take_unique(&mut o.look, "--look", &mut it)?,
+            "--compare-look" => take_unique(&mut o.compare_look, "--compare-look", &mut it)?,
+            "--bench-poses" => take_unique(&mut o.bench_poses, "--bench-poses", &mut it)?,
+            "--bench-adapter" => take_unique(&mut o.bench_adapter, "--bench-adapter", &mut it)?,
+            "--bench-size" => take_unique(&mut o.bench_size, "--bench-size", &mut it)?,
             "--chain" => take_unique(&mut o.chain, "--chain", &mut it)?,
             "--face" => take_unique(&mut face_raw, "--face", &mut it)?,
             "--km" => take_unique(&mut km_raw, "--km", &mut it)?,
@@ -307,6 +386,14 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     }
     if let Some(v) = out_dir_raw {
         o.out_dir = v;
+    }
+    if let Some(a) = &o.bench_adapter {
+        if a != "software" && a != "hardware" {
+            return Err(format!("--bench-adapter expects 'software' or 'hardware', got '{a}'"));
+        }
+    }
+    if let Some(sz) = &o.bench_size {
+        o.bench_size = Some(parse_bench_size(sz)?);
     }
 
     if o.seed.is_some() && o.world.is_some() {
@@ -434,6 +521,34 @@ pub fn build_run_plan(o: &Opts, primary_seed: u64, out_dir: &Path) -> Vec<Planne
                     });
                 }
             }
+            if let Some(cw) = &o.compare_world {
+                let cmp_tag = format!("cmp-world-{}", clean_tag(Path::new(cw).file_stem().and_then(|s| s.to_str()).unwrap_or("compare")));
+                let cmp_dir = previews_root.join(&cmp_tag).join(slug);
+                plan.push(PlannedCmd {
+                    label: format!("{slug} preview ({cmp_tag})"),
+                    cargo_args: driver_preview_args(flag, &cmp_dir, Some(cw.as_str()), primary_seed, o.km, o.threads),
+                });
+            }
+        }
+    }
+
+    if o.run.bench {
+        let poses = o.bench_poses.as_deref().unwrap_or(DEFAULT_BENCH_POSES);
+        let adapter = o.bench_adapter.as_deref().unwrap_or(DEFAULT_BENCH_ADAPTER);
+        let primary_dir = previews_root.join("bench-primary");
+        plan.push(PlannedCmd {
+            label: match &o.look {
+                Some(l) => format!("material-bench (primary look {l})"),
+                None => "material-bench (primary default look)".into(),
+            },
+            cargo_args: material_bench_args(poses, adapter, &primary_dir, o.bench_size.as_deref(), o.look.as_deref()),
+        });
+        if let Some(cmp_look) = &o.compare_look {
+            let cmp_dir = previews_root.join("bench-compare");
+            plan.push(PlannedCmd {
+                label: format!("material-bench (compare look {cmp_look})"),
+                cargo_args: material_bench_args(poses, adapter, &cmp_dir, o.bench_size.as_deref(), Some(cmp_look.as_str())),
+            });
         }
     }
 
@@ -533,6 +648,35 @@ fn driver_preview_args(flag: &str, out_dir: &Path, world: Option<&str>, seed: u6
     if let Some(t) = threads {
         cmd.push("--threads".into());
         cmd.push(t.to_string());
+    }
+    cmd
+}
+
+fn material_bench_args(poses: &str, adapter: &str, out_dir: &Path, size: Option<&str>, look: Option<&str>) -> Vec<String> {
+    let mut cmd = vec![
+        "run".into(),
+        "--release".into(),
+        "-q".into(),
+        "-p".into(),
+        "planet".into(),
+        "--".into(),
+        "test-render".into(),
+        "--scene".into(),
+        "material-bench".into(),
+        "--adapter".into(),
+        adapter.to_string(),
+        "--poses".into(),
+        poses.to_string(),
+        "--out-dir".into(),
+        posix_str(out_dir),
+    ];
+    if let Some(sz) = size {
+        cmd.push("--size".into());
+        cmd.push(sz.to_string());
+    }
+    if let Some(l) = look {
+        cmd.push("--look".into());
+        cmd.push(l.to_string());
     }
     cmd
 }
@@ -1102,6 +1246,9 @@ fn build_preview_index(catalog: &JsonVal) -> PreviewCatalogIndex {
         ("stages", "k7-local-refinement"),
         ("chain", "k7-local-refinement"),
         ("k7-local-refinement", "k7-local-refinement"),
+        ("material-bench", "material-bench"),
+        ("bench-primary", "material-bench"),
+        ("bench-compare", "material-bench"),
     ] {
         slug_to_stage.insert(slug.to_string(), id.to_string());
     }
@@ -1165,7 +1312,9 @@ fn infer_stage_and_variant(path: &Path, file_name: &str, idx: &PreviewCatalogInd
     let in_chain =
         chain_dir.is_some_and(|c| lexically_absolutize(Path::new("."), path).starts_with(lexically_absolutize(Path::new("."), c)));
 
-    let stage_id = if in_chain
+    let stage_id = if parent_slug.starts_with("bench-") || parent_slug == "material-bench" {
+        "material-bench".to_string()
+    } else if in_chain
         || norm_path.contains("/review/stages/")
         || norm_path.contains("/review/look/")
         || norm_path.contains("/stages/sheets/")
@@ -1184,7 +1333,15 @@ fn infer_stage_and_variant(path: &Path, file_name: &str, idx: &PreviewCatalogInd
     let variant = path
         .components()
         .filter_map(|c| c.as_os_str().to_str())
-        .find(|s| s.starts_with("seed-") || s.starts_with("world-") || *s == "ci" || *s == "chain" || *s == "transects")
+        .find(|s| {
+            s.starts_with("seed-")
+                || s.starts_with("world-")
+                || s.starts_with("cmp-world-")
+                || s.starts_with("bench-")
+                || *s == "ci"
+                || *s == "chain"
+                || *s == "transects"
+        })
         .map(str::to_string)
         .unwrap_or_else(|| {
             if in_chain {
@@ -1246,7 +1403,50 @@ fn discover_artifacts(root: &Path, out_dir: &Path, chain: Option<&str>, catalog:
     (images, texts)
 }
 
-fn bundle_json_value(pipeline: &JsonVal, images: &[DiscoveredImage], texts: &[DiscoveredText], manifest_rows: &[ManifestRow]) -> JsonVal {
+/// Optional extra config files embedded into the v2 Curves & Config Diff workbench (`1N`).
+#[derive(Clone, Debug, Default)]
+pub struct AssembleExtras<'a> {
+    pub chain: Option<&'a str>,
+    pub world: Option<&'a str>,
+    pub compare_world: Option<&'a str>,
+    pub look: Option<&'a str>,
+    pub compare_look: Option<&'a str>,
+}
+
+fn build_config_diff_json(root: &Path, extras: &AssembleExtras<'_>) -> JsonVal {
+    let load_world_curves = |label: &str, raw_path: Option<&str>| -> JsonVal {
+        let Some(p) = raw_path else { return JsonVal::Null };
+        let abs = lexically_absolutize(root, Path::new(p));
+        match fs::read_to_string(&abs) {
+            Ok(txt) => curves::world_curves_json(&curves::parse_world_curves(label, p, &txt)),
+            Err(_) => JsonVal::Null,
+        }
+    };
+    let primary_world = load_world_curves("primary", extras.world);
+    let compare_world = load_world_curves("compare", extras.compare_world);
+
+    let look_diff = if extras.look.is_some() || extras.compare_look.is_some() {
+        let read_map = |raw_path: Option<&str>| -> BTreeMap<String, String> {
+            let Some(p) = raw_path else { return BTreeMap::new() };
+            let abs = lexically_absolutize(root, Path::new(p));
+            fs::read_to_string(&abs).map(|t| curves::flatten_toml_kv(&t)).unwrap_or_default()
+        };
+        let rows = curves::diff_look_maps(&read_map(extras.look), &read_map(extras.compare_look));
+        curves::look_diff_json(extras.look, extras.compare_look, &rows)
+    } else {
+        JsonVal::Null
+    };
+
+    JsonVal::Obj(vec![("primary_world".into(), primary_world), ("compare_world".into(), compare_world), ("look_diff".into(), look_diff)])
+}
+
+fn bundle_json_value(
+    pipeline: &JsonVal,
+    images: &[DiscoveredImage],
+    texts: &[DiscoveredText],
+    manifest_rows: &[ManifestRow],
+    config_diff: JsonVal,
+) -> JsonVal {
     let img_vals = images
         .iter()
         .map(|im| {
@@ -1311,11 +1511,18 @@ fn bundle_json_value(pipeline: &JsonVal, images: &[DiscoveredImage], texts: &[Di
         ("catalog".into(), pipeline.get("catalog").cloned().unwrap_or(JsonVal::Null)),
         ("artifacts".into(), JsonVal::Obj(vec![("images".into(), JsonVal::Arr(img_vals)), ("texts".into(), JsonVal::Arr(txt_vals))])),
         ("manifest_rows".into(), JsonVal::Arr(row_vals)),
+        ("config_diff".into(), config_diff),
     ])
 }
 
 /// Assembles `<out_dir>/index.html` purely offline from an already-normalized pipeline JSON string and discovered previews.
+#[cfg(test)]
 pub fn assemble_cockpit(root: &Path, pipeline_json_raw: &str, out_dir: &Path, chain: Option<&str>) -> Res<AssembleSummary> {
+    assemble_cockpit_with(root, pipeline_json_raw, out_dir, &AssembleExtras { chain, ..AssembleExtras::default() })
+}
+
+/// [`assemble_cockpit`] with optional primary/compare world and look files for the v2 Curves & Diff Workbench (`1N`).
+pub fn assemble_cockpit_with(root: &Path, pipeline_json_raw: &str, out_dir: &Path, extras: &AssembleExtras<'_>) -> Res<AssembleSummary> {
     let pipeline = validate_and_normalize_pipeline(pipeline_json_raw)?;
     let catalog = pipeline.get("catalog").ok_or_else(|| "missing catalog object".to_string())?;
     let stage_count = catalog.get("stages").and_then(JsonVal::as_arr).map_or(0, |a| a.len());
@@ -1325,13 +1532,14 @@ pub fn assemble_cockpit(root: &Path, pipeline_json_raw: &str, out_dir: &Path, ch
         Ok(txt) => parse_stage_manifest(&txt, catalog),
         Err(_) => Vec::new(),
     };
-    let (images, texts) = discover_artifacts(root, out_dir, chain, catalog);
+    let (images, texts) = discover_artifacts(root, out_dir, extras.chain, catalog);
+    let config_diff = build_config_diff_json(root, extras);
 
     let title = match pipeline.get("world").and_then(|w| w.get("seed")).and_then(JsonVal::as_u64) {
         Some(seed) => format!("Pipeline Cockpit — Seed {seed}"),
         None => "Pipeline Cockpit — Schema v2".to_string(),
     };
-    let bundle = bundle_json_value(&pipeline, &images, &texts, &manifest_rows);
+    let bundle = bundle_json_value(&pipeline, &images, &texts, &manifest_rows, config_diff);
     let safe_json = bundle.to_safe_script_json();
     let page = html::render_html(&title, &safe_json);
 
@@ -1381,7 +1589,18 @@ pub fn run_cmd(root: &Path, args: &[String]) -> Res {
         }
     }
 
-    let summary = assemble_cockpit(root, &raw_pipeline, &out_dir, o.chain.as_deref())?;
+    let summary = assemble_cockpit_with(
+        root,
+        &raw_pipeline,
+        &out_dir,
+        &AssembleExtras {
+            chain: o.chain.as_deref(),
+            world: o.world.as_deref(),
+            compare_world: o.compare_world.as_deref(),
+            look: o.look.as_deref(),
+            compare_look: o.compare_look.as_deref(),
+        },
+    )?;
     let rel = relative_posix_path(root, root, &summary.index_html);
     println!(
         "cockpit: wrote {rel} ({} stages, {} pins, {} images, {} texts, {} manifest probes)",
@@ -1661,7 +1880,7 @@ mod tests {
         assert_eq!(full.world.as_deref(), Some("w.toml"));
         assert_eq!(full.erosion, Some(true));
         assert_eq!(full.channels, Some(true));
-        assert_eq!(full.run, RunTargets { world: true, drivers: false, stages: true });
+        assert_eq!(full.run, RunTargets { world: true, drivers: false, stages: true, bench: false });
         assert_eq!(full.compare_seed, Some(7));
         assert_eq!(full.face, Some(3));
         assert_eq!(full.km, Some(25));
@@ -1677,7 +1896,7 @@ mod tests {
         assert!(parse_args(&s(&["--face", "2"])).unwrap_err().contains("--chain DIR"));
         assert!(parse_args(&s(&["--chain", "d", "--face", "6"])).unwrap_err().contains("0..=5"));
         assert!(parse_args(&s(&["--km", "0"])).unwrap_err().contains(">= 1"));
-        assert!(parse_args(&s(&["--run", "bogus"])).unwrap_err().contains("world, drivers, stages, all"));
+        assert!(parse_args(&s(&["--run", "bogus"])).unwrap_err().contains("world, drivers, stages, bench, all"));
         assert!(!needs_heavy_slot(&s(&["--bad-flag"])));
     }
 
@@ -1937,5 +2156,133 @@ run r1h-switch
             }
         }
         assert_eq!(parsed_flags, documented_flags, "FLAG_SPECS must stay 1-to-1 with parse_args flags");
+    }
+
+    // spec: BUILD-064
+    #[test]
+    fn v2_bench_and_compare_world_look_flags_plan_and_refuse_invalid_values() {
+        let o = parse_args(&s(&[
+            "--world",
+            "worlds/a.toml",
+            "--compare-world",
+            "worlds/b.toml",
+            "--look",
+            "looks/a.look.toml",
+            "--compare-look",
+            "looks/b.look.toml",
+            "--run",
+            "drivers,bench",
+            "--bench-poses",
+            "docs/tools/poses/material-bench.toml",
+            "--bench-adapter",
+            "hardware",
+            "--bench-size",
+            "960x540",
+        ]))
+        .unwrap();
+        assert!(o.run.drivers && o.run.bench && !o.run.world && !o.run.stages);
+        assert_eq!(o.compare_world.as_deref(), Some("worlds/b.toml"));
+        assert_eq!(o.look.as_deref(), Some("looks/a.look.toml"));
+        assert_eq!(o.compare_look.as_deref(), Some("looks/b.look.toml"));
+        assert_eq!(o.bench_adapter.as_deref(), Some("hardware"));
+        assert_eq!(o.bench_size.as_deref(), Some("960x540"));
+
+        let plan = build_run_plan(&o, 14, Path::new("target/review/cockpit"));
+        // 6 primary driver previews + 6 compare-world driver previews + 2 material-bench runs (primary + compare-look) = 14
+        assert_eq!(plan.len(), 14, "{plan:?}");
+        assert!(plan.iter().any(|c| c.cargo_args.windows(2).any(|w| w == ["--world", "worlds/b.toml"])));
+        let benches: Vec<&PlannedCmd> = plan.iter().filter(|c| c.cargo_args.contains(&"material-bench".into())).collect();
+        assert_eq!(benches.len(), 2);
+        assert!(benches[0].cargo_args.windows(2).any(|w| w == ["--look", "looks/a.look.toml"]));
+        assert!(benches[0].cargo_args.windows(2).any(|w| w == ["--adapter", "hardware"]));
+        assert!(benches[0].cargo_args.windows(2).any(|w| w == ["--size", "960x540"]));
+        assert!(benches[1].cargo_args.windows(2).any(|w| w == ["--look", "looks/b.look.toml"]));
+        assert!(benches[1].cargo_args.windows(2).any(|w| w == ["--out-dir", "target/review/cockpit/previews/bench-compare"]));
+
+        assert!(parse_args(&s(&["--bench-adapter", "bogus"])).unwrap_err().contains("software"));
+        assert!(parse_args(&s(&["--bench-size", "0x540"])).unwrap_err().contains("positive"));
+        assert!(parse_args(&s(&["--bench-size", "wide"])).unwrap_err().contains("WxH"));
+    }
+
+    // spec: BUILD-064
+    #[test]
+    fn curves_parser_and_v2_assembler_embed_bench_images_trapezoids_and_look_diff() {
+        let repo = crate::util::repo_root();
+        let stamps_txt = fs::read_to_string(repo.join("crates/world-def/tests/fixtures/relief_r2_stamps.toml")).unwrap();
+        let stamps = curves::parse_world_curves("primary", "relief_r2_stamps.toml", &stamps_txt);
+        assert_eq!(stamps.relief_blend_power, Some(3));
+        assert_eq!(stamps.reliefs.len(), 2);
+        assert_eq!(stamps.reliefs[0].name, "rock");
+        assert_eq!(stamps.reliefs[0].method.as_deref(), Some("stamps"));
+        assert_eq!(stamps.reliefs[0].amplitude_m, Some(3.0));
+        assert_eq!(stamps.reliefs[0].slope_floor, Some(0.6));
+        assert_eq!(stamps.reliefs[0].when.len(), 3);
+        assert_eq!(stamps.reliefs[1].name, "meadow");
+        assert!(stamps.reliefs[1].fallback);
+
+        let root = temp_workspace("v2-assemble");
+        fs::write(
+            root.join("world_a.toml"),
+            "schema_version = 5\n[surface_material.0]\nblend_power = 2\n[[surface_material.0.material]]\nname = \"grass\"\nwhen = { slope_deg = [0, 0, 22, 34] }\n[[surface_material.0.material]]\nname = \"rock\"\nfallback = true\n",
+        )
+        .unwrap();
+        fs::write(root.join("world_b.toml"), &stamps_txt).unwrap();
+        fs::write(root.join("look_a.toml"), "[sun]\nilluminance = 100000\n[tone]\nexposure = 0.0\n").unwrap();
+        fs::write(root.join("look_b.toml"), "[sun]\nilluminance = 120000\n[water]\nclarity = 0.8\n").unwrap();
+
+        let out_dir = root.join("target/review/cockpit");
+        let bp = out_dir.join("previews/bench-primary");
+        let bc = out_dir.join("previews/bench-compare");
+        fs::create_dir_all(&bp).unwrap();
+        fs::create_dir_all(&bc).unwrap();
+        fs::write(bp.join("pad-eye.png"), minimal_png_bytes(640, 360)).unwrap();
+        fs::write(bc.join("pad-eye.png"), minimal_png_bytes(640, 360)).unwrap();
+        fs::write(bp.join("bench.txt"), "bench primary\n").unwrap();
+
+        let summary = assemble_cockpit_with(
+            &root,
+            &sample_catalog_json(2),
+            &out_dir,
+            &AssembleExtras {
+                chain: None,
+                world: Some("world_a.toml"),
+                compare_world: Some("world_b.toml"),
+                look: Some("look_a.toml"),
+                compare_look: Some("look_b.toml"),
+            },
+        )
+        .unwrap();
+        assert_eq!(summary.image_count, 2);
+        assert_eq!(summary.text_count, 1);
+
+        let html = fs::read_to_string(&summary.index_html).unwrap();
+        assert!(!html.contains("http://") && !html.contains("https://"), "v2 cockpit must remain strictly offline");
+        assert!(html.contains("Flip / Blink") && html.contains("Wipe A | B") && html.contains("Live Diff x4"));
+        assert!(html.contains("Curves &amp; Config Diff"));
+
+        let marker = r#"<script id="cockpit-bundle" type="application/json">"#;
+        let start = html.find(marker).unwrap() + marker.len();
+        let end = html[start..].find("</script>").unwrap() + start;
+        let parsed = parse_json(&html[start..end]).unwrap();
+        let imgs = parsed.get("artifacts").unwrap().get("images").and_then(JsonVal::as_arr).unwrap();
+        assert!(imgs.iter().all(|i| i.get("stage_id").and_then(JsonVal::as_str) == Some("material-bench")));
+        assert!(imgs.iter().any(|i| i.get("variant").and_then(JsonVal::as_str) == Some("bench-primary")));
+        assert!(imgs.iter().any(|i| i.get("variant").and_then(JsonVal::as_str) == Some("bench-compare")));
+
+        let cfg = parsed.get("config_diff").unwrap();
+        let pw_mats = cfg.get("primary_world").unwrap().get("materials").and_then(JsonVal::as_arr).unwrap();
+        assert_eq!(pw_mats.len(), 2);
+        let cw_rels = cfg.get("compare_world").unwrap().get("reliefs").and_then(JsonVal::as_arr).unwrap();
+        assert_eq!(cw_rels.len(), 2);
+        let look_rows = cfg.get("look_diff").unwrap().get("rows").and_then(JsonVal::as_arr).unwrap();
+        assert_eq!(look_rows.len(), 3);
+        assert!(look_rows.iter().any(|r| r.get("key").and_then(JsonVal::as_str) == Some("sun.illuminance")
+            && r.get("status").and_then(JsonVal::as_str) == Some("changed")));
+        assert!(look_rows.iter().any(|r| r.get("key").and_then(JsonVal::as_str) == Some("tone.exposure")
+            && r.get("status").and_then(JsonVal::as_str) == Some("removed")));
+        assert!(look_rows.iter().any(|r| r.get("key").and_then(JsonVal::as_str) == Some("water.clarity")
+            && r.get("status").and_then(JsonVal::as_str) == Some("added")));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
