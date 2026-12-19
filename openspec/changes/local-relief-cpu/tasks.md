@@ -38,8 +38,8 @@ PR 1: this change's docs (proposal, design, spec deltas). PR 2: the CPU stage (t
 - [x] 6.5 TEST-245 tier A synthetic and tier B bench.
 
 ## 7. Oracle twin (GEN-235, TEST-244)
-- [ ] 7.1 WGSL compute twin in a test target reading the plan buffer; anchor plus f32 offset per term.
-- [ ] 7.2 TEST-244 on WARP and llvmpipe, cube edges, corners, far points.
+- [x] 7.1 WGSL compute twin in a test target reading the plan buffer; anchor plus f32 offset per term.
+- [x] 7.2 TEST-244 on WARP and llvmpipe, cube edges, corners, far points.
 
 ## 8. Reviews
 - [ ] 8.1 numerics-reviewer on PR 2 and PR 3; spec-guardian before archive; verifier before each merge.

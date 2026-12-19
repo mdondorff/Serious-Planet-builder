@@ -322,3 +322,8 @@ test-group = "gpu-tier"
 [[profile.default.overrides]]
 filter = 'binary(gpu_all) and test(hello_triangle_renders_headless)'
 success-output = "final"
+
+# TEST-244's WGSL oracle twin prints its largest |dR| and |dShare| by region (interior, edge, corner, far) on WARP and lavapipe so the CI log records both adapters' numbers. No test is skipped, retried or changed.
+[[profile.default.overrides]]
+filter = 'binary(gpu_all) and test(wgsl_oracle_twin_matches_cpu_across_regions_and_blend_powers)'
+success-output = "final"
