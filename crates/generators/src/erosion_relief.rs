@@ -109,10 +109,59 @@ fn caps_overlap(c1: Vec3, r1: f64, c2: Vec3, r2: f64) -> bool {
 
 type NodeMemo = (u64, HashMap<(u8, i64, i64), [f64; NODES]>);
 type FallMemo = (u64, HashMap<(u8, i64, i64, u64), [f64; 2]>);
+type BsplineBaseKey = (u64, u8, i64, i64);
+struct BsplineBaseCache {
+    next: usize,
+    entries: [(BsplineBaseKey, [[f64; 4]; 4]); 8],
+}
+
+impl BsplineBaseCache {
+    const fn empty() -> Self {
+        Self { next: 0, entries: [((0, 0, i64::MIN, i64::MIN), [[0.0; 4]; 4]); 8] }
+    }
+    fn get(&self, key: BsplineBaseKey) -> Option<[[f64; 4]; 4]> {
+        for &(k, p) in &self.entries {
+            if k == key {
+                return Some(p);
+            }
+        }
+        None
+    }
+    fn insert(&mut self, key: BsplineBaseKey, p: [[f64; 4]; 4]) {
+        self.entries[self.next] = (key, p);
+        self.next = (self.next + 1) & 7;
+    }
+}
+
+type BowlBoxKey = (u64, u64, u8, i64, i64);
+struct BowlBoxCache {
+    next: usize,
+    entries: [(BowlBoxKey, Vec<(i64, i64, f64)>); 8],
+}
+
+impl BowlBoxCache {
+    fn empty() -> Self {
+        Self { next: 0, entries: core::array::from_fn(|_| ((0, 0, 0, i64::MIN, i64::MIN), Vec::new())) }
+    }
+    fn lookup<R>(&self, key: BowlBoxKey, f: impl FnOnce(&[(i64, i64, f64)]) -> R) -> Option<R> {
+        for (k, cells) in &self.entries {
+            if *k == key {
+                return Some(f(cells));
+            }
+        }
+        None
+    }
+    fn insert(&mut self, key: BowlBoxKey, cells: Vec<(i64, i64, f64)>) {
+        self.entries[self.next] = (key, cells);
+        self.next = (self.next + 1) & 7;
+    }
+}
 
 thread_local! {
     static NODE_MEMO: RefCell<NodeMemo> = RefCell::new((0, HashMap::new()));
     static FALL_MEMO: RefCell<FallMemo> = RefCell::new((0, HashMap::new()));
+    static BSPLINE_BASE_MEMO: RefCell<BsplineBaseCache> = const { RefCell::new(BsplineBaseCache::empty()) };
+    static BOWL_BOX_MEMO: RefCell<BowlBoxCache> = RefCell::new(BowlBoxCache::empty());
 }
 
 /// The compiled relief of a field and the inputs it makes once (the seed's lithology for the `hardness` driver, and lazy node-product pyramid tiles).
@@ -350,7 +399,7 @@ impl ErosionField<'_> {
     /// and the faded plain change, no halo weight.
     pub(super) fn relief_plain_surface(&self, dir: Vec3) -> f64 {
         let (Some((layer, sea)), Some(_)) = (&self.layer, &self.local_relief) else { return f64::NAN };
-        let (e, pinned) = self.pinned_detail_via_c(&self.src, dir, true);
+        let e = self.base_via_c(&self.src, dir, true);
         let plain = match layer.change_pair(dir) {
             Ok((p, _)) => p,
             Err(er) => {
@@ -362,7 +411,8 @@ impl ErosionField<'_> {
         let fade = crate::erosion_layer::coast_fade(e, *sea);
         let bl = Self::relief_base(e, 0.0, km) + fade * plain;
         let f = smoothstep(*sea, *sea + local_relief::RELIEF_SPLIT_M, bl);
-        Self::relief_base(e, (1.0 - f) * pinned, km) + fade * plain
+        let crease = if f >= 1.0 { 0.0 } else { (1.0 - f) * self.pinned_detail_via_c(&self.src, dir, true).1 };
+        Self::relief_base(e, crease, km) + fade * plain
     }
 
     /// One read of the relief stage at `dir` through the full source. For tests and probes.
@@ -392,7 +442,7 @@ impl ErosionField<'_> {
             return (f64::NAN, f64::NAN);
         };
         let sea = *sea;
-        let (e, pinned) = self.pinned_detail_via_c(src, dir, cached);
+        let e = self.base_via_c(src, dir, cached);
         let (plain, smoothed) = match layer.change_pair(dir) {
             Ok(p) => p,
             Err(er) => {
@@ -404,7 +454,9 @@ impl ErosionField<'_> {
         let fade = crate::erosion_layer::coast_fade(e, sea);
         let bl = Self::relief_base(e, 0.0, km) + fade * plain;
         let f = smoothstep(sea, sea + local_relief::RELIEF_SPLIT_M, bl);
-        let h_pre = Self::relief_base(e, (1.0 - f) * pinned, km) + fade * self.relief_blended_change(dir, plain, smoothed, fade);
+        // Bit-exact skip: on land above `sea + RELIEF_SPLIT_M`, `f == 1.0` so `(1.0 - f) * pinned == 0.0` (no crease octaves or 4-centre pin needed).
+        let crease = if f >= 1.0 { 0.0 } else { (1.0 - f) * self.pinned_detail_via_c(src, dir, cached).1 };
+        let h_pre = Self::relief_base(e, crease, km) + fade * self.relief_blended_change(dir, plain, smoothed, fade);
         if f <= 0.0 || h_pre <= sea || !h_pre.is_finite() {
             return (h_pre, if want_parent { h_pre } else { 0.0 });
         }
@@ -470,7 +522,7 @@ impl ErosionField<'_> {
         let nan = ReliefSample { h: f64::NAN, ..ReliefSample::default() };
         let (Some((layer, sea)), Some(stage)) = (&self.layer, &self.local_relief) else { return nan };
         let sea = *sea;
-        let (e, pinned) = self.pinned_detail_via_c(src, dir, cached);
+        let e = self.base_via_c(src, dir, cached);
         let (plain, smoothed) = match layer.change_pair(dir) {
             Ok(p) => p,
             Err(er) => {
@@ -482,7 +534,8 @@ impl ErosionField<'_> {
         let fade = crate::erosion_layer::coast_fade(e, sea);
         let bl = Self::relief_base(e, 0.0, km) + fade * plain;
         let f = smoothstep(sea, sea + local_relief::RELIEF_SPLIT_M, bl);
-        let h_pre = Self::relief_base(e, (1.0 - f) * pinned, km) + fade * self.relief_blended_change(dir, plain, smoothed, fade);
+        let crease = if f >= 1.0 { 0.0 } else { (1.0 - f) * self.pinned_detail_via_c(src, dir, cached).1 };
+        let h_pre = Self::relief_base(e, crease, km) + fade * self.relief_blended_change(dir, plain, smoothed, fade);
         let mut out = ReliefSample { bl, f, h_pre, level: f64::NAN, h_nonet: h_pre, h: h_pre, ..ReliefSample::default() };
         // `R` is skipped where `f = 0` or `F = 0` (at and under the sea `s_sea = 0`): exactly the ground without the relief
         if f <= 0.0 || h_pre <= sea || !h_pre.is_finite() {
@@ -603,21 +656,29 @@ impl ErosionField<'_> {
         let (fi, fj) = (libm::floor(x), libm::floor(y));
         let (tu, tv) = (x - fi, y - fj);
         let (i0, j0) = (fi as i64 - 1, fj as i64 - 1);
-        let mut p = [[0.0f64; 4]; 4];
-        for (r, row) in p.iter_mut().enumerate() {
-            for (c, v) in row.iter_mut().enumerate() {
-                let (ni, nj) = (i0 + c as i64, j0 + r as i64);
-                let e = crate::global::c1_node(&self.src, &TangentWarp, face, ni, nj).map_err(|e| format!("{e:?}"))?;
-                *v = match &self.relief_channels {
-                    None => e,
-                    Some(rc) => {
-                        let nd = face_to_direction(&TangentWarp, face, ni as f64 / half - 1.0, nj as f64 / half - 1.0);
-                        let (k, m) = rc.at(nd);
-                        m + k * (e - m)
+        let key = (self.id, face.0, i0, j0);
+        let p = match BSPLINE_BASE_MEMO.with(|m| m.borrow().get(key)) {
+            Some(cached) => cached,
+            None => {
+                let mut filled = [[0.0f64; 4]; 4];
+                for (r, row) in filled.iter_mut().enumerate() {
+                    for (c, v) in row.iter_mut().enumerate() {
+                        let (ni, nj) = (i0 + c as i64, j0 + r as i64);
+                        let e = crate::global::c1_node(&self.src, &TangentWarp, face, ni, nj).map_err(|e| format!("{e:?}"))?;
+                        *v = match &self.relief_channels {
+                            None => e,
+                            Some(rc) => {
+                                let nd = face_to_direction(&TangentWarp, face, ni as f64 / half - 1.0, nj as f64 / half - 1.0);
+                                let (k, m) = rc.at(nd);
+                                m + k * (e - m)
+                            }
+                        };
                     }
-                };
+                }
+                BSPLINE_BASE_MEMO.with(|m| m.borrow_mut().insert(key, filled));
+                filled
             }
-        }
+        };
         let (v, gx, gy, lxx, lyy, lxy) = crate::erosion_layer::bspline_value_gradient_lap(&p, tu, tv);
         // Exact analytic tangent vectors d(dir)/dx and d(dir)/dy for TangentWarp (radians per bake cell).
         let w = dir.dot(face.normal());
@@ -851,47 +912,73 @@ impl ErosionField<'_> {
         let nf = n as f64;
         let reach_f = local_relief::LAKE_REACH_CELLS;
         let reach = reach_f as i64;
+        let rev = lakes.cull_revision();
+        let (own_face, own_s, own_t) = direction_to_face(&TangentWarp, dir);
+        let (own_x, own_y) = ((own_s + 1.0) * 0.5 * nf, (own_t + 1.0) * 0.5 * nf);
+        // Fast path away from cube edges: only `own_face` can lie within `reach_f` cells of `dir`.
+        let near_edge = own_x < reach_f + 1.0 || own_x > nf - reach_f - 1.0 || own_y < reach_f + 1.0 || own_y > nf - reach_f - 1.0;
         let mut best: Option<(f64, f64, u8, i64, i64)> = None;
-        for f in 0..6u8 {
-            let face = Face(f);
-            let Some((s, t)) = face_coords(face, dir) else { continue };
-            let (x, y) = ((s + 1.0) * 0.5 * nf, (t + 1.0) * 0.5 * nf);
+        let mut scan_face = |face: Face, x: f64, y: f64| {
             if x < -reach_f || x > nf + reach_f || y < -reach_f || y > nf + reach_f {
-                continue;
+                return;
             }
             let (i0, j0) = (libm::floor(x) as i64, libm::floor(y) as i64);
             let (ci_lo, ci_hi) = ((i0 - reach).max(0), (i0 + reach).min(n - 1));
             let (cj_lo, cj_hi) = ((j0 - reach).max(0), (j0 + reach).min(n - 1));
             if ci_lo > ci_hi || cj_lo > cj_hi {
-                continue;
+                return;
             }
-            if lakes.lake_free_box(face, ci_lo, cj_lo, ci_hi, cj_hi) {
-                continue;
-            }
-            for cj in cj_lo..=cj_hi {
-                for ci in ci_lo..=ci_hi {
-                    let c = match lakes.bowl_at(face, ci, cj) {
-                        Ok(Some(c)) => c,
-                        Ok(None) => continue,
-                        Err(er) => {
-                            self.fail(&er);
-                            continue;
-                        }
-                    };
+            let f = face.0;
+            let key = (self.id, rev, f, i0, j0);
+            let mut apply_cells = |cells: &[(i64, i64, f64)]| {
+                for &(ci, cj, level_m) in cells {
                     let dx = (ci as f64 - x).max(x - (ci + 1) as f64).max(0.0);
                     let dy = (cj as f64 - y).max(y - (cj + 1) as f64).max(0.0);
                     let d = libm::sqrt(dx * dx + dy * dy);
                     let better = match best {
                         None => true,
                         Some((bd, bl, bf, bi, bj)) => {
-                            d < bd || (d == bd && (c.level_m < bl || (c.level_m == bl && (f, cj, ci) < (bf, bj, bi))))
+                            d < bd || (d == bd && (level_m < bl || (level_m == bl && (f, cj, ci) < (bf, bj, bi))))
                         }
                     };
                     if better {
-                        best = Some((d, c.level_m, f, ci, cj));
+                        best = Some((d, level_m, f, ci, cj));
+                    }
+                }
+            };
+            let hit = BOWL_BOX_MEMO.with(|m| m.borrow().lookup(key, &mut apply_cells)).is_some();
+            if hit {
+                return;
+            }
+            let mut found = Vec::new();
+            let mut errored = false;
+            if !lakes.lake_free_box(face, ci_lo, cj_lo, ci_hi, cj_hi) {
+                for cj in cj_lo..=cj_hi {
+                    for ci in ci_lo..=ci_hi {
+                        match lakes.bowl_at(face, ci, cj) {
+                            Ok(Some(c)) => found.push((ci, cj, c.level_m)),
+                            Ok(None) => {}
+                            Err(er) => {
+                                self.fail(&er);
+                                errored = true;
+                            }
+                        }
                     }
                 }
             }
+            apply_cells(&found);
+            if !errored {
+                BOWL_BOX_MEMO.with(|m| m.borrow_mut().insert(key, found));
+            }
+        };
+        if near_edge {
+            for f in 0..6u8 {
+                let face = Face(f);
+                let Some((s, t)) = face_coords(face, dir) else { continue };
+                scan_face(face, (s + 1.0) * 0.5 * nf, (t + 1.0) * 0.5 * nf);
+            }
+        } else {
+            scan_face(own_face, own_x, own_y);
         }
         let (d, level, _, _, _) = best?;
         if d >= reach_f {

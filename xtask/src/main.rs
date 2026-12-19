@@ -31,6 +31,7 @@ mod prbody;
 mod prepush;
 mod preview;
 mod process;
+mod relieftiming;
 mod repocheck;
 mod retired;
 mod retiredids;
@@ -101,6 +102,7 @@ const USAGE: &str = "cargo xtask <command>
   preview world [--seed N] [--out DIR]   (default seed 14, the reference world) the whole-planet preview of the default class source (GEN-103): equirectangular PNGs at 2048x1024 (land and sea; elevation with hillshade, today's and the new side by side; the plate mask; plateau and back-arc; relief classes, argmax and blended; k) with the seed, versions and a legend, and a report of the class shares; CPU only, no store, about 10 s; default out target/preview/world-seed-N
   bake-region (--world F [--regions FILE] | --seed N --regions FILE) [--items DIR] [--name NAME] [--force] [--rivers on|off] [--threads T]   (BUILD-078, WDEF-019) bakes each box of regions.toml (default beside --world) that is not ready over the world's definition and items into <regions-parent>/regions/<name>/ and prints the editor --commit line that opens it (VIEW-069)
   terrain-score [--store DIR] [--dem DIR] [--sites FILE] [--out DIR] [--maps]   the terrain scorecard (TEST-079, BUILD-029): seven descriptors on nine GLO-30 tiles and the generator's two matched sites each (world.field() of the store, read only), distances and a phone-readable report.md and report.json in target/review/terrain-score/<date>/ with the Copernicus notice; CPU only, about 1 minute; --maps adds one 512 px PNG per descriptor per raster
+  relief-timing [--regions FILE | --allow-memory-bake [--global-res N]] [--noise FILE] [--stamps FILE] [--threads N] [--rounds N] [--cells N] [--out DIR] [--smoke]   quiet compact-tile generation timing (TEST-248, S-Erosion-10 E2): levels 12-17 and 14-17 separately at 1T and 20T (least of 3 rounds), comparing main against recipes-r2 noise, stamps (mixed), and stamps-all (D2 meadow comparison), with 1T/NT bit-equality check and <= +25 % gate; exclusive heavy lock (only in an owner-confirmed quiet window); --smoke is a fast sanity run, not a measurement
   pr-body-check        the pr-gate check (BUILD-044, BUILD-075): reads PR_BODY, PR_TITLE, HEAD_REF, BASE_SHA and HEAD_SHA; a PR with a non-docs path needs `Verifier: PASS <sha>` of a commit of the PR, plus `Numerics: PASS <sha>` (crates/core, crates/generators, *.wgsl) and `Spec-Guardian: PASS <sha>` (openspec/) by path; a record needs `Research-Review: READY <sha>` and `Owner-Look:`; an active sprint needs `Sprint: <M>`; then `plan --pr`
   lanes                per lane of docs/tools/lanes.txt the last commit and its age, the open PR, the latest inbox number and the running cargo or example processes (BUILD-043)
   plan [--pr TITLE [--branch B] [--body-file F] [--files F] PATH...]   the current milestone's exit items (docs/milestones/, Status line `active`; a `draft` between sprints) with their state, queue rows (docs/status.md) and open PRs naming them; fails for a queue row off the milestone and for an open item without a row (BUILD-053); a sprint file (an `Opened:` line, ADR 0130) is checked for its header, at most 7 days and 5 exits with every cell, its records, at most 3 open decisions and A1's safe defaults, and prints `overdue`; --pr checks one PR against the R/P firewall and the overdue rule, with the exits its title and its body's `Exit:` lines name and the paths given or listed one a line in --files (BUILD-074)
@@ -185,6 +187,10 @@ fn main() -> ExitCode {
             disk::check(&root, "bake").and_then(|_| bakecmd::run_region(&root, &args[1..]))
         }),
         Some("terrain-score") => heavy::with("terrain-score", || terrainscore::run_cmd(&root, &args[1..])),
+        Some("relief-timing") if args.iter().any(|a| a == "--smoke") => {
+            heavy::with("relief-timing --smoke", || relieftiming::run_cmd(&root, &args[1..]))
+        }
+        Some("relief-timing") => heavy::with_exclusive("relief-timing", || relieftiming::run_cmd(&root, &args[1..])),
         Some("pr-body-check") => prbody::run(&root),
         Some("lanes") => lanes::run(&root),
         Some("plan") => plancmd::run(&root, &args[1..]),
