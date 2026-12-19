@@ -671,76 +671,32 @@ fn rims(kind: Kind) {
     assert_eq!(t.rim_binds, 0, "steep rim points within 2 cells of a bowl cell with a bind");
 }
 
-// spec: GEN-234, TEST-241
-#[test]
-fn noise_bowl_lift() {
-    bowl_lift(Kind::Noise);
+fn run_suite(kind: Kind) {
+    // Runs every count-based and continuity check for `kind` in one nextest process so `suite(kind)` and
+    // `count(kind)` (1.32M points) build once per kind rather than once per test process.
+    bowl_lift(kind);
+    cut_sea(kind);
+    cut_lake(kind);
+    binds(kind);
+    bind_depth(kind);
+    rims(kind);
+    reach_continuity(kind);
+    level_continuity(kind);
+    band_continuity(kind);
+    cube_edge_continuity(kind);
+    cascade_switch(kind);
 }
 
 // spec: GEN-234, TEST-241
 #[test]
-fn noise_cut_sea() {
-    cut_sea(Kind::Noise);
+fn noise_shore_fade_and_continuity() {
+    run_suite(Kind::Noise);
 }
 
 // spec: GEN-234, TEST-241
 #[test]
-fn noise_cut_lake() {
-    cut_lake(Kind::Noise);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn noise_binds() {
-    binds(Kind::Noise);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn noise_bind_depth() {
-    bind_depth(Kind::Noise);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn noise_rims() {
-    rims(Kind::Noise);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn stamps_bowl_lift() {
-    bowl_lift(Kind::Stamps);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn stamps_cut_sea() {
-    cut_sea(Kind::Stamps);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn stamps_cut_lake() {
-    cut_lake(Kind::Stamps);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn stamps_binds() {
-    binds(Kind::Stamps);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn stamps_bind_depth() {
-    bind_depth(Kind::Stamps);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn stamps_rims() {
-    rims(Kind::Stamps);
+fn stamps_shore_fade_and_continuity() {
+    run_suite(Kind::Stamps);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- continuity
@@ -990,66 +946,6 @@ fn cascade_switch(kind: Kind) {
         "[{kind:?}] cascade: {switches} switches of the nearest lake between the lakes, largest step of h across a switch {worst:.4e} m"
     );
     assert!(switches > 10, "{switches} switches found");
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn noise_reach_continuity() {
-    reach_continuity(Kind::Noise);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn noise_level_continuity() {
-    level_continuity(Kind::Noise);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn noise_band_continuity() {
-    band_continuity(Kind::Noise);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn noise_cube_edge_continuity() {
-    cube_edge_continuity(Kind::Noise);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn noise_cascade_switch() {
-    cascade_switch(Kind::Noise);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn stamps_reach_continuity() {
-    reach_continuity(Kind::Stamps);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn stamps_level_continuity() {
-    level_continuity(Kind::Stamps);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn stamps_band_continuity() {
-    band_continuity(Kind::Stamps);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn stamps_cube_edge_continuity() {
-    cube_edge_continuity(Kind::Stamps);
-}
-
-// spec: GEN-234, TEST-241
-#[test]
-fn stamps_cascade_switch() {
-    cascade_switch(Kind::Stamps);
 }
 
 #[test]
