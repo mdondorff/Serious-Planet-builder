@@ -614,3 +614,40 @@ fn morph_continuity_shared_borders_far_out_precision_and_wrappers_hold() {
     assert_eq!(lens_ct.parent_heights, base_ct.parent_heights);
     assert_eq!(lens_ct.deviation_bound_m.to_bits(), base_ct.deviation_bound_m.to_bits());
 }
+
+// spec: GEN-234, TEST-246
+#[test]
+fn bowl_box_cache_respects_with_water_halo_replacement() {
+    struct DryLakes;
+    impl LakeMaskSource for DryLakes {
+        fn cells(&self) -> usize {
+            LAYER_CELLS
+        }
+        fn lake_at(&self, _face: Face, _i: i64, _j: i64) -> Result<Option<LakeCell>, ReadError> {
+            Ok(None)
+        }
+        fn identity(&self) -> u64 {
+            0x2460_0010
+        }
+    }
+
+    static BASE: SynthBase = SynthBase;
+    let def = WorldDefinition::single_planet(R, SEED);
+    let ctx = GenContext::new(&def);
+    let base = ErosionGenerator.field_c1(&ctx, BodyId::PLANET, &BASE, KEY).expect("c1 field");
+    let layer = Arc::new(ErosionLayer::new(SynthLayer::new()).expect("layer"));
+    let halo_dry = Arc::new(WaterHalo::new(Some(Arc::new(DryLakes))));
+    let halo_wet = Arc::new(WaterHalo::new(Some(Arc::new(SynthLakes))));
+    let f1 = base.with_layer(layer, SEA).expect("with_layer").with_water_halo(halo_dry).expect("with_water_halo dry");
+
+    // Centre of SynthLakes bowl on Face(0) (cells 126..=130 -> s = 0, t = 0).
+    let dir = face_to_direction(&TangentWarp, Face(0), 0.0, 0.0);
+    // Warm BOWL_BOX_MEMO on this thread with the dry halo.
+    assert_eq!(f1.relief_nearest_bowl(dir), None);
+    // Replace the halo on the same field (keeping ErosionField::id unchanged and static cull_revision == 0).
+    let f2 = f1.with_water_halo(halo_wet).expect("with_water_halo wet");
+    let same_thread = f2.relief_nearest_bowl(dir);
+    assert_eq!(same_thread, Some((1120.0, 1.0, 0.0, true)), "BOWL_BOX_MEMO must not return stale dry result after with_water_halo");
+    let fresh_thread = std::thread::scope(|s| s.spawn(|| f2.relief_nearest_bowl(dir)).join().unwrap());
+    assert_eq!(same_thread, fresh_thread, "same-thread cached lookup must match a fresh thread bit for bit");
+}

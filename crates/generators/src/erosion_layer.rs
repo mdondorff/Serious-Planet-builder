@@ -9,7 +9,39 @@ use crate::bake::tile::{TileGrid, TileId as PassTile, TileResult};
 use planet_core::cube::{direction_to_face, face_to_direction, TangentWarp};
 use planet_core::hash::hash_u64s;
 use planet_core::{smoothstep, Face, Vec3};
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+
+static NEXT_LAYER_INSTANCE: AtomicU64 = AtomicU64::new(1);
+
+type SmoothedStencilKey = (u64, u8, i64, i64);
+struct SmoothedStencilCache {
+    next: usize,
+    entries: [(SmoothedStencilKey, [[f64; 4]; 4]); 8],
+}
+
+impl SmoothedStencilCache {
+    const fn empty() -> Self {
+        Self { next: 0, entries: [((0, 0, i64::MIN, i64::MIN), [[0.0; 4]; 4]); 8] }
+    }
+    fn get(&self, key: SmoothedStencilKey) -> Option<[[f64; 4]; 4]> {
+        for &(k, p) in &self.entries {
+            if k == key {
+                return Some(p);
+            }
+        }
+        None
+    }
+    fn insert(&mut self, key: SmoothedStencilKey, p: [[f64; 4]; 4]) {
+        self.entries[self.next] = (key, p);
+        self.next = (self.next + 1) & 7;
+    }
+}
+
+thread_local! {
+    static SMOOTHED_STENCIL_MEMO: RefCell<SmoothedStencilCache> = const { RefCell::new(SmoothedStencilCache::empty()) };
+}
 
 /// Version of the runtime read (the C1 read, the fade and the range): part of the keys of a field that reads a layer.
 pub const LAYER_READ_VERSION: u32 = 3;
@@ -270,6 +302,7 @@ pub struct CapPiece {
 pub struct ErosionLayer {
     src: Arc<dyn LayerSource>,
     id: u64,
+    instance_id: u64,
 }
 
 /// A cell centre: its direction, its weight and its cell `(face, i, j)`.
@@ -304,7 +337,8 @@ impl ErosionLayer {
             return Err(format!("the erosion layer's global range [{lo}, {hi}] must be finite and contain 0"));
         }
         let id = hash_u64s(0x6c61_7972, &[src.id(), g.cells as u64, g.tile as u64, g.radius_m.to_bits(), u64::from(LAYER_READ_VERSION)]);
-        Ok(ErosionLayer { src, id })
+        let instance_id = NEXT_LAYER_INSTANCE.fetch_add(1, Ordering::Relaxed);
+        Ok(ErosionLayer { src, id, instance_id })
     }
 
     /// Cells a face edge of the layer's grid.
@@ -447,31 +481,40 @@ impl ErosionLayer {
         let (x, y) = ((s + 1.0) * 0.5 * nf - 0.5, (t + 1.0) * 0.5 * nf - 0.5);
         let (ii, jj) = (libm::floor(x) as i64, libm::floor(y) as i64);
         let (fx, fy) = (x - ii as f64, y - jj as f64);
-        type TileEntry = ((u8, u32, u32), Option<Arc<LayerTile>>);
-        let mut held: Vec<TileEntry> = Vec::with_capacity(4);
-        let mut cell = |a: i64, b: i64| -> Result<f64, String> {
-            let (f, ca, cb) = if (0..ni).contains(&a) && (0..ni).contains(&b) {
-                (face, a as usize, b as usize)
-            } else {
-                let gd = face_to_direction(&TangentWarp, face, 2.0 * (a as f64 + 0.5) / nf - 1.0, 2.0 * (b as f64 + 0.5) / nf - 1.0);
-                let (f2, s2, t2) = direction_to_face(&TangentWarp, gd);
-                let at = |u: f64| (libm::floor((u + 1.0) * 0.5 * nf) as i64).clamp(0, ni - 1) as usize;
-                (f2, at(s2), at(t2))
-            };
-            let key = (f.0, (ca / g.tile) as u32, (cb / g.tile) as u32);
-            let pos = match held.iter().position(|(k, _)| *k == key) {
-                Some(p) => p,
-                None => {
-                    held.push((key, self.src.tile(f, key.1, key.2)?));
-                    held.len() - 1
+        let key = (self.instance_id, face.0, ii, jj);
+        let p = match SMOOTHED_STENCIL_MEMO.with(|m| m.borrow().get(key)) {
+            Some(cached) => cached,
+            None => {
+                type TileEntry = ((u8, u32, u32), Option<Arc<LayerTile>>);
+                let mut held: Vec<TileEntry> = Vec::with_capacity(4);
+                let mut cell = |a: i64, b: i64| -> Result<f64, String> {
+                    let (f, ca, cb) = if (0..ni).contains(&a) && (0..ni).contains(&b) {
+                        (face, a as usize, b as usize)
+                    } else {
+                        let gd =
+                            face_to_direction(&TangentWarp, face, 2.0 * (a as f64 + 0.5) / nf - 1.0, 2.0 * (b as f64 + 0.5) / nf - 1.0);
+                        let (f2, s2, t2) = direction_to_face(&TangentWarp, gd);
+                        let at = |u: f64| (libm::floor((u + 1.0) * 0.5 * nf) as i64).clamp(0, ni - 1) as usize;
+                        (f2, at(s2), at(t2))
+                    };
+                    let tkey = (f.0, (ca / g.tile) as u32, (cb / g.tile) as u32);
+                    let pos = match held.iter().position(|(k, _)| *k == tkey) {
+                        Some(p) => p,
+                        None => {
+                            held.push((tkey, self.src.tile(f, tkey.1, tkey.2)?));
+                            held.len() - 1
+                        }
+                    };
+                    Ok(held[pos].1.as_ref().map_or(0.0, |tile| f64::from(tile.cell(ca % g.tile, cb % g.tile))))
+                };
+                let mut filled = [[0.0; 4]; 4];
+                for (row, dj) in filled.iter_mut().zip(-1..=2) {
+                    *row = [cell(ii - 1, jj + dj)?, cell(ii, jj + dj)?, cell(ii + 1, jj + dj)?, cell(ii + 2, jj + dj)?];
                 }
-            };
-            Ok(held[pos].1.as_ref().map_or(0.0, |tile| f64::from(tile.cell(ca % g.tile, cb % g.tile))))
+                SMOOTHED_STENCIL_MEMO.with(|m| m.borrow_mut().insert(key, filled));
+                filled
+            }
         };
-        let mut p = [[0.0; 4]; 4];
-        for (row, dj) in p.iter_mut().zip(-1..=2) {
-            *row = [cell(ii - 1, jj + dj)?, cell(ii, jj + dj)?, cell(ii + 1, jj + dj)?, cell(ii + 2, jj + dj)?];
-        }
         let (v, gx, gy, lxx, lyy, lxy) = bspline_value_gradient_lap(&p, fx, fy);
         // Exact analytic tangent vectors d(dir)/dx and d(dir)/dy for TangentWarp (radians per cell):
         // u = tan(s pi/4) = (d.eu)/w, v = tan(t pi/4) = (d.ev)/w, k = (pi/2)/n, du/dx = k (1 + u^2), dv/dy = k (1 + v^2).
