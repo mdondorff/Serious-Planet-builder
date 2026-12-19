@@ -209,7 +209,7 @@ fn the_phase_functions_integrate_to_one_and_the_shadow_and_the_sun_disc_are_what
         assert!((integral(&|c| cornette_shanks_phase(g, c)) - 1.0).abs() < 1e-3, "g = {g}: {}", integral(&|c| cornette_shanks_phase(g, c)));
     }
     assert!((cornette_shanks_phase(0.0, 0.3) - rayleigh_phase(0.3)).abs() < 1e-12, "g = 0 is Rayleigh's shape");
-    let (atm, _) = earth();
+    let atm = Atmosphere::earth(R);
     let w = atm.params.sun_angular_radius_rad;
     // At the surface the horizon is mu = 0: dark below by more than the sun's radius, bright above, half-way on the horizon.
     assert_eq!(atm.earth_shadow(0.0, -2.0 * w), 0.0);
@@ -268,7 +268,7 @@ fn a_thin_rayleigh_sky_has_the_single_scattering_radiance_in_closed_form() {
 // spec: ATMO-006
 #[test]
 fn the_frames_geometry_follows_the_camera_and_the_sky_view_mapping_inverts() {
-    let (atm, _) = earth();
+    let atm = &Atmosphere::earth(R);
     for (h, inside) in [(1.0, true), (2000.0, true), (99_999.0, true), (100_001.0, false), (2.0e7, false)] {
         let f = frame_at(atm, h, 0.4);
         assert_eq!(f.inside, inside, "h {h}");
@@ -307,7 +307,7 @@ fn the_frames_geometry_follows_the_camera_and_the_sky_view_mapping_inverts() {
 #[test]
 fn the_horizon_rows_resolve_the_horizon_at_every_altitude() {
     // The first row below the horizon reaches the ground and the last above it does not, at 1 m as at 20 km.
-    let (atm, _) = earth();
+    let atm = &Atmosphere::earth(R);
     for h in [1.0, 2000.0, 20_000.0] {
         let f = frame_at(atm, h, 0.5);
         let above = f.sky_view_texel_dir(100, 53);
@@ -664,7 +664,7 @@ fn aerial_perspective_is_not_cut_at_the_reference_sphere() {
 // spec: ATMO-006
 #[test]
 fn the_orbit_march_starts_on_the_atmosphere_and_the_gpu_word_layout_is_pinned() {
-    let (atm, _) = earth();
+    let atm = &Atmosphere::earth(R);
     let f = frame_at(atm, 2.0e7, 0.5);
     let dir = [libm::sin(0.2), 0.0, -libm::cos(0.2)];
     let (mu, cos_vs) = f.view_cosines(dir);
@@ -753,7 +753,7 @@ fn terrain_beyond_the_aerial_perspective_range_is_hazed_the_same_just_inside_and
 // spec: ATMO-021, ATMO-007
 #[test]
 fn the_aerial_perspective_range_is_256_km_up_to_5_km_altitude_the_horizon_distance_above_it_and_reaches_the_gpu_words() {
-    let (atm, _) = earth();
+    let atm = &Atmosphere::earth(R);
     for h in [0.0, 1.0, 2000.0, 5000.0] {
         assert_eq!(frame_at(atm, h, 0.5).ap_range, AP_MAX_DISTANCE_M, "h {h}: the near-ground volume is the one it always was");
     }
