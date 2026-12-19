@@ -48,6 +48,8 @@ mod gpu_quad_split;
 mod gpu_quadrants;
 #[path = "gpu_reference.rs"]
 mod gpu_reference;
+#[path = "gpu_relief_twin.rs"]
+mod gpu_relief_twin;
 #[path = "gpu_renderer.rs"]
 mod gpu_renderer;
 #[path = "gpu_resize.rs"]
