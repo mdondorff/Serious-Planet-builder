@@ -355,20 +355,20 @@ Source: opus-planner (2026-10-19), actions/partner-runner-images#169
 - **WHEN** `ci.yml` is read
 - **THEN** every install step has its retry with the same tools right after it, the first with `continue-on-error`, the retry with the failure condition
 
-### Requirement: BUILD-018 Tier C on Windows runs in four parts from one build
-The CI job that runs tier C SHALL build the tier-C binaries once on Windows into a nextest archive (`windows (WARP) C build`, `test gpu --archive-out FILE`) and SHALL run them as four jobs, `windows (WARP) C 1/4` to `C 4/4`, each `test gpu --archive-file FILE -- --partition count:N/4` with no build of its own, so that every tier-C test runs in exactly one part and each part's job time stays under the 16 min budget of BUILD-014. The test groups (the serialised `warp-heavy` group among them) hold within each part. The Linux leg SHALL run whole. The artifacts of a part SHALL carry its number (`review-Windows-N`, `test-logs-Windows-gpu-N`).
+### Requirement: BUILD-018 Tier C runs from the OS build archive, in four balanced parts on Windows
+Each OS SHALL build its workspace test binaries and `xtask` once into a nextest archive (`build`, `test --archive-out FILE`) and upload both; the tier-C jobs (`windows (WARP) C 1/4` to `C 4/4` and `linux (lavapipe) C`) SHALL run from that archive with no build and no `rust-cache` restore. Each Windows part SHALL run `test gpu --archive-file FILE --warp-shard N/4` (four disjoint heavy buckets plus complement `--partition hash:N/4`), so every tier-C test runs in exactly one part within BUILD-014's 16 min budget and `warp-heavy` holds within each part. The Linux leg SHALL run whole. Artifacts SHALL carry the part (`review-Windows-N`, `test-logs-Windows-gpu-N`).
 
 Verify: A
 Status: active
-Source: opus-planner (2026-10-19; 2026-11-03, inbox #74: two halves took 21.2 and 20.6 min after #1103; 2026-11-03, options 2 and 4: with three parts one drew 878 s of serialised `warp-heavy` tests and ran 21-22 min, #1125, and each part spent 5-6 min building), BUILD-005, BUILD-014
+Source: opus-planner (2026-10-19; 2026-11-03, inbox #74; #1125); ag2 companion `4B` (2026-12-19: unified single OS build archive, zero rust-cache on archive runners, balanced `--warp-shard N/4` replacing unbalanced `count:N/4`), BUILD-005, BUILD-014
 
-#### Scenario: Four parts from one archive
+#### Scenario: Four balanced parts from the OS archive
 - **WHEN** the repository check test reads the workflow file
-- **THEN** the build job makes the archive and uploads it, the tier-C matrix holds a Windows entry for parts 1 to 4 that needs the build job and runs the archive with `--partition count:{part}/4`, and the artifact names carry the part
+- **THEN** the `build` job archives the workspace and uploads `ci-archive-<OS>` and `ci-xtask-<OS>`, the tier-C matrix holds four Windows entries and one Linux entry that need `build`, restore no `rust-cache`, run the archive (`--warp-shard {part}/4` on Windows, whole on Linux), and carry the part in their artifact names
 
-#### Scenario: The archive arguments
-- **WHEN** `test gpu --archive-out FILE` and `--archive-file FILE` are given, alone, together, or with `test fast`
-- **THEN** the first builds only the `gpu_all` binaries of `planet` and `planet-render` into FILE; both together and either with `test fast` are refused with their reason
+#### Scenario: The archive and target-selection arguments
+- **WHEN** `test --archive-out FILE`, `test gpu --archive-out FILE`, `--archive-file FILE`, and `--warp-shard N/4` are given alone, together, or with `test fast`
+- **THEN** `test --archive-out` archives `--workspace`, `test gpu --archive-out` archives `gpu_all` of `planet` and `planet-render`, non-archive A/A+B builds exclude `gpu_all` (and `test fast` excludes `oracle_all`), `--warp-shard` buckets are pairwise disjoint and resolve to real tests, and invalid combinations are refused with their reason
 
 ### Requirement: BUILD-019 Test fast keeps a series of its times
 After every `cargo xtask test fast` run whose build succeeded, the command SHALL append one tab-separated line to `target/test-logs/test-fast-series.tsv`: the UTC time (`YYYY-MM-DDTHH:MM:SSZ`), the selection (`every crate` or the selected crate names joined by `+`), the build seconds, the test seconds, their sum (one decimal each) and `pass` or `fail`. A file that cannot be written SHALL be a warning, not a failure. The log rotation of BUILD-012 SHALL leave the file alone.
@@ -696,16 +696,16 @@ Source: ADR 0087 point 7, ADR 0094, SPIKE-95 (PR 3 of its plan; SPIKE-90 windows
 - **WHEN** the first run is refused and its retry comes out invalid with retries 1, and another window's child fails
 - **THEN** the refusal waits once with no duty idle before its retry, both attempts are kept with their reasons, nothing settles without a valid reference round, and the failure stops the window naming the run with the attempts before it kept and the table saying STOPPED
 
-### Requirement: BUILD-036 Tiers A and B run in three parts per operating system
-The CI job that runs tiers A and B SHALL run as three jobs per operating system, `windows (WARP) A+B 1/3` to `3/3` and `linux (lavapipe) A+B 1/3` to `3/3`, each `cargo xtask test -- --partition hash:N/3`, so that every tier-A and tier-B test runs in exactly one part, a test's part depends on its name alone, and each job stays under the 16 min budget of BUILD-014. Part 2 SHALL also run the determinism manifest and its upload (GEN-003), check, spec-lint, the licence check and the run-mode starts (BUILD-005); parts 1 and 3 run only their tests. The artifacts of a part SHALL carry its number (`test-logs-<OS>-ab-N`, `review-<OS>-ab-N`).
+### Requirement: BUILD-036 Tiers A and B run in three archived parts per OS; checks and manifest run once in build
+The CI `build` job SHALL run once per operating system to compile the workspace archive, generate and upload the determinism manifest (GEN-003), and run check, spec-lint, the licence check, and the run-mode starts (BUILD-005); `determinism` SHALL need `build` rather than `test`. The `test` job SHALL run tiers A and B as three jobs per OS (`windows (WARP) A+B 1/3` to `3/3`, `linux (lavapipe) A+B 1/3` to `3/3`) needing `build`, with no build and no `rust-cache` restore, each running `test --archive-file FILE -- --partition hash:N/3` with artifacts carrying the part (`test-logs-<OS>-ab-N`, `review-<OS>-ab-N`).
 
 Verify: A
 Status: active
-Source: opus-planner (2026-11-03: the Windows A+B job took 16.4 min in #1128's run, its test step 806 s of which 257 s build and 548 s tests; the critical path of a CI round after BUILD-018's archive; 2026-11-03, inbox #79, #1134; ab-balanced-parts), BUILD-005, BUILD-014
+Source: opus-planner (2026-11-03, inbox #79, #1134; ab-balanced-parts); ag2 companion `4B` (2026-12-19: single OS build archive eliminates 6 redundant compiles, archive-aware `oracle_test_layout`, `determinism` decoupled from `test`), BUILD-005, BUILD-014
 
-#### Scenario: Three parts, the checks once in part 2
+#### Scenario: Three archived parts, checks and manifest in build
 - **WHEN** the repository check test reads the workflow file
-- **THEN** the A+B matrix holds parts 1 to 3 for Windows and for Linux, the test command takes `--partition hash:{part}/3`, the manifest, its upload, check, spec-lint, licences and the run-mode starts run in part 2 only, and the artifact names carry the part
+- **THEN** `build` runs the archive, manifest, check, spec-lint, licences and run-mode starts once per OS; `determinism` needs `build`; `test` needs `build`, restores no `rust-cache`, holds parts 1 to 3 per OS running `--archive-file ... -- --partition hash:{part}/3`, and carries the part in its artifact names
 
 ### Requirement: BUILD-037 Prepush checks what the push sends
 `cargo xtask prepush` SHALL refuse to run, before any step, when the working tree differs from `HEAD`: any tracked file that differs (staged or not) or any untracked file under `crates/` or `xtask/`. The refusal SHALL name the count and the first paths and say to commit or stash them, because the checks read the working tree while the push sends the commit (a `cargo fmt` after the commit passes the checks and fails CI).

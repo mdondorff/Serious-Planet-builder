@@ -215,6 +215,12 @@ fn tier_filter(sub: Option<&str>, real: bool) -> &'static str {
 /// The packages whose tier-C binaries (`gpu_all`) a CI archive holds (BUILD-018).
 const GPU_ARCHIVE_PACKAGES: [&str; 2] = ["planet", "planet-render"];
 
+/// The `cargo` arguments that build the workspace test binaries into the nextest archive `file` (BUILD-018, BUILD-036):
+/// built once per OS so every A+B and tier-C shard runs from the archive without compiling.
+fn workspace_archive_args(file: &str) -> Vec<String> {
+    vec!["nextest".into(), "archive".into(), "--workspace".into(), "--archive-file".into(), file.into()]
+}
+
 /// The `cargo` arguments that build the tier-C binaries into the nextest archive `file` (BUILD-018): only the `gpu_all` test binaries of
 /// [`GPU_ARCHIVE_PACKAGES`], with the binaries they start (`NEXTEST_BIN_EXE_*`).
 fn gpu_archive_args(file: &str) -> Vec<String> {
@@ -224,6 +230,156 @@ fn gpu_archive_args(file: &str) -> Vec<String> {
     }
     v.extend(["--test".into(), "gpu_all".into(), "--archive-file".into(), file.into()]);
     v
+}
+
+/// The package directory relative to the repo root for a workspace package name.
+fn package_dir(pkg: &str) -> PathBuf {
+    match pkg {
+        "planet" => PathBuf::from("crates").join("app"),
+        "xtask" => PathBuf::from("xtask"),
+        other => PathBuf::from("crates").join(other.strip_prefix("planet-").unwrap_or(other)),
+    }
+}
+
+/// Integration test target names declared by `dir/Cargo.toml` (explicit `[[test]]` when `autotests = false`, plus `tests/*.rs` stems otherwise).
+fn package_test_targets(dir: &Path) -> Vec<String> {
+    let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
+    let autotests_off = manifest.lines().any(|l| l.trim().replace(' ', "") == "autotests=false");
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    let mut in_test = false;
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_test = line == "[[test]]";
+        } else if in_test {
+            if let Some(rest) = line.strip_prefix("name") {
+                if let Some(val) = rest.split_once('=').and_then(|(_, v)| v.trim().strip_prefix('"')).and_then(|v| v.split('"').next()) {
+                    names.insert(val.to_string());
+                }
+            }
+        }
+    }
+    if !autotests_off {
+        if let Ok(rd) = std::fs::read_dir(dir.join("tests")) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().is_some_and(|x| x == "rs") {
+                    if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                        names.insert(stem.to_string());
+                    }
+                }
+            }
+        }
+    }
+    names.into_iter().collect()
+}
+
+/// Cargo target-selection flags matching `tier_filter(sub, real)` so `test fast` compiles neither `oracle_*` nor `gpu_*`,
+/// `test` (A+B) never compiles `gpu_*`, and `test gpu` compiles only the tier's test targets plus required binaries (BUILD-018, BUILD-036).
+fn tier_target_args(root: &Path, sub: Option<&str>, real: bool, pkgs: &[String]) -> Vec<String> {
+    let mut has_lib = false;
+    let mut has_bin = false;
+    let mut tests: BTreeSet<String> = BTreeSet::new();
+    for p in pkgs {
+        let dir = root.join(package_dir(p));
+        if dir.join("src").join("lib.rs").is_file() {
+            has_lib = true;
+        }
+        if dir.join("src").join("main.rs").is_file() || dir.join("src").join("bin").is_dir() {
+            has_bin = true;
+        }
+        for t in package_test_targets(&dir) {
+            let keep = match sub {
+                Some("fast") => !t.starts_with("gpu_") && !t.starts_with("oracle_"),
+                Some("gpu") if real => t.starts_with("gpu_") || t.starts_with("oracle_"),
+                Some("gpu") => t.starts_with("gpu_"),
+                _ => !t.starts_with("gpu_"),
+            };
+            if keep {
+                tests.insert(t);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if sub != Some("gpu") && has_lib {
+        out.push("--lib".into());
+    }
+    if has_bin {
+        out.push("--bins".into());
+    }
+    for t in tests {
+        out.extend(["--test".into(), t]);
+    }
+    out
+}
+
+/// The heavy Windows WARP tier-C tests (`.config/nextest.toml` `warp-heavy` and 450 s limit entries) partitioned into four balanced
+/// buckets so no shard piles up multiple serialised multi-minute tests (BUILD-018). Every other `binary(/^gpu_/)` test runs via the
+/// complement filter with `--partition hash:N/4`, so every existing and future tier-C test runs in exactly one shard.
+const WARP_SHARDS: [&[&str]; 4] = [
+    &[
+        "gpu_stills::a_still_runs_the_clipmap_shadow_by_default_and_not_with_the_flag",
+        "gpu_bench::the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture",
+        "gpu_window::the_gate_passes_on_a_small_world_without_the_chunk_stage_which_is_the_default",
+        "gpu_stills::the_stills_scene_draws_each_pose_with_its_horizon_maps_baked",
+        "gpu_indirect::the_indirect_path_draws_the_image_of_the_per_draw_loop",
+        "gpu_window::the_item_sweep_visits_ten_large_plateaus_and_craters_at_2000_m_without_a_refused_plan",
+        "gpu_window::a_look_edit_is_reloaded_by_the_running_window_and_a_bad_one_is_refused_and_the_look_stays",
+    ],
+    &[
+        "gpu_window::the_window_path_opens_runs_the_flight_lit_with_the_atmosphere_and_closes",
+        "gpu_material_lit::the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens",
+        "gpu_ground_look::the_hills_cast_the_march_shadow_onto_the_ground_at_eye_level_and_from_above_at_ten_and_two_degrees_of_sun_and_match_the_adapters_goldens",
+        "gpu_stream_perf::the_lit_scene_runs_every_view_and_both_flights_with_a_pass_row_each_and_logs_the_metrics_in_smoke_mode",
+        "gpu_skeleton::the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either",
+        "gpu_stills::the_stills_scene_draws_one_pose_by_name_and_refuses_a_bad_call",
+        "gpu_steep_terrain::ten_scripted_views_on_steep_terrain_have_no_holes",
+        "gpu_window::the_item_sweep_visits_ten_large_plateaus_and_craters_at_200_m_without_a_refused_plan",
+        "gpu_window::a_look_whose_atmosphere_does_not_fit_the_world_gives_the_lit_path_without_the_atmosphere_and_says_why",
+    ],
+    &[
+        "gpu_lit_stream_flicker::the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back",
+        "gpu_stream_perf::a_streaming_scene_on_the_lit_path_logs_beside_the_debug_path_under_its_own_name",
+        "gpu_edit_perf::the_edit_latency_scene_runs_end_to_end_in_smoke_mode_and_prints_its_table",
+        "gpu_still_flicker::a_still_camera_after_streaming_settles_draws_the_same_pixels_frame_after_frame",
+        "gpu_overlay::the_overlay_inspection_images_are_written_for_a_look",
+        "gpu_window::the_item_sweep_visits_ten_large_plateaus_and_craters_at_30_m_without_a_refused_plan",
+        "gpu_window::a_world_with_a_bake_has_an_ocean_and_the_window_draws_its_water_through_the_water_pass",
+    ],
+    &[
+        "gpu_water::a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it",
+        "gpu_water_coverage::the_water_class_covers_every_ocean_connected_sea_pixel_of_a_real_world_out_to_the_horizon",
+        "gpu_stream_perf::the_flight_capture_writes_a_png_sequence_per_flight_and_shore_filter_and_is_no_measurement",
+        "gpu_stream_perf::a_lit_view_a_lit_flight_and_a_stream_scene_log_their_cpu_calibration_when_asked_even_in_a_smoke_run",
+        "gpu_window::the_editor_mode_places_drags_types_undoes_and_deletes_in_the_real_window_and_writes_the_item_file",
+        "gpu_stream_perf::an_in_memory_run_is_labelled_not_the_production_source_and_real_runs_refuse_without_a_store_and_on_software",
+        "gpu_window::the_item_sweep_over_a_dense_brush_cluster_a_ridge_a_hill_and_a_crater_has_no_refused_plan",
+        "gpu_window::the_clipmap_shadow_pass_runs_with_the_lit_frames_by_default_and_the_flag_turns_it_off",
+    ],
+];
+
+fn parse_warp_shard(spec: &str) -> Result<(usize, usize), String> {
+    let Some((p, t)) = spec.split_once('/') else {
+        return Err(format!("--warp-shard expects `N/4`, got `{spec}`"));
+    };
+    let part: usize = p.parse().map_err(|_| format!("--warp-shard expects `N/4`, got `{spec}`"))?;
+    let total: usize = t.parse().map_err(|_| format!("--warp-shard expects `N/4`, got `{spec}`"))?;
+    if total != WARP_SHARDS.len() || part == 0 || part > total {
+        return Err(format!(
+            "--warp-shard expects `1/{}` to `{}/{}`, got `{spec}`",
+            WARP_SHARDS.len(),
+            WARP_SHARDS.len(),
+            WARP_SHARDS.len()
+        ));
+    }
+    Ok((part, total))
+}
+
+fn warp_shard_filters(part: usize) -> (String, String) {
+    let join_exact = |names: &[&str]| names.iter().map(|n| format!("test(={n})")).collect::<Vec<_>>().join(" or ");
+    let heavy = format!("{TIER_C} and ({})", join_exact(WARP_SHARDS[part - 1]));
+    let all_heavy: Vec<&str> = WARP_SHARDS.iter().flat_map(|s| s.iter().copied()).collect();
+    let rest = format!("{TIER_C} and not ({})", join_exact(&all_heavy));
+    (heavy, rest)
 }
 
 /// The nextest arguments that cap a run on the discrete GPU (BUILD-003): the `real-gpu` profile and at most [`REAL_GPU_THREADS`]
@@ -268,6 +424,7 @@ pub fn test_timed(root: &Path, args: &[String]) -> Result<TestTiming, String> {
     let mut sub = None;
     let (mut strict, mut real, mut all) = (false, false, false);
     let (mut archive_out, mut archive_in): (Option<String>, Option<String>) = (None, None);
+    let mut warp_shard: Option<(usize, usize)> = None;
     let mut passthrough: Vec<&str> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -278,30 +435,37 @@ pub fn test_timed(root: &Path, args: &[String]) -> Result<TestTiming, String> {
             "--all" => all = true,
             "--archive-out" => archive_out = Some(it.next().ok_or("--archive-out needs a file")?.clone()),
             "--archive-file" => archive_in = Some(it.next().ok_or("--archive-file needs a file")?.clone()),
+            "--warp-shard" => {
+                let spec = it.next().ok_or("--warp-shard needs N/4")?;
+                warp_shard = Some(parse_warp_shard(spec)?);
+            }
             "--" => {
                 passthrough.extend(it.by_ref().map(String::as_str));
             }
             other => {
                 return Err(format!(
-                    "unknown test argument '{other}'\n(test fast [--all] | test | test gpu [--strict] [--real] [--archive-out FILE | --archive-file FILE] [-- nextest args])"
+                    "unknown test argument '{other}'\n(test fast [--all] | test [--archive-out FILE | --archive-file FILE] | test gpu [--strict] [--real] [--archive-out FILE | --archive-file FILE] [--warp-shard N/4] [-- nextest args])"
                 ))
             }
         }
     }
-    if (archive_out.is_some() || archive_in.is_some()) && sub != Some("gpu") {
-        return Err("--archive-out and --archive-file belong to `test gpu` (BUILD-018)".to_string());
+    if (archive_out.is_some() || archive_in.is_some()) && sub == Some("fast") {
+        return Err("--archive-out and --archive-file belong to `test` or `test gpu` (BUILD-018)".to_string());
     }
     if archive_out.is_some() && archive_in.is_some() {
         return Err("--archive-out builds an archive and --archive-file runs one: give one of them".to_string());
     }
-    // `test gpu --archive-out FILE`: one build of the tier-C binaries into a nextest archive and nothing else (BUILD-018: CI's build job;
-    // the parts run it with `--archive-file`).
+    if warp_shard.is_some() && (sub != Some("gpu") || real || archive_out.is_some()) {
+        return Err("--warp-shard belongs to software `test gpu` runs (BUILD-018)".to_string());
+    }
+    // `test --archive-out FILE` / `test gpu --archive-out FILE`: one build into a nextest archive and nothing else (BUILD-018, BUILD-036).
     if let Some(out) = &archive_out {
-        let args = gpu_archive_args(out);
+        let args = if sub == Some("gpu") { gpu_archive_args(out) } else { workspace_archive_args(out) };
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let built = Instant::now();
         run(root, "cargo", &args, &[])?;
-        eprintln!("test gpu: archive {out} built in {:.1}s", built.elapsed().as_secs_f64());
+        let label = if sub == Some("gpu") { "test gpu" } else { "test" };
+        eprintln!("{label}: archive {out} built in {:.1}s", built.elapsed().as_secs_f64());
         return Ok(TestTiming { test_secs: 0.0, whole: true });
     }
     let adapter = if real { "hardware" } else { "software" };
@@ -310,18 +474,32 @@ pub fn test_timed(root: &Path, args: &[String]) -> Result<TestTiming, String> {
     let not_run_dir = root.join(crate::util::NOT_RUN_DIR);
     planet_perf::desktop::clear(&not_run_dir);
     let not_run_dir = not_run_dir.to_string_lossy().into_owned();
-    let env = [
+    let archive_env = archive_in
+        .as_ref()
+        .map(|f| {
+            let p = Path::new(f);
+            let abs = if p.is_absolute() { p.to_path_buf() } else { root.join(p) };
+            abs.to_string_lossy().into_owned()
+        })
+        .unwrap_or_default();
+    let mut env = vec![
         ("PLANET_ADAPTER", adapter),
         ("PLANET_GOLDEN_STRICT", if strict || env_strict { "1" } else { "0" }),
         (planet_perf::desktop::MARKER_ENV, not_run_dir.as_str()),
     ];
+    if !archive_env.is_empty() {
+        env.push(("PLANET_ARCHIVE_FILE", archive_env.as_str()));
+    }
     // A report left by an earlier run must not be taken for this one's.
     let _ = std::fs::remove_file(root.join(if real { JUNIT_REAL } else { JUNIT }));
+    // Compiled test binaries using `env!("CARGO_TARGET_TMPDIR")` expect `target/tmp` to exist even on clean archive-runner checkouts.
+    let _ = std::fs::create_dir_all(root.join("target").join("tmp"));
 
-    let mut cmd: Vec<String> = vec!["nextest".into(), "run".into(), "--no-tests=pass".into()];
+    let mut base_cmd: Vec<String> = vec!["nextest".into(), "run".into(), "--no-tests=pass".into()];
     let mut whole = sub != Some("fast");
     let mut selection: Vec<String> = Vec::new();
     let mut fast_crates: Vec<String> = Vec::new();
+    let mut target_args: Vec<String> = Vec::new();
     if sub == Some("fast") {
         let pkgs = fast_packages(all, &changed_paths(root));
         if pkgs.is_empty() {
@@ -330,6 +508,7 @@ pub fn test_timed(root: &Path, args: &[String]) -> Result<TestTiming, String> {
         }
         whole = pkgs == all_packages();
         eprintln!("test fast: {}", if whole { "every crate".to_string() } else { pkgs.join(", ") });
+        target_args = tier_target_args(root, sub, real, &pkgs);
         for p in pkgs {
             fast_crates.push(p.clone());
             selection.extend(["-p".into(), p]);
@@ -339,13 +518,15 @@ pub fn test_timed(root: &Path, args: &[String]) -> Result<TestTiming, String> {
         selection.extend(["--archive-file".into(), file.clone(), "--workspace-remap".into(), root.display().to_string()]);
     } else {
         selection.push("--workspace".into());
+        target_args = tier_target_args(root, sub, real, &all_packages());
     }
-    cmd.extend(selection.iter().cloned());
-    let filter = tier_filter(sub, real);
-    cmd.extend(["-E".into(), filter.into()]);
-    cmd.extend(real_gpu_args(real, &passthrough));
-    cmd.extend(fail_fast_args(sub, &passthrough));
-    cmd.extend(passthrough.iter().map(|s| s.to_string()));
+    base_cmd.extend(selection.iter().cloned());
+    base_cmd.extend(target_args.iter().cloned());
+    let extra_args: Vec<String> = real_gpu_args(real, &passthrough)
+        .into_iter()
+        .chain(fail_fast_args(sub, &passthrough))
+        .chain(passthrough.iter().map(|s| s.to_string()))
+        .collect();
     // The compile is timed apart from the tests: the budget is for the tests (BUILD-003), and an incremental compile of the
     // changed crate is the compiler's time.
     // The whole output goes to a log file too (BUILD-012), whose path is printed at the end, pass or fail.
@@ -372,6 +553,7 @@ pub fn test_timed(root: &Path, args: &[String]) -> Result<TestTiming, String> {
     if archive_in.is_none() {
         let mut build: Vec<&str> = vec!["nextest", "run", "--no-run"];
         build.extend(selection.iter().map(String::as_str));
+        build.extend(target_args.iter().map(String::as_str));
         if let Err(e) = go(&build) {
             say_log();
             return Err(e);
@@ -379,8 +561,32 @@ pub fn test_timed(root: &Path, args: &[String]) -> Result<TestTiming, String> {
     }
     let build_secs = built.elapsed().as_secs_f64();
     let started = Instant::now();
-    let args: Vec<&str> = cmd.iter().map(String::as_str).collect();
-    let result = go(&args);
+    let result = if let Some((part, total)) = warp_shard {
+        let (heavy_filter, rest_filter) = warp_shard_filters(part);
+        let mut heavy_cmd = base_cmd.clone();
+        heavy_cmd.extend(["-E".into(), heavy_filter]);
+        heavy_cmd.extend(extra_args.iter().cloned());
+        let heavy_refs: Vec<&str> = heavy_cmd.iter().map(String::as_str).collect();
+        let heavy_res = go(&heavy_refs);
+
+        let mut rest_cmd = base_cmd;
+        rest_cmd.extend(["-E".into(), rest_filter, "--partition".into(), format!("hash:{part}/{total}")]);
+        rest_cmd.extend(extra_args);
+        let rest_refs: Vec<&str> = rest_cmd.iter().map(String::as_str).collect();
+        let rest_res = go(&rest_refs);
+
+        match (heavy_res, rest_res) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(e), Ok(())) | (Ok(()), Err(e)) => Err(e),
+            (Err(e1), Err(e2)) => Err(format!("{e1}; {e2}")),
+        }
+    } else {
+        let mut cmd = base_cmd;
+        cmd.extend(["-E".into(), tier_filter(sub, real).into()]);
+        cmd.extend(extra_args);
+        let args: Vec<&str> = cmd.iter().map(String::as_str).collect();
+        go(&args)
+    };
 
     let secs = started.elapsed().as_secs_f64();
     eprintln!("elapsed {secs:.1}s (tests; build {build_secs:.1}s)");
@@ -1861,20 +2067,74 @@ mod tests {
         assert_eq!(tier_filter(Some("gpu"), true), "binary(/^gpu_/) or binary(/^oracle_/)");
     }
 
-    // spec: BUILD-018
+    // spec: BUILD-018, BUILD-036
     #[test]
-    fn the_ci_archive_holds_only_the_tier_c_binaries_and_a_run_from_it_builds_nothing() {
+    fn the_ci_archive_holds_the_requested_binaries_and_a_run_from_it_builds_nothing() {
+        assert_eq!(
+            workspace_archive_args("target/ci.tar.zst"),
+            ["nextest", "archive", "--workspace", "--archive-file", "target/ci.tar.zst"]
+        );
         assert_eq!(
             gpu_archive_args("target/gpu.tar.zst"),
             ["nextest", "archive", "-p", "planet", "-p", "planet-render", "--test", "gpu_all", "--archive-file", "target/gpu.tar.zst"]
         );
-        // Both directions belong to `test gpu` only, and one at a time.
+        // Archive flags belong to `test` and `test gpu`, never `test fast`, and never both directions at once.
         let root = std::path::Path::new(".");
         let e = test_timed(root, &["fast".into(), "--archive-file".into(), "x".into()]).unwrap_err();
-        assert!(e.contains("belong to `test gpu`"), "{e}");
+        assert!(e.contains("belong to `test` or `test gpu`"), "{e}");
         let e = test_timed(root, &["gpu".into(), "--archive-out".into(), "a".into(), "--archive-file".into(), "b".into()]).unwrap_err();
         assert!(e.contains("give one of them"), "{e}");
+        let e = test_timed(root, &["--archive-out".into(), "a".into(), "--archive-file".into(), "b".into()]).unwrap_err();
+        assert!(e.contains("give one of them"), "{e}");
         assert!(test_timed(root, &["gpu".into(), "--archive-out".into()]).unwrap_err().contains("needs a file"));
+        assert!(test_timed(root, &["--archive-out".into()]).unwrap_err().contains("needs a file"));
+        assert!(test_timed(root, &["--warp-shard".into(), "1/4".into()]).unwrap_err().contains("belong"));
+        assert!(test_timed(root, &["gpu".into(), "--real".into(), "--warp-shard".into(), "1/4".into()]).unwrap_err().contains("belong"));
+        assert!(parse_warp_shard("0/4").is_err() && parse_warp_shard("5/4").is_err() && parse_warp_shard("1/3").is_err());
+        assert_eq!(parse_warp_shard("2/4").unwrap(), (2, 4));
+    }
+
+    // spec: BUILD-018, BUILD-036
+    #[test]
+    fn non_archive_builds_compile_only_their_tiers_targets_and_warp_shards_are_disjoint_and_real() {
+        let root = crate::util::repo_root();
+        let all = all_packages();
+        let ab = tier_target_args(&root, None, false, &all);
+        assert!(ab.contains(&"--lib".to_string()) && ab.contains(&"--bins".to_string()));
+        assert!(ab.contains(&"it".to_string()) && ab.contains(&"oracle_all".to_string()));
+        assert!(!ab.contains(&"gpu_all".to_string()), "A+B build must not compile gpu_all: {ab:?}");
+
+        let fast = tier_target_args(&root, Some("fast"), false, &["planet-editor".into(), "planet".into()]);
+        assert!(fast.contains(&"--lib".to_string()) && fast.contains(&"--bins".to_string()));
+        assert!(fast.contains(&"it".to_string()) && fast.contains(&"model".to_string()));
+        assert!(
+            !fast.contains(&"gpu_all".to_string()) && !fast.contains(&"oracle_all".to_string()),
+            "test fast compiles neither: {fast:?}"
+        );
+
+        let xtask_only = tier_target_args(&root, Some("fast"), false, &["xtask".into()]);
+        assert!(!xtask_only.contains(&"--lib".to_string()) && xtask_only.contains(&"--bins".to_string()), "{xtask_only:?}");
+
+        // Every WARP shard test is unique across all 4 shards and resolves to a real `fn <name>` in its module file.
+        let mut seen = BTreeSet::new();
+        for (idx, shard) in WARP_SHARDS.iter().enumerate() {
+            assert!(!shard.is_empty(), "shard {} is empty", idx + 1);
+            for &entry in *shard {
+                assert!(seen.insert(entry), "duplicate test `{entry}` in WARP_SHARDS");
+                let (module, func) = entry.split_once("::").expect("module::fn");
+                let app_path = root.join("crates/app/tests").join(format!("{module}.rs"));
+                let render_path = root.join("crates/render/tests").join(format!("{module}.rs"));
+                let text = std::fs::read_to_string(&app_path)
+                    .or_else(|_| std::fs::read_to_string(&render_path))
+                    .unwrap_or_else(|_| panic!("WARP_SHARDS entry `{entry}` has no module file"));
+                assert!(
+                    text.contains(&format!("fn {func}(")) || text.contains(&format!("fn {func} (")),
+                    "WARP_SHARDS entry `{entry}` has no `fn {func}` in {module}.rs"
+                );
+            }
+            let (heavy, rest) = warp_shard_filters(idx + 1);
+            assert!(heavy.starts_with("binary(/^gpu_/) and (") && rest.starts_with("binary(/^gpu_/) and not ("));
+        }
     }
 
     // spec: BUILD-003
