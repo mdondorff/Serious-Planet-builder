@@ -345,11 +345,9 @@ fn synthetic_isotropic_layer_alignment_and_phase_modulation_stay_within_gates() 
                             let d = dir_on_face(face, fx, fy);
                             h_plain[iy * pad_n + ix] = field.base_elevation(d) + layer.change_at(d).unwrap();
                             if ix >= 1 && ix <= crop_n && iy >= 1 && iy <= crop_n {
-                                let (grad, curv) = field.relief_point_drivers(d).unwrap();
-                                let slope_deg = libm::atan(grad.length()).to_degrees();
-                                let w = lr.weights(&[1.0; 8], slope_deg, curv);
+                                let (_, curv) = field.relief_point_drivers(d).unwrap();
                                 let idx = (iy - 1) * crop_n + (ix - 1);
-                                grid_s[idx] = lr.shares(&w)[0];
+                                grid_s[idx] = field.relief_shares_at(d).unwrap()[0];
                                 grid_curv[idx] = curv;
                             }
                         }

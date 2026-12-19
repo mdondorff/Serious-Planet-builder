@@ -56,11 +56,12 @@ pub struct PointIn {
     pub nfaces: usize,
 }
 
-/// The relief at a point: `R`, the point's proven negative bound `A_neg` (GEN-203) and the shares.
+/// The relief at a point: `R`, the point's proven bounds `A_neg` and `A_pos` (both `>= 0`, `-A_neg <= R <= A_pos`, GEN-203) and the shares.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReliefAt {
     pub r: f64,
     pub a_neg: f64,
+    pub a_pos: f64,
     pub shares: [f64; MAX_RECIPES],
 }
 
@@ -234,7 +235,8 @@ impl LocalRelief {
                 continue;
             }
             if let (Some((hlo, hhi)), Some(tr)) = (height_over_sea_range, r.response_height_over_sea_m) {
-                if hhi <= tr[0] || hlo >= tr[3] {
+                // Strict inequalities: step trapezoids (tr[0] == tr[1] or tr[2] == tr[3]) evaluate to 1.0 at the boundary.
+                if hhi < tr[0] || hlo > tr[3] {
                     continue;
                 }
             }
@@ -271,13 +273,13 @@ impl LocalRelief {
         }
     }
 
-    /// The blended relief at a point (GEN-232): `R = sum_i s_i r_i v_i` and `A_neg = sum_i s_i r_i neg_i`, with no weight threshold (a recipe of share
-    /// or response 0 adds exactly 0 and is not evaluated).
+    /// The blended relief at a point (GEN-232): `R = sum_i s_i r_i v_i`, `A_neg = sum_i s_i r_i neg_i`, and `A_pos = sum_i s_i r_i pos_i`,
+    /// with no weight threshold (a recipe of share or response 0 adds exactly 0 and is not evaluated).
     pub fn relief(&self, pt: &PointIn, fall: &dyn Fn(u8, f64, i64, i64) -> [f64; 2]) -> ReliefAt {
         let w = self.weights(&pt.lattice, pt.slope_deg, pt.curvature);
         let shares = self.shares(&w);
         let sw2: f64 = pt.faces[..pt.nfaces].iter().map(|f| f.2 * f.2).sum();
-        let (mut r, mut a_neg) = (0.0, 0.0);
+        let (mut r, mut a_neg, mut a_pos) = (0.0, 0.0, 0.0);
         for (i, &s) in shares.iter().enumerate().take(self.plan.recipes().len()) {
             if s <= 0.0 {
                 continue;
@@ -286,9 +288,11 @@ impl LocalRelief {
             if k <= 0.0 {
                 continue;
             }
+            let (neg, pos) = self.bounds_at(i, sw2);
             r += k * self.value(i, pt, fall);
-            a_neg += k * self.bounds_at(i, sw2).0;
+            a_neg += k * neg;
+            a_pos += k * pos;
         }
-        ReliefAt { r, a_neg, shares }
+        ReliefAt { r, a_neg, a_pos, shares }
     }
 }

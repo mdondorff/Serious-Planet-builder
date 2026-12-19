@@ -278,7 +278,93 @@ fn run_edit_reach_scenario(
         }
     }
     println!("TEST-243 [{scenario}]: declared r = {r} cells, measured max affected distance = {measured_max} cells");
+    assert!(measured_max > 0, "[{scenario}] edit at dist = 1 must measurably affect target tile");
     assert!(measured_max <= r, "[{scenario}] measured edit reach {measured_max} exceeds declared relief_read_reach_cells() = {r}");
+}
+
+// spec: GEN-231, STRM-034, TEST-243
+#[test]
+fn cross_face_and_diagonal_corner_edits_are_covered_by_read_reach() {
+    let def = WorldDefinition::single_planet(R, SEED);
+    let noise_tbl = parse_table(NOISE_TOML);
+    let stamps_tbl = parse_table(STAMPS_TOML);
+    let pack = small_pack();
+    let src = FlatBake(500.0);
+    let layer = Arc::new(ErosionLayer::new(EditableLayer::new(700, 0.0, HashMap::new())).unwrap());
+    let f_noise = ErosionGenerator
+        .field_c1(&GenContext::new(&def), BodyId::PLANET, &src, KEY)
+        .unwrap()
+        .with_layer(Arc::clone(&layer), 0.0)
+        .unwrap()
+        .with_water_halo(Arc::new(WaterHalo::new(None)))
+        .unwrap()
+        .with_relief_table(&noise_tbl, &[])
+        .unwrap();
+    let f_stamps = ErosionGenerator
+        .field_c1(&GenContext::new(&def), BodyId::PLANET, &src, KEY)
+        .unwrap()
+        .with_layer(Arc::clone(&layer), 0.0)
+        .unwrap()
+        .with_water_halo(Arc::new(WaterHalo::new(None)))
+        .unwrap()
+        .with_relief_table(&stamps_tbl, &[Arc::clone(&pack)])
+        .unwrap();
+
+    // 1. Diagonal & cube-corner spherical reach check: every cell within dx <= r && dy <= r lies inside tile_cap + field.read_reach_rad().
+    for field in [&f_noise, &f_stamps] {
+        let r = field.relief_read_reach_cells() as i64;
+        let reach_rad = field.read_reach_rad();
+        for tile in [TileId::new(Face(0), 4, 8, 8).unwrap(), TileId::new(Face(0), 4, 15, 15).unwrap()] {
+            let cap = tile.center_direction(&TangentWarp);
+            let x0 = tile.x() as i64 * 16;
+            let y0 = tile.y() as i64 * 16;
+            let tile_rad = [(x0, y0), (x0 + 16, y0), (x0, y0 + 16), (x0 + 16, y0 + 16)]
+                .into_iter()
+                .map(|(cx, cy)| {
+                    let d = face_to_direction(
+                        &TangentWarp,
+                        tile.face(),
+                        2.0 * cx as f64 / LAYER_CELLS as f64 - 1.0,
+                        2.0 * cy as f64 / LAYER_CELLS as f64 - 1.0,
+                    );
+                    cap.angle_to(d)
+                })
+                .fold(0.0f64, f64::max);
+            for (di, dj) in [(-r, -r), (16 + r - 1, -r), (-r, 16 + r - 1), (16 + r - 1, 16 + r - 1)] {
+                let (ci, cj) = (x0 + di, y0 + dj);
+                if !(0..LAYER_CELLS as i64).contains(&ci) || !(0..LAYER_CELLS as i64).contains(&cj) {
+                    continue;
+                }
+                let d_cell = face_to_direction(
+                    &TangentWarp,
+                    tile.face(),
+                    2.0 * (ci as f64 + 0.5) / LAYER_CELLS as f64 - 1.0,
+                    2.0 * (cj as f64 + 0.5) / LAYER_CELLS as f64 - 1.0,
+                );
+                assert!(
+                    cap.angle_to(d_cell) <= tile_rad + reach_rad,
+                    "diagonal cell ({ci},{cj}) outside tile_rad ({tile_rad:.6}) + read_reach_rad ({reach_rad:.6})"
+                );
+                assert!(field.layer_edit_reaches_tile(tile, tile.face(), ci, cj), "diagonal cell ({ci},{cj}) must reach {tile:?}");
+            }
+        }
+    }
+
+    // 2. Cross-face gnomonic-shear regression: cube-edge tile (Face(0), L4, 15, 11) with edit on adjacent face just across the shared edge.
+    let edge_tile = TileId::new(Face(0), 4, 15, 11).unwrap();
+    let beyond = face_to_direction(&TangentWarp, Face(0), 1.0 + 2.0 * 4.5 / LAYER_CELLS as f64, 2.0 * 195.5 / LAYER_CELLS as f64 - 1.0);
+    let (adj_face, as_c, at_c) = planet_core::cube::direction_to_face(&TangentWarp, beyond);
+    assert_ne!(adj_face, Face(0));
+    let adj_i = libm::floor((as_c + 1.0) * 0.5 * LAYER_CELLS as f64) as i64;
+    let adj_j = libm::floor((at_c + 1.0) * 0.5 * LAYER_CELLS as f64) as i64;
+    assert!(
+        f_noise.layer_edit_reaches_tile(edge_tile, adj_face, adj_i, adj_j),
+        "cross-face edit ({adj_face:?}, {adj_i}, {adj_j}) near shared edge must reach {edge_tile:?}"
+    );
+    assert!(
+        f_stamps.layer_edit_reaches_tile(edge_tile, adj_face, adj_i, adj_j),
+        "cross-face edit ({adj_face:?}, {adj_i}, {adj_j}) near shared edge must reach {edge_tile:?} with stamps"
+    );
 }
 
 // spec: GEN-231, STRM-034, TEST-243

@@ -1007,12 +1007,13 @@ fn point_drivers_match_analytic_gradient_and_laplacian_of_driver_surface_within_
     let layer = smooth_layer();
     let lake = Arc::new(SquareLake { face: Face(1), i0: 100, j0: 100, i1: 109, j1: 109, level: sea() });
     let field = layered(&src, &layer).with_water_halo(Arc::new(WaterHalo::new(Some(lake)))).unwrap();
-    // Sample points on water (lake interior), in the 2-3 cell ring, away from water, and in the outer half-cell (L5).
+    // Sample points on water (lake interior), in the 2-3 cell ring, away from water, at a cube corner (ab != 0), and in the outer half-cell (L5).
     let samples = [
         (Face(1), at_cell(1, 104.37, 105.62), "water"),
         (Face(1), at_cell(1, 111.73, 104.29), "lake ring"),
         (Face(0), at_cell(0, 82.41, 173.18), "away face 0"),
         (Face(2), at_cell(2, 140.83, 61.27), "away face 2"),
+        (Face(4), at_cell(4, 2.35, 2.65), "cube corner ab!=0"),
         (Face(3), at_cell(3, 0.22, 128.44), "outer half-cell L5"),
     ];
     let h = 1.0e-5_f64;
@@ -1054,6 +1055,19 @@ fn point_drivers_match_analytic_gradient_and_laplacian_of_driver_surface_within_
     let g_a = field.relief_driver_surface_on_face(Face(3), at_cell(3, 0.1, 128.4)).unwrap().1;
     let g_b = field.relief_driver_surface_on_face(Face(3), at_cell(3, 0.4, 128.4)).unwrap().1;
     assert!((g_a - g_b).length() > 1e-10, "L5: outer half-cell gradient must not freeze");
+    // Verify L6: active relief_channels (k = 2.0, m = 0.0) scale B_s in relief_bspline_base while keeping < 1e-9 analytic identity.
+    let rc_faces: Vec<(Vec<f32>, Vec<f32>)> = (0..6).map(|_| (vec![2.0f32; 33 * 33], vec![0.0f32; 33 * 33])).collect();
+    let rc = Arc::new(
+        planet_generators::relief_lattice::ReliefLattice::new(
+            planet_generators::relief_channels::ReliefChannels::from_planes(32, rc_faces).unwrap(),
+        )
+        .unwrap(),
+    );
+    let field_rc = plain(&src).with_relief(rc).unwrap().with_layer(layer.clone(), sea()).unwrap();
+    let d_rc = at_cell(0, 82.41, 173.18);
+    let (v_rc, g_rc, _) = field_rc.relief_driver_surface_on_face(Face(0), d_rc).unwrap();
+    let (v_plain, g_plain, _) = field.relief_driver_surface_on_face(Face(0), d_rc).unwrap();
+    assert!((v_rc - v_plain).abs() > 1.0 && (g_rc - g_plain).length() > 1e-6, "L6: active relief_channels must affect B_s");
     println!("point drivers analytic identity: worst grad {worst_g:.3e}, worst lap {worst_l:.3e}");
 }
 
@@ -1096,8 +1110,9 @@ fn cube_edge_cross_fade_band_keeps_rms_within_ten_percent_for_noise_and_stamps()
             let u = 8.0 + rng.next_f64() * (LAYER_CELLS as f64 - 16.0);
             let d_edge = rng.next_f64() * 2.0;
             let d_in = 4.0 + rng.next_f64() * 4.0;
-            let p_band = at_cell(f, d_edge, u);
-            let p_in = at_cell(f, d_in, u);
+            // Subtract 0.5 because at_cell shifts by +0.5; d_edge in [0, 2) spans exact [0, 2) layer cells from the cube edge.
+            let p_band = at_cell(f, d_edge - 0.5, u);
+            let p_in = at_cell(f, d_in - 0.5, u);
             let sb = field.relief_sample_at(p_band);
             let si = field.relief_sample_at(p_in);
             sum_band += sb.r * sb.r;

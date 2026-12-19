@@ -129,9 +129,10 @@ pub struct ReliefSample {
     pub bl: f64,
     pub f: f64,
     pub h_pre: f64,
-    /// The blended relief `R`, its proven negative bound `A_neg`, the band, the fades and the lake's reach weight and level (NaN without a lake).
+    /// The blended relief `R`, its proven point bounds `A_neg` and `A_pos`, the band, the fades and the lake's reach weight and level (NaN without a lake).
     pub r: f64,
     pub a_neg: f64,
+    pub a_pos: f64,
     pub band: f64,
     pub s_sea: f64,
     pub s_lake: f64,
@@ -285,6 +286,39 @@ impl ErosionField<'_> {
                 return true;
             }
         }
+        // For cross-face edits, check symmetrically in edit_face coordinates (avoids gnomonic shear inflating edge-parallel distance)
+        // and conservatively by spherical cap overlap with read_reach_rad().
+        if edit_face != tile.face() {
+            let s0 = -1.0 + 2.0 * x0 / n;
+            let s1 = -1.0 + 2.0 * x1 / n;
+            let t0 = -1.0 + 2.0 * y0 / n;
+            let t1 = -1.0 + 2.0 * y1 / n;
+            let (tc, tr) = face_box_cap(tile.face(), s0, t0, s1, t1);
+            if tc.angle_to(d_edit) <= tr + crate::height::HeightField::read_reach_rad(self) {
+                return true;
+            }
+            let (mut bx0, mut bx1, mut by0, mut by1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+            let mut any = false;
+            for (cs, ct) in [(s0, t0), (s1, t0), (s0, t1), (s1, t1)] {
+                let cd = face_to_direction(&TangentWarp, tile.face(), cs, ct);
+                if let Some((es, et)) = face_coords(edit_face, cd) {
+                    let (cx, cy) = ((es + 1.0) * 0.5 * n, (et + 1.0) * 0.5 * n);
+                    bx0 = bx0.min(cx);
+                    bx1 = bx1.max(cx);
+                    by0 = by0.min(cy);
+                    by1 = by1.max(cy);
+                    any = true;
+                }
+            }
+            if any {
+                let (ex, ey) = (edit_i as f64 + 0.5, edit_j as f64 + 0.5);
+                let dx = (ex - bx1).max(bx0 - ex).max(0.0);
+                let dy = (ey - by1).max(by0 - ey).max(0.0);
+                if dx <= reach && dy <= reach {
+                    return true;
+                }
+            }
+        }
         false
     }
 
@@ -408,12 +442,34 @@ impl ErosionField<'_> {
         out.bind_sea = h_pre >= sea && h_nonet < sea;
         out.r = rel.r;
         out.a_neg = rel.a_neg;
+        out.a_pos = rel.a_pos;
         out.band = band;
         out.s_sea = s_sea;
         out.s_lake = s_lake;
         out.h_nonet = h_nonet;
         out.h = h;
         out
+    }
+
+    /// Evaluates the local relief recipe weights `w_i` and shares `s_i` at `dir` using the field's true point drivers and node-product lattice (GEN-231, TEST-245).
+    #[doc(hidden)]
+    pub fn relief_weights_and_shares_at(&self, dir: Vec3) -> Result<([f64; NODES], [f64; NODES]), String> {
+        let (Some((layer, sea)), Some(stage)) = (&self.layer, &self.local_relief) else {
+            return Err("relief_weights_and_shares_at requires a layer and local relief".into());
+        };
+        let e = self.base_via_c(&self.src, dir, true);
+        let (plain, _) = layer.change_pair(dir)?;
+        let km = self.relief_channels.as_ref().map(|r| r.at(dir));
+        let bl = Self::relief_base(e, 0.0, km) + crate::erosion_layer::coast_fade(e, *sea) * plain;
+        let pt = self.relief_point(stage, dir, bl - *sea)?;
+        let w = stage.lr.weights(&pt.lattice, pt.slope_deg, pt.curvature);
+        Ok((w, stage.lr.shares(&w)))
+    }
+
+    /// Evaluates the local relief recipe shares `s_i` at `dir` using the field's true point drivers and node-product lattice (GEN-231, TEST-245).
+    #[doc(hidden)]
+    pub fn relief_shares_at(&self, dir: Vec3) -> Result<[f64; NODES], String> {
+        Ok(self.relief_weights_and_shares_at(dir)?.1)
     }
 
     /// The point drivers at `dir` (GEN-231): the tangent gradient (metres per metre) and the Laplacian (1/m) of the driver surface `B_s + L_s`, each
@@ -822,6 +878,7 @@ impl ErosionField<'_> {
         {
             return all_mask;
         }
+        let centre = centre.normalized();
         let n = layer.cells();
         let tile_cells = layer.tile_cells();
         let stride = local_relief::NODE_STRIDE_CELLS as usize;
@@ -846,10 +903,24 @@ impl ErosionField<'_> {
             if !caps_overlap(centre, radius, fc, fr) {
                 continue;
             }
-            for tj in 0..per_edge {
+            // Narrow the tile search window from the projected cap centre on `face` using a conservative off-face Lipschitz factor (3.2)
+            // so production grids (`per_edge = 96`) check O(1) tiles for small caps rather than all `per_edge^2`.
+            let (ti0, ti1, tj0, tj1) = if let Some((cs, ct)) = face_coords(face, centre) {
+                if cs.abs() <= 1.25 && ct.abs() <= 1.25 {
+                    let span = 3.2 * radius;
+                    let idx_lo = |u: f64| libm::floor((u + 1.0) / tile_st).clamp(0.0, (per_edge - 1) as f64) as usize;
+                    let idx_hi = |u: f64| libm::ceil((u + 1.0) / tile_st).clamp(0.0, (per_edge - 1) as f64) as usize;
+                    (idx_lo(cs - span), idx_hi(cs + span), idx_lo(ct - span), idx_hi(ct + span))
+                } else {
+                    (0, per_edge - 1, 0, per_edge - 1)
+                }
+            } else {
+                (0, per_edge - 1, 0, per_edge - 1)
+            };
+            for tj in tj0..=tj1 {
                 let t0 = -1.0 + tj as f64 * tile_st;
                 let t1 = t0 + tile_st;
-                for ti in 0..per_edge {
+                for ti in ti0..=ti1 {
                     let s0 = -1.0 + ti as f64 * tile_st;
                     let s1 = s0 + tile_st;
                     let (tc, tr) = face_box_cap(face, s0, t0, s1, t1);
@@ -865,6 +936,10 @@ impl ErosionField<'_> {
                     tiles.push((face, ti as u32, tj as u32));
                 }
             }
+        }
+        // On caps near a cube edge that are wider than 16 layer cells, fall back to `all_mask` so off-face ghost-node projection stays unconditionally sound for all grid sizes.
+        if touches_edge && radius > 16.0 * cell_angle {
+            return all_mask;
         }
         let fine = radius <= 32.0 * cell_angle;
         let mut mask = 0u8;

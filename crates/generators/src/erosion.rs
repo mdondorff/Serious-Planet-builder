@@ -1405,7 +1405,11 @@ impl HeightField for ErosionField<'_> {
 
     fn read_reach_rad(&self) -> f64 {
         match (&self.local_relief, &self.layer) {
-            (Some(_), Some((layer, _))) => f64::from(self.relief_read_reach_cells()) * core::f64::consts::FRAC_PI_2 / layer.cells() as f64,
+            // Scale the L_inf axis cell reach by 1.65 (> sqrt(8/3) ~= 1.633, the exact obtuse diagonal factor of TangentWarp at a cube corner)
+            // so the spherical cap strictly encloses the [-r, +r]^2 stencil at face centres, edges, and cube corners alike (STRM-034).
+            (Some(_), Some((layer, _))) => {
+                1.65 * f64::from(self.relief_read_reach_cells()) * core::f64::consts::FRAC_PI_2 / layer.cells() as f64
+            }
             _ => 0.0,
         }
     }

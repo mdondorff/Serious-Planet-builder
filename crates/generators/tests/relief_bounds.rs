@@ -294,12 +294,12 @@ fn one_million_relief_evaluations_nested_caps_recipe_sets_and_width_table() {
     let noise_tbl = parse_table(NOISE_TOML);
     let stamps_tbl = parse_table(STAMPS_TOML);
 
-    // Mixed table with an elevation-gated recipe so the node-product pyramid prunes it on low caps.
     let mut mixed_tbl = noise_tbl.clone();
+    // Add an elevation-gated stamp recipe that fires on upper land (above sea + 200 m) and is pruned on lower caps.
     let mut high_recipe = stamps_tbl.recipes[0].clone();
     high_recipe.name = "high_alpine".into();
     high_recipe.fallback = false;
-    high_recipe.when = vec![("height_over_sea_m", [1200.0, 1500.0, 9000.0, 10000.0])];
+    high_recipe.when = vec![("height_over_sea_m", [200.0, 400.0, 9000.0, 10000.0])];
     mixed_tbl.recipes.push(high_recipe);
 
     let f_without = make_field(&src, &layer, sea);
@@ -307,17 +307,17 @@ fn one_million_relief_evaluations_nested_caps_recipe_sets_and_width_table() {
     let f_stamps = make_field(&src, &layer, sea).with_relief_table(&stamps_tbl, &[Arc::clone(&pack)]).unwrap();
     let f_mixed = make_field(&src, &layer, sea).with_relief_table(&mixed_tbl, &[Arc::clone(&pack)]).unwrap();
 
-    // 1. 10^6 relief evaluations over interior, cube edges, and corners: 0 points over point or cap bounds.
+    // 1. 10^6 relief evaluations over interior, cube edges, and corners: 0 points outside point [-A_neg, +A_pos] or cap bounds.
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(8);
     let total_pts = 1_000_000usize;
     let per_thread = total_pts.div_ceil(threads);
-    let over_point = std::thread::scope(|sc| {
+    let (over_lo, over_hi, over_cap, fired_noise, fired_stamps) = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..threads)
             .map(|t| {
                 let f = &f_mixed;
                 sc.spawn(move || {
                     let mut rng = SplitMix64(0x2420_beef + t as u64);
-                    let mut over = 0usize;
+                    let (mut olo, mut ohi, mut ocap, mut fn_cnt, mut fs_cnt) = (0usize, 0usize, 0usize, 0usize, 0usize);
                     for k in 0..per_thread {
                         let d = match k % 10 {
                             0 => {
@@ -343,18 +343,38 @@ fn one_million_relief_evaluations_nested_caps_recipe_sets_and_width_table() {
                         };
                         let s = f.relief_sample_at(d);
                         if s.r < -s.a_neg - 1e-9 {
-                            over += 1;
+                            olo += 1;
+                        }
+                        if s.r > s.a_pos + 1e-9 {
+                            ohi += 1;
+                        }
+                        if s.a_pos > 0.0 {
+                            if s.bl - sea > 400.0 {
+                                fs_cnt += 1;
+                            } else {
+                                fn_cnt += 1;
+                            }
+                        }
+                        // Check cap bounds on a dense deterministic stride (every 500th point = 2,000 random caps including edges & corners) with zero extra slack.
+                        if k % 500 == 0 {
+                            let (lo, hi) = f.height_bounds(d, 1e-5);
+                            if s.h < lo || s.h > hi {
+                                ocap += 1;
+                            }
                         }
                     }
-                    over
+                    (olo, ohi, ocap, fn_cnt, fs_cnt)
                 })
             })
             .collect();
-        hs.into_iter().map(|h| h.join().unwrap()).sum::<usize>()
+        hs.into_iter().map(|h| h.join().unwrap()).fold((0, 0, 0, 0, 0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2, a.3 + b.3, a.4 + b.4))
     });
-    assert_eq!(over_point, 0, "10^6 relief evaluations had {over_point} points under -A_neg");
+    assert_eq!(over_lo, 0, "10^6 relief evaluations had {over_lo} points under -A_neg");
+    assert_eq!(over_hi, 0, "10^6 relief evaluations had {over_hi} points over +A_pos");
+    assert_eq!(over_cap, 0, "10^6 relief evaluations had {over_cap} points outside cap height_bounds");
+    assert!(fired_noise > 1000 && fired_stamps > 1000, "both noise ({fired_noise}) and stamps ({fired_stamps}) must fire");
 
-    // 2. Cap bounds over random caps + nested caps 1e-7..1e-2 rad (interior, edge, corner): bounds hold, nest, and recipe mask nests.
+    // 2. Cap bounds over random caps + concentric AND off-centre nested caps 1e-7..1e-2 rad (interior, edge, corner): bounds hold, nest, and recipe mask nests.
     let mut rng = SplitMix64(0x2420_cafe);
     let radii = [1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2];
     let mut pruned_count = 0usize;
@@ -384,12 +404,22 @@ fn one_million_relief_evaluations_nested_caps_recipe_sets_and_width_table() {
                 if let Some(pm) = prev_mask {
                     assert_eq!(pm & !mask, 0, "{kind} case {case} r={rad}: inner mask {pm:#b} not subset of outer {mask:#b}");
                 }
-                // Check sampled heights inside cap lie within [lo, hi].
+                // Off-centre nested child cap strictly inside (centre, rad): d(c1, centre) + r1 <= rad.
+                let child_r = rad * 0.35;
+                let child_c = offset_dir(centre, rad * 0.5, rng.next_f64() * core::f64::consts::TAU);
+                let (clo, chi) = field.height_bounds(child_c, child_r);
+                assert!(
+                    lo <= clo + MONOTONE_SLACK_M && hi >= chi - MONOTONE_SLACK_M,
+                    "{kind} case {case} r={rad}: off-centre child [{clo}, {chi}] not in outer [{lo}, {hi}]"
+                );
+                let cmask = field.relief_cap_recipe_mask(child_c, child_r);
+                assert_eq!(cmask & !mask, 0, "{kind} case {case} r={rad}: off-centre child mask {cmask:#b} not subset of outer {mask:#b}");
+                // Check sampled heights inside cap lie within [lo, hi] with zero extra slack.
                 for k in 0..16 {
                     let pt =
                         if k == 0 { centre } else { offset_dir(centre, rad * rng.next_f64(), rng.next_f64() * core::f64::consts::TAU) };
                     let h = field.height(pt);
-                    assert!(h >= lo - 1e-6 && h <= hi + 1e-6, "{kind} case {case} r={rad}: h {h} outside [{lo}, {hi}]");
+                    assert!(h >= lo && h <= hi, "{kind} case {case} r={rad}: h {h} outside [{lo}, {hi}]");
                 }
                 prev_bounds = Some((lo, hi));
                 prev_mask = Some(mask);
@@ -397,7 +427,27 @@ fn one_million_relief_evaluations_nested_caps_recipe_sets_and_width_table() {
         }
     }
     assert!(pruned_count > 0, "node-product pyramid must prune the elevation-gated recipe on at least one cap");
-    println!("TEST-242: 10^6 evals 0 over bound; nested caps & recipe sets passed ({pruned_count} caps pruned high_alpine)");
+
+    // 2b. Step-edge trapezoid soundness: response_height_over_sea_m = [100, 100, 500, 500] must NOT be pruned when h == 100 or h == 500.
+    let mut step_tbl = noise_tbl.clone();
+    step_tbl.recipes.truncate(1);
+    step_tbl.recipes[0].fallback = true;
+    step_tbl.recipes[0].when.clear();
+    step_tbl.recipes[0].response_slope_deg = None;
+    step_tbl.recipes[0].response_height_over_sea_m = Some([100.0, 100.0, 500.0, 500.0]);
+    let lr_step = LocalRelief::compile(&step_tbl, "0", SEED, R, &[]).unwrap();
+    for edge_h in [100.0, 500.0] {
+        let (neg, pos) = lr_step.range_for_mask(lr_step.all_recipes_mask(), 1.0, Some((edge_h, edge_h)));
+        assert!(neg > 0.0 && pos > 0.0, "step trapezoid at boundary h = {edge_h} must not be pruned: ({neg}, {pos})");
+    }
+    let f_step = make_field(&src, &layer, sea).with_relief_table(&step_tbl, &[]).unwrap();
+    for k in 0..64 {
+        let d = random_dir(&mut rng);
+        let (lo, hi) = f_step.height_bounds(d, 1e-6);
+        let h = f_step.height(d);
+        assert!(h >= lo && h <= hi, "step trapezoid cap {k}: h {h} outside [{lo}, {hi}]");
+    }
+    println!("TEST-242: 10^6 evals 0 over [-A_neg, +A_pos] or cap; nested + off-centre + step-edge bounds passed ({pruned_count} caps pruned high_alpine)");
 
     // 3. Width table at 6 m, 100 m, and 1 km caps on land: world with recipes vs world without, per method.
     let mut land_centres = Vec::with_capacity(120);
