@@ -1,6 +1,6 @@
-//! The machine-wide heavy-run lock (BUILD-026): `test`, `prepush`, `capture`, `accept` and `store` take one of `PLANET_HEAVY_SLOTS` slots (default 2;
-//! owner, 2026-11-14: short jobs waited behind long probes) outside every worktree and wait their turn when all are held; `perf`, `gate` (but
-//! `--small`), `repro --window` and `heavy --exclusive` wait until no slot is held and hold them all (timing needs the machine alone). The owner's
+//! The machine-wide heavy-run lock (BUILD-026, BUILD-096): `test`, `capture`, `accept` and `store` take one of `PLANET_HEAVY_SLOTS` slots (default 2;
+//! owner, 2026-11-14: short jobs waited behind long probes) outside every worktree and wait their turn when all are held; `prepush` (when not docs-only,
+//! BUILD-096), `perf`, `gate` (but `--small`), `repro --window` and `heavy --exclusive` wait until no slot is held and hold them all. The owner's
 //! quiet flag file makes every heavy command wait for as long as it exists, so that the owner can clear the machine without messaging anyone.
 //!
 //! The lock is an OS file lock (`File::try_lock`), which the system releases when the process ends however it ends, so there is no stale lock to
@@ -969,5 +969,43 @@ mod tests {
         for quiet in [new, all, "another heavy command (no holder note)"] {
             assert_eq!(pre_queue_phrase(quiet), "", "{quiet}");
         }
+    }
+
+    // spec: BUILD-096, TEST-250
+    #[test]
+    fn prepush_takes_the_heavy_lock_exclusively_and_queues_with_a_printed_wait() {
+        // Source guard: `main.rs` wires `prepush` through `heavy::with_exclusive`, never shared `heavy::with`.
+        let main_rs = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("main.rs")).unwrap();
+        assert!(main_rs.contains("heavy::with_exclusive(\"prepush\""), "prepush must acquire the heavy lock exclusively (BUILD-096)");
+        assert!(!main_rs.contains("heavy::with(\"prepush\""), "prepush must not use a shared heavy slot");
+
+        // Runtime lock behaviour with 2 slots: while one shared slot is held, exclusive `prepush` waits with a printed message,
+        // acquires every slot (`exclusive`) once the holder drops, and blocks another shared command until `prepush` ends.
+        let d = dir("prepush-exclusive");
+        let excl = Req { slots: 2, exclusive: true };
+        let shared = try_acquire_in(&d, "test fast", TWO).unwrap().expect("slot 1 free");
+        let mut said = Vec::new();
+        let timed_out =
+            acquire_in(&d, "prepush", excl, Duration::from_millis(10), Some(Duration::from_millis(60)), &mut |m| said.push(m.to_string()))
+                .unwrap();
+        assert!(timed_out.is_none(), "prepush must wait while a shared slot is held");
+        assert!(
+            said.iter().any(|m| m.contains("waiting for test fast") && m.contains("`prepush` is queued")),
+            "expected printed wait message, got {said:?}"
+        );
+        drop(shared);
+
+        let prepush_guard = try_acquire_in(&d, "prepush", excl).unwrap().expect("all slots free");
+        assert_eq!(prepush_guard.slots_held(), 2, "prepush holds every slot");
+        let notes = holder_notes(&d);
+        assert_eq!(notes.len(), 2);
+        assert!(notes.iter().all(|n| n.starts_with("prepush (process ") && n.ends_with("exclusive)")), "{notes:?}");
+        assert!(
+            matches!(try_acquire_in(&d, "test fast", TWO).unwrap(), Err(Busy::Held(h)) if h.contains("prepush (process")),
+            "no other heavy command runs beside prepush"
+        );
+        drop(prepush_guard);
+        assert!(try_acquire_in(&d, "test fast", TWO).unwrap().is_ok(), "slots free after prepush ends");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -314,10 +314,16 @@ pub fn newest_gpu_log(root: &Path, since: std::time::SystemTime) -> Option<std::
         .map(|(_, p)| p)
 }
 
-/// The tier C step of prepush: `test gpu`, and on its failure the known-class verdict (BUILD-056): a pass with the summary printed, or the step's own error.
-pub fn gpu_step(root: &Path, declared: Option<&Path>) -> Result<(), String> {
+/// The tier C step of prepush: `test gpu` (scoped or full, BUILD-095), and on its failure the known-class verdict (BUILD-056) or declared-goldens verdict (BUILD-068): a pass with the summary printed, or the step's own error.
+pub fn gpu_step(root: &Path, declared: Option<&Path>, scope: &crate::prepush::GpuScope) -> Result<(), String> {
     let since = std::time::SystemTime::now();
-    let Err(e) = crate::testcmd::test(root, &["gpu".to_string()]) else { return Ok(()) };
+    let run_res = match scope.nextest_selection() {
+        Some((packages, filter)) => {
+            crate::testcmd::test_gpu_scoped(root, crate::testcmd::GpuSelection { packages: &packages, filter: &filter })
+        }
+        None => crate::testcmd::test(root, &["gpu".to_string()]),
+    };
+    let Err(e) = run_res else { return Ok(()) };
     let Some(log) = newest_gpu_log(root, since).and_then(|p| std::fs::read_to_string(p).ok()) else {
         eprintln!("prepush: no tier C log of this run: the failure is not judged against the known classes");
         return Err(e);

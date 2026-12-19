@@ -460,11 +460,11 @@ Source: opus-planner (2026-10-23), ADR 0078
 - **THEN** the first two pass, the third and fourth fail naming the ADR, the proposed ADR is not checked, and no base gives no error
 
 ### Requirement: BUILD-026 Heavy commands queue on machine-wide slots
-`cargo xtask test` (every form), `prepush`, `capture`, `accept`, `store` and `heavy <command>` SHALL take one of the heavy-run slots outside every worktree (`PLANET_HEAVY_SLOTS`, default 2) before they run, and a command that finds every slot held SHALL wait, saying "waiting for <holders>" (what, process, worktree, slot) at the start of the wait and every 30 seconds. `perf`, `gate` (but `gate --small`), `repro --window` and `heavy --exclusive <command>` SHALL wait until no slot is held and hold every slot while they run. A slot SHALL be an operating-system file lock, so that it is released when the holder's process ends however it ends. `check`, `spec-lint`, `layering` and the other light commands SHALL take no slot.
+`cargo xtask test` (every form), `capture`, `accept`, `store` and `heavy <command>` SHALL take one of the heavy-run slots outside every worktree (`PLANET_HEAVY_SLOTS`, default 2) before they run, and a command that finds every slot held SHALL wait, saying "waiting for <holders>" (what, process, worktree, slot) at the start of the wait and every 30 seconds. `prepush` (when not docs-only, BUILD-096), `perf`, `gate` (but `gate --small`), `repro --window` and `heavy --exclusive <command>` SHALL wait until no slot is held and hold every slot while they run. A slot SHALL be an operating-system file lock, so that it is released when the holder's process ends however it ends. `check`, `spec-lint`, `layering` and the other light commands SHALL take no slot.
 
 Verify: A
 Status: active
-Source: opus-planner (2026-10-25): three lanes' runs each got about one core; the owner needs to clear the machine without messaging anyone; lead 2026-11-14 (queue order, overdue warning: a later waiter took the lock first; a hung holder blocks everyone without a word); owner 2026-11-14 ("Please do": two slots, exclusive timing and window runs; short jobs waited behind 30-60 min probes); lead 2026-11-15 (explorer #156: a docs-only prepush waited 45 min for a 5 s spec-lint; two later arrivals took both slots over older live tickets)
+Source: opus-planner (2026-10-25): three lanes' runs each got about one core; the owner needs to clear the machine without messaging anyone; lead 2026-11-14 (queue order, overdue warning: a later waiter took the lock first; a hung holder blocks everyone without a word); owner 2026-11-14 ("Please do": two slots, exclusive timing and window runs; short jobs waited behind 30-60 min probes); lead 2026-11-15 (explorer #156: a docs-only prepush waited 45 min for a 5 s spec-lint; two later arrivals took both slots over older live tickets); S-Erosion-10 S1 (2026-12-19: `prepush` moved to exclusive, BUILD-096)
 
 #### Scenario: A queue
 - **WHEN** a second heavy command starts while the first runs, and then the first ends
@@ -1293,7 +1293,7 @@ Detail:
 - the candidates are the local adapter's (`target/review/candidates/`), counted by name once whatever the adapter; CI's adapters are golden-review's concern;
 - without `--declared`, BUILD-056 is unchanged: any written candidate fails the step;
 - the mode writes, copies and blesses no golden: the candidates go to golden-review (ADR 0017, 0061, 0096), and lit, sky and water views to the owner's `/bless`;
-- any other argument to `prepush` is refused.
+- any argument other than `--declared <proposal.md>` and `--full` (BUILD-095) is refused; `--declared` runs tier C in full so every declared golden candidate is written.
 
 #### Scenario: Exactly the declared candidates
 - **WHEN** tier C fails on a golden test's golden check and a known WARP abort, and the candidates are the proposal's declared goldens
@@ -1848,3 +1848,44 @@ Detail:
 #### Scenario: Without a perf flag
 - **WHEN** `--scene flight-replay` is given without `--perf` or `--perf-smoke`
 - **THEN** the run is refused, naming the two flags
+
+### Requirement: BUILD-095 Prepush scopes tier C to affected GPU modules plus a fixed smoke set
+When `cargo xtask prepush` runs tier C (`BUILD-016`), it SHALL map the branch's changed crates, source files and shaders to the affected `gpu_*` test binaries and modules (`planet-render::gpu_all` and `planet::gpu_all`) plus a fixed smoke set, instead of running every tier-C test. Passing `--full`, passing `--declared <proposal.md>` (`BUILD-068`), or changing a global, toolchain, golden or unmapped core path SHALL run tier C in full. CI (`cargo xtask test gpu`) SHALL stay full, and `check`, `spec-lint` (`BUILD-022`), clean-tree (`BUILD-037`) and known-class (`BUILD-056`) checks SHALL stay unchanged.
+
+Verify: A
+Status: active
+Source: S-Erosion-10 side track S1 (lead handoff 2026-12-19: make prepush faster, keep its safety), BUILD-016, BUILD-056, BUILD-068, CON-31, TEST-250
+Detail:
+- fixed smoke set (always included in every scoped tier-C run): `planet-render::gpu_all` modules `gpu_hello_triangle`, `gpu_renderer`, `gpu_debug_views`, `gpu_diagnostics` and `gpu_ui`;
+- global or core fallback to full tier C: `Cargo.toml`, `Cargo.lock`, `.cargo/`, `.config/`, `tests/goldens/`, `crates/testkit/`, `crates/core/`, `crates/world-def/`, `crates/render/src/{lib,exec,graph,gate}.rs`, and any unmapped `.wgsl` file or unmapped golden-producing file under `crates/render/src/`, `crates/frame/src/`, `crates/generators/src/`, `crates/streaming/src/` or `crates/cache/src/`;
+- direct GPU test edits: `crates/render/tests/gpu_<name>.rs` or `crates/app/tests/gpu_<name>.rs` selects that module plus the fixed smoke set (`gpu_all.rs` selects that package's tier-C tests plus smoke); `crates/render/tests/relief_twin.wgsl` selects `gpu_relief_twin` plus smoke;
+- per-file subsystem mappings for `crates/render/src/`, `crates/app/src/`, `crates/frame/src/`, `crates/generators/src/`, `crates/streaming/src/` and `crates/cache/src/` select the dependent `gpu_*` modules and compile only the packages (`planet-render`, and `planet` when any app module is selected) needed for that selection; an unmapped file under `crates/app/src/` selects all `planet::gpu_all` modules plus the fixed smoke set;
+- `--full` runs tier C in full even when no golden-producing path changed; `--declared <proposal.md>` forces full tier C so every declared golden candidate is written (`BUILD-068`); unknown or repeated flags are refused;
+- the selected scope (full vs scoped packages and modules, with triggers) is printed before tier C starts; every mapped module name is checked against `crates/render/tests/gpu_all.rs` and `crates/app/tests/gpu_all.rs` (`TEST-250`).
+
+#### Scenario: Single-file render change
+- **WHEN** `crates/render/src/terrain.rs` changes and `cargo xtask prepush` runs without `--full`
+- **THEN** tier C compiles and runs only `planet-render`'s terrain/shading/lit/compact/LOD modules plus the fixed smoke set, skipping unrelated water, atmosphere, river and `planet::gpu_all` scenes while keeping `gate --small`, `check`, `spec-lint` and `BUILD-056` active
+
+#### Scenario: Full fallback and flags
+- **WHEN** `--full`, `--declared <proposal.md>`, `Cargo.lock`, `crates/core/src/vec3.rs`, `tests/goldens/software/a.png` or `crates/render/src/lib.rs` is given
+- **THEN** tier C runs in full across the workspace (`planet-render::gpu_all` and `planet::gpu_all`)
+
+### Requirement: BUILD-096 Prepush holds the heavy-run lock exclusively
+`cargo xtask prepush` SHALL acquire the machine-wide heavy-run lock (`BUILD-026`, `tmp/heavy/`) exclusively whenever its plan needs a heavy slot (`BUILD-080`), waiting in arrival order (`BUILD-081`) with its printed wait message until every slot is free and holding every slot until prepush finishes. A docs-only prepush whose plan is `spec-lint` alone (`BUILD-080`) SHALL still take no slot and prepare no scratch folder.
+
+Verify: A
+Status: active
+Source: S-Erosion-10 side track S1 (lead handoff 2026-12-19: one heavy run at a time for prepush), BUILD-026, BUILD-080, BUILD-081, TEST-250
+Detail:
+- `prepush` uses `heavy::with_exclusive("prepush", ...)` (holding all `PLANET_HEAVY_SLOTS` slots, holder notes labelled `exclusive`), preventing concurrent heavy jobs from contending on CPU, RAM and WARP during prepush;
+- if another heavy job already holds any slot, `prepush` takes a FIFO ticket (`BUILD-081`) and prints `waiting for <holders>; 'prepush' is queued`;
+- when `--full` is passed, `prepush` includes `test gpu` and therefore needs the exclusive heavy lock even on a diff with no golden-producing crate path.
+
+#### Scenario: Prepush queues exclusively behind a running heavy job
+- **WHEN** a shared heavy command holds one of two slots and `prepush` requests its lock
+- **THEN** `prepush` queues with a printed wait message naming the holder, acquires every slot once the holder drops, and blocks a second heavy job until `prepush` finishes
+
+#### Scenario: Docs-only prepush stays slotless
+- **WHEN** `prepush` runs without `--full` on a docs-and-specs-only diff
+- **THEN** it takes no heavy slot and prepares no scratch folder

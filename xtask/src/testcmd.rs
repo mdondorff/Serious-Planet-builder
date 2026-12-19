@@ -415,12 +415,28 @@ pub struct TestTiming {
     pub whole: bool,
 }
 
+/// Scoped tier-C GPU selection passed by `prepush` (BUILD-095): builds and runs only the selected packages and nextest filter.
+pub(crate) struct GpuSelection<'a> {
+    pub packages: &'a [String],
+    pub filter: &'a str,
+}
+
 pub fn test(root: &Path, args: &[String]) -> Res {
     test_timed(root, args).map(|_| ())
 }
 
+/// Scoped software tier-C run for `prepush` (BUILD-095): keeps the same adapter, logging, JUnit, `--no-fail-fast`,
+/// candidate-golden reporting and WARP diagnostics as `test gpu`, but builds and runs only `selection`.
+pub(crate) fn test_gpu_scoped(root: &Path, selection: GpuSelection<'_>) -> Res {
+    test_timed_with(root, &["gpu".to_string()], Some(selection)).map(|_| ())
+}
+
 /// [`test`] that also says how long the tests took and what they covered (BUILD-003), for `cargo xtask accept`.
 pub fn test_timed(root: &Path, args: &[String]) -> Result<TestTiming, String> {
+    test_timed_with(root, args, None)
+}
+
+fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelection<'_>>) -> Result<TestTiming, String> {
     let mut sub = None;
     let (mut strict, mut real, mut all) = (false, false, false);
     let (mut archive_out, mut archive_in): (Option<String>, Option<String>) = (None, None);
@@ -500,7 +516,13 @@ pub fn test_timed(root: &Path, args: &[String]) -> Result<TestTiming, String> {
     let mut selection: Vec<String> = Vec::new();
     let mut fast_crates: Vec<String> = Vec::new();
     let mut target_args: Vec<String> = Vec::new();
-    if sub == Some("fast") {
+    if let Some(gpu) = gpu_selection.as_ref() {
+        whole = false;
+        target_args = tier_target_args(root, Some("gpu"), real, gpu.packages);
+        for p in gpu.packages {
+            selection.extend(["-p".into(), p.clone()]);
+        }
+    } else if sub == Some("fast") {
         let pkgs = fast_packages(all, &changed_paths(root));
         if pkgs.is_empty() {
             eprintln!("test fast: no crate changed (the change touches no crate path), so there is nothing to run (BUILD-021)");
@@ -582,7 +604,8 @@ pub fn test_timed(root: &Path, args: &[String]) -> Result<TestTiming, String> {
         }
     } else {
         let mut cmd = base_cmd;
-        cmd.extend(["-E".into(), tier_filter(sub, real).into()]);
+        let filter = gpu_selection.as_ref().map_or_else(|| tier_filter(sub, real).to_string(), |g| g.filter.to_string());
+        cmd.extend(["-E".into(), filter]);
         cmd.extend(extra_args);
         let args: Vec<&str> = cmd.iter().map(String::as_str).collect();
         go(&args)

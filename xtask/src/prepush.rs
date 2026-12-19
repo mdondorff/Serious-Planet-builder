@@ -6,7 +6,8 @@
 
 use crate::testcmd;
 use crate::util::capture;
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 type Res = Result<(), String>;
@@ -143,17 +144,541 @@ fn sweep_stale_worktrees(root: &Path) {
     }
 }
 
-/// The steps `prepush` runs for a diff, in order (BUILD-016, BUILD-021): `spec-lint` alone when no changed path is a crate path, else
-/// `check` and `test fast`; `test gpu` after them when a golden-producing path changed.
-/// Whether a pre-push run of `changed` needs a heavy slot (BUILD-080): a plan of spec-lint alone (a docs-only diff, no K7 file) runs in seconds and takes none.
-pub fn needs_slot(changed: &[String]) -> bool {
-    plan_steps(changed).iter().any(|s| !s.ends_with("spec-lint")) || changed.iter().any(|p| crate::k7layout::touches_k7(p))
+/// Fixed tier-C smoke modules always included in every scoped prepush GPU run (BUILD-095): fast `planet-render::gpu_all`
+/// modules covering adapter/device bring-up, core renderer, debug views, diagnostics and UI blit.
+pub const FIXED_GPU_SMOKE: [&str; 5] = ["gpu_debug_views", "gpu_diagnostics", "gpu_hello_triangle", "gpu_renderer", "gpu_ui"];
+
+/// Parsed CLI options of `cargo xtask prepush [--full] [--declared <proposal.md>]` (BUILD-068, BUILD-095).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrepushArgs {
+    pub full: bool,
+    pub declared: Option<PathBuf>,
 }
 
+/// Parses `cargo xtask prepush` arguments in any order; refuses unknown or repeated flags (BUILD-068, BUILD-095).
+pub fn parse_args(root: &Path, args: &[String]) -> Result<PrepushArgs, String> {
+    let mut full = false;
+    let mut declared: Option<PathBuf> = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--full" => {
+                if full {
+                    return Err("prepush: `--full` was given more than once".into());
+                }
+                full = true;
+            }
+            "--declared" => {
+                if declared.is_some() {
+                    return Err("prepush: `--declared` was given more than once".into());
+                }
+                let Some(path) = it.next() else {
+                    return Err("prepush: `--declared` needs a `<proposal.md>` path".into());
+                };
+                let resolved = root.join(path);
+                if !resolved.is_file() {
+                    return Err(format!("--declared {}: no such proposal", resolved.display()));
+                }
+                declared = Some(resolved);
+            }
+            other => {
+                return Err(format!("prepush takes only `--full` and `--declared <proposal.md>`, not `{other}` (args: {args:?})"));
+            }
+        }
+    }
+    Ok(PrepushArgs { full, declared })
+}
+
+/// Selected `gpu_*` modules for one tier-C package (`planet-render` or `planet`, BUILD-095).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PackageModules {
+    None,
+    Some(Vec<String>),
+    All,
+}
+
+impl PackageModules {
+    fn filter_clause(&self, pkg: &str) -> Option<String> {
+        match self {
+            PackageModules::None => None,
+            PackageModules::All => Some(format!("package(={pkg}) and binary(/^gpu_/)")),
+            PackageModules::Some(mods) if mods.is_empty() => None,
+            PackageModules::Some(mods) => {
+                let alts = mods.join("|");
+                Some(format!("package(={pkg}) and binary(/^gpu_/) and test(/^({alts})::/)"))
+            }
+        }
+    }
+
+    fn describe(&self, pkg: &str) -> Option<String> {
+        match self {
+            PackageModules::None => None,
+            PackageModules::All => Some(format!("{pkg}: all")),
+            PackageModules::Some(mods) if mods.is_empty() => None,
+            PackageModules::Some(mods) => Some(format!("{pkg} ({}): {}", mods.len(), mods.join(", "))),
+        }
+    }
+}
+
+/// What tier C runs inside `cargo xtask prepush` (BUILD-095).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GpuScope {
+    /// Full workspace tier C (`planet-render::gpu_all` + `planet::gpu_all`).
+    Full { reason: String },
+    /// Affected packages and `gpu_*` modules plus [`FIXED_GPU_SMOKE`].
+    Scoped { render: PackageModules, app: PackageModules },
+}
+
+impl GpuScope {
+    /// For a scoped run, returns `(packages, nextest -E filter)`; `None` means full workspace tier C.
+    pub fn nextest_selection(&self) -> Option<(Vec<String>, String)> {
+        let GpuScope::Scoped { render, app } = self else { return None };
+        let mut packages = Vec::new();
+        let mut clauses = Vec::new();
+        if let Some(c) = render.filter_clause("planet-render") {
+            packages.push("planet-render".to_string());
+            clauses.push(c);
+        }
+        if let Some(c) = app.filter_clause("planet") {
+            packages.push("planet".to_string());
+            clauses.push(c);
+        }
+        if clauses.is_empty() {
+            return None;
+        }
+        let filter = if clauses.len() == 1 {
+            clauses.pop().unwrap()
+        } else {
+            clauses.into_iter().map(|c| format!("({c})")).collect::<Vec<_>>().join(" or ")
+        };
+        Some((packages, filter))
+    }
+
+    /// One-line human summary printed before `test gpu` starts.
+    pub fn summary(&self) -> String {
+        match self {
+            GpuScope::Full { reason } => format!("full tier C ({reason})"),
+            GpuScope::Scoped { render, app } => {
+                let parts: Vec<String> = [render.describe("planet-render"), app.describe("planet")].into_iter().flatten().collect();
+                format!("scoped tier C (BUILD-095; --full for all): {}", parts.join("; "))
+            }
+        }
+    }
+}
+
+enum PathGpuEffect {
+    Full(String),
+    Scoped {
+        render: &'static [&'static str],
+        app: &'static [&'static str],
+        all_render: bool,
+        all_app: bool,
+        dyn_render: Option<String>,
+        dyn_app: Option<String>,
+    },
+}
+
+fn scoped_static(render: &'static [&'static str], app: &'static [&'static str]) -> PathGpuEffect {
+    PathGpuEffect::Scoped { render, app, all_render: false, all_app: false, dyn_render: None, dyn_app: None }
+}
+
+/// Maps one golden-producing path to its affected tier-C GPU modules (BUILD-095).
+/// Conservative by design: global, core, toolchain, golden or unmapped low-level paths fall back to full tier C.
+fn map_golden_path(raw: &str) -> PathGpuEffect {
+    let p = raw.replace('\\', "/");
+    if p == "Cargo.toml" || p == "Cargo.lock" || p.starts_with(".cargo/") || p.starts_with(".config/") || p.starts_with("tests/goldens/") {
+        return PathGpuEffect::Full(format!("global/golden path `{p}`"));
+    }
+    if p == "crates/render/tests/relief_twin.wgsl" {
+        return scoped_static(&["gpu_relief_twin"], &[]);
+    }
+    if p == "crates/render/src/m2.wgsl" {
+        return scoped_static(
+            &[
+                "gpu_lit",
+                "gpu_shading",
+                "gpu_material_lit",
+                "gpu_ground_look",
+                "gpu_ground_pack",
+                "gpu_one_material_and_nopop",
+                "gpu_debug_views",
+                "gpu_overlay",
+                "gpu_resize",
+            ],
+            &[],
+        );
+    }
+    if p.ends_with(".wgsl") {
+        return PathGpuEffect::Full(format!("unmapped shader `{p}`"));
+    }
+    let Some(rest) = p.strip_prefix("crates/") else {
+        return PathGpuEffect::Full(format!("unmapped golden path `{p}`"));
+    };
+    let Some((krate, rel)) = rest.split_once('/') else {
+        return PathGpuEffect::Full(format!("crate root path `{p}`"));
+    };
+    match krate {
+        "core" | "world-def" | "testkit" => PathGpuEffect::Full(format!("shared crate `{krate}` (`{p}`)")),
+        "render" => map_render_path(rel, &p),
+        "app" => map_app_path(rel, &p),
+        "frame" => map_frame_path(rel, &p),
+        "generators" => map_generators_path(rel, &p),
+        "streaming" => map_streaming_path(rel),
+        "cache" => map_cache_path(rel, &p),
+        _ => PathGpuEffect::Full(format!("unmapped crate `{krate}` (`{p}`)")),
+    }
+}
+
+fn map_render_path(rel: &str, full_path: &str) -> PathGpuEffect {
+    if let Some(test_file) = rel.strip_prefix("tests/") {
+        if test_file == "gpu_all.rs" {
+            return PathGpuEffect::Scoped { render: &[], app: &[], all_render: true, all_app: false, dyn_render: None, dyn_app: None };
+        }
+        if let Some(stem) = test_file.strip_suffix(".rs").filter(|s| s.starts_with("gpu_") && !s.contains('/')) {
+            return PathGpuEffect::Scoped {
+                render: &[],
+                app: &[],
+                all_render: false,
+                all_app: false,
+                dyn_render: Some(stem.to_string()),
+                dyn_app: None,
+            };
+        }
+        return PathGpuEffect::Full(format!("unmapped render test `{full_path}`"));
+    }
+    let Some(src) = rel.strip_prefix("src/") else {
+        return PathGpuEffect::Full(format!("render crate file `{full_path}`"));
+    };
+    match src {
+        "lib.rs" | "exec.rs" | "graph.rs" | "gate.rs" => PathGpuEffect::Full(format!("core renderer file `{full_path}`")),
+        "terrain.rs" => scoped_static(
+            &[
+                "gpu_terrain",
+                "gpu_compact",
+                "gpu_compact_blocks",
+                "gpu_indirect",
+                "gpu_upload_batch",
+                "gpu_stitch",
+                "gpu_quadrants",
+                "gpu_quad_split",
+                "gpu_pools",
+                "gpu_warmup",
+                "gpu_overdraw",
+                "gpu_steep_terrain",
+                "gpu_shading",
+                "gpu_lit",
+                "gpu_material_lit",
+                "gpu_ground_look",
+                "gpu_one_material_and_nopop",
+                "gpu_debug_views",
+                "gpu_overlay",
+                "gpu_preview",
+                "gpu_reference",
+                "gpu_renderer",
+                "gpu_pipelined",
+                "gpu_resize",
+            ],
+            &[],
+        ),
+        "compact.rs" => scoped_static(
+            &[
+                "gpu_compact",
+                "gpu_compact_blocks",
+                "gpu_terrain",
+                "gpu_shading",
+                "gpu_channel_atlas",
+                "gpu_stamps",
+                "gpu_stitch",
+                "gpu_indirect",
+                "gpu_upload_batch",
+                "gpu_pools",
+                "gpu_warmup",
+            ],
+            &[],
+        ),
+        "water.rs" | "water_gpu.rs" => {
+            scoped_static(&["gpu_water", "gpu_liquid", "gpu_rivers", "gpu_resize", "gpu_lit", "gpu_shading"], &["gpu_water_coverage"])
+        }
+        "atmosphere.rs" => scoped_static(&["gpu_atmosphere", "gpu_lit", "gpu_shading", "gpu_resize"], &[]),
+        "lit.rs" | "material.rs" | "groundpack.rs" | "ground_probe.rs" => scoped_static(
+            &[
+                "gpu_lit",
+                "gpu_shading",
+                "gpu_material_lit",
+                "gpu_ground_look",
+                "gpu_ground_pack",
+                "gpu_one_material_and_nopop",
+                "gpu_debug_views",
+                "gpu_overlay",
+                "gpu_resize",
+            ],
+            &[],
+        ),
+        "shadow.rs" | "shadow_path.rs" | "march.rs" | "resolve.rs" | "burn.rs" => {
+            scoped_static(&["gpu_clipmap", "gpu_march", "gpu_resolve", "gpu_shadow_frame", "gpu_burn", "gpu_ground_look", "gpu_lit"], &[])
+        }
+        "ui.rs" | "annotate.rs" | "window.rs" => {
+            scoped_static(&["gpu_ui", "gpu_window_blit", "gpu_overlay", "gpu_preview", "gpu_resize"], &["gpu_preview_overlay"])
+        }
+        "overdraw.rs" => scoped_static(&["gpu_overdraw", "gpu_terrain"], &[]),
+        "reference.rs" | "refs.rs" => scoped_static(&["gpu_reference", "gpu_shading", "gpu_terrain"], &[]),
+        "gpu_timing.rs" | "shaderdump.rs" => scoped_static(&["gpu_diagnostics", "gpu_renderer", "gpu_lit", "gpu_terrain"], &[]),
+        _ => PathGpuEffect::Full(format!("unmapped render source `{full_path}`")),
+    }
+}
+
+fn map_app_path(rel: &str, full_path: &str) -> PathGpuEffect {
+    if let Some(test_file) = rel.strip_prefix("tests/") {
+        if test_file == "gpu_all.rs" {
+            return PathGpuEffect::Scoped { render: &[], app: &[], all_render: false, all_app: true, dyn_render: None, dyn_app: None };
+        }
+        if let Some(stem) = test_file.strip_suffix(".rs").filter(|s| s.starts_with("gpu_") && !s.contains('/')) {
+            return PathGpuEffect::Scoped {
+                render: &[],
+                app: &[],
+                all_render: false,
+                all_app: false,
+                dyn_render: None,
+                dyn_app: Some(stem.to_string()),
+            };
+        }
+        return PathGpuEffect::Scoped { render: &[], app: &[], all_render: false, all_app: true, dyn_render: None, dyn_app: None };
+    }
+    let Some(src) = rel.strip_prefix("src/") else {
+        // Cargo.toml or other app-only file: CON-02 guarantees `planet-render` never depends on `planet`.
+        return PathGpuEffect::Scoped { render: &[], app: &[], all_render: false, all_app: true, dyn_render: None, dyn_app: None };
+    };
+    let _ = full_path;
+    match src {
+        "window.rs" | "panels.rs" | "ui.rs" | "editwin.rs" | "regionedit.rs" | "hoverpick.rs" | "worldpreview.rs" | "previewjob.rs"
+        | "gate.rs" | "stall.rs" => {
+            scoped_static(&[], &["gpu_window", "gpu_preview_overlay", "gpu_edit_pair", "gpu_edit_perf", "gpu_modes"])
+        }
+        "editperf.rs" | "editscale.rs" | "sweep.rs" => scoped_static(&[], &["gpu_edit_pair", "gpu_edit_perf", "gpu_window"]),
+        "flightreplay.rs" | "pathreplay.rs" | "streamperf.rs" | "litperf.rs" | "reserveload.rs" => {
+            scoped_static(&[], &["gpu_flight", "gpu_stream_perf", "gpu_lit_stream_flicker", "gpu_still_flicker", "gpu_lit_still_flicker"])
+        }
+        "envelopeperf.rs" => scoped_static(&[], &["gpu_envelope_perf", "gpu_stream_perf"]),
+        "preflightperf.rs" => scoped_static(&[], &["gpu_preflight"]),
+        "stills.rs" | "sheet.rs" | "shadowrig.rs" | "lookload.rs" => {
+            scoped_static(&[], &["gpu_stills", "gpu_still_flicker", "gpu_lit_still_flicker", "gpu_bench"])
+        }
+        "materialbench.rs" | "matplan.rs" => scoped_static(&[], &["gpu_bench", "gpu_stills"]),
+        "skeleton.rs" | "pipelined.rs" | "plancheck.rs" | "gpumem.rs" | "prefill.rs" | "atlasplan.rs" => {
+            scoped_static(&[], &["gpu_skeleton", "gpu_still_flicker", "gpu_lit_still_flicker", "gpu_lit_stream_flicker", "gpu_modes"])
+        }
+        "worldfield.rs" | "worldload.rs" | "coupledworld.rs" | "horizonworld.rs" | "horizonstep.rs" | "multiregion.rs"
+        | "reproworld.rs" | "fixturebase.rs" | "cameraground.rs" => {
+            scoped_static(&[], &["gpu_world_field", "gpu_water_coverage", "gpu_skeleton", "gpu_window"])
+        }
+        "rivers.rs" | "riverperf.rs" => scoped_static(&[], &["gpu_water_coverage", "gpu_window", "gpu_stills"]),
+        _ => PathGpuEffect::Scoped { render: &[], app: &[], all_render: false, all_app: true, dyn_render: None, dyn_app: None },
+    }
+}
+
+fn map_frame_path(rel: &str, full_path: &str) -> PathGpuEffect {
+    let Some(src) = rel.strip_prefix("src/") else {
+        return PathGpuEffect::Full(format!("frame crate file `{full_path}`"));
+    };
+    if src.starts_with("look/atmosphere") {
+        return scoped_static(&["gpu_atmosphere", "gpu_lit", "gpu_shading", "gpu_resize"], &[]);
+    }
+    if src.starts_with("look/water") || src == "water.rs" {
+        return scoped_static(&["gpu_water", "gpu_liquid", "gpu_resize", "gpu_lit"], &["gpu_water_coverage"]);
+    }
+    if src == "look.rs" || src.starts_with("look/") {
+        return scoped_static(
+            &["gpu_ground_look", "gpu_material_lit", "gpu_lit", "gpu_shading", "gpu_atmosphere", "gpu_water", "gpu_overlay", "gpu_resize"],
+            &["gpu_stills", "gpu_bench"],
+        );
+    }
+    match src {
+        "river.rs" => scoped_static(&["gpu_rivers", "gpu_water"], &[]),
+        "clipmap.rs" | "shadowview.rs" | "sunrecord.rs" => {
+            scoped_static(&["gpu_clipmap", "gpu_march", "gpu_resolve", "gpu_shadow_frame", "gpu_ground_look", "gpu_lit"], &[])
+        }
+        "surface_material.rs" | "material_sets.rs" | "one_material.rs" => scoped_static(
+            &["gpu_material_lit", "gpu_one_material_and_nopop", "gpu_ground_look", "gpu_ground_pack", "gpu_lit", "gpu_shading"],
+            &["gpu_bench"],
+        ),
+        "overlay.rs" | "preview.rs" | "scalerefs.rs" | "terrain_text.rs" | "pick.rs" => {
+            scoped_static(&["gpu_overlay", "gpu_preview", "gpu_debug_views", "gpu_ui"], &["gpu_preview_overlay", "gpu_edit_pair"])
+        }
+        "channel_atlas.rs" => scoped_static(&["gpu_channel_atlas", "gpu_compact", "gpu_stamps", "gpu_rivers"], &[]),
+        "managed.rs" | "residency.rs" | "prefetch.rs" | "upload.rs" | "pool.rs" | "keytable.rs" | "pipeline.rs" | "reserve.rs"
+        | "popcheck.rs" => scoped_static(
+            &["gpu_pipelined", "gpu_pools", "gpu_upload_batch", "gpu_warmup", "gpu_compact", "gpu_indirect"],
+            &["gpu_skeleton", "gpu_still_flicker", "gpu_lit_still_flicker", "gpu_lit_stream_flicker"],
+        ),
+        "litscenes.rs" | "scenes.rs" | "viewer.rs" | "repro.rs" | "pathlog.rs" | "regions.rs" => {
+            scoped_static(&[], &["gpu_stills", "gpu_stream_perf", "gpu_flight", "gpu_window", "gpu_edit_perf", "gpu_envelope_perf"])
+        }
+        _ => PathGpuEffect::Full(format!("core frame source `{full_path}`")),
+    }
+}
+
+fn map_generators_path(rel: &str, full_path: &str) -> PathGpuEffect {
+    let Some(src) = rel.strip_prefix("src/") else {
+        return PathGpuEffect::Full(format!("generators crate file `{full_path}`"));
+    };
+    if src.starts_with("local_relief/") || matches!(src, "erosion_relief.rs" | "stamp.rs" | "relief_channels.rs" | "relief_lattice.rs") {
+        return scoped_static(
+            &[
+                "gpu_relief_twin",
+                "gpu_terrain",
+                "gpu_shading",
+                "gpu_lit",
+                "gpu_steep_terrain",
+                "gpu_stamps",
+                "gpu_compact",
+                "gpu_compact_blocks",
+            ],
+            &[],
+        );
+    }
+    if src.ends_with("_preview.rs") || matches!(src, "preview.rs" | "descriptors.rs" | "pipeline_catalog.rs" | "manifest.rs" | "dump.rs") {
+        return scoped_static(&["gpu_terrain", "gpu_shading"], &[]);
+    }
+    match src {
+        "water.rs" | "water_halo.rs" | "water_summary.rs" | "ocean.rs" | "lake_flood.rs" | "lake_water.rs" | "wet_floor.rs"
+        | "coast.rs" | "shelf.rs" => {
+            scoped_static(&["gpu_water", "gpu_liquid", "gpu_rivers", "gpu_terrain", "gpu_shading"], &["gpu_water_coverage"])
+        }
+        "surface_material.rs" => {
+            scoped_static(&["gpu_material_lit", "gpu_one_material_and_nopop", "gpu_ground_look", "gpu_shading", "gpu_lit"], &["gpu_bench"])
+        }
+        "horizon.rs" | "horizon_lookup.rs" | "coarsehorizon.rs" => {
+            scoped_static(&["gpu_clipmap", "gpu_march", "gpu_resolve", "gpu_shadow_frame", "gpu_ground_look", "gpu_lit"], &["gpu_stills"])
+        }
+        "channel_atlas.rs" | "channels.rs" => scoped_static(&["gpu_channel_atlas", "gpu_rivers", "gpu_stamps", "gpu_compact"], &[]),
+        _ => PathGpuEffect::Full(format!("core generator source `{full_path}`")),
+    }
+}
+
+fn map_streaming_path(rel: &str) -> PathGpuEffect {
+    let Some(src) = rel.strip_prefix("src/") else {
+        return PathGpuEffect::Full(format!("streaming crate file `crates/streaming/{rel}`"));
+    };
+    match src {
+        "horizonjobs.rs" => scoped_static(&["gpu_clipmap", "gpu_shadow_frame", "gpu_lit"], &["gpu_stills", "gpu_window", "gpu_edit_perf"]),
+        "budget.rs" | "jobs.rs" | "layer.rs" | "manager.rs" | "priority.rs" | "queue.rs" | "shares.rs" | "slots.rs" | "topology.rs"
+        | "lib.rs" => scoped_static(
+            &["gpu_pipelined", "gpu_pools", "gpu_upload_batch", "gpu_warmup", "gpu_compact"],
+            &[
+                "gpu_skeleton",
+                "gpu_still_flicker",
+                "gpu_lit_still_flicker",
+                "gpu_lit_stream_flicker",
+                "gpu_stream_perf",
+                "gpu_envelope_perf",
+                "gpu_edit_perf",
+                "gpu_window",
+            ],
+        ),
+        _ => PathGpuEffect::Full(format!("unmapped streaming source `crates/streaming/{rel}`")),
+    }
+}
+
+fn map_cache_path(rel: &str, full_path: &str) -> PathGpuEffect {
+    let Some(src) = rel.strip_prefix("src/") else {
+        return PathGpuEffect::Full(format!("cache crate file `{full_path}`"));
+    };
+    match src {
+        "river_gate.rs"
+        | "river_gate_graph.rs"
+        | "river_read.rs"
+        | "river_suite.rs"
+        | "graph_feed.rs"
+        | "graph_store.rs"
+        | "stage_sheet.rs"
+        | "look_sheet.rs"
+        | "look_compare.rs"
+        | "transect_sheet.rs"
+        | "window_draw.rs"
+        | "metric_calibration.rs"
+        | "window_reads.rs" => scoped_static(&["gpu_rivers", "gpu_terrain", "gpu_shading"], &[]),
+        "horizon_store.rs" => scoped_static(&["gpu_clipmap", "gpu_shadow_frame", "gpu_lit"], &["gpu_stills", "gpu_window"]),
+        "channel_atlas.rs" | "commit_channels.rs" | "tile_channels.rs" => {
+            scoped_static(&["gpu_channel_atlas", "gpu_compact", "gpu_rivers", "gpu_stamps"], &[])
+        }
+        "relief_store.rs" => scoped_static(&["gpu_relief_twin", "gpu_terrain", "gpu_shading", "gpu_lit"], &[]),
+        "lake_holes.rs" | "lake_read.rs" | "lake_rims.rs" | "basin_reads.rs" | "basin_table.rs" => {
+            scoped_static(&["gpu_water", "gpu_liquid", "gpu_rivers"], &["gpu_water_coverage"])
+        }
+        _ => PathGpuEffect::Full(format!("core cache source `{full_path}`")),
+    }
+}
+
+/// Computes which tier-C GPU tests `prepush` runs for `changed` (BUILD-095).
+pub fn gpu_scope(changed: &[String], full: bool, declared: bool) -> GpuScope {
+    if full {
+        return GpuScope::Full { reason: "--full".into() };
+    }
+    if declared {
+        return GpuScope::Full { reason: "--declared (every declared golden candidate must run)".into() };
+    }
+    let triggers = golden_triggers(changed);
+    if triggers.is_empty() {
+        return GpuScope::Full { reason: "no golden trigger".into() };
+    }
+    let mut render_set: BTreeSet<String> = FIXED_GPU_SMOKE.iter().map(|s| (*s).to_string()).collect();
+    let mut app_set: BTreeSet<String> = BTreeSet::new();
+    let mut all_render = false;
+    let mut all_app = false;
+    for path in triggers {
+        match map_golden_path(path) {
+            PathGpuEffect::Full(reason) => return GpuScope::Full { reason },
+            PathGpuEffect::Scoped { render, app, all_render: ar, all_app: aa, dyn_render, dyn_app } => {
+                all_render |= ar;
+                all_app |= aa;
+                render_set.extend(render.iter().map(|s| (*s).to_string()));
+                app_set.extend(app.iter().map(|s| (*s).to_string()));
+                if let Some(m) = dyn_render {
+                    render_set.insert(m);
+                }
+                if let Some(m) = dyn_app {
+                    app_set.insert(m);
+                }
+            }
+        }
+        if all_render && all_app {
+            return GpuScope::Full { reason: "both GPU packages selected in full".into() };
+        }
+    }
+    let render = if all_render { PackageModules::All } else { PackageModules::Some(render_set.into_iter().collect()) };
+    let app = if all_app {
+        PackageModules::All
+    } else if app_set.is_empty() {
+        PackageModules::None
+    } else {
+        PackageModules::Some(app_set.into_iter().collect())
+    };
+    GpuScope::Scoped { render, app }
+}
+
+/// The steps `prepush` runs for a diff, in order (BUILD-016, BUILD-021): `spec-lint` alone when no changed path is a crate path, else
+/// `check` and `test fast`; `test gpu` after them when a golden-producing path changed (or `--full`, BUILD-095).
+/// Whether a pre-push run of `changed` needs a heavy slot (BUILD-080, BUILD-096): a plan of spec-lint alone (a docs-only diff, no K7 file, no `--full`) runs in seconds and takes none.
+#[cfg(test)]
+pub fn needs_slot(changed: &[String]) -> bool {
+    needs_slot_for(changed, false)
+}
+
+/// Whether a pre-push run of `changed` (with `--full`) needs the exclusive heavy lock (BUILD-080, BUILD-095, BUILD-096).
+pub fn needs_slot_for(changed: &[String], full: bool) -> bool {
+    full || plan_steps_for(changed, full).iter().any(|s| !s.ends_with("spec-lint"))
+        || changed.iter().any(|p| crate::k7layout::touches_k7(p))
+}
+
+#[cfg(test)]
 pub fn plan_steps(changed: &[String]) -> Vec<&'static str> {
+    plan_steps_for(changed, false)
+}
+
+pub fn plan_steps_for(changed: &[String], full: bool) -> Vec<&'static str> {
     let mut steps = vec!["merged spec-lint"];
     steps.extend(if no_crate_changed(changed) { vec!["spec-lint"] } else { vec!["check", "test fast"] });
-    if !golden_triggers(changed).is_empty() {
+    if full || !golden_triggers(changed).is_empty() {
         steps.push("test gpu");
     }
     if changed.iter().any(|p| touches_gate(p)) {
@@ -197,23 +722,34 @@ pub fn require_committed(root: &Path) -> Res {
     ))
 }
 
-/// The pre-push run; `declared` is the proposal of `--declared` (BUILD-068): tier C then passes on its declared golden changes too.
-pub fn run(root: &Path, declared: Option<&Path>) -> Res {
+/// The pre-push run with `--declared` (BUILD-068) and `--full` (BUILD-095).
+pub fn run_with(root: &Path, declared: Option<&Path>, full: bool) -> Res {
     require_committed(root)?;
     crate::worktrees::warn_if_crowded(root);
     let changed = testcmd::changed_paths(root);
     let triggers = golden_triggers(&changed);
-    let with_gpu = !triggers.is_empty();
+    let with_gpu = full || !triggers.is_empty();
+    let scope = gpu_scope(&changed, full, declared.is_some());
     if with_gpu {
-        let shown: Vec<&str> = triggers.iter().copied().take(3).collect();
-        eprintln!("prepush: test gpu is part of the run ({} golden-producing path(s), e.g. {})", triggers.len(), shown.join(", "));
+        if triggers.is_empty() {
+            eprintln!("prepush: test gpu is part of the run ({})", scope.summary());
+        } else {
+            let shown: Vec<&str> = triggers.iter().copied().take(3).collect();
+            eprintln!(
+                "prepush: test gpu is part of the run ({} golden-producing path(s), e.g. {}); {}",
+                triggers.len(),
+                shown.join(", "),
+                scope.summary()
+            );
+        }
     } else {
         eprintln!("prepush: no golden-producing path changed, so test gpu is skipped");
     }
     let mut steps: Vec<Step> = Vec::new();
     type Action<'a> = Box<dyn Fn() -> Res + 'a>;
     let mut plan: Vec<(&str, Action)> = Vec::new();
-    for name in plan_steps(&changed) {
+    for name in plan_steps_for(&changed, full) {
+        let scope_ref = &scope;
         let action: Action = match name {
             "merged spec-lint" => Box::new(|| merged_spec_lint(root)),
             "spec-lint" => {
@@ -223,7 +759,7 @@ pub fn run(root: &Path, declared: Option<&Path>) -> Res {
             "check" => Box::new(|| testcmd::check(root)),
             "test fast" => Box::new(|| testcmd::test(root, &["fast".to_string()])),
             "gate --small" => Box::new(|| crate::gate::run_small(root)),
-            _ => Box::new(move || crate::knowntierc::gpu_step(root, declared)),
+            _ => Box::new(move || crate::knowntierc::gpu_step(root, declared, scope_ref)),
         };
         plan.push((name, action));
     }
@@ -437,11 +973,181 @@ R  a.md -> docs/b.md
         assert_eq!(bad, "prepush FAILED at test fast after 29 s: check ok 20 s, test fast FAILED 9 s");
     }
 
-    // spec: BUILD-080
+    // spec: BUILD-080, BUILD-096, TEST-250
     #[test]
     fn a_docs_only_prepush_needs_no_heavy_slot_and_any_crate_or_k7_path_does() {
         assert!(!needs_slot(&paths(&["docs/status.md", "openspec/specs/build-tooling/spec.md", "spikes/x/results/results.md"])));
         assert!(needs_slot(&paths(&["docs/status.md", "xtask/src/heavy.rs"])));
         assert!(needs_slot(&paths(&["crates/generators/src/bake/k7.rs"])));
+        // `--full` adds `test gpu`, so even a docs-only diff takes the exclusive heavy lock (BUILD-095, BUILD-096).
+        assert!(needs_slot_for(&paths(&["docs/status.md"]), true));
+        assert_eq!(plan_steps_for(&paths(&["docs/status.md"]), true), ["merged spec-lint", "spec-lint", "test gpu"]);
+    }
+
+    // spec: BUILD-095, BUILD-068, TEST-250
+    #[test]
+    fn prepush_flags_accept_full_and_declared_in_any_order_and_refuse_unknown_or_duplicates() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        assert_eq!(parse_args(root, &[]).unwrap(), PrepushArgs { full: false, declared: None });
+        assert_eq!(parse_args(root, &paths(&["--full"])).unwrap(), PrepushArgs { full: true, declared: None });
+        let parsed = parse_args(root, &paths(&["--declared", "Cargo.toml"])).unwrap();
+        assert!(!parsed.full && parsed.declared == Some(root.join("Cargo.toml")));
+        let both_a = parse_args(root, &paths(&["--full", "--declared", "Cargo.toml"])).unwrap();
+        let both_b = parse_args(root, &paths(&["--declared", "Cargo.toml", "--full"])).unwrap();
+        assert_eq!(both_a, both_b);
+        assert!(both_a.full && both_a.declared.is_some());
+        assert!(parse_args(root, &paths(&["--full", "--full"])).unwrap_err().contains("more than once"));
+        assert!(parse_args(root, &paths(&["--declared"])).unwrap_err().contains("needs a `<proposal.md>`"));
+        assert!(parse_args(root, &paths(&["--declared", "does/not/exist.md"])).unwrap_err().contains("no such proposal"));
+        assert!(parse_args(root, &paths(&["--declared", "Cargo.toml", "--declared", "Cargo.toml"]))
+            .unwrap_err()
+            .contains("more than once"));
+        assert!(parse_args(root, &paths(&["--bogus"])).unwrap_err().contains("--bogus"));
+    }
+
+    // spec: BUILD-095, TEST-250
+    #[test]
+    fn gpu_scope_maps_affected_modules_with_fixed_smoke_and_falls_back_conservatively() {
+        // Render terrain diff: planet-render only (no planet::gpu_all!), includes terrain/shading/lit + fixed smoke, excludes unrelated water/atmosphere/rivers.
+        let terrain = gpu_scope(&paths(&["crates/render/src/terrain.rs"]), false, false);
+        let (pkgs, filter) = terrain.nextest_selection().expect("render terrain diff is scoped");
+        assert_eq!(pkgs, ["planet-render"], "planet::gpu_all is not compiled or run for render terrain.rs");
+        for smoke in FIXED_GPU_SMOKE {
+            assert!(filter.contains(smoke), "missing fixed smoke {smoke}: {filter}");
+        }
+        for want in ["gpu_terrain", "gpu_shading", "gpu_lit", "gpu_compact", "gpu_indirect", "gpu_resize"] {
+            assert!(filter.contains(want), "missing affected module {want}: {filter}");
+        }
+        for skip in ["gpu_water", "gpu_atmosphere", "gpu_rivers", "gpu_relief_twin", "gpu_window"] {
+            assert!(!filter.contains(skip), "unrelated module {skip} should be skipped: {filter}");
+        }
+
+        // App window/panels diff: planet::gpu_all window/edit subset + render fixed smoke only.
+        let app_ui = gpu_scope(&paths(&["crates/app/src/panels.rs"]), false, false);
+        let (pkgs, filter) = app_ui.nextest_selection().expect("app panels diff is scoped");
+        assert_eq!(pkgs, ["planet-render", "planet"]);
+        assert!(filter.contains("package(=planet) and binary(/^gpu_/) and test(/^(") && filter.contains("gpu_window"));
+        assert!(!filter.contains("gpu_stills") && !filter.contains("gpu_stream_perf"));
+
+        // Direct GPU test and shader edits select just that module + fixed smoke.
+        let twin = gpu_scope(&paths(&["crates/render/tests/relief_twin.wgsl"]), false, false);
+        let (pkgs, filter) = twin.nextest_selection().expect("relief_twin.wgsl is scoped");
+        assert_eq!(pkgs, ["planet-render"]);
+        assert!(filter.contains("gpu_relief_twin") && filter.contains("gpu_hello_triangle"));
+
+        let direct_app = gpu_scope(&paths(&["crates/app/tests/gpu_preflight.rs"]), false, false);
+        let (pkgs, filter) = direct_app.nextest_selection().expect("gpu_preflight.rs is scoped");
+        assert_eq!(pkgs, ["planet-render", "planet"]);
+        assert!(filter.contains("package(=planet) and binary(/^gpu_/) and test(/^(gpu_preflight)::/)"));
+
+        // Generator local_relief, frame water, streaming horizonjobs and cache river_gate are all scoped.
+        assert!(gpu_scope(&paths(&["crates/generators/src/local_relief/mod.rs"]), false, false).nextest_selection().is_some());
+        let fw = gpu_scope(&paths(&["crates/frame/src/look/water.rs"]), false, false).nextest_selection().unwrap();
+        assert_eq!(fw.0, ["planet-render", "planet"]);
+        assert!(fw.1.contains("gpu_water") && fw.1.contains("gpu_water_coverage"));
+        assert!(gpu_scope(&paths(&["crates/streaming/src/horizonjobs.rs"]), false, false).nextest_selection().is_some());
+        assert!(gpu_scope(&paths(&["crates/cache/src/river_gate.rs"]), false, false).nextest_selection().is_some());
+
+        // Full fallback: `--full`, `--declared`, global/toolchain/golden/core/world-def/testkit/orchestrator/unmapped files.
+        assert!(gpu_scope(&paths(&["crates/render/src/terrain.rs"]), true, false).nextest_selection().is_none());
+        assert!(gpu_scope(&paths(&["crates/render/src/terrain.rs"]), false, true).nextest_selection().is_none());
+        for p in [
+            "Cargo.toml",
+            "Cargo.lock",
+            ".cargo/config.toml",
+            "tests/goldens/software/lit_orbit.png",
+            "crates/core/src/vec3.rs",
+            "crates/world-def/src/lib.rs",
+            "crates/testkit/src/lib.rs",
+            "crates/render/src/lib.rs",
+            "crates/render/src/exec.rs",
+            "crates/render/src/unknown_new_pass.rs",
+            "crates/generators/src/height.rs",
+            "spikes/x/custom.wgsl",
+        ] {
+            assert!(gpu_scope(&paths(&[p]), false, false).nextest_selection().is_none(), "{p} must fall back to full tier C");
+        }
+    }
+
+    // spec: BUILD-095, TEST-250
+    #[test]
+    fn every_mapped_gpu_module_exists_in_its_gpu_all_aggregator() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let parse_mods = |rel: &str| -> BTreeSet<String> {
+            let text = std::fs::read_to_string(root.join(rel)).expect(rel);
+            text.lines().filter_map(|l| l.trim().strip_prefix("mod ")?.strip_suffix(';').map(str::to_string)).collect()
+        };
+        let render_mods = parse_mods("crates/render/tests/gpu_all.rs");
+        let app_mods = parse_mods("crates/app/tests/gpu_all.rs");
+
+        for smoke in FIXED_GPU_SMOKE {
+            assert!(render_mods.contains(smoke), "FIXED_GPU_SMOKE `{smoke}` missing from crates/render/tests/gpu_all.rs");
+        }
+
+        // Probe every mapped representative path across all crates and verify every returned module exists in its aggregator.
+        let sample_paths = [
+            "crates/render/tests/relief_twin.wgsl",
+            "crates/render/src/m2.wgsl",
+            "crates/render/src/terrain.rs",
+            "crates/render/src/compact.rs",
+            "crates/render/src/water.rs",
+            "crates/render/src/atmosphere.rs",
+            "crates/render/src/lit.rs",
+            "crates/render/src/shadow.rs",
+            "crates/render/src/ui.rs",
+            "crates/render/src/overdraw.rs",
+            "crates/render/src/reference.rs",
+            "crates/render/src/gpu_timing.rs",
+            "crates/app/src/window.rs",
+            "crates/app/src/editperf.rs",
+            "crates/app/src/flightreplay.rs",
+            "crates/app/src/envelopeperf.rs",
+            "crates/app/src/preflightperf.rs",
+            "crates/app/src/stills.rs",
+            "crates/app/src/materialbench.rs",
+            "crates/app/src/skeleton.rs",
+            "crates/app/src/worldfield.rs",
+            "crates/app/src/rivers.rs",
+            "crates/frame/src/look/atmosphere.rs",
+            "crates/frame/src/look/water.rs",
+            "crates/frame/src/look.rs",
+            "crates/frame/src/river.rs",
+            "crates/frame/src/clipmap.rs",
+            "crates/frame/src/surface_material.rs",
+            "crates/frame/src/overlay.rs",
+            "crates/frame/src/channel_atlas.rs",
+            "crates/frame/src/managed.rs",
+            "crates/frame/src/litscenes.rs",
+            "crates/generators/src/local_relief/mod.rs",
+            "crates/generators/src/preview.rs",
+            "crates/generators/src/water.rs",
+            "crates/generators/src/surface_material.rs",
+            "crates/generators/src/horizon.rs",
+            "crates/generators/src/channel_atlas.rs",
+            "crates/streaming/src/horizonjobs.rs",
+            "crates/streaming/src/manager.rs",
+            "crates/cache/src/river_gate.rs",
+            "crates/cache/src/horizon_store.rs",
+            "crates/cache/src/channel_atlas.rs",
+            "crates/cache/src/relief_store.rs",
+            "crates/cache/src/lake_holes.rs",
+        ];
+        for p in sample_paths {
+            match gpu_scope(&paths(&[p]), false, false) {
+                GpuScope::Scoped { render, app } => {
+                    if let PackageModules::Some(ms) = render {
+                        for m in ms {
+                            assert!(render_mods.contains(&m), "{p}: unknown planet-render GPU module `{m}`");
+                        }
+                    }
+                    if let PackageModules::Some(ms) = app {
+                        for m in ms {
+                            assert!(app_mods.contains(&m), "{p}: unknown planet GPU module `{m}`");
+                        }
+                    }
+                }
+                GpuScope::Full { reason } => panic!("{p} should have a scoped mapping, got Full({reason})"),
+            }
+        }
     }
 }
