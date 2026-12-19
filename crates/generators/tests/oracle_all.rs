@@ -6,5 +6,7 @@ mod oracle_compact_mirror;
 mod oracle_continents;
 #[path = "oracle_ocean_sweep.rs"]
 mod oracle_ocean_sweep;
+#[path = "oracle_relief_edit.rs"]
+mod oracle_relief_edit;
 #[path = "oracle_world_preview.rs"]
 mod oracle_world_preview;

@@ -1,10 +1,8 @@
 // spec: TEST-240
-//! Tier A, GEN-230 to GEN-233 and the additions to GEN-109, GEN-187 and GEN-205 (S-Erosion-10 E1, PR 2a): the local relief stage on a synthetic bake and
-//! layer. A world without recipes is today's field; with recipes the split, the keys, the cube edges, the point drivers, residency, the shares, the slope
-//! limit, the plan and the packs are asserted. A synthetic layer on small tiles; no store, no planet bake, no golden image.
-//!
-//! Not covered here (PR 2b and the other files): the RMS statistic of the cross-fade band, the 1e-9 identity of the point drivers against `B_s + L_s`
-//! (the parts are private), the centres (GEN-187) of a world with recipes, `LOCAL_RELIEF_VERSION`'s key, the stamp pack's clip (unit-tested in `stamps.rs`).
+//! Tier A, GEN-230 to GEN-233 and the additions to GEN-109, GEN-187 and GEN-205 (S-Erosion-10 E1): the local relief stage on a synthetic bake and
+//! layer. A world without recipes is today's field; with recipes the split, the keys (including `LOCAL_RELIEF_VERSION`), the cube edges and cross-fade
+//! RMS, the point drivers' 1e-9 analytic identity, residency, the shares, the slope limit, the plan, the packs, the centres (GEN-187) and the wet test
+//! are asserted. A synthetic layer on small tiles; no store, no planet bake, no golden image.
 
 use std::sync::{Arc, OnceLock};
 
@@ -278,7 +276,7 @@ fn a_world_without_recipes_is_todays_field() {
     assert!(!direct.local_relief_on());
     assert_eq!(direct.inputs_hash(), built.inputs_hash(), "a definition without a relief table keys as the layered field");
     assert_eq!(direct.implementation_id(), built.implementation_id());
-    assert!(!built.implementation_id().ends_with("+relief"), "{}", built.implementation_id());
+    assert!(!built.implementation_id().ends_with("+localrelief"), "{}", built.implementation_id());
     let plain_layered = layered(&src, &layer);
     assert_eq!(plain_layered.implementation_id(), direct.implementation_id());
 
@@ -306,7 +304,7 @@ fn a_world_without_recipes_is_todays_field() {
     let via_def = build_field_erosion(HeightFieldKind::ErodedC1, &GenContext::new(&def2), BodyId::PLANET, &src, KEY, &switch).unwrap();
     let via_table = layered(&src, &layer).with_water_halo(halo).unwrap().with_relief_table(&noise_table(), &[]).unwrap();
     assert_eq!(via_def.inputs_hash(), via_table.inputs_hash());
-    assert!(via_def.implementation_id().ends_with("+relief"));
+    assert!(via_def.implementation_id().ends_with("+localrelief"));
     assert_eq!(bits(&via_def.heights(&points[..800])), bits(&via_table.heights(&points[..800])));
 }
 
@@ -388,7 +386,7 @@ fn the_keys_follow_the_table_the_order_and_the_pack() {
     let plain_layered = layered(&src, &layer);
     assert_ne!(k0, plain_layered.inputs_hash(), "a table moves the layered field's key");
     let with = with_table(&src, &layer, &base, &[]);
-    assert!(with.implementation_id().ends_with("+relief"), "{}", with.implementation_id());
+    assert!(with.implementation_id().ends_with("+localrelief"), "{}", with.implementation_id());
     assert_ne!(with.implementation_id(), plain_layered.implementation_id());
 
     // one recipe value
@@ -892,4 +890,241 @@ fn the_wet_test_the_halo_weights_and_the_ground_without_relief_do_not_depend_on_
     }
     println!("wet test: the relief differs between the two tables at {differ} of {} points", points.len());
     assert!(differ > 0, "the two tables draw different relief");
+}
+
+// spec: GEN-230, TEST-240
+#[test]
+fn local_relief_version_moves_the_relief_key() {
+    let table = noise_table();
+    let plan = ReliefPlan::compile(&table, "0", SEED, R, &[]).unwrap();
+    let k0 = LocalRelief::key_for_version(planet_generators::local_relief::LOCAL_RELIEF_VERSION, &table, "0", &plan);
+    let k1 = LocalRelief::key_for_version(planet_generators::local_relief::LOCAL_RELIEF_VERSION + 1, &table, "0", &plan);
+    assert_ne!(k0, k1, "bumping LOCAL_RELIEF_VERSION must change the relief key");
+    assert_eq!(k0, LocalRelief::compile(&table, "0", SEED, R, &[]).unwrap().key());
+}
+
+// spec: GEN-187, GEN-230, TEST-240
+#[test]
+fn centres_in_a_world_with_recipes_match_base_plus_change_on_water_and_add_f_r_on_land() {
+    let src = GridSource(grid());
+    let layer = smooth_layer();
+    let sea = sea();
+    // Pick a 10x10 cell patch on land (> sea + 50 m) so the lake bowl sits strictly above sea level (`f = 1`) and below `lake_level`.
+    let plain_field = layered(&src, &layer);
+    let mut patch = None;
+    'find_patch: for f in 0..6u8 {
+        for j0 in (20..220usize).step_by(20) {
+            for i0 in (20..220usize).step_by(20) {
+                let mut min_h = f64::INFINITY;
+                let mut max_h = f64::NEG_INFINITY;
+                for j in j0..j0 + 10 {
+                    for i in i0..i0 + 10 {
+                        let c = at_cell(f, i as f64, j as f64);
+                        let e = plain_field.base_elevation(c);
+                        let ch = layer.change_at(c).unwrap();
+                        let h = e + planet_generators::erosion_layer::coast_fade(e, sea) * ch;
+                        min_h = min_h.min(h);
+                        max_h = max_h.max(h);
+                    }
+                }
+                if min_h > sea + 50.0 {
+                    patch = Some((f, i0 as i64, j0 as i64, max_h + 50.0));
+                    break 'find_patch;
+                }
+            }
+        }
+    }
+    let (lf, li0, lj0, lake_level) = patch.expect("synthetic world has a 10x10 land patch");
+    let lake = Arc::new(SquareLake { face: Face(lf), i0: li0, j0: lj0, i1: li0 + 9, j1: lj0 + 9, level: lake_level });
+    let field = layered(&src, &layer)
+        .with_water_halo(Arc::new(WaterHalo::new(Some(lake))))
+        .unwrap()
+        .with_relief_table(&noise_table(), &[])
+        .unwrap();
+    let mut rng = SplitMix64(0x0187_0240);
+    let (mut n_sea, mut n_lake, mut n_land) = (0usize, 0usize, 0usize);
+    // Lake bowl centres (above sea, under lake level)
+    for j in (lj0 + 1)..=(lj0 + 8) {
+        for i in (li0 + 1)..=(li0 + 8) {
+            let c = at_cell(lf, i as f64, j as f64);
+            let s = field.relief_sample_at(c);
+            let e = field.base_elevation(c);
+            let (plain_c, smooth_c) = layer.change_pair(c).unwrap();
+            let fade = planet_generators::erosion_layer::coast_fade(e, sea);
+            let w = field.halo_weight_at(c);
+            let blended = if w <= 0.0 {
+                plain_c
+            } else if w >= 1.0 {
+                smooth_c
+            } else {
+                plain_c + w * (smooth_c - plain_c)
+            };
+            let want_pre = e + fade * blended;
+            assert_eq!(s.h_pre.to_bits(), want_pre.to_bits(), "lake centre ({i},{j}): h_pre");
+            if s.in_bowl && s.h_pre <= lake_level {
+                assert_eq!(s.h.to_bits(), want_pre.to_bits(), "lake centre ({i},{j}): bowl water bit-exact");
+                n_lake += 1;
+            }
+        }
+    }
+    // Random interior centres (> 2 cells from every cube edge) across all 6 faces
+    for _ in 0..800 {
+        let f = (rng.next_u64() % 6) as u8;
+        let i = 3 + (rng.next_u64() % (LAYER_CELLS as u64 - 6)) as usize;
+        let j = 3 + (rng.next_u64() % (LAYER_CELLS as u64 - 6)) as usize;
+        let c = at_cell(f, i as f64, j as f64);
+        let s = field.relief_sample_at(c);
+        let e = field.base_elevation(c);
+        let (plain_c, smooth_c) = layer.change_pair(c).unwrap();
+        let fade = planet_generators::erosion_layer::coast_fade(e, sea);
+        let w = field.halo_weight_at(c);
+        let blended = if w <= 0.0 {
+            plain_c
+        } else if w >= 1.0 {
+            smooth_c
+        } else {
+            plain_c + w * (smooth_c - plain_c)
+        };
+        let want_pre = e + fade * blended;
+        assert_eq!(s.h_pre.to_bits(), want_pre.to_bits(), "centre ({f},{i},{j}): h_pre = B + faded change");
+        if s.bl <= sea {
+            assert_eq!(s.h.to_bits(), want_pre.to_bits(), "sea centre ({f},{i},{j}): bit-exact");
+            n_sea += 1;
+        } else if s.f > 0.0 && s.s_sea > 0.0 && s.s_lake > 0.0 {
+            let want_nonet = want_pre + (s.s_sea * s.s_lake) * s.f * s.r;
+            assert_eq!(s.h_nonet.to_bits(), want_nonet.to_bits(), "land centre ({f},{i},{j}): B + faded change + F f R");
+            n_land += 1;
+        }
+    }
+    println!("GEN-187 centres with recipes: sea {n_sea}, lake {n_lake}, land {n_land}");
+    assert!(n_sea > 50 && n_lake > 10 && n_land > 100);
+}
+
+// spec: GEN-231, TEST-240
+#[test]
+fn point_drivers_match_analytic_gradient_and_laplacian_of_driver_surface_within_1e_9() {
+    let src = GridSource(grid());
+    let layer = smooth_layer();
+    let lake = Arc::new(SquareLake { face: Face(1), i0: 100, j0: 100, i1: 109, j1: 109, level: sea() });
+    let field = layered(&src, &layer).with_water_halo(Arc::new(WaterHalo::new(Some(lake)))).unwrap();
+    // Sample points on water (lake interior), in the 2-3 cell ring, away from water, at a cube corner (ab != 0), and in the outer half-cell (L5).
+    let samples = [
+        (Face(1), at_cell(1, 104.37, 105.62), "water"),
+        (Face(1), at_cell(1, 111.73, 104.29), "lake ring"),
+        (Face(0), at_cell(0, 82.41, 173.18), "away face 0"),
+        (Face(2), at_cell(2, 140.83, 61.27), "away face 2"),
+        (Face(4), at_cell(4, 2.35, 2.65), "cube corner ab!=0"),
+        (Face(3), at_cell(3, 0.22, 128.44), "outer half-cell L5"),
+    ];
+    let h = 1.0e-5_f64;
+    let h2 = 0.5 * h;
+    let mut worst_g = 0.0f64;
+    let mut worst_l = 0.0f64;
+    for (face, d, label) in samples {
+        let (v0, grad, lap) = field.relief_driver_surface_on_face(face, d).unwrap();
+        let ref_v = if d.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
+        let e1 = d.cross(ref_v).normalized();
+        let e2 = d.cross(e1);
+        let at = |u: f64, v: f64| (d + e1 * u + e2 * v).normalized();
+        let val = |u: f64, v: f64| field.relief_driver_surface_on_face(face, at(u, v)).unwrap().0;
+        // 4th-order Richardson extrapolation for spherical first derivatives along orthonormal tangent axes (m/rad -> / R = m/m).
+        let d1 = |step: f64, axis: usize| {
+            let (vp, vm) = if axis == 0 { (val(step, 0.0), val(-step, 0.0)) } else { (val(0.0, step), val(0.0, -step)) };
+            (vp - vm) / (2.0 * step)
+        };
+        let gx_num = ((4.0 * d1(h2, 0) - d1(h, 0)) / 3.0) / R;
+        let gy_num = ((4.0 * d1(h2, 1) - d1(h, 1)) / 3.0) / R;
+        let (dgx, dgy) = (grad.dot(e1) - gx_num, grad.dot(e2) - gy_num);
+        let g_err = libm::sqrt(dgx * dgx + dgy * dgy);
+        // Second derivative along two orthogonal great circles through `d` (spherical Laplacian = d^2/du^2 + d^2/dv^2 in normal coords).
+        let d2 = |step: f64| (val(step, 0.0) + val(-step, 0.0) + val(0.0, step) + val(0.0, -step) - 4.0 * v0) / (step * step);
+        let lap_num = ((4.0 * d2(h2) - d2(h)) / 3.0) / (R * R);
+        let l_err = (lap - lap_num).abs();
+        worst_g = worst_g.max(g_err);
+        worst_l = worst_l.max(l_err);
+        assert!(g_err < 1e-9, "{label}: gradient diff {g_err:.3e} >= 1e-9");
+        assert!(l_err < 1e-9, "{label}: Laplacian diff {l_err:.3e} >= 1e-9");
+        // Away from cube edges (> 2 cells), `relief_point_drivers` equals the single face's values directly.
+        if label != "outer half-cell L5" {
+            let (pg, pl) = field.relief_point_drivers(d).unwrap();
+            assert!((pg - grad).length() < 1e-12, "{label}: point driver grad mismatch");
+            assert!((pl - lap).abs() < 1e-12, "{label}: point driver lap mismatch");
+        }
+    }
+    // Verify L5: the outer half-cell [0, 0.5) is not frozen (gradient changes across x = 0.1 vs 0.4).
+    let g_a = field.relief_driver_surface_on_face(Face(3), at_cell(3, 0.1, 128.4)).unwrap().1;
+    let g_b = field.relief_driver_surface_on_face(Face(3), at_cell(3, 0.4, 128.4)).unwrap().1;
+    assert!((g_a - g_b).length() > 1e-10, "L5: outer half-cell gradient must not freeze");
+    // Verify L6: active relief_channels (k = 2.0, m = 0.0) scale B_s in relief_bspline_base while keeping < 1e-9 analytic identity.
+    let rc_faces: Vec<(Vec<f32>, Vec<f32>)> = (0..6).map(|_| (vec![2.0f32; 33 * 33], vec![0.0f32; 33 * 33])).collect();
+    let rc = Arc::new(
+        planet_generators::relief_lattice::ReliefLattice::new(
+            planet_generators::relief_channels::ReliefChannels::from_planes(32, rc_faces).unwrap(),
+        )
+        .unwrap(),
+    );
+    let field_rc = plain(&src).with_relief(rc).unwrap().with_layer(layer.clone(), sea()).unwrap();
+    let d_rc = at_cell(0, 82.41, 173.18);
+    let (v_rc, g_rc, _) = field_rc.relief_driver_surface_on_face(Face(0), d_rc).unwrap();
+    let (v_plain, g_plain, _) = field.relief_driver_surface_on_face(Face(0), d_rc).unwrap();
+    assert!((v_rc - v_plain).abs() > 1.0 && (g_rc - g_plain).length() > 1e-6, "L6: active relief_channels must affect B_s");
+    println!("point drivers analytic identity: worst grad {worst_g:.3e}, worst lap {worst_l:.3e}");
+}
+
+// spec: GEN-230, TEST-240
+#[test]
+fn cube_edge_cross_fade_band_keeps_rms_within_ten_percent_for_noise_and_stamps() {
+    let src = GridSource(grid());
+    let layer = smooth_layer();
+    let pack = small_pack(None);
+    // Very low sea so every sampled point is cleanly on land (`f = 1`, `s_sea = 1`).
+    let low_sea = -20_000.0;
+    let make_const_table = |stamps: bool, half: bool| -> ReliefTable {
+        let mut t = if stamps { stamps_table() } else { noise_table() };
+        // Single active recipe so node product is constant 1.0 (no node drivers) or constant 0.5 (wide linear ramp at 0).
+        t.recipes.truncate(1);
+        t.recipes[0].name = "only".into();
+        t.recipes[0].fallback = true;
+        t.recipes[0].when.clear();
+        t.recipes[0].response_slope_deg = None;
+        t.recipes[0].response_height_over_sea_m = None;
+        if half {
+            t.recipes[0].when.push(("height_over_sea_m", [-1.0e12, 1.0e12, 2.0e12, 3.0e12]));
+        }
+        t
+    };
+    const N_PTS: usize = 100_000;
+    for (label, stamps, half) in [
+        ("noise node=1.0", false, false),
+        ("noise node=0.5", false, true),
+        ("stamps node=1.0", true, false),
+        ("stamps node=0.5", true, true),
+    ] {
+        let table = make_const_table(stamps, half);
+        let packs: Vec<Arc<StampPack>> = if stamps { vec![Arc::clone(&pack)] } else { Vec::new() };
+        let field = plain(&src).with_layer(layer.clone(), low_sea).unwrap().with_relief_table(&table, &packs).unwrap();
+        let mut rng = SplitMix64(0x0c0e_0001 ^ (u64::from(stamps) << 8) ^ u64::from(half));
+        let (mut sum_band, mut sum_inner) = (0.0f64, 0.0f64);
+        for _ in 0..N_PTS {
+            let f = (rng.next_u64() % 6) as u8;
+            let u = 8.0 + rng.next_f64() * (LAYER_CELLS as f64 - 16.0);
+            let d_edge = rng.next_f64() * 2.0;
+            let d_in = 4.0 + rng.next_f64() * 4.0;
+            // Subtract 0.5 because at_cell shifts by +0.5; d_edge in [0, 2) spans exact [0, 2) layer cells from the cube edge.
+            let p_band = at_cell(f, d_edge - 0.5, u);
+            let p_in = at_cell(f, d_in - 0.5, u);
+            let sb = field.relief_sample_at(p_band);
+            let si = field.relief_sample_at(p_in);
+            sum_band += sb.r * sb.r;
+            sum_inner += si.r * si.r;
+        }
+        let rms_band = libm::sqrt(sum_band / N_PTS as f64);
+        let rms_inner = libm::sqrt(sum_inner / N_PTS as f64);
+        let ratio = rms_band / rms_inner;
+        println!("cross-fade RMS [{label}]: band {rms_band:.4} m, inner {rms_inner:.4} m, ratio {ratio:.4}");
+        assert!(
+            (0.9..=1.1).contains(&ratio),
+            "[{label}] cross-fade band RMS ratio {ratio:.4} outside [0.9, 1.1] (band {rms_band:.4}, inner {rms_inner:.4})"
+        );
+    }
 }

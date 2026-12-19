@@ -484,8 +484,8 @@ pub(crate) const MAX_TRANSITIONS: usize = 32;
 /// Whether a change can alter the bounds over the neighbourhood of the tile `geom` (the pads of the steepness proof and the caps of `none_steep`):
 /// the angle from the tile's centre to the change is within eight radii of the tile and the change's reach (an item changes bounds over a cap only
 /// when its reach touches it, so no more is needed).
-fn change_reaches_bounds(geom: &TileGeom, change: &ItemChange, radius_m: f64) -> bool {
-    change.edit_reach().within_angle(geom.dir, 8.0 * geom.angular_radius, radius_m)
+fn change_reaches_bounds(geom: &TileGeom, change: &ItemChange, radius_m: f64, extra_reach_rad: f64) -> bool {
+    change.edit_reach().within_angle(geom.dir, 8.0 * geom.angular_radius + extra_reach_rad, radius_m)
 }
 
 /// The angle from the centre of `tile` within which an item can alter what the tile reads (`inputs_hash_for`), reach not included; infinite when the
@@ -650,7 +650,7 @@ impl SelectionCache {
 
     /// The revision moved from `previous` to `revision` by the announced `changes`: the tiles they cannot reach are stamped as checked at the
     /// new revision, and the certificates and cap bounds near them are dropped, the others kept for it.
-    fn keep_across(&mut self, changes: &[ItemChange], previous: u64, revision: u64, p: &LodParams) {
+    fn keep_across(&mut self, changes: &[ItemChange], previous: u64, revision: u64, p: &LodParams, extra_reach_rad: f64) {
         let radius = p.radius_m;
         let tiles = &self.tiles;
         let mut reached: Vec<TileId> = Vec::new();
@@ -659,7 +659,7 @@ impl SelectionCache {
                 continue;
             }
             let Some(g) = tiles.get(tile) else { continue };
-            let reach = tile_reads_reach(*tile, g, radius);
+            let reach = tile_reads_reach(*tile, g, radius) + extra_reach_rad;
             seen.1 = revision;
             if changes.iter().any(|c| change_reaches_reads(g, c, reach, radius)) {
                 // A tile a change can reach is taken as changed, without the hash of its reads (the cover of a coarse tile is some 20,000 nodes):
@@ -674,7 +674,9 @@ impl SelectionCache {
             self.hashes.stale.push(tile);
         }
         if matches!(&self.certs_stamp, Some((q, r, _)) if q == p && *r == previous) {
-            let keep = |tile: &TileId| tiles.get(tile).is_some_and(|g| !changes.iter().any(|c| change_reaches_bounds(g, c, radius)));
+            let keep = |tile: &TileId| {
+                tiles.get(tile).is_some_and(|g| !changes.iter().any(|c| change_reaches_bounds(g, c, radius, extra_reach_rad)))
+            };
             self.certs.retain(|tile, _| keep(tile));
             self.caps.retain(|tile, _| keep(tile));
             if let Some(stamp) = self.certs_stamp.as_mut() {
@@ -800,7 +802,7 @@ impl SelectionCache {
             self.key = key;
         } else if previous != 0 && revision != 0 && previous != revision {
             if let Some(changes) = self.changes_between(previous, revision) {
-                self.keep_across(&changes, previous, revision, p);
+                self.keep_across(&changes, previous, revision, p, field.read_reach_rad());
             }
         }
         // The certificates depend on the field's largest height only through the levels that read bounds (`reads_bounds`): they are kept while

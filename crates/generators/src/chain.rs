@@ -212,6 +212,9 @@ impl HeightField for CoupledLensField<'_> {
     fn item_revision(&self) -> u64 {
         self.f().item_revision()
     }
+    fn read_reach_rad(&self) -> f64 {
+        self.f().read_reach_rad()
+    }
     // The lens changes the climate of every tile, so it is never the identity on its source: the keying walk must stop here (GEN-043).
     fn passes_through(&self, _tile: TileId, _map: &dyn FaceMapping) -> bool {
         false

@@ -154,8 +154,12 @@ mod pipeline_catalog;
 mod reads_contract;
 #[path = "region_mask.rs"]
 mod region_mask;
+#[path = "relief_bounds.rs"]
+mod relief_bounds;
 #[path = "relief_channels.rs"]
 mod relief_channels;
+#[path = "relief_drivers.rs"]
+mod relief_drivers;
 #[path = "relief_field.rs"]
 mod relief_field;
 #[path = "relief_scale.rs"]

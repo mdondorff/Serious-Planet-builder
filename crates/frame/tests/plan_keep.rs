@@ -323,3 +323,90 @@ impl StampStageHash {
         stage(&shared).inputs_hash_for(tile, &TangentWarp)
     }
 }
+
+/// Wrapper that declares an extra stage read reach (STRM-034, e.g. local relief reading neighbouring layer cells) and counts height/bounds recomputations.
+struct ExtraReachField<'a> {
+    inner: StampStage<'a>,
+    extra_reach_rad: f64,
+    recomputed: std::sync::atomic::AtomicUsize,
+}
+
+impl HeightField for ExtraReachField<'_> {
+    fn height(&self, dir: Vec3) -> f64 {
+        self.recomputed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.inner.height(dir)
+    }
+    fn seed(&self) -> u64 {
+        self.inner.seed()
+    }
+    fn implementation_id(&self) -> &'static str {
+        self.inner.implementation_id()
+    }
+    fn version(&self) -> u32 {
+        self.inner.version()
+    }
+    fn max_abs_height_m(&self) -> f64 {
+        self.inner.max_abs_height_m()
+    }
+    fn inputs_hash(&self) -> u64 {
+        self.inner.inputs_hash()
+    }
+    fn inputs_hash_for(&self, tile: TileId, map: &dyn planet_core::cube::FaceMapping) -> u64 {
+        self.inner.inputs_hash_for(tile, map)
+    }
+    fn item_revision(&self) -> u64 {
+        self.inner.item_revision()
+    }
+    fn height_bounds(&self, centre: Vec3, angular_radius: f64) -> (f64, f64) {
+        self.recomputed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.inner.height_bounds(centre, angular_radius)
+    }
+    fn read_reach_rad(&self) -> f64 {
+        self.extra_reach_rad
+    }
+}
+
+// spec: STRM-034
+#[test]
+fn extra_read_reach_widens_plan_cache_invalidation_across_edits() {
+    use planet_frame::lod::tile_reads_reach_rad;
+    let req = request(6);
+    let shared_plain = Arc::new(RwLock::new(WorldDefinition::single_planet(R, 1)));
+    let shared_wide = Arc::new(RwLock::new(WorldDefinition::single_planet(R, 1)));
+    let field_plain = ExtraReachField { inner: stage(&shared_plain), extra_reach_rad: 0.0, recomputed: 0.into() };
+    let extra_reach_rad = 0.05;
+    let field_wide = ExtraReachField { inner: stage(&shared_wide), extra_reach_rad, recomputed: 0.into() };
+
+    let mut cache_plain = SelectionCache::new();
+    let mut cache_wide = SelectionCache::new();
+    let plan0 = plan_terrain_cached(&req, &field_plain, &mut cache_plain).unwrap();
+    let _ = plan_terrain_cached(&req, &field_wide, &mut cache_wide).unwrap();
+
+    // Pick a leaf in the plan and place an edit strictly outside its plain read reach, yet strictly inside +extra_reach_rad.
+    let target = plan0.nodes.iter().map(|n| n.tile).max_by_key(|t| t.level()).unwrap();
+    let plain_reach = tile_reads_reach_rad(&TangentWarp, &req.lod, target);
+    let centre = target.center_direction(&TangentWarp);
+    let helper = if centre.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
+    let tangent = centre.cross(helper).normalized();
+    let angle = plain_reach + extra_reach_rad * 0.4;
+    let at = (centre * libm::cos(angle) + tangent * libm::sin(angle)).normalized();
+    let item = hill(42, at, 100.0, 25.0);
+
+    let apply = |shared: &Arc<RwLock<WorldDefinition>>, field: &ExtraReachField<'_>, cache: &mut SelectionCache| -> usize {
+        let old = shared.read().unwrap().clone();
+        let before = field.item_revision();
+        shared.write().unwrap().put_item_spec(BodyId::PLANET, item.clone()).unwrap();
+        let after = field.item_revision();
+        cache.note_item_change(before, after, changes_of(&shared.read().unwrap(), &old));
+        field.recomputed.store(0, std::sync::atomic::Ordering::Relaxed);
+        let _ = plan_terrain_cached(&req, field, cache).unwrap();
+        field.recomputed.load(std::sync::atomic::Ordering::Relaxed)
+    };
+
+    let recomputed_plain = apply(&shared_plain, &field_plain, &mut cache_plain);
+    let recomputed_wide = apply(&shared_wide, &field_wide, &mut cache_wide);
+    assert!(
+        recomputed_wide > recomputed_plain,
+        "extra read_reach_rad ({extra_reach_rad}) must invalidate and recompute more cached tiles than plain reach: wide {recomputed_wide} vs plain {recomputed_plain}"
+    );
+}

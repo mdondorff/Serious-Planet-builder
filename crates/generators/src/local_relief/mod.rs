@@ -56,11 +56,12 @@ pub struct PointIn {
     pub nfaces: usize,
 }
 
-/// The relief at a point: `R`, the point's proven negative bound `A_neg` (GEN-203) and the shares.
+/// The relief at a point: `R`, the point's proven bounds `A_neg` and `A_pos` (both `>= 0`, `-A_neg <= R <= A_pos`, GEN-203) and the shares.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReliefAt {
     pub r: f64,
     pub a_neg: f64,
+    pub a_pos: f64,
     pub shares: [f64; MAX_RECIPES],
 }
 
@@ -87,12 +88,17 @@ impl LocalRelief {
     /// Compiles `table` of body `body` (GEN-232) for a world of `seed` on a body of radius `radius_m`, the stamp ids supplied by `packs`.
     pub fn compile(table: &ReliefTable, body: &str, seed: u64, radius_m: f64, packs: &[Arc<StampPack>]) -> Result<LocalRelief, String> {
         let plan = ReliefPlan::compile(table, body, seed, radius_m, packs)?;
-        let mut values = vec![u64::from(LOCAL_RELIEF_VERSION), hash8(&table.canonical_bytes(body)), hash8(&plan.bytes())];
+        let key = Self::key_for_version(LOCAL_RELIEF_VERSION, table, body, &plan);
+        Ok(LocalRelief { plan, packs: packs.to_vec(), key })
+    }
+
+    /// Computes the relief key for an explicit stage `version` (GEN-230, TEST-240).
+    pub fn key_for_version(version: u32, table: &ReliefTable, body: &str, plan: &ReliefPlan) -> u64 {
+        let mut values = vec![u64::from(version), hash8(&table.canonical_bytes(body)), hash8(&plan.bytes())];
         for h in plan.pack_hashes() {
             values.push(hash8(h));
         }
-        let key = planet_core::hash::hash_u64s(0x6c72_6c66, &values);
-        Ok(LocalRelief { plan, packs: packs.to_vec(), key })
+        planet_core::hash::hash_u64s(0x6c72_6c66, &values)
     }
 
     /// What the relief adds to the field's keys (GEN-230).
@@ -209,15 +215,41 @@ impl LocalRelief {
         }
     }
 
-    /// The relief's range `(neg, pos)` over the whole body (GEN-203's global fallback): the largest of every recipe's, stamps at a cube corner (3, not `sqrt 3`).
-    pub fn global_range(&self) -> (f64, f64) {
+    /// Bitmask with one bit per compiled recipe in the plan.
+    pub fn all_recipes_mask(&self) -> u8 {
+        let n = self.plan.recipes().len();
+        if n >= 8 {
+            u8::MAX
+        } else {
+            ((1u16 << n) - 1) as u8
+        }
+    }
+
+    /// The relief's range `(neg, pos)` (both `>= 0`) over the recipes selected by `mask` (GEN-203), using stamp face-weight sum-of-squares floor
+    /// `sw2_min` (`1.0` interior, `0.5` edge band, `1.0 / 3.0` corner) and optional cap `height_over_sea_m` interval to prune recipes whose height
+    /// response trapezoid is identically 0 over the cap.
+    pub fn range_for_mask(&self, mask: u8, sw2_min: f64, height_over_sea_range: Option<(f64, f64)>) -> (f64, f64) {
         let (mut neg, mut pos) = (0.0f64, 0.0f64);
-        for i in 0..self.plan.recipes().len() {
-            let (n, p) = self.bounds_at(i, 1.0 / 3.0);
+        for (i, r) in self.plan.recipes().iter().enumerate() {
+            if (mask & (1u8 << i)) == 0 {
+                continue;
+            }
+            if let (Some((hlo, hhi)), Some(tr)) = (height_over_sea_range, r.response_height_over_sea_m) {
+                // Strict inequalities: step trapezoids (tr[0] == tr[1] or tr[2] == tr[3]) evaluate to 1.0 at the boundary.
+                if hhi < tr[0] || hlo > tr[3] {
+                    continue;
+                }
+            }
+            let (n, p) = self.bounds_at(i, sw2_min);
             neg = neg.max(n);
             pos = pos.max(p);
         }
         (neg, pos)
+    }
+
+    /// The relief's range `(neg, pos)` over the whole body (GEN-203's global fallback): the largest of every recipe's, stamps at a cube corner (3, not `sqrt 3`).
+    pub fn global_range(&self) -> (f64, f64) {
+        self.range_for_mask(self.all_recipes_mask(), 1.0 / 3.0, None)
     }
 
     /// `v_i` at response 1 (GEN-232): the noise value, or the stamps of every face the point reads blended by `sum w_f x_f / sqrt(sum w_f^2)` (GEN-230).
@@ -241,13 +273,13 @@ impl LocalRelief {
         }
     }
 
-    /// The blended relief at a point (GEN-232): `R = sum_i s_i r_i v_i` and `A_neg = sum_i s_i r_i neg_i`, with no weight threshold (a recipe of share
-    /// or response 0 adds exactly 0 and is not evaluated).
+    /// The blended relief at a point (GEN-232): `R = sum_i s_i r_i v_i`, `A_neg = sum_i s_i r_i neg_i`, and `A_pos = sum_i s_i r_i pos_i`,
+    /// with no weight threshold (a recipe of share or response 0 adds exactly 0 and is not evaluated).
     pub fn relief(&self, pt: &PointIn, fall: &dyn Fn(u8, f64, i64, i64) -> [f64; 2]) -> ReliefAt {
         let w = self.weights(&pt.lattice, pt.slope_deg, pt.curvature);
         let shares = self.shares(&w);
         let sw2: f64 = pt.faces[..pt.nfaces].iter().map(|f| f.2 * f.2).sum();
-        let (mut r, mut a_neg) = (0.0, 0.0);
+        let (mut r, mut a_neg, mut a_pos) = (0.0, 0.0, 0.0);
         for (i, &s) in shares.iter().enumerate().take(self.plan.recipes().len()) {
             if s <= 0.0 {
                 continue;
@@ -256,9 +288,11 @@ impl LocalRelief {
             if k <= 0.0 {
                 continue;
             }
+            let (neg, pos) = self.bounds_at(i, sw2);
             r += k * self.value(i, pt, fall);
-            a_neg += k * self.bounds_at(i, sw2).0;
+            a_neg += k * neg;
+            a_pos += k * pos;
         }
-        ReliefAt { r, a_neg, shares }
+        ReliefAt { r, a_neg, a_pos, shares }
     }
 }

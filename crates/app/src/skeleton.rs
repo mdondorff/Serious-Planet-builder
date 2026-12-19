@@ -1526,6 +1526,9 @@ impl planet_generators::height::HeightField for CancelGuarded<'_> {
     fn item_revision(&self) -> u64 {
         self.inner.item_revision()
     }
+    fn read_reach_rad(&self) -> f64 {
+        self.inner.read_reach_rad()
+    }
     fn passes_through(&self, tile: planet_core::TileId, map: &dyn planet_core::FaceMapping) -> bool {
         self.inner.passes_through(tile, map)
     }

@@ -24,7 +24,7 @@ Detail:
 | `RELIEF_SPLIT_M` | 2.5 m | the land split's width over the sea level |
 | `LOCAL_RELIEF_VERSION` | 1 | the stage's version, in the field's keys |
 
-- keys: `LOCAL_RELIEF_VERSION`, the hash of the recipe table's canonical text and the content hash of every stamp pack the table names (GEN-233) enter the field's inputs hash, and the implementation id carries `+relief` appended last (the relief channels' `+relief` is the earlier one); a world without a recipe table adds nothing;
+- keys: `LOCAL_RELIEF_VERSION`, the hash of the recipe table's canonical text and the content hash of every stamp pack the table names (GEN-233) enter the field's inputs hash, and the implementation id carries `+localrelief` appended last (the relief channels' `+relief` is the earlier one); a world without a recipe table adds nothing;
 - no process-global state: the recipes reach the field through the world definition alone; no environment variable, static or thread-local selects, scales or band-limits them; a memo is a pure cache (the same bits whether it held a value or not);
 - cube edges and corners: `R`, the driver lattice (GEN-231) and the stamp tiling (GEN-232) cross every cube edge and corner without a step and without a calm band: the noise terms read the world point (no face); a face-plane term is cross-faded over the 2 layer cells next to the edge by face weights `w_f >= 0`, `sum w_f = 1`, each a smoothstep (C1) of the distance to the edge, one blend of the three faces at a corner (no nested pairs);
 - the blend's form: the zero-mean relief terms of independent faces (the stamps' face results) take the variance-preserving `sum w_f x_f / sqrt(sum w_f^2)`, so the relief's variance is kept; correlated or non-zero-mean values (the driver lattice's node products, the node read's displacement) take the convex `sum w_f x_f`, so a weight stays in `[0, 1]` and the displacement within `NODE_JITTER`;
@@ -40,7 +40,7 @@ Detail:
 
 #### Scenario: Keys
 - **WHEN** one recipe value, the recipe order, a stamp pack's content hash and the version change in turn, and two texts with the same canonical form are read
-- **THEN** each change moves the inputs hash and the implementation id carries `+relief`, and the two equal canonical texts give one key
+- **THEN** each change moves the inputs hash and the implementation id carries `+localrelief`, and the two equal canonical texts give one key
 
 #### Scenario: Cube edges and corners
 - **WHEN** a world with noise and stamp recipes is read at pairs of points 0.13 mm apart across every cube edge and at every corner, and the relief's RMS is taken in the 2-cell cross-fade band and in the band from 4 to 8 cells in, at constant node products of 1 and of 0.5 over 10^5 points each

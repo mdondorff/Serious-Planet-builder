@@ -121,14 +121,14 @@ pub const EROSION_LAYER_ONLY_IMPLEMENTATION_ID: &str = "cpu-erosion-v1+band+laye
 pub const EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID: &str = "cpu-erosion-v2+band+layer";
 /// [`EROSION_LAYER_IMPLEMENTATION_ID`] over the C1 base.
 pub const EROSION_C1_LAYER_IMPLEMENTATION_ID: &str = "cpu-erosion-v2+relief+band+layer";
-/// [`EROSION_LAYER_ONLY_IMPLEMENTATION_ID`] with the local relief of a recipe table (GEN-230: the id carries `+relief` last).
-pub const EROSION_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID: &str = "cpu-erosion-v1+band+layer+relief";
+/// [`EROSION_LAYER_ONLY_IMPLEMENTATION_ID`] with the local relief of a recipe table (GEN-230: the id carries `+localrelief` last).
+pub const EROSION_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID: &str = "cpu-erosion-v1+band+layer+localrelief";
 /// [`EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID`] with the local relief (GEN-230).
-pub const EROSION_C1_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID: &str = "cpu-erosion-v2+band+layer+relief";
+pub const EROSION_C1_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID: &str = "cpu-erosion-v2+band+layer+localrelief";
 /// [`EROSION_LAYER_IMPLEMENTATION_ID`] with the local relief (GEN-230).
-pub const EROSION_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID: &str = "cpu-erosion-v1+relief+band+layer+relief";
+pub const EROSION_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID: &str = "cpu-erosion-v1+relief+band+layer+localrelief";
 /// [`EROSION_C1_LAYER_IMPLEMENTATION_ID`] with the local relief (GEN-230).
-pub const EROSION_C1_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID: &str = "cpu-erosion-v2+relief+band+layer+relief";
+pub const EROSION_C1_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID: &str = "cpu-erosion-v2+relief+band+layer+localrelief";
 
 /// Domain tag of the crease lattice.
 const LAYER_CREASE: u64 = 0x4552_0001;
@@ -1403,6 +1403,17 @@ impl HeightField for ErosionField<'_> {
         Some(self.bake_key)
     }
 
+    fn read_reach_rad(&self) -> f64 {
+        match (&self.local_relief, &self.layer) {
+            // Scale the L_inf axis cell reach by 1.65 (> sqrt(8/3) ~= 1.633, the exact obtuse diagonal factor of TangentWarp at a cube corner)
+            // so the spherical cap strictly encloses the [-r, +r]^2 stencil at face centres, edges, and cube corners alike (STRM-034).
+            (Some(_), Some((layer, _))) => {
+                1.65 * f64::from(self.relief_read_reach_cells()) * core::f64::consts::FRAC_PI_2 / layer.cells() as f64
+            }
+            _ => 0.0,
+        }
+    }
+
     /// The bounds of nested caps nest (LOD-012; `tests/bounds_monotone.rs`): the scan range, the slope and amplitude intervals and the noise
     /// bounds are each monotone in the cap, and a cap too wide takes the global range, which contains every other.
     fn bounds_monotone(&self) -> bool {
@@ -1444,26 +1455,23 @@ impl HeightField for ErosionField<'_> {
                 }
             }
         };
-        // GEN-203 with a recipe table: the crease share `1 - f` in [0, 1] times the pinned term lies between 0 and the term's range.
-        let (dlo, dhi) = if self.local_relief.is_some() { (dlo.min(0.0), dhi.max(0.0)) } else { (dlo, dhi) };
         let pad = |x: f64| 1e-6 + x.abs() * 1.2e-7;
-        let (l, h) = match &self.relief_channels {
-            None => (blo + dlo, bhi + dhi),
-            // `m + k (e - m) + k detail` over the intervals of `e`, `m`, `k` and the detail: the products of intervals (GEN-099, GEN-102).
+        let product = |alo: f64, ahi: f64, blo_: f64, bhi_: f64| {
+            let p = [alo * blo_, alo * bhi_, ahi * blo_, ahi * bhi_];
+            (p.iter().cloned().fold(f64::INFINITY, f64::min), p.iter().cloned().fold(f64::NEG_INFINITY, f64::max))
+        };
+        let (base_lo, base_hi, klo, khi) = match &self.relief_channels {
+            None => (blo, bhi, 1.0, 1.0),
+            // `m + k (e - m)` over the intervals of `e`, `m`, `k` (GEN-099, GEN-102).
             Some(r) => {
                 let [klo, khi, mlo, mhi] = r.range_over_cap(centre, angular_radius);
-                let product = |alo: f64, ahi: f64, blo_: f64, bhi_: f64| {
-                    let p = [alo * blo_, alo * bhi_, ahi * blo_, ahi * bhi_];
-                    (p.iter().cloned().fold(f64::INFINITY, f64::min), p.iter().cloned().fold(f64::NEG_INFINITY, f64::max))
-                };
                 let (rise_lo, rise_hi) = product(klo, khi, blo - mhi, bhi - mlo);
-                let (det_lo, det_hi) = product(klo, khi, dlo, dhi);
-                (mlo + rise_lo + det_lo, mhi + rise_hi + det_hi)
+                (mlo + rise_lo, mhi + rise_hi, klo, khi)
             }
         };
         // GEN-102, GEN-112: the layer's change over the cap (from its pyramid, or the global range for a cap too wide) times the fade over the cap's base interval.
-        let (l, h) = match &self.layer {
-            None => (l, h),
+        let (fl_lo, fl_hi) = match &self.layer {
+            None => (0.0, 0.0),
             Some((layer, sea)) => {
                 let (clo, chi) = match layer.range_over_cap(centre, angular_radius) {
                     Ok(Some(r)) => r,
@@ -1483,18 +1491,38 @@ impl HeightField for ErosionField<'_> {
                     }
                 };
                 let (flo, fhi) = (crate::erosion_layer::coast_fade(blo, *sea), crate::erosion_layer::coast_fade(bhi, *sea));
-                let p = [flo * clo, flo * chi, fhi * clo, fhi * chi];
-                (l + p.iter().cloned().fold(f64::INFINITY, f64::min), h + p.iter().cloned().fold(f64::NEG_INFINITY, f64::max))
+                product(flo, fhi, clo, chi)
             }
         };
-        // GEN-203: the relief term `F f R` lies in the relief's range `[-neg, pos]` (both >= 0; `F f` in [0, 1]); the net's result lies between the drawn
-        // height and `h_pre`. The per-cap recipe set (the node-product pyramid) is not taken: every recipe counts, stamps at the corner factor 3.
-        let (l, h) = match &self.local_relief {
-            Some(s) => {
-                let (n, p) = s.lr.global_range();
-                (l - n, h + p)
+        // GEN-203 with a recipe table: `B + L` lies in `[bl_lo, bl_hi]`, the split `f` in `[f_lo, f_hi]`, so the crease share `1 - f` lies in
+        // `[1 - f_hi, 1 - f_lo]` (4-corner interval product with the pinned term); where `bl_hi <= sea`, `f = 0` and no relief is added.
+        let (l, h) = match (&self.local_relief, &self.layer) {
+            (Some(s), Some((_, sea))) => {
+                let (bl_lo, bl_hi) = (base_lo + fl_lo, base_hi + fl_hi);
+                let f_lo = smoothstep(*sea, *sea + crate::local_relief::RELIEF_SPLIT_M, bl_lo);
+                let f_hi = smoothstep(*sea, *sea + crate::local_relief::RELIEF_SPLIT_M, bl_hi);
+                let (cd_lo, cd_hi) = product(1.0 - f_hi, 1.0 - f_lo, dlo, dhi);
+                let (det_lo, det_hi) = match &self.relief_channels {
+                    None => (cd_lo, cd_hi),
+                    Some(_) => product(klo, khi, cd_lo, cd_hi),
+                };
+                let (pre_lo, pre_hi) = (bl_lo + det_lo, bl_hi + det_hi);
+                if f_hi <= 0.0 {
+                    (pre_lo, pre_hi)
+                } else {
+                    let mask = self.relief_cap_recipe_mask(centre, angular_radius);
+                    let sw2_min = self.relief_cap_sw2_min(centre, angular_radius);
+                    let (n, p) = s.lr.range_for_mask(mask, sw2_min, Some((bl_lo - *sea, bl_hi - *sea)));
+                    (pre_lo - f_hi * n, pre_hi + f_hi * p)
+                }
             }
-            None => (l, h),
+            _ => {
+                let (det_lo, det_hi) = match &self.relief_channels {
+                    None => (dlo, dhi),
+                    Some(_) => product(klo, khi, dlo, dhi),
+                };
+                (base_lo + det_lo + fl_lo, base_hi + det_hi + fl_hi)
+            }
         };
         ((l - pad(l)).max(global.0), (h + pad(h)).min(global.1))
     }

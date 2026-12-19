@@ -436,6 +436,11 @@ pub trait HeightField: Send + Sync {
     fn item_revision(&self) -> u64 {
         self.upstream().map_or(0, |u| u.item_revision())
     }
+    /// Extra angular read reach beyond a tile's own cap that a stored layer or node-input edit can reach (GEN-231, STRM-034).
+    /// Zero for fields without a widened stencil; wrappers forward through `upstream`.
+    fn read_reach_rad(&self) -> f64 {
+        self.upstream().map_or(0.0, |u| u.read_reach_rad())
+    }
     /// Id of the reference surface of this field's body (CON-15); part of every height and mesh key.
     fn surface_id(&self) -> &'static str {
         SPHERE_SURFACE_ID
@@ -720,6 +725,9 @@ impl<F: HeightField> HeightField for Bound<F> {
     fn item_revision(&self) -> u64 {
         self.field.item_revision()
     }
+    fn read_reach_rad(&self) -> f64 {
+        self.field.read_reach_rad()
+    }
     fn surface_id(&self) -> &'static str {
         self.field.surface_id()
     }
@@ -814,6 +822,9 @@ impl<T: HeightField + ?Sized> HeightField for Box<T> {
     }
     fn item_revision(&self) -> u64 {
         (**self).item_revision()
+    }
+    fn read_reach_rad(&self) -> f64 {
+        (**self).read_reach_rad()
     }
     fn surface_id(&self) -> &'static str {
         (**self).surface_id()

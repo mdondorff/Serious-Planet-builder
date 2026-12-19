@@ -10,7 +10,7 @@ Source: S-Erosion-10 E1 (gate: cube-edge continuity and variance), ADR 0144 poin
 Detail:
 - a world without a recipe table, and a body without a sea level, equal today's field bit for bit at random directions, at cell centres and across cube edges, with today's keys;
 - the split: `f` equals `smoothstep(sea, sea + 2.5 m, B + L)` bit for bit, also at coast cells whose corner estimate lies within a quarter of GEN-205's margin of the sea; every height where `B + L` is at or under the sea equals `h_pre` bit for bit;
-- the keys: one recipe value, the recipe order, a stamp pack's hash and `LOCAL_RELIEF_VERSION` each move the inputs hash; texts with one canonical form give one key; the implementation id carries `+relief`;
+- the keys: one recipe value, the recipe order, a stamp pack's hash and `LOCAL_RELIEF_VERSION` each move the inputs hash; texts with one canonical form give one key; the implementation id carries `+localrelief`;
 - cube edges and corners: pairs 0.13 mm apart across every edge and at every corner differ by under 1 mm; every weight lies in `[0, 1]`; the relief's RMS in the 2-cell cross-fade band is 0.9 to 1.1 of the RMS 4 to 8 cells in, at constant node products of 1 and of 0.5, 10^5 points each, for noise and stamp recipes;
 - the point drivers equal the slope and Laplacian of `B_s + L_s` from the analytic gradients within 1e-9, on water, its ring and away from it, over a non-flat bake base; pairs 1e-7 cells apart across layer and bake lattice lines differ in curvature by at most 1e-6 1/m;
 - residency: one point read cold, after neighbouring tiles, after other faces' tiles and in batches on 1 and 8 threads gives the same bits of every driver, weight and height;
