@@ -22,6 +22,7 @@ Stage versions: EROSION_VERSION, the field version of the relief term
 Sprint views: lit goldens over the layer (declared change)
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
+| S1 | prepush speed-up: measure, affected-binary tier C, heavy-lock queue (BUILD-095/096) | status Tracked `test fast` (#2088); owner 2026-12-19 | no, because it changes build tooling only, no stage or golden | open |
 ## Changes
 - 2026-12-17 | E1 Done when, Gate | twin "reading the compiled plan from a buffer"; cube edges "and corners" (ADR 0144 point 9) | owner (at open)
 - 2026-12-18 | E1 Gate | + relative alignment (stored change's own + 0.05 per region) and modulation <= 2.6 at 0.5 m (E1 step 0, 0b) | owner
