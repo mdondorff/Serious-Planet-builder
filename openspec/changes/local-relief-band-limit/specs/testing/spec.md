@@ -16,7 +16,7 @@ Tier-A and tier-C tests SHALL verify `LOD-015` and `LOD-016`: full-morph (`m = 1
 
 Verify: A, C
 Status: planned
-Source: S-Erosion-10 E2 (`handoff-e2-2026-12-19.md`), owner D8 guards (2026-12-17), LOD-012, LOD-015, LOD-016, CON-11, CON-13
+Source: S-Erosion-10 E2 (`handoff-e2-2026-12-19.md`), owner D1/D8 guards (2026-12-17), ADR 0144 point 8, LOD-012, LOD-015, LOD-016, CON-11, CON-13
 
 #### Scenario: Morph, precision, guard and LOD-012
 - **WHEN** the morph continuity, far-out 1.8 m precision, CPU-caller guard and `LOD-012` selection tests run with noise and stamp recipes
@@ -34,7 +34,7 @@ Source: S-Erosion-10 E2 (`handoff-e2-2026-12-19.md`, D2), owner D1 guards (2026-
 - **THEN** unit tests verify argument handling and summary formatting, and the quiet run reports 12–17 and 14–17 (1T and 20T) deltas for noise and stamps plus meadow D2 figures
 
 ### Requirement: TEST-249 Cutover goldens, 4-region look sheet, REND-077 frame time and streaming lag
-Cutover verification (`GEN-238`) SHALL confirm that the default Earth world (seed 14) runs with local relief active on land, old stores are refused by key without modification, moved goldens pass `cargo xtask golden-review` with lit/sky/water goldens blessed by the owner (`/bless`), the 4-region `look-compare` sheet (1.8 m, 30 m, 300 m, low-sun oblique, frames `f12418`, `f13341`, `f47911`, `f51129`, low-coast pose) passes `look-review` and owner look, and `REND-077` frame time and streaming lag meet the sprint gates in a confirmed perf window.
+Cutover verification (`GEN-238`) SHALL confirm that the default Earth world (seed 14) runs with local relief active on land, old stores are refused by key without modification, moved goldens pass `cargo xtask golden-review` with lit/sky/water goldens blessed by the owner (`/bless`), the 4-region `look-compare` sheet (1.8 m, 30 m, 300 m, low-sun oblique, frames `f12418`, `f13341`, `f47911`, `f51129`, low-coast pose) and flight pass `look-review` and owner look, and `REND-077` frame time and streaming lag meet the sprint gates in a confirmed perf window.
 
 Verify: A, C
 Status: planned

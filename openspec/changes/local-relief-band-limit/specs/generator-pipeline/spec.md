@@ -19,12 +19,27 @@ Detail:
 | 1100 + 8 (cells + 1)^2 | 4 (cells / 2 + 1)^2 | parent normal block (`parent_words`, REND-078), row-major |
 | 1100 + 8 (cells + 1)^2 + 4 (cells / 2 + 1)^2 | 4 (cells / 2 + 1)^2 | parent height step counts (`parent_heights`, LOD-015), row-major |
 
-- `hr_min` and `hr_step` cover both the tile's own relative heights and its `parent_heights` without clamping; on non-band-limited fields, render-floor tiles and fine levels where own equals parent, `parent_heights` equals the even texels' height step counts bit for bit.
+- the parent normal block holds, for the tile's quadrant `(qx, qy)` of its parent tile, the normal words of the parent's own texels: word `(a, b)` is the normal word of texel `(qx cells / 2 + a, qy cells / 2 + b)` of the parent, bit for bit, for `a` and `b` from 0 to `cells / 2`;
+- a tile with no parent in the compact format (the compact floor, level 3) holds in word `(a, b)` its own normal word of texel `(2 a, 2 b)` and its own height step count of texel `(2 a, 2 b)`;
+- the builder asks for the heights of the block's stencil neighbours that lie beyond the tile's own ring, `4 (cells / 2 + 1)` of them (68 at cells 32), in the same batch as the tile's own (GEN-020), evaluated at the parent spacing `2 s` (GEN-236): 1,290 directions at cells 32 for a tile above the compact floor, 1,222 at the floor; the block's interior vertices are the tile's even lattice points and are evaluated once in the single pass;
+- `hr_min` and `hr_step` cover both the tile's own relative heights (`h_own - h_origin`) and its `parent_heights` (`h_parent - h_origin`) without clamping, where `h_origin` stays the unfiltered `HeightField::height(centre)` matching `TerrainPlan` (`LOD-009`); on non-band-limited fields, render-floor tiles and fine levels where own equals parent, `parent_heights` equals the even texels' height step counts bit for bit;
 - `meshpack` payload version 5 stores `deviation_bound_m: f64` beside `relief_m: f64` before the slot bytes; older payload versions are refused naming the version.
 
-#### Scenario: Slot round trip at MESH_VERSION 13
-- **WHEN** a compact tile at cells 16, 32 or 64 is written to slot bytes and read back through `CompactTile::from_slot_data` and `meshpack`
-- **THEN** the strides are 4,060, 12,124 and 43,612 bytes, every header, block, texel, parent normal, parent height and `deviation_bound_m` round-trips bit for bit, and a slot of the old length or with reserved bits set is refused
+#### Scenario: Offsets and stride
+- **WHEN** a slot is built at cells 16, 32 and 64
+- **THEN** the strides are 4,060, 12,124 and 43,612 bytes (8,712 B of texels, 1,156 B of parent normal block and 1,156 B of parent height block at cells 32), every stride is a multiple of 4 and the shader reads the slot only as `u32` words from a block bound whole (REND-016), and the header, climate block, driver block, channel block, texels, parent normal block and parent height block sit at the offsets of the table
+
+#### Scenario: One byte string
+- **WHEN** a tile's slot is encoded to the pack payload (with `deviation_bound_m`), decoded, uploaded to a block and read back
+- **THEN** the four byte strings and `deviation_bound_m` are equal and equal the CPU builder's, a slot of the old length or with reserved bits set is refused, and the shader's reads of header, climate, driver, texel, parent-normal and parent-height words at the offsets agree with the CPU mirror
+
+#### Scenario: The parent block
+- **WHEN** a tile and its parent are built, on an interior tile, on a tile at a cube-face edge and on a tile at a cube corner, in each quadrant (the corners at cells 16)
+- **THEN** the tile's parent normal block equals the parent's texel normal words of its quadrant bit for bit, its `parent_heights` match the parent band's heights, and a tile of the render floor holds its own even texels
+
+#### Scenario: Determinism and version
+- **WHEN** the slots of 24 tiles are built on 1, 2 and 4 threads
+- **THEN** the content hashes are equal to each other and to the committed known answers of `MESH_VERSION` 13; the parent normal and parent height blocks follow the texels and each key and persistent key changes with the version
 
 ## ADDED Requirements
 
@@ -39,8 +54,9 @@ Detail:
 - term scales: noise octaves and gully octaves use `t.cell_m`; stamp recipes use `lambda_stamp = 0.5 * cell_m`; domain warp runs once at its unmodified coordinates whenever at least one octave or gully of that recipe has `band_weight > 0`, shared by child and parent accumulators;
 - coarse early-out: when every term of every recipe has `band_weight(lambda, s) == 0`, the erosion field skips driver reads, lattice reads, lake searches and relief evaluation and returns `(h_pre, h_pre)`;
 - shore fade and safety net (GEN-234): `band` uses the unfiltered point bound `rel.a_neg` at every level, shared by child and parent in one pass so `h_parent` equals the parent tile's own height bit for bit even across coasts, lake rims and bowls;
-- `LOCAL_RELIEF_BAND_LIMIT_VERSION: u32 = 1` enters `HeightField::band_limit_version()` when local relief is active (0 without recipes, preserving non-recipe height keys), and enters tile record keys, mesh/meshpack keys (`MESH_VERSION = 13`) and `determinism_manifest`;
-- every `HeightField` wrapper (`Box`, `Bound`, `WaterBounded`, `StampStage`, `CoupledLensField`, `CancelGuarded`, `Timed`) forwards band-limited tile evaluation (`StampStage` adds its stamp delta to both own and parent heights).
+- `h_origin` and `CompactTile::origin` stay the unfiltered `HeightField::height(centre)` matching `TerrainPlan`'s node origins bit for bit (`LOD-009`), while lattice and parent relative heights are `h_own - h_origin` and `h_parent - h_origin`;
+- `LOCAL_RELIEF_BAND_LIMIT_VERSION: u32 = 1` enters `HeightField::band_limit_version()` when local relief is active (0 without recipes, preserving non-recipe height keys), and enters tile record keys (`cache_key_field` and persistent `PARAM_BAND_LIMIT` output parameter in `crates/cache/src/key.rs`), mesh/meshpack keys (`MESH_VERSION = 13`) and `determinism_manifest`;
+- every `HeightField` wrapper (`Box`, `Bound`, `WaterBounded`, `StampStage`, `CoupledLensField`, `CancelGuarded`, `Timed`) forwards band-limited tile evaluation (`StampStage` applies its items independently to own and parent heights so state-dependent `Plateau` and `Flatten` items preserve parent parity and the 1-Lipschitz deviation bound).
 
 #### Scenario: Smooth fade, single-pass parent parity and fine exactness
 - **WHEN** a field with noise and stamp recipes is evaluated across levels 12 to 18 (including coasts, lakes, cube edges and corners)
@@ -57,15 +73,15 @@ Detail:
   - noise recipe: let `k0` be the first octave with `w_o < 1`; sum `factor_o * a_o` where `factor_o = 1 - w_o` for `damping == 0` or `o == k0`, and `1.0` for `damping > 0` and `o > k0` (sound under derivative-damping differences), scaled by `2 * inv_norm * amplitude_m * max(-lo, hi)`, plus gully `gully_m * inv_gully_norm * sum_j (1 - w_j) * a_j`;
   - stamp recipe: `(1 - band_weight(0.5 * cell_m, s)) * max(neg_i, pos_i)` using the tile cap's `sw2_min` (`1.0` interior, `0.5` edge, `1/3` corner);
   - tile bound: `max_i dev_i(s)` (since shares sum to at most 1, response and shore fades lie in `[0, 1]` and the safety net is 1-Lipschitz);
-- `CompactTile::min_height_m()` takes the minimum across own and `parent_heights` vertices; `CompactTile::conservative_min_height_m()` subtracts `deviation_bound_m` for `WaterBook::set_min_height` (`crates/app/src/worldfield.rs`);
+- `CompactTile::min_height_m()` takes the minimum across own and `parent_heights` vertices; `CompactTile::conservative_min_height_m()` subtracts `deviation_bound_m + height_error_bound_m()` (rounded outward in `f32`, absorbing quantization slack) for `WaterBook::set_min_height` (`crates/app/src/worldfield.rs`);
 - `TileDriverRanges::from_compact_tile` includes `parent_heights` and widens `height_m` by `[-deviation_bound_m, +deviation_bound_m]` (automatically widening `temp_c` through `lapse_c`).
 
 #### Scenario: Deviation bound and conservative callers
 - **WHEN** filtered tile heights are compared against `height(dir)` across levels 12 to 18 and passed through `WaterBook` and `TileDriverRanges`
-- **THEN** every point satisfies `|height(dir) - tile_height| <= tile_deviation_bound_m`, `GEN-203` cap bounds enclose every filtered height, `conservative_min_height_m <= min(height(dir))` over the tile's vertices, and `TileDriverRanges::height_m` encloses the unfiltered vertex heights
+- **THEN** every point satisfies `|height(dir) - tile_height| <= tile_deviation_bound_m`, `GEN-203` cap bounds enclose every filtered height, `conservative_min_height_m <= min(height(dir))` over the tile's vertices (including quantization slack), and `TileDriverRanges::height_m` encloses the unfiltered vertex heights
 
 ### Requirement: GEN-238 Default-world local-relief cutover
-The default world (Earth preset, seed 14) SHALL carry the shipped `[relief]` recipe table replacing the crease band on land (ADR 0144 point 1), with per-recipe method settled by S-Erosion-10 decision D2 (default on silence: stamps for rock, noise for meadow). Old stores SHALL be refused by their keys without writing into or deleting them (CON-05). Moved goldens SHALL pass `cargo xtask golden-review` with lit, sky and water views escalated to the owner's `/bless`, and the cutover PR SHALL merge only after the owner's look on the 4-region `look-compare` sheet.
+The default world (Earth preset, seed 14) SHALL carry the shipped `[relief]` recipe table replacing the crease band on land (ADR 0144 point 1), with per-recipe method settled by S-Erosion-10 decision D2 (default on silence: stamps for rock, noise for meadow). Old stores SHALL be refused by their keys without writing into or deleting them (CON-05). Moved goldens SHALL pass `cargo xtask golden-review` with lit, sky and water views escalated to the owner's `/bless`, and the cutover PR SHALL merge only after the owner's look on the 4-region `look-compare` sheet and flight.
 
 Verify: A, C
 Status: planned

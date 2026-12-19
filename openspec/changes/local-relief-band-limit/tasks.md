@@ -25,5 +25,5 @@
 - [ ] Merge E2-3 only after owner look and `/bless`.
 
 ## PR Archive: Archive `local-relief-band-limit`
-- [ ] Sync `GEN-025`, `GEN-236..238`, `LOD-015..016`, `TEST-246..249` (`Status: active`) into `openspec/specs/` and archive change to `openspec/changes/archive/<date>-local-relief-band-limit/`.
-- [ ] Write closing report (`lanes/ag2-e2-carbon-report.md`).
+- [ ] Sync `GEN-025` (plus slot-size references in `GEN-019`, `STRM-006`, `REND-016`), `GEN-236..238`, `LOD-015..016`, `TEST-246..249` (`Status: active`) into `openspec/specs/` and archive change to `openspec/changes/archive/<date>-local-relief-band-limit/`.
+- [ ] Write closing report (`C:/DEV/SeriousPlanetData/lanes/ag2-e2-carbon-report.md`, companion-mode path for `lanes/digest/e2-carbon-report.md` per `BUILD-062`).

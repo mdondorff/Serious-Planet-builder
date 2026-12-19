@@ -17,6 +17,7 @@ $$w(\lambda, s) = \begin{cases} 0 & \lambda \le 2s \\ t^2(3 - 2t),\; t = \frac{\
 ## 2. Compact Tile Slot & Parent-Band Morph (`GEN-025`, `LOD-015`)
 Previously, an even vertex `(2a, 2b)` at morph `m = 1` stayed at `own_h`, which would step against a coarser parent tile whenever `h(L) != h(L - 1)`.
 
+- **Unfiltered `h_origin` (`LOD-009` invariant):** `TerrainPlan` computes every node's `origin` as `centre * (radius_m + field.height(centre))` from unfiltered `field.heights_threaded` (`crates/frame/src/terrain.rs:246`). Therefore `compact_tile_field` keeps `h_origin = field.height(centre)` (unfiltered) for `CompactTile::origin` and the nine `ctrl` points, while computing tile-relative heights `hr_own = h_own - h_origin` and `hr_parent = h_parent - h_origin` from the filtered own (`s`) and parent (`2s`) heights. This guarantees zero radial offset between `TerrainPlan` and `CompactTile`.
 - Extend the compact slot (`MESH_VERSION = 13`, `GEN-025`) with `parent_heights`: `(cells / 2 + 1)^2` `u32` quantized height step counts immediately after `parent_words` (`PARENT_HEIGHT_WORD = PARENT_WORD + (cells / 2 + 1)^2`), quantized in the tile's own `(hr_min, hr_step)` range expanded to cover `min/max(hr_own, hr_parent)` so neither own nor parent heights clamp.
 - Slot stride becomes `1,100 + 8 (cells + 1)^2 + 8 (cells / 2 + 1)^2` bytes (`4,060 B` at cells 16, `12,124 B` at cells 32, `43,612 B` at cells 64; +1,156 B / +10.5 % at 32 cells).
 - In `COMPACT_VERTEX` (`crates/render/src/compact.rs`) and its CPU mirror `CompactTile::shade_vertex` (`crates/generators/src/compact.rs`), `cplace(i, j)` reads `parent_rel_height(i, j)` from `PARENT_HEIGHT_WORD`:
@@ -33,7 +34,7 @@ Previously, an even vertex `(2a, 2b)` at morph `m = 1` stayed at `own_h`, which 
 - **`GEN-203` cap bounds:** unchanged and automatically conservative because every relief term's proven range contains 0 (`ADR 0144` point 4).
 - **CPU callers (`cpu-callers.md`):**
   - `CompactTile::deviation_bound_m: f64` (serialized in `meshpack` `PAYLOAD_VERSION = 5` beside `relief_m`).
-  - `CompactTile::min_height_m()` takes the minimum across own and `parent_heights` vertices; `CompactTile::conservative_min_height_m()` subtracts `deviation_bound_m` for `WaterBook::set_min_height` (`crates/app/src/worldfield.rs`).
+  - `CompactTile::min_height_m()` takes the minimum across own and `parent_heights` vertices; `CompactTile::conservative_min_height_m()` subtracts `deviation_bound_m + height_error_bound_m()` (outward in `f32`) for `WaterBook::set_min_height` (`crates/app/src/worldfield.rs`).
   - `TileDriverRanges::from_compact_tile` includes `parent_heights` and widens `height_m` by `±deviation_bound_m` (widening lapsed `temp_c` automatically).
   - `cache-verify` (`crates/cache/src/tiles.rs`) uses `generate_tile_field` which calls `field.tile_heights_filtered`, staying deterministic and self-consistent under the new keys.
   - `globalperf` (`crates/app/src/globalperf.rs`) step diagnostic records the new band-limited baseline once.
@@ -41,8 +42,9 @@ Previously, an even vertex `(2a, 2b)` at morph `m = 1` stayed at `own_h`, which 
 
 ## 4. Keys & Versioning
 - `LOCAL_RELIEF_BAND_LIMIT_VERSION: u32 = 1` (folded into `HeightField::band_limit_version()` when local relief is active; `0` otherwise so non-recipe worlds keep their height keys).
-- `cache_key_field` and `cache::key` include `band_limit_version` (when non-zero, or via `inputs_hash` / output param) and `MESH_VERSION = 13` / `PAYLOAD_VERSION = 5` re-key all mesh/meshpack records.
+- `cache_key_field` includes `band_limit_version` when non-zero, and persistent `crates/cache/src/key.rs` (`height_key` / `field_inputs`, which does not read `inputs_hash()`) folds non-zero `band_limit_version` via an explicit output parameter (`PARAM_BAND_LIMIT = 21`). `MESH_VERSION = 13` (`PARAM_MESH_VERSION`) and `PAYLOAD_VERSION = 5` re-key all mesh/meshpack records.
 - `determinism_manifest` includes the band-limit and relief versions and re-blessed hashes.
+- When syncing/archiving `GEN-025` (`MESH_VERSION = 13`, `12,124 B` at 32 cells), also refresh the slot-size references in `GEN-019`, `STRM-006`, and `REND-016` (matching commit `844258ca` for v12).
 
 ## 5. Timing Harness (`E2-2`) & Cutover (`E2-3`)
 - `E2-2`: `cargo xtask` subcommand (`cargo xtask relief-timing` or `perf relief-timing`, std-only delegating to a release `planet` example/subcommand under the exclusive heavy lock) timing compact tile generation at levels 12–17 and 14–17 separately, 1T and 20T, minimum of 3 interleaved rounds, main vs `recipes-r2` noise and stamps (reporting meadow noise vs stamps for D2), run ONLY in an owner-confirmed quiet window.
