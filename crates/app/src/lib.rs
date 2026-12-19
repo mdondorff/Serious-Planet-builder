@@ -52,6 +52,7 @@ pub mod ui;
 pub mod window;
 pub mod worldfield;
 pub mod worldload;
+pub mod worldpreview;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
