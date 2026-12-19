@@ -4,7 +4,7 @@ Status: draft (cartographer, 2026-12-18)
 Vision: rocks, grass and shrubs stand where the world data puts them, from 1.8 m to 2 km without a visible handover, lit and shadowed like the ground, inside triangle, memory and upload budgets.
 Unlocks: dynamic-lighting O3, layer 2 shadows, forests, cliff meshes, rock collision.
 Directions:
-- placement is a field (CON-07, CON-14) per placement cell: a fixed physical scale per range band from the body radius (ADR 0108), never a LOD tile (CON-30);
+- placement is a field (CON-07, CON-14) per placement cell: a fixed physical scale per placement tier from the body radius (ADR 0108), never a LOD tile (CON-30);
 - inputs: GEN-221's weights and drivers (lake-aware), the local height and slope at each candidate, a kind table in the WorldDefinition;
 - the plan names resident cells (CON-03); buffers hold cell-local f32 offsets, one origin per cell (CON-11); the GPU culls behind amended REND-008 and REND-011 and draws indirect;
 - the base gap to the morphed surface is measured, then closed by an embed or a snap;
