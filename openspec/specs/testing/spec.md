@@ -3823,7 +3823,7 @@ Detail:
 - steep rims and flat coasts are counted apart; a rim point within 2 cells of a bowl cell has 0 binds;
 - continuity: pairs 1e-7 cells apart across the reach's 2- and 3-cell distances, across `h_pre = level` in the 2-3 cell ring with a forced bind, across the band's top, across a cross-fade band's edge on a coast at a cube edge and across a trench's fade differ by under 1 mm;
 - cascades: across the switch of the nearest lake between the two lakes of a cascade the largest step of the drawn ground is reported (it is not a gate);
-- the river line: the relief is 0 on the trench, partial in the fade cell and full two cells out;
+- the river line: the relief is 0 on the trench, partial in the fade cell and full two cells out (deferred per ADR 0122 Consequences and ADR 0129: `the_river_line_is_zero_on_the_trench` remains `#[ignore]` until line placement reaches `ErosionField`);
 - the bench evidence (reported in the PR body, not a tier): the same three counts over 400,000 random points a region on the four bench regions (`C:/DEV/SeriousPlanetData/tmp/ag2/sgt7-rebake/regions.toml`), steep rims and flat coasts apart.
 
 #### Scenario: Fixtures
@@ -3855,7 +3855,7 @@ Verify: B
 Status: active
 Source: S-Erosion-10 E1 (gate: edit next to a tile within node reach = fresh build, CON-29, tier B), ADR 0144 point 3, challenge review of ADR 0144 F7, GEN-231, STRM-034, CON-29, CON-30
 Detail:
-- the field's read reach `r` is GEN-231's (the larger of the reach without recipes and `NODE_REACH_CELLS`); the changed cell lies 1, 4, 6 and 7 layer cells outside the tile, at `r`, and `r + 1` cells outside it;
+- the field's read reach `r` is GEN-231's / STRM-034's (the larger of the reach without recipes, `NODE_REACH_CELLS`, and `ceil(max_stamp_cell_m / cell_m) + 3` for stamp recipes); the changed cell lies 1, 4, 6 and 7 layer cells outside the tile, at `r`, and `r + 1` cells outside it;
 - one changed cell inland, one on a coast where the change flips a sea wet flag (GEN-205);
 - within the reach the tile is invalidated and its rebuilt heights equal the fresh build's bit for bit; beyond it the tile keeps its key and its heights equal the fresh build's bit for bit;
 - the same on 1 and 8 threads, and with the tiles built in two orders.
@@ -3889,7 +3889,7 @@ Detail:
 - alignment: `sum |g|^2 cos 4 theta / sum |g|^2`, theta from the face x axis, `g` the gradient of the slope driver (5-point stencil, 1.5 m along the face axes) at 40,000 random land points; the reference is the same statistic of the stored change's slope; the gate: driver alignment at most the reference plus 0.05 per region;
 - modulation: across-line gradient energy of each non-fallback recipe's share binned by its phase in the layer cell (16 bins), the highest bin over the mean, on 256 m crops at 0.5 m; the gate: at most 2.6 per crop;
 - tier A: a synthetic isotropic layer (spectral slope 3, 1024^2 cells) over a non-flat bake base read by the C1 Catmull-Rom (so a driver that read the C1 base would show its lattice); the plain-read driver's values are printed beside the smoothed one's (the falsifier's strength);
-- tier B: the four bench regions of `C:/DEV/SeriousPlanetData/tmp/ag2/sgt7-rebake/regions.toml` and the crops at the owner's frames 12418, 13341, 51129 and 47911; without the store the test reports NOT RUN, never a pass;
+- local bench (not a tier; `#[ignore]` on CI): the four bench regions of `C:/DEV/SeriousPlanetData/tmp/ag2/sgt7-rebake/regions.toml` and the crops at the owner's frames 12418, 13341, 51129 and 47911; without the store the test reports NOT RUN, never a pass;
 - the gate tightens by itself once the region bake's lattice is fixed (the reference falls with it).
 
 #### Scenario: Synthetic and bench

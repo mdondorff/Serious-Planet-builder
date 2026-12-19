@@ -507,7 +507,7 @@ Detail:
 - a `stamps` recipe adds `stamp` (the stamp id: letters, digits, `-`, `_`), `cell_m` and `texel_m`; a key of the other method is unknown;
 - the refusals are GEN-232's, each naming the body and the key, and the recipe where one is involved (a fault of the table as a whole names none: the recipe count, the fallback count, `blend_power`); a number may be an integer or a float literal in the file; a build before this requirement refuses a file that has the section as an unknown top-level key;
 - canonical text: `[relief.<body>]` and the recipes in order, every key written (defaults resolved), numbers as the shortest round-trip float, `-0.0` as `0.0`, the weight trapezoids in the driver order above; it follows the surface material tables in the file; parse(canonical(x)) equals x and the same table gives the same bytes;
-- the accessor `WorldDefinition::relief_canonical_bytes(body)` gives the canonical text of the body's section as bytes, `None` for a body without a table; the stage that reads the bytes is GEN-232's change, not this requirement's.
+- the accessor `WorldDefinition::relief_canonical_bytes(body)` gives the canonical text of the body's section as bytes, `None` for a body without a table; the relief stage that reads the bytes is specified by GEN-232.
 
 #### Scenario: Without the section
 - **WHEN** a definition without a `relief` section is loaded, written and hashed, and the same definition with a table is hashed
