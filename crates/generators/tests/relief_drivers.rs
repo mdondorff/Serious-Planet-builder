@@ -234,9 +234,7 @@ fn alignment_4fold(sample: &(dyn Fn(f64, f64) -> f64 + Sync), pts: &[(f64, f64)]
     }
 }
 
-// spec: GEN-231, TEST-245
-#[test]
-fn synthetic_isotropic_layer_alignment_and_phase_modulation_stay_within_gates() {
+fn with_synthetic_fixture<F: FnOnce(&ErosionField<'_>, &Arc<ErosionLayer>, &LocalRelief)>(f: F) {
     // 1024^2 isotropic layer (spectral slope 3) on face 0 over a non-flat C1 bake base, with 102 m cell spacing.
     let def = WorldDefinition::single_planet(R, SEED);
     let seed = GenContext::new(&def).body_seed(BodyId::PLANET).unwrap();
@@ -259,164 +257,180 @@ fn synthetic_isotropic_layer_alignment_and_phase_modulation_stay_within_gates() 
         .with_relief_table(&table, &[])
         .unwrap();
     let lr = LocalRelief::compile(&table, "0", SEED, R, &[]).unwrap();
+    f(&field, &layer, &lr);
+}
 
-    // 40,000 random land points well inside face 0.
-    let mut rng = SplitMix64(0x2450_4000);
-    let pts: Vec<(f64, f64)> =
-        (0..40_000).map(|_| (32.0 + rng.next_f64() * (N as f64 - 64.0), 32.0 + rng.next_f64() * (N as f64 - 64.0))).collect();
-    // 1.5 m at the 102 m cell spacing is 1.5 / 102 layer cells.
-    let step_cells = 1.5 / 102.0;
+// spec: GEN-231, TEST-245
+#[test]
+fn synthetic_isotropic_layer_driver_alignment_stays_within_gate() {
+    let face = Face(0);
+    with_synthetic_fixture(|field, layer, _| {
+        // 40,000 random land points well inside face 0.
+        let mut rng = SplitMix64(0x2450_4000);
+        let pts: Vec<(f64, f64)> =
+            (0..40_000).map(|_| (32.0 + rng.next_f64() * (N as f64 - 64.0), 32.0 + rng.next_f64() * (N as f64 - 64.0))).collect();
+        // 1.5 m at the 102 m cell spacing is 1.5 / 102 layer cells.
+        let step_cells = 1.5 / 102.0;
 
-    let smoothed_slope = |x: f64, y: f64| -> f64 {
-        let d = dir_on_face(face, x, y);
-        let (grad, _) = field.relief_point_drivers(d).unwrap();
-        libm::atan(grad.length())
-    };
-    let ref_slope = |x: f64, y: f64| -> f64 {
-        let d = dir_on_face(face, x, y);
-        let (_, gl, _) = layer.smoothed_on_face(face, d).unwrap();
-        libm::atan(gl.length() / R)
-    };
-    let plain_slope = |x: f64, y: f64| -> f64 {
-        let h_at = |xx: f64, yy: f64| {
-            let d = dir_on_face(face, xx, yy);
-            field.base_elevation(d) + layer.change_at(d).unwrap()
+        let smoothed_slope = |x: f64, y: f64| -> f64 {
+            let d = dir_on_face(face, x, y);
+            let (grad, _) = field.relief_point_drivers(d).unwrap();
+            libm::atan(grad.length())
         };
-        let eps = 0.005;
-        let cell_m = R * core::f64::consts::FRAC_PI_2 / N as f64;
-        let gx = (h_at(x + eps, y) - h_at(x - eps, y)) / (2.0 * eps * cell_m);
-        let gy = (h_at(x, y + eps) - h_at(x, y - eps)) / (2.0 * eps * cell_m);
-        libm::atan(libm::sqrt(gx * gx + gy * gy))
-    };
+        let ref_slope = |x: f64, y: f64| -> f64 {
+            let d = dir_on_face(face, x, y);
+            let (_, gl, _) = layer.smoothed_on_face(face, d).unwrap();
+            libm::atan(gl.length() / R)
+        };
+        let plain_slope = |x: f64, y: f64| -> f64 {
+            let h_at = |xx: f64, yy: f64| {
+                let d = dir_on_face(face, xx, yy);
+                field.base_elevation(d) + layer.change_at(d).unwrap()
+            };
+            let eps = 0.005;
+            let cell_m = R * core::f64::consts::FRAC_PI_2 / N as f64;
+            let gx = (h_at(x + eps, y) - h_at(x - eps, y)) / (2.0 * eps * cell_m);
+            let gy = (h_at(x, y + eps) - h_at(x, y - eps)) / (2.0 * eps * cell_m);
+            libm::atan(libm::sqrt(gx * gx + gy * gy))
+        };
 
-    let a_driver = alignment_4fold(&smoothed_slope, &pts, step_cells);
-    let a_ref = alignment_4fold(&ref_slope, &pts, step_cells);
-    let a_plain = alignment_4fold(&plain_slope, &pts, step_cells);
-    println!(
-        "TEST-245 synthetic alignment: driver {a_driver:.4}, ref {a_ref:.4} (gate <= {:.4}), plain falsifier {a_plain:.4}",
-        a_ref + 0.05
-    );
-    assert!(
-        a_driver <= a_ref + 0.05,
-        "driver 4-fold alignment {a_driver:.4} exceeds ref + 0.05 ({:.4}); plain falsifier {a_plain:.4}",
-        a_ref + 0.05
-    );
-
-    // Find 3 active transition crops (where rock share actively varies across [0, 1]) and measure 256 m crops at 0.5 m (512 x 512 samples).
-    let mut origins = Vec::new();
-    let mut scan_rng = SplitMix64(0x2450_c000);
-    for _ in 0..4000 {
-        if origins.len() >= 3 {
-            break;
-        }
-        let ox = 64.0 + scan_rng.next_f64() * (N as f64 - 128.0);
-        let oy = 64.0 + scan_rng.next_f64() * (N as f64 - 128.0);
-        let d = dir_on_face(face, ox + 1.25, oy + 1.25);
-        let (grad, curv) = field.relief_point_drivers(d).unwrap();
-        let sdeg = libm::atan(grad.length()).to_degrees();
-        let sh = lr.shares(&lr.weights(&[1.0; 8], sdeg, curv))[0];
-        if (0.15..=0.85).contains(&sh) {
-            origins.push((ox, oy));
-        }
-    }
-    assert_eq!(origins.len(), 3, "must find 3 crops with active rock-share transitions");
-
-    let crop_n = 512usize; // 256 m at 0.5 m spacing
-    let dcell = 0.5 / 102.0;
-    let results: Vec<(usize, f64, f64, f64, f64, f64)> = std::thread::scope(|sc| {
-        let hs: Vec<_> = origins
-            .iter()
-            .enumerate()
-            .map(|(ci, &(ox, oy))| {
-                let field = &field;
-                let layer = &layer;
-                let lr = &lr;
-                sc.spawn(move || {
-                    let mut grid_s = vec![0.0f64; crop_n * crop_n];
-                    let mut grid_curv = vec![0.0f64; crop_n * crop_n];
-                    let pad_n = crop_n + 2;
-                    let mut h_plain = vec![0.0f64; pad_n * pad_n];
-                    let cell_m = R * core::f64::consts::FRAC_PI_2 / N as f64;
-                    let step_m = dcell * cell_m;
-                    for iy in 0..pad_n {
-                        let fy = oy + (iy as f64 - 1.0) * dcell;
-                        for ix in 0..pad_n {
-                            let fx = ox + (ix as f64 - 1.0) * dcell;
-                            let d = dir_on_face(face, fx, fy);
-                            h_plain[iy * pad_n + ix] = field.base_elevation(d) + layer.change_at(d).unwrap();
-                            if ix >= 1 && ix <= crop_n && iy >= 1 && iy <= crop_n {
-                                let (_, curv) = field.relief_point_drivers(d).unwrap();
-                                let idx = (iy - 1) * crop_n + (ix - 1);
-                                grid_s[idx] = field.relief_shares_at(d).unwrap()[0];
-                                grid_curv[idx] = curv;
-                            }
-                        }
-                    }
-                    let mut grid_plain = vec![0.0f64; crop_n * crop_n];
-                    for iy in 0..crop_n {
-                        for ix in 0..crop_n {
-                            let py = iy + 1;
-                            let px = ix + 1;
-                            let gx = (h_plain[py * pad_n + px + 1] - h_plain[py * pad_n + px - 1]) / (2.0 * step_m);
-                            let gy = (h_plain[(py + 1) * pad_n + px] - h_plain[(py - 1) * pad_n + px]) / (2.0 * step_m);
-                            let ps = libm::atan(libm::sqrt(gx * gx + gy * gy)).to_degrees();
-                            let idx = iy * crop_n + ix;
-                            let wp = lr.weights(&[1.0; 8], ps, grid_curv[idx]);
-                            grid_plain[idx] = lr.shares(&wp)[0];
-                        }
-                    }
-                    let measure = |grid: &[f64]| -> (f64, f64, f64, f64) {
-                        let mut bins_all = [0.0f64; 16];
-                        let mut cnt_all = [0usize; 16];
-                        let mut bins_x = [0.0f64; 16];
-                        let mut cnt_x = [0usize; 16];
-                        let mut bins_y = [0.0f64; 16];
-                        let mut cnt_y = [0usize; 16];
-                        for iy in 1..crop_n - 1 {
-                            let py = oy + iy as f64 * dcell;
-                            let by = ((py - libm::floor(py)) * 16.0).min(15.0) as usize;
-                            for ix in 1..crop_n - 1 {
-                                let px = ox + ix as f64 * dcell;
-                                let bx = ((px - libm::floor(px)) * 16.0).min(15.0) as usize;
-                                let gx = grid[iy * crop_n + ix + 1] - grid[iy * crop_n + ix - 1];
-                                let gy = grid[(iy + 1) * crop_n + ix] - grid[(iy - 1) * crop_n + ix];
-                                bins_x[bx] += gx * gx;
-                                cnt_x[bx] += 1;
-                                bins_y[by] += gy * gy;
-                                cnt_y[by] += 1;
-                                bins_all[bx] += gx * gx;
-                                cnt_all[bx] += 1;
-                                bins_all[by] += gy * gy;
-                                cnt_all[by] += 1;
-                            }
-                        }
-                        let mod_ratio = |bins: &[f64; 16], cnt: &[usize; 16]| -> (f64, f64) {
-                            let means: Vec<f64> = (0..16).map(|b| if cnt[b] > 0 { bins[b] / cnt[b] as f64 } else { 0.0 }).collect();
-                            let overall = means.iter().sum::<f64>() / 16.0;
-                            let ratio = if overall <= 1e-20 { 1.0 } else { means.iter().copied().fold(0.0f64, f64::max) / overall };
-                            (ratio, overall)
-                        };
-                        let (mall, eall) = mod_ratio(&bins_all, &cnt_all);
-                        let (mx, _) = mod_ratio(&bins_x, &cnt_x);
-                        let (my, _) = mod_ratio(&bins_y, &cnt_y);
-                        (mall, mx, my, eall)
-                    };
-                    let (m_sm, mx, my, energy) = measure(&grid_s);
-                    let (m_pl, _, _, _) = measure(&grid_plain);
-                    (ci, m_sm, mx, my, m_pl, energy)
-                })
-            })
-            .collect();
-        hs.into_iter().map(|h| h.join().unwrap()).collect()
-    });
-    let mut worst_mod = 0.0f64;
-    for (ci, m_sm, mx, my, m_pl, energy) in results {
-        assert!(energy > 1e-10, "synthetic crop {ci} had zero share transition energy ({energy:.3e})");
-        worst_mod = worst_mod.max(m_sm);
+        let a_driver = alignment_4fold(&smoothed_slope, &pts, step_cells);
+        let a_ref = alignment_4fold(&ref_slope, &pts, step_cells);
+        let a_plain = alignment_4fold(&plain_slope, &pts, step_cells);
         println!(
-            "TEST-245 synthetic crop {ci}: mod {m_sm:.3} (x {mx:.3}, y {my:.3}, gate <= 2.6), plain falsifier {m_pl:.3}, energy {energy:.3e}"
+            "TEST-245 synthetic alignment: driver {a_driver:.4}, ref {a_ref:.4} (gate <= {:.4}), plain falsifier {a_plain:.4}",
+            a_ref + 0.05
         );
-        assert!(m_sm <= 2.6, "synthetic crop {ci} phase modulation {m_sm:.3} > 2.6 (plain falsifier {m_pl:.3})");
-    }
-    println!("TEST-245 synthetic worst modulation: {worst_mod:.3} <= 2.6");
+        assert!(
+            a_driver <= a_ref + 0.05,
+            "driver 4-fold alignment {a_driver:.4} exceeds ref + 0.05 ({:.4}); plain falsifier {a_plain:.4}",
+            a_ref + 0.05
+        );
+    });
+}
+
+fn check_phase_modulation_crop(crop_idx: usize) {
+    let face = Face(0);
+    with_synthetic_fixture(|field, layer, lr| {
+        // Find 3 active transition crops (where rock share actively varies across [0, 1]) and measure 256 m crops at 0.5 m (512 x 512 samples).
+        let mut origins = Vec::new();
+        let mut scan_rng = SplitMix64(0x2450_c000);
+        for _ in 0..4000 {
+            if origins.len() >= 3 {
+                break;
+            }
+            let ox = 64.0 + scan_rng.next_f64() * (N as f64 - 128.0);
+            let oy = 64.0 + scan_rng.next_f64() * (N as f64 - 128.0);
+            let d = dir_on_face(face, ox + 1.25, oy + 1.25);
+            let (grad, curv) = field.relief_point_drivers(d).unwrap();
+            let sdeg = libm::atan(grad.length()).to_degrees();
+            let sh = lr.shares(&lr.weights(&[1.0; 8], sdeg, curv))[0];
+            if (0.15..=0.85).contains(&sh) {
+                origins.push((ox, oy));
+            }
+        }
+        assert_eq!(origins.len(), 3, "must find 3 crops with active rock-share transitions");
+
+        let (ox, oy) = origins[crop_idx];
+        let crop_n = 512usize; // 256 m at 0.5 m spacing
+        let dcell = 0.5 / 102.0;
+        let mut grid_s = vec![0.0f64; crop_n * crop_n];
+        let pad_n = crop_n + 2;
+        let mut h_plain = vec![0.0f64; pad_n * pad_n];
+        let cell_m = R * core::f64::consts::FRAC_PI_2 / N as f64;
+        let step_m = dcell * cell_m;
+        let inv_step2 = 1.0 / (step_m * step_m);
+        for iy in 0..pad_n {
+            let fy = oy + (iy as f64 - 1.0) * dcell;
+            for ix in 0..pad_n {
+                let fx = ox + (ix as f64 - 1.0) * dcell;
+                let d = dir_on_face(face, fx, fy);
+                h_plain[iy * pad_n + ix] = field.base_elevation(d) + layer.change_at(d).unwrap();
+                if ix >= 1 && ix <= crop_n && iy >= 1 && iy <= crop_n {
+                    let idx = (iy - 1) * crop_n + (ix - 1);
+                    grid_s[idx] = field.relief_shares_at(d).unwrap()[0];
+                }
+            }
+        }
+        let mut grid_plain = vec![0.0f64; crop_n * crop_n];
+        for iy in 0..crop_n {
+            for ix in 0..crop_n {
+                let py = iy + 1;
+                let px = ix + 1;
+                let h0 = h_plain[py * pad_n + px];
+                let hx_p = h_plain[py * pad_n + px + 1];
+                let hx_m = h_plain[py * pad_n + px - 1];
+                let hy_p = h_plain[(py + 1) * pad_n + px];
+                let hy_m = h_plain[(py - 1) * pad_n + px];
+                let gx = (hx_p - hx_m) / (2.0 * step_m);
+                let gy = (hy_p - hy_m) / (2.0 * step_m);
+                let ps = libm::atan(libm::sqrt(gx * gx + gy * gy)).to_degrees();
+                let pcurv = (hx_p + hx_m + hy_p + hy_m - 4.0 * h0) * inv_step2;
+                let idx = iy * crop_n + ix;
+                let wp = lr.weights(&[1.0; 8], ps, pcurv);
+                grid_plain[idx] = lr.shares(&wp)[0];
+            }
+        }
+        let measure = |grid: &[f64]| -> (f64, f64, f64, f64) {
+            let mut bins_all = [0.0f64; 16];
+            let mut cnt_all = [0usize; 16];
+            let mut bins_x = [0.0f64; 16];
+            let mut cnt_x = [0usize; 16];
+            let mut bins_y = [0.0f64; 16];
+            let mut cnt_y = [0usize; 16];
+            for iy in 1..crop_n - 1 {
+                let py = oy + iy as f64 * dcell;
+                let by = ((py - libm::floor(py)) * 16.0).min(15.0) as usize;
+                for ix in 1..crop_n - 1 {
+                    let px = ox + ix as f64 * dcell;
+                    let bx = ((px - libm::floor(px)) * 16.0).min(15.0) as usize;
+                    let gx = grid[iy * crop_n + ix + 1] - grid[iy * crop_n + ix - 1];
+                    let gy = grid[(iy + 1) * crop_n + ix] - grid[(iy - 1) * crop_n + ix];
+                    bins_x[bx] += gx * gx;
+                    cnt_x[bx] += 1;
+                    bins_y[by] += gy * gy;
+                    cnt_y[by] += 1;
+                    bins_all[bx] += gx * gx;
+                    cnt_all[bx] += 1;
+                    bins_all[by] += gy * gy;
+                    cnt_all[by] += 1;
+                }
+            }
+            let mod_ratio = |bins: &[f64; 16], cnt: &[usize; 16]| -> (f64, f64) {
+                let means: Vec<f64> = (0..16).map(|b| if cnt[b] > 0 { bins[b] / cnt[b] as f64 } else { 0.0 }).collect();
+                let overall = means.iter().sum::<f64>() / 16.0;
+                let ratio = if overall <= 1e-20 { 1.0 } else { means.iter().copied().fold(0.0f64, f64::max) / overall };
+                (ratio, overall)
+            };
+            let (mall, eall) = mod_ratio(&bins_all, &cnt_all);
+            let (mx, _) = mod_ratio(&bins_x, &cnt_x);
+            let (my, _) = mod_ratio(&bins_y, &cnt_y);
+            (mall, mx, my, eall)
+        };
+        let (m_sm, mx, my, energy) = measure(&grid_s);
+        let (m_pl, _, _, _) = measure(&grid_plain);
+        assert!(energy > 1e-10, "synthetic crop {crop_idx} had zero share transition energy ({energy:.3e})");
+        println!(
+            "TEST-245 synthetic crop {crop_idx}: mod {m_sm:.3} (x {mx:.3}, y {my:.3}, gate <= 2.6), plain falsifier {m_pl:.3}, energy {energy:.3e}"
+        );
+        assert!(m_sm <= 2.6, "synthetic crop {crop_idx} phase modulation {m_sm:.3} > 2.6 (plain falsifier {m_pl:.3})");
+    });
+}
+
+// spec: GEN-231, TEST-245
+#[test]
+fn synthetic_isotropic_layer_phase_modulation_crop_0() {
+    check_phase_modulation_crop(0);
+}
+
+// spec: GEN-231, TEST-245
+#[test]
+fn synthetic_isotropic_layer_phase_modulation_crop_1() {
+    check_phase_modulation_crop(1);
+}
+
+// spec: GEN-231, TEST-245
+#[test]
+fn synthetic_isotropic_layer_phase_modulation_crop_2() {
+    check_phase_modulation_crop(2);
 }
