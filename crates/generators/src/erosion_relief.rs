@@ -11,10 +11,101 @@ use planet_core::cube::{direction_to_face, face_to_direction, TangentWarp};
 use planet_core::{smoothstep, Face, Vec3};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 const MEMO_CAP: usize = 1 << 16;
 const NODES: usize = local_relief::plan::MAX_RECIPES;
+const NODE_PYRAMID_TILES_CAP: usize = 4096;
+const MAX_NODE_CAP_TILES: usize = 32;
+const NODE_FACE_LIPSCHITZ: f64 = 2.0;
+
+/// One layer tile's node-product presence pyramid (GEN-203): level 0 holds one `u8` recipe mask per node (`node_product[r] > 0`),
+/// pooled 2x2 by bitwise OR up to a 1x1 root so nested caps descend monotonically.
+struct NodePyramidTile {
+    tile_nodes: usize,
+    levels: Vec<Vec<u8>>,
+}
+
+impl NodePyramidTile {
+    fn from_leaves(tile_nodes: usize, leaves: Vec<u8>) -> NodePyramidTile {
+        let mut levels = vec![leaves];
+        let mut side = tile_nodes;
+        while side > 1 {
+            let next_side = side.div_ceil(2);
+            let prev = levels.last().unwrap();
+            let mut next = vec![0u8; next_side * next_side];
+            for ny in 0..next_side {
+                for nx in 0..next_side {
+                    let mut m = 0u8;
+                    for dy in 0..2 {
+                        let py = ny * 2 + dy;
+                        if py >= side {
+                            continue;
+                        }
+                        for dx in 0..2 {
+                            let px = nx * 2 + dx;
+                            if px >= side {
+                                continue;
+                            }
+                            m |= prev[py * side + px];
+                        }
+                    }
+                    next[ny * next_side + nx] = m;
+                }
+            }
+            levels.push(next);
+            side = next_side;
+        }
+        NodePyramidTile { tile_nodes, levels }
+    }
+
+    fn level_side(&self, level: usize) -> usize {
+        let mut s = self.tile_nodes;
+        for _ in 0..level {
+            s = s.div_ceil(2);
+        }
+        s
+    }
+
+    fn mask_at(&self, level: usize, x: usize, y: usize) -> u8 {
+        let s = self.level_side(level);
+        self.levels[level][y * s + x]
+    }
+}
+
+fn node_products_mask(products: &[f64; NODES], count: usize) -> u8 {
+    let mut m = 0u8;
+    for (i, &v) in products.iter().enumerate().take(count) {
+        if v > 0.0 || !v.is_finite() {
+            m |= 1u8 << i;
+        }
+    }
+    m
+}
+
+/// Sphere bounding centre and angular radius of a face box `[s0, s1] x [t0, t1]` on `face`.
+fn face_box_cap(face: Face, s0: f64, t0: f64, s1: f64, t1: f64) -> (Vec3, f64) {
+    let sc = 0.5 * (s0 + s1);
+    let tc = 0.5 * (t0 + t1);
+    let c = face_to_direction(&TangentWarp, face, sc, tc);
+    let mut max_ang = 0.0f64;
+    for (s, t) in [(s0, t0), (s1, t0), (s0, t1), (s1, t1)] {
+        let d = face_to_direction(&TangentWarp, face, s, t);
+        let ang = libm::acos(c.dot(d).clamp(-1.0, 1.0));
+        if ang > max_ang {
+            max_ang = ang;
+        }
+    }
+    (c, max_ang)
+}
+
+fn caps_overlap(c1: Vec3, r1: f64, c2: Vec3, r2: f64) -> bool {
+    let sum = r1 + r2;
+    if sum >= core::f64::consts::PI {
+        return true;
+    }
+    c1.dot(c2) >= libm::cos(sum) - 1e-12
+}
 
 type NodeMemo = (u64, HashMap<(u8, i64, i64), [f64; NODES]>);
 type FallMemo = (u64, HashMap<(u8, i64, i64, u64), [f64; 2]>);
@@ -24,10 +115,11 @@ thread_local! {
     static FALL_MEMO: RefCell<FallMemo> = RefCell::new((0, HashMap::new()));
 }
 
-/// The compiled relief of a field and the inputs it makes once (the seed's lithology for the `hardness` driver).
+/// The compiled relief of a field and the inputs it makes once (the seed's lithology for the `hardness` driver, and lazy node-product pyramid tiles).
 pub struct ReliefStage {
     pub(super) lr: Arc<LocalRelief>,
     lithology: OnceLock<Arc<crate::lithology::Lithology>>,
+    node_pyramid: RwLock<HashMap<(u8, u32, u32), Arc<NodePyramidTile>>>,
 }
 
 /// One read of the relief stage at a point (GEN-230, GEN-234), for tests and probes.
@@ -112,13 +204,13 @@ fn shore_phi(x: f64, band: f64) -> f64 {
 
 impl ReliefStage {
     pub fn new(lr: Arc<LocalRelief>) -> ReliefStage {
-        ReliefStage { lr, lithology: OnceLock::new() }
+        ReliefStage { lr, lithology: OnceLock::new(), node_pyramid: RwLock::new(HashMap::new()) }
     }
 }
 
 impl ErosionField<'_> {
     /// Turns the local relief of a recipe table on (GEN-230): needs the erosion layer (its sea level is the split's), refuses a second call; the relief's
-    /// key (the version, the table's canonical bytes, the plan and the packs' hashes) enters the inputs hash and the implementation id ends in `+relief`.
+    /// key (the version, the table's canonical bytes, the plan and the packs' hashes) enters the inputs hash and the implementation id ends in `+localrelief`.
     /// Without the call the field is today's, bit for bit.
     pub fn with_local_relief(mut self, lr: Arc<LocalRelief>) -> Result<Self, String> {
         if self.layer.is_none() {
@@ -159,6 +251,41 @@ impl ErosionField<'_> {
             }
             _ => without,
         }
+    }
+
+    /// Whether a layer edit at cell `(edit_face, edit_i, edit_j)` lies within `relief_read_reach_cells()` of `tile` (STRM-034, GEN-231).
+    /// Used by commit invalidation and `TEST-243`: tiles within the reach are invalidated and rebuilt; tiles beyond it keep their key.
+    pub fn layer_edit_reaches_tile(&self, tile: planet_core::TileId, edit_face: Face, edit_i: i64, edit_j: i64) -> bool {
+        let Some((layer, _)) = &self.layer else { return false };
+        let n = layer.cells() as f64;
+        let reach = f64::from(self.relief_read_reach_cells());
+        let tiles = f64::from(1u32 << tile.level());
+        let x0 = f64::from(tile.x()) / tiles * n;
+        let x1 = f64::from(tile.x() + 1) / tiles * n;
+        let y0 = f64::from(tile.y()) / tiles * n;
+        let y1 = f64::from(tile.y() + 1) / tiles * n;
+        if edit_face == tile.face() {
+            let (ex, ey) = (edit_i as f64 + 0.5, edit_j as f64 + 0.5);
+            let dx = (ex - x1).max(x0 - ex).max(0.0);
+            let dy = (ey - y1).max(y0 - ey).max(0.0);
+            if dx <= reach && dy <= reach {
+                return true;
+            }
+            if x0 > reach && x1 < n - reach && y0 > reach && y1 < n - reach {
+                return false;
+            }
+        }
+        let d_edit =
+            face_to_direction(&TangentWarp, edit_face, 2.0 * (edit_i as f64 + 0.5) / n - 1.0, 2.0 * (edit_j as f64 + 0.5) / n - 1.0);
+        if let Some((s, t)) = face_coords(tile.face(), d_edit) {
+            let (ex, ey) = ((s + 1.0) * 0.5 * n, (t + 1.0) * 0.5 * n);
+            let dx = (ex - x1).max(x0 - ex).max(0.0);
+            let dy = (ey - y1).max(y0 - ey).max(0.0);
+            if dx <= reach && dy <= reach {
+                return true;
+            }
+        }
+        false
     }
 
     /// The base composed as GEN-099 composes it with `detail`: `e + detail`, or `m + k (e - m) + k detail` with the channels (`km` their read).
@@ -261,6 +388,11 @@ impl ErosionField<'_> {
         let s_river = 1.0;
         let big_f = s_sea * s_lake * s_river;
         let h_nonet = h_pre + big_f * f * rel.r;
+        // Record any non-finite relief height before the safety net's `max` (f64::max would otherwise hide NaN).
+        if !h_nonet.is_finite() {
+            self.fail_text("local relief produced a non-finite height before the safety net");
+            return nan;
+        }
         let mut h = h_nonet;
         h = h.max(h_pre.min(sea));
         if let Some((level, w_r, _, _)) = lake {
@@ -268,6 +400,10 @@ impl ErosionField<'_> {
                 out.bind_lake = h_pre >= level && h_nonet < level;
                 h = if w_r >= 1.0 { h.max(h_pre.min(level)) } else { h + w_r * (h_pre.min(level) - h).max(0.0) };
             }
+        }
+        if !h.is_finite() {
+            self.fail_text("local relief produced a non-finite height after the safety net");
+            return nan;
         }
         out.bind_sea = h_pre >= sea && h_nonet < sea;
         out.r = rel.r;
@@ -296,8 +432,19 @@ impl ErosionField<'_> {
         Ok((g * (1.0 / r), lap / (r * r)))
     }
 
+    /// The scalar driver surface `B_s + L_s` on `face` at `dir`, plus its analytic tangent gradient (metres per metre) and Laplacian (1/m), for TEST-240's 1e-9 identity check.
+    #[doc(hidden)]
+    pub fn relief_driver_surface_on_face(&self, face: Face, dir: Vec3) -> Result<(f64, Vec3, f64), String> {
+        let Some((layer, _)) = &self.layer else { return Err("the point drivers read the erosion layer".into()) };
+        let (vb, gb, lb) = self.relief_bspline_base(face, dir)?;
+        let (vl, gl, ll) = layer.smoothed_on_face(face, dir)?;
+        let r = self.radius_m;
+        Ok((vb + vl, (gb + gl) * (1.0 / r), (lb + ll) / (r * r)))
+    }
+
     /// `B_s` of `face` at `dir` (GEN-231): the cubic B-spline of the bake's 4 x 4 lattice stencil on the face's plane (ghost nodes beyond the edge read
-    /// as `c1_node` reads them), with its tangent gradient in metres per radian and its Laplacian in metres per radian squared. Drivers only.
+    /// as `c1_node` reads them; relief channels `m + k (e - m)` applied at the stencil nodes when active), with its tangent gradient in metres per radian
+    /// and its Laplacian in metres per radian squared. Drivers only.
     fn relief_bspline_base(&self, face: Face, dir: Vec3) -> Result<(f64, Vec3, f64), String> {
         let (s, t) = face_coords(face, dir).ok_or_else(|| format!("direction {dir:?} is behind face {}", face.0))?;
         let res = self.src.res();
@@ -309,14 +456,27 @@ impl ErosionField<'_> {
         let mut p = [[0.0f64; 4]; 4];
         for (r, row) in p.iter_mut().enumerate() {
             for (c, v) in row.iter_mut().enumerate() {
-                *v = crate::global::c1_node(&self.src, &TangentWarp, face, i0 + c as i64, j0 + r as i64).map_err(|e| format!("{e:?}"))?;
+                let (ni, nj) = (i0 + c as i64, j0 + r as i64);
+                let e = crate::global::c1_node(&self.src, &TangentWarp, face, ni, nj).map_err(|e| format!("{e:?}"))?;
+                *v = match &self.relief_channels {
+                    None => e,
+                    Some(rc) => {
+                        let nd = face_to_direction(&TangentWarp, face, ni as f64 / half - 1.0, nj as f64 / half - 1.0);
+                        let (k, m) = rc.at(nd);
+                        m + k * (e - m)
+                    }
+                };
             }
         }
         let (v, gx, gy, lxx, lyy, lxy) = crate::erosion_layer::bspline_value_gradient_lap(&p, tu, tv);
-        let at = |xx: f64, yy: f64| face_to_direction(&TangentWarp, face, xx / half - 1.0, yy / half - 1.0);
-        let tan = |q: Vec3| q - dir * q.dot(dir);
-        let a = tan(at(x + 0.5, y) - at(x - 0.5, y));
-        let b = tan(at(x, y + 0.5) - at(x, y - 0.5));
+        // Exact analytic tangent vectors d(dir)/dx and d(dir)/dy for TangentWarp (radians per bake cell).
+        let w = dir.dot(face.normal());
+        let (eu, ev) = (face.u_axis(), face.v_axis());
+        let (du, dv) = (dir.dot(eu), dir.dot(ev));
+        let (u, v_coord) = (du / w, dv / w);
+        let k = core::f64::consts::FRAC_PI_4 / half;
+        let a = (eu - dir * du) * (w * k * (1.0 + u * u));
+        let b = (ev - dir * dv) * (w * k * (1.0 + v_coord * v_coord));
         let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
         let det = aa * bb - ab * ab;
         let (al, be) = ((gx * bb - gy * ab) / det, (gy * aa - gx * ab) / det);
@@ -532,62 +692,258 @@ impl ErosionField<'_> {
     }
 
     /// The nearest bowl cell's lake within `LAKE_REACH_CELLS` of `dir` (GEN-234): its level, the reach weight `w_r`, the distance `d` in layer cells
-    /// to the cell's square and whether `d = 0`. The 7 x 7 cells round the point's cell are searched (a cell beyond the face's edge is the
-    /// neighbouring face's cell at its centre's direction); a tie of distance takes the lower level, then the cell order.
+    /// to the cell's square and whether `d = 0`. Every face whose grid lies within `LAKE_REACH_CELLS` of `dir` is searched in that face's own cell
+    /// coordinates so distance and tie-breaking are symmetric across cube edges and corners; a tie of distance takes the lower level, then face/cell order.
     pub fn relief_nearest_bowl(&self, dir: Vec3) -> Option<(f64, f64, f64, bool)> {
         let halo = self.halo.as_ref()?;
         let lakes = halo.lakes()?;
         let n = lakes.cells() as i64;
         let nf = n as f64;
-        let (face, s, t) = direction_to_face(&TangentWarp, dir);
-        let (x, y) = ((s + 1.0) * 0.5 * nf, (t + 1.0) * 0.5 * nf);
-        let (i0, j0) = (libm::floor(x) as i64, libm::floor(y) as i64);
-        let reach = local_relief::LAKE_REACH_CELLS as i64;
-        let (bi0, bj0, bi1, bj1) = (i0 - reach - 1, j0 - reach - 1, i0 + reach + 1, j0 + reach + 1);
-        if bi0 >= 0 && bj0 >= 0 && bi1 < n && bj1 < n && lakes.lake_free_box(face, bi0, bj0, bi1, bj1) {
-            return None;
-        }
-        let mut best: Option<(f64, f64, i64, i64)> = None;
-        for dj in -reach..=reach {
-            for di in -reach..=reach {
-                let (ci, cj) = (i0 + di, j0 + dj);
-                let cell = if (0..n).contains(&ci) && (0..n).contains(&cj) {
-                    lakes.bowl_at(face, ci, cj)
-                } else {
-                    let cd = face_to_direction(&TangentWarp, face, 2.0 * (ci as f64 + 0.5) / nf - 1.0, 2.0 * (cj as f64 + 0.5) / nf - 1.0);
-                    let (f2, s2, t2) = direction_to_face(&TangentWarp, cd);
-                    let at = |u: f64| (libm::floor((u + 1.0) * 0.5 * nf) as i64).clamp(0, n - 1);
-                    lakes.bowl_at(f2, at(s2), at(t2))
-                };
-                let c = match cell {
-                    Ok(Some(c)) => c,
-                    Ok(None) => continue,
-                    Err(er) => {
-                        self.fail(&er);
-                        continue;
+        let reach_f = local_relief::LAKE_REACH_CELLS;
+        let reach = reach_f as i64;
+        let mut best: Option<(f64, f64, u8, i64, i64)> = None;
+        for f in 0..6u8 {
+            let face = Face(f);
+            let Some((s, t)) = face_coords(face, dir) else { continue };
+            let (x, y) = ((s + 1.0) * 0.5 * nf, (t + 1.0) * 0.5 * nf);
+            if x < -reach_f || x > nf + reach_f || y < -reach_f || y > nf + reach_f {
+                continue;
+            }
+            let (i0, j0) = (libm::floor(x) as i64, libm::floor(y) as i64);
+            let (ci_lo, ci_hi) = ((i0 - reach).max(0), (i0 + reach).min(n - 1));
+            let (cj_lo, cj_hi) = ((j0 - reach).max(0), (j0 + reach).min(n - 1));
+            if ci_lo > ci_hi || cj_lo > cj_hi {
+                continue;
+            }
+            if lakes.lake_free_box(face, ci_lo, cj_lo, ci_hi, cj_hi) {
+                continue;
+            }
+            for cj in cj_lo..=cj_hi {
+                for ci in ci_lo..=ci_hi {
+                    let c = match lakes.bowl_at(face, ci, cj) {
+                        Ok(Some(c)) => c,
+                        Ok(None) => continue,
+                        Err(er) => {
+                            self.fail(&er);
+                            continue;
+                        }
+                    };
+                    let dx = (ci as f64 - x).max(x - (ci + 1) as f64).max(0.0);
+                    let dy = (cj as f64 - y).max(y - (cj + 1) as f64).max(0.0);
+                    let d = libm::sqrt(dx * dx + dy * dy);
+                    let better = match best {
+                        None => true,
+                        Some((bd, bl, bf, bi, bj)) => {
+                            d < bd || (d == bd && (c.level_m < bl || (c.level_m == bl && (f, cj, ci) < (bf, bj, bi))))
+                        }
+                    };
+                    if better {
+                        best = Some((d, c.level_m, f, ci, cj));
                     }
-                };
-                let dx = (ci as f64 - x).max(x - (ci + 1) as f64).max(0.0);
-                let dy = (cj as f64 - y).max(y - (cj + 1) as f64).max(0.0);
-                let d = libm::sqrt(dx * dx + dy * dy);
-                let better = match best {
-                    None => true,
-                    Some((bd, bl, bi, bj)) => d < bd || (d == bd && (c.level_m < bl || (c.level_m == bl && (cj, ci) < (bj, bi)))),
-                };
-                if better {
-                    best = Some((d, c.level_m, ci, cj));
                 }
             }
         }
-        let (d, level, _, _) = best?;
-        if d >= local_relief::LAKE_REACH_CELLS {
+        let (d, level, _, _, _) = best?;
+        if d >= reach_f {
             return None;
         }
-        let w_r = if d <= local_relief::LAKE_REACH_FULL_CELLS {
-            1.0
-        } else {
-            1.0 - smoothstep(local_relief::LAKE_REACH_FULL_CELLS, local_relief::LAKE_REACH_CELLS, d)
-        };
+        let w_r =
+            if d <= local_relief::LAKE_REACH_FULL_CELLS { 1.0 } else { 1.0 - smoothstep(local_relief::LAKE_REACH_FULL_CELLS, reach_f, d) };
         Some((level, w_r, d, d == 0.0))
+    }
+
+    /// Lazy tile-level node-product presence pyramid for `(face, ti, tj)` (GEN-203).
+    fn relief_node_pyramid_tile(&self, stage: &ReliefStage, face: Face, ti: u32, tj: u32, tile_nodes: usize) -> Arc<NodePyramidTile> {
+        let key = (face.0, ti, tj);
+        if let Ok(guard) = stage.node_pyramid.read() {
+            if let Some(t) = guard.get(&key) {
+                return Arc::clone(t);
+            }
+        }
+        let nrec = stage.lr.plan().recipes().len();
+        let base_i = ti as i64 * tile_nodes as i64;
+        let base_j = tj as i64 * tile_nodes as i64;
+        let mut leaves = vec![0u8; tile_nodes * tile_nodes];
+        for ly in 0..tile_nodes {
+            for lx in 0..tile_nodes {
+                let prod = self.relief_node(stage, face, base_i + lx as i64, base_j + ly as i64);
+                leaves[ly * tile_nodes + lx] = node_products_mask(&prod, nrec);
+            }
+        }
+        let built = Arc::new(NodePyramidTile::from_leaves(tile_nodes, leaves));
+        if let Ok(mut guard) = stage.node_pyramid.write() {
+            if guard.len() >= NODE_PYRAMID_TILES_CAP {
+                guard.clear();
+            }
+            return Arc::clone(guard.entry(key).or_insert_with(|| Arc::clone(&built)));
+        }
+        built
+    }
+
+    /// Monotone lower bound on `sum_f w_f^2` over the cap `(centre, angular_radius)` (GEN-203, LOD-012):
+    /// `1.0` strictly inside a face (`sqrt 3` stamp factor), `0.5` in an edge cross-fade band (`sqrt 6`), `1/3` near a corner (`3`).
+    pub(super) fn relief_cap_sw2_min(&self, centre: Vec3, angular_radius: f64) -> f64 {
+        let Some((layer, _)) = &self.layer else { return 1.0 / 3.0 };
+        if !angular_radius.is_finite()
+            || angular_radius < 0.0
+            || angular_radius > 0.25
+            || !(centre.x.is_finite() && centre.y.is_finite() && centre.z.is_finite())
+            || centre.length() == 0.0
+        {
+            return 1.0 / 3.0;
+        }
+        let (_, s, t) = direction_to_face(&TangentWarp, centre);
+        let n = layer.cells() as f64;
+        let rho_st = NODE_FACE_LIPSCHITZ * (angular_radius * (1.0 + 1e-9) + 1e-12);
+        let edge_st = 2.0 * crate::erosion_layer::EDGE_BLEND_CELLS / n;
+        let near_u = s.abs() + rho_st >= 1.0 - edge_st;
+        let near_v = t.abs() + rho_st >= 1.0 - edge_st;
+        match (near_u, near_v) {
+            (false, false) => 1.0,
+            (true, false) | (false, true) => 0.5,
+            (true, true) => 1.0 / 3.0,
+        }
+    }
+
+    /// Monotone bitmask of recipes that can have non-zero node-product weight anywhere in the cap `(centre, angular_radius)` (GEN-203, LOD-012).
+    #[doc(hidden)]
+    pub fn relief_cap_recipe_mask(&self, centre: Vec3, angular_radius: f64) -> u8 {
+        let (Some(stage), Some((layer, _))) = (&self.local_relief, &self.layer) else {
+            return 0;
+        };
+        let all_mask = stage.lr.all_recipes_mask();
+        if all_mask == 0 {
+            return 0;
+        }
+        if !angular_radius.is_finite()
+            || angular_radius < 0.0
+            || !(centre.x.is_finite() && centre.y.is_finite() && centre.z.is_finite())
+            || centre.length() == 0.0
+        {
+            return all_mask;
+        }
+        let n = layer.cells();
+        let tile_cells = layer.tile_cells();
+        let stride = local_relief::NODE_STRIDE_CELLS as usize;
+        if n < tile_cells || tile_cells % stride != 0 || n % tile_cells != 0 {
+            return all_mask;
+        }
+        let tile_nodes = tile_cells / stride;
+        let per_edge = n / tile_cells;
+        let nodes_per_edge = (n / stride) as i64;
+        let cell_angle = core::f64::consts::FRAC_PI_2 / n as f64;
+        // 1.5 nodes support + 0.6 displacement = 2.1 nodes = 4.2 cells, plus 2.0 cube-edge blend + 1.8 margin = 8 cells.
+        let radius = angular_radius * (1.0 + 1e-9) + 1e-12 + 8.0 * cell_angle;
+        if radius >= 0.35 {
+            return all_mask;
+        }
+        let mut tiles: Vec<(Face, u32, u32)> = Vec::with_capacity(MAX_NODE_CAP_TILES);
+        let mut touches_edge = false;
+        let tile_st = 2.0 / per_edge as f64;
+        for f in 0..6u8 {
+            let face = Face(f);
+            let (fc, fr) = face_box_cap(face, -1.0, -1.0, 1.0, 1.0);
+            if !caps_overlap(centre, radius, fc, fr) {
+                continue;
+            }
+            for tj in 0..per_edge {
+                let t0 = -1.0 + tj as f64 * tile_st;
+                let t1 = t0 + tile_st;
+                for ti in 0..per_edge {
+                    let s0 = -1.0 + ti as f64 * tile_st;
+                    let s1 = s0 + tile_st;
+                    let (tc, tr) = face_box_cap(face, s0, t0, s1, t1);
+                    if !caps_overlap(centre, radius, tc, tr) {
+                        continue;
+                    }
+                    if ti == 0 || tj == 0 || ti + 1 == per_edge || tj + 1 == per_edge {
+                        touches_edge = true;
+                    }
+                    if tiles.len() >= MAX_NODE_CAP_TILES {
+                        return all_mask;
+                    }
+                    tiles.push((face, ti as u32, tj as u32));
+                }
+            }
+        }
+        let fine = radius <= 32.0 * cell_angle;
+        let mut mask = 0u8;
+        for (face, ti, tj) in tiles {
+            let pyr = self.relief_node_pyramid_tile(stage, face, ti, tj, tile_nodes);
+            let top = pyr.levels.len() - 1;
+            let mut stack = vec![(top, 0usize, 0usize)];
+            while let Some((lvl, bx, by)) = stack.pop() {
+                if (mask & all_mask) == all_mask {
+                    return all_mask;
+                }
+                let m = pyr.mask_at(lvl, bx, by);
+                if (m & !mask) == 0 {
+                    continue;
+                }
+                let span = 1usize << lvl;
+                let n0x = (ti as usize * tile_nodes + bx * span).min(nodes_per_edge as usize);
+                let n1x = (n0x + span).min(nodes_per_edge as usize);
+                let n0y = (tj as usize * tile_nodes + by * span).min(nodes_per_edge as usize);
+                let n1y = (n0y + span).min(nodes_per_edge as usize);
+                let to_st = |k: usize| -1.0 + 2.0 * (k * stride) as f64 / n as f64;
+                let (bc, br) = face_box_cap(face, to_st(n0x), to_st(n0y), to_st(n1x), to_st(n1y));
+                if !caps_overlap(centre, radius, bc, br) {
+                    continue;
+                }
+                if lvl == 0 || (!fine && lvl <= 2) {
+                    mask |= m;
+                } else {
+                    let child_side = pyr.level_side(lvl - 1);
+                    for dy in 0..2 {
+                        let cy = by * 2 + dy;
+                        if cy >= child_side {
+                            continue;
+                        }
+                        for dx in 0..2 {
+                            let cx = bx * 2 + dx;
+                            if cx < child_side {
+                                stack.push((lvl - 1, cx, cy));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Ghost nodes outside [0, nodes_per_edge) can be read near a face edge; evaluate them when the cap is small, else fall back.
+        if touches_edge && (mask & all_mask) != all_mask {
+            let nrec = stage.lr.plan().recipes().len();
+            let nf = n as f64;
+            let mut ghost_evals = 0usize;
+            for f in 0..6u8 {
+                let face = Face(f);
+                let Some((s, t)) = face_coords(face, centre) else { continue };
+                let rho_st = NODE_FACE_LIPSCHITZ * radius;
+                if s.abs() - rho_st > 1.0 + 16.0 / nf || t.abs() - rho_st > 1.0 + 16.0 / nf {
+                    continue;
+                }
+                let to_node = |u: f64| ((u + 1.0) * 0.5 * nf - 0.5) / stride as f64;
+                let i0 = libm::floor(to_node(s - rho_st)) as i64 - 1;
+                let i1 = libm::ceil(to_node(s + rho_st)) as i64 + 1;
+                let j0 = libm::floor(to_node(t - rho_st)) as i64 - 1;
+                let j1 = libm::ceil(to_node(t + rho_st)) as i64 + 1;
+                for j in j0..=j1 {
+                    for i in i0..=i1 {
+                        if (0..nodes_per_edge).contains(&i) && (0..nodes_per_edge).contains(&j) {
+                            continue;
+                        }
+                        ghost_evals += 1;
+                        if ghost_evals > 128 {
+                            return all_mask;
+                        }
+                        let prod = self.relief_node(stage, face, i, j);
+                        mask |= node_products_mask(&prod, nrec);
+                        if (mask & all_mask) == all_mask {
+                            return all_mask;
+                        }
+                    }
+                }
+            }
+        }
+        mask
     }
 }

@@ -312,6 +312,11 @@ impl ErosionLayer {
         self.src.grid().cells
     }
 
+    /// Cells a tile edge of the layer's grid.
+    pub fn tile_cells(&self) -> usize {
+        self.src.grid().tile
+    }
+
     /// The identity of the layer as a field reads it.
     pub fn id(&self) -> u64 {
         self.id
@@ -425,9 +430,9 @@ impl ErosionLayer {
         Ok((sum.0 / total, sum.1 / total))
     }
 
-    /// The smoothed read `L_s` (GEN-205's cubic B-spline) of `face` at `d`, on the plane of that face as [`Self::read_face`] reads it (no centre snap),
-    /// with its analytic tangent gradient in metres per radian and its Laplacian in metres per radian squared (GEN-231's point drivers; the cube-edge
-    /// cross-fade is the caller's).
+    /// The smoothed read `L_s` (GEN-205's cubic B-spline) of `face` at `d`, on the plane of that face with ghost cells across the
+    /// face's edges (no outer half-cell clamp, GEN-231), with its analytic tangent gradient in metres per radian and its Laplacian
+    /// in metres per radian squared (GEN-231's point drivers; the cube-edge cross-fade is the caller's).
     pub fn smoothed_on_face(&self, face: Face, d: Vec3) -> Result<(f64, Vec3, f64), String> {
         let g = self.src.grid();
         let w = d.dot(face.normal());
@@ -437,39 +442,49 @@ impl ErosionLayer {
         let plane = |u: f64| libm::atan(u) / core::f64::consts::FRAC_PI_4;
         let (s, t) = (plane(d.dot(face.u_axis()) / w), plane(d.dot(face.v_axis()) / w));
         let n = g.cells;
-        let top = (n - 1) as f64;
-        let (x, y) = (((s + 1.0) * 0.5 * n as f64 - 0.5).clamp(0.0, top), ((t + 1.0) * 0.5 * n as f64 - 0.5).clamp(0.0, top));
-        let (i, j) = ((x as usize).min(n - 2), (y as usize).min(n - 2));
-        let (fx, fy) = (x - i as f64, y - j as f64);
-        let mut held: Vec<HeldTile> = Vec::with_capacity(4);
+        let nf = n as f64;
+        let ni = n as i64;
+        let (x, y) = ((s + 1.0) * 0.5 * nf - 0.5, (t + 1.0) * 0.5 * nf - 0.5);
+        let (ii, jj) = (libm::floor(x) as i64, libm::floor(y) as i64);
+        let (fx, fy) = (x - ii as f64, y - jj as f64);
+        type TileEntry = ((u8, u32, u32), Option<Arc<LayerTile>>);
+        let mut held: Vec<TileEntry> = Vec::with_capacity(4);
         let mut cell = |a: i64, b: i64| -> Result<f64, String> {
-            let (a, b) = (a.clamp(0, n as i64 - 1) as usize, b.clamp(0, n as i64 - 1) as usize);
-            let key = ((a / g.tile) as u32, (b / g.tile) as u32);
+            let (f, ca, cb) = if (0..ni).contains(&a) && (0..ni).contains(&b) {
+                (face, a as usize, b as usize)
+            } else {
+                let gd = face_to_direction(&TangentWarp, face, 2.0 * (a as f64 + 0.5) / nf - 1.0, 2.0 * (b as f64 + 0.5) / nf - 1.0);
+                let (f2, s2, t2) = direction_to_face(&TangentWarp, gd);
+                let at = |u: f64| (libm::floor((u + 1.0) * 0.5 * nf) as i64).clamp(0, ni - 1) as usize;
+                (f2, at(s2), at(t2))
+            };
+            let key = (f.0, (ca / g.tile) as u32, (cb / g.tile) as u32);
             let pos = match held.iter().position(|(k, _)| *k == key) {
                 Some(p) => p,
                 None => {
-                    held.push((key, self.src.tile(face, key.0, key.1)?));
+                    held.push((key, self.src.tile(f, key.1, key.2)?));
                     held.len() - 1
                 }
             };
-            Ok(held[pos].1.as_ref().map_or(0.0, |tile| f64::from(tile.cell(a % g.tile, b % g.tile))))
+            Ok(held[pos].1.as_ref().map_or(0.0, |tile| f64::from(tile.cell(ca % g.tile, cb % g.tile))))
         };
-        let (ii, jj) = (i as i64, j as i64);
         let mut p = [[0.0; 4]; 4];
         for (row, dj) in p.iter_mut().zip(-1..=2) {
             *row = [cell(ii - 1, jj + dj)?, cell(ii, jj + dj)?, cell(ii + 1, jj + dj)?, cell(ii + 2, jj + dj)?];
         }
         let (v, gx, gy, lxx, lyy, lxy) = bspline_value_gradient_lap(&p, fx, fy);
-        // the tangent of a cell step along each axis at the point (radians a cell)
-        let at =
-            |xx: f64, yy: f64| face_to_direction(&TangentWarp, face, 2.0 * (xx + 0.5) / n as f64 - 1.0, 2.0 * (yy + 0.5) / n as f64 - 1.0);
-        let tan = |q: Vec3| q - d * q.dot(d);
-        let a = tan(at(x + 0.5, y) - at(x - 0.5, y));
-        let b = tan(at(x, y + 0.5) - at(x, y - 0.5));
+        // Exact analytic tangent vectors d(dir)/dx and d(dir)/dy for TangentWarp (radians per cell):
+        // u = tan(s pi/4) = (d.eu)/w, v = tan(t pi/4) = (d.ev)/w, k = (pi/2)/n, du/dx = k (1 + u^2), dv/dy = k (1 + v^2).
+        // Because TangentWarp's face coordinates (s, t) are harmonic on S^2, the Laplace-Beltrami operator has zero Christoffel drift.
+        let (eu, ev) = (face.u_axis(), face.v_axis());
+        let (du, dv) = (d.dot(eu), d.dot(ev));
+        let (u, v_coord) = (du / w, dv / w);
+        let k = core::f64::consts::FRAC_PI_2 / nf;
+        let a = (eu - d * du) * (w * k * (1.0 + u * u));
+        let b = (ev - d * dv) * (w * k * (1.0 + v_coord * v_coord));
         let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
         let det = aa * bb - ab * ab;
         let (al, be) = ((gx * bb - gy * ab) / det, (gy * aa - gx * ab) / det);
-        // the Laplacian by the inverse metric of the face's (non-orthogonal) cell axes
         Ok((v, a * al + b * be, (bb * lxx - 2.0 * ab * lxy + aa * lyy) / det))
     }
 

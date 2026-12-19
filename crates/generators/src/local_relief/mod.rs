@@ -87,12 +87,17 @@ impl LocalRelief {
     /// Compiles `table` of body `body` (GEN-232) for a world of `seed` on a body of radius `radius_m`, the stamp ids supplied by `packs`.
     pub fn compile(table: &ReliefTable, body: &str, seed: u64, radius_m: f64, packs: &[Arc<StampPack>]) -> Result<LocalRelief, String> {
         let plan = ReliefPlan::compile(table, body, seed, radius_m, packs)?;
-        let mut values = vec![u64::from(LOCAL_RELIEF_VERSION), hash8(&table.canonical_bytes(body)), hash8(&plan.bytes())];
+        let key = Self::key_for_version(LOCAL_RELIEF_VERSION, table, body, &plan);
+        Ok(LocalRelief { plan, packs: packs.to_vec(), key })
+    }
+
+    /// Computes the relief key for an explicit stage `version` (GEN-230, TEST-240).
+    pub fn key_for_version(version: u32, table: &ReliefTable, body: &str, plan: &ReliefPlan) -> u64 {
+        let mut values = vec![u64::from(version), hash8(&table.canonical_bytes(body)), hash8(&plan.bytes())];
         for h in plan.pack_hashes() {
             values.push(hash8(h));
         }
-        let key = planet_core::hash::hash_u64s(0x6c72_6c66, &values);
-        Ok(LocalRelief { plan, packs: packs.to_vec(), key })
+        planet_core::hash::hash_u64s(0x6c72_6c66, &values)
     }
 
     /// What the relief adds to the field's keys (GEN-230).
@@ -209,15 +214,40 @@ impl LocalRelief {
         }
     }
 
-    /// The relief's range `(neg, pos)` over the whole body (GEN-203's global fallback): the largest of every recipe's, stamps at a cube corner (3, not `sqrt 3`).
-    pub fn global_range(&self) -> (f64, f64) {
+    /// Bitmask with one bit per compiled recipe in the plan.
+    pub fn all_recipes_mask(&self) -> u8 {
+        let n = self.plan.recipes().len();
+        if n >= 8 {
+            u8::MAX
+        } else {
+            ((1u16 << n) - 1) as u8
+        }
+    }
+
+    /// The relief's range `(neg, pos)` (both `>= 0`) over the recipes selected by `mask` (GEN-203), using stamp face-weight sum-of-squares floor
+    /// `sw2_min` (`1.0` interior, `0.5` edge band, `1.0 / 3.0` corner) and optional cap `height_over_sea_m` interval to prune recipes whose height
+    /// response trapezoid is identically 0 over the cap.
+    pub fn range_for_mask(&self, mask: u8, sw2_min: f64, height_over_sea_range: Option<(f64, f64)>) -> (f64, f64) {
         let (mut neg, mut pos) = (0.0f64, 0.0f64);
-        for i in 0..self.plan.recipes().len() {
-            let (n, p) = self.bounds_at(i, 1.0 / 3.0);
+        for (i, r) in self.plan.recipes().iter().enumerate() {
+            if (mask & (1u8 << i)) == 0 {
+                continue;
+            }
+            if let (Some((hlo, hhi)), Some(tr)) = (height_over_sea_range, r.response_height_over_sea_m) {
+                if hhi <= tr[0] || hlo >= tr[3] {
+                    continue;
+                }
+            }
+            let (n, p) = self.bounds_at(i, sw2_min);
             neg = neg.max(n);
             pos = pos.max(p);
         }
         (neg, pos)
+    }
+
+    /// The relief's range `(neg, pos)` over the whole body (GEN-203's global fallback): the largest of every recipe's, stamps at a cube corner (3, not `sqrt 3`).
+    pub fn global_range(&self) -> (f64, f64) {
+        self.range_for_mask(self.all_recipes_mask(), 1.0 / 3.0, None)
     }
 
     /// `v_i` at response 1 (GEN-232): the noise value, or the stamps of every face the point reads blended by `sum w_f x_f / sqrt(sum w_f^2)` (GEN-230).

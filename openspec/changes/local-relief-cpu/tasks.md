@@ -3,8 +3,8 @@
 PR 1: this change's docs (proposal, design, spec deltas). PR 2: the CPU stage (tasks 1-6). PR 3: the oracle twin (task 7). Tasks 8-9 close E1.
 
 ## 1. Provenance of the spike code (CON-27), before PR 1's code follow-ups (lead, 2026-12-18: the milestone's "before PR 1" is read as before the first code PR; this docs PR carries no spike code)
-- [ ] 1.1 Read every file the spike adds or changes that the port takes (`crates/generators/src/local_relief.rs`, the relief parts of `erosion.rs` and `erosion_layer.rs`, the twin's WGSL, `crates/app/examples/relief_probe.rs`): no copied third-party source (Heitz and Neyret 2018 is a technique, ADR 0144's licence section).
-- [ ] 1.2 Record the result (files, method, finding) in the PR 2 body; a finding of copied source stops the port and goes to the lead.
+- [x] 1.1 Read every file the spike adds or changes that the port takes (`crates/generators/src/local_relief.rs`, the relief parts of `erosion.rs` and `erosion_layer.rs`, the twin's WGSL, `crates/app/examples/relief_probe.rs`): no copied third-party source (Heitz and Neyret 2018 is a technique, ADR 0144's licence section).
+- [x] 1.2 Record the result (files, method, finding) in the PR 2 body; a finding of copied source stops the port and goes to the lead.
 
 ## 2. Spike probes (on `spike/local-relief` only; never merged)
 - [ ] 2.1 Check `lanes/explorer-outbox.md` first: an OPEN heavy line without its CLOSED line means hold.
@@ -24,18 +24,18 @@ PR 1: this change's docs (proposal, design, spec deltas). PR 2: the CPU stage (t
 - [x] 4.4 Slope bound `S_i`: `G_N <= 3.80` proven; the warp, damping (with `B''`), gully and stamp factors; the guard rule (owner, 2026-12-18: refuse only `S_i > tan(limit)`, no per-point cap).
 
 ## 5. Stage, fade, bounds (GEN-230, GEN-234, GEN-203, GEN-205, GEN-187, GEN-109)
-- [x] 5.1 The split, `h_pre` with the pinned crease share, `R`, keys (`LOCAL_RELIEF_VERSION` 1, `+relief`); a world without recipes bit-equal.
+- [x] 5.1 The split, `h_pre` with the pinned crease share, `R`, keys (`LOCAL_RELIEF_VERSION` 1, `+localrelief`); a world without recipes bit-equal.
 - [ ] 5.2 (PR 2: all but the river-line factor, which waits for line placement in the field) Shore fade: band `max(0.5, 1.125 A_neg)` with the stamps' face-weight factor, lake reach rule 2, cascades by the nearest bowl's level, the net `h += w max(0, min(h_pre, level) - h)` with bind counters; river-line factor.
 - [x] 5.3 GEN-205: the sea wet test reads `h_pre` on the plain read.
-- [ ] 5.4 GEN-203: per-term bounds, the share's corners, the recipe set per cap with the node-product pyramid, `sqrt(n)` stamp factor.
-- [ ] 5.5 Rewrite the tier-A tests that GEN-187's unpinned land term changes (`crates/generators/tests/runtime_layer.rs` centre cases, the pinned-term bounds in `erosion.rs`) for worlds with recipes; keep them as they are for worlds without (CON-31: rewritten with the ADR, not weakened).
+- [x] 5.4 GEN-203: per-term bounds, the share's corners, the recipe set per cap with the node-product pyramid, `sqrt(n)` stamp factor.
+- [x] 5.5 Rewrite the tier-A tests that GEN-187's unpinned land term changes (`crates/generators/tests/runtime_layer.rs` centre cases, the pinned-term bounds in `erosion.rs`) for worlds with recipes; keep them as they are for worlds without (CON-31: rewritten with the ADR, not weakened).
 
 ## 6. Tests (TEST-240 to TEST-243, TEST-245)
-- [ ] 6.1 TEST-240 tier A (PR 2: most statements; PR 2b: the cross-fade RMS statistic, the drivers' 1e-9 identity, the GEN-187 centres, the version key).
+- [x] 6.1 TEST-240 tier A (PR 2: most statements; PR 2b: the cross-fade RMS statistic, the drivers' 1e-9 identity, the GEN-187 centres, the version key).
 - [x] 6.2 TEST-241 tier A fixtures; bench counts in the PR body.
-- [ ] 6.3 TEST-242 tier A; width table in the PR body.
-- [ ] 6.4 TEST-243 tier B.
-- [ ] 6.5 TEST-245 tier A synthetic and tier B bench.
+- [x] 6.3 TEST-242 tier A; width table in the PR body.
+- [x] 6.4 TEST-243 tier B.
+- [x] 6.5 TEST-245 tier A synthetic and tier B bench.
 
 ## 7. Oracle twin (GEN-235, TEST-244)
 - [ ] 7.1 WGSL compute twin in a test target reading the plan buffer; anchor plus f32 offset per term.

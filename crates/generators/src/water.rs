@@ -530,6 +530,9 @@ impl crate::height::HeightField for WaterBounded<'_> {
     fn item_revision(&self) -> u64 {
         self.f().item_revision()
     }
+    fn read_reach_rad(&self) -> f64 {
+        self.f().read_reach_rad()
+    }
     fn passes_through(&self, tile: planet_core::TileId, map: &dyn FaceMapping) -> bool {
         self.f().passes_through(tile, map)
     }

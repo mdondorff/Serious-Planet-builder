@@ -2950,3 +2950,69 @@ fn face_tile_bounds_prunes_empty_faces_and_stays_sound_and_monotone() {
     assert!(r_cross.0 <= r_small.0 && r_cross.1 >= r_small.1, "outer {r_cross:?} must contain inner {r_small:?}");
     assert_eq!(r_cross, (0.0, 25.0), "cap crossing outside populated box includes absent-tile 0.0");
 }
+
+// spec: GEN-109, GEN-187, GEN-203, TEST-240
+#[test]
+fn with_recipes_centres_fade_crease_share_and_bounds_hold_beside_unchanged_world_without_recipes() {
+    let g = grid();
+    let src = GridSource(&g);
+    let l = layer(1.0, 3);
+    let sea_m = 0.0;
+    let without = plain(&src, true).with_layer(l.clone(), sea_m).unwrap();
+    let without_plain = plain(&src, true).with_layer(l.clone(), sea_m).unwrap().with_plain_read();
+    let table = planet_world_def::toml_io::parse_definition(include_str!("../../world-def/tests/fixtures/relief_r2_noise.toml"))
+        .expect("fixture parses")
+        .relief(BodyId(0))
+        .expect("relief table")
+        .clone();
+    let with = plain(&src, true).with_layer(l.clone(), sea_m).unwrap().with_relief_table(&table, &[]).unwrap();
+    let with_plain = plain(&src, true).with_layer(l.clone(), sea_m).unwrap().with_plain_read().with_relief_table(&table, &[]).unwrap();
+    let mut rng = SplitMix64(0x0550_0187);
+    let (mut sea_centres, mut land_centres) = (0usize, 0usize);
+    for _ in 0..400 {
+        let f = (rng.next_u64() % 6) as u8;
+        let i = 3 + (rng.next_u64() % (LAYER_CELLS as u64 - 6)) as usize;
+        let j = 3 + (rng.next_u64() % (LAYER_CELLS as u64 - 6)) as usize;
+        let c = cell_dir(f, i, j);
+        let h_wo = without.height(c);
+        let h_wo_plain = without_plain.height(c);
+        let s = with.relief_sample_at(c);
+        let sp = with_plain.relief_sample_at(c);
+        assert_eq!(with.height(c).to_bits(), s.h.to_bits());
+        assert_eq!(with_plain.height(c).to_bits(), sp.h.to_bits());
+        // On plain read, h_pre at every cell centre equals base + faded plain change = without_plain bit for bit.
+        assert_eq!(sp.h_pre.to_bits(), h_wo_plain.to_bits(), "plain-read centre ({f},{i},{j}) h_pre");
+        // On smooth read, h_pre at every cell centre equals base + faded blended change with the field's own halo weight.
+        let e = with.base_elevation(c);
+        let (p_ch, s_ch) = l.change_pair(c).unwrap();
+        let fade = coast_fade(e, sea_m);
+        let w = with.halo_weight_at(c);
+        let ch = if fade <= 0.0 || s_ch.to_bits() == p_ch.to_bits() || w <= 0.0 {
+            p_ch
+        } else if w >= 1.0 {
+            s_ch
+        } else {
+            p_ch + w * (s_ch - p_ch)
+        };
+        assert_eq!(s.h_pre.to_bits(), (e + fade * ch).to_bits(), "smooth-read centre ({f},{i},{j}) h_pre");
+        if s.bl <= sea_m {
+            // Under the sea: world with recipes equals world without recipes at every centre bit for bit.
+            assert_eq!(sp.h.to_bits(), h_wo_plain.to_bits(), "sea centre ({f},{i},{j}) plain");
+            if e <= sea_m {
+                assert_eq!(s.h.to_bits(), h_wo.to_bits(), "sea centre ({f},{i},{j}) smooth");
+            }
+            sea_centres += 1;
+        } else {
+            // On land: unpinned relief adds F f R over h_pre = B + faded change.
+            if s.f > 0.0 && s.s_sea > 0.0 {
+                let want_nonet = s.h_pre + (s.s_sea * s.s_lake) * s.f * s.r;
+                assert_eq!(s.h_nonet.to_bits(), want_nonet.to_bits(), "land centre ({f},{i},{j}) h_nonet");
+            }
+            land_centres += 1;
+        }
+        // Cap bounds hold at the centre for both fields.
+        let (lo, hi) = with.height_bounds(c, 1e-4);
+        assert!(s.h >= lo && s.h <= hi, "centre ({f},{i},{j}) h {} outside [{lo}, {hi}]", s.h);
+    }
+    assert!(sea_centres > 20 && land_centres > 50, "sea {sea_centres}, land {land_centres}");
+}

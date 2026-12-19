@@ -107,7 +107,7 @@ Step 0b ran `pin = 0` everywhere. The port pins the crease share (ADR 0122 point
 - Nodes beyond a face's edge are the face plane's continuation: the drivers at that direction (a function of the direction alone); the faces' lattice reads are cross-faded convexly.
 - The response's height `height_over_sea_m` is read at the point (`B + L` minus the sea), not through the lattice: continuous and one read fewer.
 - The fallback's weight is `max(0, 1 - S)` times its lattice product and its point trapezoids (a fallback without point trapezoids, as both fixtures, takes the node product alone).
-- Implementation ids: the layered ids with `+relief` appended (`cpu-erosion-v2+band+layer+relief`); the relief channels' `+relief` sits earlier in the id.
+- Implementation ids: the layered ids with `+localrelief` appended (`cpu-erosion-v2+band+layer+localrelief`); the relief channels' `+relief` sits earlier in the id.
 - `B_s` reads the bake's elevation without the relief channels' `k` and `m` (drivers only).
 - Not in PR 2 (PR 2b): GEN-203's per-cap recipe set (the node-product pyramid; PR 2 bounds every cap with the global relief range, stamps at the corner factor 3), TEST-242, TEST-243 (and the streaming invalidation code of the STRM-034 delta), TEST-245, TEST-240's cross-fade RMS statistic, the river line's `s_river` (no line placement reaches the field; `s_river = 1`).
 - Measured: the slope bounds of the fixtures from the compiled plan: noise rock 19.39 (87.05 deg), meadow 1.064 (46.78 deg); stamps rock 14.37 (86.02 deg) with the built-in clipped pack. The built-in pack: rock `[-3.4997, 2.7893]`, meadow `[-3.3104, 3.3785]`.
