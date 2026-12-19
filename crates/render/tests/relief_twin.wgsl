@@ -98,7 +98,9 @@ fn f64_to_f32(lo: u32, hi: u32) -> f32 {
     let mant_hi: u32 = hi & 0xfffffu;
     let mant23: u32 = (mant_hi << 3u) | (lo >> 29u);
     let round_bit: u32 = (lo >> 28u) & 1u;
-    let packed: u32 = ((u32(exp32) << 23u) | mant23) + round_bit;
+    let sticky: u32 = lo & 0x0fffffffu;
+    let round_up: u32 = select(0u, 1u, (round_bit != 0u) && ((sticky != 0u) || ((mant23 & 1u) != 0u)));
+    let packed: u32 = ((u32(exp32) << 23u) | mant23) + round_up;
     if ((packed >> 23u) >= 255u) {
         return select(3.4028235e38, -3.4028235e38, sign != 0u);
     }
@@ -152,7 +154,7 @@ fn hash3(x: i32, y: i32, z: i32, salt: u32) -> u32 {
 }
 
 fn unit_u32(h: u32) -> f32 {
-    return f32(h) * (1.0 / 4294967296.0);
+    return f32(h >> 8u) * (1.0 / 16777216.0);
 }
 
 fn rot_mul(rot: u32, v: vec3<f32>) -> vec3<f32> {
@@ -393,17 +395,18 @@ fn eval_noise_recipe(
 
 fn sample_exemplar(tex_base: u32, n: u32, u_in: f32, v_in: f32) -> f32 {
     let nf = f32(n);
-    let max_c = nf - 1.000001;
-    let u = clamp(u_in, 0.0, max_c);
-    let v = clamp(v_in, 0.0, max_c);
-    let i = u32(floor(u));
-    let j = u32(floor(v));
-    let fu = u - f32(i);
-    let fv = v - f32(j);
-    let g00 = pack_texels[tex_base + j * n + i];
-    let g10 = pack_texels[tex_base + j * n + (i + 1u)];
-    let g01 = pack_texels[tex_base + (j + 1u) * n + i];
-    let g11 = pack_texels[tex_base + (j + 1u) * n + (i + 1u)];
+    let u = clamp(u_in, 0.0, nf - 1.0);
+    let v = clamp(v_in, 0.0, nf - 1.0);
+    let i0 = min(u32(floor(u)), n - 1u);
+    let j0 = min(u32(floor(v)), n - 1u);
+    let i1 = min(i0 + 1u, n - 1u);
+    let j1 = min(j0 + 1u, n - 1u);
+    let fu = u - f32(i0);
+    let fv = v - f32(j0);
+    let g00 = pack_texels[tex_base + j0 * n + i0];
+    let g10 = pack_texels[tex_base + j0 * n + i1];
+    let g01 = pack_texels[tex_base + j1 * n + i0];
+    let g11 = pack_texels[tex_base + j1 * n + i1];
     let r0 = g00 + fu * (g10 - g00);
     let r1 = g01 + fu * (g11 - g01);
     return r0 + fv * (r1 - r0);

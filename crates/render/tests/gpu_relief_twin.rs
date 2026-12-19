@@ -845,4 +845,36 @@ fn wgsl_oracle_twin_matches_cpu_across_regions_and_blend_powers() {
             assert!(worst_s[ri] <= 1e-5, "blend_power={blend_power} {}: worst |dShare| = {:.3e} exceeds 1e-5", region.name(), worst_s[ri]);
         }
     }
+
+    // Boundary-clamping check: cell_m = 80 m, texel_m = 2 m on n = 64 exemplars forces u_in/v_in past [0, n - 1]
+    // (including the last exemplar in the pack), verifying integer index clamping matches CPU Exemplar::at.
+    let clamp_table = ReliefTable {
+        blend_power: 1,
+        recipes: vec![Recipe {
+            name: "clamp_stamps".into(),
+            method: Method::Stamps(StampTerms { stamp: "meadow".into(), cell_m: 80.0, texel_m: 2.0 }),
+            fallback: true,
+            when: Vec::new(),
+            response_slope_deg: None,
+            response_height_over_sea_m: None,
+            slope_floor: 1.0,
+            amplitude_m: 2.0,
+            slope_max_deg: 90.0,
+        }],
+    };
+    let clamp_lr = LocalRelief::compile(&clamp_table, "0", 14, EARTH_R_M, &packs).expect("clamp plan compiles");
+    let clamp_pts = &pts[..2048];
+    let clamp_gpu = twin.eval_plan(&clamp_lr, &packs, clamp_pts);
+    let mut clamp_worst_r = 0.0f64;
+    for ((_, pt), (gpu_r, _)) in clamp_pts.iter().zip(&clamp_gpu) {
+        let cpu = clamp_lr.relief(pt, &vertex_fall);
+        assert!(gpu_r.is_finite(), "GPU produced non-finite R on boundary-clamped stamp");
+        clamp_worst_r = clamp_worst_r.max((f64::from(*gpu_r) - cpu.r).abs());
+    }
+    eprintln!(
+        "TEST-244 stamp texel-clamp boundary (2048 pts, cell=80 m on n=64): worst |dR| = {:.6} m ({:.4} mm)",
+        clamp_worst_r,
+        clamp_worst_r * 1000.0
+    );
+    assert!(clamp_worst_r <= 1e-3, "stamp boundary clamp worst |dR| = {clamp_worst_r:.6} m exceeds 1 mm");
 }
