@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+    std::env::var_os("NEXTEST_WORKSPACE_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."))
 }
 
 /// The identifiers a macro invocation `NAME! { ident: ...; ident: ...; }` defines: each line of the block that starts with
@@ -77,20 +79,22 @@ fn declared_tests(krate: &Path) -> BTreeSet<String> {
 /// the whole workspace: a call per package costs 6 to 25 s of cargo start-up and binary listing each (six converted crates: 100 to 180 s on
 /// the CI runners, the 180 s timeout of the default profile, the CI runs of 2026-10-19 to 20), and `--workspace` is the resolution of the run that built the binaries.
 fn listed_tests() -> std::collections::BTreeMap<String, BTreeSet<String>> {
-    let out = Command::new("cargo")
-        .args([
-            "nextest",
-            "list",
-            "--workspace",
-            "-E",
-            "binary(it) or binary(oracle_all) or binary(gpu_all)",
-            "--message-format",
-            "oneline",
-        ])
-        .current_dir(repo_root())
+    let root = repo_root();
+    let mut cmd = Command::new("cargo");
+    cmd.args(["nextest", "list"]);
+    let label = if let Some(archive) = std::env::var("PLANET_ARCHIVE_FILE").ok().filter(|s| !s.is_empty()) {
+        cmd.args(["--archive-file", &archive, "--workspace-remap", &root.display().to_string()]);
+        format!("cargo nextest list --archive-file {archive}")
+    } else {
+        cmd.arg("--workspace");
+        "cargo nextest list --workspace".to_string()
+    };
+    let out = cmd
+        .args(["-E", "binary(it) or binary(oracle_all) or binary(gpu_all)", "--message-format", "oneline"])
+        .current_dir(&root)
         .output()
         .expect("cargo nextest list");
-    assert!(out.status.success(), "cargo nextest list --workspace: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{label}: {}", String::from_utf8_lossy(&out.stderr));
     let mut by_package: std::collections::BTreeMap<String, BTreeSet<String>> = std::collections::BTreeMap::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let Some((binary, test)) = line.split_once(' ') else { continue };
