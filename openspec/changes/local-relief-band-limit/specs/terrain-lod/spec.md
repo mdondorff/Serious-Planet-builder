@@ -23,7 +23,7 @@ Verify: A
 Status: planned
 Source: ADR 0144 point 8, owner D1 decision (2026-12-17), `sprints/S-Erosion-10/cpu-callers.md`, S-Erosion-10 E2, CON-07, LOD-012, TEST-247
 Detail:
-- audited allowlist of modules permitted to read tile vertex heights (`cpu-callers.md`): `crates/generators/src/{height,compact,mesh,dump,manifest}.rs`, `crates/cache/src/{codec,tiles,meshpack}.rs`, `crates/frame/src/one_material.rs`, `crates/render/src/{exec,reference,terrain}.rs`, `crates/app/src/{worldfield,skeleton,globalperf}.rs`;
+- audited allowlist of modules permitted to read tile vertex heights (`cpu-callers.md`): `crates/generators/src/{height,compact,mesh,dump,manifest}.rs`, `crates/cache/src/{codec,tiles,meshpack}.rs`, `crates/frame/src/one_material.rs`, `crates/render/src/{exec,reference,terrain}.rs`, `crates/app/src/{worldfield,skeleton,globalperf,matplan,materialbench}.rs`;
 - `LOD-012` held-back check: run standard-view and low-altitude selections with recipes on and assert zero held-back tile regressions against `main` (if wide `GEN-203` per-cap bounds cause regressions, tighten the per-cap bound before tuning).
 
 #### Scenario: CPU field systems never read tile vertices

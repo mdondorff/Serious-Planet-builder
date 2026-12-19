@@ -1335,7 +1335,7 @@ impl WorldTerrain {
         let book = &self.water_book;
         let par = Arc::clone(&self.job_par.read().expect("job par"));
         if matches!(self.with_water(|f| book.fill_par(f, &TangentWarp, tile, radius_m, par.as_ref())), Ok(Some(Ok(())))) {
-            book.set_min_height(tile, built.min_height_m());
+            book.set_min_height(tile, built.conservative_min_height_m());
         }
     }
 

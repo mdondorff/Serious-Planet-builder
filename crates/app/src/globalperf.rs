@@ -300,11 +300,13 @@ mod tests {
         assert!(a.z.iter().zip(&b.z).all(|(x, y)| x.to_bits() == y.to_bits()), "the fixed input gives the same run");
     }
 
-    // spec: TEST-064
+    // spec: TEST-064, GEN-237
     /// Measured on the base field: the step between a tile level and its parent. For each level 12 to 16 the tiles under the tile of the largest
     /// river are generated as the field gives them (`generate_tile_field`, heights rounded to f32) and every vertex of a tile that is also a vertex
-    /// of its parent (the even `k`, `l`) is compared with the parent's height there. A vertex has one direction (COORD-007) and the base height
-    /// does not depend on the level, so the steps are 0 or rounding; a value over 0.25 m fails the gate (TEST-064). Printed:
+    /// of its parent (the even `k`, `l`) is compared with the parent's height there. Without band-limited local relief, a vertex has one direction
+    /// (COORD-007) and the step is 0 or rounding (<= 0.25 m, TEST-064). With band-limited local relief enabled (GEN-236, GEN-237), the raw
+    /// child-vs-parent step reflects the newly introduced octave/stamp band between `2 s` and `s` (bounded by `tile_deviation_bound_m`), while
+    /// the compact tile's `parent_heights` morph target matches the parent tile's own band bit for bit (LOD-015, TEST-247). Printed:
     /// `PLANET_ANET_STORE=DIR PLANET_ANET_RES=N cargo test -p planet --release --lib base_steps_report -- --ignored --nocapture`.
     /// A measurement of values, read only.
     #[test]

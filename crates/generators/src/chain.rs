@@ -254,4 +254,27 @@ impl HeightField for CoupledLensField<'_> {
     fn water_cull_revision(&self) -> u64 {
         self.f().water_cull_revision()
     }
+    fn band_limit_version(&self) -> u32 {
+        self.f().band_limit_version()
+    }
+    fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
+        self.f().tile_deviation_bound_m(tile, cells, radius_m)
+    }
+    fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+        self.f().tile_heights_filtered(map, id, res)
+    }
+    fn tile_heights_and_climate(
+        &self,
+        map: &dyn FaceMapping,
+        id: TileId,
+        cells: u32,
+        radius_m: f64,
+        centre: Vec3,
+        own_dirs: &[Vec3],
+        parent_dirs: &[Vec3],
+        stop: &dyn Fn() -> bool,
+    ) -> (crate::height::TileBandBatch, ClimateTexture) {
+        let (batch, _) = self.f().tile_heights_and_climate(map, id, cells, radius_m, centre, own_dirs, parent_dirs, stop);
+        (batch, lens_climate(&self.maps, self.lens, map, id))
+    }
 }

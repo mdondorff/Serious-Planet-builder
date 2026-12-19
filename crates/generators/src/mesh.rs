@@ -75,7 +75,10 @@ pub const SKIRT_FRACTION: f64 = 0.08;
 /// the vertex output and the texels are unchanged, a pre-filled pack is written again.
 /// 12 = the slot gains the parent block (GEN-025, REND-078): the parent tile's own normal words of the tile's quadrant, `4 (cells / 2 + 1)^2` bytes after the
 /// texels, the slot 10,968 bytes at 32 cells; every key changes, the vertex output and the texels are unchanged, a pre-filled pack is written again.
-pub const MESH_VERSION: u32 = 12;
+/// 13 = the slot gains the parent height block (GEN-025, LOD-015, ADR 0144 point 8): `(cells / 2 + 1)^2` height step counts right after the
+/// parent normal block (`4 (cells / 2 + 1)^2` bytes, slot 12,124 bytes at 32 cells), and `meshpack` payload version 5 stores `deviation_bound_m: f64`
+/// beside `relief_m`; every key changes and a pre-filled pack is written again.
+pub const MESH_VERSION: u32 = 13;
 
 /// Key of a mesh: the height key of the tile (generator, seed, mapping, tile; resolution = `cells`), the grid size, the
 /// radius bits, the skirt fraction bits and [`MESH_VERSION`].

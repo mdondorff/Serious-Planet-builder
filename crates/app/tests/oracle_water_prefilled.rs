@@ -54,7 +54,7 @@ fn the_job_of_a_prefilled_tile_leaves_the_minimum_of_the_tile_it_read_and_the_pl
                     let book = world.water_book();
                     if book.get(tile).flatten().is_some() {
                         wet += 1;
-                        assert_eq!(book.min_height(tile), Some(t.min_height_m()), "{tile:?}");
+                        assert_eq!(book.min_height(tile), Some(t.conservative_min_height_m()), "{tile:?}");
                         // The pack holds the tile the streamer generates, bit for bit.
                         let made = compact_tile_field(field.as_ref(), &TangentWarp, tile, cells, R);
                         assert_eq!(t, made, "{tile:?}");
@@ -91,7 +91,7 @@ fn the_job_of_a_prefilled_tile_leaves_the_minimum_of_the_tile_it_read_and_the_pl
                 // The pack's tile is the generated tile bit for bit, so is its minimum.
                 let made = compact_tile_field(field.as_ref(), &TangentWarp, n.tile, cells, R);
                 assert_eq!(t, made, "{:?}: the pack holds the tile the streamer generates", n.tile);
-                assert_eq!(m, made.min_height_m(), "{:?}: the book's minimum is the pre-filled tile's", n.tile);
+                assert_eq!(m, made.conservative_min_height_m(), "{:?}: the book's minimum is the pre-filled tile's", n.tile);
             }
         }
         let table = world.definition().liquids().unwrap();

@@ -1559,6 +1559,33 @@ impl planet_generators::height::HeightField for CancelGuarded<'_> {
     ) -> (Vec<f64>, planet_generators::climate::ClimateTexture) {
         self.inner.heights_and_climate(map, id, dirs, &|| stop() || self.cancel.is_cancelled())
     }
+    fn band_limit_version(&self) -> u32 {
+        self.inner.band_limit_version()
+    }
+    fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
+        self.inner.tile_deviation_bound_m(tile, cells, radius_m)
+    }
+    fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+        if self.cancel.is_cancelled() {
+            vec![0.0; ((res + 1) * (res + 1)) as usize]
+        } else {
+            self.inner.tile_heights_filtered(map, id, res)
+        }
+    }
+    fn tile_heights_and_climate(
+        &self,
+        map: &dyn FaceMapping,
+        id: TileId,
+        cells: u32,
+        radius_m: f64,
+        centre: Vec3,
+        own_dirs: &[Vec3],
+        parent_dirs: &[Vec3],
+        stop: &dyn Fn() -> bool,
+    ) -> (planet_generators::height::TileBandBatch, planet_generators::climate::ClimateTexture) {
+        self.inner
+            .tile_heights_and_climate(map, id, cells, radius_m, centre, own_dirs, parent_dirs, &|| stop() || self.cancel.is_cancelled())
+    }
 }
 
 /// The tile of the run: the compact tile (GEN-019, GEN-025), the only format.
@@ -2143,7 +2170,12 @@ mod tests {
             let recomputed = built.shade_all()[..n].iter().map(|v| v.height).fold(f32::INFINITY, f32::min);
             if book.get(*t).flatten().is_some() {
                 wet_seen += 1;
-                assert_eq!(book.min_height(*t), Some(recomputed), "{t:?}: the job's minimum is the mesh's");
+                assert_eq!(built.min_height_m(), recomputed, "{t:?}: min_height_m matches shaded own vertices");
+                assert_eq!(
+                    book.min_height(*t),
+                    Some(built.conservative_min_height_m()),
+                    "{t:?}: the job's minimum is the mesh's conservative minimum (GEN-237)"
+                );
                 // And the field's own minimum over the lattice, up to the 16-bit quantisation (0.5 mm at most) and f32 rounding.
                 let m = (0..=16u32)
                     .flat_map(|j| (0..=16u32).map(move |i| (i, j)))

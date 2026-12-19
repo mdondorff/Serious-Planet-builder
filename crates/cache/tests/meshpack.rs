@@ -336,9 +336,17 @@ fn the_compact_payload_is_the_slot_and_a_damaged_slot_is_refused() {
     let spec = spec_of(&field, MAX_LEVEL);
     let id = TileId::new(Face(3), 4, 1, 2).unwrap();
     let tile = spec.generate(id);
-    // MESH_VERSION 10, driver block, ADR 0076/GEN-071: the payload version is 4 (3 before).
-    assert_eq!(PAYLOAD_VERSION, 4);
-    // The payload's raw bytes end in the slot, byte for byte (GEN-025).
+    // MESH_VERSION 13, parent height block + deviation_bound_m (GEN-025, GEN-237, LOD-015): payload version 5 (4 before).
+    assert_eq!(PAYLOAD_VERSION, 5);
+    // The payload's raw bytes end in the slot, byte for byte (GEN-025), and carry deviation_bound_m before it.
+    let mut tile_with_dev = tile.clone();
+    tile_with_dev.deviation_bound_m = 3.75;
+    let payload_dev = encode_render_tile(&tile_with_dev).unwrap();
+    let back_dev = decode_render_tile(id, &payload_dev).unwrap();
+    assert_eq!(back_dev.deviation_bound_m.to_bits(), tile_with_dev.deviation_bound_m.to_bits());
+    let mut v4 = payload_dev.clone();
+    v4[0] = 4;
+    assert_eq!(decode_render_tile(id, &v4).unwrap_err(), MeshCodecError::Version(4));
     let payload = encode_render_tile(&tile).unwrap();
     let raw_len = u32::from_le_bytes(payload[6..10].try_into().unwrap()) as usize;
     let raw = lz4_flex::decompress(&payload[10..], raw_len).unwrap();

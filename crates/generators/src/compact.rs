@@ -91,9 +91,14 @@ pub const fn slot_parent_offset(cells: u32) -> u64 {
     SLOT_TEXEL_OFFSET + slot_texel_bytes(cells)
 }
 
-/// The stride of a slot at `cells`: `1,100 + 8 (cells + 1)^2 + 4 (cells / 2 + 1)^2` (GEN-025: 3,736, 10,968 and 39,256 B at cells 16, 32 and 64).
-pub const fn slot_bytes(cells: u32) -> u64 {
+/// Offset of the parent height block in the slot at `cells` (GEN-025, MESH_VERSION 13, LOD-015): right after the parent normal block.
+pub const fn slot_parent_height_offset(cells: u32) -> u64 {
     slot_parent_offset(cells) + 4 * parent_block_words(cells) as u64
+}
+
+/// The stride of a slot at `cells`: `1,100 + 8 (cells + 1)^2 + 8 (cells / 2 + 1)^2` (GEN-025: 4,060, 12,124 and 43,612 B at cells 16, 32 and 64).
+pub const fn slot_bytes(cells: u32) -> u64 {
+    slot_parent_height_offset(cells) + 4 * parent_block_words(cells) as u64
 }
 
 /// One compact tile: control points, climate, quantised heights and normals (one slot, GEN-025).
@@ -118,8 +123,10 @@ pub struct CompactTile {
     pub skirt_depth: f32,
     /// True when the base surface's `du x dv` points into the planet.
     pub flip: bool,
-    /// Relief of the tile in metres (maximum minus minimum height, f64): what the CON-13 guard looks at.
+    /// Relief of the tile in metres (maximum minus minimum height over own and parent heights, f64): what the CON-13 guard looks at.
     pub relief_m: f64,
+    /// Proven upper bound in metres on `|height(dir) - tile_height(dir, L)|` over this tile (GEN-237): 0.0 without band limiting and at full-band fine levels.
+    pub deviation_bound_m: f64,
     /// The climate block (GEN-021), 81 words: temperature `f16` low, precipitation `f16` high.
     pub climate_words: [u32; CLIMATE_TEXELS],
     /// The driver block (GEN-074, ADR 0076), 81 words: soil depth code, moisture code, insolation code and the neutral insolation code of the texel's
@@ -129,9 +136,12 @@ pub struct CompactTile {
     pub channel_words: [u32; DRIVER_TEXELS],
     /// `(cells + 1)^2` texels `[height step count, two 15-bit normal components]`, row `j` major.
     pub texels: Vec<[u32; 2]>,
-    /// The parent block (GEN-025, REND-078): `(cells / 2 + 1)^2` normal words, row-major, the normal words of the parent tile's own texels
+    /// The parent normal block (GEN-025, REND-078): `(cells / 2 + 1)^2` normal words, row-major, the normal words of the parent tile's own texels
     /// in this tile's quadrant (the tile's own words at the even texels for a tile of the render floor).
     pub parent_words: Vec<u32>,
+    /// The parent height block (GEN-025, LOD-015, MESH_VERSION 13): `(cells / 2 + 1)^2` height step counts, row-major, quantised in `(hr_min, hr_step)`
+    /// for the parent band (`2 s`) at the even lattice vertices (equal to the even texels' step counts on non-band-limited fields, render-floor tiles and fine levels).
+    pub parent_heights: Vec<u32>,
 }
 
 impl CompactTile {
@@ -142,7 +152,7 @@ impl CompactTile {
 
     /// Bytes this tile occupies in its slot (the stride of GEN-025).
     pub fn resident_bytes(&self) -> u64 {
-        SLOT_TEXEL_OFFSET + self.texel_bytes() + 4 * self.parent_words.len() as u64
+        SLOT_TEXEL_OFFSET + self.texel_bytes() + 4 * self.parent_words.len() as u64 + 4 * self.parent_heights.len() as u64
     }
 
     /// The texels as the slot holds them: two little-endian words per texel, row `j` major.
@@ -191,11 +201,14 @@ impl CompactTile {
         for w in &self.parent_words {
             out.extend_from_slice(&w.to_le_bytes());
         }
+        for w in &self.parent_heights {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
         debug_assert_eq!((out.len() - at) as u64, self.resident_bytes());
     }
 
     /// Rebuild a tile from the bytes of its slot (the inverse of [`slot_data`](CompactTile::slot_data)); the fields the slot does
-    /// not hold (key, origin, relief) come from the caller. Names what is wrong with the bytes: a wrong length, flag bits
+    /// not hold (key, origin, relief, deviation bound) come from the caller. Names what is wrong with the bytes: a wrong length, flag bits
     /// or texel bits that must be zero.
     pub fn from_slot_data(
         id: TileId,
@@ -203,6 +216,7 @@ impl CompactTile {
         key: u64,
         origin: PlanetFixed,
         relief_m: f64,
+        deviation_bound_m: f64,
         bytes: &[u8],
     ) -> Result<CompactTile, String> {
         if bytes.len() as u64 != slot_bytes(cells) {
@@ -243,10 +257,13 @@ impl CompactTile {
         if texels.iter().any(|t| t[1] >> 30 != 0) {
             return Err("a texel has its two reserved normal bits set".into());
         }
-        let parent_words: Vec<u32> = (0..parent_block_words(cells)).map(|k| word(parent_at + 4 * k)).collect();
+        let pwords = parent_block_words(cells);
+        let parent_words: Vec<u32> = (0..pwords).map(|k| word(parent_at + 4 * k)).collect();
         if parent_words.iter().any(|w| w >> 30 != 0) {
             return Err("a parent block word has its two reserved normal bits set".into());
         }
+        let parent_height_at = slot_parent_height_offset(cells) as usize;
+        let parent_heights: Vec<u32> = (0..pwords).map(|k| word(parent_height_at + 4 * k)).collect();
         Ok(CompactTile {
             id,
             cells,
@@ -259,11 +276,13 @@ impl CompactTile {
             skirt_depth: f(30),
             flip: flags == 1,
             relief_m,
+            deviation_bound_m,
             climate_words,
             driver_words,
             channel_words,
             texels,
             parent_words,
+            parent_heights,
         })
     }
 
@@ -287,17 +306,35 @@ impl CompactTile {
         self.hr_min + self.texels[j * (self.cells as usize + 1) + i][0] as f32 * self.hr_step
     }
 
+    /// Parent-band height of even vertex `(2 a, 2 b)` relative to the origin height, as the shader computes it (LOD-015).
+    pub fn parent_rel_height(&self, a: usize, b: usize) -> f32 {
+        let half = self.cells as usize / 2;
+        self.hr_min + self.parent_heights[b * (half + 1) + a] as f32 * self.hr_step
+    }
+
     /// The largest error the 32-bit height quantisation can cause: half a step.
     pub fn height_error_bound_m(&self) -> f64 {
         0.5 * f64::from(self.hr_step)
     }
 
-    /// The lowest height (m, f32 as the shader forms it) over the tile's own `(cells + 1)^2` lattice vertices: the exact minimum of the
-    /// drawn terrain, which is linear between vertices and morphs only to averages of own vertices (ATMO-020). The step counts are
-    /// monotone in the height, so the lowest texel gives it.
+    /// The lowest height (m, f32 as the shader forms it) over the tile's own `(cells + 1)^2` lattice vertices and its
+    /// `(cells / 2 + 1)^2` parent-band vertices: the exact minimum of the drawn terrain at any morph factor (ATMO-020, GEN-237).
     pub fn min_height_m(&self) -> f32 {
-        let q = self.texels.iter().map(|t| t[0]).min().unwrap_or(0);
+        let q_own = self.texels.iter().map(|t| t[0]).min().unwrap_or(0);
+        let q = self.parent_heights.iter().copied().fold(q_own, u32::min);
         self.h_origin + (self.hr_min + q as f32 * self.hr_step)
+    }
+
+    /// Conservative lower bound on both the drawn terrain (own and parent heights) and the unfiltered field's heights over this tile's
+    /// lattice vertices (GEN-237, ATMO-020): subtracts `deviation_bound_m + height_error_bound_m()` and `h_origin` f32 rounding slack,
+    /// rounded downward in `f32` (never above `min_height_m()`).
+    pub fn conservative_min_height_m(&self) -> f32 {
+        let min_drawn = self.min_height_m();
+        let q_own = self.texels.iter().map(|t| t[0]).min().unwrap_or(0);
+        let q = self.parent_heights.iter().copied().fold(q_own, u32::min);
+        let h_drawn_f64 = f64::from(self.h_origin) + (f64::from(self.hr_min) + f64::from(q) * f64::from(self.hr_step));
+        let origin_slack = 0.5 * f64::from(self.h_origin.abs()).max(1.0) * f64::from(f32::EPSILON);
+        f32_down(h_drawn_f64 - self.deviation_bound_m - self.height_error_bound_m() - origin_slack).min(min_drawn)
     }
 
     /// The tile's id (the field `id`, as a method for the code that took it from the former `RenderTile`).
@@ -334,6 +371,7 @@ impl CompactTile {
             self.origin.0.x.to_bits(),
             self.origin.0.y.to_bits(),
             self.origin.0.z.to_bits(),
+            self.deviation_bound_m.to_bits(),
         ];
         v.extend(self.slot_data().chunks(4).map(|c| u64::from(u32::from_le_bytes(c.try_into().expect("a slot is a multiple of 4 bytes")))));
         hash_u64s(0x0063_706b, &v)
@@ -495,33 +533,15 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
     );
     let w = (cells + 1) as usize;
     let centre = id.center_direction(map);
-    // One batch call for every height the tile needs (GEN-020): the origin, the lattice points and their ring (ADR 0073).
+    // One batch call for every height the tile needs (GEN-020, GEN-236, LOD-009): unfiltered origin, own-band lattice + ring,
+    // and parent-band stencil (with interior even vertices evaluated once in the single pass).
     let count = w * w;
-    let mut dirs = Vec::with_capacity(1 + crate::normals::lattice_direction_count(cells));
-    dirs.push(centre);
-    dirs.extend(crate::normals::lattice_directions(map, id, cells));
-    // The parent block (GEN-025): the heights it needs ride in the same batch, after the tile's own, at the parent's own directions; a direction the tile's own lattice
-    // already holds (the parent's lattice points inside the tile are the tile's even points, the same bits) is asked once.
+    let own_dirs = crate::normals::lattice_directions(map, id, cells);
     let parent = parent_block_plan(map, id, cells);
-    let block_at: Vec<usize> = match &parent {
-        Some(p) => {
-            let key = |d: &Vec3| [d.x.to_bits(), d.y.to_bits(), d.z.to_bits()];
-            let mut seen: std::collections::HashMap<[u64; 3], usize> = dirs.iter().enumerate().map(|(i, d)| (key(d), i)).collect();
-            p.dirs
-                .iter()
-                .map(|d| {
-                    *seen.entry(key(d)).or_insert_with(|| {
-                        dirs.push(*d);
-                        dirs.len() - 1
-                    })
-                })
-                .collect()
-        }
-        None => Vec::new(),
-    };
-    let (all, climate) = field.heights_and_climate(map, id, &dirs, &|| false);
+    let parent_dirs: &[Vec3] = parent.as_ref().map_or(&[], |p| p.dirs.as_slice());
+    let (batch, climate) = field.tile_heights_and_climate(map, id, cells, radius_m, centre, &own_dirs, parent_dirs, &|| false);
     let (driver_words, channel_words) = driver_blocks(field, map, id);
-    let h_origin = all[0];
+    let h_origin = batch.h_origin;
     let origin = PlanetFixed(centre * (radius_m + h_origin));
     // The shell through the origin: control points are small tile-local numbers (CON-11), not heights from the sea level.
     let shell = radius_m + h_origin;
@@ -534,37 +554,42 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
         }
     }
     let mut hr = vec![0f64; count];
-    let lattice_normals = crate::normals::lattice_normals(id, cells, radius_m, &dirs[1..], &all[1..]);
+    let lattice_normals = crate::normals::lattice_normals(id, cells, radius_m, &own_dirs, &batch.own);
     let mut normals = vec![0u32; count];
     for k in 0..count {
-        hr[k] = all[1 + k] - h_origin;
+        hr[k] = batch.own[k] - h_origin;
         normals[k] = pack_normal(oct_encode(lattice_normals[k]));
     }
-    let parent_words: Vec<u32> = match &parent {
+    let half_u = half as usize;
+    let (parent_words, parent_hr): (Vec<u32>, Vec<f64>) = match &parent {
         Some(p) => {
-            let block_heights: Vec<f64> = block_at.iter().map(|&i| all[i]).collect();
-            let n = crate::normals::block_normals(p.id, cells, radius_m, (p.k0, p.l0, cells / 2), &p.dirs, &block_heights);
-            n.into_iter().map(|v| pack_normal(oct_encode(v))).collect()
+            let n = crate::normals::block_normals(p.id, cells, radius_m, (p.k0, p.l0, half), &p.dirs, &batch.parent);
+            let words = n.into_iter().map(|v| pack_normal(oct_encode(v))).collect();
+            let mut phr = Vec::with_capacity((half_u + 1) * (half_u + 1));
+            for b in 0..=half_u {
+                for a in 0..=half_u {
+                    // Index of interior point (k0 + a, l0 + b) in `normals::block_points(cells, k0, l0, half)`.
+                    let idx = (half_u + 1) + b * (half_u + 3) + (1 + a);
+                    phr.push(batch.parent[idx] - h_origin);
+                }
+            }
+            (words, phr)
         }
         None => {
             // The render floor has no parent in the compact format: its own even texels.
-            let half = (cells / 2) as usize;
-            (0..=half).flat_map(|b| (0..=half).map(move |a| (a, b))).map(|(a, b)| normals[2 * b * w + 2 * a]).collect()
+            let words = (0..=half_u).flat_map(|b| (0..=half_u).map(move |a| (a, b))).map(|(a, b)| normals[2 * b * w + 2 * a]).collect();
+            let phr = (0..=half_u).flat_map(|b| (0..=half_u).map(move |a| (a, b))).map(|(a, b)| hr[2 * b * w + 2 * a]).collect();
+            (words, phr)
         }
     };
-    let lo = hr.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = hr.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let lo = hr.iter().chain(&parent_hr).copied().fold(f64::INFINITY, f64::min);
+    let hi = hr.iter().chain(&parent_hr).copied().fold(f64::NEG_INFINITY, f64::max);
     // Rounded so that level 0 is not above the lowest height and the top level not below the highest: no clamping error.
     let hr_min = f32_down(lo);
     let hr_step = if hi > lo { f32_up((hi - f64::from(hr_min)) / HEIGHT_STEPS) } else { 1.0e-30 };
-    let texels: Vec<[u32; 2]> = hr
-        .iter()
-        .zip(&normals)
-        .map(|(h, n)| {
-            let q = if hi > lo { ((h - f64::from(hr_min)) / f64::from(hr_step)).round().clamp(0.0, HEIGHT_STEPS) as u32 } else { 0 };
-            [q, *n]
-        })
-        .collect();
+    let quant = |h: f64| if hi > lo { ((h - f64::from(hr_min)) / f64::from(hr_step)).round().clamp(0.0, HEIGHT_STEPS) as u32 } else { 0 };
+    let texels: Vec<[u32; 2]> = hr.iter().zip(&normals).map(|(&h, &n)| [quant(h), n]).collect();
+    let parent_heights: Vec<u32> = parent_hr.iter().map(|&h| quant(h)).collect();
     let mut tile = CompactTile {
         id,
         cells,
@@ -577,11 +602,13 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
         skirt_depth: skirt_depth(id.level(), radius_m) as f32,
         flip: false,
         relief_m: hi - lo,
+        deviation_bound_m: field.tile_deviation_bound_m(id, cells, radius_m),
         climate_words: climate.to_words(),
         driver_words,
         channel_words,
         texels,
         parent_words,
+        parent_heights,
     };
     let (du, dv) = tile.base_derivs(0.5, 0.5);
     let c = [centre.x as f32, centre.y as f32, centre.z as f32];
@@ -660,6 +687,14 @@ impl CompactTile {
         (add(self.base_point(u, v), scale(self.base_normal(u, v), hr)), hr)
     }
 
+    /// Position (tile-local) and tile-relative parent-band height of even lattice vertex `(i, j)` (LOD-015).
+    fn place_parent(&self, i: i64, j: i64) -> (V, f32) {
+        let c = self.cells as f32;
+        let (u, v) = (i as f32 / c, j as f32 / c);
+        let hr = self.parent_rel_height((i / 2) as usize, (j / 2) as usize);
+        (add(self.base_point(u, v), scale(self.base_normal(u, v), hr)), hr)
+    }
+
     /// What the vertex shader computes for vertex `vi` of the shared grid (grid vertices, then the four skirt runs): position,
     /// morph target, normal and heights, in the vertex format's terms.
     pub fn shade_vertex(&self, vi: usize) -> MeshVertex {
@@ -682,12 +717,12 @@ impl CompactTile {
         let n_own = self.base_normal(i as f32 / c, j as f32 / c);
         let (own_p, own_h) = self.place(i, j);
         let avg = |a: (i64, i64), b: (i64, i64)| {
-            let (pa, ha) = self.place(a.0, a.1);
-            let (pb, hb) = self.place(b.0, b.1);
+            let (pa, ha) = self.place_parent(a.0, a.1);
+            let (pb, hb) = self.place_parent(b.0, b.1);
             (scale(add(pa, pb), 0.5), (ha + hb) * 0.5)
         };
         let (cp, ch) = match (i & 1, j & 1) {
-            (0, 0) => (own_p, own_h),
+            (0, 0) => self.place_parent(i, j),
             (1, 0) => avg((i - 1, j), (i + 1, j)),
             (0, 1) => avg((i, j - 1), (i, j + 1)),
             _ => avg((i - 1, j - 1), (i + 1, j + 1)),

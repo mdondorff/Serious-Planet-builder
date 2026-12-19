@@ -488,6 +488,65 @@ impl ErosionLayer {
         Ok((v, a * al + b * be, (bb * lxx - 2.0 * ab * lxy + aa * lyy) / det))
     }
 
+    /// Monotone upper bound on `|grad L_s|` (metres per radian) over the face box `[s0, s1] x [t0, t1]` strictly inside `face` (GEN-203, LOD-012).
+    /// Returns `Ok(None)` if the box spans too many cells (caller falls back to global slope).
+    pub fn smoothed_grad_bound_on_face(&self, face: Face, s0: f64, s1: f64, t0: f64, t1: f64) -> Result<Option<f64>, String> {
+        let g = self.src.grid();
+        let n = g.cells;
+        let nf = n as f64;
+        let ni = n as i64;
+        let to_cell = |u: f64| libm::floor((u + 1.0) * 0.5 * nf - 0.5) as i64;
+        let (i0, i1) = (to_cell(s0) - 1, to_cell(s1) + 2);
+        let (j0, j1) = (to_cell(t0) - 1, to_cell(t1) + 2);
+        if i1 < i0 || j1 < j0 || (i1 - i0) > 7 || (j1 - j0) > 7 {
+            return Ok(None);
+        }
+        type TileEntry = ((u8, u32, u32), Option<Arc<LayerTile>>);
+        let mut held: Vec<TileEntry> = Vec::with_capacity(4);
+        let mut cell = |a: i64, b: i64| -> Result<f64, String> {
+            let (f, ca, cb) = if (0..ni).contains(&a) && (0..ni).contains(&b) {
+                (face, a as usize, b as usize)
+            } else {
+                let gd = face_to_direction(&TangentWarp, face, 2.0 * (a as f64 + 0.5) / nf - 1.0, 2.0 * (b as f64 + 0.5) / nf - 1.0);
+                let (f2, s2, t2) = direction_to_face(&TangentWarp, gd);
+                let at = |u: f64| (libm::floor((u + 1.0) * 0.5 * nf) as i64).clamp(0, ni - 1) as usize;
+                (f2, at(s2), at(t2))
+            };
+            let key = (f.0, (ca / g.tile) as u32, (cb / g.tile) as u32);
+            let pos = match held.iter().position(|(k, _)| *k == key) {
+                Some(p) => p,
+                None => {
+                    held.push((key, self.src.tile(f, key.1, key.2)?));
+                    held.len() - 1
+                }
+            };
+            Ok(held[pos].1.as_ref().map_or(0.0, |tile| f64::from(tile.cell(ca % g.tile, cb % g.tile))))
+        };
+        let w = (i1 - i0 + 1) as usize;
+        let h = (j1 - j0 + 1) as usize;
+        let mut vals = Vec::with_capacity(w * h);
+        for b in j0..=j1 {
+            for a in i0..=i1 {
+                vals.push(cell(a, b)?);
+            }
+        }
+        // Cubic B-spline first derivatives are quadratic x cubic convex combinations of adjacent stencil differences.
+        let (mut max_dx, mut max_dy) = (0.0f64, 0.0f64);
+        for r in 0..h {
+            for c in 0..w {
+                if c + 1 < w {
+                    max_dx = max_dx.max((vals[r * w + c + 1] - vals[r * w + c]).abs());
+                }
+                if r + 1 < h {
+                    max_dy = max_dy.max((vals[(r + 1) * w + c] - vals[r * w + c]).abs());
+                }
+            }
+        }
+        let k = core::f64::consts::FRAC_PI_2 / nf;
+        // On [-1, 1]^2 under TangentWarp, min singular value of [d(dir)/dx, d(dir)/dy] is (2/3) * k (at corners), so |grad| <= 1.5 / k * hypot(gx, gy).
+        Ok(Some((1.5 * (1.0 + 1e-9) / k) * libm::hypot(max_dx, max_dy)))
+    }
+
     /// The change of one face read at a direction on the plane of that face (a direction of a neighbouring face reads at the plane's continuation, clamped to the face's cells).
     fn read_face(&self, face: Face, d: Vec3) -> Result<(f64, f64), String> {
         let g = self.src.grid();

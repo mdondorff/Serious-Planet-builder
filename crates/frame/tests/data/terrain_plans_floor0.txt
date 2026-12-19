@@ -1,13 +1,13 @@
-orbit-20000km: 14 nodes, plan 9df7e34dc35afff5
-high-2000km: 73 nodes, plan 276de801eb253c99
-aerial-200km: 100 nodes, plan efadac4f777a2846
-aerial-20km: 137 nodes, plan 373930854d75b698
-low-2km: 182 nodes, plan bc77d53aac007430
-ground-200m: 261 nodes, plan 511ca59f43d4e507
-ground-1m: 438 nodes, plan be83e2ea62b682ff
-north-pole-1km: 184 nodes, plan d77b9f5e23b831b2
-cube-corner-1km: 255 nodes, plan d841cfac31a226f9
-face-edge-1km: 234 nodes, plan 8373e3966f1bfd25
-orbit-20000km [face]: 14 nodes, plan 22cb2a4b378e9fb6
-aerial-20km [face]: 137 nodes, plan 8286301e1a03a547
-cube-corner-1km [depth]: 255 nodes, plan dbe1c36d433a2a4b
+orbit-20000km: 14 nodes, plan b6a9e1af52dbad51
+high-2000km: 73 nodes, plan 3c8b8496585ad3a8
+aerial-200km: 100 nodes, plan c2736a5d4862e740
+aerial-20km: 137 nodes, plan a234eedd7352de85
+low-2km: 182 nodes, plan 694f2106a83a2b2f
+ground-200m: 261 nodes, plan 4216faccee9e03a1
+ground-1m: 438 nodes, plan a5868ac696441e86
+north-pole-1km: 184 nodes, plan ec71e00bea7f4a5a
+cube-corner-1km: 255 nodes, plan 241458546b4e4a97
+face-edge-1km: 234 nodes, plan 9aea4dcf278618ac
+orbit-20000km [face]: 14 nodes, plan faa2142a8d3d407d
+aerial-20km [face]: 137 nodes, plan 6986ef4f15f9643a
+cube-corner-1km [depth]: 255 nodes, plan a81a371aa6a005d0

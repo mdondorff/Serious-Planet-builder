@@ -45,10 +45,10 @@ fn a_tile_is_a_slot_of_a_header_a_climate_block_a_driver_block_a_channel_block_a
         ),
         (128, 128, 452, 324, 776, 324, 1_100)
     );
-    // GEN-025: the stride is 1,100 + 8 (cells + 1)^2 + 4 (cells / 2 + 1)^2 (MESH_VERSION 12, the parent block: 1,156 B at cells 32), a multiple of 4 for
-    // every even cell count (the texels start at a multiple of 4, so does the stride).
-    assert_eq!((slot_texel_bytes(32), slot_bytes(32)), (8_712, 10_968));
-    assert_eq!((slot_bytes(16), slot_bytes(64)), (3_736, 39_256));
+    // GEN-025: the stride is 1,100 + 8 (cells + 1)^2 + 8 (cells / 2 + 1)^2 (MESH_VERSION 13, parent normal + parent height blocks: 2,312 B at cells 32),
+    // a multiple of 4 for every even cell count (the texels start at a multiple of 4, so does the stride).
+    assert_eq!((slot_texel_bytes(32), slot_bytes(32)), (8_712, 12_124));
+    assert_eq!((slot_bytes(16), slot_bytes(64)), (4_060, 43_612));
     for cells in [16u32, 32, 64] {
         assert_eq!(slot_bytes(cells) % 4, 0, "cells {cells}");
         let t = compact_tile_field(&Reference(1), &TangentWarp, id(2, 12, 100, 200), cells, R);
@@ -73,10 +73,16 @@ fn a_tile_is_a_slot_of_a_header_a_climate_block_a_driver_block_a_channel_block_a
         assert_eq!((neutral.0[1], neutral.0[2]), (128, neutral.1), "moisture 0.5, the insolation is the neutral one");
         let parent_at = planet_generators::compact::slot_parent_offset(cells);
         assert_eq!(slot[SLOT_TEXEL_OFFSET as usize..parent_at as usize], t.texel_data()[..]);
-        // The parent block follows the texels (GEN-025, MESH_VERSION 12), to the end of the slot.
-        assert_eq!(slot.len() as u64 - parent_at, 4 * planet_generators::compact::parent_block_words(cells) as u64);
+        // The parent normal and parent height blocks follow the texels (GEN-025, MESH_VERSION 13), to the end of the slot.
+        let parent_height_at = planet_generators::compact::slot_parent_height_offset(cells);
+        let pbytes = 4 * planet_generators::compact::parent_block_words(cells) as u64;
+        assert_eq!(parent_height_at - parent_at, pbytes);
+        assert_eq!(slot.len() as u64 - parent_height_at, pbytes);
         for (k, w) in t.parent_words.iter().enumerate() {
             assert_eq!(word(parent_at + 4 * k as u64), *w);
+        }
+        for (k, w) in t.parent_heights.iter().enumerate() {
+            assert_eq!(word(parent_height_at + 4 * k as u64), *w);
         }
         for k in [0usize, 1, n / 2, n - 1] {
             assert_eq!(word(SLOT_TEXEL_OFFSET + 8 * k as u64), t.texels[k][0]);
@@ -93,7 +99,7 @@ fn a_tile_is_a_slot_of_a_header_a_climate_block_a_driver_block_a_channel_block_a
         assert_eq!([word_f(27), word_f(28), word_f(29), word_f(30)], [t.hr_min, t.hr_step, t.h_origin, t.skirt_depth]);
         assert_eq!(word(124), u32::from(t.flip));
         // The slot bytes decode to the tile (the pack payload and the block hold the same bytes).
-        let back = CompactTile::from_slot_data(t.id, cells, t.key, t.origin, t.relief_m, &slot).unwrap();
+        let back = CompactTile::from_slot_data(t.id, cells, t.key, t.origin, t.relief_m, t.deviation_bound_m, &slot).unwrap();
         assert_eq!(back, t);
     }
 }
@@ -103,7 +109,7 @@ fn a_tile_is_a_slot_of_a_header_a_climate_block_a_driver_block_a_channel_block_a
 fn a_slot_with_a_wrong_length_or_reserved_bits_is_refused() {
     let t = compact_tile_field(&Reference(1), &TangentWarp, id(2, 12, 100, 200), 16, R);
     let ok = t.slot_data();
-    let dec = |b: &[u8]| CompactTile::from_slot_data(t.id, 16, t.key, t.origin, t.relief_m, b);
+    let dec = |b: &[u8]| CompactTile::from_slot_data(t.id, 16, t.key, t.origin, t.relief_m, t.deviation_bound_m, b);
     assert!(dec(&ok).is_ok());
     assert!(dec(&ok[..ok.len() - 1]).unwrap_err().contains("bytes"));
     let mut b = ok.clone();
@@ -371,21 +377,32 @@ fn a_tile_of_the_render_floor_holds_its_own_even_texels_as_its_parent_block_and_
         for b in 0..=half {
             for a in 0..=half {
                 assert_eq!(t.parent_words[b * (half + 1) + a], t.texels[2 * b * w + 2 * a][1]);
+                assert_eq!(t.parent_heights[b * (half + 1) + a], t.texels[2 * b * w + 2 * a][0]);
             }
         }
         // A tile finer than the floor too: the slot decodes to the tile, block included, and a block word with a reserved bit set is refused.
         for tile in [t, compact_tile_field(&Reference(7), &TangentWarp, id(2, 9, 100, 200), cells, R)] {
             let bytes = tile.slot_data();
-            let back = CompactTile::from_slot_data(tile.id, cells, tile.key, tile.origin, tile.relief_m, &bytes).unwrap();
+            let back =
+                CompactTile::from_slot_data(tile.id, cells, tile.key, tile.origin, tile.relief_m, tile.deviation_bound_m, &bytes).unwrap();
             assert_eq!(back, tile);
             let mut bad = bytes.clone();
-            let last = bad.len() - 1;
-            bad[last] |= 0x40;
-            let e = CompactTile::from_slot_data(tile.id, cells, tile.key, tile.origin, tile.relief_m, &bad).unwrap_err();
+            let last_parent_normal = planet_generators::compact::slot_parent_height_offset(cells) as usize - 1;
+            bad[last_parent_normal] |= 0x40;
+            let e = CompactTile::from_slot_data(tile.id, cells, tile.key, tile.origin, tile.relief_m, tile.deviation_bound_m, &bad)
+                .unwrap_err();
             assert!(e.contains("parent block"), "{e}");
             // The old stride is refused.
-            let e =
-                CompactTile::from_slot_data(tile.id, cells, tile.key, tile.origin, tile.relief_m, &bytes[..bytes.len() - 4]).unwrap_err();
+            let e = CompactTile::from_slot_data(
+                tile.id,
+                cells,
+                tile.key,
+                tile.origin,
+                tile.relief_m,
+                tile.deviation_bound_m,
+                &bytes[..bytes.len() - 4],
+            )
+            .unwrap_err();
             assert!(e.contains("bytes"), "{e}");
         }
     }
@@ -419,8 +436,8 @@ fn compact_tiles_are_bit_identical_across_thread_counts_and_match_the_known_answ
     assert_eq!(one, KNOWN_ANSWERS, "compact tile content hashes changed: {one:016x?}");
 }
 
-// Re-recorded 2026-12-09 on the tree with both S-GroundTex-2 E2 (MESH_VERSION 12, the parent block, GEN-025) and E3 (CLIMATE_VERSION 2, GEN-220); [5463457899321262140, 9445894283940048374, 18099654964710145700, 6516093392309084211] with the parent block alone, [14931763591096574414, 6294757314299327525, 2023689901192894959, 9352602166030979432] with CLIMATE_VERSION 2 alone. Re-recorded 2026-12-08 with MESH_VERSION 12, parent block, GEN-025 (declared, S-GroundTex-2 E2): the slot gained the parent block, so the content hash of every tile moved; heights, normals, climate, drivers and channels did not (was [12070315240097824150, 12799138352771665075, 1583948441519330305, 14061124518246683416] under 11, [1754284132184260611, 7419146711787710879, 5442760274692743579, 3876901192971057133] under 10).
-const KNOWN_ANSWERS: [u64; 4] = [14519061769641266343, 477293077336953477, 10492441557246289977, 16786172751981565011];
+// Re-recorded 2026-12-19 with MESH_VERSION 13 (parent height block + deviation_bound_m, GEN-025, LOD-015, S-Erosion-10 E2): the slot gained the parent height block (12,124 B at cells 32) and content_hash covers deviation_bound_m; non-band-limited heights, normals, climate, drivers and channels are unchanged (was [14519061769641266343, 477293077336953477, 10492441557246289977, 16786172751981565011] under MESH_VERSION 12 + CLIMATE_VERSION 2).
+const KNOWN_ANSWERS: [u64; 4] = [7977246991934871311, 7113037784910252822, 9368565088269939019, 14467846215864116913];
 
 // spec: GEN-019, CON-13, CON-14
 #[test]

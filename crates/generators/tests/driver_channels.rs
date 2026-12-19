@@ -284,16 +284,16 @@ fn the_builder_writes_the_depths_of_a_fields_channels_in_the_channel_block_and_a
     // The slot holds the block after the driver block, round-trips, and a reserved bit is refused.
     let bytes = t.slot_data();
     assert_eq!(bytes.len() as u64, slot_bytes(32));
-    assert_eq!(bytes.len(), 10_968, "9,812 B before the parent block of MESH_VERSION 12");
-    let back = CompactTile::from_slot_data(t.id, 32, t.key, t.origin, t.relief_m, &bytes).expect("a slot");
+    assert_eq!(bytes.len(), 12_124, "10,968 B before the parent height block of MESH_VERSION 13");
+    let back = CompactTile::from_slot_data(t.id, 32, t.key, t.origin, t.relief_m, t.deviation_bound_m, &bytes).expect("a slot");
     assert_eq!(back.channel_words, t.channel_words);
     assert_eq!(back, t);
     let mut bad = bytes.clone();
     bad[planet_generators::compact::SLOT_CHANNEL_OFFSET as usize + 2] = 1;
-    let e = CompactTile::from_slot_data(t.id, 32, t.key, t.origin, t.relief_m, &bad).unwrap_err();
+    let e = CompactTile::from_slot_data(t.id, 32, t.key, t.origin, t.relief_m, t.deviation_bound_m, &bad).unwrap_err();
     assert!(e.contains("channel word 0") && e.contains("reserved"), "{e}");
     // Keys: the channel identity moves the key (GEN-119), and the mesh version is the one of this layout.
-    assert_eq!(planet_generators::mesh::MESH_VERSION, 12);
+    assert_eq!(planet_generators::mesh::MESH_VERSION, 13);
 }
 
 // spec: GEN-208, TEST-197

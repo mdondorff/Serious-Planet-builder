@@ -50,8 +50,10 @@ pub const PARAM_RENDER_FORM: u8 = 5;
 pub const COMPACT_FORM: u8 = 1;
 
 /// Version of the payload layout. History: 1 = LZ4 block of the exact tile; 2 = the vertex form carries the climate block;
-/// 3 = the compact form is the slot of GEN-025 (`MESH_VERSION` 8); 4 = the slot carries the driver block (`MESH_VERSION` 10, ADR 0076/GEN-071); it stays 4 for the channel block (11) and the parent block (12): the key carries the mesh version.
-pub const PAYLOAD_VERSION: u8 = 4;
+/// 3 = the compact form is the slot of GEN-025 (`MESH_VERSION` 8); 4 = the slot carries the driver block (`MESH_VERSION` 10, ADR 0076/GEN-071),
+/// channel block (11) and parent normal block (12); 5 = the payload carries `deviation_bound_m: f64` beside `relief_m` and the slot carries the
+/// parent height block (`MESH_VERSION` 13, GEN-025, GEN-237, LOD-015).
+pub const PAYLOAD_VERSION: u8 = 5;
 
 /// The default depth of the pre-fill: levels from the render floor to this one (1,920 tiles at floor 3, 2,046 at floor 0).
 pub const DEFAULT_PREFILL_LEVELS: u8 = 4;
@@ -128,8 +130,8 @@ impl Reader<'_> {
     }
 }
 
-/// Raw bytes of the fixed part (key, origin) and the relief a compact tile starts with.
-const COMPACT_FIXED: usize = 8 + 3 * 8 + 8;
+/// Raw bytes of the fixed part (key, origin), the relief and the deviation bound a compact tile starts with.
+const COMPACT_FIXED: usize = 8 + 3 * 8 + 8 + 8;
 
 fn raw_len(cells: u32) -> u64 {
     COMPACT_FIXED as u64 + slot_bytes(cells)
@@ -155,6 +157,7 @@ pub fn encode_render_tile(tile: &CompactTile) -> Result<Vec<u8>, MeshCodecError>
         )));
     }
     put_f64(&mut raw, tile.relief_m);
+    put_f64(&mut raw, tile.deviation_bound_m);
     raw.extend_from_slice(&tile.slot_data());
     debug_assert_eq!(raw.len() as u64, raw_len(cells));
     let mut out = Vec::with_capacity(HEADER_LEN + raw.len() / 2);
@@ -200,8 +203,9 @@ pub fn decode_render_tile(id: TileId, bytes: &[u8]) -> Result<CompactTile, MeshC
     let key = r.u64();
     let origin = PlanetFixed(Vec3::new(r.f64(), r.f64(), r.f64()));
     let relief_m = r.f64();
+    let deviation_bound_m = r.f64();
     let slot = &raw[r.at..];
-    CompactTile::from_slot_data(id, cells, key, origin, relief_m, slot)
+    CompactTile::from_slot_data(id, cells, key, origin, relief_m, deviation_bound_m, slot)
         .map_err(|e| MeshCodecError::Shape(format!("the compact slot is damaged: {e}")))
 }
 
