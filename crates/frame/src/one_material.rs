@@ -136,18 +136,23 @@ impl TileDriverRanges {
                 sum_n[1] += nf[1];
                 sum_n[2] += nf[2];
                 normals.push(nf);
-                height_m.add(f64::from(t.h_origin) + f64::from(t.rel_height(i, j)));
+                let h_origin = f64::from(t.h_origin);
+                height_m.add(h_origin + f64::from(t.rel_height(i, j)));
+                height_m.add(h_origin + (f64::from(t.hr_min) + f64::from(t.height_q(k)) * f64::from(t.hr_step)));
             }
         }
         for j in 0..pn {
             for i in 0..pn {
-                let nv = oct_decode(unpack_normal(t.parent_words[j * pn + i]));
+                let pk = j * pn + i;
+                let nv = oct_decode(unpack_normal(t.parent_words[pk]));
                 let nf = [f64::from(nv[0]), f64::from(nv[1]), f64::from(nv[2])];
                 sum_n[0] += nf[0];
                 sum_n[1] += nf[1];
                 sum_n[2] += nf[2];
                 normals.push(nf);
-                height_m.add(f64::from(t.h_origin) + f64::from(t.parent_rel_height(i, j)));
+                let h_origin = f64::from(t.h_origin);
+                height_m.add(h_origin + f64::from(t.parent_rel_height(i, j)));
+                height_m.add(h_origin + (f64::from(t.hr_min) + f64::from(t.parent_heights[pk]) * f64::from(t.hr_step)));
             }
         }
         // GEN-237: widen height_m by the tile's band-limit deviation bound (and quantization / f32 origin slack) so TileDriverRanges encloses unfiltered heights and lapsed temperatures.

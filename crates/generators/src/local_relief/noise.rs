@@ -540,7 +540,7 @@ pub fn noise_cap_bounds(r: &NoiseRecipe, centre: [f64; 3], angular_radius: f64, 
     let (gneg, gpos) = noise_bounds(r);
     let min_cell = r.octaves.iter().map(|t| t.cell_m).fold(f64::INFINITY, f64::min);
     let reach_m = radius_m * angular_radius * (1.0 + 1e-9);
-    if !reach_m.is_finite() || reach_m <= 0.0 || !min_cell.is_finite() || reach_m > 0.5 * min_cell {
+    if !reach_m.is_finite() || reach_m < 0.0 || !min_cell.is_finite() || reach_m > 0.5 * min_cell {
         return (-gneg, gpos);
     }
     let p_c = [centre[0] * radius_m, centre[1] * radius_m, centre[2] * radius_m];
@@ -558,7 +558,7 @@ pub fn noise_cap_bounds(r: &NoiseRecipe, centre: [f64; 3], angular_radius: f64, 
         let wt = tangent(w_c, centre);
         q_c = [p_c[0] + r.warp_m * wt[0], p_c[1] + r.warp_m * wt[1], p_c[2] + r.warp_m * wt[2]];
         // Projection `tangent(w, d)` also rotates with `d` by at most `2 * |w| * angular_radius`.
-        let rot_slack = 2.0 * r.warp_m * (3.0f64).sqrt() * PERLIN_VALUE_BOUND * angular_radius * (1.0 + 1e-9);
+        let rot_slack = 2.0 * r.warp_m * libm::sqrt(3.0) * PERLIN_VALUE_BOUND * angular_radius * (1.0 + 1e-9);
         q_reach_m += r.warp_m * dw_l1 + rot_slack;
     }
     let (mut sum_lo, mut sum_hi) = (0.0, 0.0);

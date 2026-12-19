@@ -15,9 +15,9 @@ use planet_generators::coupled::{run as coupled_run, CoupledInput, CoupledLens, 
 use planet_generators::erosion::{ErosionField, ErosionGenerator};
 use planet_generators::erosion_layer::{ErosionLayer, LayerSource, LayerTile};
 use planet_generators::global::{GlobalSample, LatticeSource, ReadError};
-use planet_generators::height::{cache_key_field, generate_tile_field, HeightField};
+use planet_generators::height::{cache_key_field, generate_tile_field, HeightField, HeightGenerator, ReferenceGenerator};
 use planet_generators::lake_water::{LakeCell, LakeMaskSource};
-use planet_generators::local_relief::noise::{noise_deviation_bound_m, noise_terms, noise_value, noise_value_band};
+use planet_generators::local_relief::noise::{noise_cap_bounds, noise_deviation_bound_m, noise_terms, noise_value, noise_value_band};
 use planet_generators::local_relief::stamps::{Exemplar, StampPack};
 use planet_generators::local_relief::{band_spacing_m, band_weight, LOCAL_RELIEF_BAND_LIMIT_VERSION};
 use planet_generators::stamp::{StampStage, STAMP_STAGE_VERSION};
@@ -248,6 +248,14 @@ fn band_weight_spacing_noise_band_and_deviation_bound_hold() {
                 let grad = [g.x, g.y, g.z];
                 let full = noise_value(&r, p, [d.x, d.y, d.z], grad);
 
+                // Zero-radius cap monotonicity regression (LOD-012, GEN-203): angular_radius == 0.0 must nest inside 1e-7 rad.
+                let (lo0, hi0) = noise_cap_bounds(&r, [d.x, d.y, d.z], 0.0, R);
+                let (loe, hie) = noise_cap_bounds(&r, [d.x, d.y, d.z], 1e-7, R);
+                assert!(
+                    lo0 >= loe - 1e-9 && hi0 <= hie + 1e-9 && full >= lo0 - 1e-9 && full <= hi0 + 1e-9,
+                    "zero-radius noise_cap_bounds [{lo0}, {hi0}] did not nest in [{loe}, {hie}] or missed {full}"
+                );
+
                 // Coarse early-out: spacing >= 32 m -> 2s >= 64 m >= max lambda.
                 assert_eq!(noise_value_band(&r, p, [d.x, d.y, d.z], grad, 40.0, true), (0.0, 0.0));
 
@@ -303,6 +311,13 @@ fn band_limited_erosion_field_parent_parity_fine_exactness_deviation_and_gen203(
     for (name, field) in [("noise", &noise_field), ("stamps", &stamps_field)] {
         for &d in &probe_dirs {
             let full = field.height(d);
+            // Zero-radius cap monotonicity on ErosionField::height_bounds (LOD-012, GEN-203).
+            let (hlo0, hhi0) = field.height_bounds(d, 0.0);
+            let (hloe, hhie) = field.height_bounds(d, 1e-7);
+            assert!(
+                hlo0 >= hloe - 1e-4 && hhi0 <= hhie + 1e-4 && full >= hlo0 && full <= hhi0,
+                "{name}: zero-radius height_bounds [{hlo0}, {hhi0}] did not nest in [{hloe}, {hhie}] or missed {full}"
+            );
             for level in 12..=18u8 {
                 let s = band_spacing_m(level, 32, R);
                 let (own, par) = field.relief_sample_band_at(d, s, true);
@@ -486,6 +501,12 @@ fn morph_continuity_shared_borders_far_out_precision_and_wrappers_hold() {
     let base_ct = compact_tile_field(base_arc.as_ref(), &TangentWarp, tile_id, cells, R);
     let base_dev = base_arc.tile_deviation_bound_m(tile_id, cells, R);
     assert!(base_dev > 0.0);
+
+    // Bound<F> wrapper via ReferenceGenerator
+    let ref_def = WorldDefinition::single_planet(R, SEED);
+    let bound_ref = ReferenceGenerator.field(&GenContext::new(&ref_def), BodyId::PLANET).expect("bound reference");
+    assert_eq!(bound_ref.band_limit_version(), 0);
+    assert_eq!(bound_ref.tile_deviation_bound_m(tile_id, cells, R), 0.0);
 
     // Box<dyn HeightField>
     let boxed: Box<dyn HeightField> = Box::new(build_field(Some(&noise_tbl)));

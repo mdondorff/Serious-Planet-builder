@@ -2170,7 +2170,12 @@ mod tests {
             let recomputed = built.shade_all()[..n].iter().map(|v| v.height).fold(f32::INFINITY, f32::min);
             if book.get(*t).flatten().is_some() {
                 wet_seen += 1;
-                assert_eq!(book.min_height(*t), Some(recomputed), "{t:?}: the job's minimum is the mesh's");
+                assert_eq!(built.min_height_m(), recomputed, "{t:?}: min_height_m matches shaded own vertices");
+                assert_eq!(
+                    book.min_height(*t),
+                    Some(built.conservative_min_height_m()),
+                    "{t:?}: the job's minimum is the mesh's conservative minimum (GEN-237)"
+                );
                 // And the field's own minimum over the lattice, up to the 16-bit quantisation (0.5 mm at most) and f32 rounding.
                 let m = (0..=16u32)
                     .flat_map(|j| (0..=16u32).map(move |i| (i, j)))

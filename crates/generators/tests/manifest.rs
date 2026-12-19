@@ -16,7 +16,7 @@ fn manifest_is_reproducible_and_covers_heights_meshes_and_geo() {
     assert_eq!(count("moonheightkey "), tiles);
     assert_eq!(count("moonmeshkey "), tiles);
     assert_eq!(count("geo "), 88, "geo round trips");
-    assert_eq!(count("version "), 9);
+    assert_eq!(count("version "), 10);
     let mut keys: Vec<&str> = a.lines().map(|l| l.rsplit_once(' ').unwrap().0).collect();
     keys.sort_unstable();
     let n = keys.len();
@@ -59,7 +59,7 @@ fn manifest_lists_the_global_bake_and_both_terrain_fields_at_edges_and_corners()
         ),
         "the bake's implementation id and version"
     );
-    assert_eq!(count("version"), 9, "bake, terrain and erosion versions join the header");
+    assert_eq!(count("version"), 10, "bake, terrain, erosion and band-limit versions join the header");
     // The directions include the four corners and the four edge midpoints of every face.
     for f in 0..6 {
         for k in ["-1.0/-1.0", "1.0/-1.0", "-1.0/1.0", "1.0/1.0", "0.0/-1.0", "0.0/1.0", "-1.0/0.0", "1.0/0.0"] {

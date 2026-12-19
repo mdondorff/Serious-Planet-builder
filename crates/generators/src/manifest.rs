@@ -132,7 +132,11 @@ pub fn determinism_manifest_perturbed(perturb: &dyn Fn(&str, &str) -> Option<usi
         "version erosionc1 {EROSION_C1_IMPLEMENTATION_ID} {EROSION_C1_VERSION} reader {}\n",
         crate::global::READER_C1_VERSION
     ));
-    s.push_str(&format!("version bandlimit {}\n", crate::local_relief::LOCAL_RELIEF_BAND_LIMIT_VERSION));
+    s.push_str(&format!(
+        "version bandlimit {} relief {}\n",
+        crate::local_relief::LOCAL_RELIEF_BAND_LIMIT_VERSION,
+        crate::local_relief::LOCAL_RELIEF_VERSION
+    ));
     // A moon built through the generator: the body id, the derived seed and the read set are part of its keys.
     let mut def = WorldDefinition::single_planet(MANIFEST_RADIUS_M, MANIFEST_SEED);
     def.set_body_radius(BodyId(1), 1_737_400.0);

@@ -359,8 +359,8 @@ const KNOWN_MESH_HASHES: [((u8, u8, u32, u32), u64); 3] =
 // spec: GEN-010
 #[test]
 fn mesh_hashes_match_the_committed_known_answers() {
-    // The table belongs to these versions: bumping either must come with new answers.
-    assert_eq!((planet_generators::mesh::MESH_VERSION, planet_generators::height::GENERATOR_VERSION), (12, 2));
+    // The table belongs to these versions: bumping either must come with new answers (MESH_VERSION 13 adds parent_heights, GEN-025; CPU vertex meshes are unchanged).
+    assert_eq!((planet_generators::mesh::MESH_VERSION, planet_generators::height::GENERATOR_VERSION), (13, 2));
     for ((f, l, x, y), want) in KNOWN_MESH_HASHES {
         let got = tile_mesh(1, &TangentWarp, id(f, l, x, y), CELLS, R).content_hash();
         assert_eq!(got, want, "mesh ({f},{l},{x},{y}) changed: if intended, bump MESH_VERSION and update the table (got {got})");

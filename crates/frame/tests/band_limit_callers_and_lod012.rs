@@ -208,6 +208,43 @@ fn tile_driver_ranges_and_water_book_stay_conservative_under_band_limit() {
             assert!(ranges.height_m.0 <= max_full && ranges.height_m.1 >= max_full);
         }
     }
+
+    // Numerics regression (GEN-237): large-relief / large-|hr_min| full-band tile with h_origin == 0.0 must still enclose exact f64 heights despite f32 rel_height rounding.
+    struct SteepRamp;
+    impl HeightField for SteepRamp {
+        fn height(&self, d: Vec3) -> f64 {
+            // Spans ~[-4000 m, +4000 m] over a level-4 tile, with centre near 0.0.
+            let (_, s, t) = planet_core::cube::direction_to_face(&TangentWarp, d);
+            32_000.0 * (s - 0.0625) + 1_000.0 * (t - 0.0625)
+        }
+        fn seed(&self) -> u64 {
+            1
+        }
+        fn implementation_id(&self) -> &'static str {
+            "steep-ramp"
+        }
+        fn version(&self) -> u32 {
+            1
+        }
+        fn max_abs_height_m(&self) -> f64 {
+            40_000.0
+        }
+    }
+    let ramp_tile = TileId::new(Face(0), 4, 8, 8).unwrap();
+    let ramp_ct = compact_tile_field(&SteepRamp, &TangentWarp, ramp_tile, cells, R);
+    assert!(ramp_ct.relief_m > 3_500.0 && ramp_ct.h_origin.abs() < 10.0, "expected high-relief near-zero-origin tile");
+    let ramp_ranges = TileDriverRanges::from_compact_tile(&ramp_ct);
+    for j in 0..=cells {
+        for i in 0..=cells {
+            let d = ramp_tile.sample_direction(&TangentWarp, cells, i, j);
+            let hf = SteepRamp.height(d);
+            assert!(
+                ramp_ranges.height_m.0 <= hf && hf <= ramp_ranges.height_m.1,
+                "TileDriverRanges {:?} missed exact f64 height {hf} at ({i},{j})",
+                ramp_ranges.height_m
+            );
+        }
+    }
 }
 
 // spec: LOD-012, TEST-247
@@ -258,8 +295,9 @@ fn lod012_has_zero_held_back_regressions_with_local_relief_recipes() {
     }
 }
 
-/// Strip comments and Rust raw string literals (`r#"..."#`, which hold WGSL shaders) while preserving newlines so line numbers stay accurate.
-fn strip_comments_and_raw_strings(src: &str) -> String {
+/// Strip Rust comments, raw string literals (`r#"..."#`, including WGSL shaders), normal string literals (`"..."`),
+/// and char literals (`'...'`) while preserving newlines so line numbers stay accurate.
+fn strip_comments_and_strings(src: &str) -> String {
     let b = src.as_bytes();
     let n = b.len();
     let mut out = String::with_capacity(n);
@@ -292,8 +330,8 @@ fn strip_comments_and_raw_strings(src: &str) -> String {
             }
             continue;
         }
-        // Raw string literal: r"..." or r#"..."# (etc.)
-        if b[i] == b'r' && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) {
+        // Raw string literal: r"..." or r#"..."# (or br#"..."#)
+        if b[i] == b'r' && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_') || b[i - 1] == b'b') {
             let mut j = i + 1;
             while j < n && b[j] == b'#' {
                 j += 1;
@@ -322,10 +360,58 @@ fn strip_comments_and_raw_strings(src: &str) -> String {
                 continue;
             }
         }
+        // Normal string literal: "..." with backslash escapes
+        if b[i] == b'"' {
+            i += 1;
+            while i < n {
+                if b[i] == b'\\' && i + 1 < n {
+                    if b[i + 1] == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 2;
+                } else if b[i] == b'"' {
+                    i += 1;
+                    break;
+                } else {
+                    if b[i] == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        // Char literal: 'a', '\'', '\n' (avoid lifetimes like `'a` or `'static`)
+        if b[i] == b'\'' {
+            if i + 2 < n && b[i + 1] != b'\\' && b[i + 2] == b'\'' {
+                i += 3;
+                continue;
+            }
+            if i + 3 < n && b[i + 1] == b'\\' && b[i + 3] == b'\'' {
+                i += 4;
+                continue;
+            }
+        }
         out.push(b[i] as char);
         i += 1;
     }
     out
+}
+
+fn scan_source_for_tile_height_reads(rel: &str, raw: &str, allowlist: &[&str], patterns: &[&str]) -> Vec<String> {
+    if allowlist.contains(&rel) {
+        return Vec::new();
+    }
+    let stripped = strip_comments_and_strings(raw);
+    let mut violations = Vec::new();
+    for (idx, line) in stripped.lines().enumerate() {
+        for &pat in patterns {
+            if line.contains(pat) {
+                violations.push(format!("{rel}:{} calls `{pat}` outside LOD-016 allowlist", idx + 1));
+            }
+        }
+    }
+    violations
 }
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -345,7 +431,7 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 fn cpu_tile_height_caller_allowlist_guard() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let crates_dir = root.join("crates");
-    // Documented LOD-016 allowlist of production `crates/*/src/**/*.rs` files that legitimately read or forward tile heights.
+    // Documented LOD-016 allowlist of production `crates/*/src/**/*.rs` files that legitimately construct, encode, upload, forward, or conservatively summarize tile heights.
     let allowlist: &[&str] = &[
         "crates/generators/src/compact.rs",
         "crates/generators/src/height.rs",
@@ -355,12 +441,21 @@ fn cpu_tile_height_caller_allowlist_guard() {
         "crates/generators/src/water.rs",
         "crates/generators/src/manifest.rs",
         "crates/generators/src/mesh.rs",
+        "crates/cache/src/codec.rs",
+        "crates/cache/src/meshpack.rs",
         "crates/cache/src/tiles.rs",
         "crates/frame/src/one_material.rs",
-        "crates/app/src/worldfield.rs",
-        "crates/app/src/globalperf.rs",
-        "crates/app/src/skeleton.rs",
+        "crates/render/src/compact.rs",
+        "crates/render/src/terrain.rs",
+        "crates/render/src/reference.rs",
+        "crates/app/src/dump.rs",
         "crates/app/src/editscale.rs",
+        "crates/app/src/globalperf.rs",
+        "crates/app/src/lib.rs",
+        "crates/app/src/materialbench.rs",
+        "crates/app/src/matplan.rs",
+        "crates/app/src/skeleton.rs",
+        "crates/app/src/worldfield.rs",
     ];
     let patterns: &[&str] = &[
         ".rel_height(",
@@ -368,9 +463,35 @@ fn cpu_tile_height_caller_allowlist_guard() {
         ".height_q(",
         ".min_height_m(",
         ".conservative_min_height_m(",
+        ".shade_vertex(",
+        ".shade_all(",
+        ".parent_heights",
+        ".hr_min",
+        ".hr_step",
         "tile_heights_filtered(",
         "generate_tile_field(",
+        "generate_tile(",
+        "compact_tile_field(",
     ];
+
+    // Falsifiability self-check (LOD-016): injected reads in an unlisted file fail, WGSL raw strings pass, and normal strings with `/*` or `//` do not mask real reads.
+    for injected in [
+        "fn bad(t: &CompactTile) -> f32 { t.rel_height(0, 0) }",
+        "fn bad(t: &CompactTile) -> f32 { t.shade_vertex(0).height }",
+        "fn bad(t: &CompactTile) -> u32 { t.parent_heights[0] }",
+        "fn bad(t: &CompactTile) -> f32 { let _s = \"crates/*/src/\"; t.hr_min }",
+        "fn bad(t: &CompactTile) -> f32 { let _s = \"http://example\"; t.rel_height(0, 0) }",
+    ] {
+        assert!(
+            !scan_source_for_tile_height_reads("crates/frame/src/pick.rs", injected, allowlist, patterns).is_empty(),
+            "LOD-016 scanner failed to flag injected read: {injected}"
+        );
+    }
+    let wgsl_raw = "const S: &str = r#\"\nfn f() -> f32 { return rel_height(texel(0, 0)); }\n\"#;\n";
+    assert!(
+        scan_source_for_tile_height_reads("crates/frame/src/pick.rs", wgsl_raw, allowlist, patterns).is_empty(),
+        "LOD-016 scanner falsely flagged WGSL raw string literal"
+    );
 
     let mut files = Vec::new();
     for entry in std::fs::read_dir(&crates_dir).expect("read crates/").flatten() {
@@ -384,18 +505,8 @@ fn cpu_tile_height_caller_allowlist_guard() {
     let mut violations = Vec::new();
     for path in files {
         let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
-        if allowlist.contains(&rel.as_str()) {
-            continue;
-        }
         let raw = std::fs::read_to_string(&path).expect("read source file");
-        let stripped = strip_comments_and_raw_strings(&raw);
-        for (idx, line) in stripped.lines().enumerate() {
-            for &pat in patterns {
-                if line.contains(pat) {
-                    violations.push(format!("{rel}:{} calls `{pat}` outside LOD-016 allowlist", idx + 1));
-                }
-            }
-        }
+        violations.extend(scan_source_for_tile_height_reads(&rel, &raw, allowlist, patterns));
     }
     assert!(violations.is_empty(), "LOD-016 unauthorized CPU tile-height caller(s) found:\n{}", violations.join("\n"));
 }
