@@ -264,6 +264,11 @@ fn band_weight_spacing_noise_band_and_deviation_bound_hold() {
                     let (own, par) = noise_value_band(&r, p, [d.x, d.y, d.z], grad, s, true);
                     let (par_direct, _) = noise_value_band(&r, p, [d.x, d.y, d.z], grad, 2.0 * s, false);
                     assert_eq!(par.to_bits(), par_direct.to_bits(), "parent parity mismatch basis={basis:?} damp={damping} L={level}");
+                    // ADR 0144 point 4 / GEN-203 / GEN-237: small-cap noise bounds hold 0 and enclose every filtered level (including damping == 0.0).
+                    assert!(
+                        lo0 <= 0.0 && hi0 >= 0.0 && own >= lo0 - 1e-9 && own <= hi0 + 1e-9 && own >= loe - 1e-9 && own <= hie + 1e-9,
+                        "small-cap noise_cap_bounds [{lo0}, {hi0}] / [{loe}, {hie}] missed filtered own={own} (basis={basis:?} damp={damping} L={level})"
+                    );
 
                     let dev = noise_deviation_bound_m(&r, s);
                     assert!(
@@ -326,10 +331,15 @@ fn band_limited_erosion_field_parent_parity_fine_exactness_deviation_and_gen203(
                 let tile = TileId::from_direction(&TangentWarp, d, level);
                 let dev = field.tile_deviation_bound_m(tile, 32, R);
                 assert!((full - own).abs() <= dev + 1e-12, "{name}: deviation bound violated at L={level}: |{full} - {own}| > {dev}");
-                // GEN-203 cap bounds enclose every filtered height.
-                let cap_r = core::f64::consts::FRAC_PI_2 / f64::from(1u32 << level);
-                let (blo, bhi) = field.height_bounds(d, cap_r);
-                assert!(own >= blo && own <= bhi, "{name}: GEN-203 bounds [{blo}, {bhi}] missed filtered height {own} at L={level}");
+                // GEN-203 & GEN-237 cap bounds enclose every filtered height at both tightened small caps and tile-sized caps.
+                let tile_cap_r = core::f64::consts::FRAC_PI_2 / f64::from(1u32 << level);
+                for cap_r in [0.0, 1e-7, 1e-6, tile_cap_r] {
+                    let (blo, bhi) = field.height_bounds(d, cap_r);
+                    assert!(
+                        own >= blo && own <= bhi,
+                        "{name}: GEN-203/GEN-237 bounds [{blo}, {bhi}] at cap_r={cap_r:e} missed filtered height {own} at L={level}"
+                    );
+                }
                 if level >= 18 {
                     assert_eq!(own.to_bits(), full.to_bits(), "{name}: L={level} must match height(dir) bit for bit");
                     assert_eq!(dev, 0.0, "{name}: L={level} deviation_bound_m must be 0");
@@ -481,11 +491,21 @@ fn morph_continuity_shared_borders_far_out_precision_and_wrappers_hold() {
                     let db = edge_b.sample_direction(&TangentWarp, cells, ib, jb);
                     if da.dot(db) > 1.0 - 1e-14 {
                         assert_eq!(td_a.at(cells, ja).to_bits(), td_b.at(ib, jb).to_bits(), "{name}: cube-edge own height mismatch");
+                        assert_eq!(
+                            ct_a.texels[(ja as usize) * w + (cells as usize)][1],
+                            ct_b.texels[(jb as usize) * w + (ib as usize)][1],
+                            "{name}: cube-edge own normal mismatch"
+                        );
                         if (ja & 1) == 0 && (jb & 1) == 0 && (ib & 1) == 0 {
                             let pa = f64::from(ct_a.h_origin) + f64::from(ct_a.parent_rel_height(half, (ja / 2) as usize));
                             let pb = f64::from(ct_b.h_origin) + f64::from(ct_b.parent_rel_height((ib / 2) as usize, (jb / 2) as usize));
                             let tol = f64::from(ct_a.hr_step + ct_b.hr_step) + 1e-4;
                             assert!((pa - pb).abs() <= tol, "{name}: cube-edge parent height mismatch {pa} vs {pb}");
+                            assert_eq!(
+                                ct_a.parent_words[(ja / 2) as usize * (half + 1) + half],
+                                ct_b.parent_words[(jb / 2) as usize * (half + 1) + (ib / 2) as usize],
+                                "{name}: cube-edge parent normal mismatch"
+                            );
                         }
                         matched_border += 1;
                     }

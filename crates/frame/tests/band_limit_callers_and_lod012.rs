@@ -398,11 +398,64 @@ fn strip_comments_and_strings(src: &str) -> String {
     out
 }
 
+/// Strips `#[cfg(test)]` items (modules/functions/imports) from already comment-and-string-stripped Rust source,
+/// preserving line count so reported line numbers stay accurate.
+fn strip_cfg_test_blocks(code: &str) -> String {
+    let bytes = code.as_bytes();
+    let n = bytes.len();
+    let mut out = String::with_capacity(n);
+    let mut i = 0usize;
+    while i < n {
+        if bytes[i] == b'#' && code[i..].starts_with("#[cfg(") {
+            if let Some(close_rel) = code[i..].find(")]") {
+                let attr_inner = &code[i + 6..i + close_rel];
+                if attr_inner.trim() == "test" {
+                    // Advance past attribute and any whitespace/attributes attached to the same item.
+                    let mut j = i + close_rel + 2;
+                    for &c in &bytes[i..j] {
+                        if c == b'\n' {
+                            out.push('\n');
+                        }
+                    }
+                    // Find either `;` (e.g. `mod tests;` or `use ...;`) or `{ ... }` block at depth 0.
+                    let mut depth = 0usize;
+                    let mut seen_brace = false;
+                    while j < n {
+                        let c = bytes[j];
+                        if c == b'\n' {
+                            out.push('\n');
+                        }
+                        if c == b'{' {
+                            depth += 1;
+                            seen_brace = true;
+                        } else if c == b'}' && depth > 0 {
+                            depth -= 1;
+                            if depth == 0 && seen_brace {
+                                j += 1;
+                                break;
+                            }
+                        } else if c == b';' && depth == 0 && !seen_brace {
+                            j += 1;
+                            break;
+                        }
+                        j += 1;
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
+}
+
 fn scan_source_for_tile_height_reads(rel: &str, raw: &str, allowlist: &[&str], patterns: &[&str]) -> Vec<String> {
     if allowlist.contains(&rel) {
         return Vec::new();
     }
-    let stripped = strip_comments_and_strings(raw);
+    let stripped = strip_cfg_test_blocks(&strip_comments_and_strings(raw));
     let mut violations = Vec::new();
     for (idx, line) in stripped.lines().enumerate() {
         for &pat in patterns {
@@ -434,8 +487,8 @@ fn cpu_tile_height_caller_allowlist_guard() {
     // Documented LOD-016 allowlist of production `crates/*/src/**/*.rs` files that legitimately construct, encode, upload, forward, or conservatively summarize tile heights.
     let allowlist: &[&str] = &[
         "crates/generators/src/compact.rs",
+        "crates/generators/src/dump.rs",
         "crates/generators/src/height.rs",
-        "crates/generators/src/erosion.rs",
         "crates/generators/src/chain.rs",
         "crates/generators/src/stamp.rs",
         "crates/generators/src/water.rs",
@@ -445,13 +498,10 @@ fn cpu_tile_height_caller_allowlist_guard() {
         "crates/cache/src/meshpack.rs",
         "crates/cache/src/tiles.rs",
         "crates/frame/src/one_material.rs",
-        "crates/render/src/compact.rs",
         "crates/render/src/terrain.rs",
         "crates/render/src/reference.rs",
-        "crates/app/src/dump.rs",
         "crates/app/src/editscale.rs",
         "crates/app/src/globalperf.rs",
-        "crates/app/src/lib.rs",
         "crates/app/src/materialbench.rs",
         "crates/app/src/matplan.rs",
         "crates/app/src/skeleton.rs",
@@ -468,30 +518,38 @@ fn cpu_tile_height_caller_allowlist_guard() {
         ".parent_heights",
         ".hr_min",
         ".hr_step",
-        "tile_heights_filtered(",
+        ".tile_heights_filtered(",
+        "decode_height_tile(",
         "generate_tile_field(",
         "generate_tile(",
         "compact_tile_field(",
     ];
 
-    // Falsifiability self-check (LOD-016): injected reads in an unlisted file fail, WGSL raw strings pass, and normal strings with `/*` or `//` do not mask real reads.
+    // Falsifiability self-check (LOD-016): injected reads in an unlisted file fail (including before/after #[cfg(test)]),
+    // WGSL raw strings and #[cfg(test)] unit-test blocks pass, and normal strings with `/*` or `//` do not mask real reads.
     for injected in [
         "fn bad(t: &CompactTile) -> f32 { t.rel_height(0, 0) }",
         "fn bad(t: &CompactTile) -> f32 { t.shade_vertex(0).height }",
         "fn bad(t: &CompactTile) -> u32 { t.parent_heights[0] }",
+        "fn bad(b: &[u8]) { let _ = decode_height_tile(b); }",
         "fn bad(t: &CompactTile) -> f32 { let _s = \"crates/*/src/\"; t.hr_min }",
         "fn bad(t: &CompactTile) -> f32 { let _s = \"http://example\"; t.rel_height(0, 0) }",
+        "#[cfg(test)]\nmod tests { fn ok(t: &CompactTile) -> f32 { t.rel_height(0, 0) } }\nfn prod(t: &CompactTile) -> f32 { t.rel_height(0, 0) }",
     ] {
         assert!(
             !scan_source_for_tile_height_reads("crates/frame/src/pick.rs", injected, allowlist, patterns).is_empty(),
             "LOD-016 scanner failed to flag injected read: {injected}"
         );
     }
-    let wgsl_raw = "const S: &str = r#\"\nfn f() -> f32 { return rel_height(texel(0, 0)); }\n\"#;\n";
-    assert!(
-        scan_source_for_tile_height_reads("crates/frame/src/pick.rs", wgsl_raw, allowlist, patterns).is_empty(),
-        "LOD-016 scanner falsely flagged WGSL raw string literal"
-    );
+    for allowed_snippet in [
+        "const S: &str = r#\"\nfn f() -> f32 { return rel_height(texel(0, 0)); }\n\"#;\n",
+        "fn prod() {}\n#[cfg(test)]\nmod tests { fn t(x: &CompactTile) -> f32 { x.rel_height(0, 0) } }\n",
+    ] {
+        assert!(
+            scan_source_for_tile_height_reads("crates/frame/src/pick.rs", allowed_snippet, allowlist, patterns).is_empty(),
+            "LOD-016 scanner falsely flagged allowed snippet: {allowed_snippet}"
+        );
+    }
 
     let mut files = Vec::new();
     for entry in std::fs::read_dir(&crates_dir).expect("read crates/").flatten() {

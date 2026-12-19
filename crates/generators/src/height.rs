@@ -1002,3 +1002,72 @@ impl HeightGenerator for ReferenceGenerator {
         Ok(Box::new(Bound::new(Reference(seed), ctx, body)))
     }
 }
+
+#[cfg(test)]
+mod bound_band_limit_tests {
+    use super::*;
+    use planet_core::cube::TangentWarp;
+    use planet_core::Face;
+    use planet_world_def::WorldDefinition;
+
+    struct SyntheticBandLimited;
+    impl HeightField for SyntheticBandLimited {
+        fn height(&self, _dir: Vec3) -> f64 {
+            10.0
+        }
+        fn seed(&self) -> u64 {
+            1
+        }
+        fn implementation_id(&self) -> &'static str {
+            "synthetic-band-limited-v1"
+        }
+        fn version(&self) -> u32 {
+            1
+        }
+        fn max_abs_height_m(&self) -> f64 {
+            100.0
+        }
+        fn band_limit_version(&self) -> u32 {
+            7
+        }
+        fn tile_deviation_bound_m(&self, _tile: TileId, _cells: u32, _radius_m: f64) -> f64 {
+            2.25
+        }
+        fn tile_heights_filtered(&self, _map: &dyn FaceMapping, _id: TileId, res: u32) -> Vec<f64> {
+            vec![8.5; ((res + 1) * (res + 1)) as usize]
+        }
+        fn tile_heights_and_climate(
+            &self,
+            _map: &dyn FaceMapping,
+            _id: TileId,
+            _cells: u32,
+            _radius_m: f64,
+            _centre: Vec3,
+            own_dirs: &[Vec3],
+            parent_dirs: &[Vec3],
+            _stop: &dyn Fn() -> bool,
+        ) -> (TileBandBatch, crate::climate::ClimateTexture) {
+            (
+                TileBandBatch { h_origin: 10.0, own: vec![8.5; own_dirs.len()], parent: vec![7.25; parent_dirs.len()] },
+                crate::climate::ClimateTexture::default(),
+            )
+        }
+    }
+
+    // spec: GEN-236, TEST-246
+    #[test]
+    fn bound_wrapper_forwards_all_band_limit_methods() {
+        let def = WorldDefinition::single_planet(6_371_000.0, 1);
+        let ctx = GenContext::new(&def);
+        let bound = Bound::new(SyntheticBandLimited, &ctx, BodyId::PLANET);
+        let tile = TileId::new(Face(0), 14, 0, 0).unwrap();
+        let centre = tile.center_direction(&TangentWarp);
+        assert_eq!(bound.band_limit_version(), 7);
+        assert_eq!(bound.tile_deviation_bound_m(tile, 32, 6_371_000.0), 2.25);
+        assert_eq!(bound.tile_heights_filtered(&TangentWarp, tile, 4), vec![8.5; 25]);
+        let (batch, _) = bound.tile_heights_and_climate(&TangentWarp, tile, 32, 6_371_000.0, centre, &[centre], &[centre], &|| false);
+        assert_eq!(batch.h_origin, 10.0);
+        assert_eq!(batch.own, vec![8.5]);
+        assert_eq!(batch.parent, vec![7.25]);
+    }
+}

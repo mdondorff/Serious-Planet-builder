@@ -562,13 +562,13 @@ pub fn noise_cap_bounds(r: &NoiseRecipe, centre: [f64; 3], angular_radius: f64, 
         q_reach_m += r.warp_m * dw_l1 + rot_slack;
     }
     let (mut sum_lo, mut sum_hi) = (0.0, 0.0);
-    for (o, t) in r.octaves.iter().enumerate() {
+    for t in &r.octaves {
         let (n0, sl) = perlin_cap_slack(q_c, t.cell_m, t.rot as usize, t.salt, q_reach_m);
         let n_lo = (n0 - sl).max(-PERLIN_VALUE_BOUND);
         let n_hi = (n0 + sl).min(PERLIN_VALUE_BOUND);
         let (v_lo, v_hi) = basis_interval(r.basis, n_lo, n_hi);
-        // Octave 0 always has `damp == 1.0`; with `damping > 0`, later octaves have `damp in (0, 1]`.
-        let (d_lo, d_hi) = if r.damping == 0.0 || o == 0 { (v_lo, v_hi) } else { (v_lo.min(0.0), v_hi.max(0.0)) };
+        // Every octave's cap range holds 0 so a band limit fading out any octave stays inside the bound (ADR 0144 point 4, GEN-203, GEN-237).
+        let (d_lo, d_hi) = (v_lo.min(0.0), v_hi.max(0.0));
         sum_lo += t.a * d_lo;
         sum_hi += t.a * d_hi;
     }
