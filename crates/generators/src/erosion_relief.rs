@@ -787,26 +787,32 @@ impl ErosionField<'_> {
         let lr = &stage.lr;
         let mut nd = [f64::NAN; local_relief::plan::DRIVERS];
         let mut failed = false;
-        let e = self.base_via_c(&self.src, d, true);
-        let km = self.relief_channels.as_ref().map(|r| r.at(d));
-        let bl = match layer.change_pair(d) {
-            Ok((plain, _)) => Self::relief_base(e, 0.0, km) + crate::erosion_layer::coast_fade(e, *sea) * plain,
-            Err(er) => {
-                self.fail_text(&er);
-                failed = true;
-                f64::NAN
-            }
-        };
-        nd[2] = bl - sea;
-        if lr.reads_driver(3) || lr.reads_driver(4) {
-            match crate::global::read_direction(&crate::climate::SeaLevelLattice(&self.src), &TangentWarp, d) {
-                Ok(s) => {
-                    nd[3] = f64::from(s.temperature_c) - crate::global::lapse_c(bl);
-                    nd[4] = f64::from(s.precipitation_mm);
-                }
+        let needs_height = lr.reads_driver(2);
+        let needs_climate = lr.reads_driver(3) || lr.reads_driver(4);
+        if needs_height || needs_climate {
+            let e = self.base_via_c(&self.src, d, true);
+            let km = self.relief_channels.as_ref().map(|r| r.at(d));
+            let bl = match layer.change_pair(d) {
+                Ok((plain, _)) => Self::relief_base(e, 0.0, km) + crate::erosion_layer::coast_fade(e, *sea) * plain,
                 Err(er) => {
-                    self.fail(&er);
+                    self.fail_text(&er);
                     failed = true;
+                    f64::NAN
+                }
+            };
+            if needs_height {
+                nd[2] = bl - sea;
+            }
+            if needs_climate {
+                match crate::global::read_direction(&crate::climate::SeaLevelLattice(&self.src), &TangentWarp, d) {
+                    Ok(s) => {
+                        nd[3] = f64::from(s.temperature_c) - crate::global::lapse_c(bl);
+                        nd[4] = f64::from(s.precipitation_mm);
+                    }
+                    Err(er) => {
+                        self.fail(&er);
+                        failed = true;
+                    }
                 }
             }
         }
@@ -825,26 +831,36 @@ impl ErosionField<'_> {
                     None
                 }
             };
-            if let Some(x) = rd(ch.deposited_depth_m(d)) {
-                soil = x;
+            if lr.reads_driver(6) {
+                if let Some(x) = rd(ch.deposited_depth_m(d)) {
+                    soil = x;
+                }
             }
-            if let Some(m) = rd(ch.moisture(d)) {
-                moisture = m;
-            } else if let Some(a) = rd(ch.area_log2_cells(d)) {
-                moisture = crate::drivers::wetness_of_area_log2(a);
+            if lr.reads_driver(7) {
+                if let Some(m) = rd(ch.moisture(d)) {
+                    moisture = m;
+                } else if let Some(a) = rd(ch.area_log2_cells(d)) {
+                    moisture = crate::drivers::wetness_of_area_log2(a);
+                }
             }
-            if let Some(x) = rd(ch.erosion_depth_m(d)) {
-                erosion = x;
+            if lr.reads_driver(8) {
+                if let Some(x) = rd(ch.erosion_depth_m(d)) {
+                    erosion = x;
+                }
             }
-            if let Some(x) = rd(ch.fill_depth_m(d)) {
-                fill = x;
+            if lr.reads_driver(9) {
+                if let Some(x) = rd(ch.fill_depth_m(d)) {
+                    fill = x;
+                }
             }
         }
         nd[6] = soil;
         nd[7] = moisture;
         nd[8] = erosion;
         nd[9] = fill;
-        nd[10] = noise::unit(noise::hash3(i, j, i64::from(face.0), noise::salt(self.seed, 0, 0x6e6f_6465)));
+        if lr.reads_driver(10) {
+            nd[10] = noise::unit(noise::hash3(i, j, i64::from(face.0), noise::salt(self.seed, 0, 0x6e6f_6465)));
+        }
         let b_node = if lr.plan().has_node_breakup() { crate::surface_material::breakup(d, self.radius_m) } else { 0.5 };
         let v = lr.node_products_with(&nd, b_node);
         if !failed && v.iter().all(|x| x.is_finite()) {

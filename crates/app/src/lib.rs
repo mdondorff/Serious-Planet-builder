@@ -3015,7 +3015,7 @@ mod tests {
         assert_eq!((c.prefill_lookups, c.prefill_found, c.prefill_skipped), (2 * sampled, 2 * sampled, 0), "{c:?}");
         assert_eq!(cold.counters().prefill_lookups, 0);
         assert!(c.pack.gets >= c.prefill_lookups && c.pack.found >= c.prefill_found, "{c:?}");
-        assert!(c.field_builds >= 2 * sampled, "every load builds its field: {c:?}");
+        assert_eq!(c.field_builds, 1, "shared field builds once across all loads: {c:?}");
         assert!(!cold.reads_prefilled() && world.reads_prefilled() && sampled > 50);
         // A tile deeper than the pre-fill is generated, not found.
         let deep = planet_core::TileId::new(planet_core::Face(0), 5, 1, 1).unwrap();

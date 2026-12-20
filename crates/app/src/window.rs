@@ -543,7 +543,7 @@ struct App<'w> {
     cfg: &'w Config,
     world: &'w Arc<WorldTerrain>,
     /// The height field the window picks and reads the ground from; rebuilt when the edits change the definition.
-    field: Box<dyn HeightField + 'w>,
+    field: Arc<dyn HeightField>,
     /// What the world's field was built from ([`WorldTerrain::field_stage`]); a change builds `field` and the plan's height bound again.
     field_stage: Option<planet_generators::coupled::CoupledLens>,
     /// The plan parameters: the configured ones, with the height bound raised to the field's maximum when the stamps lift it (VIEW-022).

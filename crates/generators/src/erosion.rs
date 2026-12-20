@@ -1947,6 +1947,30 @@ impl ErosionGenerator {
         self.field_with(ctx, body, bake, bake_key, true)
     }
 
+    /// [`ErosionGenerator::field`] owning an `Arc<dyn LatticeSource + Send>` so the field lives `'static` and can be shared across threads.
+    pub fn field_owned(
+        &self,
+        ctx: &GenContext,
+        body: BodyId,
+        bake: Arc<dyn LatticeSource + Send>,
+        bake_key: [u8; 16],
+    ) -> Result<ErosionField<'static>, MissingNode> {
+        let relief = ctx.relief_scale(body)?;
+        self.field_scaled(ctx, body, crate::global::ScaledLattice::new_owned(bake, relief), relief, bake_key, false)
+    }
+
+    /// [`ErosionGenerator::field_c1`] owning an `Arc<dyn LatticeSource + Send>` so the field lives `'static` and can be shared across threads.
+    pub fn field_c1_owned(
+        &self,
+        ctx: &GenContext,
+        body: BodyId,
+        bake: Arc<dyn LatticeSource + Send>,
+        bake_key: [u8; 16],
+    ) -> Result<ErosionField<'static>, MissingNode> {
+        let relief = ctx.relief_scale(body)?;
+        self.field_scaled(ctx, body, crate::global::ScaledLattice::new_owned(bake, relief), relief, bake_key, true)
+    }
+
     fn field_with<'a>(
         &self,
         ctx: &GenContext,
@@ -1955,9 +1979,21 @@ impl ErosionGenerator {
         bake_key: [u8; 16],
         c1: bool,
     ) -> Result<ErosionField<'a>, MissingNode> {
+        let relief = ctx.relief_scale(body)?;
+        self.field_scaled(ctx, body, crate::global::ScaledLattice::new(bake, relief), relief, bake_key, c1)
+    }
+
+    fn field_scaled<'a>(
+        &self,
+        ctx: &GenContext,
+        body: BodyId,
+        src: crate::global::ScaledLattice<'a>,
+        relief: f64,
+        bake_key: [u8; 16],
+        c1: bool,
+    ) -> Result<ErosionField<'a>, MissingNode> {
         assert!(ctx.reads().is_empty(), "a field is built from a fresh context: its key covers the whole read set of the context");
         let seed = ctx.body_seed(body)?;
-        let relief = ctx.relief_scale(body)?;
         let radius_m = ctx.body_radius_m(body)?;
         let records = ctx.read_records();
         let half = |b: &[u8]| u64::from_le_bytes(b.try_into().expect("8 bytes"));
@@ -1993,7 +2029,7 @@ impl ErosionGenerator {
             inputs,
             records,
             bake_key,
-            src: crate::global::ScaledLattice::new(bake, relief),
+            src,
             relief,
             error: Mutex::new(None),
             landform: OnceLock::new(),

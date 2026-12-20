@@ -2380,7 +2380,6 @@ mod tests {
     #[test]
     fn a_bundle_of_a_stored_bake_replays_from_the_store_and_a_bake_beyond_the_memory_limit_without_one_says_so() {
         use planet_frame::{plan_terrain, BundleWorld, TerrainBundle, TerrainRequest, TerrainView};
-        use planet_generators::height::HeightField;
         let seed = crate::parse_args(&["test-render".to_string(), "--scene".to_string(), "lit".to_string()]).expect("options").seed;
         let def = planet_world_def::WorldDefinition::single_planet(RADIUS_M, seed);
         let toml = planet_world_def::toml_io::to_toml(&def).unwrap();

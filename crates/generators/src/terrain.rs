@@ -526,24 +526,38 @@ impl TerrainGenerator {
         bake: &'a dyn LatticeSource,
         bake_key: [u8; 16],
     ) -> Result<TerrainField<'a>, MissingNode> {
+        let relief = ctx.relief_scale(body)?;
+        self.field_scaled(ctx, body, crate::global::ScaledLattice::new(bake, relief), relief, bake_key)
+    }
+
+    /// [`TerrainGenerator::field`] owning an `Arc<dyn LatticeSource + Send>` so the field lives `'static` and can be shared across threads.
+    pub fn field_owned(
+        &self,
+        ctx: &GenContext,
+        body: BodyId,
+        bake: std::sync::Arc<dyn LatticeSource + Send>,
+        bake_key: [u8; 16],
+    ) -> Result<TerrainField<'static>, MissingNode> {
+        let relief = ctx.relief_scale(body)?;
+        self.field_scaled(ctx, body, crate::global::ScaledLattice::new_owned(bake, relief), relief, bake_key)
+    }
+
+    fn field_scaled<'a>(
+        &self,
+        ctx: &GenContext,
+        body: BodyId,
+        src: crate::global::ScaledLattice<'a>,
+        relief: f64,
+        bake_key: [u8; 16],
+    ) -> Result<TerrainField<'a>, MissingNode> {
         assert!(ctx.reads().is_empty(), "a field is built from a fresh context: its key covers the whole read set of the context");
         let seed = ctx.body_seed(body)?;
-        let relief = ctx.relief_scale(body)?;
         let records = ctx.read_records();
         let half = |b: &[u8]| u64::from_le_bytes(b.try_into().expect("8 bytes"));
         let inputs = hash_u64s(
             0x7465_7272,
             &[records_hash64(&records), half(&bake_key[..8]), half(&bake_key[8..]), u64::from(GLOBAL_VERSION), u64::from(TERRAIN_VERSION)],
         );
-        Ok(TerrainField {
-            seed,
-            body,
-            inputs,
-            records,
-            bake_key,
-            src: crate::global::ScaledLattice::new(bake, relief),
-            relief,
-            error: Mutex::new(None),
-        })
+        Ok(TerrainField { seed, body, inputs, records, bake_key, src, relief, error: Mutex::new(None) })
     }
 }

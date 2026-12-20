@@ -457,7 +457,7 @@ pub struct FrameDraw {
 pub fn lag_post_pass<'f>(
     frames: &[FrameDraw],
     req_of: &(dyn Fn(Camera) -> TerrainRequest + Sync),
-    make_field: &(dyn Fn() -> Result<Box<dyn HeightField + 'f>, String> + Sync),
+    make_field: &(dyn Fn() -> Result<std::sync::Arc<dyn HeightField + 'f>, String> + Sync),
     threads: usize,
 ) -> Result<Vec<FrameLag>, String> {
     if let Some(k) = frames.iter().position(|f| f.camera.is_none()) {

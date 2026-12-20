@@ -12,7 +12,7 @@ use planet_cache::global_store::{GlobalWorld, StoreSource};
 use planet_cache::meshpack::TileSpec;
 use planet_core::cube::TangentWarp;
 use planet_core::{Face, TileId};
-use planet_generators::chain::{field_chain_lakes, CoupledLensField, NoBake, OwnedBake, OwnedOcean};
+use planet_generators::chain::{CoupledLensField, NoBake, OwnedBake, OwnedOcean};
 use planet_generators::coupled::CoupledLens;
 use planet_generators::global::{GlobalCoarseGenerator, GlobalSample, LatticeSource, ReadError};
 use planet_generators::height::{HeightField, IMPLEMENTATION_ID as REFERENCE_ID};
@@ -252,13 +252,36 @@ impl CommitRegion {
     }
 }
 
+/// Identifies the exact inputs from which [`WorldTerrain::field`] builds a shareable `Arc<dyn HeightField>`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FieldCacheKey {
+    def_ptr: usize,
+    def_rev: u64,
+    coupled_lens: u8,
+    coupled_maps_ptr: usize,
+    lakes_ptr: usize,
+    bound_water: bool,
+    plain_read: bool,
+}
+
+struct CachedField {
+    key: FieldCacheKey,
+    _def: Arc<WorldDefinition>,
+    _maps: Option<Arc<planet_generators::coupled::CoupledMaps>>,
+    field: Arc<dyn HeightField>,
+}
+
 /// A world's terrain: the definition, the field it selects and the bake the field reads.
 pub struct WorldTerrain {
     /// The definition the fields are built from, replaceable while the terrain is shared ([`WorldTerrain::set_definition`]): a reader takes
     /// the `Arc` once per job, so a job in flight keeps the definition it started with.
     def: std::sync::RwLock<Arc<WorldDefinition>>,
     kind: HeightFieldKind,
-    src: Box<dyn LatticeSource + Send>,
+    src: Arc<dyn LatticeSource + Send>,
+    /// Shared height field cached per [`FieldCacheKey`] so frame plans, residency passes, and tile loads reuse one build per revision.
+    cached_field: std::sync::RwLock<Option<CachedField>>,
+    /// Serializes cold field builds so concurrent threads at startup or after an edit build exactly once.
+    field_build_lock: std::sync::Mutex<()>,
     has_bake: bool,
     bake_key: [u8; 16],
     res: u32,
@@ -384,7 +407,7 @@ impl WorldTerrain {
         let mut ocean: Option<Box<dyn OceanLattice + Send + Sync>> = None;
         let mut floor: Option<Box<dyn planet_generators::wet_floor::FloorLattice + Send + Sync>> = None;
         let mut summary_owned: Option<&'static planet_generators::water_summary::WaterSummary> = None;
-        let (src, bake_key): (Box<dyn LatticeSource + Send>, [u8; 16]) = if kind.needs_bake() {
+        let (src, bake_key): (Arc<dyn LatticeSource + Send>, [u8; 16]) = if kind.needs_bake() {
             if global_res > MAX_RUN_BAKE_RES {
                 return Err(format!("--global-res {global_res}: a run bakes in memory, at most {MAX_RUN_BAKE_RES} cells per face edge"));
             }
@@ -415,9 +438,9 @@ impl WorldTerrain {
             summary_owned = Some(Box::leak(Box::new(summary)) as &'static planet_generators::water_summary::WaterSummary);
             floor = Some(Box::new(floors));
             ocean = Some(Box::new(OwnedOcean(grid_ocean)));
-            (Box::new(OwnedBake(grid)), world.stage_key(global_res).0)
+            (Arc::new(OwnedBake(grid)), world.stage_key(global_res).0)
         } else {
-            (Box::new(NoBake), [0; 16])
+            (Arc::new(NoBake), [0; 16])
         };
         let source = match (kind.needs_bake(), class) {
             (true, false) => format!("in-memory {global_res} cells"),
@@ -428,6 +451,8 @@ impl WorldTerrain {
             def: std::sync::RwLock::new(Arc::new(def)),
             kind,
             src,
+            cached_field: std::sync::RwLock::new(None),
+            field_build_lock: std::sync::Mutex::new(()),
             has_bake: kind.needs_bake(),
             bake_key,
             res: global_res,
@@ -538,7 +563,9 @@ impl WorldTerrain {
         Ok(WorldTerrain {
             def: std::sync::RwLock::new(Arc::new(def)),
             kind,
-            src: Box::new(SharedStore(src)),
+            src: Arc::new(SharedStore(src)),
+            cached_field: std::sync::RwLock::new(None),
+            field_build_lock: std::sync::Mutex::new(()),
             has_bake: true,
             bake_key,
             res,
@@ -754,6 +781,8 @@ impl WorldTerrain {
         }
         *current = def;
         drop(current);
+        // Drop the cached field immediately so the next read rebuilds cleanly on the new definition revision.
+        *self.cached_field.write().expect("cached field write") = None;
         // The lakes grow over the ground the items touch (REND-065, GEN-204): the flood is part of the definition's state, so an edit, an undo and a world that opens with items all give the same lakes (CON-29). The
         // definition is swapped either way: a flood that cannot be made (a failed read) is reported and the lakes keep the flood they had, the edit is not refused.
         if let Err(why) = self.refresh_flood() {
@@ -837,6 +866,7 @@ impl WorldTerrain {
     pub fn with_erosion_switch(mut self, switch: planet_generators::height_fields::ErosionSwitch) -> WorldTerrain {
         self.kind = HeightFieldKind::ErodedC1;
         self.erosion = Some(switch);
+        *self.cached_field.write().expect("cached field write") = None;
         self
     }
 
@@ -845,6 +875,7 @@ impl WorldTerrain {
     pub fn set_plain_read(&mut self, plain: bool) {
         if let Some(e) = self.erosion.as_mut() {
             e.plain_read = plain;
+            *self.cached_field.write().expect("cached field write") = None;
         }
     }
 
@@ -855,6 +886,7 @@ impl WorldTerrain {
             e.halo = Arc::new(planet_generators::water_halo::WaterHalo::new(Some(lakes.clone())));
         }
         self.lakes = Some(Arc::new(planet_generators::lake_flood::LiveLakes::new(lakes)));
+        *self.cached_field.write().expect("cached field write") = None;
         if let Err(why) = self.refresh_flood() {
             eprintln!("warning: {why}");
         }
@@ -982,6 +1014,7 @@ impl WorldTerrain {
             halo,
             plain_read: false,
         });
+        *self.cached_field.write().expect("cached field write") = None;
         // The lakes flood over the items the definition already holds, on the surface with the erosion layer in it (REND-065, CON-29): after the layer is installed.
         self.refresh_flood()?;
         Ok(self)
@@ -1042,14 +1075,14 @@ impl WorldTerrain {
         // The coarse globe outside the exact rectangle is the class source's bake, the base the region bake reads (VIEW-069): the legacy generator's stepped by
         // p95 1.3 km at the rectangle's edge (seed 14, grt-4x4), the class source's by p95 316 m (its 1,024 cells against the 16,384-node lattice).
         let mut world = WorldTerrain::open_class(def.clone(), MAX_RUN_BAKE_RES)?;
-        let coarse: Arc<dyn LatticeSource + Send> = Arc::from(std::mem::replace(&mut world.src, Box::new(NoBake)));
+        let coarse: Arc<dyn LatticeSource + Send> = std::mem::replace(&mut world.src, Arc::new(NoBake));
         // The water field reads the coarse lattice (its ocean channel and floors are of the in-memory bake); the height field reads the exact lattice over the commit.
         world.water_src = Some(coarse.clone());
         let inputs = planet_cache::global_store::class_inputs(&def, seed, threads);
         let direction = |i: u32, j: u32| planet_cache::region_bake::lattice_direction(face, res as usize, i as usize, j as usize);
         let exact: Arc<dyn LatticeSource + Send> =
             Arc::new(crate::fixturebase::FixtureLattice::sample(res, face, rect, &direction, &|d| inputs.base(d), coarse, threads)?);
-        world.src = Box::new(SharedLattice(Arc::clone(&exact)));
+        world.src = Arc::new(SharedLattice(Arc::clone(&exact)));
         world.bake_base = Some((exact, spec.base_id));
         world.kind = HeightFieldKind::ErodedC1;
         let stored = Arc::new(GlobalWorld::from_definition(&def).map_err(|e| format!("the definition cannot be generated: {e}"))?);
@@ -1134,7 +1167,7 @@ impl WorldTerrain {
         }
         let res = spec.res;
         let mut world = WorldTerrain::open_class(def.clone(), coarse_res)?;
-        let coarse: Arc<dyn LatticeSource + Send> = Arc::from(std::mem::replace(&mut world.src, Box::new(NoBake)));
+        let coarse: Arc<dyn LatticeSource + Send> = std::mem::replace(&mut world.src, Arc::new(NoBake));
         world.water_src = Some(coarse.clone());
         let inputs = planet_cache::global_store::class_inputs(&def, seed, threads);
         let mut lattice: Option<crate::fixturebase::FixtureLattice> = None;
@@ -1152,7 +1185,7 @@ impl WorldTerrain {
             seconds.push(t.elapsed().as_secs_f64());
         }
         let exact: Arc<dyn LatticeSource + Send> = Arc::new(lattice.expect("one region at least"));
-        world.src = Box::new(SharedLattice(Arc::clone(&exact)));
+        world.src = Arc::new(SharedLattice(Arc::clone(&exact)));
         world.bake_base = Some((exact, spec.base_id));
         let stored = Arc::new(GlobalWorld::from_definition(&def).map_err(|e| format!("the definition cannot be generated: {e}"))?);
         // One cache budget for all regions (12 GB rule): the layer's tiles in one cache of `LAYER_CACHE_TILES`, the lake masks in one shared cache of `DEFAULT_MASK_TILES`, and the rivers' bytes split between the commits.
@@ -1210,6 +1243,7 @@ impl WorldTerrain {
             halo,
             plain_read: false,
         });
+        *world.cached_field.write().expect("cached field write") = None;
         world.start_region = Some(CommitRegion::new(spec.cells, spec.tile, commits[0].tiles.keys().copied()));
         world.commit_region = Some(CommitRegion::new(spec.cells, spec.tile, commits.iter().flat_map(|c| c.tiles.keys().copied())));
         world.fixture_note = format!(
@@ -1309,6 +1343,7 @@ impl WorldTerrain {
     /// unchanged.
     pub fn bounding_water(mut self) -> WorldTerrain {
         self.bound_water = self.ocean.is_some();
+        *self.cached_field.write().expect("cached field write") = None;
         self
     }
 
@@ -1492,6 +1527,7 @@ impl WorldTerrain {
             },
             std::sync::atomic::Ordering::Relaxed,
         );
+        *self.cached_field.write().expect("cached field write") = None;
         if lens.is_some() {
             self.request_coupled();
         }
@@ -1611,10 +1647,44 @@ impl WorldTerrain {
         self.warmed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Build the field (a fresh context per field: its key covers what it read).
-    pub fn field(&self) -> Result<Box<dyn HeightField + '_>, String> {
-        let started = std::time::Instant::now();
+    /// Return the shared height field for the current field revision (rebuilt only when the definition, coupled lens/maps,
+    /// lake source, water-bound flag, or plain-read flag changes). Frame plans, residency passes, and tile loads share one build.
+    pub fn field(&self) -> Result<Arc<dyn HeightField>, String> {
         let def = self.definition();
+        let lens = self.coupled_lens();
+        let maps = if lens.is_some() {
+            match self.coupled.standing() {
+                Standing::Ready(m, _) => Some(m),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let key = FieldCacheKey {
+            def_ptr: Arc::as_ptr(&def) as usize,
+            def_rev: def.revision(),
+            coupled_lens: match lens {
+                None => 0,
+                Some(CoupledLens::Height) => 1,
+                Some(CoupledLens::Area) => 2,
+            },
+            coupled_maps_ptr: maps.as_ref().map_or(0, |m| Arc::as_ptr(m) as usize),
+            lakes_ptr: self.lakes.as_ref().map_or(0, |l| Arc::as_ptr(l) as usize),
+            bound_water: self.bound_water,
+            plain_read: self.erosion.as_ref().is_some_and(|e| e.plain_read),
+        };
+        if let Some(entry) = self.cached_field.read().expect("cached field read").as_ref() {
+            if entry.key == key {
+                return Ok(Arc::clone(&entry.field));
+            }
+        }
+        let _guard = self.field_build_lock.lock().expect("field build lock");
+        if let Some(entry) = self.cached_field.read().expect("cached field read").as_ref() {
+            if entry.key == key {
+                return Ok(Arc::clone(&entry.field));
+            }
+        }
+        let started = std::time::Instant::now();
         // The frustum cut keeps the water of the lakes in view (REND-071): the viewer's lakes name their levels to the water-level bound.
         let lakes = self.lakes.as_ref().map(|l| {
             planet_generators::water::LakeCull::new(
@@ -1622,18 +1692,27 @@ impl WorldTerrain {
                 Arc::new(planet_core::cube::TangentWarp),
             )
         });
-        let built = field_chain_lakes(self.kind, &def, self.src.as_ref(), self.bake_key, self.bound_water, self.erosion.as_ref(), lakes);
+        let built = planet_generators::chain::field_chain_lakes_owned(
+            self.kind,
+            &def,
+            Arc::clone(&self.src),
+            self.bake_key,
+            self.bound_water,
+            self.erosion.as_ref(),
+            lakes,
+        )?;
         // The lens over the whole chain (GEN-043); while the run is not ready the field is the plain one.
-        let built = match (self.coupled_lens(), self.coupled.standing()) {
-            (Some(lens), Standing::Ready(maps, _)) => {
-                built.map(|f| Box::new(CoupledLensField::new(f, maps, lens)) as Box<dyn HeightField + '_>)
-            }
+        let built: Box<dyn HeightField> = match (lens, maps.clone()) {
+            (Some(lens), Some(maps)) => Box::new(CoupledLensField::new(built, maps, lens)),
             _ => built,
         };
+        let shared: Arc<dyn HeightField> = Arc::from(built);
         self.field_builds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let spent = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         self.field_ns.fetch_add(spent, std::sync::atomic::Ordering::Relaxed);
-        built
+        *self.cached_field.write().expect("cached field write") =
+            Some(CachedField { key, _def: def, _maps: maps, field: Arc::clone(&shared) });
+        Ok(shared)
     }
 }
 

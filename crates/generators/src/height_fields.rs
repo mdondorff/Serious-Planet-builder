@@ -133,6 +133,33 @@ pub fn build_field_erosion<'a>(
         HeightFieldKind::ErodedC1 => ErosionGenerator.field_c1(ctx, body, bake, bake_key).map_err(missing)?,
         other => return Err(format!("--erosion applies to the eroded fields, the world's is {}", other.id())),
     };
+    attach_erosion_switch(field, ctx, body, erosion)
+}
+
+/// [`build_field_erosion`] owning an `Arc<dyn LatticeSource + Send>` so the field lives `'static` and can be shared across threads.
+pub fn build_field_erosion_owned(
+    kind: HeightFieldKind,
+    ctx: &GenContext,
+    body: BodyId,
+    bake: Arc<dyn LatticeSource + Send>,
+    bake_key: [u8; 16],
+    erosion: &ErosionSwitch,
+) -> Result<Box<dyn HeightField>, String> {
+    let missing = |e: MissingNode| format!("the definition cannot be generated: {e}");
+    let field = match kind {
+        HeightFieldKind::Eroded => ErosionGenerator.field_owned(ctx, body, bake, bake_key).map_err(missing)?,
+        HeightFieldKind::ErodedC1 => ErosionGenerator.field_c1_owned(ctx, body, bake, bake_key).map_err(missing)?,
+        other => return Err(format!("--erosion applies to the eroded fields, the world's is {}", other.id())),
+    };
+    attach_erosion_switch(field, ctx, body, erosion)
+}
+
+fn attach_erosion_switch<'a>(
+    field: crate::erosion::ErosionField<'a>,
+    ctx: &GenContext,
+    body: BodyId,
+    erosion: &ErosionSwitch,
+) -> Result<Box<dyn HeightField + 'a>, String> {
     let field = match &erosion.relief {
         Some(r) => field.with_relief(r.clone())?,
         None => field,
@@ -167,6 +194,22 @@ pub fn build_field<'a>(
         HeightFieldKind::Eroded => Box::new(ErosionGenerator.field(ctx, body, bake, bake_key)?),
         HeightFieldKind::ErodedC1 => Box::new(ErosionGenerator.field_c1(ctx, body, bake, bake_key)?),
         HeightFieldKind::Terrain => Box::new(TerrainGenerator.field(ctx, body, bake, bake_key)?),
+        HeightFieldKind::Reference => ReferenceGenerator.field(ctx, body)?,
+    })
+}
+
+/// [`build_field`] owning an `Arc<dyn LatticeSource + Send>` so the field lives `'static` and can be shared across threads.
+pub fn build_field_owned(
+    kind: HeightFieldKind,
+    ctx: &GenContext,
+    body: BodyId,
+    bake: Arc<dyn LatticeSource + Send>,
+    bake_key: [u8; 16],
+) -> Result<Box<dyn HeightField>, MissingNode> {
+    Ok(match kind {
+        HeightFieldKind::Eroded => Box::new(ErosionGenerator.field_owned(ctx, body, bake, bake_key)?),
+        HeightFieldKind::ErodedC1 => Box::new(ErosionGenerator.field_c1_owned(ctx, body, bake, bake_key)?),
+        HeightFieldKind::Terrain => Box::new(TerrainGenerator.field_owned(ctx, body, bake, bake_key)?),
         HeightFieldKind::Reference => ReferenceGenerator.field(ctx, body)?,
     })
 }

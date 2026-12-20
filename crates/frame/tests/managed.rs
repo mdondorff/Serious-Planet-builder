@@ -1477,7 +1477,7 @@ fn run_logged(rig: &mut Rig, reqs: Vec<TerrainRequest>) -> LoggedRun {
 
 fn post_pass(run: &LoggedRun, threads: usize) -> Vec<FrameLag> {
     let req_of = |camera: Camera| TerrainRequest { camera, ..run.reqs[0].clone() };
-    lag_post_pass(&run.draws, &req_of, &|| Ok(Box::new(Reference(1)) as Box<dyn HeightField>), threads).unwrap()
+    lag_post_pass(&run.draws, &req_of, &|| Ok(std::sync::Arc::new(Reference(1)) as std::sync::Arc<dyn HeightField>), threads).unwrap()
 }
 
 // spec: TEST-020, TEST-018
@@ -1545,7 +1545,8 @@ fn a_frame_without_a_recorded_pose_fails_the_post_pass_naming_the_frame() {
     let mut run = run_logged(&mut rig, (0..6).map(|k| request(here(), f64::from(k), -0.4)).collect());
     run.draws[4].camera = None;
     let req_of = |camera: Camera| TerrainRequest { camera, ..run.reqs[0].clone() };
-    let e = lag_post_pass(&run.draws, &req_of, &|| Ok(Box::new(Reference(1)) as Box<dyn HeightField>), 2).unwrap_err();
+    let e =
+        lag_post_pass(&run.draws, &req_of, &|| Ok(std::sync::Arc::new(Reference(1)) as std::sync::Arc<dyn HeightField>), 2).unwrap_err();
     assert!(e.contains("frame 4") && e.contains("no recorded camera pose"), "{e}");
     // The pure function agrees with the plan-versus-plan one on a hand-built case (same code path).
     let fresh = plan_terrain_field(&run.reqs[0], &Reference(1)).unwrap();

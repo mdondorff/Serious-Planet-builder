@@ -323,7 +323,7 @@ pub(crate) struct Driver<'a> {
     /// The lit path (`--lit`, TEST-025): the look, the sea and the water plan cache, with the world they plan against.
     lit: Option<(crate::litperf::LitSetup, Arc<WorldTerrain>)>,
     /// The terrain's height field the water plan cuts its nodes with (ATMO-020); built with the lit path, before the case's counters.
-    cut_field: Option<Box<dyn planet_generators::height::HeightField + 'a>>,
+    cut_field: Option<Arc<dyn planet_generators::height::HeightField>>,
     /// Frames ticked, for the clock of the waves and the exposure's first frame.
     ticks: u64,
     /// The horizon jobs the frames drive; `None` leaves them alone (the scene has none).
