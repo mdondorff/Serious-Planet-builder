@@ -25,6 +25,7 @@ use planet_editor::ruler::{self, CursorReadout, RulerOverlay, RulerState, Transe
 use planet_editor::session::{Session, SessionError, Tool, LINE_KINDS};
 use planet_editor::shape::{self, Handle};
 use planet_editor::world_explorer::{WorldDraft, WorldExplorer, WorldMapPreview};
+use planet_editor::world_inspector::{RegionBakeState, RegionBoxInput, RegionCommandContext, RegionStatusSummary, WorldDefSummary};
 use planet_frame::freecam::FreePose;
 use planet_frame::globe::{faces_camera, project, Marker, Viewport};
 use planet_frame::pick::{cursor_ray, pick_surface, PickLimits, SurfaceHit};
@@ -538,6 +539,7 @@ impl EditRuntime {
     pub fn set_regions(&mut self, path: Option<PathBuf>, world: WorldArgs) -> Result<(), String> {
         self.regions = RegionEditor::open(path, world)?;
         self.region_open = None;
+        self.rebuild_world_view();
         Ok(())
     }
 
@@ -732,6 +734,42 @@ impl EditRuntime {
         let draft = self.world_explorer.draft().clone();
         let preview_stale = self.world_preview.as_ref().is_none_or(|p| p.draft != draft);
         let camera_geo = self.camera_pose.map(|p| GeoPoint::of_dir(p.up()).canonical());
+        let def = self.session.editor().definition();
+        let summary = WorldDefSummary::from_definition(def, BodyId::PLANET);
+        let region_id = self.regions.inputs_for(def);
+        let boxes: Vec<RegionBoxInput> = self
+            .regions
+            .regions()
+            .iter()
+            .map(|e| {
+                let state = match region_id.map(|id| self.regions.state(e, id)) {
+                    Some(planet_cache::regions_file::RegionState::Ready) => RegionBakeState::Ready,
+                    Some(planet_cache::regions_file::RegionState::Stale) => RegionBakeState::Stale,
+                    _ => RegionBakeState::Unbaked,
+                };
+                RegionBoxInput {
+                    name: e.name.clone(),
+                    face: e.face,
+                    tiles_per_edge: e.tiles_per_edge,
+                    i0: e.i0,
+                    j0: e.j0,
+                    i1: e.i1,
+                    j1: e.j1,
+                    state,
+                    selected: self.regions.selected.as_deref() == Some(e.name.as_str()),
+                }
+            })
+            .collect();
+        let wa = self.regions.world_args();
+        let rivers_override = (wa.rivers != planet_cache::regions_file::RIVERS_DEFAULT).then_some(wa.rivers);
+        let cmd_ctx = RegionCommandContext {
+            world: wa.world.as_deref().or(self.world_path.as_deref()),
+            seed: summary.seed.unwrap_or(wa.seed),
+            regions_path: self.regions.path(),
+            items: wa.items.as_deref(),
+            rivers_override,
+        };
+        let regions_summary = RegionStatusSummary::from_boxes(&boxes, self.radius_m, &cmd_ctx);
         self.world_view = WorldView {
             draft,
             dirty: self.world_explorer.is_dirty(),
@@ -743,6 +781,8 @@ impl EditRuntime {
             status: self.world_status.clone(),
             camera_geo,
             material_names: self.material_curves.table().materials.clone(),
+            summary,
+            regions_summary,
         };
     }
 
@@ -1717,12 +1757,16 @@ impl EditRuntime {
                     self.regions.placing = Some(Placing::Move(name));
                     self.session.set_status("click the ground to move the box (Esc cancels)");
                 }
-                Event::SelectRegion(name) => self.regions.selected = Some(name),
+                Event::SelectRegion(name) => {
+                    self.regions.selected = Some(name);
+                    self.rebuild_world_view();
+                }
                 Event::FlyToRegion(name) => match self.regions.centre_geo(&name, self.radius_m) {
                     Some((lat_deg, lon_deg, altitude_m)) => {
                         self.regions.selected = Some(name.clone());
                         self.pending_jump = Some(PendingJump::Geo { lat_deg, lon_deg, altitude_m, yaw_deg: 0.0, pitch_deg: -60.0 });
                         self.session.set_status(format!("flying to region '{name}'"));
+                        self.rebuild_world_view();
                     }
                     None => {
                         self.stats.refused += 1;
@@ -1730,14 +1774,20 @@ impl EditRuntime {
                     }
                 },
                 Event::ResizeRegion { name, width, height } => match self.regions.resize(&name, width, height) {
-                    Ok(()) => self.session.set_status(format!("region '{name}' is {width} x {height} L tiles")),
+                    Ok(()) => {
+                        self.session.set_status(format!("region '{name}' is {width} x {height} L tiles"));
+                        self.rebuild_world_view();
+                    }
                     Err(why) => {
                         self.stats.refused += 1;
                         self.session.set_status(why);
                     }
                 },
                 Event::DeleteRegion(name) => match self.regions.delete(&name) {
-                    Ok(()) => self.session.set_status(format!("region '{name}' deleted")),
+                    Ok(()) => {
+                        self.session.set_status(format!("region '{name}' deleted"));
+                        self.rebuild_world_view();
+                    }
                     Err(why) => {
                         self.stats.refused += 1;
                         self.session.set_status(why);
@@ -4166,6 +4216,53 @@ mod tests {
         assert_eq!(e.panel_data("").world.draft.seed, 999);
         assert!(!e.panel_data("").world.dirty);
         assert_eq!(e.session.editor().definition().hash(), hash_before);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: VIEW-077, CON-05
+    #[test]
+    fn world_inspector_populates_definition_summary_and_region_status_from_runtime() {
+        use planet_cache::regions_file::{RegionEntry, RegionLayout, RegionsFile};
+        use planet_editor::world_inspector::RegionBakeState;
+
+        let dir = temp_dir("world-inspector-runtime");
+        std::fs::create_dir_all(&dir).unwrap();
+        let regions_path = dir.join("regions.toml");
+        let n = RegionLayout::PRODUCTION.tiles_per_edge();
+        let file = RegionsFile {
+            regions: vec![
+                RegionEntry { name: "alps".into(), face: 0, tiles_per_edge: n, i0: 60, j0: 60, i1: 61, j1: 61 },
+                RegionEntry { name: "coast".into(), face: 2, tiles_per_edge: n, i0: 50, j0: 50, i1: 52, j1: 51 },
+            ],
+        };
+        file.write(&regions_path).unwrap();
+
+        let mut e = runtime(None);
+        let world_file = dir.join("world.toml");
+        e.set_world_path(Some(world_file.clone()));
+        e.set_regions(Some(regions_path.clone()), WorldArgs { world: Some(world_file.clone()), seed: 7, items: None, rivers: false })
+            .unwrap();
+
+        let w = &e.panel_data("").world;
+        assert_eq!(w.summary.seed, Some(7));
+        assert_eq!(w.summary.base_hash, e.session.editor().definition().base_hash());
+        assert_eq!(w.summary.definition_hash, e.session.editor().definition().hash());
+        assert!(w.regions_summary.has_file);
+        assert_eq!(w.regions_summary.footprints.len(), 2);
+        assert_eq!(w.regions_summary.unbaked_count, 2);
+        assert_eq!(w.regions_summary.total_tiles, 4 + 6);
+        assert_eq!(w.regions_summary.footprints[0].state, RegionBakeState::Unbaked);
+        assert!(w.regions_summary.batch_bake_command.as_deref().is_some_and(|c| c.contains("cargo xtask bake-region --world")));
+
+        // Selecting and flying to a region updates selection in the inspector summary immediately.
+        e.apply(vec![Event::SelectRegion("coast".into())]);
+        assert!(e.panel_data("").world.regions_summary.footprints[1].selected);
+        assert!(!e.panel_data("").world.regions_summary.footprints[0].selected);
+
+        e.apply(vec![Event::FlyToRegion("alps".into())]);
+        assert!(e.panel_data("").world.regions_summary.footprints[0].selected);
+        assert!(e.take_jump_pose(&|_| 0.0).is_some(), "FlyToRegion queues jump pose");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

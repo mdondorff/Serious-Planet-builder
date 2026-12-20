@@ -314,6 +314,14 @@ pub enum CurveDomain {
     Relief,
 }
 
+/// Sub-view of `Tab::World`: interactive Seed & Map Explorer or World Def & Region Status Inspector (`1G`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WorldSection {
+    #[default]
+    Explorer,
+    Inspector,
+}
+
 /// What the panels remember between frames.
 pub struct PanelState {
     pub tab: Tab,
@@ -390,6 +398,10 @@ pub struct PanelState {
     pub rule_add_material: u16,
     /// Active visual layer shown on the global preview map in `Tab::World`.
     pub world_layer: planet_editor::world_explorer::WorldMapLayer,
+    /// Active sub-view inside `Tab::World` (`Explorer` vs `Inspector`, `1G`).
+    pub world_section: WorldSection,
+    /// Whether `regions.toml` footprints are drawn over the `Tab::World` equirectangular map (`1G`).
+    pub world_show_regions_on_map: bool,
     /// Editable seed text box in `Tab::World`, synced whenever `draft.seed` changes externally.
     pub world_seed_text: String,
     /// Last `draft.seed` synced into `world_seed_text`.
@@ -440,6 +452,8 @@ impl PanelState {
             rule_add_channel: 0,
             rule_add_material: 0,
             world_layer: planet_editor::world_explorer::WorldMapLayer::Elevation,
+            world_section: WorldSection::Explorer,
+            world_show_regions_on_map: true,
             world_seed_text: String::new(),
             world_seed_synced: None,
         }
@@ -512,7 +526,7 @@ pub struct MaterialsView {
     pub selected_region_surface_type: Option<usize>,
 }
 
-/// Plain data backing the World Generator & Seed Explorer tab (`Tab::World`, `1O-2`).
+/// Plain data backing the World Generator & Seed Explorer tab (`Tab::World`, `1O-2`, `1G`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldView {
     pub draft: planet_editor::world_explorer::WorldDraft,
@@ -525,6 +539,8 @@ pub struct WorldView {
     pub status: String,
     pub camera_geo: Option<planet_editor::polyline::GeoPoint>,
     pub material_names: Vec<(u16, String)>,
+    pub summary: planet_editor::world_inspector::WorldDefSummary,
+    pub regions_summary: planet_editor::world_inspector::RegionStatusSummary,
 }
 
 impl Default for WorldView {
@@ -548,6 +564,8 @@ impl Default for WorldView {
             status: String::new(),
             camera_geo: None,
             material_names: Vec::new(),
+            summary: planet_editor::world_inspector::WorldDefSummary::default(),
+            regions_summary: planet_editor::world_inspector::RegionStatusSummary::default(),
         }
     }
 }
@@ -2892,9 +2910,18 @@ fn world_material_name(names: &[(u16, String)], id: u16) -> String {
     names.iter().find(|(k, _)| *k == id).map(|(_, n)| n.clone()).unwrap_or_else(|| format!("#{id}"))
 }
 
-/// The World tab (`Tab::World`, `1O-2`): interactive seed & base parameter draft editor, off-thread
-/// 8-layer equirectangular global map preview with click-to-fly and hover readout, area-weighted
-/// summary stats, and Copy/Save `world.toml`.
+fn region_bake_state_color(state: planet_editor::world_inspector::RegionBakeState) -> egui::Color32 {
+    use planet_editor::world_inspector::RegionBakeState;
+    match state {
+        RegionBakeState::Ready => GREEN,
+        RegionBakeState::Stale => AMBER,
+        RegionBakeState::Unbaked => egui::Color32::from_gray(175),
+    }
+}
+
+/// The World tab (`Tab::World`, `1O-2`, `1G`): sub-view switcher between the interactive
+/// Seed & Map Explorer (with color-coded `regions.toml` map footprints) and the World Def &
+/// Region Status Inspector.
 fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
     use planet_editor::polyline::GeoPoint;
     use planet_editor::world_explorer::{
@@ -2904,17 +2931,36 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
 
     let w = d.world;
 
+    // Compact 2-button sub-view switcher (Explorer | Inspector), keeping Tab::World uncluttered (VIEW-057).
     ui.horizontal_wrapped(|ui| {
-        ui.strong("World Explorer");
-        if w.dirty {
-            ui.colored_label(AMBER, "modified");
-        }
+        let exp_label = if w.dirty { "Explorer *" } else { "Explorer" };
+        let exp_r = ui.selectable_value(&mut st.world_section, WorldSection::Explorer, exp_label);
+        st.marks.push(("world:section:explorer".to_string(), exp_r.rect));
+
+        let pending = w.regions_summary.pending_count();
+        let warns = w.summary.warning_count();
+        let insp_label = if warns > 0 {
+            format!("Inspector (!{warns})")
+        } else if pending > 0 {
+            format!("Inspector ({pending})")
+        } else {
+            "Inspector".to_string()
+        };
+        let insp_r = ui.selectable_value(&mut st.world_section, WorldSection::Inspector, insp_label);
+        st.marks.push(("world:section:inspector".to_string(), insp_r.rect));
+
         if w.preview_busy {
             ui.colored_label(TEAL, "Computing...");
-        } else if w.preview_stale {
+        } else if w.preview_stale && st.world_section == WorldSection::Explorer {
             ui.colored_label(AMBER, "Updating...");
         }
     });
+    ui.separator();
+
+    if st.world_section == WorldSection::Inspector {
+        world_inspector_tab(ui, st, w, ev);
+        return;
+    }
 
     // 1. Seed & Base Parameters Card
     ui.group(|ui| {
@@ -3035,6 +3081,15 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
                 if ref_btn.clicked() {
                     ev.push(Event::WorldRefreshPreview);
                 }
+                if !w.regions_summary.footprints.is_empty() {
+                    let tog = ui
+                        .selectable_label(st.world_show_regions_on_map, "Regions")
+                        .on_hover_text("Toggle regions.toml footprints on the global map");
+                    st.marks.push(("world:map:toggle_regions".to_string(), tog.rect));
+                    if tog.clicked() {
+                        st.world_show_regions_on_map = !st.world_show_regions_on_map;
+                    }
+                }
             });
         });
 
@@ -3082,6 +3137,36 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
             painter.line_segment([egui::pos2(rect.min.x, mid_y), egui::pos2(rect.max.x, mid_y)], grid_stroke);
             painter.line_segment([egui::pos2(mid_x, rect.min.y), egui::pos2(mid_x, rect.max.y)], grid_stroke);
 
+            // Region box footprints overlay (`1G`), antimeridian-safe and color-coded by bake state.
+            if st.world_show_regions_on_map {
+                for fp in &w.regions_summary.footprints {
+                    let col = region_bake_state_color(fp.state);
+                    let width = if fp.selected { 2.0 } else { 1.3 };
+                    let stroke = egui::Stroke::new(width, col);
+                    for seg in fp.outline_segments_uv() {
+                        let pts: Vec<egui::Pos2> = seg
+                            .iter()
+                            .map(|[u, v]| egui::pos2(rect.min.x + *u as f32 * rect.width(), rect.min.y + *v as f32 * rect.height()))
+                            .collect();
+                        painter.add(egui::Shape::line(pts, stroke));
+                    }
+                    let c = egui::pos2(
+                        rect.min.x + fp.centre_uv[0] as f32 * rect.width(),
+                        rect.min.y + fp.centre_uv[1] as f32 * rect.height(),
+                    );
+                    painter.circle_filled(c, if fp.selected { 2.8 } else { 2.0 }, col);
+                    if fp.selected {
+                        painter.text(
+                            c + egui::vec2(4.0, -4.0),
+                            egui::Align2::LEFT_BOTTOM,
+                            &fp.name,
+                            egui::FontId::proportional(9.5),
+                            col,
+                        );
+                    }
+                }
+            }
+
             // Descent site marker (amber diamond).
             if let Some((lat, lon)) = w.draft.site {
                 let [u, v] = geo_to_equirect_uv(GeoPoint::new(lat, lon));
@@ -3107,7 +3192,7 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
                     let cls_name = RELIEF_CLASS_NAMES[(cell.relief_class as usize).min(RELIEF_CLASS_NAMES.len() - 1)];
                     let mat_name = world_material_name(&w.material_names, cell.dominant_material_id);
                     let kind = if cell.is_land { "land" } else { "sea" };
-                    let tip = format!(
+                    let mut tip = format!(
                         "{:.2}°, {:.2}°  ({kind})\nElev: {:.0} m  |  Class: {cls_name}\nTemp: {:.1} °C  |  Rain: {:.0} mm/yr\nHardness: {:.2}  |  Uplift: {:.1}\nMaterial: {mat_name}",
                         geo.lat_deg,
                         geo.lon_deg,
@@ -3117,6 +3202,11 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
                         cell.hardness,
                         cell.uplift,
                     );
+                    if st.world_show_regions_on_map {
+                        if let Some(fp) = w.regions_summary.footprint_near_uv(u, v, 0.035) {
+                            tip.push_str(&format!("\nRegion: {} ({}, {})", fp.name, fp.state.label(), fp.tiles_label));
+                        }
+                    }
                     resp.clone().on_hover_text_at_pointer(tip);
                 }
             }
@@ -3220,6 +3310,232 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
         if !w.status.is_empty() {
             let sr = ui.label(egui::RichText::new(&w.status).small());
             st.marks.push(("world:status".to_string(), sr.rect));
+        }
+    });
+
+    // 5. Compact Region Readiness Strip (quick jump into Inspector when regions exist).
+    if !w.regions_summary.footprints.is_empty() {
+        let rs = &w.regions_summary;
+        ui.horizontal_wrapped(|ui| {
+            ui.small(format!("Regions ({}):", rs.footprints.len()));
+            if rs.ready_count > 0 {
+                ui.colored_label(GREEN, egui::RichText::new(format!("{} ready", rs.ready_count)).small());
+            }
+            if rs.stale_count > 0 {
+                ui.colored_label(AMBER, egui::RichText::new(format!("{} stale", rs.stale_count)).small());
+            }
+            if rs.unbaked_count > 0 {
+                ui.label(egui::RichText::new(format!("{} unbaked", rs.unbaked_count)).small().weak());
+            }
+            let jump = ui.small_button("Inspect →");
+            st.marks.push(("world:regions_inspect".to_string(), jump.rect));
+            if jump.clicked() {
+                st.world_section = WorldSection::Inspector;
+            }
+        });
+    }
+}
+
+/// World Def & Region Status Inspector sub-view of `Tab::World` (`1G`): displays live
+/// `WorldDefinition` hashes, schema, surface-material & local-relief configuration, authored
+/// layer breakdown, health notes, and `regions.toml` bake readiness with one-click Fly & CLI copy.
+fn world_inspector_tab(ui: &mut egui::Ui, st: &mut PanelState, w: &WorldView, ev: &mut Vec<Event>) {
+    use planet_editor::world_inspector::{HealthSeverity, WorldDefSummary};
+
+    let s = &w.summary;
+    let rs = &w.regions_summary;
+
+    // 1. World Definition Card
+    ui.group(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("World Definition");
+            ui.label(egui::RichText::new(format!("schema v{} · body.{}", s.schema_version, s.body.0)).small().weak());
+        });
+
+        let base_hex = WorldDefSummary::format_hash(s.base_hash);
+        let def_hex = WorldDefSummary::format_hash(s.definition_hash);
+        egui::Grid::new("world-inspector-def-grid").num_columns(2).spacing([6.0, 2.0]).show(ui, |ui| {
+            ui.small("Base hash");
+            ui.label(egui::RichText::new(&base_hex).monospace().small());
+            ui.end_row();
+
+            ui.small("Def hash");
+            if s.definition_hash == s.base_hash {
+                ui.label(egui::RichText::new("same as base").small().weak());
+            } else {
+                ui.label(egui::RichText::new(&def_hex).monospace().small());
+            }
+            ui.end_row();
+
+            ui.small("Seed / Radius");
+            let seed_txt = s.seed.map_or_else(|| "missing".to_string(), |v| v.to_string());
+            let rad_txt = s.radius_m.map_or_else(|| "missing".to_string(), |r| format!("{:.1} km", r / 1000.0));
+            ui.small(format!("{seed_txt} · {rad_txt}"));
+            ui.end_row();
+
+            ui.small("Height field");
+            ui.small(s.height_field.as_deref().unwrap_or("default"));
+            ui.end_row();
+
+            ui.small("Sea / Liquids");
+            let liq_mode = if s.liquids_explicit { "custom" } else { "Earth" };
+            ui.small(format!("{:.0} m · {} liquid(s) ({liq_mode})", s.sea_level_m, s.liquid_count));
+            ui.end_row();
+
+            ui.small("Materials");
+            let mat_mode = if s.surface_material_explicit { "explicit" } else { "Earth preset" };
+            ui.small(format!(
+                "{mat_mode} · {} mats ({} sub, {} ovl, {} rules)",
+                s.surface_material_count,
+                s.surface_material_substrate_count,
+                s.surface_material_overlay_count,
+                s.surface_material_rule_count
+            ));
+            ui.end_row();
+
+            ui.small("Local relief");
+            if s.relief_table_present {
+                let bp = s.relief_blend_power.map_or_else(String::new, |p| format!("p={p} · "));
+                let rec = if s.relief_recipes.is_empty() { "empty".to_string() } else { s.relief_recipes.join(", ") };
+                ui.small(format!("{bp}{rec}"));
+            } else {
+                ui.weak("none");
+            }
+            ui.end_row();
+
+            ui.small("Authored");
+            if s.authored_item_count == 0 {
+                ui.weak("0 items");
+            } else {
+                let layers: Vec<String> = s.authored_layers.iter().map(|(l, n)| format!("{l}:{n}")).collect();
+                ui.small(format!("{} item(s), {} region(s) [{}]", s.authored_item_count, s.authored_region_count, layers.join(", ")));
+            }
+            ui.end_row();
+
+            if s.custom_node_count > 0 {
+                ui.small("Custom nodes");
+                ui.small(format!("{}", s.custom_node_count));
+                ui.end_row();
+            }
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            let copy_hashes = ui.small_button("Copy hashes").on_hover_text("Copy base_hash and definition_hash to clipboard");
+            st.marks.push(("world:inspector:copy_hashes".to_string(), copy_hashes.rect));
+            if copy_hashes.clicked() {
+                ui.ctx().copy_text(format!("base_hash={base_hex} definition_hash={def_hex}"));
+            }
+        });
+
+        if !s.health_notes.is_empty() {
+            ui.separator();
+            ui.label(egui::RichText::new("Notes").small().strong());
+            for note in &s.health_notes {
+                match note.severity {
+                    HealthSeverity::Warning => {
+                        let r = ui.colored_label(AMBER, egui::RichText::new(format!("⚠ {}", note.message)).small());
+                        st.marks.push((format!("world:inspector:note:{}", note.code), r.rect));
+                    }
+                    HealthSeverity::Info => {
+                        let r = ui.label(egui::RichText::new(format!("• {}", note.message)).small().weak());
+                        st.marks.push((format!("world:inspector:note:{}", note.code), r.rect));
+                    }
+                }
+            }
+        }
+    });
+
+    // 2. Region Bake Readiness Card
+    ui.group(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Region Status");
+            ui.label(egui::RichText::new(format!("{} box(es)", rs.footprints.len())).small().weak());
+        });
+        match &rs.regions_path {
+            Some(path) => {
+                ui.label(egui::RichText::new(path).small().weak());
+            }
+            None => {
+                ui.label(egui::RichText::new("No regions file (start with --world F or --regions FILE)").small().weak());
+            }
+        }
+
+        if !rs.footprints.is_empty() {
+            let counts_r = ui.horizontal_wrapped(|ui| {
+                ui.colored_label(GREEN, egui::RichText::new(format!("{} ready", rs.ready_count)).small().strong());
+                ui.colored_label(AMBER, egui::RichText::new(format!("{} stale", rs.stale_count)).small().strong());
+                ui.label(egui::RichText::new(format!("{} unbaked", rs.unbaked_count)).small().weak());
+                ui.label(egui::RichText::new(format!("· {} L-tiles (~{:.0} km²)", rs.total_tiles, rs.total_area_km2)).small().weak());
+            });
+            st.marks.push(("world:inspector:region_counts".to_string(), counts_r.response.rect));
+
+            ui.horizontal_wrapped(|ui| {
+                let batch_btn = ui
+                    .add_enabled(rs.batch_bake_command.is_some(), egui::Button::new("Copy bake-region (pending)").small())
+                    .on_hover_text("Copy cargo xtask bake-region command for all stale/unbaked boxes");
+                st.marks.push(("world:inspector:copy_batch_bake".to_string(), batch_btn.rect));
+                if batch_btn.clicked() {
+                    if let Some(cmd) = &rs.batch_bake_command {
+                        ui.ctx().copy_text(cmd.clone());
+                    }
+                }
+
+                let open_btn = ui
+                    .add_enabled(rs.open_ready_command.is_some(), egui::Button::new("Copy open (ready)").small())
+                    .on_hover_text("Copy planet editor --regions command to open all ready boxes");
+                st.marks.push(("world:inspector:copy_open_ready".to_string(), open_btn.rect));
+                if open_btn.clicked() {
+                    if let Some(cmd) = &rs.open_ready_command {
+                        ui.ctx().copy_text(cmd.clone());
+                    }
+                }
+            });
+
+            ui.separator();
+            for fp in &rs.footprints {
+                ui.push_id(&fp.name, |ui| {
+                    ui.group(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            if fp.selected {
+                                ui.colored_label(TEAL, egui::RichText::new(&fp.name).strong());
+                            } else {
+                                ui.strong(&fp.name);
+                            }
+                            ui.colored_label(region_bake_state_color(fp.state), egui::RichText::new(fp.state.label()).small());
+                            ui.label(egui::RichText::new(format!("face {}", fp.face)).small().weak());
+                        });
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} ({} tiles · ~{:.0} km²) · {:.2}°, {:.2}°",
+                                fp.tiles_label, fp.tile_count, fp.approx_area_km2, fp.centre.lat_deg, fp.centre.lon_deg
+                            ))
+                            .small()
+                            .weak(),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            let fly_r = ui.small_button("Fly").on_hover_text("Fly camera above this region box");
+                            st.marks.push((format!("world:inspector:region_fly:{}", fp.name), fly_r.rect));
+                            if fly_r.clicked() {
+                                ev.push(Event::FlyToRegion(fp.name.clone()));
+                            }
+                            let sel_r = ui.small_button("Select").on_hover_text("Select this region box");
+                            st.marks.push((format!("world:inspector:region_sel:{}", fp.name), sel_r.rect));
+                            if sel_r.clicked() {
+                                ev.push(Event::SelectRegion(fp.name.clone()));
+                            }
+                            if let Some(cmd) = &fp.bake_command {
+                                let bake_r = ui.small_button("Copy bake").on_hover_text("Copy single-region bake-region command");
+                                st.marks.push((format!("world:inspector:region_bake:{}", fp.name), bake_r.rect));
+                                if bake_r.clicked() {
+                                    ui.ctx().copy_text(cmd.clone());
+                                }
+                            }
+                        });
+                    });
+                });
+            }
+        } else {
+            ui.weak("No region boxes defined yet (place them in the Sites tab).");
         }
     });
 }
@@ -5640,6 +5956,7 @@ mod tests {
             status: "ready".into(),
             camera_geo: Some(GeoPoint::new(20.0, 30.0)),
             material_names: vec![(1, "rock".into()), (2, "grass".into())],
+            ..WorldView::default()
         };
 
         let mut rig = Rig::new(&layout);
@@ -5686,5 +6003,139 @@ mod tests {
             }
             ref other => panic!("expected WorldClickMap, got {other:?}"),
         }
+    }
+
+    // spec: VIEW-018, VIEW-057, VIEW-077
+    #[test]
+    fn world_inspector_subview_renders_def_summary_regions_map_overlay_and_cli_copy() {
+        use std::path::Path;
+
+        use planet_editor::curve_studio::sample_relief_table;
+        use planet_editor::world_explorer::{WorldExplorer, WorldMapPreview, WorldSampleCell};
+        use planet_editor::world_inspector::{RegionBakeState, RegionBoxInput, RegionCommandContext, RegionStatusSummary, WorldDefSummary};
+        use planet_world_def::WorldDefinition;
+
+        let f = fixture();
+        let layout = Layout::default();
+        assert_eq!(layout.tabs.last(), Some(&Tab::Keys), "Keys tab stays last (VIEW-057)");
+
+        let mut def = WorldDefinition::single_planet(6_371_000.0, 42);
+        def.set_relief(BodyId::PLANET, sample_relief_table());
+        let explorer = WorldExplorer::from_definition(&def, BodyId::PLANET, Some("worlds/demo/world.toml".into())).unwrap();
+        let draft = explorer.draft().clone();
+        let summary = WorldDefSummary::from_definition(&def, BodyId::PLANET);
+
+        let boxes = vec![
+            RegionBoxInput {
+                name: "alps".into(),
+                face: 0,
+                tiles_per_edge: 128,
+                i0: 60,
+                j0: 60,
+                i1: 61,
+                j1: 61,
+                state: RegionBakeState::Ready,
+                selected: true,
+            },
+            RegionBoxInput {
+                name: "fjord".into(),
+                face: 1,
+                tiles_per_edge: 128,
+                i0: 60,
+                j0: 60,
+                i1: 61,
+                j1: 61,
+                state: RegionBakeState::Stale,
+                selected: false,
+            },
+        ];
+        let ctx = RegionCommandContext {
+            world: Some(Path::new("worlds/demo/world.toml")),
+            seed: 42,
+            regions_path: Some(Path::new("worlds/demo/regions.toml")),
+            items: None,
+            rivers_override: None,
+        };
+        let regions_summary = RegionStatusSummary::from_boxes(&boxes, 6_371_000.0, &ctx);
+
+        let cells = vec![
+            WorldSampleCell {
+                continent: 0.4,
+                elevation_m: 850.0,
+                is_land: true,
+                temperature_c: 14.0,
+                precipitation_mm: 900.0,
+                relief_class: 2,
+                hardness: 0.65,
+                uplift: 32.0,
+                dominant_material_id: 2,
+                dominant_material_rgb: [90, 140, 80],
+            };
+            8 * 4
+        ];
+        let preview = WorldMapPreview::from_cells(draft.clone(), 8, 4, cells).unwrap();
+
+        let mut h = held(&f, layout.clone());
+        h.world = WorldView {
+            draft,
+            preview: Some(preview),
+            world_path: Some("worlds/demo/world.toml".into()),
+            world_toml: explorer.to_toml().unwrap(),
+            summary,
+            regions_summary,
+            ..WorldView::default()
+        };
+
+        let mut rig = Rig::new(&layout);
+        rig.settle(&data(&h));
+        rig.click(&data(&h), rig.mark("tab:world"));
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.world_section, WorldSection::Explorer);
+
+        // Explorer shows map region overlay toggle and readiness strip quick jump.
+        assert!(rig.st.world_show_regions_on_map);
+        rig.click(&data(&h), rig.mark("world:map:toggle_regions"));
+        rig.settle(&data(&h));
+        assert!(!rig.st.world_show_regions_on_map);
+
+        // Jump straight to Inspector via the readiness strip button.
+        rig.click(&data(&h), rig.mark("world:regions_inspect"));
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.world_section, WorldSection::Inspector);
+
+        // Left panel stays within exact layout width.
+        let left = rig.st.covered.iter().find(|r| (r.width() - layout.left_width).abs() < 2.0).expect("left panel");
+        assert!((left.width() - layout.left_width).abs() < 2.0, "{left:?}");
+
+        // Copy hashes copies base_hash and definition_hash.
+        rig.click(&data(&h), rig.mark("world:inspector:copy_hashes"));
+        assert!(
+            rig.copied.last().is_some_and(|s| s.contains("base_hash=") && s.contains("definition_hash=")),
+            "expected copied hashes, got {:?}",
+            rig.copied
+        );
+
+        // Batch bake and open-ready buttons copy exact CLI commands.
+        assert!(rig.st.mark("world:inspector:region_counts").is_some());
+        rig.click(&data(&h), rig.mark("world:inspector:copy_batch_bake"));
+        assert!(
+            rig.copied.last().is_some_and(|s| s.starts_with("cargo xtask bake-region --world worlds/demo/world.toml")),
+            "expected batch bake command, got {:?}",
+            rig.copied
+        );
+        rig.click(&data(&h), rig.mark("world:inspector:copy_open_ready"));
+        assert!(
+            rig.copied
+                .last()
+                .is_some_and(|s| s.contains("planet -- editor --world worlds/demo/world.toml --regions worlds/demo/regions.toml")),
+            "expected open command, got {:?}",
+            rig.copied
+        );
+
+        // Per-region Fly, Select, and single-region Copy bake work.
+        assert_eq!(rig.click(&data(&h), rig.mark("world:inspector:region_fly:alps")), vec![Event::FlyToRegion("alps".into())]);
+        assert_eq!(rig.click(&data(&h), rig.mark("world:inspector:region_sel:fjord")), vec![Event::SelectRegion("fjord".into())]);
+        rig.click(&data(&h), rig.mark("world:inspector:region_bake:fjord"));
+        assert!(rig.copied.last().is_some_and(|s| s.contains("--name fjord")), "expected single-region bake command, got {:?}", rig.copied);
     }
 }
