@@ -786,7 +786,7 @@ pub trait LatticeSource: Sync {
     }
 }
 
-enum LatticeRef<'a> {
+pub(crate) enum LatticeRef<'a> {
     Borrowed(&'a dyn LatticeSource),
     Owned(Arc<dyn LatticeSource + Send>),
 }

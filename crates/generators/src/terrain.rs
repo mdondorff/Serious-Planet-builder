@@ -526,8 +526,7 @@ impl TerrainGenerator {
         bake: &'a dyn LatticeSource,
         bake_key: [u8; 16],
     ) -> Result<TerrainField<'a>, MissingNode> {
-        let relief = ctx.relief_scale(body)?;
-        self.field_scaled(ctx, body, crate::global::ScaledLattice::new(bake, relief), relief, bake_key)
+        self.field_scaled(ctx, body, crate::global::LatticeRef::Borrowed(bake), bake_key)
     }
 
     /// [`TerrainGenerator::field`] owning an `Arc<dyn LatticeSource + Send>` so the field lives `'static` and can be shared across threads.
@@ -538,19 +537,22 @@ impl TerrainGenerator {
         bake: std::sync::Arc<dyn LatticeSource + Send>,
         bake_key: [u8; 16],
     ) -> Result<TerrainField<'static>, MissingNode> {
-        let relief = ctx.relief_scale(body)?;
-        self.field_scaled(ctx, body, crate::global::ScaledLattice::new_owned(bake, relief), relief, bake_key)
+        self.field_scaled(ctx, body, crate::global::LatticeRef::Owned(bake), bake_key)
     }
 
     fn field_scaled<'a>(
         &self,
         ctx: &GenContext,
         body: BodyId,
-        src: crate::global::ScaledLattice<'a>,
-        relief: f64,
+        bake: crate::global::LatticeRef<'a>,
         bake_key: [u8; 16],
     ) -> Result<TerrainField<'a>, MissingNode> {
         assert!(ctx.reads().is_empty(), "a field is built from a fresh context: its key covers the whole read set of the context");
+        let relief = ctx.relief_scale(body)?;
+        let src = match bake {
+            crate::global::LatticeRef::Borrowed(b) => crate::global::ScaledLattice::new(b, relief),
+            crate::global::LatticeRef::Owned(b) => crate::global::ScaledLattice::new_owned(b, relief),
+        };
         let seed = ctx.body_seed(body)?;
         let records = ctx.read_records();
         let half = |b: &[u8]| u64::from_le_bytes(b.try_into().expect("8 bytes"));
