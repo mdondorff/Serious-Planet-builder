@@ -101,9 +101,14 @@ pub struct Recipe {
     pub fallback: bool,
     /// The weight's trapezoids by driver, in the canonical driver order (a driver the recipe does not read is absent).
     pub when: Vec<(&'static str, Trapezoid)>,
+    /// Optional break-up gains `k >= 0` (`GEN-239`) for `when` drivers in canonical driver order (only `k > 0` stored).
+    pub when_breakup: Vec<(&'static str, f64)>,
     /// The amplitude response: a trapezoid over the slope floored at `slope_floor`, and one over the height over the sea; absent = 1.
     pub response_slope_deg: Option<Trapezoid>,
     pub response_height_over_sea_m: Option<Trapezoid>,
+    /// Optional break-up gains `k >= 0` (`GEN-239`) for `response_slope_deg` and `response_height_over_sea_m` (`0.0` = absent).
+    pub response_slope_breakup: f64,
+    pub response_height_breakup: f64,
     /// The slope response's floor, in `[0, 1]`.
     pub slope_floor: f64,
     /// The amplitude in metres (> 0).
@@ -181,13 +186,16 @@ impl Ctx<'_> {
     }
 }
 
-const COMMON_KEYS: [&str; 9] = [
+const COMMON_KEYS: [&str; 12] = [
     "name",
     "method",
     "fallback",
     "when",
+    "when_breakup",
     "response_slope_deg",
     "response_height_over_sea_m",
+    "response_slope_breakup",
+    "response_height_breakup",
     "slope_floor",
     "amplitude_m",
     "slope_max_deg",
@@ -292,9 +300,44 @@ impl ReliefTable {
                 }
             }
         }
+        let mut when_breakup: Vec<(&'static str, f64)> = Vec::new();
+        if let Some(wb) = t.get("when_breakup") {
+            let wbt = wb.as_table().ok_or_else(|| cx.err("when_breakup", "must be a table of non-negative driver break-up gains"))?;
+            for k in wbt.keys() {
+                if !driver_names().any(|d| d == k) {
+                    return Err(cx.err(&format!("when_breakup.{k}"), "unknown driver"));
+                }
+                if !when.iter().any(|(d, _)| *d == k) {
+                    return Err(cx.err(&format!("when_breakup.{k}"), "driver is not present in when"));
+                }
+            }
+            for d in driver_names() {
+                if let Some(v) = wbt.get(d) {
+                    let g = number(v).ok_or_else(|| cx.err(&format!("when_breakup.{d}"), "must be a number"))?;
+                    if !g.is_finite() {
+                        return Err(cx.err(&format!("when_breakup.{d}"), "must be finite"));
+                    }
+                    if g < 0.0 {
+                        return Err(cx.err(&format!("when_breakup.{d}"), "must not be negative"));
+                    }
+                    let g = norm(g);
+                    if g > 0.0 {
+                        when_breakup.push((d, g));
+                    }
+                }
+            }
+        }
         let response_slope_deg = t.get("response_slope_deg").map(|v| cx.trapezoid(v, "response_slope_deg")).transpose()?;
         let response_height_over_sea_m =
             t.get("response_height_over_sea_m").map(|v| cx.trapezoid(v, "response_height_over_sea_m")).transpose()?;
+        let response_slope_breakup = cx.num(t, "response_slope_breakup")?.unwrap_or(0.0);
+        if response_slope_breakup < 0.0 {
+            return Err(cx.err("response_slope_breakup", "must not be negative"));
+        }
+        let response_height_breakup = cx.num(t, "response_height_breakup")?.unwrap_or(0.0);
+        if response_height_breakup < 0.0 {
+            return Err(cx.err("response_height_breakup", "must not be negative"));
+        }
         let slope_floor = cx.num(t, "slope_floor")?.unwrap_or(0.0);
         if !(0.0..=1.0).contains(&slope_floor) {
             return Err(cx.err("slope_floor", "must lie in [0, 1]"));
@@ -407,7 +450,20 @@ impl ReliefTable {
                 gully_slope_deg,
             })
         };
-        Ok(Recipe { name, fallback, when, response_slope_deg, response_height_over_sea_m, slope_floor, amplitude_m, slope_max_deg, method })
+        Ok(Recipe {
+            name,
+            fallback,
+            when,
+            when_breakup,
+            response_slope_deg,
+            response_height_over_sea_m,
+            response_slope_breakup,
+            response_height_breakup,
+            slope_floor,
+            amplitude_m,
+            slope_max_deg,
+            method,
+        })
     }
 
     /// The canonical text of the table of body `body`: `[relief.<body>]` and its recipes in order, every key written, numbers as shortest round-trip floats,
@@ -425,11 +481,21 @@ impl ReliefTable {
                 let items: Vec<String> = r.when.iter().map(|(d, t)| format!("{d} = {}", trap(t))).collect();
                 let _ = writeln!(s, "when = {{ {} }}", items.join(", "));
             }
+            let active_wb: Vec<String> = r.when_breakup.iter().filter(|(_, g)| *g > 0.0).map(|(d, g)| format!("{d} = {}", f(*g))).collect();
+            if !active_wb.is_empty() {
+                let _ = writeln!(s, "when_breakup = {{ {} }}", active_wb.join(", "));
+            }
             if let Some(t) = &r.response_slope_deg {
                 let _ = writeln!(s, "response_slope_deg = {}", trap(t));
             }
             if let Some(t) = &r.response_height_over_sea_m {
                 let _ = writeln!(s, "response_height_over_sea_m = {}", trap(t));
+            }
+            if r.response_slope_breakup > 0.0 {
+                let _ = writeln!(s, "response_slope_breakup = {}", f(r.response_slope_breakup));
+            }
+            if r.response_height_breakup > 0.0 {
+                let _ = writeln!(s, "response_height_breakup = {}", f(r.response_height_breakup));
             }
             let _ = writeln!(s, "slope_floor = {}", f(r.slope_floor));
             let _ = writeln!(s, "amplitude_m = {}", f(r.amplitude_m));

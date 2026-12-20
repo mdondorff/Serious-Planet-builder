@@ -24,6 +24,11 @@
 - [ ] Measure REND-077 frame time and streaming lag in an owner-confirmed perf window.
 - [ ] Merge E2-3 only after owner look and `/bless`.
 
+## PR E2-4: Relief-edge break-up (`GEN-239`, `TEST-251`)
+- [ ] Add optional `when_breakup`, `response_slope_breakup`, and `response_height_breakup` using `GEN-222` `breakup(d)` (`k = 0` bit-identical, slot words `486..512`, `GEN-203` `range_for_cap` widened by `±0.5 * k`, `GEN-235` WGSL twin updated).
+- [ ] Add `TEST-251` (TOML round-trip/refusals, `k = 0` parity, key sensitivity, CPU oracle, `range_for_cap` soundness, 1 vs 20 threads, cube edge, WGSL twin parity) and record micro-cost (`us/height`).
+- [ ] Pass `Numerics`, `Spec-Guardian`, `Verifier`, `cargo xtask prepush`, CI, and merge before rebasing E2-3.
+
 ## PR Archive: Archive `local-relief-band-limit`
 - [ ] Sync `GEN-025` (plus slot-size references in `GEN-019`, `STRM-006`, `REND-016`), `GEN-236..238`, `LOD-015..016`, `TEST-246..249` (`Status: active`) into `openspec/specs/` and archive change to `openspec/changes/archive/<date>-local-relief-band-limit/`.
 - [ ] Write closing report (`C:/DEV/SeriousPlanetData/lanes/ag2-e2-carbon-report.md`, companion-mode path for `lanes/digest/e2-carbon-report.md` per `BUILD-062`).

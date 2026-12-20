@@ -273,6 +273,7 @@ fn per_term_bounds_hold_at_maximisers_mirrors_and_ten_million_random_points() {
                         slope_deg: 25.0,
                         curvature: 0.0,
                         height_over_sea_m: 500.0,
+                        breakup: 0.5,
                         lattice: [1.0; 8],
                         faces: fs,
                         nfaces,

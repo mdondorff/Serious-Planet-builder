@@ -93,3 +93,21 @@ Detail:
 #### Scenario: Default world uses recipes and refuses stale keys
 - **WHEN** the default Earth world (seed 14) builds its erosion field and opens an old store from before cutover
 - **THEN** `local_relief_on()` is true, land replaces the crease band while the sea floor keeps it, and stale tile/meshpack keys miss cleanly without altering the store
+
+### Requirement: GEN-239 Relief-edge break-up via GEN-222
+Each recipe's `when` driver trapezoids and its amplitude responses (`response_slope_deg`, `response_height_over_sea_m`) SHALL accept an optional finite non-negative break-up gain `k >= 0` (`when_breakup = { <driver> = k }`, `response_slope_breakup`, `response_height_breakup`), perturbing the trapezoid input to `channel + k * (b(d) - 0.5)` where `b(d)` is `GEN-222`'s world-cell break-up noise at the same unit direction `d` (point direction for point drivers and responses, node direction for node drivers). Absent or zero gains SHALL leave canonical TOML, `ReliefPlan` bytes, `LocalRelief::key()`, `ErosionField::inputs` hash, and evaluation results bit-identical to before (no schema bump, like `WDEF-023`). Non-zero gains SHALL fold into canonical TOML, `ReliefPlan` slot words `486..512`, and `LocalRelief::key()` (with `BREAKUP_VERSION`), and `GEN-222` SHALL be evaluated at most once per height (when any point gain is `> 0`) and once per node (when any node gain is `> 0`).
+
+Verify: A, C
+Status: planned
+Source: S-Erosion-10 E2 (`handoff-e2-tonight-2026-12-20.md`, owner 2026-12-20), GEN-222, GEN-231, GEN-232, GEN-235, GEN-203, GEN-237, CON-06, CON-14, CON-30, TEST-251
+Detail:
+- `k` validation: finite, `>= 0.0`, `-0.0` normalized to `0.0`; each key in `when_breakup` names a valid driver present in that recipe's `when` table;
+- slot layout (`BREAKUP_SLOT_OFFSET = 486`, within `SLOT_WORDS = 512`, zero change to `HEADER_WORDS` or `SLOT_WORDS`): 13 little-endian `f64` gains in canonical order — `when_breakup[0..11]` (point drivers `slope_deg`, `curvature`, then the 9 node drivers), `response_slope_breakup` (offset `508`), and `response_height_breakup` (offset `510`);
+- absent or `0`: omitted from `ReliefTable::to_text`, slot words `486..512` remain `0u32`, `BREAKUP_VERSION` is not folded into `LocalRelief::key()`, and `surface_material::breakup` is never called;
+- bounds: weights, shares and responses stay in `[0, 1]`, so per-recipe `(neg_i, pos_i)`, `A_neg`, `A_pos` and `GEN-237` `deviation_bound_m` are unchanged; because `b(d) - 0.5` lies in `[-0.5, +0.5]`, `GEN-203`'s `range_for_cap` widens `when[0]` (`slope_deg`) pruning, `response_height_over_sea_m` pruning, and monotone `response_slope_deg` upper-bound evaluation by `±0.5 * k`;
+- determinism and purity (`CON-06`, `CON-14`, `CON-30`): reuses `surface_material::breakup` (`libm::floor`, integer hash, no global mutable state); identical across runs, thread counts, and cube edges;
+- WGSL twin (`GEN-235`): evaluates `GEN-222` `breakup_from_cells` from integer cell + fractional offset anchors (`CON-11`), reads point break-up gains from slot words `486`, `488`, `508`, `510`, and applies `channel + k * (b - 0.5)` once per point when any point gain is `> 0.0`.
+
+#### Scenario: Zero parity, perturbed edges, sound bounds and WGSL twin
+- **WHEN** a recipe sets `k = 0` or `k > 0` on point drivers, node drivers, or amplitude responses
+- **THEN** `k = 0` is bit-identical to absent across TOML, plan bytes, keys, and heights; `k > 0` matches the CPU oracle, folds `BREAKUP_VERSION` into `LocalRelief::key()`, keeps `GEN-203` cap bounds sound, is bit-exact across 1 and 20 threads and cube edges, and agrees with the `GEN-235` WGSL twin within `1 mm` (`R`) and `1e-5` (shares)

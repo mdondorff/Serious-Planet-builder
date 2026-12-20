@@ -269,3 +269,51 @@ fn the_remaining_refusals_of_the_detail_are_each_named() {
     let why = refused(&STAMPS.replacen("stamp = \"rock\"", "stamp = \"rock pack\"", 1));
     assert!(why.contains("rock") && why.contains("stamp"), "{why}");
 }
+
+// spec: GEN-239, TEST-251
+#[test]
+fn relief_breakup_round_trips_omits_zero_and_refuses_invalid_gains() {
+    let base = load(NOISE).relief(BodyId(0)).cloned().expect("noise fixture");
+    let base_text = base.to_text("0");
+    assert!(!base_text.contains("when_breakup"));
+    assert!(!base_text.contains("response_slope_breakup"));
+    assert!(!base_text.contains("response_height_breakup"));
+
+    // k = 0 and -0.0 are bit-equal to absent in canonical bytes and parsed table.
+    let zero_toml = edit(
+        "when = { slope_deg = [22, 34, 90, 91], curvature",
+        "when_breakup = { slope_deg = 0.0, curvature = -0.0 }\nresponse_slope_breakup = 0.0\nresponse_height_breakup = -0.0\nwhen = { slope_deg = [22, 34, 90, 91], curvature",
+    );
+    let zero_parsed = load(&zero_toml).relief(BodyId(0)).cloned().expect("zero breakup parses");
+    assert_eq!(zero_parsed, base);
+    assert_eq!(zero_parsed.canonical_bytes("0"), base.canonical_bytes("0"));
+
+    // Non-zero gains round-trip cleanly without altering WorldDefinition::hash() (WDEF-023).
+    let active_toml = edit(
+        "when = { slope_deg = [22, 34, 90, 91], curvature = [-1, -1, 0.0015, 0.006], hardness = [0.0, 0.3, 2, 3] }",
+        "when = { slope_deg = [22, 34, 90, 91], curvature = [-1, -1, 0.0015, 0.006], hardness = [0.0, 0.3, 2, 3] }\nwhen_breakup = { hardness = 0.2, slope_deg = 8.0 }\nresponse_slope_breakup = 6.0\nresponse_height_breakup = 100.0",
+    );
+    let active_def = load(&active_toml);
+    let plain_hash = WorldDefinition::single_planet(6_371_000.0, 14).hash();
+    assert_eq!(active_def.hash(), plain_hash);
+    let active = active_def.relief(BodyId(0)).cloned().expect("active breakup parses");
+    assert_eq!(active.recipes[0].when_breakup, vec![("slope_deg", 8.0), ("hardness", 0.2)]);
+    assert_eq!(active.recipes[0].response_slope_breakup, 6.0);
+    assert_eq!(active.recipes[0].response_height_breakup, 100.0);
+    assert_ne!(active.canonical_bytes("0"), base.canonical_bytes("0"));
+    let reparsed = parse_definition(&to_toml(&active_def).unwrap()).unwrap().relief(BodyId(0)).cloned().unwrap();
+    assert_eq!(reparsed, active);
+
+    // Invalid gains are refused naming relief.0 and the offending key.
+    for (text, key) in [
+        (edit("when = {", "when_breakup = { slope_deg = -1.0 }\nwhen = {"), "when_breakup.slope_deg"),
+        (edit("when = {", "when_breakup = { slope_deg = nan }\nwhen = {"), "when_breakup.slope_deg"),
+        (edit("when = {", "when_breakup = { soil_depth_m = 0.5 }\nwhen = {"), "when_breakup.soil_depth_m"),
+        (edit("when = {", "when_breakup = { bogus = 0.5 }\nwhen = {"), "when_breakup.bogus"),
+        (edit("amplitude_m = 3.0", "amplitude_m = 3.0\nresponse_slope_breakup = -0.1"), "response_slope_breakup"),
+        (edit("amplitude_m = 3.0", "amplitude_m = 3.0\nresponse_height_breakup = inf"), "response_height_breakup"),
+    ] {
+        let why = refused(&text);
+        assert!(why.contains("relief.0") && why.contains(key), "`{key}` not named: {why}");
+    }
+}

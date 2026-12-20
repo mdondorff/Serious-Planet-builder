@@ -611,7 +611,7 @@ impl ErosionField<'_> {
         let km = self.relief_channels.as_ref().map(|r| r.at(dir));
         let bl = Self::relief_base(e, 0.0, km) + crate::erosion_layer::coast_fade(e, *sea) * plain;
         let pt = self.relief_point(stage, dir, bl - *sea)?;
-        let w = stage.lr.weights(&pt.lattice, pt.slope_deg, pt.curvature);
+        let w = stage.lr.weights_with_breakup(&pt.lattice, pt.slope_deg, pt.curvature, pt.breakup);
         Ok((w, stage.lr.shares(&w)))
     }
 
@@ -719,6 +719,7 @@ impl ErosionField<'_> {
             let (px, py) = (s * k, t * k);
             planes[m] = (face.0, [px * cs - py * sn, px * sn + py * cs], w);
         }
+        let breakup = if stage.lr.plan().has_point_breakup() { crate::surface_material::breakup(dir, self.radius_m) } else { 0.5 };
         Ok(PointIn {
             p,
             d: [dir.x, dir.y, dir.z],
@@ -726,6 +727,7 @@ impl ErosionField<'_> {
             slope_deg,
             curvature,
             height_over_sea_m,
+            breakup,
             lattice,
             faces: planes,
             nfaces: n,
@@ -843,7 +845,8 @@ impl ErosionField<'_> {
         nd[8] = erosion;
         nd[9] = fill;
         nd[10] = noise::unit(noise::hash3(i, j, i64::from(face.0), noise::salt(self.seed, 0, 0x6e6f_6465)));
-        let v = lr.node_products(&nd);
+        let b_node = if lr.plan().has_node_breakup() { crate::surface_material::breakup(d, self.radius_m) } else { 0.5 };
+        let v = lr.node_products_with(&nd, b_node);
         if !failed && v.iter().all(|x| x.is_finite()) {
             NODE_MEMO.with(|m| {
                 let mut m = m.borrow_mut();

@@ -21,6 +21,9 @@ pub const PLAN_MAGIC: u32 = 0x3146_4c52;
 pub const HEADER_WORDS: usize = 8;
 /// The words of one recipe slot.
 pub const SLOT_WORDS: usize = 512;
+/// Word offset within each recipe slot where the 13 `f64` break-up gains live (`when_breakup[0..11]`,
+/// `response_slope_breakup`, `response_height_breakup`; exact tail `486..512`, `GEN-239`).
+pub const BREAKUP_SLOT_OFFSET: usize = 486;
 /// The recipe slots of a plan (WDEF-023's limit).
 pub const MAX_RECIPES: usize = relief::MAX_RECIPES;
 /// The drivers a weight may read: the point drivers, then the node drivers (WDEF-023's canonical order).
@@ -69,8 +72,13 @@ pub struct CompiledRecipe {
     pub fallback: bool,
     /// The weight's trapezoid per driver (point drivers first), `None` where the recipe does not read the driver.
     pub when: [Option<[f64; 4]>; DRIVERS],
+    /// Optional break-up gains `k >= 0` (`GEN-239`) for `when` drivers (canonical order; `0.0` = absent).
+    pub when_breakup: [f64; DRIVERS],
     pub response_slope_deg: Option<[f64; 4]>,
     pub response_height_over_sea_m: Option<[f64; 4]>,
+    /// Optional break-up gains `k >= 0` (`GEN-239`) for `response_slope_deg` and `response_height_over_sea_m`.
+    pub response_slope_breakup: f64,
+    pub response_height_breakup: f64,
     pub slope_floor: f64,
     pub amplitude_m: f64,
     pub slope_max_deg: f64,
@@ -90,6 +98,8 @@ pub struct ReliefPlan {
     blend_power: u32,
     fallback: usize,
     pack_hashes: Vec<[u8; 32]>,
+    has_point_breakup: bool,
+    has_node_breakup: bool,
 }
 
 struct Writer {
@@ -242,6 +252,27 @@ impl ReliefPlan {
                     .ok_or_else(|| format!("relief.{body}.{}: unknown driver `{name}`", r.name))?;
                 when[k] = Some(*t);
             }
+            let mut when_breakup = [0.0f64; DRIVERS];
+            for (name, gain) in &r.when_breakup {
+                let k = relief::driver_names()
+                    .position(|d| d == *name)
+                    .ok_or_else(|| format!("relief.{body}.{}: unknown driver `{name}` in when_breakup", r.name))?;
+                if when[k].is_none() {
+                    return Err(format!("relief.{body}.{}: when_breakup.`{name}` names a driver not present in when", r.name));
+                }
+                if !gain.is_finite() || *gain < 0.0 {
+                    return Err(format!("relief.{body}.{}: when_breakup.`{name}` must be finite and >= 0", r.name));
+                }
+                when_breakup[k] = if *gain == 0.0 { 0.0 } else { *gain };
+            }
+            if !r.response_slope_breakup.is_finite() || r.response_slope_breakup < 0.0 {
+                return Err(format!("relief.{body}.{}: response_slope_breakup must be finite and >= 0", r.name));
+            }
+            if !r.response_height_breakup.is_finite() || r.response_height_breakup < 0.0 {
+                return Err(format!("relief.{body}.{}: response_height_breakup must be finite and >= 0", r.name));
+            }
+            let response_slope_breakup = if r.response_slope_breakup == 0.0 { 0.0 } else { r.response_slope_breakup };
+            let response_height_breakup = if r.response_height_breakup == 0.0 { 0.0 } else { r.response_height_breakup };
             let (method_word, basis, slope_bound, neg, pos, body_words) = match &r.method {
                 Method::Noise(t) => {
                     let nr = noise::noise_terms(seed, i, t, r.amplitude_m);
@@ -313,8 +344,14 @@ impl ReliefPlan {
             w.f64(pos);
             w.words.extend(body_words);
             let used = w.words.len() - start;
-            assert!(used <= SLOT_WORDS, "a recipe slot holds {SLOT_WORDS} words, {used} written");
-            w.words.resize(start + SLOT_WORDS, 0);
+            assert!(used <= BREAKUP_SLOT_OFFSET, "a recipe slot reserves {BREAKUP_SLOT_OFFSET} words before break-up tail, {used} written");
+            w.words.resize(start + BREAKUP_SLOT_OFFSET, 0);
+            for &g in &when_breakup {
+                w.f64(g);
+            }
+            w.f64(response_slope_breakup);
+            w.f64(response_height_breakup);
+            debug_assert_eq!(w.words.len() - start, SLOT_WORDS);
         }
         w.words.resize(HEADER_WORDS + MAX_RECIPES * SLOT_WORDS, 0);
         for p in packs {
@@ -383,11 +420,45 @@ impl ReliefPlan {
                 }
                 CompiledMethod::Stamps { pack, family, cell_m, texel_m, salt, min, max }
             };
+            let mut tail = Reader { words: &words, at: HEADER_WORDS + i * SLOT_WORDS + BREAKUP_SLOT_OFFSET };
+            let mut when_breakup = [0.0f64; DRIVERS];
+            for g in when_breakup.iter_mut() {
+                let v = tail.f64();
+                if !v.is_finite() || v < 0.0 {
+                    return Err("a relief plan with an invalid break-up gain".into());
+                }
+                *g = if v == 0.0 { 0.0 } else { v };
+            }
+            let response_slope_breakup = {
+                let v = tail.f64();
+                if !v.is_finite() || v < 0.0 {
+                    return Err("a relief plan with an invalid response_slope_breakup".into());
+                }
+                if v == 0.0 {
+                    0.0
+                } else {
+                    v
+                }
+            };
+            let response_height_breakup = {
+                let v = tail.f64();
+                if !v.is_finite() || v < 0.0 {
+                    return Err("a relief plan with an invalid response_height_breakup".into());
+                }
+                if v == 0.0 {
+                    0.0
+                } else {
+                    v
+                }
+            };
             recipes.push(CompiledRecipe {
                 fallback: fallback_flag,
                 when,
+                when_breakup,
                 response_slope_deg,
                 response_height_over_sea_m,
+                response_slope_breakup,
+                response_height_breakup,
                 slope_floor,
                 amplitude_m,
                 slope_max_deg,
@@ -397,6 +468,10 @@ impl ReliefPlan {
                 method,
             });
         }
+        let has_point_breakup = recipes.iter().any(|r| {
+            r.when_breakup[0] > 0.0 || r.when_breakup[1] > 0.0 || r.response_slope_breakup > 0.0 || r.response_height_breakup > 0.0
+        });
+        let has_node_breakup = recipes.iter().any(|r| r.when_breakup[2..].iter().any(|&g| g > 0.0));
         let base = HEADER_WORDS + MAX_RECIPES * SLOT_WORDS;
         let pack_hashes = (0..npacks)
             .map(|p| {
@@ -407,7 +482,7 @@ impl ReliefPlan {
                 h
             })
             .collect();
-        Ok(ReliefPlan { words, recipes, blend_power, fallback, pack_hashes })
+        Ok(ReliefPlan { words, recipes, blend_power, fallback, pack_hashes, has_point_breakup, has_node_breakup })
     }
 
     /// The plan's words (the twin's buffer).
@@ -434,5 +509,17 @@ impl ReliefPlan {
 
     pub fn pack_hashes(&self) -> &[[u8; 32]] {
         &self.pack_hashes
+    }
+
+    pub fn has_point_breakup(&self) -> bool {
+        self.has_point_breakup
+    }
+
+    pub fn has_node_breakup(&self) -> bool {
+        self.has_node_breakup
+    }
+
+    pub fn has_breakup(&self) -> bool {
+        self.has_point_breakup || self.has_node_breakup
     }
 }

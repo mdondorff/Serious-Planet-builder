@@ -27,6 +27,9 @@ struct PointBase {
     meta_f: vec4<f32>,
     // .x = nfaces, .y = face0, .z = face1, .w = face2
     meta_u: vec4<u32>,
+    // GEN-222 break-up cell anchor (floor(d * R * 32)) and fractional remainder (CON-11).
+    breakup_c: vec4<i32>,
+    breakup_f: vec4<f32>,
 };
 
 struct NoiseAnchor {
@@ -503,6 +506,72 @@ fn eval_stamp_recipe(
     return amplitude_m * face_acc / sqrt(face_w2);
 }
 
+const BREAKUP_SLOT_OFFSET: u32 = 486u;
+
+fn breakup_hash(i: i32, j: i32, plane: u32, salt: u32) -> u32 {
+    var x: u32 = (bitcast<u32>(i) * 0x8da6b343u)
+        ^ (bitcast<u32>(j) * 0xd8163841u)
+        ^ ((16u * plane + salt) * 0xcb1ab31fu);
+    x = x ^ (x >> 16u);
+    x = x * 0x7feb352du;
+    x = x ^ (x >> 15u);
+    x = x * 0x846ca68bu;
+    x = x ^ (x >> 16u);
+    return x;
+}
+
+fn breakup_octave(cu: i32, cv: i32, fu: f32, fv: f32, plane: u32, shift: u32, salt: u32) -> f32 {
+    let i: i32 = cu >> shift;
+    let j: i32 = cv >> shift;
+    let scale: f32 = f32(1u << shift);
+    let tu: f32 = (f32(cu - (i << shift)) + fu) / scale;
+    let tv: f32 = (f32(cv - (j << shift)) + fv) / scale;
+    let su: f32 = tu * tu * (3.0 - 2.0 * tu);
+    let sv: f32 = tv * tv * (3.0 - 2.0 * tv);
+    let inv: f32 = 1.0 / 4294967296.0;
+    let v00: f32 = f32(breakup_hash(i, j, plane, salt)) * inv;
+    let v10: f32 = f32(breakup_hash(i + 1, j, plane, salt)) * inv;
+    let v01: f32 = f32(breakup_hash(i, j + 1, plane, salt)) * inv;
+    let v11: f32 = f32(breakup_hash(i + 1, j + 1, plane, salt)) * inv;
+    let a: f32 = v00 + (v10 - v00) * su;
+    let b: f32 = v01 + (v11 - v01) * su;
+    return a + (b - a) * sv;
+}
+
+fn eval_breakup(d: vec3<f32>, c: vec3<i32>, f: vec3<f32>) -> f32 {
+    let rx: f32 = max(abs(d.x) - 0.5, 0.0);
+    let ry: f32 = max(abs(d.y) - 0.5, 0.0);
+    let rz: f32 = max(abs(d.z) - 0.5, 0.0);
+    let wx: f32 = rx * rx;
+    let wy: f32 = ry * ry;
+    let wz: f32 = rz * rz;
+    let wsum: f32 = wx + wy + wz;
+    var b: f32 = 0.0;
+    if (wx > 0.0) {
+        let v = 0.65 * breakup_octave(c.y, c.z, f.y, f.z, 0u, 10u, 4u)
+            + 0.35 * breakup_octave(c.y, c.z, f.y, f.z, 0u, 8u, 5u);
+        b = b + (wx / wsum) * v;
+    }
+    if (wy > 0.0) {
+        let v = 0.65 * breakup_octave(c.z, c.x, f.z, f.x, 1u, 10u, 4u)
+            + 0.35 * breakup_octave(c.z, c.x, f.z, f.x, 1u, 8u, 5u);
+        b = b + (wy / wsum) * v;
+    }
+    if (wz > 0.0) {
+        let v = 0.65 * breakup_octave(c.x, c.y, f.x, f.y, 2u, 10u, 4u)
+            + 0.35 * breakup_octave(c.x, c.y, f.x, f.y, 2u, 8u, 5u);
+        b = b + (wz / wsum) * v;
+    }
+    return b;
+}
+
+fn perturb_breakup(x: f32, k: f32, b: f32) -> f32 {
+    if (k > 0.0) {
+        return x + k * (b - 0.5);
+    }
+    return x;
+}
+
 @compute @workgroup_size(64, 1, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let idx = gid.x;
@@ -531,7 +600,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     lat[6] = pt.lat1.z;
     lat[7] = pt.lat1.w;
 
-    // 1. Recipe weights (GEN-232).
+    // 0. Evaluate GEN-222 break-up once per point only when any recipe uses point break-up (GEN-239).
+    var need_breakup: bool = false;
+    for (var i: u32 = 0u; i < count; i = i + 1u) {
+        let slot_base = HEADER_WORDS + i * SLOT_WORDS;
+        let kb = BREAKUP_SLOT_OFFSET + slot_base;
+        if (read_f64(kb) > 0.0 || read_f64(kb + 2u) > 0.0 || read_f64(kb + 22u) > 0.0 || read_f64(kb + 24u) > 0.0) {
+            need_breakup = true;
+        }
+    }
+    var b_val: f32 = 0.5;
+    if (need_breakup) {
+        b_val = eval_breakup(d, pt.breakup_c.xyz, pt.breakup_f.xyz);
+    }
+
+    // 1. Recipe weights (GEN-232, GEN-239).
     var w: array<f32, 8>;
     var non_fb_sum: f32 = 0.0;
     for (var i: u32 = 0u; i < MAX_RECIPES; i = i + 1u) {
@@ -539,8 +622,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     for (var i: u32 = 0u; i < count; i = i + 1u) {
         let slot_base = HEADER_WORDS + i * SLOT_WORDS;
-        let t_slope = read_trap(slot_base + 3u, slope_deg);
-        let t_curv = read_trap(slot_base + 12u, curvature);
+        let kb = BREAKUP_SLOT_OFFSET + slot_base;
+        let s_in = perturb_breakup(slope_deg, read_f64(kb), b_val);
+        let c_in = perturb_breakup(curvature, read_f64(kb + 2u), b_val);
+        let t_slope = read_trap(slot_base + 3u, s_in);
+        let t_curv = read_trap(slot_base + 12u, c_in);
         w[i] = lat[i] * t_slope * t_curv;
         if (i != fb) {
             non_fb_sum = non_fb_sum + w[i];
@@ -592,11 +678,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         let slot_base = HEADER_WORDS + i * SLOT_WORDS;
         let slope_floor = read_f64(slot_base + 120u);
+        let kb = BREAKUP_SLOT_OFFSET + slot_base;
         var resp_s: f32 = 1.0;
         if (plan_words[slot_base + 102u] != 0u) {
-            resp_s = slope_floor + (1.0 - slope_floor) * read_trap(slot_base + 102u, slope_deg);
+            let rs_in = perturb_breakup(slope_deg, read_f64(kb + 22u), b_val);
+            resp_s = slope_floor + (1.0 - slope_floor) * read_trap(slot_base + 102u, rs_in);
         }
-        let resp_h = read_trap(slot_base + 111u, height_over_sea_m);
+        let rh_in = perturb_breakup(height_over_sea_m, read_f64(kb + 24u), b_val);
+        let resp_h = read_trap(slot_base + 111u, rh_in);
         let k = s * resp_s * resp_h;
         if (k <= 0.0) {
             continue;
