@@ -13,7 +13,7 @@ fn escape_html_text(s: &str) -> String {
 }
 
 fn include_str_inline() -> &'static str {
-    r#"<!DOCTYPE html>
+    r##"<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -168,6 +168,29 @@ code, pre, .mono { font-family: var(--mono); }
 @media (max-width: 900px) { .compare-grid { grid-template-columns: 1fr; } }
 .compare-pane { border: 1px solid var(--border); border-radius: 7px; background: var(--panel-2); padding: 10px; }
 .compare-pane img { width: 100%; max-height: 460px; object-fit: contain; background: #070a0f; border-radius: 4px; cursor: zoom-in; }
+.workbench-stage {
+  position: relative; width: 100%; max-width: 1120px; margin: 0 auto; background: #070a0f;
+  border: 1px solid var(--border); border-radius: 7px; overflow: hidden; user-select: none;
+}
+.workbench-stage img, .workbench-stage canvas { width: 100%; max-height: 540px; object-fit: contain; display: block; }
+.wipe-overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.wipe-overlay img { width: 100%; height: 100%; object-fit: contain; }
+.wipe-line {
+  position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent);
+  box-shadow: 0 0 8px rgba(82, 168, 255, 0.8); pointer-events: none;
+}
+.wipe-tag {
+  position: absolute; top: 8px; padding: 2px 7px; border-radius: 4px; font-family: var(--mono);
+  font-size: 11px; background: rgba(12, 16, 22, 0.85); border: 1px solid var(--border);
+}
+.wipe-tag.left { left: 8px; color: #a8d4ff; }
+.wipe-tag.right { right: 8px; color: #9ff3d5; }
+.curve-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.curve-card { border: 1px solid var(--border); border-radius: 7px; background: var(--panel-2); padding: 10px; }
+.curve-card svg { width: 100%; height: 150px; background: #0a0e14; border: 1px solid var(--border); border-radius: 5px; display: block; }
+.diff-changed td { background: rgba(245, 185, 66, 0.10); }
+.diff-added td { background: rgba(58, 210, 159, 0.10); }
+.diff-removed td { background: rgba(255, 107, 107, 0.10); }
 table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
@@ -199,8 +222,9 @@ tr:hover td { background: rgba(255, 255, 255, 0.025); }
   <div class="chips" id="world-chips"></div>
   <nav class="tabs">
     <button class="tab-btn active" data-tab="pipeline">1. Pipeline DAG &amp; Switches</button>
-    <button class="tab-btn" data-tab="inspector">2. Authoring &amp; Step Inspector</button>
+    <button class="tab-btn" data-tab="inspector">2. Authoring &amp; Diff Workbench</button>
     <button class="tab-btn" data-tab="pins">3. Version Pins &amp; Probe Ledger</button>
+    <button class="tab-btn" data-tab="curves">4. Curves &amp; Config Diff</button>
     <button class="btn" id="btn-cli-help" title="Show live cargo xtask cockpit CLI usage &amp; examples">CLI Help (--help)</button>
   </nav>
 </header>
@@ -247,6 +271,9 @@ tr:hover td { background: rgba(255, 255, 255, 0.025); }
         <select id="insp-mode">
           <option value="gallery">Gallery + Reports</option>
           <option value="compare">Side-by-Side Compare</option>
+          <option value="flip">Flip / Blink (A &lt;-&gt; B)</option>
+          <option value="wipe">Wipe A | B Slider</option>
+          <option value="diff4">Live Diff x4 Heatmap</option>
         </select>
       </div>
       <div class="ctrl"><span>variant filter</span>
@@ -292,6 +319,10 @@ tr:hover td { background: rgba(255, 255, 255, 0.025); }
       </div>
     </div>
   </section>
+
+  <section class="tab-panel" id="tab-curves">
+    <div id="curves-root"></div>
+  </section>
 </main>
 
 <div class="modal" id="lightbox">
@@ -330,6 +361,7 @@ tr:hover td { background: rgba(255, 255, 255, 0.025); }
   const artifacts = bundle.artifacts || { images: [], texts: [] };
   const manifestRows = bundle.manifest_rows || [];
   const world = bundle.world || null;
+  const configDiff = bundle.config_diff || {};
 
   const pinByKey = new Map(pins.map((p) => [p.key, p]));
   const stageById = new Map(stages.map((s) => [s.id, s]));
@@ -705,11 +737,25 @@ tr:hover td { background: rgba(255, 255, 255, 0.025); }
     }
   }
 
-  // Tab 2: Authoring & Step Inspector
+  // Tab 2: Authoring & Diff Workbench
+  const virtualBenchStage = {
+    id: "material-bench",
+    title: "Material Bench (Synthetic)",
+    k_label: "BENCH",
+    scope: "tile",
+    summary: "Synthetic terrain ground-shading renders (`material-bench`, REND-073) for Flip/Wipe/Diff x4 inspection.",
+    preview: { command_template: "cargo xtask cockpit --run bench" },
+  };
   const inspectorStages = stages.filter((s) => s.preview || imagesForStage(s.id).length || textsForStage(s.id).length);
+  if (imagesForStage("material-bench").length || textsForStage("material-bench").length) {
+    inspectorStages.unshift(virtualBenchStage);
+    stageById.set("material-bench", virtualBenchStage);
+  }
   let inspStageId = (inspectorStages.find((s) => imagesForStage(s.id).length > 0) || inspectorStages[0] || {}).id || null;
   const inspMode = document.getElementById("insp-mode");
   const inspVariant = document.getElementById("insp-variant");
+  let flipShowingB = false;
+  let wipePct = 50;
 
   const variantSet = new Set();
   artifacts.images.forEach((im) => { if (im.variant) variantSet.add(im.variant); });
@@ -771,7 +817,8 @@ tr:hover td { background: rgba(255, 255, 255, 0.025); }
       return;
     }
 
-    if (inspMode.value === "compare" && allStageImgs.length > 0) {
+    const isDiffMode = inspMode.value === "compare" || inspMode.value === "flip" || inspMode.value === "wipe" || inspMode.value === "diff4";
+    if (isDiffMode && allStageImgs.length > 0) {
       let variants = Array.from(new Set(allStageImgs.map((i) => i.variant || "default")));
       const leftIdx = 0;
       let rightIdx = Math.min(1, allStageImgs.length - 1);
@@ -784,10 +831,31 @@ tr:hover td { background: rgba(255, 255, 255, 0.025); }
       const makeOpts = (selectedIdx) => allStageImgs.map((im, idx) =>
         '<option value="' + idx + '"' + (idx === selectedIdx ? ' selected' : '') + '>' + esc((im.variant ? im.variant + " / " : "") + im.file_name) + '</option>'
       ).join("");
-      h += '<div class="card"><h3>Side-by-Side Compare</h3><div class="compare-grid">';
-      h += '<div class="compare-pane"><div class="ctrl" style="margin-bottom:8px;"><span>Left</span><select id="cmp-left">' + makeOpts(leftIdx) + '</select></div><div id="cmp-left-box"></div></div>';
-      h += '<div class="compare-pane"><div class="ctrl" style="margin-bottom:8px;"><span>Right</span><select id="cmp-right">' + makeOpts(rightIdx) + '</select></div><div id="cmp-right-box"></div></div>';
-      h += '</div></div>';
+      const modeTitle = inspMode.value === "compare" ? "Side-by-Side Compare"
+        : inspMode.value === "flip" ? "Flip / Blink Workbench (click image or press F)"
+        : inspMode.value === "wipe" ? "Wipe A | B Workbench"
+        : "Live Diff x4 Heatmap (red: B brighter, blue: B darker, grey: 4x |B - A|)";
+      h += '<div class="card"><h3>' + esc(modeTitle) + '</h3>';
+      h += '<div class="controls-bar" style="margin-bottom:10px;">';
+      h += '<div class="ctrl"><span>A (base)</span><select id="cmp-left">' + makeOpts(leftIdx) + '</select></div>';
+      h += '<div class="ctrl"><span>B (target)</span><select id="cmp-right">' + makeOpts(rightIdx) + '</select></div>';
+      if (inspMode.value === "flip") {
+        h += '<button class="btn primary" id="btn-flip-toggle">Showing: A (Flip to B)</button>';
+      } else if (inspMode.value === "wipe") {
+        h += '<div class="ctrl"><span>Split</span><input type="range" id="wipe-slider" min="0" max="100" value="' + wipePct + '"><span class="mono" id="wipe-val">' + wipePct + '%</span></div>';
+      } else if (inspMode.value === "diff4") {
+        h += '<span class="chip mono" id="diff4-stats">computing...</span>';
+      }
+      h += '</div>';
+      if (inspMode.value === "compare") {
+        h += '<div class="compare-grid">';
+        h += '<div class="compare-pane"><div id="cmp-left-box"></div></div>';
+        h += '<div class="compare-pane"><div id="cmp-right-box"></div></div>';
+        h += '</div>';
+      } else {
+        h += '<div id="cmp-workbench-box"></div>';
+      }
+      h += '</div>';
     } else if (imgs.length) {
       h += '<div class="card"><h3>Rendered PNGs (' + imgs.length + ')</h3><div class="img-grid">';
       imgs.forEach((im) => {
@@ -834,14 +902,238 @@ tr:hover td { background: rgba(255, 255, 255, 0.025); }
         '<div class="muted mono" style="font-size:11px; margin-top:6px;">' + esc(im.rel_path) + ' (' + im.width + 'x' + im.height + ', ' + fmtBytes(im.bytes) + ')</div>';
       bindZooms(boxEl);
     }
-    if (cmpLeft && cmpRight) {
-      const lb = document.getElementById("cmp-left-box");
-      const rb = document.getElementById("cmp-right-box");
-      paintComparePane(cmpLeft, lb);
-      paintComparePane(cmpRight, rb);
-      cmpLeft.addEventListener("change", () => paintComparePane(cmpLeft, lb));
-      cmpRight.addEventListener("change", () => paintComparePane(cmpRight, rb));
+    function paintWorkbench() {
+      if (!cmpLeft || !cmpRight) return;
+      const a = allStageImgs[Number(cmpLeft.value)] || allStageImgs[0];
+      const b = allStageImgs[Number(cmpRight.value)] || allStageImgs[0];
+      if (!a || !b) return;
+      if (inspMode.value === "compare") {
+        paintComparePane(cmpLeft, document.getElementById("cmp-left-box"));
+        paintComparePane(cmpRight, document.getElementById("cmp-right-box"));
+        return;
+      }
+      const box = document.getElementById("cmp-workbench-box");
+      if (!box) return;
+      if (inspMode.value === "flip") {
+        const cur = flipShowingB ? b : a;
+        const tag = flipShowingB ? "B: " + (b.variant || "default") + " / " + b.file_name : "A: " + (a.variant || "default") + " / " + a.file_name;
+        const btn = document.getElementById("btn-flip-toggle");
+        if (btn) btn.textContent = flipShowingB ? "Showing: B (Flip to A)" : "Showing: A (Flip to B)";
+        box.innerHTML = '<div class="workbench-stage" id="flip-stage" style="cursor:pointer;"><img src="' + esc(cur.rel_path) + '"><span class="wipe-tag ' + (flipShowingB ? 'right' : 'left') + '">' + esc(tag) + '</span></div>';
+        const st = document.getElementById("flip-stage");
+        if (st) st.addEventListener("click", () => { flipShowingB = !flipShowingB; paintWorkbench(); });
+      } else if (inspMode.value === "wipe") {
+        box.innerHTML = '<div class="workbench-stage">' +
+          '<img src="' + esc(b.rel_path) + '">' +
+          '<div class="wipe-overlay" id="wipe-clip" style="clip-path:inset(0 ' + (100 - wipePct) + '% 0 0);"><img src="' + esc(a.rel_path) + '"></div>' +
+          '<div class="wipe-line" id="wipe-bar" style="left:' + wipePct + '%;"></div>' +
+          '<span class="wipe-tag left">A: ' + esc((a.variant || "default") + "/" + a.file_name) + '</span>' +
+          '<span class="wipe-tag right">B: ' + esc((b.variant || "default") + "/" + b.file_name) + '</span>' +
+          '</div>';
+      } else if (inspMode.value === "diff4") {
+        box.innerHTML = '<div class="workbench-stage"><canvas id="diff4-canvas"></canvas></div>';
+        const statsEl = document.getElementById("diff4-stats");
+        const cv = document.getElementById("diff4-canvas");
+        const imgA = new Image();
+        const imgB = new Image();
+        let loaded = 0;
+        function renderDiff4() {
+          loaded += 1;
+          if (loaded < 2) return;
+          const w = Math.min(imgA.naturalWidth || 1, imgB.naturalWidth || 1);
+          const ht = Math.min(imgA.naturalHeight || 1, imgB.naturalHeight || 1);
+          cv.width = w;
+          cv.height = ht;
+          const ctx = cv.getContext("2d");
+          const cA = document.createElement("canvas"); cA.width = w; cA.height = ht;
+          const cB = document.createElement("canvas"); cB.width = w; cB.height = ht;
+          const xA = cA.getContext("2d"); const xB = cB.getContext("2d");
+          xA.drawImage(imgA, 0, 0, w, ht);
+          xB.drawImage(imgB, 0, 0, w, ht);
+          try {
+            const dA = xA.getImageData(0, 0, w, ht).data;
+            const dB = xB.getImageData(0, 0, w, ht).data;
+            const out = ctx.createImageData(w, ht);
+            let over8 = 0, sumD = 0, maxD = 0;
+            const px = w * ht;
+            for (let i = 0; i < dA.length; i += 4) {
+              const dr = dB[i] - dA[i], dg = dB[i + 1] - dA[i + 1], db = dB[i + 2] - dA[i + 2];
+              const m = Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db));
+              sumD += m;
+              if (m > maxD) maxD = m;
+              if (m > 8) {
+                over8 += 1;
+                const lum = dr + dg + db;
+                const mag = Math.min(255, m * 4);
+                out.data[i] = lum >= 0 ? mag : 20;
+                out.data[i + 1] = 24;
+                out.data[i + 2] = lum < 0 ? mag : 20;
+              } else {
+                const g = Math.min(255, m * 4);
+                out.data[i] = g; out.data[i + 1] = g; out.data[i + 2] = g;
+              }
+              out.data[i + 3] = 255;
+            }
+            ctx.putImageData(out, 0, 0);
+            if (statsEl) statsEl.textContent = ">8 counts: " + ((100 * over8) / px).toFixed(2) + "% | mean: " + (sumD / px).toFixed(2) + " | max: " + maxD;
+          } catch (err) {
+            if (statsEl) statsEl.textContent = "file:// canvas read blocked by browser CORS; use Wipe/Flip or serve locally";
+            box.innerHTML = '<div class="banner warn">Browser blocked pixel readback on <code>file://</code> URLs for Live Diff x4. Switch to <b>Wipe A | B</b> or <b>Flip / Blink</b>, or open via a local HTTP server.</div>';
+          }
+        }
+        imgA.onload = renderDiff4;
+        imgB.onload = renderDiff4;
+        imgA.src = a.rel_path;
+        imgB.src = b.rel_path;
+      }
     }
+    if (cmpLeft && cmpRight) {
+      paintWorkbench();
+      cmpLeft.addEventListener("change", paintWorkbench);
+      cmpRight.addEventListener("change", paintWorkbench);
+      const flipBtn = document.getElementById("btn-flip-toggle");
+      if (flipBtn) flipBtn.addEventListener("click", () => { flipShowingB = !flipShowingB; paintWorkbench(); });
+      const slider = document.getElementById("wipe-slider");
+      if (slider) {
+        slider.addEventListener("input", () => {
+          wipePct = Number(slider.value);
+          const lbl = document.getElementById("wipe-val");
+          const clip = document.getElementById("wipe-clip");
+          const bar = document.getElementById("wipe-bar");
+          if (lbl) lbl.textContent = wipePct + "%";
+          if (clip) clip.style.clipPath = "inset(0 " + (100 - wipePct) + "% 0 0)";
+          if (bar) bar.style.left = wipePct + "%";
+        });
+      }
+    }
+  }
+
+  // Tab 4: Material & Relief Trapezoid Curves + Look Config Diff
+  const PALETTE = ["#52a8ff", "#3ad29f", "#f5b942", "#ff6b6b", "#b088ff", "#4dd0e1", "#f48fb1", "#aed581"];
+
+  function renderTrapSvg(driver, primaryCurves, compareCurves) {
+    const allPts = [];
+    primaryCurves.concat(compareCurves).forEach((c) => c.corners.forEach((v) => allPts.push(v)));
+    let lo = Math.min.apply(null, allPts);
+    let hi = Math.max.apply(null, allPts);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) { lo = 0; hi = 1; }
+    const pad = (hi - lo) * 0.08 || 1;
+    lo -= pad; hi += pad;
+    const W = 320, H = 140, ml = 28, mr = 10, mt = 14, mb = 22;
+    const sx = (x) => ml + ((x - lo) / (hi - lo)) * (W - ml - mr);
+    const sy = (y) => mt + (1 - y) * (H - mt - mb);
+    const poly = (c) => {
+      const [a, b, cc, d] = c;
+      return [[lo, 0], [a, 0], [b, 1], [cc, 1], [d, 0], [hi, 0]].map((p) => sx(p[0]).toFixed(1) + "," + sy(p[1]).toFixed(1)).join(" ");
+    };
+    let s = '<svg viewBox="0 0 ' + W + ' ' + H + '">';
+    s += '<line x1="' + ml + '" y1="' + sy(0) + '" x2="' + (W - mr) + '" y2="' + sy(0) + '" stroke="#2a364c"/>';
+    s += '<line x1="' + ml + '" y1="' + sy(1) + '" x2="' + (W - mr) + '" y2="' + sy(1) + '" stroke="#2a364c" stroke-dasharray="3,3"/>';
+    s += '<text x="4" y="' + (sy(1) + 4) + '" fill="#8ea0b8" font-size="9" font-family="monospace">1.0</text>';
+    s += '<text x="4" y="' + (sy(0) + 4) + '" fill="#8ea0b8" font-size="9" font-family="monospace">0.0</text>';
+    s += '<text x="' + ml + '" y="' + (H - 5) + '" fill="#8ea0b8" font-size="9" font-family="monospace">' + lo.toFixed(2) + '</text>';
+    s += '<text x="' + (W - mr - 36) + '" y="' + (H - 5) + '" fill="#8ea0b8" font-size="9" font-family="monospace">' + hi.toFixed(2) + '</text>';
+    primaryCurves.forEach((c, idx) => {
+      const col = PALETTE[idx % PALETTE.length];
+      s += '<polyline fill="none" stroke="' + col + '" stroke-width="2" points="' + poly(c.corners) + '"/>';
+    });
+    compareCurves.forEach((c, idx) => {
+      const col = PALETTE[idx % PALETTE.length];
+      s += '<polyline fill="none" stroke="' + col + '" stroke-width="1.6" stroke-dasharray="5,3" opacity="0.85" points="' + poly(c.corners) + '"/>';
+    });
+    s += '</svg>';
+    let leg = '<div class="badges" style="margin-top:6px;">';
+    primaryCurves.forEach((c, idx) => {
+      leg += '<span class="badge" style="border-color:' + PALETTE[idx % PALETTE.length] + ';color:' + PALETTE[idx % PALETTE.length] + ';">' + esc(c.name) + ' [' + c.corners.join(", ") + ']</span>';
+    });
+    compareCurves.forEach((c, idx) => {
+      leg += '<span class="badge" style="border-style:dashed;border-color:' + PALETTE[idx % PALETTE.length] + ';">cmp:' + esc(c.name) + ' [' + c.corners.join(", ") + ']</span>';
+    });
+    leg += '</div>';
+    return '<div class="curve-card"><div class="mono" style="font-weight:600;margin-bottom:6px;">' + esc(driver) + '</div>' + s + leg + '</div>';
+  }
+
+  function renderCurveSection(title, primaryEntries, compareEntries, pPower, cPower) {
+    if (!primaryEntries.length && !compareEntries.length) return "";
+    const drivers = new Set();
+    const collect = (entries) => {
+      const byDrv = new Map();
+      entries.forEach((e) => {
+        (e.when || []).forEach((w) => {
+          drivers.add(w.driver);
+          if (!byDrv.has(w.driver)) byDrv.set(w.driver, []);
+          byDrv.get(w.driver).push({ name: e.name, corners: w.corners });
+        });
+        if (e.response_slope_deg) {
+          drivers.add("response_slope_deg");
+          if (!byDrv.has("response_slope_deg")) byDrv.set("response_slope_deg", []);
+          byDrv.get("response_slope_deg").push({ name: e.name, corners: e.response_slope_deg });
+        }
+        if (e.response_height_over_sea_m) {
+          drivers.add("response_height_over_sea_m");
+          if (!byDrv.has("response_height_over_sea_m")) byDrv.set("response_height_over_sea_m", []);
+          byDrv.get("response_height_over_sea_m").push({ name: e.name, corners: e.response_height_over_sea_m });
+        }
+      });
+      return byDrv;
+    };
+    const pMap = collect(primaryEntries);
+    const cMap = collect(compareEntries);
+    let h = '<div class="card"><h2>' + esc(title) + '</h2><div class="badges" style="margin-bottom:8px;">';
+    if (pPower != null) h += '<span class="badge k">primary blend_power=' + esc(pPower) + '</span>';
+    if (cPower != null) h += '<span class="badge probe">compare blend_power=' + esc(cPower) + '</span>';
+    primaryEntries.forEach((e) => {
+      h += '<span class="badge">' + esc(e.name) + (e.method ? ' (' + esc(e.method) + ')' : '') + (e.amplitude_m != null ? ' amp=' + esc(e.amplitude_m) + 'm' : '') + (e.fallback ? ' [fallback]' : '') + '</span>';
+    });
+    h += '</div><div class="curve-grid">';
+    Array.from(drivers).sort().forEach((d) => {
+      h += renderTrapSvg(d, pMap.get(d) || [], cMap.get(d) || []);
+    });
+    h += '</div></div>';
+    return h;
+  }
+
+  function renderCurvesTab() {
+    const rootEl = document.getElementById("curves-root");
+    if (!rootEl) return;
+    const pw = configDiff.primary_world || null;
+    const cw = configDiff.compare_world || null;
+    const ld = configDiff.look_diff || null;
+    let h = "";
+    if (!pw && !cw && !ld) {
+      h = '<div class="banner warn">No <code>--world</code>, <code>--compare-world</code>, <code>--look</code>, or <code>--compare-look</code> files were attached to this cockpit run.<br>' +
+        'Pass e.g. <code>cargo xtask cockpit --world crates/world-def/tests/fixtures/relief_r2_stamps.toml --compare-world crates/world-def/tests/fixtures/relief_r2_noise.toml</code> to plot trapezoid curves and config diffs here.</div>';
+      rootEl.innerHTML = h;
+      return;
+    }
+    if (pw || cw) {
+      h += renderCurveSection(
+        "Surface Material Trapezoids (solid: primary, dashed: compare)",
+        pw ? (pw.materials || []) : [],
+        cw ? (cw.materials || []) : [],
+        pw ? pw.material_blend_power : null,
+        cw ? cw.material_blend_power : null
+      );
+      h += renderCurveSection(
+        "Local Relief Recipe Trapezoids (solid: primary, dashed: compare)",
+        pw ? (pw.reliefs || []) : [],
+        cw ? (cw.reliefs || []) : [],
+        pw ? pw.relief_blend_power : null,
+        cw ? cw.relief_blend_power : null
+      );
+    }
+    if (ld && ld.rows) {
+      const changed = ld.rows.filter((r) => r.status !== "same").length;
+      h += '<div class="card"><h2>Look Config Diff (' + changed + ' changed / ' + ld.rows.length + ' total)</h2>';
+      h += '<div class="muted mono" style="font-size:11px;margin-bottom:8px;">primary: ' + esc(ld.primary_path || "(none)") + ' | compare: ' + esc(ld.compare_path || "(none)") + '</div>';
+      h += '<table><thead><tr><th>Key</th><th>Status</th><th>Primary</th><th>Compare</th></tr></thead><tbody>';
+      ld.rows.forEach((r) => {
+        h += '<tr class="diff-' + esc(r.status) + '"><td class="mono">' + esc(r.key) + '</td><td class="mono">' + esc(r.status) + '</td><td class="mono">' + esc(r.primary == null ? "-" : r.primary) + '</td><td class="mono">' + esc(r.compare == null ? "-" : r.compare) + '</td></tr>';
+      });
+      h += '</tbody></table></div>';
+    }
+    if (!h) h = '<div class="banner ok">World files loaded, but neither defines explicit <code>[surface_material.*]</code> or <code>[relief.*]</code> tables.</div>';
+    rootEl.innerHTML = h;
   }
 
   // Tab 3: Pins & Manifest
@@ -915,6 +1207,9 @@ tr:hover td { background: rgba(255, 255, 255, 0.025); }
     if (e.key === "Escape") {
       lightbox.classList.remove("open");
       helpModal.classList.remove("open");
+    } else if ((e.key === "f" || e.key === "F") && inspMode.value === "flip" && document.getElementById("tab-inspector").classList.contains("active")) {
+      flipShowingB = !flipShowingB;
+      renderInspector();
     }
   });
 
@@ -923,9 +1218,10 @@ tr:hover td { background: rgba(255, 255, 255, 0.025); }
   renderPipeline();
   renderInspector();
   renderPins();
+  renderCurvesTab();
 })();
 </script>
 </body>
 </html>
-"#
+"##
 }
