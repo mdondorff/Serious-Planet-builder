@@ -321,3 +321,20 @@ fn relief_breakup_round_trips_omits_zero_and_refuses_invalid_gains() {
         assert!(why.contains("relief.0") && why.contains(key), "`{key}` not named: {why}");
     }
 }
+
+// spec: GEN-238
+#[test]
+fn earth_relief_preset_matches_r2_stamps_fixture_and_round_trips() {
+    let fixture = load(STAMPS).relief(BodyId(0)).cloned().expect("fixture holds relief.0");
+    let earth = ReliefTable::earth();
+    assert_eq!(earth, fixture, "ReliefTable::earth() must match relief_r2_stamps.toml bit for bit");
+    assert_eq!(earth.canonical_bytes("0"), fixture.canonical_bytes("0"));
+
+    // Round-trips cleanly through canonical TOML without altering the single-planet node hash (WDEF-023).
+    let mut def = WorldDefinition::single_planet(6_371_000.0, 14);
+    let plain_hash = def.hash();
+    def.set_relief(BodyId(0), earth.clone());
+    assert_eq!(def.hash(), plain_hash, "attaching ReliefTable::earth() must not change the definition node hash");
+    let parsed = parse_definition(&to_toml(&def).unwrap()).unwrap();
+    assert_eq!(parsed.relief(BodyId(0)), Some(&earth));
+}

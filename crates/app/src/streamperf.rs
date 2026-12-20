@@ -166,7 +166,7 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
         // A commit over the production base computed in memory (VIEW-069, `capture-stills --commit`).
         let def = match &o.world {
             Some(p) => crate::worldfield::load_world(p)?,
-            None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
+            None => crate::worldfield::default_world(o.seed, crate::skeleton::RADIUS_M),
         };
         let threads = planet_streaming::topology::bake_threads(o.threads)?.0;
         return WorldTerrain::open_commit_in_memory_with(def, commit, threads, o.channels).map(|w| if cold { w.cold() } else { w });
@@ -175,7 +175,7 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
         // The ready regions of a regions file over the production base computed in memory, as the viewer opens them (VIEW-079, REND-077).
         let def = match &o.world {
             Some(p) => crate::worldfield::load_world(p)?,
-            None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
+            None => crate::worldfield::default_world(o.seed, crate::skeleton::RADIUS_M),
         };
         return open_regions_world(def, file, o.items.as_deref(), o.rivers, o.threads, o.channels).map(|w| if cold { w.cold() } else { w });
     }
@@ -184,7 +184,7 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
             let res = if o.given.contains("--global-res") { o.global_res } else { PRODUCTION_BAKE_RES };
             let def = match &o.world {
                 Some(p) => crate::worldfield::load_world(p)?,
-                None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
+                None => crate::worldfield::default_world(o.seed, crate::skeleton::RADIUS_M),
             };
             WorldTerrain::open_store_as(def, dir, res, o.field_source_choice()?).map(|w| if cold { w.cold() } else { w })
         }

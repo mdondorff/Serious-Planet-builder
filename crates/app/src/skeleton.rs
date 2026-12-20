@@ -349,7 +349,7 @@ fn generate_pipeline_json(o: &Options, out: &mut dyn Write) -> Result<(), String
             let text = std::fs::read_to_string(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
             planet_world_def::toml_io::parse_definition(&text).map_err(|e| format!("{}: {e}", p.display()))?
         }
-        None => planet_world_def::WorldDefinition::single_planet(RADIUS_M, o.seed),
+        None => crate::worldfield::default_world(o.seed, RADIUS_M),
     });
     let ctx = planet_world_def::GenContext::new(&def);
     let radius_m = ctx.body_radius_m(planet_world_def::BodyId::PLANET).map_err(|e| format!("the body of the definition: {e}"))?;

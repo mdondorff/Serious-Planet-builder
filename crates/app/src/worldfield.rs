@@ -33,6 +33,14 @@ pub fn legacy_world(seed: u64, radius_m: f64) -> WorldDefinition {
     def
 }
 
+/// The default Earth world of `seed` (GEN-238): the single planet with the shipped [`planet_world_def::relief::ReliefTable::earth`]
+/// recipe table replacing the crease band on land (`ADR 0144` point 1).
+pub fn default_world(seed: u64, radius_m: f64) -> WorldDefinition {
+    let mut def = WorldDefinition::single_planet(radius_m, seed);
+    def.set_relief(BodyId::PLANET, planet_world_def::relief::ReliefTable::earth());
+    def
+}
+
 /// Load a definition file.
 pub fn load_world(path: &Path) -> Result<WorldDefinition, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
@@ -624,11 +632,11 @@ impl WorldTerrain {
     }
 
     /// The terrain of the perf scene: the world file's, or the default world of `--seed` (its field is the eroded one,
-    /// GEN-018) over an in-memory bake of `--global-res` cells per face edge. The perf scene measures the world a user gets.
+    /// GEN-018, with the shipped Earth relief recipes, GEN-238) over an in-memory bake of `--global-res` cells per face edge. The perf scene measures the world a user gets.
     pub fn of_perf_options(o: &Options, radius_m: f64) -> Result<WorldTerrain, String> {
         let def = match &o.world {
             Some(path) => load_world(path)?,
-            None => WorldDefinition::single_planet(radius_m, o.seed),
+            None => default_world(o.seed, radius_m),
         };
         WorldTerrain::open(def, o.global_res)
     }
@@ -799,7 +807,7 @@ impl WorldTerrain {
     /// The implementation id of the field.
     pub fn id(&self) -> &'static str {
         match &self.erosion {
-            Some(e) => e.implementation_id(self.kind),
+            Some(e) => e.implementation_id_for(self.kind, self.definition().relief(BodyId::PLANET).is_some()),
             None => self.kind.id(),
         }
     }

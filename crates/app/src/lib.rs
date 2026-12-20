@@ -3306,18 +3306,20 @@ mod tests {
         assert!(
             stdout_er.contains("\"erosion_mode\": \"m9-layer\"")
                 && stdout_er.contains("\"erosion_layer\": true")
+                && stdout_er.contains("\"local_relief\": true")
                 && stdout_er.contains("\"has_driver_channels\": true")
                 && stdout_er.contains("\"m9-pass1-face-carve\"")
-                && stdout_er.contains("cpu-erosion-v1+relief+band+layer"),
+                && stdout_er.contains("cpu-erosion-v1+relief+band+layer+localrelief"),
             "{stdout_er}"
         );
 
         let stdout_commit = run_str(&["generate", "--pipeline-json", "-", "--seed", "14", "--commit", "fixture-commit"]).unwrap();
         assert!(
             stdout_commit.contains("\"erosion_mode\": \"k5-k7-commit\"")
+                && stdout_commit.contains("\"local_relief\": true")
                 && stdout_commit.contains("\"k5-landmass-and-window-cut\"")
                 && stdout_commit.contains("\"k7-local-refinement\"")
-                && stdout_commit.contains("\"implementation_id\": \"cpu-erosion-v2+band+layer\""),
+                && stdout_commit.contains("\"implementation_id\": \"cpu-erosion-v2+band+layer+localrelief\""),
             "{stdout_commit}"
         );
 
