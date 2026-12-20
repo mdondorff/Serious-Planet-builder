@@ -393,6 +393,7 @@ impl ErosionField<'_> {
             0x7265_6c66,
             &[self.inputs, channels.id(), channels.cells() as u64, u64::from(crate::relief_channels::RELIEF_CHANNELS_VERSION)],
         );
+        self.id = NEXT_FIELD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.relief_channels = Some(channels);
         Ok(self)
     }

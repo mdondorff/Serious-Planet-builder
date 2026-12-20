@@ -651,3 +651,280 @@ fn bowl_box_cache_respects_with_water_halo_replacement() {
     let fresh_thread = std::thread::scope(|s| s.spawn(|| f2.relief_nearest_bowl(dir)).join().unwrap());
     assert_eq!(same_thread, fresh_thread, "same-thread cached lookup must match a fresh thread bit for bit");
 }
+
+// spec: GEN-231, GEN-236, TEST-246, TEST-248
+#[test]
+fn smoothed_stencil_and_bspline_base_memos_satisfy_con06_and_con14() {
+    struct OffsetLayer {
+        grid: TileGrid,
+        offset_m: f32,
+        held: Mutex<HashMap<(u8, u32, u32), Arc<LayerTile>>>,
+    }
+    impl OffsetLayer {
+        fn new(offset_m: f32) -> Arc<Self> {
+            Arc::new(Self {
+                grid: TileGrid { cells: LAYER_CELLS, tile: TILE, halo: 8, radius_m: R },
+                offset_m,
+                held: Mutex::new(HashMap::new()),
+            })
+        }
+    }
+    impl LayerSource for OffsetLayer {
+        fn grid(&self) -> &TileGrid {
+            &self.grid
+        }
+        fn tile(&self, face: Face, ti: u32, tj: u32) -> Result<Option<Arc<LayerTile>>, String> {
+            if let Some(t) = self.held.lock().unwrap().get(&(face.0, ti, tj)) {
+                return Ok(Some(Arc::clone(t)));
+            }
+            let n = self.grid.tile;
+            let mut core = Vec::with_capacity(n * n);
+            for ly in 0..n {
+                for lx in 0..n {
+                    let ci = ti as usize * n + lx;
+                    let cj = tj as usize * n + ly;
+                    let d = self.grid.direction(face, ci as i64, cj as i64);
+                    let v = 35.0 * libm::sin(4.0 * d.x + 0.2) * libm::cos(3.0 * d.y - 0.1) + f64::from(self.offset_m);
+                    core.push(v as f32);
+                }
+            }
+            let res = Arc::new(TileResult {
+                id: PassTile { face, ti, tj },
+                core,
+                deposited: Vec::new(),
+                fill: Vec::new(),
+                heights: Vec::new(),
+                stats: TileStats {
+                    land_cells: 0,
+                    thermal_passes: 0,
+                    thermal_moving_at_cap: 0,
+                    eroded_m3: 0.0,
+                    deposited_m3: 0.0,
+                    exported_m3: 0.0,
+                    clamped_cells: 0,
+                },
+            });
+            let made = Arc::new(LayerTile::new(res, n)?);
+            self.held.lock().unwrap().insert((face.0, ti, tj), Arc::clone(&made));
+            Ok(Some(made))
+        }
+        fn global_range(&self) -> (f64, f64) {
+            (-100.0 + f64::from(self.offset_m), 100.0 + f64::from(self.offset_m))
+        }
+        fn id(&self) -> u64 {
+            0x2480_0000 ^ u64::from(self.offset_m.to_bits())
+        }
+    }
+
+    struct AltBase;
+    impl LatticeSource for AltBase {
+        fn res(&self) -> u32 {
+            LAYER_CELLS as u32
+        }
+        fn at(&self, face: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
+            let s = 2.0 * f64::from(i) / LAYER_CELLS as f64 - 1.0;
+            let t = 2.0 * f64::from(j) / LAYER_CELLS as f64 - 1.0;
+            let d = face_to_direction(&TangentWarp, face, s, t);
+            let e = 720.0 * libm::cos(2.7 * d.x - 0.4) + 410.0 * libm::sin(3.1 * d.y + 0.5) + 280.0 * d.z + 420.0;
+            Ok(GlobalSample {
+                continent: if e > SEA { 1.0 } else { -1.0 },
+                elevation_m: e as f32,
+                temperature_c: 10.0,
+                precipitation_mm: 750.0,
+            })
+        }
+    }
+
+    // --- 1. SMOOTHED_STENCIL_MEMO: cold vs warm, cross-instance isolation (CON-06), 1 vs 20 threads (CON-14) ---
+    let layer_a = Arc::new(ErosionLayer::new(OffsetLayer::new(0.0)).expect("layer a"));
+    let layer_b = Arc::new(ErosionLayer::new(OffsetLayer::new(77.5)).expect("layer b"));
+    // 16 distinct stencils (exceeding the 8-entry ring buffer) covering interior and cube-edge cells.
+    let probe_points: Vec<(Face, Vec3)> = (0..16)
+        .map(|k| {
+            let f = Face((k % 6) as u8);
+            let s = if k < 12 { -0.6 + 0.11 * f64::from(k) } else { 0.992 - 0.003 * f64::from(k - 12) };
+            let t = -0.5 + 0.08 * f64::from(k);
+            (f, face_to_direction(&TangentWarp, f, s, t))
+        })
+        .collect();
+
+    let bits = |r: (f64, Vec3, f64)| (r.0.to_bits(), r.1.x.to_bits(), r.1.y.to_bits(), r.1.z.to_bits(), r.2.to_bits());
+    // Cold reference: each point evaluated on its own brand-new thread with an empty thread-local memo.
+    let cold_a: Vec<_> = probe_points
+        .iter()
+        .map(|&(f, d)| {
+            let la = Arc::clone(&layer_a);
+            std::thread::spawn(move || bits(la.smoothed_on_face(f, d).unwrap())).join().unwrap()
+        })
+        .collect();
+    let cold_b: Vec<_> = probe_points
+        .iter()
+        .map(|&(f, d)| {
+            let lb = Arc::clone(&layer_b);
+            std::thread::spawn(move || bits(lb.smoothed_on_face(f, d).unwrap())).join().unwrap()
+        })
+        .collect();
+
+    // Same thread: (a) warm hits within the 8-entry ring (both exact repeat and a second sub-cell point sharing the same
+    // (face, ii, jj) stencil, checked bit-for-bit against a cold thread), (b) cross-instance isolation while layer_a's
+    // stencil is live in the ring (CON-06), and (c) full 16-probe ring-eviction passes.
+    let sub_delta = 0.05 / LAYER_CELLS as f64;
+    for (idx, &(f, d)) in probe_points.iter().enumerate() {
+        let cold_a1 = bits(layer_a.smoothed_on_face(f, d).unwrap());
+        let warm_a1 = bits(layer_a.smoothed_on_face(f, d).unwrap()); // guaranteed warm hit in ring
+        let cold_b1 = bits(layer_b.smoothed_on_face(f, d).unwrap()); // live layer_a entry at identical (f, ii, jj)
+        let warm_b1 = bits(layer_b.smoothed_on_face(f, d).unwrap()); // guaranteed warm hit in ring
+        let warm_a2 = bits(layer_a.smoothed_on_face(f, d).unwrap()); // guaranteed warm hit after layer_b insert
+        assert_eq!(cold_a1, cold_a[idx], "SMOOTHED_STENCIL_MEMO first-read layer_a mismatch at probe {idx}");
+        assert_eq!(warm_a1, cold_a[idx], "SMOOTHED_STENCIL_MEMO warm-hit layer_a mismatch at probe {idx}");
+        assert_eq!(warm_a2, cold_a[idx], "SMOOTHED_STENCIL_MEMO post-interleave warm-hit layer_a mismatch at probe {idx}");
+        assert_eq!(cold_b1, cold_b[idx], "SMOOTHED_STENCIL_MEMO interleaved layer_b mismatch at probe {idx}");
+        assert_eq!(warm_b1, cold_b[idx], "SMOOTHED_STENCIL_MEMO warm-hit layer_b mismatch at probe {idx}");
+        assert_ne!(warm_a1.0, warm_b1.0, "distinct ErosionLayer instances must not share memo entries (CON-06)");
+    }
+    // Second sub-cell point sharing the live (face, ii, jj) stencil hits the warm memo with fresh (fx, fy) weights.
+    for &(f, s, t) in &[(Face(0), 0.10, -0.20), (Face(2), -0.35, 0.40), (Face(5), 0.992, 0.15)] {
+        let d0 = face_to_direction(&TangentWarp, f, s, t);
+        let d1 = face_to_direction(&TangentWarp, f, s + sub_delta, t + sub_delta);
+        let cold_d1 = {
+            let la = Arc::clone(&layer_a);
+            std::thread::spawn(move || bits(la.smoothed_on_face(f, d1).unwrap())).join().unwrap()
+        };
+        let _warm_fill = layer_a.smoothed_on_face(f, d0).unwrap();
+        let warm_d1 = bits(layer_a.smoothed_on_face(f, d1).unwrap());
+        assert_eq!(warm_d1, cold_d1, "SMOOTHED_STENCIL_MEMO warm sub-cell hit must match cold thread bit for bit");
+    }
+    // Ring-eviction sweep (> 8 entries) after warm hits.
+    for _ in 0..2 {
+        for (idx, &(f, d)) in probe_points.iter().enumerate() {
+            assert_eq!(bits(layer_a.smoothed_on_face(f, d).unwrap()), cold_a[idx]);
+            assert_eq!(bits(layer_b.smoothed_on_face(f, d).unwrap()), cold_b[idx]);
+        }
+    }
+
+    // 20 threads in parallel reading both layers over all 16 probes must match the 1-thread/cold reference bit for bit.
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..20usize)
+            .map(|tid| {
+                let la = Arc::clone(&layer_a);
+                let lb = Arc::clone(&layer_b);
+                let probes = &probe_points;
+                scope.spawn(move || {
+                    let mut out = Vec::with_capacity(probes.len());
+                    for k in 0..probes.len() {
+                        let idx = (k + tid) % probes.len();
+                        let (f, d) = probes[idx];
+                        out.push((idx, bits(la.smoothed_on_face(f, d).unwrap()), bits(lb.smoothed_on_face(f, d).unwrap())));
+                    }
+                    out
+                })
+            })
+            .collect();
+        for h in handles {
+            for (idx, got_a, got_b) in h.join().unwrap() {
+                assert_eq!(got_a, cold_a[idx], "SMOOTHED_STENCIL_MEMO 20-thread mismatch on layer_a probe {idx}");
+                assert_eq!(got_b, cold_b[idx], "SMOOTHED_STENCIL_MEMO 20-thread mismatch on layer_b probe {idx}");
+            }
+        }
+    });
+
+    // --- 2. BSPLINE_BASE_MEMO: cold vs warm, cross-definition isolation (CON-06), 1 vs 20 threads (CON-14) ---
+    static BASE_A: SynthBase = SynthBase;
+    static BASE_B: AltBase = AltBase;
+    let stamps_tbl = parse_table(STAMPS_TOML);
+    let pack = synthetic_pack();
+
+    let make_field = |base: &'static dyn LatticeSource, seed: u64, layer: Arc<ErosionLayer>| {
+        let def = WorldDefinition::single_planet(R, seed);
+        let ctx = GenContext::new(&def);
+        ErosionGenerator
+            .field_c1(&ctx, BodyId::PLANET, base, KEY)
+            .unwrap()
+            .with_layer(layer, SEA)
+            .unwrap()
+            .with_water_halo(Arc::new(WaterHalo::new(None)))
+            .unwrap()
+            .with_relief_table(&stamps_tbl, &[Arc::clone(&pack)])
+            .unwrap()
+    };
+    let field_a = Arc::new(make_field(&BASE_A, SEED, Arc::clone(&layer_a)));
+    let field_b = Arc::new(make_field(&BASE_B, SEED + 1, Arc::clone(&layer_b)));
+
+    // Cold vs warm & interleaved same-thread point heights across 16 distinct stencils (exceeding 8-entry ring).
+    let cold_ha: Vec<u64> = probe_points
+        .iter()
+        .map(|&(_, d)| {
+            let fa = Arc::clone(&field_a);
+            std::thread::spawn(move || fa.height(d).to_bits()).join().unwrap()
+        })
+        .collect();
+    let cold_hb: Vec<u64> = probe_points
+        .iter()
+        .map(|&(_, d)| {
+            let fb = Arc::clone(&field_b);
+            std::thread::spawn(move || fb.height(d).to_bits()).join().unwrap()
+        })
+        .collect();
+    // Same thread: guaranteed warm hits within the 8-entry ring (repeated point + live cross-instance isolation),
+    // followed by sub-cell warm hit against a cold thread, then full ring-eviction sweep.
+    for (idx, &(_, d)) in probe_points.iter().enumerate() {
+        let ha1 = field_a.height(d).to_bits();
+        let ha_warm = field_a.height(d).to_bits(); // guaranteed warm BSPLINE_BASE_MEMO hit in ring
+        let hb1 = field_b.height(d).to_bits(); // live field_a entry at identical (face, i0, j0)
+        let hb_warm = field_b.height(d).to_bits(); // guaranteed warm BSPLINE_BASE_MEMO hit in ring
+        let ha_after = field_a.height(d).to_bits(); // guaranteed warm hit after field_b insert
+        assert_eq!(ha1, cold_ha[idx], "BSPLINE_BASE_MEMO first-read field_a mismatch at probe {idx}");
+        assert_eq!(ha_warm, cold_ha[idx], "BSPLINE_BASE_MEMO warm-hit field_a mismatch at probe {idx}");
+        assert_eq!(ha_after, cold_ha[idx], "BSPLINE_BASE_MEMO post-interleave warm-hit field_a mismatch at probe {idx}");
+        assert_eq!(hb1, cold_hb[idx], "BSPLINE_BASE_MEMO interleaved field_b mismatch at probe {idx}");
+        assert_eq!(hb_warm, cold_hb[idx], "BSPLINE_BASE_MEMO warm-hit field_b mismatch at probe {idx}");
+        assert_ne!(ha_warm, hb_warm, "distinct ErosionField instances must not share BSPLINE_BASE_MEMO entries (CON-06)");
+    }
+    for &(f, s, t) in &[(Face(0), 0.10, -0.20), (Face(1), 0.25, 0.30), (Face(5), 0.992, 0.15)] {
+        let d0 = face_to_direction(&TangentWarp, f, s, t);
+        let d1 = face_to_direction(&TangentWarp, f, s + sub_delta, t + sub_delta);
+        let cold_d1 = {
+            let fa = Arc::clone(&field_a);
+            std::thread::spawn(move || fa.height(d1).to_bits()).join().unwrap()
+        };
+        let _warm_fill = field_a.height(d0);
+        let warm_d1 = field_a.height(d1).to_bits();
+        assert_eq!(warm_d1, cold_d1, "BSPLINE_BASE_MEMO warm sub-cell hit must match cold thread bit for bit");
+    }
+    for _ in 0..2 {
+        for (idx, &(_, d)) in probe_points.iter().enumerate() {
+            assert_eq!(field_a.height(d).to_bits(), cold_ha[idx]);
+            assert_eq!(field_b.height(d).to_bits(), cold_hb[idx]);
+        }
+    }
+
+    // Compact tile parity at L15 (where local relief & BSPLINE_BASE_MEMO are hot): 1 thread vs 20 threads bit-identical.
+    let tiles: Vec<TileId> = (0..4u32).map(|k| TileId::new(Face(0), 15, 16_384 + k * 7, 16_384 + k * 5).unwrap()).collect();
+    let cells = 16u32;
+    let ref_a: Vec<_> = tiles.iter().map(|&t| compact_tile_field(field_a.as_ref(), &TangentWarp, t, cells, R)).collect();
+    let ref_b: Vec<_> = tiles.iter().map(|&t| compact_tile_field(field_b.as_ref(), &TangentWarp, t, cells, R)).collect();
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..20usize)
+            .map(|tid| {
+                let fa = Arc::clone(&field_a);
+                let fb = Arc::clone(&field_b);
+                let idx = tid % tiles.len();
+                let tile = tiles[idx];
+                scope.spawn(move || {
+                    let ca = compact_tile_field(fa.as_ref(), &TangentWarp, tile, cells, R);
+                    let cb = compact_tile_field(fb.as_ref(), &TangentWarp, tile, cells, R);
+                    (idx, ca, cb)
+                })
+            })
+            .collect();
+        for h in handles {
+            let (idx, ca, cb) = h.join().unwrap();
+            assert_eq!(ca.texels, ref_a[idx].texels, "BSPLINE_BASE_MEMO 20-thread field_a texels mismatch on tile {idx}");
+            assert_eq!(ca.parent_heights, ref_a[idx].parent_heights, "BSPLINE_BASE_MEMO 20-thread field_a parent mismatch");
+            assert_eq!(ca.deviation_bound_m.to_bits(), ref_a[idx].deviation_bound_m.to_bits());
+            assert_eq!(cb.texels, ref_b[idx].texels, "BSPLINE_BASE_MEMO 20-thread field_b texels mismatch on tile {idx}");
+            assert_eq!(cb.parent_heights, ref_b[idx].parent_heights, "BSPLINE_BASE_MEMO 20-thread field_b parent mismatch");
+            assert_eq!(cb.deviation_bound_m.to_bits(), ref_b[idx].deviation_bound_m.to_bits());
+        }
+    });
+}
