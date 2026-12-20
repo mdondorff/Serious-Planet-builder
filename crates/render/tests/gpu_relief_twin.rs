@@ -74,7 +74,7 @@ fn split_anchor_f32(q: [f64; 3]) -> ([i32; 3], [f32; 3]) {
             ci += 1;
             fr = 0.0;
         }
-        cell[a] = ci as i32;
+        cell[a] = i32::try_from(ci).expect("break-up/noise cell anchor fits in i32");
         frac[a] = fr;
     }
     (cell, frac)
@@ -154,8 +154,11 @@ fn build_mixed_table(blend_power: u32) -> ReliefTable {
                 }),
                 fallback: false,
                 when: vec![("slope_deg", [18.0, 32.0, 90.0, 91.0]), ("curvature", [-1.0, -1.0, 0.002, 0.006])],
+                when_breakup: Vec::new(),
                 response_slope_deg: Some([15.0, 42.0, 90.0, 91.0]),
                 response_height_over_sea_m: None,
+                response_slope_breakup: 0.0,
+                response_height_breakup: 0.0,
                 slope_floor: 0.5,
                 amplitude_m: 3.0,
                 slope_max_deg: 90.0,
@@ -165,8 +168,11 @@ fn build_mixed_table(blend_power: u32) -> ReliefTable {
                 method: Method::Stamps(StampTerms { stamp: "rock".into(), cell_m: 40.0, texel_m: 2.0 }),
                 fallback: false,
                 when: vec![("slope_deg", [14.0, 26.0, 50.0, 65.0]), ("hardness", [0.0, 0.3, 2.0, 3.0])],
+                when_breakup: Vec::new(),
                 response_slope_deg: Some([12.0, 35.0, 90.0, 91.0]),
                 response_height_over_sea_m: Some([0.0, 150.0, 9000.0, 10000.0]),
+                response_slope_breakup: 0.0,
+                response_height_breakup: 0.0,
                 slope_floor: 0.4,
                 amplitude_m: 2.4,
                 slope_max_deg: 90.0,
@@ -189,8 +195,11 @@ fn build_mixed_table(blend_power: u32) -> ReliefTable {
                 }),
                 fallback: false,
                 when: vec![("slope_deg", [8.0, 18.0, 34.0, 46.0])],
+                when_breakup: Vec::new(),
                 response_slope_deg: Some([5.0, 25.0, 90.0, 91.0]),
                 response_height_over_sea_m: None,
+                response_slope_breakup: 0.0,
+                response_height_breakup: 0.0,
                 slope_floor: 0.6,
                 amplitude_m: 1.7,
                 slope_max_deg: 90.0,
@@ -213,8 +222,11 @@ fn build_mixed_table(blend_power: u32) -> ReliefTable {
                 }),
                 fallback: false,
                 when: vec![("slope_deg", [25.0, 40.0, 90.0, 91.0]), ("curvature", [0.0005, 0.003, 1.0, 2.0])],
+                when_breakup: Vec::new(),
                 response_slope_deg: None,
                 response_height_over_sea_m: Some([200.0, 600.0, 9000.0, 10000.0]),
+                response_slope_breakup: 0.0,
+                response_height_breakup: 0.0,
                 slope_floor: 0.3,
                 amplitude_m: 2.2,
                 slope_max_deg: 90.0,
@@ -224,8 +236,11 @@ fn build_mixed_table(blend_power: u32) -> ReliefTable {
                 method: Method::Stamps(StampTerms { stamp: "meadow".into(), cell_m: 36.0, texel_m: 2.0 }),
                 fallback: true,
                 when: Vec::new(),
+                when_breakup: Vec::new(),
                 response_slope_deg: Some([-1.0, 12.0, 90.0, 91.0]),
                 response_height_over_sea_m: None,
+                response_slope_breakup: 0.0,
+                response_height_breakup: 0.0,
                 slope_floor: 0.7,
                 amplitude_m: 0.9,
                 slope_max_deg: 90.0,
@@ -269,6 +284,8 @@ fn make_point_in(dir: Vec3, rng: &mut SplitMix64) -> PointIn {
         faces[m] = (face.0, [px * cs - py * sn, px * sn + py * cs], w);
     }
 
+    let breakup = planet_generators::surface_material::breakup(d_unit, EARTH_R_M);
+
     PointIn {
         p,
         d: [d_unit.x, d_unit.y, d_unit.z],
@@ -276,6 +293,7 @@ fn make_point_in(dir: Vec3, rng: &mut SplitMix64) -> PointIn {
         slope_deg,
         curvature,
         height_over_sea_m,
+        breakup,
         lattice,
         faces,
         nfaces,
@@ -575,12 +593,12 @@ impl GpuTwin {
         let mut all_out = Vec::with_capacity(pts.len());
         for chunk in pts.chunks(BATCH_POINTS) {
             let n_pts = chunk.len();
-            let mut pt_bytes = Vec::with_capacity(n_pts * 96);
+            let mut pt_bytes = Vec::with_capacity(n_pts * 128);
             let mut noise_bytes = Vec::with_capacity(n_pts * (stride_noise as usize).max(1) * 32);
             let mut stamp_bytes = Vec::with_capacity(n_pts * (stride_stamp as usize).max(1) * 64);
 
             for (_, pt) in chunk {
-                // PointBase (96 bytes = 6 vec4).
+                // PointBase (128 bytes = 8 vec4).
                 push_f32(&mut pt_bytes, pt.d[0] as f32);
                 push_f32(&mut pt_bytes, pt.d[1] as f32);
                 push_f32(&mut pt_bytes, pt.d[2] as f32);
@@ -604,6 +622,16 @@ impl GpuTwin {
                 for fs in 0..3 {
                     push_u32(&mut pt_bytes, if fs < pt.nfaces { u32::from(pt.faces[fs].0) } else { 0 });
                 }
+
+                let (bc, bf) = split_anchor_f32([pt.p[0] * 32.0, pt.p[1] * 32.0, pt.p[2] * 32.0]);
+                push_i32(&mut pt_bytes, bc[0]);
+                push_i32(&mut pt_bytes, bc[1]);
+                push_i32(&mut pt_bytes, bc[2]);
+                push_i32(&mut pt_bytes, 0);
+                push_f32(&mut pt_bytes, bf[0]);
+                push_f32(&mut pt_bytes, bf[1]);
+                push_f32(&mut pt_bytes, bf[2]);
+                push_f32(&mut pt_bytes, 0.0);
 
                 // Per-term integer anchor + f32 offset (CON-11: no planet-radius floats in WGSL).
                 for r in plan.recipes() {
@@ -855,8 +883,11 @@ fn wgsl_oracle_twin_matches_cpu_across_regions_and_blend_powers() {
             method: Method::Stamps(StampTerms { stamp: "meadow".into(), cell_m: 80.0, texel_m: 2.0 }),
             fallback: true,
             when: Vec::new(),
+            when_breakup: Vec::new(),
             response_slope_deg: None,
             response_height_over_sea_m: None,
+            response_slope_breakup: 0.0,
+            response_height_breakup: 0.0,
             slope_floor: 1.0,
             amplitude_m: 2.0,
             slope_max_deg: 90.0,
@@ -877,4 +908,55 @@ fn wgsl_oracle_twin_matches_cpu_across_regions_and_blend_powers() {
         clamp_worst_r * 1000.0
     );
     assert!(clamp_worst_r <= 1e-3, "stamp boundary clamp worst |dR| = {clamp_worst_r:.6} m exceeds 1 mm");
+}
+
+// spec: GEN-235, GEN-239, TEST-244, TEST-251
+#[test]
+fn wgsl_oracle_twin_matches_cpu_with_relief_edge_breakup() {
+    let twin = GpuTwin::new();
+    let pack = build_test_pack();
+    let packs = [Arc::clone(&pack)];
+    let pts = generate_test_points();
+
+    let mut table = build_mixed_table(3);
+    table.recipes[0].when_breakup = vec![("slope_deg", 8.0), ("curvature", 0.002)];
+    table.recipes[0].response_slope_breakup = 6.0;
+    table.recipes[1].when_breakup = vec![("slope_deg", 7.0)];
+    table.recipes[1].response_height_breakup = 120.0;
+    table.recipes[2].when_breakup = vec![("slope_deg", 5.0)];
+    table.recipes[3].response_height_breakup = 150.0;
+
+    let lr = LocalRelief::compile(&table, "0", 14, EARTH_R_M, &packs).expect("breakup plan compiles");
+    assert!(lr.plan().has_point_breakup());
+    let gpu_out = twin.eval_plan(&lr, &packs, &pts);
+
+    let mut worst_r = [0.0f64; 4];
+    let mut worst_s = [0.0f64; 4];
+    for ((region, pt), (gpu_r, gpu_sh)) in pts.iter().zip(&gpu_out) {
+        let cpu = lr.relief(pt, &vertex_fall);
+        let ri = match region {
+            Region::Interior => 0,
+            Region::Edge => 1,
+            Region::Corner => 2,
+            Region::Far => 3,
+        };
+        assert!(gpu_r.is_finite());
+        worst_r[ri] = worst_r[ri].max((f64::from(*gpu_r) - cpu.r).abs());
+        for (k, &gs) in gpu_sh.iter().enumerate().take(MAX_RECIPES) {
+            assert!(gs.is_finite());
+            worst_s[ri] = worst_s[ri].max((f64::from(gs) - cpu.shares[k]).abs());
+        }
+    }
+    eprintln!("TEST-251 [{}] breakup ({} pts):", twin.adapter_label, pts.len());
+    for (ri, region) in Region::ALL.iter().enumerate() {
+        eprintln!(
+            "  {:8}: worst |dR| = {:.6} m ({:.4} mm, gate <= 1.0 mm), worst |dShare| = {:.3e} (gate <= 1e-5)",
+            region.name(),
+            worst_r[ri],
+            worst_r[ri] * 1000.0,
+            worst_s[ri]
+        );
+        assert!(worst_r[ri] <= 1e-3, "breakup {}: worst |dR| = {:.6} m exceeds 1 mm", region.name(), worst_r[ri]);
+        assert!(worst_s[ri] <= 1e-5, "breakup {}: worst |dShare| = {:.3e} exceeds 1e-5", region.name(), worst_s[ri]);
+    }
 }

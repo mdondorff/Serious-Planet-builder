@@ -53,6 +53,8 @@ pub struct PointIn {
     pub curvature: f64,
     /// `B + L` minus the sea level at the point (the response's height).
     pub height_over_sea_m: f64,
+    /// `GEN-222` break-up noise at `d` in `[0, 1]` (`0.5` when no recipe has point break-up, `GEN-239`).
+    pub breakup: f64,
     /// Per recipe: the lattice read of its node products (GEN-231).
     pub lattice: [f64; MAX_RECIPES],
     /// The faces the stamps read, each with its rotated face-plane point in metres and its convex weight `w_f` (GEN-230); `nfaces` of them.
@@ -80,6 +82,15 @@ fn trap(t: Option<[f64; 4]>, x: f64) -> f64 {
     match t {
         Some(t) => crate::surface_material::trapezoid(t, x),
         None => 1.0,
+    }
+}
+
+#[inline]
+fn perturb(x: f64, k: f64, breakup: f64) -> f64 {
+    if k > 0.0 {
+        x + k * (breakup - 0.5)
+    } else {
+        x
     }
 }
 
@@ -116,9 +127,12 @@ impl LocalRelief {
         Ok(LocalRelief { plan, packs: packs.to_vec(), key })
     }
 
-    /// Computes the relief key for an explicit stage `version` (GEN-230, TEST-240).
+    /// Computes the relief key for an explicit stage `version` (GEN-230, GEN-239, TEST-240).
     pub fn key_for_version(version: u32, table: &ReliefTable, body: &str, plan: &ReliefPlan) -> u64 {
         let mut values = vec![u64::from(version), hash8(&table.canonical_bytes(body)), hash8(&plan.bytes())];
+        if plan.has_breakup() {
+            values.push(u64::from(crate::surface_material::BREAKUP_VERSION));
+        }
         for h in plan.pack_hashes() {
             values.push(hash8(h));
         }
@@ -196,12 +210,17 @@ impl LocalRelief {
 
     /// The product of recipe `i`'s node-driver trapezoids at a node with drivers `nd` (all drivers, point drivers ignored), per recipe (GEN-231).
     pub fn node_products(&self, nd: &[f64; DRIVERS]) -> [f64; MAX_RECIPES] {
+        self.node_products_with(nd, 0.5)
+    }
+
+    /// [`Self::node_products`] with `GEN-222` break-up `breakup` in `[0, 1]` at the node direction (`GEN-239`).
+    pub fn node_products_with(&self, nd: &[f64; DRIVERS], breakup: f64) -> [f64; MAX_RECIPES] {
         let mut out = [0.0; MAX_RECIPES];
         for (o, r) in out.iter_mut().zip(self.plan.recipes()) {
             let mut p = 1.0;
-            for (t, x) in r.when[FIRST_NODE_DRIVER..].iter().zip(&nd[FIRST_NODE_DRIVER..]) {
+            for ((t, k), x) in r.when[FIRST_NODE_DRIVER..].iter().zip(&r.when_breakup[FIRST_NODE_DRIVER..]).zip(&nd[FIRST_NODE_DRIVER..]) {
                 if t.is_some() {
-                    p *= trap(*t, *x);
+                    p *= trap(*t, perturb(*x, *k, breakup));
                 }
             }
             *o = p;
@@ -212,11 +231,18 @@ impl LocalRelief {
     /// The weights `w_i` (GEN-232): each recipe's lattice read times its point-driver trapezoids; where the non-fallback sum `S` exceeds 1 each is
     /// divided by it; the fallback's is `max(0, 1 - S)` times its own.
     pub fn weights(&self, lattice: &[f64; MAX_RECIPES], slope_deg: f64, curvature: f64) -> [f64; MAX_RECIPES] {
+        self.weights_with_breakup(lattice, slope_deg, curvature, 0.5)
+    }
+
+    /// [`Self::weights`] with `GEN-222` break-up `breakup` in `[0, 1]` at the point direction (`GEN-239`).
+    pub fn weights_with_breakup(&self, lattice: &[f64; MAX_RECIPES], slope_deg: f64, curvature: f64, breakup: f64) -> [f64; MAX_RECIPES] {
         let mut w = [0.0; MAX_RECIPES];
         let fb = self.plan.fallback();
         let mut s = 0.0;
         for (i, r) in self.plan.recipes().iter().enumerate() {
-            w[i] = lattice[i] * trap(r.when[0], slope_deg) * trap(r.when[1], curvature);
+            let s_in = perturb(slope_deg, r.when_breakup[0], breakup);
+            let c_in = perturb(curvature, r.when_breakup[1], breakup);
+            w[i] = lattice[i] * trap(r.when[0], s_in) * trap(r.when[1], c_in);
             if i != fb {
                 s += w[i];
             }
@@ -261,12 +287,20 @@ impl LocalRelief {
 
     /// The amplitude response `r_i` (GEN-232): the slope trapezoid floored at the slope floor, times the height trapezoid (an absent trapezoid is 1).
     pub fn response(&self, i: usize, slope_deg: f64, height_over_sea_m: f64) -> f64 {
+        self.response_with_breakup(i, slope_deg, height_over_sea_m, 0.5)
+    }
+
+    /// [`Self::response`] with `GEN-222` break-up `breakup` in `[0, 1]` at the point direction (`GEN-239`).
+    pub fn response_with_breakup(&self, i: usize, slope_deg: f64, height_over_sea_m: f64, breakup: f64) -> f64 {
         let r = &self.plan.recipes()[i];
         let s = match r.response_slope_deg {
-            Some(t) => r.slope_floor + (1.0 - r.slope_floor) * crate::surface_material::trapezoid(t, slope_deg),
+            Some(t) => {
+                r.slope_floor
+                    + (1.0 - r.slope_floor) * crate::surface_material::trapezoid(t, perturb(slope_deg, r.response_slope_breakup, breakup))
+            }
             None => 1.0,
         };
-        s * trap(r.response_height_over_sea_m, height_over_sea_m)
+        s * trap(r.response_height_over_sea_m, perturb(height_over_sea_m, r.response_height_breakup, breakup))
     }
 
     /// The bounds `(neg, pos)` of `v_i` at a point whose stamps read faces of weights summing to 1 with `sum w_f^2 = sw2` (GEN-203).
@@ -316,20 +350,22 @@ impl LocalRelief {
             }
             if let (Some((hlo, hhi)), Some(tr)) = (height_over_sea_range, r.response_height_over_sea_m) {
                 // Strict inequalities: step trapezoids (tr[0] == tr[1] or tr[2] == tr[3]) evaluate to 1.0 at the boundary.
-                if hhi < tr[0] || hlo > tr[3] {
+                // Widen by +-0.5 * response_height_breakup since b(d) - 0.5 lies in [-0.5, +0.5] (GEN-239).
+                let pad = 0.5 * r.response_height_breakup;
+                if hhi + pad < tr[0] || hlo - pad > tr[3] {
                     continue;
                 }
             }
             if let (Some(smax), Some(tr)) = (slope_max_deg, r.when[0]) {
                 // Strict inequality: step trapezoid at tr[0] evaluates to 1.0 at tr[0].
-                if smax < tr[0] {
+                if smax + 0.5 * r.when_breakup[0] < tr[0] {
                     continue;
                 }
             }
             let r_max = match (slope_max_deg, r.response_slope_deg) {
-                (Some(smax), Some(tr)) if smax <= tr[1] => {
-                    // On (-inf, tr[1]], trapezoid(tr, slope) is monotone non-decreasing, so evaluating at smax is a monotone upper bound.
-                    r.slope_floor + (1.0 - r.slope_floor) * crate::surface_material::trapezoid(tr, smax)
+                (Some(smax), Some(tr)) if smax + 0.5 * r.response_slope_breakup <= tr[1] => {
+                    // On (-inf, tr[1]], trapezoid(tr, slope) is monotone non-decreasing, so evaluating at smax + 0.5 * k is a sound upper bound.
+                    r.slope_floor + (1.0 - r.slope_floor) * crate::surface_material::trapezoid(tr, smax + 0.5 * r.response_slope_breakup)
                 }
                 _ => 1.0,
             };
@@ -375,7 +411,7 @@ impl LocalRelief {
     /// The blended relief at a point (GEN-232): `R = sum_i s_i r_i v_i`, `A_neg = sum_i s_i r_i neg_i`, and `A_pos = sum_i s_i r_i pos_i`,
     /// with no weight threshold (a recipe of share or response 0 adds exactly 0 and is not evaluated).
     pub fn relief(&self, pt: &PointIn, fall: &dyn Fn(u8, f64, i64, i64) -> [f64; 2]) -> ReliefAt {
-        let w = self.weights(&pt.lattice, pt.slope_deg, pt.curvature);
+        let w = self.weights_with_breakup(&pt.lattice, pt.slope_deg, pt.curvature, pt.breakup);
         let shares = self.shares(&w);
         let sw2: f64 = pt.faces[..pt.nfaces].iter().map(|f| f.2 * f.2).sum();
         let (mut r, mut a_neg, mut a_pos) = (0.0, 0.0, 0.0);
@@ -383,7 +419,7 @@ impl LocalRelief {
             if s <= 0.0 {
                 continue;
             }
-            let k = s * self.response(i, pt.slope_deg, pt.height_over_sea_m);
+            let k = s * self.response_with_breakup(i, pt.slope_deg, pt.height_over_sea_m, pt.breakup);
             if k <= 0.0 {
                 continue;
             }
@@ -447,7 +483,7 @@ impl LocalRelief {
         spacing_m: f64,
         want_parent: bool,
     ) -> (ReliefAt, f64) {
-        let w = self.weights(&pt.lattice, pt.slope_deg, pt.curvature);
+        let w = self.weights_with_breakup(&pt.lattice, pt.slope_deg, pt.curvature, pt.breakup);
         let shares = self.shares(&w);
         let sw2: f64 = pt.faces[..pt.nfaces].iter().map(|f| f.2 * f.2).sum();
         let (mut r_c, mut r_p, mut a_neg, mut a_pos) = (0.0, 0.0, 0.0, 0.0);
@@ -455,7 +491,7 @@ impl LocalRelief {
             if s <= 0.0 {
                 continue;
             }
-            let k = s * self.response(i, pt.slope_deg, pt.height_over_sea_m);
+            let k = s * self.response_with_breakup(i, pt.slope_deg, pt.height_over_sea_m, pt.breakup);
             if k <= 0.0 {
                 continue;
             }

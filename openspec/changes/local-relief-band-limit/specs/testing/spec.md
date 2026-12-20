@@ -43,3 +43,14 @@ Source: S-Erosion-10 E2 (`handoff-e2-2026-12-19.md`), ADR 0017, ADR 0096, REND-0
 #### Scenario: Cutover verification before merge
 - **WHEN** the default world switches to the shipped recipe table
 - **THEN** tier-A and tier-C checks confirm active recipes and key refusal, `golden-review` and `/bless` resolve moved goldens, the 4-region sheet passes `look-review` and owner sign-off, and quiet perf measurements confirm frame time and streaming lag
+
+### Requirement: TEST-251 Relief-edge break-up parity, bounds, determinism and WGSL twin
+Tier-A and tier-C tests SHALL verify `GEN-239`: explicit `k = 0` / `-0.0` bit-equality with absent across canonical TOML, `ReliefPlan` bytes, `LocalRelief::key()`, `ErosionField::inputs` hash, `height`, and `tile_heights_filtered`; validation refusals for negative, non-finite, unused-driver, dead `response_*_breakup`, and `radius_m > MAX_BREAKUP_RADIUS_M` inputs; key sensitivity and independent `BREAKUP_VERSION` folding for `k > 0`; CPU oracle parity on `slope_deg`, `curvature`, node driver `hardness`, `response_slope_deg`, and `response_height_over_sea_m`; `GEN-203` `range_for_cap` soundness on lower/upper edges and monotone slope upper bound; 1 vs 20 thread bit-exactness (`CON-14`); cross-face cube-edge parity and continuity; and `GEN-235` WGSL twin parity (`<= 1 mm` on `R`, `<= 1e-5` on shares) with non-zero break-up gains across interior, all 12 cube edges, all 8 corners, and far points.
+
+Verify: A, C
+Status: planned
+Source: S-Erosion-10 E2 (`handoff-e2-tonight-2026-12-20.md`), GEN-222, GEN-235, GEN-239, GEN-203, CON-14
+
+#### Scenario: Break-up invariants and GPU twin parity
+- **WHEN** tier-A and tier-C tests run on recipes with `k = 0` and `k > 0`
+- **THEN** `k = 0` is bit-equal to absent, invalid gains are refused, `k > 0` matches the oracle, cap bounds remain sound, 1 vs 20 threads and cube edges match bit-for-bit, and the WGSL twin agrees within `1 mm` and `1e-5`
