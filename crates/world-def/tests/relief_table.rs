@@ -322,13 +322,29 @@ fn relief_breakup_round_trips_omits_zero_and_refuses_invalid_gains() {
     }
 }
 
-// spec: GEN-238
+// spec: GEN-238, GEN-239
 #[test]
-fn earth_relief_preset_matches_r2_stamps_fixture_and_round_trips() {
-    let fixture = load(STAMPS).relief(BodyId(0)).cloned().expect("fixture holds relief.0");
+fn earth_relief_preset_matches_provisional_wider_ramp_breakup_and_round_trips() {
     let earth = ReliefTable::earth();
-    assert_eq!(earth, fixture, "ReliefTable::earth() must match relief_r2_stamps.toml bit for bit");
-    assert_eq!(earth.canonical_bytes("0"), fixture.canonical_bytes("0"));
+    assert_eq!(earth.blend_power, 3);
+    assert_eq!(earth.recipes.len(), 2);
+
+    // Provisional E2 rock row: wider-ramp + GEN-239 slope break-up (k = 8.0 deg); meadow unchanged from relief_r2_stamps.toml.
+    let fixture = load(STAMPS).relief(BodyId(0)).cloned().expect("fixture holds relief.0");
+    let rock = &earth.recipes[0];
+    assert_eq!(rock.name, "rock");
+    assert!(!rock.fallback);
+    assert_eq!(rock.when[0], ("slope_deg", [16.0, 42.0, 90.0, 91.0]));
+    assert_eq!(rock.when[1..], fixture.recipes[0].when[1..]);
+    assert_eq!(rock.when_breakup, vec![("slope_deg", 8.0)]);
+    assert_eq!(rock.response_slope_deg, Some([15.0, 55.0, 90.0, 91.0]));
+    assert_eq!(rock.response_slope_breakup, 0.0);
+    assert_eq!(rock.response_height_breakup, 0.0);
+    assert_eq!(rock.slope_floor, 0.2);
+    assert_eq!(rock.amplitude_m, 3.0);
+    assert_eq!(rock.method, fixture.recipes[0].method);
+    assert_eq!(earth.recipes[1], fixture.recipes[1], "meadow fallback stays identical to relief_r2_stamps.toml");
+    assert_ne!(earth.canonical_bytes("0"), fixture.canonical_bytes("0"));
 
     // Round-trips cleanly through canonical TOML without altering the single-planet node hash (WDEF-023).
     let mut def = WorldDefinition::single_planet(6_371_000.0, 14);
