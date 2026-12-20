@@ -211,6 +211,10 @@ impl RegionEditor {
         &self.file.regions
     }
 
+    pub fn world_args(&self) -> &WorldArgs {
+        &self.world
+    }
+
     /// Where the boxes are saved, for the panel.
     pub fn where_label(&self) -> String {
         match &self.path {

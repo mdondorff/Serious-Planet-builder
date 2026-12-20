@@ -31,3 +31,4 @@ pub mod shape;
 pub mod slope;
 pub mod store_watch;
 pub mod world_explorer;
+pub mod world_inspector;
