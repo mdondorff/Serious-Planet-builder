@@ -373,6 +373,16 @@ fn shared_field_after_edit_matches_fresh_world_bit_for_bit_inside_and_outside_re
         WorldTerrain::open(relief_def, RES).expect("fresh open relief").with_erosion_switch(sw).field().expect("fresh relief field");
 
     assert_eq!(shared_after_relief.inputs_hash(), fresh_after_relief.inputs_hash(), "inputs_hash matches fresh after relief edit");
+    assert_ne!(
+        shared_after_relief.inputs_hash(),
+        shared_after_outside.inputs_hash(),
+        "relief edit must change inputs_hash compared to pre-relief state"
+    );
+    assert_ne!(
+        shared_after_relief.height(p_in).to_bits(),
+        shared_after_outside.height(p_in).to_bits(),
+        "relief edit must change height at land sample p_in"
+    );
     assert_ne!(shared_after_relief.item_revision(), 0, "item_revision must remain non-zero after relief edit");
     for (label, p) in [("in", p_in), ("halo", p_halo), ("out", p_out)] {
         assert_eq!(
@@ -393,4 +403,47 @@ fn shared_field_after_edit_matches_fresh_world_bit_for_bit_inside_and_outside_re
         let fc = compact_tile_field(fresh_after_relief.as_ref(), &TangentWarp, tile, 32, R);
         assert_eq!(sc.content_hash(), fc.content_hash(), "compact tile matches fresh bit-for-bit after relief edit ({label})");
     }
+}
+
+// spec: GEN-203, GEN-237, GEN-238, TEST-249
+#[test]
+fn earth_relief_micro_deviation_bounds_decay_to_zero_by_level_20_and_enclose_heights() {
+    let seed = 14u64;
+    let sw = switch();
+    let world = WorldTerrain::open(default_world(seed, R), RES).expect("open default earth").with_erosion_switch(sw);
+    let field = world.field().expect("default earth field");
+
+    // Pick a clear inland point well above sea level.
+    let mut land = None;
+    'search: for f in 0..6u8 {
+        for iy in 0..16 {
+            for ix in 0..16 {
+                let s = -0.8 + 1.6 * (ix as f64) / 15.0;
+                let t = -0.8 + 1.6 * (iy as f64) / 15.0;
+                let d = face_to_direction(&TangentWarp, Face(f), s, t);
+                if field.height(d) > 300.0 {
+                    land = Some(d);
+                    break 'search;
+                }
+            }
+        }
+    }
+    let dir = land.expect("found inland point");
+    let mut prev = f64::INFINITY;
+    let mut devs = [0.0f64; 9];
+    for (idx, level) in (12u8..=20).enumerate() {
+        let tile = TileId::from_direction(&TangentWarp, dir, level);
+        let d = field.tile_deviation_bound_m(tile, 32, R);
+        assert!(d <= prev + 1e-12, "deviation bound must not grow with finer level: L{level}={d} > prev={prev}");
+        prev = d;
+        devs[idx] = d;
+        // Check GEN-203 height_bounds strictly encloses tile centre and corners at every level.
+        let (lo, hi) = field.height_bounds(dir, 2.0e-3 / f64::from(1u32 << (level - 12)));
+        let h = field.height(dir);
+        assert!(lo <= h && h <= hi, "height_bounds [{lo}, {hi}] must enclose h={h} at L{level}");
+    }
+    // Micro meadow adopts min_wavelength_m = 1.5 (finest octave ~1.79 m): wakes by L19, full band by L20.
+    assert!(devs[6] > 0.0, "expected positive deviation bound at L18 with micro meadow (1.79 m octave), got {}", devs[6]);
+    assert!(devs[7] > 0.0, "expected positive deviation bound at L19 with micro meadow (1.79 m octave), got {}", devs[7]);
+    assert_eq!(devs[8], 0.0, "expected zero deviation bound at L20 with micro meadow, got {}", devs[8]);
 }

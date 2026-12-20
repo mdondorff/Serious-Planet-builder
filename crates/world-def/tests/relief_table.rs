@@ -329,7 +329,8 @@ fn earth_relief_preset_matches_provisional_wider_ramp_breakup_and_round_trips() 
     assert_eq!(earth.blend_power, 3);
     assert_eq!(earth.recipes.len(), 2);
 
-    // Provisional E2 rock row: wider-ramp + GEN-239 slope break-up (k = 8.0 deg); meadow unchanged from relief_r2_stamps.toml.
+    // Provisional E2 rock row: wider-ramp + GEN-239 slope break-up (k = 8.0 deg);
+    // meadow adopts micro parameters (slope_floor = 0.5, min_wavelength_m = 1.5, gain = 0.55).
     let fixture = load(STAMPS).relief(BodyId(0)).cloned().expect("fixture holds relief.0");
     let rock = &earth.recipes[0];
     assert_eq!(rock.name, "rock");
@@ -343,7 +344,51 @@ fn earth_relief_preset_matches_provisional_wider_ramp_breakup_and_round_trips() 
     assert_eq!(rock.slope_floor, 0.2);
     assert_eq!(rock.amplitude_m, 3.0);
     assert_eq!(rock.method, fixture.recipes[0].method);
-    assert_eq!(earth.recipes[1], fixture.recipes[1], "meadow fallback stays identical to relief_r2_stamps.toml");
+    let meadow = &earth.recipes[1];
+    assert_eq!(meadow.name, "meadow");
+    assert!(meadow.fallback);
+    assert_eq!(meadow.when, fixture.recipes[1].when);
+    assert_eq!(meadow.when_breakup, fixture.recipes[1].when_breakup);
+    assert_eq!(meadow.response_slope_deg, fixture.recipes[1].response_slope_deg);
+    assert_eq!(meadow.response_height_over_sea_m, fixture.recipes[1].response_height_over_sea_m);
+    assert_eq!(meadow.response_slope_breakup, fixture.recipes[1].response_slope_breakup);
+    assert_eq!(meadow.response_height_breakup, fixture.recipes[1].response_height_breakup);
+    assert_eq!(meadow.slope_floor, 0.5);
+    assert_eq!(meadow.amplitude_m, fixture.recipes[1].amplitude_m);
+    assert_eq!(meadow.slope_max_deg, fixture.recipes[1].slope_max_deg);
+    match (&meadow.method, &fixture.recipes[1].method) {
+        (Method::Noise(em), Method::Noise(fm)) => {
+            assert_eq!(em.min_wavelength_m, 1.5);
+            assert_eq!(em.gain, 0.55);
+            assert_eq!(
+                (
+                    em.basis,
+                    em.wavelength_m,
+                    em.lacunarity,
+                    em.damping,
+                    em.warp_m,
+                    em.warp_wavelength_m,
+                    em.gully_m,
+                    em.gully_wavelength_m,
+                    em.gully_octaves,
+                    em.gully_slope_deg
+                ),
+                (
+                    fm.basis,
+                    fm.wavelength_m,
+                    fm.lacunarity,
+                    fm.damping,
+                    fm.warp_m,
+                    fm.warp_wavelength_m,
+                    fm.gully_m,
+                    fm.gully_wavelength_m,
+                    fm.gully_octaves,
+                    fm.gully_slope_deg
+                )
+            );
+        }
+        other => panic!("expected noise meadow method, got {other:?}"),
+    }
     assert_ne!(earth.canonical_bytes("0"), fixture.canonical_bytes("0"));
 
     // Round-trips cleanly through canonical TOML without altering the single-planet node hash (WDEF-023).

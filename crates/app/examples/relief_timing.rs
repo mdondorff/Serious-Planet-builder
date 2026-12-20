@@ -333,8 +333,8 @@ struct VariantStats {
     best_meadow_12_17_nt_ms: f64,
     best_meadow_14_17_1t_ms: f64,
     best_meadow_14_17_nt_ms: f64,
-    /// Max `tile_deviation_bound_m` observed per level 12..=17.
-    deviation_bound_m: [f64; 6],
+    /// Max `tile_deviation_bound_m` observed per level 12..=20.
+    deviation_bound_m: [f64; 9],
     bit_equal: bool,
 }
 
@@ -353,7 +353,7 @@ impl VariantStats {
             best_meadow_12_17_nt_ms: f64::INFINITY,
             best_meadow_14_17_1t_ms: f64::INFINITY,
             best_meadow_14_17_nt_ms: f64::INFINITY,
-            deviation_bound_m: [0.0; 6],
+            deviation_bound_m: [0.0; 9],
             bit_equal: true,
         }
     }
@@ -466,11 +466,19 @@ fn run() -> Result<(), String> {
     ];
     let mut stats: Vec<VariantStats> = variants.iter().map(|(n, note, _)| VariantStats::new(n, note)).collect();
 
-    // Record max deviation_bound_m per level (deterministic property of each field, GEN-237).
+    // Record max deviation_bound_m per level L12..=L20 (deterministic property of each field, GEN-237).
     for (vi, (_, _, field)) in variants.iter().enumerate() {
         for e in &entries {
             let d = field.tile_deviation_bound_m(e.tile, cfg.cells, RADIUS_M);
             stats[vi].deviation_bound_m[e.level_idx] = stats[vi].deviation_bound_m[e.level_idx].max(d);
+        }
+        for (extra_idx, level) in [18u8, 19, 20].into_iter().enumerate() {
+            for &place in &PLACES {
+                let dir = Vec3::from_lat_lon(place.lat_deg.to_radians(), place.lon_deg.to_radians());
+                let tile = TileId::from_direction(&TangentWarp, dir, level);
+                let d = field.tile_deviation_bound_m(tile, cfg.cells, RADIUS_M);
+                stats[vi].deviation_bound_m[6 + extra_idx] = stats[vi].deviation_bound_m[6 + extra_idx].max(d);
+            }
         }
     }
 
@@ -734,11 +742,15 @@ fn run() -> Result<(), String> {
     let _ = writeln!(md);
     let _ = writeln!(md, "## Deviation Bound per Level (`tile_deviation_bound_m`, metres, GEN-237)");
     let _ = writeln!(md);
-    let _ = writeln!(md, "| variant | L12 | L13 | L14 | L15 | L16 | L17 |");
-    let _ = writeln!(md, "|---|---|---|---|---|---|---|");
+    let _ = writeln!(md, "| variant | L12 | L13 | L14 | L15 | L16 | L17 | L18 | L19 | L20 |");
+    let _ = writeln!(md, "|---|---|---|---|---|---|---|---|---|---|");
     for s in &stats {
         let d = s.deviation_bound_m;
-        let _ = writeln!(md, "| {} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} |", s.name, d[0], d[1], d[2], d[3], d[4], d[5]);
+        let _ = writeln!(
+            md,
+            "| {} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} |",
+            s.name, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8]
+        );
     }
 
     let p_main = &prod_stats[0];

@@ -41,3 +41,4 @@ lit_material_pad_eye1p8m lit
 lit_material_flank_30m lit
 lit_material_shore_60m lit
 lit_material_site_3km lit
+lit_default_world_alpine_30m_lowsun lit
