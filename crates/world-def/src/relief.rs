@@ -334,9 +334,15 @@ impl ReliefTable {
         if response_slope_breakup < 0.0 {
             return Err(cx.err("response_slope_breakup", "must not be negative"));
         }
+        if response_slope_breakup > 0.0 && response_slope_deg.is_none() {
+            return Err(cx.err("response_slope_breakup", "requires response_slope_deg"));
+        }
         let response_height_breakup = cx.num(t, "response_height_breakup")?.unwrap_or(0.0);
         if response_height_breakup < 0.0 {
             return Err(cx.err("response_height_breakup", "must not be negative"));
+        }
+        if response_height_breakup > 0.0 && response_height_over_sea_m.is_none() {
+            return Err(cx.err("response_height_breakup", "requires response_height_over_sea_m"));
         }
         let slope_floor = cx.num(t, "slope_floor")?.unwrap_or(0.0);
         if !(0.0..=1.0).contains(&slope_floor) {

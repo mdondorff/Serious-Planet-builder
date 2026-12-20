@@ -291,7 +291,7 @@ fn relief_breakup_round_trips_omits_zero_and_refuses_invalid_gains() {
     // Non-zero gains round-trip cleanly without altering WorldDefinition::hash() (WDEF-023).
     let active_toml = edit(
         "when = { slope_deg = [22, 34, 90, 91], curvature = [-1, -1, 0.0015, 0.006], hardness = [0.0, 0.3, 2, 3] }",
-        "when = { slope_deg = [22, 34, 90, 91], curvature = [-1, -1, 0.0015, 0.006], hardness = [0.0, 0.3, 2, 3] }\nwhen_breakup = { hardness = 0.2, slope_deg = 8.0 }\nresponse_slope_breakup = 6.0\nresponse_height_breakup = 100.0",
+        "when = { slope_deg = [22, 34, 90, 91], curvature = [-1, -1, 0.0015, 0.006], hardness = [0.0, 0.3, 2, 3] }\nwhen_breakup = { hardness = 0.2, slope_deg = 8.0 }\nresponse_slope_breakup = 6.0\nresponse_height_over_sea_m = [0, 200, 9000, 10000]\nresponse_height_breakup = 100.0",
     );
     let active_def = load(&active_toml);
     let plain_hash = WorldDefinition::single_planet(6_371_000.0, 14).hash();
@@ -311,7 +311,11 @@ fn relief_breakup_round_trips_omits_zero_and_refuses_invalid_gains() {
         (edit("when = {", "when_breakup = { soil_depth_m = 0.5 }\nwhen = {"), "when_breakup.soil_depth_m"),
         (edit("when = {", "when_breakup = { bogus = 0.5 }\nwhen = {"), "when_breakup.bogus"),
         (edit("amplitude_m = 3.0", "amplitude_m = 3.0\nresponse_slope_breakup = -0.1"), "response_slope_breakup"),
+        (edit("amplitude_m = 3.0", "amplitude_m = 3.0\nresponse_slope_breakup = nan"), "response_slope_breakup"),
         (edit("amplitude_m = 3.0", "amplitude_m = 3.0\nresponse_height_breakup = inf"), "response_height_breakup"),
+        (edit("amplitude_m = 3.0", "amplitude_m = 3.0\nresponse_height_breakup = 10.0"), "response_height_breakup"),
+        (edit("when = {", "when_breakup = { slope_deg = inf }\nwhen = {"), "when_breakup.slope_deg"),
+        (edit("response_slope_deg = [20, 45, 90, 91]", "response_slope_breakup = 4.0"), "response_slope_breakup"),
     ] {
         let why = refused(&text);
         assert!(why.contains("relief.0") && why.contains(key), "`{key}` not named: {why}");

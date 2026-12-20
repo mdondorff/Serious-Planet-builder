@@ -1,4 +1,4 @@
-// spec: GEN-235, TEST-244
+// spec: GEN-235, GEN-239, TEST-244, TEST-251
 // Test-only WGSL compute oracle twin of `planet_generators::local_relief` (ADR 0144 point 9).
 // Reads the compiled `ReliefPlan` buffer verbatim (`plan_words`), uses integer lattice/hex anchors plus
 // small f32 local offsets (CON-11: no planet-radius floats in the shader), and computes blend powers by

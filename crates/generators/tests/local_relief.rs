@@ -1148,10 +1148,10 @@ fn relief_edge_breakup_zero_parity_keys_oracle_bounds_threads_and_cube_edge() {
         assert!(base_lr.plan().words()[off..off + 26].iter().all(|&w| w == 0), "absent tail words must stay 0");
     }
 
-    // 1. k = 0 is bit-identical to absent in plan bytes, keys, inputs hash, height, and tile_height.
+    // 1. Explicit k = 0 / -0.0 is bit-identical to absent in plan bytes, keys, inputs hash, height, and tile_heights_filtered.
     let mut zero_table = base_table.clone();
-    zero_table.recipes[0].when_breakup = Vec::new();
-    zero_table.recipes[0].response_slope_breakup = 0.0;
+    zero_table.recipes[0].when_breakup = vec![("slope_deg", 0.0), ("curvature", -0.0)];
+    zero_table.recipes[0].response_slope_breakup = -0.0;
     zero_table.recipes[0].response_height_breakup = 0.0;
     let zero_lr = LocalRelief::compile(&zero_table, "0", SEED, R, &[]).expect("zero compiles");
     assert!(!zero_lr.plan().has_breakup());
@@ -1169,7 +1169,7 @@ fn relief_edge_breakup_zero_parity_keys_oracle_bounds_threads_and_cube_edge() {
         "k = 0 tile_heights_filtered must match absent bit for bit"
     );
 
-    // 2. Non-zero gains change plan bytes, key, and fold BREAKUP_VERSION.
+    // 2. Non-zero gains change plan bytes, key, and independently fold BREAKUP_VERSION.
     let mut active_table = base_table.clone();
     active_table.recipes[0].when =
         vec![("slope_deg", [1.0, 6.0, 90.0, 91.0]), ("curvature", [-1.0, -1.0, 0.002, 0.006]), ("hardness", [0.0, 0.5, 2.0, 3.0])];
@@ -1183,12 +1183,33 @@ fn relief_edge_breakup_zero_parity_keys_oracle_bounds_threads_and_cube_edge() {
     assert!(active_lr.plan().has_node_breakup());
     assert_ne!(active_lr.plan().bytes(), base_lr.plan().bytes());
     assert_ne!(active_lr.key(), base_lr.key());
-    let active_key_ref =
-        LocalRelief::key_for_version(planet_generators::local_relief::LOCAL_RELIEF_VERSION, &active_table, "0", active_lr.plan());
-    assert_eq!(active_lr.key(), active_key_ref);
-    const {
-        assert!(BREAKUP_VERSION >= 1);
-    }
+    let h8 = |b: &[u8]| {
+        let h = planet_generators::local_relief::sha256::sha256(b);
+        u64::from_le_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]])
+    };
+    let ver = u64::from(planet_generators::local_relief::LOCAL_RELIEF_VERSION);
+    let canon_h = h8(&active_table.canonical_bytes("0"));
+    let plan_h = h8(&active_lr.plan().bytes());
+    let key_with_bu = hash_u64s(0x6c72_6c66, &[ver, canon_h, plan_h, u64::from(BREAKUP_VERSION)]);
+    let key_without_bu = hash_u64s(0x6c72_6c66, &[ver, canon_h, plan_h]);
+    assert_eq!(active_lr.key(), key_with_bu, "key must fold BREAKUP_VERSION when has_breakup()");
+    assert_ne!(active_lr.key(), key_without_bu, "key must differ from key omitting BREAKUP_VERSION");
+
+    // 2b. MAX_BREAKUP_RADIUS_M guard: active break-up refused above limit, zero break-up still allowed.
+    let big_r = planet_generators::surface_material::MAX_BREAKUP_RADIUS_M + 1.0e7;
+    assert!(
+        LocalRelief::compile(&active_table, "0", SEED, big_r, &[]).is_err(),
+        "active break-up must refuse radius > MAX_BREAKUP_RADIUS_M"
+    );
+    assert!(LocalRelief::compile(&zero_table, "0", SEED, big_r, &[]).is_ok(), "zero break-up must stay allowed above MAX_BREAKUP_RADIUS_M");
+
+    // 2c. Dead response_*_breakup without trapezoid refused at compile time.
+    let mut dead_rs = active_table.clone();
+    dead_rs.recipes[0].response_slope_deg = None;
+    assert!(LocalRelief::compile(&dead_rs, "0", SEED, R, &[]).is_err());
+    let mut dead_rh = active_table.clone();
+    dead_rh.recipes[0].response_height_over_sea_m = None;
+    assert!(LocalRelief::compile(&dead_rh, "0", SEED, R, &[]).is_err());
 
     // 3. CPU oracle parity on slope_deg, curvature, node driver hardness, response_slope_deg, response_height_over_sea_m.
     for d in pts.iter().take(16) {
@@ -1211,24 +1232,36 @@ fn relief_edge_breakup_zero_parity_keys_oracle_bounds_threads_and_cube_edge() {
         assert!((np[0] - want_h).abs() <= 1e-12, "node oracle mismatch: {} vs {want_h}", np[0]);
     }
 
-    // 4. GEN-203 range_for_cap soundness when break-up pushes a point across tr[0].
+    // 4. GEN-203 range_for_cap soundness when break-up pushes across tr[0], tr[3], or monotone response_slope_deg.
     let mut cap_table = active_table.clone();
     cap_table.recipes[0].when = vec![("slope_deg", [20.0, 30.0, 90.0, 91.0])];
     cap_table.recipes[0].when_breakup = vec![("slope_deg", 12.0)]; // +/- 6 deg
     cap_table.recipes[0].response_slope_deg = Some([20.0, 40.0, 90.0, 91.0]);
     cap_table.recipes[0].response_slope_breakup = 10.0; // +/- 5 deg
-    cap_table.recipes[0].response_height_over_sea_m = Some([500.0, 600.0, 9000.0, 10000.0]);
+    cap_table.recipes[0].response_height_over_sea_m = Some([500.0, 600.0, 800.0, 900.0]);
     cap_table.recipes[0].response_height_breakup = 400.0; // +/- 200 m
     cap_table.recipes[1].amplitude_m = 0.01;
     let cap_lr = LocalRelief::compile(&cap_table, "0", SEED, R, &[]).expect("cap compiles");
-    // slope_max_deg = 16 < 20, yet 16 + 6 = 22 > 20; height_hi = 350 < 500, yet 350 + 200 = 550 > 500.
+    // Lower edge: slope_max_deg = 16 < 20 (+6 -> 22); height_hi = 350 < 500 (+200 -> 550).
     let (neg, pos) = cap_lr.range_for_cap(0b01, 1.0, Some((100.0, 350.0)), Some(16.0), None);
     assert!(neg > 0.0 || pos > 0.0, "range_for_cap must NOT prune recipe 0 when break-up reaches tr[0]");
+    // Upper edge: height_lo = 1050 > 900 (-200 -> 850 < 900) stays active; 1150 (-200 -> 950 > 900) prunes.
+    let (neg_hi, pos_hi) = cap_lr.range_for_cap(0b01, 1.0, Some((1050.0, 1200.0)), Some(35.0), None);
+    assert!(neg_hi > 0.0 || pos_hi > 0.0, "range_for_cap must NOT prune when hlo - 0.5*k <= tr[3]");
+    let (neg_hp, pos_hp) = cap_lr.range_for_cap(0b01, 1.0, Some((1150.0, 1200.0)), Some(35.0), None);
+    assert_eq!((neg_hp, pos_hp), (0.0, 0.0), "range_for_cap must prune when hlo - 0.5*k > tr[3]");
+    // Monotone slope response upper bound: at smax = 25, widened slope = 30 -> r_max = sf + (1 - sf) * 0.5.
+    let (neg_r, pos_r) = cap_lr.range_for_cap(0b01, 1.0, Some((650.0, 750.0)), Some(25.0), None);
+    let (raw_n, raw_p) = cap_lr.bounds_at(0, 1.0);
+    let sf = cap_lr.plan().recipes()[0].slope_floor;
+    let r_expected = sf + (1.0 - sf) * trapezoid([20.0, 40.0, 90.0, 91.0], 25.0 + 5.0);
+    assert!((neg_r - r_expected * raw_n).abs() <= 1e-12);
+    assert!((pos_r - r_expected * raw_p).abs() <= 1e-12);
     // Beyond reach (slope_max = 13 -> 13 + 6 = 19 < 20) it prunes safely to (0, 0).
     let (neg_p, pos_p) = cap_lr.range_for_cap(0b01, 1.0, Some((100.0, 350.0)), Some(13.0), None);
     assert_eq!((neg_p, pos_p), (0.0, 0.0));
 
-    // 5. 1 vs 20 threads bit-exactness (CON-14) and cube-edge parity.
+    // 5. 1 vs 20 threads bit-exactness (CON-14) and cross-face cube-edge parity.
     let f_active = with_table(&src, &layer, &active_table, &[]);
     let mut edge_pts = dirs(0x2511, 200);
     for u in [10.0, 60.0, 128.0, 200.0] {
@@ -1239,6 +1272,21 @@ fn relief_edge_breakup_zero_parity_keys_oracle_bounds_threads_and_cube_edge() {
     let t1 = bits(&f_active.heights_threaded_until(&edge_pts, &|| false, &1));
     let t20 = bits(&f_active.heights_threaded_until(&edge_pts, &|| false, &20));
     assert_eq!(t1, t20, "1 vs 20 threads must be bit-exact with break-up enabled");
+    // Cross-face cube-edge parity: exact shared edge direction approached from face 0 (+x edge) and its neighbour.
+    for v_t in [-0.6, -0.1, 0.25, 0.7] {
+        let on_edge = face_to_direction(&TangentWarp, Face(0), 1.0, v_t);
+        let (nf, ns, nt) = planet_core::cube::direction_to_face(&TangentWarp, on_edge);
+        let on_edge_nbr = face_to_direction(&TangentWarp, nf, ns, nt);
+        assert_eq!(
+            f_active.height(on_edge).to_bits(),
+            f_active.height(on_edge_nbr).to_bits(),
+            "shared cube-edge direction must match bit-for-bit"
+        );
+        let eps = 1e-7;
+        let a = f_active.height(face_to_direction(&TangentWarp, Face(0), 1.0 - eps, v_t));
+        let b = f_active.height(face_to_direction(&TangentWarp, Face(0), 1.0 + eps, v_t));
+        assert!((a - b).abs() <= 1e-2, "cube-edge continuity jump too large at t={v_t}: {a} vs {b}");
+    }
     // Ensure break-up actually shifts evaluated relief on at least one point.
     let f_no_bu = {
         let mut t = active_table.clone();

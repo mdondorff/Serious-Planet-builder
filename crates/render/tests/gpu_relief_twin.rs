@@ -74,7 +74,7 @@ fn split_anchor_f32(q: [f64; 3]) -> ([i32; 3], [f32; 3]) {
             ci += 1;
             fr = 0.0;
         }
-        cell[a] = ci as i32;
+        cell[a] = i32::try_from(ci).expect("break-up/noise cell anchor fits in i32");
         frac[a] = fr;
     }
     (cell, frac)

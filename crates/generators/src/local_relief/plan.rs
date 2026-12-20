@@ -3,7 +3,8 @@
 //! the CPU reads its terms from the decoded plan, never from the table's text.
 //!
 //! Layout (little-endian `u32` words): a header of [`HEADER_WORDS`] (magic, [`PLAN_VERSION`], recipe count, blend power, fallback index, pack count,
-//! two reserved words), then [`MAX_RECIPES`] slots of [`SLOT_WORDS`] (unused slots and the tail of a slot are 0), then 8 words of SHA-256 per pack slot.
+//! two reserved words), then [`MAX_RECIPES`] slots of [`SLOT_WORDS`] (unused slots and the gap before [`BREAKUP_SLOT_OFFSET`] are 0; words
+//! `486..512` hold the 13 optional `f64` break-up gains of `GEN-239`, all 0 when absent), then 8 words of SHA-256 per pack slot.
 //! An `f64` takes two words (low, high). The recipe slot holds, in order: method, basis, fallback flag, the 11 driver trapezoids (a presence word and four
 //! `f64` each, the drivers in `planet_world_def::relief::driver_names` order), the two response trapezoids (the same form), the slope floor, the
 //! amplitude, the slope limit, the proven slope bound `S_i`, the bounds `neg` and `pos` at response 1 (stamps: inside a face), then the method's terms.
@@ -13,7 +14,8 @@ use super::stamps::StampPack;
 use planet_world_def::relief::{self, Basis, Method, ReliefTable};
 use std::sync::Arc;
 
-/// The plan buffer's version (GEN-232): a change of the layout or of a term's meaning steps it.
+/// The plan buffer's version (GEN-232): a change of the header or existing field layout steps it.
+/// `GEN-239` extends the previously zero tail words `486..512` backward-compatibly (all 0 when absent/0, leaving `k = 0` plan bytes unchanged).
 pub const PLAN_VERSION: u32 = 1;
 /// The plan's magic word ("RLF1").
 pub const PLAN_MAGIC: u32 = 0x3146_4c52;
@@ -268,11 +270,25 @@ impl ReliefPlan {
             if !r.response_slope_breakup.is_finite() || r.response_slope_breakup < 0.0 {
                 return Err(format!("relief.{body}.{}: response_slope_breakup must be finite and >= 0", r.name));
             }
+            if r.response_slope_breakup > 0.0 && r.response_slope_deg.is_none() {
+                return Err(format!("relief.{body}.{}: response_slope_breakup requires response_slope_deg", r.name));
+            }
             if !r.response_height_breakup.is_finite() || r.response_height_breakup < 0.0 {
                 return Err(format!("relief.{body}.{}: response_height_breakup must be finite and >= 0", r.name));
             }
+            if r.response_height_breakup > 0.0 && r.response_height_over_sea_m.is_none() {
+                return Err(format!("relief.{body}.{}: response_height_breakup requires response_height_over_sea_m", r.name));
+            }
             let response_slope_breakup = if r.response_slope_breakup == 0.0 { 0.0 } else { r.response_slope_breakup };
             let response_height_breakup = if r.response_height_breakup == 0.0 { 0.0 } else { r.response_height_breakup };
+            let recipe_has_breakup = when_breakup.iter().any(|&g| g > 0.0) || response_slope_breakup > 0.0 || response_height_breakup > 0.0;
+            if recipe_has_breakup && (!radius_m.is_finite() || radius_m > crate::surface_material::MAX_BREAKUP_RADIUS_M) {
+                return Err(format!(
+                    "relief.{body}.{}: break-up requires finite body radius_m <= {} (GEN-222), got {radius_m}",
+                    r.name,
+                    crate::surface_material::MAX_BREAKUP_RADIUS_M
+                ));
+            }
             let (method_word, basis, slope_bound, neg, pos, body_words) = match &r.method {
                 Method::Noise(t) => {
                     let nr = noise::noise_terms(seed, i, t, r.amplitude_m);
@@ -422,10 +438,13 @@ impl ReliefPlan {
             };
             let mut tail = Reader { words: &words, at: HEADER_WORDS + i * SLOT_WORDS + BREAKUP_SLOT_OFFSET };
             let mut when_breakup = [0.0f64; DRIVERS];
-            for g in when_breakup.iter_mut() {
+            for (k, g) in when_breakup.iter_mut().enumerate() {
                 let v = tail.f64();
                 if !v.is_finite() || v < 0.0 {
                     return Err("a relief plan with an invalid break-up gain".into());
+                }
+                if v > 0.0 && when[k].is_none() {
+                    return Err("a relief plan with a break-up gain on an absent driver".into());
                 }
                 *g = if v == 0.0 { 0.0 } else { v };
             }
@@ -433,6 +452,9 @@ impl ReliefPlan {
                 let v = tail.f64();
                 if !v.is_finite() || v < 0.0 {
                     return Err("a relief plan with an invalid response_slope_breakup".into());
+                }
+                if v > 0.0 && response_slope_deg.is_none() {
+                    return Err("a relief plan with response_slope_breakup without response_slope_deg".into());
                 }
                 if v == 0.0 {
                     0.0
@@ -444,6 +466,9 @@ impl ReliefPlan {
                 let v = tail.f64();
                 if !v.is_finite() || v < 0.0 {
                     return Err("a relief plan with an invalid response_height_breakup".into());
+                }
+                if v > 0.0 && response_height_over_sea_m.is_none() {
+                    return Err("a relief plan with response_height_breakup without response_height_over_sea_m".into());
                 }
                 if v == 0.0 {
                     0.0
