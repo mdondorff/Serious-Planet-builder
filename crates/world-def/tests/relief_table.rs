@@ -322,7 +322,7 @@ fn relief_breakup_round_trips_omits_zero_and_refuses_invalid_gains() {
     }
 }
 
-// spec: GEN-238, GEN-239
+// spec: GEN-238, GEN-239, WDEF-023
 #[test]
 fn earth_relief_preset_matches_provisional_wider_ramp_breakup_and_round_trips() {
     let earth = ReliefTable::earth();

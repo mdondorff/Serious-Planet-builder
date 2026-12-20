@@ -219,3 +219,178 @@ fn cutover_misses_pre_cutover_store_keys_cleanly_without_modifying_the_store() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// spec: GEN-230, GEN-238, TEST-249, CON-29
+#[test]
+fn shared_field_after_edit_matches_fresh_world_bit_for_bit_inside_and_outside_reach() {
+    use planet_generators::compact::compact_tile_field;
+    use planet_world_def::stamp::{Stamp, StampKind};
+    use planet_world_def::ItemSpec;
+
+    let seed = 14u64;
+    let sw = switch();
+    let base_def = default_world(seed, R);
+    let shared_world = WorldTerrain::open(base_def.clone(), RES).expect("open shared").with_erosion_switch(sw.clone());
+    let pre = shared_world.field().expect("pre-edit field");
+    let reach_rad = pre.read_reach_rad();
+    assert!(reach_rad > 0.0, "local relief must report a positive read reach");
+
+    // Pick a clear inland point well above sea level.
+    let mut land = None;
+    'search: for f in 0..6u8 {
+        for iy in 0..16 {
+            for ix in 0..16 {
+                let s = -0.8 + 1.6 * (ix as f64) / 15.0;
+                let t = -0.8 + 1.6 * (iy as f64) / 15.0;
+                let d = face_to_direction(&TangentWarp, Face(f), s, t);
+                if pre.height(d) > 300.0 {
+                    land = Some(d);
+                    break 'search;
+                }
+            }
+        }
+    }
+    let p_in = land.expect("found inland sample point");
+    let mut tangent = Vec3::new(0.0, 1.0, 0.0) - p_in * p_in.y;
+    if tangent.length() < 1e-6 {
+        tangent = Vec3::new(1.0, 0.0, 0.0) - p_in * p_in.x;
+    }
+    let tangent = tangent.normalized();
+    // Just inside the stamp/relief reach (half a reach away) and far outside (antipodal / >10x reach).
+    let p_halo = (p_in + tangent * (reach_rad * 0.4)).normalized();
+    let p_out = (-p_in).normalized();
+    let tile_in = TileId::from_direction(&TangentWarp, p_in, 14);
+    let tile_out = TileId::from_direction(&TangentWarp, p_out, 14);
+    let cap_rad = 1.5e-4;
+
+    let h_pre_in = pre.height(p_in);
+    let h_pre_out = pre.height(p_out);
+
+    // 1. Stamp edit inside relief reach.
+    let mut edited_def = base_def.clone();
+    let stamp = ItemSpec {
+        id: 42,
+        layer: "stamps".into(),
+        priority: 0,
+        dir: p_in,
+        content_hash: 0,
+        reach_m: 1_000.0,
+        max_delta_m: 120.0,
+        stamp: None,
+    }
+    .with_stamp(Stamp::new(StampKind::Hill, [75.0, 0.0, 0.0]));
+    edited_def.put_item_spec(BodyId::PLANET, stamp).expect("put stamp");
+    shared_world.set_definition(Arc::new(edited_def.clone())).expect("swap edited definition");
+    let shared_after_stamp = shared_world.field().expect("shared field after stamp");
+    let fresh_after_stamp =
+        WorldTerrain::open(edited_def.clone(), RES).expect("fresh open").with_erosion_switch(sw.clone()).field().expect("fresh field");
+
+    assert_eq!(shared_after_stamp.inputs_hash(), fresh_after_stamp.inputs_hash(), "inputs_hash matches fresh after stamp");
+    // STRM-027: `item_revision()` is unique per `WorldDefinition` instance/clone, so compare non-zero + changed vs pre-edit.
+    assert_ne!(shared_after_stamp.item_revision(), 0, "item_revision must be non-zero after stamp");
+    assert_ne!(shared_after_stamp.item_revision(), pre.item_revision(), "item_revision must advance after stamp edit");
+    assert_ne!(shared_after_stamp.height(p_in).to_bits(), h_pre_in.to_bits(), "stamp edit must change height inside reach");
+    assert_eq!(shared_after_stamp.height(p_out).to_bits(), h_pre_out.to_bits(), "stamp edit must leave antipodal point bit-equal");
+    for (label, p) in [("in", p_in), ("halo", p_halo), ("out", p_out)] {
+        assert_eq!(
+            shared_after_stamp.height(p).to_bits(),
+            fresh_after_stamp.height(p).to_bits(),
+            "shared height matches fresh bit-for-bit after stamp ({label})"
+        );
+        let (sb_lo, sb_hi) = shared_after_stamp.height_bounds(p, cap_rad);
+        let (fb_lo, fb_hi) = fresh_after_stamp.height_bounds(p, cap_rad);
+        assert_eq!((sb_lo.to_bits(), sb_hi.to_bits()), (fb_lo.to_bits(), fb_hi.to_bits()), "height_bounds match fresh ({label})");
+    }
+    for (label, tile) in [("in", tile_in), ("out", tile_out)] {
+        let sc = compact_tile_field(shared_after_stamp.as_ref(), &TangentWarp, tile, 32, R);
+        let fc = compact_tile_field(fresh_after_stamp.as_ref(), &TangentWarp, tile, 32, R);
+        assert_eq!(sc.content_hash(), fc.content_hash(), "compact tile matches fresh bit-for-bit after stamp ({label})");
+    }
+
+    // 2. Second stamp edit OUTSIDE `tile_in`'s relief read reach (at `p_out`, antipodal > 10x reach away).
+    let mut outside_def = edited_def.clone();
+    let stamp_out = ItemSpec {
+        id: 43,
+        layer: "stamps".into(),
+        priority: 0,
+        dir: p_out,
+        content_hash: 0,
+        reach_m: 1_000.0,
+        max_delta_m: 120.0,
+        stamp: None,
+    }
+    .with_stamp(Stamp::new(StampKind::Hill, [60.0, 0.0, 0.0]));
+    outside_def.put_item_spec(BodyId::PLANET, stamp_out).expect("put outside stamp");
+    let tile_in_before_out = compact_tile_field(shared_after_stamp.as_ref(), &TangentWarp, tile_in, 32, R);
+    shared_world.set_definition(Arc::new(outside_def.clone())).expect("swap outside-reach stamp definition");
+    let shared_after_outside = shared_world.field().expect("shared field after outside stamp");
+    let fresh_after_outside = WorldTerrain::open(outside_def.clone(), RES)
+        .expect("fresh open outside")
+        .with_erosion_switch(sw.clone())
+        .field()
+        .expect("fresh outside field");
+    assert_eq!(shared_after_outside.inputs_hash(), fresh_after_outside.inputs_hash(), "inputs_hash matches fresh after outside stamp");
+    assert_ne!(shared_after_outside.height(p_out).to_bits(), h_pre_out.to_bits(), "outside stamp edit must change height at p_out");
+    assert_eq!(
+        shared_after_outside.height(p_in).to_bits(),
+        shared_after_stamp.height(p_in).to_bits(),
+        "outside stamp edit must leave p_in bit-equal"
+    );
+    assert_eq!(
+        compact_tile_field(shared_after_outside.as_ref(), &TangentWarp, tile_in, 32, R).content_hash(),
+        tile_in_before_out.content_hash(),
+        "outside stamp edit must leave tile_in bit-equal"
+    );
+    for (label, p) in [("in", p_in), ("halo", p_halo), ("out", p_out)] {
+        assert_eq!(
+            shared_after_outside.height(p).to_bits(),
+            fresh_after_outside.height(p).to_bits(),
+            "shared height matches fresh bit-for-bit after outside stamp ({label})"
+        );
+        let (sb_lo, sb_hi) = shared_after_outside.height_bounds(p, cap_rad);
+        let (fb_lo, fb_hi) = fresh_after_outside.height_bounds(p, cap_rad);
+        assert_eq!(
+            (sb_lo.to_bits(), sb_hi.to_bits()),
+            (fb_lo.to_bits(), fb_hi.to_bits()),
+            "height_bounds match fresh after outside stamp ({label})"
+        );
+    }
+    for (label, tile) in [("in", tile_in), ("out", tile_out)] {
+        let sc = compact_tile_field(shared_after_outside.as_ref(), &TangentWarp, tile, 32, R);
+        let fc = compact_tile_field(fresh_after_outside.as_ref(), &TangentWarp, tile, 32, R);
+        assert_eq!(sc.content_hash(), fc.content_hash(), "compact tile matches fresh bit-for-bit after outside stamp ({label})");
+    }
+
+    // 3. Relief table edit on the same shared WorldTerrain.
+    let mut relief_def = outside_def;
+    let mut relief = relief_def.relief(BodyId::PLANET).expect("earth relief").clone();
+    relief.recipes[0].amplitude_m *= 1.5;
+    relief.recipes[1].amplitude_m *= 1.5;
+    relief_def.set_relief(BodyId::PLANET, relief);
+    shared_world.set_definition(Arc::new(relief_def.clone())).expect("swap relief definition");
+    let shared_after_relief = shared_world.field().expect("shared field after relief edit");
+    let fresh_after_relief =
+        WorldTerrain::open(relief_def, RES).expect("fresh open relief").with_erosion_switch(sw).field().expect("fresh relief field");
+
+    assert_eq!(shared_after_relief.inputs_hash(), fresh_after_relief.inputs_hash(), "inputs_hash matches fresh after relief edit");
+    assert_ne!(shared_after_relief.item_revision(), 0, "item_revision must remain non-zero after relief edit");
+    for (label, p) in [("in", p_in), ("halo", p_halo), ("out", p_out)] {
+        assert_eq!(
+            shared_after_relief.height(p).to_bits(),
+            fresh_after_relief.height(p).to_bits(),
+            "shared height matches fresh bit-for-bit after relief edit ({label})"
+        );
+        let (sb_lo, sb_hi) = shared_after_relief.height_bounds(p, cap_rad);
+        let (fb_lo, fb_hi) = fresh_after_relief.height_bounds(p, cap_rad);
+        assert_eq!(
+            (sb_lo.to_bits(), sb_hi.to_bits()),
+            (fb_lo.to_bits(), fb_hi.to_bits()),
+            "height_bounds match fresh after relief edit ({label})"
+        );
+    }
+    for (label, tile) in [("in", tile_in), ("out", tile_out)] {
+        let sc = compact_tile_field(shared_after_relief.as_ref(), &TangentWarp, tile, 32, R);
+        let fc = compact_tile_field(fresh_after_relief.as_ref(), &TangentWarp, tile, 32, R);
+        assert_eq!(sc.content_hash(), fc.content_hash(), "compact tile matches fresh bit-for-bit after relief edit ({label})");
+    }
+}

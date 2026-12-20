@@ -15,8 +15,11 @@ use std::time::Instant;
 use planet::regionedit;
 use planet::worldfield::{load_world, WorldTerrain};
 use planet_cache::regions_file::RegionLayout;
-use planet_core::cube::TangentWarp;
-use planet_core::{Face, TileId, Vec3, EARTH_RADIUS_M as RADIUS_M};
+use planet_core::cube::{FaceMapping, TangentWarp};
+use planet_core::{Face, PlanetFixed, TileId, Vec3, EARTH_RADIUS_M as RADIUS_M};
+use planet_frame::camera::Camera;
+use planet_frame::pipeline::residency_of;
+use planet_frame::{plan_terrain_par, LodParams, SelectionCache, TerrainRequest, TerrainView};
 use planet_generators::bake::tile::TileGrid;
 use planet_generators::compact::compact_tile_field;
 use planet_generators::erosion_layer::{ErosionLayer, LayerSource, LayerTile};
@@ -209,6 +212,110 @@ fn time_tiles_nt(field: &dyn HeightField, tiles: &[TileId], cells: u32, threads:
     (ms, hashes)
 }
 
+fn time_viewer_tiles_1t(world: &WorldTerrain, tiles: &[TileId], cells: u32) -> Result<(f64, Vec<u64>), String> {
+    let mut hashes = Vec::with_capacity(tiles.len());
+    let started = Instant::now();
+    for &tile in tiles {
+        let field = world.field()?;
+        let built = compact_tile_field(field.as_ref(), &TangentWarp, tile, cells, RADIUS_M);
+        hashes.push(built.content_hash());
+    }
+    Ok((started.elapsed().as_secs_f64() * 1000.0, hashes))
+}
+
+fn time_viewer_tiles_nt(world: &WorldTerrain, tiles: &[TileId], cells: u32, threads: usize) -> Result<(f64, Vec<u64>), String> {
+    let n = tiles.len();
+    let workers = threads.clamp(1, n.max(1));
+    let next = AtomicUsize::new(0);
+    let slots: Vec<std::sync::atomic::AtomicU64> = (0..n).map(|_| std::sync::atomic::AtomicU64::new(0)).collect();
+    let err: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    let started = Instant::now();
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= n {
+                    break;
+                }
+                match world.field() {
+                    Ok(field) => {
+                        let built = compact_tile_field(field.as_ref(), &TangentWarp, tiles[i], cells, RADIUS_M);
+                        slots[i].store(built.content_hash(), Ordering::Relaxed);
+                    }
+                    Err(e) => {
+                        let mut g = err.lock().expect("err lock");
+                        if g.is_none() {
+                            *g = Some(e);
+                        }
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    if let Some(e) = err.into_inner().expect("err lock") {
+        return Err(e);
+    }
+    let hashes = slots.into_iter().map(|a| a.into_inner()).collect();
+    Ok((ms, hashes))
+}
+
+fn build_plan_requests(cells: u32, max_height_m: f64) -> Vec<TerrainRequest> {
+    let lod = LodParams {
+        cells,
+        max_level: 17,
+        viewport_h_px: 720.0,
+        tau_px: 4.0,
+        max_height_m: LodParams::earth_1080p().max_height_m.max(max_height_m + 200.0),
+        ..LodParams::earth_1080p()
+    };
+    PLACES
+        .iter()
+        .map(|p| {
+            let dir = Vec3::from_lat_lon(p.lat_deg.to_radians(), p.lon_deg.to_radians());
+            let camera =
+                Camera::at_surface_point(PlanetFixed(dir * (RADIUS_M + 2_500.0)), Vec3::new(0.0, 1.0, 0.0), 0.35, 1.0, 16.0 / 9.0, 1.0);
+            TerrainRequest {
+                camera,
+                size: (1280, 720),
+                view: TerrainView::Level,
+                lod: lod.clone(),
+                face_mapping: TangentWarp.id().to_string(),
+                seed: SEED,
+            }
+        })
+        .collect()
+}
+
+fn time_viewer_plans(
+    world: &WorldTerrain,
+    requests: &[TerrainRequest],
+    par: &dyn planet_core::par::Par,
+) -> Result<(f64, Vec<usize>), String> {
+    let mut cache = SelectionCache::default();
+    let mut nodes = Vec::with_capacity(requests.len());
+    let started = Instant::now();
+    for req in requests {
+        let f_plan = world.field()?;
+        let plan = plan_terrain_par(req, f_plan.as_ref(), &mut cache, par).map_err(|e| format!("plan_terrain_par: {e:?}"))?;
+        let f_res = world.field()?;
+        let res = residency_of(req, f_res.as_ref(), &mut cache).map_err(|e| format!("residency_of: {e:?}"))?;
+        nodes.push(plan.nodes.len() ^ (res.tiles.len() << 16));
+    }
+    Ok((started.elapsed().as_secs_f64() * 1000.0, nodes))
+}
+
+struct ProdPathStats {
+    name: &'static str,
+    best_plan_1t_ms: f64,
+    best_plan_nt_ms: f64,
+    best_tile_1t_ms: f64,
+    best_tile_nt_ms: f64,
+    rebuilds: u64,
+    bit_equal: bool,
+}
+
 struct VariantStats {
     name: &'static str,
     note: &'static str,
@@ -336,7 +443,7 @@ fn run() -> Result<(), String> {
     let f_main = world.field()?;
     world.set_definition(Arc::new(def_noise))?;
     let f_noise = world.field()?;
-    world.set_definition(Arc::new(def_stamps))?;
+    world.set_definition(Arc::new(def_stamps.clone()))?;
     let f_stamps = world.field()?;
     world.set_definition(Arc::new(def_stamps_all))?;
     let f_stamps_all = world.field()?;
@@ -442,6 +549,69 @@ fn run() -> Result<(), String> {
     // Fail hard on any 1T vs NT determinism violation (CON-14, CON-30).
     if let Some(bad) = stats.iter().find(|s| !s.bit_equal) {
         return Err(format!("1T vs {}T bit-equality failed on variant '{}'", cfg.threads, bad.name));
+    }
+
+    // Production-path timing: viewer's shared `world.field()` + `plan_terrain_par` + `residency_of`, and `world.field()` + `compact_tile_field`.
+    let max_h = f_main.max_abs_height_m().max(f_stamps.max_abs_height_m());
+    // Free the pre-built TEST-248 fields and their caches before timing the shared-field production path.
+    drop((f_main, f_noise, f_stamps, f_stamps_all));
+    let plan_reqs = build_plan_requests(cfg.cells, max_h);
+    let n_plans = plan_reqs.len() as f64;
+    let prod_defs = [("main", Arc::new(main_def.clone())), ("stamps", Arc::new(def_stamps))];
+    let mut prod_stats: Vec<ProdPathStats> = prod_defs
+        .iter()
+        .map(|(name, _)| ProdPathStats {
+            name,
+            best_plan_1t_ms: f64::INFINITY,
+            best_plan_nt_ms: f64::INFINITY,
+            best_tile_1t_ms: f64::INFINITY,
+            best_tile_nt_ms: f64::INFINITY,
+            rebuilds: 0,
+            bit_equal: true,
+        })
+        .collect();
+    for round in 0..cfg.rounds {
+        for (pi, (name, def)) in prod_defs.iter().enumerate() {
+            world.set_definition(Arc::clone(def))?;
+            // Warm once per variant (1-time build + first tile/node pyramid warm-up) outside the timed loop.
+            let _ = world.field()?;
+            if let Some(&first_tile) = tiles_fine.first() {
+                let _ = time_viewer_tiles_1t(&world, &[first_tile], cfg.cells)?;
+            }
+            let _ = time_viewer_plans(&world, &plan_reqs[..1], &1usize)?;
+            let builds_before = world.counters().field_builds;
+
+            let (plan_1t_ms, plan_1t_sig) = time_viewer_plans(&world, &plan_reqs, &1usize)?;
+            let (plan_nt_ms, plan_nt_sig) = time_viewer_plans(&world, &plan_reqs, &cfg.threads)?;
+            let (tile_1t_ms, tile_1t_h) = time_viewer_tiles_1t(&world, &tiles_fine, cfg.cells)?;
+            let (tile_nt_ms, tile_nt_h) = time_viewer_tiles_nt(&world, &tiles_fine, cfg.cells, cfg.threads)?;
+
+            let rebuilds = world.counters().field_builds.saturating_sub(builds_before);
+            prod_stats[pi].rebuilds += rebuilds;
+            prod_stats[pi].best_plan_1t_ms = prod_stats[pi].best_plan_1t_ms.min(plan_1t_ms);
+            prod_stats[pi].best_plan_nt_ms = prod_stats[pi].best_plan_nt_ms.min(plan_nt_ms);
+            prod_stats[pi].best_tile_1t_ms = prod_stats[pi].best_tile_1t_ms.min(tile_1t_ms);
+            prod_stats[pi].best_tile_nt_ms = prod_stats[pi].best_tile_nt_ms.min(tile_nt_ms);
+            if plan_1t_sig != plan_nt_sig || tile_1t_h != tile_nt_h {
+                prod_stats[pi].bit_equal = false;
+            }
+            eprintln!(
+                "prod round {round} {name:<6}: plan {:.3} ms 1T / {:.3} ms {}T | tile14-17 {:.3} ms 1T / {:.3} ms {}T | rebuilds {rebuilds} | bit-equal {}",
+                plan_1t_ms / n_plans,
+                plan_nt_ms / n_plans,
+                cfg.threads,
+                tile_1t_ms / n_fine,
+                tile_nt_ms / n_fine,
+                cfg.threads,
+                prod_stats[pi].bit_equal
+            );
+            if rebuilds != 0 {
+                return Err(format!("production path rebuilt field {rebuilds} times during unchanged round {round} ({name})"));
+            }
+        }
+    }
+    if let Some(bad) = prod_stats.iter().find(|s| !s.bit_equal) {
+        return Err(format!("production-path 1T vs {}T bit-equality failed on variant '{}'", cfg.threads, bad.name));
     }
 
     // Format markdown report (`timing.md`) and structured JSON (`timing.json`).
@@ -568,6 +738,57 @@ fn run() -> Result<(), String> {
         let _ = writeln!(md, "| {} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} |", s.name, d[0], d[1], d[2], d[3], d[4], d[5]);
     }
 
+    let p_main = &prod_stats[0];
+    let _ = writeln!(md);
+    let _ = writeln!(md, "## Production-Path Timing (Viewer world.field() + Frame Plan + Tile Load)");
+    let _ = writeln!(md);
+    let _ = writeln!(
+        md,
+        "Per-place frame plan + residency ({} places, `1280x720`, `L<=17`) and per-tile load ({} tiles, levels 14-17), calling `world.field()` on every call as the live viewer does.",
+        plan_reqs.len(),
+        tiles_fine.len()
+    );
+    let _ = writeln!(md);
+    let _ = writeln!(
+        md,
+        "| variant | plan+res 1T (ms) | plan+res {}T (ms) | vs main plan (1T / {}T) | tile 14-17 1T (ms) | tile 14-17 {}T (ms) | vs main tile (1T / {}T) | rebuilds | bit-equal | gate |",
+        cfg.threads, cfg.threads, cfg.threads, cfg.threads
+    );
+    let _ = writeln!(md, "|---|---|---|---|---|---|---|---|---|---|");
+    for s in &prod_stats {
+        let p1 = s.best_plan_1t_ms / n_plans;
+        let pn = s.best_plan_nt_ms / n_plans;
+        let t1 = s.best_tile_1t_ms / n_fine;
+        let tn = s.best_tile_nt_ms / n_fine;
+        let dp1 = pct(s.best_plan_1t_ms, p_main.best_plan_1t_ms);
+        let dpn = pct(s.best_plan_nt_ms, p_main.best_plan_nt_ms);
+        let dt1 = pct(s.best_tile_1t_ms, p_main.best_tile_1t_ms);
+        let dtn = pct(s.best_tile_nt_ms, p_main.best_tile_nt_ms);
+        let gate = if s.name == p_main.name {
+            "baseline"
+        } else if [dp1, dpn, dt1, dtn].into_iter().all(|p| p <= OVERHEAD_GATE_PCT) && s.bit_equal && s.rebuilds == 0 {
+            "PASS"
+        } else {
+            "FAIL"
+        };
+        let _ = writeln!(
+            md,
+            "| {} | {:.3} | {:.3} | {:+.1} % / {:+.1} % | {:.3} | {:.3} | {:+.1} % / {:+.1} % | {} | {} | {} |",
+            s.name,
+            p1,
+            pn,
+            dp1,
+            dpn,
+            t1,
+            tn,
+            dt1,
+            dtn,
+            s.rebuilds,
+            if s.bit_equal { "yes" } else { "NO" },
+            gate
+        );
+    }
+
     // Minimal deterministic JSON without adding dependencies.
     let mut json = String::new();
     let _ = writeln!(json, "{{");
@@ -593,6 +814,22 @@ fn run() -> Result<(), String> {
             s.best_meadow_12_17_nt_ms / n_m_all,
             s.best_meadow_14_17_1t_ms / n_m_fine,
             s.best_meadow_14_17_nt_ms / n_m_fine,
+            s.bit_equal
+        );
+    }
+    let _ = writeln!(json, "  ],");
+    let _ = writeln!(json, "  \"production_path\": [");
+    for (idx, s) in prod_stats.iter().enumerate() {
+        let comma = if idx + 1 < prod_stats.len() { "," } else { "" };
+        let _ = writeln!(
+            json,
+            "    {{\"name\": \"{}\", \"plan_1t_ms\": {:.6}, \"plan_nt_ms\": {:.6}, \"tile_14_17_1t_ms\": {:.6}, \"tile_14_17_nt_ms\": {:.6}, \"rebuilds\": {}, \"bit_equal\": {}}}{comma}",
+            s.name,
+            s.best_plan_1t_ms / n_plans,
+            s.best_plan_nt_ms / n_plans,
+            s.best_tile_1t_ms / n_fine,
+            s.best_tile_nt_ms / n_fine,
+            s.rebuilds,
             s.bit_equal
         );
     }

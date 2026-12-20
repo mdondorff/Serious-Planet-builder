@@ -1402,8 +1402,8 @@ fn world_of_bundle(w: &planet_frame::BundleWorld, b: &planet_frame::TerrainBundl
     Ok(terrain)
 }
 
-/// Tile meshes of the run's world field. Each load builds the field afresh (cheap: it only reads the definition and holds the
-/// bake by reference), so the source owns the world and no borrowed field has to outlive the streamer's workers.
+/// Tile meshes of the run's world field. Each load borrows the world's shared field (`Arc<dyn HeightField>`), which rebuilds only when the
+/// definition or an edit changes its key, so the source owns only the world and no borrowed field has to outlive the streamer's workers.
 pub(crate) struct MeshSource {
     pub(crate) world: std::sync::Arc<WorldTerrain>,
     pub(crate) max_level: u8,

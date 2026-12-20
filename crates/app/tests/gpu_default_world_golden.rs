@@ -41,7 +41,7 @@ const LAYER_TILE: usize = 64;
 const GOLDEN_NAME: &str = "lit_default_world_alpine_30m_lowsun";
 
 /// Deterministic on-demand alpine ridge/bench `LayerSource` at production cell spacing (`~102 m`):
-/// creates slopes spanning 6..38 degrees around the anchor so both `rock` stamps (`22..34 deg`) and
+/// creates slopes spanning 6..38 degrees around the anchor so both `rock` stamps (`when = [16, 42, 90, 91]`, `when_breakup = 8.0`) and
 /// `meadow` Perlin fallback of `ReliefTable::earth()` actively shape the L14+ mesh in view.
 struct AlpineRidgeLayer {
     grid: TileGrid,

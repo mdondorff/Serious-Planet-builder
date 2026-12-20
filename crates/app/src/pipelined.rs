@@ -20,7 +20,7 @@ use std::io::Write;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// Plans over a world: the field is built inside the job (it borrows the world's bake), so the job owns nothing but the world.
+/// Plans over a world: borrows the world's shared field (`Arc<dyn HeightField>`), which rebuilds only when the definition or an edit changes its key.
 struct WorldPlanner(Arc<WorldTerrain>);
 
 impl PlanField for WorldPlanner {
@@ -448,5 +448,150 @@ mod size_tests {
         // Never below one tile worker, whatever the cap.
         assert_eq!(terrain_sizes(8, 2, 1), (1, 1));
         assert_eq!(terrain_sizes(8, 2, 0), (1, 0));
+    }
+
+    // spec: GEN-230, GEN-238, TEST-249, STRM-020, STRM-022, STRM-034, CON-29
+    #[test]
+    fn shared_field_builds_zero_on_unchanged_plans_residency_and_tile_loads_and_one_per_edit() {
+        use super::{PlanField, WorldPlanner};
+        use crate::skeleton::MeshSource;
+        use crate::worldfield::{default_world, WorldTerrain};
+        use planet_core::cube::{FaceMapping, TangentWarp};
+        use planet_core::{Face, PlanetFixed, TileId, Vec3, EARTH_RADIUS_M as R};
+        use planet_frame::camera::Camera;
+        use planet_frame::{LodParams, SelectionCache, TerrainRequest, TerrainView};
+        use planet_generators::bake::tile::{TileGrid, TileId as PassTile, TileResult, TileStats};
+        use planet_generators::erosion_layer::{ErosionLayer, LayerSource, LayerTile};
+        use planet_generators::height_fields::ErosionSwitch;
+        use planet_generators::water_halo::WaterHalo;
+        use planet_streaming::{CancelToken, TileSource};
+        use planet_world_def::stamp::{Stamp, StampKind};
+        use planet_world_def::{BodyId, ItemSpec};
+        use std::sync::Arc;
+
+        struct ZeroLayer {
+            grid: TileGrid,
+            tile: Arc<LayerTile>,
+        }
+        impl LayerSource for ZeroLayer {
+            fn grid(&self) -> &TileGrid {
+                &self.grid
+            }
+            fn tile(&self, _face: Face, _ti: u32, _tj: u32) -> Result<Option<Arc<LayerTile>>, String> {
+                Ok(Some(Arc::clone(&self.tile)))
+            }
+            fn global_range(&self) -> (f64, f64) {
+                (0.0, 0.0)
+            }
+            fn id(&self) -> u64 {
+                0xE230_F1ED_0001
+            }
+        }
+
+        let grid = TileGrid { cells: 98_304, tile: 64, halo: 8, radius_m: R };
+        let t = grid.tile;
+        let result = Arc::new(TileResult {
+            id: PassTile { face: Face(0), ti: 0, tj: 0 },
+            core: vec![0.0f32; t * t],
+            deposited: Vec::new(),
+            fill: Vec::new(),
+            heights: Vec::new(),
+            stats: TileStats {
+                land_cells: 0,
+                thermal_passes: 0,
+                thermal_moving_at_cap: 0,
+                eroded_m3: 0.0,
+                deposited_m3: 0.0,
+                exported_m3: 0.0,
+                clamped_cells: 0,
+            },
+        });
+        let layer = Arc::new(
+            ErosionLayer::new(Arc::new(ZeroLayer { grid, tile: Arc::new(LayerTile::new(result, t).expect("tile")) })).expect("layer"),
+        );
+        let sw = ErosionSwitch {
+            relief: None,
+            layer,
+            sea_level_m: 0.0,
+            channels: None,
+            halo: Arc::new(WaterHalo::sea_only()),
+            plain_read: false,
+        };
+
+        let world = Arc::new(WorldTerrain::open(default_world(14, R), 32).expect("open world").with_erosion_switch(sw));
+        assert_eq!(world.counters().field_builds, 0, "no field built before first request");
+
+        let f0 = world.field().expect("initial field");
+        assert_eq!(world.counters().field_builds, 1, "first field() builds exactly once");
+        let f0_again = world.field().expect("cached field");
+        assert!(Arc::ptr_eq(&f0, &f0_again), "unchanged field() returns the same Arc");
+        assert_eq!(world.counters().field_builds, 1, "unchanged field() builds zero times");
+
+        let planner = WorldPlanner(Arc::clone(&world));
+        let mesh = MeshSource { world: Arc::clone(&world), max_level: 16, cells: 32 };
+        let dir = Vec3::from_lat_lon(0.2, 0.3);
+        let cam = Camera::at_surface_point(PlanetFixed(dir * (R + 25_000.0)), Vec3::new(0.0, 1.0, 0.0), 0.4, 1.0, 16.0 / 9.0, 1.0);
+        let lod = LodParams {
+            cells: 32,
+            max_level: 16,
+            viewport_h_px: 360.0,
+            tau_px: 4.0,
+            max_height_m: LodParams::earth_1080p().max_height_m.max(f0.max_abs_height_m() + 200.0),
+            ..LodParams::earth_1080p()
+        };
+        let req = TerrainRequest {
+            camera: cam,
+            size: (640, 360),
+            view: TerrainView::Level,
+            lod,
+            face_mapping: TangentWarp.id().to_string(),
+            seed: 14,
+        };
+        let tiles = [
+            TileId::new(Face(0), 3, 1, 1).expect("t0"),
+            TileId::new(Face(1), 4, 2, 3).expect("t1"),
+            TileId::new(Face(2), 5, 4, 5).expect("t2"),
+        ];
+        let exercise = |cache: &mut SelectionCache| {
+            let _ = planner.plan(&req, cache, &1usize).expect("plan");
+            let _ = planner.residency(&req, cache).expect("residency");
+            for tile in tiles {
+                let _ = mesh.load(tile).expect("load");
+                let _ = mesh.load_staged(tile, &CancelToken::never()).expect("load_staged");
+            }
+        };
+
+        let mut cache = SelectionCache::default();
+        exercise(&mut cache);
+        exercise(&mut cache);
+        assert_eq!(world.counters().field_builds, 1, "unchanged plans, residency, and tile loads build zero times");
+        assert!(Arc::ptr_eq(&f0, &world.field().expect("still f0")));
+
+        // Stamp item edit: rebuilds exactly once, then zero times on unchanged calls.
+        let mut with_stamp = (*world.definition()).clone();
+        let stamp =
+            ItemSpec { id: 1, layer: "stamps".into(), priority: 0, dir, content_hash: 0, reach_m: 1_500.0, max_delta_m: 80.0, stamp: None }
+                .with_stamp(Stamp::new(StampKind::Hill, [50.0, 0.0, 0.0]));
+        with_stamp.put_item_spec(BodyId::PLANET, stamp).expect("put stamp");
+        world.set_definition(Arc::new(with_stamp)).expect("set definition with stamp");
+        let f1 = world.field().expect("field after stamp");
+        assert_eq!(world.counters().field_builds, 2, "stamp edit rebuilds exactly once");
+        assert!(!Arc::ptr_eq(&f0, &f1), "stamp edit produces a new Arc");
+        exercise(&mut cache);
+        assert_eq!(world.counters().field_builds, 2, "unchanged calls after stamp edit build zero times");
+        assert!(Arc::ptr_eq(&f1, &world.field().expect("still f1")));
+
+        // Relief table edit: rebuilds exactly once, then zero times on unchanged calls.
+        let mut with_relief = (*world.definition()).clone();
+        let mut relief = with_relief.relief(BodyId::PLANET).expect("earth relief").clone();
+        relief.recipes[0].amplitude_m *= 1.5;
+        with_relief.set_relief(BodyId::PLANET, relief);
+        world.set_definition(Arc::new(with_relief)).expect("set definition with relief");
+        let f2 = world.field().expect("field after relief edit");
+        assert_eq!(world.counters().field_builds, 3, "relief edit rebuilds exactly once");
+        assert!(!Arc::ptr_eq(&f1, &f2), "relief edit produces a new Arc");
+        exercise(&mut cache);
+        assert_eq!(world.counters().field_builds, 3, "unchanged calls after relief edit build zero times");
+        assert!(Arc::ptr_eq(&f2, &world.field().expect("still f2")));
     }
 }
