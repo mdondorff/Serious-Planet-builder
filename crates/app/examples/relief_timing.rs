@@ -573,12 +573,13 @@ fn run() -> Result<(), String> {
     for round in 0..cfg.rounds {
         for (pi, (name, def)) in prod_defs.iter().enumerate() {
             world.set_definition(Arc::clone(def))?;
-            // Warm once per variant (1-time build + first tile/node pyramid warm-up) outside the timed loop.
+            // Warm once per variant (1-time build + first tile + all 5 bench places' node pyramids) outside the timed loop
+            // so 1T and NT measure steady-state shared-field planning equally.
             let _ = world.field()?;
             if let Some(&first_tile) = tiles_fine.first() {
                 let _ = time_viewer_tiles_1t(&world, &[first_tile], cfg.cells)?;
             }
-            let _ = time_viewer_plans(&world, &plan_reqs[..1], &1usize)?;
+            let (warm_plan_ms, _) = time_viewer_plans(&world, &plan_reqs, &cfg.threads)?;
             let builds_before = world.counters().field_builds;
 
             let (plan_1t_ms, plan_1t_sig) = time_viewer_plans(&world, &plan_reqs, &1usize)?;
@@ -596,7 +597,9 @@ fn run() -> Result<(), String> {
                 prod_stats[pi].bit_equal = false;
             }
             eprintln!(
-                "prod round {round} {name:<6}: plan {:.3} ms 1T / {:.3} ms {}T | tile14-17 {:.3} ms 1T / {:.3} ms {}T | rebuilds {rebuilds} | bit-equal {}",
+                "prod round {round} {name:<6}: warm {:.3} ms ({}T) | plan {:.3} ms 1T / {:.3} ms {}T | tile14-17 {:.3} ms 1T / {:.3} ms {}T | rebuilds {rebuilds} | bit-equal {}",
+                warm_plan_ms / n_plans,
+                cfg.threads,
                 plan_1t_ms / n_plans,
                 plan_nt_ms / n_plans,
                 cfg.threads,
