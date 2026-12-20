@@ -36,3 +36,4 @@ Exit signal: rock and grass on the material bench and the 4-region flight, no le
 - 2026-12-16 | S-GroundTex-8 | opened on O5
 - 2026-12-17 | S-GroundTex-8 | E1 4-region flight signed off (owner); O5 open for the alpine budget (E2 carried)
 - 2026-12-17 | S-Erosion-10 | opened on O5: alpine shader levers as a stretch row
+- 2026-12-20 | S-Erosion-10 | E3 parked; O5 keeps levers
