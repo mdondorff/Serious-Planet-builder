@@ -13,8 +13,8 @@ use planet_core::{TangentWarp, TileId, Vec3};
 use planet_world_def::surface_material::{channel_index, Response, SurfaceMaterialTable};
 
 use crate::cover_suitability::{
-    canonical_surface_normal, cell_face_bounds, cell_spherical_area_m2, progressive_stencil_uv, CellDensityLattice, CoverClass,
-    CoverKind, CoverKindTable, PlacedInstance,
+    canonical_surface_normal, cell_face_bounds, cell_spherical_area_m2, progressive_stencil_uv, CellDensityLattice, CoverClass, CoverKind,
+    CoverKindTable, PlacedInstance,
 };
 
 pub const BOULDER: u16 = 1;
@@ -470,7 +470,8 @@ pub fn boundary_stats(
         .map(|(i, j)| ((i, j), rockish(-half_m + (i as f64 + 0.5) * block_m, -half_m + (j as f64 + 0.5) * block_m)))
         .collect();
     let mut s = BoundaryStats::default();
-    let (mut gb, mut gbn, mut gi, mut gin, mut rb, mut rbn, mut ri, mut rin) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+    let (mut gb, mut gbn, mut gi, mut gin, mut rb, mut rbn, mut ri, mut rin) =
+        (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let (mut eb, mut ei) = (0usize, 0usize);
     let mut steps = Vec::new();
     for i in 0..nb {

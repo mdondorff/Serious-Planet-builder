@@ -5,7 +5,6 @@
 //!
 //! `cargo run --release -p planet --example x2_boundary_sheet -- --place piedmont --lat L --lon L --csv FILE --out DIR`
 
-use std::path::{Path, PathBuf};
 use planet_core::cube::TangentWarp;
 use planet_core::{PlanetFixed, Vec3};
 use planet_frame::camera::Camera;
@@ -22,6 +21,7 @@ use planet_render::groundpack::GroundPack;
 use planet_render::{AdapterPolicy, GpuContext, TerrainRenderer};
 use planet_testkit::{write_png, Image};
 use planet_world_def::surface_material::SurfaceMaterialTable;
+use std::path::{Path, PathBuf};
 
 #[path = "x2_shared/layer.rs"]
 mod layer;
@@ -47,7 +47,13 @@ fn read_instances(path: &Path) -> Result<Vec<Inst>, String> {
     for line in text.lines().skip(1) {
         let f: Vec<&str> = line.split(',').collect();
         let p = |i: usize| f[i].parse::<f64>().map_err(|e| format!("{line}: {e}"));
-        v.push(Inst { opt: f[0].into(), kind: f[2].parse().map_err(|e| format!("{e}"))?, r: p(5)?, h: p(6)?, dir: Vec3::new(p(7)?, p(8)?, p(9)?) });
+        v.push(Inst {
+            opt: f[0].into(),
+            kind: f[2].parse().map_err(|e| format!("{e}"))?,
+            r: p(5)?,
+            h: p(6)?,
+            dir: Vec3::new(p(7)?, p(8)?, p(9)?),
+        });
     }
     Ok(v)
 }
@@ -172,7 +178,8 @@ fn overlay(base: &Image, cam: &Camera, field: &dyn HeightField, insts: &[&Inst])
 
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
-    let (mut place, mut lat, mut lon, mut out, mut csv) = (String::new(), 0.0f64, 0.0f64, PathBuf::from("target/review/x2"), PathBuf::new());
+    let (mut place, mut lat, mut lon, mut out, mut csv) =
+        (String::new(), 0.0f64, 0.0f64, PathBuf::from("target/review/x2"), PathBuf::new());
     let mut regions: Option<PathBuf> = None;
     while let Some(a) = args.next() {
         let mut v = || args.next().ok_or(format!("{a} needs a value"));
@@ -188,7 +195,8 @@ fn main() -> Result<(), String> {
     }
     let insts = read_instances(&csv)?;
     let ctx = GpuContext::new(AdapterPolicy::from_env()).map_err(|e| format!("{e:?}"))?;
-    let pack = GroundPack::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/assets/ground-pack")).map_err(|e| format!("{e:?}"))?;
+    let pack =
+        GroundPack::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/assets/ground-pack")).map_err(|e| format!("{e:?}"))?;
     let world = open_world(&place, regions.as_deref())?;
     let field = world.field()?;
     let up = Vec3::from_lat_lon(lat.to_radians(), lon.to_radians());
@@ -201,11 +209,14 @@ fn main() -> Result<(), String> {
     let sun_elev = 14.0f64.to_radians();
     let sun = (up * libm::sin(sun_elev) + (right * 0.85 + fwd * 0.52).normalized() * libm::cos(sun_elev)).normalized();
     let mut summary = String::new();
-    for (name, alt, back, pitch, finest) in [("1.8m", 1.8f64, 12.0f64, 6.0f64, 18u8), ("30m", 30.0, 110.0, 15.0, 17), ("300m", 300.0, 900.0, 20.0, 16)] {
+    for (name, alt, back, pitch, finest) in
+        [("1.8m", 1.8f64, 12.0f64, 6.0f64, 18u8), ("30m", 30.0, 110.0, 15.0, 17), ("300m", 300.0, 900.0, 20.0, 16)]
+    {
         let foot = (up * R - fwd * back).normalized();
         let ground = field.height(foot);
         let aspect = f64::from(SIZE.0) / f64::from(SIZE.1);
-        let cam = Camera::at_surface_point(PlanetFixed(foot * (R + ground + alt)), fwd, pitch.to_radians(), 60.0f64.to_radians(), aspect, 0.05);
+        let cam =
+            Camera::at_surface_point(PlanetFixed(foot * (R + ground + alt)), fwd, pitch.to_radians(), 60.0f64.to_radians(), aspect, 0.05);
         let img = render(&ctx, &pack, field.as_ref(), cam, sun, finest)?;
         write_png(&out.join(format!("{place}-{name}-ground.png")), &img).map_err(|e| e.to_string())?;
         for opt in ["A", "B"] {

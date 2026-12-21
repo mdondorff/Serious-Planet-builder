@@ -174,7 +174,8 @@ struct Opts {
 }
 
 fn main() -> Result<(), String> {
-    let mut o = Opts { place: "piedmont".into(), half: 100.0, threads: 8, out: PathBuf::from("target/review/x2"), baseline: 0.0, regions: None };
+    let mut o =
+        Opts { place: "piedmont".into(), half: 100.0, threads: 8, out: PathBuf::from("target/review/x2"), baseline: 0.0, regions: None };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut val = || it.next().ok_or(format!("{a} needs a value"));
@@ -199,14 +200,26 @@ fn main() -> Result<(), String> {
         p => return Err(format!("unknown place {p}")),
     };
     let field = world.field()?;
-    let w = World { table: world.definition().surface_material(planet_world_def::BodyId::PLANET).into_owned(), world, field, cache: RwLock::new(HashMap::new()) };
+    let w = World {
+        table: world.definition().surface_material(planet_world_def::BodyId::PLANET).into_owned(),
+        world,
+        field,
+        cache: RwLock::new(HashMap::new()),
+    };
     let lr = placement_level_for_edge(R, CoverClass::Rock.default_cell_edge_m());
     let lg = placement_level_for_edge(R, CoverClass::GroundCover.default_cell_edge_m());
     // Mesh-normal baseline: the L16 vertex spacing (the golden's finest level, 32 cells a tile) unless --baseline is given.
     let l16_edge = libm::sqrt(cell_spherical_area_m2(TileId::from_direction(&TangentWarp, search_centre, 16), R)) / 32.0;
     let baseline = if o.baseline > 0.0 { o.baseline } else { l16_edge };
     let mut rep = String::new();
-    writeln!(rep, "# X2 census: {}\nworld: {} ({})\nrock level L{lr}, grass level L{lg}; slope baseline {baseline:.2} m (mesh normal at L16)\n", o.place, w.world.describe(), w.world.id()).unwrap();
+    writeln!(
+        rep,
+        "# X2 census: {}\nworld: {} ({})\nrock level L{lr}, grass level L{lg}; slope baseline {baseline:.2} m (mesh normal at L16)\n",
+        o.place,
+        w.world.describe(),
+        w.world.id()
+    )
+    .unwrap();
 
     // 1. Find the patch: the window with the most rock/meadow boundary crossings on a 20 m scan of CPU dominant material.
     let sframe = LocalFrame::new(search_centre, R);
@@ -302,7 +315,20 @@ fn main() -> Result<(), String> {
     let mut shared_ms = Vec::new();
     for &c in &grass_cells {
         let tc = Instant::now();
-        let (r, g) = place_cell_shared(c, R, COVER_SEED, &w.table, &table, &|d| { let r = w.read(d); (r.drivers, r.st) }, &|d| w.h(d), &|d| w.read(d).drivers[2], baseline);
+        let (r, g) = place_cell_shared(
+            c,
+            R,
+            COVER_SEED,
+            &w.table,
+            &table,
+            &|d| {
+                let r = w.read(d);
+                (r.drivers, r.st)
+            },
+            &|d| w.h(d),
+            &|d| w.read(d).drivers[2],
+            baseline,
+        );
         shared_ms.push(tc.elapsed().as_secs_f64() * 1e3);
         rocks_c_all.extend(r.into_iter().map(|i| PatchInstance::new(c, i, &frame)));
         grass_c_all.extend(g.into_iter().map(|i| PatchInstance::new(c, i, &frame)));
@@ -325,17 +351,49 @@ fn main() -> Result<(), String> {
     };
     let (oa, ob, oc) = (overl(&grass, &rocks_all), overl(&grass_b, &rocks_all), overl(&grass_c, &rocks_c_all));
     let row = |name: &str, a: String, b: String, c: String, d: String| format!("| {name} | {a} | {b} | {c} | {d} |\n");
-    rep += &row("rocks / grass placed", format!("{} / {}", rocks.len(), grass.len()), format!("{} / {}", rocks.len(), grass_b.len()), format!("{} / {}", rocks_c.len(), grass_c.len()), "as A".into());
-    rep += &row("rock / grass per 100 m2", format!("{:.2} / {:.1}", rocks.len() as f64 * 100.0 / area, grass.len() as f64 * 100.0 / area), format!("{:.2} / {:.1}", rocks.len() as f64 * 100.0 / area, grass_b.len() as f64 * 100.0 / area), format!("{:.2} / {:.1}", rocks_c.len() as f64 * 100.0 / area, grass_c.len() as f64 * 100.0 / area), "as A".into());
+    rep += &row(
+        "rocks / grass placed",
+        format!("{} / {}", rocks.len(), grass.len()),
+        format!("{} / {}", rocks.len(), grass_b.len()),
+        format!("{} / {}", rocks_c.len(), grass_c.len()),
+        "as A".into(),
+    );
+    rep += &row(
+        "rock / grass per 100 m2",
+        format!("{:.2} / {:.1}", rocks.len() as f64 * 100.0 / area, grass.len() as f64 * 100.0 / area),
+        format!("{:.2} / {:.1}", rocks.len() as f64 * 100.0 / area, grass_b.len() as f64 * 100.0 / area),
+        format!("{:.2} / {:.1}", rocks_c.len() as f64 * 100.0 / area, grass_c.len() as f64 * 100.0 / area),
+        "as A".into(),
+    );
     let pm = |a: usize, b: usize| format!("{a} ({:.1} per mille)", a as f64 * 1000.0 / b.max(1) as f64);
-    rep += &row("grass centres inside a rock footprint", pm(oa, grass.len()), pm(ob, grass_b.len()), pm(oc, grass_c.len()), format!("{poke} poke through, {fringe} hidden at the foot"));
+    rep += &row(
+        "grass centres inside a rock footprint",
+        pm(oa, grass.len()),
+        pm(ob, grass_b.len()),
+        pm(oc, grass_c.len()),
+        format!("{poke} poke through, {fringe} hidden at the foot"),
+    );
     let on_rock = |g: &[PatchInstance]| g.iter().filter(|x| ROCKISH_MATERIALS.contains(&w.read(x.inst.dir).dominant)).count();
-    let on_drawn_rock = |g: &[PatchInstance]| g.iter().filter(|x| ROCKISH_MATERIALS.contains(&w.drawn_dominant(x.inst.dir, baseline))).count();
-    let rock_on_drawn_grass = |r: &[PatchInstance]| r.iter().filter(|x| !ROCKISH_MATERIALS.contains(&w.drawn_dominant(x.inst.dir, baseline))).count();
+    let on_drawn_rock =
+        |g: &[PatchInstance]| g.iter().filter(|x| ROCKISH_MATERIALS.contains(&w.drawn_dominant(x.inst.dir, baseline))).count();
+    let rock_on_drawn_grass =
+        |r: &[PatchInstance]| r.iter().filter(|x| !ROCKISH_MATERIALS.contains(&w.drawn_dominant(x.inst.dir, baseline))).count();
     let (ga, gb2, gcn) = (on_rock(&grass), on_rock(&grass_b), on_rock(&grass_c));
-    rep += &row("grass on CPU rock or scree (GEN-221 dominant)", pm(ga, grass.len()), pm(gb2, grass_b.len()), pm(gcn, grass_c.len()), "as A".into());
+    rep += &row(
+        "grass on CPU rock or scree (GEN-221 dominant)",
+        pm(ga, grass.len()),
+        pm(gb2, grass_b.len()),
+        pm(gcn, grass_c.len()),
+        "as A".into(),
+    );
     let (da, db, dc) = (on_drawn_rock(&grass), on_drawn_rock(&grass_b), on_drawn_rock(&grass_c));
-    rep += &row("grass on drawn rock or scree (mesh-normal slope)", pm(da, grass.len()), pm(db, grass_b.len()), pm(dc, grass_c.len()), "as A".into());
+    rep += &row(
+        "grass on drawn rock or scree (mesh-normal slope)",
+        pm(da, grass.len()),
+        pm(db, grass_b.len()),
+        pm(dc, grass_c.len()),
+        "as A".into(),
+    );
     let (ra, rcn) = (rock_on_drawn_grass(&rocks), rock_on_drawn_grass(&rocks_c));
     rep += &row("rocks on drawn non-rock ground", pm(ra, rocks.len()), pm(ra, rocks.len()), pm(rcn, rocks_c.len()), "as A".into());
     let sc_total = rocks.iter().filter(|p| p.inst.kind_id == SCREE).count();
@@ -356,24 +414,83 @@ fn main() -> Result<(), String> {
             })
         })
         .count();
-    rep += &row("scree with a >= 40 deg face within 24 m upslope", format!("{face_above} of {sc_total}"), "as A".into(), "-".into(), "as A".into());
+    rep += &row(
+        "scree with a >= 40 deg face within 24 m upslope",
+        format!("{face_above} of {sc_total}"),
+        "as A".into(),
+        "-".into(),
+        "as A".into(),
+    );
     let bs = |r: &[PatchInstance], g: &[PatchInstance]| boundary_stats(r, g, half, 4.0, &rockish);
     let (ba, bb, bc) = (bs(&rocks, &grass), bs(&rocks, &grass_b), bs(&rocks_c, &grass_c));
     let f2 = |x: f64| format!("{x:.2}");
-    rep += &row("boundary blocks (4 m) / interior", format!("{} / {}", ba.blocks_boundary, ba.blocks_interior), "as A".into(), "as A".into(), "as A".into());
-    rep += &row("grass density boundary / interior (grassy side)", f2(ba.grass_boundary_over_interior), f2(bb.grass_boundary_over_interior), f2(bc.grass_boundary_over_interior), "as A".into());
-    rep += &row("rock density boundary / interior (rocky side)", f2(ba.rock_boundary_over_interior), f2(bb.rock_boundary_over_interior), f2(bc.rock_boundary_over_interior), "as A".into());
-    rep += &row("empty blocks boundary / interior", format!("{:.2} / {:.2}", ba.empty_boundary_frac, ba.empty_interior_frac), format!("{:.2} / {:.2}", bb.empty_boundary_frac, bb.empty_interior_frac), format!("{:.2} / {:.2}", bc.empty_boundary_frac, bc.empty_interior_frac), "as A".into());
-    rep += &row("grass step across neighbouring boundary blocks (p95 ratio)", f2(ba.grass_step_p95), f2(bb.grass_step_p95), f2(bc.grass_step_p95), "as A".into());
+    rep += &row(
+        "boundary blocks (4 m) / interior",
+        format!("{} / {}", ba.blocks_boundary, ba.blocks_interior),
+        "as A".into(),
+        "as A".into(),
+        "as A".into(),
+    );
+    rep += &row(
+        "grass density boundary / interior (grassy side)",
+        f2(ba.grass_boundary_over_interior),
+        f2(bb.grass_boundary_over_interior),
+        f2(bc.grass_boundary_over_interior),
+        "as A".into(),
+    );
+    rep += &row(
+        "rock density boundary / interior (rocky side)",
+        f2(ba.rock_boundary_over_interior),
+        f2(bb.rock_boundary_over_interior),
+        f2(bc.rock_boundary_over_interior),
+        "as A".into(),
+    );
+    rep += &row(
+        "empty blocks boundary / interior",
+        format!("{:.2} / {:.2}", ba.empty_boundary_frac, ba.empty_interior_frac),
+        format!("{:.2} / {:.2}", bb.empty_boundary_frac, bb.empty_interior_frac),
+        format!("{:.2} / {:.2}", bc.empty_boundary_frac, bc.empty_interior_frac),
+        "as A".into(),
+    );
+    rep += &row(
+        "grass step across neighbouring boundary blocks (p95 ratio)",
+        f2(ba.grass_step_p95),
+        f2(bb.grass_step_p95),
+        f2(bc.grass_step_p95),
+        "as A".into(),
+    );
     let rock_edge_m = libm::sqrt(cell_spherical_area_m2(rock_cells[0], R));
     let grass_edge_m = libm::sqrt(cell_spherical_area_m2(grass_cells[0], R));
     let es = |v: &[PatchInstance], e: f64, s: f64| edge_stats(v, e, s, &|x, y| inside(x, y));
     let (eg, er, egc) = (es(&grass_all, grass_edge_m, 1.0), es(&rocks_all, rock_edge_m, 6.0), es(&grass_c_all, grass_edge_m, 1.0));
-    let ef = |e: &planet_editor::cover_patch::EdgeStats| format!("strip/int {:.2}; NN p1 cross {:.2} m vs same {:.2} m; close pairs cross {:.3} vs same {:.3}; uv chi2/dof {:.2}", e.strip_over_interior, e.nn_cross_p1_m, e.nn_same_p1_m, e.close_cross_frac, e.close_same_frac, e.uv_chi2_per_dof);
-    rep += &row("grass at cell edges", ef(&eg), ef(&es(&suppress_by_footprint(&grass_all, &rocks_all), grass_edge_m, 1.0)), ef(&egc), "as A".into());
+    let ef = |e: &planet_editor::cover_patch::EdgeStats| {
+        format!(
+            "strip/int {:.2}; NN p1 cross {:.2} m vs same {:.2} m; close pairs cross {:.3} vs same {:.3}; uv chi2/dof {:.2}",
+            e.strip_over_interior, e.nn_cross_p1_m, e.nn_same_p1_m, e.close_cross_frac, e.close_same_frac, e.uv_chi2_per_dof
+        )
+    };
+    rep += &row(
+        "grass at cell edges",
+        ef(&eg),
+        ef(&es(&suppress_by_footprint(&grass_all, &rocks_all), grass_edge_m, 1.0)),
+        ef(&egc),
+        "as A".into(),
+    );
     rep += &row("rocks at cell edges", ef(&er), ef(&er), "rocks on the grass tier".into(), "as A".into());
-    rep += &row("build ms per grass cell (incl. rock read)", format!("{gm:.1}"), format!("{gm:.1} + rock cells + {suppress_ms_cell:.2} suppression"), format!("{:.1}", stat(&shared_ms).0), format!("{gm:.1}"));
-    rep += &row("grass cell region footprint widening", "0".into(), format!("+{} m (rock reach)", planet_editor::cover_patch::MAX_ROCK_FOOTPRINT_M), "0, but rocks forced to the grass tier".into(), "0".into());
+    rep += &row(
+        "build ms per grass cell (incl. rock read)",
+        format!("{gm:.1}"),
+        format!("{gm:.1} + rock cells + {suppress_ms_cell:.2} suppression"),
+        format!("{:.1}", stat(&shared_ms).0),
+        format!("{gm:.1}"),
+    );
+    rep += &row(
+        "grass cell region footprint widening",
+        "0".into(),
+        format!("+{} m (rock reach)", planet_editor::cover_patch::MAX_ROCK_FOOTPRINT_M),
+        "0, but rocks forced to the grass tier".into(),
+        "0".into(),
+    );
 
     // 5. Base gap per class (IC5, tier-A twin): |h(dir) - drawn mesh| at the level the instance would sit on.
     writeln!(rep, "\n## Base gap per class (IC5 twin: no morph, no ADR 0144 filter, no quantisation)\n| class | level | n | p95 m | max m |\n|---|---|---|---|---|").unwrap();
@@ -393,7 +510,20 @@ fn main() -> Result<(), String> {
     let mut csv = String::from("option,class,kind,x,y,r,height_m,dir_x,dir_y,dir_z\n");
     for (opt, r, g) in [("A", &rocks, &grass), ("B", &rocks, &grass_b), ("C", &rocks_c, &grass_c)] {
         for p in r.iter().chain(g.iter()) {
-            writeln!(csv, "{opt},{},{},{:.3},{:.3},{:.3},{:.3},{:.17},{:.17},{:.17}", p.inst.class.name(), p.inst.kind_id, p.x, p.y, p.r, p.inst.height_m, p.inst.dir.x, p.inst.dir.y, p.inst.dir.z).unwrap();
+            writeln!(
+                csv,
+                "{opt},{},{},{:.3},{:.3},{:.3},{:.3},{:.17},{:.17},{:.17}",
+                p.inst.class.name(),
+                p.inst.kind_id,
+                p.x,
+                p.y,
+                p.r,
+                p.inst.height_m,
+                p.inst.dir.x,
+                p.inst.dir.y,
+                p.inst.dir.z
+            )
+            .unwrap();
         }
     }
     // Material map at 1 m for the sheet (CPU dominant and drawn dominant).

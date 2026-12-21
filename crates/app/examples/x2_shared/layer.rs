@@ -67,7 +67,14 @@ impl LayerSource for AlpineRidgeLayer {
             exported_m3: 0.0,
             clamped_cells: 0,
         };
-        let res = Arc::new(TileResult { id: PassTile { face, ti, tj }, core, deposited: Vec::new(), fill: Vec::new(), heights: Vec::new(), stats });
+        let res = Arc::new(TileResult {
+            id: PassTile { face, ti, tj },
+            core,
+            deposited: Vec::new(),
+            fill: Vec::new(),
+            heights: Vec::new(),
+            stats,
+        });
         let built = Arc::new(LayerTile::new(res, n)?);
         self.held.lock().unwrap().insert(key, Arc::clone(&built));
         Ok(Some(built))

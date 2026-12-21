@@ -55,7 +55,10 @@ fn patch(res: &[PlacementCellResult]) -> Vec<PatchInstance> {
 }
 
 fn levels() -> (u8, u8) {
-    (placement_level_for_edge(R, CoverClass::Rock.default_cell_edge_m()), placement_level_for_edge(R, CoverClass::GroundCover.default_cell_edge_m()))
+    (
+        placement_level_for_edge(R, CoverClass::Rock.default_cell_edge_m()),
+        placement_level_for_edge(R, CoverClass::GroundCover.default_cell_edge_m()),
+    )
 }
 
 // spec: X2 (S-Instancing-1), ADR 0145 point 4, IC1
