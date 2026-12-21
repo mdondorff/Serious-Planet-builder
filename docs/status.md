@@ -7,14 +7,8 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-17)
-S-Erosion-10 active (`docs/milestones/S-Erosion-10.md`, 2026-12-17 to 2026-12-24, `opus-architect`). Owner look 2026-12-23. ADR 0144 accepted (owner, 2026-12-17).
-
-| Exit | Step | Lane |
-|---|---|---|
-| E2 | fine-cap bounds with recipes are wide (6 m cap p50 41 m against 1.2 m without; #2086 TEST-242): check LOD-012 held-back tiles and culling early; band-limited tiles with the partial-sum morph; CPU-caller audit; quiet timing 12-17 and 14-17; cutover PR; its golden review takes the 14 drifted RTX goldens (deferred, owner, 2026-12-18; `lanes/digest/sprints/S-GroundTex-8/rtx-drift.md`) | lead (opus) |
-| E3 | stretch: after E1 and E2 are look-pending | lead (opus) |
-
+## Queue (2026-12-21)
+Empty between sprints: S-Erosion-10 closed (owner, 2026-12-21; `docs/archive/S-Erosion-10/`); S-Instancing-1 is the draft (`docs/milestones/S-Instancing-1.md`).
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
