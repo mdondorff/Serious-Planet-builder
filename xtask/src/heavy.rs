@@ -103,6 +103,180 @@ pub fn holder_notes(dir: &Path) -> Vec<String> {
     (0..MAX_SLOTS).filter_map(|k| std::fs::read_to_string(holder_path(dir, k)).ok()).filter(|n| !n.trim().is_empty()).collect()
 }
 
+/// Whether a holder note marks an exclusive heavy lock (holds every slot).
+pub fn is_exclusive_note(note: &str) -> bool {
+    note.contains("exclusive)") || note.contains(", exclusive")
+}
+
+/// Parse the process id from a holder note (`... (process <pid>, ...)`).
+pub fn parse_holder_pid(note: &str) -> Option<u32> {
+    let rest = note.split("(process ").nth(1)?;
+    let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
+    if digits.is_empty() {
+        return None;
+    }
+    digits.parse::<u32>().ok()
+}
+
+/// Estimate the age of a holder note from its `since <secs> s after the epoch` timestamp, falling back to file mtime.
+pub fn holder_note_age(path: &Path, note: &str, now: u64) -> Option<Duration> {
+    if let Some(since) = note.split("since ").nth(1).and_then(|s| s.split(' ').next()).and_then(|s| s.parse::<u64>().ok()) {
+        return Some(Duration::from_secs(now.saturating_sub(since)));
+    }
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    Some(SystemTime::now().duration_since(modified).unwrap_or_default())
+}
+
+/// Whether OS process `pid` is currently alive (non-zombie).
+#[cfg(windows)]
+pub fn pid_is_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+        fn GetExitCodeProcess(handle: *mut std::ffi::c_void, code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+    }
+    // SAFETY: `OpenProcess` takes only scalar arguments and returns either NULL or a handle closed below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
+    }
+    let mut code: u32 = 0;
+    // SAFETY: `handle` is non-null from `OpenProcess` and `code` is a valid out-pointer.
+    let ok = unsafe { GetExitCodeProcess(handle, &mut code) };
+    // SAFETY: `handle` is a valid non-null handle returned by `OpenProcess`.
+    unsafe {
+        CloseHandle(handle);
+    }
+    ok != 0 && code == STILL_ACTIVE
+}
+
+/// Whether OS process `pid` is currently alive (non-zombie).
+#[cfg(unix)]
+pub fn pid_is_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    if Path::new("/proc").is_dir() {
+        let proc_dir = PathBuf::from(format!("/proc/{pid}"));
+        if !proc_dir.exists() {
+            return false;
+        }
+        if let Ok(stat) = std::fs::read_to_string(proc_dir.join("stat")) {
+            if let Some(after_comm) = stat.rsplit_once(')').map(|(_, rest)| rest.trim_start()) {
+                if let Some(state) = after_comm.chars().next() {
+                    return !matches!(state, 'Z' | 'X' | 'x');
+                }
+            }
+        }
+        return true;
+    }
+    const EPERM: i32 = 1;
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    let Ok(raw_pid) = i32::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: `kill(pid, 0)` performs only an existence/permission check without sending a signal.
+    let rc = unsafe { kill(raw_pid, 0) };
+    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(EPERM)
+}
+
+/// Whether slot `slot`'s OS file lock (`heavy.lock*`) is currently held by another open handle.
+/// Never creates missing lock files or deletes existing files.
+pub fn slot_lock_is_held(dir: &Path, slot: usize) -> bool {
+    let lp = lock_path(dir, slot);
+    match OpenOptions::new().read(true).write(true).open(&lp) {
+        Ok(file) => match file.try_lock() {
+            Ok(()) => false,
+            Err(TryLockError::WouldBlock) => true,
+            Err(_) => true,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
+}
+
+/// A stale `heavy.holder*` sidecar note whose OS lock is free and whose PID is no longer alive (BUILD-097).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StaleHolder {
+    pub path: PathBuf,
+    pub pid: Option<u32>,
+    pub age_secs: Option<u64>,
+    pub note: String,
+}
+
+impl StaleHolder {
+    /// Human-readable diagnostic naming path, PID, and age (`stale holder: ...`).
+    pub fn format_line(&self) -> String {
+        let pid_s = self.pid.map_or_else(|| "unknown".to_string(), |p| p.to_string());
+        let age_s = match self.age_secs {
+            Some(s) if s >= 3600 => format!("{}h {}m ({s}s)", s / 3600, (s % 3600) / 60),
+            Some(s) if s >= 60 => format!("{}m {}s ({s}s)", s / 60, s % 60),
+            Some(s) => format!("{s}s"),
+            None => "unknown".to_string(),
+        };
+        format!("stale holder: {} (pid {pid_s}, age {age_s}; ignored, not deleted)", self.path.display())
+    }
+}
+
+/// Result of probing `heavy.lock*` and `heavy.holder*` files in a state directory (BUILD-097).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HolderProbe {
+    /// Active exclusive lock description (either a live exclusive holder note, or a held OS lock without a note).
+    pub exclusive_holder: Option<String>,
+    /// Stale holder notes found (OS lock free and PID dead), reported and ignored, never deleted.
+    pub stale_holders: Vec<StaleHolder>,
+}
+
+/// Probe `dir` for live exclusive locks and stale holder notes with injectable clock and PID check (`CON-04`, BUILD-097).
+pub fn probe_holders_with<F: Fn(u32) -> bool>(dir: &Path, now: u64, is_alive: F) -> HolderProbe {
+    let mut out = HolderProbe::default();
+    for k in 0..MAX_SLOTS {
+        let lp = lock_path(dir, k);
+        let hp = holder_path(dir, k);
+        let lock_held = slot_lock_is_held(dir, k);
+        let note_opt = std::fs::read_to_string(&hp).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        match (lock_held, note_opt) {
+            (true, Some(note)) => {
+                if is_exclusive_note(&note) && out.exclusive_holder.is_none() {
+                    out.exclusive_holder = Some(note);
+                }
+            }
+            (true, None) => {
+                if out.exclusive_holder.is_none() {
+                    out.exclusive_holder = Some(format!("held OS lock without holder note ({})", lp.display()));
+                }
+            }
+            (false, Some(note)) => {
+                let pid = parse_holder_pid(&note);
+                if pid.is_some_and(&is_alive) {
+                    if is_exclusive_note(&note) && out.exclusive_holder.is_none() {
+                        out.exclusive_holder = Some(note);
+                    }
+                } else {
+                    let age_secs = holder_note_age(&hp, &note, now).map(|d| d.as_secs());
+                    out.stale_holders.push(StaleHolder { path: hp, pid, age_secs, note });
+                }
+            }
+            (false, None) => {}
+        }
+    }
+    out
+}
+
+/// Probe `dir` for live exclusive locks and stale holder notes using live OS checks (BUILD-097).
+pub fn probe_holders(dir: &Path) -> HolderProbe {
+    probe_holders_with(dir, now_secs(), pid_is_alive)
+}
+
 /// The owner's flag file: while it exists every heavy command waits.
 pub fn quiet_path(dir: &Path) -> PathBuf {
     dir.join("quiet")
@@ -1006,6 +1180,80 @@ mod tests {
         );
         drop(prepush_guard);
         assert!(try_acquire_in(&d, "test fast", TWO).unwrap().is_ok(), "slots free after prepush ends");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // spec: BUILD-097
+    #[test]
+    fn holder_probe_distinguishes_live_locks_stale_notes_and_noteless_locks() {
+        let d = dir("holder-probe");
+        std::fs::create_dir_all(&d).unwrap();
+        let my_pid = std::process::id();
+        assert!(pid_is_alive(my_pid), "current process must be reported alive");
+        assert!(!pid_is_alive(0), "pid 0 is never a live holder");
+
+        // Spawn a tiny exited child to obtain a real dead OS PID.
+        let dead_pid = {
+            #[cfg(windows)]
+            let mut child = std::process::Command::new("cmd").args(["/C", "exit", "0"]).spawn().unwrap();
+            #[cfg(not(windows))]
+            let mut child = std::process::Command::new("true").spawn().unwrap();
+            let id = child.id();
+            let _ = child.wait();
+            id
+        };
+        assert!(!pid_is_alive(dead_pid), "exited child pid {dead_pid} must be reported dead");
+
+        // 1. Live PID + held exclusive OS lock -> blocks, zero stale notes.
+        let excl = Req { slots: 2, exclusive: true };
+        let live_guard = try_acquire_in(&d, "prepush", excl).unwrap().expect("free");
+        let live_probe = probe_holders(&d);
+        assert!(live_probe.exclusive_holder.as_deref().is_some_and(|h| h.contains("prepush")), "{live_probe:?}");
+        assert!(live_probe.stale_holders.is_empty(), "{live_probe:?}");
+        drop(live_guard);
+
+        // 2. Dead PID + lock free -> passes with stale holder line (path, PID, age), file NOT deleted.
+        let stale_path = holder_path(&d, 0);
+        let since = now_secs().saturating_sub(420);
+        std::fs::write(&stale_path, format!("prepush (process {dead_pid}, in ag2, since {since} s after the epoch, exclusive)")).unwrap();
+        let stale_probe = probe_holders(&d);
+        assert_eq!(stale_probe.exclusive_holder, None, "stale note must not block: {stale_probe:?}");
+        assert_eq!(stale_probe.stale_holders.len(), 1, "{stale_probe:?}");
+        let line = stale_probe.stale_holders[0].format_line();
+        assert!(
+            line.contains("stale holder:")
+                && line.contains(&stale_path.display().to_string())
+                && line.contains(&format!("pid {dead_pid}"))
+                && line.contains("age 7m"),
+            "unexpected stale line: {line}"
+        );
+        assert!(stale_path.exists(), "stale holder note must never be deleted silently");
+
+        // 3. Live PID with free lock (exclusive note) -> still blocks (lock OR PID rule).
+        let live_note_path = holder_path(&d, 0);
+        std::fs::write(&live_note_path, format!("prepush (process {my_pid}, in ag2, since {since} s after the epoch, exclusive)")).unwrap();
+        let pid_only_probe = probe_holders(&d);
+        assert!(pid_only_probe.exclusive_holder.is_some(), "live PID with exclusive note must block: {pid_only_probe:?}");
+        assert!(pid_only_probe.stale_holders.is_empty(), "{pid_only_probe:?}");
+        std::fs::remove_file(&live_note_path).unwrap();
+
+        // 4. Held OS lock without a holder note -> blocks (fail closed).
+        let raw_lock = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(lock_path(&d, 0)).unwrap();
+        raw_lock.lock().unwrap();
+        let noteless_probe = probe_holders(&d);
+        assert!(
+            noteless_probe.exclusive_holder.as_deref().is_some_and(|h| h.contains("without holder note")),
+            "held lock without note must block: {noteless_probe:?}"
+        );
+        drop(raw_lock);
+
+        // 5. Held shared slot WITH a shared note -> does NOT block as exclusive.
+        let shared_guard = try_acquire_in(&d, "test fast", TWO).unwrap().expect("slot free");
+        let shared_probe = probe_holders(&d);
+        assert_eq!(shared_probe.exclusive_holder, None, "shared slot must not block as exclusive: {shared_probe:?}");
+        assert!(shared_probe.stale_holders.is_empty(), "{shared_probe:?}");
+        drop(shared_guard);
+
         let _ = std::fs::remove_dir_all(&d);
     }
 }
