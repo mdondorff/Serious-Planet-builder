@@ -3923,7 +3923,8 @@ Detail:
 - field builds: with the shared field per revision (#2104) the path builds no field (the world's field is built before the run's counter starts); `the_path_builds_one_field_per_revision` (`field_builds <= 1 + edits + legitimate callers`) stays `#[ignore]`: run in one process beside the gate test (two `run_script` rigs at once on the software adapter) it crashed with STATUS_ACCESS_VIOLATION (2026-12-21), tracked in `docs/status.md`;
 - callers: the window, `run_script` and the harnesses share one frame step (`framestep::step`, VIEW-038); the test asserts a table of `.field()` call counts per file of `crates/app/src`, so a new caller fails it until the table and this detail name it;
 - found by the land path (2026-12-21): before #2104, `MeshKeyer::key` left out the band-limit word that `cache_key_field` adds (GEN-236), so no view of a relief world settled (fixed on main by #2104); the relief stage's lithology is built once per process and seed instead of per field;
-- counts, never times: a time depends on the machine; the test runs on the software adapter, tier B.
+- counts, never times: a time depends on the machine; the test runs on the software adapter, tier B;
+- time limit: the gate test has a declared 300 s nextest limit (`.config/nextest.toml`; owner, 2026-12-21: Windows WARP CI > 180 s, local 105 s, lavapipe 156 s); other tests keep 180 s.
 
 #### Scenario: The path costs no more than main
 - **WHEN** the recorded path runs through the pipelined loop on each world variant
