@@ -383,10 +383,11 @@ pub fn edge_stats(items: &[PatchInstance], edge_m: f64, spacing_m: f64, keep: &d
     // Areas per unit cell: strip = 1 - (1 - 2w)^2, interior = (1 - 4w)^2 with w = strip / edge.
     let w = strip / edge_m;
     let a_strip = 1.0 - (1.0 - 2.0 * w) * (1.0 - 2.0 * w);
-    let a_int = (1.0 - 4.0 * w).max(0.0).powi(2);
+    let a_int = (1.0 - 4.0 * w).max(0.0) * (1.0 - 4.0 * w).max(0.0);
     let strip_over_interior = (n_strip as f64 / a_strip) / (n_int as f64 / a_int).max(1e-12);
     let expect = considered as f64 / 64.0;
-    let chi2 = if expect > 0.0 { hist.iter().map(|&c| (c as f64 - expect).powi(2) / expect).sum::<f64>() / 63.0 } else { f64::NAN };
+    let chi2 =
+        if expect > 0.0 { hist.iter().map(|&c| (c as f64 - expect) * (c as f64 - expect) / expect).sum::<f64>() / 63.0 } else { f64::NAN };
     let b = Buckets::new(items, spacing_m.max(1.0) * 2.0);
     let (mut cross, mut same) = (Vec::new(), Vec::new());
     let (mut close_cross, mut close_same) = (0usize, 0usize);
