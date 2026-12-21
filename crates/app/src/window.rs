@@ -543,7 +543,7 @@ struct App<'w> {
     cfg: &'w Config,
     world: &'w Arc<WorldTerrain>,
     /// The height field the window picks and reads the ground from; rebuilt when the edits change the definition.
-    field: Box<dyn HeightField + 'w>,
+    field: Arc<dyn HeightField>,
     /// What the world's field was built from ([`WorldTerrain::field_stage`]); a change builds `field` and the plan's height bound again.
     field_stage: Option<planet_generators::coupled::CoupledLens>,
     /// The plan parameters: the configured ones, with the height bound raised to the field's maximum when the stamps lift it (VIEW-022).
@@ -2529,7 +2529,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
             (Some(commit), _) => {
                 let def = match &o.world {
                     Some(p) => crate::worldfield::load_world(p)?,
-                    None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
+                    None => crate::worldfield::default_world(o.seed, crate::skeleton::RADIUS_M),
                 };
                 let threads = planet_streaming::topology::bake_threads(o.threads)?.0;
                 WorldTerrain::open_commit_in_memory_with(def, commit, threads, o.channels)?
@@ -2538,7 +2538,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
                 let res = if o.given.contains("--global-res") { o.global_res } else { crate::streamperf::PRODUCTION_BAKE_RES };
                 let def = match &o.world {
                     Some(p) => crate::worldfield::load_world(p)?,
-                    None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
+                    None => crate::worldfield::default_world(o.seed, crate::skeleton::RADIUS_M),
                 };
                 WorldTerrain::open_store_as(def, dir, res, o.field_source_choice()?).map_err(|e| {
                     if default_store {
@@ -2552,7 +2552,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
             (None, None) if class_base_res(o).is_some() => {
                 let def = match &o.world {
                     Some(p) => crate::worldfield::load_world(p)?,
-                    None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
+                    None => crate::worldfield::default_world(o.seed, crate::skeleton::RADIUS_M),
                 };
                 // Every ready region of the regions file opens over the base (VIEW-079); a stale or unbaked one drops out until it is baked.
                 let regions = crate::regionedit::resolve_path(o.regions.as_ref(), o.world.as_ref())

@@ -147,6 +147,7 @@ pub struct MeshKeyer<'a> {
     cells: u32,
     body_params: u64,
     body_words: [u64; 3],
+    band_limit_version: u32,
     climate_word: u64,
     implementation_hash: u64,
     mapping_hash: u64,
@@ -164,6 +165,7 @@ impl<'a> MeshKeyer<'a> {
             cells,
             body_params: body_params(field, radius_m),
             body_words: crate::height::body_key_words(field),
+            band_limit_version: field.band_limit_version(),
             climate_word: field.climate_version_word(),
             implementation_hash: hash_u64s(1, &crate::height::fold_str(field.implementation_id())),
             mapping_hash: hash_u64s(2, &crate::height::fold_str(map.id())),
@@ -177,21 +179,21 @@ impl<'a> MeshKeyer<'a> {
                 return below.key(id);
             }
         }
-        let height_key = hash_u64s(
-            0x006b_6579,
-            &[
-                self.version,
-                u64::from(HASH_VERSION),
-                self.inputs.unwrap_or_else(|| self.field.inputs_hash_for(id, self.map)),
-                id.raw(),
-                u64::from(self.cells),
-                self.implementation_hash,
-                self.mapping_hash,
-                self.body_words[0],
-                self.body_words[1],
-                self.body_words[2],
-            ],
-        );
+        let words = [
+            self.version,
+            u64::from(HASH_VERSION),
+            self.inputs.unwrap_or_else(|| self.field.inputs_hash_for(id, self.map)),
+            id.raw(),
+            u64::from(self.cells),
+            self.implementation_hash,
+            self.mapping_hash,
+            self.body_words[0],
+            self.body_words[1],
+            self.body_words[2],
+            u64::from(self.band_limit_version),
+        ];
+        let slice = if self.band_limit_version > 0 { &words[..] } else { &words[..10] };
+        let height_key = hash_u64s(0x006b_6579, slice);
         mesh_key_chain(height_key, self.cells, self.body_params, MESH_VERSION, SKIRT_FRACTION, self.climate_word)
     }
 }

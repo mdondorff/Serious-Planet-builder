@@ -253,8 +253,10 @@ fn lod012_has_zero_held_back_regressions_with_local_relief_recipes() {
     let plain = build_field(None);
     let noise_tbl = parse_table(NOISE_TOML);
     let stamps_tbl = parse_table(STAMPS_TOML);
+    let earth_tbl = ReliefTable::earth();
     let noise = build_field(Some(&noise_tbl));
     let stamps = build_field(Some(&stamps_tbl));
+    let earth = build_field(Some(&earth_tbl));
     let site = face_to_direction(&TangentWarp, Face(0), 0.12, 0.08);
     let aspect = 16.0 / 9.0;
 
@@ -284,6 +286,7 @@ fn lod012_has_zero_held_back_regressions_with_local_relief_recipes() {
         let plain_capped = count_capped(&plain);
         let noise_capped = count_capped(&noise);
         let stamps_capped = count_capped(&stamps);
+        let earth_capped = count_capped(&earth);
         assert!(
             noise_capped <= plain_capped,
             "LOD-012 held-back regression with noise recipes at alt={alt_m} m: {noise_capped} > {plain_capped}"
@@ -291,6 +294,10 @@ fn lod012_has_zero_held_back_regressions_with_local_relief_recipes() {
         assert!(
             stamps_capped <= plain_capped,
             "LOD-012 held-back regression with stamp recipes at alt={alt_m} m: {stamps_capped} > {plain_capped}"
+        );
+        assert!(
+            earth_capped <= plain_capped,
+            "LOD-012 held-back regression with ReliefTable::earth() (micro) at alt={alt_m} m: {earth_capped} > {plain_capped}"
         );
     }
 }

@@ -96,6 +96,34 @@ pub fn field_chain_lakes<'a>(
         None => build_field(kind, &ctx, BodyId::PLANET, src, bake_key).map_err(|e| format!("the definition cannot be generated: {e}")),
         Some(e) => build_field_erosion(kind, &ctx, BodyId::PLANET, src, bake_key, e),
     };
+    finish_field_chain(base, def, bound_water, lakes)
+}
+
+/// [`field_chain_lakes`] owning an `Arc<dyn LatticeSource + Send>` so the built field lives `'static` and can be shared across threads.
+pub fn field_chain_lakes_owned(
+    kind: HeightFieldKind,
+    def: &Arc<WorldDefinition>,
+    src: Arc<dyn LatticeSource + Send>,
+    bake_key: [u8; 16],
+    bound_water: bool,
+    erosion: Option<&ErosionSwitch>,
+    lakes: Option<crate::water::LakeCull>,
+) -> Result<Box<dyn HeightField>, String> {
+    let ctx = GenContext::new(def);
+    let base = match erosion {
+        None => crate::height_fields::build_field_owned(kind, &ctx, BodyId::PLANET, src, bake_key)
+            .map_err(|e| format!("the definition cannot be generated: {e}")),
+        Some(e) => crate::height_fields::build_field_erosion_owned(kind, &ctx, BodyId::PLANET, src, bake_key, e),
+    };
+    finish_field_chain(base, def, bound_water, lakes)
+}
+
+fn finish_field_chain<'a>(
+    base: Result<Box<dyn HeightField + 'a>, String>,
+    def: &Arc<WorldDefinition>,
+    bound_water: bool,
+    lakes: Option<crate::water::LakeCull>,
+) -> Result<Box<dyn HeightField + 'a>, String> {
     let built = base.and_then(|base| with_stamps(base, def));
     match (built, bound_water) {
         (Ok(f), true) => {
@@ -256,6 +284,9 @@ impl HeightField for CoupledLensField<'_> {
     }
     fn band_limit_version(&self) -> u32 {
         self.f().band_limit_version()
+    }
+    fn bounds_version(&self) -> u32 {
+        self.f().bounds_version()
     }
     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
         self.f().tile_deviation_bound_m(tile, cells, radius_m)

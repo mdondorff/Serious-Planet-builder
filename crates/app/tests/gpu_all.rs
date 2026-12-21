@@ -1,5 +1,7 @@
 #[path = "gpu_bench.rs"]
 mod gpu_bench;
+#[path = "gpu_default_world_golden.rs"]
+mod gpu_default_world_golden;
 #[path = "gpu_edit_pair.rs"]
 mod gpu_edit_pair;
 #[path = "gpu_edit_perf.rs"]

@@ -748,6 +748,10 @@ impl HeightField for StampStage<'_> {
         self.base.band_limit_version()
     }
 
+    fn bounds_version(&self) -> u32 {
+        self.base.bounds_version()
+    }
+
     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
         self.base.tile_deviation_bound_m(tile, cells, radius_m)
     }

@@ -43,6 +43,7 @@ fn main() {
     let path = PathBuf::from(a.first().expect("REGIONS_TOML"));
     let get = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
     let seed: u64 = get("--seed").map_or(14, |s| s.parse().expect("--seed"));
+    let use_default_world = a.iter().any(|x| x == "--default-world");
     let levels: Vec<u8> =
         get("--levels").unwrap_or_else(|| "10,12,14,16,18,20".into()).split(',').map(|v| v.parse().expect("a level")).collect();
     let tiles_n: usize = get("--tiles").map_or(300, |s| s.parse().expect("--tiles"));
@@ -55,11 +56,11 @@ fn main() {
     let file = RegionsFile::read(&path).expect("regions.toml");
     let layout = RegionLayout::PRODUCTION;
     let dirs: Vec<PathBuf> = file.regions.iter().map(|e| commit_dir(&path, &e.name)).collect();
-    let def = WorldDefinition::single_planet(R, seed);
+    let def = if use_default_world { planet::worldfield::default_world(seed, R) } else { WorldDefinition::single_planet(R, seed) };
     let t0 = std::time::Instant::now();
     let (world, secs) = WorldTerrain::open_regions_in_memory(def, &dirs, threads).unwrap_or_else(|e| panic!("opening the regions: {e}"));
     let world = world.bounding_water();
-    println!("opened {} regions ({:?} s per lattice) in {:.0} s", dirs.len(), secs, t0.elapsed().as_secs_f64());
+    println!("opened {} regions ({:?} s per lattice, field {}) in {:.0} s", dirs.len(), secs, world.id(), t0.elapsed().as_secs_f64());
     let field = world.field().expect("the field");
     let field: &dyn HeightField = field.as_ref();
     let map = TangentWarp;
