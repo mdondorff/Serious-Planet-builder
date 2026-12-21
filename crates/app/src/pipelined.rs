@@ -433,8 +433,7 @@ pub fn run_script(
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         if let Some(last) = requests.last() {
-            let rig = &mut host.rig;
-            rig.managed.begin_frame_strict(last, &mut RendererSink { ctx, renderer: &mut rig.renderer })?;
+            framestep::begin(ctx, &mut host.rig, last, framestep::Refusal::Strict)?;
         }
     }
     let Rig { renderer, managed, fi, pool, _system, .. } = host.rig;
