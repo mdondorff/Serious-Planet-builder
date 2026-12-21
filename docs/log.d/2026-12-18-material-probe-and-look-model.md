@@ -1,1 +1,0 @@
-- 2026-12-18 material-probe-and-look-model (`1K-1`): added pure-CPU `MaterialProbe` (`crates/editor/src/material_probe.rs`, exact `GEN-221` trapezoid attribution and `libm` slope formatting) and `MaterialLookEditor` (`crates/editor/src/material_look.rs`, validated `LOOK-015`/`LOOK-016` editing with sorted-id storage, canonical TOML round-trip, and atomic saves) plus Tier-A tests
