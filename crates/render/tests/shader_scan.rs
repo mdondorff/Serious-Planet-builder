@@ -129,6 +129,11 @@ fn shipped_shaders_contain_no_planet_scale_values() {
             all.push(format!("{name}: {h}"));
         }
     }
+    for (name, src) in planet_render::instancing_shaders() {
+        for h in scan(src) {
+            all.push(format!("{name}: {h}"));
+        }
+    }
     assert!(all.is_empty(), "CON-11: shaders must not compute planet-radius magnitudes:\n{}", all.join("\n"));
 }
 
@@ -251,4 +256,8 @@ fn the_march_and_the_mip_shaders_contain_no_atomics() {
     let gather = planet_render::shadow::gather_shader(16);
     assert_eq!(gather.matches("atomicMax").count(), 1);
     assert!(!gather.contains("atomicAdd") && !gather.contains("atomicExchange") && !gather.contains("atomicCompareExchangeWeak"));
+    // Instancing shaders use deterministic prefix-sum compaction with zero atomics (REND-008, REND-053, REND-095).
+    for (name, src) in planet_render::instancing_shaders() {
+        assert!(!src.contains("atomic"), "REND-053: {name} must not use atomics");
+    }
 }

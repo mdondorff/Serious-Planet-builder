@@ -3959,3 +3959,17 @@ Source: S-Erosion-10 E2 (`handoff-e2-tonight-2026-12-20.md`), GEN-222, GEN-235, 
 #### Scenario: Break-up invariants and GPU twin parity
 - **WHEN** tier-A and tier-C tests run on recipes with `k = 0` and `k > 0`
 - **THEN** `k = 0` is bit-equal to absent, invalid gains are refused, `k > 0` matches the oracle, cap bounds remain sound, 1 vs 20 threads and cube edges match bit-for-bit, and the WGSL twin agrees within `1 mm` and `1e-5`
+
+### Requirement: TEST-253 Instancing bench, GPU cull differential, base gap and backlit grass oracles
+Tier-A and tier-C tests SHALL verify `REND-008`, `REND-011` and `REND-095` (`docs/design/instancing-testability.md` IC3, IC4, IC5, IC8, Q3, Q4): procedural mesh library validity, IC3 progressive thinning and shared-border continuity, IC4 GPU/CPU cull parity, indirect-equals-per-draw and repeat-run pixel determinism, depth prepass overdraw reduction for geometry and alpha-card grass, `DebugKind` colours, IC8 backlit grass transmission and layer-1 shadow upsample flicker, IC5 base-gap metrics on ADR 0144 band-limited tiles, shader-scan checks, zero-when-off `InstancePathCounters`, CLI smokes, and zero golden moves (Detail).
+
+Verify: A, C
+Status: active
+Source: S-Instancing-1 X1 (`docs/epics/instancing.md` O2, `docs/design/instancing-testability.md` IC3, IC4, IC5, IC8), REND-008, REND-011, REND-095, REND-053
+Detail:
+- Tier A (`crates/frame/tests/instancing.rs`, `crates/generators/tests/instancing_base_gap.rs`, `crates/render/tests/shader_scan.rs`, `xtask/src/testcmd.rs`): procedural mesh library determinism and bounds (2 rocks, 2 grass clumps in geometry and alpha-card modes); IC3 monotone progressive thinning and shared cell-border density continuity at 100 %, 50 % and 10 % keep; CPU f32 cull order; `InstancePathCounters::is_zero` when off; IC5 `abs(h_auth - h_drawn)` p50/p95/max per distance bin on flat (< 5 deg) and steep (>= 30 deg) ground over `ReliefTable::earth()` tiles vs owner embed skirts (`0.10 m` grass within 45 m, `0.25 m` rocks within 120 m); CON-11 and zero-atomic REND-053 shader scans; and `xtask perf stream instancing-bench` wiring (excluded from `all`).
+- Tier C (`crates/render/tests/gpu_instancing.rs`, `crates/app/tests/gpu_instancing_bench.rs`): GPU vs CPU f32 cull and thinning parity in ascending order outside stated boundary bands; indirect draw == per-draw (`max |diff| == 0`); repeat-run pixel determinism (`max |diff| == 0`); depth prepass overdraw reduction for geometry and alpha-card grass; `DebugKind` distinct kind colours (`CON-18`); IC8 2-degree backlit grass transmission luminance delta (rocks unchanged) and layer-1 half/quarter-res shadow upsample silhouette flicker report; `test-render --scene instancing-bench` and `--perf-smoke` CLI smokes; zero golden candidates.
+
+#### Scenario: Instancing contracts across tiers A, B and C
+- **WHEN** the instancing unit, base-gap, shader-scan, GPU differential/render and CLI smoke tests run
+- **THEN** IC3 border continuity, IC4 GPU/CPU cull parity, indirect == per-draw, repeat-run determinism, prepass overdraw reduction, DebugKind colours, IC8 transmission/upsample checks, IC5 base-gap metrics and CLI smokes all pass with zero golden candidates

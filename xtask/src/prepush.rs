@@ -421,6 +421,7 @@ fn map_render_path(rel: &str, full_path: &str) -> PathGpuEffect {
             scoped_static(&["gpu_ui", "gpu_window_blit", "gpu_overlay", "gpu_preview", "gpu_resize"], &["gpu_preview_overlay"])
         }
         "overdraw.rs" => scoped_static(&["gpu_overdraw", "gpu_terrain"], &[]),
+        "instancing.rs" => scoped_static(&["gpu_instancing"], &["gpu_instancing_bench"]),
         "reference.rs" | "refs.rs" => scoped_static(&["gpu_reference", "gpu_shading", "gpu_terrain"], &[]),
         "gpu_timing.rs" | "shaderdump.rs" => scoped_static(&["gpu_diagnostics", "gpu_renderer", "gpu_lit", "gpu_terrain"], &[]),
         _ => PathGpuEffect::Full(format!("unmapped render source `{full_path}`")),
@@ -464,6 +465,7 @@ fn map_app_path(rel: &str, full_path: &str) -> PathGpuEffect {
             scoped_static(&[], &["gpu_stills", "gpu_still_flicker", "gpu_lit_still_flicker", "gpu_bench"])
         }
         "materialbench.rs" | "matplan.rs" => scoped_static(&[], &["gpu_bench", "gpu_stills"]),
+        "instancingbench.rs" => scoped_static(&[], &["gpu_instancing_bench"]),
         "skeleton.rs" | "pipelined.rs" | "plancheck.rs" | "gpumem.rs" | "prefill.rs" | "atlasplan.rs" => {
             scoped_static(&[], &["gpu_skeleton", "gpu_still_flicker", "gpu_lit_still_flicker", "gpu_lit_stream_flicker", "gpu_modes"])
         }
@@ -494,6 +496,7 @@ fn map_frame_path(rel: &str, full_path: &str) -> PathGpuEffect {
     }
     match src {
         "river.rs" => scoped_static(&["gpu_rivers", "gpu_water"], &[]),
+        "instances.rs" => scoped_static(&["gpu_instancing"], &["gpu_instancing_bench"]),
         "clipmap.rs" | "shadowview.rs" | "sunrecord.rs" => {
             scoped_static(&["gpu_clipmap", "gpu_march", "gpu_resolve", "gpu_shadow_frame", "gpu_ground_look", "gpu_lit"], &[])
         }

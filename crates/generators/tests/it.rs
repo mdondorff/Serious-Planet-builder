@@ -130,6 +130,8 @@ mod global_reader;
 mod height_fields;
 #[path = "ice.rs"]
 mod ice;
+#[path = "instancing_base_gap.rs"]
+mod instancing_base_gap;
 #[path = "lattice_normals.rs"]
 mod lattice_normals;
 #[path = "line_stage.rs"]
