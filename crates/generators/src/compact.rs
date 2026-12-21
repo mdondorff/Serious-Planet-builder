@@ -239,7 +239,7 @@ impl CompactTile {
         let mut channel_words = [0u32; DRIVER_TEXELS];
         for (k, w) in channel_words.iter_mut().enumerate() {
             *w = word(SLOT_CHANNEL_OFFSET as usize + 4 * k);
-            if *w >> 16 != 0 {
+            if *w >> 16 != 0 && !spike_material_slope_on() {
                 return Err(format!("the channel word {k} has its reserved bits set ({:#x})", *w));
             }
         }
@@ -525,6 +525,59 @@ pub fn footprint_directions(map: &dyn FaceMapping, id: TileId) -> Vec<Vec3> {
     out
 }
 
+/// SPIKE-167 (throwaway, branch `spike/material-scale`): the material-slope block. On with `PLANET_SPIKE_MATERIAL_SLOPE=1`.
+pub fn spike_material_slope_on() -> bool {
+    std::env::var("PLANET_SPIKE_MATERIAL_SLOPE").is_ok_and(|v| v == "1")
+}
+
+/// SPIKE-167: the level whose lattice normals the drawn material reads its slope from (GEN-221's landform scale, about 38 m on the Earth).
+pub const SPIKE_MATERIAL_LEVEL: u8 = 13;
+
+/// SPIKE-167: write the slope cosine of the material surface into the spare high 16 bits of the 81 channel words, coded `1 + round(cos * 65534)`
+/// (0: no code, the shader keeps the mesh normal). The material surface is the band-limited surface of the tile's ancestor at
+/// [`SPIKE_MATERIAL_LEVEL`] (cells 32): its lattice normals (GEN-019's rule), bilinear at each block point, the slope against the point's up.
+/// Tiles at that level or coarser write no code: their own normal is already at the landform scale or coarser.
+fn spike_material_slope(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId, radius_m: f64, words: &mut [u32; DRIVER_TEXELS]) {
+    use crate::climate::{CLIMATE_CELLS, CLIMATE_EDGE};
+    let lm = SPIKE_MATERIAL_LEVEL;
+    if id.level() <= lm {
+        return;
+    }
+    let cells = 32u32;
+    let shift = id.level() - lm;
+    let mut anc = id;
+    while anc.level() > lm {
+        anc = anc.parent().expect("parent");
+    }
+    let mask = (1u32 << shift) - 1;
+    let scale = f64::from(cells) / f64::from(1u32 << shift);
+    let (xm, ym) = (f64::from(id.x() & mask), f64::from(id.y() & mask));
+    let lo = |m: f64| ((m * scale).floor() as u32).min(cells - 1);
+    let hi = |m: f64| (((m + 1.0) * scale).ceil() as u32).min(cells);
+    let (k0, l0) = (lo(xm), lo(ym));
+    let span = (hi(xm) - k0).max(hi(ym) - l0).max(1).min(cells - k0.max(l0));
+    let points = crate::normals::block_points(cells, k0, l0, span);
+    let dirs = crate::normals::block_directions(map, anc, cells, &points);
+    let (batch, _) = field.tile_heights_and_climate(map, anc, cells, radius_m, anc.center_direction(map), &dirs, &[], &|| false);
+    let normals = crate::normals::block_normals(anc, cells, radius_m, (k0, l0, span), &dirs, &batch.own);
+    let w = (span + 1) as usize;
+    for b in 0..CLIMATE_EDGE {
+        for a in 0..CLIMATE_EDGE {
+            let x = (xm + a as f64 / f64::from(CLIMATE_CELLS)) * scale - f64::from(k0);
+            let y = (ym + b as f64 / f64::from(CLIMATE_CELLS)) * scale - f64::from(l0);
+            let (ia, ib) = ((x.floor().max(0.0) as usize).min(w - 2), (y.floor().max(0.0) as usize).min(w - 2));
+            let (wx, wy) = (x - ia as f64, y - ib as f64);
+            let n = |i: usize, j: usize| normals[j * w + i];
+            let mix = |p: Vec3, q: Vec3, t: f64| p * (1.0 - t) + q * t;
+            let nv = mix(mix(n(ia, ib), n(ia + 1, ib), wx), mix(n(ia, ib + 1), n(ia + 1, ib + 1), wx), wy).normalized();
+            let d = id.sample_direction(map, CLIMATE_CELLS, a as u32, b as u32);
+            let c = nv.dot(d).clamp(0.0, 1.0);
+            let code = 1 + (c * 65_534.0).round() as u32;
+            words[b * CLIMATE_EDGE + a] |= code << 16;
+        }
+    }
+}
+
 /// Build the compact tile from a height field (all geometry in f64, rounded once).
 pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId, cells: u32, radius_m: f64) -> CompactTile {
     assert!(
@@ -540,7 +593,10 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
     let parent = parent_block_plan(map, id, cells);
     let parent_dirs: &[Vec3] = parent.as_ref().map_or(&[], |p| p.dirs.as_slice());
     let (batch, climate) = field.tile_heights_and_climate(map, id, cells, radius_m, centre, &own_dirs, parent_dirs, &|| false);
-    let (driver_words, channel_words) = driver_blocks(field, map, id);
+    let (driver_words, mut channel_words) = driver_blocks(field, map, id);
+    if spike_material_slope_on() {
+        spike_material_slope(field, map, id, radius_m, &mut channel_words);
+    }
     let h_origin = batch.h_origin;
     let origin = PlanetFixed(centre * (radius_m + h_origin));
     // The shell through the origin: control points are small tile-local numbers (CON-11), not heights from the sea level.

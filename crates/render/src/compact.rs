@@ -33,6 +33,8 @@ pub fn compact_terrain_shader(cells: u32) -> String {
         .replace("{FILL_MAX_M}", &format!("{:?}", planet_generators::channel_atlas::FILL_MAX_M as f32))
         .replace("{DEPTH_CAP_M}", &format!("{:?}", planet_generators::drivers::DEPTH_MAX_M as f32))
         .replace("{EROSION_MAX_M}", &format!("{:?}", planet_generators::channel_atlas::EROSION_MAX_M as f32));
+    let mix = std::env::var("PLANET_SPIKE_MATERIAL_MIX").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+    let vertex = vertex.replace("{SPIKE_MESH_MIX}", &format!("{mix:?}"));
     format!("{head}{access}{PREVIEW_STAMPS}{vertex}{tail}{}", crate::material::SURFACE_MATERIAL_WGSL)
 }
 
@@ -680,6 +682,30 @@ fn tile_channels(in: VsOut, cells: vec4<f32>) -> vec2<f32> {
     let i00 = b * 9 + a;
     return mix(mix(channel_texel(base, i00), channel_texel(base, i00 + 1), wx), mix(channel_texel(base, i00 + 9), channel_texel(base, i00 + 10), wx), wy);
 }
+
+// SPIKE-167 (throwaway): the slope cosine of the material surface from the high 16 bits of the tile's 9 x 9 channel block, bilinear; `mesh` (the
+// morph-blended normal's) where the tile holds no code (levels at or coarser than the material level, or the spike's switch off at build).
+fn spike_material_slope(in: VsOut, mesh: f32) -> f32 {
+    let base = tile_refs[in.node_index].x + CHANNEL_WORD;
+    let x = clamp(in.aux.x, 0.0, 1.0) * 8.0;
+    let y = clamp(in.aux.y, 0.0, 1.0) * 8.0;
+    let a = min(i32(x), 7);
+    let b = min(i32(y), 7);
+    let i00 = u32(b * 9 + a);
+    let c00 = block[base + i00] >> 16u;
+    if (c00 == 0u) {
+        return mesh;
+    }
+    let c10 = block[base + i00 + 1u] >> 16u;
+    let c01 = block[base + i00 + 9u] >> 16u;
+    let c11 = block[base + i00 + 10u] >> 16u;
+    let wx = x - f32(a);
+    let wy = y - f32(b);
+    let c = mix(mix(f32(c00), f32(c10), wx), mix(f32(c01), f32(c11), wx), wy);
+    return mix((c - 1.0) / 65534.0, mesh, SPIKE_MESH_MIX);
+}
+// SPIKE-167 option (d): the mesh normal's share in the blend, from `PLANET_SPIKE_MATERIAL_MIX` when the shader is composed (0: the landform slope alone).
+const SPIKE_MESH_MIX: f32 = {SPIKE_MESH_MIX};
 
 "#;
 

@@ -590,7 +590,7 @@ fn sm_drivers(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv: 
     let word = tile_refs[in.node_index].w;
     let liquid = max(material_liquid(word, in.height, chn.x), material_lake(in.node_index, word, in.height, in.aux));
     return SmDrivers(
-        vec4<f32>(dot(n, up), h, liquid, climate.x),
+        vec4<f32>(spike_material_slope(in, dot(n, up)), h, liquid, climate.x),
         vec4<f32>(climate.y, drv.x, drv.y, drv.z),
         vec4<f32>(chn.x, chn.y, material_breakup(in.node_index, in.local, up), 0.0),
     );

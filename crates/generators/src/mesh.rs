@@ -110,7 +110,8 @@ fn mesh_key_chain(height_key: u64, cells: u32, body_params: u64, version: u32, s
     hash_u64s(
         0x006d_6573,
         &[
-            u64::from(version),
+            // SPIKE-167 (throwaway): the material-slope block re-keys every tile while its switch is on.
+            u64::from(version) + if crate::compact::spike_material_slope_on() { 0x167_0000 } else { 0 },
             u64::from(crate::height::KEY_FORMAT_VERSION),
             height_key,
             u64::from(cells),
