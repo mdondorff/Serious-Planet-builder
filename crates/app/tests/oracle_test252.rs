@@ -8,22 +8,35 @@
 use planet::pathcount::{run_path_counts, PathCounts};
 use planet::worldfield::WorldTerrain;
 use planet_core::cube::{FaceMapping, TangentWarp};
-use planet_core::{PlanetFixed, Vec3};
+use planet_core::{Face, PlanetFixed, Vec3};
 use planet_frame::pathlog::PathLog;
 use planet_frame::pipeline::DrawKind;
 use planet_frame::{Camera, LodParams, TerrainRequest, TerrainView};
+use planet_generators::bake::tile::TileGrid;
+use planet_generators::erosion_layer::{ErosionLayer, LayerSource, LayerTile};
+use planet_generators::height_fields::ErosionSwitch;
+use planet_generators::water_halo::WaterHalo;
 use planet_render::{AdapterPolicy, GpuContext};
 use planet_world_def::{BodyId, WorldDefinition};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The recorded path: the 2026-12-17 F9 capture `frame-12418-path.txt` (S-GroundTex-8 flight), the moving part of it (from its 231st
-/// sample, every 6th). Its poses lie over the real world's ground; over this synthetic world many fall over ocean or coarse ground,
-/// which the counts do not mind (a plan is defined for any camera).
+/// sample, every 6th). Its poses lie over the real world's ground (lat -37.37, lon -162.40); over this synthetic world that place is
+/// sea floor (-4500 m), where the local relief (land only) never acts, so the test flies the path rotated by [`LON_SHIFT_DEG`].
 const PATH_TEXT: &str = include_str!("data/test252-path.txt");
 /// FNV-1a 64 of the path file with carriage returns removed, and its pose count: the input is the recording.
 const PATH_HASH: u64 = 0x92f9_f156_bf2e_4286;
 const PATH_POSES: usize = 39;
+/// The one transform of the recording: every pose (position, forward, up) rotated about the planet's polar axis (+z) by this angle, so
+/// latitude, radius, altitude over the sphere and the path's shape stay those of the recording and the longitude moves from -162.40 to
+/// 45.60, over the synthetic world's land (ground about 100 to 150 m at seed 7, res 256; the camera 443 to 684 m over the sphere).
+const LON_SHIFT_DEG: f64 = 208.0;
+/// The poses the test flies: every 3rd of the file's 39 (13 poses, the first and the last included, so the path keeps its shape): on the
+/// erosion field the production path builds a field per plan, residency pass and tile load, each with cold memos, and all 39 poses took
+/// 417 s in the test profile (13: 284 s, still over the tier-B limit of 180 s until PR #2104 shares one field per revision).
+const POSE_STRIDE: usize = 3;
+const FLOWN_POSES: usize = PATH_POSES.div_ceil(POSE_STRIDE);
 const BASELINE_TEXT: &str = include_str!("data/test252-main.txt");
 const SEED: u64 = 7;
 const NOISE_TOML: &str = include_str!("../../world-def/tests/fixtures/relief_r2_noise.toml");
@@ -68,7 +81,38 @@ fn world(variant: &str) -> Arc<WorldTerrain> {
         let fixture = planet_world_def::toml_io::parse_definition(NOISE_TOML).expect("the relief fixture parses");
         def.set_relief(BodyId::PLANET, fixture.relief(BodyId(0)).expect("the fixture holds a relief table").clone());
     }
-    Arc::new(WorldTerrain::open_class(def, 256).expect("the 256-cell world opens"))
+    // The local relief is a stage of the erosion field (GEN-230): without an erosion layer a relief table never reaches the planner.
+    // An empty layer (as `examples/relief_timing.rs` uses) runs that field and its relief stage over the in-memory class base.
+    let layer =
+        ErosionLayer::new(Arc::new(ZeroLayer(TileGrid { cells: 98_304, tile: 768, halo: 64, radius_m: planet_core::EARTH_RADIUS_M })))
+            .expect("the empty layer");
+    let switch = ErosionSwitch {
+        relief: None,
+        layer: Arc::new(layer),
+        sea_level_m: 0.0,
+        channels: None,
+        halo: Arc::new(WaterHalo::new(None)),
+        plain_read: false,
+    };
+    Arc::new(WorldTerrain::open_class(def, 256).expect("the 256-cell world opens").with_erosion_switch(switch))
+}
+
+/// An erosion layer with no tiles: the field reads the base and applies the relief stage, nothing else.
+struct ZeroLayer(TileGrid);
+
+impl LayerSource for ZeroLayer {
+    fn grid(&self) -> &TileGrid {
+        &self.0
+    }
+    fn tile(&self, _face: Face, _ti: u32, _tj: u32) -> Result<Option<Arc<LayerTile>>, String> {
+        Ok(None)
+    }
+    fn global_range(&self) -> (f64, f64) {
+        (0.0, 0.0)
+    }
+    fn id(&self) -> u64 {
+        1
+    }
 }
 
 /// One request per pose of the path: the smoke's tile size (16 cells), tau 3, the production render floor and finest level.
@@ -94,8 +138,9 @@ fn requests(world: &WorldTerrain) -> Vec<TerrainRequest> {
     };
     let path = PathLog::from_text(PATH_TEXT).expect("the path parses");
     path.samples()
+        .step_by(POSE_STRIDE)
         .map(|s| TerrainRequest {
-            camera: s.camera(&lens),
+            camera: rotate_camera(s.camera(&lens), LON_SHIFT_DEG.to_radians()),
             size,
             view: TerrainView::Level,
             lod: lod.clone(),
@@ -105,11 +150,32 @@ fn requests(world: &WorldTerrain) -> Vec<TerrainRequest> {
         .collect()
 }
 
+/// `v` rotated about +z by `a` radians.
+fn rotate_z(v: Vec3, a: f64) -> Vec3 {
+    let (s, c) = (libm::sin(a), libm::cos(a));
+    Vec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z)
+}
+
+/// The camera rotated about the polar axis by `a` radians (position, forward and up; the lens unchanged).
+fn rotate_camera(cam: Camera, a: f64) -> Camera {
+    Camera { position: PlanetFixed(rotate_z(cam.position.0, a)), forward: rotate_z(cam.forward, a), up: rotate_z(cam.up, a), ..cam }
+}
+
 /// The counts of one variant, with the path-proof assertions of TEST-252 checked on the way.
-fn counts(variant: &str) -> PathCounts {
+fn counts(variant: &str) -> (PathCounts, Vec<f64>) {
     let world = world(variant);
     let reqs = requests(&world);
-    assert_eq!(reqs.len(), PATH_POSES);
+    assert_eq!(reqs.len(), FLOWN_POSES);
+    // Path proof: each pose is the recorded one rotated by LON_SHIFT_DEG, nothing else (rotated back, it is the recording).
+    let path = PathLog::from_text(PATH_TEXT).expect("the path parses");
+    for (i, (req, s)) in reqs.iter().zip(path.samples().step_by(POSE_STRIDE)).enumerate() {
+        let back = rotate_camera(req.camera, -LON_SHIFT_DEG.to_radians());
+        let d = |a: Vec3, b: [f64; 3]| (a - Vec3::new(b[0], b[1], b[2])).length();
+        assert!(
+            d(back.position.0, s.position) < 1e-6 && d(back.forward, s.forward) < 1e-12 && d(back.up, s.up) < 1e-12,
+            "pose {i} is not the recorded pose rotated by {LON_SHIFT_DEG} deg"
+        );
+    }
     let ctx = GpuContext::new(AdapterPolicy::Software).expect("the software adapter");
     let c = run_path_counts(&ctx, &world, &reqs, planet_streaming::GenWorkers::new(4)).expect("the path runs");
 
@@ -133,11 +199,18 @@ fn counts(variant: &str) -> PathCounts {
     );
     // The rig's plan is the reference planner's plan over the same field.
     let field = world.field().expect("the field");
+    let heights: Vec<f64> = reqs.iter().map(|r| field.height(r.camera.position.0.normalized())).collect();
+    if std::env::var_os("TEST252_DEBUG").is_some() {
+        let h: Vec<String> = heights.iter().map(|h| format!("{h:.0}")).collect();
+        eprintln!("test252 {variant} ground heights per pose: {}", h.join(" "));
+        let hashes: Vec<String> = c.settled.iter().map(|p| format!("{:x}", p.plan_hash & 0xffff)).collect();
+        eprintln!("test252 {variant} plan hashes: {}", hashes.join(" "));
+    }
     for (i, (req, p)) in reqs.iter().zip(&c.settled).enumerate() {
         let reference = planet_frame::plan_terrain_field(req, field.as_ref()).expect("the reference plan");
         assert_eq!(p.plan_hash, reference.plan_hash(), "{variant}: pose {i}: the rig drew another plan than plan_terrain_field");
     }
-    c
+    (c, heights)
 }
 
 fn baseline() -> BTreeMap<String, String> {
@@ -153,7 +226,7 @@ fn baseline() -> BTreeMap<String, String> {
 
 fn baseline_text(all: &[(&str, PathCounts)]) -> String {
     let mut s = String::from(
-        "# TEST-252 baseline: counts of main (base 996a11816) plus the TEST-252 counters on tests/data/test252-path.txt, written by oracle_test252 with TEST252_WRITE_BASELINE=1.\n# key value; the gate is counts(HEAD) <= these.\n",
+        "# TEST-252 baseline: counts of main (base 996a11816) plus the TEST-252 counters and the relief keyer fix on tests/data/test252-path.txt (every 3rd pose, rotated 208 deg about +z), written by oracle_test252 with TEST252_WRITE_BASELINE=1.\n# key value; the gate is counts(HEAD) <= these.\n",
     );
     s += &format!("path_hash {PATH_HASH:016x}\npath_poses {PATH_POSES}\n");
     for (variant, c) in all {
@@ -180,10 +253,22 @@ fn the_path_input_is_the_recording() {
 // spec: TEST-252
 #[test]
 fn work_counts_on_the_recorded_path_do_not_exceed_main() {
-    let all: Vec<(&str, PathCounts)> = VARIANTS.iter().map(|v| (*v, counts(v))).collect();
+    let runs: Vec<(&str, (PathCounts, Vec<f64>))> = VARIANTS.iter().map(|v| (*v, counts(v))).collect();
+    let all: Vec<(&str, PathCounts)> = runs.iter().map(|(v, (c, _))| (*v, c.clone())).collect();
     for (v, c) in &all {
         eprintln!("test252 {v}: {:?} frames {} exact {}", c.gated(), c.frames, c.exact_frames);
     }
+    // Sensitivity (path proof): the relief reaches the planner on this path, else a count that holds proves nothing for the relief.
+    let (plain, noise) = (&all[0].1, &all[1].1);
+    let differs = plain.settled.iter().zip(&noise.settled).any(|(a, b)| a.plan_hash != b.plan_hash)
+        || plain.gated() != noise.gated()
+        || plain.capped_per_pose() != noise.capped_per_pose();
+    let heights: Vec<String> = runs[1].1 .1.iter().map(|h| format!("{h:.1}")).collect();
+    assert!(
+        differs,
+        "relief not exercised: the plain and the relief world draw the same plans and count the same on the path; ground heights per pose (m): {}",
+        heights.join(" ")
+    );
     if std::env::var_os("TEST252_WRITE_BASELINE").is_some() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/test252-main.txt");
         std::fs::write(&path, baseline_text(&all)).expect("the baseline is written");
@@ -220,7 +305,7 @@ fn work_counts_on_the_recorded_path_do_not_exceed_main() {
 #[ignore = "un-ignore with PR #2104 (shared field per revision); tracked in docs/status.md"]
 fn the_path_builds_one_field_per_revision() {
     for v in VARIANTS {
-        let c = counts(v);
+        let (c, _) = counts(v);
         let bound = 1 + EDITS + LEGIT_CALLERS;
         assert!(
             c.field_builds <= bound,

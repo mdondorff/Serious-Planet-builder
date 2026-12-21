@@ -651,3 +651,26 @@ fn bowl_box_cache_respects_with_water_halo_replacement() {
     let fresh_thread = std::thread::scope(|s| s.spawn(|| f2.relief_nearest_bowl(dir)).join().unwrap());
     assert_eq!(same_thread, fresh_thread, "same-thread cached lookup must match a fresh thread bit for bit");
 }
+
+// spec: GEN-010, GEN-236, TEST-252
+#[test]
+fn the_batch_keyer_gives_the_per_tile_key_of_a_band_limited_field() {
+    // The planner keys a plan's nodes with `MeshKeyer`, a generated tile carries `mesh_key_field`: they must agree, or a relief world's
+    // resident tiles never match the plan and the view never settles on the exact frame (TEST-252, 2026-12-21).
+    use planet_generators::mesh::{mesh_key_field, MeshKeyer};
+    let noise_tbl = parse_table(NOISE_TOML);
+    let fields = [build_field(None), build_field(Some(&noise_tbl))];
+    assert!(fields[1].band_limit_version() > 0, "the noise fixture must band-limit, or this test checks only the plain key");
+    for field in fields {
+        let keyer = MeshKeyer::new(&field, &TangentWarp, 16, R);
+        for (level, x, y) in [(3u8, 5u32, 2u32), (12, 1000, 77), (14, 1 << 13, 1 << 13), (17, 70_001, 3)] {
+            let t = TileId::new(Face(0), level, x, y).unwrap();
+            assert_eq!(
+                keyer.key(t),
+                mesh_key_field(&field, &TangentWarp, t, 16, R),
+                "band limit {}: tile {t:?}",
+                field.band_limit_version()
+            );
+        }
+    }
+}

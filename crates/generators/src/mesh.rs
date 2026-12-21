@@ -150,6 +150,8 @@ pub struct MeshKeyer<'a> {
     climate_word: u64,
     implementation_hash: u64,
     mapping_hash: u64,
+    /// The field's band-limit version (GEN-236), a key word only when not 0, as in [`crate::height::cache_key_field`].
+    band_limit: u32,
     /// The keyer of the stage below, for the tiles this field passes through (STRM-029).
     below: Option<Box<MeshKeyer<'a>>>,
 }
@@ -167,6 +169,7 @@ impl<'a> MeshKeyer<'a> {
             climate_word: field.climate_version_word(),
             implementation_hash: hash_u64s(1, &crate::height::fold_str(field.implementation_id())),
             mapping_hash: hash_u64s(2, &crate::height::fold_str(map.id())),
+            band_limit: field.band_limit_version(),
             below: field.upstream().map(|u| Box::new(MeshKeyer::new(u, map, cells, radius_m))),
         }
     }
@@ -177,21 +180,21 @@ impl<'a> MeshKeyer<'a> {
                 return below.key(id);
             }
         }
-        let height_key = hash_u64s(
-            0x006b_6579,
-            &[
-                self.version,
-                u64::from(HASH_VERSION),
-                self.inputs.unwrap_or_else(|| self.field.inputs_hash_for(id, self.map)),
-                id.raw(),
-                u64::from(self.cells),
-                self.implementation_hash,
-                self.mapping_hash,
-                self.body_words[0],
-                self.body_words[1],
-                self.body_words[2],
-            ],
-        );
+        let words = [
+            self.version,
+            u64::from(HASH_VERSION),
+            self.inputs.unwrap_or_else(|| self.field.inputs_hash_for(id, self.map)),
+            id.raw(),
+            u64::from(self.cells),
+            self.implementation_hash,
+            self.mapping_hash,
+            self.body_words[0],
+            self.body_words[1],
+            self.body_words[2],
+            u64::from(self.band_limit),
+        ];
+        // The band-limit word enters only when not 0, as in `cache_key_field` (GEN-236): the key of a field without recipes is unchanged.
+        let height_key = hash_u64s(0x006b_6579, if self.band_limit > 0 { &words } else { &words[..10] });
         mesh_key_chain(height_key, self.cells, self.body_params, MESH_VERSION, SKIRT_FRACTION, self.climate_word)
     }
 }

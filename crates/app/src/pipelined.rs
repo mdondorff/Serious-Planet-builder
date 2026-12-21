@@ -394,8 +394,16 @@ pub fn run_script(
                 break;
             }
             if started.elapsed().as_secs() > SETTLE_LIMIT_S {
+                let wanted_missing = frame.pipeline.wanted.iter().filter(|(t, _)| !managed.resident().contains_key(t)).count();
                 return Err(format!(
-                    "view {n} did not settle within {SETTLE_LIMIT_S} s ({:?}, {} frames in flight)",
+                    "view {n} did not settle within {SETTLE_LIMIT_S} s (last frame: {:?}, plan for this request {}, {} nodes, {} blank, {} substituted, {} of {} wanted tiles not resident; {:?}, {} frames in flight)",
+                    draw.kind,
+                    frame.pipeline.plan_matches_request,
+                    draw.plan.nodes.len(),
+                    draw.blank,
+                    draw.substituted,
+                    wanted_missing,
+                    frame.pipeline.wanted.len(),
                     managed.manager().streamer().stats(),
                     fi.in_flight()
                 ));
