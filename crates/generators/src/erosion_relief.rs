@@ -878,7 +878,7 @@ impl ErosionField<'_> {
 
     /// The unit face-plane fall vector at hex vertex `(i, j)` of a stamp tiling of cell `cell_m` on `face` (rotated face plane): the driver surface's
     /// downhill direction at the vertex, turned a little by a hash so flat ground has a direction; this thread keeps it.
-    fn relief_hex_fall(&self, face: Face, cell_m: f64, i: i64, j: i64) -> [f64; 2] {
+    pub(super) fn relief_hex_fall(&self, face: Face, cell_m: f64, i: i64, j: i64) -> [f64; 2] {
         let key = (face.0, i, j, cell_m.to_bits());
         if let Some(v) = FALL_MEMO.with(|m| {
             let m = m.borrow();
@@ -1049,10 +1049,11 @@ impl ErosionField<'_> {
         self.relief_cap_sw2_min(c, r)
     }
 
-    /// Monotone upper bound on the driver surface's slope `slope_deg = atan(|grad(B_s + L_s)|)` in degrees over the cap `(centre, angular_radius)` (GEN-203, LOD-012).
-    /// Returns `90.0` when the cap touches a cube-edge cross-fade band or spans too many stencil cells.
-    pub(super) fn relief_cap_slope_max_deg(&self, centre: Vec3, angular_radius: f64) -> f64 {
-        let Some((layer, _)) = &self.layer else { return 90.0 };
+    /// Monotone bounds on the driver surface's slope, curvature, and node-product lattice over the cap `(centre, angular_radius)` (GEN-203, LOD-012).
+    /// Falls back to [`local_relief::CapDrivers::default`] when the cap touches a cube-edge cross-fade band or spans too many stencil cells.
+    pub(super) fn relief_cap_drivers(&self, centre: Vec3, angular_radius: f64, mask: u8) -> local_relief::CapDrivers {
+        let default = local_relief::CapDrivers::default();
+        let (Some((layer, _)), Some(stage)) = (&self.layer, &self.local_relief) else { return default };
         if !angular_radius.is_finite()
             || angular_radius < 0.0
             || angular_radius > 0.02
@@ -1060,65 +1061,178 @@ impl ErosionField<'_> {
             || centre.length() == 0.0
             || self.relief_cap_sw2_min(centre, angular_radius) < 1.0
         {
-            return 90.0;
+            return default;
         }
-        let (face, s, t) = direction_to_face(&TangentWarp, centre);
-        let rho_st = NODE_FACE_LIPSCHITZ * (angular_radius * (1.0 + 1e-9) + 1e-12);
-        let (s0, s1) = (s - rho_st, s + rho_st);
-        let (t0, t1) = (t - rho_st, t + rho_st);
+        // Exact spherical-cap projection into `(s, t)` face coordinates (tighter than `NODE_FACE_LIPSCHITZ * angular_radius`).
+        let c_unit = centre.normalized();
+        let (face, s, t) = direction_to_face(&TangentWarp, c_unit);
+        let c_x = c_unit.dot(face.u_axis());
+        let c_y = c_unit.dot(face.v_axis());
+        let c_z = c_unit.dot(face.normal());
+        let r_xz = libm::hypot(c_x, c_z);
+        let r_yz = libm::hypot(c_y, c_z);
+        let sin_a = libm::sin(angular_radius);
+        if c_z <= 0.0 || sin_a >= r_xz || sin_a >= r_yz {
+            return default;
+        }
+        let ds = (libm::asin((sin_a / r_xz).min(1.0)) / core::f64::consts::FRAC_PI_4) * (1.0 + 1e-9) + 1e-12;
+        let dt = (libm::asin((sin_a / r_yz).min(1.0)) / core::f64::consts::FRAC_PI_4) * (1.0 + 1e-9) + 1e-12;
+        let (s0, s1) = (s - ds, s + ds);
+        let (t0, t1) = (t - dt, t + dt);
         if s0 <= -1.0 || s1 >= 1.0 || t0 <= -1.0 || t1 >= 1.0 {
-            return 90.0;
+            return default;
         }
-        // Bound |grad B_s| (metres per radian) from adjacent stencil differences of the cubic B-spline on `face`.
+        let mut out = default;
+        // Compute signed derivative & Laplacian bounds of `B_s + L_s` in `(s, t)` coordinates.
         let res = self.src.res();
         let half = f64::from(res) * 0.5;
-        let (bi0, bi1) = (libm::floor((s0 + 1.0) * half) as i64 - 1, libm::floor((s1 + 1.0) * half) as i64 + 2);
-        let (bj0, bj1) = (libm::floor((t0 + 1.0) * half) as i64 - 1, libm::floor((t1 + 1.0) * half) as i64 + 2);
-        if bi1 < bi0 || bj1 < bj0 || (bi1 - bi0) > 7 || (bj1 - bj0) > 7 {
-            return 90.0;
-        }
-        let bw = (bi1 - bi0 + 1) as usize;
-        let bh = (bj1 - bj0 + 1) as usize;
-        let mut bvals = Vec::with_capacity(bw * bh);
-        for nj in bj0..=bj1 {
-            for ni in bi0..=bi1 {
-                let Ok(e) = crate::global::c1_node(&self.src, &TangentWarp, face, ni, nj) else { return 90.0 };
-                let v = match &self.relief_channels {
-                    None => e,
-                    Some(rc) => {
-                        let nd = face_to_direction(&TangentWarp, face, ni as f64 / half - 1.0, nj as f64 / half - 1.0);
-                        let (k, m) = rc.at(nd);
-                        m + k * (e - m)
+        let x_lo = (s0 + 1.0) * half;
+        let x_hi = (s1 + 1.0) * half;
+        let y_lo = (t0 + 1.0) * half;
+        let y_hi = (t1 + 1.0) * half;
+        let bi0 = libm::floor(x_lo) as i64 - 1;
+        let bi1 = libm::floor(x_hi) as i64 + 2;
+        let bj0 = libm::floor(y_lo) as i64 - 1;
+        let bj1 = libm::floor(y_hi) as i64 + 2;
+        if bi1 >= bi0 && bj1 >= bj0 && (bi1 - bi0) <= 7 && (bj1 - bj0) <= 7 {
+            let bw = (bi1 - bi0 + 1) as usize;
+            let bh = (bj1 - bj0 + 1) as usize;
+            let mut bvals = Vec::with_capacity(bw * bh);
+            let mut ok = true;
+            'fill: for nj in bj0..=bj1 {
+                for ni in bi0..=bi1 {
+                    let Ok(e) = crate::global::c1_node(&self.src, &TangentWarp, face, ni, nj) else {
+                        ok = false;
+                        break 'fill;
+                    };
+                    let v = match &self.relief_channels {
+                        None => e,
+                        Some(rc) => {
+                            let nd = face_to_direction(&TangentWarp, face, ni as f64 / half - 1.0, nj as f64 / half - 1.0);
+                            let (k, m) = rc.at(nd);
+                            m + k * (e - m)
+                        }
+                    };
+                    if !v.is_finite() {
+                        ok = false;
+                        break 'fill;
                     }
-                };
-                if !v.is_finite() {
-                    return 90.0;
-                }
-                bvals.push(v);
-            }
-        }
-        let (mut bdx, mut bdy) = (0.0f64, 0.0f64);
-        for r in 0..bh {
-            for c in 0..bw {
-                if c + 1 < bw {
-                    bdx = bdx.max((bvals[r * bw + c + 1] - bvals[r * bw + c]).abs());
-                }
-                if r + 1 < bh {
-                    bdy = bdy.max((bvals[(r + 1) * bw + c] - bvals[r * bw + c]).abs());
+                    bvals.push(v);
                 }
             }
+            if ok {
+                if let (Some(bd), Ok(Some(ld))) = (
+                    crate::erosion_layer::bspline_grid_deriv_bounds(&bvals, bw, bh, bi0, bj0, x_lo, x_hi, y_lo, y_hi),
+                    layer.smoothed_deriv_bounds_on_face(face, s0, s1, t0, t1),
+                ) {
+                    let half2 = half * half;
+                    let gs = (bd.gx.0 * half + ld.gx.0, bd.gx.1 * half + ld.gx.1);
+                    let gt = (bd.gy.0 * half + ld.gy.0, bd.gy.1 * half + ld.gy.1);
+                    let lss = (bd.lxx.0 * half2 + ld.lxx.0, bd.lxx.1 * half2 + ld.lxx.1);
+                    let ltt = (bd.lyy.0 * half2 + ld.lyy.0, bd.lyy.1 * half2 + ld.lyy.1);
+                    let lst = (bd.lxy.0 * half2 + ld.lxy.0, bd.lxy.1 * half2 + ld.lxy.1);
+                    let iv_mul = |a: (f64, f64), b: (f64, f64)| -> (f64, f64) {
+                        let p0 = a.0 * b.0;
+                        let p1 = a.0 * b.1;
+                        let p2 = a.1 * b.0;
+                        let p3 = a.1 * b.1;
+                        (p0.min(p1).min(p2).min(p3), p0.max(p1).max(p2).max(p3))
+                    };
+                    let min_abs = |lo: f64, hi: f64| -> f64 {
+                        if lo <= 0.0 && hi >= 0.0 {
+                            0.0
+                        } else {
+                            lo.abs().min(hi.abs())
+                        }
+                    };
+                    let k = core::f64::consts::FRAC_PI_4;
+                    let k2 = k * k;
+                    let u_lo = libm::tan(s0 * k);
+                    let u_hi = libm::tan(s1 * k);
+                    let v_lo = libm::tan(t0 * k);
+                    let v_hi = libm::tan(t1 * k);
+                    let u_min = min_abs(u_lo, u_hi);
+                    let u_max = u_lo.abs().max(u_hi.abs());
+                    let v_min = min_abs(v_lo, v_hi);
+                    let v_max = v_lo.abs().max(v_hi.abs());
+                    let inv_ss = ((1.0 + v_min * v_min / (1.0 + u_max * u_max)) / k2, (1.0 + v_max * v_max / (1.0 + u_min * u_min)) / k2);
+                    let inv_tt = ((1.0 + u_min * u_min / (1.0 + v_max * v_max)) / k2, (1.0 + u_max * u_max / (1.0 + v_min * v_min)) / k2);
+                    let fu = (u_lo / (1.0 + u_lo * u_lo), u_hi / (1.0 + u_hi * u_hi));
+                    let fv = (v_lo / (1.0 + v_lo * v_lo), v_hi / (1.0 + v_hi * v_hi));
+                    let r2 = (1.0 + u_min * u_min + v_min * v_min, 1.0 + u_max * u_max + v_max * v_max);
+                    let inv_st = iv_mul(iv_mul(fu, fv), (r2.0 / k2, r2.1 / k2));
+                    let inv_st_abs_hi = inv_st.0.abs().max(inv_st.1.abs());
+                    let half_diff = 0.5 * (inv_ss.1 - inv_tt.0).abs().max((inv_tt.1 - inv_ss.0).abs());
+                    let disc = libm::hypot(half_diff, inv_st_abs_hi);
+                    let lam_max = 0.5 * (inv_ss.1 + inv_tt.1) + disc;
+                    let lam_min = (0.5 * (inv_ss.0 + inv_tt.0) - disc).max(0.75 / k2);
+                    let eig_max = libm::sqrt(lam_max) * libm::hypot(gs.0.abs().max(gs.1.abs()), gt.0.abs().max(gt.1.abs()));
+                    let eig_min = libm::sqrt(lam_min) * libm::hypot(min_abs(gs.0, gs.1), min_abs(gt.0, gt.1));
+                    let sq_iv = |lo: f64, hi: f64| -> (f64, f64) {
+                        let a = min_abs(lo, hi);
+                        let b = lo.abs().max(hi.abs());
+                        (a * a, b * b)
+                    };
+                    let q_ss = iv_mul(inv_ss, sq_iv(gs.0, gs.1));
+                    let q_tt = iv_mul(inv_tt, sq_iv(gt.0, gt.1));
+                    let q_st = iv_mul(inv_st, iv_mul(gs, gt));
+                    let g2_lo = (q_ss.0 + q_tt.0 + 2.0 * q_st.0).max(0.0);
+                    let g2_hi = (q_ss.1 + q_tt.1 + 2.0 * q_st.1).max(0.0);
+                    let g_max_cand = eig_max.min(libm::sqrt(g2_hi));
+                    let g_min_cand = eig_min.max(libm::sqrt(g2_lo));
+                    let (g_min_raw, g_max_raw) = if g_min_cand <= g_max_cand { (g_min_cand, g_max_cand) } else { (eig_min, eig_max) };
+                    let g_max = g_max_raw * (1.0 + 1e-9) / self.radius_m;
+                    let g_min = g_min_raw * (1.0 - 1e-9) / self.radius_m;
+                    if g_max.is_finite() && g_min.is_finite() {
+                        out.slope_deg = (libm::atan(g_min).to_degrees().clamp(0.0, 90.0), libm::atan(g_max).to_degrees().clamp(0.0, 90.0));
+                    }
+                    let p_ss = iv_mul(inv_ss, lss);
+                    let p_tt = iv_mul(inv_tt, ltt);
+                    let p_st = iv_mul(inv_st, lst);
+                    let inv_r2 = 1.0 / (self.radius_m * self.radius_m);
+                    let lap_lo = (p_ss.0 + p_tt.0 + 2.0 * p_st.0) * inv_r2;
+                    let lap_hi = (p_ss.1 + p_tt.1 + 2.0 * p_st.1) * inv_r2;
+                    if lap_lo.is_finite() && lap_hi.is_finite() {
+                        let pad = 1e-9 * lap_lo.abs().max(lap_hi.abs()) + 1e-12;
+                        out.curvature = (lap_lo - pad, lap_hi + pad);
+                    }
+                }
+            }
         }
-        let kb = core::f64::consts::FRAC_PI_4 / half;
-        let gb_rad = (1.5 * (1.0 + 1e-9) / kb) * libm::hypot(bdx, bdy);
-        // Bound |grad L_s| (metres per radian) from the layer's cubic B-spline stencil differences.
-        let Ok(Some(gl_rad)) = layer.smoothed_grad_bound_on_face(face, s0, s1, t0, t1) else {
-            return 90.0;
-        };
-        let g_max = (gb_rad + gl_rad) / self.radius_m;
-        if !g_max.is_finite() {
-            return 90.0;
+        // Lower-bound each recipe's node-product lattice over the cap's possible 3 x 3 node stencils (skip when only the fallback is active).
+        let fb_bit = 1u8 << stage.lr.plan().fallback();
+        if (mask & !fb_bit) != 0 {
+            let n = layer.cells() as f64;
+            let stride = local_relief::NODE_STRIDE_CELLS as f64;
+            let x_lo = ((s0 + 1.0) * 0.5 * n - 0.5) / stride - local_relief::NODE_JITTER - 1e-6;
+            let x_hi = ((s1 + 1.0) * 0.5 * n - 0.5) / stride + local_relief::NODE_JITTER + 1e-6;
+            let y_lo = ((t0 + 1.0) * 0.5 * n - 0.5) / stride - local_relief::NODE_JITTER - 1e-6;
+            let y_hi = ((t1 + 1.0) * 0.5 * n - 0.5) / stride + local_relief::NODE_JITTER + 1e-6;
+            let ni_lo = libm::round(x_lo) as i64 - 1;
+            let ni_hi = libm::round(x_hi) as i64 + 1;
+            let nj_lo = libm::round(y_lo) as i64 - 1;
+            let nj_hi = libm::round(y_hi) as i64 + 1;
+            if ni_hi >= ni_lo && nj_hi >= nj_lo && (ni_hi - ni_lo) <= 6 && (nj_hi - nj_lo) <= 6 {
+                let mut lmin = [1.0f64; NODES];
+                let mut all_ok = true;
+                'nodes: for nj in nj_lo..=nj_hi {
+                    for ni in ni_lo..=ni_hi {
+                        let prod = self.relief_node(stage, face, ni, nj);
+                        for (m, &v) in lmin.iter_mut().zip(&prod) {
+                            if !v.is_finite() {
+                                all_ok = false;
+                                break 'nodes;
+                            }
+                            *m = (*m).min(v);
+                        }
+                    }
+                }
+                if all_ok {
+                    out.lattice_min = lmin;
+                }
+            }
         }
-        libm::atan(g_max).to_degrees().min(90.0)
+        out
     }
 
     /// Monotone lower bound on `sum_f w_f^2` over the cap `(centre, angular_radius)` (GEN-203, LOD-012):

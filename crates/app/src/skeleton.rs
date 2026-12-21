@@ -1562,6 +1562,9 @@ impl planet_generators::height::HeightField for CancelGuarded<'_> {
     fn band_limit_version(&self) -> u32 {
         self.inner.band_limit_version()
     }
+    fn bounds_version(&self) -> u32 {
+        self.inner.bounds_version()
+    }
     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
         self.inner.tile_deviation_bound_m(tile, cells, radius_m)
     }

@@ -1512,14 +1512,16 @@ impl HeightField for ErosionField<'_> {
                 } else {
                     let mask = self.relief_cap_recipe_mask(centre, angular_radius);
                     let sw2_min = self.relief_cap_sw2_min(centre, angular_radius);
-                    let slope_max_deg = self.relief_cap_slope_max_deg(centre, angular_radius);
+                    let drivers = self.relief_cap_drivers(centre, angular_radius, mask);
                     let c_unit = centre.normalized();
-                    let (n, p) = s.lr.range_for_cap(
+                    let fall = |face: u8, cell_m: f64, vi: i64, vj: i64| self.relief_hex_fall(planet_core::Face(face), cell_m, vi, vj);
+                    let (n, p) = s.lr.range_for_cap_with_fall(
                         mask,
                         sw2_min,
                         Some((bl_lo - *sea, bl_hi - *sea)),
-                        Some(slope_max_deg),
+                        Some(&drivers),
                         Some(([c_unit.x, c_unit.y, c_unit.z], angular_radius, self.radius_m)),
+                        Some(&fall),
                     );
                     (pre_lo - f_hi * n, pre_hi + f_hi * p)
                 }
@@ -1538,6 +1540,14 @@ impl HeightField for ErosionField<'_> {
     fn band_limit_version(&self) -> u32 {
         if self.local_relief.is_some() {
             crate::local_relief::LOCAL_RELIEF_BAND_LIMIT_VERSION
+        } else {
+            0
+        }
+    }
+
+    fn bounds_version(&self) -> u32 {
+        if self.local_relief.is_some() {
+            crate::local_relief::LOCAL_RELIEF_BOUNDS_VERSION
         } else {
             0
         }

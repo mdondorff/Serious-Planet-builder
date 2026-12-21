@@ -783,6 +783,8 @@ impl SelectionCache {
                 planet_core::hash::hash_u64s(3, &text(field.surface_id())),
                 // The reused values start over when the render floor changes (LOD-009, LOD-011).
                 planet_core::hash::hash_u64s(6, &[u64::from(p.min_level)]),
+                // Cached volumes/certs/caps start over when cap-bound tightness changes (GEN-203, LOD-012).
+                planet_core::hash::hash_u64s(7, &[u64::from(field.bounds_version())]),
             ],
         );
         let (previous, revision) = (self.hashes.revision, field.item_revision());

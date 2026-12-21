@@ -250,10 +250,113 @@ pub struct Family {
     pub max: f32,
 }
 
+/// Precomputed 2D min/max mip pyramid and adjacent-texel Lipschitz bounds for one clipped exemplar.
+/// Stored privately inside [`StampPack`] so public `Exemplar` / `Family` layouts and pack hashes stay unchanged.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ExemplarBounds {
+    n: usize,
+    max_du: f64,
+    max_dv: f64,
+    sides: Vec<usize>,
+    levels: Vec<Vec<(f32, f32)>>,
+}
+
+impl ExemplarBounds {
+    fn build(ex: &Exemplar) -> ExemplarBounds {
+        let n = ex.n;
+        let (mut max_du, mut max_dv) = (0.0f64, 0.0f64);
+        for y in 0..n {
+            for x in 0..n {
+                let v = f64::from(ex.h[y * n + x]);
+                if x + 1 < n {
+                    max_du = max_du.max((f64::from(ex.h[y * n + x + 1]) - v).abs());
+                }
+                if y + 1 < n {
+                    max_dv = max_dv.max((f64::from(ex.h[(y + 1) * n + x]) - v).abs());
+                }
+            }
+        }
+        let max_du = max_du * (1.0 + 1e-9);
+        let max_dv = max_dv * (1.0 + 1e-9);
+        let mut sides = Vec::new();
+        let mut levels: Vec<Vec<(f32, f32)>> = Vec::new();
+        let mut prev_side = n;
+        while prev_side > 1 {
+            let next_side = prev_side.div_ceil(2);
+            let mut next = Vec::with_capacity(next_side * next_side);
+            for ny in 0..next_side {
+                for nx in 0..next_side {
+                    let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+                    for dy in 0..2 {
+                        let py = ny * 2 + dy;
+                        if py >= prev_side {
+                            continue;
+                        }
+                        for dx in 0..2 {
+                            let px = nx * 2 + dx;
+                            if px >= prev_side {
+                                continue;
+                            }
+                            let (clo, chi) = match levels.last() {
+                                None => {
+                                    let v = ex.h[py * prev_side + px];
+                                    (v, v)
+                                }
+                                Some(prev) => prev[py * prev_side + px],
+                            };
+                            lo = lo.min(clo);
+                            hi = hi.max(chi);
+                        }
+                    }
+                    next.push((lo, hi));
+                }
+            }
+            sides.push(next_side);
+            levels.push(next);
+            prev_side = next_side;
+        }
+        ExemplarBounds { n, max_du, max_dv, sides, levels }
+    }
+
+    /// Conservative `(min, max)` over integer texel box `[i0, i1] x [j0, j1]` (inclusive, clamped to `n - 1`).
+    /// Scans `ex.h` directly for boxes up to `49 x 49` (zero mip-block inflation on L18-L21) and uses dyadic mip blocks above that;
+    /// nested integer boxes always yield nested intervals (`exact(B_in) subset exact(B_out) subset mip(B_out)`).
+    fn box_range(&self, ex: &Exemplar, i0: usize, i1: usize, j0: usize, j1: usize) -> (f64, f64) {
+        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+        if i1 - i0 <= 48 && j1 - j0 <= 48 {
+            for y in j0..=j1 {
+                let row = y * self.n;
+                for x in i0..=i1 {
+                    let v = ex.h[row + x];
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+            }
+            return (f64::from(lo), f64::from(hi));
+        }
+        let mut lvl = 1usize;
+        while lvl < self.levels.len() && ((i1 >> lvl) - (i0 >> lvl) > 3 || (j1 >> lvl) - (j0 >> lvl) > 3) {
+            lvl += 1;
+        }
+        let side = self.sides[lvl - 1];
+        let data = &self.levels[lvl - 1];
+        for y in (j0 >> lvl)..=(j1 >> lvl) {
+            let row = y * side;
+            for x in (i0 >> lvl)..=(i1 >> lvl) {
+                let (clo, chi) = data[row + x];
+                lo = lo.min(clo);
+                hi = hi.max(chi);
+            }
+        }
+        (f64::from(lo), f64::from(hi))
+    }
+}
+
 /// A pack of stamp families with its content hash (GEN-233).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StampPack {
     families: Vec<Family>,
+    bounds: Vec<Vec<ExemplarBounds>>,
     hash: [u8; 32],
 }
 
@@ -284,6 +387,7 @@ impl StampPack {
             }
             out.push(Family { name, texel_m, exemplars: clipped, min: lo, max: hi });
         }
+        let bounds: Vec<Vec<ExemplarBounds>> = out.iter().map(|f| f.exemplars.iter().map(ExemplarBounds::build).collect()).collect();
         let mut sha = Sha256::new();
         for f in &out {
             sha.update(&(f.name.len() as u32).to_le_bytes());
@@ -303,7 +407,12 @@ impl StampPack {
                 }
             }
         }
-        Ok(StampPack { families: out, hash: sha.finish() })
+        Ok(StampPack { families: out, bounds, hash: sha.finish() })
+    }
+
+    /// Precomputed per-exemplar bounds for family index `family`.
+    pub(crate) fn family_bounds(&self, family: usize) -> &[ExemplarBounds] {
+        &self.bounds[family]
     }
 
     /// The content hash.
@@ -403,6 +512,350 @@ pub fn stamp_value(
         w2 += wt * wt;
     }
     acc / libm::sqrt(w2)
+}
+
+/// Sound, algebraically monotone per-cap bounds `(lo, hi)` (in metres, intersected with `[-global.0, global.1]`)
+/// of one stamp recipe over an unrotated face-plane projection rectangle `[px_c - hx, px_c + hx] x [py_c - hy, py_c + hy]`
+/// (GEN-203, LOD-012). Falls back to `(-global.0, global.1)` whenever `hx` or `hy` is non-finite, negative, or exceeds `0.75 * cell_m`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stamp_cap_bounds(
+    family: &Family,
+    ex_bounds: &[ExemplarBounds],
+    cell_m: f64,
+    texel_m: f64,
+    salt: u32,
+    amplitude_m: f64,
+    face: u8,
+    px_c: f64,
+    py_c: f64,
+    hx: f64,
+    hy: f64,
+    fall: &dyn Fn(i64, i64) -> [f64; 2],
+    global: (f64, f64),
+) -> (f64, f64) {
+    if !hx.is_finite()
+        || !hy.is_finite()
+        || hx < 0.0
+        || hy < 0.0
+        || hx.max(hy) > 0.75 * cell_m
+        || !cell_m.is_finite()
+        || cell_m <= 0.0
+        || texel_m <= 0.0
+    {
+        return (-global.0, global.1);
+    }
+    let mut fall_memo: Vec<(i64, i64, [f64; 2])> = Vec::with_capacity(16);
+    let mut get_fall = |vi: i64, vj: i64| -> Option<[f64; 2]> {
+        for &(mi, mj, f) in &fall_memo {
+            if mi == vi && mj == vj {
+                return Some(f);
+            }
+        }
+        let f = fall(vi, vj);
+        if !(f[0].is_finite() && f[1].is_finite()) {
+            return None;
+        }
+        fall_memo.push((vi, vj, f));
+        Some(f)
+    };
+
+    // Exact monotone dyadic sub-cell cover of `[px_c - hx, px_c + hx] x [py_c - hy, py_c + hy]`.
+    // Because `s_k` is an exact power of 2, any nested sub-rectangle's clipped cells refine the outer rectangle's clipped cells.
+    let mut s_k = 2.0f64;
+    let target = 0.4 * hx.max(hy);
+    while s_k < target {
+        s_k *= 2.0;
+    }
+    let (x_lo, x_hi) = (px_c - hx, px_c + hx);
+    let (y_lo, y_hi) = (py_c - hy, py_c + hy);
+    let ix_min = libm::floor(x_lo / s_k) as i64;
+    let ix_max = libm::floor(x_hi / s_k) as i64;
+    let iy_min = libm::floor(y_lo / s_k) as i64;
+    let iy_max = libm::floor(y_hi / s_k) as i64;
+
+    let turn = HEX_TURN_DEG.to_radians();
+    let (cs, sn) = (libm::cos(turn), libm::sin(turn));
+    let hh = cell_m * 0.866_025_403_784_438_6;
+    let fam_lo = f64::from(family.min);
+    let fam_hi = f64::from(family.max);
+
+    let (mut out_lo, mut out_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut memo: Vec<(i64, i64, f64, f64)> = Vec::with_capacity(12);
+
+    for iy in iy_min..=iy_max {
+        let sy0 = (iy as f64 * s_k).max(y_lo);
+        let sy1 = ((iy + 1) as f64 * s_k).min(y_hi);
+        if sy0 > sy1 {
+            continue;
+        }
+        let scy = 0.5 * (sy0 + sy1);
+        let shy = (sy1 - scy).max(scy - sy0).max(0.0);
+        for ix in ix_min..=ix_max {
+            let sx0 = (ix as f64 * s_k).max(x_lo);
+            let sx1 = ((ix + 1) as f64 * s_k).min(x_hi);
+            if sx0 > sx1 {
+                continue;
+            }
+            let scx = 0.5 * (sx0 + sx1);
+            let shx = (sx1 - scx).max(scx - sx0).max(0.0);
+            let plane_c = [cs * scx - sn * scy, sn * scx + cs * scy];
+            // Exact half-range of linear functional `a * X + b * Y` over rotated image of `[scx +- shx] x [scy +- shy]`.
+            let half_range =
+                |a: f64, b: f64| -> f64 { ((a * cs + b * sn).abs() * shx + (-a * sn + b * cs).abs() * shy) * (1.0 + 1e-9) + 1e-12 };
+            let r_c = plane_c[1] / hh;
+            let q_c = plane_c[0] / cell_m - r_c * 0.5;
+            let s_c = q_c + r_c;
+            let delta_q = half_range(1.0 / cell_m, -0.5 / hh);
+            let delta_r = half_range(0.0, 1.0 / hh);
+            let delta_s = half_range(1.0 / cell_m, 0.5 / hh);
+            let (q_lo, q_hi) = (q_c - delta_q, q_c + delta_q);
+            let (r_lo, r_hi) = (r_c - delta_r, r_c + delta_r);
+            let (s_lo, s_hi) = (s_c - delta_s, s_c + delta_s);
+            let qi_min = libm::floor(q_lo) as i64;
+            let qi_max = libm::floor(q_hi) as i64;
+            let ri_min = libm::floor(r_lo) as i64;
+            let ri_max = libm::floor(r_hi) as i64;
+
+            memo.clear();
+            let mut vertex_range = |vi: i64, vj: i64| -> Option<(f64, f64)> {
+                for &(mi, mj, lo, hi) in &memo {
+                    if mi == vi && mj == vj {
+                        return Some((lo, hi));
+                    }
+                }
+                let f = get_fall(vi, vj)?;
+                let h = hash3(vi, vj, i64::from(face), salt);
+                let ex_idx = (h as usize) % family.exemplars.len();
+                let ex = &family.exemplars[ex_idx];
+                let (elo, ehi) = if ex.n < 2 {
+                    (fam_lo, fam_hi)
+                } else {
+                    let eb = &ex_bounds[ex_idx];
+                    let hv = hex_vertex(vi, vj, cell_m);
+                    let (dx, dy) = (plane_c[0] - hv[0], plane_c[1] - hv[1]);
+                    let half = ex.n as f64 * 0.5;
+                    let reach = (half - cell_m / texel_m - 1.0).max(0.0);
+                    let right = [f[1], -f[0]];
+                    let u = (dx * right[0] + dy * right[1]) / texel_m;
+                    let v = (dx * f[0] + dy * f[1]) / texel_m;
+                    let du_tex = half_range(right[0] / texel_m, right[1] / texel_m) + 1e-9;
+                    let dv_tex = half_range(f[0] / texel_m, f[1] / texel_m) + 1e-9;
+                    let ou = (unit(hash3(vi, vj, i64::from(face), salt ^ 0x55)) * 2.0 - 1.0) * reach;
+                    let ov = (unit(hash3(vi, vj, i64::from(face), salt ^ 0xaa)) * 2.0 - 1.0) * reach;
+                    let (u_c, v_c) = (half + ou + u, half + ov + v);
+                    let max_c = ex.n as f64 - 1.000_001;
+                    let (u_lo, u_hi) = ((u_c - du_tex).clamp(0.0, max_c), (u_c + du_tex).clamp(0.0, max_c));
+                    let (v_lo, v_hi) = ((v_c - dv_tex).clamp(0.0, max_c), (v_c + dv_tex).clamp(0.0, max_c));
+                    let bi0 = (libm::floor(u_lo) as usize).min(ex.n - 2);
+                    let bi1 = (libm::floor(u_hi) as usize).min(ex.n - 2);
+                    let bj0 = (libm::floor(v_lo) as usize).min(ex.n - 2);
+                    let bj1 = (libm::floor(v_hi) as usize).min(ex.n - 2);
+                    if (bi1 - bi0) <= 6 && (bj1 - bj0) <= 6 {
+                        // Exact bilinear extrema over `[u_lo, u_hi] x [v_lo, v_hi]` occur at the clipped cell corners.
+                        let (mut blo, mut bhi) = (f64::INFINITY, f64::NEG_INFINITY);
+                        for cj in bj0..=bj1 {
+                            let cv0 = (cj as f64).max(v_lo);
+                            let cv1 = ((cj + 1) as f64).min(v_hi);
+                            if cv0 > cv1 {
+                                continue;
+                            }
+                            let fv0 = cv0 - cj as f64;
+                            let fv1 = cv1 - cj as f64;
+                            let row0 = cj * ex.n;
+                            let row1 = (cj + 1) * ex.n;
+                            for ci in bi0..=bi1 {
+                                let cu0 = (ci as f64).max(u_lo);
+                                let cu1 = ((ci + 1) as f64).min(u_hi);
+                                if cu0 > cu1 {
+                                    continue;
+                                }
+                                let fu0 = cu0 - ci as f64;
+                                let fu1 = cu1 - ci as f64;
+                                let h00 = f64::from(ex.h[row0 + ci]);
+                                let h10 = f64::from(ex.h[row0 + ci + 1]);
+                                let h01 = f64::from(ex.h[row1 + ci]);
+                                let h11 = f64::from(ex.h[row1 + ci + 1]);
+                                let r0_u0 = h00 + fu0 * (h10 - h00);
+                                let r0_u1 = h00 + fu1 * (h10 - h00);
+                                let r1_u0 = h01 + fu0 * (h11 - h01);
+                                let r1_u1 = h01 + fu1 * (h11 - h01);
+                                for val in [
+                                    r0_u0 + fv0 * (r1_u0 - r0_u0),
+                                    r0_u1 + fv0 * (r1_u1 - r0_u1),
+                                    r0_u0 + fv1 * (r1_u0 - r0_u0),
+                                    r0_u1 + fv1 * (r1_u1 - r0_u1),
+                                ] {
+                                    blo = blo.min(val);
+                                    bhi = bhi.max(val);
+                                }
+                            }
+                        }
+                        if blo <= bhi {
+                            ((blo - 1e-12).max(fam_lo), (bhi + 1e-12).min(fam_hi))
+                        } else {
+                            (fam_lo, fam_hi)
+                        }
+                    } else {
+                        let i0 = (libm::floor(u_lo) as usize).min(ex.n - 1);
+                        let i1 = (libm::floor(u_hi) as usize + 1).min(ex.n - 1);
+                        let j0 = (libm::floor(v_lo) as usize).min(ex.n - 1);
+                        let j1 = (libm::floor(v_hi) as usize + 1).min(ex.n - 1);
+                        let (blo, bhi) = eb.box_range(ex, i0, i1, j0, j1);
+                        let ec = ex.at(u_c, v_c);
+                        let lsl = eb.max_du * du_tex + eb.max_dv * dv_tex;
+                        (blo.max(ec - lsl).max(fam_lo), bhi.min(ec + lsl).min(fam_hi))
+                    }
+                };
+                if elo > ehi {
+                    memo.push((vi, vj, fam_lo, fam_hi));
+                    return Some((fam_lo, fam_hi));
+                }
+                memo.push((vi, vj, elo, ehi));
+                Some((elo, ehi))
+            };
+
+            let mut eval_tri = |verts: [(i64, i64); 3], mut bl: [f64; 3], mut bh: [f64; 3]| -> bool {
+                for k in 0..3 {
+                    bl[k] = bl[k].clamp(0.0, 1.0);
+                    bh[k] = bh[k].clamp(0.0, 1.0);
+                }
+                // Refine once using b_0 + b_1 + b_2 = 1.
+                let mut rbl = bl;
+                let mut rbh = bh;
+                for k in 0..3 {
+                    let j1 = (k + 1) % 3;
+                    let j2 = (k + 2) % 3;
+                    rbl[k] = bl[k].max(1.0 - bh[j1] - bh[j2]).clamp(0.0, 1.0);
+                    rbh[k] = bh[k].min(1.0 - bl[j1] - bl[j2]).clamp(0.0, 1.0);
+                }
+                if (0..3).any(|k| rbl[k] > rbh[k]) {
+                    return true;
+                }
+                let wl = rbl.map(|b| {
+                    let b2 = b * b;
+                    b2 * b2
+                });
+                let wh = rbh.map(|b| {
+                    let b2 = b * b;
+                    b2 * b2
+                });
+                let mut a_lo = [0.0f64; 3];
+                let mut a_hi = [0.0f64; 3];
+                let mut elo = [0.0f64; 3];
+                let mut ehi = [0.0f64; 3];
+                let (mut sum_lo, mut sum_hi) = (0.0f64, 0.0f64);
+                let (mut cs_neg2, mut cs_pos2) = (0.0f64, 0.0f64);
+                for k in 0..3 {
+                    let j1 = (k + 1) % 3;
+                    let j2 = (k + 2) % 3;
+                    let ah =
+                        if wh[k] > 0.0 { (wh[k] / libm::sqrt(wh[k] * wh[k] + wl[j1] * wl[j1] + wl[j2] * wl[j2])).min(1.0) } else { 0.0 };
+                    if ah <= 0.0 {
+                        continue;
+                    }
+                    let al = if wl[k] > 0.0 { wl[k] / libm::sqrt(wl[k] * wl[k] + wh[j1] * wh[j1] + wh[j2] * wh[j2]) } else { 0.0 };
+                    let Some((lo_k, hi_k)) = vertex_range(verts[k].0, verts[k].1) else {
+                        return false;
+                    };
+                    a_lo[k] = al;
+                    a_hi[k] = ah;
+                    elo[k] = lo_k;
+                    ehi[k] = hi_k;
+                    sum_lo += if lo_k >= 0.0 { al * lo_k } else { ah * lo_k };
+                    sum_hi += if hi_k >= 0.0 { ah * hi_k } else { al * hi_k };
+                    if lo_k < 0.0 {
+                        cs_neg2 += lo_k * lo_k;
+                    }
+                    if hi_k > 0.0 {
+                        cs_pos2 += hi_k * hi_k;
+                    }
+                }
+                let t_lo_v2 = sum_lo.max(-libm::sqrt(cs_neg2));
+                let t_hi_v2 = sum_hi.min(libm::sqrt(cs_pos2));
+                let mut t_lo = t_lo_v2;
+                let mut t_hi = t_hi_v2;
+                // Exact monotone box-midpoint Taylor bound preserving correlation across `alpha_k = b_k^4 / sqrt(sum b_j^8)`.
+                let n_min2 = wl[0] * wl[0] + wl[1] * wl[1] + wl[2] * wl[2];
+                if n_min2 > 0.0 {
+                    let b_mid = [0.5 * (rbl[0] + rbh[0]), 0.5 * (rbl[1] + rbh[1]), 0.5 * (rbl[2] + rbh[2])];
+                    let rb = [0.5 * (rbh[0] - rbl[0]), 0.5 * (rbh[1] - rbl[1]), 0.5 * (rbh[2] - rbl[2])];
+                    let w_mid = b_mid.map(|b| {
+                        let b2 = b * b;
+                        b2 * b2
+                    });
+                    let n_mid = libm::sqrt(w_mid[0] * w_mid[0] + w_mid[1] * w_mid[1] + w_mid[2] * w_mid[2]);
+                    let mut g_lo_mid = 0.0f64;
+                    let mut g_hi_mid = 0.0f64;
+                    for k in 0..3 {
+                        let ak = w_mid[k] / n_mid;
+                        g_lo_mid += ak * elo[k];
+                        g_hi_mid += ak * ehi[k];
+                    }
+                    let mut slack = 0.0f64;
+                    for m in 0..3 {
+                        if rb[m] <= 0.0 || rbh[m] <= 0.0 {
+                            continue;
+                        }
+                        let j1 = (m + 1) % 3;
+                        let j2 = (m + 2) % 3;
+                        let other_min2 = wl[j1] * wl[j1] + wl[j2] * wl[j2];
+                        let factor_m = if other_min2 == 0.0 {
+                            4.0 / rbl[m]
+                        } else {
+                            let x = libm::pow(3.0 * other_min2, 0.125).clamp(rbl[m], rbh[m]);
+                            let x2 = x * x;
+                            let x4 = x2 * x2;
+                            4.0 * (x2 * x) / libm::sqrt(x4 * x4 + other_min2)
+                        };
+                        let ps = [a_lo[m] * t_lo_v2, a_lo[m] * t_hi_v2, a_hi[m] * t_lo_v2, a_hi[m] * t_hi_v2];
+                        let ag_lo = ps[0].min(ps[1]).min(ps[2]).min(ps[3]);
+                        let ag_hi = ps[0].max(ps[1]).max(ps[2]).max(ps[3]);
+                        let diff_m = (elo[m] - ag_hi).abs().max((ehi[m] - ag_lo).abs());
+                        slack += factor_m * diff_m * rb[m];
+                    }
+                    slack = slack * (1.0 + 1e-9) + 1e-12;
+                    let cand_lo = t_lo_v2.max(g_lo_mid - slack);
+                    let cand_hi = t_hi_v2.min(g_hi_mid + slack);
+                    if cand_lo <= cand_hi {
+                        t_lo = cand_lo;
+                        t_hi = cand_hi;
+                    }
+                }
+                out_lo = out_lo.min(t_lo);
+                out_hi = out_hi.max(t_hi);
+                true
+            };
+
+            for ri in ri_min..=ri_max {
+                for qi in qi_min..=qi_max {
+                    let qf = qi as f64;
+                    let rf = ri as f64;
+                    let sum_i = (qi + ri) as f64;
+                    if s_lo <= sum_i + 1.0 && s_hi >= sum_i {
+                        let bl = [sum_i + 1.0 - s_hi, q_lo - qf, r_lo - rf];
+                        let bh = [sum_i + 1.0 - s_lo, q_hi - qf, r_hi - rf];
+                        if !eval_tri([(qi, ri), (qi + 1, ri), (qi, ri + 1)], bl, bh) {
+                            return (-global.0, global.1);
+                        }
+                    }
+                    if s_hi >= sum_i + 1.0 && s_lo <= sum_i + 2.0 {
+                        let bl = [s_lo - (sum_i + 1.0), qf + 1.0 - q_hi, rf + 1.0 - r_hi];
+                        let bh = [s_hi - (sum_i + 1.0), qf + 1.0 - q_lo, rf + 1.0 - r_lo];
+                        if !eval_tri([(qi + 1, ri + 1), (qi, ri + 1), (qi + 1, ri)], bl, bh) {
+                            return (-global.0, global.1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if out_lo > out_hi || !out_lo.is_finite() || !out_hi.is_finite() {
+        return (-global.0, global.1);
+    }
+    let lo_m = out_lo * amplitude_m;
+    let hi_m = out_hi * amplitude_m;
+    let pad = 1e-9 * lo_m.abs().max(hi_m.abs()) + 1e-12;
+    ((lo_m - pad).max(-global.0), (hi_m + pad).min(global.1))
 }
 
 #[cfg(test)]
@@ -513,5 +966,135 @@ mod tests {
         }
         println!("hash {}", hex(pack.hash()));
         assert_eq!(pack.families().len(), 2);
+    }
+
+    #[test]
+    fn exemplar_bounds_pyramid_is_sound_and_nested_including_odd_sizes() {
+        // spec: GEN-203, LOD-012, TEST-242
+        for n in [17usize, 32, 63] {
+            let mut h = Vec::with_capacity(n * n);
+            for y in 0..n {
+                for x in 0..n {
+                    let hval = hash3(x as i64, y as i64, n as i64, 0x7711);
+                    h.push((unit(hval) * 5.0 - 2.5) as f32);
+                }
+            }
+            let ex = Exemplar { n, h };
+            let eb = ExemplarBounds::build(&ex);
+            let mut last = 1u64;
+            let mut next = || {
+                last = last.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                ((last >> 33) as usize) % n
+            };
+            for _ in 0..400 {
+                let (a, b) = (next(), next());
+                let (c, d) = (next(), next());
+                let (i0, i1) = (a.min(b), a.max(b));
+                let (j0, j1) = (c.min(d), c.max(d));
+                let (lo, hi) = eb.box_range(&ex, i0, i1, j0, j1);
+                let (mut exact_lo, mut exact_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for y in j0..=j1 {
+                    for x in i0..=i1 {
+                        let v = f64::from(ex.h[y * n + x]);
+                        exact_lo = exact_lo.min(v);
+                        exact_hi = exact_hi.max(v);
+                    }
+                }
+                assert!(lo <= exact_lo && hi >= exact_hi, "n={n} [{i0},{i1}]x[{j0},{j1}]: [{lo},{hi}] misses [{exact_lo},{exact_hi}]");
+                let (si0, si1) = ((i0 + 1).min(i1), i1.saturating_sub(1).max((i0 + 1).min(i1)));
+                let (sj0, sj1) = ((j0 + 1).min(j1), j1.saturating_sub(1).max((j0 + 1).min(j1)));
+                let (slo, shi) = eb.box_range(&ex, si0, si1, sj0, sj1);
+                assert!(lo <= slo && hi >= shi, "n={n} inner [{slo},{shi}] not in outer [{lo},{hi}]");
+            }
+        }
+    }
+
+    #[test]
+    fn stamp_cap_bounds_are_sound_nested_and_tight_at_level_20() {
+        // spec: GEN-203, LOD-012, TEST-242
+        let make = |s: u32| -> Exemplar {
+            let n = 64usize;
+            let mut h = Vec::with_capacity(n * n);
+            for y in 0..n {
+                for x in 0..n {
+                    let fx = x as f64 / n as f64 * core::f64::consts::TAU;
+                    let fy = y as f64 / n as f64 * core::f64::consts::TAU;
+                    let v = 1.6 * libm::sin(2.0 * fx + f64::from(s)) * libm::cos(2.0 * fy) + 0.5 * libm::sin(4.0 * fx - 3.0 * fy);
+                    h.push(v as f32);
+                }
+            }
+            Exemplar { n, h }
+        };
+        let pack = StampPack::new(vec![("rock".to_string(), 2.0, vec![make(1), make(2), make(3)])]).unwrap();
+        let fam = &pack.families()[0];
+        let eb = pack.family_bounds(0);
+        let cell_m = 112.0;
+        let texel_m = 2.0;
+        let amp = 3.0;
+        let salt_v = 0x51a0_0001u32;
+        let s3 = libm::sqrt(3.0);
+        let global = ((-f64::from(fam.min)).max(0.0) * s3 * amp, f64::from(fam.max).max(0.0) * s3 * amp);
+        let fall = |vi: i64, vj: i64| -> [f64; 2] {
+            let ang = unit(hash3(vi, vj, 0, 0xfa11)) * core::f64::consts::TAU;
+            [libm::cos(ang), libm::sin(ang)]
+        };
+
+        let turn = HEX_TURN_DEG.to_radians();
+        let (cs, sn) = (libm::cos(turn), libm::sin(turn));
+        let radii_m = [0.64, 6.4, 20.0, 40.0, 64.0];
+        let mut l20_widths = Vec::new();
+        for case in 0..32usize {
+            // Mix interior points and points straddling hex triangle edges/vertices (in unrotated face-plane metres).
+            let pc_unrot = match case % 4 {
+                0 => {
+                    let v = hex_vertex(case as i64, 1, cell_m);
+                    [cs * v[0] + sn * v[1], -sn * v[0] + cs * v[1]]
+                }
+                1 => {
+                    let v0 = hex_vertex(0, 0, cell_m);
+                    let v1 = hex_vertex(1, 0, cell_m);
+                    let rx = 0.5 * (v0[0] + v1[0]) + (case as f64) * 0.13;
+                    let ry = 0.5 * (v0[1] + v1[1]) - (case as f64) * 0.07;
+                    [cs * rx + sn * ry, -sn * rx + cs * ry]
+                }
+                _ => [case as f64 * 17.3 - 90.0, case as f64 * 23.1 - 120.0],
+            };
+            let mut prev: Option<(f64, f64)> = None;
+            for &rad in &radii_m {
+                let (lo, hi) =
+                    stamp_cap_bounds(fam, eb, cell_m, texel_m, salt_v, amp, 0, pc_unrot[0], pc_unrot[1], rad, rad * 0.9, &fall, global);
+                assert!(lo >= -global.0 - 1e-12 && hi <= global.1 + 1e-12 && lo <= hi);
+                if (rad - 6.4).abs() < 1e-9 {
+                    l20_widths.push(hi - lo);
+                }
+                if let Some((plo, phi)) = prev {
+                    assert!(lo <= plo + 1e-6 && hi >= phi - 1e-6, "case {case} rad={rad}: inner [{plo}, {phi}] not in outer [{lo}, {hi}]");
+                }
+                // Off-centre child rectangle strictly inside [pc_unrot +- (rad, rad*0.9)].
+                let child_hx = rad * 0.35;
+                let child_hy = rad * 0.9 * 0.35;
+                let ang = (case as f64) * 1.1;
+                let ccx = pc_unrot[0] + 0.5 * rad * libm::cos(ang);
+                let ccy = pc_unrot[1] + 0.5 * rad * 0.9 * libm::sin(ang);
+                let (clo, chi) = stamp_cap_bounds(fam, eb, cell_m, texel_m, salt_v, amp, 0, ccx, ccy, child_hx, child_hy, &fall, global);
+                assert!(
+                    lo <= clo + 1e-6 && hi >= chi - 1e-6,
+                    "case {case} rad={rad}: off-centre child [{clo}, {chi}] not in outer [{lo}, {hi}]"
+                );
+                // Soundness over sampled points in the unrotated rectangle rotated into the hex plane.
+                for k in 0..80usize {
+                    let rx = pc_unrot[0] + (unit(hash3(case as i64, k as i64, (rad * 10.0) as i64, 0x11)) * 2.0 - 1.0) * rad;
+                    let ry = pc_unrot[1] + (unit(hash3(case as i64, k as i64, (rad * 10.0) as i64, 0x22)) * 2.0 - 1.0) * (rad * 0.9);
+                    let pt = [cs * rx - sn * ry, sn * rx + cs * ry];
+                    let v = amp * stamp_value(fam, cell_m, texel_m, salt_v, 0, pt, &|i, j| fall(i, j));
+                    assert!(v >= lo && v <= hi, "case {case} rad={rad} pt={pt:?}: {v} outside [{lo}, {hi}]");
+                }
+                prev = Some((lo, hi));
+            }
+        }
+        l20_widths.sort_by(f64::total_cmp);
+        let p50 = l20_widths[l20_widths.len() / 2];
+        let gwidth = global.0 + global.1;
+        assert!(p50 < 0.6 * gwidth, "expected L20 cap p50 width {p50:.2} m < 60% of global {gwidth:.2} m");
     }
 }
