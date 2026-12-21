@@ -1,0 +1,9 @@
+override constants: SURFACE_MATERIAL=1
+source: before-main.wgsl fnv64 9ed257c9bdb7b236 (C:\DEV\Serious-Planet-Builder\.claude\worktrees\agent-a33b0854025bcc1dc\target/shader-dump/r1-pack/before-main.wgsl)
+source: after-spike.wgsl fnv64 1ea385f5c7e28db8 (C:\DEV\Serious-Planet-Builder\.claude\worktrees\agent-a33b0854025bcc1dc\target/shader-dump/r1-pack/after-spike.wgsl)
+file                                         entry point                  stage     registers      local B      stack B     binary B
+before-main.wgsl                             vs+fs_lit_atmo               VS              120            0            0        44416
+before-main.wgsl                             vs+fs_lit_atmo               FS              168            0            0       181632
+after-spike.wgsl                             vs+fs_lit_atmo               VS              120            0            0        44416
+after-spike.wgsl                             vs+fs_lit_atmo               FS              168            0            0 182272 (+640)
+caveats: (1) local B is the lower 32 bits of the driver's "Local Memory Size" (the upper half holds a constant); (2) it counts register spills and indexed arrays together, per thread; (3) this driver reports no instruction count and no ISA.
