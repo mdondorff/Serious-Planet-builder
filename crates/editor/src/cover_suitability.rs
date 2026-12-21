@@ -679,7 +679,8 @@ pub fn canonical_surface_normal(dir: Vec3, radius_m: f64, baseline_m: f64, heigh
     (normal, slope_deg)
 }
 
-fn cell_face_bounds(cell: TileId) -> (Face, f64, f64, f64, f64) {
+/// The face and `(s0, s1, t0, t1)` face-coordinate bounds of a placement cell.
+pub fn cell_face_bounds(cell: TileId) -> (Face, f64, f64, f64, f64) {
     let n = f64::from(1u32 << cell.level());
     let s0 = 2.0 * f64::from(cell.x()) / n - 1.0;
     let s1 = 2.0 * f64::from(cell.x() + 1) / n - 1.0;
@@ -838,7 +839,7 @@ fn frac(x: f64) -> f64 {
 
 /// Progressive 2D R2 low-discrepancy stencil with cell-hashed shift & orientation (`ADR 0145` point 3).
 /// Every prefix `0..k` is evenly distributed across `[0, 1)^2` with zero cross-cell axis grid.
-fn progressive_stencil_uv(cell: TileId, class: CoverClass, seed: u64, index: usize) -> (f64, f64) {
+pub(crate) fn progressive_stencil_uv(cell: TileId, class: CoverClass, seed: u64, index: usize) -> (f64, f64) {
     // Plastic constant phi_2 = 1.32471795724474602596... (Roberts R2 progressive sequence).
     const ALPHA1: f64 = 0.754_877_666_246_692_7;
     const ALPHA2: f64 = 0.569_840_290_998_053_2;
@@ -880,6 +881,34 @@ pub fn place_cell(
     sample_drivers: &dyn Fn(Vec3) -> ([f64; 11], Option<usize>),
     sample_height: &dyn Fn(Vec3) -> f64,
     sample_liquid_depth: &dyn Fn(Vec3) -> f64,
+) -> PlacementCellResult {
+    place_cell_with(
+        cell,
+        class,
+        radius_m,
+        seed,
+        mat_table,
+        cover_table,
+        sample_drivers,
+        sample_height,
+        sample_liquid_depth,
+        DEFAULT_NORMAL_BASELINE_M,
+    )
+}
+
+/// [`place_cell`] with an explicit candidate normal baseline in metres (X2 spike: the mesh-normal baseline until R1 picks one).
+#[allow(clippy::too_many_arguments)]
+pub fn place_cell_with(
+    cell: TileId,
+    class: CoverClass,
+    radius_m: f64,
+    seed: u64,
+    mat_table: &SurfaceMaterialTable,
+    cover_table: &CoverKindTable,
+    sample_drivers: &dyn Fn(Vec3) -> ([f64; 11], Option<usize>),
+    sample_height: &dyn Fn(Vec3) -> f64,
+    sample_liquid_depth: &dyn Fn(Vec3) -> f64,
+    normal_baseline_m: f64,
 ) -> PlacementCellResult {
     let (face, s0, s1, t0, t1) = cell_face_bounds(cell);
     let centre_dir = face_to_direction(&TangentWarp, face, (s0 + s1) * 0.5, (t0 + t1) * 0.5);
@@ -925,7 +954,7 @@ pub fn place_cell(
 
         // Exact canonical normal and slope exclusion per kind at candidate direction (IC9).
         let height_m = sample_height(dir);
-        let (normal, slope_deg) = canonical_surface_normal(dir, radius_m, DEFAULT_NORMAL_BASELINE_M, sample_height);
+        let (normal, slope_deg) = canonical_surface_normal(dir, radius_m, normal_baseline_m, sample_height);
         let mut s_class = 0.0f64;
         for (w, kind) in weights.iter_mut().zip(class_kinds.iter()) {
             if !slope_deg.is_finite() || slope_deg > kind.slope_max_deg {
