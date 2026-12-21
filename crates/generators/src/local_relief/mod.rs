@@ -444,7 +444,7 @@ impl LocalRelief {
                 x
             };
             let s_nonfb_max_safe = s_nonfb_max * (1.0 + 1e-12) + 1e-12;
-            if s_nonfb_max_safe < 1.0 {
+            if active[fb] && s_nonfb_max_safe < 1.0 {
                 let fb_p = pow_p(1.0 - s_nonfb_max_safe);
                 for i in 0..recipes.len() {
                     if i != fb && active[i] {
@@ -692,11 +692,12 @@ mod tests {
     use super::*;
     use planet_world_def::BodyId;
 
+    // spec: GEN-203, LOD-012
     #[test]
     fn height_pruned_nonfallback_still_bounds_other_recipe_share_and_nests() {
         let radius_m = 6_371_000.0;
         let no_fall = |_f: u8, _c: f64, _i: i64, _j: i64| [0.0, 0.0];
-        for blend_power in [2u32, 3u32] {
+        for blend_power in [2u32, 3u32, 4u32] {
             let toml = format!(
                 r#"
 schema_version = 5

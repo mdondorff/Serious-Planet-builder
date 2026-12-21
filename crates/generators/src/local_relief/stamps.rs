@@ -575,6 +575,7 @@ pub(crate) fn stamp_cap_bounds(
 
     let turn = HEX_TURN_DEG.to_radians();
     let (cs, sn) = (libm::cos(turn), libm::sin(turn));
+    let uv_pad = 1e-9 + 1e-13 * ((px_c.abs() + hx) + (py_c.abs() + hy)) * (cs.abs() + sn.abs()) / texel_m;
     let hh = cell_m * 0.866_025_403_784_438_6;
     let fam_lo = f64::from(family.min);
     let fam_hi = f64::from(family.max);
@@ -638,7 +639,6 @@ pub(crate) fn stamp_cap_bounds(
                     let right = [f[1], -f[0]];
                     let u = (dx * right[0] + dy * right[1]) / texel_m;
                     let v = (dx * f[0] + dy * f[1]) / texel_m;
-                    let uv_pad = 1e-9 + 1e-13 * ((plane_c[0].abs() + hx) + (plane_c[1].abs() + hy)) / texel_m;
                     let du_tex = half_range(right[0] / texel_m, right[1] / texel_m) + uv_pad;
                     let dv_tex = half_range(f[0] / texel_m, f[1] / texel_m) + uv_pad;
                     let ou = (unit(hash3(vi, vj, i64::from(face), salt ^ 0x55)) * 2.0 - 1.0) * reach;
