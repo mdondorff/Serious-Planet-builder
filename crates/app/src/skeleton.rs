@@ -349,7 +349,7 @@ fn generate_pipeline_json(o: &Options, out: &mut dyn Write) -> Result<(), String
             let text = std::fs::read_to_string(p).map_err(|e| format!("reading {}: {e}", p.display()))?;
             planet_world_def::toml_io::parse_definition(&text).map_err(|e| format!("{}: {e}", p.display()))?
         }
-        None => planet_world_def::WorldDefinition::single_planet(RADIUS_M, o.seed),
+        None => crate::worldfield::default_world(o.seed, RADIUS_M),
     });
     let ctx = planet_world_def::GenContext::new(&def);
     let radius_m = ctx.body_radius_m(planet_world_def::BodyId::PLANET).map_err(|e| format!("the body of the definition: {e}"))?;
@@ -1178,7 +1178,7 @@ pub fn render_terrain(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Res
             requests.push(TerrainRequest { camera: then_camera, ..request.clone() });
             shown = then_name;
         }
-        let (frame, log) = crate::pipelined::run_script(ctx, &world, &requests, o.gen_workers(), o.lockstep, out)?;
+        let (frame, log, _summary) = crate::pipelined::run_script(ctx, &world, &requests, o.gen_workers(), o.lockstep, out)?;
         writeln!(out, "terrain {shown} ({}) pipelined: {} frames drawn", view.name(), log.len()).map_err(err)?;
         if let Some(path) = &o.out {
             write_frame(&frame, path, out)?;
@@ -1402,8 +1402,8 @@ fn world_of_bundle(w: &planet_frame::BundleWorld, b: &planet_frame::TerrainBundl
     Ok(terrain)
 }
 
-/// Tile meshes of the run's world field. Each load builds the field afresh (cheap: it only reads the definition and holds the
-/// bake by reference), so the source owns the world and no borrowed field has to outlive the streamer's workers.
+/// Tile meshes of the run's world field. Each load borrows the world's shared field (`Arc<dyn HeightField>`), which rebuilds only when the
+/// definition or an edit changes its key, so the source owns only the world and no borrowed field has to outlive the streamer's workers.
 pub(crate) struct MeshSource {
     pub(crate) world: std::sync::Arc<WorldTerrain>,
     pub(crate) max_level: u8,
@@ -1561,6 +1561,9 @@ impl planet_generators::height::HeightField for CancelGuarded<'_> {
     }
     fn band_limit_version(&self) -> u32 {
         self.inner.band_limit_version()
+    }
+    fn bounds_version(&self) -> u32 {
+        self.inner.bounds_version()
     }
     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
         self.inner.tile_deviation_bound_m(tile, cells, radius_m)
@@ -2380,7 +2383,6 @@ mod tests {
     #[test]
     fn a_bundle_of_a_stored_bake_replays_from_the_store_and_a_bake_beyond_the_memory_limit_without_one_says_so() {
         use planet_frame::{plan_terrain, BundleWorld, TerrainBundle, TerrainRequest, TerrainView};
-        use planet_generators::height::HeightField;
         let seed = crate::parse_args(&["test-render".to_string(), "--scene".to_string(), "lit".to_string()]).expect("options").seed;
         let def = planet_world_def::WorldDefinition::single_planet(RADIUS_M, seed);
         let toml = planet_world_def::toml_io::to_toml(&def).unwrap();

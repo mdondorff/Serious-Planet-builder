@@ -1,5 +1,5 @@
 # Instancing: components, oracles and design seeds
-Status: proposed design concept, non-binding (cartographer, 2026-12-11 to 2026-12-18, after Fable's and Carbon's reviews; moved into the repo 2026-12-18). Epic: `docs/epics/instancing.md`. Placement rules: the cover-placement ADR (draft; ID from the lead).
+Status: proposed design concept, non-binding (cartographer, 2026-12-11 to 2026-12-18, after Fable's and Carbon's reviews; moved into the repo 2026-12-18). Epic: `docs/epics/instancing.md`. Placement rules: ADR 0145 (proposed).
 Binding versions live in each OpenSpec change's design and tasks; current values live in the specs (ADR 0055). Rules P1-P5 as in `ground-textures-testability.md`. Numbers checked against main on 2026-12-18; re-check before a sprint takes a row.
 
 ## 1. Components

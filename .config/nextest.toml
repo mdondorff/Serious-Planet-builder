@@ -2,6 +2,12 @@
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 3 }
 
+# TEST-252, owner 2026-12-21: Windows WARP CI > 180 s (local 105 s, lavapipe 156 s). Declared limit 300 s (5 x 60 s) for this one test;
+# other tests keep 180 s. The first matching override sets a value, so this one comes first. No test is skipped, retried or changed.
+[[profile.default.overrides]]
+filter = 'package(=planet) and binary(oracle_all) and test(=oracle_test252::work_counts_on_the_recorded_path_do_not_exceed_main)'
+slow-timeout = { period = "60s", terminate-after = 5 }
+
 # Declared limit (approved by the planner, 2026-10-29). `gpu_window::the_window_path_opens_runs_the_flight_lit_with_the_atmosphere_and_closes` opens the
 # window on the default 256-cell world twice at once (a plain run and a look-file run), and is the one test that does. On the Windows CI runner it
 # took 162 s, 250 s and 262 s in three runs, 142 s of the last one in the floor tiles of the default bake (`TIMING` of #881); the limit of the

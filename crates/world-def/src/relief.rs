@@ -217,6 +217,63 @@ const NOISE_KEYS_2: [&str; 1] = ["gully_slope_deg"];
 const STAMP_KEYS: [&str; 3] = ["stamp", "cell_m", "texel_m"];
 
 impl ReliefTable {
+    /// The shipped Earth preset relief recipe table (`GEN-238`, SPIKE-166 `recipes-r2`, S-Erosion-10 D2 default:
+    /// `rock` as built-in hex-tiled stamps with `cell_m = 112`, `texel_m = 2`, provisional `wider-ramp` + `GEN-239`
+    /// `when_breakup = [("slope_deg", 8.0)]` rock row for the E2 owner look, and `meadow` as the noise fallback,
+    /// `blend_power = 3`). `crates/world-def/tests/fixtures/relief_r2_stamps.toml` stays frozen for generator fixture tests.
+    pub fn earth() -> ReliefTable {
+        ReliefTable {
+            blend_power: 3,
+            recipes: vec![
+                Recipe {
+                    name: "rock".into(),
+                    fallback: false,
+                    when: vec![
+                        ("slope_deg", [16.0, 42.0, 90.0, 91.0]),
+                        ("curvature", [-1.0, -1.0, 0.0015, 0.006]),
+                        ("hardness", [0.0, 0.3, 2.0, 3.0]),
+                    ],
+                    when_breakup: vec![("slope_deg", 8.0)],
+                    response_slope_deg: Some([15.0, 55.0, 90.0, 91.0]),
+                    response_height_over_sea_m: None,
+                    response_slope_breakup: 0.0,
+                    response_height_breakup: 0.0,
+                    slope_floor: 0.2,
+                    amplitude_m: 3.0,
+                    slope_max_deg: 90.0,
+                    method: Method::Stamps(StampTerms { stamp: "rock".into(), cell_m: 112.0, texel_m: 2.0 }),
+                },
+                Recipe {
+                    name: "meadow".into(),
+                    fallback: true,
+                    when: Vec::new(),
+                    when_breakup: Vec::new(),
+                    response_slope_deg: Some([-1.0, 12.0, 90.0, 91.0]),
+                    response_height_over_sea_m: None,
+                    response_slope_breakup: 0.0,
+                    response_height_breakup: 0.0,
+                    slope_floor: 0.5,
+                    amplitude_m: 0.6,
+                    slope_max_deg: 90.0,
+                    method: Method::Noise(NoiseTerms {
+                        basis: Basis::Perlin,
+                        wavelength_m: 48.0,
+                        min_wavelength_m: 1.5,
+                        lacunarity: 1.93,
+                        gain: 0.55,
+                        damping: 0.0,
+                        warp_m: 20.0,
+                        warp_wavelength_m: 120.0,
+                        gully_m: 0.0,
+                        gully_wavelength_m: 56.0,
+                        gully_octaves: 1,
+                        gully_slope_deg: [6.0, 25.0],
+                    }),
+                },
+            ],
+        }
+    }
+
     /// Read the table of body `body` from its value in the file: `{ blend_power, recipe = [..] }`. A fault is refused naming the body, the recipe and the key.
     pub fn from_value(body: &str, value: &toml::Value) -> Result<ReliefTable, String> {
         let top = Ctx { body, recipe: String::new() };

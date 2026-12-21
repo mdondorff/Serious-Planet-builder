@@ -1,1 +1,0 @@
-- 2026-12-19 S-Erosion-10 side track S1: prepush speed-up (owner; companion before E2)

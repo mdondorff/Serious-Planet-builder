@@ -5,8 +5,10 @@
 //! build knows the id, otherwise an error that lists the known ids. [`build_field`] builds the field of a body over a bake.
 
 use crate::erosion::{
-    ErosionGenerator, EROSION_C1_IMPLEMENTATION_ID, EROSION_C1_LAYER_IMPLEMENTATION_ID, EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID,
-    EROSION_IMPLEMENTATION_ID, EROSION_LAYER_IMPLEMENTATION_ID, EROSION_LAYER_ONLY_IMPLEMENTATION_ID,
+    ErosionGenerator, EROSION_C1_IMPLEMENTATION_ID, EROSION_C1_LAYER_IMPLEMENTATION_ID, EROSION_C1_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+    EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID, EROSION_C1_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID, EROSION_IMPLEMENTATION_ID,
+    EROSION_LAYER_IMPLEMENTATION_ID, EROSION_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID, EROSION_LAYER_ONLY_IMPLEMENTATION_ID,
+    EROSION_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
 };
 use crate::erosion_layer::ErosionLayer;
 use crate::global::LatticeSource;
@@ -78,14 +80,23 @@ pub struct ErosionSwitch {
 }
 
 impl ErosionSwitch {
-    /// The implementation id of `kind`'s field with the switch on; the kind's own id for the kinds the switch does not apply to.
+    /// The implementation id of `kind`'s field with the switch on (without a local-relief table); the kind's own id for kinds the switch does not apply to.
     pub fn implementation_id(&self, kind: HeightFieldKind) -> &'static str {
-        match (kind, self.relief.is_some()) {
-            (HeightFieldKind::Eroded, true) => EROSION_LAYER_IMPLEMENTATION_ID,
-            (HeightFieldKind::ErodedC1, true) => EROSION_C1_LAYER_IMPLEMENTATION_ID,
-            (HeightFieldKind::Eroded, false) => EROSION_LAYER_ONLY_IMPLEMENTATION_ID,
-            (HeightFieldKind::ErodedC1, false) => EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID,
-            (other, _) => other.id(),
+        self.implementation_id_for(kind, false)
+    }
+
+    /// The implementation id of `kind`'s field with the switch on and `local_relief` active when the body holds a `[relief]` table (GEN-230, GEN-238).
+    pub fn implementation_id_for(&self, kind: HeightFieldKind, local_relief: bool) -> &'static str {
+        match (kind, self.relief.is_some(), local_relief) {
+            (HeightFieldKind::Eroded, true, true) => EROSION_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            (HeightFieldKind::ErodedC1, true, true) => EROSION_C1_RELIEF_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            (HeightFieldKind::Eroded, false, true) => EROSION_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            (HeightFieldKind::ErodedC1, false, true) => EROSION_C1_LAYER_LOCAL_RELIEF_IMPLEMENTATION_ID,
+            (HeightFieldKind::Eroded, true, false) => EROSION_LAYER_IMPLEMENTATION_ID,
+            (HeightFieldKind::ErodedC1, true, false) => EROSION_C1_LAYER_IMPLEMENTATION_ID,
+            (HeightFieldKind::Eroded, false, false) => EROSION_LAYER_ONLY_IMPLEMENTATION_ID,
+            (HeightFieldKind::ErodedC1, false, false) => EROSION_C1_LAYER_ONLY_IMPLEMENTATION_ID,
+            (other, _, _) => other.id(),
         }
     }
 }
@@ -133,6 +144,33 @@ pub fn build_field_erosion<'a>(
         HeightFieldKind::ErodedC1 => ErosionGenerator.field_c1(ctx, body, bake, bake_key).map_err(missing)?,
         other => return Err(format!("--erosion applies to the eroded fields, the world's is {}", other.id())),
     };
+    attach_erosion_switch(field, ctx, body, erosion)
+}
+
+/// [`build_field_erosion`] owning an `Arc<dyn LatticeSource + Send>` so the field lives `'static` and can be shared across threads.
+pub fn build_field_erosion_owned(
+    kind: HeightFieldKind,
+    ctx: &GenContext,
+    body: BodyId,
+    bake: Arc<dyn LatticeSource + Send>,
+    bake_key: [u8; 16],
+    erosion: &ErosionSwitch,
+) -> Result<Box<dyn HeightField>, String> {
+    let missing = |e: MissingNode| format!("the definition cannot be generated: {e}");
+    let field = match kind {
+        HeightFieldKind::Eroded => ErosionGenerator.field_owned(ctx, body, bake, bake_key).map_err(missing)?,
+        HeightFieldKind::ErodedC1 => ErosionGenerator.field_c1_owned(ctx, body, bake, bake_key).map_err(missing)?,
+        other => return Err(format!("--erosion applies to the eroded fields, the world's is {}", other.id())),
+    };
+    attach_erosion_switch(field, ctx, body, erosion)
+}
+
+fn attach_erosion_switch<'a>(
+    field: crate::erosion::ErosionField<'a>,
+    ctx: &GenContext,
+    body: BodyId,
+    erosion: &ErosionSwitch,
+) -> Result<Box<dyn HeightField + 'a>, String> {
     let field = match &erosion.relief {
         Some(r) => field.with_relief(r.clone())?,
         None => field,
@@ -167,6 +205,22 @@ pub fn build_field<'a>(
         HeightFieldKind::Eroded => Box::new(ErosionGenerator.field(ctx, body, bake, bake_key)?),
         HeightFieldKind::ErodedC1 => Box::new(ErosionGenerator.field_c1(ctx, body, bake, bake_key)?),
         HeightFieldKind::Terrain => Box::new(TerrainGenerator.field(ctx, body, bake, bake_key)?),
+        HeightFieldKind::Reference => ReferenceGenerator.field(ctx, body)?,
+    })
+}
+
+/// [`build_field`] owning an `Arc<dyn LatticeSource + Send>` so the field lives `'static` and can be shared across threads.
+pub fn build_field_owned(
+    kind: HeightFieldKind,
+    ctx: &GenContext,
+    body: BodyId,
+    bake: Arc<dyn LatticeSource + Send>,
+    bake_key: [u8; 16],
+) -> Result<Box<dyn HeightField>, MissingNode> {
+    Ok(match kind {
+        HeightFieldKind::Eroded => Box::new(ErosionGenerator.field_owned(ctx, body, bake, bake_key)?),
+        HeightFieldKind::ErodedC1 => Box::new(ErosionGenerator.field_c1_owned(ctx, body, bake, bake_key)?),
+        HeightFieldKind::Terrain => Box::new(TerrainGenerator.field_owned(ctx, body, bake, bake_key)?),
         HeightFieldKind::Reference => ReferenceGenerator.field(ctx, body)?,
     })
 }

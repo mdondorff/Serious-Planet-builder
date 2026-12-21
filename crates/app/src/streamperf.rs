@@ -4,11 +4,13 @@
 //! second of script time. The script is a function of the frame index only; the real clock paces the loop (so the streamer's
 //! workers get a frame's worth of real time per frame) and measures it, and never enters a camera (CON-04).
 
-use crate::pipelined::{RendererSink, Rig};
+use crate::framestep::{self, RigHost, RigParts};
+use crate::pipelined::Rig;
 use crate::worldfield::WorldTerrain;
 use crate::{err, Options};
 use planet_core::cube::{FaceMapping, TangentWarp};
 use planet_core::TileId;
+use planet_frame::managed::ManagedFrame;
 use planet_frame::scenes::{build_script, lag_post_pass, FrameDraw, FrameLag, StreamScene, FRAME_STEP_S, LOOK_SEED, SETTLE_S};
 use planet_frame::{pipeline::DrawKind, LodParams, TerrainRequest, TerrainView};
 use planet_perf::streaming::{case_spec, case_verdicts, column_metrics, FrameRecord, MemoryFacts};
@@ -166,7 +168,7 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
         // A commit over the production base computed in memory (VIEW-069, `capture-stills --commit`).
         let def = match &o.world {
             Some(p) => crate::worldfield::load_world(p)?,
-            None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
+            None => crate::worldfield::default_world(o.seed, crate::skeleton::RADIUS_M),
         };
         let threads = planet_streaming::topology::bake_threads(o.threads)?.0;
         return WorldTerrain::open_commit_in_memory_with(def, commit, threads, o.channels).map(|w| if cold { w.cold() } else { w });
@@ -175,7 +177,7 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
         // The ready regions of a regions file over the production base computed in memory, as the viewer opens them (VIEW-079, REND-077).
         let def = match &o.world {
             Some(p) => crate::worldfield::load_world(p)?,
-            None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
+            None => crate::worldfield::default_world(o.seed, crate::skeleton::RADIUS_M),
         };
         return open_regions_world(def, file, o.items.as_deref(), o.rivers, o.threads, o.channels).map(|w| if cold { w.cold() } else { w });
     }
@@ -184,7 +186,7 @@ pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String
             let res = if o.given.contains("--global-res") { o.global_res } else { PRODUCTION_BAKE_RES };
             let def = match &o.world {
                 Some(p) => crate::worldfield::load_world(p)?,
-                None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
+                None => crate::worldfield::default_world(o.seed, crate::skeleton::RADIUS_M),
             };
             WorldTerrain::open_store_as(def, dir, res, o.field_source_choice()?).map(|w| if cold { w.cold() } else { w })
         }
@@ -323,7 +325,7 @@ pub(crate) struct Driver<'a> {
     /// The lit path (`--lit`, TEST-025): the look, the sea and the water plan cache, with the world they plan against.
     lit: Option<(crate::litperf::LitSetup, Arc<WorldTerrain>)>,
     /// The terrain's height field the water plan cuts its nodes with (ATMO-020); built with the lit path, before the case's counters.
-    cut_field: Option<Box<dyn planet_generators::height::HeightField + 'a>>,
+    cut_field: Option<Arc<dyn planet_generators::height::HeightField>>,
     /// Frames ticked, for the clock of the waves and the exposure's first frame.
     ticks: u64,
     /// The horizon jobs the frames drive; `None` leaves them alone (the scene has none).
@@ -337,6 +339,12 @@ pub(crate) struct Driver<'a> {
     spins: Vec<f64>,
     /// The next tick renders waited with GPU timing instead of submitting (the flight replay's sampled frames, BUILD-094).
     wait_next: bool,
+}
+
+impl RigHost for Driver<'_> {
+    fn parts(&mut self) -> RigParts<'_> {
+        RigParts { ctx: self.ctx, rig: &mut self.rig, coarse: None }
+    }
 }
 
 impl<'a> Driver<'a> {
@@ -400,7 +408,7 @@ impl Driver<'_> {
     /// reserve is on (BUDG-012); empty without timestamp queries.
     pub(crate) fn terrain_gpu_samples(&mut self, req: &TerrainRequest, n: usize) -> Result<Vec<f64>, String> {
         let ctx = self.ctx;
-        let frame = self.rig.managed.begin_frame_strict(req, &mut RendererSink { ctx, renderer: &mut self.rig.renderer })?;
+        let (frame, _) = framestep::begin(ctx, &mut self.rig, req, framestep::Refusal::Strict)?;
         let mut out = Vec::with_capacity(n);
         for _ in 0..n {
             if let Some(r) = &self.reserve {
@@ -414,66 +422,74 @@ impl Driver<'_> {
 
     pub(crate) fn tick(&mut self, req: &TerrainRequest) -> Result<Tick, String> {
         let started = Instant::now();
-        let ctx = self.ctx;
-        let frame = self.rig.managed.begin_frame_strict(req, &mut RendererSink { ctx, renderer: &mut self.rig.renderer })?;
-        // The horizon jobs, as the window does after the plan (STRM-049): the maps of the chunks the plan's tiles read, nearest first.
         let mut horizon_busy = false;
-        if let Some(hd) = self.horizon.as_mut() {
-            let tiles: Vec<TileId> = frame.pipeline.draw.plan.nodes.iter().map(|n| n.tile).collect();
-            let step = crate::horizonstep::frame_step(
-                &hd.world,
-                &tiles,
-                req.camera.position,
-                &crate::horizonstep::FrameFeatures { horizon: hd.horizon },
-                &mut hd.counters,
-            );
-            if hd.horizon {
-                hd.landed += step.horizon.landed.len() as u64;
-            }
-            horizon_busy = crate::horizonstep::horizon_busy(hd.world.horizon_in_flight());
-        }
-        self.rig.fi.retire_to(self.rig.renderer.retired_frames(ctx));
-        while self.rig.fi.is_full() {
-            self.rig.fi.note_wait();
-            self.rig.fi.retire_to(self.rig.renderer.wait_oldest(ctx));
-        }
-        // The lit path puts the look's lit plan (adaptive exposure on the frame step, the atmosphere) and the water of the frame on the
-        // plan the loop decided, inside the timed frame as in the viewer (VIEW-007, VIEW-009).
-        let lit_started = Instant::now();
-        let (lit_plan, water) = match self.lit.as_mut() {
-            Some((setup, world)) => {
-                let before = setup.water_counters();
-                let (time_s, dt_s) = self.hold.unwrap_or((100.0 + self.ticks as f64 * FRAME_STEP_S, FRAME_STEP_S as f32));
-                let mut plan = setup.plan(
-                    world,
-                    self.cut_field.as_deref().ok_or("the lit path has no height field")?,
-                    &frame.pipeline.draw.plan,
-                    time_s,
-                    dt_s,
-                    self.ticks == 0,
-                )?;
-                if let (Some(s), Some(l)) = (self.sun, plan.lit.as_mut()) {
-                    l.sun_dir = s;
+        let mut water = planet_frame::water::WaterCounters::default();
+        let mut lit_plan_ms = 0.0;
+        // The window's frame step (VIEW-038), strict: a refused plan ends the case.
+        let out = framestep::step(
+            self,
+            framestep::Request::Fixed(req),
+            framestep::Refusal::Strict,
+            None,
+            // The horizon jobs, as the window does after the plan (STRM-049): the maps of the chunks the plan's tiles read, nearest first.
+            |d: &mut Self, frame: &ManagedFrame, _| {
+                if let Some(hd) = d.horizon.as_mut() {
+                    let tiles: Vec<TileId> = frame.pipeline.draw.plan.nodes.iter().map(|n| n.tile).collect();
+                    let step = crate::horizonstep::frame_step(
+                        &hd.world,
+                        &tiles,
+                        req.camera.position,
+                        &crate::horizonstep::FrameFeatures { horizon: hd.horizon },
+                        &mut hd.counters,
+                    );
+                    if hd.horizon {
+                        hd.landed += step.horizon.landed.len() as u64;
+                    }
+                    horizon_busy = crate::horizonstep::horizon_busy(hd.world.horizon_in_flight());
                 }
-                (Some(plan), setup.water_counters().since(before))
-            }
-            None => (None, planet_frame::water::WaterCounters::default()),
-        };
-        let lit_plan_ms = lit_started.elapsed().as_secs_f64() * 1000.0;
-        let water_nodes = lit_plan.as_ref().and_then(|p| p.water.as_ref()).map_or(0, |w| w.nodes.len());
-        self.ticks += 1;
-        self.rig.renderer.set_preview_of(&frame.pipeline.draw);
-        // The reserved shares at their full size beside terrain (BUDG-012): the loads' burns are submitted and their main-thread work spins inside the timed frame.
-        if let Some(r) = &self.reserve {
-            self.spins.push(r.frame(ctx));
-        }
-        let drawn_plan = lit_plan.as_ref().unwrap_or(&frame.pipeline.draw.plan);
-        // A waited frame (the flight replay's sampled frames) renders with GPU timing; it counts as a submitted frame that has retired.
-        let waited = std::mem::take(&mut self.wait_next);
-        let (timing, _) = if waited { self.rig.renderer.render(ctx, drawn_plan, true) } else { self.rig.renderer.submit(ctx, drawn_plan) }
-            .map_err(|e| e.to_string())?;
-        self.rig.fi.submit();
+                Ok(framestep::Flow::Draw)
+            },
+            // The lit path puts the look's lit plan (adaptive exposure on the frame step, the atmosphere) and the water of the frame on the
+            // plan the loop decided, inside the timed frame as in the viewer (VIEW-007, VIEW-009).
+            |d: &mut Self, frame: &ManagedFrame| {
+                let lit_started = Instant::now();
+                let lit_plan = match d.lit.as_mut() {
+                    Some((setup, world)) => {
+                        let before = setup.water_counters();
+                        let (time_s, dt_s) = d.hold.unwrap_or((100.0 + d.ticks as f64 * FRAME_STEP_S, FRAME_STEP_S as f32));
+                        let mut plan = setup.plan(
+                            world,
+                            d.cut_field.as_deref().ok_or("the lit path has no height field")?,
+                            &frame.pipeline.draw.plan,
+                            time_s,
+                            dt_s,
+                            d.ticks == 0,
+                        )?;
+                        if let (Some(s), Some(l)) = (d.sun, plan.lit.as_mut()) {
+                            l.sun_dir = s;
+                        }
+                        water = setup.water_counters().since(before);
+                        Some(plan)
+                    }
+                    None => None,
+                };
+                lit_plan_ms = lit_started.elapsed().as_secs_f64() * 1000.0;
+                d.ticks += 1;
+                Ok(lit_plan)
+            },
+            |d: &mut Self, _, _| {
+                // The reserved shares at their full size beside terrain (BUDG-012): the loads' burns are submitted and their main-thread work spins inside the timed frame.
+                if let Some(r) = &d.reserve {
+                    d.spins.push(r.frame(d.ctx));
+                }
+                // A waited frame (the flight replay's sampled frames) renders with GPU timing; it counts as a submitted frame that has retired.
+                Ok(if std::mem::take(&mut d.wait_next) { framestep::Submit::Timed } else { framestep::Submit::Queue })
+            },
+        )?;
         let wall_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let water_nodes = out.lit.as_ref().and_then(|p| p.water.as_ref()).map_or(0, |w| w.nodes.len());
+        let (frame, waited) = (&out.frame, out.timed);
+        let timing = out.timing.ok_or("the frame step skipped the draw")?;
         // Bookkeeping, outside the frame's time: the drawn tile ids (the lag is judged after the case, against the fresh plan of
         // this frame's camera: TEST-020), the blank check and the counts.
         let draw = &frame.pipeline.draw;

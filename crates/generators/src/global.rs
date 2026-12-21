@@ -786,27 +786,48 @@ pub trait LatticeSource: Sync {
     }
 }
 
+pub(crate) enum LatticeRef<'a> {
+    Borrowed(&'a dyn LatticeSource),
+    Owned(Arc<dyn LatticeSource + Send>),
+}
+
+impl LatticeRef<'_> {
+    fn as_ref(&self) -> &dyn LatticeSource {
+        match self {
+            LatticeRef::Borrowed(r) => *r,
+            LatticeRef::Owned(a) => a.as_ref(),
+        }
+    }
+}
+
 /// A lattice source with the elevation of every sample multiplied by the body's relief scale (WDEF-017): the exaggeration is part of the
 /// generator's input, so heights, bounds, slopes, collision and picking all read one world. The other channels (climate, continent) are
 /// the bake's own, so biomes and coasts stay where they are. The product is rounded to `f32` once; a scale of 1 passes the sample through.
 pub struct ScaledLattice<'a> {
-    inner: &'a dyn LatticeSource,
+    inner: LatticeRef<'a>,
     scale: f64,
 }
 
 impl<'a> ScaledLattice<'a> {
     pub fn new(inner: &'a dyn LatticeSource, scale: f64) -> Self {
-        Self { inner, scale }
+        Self { inner: LatticeRef::Borrowed(inner), scale }
+    }
+}
+
+impl ScaledLattice<'static> {
+    /// Owns an `Arc<dyn LatticeSource + Send>` so a built height field can live `'static` and be shared across threads (`Arc<dyn HeightField>`).
+    pub fn new_owned(inner: Arc<dyn LatticeSource + Send>, scale: f64) -> Self {
+        Self { inner: LatticeRef::Owned(inner), scale }
     }
 }
 
 impl LatticeSource for ScaledLattice<'_> {
     fn res(&self) -> u32 {
-        self.inner.res()
+        self.inner.as_ref().res()
     }
 
     fn at(&self, face: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
-        let mut s = self.inner.at(face, i, j)?;
+        let mut s = self.inner.as_ref().at(face, i, j)?;
         if self.scale != 1.0 {
             s.elevation_m = (f64::from(s.elevation_m) * self.scale) as f32;
         }
@@ -814,7 +835,7 @@ impl LatticeSource for ScaledLattice<'_> {
     }
 
     fn elevation_at(&self, face: Face, i: u32, j: u32) -> Result<f32, ReadError> {
-        let mut e = self.inner.elevation_at(face, i, j)?;
+        let mut e = self.inner.as_ref().elevation_at(face, i, j)?;
         if self.scale != 1.0 {
             e = (f64::from(e) * self.scale) as f32;
         }
@@ -822,15 +843,15 @@ impl LatticeSource for ScaledLattice<'_> {
     }
 
     fn block_cells(&self) -> u32 {
-        self.inner.block_cells()
+        self.inner.as_ref().block_cells()
     }
 
     fn relief_scale(&self) -> f64 {
-        self.scale * self.inner.relief_scale()
+        self.scale * self.inner.as_ref().relief_scale()
     }
 
     fn records_reads(&self) -> bool {
-        self.inner.records_reads()
+        self.inner.as_ref().records_reads()
     }
 }
 

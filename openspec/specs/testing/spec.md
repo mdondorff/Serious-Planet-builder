@@ -1881,7 +1881,6 @@ Source: Lead 2026-11-13 (E1), REND-065, ADR 0017
 - **WHEN** the coast is drawn as a lake with the striped mask
 - **THEN** the water ends at the stripes' edges and is a strict part of the sea's
 
-
 ### Requirement: TEST-086 The world preview runs and reports the class shares
 A tier-B check SHALL run the preview for seed 1 (at a reduced size) and report the class shares of land under 60 degrees latitude, the shares of land above 2 and 4 km, the highest land and the largest step of the untapered `k` between lattice points and the shape metrics S1 to S7 of SPIKE-91, each beside TEST-082's band or its Earth reference. The report is not judged here (TEST-082 judges with the bake); the check SHALL fail if the shares do not sum to 1 or the report omits a measure.
 
@@ -2112,7 +2111,6 @@ Detail: (c) a larger `c` never lowers the band, and the weight of the 8 km octav
 #### Scenario: Cases
 - **WHEN** the tests of `band_rules` run
 - **THEN** each of (a) to (g) has an assertion that cites GEN-179
-
 
 ### Requirement: TEST-149 The window draw on fixtures
 Tier-A fixtures SHALL check the window draw (BUILD-066): its strata rules on boxes in no band, one edge's band and two edges' bands; its candidates on a face; and the draw's quota, its seeding and its refusals.
@@ -2507,7 +2505,6 @@ Source: lead 2026-11-28 (S-Erosion-1 E5), BUILD-079, ADR 0131
 Tier-A tests SHALL check that `region_inputs_id` holds the version constants `region_stage_versions` lists (each equal to its stage's own), that raising any one moves the id, and that the fixture commit's bytes stay pinned while every version is as measured.
 They SHALL bake the TEST-125 fixture with `rivers` off and check the scenario below, that rivers on keeps the identity it had before the flag, that `bake-region` takes `--rivers on|off` (BUILD-078), and that a commit of one mode is not `ready` for the other.
 The editor tests SHALL bake two regions in the default mode (rivers off), open them together (VIEW-079) and see an editor asked for rivers open none.
-
 
 Verify: A
 Status: active
@@ -2921,6 +2918,7 @@ Detail:
 #### Scenario: Fixtures
 - **WHEN** the tests named above run
 - **THEN** each statement above has an assertion that cites GEN-212 or BUILD-088 and TEST-198; not tested: that `bake_entry_progress` applies `of_definition`, that the base ignores the definition's items, and that the outlets, the climate's land test and the land tiles each read the sea level separately (one assertion covers them together)
+
 ### Requirement: TEST-196 The sea's second wet test leaves no false wet in a deep trench and meets the falsifier
 Tier-A tests SHALL cover GEN-205's second wet test at the sea: ground high over the sea in a trench the layer cuts deep below its base is dry, a cell whose centre surface is at or under the sea is wet, and the falsifier of the wet estimate holds.
 
@@ -3906,3 +3904,85 @@ Source: S-Erosion-10 side track S1 (lead handoff 2026-12-19), BUILD-095, BUILD-0
 #### Scenario: Mapping, registry guard and exclusive lock
 - **WHEN** the `xtask` unit tests for `BUILD-095` and `BUILD-096` run
 - **THEN** scoped selections match affected modules plus the fixed smoke set, every mapped module exists in its `gpu_all.rs` aggregator, `--full` and `--declared` and global paths select full tier C, `prepush` acquires the heavy lock exclusively with FIFO waiting, and docs-only `prepush` without `--full` remains slotless
+
+### Requirement: TEST-252 Production-path work counts on a recorded camera path hold against main's frozen baseline
+A tier-B test SHALL drive one recorded camera path through the viewer's own pipelined loop (`pipelined::run_script` in lockstep, through `pathcount::run_path_counts`, which reimplements no loop) over an in-memory world on the software adapter, and SHALL assert each gated count at HEAD against main's frozen baseline on the same path, world and arguments by the per-counter rules of the Detail. The path proof (Detail) SHALL hold in the same run.
+
+Verify: B
+Status: active
+Source: owner 2026-12-21, S-Erosion-10 E2 gate; `lanes/digest/review/2026-12-21-test252-feasibility.md`
+Detail:
+- counters, additive: `StreamStats.requests_made` (requests that entered the streamer's queue), `FrameLog.capped` (leaves of the drawn plan with `PlanNode.capped`, LOD-012), `RunSummary` returned by `run_script` (the world's `field_builds` delta from before the rig, `WorkerCounts`, `StreamStats`, one settled frame per request with its plan hash, blank and capped counts); in lockstep the rig's clock is an injected `FakeClock` advanced 17 ms per loop iteration (CON-04; the prefetch reads the camera's speed on the clock, so on the system clock `submitted`, `requests_made` and `field_builds` vary by about 1 % between runs) and the run ends by waiting for the worker and the generation to go idle, so the counters are a function of the script (repeated 3 times, equal in every counter; not asserted in the test);
+- path: `crates/app/tests/data/test252-path.txt`, the moving part of the F9 capture `frame-12418-path.txt` (S-GroundTex-8 flight, 2026-12-17): its 231st sample and every 6th after, 39 poses; the test holds the file's hash (FNV-1a 64, carriage returns removed) and pose count and the baseline names both; one transform: every pose (position, forward, up) rotated about the polar axis (+z) by 208 degrees, from lat -37.37 lon -162.40 (sea floor, -4500 m, on the synthetic world) to lon 45.60 (land, ground 165 to 166 m on every pose); latitude, radius and the path's shape stay the recording's (camera 443 to 684 m over the sphere); the test flies 9 of the 39 poses, spread evenly (indices `k * 38 / 8`: 0, 4, 9, 14, 19, 23, 28, 33, 38), the owner's cut to stay inside the tier-B time limit (owner, 2026-12-21; 13 poses took 210 s);
+- world: `WorldTerrain::open_class` at 256 cells per face edge, seed 7, with an empty erosion layer (98,304 cells per face edge, tiles of 768, halo 64; the field of `examples/relief_timing.rs`), since the local relief is a stage of the erosion field (GEN-230); two variants: no relief table (the crease band) and the default Earth world's shipped recipe table (`worldfield::default_world`, GEN-238); request template: 16 cells, tau 3, 256 x 192, the production floor and finest level, 4 tile workers;
+- gate (owner, 2026-12-21), the same rules in two comparisons: frozen (each variant against its own baseline) and E2 (the earth run against the plain baseline); rules: `field_builds == 0`; `residencies` and `capped` (the sum of `FrameLog.capped` over the synchronous frames) equal, and the held-back leaves equal per pose; `requests_made` at most baseline x 1.005; `submitted` at most baseline + 1; `completed` at most baseline x 1.02 (an E2 allowance; later sprints must not widen it); never on `cancelled`, `dropped`, `superseded` or any time; a failure prints both tables, every counter with baseline, measured value, delta and delta in %; on this path and world `capped` is 0 in every pose in both variants: the faithful held-back share needs the regions variant (tier C, local);
+- frozen baseline: `crates/app/tests/data/test252-main.txt`, recorded once on 2026-12-21 at main 9a7de332f plus the TEST-252 counters (`TEST252_WRITE_BASELINE=1`) and named in the file (`baseline_main`, asserted); re-recording it needs an owner decision line; a change never rewrites it to pass;
+- path proof, asserted in the same run: the fixture's hash and pose count; `submitted` and plans completed at least the poses (the real plan worker ran); `requests_made > 0`, `completed > 0`, `completed <= requests_made` (tiles went through `MeshSource`); every pose settles on `DrawKind::Exact` with `blank == 0`; the plan hash of each settled pose equals that of `plan_terrain_field` over the same field; each pose rotated back by the transform is the recorded pose (position within 1 um, directions within 1e-12); sensitivity: the relief variant differs from the plain one in a settled plan hash, a gated count or a per-pose held-back count, else the test fails with "relief not exercised" and the ground height of every pose;
+- field builds: with the shared field per revision (#2104) the path builds no field (the world's field is built before the run's counter starts); `the_path_builds_one_field_per_revision` (`field_builds <= 1 + edits + legitimate callers`) stays `#[ignore]`: run in one process beside the gate test (two `run_script` rigs at once on the software adapter) it crashed with STATUS_ACCESS_VIOLATION (2026-12-21), tracked in `docs/status.md`;
+- callers: the window, `run_script` and the harnesses share one frame step (`framestep::step`, VIEW-038); the test asserts a table of `.field()` call counts per file of `crates/app/src`, so a new caller fails it until the table and this detail name it;
+- found by the land path (2026-12-21): before #2104, `MeshKeyer::key` left out the band-limit word that `cache_key_field` adds (GEN-236), so no view of a relief world settled (fixed on main by #2104); the relief stage's lithology is built once per process and seed instead of per field;
+- counts, never times: a time depends on the machine; the test runs on the software adapter, tier B;
+- time limit: the gate test has a declared 300 s nextest limit (`.config/nextest.toml`; owner, 2026-12-21: Windows WARP CI > 180 s, local 105 s, lavapipe 156 s); other tests keep 180 s.
+
+#### Scenario: The path costs no more than main
+- **WHEN** the recorded path runs through the pipelined loop on each world variant
+- **THEN** every pose settles on the synchronous frame over the reference planner's plan, and each gated count holds its rule against the frozen baseline
+
+#### Scenario: A rebuild per call is caught
+- **WHEN** the production path builds a field for each plan, residency pass or tile load
+- **THEN** `field_builds` is above 0 and the gate fails
+
+### Requirement: TEST-246 Band-limited relief, parent parity, fine exactness and deviation bound
+Tier-A tests SHALL verify `GEN-236` and `GEN-237`: smooth octave fade (`0` at `lambda <= 2 s`, `1` at `lambda >= 4 s`, monotone between); single-pass child parent-band bit-equality with the parent tile's own band across coasts, lakes, rims, bowls, cube edges and corners; fine-level bit-equality with `height(dir)`; `|height(dir) - tile_height| <= tile_deviation_bound_m` across levels; `GEN-203` cap bounds enclosing filtered heights; widened `WaterBook` `min_height` and `TileDriverRanges`; key sensitivity to `BAND_LIMIT_VERSION` and `MESH_VERSION`; wrapper forwarding; and the refreshed `globalperf` step baseline.
+
+Verify: A
+Status: active
+Source: S-Erosion-10 E2 (`handoff-e2-2026-12-19.md`), GEN-025, GEN-203, GEN-236, GEN-237, CON-14
+
+#### Scenario: Band-limit invariants across levels and wrappers
+- **WHEN** tier-A tests run over synthetic and baked fields with noise and stamp recipes across levels 12 to 18 and through every `HeightField` wrapper
+- **THEN** every fade weight, single-pass parent height, fine-level bit-exact check, deviation bound, `GEN-203` bound, conservative caller range and key-sensitivity assertion passes
+
+### Requirement: TEST-247 Morph continuity, far-out precision, CPU-caller guard and LOD-012 check
+Tier-A and tier-C tests SHALL verify `LOD-015` and `LOD-016`: full-morph (`m = 1`) vertex positions, heights and normals matching the parent tile on both CPU (`CompactTile::shade_vertex`) and GPU (`COMPACT_VERTEX`); bit-equal shared same-level border vertices including cube-face edges; 1.8 m far-from-origin precision (`CON-11`, `CON-13`, `<= 1 mm` step, zero float32 jitter at Earth radius); the CPU-caller allowlist source guard; and zero `LOD-012` held-back tile regressions with recipes enabled.
+
+Verify: A, C
+Status: active
+Source: S-Erosion-10 E2 (`handoff-e2-2026-12-19.md`), owner D1/D8 guards (2026-12-17), ADR 0144 point 8, LOD-012, LOD-015, LOD-016, CON-11, CON-13
+
+#### Scenario: Morph, precision, guard and LOD-012
+- **WHEN** the morph continuity, far-out 1.8 m precision, CPU-caller guard and `LOD-012` selection tests run with noise and stamp recipes
+- **THEN** `L`/`L + 1` vertices and edges meet with zero step, 1.8 m precision stays within 1 mm at Earth radius, unauthorized tile-height reads fail, and `LOD-012` has zero held-back regressions
+
+### Requirement: TEST-248 Quiet tile-generation timing harness and +25 % gate
+A `cargo xtask` subcommand (never a shell script, CON-25) SHALL time compact tile generation over levels 12 to 17 and levels 14 to 17 separately, at 1 thread and 20 threads, taking the least of 3 rounds, comparing `main` against local relief (`recipes-r2` noise and stamps, reporting meadow noise vs stamps for D2). Unit tests SHALL verify CLI parsing, deterministic table formatting and refusals; the gate (`<= +25 %` on 12–17 and 14–17, 1T and 20T) SHALL be measured only in an owner-confirmed quiet window.
+
+Verify: A
+Status: active
+Source: S-Erosion-10 E2 (`handoff-e2-2026-12-19.md`, D2), owner D1 guards (2026-12-17), CON-25, GEN-236
+
+#### Scenario: Timing harness verification and quiet gate
+- **WHEN** unit tests exercise the `xtask` timing command and the command runs in an owner-confirmed quiet window
+- **THEN** unit tests verify argument handling and summary formatting, and the quiet run reports 12–17 and 14–17 (1T and 20T) deltas for noise and stamps plus meadow D2 figures
+
+### Requirement: TEST-249 Cutover goldens, 4-region look sheet and REND-077 frame time
+Cutover verification (`GEN-238`) SHALL confirm that the default Earth world (seed 14) runs with local relief active on land, old stores are refused by key without modification, moved goldens pass `cargo xtask golden-review` with lit/sky/water goldens blessed by the owner (`/bless`), the 4-region `look-compare` sheet (1.8 m, 30 m, 300 m, low-sun oblique, frames `f12418`, `f13341`, `f47911`, `f51129`, low-coast pose) and flight pass `look-review` and owner look, and `REND-077` frame time meets the sprint gate in a confirmed perf window; streaming lag is TEST-252's (owner, 2026-12-21).
+
+Verify: A, C
+Status: active
+Source: S-Erosion-10 E2 (`handoff-e2-2026-12-19.md`), ADR 0017, ADR 0096, REND-077, GEN-238, TEST-252
+
+#### Scenario: Cutover verification before merge
+- **WHEN** the default world switches to the shipped recipe table
+- **THEN** tier-A and tier-C checks confirm active recipes and key refusal, `golden-review` and `/bless` resolve moved goldens, the 4-region sheet passes `look-review` and owner sign-off, and quiet perf measurements confirm frame time
+
+### Requirement: TEST-251 Relief-edge break-up parity, bounds, determinism and WGSL twin
+Tier-A and tier-C tests SHALL verify `GEN-239`: explicit `k = 0` / `-0.0` bit-equality with absent across canonical TOML, `ReliefPlan` bytes, `LocalRelief::key()`, `ErosionField::inputs` hash, `height`, and `tile_heights_filtered`; validation refusals for negative, non-finite, unused-driver, dead `response_*_breakup`, and `radius_m > MAX_BREAKUP_RADIUS_M` inputs; key sensitivity and independent `BREAKUP_VERSION` folding for `k > 0`; CPU oracle parity on `slope_deg`, `curvature`, node driver `hardness`, `response_slope_deg`, and `response_height_over_sea_m`; `GEN-203` `range_for_cap` soundness on lower/upper edges and monotone slope upper bound; 1 vs 20 thread bit-exactness (`CON-14`); cross-face cube-edge parity and continuity; and `GEN-235` WGSL twin parity (`<= 1 mm` on `R`, `<= 1e-5` on shares) with non-zero break-up gains across interior, all 12 cube edges, all 8 corners, and far points.
+
+Verify: A, C
+Status: active
+Source: S-Erosion-10 E2 (`handoff-e2-tonight-2026-12-20.md`), GEN-222, GEN-235, GEN-239, GEN-203, CON-14
+
+#### Scenario: Break-up invariants and GPU twin parity
+- **WHEN** tier-A and tier-C tests run on recipes with `k = 0` and `k > 0`
+- **THEN** `k = 0` is bit-equal to absent, invalid gains are refused, `k > 0` matches the oracle, cap bounds remain sound, 1 vs 20 threads and cube edges match bit-for-bit, and the WGSL twin agrees within `1 mm` and `1e-5`
