@@ -253,16 +253,16 @@ fn vs_instance(v: VsIn, @builtin(instance_index) inst_idx: u32) -> VsOut {
     let cy = cos(yaw);
     let sy = sin(yaw);
 
-    // Rotate mesh local (x east, y up, z north) around local up by yaw.
+    // Right-handed local-to-world basis (east x up = -north, det = +1) preserving outward CCW triangle winding.
     let rx = v.pos.x * cy - v.pos.z * sy;
     let rz = v.pos.x * sy + v.pos.z * cy;
     let ry = v.pos.y;
-    let world_off = (d.east.xyz * rx + d.up.xyz * ry + d.north.xyz * rz) * s;
+    let world_off = (d.east.xyz * rx + d.up.xyz * ry - d.north.xyz * rz) * s;
 
     let nx = v.normal.x * cy - v.normal.z * sy;
     let nz = v.normal.x * sy + v.normal.z * cy;
     let ny = v.normal.y;
-    let mesh_n = normalize(d.east.xyz * nx + d.up.xyz * ny + d.north.xyz * nz);
+    let mesh_n = normalize(d.east.xyz * nx + d.up.xyz * ny - d.north.xyz * nz);
     // Blend grass base normals smoothly toward ground_normal for grounded contact lighting.
     let blended_n = select(
         mesh_n,
@@ -326,7 +326,14 @@ fn fs_lit(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
 
     var n = normalize(in.world_normal);
     if (!front) {
-        n = -n;
+        if (k_u.alpha_tested != 0u) {
+            // Preserve upward sky bias on crossed alpha cards while flipping the horizontal face normal.
+            let up_c = dot(n, d.up.xyz);
+            let horiz = n - d.up.xyz * up_c;
+            n = normalize(d.up.xyz * up_c - horiz);
+        } else {
+            n = -n;
+        }
     }
     let sun = normalize(d.sun_dir.xyz);
     let view_to_frag = normalize(in.rel_pos);
@@ -599,6 +606,7 @@ pub struct InstancingRenderer {
     count_raster_pipe: wgpu::RenderPipeline,
     // Ground pipeline
     ground_pipe: wgpu::RenderPipeline,
+    ground_depth_pipe: wgpu::RenderPipeline,
     ground_vb: Option<wgpu::Buffer>,
     ground_ib: Option<wgpu::Buffer>,
     ground_indices: u32,
@@ -893,14 +901,14 @@ impl InstancingRenderer {
             bind_group_layouts: &[Some(&ground_bgl)],
             immediate_size: 0,
         });
-        let ground_vbuf = wgpu::VertexBufferLayout {
+        let ground_vbuf = Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<GroundVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &[
                 wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
                 wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
             ],
-        };
+        });
         let ground_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("instancing-ground"),
             layout: Some(&ground_layout),
@@ -908,7 +916,7 @@ impl InstancingRenderer {
                 module: &ground_module,
                 entry_point: Some("vs_ground"),
                 compilation_options: Default::default(),
-                buffers: &[Some(ground_vbuf)],
+                buffers: std::slice::from_ref(&ground_vbuf),
             },
             fragment: Some(wgpu::FragmentState {
                 module: &ground_module,
@@ -916,6 +924,22 @@ impl InstancingRenderer {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format: COLOR_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
             }),
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(make_depth_stencil(wgpu::CompareFunction::GreaterEqual, true)),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let ground_depth_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("instancing-ground-depth"),
+            layout: Some(&ground_layout),
+            vertex: wgpu::VertexState {
+                module: &ground_module,
+                entry_point: Some("vs_ground"),
+                compilation_options: Default::default(),
+                buffers: std::slice::from_ref(&ground_vbuf),
+            },
+            fragment: None,
             primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
             depth_stencil: Some(make_depth_stencil(wgpu::CompareFunction::GreaterEqual, true)),
             multisample: Default::default(),
@@ -1097,6 +1121,7 @@ impl InstancingRenderer {
             count_prepass_pipe,
             count_raster_pipe,
             ground_pipe,
+            ground_depth_pipe,
             ground_vb: None,
             ground_ib: None,
             ground_indices: 0,
@@ -1627,7 +1652,8 @@ impl InstancingRenderer {
         let tmp_depth_view = tmp_depth.create_view(&Default::default());
 
         let mut encoder = ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("instancing-overdraw") });
-        // Seed depth with ground plane if enabled.
+        // Clear depth to 0.0 and seed with ground-plane depth when `cfg.draw_ground` is enabled,
+        // matching `render()` so underground embed skirts and terrain-occluded instances are excluded.
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("instancing-overdraw-ground"),
@@ -1641,8 +1667,15 @@ impl InstancingRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            // Clear depth only; if prepass is active, run instance depth prepass next.
-            let _ = &mut pass;
+            if cfg.draw_ground {
+                if let (Some(vb), Some(ib)) = (&self.ground_vb, &self.ground_ib) {
+                    pass.set_pipeline(&self.ground_depth_pipe);
+                    pass.set_bind_group(0, &self.ground_bg, &[]);
+                    pass.set_vertex_buffer(0, vb.slice(..));
+                    pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..self.ground_indices, 0, 0..1);
+                }
+            }
         }
         if cfg.prepass {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2058,20 +2091,22 @@ fn summarize_overdraw(shaded: &[u16], raster: &[u16]) -> InstanceOverdrawStats {
     let mut r_cov: Vec<u16> = Vec::new();
     let mut total_s = 0u64;
     let mut total_r = 0u64;
+    let mut vis_r = 0u64;
     for (&s, &r) in shaded.iter().zip(raster) {
         total_s += u64::from(s);
         total_r += u64::from(r);
-        if r > 0 {
+        if s > 0 {
             s_cov.push(s);
             r_cov.push(r);
+            vis_r += u64::from(r);
         }
     }
-    if r_cov.is_empty() {
-        return InstanceOverdrawStats::default();
+    if s_cov.is_empty() {
+        return InstanceOverdrawStats { total_shaded_fragments: total_s, total_rasterized_fragments: total_r, ..Default::default() };
     }
     s_cov.sort_unstable();
     r_cov.sort_unstable();
-    let n = r_cov.len();
+    let n = s_cov.len();
     InstanceOverdrawStats {
         covered_pixels: n as u64,
         total_shaded_fragments: total_s,
@@ -2079,7 +2114,7 @@ fn summarize_overdraw(shaded: &[u16], raster: &[u16]) -> InstanceOverdrawStats {
         shaded_mean: total_s as f64 / n as f64,
         shaded_p95: s_cov[(n - 1) * 95 / 100],
         shaded_max: *s_cov.last().unwrap(),
-        rasterized_mean: total_r as f64 / n as f64,
+        rasterized_mean: vis_r as f64 / n as f64,
         rasterized_p95: r_cov[(n - 1) * 95 / 100],
         rasterized_max: *r_cov.last().unwrap(),
     }

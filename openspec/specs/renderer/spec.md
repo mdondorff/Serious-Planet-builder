@@ -117,7 +117,7 @@ Source: CON-21, report §8
 ### Requirement: REND-008 GPU culling differential
 GPU-side instance culling and progressive distance thinning SHALL be covered by a differential test against the CPU f32 reference (`REND-011`) on the software adapter. Compaction into compacted visible buffers and `DrawIndexedIndirectArgs` SHALL preserve deterministic ascending input index order per kind without atomic ordering races (`REND-053`), and two independent GPU runs SHALL produce bit-identical pixels.
 
-Verify: C
+Verify: B, C
 Status: active
 Source: CON-03, CON-14, ADR 0009, S-Instancing-1 X1 (O2), `docs/design/instancing-testability.md` (IC3, IC4)
 
@@ -1783,7 +1783,7 @@ Detail:
 ### Requirement: REND-095 Instancing bench and GPU-driven instance draw path
 The renderer SHALL provide an off-by-default GPU-driven instance draw path and headless `instancing-bench` (`planet test-render --scene instancing-bench`, `--perf --scene instancing-bench`, and `cargo xtask perf stream instancing-bench`, not part of `all`) behind a clean `MeshLibrary` interface so that scatter placement (O1) and real-GPU cost measurements can plug in without modifying existing terrain paths or moving any golden image.
 
-Verify: A, C
+Verify: A, B, C
 Status: active
 Source: S-Instancing-1 X1 (`docs/epics/instancing.md` O2, `docs/design/instancing-testability.md` IC3, IC4, IC5, IC8, Q3, Q4), CON-03, CON-11, CON-14, CON-18, REND-008, REND-011, REND-053
 Detail:

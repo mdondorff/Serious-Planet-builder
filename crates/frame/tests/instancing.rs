@@ -48,6 +48,28 @@ fn procedural_mesh_library_is_finite_valid_and_deterministic() {
             }
         }
     }
+    // Both rock kinds must have outward right-handed CCW triangle winding and outward vertex normals (no cancellation).
+    for (kind, y_shift) in [(InstanceKind::RockAngular, 0.28f32), (InstanceKind::RockCobble, 0.20f32)] {
+        let m = a.mesh(kind, GrassRenderMode::Geometry);
+        for tri in m.indices.as_chunks::<3>().0 {
+            let p0 = m.vertices[tri[0] as usize].pos;
+            let p1 = m.vertices[tri[1] as usize].pos;
+            let p2 = m.vertices[tri[2] as usize].pos;
+            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+            let gn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+            let c = [(p0[0] + p1[0] + p2[0]) / 3.0, (p0[1] + p1[1] + p2[1]) / 3.0 - y_shift, (p0[2] + p1[2] + p2[2]) / 3.0];
+            let dot_g = gn[0] * c[0] + gn[1] * c[1] + gn[2] * c[2];
+            assert!(dot_g > 0.0, "{kind:?}: rock triangle has inward geometric winding (dot={dot_g})");
+            for &vi in tri {
+                let v = m.vertices[vi as usize];
+                let out = [v.pos[0], v.pos[1] - y_shift, v.pos[2]];
+                let len = (out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).sqrt().max(1e-6);
+                let dot_n = (v.normal[0] * out[0] + v.normal[1] * out[1] + v.normal[2] * out[2]) / len;
+                assert!(dot_n > 0.25, "{kind:?}: vertex normal points inward/tangential (dot={dot_n})");
+            }
+        }
+    }
     // Alpha cards have strictly fewer triangles than grass blade geometry (Q3).
     assert!(
         a.mesh(InstanceKind::GrassTuftTall, GrassRenderMode::AlphaCards).triangle_count()

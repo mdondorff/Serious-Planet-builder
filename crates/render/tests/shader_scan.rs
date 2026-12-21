@@ -38,7 +38,7 @@ fn the_scanner_flags_planet_scale_constants_and_names() {
     assert!(scan("let ok = 1e-6 + 0.5 + 255.0; // 6371000.0 in a comment").is_empty());
 }
 
-// spec: REND-005, ATMO-016
+// spec: REND-005, REND-095, TEST-253, ATMO-016
 #[test]
 fn shipped_shaders_contain_no_planet_scale_values() {
     let mut all = Vec::new();
@@ -237,7 +237,7 @@ fn the_composite_declares_the_altitude_and_the_steps_of_the_cameras_march_from_t
     }
 }
 
-// spec: REND-053
+// spec: REND-053, REND-008, REND-095, TEST-253
 #[test]
 fn the_march_and_the_mip_shaders_contain_no_atomics() {
     for (name, src) in [

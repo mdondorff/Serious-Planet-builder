@@ -1765,7 +1765,7 @@ mod tests {
         assert!(!STREAM_SCENES.contains(&COST_SCENE), "`perf stream all` does not run it");
     }
 
-    // spec: REND-077, TEST-218, REND-080, REND-091
+    // spec: REND-077, TEST-218, REND-080, REND-091, REND-095, TEST-253
     #[test]
     fn the_ground_baseline_scene_runs_by_name_with_the_regions_and_the_poses_and_is_not_part_of_all() {
         let a = perf_stream_args(&s(&[

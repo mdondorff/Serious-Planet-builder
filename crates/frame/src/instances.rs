@@ -488,7 +488,7 @@ pub fn bench_ground_height(x: f64, y: f64) -> f64 {
     0.35 * libm::sin(x * 0.14 + 0.4) * libm::cos(y * 0.11 - 0.2) + 0.15 * libm::sin((x + y) * 0.29)
 }
 
-/// Build the synthetic `instancing-bench` cell at full Earth radius (`lat 28°, lon 41°`) with a 1.8 m eye camera.
+/// Build the synthetic `instancing-bench` cell on a sphere of radius `radius_m` (`lat 28°, lon 41°`) with a 1.8 m eye camera.
 pub fn build_bench_cell(
     seed: u64,
     radius_m: f64,
@@ -553,12 +553,14 @@ pub fn build_bench_cell(
         let g = 0.18 + 0.14 * next_unit_f32(&mut rng);
         let r = g * (0.48 + 0.18 * next_unit_f32(&mut rng));
         let b = g * (0.20 + 0.10 * next_unit_f32(&mut rng));
-        let mesh = library.mesh(kind, GrassRenderMode::Geometry);
+        let mesh_g = library.mesh(kind, GrassRenderMode::Geometry);
+        let mesh_c = library.mesh(kind, GrassRenderMode::AlphaCards);
+        let bound_r_m = mesh_g.bound_r_m.max(mesh_c.bound_r_m) * scale;
         instances.push(CellInstance {
             local_pos: place(x, y, -0.02),
             scale,
             yaw_rad,
-            bound_r_m: mesh.bound_r_m * scale,
+            bound_r_m,
             rank_q,
             kind,
             base_color: [r, g, b],
@@ -590,6 +592,18 @@ pub fn build_ic8_backlit_cell(
     let mut rng = SplitMix64(seed ^ 0x1C8B_AC41_7000_0001);
     let mut instances = Vec::with_capacity(grass + rocks);
 
+    let place = |x: f64, y: f64, z_off: f64| -> [f32; 3] {
+        let p = east * x + north * y + up * (bench_ground_height(x, y) + z_off);
+        [p.x as f32, p.y as f32, p.z as f32]
+    };
+    let ground_n = |x: f64, y: f64| -> [f32; 3] {
+        let eps = 0.25;
+        let dx = (bench_ground_height(x + eps, y) - bench_ground_height(x - eps, y)) / (2.0 * eps);
+        let dy = (bench_ground_height(x, y + eps) - bench_ground_height(x, y - eps)) / (2.0 * eps);
+        let n = (up - east * dx - north * dy).normalized();
+        [n.x as f32, n.y as f32, n.z as f32]
+    };
+
     for i in 0..grass {
         let x = (f64::from(next_unit_f32(&mut rng)) * 2.0 - 1.0) * 6.5;
         let y = 1.4 + f64::from(next_unit_f32(&mut rng)) * 14.0;
@@ -597,17 +611,17 @@ pub fn build_ic8_backlit_cell(
         let scale = 0.90 + 0.45 * next_unit_f32(&mut rng);
         let yaw_rad = next_unit_f32(&mut rng) * core::f32::consts::TAU;
         let rank_q = next_unit_f32(&mut rng);
-        let p = east * x + north * y;
-        let mesh = library.mesh(kind, GrassRenderMode::Geometry);
+        let mesh_g = library.mesh(kind, GrassRenderMode::Geometry);
+        let mesh_c = library.mesh(kind, GrassRenderMode::AlphaCards);
         instances.push(CellInstance {
-            local_pos: [p.x as f32, p.y as f32, p.z as f32],
+            local_pos: place(x, y, -0.02),
             scale,
             yaw_rad,
-            bound_r_m: mesh.bound_r_m * scale,
+            bound_r_m: mesh_g.bound_r_m.max(mesh_c.bound_r_m) * scale,
             rank_q,
             kind,
             base_color: [0.11, 0.24, 0.06],
-            ground_normal: [up.x as f32, up.y as f32, up.z as f32],
+            ground_normal: ground_n(x, y),
         });
     }
 
@@ -616,21 +630,20 @@ pub fn build_ic8_backlit_cell(
         let y = 4.5 + f64::from(next_unit_f32(&mut rng)) * 6.0;
         let kind = if i % 2 == 0 { InstanceKind::RockAngular } else { InstanceKind::RockCobble };
         let scale = 0.55;
-        let p = east * x + north * y;
         let mesh = library.mesh(kind, GrassRenderMode::Geometry);
         instances.push(CellInstance {
-            local_pos: [p.x as f32, p.y as f32, p.z as f32],
+            local_pos: place(x, y, -0.04 * f64::from(scale)),
             scale,
             yaw_rad: next_unit_f32(&mut rng) * core::f32::consts::TAU,
             bound_r_m: mesh.bound_r_m * scale,
             rank_q: next_unit_f32(&mut rng),
             kind,
             base_color: [0.30, 0.29, 0.27],
-            ground_normal: [up.x as f32, up.y as f32, up.z as f32],
+            ground_normal: ground_n(x, y),
         });
     }
 
-    let cam_pos = PlanetFixed(origin.0 + north * (-0.8) + up * 0.85);
+    let cam_pos = PlanetFixed(origin.0 + north * (-0.8) + up * (bench_ground_height(0.0, -0.8) + 0.85));
     let pitch = 8.0_f64.to_radians();
     let forward = (north * libm::cos(pitch) - up * libm::sin(pitch)).normalized();
     let camera = Camera { position: cam_pos, forward, up, fov_y_rad: 52.0_f64.to_radians(), aspect, near_m: 0.10 };
@@ -719,16 +732,17 @@ fn v3_norm(a: [f32; 3]) -> [f32; 3] {
 }
 
 fn build_rock_mesh(kind: InstanceKind, seed: u64, angular: bool) -> InstanceMesh {
-    // Start from unit octahedron, subdivide twice -> 128 triangles.
+    // Start from unit octahedron with right-handed outward CCW winding ((b - a) x (c - a) points outward),
+    // subdivide twice -> 128 outward-wound triangles.
     let mut tris: Vec<[[f32; 3]; 3]> = vec![
-        [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-        [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]],
-        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]],
-        [[0.0, 1.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]],
-        [[0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
-        [[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-        [[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [-1.0, 0.0, 0.0]],
-        [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]],
+        [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
+        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        [[0.0, 1.0, 0.0], [0.0, 0.0, -1.0], [-1.0, 0.0, 0.0]],
+        [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]],
+        [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        [[0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]],
+        [[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]],
+        [[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]],
     ];
     for _ in 0..2 {
         let mut next = Vec::with_capacity(tris.len() * 4);

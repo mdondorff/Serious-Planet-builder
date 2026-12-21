@@ -1,19 +1,20 @@
-// spec: REND-008, REND-011, REND-053, REND-095, TEST-253
-//! Tier B/C GPU tests for the O2 instancing draw path:
-//! - REND-008 / IC4: GPU compute cull & progressive thinning parity against CPU f32 reference in ascending order
-//! - REND-095: Indirect draw equals PerDraw bit-for-bit (`max |diff| == 0`), geometry and alpha-cards
-//! - REND-053: Repeat-run pixel determinism (`max |diff| == 0`)
-//! - Depth prepass reduces shaded overdraw vs no-prepass (both geometry and alpha-card grass)
+// spec: REND-008, REND-053, REND-095, TEST-253
+//! Tier-C GPU rendering tests for the O2 instancing draw path (Tier-B GPU cull differential lives in `oracle_instancing.rs`):
+//! - REND-008 / REND-053 / REND-095: Indirect draw equals PerDraw bit-for-bit (`max |diff| == 0`), geometry and alpha-cards,
+//!   and repeat-run pixel determinism (`max |diff| == 0`)
+//! - Right-handed instance basis & outward rock normals: overhead sun lights rock top hemisphere above ambient floor
+//! - Ground-seeded depth prepass reduces shaded overdraw vs no-prepass (both geometry and alpha-card grass),
+//!   and underground instances are excluded from shaded overdraw when `draw_ground == true`
 //! - CON-18: DebugKind view renders all four distinct kind colours
 //! - IC8: 2-degree backlit grass transmission increases blade luminance while rocks stay unchanged,
 //!   and layer-1 half/quarter-res depth-aware shadow upsample reports silhouette edge flicker.
 
-use std::collections::HashSet;
-
+use planet_core::PlanetFixed;
 use planet_frame::instances::{
-    build_bench_cell, build_ic8_backlit_cell, cull_and_thin_cpu_f32, CullParamsF32, GrassRenderMode, InstanceDrawMode, InstanceKind,
-    InstanceView, MeshLibrary, ProceduralMeshLibrary, DEFAULT_FADE_END_M, DEFAULT_FADE_START_M, INSTANCE_KIND_COUNT,
+    bench_ground_height, build_bench_cell, build_ic8_backlit_cell, tangent_frame, CellInstance, GrassRenderMode, InstanceCell,
+    InstanceDrawMode, InstanceKind, InstanceView, MeshLibrary, ProceduralMeshLibrary,
 };
+use planet_frame::Camera;
 use planet_render::{AdapterPolicy, GpuContext, InstancingRenderConfig, InstancingRenderer};
 
 const R: f64 = 6_371_000.0;
@@ -24,59 +25,7 @@ fn max_channel_diff(a: &[u8], b: &[u8]) -> u8 {
     a.iter().zip(b).map(|(&x, &y)| x.abs_diff(y)).max().unwrap_or(0)
 }
 
-// spec: REND-008, REND-011, TEST-253
-#[test]
-fn gpu_cull_and_thinning_matches_cpu_f32_reference_in_ascending_order() {
-    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
-    let lib = ProceduralMeshLibrary::build();
-    let (cell, cam) = build_bench_cell(14, R, 600, 3200, 65.0, f64::from(SIZE.0) / f64::from(SIZE.1), &lib);
-
-    let mut r = InstancingRenderer::new(&ctx, SIZE, &lib);
-    r.upload_cell(&ctx, &cell, 70.0);
-
-    let params = CullParamsF32::from_camera(cell.origin, &cam, DEFAULT_FADE_START_M, DEFAULT_FADE_END_M);
-    let mesh_indices: [u32; INSTANCE_KIND_COUNT] =
-        std::array::from_fn(|k| lib.mesh(InstanceKind::ALL[k], GrassRenderMode::Geometry).indices.len() as u32);
-    let cpu = cull_and_thin_cpu_f32(&cell.instances, &params, mesh_indices);
-    let gpu = r.run_gpu_cull_readback(&ctx, &params, GrassRenderMode::Geometry);
-
-    let boundary: HashSet<u32> = cpu.boundary_indices.iter().copied().collect();
-    let mut total_cpu = 0usize;
-    let mut total_gpu = 0usize;
-    for (k, &expected_idx) in mesh_indices.iter().enumerate() {
-        let g = &gpu.visible_by_kind[k];
-        let c = &cpu.visible_by_kind[k];
-        total_cpu += c.len();
-        total_gpu += g.len();
-        assert_eq!(gpu.indirect[k].index_count, expected_idx);
-        assert_eq!(gpu.indirect[k].instance_count as usize, g.len());
-        assert_eq!(gpu.indirect[k].first_instance, 0);
-        // Strictly ascending order guaranteed by atomic-free prefix-sum compaction (REND-008, REND-053).
-        assert!(g.windows(2).all(|w| w[0] < w[1]), "kind {k}: GPU visible indices must be strictly ascending");
-
-        // Every non-boundary index must match identically and in exact ascending order.
-        let c_non_b: Vec<u32> = c.iter().copied().filter(|id| !boundary.contains(id)).collect();
-        let g_non_b: Vec<u32> = g.iter().copied().filter(|id| !boundary.contains(id)).collect();
-        assert_eq!(
-            g_non_b,
-            c_non_b,
-            "kind {k} ({}): GPU cull differs from CPU f32 reference outside stated parity band (boundary count {})",
-            InstanceKind::ALL[k].name(),
-            boundary.len()
-        );
-    }
-    println!(
-        "REND-008 GPU vs CPU f32 cull: submitted {}, CPU visible {}, GPU visible {}, boundary {}",
-        cell.instances.len(),
-        total_cpu,
-        total_gpu,
-        boundary.len()
-    );
-    assert!(total_gpu > 100 && total_gpu < cell.instances.len(), "cull must keep visible instances and cull out-of-frustum/distant ones");
-    assert!(ctx.first_error().is_none(), "wgpu error: {:?}", ctx.first_error());
-}
-
-// spec: REND-095, REND-053, TEST-253
+// spec: REND-008, REND-095, REND-053, TEST-253
 #[test]
 fn indirect_equals_per_draw_and_repeat_runs_are_bit_identical_for_geometry_and_cards() {
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
@@ -117,6 +66,122 @@ fn indirect_equals_per_draw_and_repeat_runs_are_bit_identical_for_geometry_and_c
                 "{grass_mode:?} prepass={prepass}: repeat run must be bit-identical"
             );
         }
+    }
+    assert!(ctx.first_error().is_none(), "wgpu error: {:?}", ctx.first_error());
+}
+
+// spec: REND-095, TEST-253
+#[test]
+fn overhead_sun_lights_rock_top_hemisphere_and_ground_occludes_underground_overdraw() {
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let lib = ProceduralMeshLibrary::build();
+    let up = planet_core::Vec3::new(0.4, 0.5, 0.76811457).normalized();
+    let (east, north, up) = tangent_frame(up);
+    let origin = PlanetFixed(up * (R + 120.0));
+    let gh0 = bench_ground_height(0.0, 0.0);
+
+    // 1. Overhead sun lighting test on both RockAngular and RockCobble (proves outward normals & right-handed basis).
+    let cam_top = Camera {
+        position: PlanetFixed(origin.0 + up * (gh0 + 3.5)),
+        forward: -up,
+        up: north,
+        fov_y_rad: 50.0_f64.to_radians(),
+        aspect: f64::from(SIZE.0) / f64::from(SIZE.1),
+        near_m: 0.1,
+    };
+    for kind in [InstanceKind::RockAngular, InstanceKind::RockCobble] {
+        let mesh = lib.mesh(kind, GrassRenderMode::Geometry);
+        let p = up * (gh0 + 0.25);
+        let cell = InstanceCell {
+            origin,
+            east,
+            north,
+            up,
+            instances: vec![CellInstance {
+                local_pos: [p.x as f32, p.y as f32, p.z as f32],
+                scale: 1.5,
+                yaw_rad: 0.3,
+                bound_r_m: mesh.bound_r_m * 1.5,
+                rank_q: 0.0,
+                kind,
+                base_color: [0.35, 0.35, 0.35],
+                ground_normal: [up.x as f32, up.y as f32, up.z as f32],
+            }],
+        };
+        let mut r = InstancingRenderer::new(&ctx, SIZE, &lib);
+        r.upload_cell(&ctx, &cell, 15.0);
+        // Overhead sun (+up) vs underside sun (-up): top hemisphere must be strictly brighter with overhead sun!
+        r.render(&ctx, &cell, &cam_top, &InstancingRenderConfig { draw_ground: false, sun_dir: up, ..InstancingRenderConfig::default() });
+        let lit_top = r.read_color(&ctx);
+        r.render(&ctx, &cell, &cam_top, &InstancingRenderConfig { draw_ground: false, sun_dir: -up, ..InstancingRenderConfig::default() });
+        let lit_under = r.read_color(&ctx);
+        r.render(
+            &ctx,
+            &cell,
+            &cam_top,
+            &InstancingRenderConfig { draw_ground: false, view: InstanceView::DebugKind, ..InstancingRenderConfig::default() },
+        );
+        let dbg = r.read_color(&ctx);
+        let target = kind.debug_color().map(|c| (c * 255.0).round() as i32);
+        let (mut sum_top, mut sum_under, mut n_px) = (0.0f64, 0.0f64, 0usize);
+        for ((dpx, tpx), upx) in
+            dbg.rgba.as_chunks::<4>().0.iter().zip(lit_top.rgba.as_chunks::<4>().0.iter()).zip(lit_under.rgba.as_chunks::<4>().0.iter())
+        {
+            if (i32::from(dpx[0]) - target[0]).abs() <= 3
+                && (i32::from(dpx[1]) - target[1]).abs() <= 3
+                && (i32::from(dpx[2]) - target[2]).abs() <= 3
+            {
+                sum_top += f64::from(tpx[0]) + f64::from(tpx[1]) + f64::from(tpx[2]);
+                sum_under += f64::from(upx[0]) + f64::from(upx[1]) + f64::from(upx[2]);
+                n_px += 1;
+            }
+        }
+        assert!(n_px >= 200, "{kind:?}: rock must cover >= 200 pixels, got {n_px}");
+        let mean_top = sum_top / (3.0 * n_px as f64);
+        let mean_under = sum_under / (3.0 * n_px as f64);
+        println!("{kind:?} top hemisphere ({n_px} px): overhead sun luma {mean_top:.1}, underside sun luma {mean_under:.1}");
+        assert!(
+            mean_top > mean_under + 40.0,
+            "{kind:?}: top hemisphere must be much brighter under overhead sun ({mean_top:.1}) than underside sun ({mean_under:.1})"
+        );
+    }
+
+    // 2. Ground-seeded overdraw occlusion: an instance buried 3 m below ground must produce 0 shaded fragments
+    //    while still rasterizing > 0 fragments without depth test.
+    let buried_pos = up * (gh0 - 3.0);
+    let mesh = lib.mesh(InstanceKind::RockAngular, GrassRenderMode::Geometry);
+    let buried_cell = InstanceCell {
+        origin,
+        east,
+        north,
+        up,
+        instances: vec![CellInstance {
+            local_pos: [buried_pos.x as f32, buried_pos.y as f32, buried_pos.z as f32],
+            scale: 1.0,
+            yaw_rad: 0.0,
+            bound_r_m: mesh.bound_r_m,
+            rank_q: 0.0,
+            kind: InstanceKind::RockAngular,
+            base_color: [0.4, 0.4, 0.4],
+            ground_normal: [up.x as f32, up.y as f32, up.z as f32],
+        }],
+    };
+    let mut r = InstancingRenderer::new(&ctx, SIZE, &lib);
+    r.upload_cell(&ctx, &buried_cell, 15.0);
+    for prepass in [false, true] {
+        let res = r.render(
+            &ctx,
+            &buried_cell,
+            &cam_top,
+            &InstancingRenderConfig { draw_ground: true, prepass, measure_overdraw: true, ..InstancingRenderConfig::default() },
+        );
+        let ov = res.overdraw.expect("overdraw measured");
+        assert!(ov.total_rasterized_fragments > 100, "prepass={prepass}: buried rock must still rasterize fragments");
+        assert_eq!(
+            ov.total_shaded_fragments, 0,
+            "prepass={prepass}: ground-seeded depth must occlude buried rock (got {} shaded)",
+            ov.total_shaded_fragments
+        );
     }
     assert!(ctx.first_error().is_none(), "wgpu error: {:?}", ctx.first_error());
 }
