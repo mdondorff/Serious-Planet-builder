@@ -9,7 +9,7 @@
 
 use crate::coupledworld::Standing;
 use crate::editwin::{EditKey, EditRuntime, Pointer, EDIT_KEYS_HELP, SMOKE_EDIT_FRAMES};
-use crate::pipelined::{RendererSink, Rig};
+use crate::pipelined::Rig;
 use crate::worldfield::WorldTerrain;
 use crate::{err, Options};
 use planet_core::TileId;
@@ -539,6 +539,17 @@ struct Running {
     sweep: Option<crate::sweep::Sweep>,
 }
 
+impl crate::framestep::RigHost for Running {
+    /// The window's rig with the coarse view's flag and its refusal count (F4, VIEW-014).
+    fn parts(&mut self) -> crate::framestep::RigParts<'_> {
+        crate::framestep::RigParts {
+            ctx: &self.ctx,
+            rig: &mut self.rig,
+            coarse: Some((&mut self.viewer.coarse_lod, &mut self.counts.coarse_lod_refusals)),
+        }
+    }
+}
+
 struct App<'w> {
     cfg: &'w Config,
     world: &'w Arc<WorldTerrain>,
@@ -1036,6 +1047,8 @@ impl App<'_> {
         // A changed definition goes to the generator before the frame plans: the definition first, then the tiles it changed (STRM-028); the
         // field the window picks and reads the ground from is then built again from the new definition.
         let mut republished = false;
+        // The item revision an edit's republish told the plan cache of (STRM-034): the frame draws with a field of that revision.
+        let mut told_revision: Option<u64> = None;
         // The coupled lens (VIEW-053): K hands it to the world, which loads or runs the global run on a thread; the resident tiles are refreshed
         // (re-keyed, drawn from their old version until the new one is up, STRM-026) once the run is ready, or at once when the lens goes off.
         if let Some(st) = self.state.as_mut() {
@@ -1069,6 +1082,7 @@ impl App<'_> {
                                 st.water_cache.forget_answers();
                             }
                             // The plan cache is told where the items changed, so that it keeps what the change cannot reach (STRM-034).
+                            // The revision told is the one of the field the frame step draws with (checked below).
                             if let Ok(new_field) = self.world.field() {
                                 let changes = def
                                     .item_changes_from(&old_def)
@@ -1076,6 +1090,7 @@ impl App<'_> {
                                     .map(|(dir, reach_m)| planet_frame::lod::ItemChange { dir, reach_m })
                                     .collect();
                                 st.rig.managed.note_item_change(old_revision, new_field.item_revision(), changes);
+                                told_revision = Some(new_field.item_revision());
                             }
                             // The find runs over the resident tiles and those still loading from the old field (STRM-071).
                             let candidates = st.rig.managed.edit_candidates();
@@ -1112,7 +1127,15 @@ impl App<'_> {
         if republished || stage != self.field_stage {
             self.field_stage = stage;
             let world = self.world;
+            // The world's one shared field of this revision (the cached `Arc`): the edit's republish told the plan cache of the same one.
             self.field = world.field()?;
+            if let Some(told) = told_revision {
+                debug_assert_eq!(
+                    self.field.item_revision(),
+                    told,
+                    "the frame draws another field revision than the plan cache was told of"
+                );
+            }
             // The stamps lift the field: the plan's bound for the horizon, the frustum and the morph follows the field's
             // maximum, and is never below the configured one (a run with no edits plans as it did).
             self.lod.max_height_m = cfg.lod.max_height_m.max(self.field.max_abs_height_m());
@@ -1267,284 +1290,303 @@ impl App<'_> {
                 st.path.set_sun(planet_frame::sunrecord::SunRecord::of(st.sun_dir, camera.position.0, st.viewer.sun_offset_h));
             }
             let view = TerrainView::ALL[st.viewer.view_index];
-            let ctx = &st.ctx;
-            // The coarse view's error bound may not fit the terrain here (a steep neighbourhood leaves no morph room, the plan worker
-            // says so): back to the base parameters for this frame and after (F4 asks again), never a dead window.
-            let frame =
-                planet_frame::viewer::with_coarse_fallback(&mut st.viewer.coarse_lod, &mut st.counts.coarse_lod_refusals, |coarse| {
-                    let req = self.request(camera, view, coarse);
-                    st.rig.managed.begin_frame(&req, &mut RendererSink { ctx, renderer: &mut st.rig.renderer })
-                })?;
-            st.counts.coarse_lod_frames += u64::from(st.viewer.coarse_lod);
-            st.last_counts = frame.counts;
-            st.residency.note(frame.counts.resident, frame.counts.evicted);
-            st.stall.mark("plan and residency (begin_frame)");
-            // A refusal of the plan for the base parameters degrades the frame (it draws the newest plan in hand); it is said once, never fatal.
-            // One line, one report file and one title notice per cause (kind and level) in 5 s; the title counts all of them.
-            let refusal = st.rig.managed.take_plan_refusal();
-            if let Some(why) = refusal.clone() {
-                if let Some(line) = st.refusals.observe(&why, now_ms) {
-                    crate::crash::note(&format!("warning: {line}\n  the window keeps the last plan and goes on"));
-                    crate::crash::set_path_text(st.path.to_text());
-                    let report = crate::crash::snapshot("plan refusal (the window went on)", &line);
-                    let text = report.map_or_else(|| why.clone(), |p| format!("plan refused, report {}", p.display()));
-                    st.notice = Some((text, now_ms + NOTICE_MS));
-                }
-            }
-            if let Some(g) = st.gate.as_mut() {
-                let held: Vec<TileId> = frame.pipeline.draw.plan.nodes.iter().filter(|n| n.capped).map(|n| n.tile).collect();
-                let under = st.edit.as_ref().map_or(&[][..], |e| e.capped_under_edit());
-                g.gate.held(st.frames, &held, under);
-                let region = self.world.commit_region();
-                g.gate.held_where(&held, &|t| region.is_some_and(|r| r.contains(t.center_direction(&planet_core::cube::TangentWarp))));
-            }
-            let capped = frame.pipeline.draw.plan.nodes.iter().filter(|n| n.capped).count();
-            if let Some(line) = st.capped_log.observe(capped, now_ms) {
-                crate::crash::note(&line);
-            }
-            if let Some(sw) = st.sweep.as_mut() {
-                sw.frame(
-                    dt * 1000.0,
-                    frame.pipeline.delivered.map(|d| d.1),
-                    frame.pipeline.residency_delivered.map(|d| d.1),
-                    st.rig.managed.pipeline().refused_plans(),
-                    refusal,
-                );
-                if sw.done() {
-                    let (text, ok) = sw.finish()?;
-                    println!("{text}");
-                    if !ok {
-                        return Err("the sweep had refused plans (the report above lists the stops)".into());
-                    }
-                    quit = true;
-                }
-            }
-            // A lost GPU device cannot be drawn on again: report it and end the run with the reason.
-            if let Some(lost) = st.ctx.device_lost() {
-                crate::crash::set_path_text(st.path.to_text());
-                crate::crash::report("GPU device lost", &lost, "wgpu device-lost callback", "");
-                return Err(lost);
-            }
-            // The path the report carries, refreshed about once a second.
-            if st.frames % 60 == 0 {
-                crate::crash::set_path_text(st.path.to_text());
-            }
-            // F9: the camera path of the last minute and the repro bundle of this frame (VIEW-024).
-            if st.viewer.take_repro_request() {
-                // The capture writes files and reads the screenshot back: about a second that is no frame work, so the stall clock leaves it out (TEST-173).
-                let captured = std::time::Instant::now();
-                let saved = self.save_repro(&st, camera, view);
-                st.stall.exclude(captured.elapsed());
-                match saved {
-                    Ok(text) => {
-                        st.repro_files += 1;
-                        eprintln!(
-                            "{text}
-{}",
-                            st.path.summary()
-                        );
-                        st.window.set_title(&format!("planet | {text}"));
-                        st.notice = Some((text, now_ms + NOTICE_MS));
-                        if let Some(e) = st.edit.as_mut() {
-                            e.refresh_repros();
+            // The window's frame step (VIEW-038), the one the pipelined loop and the perf harnesses run: it begins the frame (plan,
+            // residency, streaming, tile uploads), waits at the frames-in-flight bound, puts the preview on and submits; the window's own
+            // work runs in its hooks. The coarse view's error bound may not fit the terrain here (a steep neighbourhood leaves no morph
+            // room, the plan worker says so): back to the base parameters for this frame and after (F4 asks again), never a dead window.
+            // A refusal of the plan for the base parameters degrades the frame (it draws the newest plan in hand).
+            let request = |coarse: bool| self.request(camera, view, coarse);
+            let frame_no = st.frames;
+            let out = crate::framestep::step(
+                &mut st,
+                crate::framestep::Request::Coarse(&request),
+                crate::framestep::Refusal::Degrade,
+                Some(frame_no),
+                |st: &mut Running, frame: &planet_frame::managed::ManagedFrame, refusal: Option<&str>| {
+                    st.counts.coarse_lod_frames += u64::from(st.viewer.coarse_lod);
+                    st.last_counts = frame.counts;
+                    st.residency.note(frame.counts.resident, frame.counts.evicted);
+                    st.stall.mark("plan and residency (begin_frame)");
+                    // A refusal of the plan for the base parameters degrades the frame (it draws the newest plan in hand); it is said once, never fatal.
+                    // One line, one report file and one title notice per cause (kind and level) in 5 s; the title counts all of them.
+                    let refusal = refusal.map(str::to_string);
+                    if let Some(why) = refusal.clone() {
+                        if let Some(line) = st.refusals.observe(&why, now_ms) {
+                            crate::crash::note(&format!("warning: {line}\n  the window keeps the last plan and goes on"));
+                            crate::crash::set_path_text(st.path.to_text());
+                            let report = crate::crash::snapshot("plan refusal (the window went on)", &line);
+                            let text = report.map_or_else(|| why.clone(), |p| format!("plan refused, report {}", p.display()));
+                            st.notice = Some((text, now_ms + NOTICE_MS));
                         }
                     }
-                    Err(e) => {
-                        eprintln!("F9: the repro files were not written: {e}");
-                        let text = format!("F9: the repro files were not written: {e}");
-                        st.window.set_title(&format!("planet | {text}"));
-                        st.notice = Some((text, now_ms + NOTICE_MS));
+                    if let Some(g) = st.gate.as_mut() {
+                        let held: Vec<TileId> = frame.pipeline.draw.plan.nodes.iter().filter(|n| n.capped).map(|n| n.tile).collect();
+                        let under = st.edit.as_ref().map_or(&[][..], |e| e.capped_under_edit());
+                        g.gate.held(st.frames, &held, under);
+                        let region = self.world.commit_region();
+                        g.gate.held_where(&held, &|t| {
+                            region.is_some_and(|r| r.contains(t.center_direction(&planet_core::cube::TangentWarp)))
+                        });
                     }
-                }
-            }
-            st.last_wanted = frame.pipeline.wanted.iter().map(|w| w.0).collect();
-            // The preview ends when the exact tiles are in (VIEW-023).
-            if let Some(e) = st.edit.as_mut() {
-                e.stats.previewed_max = e.stats.previewed_max.max(frame.pipeline.draw.plan.nodes.iter().filter(|n| n.preview).count());
-                if e.preview_active() && crate::editwin::exact_and_idle(&st.rig.managed, &frame) {
-                    st.rig.managed.set_preview(Vec::new());
-                    e.preview_end();
-                }
-            }
-            st.stall.mark("plan refusals, sweep, repro files and the preview end");
-            // The editor mode: what the camera shows of the edits, their outlines and handles, the hover, the lists; the resident tiles the
-            // edits of the last frame can touch (the footprint find).
-            if let Some(e) = st.edit.as_mut().filter(|e| e.on) {
-                let wanted = st.last_wanted.clone();
-                let limits = PickLimits::new(radius, lod_max_height_m);
-                let over_ui = st.ui.as_ref().is_some_and(|u| u.ctx.is_pointer_over_egui());
-                // The tiles the plan holds back (ADR 0074): the edits over them are problems of the list (VIEW-047).
-                e.set_capped_tiles(
-                    frame.pipeline.draw.plan.nodes.iter().filter(|n| n.state == planet_frame::TileState::Capped).map(|n| n.tile).collect(),
-                );
-                e.set_camera_altitude(st.altitude_m);
-                e.update(&camera, viewport, &wanted, field, &limits, Pointer { cursor: st.cursor, over_ui });
-            }
-            st.stall.mark("editor update (picks, outlines, lists)");
-            st.rig.fi.retire_to(st.rig.renderer.retired_frames(ctx));
-            while st.rig.fi.is_full() {
-                st.rig.fi.note_wait();
-                st.rig.fi.retire_to(st.rig.renderer.wait_oldest(ctx));
-            }
-            let draw = &frame.pipeline.draw;
-            // The lit path puts the look's lit plan (adaptive exposure on this frame's dt, the sun and the atmosphere) on the plan
-            // the pipelined loop decided; the debug path draws the plan as it is (VIEW-007).
-            let lit_plan = if st.viewer.lit {
-                let reset = st.viewer.take_exposure_reset();
-                let mut lit = viewer_lit_plan(&st.look, cfg.radius_m, dt as f32, reset, st.atmosphere)?
-                    .with_water_level(cfg.water_level_m)
-                    .with_overlay(st.viewer.overlay)
-                    .with_ground_look(st.viewer.look_choice, st.viewer.ground_detail, &st.look.ground);
-                // The coupled lens shows through the climate views (VIEW-053).
-                lit.view = match st.viewer.coupled_lens {
-                    Some(planet_generators::coupled::CoupledLens::Height) => planet_frame::look::shading::ShadeView::Temperature,
-                    Some(planet_generators::coupled::CoupledLens::Area) => planet_frame::look::shading::ShadeView::Precipitation,
-                    None => match st.viewer.shade_view {
-                        planet_frame::look::shading::ShadeView::Lit => lit.view,
-                        picked => picked,
-                    },
-                };
-                // The sun moved in local solar time (VIEW-054); the editing light below wins over it.
-                lit.sun_dir = planet_frame::viewer::sun_with_offset(lit.sun_dir, st.viewer.sun_offset_h);
-                st.sun_dir = lit.sun_dir;
-                st.sun_seen = true;
-                // The editing light (VIEW-042): one sun for the terrain shading, the atmosphere and the sky, fixed in camera space.
-                if st.viewer.editing_light {
-                    lit.sun_dir = planet_frame::viewer::editing_sun_dir(&draw.plan.camera);
-                }
-                st.counts.overlay_frames += u64::from(lit.overlay != planet_frame::look::Overlay::None);
-                st.counts.mesh_overlay_frames += u64::from(lit.overlay == planet_frame::look::Overlay::Mesh);
-                if lit.overlay == planet_frame::look::Overlay::Stale {
-                    st.counts.stale_overlay_frames += 1;
-                    st.tile_states = planet_frame::viewer::state_counts(&draw.plan.nodes);
-                }
-                let mut plan = draw.plan.clone();
-                plan.lit = Some(lit);
-                // The water of the frame (ADR 0041, ADR 0051 point 6): the nodes that carry water, decided by one query of the field W
-                // per new tile; the renderer draws what the plan says.
-                let time_s = now_ms as f64 / 1000.0;
-                let coarse_lod = planet_frame::viewer::effective_lod(&self.lod, st.viewer.coarse_lod);
-                let (look, liquids, lod) = (&st.look.water, &cfg.liquids, &coarse_lod);
-                let cache = &mut st.water_cache;
-                // The lakes (the baked water and the live flood) answer under the live surface (REND-065): the CPU water is what the pass draws.
-                let surface = |d: planet_core::Vec3| field.height(d);
-                let water = self.world.with_water_over(Some(&surface), |wf| {
-                    let req = WaterRequest {
-                        source: wf,
-                        map: &planet_core::cube::TangentWarp,
-                        liquids,
-                        look,
-                        lod,
-                        time_s,
-                        view: WaterView::Lit,
-                        cut: Some(field),
-                        lakes: self.world.lake_masks(),
+                    let capped = frame.pipeline.draw.plan.nodes.iter().filter(|n| n.capped).count();
+                    if let Some(line) = st.capped_log.observe(capped, now_ms) {
+                        crate::crash::note(&line);
+                    }
+                    if let Some(sw) = st.sweep.as_mut() {
+                        sw.frame(
+                            dt * 1000.0,
+                            frame.pipeline.delivered.map(|d| d.1),
+                            frame.pipeline.residency_delivered.map(|d| d.1),
+                            st.rig.managed.pipeline().refused_plans(),
+                            refusal,
+                        );
+                        if sw.done() {
+                            let (text, ok) = sw.finish()?;
+                            println!("{text}");
+                            if !ok {
+                                return Err("the sweep had refused plans (the report above lists the stops)".into());
+                            }
+                            quit = true;
+                        }
+                    }
+                    // A lost GPU device cannot be drawn on again: report it and end the run with the reason.
+                    if let Some(lost) = st.ctx.device_lost() {
+                        crate::crash::set_path_text(st.path.to_text());
+                        crate::crash::report("GPU device lost", &lost, "wgpu device-lost callback", "");
+                        return Err(lost);
+                    }
+                    // The path the report carries, refreshed about once a second.
+                    if st.frames.is_multiple_of(60) {
+                        crate::crash::set_path_text(st.path.to_text());
+                    }
+                    // F9: the camera path of the last minute and the repro bundle of this frame (VIEW-024).
+                    if st.viewer.take_repro_request() {
+                        // The capture writes files and reads the screenshot back: about a second that is no frame work, so the stall clock leaves it out (TEST-173).
+                        let captured = std::time::Instant::now();
+                        let saved = self.save_repro(st, camera, view);
+                        st.stall.exclude(captured.elapsed());
+                        match saved {
+                            Ok(text) => {
+                                st.repro_files += 1;
+                                eprintln!("{text}\n{}", st.path.summary());
+                                st.window.set_title(&format!("planet | {text}"));
+                                st.notice = Some((text, now_ms + NOTICE_MS));
+                                if let Some(e) = st.edit.as_mut() {
+                                    e.refresh_repros();
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("F9: the repro files were not written: {e}");
+                                let text = format!("F9: the repro files were not written: {e}");
+                                st.window.set_title(&format!("planet | {text}"));
+                                st.notice = Some((text, now_ms + NOTICE_MS));
+                            }
+                        }
+                    }
+                    st.last_wanted = frame.pipeline.wanted.iter().map(|w| w.0).collect();
+                    // The preview ends when the exact tiles are in (VIEW-023).
+                    if let Some(e) = st.edit.as_mut() {
+                        e.stats.previewed_max =
+                            e.stats.previewed_max.max(frame.pipeline.draw.plan.nodes.iter().filter(|n| n.preview).count());
+                        if e.preview_active() && crate::editwin::exact_and_idle(&st.rig.managed, frame) {
+                            st.rig.managed.set_preview(Vec::new());
+                            e.preview_end();
+                        }
+                    }
+                    st.stall.mark("plan refusals, sweep, repro files and the preview end");
+                    // The editor mode: what the camera shows of the edits, their outlines and handles, the hover, the lists; the resident tiles the
+                    // edits of the last frame can touch (the footprint find).
+                    if let Some(e) = st.edit.as_mut().filter(|e| e.on) {
+                        let wanted = st.last_wanted.clone();
+                        let limits = PickLimits::new(radius, lod_max_height_m);
+                        let over_ui = st.ui.as_ref().is_some_and(|u| u.ctx.is_pointer_over_egui());
+                        // The tiles the plan holds back (ADR 0074): the edits over them are problems of the list (VIEW-047).
+                        e.set_capped_tiles(
+                            frame
+                                .pipeline
+                                .draw
+                                .plan
+                                .nodes
+                                .iter()
+                                .filter(|n| n.state == planet_frame::TileState::Capped)
+                                .map(|n| n.tile)
+                                .collect(),
+                        );
+                        e.set_camera_altitude(st.altitude_m);
+                        e.update(&camera, viewport, &wanted, field, &limits, Pointer { cursor: st.cursor, over_ui });
+                    }
+                    st.stall.mark("editor update (picks, outlines, lists)");
+                    Ok(crate::framestep::Flow::Draw)
+                },
+                |st: &mut Running, frame: &planet_frame::managed::ManagedFrame| {
+                    let draw = &frame.pipeline.draw;
+                    // The lit path puts the look's lit plan (adaptive exposure on this frame's dt, the sun and the atmosphere) on the plan
+                    // the pipelined loop decided; the debug path draws the plan as it is (VIEW-007).
+                    let lit_plan = if st.viewer.lit {
+                        let reset = st.viewer.take_exposure_reset();
+                        let mut lit = viewer_lit_plan(&st.look, cfg.radius_m, dt as f32, reset, st.atmosphere)?
+                            .with_water_level(cfg.water_level_m)
+                            .with_overlay(st.viewer.overlay)
+                            .with_ground_look(st.viewer.look_choice, st.viewer.ground_detail, &st.look.ground);
+                        // The coupled lens shows through the climate views (VIEW-053).
+                        lit.view = match st.viewer.coupled_lens {
+                            Some(planet_generators::coupled::CoupledLens::Height) => planet_frame::look::shading::ShadeView::Temperature,
+                            Some(planet_generators::coupled::CoupledLens::Area) => planet_frame::look::shading::ShadeView::Precipitation,
+                            None => match st.viewer.shade_view {
+                                planet_frame::look::shading::ShadeView::Lit => lit.view,
+                                picked => picked,
+                            },
+                        };
+                        // The sun moved in local solar time (VIEW-054); the editing light below wins over it.
+                        lit.sun_dir = planet_frame::viewer::sun_with_offset(lit.sun_dir, st.viewer.sun_offset_h);
+                        st.sun_dir = lit.sun_dir;
+                        st.sun_seen = true;
+                        // The editing light (VIEW-042): one sun for the terrain shading, the atmosphere and the sky, fixed in camera space.
+                        if st.viewer.editing_light {
+                            lit.sun_dir = planet_frame::viewer::editing_sun_dir(&draw.plan.camera);
+                        }
+                        st.counts.overlay_frames += u64::from(lit.overlay != planet_frame::look::Overlay::None);
+                        st.counts.mesh_overlay_frames += u64::from(lit.overlay == planet_frame::look::Overlay::Mesh);
+                        if lit.overlay == planet_frame::look::Overlay::Stale {
+                            st.counts.stale_overlay_frames += 1;
+                            st.tile_states = planet_frame::viewer::state_counts(&draw.plan.nodes);
+                        }
+                        let mut plan = draw.plan.clone();
+                        plan.lit = Some(lit);
+                        // The water of the frame (ADR 0041, ADR 0051 point 6): the nodes that carry water, decided by one query of the field W
+                        // per new tile; the renderer draws what the plan says.
+                        let time_s = now_ms as f64 / 1000.0;
+                        let coarse_lod = planet_frame::viewer::effective_lod(&self.lod, st.viewer.coarse_lod);
+                        let (look, liquids, lod) = (&st.look.water, &cfg.liquids, &coarse_lod);
+                        let cache = &mut st.water_cache;
+                        // The lakes (the baked water and the live flood) answer under the live surface (REND-065): the CPU water is what the pass draws.
+                        let surface = |d: planet_core::Vec3| field.height(d);
+                        let water = self.world.with_water_over(Some(&surface), |wf| {
+                            let req = WaterRequest {
+                                source: wf,
+                                map: &planet_core::cube::TangentWarp,
+                                liquids,
+                                look,
+                                lod,
+                                time_s,
+                                view: WaterView::Lit,
+                                cut: Some(field),
+                                lakes: self.world.lake_masks(),
+                            };
+                            plan_water(&req, cache, &plan)
+                        })?;
+                        if let Some(w) = water {
+                            plan.water = Some(w.map_err(|e| e.to_string())?);
+                        }
+                        // The rivers of the frame (REND-062): when the stored world's commit holds a channel graph, the nodes with a river in range
+                        // (the plan reads the channels through the commit's reader); a world without one draws none.
+                        if let Some(src) = self.world.rivers() {
+                            // The plan is a lookup in the coverage cache (REND-064); missing tiles are built off the frame path on the terrain share.
+                            // A coverage built over another source (another commit) is dropped with its cache.
+                            if st.river_cov.as_ref().is_some_and(|c| Arc::as_ptr(c.source()).cast::<()>() != Arc::as_ptr(src).cast::<()>())
+                            {
+                                st.river_cov = None;
+                            }
+                            let cov = st.river_cov.get_or_insert_with(|| {
+                                crate::rivers::RiverCoverage::new(
+                                    src.clone(),
+                                    crate::rivers::COVERAGE_CACHE_BYTES,
+                                    Some(st.rig.terrain.clone()),
+                                    None,
+                                )
+                            });
+                            let frame = cov.plan(&plan)?;
+                            st.river_not_ready = frame.not_ready;
+                            plan.rivers = Some(frame.plan);
+                        }
+                        // The fine-channel atlas (STRM-090): the nodes whose edge spans 12 to 48 cells of the plane read the plane's own cells; the nearest nodes are built first.
+                        if let Some(readers) = self.world.channel_readers() {
+                            if st.atlas_slots.as_ref().is_some_and(|a| !a.serves(readers)) {
+                                st.atlas_slots = None;
+                            }
+                            // The slot images are built as `Prefetch` jobs of the terrain share, off the frame thread (CON-22): a node reads its blocks until its image is ready.
+                            let share = st.rig.terrain.clone();
+                            let atlas =
+                                st.atlas_slots.get_or_insert_with(|| crate::atlasplan::RunAtlas::new(readers.clone(), None, Some(share)));
+                            atlas.plan(&mut plan)?;
+                        }
+                        // The surface material part (REND-080, REND-094): when the look turns the function on or the view is one of its two; after the water and atlas.
+                        let renderer = &st.rig.renderer;
+                        st.material_rules.attach_with_ranges(
+                            &self.world.definition(),
+                            planet_world_def::BodyId::PLANET,
+                            &st.look.surface_material,
+                            &mut plan,
+                            |tile| renderer.tile_driver_ranges(tile),
+                        )?;
+                        Some(plan)
+                    } else {
+                        None
                     };
-                    plan_water(&req, cache, &plan)
-                })?;
-                if let Some(w) = water {
-                    plan.water = Some(w.map_err(|e| e.to_string())?);
-                }
-                // The rivers of the frame (REND-062): when the stored world's commit holds a channel graph, the nodes with a river in range
-                // (the plan reads the channels through the commit's reader); a world without one draws none.
-                if let Some(src) = self.world.rivers() {
-                    // The plan is a lookup in the coverage cache (REND-064); missing tiles are built off the frame path on the terrain share.
-                    // A coverage built over another source (another commit) is dropped with its cache.
-                    if st.river_cov.as_ref().is_some_and(|c| Arc::as_ptr(c.source()).cast::<()>() != Arc::as_ptr(src).cast::<()>()) {
-                        st.river_cov = None;
+                    st.stall.mark("wait for the GPU (frames in flight) and the lit plan with the water");
+                    Ok(lit_plan)
+                },
+                |st: &mut Running, draw: &planet_frame::pipeline::DrawPlan, plan: &planet_frame::TerrainPlan| {
+                    // The scale references (VIEW-050): dropped on the ground in front of the camera when the key turns them on, taken away when it turns
+                    // them off; the renderer draws what it is given.
+                    if st.viewer.scale_refs != st.scale_refs_on {
+                        st.scale_refs_on = st.viewer.scale_refs;
+                        st.scale_refs = if st.scale_refs_on {
+                            planet_frame::scalerefs::drop_references(plan.camera.position, plan.camera.forward, radius, &|d| {
+                                field.height(d)
+                            })
+                        } else {
+                            Vec::new()
+                        };
                     }
-                    let cov = st.river_cov.get_or_insert_with(|| {
-                        crate::rivers::RiverCoverage::new(
-                            src.clone(),
-                            crate::rivers::COVERAGE_CACHE_BYTES,
-                            Some(st.rig.terrain.clone()),
-                            None,
-                        )
-                    });
-                    let frame = cov.plan(&plan)?;
-                    st.river_not_ready = frame.not_ready;
-                    plan.rivers = Some(frame.plan);
-                }
-                // The fine-channel atlas (STRM-090): the nodes whose edge spans 12 to 48 cells of the plane read the plane's own cells; the nearest nodes are built first.
-                if let Some(readers) = self.world.channel_readers() {
-                    if st.atlas_slots.as_ref().is_some_and(|a| !a.serves(readers)) {
-                        st.atlas_slots = None;
+                    st.rig.renderer.set_scale_refs(&st.scale_refs);
+                    st.stall.mark("scale references");
+                    // The clipmap shadow pass (`--shadow-march`): the planner job on the terrain share, the plan that landed (or the last one, unchanged)
+                    // with this frame's camera, sun and preview.
+                    if let (Some(shadow), Some(lit)) = (st.shadow.as_mut(), plan.lit.as_ref()) {
+                        let mut resident: Vec<TileId> = st.rig.managed.resident().keys().copied().collect();
+                        resident.sort();
+                        let placed = st.rig.renderer.take_placed_tiles();
+                        let landed = shadow.step(crate::shadowrig::ShadowInputs {
+                            camera: plan.camera.position,
+                            resident,
+                            placed,
+                            stamps: draw.preview.clone(),
+                        });
+                        let sun = planet_core::Vec3::new(f64::from(lit.sun_dir[0]), f64::from(lit.sun_dir[1]), f64::from(lit.sun_dir[2]));
+                        if let Some(f) = shadow.frame(
+                            landed,
+                            &plan.camera,
+                            sun,
+                            cfg.radius_m,
+                            self.lod.max_height_m,
+                            &draw.preview,
+                            draw.preview_delta_len,
+                            &plan.nodes,
+                        ) {
+                            st.rig.renderer.set_shadow_frame(f);
+                        }
                     }
-                    // The slot images are built as `Prefetch` jobs of the terrain share, off the frame thread (CON-22): a node reads its blocks until its image is ready.
-                    let share = st.rig.terrain.clone();
-                    let atlas = st.atlas_slots.get_or_insert_with(|| crate::atlasplan::RunAtlas::new(readers.clone(), None, Some(share)));
-                    atlas.plan(&mut plan)?;
-                }
-                // The surface material part (REND-080, REND-094): when the look turns the function on or the view is one of its two; after the water and atlas.
-                let renderer = &st.rig.renderer;
-                st.material_rules.attach_with_ranges(
-                    &self.world.definition(),
-                    planet_world_def::BodyId::PLANET,
-                    &st.look.surface_material,
-                    &mut plan,
-                    |tile| renderer.tile_driver_ranges(tile),
-                )?;
-                Some(plan)
-            } else {
-                None
-            };
-            st.stall.mark("wait for the GPU (frames in flight) and the lit plan with the water");
-            let plan = lit_plan.as_ref().unwrap_or(&draw.plan);
-            st.rig.renderer.set_preview_of(draw);
-            // The scale references (VIEW-050): dropped on the ground in front of the camera when the key turns them on, taken away when it turns
-            // them off; the renderer draws what it is given.
-            if st.viewer.scale_refs != st.scale_refs_on {
-                st.scale_refs_on = st.viewer.scale_refs;
-                st.scale_refs = if st.scale_refs_on {
-                    planet_frame::scalerefs::drop_references(plan.camera.position, plan.camera.forward, radius, &|d| field.height(d))
-                } else {
-                    Vec::new()
-                };
-            }
-            st.rig.renderer.set_scale_refs(&st.scale_refs);
-            st.stall.mark("scale references");
-            // The clipmap shadow pass (`--shadow-march`): the planner job on the terrain share, the plan that landed (or the last one, unchanged)
-            // with this frame's camera, sun and preview.
-            if let (Some(shadow), Some(lit)) = (st.shadow.as_mut(), plan.lit.as_ref()) {
-                let mut resident: Vec<TileId> = st.rig.managed.resident().keys().copied().collect();
-                resident.sort();
-                let placed = st.rig.renderer.take_placed_tiles();
-                let landed = shadow.step(crate::shadowrig::ShadowInputs {
-                    camera: plan.camera.position,
-                    resident,
-                    placed,
-                    stamps: draw.preview.clone(),
-                });
-                let sun = planet_core::Vec3::new(f64::from(lit.sun_dir[0]), f64::from(lit.sun_dir[1]), f64::from(lit.sun_dir[2]));
-                if let Some(f) = shadow.frame(
-                    landed,
-                    &plan.camera,
-                    sun,
-                    cfg.radius_m,
-                    self.lod.max_height_m,
-                    &draw.preview,
-                    draw.preview_delta_len,
-                    &plan.nodes,
-                ) {
-                    st.rig.renderer.set_shadow_frame(f);
-                }
-            }
-            st.stall.mark("shadow plan and frame");
-            // The regions overlay (VIEW-030): the region items of the editor's definition nearest the camera, decided here, drawn by the renderer.
-            if plan.lit.is_some_and(|l| l.overlay == planet_frame::look::Overlay::Regions) {
-                let list = st.edit.as_ref().map(|e| e.region_list(plan.camera.position.0)).unwrap_or_default();
-                st.rig.renderer.set_regions(&list);
-            }
-            st.stall.mark("regions overlay");
-            // One frame a second is timed on the GPU, which waits for it: the title's GPU time (meaningful with vsync off).
-            let timed = ctx.timestamps_supported() && st.last_gpu_sample.elapsed() >= GPU_SAMPLE_PERIOD;
-            let (timing, _) = if timed {
-                st.last_gpu_sample = Instant::now();
-                st.rig.renderer.render(ctx, plan, true)
-            } else {
-                st.rig.renderer.submit(ctx, plan)
-            }
-            .map_err(|e| format!("frame {}: {e}", st.frames))?;
+                    st.stall.mark("shadow plan and frame");
+                    // The regions overlay (VIEW-030): the region items of the editor's definition nearest the camera, decided here, drawn by the renderer.
+                    if plan.lit.is_some_and(|l| l.overlay == planet_frame::look::Overlay::Regions) {
+                        let list = st.edit.as_ref().map(|e| e.region_list(plan.camera.position.0)).unwrap_or_default();
+                        st.rig.renderer.set_regions(&list);
+                    }
+                    st.stall.mark("regions overlay");
+                    // One frame a second is timed on the GPU, which waits for it: the title's GPU time (meaningful with vsync off).
+                    let timed = st.ctx.timestamps_supported() && st.last_gpu_sample.elapsed() >= GPU_SAMPLE_PERIOD;
+                    if timed {
+                        st.last_gpu_sample = Instant::now();
+                    }
+                    Ok(if timed { crate::framestep::Submit::Timed } else { crate::framestep::Submit::Queue })
+                },
+            )?;
+            let ctx = &st.ctx;
+            let (frame, timed) = (&out.frame, out.timed);
+            let draw = &frame.pipeline.draw;
+            let (lit_plan, plan) = (&out.lit, out.drawn());
+            let timing = out.timing.ok_or("the window's frame step skipped the draw")?;
             if timed {
                 st.gpu_ms = timing.gpu_ms;
             }
@@ -1565,7 +1607,6 @@ impl App<'_> {
             } else {
                 st.counts.debug_frames += 1;
             }
-            st.rig.fi.submit();
             let cpu_ms = began.elapsed().as_secs_f64() * 1000.0 - if timed { timing.total_ms - timing.cpu_ms } else { 0.0 };
             // The exposure the GPU holds is read back where the title wants it (a wait for the GPU, twice a second), and in a smoke
             // run every eighth frame so that a short run takes readings by frame count.
