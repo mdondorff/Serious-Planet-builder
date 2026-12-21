@@ -1,0 +1,18 @@
+# TEST-252 baseline: counts of main on tests/data/test252-path.txt, written by oracle_test252 with TEST252_WRITE_BASELINE=1 on main.
+# key value; the gate is counts(HEAD) <= these.
+path_hash 92f9f156bf2e4286
+path_poses 39
+plain.field_builds 1882
+plain.requests_made 2403
+plain.completed 1344
+plain.submitted 56
+plain.residencies 35
+plain.capped 0
+plain.capped_per_pose 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+noise.field_builds 1882
+noise.requests_made 2403
+noise.completed 1344
+noise.submitted 56
+noise.residencies 35
+noise.capped 0
+noise.capped_per_pose 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
