@@ -638,8 +638,9 @@ pub(crate) fn stamp_cap_bounds(
                     let right = [f[1], -f[0]];
                     let u = (dx * right[0] + dy * right[1]) / texel_m;
                     let v = (dx * f[0] + dy * f[1]) / texel_m;
-                    let du_tex = half_range(right[0] / texel_m, right[1] / texel_m) + 1e-9;
-                    let dv_tex = half_range(f[0] / texel_m, f[1] / texel_m) + 1e-9;
+                    let uv_pad = 1e-9 + 1e-13 * ((plane_c[0].abs() + hx) + (plane_c[1].abs() + hy)) / texel_m;
+                    let du_tex = half_range(right[0] / texel_m, right[1] / texel_m) + uv_pad;
+                    let dv_tex = half_range(f[0] / texel_m, f[1] / texel_m) + uv_pad;
                     let ou = (unit(hash3(vi, vj, i64::from(face), salt ^ 0x55)) * 2.0 - 1.0) * reach;
                     let ov = (unit(hash3(vi, vj, i64::from(face), salt ^ 0xaa)) * 2.0 - 1.0) * reach;
                     let (u_c, v_c) = (half + ou + u, half + ov + v);
@@ -703,7 +704,7 @@ pub(crate) fn stamp_cap_bounds(
                         let (blo, bhi) = eb.box_range(ex, i0, i1, j0, j1);
                         let ec = ex.at(u_c, v_c);
                         let lsl = eb.max_du * du_tex + eb.max_dv * dv_tex;
-                        (blo.max(ec - lsl).max(fam_lo), bhi.min(ec + lsl).min(fam_hi))
+                        ((blo.max(ec - lsl) - 1e-12).max(fam_lo), (bhi.min(ec + lsl) + 1e-12).min(fam_hi))
                     }
                 };
                 if elo > ehi {
