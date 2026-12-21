@@ -241,12 +241,13 @@ Detail:
 - **THEN** child even vertices match the parent tile's vertices within quantisation error plus biquadratic base model error (`GEN-019`), child odd vertices lie on the parent tile's edges, and shared same-level border vertices have bit-identical heights and normals
 
 ### Requirement: LOD-016 Presentation versus field split and LOD-012 preservation
-Filtered tile vertex heights SHALL be presentation only (ADR 0144 point 8, CON-07): picking, camera clearance and pose, collision, placement, anchors, ruler profiles and horizon bakes SHALL read `HeightField::height(dir)`, never tile vertex heights. A tier-A test SHALL fail if any CPU production module outside the audited presentation, cache and debug allowlist reads `CompactTile` or `TileData` vertex heights. With local-relief recipes enabled, `LOD-012` selection over nested bounds SHALL produce zero held-back regressions against `main`.
+Filtered tile vertex heights SHALL be presentation only (ADR 0144 point 8, CON-07): picking, camera clearance and pose, collision, placement, anchors, ruler profiles and horizon bakes SHALL read `HeightField::height(dir)`, never tile vertex heights. A tier-A test SHALL fail if any CPU production module outside the audited presentation, cache and debug allowlist reads `CompactTile` or `TileData` vertex heights. With local-relief recipes enabled, `LOD-012` selection over nested bounds SHALL produce zero held-back regressions against `main`, save the dated exception (Detail).
 
 Verify: A
 Status: active
 Source: ADR 0144 point 8, owner D1 decision (2026-12-17), `sprints/S-Erosion-10/cpu-callers.md`, S-Erosion-10 E2, CON-07, LOD-012, TEST-247
 Detail:
+- exception (owner, 2026-12-21): with the default world's recipes, held back: alpine 1/40 poses (67 L21 leaves at one pose; `main` 0/40), piedmont 2/40, hills and coast 0/40 (#2104);
 - audited allowlist of modules permitted to read tile vertex heights (`cpu-callers.md`): `crates/generators/src/{height,compact,mesh,dump,manifest}.rs`, `crates/cache/src/{codec,tiles,meshpack}.rs`, `crates/frame/src/one_material.rs`, `crates/render/src/{exec,reference,terrain}.rs`, `crates/app/src/{worldfield,skeleton,globalperf,matplan,materialbench}.rs`;
 - `LOD-012` held-back check: run standard-view and low-altitude selections with recipes on and assert zero held-back tile regressions against `main` (if wide `GEN-203` per-cap bounds cause regressions, tighten the per-cap bound before tuning).
 
