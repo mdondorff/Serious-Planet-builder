@@ -1,18 +1,20 @@
-# TEST-252 baseline: counts of main (base 04b532737) plus the TEST-252 counters on tests/data/test252-path.txt (every 3rd pose, rotated 208 deg about +z), written by oracle_test252 with TEST252_WRITE_BASELINE=1.
-# key value; the gate is counts(HEAD) <= these.
+# TEST-252 frozen baseline: recorded 2026-12-21 at main 9a7de332f plus the TEST-252 counters, on tests/data/test252-path.txt (9 poses, rotated 208 deg about +z), by oracle_test252 with TEST252_WRITE_BASELINE=1.
+# Re-recording needs an owner decision line. key value; the gate per counter is in oracle_test252.rs (TEST-252).
+baseline_main 9a7de332f
 path_hash 92f9f156bf2e4286
 path_poses 39
+flown_poses 9
 plain.field_builds 0
-plain.requests_made 6085
-plain.completed 1478
-plain.submitted 21
-plain.residencies 13
+plain.requests_made 5972
+plain.completed 1320
+plain.submitted 9
+plain.residencies 9
 plain.capped 0
-plain.capped_per_pose 0,0,0,0,0,0,0,0,0,0,0,0,0
+plain.capped_per_pose 0,0,0,0,0,0,0,0,0
 earth.field_builds 0
-earth.requests_made 6086
-earth.completed 1504
-earth.submitted 22
-earth.residencies 13
+earth.requests_made 5978
+earth.completed 1328
+earth.submitted 9
+earth.residencies 9
 earth.capped 0
-earth.capped_per_pose 0,0,0,0,0,0,0,0,0,0,0,0,0
+earth.capped_per_pose 0,0,0,0,0,0,0,0,0

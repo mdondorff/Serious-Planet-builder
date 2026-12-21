@@ -32,11 +32,12 @@ const PATH_POSES: usize = 39;
 /// latitude, radius, altitude over the sphere and the path's shape stay those of the recording and the longitude moves from -162.40 to
 /// 45.60, over the synthetic world's land (ground about 100 to 150 m at seed 7, res 256; the camera 443 to 684 m over the sphere).
 const LON_SHIFT_DEG: f64 = 208.0;
-/// The poses the test flies: every 3rd of the file's 39 (13 poses, the first and the last included, so the path keeps its shape): on the
-/// erosion field the production path builds a field per plan, residency pass and tile load, each with cold memos, and all 39 poses took
-/// 417 s in the test profile (13 on main with the shared field: 210 s, still over the tier-B limit of 180 s; open, owner).
-const POSE_STRIDE: usize = 3;
-const FLOWN_POSES: usize = PATH_POSES.div_ceil(POSE_STRIDE);
+/// The poses the test flies: 9 of the file's 39, spread evenly (`k * 38 / 8`, the first and the last included, so the path keeps its
+/// shape): the owner's cut to stay inside the tier-B time limit (owner, 2026-12-21).
+const FLOWN: [usize; 9] = [0, 4, 9, 14, 19, 23, 28, 33, 38];
+const FLOWN_POSES: usize = FLOWN.len();
+/// The main sha the frozen baseline was recorded at (with the TEST-252 counters on top).
+const BASELINE_MAIN: &str = "9a7de332f";
 const BASELINE_TEXT: &str = include_str!("data/test252-main.txt");
 const SEED: u64 = 7;
 /// The world variants: no relief table (the crease band) and the default Earth world's shipped recipe table (`worldfield::default_world`,
@@ -136,8 +137,10 @@ fn requests(world: &WorldTerrain) -> Vec<TerrainRequest> {
         near_m: 0.5,
     };
     let path = PathLog::from_text(PATH_TEXT).expect("the path parses");
-    path.samples()
-        .step_by(POSE_STRIDE)
+    let samples: Vec<_> = path.samples().collect();
+    FLOWN
+        .iter()
+        .map(|&k| samples[k])
         .map(|s| TerrainRequest {
             camera: rotate_camera(s.camera(&lens), LON_SHIFT_DEG.to_radians()),
             size,
@@ -167,7 +170,8 @@ fn counts(variant: &str) -> (PathCounts, Vec<f64>) {
     assert_eq!(reqs.len(), FLOWN_POSES);
     // Path proof: each pose is the recorded one rotated by LON_SHIFT_DEG, nothing else (rotated back, it is the recording).
     let path = PathLog::from_text(PATH_TEXT).expect("the path parses");
-    for (i, (req, s)) in reqs.iter().zip(path.samples().step_by(POSE_STRIDE)).enumerate() {
+    let samples: Vec<_> = path.samples().collect();
+    for (i, (req, s)) in reqs.iter().zip(FLOWN.iter().map(|&k| samples[k])).enumerate() {
         let back = rotate_camera(req.camera, -LON_SHIFT_DEG.to_radians());
         let d = |a: Vec3, b: [f64; 3]| (a - Vec3::new(b[0], b[1], b[2])).length();
         assert!(
@@ -225,9 +229,9 @@ fn baseline() -> BTreeMap<String, String> {
 
 fn baseline_text(all: &[(&str, PathCounts)]) -> String {
     let mut s = String::from(
-        "# TEST-252 baseline: counts of main (base 04b532737) plus the TEST-252 counters on tests/data/test252-path.txt (every 3rd pose, rotated 208 deg about +z), written by oracle_test252 with TEST252_WRITE_BASELINE=1.\n# key value; the gate is counts(HEAD) <= these.\n",
+        "# TEST-252 frozen baseline: recorded 2026-12-21 at main 9a7de332f plus the TEST-252 counters, on tests/data/test252-path.txt (9 poses, rotated 208 deg about +z), by oracle_test252 with TEST252_WRITE_BASELINE=1.\n# Re-recording needs an owner decision line. key value; the gate per counter is in oracle_test252.rs (TEST-252).\n",
     );
-    s += &format!("path_hash {PATH_HASH:016x}\npath_poses {PATH_POSES}\n");
+    s += &format!("baseline_main {BASELINE_MAIN}\npath_hash {PATH_HASH:016x}\npath_poses {PATH_POSES}\nflown_poses {FLOWN_POSES}\n");
     for (variant, c) in all {
         for (name, v) in c.gated() {
             s += &format!("{variant}.{name} {v}\n");
@@ -275,33 +279,48 @@ fn work_counts_on_the_recorded_path_do_not_exceed_main() {
         return;
     }
     let b = baseline();
-    let mut failures = Vec::new();
+    assert!(
+        b.get("baseline_main").map(String::as_str) == Some(BASELINE_MAIN),
+        "the frozen baseline is not the one recorded at main {BASELINE_MAIN}: re-recording needs an owner decision line (TEST-252)"
+    );
+    let mut table = Vec::new();
+    let mut failed = false;
     for (variant, c) in &all {
         for (name, now) in c.gated() {
             let key = format!("{variant}.{name}");
-            let main: u64 = b
-                .get(&key)
-                .unwrap_or_else(|| panic!("no baseline for {key}: generate it on main with TEST252_WRITE_BASELINE=1"))
-                .parse()
-                .unwrap();
-            if now > main {
-                failures.push(format!("{key}: {now} > {main} (main), +{}", now - main));
-            }
+            let base: u64 = b.get(&key).unwrap_or_else(|| panic!("no baseline for {key} in the frozen test252-main.txt")).parse().unwrap();
+            let ok = gate_holds(name, now, base);
+            failed |= !ok;
+            let delta = now as i64 - base as i64;
+            let pct = if base > 0 { 100.0 * delta as f64 / base as f64 } else { 0.0 };
+            table.push(format!("{key}: baseline {base} measured {now} delta {delta:+} ({pct:+.2} %) {}", if ok { "ok" } else { "FAIL" }));
         }
         let key = format!("{variant}.capped_per_pose");
-        let main: Vec<usize> = b[&key].split(',').filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
-        for (i, (now, main)) in c.capped_per_pose().iter().zip(&main).enumerate() {
-            if now > main {
-                failures.push(format!("{key}[{i}]: {now} held-back leaves > {main} (main)"));
-            }
-        }
+        let base: Vec<usize> = b[&key].split(',').filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
+        let ok = c.capped_per_pose() == base;
+        failed |= !ok;
+        table.push(format!("{key}: baseline {base:?} measured {:?} {}", c.capped_per_pose(), if ok { "ok" } else { "FAIL" }));
     }
-    assert!(failures.is_empty(), "work on the recorded path rose over main (TEST-252):\n{}", failures.join("\n"));
+    eprintln!("test252 gate:\n{}", table.join("\n"));
+    assert!(!failed, "work on the recorded path broke the TEST-252 gate against the frozen baseline:\n{}", table.join("\n"));
+}
+
+/// The owner's gate per counter against the frozen baseline (owner, 2026-12-21).
+fn gate_holds(name: &str, now: u64, base: u64) -> bool {
+    match name {
+        // One shared field per revision, built before the run: the path builds none.
+        "field_builds" => now == 0,
+        "residencies" | "capped" => now == base,
+        "requests_made" | "submitted" => now <= base + 1,
+        // E2 allowance (owner, 2026-12-21); later sprints must not widen it.
+        "completed" => now as f64 <= base as f64 * 1.02,
+        other => panic!("no TEST-252 rule for the counter {other}"),
+    }
 }
 
 // spec: TEST-252
 #[test]
-#[ignore = "un-ignore with PR #2104 (shared field per revision); tracked in docs/status.md"]
+#[ignore = "STATUS_ACCESS_VIOLATION when two run_script rigs run at once on the software adapter (2026-12-21); tracked in docs/status.md"]
 fn the_path_builds_one_field_per_revision() {
     for v in VARIANTS {
         let (c, _) = counts(v);

@@ -9,11 +9,14 @@
 //! include the footprint find, the plan, the refresh of the tiles, their generation, upload and the frame. A smoke run exercises the path
 //! (one altitude, one radius, one repeat, 768x432, no gate) and is never a measurement.
 
-use crate::pipelined::{RendererSink, Rig};
+use crate::framestep::{self, RigHost, RigParts};
+use crate::pipelined::Rig;
 use crate::worldfield::WorldTerrain;
 use crate::{err, Options};
 use planet_core::cube::{FaceMapping, TangentWarp};
 use planet_core::{PlanetFixed, TileId, Vec3};
+use planet_frame::managed::ManagedFrame;
+use planet_frame::pipeline::DrawPlan;
 use planet_frame::preview::preview_delta_on;
 use planet_frame::{Camera, LodParams, TerrainRequest, TerrainView};
 use planet_render::GpuContext;
@@ -606,31 +609,41 @@ struct Harness<'a> {
     horizon_started: usize,
 }
 
+impl RigHost for Harness<'_> {
+    fn parts(&mut self) -> RigParts<'_> {
+        RigParts { ctx: self.ctx, rig: &mut self.rig, coarse: None }
+    }
+}
+
 impl Harness<'_> {
     /// One frame of the loop: the managed frame, the GPU wait at the frames-in-flight bound, the submit.
     fn step(&mut self, req: &TerrainRequest) -> Result<planet_frame::managed::ManagedFrame, String> {
         self.iteration += 1;
-        let ctx = self.ctx;
-        let rig = &mut self.rig;
-        let frame = rig.managed.begin_frame_strict(req, &mut RendererSink { ctx, renderer: &mut rig.renderer })?;
-        if let Some(world) = &self.horizon_world {
-            let tiles: Vec<TileId> = frame.pipeline.draw.plan.nodes.iter().map(|n| n.tile).collect();
-            self.horizon_wanted = world.horizon_wanted(&tiles, req.camera.position);
-            let update = world.horizon_frame(&tiles, req.camera.position);
-            self.horizon_started = update.started;
-            let now = Instant::now();
-            self.horizon_landed.extend(update.landed.iter().map(|k| (now, *k)));
-        }
-        rig.fi.retire_to(rig.renderer.retired_frames(ctx));
-        while rig.fi.is_full() {
-            rig.fi.note_wait();
-            rig.fi.retire_to(rig.renderer.wait_oldest(ctx));
-        }
-        self.drawn = frame.pipeline.draw.plan.nodes.iter().map(|n| n.tile).collect();
-        rig.renderer.set_preview_of(&frame.pipeline.draw);
-        rig.renderer.submit(ctx, &frame.pipeline.draw.plan).map_err(|e| format!("frame {}: {e}", self.iteration))?;
-        rig.fi.submit();
-        Ok(frame)
+        let iteration = self.iteration;
+        // The window's frame step (VIEW-038), strict: a refused plan ends the run.
+        let out = framestep::step(
+            self,
+            framestep::Request::Fixed(req),
+            framestep::Refusal::Strict,
+            Some(iteration),
+            |h: &mut Self, frame: &ManagedFrame, _| {
+                if let Some(world) = &h.horizon_world {
+                    let tiles: Vec<TileId> = frame.pipeline.draw.plan.nodes.iter().map(|n| n.tile).collect();
+                    h.horizon_wanted = world.horizon_wanted(&tiles, req.camera.position);
+                    let update = world.horizon_frame(&tiles, req.camera.position);
+                    h.horizon_started = update.started;
+                    let now = Instant::now();
+                    h.horizon_landed.extend(update.landed.iter().map(|k| (now, *k)));
+                }
+                Ok(framestep::Flow::Draw)
+            },
+            framestep::unlit,
+            |h: &mut Self, draw: &DrawPlan, _| {
+                h.drawn = draw.plan.nodes.iter().map(|n| n.tile).collect();
+                Ok(framestep::Submit::Queue)
+            },
+        )?;
+        Ok(out.frame)
     }
 
     /// Whether nothing is left to do: the plan is the exact one, nothing generates, nothing waits for an upload.
