@@ -74,8 +74,8 @@ pub const PERLIN_SCALE: f64 = 1.85;
 /// The proven bound N of [`perlin_cf`] (GEN-203): `PERLIN_SCALE` times 1.036354 (the maximum over the fraction and every corner's gradient choice),
 /// rounded up.
 pub const PERLIN_VALUE_BOUND: f64 = 1.9173;
-/// Proven upper bound on the L2 gradient norm `|dn/dq|_2` of [`perlin_cf`] in lattice units (`sqrt(3) * 1.85 * 4.75 = 15.22`, rounded up).
-pub const PERLIN_GRAD_BOUND: f64 = 15.3;
+/// Proven upper bound on the L2 gradient norm `|dn/dq|_2` of [`perlin_cf`] in lattice units (`plan::GRADIENT_NOISE_GRADIENT_RAW * PERLIN_SCALE = 3.80 * 1.85 = 7.03`, rounded up).
+pub const PERLIN_GRAD_BOUND: f64 = 7.04;
 /// Proven upper bound on the Hessian spectral norm `||d^2 n / dq^2||_2` of [`perlin_cf`] in lattice units (Frobenius upper bound `143.2`, rounded up).
 pub const PERLIN_HESSIAN_BOUND: f64 = 150.0;
 
@@ -501,16 +501,200 @@ pub fn noise_bounds(r: &NoiseRecipe) -> (f64, f64) {
     ((-lo).max(0.0) * k + (-gully_profile_min()) * g, hi.max(0.0) * k + g)
 }
 
-/// Monotone Taylor bound on [`perlin_world`] over all points `q` within L2 distance `reach_m` of `q_c` (GEN-203, LOD-012).
-/// Uses `|dn(q_c)| * reach + 0.5 * PERLIN_HESSIAN_BOUND * reach^2`, which is algebraically monotone across off-centre nested caps.
-fn perlin_cap_slack(q_c: [f64; 3], cell_m: f64, rot: usize, salt: u32, reach_m: f64) -> (f64, f64) {
+#[inline]
+fn iv_mul(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let p0 = a.0 * b.0;
+    let p1 = a.0 * b.1;
+    let p2 = a.1 * b.0;
+    let p3 = a.1 * b.1;
+    (p0.min(p1).min(p2).min(p3), p0.max(p1).max(p2).max(p3))
+}
+
+fn d2fade(t: f64) -> f64 {
+    60.0 * t * (1.0 - t) * (1.0 - 2.0 * t)
+}
+
+fn d2fade_bounds(lo: f64, hi: f64) -> (f64, f64) {
+    const T_POS: f64 = 0.211_324_865_405_187_13;
+    const T_NEG: f64 = 0.788_675_134_594_812_9;
+    const EXTREME: f64 = 5.773_502_691_896_26;
+    let v0 = d2fade(lo);
+    let v1 = d2fade(hi);
+    let mut d2_lo = v0.min(v1);
+    let mut d2_hi = v0.max(v1);
+    if lo <= T_POS && hi >= T_POS {
+        d2_hi = d2_hi.max(EXTREME);
+    }
+    if lo <= T_NEG && hi >= T_NEG {
+        d2_lo = d2_lo.min(-EXTREME);
+    }
+    (d2_lo, d2_hi)
+}
+
+/// Sound, algebraically monotone upper bound on the Hessian Frobenius/spectral norm `||d^2 n / dq^2||_2`
+/// of [`perlin_world`] (in lattice units) over the ball of radius `reach_m` around `q_c` (GEN-203, LOD-012).
+fn perlin_ball_hessian(q_c: [f64; 3], cell_m: f64, rot: usize, salt: u32, reach_m: f64) -> f64 {
+    let reach = (reach_m / cell_m) * (1.0 + 1e-9) + 1e-12;
+    if !reach.is_finite() || reach < 0.0 || reach > 0.5 {
+        return PERLIN_HESSIAN_BOUND;
+    }
+    let m = rotation(rot);
+    let r = mat_mul(&m, q_c);
+    let r_c = [r[0] / cell_m, r[1] / cell_m, r[2] / cell_m];
+    let r_lo = [r_c[0] - reach, r_c[1] - reach, r_c[2] - reach];
+    let r_hi = [r_c[0] + reach, r_c[1] + reach, r_c[2] + reach];
+    let c_lo = [libm::floor(r_lo[0]) as i64, libm::floor(r_lo[1]) as i64, libm::floor(r_lo[2]) as i64];
+    let c_hi = [libm::floor(r_hi[0]) as i64, libm::floor(r_hi[1]) as i64, libm::floor(r_hi[2]) as i64];
+    let bilinear_range = |u1_lo: f64, u1_hi: f64, u2_lo: f64, u2_hi: f64, vlo: &[f64; 4], vhi: &[f64; 4]| -> (f64, f64) {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for uk in 0..4 {
+            let u1 = if uk & 1 == 0 { u1_lo } else { u1_hi };
+            let u2 = if uk & 2 == 0 { u2_lo } else { u2_hi };
+            let (w10, w11) = (1.0 - u1, u1);
+            let (w20, w21) = (1.0 - u2, u2);
+            let mut m_lo = 0.0f64;
+            let mut m_hi = 0.0f64;
+            for j in 0..4 {
+                let w = (if j & 1 == 0 { w10 } else { w11 }) * (if j & 2 == 0 { w20 } else { w21 });
+                m_lo += w * vlo[j];
+                m_hi += w * vhi[j];
+            }
+            lo = lo.min(m_lo);
+            hi = hi.max(m_hi);
+        }
+        (lo, hi)
+    };
+    let mut h_max = 0.0f64;
+    for cz in c_lo[2]..=c_hi[2] {
+        for cy in c_lo[1]..=c_hi[1] {
+            for cx in c_lo[0]..=c_hi[0] {
+                let c = [cx, cy, cz];
+                let f_lo =
+                    [(r_lo[0] - cx as f64).clamp(0.0, 1.0), (r_lo[1] - cy as f64).clamp(0.0, 1.0), (r_lo[2] - cz as f64).clamp(0.0, 1.0)];
+                let f_hi =
+                    [(r_hi[0] - cx as f64).clamp(0.0, 1.0), (r_hi[1] - cy as f64).clamp(0.0, 1.0), (r_hi[2] - cz as f64).clamp(0.0, 1.0)];
+                let mut g = [[0.0f64; 3]; 8];
+                for (k, gk) in g.iter_mut().enumerate() {
+                    let o = [(k & 1) as i64, ((k >> 1) & 1) as i64, ((k >> 2) & 1) as i64];
+                    *gk = GRADS[(hash3(c[0] + o[0], c[1] + o[1], c[2] + o[2], salt) & 15) as usize];
+                }
+                let u_lo = [fade(f_lo[0]), fade(f_lo[1]), fade(f_lo[2])];
+                let u_hi = [fade(f_hi[0]), fade(f_hi[1]), fade(f_hi[2])];
+                let du_min = [dfade(f_lo[0]).min(dfade(f_hi[0])), dfade(f_lo[1]).min(dfade(f_hi[1])), dfade(f_lo[2]).min(dfade(f_hi[2]))];
+                let du_max = [
+                    if f_lo[0] <= 0.5 && f_hi[0] >= 0.5 { 1.875 } else { dfade(f_lo[0]).max(dfade(f_hi[0])) },
+                    if f_lo[1] <= 0.5 && f_hi[1] >= 0.5 { 1.875 } else { dfade(f_lo[1]).max(dfade(f_hi[1])) },
+                    if f_lo[2] <= 0.5 && f_hi[2] >= 0.5 { 1.875 } else { dfade(f_lo[2]).max(dfade(f_hi[2])) },
+                ];
+                let d2u = [d2fade_bounds(f_lo[0], f_hi[0]), d2fade_bounds(f_lo[1], f_hi[1]), d2fade_bounds(f_lo[2], f_hi[2])];
+                let mut h_mat = [[0.0f64; 3]; 3];
+                for a in 0..3 {
+                    let b1 = (a + 1) % 3;
+                    let b2 = (a + 2) % 3;
+                    let mut d_lo = [0.0f64; 4];
+                    let mut d_hi = [0.0f64; 4];
+                    let mut dg_a = [0.0f64; 4];
+                    for j in 0..4 {
+                        let o1 = j & 1;
+                        let o2 = (j >> 1) & 1;
+                        let k0 = (o1 << b1) | (o2 << b2);
+                        let k1 = k0 | (1 << a);
+                        let o0 = [(k0 & 1) as f64, ((k0 >> 1) & 1) as f64, ((k0 >> 2) & 1) as f64];
+                        let dg = [g[k1][0] - g[k0][0], g[k1][1] - g[k0][1], g[k1][2] - g[k0][2]];
+                        let mut lo_j = -g[k1][a];
+                        let mut hi_j = -g[k1][a];
+                        for i in 0..3 {
+                            let p0 = dg[i] * (f_lo[i] - o0[i]);
+                            let p1 = dg[i] * (f_hi[i] - o0[i]);
+                            lo_j += p0.min(p1);
+                            hi_j += p0.max(p1);
+                        }
+                        d_lo[j] = lo_j;
+                        d_hi[j] = hi_j;
+                        dg_a[j] = dg[a];
+                    }
+                    let t1_range = bilinear_range(u_lo[b1], u_hi[b1], u_lo[b2], u_hi[b2], &d_lo, &d_hi);
+                    let gdiff_range = bilinear_range(u_lo[b1], u_hi[b1], u_lo[b2], u_hi[b2], &dg_a, &dg_a);
+                    let term_a = iv_mul(d2u[a], t1_range);
+                    let term_b = iv_mul((2.0 * du_min[a], 2.0 * du_max[a]), gdiff_range);
+                    h_mat[a][a] = (term_a.0 + term_b.0).abs().max((term_a.1 + term_b.1).abs());
+                }
+                for (a, b, c_ax) in [(0usize, 1usize, 2usize), (0, 2, 1), (1, 2, 0)] {
+                    let mut q_lo = [0.0f64; 2];
+                    let mut q_hi = [0.0f64; 2];
+                    for oc in 0..2 {
+                        let k00 = oc << c_ax;
+                        let k10 = k00 | (1 << a);
+                        let k01 = k00 | (1 << b);
+                        let k11 = k10 | (1 << b);
+                        let o00 = [(k00 & 1) as f64, ((k00 >> 1) & 1) as f64, ((k00 >> 2) & 1) as f64];
+                        let ddg = [
+                            g[k11][0] - g[k10][0] - g[k01][0] + g[k00][0],
+                            g[k11][1] - g[k10][1] - g[k01][1] + g[k00][1],
+                            g[k11][2] - g[k10][2] - g[k01][2] + g[k00][2],
+                        ];
+                        let c_off = (g[k10][a] - g[k11][a]) + (g[k01][b] - g[k11][b]);
+                        let mut lo_oc = c_off;
+                        let mut hi_oc = c_off;
+                        for i in 0..3 {
+                            let p0 = ddg[i] * (f_lo[i] - o00[i]);
+                            let p1 = ddg[i] * (f_hi[i] - o00[i]);
+                            lo_oc += p0.min(p1);
+                            hi_oc += p0.max(p1);
+                        }
+                        q_lo[oc] = lo_oc;
+                        q_hi[oc] = hi_oc;
+                    }
+                    let b1_lo =
+                        ((1.0 - u_lo[c_ax]) * q_lo[0] + u_lo[c_ax] * q_lo[1]).min((1.0 - u_hi[c_ax]) * q_lo[0] + u_hi[c_ax] * q_lo[1]);
+                    let b1_hi =
+                        ((1.0 - u_lo[c_ax]) * q_hi[0] + u_lo[c_ax] * q_hi[1]).max((1.0 - u_hi[c_ax]) * q_hi[0] + u_hi[c_ax] * q_hi[1]);
+                    let t1 = iv_mul((du_min[a] * du_min[b], du_max[a] * du_max[b]), (b1_lo, b1_hi));
+                    let mut dg_b = [0.0f64; 4];
+                    let mut dg_a2 = [0.0f64; 4];
+                    for j in 0..4 {
+                        let o1 = j & 1;
+                        let o2 = (j >> 1) & 1;
+                        let k0_a = (o1 << b) | (o2 << c_ax);
+                        dg_b[j] = g[k0_a | (1 << a)][b] - g[k0_a][b];
+                        let k0_b = (o1 << a) | (o2 << c_ax);
+                        dg_a2[j] = g[k0_b | (1 << b)][a] - g[k0_b][a];
+                    }
+                    let t2_range = bilinear_range(u_lo[b], u_hi[b], u_lo[c_ax], u_hi[c_ax], &dg_b, &dg_b);
+                    let t2 = iv_mul((du_min[a], du_max[a]), t2_range);
+                    let t3_range = bilinear_range(u_lo[a], u_hi[a], u_lo[c_ax], u_hi[c_ax], &dg_a2, &dg_a2);
+                    let t3 = iv_mul((du_min[b], du_max[b]), t3_range);
+                    let lo = t1.0 + t2.0 + t3.0;
+                    let hi = t1.1 + t2.1 + t3.1;
+                    let hab = lo.abs().max(hi.abs());
+                    h_mat[a][b] = hab;
+                    h_mat[b][a] = hab;
+                }
+                let frob = libm::sqrt(
+                    h_mat[0][0] * h_mat[0][0]
+                        + h_mat[1][1] * h_mat[1][1]
+                        + h_mat[2][2] * h_mat[2][2]
+                        + 2.0 * (h_mat[0][1] * h_mat[0][1] + h_mat[0][2] * h_mat[0][2] + h_mat[1][2] * h_mat[1][2]),
+                );
+                h_max = h_max.max(PERLIN_SCALE * frob);
+            }
+        }
+    }
+    h_max.min(PERLIN_HESSIAN_BOUND)
+}
+
+/// Sound, algebraically monotone Euclidean-ball 2nd-order Taylor bound on [`perlin_world`] over all points `q`
+/// within L2 distance `reach_m` of `q_c` (GEN-203, LOD-012).
+fn perlin_ball_bounds(q_c: [f64; 3], cell_m: f64, rot: usize, salt: u32, reach_m: f64) -> (f64, f64) {
     let reach = reach_m / cell_m;
     let (n0, dn_w) = perlin_world(q_c, cell_m, rot, salt);
     let g_norm = libm::sqrt(dn_w[0] * dn_w[0] + dn_w[1] * dn_w[1] + dn_w[2] * dn_w[2]) * cell_m;
-    let taylor = g_norm * reach + 0.5 * PERLIN_HESSIAN_BOUND * reach * reach;
+    let h_ball = perlin_ball_hessian(q_c, cell_m, rot, salt, reach_m);
+    let taylor = g_norm * reach + 0.5 * h_ball * reach * reach;
     let lip = PERLIN_GRAD_BOUND * reach;
     let slack = taylor.min(lip) * (1.0 + 1e-9) + 1e-12;
-    (n0, slack)
+    ((n0 - slack).max(-PERLIN_VALUE_BOUND), (n0 + slack).min(PERLIN_VALUE_BOUND))
 }
 
 /// Range of [`basis`] over an interval `[n_lo, n_hi]`.
@@ -534,38 +718,49 @@ fn basis_interval(b: Basis, n_lo: f64, n_hi: f64) -> (f64, f64) {
 
 /// Monotone per-cap bounds `(lo, hi)` (where `lo <= hi`, intersected with global `[-neg, pos]`) of [`noise_value`]
 /// over the spherical cap `(centre, angular_radius)` on a body of radius `radius_m` (GEN-203, LOD-012).
-/// Only tightens when `reach_m` is small enough that every octave of `r` is full-band (`reach_m <= 0.5 * min_cell_m`),
-/// preserving both filtered-level soundness and off-centre cap monotonicity.
+/// Falls back immediately when `reach_m` exceeds half the coarsest octave cell; finer octaves saturate to
+/// `[-PERLIN_VALUE_BOUND, PERLIN_VALUE_BOUND]` individually so multi-octave micro recipes still tighten at L18-L21.
 pub fn noise_cap_bounds(r: &NoiseRecipe, centre: [f64; 3], angular_radius: f64, radius_m: f64) -> (f64, f64) {
     let (gneg, gpos) = noise_bounds(r);
-    let min_cell = r.octaves.iter().map(|t| t.cell_m).fold(f64::INFINITY, f64::min);
+    let max_cell = r.octaves.iter().map(|t| t.cell_m).fold(0.0f64, f64::max);
     let reach_m = radius_m * angular_radius * (1.0 + 1e-9);
-    if !reach_m.is_finite() || reach_m < 0.0 || !min_cell.is_finite() || reach_m > 0.5 * min_cell {
+    if !reach_m.is_finite() || reach_m < 0.0 || max_cell <= 0.0 || reach_m > 0.5 * max_cell {
         return (-gneg, gpos);
     }
     let p_c = [centre[0] * radius_m, centre[1] * radius_m, centre[2] * radius_m];
-    // Bound domain warp over the cap: L1 sum of per-axis Taylor bounds keeps `|q(c1) - q(c2)| + q_reach(c1) <= q_reach(c2)` exact.
+    // Euclidean Jacobian/Hessian Frobenius bound keeps `|w(c1) - w(c2)|_2 + dw(c1) <= dw(c2)` algebraically exact across off-centre nested caps.
     let mut q_c = p_c;
     let mut q_reach_m = reach_m;
     if !r.warp.is_empty() {
-        let mut w_c = [0.0; 3];
-        let mut dw_l1 = 0.0;
+        let mut w_c = [0.0f64; 3];
+        let mut j_norm2 = 0.0f64;
+        let mut h_w2 = 0.0f64;
+        let mut lip_w2 = 0.0f64;
         for (a, t) in r.warp.iter().enumerate() {
-            let (v, sl) = perlin_cap_slack(p_c, t.cell_m, t.rot as usize, t.salt, reach_m);
-            w_c[a] = v;
-            dw_l1 += sl;
+            let (wa, dwa) = perlin_world(p_c, t.cell_m, t.rot as usize, t.salt);
+            w_c[a] = wa;
+            j_norm2 += dwa[0] * dwa[0] + dwa[1] * dwa[1] + dwa[2] * dwa[2];
+            let ha = perlin_ball_hessian(p_c, t.cell_m, t.rot as usize, t.salt, reach_m) / (t.cell_m * t.cell_m);
+            h_w2 += ha * ha;
+            let la = PERLIN_GRAD_BOUND / t.cell_m;
+            lip_w2 += la * la;
         }
+        let dw_taylor = libm::sqrt(j_norm2) * reach_m + 0.5 * libm::sqrt(h_w2) * reach_m * reach_m;
+        let dw_lip = libm::sqrt(lip_w2) * reach_m;
+        let dw = dw_taylor.min(dw_lip) * (1.0 + 1e-9) + 1e-12;
         let wt = tangent(w_c, centre);
         q_c = [p_c[0] + r.warp_m * wt[0], p_c[1] + r.warp_m * wt[1], p_c[2] + r.warp_m * wt[2]];
-        // Projection `tangent(w, d)` also rotates with `d` by at most `2 * |w| * angular_radius`.
         let rot_slack = 2.0 * r.warp_m * libm::sqrt(3.0) * PERLIN_VALUE_BOUND * angular_radius * (1.0 + 1e-9);
-        q_reach_m += r.warp_m * dw_l1 + rot_slack;
+        q_reach_m += r.warp_m * dw + rot_slack;
     }
+    let sat_ratio = 2.0 * PERLIN_VALUE_BOUND / PERLIN_GRAD_BOUND;
     let (mut sum_lo, mut sum_hi) = (0.0, 0.0);
     for t in &r.octaves {
-        let (n0, sl) = perlin_cap_slack(q_c, t.cell_m, t.rot as usize, t.salt, q_reach_m);
-        let n_lo = (n0 - sl).max(-PERLIN_VALUE_BOUND);
-        let n_hi = (n0 + sl).min(PERLIN_VALUE_BOUND);
+        let (n_lo, n_hi) = if q_reach_m / t.cell_m >= sat_ratio {
+            (-PERLIN_VALUE_BOUND, PERLIN_VALUE_BOUND)
+        } else {
+            perlin_ball_bounds(q_c, t.cell_m, t.rot as usize, t.salt, q_reach_m)
+        };
         let (v_lo, v_hi) = basis_interval(r.basis, n_lo, n_hi);
         // Every octave's cap range holds 0 so a band limit fading out any octave stays inside the bound (ADR 0144 point 4, GEN-203, GEN-237).
         let (d_lo, d_hi) = (v_lo.min(0.0), v_hi.max(0.0));
@@ -683,5 +878,52 @@ mod tests {
         let with = noise_terms(1, 0, &rock(), 6.0);
         assert_eq!(with.warp.len(), 3);
         assert_eq!(with.gully.len(), 3);
+    }
+
+    #[test]
+    fn micro_multi_octave_noise_cap_bounds_tighten_at_level_20_and_nest_off_centre() {
+        // spec: GEN-203, LOD-012, TEST-242
+        let r_m = 6_371_000.0;
+        let meadow = NoiseTerms {
+            basis: Basis::Perlin,
+            wavelength_m: 48.0,
+            min_wavelength_m: 1.5,
+            lacunarity: 1.93,
+            gain: 0.55,
+            damping: 0.0,
+            warp_m: 20.0,
+            warp_wavelength_m: 120.0,
+            gully_m: 0.0,
+            gully_wavelength_m: 56.0,
+            gully_octaves: 1,
+            gully_slope_deg: [6.0, 25.0],
+        };
+        let nr = noise_terms(14, 1, &meadow, 0.6);
+        let (gneg, gpos) = noise_bounds(&nr);
+        let gwidth = gneg + gpos;
+        let ang_l20 = 6.8 / r_m;
+        let mut rng = SplitMix(0x2420_0055);
+        let mut tighter = 0usize;
+        for _ in 0..32 {
+            let mut c = [rng.unit() * 2.0 - 1.0, rng.unit() * 2.0 - 1.0, rng.unit() * 2.0 - 1.0];
+            let l = libm::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).max(1e-6);
+            c = [c[0] / l, c[1] / l, c[2] / l];
+            let (lo, hi) = noise_cap_bounds(&nr, c, ang_l20, r_m);
+            assert!(lo >= -gneg && hi <= gpos && lo <= 0.0 && hi >= 0.0);
+            if hi - lo < gwidth - 1e-6 {
+                tighter += 1;
+            }
+            // Off-centre child cap inside (c, ang_l20).
+            let ax = if c[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+            let e1 = [c[1] * ax[2] - c[2] * ax[1], c[2] * ax[0] - c[0] * ax[2], c[0] * ax[1] - c[1] * ax[0]];
+            let el = libm::sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
+            let shift = 0.5 * ang_l20;
+            let mut cc = [c[0] + e1[0] / el * shift, c[1] + e1[1] / el * shift, c[2] + e1[2] / el * shift];
+            let cl = libm::sqrt(cc[0] * cc[0] + cc[1] * cc[1] + cc[2] * cc[2]);
+            cc = [cc[0] / cl, cc[1] / cl, cc[2] / cl];
+            let (clo, chi) = noise_cap_bounds(&nr, cc, 0.35 * ang_l20, r_m);
+            assert!(lo <= clo + 1e-9 && hi >= chi - 1e-9, "child [{clo}, {chi}] not in outer [{lo}, {hi}]");
+        }
+        assert!(tighter >= 16, "expected micro noise_cap_bounds to tighten on >= 16/32 L20 caps, got {tighter}");
     }
 }

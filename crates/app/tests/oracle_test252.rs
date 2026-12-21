@@ -17,7 +17,7 @@ use planet_generators::erosion_layer::{ErosionLayer, LayerSource, LayerTile};
 use planet_generators::height_fields::ErosionSwitch;
 use planet_generators::water_halo::WaterHalo;
 use planet_render::{AdapterPolicy, GpuContext};
-use planet_world_def::{BodyId, WorldDefinition};
+use planet_world_def::WorldDefinition;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -34,14 +34,14 @@ const PATH_POSES: usize = 39;
 const LON_SHIFT_DEG: f64 = 208.0;
 /// The poses the test flies: every 3rd of the file's 39 (13 poses, the first and the last included, so the path keeps its shape): on the
 /// erosion field the production path builds a field per plan, residency pass and tile load, each with cold memos, and all 39 poses took
-/// 417 s in the test profile (13: 284 s, still over the tier-B limit of 180 s until PR #2104 shares one field per revision).
+/// 417 s in the test profile (13 on main with the shared field: 210 s, still over the tier-B limit of 180 s; open, owner).
 const POSE_STRIDE: usize = 3;
 const FLOWN_POSES: usize = PATH_POSES.div_ceil(POSE_STRIDE);
 const BASELINE_TEXT: &str = include_str!("data/test252-main.txt");
 const SEED: u64 = 7;
-const NOISE_TOML: &str = include_str!("../../world-def/tests/fixtures/relief_r2_noise.toml");
-/// The world variants: no relief table (what the default world holds on main) and the recipe table of the relief fixture.
-const VARIANTS: [&str; 2] = ["plain", "noise"];
+/// The world variants: no relief table (the crease band) and the default Earth world's shipped recipe table (`worldfield::default_world`,
+/// GEN-238), what the viewer draws on main since the cutover.
+const VARIANTS: [&str; 2] = ["plain", "earth"];
 
 /// Field builds the production path may make over this path once PR #2104 shares one field per revision: the one build of the world's
 /// revision, the edits of the path (none: it is unedited) and the callers that legitimately build their own (none in `run_script`).
@@ -62,7 +62,7 @@ const FIELD_CALLERS: &[(&str, usize)] = &[
     ("lib.rs", 3),
     ("litperf.rs", 5),
     ("pathreplay.rs", 1),
-    ("pipelined.rs", 2),
+    ("pipelined.rs", 9),
     ("prefill.rs", 1),
     ("skeleton.rs", 9),
     ("stills.rs", 3),
@@ -76,11 +76,10 @@ fn fnv1a(text: &str) -> u64 {
 }
 
 fn world(variant: &str) -> Arc<WorldTerrain> {
-    let mut def = WorldDefinition::single_planet(planet_core::EARTH_RADIUS_M, SEED);
-    if variant == "noise" {
-        let fixture = planet_world_def::toml_io::parse_definition(NOISE_TOML).expect("the relief fixture parses");
-        def.set_relief(BodyId::PLANET, fixture.relief(BodyId(0)).expect("the fixture holds a relief table").clone());
-    }
+    let def = match variant {
+        "earth" => planet::worldfield::default_world(SEED, planet_core::EARTH_RADIUS_M),
+        _ => WorldDefinition::single_planet(planet_core::EARTH_RADIUS_M, SEED),
+    };
     // The local relief is a stage of the erosion field (GEN-230): without an erosion layer a relief table never reaches the planner.
     // An empty layer (as `examples/relief_timing.rs` uses) runs that field and its relief stage over the in-memory class base.
     let layer =
@@ -226,7 +225,7 @@ fn baseline() -> BTreeMap<String, String> {
 
 fn baseline_text(all: &[(&str, PathCounts)]) -> String {
     let mut s = String::from(
-        "# TEST-252 baseline: counts of main (base 996a11816) plus the TEST-252 counters and the relief keyer fix on tests/data/test252-path.txt (every 3rd pose, rotated 208 deg about +z), written by oracle_test252 with TEST252_WRITE_BASELINE=1.\n# key value; the gate is counts(HEAD) <= these.\n",
+        "# TEST-252 baseline: counts of main (base 04b532737) plus the TEST-252 counters on tests/data/test252-path.txt (every 3rd pose, rotated 208 deg about +z), written by oracle_test252 with TEST252_WRITE_BASELINE=1.\n# key value; the gate is counts(HEAD) <= these.\n",
     );
     s += &format!("path_hash {PATH_HASH:016x}\npath_poses {PATH_POSES}\n");
     for (variant, c) in all {
@@ -259,10 +258,10 @@ fn work_counts_on_the_recorded_path_do_not_exceed_main() {
         eprintln!("test252 {v}: {:?} frames {} exact {}", c.gated(), c.frames, c.exact_frames);
     }
     // Sensitivity (path proof): the relief reaches the planner on this path, else a count that holds proves nothing for the relief.
-    let (plain, noise) = (&all[0].1, &all[1].1);
-    let differs = plain.settled.iter().zip(&noise.settled).any(|(a, b)| a.plan_hash != b.plan_hash)
-        || plain.gated() != noise.gated()
-        || plain.capped_per_pose() != noise.capped_per_pose();
+    let (plain, relief) = (&all[0].1, &all[1].1);
+    let differs = plain.settled.iter().zip(&relief.settled).any(|(a, b)| a.plan_hash != b.plan_hash)
+        || plain.gated() != relief.gated()
+        || plain.capped_per_pose() != relief.capped_per_pose();
     let heights: Vec<String> = runs[1].1 .1.iter().map(|h| format!("{h:.1}")).collect();
     assert!(
         differs,

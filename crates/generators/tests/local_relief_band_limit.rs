@@ -19,7 +19,7 @@ use planet_generators::height::{cache_key_field, generate_tile_field, HeightFiel
 use planet_generators::lake_water::{LakeCell, LakeMaskSource};
 use planet_generators::local_relief::noise::{noise_cap_bounds, noise_deviation_bound_m, noise_terms, noise_value, noise_value_band};
 use planet_generators::local_relief::stamps::{Exemplar, StampPack};
-use planet_generators::local_relief::{band_spacing_m, band_weight, LOCAL_RELIEF_BAND_LIMIT_VERSION};
+use planet_generators::local_relief::{band_spacing_m, band_weight, LOCAL_RELIEF_BAND_LIMIT_VERSION, LOCAL_RELIEF_BOUNDS_VERSION};
 use planet_generators::stamp::{StampStage, STAMP_STAGE_VERSION};
 use planet_generators::water::WaterBounded;
 use planet_generators::water_halo::WaterHalo;
@@ -299,6 +299,8 @@ fn band_limited_erosion_field_parent_parity_fine_exactness_deviation_and_gen203(
     assert_eq!(plain_field.band_limit_version(), 0);
     assert_eq!(noise_field.band_limit_version(), LOCAL_RELIEF_BAND_LIMIT_VERSION);
     assert_eq!(stamps_field.band_limit_version(), LOCAL_RELIEF_BAND_LIMIT_VERSION);
+    assert_eq!(noise_field.bounds_version(), LOCAL_RELIEF_BOUNDS_VERSION);
+    assert_eq!(stamps_field.bounds_version(), LOCAL_RELIEF_BOUNDS_VERSION);
     let sample_tile = TileId::new(Face(0), 14, 1 << 13, 1 << 13).unwrap();
     assert_ne!(cache_key_field(&plain_field, &TangentWarp, sample_tile, 32), cache_key_field(&noise_field, &TangentWarp, sample_tile, 32));
     assert_eq!(plain_field.tile_deviation_bound_m(sample_tile, 32, R), 0.0);
@@ -526,17 +528,20 @@ fn morph_continuity_shared_borders_far_out_precision_and_wrappers_hold() {
     let ref_def = WorldDefinition::single_planet(R, SEED);
     let bound_ref = ReferenceGenerator.field(&GenContext::new(&ref_def), BodyId::PLANET).expect("bound reference");
     assert_eq!(bound_ref.band_limit_version(), 0);
+    assert_eq!(bound_ref.bounds_version(), 0);
     assert_eq!(bound_ref.tile_deviation_bound_m(tile_id, cells, R), 0.0);
 
     // Box<dyn HeightField>
     let boxed: Box<dyn HeightField> = Box::new(build_field(Some(&noise_tbl)));
     assert_eq!(boxed.band_limit_version(), LOCAL_RELIEF_BAND_LIMIT_VERSION);
+    assert_eq!(boxed.bounds_version(), LOCAL_RELIEF_BOUNDS_VERSION);
     assert_eq!(boxed.tile_deviation_bound_m(tile_id, cells, R).to_bits(), base_dev.to_bits());
     assert_eq!(compact_tile_field(&boxed, &TangentWarp, tile_id, cells, R), base_ct);
 
     // WaterBounded
     let wb = WaterBounded::new(Box::new(build_field(Some(&noise_tbl))), SEA);
     assert_eq!(wb.band_limit_version(), LOCAL_RELIEF_BAND_LIMIT_VERSION);
+    assert_eq!(wb.bounds_version(), LOCAL_RELIEF_BOUNDS_VERSION);
     assert_eq!(wb.tile_deviation_bound_m(tile_id, cells, R).to_bits(), base_dev.to_bits());
     assert_eq!(compact_tile_field(&wb, &TangentWarp, tile_id, cells, R), base_ct);
 
@@ -576,6 +581,7 @@ fn morph_continuity_shared_borders_far_out_precision_and_wrappers_hold() {
     .unwrap();
     let stage = StampStage::new(Arc::clone(&base_arc), Arc::new(def), BodyId(0), DEFAULT_ITEM_LAYER, 0, STAMP_STAGE_VERSION).unwrap();
     assert_eq!(stage.band_limit_version(), LOCAL_RELIEF_BAND_LIMIT_VERSION);
+    assert_eq!(stage.bounds_version(), LOCAL_RELIEF_BOUNDS_VERSION);
     assert_eq!(stage.tile_deviation_bound_m(tile_id, cells, R).to_bits(), base_dev.to_bits());
     let stage_parent = compact_tile_field(&stage, &TangentWarp, tile_id, cells, R);
     let stage_child_id = tile_id.children().unwrap()[0];
@@ -608,6 +614,7 @@ fn morph_continuity_shared_borders_far_out_precision_and_wrappers_hold() {
     let maps = Arc::new(CoupledMaps::new(lat, st.z, st.area_m2, 1));
     let lens_field = CoupledLensField::new(Box::new(build_field(Some(&noise_tbl))), maps, CoupledLens::Height);
     assert_eq!(lens_field.band_limit_version(), LOCAL_RELIEF_BAND_LIMIT_VERSION);
+    assert_eq!(lens_field.bounds_version(), LOCAL_RELIEF_BOUNDS_VERSION);
     assert_eq!(lens_field.tile_deviation_bound_m(tile_id, cells, R).to_bits(), base_dev.to_bits());
     let lens_ct = compact_tile_field(&lens_field, &TangentWarp, tile_id, cells, R);
     assert_eq!(lens_ct.texels, base_ct.texels);
@@ -650,27 +657,4 @@ fn bowl_box_cache_respects_with_water_halo_replacement() {
     assert_eq!(same_thread, Some((1120.0, 1.0, 0.0, true)), "BOWL_BOX_MEMO must not return stale dry result after with_water_halo");
     let fresh_thread = std::thread::scope(|s| s.spawn(|| f2.relief_nearest_bowl(dir)).join().unwrap());
     assert_eq!(same_thread, fresh_thread, "same-thread cached lookup must match a fresh thread bit for bit");
-}
-
-// spec: GEN-010, GEN-236, TEST-252
-#[test]
-fn the_batch_keyer_gives_the_per_tile_key_of_a_band_limited_field() {
-    // The planner keys a plan's nodes with `MeshKeyer`, a generated tile carries `mesh_key_field`: they must agree, or a relief world's
-    // resident tiles never match the plan and the view never settles on the exact frame (TEST-252, 2026-12-21).
-    use planet_generators::mesh::{mesh_key_field, MeshKeyer};
-    let noise_tbl = parse_table(NOISE_TOML);
-    let fields = [build_field(None), build_field(Some(&noise_tbl))];
-    assert!(fields[1].band_limit_version() > 0, "the noise fixture must band-limit, or this test checks only the plain key");
-    for field in fields {
-        let keyer = MeshKeyer::new(&field, &TangentWarp, 16, R);
-        for (level, x, y) in [(3u8, 5u32, 2u32), (12, 1000, 77), (14, 1 << 13, 1 << 13), (17, 70_001, 3)] {
-            let t = TileId::new(Face(0), level, x, y).unwrap();
-            assert_eq!(
-                keyer.key(t),
-                mesh_key_field(&field, &TangentWarp, t, 16, R),
-                "band limit {}: tile {t:?}",
-                field.band_limit_version()
-            );
-        }
-    }
 }

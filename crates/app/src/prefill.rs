@@ -70,7 +70,7 @@ pub(crate) fn prefill_store(o: &Options, dir: &Path, out: &mut dyn Write) -> Res
     }
     let def = match &o.world {
         Some(p) => load_world(p)?,
-        None => planet_world_def::WorldDefinition::single_planet(crate::skeleton::RADIUS_M, o.seed),
+        None => crate::worldfield::default_world(o.seed, crate::skeleton::RADIUS_M),
     };
     let world = WorldTerrain::open_store_as(def, dir, o.global_res, o.field_source_choice()?)?;
     let field = world.field()?;

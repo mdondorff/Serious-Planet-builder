@@ -1512,14 +1512,16 @@ impl HeightField for ErosionField<'_> {
                 } else {
                     let mask = self.relief_cap_recipe_mask(centre, angular_radius);
                     let sw2_min = self.relief_cap_sw2_min(centre, angular_radius);
-                    let slope_max_deg = self.relief_cap_slope_max_deg(centre, angular_radius);
+                    let drivers = self.relief_cap_drivers(centre, angular_radius, mask);
                     let c_unit = centre.normalized();
-                    let (n, p) = s.lr.range_for_cap(
+                    let fall = |face: u8, cell_m: f64, vi: i64, vj: i64| self.relief_hex_fall(planet_core::Face(face), cell_m, vi, vj);
+                    let (n, p) = s.lr.range_for_cap_with_fall(
                         mask,
                         sw2_min,
                         Some((bl_lo - *sea, bl_hi - *sea)),
-                        Some(slope_max_deg),
+                        Some(&drivers),
                         Some(([c_unit.x, c_unit.y, c_unit.z], angular_radius, self.radius_m)),
+                        Some(&fall),
                     );
                     (pre_lo - f_hi * n, pre_hi + f_hi * p)
                 }
@@ -1538,6 +1540,14 @@ impl HeightField for ErosionField<'_> {
     fn band_limit_version(&self) -> u32 {
         if self.local_relief.is_some() {
             crate::local_relief::LOCAL_RELIEF_BAND_LIMIT_VERSION
+        } else {
+            0
+        }
+    }
+
+    fn bounds_version(&self) -> u32 {
+        if self.local_relief.is_some() {
+            crate::local_relief::LOCAL_RELIEF_BOUNDS_VERSION
         } else {
             0
         }
@@ -1947,6 +1957,28 @@ impl ErosionGenerator {
         self.field_with(ctx, body, bake, bake_key, true)
     }
 
+    /// [`ErosionGenerator::field`] owning an `Arc<dyn LatticeSource + Send>` so the field lives `'static` and can be shared across threads.
+    pub fn field_owned(
+        &self,
+        ctx: &GenContext,
+        body: BodyId,
+        bake: Arc<dyn LatticeSource + Send>,
+        bake_key: [u8; 16],
+    ) -> Result<ErosionField<'static>, MissingNode> {
+        self.field_scaled(ctx, body, crate::global::LatticeRef::Owned(bake), bake_key, false)
+    }
+
+    /// [`ErosionGenerator::field_c1`] owning an `Arc<dyn LatticeSource + Send>` so the field lives `'static` and can be shared across threads.
+    pub fn field_c1_owned(
+        &self,
+        ctx: &GenContext,
+        body: BodyId,
+        bake: Arc<dyn LatticeSource + Send>,
+        bake_key: [u8; 16],
+    ) -> Result<ErosionField<'static>, MissingNode> {
+        self.field_scaled(ctx, body, crate::global::LatticeRef::Owned(bake), bake_key, true)
+    }
+
     fn field_with<'a>(
         &self,
         ctx: &GenContext,
@@ -1955,9 +1987,24 @@ impl ErosionGenerator {
         bake_key: [u8; 16],
         c1: bool,
     ) -> Result<ErosionField<'a>, MissingNode> {
+        self.field_scaled(ctx, body, crate::global::LatticeRef::Borrowed(bake), bake_key, c1)
+    }
+
+    fn field_scaled<'a>(
+        &self,
+        ctx: &GenContext,
+        body: BodyId,
+        bake: crate::global::LatticeRef<'a>,
+        bake_key: [u8; 16],
+        c1: bool,
+    ) -> Result<ErosionField<'a>, MissingNode> {
         assert!(ctx.reads().is_empty(), "a field is built from a fresh context: its key covers the whole read set of the context");
-        let seed = ctx.body_seed(body)?;
         let relief = ctx.relief_scale(body)?;
+        let src = match bake {
+            crate::global::LatticeRef::Borrowed(b) => crate::global::ScaledLattice::new(b, relief),
+            crate::global::LatticeRef::Owned(b) => crate::global::ScaledLattice::new_owned(b, relief),
+        };
+        let seed = ctx.body_seed(body)?;
         let radius_m = ctx.body_radius_m(body)?;
         let records = ctx.read_records();
         let half = |b: &[u8]| u64::from_le_bytes(b.try_into().expect("8 bytes"));
@@ -1993,7 +2040,7 @@ impl ErosionGenerator {
             inputs,
             records,
             bake_key,
-            src: crate::global::ScaledLattice::new(bake, relief),
+            src,
             relief,
             error: Mutex::new(None),
             landform: OnceLock::new(),

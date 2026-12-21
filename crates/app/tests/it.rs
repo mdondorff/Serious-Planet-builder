@@ -2,6 +2,8 @@
 mod coarse_horizon_world;
 #[path = "coupled_remake.rs"]
 mod coupled_remake;
+#[path = "default_world_relief.rs"]
+mod default_world_relief;
 #[path = "edit_keys.rs"]
 mod edit_keys;
 #[path = "flight_replay.rs"]

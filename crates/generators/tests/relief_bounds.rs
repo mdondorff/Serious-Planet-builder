@@ -307,6 +307,8 @@ fn one_million_relief_evaluations_nested_caps_recipe_sets_and_width_table() {
     let f_noise = make_field(&src, &layer, sea).with_relief_table(&noise_tbl, &[]).unwrap();
     let f_stamps = make_field(&src, &layer, sea).with_relief_table(&stamps_tbl, &[Arc::clone(&pack)]).unwrap();
     let f_mixed = make_field(&src, &layer, sea).with_relief_table(&mixed_tbl, &[Arc::clone(&pack)]).unwrap();
+    let earth_tbl = ReliefTable::earth();
+    let f_earth = make_field(&src, &layer, sea).with_relief_table(&earth_tbl, &[Arc::clone(&pack)]).unwrap();
 
     // 1. 10^6 relief evaluations over interior, cube edges, and corners: 0 points outside point [-A_neg, +A_pos] or cap bounds.
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(8);
@@ -380,7 +382,7 @@ fn one_million_relief_evaluations_nested_caps_recipe_sets_and_width_table() {
     let radii = [1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2];
     let mut pruned_count = 0usize;
     let all_mask = 0b111u8; // 3 recipes in mixed_tbl
-    for (kind, field) in [("noise", &f_noise), ("stamps", &f_stamps), ("mixed", &f_mixed)] {
+    for (kind, field) in [("noise", &f_noise), ("stamps", &f_stamps), ("mixed", &f_mixed), ("earth", &f_earth)] {
         for case in 0..48 {
             let centre = match case % 3 {
                 0 => random_dir(&mut rng),
@@ -488,14 +490,27 @@ fn one_million_relief_evaluations_nested_caps_recipe_sets_and_width_table() {
                 b - a
             })
             .collect();
+        let mut w_ea: Vec<f64> = land_centres
+            .iter()
+            .map(|&c| {
+                let (a, b) = f_earth.height_bounds(c, rad);
+                b - a
+            })
+            .collect();
+        let st_p50 = percentile(&mut w_st, 0.5);
         println!(
-            "  {label:<5} | without: p50 {:6.2} p90 {:6.2} | noise: p50 {:6.2} p90 {:6.2} | stamps: p50 {:6.2} p90 {:6.2}",
+            "  {label:<5} | without: p50 {:6.2} p90 {:6.2} | noise: p50 {:6.2} p90 {:6.2} | stamps: p50 {:6.2} p90 {:6.2} | earth: p50 {:6.2} p90 {:6.2}",
             percentile(&mut w_wo, 0.5),
             percentile(&mut w_wo, 0.9),
             percentile(&mut w_no, 0.5),
             percentile(&mut w_no, 0.9),
-            percentile(&mut w_st, 0.5),
+            st_p50,
             percentile(&mut w_st, 0.9),
+            percentile(&mut w_ea, 0.5),
+            percentile(&mut w_ea, 0.9),
         );
+        if label == "6 m" {
+            assert!(st_p50 < 25.0, "expected stamps 6 m cap p50 width {st_p50:.2} m < 25.0 m");
+        }
     }
 }

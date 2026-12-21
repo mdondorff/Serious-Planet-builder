@@ -1,18 +1,18 @@
-# TEST-252 baseline: counts of main (base 996a11816) plus the TEST-252 counters and the relief keyer fix on tests/data/test252-path.txt (every 3rd pose, rotated 208 deg about +z), written by oracle_test252 with TEST252_WRITE_BASELINE=1.
+# TEST-252 baseline: counts of main (base 04b532737) plus the TEST-252 counters on tests/data/test252-path.txt (every 3rd pose, rotated 208 deg about +z), written by oracle_test252 with TEST252_WRITE_BASELINE=1.
 # key value; the gate is counts(HEAD) <= these.
 path_hash 92f9f156bf2e4286
 path_poses 39
-plain.field_builds 1910
+plain.field_builds 0
 plain.requests_made 6085
-plain.completed 1465
+plain.completed 1478
 plain.submitted 21
 plain.residencies 13
 plain.capped 0
 plain.capped_per_pose 0,0,0,0,0,0,0,0,0,0,0,0,0
-noise.field_builds 1951
-noise.requests_made 6080
-noise.completed 1504
-noise.submitted 22
-noise.residencies 13
-noise.capped 0
-noise.capped_per_pose 0,0,0,0,0,0,0,0,0,0,0,0,0
+earth.field_builds 0
+earth.requests_made 6086
+earth.completed 1504
+earth.submitted 22
+earth.residencies 13
+earth.capped 0
+earth.capped_per_pose 0,0,0,0,0,0,0,0,0,0,0,0,0

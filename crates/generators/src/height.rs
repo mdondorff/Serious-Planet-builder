@@ -521,6 +521,11 @@ pub trait HeightField: Send + Sync {
     fn band_limit_version(&self) -> u32 {
         0
     }
+    /// Cap-bounds version (GEN-203, LOD-012): 0 without local relief, `LOCAL_RELIEF_BOUNDS_VERSION` when active.
+    /// Keys `SelectionCache` so cached plans/volumes/certs/caps invalidate when bound tightening changes. Every wrapper forwards it.
+    fn bounds_version(&self) -> u32 {
+        0
+    }
     /// Proven upper bound in metres on `|height(dir) - tile_height(dir, L)|` over `tile` at `cells` and `radius_m` (GEN-237):
     /// `0.0` without band limiting and at fine levels where every term weighs 1. Every wrapper forwards it.
     fn tile_deviation_bound_m(&self, _tile: TileId, _cells: u32, _radius_m: f64) -> f64 {
@@ -824,6 +829,9 @@ impl<F: HeightField> HeightField for Bound<F> {
     fn band_limit_version(&self) -> u32 {
         self.field.band_limit_version()
     }
+    fn bounds_version(&self) -> u32 {
+        self.field.bounds_version()
+    }
     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
         self.field.tile_deviation_bound_m(tile, cells, radius_m)
     }
@@ -956,6 +964,9 @@ impl<T: HeightField + ?Sized> HeightField for Box<T> {
     fn band_limit_version(&self) -> u32 {
         (**self).band_limit_version()
     }
+    fn bounds_version(&self) -> u32 {
+        (**self).bounds_version()
+    }
     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
         (**self).tile_deviation_bound_m(tile, cells, radius_m)
     }
@@ -1030,6 +1041,9 @@ mod bound_band_limit_tests {
         fn band_limit_version(&self) -> u32 {
             7
         }
+        fn bounds_version(&self) -> u32 {
+            3
+        }
         fn tile_deviation_bound_m(&self, _tile: TileId, _cells: u32, _radius_m: f64) -> f64 {
             2.25
         }
@@ -1063,6 +1077,7 @@ mod bound_band_limit_tests {
         let tile = TileId::new(Face(0), 14, 0, 0).unwrap();
         let centre = tile.center_direction(&TangentWarp);
         assert_eq!(bound.band_limit_version(), 7);
+        assert_eq!(bound.bounds_version(), 3);
         assert_eq!(bound.tile_deviation_bound_m(tile, 32, 6_371_000.0), 2.25);
         assert_eq!(bound.tile_heights_filtered(&TangentWarp, tile, 4), vec![8.5; 25]);
         let (batch, _) = bound.tile_heights_and_climate(&TangentWarp, tile, 32, 6_371_000.0, centre, &[centre], &[centre], &|| false);
