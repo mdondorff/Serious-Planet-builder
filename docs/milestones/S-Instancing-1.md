@@ -25,6 +25,8 @@ Sprint views: none
 |---|---|---|---|---|
 | S1 | agent-guard: a stale `heavy.holder*` note blocks every agent; check the OS lock or the PID first | S-Erosion-10 overnight 2026-12-20 | no, because it changes build tooling only | open (PR 2108) |
 | S2 | Shared compile cache (sccache): a 15-min Windows MSVC probe first, park on PDB friction; hashes, goldens and results identical with and without | lead, 2026-12-21 (three executors on one heavy lock) | no, because it changes build tooling only | dropped (85 % hits, -24 % wall: proc-macro rebuilds cascade; parking) |
+| S3 | CI phase 2: per-OS build jobs, post-archive checks off the critical path, balanced A+B and C shards; identical test set proved (BUILD-098); no sccache | status Tracked `CI over BUILD-014's 16 min` (A+B 3/3 18.2 min) | no, because it changes CI and xtask only, no stage or golden | open (explorer, after X0) |
 ## Changes
 - 2026-12-21 | X0 Lane | carbon -> explorer (sonnet); carbon starts X1 | owner
+- 2026-12-21 | Side track | + S3 CI phase 2 (explorer, after X0) | owner
 ## Close
