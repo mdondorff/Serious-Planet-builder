@@ -11,6 +11,9 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 ## Next sprint (from S-GroundTex-7, 2026-12-15)
 - Alpine `<= 2.5 ms` cost levers (owner, 2026-12-15: D3 parked `SPIKE-165` per-node `sm_mean` pruning because static 3-entry `ceil3` saved only `-0.079 ms` / `-3,712 B` at `0 B local`, `docs/archive/S-GroundTex-7/E3-record.md`): attack `material_breakup` (`-10,368 B`, 24 hashes/px) and/or M2's 2nd texture set (`-28,544 B`, second `e5_sample_f` on blended pixels).
 
+## Build tooling
+- Shared compile cache (sccache 0.22.0, S-Instancing-1 S2 probe, carbon 2026-12-21): 85 % hits but a warm fresh target only -24 % wall (3.2 against 4.2 min), binaries identical but timestamps; misses are the heavy crates because 6 proc-macro crates rebuild per target and cascade; test binaries never cache. Retry only if fresh worktrees become frequent, with `/Brepro` and `CARGO_INCREMENTAL=0` (stats `SeriousPlanetData/tmp/ag2/sccache-probe/stats.txt`).
+
 ## Owner items moved from docs/status.md at P3's closure (2026-11-27)
 - For later planning: owner test 2026-10-27 groups F and G scope, the 1 m / 500 m exception (`docs/milestones/M8/owner-test-2026-10-27/README.md`).
 - Sunset shadow look: the sky ambient as a hemisphere average is dark at a 7 degree sun; options: sky light plus a lift, sky light as is, or the old term. Every lit and sky golden moves with it; SPIKE-96 follows. The ADR 0095 draft never reached the repo.

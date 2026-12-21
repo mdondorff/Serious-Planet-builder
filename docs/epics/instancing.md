@@ -1,6 +1,6 @@
 # Epic: Instancing: rocks, ground cover and shrubs
 Created: 2026-12-11
-Status: draft (cartographer, 2026-12-18)
+Status: active (owner, 2026-12-21)
 Vision: rocks, grass and shrubs stand where the world data puts them, from 1.8 m to 2 km without a visible handover, lit and shadowed like the ground, inside triangle, memory and upload budgets.
 Unlocks: dynamic-lighting O3, layer 2 shadows, forests, cliff meshes, rock collision.
 Directions:
@@ -18,8 +18,8 @@ Exit signal: the bench and the 4-region flight from 1.8 m to 2 km, orbit and 300
 ## Target outcomes
 | ID | Outcome | Why it matters | Acceptance signal | State |
 |---|---|---|---|---|
-| O1 | Placement field | density from world data | ADR (ADR 0076's cover part); a schema bump, presets, hash in the repro bundle; `place(cell)` bit-exact on 1 and N threads, invariant across faces and radii, area-true, no grid; no cover in lakes or on ledges; edit locality per the ADR; build ms per cell | open |
-| O2 | Bench and draw path | lighting O3 needs the cost and a foliage contract | `instancing-bench`, synthetic density; f32 cull parity, stable order, repeat-run pixels; indirect equals a per-draw fallback; ms per M triangles and fragments, overdraw with and without a prepass, alpha test against coverage, layer-1 upsample on grass, backlit blades; base gap measured; instance view | open |
+| O1 | Placement field | density from world data | ADR (ADR 0076's cover part); a schema bump, presets, hash in the repro bundle; `place(cell)` bit-exact on 1 and N threads, invariant across faces and radii, area-true, no grid; no cover in lakes or on ledges; edit locality per the ADR; build ms per cell | in S-Instancing-1 |
+| O2 | Bench and draw path | lighting O3 needs the cost and a foliage contract | `instancing-bench`, synthetic density; f32 cull parity, stable order, repeat-run pixels; indirect equals a per-draw fallback; ms per M triangles and fragments, overdraw with and without a prepass, alpha test against coverage, layer-1 upsample on grass, backlit blades; base gap measured; instance view | in S-Instancing-1 |
 | O3 | Real load | the path on terrain | O1's cells on the 4 regions, off by default; base gap within bound at every LOD and at 1 m far from the origin; VRAM, RAM and upload caps by count | open |
 | O4 | LOD, handover, assets | cost follows triangles | LOD ladders and cards; the dense pose in budget; handover luminance and colour against the ground pack per range bin within 5 %; procedural and CI packs | open |
 | O5 | Shadows | contact and sunset shadows | layer 2 cascades, texel-snapped, faded into layer 1, `min`; one REND-020 delta with lighting O3; caster passes counted; a 3 m shrub; 2-degree sun cost | open |
@@ -34,3 +34,4 @@ Exit signal: the bench and the 4-region flight from 1.8 m to 2 km, orbit and 300
 ## Sprint steering log
 - 2026-12-11 | draft | owner's question on order with dynamic lighting
 - 2026-12-18 | revised | Fable's and Carbon's reviews; the 2026-12-05 rocks-and-plants notes merged
+- 2026-12-21 | S-Instancing-1 | opened on O1, O2 (owner)
