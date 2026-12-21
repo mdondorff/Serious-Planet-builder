@@ -17,6 +17,6 @@
 - none: a refactor; the one input that moves is the harness water plan reading the live surface, which differs from the baked mask only in a world with edited lakes.
 
 ## Impact
-- Specs: viewer (VIEW-038).
-- Code: `crates/app/src/{framestep,window,litperf,stills,materialbench}.rs`.
+- Specs: viewer (VIEW-038); testing (TEST-252 callers detail names the `framestep.rs` entry).
+- Code: `crates/app/src/{framestep,window,litperf,stills,materialbench}.rs`, `crates/app/tests/oracle_test252.rs` (`FIELD_CALLERS`).
 - Numerics: none (no generator, core or shader code).
