@@ -29,6 +29,6 @@ Sprint views: lit goldens over the layer (declared change)
 - 2026-12-19 | E1 Done when | river lines -> deferred (parking) | owner
 - 2026-12-20 | E2 Done when | + recipe-weight break-up | owner
 - 2026-12-20 | E3 | parked | owner
-- 2026-12-21 | E2 Gate | streaming lag -> TEST-252 frozen baseline; LOD-012 -> dated exception (report) | owner
+- 2026-12-21 | E2 Gate | streaming lag -> TEST-252 (requests +0.5 %, completed +2 %); LOD-012 -> dated exception (report) | owner
 ## Close
 - 2026-12-21 | closed (owner); `S-Erosion-10-report.md`
