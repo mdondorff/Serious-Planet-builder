@@ -1,1 +1,0 @@
-- 2026-12-21 single-frame-step: one frame step (`framestep::step`) shared by the window, `run_script`, `Driver::tick` and the edit harness; the refusal policy is a value (VIEW-038).

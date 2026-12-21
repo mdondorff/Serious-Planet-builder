@@ -7,14 +7,8 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-17)
-S-Erosion-10 active (`docs/milestones/S-Erosion-10.md`, 2026-12-17 to 2026-12-24, `opus-architect`). Owner look 2026-12-23. ADR 0144 accepted (owner, 2026-12-17).
-
-| Exit | Step | Lane |
-|---|---|---|
-| E2 | fine-cap bounds with recipes are wide (6 m cap p50 41 m against 1.2 m without; #2086 TEST-242): check LOD-012 held-back tiles and culling early; band-limited tiles with the partial-sum morph; CPU-caller audit; quiet timing 12-17 and 14-17; cutover PR; its golden review takes the 14 drifted RTX goldens (deferred, owner, 2026-12-18; `lanes/digest/sprints/S-GroundTex-8/rtx-drift.md`) | lead (opus) |
-| E3 | stretch: after E1 and E2 are look-pending | lead (opus) |
-
+## Queue (2026-12-21)
+Empty between sprints: S-Erosion-10 closed (owner, 2026-12-21; `docs/archive/S-Erosion-10/`); S-Instancing-1 is the draft (`docs/milestones/S-Instancing-1.md`).
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
@@ -26,6 +20,7 @@ O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 
 - K5 and K7 rib follow-ups (S-Erosion-9 E4 record: K5's 814 m family, a receiver-free K7 incision) and any kind-21 channel-range change ground-textures O1-O4 finds.
 
 ## Tracked
+- **TEST-252 count drift** (verifier, 2026-12-21): plain `completed` 1319 against the frozen 1320 on 33c08384d (-1, 0.08 %); inside the bars, but residencies and capped must stay equal; on a recurrence keep the full table.
 - **CI over BUILD-014's 16 min** (`ci-stats`, 2026-12-17, last 20 main runs, 4 each): `windows (WARP) A+B 2/3` median 18.1 min (p90 22.9), `A+B 3/3` 22.6 min (p90 27.9); cause not attributed (partition balance or slower tests).
 - **Local tier C: lit-stream flicker settle under parallel load** (lead, 2026-12-11): `gpu_lit_stream_flicker` hit its 300 s settle wall-clock in three local prepushes under parallel tier C (2026-12-11); passes alone in 82-161 s; a known class in `xtask/known-tier-c.txt`. CI still runs it; reopen if CI fails it.
 - **E2 bound at 11-12, 12-13** (quarantined, CON-31): +3.6, +1.1 points over the bar against the direction-matched inside of a tile; the same-level tile-edge excess (+9.6, +7.2 at 11, 12) is raster at grazing incidence: only the horizon band where a coarsest tile is 2-5 rows tall, data continuous (S1, 2026-12-09); low priority.

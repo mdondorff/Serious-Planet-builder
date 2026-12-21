@@ -24,7 +24,7 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 | O7 | Tight LOD bounds | the 408 m `L` and pin intervals cap gentle ground | no unedited held-back tile in flight | done (S-Erosion-6) |
 | O9 | K2 drivers in the production bake; one bake path | K5 runs with `Drivers::default()` in `solve_region` (uniform K, U, runoff); legacy paths hid it | a K1-K8 audit finds no silent default; arid erodes less than humid; legacy paths removed | done (S-Erosion-8) |
 | O10 | Bake-side grid and valley causes | faults the O8 bake would store | no base pit or flat land shelf, graded valleys, no spill square or lake step, a seam rule | done (S-Erosion-9) |
-| O8 | Store schema, edit model, planet sign-off | disk stores are stale | schema final, edit ADR updated, 12 GB bake, 20-minute flight signed | in S-Erosion-10 |
+| O8 | Store schema, edit model, planet sign-off | disk stores are stale | schema final, edit ADR updated, 12 GB bake, 20-minute flight signed | open |
 
 ## Open tensions and guardrails
 - O3 judged at 400 m-1 km slant range; viewer frame time unchanged.
@@ -37,4 +37,5 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 - 2026-12-07 | S-Erosion-9 | O10 done; O8 deferred until ground-textures O1-O4, back as the gate before its O5 (owner)
 - 2026-12-16 | S-GroundTex-8 | opened on O8: E3 local relief; lake extent and sill on the final surface is O8's target (owner)
 - 2026-12-17 | S-GroundTex-8 | E3 parked: local relief port by ADR 0144 (proposed); O8 open
-- 2026-12-17 | S-Erosion-10 | opened on O8: local relief port by ADR 0144 (accepted, owner)
+- 2026-12-17 | S-Erosion-10 | opened on O8: relief port, ADR 0144
+- 2026-12-21 | S-Erosion-10 | closed, O8 open
