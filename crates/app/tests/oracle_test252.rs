@@ -153,7 +153,7 @@ fn baseline() -> BTreeMap<String, String> {
 
 fn baseline_text(all: &[(&str, PathCounts)]) -> String {
     let mut s = String::from(
-        "# TEST-252 baseline: counts of main on tests/data/test252-path.txt, written by oracle_test252 with TEST252_WRITE_BASELINE=1 on main.\n# key value; the gate is counts(HEAD) <= these.\n",
+        "# TEST-252 baseline: counts of main (base 996a11816) plus the TEST-252 counters on tests/data/test252-path.txt, written by oracle_test252 with TEST252_WRITE_BASELINE=1.\n# key value; the gate is counts(HEAD) <= these.\n",
     );
     s += &format!("path_hash {PATH_HASH:016x}\npath_poses {PATH_POSES}\n");
     for (variant, c) in all {

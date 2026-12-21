@@ -1,4 +1,4 @@
-# TEST-252 baseline: counts of main on tests/data/test252-path.txt, written by oracle_test252 with TEST252_WRITE_BASELINE=1 on main.
+# TEST-252 baseline: counts of main (base 996a11816) plus the TEST-252 counters on tests/data/test252-path.txt, written by oracle_test252 with TEST252_WRITE_BASELINE=1.
 # key value; the gate is counts(HEAD) <= these.
 path_hash 92f9f156bf2e4286
 path_poses 39
