@@ -1,1 +1,0 @@
-- 2026-12-19 | E1 | Archived `openspec/changes/local-relief-cpu` to `openspec/changes/archive/2026-12-19-local-relief-cpu/` (`ADR 0055`): synced `WDEF-023`, `GEN-109`/`187`/`203`/`205`, `GEN-230`..`GEN-235`, `STRM-034`, and `TEST-240`..`TEST-245` (`Status: active`) into `openspec/specs/`, promoted 4 local-relief terms in `docs/domain.md`, and removed `design.md` and `tasks.md`.

@@ -20,6 +20,7 @@ O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 
 - K5 and K7 rib follow-ups (S-Erosion-9 E4 record: K5's 814 m family, a receiver-free K7 incision) and any kind-21 channel-range change ground-textures O1-O4 finds.
 
 ## Tracked
+- **TEST-252 count drift** (verifier, 2026-12-21): plain `completed` 1319 against the frozen 1320 on 33c08384d (-1, 0.08 %); inside the bars, but residencies and capped must stay equal; on a recurrence keep the full table.
 - **CI over BUILD-014's 16 min** (`ci-stats`, 2026-12-17, last 20 main runs, 4 each): `windows (WARP) A+B 2/3` median 18.1 min (p90 22.9), `A+B 3/3` 22.6 min (p90 27.9); cause not attributed (partition balance or slower tests).
 - **Local tier C: lit-stream flicker settle under parallel load** (lead, 2026-12-11): `gpu_lit_stream_flicker` hit its 300 s settle wall-clock in three local prepushes under parallel tier C (2026-12-11); passes alone in 82-161 s; a known class in `xtask/known-tier-c.txt`. CI still runs it; reopen if CI fails it.
 - **E2 bound at 11-12, 12-13** (quarantined, CON-31): +3.6, +1.1 points over the bar against the direction-matched inside of a tile; the same-level tile-edge excess (+9.6, +7.2 at 11, 12) is raster at grazing incidence: only the horizon band where a coarsest tile is 2-5 rows tall, data continuous (S1, 2026-12-09); low priority.

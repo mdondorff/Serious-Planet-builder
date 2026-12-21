@@ -1,1 +1,0 @@
-- 2026-12-21 local-relief-band-limit archived: GEN-236..239, LOD-015/016, TEST-246..249 and 251 into the specs; TEST-249 streaming lag moved to TEST-252; GEN-203 Detail synced to the per-cap knapsack bound (#2104); S-Erosion-10 closed (owner).

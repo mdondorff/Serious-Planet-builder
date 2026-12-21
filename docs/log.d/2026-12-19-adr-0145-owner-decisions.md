@@ -1,1 +1,0 @@
-- 2026-12-19 adr-0145-owner-decisions: ADR 0145 takes the owner's decisions on placement tiers, far tint, per-class stencil, canonical `cover_density(d)` and gameplay misses on the caller's share; `placement tier` enters `docs/domain.md`

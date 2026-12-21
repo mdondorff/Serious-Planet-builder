@@ -1,1 +1,0 @@
-- 2026-12-18 docs/parking.md: parked owner cleanup entry to retire the `--rivers on|off` dual mode (amendment to ADR 0132 point 2 when scheduled), detailing what to retire vs keep (`frame/src/river.rs`, GPU SDF path, dormant P3 validators, ADR 0144 point 7 relief-zeroing hook).
