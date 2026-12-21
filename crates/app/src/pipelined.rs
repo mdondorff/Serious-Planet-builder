@@ -5,9 +5,10 @@
 //! `--pipelined`) stays the reference: once the plans have settled the image is the same.
 
 use crate::err;
+use crate::framestep;
 use crate::skeleton::MeshSource;
 use crate::worldfield::WorldTerrain;
-use planet_frame::managed::{FrameCounts, ManagedLoop, TileSink, UploadStats};
+use planet_frame::managed::{FrameCounts, ManagedFrame, ManagedLoop, TileSink, UploadStats};
 use planet_frame::pipeline::{
     residency_of, DrawKind, FrameColumns, FramesInFlight, PlanField, PlanPipeline, PlanWorker, MAX_FRAMES_IN_FLIGHT,
 };
@@ -275,7 +276,7 @@ pub fn run_script(
         ));
     }
     // The job system stays bound for the whole run: dropping it ends the workers.
-    let Rig { mut renderer, mut managed, mut fi, pool, _system, .. } = Rig::new(ctx, world, first, gen, None)?;
+    let mut host = framestep::Bare { ctx, rig: Rig::new(ctx, world, first, gen, None)? };
     let mut log: Vec<FrameLog> = Vec::new();
     let mut last_drawn: Option<TerrainPlan> = None;
     let mut iteration = 0u64;
@@ -287,28 +288,29 @@ pub fn run_script(
         loop {
             iteration += 1;
             let wall = Instant::now();
-            // Scheduler and upload: the manager requests, evicts and collects; the renderer receives what became resident in
-            // the slot chosen for it. The plan for this camera is asked for, never waited for; the frame draws what it can.
-            let frame = managed.begin_frame_strict(req, &mut RendererSink { ctx, renderer: &mut renderer })?;
-            plan_ms_carry += frame.pipeline.delivered.map_or(0.0, |d| d.1);
-            if n == 0 && log.is_empty() {
-                first_cover = frame.pipeline.draw.plan.nodes.len();
-            }
+            // The window's frame step (VIEW-038): the manager requests, evicts and collects; the renderer receives what became
+            // resident in the slot chosen for it. The plan for this camera is asked for, never waited for; the frame draws what it
+            // can. A frame is drawn when its plan differs from the last one drawn (a real loop draws every frame; a harness on a
+            // software adapter has no use for identical ones).
+            let out = framestep::step(
+                &mut host,
+                framestep::Request::Fixed(req),
+                framestep::Refusal::Strict,
+                Some(iteration),
+                |_, frame: &ManagedFrame, _| {
+                    plan_ms_carry += frame.pipeline.delivered.map_or(0.0, |d| d.1);
+                    if n == 0 && log.is_empty() {
+                        first_cover = frame.pipeline.draw.plan.nodes.len();
+                    }
+                    Ok(if last_drawn.as_ref() == Some(&frame.pipeline.draw.plan) { framestep::Flow::Skip } else { framestep::Flow::Draw })
+                },
+                framestep::unlit,
+                framestep::queue,
+            )?;
+            let (frame, fi, managed) = (&out.frame, &host.rig.fi, &host.rig.managed);
             let draw = &frame.pipeline.draw;
             let settled = draw.kind == DrawKind::Exact;
-            // A frame is drawn when its plan differs from the last one drawn (a real loop draws every frame; a harness on a
-            // software adapter has no use for identical ones).
-            if last_drawn.as_ref() != Some(&draw.plan) {
-                fi.retire_to(renderer.retired_frames(ctx));
-                while fi.is_full() {
-                    // The bound is reached: the only wait the loop knows.
-                    fi.note_wait();
-                    fi.retire_to(renderer.wait_oldest(ctx));
-                }
-                renderer.set_preview_of(draw);
-                let (timing, _) = renderer.submit(ctx, &draw.plan).map_err(|e| format!("frame {iteration}: {e}"))?;
-                fi.submit();
-                debug_assert!(fi.in_flight() <= MAX_FRAMES_IN_FLIGHT);
+            if let Some(timing) = out.timing {
                 log.push(FrameLog {
                     iteration,
                     kind: draw.kind,
@@ -350,6 +352,7 @@ pub fn run_script(
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
+    let Rig { renderer, managed, fi, pool, _system, .. } = host.rig;
     // The settled frame is the last one submitted; reading the colour target waits for it.
     let image = renderer.read_color(ctx);
     let count = |k: DrawKind| log.iter().filter(|f| f.kind == k).count();

@@ -13,6 +13,7 @@ pub mod editwin;
 pub mod envelopeperf;
 pub mod fixturebase;
 pub mod flightreplay;
+mod framestep;
 pub mod gate;
 pub mod globalperf;
 pub mod gpumem;
