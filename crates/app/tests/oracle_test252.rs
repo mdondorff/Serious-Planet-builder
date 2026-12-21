@@ -44,7 +44,7 @@ const SEED: u64 = 7;
 /// GEN-238), what the viewer draws on main since the cutover.
 const VARIANTS: [&str; 2] = ["plain", "earth"];
 
-/// Field builds the production path may make over this path once PR #2104 shares one field per revision: the one build of the world's
+/// Field builds the production path may make over this path with one shared field per revision (#2104): the one build of the world's
 /// revision, the edits of the path (none: it is unedited) and the callers that legitimately build their own (none in `run_script`).
 const EDITS: u64 = 0;
 const LEGIT_CALLERS: u64 = 0;
@@ -283,26 +283,43 @@ fn work_counts_on_the_recorded_path_do_not_exceed_main() {
         b.get("baseline_main").map(String::as_str) == Some(BASELINE_MAIN),
         "the frozen baseline is not the one recorded at main {BASELINE_MAIN}: re-recording needs an owner decision line (TEST-252)"
     );
-    let mut table = Vec::new();
+    // Frozen: each variant against its own recording.
     let mut failed = false;
+    let mut frozen = Vec::new();
     for (variant, c) in &all {
-        for (name, now) in c.gated() {
-            let key = format!("{variant}.{name}");
-            let base: u64 = b.get(&key).unwrap_or_else(|| panic!("no baseline for {key} in the frozen test252-main.txt")).parse().unwrap();
-            let ok = gate_holds(name, now, base);
-            failed |= !ok;
-            let delta = now as i64 - base as i64;
-            let pct = if base > 0 { 100.0 * delta as f64 / base as f64 } else { 0.0 };
-            table.push(format!("{key}: baseline {base} measured {now} delta {delta:+} ({pct:+.2} %) {}", if ok { "ok" } else { "FAIL" }));
-        }
-        let key = format!("{variant}.capped_per_pose");
-        let base: Vec<usize> = b[&key].split(',').filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
-        let ok = c.capped_per_pose() == base;
-        failed |= !ok;
-        table.push(format!("{key}: baseline {base:?} measured {:?} {}", c.capped_per_pose(), if ok { "ok" } else { "FAIL" }));
+        failed |= !gate_table(&b, variant, c, &mut frozen);
     }
-    eprintln!("test252 gate:\n{}", table.join("\n"));
-    assert!(!failed, "work on the recorded path broke the TEST-252 gate against the frozen baseline:\n{}", table.join("\n"));
+    // E2: the relief world against the no-relief world's recording, by the same rules (owner, 2026-12-21).
+    let mut e2 = Vec::new();
+    failed |= !gate_table(&b, "plain", &all[1].1, &mut e2);
+    let report = format!(
+        "frozen: each variant against its own baseline\n{}\nE2: earth against plain (no relief) baseline\n{}",
+        frozen.join("\n"),
+        e2.join("\n")
+    );
+    eprintln!("test252 gate:\n{report}");
+    assert!(!failed, "work on the recorded path broke the TEST-252 gate against the frozen baseline:\n{report}");
+}
+
+/// Check `c` against the frozen baseline of `variant` by [`gate_holds`] and the held-back leaves per pose; one line per counter into
+/// `table` (baseline, measured, delta, delta %). Whether every counter held.
+fn gate_table(b: &BTreeMap<String, String>, variant: &str, c: &PathCounts, table: &mut Vec<String>) -> bool {
+    let mut held = true;
+    for (name, now) in c.gated() {
+        let key = format!("{variant}.{name}");
+        let base: u64 = b.get(&key).unwrap_or_else(|| panic!("no baseline for {key} in the frozen test252-main.txt")).parse().unwrap();
+        let ok = gate_holds(name, now, base);
+        held &= ok;
+        let delta = now as i64 - base as i64;
+        let pct = if base > 0 { 100.0 * delta as f64 / base as f64 } else { 0.0 };
+        table.push(format!("{key}: baseline {base} measured {now} delta {delta:+} ({pct:+.2} %) {}", if ok { "ok" } else { "FAIL" }));
+    }
+    let key = format!("{variant}.capped_per_pose");
+    let base: Vec<usize> = b[&key].split(',').filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
+    let ok = c.capped_per_pose() == base;
+    held &= ok;
+    table.push(format!("{key}: baseline {base:?} measured {:?} {}", c.capped_per_pose(), if ok { "ok" } else { "FAIL" }));
+    held
 }
 
 /// The owner's gate per counter against the frozen baseline (owner, 2026-12-21).
@@ -311,7 +328,9 @@ fn gate_holds(name: &str, now: u64, base: u64) -> bool {
         // One shared field per revision, built before the run: the path builds none.
         "field_builds" => now == 0,
         "residencies" | "capped" => now == base,
-        "requests_made" | "submitted" => now <= base + 1,
+        // Requests made: at most +0.5 % (owner, 2026-12-21); submitted plans: at most one more.
+        "requests_made" => now as f64 <= base as f64 * 1.005,
+        "submitted" => now <= base + 1,
         // E2 allowance (owner, 2026-12-21); later sprints must not widen it.
         "completed" => now as f64 <= base as f64 * 1.02,
         other => panic!("no TEST-252 rule for the counter {other}"),
@@ -320,7 +339,7 @@ fn gate_holds(name: &str, now: u64, base: u64) -> bool {
 
 // spec: TEST-252
 #[test]
-#[ignore = "STATUS_ACCESS_VIOLATION when two run_script rigs run at once on the software adapter (2026-12-21); tracked in docs/status.md"]
+#[ignore = "STATUS_ACCESS_VIOLATION when run in one process beside the gate test (two run_script rigs at once on the software adapter, 2026-12-21); tracked in docs/status.md"]
 fn the_path_builds_one_field_per_revision() {
     for v in VARIANTS {
         let (c, _) = counts(v);
