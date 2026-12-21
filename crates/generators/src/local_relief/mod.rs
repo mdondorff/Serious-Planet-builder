@@ -20,6 +20,8 @@ use std::sync::Arc;
 pub const LOCAL_RELIEF_VERSION: u32 = 1;
 /// The band-limit version (GEN-236): enters height and mesh keys when local relief is active.
 pub const LOCAL_RELIEF_BAND_LIMIT_VERSION: u32 = 1;
+/// The cap-bounds version (GEN-203, LOD-012): enters `SelectionCache` keys when local relief is active.
+pub const LOCAL_RELIEF_BOUNDS_VERSION: u32 = 1;
 /// Effective wavelength factor of a stamp recipe relative to its hex `cell_m` (GEN-236): `lambda_stamp = 0.5 * cell_m`.
 pub const STAMP_WAVELENGTH_FACTOR: f64 = 0.5;
 /// The land split's width over the sea level (GEN-230).
@@ -117,6 +119,42 @@ pub fn band_weight(lambda_m: f64, spacing_m: f64) -> f64 {
         let t = (lambda_m - lo) / (hi - lo);
         t * t * (3.0 - 2.0 * t)
     }
+}
+
+/// Monotone per-cap bounds on the point drivers and node-product lattice (GEN-203, LOD-012).
+#[derive(Clone, Copy, Debug)]
+pub struct CapDrivers {
+    pub slope_deg: (f64, f64),
+    pub curvature: (f64, f64),
+    pub lattice_min: [f64; MAX_RECIPES],
+}
+
+impl CapDrivers {
+    /// Unbounded driver intervals (safe conservative fallback for caps outside the stencil band).
+    pub const fn unbounded() -> Self {
+        Self { slope_deg: (0.0, 90.0), curvature: (f64::NEG_INFINITY, f64::INFINITY), lattice_min: [0.0; MAX_RECIPES] }
+    }
+}
+
+impl Default for CapDrivers {
+    fn default() -> Self {
+        Self::unbounded()
+    }
+}
+
+/// Unimodal trapezoid range `(min, max)` over `[lo, hi]` widened by `+-0.5 * breakup`.
+fn trap_interval(tr: [f64; 4], lo: f64, hi: f64, breakup: f64) -> (f64, f64) {
+    if !(lo.is_finite() && hi.is_finite()) || lo > hi {
+        return (0.0, 1.0);
+    }
+    let pad = 0.5 * breakup;
+    let a = lo - pad;
+    let b = hi + pad;
+    let va = crate::surface_material::trapezoid(tr, a);
+    let vb = crate::surface_material::trapezoid(tr, b);
+    let min_v = va.min(vb);
+    let max_v = if a <= tr[2] && b >= tr[1] { 1.0 } else { va.max(vb) };
+    (min_v, max_v)
 }
 
 impl LocalRelief {
@@ -343,43 +381,191 @@ impl LocalRelief {
         slope_max_deg: Option<f64>,
         cap: Option<([f64; 3], f64, f64)>,
     ) -> (f64, f64) {
-        let (mut neg, mut pos) = (0.0f64, 0.0f64);
-        for (i, r) in self.plan.recipes().iter().enumerate() {
+        let drv = slope_max_deg.map(|smax| CapDrivers { slope_deg: (0.0, smax), ..CapDrivers::unbounded() });
+        self.range_for_cap_with_fall(mask, sw2_min, height_over_sea_range, drv.as_ref(), cap, None)
+    }
+
+    /// [`Self::range_for_cap`] with signed driver intervals and an optional hex-vertex fall-line callback so interior caps (`sw2_min >= 1.0`) also
+    /// tighten stamp recipes using [`stamps::stamp_cap_bounds`] and bound the fallback share on steep slopes (GEN-203, LOD-012).
+    pub fn range_for_cap_with_fall(
+        &self,
+        mask: u8,
+        sw2_min: f64,
+        height_over_sea_range: Option<(f64, f64)>,
+        drivers: Option<&CapDrivers>,
+        cap: Option<([f64; 3], f64, f64)>,
+        fall: Option<&dyn Fn(u8, f64, i64, i64) -> [f64; 2]>,
+    ) -> (f64, f64) {
+        let recipes = self.plan.recipes();
+        let fb = self.plan.fallback();
+        let fb_unconditional = recipes[fb].when.iter().all(|t| t.is_none());
+        let mut w_max = [0.0f64; MAX_RECIPES];
+        let mut w_min = [0.0f64; MAX_RECIPES];
+        let mut active = [false; MAX_RECIPES];
+        let mut resp_active = [false; MAX_RECIPES];
+        let mut s_nonfb_max = 0.0f64;
+        let mut s_nonfb_min = 0.0f64;
+        for (i, r) in recipes.iter().enumerate() {
             if (mask & (1u8 << i)) == 0 {
                 continue;
             }
-            if let (Some((hlo, hhi)), Some(tr)) = (height_over_sea_range, r.response_height_over_sea_m) {
-                // Strict inequalities: step trapezoids (tr[0] == tr[1] or tr[2] == tr[3]) evaluate to 1.0 at the boundary.
-                // Widen by +-0.5 * response_height_breakup since b(d) - 0.5 lies in [-0.5, +0.5] (GEN-239).
-                let pad = 0.5 * r.response_height_breakup;
-                if hhi + pad < tr[0] || hlo - pad > tr[3] {
-                    continue;
+            let (s_lo, s_hi) = match (drivers, r.when[0]) {
+                (Some(d), Some(tr)) => trap_interval(tr, d.slope_deg.0, d.slope_deg.1, r.when_breakup[0]),
+                _ => (1.0, 1.0),
+            };
+            let (c_lo, c_hi) = match (drivers, r.when[1]) {
+                (Some(d), Some(tr)) => trap_interval(tr, d.curvature.0, d.curvature.1, r.when_breakup[1]),
+                _ => (1.0, 1.0),
+            };
+            if s_hi <= 0.0 || c_hi <= 0.0 {
+                continue;
+            }
+            active[i] = true;
+            resp_active[i] = match (height_over_sea_range, r.response_height_over_sea_m) {
+                (Some((hlo, hhi)), Some(tr)) => {
+                    // Strict inequalities: step trapezoids (tr[0] == tr[1] or tr[2] == tr[3]) evaluate to 1.0 at the boundary.
+                    // Widen by +-0.5 * response_height_breakup since b(d) - 0.5 lies in [-0.5, +0.5] (GEN-239).
+                    let pad = 0.5 * r.response_height_breakup;
+                    !(hhi + pad < tr[0] || hlo - pad > tr[3])
+                }
+                _ => true,
+            };
+            if i != fb {
+                let wm = s_hi * c_hi;
+                let wlo = drivers.map_or(0.0, |d| d.lattice_min[i]) * s_lo * c_lo;
+                w_max[i] = wm;
+                w_min[i] = wlo;
+                s_nonfb_max += wm;
+                s_nonfb_min += wlo;
+            }
+        }
+        // Monotone blend_power share upper bounds when fallback is unconditional.
+        let mut s_max = [1.0f64; MAX_RECIPES];
+        if fb_unconditional {
+            let p = self.plan.blend_power();
+            let pow_p = |mut x: f64| -> f64 {
+                let base = x;
+                for _ in 1..p {
+                    x *= base;
+                }
+                x
+            };
+            let s_nonfb_max_safe = s_nonfb_max * (1.0 + 1e-12) + 1e-12;
+            if active[fb] && s_nonfb_max_safe < 1.0 {
+                let fb_p = pow_p(1.0 - s_nonfb_max_safe);
+                for i in 0..recipes.len() {
+                    if i != fb && active[i] {
+                        let wi_p = pow_p(w_max[i]);
+                        s_max[i] = (wi_p / (wi_p + fb_p)).min(1.0);
+                    }
                 }
             }
-            if let (Some(smax), Some(tr)) = (slope_max_deg, r.when[0]) {
-                // Strict inequality: step trapezoid at tr[0] evaluates to 1.0 at tr[0].
-                if smax + 0.5 * r.when_breakup[0] < tr[0] {
-                    continue;
+            if active[fb] {
+                let s_nonfb_min_safe = (s_nonfb_min - 1e-12).max(0.0);
+                if s_nonfb_min_safe >= 1.0 {
+                    s_max[fb] = 0.0;
+                    resp_active[fb] = false;
+                } else {
+                    let nonfb_min_p: f64 = (0..recipes.len()).filter(|&i| i != fb && active[i]).map(|i| pow_p(w_min[i])).sum();
+                    if nonfb_min_p > 0.0 {
+                        let fb_max_p = pow_p(1.0 - s_nonfb_min_safe);
+                        s_max[fb] = (fb_max_p / (fb_max_p + nonfb_min_p)).min(1.0);
+                    }
                 }
             }
-            let r_max = match (slope_max_deg, r.response_slope_deg) {
-                (Some(smax), Some(tr)) if smax + 0.5 * r.response_slope_breakup <= tr[1] => {
-                    // On (-inf, tr[1]], trapezoid(tr, slope) is monotone non-decreasing, so evaluating at smax + 0.5 * k is a sound upper bound.
-                    r.slope_floor + (1.0 - r.slope_floor) * crate::surface_material::trapezoid(tr, smax + 0.5 * r.response_slope_breakup)
+        }
+        // Compute exact face-coordinate projection rectangle once when any active stamp recipe needs it.
+        let stamp_rect = if sw2_min >= 1.0 && fall.is_some() {
+            cap.and_then(|(c, ang, rad_m)| {
+                if !ang.is_finite() || ang < 0.0 || ang >= 0.5 {
+                    return None;
+                }
+                let c_vec = planet_core::Vec3::new(c[0], c[1], c[2]).normalized();
+                let (face, s, t) = planet_core::cube::direction_to_face(&planet_core::cube::TangentWarp, c_vec);
+                let c_x = c_vec.dot(face.u_axis());
+                let c_y = c_vec.dot(face.v_axis());
+                let c_z = c_vec.dot(face.normal());
+                let r_xz = libm::hypot(c_x, c_z);
+                let r_yz = libm::hypot(c_y, c_z);
+                let sin_a = libm::sin(ang);
+                if c_z <= 0.0 || sin_a >= r_xz || sin_a >= r_yz {
+                    return None;
+                }
+                let k = rad_m * core::f64::consts::FRAC_PI_4;
+                let px_c = s * k;
+                let py_c = t * k;
+                let hx = rad_m * libm::asin((sin_a / r_xz).min(1.0)) * (1.0 + 1e-9) + 1e-6;
+                let hy = rad_m * libm::asin((sin_a / r_yz).min(1.0)) * (1.0 + 1e-9) + 1e-6;
+                Some((face.0, px_c, py_c, hx, hy))
+            })
+        } else {
+            None
+        };
+        let mut neg_terms = [(0.0f64, 0.0f64); MAX_RECIPES];
+        let mut pos_terms = [(0.0f64, 0.0f64); MAX_RECIPES];
+        let mut count = 0usize;
+        for (i, r) in recipes.iter().enumerate() {
+            if !active[i] || !resp_active[i] {
+                continue;
+            }
+            let r_max = match (drivers, r.response_slope_deg) {
+                (Some(d), Some(tr)) => {
+                    r.slope_floor + (1.0 - r.slope_floor) * trap_interval(tr, d.slope_deg.0, d.slope_deg.1, r.response_slope_breakup).1
                 }
                 _ => 1.0,
             };
-            let (n, p) = match (&r.method, cap) {
-                (CompiledMethod::Noise(nr), Some((c, ang, rad_m))) => {
+            let (n, p) = match (&r.method, cap, stamp_rect, fall) {
+                (CompiledMethod::Noise(nr), Some((c, ang, rad_m)), _, _) => {
                     let (lo, hi) = noise::noise_cap_bounds(nr, c, ang, rad_m);
+                    ((-lo).max(0.0), hi.max(0.0))
+                }
+                (
+                    CompiledMethod::Stamps { pack, family, cell_m, texel_m, salt, .. },
+                    _,
+                    Some((face, px_c, py_c, hx, hy)),
+                    Some(fall_fn),
+                ) => {
+                    let fam = &self.packs[*pack].families()[*family];
+                    let eb = self.packs[*pack].family_bounds(*family);
+                    let (lo, hi) = stamps::stamp_cap_bounds(
+                        fam,
+                        eb,
+                        *cell_m,
+                        *texel_m,
+                        *salt,
+                        r.amplitude_m,
+                        face,
+                        px_c,
+                        py_c,
+                        hx,
+                        hy,
+                        &|vi, vj| fall_fn(face, *cell_m, vi, vj),
+                        (r.neg, r.pos),
+                    );
                     ((-lo).max(0.0), hi.max(0.0))
                 }
                 _ => self.bounds_at(i, sw2_min),
             };
-            neg = neg.max(r_max * n);
-            pos = pos.max(r_max * p);
+            neg_terms[count] = (r_max * n, s_max[i]);
+            pos_terms[count] = (r_max * p, s_max[i]);
+            count += 1;
         }
-        (neg, pos)
+        // Exact fractional-knapsack simplex bound over `{ 0 <= s_i <= s_max[i], sum s_i <= 1 }`.
+        let knapsack_max = |terms: &mut [(f64, f64)]| -> f64 {
+            terms.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let mut rem = 1.0f64;
+            let mut acc = 0.0f64;
+            for &(c, sm) in terms.iter() {
+                if rem <= 0.0 {
+                    break;
+                }
+                let take = sm.min(rem);
+                acc += take * c;
+                rem -= take;
+            }
+            acc
+        };
+        (knapsack_max(&mut neg_terms[..count]), knapsack_max(&mut pos_terms[..count]))
     }
 
     /// The relief's range `(neg, pos)` over the whole body (GEN-203's global fallback): the largest of every recipe's, stamps at a cube corner (3, not `sqrt 3`).
@@ -505,5 +691,135 @@ impl LocalRelief {
             a_pos += k * pos;
         }
         (ReliefAt { r: r_c, a_neg, a_pos, shares }, r_p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use planet_world_def::BodyId;
+
+    // spec: GEN-203, LOD-012
+    #[test]
+    fn height_pruned_nonfallback_still_bounds_other_recipe_share_and_nests() {
+        let radius_m = 6_371_000.0;
+        let no_fall = |_f: u8, _c: f64, _i: i64, _j: i64| [0.0, 0.0];
+        for blend_power in [2u32, 3u32, 4u32] {
+            let toml = format!(
+                r#"
+schema_version = 5
+
+[world]
+seed = 14
+
+[body.0]
+radius_m = 6371000
+
+[relief.0]
+blend_power = {blend_power}
+
+[[relief.0.recipe]]
+name = "fb"
+method = "noise"
+fallback = true
+amplitude_m = 0.000001
+basis = "perlin"
+wavelength_m = 48
+min_wavelength_m = 12
+lacunarity = 2.0
+gain = 0.5
+damping = 0.0
+warp_m = 0.0
+warp_wavelength_m = 100
+gully_m = 0.0
+gully_wavelength_m = 56
+gully_octaves = 1
+gully_slope_deg = [6, 25]
+
+[[relief.0.recipe]]
+name = "high_only"
+method = "noise"
+when = {{ slope_deg = [10, 20, 40, 50] }}
+response_height_over_sea_m = [1000, 1000, 5000, 5000]
+amplitude_m = 0.000001
+basis = "perlin"
+wavelength_m = 48
+min_wavelength_m = 12
+lacunarity = 2.0
+gain = 0.5
+damping = 0.0
+warp_m = 0.0
+warp_wavelength_m = 100
+gully_m = 0.0
+gully_wavelength_m = 56
+gully_octaves = 1
+gully_slope_deg = [6, 25]
+
+[[relief.0.recipe]]
+name = "active_mid"
+method = "noise"
+when = {{ slope_deg = [10, 22.5, 40, 50] }}
+amplitude_m = 10.0
+basis = "perlin"
+wavelength_m = 48
+min_wavelength_m = 12
+lacunarity = 2.0
+gain = 0.5
+damping = 0.0
+warp_m = 0.0
+warp_wavelength_m = 100
+gully_m = 0.0
+gully_wavelength_m = 56
+gully_octaves = 1
+gully_slope_deg = [6, 25]
+"#
+            );
+            let def = planet_world_def::toml_io::parse_definition(&toml).expect("test relief parses");
+            let table = def.relief(BodyId(0)).expect("relief table");
+            let lr = LocalRelief::compile(table, "0", 14, radius_m, &[]).expect("compile");
+
+            let drivers = CapDrivers { slope_deg: (15.0, 15.0), curvature: (0.0, 0.0), lattice_min: [1.0; MAX_RECIPES] };
+            let child = lr.range_for_cap_with_fall(0b111, 1.0, Some((0.0, 100.0)), Some(&drivers), None, None);
+            let parent = lr.range_for_cap_with_fall(0b111, 1.0, Some((500.0, 1500.0)), Some(&drivers), None, None);
+            let without_pruned = lr.range_for_cap_with_fall(0b101, 1.0, Some((0.0, 100.0)), Some(&drivers), None, None);
+
+            // Height-pruned non-fallback recipe 1 still reduces fallback share and must raise recipe 2's bound.
+            assert!(
+                child.0 > without_pruned.0 && child.1 > without_pruned.1,
+                "blend_power={blend_power}: child {child:?} must exceed without_pruned {without_pruned:?}"
+            );
+            // Parent height range encloses child height range (LOD-012 nesting).
+            assert!(
+                parent.0 >= child.0 && parent.1 >= child.1,
+                "blend_power={blend_power}: parent {parent:?} must enclose child {child:?}"
+            );
+
+            // Verify point enclosure against true runtime evaluation.
+            for k in 0..16 {
+                let ang = 0.1 + 0.03 * f64::from(k);
+                let d = [libm::cos(ang), libm::sin(ang) * 0.6, libm::sin(ang) * 0.8];
+                let pt = PointIn {
+                    p: [d[0] * radius_m, d[1] * radius_m, d[2] * radius_m],
+                    d,
+                    grad: [0.0, 0.0, 0.0],
+                    slope_deg: 15.0,
+                    curvature: 0.0,
+                    height_over_sea_m: 50.0,
+                    breakup: 0.5,
+                    lattice: [1.0; MAX_RECIPES],
+                    faces: [(0, [0.0, 0.0], 1.0), (0, [0.0, 0.0], 0.0), (0, [0.0, 0.0], 0.0)],
+                    nfaces: 1,
+                };
+                let at = lr.relief(&pt, &no_fall);
+                assert!(
+                    at.r >= -child.0 && at.r <= child.1,
+                    "blend_power={blend_power} k={k}: relief {} outside [{}, {}] (shares={:?})",
+                    at.r,
+                    -child.0,
+                    child.1,
+                    at.shares
+                );
+            }
+        }
     }
 }

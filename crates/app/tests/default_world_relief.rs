@@ -117,6 +117,12 @@ fn default_earth_world_enables_local_relief_on_land_and_keeps_sea_floor_unchange
 
     assert!(cutover_field.band_limit_version() > 0, "cutover Earth world must have band-limited local relief active");
     assert_eq!(legacy_field.band_limit_version(), 0, "plain single_planet without [relief] keeps band_limit_version == 0");
+    assert_eq!(
+        cutover_field.bounds_version(),
+        planet_generators::local_relief::LOCAL_RELIEF_BOUNDS_VERSION,
+        "cutover Earth world must report LOCAL_RELIEF_BOUNDS_VERSION"
+    );
+    assert_eq!(legacy_field.bounds_version(), 0, "plain single_planet without [relief] keeps bounds_version == 0");
     assert_ne!(
         cutover_field.inputs_hash(),
         legacy_field.inputs_hash(),

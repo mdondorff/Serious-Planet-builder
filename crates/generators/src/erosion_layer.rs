@@ -166,6 +166,126 @@ pub fn bspline_value_gradient_lap(p: &[[f64; 4]; 4], fx: f64, fy: f64) -> (f64, 
     (v, gx, gy, lxx, lyy, lxy)
 }
 
+/// Signed interval bounds on a cubic B-spline's first and second derivatives over a grid rectangle (GEN-203, LOD-012).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BsplineDerivBounds {
+    pub gx: (f64, f64),
+    pub gy: (f64, f64),
+    pub lxx: (f64, f64),
+    pub lyy: (f64, f64),
+    pub lxy: (f64, f64),
+}
+
+/// Sound, algebraically monotone signed derivative and second-derivative bounds of the cubic B-spline over `[x_lo, x_hi] x [y_lo, y_hi]`
+/// evaluated on the row-major grid `vals` of dimensions `w x h` anchored at integer coordinates `(i0, j0)`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bspline_grid_deriv_bounds(
+    vals: &[f64],
+    w: usize,
+    h: usize,
+    i0: i64,
+    j0: i64,
+    x_lo: f64,
+    x_hi: f64,
+    y_lo: f64,
+    y_hi: f64,
+) -> Option<BsplineDerivBounds> {
+    if !(x_lo.is_finite() && x_hi.is_finite() && y_lo.is_finite() && y_hi.is_finite()) || x_lo > x_hi || y_lo > y_hi {
+        return None;
+    }
+    let ci_lo = libm::floor(x_lo) as i64;
+    let ci_hi = libm::floor(x_hi) as i64;
+    let cj_lo = libm::floor(y_lo) as i64;
+    let cj_hi = libm::floor(y_hi) as i64;
+    if ci_lo - 1 < i0 || ci_hi + 2 >= i0 + w as i64 || cj_lo - 1 < j0 || cj_hi + 2 >= j0 + h as i64 {
+        return None;
+    }
+    let mut out = BsplineDerivBounds {
+        gx: (f64::INFINITY, f64::NEG_INFINITY),
+        gy: (f64::INFINITY, f64::NEG_INFINITY),
+        lxx: (f64::INFINITY, f64::NEG_INFINITY),
+        lyy: (f64::INFINITY, f64::NEG_INFINITY),
+        lxy: (f64::INFINITY, f64::NEG_INFINITY),
+    };
+    for cj in cj_lo..=cj_hi {
+        let fy0 = (y_lo - cj as f64).clamp(0.0, 1.0);
+        let fy1 = (y_hi - cj as f64).clamp(0.0, 1.0);
+        if fy0 > fy1 {
+            continue;
+        }
+        let fy_m = 0.5 * (fy0 + fy1);
+        let hfy = 0.5 * (fy1 - fy0);
+        for ci in ci_lo..=ci_hi {
+            let fx0 = (x_lo - ci as f64).clamp(0.0, 1.0);
+            let fx1 = (x_hi - ci as f64).clamp(0.0, 1.0);
+            if fx0 > fx1 {
+                continue;
+            }
+            let fx_m = 0.5 * (fx0 + fx1);
+            let hfx = 0.5 * (fx1 - fx0);
+            let mut p = [[0.0f64; 4]; 4];
+            for (r, row) in p.iter_mut().enumerate() {
+                let yr = (cj - 1 + r as i64 - j0) as usize * w;
+                for (c, cell) in row.iter_mut().enumerate() {
+                    *cell = vals[yr + (ci - 1 + c as i64 - i0) as usize];
+                }
+            }
+            let (_, gx_m, gy_m, lxx_m, lyy_m, lxy_m) = bspline_value_gradient_lap(&p, fx_m, fy_m);
+            let mut d2x = [[0.0f64; 2]; 4];
+            let mut d2y = [[0.0f64; 4]; 2];
+            let (mut m_xx, mut m_yy, mut m_xy) = (0.0f64, 0.0f64, 0.0f64);
+            let (mut m_xxx, mut m_xxy, mut m_yyy, mut m_yyx) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+            for r in 0..4 {
+                for k in 0..2 {
+                    let v = p[r][k + 2] - 2.0 * p[r][k + 1] + p[r][k];
+                    d2x[r][k] = v;
+                    m_xx = m_xx.max(v.abs());
+                }
+                m_xxx = m_xxx.max((d2x[r][1] - d2x[r][0]).abs());
+            }
+            for (k, row) in d2y.iter_mut().enumerate() {
+                for (c, cell) in row.iter_mut().enumerate() {
+                    let v = p[k + 2][c] - 2.0 * p[k + 1][c] + p[k][c];
+                    *cell = v;
+                    m_yy = m_yy.max(v.abs());
+                }
+            }
+            for (&a, &b) in d2y[1].iter().zip(&d2y[0]) {
+                m_yyy = m_yyy.max((a - b).abs());
+            }
+            for r in 0..3 {
+                for c in 0..3 {
+                    m_xy = m_xy.max((p[r + 1][c + 1] - p[r + 1][c] - p[r][c + 1] + p[r][c]).abs());
+                }
+                for (a, b) in d2x[r + 1].iter().zip(&d2x[r]) {
+                    m_xxy = m_xxy.max((a - b).abs());
+                }
+            }
+            for row in &d2y {
+                for c in 0..3 {
+                    m_yyx = m_yyx.max((row[c + 1] - row[c]).abs());
+                }
+            }
+            let pad = |s: f64| s * (1.0 + 1e-9) + 1e-12;
+            let sl_gx = pad(m_xx * hfx + m_xy * hfy);
+            let sl_gy = pad(m_xy * hfx + m_yy * hfy);
+            let sl_lxx = pad(m_xxx * hfx + m_xxy * hfy);
+            let sl_lyy = pad(m_yyx * hfx + m_yyy * hfy);
+            let sl_lxy = pad(m_xxy * hfx + m_yyx * hfy);
+            out.gx = (out.gx.0.min(gx_m - sl_gx), out.gx.1.max(gx_m + sl_gx));
+            out.gy = (out.gy.0.min(gy_m - sl_gy), out.gy.1.max(gy_m + sl_gy));
+            out.lxx = (out.lxx.0.min(lxx_m - sl_lxx), out.lxx.1.max(lxx_m + sl_lxx));
+            out.lyy = (out.lyy.0.min(lyy_m - sl_lyy), out.lyy.1.max(lyy_m + sl_lyy));
+            out.lxy = (out.lxy.0.min(lxy_m - sl_lxy), out.lxy.1.max(lxy_m + sl_lxy));
+        }
+    }
+    if out.gx.0 <= out.gx.1 && out.gx.0.is_finite() && out.gx.1.is_finite() {
+        Some(out)
+    } else {
+        None
+    }
+}
+
 /// The fade of the change at a point whose bake elevation is `e` over a sea at `sea_level_m`: 0 at the sea level and below, 1 from [`COAST_FADE_M`] above it, a smoothstep between.
 pub fn coast_fade(e: f64, sea_level_m: f64) -> f64 {
     smoothstep(0.0, COAST_FADE_M, e - sea_level_m)
@@ -531,16 +651,28 @@ impl ErosionLayer {
         Ok((v, a * al + b * be, (bb * lxx - 2.0 * ab * lxy + aa * lyy) / det))
     }
 
-    /// Monotone upper bound on `|grad L_s|` (metres per radian) over the face box `[s0, s1] x [t0, t1]` strictly inside `face` (GEN-203, LOD-012).
-    /// Returns `Ok(None)` if the box spans too many cells (caller falls back to global slope).
-    pub fn smoothed_grad_bound_on_face(&self, face: Face, s0: f64, s1: f64, t0: f64, t1: f64) -> Result<Option<f64>, String> {
+    /// Monotone signed derivative and second-derivative bounds of `L_s` in `(s, t)` face coordinates over `[s0, s1] x [t0, t1]`
+    /// (GEN-203, LOD-012). Reads `self.src.tile` directly with no `SMOOTHED_STENCIL_MEMO` dependency.
+    pub(crate) fn smoothed_deriv_bounds_on_face(
+        &self,
+        face: Face,
+        s0: f64,
+        s1: f64,
+        t0: f64,
+        t1: f64,
+    ) -> Result<Option<BsplineDerivBounds>, String> {
         let g = self.src.grid();
         let n = g.cells;
         let nf = n as f64;
         let ni = n as i64;
-        let to_cell = |u: f64| libm::floor((u + 1.0) * 0.5 * nf - 0.5) as i64;
-        let (i0, i1) = (to_cell(s0) - 1, to_cell(s1) + 2);
-        let (j0, j1) = (to_cell(t0) - 1, to_cell(t1) + 2);
+        let x_lo = (s0 + 1.0) * 0.5 * nf - 0.5;
+        let x_hi = (s1 + 1.0) * 0.5 * nf - 0.5;
+        let y_lo = (t0 + 1.0) * 0.5 * nf - 0.5;
+        let y_hi = (t1 + 1.0) * 0.5 * nf - 0.5;
+        let i0 = libm::floor(x_lo) as i64 - 1;
+        let i1 = libm::floor(x_hi) as i64 + 2;
+        let j0 = libm::floor(y_lo) as i64 - 1;
+        let j1 = libm::floor(y_hi) as i64 + 2;
         if i1 < i0 || j1 < j0 || (i1 - i0) > 7 || (j1 - j0) > 7 {
             return Ok(None);
         }
@@ -573,21 +705,17 @@ impl ErosionLayer {
                 vals.push(cell(a, b)?);
             }
         }
-        // Cubic B-spline first derivatives are quadratic x cubic convex combinations of adjacent stencil differences.
-        let (mut max_dx, mut max_dy) = (0.0f64, 0.0f64);
-        for r in 0..h {
-            for c in 0..w {
-                if c + 1 < w {
-                    max_dx = max_dx.max((vals[r * w + c + 1] - vals[r * w + c]).abs());
-                }
-                if r + 1 < h {
-                    max_dy = max_dy.max((vals[(r + 1) * w + c] - vals[r * w + c]).abs());
-                }
-            }
-        }
-        let k = core::f64::consts::FRAC_PI_2 / nf;
-        // On [-1, 1]^2 under TangentWarp, min singular value of [d(dir)/dx, d(dir)/dy] is (2/3) * k (at corners), so |grad| <= 1.5 / k * hypot(gx, gy).
-        Ok(Some((1.5 * (1.0 + 1e-9) / k) * libm::hypot(max_dx, max_dy)))
+        let Some(mut d) = bspline_grid_deriv_bounds(&vals, w, h, i0, j0, x_lo, x_hi, y_lo, y_hi) else {
+            return Ok(None);
+        };
+        let sc = 0.5 * nf;
+        let sc2 = sc * sc;
+        d.gx = (d.gx.0 * sc, d.gx.1 * sc);
+        d.gy = (d.gy.0 * sc, d.gy.1 * sc);
+        d.lxx = (d.lxx.0 * sc2, d.lxx.1 * sc2);
+        d.lyy = (d.lyy.0 * sc2, d.lyy.1 * sc2);
+        d.lxy = (d.lxy.0 * sc2, d.lxy.1 * sc2);
+        Ok(Some(d))
     }
 
     /// The change of one face read at a direction on the plane of that face (a direction of a neighbouring face reads at the plane's continuation, clamped to the face's cells).
