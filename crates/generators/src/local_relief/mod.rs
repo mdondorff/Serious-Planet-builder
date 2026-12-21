@@ -129,9 +129,16 @@ pub struct CapDrivers {
     pub lattice_min: [f64; MAX_RECIPES],
 }
 
+impl CapDrivers {
+    /// Unbounded driver intervals (safe conservative fallback for caps outside the stencil band).
+    pub const fn unbounded() -> Self {
+        Self { slope_deg: (0.0, 90.0), curvature: (f64::NEG_INFINITY, f64::INFINITY), lattice_min: [0.0; MAX_RECIPES] }
+    }
+}
+
 impl Default for CapDrivers {
     fn default() -> Self {
-        Self { slope_deg: (0.0, 90.0), curvature: (f64::NEG_INFINITY, f64::INFINITY), lattice_min: [0.0; MAX_RECIPES] }
+        Self::unbounded()
     }
 }
 
@@ -374,7 +381,7 @@ impl LocalRelief {
         slope_max_deg: Option<f64>,
         cap: Option<([f64; 3], f64, f64)>,
     ) -> (f64, f64) {
-        let drv = slope_max_deg.map(|smax| CapDrivers { slope_deg: (0.0, smax), ..CapDrivers::default() });
+        let drv = slope_max_deg.map(|smax| CapDrivers { slope_deg: (0.0, smax), ..CapDrivers::unbounded() });
         self.range_for_cap_with_fall(mask, sw2_min, height_over_sea_range, drv.as_ref(), cap, None)
     }
 

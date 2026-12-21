@@ -1050,9 +1050,9 @@ impl ErosionField<'_> {
     }
 
     /// Monotone bounds on the driver surface's slope, curvature, and node-product lattice over the cap `(centre, angular_radius)` (GEN-203, LOD-012).
-    /// Falls back to [`local_relief::CapDrivers::default`] when the cap touches a cube-edge cross-fade band or spans too many stencil cells.
+    /// Falls back to [`local_relief::CapDrivers::unbounded`] when the cap touches a cube-edge cross-fade band or spans too many stencil cells.
     pub(super) fn relief_cap_drivers(&self, centre: Vec3, angular_radius: f64, mask: u8) -> local_relief::CapDrivers {
-        let default = local_relief::CapDrivers::default();
+        let default = local_relief::CapDrivers::unbounded();
         let (Some((layer, _)), Some(stage)) = (&self.layer, &self.local_relief) else { return default };
         if !angular_radius.is_finite()
             || angular_radius < 0.0
