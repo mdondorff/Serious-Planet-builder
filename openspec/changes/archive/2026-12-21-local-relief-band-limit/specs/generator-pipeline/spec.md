@@ -47,7 +47,7 @@ Detail:
 When building a tile of level `L` and `cells` cells on a body of radius `R` over a field with local relief (GEN-230), each relief term of scale `lambda` SHALL be weighted by `smoothstep(2 s, 4 s, lambda)` where `s = R (pi / 2) / (2^L cells)`: 0 at and under `2 s` (skipped) and 1 from `4 s`. The parent band (`2 s`) SHALL be accumulated in the same evaluation with no second pass and SHALL equal the parent tile's own band bit for bit. Levels where every term has weight 1 SHALL equal `height(dir)` bit for bit.
 
 Verify: A
-Status: planned
+Status: active
 Source: ADR 0144 point 8 (accepted, owner 2026-12-17), owner D1 guards (2026-12-17, `review/2026-12-17-e3-port-questions.md`), S-Erosion-10 E2 (`handoff-e2-2026-12-19.md`), GEN-230, GEN-232, CON-14, TEST-246
 Detail:
 - `band_weight(lambda, s)`: `0.0` for `lambda <= 2 s`, `1.0` for `lambda >= 4 s`, else `t^2 (3 - 2 t)` with `t = (lambda - 2 s) / (2 s)`;
@@ -66,7 +66,7 @@ Detail:
 Every `HeightField` SHALL declare `tile_deviation_bound_m(tile, cells, radius_m) >= 0`, a proven upper bound on `|height(dir) - tile_height(dir, L)|` over the tile from the omitted octaves' and stamps' amplitude bounds (0 without band limiting and at fine levels where every term weighs 1). `GEN-203` tile and cap bounds SHALL stay conservative for every filtered level. `WaterBook`'s dry-tile `min_height` and `TileDriverRanges::from_compact_tile` SHALL widen by `deviation_bound_m`; `cache-verify` SHALL stay unchanged and self-consistent; `globalperf`'s child-vs-parent step diagnostic SHALL record its new baseline once.
 
 Verify: A
-Status: planned
+Status: active
 Source: ADR 0144 points 4 and 8, owner D1 guards (2026-12-17), lead CPU-caller decisions (`sprints/S-Erosion-10/cpu-callers.md`), S-Erosion-10 E2, GEN-203, GEN-236, CON-14, TEST-246
 Detail:
 - per-recipe deviation bound at spacing `s`:
@@ -84,7 +84,7 @@ Detail:
 The default world (Earth preset, seed 14) SHALL carry the shipped `[relief]` recipe table replacing the crease band on land (ADR 0144 point 1), with per-recipe method settled by S-Erosion-10 decision D2 (default on silence: stamps for rock, noise for meadow). Old stores SHALL be refused by their keys without writing into or deleting them (CON-05). Moved goldens SHALL pass `cargo xtask golden-review` with lit, sky and water views escalated to the owner's `/bless`, and the cutover PR SHALL merge only after the owner's look on the 4-region `look-compare` sheet and flight.
 
 Verify: A, C
-Status: planned
+Status: active
 Source: ADR 0144 point 1, S-Erosion-10 E2 (`handoff-e2-2026-12-19.md`, D2), owner rules (2026-11-05 store keys, ADR 0017, ADR 0096), GEN-230, GEN-236, TEST-249
 Detail:
 - shipped recipe table on the default Earth world: `rock` and `meadow` (fallback) recipes calibrated from SPIKE-166 `recipes-r2`, method per D2;
@@ -98,7 +98,7 @@ Detail:
 Each recipe's `when` driver trapezoids and its amplitude responses (`response_slope_deg`, `response_height_over_sea_m`) SHALL accept an optional finite non-negative break-up gain `k >= 0` (`when_breakup = { <driver> = k }`, `response_slope_breakup`, `response_height_breakup`), perturbing the trapezoid input to `channel + k * (b(d) - 0.5)` where `b(d)` is `GEN-222`'s world-cell break-up noise at the same unit direction `d` (point direction for point drivers and responses, node direction for node drivers). Absent or zero gains SHALL leave canonical TOML, `ReliefPlan` bytes, `LocalRelief::key()`, `ErosionField::inputs` hash, and evaluation results bit-identical to before (no schema bump, like `WDEF-023`). Non-zero gains SHALL fold into canonical TOML, `ReliefPlan` slot words `486..512`, and `LocalRelief::key()` (with `BREAKUP_VERSION`), and `GEN-222` SHALL be evaluated at most once per height (when any point gain is `> 0`) and once per node (when any node gain is `> 0`).
 
 Verify: A, C
-Status: planned
+Status: active
 Source: S-Erosion-10 E2 (`handoff-e2-tonight-2026-12-20.md`, owner 2026-12-20), GEN-222, GEN-231, GEN-232, GEN-235, GEN-203, GEN-237, CON-06, CON-14, CON-30, TEST-251
 Detail:
 - `k` validation: finite, `>= 0.0`, `-0.0` normalized to `0.0`; each key in `when_breakup` names a valid driver present in that recipe's `when` table; `response_slope_breakup > 0` requires `response_slope_deg`, `response_height_breakup > 0` requires `response_height_over_sea_m`; any non-zero break-up gain requires finite `radius_m <= MAX_BREAKUP_RADIUS_M` (`GEN-222`, `CON-11`);
