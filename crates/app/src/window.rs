@@ -1368,11 +1368,7 @@ impl App<'_> {
                         match saved {
                             Ok(text) => {
                                 st.repro_files += 1;
-                                eprintln!(
-                                    "{text}
-        {}",
-                                    st.path.summary()
-                                );
+                                eprintln!("{text}\n{}", st.path.summary());
                                 st.window.set_title(&format!("planet | {text}"));
                                 st.notice = Some((text, now_ms + NOTICE_MS));
                                 if let Some(e) = st.edit.as_mut() {
