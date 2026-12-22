@@ -61,7 +61,7 @@ const FIELD_CALLERS: &[(&str, usize)] = &[
     ("framestep.rs", 1),
     ("horizonstep.rs", 1),
     ("horizonworld.rs", 1),
-    ("lib.rs", 3),
+    ("lib.rs", 2), // 1 test-only caller moved to oracle_region_bake.rs (F6)
     ("pathreplay.rs", 1),
     ("pipelined.rs", 9),
     ("prefill.rs", 1),
