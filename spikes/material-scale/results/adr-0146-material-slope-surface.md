@@ -20,5 +20,6 @@ Source: SPIKE-167 (`spikes/material-scale/results/README.md`); GEN-026, GEN-028,
 ## Consequences
 - Relief draws in light and shadow, never in the material; material, relief and cover read one slope, with no cycle.
 - Relief-free goldens stay byte-identical (SPIKE-167, measured); relief-world lit goldens move (declared change).
-- CPU: a relief-free height read on `HeightField` and 117 relief-free heights per tile of a relief world (counted, not timed; perf window); GPU: 4 word loads and a bilinear (SPIKE-167: 168 registers, 0 B local, +640 B binary on the RTX 3080 Ti).
+- X2 cover points whose drawn material differs from GEN-221's: piedmont 43.96 % -> 14.45 %, alpine 32.07 % -> 13.50 % with the CPU still on its level-13 slope (SPIKE-167).
+- CPU: a relief-free height read on `HeightField`; the relief stage returns `h_pre` per vertex, so a tile adds 36 relief-free heights (the block's halo ring; the spike reads all 117), counted from the code, timed in the perf window; GPU: 4 word loads and a bilinear (SPIKE-167: 168 registers, 0 B local, +640 B binary on the RTX 3080 Ti).
 - Rejected: a fixed-level band-limited slope (erases landforms or keeps stamps, SPIKE-167); the parent block (camera-LOD-dependent); a per-texel second normal (+36 % slot); screen-space filtering (view-dependent).

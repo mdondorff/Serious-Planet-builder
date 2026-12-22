@@ -1,0 +1,30 @@
+$ cargo test --release -p planet-render --test gpu_all -- gpu_material_lit gpu_one_material gpu_liquid --test-threads 1
+    Finished `release` profile [optimized] target(s) in 0.43s
+     Running tests\gpu_all.rs (target\release\deps\gpu_all-fc959776e768fb23.exe)
+
+running 4 tests
+test gpu_liquid::the_material_reads_the_fill_and_a_lake_node_adds_no_liquid_beyond_it_while_a_sea_node_does ... ok
+test gpu_material_lit::the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens ... FAILED
+test gpu_one_material_and_nopop::lod_6p5_to_8_height_blend_and_far_normaliser_show_no_pop ... ok
+test gpu_one_material_and_nopop::the_one_material_flag_matches_unflagged_renders_within_2_255_at_13_poses ... ok
+
+failures:
+
+---- gpu_material_lit::the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens stdout ----
+
+thread 'gpu_material_lit::the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens' (23436) panicked at crates\testkit\src\lib.rs:324:13:
+2 golden check(s) failed:
+lit_material_flank_30m [dx12-microsoft-basic-render-driver]: golden MISMATCH: 4 pixels differ (max channel delta 1, first at Some((514, 84))); golden C:\DEV\Serious-Planet-Builder\.claude\worktrees\agent-a33b0854025bcc1dc\tests\goldens\dx12-microsoft-basic-render-driver\lit_material_flank_30m.png, candidate C:\DEV\Serious-Planet-Builder\.claude\worktrees\agent-a33b0854025bcc1dc\target\review\candidates\dx12-microsoft-basic-render-driver\lit_material_flank_30m.png, diff C:\DEV\Serious-Planet-Builder\.claude\worktrees\agent-a33b0854025bcc1dc\target\review\diffs\dx12-microsoft-basic-render-driver\lit_material_flank_30m.png
+  driver now: Microsoft Basic Render Driver | Dx12 | Cpu | driver '10.0.26100.10248' ''; driver recorded with the goldens: Microsoft Basic Render Driver | Dx12 | Cpu | driver '10.0.26100.33648' ''
+lit_material_shore_60m [dx12-microsoft-basic-render-driver]: golden MISMATCH: 1 pixels differ (max channel delta 1, first at Some((491, 273))); golden C:\DEV\Serious-Planet-Builder\.claude\worktrees\agent-a33b0854025bcc1dc\tests\goldens\dx12-microsoft-basic-render-driver\lit_material_shore_60m.png, candidate C:\DEV\Serious-Planet-Builder\.claude\worktrees\agent-a33b0854025bcc1dc\target\review\candidates\dx12-microsoft-basic-render-driver\lit_material_shore_60m.png, diff C:\DEV\Serious-Planet-Builder\.claude\worktrees\agent-a33b0854025bcc1dc\target\review\diffs\dx12-microsoft-basic-render-driver\lit_material_shore_60m.png
+  driver now: Microsoft Basic Render Driver | Dx12 | Cpu | driver '10.0.26100.10248' ''; driver recorded with the goldens: Microsoft Basic Render Driver | Dx12 | Cpu | driver '10.0.26100.33648' ''
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    gpu_material_lit::the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 199 filtered out; finished in 224.21s
+
+error: test failed, to rerun pass `-p planet-render --test gpu_all`
+xtask: `cargo test --release -p planet-render --test gpu_all -- gpu_material_lit gpu_one_material gpu_liquid --test-threads 1` failed with exit code: 101

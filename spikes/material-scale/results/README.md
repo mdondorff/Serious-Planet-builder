@@ -7,7 +7,7 @@ Out of scope: cover placement code (X2); lighting and detail normals; cliffs; a 
 Evaluation (quantitative): BUILD-093 registers / local memory / binary of the lit compact fragment against main's composed source (`cargo xtask shader-stats`, RTX 3080 Ti); slot bytes against GEN-025 (12,124 B at cells 32); extra height evaluations per tile against the tile's own 1,089; speck share (`code/r1-speck.py`, calibrated below); grid probe (`code/r1-grid.py`); fragment time at alpine-30m <= +0.1 ms (REND-077, perf window, not run here).
 Evaluation (visual): alpine golden pose `lit_default_world_alpine_30m_lowsun` (640 x 360, WARP, CI pack) and `piedmont-m300` crop-3 (`1240..2480, 980..1430` of 2560 x 1440, RTX, `look-compare`), before/after.
 Falsifier: rock specks remain at either pose with the pick on, or a lattice-aligned edge appears.
-Code location: branch `spike/material-scale` a4588ef43 (throwaway; pushed); `prototype.patch` here. Switches: `PLANET_SPIKE_MATERIAL_SLOPE=1`, `PLANET_SPIKE_MATERIAL_SOURCE=relief-free` (e), `PLANET_SPIKE_MATERIAL_LEVEL=N` (default 13), `PLANET_SPIKE_MATERIAL_MIX=k`, `PLANET_SPIKE_GRID_MASK=path` (alpine test only)
+Code location: branch `spike/material-scale`, code at a978ee832 (throwaway; pushed); `prototype.patch` here. Switches: `PLANET_SPIKE_MATERIAL_SLOPE=1`, `PLANET_SPIKE_MATERIAL_SOURCE=relief-free` (e), `PLANET_SPIKE_MATERIAL_LEVEL=N` (default 13), `PLANET_SPIKE_MATERIAL_MIX=k`, `PLANET_SPIKE_GRID_MASK=path` (alpine test only), `SPIKE_X2_DRAWN=relief-free` (X2 census, local branch)
 Finding: The slope of the relief-free surface `B + L` (e), carried in the channel words' spare 16 bits, removes the speckle (alpine lower right 9.34 % -> 0.10 %, piedmont crop-3 4.96 % -> 2.50 %), keeps every relief-free golden byte-identical (measured), adds no tile-edge signal (grid probe band/control 1.17 vs 1.16 under (a)) and costs 168 registers, 0 B local, +640 B binary and 0 slot bytes; no fixed baseline (c) does both, since 38 m erases real small landforms and 9.5 m leaves a stamp patch.
 Decision: promote: (e) for the drawn material's slope; ADR draft `adr-0146-material-slope-surface.md` (ADR 0146, proposed; amends ADR 0138 point 11); perf window and the owner's look before acceptance.
 Research-Review: READY b31ce2e0e (third review, 2026-12-22, after the owner's metric acceptance); second review NOT READY a4588ef43 (Q3, closed by the owner line below).
@@ -29,10 +29,12 @@ Research-Review: READY b31ce2e0e (third review, 2026-12-22, after the owner's me
 | (c) band-limited surface at a fixed level, 9 x 9 block in the channel words' spare 16 bits | prototyped: 168 regs, 0 B local, +640 B binary (+0.35 %); 4 word loads + bilinear | 0 slot bytes (MESH_VERSION step); ancestor block +45 heights at L16, +117 L15, +357 L14, +12 L17+ (own 1,089) | L13: gone; L15: one stamp patch left | L13: lost (pad rim, bowl flank); L15: pad and bowl rims lost | as (e) |
 | (c') parent block (L-1 normal, in the slot today) | ~0 | 0 | partial at 30 m, stays at 1.8 m | kept | camera-LOD-dependent (against ADR 0138 p7) |
 | (d) `mix(landform, mesh, k)` | prototyped at k = 0.35: as (c) + one mix | as (c) | gone at L13; faint facet tint back | as (c) | as (c) |
-| **(e) slope of the relief-free surface `B + L`, same 9 x 9 transport** | **prototyped**: the GPU code of (c), unchanged: 168 regs, 0 B local, +640 B binary | 0 slot bytes; 117 relief-free heights per relief tile (81 points + 36 halo, counted from the code, not timed); a relief-free height read on `HeightField` (default `None`) | gone (measured below) | kept: relief-free fixtures byte-identical (measured below) | probe: no tile-edge signal (below) |
+| **(e) slope of the relief-free surface `B + L`, same 9 x 9 transport** | **prototyped**: the GPU code of (c), unchanged: 168 regs, 0 B local, +640 B binary | 0 slot bytes; spike: 117 relief-free heights per relief tile (81 points + 36 halo); production: 36 (the halo) when the relief stage returns `h_pre` per vertex (below); counted from the code, not timed; a relief-free height read on `HeightField` (default `None`) | gone (measured below) | kept: relief-free fixtures byte-identical (measured below) | probe: no tile-edge signal (below) |
 
 - Raw GPU counts: `shader-stats.txt`. (e) changes only CPU code (`crates/generators`), so its shader is (c)'s byte for byte.
-- (e)'s CPU read is `h_pre` of ADR 0144's relief stage (`ErosionField::relief_pre_height`, a copy of `relief_sample` up to `h_pre`); wrappers forward it; authored stamps (`StampStage`) are ignored in the spike.
+- (e)'s CPU read is `h_pre` of ADR 0144's relief stage (`ErosionField::relief_pre_height`, a copy of `relief_sample` up to `h_pre`); wrappers forward it.
+- Stamps (ADR 0146 point 1: the pre-relief surface includes authored stamps and lines, GEN-026, GEN-028, WDEF-011): the stamp stages sit over the erosion field (`crates/generators/src/chain.rs:126`, `with_stamps` 142-160), and `add_stamps` is a function of the base height at the point (`stamp.rs:812-822`, `apply_stamps_with`). So the stage applies itself to the base's relief-free heights at the cost of one item read per batch (smooth items also read the procedural bottom field): `stamp.rs:759-761`, built at a978ee832. Not rendered: no stamped relief world was at hand; the fixture goldens with stamps have no relief (code 0).
+- Production CPU cost (checked from code): at cells 32 the 9 x 9 block's points are the stride-4 subset of the tile's 33 x 33 vertices, bit for bit (`TileId::sample_direction_ext`, `crates/core/src/tile.rs:151-153`: `(x res + i) / (2^L res)` with res 8, i = a equals res 32, i = 4a, power-of-two scaling). The relief stage already computes `h_pre` per vertex (`erosion_relief.rs:502` in `relief_sample_band`, `:581` in `relief_sample`) and drops it: the tile path returns only `(h_own, h_parent)` (`erosion.rs:1573-1590`, `tile_heights_and_climate` from 1593; vertex directions `compact.rs:623-627`, lattice + 1-vertex ring). Returning `h_pre` too leaves only the block's halo ring (`normals.rs:122-135`: 36 points at 4 vertex spacings outside the tile, beyond the 1-vertex ring): 36 reads per tile, not 117. Exception: a tile on the `Mode::Unfiltered` path (`erosion.rs:1692`) computes no `h_pre` and needs the 81 as well.
 
 ## Measured
 | Pose (speck share, `code/r1-speck.py`) | (a) | (c) L13 | (c) L15 | (d) L13, k 0.35 | (e) |
@@ -67,6 +69,32 @@ Research-Review: READY b31ce2e0e (third review, 2026-12-22, after the owner's me
 - (e) adds no signal along tile (node) edges: its ratios equal (a)'s, and its change against (a) is the same on and off the edges.
 - Not probed: cube-face edges (none in view), the 9 x 9 word lattice inside a tile (bilinear, C0; no crease seen by eye at either pose), the L13/L14 boundary in flight.
 
+## Variety check (ground pack bound, 2026-12-22)
+- `look-compare` with `--ground-pack C:/DEV/SeriousPlanetData/library/packs/ground-1024` (an option added to xtask on the spike branch, a978ee832), RTX 3080 Ti, 2560 x 1440; one run a place, columns (a) | (e) | (e) + 0.30 mesh (`PLANET_SPIKE_MATERIAL_MIX=0.30`). Worlds: the sgt7 rebake's `piedmont` and `alpine` region commits (seed 14). Alpine poses at the golden's anchor (`alpine-r1.toml`: 30 m and 1.8 m, sun about 14 deg).
+- Speck share (`code/r1-speck.py`); patch reading (`code/r1-patches.py`: green against grey/brown by hue on a 5 px mean, connected patches of 16 px or more; a reading of the drawn material, not a gate). Patches /Mpx = green + grey.
+
+| Pose | (a) | (e) | (e) + 0.30 mesh |
+|---|---|---|---|
+| piedmont-m300 full: speck / patches | 1.88 % / 64 + 39 | 1.30 % / 12 + 15 | 1.33 % / 23 + 22 |
+| piedmont-m300 crop-3: speck / patches | 4.96 % / 181 + 170 | 2.50 % / 36 + 41 | 2.86 % / 102 + 79 |
+| alpine 30 m low sun: speck / patches | 0.75 % / 30 + 63 | 0.29 % / 2 + 3 | 0.25 % / 9 + 15 |
+| alpine 1.8 m low sun: green share / patches | 83.5 % / 8 + 59 | 0.0 % (all scree) | 9.2 % / 136 + 67 |
+| look-compare pixels over 8 counts vs (a): piedmont / alpine 30 m / alpine 1.8 m | - | 12.51 % / 38.94 % / 93.62 % | 8.13 % / 33.23 % / 90.56 % |
+
+- The pack changes piedmont-m300 by 0.13 % of pixels (over 8 counts) against the no-pack stills: its detail texture is faded out at 300 m. At 1.8 m the speck share measures the scree pebble albedo (24-34 %), not material flips; the green share is the reading there.
+- Readings, not measured: at alpine 1.8 m, (a) draws grass on relief facets flatter than the landform and scree on steeper ones; (e) draws the landform's material, scree, everywhere in view; (e) + 0.30 brings grass back as small patches on the flattest facets (136 green patches /Mpx). At 30 m, (e) removes the white facet speckle; the mix brings a few facet patches back.
+- Relief-free check under the mix: with `PLANET_SPIKE_MATERIAL_MIX=0.30`, the flank and shore candidates are byte-identical to switch-off, and pad and site match the blessed goldens (code 0 draws the mesh normal; `target/r1/gold-emix.txt`).
+
+## Residual X2 mismatch under (e) (2026-12-22)
+- X2's census (`crates/app/examples/x2_cover_patch.rs` on `spike/instancing-patch` 848076396, merged into a local throwaway branch; `code/x2-census.patch`): `SPIKE_X2_DRAWN=relief-free` draws with the pre-relief slope over the 9 x 9 block spacing (4 x X2's L16 baseline) instead of the mesh-normal baseline. Mismatch: X2 A-variant cover points (rocks and grass) whose drawn dominant material differs from GEN-221's CPU dominant (any material id, not only rock against non-rock); `--half 60`, sgt7 regions.
+
+| Place | cover points | (a) mesh normal | (e) |
+|---|---|---|---|
+| piedmont | 7,489 | 3,292 (43.96 %) | 1,082 (14.45 %) |
+| alpine (the golden's in-memory layer) | 5,601 | 1,796 (32.07 %) | 756 (13.50 %) |
+
+- The residual is GEN-221's own slope in the prototype: the CPU still reads the level-13 band-limited surface (relief's coarse band in, `B + L` read at 38 m), while (e) reads `B + L` at the block spacing. Under ADR 0146 point 1 the CPU reads the same pre-relief slope; the residual then is the spacing difference only (not run).
+
 ## Golden impact (WARP on this machine; switch off, then on)
 | Golden | off (vs blessed) | (c) L13 | (c) L15 | (e) |
 |---|---|---|---|---|
@@ -86,11 +114,17 @@ Research-Review: READY b31ce2e0e (third review, 2026-12-22, after the owner's me
 - ADR 0138 point 11 changes: draft `adr-0146-material-slope-surface.md` (ADR 0146, proposed). ADR 0145 point 5 changes only if X2 shows a cover class needs facet slope.
 
 ## Open (owner and lead)
-- Look (owner): speckle gone, the green facet band at the alpine pose leaves (sheets below).
-- Perf window: fragment time at alpine-30m (REND-077, gate +0.1 ms) and tile generation with the switches on (`relief-timing`, TEST-248), spike sha a4588ef43. GPU code equals (c)'s.
-- Not run: 1.8 m relief poses, flight across the L13/L14 boundary, lavapipe, cube-face edges, authored stamps; the look-compare stills bind no ground pack (test-render's default); the alpine golden binds the CI pack.
+- Look (owner): (e) against (e) + 0.30 mesh on the variety sheets: at 1.8 m pure (e) draws one material per landform (all scree at the alpine anchor), the mix keeps facet-scale variety at some speck cost.
+- Perf window: fragment time at alpine-30m (REND-077, gate +0.1 ms) and tile generation with the switches on (`relief-timing`, TEST-248), spike code a978ee832 (build the pushed branch head). GPU code equals (c)'s.
+- Not run: flight across the L13/L14 boundary, lavapipe, cube-face edges, a stamped relief world (stamp read built, not rendered); the earlier look-compare stills bind no ground pack, the variety sheets bind ground-1024; the alpine golden binds the CI pack.
 
 ## Visuals
+![variety: piedmont](images/variety-piedmont.jpg)
+Piedmont 300 m, ground pack bound, RTX: full frame (top), crop-3 (bottom); (a) | (e) | (e) + 0.30 mesh.
+
+![variety: alpine](images/variety-alpine.jpg)
+Alpine anchor, ground pack bound, RTX: 30 m low sun (top), 1.8 m low sun (bottom); (a) | (e) | (e) + 0.30 mesh.
+
 ![alpine 30 m low sun: (a) vs (e)](images/alpine-30m-lowsun-a-vs-e.jpg)
 Alpine golden pose, WARP, CI pack: (a) mesh normal, (e) relief-free slope.
 

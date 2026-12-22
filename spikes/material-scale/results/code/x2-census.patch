@@ -1,0 +1,47 @@
+diff --git a/crates/app/examples/x2_cover_patch.rs b/crates/app/examples/x2_cover_patch.rs
+index 0f8868fab..b22ddd465 100644
+--- a/crates/app/examples/x2_cover_patch.rs
++++ b/crates/app/examples/x2_cover_patch.rs
+@@ -73,7 +73,13 @@ impl World {
+     /// The drawn material's dominant id: GEN-221's drivers with slope from the mesh-normal baseline (the GPU's per-fragment slope).
+     fn drawn_dominant(&self, d: Vec3, baseline_m: f64) -> u16 {
+         let mut r = self.read(d);
+-        let (_, slope) = canonical_surface_normal(d, R, baseline_m, &|q| self.h(q));
++        // SPIKE-167 (throwaway): `SPIKE_X2_DRAWN=relief-free` draws with (e): the slope of the pre-relief surface over the 9 x 9 block's
++        // spacing (4 vertex spacings at cells 32).
++        let (_, slope) = if spike_relief_free() {
++            canonical_surface_normal(d, R, 4.0 * baseline_m, &|q| self.field.relief_free_heights(&[q]).map_or_else(|| self.h(q), |v| v[0]))
++        } else {
++            canonical_surface_normal(d, R, baseline_m, &|q| self.h(q))
++        };
+         r.drivers[0] = libm::cos(slope.to_radians());
+         MaterialProbe::from_drivers(&self.table, r.drivers, r.st).dominant_id
+     }
+@@ -92,6 +98,10 @@ impl World {
+     }
+ }
+ 
++fn spike_relief_free() -> bool {
++    std::env::var("SPIKE_X2_DRAWN").is_ok_and(|v| v == "relief-free")
++}
++
+ fn cells_covering(frame: &LocalFrame, half_m: f64, level: u8) -> Vec<TileId> {
+     let mut set = std::collections::BTreeMap::new();
+     let step = 4.0;
+@@ -396,6 +406,16 @@ fn main() -> Result<(), String> {
+     );
+     let (ra, rcn) = (rock_on_drawn_grass(&rocks), rock_on_drawn_grass(&rocks_c));
+     rep += &row("rocks on drawn non-rock ground", pm(ra, rocks.len()), pm(ra, rocks.len()), pm(rcn, rocks_c.len()), "as A".into());
++    // SPIKE-167 (throwaway): cover points (A rocks and grass) whose drawn dominant material differs from GEN-221's CPU dominant.
++    let all: Vec<&PatchInstance> = rocks.iter().chain(grass.iter()).collect();
++    let mism = all.iter().filter(|x| w.read(x.inst.dir).dominant != w.drawn_dominant(x.inst.dir, baseline)).count();
++    eprintln!(
++        "SPIKE-167 mismatch {}: drawn ({}) != CPU dominant at {mism} of {} cover points = {:.2} %",
++        o.place,
++        if spike_relief_free() { "relief-free (e)" } else { "mesh normal (a)" },
++        all.len(),
++        100.0 * mism as f64 / all.len().max(1) as f64
++    );
+     let sc_total = rocks.iter().filter(|p| p.inst.kind_id == SCREE).count();
+     let face_above = rocks
+         .iter()
