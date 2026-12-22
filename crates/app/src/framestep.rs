@@ -302,9 +302,7 @@ pub(crate) fn assemble_lit(
     let def = src.world.definition();
     let body = planet_world_def::BodyId::PLANET;
     match ranges {
-        TileRanges::Renderer(lookup) => {
-            caches.material.attach_with_ranges(&def, body, &src.look.surface_material, &mut plan, |t| lookup(t))?
-        }
+        TileRanges::Renderer(lookup) => caches.material.attach_with_ranges(&def, body, &src.look.surface_material, &mut plan, lookup)?,
         TileRanges::Field { radius_m } => {
             caches.material.attach_with_field(&def, body, &src.look.surface_material, field, radius_m, &mut plan)?
         }
