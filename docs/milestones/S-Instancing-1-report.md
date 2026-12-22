@@ -3,14 +3,14 @@ Sprint: S-Instancing-1 (2026-12-21 to 2026-12-22)   Signed off: pending
 ## Exits
 | # | Item | Mode | Final state | Gate result | Record |
 |---|---|---|---|---|---|
-| R1 | Material-choice surface scale | R | carried S-Instancing-2 | look: speckle gone with (e) (alpine 9.34 % -> 0.10 %, piedmont crop-3 4.96 % -> 2.50 %), no grid form; num: BUILD-093 168 regs, 0 spills; num: fragment cost not measured (perf window cancelled); owner: (e) alone ignores ADR 0144 relief, so a relief-aware material term comes next | `spikes/material-scale/results/README.md` (#2114, #2116, #2119, #2125); ADR 0146 draft |
+| R1 | Material-choice surface scale | R | carried S-Instancing-2 | look: speckle gone with (e) (alpine 9.34 % -> 0.10 %, piedmont crop-3 4.96 % -> 2.50 %), no grid form; num: BUILD-093 168 regs, 0 spills; num: fragment cost not measured (perf window cancelled); owner flight 2026-12-22: `decision: R1 neither`: main better despite specks, (e) has practically no rock; relief-aware term next on today's slope | `spikes/material-scale/results/README.md` (#2114, #2116, #2119, #2125); ADR 0146 draft rejected |
 | X0 | Lit-plan assembly in the shared frame step | X | done 2026-12-21 (#2115) | func: TEST-252 one caller entry, counts unchanged; func: 0 golden candidates; cold field ms not recorded (Changes) | log fragment |
 | X1 | [instancing O2] Bench and draw path | X | carried S-Instancing-2 (cost table only) | func: IC3, IC4, IC8 pass (#2113); num: cost table not recorded (perf window cancelled) | #2113 |
 | X2 | [instancing O1] Rocks and grass on a shared boundary | P | parked (record) | func: IC2, IC9, kind table, barren pass; census per mechanism (A-D); no-grid partial (border spacing, stencil lattice); num: build ms per cell cold 62-216, warm 13-22; look: owner, 2026-12-22 evening | `S-Instancing-1/X2-record.md` (#2112) |
 ## Decisions
 | # | Decision | Answered or default taken (date) | Outcome |
 |---|---|---|---|
-| D1 | Accept ADR 0145 | default (keep-off) 2026-12-23: stays proposed | revised twice (#2121, #2124: pre-relief slope, class rank, stencil without lattice, per-stencil normalisation); acceptance with ADR 0146 next sprint; point 5's cutoff source open for the owner (F6) |
+| D1 | Accept ADR 0145 | default (keep-off) 2026-12-23: stays proposed | revised twice (#2121, #2124: pre-relief slope, class rank, stencil without lattice, per-stencil normalisation); R1 neither removes ADR 0146: next sprint binds point 5 to the drawn material's slope (F6 moot) and adds the distribution hook (owner's X2 look: too uniform) |
 | D2 | Cross-class overlap rule | answered (owner, 2026-12-22) | B: class rank rock > shrub > ground cover, point-evaluated footprint suppression (folded into ADR 0145 point 6) |
 ## Process
 | Measure | Target | This sprint | Previous |
