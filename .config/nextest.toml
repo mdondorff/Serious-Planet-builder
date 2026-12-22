@@ -238,6 +238,13 @@ warp-heavy = { max-threads = 1 }
 real-gpu-heavy = { max-threads = 2 }
 heavy-window = { max-threads = 2 }
 gpu-tier = { max-threads = 8 }
+# Local software-adapter groups (`profile.default`; CI uses `--profile ci` with the groups above, BUILD-049).
+# Falsified on Rasierklinge (2026-12-22, 36 scoped gpu_all tests): 8-12 total WARP processes hit `0xc0000005` and
+# `gpu_skeleton` 300 s timeout, while 4 total WARP processes with `local-warp-heavy = 2`, `local-heavy-window = 2`,
+# `local-gpu-tier = 4` passed 3/3 runs cleanly (`539.7 s`, `532.4 s`, `536.3 s` vs `761.6 s` `--profile ci` baseline).
+local-warp-heavy = { max-threads = 2 }
+local-heavy-window = { max-threads = 2 }
+local-gpu-tier = { max-threads = 4 }
 
 [profile.real-gpu]
 inherits = "default"
@@ -278,15 +285,73 @@ test-group = "real-gpu-heavy"
 # nextest's slow timer starts when a test starts, not while it waits for the group, so their limits stay as they are.
 [[profile.default.overrides]]
 filter = 'binary(gpu_all) and (test(a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it) or test(/^gpu_window::/) or test(a_lit_view_a_lit_flight_and_a_stream_scene_log_their_cpu_calibration_when_asked_even_in_a_smoke_run) or test(a_streaming_scene_on_the_lit_path_logs_beside_the_debug_path_under_its_own_name) or test(the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back) or test(the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either) or test(the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture) or test(the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens))'
+test-group = "local-warp-heavy"
+
+# The tests over 60 s on the Windows CI runner run one at a time in CI (`profile.ci`, BUILD-049; architect's decision D2, 2026-11-10)
+# and use `local-warp-heavy` locally (verified across 3 scoped `test gpu` runs on Rasierklinge). No timeout, test body, skip or retry changes.
+# The first matching override sets the group, so this one comes before `local-heavy-window`.
+[[profile.default.overrides]]
+platform = 'cfg(windows)'
+filter = '''
+binary(gpu_all) and (
+    test(an_in_memory_run_is_labelled_not_the_production_source_and_real_runs_refuse_without_a_store_and_on_software)
+    or test(the_lit_scene_runs_every_view_and_both_flights_with_a_pass_row_each_and_logs_the_metrics_in_smoke_mode)
+    or test(the_stills_scene_draws_one_pose_by_name_and_refuses_a_bad_call)
+    or test(a_still_camera_after_streaming_settles_draws_the_same_pixels_frame_after_frame)
+    or test(the_hills_cast_the_march_shadow_onto_the_ground_at_eye_level_and_from_above_at_ten_and_two_degrees_of_sun_and_match_the_adapters_goldens)
+    or test(the_indirect_path_draws_the_image_of_the_per_draw_loop)
+    or test(the_overlay_inspection_images_are_written_for_a_look)
+    or test(ten_scripted_views_on_steep_terrain_have_no_holes)
+    or test(the_water_class_covers_every_ocean_connected_sea_pixel_of_a_real_world_out_to_the_horizon)
+)
+'''
+test-group = "local-warp-heavy"
+
+# The heavy software-adapter window and scene tests (the tracked tier-C timeouts: `gpu_window`, `gpu_water_coverage`, `gpu_stream_perf`,
+# `gpu_envelope_perf`) are CPU-bound (each software rasteriser uses every core) and their wall time swings 2 to 5 times with how many of them run
+# beside each other: the same sweep took 72 s in one job of one CI run and 215 s in the other (`TIMING` of #881 and #883, Windows WARP, 4 threads).
+# In CI (`profile.ci`) they share `heavy-window` (max 2); locally (`profile.default`) they share `local-heavy-window`. Only the overlap changes:
+# no test is skipped, retried or changed (the planner's proposal, 2026-10-29). Joined 2026-11-01 (BUILD-003; SPIKE-84): `gpu_edit_perf`,
+# `gpu_stills` and the three `gpu_skeleton` loop tests, which timed out under the same load on WARP CI (37 runs in 14 days) and locally (2026-10-31).
+# The third loop test, the draw-flag one, moved to `warp-heavy` (2026-11-03).
+[[profile.default.overrides]]
+filter = 'binary(gpu_all) and (test(/^gpu_window::/) or test(/^gpu_water_coverage::/) or test(/^gpu_stream_perf::/) or test(/^gpu_envelope_perf::/) or test(/^gpu_edit_perf::/) or test(/^gpu_stills::/) or test(the_pipelined_loop_settles_on_the_synchronous_frame_from_a_cold_start_and_after_a_jump) or test(the_upload_flag_selects_the_write_path_and_the_batched_loop_draws_the_same_frames_in_fewer_calls))'
+test-group = "local-heavy-window"
+
+# The software GPU tier runs at most 8 `gpu_*` tests at once (BUILD-003; SPIKE-84); every `gpu_*` test lives in a `gpu_all` binary (BUILD-015).
+# A local software `test gpu` started about 20 rasterising processes on the 20-thread reference laptop: the 12 timeouts of 2026-10-20 and the 3
+# `gpu_skeleton` timeouts of 2026-10-31 came from that load. A test the override above puts in `local-heavy-window` stays there (the first matching
+# override sets the group). Tier A and B are not capped; a machine with 8 cores or fewer (CI's runners) runs as before. No test is skipped,
+# retried or changed.
+[[profile.default.overrides]]
+filter = 'binary(gpu_all)'
+test-group = "local-gpu-tier"
+
+# The adapter facts reach the CI log (REND-077, D2 of S-GroundTex-1): the tier C hello-triangle test prints `adapter facts: ... TEXTURE_COMPRESSION_BC ...`, and its output is kept when it passes, so the log of
+# the software adapter (WARP on Windows, lavapipe on Linux) names it. No test is skipped, retried or changed.
+[[profile.default.overrides]]
+filter = 'binary(gpu_all) and test(hello_triangle_renders_headless)'
+success-output = "final"
+
+# TEST-244's WGSL oracle twin prints its largest |dR| and |dShare| by region (interior, edge, corner, far) on WARP and lavapipe so the CI log records both adapters' numbers. No test is skipped, retried or changed.
+[[profile.default.overrides]]
+filter = 'binary(gpu_all) and test(wgsl_oracle_twin_matches_cpu_across_regions_and_blend_powers)'
+success-output = "final"
+
+# CI profile (BUILD-049, BUILD-098): inherits every slow-timeout, priority, threads-required and success-output rule from `default`,
+# and keeps the proven CI runner caps (`warp-heavy = 1`, `heavy-window = 2`, `gpu-tier = 8`). Child profile overrides take precedence
+# over inherited `default` overrides, so CI runs with the exact same group caps as before. No test is skipped, retried or changed.
+[profile.ci]
+inherits = "default"
+
+[profile.ci.junit]
+path = "junit.xml"
+
+[[profile.ci.overrides]]
+filter = 'binary(gpu_all) and (test(a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it) or test(/^gpu_window::/) or test(a_lit_view_a_lit_flight_and_a_stream_scene_log_their_cpu_calibration_when_asked_even_in_a_smoke_run) or test(a_streaming_scene_on_the_lit_path_logs_beside_the_debug_path_under_its_own_name) or test(the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back) or test(the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either) or test(the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture) or test(the_lit_ground_with_the_material_and_the_ci_pack_matches_the_adapters_goldens))'
 test-group = "warp-heavy"
 
-# The tests over 60 s on the Windows CI runner run one at a time (BUILD-049; architect's decision D2, 2026-11-10). In the failed attempt of CI run 42780685812 (Windows WARP
-# `C 1/4`, 57 tests, 611 s wall) `gpu_stream_perf::an_in_memory_run_is_labelled_not_the_production_source_...` (7 s alone) ran 248 s and was cut off at the 240 s run limit
-# beside `gpu_lit_stream_flicker` (298 s, `warp-heavy`), the lit scene smoke (179 s), `gpu_stills` (97 s), `gpu_still_flicker` (69 s), `gpu_ground_look` (193 s), the window gate (207 s),
-# `gpu_indirect` (90 s), `gpu_overlay` (77 s) and `gpu_steep_terrain` (88 s): each software rasteriser uses every core, and the five of these that sat in no heavy group ran freely (the rest
-# at most 2 at once, `heavy-window`). They join `warp-heavy` (one at a time) on Windows; no timeout, test body, skip or retry changes. The wall time of the four `C` shards before and after is in the
-# PR of the change (BUILD-049). The first matching override sets the group, so this one comes before `heavy-window`.
-[[profile.default.overrides]]
+[[profile.ci.overrides]]
 platform = 'cfg(windows)'
 filter = '''
 binary(gpu_all) and (
@@ -303,33 +368,10 @@ binary(gpu_all) and (
 '''
 test-group = "warp-heavy"
 
-# The heavy software-adapter window and scene tests (the tracked tier-C timeouts: `gpu_window`, `gpu_water_coverage`, `gpu_stream_perf`,
-# `gpu_envelope_perf`) are CPU-bound (each software rasteriser uses every core) and their wall time swings 2 to 5 times with how many of them run
-# beside each other: the same sweep took 72 s in one job of one CI run and 215 s in the other (`TIMING` of #881 and #883, Windows WARP, 4 threads).
-# They share a group that runs at most 2 at once; the lighter tests still fill the other threads. Only the overlap changes: no test is skipped,
-# retried or changed (the planner's proposal, 2026-10-29; CI is the judge of what it does to the per-test and the job time). Joined 2026-11-01
-# (BUILD-003; SPIKE-84): `gpu_edit_perf`, `gpu_stills` and the three `gpu_skeleton` loop tests, which timed out under the same load on WARP CI
-# (37 runs in 14 days) and locally (2026-10-31). The third loop test, the draw-flag one, moved to `warp-heavy` (2026-11-03).
-[[profile.default.overrides]]
+[[profile.ci.overrides]]
 filter = 'binary(gpu_all) and (test(/^gpu_window::/) or test(/^gpu_water_coverage::/) or test(/^gpu_stream_perf::/) or test(/^gpu_envelope_perf::/) or test(/^gpu_edit_perf::/) or test(/^gpu_stills::/) or test(the_pipelined_loop_settles_on_the_synchronous_frame_from_a_cold_start_and_after_a_jump) or test(the_upload_flag_selects_the_write_path_and_the_batched_loop_draws_the_same_frames_in_fewer_calls))'
 test-group = "heavy-window"
 
-# The software GPU tier runs at most 8 `gpu_*` tests at once (BUILD-003; SPIKE-84); every `gpu_*` test lives in a `gpu_all` binary (BUILD-015).
-# A local software `test gpu` started about 20 rasterising processes on the 20-thread reference laptop: the 12 timeouts of 2026-10-20 and the 3
-# `gpu_skeleton` timeouts of 2026-10-31 came from that load. A test the override above puts in `heavy-window` stays there (the first matching
-# override sets the group). Tier A and B are not capped; a machine with 8 cores or fewer (CI's runners) runs as before. No test is skipped,
-# retried or changed.
-[[profile.default.overrides]]
+[[profile.ci.overrides]]
 filter = 'binary(gpu_all)'
 test-group = "gpu-tier"
-
-# The adapter facts reach the CI log (REND-077, D2 of S-GroundTex-1): the tier C hello-triangle test prints `adapter facts: ... TEXTURE_COMPRESSION_BC ...`, and its output is kept when it passes, so the log of
-# the software adapter (WARP on Windows, lavapipe on Linux) names it. No test is skipped, retried or changed.
-[[profile.default.overrides]]
-filter = 'binary(gpu_all) and test(hello_triangle_renders_headless)'
-success-output = "final"
-
-# TEST-244's WGSL oracle twin prints its largest |dR| and |dShare| by region (interior, edge, corner, far) on WARP and lavapipe so the CI log records both adapters' numbers. No test is skipped, retried or changed.
-[[profile.default.overrides]]
-filter = 'binary(gpu_all) and test(wgsl_oracle_twin_matches_cpu_across_regions_and_blend_powers)'
-success-output = "final"

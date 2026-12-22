@@ -18,8 +18,14 @@ const JUNIT: &str = "target/nextest/default/junit.xml";
 const JUNIT_REAL: &str = "target/nextest/real-gpu/junit.xml";
 /// The nextest profile of `test gpu --real` (`.config/nextest.toml`): the heavy binaries share a test group of two.
 const REAL_GPU_PROFILE: &str = "real-gpu";
+/// The nextest profile of CI runs (`.config/nextest.toml`): keeps the CI WARP/runner concurrency caps (`warp-heavy = 1`, `heavy-window = 2`, `gpu-tier = 8`, BUILD-049).
+const CI_PROFILE: &str = "ci";
 /// Most test processes alive at once on the discrete GPU (BUILD-003): about 20 parallel processes lost the device.
 const REAL_GPU_THREADS: usize = 4;
+/// Most local software-adapter (WARP) tier-C test processes alive at once when xtask supplies the concurrency budget
+/// (BUILD-049, BUILD-096): WARP is multi-threaded internally; 8-12 processes hit `0xc0000005` / `gpu_skeleton` timeouts,
+/// while 4 processes with `local-warp-heavy = 2` passed 3/3 falsification runs (`532-540 s` vs `762 s` baseline).
+const SOFTWARE_GPU_THREADS: usize = 4;
 /// How many of the slowest tests `test fast` names after a run.
 const SLOWEST: usize = 5;
 
@@ -463,7 +469,7 @@ pub const LINUX_C_PARTS: usize = 2;
 /// The test names (binary id and name) `cargo nextest list` prints for `filter` over `archive`, optionally one `--partition` part.
 fn listed_tests(root: &Path, archive: &str, filter: &str, partition: Option<&str>) -> Result<Vec<String>, String> {
     let mut cmd = std::process::Command::new("cargo");
-    cmd.current_dir(root).args(["nextest", "list", "--archive-file", archive, "--workspace-remap"]).arg(root);
+    cmd.current_dir(root).args(["nextest", "list", "--profile", CI_PROFILE, "--archive-file", archive, "--workspace-remap"]).arg(root);
     cmd.args(["-E", filter, "--message-format", "oneline"]);
     if let Some(p) = partition {
         cmd.args(["--partition", p]);
@@ -551,6 +557,11 @@ pub fn shard_proof(root: &Path, args: &[String]) -> Res {
     }
 }
 
+/// True when the caller already passed a `-j` or `--test-threads` flag to nextest.
+fn caller_sets_threads(passthrough: &[&str]) -> bool {
+    passthrough.iter().any(|a| *a == "-j" || a.starts_with("-j") || *a == "--test-threads" || a.starts_with("--test-threads="))
+}
+
 /// The nextest arguments that cap a run on the discrete GPU (BUILD-003): the `real-gpu` profile and at most [`REAL_GPU_THREADS`]
 /// processes at once, unless the caller passed its own `-j` / `--test-threads`. Nothing for a run on a software adapter.
 fn real_gpu_args(real: bool, passthrough: &[&str]) -> Vec<String> {
@@ -558,11 +569,52 @@ fn real_gpu_args(real: bool, passthrough: &[&str]) -> Vec<String> {
         return Vec::new();
     }
     let mut v: Vec<String> = vec!["--profile".into(), REAL_GPU_PROFILE.into()];
-    let own = passthrough.iter().any(|a| *a == "-j" || a.starts_with("-j") || *a == "--test-threads" || a.starts_with("--test-threads="));
-    if !own {
+    if !caller_sets_threads(passthrough) {
         v.extend(["--test-threads".into(), REAL_GPU_THREADS.to_string()]);
     }
     v
+}
+
+/// Adjusts xtask's injected heavy-lock concurrency budget for the test subcommand (BUILD-049, BUILD-096):
+/// - `--real` or an explicit CLI `-j`/`--test-threads` drops `NEXTEST_TEST_THREADS` so `--real`'s cap or the caller wins.
+/// - Local software `test gpu` caps any xtask-injected `NEXTEST_TEST_THREADS` at [`SOFTWARE_GPU_THREADS`] while keeping
+///   `CARGO_BUILD_JOBS` at the full exclusive budget (explicit env values were already omitted by `heavy::concurrency_env`).
+fn apply_test_thread_cap(
+    sub: Option<&str>,
+    real: bool,
+    is_ci: bool,
+    caller_threads: bool,
+    budget_env: Vec<(&'static str, String)>,
+) -> Vec<(&'static str, String)> {
+    budget_env
+        .into_iter()
+        .filter_map(|(k, v)| {
+            if k != "NEXTEST_TEST_THREADS" {
+                return Some((k, v));
+            }
+            if real || caller_threads {
+                return None;
+            }
+            if sub == Some("gpu") && !is_ci {
+                let capped = v.parse::<usize>().map_or(SOFTWARE_GPU_THREADS, |n| n.min(SOFTWARE_GPU_THREADS));
+                return Some((k, capped.to_string()));
+            }
+            Some((k, v))
+        })
+        .collect()
+}
+
+/// Selects `--profile ci` automatically when running in CI on a software adapter unless the caller already passed `--profile` / `-P` (BUILD-049).
+fn ci_profile_args(is_ci: bool, real: bool, passthrough: &[&str]) -> Vec<String> {
+    if !is_ci || real {
+        return Vec::new();
+    }
+    let own = passthrough.iter().any(|a| *a == "--profile" || a.starts_with("--profile=") || *a == "-P" || a.starts_with("-P"));
+    if own {
+        Vec::new()
+    } else {
+        vec!["--profile".into(), CI_PROFILE.into()]
+    }
 }
 
 /// `--no-fail-fast` for the GPU tier (BUILD-003): every golden test runs to the end and writes its candidates, so one failing test
@@ -682,6 +734,17 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
             abs.to_string_lossy().into_owned()
         })
         .unwrap_or_default();
+    let is_ci = std::env::var_os("CI").is_some_and(|v| !v.is_empty());
+    let budget_env = apply_test_thread_cap(sub, real, is_ci, caller_sets_threads(&passthrough), crate::heavy::concurrency_env());
+    if !budget_env.is_empty() {
+        let mode = match crate::heavy::lock_budget_mode() {
+            crate::heavy::BudgetMode::Exclusive => "exclusive",
+            crate::heavy::BudgetMode::Shared => "shared",
+            crate::heavy::BudgetMode::Unlocked => "unlocked",
+        };
+        let pairs: Vec<String> = budget_env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        eprintln!("heavy-run budget ({mode}): {}", pairs.join(" "));
+    }
     let mut env = vec![
         ("PLANET_ADAPTER", adapter),
         ("PLANET_GOLDEN_STRICT", if strict || env_strict { "1" } else { "0" }),
@@ -689,6 +752,9 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
     ];
     if !archive_env.is_empty() {
         env.push(("PLANET_ARCHIVE_FILE", archive_env.as_str()));
+    }
+    for (k, v) in &budget_env {
+        env.push((*k, v.as_str()));
     }
     // A report left by an earlier run must not be taken for this one's.
     let _ = std::fs::remove_file(root.join(if real { JUNIT_REAL } else { JUNIT }));
@@ -730,6 +796,7 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
     base_cmd.extend(target_args.iter().cloned());
     let extra_args: Vec<String> = real_gpu_args(real, &passthrough)
         .into_iter()
+        .chain(ci_profile_args(is_ci, real, &passthrough))
         .chain(fail_fast_args(sub, &passthrough))
         .chain(passthrough.iter().map(|s| s.to_string()))
         .collect();
@@ -867,7 +934,9 @@ pub fn judge_fast_timing(t: TestTiming) -> Result<String, String> {
 
 pub fn check(root: &Path) -> Res {
     run(root, "cargo", &["fmt", "--all", "--", "--check"], &[])?;
-    run(root, "cargo", &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"], &[])?;
+    let build_budget: Vec<(&str, String)> = crate::heavy::concurrency_env().into_iter().filter(|(k, _)| *k == "CARGO_BUILD_JOBS").collect();
+    let clippy_env: Vec<(&str, &str)> = build_budget.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    run(root, "cargo", &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"], &clippy_env)?;
     crate::layering::run(root)?;
     stale_pending(root)
 }
@@ -2708,45 +2777,78 @@ mod tests {
             assert!(defaults[at].body.contains(r#"slow-timeout = { period = "90s", terminate-after = 5 }"#), "{name}: 450 s");
             assert!(exists(name), "{name} is not a test function");
         }
-        // The coastal flight and the real-window tests run one at a time (`warp-heavy`), and that override comes before `heavy-window`.
-        let warp = position(&|o| o.body.contains(r#"test-group = "warp-heavy""#), "the warp-heavy override");
-        let heavy_at = position(&|o| o.body.contains(r#"test-group = "heavy-window""#), "the heavy-window override");
-        assert!(warp < heavy_at, "a window test would land in heavy-window (the first matching override sets the group)");
-        for member in [
-            "a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it",
-            "/^gpu_window::/",
-            // Process tests that run a lit flight or lit streaming scene on the software adapter (planner, 2026-11-03).
-            "a_lit_view_a_lit_flight_and_a_stream_scene_log_their_cpu_calibration_when_asked_even_in_a_smoke_run",
-            "a_streaming_scene_on_the_lit_path_logs_beside_the_debug_path_under_its_own_name",
-            "the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back",
-            // The draw-flag loop test of `gpu_skeleton`: five relief runs, cut off at 300 s beside two of the above (planner, 2026-11-03).
-            "the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either",
-            // TEST-232's tier-C bench with the CI pack: eight bench stills, cut off at 300 s under a full tier C (the lead, 2026-12-11).
-            "the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture",
+        // The coastal flight and the real-window tests sit in the heavy group before `heavy-window`, which comes before `gpu-tier`:
+        // `profile.ci` keeps the CI caps (`warp-heavy = 1`, `heavy-window = 2`, `gpu-tier = 8`, BUILD-049), while `profile.default` uses
+        // the falsified local software-adapter caps (`local-warp-heavy`, `local-heavy-window`, `local-gpu-tier`).
+        let ci_overrides: Vec<&NextestOverride> = all.iter().filter(|o| o.profile == "ci").collect();
+        for (label, overrides, warp_grp, heavy_grp, tier_grp) in [
+            ("default", &defaults, "local-warp-heavy", "local-heavy-window", "local-gpu-tier"),
+            ("ci", &ci_overrides, "warp-heavy", "heavy-window", "gpu-tier"),
         ] {
-            assert!(defaults[warp].filter.contains(&format!("test({member})")), "{member} is not in warp-heavy");
+            let pos = |pred: &dyn Fn(&NextestOverride) -> bool, what: &str| {
+                overrides.iter().position(|o| pred(o)).unwrap_or_else(|| panic!("{label}: missing {what}"))
+            };
+            let warp = pos(&|o| o.body.contains(&format!(r#"test-group = "{warp_grp}""#)), warp_grp);
+            let heavy_at = pos(&|o| o.body.contains(&format!(r#"test-group = "{heavy_grp}""#)), heavy_grp);
+            assert!(warp < heavy_at, "{label}: a window test would land in {heavy_grp} (the first matching override sets the group)");
+            for member in [
+                "a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it",
+                "/^gpu_window::/",
+                // Process tests that run a lit flight or lit streaming scene on the software adapter (planner, 2026-11-03).
+                "a_lit_view_a_lit_flight_and_a_stream_scene_log_their_cpu_calibration_when_asked_even_in_a_smoke_run",
+                "a_streaming_scene_on_the_lit_path_logs_beside_the_debug_path_under_its_own_name",
+                "the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back",
+                // The draw-flag loop test of `gpu_skeleton`: five relief runs, cut off at 300 s beside two of the above (planner, 2026-11-03).
+                "the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either",
+                // TEST-232's tier-C bench with the CI pack: eight bench stills, cut off at 300 s under a full tier C (the lead, 2026-12-11).
+                "the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture",
+            ] {
+                assert!(overrides[warp].filter.contains(&format!("test({member})")), "{label}: {member} is not in {warp_grp}");
+            }
+            let tier = pos(&|o| o.body.contains(&format!(r#"test-group = "{tier_grp}""#)), tier_grp);
+            assert!(heavy_at < tier, "{label}: a heavy test would land in {tier_grp} (the first matching override sets the group)");
+            assert_eq!(overrides[tier].filter, "binary(gpu_all)");
+            let hf = &overrides[heavy_at].filter;
+            for module in ["gpu_window", "gpu_water_coverage", "gpu_stream_perf", "gpu_envelope_perf", "gpu_edit_perf", "gpu_stills"] {
+                assert!(hf.contains(&format!("test(/^{module}::/)")), "{label}: {module} is not in {heavy_grp}");
+            }
+            let named: Vec<&str> =
+                hf.match_indices("test(").map(|(i, _)| hf[i + 5..].split(')').next().unwrap()).filter(|n| !n.starts_with('/')).collect();
+            // The draw-flag loop test sits in `warp-heavy`; a name in both filters would be dead text here (the first match sets the group).
+            assert_eq!(named.len(), 2, "{label}: two of the gpu_skeleton loop tests: {named:?}");
+            assert!(!hf.contains("the_draw_flag_selects_the_path"), "{label}: the draw-flag test is in {warp_grp}, not {heavy_grp}");
+            for name in named {
+                assert!(exists(name), "{name} is not a test function");
+            }
+            // Tier A and B are not capped: every group holds `gpu_all` tests only.
+            for o in overrides.iter().filter(|o| o.body.contains("test-group =")) {
+                assert!(o.filter.starts_with("binary(gpu_all)"), "{label}: a group outside tier C: {}", o.filter);
+            }
         }
-        // The heavy-window group holds the named heavy tests, and its override comes before the `gpu-tier` one.
-        let heavy = position(&|o| o.body.contains(r#"test-group = "heavy-window""#), "the heavy-window override");
-        let tier = position(&|o| o.body.contains(r#"test-group = "gpu-tier""#), "the gpu-tier override");
-        assert!(heavy < tier, "a heavy test would land in gpu-tier (the first matching override sets the group)");
-        assert_eq!(defaults[tier].filter, "binary(gpu_all)");
-        let hf = &defaults[heavy].filter;
-        for module in ["gpu_window", "gpu_water_coverage", "gpu_stream_perf", "gpu_envelope_perf", "gpu_edit_perf", "gpu_stills"] {
-            assert!(hf.contains(&format!("test(/^{module}::/)")), "{module} is not in heavy-window");
+    }
+
+    // spec: BUILD-049, BUILD-096
+    #[test]
+    fn ci_profile_is_selected_automatically_on_ci_software_runs_unless_overridden() {
+        assert_eq!(ci_profile_args(true, false, &[]), ["--profile", "ci"]);
+        assert!(ci_profile_args(false, false, &[]).is_empty(), "local runs use the default profile");
+        assert!(ci_profile_args(true, true, &[]).is_empty(), "--real uses real-gpu, not ci");
+        for own in [vec!["--profile", "default"], vec!["--profile=ci"], vec!["-P", "ci"], vec!["-Pci"]] {
+            assert!(ci_profile_args(true, false, &own).is_empty(), "explicit profile wins: {own:?}");
         }
-        let named: Vec<&str> =
-            hf.match_indices("test(").map(|(i, _)| hf[i + 5..].split(')').next().unwrap()).filter(|n| !n.starts_with('/')).collect();
-        // The draw-flag loop test sits in `warp-heavy`; a name in both filters would be dead text here (the first match sets the group).
-        assert_eq!(named.len(), 2, "two of the gpu_skeleton loop tests: {named:?}");
-        assert!(!hf.contains("the_draw_flag_selects_the_path"), "the draw-flag test is in warp-heavy, not heavy-window");
-        for name in named {
-            assert!(exists(name), "{name} is not a test function");
-        }
-        // Tier A and B are not capped: every group of the default profile holds `gpu_all` tests only.
-        for o in defaults.iter().filter(|o| o.body.contains("test-group =")) {
-            assert!(o.filter.starts_with("binary(gpu_all)"), "a group outside tier C: {}", o.filter);
-        }
+        assert!(
+            caller_sets_threads(&["-j", "4"]) && caller_sets_threads(&["--test-threads=8"]) && !caller_sets_threads(&["--profile", "ci"])
+        );
+        // Exclusive Tier-A/B keeps 12/12; local software `test gpu` keeps 12 build jobs and caps injected test threads at 4.
+        let excl = vec![("CARGO_BUILD_JOBS", "12".to_string()), ("NEXTEST_TEST_THREADS", "12".to_string())];
+        assert_eq!(apply_test_thread_cap(Some("fast"), false, false, false, excl.clone()), excl);
+        assert_eq!(apply_test_thread_cap(None, false, false, false, excl.clone()), excl);
+        assert_eq!(
+            apply_test_thread_cap(Some("gpu"), false, false, false, excl.clone()),
+            vec![("CARGO_BUILD_JOBS", "12".to_string()), ("NEXTEST_TEST_THREADS", "4".to_string())]
+        );
+        assert_eq!(apply_test_thread_cap(Some("gpu"), true, false, false, excl.clone()), vec![("CARGO_BUILD_JOBS", "12".to_string())]);
+        assert_eq!(apply_test_thread_cap(Some("fast"), false, false, true, excl), vec![("CARGO_BUILD_JOBS", "12".to_string())]);
     }
 
     // spec: STRM-004
