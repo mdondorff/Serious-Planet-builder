@@ -7,6 +7,7 @@ pub mod buildinfo;
 pub mod cameraground;
 pub mod coupledworld;
 pub mod crash;
+pub mod curvecache;
 pub mod editperf;
 pub mod editscale;
 pub mod editwin;

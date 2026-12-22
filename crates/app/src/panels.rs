@@ -13,6 +13,9 @@ use planet_editor::shape::Handle;
 use planet_world_def::stamp::BrushKind;
 use planet_world_def::ItemId;
 use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crate::curvecache::{Memo, SwatchImage};
 
 const AMBER: egui::Color32 = egui::Color32::from_rgb(240, 169, 59);
 const BLUE: egui::Color32 = egui::Color32::from_rgb(76, 141, 246);
@@ -322,6 +325,53 @@ pub enum WorldSection {
     Inspector,
 }
 
+type Drivers = [f64; planet_editor::curve_studio::MATERIAL_AXIS_COUNT];
+
+/// The inputs of a surface-material sweep.
+pub struct MatSweepKey {
+    table: planet_world_def::surface_material::SurfaceMaterialTable,
+    axis: usize,
+    drivers: Drivers,
+    surface_type: Option<usize>,
+}
+
+/// The inputs of a surface-material swatch.
+pub struct MatSwatchKey {
+    sweep: MatSweepKey,
+    y_axis: usize,
+    palette: Vec<(u16, [f32; 3])>,
+    fallback: [f32; 3],
+}
+
+/// The inputs of a relief sweep.
+pub struct ReliefSweepKey {
+    table: planet_world_def::relief::ReliefTable,
+    axis: usize,
+    drivers: Drivers,
+}
+
+/// The inputs of a relief swatch.
+pub struct ReliefSwatchKey {
+    sweep: ReliefSweepKey,
+    y_axis: usize,
+}
+
+/// The four answers the Curve Studio keeps between frames: a frame with the last frame's table, axes and drivers builds none of them again.
+#[derive(Default)]
+pub struct CurveMemo {
+    mat_sweep: Memo<MatSweepKey, Arc<planet_editor::curve_studio::MaterialSweep>>,
+    mat_swatch: Memo<MatSwatchKey, SwatchImage>,
+    relief_sweep: Memo<ReliefSweepKey, Arc<planet_editor::curve_studio::ReliefSweep>>,
+    relief_swatch: Memo<ReliefSwatchKey, SwatchImage>,
+}
+
+impl CurveMemo {
+    /// How often each answer was built, in the order material sweep, material swatch, relief sweep, relief swatch.
+    pub fn rebuilds(&self) -> [u64; 4] {
+        [self.mat_sweep.rebuilds, self.mat_swatch.rebuilds, self.relief_sweep.rebuilds, self.relief_swatch.rebuilds]
+    }
+}
+
 /// What the panels remember between frames.
 pub struct PanelState {
     pub tab: Tab,
@@ -390,6 +440,8 @@ pub struct PanelState {
     pub curve_use_probe_drivers: bool,
     /// Disclosure state of the collapsible 2D synthetic blend swatch.
     pub curve_show_swatch: bool,
+    /// The Curve Studio's sweeps and swatches of the last frame, reused while their inputs are the same (WDEF-021, WDEF-023).
+    pub curve_memo: CurveMemo,
     /// Selected surface-type index (`0..SURFACE_TYPES.len()`) in the Region Rules sub-view.
     pub rule_surface_type: usize,
     /// Driver channel selected for `+ Add bias` in the Region Rules sub-view.
@@ -448,6 +500,7 @@ impl PanelState {
             curve_relief_recipe: 0,
             curve_use_probe_drivers: true,
             curve_show_swatch: true,
+            curve_memo: CurveMemo::default(),
             rule_surface_type: 0,
             rule_add_channel: 0,
             rule_add_material: 0,
@@ -1171,6 +1224,11 @@ fn sites_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
     }
 }
 
+/// The sRGB colour of a cell whose bytes are linear RGB (the material swatch's cells).
+fn linear_rgb_bytes(c: [u8; 3]) -> egui::Color32 {
+    linear_rgb_swatch([f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0])
+}
+
 /// Converts linear RGB (`0.0..=1.0`) to an sRGB `egui::Color32` for material swatches.
 fn linear_rgb_swatch(rgb: [f32; 3]) -> egui::Color32 {
     egui::Rgba::from_rgb(rgb[0].clamp(0.0, 1.0), rgb[1].clamp(0.0, 1.0), rgb[2].clamp(0.0, 1.0)).into()
@@ -1789,38 +1847,21 @@ fn draw_swatch_2d(
     ui: &mut egui::Ui,
     st: &mut PanelState,
     mark: &str,
-    swatch: &planet_editor::curve_studio::Swatch2D,
+    image: &SwatchImage,
     x_spec: planet_editor::curve_studio::DriverAxisSpec,
     y_spec: planet_editor::curve_studio::DriverAxisSpec,
     cursor_xy: Option<(f64, f64)>,
-    linear_rgb: bool,
     name_of_id: impl Fn(u16) -> String,
 ) {
+    let swatch = &*image.swatch;
     let w = ui.available_width().clamp(144.0, 240.0);
     let h = (w * (swatch.height as f32) / (swatch.width.max(1) as f32)).clamp(84.0, 144.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
     st.marks.push((mark.to_string(), rect));
 
     let painter = ui.painter();
-    let cell_w = rect.width() / (swatch.width.max(1) as f32);
-    let cell_h = rect.height() / (swatch.height.max(1) as f32);
-
-    for iy in 0..swatch.height {
-        let y_top = rect.bottom() - ((iy + 1) as f32) * cell_h;
-        let y_bot = rect.bottom() - (iy as f32) * cell_h;
-        for ix in 0..swatch.width {
-            let rgb = swatch.rgb[iy * swatch.width + ix];
-            let col = if linear_rgb {
-                linear_rgb_swatch([f32::from(rgb[0]) / 255.0, f32::from(rgb[1]) / 255.0, f32::from(rgb[2]) / 255.0])
-            } else {
-                egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2])
-            };
-            let x_left = rect.left() + (ix as f32) * cell_w;
-            let x_right = rect.left() + ((ix + 1) as f32) * cell_w;
-            let cell = egui::Rect::from_min_max(egui::pos2(x_left, y_top), egui::pos2(x_right, y_bot));
-            painter.rect_filled(cell, 0.0, col);
-        }
-    }
+    // One image of the cells, the swatch's bottom row last in the texture (its row 0 is the bottom).
+    painter.image(image.texture.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
     painter.rect_stroke(rect, 1.0, egui::Stroke::new(1.0, egui::Color32::from_gray(75)), egui::StrokeKind::Inside);
 
     if let Some((cx, cy)) = cursor_xy {
@@ -1952,8 +1993,14 @@ fn curve_studio_materials(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData,
         (resp.channel == axis).then_some(resp.at)
     });
 
-    let studio = MaterialCurveStudio::new(table.clone());
-    match studio.sweep_1d(axis, range, 96, &base_drivers, surface_type, 0.5) {
+    let sweep = st.curve_memo.mat_sweep.get(
+        |k| k.table == *table && k.axis == axis && k.drivers == base_drivers && k.surface_type == surface_type,
+        |_| {
+            let sweep = MaterialCurveStudio::new(table.clone()).sweep_1d(axis, range, 96, &base_drivers, surface_type, 0.5)?;
+            Ok((MatSweepKey { table: table.clone(), axis, drivers: base_drivers, surface_type }, Arc::new(sweep)))
+        },
+    );
+    match sweep {
         Ok(sweep) => {
             let (rect, plot) = draw_curve_plot_frame(ui, st, "curves:mat:plot", range, &sweep.dead_zones);
             let painter = ui.painter();
@@ -2243,15 +2290,47 @@ fn curve_studio_materials(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData,
         let y_spec = material_axis_spec(y_axis).expect("valid material y axis");
         let palette: Vec<(u16, [f32; 3])> =
             m.rows.iter().map(|r| (r.id, [r.albedo[0] as f32, r.albedo[1] as f32, r.albedo[2] as f32])).collect();
-        match studio.swatch_2d(axis, range, y_axis, y_spec.default_range, 36, 24, &base_drivers, surface_type, &palette, m.fallback_albedo)
-        {
+        let ctx = ui.ctx().clone();
+        let swatch = st.curve_memo.mat_swatch.get(
+            |k| {
+                k.sweep.table == *table
+                    && k.sweep.axis == axis
+                    && k.y_axis == y_axis
+                    && k.sweep.drivers == base_drivers
+                    && k.sweep.surface_type == surface_type
+                    && k.palette == palette
+                    && k.fallback == m.fallback_albedo
+            },
+            |prev| {
+                let swatch = MaterialCurveStudio::new(table.clone()).swatch_2d(
+                    axis,
+                    range,
+                    y_axis,
+                    y_spec.default_range,
+                    36,
+                    24,
+                    &base_drivers,
+                    surface_type,
+                    &palette,
+                    m.fallback_albedo,
+                )?;
+                let key = MatSwatchKey {
+                    sweep: MatSweepKey { table: table.clone(), axis, drivers: base_drivers, surface_type },
+                    y_axis,
+                    palette: palette.clone(),
+                    fallback: m.fallback_albedo,
+                };
+                Ok((key, SwatchImage::new(&ctx, "curves:mat:swatch", prev, swatch, linear_rgb_bytes)))
+            },
+        );
+        match swatch {
             Ok(swatch) => {
                 let cursor_xy = m.probe.as_ref().and_then(|p| {
                     let cx = p.drivers.get(axis)?.value;
                     let cy = p.drivers.get(y_axis)?.value;
                     Some((cx, cy))
                 });
-                draw_swatch_2d(ui, st, "curves:mat:swatch", &swatch, spec, y_spec, cursor_xy, true, |id| {
+                draw_swatch_2d(ui, st, "curves:mat:swatch", &swatch, spec, y_spec, cursor_xy, |id| {
                     table.name(id).map(str::to_string).unwrap_or_else(|| format!("#{id}"))
                 });
             }
@@ -2274,7 +2353,7 @@ fn curve_studio_materials(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData,
         let copy_r = ui.button("Copy TOML");
         st.marks.push(("curves:mat:copy".to_string(), copy_r.rect));
         if copy_r.clicked() {
-            ui.ctx().copy_text(studio.to_toml_section(planet_world_def::BodyId::PLANET));
+            ui.ctx().copy_text(MaterialCurveStudio::new(table.clone()).to_toml_section(planet_world_def::BodyId::PLANET));
         }
         let save_r = ui.add_enabled(m.world_path.is_some(), egui::Button::new("Save to world.toml"));
         st.marks.push(("curves:mat:save".to_string(), save_r.rect));
@@ -2354,8 +2433,14 @@ fn curve_studio_relief(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev
     let recipe_idx = st.curve_relief_recipe;
     let selected_corners = table.recipes.get(recipe_idx).and_then(|r| r.when.iter().find(|(d, _)| *d == spec.key).map(|(_, at)| *at));
 
-    let studio = ReliefCurveStudio::new(table.clone());
-    match studio.sweep_1d(axis, range, 96, &base_drivers, 0.5) {
+    let sweep = st.curve_memo.relief_sweep.get(
+        |k| k.table == *table && k.axis == axis && k.drivers == base_drivers,
+        |_| {
+            let sweep = ReliefCurveStudio::new(table.clone()).sweep_1d(axis, range, 96, &base_drivers, 0.5)?;
+            Ok((ReliefSweepKey { table: table.clone(), axis, drivers: base_drivers }, Arc::new(sweep)))
+        },
+    );
+    match sweep {
         Ok(sweep) => {
             let (rect, plot) = draw_curve_plot_frame(ui, st, "curves:relief:plot", range, &sweep.dead_zones);
             let painter = ui.painter();
@@ -2527,14 +2612,32 @@ fn curve_studio_relief(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev
         let y_axis = st.curve_relief_y_axis.min(RELIEF_AXIS_COUNT - 1);
         let y_spec = relief_axis_spec(y_axis).expect("valid relief y axis");
         let palette: Vec<[f32; 3]> = (0..table.recipes.len()).map(|i| RELIEF_PALETTE[i % RELIEF_PALETTE.len()]).collect();
-        match studio.swatch_2d(axis, range, y_axis, y_spec.default_range, 36, 24, &base_drivers, &palette) {
+        let ctx = ui.ctx().clone();
+        let swatch = st.curve_memo.relief_swatch.get(
+            |k| k.sweep.table == *table && k.sweep.axis == axis && k.y_axis == y_axis && k.sweep.drivers == base_drivers,
+            |prev| {
+                let swatch = ReliefCurveStudio::new(table.clone()).swatch_2d(
+                    axis,
+                    range,
+                    y_axis,
+                    y_spec.default_range,
+                    36,
+                    24,
+                    &base_drivers,
+                    &palette,
+                )?;
+                let key = ReliefSwatchKey { sweep: ReliefSweepKey { table: table.clone(), axis, drivers: base_drivers }, y_axis };
+                Ok((key, SwatchImage::new(&ctx, "curves:relief:swatch", prev, swatch, |c| egui::Color32::from_rgb(c[0], c[1], c[2]))))
+            },
+        );
+        match swatch {
             Ok(swatch) => {
                 let cursor_xy = m.probe.as_ref().and_then(|p| {
                     let cx = probe_relief_channel(p, axis)?;
                     let cy = probe_relief_channel(p, y_axis)?;
                     Some((cx, cy))
                 });
-                draw_swatch_2d(ui, st, "curves:relief:swatch", &swatch, spec, y_spec, cursor_xy, false, |id| {
+                draw_swatch_2d(ui, st, "curves:relief:swatch", &swatch, spec, y_spec, cursor_xy, |id| {
                     table.recipes.get(usize::from(id).saturating_sub(1)).map(|r| r.name.clone()).unwrap_or_else(|| format!("recipe #{id}"))
                 });
             }
@@ -2557,7 +2660,7 @@ fn curve_studio_relief(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev
         let copy_r = ui.button("Copy TOML");
         st.marks.push(("curves:relief:copy".to_string(), copy_r.rect));
         if copy_r.clicked() {
-            ui.ctx().copy_text(studio.to_toml_section(planet_world_def::BodyId::PLANET));
+            ui.ctx().copy_text(ReliefCurveStudio::new(table.clone()).to_toml_section(planet_world_def::BodyId::PLANET));
         }
         let save_r = ui.add_enabled(m.world_path.is_some(), egui::Button::new("Save to world.toml"));
         st.marks.push(("curves:relief:save".to_string(), save_r.rect));
@@ -5702,6 +5805,61 @@ mod tests {
         assert_eq!(rig.click(&data(&h), p), vec![Event::MaterialResetAll]);
         let p = rig.mark("materials:save");
         assert_eq!(rig.click(&data(&h), p), vec![Event::MaterialSaveLook]);
+    }
+
+    // spec: WDEF-021, VIEW-015
+    #[test]
+    fn the_curve_studio_builds_its_sweep_and_swatch_once_per_table_and_not_once_per_frame() {
+        use planet_editor::material_look::MaterialLookEditor;
+        use planet_editor::material_probe::MaterialProbe;
+        use planet_frame::look::file::LookFile;
+        use planet_world_def::surface_material::SurfaceMaterialTable;
+
+        let f = fixture();
+        let layout = Layout::default();
+        let table = SurfaceMaterialTable::earth();
+        let probe = MaterialProbe::from_drivers(&table, [0.92, 350.0, 0.0, 12.0, 950.0, 0.5, 0.55, 0.6, 0.0, 0.0, 0.5], Some(0));
+        let editor = MaterialLookEditor::new(BodyId::PLANET, table.clone(), LookFile::empty(), Vec::new(), None);
+        let (fb_albedo, fb_rough, _) = editor.fallback();
+        let mut h = held(&f, layout.clone());
+        h.materials = MaterialsView {
+            probe: Some(probe),
+            look_on: true,
+            fallback_albedo: [fb_albedo[0] as f32, fb_albedo[1] as f32, fb_albedo[2] as f32],
+            fallback_roughness: fb_rough as f32,
+            rows: editor.rows(),
+            material_table: Some(table.clone()),
+            world_path: Some("worlds/demo.toml".into()),
+            ..MaterialsView::default()
+        };
+        let mut rig = Rig::new(&layout);
+        rig.settle(&data(&h));
+        rig.click(&data(&h), rig.mark("tab:materials"));
+        rig.settle(&data(&h));
+        rig.click(&data(&h), rig.mark("materials:section:curves"));
+        rig.settle(&data(&h));
+        assert!(rig.st.mark("curves:mat:swatch").is_some(), "the swatch is drawn");
+        assert_eq!(rig.st.curve_memo.rebuilds(), [1, 1, 0, 0], "one sweep and one swatch for the table, however many frames drew them");
+        for _ in 0..10 {
+            rig.pass(&data(&h), vec![]);
+        }
+        assert_eq!(rig.st.curve_memo.rebuilds(), [1, 1, 0, 0], "ten more frames of the same table build nothing");
+
+        // A drag tick: another table, built once, on the frame it arrives.
+        let mut dragged = table.clone();
+        let at = dragged.substrates[0].responses.iter_mut().flat_map(|r| r.at.iter_mut()).find(|a| a.is_finite()).expect("a finite corner");
+        *at += 0.01;
+        h.materials.material_table = Some(dragged);
+        for _ in 0..3 {
+            rig.pass(&data(&h), vec![]);
+        }
+        assert_eq!(rig.st.curve_memo.rebuilds(), [2, 2, 0, 0], "the new table gives one new sweep and one new swatch");
+
+        // Another axis for the swatch's Y rebuilds the swatch only.
+        rig.st.curve_mat_y_axis = 3;
+        rig.pass(&data(&h), vec![]);
+        assert_eq!(rig.st.curve_memo.rebuilds(), [2, 3, 0, 0]);
+        assert!(rig.st.mark("curves:mat:swatch").is_some());
     }
 
     // spec: WDEF-021, WDEF-023, GEN-221, GEN-232

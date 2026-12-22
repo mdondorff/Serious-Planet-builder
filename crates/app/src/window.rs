@@ -953,7 +953,7 @@ impl App<'_> {
                     crate::worldload::WorldChange::SurfaceMaterialOnly => {
                         let table = def.surface_material(body).into_owned();
                         let updated = crate::worldload::apply_surface_material_preserving_items(&current, table.clone(), body)?;
-                        self.world.set_definition(Arc::new(updated))?;
+                        self.world.set_surface_material_only(Arc::new(updated))?;
                         if let Some(e) = st.edit.as_mut() {
                             let _ = e.sync_external_surface_material(table);
                         }
@@ -966,7 +966,7 @@ impl App<'_> {
                         if surface_material_changed {
                             let table = def.surface_material(body).into_owned();
                             let updated = crate::worldload::apply_surface_material_preserving_items(&current, table.clone(), body)?;
-                            self.world.set_definition(Arc::new(updated))?;
+                            self.world.set_surface_material_only(Arc::new(updated))?;
                             if let Some(e) = st.edit.as_mut() {
                                 let _ = e.sync_external_surface_material(table);
                             }
@@ -1638,7 +1638,7 @@ impl App<'_> {
                 if let Some(table) = e.take_live_surface_material_table() {
                     let body = planet_world_def::BodyId::PLANET;
                     let updated = crate::worldload::apply_surface_material_preserving_items(&self.world.definition(), table, body)?;
-                    self.world.set_definition(Arc::new(updated))?;
+                    self.world.set_surface_material_only(Arc::new(updated))?;
                 }
                 if e.take_world_saved() {
                     if let Some(w) = st.world_watch.as_mut() {

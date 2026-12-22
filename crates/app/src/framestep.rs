@@ -301,6 +301,8 @@ pub(crate) fn assemble_lit(
     // The surface material part (REND-080, REND-094): after the water and the atlas.
     let def = src.world.definition();
     let body = planet_world_def::BodyId::PLANET;
+    // A live drag of the table alone keeps the geometry epoch, so the material rules keep their per-tile caches (WDEF-022).
+    caches.material.bind_geometry(src.world.geometry_epoch());
     match ranges {
         TileRanges::Renderer(lookup) => caches.material.attach_with_ranges(&def, body, &src.look.surface_material, &mut plan, lookup)?,
         TileRanges::Field { radius_m } => {

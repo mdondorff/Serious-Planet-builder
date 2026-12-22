@@ -263,8 +263,8 @@ impl CommitRegion {
 /// Identifies the exact inputs from which [`WorldTerrain::field`] builds a shareable `Arc<dyn HeightField>`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FieldCacheKey {
-    def_ptr: usize,
-    def_rev: u64,
+    /// The geometry epoch ([`WorldTerrain::geometry_epoch`]): a swap of the surface-material table alone leaves it (WDEF-022).
+    geometry_epoch: u64,
     coupled_lens: u8,
     coupled_maps_ptr: usize,
     lakes_ptr: usize,
@@ -288,6 +288,9 @@ pub struct WorldTerrain {
     src: Arc<dyn LatticeSource + Send>,
     /// Shared height field cached per [`FieldCacheKey`] so frame plans, residency passes, and tile loads reuse one build per revision.
     cached_field: std::sync::RwLock<Option<CachedField>>,
+    /// Counts the definitions that can change a height, a region or a flood (every [`WorldTerrain::set_definition`]); a swap of the surface-material
+    /// table alone ([`WorldTerrain::set_surface_material_only`]) does not move it, so the field, the floods and the material plan's tile caches stay.
+    geometry_epoch: std::sync::atomic::AtomicU64,
     /// Serializes cold field builds so concurrent threads at startup or after an edit build exactly once.
     field_build_lock: std::sync::Mutex<()>,
     has_bake: bool,
@@ -460,6 +463,7 @@ impl WorldTerrain {
             kind,
             src,
             cached_field: std::sync::RwLock::new(None),
+            geometry_epoch: std::sync::atomic::AtomicU64::new(1),
             field_build_lock: std::sync::Mutex::new(()),
             has_bake: kind.needs_bake(),
             bake_key,
@@ -573,6 +577,7 @@ impl WorldTerrain {
             kind,
             src: Arc::new(SharedStore(src)),
             cached_field: std::sync::RwLock::new(None),
+            geometry_epoch: std::sync::atomic::AtomicU64::new(1),
             field_build_lock: std::sync::Mutex::new(()),
             has_bake: true,
             bake_key,
@@ -788,6 +793,7 @@ impl WorldTerrain {
             ));
         }
         *current = def;
+        self.geometry_epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         drop(current);
         // Drop the cached field immediately so the next read rebuilds cleanly on the new definition revision.
         *self.cached_field.write().expect("cached field write") = None;
@@ -796,6 +802,31 @@ impl WorldTerrain {
         if let Err(why) = self.refresh_flood() {
             eprintln!("warning: {why}");
         }
+        Ok(())
+    }
+
+    /// The epoch of the geometry the definition describes (heights, regions, floods): it moves on every [`WorldTerrain::set_definition`] and stays
+    /// across a [`WorldTerrain::set_surface_material_only`].
+    pub fn geometry_epoch(&self) -> u64 {
+        self.geometry_epoch.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Replace the definition by one that differs from the live one in the surface-material table alone (a live drag of a curve, WDEF-021): the
+    /// table is outside `hash` and `base_hash` (WDEF-022), so no height, region or lake changes. The field, the floods, the geometry epoch and
+    /// every cache keyed on it stay; the probe and the material plan read the new table from the definition. A definition whose `hash` or `base_hash`
+    /// differs is refused and nothing changes (an edit of the items takes [`WorldTerrain::set_definition`]).
+    pub fn set_surface_material_only(&self, def: Arc<WorldDefinition>) -> Result<(), String> {
+        let mut current = crate::stall::write(&self.def, "definition lock (write)");
+        if def.base_hash() != current.base_hash() || def.hash() != current.hash() {
+            return Err(format!(
+                "not a surface-material-only change (hash {:016x} against {:016x}, base {:016x} against {:016x}): use set_definition",
+                def.hash(),
+                current.hash(),
+                def.base_hash(),
+                current.base_hash()
+            ));
+        }
+        *current = def;
         Ok(())
     }
 
@@ -1658,6 +1689,8 @@ impl WorldTerrain {
     /// Return the shared height field for the current field revision (rebuilt only when the definition, coupled lens/maps,
     /// lake source, water-bound flag, or plain-read flag changes). Frame plans, residency passes, and tile loads share one build.
     pub fn field(&self) -> Result<Arc<dyn HeightField>, String> {
+        // The epoch before the definition: a swap between the two reads gives a key older than the definition, never a newer one.
+        let geometry_epoch = self.geometry_epoch();
         let def = self.definition();
         let lens = self.coupled_lens();
         let maps = if lens.is_some() {
@@ -1669,8 +1702,7 @@ impl WorldTerrain {
             None
         };
         let key = FieldCacheKey {
-            def_ptr: Arc::as_ptr(&def) as usize,
-            def_rev: def.revision(),
+            geometry_epoch,
             coupled_lens: match lens {
                 None => 0,
                 Some(CoupledLens::Height) => 1,
