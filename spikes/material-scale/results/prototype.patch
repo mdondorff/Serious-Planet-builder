@@ -1,5 +1,5 @@
 diff --git a/crates/generators/src/compact.rs b/crates/generators/src/compact.rs
-index 526d0f36a..2aabb43a9 100644
+index 526d0f36a..ed72bd142 100644
 --- a/crates/generators/src/compact.rs
 +++ b/crates/generators/src/compact.rs
 @@ -239,7 +239,7 @@ impl CompactTile {
@@ -29,7 +29,7 @@ index 526d0f36a..2aabb43a9 100644
 +/// Tiles at that level or coarser write no code: their own normal is already at the landform scale or coarser.
 +fn spike_material_slope(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId, radius_m: f64, words: &mut [u32; DRIVER_TEXELS]) {
 +    use crate::climate::{CLIMATE_CELLS, CLIMATE_EDGE};
-+    let lm = SPIKE_MATERIAL_LEVEL;
++    let lm = std::env::var("PLANET_SPIKE_MATERIAL_LEVEL").ok().and_then(|v| v.parse::<u8>().ok()).unwrap_or(SPIKE_MATERIAL_LEVEL);
 +    if id.level() <= lm {
 +        return;
 +    }
@@ -84,16 +84,20 @@ index 526d0f36a..2aabb43a9 100644
      let origin = PlanetFixed(centre * (radius_m + h_origin));
      // The shell through the origin: control points are small tile-local numbers (CON-11), not heights from the sea level.
 diff --git a/crates/generators/src/mesh.rs b/crates/generators/src/mesh.rs
-index 3bd6ab574..349a7c44e 100644
+index 3bd6ab574..df65f4c90 100644
 --- a/crates/generators/src/mesh.rs
 +++ b/crates/generators/src/mesh.rs
-@@ -110,7 +110,8 @@ fn mesh_key_chain(height_key: u64, cells: u32, body_params: u64, version: u32, s
+@@ -110,7 +110,12 @@ fn mesh_key_chain(height_key: u64, cells: u32, body_params: u64, version: u32, s
      hash_u64s(
          0x006d_6573,
          &[
 -            u64::from(version),
 +            // SPIKE-167 (throwaway): the material-slope block re-keys every tile while its switch is on.
-+            u64::from(version) + if crate::compact::spike_material_slope_on() { 0x167_0000 } else { 0 },
++            u64::from(version) + if crate::compact::spike_material_slope_on() {
++                0x167_0000 + std::env::var("PLANET_SPIKE_MATERIAL_LEVEL").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
++            } else {
++                0
++            },
              u64::from(crate::height::KEY_FORMAT_VERSION),
              height_key,
              u64::from(cells),
