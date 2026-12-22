@@ -460,11 +460,24 @@ fn the_density_lattice_is_bit_identical_along_a_shared_edge_inside_a_face_and_ac
 }
 
 fn near_pairs_cross_cell(items: &[(TileId, Vec3)], below_m: f64) -> usize {
+    // A grid of cubes of the reach's size over the points in metres: a pair closer than the reach lies in neighbouring cubes.
+    let key = |d: Vec3| [(d.x * R / below_m).floor() as i64, (d.y * R / below_m).floor() as i64, (d.z * R / below_m).floor() as i64];
+    let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> = std::collections::HashMap::new();
+    for (i, (_, d)) in items.iter().enumerate() {
+        grid.entry(key(*d)).or_default().push(i);
+    }
     let mut n = 0;
     for (i, (ca, a)) in items.iter().enumerate() {
-        for (cb, b) in &items[i + 1..] {
-            if ca != cb && chord_m(*a, *b) < below_m {
-                n += 1;
+        let k = key(*a);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    for &j in grid.get(&[k[0] + dx, k[1] + dy, k[2] + dz]).into_iter().flatten() {
+                        if j > i && *ca != items[j].0 && chord_m(*a, items[j].1) < below_m {
+                            n += 1;
+                        }
+                    }
+                }
             }
         }
     }
