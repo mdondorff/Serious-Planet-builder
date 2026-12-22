@@ -27,7 +27,7 @@ Sprint: S-Instancing-1 (2026-12-21 to 2026-12-22)   Signed off: pending
 | Planned against used lane-days | - | planned 5.5; used about 6: carbon X1 about 1.5, explorer X0 + S3 about 1.5, lead subagents R1, X2, ADR revisions, S4, S5 about 3 | 6 / 8 |
 | Merged or run work `plan` did not see | 0 | 0 (companion PRs on `ag2/*` with `Sprint: companion`) | 0 |
 
-Side track: S1 done (#2108), S2 dropped (sccache: 85 % hits, -24 % wall, proc-macro cascades), S3 done (#2117: Windows A+B 18.2 -> 10.0 min), S4 done (#2126), S5 <done (#n) | carried>.
+Side track: S1 done (#2108), S2 dropped (sccache: 85 % hits, -24 % wall, proc-macro cascades), S3 done (#2117: Windows A+B 18.2 -> 10.0 min), S4 done (#2126), S5 done (#2127: field builds 61 -> 1 over a 60-tick drag).
 Perf window: preflight refused 3 times on 2026-12-22 (CPU calibration single 46-55 ms against 52, parallel 128-133 ms against 112); the owner cancelled it (no restart cycles); all perf numbers carried.
 ## What the lead would change
 - One executor family per sprint: relayed prompts to a second harness cost more owner time than the work they saved (owner, 2026-12-22); the lead drives execution, warm worktrees over fresh ones.

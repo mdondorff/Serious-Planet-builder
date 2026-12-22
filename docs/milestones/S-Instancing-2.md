@@ -22,5 +22,6 @@ Stage versions: none
 Sprint views: none
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
+| S1 | Material-only swap guard: also compare the regions' surface types and mode-0 points and the relief table, with a test (today the hash guard misses them; callers keep them by construction) | spec-guardian on #2127, 2026-12-22 | no, because it changes crates/app only, no stage or golden | open |
 ## Changes
 ## Close
