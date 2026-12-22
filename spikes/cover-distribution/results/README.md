@@ -55,10 +55,15 @@ Decision: promote (proposal): ADR 0147 draft `adr-0147-cover-distribution.md` wi
 - Grass on CPU rock/scree per mille unchanged (piedmont 340 -> 349, alpine 202 -> 218): the seam (r3 F1) is not this model's.
 - Cost, warm GEN-221 driver cache, 1 thread, not a perf measurement: grass 18 -> 32-51 ms per cell; rock 6-8 -> 139-206 ms per cell, dominated by cold liquid probes at the table stencil's new directions (the liquid gate runs before the rank test; reorder in O1, result unchanged). Table generation 295-388 ms once per process.
 
+## Pictures
+- Sheets: `p2/piedmont-p2-sheet.png`, `p2/alpine-p2-sheet.png` (frames in `p2/sheet/`); maps: `p2/maps/<place>-placement-neutral-full.png`, `p2/maps/<place>-density-neutral-full.png`; index with numbers: `p2/index.md`. Each image opened before citing.
+- Rock density map CV (gauss 6 m): piedmont 0.31 -> 0.59, alpine 0.68 -> 0.79; grass (gauss 2 m): 0.33 -> 0.34, 0.67 -> 0.65.
+
 ## Omissions
 - Higher tier from built rock cells with a 16 m margin, not ADR 0145 point 6's point evaluation; partition invariance of the ring not tested.
 - Only X2's three kinds (boulder, scree, grass as meadow_grass); low_shrub and alpine_tuft rows not exercised.
 - Marks: scale only; variant, tint, burial (`soil_depth_m`) not built; footprint normaliser uses the unweighted mask variance.
+- X2's poses frame the 120 m patch at the bottom edge of each sheet frame (1.8 m: a row of marks; 300 m: a speck); the top-down maps carry most of the evidence.
 - Sheet marks are CPU-projected debug marks on the production lit terrain (no instance meshes, lighting or shadows), as in X2.
 - Maps use the production regions world for piedmont (X2's maps used the class base: 0-4 deg, 76 boulders); both maps and sheets here use one world.
 - No `cover_density` parity, IC6 handover, fresh-vs-incremental, or face-edge placement test for the full model.
