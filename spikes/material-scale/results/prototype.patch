@@ -13,10 +13,305 @@ index d17f2d206..299205981 100644
      fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
          self.inner.tile_heights_filtered(map, id, res)
      }
+diff --git a/crates/app/src/lib.rs b/crates/app/src/lib.rs
+index 9bf833df3..aa6d72645 100644
+--- a/crates/app/src/lib.rs
++++ b/crates/app/src/lib.rs
+@@ -30,6 +30,7 @@ pub mod materialbench;
+ pub mod matplan;
+ pub mod multiregion;
+ pub mod panels;
++pub mod pathcount;
+ pub mod pathreplay;
+ pub mod pipelined;
+ mod plancheck;
+diff --git a/crates/app/src/pathcount.rs b/crates/app/src/pathcount.rs
+new file mode 100644
+index 000000000..a90606f95
+--- /dev/null
++++ b/crates/app/src/pathcount.rs
+@@ -0,0 +1,82 @@
++//! Production-path work counts along a recorded camera path (TEST-252, S-Erosion-10 E2).
++//!
++//! A thin wrapper over [`pipelined::run_script`] in lockstep: the renderer, the managed loop, the plan worker and the streamer over
++//! `MeshSource` are the viewer's own, so what they ask of the world is what the viewer asks. This file reimplements no loop; it reads
++//! the counters the loop already keeps (the world's field builds, the plan worker's counts, the streamer's stats, the frame log) into
++//! one struct of counts. Counts only, never times: a count is a function of the script, a time of the machine.
++
++use crate::pipelined::{self, SettledPose};
++use crate::worldfield::WorldTerrain;
++use planet_frame::pipeline::DrawKind;
++use planet_frame::TerrainRequest;
++use planet_render::GpuContext;
++use std::sync::Arc;
++
++/// What a script of camera poses cost, in counts.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct PathCounts {
++    /// Poses of the script (one request each).
++    pub poses: usize,
++    /// Fields the world built over the run, the rig's start-up included (`SourceCounters::field_builds`).
++    pub field_builds: u64,
++    /// Plans the worker was asked for (`WorkerCounts::submitted`) and plans it finished (`completed`).
++    pub submitted: u64,
++    pub plans_completed: u64,
++    /// Residency sets selected (`WorkerCounts::residencies`).
++    pub residencies: u64,
++    /// Tiles asked of the source (`StreamStats::requests_made`) and tiles generated (`StreamStats::completed`).
++    pub requests_made: u64,
++    pub completed: u64,
++    /// Held-back leaves summed over the frames drawn as the synchronous frame (`FrameLog::capped`, LOD-012).
++    pub capped: u64,
++    /// The frame each pose settled on, in script order.
++    pub settled: Vec<SettledPose>,
++    /// Frames drawn, of them synchronous.
++    pub frames: usize,
++    pub exact_frames: usize,
++}
++
++impl PathCounts {
++    /// The counters the gate compares, in a fixed order, with their names (the keys of `tests/data/test252-main.txt`).
++    pub fn gated(&self) -> [(&'static str, u64); 6] {
++        [
++            ("field_builds", self.field_builds),
++            ("requests_made", self.requests_made),
++            ("completed", self.completed),
++            ("submitted", self.submitted),
++            ("residencies", self.residencies),
++            ("capped", self.capped),
++        ]
++    }
++
++    /// The held-back leaves of each pose's settled plan.
++    pub fn capped_per_pose(&self) -> Vec<usize> {
++        self.settled.iter().map(|p| p.capped).collect()
++    }
++}
++
++/// Run `requests` through the pipelined loop in lockstep and read the counts. The world is read once before the run for its counter's
++/// starting value; everything the loop makes the world do (the rig's start-up, every plan, residency pass and tile load) is in the count.
++pub fn run_path_counts(
++    ctx: &GpuContext,
++    world: &Arc<WorldTerrain>,
++    requests: &[TerrainRequest],
++    gen: planet_streaming::GenWorkers,
++) -> Result<PathCounts, String> {
++    let mut sink = std::io::sink();
++    let (_image, log, summary) = pipelined::run_script(ctx, world, requests, gen, true, &mut sink)?;
++    let exact = log.iter().filter(|f| f.kind == DrawKind::Exact);
++    Ok(PathCounts {
++        poses: requests.len(),
++        field_builds: summary.field_builds,
++        submitted: summary.worker.submitted,
++        plans_completed: summary.worker.completed,
++        residencies: summary.worker.residencies,
++        requests_made: summary.stream.requests_made,
++        completed: summary.stream.completed,
++        capped: exact.clone().map(|f| f.capped as u64).sum(),
++        settled: summary.settled,
++        frames: log.len(),
++        exact_frames: exact.count(),
++    })
++}
+diff --git a/crates/app/src/pipelined.rs b/crates/app/src/pipelined.rs
+index d9408cab5..491eb6e99 100644
+--- a/crates/app/src/pipelined.rs
++++ b/crates/app/src/pipelined.rs
+@@ -51,6 +51,8 @@ pub struct FrameLog {
+     pub iteration: u64,
+     pub kind: DrawKind,
+     pub nodes: usize,
++    /// Leaves of the drawn plan held back by the ceiling (`PlanNode.capped`, LOD-012).
++    pub capped: usize,
+     pub substituted: usize,
+     pub columns: FrameColumns,
+     /// What the scheduler and the manager did in the iteration that drew the frame (per-iteration counts).
+@@ -60,6 +62,32 @@ pub struct FrameLog {
+     pub base_seq: Option<u64>,
+ }
+ 
++/// The frame a request settled on: the synchronous frame of its camera (TEST-252).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct SettledPose {
++    pub kind: DrawKind,
++    /// `TerrainPlan::plan_hash` of the plan drawn.
++    pub plan_hash: u64,
++    pub blank: usize,
++    pub substituted: usize,
++    /// Leaves of the plan held back by the ceiling (`PlanNode.capped`, LOD-012).
++    pub capped: usize,
++}
++
++/// The work a script did, read when it ended (TEST-252): what the loop's own counters hold, none of it timing. `field_builds` is the
++/// difference of the world's counter over the run, the rig's start-up included.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct RunSummary {
++    pub field_builds: u64,
++    pub worker: planet_frame::pipeline::WorkerCounts,
++    pub stream: planet_streaming::StreamStats,
++    /// One entry per request of the script, in order.
++    pub settled: Vec<SettledPose>,
++}
++
++/// The injected clock's step per loop iteration of a lockstep run, milliseconds (a 60 Hz frame).
++const LOCKSTEP_STEP_MS: u64 = 17;
++
+ /// A script that did not settle within this long is an error, not a hang.
+ const SETTLE_LIMIT_S: u64 = 300;
+ 
+@@ -165,6 +193,22 @@ impl Rig {
+         resident_cap: Option<usize>,
+         ground: Option<&planet_render::groundpack::GroundPack>,
+         progress: &mut dyn FnMut(usize, usize),
++    ) -> Result<Rig, String> {
++        Rig::new_with_clock(ctx, world, first, gen, resident_cap, ground, progress, None)
++    }
++
++    /// [`Rig::new_with_progress`] with the clock of the streamer and the prefetch injected (CON-04): `None` is the system clock; a
++    /// lockstep run passes a clock it advances by hand, so the prefetch's predicted positions are a function of the script (TEST-252).
++    #[allow(clippy::too_many_arguments)]
++    pub(crate) fn new_with_clock(
++        ctx: &GpuContext,
++        world: &Arc<WorldTerrain>,
++        first: &TerrainRequest,
++        gen: planet_streaming::GenWorkers,
++        resident_cap: Option<usize>,
++        ground: Option<&planet_render::groundpack::GroundPack>,
++        progress: &mut dyn FnMut(usize, usize),
++        clock: Option<Arc<dyn planet_streaming::Clock>>,
+     ) -> Result<Rig, String> {
+         crate::stall::phase_mark("rig start");
+         let mut renderer =
+@@ -195,7 +239,7 @@ impl Rig {
+         let pipe = PlanPipeline::new(PlanWorker::with_par(plan_pool, Arc::new(WorldPlanner(Arc::clone(world))), plan_par));
+         // The streamer counts its slots in the renderer's pools: what it places, the renderer can hold.
+         let pool = *renderer.pool_config();
+-        let clock: Arc<dyn planet_streaming::Clock> = Arc::new(SystemClock::new());
++        let clock: Arc<dyn planet_streaming::Clock> = clock.unwrap_or_else(|| Arc::new(SystemClock::new()));
+         let mut streamer = Streamer::new(
+             Arc::new(MeshSource { world: Arc::clone(world), max_level: first.lod.max_level, cells: first.lod.cells }),
+             // The tile threads and the jobs running at once are one number (STRM-020).
+@@ -257,7 +301,7 @@ pub fn run_script(
+     gen: planet_streaming::GenWorkers,
+     lockstep: bool,
+     out: &mut dyn Write,
+-) -> Result<(RgbaFrame, Vec<FrameLog>), String> {
++) -> Result<(RgbaFrame, Vec<FrameLog>, RunSummary), String> {
+     let first = requests.first().ok_or("an empty script")?;
+     // One tile size and one finest level per script: the pools are sized for the first request's cells, and the streamer does not
+     // re-fetch resident tiles when the cap changes, so a script that changes it is refused.
+@@ -276,8 +320,14 @@ pub fn run_script(
+         ));
+     }
+     // The job system stays bound for the whole run: dropping it ends the workers.
+-    let mut host = framestep::Bare { ctx, rig: Rig::new(ctx, world, first, gen, None)? };
++    let builds_before = world.counters().field_builds;
++    // A lockstep run owns its clock: the loop advances it one frame step per iteration, so the prefetch (which reads the camera's
++    // speed on the clock) predicts the same positions on every run (CON-04, TEST-252).
++    let fake = lockstep.then(|| Arc::new(planet_streaming::FakeClock::default()));
++    let clock = fake.clone().map(|c| c as Arc<dyn planet_streaming::Clock>);
++    let mut host = framestep::Bare { ctx, rig: Rig::new_with_clock(ctx, world, first, gen, None, None, &mut |_, _| {}, clock)? };
+     let mut log: Vec<FrameLog> = Vec::new();
++    let mut settled_poses: Vec<SettledPose> = Vec::new();
+     let mut last_drawn: Option<TerrainPlan> = None;
+     let mut iteration = 0u64;
+     // Worker time of plans delivered since the last frame drawn (a delivery on an iteration that draws nothing is not lost).
+@@ -287,6 +337,9 @@ pub fn run_script(
+         let started = Instant::now();
+         loop {
+             iteration += 1;
++            if let Some(c) = &fake {
++                c.advance(LOCKSTEP_STEP_MS);
++            }
+             let wall = Instant::now();
+             // The window's frame step (VIEW-038): the manager requests, evicts and collects; the renderer receives what became
+             // resident in the slot chosen for it. The plan for this camera is asked for, never waited for; the frame draws what it
+@@ -315,6 +368,7 @@ pub fn run_script(
+                     iteration,
+                     kind: draw.kind,
+                     nodes: draw.plan.nodes.len(),
++                    capped: draw.plan.nodes.iter().filter(|n| n.capped).count(),
+                     substituted: draw.substituted,
+                     columns: FrameColumns {
+                         plan_ms: std::mem::take(&mut plan_ms_carry),
+@@ -331,11 +385,26 @@ pub fn run_script(
+                 last_drawn = Some(draw.plan.clone());
+             }
+             if settled {
++                settled_poses.push(SettledPose {
++                    kind: draw.kind,
++                    plan_hash: draw.plan.plan_hash(),
++                    blank: draw.blank,
++                    substituted: draw.substituted,
++                    capped: draw.plan.nodes.iter().filter(|n| n.capped).count(),
++                });
+                 break;
+             }
+             if started.elapsed().as_secs() > SETTLE_LIMIT_S {
++                let wanted_missing = frame.pipeline.wanted.iter().filter(|(t, _)| !managed.resident().contains_key(t)).count();
+                 return Err(format!(
+-                    "view {n} did not settle within {SETTLE_LIMIT_S} s ({:?}, {} frames in flight)",
++                    "view {n} did not settle within {SETTLE_LIMIT_S} s (last frame: {:?}, plan for this request {}, {} nodes, {} blank, {} substituted, {} of {} wanted tiles not resident; {:?}, {} frames in flight)",
++                    draw.kind,
++                    frame.pipeline.plan_matches_request,
++                    draw.plan.nodes.len(),
++                    draw.blank,
++                    draw.substituted,
++                    wanted_missing,
++                    frame.pipeline.wanted.len(),
+                     managed.manager().streamer().stats(),
+                     fi.in_flight()
+                 ));
+@@ -352,6 +421,21 @@ pub fn run_script(
+             std::thread::sleep(std::time::Duration::from_millis(2));
+         }
+     }
++    if lockstep {
++        // The last view settled with work still running (the residency pass, prefetch, tile jobs): let it finish and collect it, so the
++        // counters below are a function of the script (TEST-252). Nothing is drawn for it.
++        let started = Instant::now();
++        let managed = &host.rig.managed;
++        while managed.pipeline().worker().busy() || managed.manager().streamer().unfinished_jobs() > 0 {
++            if started.elapsed().as_secs() > SETTLE_LIMIT_S {
++                return Err(format!("the plan worker or the generation did not go idle within {SETTLE_LIMIT_S} s after the last view"));
++            }
++            std::thread::sleep(std::time::Duration::from_millis(1));
++        }
++        if let Some(last) = requests.last() {
++            framestep::begin(ctx, &mut host.rig, last, framestep::Refusal::Strict)?;
++        }
++    }
+     let Rig { renderer, managed, fi, pool, _system, .. } = host.rig;
+     // The settled frame is the last one submitted; reading the colour target waits for it.
+     let image = renderer.read_color(ctx);
+@@ -377,7 +461,13 @@ pub fn run_script(
+         stats.blocked,
+     )
+     .map_err(err)?;
+-    Ok((image, log))
++    let summary = RunSummary {
++        field_builds: world.counters().field_builds.saturating_sub(builds_before),
++        worker: managed.pipeline().worker().counts(),
++        stream: stats,
++        settled: settled_poses,
++    };
++    Ok((image, log, summary))
+ }
+ 
+ /// The per-frame log as text: one line per frame drawn, the time columns of TEST-012, then the scheduler's counts.
 diff --git a/crates/app/src/skeleton.rs b/crates/app/src/skeleton.rs
-index 86482f954..2dc4a2952 100644
+index 86482f954..aa44deca1 100644
 --- a/crates/app/src/skeleton.rs
 +++ b/crates/app/src/skeleton.rs
+@@ -1178,7 +1178,7 @@ pub fn render_terrain(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Res
+             requests.push(TerrainRequest { camera: then_camera, ..request.clone() });
+             shown = then_name;
+         }
+-        let (frame, log) = crate::pipelined::run_script(ctx, &world, &requests, o.gen_workers(), o.lockstep, out)?;
++        let (frame, log, _summary) = crate::pipelined::run_script(ctx, &world, &requests, o.gen_workers(), o.lockstep, out)?;
+         writeln!(out, "terrain {shown} ({}) pipelined: {} frames drawn", view.name(), log.len()).map_err(err)?;
+         if let Some(path) = &o.out {
+             write_frame(&frame, path, out)?;
 @@ -1568,6 +1568,10 @@ impl planet_generators::height::HeightField for CancelGuarded<'_> {
      fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
          self.inner.tile_deviation_bound_m(tile, cells, radius_m)
@@ -28,6 +323,82 @@ index 86482f954..2dc4a2952 100644
      fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
          if self.cancel.is_cancelled() {
              vec![0.0; ((res + 1) * (res + 1)) as usize]
+diff --git a/crates/app/tests/data/test252-main.txt b/crates/app/tests/data/test252-main.txt
+new file mode 100644
+index 000000000..dfa0cfd3e
+--- /dev/null
++++ b/crates/app/tests/data/test252-main.txt
+@@ -0,0 +1,20 @@
++# TEST-252 frozen baseline: recorded 2026-12-21 at main 9a7de332f plus the TEST-252 counters, on tests/data/test252-path.txt (9 poses, rotated 208 deg about +z), by oracle_test252 with TEST252_WRITE_BASELINE=1.
++# Re-recording needs an owner decision line. key value; the gate per counter is in oracle_test252.rs (TEST-252).
++baseline_main 9a7de332f
++path_hash 92f9f156bf2e4286
++path_poses 39
++flown_poses 9
++plain.field_builds 0
++plain.requests_made 5972
++plain.completed 1320
++plain.submitted 9
++plain.residencies 9
++plain.capped 0
++plain.capped_per_pose 0,0,0,0,0,0,0,0,0
++earth.field_builds 0
++earth.requests_made 5978
++earth.completed 1328
++earth.submitted 9
++earth.residencies 9
++earth.capped 0
++earth.capped_per_pose 0,0,0,0,0,0,0,0,0
+diff --git a/crates/app/tests/data/test252-path.txt b/crates/app/tests/data/test252-path.txt
+new file mode 100644
+index 000000000..0ff6f8ad8
+--- /dev/null
++++ b/crates/app/tests/data/test252-path.txt
+@@ -0,0 +1,44 @@
++planet-path 1
++window_ms 60000
++period_ms 100
++sun 12.826830827583489 38.44355309963253 15.0
++samples 39
++234267 -4826844.57348784 -1530833.1293127239 -3867045.159341888 0.7170866251806616 0.2000207315894968 -0.6676664428600646 -0.7575688995944871 -0.24026287807279176 -0.6069292477607063 5.656774559058249 17.0
++235395 -4826849.472141242 -1530834.6829200138 -3867049.0839169677 0.7170866251806616 0.20002073158949685 -0.6676664428600647 -0.757568899594487 -0.24026287807279173 -0.6069292477607063 12.123055586591363 18.0
++236065 -4826849.472141242 -1530834.6829200138 -3867049.0839169677 0.7217195783963841 0.250826619514334 -0.6451409590952643 -0.757568899594487 -0.24026287807279173 -0.6069292477607063 12.123055586591363 17.0
++236733 -4826846.095570921 -1530833.50942588 -3867052.102211461 0.7217200204851593 0.2508267562526365 -0.6451404113669224 -0.7575684895007517 -0.24026273190625266 -0.6069298175015738 8.803716516122222 22.0
++237393 -4826838.0495806215 -1530830.842436906 -3867060.7353305784 0.6560130265027948 0.21004824872275812 -0.7249321639071796 -0.7575674046189098 -0.24026236975493034 -0.6069313150091318 4.845698310062289 26.0
++238051 -4826828.4719102895 -1530827.7071928293 -3867072.182229733 0.6263302429572292 0.18964751446628658 -0.7561377169629208 -0.7575660276261261 -0.2402619177099352 -0.6069332127055793 3.608263541944325 28.0
++238710 -4826822.751329082 -1530825.9817542867 -3867079.0957718235 0.625694178714999 0.18787420958890885 -0.7571063836037216 -0.7575651954437971 -0.24026166772724383 -0.6069343503815917 2.1652498822659254 28.0
++239344 -4826819.574252357 -1530825.0203114378 -3867083.426367147 0.6121127708061527 0.19299078107238432 -0.7668588620059663 -0.7575646979283971 -0.24026151718610625 -0.6069350309646718 1.801935256458819 22.0
++239992 -4826820.977526961 -1530825.4209732283 -3867104.9858064908 0.6893177800983717 0.21748900312041441 -0.6910423514965933 -0.7575632245126308 -0.24026104292613712 -0.6069370577894139 17.987582569010556 24.0
++240671 -4826825.6771935085 -1530825.1022092884 -3867274.4905249197 0.7161703826542153 0.25524813087436066 -0.6495755342483739 -0.7575513158191787 -0.2402569821294964 -0.6069535290602222 109.6349328160286 30.0
++241329 -4826804.638980414 -1530815.8668255578 -3867322.4509419086 0.7469253931244101 0.3081944549212907 -0.5891677478118724 -0.7575467116413626 -0.24025511964517463 -0.6069600128226249 103.30692880414426 20.0
++241976 -4826704.856161822 -1530771.2946167747 -3867394.043675532 0.7673992110579497 0.36299659960433767 -0.5285186085118714 -0.7575361449283261 -0.24024973969778954 -0.6069753303901853 32.53812986984849 16.0
++242747 -4826694.402708535 -1530767.2610637143 -3867400.8786625285 0.8130521782794058 0.2888404977371719 -0.5054872127582024 -0.757535067753986 -0.24024928534418105 -0.6069768545954402 26.274789336137474 24.0
++243390 -4826672.735816743 -1530759.5675532704 -3867414.3235982247 0.8180250930301349 0.297456752913889 -0.492295061237633 -0.757532868131395 -0.24024845874121223 -0.6069799269935494 11.64715370349586 17.0
++244030 -4826683.543878681 -1530763.6445136948 -3867403.343283972 0.6191534150129795 0.22662240353576274 -0.7518585870317895 -0.7575342669406249 -0.24024900426229143 -0.6069779653016306 17.109347402118146 22.0
++244711 -4826734.856905205 -1530783.980109719 -3867340.6066417955 0.6064081748190391 0.2696006221183564 -0.7480538951613293 -0.757541645321658 -0.24025198178544313 -0.6069675780892437 35.09033013693988 20.0
++245371 -4826851.576415373 -1530836.0278730537 -3867196.2938200524 0.6105839875359889 0.26464660800412704 -0.7464243880237043 -0.7575583787147157 -0.24025964772151273 -0.6069436584361566 90.07198588829488 25.0
++246028 -4827188.821234263 -1530946.6490975306 -3866872.464129116 0.7168721339488479 0.23086326726352183 -0.6578727045531202 -0.7576011382076211 -0.2402737839442692 -0.6068846876760192 233.4585367338732 15.0
++246758 -4827216.930262934 -1530956.1575650761 -3866847.022081247 0.913494154265551 0.3233826861368291 -0.24688472700755515 -0.7576045819302709 -0.24027496929633257 -0.6068799193974915 240.07256745826453 13.0
++247461 -4827216.930262934 -1530956.1575650761 -3866847.022081247 0.9371651726938817 0.33218407943293893 -0.10665447229693614 -0.7576045819302709 -0.24027496929633257 -0.6068799193974915 240.07256745826453 16.0
++248095 -4827215.632215579 -1530960.0258511994 -3866847.110983494 0.9470094931764079 0.3165243564833595 0.054638371009377074 -0.7576043782090297 -0.24027557640211078 -0.6068799333501997 240.07256745919585 17.0
++248711 -4827206.427487753 -1530973.8779765994 -3866847.6008464475 0.9229834126152991 0.3836073052657677 -0.030774264958768505 -0.757603331650021 -0.24027787666579276 -0.6068803291076145 251.5020341007039 17.0
++249332 -4827100.663828585 -1530932.8834317147 -3866813.475307455 0.8974084140786057 0.4233628873793246 -0.12418536117740797 -0.7575998934316843 -0.2402756167962349 -0.6068855159298907 139.11970616690814 18.0
++249968 -4827048.808264724 -1530915.4756403065 -3866777.778735379 0.8221386244584761 0.29433743762493997 -0.4872920633315398 -0.757599499264166 -0.24027534086149063 -0.6068861172317092 73.59770748764277 16.0
++250605 -4827020.137546215 -1530922.088507897 -3866759.593999284 0.7691300548626436 0.32456747445487477 -0.5505405645662917 -0.7575987054427048 -0.24027755413028257 -0.6068862319188882 51.08118053898215 15.0
++251250 -4826999.895145994 -1530924.6191877725 -3866746.7698440193 0.840020976976133 0.35935707769958375 -0.40648154810185205 -0.757598204993183 -0.24027880022181966 -0.6068863632963505 34.862932447344065 17.0
++251909 -4826987.401305947 -1530924.838378484 -3866752.3964843913 0.8402495909423093 0.3501229067923421 -0.41399827905507375 -0.7575969572634823 -0.24027906081562095 -0.6068878177049498 31.155151524581015 19.0
++252547 -4826973.76925735 -1530919.0363982008 -3866759.1747295624 0.8469421260022805 0.3151523351351289 -0.42821494703199364 -0.7575957223429459 -0.24027843710596844 -0.6068896062296528 20.56224943138659 18.0
++253198 -4826953.712900073 -1530911.973679138 -3866769.3257806925 0.8266797005838462 0.30978848786205176 -0.4697145573970918 -0.7575938504581783 -0.2402777332942943 -0.6068922215936761 7.477763460949063 21.0
++253853 -4826950.255277397 -1530910.6764411267 -3866771.288703048 0.8309283262166397 0.3345058363492983 -0.4445941544139671 -0.7575935146628889 -0.24027759530604934 -0.6068926954039514 5.2634021788835526 24.0
++254495 -4826965.876898608 -1530916.630664722 -3866768.163948711 0.738493421815939 0.3103014258892163 -0.5986154784381247 -0.7575946146415454 -0.24027810107536327 -0.6068911220389913 17.902442149817944 21.0
++255164 -4826995.051531031 -1530929.1370337587 -3866746.2200020025 0.7672515693391264 0.33425014449723356 -0.5473589957698936 -0.7575977917118127 -0.24027961932883507 -0.6068865549083905 35.62822761014104 25.0
++255805 -4826995.92189074 -1530926.8281915819 -3866746.0476215966 0.7710395786093728 0.32652757984239744 -0.5466970896393614 -0.7575979283149342 -0.240279256955616 -0.6068865278532526 34.92591754999012 20.0
++256467 -4826998.354749791 -1530919.899936246 -3866745.753633911 0.7840848457364218 0.28770299176554665 -0.5499435818478523 -0.7575983101526247 -0.2402781695646227 -0.606886481711829 29.40797428973019 18.0
++257100 -4826995.456215546 -1530922.0831062703 -3866747.181703843 0.7846664923194482 0.2834513200958177 -0.5513200930195014 -0.7575979509076028 -0.24027854255943973 -0.6068867824941594 30.455165343359113 15.0
++257751 -4826992.891920692 -1530924.7162600488 -3866750.15879901 0.7812360692059973 0.2883476135577219 -0.5536477742456198 -0.7575974893752104 -0.24027893710023002 -0.6068872024341603 32.95308443065733 17.0
++258393 -4826981.522777356 -1530920.4524052816 -3866758.2310565286 0.7785788509245803 0.293475534601173 -0.5546954871670724 -0.7575962684505053 -0.24027844659522582 -0.6068889207521052 26.058158966712654 27.0
++259051 -4826981.522777356 -1530920.4524052816 -3866758.2310565286 0.7790453333890889 0.292136173286124 -0.5547475324707836 -0.7575962684505053 -0.24027844659522582 -0.6068889207521052 26.058158966712654 18.0
++259684 -4826981.522777356 -1530920.4524052816 -3866758.2310565286 0.7790453333890889 0.292136173286124 -0.5547475324707836 -0.7575962684505053 -0.24027844659522582 -0.6068889207521052 26.058158966712654 17.0
 diff --git a/crates/app/tests/gpu_default_world_golden.rs b/crates/app/tests/gpu_default_world_golden.rs
 index 4f530b53c..4c3600c8e 100644
 --- a/crates/app/tests/gpu_default_world_golden.rs
@@ -52,6 +423,402 @@ index 4f530b53c..4c3600c8e 100644
      goldens.check(GOLDEN_NAME, &img, Tolerance::Exact);
      goldens.finish();
  }
+diff --git a/crates/app/tests/oracle_all.rs b/crates/app/tests/oracle_all.rs
+index dc9665c87..8e2b0b215 100644
+--- a/crates/app/tests/oracle_all.rs
++++ b/crates/app/tests/oracle_all.rs
+@@ -2,6 +2,8 @@
+ mod oracle_plan_check;
+ #[path = "oracle_stream_smoke.rs"]
+ mod oracle_stream_smoke;
++#[path = "oracle_test252.rs"]
++mod oracle_test252;
+ #[path = "oracle_water_cut.rs"]
+ mod oracle_water_cut;
+ #[path = "oracle_water_prefilled.rs"]
+diff --git a/crates/app/tests/oracle_test252.rs b/crates/app/tests/oracle_test252.rs
+new file mode 100644
+index 000000000..d383f1ea8
+--- /dev/null
++++ b/crates/app/tests/oracle_test252.rs
+@@ -0,0 +1,377 @@
++//! Tier B: production-path work counts along a recorded camera path (TEST-252, S-Erosion-10 E2). The viewer's own pipelined loop
++//! (`pathcount::run_path_counts` over `pipelined::run_script` in lockstep) drives one F9 path over a 256-cell in-memory world on the
++//! software adapter; the counts it makes the world do are compared with those of `main`, per counter, with `<=`.
++//!
++//! The baseline `tests/data/test252-main.txt` is written by this test on `main` with `TEST252_WRITE_BASELINE=1`; a PR never rewrites it
++//! to make a count pass (CON-31): a count that rose is a finding, a count that fell is recorded by the PR that lowered it.
++
++use planet::pathcount::{run_path_counts, PathCounts};
++use planet::worldfield::WorldTerrain;
++use planet_core::cube::{FaceMapping, TangentWarp};
++use planet_core::{Face, PlanetFixed, Vec3};
++use planet_frame::pathlog::PathLog;
++use planet_frame::pipeline::DrawKind;
++use planet_frame::{Camera, LodParams, TerrainRequest, TerrainView};
++use planet_generators::bake::tile::TileGrid;
++use planet_generators::erosion_layer::{ErosionLayer, LayerSource, LayerTile};
++use planet_generators::height_fields::ErosionSwitch;
++use planet_generators::water_halo::WaterHalo;
++use planet_render::{AdapterPolicy, GpuContext};
++use planet_world_def::WorldDefinition;
++use std::collections::BTreeMap;
++use std::sync::Arc;
++
++/// The recorded path: the 2026-12-17 F9 capture `frame-12418-path.txt` (S-GroundTex-8 flight), the moving part of it (from its 231st
++/// sample, every 6th). Its poses lie over the real world's ground (lat -37.37, lon -162.40); over this synthetic world that place is
++/// sea floor (-4500 m), where the local relief (land only) never acts, so the test flies the path rotated by [`LON_SHIFT_DEG`].
++const PATH_TEXT: &str = include_str!("data/test252-path.txt");
++/// FNV-1a 64 of the path file with carriage returns removed, and its pose count: the input is the recording.
++const PATH_HASH: u64 = 0x92f9_f156_bf2e_4286;
++const PATH_POSES: usize = 39;
++/// The one transform of the recording: every pose (position, forward, up) rotated about the planet's polar axis (+z) by this angle, so
++/// latitude, radius, altitude over the sphere and the path's shape stay those of the recording and the longitude moves from -162.40 to
++/// 45.60, over the synthetic world's land (ground about 100 to 150 m at seed 7, res 256; the camera 443 to 684 m over the sphere).
++const LON_SHIFT_DEG: f64 = 208.0;
++/// The poses the test flies: 9 of the file's 39, spread evenly (`k * 38 / 8`, the first and the last included, so the path keeps its
++/// shape): the owner's cut to stay inside the tier-B time limit (owner, 2026-12-21).
++const FLOWN: [usize; 9] = [0, 4, 9, 14, 19, 23, 28, 33, 38];
++const FLOWN_POSES: usize = FLOWN.len();
++/// The main sha the frozen baseline was recorded at (with the TEST-252 counters on top).
++const BASELINE_MAIN: &str = "9a7de332f";
++const BASELINE_TEXT: &str = include_str!("data/test252-main.txt");
++const SEED: u64 = 7;
++/// The world variants: no relief table (the crease band) and the default Earth world's shipped recipe table (`worldfield::default_world`,
++/// GEN-238), what the viewer draws on main since the cutover.
++const VARIANTS: [&str; 2] = ["plain", "earth"];
++
++/// Field builds the production path may make over this path with one shared field per revision (#2104): the one build of the world's
++/// revision, the edits of the path (none: it is unedited) and the callers that legitimately build their own (none in `run_script`).
++const EDITS: u64 = 0;
++const LEGIT_CALLERS: u64 = 0;
++
++/// The `.field()` callers of `crates/app/src` by file (the window's own loop is not run by this test; a field built only there would
++/// escape the counts, so a new caller fails here until the table, and the spec detail of TEST-252, name it). Counts of the substring
++/// `.field()` in the file, tests of the file included.
++const FIELD_CALLERS: &[(&str, usize)] = &[
++    ("coupledworld.rs", 3),
++    ("editperf.rs", 11),
++    ("editscale.rs", 3),
++    ("envelopeperf.rs", 2),
++    ("globalperf.rs", 3),
++    ("horizonstep.rs", 1),
++    ("horizonworld.rs", 1),
++    ("lib.rs", 3),
++    ("litperf.rs", 5),
++    ("pathreplay.rs", 1),
++    ("pipelined.rs", 9),
++    ("prefill.rs", 1),
++    ("skeleton.rs", 9),
++    ("stills.rs", 3),
++    ("streamperf.rs", 8),
++    ("window.rs", 6),
++    ("worldfield.rs", 5),
++];
++
++fn fnv1a(text: &str) -> u64 {
++    text.bytes().filter(|&b| b != b'\r').fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
++}
++
++fn world(variant: &str) -> Arc<WorldTerrain> {
++    let def = match variant {
++        "earth" => planet::worldfield::default_world(SEED, planet_core::EARTH_RADIUS_M),
++        _ => WorldDefinition::single_planet(planet_core::EARTH_RADIUS_M, SEED),
++    };
++    // The local relief is a stage of the erosion field (GEN-230): without an erosion layer a relief table never reaches the planner.
++    // An empty layer (as `examples/relief_timing.rs` uses) runs that field and its relief stage over the in-memory class base.
++    let layer =
++        ErosionLayer::new(Arc::new(ZeroLayer(TileGrid { cells: 98_304, tile: 768, halo: 64, radius_m: planet_core::EARTH_RADIUS_M })))
++            .expect("the empty layer");
++    let switch = ErosionSwitch {
++        relief: None,
++        layer: Arc::new(layer),
++        sea_level_m: 0.0,
++        channels: None,
++        halo: Arc::new(WaterHalo::new(None)),
++        plain_read: false,
++    };
++    Arc::new(WorldTerrain::open_class(def, 256).expect("the 256-cell world opens").with_erosion_switch(switch))
++}
++
++/// An erosion layer with no tiles: the field reads the base and applies the relief stage, nothing else.
++struct ZeroLayer(TileGrid);
++
++impl LayerSource for ZeroLayer {
++    fn grid(&self) -> &TileGrid {
++        &self.0
++    }
++    fn tile(&self, _face: Face, _ti: u32, _tj: u32) -> Result<Option<Arc<LayerTile>>, String> {
++        Ok(None)
++    }
++    fn global_range(&self) -> (f64, f64) {
++        (0.0, 0.0)
++    }
++    fn id(&self) -> u64 {
++        1
++    }
++}
++
++/// One request per pose of the path: the smoke's tile size (16 cells), tau 3, the production render floor and finest level.
++fn requests(world: &WorldTerrain) -> Vec<TerrainRequest> {
++    let field = world.field().expect("the field");
++    let size = (256u32, 192u32);
++    let lod = LodParams {
++        cells: 16,
++        viewport_h_px: f64::from(size.1),
++        tau_px: 3.0,
++        max_level: planet_frame::production_finest_level(16),
++        radius_m: world.radius_m(),
++        max_height_m: LodParams::earth_1080p().max_height_m.max(field.max_abs_height_m()),
++        ..LodParams::earth_1080p()
++    };
++    let lens = Camera {
++        position: PlanetFixed(Vec3::new(0.0, 0.0, 0.0)),
++        forward: Vec3::new(0.0, 0.0, 1.0),
++        up: Vec3::new(0.0, 1.0, 0.0),
++        fov_y_rad: lod.fov_y_rad,
++        aspect: f64::from(size.0) / f64::from(size.1),
++        near_m: 0.5,
++    };
++    let path = PathLog::from_text(PATH_TEXT).expect("the path parses");
++    let samples: Vec<_> = path.samples().collect();
++    FLOWN
++        .iter()
++        .map(|&k| samples[k])
++        .map(|s| TerrainRequest {
++            camera: rotate_camera(s.camera(&lens), LON_SHIFT_DEG.to_radians()),
++            size,
++            view: TerrainView::Level,
++            lod: lod.clone(),
++            face_mapping: TangentWarp.id().to_string(),
++            seed: field.seed(),
++        })
++        .collect()
++}
++
++/// `v` rotated about +z by `a` radians.
++fn rotate_z(v: Vec3, a: f64) -> Vec3 {
++    let (s, c) = (libm::sin(a), libm::cos(a));
++    Vec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z)
++}
++
++/// The camera rotated about the polar axis by `a` radians (position, forward and up; the lens unchanged).
++fn rotate_camera(cam: Camera, a: f64) -> Camera {
++    Camera { position: PlanetFixed(rotate_z(cam.position.0, a)), forward: rotate_z(cam.forward, a), up: rotate_z(cam.up, a), ..cam }
++}
++
++/// The counts of one variant, with the path-proof assertions of TEST-252 checked on the way.
++fn counts(variant: &str) -> (PathCounts, Vec<f64>) {
++    let world = world(variant);
++    let reqs = requests(&world);
++    assert_eq!(reqs.len(), FLOWN_POSES);
++    // Path proof: each pose is the recorded one rotated by LON_SHIFT_DEG, nothing else (rotated back, it is the recording).
++    let path = PathLog::from_text(PATH_TEXT).expect("the path parses");
++    let samples: Vec<_> = path.samples().collect();
++    for (i, (req, s)) in reqs.iter().zip(FLOWN.iter().map(|&k| samples[k])).enumerate() {
++        let back = rotate_camera(req.camera, -LON_SHIFT_DEG.to_radians());
++        let d = |a: Vec3, b: [f64; 3]| (a - Vec3::new(b[0], b[1], b[2])).length();
++        assert!(
++            d(back.position.0, s.position) < 1e-6 && d(back.forward, s.forward) < 1e-12 && d(back.up, s.up) < 1e-12,
++            "pose {i} is not the recorded pose rotated by {LON_SHIFT_DEG} deg"
++        );
++    }
++    let ctx = GpuContext::new(AdapterPolicy::Software).expect("the software adapter");
++    let c = run_path_counts(&ctx, &world, &reqs, planet_streaming::GenWorkers::new(4)).expect("the path runs");
++
++    // The real PlanWorker ran for every pose and the plans completed.
++    assert!(c.submitted >= c.poses as u64, "{variant}: the worker was asked for {} plans for {} poses", c.submitted, c.poses);
++    assert!(c.plans_completed >= c.poses as u64, "{variant}: the worker finished {} plans for {} poses", c.plans_completed, c.poses);
++    // Tiles went through MeshSource.
++    assert!(c.requests_made > 0 && c.completed > 0, "{variant}: no tile requested or generated: {c:?}");
++    assert!(c.completed <= c.requests_made, "{variant}: {} tiles generated of {} requested", c.completed, c.requests_made);
++    // Every pose ended on the synchronous frame with nothing blank.
++    assert_eq!(c.settled.len(), c.poses, "{variant}: one settled frame per pose");
++    for (i, p) in c.settled.iter().enumerate() {
++        assert_eq!(p.kind, DrawKind::Exact, "{variant}: pose {i} settled on {:?}", p.kind);
++        assert_eq!(p.blank, 0, "{variant}: pose {i} has {} blank nodes", p.blank);
++    }
++    assert!(
++        c.exact_frames > 0 && c.exact_frames <= c.frames,
++        "{variant}: {} synchronous frames of {} drawn (a pose whose plan equals the last drawn draws nothing new)",
++        c.exact_frames,
++        c.frames
++    );
++    // The rig's plan is the reference planner's plan over the same field.
++    let field = world.field().expect("the field");
++    let heights: Vec<f64> = reqs.iter().map(|r| field.height(r.camera.position.0.normalized())).collect();
++    if std::env::var_os("TEST252_DEBUG").is_some() {
++        let h: Vec<String> = heights.iter().map(|h| format!("{h:.0}")).collect();
++        eprintln!("test252 {variant} ground heights per pose: {}", h.join(" "));
++        let hashes: Vec<String> = c.settled.iter().map(|p| format!("{:x}", p.plan_hash & 0xffff)).collect();
++        eprintln!("test252 {variant} plan hashes: {}", hashes.join(" "));
++    }
++    for (i, (req, p)) in reqs.iter().zip(&c.settled).enumerate() {
++        let reference = planet_frame::plan_terrain_field(req, field.as_ref()).expect("the reference plan");
++        assert_eq!(p.plan_hash, reference.plan_hash(), "{variant}: pose {i}: the rig drew another plan than plan_terrain_field");
++    }
++    (c, heights)
++}
++
++fn baseline() -> BTreeMap<String, String> {
++    BASELINE_TEXT
++        .lines()
++        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
++        .map(|l| {
++            let (k, v) = l.split_once(' ').unwrap_or_else(|| panic!("a baseline line is 'key value': '{l}'"));
++            (k.to_string(), v.to_string())
++        })
++        .collect()
++}
++
++fn baseline_text(all: &[(&str, PathCounts)]) -> String {
++    let mut s = String::from(
++        "# TEST-252 frozen baseline: recorded 2026-12-21 at main 9a7de332f plus the TEST-252 counters, on tests/data/test252-path.txt (9 poses, rotated 208 deg about +z), by oracle_test252 with TEST252_WRITE_BASELINE=1.\n# Re-recording needs an owner decision line. key value; the gate per counter is in oracle_test252.rs (TEST-252).\n",
++    );
++    s += &format!("baseline_main {BASELINE_MAIN}\npath_hash {PATH_HASH:016x}\npath_poses {PATH_POSES}\nflown_poses {FLOWN_POSES}\n");
++    for (variant, c) in all {
++        for (name, v) in c.gated() {
++            s += &format!("{variant}.{name} {v}\n");
++        }
++        let per: Vec<String> = c.capped_per_pose().iter().map(usize::to_string).collect();
++        s += &format!("{variant}.capped_per_pose {}\n", per.join(","));
++    }
++    s
++}
++
++// spec: TEST-252
++#[test]
++fn the_path_input_is_the_recording() {
++    let hash = fnv1a(PATH_TEXT);
++    assert_eq!(hash, PATH_HASH, "tests/data/test252-path.txt changed (hash now {hash:#018x}): the baseline belongs to the old file");
++    assert_eq!(PathLog::from_text(PATH_TEXT).expect("the path parses").len(), PATH_POSES);
++    let b = baseline();
++    assert_eq!(b.get("path_hash").map(String::as_str), Some(format!("{PATH_HASH:016x}").as_str()), "the baseline is of another path");
++    assert_eq!(b.get("path_poses").map(String::as_str), Some(PATH_POSES.to_string().as_str()));
++}
++
++// spec: TEST-252
++#[test]
++fn work_counts_on_the_recorded_path_do_not_exceed_main() {
++    let runs: Vec<(&str, (PathCounts, Vec<f64>))> = VARIANTS.iter().map(|v| (*v, counts(v))).collect();
++    let all: Vec<(&str, PathCounts)> = runs.iter().map(|(v, (c, _))| (*v, c.clone())).collect();
++    for (v, c) in &all {
++        eprintln!("test252 {v}: {:?} frames {} exact {}", c.gated(), c.frames, c.exact_frames);
++    }
++    // Sensitivity (path proof): the relief reaches the planner on this path, else a count that holds proves nothing for the relief.
++    let (plain, relief) = (&all[0].1, &all[1].1);
++    let differs = plain.settled.iter().zip(&relief.settled).any(|(a, b)| a.plan_hash != b.plan_hash)
++        || plain.gated() != relief.gated()
++        || plain.capped_per_pose() != relief.capped_per_pose();
++    let heights: Vec<String> = runs[1].1 .1.iter().map(|h| format!("{h:.1}")).collect();
++    assert!(
++        differs,
++        "relief not exercised: the plain and the relief world draw the same plans and count the same on the path; ground heights per pose (m): {}",
++        heights.join(" ")
++    );
++    if std::env::var_os("TEST252_WRITE_BASELINE").is_some() {
++        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/test252-main.txt");
++        std::fs::write(&path, baseline_text(&all)).expect("the baseline is written");
++        eprintln!("test252: baseline written to {}", path.display());
++        return;
++    }
++    let b = baseline();
++    assert!(
++        b.get("baseline_main").map(String::as_str) == Some(BASELINE_MAIN),
++        "the frozen baseline is not the one recorded at main {BASELINE_MAIN}: re-recording needs an owner decision line (TEST-252)"
++    );
++    // Frozen: each variant against its own recording.
++    let mut failed = false;
++    let mut frozen = Vec::new();
++    for (variant, c) in &all {
++        failed |= !gate_table(&b, variant, c, &mut frozen);
++    }
++    // E2: the relief world against the no-relief world's recording, by the same rules (owner, 2026-12-21).
++    let mut e2 = Vec::new();
++    failed |= !gate_table(&b, "plain", &all[1].1, &mut e2);
++    let report = format!(
++        "frozen: each variant against its own baseline\n{}\nE2: earth against plain (no relief) baseline\n{}",
++        frozen.join("\n"),
++        e2.join("\n")
++    );
++    eprintln!("test252 gate:\n{report}");
++    assert!(!failed, "work on the recorded path broke the TEST-252 gate against the frozen baseline:\n{report}");
++}
++
++/// Check `c` against the frozen baseline of `variant` by [`gate_holds`] and the held-back leaves per pose; one line per counter into
++/// `table` (baseline, measured, delta, delta %). Whether every counter held.
++fn gate_table(b: &BTreeMap<String, String>, variant: &str, c: &PathCounts, table: &mut Vec<String>) -> bool {
++    let mut held = true;
++    for (name, now) in c.gated() {
++        let key = format!("{variant}.{name}");
++        let base: u64 = b.get(&key).unwrap_or_else(|| panic!("no baseline for {key} in the frozen test252-main.txt")).parse().unwrap();
++        let ok = gate_holds(name, now, base);
++        held &= ok;
++        let delta = now as i64 - base as i64;
++        let pct = if base > 0 { 100.0 * delta as f64 / base as f64 } else { 0.0 };
++        table.push(format!("{key}: baseline {base} measured {now} delta {delta:+} ({pct:+.2} %) {}", if ok { "ok" } else { "FAIL" }));
++    }
++    let key = format!("{variant}.capped_per_pose");
++    let base: Vec<usize> = b[&key].split(',').filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
++    let ok = c.capped_per_pose() == base;
++    held &= ok;
++    table.push(format!("{key}: baseline {base:?} measured {:?} {}", c.capped_per_pose(), if ok { "ok" } else { "FAIL" }));
++    held
++}
++
++/// The owner's gate per counter against the frozen baseline (owner, 2026-12-21).
++fn gate_holds(name: &str, now: u64, base: u64) -> bool {
++    match name {
++        // One shared field per revision, built before the run: the path builds none.
++        "field_builds" => now == 0,
++        "residencies" | "capped" => now == base,
++        // Requests made: at most +0.5 % (owner, 2026-12-21); submitted plans: at most one more.
++        "requests_made" => now as f64 <= base as f64 * 1.005,
++        "submitted" => now <= base + 1,
++        // E2 allowance (owner, 2026-12-21); later sprints must not widen it.
++        "completed" => now as f64 <= base as f64 * 1.02,
++        other => panic!("no TEST-252 rule for the counter {other}"),
++    }
++}
++
++// spec: TEST-252
++#[test]
++#[ignore = "STATUS_ACCESS_VIOLATION when run in one process beside the gate test (two run_script rigs at once on the software adapter, 2026-12-21); tracked in docs/status.md"]
++fn the_path_builds_one_field_per_revision() {
++    for v in VARIANTS {
++        let (c, _) = counts(v);
++        let bound = 1 + EDITS + LEGIT_CALLERS;
++        assert!(
++            c.field_builds <= bound,
++            "{v}: {} field builds over {} poses, at most {bound} (1 + {EDITS} edits + {LEGIT_CALLERS} callers)",
++            c.field_builds,
++            c.poses
++        );
++    }
++}
++
++// spec: TEST-252
++#[test]
++fn the_field_callers_of_the_app_are_the_listed_ones() {
++    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
++    let mut found: BTreeMap<String, usize> = BTreeMap::new();
++    let mut stack = vec![dir.clone()];
++    while let Some(d) = stack.pop() {
++        for e in std::fs::read_dir(&d).expect("src is readable") {
++            let p = e.expect("entry").path();
++            if p.is_dir() {
++                stack.push(p);
++            } else if p.extension().is_some_and(|x| x == "rs") {
++                let n = std::fs::read_to_string(&p).expect("a source file").matches(".field()").count();
++                if n > 0 {
++                    found.insert(p.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/"), n);
++                }
++            }
++        }
++    }
++    let listed: BTreeMap<String, usize> = FIELD_CALLERS.iter().filter(|(_, n)| *n > 0).map(|(f, n)| (f.to_string(), *n)).collect();
++    assert_eq!(found, listed, "a `.field()` caller was added or removed in crates/app/src: the window's loop is not run by TEST-252, so name it in FIELD_CALLERS and the spec detail");
++}
 diff --git a/crates/generators/src/chain.rs b/crates/generators/src/chain.rs
 index dd2af7e61..dd3e79ff5 100644
 --- a/crates/generators/src/chain.rs
@@ -201,10 +968,37 @@ index d616d3132..ab38fc396 100644
          let Some(stage) = &self.local_relief else {
              return 0.0;
 diff --git a/crates/generators/src/erosion_relief.rs b/crates/generators/src/erosion_relief.rs
-index 61dd664b1..f6b588000 100644
+index 61dd664b1..555de5be8 100644
 --- a/crates/generators/src/erosion_relief.rs
 +++ b/crates/generators/src/erosion_relief.rs
-@@ -417,6 +417,27 @@ impl ErosionField<'_> {
+@@ -166,6 +166,26 @@ thread_local! {
+     static BOWL_BOX_MEMO: RefCell<BowlBoxCache> = RefCell::new(BowlBoxCache::empty());
+ }
+ 
++/// Seeds whose lithology the process keeps (a field per call on main builds a relief stage per call; TEST-252).
++const LITHOLOGY_SEEDS: usize = 4;
++
++/// The lithology of `seed` (the `hardness` driver's input), built once per process and seed: a pure function of the seed, so a field reads
++/// the same bits from the shared value as from its own. Building it is a whole-sphere province lattice, which a field per plan, residency
++/// pass or tile load would otherwise repeat on every build.
++fn seed_lithology(seed: u64) -> Arc<crate::lithology::Lithology> {
++    static SHARED: std::sync::Mutex<Vec<(u64, Arc<crate::lithology::Lithology>)>> = std::sync::Mutex::new(Vec::new());
++    let mut held = SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++    if let Some((_, l)) = held.iter().find(|(s, _)| *s == seed) {
++        return l.clone();
++    }
++    let l = Arc::new(crate::lithology::Lithology::new(&crate::classes::ClassSource::new(seed), 8));
++    if held.len() == LITHOLOGY_SEEDS {
++        held.remove(0);
++    }
++    held.push((seed, l.clone()));
++    l
++}
++
+ /// The compiled relief of a field and the inputs it makes once (the seed's lithology for the `hardness` driver, and lazy node-product pyramid tiles).
+ pub struct ReliefStage {
+     pub(super) lr: Arc<LocalRelief>,
+@@ -417,6 +437,27 @@ impl ErosionField<'_> {
          Self::relief_base(e, crease, km) + fade * plain
      }
  
@@ -232,6 +1026,16 @@ index 61dd664b1..f6b588000 100644
      /// One read of the relief stage at `dir` through the full source. For tests and probes.
      #[doc(hidden)]
      pub fn relief_sample_at(&self, dir: Vec3) -> ReliefSample {
+@@ -817,8 +858,7 @@ impl ErosionField<'_> {
+             }
+         }
+         if lr.reads_driver(5) {
+-            let lith =
+-                stage.lithology.get_or_init(|| Arc::new(crate::lithology::Lithology::new(&crate::classes::ClassSource::new(self.seed), 8)));
++            let lith = stage.lithology.get_or_init(|| seed_lithology(self.seed));
+             nd[5] = lith.hardness(d);
+         }
+         let (mut soil, mut moisture, mut erosion, mut fill) = (crate::drivers::NEUTRAL_SOIL_M, crate::drivers::NEUTRAL_MOISTURE, 0.0, 0.0);
 diff --git a/crates/generators/src/height.rs b/crates/generators/src/height.rs
 index 7002a5672..2e22d9401 100644
 --- a/crates/generators/src/height.rs
@@ -269,36 +1073,38 @@ index 7002a5672..2e22d9401 100644
          (**self).tile_heights_filtered(map, id, res)
      }
 diff --git a/crates/generators/src/mesh.rs b/crates/generators/src/mesh.rs
-index 3bd6ab574..05cc23cc8 100644
+index 3bd6ab574..1028f35c6 100644
 --- a/crates/generators/src/mesh.rs
 +++ b/crates/generators/src/mesh.rs
-@@ -110,7 +110,14 @@ fn mesh_key_chain(height_key: u64, cells: u32, body_params: u64, version: u32, s
+@@ -110,7 +110,15 @@ fn mesh_key_chain(height_key: u64, cells: u32, body_params: u64, version: u32, s
      hash_u64s(
          0x006d_6573,
          &[
 -            u64::from(version),
 +            // SPIKE-167 (throwaway): the material-slope block re-keys every tile while its switch is on.
-+            u64::from(version) + if crate::compact::spike_material_slope_on() {
-+                0x167_0000
-+                    + std::env::var("PLANET_SPIKE_MATERIAL_LEVEL").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
-+                    + if crate::compact::spike_material_relief_free() { 0x100 } else { 0 }
-+            } else {
-+                0
-+            },
++            u64::from(version)
++                + if crate::compact::spike_material_slope_on() {
++                    0x167_0000
++                        + std::env::var("PLANET_SPIKE_MATERIAL_LEVEL").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
++                        + if crate::compact::spike_material_relief_free() { 0x200 } else { 0 }
++                } else {
++                    0
++                },
              u64::from(crate::height::KEY_FORMAT_VERSION),
              height_key,
              u64::from(cells),
 diff --git a/crates/generators/src/stamp.rs b/crates/generators/src/stamp.rs
-index 7f7ad6bcd..b037bfa8b 100644
+index 7f7ad6bcd..3d444c804 100644
 --- a/crates/generators/src/stamp.rs
 +++ b/crates/generators/src/stamp.rs
-@@ -755,6 +755,10 @@ impl HeightField for StampStage<'_> {
+@@ -755,6 +755,11 @@ impl HeightField for StampStage<'_> {
      fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
          self.base.tile_deviation_bound_m(tile, cells, radius_m)
      }
-+    // SPIKE-167 (throwaway): forwarded (authored stamps ignored in the spike).
++    // SPIKE-167 (throwaway): the relief-free read through the stamp stage.
 +    fn relief_free_heights(&self, dirs: &[planet_core::Vec3]) -> Option<Vec<f64>> {
-+        self.base.relief_free_heights(dirs)
++        // SPIKE-167: the pre-relief surface with the authored stamps and lines over it (GEN-026, GEN-028): the stage applied to the base's relief-free heights.
++        self.base.relief_free_heights(dirs).map(|base| self.add_stamps(dirs, base, &|| false))
 +    }
  
      fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
@@ -375,3 +1181,502 @@ index 495065319..eb41ee304 100644
          vec4<f32>(climate.y, drv.x, drv.y, drv.z),
          vec4<f32>(chn.x, chn.y, material_breakup(in.node_index, in.local, up), 0.0),
      );
+diff --git a/crates/streaming/src/lib.rs b/crates/streaming/src/lib.rs
+index 2637c3b29..c9384d04a 100644
+--- a/crates/streaming/src/lib.rs
++++ b/crates/streaming/src/lib.rs
+@@ -669,6 +669,9 @@ pub struct StreamStats {
+     pub queued_by_class: [usize; 3],
+     /// Jobs handed to the spawner.
+     pub dispatched: u64,
++    /// Requests that entered the queue (a tile asked for again after a cancel or an eviction counts again): what the scheduler asked
++    /// the source for, before any job was dispatched (TEST-252).
++    pub requests_made: u64,
+     /// Dispatch attempts that found no slot (every slot in use or still retiring, nothing evictable for that class).
+     pub blocked: u64,
+     /// Slots of the main pool: in use (resident plus in flight), retiring, free.
+@@ -1561,6 +1564,7 @@ impl<T: Send + Sync + 'static> Streamer<T> {
+         let queued = self.queue.insert(t, class as u8, 0, self.pools.kind_of(t) as usize);
+         if queued {
+             self.work.updated += 1;
++            self.stats.requests_made += 1;
+             self.requested.insert(t, (self.clock.now_ms(), self.stale.contains(&t)));
+         }
+         queued
+@@ -1573,6 +1577,7 @@ impl<T: Send + Sync + 'static> Streamer<T> {
+         let rank = if class == RequestClass::Draw { 0 } else { u64::from(t.level()) };
+         if self.queue.insert(t, class as u8, rank, self.pools.kind_of(t) as usize) {
+             self.work.updated += 1;
++            self.stats.requests_made += 1;
+             self.requested.insert(t, (self.clock.now_ms(), self.stale.contains(&t)));
+         }
+     }
+diff --git a/xtask/src/agentguard.rs b/xtask/src/agentguard.rs
+index 53740c862..1aebdfbc1 100644
+--- a/xtask/src/agentguard.rs
++++ b/xtask/src/agentguard.rs
+@@ -208,6 +208,7 @@ fn json_escape(s: &str) -> String {
+ pub struct GuardContext {
+     pub quiet_age_min: Option<u64>,
+     pub exclusive_holder: Option<String>,
++    pub stale_holders: Vec<heavy::StaleHolder>,
+     pub mode: AgentMode,
+     pub owned_root: String,
+     pub git_common_dir: String,
+@@ -220,6 +221,7 @@ impl Default for GuardContext {
+         Self {
+             quiet_age_min: None,
+             exclusive_holder: None,
++            stale_holders: Vec::new(),
+             mode: AgentMode::Companion,
+             owned_root: "c:/dev/ag2_serious-planet-builder".into(),
+             git_common_dir: "c:/dev/ag2_serious-planet-builder/.git".into(),
+@@ -231,8 +233,6 @@ impl Default for GuardContext {
+ 
+ impl GuardContext {
+     pub fn from_system(root: &Path, workspace_hint: Option<&str>) -> Self {
+-        let mut quiet_age_min: Option<u64> = None;
+-        let mut exclusive_holder: Option<String> = None;
+         let mut dirs = Vec::new();
+         if let Some(d) = heavy::state_dir() {
+             dirs.push(d);
+@@ -243,23 +243,28 @@ impl GuardContext {
+                 dirs.push(p);
+             }
+         }
++        Self::from_state_dirs(&dirs, root, workspace_hint)
++    }
++
++    /// Build a `GuardContext` by probing explicit heavy state directories (BUILD-097; `CON-04`: injectable for tests).
++    pub fn from_state_dirs(dirs: &[PathBuf], root: &Path, workspace_hint: Option<&str>) -> Self {
++        let mut quiet_age_min: Option<u64> = None;
++        let mut exclusive_holder: Option<String> = None;
++        let mut stale_holders: Vec<heavy::StaleHolder> = Vec::new();
+         for d in dirs {
+             if quiet_age_min.is_none() {
+-                if let Some(age) = heavy::quiet_age(&d) {
++                if let Some(age) = heavy::quiet_age(d) {
+                     let mins = age.as_secs() / 60;
+                     if mins < 60 {
+                         quiet_age_min = Some(mins);
+                     }
+                 }
+             }
++            let probe = heavy::probe_holders(d);
+             if exclusive_holder.is_none() {
+-                for note in heavy::holder_notes(&d) {
+-                    if note.contains("exclusive)") || note.contains(", exclusive") {
+-                        exclusive_holder = Some(note);
+-                        break;
+-                    }
+-                }
++                exclusive_holder = probe.exclusive_holder;
+             }
++            stale_holders.extend(probe.stale_holders);
+         }
+ 
+         let layout = workspace_hint.map(Path::new).and_then(resolve_git_layout).or_else(|| resolve_git_layout(root));
+@@ -281,7 +286,7 @@ impl GuardContext {
+             }
+         };
+ 
+-        Self { quiet_age_min, exclusive_holder, mode, owned_root, git_common_dir, lead_cid, slot_leases }
++        Self { quiet_age_min, exclusive_holder, stale_holders, mode, owned_root, git_common_dir, lead_cid, slot_leases }
+     }
+ 
+     pub fn resolve_role<'a>(&'a self, conversation_id: Option<&str>) -> Option<LeadRole<'a>> {
+@@ -1860,6 +1865,13 @@ fn ensure_guard_bin(root: &Path) -> Result<PathBuf, String> {
+     Ok(dst)
+ }
+ 
++/// Emit diagnostic lines for any stale holder notes to `err` without deleting files (BUILD-097).
++pub fn write_stale_holders(ctx: &GuardContext, err: &mut impl std::io::Write) {
++    for stale in &ctx.stale_holders {
++        let _ = writeln!(err, "{}", stale.format_line());
++    }
++}
++
+ pub fn run(root: &Path, args: &[String]) -> Res {
+     if args.iter().any(|a| a == "--refresh-bin") {
+         let dst = ensure_guard_bin(root)?;
+@@ -1873,6 +1885,7 @@ pub fn run(root: &Path, args: &[String]) -> Res {
+     std::io::stdin().read_to_string(&mut raw).map_err(|e| format!("read stdin: {e}"))?;
+     let workspace_hint = parse_hook_input(&raw).ok().and_then(|i| i.workspace_path);
+     let ctx = GuardContext::from_system(root, workspace_hint.as_deref());
++    write_stale_holders(&ctx, &mut std::io::stderr());
+     let _ = SystemTime::now();
+     println!("{}", evaluate(&raw, &ctx).to_json());
+     Ok(())
+@@ -2460,4 +2473,69 @@ mod tests {
+             assert_eq!(d.kind, DecisionKind::Deny, "expected deny for {denied}: {d:?}");
+         }
+     }
++
++    // spec: BUILD-097
++    #[test]
++    fn guard_context_checks_live_lock_or_pid_reports_stale_holders_and_blocks_noteless_locks() {
++        let base = std::env::temp_dir().join(format!("ag2-guard-stale-holder-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&base);
++        let state = base.join("heavy");
++        let repo = base.join("repo");
++        std::fs::create_dir_all(&state).unwrap();
++        std::fs::create_dir_all(repo.join(".git")).unwrap();
++        let cargo_hook = hook("run_command", "CommandLine", "cargo xtask check");
++
++        // 1. Live PID + held exclusive lock -> blocks.
++        let excl = heavy::Req { slots: 2, exclusive: true };
++        let live_guard = heavy::try_acquire_in(&state, "prepush", excl).unwrap().expect("free");
++        let ctx_live = GuardContext::from_state_dirs(std::slice::from_ref(&state), &repo, None);
++        assert_eq!(evaluate(&cargo_hook, &ctx_live).kind, DecisionKind::Deny, "live PID + held lock must block");
++        assert!(ctx_live.stale_holders.is_empty(), "{:?}", ctx_live.stale_holders);
++        drop(live_guard);
++
++        // 2. Dead PID + lock free -> passes with a "stale holder" line (path, PID, age), file untouched.
++        let dead_pid = {
++            #[cfg(windows)]
++            let mut child = std::process::Command::new("cmd").args(["/C", "exit", "0"]).spawn().unwrap();
++            #[cfg(not(windows))]
++            let mut child = std::process::Command::new("true").spawn().unwrap();
++            let id = child.id();
++            let _ = child.wait();
++            id
++        };
++        let stale_file = state.join("heavy.holder");
++        let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
++        std::fs::write(
++            &stale_file,
++            format!(
++                "prepush (process {dead_pid}, in ag2_serious-planet-builder, since {} s after the epoch, exclusive)",
++                now.saturating_sub(180)
++            ),
++        )
++        .unwrap();
++        let ctx_stale = GuardContext::from_state_dirs(std::slice::from_ref(&state), &repo, None);
++        assert_eq!(evaluate(&cargo_hook, &ctx_stale), Decision::allow(), "dead PID + free lock must pass");
++        let mut stderr_buf = Vec::new();
++        write_stale_holders(&ctx_stale, &mut stderr_buf);
++        let stderr_text = String::from_utf8(stderr_buf).unwrap();
++        assert!(
++            stderr_text.contains("stale holder:")
++                && stderr_text.contains(&stale_file.display().to_string())
++                && stderr_text.contains(&format!("pid {dead_pid}"))
++                && stderr_text.contains("age 3m"),
++            "expected stale holder diagnostic line, got: {stderr_text:?}"
++        );
++        assert!(stale_file.exists(), "stale holder file must not be deleted silently");
++        std::fs::remove_file(&stale_file).unwrap();
++
++        // 3. Held OS lock without a note -> blocks.
++        let lock_file =
++            std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(state.join("heavy.lock")).unwrap();
++        lock_file.lock().unwrap();
++        let ctx_noteless = GuardContext::from_state_dirs(std::slice::from_ref(&state), &repo, None);
++        assert_eq!(evaluate(&cargo_hook, &ctx_noteless).kind, DecisionKind::Deny, "held lock without a note must block");
++        drop(lock_file);
++
++        let _ = std::fs::remove_dir_all(&base);
++    }
+ }
+diff --git a/xtask/src/heavy.rs b/xtask/src/heavy.rs
+index 8b5ac85e4..f28ae1e20 100644
+--- a/xtask/src/heavy.rs
++++ b/xtask/src/heavy.rs
+@@ -103,6 +103,180 @@ pub fn holder_notes(dir: &Path) -> Vec<String> {
+     (0..MAX_SLOTS).filter_map(|k| std::fs::read_to_string(holder_path(dir, k)).ok()).filter(|n| !n.trim().is_empty()).collect()
+ }
+ 
++/// Whether a holder note marks an exclusive heavy lock (holds every slot).
++pub fn is_exclusive_note(note: &str) -> bool {
++    note.contains("exclusive)") || note.contains(", exclusive")
++}
++
++/// Parse the process id from a holder note (`... (process <pid>, ...)`).
++pub fn parse_holder_pid(note: &str) -> Option<u32> {
++    let rest = note.split("(process ").nth(1)?;
++    let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
++    if digits.is_empty() {
++        return None;
++    }
++    digits.parse::<u32>().ok()
++}
++
++/// Estimate the age of a holder note from its `since <secs> s after the epoch` timestamp, falling back to file mtime.
++pub fn holder_note_age(path: &Path, note: &str, now: u64) -> Option<Duration> {
++    if let Some(since) = note.split("since ").nth(1).and_then(|s| s.split(' ').next()).and_then(|s| s.parse::<u64>().ok()) {
++        return Some(Duration::from_secs(now.saturating_sub(since)));
++    }
++    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
++    Some(SystemTime::now().duration_since(modified).unwrap_or_default())
++}
++
++/// Whether OS process `pid` is currently alive (non-zombie).
++#[cfg(windows)]
++pub fn pid_is_alive(pid: u32) -> bool {
++    if pid == 0 {
++        return false;
++    }
++    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
++    const STILL_ACTIVE: u32 = 259;
++    const ERROR_ACCESS_DENIED: i32 = 5;
++    #[link(name = "kernel32")]
++    extern "system" {
++        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
++        fn GetExitCodeProcess(handle: *mut std::ffi::c_void, code: *mut u32) -> i32;
++        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
++    }
++    // SAFETY: `OpenProcess` takes only scalar arguments and returns either NULL or a handle closed below.
++    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
++    if handle.is_null() {
++        return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
++    }
++    let mut code: u32 = 0;
++    // SAFETY: `handle` is non-null from `OpenProcess` and `code` is a valid out-pointer.
++    let ok = unsafe { GetExitCodeProcess(handle, &mut code) };
++    // SAFETY: `handle` is a valid non-null handle returned by `OpenProcess`.
++    unsafe {
++        CloseHandle(handle);
++    }
++    ok != 0 && code == STILL_ACTIVE
++}
++
++/// Whether OS process `pid` is currently alive (non-zombie).
++#[cfg(unix)]
++pub fn pid_is_alive(pid: u32) -> bool {
++    if pid == 0 {
++        return false;
++    }
++    if Path::new("/proc").is_dir() {
++        let proc_dir = PathBuf::from(format!("/proc/{pid}"));
++        if !proc_dir.exists() {
++            return false;
++        }
++        if let Ok(stat) = std::fs::read_to_string(proc_dir.join("stat")) {
++            if let Some(after_comm) = stat.rsplit_once(')').map(|(_, rest)| rest.trim_start()) {
++                if let Some(state) = after_comm.chars().next() {
++                    return !matches!(state, 'Z' | 'X' | 'x');
++                }
++            }
++        }
++        return true;
++    }
++    const EPERM: i32 = 1;
++    extern "C" {
++        fn kill(pid: i32, sig: i32) -> i32;
++    }
++    let Ok(raw_pid) = i32::try_from(pid) else {
++        return false;
++    };
++    // SAFETY: `kill(pid, 0)` performs only an existence/permission check without sending a signal.
++    let rc = unsafe { kill(raw_pid, 0) };
++    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(EPERM)
++}
++
++/// Whether slot `slot`'s OS file lock (`heavy.lock*`) is currently held by another open handle.
++/// Never creates missing lock files or deletes existing files.
++pub fn slot_lock_is_held(dir: &Path, slot: usize) -> bool {
++    let lp = lock_path(dir, slot);
++    match OpenOptions::new().read(true).write(true).open(&lp) {
++        Ok(file) => match file.try_lock() {
++            Ok(()) => false,
++            Err(TryLockError::WouldBlock) => true,
++            Err(_) => true,
++        },
++        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
++        Err(_) => true,
++    }
++}
++
++/// A stale `heavy.holder*` sidecar note whose OS lock is free and whose PID is no longer alive (BUILD-097).
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct StaleHolder {
++    pub path: PathBuf,
++    pub pid: Option<u32>,
++    pub age_secs: Option<u64>,
++    pub note: String,
++}
++
++impl StaleHolder {
++    /// Human-readable diagnostic naming path, PID, and age (`stale holder: ...`).
++    pub fn format_line(&self) -> String {
++        let pid_s = self.pid.map_or_else(|| "unknown".to_string(), |p| p.to_string());
++        let age_s = match self.age_secs {
++            Some(s) if s >= 3600 => format!("{}h {}m ({s}s)", s / 3600, (s % 3600) / 60),
++            Some(s) if s >= 60 => format!("{}m {}s ({s}s)", s / 60, s % 60),
++            Some(s) => format!("{s}s"),
++            None => "unknown".to_string(),
++        };
++        format!("stale holder: {} (pid {pid_s}, age {age_s}; ignored, not deleted)", self.path.display())
++    }
++}
++
++/// Result of probing `heavy.lock*` and `heavy.holder*` files in a state directory (BUILD-097).
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct HolderProbe {
++    /// Active exclusive lock description (either a live exclusive holder note, or a held OS lock without a note).
++    pub exclusive_holder: Option<String>,
++    /// Stale holder notes found (OS lock free and PID dead), reported and ignored, never deleted.
++    pub stale_holders: Vec<StaleHolder>,
++}
++
++/// Probe `dir` for live exclusive locks and stale holder notes with injectable clock and PID check (`CON-04`, BUILD-097).
++pub fn probe_holders_with<F: Fn(u32) -> bool>(dir: &Path, now: u64, is_alive: F) -> HolderProbe {
++    let mut out = HolderProbe::default();
++    for k in 0..MAX_SLOTS {
++        let lp = lock_path(dir, k);
++        let hp = holder_path(dir, k);
++        let lock_held = slot_lock_is_held(dir, k);
++        let note_opt = std::fs::read_to_string(&hp).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
++        match (lock_held, note_opt) {
++            (true, Some(note)) => {
++                if is_exclusive_note(&note) && out.exclusive_holder.is_none() {
++                    out.exclusive_holder = Some(note);
++                }
++            }
++            (true, None) => {
++                if out.exclusive_holder.is_none() {
++                    out.exclusive_holder = Some(format!("held OS lock without holder note ({})", lp.display()));
++                }
++            }
++            (false, Some(note)) => {
++                let pid = parse_holder_pid(&note);
++                if pid.is_some_and(&is_alive) {
++                    if is_exclusive_note(&note) && out.exclusive_holder.is_none() {
++                        out.exclusive_holder = Some(note);
++                    }
++                } else {
++                    let age_secs = holder_note_age(&hp, &note, now).map(|d| d.as_secs());
++                    out.stale_holders.push(StaleHolder { path: hp, pid, age_secs, note });
++                }
++            }
++            (false, None) => {}
++        }
++    }
++    out
++}
++
++/// Probe `dir` for live exclusive locks and stale holder notes using live OS checks (BUILD-097).
++pub fn probe_holders(dir: &Path) -> HolderProbe {
++    probe_holders_with(dir, now_secs(), pid_is_alive)
++}
++
+ /// The owner's flag file: while it exists every heavy command waits.
+ pub fn quiet_path(dir: &Path) -> PathBuf {
+     dir.join("quiet")
+@@ -1008,4 +1182,78 @@ mod tests {
+         assert!(try_acquire_in(&d, "test fast", TWO).unwrap().is_ok(), "slots free after prepush ends");
+         let _ = std::fs::remove_dir_all(&d);
+     }
++
++    // spec: BUILD-097
++    #[test]
++    fn holder_probe_distinguishes_live_locks_stale_notes_and_noteless_locks() {
++        let d = dir("holder-probe");
++        std::fs::create_dir_all(&d).unwrap();
++        let my_pid = std::process::id();
++        assert!(pid_is_alive(my_pid), "current process must be reported alive");
++        assert!(!pid_is_alive(0), "pid 0 is never a live holder");
++
++        // Spawn a tiny exited child to obtain a real dead OS PID.
++        let dead_pid = {
++            #[cfg(windows)]
++            let mut child = std::process::Command::new("cmd").args(["/C", "exit", "0"]).spawn().unwrap();
++            #[cfg(not(windows))]
++            let mut child = std::process::Command::new("true").spawn().unwrap();
++            let id = child.id();
++            let _ = child.wait();
++            id
++        };
++        assert!(!pid_is_alive(dead_pid), "exited child pid {dead_pid} must be reported dead");
++
++        // 1. Live PID + held exclusive OS lock -> blocks, zero stale notes.
++        let excl = Req { slots: 2, exclusive: true };
++        let live_guard = try_acquire_in(&d, "prepush", excl).unwrap().expect("free");
++        let live_probe = probe_holders(&d);
++        assert!(live_probe.exclusive_holder.as_deref().is_some_and(|h| h.contains("prepush")), "{live_probe:?}");
++        assert!(live_probe.stale_holders.is_empty(), "{live_probe:?}");
++        drop(live_guard);
++
++        // 2. Dead PID + lock free -> passes with stale holder line (path, PID, age), file NOT deleted.
++        let stale_path = holder_path(&d, 0);
++        let since = now_secs().saturating_sub(420);
++        std::fs::write(&stale_path, format!("prepush (process {dead_pid}, in ag2, since {since} s after the epoch, exclusive)")).unwrap();
++        let stale_probe = probe_holders(&d);
++        assert_eq!(stale_probe.exclusive_holder, None, "stale note must not block: {stale_probe:?}");
++        assert_eq!(stale_probe.stale_holders.len(), 1, "{stale_probe:?}");
++        let line = stale_probe.stale_holders[0].format_line();
++        assert!(
++            line.contains("stale holder:")
++                && line.contains(&stale_path.display().to_string())
++                && line.contains(&format!("pid {dead_pid}"))
++                && line.contains("age 7m"),
++            "unexpected stale line: {line}"
++        );
++        assert!(stale_path.exists(), "stale holder note must never be deleted silently");
++
++        // 3. Live PID with free lock (exclusive note) -> still blocks (lock OR PID rule).
++        let live_note_path = holder_path(&d, 0);
++        std::fs::write(&live_note_path, format!("prepush (process {my_pid}, in ag2, since {since} s after the epoch, exclusive)")).unwrap();
++        let pid_only_probe = probe_holders(&d);
++        assert!(pid_only_probe.exclusive_holder.is_some(), "live PID with exclusive note must block: {pid_only_probe:?}");
++        assert!(pid_only_probe.stale_holders.is_empty(), "{pid_only_probe:?}");
++        std::fs::remove_file(&live_note_path).unwrap();
++
++        // 4. Held OS lock without a holder note -> blocks (fail closed).
++        let raw_lock = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(lock_path(&d, 0)).unwrap();
++        raw_lock.lock().unwrap();
++        let noteless_probe = probe_holders(&d);
++        assert!(
++            noteless_probe.exclusive_holder.as_deref().is_some_and(|h| h.contains("without holder note")),
++            "held lock without note must block: {noteless_probe:?}"
++        );
++        drop(raw_lock);
++
++        // 5. Held shared slot WITH a shared note -> does NOT block as exclusive.
++        let shared_guard = try_acquire_in(&d, "test fast", TWO).unwrap().expect("slot free");
++        let shared_probe = probe_holders(&d);
++        assert_eq!(shared_probe.exclusive_holder, None, "shared slot must not block as exclusive: {shared_probe:?}");
++        assert!(shared_probe.stale_holders.is_empty(), "{shared_probe:?}");
++        drop(shared_guard);
++
++        let _ = std::fs::remove_dir_all(&d);
++    }
+ }
+diff --git a/xtask/src/lookcompare.rs b/xtask/src/lookcompare.rs
+index 7decc316d..85236ca88 100644
+--- a/xtask/src/lookcompare.rs
++++ b/xtask/src/lookcompare.rs
+@@ -30,6 +30,8 @@ pub struct Opts {
+     pub adapter: String,
+     pub run: String,
+     pub scale: Option<String>,
++    /// SPIKE-167 (throwaway): the ground pack every variant's stills bind (`test-render --ground-pack`).
++    pub ground_pack: Option<String>,
+     pub variants: Vec<Variant>,
+ }
+ 
+@@ -47,6 +49,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
+         adapter: "hardware".into(),
+         run: String::new(),
+         scale: None,
++        ground_pack: None,
+         variants: Vec::new(),
+     };
+     let mut it = args.iter();
+@@ -66,6 +69,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
+             }
+             "--run" => o.run = value(a)?,
+             "--scale" => o.scale = Some(value(a)?),
++            "--ground-pack" => o.ground_pack = Some(value(a)?),
+             "--variant" => {
+                 let name = value(a)?;
+                 if !plain(&name) {
+@@ -154,6 +158,9 @@ pub fn still_args(o: &Opts, v: &Variant, out: &Path) -> Vec<String> {
+     if let Some(s) = &o.seed {
+         a.extend(["--seed".to_string(), s.clone()]);
+     }
++    if let Some(g) = &o.ground_pack {
++        a.extend(["--ground-pack".to_string(), g.clone()]);
++    }
+     // Every still prints its variant (VIEW-069's `--note`): `<name> - <what>`, or the name alone when the variant says nothing of itself.
+     a.extend(["--note".to_string(), if v.what.is_empty() { v.name.clone() } else { format!("{} - {}", v.name, v.what) }]);
+     a
