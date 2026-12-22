@@ -1075,3 +1075,69 @@ fn the_material_agreement_is_logged_per_class_and_range_bin_and_counts_every_ins
         assert!(r.incompatible <= r.instances);
     }
 }
+
+// spec: GEN-241, GEN-242 (refusals do not depend on the terrain; a radius that is not a number is refused)
+#[test]
+fn a_capped_higher_tier_a_bad_radius_and_a_nan_height_are_handled_the_same_on_every_terrain() {
+    let mat = SurfaceMaterialTable::earth();
+    // Rock spacing 0.5 m: a rock cell holds far more than the candidate cap; the grass is fine.
+    let mut t = x2_table();
+    t.kinds[0].spacing_m = 0.5;
+    t.kinds[1].spacing_m = 0.5;
+    let grass = tier(CoverClass::GroundCover);
+    let cell = cells_around(centre(), level(CoverClass::GroundCover), 0)[0];
+    let mut wet = Synth::flat();
+    wet.liquid = Box::new(|_| 1.0);
+    for w in [Synth::flat(), wet] {
+        let e = place(&w, params(R, &mat, &t), cell, grass).unwrap_err();
+        assert!(e.contains("candidates"), "{e}");
+        assert!(cover_density(&w, params(R, &mat, &t), centre()).unwrap_err().contains("candidates"));
+    }
+    let t = x2_table();
+    for radius in [f64::NAN, 0.0, -1.0, f64::INFINITY] {
+        let w = Synth::flat();
+        assert!(cover_density(&w, params(radius, &mat, &t), centre()).is_err(), "radius {radius}");
+        assert!(place(&w, params(radius, &mat, &t), cell, grass).is_err(), "radius {radius}");
+    }
+    // A height that is not a number at the point itself: density 0 there, as place would keep nothing.
+    let mut nan = Synth::flat();
+    nan.height = Box::new(|d| if d.angle_to(centre()) * R < 1e-6 { f64::NAN } else { 300.0 });
+    assert!(cover_density(&nan, params(R, &mat, &t), centre()).unwrap().iter().all(|c| c.total == 0.0));
+}
+
+// spec: GEN-241, GEN-242 (the physical cutoff measures an analytic ramp at the limit, on small and large bodies)
+#[test]
+fn the_physical_cutoff_flips_at_the_limit_of_an_analytic_ramp_on_three_radii() {
+    let mat = SurfaceMaterialTable::earth();
+    let boulder = |max_k: f64| CoverKindTable {
+        kinds: vec![kind(1, "boulder", CoverClass::Rock, 6.0, 1.0, max_k, compat(&[(1, 0.9), (2, 0.6), (3, 0.25), (4, 0.12)]), vec![])],
+        rules: BTreeMap::new(),
+    };
+    let t = boulder(40.0);
+    for radius in [1_737_000.0, R, 60_000_000.0] {
+        let up = centre().normalized();
+        let east = Vec3::new(0.0, 0.0, 1.0).cross(up).normalized();
+        let ramp = move |theta_deg: f64| {
+            let k = libm::tan(theta_deg.to_radians());
+            move |d: Vec3| k * ((d * (1.0 / d.dot(up))).dot(east) * radius)
+        };
+        let world = |theta_deg: f64| {
+            let mut w = Synth::flat();
+            w.height = Box::new(ramp(theta_deg));
+            w
+        };
+        let p = params(radius, &mat, &t);
+        let tr = tier(CoverClass::Rock);
+        let below = cover_density(&world(39.7), p, centre()).unwrap();
+        let above = cover_density(&world(40.3), p, centre()).unwrap();
+        assert!(below[0].total > 0.0, "R {radius}: a 39.7-degree ramp is under a 40-degree cutoff");
+        assert_eq!(above[0].total, 0.0, "R {radius}: a 40.3-degree ramp is over it");
+        let cell = TileId::from_direction(&TangentWarp, centre(), tier_level(radius, tr));
+        let placed = place(&world(39.7), p, cell, tr).unwrap();
+        assert!(!placed.instances.is_empty());
+        let want = cos_deg(39.7);
+        for i in &placed.instances {
+            assert!((i.slope_cos - want).abs() < 2e-6, "R {radius}: slope_cos {} against {want}", i.slope_cos);
+        }
+    }
+}

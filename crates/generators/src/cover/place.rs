@@ -3,7 +3,7 @@
 //! A placement cell is a planet-fixed quadtree tile at one level per tier (never a LOD tile). A tier's stencil gives an equal-area count of candidates; a candidate
 //! is kept iff its rank is below the density `S` at its exact direction (the cell's shared-border lattice, the exact liquid and slope gates), no higher-ranked
 //! instance's footprint holds it (point-evaluated, never read from built cells) and the cell-edge rule does not drop it. Ported from the X2 spike
-//! (`spike/instancing-patch`); the slope is read in one place ([`CoverInputs::slope_cos`]) and the distribution hook is the neutral [`distribution_factor`].
+//! (`spike/instancing-patch`); the suitability reads GEN-221's slope in one place ([`CoverInputs::slope_cos`]), the candidate cutoff reads the height (ADR 0145 point 5, option (d)), and the distribution hook is the neutral [`distribution_factor`].
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -308,7 +308,7 @@ struct Region {
 
 impl Region {
     fn grow(self, by_m: f64) -> Self {
-        Self { centre: self.centre, radius_m: self.radius_m + by_m }
+        Self { centre: self.centre, radius_m: self.radius_m + by_m * (1.0 + 1e-9) + if by_m > 0.0 { 1e-6 } else { 0.0 } }
     }
 }
 
@@ -362,7 +362,7 @@ impl<'a> Ev<'a> {
         (a - b).length() * self.p.radius_m
     }
 
-    /// The one slope read of the module.
+    /// The one read of the suitability's slope (the lattice nodes' channel 0); the candidate cutoff is [`Ev::physical_slope_cos`].
     fn slope_cos(&self, d: Vec3) -> Result<f64, String> {
         self.inputs.slope_cos(d)
     }
@@ -656,11 +656,31 @@ fn capped_error(cell: TileId, tier: Tier, spacing_m: f64) -> String {
     format!("cell {cell:?} of {tier:?} would hold more than {MAX_CELL_CANDIDATES} candidates at its spacing of {spacing_m} m: the table is refused for this body")
 }
 
-/// `place(cell)`: every instance of `tier` the placement cell `cell` keeps (ADR 0145). `cell` is a tile of the level `tier_level`.
-pub fn place(inputs: &dyn CoverInputs, params: CoverParams<'_>, cell: TileId, tier: Tier) -> Result<PlacedCell, String> {
+/// The faults of a placement that do not depend on the world: the radius, the table, and a cell of `tier` or a higher tier that would hold more than
+/// `MAX_CELL_CANDIDATES` candidates (tested on the largest cell of its level, so the refusal is the same on every terrain).
+fn check_params(params: CoverParams<'_>, tier: Tier) -> Result<(), String> {
+    if !(params.radius_m.is_finite() && params.radius_m > 0.0) {
+        return Err(format!("the body's radius {} m is not a positive finite number", params.radius_m));
+    }
     if let Some(why) = params.table.refusal(Some(params.materials)) {
         return Err(format!("the cover kind table is refused: {why}"));
     }
+    for t in params.table.tiers().into_iter().filter(|t| *t <= tier) {
+        let lvl = tier_level(params.radius_m, t);
+        let n = 1u32 << lvl;
+        let centre = TileId::new(Face(0), lvl, n / 2, n / 2).expect("a cell of the face");
+        let spacing = params.table.tier_spacing_m(t);
+        let count = libm::round(cell_spherical_area_m2(centre, params.radius_m) / (spacing * spacing));
+        if count > MAX_CELL_CANDIDATES as f64 {
+            return Err(capped_error(centre, t, spacing));
+        }
+    }
+    Ok(())
+}
+
+/// `place(cell)`: every instance of `tier` the placement cell `cell` keeps (ADR 0145). `cell` is a tile of the level `tier_level`.
+pub fn place(inputs: &dyn CoverInputs, params: CoverParams<'_>, cell: TileId, tier: Tier) -> Result<PlacedCell, String> {
+    check_params(params, tier)?;
     let level = tier_level(params.radius_m, tier);
     if cell.level() != level {
         return Err(format!(
@@ -693,8 +713,8 @@ pub fn place(inputs: &dyn CoverInputs, params: CoverParams<'_>, cell: TileId, ti
 /// `cover_density(d)` (ADR 0145 point 10): the density of every tier at `d`, one f64 function with `place`: the lattice interpolation of the tier's cell times the
 /// distribution factor, the exact liquid and slope gates and the suppression by a higher-ranked footprint holding `d` (0 there).
 pub fn cover_density(inputs: &dyn CoverInputs, params: CoverParams<'_>, d: Vec3) -> Result<Vec<CoverDensity>, String> {
-    if let Some(why) = params.table.refusal(Some(params.materials)) {
-        return Err(format!("the cover kind table is refused: {why}"));
+    if let Some(last) = params.table.tiers().last() {
+        check_params(params, *last)?;
     }
     let ev = Ev::new(inputs, params);
     let mut out = Vec::new();
@@ -709,8 +729,9 @@ pub fn cover_density(inputs: &dyn CoverInputs, params: CoverParams<'_>, d: Vec3)
         let (u, v) = ((s - info.s0) / (info.s1 - info.s0), (t - info.t0) / (info.t1 - info.t0));
         let lattice = ev.lattice(tier, cell)?;
         let mut w = ev.ungated(&kinds, &lattice, u, v, d);
+        let height = inputs.height_m(d)?;
         let liquid = inputs.liquid_depth_m(d)?;
-        if !liquid.is_finite() || liquid > 0.0 {
+        if !liquid.is_finite() || liquid > 0.0 || !height.is_finite() {
             w.iter_mut().for_each(|x| *x = 0.0);
         } else {
             let slope_cos = ev.physical_slope_cos(d)?;
