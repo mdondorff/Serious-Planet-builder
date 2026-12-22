@@ -235,6 +235,19 @@ fn the_default_world_alpine_30m_low_sun_reaches_level_14_plus_and_matches_the_go
     assert!(covered > 10_000, "{GOLDEN_NAME}: only {covered} terrain pixels");
     let colours: std::collections::BTreeSet<[u8; 3]> = img.pixels().map(|px| [px[0], px[1], px[2]]).collect();
     assert!(colours.len() > 1000, "{GOLDEN_NAME}: {} colours", colours.len());
+    // SPIKE-167 (throwaway): the same frame with the tile overlay, for the grid probe's tile-edge mask.
+    if let Ok(out) = std::env::var("PLANET_SPIKE_GRID_MASK") {
+        let faces: std::collections::BTreeSet<_> = plan.nodes.iter().map(|n| format!("{:?}", n.tile.face())).collect();
+        let lv: std::collections::BTreeSet<_> = plan.nodes.iter().map(|n| n.tile.level()).collect();
+        eprintln!("SPIKE-167 grid probe: {} nodes, faces {faces:?}, levels {lv:?}", plan.nodes.len());
+        planet_testkit::write_png(Path::new(&format!("{out}.base.png")), &img).expect("base png");
+        plan.lit.as_mut().expect("lit").overlay = planet_frame::look::Overlay::Tiles;
+        for _ in 0..2 {
+            r.render(&ctx, &plan, false).expect("render overlay");
+        }
+        let f = r.read_color(&ctx);
+        planet_testkit::write_png(Path::new(&format!("{out}.tiles.png")), &Image::new(f.width, f.height, f.rgba)).expect("tiles png");
+    }
     goldens.check(GOLDEN_NAME, &img, Tolerance::Exact);
     goldens.finish();
 }
