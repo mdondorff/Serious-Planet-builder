@@ -2568,7 +2568,7 @@ Source: lead 2026-11-29 (S-Erosion-1 side track), REND-065, REND-069; owner 2026
 - **THEN** the coarse node's mask is wet at the two samples whose footprints hold it, where the nearest-cell read made it dry
 
 ### Requirement: TEST-175 The look-compare tool on fixtures
-Tier-A tests SHALL cover the command line (a variant's options, the refusals of BUILD-085, the `capture-stills` arguments, `variants.txt` and the step-row arguments), the difference panel and its numbers on synthetic stills, the composed sheet's layout, the sheets of the poses every variant has, `index.md`, and the step scale of `look-sheet --steps` on a crop store.
+Tier-A tests SHALL cover the command line (a variant's options, the refusals of BUILD-085, the `capture-stills` arguments (with and without `--ground-pack`), `variants.txt` and the step-row arguments), the difference panel and its numbers on synthetic stills, the composed sheet's layout, the sheets of the poses every variant has, `index.md`, and the step scale of `look-sheet --steps` on a crop store.
 
 Verify: A
 Status: active

@@ -1610,10 +1610,10 @@ Status: active
 Source: lead 2026-11-29 (S-Erosion-2 E1), explorer's E3 compare (`look-S-Erosion-1-E3-compare`), BUILD-067, BUILD-071, TEST-048; owner 2026-12-03 (S-Erosion-6 side track S1), VIEW-069, TEST-128
 Detail:
 - a variant: a name, `--commit DIR` or `--store DIR`, and optionally `--bin EXE`, `--env KEY=VALUE`, `--what TEXT` and `--crops DIR` (a crop store, BUILD-067); the options after a `--variant` are that variant's;
-- `--adapter hardware` by default, `--size`, `--seed` and `--scale` (default 2 m) optional;
+- `--adapter hardware` by default, `--size`, `--seed`, `--scale` (default 2 m) and `--ground-pack DIR` (none by default) optional; `--ground-pack` is passed to every variant's `test-render`, so all stills bind the same pack;
 - the step rows go to `steps/<name>/`;
-- `index.md` says how each variant was drawn and gives, per sheet and variant, the share of pixels over 8 counts, the mean and the largest difference against the first;
-- `variants.txt` in the run folder records each variant (what, world, binary, switches, crops);
+- `index.md` names the ground pack (or `none`), says how each variant was drawn and gives, per sheet and variant, the share of pixels over 8 counts, the mean and the largest difference against the first;
+- `variants.txt` in the run folder records the ground pack (when given) and each variant (what, world, binary, switches, crops);
 - each still names its variant: the scene gets `--note "<name> - <what>"` (just `<name>` for a variant with no `--what`), so the picture prints which variant drew it;
 - a binary left out is this checkout's release build of `planet`;
 - refused, naming it: fewer than two variants, a variant with neither `--commit` nor `--store`, both of them, a name given twice, an option before the first `--variant`, `--scale` with no crops, a missing binary or poses file, an unknown option or a malformed value;

@@ -3,17 +3,19 @@
 
 use std::path::{Path, PathBuf};
 
-use planet_cache::look_compare::{index_text, parse_variants, write_sheets};
+use planet_cache::look_compare::{index_text, parse_ground_pack, parse_variants, write_sheets};
 
 fn main() -> Result<(), String> {
     let run = PathBuf::from(std::env::args().nth(1).ok_or("usage: look_compare RUN")?);
     let vp = run.join("variants.txt");
-    let variants = parse_variants(&std::fs::read_to_string(&vp).map_err(|e| format!("{}: {e}", vp.display()))?)?;
+    let text = std::fs::read_to_string(&vp).map_err(|e| format!("{}: {e}", vp.display()))?;
+    let variants = parse_variants(&text)?;
+    let pack = parse_ground_pack(&text);
     let names: Vec<String> = variants.iter().map(|v| v.name.clone()).collect();
     let reports = write_sheets(&run, &names)?;
     let run_name = run.file_name().map_or("run".to_string(), |n| n.to_string_lossy().into_owned());
     let index = run.join("index.md");
-    std::fs::write(&index, index_text(&run_name, &variants, &reports)).map_err(|e| format!("{}: {e}", index.display()))?;
+    std::fs::write(&index, index_text(&run_name, pack.as_deref(), &variants, &reports)).map_err(|e| format!("{}: {e}", index.display()))?;
     for r in &reports {
         println!("look-compare: {} ({} x {} px)", r.path.display(), r.size.0, r.size.1);
     }
