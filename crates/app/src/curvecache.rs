@@ -100,6 +100,7 @@ mod tests {
         assert_eq!(image.size, [2, 2]);
     }
 
+    // spec: WDEF-021
     #[test]
     fn a_memo_builds_again_only_when_its_key_differs_and_forgets_a_refusal() {
         let mut m: Memo<u32, u32> = Memo::default();

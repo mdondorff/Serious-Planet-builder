@@ -814,7 +814,8 @@ impl WorldTerrain {
     /// Replace the definition by one that differs from the live one in the surface-material table alone (a live drag of a curve, WDEF-021): the
     /// table is outside `hash` and `base_hash` (WDEF-022), so no height, region or lake changes. The field, the floods, the geometry epoch and
     /// every cache keyed on it stay; the probe and the material plan read the new table from the definition. A definition whose `hash` or `base_hash`
-    /// differs is refused and nothing changes (an edit of the items takes [`WorldTerrain::set_definition`]).
+    /// differs is refused and nothing changes (an edit of the items takes [`WorldTerrain::set_definition`]). The guard is the two hashes: a caller must build `def` from the live definition with only the table replaced
+    /// (`worldload::apply_surface_material_preserving_items`), because the hashes do not cover a region's surface type, its mode-0 points or the relief table.
     pub fn set_surface_material_only(&self, def: Arc<WorldDefinition>) -> Result<(), String> {
         let mut current = crate::stall::write(&self.def, "definition lock (write)");
         if def.base_hash() != current.base_hash() || def.hash() != current.hash() {

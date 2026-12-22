@@ -299,10 +299,12 @@ pub(crate) fn assemble_lit(
         atlas_frame = Some(atlas.plan(&mut plan)?);
     }
     // The surface material part (REND-080, REND-094): after the water and the atlas.
+    // A live drag of the table alone keeps the geometry epoch, so the material rules keep their per-tile caches (WDEF-022). The epoch is read
+    // before the definition (as `WorldTerrain::field` does): a swap between the two reads gives an epoch older than the definition, never newer.
+    let epoch = src.world.geometry_epoch();
     let def = src.world.definition();
     let body = planet_world_def::BodyId::PLANET;
-    // A live drag of the table alone keeps the geometry epoch, so the material rules keep their per-tile caches (WDEF-022).
-    caches.material.bind_geometry(src.world.geometry_epoch());
+    caches.material.bind_geometry(epoch);
     match ranges {
         TileRanges::Renderer(lookup) => caches.material.attach_with_ranges(&def, body, &src.look.surface_material, &mut plan, lookup)?,
         TileRanges::Field { radius_m } => {
