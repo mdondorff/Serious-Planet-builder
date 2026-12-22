@@ -530,6 +530,34 @@ pub fn spike_material_slope_on() -> bool {
     std::env::var("PLANET_SPIKE_MATERIAL_SLOPE").is_ok_and(|v| v == "1")
 }
 
+/// SPIKE-167 option (e): `PLANET_SPIKE_MATERIAL_SOURCE=relief-free` takes the slope of the ground without the local relief instead.
+pub fn spike_material_relief_free() -> bool {
+    std::env::var("PLANET_SPIKE_MATERIAL_SOURCE").is_ok_and(|v| v == "relief-free")
+}
+
+/// SPIKE-167 option (e): the slope cosine of the relief-free surface (`HeightField::relief_free_heights`, ADR 0144's `h_pre`) at the 81 block points,
+/// from its normals on the block's own 8-cell lattice of the tile (GEN-019's vertex rule, a one-point ring), coded as in [`spike_material_slope`].
+/// A field without local relief answers `None` and the tile writes no code.
+fn spike_relief_free_slope(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId, radius_m: f64, words: &mut [u32; DRIVER_TEXELS]) {
+    use crate::climate::{CLIMATE_CELLS, CLIMATE_EDGE};
+    let cells = CLIMATE_CELLS;
+    let points = crate::normals::block_points(cells, 0, 0, cells);
+    let dirs = crate::normals::block_directions(map, id, cells, &points);
+    let Some(heights) = field.relief_free_heights(&dirs) else { return };
+    if heights.iter().any(|h| !h.is_finite()) {
+        return;
+    }
+    let normals = crate::normals::block_normals(id, cells, radius_m, (0, 0, cells), &dirs, &heights);
+    for b in 0..CLIMATE_EDGE {
+        for a in 0..CLIMATE_EDGE {
+            let k = b * CLIMATE_EDGE + a;
+            let d = id.sample_direction(map, cells, a as u32, b as u32);
+            let c = normals[k].normalized().dot(d).clamp(0.0, 1.0);
+            words[k] |= (1 + (c * 65_534.0).round() as u32) << 16;
+        }
+    }
+}
+
 /// SPIKE-167: the level whose lattice normals the drawn material reads its slope from (GEN-221's landform scale, about 38 m on the Earth).
 pub const SPIKE_MATERIAL_LEVEL: u8 = 13;
 
@@ -541,6 +569,10 @@ fn spike_material_slope(field: &dyn HeightField, map: &dyn FaceMapping, id: Tile
     use crate::climate::{CLIMATE_CELLS, CLIMATE_EDGE};
     let lm = std::env::var("PLANET_SPIKE_MATERIAL_LEVEL").ok().and_then(|v| v.parse::<u8>().ok()).unwrap_or(SPIKE_MATERIAL_LEVEL);
     if id.level() <= lm {
+        return;
+    }
+    if spike_material_relief_free() {
+        spike_relief_free_slope(field, map, id, radius_m, words);
         return;
     }
     let cells = 32u32;

@@ -1553,6 +1553,11 @@ impl HeightField for ErosionField<'_> {
         }
     }
 
+    fn relief_free_heights(&self, dirs: &[Vec3]) -> Option<Vec<f64>> {
+        self.local_relief.as_ref()?;
+        Some(dirs.iter().map(|d| self.relief_pre_height(*d)).collect())
+    }
+
     fn tile_deviation_bound_m(&self, tile: planet_core::TileId, cells: u32, radius_m: f64) -> f64 {
         let Some(stage) = &self.local_relief else {
             return 0.0;

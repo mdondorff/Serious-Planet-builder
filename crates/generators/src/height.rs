@@ -531,6 +531,11 @@ pub trait HeightField: Send + Sync {
     fn tile_deviation_bound_m(&self, _tile: TileId, _cells: u32, _radius_m: f64) -> f64 {
         0.0
     }
+    /// SPIKE-167 (throwaway, `spike/material-scale`): the heights of the ground without the local relief (ADR 0144's `h_pre`) at `dirs`;
+    /// `None` for a field without local relief. Every wrapper forwards it.
+    fn relief_free_heights(&self, _dirs: &[Vec3]) -> Option<Vec<f64>> {
+        None
+    }
     /// Band-limited heights of tile `id` on its `(res + 1)^2` lattice, row `l` major (GEN-236): defaults to unfiltered [`heights`](HeightField::heights).
     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
         let mut dirs = Vec::with_capacity(((res + 1) * (res + 1)) as usize);
@@ -835,6 +840,9 @@ impl<F: HeightField> HeightField for Bound<F> {
     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
         self.field.tile_deviation_bound_m(tile, cells, radius_m)
     }
+    fn relief_free_heights(&self, dirs: &[Vec3]) -> Option<Vec<f64>> {
+        self.field.relief_free_heights(dirs)
+    }
     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
         self.field.tile_heights_filtered(map, id, res)
     }
@@ -969,6 +977,9 @@ impl<T: HeightField + ?Sized> HeightField for Box<T> {
     }
     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
         (**self).tile_deviation_bound_m(tile, cells, radius_m)
+    }
+    fn relief_free_heights(&self, dirs: &[Vec3]) -> Option<Vec<f64>> {
+        (**self).relief_free_heights(dirs)
     }
     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
         (**self).tile_heights_filtered(map, id, res)

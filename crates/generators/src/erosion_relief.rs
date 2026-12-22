@@ -417,6 +417,27 @@ impl ErosionField<'_> {
         Self::relief_base(e, crease, km) + fade * plain
     }
 
+    /// SPIKE-167 (throwaway): the ground without the relief at `dir`, `h_pre` of [`relief_sample`](Self::relief_sample) without the relief's reads (NaN on a failed read).
+    pub(super) fn relief_pre_height(&self, dir: Vec3) -> f64 {
+        let (Some((layer, sea)), Some(_)) = (&self.layer, &self.local_relief) else { return f64::NAN };
+        let sea = *sea;
+        let src = &self.src;
+        let e = self.base_via_c(src, dir, true);
+        let (plain, smoothed) = match layer.change_pair(dir) {
+            Ok(p) => p,
+            Err(er) => {
+                self.fail_text(&er);
+                return f64::NAN;
+            }
+        };
+        let km = self.relief_channels.as_ref().map(|r| r.at(dir));
+        let fade = crate::erosion_layer::coast_fade(e, sea);
+        let bl = Self::relief_base(e, 0.0, km) + fade * plain;
+        let f = smoothstep(sea, sea + local_relief::RELIEF_SPLIT_M, bl);
+        let crease = if f >= 1.0 { 0.0 } else { (1.0 - f) * self.pinned_detail_via_c(src, dir, true).1 };
+        Self::relief_base(e, crease, km) + fade * self.relief_blended_change(dir, plain, smoothed, fade)
+    }
+
     /// One read of the relief stage at `dir` through the full source. For tests and probes.
     #[doc(hidden)]
     pub fn relief_sample_at(&self, dir: Vec3) -> ReliefSample {
