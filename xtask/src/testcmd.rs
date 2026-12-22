@@ -379,8 +379,7 @@ const AB_SHARDS: [&[&str]; 4] = [
     &[
         "oracle_test252::work_counts_on_the_recorded_path_do_not_exceed_main",
         "oracle_world_preview::seeds_1_to_5_pass_the_relief_bands_of_spike_93_in_the_gate_form",
-        "tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit",
-        "default_world_relief::default_earth_world_enables_local_relief_on_land_and_keeps_sea_floor_unchanged",
+        "oracle_region_bake::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit",
         "oracle_atmosphere::a_camera_walking_at_one_metre_in_millimetre_steps_makes_no_step_the_reference_does_not",
         "ice::the_field_over_a_climate_is_polar_and_alpine_the_same_bits_on_any_thread_count",
         "runtime_layer::the_certificate_never_changes_a_weight_over_plains_from_the_sea_to_far_above_it",
@@ -388,13 +387,12 @@ const AB_SHARDS: [&[&str]; 4] = [
         "local_relief::two_tables_read_interleaved_on_threads_give_what_each_gives_alone",
     ],
     &[
-        "default_world_relief::cutover_misses_pre_cutover_store_keys_cleanly_without_modifying_the_store",
+        "default_world_relief::default_earth_world_relief_cutover_store_edits_and_bounds",
         "runtime_layer::on_the_sea_and_its_shore_the_height_is_the_plain_reads_at_the_production_geometry",
     ],
     &[
-        "tests::the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id",
+        "oracle_region_bake::the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id",
         "local_relief::a_read_gives_the_same_bits_cold_warm_batched_threaded_and_after_other_faces",
-        "default_world_relief::shared_field_after_edit_matches_fresh_world_bit_for_bit_inside_and_outside_reach",
         "relief_drivers::synthetic_isotropic_layer_phase_modulation_crop_1",
         "relief_shore::noise_shore_fade_and_continuity",
         "local_relief::across_cube_edges_and_corners_the_height_has_no_step",

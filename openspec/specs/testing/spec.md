@@ -2332,14 +2332,14 @@ Detail:
 - **THEN** the first three read NaN and the bowl reads 0
 
 ### Requirement: TEST-156 The planet bake tests' slot rule is checked
-A tier-A test SHALL check BUILD-070's overrides: the 4-slot one (`threads-required = 4`, no slow-timeout, no test group, at least 20 names, no name twice, and each name's function a `#[test]` function of `crates/app/src`) and the run-alone one, which comes before it in the file (`threads-required = "num-test-threads"`, no slow-timeout, no retries, no test group, at least 3 names, each a `#[test]` function of `crates/app/src`).
+A tier-A test SHALL check BUILD-070's overrides: the 4-slot one (`threads-required = 4`, no slow-timeout, no test group, at least 20 names, no name twice, and each name's function a `#[test]` function of `crates/app/src`) and the run-alone one in `oracle_all`, which comes before it in the file (`threads-required = "num-test-threads"`, no slow-timeout, no retries, no test group, at least 3 names, each a `#[test]` function of `crates/app/tests/oracle_*.rs`).
 
 Verify: A
 Status: active
-Source: Lead 2026-11-26, lead 2026-11-30 (S4), BUILD-070
+Source: Lead 2026-11-26, lead 2026-11-30 (S4), ag2 companion `EFF B` F6 (2026-12-22: region-bake tests moved to `oracle_region_bake.rs`), BUILD-070
 
 #### Scenario: A renamed test
-- **WHEN** a name in the override is not a function of `crates/app/src`
+- **WHEN** a name in the 4-slot override is not a function of `crates/app/src` or a name in the run-alone override is not a function of `crates/app/tests/oracle_*.rs`
 - **THEN** the test fails, naming it
 
 ### Requirement: TEST-157 The lean wave-1 paths are checked bit for bit
@@ -2459,13 +2459,13 @@ Source: Lead 2026-11-27 (the combined sprint process plan's item 6), BUILD-075
 - **THEN** the first gives two problems naming the record, and the second none
 
 ### Requirement: TEST-165 A region of a regions file bakes and opens as a commit
-A tier-A test SHALL write a regions file with one 2x2 land box, read it back, bake the box with `bake_entry` over the production base of a single-planet definition on a small layout of the production shape, and open the commit with `--commit`'s in-memory path (VIEW-069).
+A tier-B test (`oracle_region_bake`) SHALL write a regions file with one 2x2 land box, read it back, bake the box with `bake_entry` over the production base of a single-planet definition on a small layout of the production shape, and open the commit with `--commit`'s in-memory path (VIEW-069).
 It SHALL check the derived states before and after the bake, and after a moved box, another layout and an item put into the world from an `--items` folder.
 Tier-A tests SHALL also check the format's refusals, the shared box rule against `RegionSpec::check` in the production layout, and `bake-region`'s options and plan.
 
-Verify: A
+Verify: B
 Status: active
-Source: owner 2026-11-28 (S-Region-Authoring E1 gate), WDEF-019, BUILD-078
+Source: owner 2026-11-28 (S-Region-Authoring E1 gate), ag2 companion `EFF B` F6 (2026-12-22: moved multi-second region-bake test to tier B `oracle_all`), WDEF-019, BUILD-078
 
 #### Scenario: End to end
 - **WHEN** the box is baked and opened
@@ -2479,14 +2479,14 @@ Source: owner 2026-11-28 (S-Region-Authoring E1 gate), WDEF-019, BUILD-078
 Tier-A tests SHALL drive `planet::regionedit` and `EditRuntime` headless: snapping and clamping against `check_box` at every face and band edge, place, move, resize and delete with the file reread, the refusals, the lines on the ground, and the Regions events in the panel rig.
 A tier-A test SHALL bake a placed box with `bake_entry` on a small layout of the production shape and see its row go `unbaked`, `ready`, then `stale` after an item edit, with its open command.
 A tier-A test SHALL check that the editor's inputs id for `--seed N` with `--items` equals `bake-region`'s.
-A tier-A test SHALL bake two adjacent boxes one after the other, open both together (VIEW-079), and see both drop out after an item edit.
+A tier-B test SHALL bake two adjacent boxes in turn, open both together (VIEW-079), and see both drop out after an item edit.
 
-Verify: A
+Verify: A, B
 Status: active
-Source: owner 2026-11-28 (S-Region-Authoring E2 gate; D2), VIEW-077, VIEW-079, TEST-165
+Source: owner 2026-11-28 (S-Region-Authoring E2 gate; D2), ag2 companion `EFF B` F6 (2026-12-22: moved two-region bake test to tier B `oracle_all`), VIEW-077, VIEW-079, TEST-165
 
 #### Scenario: End to end headless
-- **WHEN** the tests run on the software adapter's tier A
+- **WHEN** the tests run in tiers A and B
 - **THEN** every box the editor put passes `check_box`, the states follow the bake and the edit, and the editor's and the bake's inputs ids agree
 
 ### Requirement: TEST-167 The epic checks are tested on files and on the repository

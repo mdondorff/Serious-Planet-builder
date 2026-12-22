@@ -307,7 +307,9 @@ The crates whose conversion cuts the build of an edit of the chain by more than 
 
 Verify: A
 Status: active
-Source: SPIKE-15 (step 3), BUILD-003, BUILD-011, owner and opus-planner (2026-10-18)
+Source: SPIKE-15 (step 3), BUILD-003, BUILD-011, owner and opus-planner (2026-10-18); ag2 companion `EFF B` F7 (2026-12-22: shrink-only Tier-A lint flagging `static ...: OnceLock` in `crates/*/tests/`)
+Detail:
+- `static ...: OnceLock` lint (F7, 2026-12-22): under `cargo-nextest`, every `#[test]` runs in a separate process, so a `static ...: OnceLock` inside `crates/*/tests/` provides 0 % cross-test sharing and inflates run time. A Tier-A `repocheck` test SHALL fail on any `static ...: OnceLock` declaration inside `crates/*/tests/` outside the shrink-only grandfathered list `xtask/src/oncelock_tests.txt` (initial cap 4), fail on any listed file with zero remaining hits (delete its line), and fail if the list exceeds its cap.
 
 #### Scenario: Tiers are still selected by name
 - **WHEN** `cargo xtask test fast`, `test` and `test gpu` select tests of a converted crate
@@ -328,6 +330,10 @@ Source: SPIKE-15 (step 3), BUILD-003, BUILD-011, owner and opus-planner (2026-10
 #### Scenario: A test that starts itself again
 - **WHEN** a test runs its own binary again by test name (`pack::a_writer_process_that_is_killed_releases_its_lock`)
 - **THEN** it passes the helper's name with its module prefix (`module_path!()` without the crate), so it works in the per-tier binary
+
+#### Scenario: No new static OnceLock in integration tests
+- **WHEN** a `crates/*/tests/*.rs` file adds a `static ...: OnceLock` declaration not in `xtask/src/oncelock_tests.txt`, or a listed file no longer holds one
+- **THEN** the Tier-A `repocheck` lint fails naming the file and line (or telling the author to remove the stale entry)
 
 ### Requirement: BUILD-016 The pre-push gate is one command
 `cargo xtask prepush` SHALL run, in this order and stopping at the first failure, `cargo xtask check` (fmt, clippy, layering), `cargo xtask test fast`, and `cargo xtask test gpu` (tier C on the software adapter) when the branch's changed files (the diff against `origin/main` and the working tree, as `test fast` reads them) include a golden-producing path. A path is golden-producing when it is in `crates/render`, `crates/frame`, `crates/generators`, `crates/core`, `crates/streaming`, `crates/world-def`, `crates/cache`, `crates/app` or `crates/testkit` (but not an `examples/` or `benches/` file of them, nor a test file other than `tests/gpu_*.rs`), ends in `.wgsl`, is under `tests/goldens/`, or is `Cargo.toml`, `Cargo.lock` or under `.cargo/`. `crates/editor`, `crates/perf`, `xtask/`, `docs/`, `openspec/`, `.github/` and root files are not. The command prints which of the two cases applies before it starts, the name of each step as it begins, and at the end one line with the time of every step and the total (the scenario below); a failure ends the command with a non-zero status. Golden differences that appear on the lavapipe adapter only stay CI's job (ADR 0061).
@@ -1347,11 +1353,11 @@ Detail:
 - **THEN** the test passes, the table and verdict are written for the owner, and the gate's column is unchanged
 
 ### Requirement: BUILD-070 The planet library's bake tests take slots in proportion to their work
-The nextest profile SHALL give each of the planet library's bake tests that take 10 s or more in `test fast` (named one by one in one override, filter `package(=planet) and kind(lib)`) `threads-required = 4`, and each of them that still hits the slow-timeout when other work runs (named one by one in a second override that comes first, filter `kind(lib) and package(=planet)`) `threads-required = "num-test-threads"`, so it runs alone. It SHALL NOT give them a test group, a retry, a changed slow-timeout (the default's 180 s) or a changed test body.
+The nextest profile SHALL give each of the planet library's bake tests that take 10 s or more in `test fast` (named one by one in one override, filter `package(=planet) and kind(lib)`) `threads-required = 4`, and the three multi-second region-bake end-to-end tests in tier B (`oracle_region_bake`, filter `binary(oracle_all) and package(=planet)`, before the library override) `threads-required = "num-test-threads"`, so each runs alone. It SHALL NOT give them a test group, a retry, a changed slow-timeout (the default's 180 s) or a changed test body.
 
 Verify: A
 Status: active
-Source: Lead 2026-11-26 (after four prepushes of #1662 timed them out; tracked in #1666), lead 2026-11-30 (S4), BUILD-003, BUILD-045
+Source: Lead 2026-11-26 (after four prepushes of #1662 timed them out; tracked in #1666), lead 2026-11-30 (S4), ag2 companion `EFF B` F6 (2026-12-22: moved the 3 multi-second region-bake tests to tier B `crates/app/tests/oracle_region_bake.rs` in `oracle_all`), BUILD-003, BUILD-045
 Detail:
 | Run (`planet-render`, `planet-editor`, `planet`, `xtask`; 816 tests; idle machine) | Total | Slowest bake test |
 |---|---|---|
@@ -1359,14 +1365,13 @@ Detail:
 | after (`threads-required = 4`) | 99.9 s | 68.1 s (`the_base_under_a_commit...`) |
 - Before, with other work on the machine, two to four of them ran past 180 s (2026-11-25).
 - A test group is not used: BUILD-003's software GPU tier rule keeps every test group to `gpu_all` tests, so tier A and B are not capped by groups.
-- The list is the planet tests of 10 s or more in the before run; a new heavy bake test joins it.
-- The 4 slots did not stop the 180 s kill of the region-bake tests (61-75 s alone, over 180 s in a full `test fast` beside other work; the tracked entry in `docs/status.md`, #1755 and two more hits on 2026-11-30): `a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`, `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` and `two_regions_baked_one_after_the_other_open_together_and_drop_out_when_an_edit_makes_them_stale` run alone.
-- For a setting nextest takes the first override that matches a test, so the run-alone override comes before the 4-slot one, which still names the same tests.
+- The 4-slot list is the planet library tests of 10 s or more in `test fast`; a new heavy bake test joins it.
+- The three region-bake tests that hit the 180 s kill (`a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`, `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` and `two_regions_baked_one_after_the_other_open_together_and_drop_out_when_an_edit_makes_them_stale`) live in tier B (`crates/app/tests/oracle_region_bake.rs`, `oracle_all`) and run alone with `threads-required = "num-test-threads"`, keeping full CI A+B coverage while removing ~148 s of serialized region bakes from `test fast` (EFF B F6, 2026-12-22).
 
 #### Scenario: The override
 - **WHEN** `.config/nextest.toml` is read
-- **THEN** one override names the bake tests, sets `threads-required = 4`, and sets no slow-timeout and no test group
-- **AND** an override before it names the region-bake tests that hit the kill, sets `threads-required = "num-test-threads"`, and sets no slow-timeout, no retries and no test group
+- **THEN** one override names the planet library bake tests (`package(=planet) and kind(lib)`), sets `threads-required = 4`, and sets no slow-timeout and no test group
+- **AND** an override before it names the three tier-B region-bake tests (`binary(oracle_all) and package(=planet)`), sets `threads-required = "num-test-threads"`, and sets no slow-timeout, no retries and no test group
 
 ### Requirement: BUILD-071 The look sheet's step rows: each stage beside its step from the previous stage
 `cargo xtask look-sheet RUN --steps [--az A,B] [--out DIR]` SHALL render, for each crop of a crop store (BUILD-067) and each azimuth, one sheet `<crop>-step-azNNN.png` with one row per stage of the run in the run's order. Each row SHALL show the stage under the chain sheet's fixed-sun shade at one L cell a pixel, beside that shade tinted by the stage's difference to the previous stage. The command SHALL also write `steps.txt`. The stages SHALL be the store's own list.
