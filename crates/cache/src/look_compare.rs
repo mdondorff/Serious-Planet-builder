@@ -388,7 +388,10 @@ mod tests {
             text.contains("| B | spike | - | - | `K=1` |") && text.contains("## Step sheets") && text.contains("| B | c/B |"),
             "{text}"
         );
-        assert!(text.contains("Ground pack: `packs/ground-3`") && index_text("run", None, &[], &reports).contains("Ground pack: none"), "{text}");
+        assert!(
+            text.contains("Ground pack: `packs/ground-3`") && index_text("run", None, &[], &reports).contains("Ground pack: none"),
+            "{text}"
+        );
         assert!(
             text.contains("| top300 |")
                 && text.contains("B: 100.00 % / 40.00 / 40")
