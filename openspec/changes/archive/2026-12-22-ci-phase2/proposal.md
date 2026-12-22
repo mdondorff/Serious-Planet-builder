@@ -6,7 +6,8 @@
 - `build` becomes `build-windows` and `build-linux`: each uploads the archive, `xtask` and `planet` and ends; the shards of an OS need only that OS's build.
 - Check, spec-lint, licences, the determinism manifest and the run-mode starts leave the build: jobs of their own beside the shards (`determinism` needs the two manifest jobs).
 - A+B runs in four parts per OS: `test --ab-shard N/4` (heavy bucket plus complement `hash:N/4`, as `--warp-shard`).
-- `WARP_SHARDS` re-balanced on the 2026-12-21 durations; tier C on Linux in two hash parts.
+- Tier C on Linux in two hash parts. `WARP_SHARDS` stays: the 2026-12-21 parts measured 798, 823, 678 and 827 s (heavy bucket run serially plus the rest), within budget; the per-test durations of the logs do not add up to the part times, so a re-bucket would be a guess.
+- Check runs on both OSes; spec-lint and licences run once, on Linux (they read the source and the manifests, not the platform).
 - `cargo xtask shard-proof --archive-file FILE` and the `shard proof` CI job: the union of every sharding equals the unsharded list (BUILD-098).
 
 ## Out of scope

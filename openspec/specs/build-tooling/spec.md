@@ -360,7 +360,7 @@ Each OS SHALL build its workspace test binaries and `xtask` once into a nextest 
 
 Verify: A
 Status: active
-Source: opus-planner (2026-10-19; 2026-11-03, inbox #74; #1125); ag2 companion `4B` (2026-12-19: unified single OS build archive, zero rust-cache on archive runners, balanced `--warp-shard N/4` replacing unbalanced `count:N/4`); S-Instancing-1 S3 (2026-12-21: per-OS build jobs, Linux tier C in two parts, WARP buckets re-balanced on the 2026-12-21 timings), BUILD-005, BUILD-014
+Source: opus-planner (2026-10-19; 2026-11-03, inbox #74; #1125); ag2 companion `4B` (2026-12-19: unified single OS build archive, zero rust-cache on archive runners, balanced `--warp-shard N/4` replacing unbalanced `count:N/4`); S-Instancing-1 S3 (2026-12-21: per-OS build jobs, Linux tier C in two parts; the WARP buckets are unchanged, their parts measured 678 to 827 s on 2026-12-21), BUILD-005, BUILD-014
 
 #### Scenario: Balanced parts from the OS archive
 - **WHEN** the repository check test reads the workflow file
@@ -697,7 +697,7 @@ Source: ADR 0087 point 7, ADR 0094, SPIKE-95 (PR 3 of its plan; SPIKE-90 windows
 - **THEN** the refusal waits once with no duty idle before its retry, both attempts are kept with their reasons, nothing settles without a valid reference round, and the failure stops the window naming the run with the attempts before it kept and the table saying STOPPED
 
 ### Requirement: BUILD-036 Tiers A and B run in four archived parts per OS; each OS builds alone and the checks run beside the shards
-CI SHALL build once per operating system in its own job (`build-windows`, `build-linux`): the workspace archive, uploaded with `xtask` and `planet`, and nothing else. Check, spec-lint, licences (CON-27), the determinism manifest (GEN-003) and the run-mode starts (CON-01) SHALL be jobs of their own that need no test shard; `determinism` SHALL need the two manifest jobs. The A+B jobs (`A+B 1/4` to `4/4` per OS) SHALL need only their OS's build, restore no `rust-cache`, and run `test --archive-file FILE --ab-shard N/4` (BUILD-098), artifacts carrying the part (`test-logs-<OS>-ab-N`, `review-<OS>-ab-N`).
+CI SHALL build once per operating system in its own job (`build-windows`, `build-linux`): the workspace archive, uploaded with `xtask` and `planet`, and nothing else. Check (both OSes), spec-lint and licences (CON-27) (once, on Linux), the determinism manifest (GEN-003) and the run-mode starts (CON-01) SHALL be jobs of their own that need no test shard; `determinism` SHALL need the two manifest jobs. The A+B jobs (`A+B 1/4` to `4/4` per OS) SHALL need only their OS's build, restore no `rust-cache`, and run `test --archive-file FILE --ab-shard N/4` (BUILD-098), artifacts carrying the part (`test-logs-<OS>-ab-N`, `review-<OS>-ab-N`).
 
 Verify: A
 Status: active
@@ -1918,6 +1918,7 @@ Detail:
 - A tier-A test holds the buckets disjoint, non-empty and resolving to real functions, and the workflow's part counts equal the sharding's.
 - `--ab-shard N/4` belongs to `test` (tiers A and B), not to `test fast`, `test gpu` or `--archive-out`; `--warp-shard N/4` keeps its rules (BUILD-018).
 - The buckets are balanced on measured durations of the 2026-12-21 main run (`docs/tools/perf/ci-history.tsv` has the job times; the per-test times come from the run's `test-logs-*` artifacts); a re-balance is a change of the constants only.
+- The proof runs on the Linux archive: test names do not depend on the OS and the buckets name no `cfg`-gated test; a bucket entry absent from that archive fails it.
 - No sccache (S2, parked).
 
 #### Scenario: A test is in exactly one part
