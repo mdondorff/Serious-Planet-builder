@@ -9,10 +9,10 @@ Evaluation (visual): alpine golden pose `lit_default_world_alpine_30m_lowsun` (6
 Falsifier: rock specks remain at either pose with the pick on, or a lattice-aligned edge appears.
 Code location: branch `spike/material-scale` a4588ef43 (throwaway; pushed); `prototype.patch` here. Switches: `PLANET_SPIKE_MATERIAL_SLOPE=1`, `PLANET_SPIKE_MATERIAL_SOURCE=relief-free` (e), `PLANET_SPIKE_MATERIAL_LEVEL=N` (default 13), `PLANET_SPIKE_MATERIAL_MIX=k`, `PLANET_SPIKE_GRID_MASK=path` (alpine test only)
 Finding: The slope of the relief-free surface `B + L` (e), carried in the channel words' spare 16 bits, removes the speckle (alpine lower right 9.34 % -> 0.10 %, piedmont crop-3 4.96 % -> 2.50 %), keeps every relief-free golden byte-identical (measured), adds no tile-edge signal (grid probe band/control 1.17 vs 1.16 under (a)) and costs 168 registers, 0 B local, +640 B binary and 0 slot bytes; no fixed baseline (c) does both, since 38 m erases real small landforms and 9.5 m leaves a stamp patch.
-Decision: park: keep the mesh normal (the row's park default) until the lead or the owner accepts the speck metric set after the first rows (one dated line below); the evidence favours (e), and the ADR draft stays proposed. Unpark: that line, then research-review again, then promote (e).
-Research-Review: NOT READY a4588ef43 (second review, 2026-12-22): Q1, Q2 and Q4 yes; Q3 no: the speck threshold (12) was set after the first rows, no owner or lead line accepts it, and the calibration's timing is not shown by a file.
+Decision: promote: (e) for the drawn material's slope; ADR draft `adr-0146-material-slope-surface.md` (ADR 0146, proposed; amends ADR 0138 point 11); perf window and the owner's look before acceptance.
+Research-Review: READY b31ce2e0e (third review, 2026-12-22, after the owner's metric acceptance); second review NOT READY a4588ef43 (Q3, closed by the owner line below).
 2026-12-22 (R1 agent): metric `code/r1-speck.py` (share of `|L - box9(L)| > 12`) was set at 22:20 on 2026-12-21, after the first renders (22:06, 22:19). Its synthetic calibration (`code/r1-calib.py`) first ran on 2026-12-22 before the (e) numbers existed (agent transcript only); the committed `calib.txt` is a re-run at 01:53, after them. No pass threshold is set: the speck numbers describe, they do not gate.
-Metric acceptance (open): `<date> <lead or owner>: accepted the speck metric and threshold 12 set after the first rows` or a new pre-set metric and threshold.
+2026-12-22 owner: accepted the speck metric and threshold 12 set after the first rows (decision line)
 
 # SPIKE-167: the surface the drawn material reads slope from
 
@@ -83,10 +83,9 @@ Metric acceptance (open): `<date> <lead or owner>: accepted the speck metric and
 - **(e), the slope of the relief-free surface `B + L`**, for the drawn material; the mesh normal stays the lighting, detail and shadow normal.
 - One slope for GEN-221, the shader and ADR 0145 p5's cover suitability (ADR 0144 p2 already chooses relief from the pre-relief slope, so material, relief and cover read one surface, with no cycle).
 - Production form differs from the spike in one point: the code is written on every tile of a world with relief, not only above level 13, so the drawn material does not change with the camera's LOD (ADR 0138 p7). Cost: 117 heights per tile at every level.
-- ADR 0138 point 11 changes: draft `adr-draft-material-slope-surface.md` (proposed, ID from the lead). ADR 0145 point 5 changes only if X2 shows a cover class needs facet slope.
+- ADR 0138 point 11 changes: draft `adr-0146-material-slope-surface.md` (ADR 0146, proposed). ADR 0145 point 5 changes only if X2 shows a cover class needs facet slope.
 
 ## Open (owner and lead)
-- Metric acceptance (lead or owner): the open line in the header; unparks the row.
 - Look (owner): speckle gone, the green facet band at the alpine pose leaves (sheets below).
 - Perf window: fragment time at alpine-30m (REND-077, gate +0.1 ms) and tile generation with the switches on (`relief-timing`, TEST-248), spike sha a4588ef43. GPU code equals (c)'s.
 - Not run: 1.8 m relief poses, flight across the L13/L14 boundary, lavapipe, cube-face edges, authored stamps; the look-compare stills bind no ground pack (test-render's default); the alpine golden binds the CI pack.
