@@ -755,9 +755,10 @@ impl HeightField for StampStage<'_> {
     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
         self.base.tile_deviation_bound_m(tile, cells, radius_m)
     }
-    // SPIKE-167 (throwaway): forwarded (authored stamps ignored in the spike).
+    // SPIKE-167 (throwaway): the relief-free read through the stamp stage.
     fn relief_free_heights(&self, dirs: &[planet_core::Vec3]) -> Option<Vec<f64>> {
-        self.base.relief_free_heights(dirs)
+        // SPIKE-167: the pre-relief surface with the authored stamps and lines over it (GEN-026, GEN-028): the stage applied to the base's relief-free heights.
+        self.base.relief_free_heights(dirs).map(|base| self.add_stamps(dirs, base, &|| false))
     }
 
     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {

@@ -30,6 +30,8 @@ pub struct Opts {
     pub adapter: String,
     pub run: String,
     pub scale: Option<String>,
+    /// SPIKE-167 (throwaway): the ground pack every variant's stills bind (`test-render --ground-pack`).
+    pub ground_pack: Option<String>,
     pub variants: Vec<Variant>,
 }
 
@@ -47,6 +49,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
         adapter: "hardware".into(),
         run: String::new(),
         scale: None,
+        ground_pack: None,
         variants: Vec::new(),
     };
     let mut it = args.iter();
@@ -66,6 +69,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
             }
             "--run" => o.run = value(a)?,
             "--scale" => o.scale = Some(value(a)?),
+            "--ground-pack" => o.ground_pack = Some(value(a)?),
             "--variant" => {
                 let name = value(a)?;
                 if !plain(&name) {
@@ -153,6 +157,9 @@ pub fn still_args(o: &Opts, v: &Variant, out: &Path) -> Vec<String> {
     }
     if let Some(s) = &o.seed {
         a.extend(["--seed".to_string(), s.clone()]);
+    }
+    if let Some(g) = &o.ground_pack {
+        a.extend(["--ground-pack".to_string(), g.clone()]);
     }
     // Every still prints its variant (VIEW-069's `--note`): `<name> - <what>`, or the name alone when the variant says nothing of itself.
     a.extend(["--note".to_string(), if v.what.is_empty() { v.name.clone() } else { format!("{} - {}", v.name, v.what) }]);

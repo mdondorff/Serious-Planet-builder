@@ -115,7 +115,7 @@ fn mesh_key_chain(height_key: u64, cells: u32, body_params: u64, version: u32, s
                 + if crate::compact::spike_material_slope_on() {
                     0x167_0000
                         + std::env::var("PLANET_SPIKE_MATERIAL_LEVEL").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
-                        + if crate::compact::spike_material_relief_free() { 0x100 } else { 0 }
+                        + if crate::compact::spike_material_relief_free() { 0x200 } else { 0 }
                 } else {
                     0
                 },
