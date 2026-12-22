@@ -1,0 +1,1 @@
+- 2026-12-21 lit-plan-framestep: one lit-plan assembly (framestep::assemble_lit) for the window and the lit perf harness; cold field build logged (S-Instancing-1 X0)
