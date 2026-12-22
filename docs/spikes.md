@@ -9,7 +9,7 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 ## Index of open and planned spikes
 | Id | Title | Status | Results |
 |---|---|---|---|
-| SPIKE-168 | Cover distribution: clump mask, affinity ring, marks, blue-noise table (S-Instancing-2 P2) | open 2026-12-22: prototype done (`spike/cover-distribution` d9a76db87); tier A 5/5 pass (neutral = X2 bit for bit, mean within 8 %, VMR and g(r) above neutral, threads); rocks clump, grass only rings at g 0.2; ADR 0147 draft (own challenge: revise, folded); owner look and an independent challenge open | `spikes/cover-distribution/results/README.md` |
+| SPIKE-168 | Cover distribution: clump mask, affinity ring, marks, blue-noise table (S-Instancing-2 P2) | open 2026-12-23: revised after the independent challenge (`spike/cover-distribution` ffdfa75db): ensemble mean within 0.07 of neutral per kind (draft bound), seeded masks, committed blue table, refused caps, a border rule (beta 0.6, 4.4 % strip dip); tier A 12 pass; rocks clump, grass and scree weak; owner look and D2 open | `spikes/cover-distribution/results/README.md` |
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
 
 Every exploration gets a `SPIKE-NN` entry.
