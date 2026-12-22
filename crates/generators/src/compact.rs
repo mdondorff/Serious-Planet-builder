@@ -539,7 +539,7 @@ pub const SPIKE_MATERIAL_LEVEL: u8 = 13;
 /// Tiles at that level or coarser write no code: their own normal is already at the landform scale or coarser.
 fn spike_material_slope(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId, radius_m: f64, words: &mut [u32; DRIVER_TEXELS]) {
     use crate::climate::{CLIMATE_CELLS, CLIMATE_EDGE};
-    let lm = SPIKE_MATERIAL_LEVEL;
+    let lm = std::env::var("PLANET_SPIKE_MATERIAL_LEVEL").ok().and_then(|v| v.parse::<u8>().ok()).unwrap_or(SPIKE_MATERIAL_LEVEL);
     if id.level() <= lm {
         return;
     }
