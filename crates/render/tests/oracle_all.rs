@@ -10,6 +10,8 @@ mod oracle_debug_views;
 mod oracle_ground_sets_source;
 #[path = "oracle_ground_shading.rs"]
 mod oracle_ground_shading;
+#[path = "oracle_instancing.rs"]
+mod oracle_instancing;
 #[path = "oracle_lit.rs"]
 mod oracle_lit;
 #[path = "oracle_lit_shading.rs"]

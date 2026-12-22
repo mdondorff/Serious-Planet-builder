@@ -1428,6 +1428,8 @@ const BASELINE_SCENE: &str = "ground-baseline";
 const BENCH_SCENE: &str = "material-bench";
 /// The flight replay (BUILD-094): run by name (`perf stream flight-replay --repro B --replay-path P --out-dir D`), not part of `all`.
 const REPLAY_SCENE: &str = "flight-replay";
+/// The procedural instancing bench (REND-095): run by name (`perf stream instancing-bench`), not part of `all`.
+const INSTANCING_BENCH_SCENE: &str = "instancing-bench";
 
 const STREAM_SCENES: [&str; 7] = ["dive", "dive-fast", "teleport-1m", "teleport-2km", "look-1m", "look-2km", "dive-cold"];
 
@@ -1448,11 +1450,12 @@ fn perf_stream_args(args: &[String]) -> Result<Vec<String>, String> {
             || first == BASELINE_SCENE
             || first == BENCH_SCENE
             || first == REPLAY_SCENE
+            || first == INSTANCING_BENCH_SCENE
         {
             scene = first.clone();
         } else {
             return Err(format!(
-                "unknown streaming scene '{first}' (known: {}, {EDIT_SCENE}, {ENVELOPE_SCENE}, {COST_SCENE}, {LAYER1_SCENE}, {BASELINE_SCENE}, {BENCH_SCENE}, {REPLAY_SCENE}, all)",
+                "unknown streaming scene '{first}' (known: {}, {EDIT_SCENE}, {ENVELOPE_SCENE}, {COST_SCENE}, {LAYER1_SCENE}, {BASELINE_SCENE}, {BENCH_SCENE}, {REPLAY_SCENE}, {INSTANCING_BENCH_SCENE}, all)",
                 STREAM_SCENES.join(", ")
             ));
         }
@@ -1946,7 +1949,7 @@ mod tests {
         assert!(!STREAM_SCENES.contains(&COST_SCENE), "`perf stream all` does not run it");
     }
 
-    // spec: REND-077, TEST-218, REND-080, REND-091
+    // spec: REND-077, TEST-218, REND-080, REND-091, REND-095, TEST-253
     #[test]
     fn the_ground_baseline_scene_runs_by_name_with_the_regions_and_the_poses_and_is_not_part_of_all() {
         let a = perf_stream_args(&s(&[
@@ -1990,6 +1993,15 @@ mod tests {
         assert_eq!(b[at + 1], "material-bench");
         assert!(b.windows(2).any(|w| w[0] == "--size" && w[1] == "2560x1440") && b.contains(&"--perf".to_string()), "{b:?}");
         assert!(!STREAM_SCENES.contains(&BENCH_SCENE));
+        // REND-095 / TEST-253: instancing-bench runs by name and is not part of `all`.
+        let inst = perf_stream_args(&s(&["instancing-bench", "--size", "2560x1440", "--out", "target/inst.txt"])).unwrap();
+        let iat = inst.iter().position(|x| x == "--scene").unwrap();
+        assert_eq!(inst[iat + 1], "instancing-bench");
+        assert!(inst.contains(&"--perf".to_string()) && inst.windows(2).any(|w| w[0] == "--size" && w[1] == "2560x1440"));
+        let inst_smoke = perf_stream_args(&s(&["instancing-bench", "--smoke"])).unwrap();
+        assert!(inst_smoke.contains(&"--perf-smoke".to_string()) && inst_smoke.contains(&"software".to_string()));
+        assert!(!STREAM_SCENES.contains(&INSTANCING_BENCH_SCENE));
+        assert!(!judges_ground(&s(&["instancing-bench"]), false));
     }
 
     // spec: REND-052

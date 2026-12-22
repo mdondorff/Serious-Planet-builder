@@ -14,6 +14,7 @@ pub mod gpu_timing;
 pub mod graph;
 pub mod ground_probe;
 pub mod groundpack;
+pub mod instancing;
 pub mod lit;
 pub mod march;
 pub mod material;
@@ -35,6 +36,10 @@ pub use compact::compact_terrain_shader;
 pub use exec::{execute, reference_frame, ExecError, ExecStats, TileResource, EXEC_SHADERS};
 pub use gate::requirements as adapter_requirements;
 pub use gpu_timing::{GpuPass, PassTimes};
+pub use instancing::{
+    instancing_shaders, GpuCullReadback, Ic8ShadowUpsampleReport, Ic8UpsampleScaleStats, InstanceOverdrawStats, InstancingFrameResult,
+    InstancingRenderConfig, InstancingRenderer,
+};
 pub use lit::{lit_post_shaders, ExposureState, LitPath};
 pub use terrain::{
     execute_terrain_tiles, execute_terrain_tiles_preview, execute_terrain_tiles_preview_split, CpuPhases, DrawMode, FirstUse, FrameTiming,
