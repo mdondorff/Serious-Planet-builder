@@ -268,6 +268,8 @@ struct CellInfo {
     /// The largest chord from the centre to a corner, metres.
     bound_m: f64,
     n: usize,
+    /// The count the area and spacing give is above `MAX_CELL_CANDIDATES`: the cell is refused.
+    capped: bool,
     spacing_m: f64,
 }
 
@@ -308,6 +310,29 @@ impl Region {
     }
 }
 
+/// The higher-ranked instances a candidate is tested against, gathered on first use (a memoised candidate never needs them).
+struct Lazy<'e, 'a> {
+    ev: &'e Ev<'a>,
+    tier: Tier,
+    region: Region,
+    cache: RefCell<Option<Rc<Vec<PlacedInstance>>>>,
+}
+
+impl<'e, 'a> Lazy<'e, 'a> {
+    fn new(ev: &'e Ev<'a>, tier: Tier, region: Region) -> Self {
+        Self { ev, tier, region, cache: RefCell::new(None) }
+    }
+
+    fn get(&self) -> Result<Rc<Vec<PlacedInstance>>, String> {
+        if let Some(c) = self.cache.borrow().as_ref() {
+            return Ok(c.clone());
+        }
+        let v = Rc::new(self.ev.above(self.tier, self.region)?);
+        *self.cache.borrow_mut() = Some(v.clone());
+        Ok(v)
+    }
+}
+
 struct Ev<'a> {
     inputs: &'a dyn CoverInputs,
     p: CoverParams<'a>,
@@ -315,6 +340,7 @@ struct Ev<'a> {
     lattices: RefCell<HashMap<(Tier, u64), Rc<Lattice>>>,
     stencils: RefCell<HashMap<(Tier, u64), Stencil>>,
     anchors: RefCell<HashMap<(Tier, u64), Vec3>>,
+    accepted: RefCell<HashMap<(Tier, u64, usize), Option<PlacedInstance>>>,
 }
 
 impl<'a> Ev<'a> {
@@ -326,6 +352,7 @@ impl<'a> Ev<'a> {
             lattices: RefCell::default(),
             stencils: RefCell::default(),
             anchors: RefCell::default(),
+            accepted: RefCell::default(),
         }
     }
 
@@ -346,12 +373,13 @@ impl<'a> Ev<'a> {
         let centre = face_to_direction(&TangentWarp, face, (s0 + s1) * 0.5, (t0 + t1) * 0.5);
         let area_m2 = cell_spherical_area_m2(cell, self.p.radius_m);
         let spacing_m = self.p.table.tier_spacing_m(tier);
-        let n = (libm::round(area_m2 / (spacing_m * spacing_m)).max(0.0) as usize).min(MAX_CELL_CANDIDATES);
+        let raw_n = libm::round(area_m2 / (spacing_m * spacing_m)).max(0.0) as usize;
+        let (n, capped) = (raw_n.min(MAX_CELL_CANDIDATES), raw_n > MAX_CELL_CANDIDATES);
         let bound_m = [(s0, t0), (s1, t0), (s0, t1), (s1, t1)]
             .iter()
             .map(|&(s, t)| self.chord_m(centre, face_to_direction(&TangentWarp, face, s, t)))
             .fold(0.0, f64::max);
-        let info = Rc::new(CellInfo { face, s0, s1, t0, t1, centre, area_m2, edge_m: libm::sqrt(area_m2), bound_m, n, spacing_m });
+        let info = Rc::new(CellInfo { face, s0, s1, t0, t1, centre, area_m2, edge_m: libm::sqrt(area_m2), bound_m, n, capped, spacing_m });
         self.infos.borrow_mut().insert((tier, cell.raw()), info.clone());
         info
     }
@@ -492,7 +520,7 @@ impl<'a> Ev<'a> {
     /// Every accepted instance of `tier` inside `region`: the candidates of each cell the region touches, tested by the full predicate. An instance is here iff
     /// `place` of its own cell keeps it, because both run [`Ev::accept`] over the same higher-ranked instances.
     fn tier_instances(&self, tier: Tier, region: Region) -> Result<Vec<PlacedInstance>, String> {
-        let above = self.above(tier, region.grow(self.p.table.reach_above_m(tier)))?;
+        let above = Lazy::new(self, tier, region.grow(self.p.table.reach_above_m(tier)));
         let mut out = Vec::new();
         for cell in self.cells_in(tier, region) {
             let st = self.stencil(tier, cell);
@@ -528,8 +556,20 @@ impl<'a> Ev<'a> {
     }
 
     /// The full predicate of candidate `i` of `cell` over the higher-ranked instances `above` (ADR 0145 points 3, 5, 6).
-    fn accept(&self, tier: Tier, cell: TileId, i: usize, above: &[PlacedInstance]) -> Result<Option<PlacedInstance>, String> {
+    fn accept(&self, tier: Tier, cell: TileId, i: usize, above: &Lazy<'_, '_>) -> Result<Option<PlacedInstance>, String> {
+        if let Some(done) = self.accepted.borrow().get(&(tier, cell.raw(), i)) {
+            return Ok(done.clone());
+        }
+        let r = self.accept_uncached(tier, cell, i, above)?;
+        self.accepted.borrow_mut().insert((tier, cell.raw(), i), r.clone());
+        Ok(r)
+    }
+
+    fn accept_uncached(&self, tier: Tier, cell: TileId, i: usize, above: &Lazy<'_, '_>) -> Result<Option<PlacedInstance>, String> {
         let info = self.info(tier, cell);
+        if info.capped {
+            return Err(capped_error(cell, tier, info.spacing_m));
+        }
         let kinds = self.p.table.kinds_of(tier);
         let rank = (i as f64 + 0.5) / info.n as f64;
         let (u, v) = stencil_uv(cell, tier, self.p.seed, i);
@@ -549,7 +589,7 @@ impl<'a> Ev<'a> {
         if s <= 0.0 || rank >= s {
             return Ok(None);
         }
-        if above.iter().any(|a| self.chord_m(dir, a.dir) < a.footprint_m) {
+        if above.get()?.iter().any(|a| self.chord_m(dir, a.dir) < a.footprint_m) {
             return Ok(None);
         }
         if self.border_loses(tier, cell, &info, (u, v), dir, rank) {
@@ -570,6 +610,9 @@ impl<'a> Ev<'a> {
         }
         let Some(kind) = chosen else { return Ok(None) };
         let height_m = self.inputs.height_m(dir)?;
+        if !height_m.is_finite() {
+            return Ok(None);
+        }
         let thin_rank = (rank / s).clamp(0.0, 1.0 - f64::EPSILON);
         let yaw = unit(hash_u64s(CELL_TAG, &[self.p.seed, cell.raw(), tier.class.tag(), u64::from(tier.sub), i as u64, YAW_TAG]));
         let rel = dir * (self.p.radius_m + height_m) - self.anchor(tier, cell)?;
@@ -588,8 +631,15 @@ impl<'a> Ev<'a> {
     }
 }
 
+fn capped_error(cell: TileId, tier: Tier, spacing_m: f64) -> String {
+    format!("cell {cell:?} of {tier:?} would hold more than {MAX_CELL_CANDIDATES} candidates at its spacing of {spacing_m} m: the table is refused for this body")
+}
+
 /// `place(cell)`: every instance of `tier` the placement cell `cell` keeps (ADR 0145). `cell` is a tile of the level `tier_level`.
 pub fn place(inputs: &dyn CoverInputs, params: CoverParams<'_>, cell: TileId, tier: Tier) -> Result<PlacedCell, String> {
+    if let Some(why) = params.table.refusal(Some(params.materials)) {
+        return Err(format!("the cover kind table is refused: {why}"));
+    }
     let level = tier_level(params.radius_m, tier);
     if cell.level() != level {
         return Err(format!(
@@ -601,12 +651,15 @@ pub fn place(inputs: &dyn CoverInputs, params: CoverParams<'_>, cell: TileId, ti
     let ev = Ev::new(inputs, params);
     let info = ev.info(tier, cell);
     let anchor_m = ev.anchor(tier, cell)?;
+    if info.capped {
+        return Err(capped_error(cell, tier, info.spacing_m));
+    }
     if params.table.kinds_of(tier).is_empty() || info.n == 0 {
         return Ok(PlacedCell { cell, tier, area_m2: info.area_m2, candidate_count: 0, anchor_m, instances: Vec::new() });
     }
     // The cell's bounding disc, 1 % wide: every candidate of the cell lies inside it.
     let region = Region { centre: info.centre, radius_m: info.bound_m * 1.01 };
-    let above = ev.above(tier, region.grow(params.table.reach_above_m(tier)))?;
+    let above = Lazy::new(&ev, tier, region.grow(params.table.reach_above_m(tier)));
     let mut instances = Vec::new();
     for i in 0..info.n {
         if let Some(inst) = ev.accept(tier, cell, i, &above)? {
@@ -619,12 +672,18 @@ pub fn place(inputs: &dyn CoverInputs, params: CoverParams<'_>, cell: TileId, ti
 /// `cover_density(d)` (ADR 0145 point 10): the density of every tier at `d`, one f64 function with `place`: the lattice interpolation of the tier's cell times the
 /// distribution factor, the exact liquid and slope gates and the suppression by a higher-ranked footprint holding `d` (0 there).
 pub fn cover_density(inputs: &dyn CoverInputs, params: CoverParams<'_>, d: Vec3) -> Result<Vec<CoverDensity>, String> {
+    if let Some(why) = params.table.refusal(Some(params.materials)) {
+        return Err(format!("the cover kind table is refused: {why}"));
+    }
     let ev = Ev::new(inputs, params);
     let mut out = Vec::new();
     for tier in params.table.tiers() {
         let kinds = params.table.kinds_of(tier);
         let cell = TileId::from_direction(&TangentWarp, d, tier_level(params.radius_m, tier));
         let info = ev.info(tier, cell);
+        if info.capped {
+            return Err(capped_error(cell, tier, info.spacing_m));
+        }
         let (_, s, t) = direction_to_face(&TangentWarp, d);
         let (u, v) = ((s - info.s0) / (info.s1 - info.s0), (t - info.t0) / (info.t1 - info.t0));
         let lattice = ev.lattice(tier, cell)?;
@@ -673,15 +732,18 @@ pub fn density_lattice(inputs: &dyn CoverInputs, params: CoverParams<'_>, cell: 
     Ok(Ev::new(inputs, params).lattice(tier, cell)?.nodes.clone())
 }
 
-/// The key words of a placement cell's identity that this module owns (ADR 0145 point 7(a)): the table's hash, the tier, the placement version and the
+/// The key words of a placement cell's identity that this module owns (ADR 0145 point 7(a)): the table's hash, the surface material table's hash, the radius, the face mapping, the tier, the placement version and the
 /// implementation. The callers fold GEN-221's identity and the regions' hash (7(b), 7(c)) beside them.
-pub fn placement_identity_words(table: &CoverKindTable, tier: Tier, seed: u64) -> [u64; 6] {
-    [
-        table.content_hash(),
+pub fn placement_identity_words(params: CoverParams<'_>, tier: Tier) -> Vec<u64> {
+    vec![
+        params.table.content_hash(),
+        hash_u64s(0x6d61_7473, &params.materials.words()),
+        params.radius_m.to_bits(),
+        hash_u64s(3, &"tangent-v1".bytes().map(u64::from).collect::<Vec<_>>()),
         tier.class.tag(),
         u64::from(tier.sub),
         u64::from(PLACE_VERSION),
         hash_u64s(3, &IMPLEMENTATION_ID.bytes().map(u64::from).collect::<Vec<_>>()),
-        seed,
+        params.seed,
     ]
 }

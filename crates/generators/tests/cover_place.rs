@@ -893,3 +893,162 @@ fn a_finer_sub_tier_leaves_a_coarser_tier_unchanged_and_ranks_below_it() {
     // The tier's stencil spacing is its own: the cobbles' candidates are denser than the boulders'.
     assert!(cobbles[0].candidate_count > 4 * without[0].candidate_count);
 }
+
+// spec: GEN-240, GEN-241 (a refused table places nothing)
+#[test]
+fn place_and_density_refuse_a_faulty_table_naming_the_fault() {
+    let mat = SurfaceMaterialTable::earth();
+    let mut t = x2_table();
+    t.kinds[0].spacing_m = 0.0;
+    let w = Synth::flat();
+    let cell = cells_around(centre(), level(CoverClass::Rock), 0)[0];
+    let e = place(&w, params(R, &mat, &t), cell, tier(CoverClass::Rock)).unwrap_err();
+    assert!(e.contains("refused") && e.contains("spacing_m"), "{e}");
+    assert!(cover_density(&w, params(R, &mat, &t), centre()).unwrap_err().contains("spacing_m"));
+    let mut big = x2_table();
+    big.kinds[0].footprint_m = 50.0;
+    assert!(big.refusal(Some(&mat)).unwrap().contains("footprint_m"));
+}
+
+// spec: GEN-241, GEN-242, IC9 (the open slope source, ADR 0145 r3 F2)
+#[test]
+fn a_slope_source_of_the_38_m_lattice_does_not_see_a_5_m_ledge_so_ic9_needs_the_owners_answer() {
+    let mat = SurfaceMaterialTable::earth();
+    let mut t = CoverKindTable { kinds: vec![], rules: BTreeMap::new() };
+    t.kinds.push(kind(
+        5,
+        "low_shrub",
+        CoverClass::Shrub,
+        4.0,
+        1.0,
+        28.0,
+        compat(&[(10, 1.0), (4, 0.85), (3, 0.65)]),
+        vec![resp("liquid_depth_m", [NI, NI, 0.0, 0.05], 0.0)],
+    ));
+    let p = params(R, &mat, &t);
+    let tr = tier(CoverClass::Shrub);
+    let lvl = level(CoverClass::Shrub);
+    let cx = 1u32 << (lvl - 1);
+    let cell = TileId::new(Face(0), lvl, cx, cx).unwrap();
+    let c = cell.center_direction(&TangentWarp);
+    let ledge_z = c.z - 12.0 / R;
+    let ledge = move |d: Vec3| {
+        let x = (((d.z - ledge_z) * R + 1.5) / 3.0).clamp(0.0, 1.0);
+        350.0 + 5.0 * x * x * (3.0 - 2.0 * x)
+    };
+    let mut w = Synth::flat().with_drivers(|_| ([0.98, 350.0, 0.0, 14.0, 950.0, 0.65, 0.55, 0.65, 0.05, 0.02, 0.5], None));
+    w.height = Box::new(ledge);
+    // GEN-221's slope is read over a 38 m lattice on the Earth: a baseline of that size.
+    w.slope = Box::new(move |d| slope_fd(&ledge, d, 38.0));
+    let r = place(&w, p, cell, tr).unwrap();
+    let on_ledge = r.instances.iter().filter(|i| slope_fd(&ledge, i.dir, 1.0) < cos_deg(28.0)).count();
+    assert!(on_ledge > 0, "the coarse slope source saw the ledge: IC9 would pass on the production reader");
+}
+
+// spec: GEN-241 (a cell over the candidate cap is refused; a non-finite height is not placed; the key follows every input)
+#[test]
+fn a_capped_cell_is_refused_a_nan_height_is_not_placed_and_the_key_words_follow_every_input() {
+    let mat = SurfaceMaterialTable::earth();
+    let mut t = x2_table();
+    t.kinds[2].spacing_m = 0.1;
+    let cell = cells_around(centre(), level(CoverClass::GroundCover), 0)[0];
+    let e = place(&Synth::flat(), params(R, &mat, &t), cell, tier(CoverClass::GroundCover)).unwrap_err();
+    assert!(e.contains("candidates"), "{e}");
+    let t = x2_table();
+    let mut w = Synth::flat();
+    w.height = Box::new(|d| if d.x > centre().x { f64::NAN } else { 300.0 });
+    let r = place(&w, params(R, &mat, &t), cell, tier(CoverClass::GroundCover)).unwrap();
+    assert!(r.instances.iter().all(|i| i.height_m.is_finite() && i.cell_local_offset_m.iter().all(|x| x.is_finite())));
+    assert!(!r.instances.is_empty());
+    let base = planet_generators::cover::place::placement_identity_words(params(R, &mat, &t), tier(CoverClass::Rock));
+    let mut t2 = t.clone();
+    t2.kinds[0].footprint_m = 1.6;
+    let mut mat2 = mat.clone();
+    mat2.fallback = if mat.fallback == 1 { 2 } else { 1 };
+    for (name, other) in [
+        ("table", planet_generators::cover::place::placement_identity_words(params(R, &mat, &t2), tier(CoverClass::Rock))),
+        ("materials", planet_generators::cover::place::placement_identity_words(params(R, &mat2, &t), tier(CoverClass::Rock))),
+        ("radius", planet_generators::cover::place::placement_identity_words(params(R + 1.0, &mat, &t), tier(CoverClass::Rock))),
+        ("tier", planet_generators::cover::place::placement_identity_words(params(R, &mat, &t), tier(CoverClass::GroundCover))),
+    ] {
+        assert_ne!(other, base, "the key words ignore the {name}");
+    }
+}
+
+/// Counts the slope reads: the cost of a placement in reads.
+struct Counting {
+    inner: Synth,
+    slopes: std::sync::atomic::AtomicUsize,
+}
+
+impl CoverInputs for Counting {
+    fn drivers(&self, d: Vec3) -> Result<([f64; 11], Option<usize>), String> {
+        self.inner.drivers(d)
+    }
+    fn height_m(&self, d: Vec3) -> Result<f64, String> {
+        self.inner.height_m(d)
+    }
+    fn liquid_depth_m(&self, d: Vec3) -> Result<f64, String> {
+        self.inner.liquid_depth_m(d)
+    }
+    fn slope_cos(&self, d: Vec3) -> Result<f64, String> {
+        self.slopes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.inner.slope_cos(d)
+    }
+}
+
+// spec: GEN-241 (the cost of the higher classes grows with their number, not exponentially)
+#[test]
+fn the_reads_of_a_cell_grow_linearly_with_the_number_of_higher_tiers() {
+    let mat = SurfaceMaterialTable::earth();
+    let reads = |subs: u8| {
+        let mut t = x2_table();
+        for s in 1..=subs {
+            let mut k = kind(10 + u16::from(s), "rock_x", CoverClass::Rock, 6.0, 0.4, 45.0, compat(&[(1, 0.9), (2, 0.6)]), vec![]);
+            k.name = format!("rock_{s}");
+            k.sub_tier = s;
+            t.kinds.push(k);
+        }
+        t.kinds.sort_by_key(|k| k.id);
+        let w = Counting { inner: flank_world(), slopes: 0.into() };
+        let cell = cells_around(centre(), level(CoverClass::GroundCover), 0)[0];
+        place(&w, params(R, &mat, &t), cell, tier(CoverClass::GroundCover)).unwrap();
+        w.slopes.load(std::sync::atomic::Ordering::Relaxed)
+    };
+    let (r0, r3) = (reads(0), reads(3));
+    eprintln!("slope reads of one grass cell: {r0} with one rock tier, {r3} with four");
+    assert!(r3 < 8 * r0, "the reads grew from {r0} to {r3} with three more tiers");
+}
+
+// spec: GEN-241, X2 census (cell edges for the coarse class), ADR 0145 point 3
+#[test]
+fn rocks_on_uniform_ground_show_no_visible_density_step_at_the_cell_borders() {
+    let mat = SurfaceMaterialTable::earth();
+    let t = x2_table();
+    let p = params(R, &mat, &t);
+    let mut w = Synth::flat();
+    w.drivers = Box::new(|_| ([1.0, 300.0, 0.0, 12.0, 900.0, 0.4, 0.5, 0.6, 0.0, 0.0, 0.5], None));
+    let tr = tier(CoverClass::Rock);
+    let cells = cells_around(centre(), level(CoverClass::Rock), 4);
+    let placed = place_all(&w, p, &cells, tr);
+    let edge = libm::sqrt(placed[0].area_m2);
+    let strip = BORDER_SPACING_FRACTION * 6.0;
+    let (mut n_strip, mut n_int) = (0usize, 0usize);
+    for c in &placed {
+        let (s0, s1, t0, t1) = c.cell.bounds();
+        for i in &c.instances {
+            let (_, s, t) = direction_to_face(&TangentWarp, i.dir);
+            let (u, v) = ((s - s0) / (s1 - s0), (t - t0) / (t1 - t0));
+            let de = u.min(1.0 - u).min(v).min(1.0 - v) * edge;
+            if de < strip {
+                n_strip += 1;
+            } else if de >= 2.0 * strip {
+                n_int += 1;
+            }
+        }
+    }
+    let k = strip / edge;
+    let ratio = (n_strip as f64 / (1.0 - (1.0 - 2.0 * k) * (1.0 - 2.0 * k))) / (n_int as f64 / ((1.0 - 4.0 * k) * (1.0 - 4.0 * k)));
+    eprintln!("X2 flat rocks: strip/interior {ratio:.3} ({n_strip} in the strip, {n_int} inside, edge {edge:.0} m)");
+    assert!((ratio - 1.0).abs() < 0.12, "a density step at the rock cell borders: {ratio}");
+}

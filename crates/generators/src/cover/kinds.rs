@@ -11,6 +11,8 @@ use planet_world_def::surface_material::{Response, SurfaceMaterialTable, DRIVER_
 pub const MAX_COVER_KINDS: usize = 32;
 /// The largest suitability scale a surface-type rule may give a kind (ADR 0145 point 4).
 pub const MAX_REGION_KIND_SCALE: f64 = 4.0;
+/// The largest footprint radius a kind may have in metres: it bounds the reach of point evaluation (ADR 0145 point 6).
+pub const MAX_FOOTPRINT_M: f64 = 8.0;
 /// The most sub-tiers one class holds.
 pub const MAX_SUB_TIERS: u8 = 4;
 
@@ -168,8 +170,8 @@ impl CoverKindTable {
             if !(k.spacing_m.is_finite() && k.spacing_m > 0.0) {
                 return Some(format!("kind '{}': spacing_m must be finite and above 0, got {}", k.name, k.spacing_m));
             }
-            if !(k.footprint_m.is_finite() && k.footprint_m >= 0.0) {
-                return Some(format!("kind '{}': footprint_m must be finite and at least 0, got {}", k.name, k.footprint_m));
+            if !(k.footprint_m.is_finite() && (0.0..=MAX_FOOTPRINT_M).contains(&k.footprint_m)) {
+                return Some(format!("kind '{}': footprint_m must be in [0, {MAX_FOOTPRINT_M}], got {}", k.name, k.footprint_m));
             }
             if !(k.slope_max_deg.is_finite() && k.slope_max_deg > 0.0 && k.slope_max_deg <= 90.0) {
                 return Some(format!("kind '{}': slope_max_deg must be in (0, 90], got {}", k.name, k.slope_max_deg));
