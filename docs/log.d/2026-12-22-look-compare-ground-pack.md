@@ -1,1 +1,0 @@
-- 2026-12-22 look-compare-ground-pack: `look-compare --ground-pack DIR` binds one ground pack in every variant's stills and names it in index.md (BUILD-085; S-Instancing-1 S4)
