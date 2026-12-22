@@ -1,5 +1,5 @@
 ## Why
-- S-Instancing-2 row X1 (lead, 2026-12-22): the cover placement field in production, for rocks and ground cover, per ADR 0145 (proposed; D1 open).
+- S-Instancing-2 row X1 (lead, 2026-12-22): the cover placement field in production, for rocks and ground cover, per ADR 0145 (accepted, owner 2026-12-22, slope option (d)).
 - The X2 spike (`spike/instancing-patch` 848076396) lived in `crates/editor` with closures for every read; placement is a CPU field (CON-28), so it belongs in `generators`.
 
 ## What changes

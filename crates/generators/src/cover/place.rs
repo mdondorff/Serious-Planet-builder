@@ -44,7 +44,7 @@ pub trait CoverInputs: Sync {
     /// The depth of liquid over `d` in metres, lake-aware; 0 on dry ground (an exact read at the candidate's direction).
     fn liquid_depth_m(&self, d: Vec3) -> Result<f64, String>;
     /// THE slope read of the suitability: the cosine of the slope at `d` that is the slope driver (channel 0) of the lattice nodes, and nowhere else (ADR 0145
-    /// point 5, option (d)): the candidate cutoff reads the height, not this. [`Gen221Inputs`] gives GEN-221's channel 0 (the decision on the slope source, ADR 0145 r3 F1/F2, changes only this).
+    /// point 5, option (d)): the candidate cutoff reads the height, not this. [`Gen221Inputs`] gives GEN-221's channel 0.
     fn slope_cos(&self, d: Vec3) -> Result<f64, String>;
 }
 
