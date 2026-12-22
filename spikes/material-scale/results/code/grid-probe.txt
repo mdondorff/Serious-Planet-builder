@@ -1,0 +1,10 @@
+mask: terrain 94.1 %, line 1.65 %, band 3.30 %, interior 83.3 %
+image | speck band % | speck interior % | ratio | grad band | grad interior | ratio
+a | 9.93 | 5.08 | 1.95 | 4.42 | 3.69 | 1.20
+e | 7.99 | 1.78 | 4.49 | 3.81 | 2.65 | 1.44
+|e - a| mean: band 5.29, interior 5.33, ratio 0.99
+control band 7.33 %
+image | speck band % | speck control % | ratio | grad band | grad control | ratio
+a | 9.93 | 8.57 | 1.16 | 4.42 | 3.83 | 1.15
+e | 7.99 | 6.85 | 1.17 | 3.81 | 3.33 | 1.14
+|e - a| mean: band 5.29, control 5.17, ratio 1.02

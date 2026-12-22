@@ -1,5 +1,74 @@
+diff --git a/crates/app/src/editscale.rs b/crates/app/src/editscale.rs
+index d17f2d206..299205981 100644
+--- a/crates/app/src/editscale.rs
++++ b/crates/app/src/editscale.rs
+@@ -459,6 +459,10 @@ impl HeightField for Timed<'_> {
+     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
+         self.inner.tile_deviation_bound_m(tile, cells, radius_m)
+     }
++    // SPIKE-167 (throwaway): forwarded.
++    fn relief_free_heights(&self, dirs: &[planet_core::Vec3]) -> Option<Vec<f64>> {
++        self.inner.relief_free_heights(dirs)
++    }
+     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+         self.inner.tile_heights_filtered(map, id, res)
+     }
+diff --git a/crates/app/src/skeleton.rs b/crates/app/src/skeleton.rs
+index 86482f954..2dc4a2952 100644
+--- a/crates/app/src/skeleton.rs
++++ b/crates/app/src/skeleton.rs
+@@ -1568,6 +1568,10 @@ impl planet_generators::height::HeightField for CancelGuarded<'_> {
+     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
+         self.inner.tile_deviation_bound_m(tile, cells, radius_m)
+     }
++    // SPIKE-167 (throwaway): forwarded.
++    fn relief_free_heights(&self, dirs: &[planet_core::Vec3]) -> Option<Vec<f64>> {
++        self.inner.relief_free_heights(dirs)
++    }
+     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+         if self.cancel.is_cancelled() {
+             vec![0.0; ((res + 1) * (res + 1)) as usize]
+diff --git a/crates/app/tests/gpu_default_world_golden.rs b/crates/app/tests/gpu_default_world_golden.rs
+index 4f530b53c..4c3600c8e 100644
+--- a/crates/app/tests/gpu_default_world_golden.rs
++++ b/crates/app/tests/gpu_default_world_golden.rs
+@@ -235,6 +235,19 @@ fn the_default_world_alpine_30m_low_sun_reaches_level_14_plus_and_matches_the_go
+     assert!(covered > 10_000, "{GOLDEN_NAME}: only {covered} terrain pixels");
+     let colours: std::collections::BTreeSet<[u8; 3]> = img.pixels().map(|px| [px[0], px[1], px[2]]).collect();
+     assert!(colours.len() > 1000, "{GOLDEN_NAME}: {} colours", colours.len());
++    // SPIKE-167 (throwaway): the same frame with the tile overlay, for the grid probe's tile-edge mask.
++    if let Ok(out) = std::env::var("PLANET_SPIKE_GRID_MASK") {
++        let faces: std::collections::BTreeSet<_> = plan.nodes.iter().map(|n| format!("{:?}", n.tile.face())).collect();
++        let lv: std::collections::BTreeSet<_> = plan.nodes.iter().map(|n| n.tile.level()).collect();
++        eprintln!("SPIKE-167 grid probe: {} nodes, faces {faces:?}, levels {lv:?}", plan.nodes.len());
++        planet_testkit::write_png(Path::new(&format!("{out}.base.png")), &img).expect("base png");
++        plan.lit.as_mut().expect("lit").overlay = planet_frame::look::Overlay::Tiles;
++        for _ in 0..2 {
++            r.render(&ctx, &plan, false).expect("render overlay");
++        }
++        let f = r.read_color(&ctx);
++        planet_testkit::write_png(Path::new(&format!("{out}.tiles.png")), &Image::new(f.width, f.height, f.rgba)).expect("tiles png");
++    }
+     goldens.check(GOLDEN_NAME, &img, Tolerance::Exact);
+     goldens.finish();
+ }
+diff --git a/crates/generators/src/chain.rs b/crates/generators/src/chain.rs
+index dd2af7e61..dd3e79ff5 100644
+--- a/crates/generators/src/chain.rs
++++ b/crates/generators/src/chain.rs
+@@ -291,6 +291,10 @@ impl HeightField for CoupledLensField<'_> {
+     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
+         self.f().tile_deviation_bound_m(tile, cells, radius_m)
+     }
++    // SPIKE-167 (throwaway): forwarded.
++    fn relief_free_heights(&self, dirs: &[planet_core::Vec3]) -> Option<Vec<f64>> {
++        self.f().relief_free_heights(dirs)
++    }
+     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+         self.f().tile_heights_filtered(map, id, res)
+     }
 diff --git a/crates/generators/src/compact.rs b/crates/generators/src/compact.rs
-index 526d0f36a..ed72bd142 100644
+index 526d0f36a..c768941f9 100644
 --- a/crates/generators/src/compact.rs
 +++ b/crates/generators/src/compact.rs
 @@ -239,7 +239,7 @@ impl CompactTile {
@@ -11,13 +80,41 @@ index 526d0f36a..ed72bd142 100644
                  return Err(format!("the channel word {k} has its reserved bits set ({:#x})", *w));
              }
          }
-@@ -525,6 +525,59 @@ pub fn footprint_directions(map: &dyn FaceMapping, id: TileId) -> Vec<Vec3> {
+@@ -525,6 +525,91 @@ pub fn footprint_directions(map: &dyn FaceMapping, id: TileId) -> Vec<Vec3> {
      out
  }
  
 +/// SPIKE-167 (throwaway, branch `spike/material-scale`): the material-slope block. On with `PLANET_SPIKE_MATERIAL_SLOPE=1`.
 +pub fn spike_material_slope_on() -> bool {
 +    std::env::var("PLANET_SPIKE_MATERIAL_SLOPE").is_ok_and(|v| v == "1")
++}
++
++/// SPIKE-167 option (e): `PLANET_SPIKE_MATERIAL_SOURCE=relief-free` takes the slope of the ground without the local relief instead.
++pub fn spike_material_relief_free() -> bool {
++    std::env::var("PLANET_SPIKE_MATERIAL_SOURCE").is_ok_and(|v| v == "relief-free")
++}
++
++/// SPIKE-167 option (e): the slope cosine of the relief-free surface (`HeightField::relief_free_heights`, ADR 0144's `h_pre`) at the 81 block points,
++/// from its normals on the block's own 8-cell lattice of the tile (GEN-019's vertex rule, a one-point ring), coded as in [`spike_material_slope`].
++/// A field without local relief answers `None` and the tile writes no code.
++fn spike_relief_free_slope(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId, radius_m: f64, words: &mut [u32; DRIVER_TEXELS]) {
++    use crate::climate::{CLIMATE_CELLS, CLIMATE_EDGE};
++    let cells = CLIMATE_CELLS;
++    let points = crate::normals::block_points(cells, 0, 0, cells);
++    let dirs = crate::normals::block_directions(map, id, cells, &points);
++    let Some(heights) = field.relief_free_heights(&dirs) else { return };
++    if heights.iter().any(|h| !h.is_finite()) {
++        return;
++    }
++    let normals = crate::normals::block_normals(id, cells, radius_m, (0, 0, cells), &dirs, &heights);
++    for b in 0..CLIMATE_EDGE {
++        for a in 0..CLIMATE_EDGE {
++            let k = b * CLIMATE_EDGE + a;
++            let d = id.sample_direction(map, cells, a as u32, b as u32);
++            let c = normals[k].normalized().dot(d).clamp(0.0, 1.0);
++            words[k] |= (1 + (c * 65_534.0).round() as u32) << 16;
++        }
++    }
 +}
 +
 +/// SPIKE-167: the level whose lattice normals the drawn material reads its slope from (GEN-221's landform scale, about 38 m on the Earth).
@@ -31,6 +128,10 @@ index 526d0f36a..ed72bd142 100644
 +    use crate::climate::{CLIMATE_CELLS, CLIMATE_EDGE};
 +    let lm = std::env::var("PLANET_SPIKE_MATERIAL_LEVEL").ok().and_then(|v| v.parse::<u8>().ok()).unwrap_or(SPIKE_MATERIAL_LEVEL);
 +    if id.level() <= lm {
++        return;
++    }
++    if spike_material_relief_free() {
++        spike_relief_free_slope(field, map, id, radius_m, words);
 +        return;
 +    }
 +    let cells = 32u32;
@@ -71,7 +172,7 @@ index 526d0f36a..ed72bd142 100644
  /// Build the compact tile from a height field (all geometry in f64, rounded once).
  pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId, cells: u32, radius_m: f64) -> CompactTile {
      assert!(
-@@ -540,7 +593,10 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
+@@ -540,7 +625,10 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
      let parent = parent_block_plan(map, id, cells);
      let parent_dirs: &[Vec3] = parent.as_ref().map_or(&[], |p| p.dirs.as_slice());
      let (batch, climate) = field.tile_heights_and_climate(map, id, cells, radius_m, centre, &own_dirs, parent_dirs, &|| false);
@@ -83,24 +184,140 @@ index 526d0f36a..ed72bd142 100644
      let h_origin = batch.h_origin;
      let origin = PlanetFixed(centre * (radius_m + h_origin));
      // The shell through the origin: control points are small tile-local numbers (CON-11), not heights from the sea level.
+diff --git a/crates/generators/src/erosion.rs b/crates/generators/src/erosion.rs
+index d616d3132..ab38fc396 100644
+--- a/crates/generators/src/erosion.rs
++++ b/crates/generators/src/erosion.rs
+@@ -1553,6 +1553,11 @@ impl HeightField for ErosionField<'_> {
+         }
+     }
+ 
++    fn relief_free_heights(&self, dirs: &[Vec3]) -> Option<Vec<f64>> {
++        self.local_relief.as_ref()?;
++        Some(dirs.iter().map(|d| self.relief_pre_height(*d)).collect())
++    }
++
+     fn tile_deviation_bound_m(&self, tile: planet_core::TileId, cells: u32, radius_m: f64) -> f64 {
+         let Some(stage) = &self.local_relief else {
+             return 0.0;
+diff --git a/crates/generators/src/erosion_relief.rs b/crates/generators/src/erosion_relief.rs
+index 61dd664b1..f6b588000 100644
+--- a/crates/generators/src/erosion_relief.rs
++++ b/crates/generators/src/erosion_relief.rs
+@@ -417,6 +417,27 @@ impl ErosionField<'_> {
+         Self::relief_base(e, crease, km) + fade * plain
+     }
+ 
++    /// SPIKE-167 (throwaway): the ground without the relief at `dir`, `h_pre` of [`relief_sample`](Self::relief_sample) without the relief's reads (NaN on a failed read).
++    pub(super) fn relief_pre_height(&self, dir: Vec3) -> f64 {
++        let (Some((layer, sea)), Some(_)) = (&self.layer, &self.local_relief) else { return f64::NAN };
++        let sea = *sea;
++        let src = &self.src;
++        let e = self.base_via_c(src, dir, true);
++        let (plain, smoothed) = match layer.change_pair(dir) {
++            Ok(p) => p,
++            Err(er) => {
++                self.fail_text(&er);
++                return f64::NAN;
++            }
++        };
++        let km = self.relief_channels.as_ref().map(|r| r.at(dir));
++        let fade = crate::erosion_layer::coast_fade(e, sea);
++        let bl = Self::relief_base(e, 0.0, km) + fade * plain;
++        let f = smoothstep(sea, sea + local_relief::RELIEF_SPLIT_M, bl);
++        let crease = if f >= 1.0 { 0.0 } else { (1.0 - f) * self.pinned_detail_via_c(src, dir, true).1 };
++        Self::relief_base(e, crease, km) + fade * self.relief_blended_change(dir, plain, smoothed, fade)
++    }
++
+     /// One read of the relief stage at `dir` through the full source. For tests and probes.
+     #[doc(hidden)]
+     pub fn relief_sample_at(&self, dir: Vec3) -> ReliefSample {
+diff --git a/crates/generators/src/height.rs b/crates/generators/src/height.rs
+index 7002a5672..2e22d9401 100644
+--- a/crates/generators/src/height.rs
++++ b/crates/generators/src/height.rs
+@@ -531,6 +531,11 @@ pub trait HeightField: Send + Sync {
+     fn tile_deviation_bound_m(&self, _tile: TileId, _cells: u32, _radius_m: f64) -> f64 {
+         0.0
+     }
++    /// SPIKE-167 (throwaway, `spike/material-scale`): the heights of the ground without the local relief (ADR 0144's `h_pre`) at `dirs`;
++    /// `None` for a field without local relief. Every wrapper forwards it.
++    fn relief_free_heights(&self, _dirs: &[Vec3]) -> Option<Vec<f64>> {
++        None
++    }
+     /// Band-limited heights of tile `id` on its `(res + 1)^2` lattice, row `l` major (GEN-236): defaults to unfiltered [`heights`](HeightField::heights).
+     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+         let mut dirs = Vec::with_capacity(((res + 1) * (res + 1)) as usize);
+@@ -835,6 +840,9 @@ impl<F: HeightField> HeightField for Bound<F> {
+     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
+         self.field.tile_deviation_bound_m(tile, cells, radius_m)
+     }
++    fn relief_free_heights(&self, dirs: &[Vec3]) -> Option<Vec<f64>> {
++        self.field.relief_free_heights(dirs)
++    }
+     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+         self.field.tile_heights_filtered(map, id, res)
+     }
+@@ -970,6 +978,9 @@ impl<T: HeightField + ?Sized> HeightField for Box<T> {
+     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
+         (**self).tile_deviation_bound_m(tile, cells, radius_m)
+     }
++    fn relief_free_heights(&self, dirs: &[Vec3]) -> Option<Vec<f64>> {
++        (**self).relief_free_heights(dirs)
++    }
+     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+         (**self).tile_heights_filtered(map, id, res)
+     }
 diff --git a/crates/generators/src/mesh.rs b/crates/generators/src/mesh.rs
-index 3bd6ab574..df65f4c90 100644
+index 3bd6ab574..05cc23cc8 100644
 --- a/crates/generators/src/mesh.rs
 +++ b/crates/generators/src/mesh.rs
-@@ -110,7 +110,12 @@ fn mesh_key_chain(height_key: u64, cells: u32, body_params: u64, version: u32, s
+@@ -110,7 +110,14 @@ fn mesh_key_chain(height_key: u64, cells: u32, body_params: u64, version: u32, s
      hash_u64s(
          0x006d_6573,
          &[
 -            u64::from(version),
 +            // SPIKE-167 (throwaway): the material-slope block re-keys every tile while its switch is on.
 +            u64::from(version) + if crate::compact::spike_material_slope_on() {
-+                0x167_0000 + std::env::var("PLANET_SPIKE_MATERIAL_LEVEL").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
++                0x167_0000
++                    + std::env::var("PLANET_SPIKE_MATERIAL_LEVEL").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
++                    + if crate::compact::spike_material_relief_free() { 0x100 } else { 0 }
 +            } else {
 +                0
 +            },
              u64::from(crate::height::KEY_FORMAT_VERSION),
              height_key,
              u64::from(cells),
+diff --git a/crates/generators/src/stamp.rs b/crates/generators/src/stamp.rs
+index 7f7ad6bcd..b037bfa8b 100644
+--- a/crates/generators/src/stamp.rs
++++ b/crates/generators/src/stamp.rs
+@@ -755,6 +755,10 @@ impl HeightField for StampStage<'_> {
+     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
+         self.base.tile_deviation_bound_m(tile, cells, radius_m)
+     }
++    // SPIKE-167 (throwaway): forwarded (authored stamps ignored in the spike).
++    fn relief_free_heights(&self, dirs: &[planet_core::Vec3]) -> Option<Vec<f64>> {
++        self.base.relief_free_heights(dirs)
++    }
+ 
+     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
+         let mut dirs = Vec::with_capacity(((res + 1) * (res + 1)) as usize);
+diff --git a/crates/generators/src/water.rs b/crates/generators/src/water.rs
+index 6f3fd640c..4efe94888 100644
+--- a/crates/generators/src/water.rs
++++ b/crates/generators/src/water.rs
+@@ -593,6 +593,10 @@ impl crate::height::HeightField for WaterBounded<'_> {
+     fn tile_deviation_bound_m(&self, tile: planet_core::TileId, cells: u32, radius_m: f64) -> f64 {
+         self.f().tile_deviation_bound_m(tile, cells, radius_m)
+     }
++    // SPIKE-167 (throwaway): forwarded.
++    fn relief_free_heights(&self, dirs: &[planet_core::Vec3]) -> Option<Vec<f64>> {
++        self.f().relief_free_heights(dirs)
++    }
+     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: planet_core::TileId, res: u32) -> Vec<f64> {
+         self.f().tile_heights_filtered(map, id, res)
+     }
 diff --git a/crates/render/src/compact.rs b/crates/render/src/compact.rs
 index c1ad555c3..6648f9a1d 100644
 --- a/crates/render/src/compact.rs
