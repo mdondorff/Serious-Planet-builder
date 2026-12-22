@@ -10,7 +10,7 @@ Falsifier: rock specks remain at either pose with the pick on, or a lattice-alig
 Code location: branch `spike/material-scale`, code at a978ee832 (throwaway; pushed); `prototype.patch` here. Switches: `PLANET_SPIKE_MATERIAL_SLOPE=1`, `PLANET_SPIKE_MATERIAL_SOURCE=relief-free` (e), `PLANET_SPIKE_MATERIAL_LEVEL=N` (default 13), `PLANET_SPIKE_MATERIAL_MIX=k`, `PLANET_SPIKE_GRID_MASK=path` (alpine test only), `SPIKE_X2_DRAWN=relief-free` (X2 census, local branch)
 Finding: The slope of the relief-free surface `B + L` (e), carried in the channel words' spare 16 bits, removes the speckle (alpine lower right 9.34 % -> 0.10 %, piedmont crop-3 4.96 % -> 2.50 %), keeps every relief-free golden byte-identical (measured), adds no tile-edge signal (grid probe band/control 1.17 vs 1.16 under (a)) and costs 168 registers, 0 B local, +640 B binary and 0 slot bytes; no fixed baseline (c) does both, since 38 m erases real small landforms and 9.5 m leaves a stamp patch.
 Decision: promote: (e) for the drawn material's slope; ADR draft `adr-0146-material-slope-surface.md` (ADR 0146, proposed; amends ADR 0138 point 11); perf window and the owner's look before acceptance.
-Research-Review: READY b31ce2e0e (third review, 2026-12-22, after the owner's metric acceptance); second review NOT READY a4588ef43 (Q3, closed by the owner line below).
+Research-Review: READY 3adab53ff (fourth review, 2026-12-22, after the variety check and the X2 residual); READY b31ce2e0e after the owner's metric acceptance; second review NOT READY a4588ef43 (Q3, closed by the owner line below).
 2026-12-22 (R1 agent): metric `code/r1-speck.py` (share of `|L - box9(L)| > 12`) was set at 22:20 on 2026-12-21, after the first renders (22:06, 22:19). Its synthetic calibration (`code/r1-calib.py`) first ran on 2026-12-22 before the (e) numbers existed (agent transcript only); the committed `calib.txt` is a re-run at 01:53, after them. No pass threshold is set: the speck numbers describe, they do not gate.
 2026-12-22 owner: accepted the speck metric and threshold 12 set after the first rows (decision line)
 
@@ -110,7 +110,7 @@ Research-Review: READY b31ce2e0e (third review, 2026-12-22, after the owner's me
 ## Pick
 - **(e), the slope of the relief-free surface `B + L`**, for the drawn material; the mesh normal stays the lighting, detail and shadow normal.
 - One slope for GEN-221, the shader and ADR 0145 p5's cover suitability (ADR 0144 p2 already chooses relief from the pre-relief slope, so material, relief and cover read one surface, with no cycle).
-- Production form differs from the spike in one point: the code is written on every tile of a world with relief, not only above level 13, so the drawn material does not change with the camera's LOD (ADR 0138 p7). Cost: 117 heights per tile at every level.
+- Production form differs from the spike in one point: the code is written on every tile of a world with relief, not only above level 13, so the drawn material does not change with the camera's LOD (ADR 0138 p7). Cost: 36 relief-free heights per tile at every level (117 in the spike).
 - ADR 0138 point 11 changes: draft `adr-0146-material-slope-surface.md` (ADR 0146, proposed). ADR 0145 point 5 changes only if X2 shows a cover class needs facet slope.
 
 ## Open (owner and lead)
