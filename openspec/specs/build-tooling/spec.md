@@ -1186,7 +1186,7 @@ Status: active
 Source: ADR 0128, owner (2026-12-09 dual-mode harness; 2026-12-13 routing rule 21; 2026-12-13 the Claude companion), CON-23, CON-25, BUILD-002, BUILD-026, BUILD-044
 Detail:
 - Per-clone state lives under `<git-common-dir>/planet-harness/` (`mode.txt`, defaulting to `companion` when absent; `lead.cid`; `slots/*.lease`), shared across the clone root and its worktrees so any fresh clone boots in `companion` mode.
-- Hard-denied in every mode and role: `docs/constitution.md`, sibling workspaces outside `<owned-root>`, direct writes to `<git-common-dir>/planet-harness/**`, mutating `cargo xtask ag2-mode` invocations, Claude lane files (`lanes/{explorer,crusader,spikes,architect,bulldozer,planner,cc}*`, `cc` the Claude companion's backlog files), direct/bare/force `git push` to `main`/`master`, `gh repo delete|archive`, repository scripts (`BUILD-002`), and `cargo` under `quiet` (< 60 min) or `exclusive` locks.
+- Hard-denied in every mode and role: `docs/constitution.md`, sibling workspaces outside `<owned-root>`, direct writes to `<git-common-dir>/planet-harness/**`, mutating `cargo xtask ag2-mode` invocations, Claude lane files (`lanes/{explorer,crusader,spikes,architect,bulldozer,planner,cc}*`, `cc` the Claude companion's backlog files), direct/bare/force `git push` to `main`/`master`, `gh repo delete|archive`, repository scripts (`BUILD-002`), and `cargo` under `quiet` (< 60 min) or live `exclusive` locks (`BUILD-097`).
 - `companion` mode denies `docs/status.md`, `docs/milestones/<M>.md`, `lanes/digest/**`, `perf`, `quiet off`, and lead-only `slot <lease|claim|release|destroy|register-lead>`, allowing owned-clone files, `tmp/{heavy,ag2}/**`, `lanes/ag2-*.md`, `slot status`, and pre-cutover `slot init`.
 - `lead` mode resolves role by `conversationId`:
   - Lead (`cid == lead.cid`): allows root checkout, `docs/status.md`, `docs/milestones/<M>.md`, `docs/epics/*.md`, `docs/parking.md`, `lanes/digest/**`, `lanes/ag2-*.md`, `tmp/{heavy,ag2}/**`, and `slot <init|status|lease|release|destroy>`; `perf` and `quiet off` return `force_ask`.
@@ -1889,3 +1889,21 @@ Detail:
 #### Scenario: Docs-only prepush stays slotless
 - **WHEN** `prepush` runs without `--full` on a docs-and-specs-only diff
 - **THEN** it takes no heavy slot and prepares no scratch folder
+
+### Requirement: BUILD-097 Agent-guard verifies heavy-run lock liveness before blocking on holder notes
+When `cargo xtask agent-guard` (`BUILD-062`) probes heavy-run lock directories (`BUILD-026`, `BUILD-096`), a `heavy.holder*` sidecar note SHALL count as active only while its slot's OS file lock (`heavy.lock*`) is held or the note's recorded PID is alive. A stale holder note (free OS lock and dead PID) SHALL be reported on `stderr` (naming path, PID, and age) and ignored without silently deleting the file. A held OS lock (`heavy.lock*`) with no holder note SHALL fail closed and block `cargo` commands.
+
+Verify: A
+Status: active
+Source: S-Instancing-1 side track S1 (lead handoff 2026-12-21; 2026-12-20 stale `heavy.holder` incident), BUILD-026, BUILD-062, BUILD-096
+Detail:
+- For each slot `k` in `0..MAX_SLOTS`, `heavy::probe_holders` checks `heavy.lock*` via non-blocking `File::try_lock()` (without creating missing lock files) and reads `heavy.holder*` if present.
+- Live exclusive note (`exclusive)` / `, exclusive`) with held OS lock or live PID -> denies `cargo` (`exclusive_holder = Some(note)`).
+- Live shared note (`slot k of n`) with held OS lock -> allows `cargo` (preserves multi-slot sharing).
+- Held OS lock (`WouldBlock` or unreadable lock file) without a holder note -> denies `cargo` (`held OS lock without holder note`).
+- Holder note with free OS lock and dead PID -> recorded in `stale_holders`, reported on `stderr` as `stale holder: <path> (pid <pid>, age <age>; ignored, not deleted)`, ignored for blocking, and NEVER deleted silently.
+- OS PID liveness uses pure-std platform probes (Windows `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetExitCodeProcess == STILL_ACTIVE`, treating `ERROR_ACCESS_DENIED` as alive; Unix `/proc/<pid>/stat` excluding zombies or `kill(pid, 0)` fallback).
+
+#### Scenario: Live lock, stale note, and noteless held lock
+- **WHEN** `agent-guard` probes a state directory with (a) a live exclusive lock and live PID, (b) a stale `heavy.holder` note naming an exited PID while `heavy.lock` is free, and (c) a held `heavy.lock` with no `heavy.holder` note
+- **THEN** (a) and (c) deny `cargo` commands, while (b) allows `cargo`, emits a `stale holder:` diagnostic naming path, PID, and age on `stderr`, and leaves the stale holder file untouched on disk

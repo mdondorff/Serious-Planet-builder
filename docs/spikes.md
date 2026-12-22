@@ -9,7 +9,7 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 ## Index of open and planned spikes
 | Id | Title | Status | Results |
 |---|---|---|---|
-| SPIKE-167 | Material-choice surface scale: the surface the drawn material and cover read slope from (S-Instancing-1 R1) | open 2026-12-21 | `spikes/material-scale/results/README.md`; branch `spike/material-scale` |
+| SPIKE-167 | Material-choice surface scale: the surface the drawn material and cover read slope from (S-Instancing-1 R1) | closed 2026-12-22, park: the relief-free (`B + L`) slope removes the speckle, keeps relief-free goldens byte-identical and adds no tile-edge signal; parked until the lead or owner accepts the post-hoc speck metric (research-review NOT READY, Q3); mesh normal stays | `spikes/material-scale/results/README.md` |
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
 
 Every exploration gets a `SPIKE-NN` entry.
