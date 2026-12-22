@@ -13,7 +13,7 @@ use planet_core::cube::{FaceMapping, TangentWarp};
 use planet_frame::litscenes::{lit_views, shore_flight_views, LitView, ViewKind};
 use planet_frame::look::file::LookParams;
 use planet_frame::viewer::{lit_warm_plan, viewer_lit_plan};
-use planet_frame::water::{empty_water_plan, plan_water, WaterRequest, WaterTileCache, WaterView};
+use planet_frame::water::{empty_water_plan, WaterTileCache};
 use planet_frame::{Camera, LodParams, SelectionCache, TerrainPlan, TerrainRequest, TerrainView};
 use planet_perf::lit::{metrics_of, LitFrame};
 use planet_perf::{summarize, Protocol, RunReport};
@@ -205,82 +205,59 @@ impl LitSetup {
                 .with_ground_detail(self.ground_detail),
             self.ground_file.as_ref(),
         );
-        let mut plan = base.clone();
-        plan.lit = Some(lit);
-        let (look, liquids, lod) = (&self.look.water, &self.liquids, &self.lod);
-        let cache = &mut self.cache;
-        let water = world.with_water(|wf| {
-            plan_water(
-                &WaterRequest {
-                    source: wf,
-                    map: &TangentWarp,
-                    liquids,
-                    look,
-                    lod,
-                    time_s,
-                    view: WaterView::Lit,
-                    cut: Some(field),
-                    lakes: world.lake_masks(),
-                },
-                cache,
-                &plan,
-            )
-        })?;
-        if let Some(w) = water {
-            plan.water = Some(w.map_err(|e| e.to_string())?);
-        }
+        // The scenes build the atlas slot images in the call (no pool): a frame they capture never depends on a pool's timing (the window builds them off its frame thread).
+        let out = crate::framestep::assemble_lit(
+            &crate::framestep::LitSources { world, field, look: &self.look, liquids: &self.liquids, lod: &self.lod, time_s },
+            &mut crate::framestep::LitCaches {
+                water: &mut self.cache,
+                river_cov: &mut self.river_cov,
+                river_share: self.river_share.as_ref().map(|(_, s)| s.clone()),
+                river_sys: self.river_share.as_ref().map(|(sys, _)| sys.clone()),
+                atlas: &mut self.atlas,
+                atlas_builds: self.atlas_builds_per_frame,
+                atlas_share: None,
+                material: &mut self.material,
+            },
+            lit,
+            base,
+            crate::framestep::TileRanges::Field { radius_m: world.radius_m() },
+        )?;
         // The rivers of the frame (REND-062): timed, with the nodes carried and dropped and the reader's cache.
-        if let Some(src) = world.rivers() {
-            let share = self.river_share.clone();
-            let cov = self.river_cov.get_or_insert_with(|| {
-                crate::rivers::RiverCoverage::new(
-                    src.clone(),
-                    crate::rivers::COVERAGE_CACHE_BYTES,
-                    share.as_ref().map(|(_, s)| s.clone()),
-                    share.map(|(sys, _)| sys),
-                )
-            });
-            let t = Instant::now();
-            let frame = cov.plan(&plan)?;
-            let ns = u64::try_from(t.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        if let Some(r) = &out.river {
             let c = &mut self.river;
             c.plans += 1;
-            c.plan_ns_total += ns;
-            c.plan_ns_max = c.plan_ns_max.max(ns);
+            c.plan_ns_total += r.ns;
+            c.plan_ns_max = c.plan_ns_max.max(r.ns);
+            let plan = &out.plan;
             let (lo, hi) = (plan.nodes.iter().map(|n| n.level).min().unwrap_or(0), plan.nodes.iter().map(|n| n.level).max().unwrap_or(0));
             c.level_min = if c.plans == 1 { lo } else { c.level_min.min(lo) };
             c.level_max = c.level_max.max(hi);
             c.finest_nodes_max = c.finest_nodes_max.max(plan.nodes.iter().filter(|n| n.level == hi).count());
-            c.nodes_max = c.nodes_max.max(frame.plan.nodes.len());
-            c.dropped_max = c.dropped_max.max(frame.plan.dropped);
-            c.not_ready_max = c.not_ready_max.max(frame.not_ready);
-            c.not_ready_total += u64::from(frame.not_ready);
-            c.cache_bytes_max = c.cache_bytes_max.max(frame.cache_bytes);
-            c.reader_peak_bytes = c.reader_peak_bytes.max(src.reader().bytes());
-            plan.rivers = Some(frame.plan);
+            c.nodes_max = c.nodes_max.max(r.nodes);
+            c.dropped_max = c.dropped_max.max(r.dropped);
+            c.not_ready_max = c.not_ready_max.max(r.not_ready);
+            c.not_ready_total += u64::from(r.not_ready);
+            c.cache_bytes_max = c.cache_bytes_max.max(r.cache_bytes);
+            c.reader_peak_bytes = c.reader_peak_bytes.max(r.reader_bytes);
         }
-        // The fine-channel atlas of a world with channels (STRM-090), made as the window makes it.
-        if let Some(readers) = world.channel_readers() {
-            if self.atlas.as_ref().is_some_and(|a| !a.serves(readers)) {
-                self.atlas = None;
-            }
-            // The scenes build the slot images in the call (no pool): a frame they capture never depends on a pool's timing (the window builds them off its frame thread).
-            let builds = self.atlas_builds_per_frame;
-            let atlas = self.atlas.get_or_insert_with(|| crate::atlasplan::RunAtlas::new(readers.clone(), builds, None));
-            self.last_atlas = Some(atlas.plan(&mut plan)?);
+        if out.atlas.is_some() {
+            self.last_atlas = out.atlas;
         }
-        self.attach_material(world, &mut plan)?;
-        Ok(plan)
+        Ok(out.plan)
     }
 
     /// The surface material part of `plan` for its look and view (REND-080, REND-094); a caller that changes the view after [`LitSetup::plan`] calls it again.
-    pub(crate) fn attach_material(&mut self, world: &WorldTerrain, plan: &mut TerrainPlan) -> Result<(), String> {
-        let field = world.field()?;
+    pub(crate) fn attach_material(
+        &mut self,
+        world: &WorldTerrain,
+        field: &dyn planet_generators::height::HeightField,
+        plan: &mut TerrainPlan,
+    ) -> Result<(), String> {
         self.material.attach_with_field(
             &world.definition(),
             planet_world_def::BodyId::PLANET,
             &self.look.surface_material,
-            field.as_ref(),
+            field,
             world.radius_m(),
             plan,
         )
@@ -709,7 +686,7 @@ pub fn perf_lit(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<()
     if !world.has_water() {
         return Err("the lit scenes measure the water pass, but this world has no ocean channel (a store made before GLOBAL_VERSION 4?): regenerate it with `generate --global-dir`".into());
     }
-    let field = world.field()?;
+    let field = crate::framestep::timed_field(&world)?;
     let radius_m = world.radius_m();
     let measured_field = world.describe();
     let source = crate::streamperf::source_label(&world, from_store);
@@ -1065,7 +1042,7 @@ pub fn capture_flights(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Re
             "the flights need the water: this world has no ocean channel (regenerate the store with `generate --global-dir`)".into()
         );
     }
-    let field = world.field()?;
+    let field = crate::framestep::timed_field(&world)?;
     let radius_m = world.radius_m();
     let size = o.size.unwrap_or((2560, 1440));
     let lod = capture_lod(o, size, radius_m, field.as_ref())?;
@@ -1171,7 +1148,7 @@ pub fn capture_river_frames(o: &Options, ctx: &GpuContext, out: &mut dyn Write) 
     let dir = o.out_dir.clone().ok_or("river-frames needs --out-dir")?;
     crate::riverperf::check_options(o)?;
     let world = crate::riverperf::open_world(out)?.bounding_water();
-    let field = world.field()?;
+    let field = crate::framestep::timed_field(&world)?;
     let radius_m = world.radius_m();
     let size = o.size.unwrap_or((2560, 1440));
     let lod = capture_lod(o, size, radius_m, field.as_ref())?;
@@ -1278,7 +1255,7 @@ pub fn lit_still_frames(o: &Options, ctx: &GpuContext, size: (u32, u32), frames:
     if !world.has_water() {
         return Err("the lit stills need the water: this world has no ocean channel".into());
     }
-    let field = world.field()?;
+    let field = crate::framestep::timed_field(&world)?;
     let radius_m = world.radius_m();
     let lod = capture_lod(o, size, radius_m, field.as_ref())?;
     let aspect = f64::from(size.0) / f64::from(size.1);

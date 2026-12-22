@@ -1,0 +1,1 @@
+- 2026-12-21 S-Erosion-10 E2: TEST-252 production-path work counts on a recorded camera path (counters, `pathcount`, tier-B gate against a frozen baseline and earth against plain; the one-field-per-revision bound is ignored after a crash beside the gate test)

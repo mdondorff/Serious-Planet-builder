@@ -24,7 +24,7 @@ use planet_frame::viewer::{
     lit_warm_plan, mode_label, view_coverage, viewer_lit_plan, Command, ExposureReading, FrameStats, Held, Readiness, SmokeCounts,
     TitleInfo, ViewCoverage, ViewerState, KEYS_HELP,
 };
-use planet_frame::water::{empty_water_plan, plan_water, WaterRequest, WaterTileCache, WaterView};
+use planet_frame::water::{empty_water_plan, WaterTileCache};
 use planet_frame::{Camera, ControllerParams, LodParams, TerrainRequest, TerrainView};
 use planet_generators::height::HeightField;
 use planet_render::{AdapterPolicy, GpuContext, Presented, WindowSurface};
@@ -1128,7 +1128,7 @@ impl App<'_> {
             self.field_stage = stage;
             let world = self.world;
             // The world's one shared field of this revision (the cached `Arc`): the edit's republish told the plan cache of the same one.
-            self.field = world.field()?;
+            self.field = crate::framestep::timed_field(world)?;
             if let Some(told) = told_revision {
                 debug_assert_eq!(
                     self.field.item_revision(),
@@ -1451,74 +1451,39 @@ impl App<'_> {
                             st.counts.stale_overlay_frames += 1;
                             st.tile_states = planet_frame::viewer::state_counts(&draw.plan.nodes);
                         }
-                        let mut plan = draw.plan.clone();
-                        plan.lit = Some(lit);
-                        // The water of the frame (ADR 0041, ADR 0051 point 6): the nodes that carry water, decided by one query of the field W
-                        // per new tile; the renderer draws what the plan says.
+                        // The water, rivers, fine-channel atlas and surface material of the frame: the one assembly the lit perf harness runs too (VIEW-038).
                         let time_s = now_ms as f64 / 1000.0;
                         let coarse_lod = planet_frame::viewer::effective_lod(&self.lod, st.viewer.coarse_lod);
-                        let (look, liquids, lod) = (&st.look.water, &cfg.liquids, &coarse_lod);
-                        let cache = &mut st.water_cache;
-                        // The lakes (the baked water and the live flood) answer under the live surface (REND-065): the CPU water is what the pass draws.
-                        let surface = |d: planet_core::Vec3| field.height(d);
-                        let water = self.world.with_water_over(Some(&surface), |wf| {
-                            let req = WaterRequest {
-                                source: wf,
-                                map: &planet_core::cube::TangentWarp,
-                                liquids,
-                                look,
-                                lod,
-                                time_s,
-                                view: WaterView::Lit,
-                                cut: Some(field),
-                                lakes: self.world.lake_masks(),
-                            };
-                            plan_water(&req, cache, &plan)
-                        })?;
-                        if let Some(w) = water {
-                            plan.water = Some(w.map_err(|e| e.to_string())?);
-                        }
-                        // The rivers of the frame (REND-062): when the stored world's commit holds a channel graph, the nodes with a river in range
-                        // (the plan reads the channels through the commit's reader); a world without one draws none.
-                        if let Some(src) = self.world.rivers() {
-                            // The plan is a lookup in the coverage cache (REND-064); missing tiles are built off the frame path on the terrain share.
-                            // A coverage built over another source (another commit) is dropped with its cache.
-                            if st.river_cov.as_ref().is_some_and(|c| Arc::as_ptr(c.source()).cast::<()>() != Arc::as_ptr(src).cast::<()>())
-                            {
-                                st.river_cov = None;
-                            }
-                            let cov = st.river_cov.get_or_insert_with(|| {
-                                crate::rivers::RiverCoverage::new(
-                                    src.clone(),
-                                    crate::rivers::COVERAGE_CACHE_BYTES,
-                                    Some(st.rig.terrain.clone()),
-                                    None,
-                                )
-                            });
-                            let frame = cov.plan(&plan)?;
-                            st.river_not_ready = frame.not_ready;
-                            plan.rivers = Some(frame.plan);
-                        }
-                        // The fine-channel atlas (STRM-090): the nodes whose edge spans 12 to 48 cells of the plane read the plane's own cells; the nearest nodes are built first.
-                        if let Some(readers) = self.world.channel_readers() {
-                            if st.atlas_slots.as_ref().is_some_and(|a| !a.serves(readers)) {
-                                st.atlas_slots = None;
-                            }
-                            // The slot images are built as `Prefetch` jobs of the terrain share, off the frame thread (CON-22): a node reads its blocks until its image is ready.
-                            let share = st.rig.terrain.clone();
-                            let atlas =
-                                st.atlas_slots.get_or_insert_with(|| crate::atlasplan::RunAtlas::new(readers.clone(), None, Some(share)));
-                            atlas.plan(&mut plan)?;
-                        }
-                        // The surface material part (REND-080, REND-094): when the look turns the function on or the view is one of its two; after the water and atlas.
+                        // The river coverage builds its missing tiles, and the atlas its slot images, off the frame path on the terrain share.
+                        let share = st.rig.terrain.clone();
                         let renderer = &st.rig.renderer;
-                        st.material_rules.attach_with_ranges(
-                            &self.world.definition(),
-                            planet_world_def::BodyId::PLANET,
-                            &st.look.surface_material,
-                            &mut plan,
-                            |tile| renderer.tile_driver_ranges(tile),
+                        let out = crate::framestep::assemble_lit(
+                            &crate::framestep::LitSources {
+                                world: self.world,
+                                field,
+                                look: &st.look,
+                                liquids: &cfg.liquids,
+                                lod: &coarse_lod,
+                                time_s,
+                            },
+                            &mut crate::framestep::LitCaches {
+                                water: &mut st.water_cache,
+                                river_cov: &mut st.river_cov,
+                                river_share: Some(share.clone()),
+                                river_sys: None,
+                                atlas: &mut st.atlas_slots,
+                                atlas_builds: None,
+                                atlas_share: Some(share),
+                                material: &mut st.material_rules,
+                            },
+                            lit,
+                            &draw.plan,
+                            crate::framestep::TileRanges::Renderer(&|tile| renderer.tile_driver_ranges(tile)),
                         )?;
+                        if let Some(r) = &out.river {
+                            st.river_not_ready = r.not_ready;
+                        }
+                        let plan = out.plan;
                         Some(plan)
                     } else {
                         None
@@ -2641,7 +2606,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     };
     let _ = writeln!(out, "{}", world.describe());
     crate::stall::phase_mark("world");
-    let field = world.field()?;
+    let field = crate::framestep::timed_field(&world)?;
     crate::stall::phase_mark("field");
     let radius_m = world.radius_m();
     let size = o.size.unwrap_or((1280, 720));

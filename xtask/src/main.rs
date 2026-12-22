@@ -98,6 +98,7 @@ const USAGE: &str = "cargo xtask <command>
   cache-verify <dir> [--world <file>|--seed N] [--sample N] [--allow-stale]   regenerate a sample of a tile store from the definition and compare (STRM-004)
   cache-compact <dir> [--world <file>|--seed N] [--cap-bytes N]   rewrite a tile store keeping the records the definition still produces, evicting the oldest packs first under a cap (STRM-013)
   ci-stats [--runs N] | --record --since YYYY-MM-DD [--until YYYY-MM-DD]   median and p90 of each CI job over the last N (default 20) completed main runs, read with gh; a median over 16 min is flagged (BUILD-014)
+  shard-proof --archive-file FILE   the union of the CI parts (A+B --ab-shard, tier C --warp-shard, Linux C hash parts) equals the unsharded nextest list, each test once (BUILD-098)
   heavy [--exclusive] <command> [args]   run any command (a diagnostic example, a replay) in one of the heavy-run lock's slots (PLANET_HEAVY_SLOTS, default 2); --exclusive waits for every slot and holds them all (timing runs; perf, gate and repro --window are exclusive by default) (BUILD-026)
   preview world [--seed N] [--out DIR]   (default seed 14, the reference world) the whole-planet preview of the default class source (GEN-103): equirectangular PNGs at 2048x1024 (land and sea; elevation with hillshade, today's and the new side by side; the plate mask; plateau and back-arc; relief classes, argmax and blended; k) with the seed, versions and a legend, and a report of the class shares; CPU only, no store, about 10 s; default out target/preview/world-seed-N
   bake-region (--world F [--regions FILE] | --seed N --regions FILE) [--items DIR] [--name NAME] [--force] [--rivers on|off] [--threads T]   (BUILD-078, WDEF-019) bakes each box of regions.toml (default beside --world) that is not ready over the world's definition and items into <regions-parent>/regions/<name>/ and prints the editor --commit line that opens it (VIEW-069)
@@ -210,6 +211,7 @@ fn main() -> ExitCode {
         Some("cache-verify") => testcmd::cache_verify(&root, &args[1..]),
         Some("cache-compact") => testcmd::cache_compact(&root, &args[1..]),
         Some("ci-stats") => cistats::run(&root, &args[1..]),
+        Some("shard-proof") => testcmd::shard_proof(&root, &args[1..]),
         Some("det-diff") => detdiff::run(&root, &args[1..]),
         Some("golden-review") => {
             let mut a = vec!["run", "-q", "-p", "planet-testkit", "--bin", "golden-review", "--"];

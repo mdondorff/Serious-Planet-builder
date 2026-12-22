@@ -31,6 +31,7 @@ pub mod materialbench;
 pub mod matplan;
 pub mod multiregion;
 pub mod panels;
+pub mod pathcount;
 pub mod pathreplay;
 pub mod pipelined;
 mod plancheck;
