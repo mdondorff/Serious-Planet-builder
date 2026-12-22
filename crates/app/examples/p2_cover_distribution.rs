@@ -15,7 +15,7 @@ use planet::worldfield::WorldTerrain;
 use planet_core::cube::{face_to_direction, TangentWarp};
 use planet_core::{TileId, Vec3};
 use planet_editor::cover_distribution::{
-    higher_density_at, pair_correlation, place_cell_dist, quadrat_vmr, p2_first_values, scale_sq_mean, DistMark, DistTable, Footprint, HigherTier,
+    higher_density_at, p2_first_values, pair_correlation, place_cell_dist, quadrat_vmr, DistMark, DistTable, Footprint, HigherTier,
 };
 use planet_editor::cover_patch::{
     cell_uv, footprint_radius_m, instance_bits, suppress_by_footprint, x2_kind_table, LocalFrame, PatchInstance, BOULDER, GRASS,
@@ -240,16 +240,49 @@ fn main() -> Result<(), String> {
     let table = x2_kind_table();
     let neutral = DistTable::neutral(&table);
     let full = p2_first_values();
-    // Margin: rock footprints (<= 3.6 m with scale) plus the ring width 2.5 m plus 4 m read reach.
-    let rock_cells = cells_covering(&frame, half + 16.0, lr);
+    // Margins: grass cells 8 m past the patch; rock cells past those by the rock tier's footprint reach (kind table) plus the
+    // grass ring width (the ring and suppression read support).
+    let rock_list: Vec<_> = table.kinds.iter().filter(|k| k.class == CoverClass::Rock).collect();
+    let gc_list: Vec<_> = table.kinds.iter().filter(|k| k.class == CoverClass::GroundCover).collect();
+    let rock_reach = full.footprint_reach(&rock_list);
+    let ring_w = full.kinds.iter().filter_map(|k| k.affinity).map(|a| a.width_m).fold(0.0, f64::max);
     let grass_cells = cells_covering(&frame, half + 8.0, lg);
+    let rock_cells = cells_covering(&frame, half + 8.0 + rock_reach + ring_w, lr);
 
     // 2. Neutral against X2 (bit identity), both classes.
     let x2r: Vec<PlacementCellResult> = par(&rock_cells, threads, &|c| {
-        place_cell_with(c, CoverClass::Rock, R, COVER_SEED, &w.table, &table, &|d| { let r = w.read(d); (r.drivers, r.st) }, &|d| w.h(d), &|d| w.read(d).drivers[2], baseline)
+        place_cell_with(
+            c,
+            CoverClass::Rock,
+            R,
+            COVER_SEED,
+            &w.table,
+            &table,
+            &|d| {
+                let r = w.read(d);
+                (r.drivers, r.st)
+            },
+            &|d| w.h(d),
+            &|d| w.read(d).drivers[2],
+            baseline,
+        )
     });
     let x2g: Vec<PlacementCellResult> = par(&grass_cells, threads, &|c| {
-        place_cell_with(c, CoverClass::GroundCover, R, COVER_SEED, &w.table, &table, &|d| { let r = w.read(d); (r.drivers, r.st) }, &|d| w.h(d), &|d| w.read(d).drivers[2], baseline)
+        place_cell_with(
+            c,
+            CoverClass::GroundCover,
+            R,
+            COVER_SEED,
+            &w.table,
+            &table,
+            &|d| {
+                let r = w.read(d);
+                (r.drivers, r.st)
+            },
+            &|d| w.h(d),
+            &|d| w.read(d).drivers[2],
+            baseline,
+        )
     });
     let (nr, nr_ms) = place_dist(&w, &rock_cells, CoverClass::Rock, &table, &neutral, baseline, None, 1);
     let (ng, ng_ms) = place_dist(&w, &grass_cells, CoverClass::GroundCover, &table, &neutral, baseline, None, 1);
@@ -258,11 +291,13 @@ fn main() -> Result<(), String> {
     let id_r = x2bits(&x2r) == nbits(&nr);
     let id_g = x2bits(&x2g) == nbits(&ng);
 
-    // The blue-noise table is generated once per process; keep it out of the cell timings.
-    let t_table = Instant::now();
-    let _ = planet_editor::cover_distribution::blue_table();
-    writeln!(rep, "blue-noise table generated once in {:.0} ms (excluded from cell timings)
-", t_table.elapsed().as_secs_f64() * 1e3).unwrap();
+    writeln!(
+        rep,
+        "blue-noise table: committed data, hash {:#018x}; rock footprint reach {rock_reach:.2} m, ring width {ring_w} m
+",
+        planet_editor::cover_distribution::BLUE_TABLE_HASH
+    )
+    .unwrap();
     // 3. Full model: rocks, then grass over the full rocks (point evaluation of the rock tier, plus its suitability).
     let (fr, fr_ms) = place_dist(&w, &rock_cells, CoverClass::Rock, &table, &full, baseline, None, 1);
     let (fr_n, _) = place_dist(&w, &rock_cells, CoverClass::Rock, &table, &full, baseline, None, threads);
@@ -272,7 +307,7 @@ fn main() -> Result<(), String> {
             fps.push((res.cell.raw(), k, Footprint { p: i.dir * R, r: footprint_radius_m(i.kind_id, i.dir) * m.scale }));
         }
     }
-    fps.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    fps.sort_by_key(|a| (a.0, a.1));
     let lattices: Mutex<HashMap<u64, Arc<CellDensityLattice>>> = Mutex::new(HashMap::new());
     let rock_kinds: Vec<_> = table.kinds.iter().filter(|k| k.class == CoverClass::Rock).map(|k| k.id).collect();
     let rock_u = |d: Vec3| -> Vec<(u16, f64)> {
@@ -292,14 +327,20 @@ fn main() -> Result<(), String> {
         let (u, v) = cell_uv(cell, d);
         rock_kinds.iter().copied().zip(lat.sample_uv(u, v)).collect()
     };
-    let dens_local = |d: Vec3| higher_density_at(&full, &rock_u(d), 6.0, d, R, true);
-    let dens_regional = |d: Vec3| higher_density_at(&full, &rock_u(d), 6.0, d, R, false);
+    let ring_reads = std::sync::atomic::AtomicUsize::new(0);
+    let dens_local = |d: Vec3| higher_density_at(&full, &rock_u(d), 6.0, d, R, COVER_SEED, true);
+    let dens_regional = |d: Vec3| {
+        ring_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        higher_density_at(&full, &rock_u(d), 6.0, d, R, COVER_SEED, false)
+    };
     let fps: Vec<Footprint> = fps.into_iter().map(|x| x.2).collect();
     // Pictures use the regional normaliser (the proposal's literal form; tier A: closer to neutral than the local form).
-    let tier_l = HigherTier::new(fps.clone(), 8.0, R, &dens_local);
+    let tier_l = HigherTier::new(fps.clone(), 8.0, R, rock_reach, &dens_local);
     let (fg_reg, _) = place_dist(&w, &grass_cells, CoverClass::GroundCover, &table, &full, baseline, Some(&tier_l), threads);
-    let tier = HigherTier::new(fps, 8.0, R, &dens_regional);
+    let tier = HigherTier::new(fps, 8.0, R, rock_reach, &dens_regional);
+    ring_reads.store(0, std::sync::atomic::Ordering::Relaxed);
     let (fg, fg_ms) = place_dist(&w, &grass_cells, CoverClass::GroundCover, &table, &full, baseline, Some(&tier), 1);
+    let reads_per_cell = ring_reads.load(std::sync::atomic::Ordering::Relaxed) as f64 / grass_cells.len() as f64;
     let (fg_n, _) = place_dist(&w, &grass_cells, CoverClass::GroundCover, &table, &full, baseline, Some(&tier), threads);
     let th_r = bits(&fr) == bits(&fr_n);
     let th_g = bits(&fg) == bits(&fg_n);
@@ -307,8 +348,11 @@ fn main() -> Result<(), String> {
     writeln!(rep, "## Func and num\n| check | value |\n|---|---|").unwrap();
     writeln!(rep, "| neutral bit-identical to X2 place_cell_with (rock, grass) | {id_r}, {id_g} |").unwrap();
     writeln!(rep, "| full model bit-exact 1 vs {threads} threads incl. marks (rock, grass) | {th_r}, {th_g} |").unwrap();
-    writeln!(rep, "| candidates neutral / full: rock | {} / {} (M_tier {:.2}) |", cand(&nr), cand(&fr), full.m_tier(&table.kinds.iter().filter(|k| k.class == CoverClass::Rock).collect::<Vec<_>>())).unwrap();
-    writeln!(rep, "| candidates neutral / full: grass | {} / {} (M_tier {:.2}) |", cand(&ng), cand(&fg), full.m_tier(&table.kinds.iter().filter(|k| k.class == CoverClass::GroundCover).collect::<Vec<_>>())).unwrap();
+    writeln!(rep, "| candidates neutral / full: rock | {} / {} (M_tier {:.2}) |", cand(&nr), cand(&fr), full.m_tier(&rock_list, false))
+        .unwrap();
+    writeln!(rep, "| candidates neutral / full: grass | {} / {} (M_tier {:.2}) |", cand(&ng), cand(&fg), full.m_tier(&gc_list, true))
+        .unwrap();
+    writeln!(rep, "| grass full: ring reads per cell (count, not a perf measurement) | {reads_per_cell:.0} |").unwrap();
     writeln!(rep, "| build ms per cell, GEN-221 cache warm, 1 thread: rock neutral / full | {nr_ms:.1} / {fr_ms:.1} |").unwrap();
     writeln!(rep, "| build ms per cell, GEN-221 cache warm, 1 thread: grass neutral / full | {ng_ms:.1} / {fg_ms:.1} |\n").unwrap();
 
@@ -318,14 +362,20 @@ fn main() -> Result<(), String> {
     let f_rocks_all = to_patch(&fr, &frame, true);
     let f_grass_all = to_patch(&fg, &frame, true);
     let n_grass_b = suppress_by_footprint(&n_grass_all, &n_rocks_all);
-    let sel = |v: &[PatchInstance], kind: u16| -> Vec<(f64, f64)> { v.iter().filter(|p| p.inst.kind_id == kind && inside(p.x, p.y)).map(|p| (p.x, p.y)).collect() };
+    let sel = |v: &[PatchInstance], kind: u16| -> Vec<(f64, f64)> {
+        v.iter().filter(|p| p.inst.kind_id == kind && inside(p.x, p.y)).map(|p| (p.x, p.y)).collect()
+    };
     writeln!(rep, "## Per kind inside the {0:.0} x {0:.0} m patch\n| kind | neutral | full | full / neutral | VMR neutral -> full (quadrat) | g(r) neutral | g(r) full |\n|---|---|---|---|---|---|---|", 2.0 * half).unwrap();
     for (kind, name, q, edges) in [
         (BOULDER, "boulder", 12.0, vec![3.0, 6.0, 9.0, 12.0, 18.0, 24.0]),
         (SCREE, "scree", 12.0, vec![3.0, 6.0, 9.0, 12.0, 18.0, 24.0]),
         (GRASS, "grass", 4.0, vec![0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0]),
     ] {
-        let (pn, pf) = if kind == GRASS { (sel(&n_grass_all, kind), sel(&f_grass_all, kind)) } else { (sel(&n_rocks_all, kind), sel(&f_rocks_all, kind)) };
+        let (pn, pf) = if kind == GRASS {
+            (sel(&n_grass_all, kind), sel(&f_grass_all, kind))
+        } else {
+            (sel(&n_rocks_all, kind), sel(&f_rocks_all, kind))
+        };
         let (gn, gf) = (pair_correlation(&pn, half, &edges), pair_correlation(&pf, half, &edges));
         let fmt = |g: &[f64]| g.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(" ");
         writeln!(
@@ -343,8 +393,24 @@ fn main() -> Result<(), String> {
         if kind == GRASS {
             let pb = sel(&n_grass_b, kind);
             let preg = sel(&to_patch(&fg_reg, &frame, true), kind);
-            writeln!(rep, "| grass, full with the local normaliser (rock masks at the point) | {} | {} | {:.3} | {:.2} ({q} m) | | |", pn.len(), preg.len(), preg.len() as f64 / pn.len().max(1) as f64, quadrat_vmr(&preg, half, q)).unwrap();
-            writeln!(rep, "| grass, neutral with X2 suppression B | {} | {} | {:.3} | {:.2} ({q} m) | | |", pb.len(), pf.len(), pf.len() as f64 / pb.len().max(1) as f64, quadrat_vmr(&pb, half, q)).unwrap();
+            writeln!(
+                rep,
+                "| grass, full with the local normaliser (rock masks at the point) | {} | {} | {:.3} | {:.2} ({q} m) | | |",
+                pn.len(),
+                preg.len(),
+                preg.len() as f64 / pn.len().max(1) as f64,
+                quadrat_vmr(&preg, half, q)
+            )
+            .unwrap();
+            writeln!(
+                rep,
+                "| grass, neutral with X2 suppression B | {} | {} | {:.3} | {:.2} ({q} m) | | |",
+                pb.len(),
+                pf.len(),
+                pf.len() as f64 / pb.len().max(1) as f64,
+                quadrat_vmr(&pb, half, q)
+            )
+            .unwrap();
         }
     }
     writeln!(rep, "\ng(r) bin edges: rocks 3 6 9 12 18 24 m; grass 0.5 1 2 3 4 6 8 m.").unwrap();
@@ -352,26 +418,75 @@ fn main() -> Result<(), String> {
     let near_rock = |g: &[PatchInstance], rocks: &[PatchInstance], w: f64| -> f64 {
         let b = planet_editor::cover_patch::Buckets::new(rocks, 4.0);
         let gi: Vec<&PatchInstance> = g.iter().filter(|p| inside(p.x, p.y)).collect();
-        let c = gi.iter().filter(|p| b.near(p.x, p.y, 4.0 + w).any(|i| { let r = &rocks[i]; let d = libm::hypot(p.x - r.x, p.y - r.y); d >= r.r && d < r.r + w })).count();
+        let c = gi
+            .iter()
+            .filter(|p| {
+                b.near(p.x, p.y, 4.0 + w).any(|i| {
+                    let r = &rocks[i];
+                    let d = libm::hypot(p.x - r.x, p.y - r.y);
+                    d >= r.r && d < r.r + w
+                })
+            })
+            .count();
         c as f64 / gi.len().max(1) as f64
     };
-    writeln!(rep, "grass inside a full-model rock footprint: {in_fp}; grass share within 2.5 m of a rock edge: neutral-B {:.3}, full {:.3}", near_rock(&n_grass_b, &n_rocks_all, 2.5), near_rock(&f_grass_all, &f_rocks_all, 2.5)).unwrap();
+    writeln!(
+        rep,
+        "grass inside a full-model rock footprint: {in_fp}; grass share within 2.5 m of a rock edge: neutral-B {:.3}, full {:.3}",
+        near_rock(&n_grass_b, &n_rocks_all, 2.5),
+        near_rock(&f_grass_all, &f_rocks_all, 2.5)
+    )
+    .unwrap();
     let sc: Vec<f64> = fr.iter().flat_map(|(_, m)| m.iter().map(|k| k.scale)).collect();
     let mean = sc.iter().sum::<f64>() / sc.len().max(1) as f64;
     let msq = sc.iter().map(|x| x * x).sum::<f64>() / sc.len().max(1) as f64;
-    writeln!(rep, "rock scale mark: mean {mean:.3}, mean square {msq:.3} (normaliser assumes {:.3})", full.scale_sq_of(&full.kinds[0])).unwrap();
-    let on_rock = |g: &[PatchInstance]| { let gi: Vec<_> = g.iter().filter(|p| inside(p.x, p.y)).collect(); gi.iter().filter(|p| ROCKISH_MATERIALS.contains(&w.read(p.inst.dir).dominant)).count() as f64 * 1000.0 / gi.len().max(1) as f64 };
+    writeln!(
+        rep,
+        "rock scale mark: mean {mean:.3}, mean square {msq:.3} (normaliser assumes {:.3})",
+        full.scale_sq_of(&full.kinds[0], None)
+    )
+    .unwrap();
+    let on_rock = |g: &[PatchInstance]| {
+        let gi: Vec<_> = g.iter().filter(|p| inside(p.x, p.y)).collect();
+        gi.iter().filter(|p| ROCKISH_MATERIALS.contains(&w.read(p.inst.dir).dominant)).count() as f64 * 1000.0 / gi.len().max(1) as f64
+    };
     writeln!(rep, "grass on CPU rock/scree per mille: neutral-B {:.0}, full {:.0}", on_rock(&n_grass_b), on_rock(&f_grass_all)).unwrap();
 
     // 5. CSVs: instances (option N = neutral with X2 B, F = full), heights + slope, cell corners.
     let mut csv = String::from("option,class,kind,x,y,r,height_m,dir_x,dir_y,dir_z,scale\n");
     let n_rocks: Vec<&PatchInstance> = n_rocks_all.iter().filter(|p| inside(p.x, p.y)).collect();
     let f_rocks: Vec<&PatchInstance> = f_rocks_all.iter().filter(|p| inside(p.x, p.y)).collect();
-    let f_marks: HashMap<[u64; 3], f64> = fg.iter().chain(fr.iter()).flat_map(|(r, m)| r.instances.iter().zip(m.iter()).map(|(i, k)| ([i.dir.x.to_bits(), i.dir.y.to_bits(), i.dir.z.to_bits()], k.scale))).collect();
-    for (opt, r, g) in [("N", n_rocks, n_grass_b.iter().filter(|p| inside(p.x, p.y)).collect::<Vec<_>>()), ("F", f_rocks, f_grass_all.iter().filter(|p| inside(p.x, p.y)).collect::<Vec<_>>())] {
+    let f_marks: HashMap<[u64; 3], f64> = fg
+        .iter()
+        .chain(fr.iter())
+        .flat_map(|(r, m)| {
+            r.instances.iter().zip(m.iter()).map(|(i, k)| ([i.dir.x.to_bits(), i.dir.y.to_bits(), i.dir.z.to_bits()], k.scale))
+        })
+        .collect();
+    for (opt, r, g) in [
+        ("N", n_rocks, n_grass_b.iter().filter(|p| inside(p.x, p.y)).collect::<Vec<_>>()),
+        ("F", f_rocks, f_grass_all.iter().filter(|p| inside(p.x, p.y)).collect::<Vec<_>>()),
+    ] {
         for p in r.iter().chain(g.iter()) {
-            let s = if opt == "F" { f_marks.get(&[p.inst.dir.x.to_bits(), p.inst.dir.y.to_bits(), p.inst.dir.z.to_bits()]).copied().unwrap_or(1.0) } else { 1.0 };
-            writeln!(csv, "{opt},{},{},{:.3},{:.3},{:.3},{:.3},{:.17},{:.17},{:.17},{s:.4}", p.inst.class.name(), p.inst.kind_id, p.x, p.y, p.r, p.inst.height_m, p.inst.dir.x, p.inst.dir.y, p.inst.dir.z).unwrap();
+            let s = if opt == "F" {
+                f_marks.get(&[p.inst.dir.x.to_bits(), p.inst.dir.y.to_bits(), p.inst.dir.z.to_bits()]).copied().unwrap_or(1.0)
+            } else {
+                1.0
+            };
+            writeln!(
+                csv,
+                "{opt},{},{},{:.3},{:.3},{:.3},{:.3},{:.17},{:.17},{:.17},{s:.4}",
+                p.inst.class.name(),
+                p.inst.kind_id,
+                p.x,
+                p.y,
+                p.r,
+                p.inst.height_m,
+                p.inst.dir.x,
+                p.inst.dir.y,
+                p.inst.dir.z
+            )
+            .unwrap();
         }
     }
     let pad = 60.0;
