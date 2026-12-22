@@ -1,0 +1,94 @@
+background | speck | contrast | share in % | share out %
+flat | none | - | 0.00 | 0.00
+flat | 1x1 | 8 | 1.00 | 0.00
+flat | 1x1 | 8 | 4.88 | 0.00
+flat | 1x1 | 8 | 18.12 | 0.00
+flat | 1x1 | 13 | 1.00 | 1.00
+flat | 1x1 | 13 | 4.88 | 4.86
+flat | 1x1 | 13 | 18.11 | 16.74
+flat | 1x1 | 16 | 0.99 | 0.99
+flat | 1x1 | 16 | 4.88 | 4.88
+flat | 1x1 | 16 | 18.13 | 18.13
+flat | 1x1 | 30 | 0.99 | 0.99
+flat | 1x1 | 30 | 4.87 | 4.87
+flat | 1x1 | 30 | 18.13 | 18.13
+flat | 1x1 | 60 | 1.00 | 1.00
+flat | 1x1 | 60 | 4.88 | 4.88
+flat | 1x1 | 60 | 18.14 | 18.16
+flat | 2x2 | 8 | 0.99 | 0.00
+flat | 2x2 | 8 | 4.87 | 0.00
+flat | 2x2 | 8 | 18.11 | 0.00
+flat | 2x2 | 13 | 0.99 | 0.98
+flat | 2x2 | 13 | 4.89 | 4.80
+flat | 2x2 | 13 | 18.11 | 16.72
+flat | 2x2 | 16 | 0.99 | 0.99
+flat | 2x2 | 16 | 4.88 | 4.88
+flat | 2x2 | 16 | 18.15 | 18.14
+flat | 2x2 | 30 | 1.00 | 1.00
+flat | 2x2 | 30 | 4.87 | 4.87
+flat | 2x2 | 30 | 18.11 | 18.11
+flat | 2x2 | 60 | 1.00 | 1.00
+flat | 2x2 | 60 | 4.88 | 4.88
+flat | 2x2 | 60 | 18.12 | 18.14
+gradient+lowfreq | none | - | 0.00 | 0.00
+gradient+lowfreq | 1x1 | 8 | 1.00 | 0.00
+gradient+lowfreq | 1x1 | 8 | 4.88 | 0.00
+gradient+lowfreq | 1x1 | 8 | 18.14 | 0.00
+gradient+lowfreq | 1x1 | 13 | 0.99 | 0.99
+gradient+lowfreq | 1x1 | 13 | 4.87 | 4.84
+gradient+lowfreq | 1x1 | 13 | 18.12 | 16.68
+gradient+lowfreq | 1x1 | 16 | 0.99 | 0.99
+gradient+lowfreq | 1x1 | 16 | 4.88 | 4.88
+gradient+lowfreq | 1x1 | 16 | 18.10 | 18.10
+gradient+lowfreq | 1x1 | 30 | 0.99 | 0.99
+gradient+lowfreq | 1x1 | 30 | 4.88 | 4.88
+gradient+lowfreq | 1x1 | 30 | 18.11 | 18.11
+gradient+lowfreq | 1x1 | 60 | 1.00 | 1.00
+gradient+lowfreq | 1x1 | 60 | 4.88 | 4.88
+gradient+lowfreq | 1x1 | 60 | 18.14 | 18.15
+gradient+lowfreq | 2x2 | 8 | 0.99 | 0.00
+gradient+lowfreq | 2x2 | 8 | 4.88 | 0.00
+gradient+lowfreq | 2x2 | 8 | 18.15 | 0.00
+gradient+lowfreq | 2x2 | 13 | 0.99 | 0.99
+gradient+lowfreq | 2x2 | 13 | 4.85 | 4.76
+gradient+lowfreq | 2x2 | 13 | 18.07 | 16.51
+gradient+lowfreq | 2x2 | 16 | 1.00 | 1.00
+gradient+lowfreq | 2x2 | 16 | 4.89 | 4.89
+gradient+lowfreq | 2x2 | 16 | 18.15 | 18.15
+gradient+lowfreq | 2x2 | 30 | 0.99 | 0.99
+gradient+lowfreq | 2x2 | 30 | 4.88 | 4.88
+gradient+lowfreq | 2x2 | 30 | 18.15 | 18.15
+gradient+lowfreq | 2x2 | 60 | 0.99 | 0.99
+gradient+lowfreq | 2x2 | 60 | 4.88 | 4.88
+gradient+lowfreq | 2x2 | 60 | 18.11 | 18.13
+real crop blurred | none | - | 0.00 | 0.00
+real crop blurred | 1x1 | 8 | 1.00 | 0.00
+real crop blurred | 1x1 | 8 | 4.88 | 0.00
+real crop blurred | 1x1 | 8 | 18.18 | 0.01
+real crop blurred | 1x1 | 13 | 0.99 | 0.93
+real crop blurred | 1x1 | 13 | 4.87 | 4.47
+real crop blurred | 1x1 | 13 | 18.14 | 15.52
+real crop blurred | 1x1 | 16 | 1.00 | 0.99
+real crop blurred | 1x1 | 16 | 4.88 | 4.87
+real crop blurred | 1x1 | 16 | 18.12 | 18.08
+real crop blurred | 1x1 | 30 | 1.00 | 1.00
+real crop blurred | 1x1 | 30 | 4.87 | 4.87
+real crop blurred | 1x1 | 30 | 18.17 | 18.17
+real crop blurred | 1x1 | 60 | 0.99 | 0.99
+real crop blurred | 1x1 | 60 | 4.87 | 4.87
+real crop blurred | 1x1 | 60 | 18.13 | 18.16
+real crop blurred | 2x2 | 8 | 1.00 | 0.00
+real crop blurred | 2x2 | 8 | 4.86 | 0.00
+real crop blurred | 2x2 | 8 | 18.07 | 0.01
+real crop blurred | 2x2 | 13 | 1.00 | 0.90
+real crop blurred | 2x2 | 13 | 4.88 | 4.42
+real crop blurred | 2x2 | 13 | 18.11 | 15.26
+real crop blurred | 2x2 | 16 | 0.99 | 0.99
+real crop blurred | 2x2 | 16 | 4.88 | 4.88
+real crop blurred | 2x2 | 16 | 18.07 | 18.03
+real crop blurred | 2x2 | 30 | 1.00 | 1.00
+real crop blurred | 2x2 | 30 | 4.90 | 4.90
+real crop blurred | 2x2 | 30 | 18.13 | 18.13
+real crop blurred | 2x2 | 60 | 0.99 | 0.99
+real crop blurred | 2x2 | 60 | 4.88 | 4.88
+real crop blurred | 2x2 | 60 | 18.12 | 18.16
