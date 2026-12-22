@@ -5,7 +5,7 @@
 use crate::util::{run, Res};
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: cargo xtask look-compare --poses FILE [--size WxH] [--seed N] [--adapter software|hardware] [--run NAME] [--scale M] \
+const USAGE: &str = "usage: cargo xtask look-compare --poses FILE [--size WxH] [--seed N] [--adapter software|hardware] [--run NAME] [--scale M] [--ground-pack DIR] \
 --variant NAME [--bin EXE] [--commit DIR | --store DIR] [--env KEY=VALUE]... [--what TEXT] [--crops DIR] --variant NAME ...  (two or more variants; the options after a --variant are that variant's)";
 
 /// One variant: how its stills are drawn.
@@ -30,6 +30,8 @@ pub struct Opts {
     pub adapter: String,
     pub run: String,
     pub scale: Option<String>,
+    /// The ground pack every variant's stills bind (`test-render --ground-pack DIR`); `None` binds none (BUILD-085).
+    pub ground_pack: Option<String>,
     pub variants: Vec<Variant>,
 }
 
@@ -47,6 +49,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
         adapter: "hardware".into(),
         run: String::new(),
         scale: None,
+        ground_pack: None,
         variants: Vec::new(),
     };
     let mut it = args.iter();
@@ -66,6 +69,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
             }
             "--run" => o.run = value(a)?,
             "--scale" => o.scale = Some(value(a)?),
+            "--ground-pack" => o.ground_pack = Some(value(a)?),
             "--variant" => {
                 let name = value(a)?;
                 if !plain(&name) {
@@ -154,6 +158,9 @@ pub fn still_args(o: &Opts, v: &Variant, out: &Path) -> Vec<String> {
     if let Some(s) = &o.seed {
         a.extend(["--seed".to_string(), s.clone()]);
     }
+    if let Some(g) = &o.ground_pack {
+        a.extend(["--ground-pack".to_string(), g.clone()]);
+    }
     // Every still prints its variant (VIEW-069's `--note`): `<name> - <what>`, or the name alone when the variant says nothing of itself.
     a.extend(["--note".to_string(), if v.what.is_empty() { v.name.clone() } else { format!("{} - {}", v.name, v.what) }]);
     a
@@ -162,6 +169,9 @@ pub fn still_args(o: &Opts, v: &Variant, out: &Path) -> Vec<String> {
 /// The `variants.txt` of a run (`planet_cache::look_compare::parse_variants` reads it back).
 pub fn variants_text(o: &Opts) -> String {
     let mut t = String::from("look-variants 1\n");
+    if let Some(g) = &o.ground_pack {
+        t.push_str(&format!("ground-pack {g}\n"));
+    }
     for v in &o.variants {
         t.push_str(&format!("variant {}\n", v.name));
         if !v.what.is_empty() {
@@ -336,6 +346,26 @@ mod tests {
         let t = variants_text(&o);
         assert!(t.starts_with("look-variants 1\nvariant A\nwhat main\nworld c/a\nbin old.exe\nvariant B\nworld c/b\nbin target/release/planet (this checkout)\nenv K=1\nenv L=a=b\n"), "{t}");
         assert_eq!(run_dir(Path::new("/r"), &o), Path::new("/r/target/review/look-compare/p"), "the run is named after the poses file");
+    }
+
+    // spec: BUILD-085, TEST-175
+    #[test]
+    fn a_ground_pack_is_bound_by_every_still_and_recorded_for_the_index() {
+        let none = parse(&two()).unwrap();
+        assert_eq!(none.ground_pack, None);
+        assert!(!still_args(&none, &none.variants[0], Path::new("o")).contains(&"--ground-pack".to_string()), "no pack: none bound");
+        assert!(!variants_text(&none).contains("ground-pack"));
+        let mut a = two();
+        a.extend(s(&["--ground-pack", "lib/packs/ground-3"]));
+        let o = parse(&a).unwrap();
+        for v in &o.variants {
+            let args = still_args(&o, v, Path::new("o"));
+            let i = args.iter().position(|x| x == "--ground-pack").expect("every variant binds the pack");
+            assert_eq!(args[i + 1], "lib/packs/ground-3");
+        }
+        let t = variants_text(&o);
+        assert!(t.starts_with("look-variants 1\nground-pack lib/packs/ground-3\nvariant A\n"), "{t}");
+        assert!(parse(&s(&["--poses", "p", "--ground-pack"])).unwrap_err().contains("needs a value"));
     }
 
     // spec: BUILD-085, TEST-175
