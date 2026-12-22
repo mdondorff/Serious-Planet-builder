@@ -18,7 +18,8 @@ Source: SPIKE-167 (`spikes/material-scale/results/README.md`); GEN-026, GEN-028,
 5. The block is presentation of point 2's slope (ADR 0138 point 11). Its spacing follows the tile's level and it has no parent morph, so the spec bounds its slope step between levels L and L+1 at shared points and in flight, and its difference from GEN-221.
 6. The mesh normal stays the lighting, detail and shadow normal (REND-078).
 7. ADR 0145 point 5's suitability reads the same slope; a cover driver needing facet slope is a GEN-221 channel under its own decision (ADR 0145 point 4).
-8. Amends ADR 0138 point 11's slope bullet and withdraws its "fixed-scale slope channel" rejection for this channel; points 6, 7 and 10 stand.
+8. Relief `R` enters the material only through a term of its own (a recipe-carried material bias or patch-scale relief curvature) under its own decision; never through the raw facet slope.
+9. Amends ADR 0138 point 11's slope bullet and withdraws its "fixed-scale slope channel" rejection for this channel; points 6, 7 and 10 stand.
 
 ## Consequences
 - Spec deltas: GEN-126 (the slope code in the channel word's high 16 bits, absent signal tile-wide and distinct from every slope code including a vertical face, never mixed in one tile; the reserved-bit refusal narrowed); GEN-025 and GEN-019 (`MESH_VERSION` step); GEN-221 (the slope row on the pre-relief surface and its baseline); REND-080 (the block read, the L/L+1 step bound and the bound against GEN-221).
