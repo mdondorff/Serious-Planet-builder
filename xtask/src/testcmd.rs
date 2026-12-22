@@ -357,29 +357,198 @@ const WARP_SHARDS: [&[&str]; 4] = [
     ],
 ];
 
-fn parse_warp_shard(spec: &str) -> Result<(usize, usize), String> {
+/// The 45 s and longer tier-A+B tests of the Windows run of 2026-12-21 (main at 76e2b2181) in four buckets, one per `--ab-shard N/4` part, assigned so
+/// that the four parts' summed test times are equal within 2 % beside the hash classes of every other test (BUILD-098). Every other A+B test runs via the complement filter with `--partition hash:N/4`.
+/// A name is the test's own name as nextest prints it after the binary id (`module::function`).
+const AB_SHARDS: [&[&str]; 4] = [
+    &[
+        "oracle_water_cut::the_cut_water_nodes_cover_the_same_sea_pixels_as_the_full_selection_in_the_four_coast_views_and_drop_between_a_twentieth_and_two_thirds_of_the_nodes",
+        "oracle_stream_smoke::the_streamer_and_the_pool_of_a_short_dive_show_no_configuration_cap",
+        "relief_drivers::synthetic_isotropic_layer_phase_modulation_crop_0",
+        "local_relief::the_surface_material_table_is_no_input",
+        "local_relief::cube_edge_cross_fade_band_keeps_rms_within_ten_percent_for_noise_and_stamps",
+        "global_class::the_class_sample_keeps_the_continent_and_the_shore_and_takes_the_class_elevation_and_its_climate",
+        "local_relief::centres_in_a_world_with_recipes_match_base_plus_change_on_water_and_add_f_r_on_land",
+    ],
+    &[
+        "oracle_test252::work_counts_on_the_recorded_path_do_not_exceed_main",
+        "oracle_world_preview::seeds_1_to_5_pass_the_relief_bands_of_spike_93_in_the_gate_form",
+        "tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit",
+        "default_world_relief::default_earth_world_enables_local_relief_on_land_and_keeps_sea_floor_unchanged",
+        "oracle_atmosphere::a_camera_walking_at_one_metre_in_millimetre_steps_makes_no_step_the_reference_does_not",
+        "ice::the_field_over_a_climate_is_polar_and_alpine_the_same_bits_on_any_thread_count",
+        "runtime_layer::the_certificate_never_changes_a_weight_over_plains_from_the_sea_to_far_above_it",
+        "local_relief::under_the_sea_the_crease_share_is_todays",
+        "local_relief::two_tables_read_interleaved_on_threads_give_what_each_gives_alone",
+    ],
+    &[
+        "default_world_relief::cutover_misses_pre_cutover_store_keys_cleanly_without_modifying_the_store",
+        "runtime_layer::on_the_sea_and_its_shore_the_height_is_the_plain_reads_at_the_production_geometry",
+    ],
+    &[
+        "tests::the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id",
+        "local_relief::a_read_gives_the_same_bits_cold_warm_batched_threaded_and_after_other_faces",
+        "default_world_relief::shared_field_after_edit_matches_fresh_world_bit_for_bit_inside_and_outside_reach",
+        "relief_drivers::synthetic_isotropic_layer_phase_modulation_crop_1",
+        "relief_shore::noise_shore_fade_and_continuity",
+        "local_relief::across_cube_edges_and_corners_the_height_has_no_step",
+        "oracle_frustum_cut::no_tile_with_a_visible_triangle_is_cut_in_the_standard_views",
+    ],
+];
+
+/// Which sharding a run applies: the tier-C WARP buckets (`--warp-shard N/4`) or the tier-A+B buckets (`--ab-shard N/4`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShardKind {
+    Warp,
+    Ab,
+}
+
+impl ShardKind {
+    fn flag(self) -> &'static str {
+        match self {
+            ShardKind::Warp => "--warp-shard",
+            ShardKind::Ab => "--ab-shard",
+        }
+    }
+    fn buckets(self) -> &'static [&'static [&'static str]] {
+        match self {
+            ShardKind::Warp => &WARP_SHARDS,
+            ShardKind::Ab => &AB_SHARDS,
+        }
+    }
+    fn tier(self) -> &'static str {
+        match self {
+            ShardKind::Warp => TIER_C,
+            ShardKind::Ab => TIER_AB,
+        }
+    }
+}
+
+fn parse_shard(kind: ShardKind, spec: &str) -> Result<(usize, usize), String> {
+    let n = kind.buckets().len();
+    let bad = || format!("{} expects `1/{n}` to `{n}/{n}`, got `{spec}`", kind.flag());
     let Some((p, t)) = spec.split_once('/') else {
-        return Err(format!("--warp-shard expects `N/4`, got `{spec}`"));
+        return Err(bad());
     };
-    let part: usize = p.parse().map_err(|_| format!("--warp-shard expects `N/4`, got `{spec}`"))?;
-    let total: usize = t.parse().map_err(|_| format!("--warp-shard expects `N/4`, got `{spec}`"))?;
-    if total != WARP_SHARDS.len() || part == 0 || part > total {
-        return Err(format!(
-            "--warp-shard expects `1/{}` to `{}/{}`, got `{spec}`",
-            WARP_SHARDS.len(),
-            WARP_SHARDS.len(),
-            WARP_SHARDS.len()
-        ));
+    let part: usize = p.parse().map_err(|_| bad())?;
+    let total: usize = t.parse().map_err(|_| bad())?;
+    if total != n || part == 0 || part > total {
+        return Err(bad());
     }
     Ok((part, total))
 }
 
-fn warp_shard_filters(part: usize) -> (String, String) {
+fn parse_warp_shard(spec: &str) -> Result<(usize, usize), String> {
+    parse_shard(ShardKind::Warp, spec)
+}
+
+fn parse_ab_shard(spec: &str) -> Result<(usize, usize), String> {
+    parse_shard(ShardKind::Ab, spec)
+}
+
+/// The two nextest filters of part `part` of a sharding: the part's own heavy bucket, and every other test of the tier (run with
+/// `--partition hash:part/total`), so a test of the tier runs in exactly one part (BUILD-018, BUILD-098).
+fn shard_filters(kind: ShardKind, part: usize) -> (String, String) {
     let join_exact = |names: &[&str]| names.iter().map(|n| format!("test(={n})")).collect::<Vec<_>>().join(" or ");
-    let heavy = format!("{TIER_C} and ({})", join_exact(WARP_SHARDS[part - 1]));
-    let all_heavy: Vec<&str> = WARP_SHARDS.iter().flat_map(|s| s.iter().copied()).collect();
-    let rest = format!("{TIER_C} and not ({})", join_exact(&all_heavy));
+    let tier = kind.tier();
+    let heavy = format!("{tier} and ({})", join_exact(kind.buckets()[part - 1]));
+    let all_heavy: Vec<&str> = kind.buckets().iter().flat_map(|s| s.iter().copied()).collect();
+    let rest = format!("{tier} and not ({})", join_exact(&all_heavy));
     (heavy, rest)
+}
+
+/// The number of hash parts of tier C on Linux (`-- --partition hash:N/K` of the `gpu-linux` jobs, BUILD-098).
+pub const LINUX_C_PARTS: usize = 2;
+
+/// The test names (binary id and name) `cargo nextest list` prints for `filter` over `archive`, optionally one `--partition` part.
+fn listed_tests(root: &Path, archive: &str, filter: &str, partition: Option<&str>) -> Result<Vec<String>, String> {
+    let mut cmd = std::process::Command::new("cargo");
+    cmd.current_dir(root).args(["nextest", "list", "--archive-file", archive, "--workspace-remap"]).arg(root);
+    cmd.args(["-E", filter, "--message-format", "oneline"]);
+    if let Some(p) = partition {
+        cmd.args(["--partition", p]);
+    }
+    let out = cmd.output().map_err(|e| format!("cargo nextest list: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("cargo nextest list -E '{filter}' failed: {}", String::from_utf8_lossy(&out.stderr)));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
+}
+
+/// The union of `parts` against the unsharded `whole`: every test in exactly one part, none missing, none twice.
+fn shard_difference(label: &str, whole: &[String], parts: &[Vec<String>]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut seen: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for (i, part) in parts.iter().enumerate() {
+        for t in part {
+            if let Some(first) = seen.insert(t, i + 1) {
+                problems.push(format!("{label}: `{t}` runs in part {first} and part {}", i + 1));
+            }
+        }
+    }
+    let all: BTreeSet<&str> = whole.iter().map(String::as_str).collect();
+    for t in &all {
+        if !seen.contains_key(t) {
+            problems.push(format!("{label}: `{t}` runs in no part"));
+        }
+    }
+    for t in seen.keys() {
+        if !all.contains(t) {
+            problems.push(format!("{label}: `{t}` runs in a part but is not in the unsharded list"));
+        }
+    }
+    problems
+}
+
+/// `cargo xtask shard-proof --archive-file FILE` (BUILD-098): the union of the A+B parts (`--ab-shard`), the tier-C WARP parts
+/// (`--warp-shard`) and the Linux tier-C parts equals the unsharded `nextest list` of the same archive, each test once.
+pub fn shard_proof(root: &Path, args: &[String]) -> Res {
+    let archive = match args {
+        [flag, file] if flag == "--archive-file" => file.clone(),
+        _ => return Err("usage: cargo xtask shard-proof --archive-file FILE".to_string()),
+    };
+    let mut problems = Vec::new();
+    for kind in [ShardKind::Ab, ShardKind::Warp] {
+        let whole = listed_tests(root, &archive, kind.tier(), None)?;
+        let mut parts = Vec::new();
+        for part in 1..=kind.buckets().len() {
+            let (heavy, rest) = shard_filters(kind, part);
+            let mut one = listed_tests(root, &archive, &heavy, None)?;
+            if one.len() < kind.buckets()[part - 1].len() {
+                problems.push(format!(
+                    "{} part {part}: its bucket names {} tests but the filter lists {} (a renamed or removed test)",
+                    kind.flag(),
+                    kind.buckets()[part - 1].len(),
+                    one.len()
+                ));
+            }
+            one.extend(listed_tests(root, &archive, &rest, Some(&format!("hash:{part}/{}", kind.buckets().len())))?);
+            parts.push(one);
+        }
+        let sizes: Vec<usize> = parts.iter().map(Vec::len).collect();
+        eprintln!("shard-proof {}: {} tests unsharded, parts {sizes:?}", kind.flag(), whole.len());
+        if whole.is_empty() {
+            problems.push(format!("{}: the unsharded list is empty", kind.flag()));
+        }
+        problems.extend(shard_difference(kind.flag(), &whole, &parts));
+    }
+    // Tier C on Linux: hash parts of the whole tier.
+    let whole = listed_tests(root, &archive, TIER_C, None)?;
+    let parts = (1..=LINUX_C_PARTS)
+        .map(|n| listed_tests(root, &archive, TIER_C, Some(&format!("hash:{n}/{LINUX_C_PARTS}"))))
+        .collect::<Result<Vec<_>, _>>()?;
+    eprintln!(
+        "shard-proof linux C hash parts: {} tests unsharded, parts {:?}",
+        whole.len(),
+        parts.iter().map(Vec::len).collect::<Vec<_>>()
+    );
+    problems.extend(shard_difference("linux C", &whole, &parts));
+    if problems.is_empty() {
+        eprintln!("shard-proof: every test of tiers A+B and C runs in exactly one part of every sharding");
+        Ok(())
+    } else {
+        Err(format!("shard-proof found {} problem(s):\n{}", problems.len(), problems.join("\n")))
+    }
 }
 
 /// The nextest arguments that cap a run on the discrete GPU (BUILD-003): the `real-gpu` profile and at most [`REAL_GPU_THREADS`]
@@ -440,7 +609,7 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
     let mut sub = None;
     let (mut strict, mut real, mut all) = (false, false, false);
     let (mut archive_out, mut archive_in): (Option<String>, Option<String>) = (None, None);
-    let mut warp_shard: Option<(usize, usize)> = None;
+    let mut shard: Option<(ShardKind, usize, usize)> = None;
     let mut passthrough: Vec<&str> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -453,14 +622,20 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
             "--archive-file" => archive_in = Some(it.next().ok_or("--archive-file needs a file")?.clone()),
             "--warp-shard" => {
                 let spec = it.next().ok_or("--warp-shard needs N/4")?;
-                warp_shard = Some(parse_warp_shard(spec)?);
+                let (part, total) = parse_warp_shard(spec)?;
+                shard = Some((ShardKind::Warp, part, total));
+            }
+            "--ab-shard" => {
+                let spec = it.next().ok_or("--ab-shard needs N/4")?;
+                let (part, total) = parse_ab_shard(spec)?;
+                shard = Some((ShardKind::Ab, part, total));
             }
             "--" => {
                 passthrough.extend(it.by_ref().map(String::as_str));
             }
             other => {
                 return Err(format!(
-                    "unknown test argument '{other}'\n(test fast [--all] | test [--archive-out FILE | --archive-file FILE] | test gpu [--strict] [--real] [--archive-out FILE | --archive-file FILE] [--warp-shard N/4] [-- nextest args])"
+                    "unknown test argument '{other}'\n(test fast [--all] | test [--archive-out FILE | --archive-file FILE] [--ab-shard N/4] | test gpu [--strict] [--real] [--archive-out FILE | --archive-file FILE] [--warp-shard N/4] [-- nextest args])"
                 ))
             }
         }
@@ -471,8 +646,17 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
     if archive_out.is_some() && archive_in.is_some() {
         return Err("--archive-out builds an archive and --archive-file runs one: give one of them".to_string());
     }
-    if warp_shard.is_some() && (sub != Some("gpu") || real || archive_out.is_some()) {
-        return Err("--warp-shard belongs to software `test gpu` runs (BUILD-018)".to_string());
+    match shard {
+        Some((ShardKind::Warp, ..)) if sub != Some("gpu") || real || archive_out.is_some() => {
+            return Err("--warp-shard belongs to software `test gpu` runs (BUILD-018)".to_string());
+        }
+        Some((ShardKind::Ab, ..)) if sub.is_some() || archive_out.is_some() => {
+            return Err(
+                "--ab-shard belongs to `test` (tiers A and B) runs, not to `test fast`, `test gpu` or an archive build (BUILD-098)"
+                    .to_string(),
+            );
+        }
+        _ => {}
     }
     // `test --archive-out FILE` / `test gpu --archive-out FILE`: one build into a nextest archive and nothing else (BUILD-018, BUILD-036).
     if let Some(out) = &archive_out {
@@ -583,8 +767,8 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
     }
     let build_secs = built.elapsed().as_secs_f64();
     let started = Instant::now();
-    let result = if let Some((part, total)) = warp_shard {
-        let (heavy_filter, rest_filter) = warp_shard_filters(part);
+    let result = if let Some((kind, part, total)) = shard {
+        let (heavy_filter, rest_filter) = shard_filters(kind, part);
         let mut heavy_cmd = base_cmd.clone();
         heavy_cmd.extend(["-E".into(), heavy_filter]);
         heavy_cmd.extend(extra_args.iter().cloned());
@@ -2155,9 +2339,82 @@ mod tests {
                     "WARP_SHARDS entry `{entry}` has no `fn {func}` in {module}.rs"
                 );
             }
-            let (heavy, rest) = warp_shard_filters(idx + 1);
+            let (heavy, rest) = shard_filters(ShardKind::Warp, idx + 1);
             assert!(heavy.starts_with("binary(/^gpu_/) and (") && rest.starts_with("binary(/^gpu_/) and not ("));
         }
+    }
+
+    /// Every `fn <name>(` of the workspace's Rust sources outside `target/`.
+    fn all_fn_names(root: &Path) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let mut stack = vec![root.join("crates"), root.join("xtask")];
+        while let Some(d) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if p.file_name().is_some_and(|n| n != "target") {
+                        stack.push(p);
+                    }
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&p).unwrap_or_default();
+                    for line in text.lines() {
+                        let l = line.trim_start();
+                        if let Some(rest) = l.strip_prefix("fn ").or_else(|| l.strip_prefix("async fn ")) {
+                            if let Some(name) = rest.split(['(', '<', ' ']).next() {
+                                out.insert(name.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    // spec: BUILD-098
+    #[test]
+    fn ab_shards_are_disjoint_nonempty_real_and_every_part_has_its_complement() {
+        let root = crate::util::repo_root();
+        let fns = all_fn_names(&root);
+        let mut seen = BTreeSet::new();
+        for (idx, bucket) in AB_SHARDS.iter().enumerate() {
+            assert!(!bucket.is_empty(), "A+B bucket {} is empty", idx + 1);
+            for &entry in *bucket {
+                assert!(seen.insert(entry), "duplicate test `{entry}` in AB_SHARDS");
+                let func = entry.rsplit("::").next().unwrap();
+                assert!(fns.contains(func), "AB_SHARDS entry `{entry}` names no `fn {func}` in the workspace");
+            }
+            let (heavy, rest) = shard_filters(ShardKind::Ab, idx + 1);
+            assert!(
+                heavy.starts_with("not binary(/^gpu_/) and (") && rest.starts_with("not binary(/^gpu_/) and not ("),
+                "{heavy} | {rest}"
+            );
+        }
+        // The A+B buckets and the WARP buckets name different tests (one is tier A+B, the other tier C).
+        for e in WARP_SHARDS.iter().flat_map(|s| s.iter()) {
+            assert!(!seen.contains(e), "`{e}` is in both AB_SHARDS and WARP_SHARDS");
+        }
+        assert_eq!(parse_ab_shard("2/4").unwrap(), (2, 4));
+        assert!(parse_ab_shard("0/4").is_err() && parse_ab_shard("5/4").is_err() && parse_ab_shard("1/3").is_err());
+        assert!(test_timed(&root, &["gpu".into(), "--ab-shard".into(), "1/4".into()]).unwrap_err().contains("belongs to `test`"));
+        assert!(test_timed(&root, &["--ab-shard".into(), "1/4".into(), "--archive-out".into(), "x".into()])
+            .unwrap_err()
+            .contains("belongs to `test`"));
+    }
+
+    // spec: BUILD-098
+    #[test]
+    fn a_shard_difference_names_every_test_missing_twice_or_unknown() {
+        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let whole = t(&["a", "b", "c"]);
+        assert!(shard_difference("x", &whole, &[t(&["a", "b"]), t(&["c"])]).is_empty());
+        let missing = shard_difference("x", &whole, &[t(&["a"]), t(&["c"])]);
+        assert_eq!(missing, ["x: `b` runs in no part"]);
+        let twice = shard_difference("x", &whole, &[t(&["a", "b"]), t(&["b", "c"])]);
+        assert_eq!(twice, ["x: `b` runs in part 1 and part 2"]);
+        let unknown = shard_difference("x", &whole, &[t(&["a", "b", "c", "d"])]);
+        assert_eq!(unknown, ["x: `d` runs in a part but is not in the unsharded list"]);
     }
 
     // spec: BUILD-003
