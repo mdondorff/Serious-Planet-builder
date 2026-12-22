@@ -1,1 +1,0 @@
-- 2026-12-22 world-authoring-epic: epic world-authoring drafted (owner, 2026-12-21); design note docs/design/world-authoring.md; O8 list: ADR 0117 with O4/O5 in one schema step

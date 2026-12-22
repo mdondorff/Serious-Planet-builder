@@ -1,5 +1,5 @@
 # ADR 0146: the surface material reads slope from the pre-relief surface (amends ADR 0138 point 11)
-Status: proposed (SPIKE-167, 2026-12-22; ID reserved by the lead; draft in the spike package; revised 2026-12-22 after challenge r2 F1, F3, F5, F7: bounded level step, fixed CPU baseline, layout in the spec; for the owner's acceptance)
+Status: rejected (owner flight, 2026-12-22: R1 neither; (e) draws almost no rock); kept as a record
 Date: 2026-12-22
 Source: SPIKE-167 (`spikes/material-scale/results/README.md`); GEN-026, GEN-028, WDEF-011; ADR 0138 points 6, 7, 10, 11; ADR 0144 points 2, 5, 8; ADR 0145 point 5; GEN-019, GEN-221, GEN-236, GEN-126, GEN-025, REND-078, REND-080, REND-044; CON-11, CON-14, CON-29, CON-30
 

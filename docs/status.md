@@ -7,15 +7,16 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-21)
-S-Instancing-1 active (`docs/milestones/S-Instancing-1.md`, 2026-12-21 to 2026-12-23, `opus-architect`). Owner look 2026-12-23 (boundary sheet). R1 and X2 may run at the same time (owner, 2026-12-21).
+## Queue (2026-12-22)
+S-Instancing-2 active (`docs/milestones/S-Instancing-2.md`, 2026-12-22 to 2026-12-24, `opus-architect`). Owner look 2026-12-23. One research row at a time: P2, then R1.
 
 | Exit | Step | Lane |
 |---|---|---|
-| R1 | material-choice surface scale: options, cost, prototype render of the pick | lead (opus) |
-| X0 | one lit-plan assembly in `framestep`; cold field build timed (check after TEST-252 #2105) | explorer (sonnet) |
-| X1 | `instancing-bench`: 2 rock, 2 grass kinds; IC3, IC4, IC8; cost table in a perf window | carbon |
-| X2 | two classes on `spike/instancing-patch` (#2100), overlap census, ADR 0145 record | lead (opus) |
+| P2 | cover distribution prototype on `spike/instancing-patch`, ADR draft | lead (opus) |
+| X1 | production `place(cell)`, kind table; merge after D1 | explorer (sonnet) |
+| X2 | X1's cells drawn on piedmont, off by default | explorer (sonnet) |
+| R1 | relief-aware material term on today's slope | lead (opus) |
+| P1 | carried perf: X1 cost table, X0 cold field ms | explorer |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
