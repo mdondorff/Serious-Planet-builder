@@ -152,16 +152,15 @@ priority = 50
 filter = 'package(=planet-cache) and binary(it) and test(/^class_source_store::/)'
 threads-required = 4
 
-# The slowest region-bake tests of the planet library run alone (BUILD-070's second rule; the lead's order S4, 2026-11-30). S1's 4 slots each did not stop the 180 s kill: each runs a
-# multi-threaded region bake, 61-75 s alone and over 180 s in a full `test fast` beside other work (the tracked entry in docs/status.md; two more hits on 2026-11-30 after #1755).
+# The slowest region-bake tests run alone in tier B (`oracle_all`, BUILD-070's second rule; moved from `crates/app/src/lib.rs` to
+# `crates/app/tests/oracle_region_bake.rs` in EFF B F6 so `test fast` avoids ~148 s of serialized region bakes while CI A+B keeps full coverage).
 # `threads-required = "num-test-threads"` takes every slot, so nothing else runs while one of them does. The slow-timeout stays 180 s; no test is skipped, retried or changed.
-# This override comes before the 4-slot one below, which still names them: for a setting, nextest takes the first override that matches.
 [[profile.default.overrides]]
 filter = '''
-kind(lib) and package(=planet) and (
-test(=tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit)
-or test(=tests::the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id)
-or test(=tests::two_regions_baked_one_after_the_other_open_together_and_drop_out_when_an_edit_makes_them_stale)
+binary(oracle_all) and package(=planet) and (
+test(=oracle_region_bake::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit)
+or test(=oracle_region_bake::the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id)
+or test(=oracle_region_bake::two_regions_baked_one_after_the_other_open_together_and_drop_out_when_an_edit_makes_them_stale)
 )
 '''
 threads-required = "num-test-threads"
@@ -182,7 +181,6 @@ or test(=skeleton::tests::a_guarded_field_over_a_bake_builds_the_tile_and_key_of
 or test(=skeleton::tests::a_tile_job_computes_the_water_of_its_tile_and_the_plan_then_asks_the_field_nothing)
 or test(=streamperf::tests::the_source_is_logged_with_the_store_path_and_cells_and_an_in_memory_bake_is_labelled)
 or test(=tests::a_pre_filled_tile_read_by_the_streamer_equals_the_generated_one_bit_for_bit_and_a_cold_reader_ignores_the_pack)
-or test(=tests::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit)
 or test(=tests::generate_bakes_the_class_source_with_class_source_and_a_verify_without_it_compares_nothing)
 or test(=tests::generate_manifest_writes_the_determinism_manifest)
 or test(=tests::generate_prefills_from_the_render_floor_says_so_when_the_depth_is_below_it_and_refuses_a_floor_above_the_finest_level)
@@ -194,10 +192,8 @@ or test(=tests::generate_writes_the_lithology_preview_maps_a_cross_section_and_t
 or test(=tests::generate_writes_the_shelf_preview_maps_and_numbers_and_refuses_what_it_excludes)
 or test(=tests::generate_writes_the_uplift_preview_maps_a_section_and_the_numbers_and_refuses_what_it_excludes)
 or test(=tests::plan_check_and_the_coarse_horizon_open_the_world_the_store_records)
-or test(=tests::the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id)
 or test(=tests::the_erosion_layer_of_a_commit_of_the_new_chain_is_read_through_its_commit_and_refuses_the_old_channels)
 or test(=tests::the_viewer_opens_the_world_a_store_records_and_refuses_a_folder_with_no_commit)
-or test(=tests::two_regions_baked_one_after_the_other_open_together_and_drop_out_when_an_edit_makes_them_stale)
 or test(=window::site_tests::the_option_wins_then_the_worlds_site_then_a_land_default_found_by_the_shore_walk)
 or test(=worldfield::default_store_tests::the_in_memory_class_globe_is_the_class_source_bake_region_reads_at_every_node)
 )

@@ -413,18 +413,21 @@ mod tests {
         assert!(!block.contains("slow-timeout"), "the limit stays the default's: {block}");
     }
 
-    /// Every name is `module::...::function` of a `#[test]` function of the app's library (a renamed test would silently lose its slots); no name twice.
-    fn assert_names_are_app_tests(names: Vec<&str>) {
+    /// Every name is `module::...::function` of a `#[test]` function inside `dir` (a renamed or moved test would silently lose its slots); no name twice.
+    fn assert_names_are_tests_in(names: Vec<&str>, dir: &std::path::Path, file_prefix: Option<&str>, label: &str) {
         let mut seen = std::collections::BTreeSet::new();
         let mut sources = String::new();
-        let mut dirs = vec![repo_root().join("crates/app/src")];
+        let mut dirs = vec![dir.to_path_buf()];
         while let Some(d) = dirs.pop() {
-            for e in std::fs::read_dir(&d).expect("crates/app/src").flatten() {
+            for e in std::fs::read_dir(&d).expect(label).flatten() {
                 let p = e.path();
                 if p.is_dir() {
                     dirs.push(p);
-                } else if p.extension().is_some_and(|x| x == "rs") {
+                } else if p.extension().is_some_and(|x| x == "rs")
+                    && file_prefix.is_none_or(|pref| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(pref)))
+                {
                     sources.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
+                    sources.push('\n');
                 }
             }
         }
@@ -433,17 +436,17 @@ mod tests {
             let function = name.rsplit("::").next().unwrap();
             // the function, with `#[test]` among the attribute and comment lines right above it
             let is_test = sources.match_indices(&format!("fn {function}(")).any(|(i, _)| {
-                sources[..i]
+                let line_start = sources[..i].rfind('\n').map_or(0, |n| n + 1);
+                sources[..line_start]
                     .lines()
                     .rev()
-                    .skip(1)
                     .take_while(|l| {
                         let t = l.trim();
                         t.starts_with("#[") || t.starts_with("//")
                     })
                     .any(|l| l.trim() == "#[test]")
             });
-            assert!(is_test, "{name} is not a #[test] function of crates/app/src");
+            assert!(is_test, "{name} is not a #[test] function of {label}");
         }
     }
 
@@ -465,14 +468,16 @@ mod tests {
         assert!(!block.contains("test-group"), "tier A takes no test group (BUILD-003): {block}");
         let names: Vec<&str> = block.match_indices("test(=").map(|(i, _)| block[i + 6..].split(')').next().unwrap()).collect();
         assert!(names.len() >= 20, "the bake tests of 10 s or more: {names:?}");
-        assert_names_are_app_tests(names);
+        assert_names_are_tests_in(names, &repo_root().join("crates/app/src"), None, "crates/app/src");
     }
 
     // spec: BUILD-070, TEST-156
     #[test]
     fn the_slowest_region_bake_tests_run_alone_before_the_four_slot_override_and_keep_the_default_limit() {
         let toml = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).expect(".config/nextest.toml");
-        let at = toml.find("kind(lib) and package(=planet) and (").expect("an override for the slowest region-bake tests");
+        let at = toml
+            .find("binary(oracle_all) and package(=planet) and (")
+            .expect("an override for the slowest region-bake tests in oracle_all");
         let block = &toml[at..];
         let block = &block[..block
             .find(
@@ -483,13 +488,13 @@ mod tests {
             .unwrap_or(block.len())];
         assert!(block.contains("threads-required = \"num-test-threads\""), "each runs alone: {block}");
         assert!(!block.contains("slow-timeout") && !block.contains("retries"), "the limit stays the default's: {block}");
-        assert!(!block.contains("test-group"), "tier A takes no test group (BUILD-003): {block}");
+        assert!(!block.contains("test-group"), "tier B takes no test group (BUILD-003): {block}");
         let names: Vec<&str> = block.match_indices("test(=").map(|(i, _)| block[i + 6..].split(')').next().unwrap()).collect();
         assert!(names.len() >= 3, "the region-bake tests that hit the 180 s kill: {names:?}");
-        // nextest takes the first matching override for a setting: this one must come before the 4-slot override that also names them
+        // Keep the run-alone override before the 4-slot library override for clear precedence.
         let four = toml.find("package(=planet) and kind(lib) and (").expect("the 4-slot override");
-        assert!(at < four, "the run-alone override comes first, or the 4 slots win");
-        assert_names_are_app_tests(names);
+        assert!(at < four, "the run-alone override comes first");
+        assert_names_are_tests_in(names, &repo_root().join("crates/app/tests"), Some("oracle_"), "crates/app/tests/oracle_*.rs");
     }
 
     // spec: BUILD-049
@@ -570,5 +575,125 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// 1-based line numbers of `static ...: ... OnceLock` declarations in `source` (ignoring `//` comments,
+    /// handling both single-line and two-line declarations; BUILD-015). Under `cargo-nextest`, every `#[test]`
+    /// runs in its own process, so a `static OnceLock` in `crates/*/tests/` provides 0 % cross-test sharing.
+    fn static_oncelock_lines(source: &str) -> Vec<usize> {
+        let code: Vec<&str> = source.lines().map(|l| l.split("//").next().unwrap_or("")).collect();
+        let mut hits = Vec::new();
+        for (i, line) in code.iter().enumerate() {
+            let trimmed = line.trim_start();
+            let starts_static = trimmed.starts_with("static ")
+                || trimmed.starts_with("pub static ")
+                || trimmed.starts_with("pub(crate) static ")
+                || trimmed.starts_with("pub(super) static ");
+            if !starts_static {
+                continue;
+            }
+            let joined = if line.contains(';') {
+                (*line).to_string()
+            } else {
+                let next = code.get(i + 1).copied().unwrap_or("");
+                format!("{line} {next}")
+            };
+            if joined.contains(':') && joined.contains("OnceLock") {
+                hits.push(i + 1);
+            }
+        }
+        hits
+    }
+
+    /// Shrink-only check for `static ...: OnceLock` inside `crates/*/tests/` (BUILD-015):
+    /// fails on any unlisted file, any listed file with zero remaining hits (remove its line), or a list above `cap`.
+    fn check_oncelock_in_tests(files: &[(String, String)], allowlist: &[String], cap: usize) -> Vec<String> {
+        let mut errors = Vec::new();
+        if allowlist.len() > cap {
+            errors.push(format!("xtask/src/oncelock_tests.txt holds {} entries, cap is {cap} (the list only shrinks)", allowlist.len()));
+        }
+        let allowed: std::collections::BTreeSet<&str> = allowlist.iter().map(String::as_str).collect();
+        let mut found_files: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for (rel, text) in files {
+            let lines = static_oncelock_lines(text);
+            if lines.is_empty() {
+                continue;
+            }
+            found_files.insert(rel.clone());
+            if !allowed.contains(rel.as_str()) {
+                errors.push(format!(
+                    "{rel}: lines {lines:?}: `static ...: OnceLock` in crates/*/tests/ has 0% cross-test sharing under cargo-nextest (collapse tests onto one fixture instead; BUILD-015)"
+                ));
+            }
+        }
+        for listed in allowlist {
+            if !found_files.contains(listed) {
+                errors.push(format!(
+                    "xtask/src/oncelock_tests.txt lists `{listed}` which has no `static ...: OnceLock` left (delete its line)"
+                ));
+            }
+        }
+        errors
+    }
+
+    // spec: BUILD-015
+    #[test]
+    fn static_oncelock_lint_detects_single_and_multiline_and_enforces_shrink_only_list() {
+        let sample = "\
+use std::sync::OnceLock;
+// static COMMENTED: OnceLock<u32> = OnceLock::new();
+static ONE: OnceLock<u32> = OnceLock::new();
+pub static TWO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static MULTI:
+    OnceLock<Vec<u8>> = OnceLock::new();
+static NOT_LOCK: u32 = 42;
+";
+        assert_eq!(static_oncelock_lines(sample), vec![3, 4, 5]);
+        let files = vec![
+            ("crates/app/tests/clean.rs".to_string(), "use std::sync::OnceLock;\n#[test] fn ok() {}\n".to_string()),
+            ("crates/app/tests/bad.rs".to_string(), "static W: OnceLock<u32> = OnceLock::new();\n".to_string()),
+        ];
+        // Unlisted hit fails naming file and line.
+        let errs = check_oncelock_in_tests(&files, &[], 4);
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].contains("crates/app/tests/bad.rs") && errs[0].contains("[1]"), "{errs:?}");
+        // Listed hit passes.
+        assert!(check_oncelock_in_tests(&files, &["crates/app/tests/bad.rs".to_string()], 4).is_empty());
+        // Stale listed entry fails so the list only shrinks.
+        let stale = check_oncelock_in_tests(&files, &["crates/app/tests/bad.rs".to_string(), "crates/app/tests/clean.rs".to_string()], 4);
+        assert_eq!(stale.len(), 1);
+        assert!(stale[0].contains("crates/app/tests/clean.rs") && stale[0].contains("delete its line"), "{stale:?}");
+        // List above cap fails.
+        let over = check_oncelock_in_tests(&files, &["crates/app/tests/bad.rs".to_string()], 0);
+        assert!(over.iter().any(|e| e.contains("cap is 0")), "{over:?}");
+    }
+
+    // spec: BUILD-015
+    #[test]
+    fn no_new_static_oncelock_in_crate_integration_tests() {
+        let root = repo_root();
+        let allowlist: Vec<String> = include_str!("oncelock_tests.txt")
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(String::from)
+            .collect();
+        let mut files = Vec::new();
+        for krate in std::fs::read_dir(root.join("crates")).expect("crates/").flatten() {
+            let tests_dir = krate.path().join("tests");
+            if !tests_dir.is_dir() {
+                continue;
+            }
+            let mut rs_files = Vec::new();
+            files_with_ext(&tests_dir, "rs", &mut rs_files);
+            rs_files.sort();
+            for p in rs_files {
+                let rel = p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+                let text = std::fs::read_to_string(&p).unwrap_or_default();
+                files.push((rel, text));
+            }
+        }
+        let errs = check_oncelock_in_tests(&files, &allowlist, 4);
+        assert!(errs.is_empty(), "{}", errs.join("\n"));
     }
 }
