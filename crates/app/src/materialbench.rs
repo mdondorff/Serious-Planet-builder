@@ -502,7 +502,7 @@ fn bench(
                 look.apply(l);
                 l.view = pose.view.unwrap_or(l.view);
             }
-            setup.attach_material(&world, &mut lit)?;
+            setup.attach_material(&world, rig.field, &mut lit)?;
             r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
         }
         let mut lit = setup.plan(&world, rig.field, &plan, WATER_T0 + 2.0, 0.5, false)?;
@@ -511,7 +511,7 @@ fn bench(
             look.apply(l);
             l.view = pose.view.unwrap_or(l.view);
         }
-        setup.attach_material(&world, &mut lit)?;
+        setup.attach_material(&world, rig.field, &mut lit)?;
         if let Some(m) = &lit.surface_material {
             // The surface material part (REND-080, REND-092): its sea nodes (a lake carries no level) past the uniform's level slots draw no sea.
             let wet = m.node_words.iter().filter(|w| **w & planet_frame::surface_material::NODE_SEA_BIT != 0).count();
