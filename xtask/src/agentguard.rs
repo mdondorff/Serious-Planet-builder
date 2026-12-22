@@ -208,6 +208,7 @@ fn json_escape(s: &str) -> String {
 pub struct GuardContext {
     pub quiet_age_min: Option<u64>,
     pub exclusive_holder: Option<String>,
+    pub stale_holders: Vec<heavy::StaleHolder>,
     pub mode: AgentMode,
     pub owned_root: String,
     pub git_common_dir: String,
@@ -220,6 +221,7 @@ impl Default for GuardContext {
         Self {
             quiet_age_min: None,
             exclusive_holder: None,
+            stale_holders: Vec::new(),
             mode: AgentMode::Companion,
             owned_root: "c:/dev/ag2_serious-planet-builder".into(),
             git_common_dir: "c:/dev/ag2_serious-planet-builder/.git".into(),
@@ -231,8 +233,6 @@ impl Default for GuardContext {
 
 impl GuardContext {
     pub fn from_system(root: &Path, workspace_hint: Option<&str>) -> Self {
-        let mut quiet_age_min: Option<u64> = None;
-        let mut exclusive_holder: Option<String> = None;
         let mut dirs = Vec::new();
         if let Some(d) = heavy::state_dir() {
             dirs.push(d);
@@ -243,23 +243,28 @@ impl GuardContext {
                 dirs.push(p);
             }
         }
+        Self::from_state_dirs(&dirs, root, workspace_hint)
+    }
+
+    /// Build a `GuardContext` by probing explicit heavy state directories (BUILD-097; `CON-04`: injectable for tests).
+    pub fn from_state_dirs(dirs: &[PathBuf], root: &Path, workspace_hint: Option<&str>) -> Self {
+        let mut quiet_age_min: Option<u64> = None;
+        let mut exclusive_holder: Option<String> = None;
+        let mut stale_holders: Vec<heavy::StaleHolder> = Vec::new();
         for d in dirs {
             if quiet_age_min.is_none() {
-                if let Some(age) = heavy::quiet_age(&d) {
+                if let Some(age) = heavy::quiet_age(d) {
                     let mins = age.as_secs() / 60;
                     if mins < 60 {
                         quiet_age_min = Some(mins);
                     }
                 }
             }
+            let probe = heavy::probe_holders(d);
             if exclusive_holder.is_none() {
-                for note in heavy::holder_notes(&d) {
-                    if note.contains("exclusive)") || note.contains(", exclusive") {
-                        exclusive_holder = Some(note);
-                        break;
-                    }
-                }
+                exclusive_holder = probe.exclusive_holder;
             }
+            stale_holders.extend(probe.stale_holders);
         }
 
         let layout = workspace_hint.map(Path::new).and_then(resolve_git_layout).or_else(|| resolve_git_layout(root));
@@ -281,7 +286,7 @@ impl GuardContext {
             }
         };
 
-        Self { quiet_age_min, exclusive_holder, mode, owned_root, git_common_dir, lead_cid, slot_leases }
+        Self { quiet_age_min, exclusive_holder, stale_holders, mode, owned_root, git_common_dir, lead_cid, slot_leases }
     }
 
     pub fn resolve_role<'a>(&'a self, conversation_id: Option<&str>) -> Option<LeadRole<'a>> {
@@ -1860,6 +1865,13 @@ fn ensure_guard_bin(root: &Path) -> Result<PathBuf, String> {
     Ok(dst)
 }
 
+/// Emit diagnostic lines for any stale holder notes to `err` without deleting files (BUILD-097).
+pub fn write_stale_holders(ctx: &GuardContext, err: &mut impl std::io::Write) {
+    for stale in &ctx.stale_holders {
+        let _ = writeln!(err, "{}", stale.format_line());
+    }
+}
+
 pub fn run(root: &Path, args: &[String]) -> Res {
     if args.iter().any(|a| a == "--refresh-bin") {
         let dst = ensure_guard_bin(root)?;
@@ -1873,6 +1885,7 @@ pub fn run(root: &Path, args: &[String]) -> Res {
     std::io::stdin().read_to_string(&mut raw).map_err(|e| format!("read stdin: {e}"))?;
     let workspace_hint = parse_hook_input(&raw).ok().and_then(|i| i.workspace_path);
     let ctx = GuardContext::from_system(root, workspace_hint.as_deref());
+    write_stale_holders(&ctx, &mut std::io::stderr());
     let _ = SystemTime::now();
     println!("{}", evaluate(&raw, &ctx).to_json());
     Ok(())
@@ -2459,5 +2472,70 @@ mod tests {
             let d = evaluate(&hook("run_command", "CommandLine", denied), &ctx);
             assert_eq!(d.kind, DecisionKind::Deny, "expected deny for {denied}: {d:?}");
         }
+    }
+
+    // spec: BUILD-097
+    #[test]
+    fn guard_context_checks_live_lock_or_pid_reports_stale_holders_and_blocks_noteless_locks() {
+        let base = std::env::temp_dir().join(format!("ag2-guard-stale-holder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let state = base.join("heavy");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let cargo_hook = hook("run_command", "CommandLine", "cargo xtask check");
+
+        // 1. Live PID + held exclusive lock -> blocks.
+        let excl = heavy::Req { slots: 2, exclusive: true };
+        let live_guard = heavy::try_acquire_in(&state, "prepush", excl).unwrap().expect("free");
+        let ctx_live = GuardContext::from_state_dirs(std::slice::from_ref(&state), &repo, None);
+        assert_eq!(evaluate(&cargo_hook, &ctx_live).kind, DecisionKind::Deny, "live PID + held lock must block");
+        assert!(ctx_live.stale_holders.is_empty(), "{:?}", ctx_live.stale_holders);
+        drop(live_guard);
+
+        // 2. Dead PID + lock free -> passes with a "stale holder" line (path, PID, age), file untouched.
+        let dead_pid = {
+            #[cfg(windows)]
+            let mut child = std::process::Command::new("cmd").args(["/C", "exit", "0"]).spawn().unwrap();
+            #[cfg(not(windows))]
+            let mut child = std::process::Command::new("true").spawn().unwrap();
+            let id = child.id();
+            let _ = child.wait();
+            id
+        };
+        let stale_file = state.join("heavy.holder");
+        let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        std::fs::write(
+            &stale_file,
+            format!(
+                "prepush (process {dead_pid}, in ag2_serious-planet-builder, since {} s after the epoch, exclusive)",
+                now.saturating_sub(180)
+            ),
+        )
+        .unwrap();
+        let ctx_stale = GuardContext::from_state_dirs(std::slice::from_ref(&state), &repo, None);
+        assert_eq!(evaluate(&cargo_hook, &ctx_stale), Decision::allow(), "dead PID + free lock must pass");
+        let mut stderr_buf = Vec::new();
+        write_stale_holders(&ctx_stale, &mut stderr_buf);
+        let stderr_text = String::from_utf8(stderr_buf).unwrap();
+        assert!(
+            stderr_text.contains("stale holder:")
+                && stderr_text.contains(&stale_file.display().to_string())
+                && stderr_text.contains(&format!("pid {dead_pid}"))
+                && stderr_text.contains("age 3m"),
+            "expected stale holder diagnostic line, got: {stderr_text:?}"
+        );
+        assert!(stale_file.exists(), "stale holder file must not be deleted silently");
+        std::fs::remove_file(&stale_file).unwrap();
+
+        // 3. Held OS lock without a note -> blocks.
+        let lock_file =
+            std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(state.join("heavy.lock")).unwrap();
+        lock_file.lock().unwrap();
+        let ctx_noteless = GuardContext::from_state_dirs(std::slice::from_ref(&state), &repo, None);
+        assert_eq!(evaluate(&cargo_hook, &ctx_noteless).kind, DecisionKind::Deny, "held lock without a note must block");
+        drop(lock_file);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
