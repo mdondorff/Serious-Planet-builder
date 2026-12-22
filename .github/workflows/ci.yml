@@ -19,32 +19,18 @@ env:
   PLANET_REQUIRE_ADAPTER_GOLDENS: "1"
 
 jobs:
-  # One workspace build per OS into a single nextest archive (`BUILD-018`, `BUILD-036`): compiles all tier A, B and C
-  # binaries, `planet`, and `xtask` once per OS, runs check, spec-lint, licences, determinism manifest and `--smoke`
-  # starts on the warm `target/`, and uploads the archive and `xtask` binary so every downstream shard builds nothing
-  # and restores no rust-cache.
-  build:
-    name: ${{ matrix.name }} build
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: windows (WARP)
-            os: windows-latest
-            xtask_bin: target/debug/xtask.exe
-          - name: linux (lavapipe)
-            os: ubuntu-24.04
-            xtask_bin: target/debug/xtask
+  # One workspace build per OS into a single nextest archive (`BUILD-018`, `BUILD-036`, `BUILD-098`): compiles all tier A, B and C
+  # binaries, `planet` and `xtask` once, uploads them and ends. Each OS has its own build job, so the shards of one OS start when
+  # that OS's build ends, not when the slower OS's build ends. Everything that only reads the archive's binaries or the source
+  # (check, spec-lint, licences, the determinism manifest, the run-mode starts) runs in jobs of its own beside the shards.
+  build-windows:
+    name: windows (WARP) build
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          # spec-lint reads the diff against origin/main (BUILD-040, BUILD-041).
-          fetch-depth: 100000
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.0
-          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: test
@@ -54,11 +40,11 @@ jobs:
         id: install
         continue-on-error: true
         with:
-          tool: cargo-nextest,cargo-deny
+          tool: cargo-nextest
       - uses: taiki-e/install-action@v2
         if: steps.install.outcome == 'failure'
         with:
-          tool: cargo-nextest,cargo-deny
+          tool: cargo-nextest
       - name: workspace test archive
         run: cargo xtask test --archive-out target/ci-archive-${{ runner.os }}.tar.zst
       - name: upload test archive
@@ -71,61 +57,66 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ci-xtask-${{ runner.os }}
-          path: ${{ matrix.xtask_bin }}
+          path: target/debug/xtask.exe
           retention-days: 1
-      - name: determinism manifest (GEN-003)
-        run: cargo run -q -p planet -- generate --manifest target/det/manifest-${{ runner.os }}.txt
-      - name: upload determinism manifest
+      - name: upload planet binary
         uses: actions/upload-artifact@v4
         with:
-          name: det-manifest-${{ runner.os }}
-          path: target/det/manifest-${{ runner.os }}.txt
-          if-no-files-found: error
-      - name: check (fmt, clippy, layering)
-        run: cargo xtask check
-      - name: spec-lint
-        run: cargo xtask spec-lint
-      - name: licences (CON-27)
-        run: cargo deny check licenses bans sources
-      - name: run modes start (CON-01)
-        run: |
-          cargo run -q -p planet -- editor --smoke --no-window
-          cargo run -q -p planet -- generate --smoke
-          cargo run -q -p planet -- test-render --smoke
+          name: ci-planet-${{ runner.os }}
+          path: target/debug/planet.exe
+          retention-days: 1
 
-  # Tiers A+B run in three hash parts per OS from `build`'s archive without compiling or restoring rust-cache (BUILD-036).
-  test:
-    name: ${{ matrix.name }} A+B ${{ matrix.part }}/3
-    needs: build
-    runs-on: ${{ matrix.os }}
+  build-linux:
+    name: linux (lavapipe) build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test
+      - uses: taiki-e/install-action@v2
+        id: install
+        continue-on-error: true
+        with:
+          tool: cargo-nextest
+      - uses: taiki-e/install-action@v2
+        if: steps.install.outcome == 'failure'
+        with:
+          tool: cargo-nextest
+      - name: workspace test archive
+        run: cargo xtask test --archive-out target/ci-archive-${{ runner.os }}.tar.zst
+      - name: upload test archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-archive-${{ runner.os }}
+          path: target/ci-archive-${{ runner.os }}.tar.zst
+          retention-days: 1
+      - name: upload xtask binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-xtask-${{ runner.os }}
+          path: target/debug/xtask
+          retention-days: 1
+      - name: upload planet binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-planet-${{ runner.os }}
+          path: target/debug/planet
+          retention-days: 1
+
+  # Tiers A+B run in four parts per OS from that OS's archive without compiling or restoring rust-cache (BUILD-036, BUILD-098): `--ab-shard N/4`
+  # runs the part's heavy bucket and its hash part of every other test.
+  test-windows:
+    name: windows (WARP) A+B ${{ matrix.part }}/4
+    needs: build-windows
+    runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: windows (WARP)
-            os: windows-latest
-            part: 1
-            xtask_bin: ./target/debug/xtask.exe
-          - name: windows (WARP)
-            os: windows-latest
-            part: 2
-            xtask_bin: ./target/debug/xtask.exe
-          - name: windows (WARP)
-            os: windows-latest
-            part: 3
-            xtask_bin: ./target/debug/xtask.exe
-          - name: linux (lavapipe)
-            os: ubuntu-24.04
-            part: 1
-            xtask_bin: ./target/debug/xtask
-          - name: linux (lavapipe)
-            os: ubuntu-24.04
-            part: 2
-            xtask_bin: ./target/debug/xtask
-          - name: linux (lavapipe)
-            os: ubuntu-24.04
-            part: 3
-            xtask_bin: ./target/debug/xtask
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -140,13 +131,6 @@ jobs:
         if: steps.install.outcome == 'failure'
         with:
           tool: cargo-nextest
-      - name: Software Vulkan (lavapipe)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
-          vulkaninfo --summary
-          apt-cache policy mesa-vulkan-drivers | head -4
       - uses: actions/download-artifact@v4
         with:
           name: ci-archive-${{ runner.os }}
@@ -155,11 +139,8 @@ jobs:
         with:
           name: ci-xtask-${{ runner.os }}
           path: target/debug
-      - name: mark xtask executable
-        if: runner.os == 'Linux'
-        run: chmod +x target/debug/xtask
       - name: test (tiers A+B)
-        run: ${{ matrix.xtask_bin }} test --archive-file target/ci-archive-${{ runner.os }}.tar.zst -- --partition hash:${{ matrix.part }}/3
+        run: ./target/debug/xtask.exe test --archive-file target/ci-archive-${{ runner.os }}.tar.zst --ab-shard ${{ matrix.part }}/4
       - name: test logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -175,28 +156,71 @@ jobs:
           path: target/review/
           if-no-files-found: ignore
 
-  # Tier C on WARP: four balanced parts from `build`'s archive (`--warp-shard N/4`: explicit balanced `warp-heavy`
-  # buckets plus complement `--partition hash:N/4`; BUILD-018) with no build and no rust-cache restore.
-  gpu:
-    name: ${{ matrix.name }} C${{ matrix.part && format(' {0}/4', matrix.part) || '' }}
-    needs: build
-    runs-on: ${{ matrix.os }}
+  test-linux:
+    name: linux (lavapipe) A+B ${{ matrix.part }}/4
+    needs: build-linux
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: windows (WARP)
-            os: windows-latest
-            part: 1
-          - name: windows (WARP)
-            os: windows-latest
-            part: 2
-          - name: windows (WARP)
-            os: windows-latest
-            part: 3
-          - name: windows (WARP)
-            os: windows-latest
-            part: 4
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+      - uses: taiki-e/install-action@v2
+        id: install
+        continue-on-error: true
+        with:
+          tool: cargo-nextest
+      - uses: taiki-e/install-action@v2
+        if: steps.install.outcome == 'failure'
+        with:
+          tool: cargo-nextest
+      - name: Software Vulkan (lavapipe)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
+          vulkaninfo --summary
+          apt-cache policy mesa-vulkan-drivers | head -4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-archive-${{ runner.os }}
+          path: target
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-xtask-${{ runner.os }}
+          path: target/debug
+      - name: mark xtask executable
+        run: chmod +x target/debug/xtask
+      - name: test (tiers A+B)
+        run: ./target/debug/xtask test --archive-file target/ci-archive-${{ runner.os }}.tar.zst --ab-shard ${{ matrix.part }}/4
+      - name: test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-${{ runner.os }}-ab-${{ matrix.part }}
+          path: target/test-logs/
+          if-no-files-found: ignore
+      - name: review images (tiers A+B)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-${{ runner.os }}-ab-${{ matrix.part }}
+          path: target/review/
+          if-no-files-found: ignore
+
+  # Tier C on WARP: four balanced parts from the Windows archive (`--warp-shard N/4`: explicit balanced `warp-heavy`
+  # buckets plus complement `--partition hash:N/4`; BUILD-018) with no build and no rust-cache restore.
+  gpu:
+    name: windows (WARP) C ${{ matrix.part }}/4
+    needs: build-windows
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -225,7 +249,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-logs-${{ runner.os }}-gpu${{ matrix.part && format('-{0}', matrix.part) || '' }}
+          name: test-logs-${{ runner.os }}-gpu-${{ matrix.part }}
           path: target/test-logs/
           if-no-files-found: ignore
       # The golden candidates: the name the golden-review and bless skills download.
@@ -233,21 +257,19 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: review-${{ runner.os }}${{ matrix.part && format('-{0}', matrix.part) || '' }}
+          name: review-${{ runner.os }}-${{ matrix.part }}
           path: target/review/
           if-no-files-found: ignore
 
-  # Tier C on Linux (lavapipe): runs whole from `build`'s archive with no build and no rust-cache restore (BUILD-018).
+  # Tier C on Linux (lavapipe): two hash parts from the Linux archive with no build and no rust-cache restore (BUILD-018, BUILD-098).
   gpu-linux:
-    name: ${{ matrix.name }} C
-    needs: build
-    runs-on: ${{ matrix.os }}
+    name: linux (lavapipe) C ${{ matrix.part }}/2
+    needs: build-linux
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: linux (lavapipe)
-            os: ubuntu-24.04
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -278,7 +300,7 @@ jobs:
       - name: mark xtask executable
         run: chmod +x target/debug/xtask
       - name: test gpu (tier C, software adapter)
-        run: ./target/debug/xtask test gpu --archive-file target/ci-archive-Linux.tar.zst
+        run: ./target/debug/xtask test gpu --archive-file target/ci-archive-Linux.tar.zst -- --partition hash:${{ matrix.part }}/2
         env:
           # The viewer window smoke (VIEW-005) needs a display. The Linux runner has none: the skip is declared here with its
           # reason (the test fails without the declaration) and noted in the job summary below.
@@ -289,7 +311,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-logs-${{ runner.os }}-gpu
+          name: test-logs-${{ runner.os }}-gpu-${{ matrix.part }}
           path: target/test-logs/
           if-no-files-found: ignore
       # The golden candidates: the name the golden-review and bless skills download.
@@ -297,16 +319,128 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: review-${{ runner.os }}
+          name: review-${{ runner.os }}-${{ matrix.part }}
           path: target/review/
           if-no-files-found: ignore
 
+  # The checks that read the source, in parallel with the shards (they were steps of `build`). `check` compiles clippy's own
+  # artifacts, so it keeps its own rust-cache key.
+  check:
+    name: ${{ matrix.name }} check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows (WARP)
+            os: windows-latest
+          - name: linux (lavapipe)
+            os: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check
+      - name: check (fmt, clippy, layering)
+        run: cargo xtask check
+
+  # spec-lint reads the diff against origin/main (BUILD-040, BUILD-041): a full history. It runs the xtask binary that
+  # `build-linux` uploads, and needs nothing else.
+  spec-lint:
+    name: spec-lint
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 100000
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-xtask-Linux
+          path: target/debug
+      - name: mark xtask executable
+        run: chmod +x target/debug/xtask
+      - name: spec-lint
+        run: ./target/debug/xtask spec-lint
+
+  licences:
+    name: licences
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        id: install
+        continue-on-error: true
+        with:
+          tool: cargo-deny
+      - uses: taiki-e/install-action@v2
+        if: steps.install.outcome == 'failure'
+        with:
+          tool: cargo-deny
+      - name: licences (CON-27)
+        run: cargo deny check licenses bans sources
+
+  # The determinism manifest (GEN-003) and the run-mode starts (CON-01) run on the uploaded `planet` binary of each OS: no compile.
+  smoke-windows:
+    name: windows (WARP) manifest and run modes
+    needs: build-windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-planet-${{ runner.os }}
+          path: target/debug
+      - name: determinism manifest (GEN-003)
+        run: ./target/debug/planet.exe generate --manifest target/det/manifest-${{ runner.os }}.txt
+      - name: upload determinism manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: det-manifest-${{ runner.os }}
+          path: target/det/manifest-${{ runner.os }}.txt
+          if-no-files-found: error
+      - name: run modes start (CON-01)
+        run: |
+          ./target/debug/planet.exe editor --smoke --no-window
+          ./target/debug/planet.exe generate --smoke
+          ./target/debug/planet.exe test-render --smoke
+
+  smoke-linux:
+    name: linux (lavapipe) manifest and run modes
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-planet-${{ runner.os }}
+          path: target/debug
+      - name: mark planet executable
+        run: chmod +x target/debug/planet
+      - name: determinism manifest (GEN-003)
+        run: ./target/debug/planet generate --manifest target/det/manifest-${{ runner.os }}.txt
+      - name: upload determinism manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: det-manifest-${{ runner.os }}
+          path: target/det/manifest-${{ runner.os }}.txt
+          if-no-files-found: error
+      - name: run modes start (CON-01)
+        run: |
+          ./target/debug/planet editor --smoke --no-window
+          ./target/debug/planet generate --smoke
+          ./target/debug/planet test-render --smoke
+
   # GEN-003 / ADR 0010: CPU output must be bit-identical on Windows and Linux.
-  # Runs as soon as `build` uploads both manifests, in parallel with the test shards.
+  # Runs as soon as both manifests exist, in parallel with the test shards.
   determinism:
     name: determinism (Windows vs Linux)
-    needs: build
-    # Runs even when a later step of either OS leg failed: the manifests are uploaded before check/spec-lint/smoke.
+    needs: [smoke-windows, smoke-linux, build-linux]
+    # Runs even when a later step of either OS leg failed: the manifests are uploaded before the run-mode starts.
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -324,3 +458,35 @@ jobs:
         run: chmod +x target/debug/xtask
       - name: diff manifests
         run: ./target/debug/xtask det-diff target/det/manifest-Windows.txt target/det/manifest-Linux.txt
+
+  # BUILD-098: the union of every sharding of this workflow equals the unsharded `nextest list` of the Linux archive, each test once.
+  shard-proof:
+    name: shard proof
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+      - uses: taiki-e/install-action@v2
+        id: install
+        continue-on-error: true
+        with:
+          tool: cargo-nextest
+      - uses: taiki-e/install-action@v2
+        if: steps.install.outcome == 'failure'
+        with:
+          tool: cargo-nextest
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-archive-Linux
+          path: target
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-xtask-Linux
+          path: target/debug
+      - name: mark xtask executable
+        run: chmod +x target/debug/xtask
+      - name: shard proof (BUILD-098)
+        run: ./target/debug/xtask shard-proof --archive-file target/ci-archive-Linux.tar.zst

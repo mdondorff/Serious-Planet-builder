@@ -47,12 +47,12 @@ mod tests {
             "PLANET_REQUIRE_ADAPTER_GOLDENS",
             "mesa-vulkan-drivers",
             "cargo xtask check",
-            "cargo xtask spec-lint",
+            "xtask spec-lint",
             // Single workspace archive per OS (BUILD-018, BUILD-036).
             "cargo xtask test --archive-out target/ci-archive-${{ runner.os }}.tar.zst",
-            "test --archive-file target/ci-archive-${{ runner.os }}.tar.zst -- --partition hash:",
+            "test --archive-file target/ci-archive-${{ runner.os }}.tar.zst --ab-shard ${{ matrix.part }}/4",
             "test gpu --archive-file target/ci-archive-Windows.tar.zst --warp-shard",
-            "test gpu --archive-file target/ci-archive-Linux.tar.zst",
+            "test gpu --archive-file target/ci-archive-Linux.tar.zst -- --partition hash:${{ matrix.part }}/2",
             "--smoke",
             "pull_request",
         ] {
@@ -62,73 +62,137 @@ mod tests {
         assert!(!w.contains("ubuntu-latest"), "ci.yml must pin the Linux runner image (ubuntu-24.04), not ubuntu-latest");
     }
 
-    // spec: BUILD-018
-    #[test]
-    fn tier_c_runs_from_the_os_archive_in_four_balanced_windows_parts_with_their_own_artifact_names() {
-        let w = workflow();
-        let build = w.split("\n  build:\n").nth(1).expect("ci.yml has a `build` job").split("\n  test:\n").next().unwrap();
-        assert!(
-            build.contains("cargo xtask test --archive-out target/ci-archive-${{ runner.os }}.tar.zst")
-                && build.contains("name: ci-archive-${{ runner.os }}")
-                && build.contains("name: ci-xtask-${{ runner.os }}"),
-            "{build}"
-        );
-        let gpu = w.split("\n  gpu:\n").nth(1).expect("ci.yml has a `gpu` job").split("\n  determinism:").next().unwrap();
-        for needle in [
-            "needs: build",
-            "test gpu --archive-file target/ci-archive-Windows.tar.zst --warp-shard ${{ matrix.part }}/4",
-            "test gpu --archive-file target/ci-archive-Linux.tar.zst",
-            "part: 1",
-            "part: 2",
-            "part: 3",
-            "part: 4",
-            "test-logs-${{ runner.os }}-gpu${{ matrix.part",
-            "review-${{ runner.os }}${{ matrix.part",
-        ] {
-            assert!(gpu.contains(needle), "the gpu jobs are missing `{needle}`");
+    /// The text of the job `name` of ci.yml: from its header to the next job's header (a line of two spaces and a key).
+    fn job(w: &str, name: &str) -> String {
+        let header = format!("  {name}:");
+        let mut out = Vec::new();
+        let mut inside = false;
+        for l in w.lines() {
+            let is_key = l.starts_with("  ") && !l.starts_with("   ") && l.trim_end().ends_with(':') && !l.trim_start().starts_with('#');
+            if inside && is_key {
+                break;
+            }
+            if l == header {
+                inside = true;
+            }
+            if inside {
+                out.push(l);
+            }
         }
-        assert!(!gpu.contains("Swatinem/rust-cache"), "archive-runner gpu jobs must not restore rust-cache");
-        assert_eq!(gpu.matches("needs: build").count(), 2, "both gpu and gpu-linux need `build`");
-        assert_eq!(gpu.matches("os: windows-latest").count(), 4, "four Windows entries, one per part");
-        assert_eq!(gpu.matches("os: ubuntu-24.04").count(), 1, "the Linux leg runs whole");
+        assert!(inside, "ci.yml has no `{name}` job");
+        out.join(
+            "
+",
+        )
     }
 
-    // spec: BUILD-036
+    // spec: BUILD-018, BUILD-098
     #[test]
-    fn tiers_a_and_b_run_in_three_archived_hash_parts_per_os_and_build_runs_the_checks_and_manifest() {
+    fn tier_c_runs_from_the_os_archive_in_four_balanced_windows_parts_and_two_linux_parts_with_their_own_artifact_names() {
         let w = workflow();
-        let build = w.split("\n  build:\n").nth(1).expect("ci.yml has a `build` job").split("\n  test:\n").next().unwrap();
-        assert_eq!(build.matches("os: windows-latest").count(), 1, "one Windows build job");
-        assert_eq!(build.matches("os: ubuntu-24.04").count(), 1, "one Linux build job");
-        for step in [
-            "workspace test archive",
-            "determinism manifest (GEN-003)",
-            "check (fmt, clippy, layering)",
-            "spec-lint",
-            "licences (CON-27)",
-            "run modes start (CON-01)",
-        ] {
-            assert!(build.contains(&format!("name: {step}")), "build job is missing `{step}`");
+        for (name, os_file) in [("build-windows", "xtask.exe"), ("build-linux", "xtask")] {
+            let build = job(&w, name);
+            assert!(
+                build.contains("cargo xtask test --archive-out target/ci-archive-${{ runner.os }}.tar.zst")
+                    && build.contains("name: ci-archive-${{ runner.os }}")
+                    && build.contains("name: ci-xtask-${{ runner.os }}")
+                    && build.contains(&format!("path: target/debug/{os_file}")),
+                "{build}"
+            );
         }
-        let job = w.split("\n  test:\n").nth(1).expect("ci.yml has a `test` job").split("\n  gpu").next().unwrap();
-        assert!(job.contains("name: ${{ matrix.name }} A+B ${{ matrix.part }}/3"), "{job}");
-        assert!(job.contains("needs: build"), "test shards need `build`");
-        assert!(!job.contains("Swatinem/rust-cache"), "archive-runner test shards must not restore rust-cache");
-        // A test's part depends on its name alone (hash), so a new test does not move the others between parts.
+        let gpu = job(&w, "gpu");
+        for needle in [
+            "needs: build-windows",
+            "test gpu --archive-file target/ci-archive-Windows.tar.zst --warp-shard ${{ matrix.part }}/4",
+            "part: [1, 2, 3, 4]",
+            "test-logs-${{ runner.os }}-gpu-${{ matrix.part }}",
+            "review-${{ runner.os }}-${{ matrix.part }}",
+        ] {
+            assert!(gpu.contains(needle), "the Windows gpu job is missing `{needle}`");
+        }
+        let linux = job(&w, "gpu-linux");
+        for needle in [
+            "needs: build-linux",
+            "test gpu --archive-file target/ci-archive-Linux.tar.zst -- --partition hash:${{ matrix.part }}/2",
+            "part: [1, 2]",
+            "test-logs-${{ runner.os }}-gpu-${{ matrix.part }}",
+            "review-${{ runner.os }}-${{ matrix.part }}",
+        ] {
+            assert!(linux.contains(needle), "the Linux gpu job is missing `{needle}`");
+        }
+        for j in [&gpu, &linux] {
+            assert!(!j.contains("Swatinem/rust-cache"), "archive-runner gpu jobs must not restore rust-cache");
+        }
+    }
+
+    // spec: BUILD-036, BUILD-098
+    #[test]
+    fn each_os_builds_alone_and_tiers_a_and_b_run_in_four_archived_parts_per_os_while_the_checks_run_beside_them() {
+        let w = workflow();
+        assert!(!w.contains("\n  build:\n"), "one `build` job for both OSes made the Linux shards wait for the Windows build (BUILD-098)");
+        for (name, os) in [("build-windows", "windows-latest"), ("build-linux", "ubuntu-24.04")] {
+            let build = job(&w, name);
+            assert!(build.contains(&format!("runs-on: {os}")), "{name} runs on {os}");
+            assert!(build.contains("name: workspace test archive") && build.contains("name: upload planet binary"), "{name}");
+            // The build uploads and ends: the checks are jobs of their own.
+            for step in ["determinism manifest", "check (fmt, clippy, layering)", "name: spec-lint", "licences (CON-27)", "run modes start"]
+            {
+                assert!(!build.contains(step), "{name} still runs `{step}` on the critical path (BUILD-098)");
+            }
+        }
+        // The checks of the source and of the binaries each have a job, none needing a shard.
+        for (name, step) in [
+            ("check", "name: check (fmt, clippy, layering)"),
+            ("spec-lint", "run: ./target/debug/xtask spec-lint"),
+            ("licences", "run: cargo deny check licenses bans sources"),
+            ("smoke-windows", "name: run modes start (CON-01)"),
+            ("smoke-linux", "name: run modes start (CON-01)"),
+            ("smoke-windows", "name: determinism manifest (GEN-003)"),
+            ("smoke-linux", "name: determinism manifest (GEN-003)"),
+        ] {
+            let j = job(&w, name);
+            assert!(j.contains(step), "job `{name}` is missing `{step}`");
+            assert!(!j.contains("needs: test") && !j.contains("needs: gpu"), "`{name}` must not wait for a shard");
+        }
+        for (name, os, needs, bin) in [
+            ("test-windows", "windows-latest", "build-windows", "./target/debug/xtask.exe"),
+            ("test-linux", "ubuntu-24.04", "build-linux", "./target/debug/xtask"),
+        ] {
+            let j = job(&w, name);
+            assert!(j.contains(&format!("needs: {needs}")), "{name} needs only its own OS's build");
+            assert!(j.contains(&format!("runs-on: {os}")));
+            assert!(j.contains("part: [1, 2, 3, 4]"), "{name} runs four parts");
+            assert!(j.contains("A+B ${{ matrix.part }}/4"), "{j}");
+            assert!(!j.contains("Swatinem/rust-cache"), "archive-runner test shards must not restore rust-cache");
+            // A test's part depends on its name alone (hash) and on the heavy buckets, so a new test does not move the others between parts.
+            assert!(
+                j.contains(&format!(
+                    "run: {bin} test --archive-file target/ci-archive-${{{{ runner.os }}}}.tar.zst --ab-shard ${{{{ matrix.part }}}}/4"
+                )),
+                "{j}"
+            );
+            assert!(
+                j.contains("name: test-logs-${{ runner.os }}-ab-${{ matrix.part }}")
+                    && j.contains("name: review-${{ runner.os }}-ab-${{ matrix.part }}")
+            );
+        }
+        let det = job(&w, "determinism");
         assert!(
-            job.contains("test --archive-file target/ci-archive-${{ runner.os }}.tar.zst -- --partition hash:${{ matrix.part }}/3"),
-            "{job}"
+            det.contains("needs: [smoke-windows, smoke-linux, build-linux]"),
+            "determinism starts right after both manifests, not after test shards"
         );
-        assert_eq!(job.matches("os: windows-latest").count(), 3, "three Windows parts");
-        assert_eq!(job.matches("os: ubuntu-24.04").count(), 3, "three Linux parts");
-        assert_eq!((job.matches("part: 1").count(), job.matches("part: 2").count(), job.matches("part: 3").count()), (2, 2, 2));
-        assert!(
-            job.contains("name: test-logs-${{ runner.os }}-ab-${{ matrix.part }}")
-                && job.contains("name: review-${{ runner.os }}-ab-${{ matrix.part }}")
-        );
-        let det = w.split("\n  determinism:\n").nth(1).expect("ci.yml has a `determinism` job");
-        assert!(det.contains("needs: build"), "determinism starts right after build, not after test shards");
         assert!(!det.contains("Swatinem/rust-cache"), "determinism uses the uploaded xtask binary without compiling");
+    }
+
+    // spec: BUILD-098
+    #[test]
+    fn the_shard_proof_runs_on_the_linux_archive_in_every_ci_run() {
+        let w = workflow();
+        let j = job(&w, "shard-proof");
+        assert!(j.contains("needs: build-linux"), "{j}");
+        assert!(j.contains("run: ./target/debug/xtask shard-proof --archive-file target/ci-archive-Linux.tar.zst"), "{j}");
+        // The parts the proof compares are the parts the workflow runs: A+B in 4 (`--ab-shard`), tier C on Windows in 4, on Linux in 2.
+        assert!(job(&w, "gpu-linux").contains(&format!("hash:${{{{ matrix.part }}}}/{}", crate::testcmd::LINUX_C_PARTS)));
     }
 
     // spec: BUILD-017
