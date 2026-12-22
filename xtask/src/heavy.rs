@@ -32,11 +32,91 @@ pub const QUIET_EXPIRES: Duration = Duration::from_secs(60 * 60);
 
 /// The environment variable a holder sets for its children: its process id. A child that finds its parent's id in the holder note does not wait.
 const PARENT_ENV: &str = "PLANET_HEAVY_HELD";
+/// The environment variable an exclusive non-perf holder sets for its children so nested xtask calls keep the exclusive concurrency budget (BUILD-096).
+const EXCLUSIVE_ENV: &str = "PLANET_HEAVY_EXCLUSIVE";
+
+/// Default P-core build-job and nextest test-thread budget when xtask holds the exclusive heavy lock locally (BUILD-096; Rasierklinge 6P = 12 threads; software `test gpu` caps test threads at 4).
+pub const EXCLUSIVE_BUILD_JOBS: usize = 12;
+pub const EXCLUSIVE_TEST_THREADS: usize = 12;
+/// Default low budget when xtask holds one of the shared heavy slots locally (BUILD-026, BUILD-096): two slots fit within 8 threads.
+pub const SHARED_BUILD_JOBS: usize = 4;
+pub const SHARED_TEST_THREADS: usize = 4;
 
 /// Whether this process holds the lock (a command that runs another heavy command in-process, as `prepush` does, takes it once).
 static HELD: AtomicBool = AtomicBool::new(false);
+/// Whether this process holds the exclusive heavy lock for a non-perf build/test command (BUILD-096).
+static EXCLUSIVE_CONCURRENCY: AtomicBool = AtomicBool::new(false);
 /// The warning about an expired quiet flag is made once a run.
 static WARNED_EXPIRED: AtomicBool = AtomicBool::new(false);
+
+/// Heavy-lock concurrency mode currently active in this process (BUILD-096).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BudgetMode {
+    Unlocked,
+    Shared,
+    Exclusive,
+}
+
+/// Exclusive commands that measure wall-clock or GPU performance must never raise concurrency above the caller's or low budget (BUILD-096).
+pub fn allows_exclusive_concurrency(what: &str) -> bool {
+    !what.starts_with("perf") && !what.starts_with("relief-timing")
+}
+
+/// The heavy-lock concurrency mode active for this process or inherited from an exclusive/shared parent holder (BUILD-096).
+pub fn lock_budget_mode() -> BudgetMode {
+    if EXCLUSIVE_CONCURRENCY.load(Ordering::SeqCst) {
+        return BudgetMode::Exclusive;
+    }
+    let has_parent = std::env::var_os(PARENT_ENV).is_some_and(|v| !v.is_empty());
+    if has_parent && std::env::var(EXCLUSIVE_ENV).is_ok_and(|v| v == "1") {
+        return BudgetMode::Exclusive;
+    }
+    if HELD.load(Ordering::SeqCst) || has_parent {
+        return BudgetMode::Shared;
+    }
+    BudgetMode::Unlocked
+}
+
+/// Concurrency environment pairs (`CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`) xtask injects for `mode` (BUILD-096):
+/// - `Exclusive`: P-core budget (`EXCLUSIVE_BUILD_JOBS` / `EXCLUSIVE_TEST_THREADS`, clamped to `avail_threads`).
+/// - `Shared`: low budget (`SHARED_BUILD_JOBS` / `SHARED_TEST_THREADS`, clamped to `avail_threads`).
+/// - `Unlocked` or `is_ci`: nothing injected.
+///
+/// An explicit non-empty `CARGO_BUILD_JOBS` or `NEXTEST_TEST_THREADS` in the environment always wins.
+pub fn concurrency_env_for(
+    mode: BudgetMode,
+    is_ci: bool,
+    avail_threads: usize,
+    has_build_jobs_env: bool,
+    has_test_threads_env: bool,
+) -> Vec<(&'static str, String)> {
+    if is_ci || mode == BudgetMode::Unlocked {
+        return Vec::new();
+    }
+    let avail = avail_threads.max(1);
+    let (jobs, threads) = match mode {
+        BudgetMode::Exclusive => (EXCLUSIVE_BUILD_JOBS.min(avail), EXCLUSIVE_TEST_THREADS.min(avail)),
+        BudgetMode::Shared => (SHARED_BUILD_JOBS.min(avail), SHARED_TEST_THREADS.min(avail)),
+        BudgetMode::Unlocked => unreachable!(),
+    };
+    let mut out = Vec::new();
+    if !has_build_jobs_env {
+        out.push(("CARGO_BUILD_JOBS", jobs.to_string()));
+    }
+    if !has_test_threads_env {
+        out.push(("NEXTEST_TEST_THREADS", threads.to_string()));
+    }
+    out
+}
+
+/// Live [`concurrency_env_for`] reading the current lock state, `CI`, host parallelism, and explicit user/launcher env vars (BUILD-096).
+pub fn concurrency_env() -> Vec<(&'static str, String)> {
+    let is_ci = std::env::var_os("CI").is_some_and(|v| !v.is_empty());
+    let avail = std::thread::available_parallelism().map_or(4, usize::from);
+    let has_build = std::env::var_os("CARGO_BUILD_JOBS").is_some_and(|v| !v.is_empty());
+    let has_test = std::env::var_os("NEXTEST_TEST_THREADS").is_some_and(|v| !v.is_empty());
+    concurrency_env_for(lock_budget_mode(), is_ci, avail, has_build, has_test)
+}
 
 /// The directory of the lock, the holder file and the quiet flag, if one can be found.
 pub fn state_dir() -> Option<PathBuf> {
@@ -303,11 +383,13 @@ pub struct Guard {
     holders: Vec<PathBuf>,
     /// This guard set [`HELD`] and clears it.
     outer: bool,
+    /// This guard set [`EXCLUSIVE_CONCURRENCY`] and [`EXCLUSIVE_ENV`] and clears them.
+    exclusive_concurrency: bool,
 }
 
 impl Guard {
     fn none() -> Guard {
-        Guard { files: Vec::new(), holders: Vec::new(), outer: false }
+        Guard { files: Vec::new(), holders: Vec::new(), outer: false, exclusive_concurrency: false }
     }
     /// How many slots this guard holds.
     pub fn slots_held(&self) -> usize {
@@ -322,6 +404,10 @@ impl Drop for Guard {
         }
         // The file locks go with the handles.
         self.files.clear();
+        if self.exclusive_concurrency {
+            std::env::remove_var(EXCLUSIVE_ENV);
+            EXCLUSIVE_CONCURRENCY.store(false, Ordering::SeqCst);
+        }
         if self.outer {
             std::env::remove_var(PARENT_ENV);
             HELD.store(false, Ordering::SeqCst);
@@ -649,6 +735,11 @@ pub fn acquire(what: &str, exclusive: bool) -> Guard {
                 // This process holds it now: its children (a `cargo xtask` run by a script, a test binary) inherit the id and do not wait.
                 guard.outer = true;
                 std::env::set_var(PARENT_ENV, std::process::id().to_string());
+                if exclusive && allows_exclusive_concurrency(what) {
+                    guard.exclusive_concurrency = true;
+                    EXCLUSIVE_CONCURRENCY.store(true, Ordering::SeqCst);
+                    std::env::set_var(EXCLUSIVE_ENV, "1");
+                }
             } else {
                 // A child of the holder: the parent's lock is the one in force; this process holds nothing and sets nothing.
                 HELD.store(false, Ordering::SeqCst);
@@ -1255,5 +1346,39 @@ mod tests {
         drop(shared_guard);
 
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // spec: BUILD-096
+    #[test]
+    fn exclusive_heavy_lock_sets_p_core_budget_while_shared_keeps_low_and_explicit_env_always_wins() {
+        // Exclusive lock on a 20-thread host injects the P-core budget (12 build / 12 test threads).
+        assert_eq!(
+            concurrency_env_for(BudgetMode::Exclusive, false, 20, false, false),
+            vec![("CARGO_BUILD_JOBS", "12".to_string()), ("NEXTEST_TEST_THREADS", "12".to_string())]
+        );
+        // Smaller hosts clamp to available parallelism (never oversubscribing).
+        assert_eq!(
+            concurrency_env_for(BudgetMode::Exclusive, false, 6, false, false),
+            vec![("CARGO_BUILD_JOBS", "6".to_string()), ("NEXTEST_TEST_THREADS", "6".to_string())]
+        );
+        // Shared 2-slot commands keep the low 4/4 budget when env is unset.
+        assert_eq!(
+            concurrency_env_for(BudgetMode::Shared, false, 20, false, false),
+            vec![("CARGO_BUILD_JOBS", "4".to_string()), ("NEXTEST_TEST_THREADS", "4".to_string())]
+        );
+        // Explicit env vars win individually or together (ADR 0128 companion 4/4 launcher or owner override).
+        assert_eq!(concurrency_env_for(BudgetMode::Exclusive, false, 20, true, false), vec![("NEXTEST_TEST_THREADS", "12".to_string())]);
+        assert_eq!(concurrency_env_for(BudgetMode::Exclusive, false, 20, false, true), vec![("CARGO_BUILD_JOBS", "12".to_string())]);
+        assert!(concurrency_env_for(BudgetMode::Exclusive, false, 20, true, true).is_empty());
+        assert!(concurrency_env_for(BudgetMode::Shared, false, 20, true, true).is_empty());
+        // CI and unlocked runs inject nothing.
+        assert!(concurrency_env_for(BudgetMode::Exclusive, true, 20, false, false).is_empty());
+        assert!(concurrency_env_for(BudgetMode::Unlocked, false, 20, false, false).is_empty());
+        // Perf and relief-timing exclusive windows never raise concurrency.
+        assert!(allows_exclusive_concurrency("prepush"));
+        assert!(allows_exclusive_concurrency("heavy --exclusive"));
+        assert!(!allows_exclusive_concurrency("perf lit"));
+        assert!(!allows_exclusive_concurrency("perf"));
+        assert!(!allows_exclusive_concurrency("relief-timing"));
     }
 }

@@ -496,8 +496,9 @@ mod tests {
     #[test]
     fn the_tests_over_sixty_seconds_on_the_windows_runner_share_the_one_at_a_time_group_and_keep_their_limits() {
         let toml = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).expect(".config/nextest.toml");
-        let at = toml.find("platform = 'cfg(windows)'").expect("an override for the Windows runner");
-        let block = &toml[at..];
+        let (_, ci_part) = toml.split_once("[profile.ci]").expect("the ci profile exists");
+        let at = ci_part.find("platform = 'cfg(windows)'").expect("an override for the Windows runner in profile.ci");
+        let block = &ci_part[at..];
         let block = &block[..block.find("\n\n").unwrap_or(block.len())];
         for name in [
             "an_in_memory_run_is_labelled_not_the_production_source_and_real_runs_refuse_without_a_store_and_on_software",
@@ -514,6 +515,10 @@ mod tests {
         assert!(block.contains("test-group = \"warp-heavy\""), "one at a time: {block}");
         assert!(!block.contains("slow-timeout") && !block.contains("retries"), "no limit and no retry changes: {block}");
         assert!(toml.contains("warp-heavy = { max-threads = 1 }"), "the group runs one test at a time");
+        let w = workflow();
+        for name in ["test-windows", "test-linux", "gpu", "gpu-linux"] {
+            assert!(job(&w, name).contains("--profile ci"), "CI job `{name}` must pass `--profile ci`");
+        }
     }
 
     fn pinned_channel() -> String {
