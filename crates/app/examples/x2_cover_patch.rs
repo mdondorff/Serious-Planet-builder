@@ -538,6 +538,37 @@ fn main() -> Result<(), String> {
         }
         y += 1.0;
     }
+    // Maps dump: height + slope grid (1 m, padded 60 m for smoothing) and cell borders (patch-local corners).
+    let pad = 60.0;
+    let mut hm = String::from("x,y,h,slope_deg
+");
+    let mut y = -half - pad;
+    while y < half + pad {
+        let mut x = -half - pad;
+        while x < half + pad {
+            let d = frame.dir(x + 0.5, y + 0.5);
+            let (_, sl) = canonical_surface_normal(d, R, baseline, &|q| w.h(q));
+            writeln!(hm, "{},{},{:.6},{:.4}", x + 0.5, y + 0.5, w.h(d), sl).unwrap();
+            x += 1.0;
+        }
+        y += 1.0;
+    }
+    let mut cb = String::from("class,x0,y0,x1,y1,x2,y2,x3,y3
+");
+    for (name, cells) in [("rock", &rock_cells), ("grass", &grass_cells)] {
+        for c in cells.iter() {
+            let (s0, s1, t0, t1) = c.bounds();
+            let face = c.face();
+            let mut line = name.to_string();
+            for (s, t) in [(s0, t0), (s1, t0), (s1, t1), (s0, t1)] {
+                let (x, y) = frame.xy(face_to_direction(&TangentWarp, face, s, t));
+                write!(line, ",{x:.3},{y:.3}").unwrap();
+            }
+            writeln!(cb, "{line}").unwrap();
+        }
+    }
+    std::fs::write(o.out.join(format!("{}-heights.csv", o.place)), hm).map_err(|e| e.to_string())?;
+    std::fs::write(o.out.join(format!("{}-cells.csv", o.place)), cb).map_err(|e| e.to_string())?;
     std::fs::write(o.out.join(format!("{}-instances.csv", o.place)), csv).map_err(|e| e.to_string())?;
     std::fs::write(o.out.join(format!("{}-materials.csv", o.place)), map).map_err(|e| e.to_string())?;
     std::fs::write(o.out.join(format!("{}-census.md", o.place)), &rep).map_err(|e| e.to_string())?;

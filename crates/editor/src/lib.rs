@@ -9,6 +9,7 @@
 pub mod bookmarks;
 pub mod brush;
 pub mod commands;
+pub mod cover_distribution;
 pub mod cover_patch;
 pub mod cover_suitability;
 pub mod curve_studio;
