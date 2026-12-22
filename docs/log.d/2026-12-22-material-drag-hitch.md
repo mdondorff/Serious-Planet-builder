@@ -1,0 +1,1 @@
+- 2026-12-22 material-drag-hitch: S5: a surface-material-only swap keeps the field, floods and tile caches (geometry epoch); Curve Studio sweeps and swatches kept, swatch drawn as one texture
