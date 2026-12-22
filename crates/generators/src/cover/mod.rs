@@ -6,6 +6,6 @@ pub mod place;
 
 pub use kinds::{CoverClass, CoverKind, CoverKindTable, Tier, MAX_COVER_KINDS, MAX_REGION_KIND_SCALE};
 pub use place::{
-    candidate_dirs, cover_density, density_lattice, distribution_factor, instance_bits, place, thin_keep, CoverDensity, CoverInputs,
-    CoverParams, Gen221Inputs, PlacedCell, PlacedInstance,
+    candidate_dirs, cover_density, density_lattice, distribution_factor, instance_bits, material_agreement, place, thin_keep, AgreementRow,
+    CoverDensity, CoverInputs, CoverParams, Gen221Inputs, PlacedCell, PlacedInstance,
 };

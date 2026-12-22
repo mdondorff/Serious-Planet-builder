@@ -71,11 +71,11 @@ fn kind(
     class: CoverClass,
     spacing_m: f64,
     footprint_m: f64,
-    slope_max_deg: f64,
+    slope_max_k: f64,
     compat: BTreeMap<u16, f64>,
     responses: Vec<Response>,
 ) -> CoverKind {
-    CoverKind { id, name: name.into(), class, sub_tier: 0, spacing_m, footprint_m, slope_max_deg, compat, responses }
+    CoverKind { id, name: name.into(), class, sub_tier: 0, spacing_m, footprint_m, slope_max_k, compat, responses }
 }
 
 fn cos_deg(d: f64) -> f64 {
@@ -183,12 +183,17 @@ fn flank_height(d: Vec3) -> f64 {
 
 /// The slope cosine of `height` at `d` over a finite-difference baseline in metres (a test's choice of the slope source).
 fn slope_fd(height: &dyn Fn(Vec3) -> f64, d: Vec3, baseline_m: f64) -> f64 {
+    slope_fd_r(height, d, R, baseline_m)
+}
+
+/// [`slope_fd`] on a body of `radius` metres.
+fn slope_fd_r(height: &dyn Fn(Vec3) -> f64, d: Vec3, radius: f64, baseline_m: f64) -> f64 {
     let up = d.normalized();
     let refv = if up.y.abs() < 0.9 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(1.0, 0.0, 0.0) };
     let east = refv.cross(up).normalized();
     let north = up.cross(east).normalized();
-    let e = baseline_m / R;
-    let step = 2.0 * e * R;
+    let e = baseline_m / radius;
+    let step = 2.0 * e * radius;
     let de = (height((up + east * e).normalized()) - height((up - east * e).normalized())) / step;
     let dn = (height((up + north * e).normalized()) - height((up - north * e).normalized())) / step;
     let n = (up - east * de - north * dn).normalized();
@@ -268,7 +273,7 @@ fn a_barren_table_places_nothing_and_a_table_is_refused_naming_its_fault() {
     .contains("unknown surface material"));
     assert!(bad(&|b| b.kinds[0].spacing_m = 0.0).contains("spacing_m"));
     assert!(bad(&|b| b.kinds[0].footprint_m = -1.0).contains("footprint_m"));
-    assert!(bad(&|b| b.kinds[0].slope_max_deg = 91.0).contains("slope_max_deg"));
+    assert!(bad(&|b| b.kinds[0].slope_max_k = 91.0).contains("slope_max_k"));
     assert!(bad(&|b| b.kinds[0].responses[0].at = [0.5, 0.6, 0.9, PI]).contains("open ends"));
     assert!(bad(&|b| b.kinds[1].id = 1).contains("strictly increasing"));
     assert!(bad(&|b| {
@@ -322,7 +327,8 @@ fn a_tier_sum_is_one_at_most_per_stencil_and_the_gates_zero_a_kind() {
     let shrub_flat = cover_density(&meadow, params(R, &mat, &shrub_only), d).unwrap();
     assert!(shrub_flat[0].total > 0.5, "a shrub on a meadow: {:?}", shrub_flat[0]);
     let mut steep = Synth::flat().with_drivers(|_| ([0.98, 350.0, 0.0, 14.0, 950.0, 0.65, 0.55, 0.65, 0.05, 0.02, 0.5], None));
-    steep.slope = Box::new(|_| cos_deg(34.0));
+    // A 34-degree ramp: the cutoff reads the height (ADR 0145 point 5 option (d)).
+    steep.height = Box::new(|d| libm::tan(34f64.to_radians()) * Frame::new(centre()).xy(d).0);
     let shrub = cover_density(&steep, params(R, &mat, &shrub_only), d).unwrap();
     assert!(shrub[0].total == 0.0, "the shrub's cutoff of 28 degrees: {:?}", shrub[0]);
     let grass_steep = cover_density(&steep, params(R, &mat, &grass_only), d).unwrap();
@@ -563,117 +569,126 @@ fn the_cell_edge_rule_holds_at_a_cube_corner_and_across_a_face_edge() {
 
 // ---- IC9
 
-// spec: GEN-241, IC9
+// spec: GEN-241, GEN-242, IC9 (the physical cutoff, ADR 0145 point 5 option (d))
 #[test]
-fn a_curved_lake_shoreline_and_a_steep_ledge_inside_one_cell_exclude_exactly() {
+fn a_curved_lake_shoreline_and_a_steep_ledge_inside_one_cell_exclude_exactly_at_three_radii() {
     let mat = SurfaceMaterialTable::earth();
     let mut t = x2_table();
-    // A shrub kind whose cutoff is 28 degrees.
-    t.kinds.push(kind(
-        5,
-        "low_shrub",
-        CoverClass::Shrub,
-        4.0,
-        1.0,
-        28.0,
-        compat(&[(10, 1.0), (4, 0.85), (3, 0.65)]),
-        vec![resp("liquid_depth_m", [NI, NI, 0.0, 0.05], 0.0)],
-    ));
-    let p = params(R, &mat, &t);
+    // A shrub kind whose physical cutoff is 28 degrees, and the same kind with the cutoff off (90 degrees).
+    let shrub = |max_deg: f64| {
+        kind(
+            5,
+            "low_shrub",
+            CoverClass::Shrub,
+            4.0,
+            1.0,
+            max_deg,
+            compat(&[(10, 1.0), (4, 0.85), (3, 0.65)]),
+            vec![resp("liquid_depth_m", [NI, NI, 0.0, 0.05], 0.0)],
+        )
+    };
+    t.kinds.push(shrub(28.0));
+    let mut off = x2_table();
+    off.kinds.push(shrub(90.0));
     let tr = tier(CoverClass::Shrub);
-    let lvl = level(CoverClass::Shrub);
-    let cx = 1u32 << (lvl - 1);
-    let cell = TileId::new(Face(0), lvl, cx, cx).unwrap();
-    let c = cell.center_direction(&TangentWarp);
-    let lake_centre = (c + Vec3::new(0.0, 15.0 / R, 0.0)).normalized();
-    let lake = move |d: Vec3| {
-        let dist = d.angle_to(lake_centre);
-        if dist < 18.0 / R {
-            (18.0 / R - dist) * R * 0.25
-        } else {
-            0.0
+    for radius in [1_737_000.0, R, 15_000_000.0] {
+        let p = params(radius, &mat, &t);
+        let lvl = tier_level(radius, tr);
+        let cx = 1u32 << (lvl - 1);
+        let cell = TileId::new(Face(0), lvl, cx, cx).unwrap();
+        let c = cell.center_direction(&TangentWarp);
+        let lake_centre = (c + Vec3::new(0.0, 15.0 / radius, 0.0)).normalized();
+        let lake = move |d: Vec3| {
+            let dist = d.angle_to(lake_centre);
+            if dist < 18.0 / radius {
+                (18.0 / radius - dist) * radius * 0.25
+            } else {
+                0.0
+            }
+        };
+        let ledge_z = c.z - 12.0 / radius;
+        // A 5 m step over about 3 m: a slope above 45 degrees through the cell's middle, in a flat cell of level 13 or finer.
+        let ledge = move |d: Vec3| {
+            let x = (((d.z - ledge_z) * radius + 1.5) / 3.0).clamp(0.0, 1.0);
+            350.0 + 5.0 * x * x * (3.0 - 2.0 * x)
+        };
+        let world = || {
+            let mut w = Synth::flat().with_drivers(|_| ([0.98, 350.0, 0.0, 14.0, 950.0, 0.65, 0.55, 0.65, 0.05, 0.02, 0.5], None));
+            w.height = Box::new(ledge);
+            w.liquid = Box::new(lake);
+            // GEN-221's slope over its lattice (38 m on the Earth, 10 m on the Moon) does not see a 5 m ledge; the cutoff does not read it.
+            w.slope = Box::new(move |d| slope_fd_r(&ledge, d, radius, 19.0 * radius / R));
+            w
+        };
+        let strict = place(&world(), p, cell, tr).unwrap();
+        assert!(!strict.instances.is_empty(), "R {radius}: the flat dry part of the cell holds shrubs");
+        for i in &strict.instances {
+            assert_eq!(lake(i.dir), 0.0, "R {radius}: an instance stands in the lake");
+            let fine = slope_fd_r(&ledge, i.dir, radius, planet_generators::cover::place::CUTOFF_BASELINE_M);
+            assert!(
+                fine >= cos_deg(28.0) - 1e-12,
+                "R {radius}: an upright shrub stands on the ledge: slope {:.1} degrees",
+                libm::acos(fine).to_degrees()
+            );
         }
-    };
-    let ledge_z = c.z - 12.0 / R;
-    // A 5 m step over about 3 m: a slope above 45 degrees through the cell's middle.
-    let ledge = move |d: Vec3| {
-        let dz = (d.z - ledge_z) * R;
-        let x = ((dz + 1.5) / 3.0).clamp(0.0, 1.0);
-        350.0 + 5.0 * x * x * (3.0 - 2.0 * x)
-    };
-    let world = |read_slope: bool| {
-        let mut w = Synth::flat().with_drivers(|_| ([0.98, 350.0, 0.0, 14.0, 950.0, 0.65, 0.55, 0.65, 0.05, 0.02, 0.5], None));
-        w.height = Box::new(ledge);
-        w.liquid = Box::new(lake);
-        // The slope source this test writes: a 1 m finite difference of the ledge (the seam is the world's to give).
-        w.slope = if read_slope { Box::new(move |d| slope_fd(&ledge, d, 1.0)) } else { Box::new(|_| 1.0) };
-        w
-    };
-    let strict = place(&world(true), p, cell, tr).unwrap();
-    assert!(!strict.instances.is_empty(), "the flat dry part of the cell holds shrubs");
-    for i in &strict.instances {
-        assert_eq!(lake(i.dir), 0.0, "an instance stands in the lake");
-        assert!(
-            i.slope_cos >= cos_deg(28.0),
-            "an upright shrub stands on the ledge: slope {:.1} degrees",
-            libm::acos(i.slope_cos).to_degrees()
-        );
+        // The test has power: with the cutoff off, shrubs stand on the ledge, and the lake still excludes.
+        let open = place(&world(), params(radius, &mat, &off), cell, tr).unwrap();
+        let on_ledge = open.instances.iter().filter(|i| slope_fd_r(&ledge, i.dir, radius, 1.5) < cos_deg(28.0)).count();
+        assert!(on_ledge > 0, "R {radius}: with the cutoff off nothing stands on the ledge: the oracle is empty");
+        assert!(open.instances.iter().all(|i| lake(i.dir) == 0.0));
+        assert!(strict.instances.len() < open.instances.len());
+        // cover_density applies the same test: at a point on the ledge it is 0 with the cutoff and positive without.
+        let on = open.instances.iter().find(|i| slope_fd_r(&ledge, i.dir, radius, 1.5) < cos_deg(28.0)).unwrap().dir;
+        let with = cover_density(&world(), p, on).unwrap();
+        let without = cover_density(&world(), params(radius, &mat, &off), on).unwrap();
+        let shrub_total = |d: &[planet_generators::cover::CoverDensity]| d.iter().find(|c| c.tier == tr).unwrap().total;
+        assert_eq!(shrub_total(&with), 0.0, "R {radius}");
+        assert!(shrub_total(&without) > 0.0, "R {radius}");
     }
-    // The test has power: with a slope source that does not see the ledge, shrubs stand on it, and the lake still excludes.
-    let blind = place(&world(false), p, cell, tr).unwrap();
-    let on_ledge = blind.instances.iter().filter(|i| slope_fd(&ledge, i.dir, 1.0) < cos_deg(28.0)).count();
-    assert!(on_ledge > 0, "a blind slope source puts nothing on the ledge: the oracle is empty");
-    assert!(blind.instances.iter().all(|i| lake(i.dir) == 0.0));
-    assert!(strict.instances.len() < blind.instances.len());
 }
 
-// ---- the one slope read
+// ---- the slope seam and the cutoff
 
-// spec: GEN-242, ADR 0145 point 5 (every slope read behind one function)
+// spec: GEN-242, ADR 0145 point 5 option (d) (the seam is the suitability's slope; the cutoff reads the height)
 #[test]
-fn every_slope_read_goes_through_the_one_slope_function() {
+fn the_seam_is_the_suitability_slope_only_and_the_cutoff_reads_the_height() {
     let mat = SurfaceMaterialTable::earth();
     let t = x2_table();
     let p = params(R, &mat, &t);
     let cell = cells_around(centre(), level(CoverClass::Rock), 0)[0];
     let tr = tier(CoverClass::Rock);
+    let drivers_with = |slope: f64| {
+        move |_: Vec3| {
+            let mut v = FLAT;
+            v[0] = slope;
+            (v, None)
+        }
+    };
     // The suitability's slope driver: scree's response reads slope_cos. A driver vector that says "flat" does not matter when the seam says 35 degrees...
-    let mut seam35 = Synth::flat().with_drivers(|_| {
-        (
-            {
-                let mut v = FLAT;
-                v[0] = 1.0;
-                v
-            },
-            None,
-        )
-    });
+    let mut seam35 = Synth::flat().with_drivers(drivers_with(1.0));
     seam35.slope = Box::new(|_| cos_deg(35.0));
-    let r = place(&seam35, p, cell, tr).unwrap();
-    assert!(r.instances.iter().any(|i| i.kind_id == 2), "scree on a 35-degree seam");
-    // ...and a driver vector that says "steep" does not matter when the seam says flat: no scree, as scree's response is 0 above 30 degrees... at the seam's 0.
-    let mut seam_flat = Synth::flat().with_drivers(|_| {
-        (
-            {
-                let mut v = FLAT;
-                v[0] = cos_deg(35.0);
-                v
-            },
-            None,
-        )
-    });
+    assert!(place(&seam35, p, cell, tr).unwrap().instances.iter().any(|i| i.kind_id == 2), "scree on a 35-degree seam");
+    // ...and a driver vector that says "steep" does not matter when the seam says flat.
+    let mut seam_flat = Synth::flat().with_drivers(drivers_with(cos_deg(35.0)));
     seam_flat.slope = Box::new(|_| 1.0);
     let r = place(&seam_flat, p, cell, tr).unwrap();
     assert!(!r.instances.is_empty() && r.instances.iter().all(|i| i.kind_id == 1), "scree on a flat seam");
-    // The candidate cutoff: a seam of 60 degrees puts every kind above its cutoff; the drivers' channel 0 is not read for it.
-    let mut steep = Synth::flat();
-    steep.slope = Box::new(|_| cos_deg(60.0));
-    assert!(place(&steep, p, cell, tr).unwrap().instances.is_empty());
-    assert!(cover_density(&steep, p, centre()).unwrap().iter().all(|c| c.total == 0.0));
-    // A seam that is not a number excludes.
+    // A seam that is not a number gives scree no suitability; the cutoff does not read it, so boulders stand.
     let mut nan = Synth::flat();
     nan.slope = Box::new(|_| f64::NAN);
-    assert!(place(&nan, p, cell, tr).unwrap().instances.is_empty());
+    let r = place(&nan, p, cell, tr).unwrap();
+    assert!(!r.instances.is_empty() && r.instances.iter().all(|i| i.kind_id == 1));
+    // The candidate cutoff reads the authoritative height: a 60-degree ramp puts every kind above its cutoff, whatever the seam says.
+    let ramp = |d: Vec3| 1.7320508 * Frame::new(centre()).xy(d).0;
+    let mut steep = Synth::flat();
+    steep.height = Box::new(ramp);
+    steep.slope = Box::new(|_| 1.0);
+    assert!(place(&steep, p, cell, tr).unwrap().instances.is_empty());
+    assert!(cover_density(&steep, p, centre()).unwrap().iter().all(|c| c.total == 0.0));
+    // And a flat height with a seam of 60 degrees leaves the boulder (no slope response) in place.
+    let mut seam60 = Synth::flat();
+    seam60.slope = Box::new(|_| cos_deg(60.0));
+    assert!(place(&seam60, p, cell, tr).unwrap().instances.iter().any(|i| i.kind_id == 1));
 }
 
 // ---- density parity
@@ -923,41 +938,6 @@ fn place_and_density_refuse_a_faulty_table_naming_the_fault() {
     assert!(big.refusal(Some(&mat)).unwrap().contains("footprint_m"));
 }
 
-// spec: GEN-241, GEN-242, IC9 (the open slope source, ADR 0145 r3 F2)
-#[test]
-fn a_slope_source_of_the_38_m_lattice_does_not_see_a_5_m_ledge_so_ic9_needs_the_owners_answer() {
-    let mat = SurfaceMaterialTable::earth();
-    let mut t = CoverKindTable { kinds: vec![], rules: BTreeMap::new() };
-    t.kinds.push(kind(
-        5,
-        "low_shrub",
-        CoverClass::Shrub,
-        4.0,
-        1.0,
-        28.0,
-        compat(&[(10, 1.0), (4, 0.85), (3, 0.65)]),
-        vec![resp("liquid_depth_m", [NI, NI, 0.0, 0.05], 0.0)],
-    ));
-    let p = params(R, &mat, &t);
-    let tr = tier(CoverClass::Shrub);
-    let lvl = level(CoverClass::Shrub);
-    let cx = 1u32 << (lvl - 1);
-    let cell = TileId::new(Face(0), lvl, cx, cx).unwrap();
-    let c = cell.center_direction(&TangentWarp);
-    let ledge_z = c.z - 12.0 / R;
-    let ledge = move |d: Vec3| {
-        let x = (((d.z - ledge_z) * R + 1.5) / 3.0).clamp(0.0, 1.0);
-        350.0 + 5.0 * x * x * (3.0 - 2.0 * x)
-    };
-    let mut w = Synth::flat().with_drivers(|_| ([0.98, 350.0, 0.0, 14.0, 950.0, 0.65, 0.55, 0.65, 0.05, 0.02, 0.5], None));
-    w.height = Box::new(ledge);
-    // GEN-221's slope is read over a 38 m lattice on the Earth: a baseline of that size.
-    w.slope = Box::new(move |d| slope_fd(&ledge, d, 38.0));
-    let r = place(&w, p, cell, tr).unwrap();
-    let on_ledge = r.instances.iter().filter(|i| slope_fd(&ledge, i.dir, 1.0) < cos_deg(28.0)).count();
-    assert!(on_ledge > 0, "the coarse slope source saw the ledge: IC9 would pass on the production reader");
-}
-
 // spec: GEN-241 (a cell over the candidate cap is refused; a non-finite height is not placed; the key follows every input)
 #[test]
 fn a_capped_cell_is_refused_a_nan_height_is_not_placed_and_the_key_words_follow_every_input() {
@@ -1064,4 +1044,34 @@ fn rocks_on_uniform_ground_show_no_visible_density_step_at_the_cell_borders() {
     let ratio = (n_strip as f64 / (1.0 - (1.0 - 2.0 * k) * (1.0 - 2.0 * k))) / (n_int as f64 / ((1.0 - 4.0 * k) * (1.0 - 4.0 * k)));
     eprintln!("X2 flat rocks: strip/interior {ratio:.3} ({n_strip} in the strip, {n_int} inside, edge {edge:.0} m)");
     assert!((ratio - 1.0).abs() < 0.12, "a density step at the rock cell borders: {ratio}");
+}
+
+// spec: GEN-242, ADR 0145 point 5 (the material agreement is recorded, not gated)
+#[test]
+fn the_material_agreement_is_logged_per_class_and_range_bin_and_counts_every_instance() {
+    let mat = SurfaceMaterialTable::earth();
+    let t = x2_table();
+    let p = params(R, &mat, &t);
+    let w = flank_world();
+    let frame = Frame::new(centre());
+    let mut instances = Vec::new();
+    for class in [CoverClass::Rock, CoverClass::GroundCover] {
+        instances.extend(all(&place_all(&w, p, &cells_around(centre(), level(class), 1), tier(class))).into_iter().cloned());
+    }
+    // A drawn ground that is rock on the flank (east of x = 10 m) and grass in the meadow.
+    let drawn = |d: Vec3| if frame.xy(d).0 > 10.0 { 1 } else { 4 };
+    let range = |d: Vec3| libm::hypot(frame.xy(d).0, frame.xy(d).1);
+    let rows = planet_generators::cover::material_agreement(&t, &instances, &drawn, &range, &[50.0, 150.0]);
+    assert_eq!(rows.iter().map(|r| r.instances).sum::<usize>(), instances.len());
+    for r in &rows {
+        eprintln!(
+            "material agreement: {:?} bin {}: {} of {} on an incompatible drawn material ({:.1} per mille)",
+            r.class,
+            r.bin,
+            r.incompatible,
+            r.instances,
+            1000.0 * r.incompatible as f64 / r.instances as f64
+        );
+        assert!(r.incompatible <= r.instances);
+    }
 }

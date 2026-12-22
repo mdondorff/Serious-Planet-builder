@@ -15,7 +15,7 @@ use planet_core::{Face, TileId, Vec3};
 use planet_world_def::surface_material::{SurfaceMaterialTable, BREAKUP_CHANNEL};
 use planet_world_def::{BodyId, WorldDefinition};
 
-use super::kinds::{CoverKind, CoverKindTable, Tier};
+use super::kinds::{CoverClass, CoverKind, CoverKindTable, Tier};
 use crate::surface_material::{driver_vector, material_weights, slope_cos_at, trapezoid, MaterialSources};
 
 /// The version of the placement function: it folds into a cell's key (ADR 0145 point 7).
@@ -28,6 +28,8 @@ pub const LATTICE_INTERVALS: usize = 8;
 pub const MAX_CELL_CANDIDATES: usize = 65_536;
 /// The cell-edge rule's reach as a fraction of the tier's spacing: two candidates of neighbouring cells closer than this are one too many.
 pub const BORDER_SPACING_FRACTION: f64 = 0.5;
+/// The baseline in metres of the candidate slope cutoff (ADR 0145 point 5, option (d)): the slope of the authoritative height over a central difference of 2 x this, radius-independent.
+pub const CUTOFF_BASELINE_M: f64 = 1.5;
 
 const CELL_TAG: u64 = 0x706c_6365;
 const PICK_TAG: u64 = 0x7069_636b;
@@ -41,8 +43,8 @@ pub trait CoverInputs: Sync {
     fn height_m(&self, d: Vec3) -> Result<f64, String>;
     /// The depth of liquid over `d` in metres, lake-aware; 0 on dry ground (an exact read at the candidate's direction).
     fn liquid_depth_m(&self, d: Vec3) -> Result<f64, String>;
-    /// THE slope read of cover placement: the cosine of the slope at `d`, read for the suitability's slope driver and for the candidate cutoff and nowhere
-    /// else (ADR 0145 point 5). [`Gen221Inputs`] gives GEN-221's channel 0 (the decision on the slope source, ADR 0145 r3 F1/F2, changes only this).
+    /// THE slope read of the suitability: the cosine of the slope at `d` that is the slope driver (channel 0) of the lattice nodes, and nowhere else (ADR 0145
+    /// point 5, option (d)): the candidate cutoff reads the height, not this. [`Gen221Inputs`] gives GEN-221's channel 0 (the decision on the slope source, ADR 0145 r3 F1/F2, changes only this).
     fn slope_cos(&self, d: Vec3) -> Result<f64, String>;
 }
 
@@ -198,7 +200,7 @@ pub struct PlacedInstance {
     pub tier: Tier,
     pub dir: Vec3,
     pub height_m: f64,
-    /// The slope read ([`CoverInputs::slope_cos`]) at `dir`.
+    /// The cosine of the physical slope at `dir` (the cutoff's read).
     pub slope_cos: f64,
     /// The kind's footprint radius in metres.
     pub footprint_m: f64,
@@ -472,6 +474,25 @@ impl<'a> Ev<'a> {
         w
     }
 
+    /// The cosine of the physical slope at `d` (ADR 0145 point 5, option (d)): the normal of the authoritative height over a central difference of
+    /// `2 * CUTOFF_BASELINE_M` metres along the local east and north, at the candidate's exact direction; never a tile or a lattice sample.
+    fn physical_slope_cos(&self, d: Vec3) -> Result<f64, String> {
+        let up = d.normalized();
+        let axis = if up.y.abs() < 0.9 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(1.0, 0.0, 0.0) };
+        let east = axis.cross(up).normalized();
+        let north = up.cross(east).normalized();
+        let e = CUTOFF_BASELINE_M / self.p.radius_m.max(1.0);
+        let step_m = 2.0 * e * self.p.radius_m.max(1.0);
+        let h = |v: Vec3| self.inputs.height_m(v.normalized());
+        let de = (h(up + east * e)? - h(up - east * e)?) / step_m;
+        let dn = (h(up + north * e)? - h(up - north * e)?) / step_m;
+        if !(de.is_finite() && dn.is_finite()) {
+            return Ok(f64::NAN);
+        }
+        let n = (up - east * de - north * dn).normalized();
+        Ok(n.dot(up).clamp(-1.0, 1.0))
+    }
+
     fn slope_gate(kinds: &[&CoverKind], w: &mut [f64], slope_cos: f64) {
         for (x, k) in w.iter_mut().zip(kinds) {
             if !slope_cos.is_finite() || slope_cos < k.cutoff_cos() {
@@ -583,7 +604,7 @@ impl<'a> Ev<'a> {
         if rank >= w.iter().sum::<f64>() {
             return Ok(None);
         }
-        let slope_cos = self.slope_cos(dir)?;
+        let slope_cos = self.physical_slope_cos(dir)?;
         Self::slope_gate(&kinds, &mut w, slope_cos);
         let s = w.iter().sum::<f64>().min(1.0);
         if s <= 0.0 || rank >= s {
@@ -692,7 +713,7 @@ pub fn cover_density(inputs: &dyn CoverInputs, params: CoverParams<'_>, d: Vec3)
         if !liquid.is_finite() || liquid > 0.0 {
             w.iter_mut().for_each(|x| *x = 0.0);
         } else {
-            let slope_cos = ev.slope_cos(d)?;
+            let slope_cos = ev.physical_slope_cos(d)?;
             Ev::slope_gate(&kinds, &mut w, slope_cos);
             let above = ev.above(tier, Region { centre: d, radius_m: params.table.reach_above_m(tier) })?;
             if above.iter().any(|a| ev.chord_m(d, a.dir) < a.footprint_m) {
@@ -746,4 +767,36 @@ pub fn placement_identity_words(params: CoverParams<'_>, tier: Tier) -> Vec<u64>
         hash_u64s(3, &IMPLEMENTATION_ID.bytes().map(u64::from).collect::<Vec<_>>()),
         params.seed,
     ]
+}
+
+/// One row of the material agreement diagnostic (ADR 0145 point 5; recorded, never a gate).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgreementRow {
+    pub class: CoverClass,
+    /// The range bin: the number of `bin_edges_m` at or below the instance's range.
+    pub bin: usize,
+    pub instances: usize,
+    /// Instances on a drawn material with compatibility 0 for their kind.
+    pub incompatible: usize,
+}
+
+/// The agreement of placement with the drawn ground: per class and range bin, how many instances stand on a drawn material their kind has compatibility 0 with.
+/// `drawn_material` is the drawn ground's dominant material at a direction, `range_m` the distance of the instance from the camera.
+pub fn material_agreement(
+    table: &CoverKindTable,
+    instances: &[PlacedInstance],
+    drawn_material: &dyn Fn(Vec3) -> u16,
+    range_m: &dyn Fn(Vec3) -> f64,
+    bin_edges_m: &[f64],
+) -> Vec<AgreementRow> {
+    let mut rows: std::collections::BTreeMap<(CoverClass, usize), (usize, usize)> = std::collections::BTreeMap::new();
+    for i in instances {
+        let r = range_m(i.dir);
+        let bin = bin_edges_m.iter().filter(|&&e| e <= r).count();
+        let bad = table.kind(i.kind_id).is_some_and(|k| k.compat.get(&drawn_material(i.dir)).copied().unwrap_or(0.0) == 0.0);
+        let e = rows.entry((i.tier.class, bin)).or_default();
+        e.0 += 1;
+        e.1 += usize::from(bad);
+    }
+    rows.into_iter().map(|((class, bin), (instances, incompatible))| AgreementRow { class, bin, instances, incompatible }).collect()
 }

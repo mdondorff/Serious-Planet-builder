@@ -77,8 +77,8 @@ pub struct CoverKind {
     pub spacing_m: f64,
     /// The kind's cover footprint radius in metres: no lower-ranked instance stands inside it (point 6).
     pub footprint_m: f64,
-    /// The candidate slope cutoff in degrees, in `(0, 90]`: a candidate whose slope (the one slope read of `place`) is above it is not this kind.
-    pub slope_max_deg: f64,
+    /// The candidate slope cutoff in degrees, in `(0, 90]` (ADR 0145 point 5, option (d)): a candidate whose physical slope (the authoritative surface over [`super::place::CUTOFF_BASELINE_M`]) is above it is not this kind.
+    pub slope_max_k: f64,
     /// The compatibility in `[0, 1]` per surface material id.
     pub compat: BTreeMap<u16, f64>,
     /// Trapezoid responses over GEN-221's driver vector.
@@ -90,9 +90,9 @@ impl CoverKind {
         Tier { class: self.class, sub: self.sub_tier }
     }
 
-    /// `cos(slope_max_deg)`: a candidate with `slope_cos` below it is above the cutoff (so the cutoff needs no `acos`).
+    /// `cos(slope_max_k)`: a candidate with `slope_cos` below it is above the cutoff (so the cutoff needs no `acos`).
     pub fn cutoff_cos(&self) -> f64 {
-        libm::cos(self.slope_max_deg * (core::f64::consts::PI / 180.0))
+        libm::cos(self.slope_max_k * (core::f64::consts::PI / 180.0))
     }
 }
 
@@ -173,8 +173,8 @@ impl CoverKindTable {
             if !(k.footprint_m.is_finite() && (0.0..=MAX_FOOTPRINT_M).contains(&k.footprint_m)) {
                 return Some(format!("kind '{}': footprint_m must be in [0, {MAX_FOOTPRINT_M}], got {}", k.name, k.footprint_m));
             }
-            if !(k.slope_max_deg.is_finite() && k.slope_max_deg > 0.0 && k.slope_max_deg <= 90.0) {
-                return Some(format!("kind '{}': slope_max_deg must be in (0, 90], got {}", k.name, k.slope_max_deg));
+            if !(k.slope_max_k.is_finite() && k.slope_max_k > 0.0 && k.slope_max_k <= 90.0) {
+                return Some(format!("kind '{}': slope_max_k must be in (0, 90], got {}", k.name, k.slope_max_k));
             }
             if k.responses.len() > MAX_RESPONSES {
                 return Some(format!("kind '{}': at most {MAX_RESPONSES} responses, got {}", k.name, k.responses.len()));
@@ -224,7 +224,7 @@ impl CoverKindTable {
         for k in &self.kinds {
             w.extend([u64::from(k.id), k.class.tag(), u64::from(k.sub_tier), k.name.len() as u64]);
             w.extend(k.name.bytes().map(u64::from));
-            w.extend([bits(k.spacing_m), bits(k.footprint_m), bits(k.slope_max_deg), k.compat.len() as u64]);
+            w.extend([bits(k.spacing_m), bits(k.footprint_m), bits(k.slope_max_k), k.compat.len() as u64]);
             for (&m, &f) in &k.compat {
                 w.extend([u64::from(m), bits(f)]);
             }
