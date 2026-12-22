@@ -93,6 +93,15 @@ impl ClumpMask {
         Self { params, cell_m, r_lo, r_hi, lambda, mu: lambda * cell_m * cell_m * cell_m }
     }
 
+    /// `E[m^2] = 2 phi - 1 + exp(-lambda E[int (2K - K^2) dV])`, `int K dV = 32 pi r^3 / 105`, `int K^2 dV = 512 pi r^3 / 3465`.
+    pub fn mean_sq(&self) -> f64 {
+        let (lo, hi) = (self.r_lo, self.r_hi);
+        let e_r3 = (hi * hi * hi * hi - lo * lo * lo * lo) / (4.0 * (hi - lo));
+        let pi = core::f64::consts::PI;
+        let a = e_r3 * (2.0 * 32.0 * pi / 105.0 - 512.0 * pi / 3465.0);
+        2.0 * self.params.phi - 1.0 + libm::exp(-self.lambda * a)
+    }
+
     /// Probability that the count cap truncates a cell's Poisson draw (the cap's mean-bias bound).
     pub fn cap_tail(&self) -> f64 {
         let mut p = libm::exp(-self.mu);
@@ -265,6 +274,35 @@ impl DistTable {
             MaskSource::Group(i) => self.groups[*i].phi,
             MaskSource::ComplementTimesOwn { group, own } => (1.0 - self.groups[*group].phi) * own.phi,
         }
+    }
+
+    /// `E[m^2]` of a kind's mask (independent salts for complement products).
+    pub fn mean_sq_of(&self, k: &KindDist) -> f64 {
+        match &k.mask {
+            MaskSource::None => 1.0,
+            MaskSource::Own(p) => ClumpMask::new(*p).mean_sq(),
+            MaskSource::Group(i) => ClumpMask::new(self.groups[*i]).mean_sq(),
+            MaskSource::ComplementTimesOwn { group, own } => {
+                let g = ClumpMask::new(self.groups[*group]);
+                (1.0 - 2.0 * g.params.phi + g.mean_sq()) * ClumpMask::new(*own).mean_sq()
+            }
+        }
+    }
+
+    /// The mask mean seen by the kind's instances: `E[m c] / E[c] = (1 - g) phi + g E[m^2] / phi` (the scale's centre).
+    pub fn mask_centre_of(&self, k: &KindDist) -> f64 {
+        if matches!(k.mask, MaskSource::None) {
+            return 1.0;
+        }
+        let phi = self.phi_of(k);
+        (1.0 - k.g) * phi + k.g * self.mean_sq_of(k) / phi
+    }
+
+    /// Mean square of a kind's scale mark over its instances (jitter and mask terms; the mask variance taken unweighted).
+    pub fn scale_sq_of(&self, k: &KindDist) -> f64 {
+        let s = &k.scale;
+        let var_m = if matches!(k.mask, MaskSource::None) { 0.0 } else { (self.mean_sq_of(k) - self.phi_of(k) * self.phi_of(k)).max(0.0) };
+        1.0 + s.k_jitter * s.k_jitter / 3.0 + s.k_mask * s.k_mask * var_m
     }
 
     /// Largest factor `c a` a kind can reach: `(1 - g + g / phi)(1 + alpha) / (1 - F_max)` (suppressed kinds).
@@ -638,6 +676,7 @@ pub fn place_cell_dist(
     let kd: Vec<Option<&KindDist>> = class_kinds.iter().map(|k| dist.kind(k.id)).collect();
     let peaks: Vec<f64> = kd.iter().map(|d| d.map_or(1.0, |d| dist.peak_of(d))).collect();
     let phis: Vec<f64> = kd.iter().map(|d| d.map_or(1.0, |d| dist.phi_of(d))).collect();
+    let centres: Vec<f64> = kd.iter().map(|d| d.map_or(1.0, |d| dist.mask_centre_of(d))).collect();
     let m_tier = if neutral { 1.0 } else { dist.m_tier(&class_kinds) };
 
     let class_spacing_m = class_kinds.iter().map(|k| k.spacing_m).fold(f64::INFINITY, f64::min).max(0.1);
@@ -755,12 +794,12 @@ pub fn place_cell_dist(
         if let Some(d) = kd[ck] {
             if d.scale != ScaleMarks::NONE {
                 let p_m = dir * radius_m;
-                let m = if matches!(d.mask, MaskSource::None) { phis[ck] } else { masks.value(d, p_m) };
+                let m = if matches!(d.mask, MaskSource::None) { centres[ck] } else { masks.value(d, p_m) };
                 mark.mask = m;
                 let h = unit(hash_u64s(SCALE_TAG, &[seed, cell.raw(), class_tag(class), i as u64]));
                 let rr = ring.map_or(RingRead { inside: false, q: 0.0, big_q: 0.0, f: 0.0 }, |(_, r)| r);
                 let sc = &d.scale;
-                mark.scale = (1.0 + sc.k_jitter * (2.0 * h - 1.0) + sc.k_mask * (m - phis[ck]) + sc.k_ring * (rr.q - rr.big_q)).clamp(sc.lo, sc.hi);
+                mark.scale = (1.0 + sc.k_jitter * (2.0 * h - 1.0) + sc.k_mask * (m - centres[ck]) + sc.k_ring * (rr.q - rr.big_q)).clamp(sc.lo, sc.hi);
             }
         }
 
@@ -937,7 +976,7 @@ pub fn higher_density_at(dist: &DistTable, kinds_u: &[(u16, f64)], spacing_m: f6
                 };
                 c = 1.0 - d.g + d.g * m / dist.phi_of(d);
             }
-            Some((u * c / (spacing_m * spacing_m), d.foot_r_mean, d.foot_r_sq * scale_sq_mean(&d.scale)))
+            Some((u * c / (spacing_m * spacing_m), d.foot_r_mean, d.foot_r_sq * dist.scale_sq_of(d)))
         })
         .collect()
 }

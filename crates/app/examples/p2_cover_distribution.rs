@@ -258,6 +258,11 @@ fn main() -> Result<(), String> {
     let id_r = x2bits(&x2r) == nbits(&nr);
     let id_g = x2bits(&x2g) == nbits(&ng);
 
+    // The blue-noise table is generated once per process; keep it out of the cell timings.
+    let t_table = Instant::now();
+    let _ = planet_editor::cover_distribution::blue_table();
+    writeln!(rep, "blue-noise table generated once in {:.0} ms (excluded from cell timings)
+", t_table.elapsed().as_secs_f64() * 1e3).unwrap();
     // 3. Full model: rocks, then grass over the full rocks (point evaluation of the rock tier, plus its suitability).
     let (fr, fr_ms) = place_dist(&w, &rock_cells, CoverClass::Rock, &table, &full, baseline, None, 1);
     let (fr_n, _) = place_dist(&w, &rock_cells, CoverClass::Rock, &table, &full, baseline, None, threads);
@@ -354,7 +359,7 @@ fn main() -> Result<(), String> {
     let sc: Vec<f64> = fr.iter().flat_map(|(_, m)| m.iter().map(|k| k.scale)).collect();
     let mean = sc.iter().sum::<f64>() / sc.len().max(1) as f64;
     let msq = sc.iter().map(|x| x * x).sum::<f64>() / sc.len().max(1) as f64;
-    writeln!(rep, "rock scale mark: mean {mean:.3}, mean square {msq:.3} (normaliser assumes {:.3})", scale_sq_mean(&full.kinds[0].scale)).unwrap();
+    writeln!(rep, "rock scale mark: mean {mean:.3}, mean square {msq:.3} (normaliser assumes {:.3})", full.scale_sq_of(&full.kinds[0])).unwrap();
     let on_rock = |g: &[PatchInstance]| { let gi: Vec<_> = g.iter().filter(|p| inside(p.x, p.y)).collect(); gi.iter().filter(|p| ROCKISH_MATERIALS.contains(&w.read(p.inst.dir).dominant)).count() as f64 * 1000.0 / gi.len().max(1) as f64 };
     writeln!(rep, "grass on CPU rock/scree per mille: neutral-B {:.0}, full {:.0}", on_rock(&n_grass_b), on_rock(&f_grass_all)).unwrap();
 

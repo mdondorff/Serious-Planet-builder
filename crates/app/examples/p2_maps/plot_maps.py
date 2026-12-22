@@ -62,7 +62,7 @@ def main(data, out, places):
             ax.set_xlim(-HALF, HALF); ax.set_ylim(-HALF, HALF); ax.set_aspect("equal")
             ax.set_xlabel("east (m)"); ax.set_ylabel("north (m)")
             nk = {kn: sum(1 for *_, kk in rpos if kk == k) for k, (kn, _) in KIND.items()}
-            ax.set_title(f"{name}: rocks {len(rpos)} ({', '.join(f'{v} {k}' for k, v in nk.items())}), grass {len(gx)}, "
+            ax.set_title(f"{name}\nrocks {len(rpos)} ({', '.join(f'{v} {k}' for k, v in nk.items())}), grass {len(gx)}, "
                          f"grass in rock footprint {int(inrock.sum())}", fontsize=10)
             info[opt] = im
         h = [Line2D([], [], marker="o", ls="", color="#ff7f0e", mec="k", ms=9, label="scree rock (footprint radius)"),
