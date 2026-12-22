@@ -293,7 +293,7 @@ impl CompactTile {
 
     /// The 32-bit height step count of texel `k`.
     pub fn height_q(&self, k: usize) -> u32 {
-        self.texels[k][0]
+        self.texels[k][0] & SPIKE_Q_MASK
     }
 
     /// The two signed 15-bit normal components of texel `k`.
@@ -303,7 +303,7 @@ impl CompactTile {
 
     /// Height of a texel relative to the origin height, as the shader computes it.
     pub fn rel_height(&self, i: usize, j: usize) -> f32 {
-        self.hr_min + self.texels[j * (self.cells as usize + 1) + i][0] as f32 * self.hr_step
+        self.hr_min + (self.texels[j * (self.cells as usize + 1) + i][0] & SPIKE_Q_MASK) as f32 * self.hr_step
     }
 
     /// Parent-band height of even vertex `(2 a, 2 b)` relative to the origin height, as the shader computes it (LOD-015).
@@ -320,7 +320,7 @@ impl CompactTile {
     /// The lowest height (m, f32 as the shader forms it) over the tile's own `(cells + 1)^2` lattice vertices and its
     /// `(cells / 2 + 1)^2` parent-band vertices: the exact minimum of the drawn terrain at any morph factor (ATMO-020, GEN-237).
     pub fn min_height_m(&self) -> f32 {
-        let q_own = self.texels.iter().map(|t| t[0]).min().unwrap_or(0);
+        let q_own = self.texels.iter().map(|t| t[0] & SPIKE_Q_MASK).min().unwrap_or(0);
         let q = self.parent_heights.iter().copied().fold(q_own, u32::min);
         self.h_origin + (self.hr_min + q as f32 * self.hr_step)
     }
@@ -330,7 +330,7 @@ impl CompactTile {
     /// rounded downward in `f32` (never above `min_height_m()`).
     pub fn conservative_min_height_m(&self) -> f32 {
         let min_drawn = self.min_height_m();
-        let q_own = self.texels.iter().map(|t| t[0]).min().unwrap_or(0);
+        let q_own = self.texels.iter().map(|t| t[0] & SPIKE_Q_MASK).min().unwrap_or(0);
         let q = self.parent_heights.iter().copied().fold(q_own, u32::min);
         let h_drawn_f64 = f64::from(self.h_origin) + (f64::from(self.hr_min) + f64::from(q) * f64::from(self.hr_step));
         let origin_slack = 0.5 * f64::from(self.h_origin.abs()).max(1.0) * f64::from(f32::EPSILON);
@@ -525,6 +525,42 @@ pub fn footprint_directions(map: &dyn FaceMapping, id: TileId) -> Vec<Vec3> {
     out
 }
 
+/// SPIKE-169 (throwaway, branch `spike/material-relief-term`): the height word's bits 24-31 (free: the count of levels is 2^24 - 1) carry the
+/// recipe-carried material term of the vertex, coded `128 + round(127 clamp(u / SPIKE_MRT_RANGE, -1, 1))` (1..255; 0: no term). Every CPU reader masks.
+pub const SPIKE_Q_MASK: u32 = 0x00ff_ffff;
+/// SPIKE-169: the term's coded range.
+pub const SPIKE_MRT_RANGE: f64 = 2.0;
+
+/// SPIKE-169: the term is written with `PLANET_SPIKE_MRT=1`.
+pub fn spike_mrt_on() -> bool {
+    std::env::var("PLANET_SPIKE_MRT").is_ok_and(|v| v == "1")
+}
+
+/// SPIKE-169: the box step (m, `PLANET_SPIKE_MRT_STEP`, default 4) and the presence part (`PLANET_SPIKE_MRT_C`, default 0).
+pub fn spike_mrt_params() -> (f64, f64) {
+    let g = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
+    (g("PLANET_SPIKE_MRT_STEP", 4.0), g("PLANET_SPIKE_MRT_C", 0.0))
+}
+
+/// SPIKE-169: write the term at the tile's `(cells + 1)^2` lattice vertices into the height words' top byte. The box step is
+/// `max(step, vertex spacing)`, so a coarse tile holds the term filtered to its own spacing (no alias); a field without relief writes no code.
+fn spike_mrt_encode(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId, cells: u32, radius_m: f64, texels: &mut [[u32; 2]]) {
+    let (step, c) = spike_mrt_params();
+    let spacing = crate::local_relief::band_spacing_m(id.level(), cells, radius_m);
+    let mut dirs = Vec::with_capacity(texels.len());
+    for j in 0..=cells {
+        for i in 0..=cells {
+            dirs.push(id.sample_direction(map, cells, i, j));
+        }
+    }
+    let Some(u) = field.spike_material_terms(&dirs, step.max(spacing), c) else { return };
+    for (t, u) in texels.iter_mut().zip(u) {
+        let u = if u.is_finite() { (u / SPIKE_MRT_RANGE).clamp(-1.0, 1.0) } else { 0.0 };
+        let code = (128.0 + (127.0 * u).round()) as u32;
+        t[0] = (t[0] & SPIKE_Q_MASK) | (code << 24);
+    }
+}
+
 /// Build the compact tile from a height field (all geometry in f64, rounded once).
 pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId, cells: u32, radius_m: f64) -> CompactTile {
     assert!(
@@ -589,6 +625,10 @@ pub fn compact_tile_field(field: &dyn HeightField, map: &dyn FaceMapping, id: Ti
     let hr_step = if hi > lo { f32_up((hi - f64::from(hr_min)) / HEIGHT_STEPS) } else { 1.0e-30 };
     let quant = |h: f64| if hi > lo { ((h - f64::from(hr_min)) / f64::from(hr_step)).round().clamp(0.0, HEIGHT_STEPS) as u32 } else { 0 };
     let texels: Vec<[u32; 2]> = hr.iter().zip(&normals).map(|(&h, &n)| [quant(h), n]).collect();
+    let mut texels = texels;
+    if spike_mrt_on() {
+        spike_mrt_encode(field, map, id, cells, radius_m, &mut texels);
+    }
     let parent_heights: Vec<u32> = parent_hr.iter().map(|&h| quant(h)).collect();
     let mut tile = CompactTile {
         id,

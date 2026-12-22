@@ -1553,6 +1553,12 @@ impl HeightField for ErosionField<'_> {
         }
     }
 
+    // SPIKE-169 (throwaway): the recipe-carried material term (`erosion_relief::spike_material_term_at`).
+    fn spike_material_terms(&self, dirs: &[Vec3], step_m: f64, c: f64) -> Option<Vec<f64>> {
+        let carried = self.spike_carried()?;
+        Some(dirs.iter().map(|d| self.spike_material_term_at(*d, step_m, &carried, c)).collect())
+    }
+
     fn tile_deviation_bound_m(&self, tile: planet_core::TileId, cells: u32, radius_m: f64) -> f64 {
         let Some(stage) = &self.local_relief else {
             return 0.0;

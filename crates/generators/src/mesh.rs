@@ -110,7 +110,14 @@ fn mesh_key_chain(height_key: u64, cells: u32, body_params: u64, version: u32, s
     hash_u64s(
         0x006d_6573,
         &[
-            u64::from(version),
+            // SPIKE-169 (throwaway): the material term re-keys every tile while its switch is on (step and presence part included).
+            u64::from(version)
+                + if crate::compact::spike_mrt_on() {
+                    let (step, c) = crate::compact::spike_mrt_params();
+                    0x169_0000 + (step * 16.0) as u64 + ((c * 64.0 + 4096.0) as u64) * 4096
+                } else {
+                    0
+                },
             u64::from(crate::height::KEY_FORMAT_VERSION),
             height_key,
             u64::from(cells),

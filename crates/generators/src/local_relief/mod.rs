@@ -617,6 +617,69 @@ impl LocalRelief {
         ReliefAt { r, a_neg, a_pos, shares }
     }
 
+    /// SPIKE-169 (throwaway): the recipes' material weights `b_i` of the prototype: `stamps` for a stamp recipe, `noise` for a noise recipe (the
+    /// production form would carry `b_i` in the recipe text, GEN-232).
+    pub fn spike_carried(&self, stamps: f64, noise: f64) -> [f64; MAX_RECIPES] {
+        let mut b = [0.0; MAX_RECIPES];
+        for (i, r) in self.plan.recipes().iter().enumerate() {
+            b[i] = match r.method {
+                CompiledMethod::Stamps { .. } => stamps,
+                CompiledMethod::Noise(_) => noise,
+            };
+        }
+        b
+    }
+
+    /// SPIKE-169 (throwaway, `spike/material-relief-term`): the recipe-carried material term at a point,
+    /// `u = sum_i s_i r_i b_i (c + mean_3x3(v_i / A_i))`: `b_i` the recipe's material weight (`carried[i]`, 0 for one that carries none), `c` a
+    /// constant presence part, the mean a 3 x 3 box of the recipe's unit value (stamps: `sum w_f e_f / sqrt(sum w_f^2)`, unit RMS) at face-plane
+    /// offsets of `step_m` (a fixed physical scale). A noise recipe adds `c` alone. Reads neither the drawn slope nor the surface material (ADR 0144 point 2).
+    pub fn spike_material_term(
+        &self,
+        pt: &PointIn,
+        fall: &dyn Fn(u8, f64, i64, i64) -> [f64; 2],
+        step_m: f64,
+        carried: &[f64; MAX_RECIPES],
+        c: f64,
+    ) -> f64 {
+        let w = self.weights_with_breakup(&pt.lattice, pt.slope_deg, pt.curvature, pt.breakup);
+        let shares = self.shares(&w);
+        let mut u = 0.0;
+        for (i, &s) in shares.iter().enumerate().take(self.plan.recipes().len()) {
+            if s <= 0.0 || carried[i] == 0.0 {
+                continue;
+            }
+            let k = s * self.response_with_breakup(i, pt.slope_deg, pt.height_over_sea_m, pt.breakup);
+            if k <= 0.0 {
+                continue;
+            }
+            let mean = match &self.plan.recipes()[i].method {
+                CompiledMethod::Noise(_) => 0.0,
+                CompiledMethod::Stamps { pack, family, cell_m, texel_m, salt, .. } => {
+                    let fam = &self.packs[*pack].families()[*family];
+                    let mut sum = 0.0;
+                    for oy in -1i32..=1 {
+                        for ox in -1i32..=1 {
+                            let (mut acc, mut w2) = (0.0, 0.0);
+                            for &(face, plane, wf) in &pt.faces[..pt.nfaces] {
+                                if wf > 0.0 {
+                                    let q = [plane[0] + f64::from(ox) * step_m, plane[1] + f64::from(oy) * step_m];
+                                    let x = stamps::stamp_value(fam, *cell_m, *texel_m, *salt, face, q, &|a, b| fall(face, *cell_m, a, b));
+                                    acc += wf * x;
+                                    w2 += wf * wf;
+                                }
+                            }
+                            sum += acc / libm::sqrt(w2);
+                        }
+                    }
+                    sum / 9.0
+                }
+            };
+            u += k * carried[i] * (c + mean);
+        }
+        u
+    }
+
     /// Band-limited `v_i` at response 1 for spacing `spacing_m`, returning `(own, parent)` in one pass (GEN-236).
     /// When `want_parent` is false, the second element is `0.0`.
     pub fn value_band(

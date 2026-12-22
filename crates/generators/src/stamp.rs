@@ -755,6 +755,10 @@ impl HeightField for StampStage<'_> {
     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
         self.base.tile_deviation_bound_m(tile, cells, radius_m)
     }
+    // SPIKE-169 (throwaway): forwarded.
+    fn spike_material_terms(&self, dirs: &[planet_core::Vec3], step_m: f64, c: f64) -> Option<Vec<f64>> {
+        self.base.spike_material_terms(dirs, step_m, c)
+    }
 
     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
         let mut dirs = Vec::with_capacity(((res + 1) * (res + 1)) as usize);

@@ -33,6 +33,9 @@ pub fn compact_terrain_shader(cells: u32) -> String {
         .replace("{FILL_MAX_M}", &format!("{:?}", planet_generators::channel_atlas::FILL_MAX_M as f32))
         .replace("{DEPTH_CAP_M}", &format!("{:?}", planet_generators::drivers::DEPTH_MAX_M as f32))
         .replace("{EROSION_MAX_M}", &format!("{:?}", planet_generators::channel_atlas::EROSION_MAX_M as f32));
+    // SPIKE-169 (throwaway): the term's gain.
+    let k = std::env::var("PLANET_SPIKE_MRT_K").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+    let vertex = vertex.replace("{SPIKE_MRT_K}", &format!("{k:?}"));
     format!("{head}{access}{PREVIEW_STAMPS}{vertex}{tail}{}", crate::material::SURFACE_MATERIAL_WGSL)
 }
 
@@ -150,7 +153,7 @@ fn texel(i: i32, j: i32) -> vec2<u32> {
 }
 
 fn rel_height(t: vec2<u32>) -> f32 {
-    return hr_min + f32(t.x) * hr_step;
+    return hr_min + f32(t.x & 0xffffffu) * hr_step;
 }
 
 // Parent-band relative height of even lattice vertex (i, j) (GEN-025, LOD-015).
@@ -680,6 +683,45 @@ fn tile_channels(in: VsOut, cells: vec4<f32>) -> vec2<f32> {
     let i00 = b * 9 + a;
     return mix(mix(channel_texel(base, i00), channel_texel(base, i00 + 1), wx), mix(channel_texel(base, i00 + 9), channel_texel(base, i00 + 10), wx), wy);
 }
+
+// SPIKE-169 (throwaway, `spike/material-relief-term`): the recipe-carried material term of vertex (i, j), the top byte of its height word
+// (`planet_generators::compact::spike_mrt_encode`; 0: none).
+fn spike_mrt_at(base: u32, i: i32, j: i32) -> f32 {
+    let c = block[base + u32(j * (CELLS + 1) + i) * 2u] >> 24u;
+    return select((f32(c) - 128.0) / 127.0, 0.0, c == 0u);
+}
+// SPIKE-169: the term at a fragment: bilinear over the own lattice, mixed by the morph factor with the bilinear over the even lattice (the parent's
+// vertices: the term at a direction does not depend on the level where the box step is fixed), times the coded range.
+fn spike_mrt(in: VsOut) -> f32 {
+    let base = tile_refs[in.node_index].x + TEXEL_WORD;
+    let x = clamp(in.aux.x, 0.0, 1.0) * f32(CELLS);
+    let y = clamp(in.aux.y, 0.0, 1.0) * f32(CELLS);
+    let a = min(i32(x), CELLS - 1);
+    let b = min(i32(y), CELLS - 1);
+    let wx = x - f32(a);
+    let wy = y - f32(b);
+    let own = mix(mix(spike_mrt_at(base, a, b), spike_mrt_at(base, a + 1, b), wx), mix(spike_mrt_at(base, a, b + 1), spike_mrt_at(base, a + 1, b + 1), wx), wy);
+    let m = clamp(in.morph, 0.0, 1.0);
+    if (m <= 0.0) {
+        return own * SPIKE_MRT_RANGE;
+    }
+    let half = CELLS / 2;
+    let xh = clamp(in.aux.x, 0.0, 1.0) * f32(half);
+    let yh = clamp(in.aux.y, 0.0, 1.0) * f32(half);
+    let ah = min(i32(xh), half - 1);
+    let bh = min(i32(yh), half - 1);
+    let ux = xh - f32(ah);
+    let uy = yh - f32(bh);
+    let even = mix(
+        mix(spike_mrt_at(base, 2 * ah, 2 * bh), spike_mrt_at(base, 2 * ah + 2, 2 * bh), ux),
+        mix(spike_mrt_at(base, 2 * ah, 2 * bh + 2), spike_mrt_at(base, 2 * ah + 2, 2 * bh + 2), ux),
+        uy,
+    );
+    return mix(own, even, m) * SPIKE_MRT_RANGE;
+}
+const SPIKE_MRT_RANGE: f32 = 2.0;
+// SPIKE-169: the slope-cosine shift per unit of the term, from `PLANET_SPIKE_MRT_K` when the shader is composed (0: off, main's slope bit for bit).
+const SPIKE_MRT_K: f32 = {SPIKE_MRT_K};
 
 "#;
 

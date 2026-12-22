@@ -449,6 +449,43 @@ impl ErosionField<'_> {
         self.relief_sample_band(&self.src, dir, true, spacing_m, want_parent)
     }
 
+    /// SPIKE-169 (throwaway): the recipe-carried material term at `dir` ([`LocalRelief::spike_material_term`]) times the land split `f`; 0 where the
+    /// stage draws no relief (under the sea, in a full bowl, a field without recipes). The shore fade `F` is not applied (an omission of the prototype).
+    pub(super) fn spike_material_term_at(&self, dir: Vec3, step_m: f64, carried: &[f64; NODES], c: f64) -> f64 {
+        let (Some((layer, sea)), Some(stage)) = (&self.layer, &self.local_relief) else { return 0.0 };
+        let sea = *sea;
+        let src = &self.src;
+        let e = self.base_via_c(src, dir, true);
+        let Ok((plain, smoothed)) = layer.change_pair(dir) else { return 0.0 };
+        let km = self.relief_channels.as_ref().map(|r| r.at(dir));
+        let fade = crate::erosion_layer::coast_fade(e, sea);
+        let bl = Self::relief_base(e, 0.0, km) + fade * plain;
+        let f = smoothstep(sea, sea + local_relief::RELIEF_SPLIT_M, bl);
+        if f <= 0.0 {
+            return 0.0;
+        }
+        let crease = if f >= 1.0 { 0.0 } else { (1.0 - f) * self.pinned_detail_via_c(src, dir, true).1 };
+        let h_pre = Self::relief_base(e, crease, km) + fade * self.relief_blended_change(dir, plain, smoothed, fade);
+        if h_pre <= sea || !h_pre.is_finite() {
+            return 0.0;
+        }
+        if let Some((level, w_r, _, _)) = self.relief_nearest_bowl(dir) {
+            if w_r >= 1.0 && h_pre <= level {
+                return 0.0;
+            }
+        }
+        let Ok(pt) = self.relief_point(stage, dir, bl - sea) else { return 0.0 };
+        let fall = |face: u8, cell: f64, i: i64, j: i64| self.relief_hex_fall(Face(face), cell, i, j);
+        f * stage.lr.spike_material_term(&pt, &fall, step_m, carried, c)
+    }
+
+    /// SPIKE-169 (throwaway): the prototype's carried weights (stamp recipes 1, noise recipes `PLANET_SPIKE_MRT_NOISE`, default 0).
+    pub(super) fn spike_carried(&self) -> Option<[f64; NODES]> {
+        let stage = self.local_relief.as_ref()?;
+        let noise = std::env::var("PLANET_SPIKE_MRT_NOISE").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+        Some(stage.lr.spike_carried(1.0, noise))
+    }
+
     /// Band-limited relief stage at `dir` for vertex spacing `spacing_m` (GEN-236), returning `(h_own, h_parent)` in one pass.
     /// When `want_parent` is false, the second element is `0.0`.
     /// Coarse early-out: when every term of every recipe has `band_weight == 0` at `spacing_m`, skips lake/driver/lattice/relief reads and returns `(h_pre, h_pre)`.

@@ -531,6 +531,11 @@ pub trait HeightField: Send + Sync {
     fn tile_deviation_bound_m(&self, _tile: TileId, _cells: u32, _radius_m: f64) -> f64 {
         0.0
     }
+    /// SPIKE-169 (throwaway, `spike/material-relief-term`): the recipe-carried material term at `dirs` (box step `step_m`, presence part `c`);
+    /// `None` for a field without local relief. Every wrapper forwards it.
+    fn spike_material_terms(&self, _dirs: &[Vec3], _step_m: f64, _c: f64) -> Option<Vec<f64>> {
+        None
+    }
     /// Band-limited heights of tile `id` on its `(res + 1)^2` lattice, row `l` major (GEN-236): defaults to unfiltered [`heights`](HeightField::heights).
     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
         let mut dirs = Vec::with_capacity(((res + 1) * (res + 1)) as usize);
@@ -835,6 +840,10 @@ impl<F: HeightField> HeightField for Bound<F> {
     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
         self.field.tile_deviation_bound_m(tile, cells, radius_m)
     }
+    // SPIKE-169 (throwaway): forwarded.
+    fn spike_material_terms(&self, dirs: &[planet_core::Vec3], step_m: f64, c: f64) -> Option<Vec<f64>> {
+        self.field.spike_material_terms(dirs, step_m, c)
+    }
     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
         self.field.tile_heights_filtered(map, id, res)
     }
@@ -969,6 +978,10 @@ impl<T: HeightField + ?Sized> HeightField for Box<T> {
     }
     fn tile_deviation_bound_m(&self, tile: TileId, cells: u32, radius_m: f64) -> f64 {
         (**self).tile_deviation_bound_m(tile, cells, radius_m)
+    }
+    // SPIKE-169 (throwaway): forwarded.
+    fn spike_material_terms(&self, dirs: &[planet_core::Vec3], step_m: f64, c: f64) -> Option<Vec<f64>> {
+        (**self).spike_material_terms(dirs, step_m, c)
     }
     fn tile_heights_filtered(&self, map: &dyn FaceMapping, id: TileId, res: u32) -> Vec<f64> {
         (**self).tile_heights_filtered(map, id, res)
