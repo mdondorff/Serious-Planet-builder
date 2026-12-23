@@ -1,0 +1,1 @@
+- 2026-12-23 cover-place-cell: place(cell) and cover_density(d) for rocks, shrubs and ground cover in generators, physical slope cutoff per kind (GEN-240 to GEN-242, TEST-254; S-Instancing-2 X1)

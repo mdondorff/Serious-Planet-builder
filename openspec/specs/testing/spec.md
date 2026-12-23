@@ -4001,3 +4001,19 @@ Detail:
 #### Scenario: Instancing contracts across tiers A, B and C
 - **WHEN** the instancing unit, base-gap, shader-scan, GPU differential/render and CLI smoke tests run
 - **THEN** IC3 border continuity, IC4 GPU/CPU cull parity, indirect == per-draw, repeat-run determinism, prepass overdraw reduction, DebugKind colours, IC8 transmission/upsample checks, IC5 base-gap metrics and CLI smokes all pass with zero golden candidates
+
+### Requirement: TEST-254 Cover placement oracles and the X2 census
+Tier-A tests SHALL verify `GEN-240`, `GEN-241` and `GEN-242` on synthetic worlds (`crates/generators/tests/cover_place.rs`, IC1, IC2, IC9 of `docs/design/instancing-testability.md`), and SHALL log the build time of a cell per class without gating it.
+
+Verify: A
+Status: active
+Source: S-Instancing-2 X1 (X2 census of `spike/instancing-patch`), GEN-240, GEN-241, GEN-242, CON-14, CON-30
+Detail:
+- the census as tests: grass in a rock footprint is 0 (and none in a shrub's, none of a shrub in a rock's), point evaluation equals the built higher cells, density across a cube-face edge, no grid on uniform ground, the cell-edge rule at a cube corner;
+- the build time: `build ms per cell: <class> level L edge E m: T ms, N candidates, K kept` per class on the synthetic flank (an example with the physical cutoff, 2026-12-22: rock 6.8 ms, shrub 7.3 ms, ground cover 35 ms per cell); a real-world cell time is recorded by X2's flight;
+- the production reads are tested on `Reference(5)`: the slope is GEN-221's channel 0 bit for bit, and cells place bit-exactly on 1 and N threads.
+- CON-29 (fresh against incremental after an edit) is the cell cache's, X2's: `place` holds no cache and reads only inputs, and the key words are tested to follow every input.
+
+#### Scenario: The cover oracles
+- **WHEN** `cargo xtask test fast` runs the `cover_place` tests
+- **THEN** every GEN-240 to GEN-242 scenario passes and the log holds the timing line per class

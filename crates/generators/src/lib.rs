@@ -20,6 +20,7 @@ pub mod compact;
 pub mod continents;
 pub mod coupled;
 pub mod coupledinput;
+pub mod cover;
 pub mod descriptors;
 pub mod drivers;
 pub mod dump;
