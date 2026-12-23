@@ -141,14 +141,39 @@ fn live_relief_reload_rebuilds_field_once_preserves_items_and_matches_fresh_worl
     assert_eq!(updated_def.hash(), hash_before, "live relief swap must not move item hash");
     assert_eq!(updated_def.item_ids(BodyId::PLANET).len(), 1, "authored item preserved");
 
-    live.set_definition(Arc::new(updated_def.clone())).expect("set_definition accepts live relief");
+    live.try_set_relief_definition(Arc::new(updated_def.clone())).expect("try_set_relief_definition accepts valid live relief");
     assert_eq!(live.geometry_epoch(), epoch_before + 1, "geometry_epoch advances for tile refresh");
 
     let field_after = live.field().expect("rebuilt field");
-    assert_eq!(live.counters().field_builds, builds_before + 1, "rebuilt exactly once after relief swap");
+    assert_eq!(live.counters().field_builds, builds_before + 1, "compiled once during try_set_relief_definition and reused on field()");
     assert!(Arc::ptr_eq(&field_after, &live.field().expect("cached field")), "subsequent read reuses shared field");
     assert_eq!(live.counters().field_builds, builds_before + 1, "zero extra rebuilds on cached read");
     assert_ne!(field_after.inputs_hash(), key_before, "relief change moves field inputs_hash");
+
+    // GEN-232 refusal safety: an uncompilable table (unknown stamp pack or impossible slope_max_deg) is refused
+    // atomically without mutating live.definition(), geometry_epoch(), field_builds, or live field heights.
+    let mut bad_stamp = ReliefTable::earth();
+    if let Method::Stamps(ref mut s) = bad_stamp.recipes[0].method {
+        s.stamp = "no_such_stamp_pack".into();
+    }
+    let bad_stamp_def = apply_relief_preserving_items(&live.definition(), bad_stamp, BodyId::PLANET).expect("valid WDEF-023 TOML");
+    assert!(
+        live.try_set_relief_definition(Arc::new(bad_stamp_def)).is_err(),
+        "unknown stamp id must be refused before swapping live definition"
+    );
+
+    let mut bad_slope = ReliefTable::earth();
+    bad_slope.recipes[1].amplitude_m = 500.0;
+    bad_slope.recipes[1].slope_max_deg = 1.0;
+    let bad_slope_def = apply_relief_preserving_items(&live.definition(), bad_slope, BodyId::PLANET).expect("valid WDEF-023 TOML");
+    assert!(
+        live.try_set_relief_definition(Arc::new(bad_slope_def)).is_err(),
+        "GEN-232 slope-bound violation must be refused before swapping live definition"
+    );
+
+    assert_eq!(live.geometry_epoch(), epoch_before + 1, "refused relief changes do not advance geometry_epoch");
+    assert_eq!(live.counters().field_builds, builds_before + 1, "refused relief changes do not bump field_builds");
+    assert!(Arc::ptr_eq(&field_after, &live.field().expect("live field stays intact")), "live field unchanged after refusal");
 
     // CON-29: live-reloaded world equals a freshly opened world with the same [relief.0] bit for bit.
     let fresh = open_relief_world(updated_def);

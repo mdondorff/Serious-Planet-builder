@@ -857,6 +857,13 @@ impl EditRuntime {
         self.live_relief_changed.take()
     }
 
+    /// Surfaces a `GEN-232` relief-compilation refusal in `Tab::Relief` and the editor status line.
+    pub fn note_relief_refused(&mut self, msg: String) {
+        self.curve_status = msg.clone();
+        self.session.set_status(msg);
+        self.rebuild_materials_view();
+    }
+
     /// Applies a validated Curve Studio surface-material edit into the editor definition and live
     /// viewer hot-swap slot without triggering a terrain tile republish or re-bake (`WDEF-021`, `CON-19`).
     fn apply_live_material_curve_change(&mut self) {

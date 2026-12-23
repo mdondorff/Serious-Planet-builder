@@ -478,6 +478,8 @@ pub struct PanelState {
     pub curve_relief_y_axis: usize,
     /// Selected relief recipe index inside `ReliefTable::recipes`.
     pub curve_relief_recipe: usize,
+    /// Buffered stamp-id text input for `Method::Stamps` in `Tab::Relief` so typed text persists across frames.
+    pub relief_stamp_text: Option<(usize, String)>,
     /// When true and a live cursor probe exists, hold non-swept drivers at the probed cursor values.
     pub curve_use_probe_drivers: bool,
     /// Disclosure state of the collapsible 2D synthetic blend swatch.
@@ -540,6 +542,7 @@ impl PanelState {
             curve_relief_axis: 0,
             curve_relief_y_axis: 2,
             curve_relief_recipe: 0,
+            relief_stamp_text: None,
             curve_use_probe_drivers: true,
             curve_show_swatch: true,
             curve_memo: CurveMemo::default(),
@@ -2768,12 +2771,20 @@ fn curve_studio_relief(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev
             Method::Stamps(orig) => {
                 let mut t = orig.clone();
                 let mut changed = false;
+                let stamp_buf = match &mut st.relief_stamp_text {
+                    Some((idx, text)) if *idx == recipe_idx => text,
+                    slot => {
+                        *slot = Some((recipe_idx, orig.stamp.clone()));
+                        &mut slot.as_mut().unwrap().1
+                    }
+                };
                 egui::Grid::new(("relief-stamp-terms", recipe_idx)).num_columns(2).spacing([6.0, 2.0]).show(ui, |ui| {
                     ui.small("stamp");
-                    let r = ui.add(egui::TextEdit::singleline(&mut t.stamp).desired_width(110.0));
+                    let r = ui.add(egui::TextEdit::singleline(stamp_buf).desired_width(110.0));
                     st.marks.push(("relief:stamps:stamp".to_string(), r.rect));
-                    if r.lost_focus() && t.stamp != orig.stamp && !t.stamp.trim().is_empty() {
-                        t.stamp = t.stamp.trim().to_string();
+                    let enter = r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (r.lost_focus() || enter) && stamp_buf.trim() != orig.stamp && !stamp_buf.trim().is_empty() {
+                        t.stamp = stamp_buf.trim().to_string();
                         changed = true;
                     }
                     ui.end_row();
@@ -4281,8 +4292,14 @@ fn inspector(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
     };
     ui.horizontal_wrapped(|ui| {
         ui.weak(format!("{} · {}", i.kind, i.layer));
-        let badge = if i.kind == "region" { InvalidationBadge::Live } else { InvalidationBadge::TileReload };
-        invalidation_badge(ui, st, "badge:inspector", badge);
+        // Per ADR 0138 Maintained erratum: only mode-0 regions leave height tiles untouched (`Live`);
+        // mode-2 clipping regions (`clips_inside`) cut heights (`TileReload`).
+        let (mark, badge) = if i.region.as_ref().is_some_and(|r| !r.clips_inside) {
+            ("badge:inspector:live", InvalidationBadge::Live)
+        } else {
+            ("badge:inspector:tile_reload", InvalidationBadge::TileReload)
+        };
+        invalidation_badge(ui, st, mark, badge);
     });
     if let Some(w) = &i.warning {
         let r = ui.colored_label(AMBER, format!("⚠ {w}"));
@@ -5079,6 +5096,7 @@ mod tests {
         let mut rig = Rig::new(&layout);
         rig.settle(&data(&h));
         assert!(rig.st.mark("surface-type").is_some() && rig.st.mark("mask-inside").is_some());
+        assert!(rig.st.mark("badge:inspector:live").is_some(), "mode-0 region displays Live badge");
         assert!(rig.st.mark("mask-layer").is_none(), "no layer to choose while it clips nothing");
         // Switching the mask on picks the first other layer.
         let p = rig.mark("mask-inside");
@@ -5087,6 +5105,7 @@ mod tests {
         h.inspector.as_mut().unwrap().region = Some(rows(true, Some("water")));
         rig.settle(&data(&h));
         assert!(rig.st.mark("mask-layer").is_some());
+        assert!(rig.st.mark("badge:inspector:tile_reload").is_some(), "mode-2 clipping region displays Tile Reload badge");
         let p = rig.mark("mask-inside");
         assert_eq!(rig.click(&data(&h), p), vec![Event::Mask { inside: false, layer: Some("water".into()) }]);
         // The surface type combo opens on a click and offers every type.

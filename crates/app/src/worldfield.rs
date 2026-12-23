@@ -835,6 +835,85 @@ impl WorldTerrain {
         Ok(())
     }
 
+    /// Atomically validates, compiles, and swaps a definition whose `[relief.0]` changed (`WDEF-023`, `GEN-232`):
+    /// builds the candidate height field (including `ReliefPlan::compile` slope bounds and stamp packs) *before*
+    /// touching `self.def`, `self.geometry_epoch`, or `self.cached_field`. On `Err`, live state is unchanged
+    /// (zero crash); on `Ok`, installs the pre-built field into `self.cached_field` under the new `geometry_epoch`
+    /// so the next `field()` read hits the warm cache without double-compiling.
+    pub fn try_set_relief_definition(&self, def: Arc<WorldDefinition>) -> Result<(), String> {
+        let _guard = self.field_build_lock.lock().expect("field build lock");
+        let base_hash = crate::stall::read(&self.def, "definition lock (read)").base_hash();
+        if def.base_hash() != base_hash {
+            return Err(format!(
+                "the new definition has another base (hash {:016x}, the bake was made from {:016x}): only [relief] may change",
+                def.base_hash(),
+                base_hash
+            ));
+        }
+        let lens = self.coupled_lens();
+        let maps = if lens.is_some() {
+            match self.coupled.standing() {
+                Standing::Ready(m, _) => Some(m),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let started = std::time::Instant::now();
+        let lakes = self.lakes.as_ref().map(|l| {
+            planet_generators::water::LakeCull::new(
+                l.clone() as Arc<dyn planet_generators::lake_water::LakeMaskSource + Send + Sync>,
+                Arc::new(planet_core::cube::TangentWarp),
+            )
+        });
+        let built = planet_generators::chain::field_chain_lakes_owned(
+            self.kind,
+            &def,
+            Arc::clone(&self.src),
+            self.bake_key,
+            self.bound_water,
+            self.erosion.as_ref(),
+            lakes,
+        )?;
+        let built: Box<dyn HeightField> = match (lens, maps.clone()) {
+            (Some(lens), Some(maps)) => Box::new(CoupledLensField::new(built, maps, lens)),
+            _ => built,
+        };
+        let shared: Arc<dyn HeightField> = Arc::from(built);
+        let new_epoch = {
+            let mut current = crate::stall::write(&self.def, "definition lock (write)");
+            if def.base_hash() != current.base_hash() {
+                return Err(format!(
+                    "the new definition has another base (hash {:016x}, the bake was made from {:016x}): only [relief] may change",
+                    def.base_hash(),
+                    current.base_hash()
+                ));
+            }
+            *current = Arc::clone(&def);
+            self.geometry_epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1
+        };
+        let key = FieldCacheKey {
+            geometry_epoch: new_epoch,
+            coupled_lens: match lens {
+                None => 0,
+                Some(CoupledLens::Height) => 1,
+                Some(CoupledLens::Area) => 2,
+            },
+            coupled_maps_ptr: maps.as_ref().map_or(0, |m| Arc::as_ptr(m) as usize),
+            lakes_ptr: self.lakes.as_ref().map_or(0, |l| Arc::as_ptr(l) as usize),
+            bound_water: self.bound_water,
+            plain_read: self.erosion.as_ref().is_some_and(|e| e.plain_read),
+        };
+        self.field_builds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let spent = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.field_ns.fetch_add(spent, std::sync::atomic::Ordering::Relaxed);
+        *self.cached_field.write().expect("cached field write") = Some(CachedField { key, _def: def, _maps: maps, field: shared });
+        if let Err(why) = self.refresh_flood() {
+            eprintln!("warning: {why}");
+        }
+        Ok(())
+    }
+
     /// The epoch of the geometry the definition describes (heights, regions, floods): it moves on every [`WorldTerrain::set_definition`] and stays
     /// across a [`WorldTerrain::set_surface_material_only`].
     pub fn geometry_epoch(&self) -> u64 {

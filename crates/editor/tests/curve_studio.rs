@@ -385,6 +385,12 @@ fn relief_studio_edits_all_wdef023_noise_stamp_and_breakup_knobs() {
     // Clearing response_height_over_sea_m automatically clears its breakup gain.
     studio.set_response_height(0, None).expect("clear height response");
     assert_eq!(studio.table().recipes[0].response_height_breakup, 0.0);
+    // Clearing response_slope_deg automatically clears response_slope_breakup.
+    studio.set_response_slope(0, None).expect("clear slope response");
+    assert_eq!(studio.table().recipes[0].response_slope_breakup, 0.0);
+    // Removing a `when` driver automatically clears its matching `when_breakup`.
+    studio.remove_when_trapezoid(0, "slope_deg").expect("remove slope_deg when");
+    assert!(studio.table().recipes[0].when_breakup.iter().all(|(d, _)| *d != "slope_deg"));
 
     // Switch recipe 0 from Stamps -> Noise -> Stamps.
     studio.set_recipe_method(0, Method::Noise(default_noise_terms())).expect("switch to noise");

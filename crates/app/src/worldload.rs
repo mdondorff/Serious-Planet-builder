@@ -284,6 +284,7 @@ mod tests {
         f.set_modified(now + std::time::Duration::from_secs(secs)).unwrap();
     }
 
+    // spec: WDEF-023
     #[test]
     fn apply_relief_preserving_items_updates_relief_only_and_keeps_hashes_and_items() {
         let mut def = base_world_def();
