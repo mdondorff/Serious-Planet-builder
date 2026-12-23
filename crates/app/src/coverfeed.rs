@@ -124,6 +124,8 @@ fn kind(
 }
 
 /// The in-memory kind table of X2 (no schema step, ADR 0145 point 4 until the owner accepts the distribution ADR): boulders, scree and a grass clump.
+/// A temporary, Earth-only table (ADR 0108): the spacings, footprints, slope limits and climate responses are the X2 spike's calibration on the Earth preset, kept off by the switch until the distribution ADR and the kind table's schema step give a body its own.
+/// The cover's sky term (`sky_rgb`) is an Earth-blue constant too, until the cover reads the atmosphere's ambient (a later row).
 pub(crate) fn x2_kind_table() -> CoverKindTable {
     let dry = resp("liquid_depth_m", [NI, NI, 0.0, 0.05], 0.0);
     let cos = |d: f64| libm::cos(d.to_radians());
@@ -241,7 +243,6 @@ impl CoverFeed {
         out
     }
 
-    /// A temporary, Earth-only table (ADR 0108): the spacings, footprints, slope limits and climate responses are the X2 spike's calibration on the Earth preset, kept off by the switch until the distribution ADR and the kind table's schema step give a body its own.
     /// The instance cell of a placed cell: the placed instances in the cell's own tangent frame at its anchor, each with its mesh, scale from the kind's footprint
     /// and a base colour (CON-11: positions are the f32 offsets from the f64 anchor).
     fn instance_cell(&self, placed: &place::PlacedCell) -> InstanceCell {
