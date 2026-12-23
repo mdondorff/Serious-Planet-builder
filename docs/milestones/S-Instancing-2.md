@@ -16,8 +16,8 @@ Out of scope:
 ## Decisions (at most 3 open)
 | # | Decision | Lead's recommendation | Default | By | State |
 |---|---|---|---|---|---|
-| D1 | Accept ADR 0145 revised: the distribution hook; point 5 and 13 bound to the drawn material's slope, no ADR 0146 dependency (F6 moot) | accept after a challenge pass | keep-off: X1 pauses (waiting-owner) | 2026-12-23 | answered (owner, 2026-12-22): accepted, slope option (d) |
-| D2 | Accept the cover-distribution ADR (P2) | accept at P2's sheet | keep-off: X1 lands without the schema step | 2026-12-23 | open |
+| D1 | Accept ADR 0145 revised: the distribution hook; point 5 and 13 bound to the drawn material's slope, no ADR 0146 dependency (F6 moot) | accept after a challenge pass | keep-off: X1 pauses (waiting-owner) | 2026-12-23 | answered (owner, 12-22): accepted, slope option (d) |
+| D2 | Accept the cover-distribution ADR (P2) | accept at P2's sheet | keep-off: X1 lands without the schema step | 2026-12-23 | answered (owner, 12-23): accepted |
 ## Side track (at most 3 open; outside the 4 KB)
 Stage versions: none
 Sprint views: none

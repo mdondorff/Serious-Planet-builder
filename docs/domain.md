@@ -159,6 +159,9 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | suitability (cover) | a kind's share at a direction: compatibility-weighted surface material times its driver responses, divided by `max(S_tier, 1)` over the kinds of its stencil (class or sub-tier); read on GEN-221's slope (ADR 0145 point 5) | generators | accepted (ADR 0145) |
 | cover footprint | the ground disc a cover instance claims (radius per kind); a lower-ranked class places nothing inside a higher-ranked instance's cover footprint (ADR 0145 point 6); not an item's footprint | generators | accepted (ADR 0145) |
 | class rank (cover) | the order rock > shrub > ground cover, and coarser sub-tier above finer within a class, by which cover footprints suppress candidates (ADR 0145 point 6) | generators | accepted (ADR 0145) |
+| clump mask | a per-kind density factor from smooth compact bumps in planet-fixed 3D (own, group or complement times own), mean-preserving; makes clumps and gaps (ADR 0147) | generators | accepted (ADR 0147) |
+| affinity ring | a rise of a kind's density within a width beyond the footprints of named higher-ranked classes (grass at rock bases), with a normaliser that keeps the mean (ADR 0147) | generators | accepted (ADR 0147) |
+| cover mark | a per-instance attribute (scale today) from its own salted hash plus centred mask and ring terms (ADR 0147) | generators | accepted (ADR 0147) |
 | horizon map | per-chunk tables of the horizon angle used for terrain shadows, with a coarse horizon from the coupled run for far terrain (GEN-044/045, REND-038) | generators, streaming, render | retiring (ADR 0085) |
 | shadow march | per-pixel ray march toward the sun over the height clipmap, at half resolution, with a penumbra from the closest approach to the sun's disc (ADR 0085 layer 1) | render, frame | accepted, not built |
 | cascaded shadow maps | shadows cast by objects, near the camera (ADR 0085 layer 2) | render | accepted, not built |
