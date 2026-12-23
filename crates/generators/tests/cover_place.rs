@@ -1231,3 +1231,77 @@ fn the_physical_cutoff_flips_at_the_limit_of_an_analytic_ramp_on_three_radii() {
         }
     }
 }
+
+// spec: GEN-241, GEN-242 (a positive finite radius is checked whatever the table holds, an empty table included)
+#[test]
+fn an_empty_table_still_refuses_a_radius_that_is_not_a_positive_finite_number_and_a_table_with_a_fault() {
+    let mat = SurfaceMaterialTable::earth();
+    let empty = CoverKindTable::barren();
+    let w = Synth::flat();
+    for radius in [f64::NAN, 0.0, -1.0, f64::INFINITY] {
+        let e = cover_density(&w, params(radius, &mat, &empty), centre()).unwrap_err();
+        assert!(e.contains("radius"), "radius {radius}: {e}");
+    }
+    assert!(cover_density(&w, params(R, &mat, &empty), centre()).unwrap().is_empty());
+    // A table with no kind but a fault (a group mask outside its bounds) is refused too.
+    let mut faulty = CoverKindTable::barren();
+    faulty.groups.push(("g".into(), planet_generators::cover::MaskParams { scale_m: 25.0, phi: 0.95, salt: 1 }));
+    assert!(cover_density(&w, params(R, &mat, &faulty), centre()).unwrap_err().contains("refused"));
+}
+
+/// Inputs that fail with a message naming the read that was made first.
+struct Failing;
+
+impl CoverInputs for Failing {
+    fn drivers(&self, _: Vec3) -> Result<([f64; 11], Option<usize>), String> {
+        Ok((FLAT, None))
+    }
+    fn height_m(&self, _: Vec3) -> Result<f64, String> {
+        Err("height read".into())
+    }
+    fn liquid_depth_m(&self, _: Vec3) -> Result<f64, String> {
+        Err("liquid read".into())
+    }
+    fn slope_cos(&self, _: Vec3) -> Result<f64, String> {
+        Ok(1.0)
+    }
+}
+
+// spec: GEN-242 (at a candidate the liquid is read before the height, as `accept` reads them)
+#[test]
+fn cover_density_reads_the_liquid_before_the_height_as_place_does() {
+    let mat = SurfaceMaterialTable::earth();
+    let t = x2_table();
+    let p = params(R, &mat, &t);
+    assert_eq!(cover_density(&Failing, p, centre()).unwrap_err(), "liquid read");
+}
+
+// spec: GEN-241 (the cap is tested on the largest cell of the level, so the refusal is the same at a face centre and at a cube corner; a height that is not finite places nothing)
+#[test]
+fn the_cap_is_tested_on_the_largest_cell_and_a_height_that_is_not_finite_places_nothing() {
+    let mat = SurfaceMaterialTable::earth();
+    let mut t = x2_table();
+    // Small footprints keep the footprint-share refusal out of the way; the rock cells hold more candidates than the cap.
+    t.kinds[0].spacing_m = 0.5;
+    t.kinds[1].spacing_m = 0.5;
+    t.kinds[0].footprint_m = 0.1;
+    t.kinds[1].footprint_m = 0.05;
+    let tr = tier(CoverClass::Rock);
+    let lvl = level(CoverClass::Rock);
+    let n = 1u32 << lvl;
+    // A cell at the cube corner holds fewer candidates than the largest cell: the corner cell alone would pass a cap tested on itself.
+    let corner = TileId::new(Face(0), lvl, n - 1, n - 1).unwrap();
+    let centre_cell = TileId::new(Face(0), lvl, n / 2, n / 2).unwrap();
+    let w = Synth::flat();
+    for cell in [corner, centre_cell] {
+        let e = place(&w, params(R, &mat, &t), cell, tr).unwrap_err();
+        assert!(e.contains("candidates"), "{cell:?}: {e}");
+    }
+    // A height that is not finite at a candidate: no instance; everywhere: no instance at all and no error.
+    let t = x2_table();
+    let mut nan = Synth::flat();
+    nan.height = Box::new(|_| f64::NAN);
+    let cell = cells_around(centre(), level(CoverClass::GroundCover), 0)[0];
+    assert!(place(&nan, params(R, &mat, &t), cell, tier(CoverClass::GroundCover)).unwrap().instances.is_empty());
+    assert!(cover_density(&nan, params(R, &mat, &t), centre()).unwrap().iter().all(|c| c.total == 0.0));
+}
