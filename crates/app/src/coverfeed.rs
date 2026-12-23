@@ -440,8 +440,8 @@ mod tests {
                 cell.raw(),
                 cell_identity(CoverParams { radius_m: R, seed: COVER_SEED, materials: &mat, table }, tier, 5, 0),
             );
-            let mut tplan = plan_terrain(&request).unwrap();
-            tplan.cover = Some(CoverPlan {
+            let mut tp = plan_terrain(&request).unwrap();
+            tp.cover = Some(CoverPlan {
                 draws: vec![CoverDraw { key, origin: planet_core::PlanetFixed(Vec3::new(1.0, 2.0, 3.0)), count: 4 }],
                 grass_mode: GrassRenderMode::Geometry,
                 sun_rgb: [0.3; 3],
@@ -461,7 +461,7 @@ mod tests {
                 world: None,
                 sun: None,
                 request: request.clone(),
-                plan: tplan,
+                plan: tp,
             };
             (key, bundle.to_text())
         };
@@ -478,8 +478,8 @@ mod tests {
         assert_eq!((k0, &t0), (k2, &t2), "the same table gives the same bundle");
         // The bundle's own hashes do not carry the table (the definition hash and the material hash exclude it): only the cover keys of the plan do.
         let text_without_cover = {
-            let mut tplan = plan_terrain(&request).unwrap();
-            tplan.cover = None;
+            let mut tp = plan_terrain(&request).unwrap();
+            tp.cover = None;
             TerrainBundle {
                 generator_version: 2,
                 implementation_id: "x".into(),
@@ -492,7 +492,7 @@ mod tests {
                 world: None,
                 sun: None,
                 request: request.clone(),
-                plan: tplan,
+                plan: tp,
             }
             .to_text()
         };
