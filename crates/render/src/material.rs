@@ -635,6 +635,11 @@ fn material_lit(in: VsOut, up: vec3<f32>, tn: vec3<f32>, climate: vec2<f32>, drv
         let dv = sm_drivers(in, up, tn, climate, drv, chn);
         ms = sm_mean(dv.d0, dv.d1, dv.d2, material_rule(mword));
     }
+    // SPIKE-169 (throwaway): `PLANET_SPIKE_MRT_VIEW=1` draws the term as the albedo (red where it pushes to rock, blue where to grass).
+    if (SPIKE_MRT_VIEW) {
+        let u = clamp(spike_mrt(in), -1.0, 1.0);
+        ms.acc = vec4<f32>(0.3 + 0.5 * max(u, 0.0), 0.3, 0.3 + 0.5 * max(-u, 0.0), ms.acc.w);
+    }
     // SPIKE-161 (a): the climate albedo the entry already formed for the detail's multiplier (`base`), not a second `albedo_of`.
     return MaterialLit(gd.mul * ms.acc.xyz / base, ms.acc.w, gd.normal, 1.0);
 }

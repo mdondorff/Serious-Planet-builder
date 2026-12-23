@@ -554,6 +554,14 @@ fn spike_mrt_encode(field: &dyn HeightField, map: &dyn FaceMapping, id: TileId, 
         }
     }
     let Some(u) = field.spike_material_terms(&dirs, step.max(spacing), c) else { return };
+    if std::env::var("PLANET_SPIKE_MRT_STATS").is_ok_and(|v| v == "1") && id.level() >= 15 {
+        let mut v: Vec<f64> = u.iter().copied().filter(|x| x.is_finite()).collect();
+        v.sort_by(f64::total_cmp);
+        if !v.is_empty() {
+            let q = |p: f64| v[((v.len() - 1) as f64 * p) as usize];
+            eprintln!("SPIKE-169 term L{} p5 {:.3} p50 {:.3} p95 {:.3} min {:.3} max {:.3}", id.level(), q(0.05), q(0.5), q(0.95), v[0], v[v.len() - 1]);
+        }
+    }
     for (t, u) in texels.iter_mut().zip(u) {
         let u = if u.is_finite() { (u / SPIKE_MRT_RANGE).clamp(-1.0, 1.0) } else { 0.0 };
         let code = (128.0 + (127.0 * u).round()) as u32;

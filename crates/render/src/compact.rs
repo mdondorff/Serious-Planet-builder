@@ -35,7 +35,8 @@ pub fn compact_terrain_shader(cells: u32) -> String {
         .replace("{EROSION_MAX_M}", &format!("{:?}", planet_generators::channel_atlas::EROSION_MAX_M as f32));
     // SPIKE-169 (throwaway): the term's gain.
     let k = std::env::var("PLANET_SPIKE_MRT_K").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-    let vertex = vertex.replace("{SPIKE_MRT_K}", &format!("{k:?}"));
+    let view = std::env::var("PLANET_SPIKE_MRT_VIEW").is_ok_and(|v| v == "1");
+    let vertex = vertex.replace("{SPIKE_MRT_K}", &format!("{k:?}")).replace("{SPIKE_MRT_VIEW}", if view { "true" } else { "false" });
     format!("{head}{access}{PREVIEW_STAMPS}{vertex}{tail}{}", crate::material::SURFACE_MATERIAL_WGSL)
 }
 
@@ -722,6 +723,7 @@ fn spike_mrt(in: VsOut) -> f32 {
 const SPIKE_MRT_RANGE: f32 = 2.0;
 // SPIKE-169: the slope-cosine shift per unit of the term, from `PLANET_SPIKE_MRT_K` when the shader is composed (0: off, main's slope bit for bit).
 const SPIKE_MRT_K: f32 = {SPIKE_MRT_K};
+const SPIKE_MRT_VIEW: bool = {SPIKE_MRT_VIEW};
 
 "#;
 
