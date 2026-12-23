@@ -61,6 +61,7 @@ impl TerrainPlan {
             rivers: _,
             channel_atlas: _,
             surface_material: _,
+            cover: _,
         } = self;
         let Camera { position: _, forward: _, up: _, fov_y_rad: _, aspect: _, near_m: _ } = self.camera;
         let c = &self.camera;
@@ -113,6 +114,11 @@ impl TerrainPlan {
         // The river lines exist only for a plan with rivers.
         if let Some(rivers) = &self.rivers {
             s += &rivers.to_text();
+            s.push('\n');
+        }
+        // The cover lines exist only for a plan with the cover part (REND-096).
+        if let Some(cover) = &self.cover {
+            s += &cover.to_text();
             s.push('\n');
         }
         for n in &self.nodes {
@@ -181,6 +187,7 @@ impl TerrainPlan {
         let mut river_lines: Vec<Vec<&str>> = Vec::new();
         let mut atlas_lines: Vec<Vec<&str>> = Vec::new();
         let mut material_lines: Vec<Vec<&str>> = Vec::new();
+        let mut cover_lines: Vec<Vec<&str>> = Vec::new();
         for line in lines.filter(|l| !l.trim().is_empty()) {
             let t: Vec<&str> = line.split_whitespace().collect();
             let int = |s: &str| s.parse::<u32>().map_err(|e| format!("bad number '{s}' in '{line}': {e}"));
@@ -211,6 +218,7 @@ impl TerrainPlan {
                 ["rivers", ..] | ["rnode", ..] => river_lines.push(t.clone()),
                 ["atlas", ..] | ["anode", ..] => atlas_lines.push(t.clone()),
                 ["smat", ..] | ["smatd", ..] | ["smatn", ..] => material_lines.push(t.clone()),
+                ["cover", ..] | ["cdraw", ..] => cover_lines.push(t.clone()),
                 ["node", id, "level", level, "origin", ox, oy, oz, "rel", rx, ry, rz, "morph", m, ms, me, "color", r, g, b, a, "mesh_key", key, tail @ ..] =>
                 {
                     // `shore_ramp <h32>` ended a node line from the first REND-030 until the ramp followed the fragment's distance: read
@@ -270,6 +278,7 @@ impl TerrainPlan {
             } else {
                 Some(crate::surface_material::SurfaceMaterialPart::from_lines(&material_lines, node_count)?)
             },
+            cover: if cover_lines.is_empty() { None } else { Some(crate::cover::CoverPlan::from_lines(&cover_lines)?) },
         })
     }
 

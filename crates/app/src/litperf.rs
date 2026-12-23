@@ -66,6 +66,8 @@ pub(crate) struct LitSetup {
     pub(crate) last_atlas: Option<crate::atlasplan::AtlasFrame>,
     /// The surface material part's rules per tile (REND-080): a plan carries the part when the look turns the function on or its view is one of the two.
     pub(crate) material: crate::matplan::MaterialRules,
+    /// The cover feed of `--cover on` (REND-096), made by [`LitSetup::enable_cover`] over a renderer; none without it.
+    pub(crate) cover: Option<crate::coverfeed::CoverFeed>,
 }
 
 /// The river plans of a run (REND-062): the CPU time of each, the nodes they carried and dropped, the reader's cache.
@@ -125,7 +127,17 @@ impl LitSetup {
             atlas_builds_per_frame: None,
             last_atlas: None,
             material: crate::matplan::MaterialRules::default(),
+            cover: None,
         })
+    }
+
+    /// Turn the cover feed on over `renderer` (`--cover on`, a still: every missing cell is built in the first plan). A feed made before is dropped with its resident set.
+    pub(crate) fn enable_cover(&mut self, renderer: &planet_render::terrain::TerrainRenderer) {
+        let cfg = crate::coverfeed::CoverFeedConfig { builds_per_plan: None, build_ms_per_plan: None, ..Default::default() };
+        let mut feed = crate::coverfeed::CoverFeed::new(cfg, renderer.cover_inbox());
+        // A still measures the base gap of what it draws (IC5 on the real LOD path).
+        feed.keep_gap_samples();
+        self.cover = Some(feed);
     }
 
     /// The log line of the run's atlas plans (`None` when the world has no channels): their number and median, p99 and largest time on the calling thread.
@@ -217,6 +229,7 @@ impl LitSetup {
                 atlas_builds: self.atlas_builds_per_frame,
                 atlas_share: None,
                 material: &mut self.material,
+                cover: self.cover.as_mut(),
             },
             lit,
             base,

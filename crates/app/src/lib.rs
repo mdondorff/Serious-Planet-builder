@@ -6,6 +6,7 @@ pub mod baselinestats;
 pub mod buildinfo;
 pub mod cameraground;
 pub mod coupledworld;
+mod coverfeed;
 pub mod crash;
 pub mod curvecache;
 pub mod editperf;
@@ -293,6 +294,8 @@ pub struct Options {
     pub regions: Option<PathBuf>,
     /// `editor --rivers on|off`: the bake mode of the region commits that open as ready (GEN-177, VIEW-077); [`planet_cache::regions_file::RIVERS_DEFAULT`] when absent.
     pub rivers: bool,
+    /// `--cover on|off`: draw the placed cover (rocks and grass of ADR 0145) through the instancing path in the lit frame (REND-096, S-Instancing-2 X2); off by default.
+    pub cover: bool,
     /// `editor --editor-layout F`: the panel layout file (VIEW-018).
     pub editor_layout: Option<PathBuf>,
     /// `--marker LAT,LON[,RADIUS_M]` (repeatable): an item marker for the globe overview (VIEW-013).
@@ -493,6 +496,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         bookmarks: None,
         regions: None,
         rivers: planet_cache::regions_file::RIVERS_DEFAULT,
+        cover: false,
         editor_layout: None,
         markers: Vec::new(),
         site: None,
@@ -586,6 +590,13 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
                     "on" => true,
                     "off" => false,
                     other => return Err(format!("--rivers takes on or off, not '{other}'")),
+                }
+            }
+            "--cover" => {
+                o.cover = match it.next().ok_or("--cover needs on or off")?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("--cover takes on or off, not '{other}'")),
                 }
             }
             "--editor-layout" => o.editor_layout = Some(PathBuf::from(it.next().ok_or("--editor-layout needs a file")?)),
@@ -2957,5 +2968,37 @@ mod tests {
         assert_eq!(resolve_bookmarks_path(None, Some(OsStr::new("")), Some(&items), true), None);
         assert_eq!(resolve_bookmarks_path(None, None, Some(&items), false), Some(items.join("bookmarks.toml")));
         assert_eq!(resolve_bookmarks_path(None, None, None, false), Some(PathBuf::from("target/review/bookmarks.toml")));
+    }
+}
+
+/// Whether the cover pass is on for this run (REND-096, S-Instancing-2 X2): `--cover on`, or `PLANET_COVER=1` for the variants of `look-compare` (which pass an environment, not flags). Off otherwise.
+pub(crate) fn cover_wanted(o: &Options) -> bool {
+    cover_wanted_with(o, std::env::var_os("PLANET_COVER").as_deref())
+}
+
+/// [`cover_wanted`] with the environment value given: only exactly `1` switches the cover on.
+pub(crate) fn cover_wanted_with(o: &Options, env: Option<&std::ffi::OsStr>) -> bool {
+    o.cover || env.is_some_and(|v| v == "1")
+}
+
+#[cfg(test)]
+mod cover_switch_tests {
+    use super::*;
+
+    // spec: REND-096
+    #[test]
+    fn the_cover_switch_is_off_unless_asked_for() {
+        assert!(!parse_args(&["editor".into()]).unwrap().cover, "the cover is on without the switch");
+        assert!(!parse_args(&["editor".into(), "--cover".into(), "off".into()]).unwrap().cover);
+        assert!(parse_args(&["editor".into(), "--cover".into(), "on".into()]).unwrap().cover);
+        assert!(parse_args(&["editor".into(), "--cover".into(), "maybe".into()]).unwrap_err().contains("on or off"));
+        assert!(parse_args(&["editor".into(), "--cover".into()]).is_err());
+        // The environment switch of look-compare's variants is read only when it is exactly 1.
+        let o = parse_args(&["editor".into()]).unwrap();
+        let env = |s: &str| Some(std::ffi::OsString::from(s));
+        assert!(
+            !cover_wanted_with(&o, None) && !cover_wanted_with(&o, env("0").as_deref()) && !cover_wanted_with(&o, env("true").as_deref())
+        );
+        assert!(cover_wanted_with(&o, env("1").as_deref()));
     }
 }

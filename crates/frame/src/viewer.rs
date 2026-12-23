@@ -833,6 +833,7 @@ pub fn lit_warm_plan(camera: crate::camera::Camera, size: (u32, u32), cells: u32
         rivers: None,
         channel_atlas: None,
         surface_material: None,
+        cover: None,
     }
 }
 

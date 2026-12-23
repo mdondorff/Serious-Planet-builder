@@ -318,6 +318,8 @@ struct Config {
     radius_m: f64,
     /// The water level W the lit plan shades against: the sea of the definition (ADR 0041 point 1; the sea is M5's only producer).
     water_level_m: f64,
+    /// `--cover on`: the cover feed draws the placed rocks and grass (REND-096).
+    cover: bool,
     draw: Option<planet_render::DrawMode>,
     upload: Option<planet_render::UploadMode>,
     /// The body's look at the start (`--look`, the file beside `--world`, else the Earth defaults): the sun, units, exposure range and
@@ -487,6 +489,8 @@ struct Running {
     atlas_slots: Option<crate::atlasplan::RunAtlas>,
     /// The surface material part's rules per tile (REND-080).
     material_rules: crate::matplan::MaterialRules,
+    /// The cover feed of `--cover on` (REND-096).
+    cover: Option<crate::coverfeed::CoverFeed>,
     /// The nodes of the last lit frame whose river coverage was not built yet (they drew no river).
     river_not_ready: u32,
     /// The scale references in the world (VIEW-050) and whether they are dropped.
@@ -706,6 +710,8 @@ impl App<'_> {
         rig.renderer
             .warm_up_lit(&ctx, &self.lit_warm(cfg.size, &cfg.look, cfg.atmosphere)?)
             .map_err(|e| format!("warming the lit path: {e}"))?;
+        let cover_feed =
+            cfg.cover.then(|| crate::coverfeed::CoverFeed::new(crate::coverfeed::CoverFeedConfig::default(), rig.renderer.cover_inbox()));
         // The clipmap shadow pass (ADR 0085 layer 1), off unless asked for: the planner runs on the terrain share.
         // A smoke run uses 256-texel levels (the software adapter gathers 1024^2 levels in seconds a frame); a real run the full size.
         let shadow = cfg.shadow_march.then(|| {
@@ -810,6 +816,7 @@ impl App<'_> {
             river_cov: None,
             atlas_slots: None,
             material_rules: crate::matplan::MaterialRules::default(),
+            cover: cover_feed,
             river_not_ready: 0,
             scale_refs: Vec::new(),
             scale_refs_on: false,
@@ -1475,6 +1482,7 @@ impl App<'_> {
                                 atlas_builds: None,
                                 atlas_share: Some(share),
                                 material: &mut st.material_rules,
+                                cover: st.cover.as_mut(),
                             },
                             lit,
                             &draw.plan,
@@ -2683,6 +2691,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     let launch = launch_record(o, ground_folder.as_deref());
     let cfg = Config {
         size,
+        cover: crate::cover_wanted(o),
         lod,
         seed: field.seed(),
         smoke: o.smoke,

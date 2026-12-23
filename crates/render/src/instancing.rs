@@ -21,10 +21,10 @@ use planet_frame::instances::{
 use planet_frame::Camera;
 use wgpu::util::DeviceExt;
 
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const COUNT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
-const WG_SIZE: u32 = 256;
+pub(crate) const WG_SIZE: u32 = 256;
 
 /// WGSL source of the three-pass deterministic compute cull and prefix-sum compaction (zero atomics, REND-053).
 pub const INSTANCING_CULL_SHADER: &str = r#"
@@ -210,6 +210,9 @@ struct DrawUniform {
     debug_colors: array<vec4<f32>, 4>,
     // x: view_mode (0 Lit, 1 DebugKind); y: transmission_on (0/1); z: unused; w: unused
     flags: vec4<u32>,
+    // rgb: scene-unit radiance of the direct sun / the sky ambient (`fs_scene`); zero in the bench.
+    light_sun: vec4<f32>,
+    light_sky: vec4<f32>,
 };
 
 struct KindUniform {
@@ -354,6 +357,37 @@ fn fs_lit(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     let mapped = radiance / (vec3<f32>(1.0) + radiance);
     return vec4<f32>(srgb_encode(mapped), 1.0);
 }
+
+// The production fragment (S-Instancing-2 X2): linear scene-unit radiance for the lit frame's HDR target, no tone map (the lit path's post chain does it). The sun and
+// sky terms come from the frame plan's cover part; shadows and the atmosphere's haze are the frame's (a later row).
+@fragment
+fn fs_scene(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    var albedo = in.color;
+    if (k_u.alpha_tested != 0u) {
+        let texel = textureSample(alpha_tex, alpha_samp, in.uv);
+        if (texel.a < 0.5) {
+            discard;
+        }
+        albedo = albedo * (0.65 + 0.55 * texel.rgb);
+    }
+    var n = normalize(in.world_normal);
+    if (!front) {
+        if (k_u.alpha_tested != 0u) {
+            let up_c = dot(n, d.up.xyz);
+            let horiz = n - d.up.xyz * up_c;
+            n = normalize(d.up.xyz * up_c - horiz);
+        } else {
+            n = -n;
+        }
+    }
+    let sun = normalize(d.sun_dir.xyz);
+    let ndl = max(dot(n, sun), 0.0);
+    let sky = 0.5 + 0.5 * dot(n, d.up.xyz);
+    let contact_ao = mix(0.62, 1.0, clamp(in.tip_factor * 1.4, 0.0, 1.0));
+    // Clamped to the f16 scene target's range as the terrain's fragment is, so a very low pre-exposure cannot write an infinity.
+    let radiance = min(albedo * (d.light_sun.xyz * ndl + d.light_sky.xyz * sky) * contact_ao, vec3<f32>(60000.0));
+    return vec4<f32>(radiance, 1.0);
+}
 "#;
 
 /// WGSL source for the simple synthetic ground plane under `instancing-bench` (CON-11 camera-relative f32).
@@ -416,49 +450,54 @@ pub fn instancing_shaders() -> [(&'static str, &'static str); 3] {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct GpuInstance {
-    pos_scale: [f32; 4],
-    rot_bound: [f32; 4],
-    color_pad: [f32; 4],
-    ground_normal: [f32; 3],
-    kind_id: u32,
+pub(crate) struct GpuInstance {
+    pub(crate) pos_scale: [f32; 4],
+    pub(crate) rot_bound: [f32; 4],
+    pub(crate) color_pad: [f32; 4],
+    pub(crate) ground_normal: [f32; 3],
+    pub(crate) kind_id: u32,
 }
 const _: () = assert!(std::mem::size_of::<GpuInstance>() == 64);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct CullUniform {
-    cell_rel_cam: [f32; 4],
-    planes: [[f32; 4]; 4],
-    fade_start: [f32; 4],
-    fade_end: [f32; 4],
-    kind_base: [u32; 4],
-    mesh_indices: [u32; 4],
-    counts: [u32; 4],
+pub(crate) struct CullUniform {
+    pub(crate) cell_rel_cam: [f32; 4],
+    pub(crate) planes: [[f32; 4]; 4],
+    pub(crate) fade_start: [f32; 4],
+    pub(crate) fade_end: [f32; 4],
+    pub(crate) kind_base: [u32; 4],
+    pub(crate) mesh_indices: [u32; 4],
+    pub(crate) counts: [u32; 4],
 }
 const _: () = assert!(std::mem::size_of::<CullUniform>() == 160);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct DrawUniform {
-    view_proj: [f32; 16],
-    cell_rel_cam: [f32; 4],
-    east: [f32; 4],
-    north: [f32; 4],
-    up: [f32; 4],
-    sun_dir: [f32; 4],
-    cam_fwd: [f32; 4],
-    debug_colors: [[f32; 4]; 4],
-    flags: [u32; 4],
+pub(crate) struct DrawUniform {
+    pub(crate) view_proj: [f32; 16],
+    pub(crate) cell_rel_cam: [f32; 4],
+    pub(crate) east: [f32; 4],
+    pub(crate) north: [f32; 4],
+    pub(crate) up: [f32; 4],
+    pub(crate) sun_dir: [f32; 4],
+    pub(crate) cam_fwd: [f32; 4],
+    pub(crate) debug_colors: [[f32; 4]; 4],
+    pub(crate) flags: [u32; 4],
+    /// Scene-unit radiance of the direct sun (rgb) and of the sky ambient (rgb) for [`fs_scene`](INSTANCING_DRAW_SHADER); zero in the bench.
+    pub(crate) light_sun: [f32; 4],
+    pub(crate) light_sky: [f32; 4],
 }
+
+const _: () = assert!(std::mem::size_of::<DrawUniform>() == 272);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct KindUniform {
-    kind_base: u32,
-    alpha_tested: u32,
-    is_grass: u32,
-    _pad: u32,
+pub(crate) struct KindUniform {
+    pub(crate) kind_base: u32,
+    pub(crate) alpha_tested: u32,
+    pub(crate) is_grass: u32,
+    pub(crate) _pad: u32,
 }
 
 #[repr(C)]
@@ -478,11 +517,11 @@ struct GroundVertex {
     normal: [f32; 3],
 }
 
-fn as_bytes<T: Copy>(v: &T) -> &[u8] {
+pub(crate) fn as_bytes<T: Copy>(v: &T) -> &[u8] {
     unsafe { std::slice::from_raw_parts((v as *const T).cast::<u8>(), std::mem::size_of::<T>()) }
 }
 
-fn slice_as_bytes<T: Copy>(s: &[T]) -> &[u8] {
+pub(crate) fn slice_as_bytes<T: Copy>(s: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(s.as_ptr().cast::<u8>(), std::mem::size_of_val(s)) }
 }
 
@@ -581,11 +620,11 @@ pub struct Ic8ShadowUpsampleReport {
     pub quarter_res: Ic8UpsampleScaleStats,
 }
 
-struct GpuMesh {
-    vb: wgpu::Buffer,
-    ib: wgpu::Buffer,
-    index_count: u32,
-    alpha_tested: bool,
+pub(crate) struct GpuMesh {
+    pub(crate) vb: wgpu::Buffer,
+    pub(crate) ib: wgpu::Buffer,
+    pub(crate) index_count: u32,
+    pub(crate) alpha_tested: bool,
 }
 
 /// Persistent GPU renderer for `instancing-bench` and O2 draw-path verification.
@@ -1337,6 +1376,8 @@ impl InstancingRenderer {
                 0,
                 0,
             ],
+            light_sun: [0.0; 4],
+            light_sky: [0.0; 4],
         };
         ctx.queue.write_buffer(&self.draw_uniform_buf, 0, as_bytes(&du));
 

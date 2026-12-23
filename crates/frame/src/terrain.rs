@@ -185,6 +185,9 @@ pub struct TerrainPlan {
     /// The surface material of this frame (REND-080, lit path only): the body's table, the appearances, the on flag and each node's rule and water word;
     /// `None` draws what the plan drew before the function existed, and the plan's text and hash are what they were.
     pub surface_material: Option<crate::surface_material::SurfaceMaterialPart>,
+    /// The cover of this frame (ADR 0145 point 11, REND-096, lit path only): the resident placement cells to draw and their light; `None` draws none, and the plan's
+    /// text and hash are what they were before the part existed.
+    pub cover: Option<crate::cover::CoverPlan>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -403,6 +406,7 @@ pub(crate) fn plan_terrain_keyed(
         rivers: None,
         channel_atlas: None,
         surface_material: None,
+        cover: None,
     })
 }
 

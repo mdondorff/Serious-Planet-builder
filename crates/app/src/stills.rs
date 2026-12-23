@@ -819,6 +819,9 @@ fn run_stills(
         }
         let tiles: Vec<TileId> = plan.nodes.iter().map(|n| n.tile).collect();
         let mut r = new_renderer(&rig, &setup, camera)?;
+        if crate::cover_wanted(o) {
+            setup.enable_cover(&r);
+        }
         crate::skeleton::upload_missing_meshes(ctx, Some(&world), &mut r, &plan, rig.field, radius_m, o.cells)?;
         let (_, eye_lon) = camera.position.0.lat_lon();
         let sun = sun_for(pose.sun_local_hours, eye_lon.to_degrees(), pose.sun_declination_deg);
@@ -867,16 +870,54 @@ fn run_stills(
             )
             .map_err(err)?;
         }
-        match march.as_mut() {
+        let drawn = match march.as_mut() {
             Some(m) => {
                 let sun64 = Vec3::new(f64::from(sun[0]), f64::from(sun[1]), f64::from(sun[2]));
+                let mut last = Default::default();
                 for k in 0..SHADOW_STILL_FRAMES {
                     r.set_shadow_frame(m.frame(&camera, sun64, k));
-                    r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
+                    last = r.render(ctx, &lit, false).map_err(|e| e.to_string())?.1;
                 }
+                last
             }
-            None => {
-                r.render(ctx, &lit, false).map_err(|e| e.to_string())?;
+            None => r.render(ctx, &lit, false).map_err(|e| e.to_string())?.1,
+        };
+        {
+            {
+                let stats = drawn;
+                if let Some(feed) = &setup.cover {
+                    // The counts of the cover pass of this still (REND-096): recorded, never a gate.
+                    let (res, fs) = (r.cover_resident(), feed.stats());
+                    for g in feed.base_gap(&lit, field.as_ref(), radius_m) {
+                        writeln!(
+                            out,
+                            "{}: cover base gap: {} on level {}: {} instances, p50 {:.4} m, p95 {:.4} m, max {:.4} m",
+                            pose.name, g.class, g.level, g.n, g.p50_m, g.p95_m, g.max_m
+                        )
+                        .map_err(err)?;
+                    }
+                    writeln!(
+                        out,
+                        "{}: cover: {} cells drawn, {} not resident, {} instances in, {} indirect draws; resident {} cells, {} instances, {:.2} MB gpu, {} uploads; feed made {} plans, built {} cells ({} instances) in {:.1} ms (longest cell {:.1} ms), {} waiting, {} drawn",
+                        pose.name,
+                        stats.cover.cells_drawn,
+                        stats.cover.cells_missing,
+                        stats.cover.instances_in,
+                        stats.cover.indirect_draws,
+                        res.cells,
+                        res.instances,
+                        res.gpu_bytes as f64 / 1048576.0,
+                        res.uploads,
+                        fs.plans,
+                        fs.cells_built,
+                        fs.instances_built,
+                        fs.build_ms_total,
+                        fs.build_ms_max,
+                        fs.waiting,
+                        fs.cells_drawn
+                    )
+                    .map_err(err)?;
+                }
             }
         }
         if let Some(rows) = cost.as_deref_mut() {
