@@ -447,6 +447,7 @@ pub fn draw_plan_states(
             rivers: None,
             channel_atlas: None,
             surface_material: None,
+            cover: None,
         },
     };
     Ok(DrawPlan { plan, kind, substituted, blank, preview: all, preview_delta_len: preview.len(), preview_radius_m: req.lod.radius_m })

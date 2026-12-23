@@ -2,7 +2,7 @@
 
 use planet_render::{compact_terrain_shader, lit_post_shaders, AdapterPolicy, GpuContext, EXEC_SHADERS, SHADERS, WINDOW_SHADERS};
 
-// spec: REND-002, ATMO-011, ATMO-016
+// spec: REND-002, REND-095, TEST-253, ATMO-011, ATMO-016
 #[test]
 fn every_shader_module_validates() {
     // PLANET_ADAPTER (software by default; `cargo xtask test gpu --real` runs the oracles on the real GPU too, TEST-013).
@@ -60,5 +60,11 @@ fn every_shader_module_validates() {
     }
     if let Err(e) = ctx.validate_wgsl("clipmap-mip", &planet_render::shadow::mip_shader()) {
         panic!("{e}");
+    }
+    // The GPU-driven instancing compute cull, draw and ground shaders (REND-002, REND-095).
+    for (name, source) in planet_render::instancing_shaders() {
+        if let Err(e) = ctx.validate_wgsl(name, source) {
+            panic!("{e}");
+        }
     }
 }

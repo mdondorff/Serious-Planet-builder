@@ -29,6 +29,13 @@ pub struct MaterialRules {
     tile_ranges: HashMap<(TileId, u32), TileDriverRanges>,
     atlas_ranges: HashMap<TileId, AtlasCellRanges>,
     last_types: Vec<Option<usize>>,
+    /// The geometry epoch the caller bound ([`MaterialRules::bind_geometry`]): while it is the same, a new definition that only swapped the table
+    /// keeps the three caches (WDEF-022). `None`: the caches follow the definition's identity.
+    geometry_epoch: Option<u64>,
+    /// How often the three caches were started over (a counter for the tests and the drag timing).
+    pub cache_clears: u64,
+    /// The epoch the caches were filled under.
+    bound_epoch: Option<u64>,
     /// Water nodes of the last part past the uniform's distinct levels (drawn with no liquid, never with another node's level).
     pub dropped: usize,
     /// Nodes flagged one-material on the last `attach_with_*` call (REND-094).
@@ -39,6 +46,13 @@ pub struct MaterialRules {
 const MAX_TILES: usize = 65_536;
 
 impl MaterialRules {
+    /// Names the geometry the next `attach*` calls read: a new definition with the same `epoch` differs in the surface-material table alone (the
+    /// caller's promise, kept by `WorldTerrain::set_surface_material_only`), so the per-tile region types and ranges stay valid. Without a call the
+    /// caches start over on every new definition, as before.
+    pub fn bind_geometry(&mut self, epoch: u64) {
+        self.geometry_epoch = Some(epoch);
+    }
+
     fn record_atlas_ranges(&mut self, plan: &TerrainPlan) {
         if self.atlas_ranges.len() > MAX_TILES {
             self.atlas_ranges.clear();
@@ -76,12 +90,20 @@ impl MaterialRules {
             plan.surface_material = None;
             return Ok(());
         }
-        if !self.def.as_ref().is_some_and(|d| Arc::ptr_eq(d, def)) || self.by_tile.len() > MAX_TILES {
-            self.def = Some(Arc::clone(def));
+        // The caches hold what the regions and the tiles' fields say, not the table: with a bound epoch they follow the epoch, else the definition.
+        let first_fill = self.def.is_none();
+        let same = match (self.geometry_epoch, self.bound_epoch) {
+            (Some(e), Some(b)) => e == b,
+            _ => self.def.as_ref().is_some_and(|d| Arc::ptr_eq(d, def)),
+        };
+        if first_fill || !same || self.by_tile.len() > MAX_TILES {
             self.by_tile.clear();
             self.tile_ranges.clear();
             self.atlas_ranges.clear();
+            self.cache_clears += 1;
         }
+        self.def = Some(Arc::clone(def));
+        self.bound_epoch = self.geometry_epoch;
         let table = def.surface_material(body);
         let radius_m = def.body_radius(body).map_err(|e| e.to_string())?;
         if radius_m > planet_generators::surface_material::MAX_BREAKUP_RADIUS_M {

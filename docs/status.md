@@ -7,21 +7,22 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-21)
-S-Instancing-1 active (`docs/milestones/S-Instancing-1.md`, 2026-12-21 to 2026-12-23, `opus-architect`). Owner look 2026-12-23 (boundary sheet). R1 and X2 may run at the same time (owner, 2026-12-21).
+## Queue (2026-12-22)
+S-Instancing-2 active (`docs/milestones/S-Instancing-2.md`, 2026-12-22 to 2026-12-24, `opus-architect`). Owner look 2026-12-23. One research row at a time: P2, then R1.
 
 | Exit | Step | Lane |
 |---|---|---|
-| R1 | material-choice surface scale: options, cost, prototype render of the pick | lead (opus) |
-| X0 | one lit-plan assembly in `framestep`; cold field build timed (check after TEST-252 #2105) | explorer (sonnet) |
-| X1 | `instancing-bench`: 2 rock, 2 grass kinds; IC3, IC4, IC8; cost table in a perf window | carbon |
-| X2 | two classes on `spike/instancing-patch` (#2100), overlap census, ADR 0145 record | lead (opus) |
+| P2 | cover distribution prototype on `spike/instancing-patch`, ADR draft | lead (opus) |
+| X1 | production `place(cell)`, kind table; merge after D1 | explorer (sonnet) |
+| X2 | X1's cells drawn on piedmont, off by default | explorer (sonnet) |
+| R1 | relief-aware material term on today's slope | lead (opus) |
+| P1 | carried perf: X1 cost table, X0 cold field ms | explorer |
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
 - the wobbly, wormy local relief (owner, 2026-12-11; frames 35510, 47911, 58210): attributed and prototyped in S-GroundTex-8 E3 (SPIKE-166, parked); the port is ADR 0144 (accepted), S-Erosion-10; O8's target: lake extent and sill recomputed on the final surface (owner, 2026-12-16)
 - the region bake's grid form in L (S-Erosion-10 E1 step 0b; owner, 2026-12-18): K7 reads the regional change with the cubic B-spline, not the clamped Catmull-Rom (814 m lattice at regional cell edges); locate the four-fold part on slopes over 15 deg with stage dumps (K5, K6, K7); re-bake only on the owner's approval; E1's relative alignment gate tightens with it
-- the planet stitch GEN-218 (beds, pockets, effective levels, drains across commit edges; ADR 0136 point 7; TEST-208); ADR 0117 (the schema version after the material table's 3, WDEF-021); ADR 0110-0115's production sign-off;
+- the planet stitch GEN-218 (beds, pockets, effective levels, drains across commit edges; ADR 0136 point 7; TEST-208); ADR 0117 with world-authoring O4/O5 in one schema step (WDEF-021); ADR 0110-0115's production sign-off;
 - the LOD-aware halo (S-Erosion-8 E5; S-Erosion-9 S3: 2.4x the plain read against 1.5x), measured in O8's flight first;
 - lake and bowl residuals: lake 4653's dry H1 square, sq-1599's same-level lake boundary (Tracked look items 4, 5), the alpine flat-basin and GEN-213 fill-plane check;
 - K5 and K7 rib follow-ups (S-Erosion-9 E4 record: K5's 814 m family, a receiver-free K7 incision) and any kind-21 channel-range change ground-textures O1-O4 finds.
@@ -29,8 +30,10 @@ O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 
 ## Tracked
 - **TEST-252 count drift** (verifier, 2026-12-21): plain `completed` 1319 against the frozen 1320 on 33c08384d (-1, 0.08 %); inside the bars, but residencies and capped must stay equal; on a recurrence keep the full table.
 - **CI over BUILD-014's 16 min** (`ci-stats`, 2026-12-21): `windows (WARP) A+B 3/3` median 18.2 min (2/3 fixed by #2085: 18.1 -> 10.2).
-- **Local tier C: lit-stream flicker settle under parallel load** (lead, 2026-12-11): `gpu_lit_stream_flicker` hit its 300 s settle wall-clock in three local prepushes under parallel tier C (2026-12-11); passes alone in 82-161 s; a known class in `xtask/known-tier-c.txt`. CI still runs it; reopen if CI fails it.
+- **Local tier C: `gpu_lit_stream_flicker` 300 s settle under parallel load** (lead, 2026-12-11): alone 82-161 s; a known class (`xtask/known-tier-c.txt`); reopen if CI fails it.
+- **X1 low notes** (2026-12-22): `cover_density` on an empty table skips the radius and table checks and reads height before liquid; GEN-241/242 lack 3 clauses (radius, cap on the largest cell, finite height).
 - **E2 bound at 11-12, 12-13** (quarantined, CON-31): +3.6, +1.1 points over the bar against the direction-matched inside of a tile; the same-level tile-edge excess (+9.6, +7.2 at 11, 12) is raster at grazing incidence: only the horizon band where a coarsest tile is 2-5 rows tall, data continuous (S1, 2026-12-09); low priority.
+- **TEST-252 field bound** ignored: crashes beside the gate (0xc0000005).
 - **Region bake's BUDG requirement** (ADR 0136 point 6): bytes a cell, tile ceiling and the refusal of a set over the allowance; before the next region-size decision and any planet bake.
 - **E1's residual streaming lag** (owner, 2026-12-05): ready-to-stable +14 s at the owner's pose against +5 s before #1822; addressed before O8's 20-minute flight (S-Erosion-8 E5, target <= +7.5 s).
 - **Near-limit `planet-cache` `class_source_store::the_class_source_is_part_of_every_key`** (2026-12-03, crusader E5): 180 s kill under load, 82.6 s alone; each hit adds to the count.

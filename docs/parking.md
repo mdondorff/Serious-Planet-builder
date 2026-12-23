@@ -2,6 +2,11 @@
 
 Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one line each. Nobody works on them. Only the owner moves an item into a milestone; when one moves in, another moves out or the date moves. New owner ideas land here by default. Each line ends with its source and, where useful, its trigger.
 
+## Bugs and look items (owner flight of S-Instancing-1 R1, 2026-12-22; binary `perf-r1` 5b350abab: R1 spike merged with main, alpine and piedmont, seed 14)
+- LOD blend changes with camera rotation: turning makes some tiles pop in or draw with another LOD blend value; terrain looks sharp while turning and blurrier when still (owner). Canon line: popping between LOD levels in flight is a fault. Mechanism unknown (the lead's guess, not measured: view-direction-dependent LOD selection or morph). No capture; next flight: F9 during a turn and still.
+- Tiles do not stay resident on a small turn: from a fully loaded view, turn about 10 degrees, wait for loading, turn back: parts of the first view load again (owner). Recurrence of 'Flight performance' P1 (2026-12-11, section 'Next sprint (owner, 2026-12-11)'); repro: the same turn-and-back path in the residency replay planned there.
+- A clear rectangular shape seen once on the ground, not found again (owner); grid canon line; no capture.
+
 ## Bugs and look items (owner flight of S-GroundTex-8 E1, 2026-12-17; captures in `lanes/digest/sprints/S-GroundTex-8/flight-2026-12-17/`)
 - Hard straight-edged material blends (frame 38416, alpine, 2.7 m): grass against scree in triangle and polygon shapes; the lead reads mesh-triangle edges of per-vertex material weights (not measured); grid canon line; on main. Judge with N2 (rock flecks on relief flanks, SPIKE-166) on the E3 port's first sheet (owner: track for now).
 - Lake water missing in tile-aligned rectangles, with a striped specular pattern (frame 91603, about -2.3 / +7.9, outside the 4 regions over the 1024-cell bake, 593 m): lakes canon line (as frame 23074); mechanism unknown (the frame's per-tile water plan or the coarse lake mask). Owner: a bug, not from this sprint.
@@ -10,6 +15,9 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 
 ## Next sprint (from S-GroundTex-7, 2026-12-15)
 - Alpine `<= 2.5 ms` cost levers (owner, 2026-12-15: D3 parked `SPIKE-165` per-node `sm_mean` pruning because static 3-entry `ceil3` saved only `-0.079 ms` / `-3,712 B` at `0 B local`, `docs/archive/S-GroundTex-7/E3-record.md`): attack `material_breakup` (`-10,368 B`, 24 hashes/px) and/or M2's 2nd texture set (`-28,544 B`, second `e5_sample_f` on blended pixels).
+
+## Ground textures
+- Dust, sand and gravel patches as a ground material layer, keyed by drivers (water, slope); the near-range counterpart of instancing O7 (owner, 2026-12-22; reference 03 in `SeriousPlanetData/library/references/look-2026-12-22/`).
 
 ## Build tooling
 - Shared compile cache (sccache 0.22.0, S-Instancing-1 S2 probe, carbon 2026-12-21): 85 % hits but a warm fresh target only -24 % wall (3.2 against 4.2 min), binaries identical but timestamps; misses are the heavy crates because 6 proc-macro crates rebuild per target and cascade; test binaries never cache. Retry only if fresh worktrees become frequent, with `/Brepro` and `CARGO_INCREMENTAL=0` (stats `SeriousPlanetData/tmp/ag2/sccache-probe/stats.txt`).

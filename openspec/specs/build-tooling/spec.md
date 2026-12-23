@@ -307,7 +307,9 @@ The crates whose conversion cuts the build of an edit of the chain by more than 
 
 Verify: A
 Status: active
-Source: SPIKE-15 (step 3), BUILD-003, BUILD-011, owner and opus-planner (2026-10-18)
+Source: SPIKE-15 (step 3), BUILD-003, BUILD-011, owner and opus-planner (2026-10-18); ag2 companion `EFF B` F7 (2026-12-22: shrink-only Tier-A lint flagging `static ...: OnceLock` in `crates/*/tests/`)
+Detail:
+- `static ...: OnceLock` lint (F7, 2026-12-22): under `cargo-nextest`, every `#[test]` runs in a separate process, so a `static ...: OnceLock` inside `crates/*/tests/` provides 0 % cross-test sharing and inflates run time. A Tier-A `repocheck` test SHALL fail on any `static ...: OnceLock` declaration inside `crates/*/tests/` outside the shrink-only grandfathered list `xtask/src/oncelock_tests.txt` (initial cap 4), fail on any listed file with zero remaining hits (delete its line), and fail if the list exceeds its cap.
 
 #### Scenario: Tiers are still selected by name
 - **WHEN** `cargo xtask test fast`, `test` and `test gpu` select tests of a converted crate
@@ -329,12 +331,18 @@ Source: SPIKE-15 (step 3), BUILD-003, BUILD-011, owner and opus-planner (2026-10
 - **WHEN** a test runs its own binary again by test name (`pack::a_writer_process_that_is_killed_releases_its_lock`)
 - **THEN** it passes the helper's name with its module prefix (`module_path!()` without the crate), so it works in the per-tier binary
 
+#### Scenario: No new static OnceLock in integration tests
+- **WHEN** a `crates/*/tests/*.rs` file adds a `static ...: OnceLock` declaration not in `xtask/src/oncelock_tests.txt`, or a listed file no longer holds one
+- **THEN** the Tier-A `repocheck` lint fails naming the file and line (or telling the author to remove the stale entry)
+
 ### Requirement: BUILD-016 The pre-push gate is one command
 `cargo xtask prepush` SHALL run, in this order and stopping at the first failure, `cargo xtask check` (fmt, clippy, layering), `cargo xtask test fast`, and `cargo xtask test gpu` (tier C on the software adapter) when the branch's changed files (the diff against `origin/main` and the working tree, as `test fast` reads them) include a golden-producing path. A path is golden-producing when it is in `crates/render`, `crates/frame`, `crates/generators`, `crates/core`, `crates/streaming`, `crates/world-def`, `crates/cache`, `crates/app` or `crates/testkit` (but not an `examples/` or `benches/` file of them, nor a test file other than `tests/gpu_*.rs`), ends in `.wgsl`, is under `tests/goldens/`, or is `Cargo.toml`, `Cargo.lock` or under `.cargo/`. `crates/editor`, `crates/perf`, `xtask/`, `docs/`, `openspec/`, `.github/` and root files are not. The command prints which of the two cases applies before it starts, the name of each step as it begins, and at the end one line with the time of every step and the total (the scenario below); a failure ends the command with a non-zero status. Golden differences that appear on the lavapipe adapter only stay CI's job (ADR 0061).
 
 Verify: A
 Status: active
-Source: owner and opus-planner (2026-10-19)
+Source: owner and opus-planner (2026-10-19); ag2 companion `EFF A` F3 (2026-12-22: deduplicate `gate --small` when identical software-adapter test already passed in this prepush's `test gpu`)
+Detail:
+- `gate --small` deduplication (F3, 2026-12-22): when a `prepush` run includes `test gpu` covering `planet::gpu_all` `gpu_window` on `PLANET_ADAPTER=software` (full tier C or a scoped run selecting `gpu_window`), the static step plan omits the trailing `gate --small` step; at runtime `knowntierc::gpu_step` checks this run's `test-gpu-*.log` for a completed run (`Summary [`) with an exact `PASS [` line and no failure for `planet::gpu_all gpu_window::the_gate_passes_on_a_small_world_without_the_chunk_stage_which_is_the_default`. If confirmed passed, `gate --small` is skipped with a printed note; if not confirmed (for example `test gpu` passed via `BUILD-056` after that test aborted or timed out, or no log was readable), `prepush` runs `gate --small` as a fallback. When `test gpu` does not run or its `BUILD-095` scope excludes `gpu_window`, `gate --small` stays in the step plan unchanged.
 
 #### Scenario: Which paths need the GPU tier
 - **WHEN** the changed paths are `crates/render/src/terrain.rs`, `crates/frame/src/look/water.rs`, a `.wgsl` file, `tests/goldens/software/x.png` or `Cargo.lock`, and when they are only `docs/status.md`, `crates/editor/src/lib.rs`, `crates/perf/src/calibration.rs`, `xtask/src/main.rs`, `CLAUDE.md` or `.github/workflows/ci.yml`
@@ -343,6 +351,10 @@ Source: owner and opus-planner (2026-10-19)
 #### Scenario: One line verdict
 - **WHEN** `check` took 20 s and `test fast` 31 s without a golden path, or `test fast` failed after 9 s
 - **THEN** the lines are `prepush OK in 51 s: check ok 20 s, test fast ok 31 s; test gpu skipped (no golden-producing path changed)` and `prepush FAILED at test fast after 29 s: check ok 20 s, test fast FAILED 9 s`
+
+#### Scenario: Gate small deduplication
+- **WHEN** `prepush` plans an app window diff or `--full` (where `test gpu` runs `gpu_window` on `PLANET_ADAPTER=software`) versus a render-only diff or an editor-only diff, and when `test gpu` does or does not confirm `the_gate_passes_on_a_small_world_without_the_chunk_stage_which_is_the_default` passed in its log
+- **THEN** the first omits duplicate `gate --small` when confirmed passed and falls back to running `gate --small` if not confirmed, while the render-only and editor-only plans keep `gate --small`
 
 ### Requirement: BUILD-017 A runner fault in the tool install gets one second attempt
 Each `taiki-e/install-action` step of `.github/workflows/ci.yml` SHALL be followed by a second identical step (same `tool:` list) that runs only when the first one failed (`if: steps.install.outcome == 'failure'`), the first having `id: install` and `continue-on-error: true`. The failure it covers is the runner fault "bash startup failure" (actions/partner-runner-images#169), not a code failure; any other install failure fails the second attempt too and stays visible.
@@ -355,20 +367,20 @@ Source: opus-planner (2026-10-19), actions/partner-runner-images#169
 - **WHEN** `ci.yml` is read
 - **THEN** every install step has its retry with the same tools right after it, the first with `continue-on-error`, the retry with the failure condition
 
-### Requirement: BUILD-018 Tier C runs from the OS build archive, in four balanced parts on Windows
-Each OS SHALL build its workspace test binaries and `xtask` once into a nextest archive (`build`, `test --archive-out FILE`) and upload both; the tier-C jobs (`windows (WARP) C 1/4` to `C 4/4` and `linux (lavapipe) C`) SHALL run from that archive with no build and no `rust-cache` restore. Each Windows part SHALL run `test gpu --archive-file FILE --warp-shard N/4` (four disjoint heavy buckets plus complement `--partition hash:N/4`), so every tier-C test runs in exactly one part within BUILD-014's 16 min budget and `warp-heavy` holds within each part. The Linux leg SHALL run whole. Artifacts SHALL carry the part (`review-Windows-N`, `test-logs-Windows-gpu-N`).
+### Requirement: BUILD-018 Tier C runs from the OS build archive, in four balanced parts on Windows and two on Linux
+Each OS SHALL build its workspace test binaries and `xtask` once into a nextest archive (`build-windows`, `build-linux`, `test --archive-out FILE`) and upload both; the tier-C jobs (`windows (WARP) C 1/4` to `C 4/4`, `linux (lavapipe) C 1/2` and `2/2`) SHALL run from their OS's archive with no build and no `rust-cache` restore, each needing only its own OS's build. Each Windows part SHALL run `test gpu --archive-file FILE --warp-shard N/4` (four disjoint heavy buckets plus complement `--partition hash:N/4`), so every tier-C test runs in exactly one part within BUILD-014's 16 min budget and `warp-heavy` holds within each part. Each Linux part SHALL run `test gpu --archive-file FILE -- --partition hash:N/2`. Artifacts SHALL carry the part (`review-<OS>-N`, `test-logs-<OS>-gpu-N`).
 
 Verify: A
 Status: active
-Source: opus-planner (2026-10-19; 2026-11-03, inbox #74; #1125); ag2 companion `4B` (2026-12-19: unified single OS build archive, zero rust-cache on archive runners, balanced `--warp-shard N/4` replacing unbalanced `count:N/4`), BUILD-005, BUILD-014
+Source: opus-planner (2026-10-19; 2026-11-03, inbox #74; #1125); ag2 companion `4B` (2026-12-19: unified single OS build archive, zero rust-cache on archive runners, balanced `--warp-shard N/4` replacing unbalanced `count:N/4`); S-Instancing-1 S3 (2026-12-21: per-OS build jobs, Linux tier C in two parts; the WARP buckets are unchanged, their parts measured 678 to 827 s on 2026-12-21), BUILD-005, BUILD-014
 
-#### Scenario: Four balanced parts from the OS archive
+#### Scenario: Balanced parts from the OS archive
 - **WHEN** the repository check test reads the workflow file
-- **THEN** the `build` job archives the workspace and uploads `ci-archive-<OS>` and `ci-xtask-<OS>`, the tier-C matrix holds four Windows entries and one Linux entry that need `build`, restore no `rust-cache`, run the archive (`--warp-shard {part}/4` on Windows, whole on Linux), and carry the part in their artifact names
+- **THEN** `build-windows` and `build-linux` each archive the workspace and upload `ci-archive-<OS>` and `ci-xtask-<OS>`, the Windows tier-C job holds four parts that need `build-windows` and run `--warp-shard {part}/4`, the Linux tier-C job holds two parts that need `build-linux` and run `-- --partition hash:{part}/2`, none restores `rust-cache`, and all carry the part in their artifact names
 
 #### Scenario: The archive and target-selection arguments
-- **WHEN** `test --archive-out FILE`, `test gpu --archive-out FILE`, `--archive-file FILE`, and `--warp-shard N/4` are given alone, together, or with `test fast`
-- **THEN** `test --archive-out` archives `--workspace`, `test gpu --archive-out` archives `gpu_all` of `planet` and `planet-render`, non-archive A/A+B builds exclude `gpu_all` (and `test fast` excludes `oracle_all`), `--warp-shard` buckets are pairwise disjoint and resolve to real tests, and invalid combinations are refused with their reason
+- **WHEN** `test --archive-out FILE`, `test gpu --archive-out FILE`, `--archive-file FILE`, `--warp-shard N/4` and `--ab-shard N/4` are given alone, together, or with `test fast`
+- **THEN** `test --archive-out` archives `--workspace`, `test gpu --archive-out` archives `gpu_all` of `planet` and `planet-render`, non-archive A/A+B builds exclude `gpu_all` (and `test fast` excludes `oracle_all`), the `--warp-shard` and `--ab-shard` buckets are pairwise disjoint and resolve to real tests, and invalid combinations are refused with their reason
 
 ### Requirement: BUILD-019 Test fast keeps a series of its times
 After every `cargo xtask test fast` run whose build succeeded, the command SHALL append one tab-separated line to `target/test-logs/test-fast-series.tsv`: the UTC time (`YYYY-MM-DDTHH:MM:SSZ`), the selection (`every crate` or the selected crate names joined by `+`), the build seconds, the test seconds, their sum (one decimal each) and `pass` or `fail`. A file that cannot be written SHALL be a warning, not a failure. The log rotation of BUILD-012 SHALL leave the file alone.
@@ -696,16 +708,16 @@ Source: ADR 0087 point 7, ADR 0094, SPIKE-95 (PR 3 of its plan; SPIKE-90 windows
 - **WHEN** the first run is refused and its retry comes out invalid with retries 1, and another window's child fails
 - **THEN** the refusal waits once with no duty idle before its retry, both attempts are kept with their reasons, nothing settles without a valid reference round, and the failure stops the window naming the run with the attempts before it kept and the table saying STOPPED
 
-### Requirement: BUILD-036 Tiers A and B run in three archived parts per OS; checks and manifest run once in build
-The CI `build` job SHALL run once per operating system to compile the workspace archive, generate and upload the determinism manifest (GEN-003), and run check, spec-lint, the licence check, and the run-mode starts (BUILD-005); `determinism` SHALL need `build` rather than `test`. The `test` job SHALL run tiers A and B as three jobs per OS (`windows (WARP) A+B 1/3` to `3/3`, `linux (lavapipe) A+B 1/3` to `3/3`) needing `build`, with no build and no `rust-cache` restore, each running `test --archive-file FILE -- --partition hash:N/3` with artifacts carrying the part (`test-logs-<OS>-ab-N`, `review-<OS>-ab-N`).
+### Requirement: BUILD-036 Tiers A and B run in four archived parts per OS; each OS builds alone and the checks run beside the shards
+CI SHALL build once per operating system in its own job (`build-windows`, `build-linux`): the workspace archive, uploaded with `xtask` and `planet`, and nothing else. Check (both OSes), spec-lint and licences (CON-27) (once, on Linux), the determinism manifest (GEN-003) and the run-mode starts (CON-01) SHALL be jobs of their own that need no test shard; `determinism` SHALL need the two manifest jobs. The A+B jobs (`A+B 1/4` to `4/4` per OS) SHALL need only their OS's build, restore no `rust-cache`, and run `test --archive-file FILE --ab-shard N/4` (BUILD-098), artifacts carrying the part (`test-logs-<OS>-ab-N`, `review-<OS>-ab-N`).
 
 Verify: A
 Status: active
-Source: opus-planner (2026-11-03, inbox #79, #1134; ab-balanced-parts); ag2 companion `4B` (2026-12-19: single OS build archive eliminates 6 redundant compiles, archive-aware `oracle_test_layout`, `determinism` decoupled from `test`), BUILD-005, BUILD-014
+Source: opus-planner (2026-11-03, inbox #79, #1134; ab-balanced-parts); ag2 companion `4B` (2026-12-19: single OS build archive eliminates 6 redundant compiles, archive-aware `oracle_test_layout`, `determinism` decoupled from `test`); S-Instancing-1 S3 (owner, 2026-12-21: per-OS build jobs, post-archive checks off the critical path, four A+B parts), BUILD-005, BUILD-014
 
-#### Scenario: Three archived parts, checks and manifest in build
+#### Scenario: Per-OS builds, four archived parts, checks beside them
 - **WHEN** the repository check test reads the workflow file
-- **THEN** `build` runs the archive, manifest, check, spec-lint, licences and run-mode starts once per OS; `determinism` needs `build`; `test` needs `build`, restores no `rust-cache`, holds parts 1 to 3 per OS running `--archive-file ... -- --partition hash:{part}/3`, and carries the part in its artifact names
+- **THEN** each build job runs the archive step and the uploads and none of the checks; `check`, `spec-lint`, `licences` and the manifest jobs exist and need no test shard; `determinism` needs both manifest jobs; each A+B job needs only its own OS's build, restores no `rust-cache`, holds parts 1 to 4 running `--archive-file ... --ab-shard {part}/4`, and carries the part in its artifact names
 
 ### Requirement: BUILD-037 Prepush checks what the push sends
 `cargo xtask prepush` SHALL refuse to run, before any step, when the working tree differs from `HEAD`: any tracked file that differs (staged or not) or any untracked file under `crates/` or `xtask/`. The refusal SHALL name the count and the first paths and say to commit or stash them, because the checks read the working tree while the push sends the commit (a `cargo fmt` after the commit passes the checks and fails CI).
@@ -833,15 +845,19 @@ Source: Architect 2026-11-10 (briefing item 18: advisory reviewer agent and shee
 - **THEN** the first two fail naming the file or gate, its size and the limit, and the third passes
 
 ### Requirement: BUILD-049 The tests over 60 s on the Windows runner run one at a time
-On Windows the nextest profile SHALL put the `gpu_all` tests that took over 60 s in the Windows CI runner's `C` shards into the `warp-heavy` group (at most one at a time), with the heavy tests that group already holds: the two lit and look smokes of `gpu_stream_perf`, `gpu_stills` (one pose by name), `gpu_still_flicker` (streaming settle), `gpu_ground_look` (hills march shadow), `gpu_indirect`, `gpu_overlay` (inspection images) and `gpu_steep_terrain`. It SHALL NOT change a slow-timeout, a test body, a skip or a retry.
+On CI (`--profile ci`, selected by the CI workflow and automatically when `CI` is set on software runs), the nextest profile SHALL keep the Windows runner `gpu_all` tests over 60 s in `warp-heavy` (`max-threads = 1`), `heavy-window` at `2` and `gpu-tier` at `8`, with `BUILD-098`'s shard proof running against `--profile ci`. Local software runs (`profile.default`) SHALL use separate local test groups (`local-warp-heavy`, `local-heavy-window`, `local-gpu-tier`) raised only after three clean scoped `test gpu` runs on the same commit. Neither profile SHALL change a slow-timeout, a test body, a skip or a retry.
 
 Verify: A
 Status: active
-Source: Architect 2026-11-10 (the `look-2km` smoke took 248 s beside nine heavy tests in CI run 42780685812, `C 1/4`), BUILD-003, BUILD-045
+Source: Architect 2026-11-10 (the `look-2km` smoke took 248 s beside nine heavy tests in CI run 42780685812, `C 1/4`); ag2 companion `EFF A` F2 (2026-12-22: separate `[profile.ci]` from local `[profile.default]` after 3x local falsification), BUILD-003, BUILD-045, BUILD-098
+Detail:
+- `[profile.ci]` inherits `[profile.default]` (keeping all declared 450 s / 300 s slow-timeouts, priorities, `threads-required` and `success-output` rules) and overrides the four `gpu_all` test-group rules back to `warp-heavy` (`1`), `heavy-window` (`2`) and `gpu-tier` (`8`), including the `platform = 'cfg(windows)'` override naming the eight 60 s+ tests plus `gpu_water_coverage`.
+- Every CI shard job (`test-windows`, `test-linux`, `gpu`, `gpu-linux`) passes `--profile ci`, `testcmd` also adds `--profile ci` when `CI` is set on software runs without an explicit `--profile` / `-P`, and `cargo xtask shard-proof` lists tests with `--profile ci` (`BUILD-098`).
+- Local software runs (`[profile.default]`) use `local-warp-heavy = 2`, `local-heavy-window = 2` and `local-gpu-tier = 4` (verified across 3 consecutive idle scoped `test gpu` runs at 4 total WARP threads: `539.7 s`, `532.4 s`, `536.3 s` vs `761.6 s` `--profile ci` baseline, 0 timeouts, 0 `0xc0000005`; higher 8-12 process caps were falsified by `0xc0000005` / `gpu_skeleton` 300 s timeout); `--real` continues to use `[profile.real-gpu]` with `real-gpu-heavy = 2` and `REAL_GPU_THREADS = 4`.
 
 #### Scenario: The override
-- **WHEN** `.config/nextest.toml` is read
-- **THEN** one override with `platform = 'cfg(windows)'` names those tests, sets `test-group = "warp-heavy"` and sets no slow-timeout
+- **WHEN** `.config/nextest.toml` and `.github/workflows/ci.yml` are read
+- **THEN** `[profile.ci]` has the `platform = 'cfg(windows)'` override naming those tests with `test-group = "warp-heavy"` (`max-threads = 1`) and no slow-timeout, every CI shard job passes `--profile ci`, and `[profile.default]` routes local software `gpu_all` tests to `local-warp-heavy`, `local-heavy-window` and `local-gpu-tier` while leaving tiers A and B uncapped
 
 ### Requirement: BUILD-050 The build environment is pinned
 `rust-toolchain.toml` SHALL name one exact Rust release (X.Y.Z, never a channel name), and every `dtolnay/rust-toolchain` step of `.github/workflows/ci.yml` SHALL install that release. `Cargo.lock` SHALL be committed and not ignored. No build file (`.cargo/config.toml`, a `Cargo.toml`, the CI workflow) SHALL set a target CPU, a target feature, a fast-math style flag or `RUSTFLAGS`; the build profile stays as `Cargo.toml` defines it.
@@ -1186,7 +1202,7 @@ Status: active
 Source: ADR 0128, owner (2026-12-09 dual-mode harness; 2026-12-13 routing rule 21; 2026-12-13 the Claude companion), CON-23, CON-25, BUILD-002, BUILD-026, BUILD-044
 Detail:
 - Per-clone state lives under `<git-common-dir>/planet-harness/` (`mode.txt`, defaulting to `companion` when absent; `lead.cid`; `slots/*.lease`), shared across the clone root and its worktrees so any fresh clone boots in `companion` mode.
-- Hard-denied in every mode and role: `docs/constitution.md`, sibling workspaces outside `<owned-root>`, direct writes to `<git-common-dir>/planet-harness/**`, mutating `cargo xtask ag2-mode` invocations, Claude lane files (`lanes/{explorer,crusader,spikes,architect,bulldozer,planner,cc}*`, `cc` the Claude companion's backlog files), direct/bare/force `git push` to `main`/`master`, `gh repo delete|archive`, repository scripts (`BUILD-002`), and `cargo` under `quiet` (< 60 min) or `exclusive` locks.
+- Hard-denied in every mode and role: `docs/constitution.md`, sibling workspaces outside `<owned-root>`, direct writes to `<git-common-dir>/planet-harness/**`, mutating `cargo xtask ag2-mode` invocations, Claude lane files (`lanes/{explorer,crusader,spikes,architect,bulldozer,planner,cc}*`, `cc` the Claude companion's backlog files), direct/bare/force `git push` to `main`/`master`, `gh repo delete|archive`, repository scripts (`BUILD-002`), and `cargo` under `quiet` (< 60 min) or live `exclusive` locks (`BUILD-097`).
 - `companion` mode denies `docs/status.md`, `docs/milestones/<M>.md`, `lanes/digest/**`, `perf`, `quiet off`, and lead-only `slot <lease|claim|release|destroy|register-lead>`, allowing owned-clone files, `tmp/{heavy,ag2}/**`, `lanes/ag2-*.md`, `slot status`, and pre-cutover `slot init`.
 - `lead` mode resolves role by `conversationId`:
   - Lead (`cid == lead.cid`): allows root checkout, `docs/status.md`, `docs/milestones/<M>.md`, `docs/epics/*.md`, `docs/parking.md`, `lanes/digest/**`, `lanes/ag2-*.md`, `tmp/{heavy,ag2}/**`, and `slot <init|status|lease|release|destroy>`; `perf` and `quiet off` return `force_ask`.
@@ -1337,11 +1353,11 @@ Detail:
 - **THEN** the test passes, the table and verdict are written for the owner, and the gate's column is unchanged
 
 ### Requirement: BUILD-070 The planet library's bake tests take slots in proportion to their work
-The nextest profile SHALL give each of the planet library's bake tests that take 10 s or more in `test fast` (named one by one in one override, filter `package(=planet) and kind(lib)`) `threads-required = 4`, and each of them that still hits the slow-timeout when other work runs (named one by one in a second override that comes first, filter `kind(lib) and package(=planet)`) `threads-required = "num-test-threads"`, so it runs alone. It SHALL NOT give them a test group, a retry, a changed slow-timeout (the default's 180 s) or a changed test body.
+The nextest profile SHALL give each of the planet library's bake tests that take 10 s or more in `test fast` (named one by one in one override, filter `package(=planet) and kind(lib)`) `threads-required = 4`, and the three multi-second region-bake end-to-end tests in tier B (`oracle_region_bake`, filter `binary(oracle_all) and package(=planet)`, before the library override) `threads-required = "num-test-threads"`, so each runs alone. It SHALL NOT give them a test group, a retry, a changed slow-timeout (the default's 180 s) or a changed test body.
 
 Verify: A
 Status: active
-Source: Lead 2026-11-26 (after four prepushes of #1662 timed them out; tracked in #1666), lead 2026-11-30 (S4), BUILD-003, BUILD-045
+Source: Lead 2026-11-26 (after four prepushes of #1662 timed them out; tracked in #1666), lead 2026-11-30 (S4), ag2 companion `EFF B` F6 (2026-12-22: moved the 3 multi-second region-bake tests to tier B `crates/app/tests/oracle_region_bake.rs` in `oracle_all`), BUILD-003, BUILD-045
 Detail:
 | Run (`planet-render`, `planet-editor`, `planet`, `xtask`; 816 tests; idle machine) | Total | Slowest bake test |
 |---|---|---|
@@ -1349,14 +1365,13 @@ Detail:
 | after (`threads-required = 4`) | 99.9 s | 68.1 s (`the_base_under_a_commit...`) |
 - Before, with other work on the machine, two to four of them ran past 180 s (2026-11-25).
 - A test group is not used: BUILD-003's software GPU tier rule keeps every test group to `gpu_all` tests, so tier A and B are not capped by groups.
-- The list is the planet tests of 10 s or more in the before run; a new heavy bake test joins it.
-- The 4 slots did not stop the 180 s kill of the region-bake tests (61-75 s alone, over 180 s in a full `test fast` beside other work; the tracked entry in `docs/status.md`, #1755 and two more hits on 2026-11-30): `a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`, `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` and `two_regions_baked_one_after_the_other_open_together_and_drop_out_when_an_edit_makes_them_stale` run alone.
-- For a setting nextest takes the first override that matches a test, so the run-alone override comes before the 4-slot one, which still names the same tests.
+- The 4-slot list is the planet library tests of 10 s or more in `test fast`; a new heavy bake test joins it.
+- The three region-bake tests that hit the 180 s kill (`a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit`, `the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id` and `two_regions_baked_one_after_the_other_open_together_and_drop_out_when_an_edit_makes_them_stale`) live in tier B (`crates/app/tests/oracle_region_bake.rs`, `oracle_all`) and run alone with `threads-required = "num-test-threads"`, keeping full CI A+B coverage while removing ~148 s of serialized region bakes from `test fast` (EFF B F6, 2026-12-22).
 
 #### Scenario: The override
 - **WHEN** `.config/nextest.toml` is read
-- **THEN** one override names the bake tests, sets `threads-required = 4`, and sets no slow-timeout and no test group
-- **AND** an override before it names the region-bake tests that hit the kill, sets `threads-required = "num-test-threads"`, and sets no slow-timeout, no retries and no test group
+- **THEN** one override names the planet library bake tests (`package(=planet) and kind(lib)`), sets `threads-required = 4`, and sets no slow-timeout and no test group
+- **AND** an override before it names the three tier-B region-bake tests (`binary(oracle_all) and package(=planet)`), sets `threads-required = "num-test-threads"`, and sets no slow-timeout, no retries and no test group
 
 ### Requirement: BUILD-071 The look sheet's step rows: each stage beside its step from the previous stage
 `cargo xtask look-sheet RUN --steps [--az A,B] [--out DIR]` SHALL render, for each crop of a crop store (BUILD-067) and each azimuth, one sheet `<crop>-step-azNNN.png` with one row per stage of the run in the run's order. Each row SHALL show the stage under the chain sheet's fixed-sun shade at one L cell a pixel, beside that shade tinted by the stage's difference to the previous stage. The command SHALL also write `steps.txt`. The stages SHALL be the store's own list.
@@ -1610,10 +1625,10 @@ Status: active
 Source: lead 2026-11-29 (S-Erosion-2 E1), explorer's E3 compare (`look-S-Erosion-1-E3-compare`), BUILD-067, BUILD-071, TEST-048; owner 2026-12-03 (S-Erosion-6 side track S1), VIEW-069, TEST-128
 Detail:
 - a variant: a name, `--commit DIR` or `--store DIR`, and optionally `--bin EXE`, `--env KEY=VALUE`, `--what TEXT` and `--crops DIR` (a crop store, BUILD-067); the options after a `--variant` are that variant's;
-- `--adapter hardware` by default, `--size`, `--seed` and `--scale` (default 2 m) optional;
+- `--adapter hardware` by default, `--size`, `--seed`, `--scale` (default 2 m) and `--ground-pack DIR` (none by default) optional; `--ground-pack` is passed to every variant's `test-render`, so all stills bind the same pack;
 - the step rows go to `steps/<name>/`;
-- `index.md` says how each variant was drawn and gives, per sheet and variant, the share of pixels over 8 counts, the mean and the largest difference against the first;
-- `variants.txt` in the run folder records each variant (what, world, binary, switches, crops);
+- `index.md` names the ground pack (or `none`), says how each variant was drawn and gives, per sheet and variant, the share of pixels over 8 counts, the mean and the largest difference against the first;
+- `variants.txt` in the run folder records the ground pack (when given) and each variant (what, world, binary, switches, crops);
 - each still names its variant: the scene gets `--note "<name> - <what>"` (just `<name>` for a variant with no `--what`), so the picture prints which variant drew it;
 - a binary left out is this checkout's release build of `planet`;
 - refused, naming it: fewer than two variants, a variant with neither `--commit` nor `--store`, both of them, a name given twice, an option before the first `--variant`, `--scale` with no crops, a missing binary or poses file, an unknown option or a malformed value;
@@ -1872,15 +1887,16 @@ Detail:
 - **THEN** tier C runs in full across the workspace (`planet-render::gpu_all` and `planet::gpu_all`)
 
 ### Requirement: BUILD-096 Prepush holds the heavy-run lock exclusively
-`cargo xtask prepush` SHALL acquire the machine-wide heavy-run lock (`BUILD-026`, `tmp/heavy/`) exclusively whenever its plan needs a heavy slot (`BUILD-080`), waiting in arrival order (`BUILD-081`) with its printed wait message until every slot is free and holding every slot until prepush finishes. A docs-only prepush whose plan is `spec-lint` alone (`BUILD-080`) SHALL still take no slot and prepare no scratch folder.
+`cargo xtask prepush` SHALL acquire the machine-wide heavy-run lock (`BUILD-026`, `tmp/heavy/`) exclusively whenever its plan needs a heavy slot (`BUILD-080`), waiting in arrival order (`BUILD-081`) until every slot is free and holding every slot until prepush finishes; a docs-only prepush (`spec-lint` alone) SHALL take no slot or scratch folder. While xtask holds a local exclusive non-perf lock, it SHALL set `CARGO_BUILD_JOBS=12` and `NEXTEST_TEST_THREADS=12` (clamped to host parallelism) unless set in the environment; shared slot runs SHALL default to `4` and `4`; explicit environment values SHALL always win and perf windows SHALL never raise concurrency.
 
 Verify: A
 Status: active
-Source: S-Erosion-10 side track S1 (lead handoff 2026-12-19: one heavy run at a time for prepush), BUILD-026, BUILD-080, BUILD-081, TEST-250
+Source: S-Erosion-10 side track S1 (lead handoff 2026-12-19: one heavy run at a time for prepush); ag2 companion `EFF A` F1 (2026-12-22: xtask-owned exclusive P-core concurrency budget with explicit env override), BUILD-026, BUILD-080, BUILD-081, TEST-250
 Detail:
 - `prepush` uses `heavy::with_exclusive("prepush", ...)` (holding all `PLANET_HEAVY_SLOTS` slots, holder notes labelled `exclusive`), preventing concurrent heavy jobs from contending on CPU, RAM and WARP during prepush;
 - if another heavy job already holds any slot, `prepush` takes a FIFO ticket (`BUILD-081`) and prints `waiting for <holders>; \`prepush\` is queued`;
-- when `--full` is passed, `prepush` includes `test gpu` and therefore needs the exclusive heavy lock even on a diff with no golden-producing crate path.
+- when `--full` is passed, `prepush` includes `test gpu` and therefore needs the exclusive heavy lock even on a diff with no golden-producing crate path;
+- concurrency budget (`heavy::concurrency_env_for`): when `CI` is unset and `xtask` holds an exclusive non-perf lock (`allows_exclusive_concurrency`: excludes `perf*` and `relief-timing*`), `xtask` injects `CARGO_BUILD_JOBS` (12) and `NEXTEST_TEST_THREADS` (12, capped at `SOFTWARE_GPU_THREADS = 4` on local software `test gpu` per the F2 falsification), each clamped to `available_parallelism().max(1)`, only for variables not already set to a non-empty value in the environment; shared slot runs inject `4` and `4` when unset; explicit `CARGO_BUILD_JOBS` / `NEXTEST_TEST_THREADS` (including companion's 4/4 launcher per ADR 0128 point 5), CLI `-j`/`--test-threads`, and `test gpu --real`'s `REAL_GPU_THREADS = 4` always win; CI and unlocked runs inject nothing.
 
 #### Scenario: Prepush queues exclusively behind a running heavy job
 - **WHEN** a shared heavy command holds one of two slots and `prepush` requests its lock
@@ -1889,3 +1905,46 @@ Detail:
 #### Scenario: Docs-only prepush stays slotless
 - **WHEN** `prepush` runs without `--full` on a docs-and-specs-only diff
 - **THEN** it takes no heavy slot and prepares no scratch folder
+
+#### Scenario: Exclusive vs shared concurrency budget
+- **WHEN** concurrency environment variables are computed for exclusive non-perf, shared 2-slot, explicit env override, CI, unlocked, and `perf` / `relief-timing` modes
+- **THEN** exclusive non-perf sets `12` / `12` (clamped to host parallelism), shared sets `4` / `4`, explicit env vars override each variable independently, and CI, unlocked, `perf` and `relief-timing` never raise concurrency
+
+### Requirement: BUILD-097 Agent-guard verifies heavy-run lock liveness before blocking on holder notes
+When `cargo xtask agent-guard` (`BUILD-062`) probes heavy-run lock directories (`BUILD-026`, `BUILD-096`), a `heavy.holder*` sidecar note SHALL count as active only while its slot's OS file lock (`heavy.lock*`) is held or the note's recorded PID is alive. A stale holder note (free OS lock and dead PID) SHALL be reported on `stderr` (naming path, PID, and age) and ignored without silently deleting the file. A held OS lock (`heavy.lock*`) with no holder note SHALL fail closed and block `cargo` commands.
+
+Verify: A
+Status: active
+Source: S-Instancing-1 side track S1 (lead handoff 2026-12-21; 2026-12-20 stale `heavy.holder` incident), BUILD-026, BUILD-062, BUILD-096
+Detail:
+- For each slot `k` in `0..MAX_SLOTS`, `heavy::probe_holders` checks `heavy.lock*` via non-blocking `File::try_lock()` (without creating missing lock files) and reads `heavy.holder*` if present.
+- Live exclusive note (`exclusive)` / `, exclusive`) with held OS lock or live PID -> denies `cargo` (`exclusive_holder = Some(note)`).
+- Live shared note (`slot k of n`) with held OS lock -> allows `cargo` (preserves multi-slot sharing).
+- Held OS lock (`WouldBlock` or unreadable lock file) without a holder note -> denies `cargo` (`held OS lock without holder note`).
+- Holder note with free OS lock and dead PID -> recorded in `stale_holders`, reported on `stderr` as `stale holder: <path> (pid <pid>, age <age>; ignored, not deleted)`, ignored for blocking, and NEVER deleted silently.
+- OS PID liveness uses pure-std platform probes (Windows `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetExitCodeProcess == STILL_ACTIVE`, treating `ERROR_ACCESS_DENIED` as alive; Unix `/proc/<pid>/stat` excluding zombies or `kill(pid, 0)` fallback).
+
+#### Scenario: Live lock, stale note, and noteless held lock
+- **WHEN** `agent-guard` probes a state directory with (a) a live exclusive lock and live PID, (b) a stale `heavy.holder` note naming an exited PID while `heavy.lock` is free, and (c) a held `heavy.lock` with no `heavy.holder` note
+- **THEN** (a) and (c) deny `cargo` commands, while (b) allows `cargo`, emits a `stale holder:` diagnostic naming path, PID, and age on `stderr`, and leaves the stale holder file untouched on disk
+
+### Requirement: BUILD-098 Every sharding of CI runs each test exactly once
+The union of the parts of every sharding of the CI workflow SHALL equal the unsharded `nextest list` of the same archive: no test missing, none twice. The shardings are the A+B parts (`test --ab-shard N/4`: four disjoint heavy buckets plus the complement with `--partition hash:N/4`), the tier-C Windows parts (`--warp-shard N/4`, BUILD-018) and the tier-C Linux parts (`--partition hash:N/2`). `cargo xtask shard-proof --archive-file FILE` SHALL fail naming every test that runs in no part, in two parts, or in a part but not in the list, and every bucket entry that names no test; the `shard proof` CI job SHALL run it on the Linux archive of every run.
+
+Verify: A
+Status: active
+Source: S-Instancing-1 S3 (owner, 2026-12-21: identical test set proved), BUILD-018, BUILD-036, BUILD-014
+Detail:
+- A tier-A test holds the buckets disjoint, non-empty and resolving to real functions, and the workflow's part counts equal the sharding's.
+- `--ab-shard N/4` belongs to `test` (tiers A and B), not to `test fast`, `test gpu` or `--archive-out`; `--warp-shard N/4` keeps its rules (BUILD-018).
+- The buckets are balanced on measured durations of the 2026-12-21 main run (`docs/tools/perf/ci-history.tsv` has the job times; the per-test times come from the run's `test-logs-*` artifacts); a re-balance is a change of the constants only.
+- The proof runs on the Linux archive: test names do not depend on the OS and the buckets name no `cfg`-gated test; a bucket entry absent from that archive fails it.
+- No sccache (S2, parked).
+
+#### Scenario: A test is in exactly one part
+- **WHEN** `shard-proof` lists tier A+B, tier C on Windows and tier C on Linux from the Linux archive, unsharded and by part
+- **THEN** each union equals its unsharded list, every test appears once, and a test dropped from or doubled across the parts is named with its parts
+
+#### Scenario: A part's difference is named
+- **WHEN** the parts of a sharding miss one test, repeat one and add one that is not in the list
+- **THEN** the difference names each of the three with its label and parts

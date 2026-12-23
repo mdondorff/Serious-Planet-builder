@@ -12,6 +12,8 @@ mod gpu_clipmap;
 mod gpu_compact;
 #[path = "gpu_compact_blocks.rs"]
 mod gpu_compact_blocks;
+#[path = "gpu_cover.rs"]
+mod gpu_cover;
 #[path = "gpu_debug_views.rs"]
 mod gpu_debug_views;
 #[path = "gpu_diagnostics.rs"]
@@ -24,6 +26,8 @@ mod gpu_ground_pack;
 mod gpu_hello_triangle;
 #[path = "gpu_indirect.rs"]
 mod gpu_indirect;
+#[path = "gpu_instancing.rs"]
+mod gpu_instancing;
 #[path = "gpu_liquid.rs"]
 mod gpu_liquid;
 #[path = "gpu_lit.rs"]

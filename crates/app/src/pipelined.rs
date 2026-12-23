@@ -51,6 +51,8 @@ pub struct FrameLog {
     pub iteration: u64,
     pub kind: DrawKind,
     pub nodes: usize,
+    /// Leaves of the drawn plan held back by the ceiling (`PlanNode.capped`, LOD-012).
+    pub capped: usize,
     pub substituted: usize,
     pub columns: FrameColumns,
     /// What the scheduler and the manager did in the iteration that drew the frame (per-iteration counts).
@@ -59,6 +61,32 @@ pub struct FrameLog {
     /// The frame whose camera the drawn plan was made for.
     pub base_seq: Option<u64>,
 }
+
+/// The frame a request settled on: the synchronous frame of its camera (TEST-252).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SettledPose {
+    pub kind: DrawKind,
+    /// `TerrainPlan::plan_hash` of the plan drawn.
+    pub plan_hash: u64,
+    pub blank: usize,
+    pub substituted: usize,
+    /// Leaves of the plan held back by the ceiling (`PlanNode.capped`, LOD-012).
+    pub capped: usize,
+}
+
+/// The work a script did, read when it ended (TEST-252): what the loop's own counters hold, none of it timing. `field_builds` is the
+/// difference of the world's counter over the run, the rig's start-up included.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunSummary {
+    pub field_builds: u64,
+    pub worker: planet_frame::pipeline::WorkerCounts,
+    pub stream: planet_streaming::StreamStats,
+    /// One entry per request of the script, in order.
+    pub settled: Vec<SettledPose>,
+}
+
+/// The injected clock's step per loop iteration of a lockstep run, milliseconds (a 60 Hz frame).
+const LOCKSTEP_STEP_MS: u64 = 17;
 
 /// A script that did not settle within this long is an error, not a hang.
 const SETTLE_LIMIT_S: u64 = 300;
@@ -166,6 +194,22 @@ impl Rig {
         ground: Option<&planet_render::groundpack::GroundPack>,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<Rig, String> {
+        Rig::new_with_clock(ctx, world, first, gen, resident_cap, ground, progress, None)
+    }
+
+    /// [`Rig::new_with_progress`] with the clock of the streamer and the prefetch injected (CON-04): `None` is the system clock; a
+    /// lockstep run passes a clock it advances by hand, so the prefetch's predicted positions are a function of the script (TEST-252).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_with_clock(
+        ctx: &GpuContext,
+        world: &Arc<WorldTerrain>,
+        first: &TerrainRequest,
+        gen: planet_streaming::GenWorkers,
+        resident_cap: Option<usize>,
+        ground: Option<&planet_render::groundpack::GroundPack>,
+        progress: &mut dyn FnMut(usize, usize),
+        clock: Option<Arc<dyn planet_streaming::Clock>>,
+    ) -> Result<Rig, String> {
         crate::stall::phase_mark("rig start");
         let mut renderer =
             TerrainRenderer::with_frames_in_flight_and_ground(ctx, first.size, first.lod.cells, u64::from(MAX_FRAMES_IN_FLIGHT), ground);
@@ -195,7 +239,7 @@ impl Rig {
         let pipe = PlanPipeline::new(PlanWorker::with_par(plan_pool, Arc::new(WorldPlanner(Arc::clone(world))), plan_par));
         // The streamer counts its slots in the renderer's pools: what it places, the renderer can hold.
         let pool = *renderer.pool_config();
-        let clock: Arc<dyn planet_streaming::Clock> = Arc::new(SystemClock::new());
+        let clock: Arc<dyn planet_streaming::Clock> = clock.unwrap_or_else(|| Arc::new(SystemClock::new()));
         let mut streamer = Streamer::new(
             Arc::new(MeshSource { world: Arc::clone(world), max_level: first.lod.max_level, cells: first.lod.cells }),
             // The tile threads and the jobs running at once are one number (STRM-020).
@@ -257,7 +301,7 @@ pub fn run_script(
     gen: planet_streaming::GenWorkers,
     lockstep: bool,
     out: &mut dyn Write,
-) -> Result<(RgbaFrame, Vec<FrameLog>), String> {
+) -> Result<(RgbaFrame, Vec<FrameLog>, RunSummary), String> {
     let first = requests.first().ok_or("an empty script")?;
     // One tile size and one finest level per script: the pools are sized for the first request's cells, and the streamer does not
     // re-fetch resident tiles when the cap changes, so a script that changes it is refused.
@@ -276,8 +320,14 @@ pub fn run_script(
         ));
     }
     // The job system stays bound for the whole run: dropping it ends the workers.
-    let mut host = framestep::Bare { ctx, rig: Rig::new(ctx, world, first, gen, None)? };
+    let builds_before = world.counters().field_builds;
+    // A lockstep run owns its clock: the loop advances it one frame step per iteration, so the prefetch (which reads the camera's
+    // speed on the clock) predicts the same positions on every run (CON-04, TEST-252).
+    let fake = lockstep.then(|| Arc::new(planet_streaming::FakeClock::default()));
+    let clock = fake.clone().map(|c| c as Arc<dyn planet_streaming::Clock>);
+    let mut host = framestep::Bare { ctx, rig: Rig::new_with_clock(ctx, world, first, gen, None, None, &mut |_, _| {}, clock)? };
     let mut log: Vec<FrameLog> = Vec::new();
+    let mut settled_poses: Vec<SettledPose> = Vec::new();
     let mut last_drawn: Option<TerrainPlan> = None;
     let mut iteration = 0u64;
     // Worker time of plans delivered since the last frame drawn (a delivery on an iteration that draws nothing is not lost).
@@ -287,6 +337,9 @@ pub fn run_script(
         let started = Instant::now();
         loop {
             iteration += 1;
+            if let Some(c) = &fake {
+                c.advance(LOCKSTEP_STEP_MS);
+            }
             let wall = Instant::now();
             // The window's frame step (VIEW-038): the manager requests, evicts and collects; the renderer receives what became
             // resident in the slot chosen for it. The plan for this camera is asked for, never waited for; the frame draws what it
@@ -315,6 +368,7 @@ pub fn run_script(
                     iteration,
                     kind: draw.kind,
                     nodes: draw.plan.nodes.len(),
+                    capped: draw.plan.nodes.iter().filter(|n| n.capped).count(),
                     substituted: draw.substituted,
                     columns: FrameColumns {
                         plan_ms: std::mem::take(&mut plan_ms_carry),
@@ -331,11 +385,26 @@ pub fn run_script(
                 last_drawn = Some(draw.plan.clone());
             }
             if settled {
+                settled_poses.push(SettledPose {
+                    kind: draw.kind,
+                    plan_hash: draw.plan.plan_hash(),
+                    blank: draw.blank,
+                    substituted: draw.substituted,
+                    capped: draw.plan.nodes.iter().filter(|n| n.capped).count(),
+                });
                 break;
             }
             if started.elapsed().as_secs() > SETTLE_LIMIT_S {
+                let wanted_missing = frame.pipeline.wanted.iter().filter(|(t, _)| !managed.resident().contains_key(t)).count();
                 return Err(format!(
-                    "view {n} did not settle within {SETTLE_LIMIT_S} s ({:?}, {} frames in flight)",
+                    "view {n} did not settle within {SETTLE_LIMIT_S} s (last frame: {:?}, plan for this request {}, {} nodes, {} blank, {} substituted, {} of {} wanted tiles not resident; {:?}, {} frames in flight)",
+                    draw.kind,
+                    frame.pipeline.plan_matches_request,
+                    draw.plan.nodes.len(),
+                    draw.blank,
+                    draw.substituted,
+                    wanted_missing,
+                    frame.pipeline.wanted.len(),
                     managed.manager().streamer().stats(),
                     fi.in_flight()
                 ));
@@ -350,6 +419,21 @@ pub fn run_script(
                 }
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    if lockstep {
+        // The last view settled with work still running (the residency pass, prefetch, tile jobs): let it finish and collect it, so the
+        // counters below are a function of the script (TEST-252). Nothing is drawn for it.
+        let started = Instant::now();
+        let managed = &host.rig.managed;
+        while managed.pipeline().worker().busy() || managed.manager().streamer().unfinished_jobs() > 0 {
+            if started.elapsed().as_secs() > SETTLE_LIMIT_S {
+                return Err(format!("the plan worker or the generation did not go idle within {SETTLE_LIMIT_S} s after the last view"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        if let Some(last) = requests.last() {
+            framestep::begin(ctx, &mut host.rig, last, framestep::Refusal::Strict)?;
         }
     }
     let Rig { renderer, managed, fi, pool, _system, .. } = host.rig;
@@ -377,7 +461,13 @@ pub fn run_script(
         stats.blocked,
     )
     .map_err(err)?;
-    Ok((image, log))
+    let summary = RunSummary {
+        field_builds: world.counters().field_builds.saturating_sub(builds_before),
+        worker: managed.pipeline().worker().counts(),
+        stream: stats,
+        settled: settled_poses,
+    };
+    Ok((image, log, summary))
 }
 
 /// The per-frame log as text: one line per frame drawn, the time columns of TEST-012, then the scheduler's counts.

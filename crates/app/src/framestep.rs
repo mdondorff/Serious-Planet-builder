@@ -177,6 +177,166 @@ pub(crate) fn queue<S>(_: &mut S, _: &DrawPlan, _: &TerrainPlan) -> Result<Submi
     Ok(Submit::Queue)
 }
 
+/// What the lit frame reads: the world, the one shared field of its revision, the look's tables and the clock of the waves.
+pub(crate) struct LitSources<'a> {
+    pub world: &'a crate::worldfield::WorldTerrain,
+    pub field: &'a dyn planet_generators::height::HeightField,
+    pub look: &'a planet_frame::look::file::LookParams,
+    pub liquids: &'a planet_world_def::LiquidTable,
+    pub lod: &'a planet_frame::LodParams,
+    pub time_s: f64,
+}
+
+/// What the lit frame keeps from frame to frame: the water plan cache, the river coverage, the fine-channel atlas and the surface material rules.
+pub(crate) struct LitCaches<'a> {
+    pub water: &'a mut planet_frame::water::WaterTileCache,
+    pub river_cov: &'a mut Option<crate::rivers::RiverCoverage>,
+    /// Where the coverage's missing tiles are built (REND-064); none builds them in the call.
+    pub river_share: Option<planet_streaming::jobs::Share>,
+    pub river_sys: Option<std::sync::Arc<planet_streaming::jobs::JobSystem>>,
+    pub atlas: &'a mut Option<crate::atlasplan::RunAtlas>,
+    /// The slots one plan builds at most (`None`: the renderer's own bound), and the share that builds them off the frame thread.
+    pub atlas_builds: Option<usize>,
+    pub atlas_share: Option<planet_streaming::jobs::Share>,
+    pub material: &'a mut crate::matplan::MaterialRules,
+    /// The cover feed of `--cover on` (REND-096): `None` leaves the plan without a cover part.
+    pub cover: Option<&'a mut crate::coverfeed::CoverFeed>,
+}
+
+/// How the material part finds a tile's driver ranges (REND-094): from the renderer's resident tiles (the window), or computed from the field.
+pub(crate) enum TileRanges<'a> {
+    Renderer(&'a dyn Fn(planet_core::TileId) -> Option<planet_frame::one_material::TileDriverRanges>),
+    Field { radius_m: f64 },
+}
+
+/// What the river plan of a frame did (REND-062), for the callers that count it.
+pub(crate) struct RiverStats {
+    pub ns: u64,
+    pub not_ready: u32,
+    pub cache_bytes: usize,
+    pub nodes: usize,
+    pub dropped: u32,
+    pub reader_bytes: usize,
+}
+
+/// What [`assemble_lit`] made.
+pub(crate) struct LitAssembly {
+    pub plan: TerrainPlan,
+    pub river: Option<RiverStats>,
+    pub atlas: Option<crate::atlasplan::AtlasFrame>,
+}
+
+/// The one assembly of a lit frame (VIEW-038): `lit` on `base`, then the water of the nodes that carry water, the rivers, the fine-channel
+/// atlas and the surface material part, in that order. The window and the lit perf harness both call it: a frame time measured by the
+/// harness is the time of the frame the window draws.
+pub(crate) fn assemble_lit(
+    src: &LitSources<'_>,
+    caches: &mut LitCaches<'_>,
+    lit: planet_frame::look::LitPlan,
+    base: &TerrainPlan,
+    ranges: TileRanges<'_>,
+) -> Result<LitAssembly, String> {
+    use planet_frame::water::{plan_water, WaterRequest, WaterView};
+    let mut plan = base.clone();
+    plan.lit = Some(lit);
+    // The water of the frame (ADR 0041, ADR 0051 point 6): decided by one query of the field W per new tile; the lakes (the baked water and
+    // the live flood) answer under the live surface (REND-065): the CPU water is what the pass draws.
+    let field = src.field;
+    let surface = |d: planet_core::Vec3| field.height(d);
+    let water = {
+        let (look, liquids, lod, cache) = (&src.look.water, src.liquids, src.lod, &mut *caches.water);
+        src.world.with_water_over(Some(&surface), |wf| {
+            let req = WaterRequest {
+                source: wf,
+                map: &planet_core::cube::TangentWarp,
+                liquids,
+                look,
+                lod,
+                time_s: src.time_s,
+                view: WaterView::Lit,
+                cut: Some(field),
+                lakes: src.world.lake_masks(),
+            };
+            plan_water(&req, cache, &plan)
+        })?
+    };
+    if let Some(w) = water {
+        plan.water = Some(w.map_err(|e| e.to_string())?);
+    }
+    // The rivers of the frame (REND-062): the plan is a lookup in the coverage cache, missing tiles are built off the frame path; a
+    // coverage built over another source (another commit) is dropped with its cache.
+    let mut river = None;
+    if let Some(rs) = src.world.rivers() {
+        if caches
+            .river_cov
+            .as_ref()
+            .is_some_and(|c| std::sync::Arc::as_ptr(c.source()).cast::<()>() != std::sync::Arc::as_ptr(rs).cast::<()>())
+        {
+            *caches.river_cov = None;
+        }
+        let (share, sys) = (caches.river_share.clone(), caches.river_sys.clone());
+        let cov = caches
+            .river_cov
+            .get_or_insert_with(|| crate::rivers::RiverCoverage::new(rs.clone(), crate::rivers::COVERAGE_CACHE_BYTES, share, sys));
+        let t = std::time::Instant::now();
+        let frame = cov.plan(&plan)?;
+        river = Some(RiverStats {
+            ns: u64::try_from(t.elapsed().as_nanos()).unwrap_or(u64::MAX),
+            not_ready: frame.not_ready,
+            cache_bytes: frame.cache_bytes,
+            nodes: frame.plan.nodes.len(),
+            dropped: frame.plan.dropped,
+            reader_bytes: rs.reader().bytes(),
+        });
+        plan.rivers = Some(frame.plan);
+    }
+    // The fine-channel atlas (STRM-090): the nodes whose edge spans 12 to 48 cells of the plane read the plane's own cells; the nearest are built first.
+    let mut atlas_frame = None;
+    if let Some(readers) = src.world.channel_readers() {
+        if caches.atlas.as_ref().is_some_and(|a| !a.serves(readers)) {
+            *caches.atlas = None;
+        }
+        let (builds, share) = (caches.atlas_builds, caches.atlas_share.clone());
+        let atlas = caches.atlas.get_or_insert_with(|| crate::atlasplan::RunAtlas::new(readers.clone(), builds, share));
+        atlas_frame = Some(atlas.plan(&mut plan)?);
+    }
+    // The surface material part (REND-080, REND-094): after the water and the atlas.
+    // A live drag of the table alone keeps the geometry epoch, so the material rules keep their per-tile caches (WDEF-022). The epoch is read
+    // before the definition (as `WorldTerrain::field` does): a swap between the two reads gives an epoch older than the definition, never newer.
+    let epoch = src.world.geometry_epoch();
+    let def = src.world.definition();
+    let body = planet_world_def::BodyId::PLANET;
+    caches.material.bind_geometry(epoch);
+    match ranges {
+        TileRanges::Renderer(lookup) => caches.material.attach_with_ranges(&def, body, &src.look.surface_material, &mut plan, lookup)?,
+        TileRanges::Field { radius_m } => {
+            caches.material.attach_with_field(&def, body, &src.look.surface_material, field, radius_m, &mut plan)?
+        }
+    }
+    // The cover part (REND-096, X2): the resident placement cells around the camera, after every other part; only with the feed on.
+    if let Some(feed) = caches.cover.as_deref_mut() {
+        plan.cover = Some(feed.plan(src, &base.camera)?);
+    }
+    Ok(LitAssembly { plan, river, atlas: atlas_frame })
+}
+
+/// The world's shared field of its current revision, with the cold build timed: a call that builds (not one that reads the cached `Arc`)
+/// logs `field: revision R cold build N ms` (a timing line, no gate).
+pub(crate) fn timed_field(
+    world: &crate::worldfield::WorldTerrain,
+) -> Result<std::sync::Arc<dyn planet_generators::height::HeightField>, String> {
+    let started = std::time::Instant::now();
+    let field = world.field()?;
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    if ms >= COLD_FIELD_MIN_MS {
+        eprintln!("field: revision {} cold build {ms:.1} ms", field.item_revision());
+    }
+    Ok(field)
+}
+
+/// A field call slower than this built the field (a cached `Arc` is returned in microseconds).
+const COLD_FIELD_MIN_MS: f64 = 20.0;
+
 #[cfg(test)]
 mod tests {
     /// The app's sources outside this file, with comments, strings and test modules left in (a call in any of them would count).
@@ -234,6 +394,35 @@ mod tests {
                     line.trim()
                 );
             }
+        }
+    }
+
+    // spec: VIEW-038
+    #[test]
+    fn one_assembly_makes_the_lit_plan_of_the_window_and_the_harness() {
+        let sources = app_sources();
+        // The water, river, atlas and cover plans of a frame are made only in `assemble_lit`.
+        for (name, text) in &sources {
+            if name == "src/framestep.rs" {
+                continue;
+            }
+            for (i, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                assert!(
+                    !code.contains("plan_water(")
+                        && !code.contains("RunAtlas::new(")
+                        && !code.contains(".attach_with_ranges(")
+                        && !code.contains("plan.cover = "),
+                    "{name}:{}: a lit-plan part assembled outside framestep::assemble_lit (VIEW-038): {}",
+                    i + 1,
+                    line.trim()
+                );
+            }
+        }
+        // The window and the lit perf harness both run it.
+        for f in ["src/window.rs", "src/litperf.rs"] {
+            let text = &sources.iter().find(|(n, _)| n == f).unwrap_or_else(|| panic!("{f} missing")).1;
+            assert!(text.contains("framestep::assemble_lit("), "{f} does not run framestep::assemble_lit");
         }
     }
 }

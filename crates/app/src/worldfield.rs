@@ -263,8 +263,8 @@ impl CommitRegion {
 /// Identifies the exact inputs from which [`WorldTerrain::field`] builds a shareable `Arc<dyn HeightField>`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FieldCacheKey {
-    def_ptr: usize,
-    def_rev: u64,
+    /// The geometry epoch ([`WorldTerrain::geometry_epoch`]): a swap of the surface-material table alone leaves it (WDEF-022).
+    geometry_epoch: u64,
     coupled_lens: u8,
     coupled_maps_ptr: usize,
     lakes_ptr: usize,
@@ -288,6 +288,9 @@ pub struct WorldTerrain {
     src: Arc<dyn LatticeSource + Send>,
     /// Shared height field cached per [`FieldCacheKey`] so frame plans, residency passes, and tile loads reuse one build per revision.
     cached_field: std::sync::RwLock<Option<CachedField>>,
+    /// Counts the definitions that can change a height, a region or a flood (every [`WorldTerrain::set_definition`]); a swap of the surface-material
+    /// table alone ([`WorldTerrain::set_surface_material_only`]) does not move it, so the field, the floods and the material plan's tile caches stay.
+    geometry_epoch: std::sync::atomic::AtomicU64,
     /// Serializes cold field builds so concurrent threads at startup or after an edit build exactly once.
     field_build_lock: std::sync::Mutex<()>,
     has_bake: bool,
@@ -396,6 +399,36 @@ impl planet_generators::wet_floor::FloorLattice for SharedFloor {
     }
 }
 
+/// The liquid over a direction for GEN-221 reads: the body's sea over the bake's ocean mask and the live lakes (the commit's baked water and the live flood).
+struct WorldLiquid<'a> {
+    sea: Option<planet_generators::surface_material::SeaLiquid<'a>>,
+    lakes: Option<&'a planet_generators::lake_flood::LiveLakes>,
+}
+
+impl planet_generators::surface_material::LiquidSource for WorldLiquid<'_> {
+    fn identity(&self) -> u64 {
+        use planet_generators::lake_water::LakeMaskSource;
+        let sea_id = self.sea.as_ref().map_or(0, planet_generators::surface_material::LiquidSource::identity);
+        let (lake_id, lake_rev) = self.lakes.map_or((0, 0), |l| (l.identity(), l.revision()));
+        planet_core::hash::hash_u64s(0x776c_6971, &[sea_id, lake_id, lake_rev])
+    }
+
+    fn depth_m(&self, d: planet_core::Vec3, h_m: f64) -> Result<f64, String> {
+        use planet_generators::lake_water::LakeMaskSource;
+        let mut depth = match &self.sea {
+            Some(sea) => sea.depth_m(d, h_m)?,
+            None => 0.0,
+        };
+        if let Some(lakes) = self.lakes {
+            let (face, i, j) = planet_generators::lake_flood::direction_cell(&TangentWarp, lakes.cells() as i64, d);
+            if let Some(cell) = lakes.lake_at(face, i, j).map_err(|e| format!("the lake mask at {d:?}: {e:?}"))? {
+                depth = depth.max((cell.level_m - h_m).max(0.0));
+            }
+        }
+        Ok(depth)
+    }
+}
+
 impl WorldTerrain {
     /// Resolve the height field of `def` (refusing an unknown id) and bake what it reads at `global_res` cells per face edge.
     pub fn open(def: WorldDefinition, global_res: u32) -> Result<WorldTerrain, String> {
@@ -460,6 +493,7 @@ impl WorldTerrain {
             kind,
             src,
             cached_field: std::sync::RwLock::new(None),
+            geometry_epoch: std::sync::atomic::AtomicU64::new(1),
             field_build_lock: std::sync::Mutex::new(()),
             has_bake: kind.needs_bake(),
             bake_key,
@@ -573,6 +607,7 @@ impl WorldTerrain {
             kind,
             src: Arc::new(SharedStore(src)),
             cached_field: std::sync::RwLock::new(None),
+            geometry_epoch: std::sync::atomic::AtomicU64::new(1),
             field_build_lock: std::sync::Mutex::new(()),
             has_bake: true,
             bake_key,
@@ -788,6 +823,7 @@ impl WorldTerrain {
             ));
         }
         *current = def;
+        self.geometry_epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         drop(current);
         // Drop the cached field immediately so the next read rebuilds cleanly on the new definition revision.
         *self.cached_field.write().expect("cached field write") = None;
@@ -796,6 +832,32 @@ impl WorldTerrain {
         if let Err(why) = self.refresh_flood() {
             eprintln!("warning: {why}");
         }
+        Ok(())
+    }
+
+    /// The epoch of the geometry the definition describes (heights, regions, floods): it moves on every [`WorldTerrain::set_definition`] and stays
+    /// across a [`WorldTerrain::set_surface_material_only`].
+    pub fn geometry_epoch(&self) -> u64 {
+        self.geometry_epoch.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Replace the definition by one that differs from the live one in the surface-material table alone (a live drag of a curve, WDEF-021): the
+    /// table is outside `hash` and `base_hash` (WDEF-022), so no height, region or lake changes. The field, the floods, the geometry epoch and
+    /// every cache keyed on it stay; the probe and the material plan read the new table from the definition. A definition whose `hash` or `base_hash`
+    /// differs is refused and nothing changes (an edit of the items takes [`WorldTerrain::set_definition`]). The guard is the two hashes: a caller must build `def` from the live definition with only the table replaced
+    /// (`worldload::apply_surface_material_preserving_items`), because the hashes do not cover a region's surface type, its mode-0 points or the relief table.
+    pub fn set_surface_material_only(&self, def: Arc<WorldDefinition>) -> Result<(), String> {
+        let mut current = crate::stall::write(&self.def, "definition lock (write)");
+        if def.base_hash() != current.base_hash() || def.hash() != current.hash() {
+            return Err(format!(
+                "not a surface-material-only change (hash {:016x} against {:016x}, base {:016x} against {:016x}): use set_definition",
+                def.hash(),
+                current.hash(),
+                def.base_hash(),
+                current.base_hash()
+            ));
+        }
+        *current = def;
         Ok(())
     }
 
@@ -1423,45 +1485,48 @@ impl WorldTerrain {
         field: &dyn HeightField,
         d: planet_core::Vec3,
     ) -> Option<planet_editor::material_probe::MaterialProbe> {
-        use planet_generators::lake_water::LakeMaskSource;
-        use planet_generators::surface_material::{surface_material_at, LiquidSource, MaterialSources, SeaLiquid};
-
-        struct WorldLiquid<'a> {
-            sea: Option<SeaLiquid<'a>>,
-            lakes: Option<&'a planet_generators::lake_flood::LiveLakes>,
-        }
-
-        impl LiquidSource for WorldLiquid<'_> {
-            fn identity(&self) -> u64 {
-                let sea_id = self.sea.as_ref().map_or(0, LiquidSource::identity);
-                let (lake_id, lake_rev) = self.lakes.map_or((0, 0), |l| (l.identity(), l.revision()));
-                planet_core::hash::hash_u64s(0x776c_6971, &[sea_id, lake_id, lake_rev])
-            }
-
-            fn depth_m(&self, d: planet_core::Vec3, h_m: f64) -> Result<f64, String> {
-                let mut depth = match &self.sea {
-                    Some(sea) => sea.depth_m(d, h_m)?,
-                    None => 0.0,
-                };
-                if let Some(lakes) = self.lakes {
-                    let (face, i, j) = planet_generators::lake_flood::direction_cell(&TangentWarp, lakes.cells() as i64, d);
-                    if let Some(cell) = lakes.lake_at(face, i, j).map_err(|e| format!("the lake mask at {d:?}: {e:?}"))? {
-                        depth = depth.max((cell.level_m - h_m).max(0.0));
-                    }
-                }
-                Ok(depth)
-            }
-        }
+        use planet_generators::surface_material::{surface_material_at, MaterialSources};
 
         let def = self.definition();
-        let sea_level_m = def.sea(BodyId::PLANET).ok()?.level_m;
-        let ocean_identity = u64::from_le_bytes(self.bake_key[..8].try_into().ok()?);
-        let sea = self.ocean.as_deref().map(|ocean| SeaLiquid { ocean, ocean_identity, level_m: sea_level_m });
-        let liquid = WorldLiquid { sea, lakes: self.lakes.as_deref() };
+        let (sea, lakes) = self.liquid_parts(&def)?;
+        let liquid = WorldLiquid { sea, lakes };
         let sources = MaterialSources { field, channels: self.erosion.as_ref().and_then(|e| e.channels.as_deref()), liquid: &liquid };
         let answer = surface_material_at(&def, BodyId::PLANET, &sources, d).ok()?;
         let table = def.surface_material(BodyId::PLANET);
         Some(planet_editor::material_probe::MaterialProbe::from_drivers(&table, answer.drivers, answer.surface_type))
+    }
+
+    /// The sea and the lakes of this world as GEN-221's liquid source parts (`None` when the sea level or the bake key is unreadable).
+    fn liquid_parts<'a>(
+        &'a self,
+        def: &WorldDefinition,
+    ) -> Option<(Option<planet_generators::surface_material::SeaLiquid<'a>>, Option<&'a planet_generators::lake_flood::LiveLakes>)> {
+        let sea_level_m = def.sea(BodyId::PLANET).ok()?.level_m;
+        let ocean_identity = u64::from_le_bytes(self.bake_key[..8].try_into().ok()?);
+        let sea = self.ocean.as_deref().map(|ocean| planet_generators::surface_material::SeaLiquid {
+            ocean,
+            ocean_identity,
+            level_m: sea_level_m,
+        });
+        Some((sea, self.lakes.as_deref()))
+    }
+
+    /// Run `f` with the cover placement reads of this world over `field` (REND-096, GEN-241): GEN-221's drivers, the height, the lake-aware liquid and the slope, the body's
+    /// surface material table and its radius. `None` when the world cannot give them (no sea level, no body radius).
+    pub fn with_cover_inputs<R>(
+        &self,
+        field: &dyn HeightField,
+        f: impl FnOnce(&planet_generators::cover::Gen221Inputs<'_>, &planet_world_def::surface_material::SurfaceMaterialTable, f64) -> R,
+    ) -> Option<R> {
+        use planet_generators::surface_material::MaterialSources;
+        let def = self.definition();
+        let (sea, lakes) = self.liquid_parts(&def)?;
+        let liquid = WorldLiquid { sea, lakes };
+        let sources = MaterialSources { field, channels: self.erosion.as_ref().and_then(|e| e.channels.as_deref()), liquid: &liquid };
+        let inputs = planet_generators::cover::Gen221Inputs::new(&def, BodyId::PLANET, sources).ok()?;
+        let table = def.surface_material(BodyId::PLANET);
+        let radius = inputs.radius_m();
+        Some(f(&inputs, &table, radius))
     }
 
     /// Live cursor surface-material and driver probe at `d` (`GEN-221`, `WDEF-021`).
@@ -1658,6 +1723,8 @@ impl WorldTerrain {
     /// Return the shared height field for the current field revision (rebuilt only when the definition, coupled lens/maps,
     /// lake source, water-bound flag, or plain-read flag changes). Frame plans, residency passes, and tile loads share one build.
     pub fn field(&self) -> Result<Arc<dyn HeightField>, String> {
+        // The epoch before the definition: a swap between the two reads gives a key older than the definition, never a newer one.
+        let geometry_epoch = self.geometry_epoch();
         let def = self.definition();
         let lens = self.coupled_lens();
         let maps = if lens.is_some() {
@@ -1669,8 +1736,7 @@ impl WorldTerrain {
             None
         };
         let key = FieldCacheKey {
-            def_ptr: Arc::as_ptr(&def) as usize,
-            def_rev: def.revision(),
+            geometry_epoch,
             coupled_lens: match lens {
                 None => 0,
                 Some(CoupledLens::Height) => 1,

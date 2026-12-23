@@ -2332,14 +2332,14 @@ Detail:
 - **THEN** the first three read NaN and the bowl reads 0
 
 ### Requirement: TEST-156 The planet bake tests' slot rule is checked
-A tier-A test SHALL check BUILD-070's overrides: the 4-slot one (`threads-required = 4`, no slow-timeout, no test group, at least 20 names, no name twice, and each name's function a `#[test]` function of `crates/app/src`) and the run-alone one, which comes before it in the file (`threads-required = "num-test-threads"`, no slow-timeout, no retries, no test group, at least 3 names, each a `#[test]` function of `crates/app/src`).
+A tier-A test SHALL check BUILD-070's overrides: the 4-slot one (`threads-required = 4`, no slow-timeout, no test group, at least 20 names, no name twice, and each name's function a `#[test]` function of `crates/app/src`) and the run-alone one in `oracle_all`, which comes before it in the file (`threads-required = "num-test-threads"`, no slow-timeout, no retries, no test group, at least 3 names, each a `#[test]` function of `crates/app/tests/oracle_*.rs`).
 
 Verify: A
 Status: active
-Source: Lead 2026-11-26, lead 2026-11-30 (S4), BUILD-070
+Source: Lead 2026-11-26, lead 2026-11-30 (S4), ag2 companion `EFF B` F6 (2026-12-22: region-bake tests moved to `oracle_region_bake.rs`), BUILD-070
 
 #### Scenario: A renamed test
-- **WHEN** a name in the override is not a function of `crates/app/src`
+- **WHEN** a name in the 4-slot override is not a function of `crates/app/src` or a name in the run-alone override is not a function of `crates/app/tests/oracle_*.rs`
 - **THEN** the test fails, naming it
 
 ### Requirement: TEST-157 The lean wave-1 paths are checked bit for bit
@@ -2459,13 +2459,13 @@ Source: Lead 2026-11-27 (the combined sprint process plan's item 6), BUILD-075
 - **THEN** the first gives two problems naming the record, and the second none
 
 ### Requirement: TEST-165 A region of a regions file bakes and opens as a commit
-A tier-A test SHALL write a regions file with one 2x2 land box, read it back, bake the box with `bake_entry` over the production base of a single-planet definition on a small layout of the production shape, and open the commit with `--commit`'s in-memory path (VIEW-069).
+A tier-B test (`oracle_region_bake`) SHALL write a regions file with one 2x2 land box, read it back, bake the box with `bake_entry` over the production base of a single-planet definition on a small layout of the production shape, and open the commit with `--commit`'s in-memory path (VIEW-069).
 It SHALL check the derived states before and after the bake, and after a moved box, another layout and an item put into the world from an `--items` folder.
 Tier-A tests SHALL also check the format's refusals, the shared box rule against `RegionSpec::check` in the production layout, and `bake-region`'s options and plan.
 
-Verify: A
+Verify: B
 Status: active
-Source: owner 2026-11-28 (S-Region-Authoring E1 gate), WDEF-019, BUILD-078
+Source: owner 2026-11-28 (S-Region-Authoring E1 gate), ag2 companion `EFF B` F6 (2026-12-22: moved multi-second region-bake test to tier B `oracle_all`), WDEF-019, BUILD-078
 
 #### Scenario: End to end
 - **WHEN** the box is baked and opened
@@ -2479,14 +2479,14 @@ Source: owner 2026-11-28 (S-Region-Authoring E1 gate), WDEF-019, BUILD-078
 Tier-A tests SHALL drive `planet::regionedit` and `EditRuntime` headless: snapping and clamping against `check_box` at every face and band edge, place, move, resize and delete with the file reread, the refusals, the lines on the ground, and the Regions events in the panel rig.
 A tier-A test SHALL bake a placed box with `bake_entry` on a small layout of the production shape and see its row go `unbaked`, `ready`, then `stale` after an item edit, with its open command.
 A tier-A test SHALL check that the editor's inputs id for `--seed N` with `--items` equals `bake-region`'s.
-A tier-A test SHALL bake two adjacent boxes one after the other, open both together (VIEW-079), and see both drop out after an item edit.
+A tier-B test SHALL bake two adjacent boxes in turn, open both together (VIEW-079), and see both drop out after an item edit.
 
-Verify: A
+Verify: A, B
 Status: active
-Source: owner 2026-11-28 (S-Region-Authoring E2 gate; D2), VIEW-077, VIEW-079, TEST-165
+Source: owner 2026-11-28 (S-Region-Authoring E2 gate; D2), ag2 companion `EFF B` F6 (2026-12-22: moved two-region bake test to tier B `oracle_all`), VIEW-077, VIEW-079, TEST-165
 
 #### Scenario: End to end headless
-- **WHEN** the tests run on the software adapter's tier A
+- **WHEN** the tests run in tiers A and B
 - **THEN** every box the editor put passes `check_box`, the states follow the bake and the edit, and the editor's and the bake's inputs ids agree
 
 ### Requirement: TEST-167 The epic checks are tested on files and on the repository
@@ -2568,7 +2568,7 @@ Source: lead 2026-11-29 (S-Erosion-1 side track), REND-065, REND-069; owner 2026
 - **THEN** the coarse node's mask is wet at the two samples whose footprints hold it, where the nearest-cell read made it dry
 
 ### Requirement: TEST-175 The look-compare tool on fixtures
-Tier-A tests SHALL cover the command line (a variant's options, the refusals of BUILD-085, the `capture-stills` arguments, `variants.txt` and the step-row arguments), the difference panel and its numbers on synthetic stills, the composed sheet's layout, the sheets of the poses every variant has, `index.md`, and the step scale of `look-sheet --steps` on a crop store.
+Tier-A tests SHALL cover the command line (a variant's options, the refusals of BUILD-085, the `capture-stills` arguments (with and without `--ground-pack`), `variants.txt` and the step-row arguments), the difference panel and its numbers on synthetic stills, the composed sheet's layout, the sheets of the poses every variant has, `index.md`, and the step scale of `look-sheet --steps` on a crop store.
 
 Verify: A
 Status: active
@@ -3905,6 +3905,33 @@ Source: S-Erosion-10 side track S1 (lead handoff 2026-12-19), BUILD-095, BUILD-0
 - **WHEN** the `xtask` unit tests for `BUILD-095` and `BUILD-096` run
 - **THEN** scoped selections match affected modules plus the fixed smoke set, every mapped module exists in its `gpu_all.rs` aggregator, `--full` and `--declared` and global paths select full tier C, `prepush` acquires the heavy lock exclusively with FIFO waiting, and docs-only `prepush` without `--full` remains slotless
 
+### Requirement: TEST-252 Production-path work counts on a recorded camera path hold against main's frozen baseline
+A tier-B test SHALL drive one recorded camera path through the viewer's own pipelined loop (`pipelined::run_script` in lockstep, through `pathcount::run_path_counts`, which reimplements no loop) over an in-memory world on the software adapter, and SHALL assert each gated count at HEAD against main's frozen baseline on the same path, world and arguments by the per-counter rules of the Detail. The path proof (Detail) SHALL hold in the same run.
+
+Verify: B
+Status: active
+Source: owner 2026-12-21, S-Erosion-10 E2 gate; `lanes/digest/review/2026-12-21-test252-feasibility.md`
+Detail:
+- counters, additive: `StreamStats.requests_made` (requests that entered the streamer's queue), `FrameLog.capped` (leaves of the drawn plan with `PlanNode.capped`, LOD-012), `RunSummary` returned by `run_script` (the world's `field_builds` delta from before the rig, `WorkerCounts`, `StreamStats`, one settled frame per request with its plan hash, blank and capped counts); in lockstep the rig's clock is an injected `FakeClock` advanced 17 ms per loop iteration (CON-04; the prefetch reads the camera's speed on the clock, so on the system clock `submitted`, `requests_made` and `field_builds` vary by about 1 % between runs) and the run ends by waiting for the worker and the generation to go idle, so the counters are a function of the script (repeated 3 times, equal in every counter; not asserted in the test);
+- path: `crates/app/tests/data/test252-path.txt`, the moving part of the F9 capture `frame-12418-path.txt` (S-GroundTex-8 flight, 2026-12-17): its 231st sample and every 6th after, 39 poses; the test holds the file's hash (FNV-1a 64, carriage returns removed) and pose count and the baseline names both; one transform: every pose (position, forward, up) rotated about the polar axis (+z) by 208 degrees, from lat -37.37 lon -162.40 (sea floor, -4500 m, on the synthetic world) to lon 45.60 (land, ground 165 to 166 m on every pose); latitude, radius and the path's shape stay the recording's (camera 443 to 684 m over the sphere); the test flies 9 of the 39 poses, spread evenly (indices `k * 38 / 8`: 0, 4, 9, 14, 19, 23, 28, 33, 38), the owner's cut to stay inside the tier-B time limit (owner, 2026-12-21; 13 poses took 210 s);
+- world: `WorldTerrain::open_class` at 256 cells per face edge, seed 7, with an empty erosion layer (98,304 cells per face edge, tiles of 768, halo 64; the field of `examples/relief_timing.rs`), since the local relief is a stage of the erosion field (GEN-230); two variants: no relief table (the crease band) and the default Earth world's shipped recipe table (`worldfield::default_world`, GEN-238); request template: 16 cells, tau 3, 256 x 192, the production floor and finest level, 4 tile workers;
+- gate (owner, 2026-12-21), the same rules in two comparisons: frozen (each variant against its own baseline) and E2 (the earth run against the plain baseline); rules: `field_builds == 0`; `residencies` and `capped` (the sum of `FrameLog.capped` over the synchronous frames) equal, and the held-back leaves equal per pose; `requests_made` at most baseline x 1.005; `submitted` at most baseline + 1; `completed` at most baseline x 1.02 (an E2 allowance; later sprints must not widen it); never on `cancelled`, `dropped`, `superseded` or any time; a failure prints both tables, every counter with baseline, measured value, delta and delta in %; on this path and world `capped` is 0 in every pose in both variants: the faithful held-back share needs the regions variant (tier C, local);
+- frozen baseline: `crates/app/tests/data/test252-main.txt`, recorded once on 2026-12-21 at main 9a7de332f plus the TEST-252 counters (`TEST252_WRITE_BASELINE=1`) and named in the file (`baseline_main`, asserted); re-recording it needs an owner decision line; a change never rewrites it to pass;
+- path proof, asserted in the same run: the fixture's hash and pose count; `submitted` and plans completed at least the poses (the real plan worker ran); `requests_made > 0`, `completed > 0`, `completed <= requests_made` (tiles went through `MeshSource`); every pose settles on `DrawKind::Exact` with `blank == 0`; the plan hash of each settled pose equals that of `plan_terrain_field` over the same field; each pose rotated back by the transform is the recorded pose (position within 1 um, directions within 1e-12); sensitivity: the relief variant differs from the plain one in a settled plan hash, a gated count or a per-pose held-back count, else the test fails with "relief not exercised" and the ground height of every pose;
+- field builds: with the shared field per revision (#2104) the path builds no field (the world's field is built before the run's counter starts); `the_path_builds_one_field_per_revision` (`field_builds <= 1 + edits + legitimate callers`) stays `#[ignore]`: run in one process beside the gate test (two `run_script` rigs at once on the software adapter) it crashed with STATUS_ACCESS_VIOLATION (2026-12-21), tracked in `docs/status.md`;
+- callers: the window, `run_script` and the harnesses share one frame step (`framestep::step`, VIEW-038); the test asserts a table of `.field()` call counts per file of `crates/app/src`, so a new caller fails it until the table and this detail name it; the timed field read of the lit-plan assembly's callers is the one `framestep.rs` entry (`timed_field`, VIEW-038);
+- found by the land path (2026-12-21): before #2104, `MeshKeyer::key` left out the band-limit word that `cache_key_field` adds (GEN-236), so no view of a relief world settled (fixed on main by #2104); the relief stage's lithology is built once per process and seed instead of per field;
+- counts, never times: a time depends on the machine; the test runs on the software adapter, tier B;
+- time limit: the gate test has a declared 300 s nextest limit (`.config/nextest.toml`; owner, 2026-12-21: Windows WARP CI > 180 s, local 105 s, lavapipe 156 s); other tests keep 180 s.
+
+#### Scenario: The path costs no more than main
+- **WHEN** the recorded path runs through the pipelined loop on each world variant
+- **THEN** every pose settles on the synchronous frame over the reference planner's plan, and each gated count holds its rule against the frozen baseline
+
+#### Scenario: A rebuild per call is caught
+- **WHEN** the production path builds a field for each plan, residency pass or tile load
+- **THEN** `field_builds` is above 0 and the gate fails
+
 ### Requirement: TEST-246 Band-limited relief, parent parity, fine exactness and deviation bound
 Tier-A tests SHALL verify `GEN-236` and `GEN-237`: smooth octave fade (`0` at `lambda <= 2 s`, `1` at `lambda >= 4 s`, monotone between); single-pass child parent-band bit-equality with the parent tile's own band across coasts, lakes, rims, bowls, cube edges and corners; fine-level bit-equality with `height(dir)`; `|height(dir) - tile_height| <= tile_deviation_bound_m` across levels; `GEN-203` cap bounds enclosing filtered heights; widened `WaterBook` `min_height` and `TileDriverRanges`; key sensitivity to `BAND_LIMIT_VERSION` and `MESH_VERSION`; wrapper forwarding; and the refreshed `globalperf` step baseline.
 
@@ -3959,3 +3986,49 @@ Source: S-Erosion-10 E2 (`handoff-e2-tonight-2026-12-20.md`), GEN-222, GEN-235, 
 #### Scenario: Break-up invariants and GPU twin parity
 - **WHEN** tier-A and tier-C tests run on recipes with `k = 0` and `k > 0`
 - **THEN** `k = 0` is bit-equal to absent, invalid gains are refused, `k > 0` matches the oracle, cap bounds remain sound, 1 vs 20 threads and cube edges match bit-for-bit, and the WGSL twin agrees within `1 mm` and `1e-5`
+
+### Requirement: TEST-253 Instancing bench, GPU cull differential, base gap and backlit grass oracles
+Tier-A, tier-B and tier-C tests SHALL verify `REND-008`, `REND-011` and `REND-095` (`docs/design/instancing-testability.md` IC3, IC4, IC5, IC8, Q3, Q4): procedural mesh library validity, IC3 progressive thinning and shared-border continuity, IC4 GPU/CPU cull parity, indirect-equals-per-draw and repeat-run pixel determinism, depth prepass overdraw reduction for geometry and alpha-card grass, `DebugKind` colours, IC8 backlit grass transmission and layer-1 shadow upsample flicker, IC5 base-gap metrics on ADR 0144 band-limited tiles, shader-scan and WGSL validation checks, zero-when-off `InstancePathCounters`, CLI smokes, and zero golden moves (Detail).
+
+Verify: A, B, C
+Status: active
+Source: S-Instancing-1 X1 (`docs/epics/instancing.md` O2, `docs/design/instancing-testability.md` IC3, IC4, IC5, IC8), REND-008, REND-011, REND-095, REND-053
+Detail:
+- Tier A (`crates/frame/tests/instancing.rs`, `crates/generators/tests/instancing_base_gap.rs`, `crates/render/tests/shader_scan.rs`, `xtask/src/testcmd.rs`): procedural mesh library determinism, outward rock winding/normals and bounds (2 rocks, 2 grass clumps in geometry and alpha-card modes); IC3 monotone progressive thinning and shared cell-border density continuity at 100 %, 50 % and 10 % keep; CPU f32 cull order; `InstancePathCounters::is_zero` when off; IC5 `abs(h_auth - h_drawn)` p50/p95/max per distance bin on flat (< 5 deg) and steep (>= 30 deg) ground over `ReliefTable::earth()` tiles vs owner embed skirts (`0.10 m` grass within 45 m, `0.25 m` rocks within 120 m); CON-11 and zero-atomic REND-053 shader scans; and `xtask perf stream instancing-bench` wiring (excluded from `all`).
+- Tier B (`crates/render/tests/oracle_instancing.rs`, `crates/render/tests/oracle_shader_validation.rs`): GPU vs CPU f32 cull and progressive thinning differential parity in ascending order outside stated boundary bands (`REND-008`, `IC4`), and WGSL module validation of all instancing shaders (`REND-002`).
+- Tier C (`crates/render/tests/gpu_instancing.rs`, `crates/app/tests/gpu_instancing_bench.rs`): indirect draw == per-draw (`max |diff| == 0`); repeat-run pixel determinism (`max |diff| == 0`); outward overhead rock lighting; ground-seeded depth prepass overdraw reduction for geometry and alpha-card grass plus underground occlusion check; `DebugKind` distinct kind colours (`CON-18`); IC8 2-degree backlit grass transmission luminance delta (rocks unchanged) and layer-1 half/quarter-res shadow upsample silhouette flicker report; `test-render --scene instancing-bench` and `--perf-smoke` CLI smokes; zero golden candidates.
+
+#### Scenario: Instancing contracts across tiers A, B and C
+- **WHEN** the instancing unit, base-gap, shader-scan, GPU differential/render and CLI smoke tests run
+- **THEN** IC3 border continuity, IC4 GPU/CPU cull parity, indirect == per-draw, repeat-run determinism, prepass overdraw reduction, DebugKind colours, IC8 transmission/upsample checks, IC5 base-gap metrics and CLI smokes all pass with zero golden candidates
+
+### Requirement: TEST-254 Cover placement oracles and the X2 census
+Tier-A tests SHALL verify `GEN-240`, `GEN-241` and `GEN-242` on synthetic worlds (`crates/generators/tests/cover_place.rs`, IC1, IC2, IC9 of `docs/design/instancing-testability.md`), and SHALL log the build time of a cell per class without gating it.
+
+Verify: A
+Status: active
+Source: S-Instancing-2 X1 (X2 census of `spike/instancing-patch`), GEN-240, GEN-241, GEN-242, CON-14, CON-30
+Detail:
+- the census as tests: grass in a rock footprint is 0 (and none in a shrub's, none of a shrub in a rock's), point evaluation equals the built higher cells, density across a cube-face edge, no grid on uniform ground, the cell-edge rule at a cube corner;
+- the build time: `build ms per cell: <class> level L edge E m: T ms, N candidates, K kept` per class on the synthetic flank (an example with the physical cutoff, 2026-12-22: rock 6.8 ms, shrub 7.3 ms, ground cover 35 ms per cell); a real-world cell time is recorded by X2's flight;
+- the production reads are tested on `Reference(5)`: the slope is GEN-221's channel 0 bit for bit, and cells place bit-exactly on 1 and N threads.
+- CON-29 (fresh against incremental after an edit) is the cell cache's, X2's: `place` holds no cache and reads only inputs, and the key words are tested to follow every input.
+
+#### Scenario: The cover oracles
+- **WHEN** `cargo xtask test fast` runs the `cover_place` tests
+- **THEN** every GEN-240 to GEN-242 scenario passes and the log holds the timing line per class
+
+### Requirement: TEST-255 Cover draw oracles: the part, the pass, the feed and the base gap
+Tests SHALL verify `REND-096`: the cover part's text round trip and key (tier A), the feed's cells near the camera and the drawn height (tier A), the cover pass in the lit frame on the software adapter (tier C), and, with the switch off, zero golden moves (`cargo xtask test gpu` gives no candidate).
+
+Verify: A, C
+Status: active
+Source: S-Instancing-2 X2, REND-096, TEST-253, CON-03
+Detail:
+- tier A: `crates/frame/src/cover.rs` (round trip, key), `crates/app/src/coverfeed.rs` (the X2 table, the nearest-first cells within the range, the drawn height at a vertex), the single-assembly scan of `framestep.rs` (`plan.cover` is set only there);
+- tier C: `crates/render/tests/gpu_cover.rs` (resident cell drawn and counted, a repeat frame identical, stale and missing and evicted cells counted and not drawn, a rock in the air drawn as the control, a rock 100 km under the ground hidden by the depth test);
+- the stills of piedmont at 1.8, 30 and 300 m with the switch off and on (`cargo xtask look-compare`, `PLANET_COVER=1` for the variant): the counts line and the base gap lines of the run are the recorded numbers of the row.
+
+#### Scenario: Switch off moves no golden
+- **WHEN** `cargo xtask test gpu` runs on a build with the cover pass
+- **THEN** no golden candidate is made by the change, and the plan text of every recorded plan is what it was

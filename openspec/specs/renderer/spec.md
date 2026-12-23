@@ -115,15 +115,15 @@ Source: CON-21, report §8
 - **THEN** its output begins with an `adapter:` line naming backend, name and device type
 
 ### Requirement: REND-008 GPU culling differential
-GPU-side culling, when added for instances, SHALL be covered by a differential test against a CPU reference on the software adapter.
+GPU-side instance culling and progressive distance thinning SHALL be covered by a differential test against the CPU f32 reference (`REND-011`) on the software adapter. Compaction into compacted visible buffers and `DrawIndexedIndirectArgs` SHALL preserve deterministic ascending input index order per kind without atomic ordering races (`REND-053`), and two independent GPU runs SHALL produce bit-identical pixels.
 
-Verify: B
-Status: planned
-Source: CON-03, ADR 0009
+Verify: B, C
+Status: active
+Source: CON-03, CON-14, ADR 0009, S-Instancing-1 X1 (O2), `docs/design/instancing-testability.md` (IC3, IC4)
 
 #### Scenario: Differential
-- **WHEN** a GPU culling pass and the CPU reference run on the same instances and frustum
-- **THEN** the visible sets are equal
+- **WHEN** the GPU compute culling and progressive distance thinning pass and the CPU f32 reference run on the same cell-local instances, frustum side planes and distance fade window
+- **THEN** outside the stated f32 plane (`1e-4 * (1 + |rel|)`) and thinning-rank (`1e-5`) boundary bands the visible index lists per kind are equal in exact ascending order, indirect counts match, and repeat GPU renders have `max |diff| == 0`
 
 ### Requirement: REND-009 Terrain mesh
 Each terrain tile SHALL be a regular grid whose vertices are float32 offsets from the tile origin (quantisation at the finest level at most 1 mm), with unit outward normals, a morph target on the parent grid for every vertex (a position and a height), skirts hanging below the border vertices, and border vertices of neighbouring tiles of the same level, also across cube faces, agreeing within float32 rounding of the tile-local offsets in position and having equal normals (computed from a tangent frame that depends only on the vertex direction, not on a tile lattice).
@@ -164,15 +164,19 @@ Source: report §10, CON-04
 - **THEN** it keeps looking at the planet centre and the distance stays constant
 
 ### Requirement: REND-011 Instance culling reference
-The instance path SHALL have a CPU reference that conservatively culls bounding spheres against the four side planes of the view frustum (keeping every sphere that touches the frustum, possibly also spheres near its corners; no near or far plane), produces indirect draw arguments and camera-relative float32 instance positions, which a GPU culling pass must match (REND-008).
+The instance path SHALL have a CPU reference that conservatively culls bounding spheres against the four side planes of the view frustum (keeping every sphere that touches the frustum, possibly also spheres near its corners; no near or far plane), produces indirect draw arguments and camera-relative float32 instance positions, and provides a cell-local float32 frustum culling and progressive distance thinning reference (`distance_keep_fraction`, smooth Hermite falloff from `fade_start_m` to `fade_end_m` against deterministic per-instance rank `rank_q` in `[0, 1)`) with stated parity bands (`CULL_PLANE_BAND`, `THIN_RANK_BAND`) that the GPU compute culling pass must match (`REND-008`).
 
 Verify: A
 Status: active
-Source: CON-03, CON-11, ADR 0013
+Source: CON-03, CON-11, ADR 0013, S-Instancing-1 X1 (O2), `docs/design/instancing-testability.md` (IC3, IC4)
 
 #### Scenario: Frustum
 - **WHEN** 5,000 instances are culled against a frustum
 - **THEN** exactly the spheres whose centre is not farther outside a side plane than their radius are kept, in ascending order, and the indirect instance count equals their number
+
+#### Scenario: Progressive distance thinning across a cell boundary
+- **WHEN** two neighbouring cells with uniform deterministic instance placement thin at 100 %, 50 % and 10 % keep fractions
+- **THEN** kept density is monotone with distance and agrees across the shared cell border within sampling tolerance with zero seam jump
 
 ### Requirement: REND-012 Render graph
 Rendering SHALL be described by a render graph whose passes declare reads, writes and side effects; compiling it SHALL reject a read without an earlier producer, drop passes whose outputs are unused, and compute transient lifetimes and alias groups of equal memory class.
@@ -1775,3 +1779,61 @@ Detail:
 #### Scenario: The normal length
 - **WHEN** a set's tangent normals are averaged over a mip and stored as direction and g
 - **THEN** the direction times g equals the averaged unnormalised normal within TEST-231's references
+
+### Requirement: REND-095 Instancing bench and GPU-driven instance draw path
+The renderer SHALL provide an off-by-default GPU-driven instance draw path and headless `instancing-bench` (`planet test-render --scene instancing-bench`, `--perf --scene instancing-bench`, and `cargo xtask perf stream instancing-bench`, not part of `all`) behind a clean `MeshLibrary` interface so that scatter placement (O1) and real-GPU cost measurements can plug in without modifying existing terrain paths or moving any golden image.
+
+Verify: A, B, C
+Status: active
+Source: S-Instancing-1 X1 (`docs/epics/instancing.md` O2, `docs/design/instancing-testability.md` IC3, IC4, IC5, IC8, Q3, Q4), CON-03, CON-11, CON-14, CON-18, REND-008, REND-011, REND-053
+Detail:
+- procedural mesh library (`MeshLibrary`, `ProceduralMeshLibrary`, zero external assets): two procedural rock kinds (`RockAngular`, `RockCobble`) and two procedural grass-clump kinds (`GrassTuftShort`, `GrassTuftTall`), with grass renderable both as curved-blade geometry (`GrassRenderMode::Geometry`) and as an alpha-tested crossed-card pass (`GrassRenderMode::AlphaCards`, deterministic 64 x 64 procedural alpha mask, Q3); no shrubs and no trees;
+- cell-local f32 positions relative to an f64 cell origin converted to camera-relative f32 once per cell on the CPU (`CON-11`, `REND-005`), reversed-Z `Depth32Float` depth buffer (`CON-12`);
+- deterministic three-pass GPU compute cull and prefix-sum compaction (`cull_mark` -> `scan_groups` -> `scatter`, zero atomics, `REND-053`) writing `DrawIndexedIndirectArgs` (`first_instance = 0`) and compacted visible instance indices per kind in ascending input order;
+- indirect draw (`InstanceDrawMode::Indirect`) produces pixels bit-identical (`max |diff| == 0`) to explicit per-draw submission (`InstanceDrawMode::PerDraw`);
+- optional depth prepass (`GreaterEqual` depth write followed by `Equal` lit pass) and exact `R16Float` additive overdraw counter reporting covered pixels, shaded and rasterized depth complexity (mean, p95, max), M triangles, M fragments and GPU timestamps (`ms per M triangles`, `ms per M fragments` when `TIMESTAMP_QUERY` is supported) for both geometry and alpha-card grass, with and without depth prepass;
+- deterministic per-kind false-colour instance debug view (`InstanceView::DebugKind`, `CON-18`);
+- backlit 2-degree grass lighting harness (`IC8`): toggleable backlit transmission term (`transmission_on`) and layer-1 half/quarter-resolution depth-aware shadow upsample (`resolve::upsample_shader`) edge-flicker check across consecutive jittered frames;
+- separate `InstancePathCounters` struct (all zeros when instancing is off; never alters `TEST-252` terrain counters);
+- off by default on every existing scene and viewer frame (zero golden moves).
+
+#### Scenario: Indirect matches per-draw and prepass reduces overdraw
+- **WHEN** `instancing-bench` renders dense rocks and grass (geometry and alpha-card modes) via indirect draw and per-draw, with and without depth prepass, and in `DebugKind` view
+- **THEN** indirect and per-draw frames are bit-identical (`max |diff| == 0`), two independent runs are bit-identical, depth prepass lowers shaded overdraw on overlapping grass/rocks, and `DebugKind` displays distinct kind colours
+
+#### Scenario: Backlit grass and shadow upsample (IC8)
+- **WHEN** dense grass is rendered at a 2-degree backlit sun with transmission on vs off, and its depth is passed through the layer-1 half- and quarter-resolution depth-aware shadow upsample across consecutive jittered frames
+- **THEN** transmission increases mean backlit grass-blade luminance while leaving rocks unchanged, and upsampled visibility stays finite in `[0, 1]` with reported silhouette-edge flicker statistics
+
+### Requirement: REND-096 The cover part of the lit frame
+A terrain plan MAY carry a cover part (ADR 0145 point 11): the keys, f64 origins and counts of resident placement cells, their scene-unit sun and sky radiance and their distance thinning. The renderer SHALL draw it in the lit frame after the terrain and its shadow and before the water, through the GPU cull and indirect draw of REND-095, into the HDR scene target against the terrain's reversed-Z depth, lit by the lit plan's sun with the terrain's pre-exposure. Cells are resident and evicted by key; a named cell not resident, or of another count, SHALL not be drawn and SHALL be counted. A plan without the part SHALL draw, and have the text and hash, it had before.
+
+Verify: A, C
+Status: active
+Source: S-Instancing-2 X2, ADR 0145 points 7, 8 and 11 (accepted), REND-008, REND-095, CON-03, CON-11, CON-12, GEN-241
+Detail:
+- the part: `planet_frame::cover::CoverPlan` (`cover` and `cdraw` text lines, floats as hex bits, round-trip; a cell's key is `cover_cell_key(cell, identity)`, the identity folding the placement words, the surface material table, the body's radius and the field's revision, so an edit re-keys the cells it touches);
+- residency: the app queues `CoverOp::Upload(key, InstanceCell)` and `Evict(key)` in the renderer's `CoverInbox`; the renderer applies the queue before it records a frame, and the first upload makes the cover pass (it needs the lit path); each cell has its own buffers and uniforms, so one frame draws many cells; positions are cell-local f32 from the cell's f64 origin, rounded once camera-relative (CON-11);
+- the pass: one compute pass of the cull over the drawn cells (REND-008), then one render pass over the scene target and the terrain's depth (load, keep) with an indirect draw per kind per cell; the fragment is `fs_scene` of the instancing shaders: albedo times the sun's and the sky's scene-unit radiance, no tone map; shadows and the atmosphere's ambient are a later row (O5): the sky term is constant;
+- counts in `TerrainStats::cover` (cells drawn, cells missing, instances in, indirect draws; zero without the part) and `TerrainRenderer::cover_resident` (cells, instances, GPU bytes, uploads, evictions): recorded, never a gate;
+- uploads and builds rank below terrain (BUDG-004, STRM-006): the app feed builds at most `builds_per_plan` cells and `build_ms_per_plan` (8 ms) per plan, all classes in one nearest-first list, the cell's distance measured to its own ground, and draws the cells that are ready; the time of each build is recorded; a still builds them all;
+- known limits of X2: the cover's sun is the unattenuated 1/pi (no atmospheric transmittance) and its sky term an Earth-blue constant scaled by the sun's elevation (it reads no look or atmosphere parameter yet); the base colour is a per-kind constant, not the ground's; no embed below the surface is applied (the gap is measured);
+- the switch is `--cover on` (or `PLANET_COVER=1`), off by default: without it no part is made and no pass is enabled.
+- the base gap (IC5, never a gate): `abs(h_auth - h_drawn)` per class and drawn level on the real LOD path of a still, `h_drawn` the height of the triangle of the node's grid under the instance with each vertex at its morph to the parent band by its distance from the camera (`CoverFeed::base_gap`, `drawn_height_m`; the stitch and cap masks are not applied); a still writes `cover base gap: <class> on level L: N instances, p50, p95, max`; the embed skirts of IC5 (0.10 m grass within 45 m, 0.25 m rock within 120 m) are the references;
+
+#### Scenario: Resident cells in the lit frame
+- **WHEN** a lit frame is rendered without the part, with a resident cell the plan does not name, with a plan that names it, and again with that plan
+- **THEN** the first two frames are pixel-identical, the third changes the picture and counts one cell, two instances and four indirect draws, and the fourth is pixel-identical to the third
+
+#### Scenario: Stale, missing, evicted and hidden cells
+- **WHEN** the plan names a cell with another count, a key that is not resident, an evicted cell, and a cell placed behind the terrain
+- **THEN** the first three are counted missing and not drawn, and the picture is the one without the part; the fourth is drawn and every fragment fails the terrain's depth test
+
+#### Scenario: The part's text
+- **WHEN** a cover part is written as text and read back
+- **THEN** it equals the part, and a plan without the part has no cover line
+
+#### Scenario: The drawn height
+- **WHEN** the drawn height is read at an interior vertex with the morph beyond every distance, and with the morph ended before every distance
+- **THEN** it is the vertex's own height in the first case and its parent-band height in the second, to 1 mm
+

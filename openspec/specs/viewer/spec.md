@@ -895,7 +895,7 @@ Source: opus-planner (2026-10-20), VIEW-024, VIEW-026, VIEW-032, VIEW-085
 - **THEN** the file holds the message, location, backtrace, commit, command line, path text and the log line, and a second request in the same run writes nothing
 
 ### Requirement: VIEW-038 A refused plan makes a measured run invalid
-A run that measures or checks (the perf scenes of editperf, streamperf and litperf, the pipelined loop of test-render, the scheduler ablation) SHALL begin its frames with `ManagedLoop::begin_frame_strict`: from the first frame after the plan worker refused a plan for the frame's own request it returns the error `run invalid: the plan was refused N time(s); first refusal: <message>`, which ends the scene with a non-zero exit. The window's loop keeps `begin_frame` and degrades (VIEW-032). Every frame loop over the real renderer SHALL run the one frame step `framestep::step`, the refusal policy a value (`Refusal::Strict`, `Refusal::Degrade` for the window); no other app code begins a managed frame.
+A run that measures or checks (the perf scenes of editperf, streamperf and litperf, the pipelined loop of test-render, the scheduler ablation) SHALL begin its frames with `ManagedLoop::begin_frame_strict`: from the first frame after the plan worker refused a plan for the frame's own request it returns `run invalid: the plan was refused N time(s); first refusal: <message>`, which ends the scene with a non-zero exit. The window keeps `begin_frame` and degrades (VIEW-032). Every frame loop over the real renderer SHALL run `framestep::step`, the refusal policy a value (`Refusal::Strict`, `Refusal::Degrade`); no other app code begins a managed frame. The lit plan (water, rivers, atlas, material) SHALL be assembled only by `framestep::assemble_lit`, called by the window and the lit perf harness.
 
 Verify: A
 Status: active
@@ -908,6 +908,10 @@ Source: opus-planner (2026-10-20), VIEW-032, VIEW-037; owner (2026-12-21): the w
 #### Scenario: One frame step
 - **WHEN** the app's sources are scanned for managed frame begins, frames-in-flight waits, preview calls and submits counted in flight
 - **THEN** they occur only in `framestep.rs`, and the window, the pipelined loop, the perf driver and the edit harness each call `framestep::step`
+
+#### Scenario: One lit-plan assembly
+- **WHEN** the app's sources are scanned for the water plan, the atlas and the material tile ranges of a frame
+- **THEN** they are made only in `framestep.rs`, and `window.rs` and `litperf.rs` each call `framestep::assemble_lit`
 
 ### Requirement: VIEW-040 A flight over ground the plan refuses prints a few lines, not one per frame
 The window SHALL print, write a refusal report for (`crash::snapshot`) and name in the title notice a plan refusal at most once per cause in `REFUSAL_REPORT_PERIOD_MS` (5 s), a cause being the kind of the refusal and the level of the tile it names (`refusal_cause`; not the tile, the distances or the frame); the line says how many refusals of the cause came in between (`RefusalReporter`). The title SHALL show the count of all refused plans (`plans refused xN`, `PlanPipeline::refused_plans`). The window SHALL also print one line, at most once in `REFUSAL_REPORT_PERIOD_MS` (5 s), saying how many tiles of the drawn plan are held back from refinement because the ground under them is too steep to morph (ADR 0074, `CappedReporter`), and nothing while none is; it is not a refusal and writes no crash report. A refused frame SHALL cost no more than a frame whose plan was made: the request is repeated only when the camera or the definition changed, and the commit of the report is asked of git once per run.
@@ -1464,9 +1468,9 @@ Source: Lead 2026-11-13 (P2 E2), crusader's #124 diagnosis (resident tiles grew 
 ### Requirement: VIEW-072 The base under a commit is the bake's base
 A world that opened a commit in memory (VIEW-069) SHALL give its base B as the bake read it: `bake_base()` returns the C1 read (GEN-107) of the exact lattice of `BakeInputs::base` over the commit's rectangle, equal bit for bit to `bake_region`'s base closure at every cell of the commit's tiles, and the commit's `base_id`; every other world returns none. The drawn ground is B plus the crease detail of the field (GEN-109) plus the layer's change, so it differs from B + L by the detail and not by the base.
 
-Verify: A
+Verify: B
 Status: active
-Source: Lead 2026-11-13 (P2 E1; the premise was a base difference, the probe found none), crusader's #125 line check, VIEW-069, REND-067
+Source: Lead 2026-11-13 (P2 E1; the premise was a base difference, the probe found none), crusader's #125 line check, ag2 companion `EFF B` F6 (2026-12-22: moved multi-second commit-bake test to tier B `oracle_region_bake`), VIEW-069, REND-067
 
 #### Scenario: B at the cells of the commit
 - **WHEN** a commit baked over a region is opened in memory and B is read at cells inside its tiles

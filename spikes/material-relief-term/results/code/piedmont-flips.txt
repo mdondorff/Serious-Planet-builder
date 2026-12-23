@@ -1,0 +1,7 @@
+image | region | isolated flips % of ground | small islands (<64 px) /Mpx ground | speck % | classes
+main/piedmont-m300-mat.png | 0..2560,0..1267 | 0.399 | 1144 | 5.44 | green 83.2, grey 16.8 (of ground)
+k15/piedmont-m300-mat.png | 0..2560,0..1267 | 0.644 | 1294 | 12.02 | green 72.5, grey 27.5 (of ground)
+k30/piedmont-m300-mat.png | 0..2560,0..1267 | 1.207 | 1890 | 17.06 | green 65.2, grey 34.8 (of ground)
+main/piedmont-m300-mat.png | 1240..2480,980..1430 | 1.117 | 1020 | 16.01 | green 86.9, grey 13.1 (of ground)
+k15/piedmont-m300-mat.png | 1240..2480,980..1430 | 0.701 | 504 | 23.52 | green 61.5, grey 38.5 (of ground)
+k30/piedmont-m300-mat.png | 1240..2480,980..1430 | 0.595 | 387 | 24.50 | green 54.8, grey 45.2 (of ground)

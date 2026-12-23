@@ -1200,6 +1200,8 @@ pub struct TerrainStats {
     /// Lake masks of this frame in the coverage atlas, and lake nodes drawn without their mask because no slot was left (REND-065; never silent).
     pub lake_masks: u32,
     pub lake_masks_dropped: u32,
+    /// The cover pass of the frame (REND-096): zero when the plan has no cover part.
+    pub cover: crate::cover::CoverFrameStats,
 }
 
 /// How the renderer submits the planned draws (REND-015). Both draw the same plan in the same order.
@@ -1568,6 +1570,10 @@ pub struct TerrainRenderer {
     measure_variant: MeasureVariant,
     /// The water pass (ADR 0041, ADR 0042 point 2): None until [`enable_water`](TerrainRenderer::enable_water).
     water: Option<WaterGpu>,
+    /// The cover pass (REND-096): None until [`enable_cover`](TerrainRenderer::enable_cover); resident placement cells by key.
+    cover: Option<crate::cover::CoverRenderer>,
+    /// The queue of resident-cell changes the app makes (REND-096): applied before the frame is recorded; the first change enables the cover pass.
+    cover_inbox: crate::cover::CoverInbox,
     /// The body the atmosphere was enabled for: a resize makes the atmosphere path again over the new targets.
     atmosphere_body: Option<planet_frame::look::atmosphere::Atmosphere>,
 }
@@ -2037,6 +2043,8 @@ impl TerrainRenderer {
             lit_objects: 0,
             measure_variant: MeasureVariant::Product,
             water: None,
+            cover: None,
+            cover_inbox: Default::default(),
             atmosphere_body: None,
         }
     }
@@ -2477,6 +2485,62 @@ impl TerrainRenderer {
             w.add_atmosphere(device, &self.bgl, &layouts, lit.path.atmosphere().expect("just enabled"));
             self.lit_objects += w.objects - before;
         }
+    }
+
+    /// Enable the cover pass (REND-096): the cull and draw pipelines for the lit scene target, the procedural meshes and the alpha card. Needs the lit path; off
+    /// until called, and a plan without the cover part draws nothing of it either way.
+    pub fn enable_cover(&mut self, ctx: &GpuContext, library: &dyn planet_frame::instances::MeshLibrary) {
+        assert!(self.lit.is_some(), "enable_lit before enable_cover");
+        if self.cover.is_none() {
+            self.cover = Some(crate::cover::CoverRenderer::new(ctx, library, crate::lit::HDR_FORMAT));
+        }
+    }
+
+    /// A handle to the queue of resident-cell changes: the app uploads and evicts cells through it (REND-096).
+    pub fn cover_inbox(&self) -> crate::cover::CoverInbox {
+        self.cover_inbox.clone()
+    }
+
+    /// Apply the queued cell changes: the first one enables the cover pass (it needs the lit path; without it the changes wait).
+    fn apply_cover_inbox(&mut self, ctx: &GpuContext) {
+        if self.cover_inbox.pending() == 0 || self.lit.is_none() {
+            return;
+        }
+        if self.cover.is_none() {
+            self.enable_cover(ctx, &planet_frame::instances::ProceduralMeshLibrary::build());
+        }
+        for op in self.cover_inbox.drain() {
+            match op {
+                crate::cover::CoverOp::Upload(key, cell) => {
+                    self.upload_cover_cell(ctx, key, &cell);
+                }
+                crate::cover::CoverOp::Evict(key) => {
+                    self.evict_cover_cell(key);
+                }
+            }
+        }
+    }
+
+    pub fn cover_enabled(&self) -> bool {
+        self.cover.is_some()
+    }
+
+    /// Upload the instances of a placement cell under its key (replaces a resident cell of that key); returns the GPU bytes. Panics when the cover pass is not enabled.
+    pub fn upload_cover_cell(&mut self, ctx: &GpuContext, key: u64, cell: &planet_frame::instances::InstanceCell) -> u64 {
+        self.cover.as_mut().expect("enable_cover first").upload_cell(ctx, key, cell)
+    }
+
+    pub fn evict_cover_cell(&mut self, key: u64) -> bool {
+        self.cover.as_mut().is_some_and(|c| c.evict_cell(key))
+    }
+
+    /// The resident cover cells, their instances and GPU bytes (REND-096).
+    pub fn cover_resident(&self) -> crate::cover::CoverResident {
+        self.cover.as_ref().map(crate::cover::CoverRenderer::resident).unwrap_or_default()
+    }
+
+    pub fn cover_resident_keys(&self) -> Vec<u64> {
+        self.cover.as_ref().map(crate::cover::CoverRenderer::resident_keys).unwrap_or_default()
     }
 
     /// Enable the water pass (ADR 0041 points 4 to 6, ADR 0042 point 2): the copy of the scene target the water reads the seabed
@@ -3068,6 +3132,7 @@ impl TerrainRenderer {
         wait: bool,
     ) -> Result<(FrameTiming, TerrainStats), ExecError> {
         let started = std::time::Instant::now();
+        self.apply_cover_inbox(ctx);
         if plan.size != self.size {
             return Err(ExecError::SizeMismatch { plan: plan.size, renderer: self.size });
         }
@@ -3460,6 +3525,8 @@ impl TerrainRenderer {
             l.path.record_pre(&mut encoder, stamps.as_ref());
         }
         let atmosphere_frame = plan.lit.as_ref().is_some_and(|l| l.atmosphere.is_some());
+        // A frame with the cover part keeps the terrain's depth for the cover pass (REND-096).
+        let cover_frame = self.cover.is_some() && plan.lit.is_some() && plan.cover.as_ref().is_some_and(|c| !c.draws.is_empty());
         // A plan that carries the surface material part draws through the pipelines with the function compiled in (REND-080), made on the first such frame;
         // a measurement variant never does (its share holds the function).
         let material_frame =
@@ -3527,7 +3594,11 @@ impl TerrainRenderer {
                     // The composite and the water pass read the depth, so an atmosphere or water frame keeps it.
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
-                        store: if atmosphere_frame || water_frame || shadow_frame { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
+                        store: if atmosphere_frame || water_frame || shadow_frame || cover_frame {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -3605,6 +3676,14 @@ impl TerrainRenderer {
         // The shadow applies to the direct sun term before the water pass copies the scene (the seabed seen through the water is lit).
         if let (Some(l), Some(lit)) = (lit_gpu, plan.lit.as_ref()) {
             l.path.record_shadow_apply(ctx, &mut encoder, lit, visibility_view.as_ref());
+        }
+        // A plan that names cells while the pass does not exist (a replay on a fresh renderer) counts them missing, never silently.
+        if let (None, Some(cp)) = (self.cover.as_ref(), plan.cover.as_ref()) {
+            stats.cover.cells_missing = cp.draws.len() as u32;
+        }
+        // The cover pass (REND-096): the resident cells of the plan over the lit scene target, tested against the terrain's depth, before the water copies the scene.
+        if let (Some(c), Some(cp), Some(_), Some(lit)) = (self.cover.as_ref(), plan.cover.as_ref(), lit_gpu, plan.lit.as_ref()) {
+            stats.cover = c.record(ctx, &mut encoder, cp, lit, &plan.camera, plan.view_projection, color_target, &self.depth_view);
         }
         if let (true, Some(w), Some(wp), Some(l), Some(lit)) =
             (water_frame, self.water.as_ref(), plan.water.as_ref(), lit_gpu, plan.lit.as_ref())

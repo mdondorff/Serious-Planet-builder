@@ -1,0 +1,4 @@
+crates/frame/tests/atmosphere.rs
+crates/generators/tests/local_relief.rs
+crates/generators/tests/relief_shore.rs
+crates/render/tests/oracle_atmosphere.rs

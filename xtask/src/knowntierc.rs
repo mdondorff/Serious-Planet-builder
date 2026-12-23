@@ -314,8 +314,34 @@ pub fn newest_gpu_log(root: &Path, since: std::time::SystemTime) -> Option<std::
         .map(|(_, p)| p)
 }
 
+/// The exact tier-C test name that `cargo xtask gate --small` runs on `PLANET_ADAPTER=software` (BUILD-016).
+pub const GATE_SMALL_TEST: &str =
+    "planet::gpu_all gpu_window::the_gate_passes_on_a_small_world_without_the_chunk_stage_which_is_the_default";
+
+/// Outcome of `prepush`'s tier-C `gpu_step` (BUILD-016, BUILD-056, BUILD-095).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpuStepOutcome {
+    /// True only when `GATE_SMALL_TEST` ran on `PLANET_ADAPTER=software` and passed cleanly in this step's own log.
+    pub gate_small_passed: bool,
+}
+
+/// True when `log` records a completed nextest run (`Summary [` present) with an exact `PASS [...]` line for
+/// `full_test_name` (`<binary> <test>`) and no failure line for that test (BUILD-016).
+pub fn test_passed_in_log(log: &str, full_test_name: &str) -> bool {
+    let suffix = format!(") {full_test_name}");
+    let passed = log.lines().any(|l| {
+        let t = l.trim_start();
+        t.starts_with("PASS [") && t.trim_end().ends_with(&suffix)
+    });
+    if !passed {
+        return false;
+    }
+    let test_only = full_test_name.rsplit_once(' ').map_or(full_test_name, |(_, name)| name);
+    failures(log).is_some_and(|fs| !fs.iter().any(|f| f.name == test_only))
+}
+
 /// The tier C step of prepush: `test gpu` (scoped or full, BUILD-095), and on its failure the known-class verdict (BUILD-056) or declared-goldens verdict (BUILD-068): a pass with the summary printed, or the step's own error.
-pub fn gpu_step(root: &Path, declared: Option<&Path>, scope: &crate::prepush::GpuScope) -> Result<(), String> {
+pub fn gpu_step(root: &Path, declared: Option<&Path>, scope: &crate::prepush::GpuScope) -> Result<GpuStepOutcome, String> {
     let since = std::time::SystemTime::now();
     let run_res = match scope.nextest_selection() {
         Some((packages, filter)) => {
@@ -323,7 +349,13 @@ pub fn gpu_step(root: &Path, declared: Option<&Path>, scope: &crate::prepush::Gp
         }
         None => crate::testcmd::test(root, &["gpu".to_string()]),
     };
-    let Err(e) = run_res else { return Ok(()) };
+    if run_res.is_ok() {
+        let gate_small_passed = newest_gpu_log(root, since)
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .is_some_and(|log| test_passed_in_log(&log, GATE_SMALL_TEST));
+        return Ok(GpuStepOutcome { gate_small_passed });
+    }
+    let Err(e) = run_res else { unreachable!() };
     let Some(log) = newest_gpu_log(root, since).and_then(|p| std::fs::read_to_string(p).ok()) else {
         eprintln!("prepush: no tier C log of this run: the failure is not judged against the known classes");
         return Err(e);
@@ -339,6 +371,7 @@ pub fn gpu_step(root: &Path, declared: Option<&Path>, scope: &crate::prepush::Gp
     for u in untracked(&list, &status) {
         eprintln!("prepush: warning: {LIST} line `{u}` cites no Tracked entry of docs/status.md: ignored (remove the line)");
     }
+    let gate_small_passed = test_passed_in_log(&log, GATE_SMALL_TEST);
     // BUILD-068: with `--declared <proposal>` the candidates must be the proposal's declared golden changes, exactly
     if let Some(p) = declared {
         let decl = declared_goldens(&std::fs::read_to_string(p).map_err(|err| format!("{}: {err}", p.display()))?)?;
@@ -356,7 +389,7 @@ pub fn gpu_step(root: &Path, declared: Option<&Path>, scope: &crate::prepush::Gp
                     eprintln!("{l}");
                 }
                 eprintln!("prepush: =====");
-                Ok(())
+                Ok(GpuStepOutcome { gate_small_passed })
             }
             Err(why) => {
                 eprintln!("prepush: tier C failed outside the declared golden changes and the known classes: {why}");
@@ -371,7 +404,7 @@ pub fn gpu_step(root: &Path, declared: Option<&Path>, scope: &crate::prepush::Gp
                 eprintln!("{l}");
             }
             eprintln!("prepush: =====");
-            Ok(())
+            Ok(GpuStepOutcome { gate_small_passed })
         }
         Err(why) => {
             eprintln!("prepush: tier C failed outside the known classes: {why}");
@@ -556,5 +589,24 @@ mod tests {
         assert!(judge_declared(&body, &l, STATUS, &cand, &decl, at).unwrap_err().contains("did not end"));
         // without the mode, the same run still fails on the candidates (behaviour unchanged)
         assert!(judge(&log(&body), &l, STATUS, 2).unwrap_err().contains("candidate golden"));
+    }
+
+    // spec: BUILD-016
+    #[test]
+    fn gate_small_pass_detection_requires_completed_log_exact_pass_and_no_failure() {
+        let pass_line = format!("        PASS [  48.120s] ( 12/235) {GATE_SMALL_TEST}");
+        let abort_line =
+            format!("       ABORT [  19.000s] ( 12/235) {GATE_SMALL_TEST}\n           - with code 0xc0000005: Unzulässiger Zugriff");
+        // Clean pass in a completed run.
+        assert!(test_passed_in_log(&log(&pass_line), GATE_SMALL_TEST));
+        // Passed alongside an unrelated known-class abort: still counts as passed.
+        assert!(test_passed_in_log(&log(&format!("{pass_line}\n{ABORT}")), GATE_SMALL_TEST));
+        // Aborted (even if covered by known-tier-c) -> did NOT pass, must not dedupe.
+        assert!(!test_passed_in_log(&log(&abort_line), GATE_SMALL_TEST));
+        // Unfinished log without Summary -> never counts as passed.
+        assert!(!test_passed_in_log(&pass_line, GATE_SMALL_TEST));
+        // Prefix or sibling test name does not match.
+        let other = format!("        PASS [  12.000s] ( 12/235) {GATE_SMALL_TEST}_extra");
+        assert!(!test_passed_in_log(&log(&other), GATE_SMALL_TEST));
     }
 }

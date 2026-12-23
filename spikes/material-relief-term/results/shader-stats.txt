@@ -1,0 +1,11 @@
+$ cargo run -q --release -p planet-render --example shader_stats -- --vertex vs --fragment fs_lit_atmo --constant SURFACE_MATERIAL=1 C:/DEV/SeriousPlanetData/tmp/s169/before-k0.wgsl C:/DEV/SeriousPlanetData/tmp/s169/after-k030.wgsl
+adapter: NVIDIA GeForce RTX 3080 Ti Laptop GPU (vendor 0x10de, driver 621.01, Vulkan 1.4.357); naga 30.0.1 SPIR-V 1.6 as wgpu-hal 30 (bounds: index restrict, buffer unchecked (robustBufferAccess2), image unchecked (robustImageAccess)); counts are this driver's, examples only
+override constants: SURFACE_MATERIAL=1
+source: before-k0.wgsl fnv64 789b76fe4e6059f6 (C:/DEV/SeriousPlanetData/tmp/s169/before-k0.wgsl)
+source: after-k030.wgsl fnv64 cc069b6c4c5de337 (C:/DEV/SeriousPlanetData/tmp/s169/after-k030.wgsl)
+file                                         entry point                  stage     registers      local B      stack B     binary B
+before-k0.wgsl                               vs+fs_lit_atmo               VS              120            0            0        44544
+before-k0.wgsl                               vs+fs_lit_atmo               FS              168            0            0       181632
+after-k030.wgsl                              vs+fs_lit_atmo               VS              120            0            0        44544
+after-k030.wgsl                              vs+fs_lit_atmo               FS              168            0            0 183808 (+2176)
+caveats: (1) local B is the lower 32 bits of the driver's "Local Memory Size" (the upper half holds a constant); (2) it counts register spills and indexed arrays together, per thread; (3) this driver reports no instruction count and no ISA.

@@ -47,12 +47,12 @@ mod tests {
             "PLANET_REQUIRE_ADAPTER_GOLDENS",
             "mesa-vulkan-drivers",
             "cargo xtask check",
-            "cargo xtask spec-lint",
+            "xtask spec-lint",
             // Single workspace archive per OS (BUILD-018, BUILD-036).
             "cargo xtask test --archive-out target/ci-archive-${{ runner.os }}.tar.zst",
-            "test --archive-file target/ci-archive-${{ runner.os }}.tar.zst -- --partition hash:",
+            "test --archive-file target/ci-archive-${{ runner.os }}.tar.zst --ab-shard ${{ matrix.part }}/4",
             "test gpu --archive-file target/ci-archive-Windows.tar.zst --warp-shard",
-            "test gpu --archive-file target/ci-archive-Linux.tar.zst",
+            "test gpu --archive-file target/ci-archive-Linux.tar.zst -- --partition hash:${{ matrix.part }}/2",
             "--smoke",
             "pull_request",
         ] {
@@ -62,73 +62,137 @@ mod tests {
         assert!(!w.contains("ubuntu-latest"), "ci.yml must pin the Linux runner image (ubuntu-24.04), not ubuntu-latest");
     }
 
-    // spec: BUILD-018
-    #[test]
-    fn tier_c_runs_from_the_os_archive_in_four_balanced_windows_parts_with_their_own_artifact_names() {
-        let w = workflow();
-        let build = w.split("\n  build:\n").nth(1).expect("ci.yml has a `build` job").split("\n  test:\n").next().unwrap();
-        assert!(
-            build.contains("cargo xtask test --archive-out target/ci-archive-${{ runner.os }}.tar.zst")
-                && build.contains("name: ci-archive-${{ runner.os }}")
-                && build.contains("name: ci-xtask-${{ runner.os }}"),
-            "{build}"
-        );
-        let gpu = w.split("\n  gpu:\n").nth(1).expect("ci.yml has a `gpu` job").split("\n  determinism:").next().unwrap();
-        for needle in [
-            "needs: build",
-            "test gpu --archive-file target/ci-archive-Windows.tar.zst --warp-shard ${{ matrix.part }}/4",
-            "test gpu --archive-file target/ci-archive-Linux.tar.zst",
-            "part: 1",
-            "part: 2",
-            "part: 3",
-            "part: 4",
-            "test-logs-${{ runner.os }}-gpu${{ matrix.part",
-            "review-${{ runner.os }}${{ matrix.part",
-        ] {
-            assert!(gpu.contains(needle), "the gpu jobs are missing `{needle}`");
+    /// The text of the job `name` of ci.yml: from its header to the next job's header (a line of two spaces and a key).
+    fn job(w: &str, name: &str) -> String {
+        let header = format!("  {name}:");
+        let mut out = Vec::new();
+        let mut inside = false;
+        for l in w.lines() {
+            let is_key = l.starts_with("  ") && !l.starts_with("   ") && l.trim_end().ends_with(':') && !l.trim_start().starts_with('#');
+            if inside && is_key {
+                break;
+            }
+            if l == header {
+                inside = true;
+            }
+            if inside {
+                out.push(l);
+            }
         }
-        assert!(!gpu.contains("Swatinem/rust-cache"), "archive-runner gpu jobs must not restore rust-cache");
-        assert_eq!(gpu.matches("needs: build").count(), 2, "both gpu and gpu-linux need `build`");
-        assert_eq!(gpu.matches("os: windows-latest").count(), 4, "four Windows entries, one per part");
-        assert_eq!(gpu.matches("os: ubuntu-24.04").count(), 1, "the Linux leg runs whole");
+        assert!(inside, "ci.yml has no `{name}` job");
+        out.join(
+            "
+",
+        )
     }
 
-    // spec: BUILD-036
+    // spec: BUILD-018, BUILD-098
     #[test]
-    fn tiers_a_and_b_run_in_three_archived_hash_parts_per_os_and_build_runs_the_checks_and_manifest() {
+    fn tier_c_runs_from_the_os_archive_in_four_balanced_windows_parts_and_two_linux_parts_with_their_own_artifact_names() {
         let w = workflow();
-        let build = w.split("\n  build:\n").nth(1).expect("ci.yml has a `build` job").split("\n  test:\n").next().unwrap();
-        assert_eq!(build.matches("os: windows-latest").count(), 1, "one Windows build job");
-        assert_eq!(build.matches("os: ubuntu-24.04").count(), 1, "one Linux build job");
-        for step in [
-            "workspace test archive",
-            "determinism manifest (GEN-003)",
-            "check (fmt, clippy, layering)",
-            "spec-lint",
-            "licences (CON-27)",
-            "run modes start (CON-01)",
-        ] {
-            assert!(build.contains(&format!("name: {step}")), "build job is missing `{step}`");
+        for (name, os_file) in [("build-windows", "xtask.exe"), ("build-linux", "xtask")] {
+            let build = job(&w, name);
+            assert!(
+                build.contains("cargo xtask test --archive-out target/ci-archive-${{ runner.os }}.tar.zst")
+                    && build.contains("name: ci-archive-${{ runner.os }}")
+                    && build.contains("name: ci-xtask-${{ runner.os }}")
+                    && build.contains(&format!("path: target/debug/{os_file}")),
+                "{build}"
+            );
         }
-        let job = w.split("\n  test:\n").nth(1).expect("ci.yml has a `test` job").split("\n  gpu").next().unwrap();
-        assert!(job.contains("name: ${{ matrix.name }} A+B ${{ matrix.part }}/3"), "{job}");
-        assert!(job.contains("needs: build"), "test shards need `build`");
-        assert!(!job.contains("Swatinem/rust-cache"), "archive-runner test shards must not restore rust-cache");
-        // A test's part depends on its name alone (hash), so a new test does not move the others between parts.
+        let gpu = job(&w, "gpu");
+        for needle in [
+            "needs: build-windows",
+            "test gpu --archive-file target/ci-archive-Windows.tar.zst --warp-shard ${{ matrix.part }}/4",
+            "part: [1, 2, 3, 4]",
+            "test-logs-${{ runner.os }}-gpu-${{ matrix.part }}",
+            "review-${{ runner.os }}-${{ matrix.part }}",
+        ] {
+            assert!(gpu.contains(needle), "the Windows gpu job is missing `{needle}`");
+        }
+        let linux = job(&w, "gpu-linux");
+        for needle in [
+            "needs: build-linux",
+            "test gpu --archive-file target/ci-archive-Linux.tar.zst -- --partition hash:${{ matrix.part }}/2",
+            "part: [1, 2]",
+            "test-logs-${{ runner.os }}-gpu-${{ matrix.part }}",
+            "review-${{ runner.os }}-${{ matrix.part }}",
+        ] {
+            assert!(linux.contains(needle), "the Linux gpu job is missing `{needle}`");
+        }
+        for j in [&gpu, &linux] {
+            assert!(!j.contains("Swatinem/rust-cache"), "archive-runner gpu jobs must not restore rust-cache");
+        }
+    }
+
+    // spec: BUILD-036, BUILD-098
+    #[test]
+    fn each_os_builds_alone_and_tiers_a_and_b_run_in_four_archived_parts_per_os_while_the_checks_run_beside_them() {
+        let w = workflow();
+        assert!(!w.contains("\n  build:\n"), "one `build` job for both OSes made the Linux shards wait for the Windows build (BUILD-098)");
+        for (name, os) in [("build-windows", "windows-latest"), ("build-linux", "ubuntu-24.04")] {
+            let build = job(&w, name);
+            assert!(build.contains(&format!("runs-on: {os}")), "{name} runs on {os}");
+            assert!(build.contains("name: workspace test archive") && build.contains("name: upload planet binary"), "{name}");
+            // The build uploads and ends: the checks are jobs of their own.
+            for step in ["determinism manifest", "check (fmt, clippy, layering)", "name: spec-lint", "licences (CON-27)", "run modes start"]
+            {
+                assert!(!build.contains(step), "{name} still runs `{step}` on the critical path (BUILD-098)");
+            }
+        }
+        // The checks of the source and of the binaries each have a job, none needing a shard.
+        for (name, step) in [
+            ("check", "name: check (fmt, clippy, layering)"),
+            ("spec-lint", "run: ./target/debug/xtask spec-lint"),
+            ("licences", "run: cargo deny check licenses bans sources"),
+            ("smoke-windows", "name: run modes start (CON-01)"),
+            ("smoke-linux", "name: run modes start (CON-01)"),
+            ("smoke-windows", "name: determinism manifest (GEN-003)"),
+            ("smoke-linux", "name: determinism manifest (GEN-003)"),
+        ] {
+            let j = job(&w, name);
+            assert!(j.contains(step), "job `{name}` is missing `{step}`");
+            assert!(!j.contains("needs: test") && !j.contains("needs: gpu"), "`{name}` must not wait for a shard");
+        }
+        for (name, os, needs, bin) in [
+            ("test-windows", "windows-latest", "build-windows", "./target/debug/xtask.exe"),
+            ("test-linux", "ubuntu-24.04", "build-linux", "./target/debug/xtask"),
+        ] {
+            let j = job(&w, name);
+            assert!(j.contains(&format!("needs: {needs}")), "{name} needs only its own OS's build");
+            assert!(j.contains(&format!("runs-on: {os}")));
+            assert!(j.contains("part: [1, 2, 3, 4]"), "{name} runs four parts");
+            assert!(j.contains("A+B ${{ matrix.part }}/4"), "{j}");
+            assert!(!j.contains("Swatinem/rust-cache"), "archive-runner test shards must not restore rust-cache");
+            // A test's part depends on its name alone (hash) and on the heavy buckets, so a new test does not move the others between parts.
+            assert!(
+                j.contains(&format!(
+                    "run: {bin} test --archive-file target/ci-archive-${{{{ runner.os }}}}.tar.zst --ab-shard ${{{{ matrix.part }}}}/4"
+                )),
+                "{j}"
+            );
+            assert!(
+                j.contains("name: test-logs-${{ runner.os }}-ab-${{ matrix.part }}")
+                    && j.contains("name: review-${{ runner.os }}-ab-${{ matrix.part }}")
+            );
+        }
+        let det = job(&w, "determinism");
         assert!(
-            job.contains("test --archive-file target/ci-archive-${{ runner.os }}.tar.zst -- --partition hash:${{ matrix.part }}/3"),
-            "{job}"
+            det.contains("needs: [smoke-windows, smoke-linux, build-linux]"),
+            "determinism starts right after both manifests, not after test shards"
         );
-        assert_eq!(job.matches("os: windows-latest").count(), 3, "three Windows parts");
-        assert_eq!(job.matches("os: ubuntu-24.04").count(), 3, "three Linux parts");
-        assert_eq!((job.matches("part: 1").count(), job.matches("part: 2").count(), job.matches("part: 3").count()), (2, 2, 2));
-        assert!(
-            job.contains("name: test-logs-${{ runner.os }}-ab-${{ matrix.part }}")
-                && job.contains("name: review-${{ runner.os }}-ab-${{ matrix.part }}")
-        );
-        let det = w.split("\n  determinism:\n").nth(1).expect("ci.yml has a `determinism` job");
-        assert!(det.contains("needs: build"), "determinism starts right after build, not after test shards");
         assert!(!det.contains("Swatinem/rust-cache"), "determinism uses the uploaded xtask binary without compiling");
+    }
+
+    // spec: BUILD-098
+    #[test]
+    fn the_shard_proof_runs_on_the_linux_archive_in_every_ci_run() {
+        let w = workflow();
+        let j = job(&w, "shard-proof");
+        assert!(j.contains("needs: build-linux"), "{j}");
+        assert!(j.contains("run: ./target/debug/xtask shard-proof --archive-file target/ci-archive-Linux.tar.zst"), "{j}");
+        // The parts the proof compares are the parts the workflow runs: A+B in 4 (`--ab-shard`), tier C on Windows in 4, on Linux in 2.
+        assert!(job(&w, "gpu-linux").contains(&format!("hash:${{{{ matrix.part }}}}/{}", crate::testcmd::LINUX_C_PARTS)));
     }
 
     // spec: BUILD-017
@@ -349,18 +413,21 @@ mod tests {
         assert!(!block.contains("slow-timeout"), "the limit stays the default's: {block}");
     }
 
-    /// Every name is `module::...::function` of a `#[test]` function of the app's library (a renamed test would silently lose its slots); no name twice.
-    fn assert_names_are_app_tests(names: Vec<&str>) {
+    /// Every name is `module::...::function` of a `#[test]` function inside `dir` (a renamed or moved test would silently lose its slots); no name twice.
+    fn assert_names_are_tests_in(names: Vec<&str>, dir: &std::path::Path, file_prefix: Option<&str>, label: &str) {
         let mut seen = std::collections::BTreeSet::new();
         let mut sources = String::new();
-        let mut dirs = vec![repo_root().join("crates/app/src")];
+        let mut dirs = vec![dir.to_path_buf()];
         while let Some(d) = dirs.pop() {
-            for e in std::fs::read_dir(&d).expect("crates/app/src").flatten() {
+            for e in std::fs::read_dir(&d).expect(label).flatten() {
                 let p = e.path();
                 if p.is_dir() {
                     dirs.push(p);
-                } else if p.extension().is_some_and(|x| x == "rs") {
+                } else if p.extension().is_some_and(|x| x == "rs")
+                    && file_prefix.is_none_or(|pref| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(pref)))
+                {
                     sources.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
+                    sources.push('\n');
                 }
             }
         }
@@ -369,17 +436,17 @@ mod tests {
             let function = name.rsplit("::").next().unwrap();
             // the function, with `#[test]` among the attribute and comment lines right above it
             let is_test = sources.match_indices(&format!("fn {function}(")).any(|(i, _)| {
-                sources[..i]
+                let line_start = sources[..i].rfind('\n').map_or(0, |n| n + 1);
+                sources[..line_start]
                     .lines()
                     .rev()
-                    .skip(1)
                     .take_while(|l| {
                         let t = l.trim();
                         t.starts_with("#[") || t.starts_with("//")
                     })
                     .any(|l| l.trim() == "#[test]")
             });
-            assert!(is_test, "{name} is not a #[test] function of crates/app/src");
+            assert!(is_test, "{name} is not a #[test] function of {label}");
         }
     }
 
@@ -401,14 +468,16 @@ mod tests {
         assert!(!block.contains("test-group"), "tier A takes no test group (BUILD-003): {block}");
         let names: Vec<&str> = block.match_indices("test(=").map(|(i, _)| block[i + 6..].split(')').next().unwrap()).collect();
         assert!(names.len() >= 20, "the bake tests of 10 s or more: {names:?}");
-        assert_names_are_app_tests(names);
+        assert_names_are_tests_in(names, &repo_root().join("crates/app/src"), None, "crates/app/src");
     }
 
     // spec: BUILD-070, TEST-156
     #[test]
     fn the_slowest_region_bake_tests_run_alone_before_the_four_slot_override_and_keep_the_default_limit() {
         let toml = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).expect(".config/nextest.toml");
-        let at = toml.find("kind(lib) and package(=planet) and (").expect("an override for the slowest region-bake tests");
+        let at = toml
+            .find("binary(oracle_all) and package(=planet) and (")
+            .expect("an override for the slowest region-bake tests in oracle_all");
         let block = &toml[at..];
         let block = &block[..block
             .find(
@@ -419,21 +488,22 @@ mod tests {
             .unwrap_or(block.len())];
         assert!(block.contains("threads-required = \"num-test-threads\""), "each runs alone: {block}");
         assert!(!block.contains("slow-timeout") && !block.contains("retries"), "the limit stays the default's: {block}");
-        assert!(!block.contains("test-group"), "tier A takes no test group (BUILD-003): {block}");
+        assert!(!block.contains("test-group"), "tier B takes no test group (BUILD-003): {block}");
         let names: Vec<&str> = block.match_indices("test(=").map(|(i, _)| block[i + 6..].split(')').next().unwrap()).collect();
         assert!(names.len() >= 3, "the region-bake tests that hit the 180 s kill: {names:?}");
-        // nextest takes the first matching override for a setting: this one must come before the 4-slot override that also names them
+        // Keep the run-alone override before the 4-slot library override for clear precedence.
         let four = toml.find("package(=planet) and kind(lib) and (").expect("the 4-slot override");
-        assert!(at < four, "the run-alone override comes first, or the 4 slots win");
-        assert_names_are_app_tests(names);
+        assert!(at < four, "the run-alone override comes first");
+        assert_names_are_tests_in(names, &repo_root().join("crates/app/tests"), Some("oracle_"), "crates/app/tests/oracle_*.rs");
     }
 
     // spec: BUILD-049
     #[test]
     fn the_tests_over_sixty_seconds_on_the_windows_runner_share_the_one_at_a_time_group_and_keep_their_limits() {
         let toml = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).expect(".config/nextest.toml");
-        let at = toml.find("platform = 'cfg(windows)'").expect("an override for the Windows runner");
-        let block = &toml[at..];
+        let (_, ci_part) = toml.split_once("[profile.ci]").expect("the ci profile exists");
+        let at = ci_part.find("platform = 'cfg(windows)'").expect("an override for the Windows runner in profile.ci");
+        let block = &ci_part[at..];
         let block = &block[..block.find("\n\n").unwrap_or(block.len())];
         for name in [
             "an_in_memory_run_is_labelled_not_the_production_source_and_real_runs_refuse_without_a_store_and_on_software",
@@ -450,6 +520,10 @@ mod tests {
         assert!(block.contains("test-group = \"warp-heavy\""), "one at a time: {block}");
         assert!(!block.contains("slow-timeout") && !block.contains("retries"), "no limit and no retry changes: {block}");
         assert!(toml.contains("warp-heavy = { max-threads = 1 }"), "the group runs one test at a time");
+        let w = workflow();
+        for name in ["test-windows", "test-linux", "gpu", "gpu-linux"] {
+            assert!(job(&w, name).contains("--profile ci"), "CI job `{name}` must pass `--profile ci`");
+        }
     }
 
     fn pinned_channel() -> String {
@@ -501,5 +575,125 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// 1-based line numbers of `static ...: ... OnceLock` declarations in `source` (ignoring `//` comments,
+    /// handling both single-line and two-line declarations; BUILD-015). Under `cargo-nextest`, every `#[test]`
+    /// runs in its own process, so a `static OnceLock` in `crates/*/tests/` provides 0 % cross-test sharing.
+    fn static_oncelock_lines(source: &str) -> Vec<usize> {
+        let code: Vec<&str> = source.lines().map(|l| l.split("//").next().unwrap_or("")).collect();
+        let mut hits = Vec::new();
+        for (i, line) in code.iter().enumerate() {
+            let trimmed = line.trim_start();
+            let starts_static = trimmed.starts_with("static ")
+                || trimmed.starts_with("pub static ")
+                || trimmed.starts_with("pub(crate) static ")
+                || trimmed.starts_with("pub(super) static ");
+            if !starts_static {
+                continue;
+            }
+            let joined = if line.contains(';') {
+                (*line).to_string()
+            } else {
+                let next = code.get(i + 1).copied().unwrap_or("");
+                format!("{line} {next}")
+            };
+            if joined.contains(':') && joined.contains("OnceLock") {
+                hits.push(i + 1);
+            }
+        }
+        hits
+    }
+
+    /// Shrink-only check for `static ...: OnceLock` inside `crates/*/tests/` (BUILD-015):
+    /// fails on any unlisted file, any listed file with zero remaining hits (remove its line), or a list above `cap`.
+    fn check_oncelock_in_tests(files: &[(String, String)], allowlist: &[String], cap: usize) -> Vec<String> {
+        let mut errors = Vec::new();
+        if allowlist.len() > cap {
+            errors.push(format!("xtask/src/oncelock_tests.txt holds {} entries, cap is {cap} (the list only shrinks)", allowlist.len()));
+        }
+        let allowed: std::collections::BTreeSet<&str> = allowlist.iter().map(String::as_str).collect();
+        let mut found_files: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for (rel, text) in files {
+            let lines = static_oncelock_lines(text);
+            if lines.is_empty() {
+                continue;
+            }
+            found_files.insert(rel.clone());
+            if !allowed.contains(rel.as_str()) {
+                errors.push(format!(
+                    "{rel}: lines {lines:?}: `static ...: OnceLock` in crates/*/tests/ has 0% cross-test sharing under cargo-nextest (collapse tests onto one fixture instead; BUILD-015)"
+                ));
+            }
+        }
+        for listed in allowlist {
+            if !found_files.contains(listed) {
+                errors.push(format!(
+                    "xtask/src/oncelock_tests.txt lists `{listed}` which has no `static ...: OnceLock` left (delete its line)"
+                ));
+            }
+        }
+        errors
+    }
+
+    // spec: BUILD-015
+    #[test]
+    fn static_oncelock_lint_detects_single_and_multiline_and_enforces_shrink_only_list() {
+        let sample = "\
+use std::sync::OnceLock;
+// static COMMENTED: OnceLock<u32> = OnceLock::new();
+static ONE: OnceLock<u32> = OnceLock::new();
+pub static TWO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static MULTI:
+    OnceLock<Vec<u8>> = OnceLock::new();
+static NOT_LOCK: u32 = 42;
+";
+        assert_eq!(static_oncelock_lines(sample), vec![3, 4, 5]);
+        let files = vec![
+            ("crates/app/tests/clean.rs".to_string(), "use std::sync::OnceLock;\n#[test] fn ok() {}\n".to_string()),
+            ("crates/app/tests/bad.rs".to_string(), "static W: OnceLock<u32> = OnceLock::new();\n".to_string()),
+        ];
+        // Unlisted hit fails naming file and line.
+        let errs = check_oncelock_in_tests(&files, &[], 4);
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].contains("crates/app/tests/bad.rs") && errs[0].contains("[1]"), "{errs:?}");
+        // Listed hit passes.
+        assert!(check_oncelock_in_tests(&files, &["crates/app/tests/bad.rs".to_string()], 4).is_empty());
+        // Stale listed entry fails so the list only shrinks.
+        let stale = check_oncelock_in_tests(&files, &["crates/app/tests/bad.rs".to_string(), "crates/app/tests/clean.rs".to_string()], 4);
+        assert_eq!(stale.len(), 1);
+        assert!(stale[0].contains("crates/app/tests/clean.rs") && stale[0].contains("delete its line"), "{stale:?}");
+        // List above cap fails.
+        let over = check_oncelock_in_tests(&files, &["crates/app/tests/bad.rs".to_string()], 0);
+        assert!(over.iter().any(|e| e.contains("cap is 0")), "{over:?}");
+    }
+
+    // spec: BUILD-015
+    #[test]
+    fn no_new_static_oncelock_in_crate_integration_tests() {
+        let root = repo_root();
+        let allowlist: Vec<String> = include_str!("oncelock_tests.txt")
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(String::from)
+            .collect();
+        let mut files = Vec::new();
+        for krate in std::fs::read_dir(root.join("crates")).expect("crates/").flatten() {
+            let tests_dir = krate.path().join("tests");
+            if !tests_dir.is_dir() {
+                continue;
+            }
+            let mut rs_files = Vec::new();
+            files_with_ext(&tests_dir, "rs", &mut rs_files);
+            rs_files.sort();
+            for p in rs_files {
+                let rel = p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+                let text = std::fs::read_to_string(&p).unwrap_or_default();
+                files.push((rel, text));
+            }
+        }
+        let errs = check_oncelock_in_tests(&files, &allowlist, 4);
+        assert!(errs.is_empty(), "{}", errs.join("\n"));
     }
 }

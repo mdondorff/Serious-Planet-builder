@@ -1,0 +1,10 @@
+# Change: Local Testing Efficiency — Tier B Move for Multi-Second Region-Bake Tests, `default_world_relief` World Reuse, and `OnceLock` Lint (`F6`, `F7`)
+
+## Why
+Two remaining Tier-A bottlenecks slowed local `cargo xtask test fast` runs on Rasierklinge:
+1. **F6 (`BUILD-070`, `TEST-156`):** Three multi-second region-bake end-to-end tests in `crates/app/src/lib.rs` ran serialized alone (`threads-required = "num-test-threads"`) during `test fast`, adding ~148 s (`65.2 s + 53.4 s + 29.8 s`) to every local app/workspace `test fast` run. Moving them verbatim to Tier B (`crates/app/tests/oracle_region_bake.rs` in `oracle_all`) keeps identical CI A+B coverage and every assertion while removing ~148 s from `test fast`.
+2. **F7 (`BUILD-015`):** `crates/app/tests/default_world_relief.rs` ran 4 separate `#[test]` processes under `cargo-nextest`, each reopening cutover + legacy worlds (burning 132.5 CPU-s across 4 processes). Collapsing all 4 cases into one `#[test]` sharing one opened `(cutover_world, legacy_world)` pair keeps every assertion verbatim with a per-case failure label (`[case: ...]`), and a Tier-A `xtask` lint prevents future `static ...: OnceLock` declarations inside `crates/*/tests/` (0 % cross-test sharing under `cargo-nextest`) via a shrink-only allowlist `xtask/src/oncelock_tests.txt`.
+
+## What Changes
+- **F6:** Moved the 3 region-bake tests verbatim from `crates/app/src/lib.rs` to `crates/app/tests/oracle_region_bake.rs` (registered in `crates/app/tests/oracle_all.rs`), updated `.config/nextest.toml`, `xtask/src/repocheck.rs`, `xtask/src/testcmd.rs` (`AB_SHARDS`, `BUILD-098`), and OpenSpec (`BUILD-070`, `TEST-156`, `TEST-165`, `TEST-166`, `VIEW-072`).
+- **F7:** Collapsed `crates/app/tests/default_world_relief.rs` onto one opened `(cutover_world, legacy_world)` pair with per-case helpers and `[case: ...]` assertion labels, updated `AB_SHARDS` in `xtask/src/testcmd.rs`, and added `static ...: OnceLock` lint (`xtask/src/repocheck.rs` + shrink-only `xtask/src/oncelock_tests.txt` + `BUILD-015` detail/scenario).

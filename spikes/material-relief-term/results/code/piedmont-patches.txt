@@ -1,0 +1,7 @@
+image | region | speck % | green % | green patches /Mpx | green median px | grey patches /Mpx | grey median px
+main/piedmont-m300.png | 0..2560,0..1267 | 1.75 | 52.0 | 64 | 77 | 39 | 86
+k15/piedmont-m300.png | 0..2560,0..1267 | 4.82 | 45.7 | 64 | 130 | 142 | 83
+k30/piedmont-m300.png | 0..2560,0..1267 | 9.04 | 41.1 | 69 | 150 | 256 | 95
+main/piedmont-m300.png | 1240..2480,980..1430 | 4.96 | 69.7 | 181 | 100 | 170 | 128
+k15/piedmont-m300.png | 1240..2480,980..1430 | 8.67 | 53.9 | 115 | 276 | 163 | 125
+k30/piedmont-m300.png | 1240..2480,980..1430 | 11.38 | 49.0 | 108 | 452 | 127 | 236

@@ -669,6 +669,9 @@ pub struct StreamStats {
     pub queued_by_class: [usize; 3],
     /// Jobs handed to the spawner.
     pub dispatched: u64,
+    /// Requests that entered the queue (a tile asked for again after a cancel or an eviction counts again): what the scheduler asked
+    /// the source for, before any job was dispatched (TEST-252).
+    pub requests_made: u64,
     /// Dispatch attempts that found no slot (every slot in use or still retiring, nothing evictable for that class).
     pub blocked: u64,
     /// Slots of the main pool: in use (resident plus in flight), retiring, free.
@@ -1561,6 +1564,7 @@ impl<T: Send + Sync + 'static> Streamer<T> {
         let queued = self.queue.insert(t, class as u8, 0, self.pools.kind_of(t) as usize);
         if queued {
             self.work.updated += 1;
+            self.stats.requests_made += 1;
             self.requested.insert(t, (self.clock.now_ms(), self.stale.contains(&t)));
         }
         queued
@@ -1573,6 +1577,7 @@ impl<T: Send + Sync + 'static> Streamer<T> {
         let rank = if class == RequestClass::Draw { 0 } else { u64::from(t.level()) };
         if self.queue.insert(t, class as u8, rank, self.pools.kind_of(t) as usize) {
             self.work.updated += 1;
+            self.stats.requests_made += 1;
             self.requested.insert(t, (self.clock.now_ms(), self.stale.contains(&t)));
         }
     }

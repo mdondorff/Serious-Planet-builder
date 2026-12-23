@@ -166,6 +166,26 @@ thread_local! {
     static BOWL_BOX_MEMO: RefCell<BowlBoxCache> = RefCell::new(BowlBoxCache::empty());
 }
 
+/// Seeds whose lithology the process keeps (a field per call on main builds a relief stage per call; TEST-252).
+const LITHOLOGY_SEEDS: usize = 4;
+
+/// The lithology of `seed` (the `hardness` driver's input), built once per process and seed: a pure function of the seed, so a field reads
+/// the same bits from the shared value as from its own. Building it is a whole-sphere province lattice, which a field per plan, residency
+/// pass or tile load would otherwise repeat on every build.
+fn seed_lithology(seed: u64) -> Arc<crate::lithology::Lithology> {
+    static SHARED: std::sync::Mutex<Vec<(u64, Arc<crate::lithology::Lithology>)>> = std::sync::Mutex::new(Vec::new());
+    let mut held = SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, l)) = held.iter().find(|(s, _)| *s == seed) {
+        return l.clone();
+    }
+    let l = Arc::new(crate::lithology::Lithology::new(&crate::classes::ClassSource::new(seed), 8));
+    if held.len() == LITHOLOGY_SEEDS {
+        held.remove(0);
+    }
+    held.push((seed, l.clone()));
+    l
+}
+
 /// The compiled relief of a field and the inputs it makes once (the seed's lithology for the `hardness` driver, and lazy node-product pyramid tiles).
 pub struct ReliefStage {
     pub(super) lr: Arc<LocalRelief>,
@@ -817,8 +837,7 @@ impl ErosionField<'_> {
             }
         }
         if lr.reads_driver(5) {
-            let lith =
-                stage.lithology.get_or_init(|| Arc::new(crate::lithology::Lithology::new(&crate::classes::ClassSource::new(self.seed), 8)));
+            let lith = stage.lithology.get_or_init(|| seed_lithology(self.seed));
             nd[5] = lith.hardness(d);
         }
         let (mut soil, mut moisture, mut erosion, mut fill) = (crate::drivers::NEUTRAL_SOIL_M, crate::drivers::NEUTRAL_MOISTURE, 0.0, 0.0);

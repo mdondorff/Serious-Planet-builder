@@ -510,6 +510,7 @@ fn cpu_tile_height_caller_allowlist_guard() {
         "crates/app/src/editscale.rs",
         "crates/app/src/globalperf.rs",
         "crates/app/src/materialbench.rs",
+        "crates/app/src/coverfeed.rs",
         "crates/app/src/matplan.rs",
         "crates/app/src/skeleton.rs",
         "crates/app/src/worldfield.rs",

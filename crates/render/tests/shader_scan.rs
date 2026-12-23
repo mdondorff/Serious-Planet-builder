@@ -38,7 +38,7 @@ fn the_scanner_flags_planet_scale_constants_and_names() {
     assert!(scan("let ok = 1e-6 + 0.5 + 255.0; // 6371000.0 in a comment").is_empty());
 }
 
-// spec: REND-005, ATMO-016
+// spec: REND-005, REND-095, TEST-253, ATMO-016
 #[test]
 fn shipped_shaders_contain_no_planet_scale_values() {
     let mut all = Vec::new();
@@ -126,6 +126,11 @@ fn shipped_shaders_contain_no_planet_scale_values() {
         ("shadow-temporal", planet_render::resolve::temporal_shader()),
     ] {
         for h in scan(&src) {
+            all.push(format!("{name}: {h}"));
+        }
+    }
+    for (name, src) in planet_render::instancing_shaders() {
+        for h in scan(src) {
             all.push(format!("{name}: {h}"));
         }
     }
@@ -232,7 +237,7 @@ fn the_composite_declares_the_altitude_and_the_steps_of_the_cameras_march_from_t
     }
 }
 
-// spec: REND-053
+// spec: REND-053, REND-008, REND-095, TEST-253
 #[test]
 fn the_march_and_the_mip_shaders_contain_no_atomics() {
     for (name, src) in [
@@ -251,4 +256,8 @@ fn the_march_and_the_mip_shaders_contain_no_atomics() {
     let gather = planet_render::shadow::gather_shader(16);
     assert_eq!(gather.matches("atomicMax").count(), 1);
     assert!(!gather.contains("atomicAdd") && !gather.contains("atomicExchange") && !gather.contains("atomicCompareExchangeWeak"));
+    // Instancing shaders use deterministic prefix-sum compaction with zero atomics (REND-008, REND-053, REND-095).
+    for (name, src) in planet_render::instancing_shaders() {
+        assert!(!src.contains("atomic"), "REND-053: {name} must not use atomics");
+    }
 }

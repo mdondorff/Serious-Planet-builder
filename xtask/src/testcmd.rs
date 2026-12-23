@@ -18,8 +18,14 @@ const JUNIT: &str = "target/nextest/default/junit.xml";
 const JUNIT_REAL: &str = "target/nextest/real-gpu/junit.xml";
 /// The nextest profile of `test gpu --real` (`.config/nextest.toml`): the heavy binaries share a test group of two.
 const REAL_GPU_PROFILE: &str = "real-gpu";
+/// The nextest profile of CI runs (`.config/nextest.toml`): keeps the CI WARP/runner concurrency caps (`warp-heavy = 1`, `heavy-window = 2`, `gpu-tier = 8`, BUILD-049).
+const CI_PROFILE: &str = "ci";
 /// Most test processes alive at once on the discrete GPU (BUILD-003): about 20 parallel processes lost the device.
 const REAL_GPU_THREADS: usize = 4;
+/// Most local software-adapter (WARP) tier-C test processes alive at once when xtask supplies the concurrency budget
+/// (BUILD-049, BUILD-096): WARP is multi-threaded internally; 8-12 processes hit `0xc0000005` / `gpu_skeleton` timeouts,
+/// while 4 processes with `local-warp-heavy = 2` passed 3/3 falsification runs (`532-540 s` vs `762 s` baseline).
+const SOFTWARE_GPU_THREADS: usize = 4;
 /// How many of the slowest tests `test fast` names after a run.
 const SLOWEST: usize = 5;
 
@@ -357,29 +363,201 @@ const WARP_SHARDS: [&[&str]; 4] = [
     ],
 ];
 
-fn parse_warp_shard(spec: &str) -> Result<(usize, usize), String> {
+/// The 45 s and longer tier-A+B tests of the Windows run of 2026-12-21 (main at 76e2b2181) in four buckets, one per `--ab-shard N/4` part, assigned so
+/// that the four parts' summed test times are equal within 2 % beside the hash classes of every other test (BUILD-098). Every other A+B test runs via the complement filter with `--partition hash:N/4`.
+/// A name is the test's own name as nextest prints it after the binary id (`module::function`).
+const AB_SHARDS: [&[&str]; 4] = [
+    &[
+        "oracle_water_cut::the_cut_water_nodes_cover_the_same_sea_pixels_as_the_full_selection_in_the_four_coast_views_and_drop_between_a_twentieth_and_two_thirds_of_the_nodes",
+        "oracle_stream_smoke::the_streamer_and_the_pool_of_a_short_dive_show_no_configuration_cap",
+        "relief_drivers::synthetic_isotropic_layer_phase_modulation_crop_0",
+        "local_relief::the_surface_material_table_is_no_input",
+        "local_relief::cube_edge_cross_fade_band_keeps_rms_within_ten_percent_for_noise_and_stamps",
+        "global_class::the_class_sample_keeps_the_continent_and_the_shore_and_takes_the_class_elevation_and_its_climate",
+        "local_relief::centres_in_a_world_with_recipes_match_base_plus_change_on_water_and_add_f_r_on_land",
+    ],
+    &[
+        "oracle_test252::work_counts_on_the_recorded_path_do_not_exceed_main",
+        "oracle_world_preview::seeds_1_to_5_pass_the_relief_bands_of_spike_93_in_the_gate_form",
+        "oracle_region_bake::a_region_of_a_regions_file_bakes_over_the_worlds_definition_and_items_and_opens_as_a_commit",
+        "oracle_atmosphere::a_camera_walking_at_one_metre_in_millimetre_steps_makes_no_step_the_reference_does_not",
+        "ice::the_field_over_a_climate_is_polar_and_alpine_the_same_bits_on_any_thread_count",
+        "runtime_layer::the_certificate_never_changes_a_weight_over_plains_from_the_sea_to_far_above_it",
+        "local_relief::under_the_sea_the_crease_share_is_todays",
+        "local_relief::two_tables_read_interleaved_on_threads_give_what_each_gives_alone",
+    ],
+    &[
+        "default_world_relief::default_earth_world_relief_cutover_store_edits_and_bounds",
+        "runtime_layer::on_the_sea_and_its_shore_the_height_is_the_plain_reads_at_the_production_geometry",
+    ],
+    &[
+        "oracle_region_bake::the_base_under_a_commit_is_the_bakes_base_bit_for_bit_and_carries_the_commits_base_id",
+        "local_relief::a_read_gives_the_same_bits_cold_warm_batched_threaded_and_after_other_faces",
+        "relief_drivers::synthetic_isotropic_layer_phase_modulation_crop_1",
+        "relief_shore::noise_shore_fade_and_continuity",
+        "local_relief::across_cube_edges_and_corners_the_height_has_no_step",
+        "oracle_frustum_cut::no_tile_with_a_visible_triangle_is_cut_in_the_standard_views",
+    ],
+];
+
+/// Which sharding a run applies: the tier-C WARP buckets (`--warp-shard N/4`) or the tier-A+B buckets (`--ab-shard N/4`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShardKind {
+    Warp,
+    Ab,
+}
+
+impl ShardKind {
+    fn flag(self) -> &'static str {
+        match self {
+            ShardKind::Warp => "--warp-shard",
+            ShardKind::Ab => "--ab-shard",
+        }
+    }
+    fn buckets(self) -> &'static [&'static [&'static str]] {
+        match self {
+            ShardKind::Warp => &WARP_SHARDS,
+            ShardKind::Ab => &AB_SHARDS,
+        }
+    }
+    fn tier(self) -> &'static str {
+        match self {
+            ShardKind::Warp => TIER_C,
+            ShardKind::Ab => TIER_AB,
+        }
+    }
+}
+
+fn parse_shard(kind: ShardKind, spec: &str) -> Result<(usize, usize), String> {
+    let n = kind.buckets().len();
+    let bad = || format!("{} expects `1/{n}` to `{n}/{n}`, got `{spec}`", kind.flag());
     let Some((p, t)) = spec.split_once('/') else {
-        return Err(format!("--warp-shard expects `N/4`, got `{spec}`"));
+        return Err(bad());
     };
-    let part: usize = p.parse().map_err(|_| format!("--warp-shard expects `N/4`, got `{spec}`"))?;
-    let total: usize = t.parse().map_err(|_| format!("--warp-shard expects `N/4`, got `{spec}`"))?;
-    if total != WARP_SHARDS.len() || part == 0 || part > total {
-        return Err(format!(
-            "--warp-shard expects `1/{}` to `{}/{}`, got `{spec}`",
-            WARP_SHARDS.len(),
-            WARP_SHARDS.len(),
-            WARP_SHARDS.len()
-        ));
+    let part: usize = p.parse().map_err(|_| bad())?;
+    let total: usize = t.parse().map_err(|_| bad())?;
+    if total != n || part == 0 || part > total {
+        return Err(bad());
     }
     Ok((part, total))
 }
 
-fn warp_shard_filters(part: usize) -> (String, String) {
+fn parse_warp_shard(spec: &str) -> Result<(usize, usize), String> {
+    parse_shard(ShardKind::Warp, spec)
+}
+
+fn parse_ab_shard(spec: &str) -> Result<(usize, usize), String> {
+    parse_shard(ShardKind::Ab, spec)
+}
+
+/// The two nextest filters of part `part` of a sharding: the part's own heavy bucket, and every other test of the tier (run with
+/// `--partition hash:part/total`), so a test of the tier runs in exactly one part (BUILD-018, BUILD-098).
+fn shard_filters(kind: ShardKind, part: usize) -> (String, String) {
     let join_exact = |names: &[&str]| names.iter().map(|n| format!("test(={n})")).collect::<Vec<_>>().join(" or ");
-    let heavy = format!("{TIER_C} and ({})", join_exact(WARP_SHARDS[part - 1]));
-    let all_heavy: Vec<&str> = WARP_SHARDS.iter().flat_map(|s| s.iter().copied()).collect();
-    let rest = format!("{TIER_C} and not ({})", join_exact(&all_heavy));
+    let tier = kind.tier();
+    let heavy = format!("{tier} and ({})", join_exact(kind.buckets()[part - 1]));
+    let all_heavy: Vec<&str> = kind.buckets().iter().flat_map(|s| s.iter().copied()).collect();
+    let rest = format!("{tier} and not ({})", join_exact(&all_heavy));
     (heavy, rest)
+}
+
+/// The number of hash parts of tier C on Linux (`-- --partition hash:N/K` of the `gpu-linux` jobs, BUILD-098).
+pub const LINUX_C_PARTS: usize = 2;
+
+/// The test names (binary id and name) `cargo nextest list` prints for `filter` over `archive`, optionally one `--partition` part.
+fn listed_tests(root: &Path, archive: &str, filter: &str, partition: Option<&str>) -> Result<Vec<String>, String> {
+    let mut cmd = std::process::Command::new("cargo");
+    cmd.current_dir(root).args(["nextest", "list", "--profile", CI_PROFILE, "--archive-file", archive, "--workspace-remap"]).arg(root);
+    cmd.args(["-E", filter, "--message-format", "oneline"]);
+    if let Some(p) = partition {
+        cmd.args(["--partition", p]);
+    }
+    let out = cmd.output().map_err(|e| format!("cargo nextest list: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("cargo nextest list -E '{filter}' failed: {}", String::from_utf8_lossy(&out.stderr)));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
+}
+
+/// The union of `parts` against the unsharded `whole`: every test in exactly one part, none missing, none twice.
+fn shard_difference(label: &str, whole: &[String], parts: &[Vec<String>]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut seen: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for (i, part) in parts.iter().enumerate() {
+        for t in part {
+            if let Some(first) = seen.insert(t, i + 1) {
+                problems.push(format!("{label}: `{t}` runs in part {first} and part {}", i + 1));
+            }
+        }
+    }
+    let all: BTreeSet<&str> = whole.iter().map(String::as_str).collect();
+    for t in &all {
+        if !seen.contains_key(t) {
+            problems.push(format!("{label}: `{t}` runs in no part"));
+        }
+    }
+    for t in seen.keys() {
+        if !all.contains(t) {
+            problems.push(format!("{label}: `{t}` runs in a part but is not in the unsharded list"));
+        }
+    }
+    problems
+}
+
+/// `cargo xtask shard-proof --archive-file FILE` (BUILD-098): the union of the A+B parts (`--ab-shard`), the tier-C WARP parts
+/// (`--warp-shard`) and the Linux tier-C parts equals the unsharded `nextest list` of the same archive, each test once.
+pub fn shard_proof(root: &Path, args: &[String]) -> Res {
+    let archive = match args {
+        [flag, file] if flag == "--archive-file" => file.clone(),
+        _ => return Err("usage: cargo xtask shard-proof --archive-file FILE".to_string()),
+    };
+    let mut problems = Vec::new();
+    for kind in [ShardKind::Ab, ShardKind::Warp] {
+        let whole = listed_tests(root, &archive, kind.tier(), None)?;
+        let mut parts = Vec::new();
+        for part in 1..=kind.buckets().len() {
+            let (heavy, rest) = shard_filters(kind, part);
+            let mut one = listed_tests(root, &archive, &heavy, None)?;
+            if one.len() < kind.buckets()[part - 1].len() {
+                problems.push(format!(
+                    "{} part {part}: its bucket names {} tests but the filter lists {} (a renamed or removed test)",
+                    kind.flag(),
+                    kind.buckets()[part - 1].len(),
+                    one.len()
+                ));
+            }
+            one.extend(listed_tests(root, &archive, &rest, Some(&format!("hash:{part}/{}", kind.buckets().len())))?);
+            parts.push(one);
+        }
+        let sizes: Vec<usize> = parts.iter().map(Vec::len).collect();
+        eprintln!("shard-proof {}: {} tests unsharded, parts {sizes:?}", kind.flag(), whole.len());
+        if whole.is_empty() {
+            problems.push(format!("{}: the unsharded list is empty", kind.flag()));
+        }
+        problems.extend(shard_difference(kind.flag(), &whole, &parts));
+    }
+    // Tier C on Linux: hash parts of the whole tier.
+    let whole = listed_tests(root, &archive, TIER_C, None)?;
+    let parts = (1..=LINUX_C_PARTS)
+        .map(|n| listed_tests(root, &archive, TIER_C, Some(&format!("hash:{n}/{LINUX_C_PARTS}"))))
+        .collect::<Result<Vec<_>, _>>()?;
+    eprintln!(
+        "shard-proof linux C hash parts: {} tests unsharded, parts {:?}",
+        whole.len(),
+        parts.iter().map(Vec::len).collect::<Vec<_>>()
+    );
+    problems.extend(shard_difference("linux C", &whole, &parts));
+    if problems.is_empty() {
+        eprintln!("shard-proof: every test of tiers A+B and C runs in exactly one part of every sharding");
+        Ok(())
+    } else {
+        Err(format!("shard-proof found {} problem(s):\n{}", problems.len(), problems.join("\n")))
+    }
+}
+
+/// True when the caller already passed a `-j` or `--test-threads` flag to nextest.
+fn caller_sets_threads(passthrough: &[&str]) -> bool {
+    passthrough.iter().any(|a| *a == "-j" || a.starts_with("-j") || *a == "--test-threads" || a.starts_with("--test-threads="))
 }
 
 /// The nextest arguments that cap a run on the discrete GPU (BUILD-003): the `real-gpu` profile and at most [`REAL_GPU_THREADS`]
@@ -389,11 +567,52 @@ fn real_gpu_args(real: bool, passthrough: &[&str]) -> Vec<String> {
         return Vec::new();
     }
     let mut v: Vec<String> = vec!["--profile".into(), REAL_GPU_PROFILE.into()];
-    let own = passthrough.iter().any(|a| *a == "-j" || a.starts_with("-j") || *a == "--test-threads" || a.starts_with("--test-threads="));
-    if !own {
+    if !caller_sets_threads(passthrough) {
         v.extend(["--test-threads".into(), REAL_GPU_THREADS.to_string()]);
     }
     v
+}
+
+/// Adjusts xtask's injected heavy-lock concurrency budget for the test subcommand (BUILD-049, BUILD-096):
+/// - `--real` or an explicit CLI `-j`/`--test-threads` drops `NEXTEST_TEST_THREADS` so `--real`'s cap or the caller wins.
+/// - Local software `test gpu` caps any xtask-injected `NEXTEST_TEST_THREADS` at [`SOFTWARE_GPU_THREADS`] while keeping
+///   `CARGO_BUILD_JOBS` at the full exclusive budget (explicit env values were already omitted by `heavy::concurrency_env`).
+fn apply_test_thread_cap(
+    sub: Option<&str>,
+    real: bool,
+    is_ci: bool,
+    caller_threads: bool,
+    budget_env: Vec<(&'static str, String)>,
+) -> Vec<(&'static str, String)> {
+    budget_env
+        .into_iter()
+        .filter_map(|(k, v)| {
+            if k != "NEXTEST_TEST_THREADS" {
+                return Some((k, v));
+            }
+            if real || caller_threads {
+                return None;
+            }
+            if sub == Some("gpu") && !is_ci {
+                let capped = v.parse::<usize>().map_or(SOFTWARE_GPU_THREADS, |n| n.min(SOFTWARE_GPU_THREADS));
+                return Some((k, capped.to_string()));
+            }
+            Some((k, v))
+        })
+        .collect()
+}
+
+/// Selects `--profile ci` automatically when running in CI on a software adapter unless the caller already passed `--profile` / `-P` (BUILD-049).
+fn ci_profile_args(is_ci: bool, real: bool, passthrough: &[&str]) -> Vec<String> {
+    if !is_ci || real {
+        return Vec::new();
+    }
+    let own = passthrough.iter().any(|a| *a == "--profile" || a.starts_with("--profile=") || *a == "-P" || a.starts_with("-P"));
+    if own {
+        Vec::new()
+    } else {
+        vec!["--profile".into(), CI_PROFILE.into()]
+    }
 }
 
 /// `--no-fail-fast` for the GPU tier (BUILD-003): every golden test runs to the end and writes its candidates, so one failing test
@@ -440,7 +659,7 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
     let mut sub = None;
     let (mut strict, mut real, mut all) = (false, false, false);
     let (mut archive_out, mut archive_in): (Option<String>, Option<String>) = (None, None);
-    let mut warp_shard: Option<(usize, usize)> = None;
+    let mut shard: Option<(ShardKind, usize, usize)> = None;
     let mut passthrough: Vec<&str> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -453,14 +672,20 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
             "--archive-file" => archive_in = Some(it.next().ok_or("--archive-file needs a file")?.clone()),
             "--warp-shard" => {
                 let spec = it.next().ok_or("--warp-shard needs N/4")?;
-                warp_shard = Some(parse_warp_shard(spec)?);
+                let (part, total) = parse_warp_shard(spec)?;
+                shard = Some((ShardKind::Warp, part, total));
+            }
+            "--ab-shard" => {
+                let spec = it.next().ok_or("--ab-shard needs N/4")?;
+                let (part, total) = parse_ab_shard(spec)?;
+                shard = Some((ShardKind::Ab, part, total));
             }
             "--" => {
                 passthrough.extend(it.by_ref().map(String::as_str));
             }
             other => {
                 return Err(format!(
-                    "unknown test argument '{other}'\n(test fast [--all] | test [--archive-out FILE | --archive-file FILE] | test gpu [--strict] [--real] [--archive-out FILE | --archive-file FILE] [--warp-shard N/4] [-- nextest args])"
+                    "unknown test argument '{other}'\n(test fast [--all] | test [--archive-out FILE | --archive-file FILE] [--ab-shard N/4] | test gpu [--strict] [--real] [--archive-out FILE | --archive-file FILE] [--warp-shard N/4] [-- nextest args])"
                 ))
             }
         }
@@ -471,8 +696,17 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
     if archive_out.is_some() && archive_in.is_some() {
         return Err("--archive-out builds an archive and --archive-file runs one: give one of them".to_string());
     }
-    if warp_shard.is_some() && (sub != Some("gpu") || real || archive_out.is_some()) {
-        return Err("--warp-shard belongs to software `test gpu` runs (BUILD-018)".to_string());
+    match shard {
+        Some((ShardKind::Warp, ..)) if sub != Some("gpu") || real || archive_out.is_some() => {
+            return Err("--warp-shard belongs to software `test gpu` runs (BUILD-018)".to_string());
+        }
+        Some((ShardKind::Ab, ..)) if sub.is_some() || archive_out.is_some() => {
+            return Err(
+                "--ab-shard belongs to `test` (tiers A and B) runs, not to `test fast`, `test gpu` or an archive build (BUILD-098)"
+                    .to_string(),
+            );
+        }
+        _ => {}
     }
     // `test --archive-out FILE` / `test gpu --archive-out FILE`: one build into a nextest archive and nothing else (BUILD-018, BUILD-036).
     if let Some(out) = &archive_out {
@@ -498,6 +732,17 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
             abs.to_string_lossy().into_owned()
         })
         .unwrap_or_default();
+    let is_ci = std::env::var_os("CI").is_some_and(|v| !v.is_empty());
+    let budget_env = apply_test_thread_cap(sub, real, is_ci, caller_sets_threads(&passthrough), crate::heavy::concurrency_env());
+    if !budget_env.is_empty() {
+        let mode = match crate::heavy::lock_budget_mode() {
+            crate::heavy::BudgetMode::Exclusive => "exclusive",
+            crate::heavy::BudgetMode::Shared => "shared",
+            crate::heavy::BudgetMode::Unlocked => "unlocked",
+        };
+        let pairs: Vec<String> = budget_env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        eprintln!("heavy-run budget ({mode}): {}", pairs.join(" "));
+    }
     let mut env = vec![
         ("PLANET_ADAPTER", adapter),
         ("PLANET_GOLDEN_STRICT", if strict || env_strict { "1" } else { "0" }),
@@ -505,6 +750,9 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
     ];
     if !archive_env.is_empty() {
         env.push(("PLANET_ARCHIVE_FILE", archive_env.as_str()));
+    }
+    for (k, v) in &budget_env {
+        env.push((*k, v.as_str()));
     }
     // A report left by an earlier run must not be taken for this one's.
     let _ = std::fs::remove_file(root.join(if real { JUNIT_REAL } else { JUNIT }));
@@ -546,6 +794,7 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
     base_cmd.extend(target_args.iter().cloned());
     let extra_args: Vec<String> = real_gpu_args(real, &passthrough)
         .into_iter()
+        .chain(ci_profile_args(is_ci, real, &passthrough))
         .chain(fail_fast_args(sub, &passthrough))
         .chain(passthrough.iter().map(|s| s.to_string()))
         .collect();
@@ -583,8 +832,8 @@ fn test_timed_with(root: &Path, args: &[String], gpu_selection: Option<GpuSelect
     }
     let build_secs = built.elapsed().as_secs_f64();
     let started = Instant::now();
-    let result = if let Some((part, total)) = warp_shard {
-        let (heavy_filter, rest_filter) = warp_shard_filters(part);
+    let result = if let Some((kind, part, total)) = shard {
+        let (heavy_filter, rest_filter) = shard_filters(kind, part);
         let mut heavy_cmd = base_cmd.clone();
         heavy_cmd.extend(["-E".into(), heavy_filter]);
         heavy_cmd.extend(extra_args.iter().cloned());
@@ -683,7 +932,9 @@ pub fn judge_fast_timing(t: TestTiming) -> Result<String, String> {
 
 pub fn check(root: &Path) -> Res {
     run(root, "cargo", &["fmt", "--all", "--", "--check"], &[])?;
-    run(root, "cargo", &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"], &[])?;
+    let build_budget: Vec<(&str, String)> = crate::heavy::concurrency_env().into_iter().filter(|(k, _)| *k == "CARGO_BUILD_JOBS").collect();
+    let clippy_env: Vec<(&str, &str)> = build_budget.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    run(root, "cargo", &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"], &clippy_env)?;
     crate::layering::run(root)?;
     stale_pending(root)
 }
@@ -1244,6 +1495,8 @@ const BASELINE_SCENE: &str = "ground-baseline";
 const BENCH_SCENE: &str = "material-bench";
 /// The flight replay (BUILD-094): run by name (`perf stream flight-replay --repro B --replay-path P --out-dir D`), not part of `all`.
 const REPLAY_SCENE: &str = "flight-replay";
+/// The procedural instancing bench (REND-095): run by name (`perf stream instancing-bench`), not part of `all`.
+const INSTANCING_BENCH_SCENE: &str = "instancing-bench";
 
 const STREAM_SCENES: [&str; 7] = ["dive", "dive-fast", "teleport-1m", "teleport-2km", "look-1m", "look-2km", "dive-cold"];
 
@@ -1264,11 +1517,12 @@ fn perf_stream_args(args: &[String]) -> Result<Vec<String>, String> {
             || first == BASELINE_SCENE
             || first == BENCH_SCENE
             || first == REPLAY_SCENE
+            || first == INSTANCING_BENCH_SCENE
         {
             scene = first.clone();
         } else {
             return Err(format!(
-                "unknown streaming scene '{first}' (known: {}, {EDIT_SCENE}, {ENVELOPE_SCENE}, {COST_SCENE}, {LAYER1_SCENE}, {BASELINE_SCENE}, {BENCH_SCENE}, {REPLAY_SCENE}, all)",
+                "unknown streaming scene '{first}' (known: {}, {EDIT_SCENE}, {ENVELOPE_SCENE}, {COST_SCENE}, {LAYER1_SCENE}, {BASELINE_SCENE}, {BENCH_SCENE}, {REPLAY_SCENE}, {INSTANCING_BENCH_SCENE}, all)",
                 STREAM_SCENES.join(", ")
             ));
         }
@@ -1762,7 +2016,7 @@ mod tests {
         assert!(!STREAM_SCENES.contains(&COST_SCENE), "`perf stream all` does not run it");
     }
 
-    // spec: REND-077, TEST-218, REND-080, REND-091
+    // spec: REND-077, TEST-218, REND-080, REND-091, REND-095, TEST-253
     #[test]
     fn the_ground_baseline_scene_runs_by_name_with_the_regions_and_the_poses_and_is_not_part_of_all() {
         let a = perf_stream_args(&s(&[
@@ -1806,6 +2060,15 @@ mod tests {
         assert_eq!(b[at + 1], "material-bench");
         assert!(b.windows(2).any(|w| w[0] == "--size" && w[1] == "2560x1440") && b.contains(&"--perf".to_string()), "{b:?}");
         assert!(!STREAM_SCENES.contains(&BENCH_SCENE));
+        // REND-095 / TEST-253: instancing-bench runs by name and is not part of `all`.
+        let inst = perf_stream_args(&s(&["instancing-bench", "--size", "2560x1440", "--out", "target/inst.txt"])).unwrap();
+        let iat = inst.iter().position(|x| x == "--scene").unwrap();
+        assert_eq!(inst[iat + 1], "instancing-bench");
+        assert!(inst.contains(&"--perf".to_string()) && inst.windows(2).any(|w| w[0] == "--size" && w[1] == "2560x1440"));
+        let inst_smoke = perf_stream_args(&s(&["instancing-bench", "--smoke"])).unwrap();
+        assert!(inst_smoke.contains(&"--perf-smoke".to_string()) && inst_smoke.contains(&"software".to_string()));
+        assert!(!STREAM_SCENES.contains(&INSTANCING_BENCH_SCENE));
+        assert!(!judges_ground(&s(&["instancing-bench"]), false));
     }
 
     // spec: REND-052
@@ -2155,9 +2418,82 @@ mod tests {
                     "WARP_SHARDS entry `{entry}` has no `fn {func}` in {module}.rs"
                 );
             }
-            let (heavy, rest) = warp_shard_filters(idx + 1);
+            let (heavy, rest) = shard_filters(ShardKind::Warp, idx + 1);
             assert!(heavy.starts_with("binary(/^gpu_/) and (") && rest.starts_with("binary(/^gpu_/) and not ("));
         }
+    }
+
+    /// Every `fn <name>(` of the workspace's Rust sources outside `target/`.
+    fn all_fn_names(root: &Path) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let mut stack = vec![root.join("crates"), root.join("xtask")];
+        while let Some(d) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if p.file_name().is_some_and(|n| n != "target") {
+                        stack.push(p);
+                    }
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&p).unwrap_or_default();
+                    for line in text.lines() {
+                        let l = line.trim_start();
+                        if let Some(rest) = l.strip_prefix("fn ").or_else(|| l.strip_prefix("async fn ")) {
+                            if let Some(name) = rest.split(['(', '<', ' ']).next() {
+                                out.insert(name.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    // spec: BUILD-098
+    #[test]
+    fn ab_shards_are_disjoint_nonempty_real_and_every_part_has_its_complement() {
+        let root = crate::util::repo_root();
+        let fns = all_fn_names(&root);
+        let mut seen = BTreeSet::new();
+        for (idx, bucket) in AB_SHARDS.iter().enumerate() {
+            assert!(!bucket.is_empty(), "A+B bucket {} is empty", idx + 1);
+            for &entry in *bucket {
+                assert!(seen.insert(entry), "duplicate test `{entry}` in AB_SHARDS");
+                let func = entry.rsplit("::").next().unwrap();
+                assert!(fns.contains(func), "AB_SHARDS entry `{entry}` names no `fn {func}` in the workspace");
+            }
+            let (heavy, rest) = shard_filters(ShardKind::Ab, idx + 1);
+            assert!(
+                heavy.starts_with("not binary(/^gpu_/) and (") && rest.starts_with("not binary(/^gpu_/) and not ("),
+                "{heavy} | {rest}"
+            );
+        }
+        // The A+B buckets and the WARP buckets name different tests (one is tier A+B, the other tier C).
+        for e in WARP_SHARDS.iter().flat_map(|s| s.iter()) {
+            assert!(!seen.contains(e), "`{e}` is in both AB_SHARDS and WARP_SHARDS");
+        }
+        assert_eq!(parse_ab_shard("2/4").unwrap(), (2, 4));
+        assert!(parse_ab_shard("0/4").is_err() && parse_ab_shard("5/4").is_err() && parse_ab_shard("1/3").is_err());
+        assert!(test_timed(&root, &["gpu".into(), "--ab-shard".into(), "1/4".into()]).unwrap_err().contains("belongs to `test`"));
+        assert!(test_timed(&root, &["--ab-shard".into(), "1/4".into(), "--archive-out".into(), "x".into()])
+            .unwrap_err()
+            .contains("belongs to `test`"));
+    }
+
+    // spec: BUILD-098
+    #[test]
+    fn a_shard_difference_names_every_test_missing_twice_or_unknown() {
+        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let whole = t(&["a", "b", "c"]);
+        assert!(shard_difference("x", &whole, &[t(&["a", "b"]), t(&["c"])]).is_empty());
+        let missing = shard_difference("x", &whole, &[t(&["a"]), t(&["c"])]);
+        assert_eq!(missing, ["x: `b` runs in no part"]);
+        let twice = shard_difference("x", &whole, &[t(&["a", "b"]), t(&["b", "c"])]);
+        assert_eq!(twice, ["x: `b` runs in part 1 and part 2"]);
+        let unknown = shard_difference("x", &whole, &[t(&["a", "b", "c", "d"])]);
+        assert_eq!(unknown, ["x: `d` runs in a part but is not in the unsharded list"]);
     }
 
     // spec: BUILD-003
@@ -2439,45 +2775,78 @@ mod tests {
             assert!(defaults[at].body.contains(r#"slow-timeout = { period = "90s", terminate-after = 5 }"#), "{name}: 450 s");
             assert!(exists(name), "{name} is not a test function");
         }
-        // The coastal flight and the real-window tests run one at a time (`warp-heavy`), and that override comes before `heavy-window`.
-        let warp = position(&|o| o.body.contains(r#"test-group = "warp-heavy""#), "the warp-heavy override");
-        let heavy_at = position(&|o| o.body.contains(r#"test-group = "heavy-window""#), "the heavy-window override");
-        assert!(warp < heavy_at, "a window test would land in heavy-window (the first matching override sets the group)");
-        for member in [
-            "a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it",
-            "/^gpu_window::/",
-            // Process tests that run a lit flight or lit streaming scene on the software adapter (planner, 2026-11-03).
-            "a_lit_view_a_lit_flight_and_a_stream_scene_log_their_cpu_calibration_when_asked_even_in_a_smoke_run",
-            "a_streaming_scene_on_the_lit_path_logs_beside_the_debug_path_under_its_own_name",
-            "the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back",
-            // The draw-flag loop test of `gpu_skeleton`: five relief runs, cut off at 300 s beside two of the above (planner, 2026-11-03).
-            "the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either",
-            // TEST-232's tier-C bench with the CI pack: eight bench stills, cut off at 300 s under a full tier C (the lead, 2026-12-11).
-            "the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture",
+        // The coastal flight and the real-window tests sit in the heavy group before `heavy-window`, which comes before `gpu-tier`:
+        // `profile.ci` keeps the CI caps (`warp-heavy = 1`, `heavy-window = 2`, `gpu-tier = 8`, BUILD-049), while `profile.default` uses
+        // the falsified local software-adapter caps (`local-warp-heavy`, `local-heavy-window`, `local-gpu-tier`).
+        let ci_overrides: Vec<&NextestOverride> = all.iter().filter(|o| o.profile == "ci").collect();
+        for (label, overrides, warp_grp, heavy_grp, tier_grp) in [
+            ("default", &defaults, "local-warp-heavy", "local-heavy-window", "local-gpu-tier"),
+            ("ci", &ci_overrides, "warp-heavy", "heavy-window", "gpu-tier"),
         ] {
-            assert!(defaults[warp].filter.contains(&format!("test({member})")), "{member} is not in warp-heavy");
+            let pos = |pred: &dyn Fn(&NextestOverride) -> bool, what: &str| {
+                overrides.iter().position(|o| pred(o)).unwrap_or_else(|| panic!("{label}: missing {what}"))
+            };
+            let warp = pos(&|o| o.body.contains(&format!(r#"test-group = "{warp_grp}""#)), warp_grp);
+            let heavy_at = pos(&|o| o.body.contains(&format!(r#"test-group = "{heavy_grp}""#)), heavy_grp);
+            assert!(warp < heavy_at, "{label}: a window test would land in {heavy_grp} (the first matching override sets the group)");
+            for member in [
+                "a_coastal_flight_at_low_altitude_flickers_within_the_budget_while_the_lod_changes_under_it",
+                "/^gpu_window::/",
+                // Process tests that run a lit flight or lit streaming scene on the software adapter (planner, 2026-11-03).
+                "a_lit_view_a_lit_flight_and_a_stream_scene_log_their_cpu_calibration_when_asked_even_in_a_smoke_run",
+                "a_streaming_scene_on_the_lit_path_logs_beside_the_debug_path_under_its_own_name",
+                "the_lit_coast_view_over_streamed_tiles_draws_the_same_pixels_still_and_after_a_small_turn_and_back",
+                // The draw-flag loop test of `gpu_skeleton`: five relief runs, cut off at 300 s beside two of the above (planner, 2026-11-03).
+                "the_draw_flag_selects_the_path_and_every_loop_draws_the_same_frame_on_either",
+                // TEST-232's tier-C bench with the CI pack: eight bench stills, cut off at 300 s under a full tier C (the lead, 2026-12-11).
+                "the_bench_draws_the_ground_sets_with_the_ci_pack_bound_with_no_hole_and_moves_the_lit_picture",
+            ] {
+                assert!(overrides[warp].filter.contains(&format!("test({member})")), "{label}: {member} is not in {warp_grp}");
+            }
+            let tier = pos(&|o| o.body.contains(&format!(r#"test-group = "{tier_grp}""#)), tier_grp);
+            assert!(heavy_at < tier, "{label}: a heavy test would land in {tier_grp} (the first matching override sets the group)");
+            assert_eq!(overrides[tier].filter, "binary(gpu_all)");
+            let hf = &overrides[heavy_at].filter;
+            for module in ["gpu_window", "gpu_water_coverage", "gpu_stream_perf", "gpu_envelope_perf", "gpu_edit_perf", "gpu_stills"] {
+                assert!(hf.contains(&format!("test(/^{module}::/)")), "{label}: {module} is not in {heavy_grp}");
+            }
+            let named: Vec<&str> =
+                hf.match_indices("test(").map(|(i, _)| hf[i + 5..].split(')').next().unwrap()).filter(|n| !n.starts_with('/')).collect();
+            // The draw-flag loop test sits in `warp-heavy`; a name in both filters would be dead text here (the first match sets the group).
+            assert_eq!(named.len(), 2, "{label}: two of the gpu_skeleton loop tests: {named:?}");
+            assert!(!hf.contains("the_draw_flag_selects_the_path"), "{label}: the draw-flag test is in {warp_grp}, not {heavy_grp}");
+            for name in named {
+                assert!(exists(name), "{name} is not a test function");
+            }
+            // Tier A and B are not capped: every group holds `gpu_all` tests only.
+            for o in overrides.iter().filter(|o| o.body.contains("test-group =")) {
+                assert!(o.filter.starts_with("binary(gpu_all)"), "{label}: a group outside tier C: {}", o.filter);
+            }
         }
-        // The heavy-window group holds the named heavy tests, and its override comes before the `gpu-tier` one.
-        let heavy = position(&|o| o.body.contains(r#"test-group = "heavy-window""#), "the heavy-window override");
-        let tier = position(&|o| o.body.contains(r#"test-group = "gpu-tier""#), "the gpu-tier override");
-        assert!(heavy < tier, "a heavy test would land in gpu-tier (the first matching override sets the group)");
-        assert_eq!(defaults[tier].filter, "binary(gpu_all)");
-        let hf = &defaults[heavy].filter;
-        for module in ["gpu_window", "gpu_water_coverage", "gpu_stream_perf", "gpu_envelope_perf", "gpu_edit_perf", "gpu_stills"] {
-            assert!(hf.contains(&format!("test(/^{module}::/)")), "{module} is not in heavy-window");
+    }
+
+    // spec: BUILD-049, BUILD-096
+    #[test]
+    fn ci_profile_is_selected_automatically_on_ci_software_runs_unless_overridden() {
+        assert_eq!(ci_profile_args(true, false, &[]), ["--profile", "ci"]);
+        assert!(ci_profile_args(false, false, &[]).is_empty(), "local runs use the default profile");
+        assert!(ci_profile_args(true, true, &[]).is_empty(), "--real uses real-gpu, not ci");
+        for own in [vec!["--profile", "default"], vec!["--profile=ci"], vec!["-P", "ci"], vec!["-Pci"]] {
+            assert!(ci_profile_args(true, false, &own).is_empty(), "explicit profile wins: {own:?}");
         }
-        let named: Vec<&str> =
-            hf.match_indices("test(").map(|(i, _)| hf[i + 5..].split(')').next().unwrap()).filter(|n| !n.starts_with('/')).collect();
-        // The draw-flag loop test sits in `warp-heavy`; a name in both filters would be dead text here (the first match sets the group).
-        assert_eq!(named.len(), 2, "two of the gpu_skeleton loop tests: {named:?}");
-        assert!(!hf.contains("the_draw_flag_selects_the_path"), "the draw-flag test is in warp-heavy, not heavy-window");
-        for name in named {
-            assert!(exists(name), "{name} is not a test function");
-        }
-        // Tier A and B are not capped: every group of the default profile holds `gpu_all` tests only.
-        for o in defaults.iter().filter(|o| o.body.contains("test-group =")) {
-            assert!(o.filter.starts_with("binary(gpu_all)"), "a group outside tier C: {}", o.filter);
-        }
+        assert!(
+            caller_sets_threads(&["-j", "4"]) && caller_sets_threads(&["--test-threads=8"]) && !caller_sets_threads(&["--profile", "ci"])
+        );
+        // Exclusive Tier-A/B keeps 12/12; local software `test gpu` keeps 12 build jobs and caps injected test threads at 4.
+        let excl = vec![("CARGO_BUILD_JOBS", "12".to_string()), ("NEXTEST_TEST_THREADS", "12".to_string())];
+        assert_eq!(apply_test_thread_cap(Some("fast"), false, false, false, excl.clone()), excl);
+        assert_eq!(apply_test_thread_cap(None, false, false, false, excl.clone()), excl);
+        assert_eq!(
+            apply_test_thread_cap(Some("gpu"), false, false, false, excl.clone()),
+            vec![("CARGO_BUILD_JOBS", "12".to_string()), ("NEXTEST_TEST_THREADS", "4".to_string())]
+        );
+        assert_eq!(apply_test_thread_cap(Some("gpu"), true, false, false, excl.clone()), vec![("CARGO_BUILD_JOBS", "12".to_string())]);
+        assert_eq!(apply_test_thread_cap(Some("fast"), false, false, true, excl), vec![("CARGO_BUILD_JOBS", "12".to_string())]);
     }
 
     // spec: STRM-004

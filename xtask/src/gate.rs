@@ -107,12 +107,12 @@ pub fn sites(dir: &Path) -> Vec<(String, PathBuf)> {
 
 /// `gate --small`: the tier C test over a generated world on the software adapter.
 pub fn run_small(root: &Path) -> Res {
-    run(
-        root,
-        "cargo",
-        &["test", "-p", "planet", "--test", "gpu_all", "the_gate_passes_on_a_small_world", "--", "--nocapture"],
-        &[("PLANET_ADAPTER", "software")],
-    )
+    let build_budget: Vec<(&str, String)> = crate::heavy::concurrency_env().into_iter().filter(|(k, _)| *k == "CARGO_BUILD_JOBS").collect();
+    let mut env: Vec<(&str, &str)> = vec![("PLANET_ADAPTER", "software")];
+    for (k, v) in &build_budget {
+        env.push((*k, v.as_str()));
+    }
+    run(root, "cargo", &["test", "-p", "planet", "--test", "gpu_all", "the_gate_passes_on_a_small_world", "--", "--nocapture"], &env)
 }
 
 /// The real-store smoke on the software adapter (TEST-073): the editor window over the store (read only), the scripted edit session, no

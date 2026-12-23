@@ -227,16 +227,10 @@ impl MaterialSources<'_> {
     }
 }
 
-/// The driver vector at `d` (GEN-221's table), from fixed reads only.
-pub fn driver_vector(sources: &MaterialSources<'_>, radius_m: f64, sea_level_m: f64, d: Vec3) -> Result<[f64; 11], String> {
+/// GEN-221's `slope_cos` (channel 0): the lattice normals of the four corners of `d`'s cell of the level-13 tile of 32 cells (GEN-019's vertex rule),
+/// bilinear at `(u, v)`, the place of `d` in `tile`, normalised, dotted with `d`.
+fn lattice_slope_cos(field: &dyn HeightField, radius_m: f64, tile: TileId, u: f64, v: f64, d: Vec3) -> f64 {
     let map: &dyn FaceMapping = &TangentWarp;
-    let field = sources.field;
-    let h = field.height(d);
-    let tile = TileId::from_direction(map, d, MATERIAL_SLOPE_LEVEL);
-    let (_, s, t) = direction_to_face(map, d);
-    let (s0, s1, t0, t1) = tile.bounds();
-    let (u, v) = (((s - s0) / (s1 - s0)).clamp(0.0, 1.0), ((t - t0) / (t1 - t0)).clamp(0.0, 1.0));
-    // The slope: the lattice normals of the four corners of the cell (GEN-019's vertex rule), bilinear, normalised.
     let cells = MATERIAL_SLOPE_CELLS;
     let (x, y) = (u * f64::from(cells), v * f64::from(cells));
     let (a, b) = ((x as u32).min(cells - 1), (y as u32).min(cells - 1));
@@ -252,7 +246,30 @@ pub fn driver_vector(sources: &MaterialSources<'_>, radius_m: f64, sea_level_m: 
     };
     let n = [comp(0), comp(1), comp(2)];
     let len = libm::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-    let slope_cos = (n[0] * d.x + n[1] * d.y + n[2] * d.z) / len;
+    (n[0] * d.x + n[1] * d.y + n[2] * d.z) / len
+}
+
+/// GEN-221's `slope_cos` at `d` alone: channel 0 of [`driver_vector`], the same bits, for a reader that needs no other channel (ADR 0145 point 5).
+pub fn slope_cos_at(field: &dyn HeightField, radius_m: f64, d: Vec3) -> f64 {
+    let map: &dyn FaceMapping = &TangentWarp;
+    let tile = TileId::from_direction(map, d, MATERIAL_SLOPE_LEVEL);
+    let (_, s, t) = direction_to_face(map, d);
+    let (s0, s1, t0, t1) = tile.bounds();
+    let (u, v) = (((s - s0) / (s1 - s0)).clamp(0.0, 1.0), ((t - t0) / (t1 - t0)).clamp(0.0, 1.0));
+    lattice_slope_cos(field, radius_m, tile, u, v, d)
+}
+
+/// The driver vector at `d` (GEN-221's table), from fixed reads only.
+pub fn driver_vector(sources: &MaterialSources<'_>, radius_m: f64, sea_level_m: f64, d: Vec3) -> Result<[f64; 11], String> {
+    let map: &dyn FaceMapping = &TangentWarp;
+    let field = sources.field;
+    let h = field.height(d);
+    let tile = TileId::from_direction(map, d, MATERIAL_SLOPE_LEVEL);
+    let (_, s, t) = direction_to_face(map, d);
+    let (s0, s1, t0, t1) = tile.bounds();
+    let (u, v) = (((s - s0) / (s1 - s0)).clamp(0.0, 1.0), ((t - t0) / (t1 - t0)).clamp(0.0, 1.0));
+    let slope_cos = lattice_slope_cos(field, radius_m, tile, u, v, d);
+    let mix = |p: f64, q: f64, t: f64| p * (1.0 - t) + q * t;
     // The climate block of the same tile, bilinear in f64 over its stored values.
     let climate = field.climate(map, tile);
     let e = (CLIMATE_EDGE - 1) as f64;

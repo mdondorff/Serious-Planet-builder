@@ -254,6 +254,16 @@ impl GpuScope {
         Some((packages, filter))
     }
 
+    /// True when this scope selects `planet::gpu_all` `gpu_window`, which runs `GATE_SMALL_TEST` on `PLANET_ADAPTER=software` (BUILD-016, BUILD-095).
+    pub fn includes_gate_small(&self) -> bool {
+        match self {
+            GpuScope::Full { .. } => true,
+            GpuScope::Scoped { app: PackageModules::All, .. } => true,
+            GpuScope::Scoped { app: PackageModules::Some(mods), .. } => mods.iter().any(|m| m == "gpu_window"),
+            GpuScope::Scoped { app: PackageModules::None, .. } => false,
+        }
+    }
+
     /// One-line human summary printed before `test gpu` starts.
     pub fn summary(&self) -> String {
         match self {
@@ -414,13 +424,15 @@ fn map_render_path(rel: &str, full_path: &str) -> PathGpuEffect {
             ],
             &[],
         ),
-        "shadow.rs" | "shadow_path.rs" | "march.rs" | "resolve.rs" | "burn.rs" => {
-            scoped_static(&["gpu_clipmap", "gpu_march", "gpu_resolve", "gpu_shadow_frame", "gpu_burn", "gpu_ground_look", "gpu_lit"], &[])
-        }
+        "shadow.rs" | "shadow_path.rs" | "march.rs" | "resolve.rs" | "burn.rs" => scoped_static(
+            &["gpu_clipmap", "gpu_march", "gpu_resolve", "gpu_shadow_frame", "gpu_burn", "gpu_ground_look", "gpu_lit", "gpu_instancing"],
+            &[],
+        ),
         "ui.rs" | "annotate.rs" | "window.rs" => {
             scoped_static(&["gpu_ui", "gpu_window_blit", "gpu_overlay", "gpu_preview", "gpu_resize"], &["gpu_preview_overlay"])
         }
         "overdraw.rs" => scoped_static(&["gpu_overdraw", "gpu_terrain"], &[]),
+        "instancing.rs" => scoped_static(&["gpu_instancing"], &["gpu_instancing_bench"]),
         "reference.rs" | "refs.rs" => scoped_static(&["gpu_reference", "gpu_shading", "gpu_terrain"], &[]),
         "gpu_timing.rs" | "shaderdump.rs" => scoped_static(&["gpu_diagnostics", "gpu_renderer", "gpu_lit", "gpu_terrain"], &[]),
         _ => PathGpuEffect::Full(format!("unmapped render source `{full_path}`")),
@@ -464,6 +476,7 @@ fn map_app_path(rel: &str, full_path: &str) -> PathGpuEffect {
             scoped_static(&[], &["gpu_stills", "gpu_still_flicker", "gpu_lit_still_flicker", "gpu_bench"])
         }
         "materialbench.rs" | "matplan.rs" => scoped_static(&[], &["gpu_bench", "gpu_stills"]),
+        "instancingbench.rs" => scoped_static(&[], &["gpu_instancing_bench"]),
         "skeleton.rs" | "pipelined.rs" | "plancheck.rs" | "gpumem.rs" | "prefill.rs" | "atlasplan.rs" => {
             scoped_static(&[], &["gpu_skeleton", "gpu_still_flicker", "gpu_lit_still_flicker", "gpu_lit_stream_flicker", "gpu_modes"])
         }
@@ -494,6 +507,7 @@ fn map_frame_path(rel: &str, full_path: &str) -> PathGpuEffect {
     }
     match src {
         "river.rs" => scoped_static(&["gpu_rivers", "gpu_water"], &[]),
+        "instances.rs" => scoped_static(&["gpu_instancing"], &["gpu_instancing_bench"]),
         "clipmap.rs" | "shadowview.rs" | "sunrecord.rs" => {
             scoped_static(&["gpu_clipmap", "gpu_march", "gpu_resolve", "gpu_shadow_frame", "gpu_ground_look", "gpu_lit"], &[])
         }
@@ -679,15 +693,31 @@ pub fn plan_steps(changed: &[String]) -> Vec<&'static str> {
 }
 
 pub fn plan_steps_for(changed: &[String], full: bool) -> Vec<&'static str> {
+    plan_steps_for_with_declared(changed, full, false)
+}
+
+/// Planned `prepush` steps accounting for `--full`, `--declared`, and `gate --small` deduplication when `test gpu`
+/// already selects `gpu_window` on `PLANET_ADAPTER=software` (BUILD-016, BUILD-095).
+pub fn plan_steps_for_with_declared(changed: &[String], full: bool, declared: bool) -> Vec<&'static str> {
     let mut steps = vec!["merged spec-lint"];
     steps.extend(if no_crate_changed(changed) { vec!["spec-lint"] } else { vec!["check", "test fast"] });
-    if full || !golden_triggers(changed).is_empty() {
+    let with_gpu = full || !golden_triggers(changed).is_empty();
+    if with_gpu {
         steps.push("test gpu");
     }
-    if changed.iter().any(|p| touches_gate(p)) {
+    let touches_g = changed.iter().any(|p| touches_gate(p));
+    let gpu_covers_gate = with_gpu && gpu_scope(changed, full, declared).includes_gate_small();
+    if touches_g && !gpu_covers_gate {
         steps.push("gate --small");
     }
     steps
+}
+
+/// True when `prepush` omitted `gate --small` from the static plan expecting `test gpu` to pass `GATE_SMALL_TEST`,
+/// but `test gpu` did not confirm that test passed (for example it passed via `BUILD-056` after that test aborted,
+/// or no log was readable), so `gate --small` must still run (BUILD-016).
+pub fn needs_gate_small_fallback(touches_gate: bool, gpu_covered_in_plan: bool, gate_small_passed_in_gpu: bool) -> bool {
+    touches_gate && gpu_covered_in_plan && !gate_small_passed_in_gpu
 }
 
 /// The paths a pre-push run would not check what the push sends (BUILD-037): from `git status --porcelain --untracked-files=all`, every tracked file that differs from HEAD (staged
@@ -749,31 +779,50 @@ pub fn run_with(root: &Path, declared: Option<&Path>, full: bool) -> Res {
         eprintln!("prepush: no golden-producing path changed, so test gpu is skipped");
     }
     let mut steps: Vec<Step> = Vec::new();
-    type Action<'a> = Box<dyn Fn() -> Res + 'a>;
-    let mut plan: Vec<(&str, Action)> = Vec::new();
-    for name in plan_steps_for(&changed, full) {
-        let scope_ref = &scope;
-        let action: Action = match name {
-            "merged spec-lint" => Box::new(|| merged_spec_lint(root)),
-            "spec-lint" => {
-                eprintln!("prepush: no crate path changed, so check and test fast are skipped; spec-lint runs");
-                Box::new(|| crate::speclint::run(root))
-            }
-            "check" => Box::new(|| testcmd::check(root)),
-            "test fast" => Box::new(|| testcmd::test(root, &["fast".to_string()])),
-            "gate --small" => Box::new(|| crate::gate::run_small(root)),
-            _ => Box::new(move || crate::knowntierc::gpu_step(root, declared, scope_ref)),
-        };
-        plan.push((name, action));
-    }
-    for (name, step) in plan {
+    let touches_g = changed.iter().any(|p| touches_gate(p));
+    let gpu_covers_gate = with_gpu && scope.includes_gate_small();
+    let mut gate_small_passed_in_gpu = false;
+    for name in plan_steps_for_with_declared(&changed, full, declared.is_some()) {
         eprintln!("prepush: {name} ...");
         let started = Instant::now();
-        let result = step();
+        let result = match name {
+            "merged spec-lint" => merged_spec_lint(root),
+            "spec-lint" => {
+                eprintln!("prepush: no crate path changed, so check and test fast are skipped; spec-lint runs");
+                crate::speclint::run(root)
+            }
+            "check" => testcmd::check(root),
+            "test fast" => testcmd::test(root, &["fast".to_string()]),
+            "gate --small" => crate::gate::run_small(root),
+            _ => match crate::knowntierc::gpu_step(root, declared, &scope) {
+                Ok(outcome) => {
+                    gate_small_passed_in_gpu = outcome.gate_small_passed;
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+        };
         steps.push(Step { name: name.to_string(), secs: started.elapsed().as_secs_f64(), ok: result.is_ok() });
         if let Err(e) = result {
             eprintln!("{}", verdict_line(&steps, false));
             return Err(e);
+        }
+    }
+    if touches_g && gpu_covers_gate {
+        if needs_gate_small_fallback(touches_g, gpu_covers_gate, gate_small_passed_in_gpu) {
+            eprintln!("prepush: gate --small ... (not confirmed passed in test gpu)");
+            let started = Instant::now();
+            let result = crate::gate::run_small(root);
+            steps.push(Step { name: "gate --small".to_string(), secs: started.elapsed().as_secs_f64(), ok: result.is_ok() });
+            if let Err(e) = result {
+                eprintln!("{}", verdict_line(&steps, false));
+                return Err(e);
+            }
+        } else {
+            eprintln!(
+                "prepush: gate --small skipped ({} already passed on software adapter in test gpu)",
+                crate::knowntierc::GATE_SMALL_TEST
+            );
         }
     }
     if changed.iter().any(|p| crate::k7layout::touches_k7(p)) {
@@ -921,6 +970,33 @@ R  a.md -> docs/b.md
         }
         // The one-option change of an app example (explorer's #1165) selects no GPU step.
         assert_eq!(plan_steps(&paths(&["crates/cache/examples/bake_regions.rs"])), ["merged spec-lint", "check", "test fast"]);
+    }
+
+    // spec: BUILD-016, BUILD-095
+    #[test]
+    fn gate_small_is_deduped_only_when_test_gpu_covers_gpu_window_and_confirms_it_passed() {
+        // App window/panels diff runs `gpu_window` in scoped `test gpu`: `gate --small` is covered in the step plan.
+        assert_eq!(plan_steps(&paths(&["crates/app/src/window.rs"])), ["merged spec-lint", "check", "test fast", "test gpu"]);
+        assert_eq!(plan_steps(&paths(&["crates/app/src/panels.rs"])), ["merged spec-lint", "check", "test fast", "test gpu"]);
+        // Full-fallback diff (`crates/render/src/lib.rs`) and `--full` / `--declared` also run `gpu_window` in `test gpu`.
+        assert_eq!(plan_steps(&paths(&["crates/render/src/lib.rs"])), ["merged spec-lint", "check", "test fast", "test gpu"]);
+        assert_eq!(plan_steps_for(&paths(&["crates/render/src/terrain.rs"]), true), ["merged spec-lint", "check", "test fast", "test gpu"]);
+        assert_eq!(
+            plan_steps_for_with_declared(&paths(&["crates/render/src/terrain.rs"]), false, true),
+            ["merged spec-lint", "check", "test fast", "test gpu"]
+        );
+        // Render terrain-only diff does NOT run `gpu_window` in scoped `test gpu`: `gate --small` stays in the plan.
+        assert_eq!(
+            plan_steps(&paths(&["crates/render/src/terrain.rs"])),
+            ["merged spec-lint", "check", "test fast", "test gpu", "gate --small"]
+        );
+        // Editor-only diff skips `test gpu`: `gate --small` stays in the plan.
+        assert_eq!(plan_steps(&paths(&["crates/editor/src/lib.rs"])), ["merged spec-lint", "check", "test fast", "gate --small"]);
+        // Runtime fallback: if `test gpu` did not confirm `GATE_SMALL_TEST` passed (e.g. aborted under known-tier-c), run `gate --small`.
+        assert!(!needs_gate_small_fallback(true, true, true));
+        assert!(needs_gate_small_fallback(true, true, false));
+        assert!(!needs_gate_small_fallback(false, true, false));
+        assert!(!needs_gate_small_fallback(true, false, false));
     }
 
     // spec: BUILD-016
@@ -1104,6 +1180,7 @@ R  a.md -> docs/b.md
             "crates/render/src/shadow.rs",
             "crates/render/src/ui.rs",
             "crates/render/src/overdraw.rs",
+            "crates/render/src/instancing.rs",
             "crates/render/src/reference.rs",
             "crates/render/src/gpu_timing.rs",
             "crates/app/src/window.rs",
@@ -1113,6 +1190,7 @@ R  a.md -> docs/b.md
             "crates/app/src/preflightperf.rs",
             "crates/app/src/stills.rs",
             "crates/app/src/materialbench.rs",
+            "crates/app/src/instancingbench.rs",
             "crates/app/src/skeleton.rs",
             "crates/app/src/worldfield.rs",
             "crates/app/src/rivers.rs",
@@ -1120,6 +1198,7 @@ R  a.md -> docs/b.md
             "crates/frame/src/look/water.rs",
             "crates/frame/src/look.rs",
             "crates/frame/src/river.rs",
+            "crates/frame/src/instances.rs",
             "crates/frame/src/clipmap.rs",
             "crates/frame/src/surface_material.rs",
             "crates/frame/src/overlay.rs",
