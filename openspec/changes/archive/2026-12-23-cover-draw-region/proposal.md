@@ -8,7 +8,7 @@
 - `planet::coverfeed::CoverFeed` (`--cover on`, `PLANET_COVER=1`; off by default): the cells of X1's `place` around the camera, nearest first, within a per-plan build budget (a still builds all), named in the plan by `assemble_lit`; the in-memory X2 kind table (boulder, scree, grass clump; no schema step).
 - The base gap per class and drawn level (`CoverFeed::base_gap`, IC5 on the real LOD path with the vertex stage's morph), logged by the stills with the counts of the cover pass.
 - `PlacedInstance` carries the surface normal of the cutoff's height reads (the base blend).
-- Specs: REND-096, TEST-255.
+- Specs: REND-096, TEST-255; LOD-016 (the audited allowlist of modules that read tile vertex heights gains `coverfeed.rs`: the base-gap diagnostic compares the placement height with the drawn mesh, placement reads the field).
 
 ## Out of scope
 - LOD ladders and the handover (O4), shadows (O5), the atmosphere's ambient on the cover (a constant sky term until then), clustering (P2), the schema step (D2), shrubs.
