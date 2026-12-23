@@ -3624,6 +3624,7 @@ Verify: A, C
 Status: active
 Source: ADR 0144 point 1, S-Erosion-10 E2 (`handoff-e2-2026-12-19.md`, D2), owner rules (2026-11-05 store keys, ADR 0017, ADR 0096), GEN-230, GEN-236, TEST-249
 Detail:
+- the default Earth world also holds the Earth cover kind table (WDEF-024), outside its hashes;
 - shipped recipe table on the default Earth world: `rock` and `meadow` (fallback) recipes calibrated from SPIKE-166 `recipes-r2`, method per D2;
 - look sheet (`cargo xtask look-compare` of main against the cutover build): 4 regions at 1.8 m, 30 m and 300 m, a low-sun oblique view, owner frames `f12418`, `f13341`, `f47911` and `f51129`, and a low-coast pose; checked by the `look-review` skill before owner review.
 
