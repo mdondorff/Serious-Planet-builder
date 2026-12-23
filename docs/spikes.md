@@ -9,6 +9,7 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 ## Index of open and planned spikes
 | Id | Title | Status | Results |
 |---|---|---|---|
+| SPIKE-169 | Relief-aware material term on today's slope (S-Instancing-2 R1) | 2026-12-23: prototype done (`spike/material-relief-term` c51f121e2); recipe-carried term removes facet flips where it acts, 0 regs, +2,176 B binary; meadow-carried part draws a camouflage pattern and moves coverage; proposal: park, keep main | `spikes/material-relief-term/results/README.md` |
 | SPIKE-168 | Cover distribution: clump mask, affinity ring, marks, blue-noise table (S-Instancing-2 P2) | open 2026-12-22: prototype done (`spike/cover-distribution` d9a76db87); tier A 5/5 pass (neutral = X2 bit for bit, mean within 8 %, VMR and g(r) above neutral, threads); rocks clump, grass only rings at g 0.2; ADR 0147 draft (own challenge: revise, folded); owner look and an independent challenge open | `spikes/cover-distribution/results/README.md` |
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
 
