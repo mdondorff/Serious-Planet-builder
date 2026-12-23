@@ -15,6 +15,7 @@ use planet_editor::layout::{Layout, Tab};
 use planet_editor::lists::{LayerGroup, Row};
 use planet_editor::material_look::MaterialLookEditor;
 use planet_editor::material_probe::MaterialProbe;
+use planet_editor::material_studio::{add_material, clone_material, delete_material, MaterialHistory, MaterialSnapshot};
 use planet_editor::overlay::{self, BrushOverlay, DraftOverlay, OverlayItem};
 use planet_editor::params::{kind_title, Inspector, STAMP_KINDS};
 use planet_editor::polyline::GeoPoint;
@@ -254,6 +255,8 @@ pub struct EditRuntime {
     world_path: Option<PathBuf>,
     /// Interactive `WDEF-021` surface-material trapezoid curve studio state.
     material_curves: MaterialCurveStudio,
+    /// Bounded unified Undo / Redo snapshot history over `(SurfaceMaterialTable, LookFile)` (`world-authoring` O2).
+    material_history: MaterialHistory,
     /// Interactive `WDEF-023` relief recipe trapezoid curve studio state (`None` if world has no `[relief.0]` and sample not loaded).
     relief_curves: Option<ReliefCurveStudio>,
     /// True when `relief_curves` currently holds the unloaded sample `[relief.0]` table.
@@ -442,6 +445,7 @@ impl EditRuntime {
             look_saved: false,
             world_path: None,
             material_curves,
+            material_history: MaterialHistory::default(),
             relief_curves,
             relief_is_sample: false,
             curve_status: String::new(),
@@ -642,13 +646,22 @@ impl EditRuntime {
             world_path: self.world_path.as_ref().map(|p| p.display().to_string()),
             curve_status: self.curve_status.clone(),
             selected_region_surface_type,
+            can_undo: self.material_history.can_undo(),
+            can_redo: self.material_history.can_redo(),
+            undo_count: self.material_history.undo_len(),
+            redo_count: self.material_history.redo_len(),
         };
+    }
+
+    fn material_snapshot(&self) -> MaterialSnapshot {
+        MaterialSnapshot { table: self.material_curves.table().clone(), look: self.material_look.file().clone() }
     }
 
     /// Binds the full `.look.toml` file and optional save path for the Materials tab (LOOK-015, LOOK-016).
     pub fn set_look_file(&mut self, file: planet_frame::look::file::LookFile, save_path: Option<PathBuf>) {
         let table = self.session.editor().definition().surface_material(BodyId::PLANET).into_owned();
         self.material_look = MaterialLookEditor::new(BodyId::PLANET, table, file, self.material_sets.clone(), save_path);
+        self.material_history.clear();
         self.look_changed = false;
         self.look_saved = false;
         self.material_status.clear();
@@ -658,6 +671,7 @@ impl EditRuntime {
     /// Syncs the Materials tab baseline and current look state after an external `.look.toml` reload (LOOK-014).
     pub fn sync_external_look(&mut self, file: &planet_frame::look::file::LookFile) {
         self.material_look.sync_external(file.clone());
+        self.material_history.clear();
         self.look_changed = false;
         self.material_status.clear();
         self.rebuild_materials_view();
@@ -807,6 +821,7 @@ impl EditRuntime {
         }
         self.material_look.set_table(table.clone());
         self.material_curves.sync_external(table);
+        self.material_history.clear();
         self.live_surface_material_changed = None;
         self.curve_status.clear();
         self.cursor_material = None;
@@ -888,6 +903,7 @@ impl EditRuntime {
         self.cursor_material = None;
         self.curve_status.clear();
         self.rebuild_materials_view();
+        self.rebuild_world_view();
     }
 
     /// Consumes a pending live `SurfaceMaterialTable` edit once for instant zero-rebake viewer hot-swap.
@@ -1915,12 +1931,15 @@ impl EditRuntime {
                     self.session.set_status("ruler cleared");
                 }
                 Event::MaterialToggleOn(on) => {
+                    let before = self.material_snapshot();
                     self.material_look.set_on(on);
+                    self.material_history.record(before);
                     self.look_changed = true;
                     self.material_status.clear();
                     self.rebuild_materials_view();
                 }
                 Event::MaterialSetFallback { albedo, roughness } => {
+                    let before = self.material_snapshot();
                     let (_, _, pbr) = self.material_look.fallback();
                     match self.material_look.set_fallback(
                         [f64::from(albedo[0]), f64::from(albedo[1]), f64::from(albedo[2])],
@@ -1928,6 +1947,7 @@ impl EditRuntime {
                         pbr,
                     ) {
                         Ok(()) => {
+                            self.material_history.record_coalesced(before, 0x0100_0000);
                             self.look_changed = true;
                             self.material_status.clear();
                         }
@@ -1936,8 +1956,10 @@ impl EditRuntime {
                     self.rebuild_materials_view();
                 }
                 Event::MaterialSetAlbedo { id, albedo } => {
+                    let before = self.material_snapshot();
                     match self.material_look.set_albedo(id, [f64::from(albedo[0]), f64::from(albedo[1]), f64::from(albedo[2])]) {
                         Ok(()) => {
+                            self.material_history.record_coalesced(before, 0x0200_0000 | u64::from(id));
                             self.look_changed = true;
                             self.material_status.clear();
                         }
@@ -1946,8 +1968,10 @@ impl EditRuntime {
                     self.rebuild_materials_view();
                 }
                 Event::MaterialSetRoughness { id, roughness } => {
+                    let before = self.material_snapshot();
                     match self.material_look.set_roughness(id, f64::from(roughness)) {
                         Ok(()) => {
+                            self.material_history.record_coalesced(before, 0x0300_0000 | u64::from(id));
                             self.look_changed = true;
                             self.material_status.clear();
                         }
@@ -1956,8 +1980,10 @@ impl EditRuntime {
                     self.rebuild_materials_view();
                 }
                 Event::MaterialSetF0 { id, f0 } => {
+                    let before = self.material_snapshot();
                     match self.material_look.set_f0(id, f64::from(f0)) {
                         Ok(()) => {
+                            self.material_history.record_coalesced(before, 0x0400_0000 | u64::from(id));
                             self.look_changed = true;
                             self.material_status.clear();
                         }
@@ -1966,8 +1992,10 @@ impl EditRuntime {
                     self.rebuild_materials_view();
                 }
                 Event::MaterialSetMetallic { id, metallic } => {
+                    let before = self.material_snapshot();
                     match self.material_look.set_metallic(id, f64::from(metallic)) {
                         Ok(()) => {
+                            self.material_history.record_coalesced(before, 0x0500_0000 | u64::from(id));
                             self.look_changed = true;
                             self.material_status.clear();
                         }
@@ -1976,8 +2004,10 @@ impl EditRuntime {
                     self.rebuild_materials_view();
                 }
                 Event::MaterialSetTextureSet { id, set } => {
+                    let before = self.material_snapshot();
                     match self.material_look.set_texture_set(id, set.as_deref()) {
                         Ok(()) => {
+                            self.material_history.record(before);
                             self.look_changed = true;
                             self.material_status.clear();
                         }
@@ -1986,16 +2016,103 @@ impl EditRuntime {
                     self.rebuild_materials_view();
                 }
                 Event::MaterialReset(id) => {
+                    let before = self.material_snapshot();
                     self.material_look.reset_material(id);
+                    self.material_history.record(before);
                     self.look_changed = true;
                     self.material_status.clear();
                     self.rebuild_materials_view();
                 }
                 Event::MaterialResetAll => {
+                    let before = self.material_snapshot();
                     self.material_look.reset_all();
+                    self.material_history.record(before);
                     self.look_changed = true;
                     self.material_status.clear();
                     self.rebuild_materials_view();
+                }
+                Event::MaterialAdd { name, role } => {
+                    let before = self.material_snapshot();
+                    match add_material(self.material_curves.table(), &name, role)
+                        .and_then(|(next, id)| self.material_curves.replace_table(next).map(|()| id))
+                    {
+                        Ok(new_id) => {
+                            self.material_history.record(before);
+                            self.panels.selected_material = Some(new_id);
+                            self.material_status = format!("added material #{new_id} ({})", role.label());
+                            self.apply_live_material_curve_change();
+                        }
+                        Err(msg) => {
+                            self.material_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    }
+                }
+                Event::MaterialClone(source_id) => {
+                    let before = self.material_snapshot();
+                    match clone_material(self.material_curves.table(), source_id)
+                        .and_then(|(next, new_id)| self.material_curves.replace_table(next).map(|()| new_id))
+                    {
+                        Ok(new_id) => {
+                            self.material_history.record(before);
+                            let _ = self.material_look.copy_material_appearance(source_id, new_id);
+                            self.look_changed = true;
+                            self.panels.selected_material = Some(new_id);
+                            self.material_status = format!("cloned material #{source_id} -> #{new_id}");
+                            self.apply_live_material_curve_change();
+                        }
+                        Err(msg) => {
+                            self.material_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    }
+                }
+                Event::MaterialDelete(id) => {
+                    let before = self.material_snapshot();
+                    match delete_material(self.material_curves.table(), id).and_then(|next| self.material_curves.replace_table(next)) {
+                        Ok(()) => {
+                            self.material_history.record(before);
+                            self.material_look.remove_material_appearance(id);
+                            self.look_changed = true;
+                            if self.panels.selected_material == Some(id) {
+                                self.panels.selected_material = self.material_curves.table().materials.first().map(|(m, _)| *m);
+                            }
+                            self.material_status = format!("deleted material #{id}");
+                            self.apply_live_material_curve_change();
+                        }
+                        Err(msg) => {
+                            self.material_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    }
+                }
+                Event::MaterialUndo => {
+                    let current = self.material_snapshot();
+                    if let Some(prev) = self.material_history.undo(current) {
+                        if let Err(msg) = self.material_curves.replace_table(prev.table) {
+                            self.material_status = msg;
+                            self.rebuild_materials_view();
+                        } else {
+                            self.material_look.restore_file(prev.look);
+                            self.look_changed = true;
+                            self.material_status = "undid material edit".to_string();
+                            self.apply_live_material_curve_change();
+                        }
+                    }
+                }
+                Event::MaterialRedo => {
+                    let current = self.material_snapshot();
+                    if let Some(next) = self.material_history.redo(current) {
+                        if let Err(msg) = self.material_curves.replace_table(next.table) {
+                            self.material_status = msg;
+                            self.rebuild_materials_view();
+                        } else {
+                            self.material_look.restore_file(next.look);
+                            self.look_changed = true;
+                            self.material_status = "redid material edit".to_string();
+                            self.apply_live_material_curve_change();
+                        }
+                    }
                 }
                 Event::MaterialSaveLook => {
                     match self.material_look.save() {
@@ -2009,8 +2126,17 @@ impl EditRuntime {
                     self.rebuild_materials_view();
                 }
                 Event::CurveMaterialSetResponse { kind, entry_idx, response_idx, at, breakup } => {
+                    let before = self.material_snapshot();
                     match self.material_curves.set_response(kind, entry_idx, response_idx, at, breakup) {
-                        Ok(()) => self.apply_live_material_curve_change(),
+                        Ok(()) => {
+                            let list_bit = match kind {
+                                planet_editor::curve_studio::MaterialListKind::Substrate => 0u64,
+                                planet_editor::curve_studio::MaterialListKind::Overlay => 1u64,
+                            };
+                            let tag = 0x1000_0000 | (list_bit << 20) | ((entry_idx as u64) << 8) | (response_idx as u64);
+                            self.material_history.record_coalesced(before, tag);
+                            self.apply_live_material_curve_change();
+                        }
                         Err(msg) => {
                             self.curve_status = msg;
                             self.rebuild_materials_view();
@@ -2018,6 +2144,7 @@ impl EditRuntime {
                     }
                 }
                 Event::CurveMaterialAddResponse { kind, entry_idx, channel } => {
+                    let before = self.material_snapshot();
                     let at = material_axis_spec(channel).map_or([0.0, 0.25, 0.75, 1.0], |s| {
                         let [lo, hi] = s.default_range;
                         let span = (hi - lo).max(1e-6);
@@ -2025,6 +2152,7 @@ impl EditRuntime {
                     });
                     match self.material_curves.add_response(kind, entry_idx, channel, at, 0.0) {
                         Ok(new_idx) => {
+                            self.material_history.record(before);
                             self.panels.curve_mat_response = new_idx;
                             self.apply_live_material_curve_change();
                         }
@@ -2035,8 +2163,10 @@ impl EditRuntime {
                     }
                 }
                 Event::CurveMaterialRemoveResponse { kind, entry_idx, response_idx } => {
+                    let before = self.material_snapshot();
                     match self.material_curves.remove_response(kind, entry_idx, response_idx) {
                         Ok(()) => {
+                            self.material_history.record(before);
                             self.panels.curve_mat_response = self.panels.curve_mat_response.saturating_sub(1);
                             self.apply_live_material_curve_change();
                         }
@@ -2047,7 +2177,9 @@ impl EditRuntime {
                     }
                 }
                 Event::CurveMaterialReset => {
+                    let before = self.material_snapshot();
                     self.material_curves.reset();
+                    self.material_history.record(before);
                     self.apply_live_material_curve_change();
                 }
                 Event::CurveMaterialSaveWorld => {
@@ -2251,24 +2383,40 @@ impl EditRuntime {
                     self.rebuild_materials_view();
                 }
                 Event::RuleSetBias { surface_type, channel, bias } => {
+                    let before = self.material_snapshot();
                     match self.material_curves.set_rule_bias(surface_type, channel, bias) {
-                        Ok(()) => self.apply_live_material_curve_change(),
+                        Ok(()) => {
+                            let tag = 0x2000_0000 | ((surface_type as u64) << 8) | (channel as u64);
+                            self.material_history.record_coalesced(before, tag);
+                            self.apply_live_material_curve_change();
+                        }
                         Err(msg) => {
                             self.curve_status = msg;
                             self.rebuild_materials_view();
                         }
                     }
                 }
-                Event::RuleRemoveBias { surface_type, channel } => match self.material_curves.remove_rule_bias(surface_type, channel) {
-                    Ok(()) => self.apply_live_material_curve_change(),
-                    Err(msg) => {
-                        self.curve_status = msg;
-                        self.rebuild_materials_view();
+                Event::RuleRemoveBias { surface_type, channel } => {
+                    let before = self.material_snapshot();
+                    match self.material_curves.remove_rule_bias(surface_type, channel) {
+                        Ok(()) => {
+                            self.material_history.record(before);
+                            self.apply_live_material_curve_change();
+                        }
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
                     }
-                },
+                }
                 Event::RuleSetScale { surface_type, material_id, scale } => {
+                    let before = self.material_snapshot();
                     match self.material_curves.set_rule_scale(surface_type, material_id, scale) {
-                        Ok(()) => self.apply_live_material_curve_change(),
+                        Ok(()) => {
+                            let tag = 0x3000_0000 | ((surface_type as u64) << 16) | u64::from(material_id);
+                            self.material_history.record_coalesced(before, tag);
+                            self.apply_live_material_curve_change();
+                        }
                         Err(msg) => {
                             self.curve_status = msg;
                             self.rebuild_materials_view();
@@ -2276,21 +2424,31 @@ impl EditRuntime {
                     }
                 }
                 Event::RuleRemoveScale { surface_type, material_id } => {
+                    let before = self.material_snapshot();
                     match self.material_curves.remove_rule_scale(surface_type, material_id) {
-                        Ok(()) => self.apply_live_material_curve_change(),
+                        Ok(()) => {
+                            self.material_history.record(before);
+                            self.apply_live_material_curve_change();
+                        }
                         Err(msg) => {
                             self.curve_status = msg;
                             self.rebuild_materials_view();
                         }
                     }
                 }
-                Event::RuleClear(surface_type) => match self.material_curves.clear_rule(surface_type) {
-                    Ok(()) => self.apply_live_material_curve_change(),
-                    Err(msg) => {
-                        self.curve_status = msg;
-                        self.rebuild_materials_view();
+                Event::RuleClear(surface_type) => {
+                    let before = self.material_snapshot();
+                    match self.material_curves.clear_rule(surface_type) {
+                        Ok(()) => {
+                            self.material_history.record(before);
+                            self.apply_live_material_curve_change();
+                        }
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
                     }
-                },
+                }
                 Event::WorldSetSeed(seed) => {
                     self.world_explorer.set_seed(seed);
                     self.world_status.clear();
@@ -4450,5 +4608,88 @@ mod tests {
         e.confirm_live_relief_applied(candidate.clone());
         assert_eq!(e.session.editor().definition().relief(BodyId::PLANET), Some(&candidate));
         assert!(e.take_changed_definition().is_none());
+    }
+
+    // spec: WDEF-021, LOOK-015, CON-19
+    #[test]
+    fn material_crud_and_unified_undo_redo_live_swap_without_world_hash_change() {
+        use planet_editor::material_studio::MaterialRole;
+
+        let mut e = runtime(None);
+        let initial_hash = e.session.editor().definition().hash();
+        let initial_base_hash = e.session.editor().definition().base_hash();
+        let initial_count = e.panel_data("").materials.rows.len();
+        assert!(!e.panel_data("").materials.can_undo);
+        assert!(!e.panel_data("").materials.can_redo);
+
+        // 1. Add a new Substrate material -> live hot-swap, zero terrain republish, world hash unchanged.
+        e.apply(vec![Event::MaterialAdd { name: "moss".to_string(), role: MaterialRole::Substrate }]);
+        let live_after_add = e.take_live_surface_material_table().expect("live surface_material table emitted on add");
+        assert!(e.take_changed_definition().is_none());
+        assert_eq!(e.session.editor().definition().hash(), initial_hash);
+        assert_eq!(e.session.editor().definition().base_hash(), initial_base_hash);
+        let moss_id = live_after_add.id("moss").expect("moss added");
+        assert_eq!(e.panel_data("").materials.rows.len(), initial_count + 1);
+        assert_eq!(e.panels.selected_material, Some(moss_id));
+        assert_eq!(e.panel_data("").materials.undo_count, 1);
+
+        // 2. Customize rock (id 1) albedo, then Clone rock -> copies both responses and look albedo.
+        e.apply(vec![Event::MaterialSetAlbedo { id: 1, albedo: [0.33, 0.22, 0.11] }]);
+        assert!(e.take_live_surface_material_look().is_some());
+        e.apply(vec![Event::MaterialClone(1)]);
+        let live_after_clone = e.take_live_surface_material_table().expect("live table emitted on clone");
+        assert!(e.take_live_surface_material_look().is_some());
+        let copy_id = live_after_clone.id("rock_copy").expect("rock_copy cloned");
+        let copy_row = e.panel_data("").materials.rows.iter().find(|r| r.id == copy_id).unwrap().clone();
+        assert!((copy_row.albedo[0] - 0.33).abs() < 1e-5);
+        assert!((copy_row.albedo[1] - 0.22).abs() < 1e-5);
+        assert!((copy_row.albedo[2] - 0.11).abs() < 1e-5);
+
+        // 3. Attempting to delete the active fallback is refused cleanly.
+        let fb_id = live_after_clone.fallback;
+        let undo_before_refusal = e.panel_data("").materials.undo_count;
+        e.apply(vec![Event::MaterialDelete(fb_id)]);
+        assert!(e.panel_data("").materials.status.contains("fallback"));
+        assert_eq!(e.panel_data("").materials.undo_count, undo_before_refusal);
+
+        // 4. Delete moss cleanly.
+        e.apply(vec![Event::MaterialDelete(moss_id)]);
+        let live_after_del = e.take_live_surface_material_table().expect("live table emitted on delete");
+        assert!(live_after_del.id("moss").is_none());
+
+        // 5. Coalesced drag: 3 roughness edits on copy_id count as 1 Undo step.
+        let undo_before_drag = e.panel_data("").materials.undo_count;
+        e.apply(vec![
+            Event::MaterialSetRoughness { id: copy_id, roughness: 0.40 },
+            Event::MaterialSetRoughness { id: copy_id, roughness: 0.55 },
+            Event::MaterialSetRoughness { id: copy_id, roughness: 0.72 },
+        ]);
+        assert_eq!(e.panel_data("").materials.undo_count, undo_before_drag + 1);
+
+        // 6. Undo walks back through drag, delete, clone, albedo, add -> exact initial state!
+        let steps = e.panel_data("").materials.undo_count;
+        for _ in 0..steps {
+            e.apply(vec![Event::MaterialUndo]);
+        }
+        assert!(!e.panel_data("").materials.can_undo);
+        assert_eq!(e.panel_data("").materials.redo_count, steps);
+        assert_eq!(e.panel_data("").materials.rows.len(), initial_count);
+        assert!(e.panel_data("").materials.material_table.as_ref().unwrap().id("moss").is_none());
+        assert!(e.panel_data("").materials.material_table.as_ref().unwrap().id("rock_copy").is_none());
+
+        // 7. Redo all steps restores rock_copy with roughness 0.72 and moss deleted, and keeps world_view.material_names synced.
+        for _ in 0..steps {
+            e.apply(vec![Event::MaterialRedo]);
+        }
+        assert!(!e.panel_data("").materials.can_redo);
+        let restored = e.panel_data("").materials.rows.iter().find(|r| r.id == copy_id).expect("rock_copy restored");
+        assert!((restored.roughness - 0.72).abs() < 1e-5);
+        assert!(e.panel_data("").world.material_names.iter().any(|(id, _)| *id == copy_id));
+        assert_eq!(e.session.editor().definition().hash(), initial_hash);
+
+        // 8. External reload clears material_history cleanly so stale snapshots cannot overwrite disk state.
+        e.sync_external_surface_material(planet_world_def::surface_material::SurfaceMaterialTable::earth()).unwrap();
+        assert!(!e.panel_data("").materials.can_undo);
+        assert!(!e.panel_data("").materials.can_redo);
     }
 }
