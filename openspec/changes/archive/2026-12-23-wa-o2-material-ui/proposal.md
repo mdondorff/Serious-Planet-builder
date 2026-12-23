@@ -11,7 +11,7 @@ Per `docs/epics/world-authoring.md` (O2) and `docs/design/world-authoring.md` (�
   - Validated Material CRUD (`add_material`, `clone_material`, `delete_material` with fallback/last-material guard and rule pruning, `rename_material`, `set_fallback_material`) plus look appearance copy/remove helpers.
   - Bounded unified `MaterialHistory` (`Undo` / `Redo`) over `(SurfaceMaterialTable, LookFile)` snapshots with continuous drag-gesture coalescing.
 - **Unified Material UI & resizable workspace (`crates/app/src/{editwin,panels}.rs`):**
-  - Made the left editor dock resizable (`default_width(layout.left_width)`, `220..=640 px`) and added an optional pop-out resizable `Material Curve Studio` floating window toggle (`VIEW-018`).
+  - Made the left editor dock resizable (`default_width(layout.left_width)`, `120..=800 px` matching `VIEW-018`) and added an optional pop-out resizable `Material Curve Studio` floating window toggle (`VIEW-018`).
   - Added material CRUD toolbar (`+ Substrate`, `+ Overlay`, `Clone`, `Delete` disabled on fallback, `Undo`, `Redo`) and unified selected-material inspector card combining sRGB color picker + linear albedo/PBR/texture set, inline slope-in-degrees (`0°..=90°`) response editing, and region rule overrides for the selected material.
   - Added interactive draggable trapezoid handles `[a, b, c, d]` directly on the 1D material curve plot (sweeping `slope_cos` in `0°..=90°` degrees), feeding live drags into O1's `< 1 ms` `set_surface_material_only` path (`WDEF-021`, `LOOK-015`, `CON-19`).
   - Preserved all existing `Tab::Materials` sub-views, marks, and live-reload invariants (`CON-31`).

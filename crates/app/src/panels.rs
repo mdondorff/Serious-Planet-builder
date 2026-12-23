@@ -4803,7 +4803,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData) -> Vec<Event>
     }
     let r = egui::Panel::left("editor-left")
         .default_size(l.left_width)
-        .size_range(220.0..=640.0)
+        .size_range(120.0..=800.0)
         .resizable(true)
         .show(ui, |ui| left_panel(ui, st, d, &mut ev));
     st.covered.push(r.response.rect);
@@ -7078,9 +7078,17 @@ mod tests {
         rig.click(&data(&h), rig.mark("tab:materials"));
         rig.settle(&data(&h));
 
-        // Left panel is resizable while defaulting to exact layout.left_width on settle.
+        // Left panel is resizable while defaulting to exact layout.left_width on settle (VIEW-018 120..=800).
         let left = rig.st.covered.iter().find(|r| (r.width() - layout.left_width).abs() < 2.0).expect("left panel");
         assert!((left.width() - layout.left_width).abs() < 2.0);
+        // Valid VIEW-018 boundary widths (e.g. 160 px and 700 px) are honored unclamped.
+        let mut narrow_layout = Layout::default();
+        narrow_layout.left_width = 160.0;
+        let mut narrow_h = held(&f, narrow_layout.clone());
+        narrow_h.materials = h.materials.clone();
+        let mut narrow_rig = Rig::new(&narrow_layout);
+        narrow_rig.settle(&data(&narrow_h));
+        assert!(narrow_rig.st.covered.iter().any(|r| (r.width() - 160.0).abs() < 2.0), "160 px VIEW-018 width honored");
 
         // Undo/Redo, Pop-out, CRUD bar, sRGB picker, and unified card buttons all exist.
         assert_eq!(rig.click(&data(&h), rig.mark("materials:undo")), vec![Event::MaterialUndo]);

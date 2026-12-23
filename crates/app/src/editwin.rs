@@ -903,6 +903,7 @@ impl EditRuntime {
         self.cursor_material = None;
         self.curve_status.clear();
         self.rebuild_materials_view();
+        self.rebuild_world_view();
     }
 
     /// Consumes a pending live `SurfaceMaterialTable` edit once for instant zero-rebake viewer hot-swap.
@@ -4676,13 +4677,19 @@ mod tests {
         assert!(e.panel_data("").materials.material_table.as_ref().unwrap().id("moss").is_none());
         assert!(e.panel_data("").materials.material_table.as_ref().unwrap().id("rock_copy").is_none());
 
-        // 7. Redo all steps restores rock_copy with roughness 0.72 and moss deleted.
+        // 7. Redo all steps restores rock_copy with roughness 0.72 and moss deleted, and keeps world_view.material_names synced.
         for _ in 0..steps {
             e.apply(vec![Event::MaterialRedo]);
         }
         assert!(!e.panel_data("").materials.can_redo);
         let restored = e.panel_data("").materials.rows.iter().find(|r| r.id == copy_id).expect("rock_copy restored");
         assert!((restored.roughness - 0.72).abs() < 1e-5);
+        assert!(e.panel_data("").world.material_names.iter().any(|(id, _)| *id == copy_id));
         assert_eq!(e.session.editor().definition().hash(), initial_hash);
+
+        // 8. External reload clears material_history cleanly so stale snapshots cannot overwrite disk state.
+        e.sync_external_surface_material(planet_world_def::surface_material::SurfaceMaterialTable::earth()).unwrap();
+        assert!(!e.panel_data("").materials.can_undo);
+        assert!(!e.panel_data("").materials.can_redo);
     }
 }
