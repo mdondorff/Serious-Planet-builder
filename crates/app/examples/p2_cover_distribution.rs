@@ -15,7 +15,8 @@ use planet::worldfield::WorldTerrain;
 use planet_core::cube::{face_to_direction, TangentWarp};
 use planet_core::{TileId, Vec3};
 use planet_editor::cover_distribution::{
-    higher_density_at, p2_first_values, pair_correlation, place_cell_dist, quadrat_vmr, DistMark, DistTable, Footprint, HigherTier,
+    class_bit, higher_density_at, p2_retuned_values, pair_correlation, place_cell_dist, quadrat_vmr, DistMark, DistTable, Footprint,
+    HigherTier,
 };
 use planet_editor::cover_patch::{
     cell_uv, footprint_radius_m, instance_bits, suppress_by_footprint, x2_kind_table, LocalFrame, PatchInstance, BOULDER, GRASS,
@@ -239,7 +240,8 @@ fn main() -> Result<(), String> {
 
     let table = x2_kind_table();
     let neutral = DistTable::neutral(&table);
-    let full = p2_first_values();
+    // Revision 2026-12-23: the retuned values (grass g 0.55, scree g 0.9); no shrub kind in X2's table, so two tiers here.
+    let full = p2_retuned_values();
     // Margins: grass cells 8 m past the patch; rock cells past those by the rock tier's footprint reach (kind table) plus the
     // grass ring width (the ring and suppression read support).
     let rock_list: Vec<_> = table.kinds.iter().filter(|k| k.class == CoverClass::Rock).collect();
@@ -304,13 +306,17 @@ fn main() -> Result<(), String> {
     let mut fps: Vec<(u64, usize, Footprint)> = Vec::new();
     for (res, marks) in &fr {
         for (k, (i, m)) in res.instances.iter().zip(marks.iter()).enumerate() {
-            fps.push((res.cell.raw(), k, Footprint { p: i.dir * R, r: footprint_radius_m(i.kind_id, i.dir) * m.scale }));
+            fps.push((
+                res.cell.raw(),
+                k,
+                Footprint { p: i.dir * R, r: footprint_radius_m(i.kind_id, i.dir) * m.scale, class: CoverClass::Rock },
+            ));
         }
     }
     fps.sort_by_key(|a| (a.0, a.1));
     let lattices: Mutex<HashMap<u64, Arc<CellDensityLattice>>> = Mutex::new(HashMap::new());
     let rock_kinds: Vec<_> = table.kinds.iter().filter(|k| k.class == CoverClass::Rock).map(|k| k.id).collect();
-    let rock_u = |d: Vec3| -> Vec<(u16, f64)> {
+    let rock_u = |d: Vec3| -> Vec<planet_editor::cover_distribution::HigherKindU> {
         let cell = TileId::from_direction(&TangentWarp, d, lr);
         let got = lattices.lock().unwrap().get(&cell.raw()).cloned();
         let lat = match got {
@@ -325,13 +331,21 @@ fn main() -> Result<(), String> {
             }
         };
         let (u, v) = cell_uv(cell, d);
-        rock_kinds.iter().copied().zip(lat.sample_uv(u, v)).collect()
+        rock_kinds
+            .iter()
+            .copied()
+            .zip(lat.sample_uv(u, v))
+            .map(|(id, u)| planet_editor::cover_distribution::HigherKindU { id, class: CoverClass::Rock, u, spacing_m: 6.0 })
+            .collect()
     };
     let ring_reads = std::sync::atomic::AtomicUsize::new(0);
-    let dens_local = |d: Vec3| higher_density_at(&full, &rock_u(d), 6.0, d, R, COVER_SEED, true);
+    // The local form (rock masks at the point) can pass F_max (its density follows the clump peak), so revision 2 reads the
+    // regional form only; the census row keeps its label with the regional normaliser.
+    let dens_local = |d: Vec3| higher_density_at(&full, &rock_u(d), d, R, COVER_SEED, false);
+    let _ = class_bit;
     let dens_regional = |d: Vec3| {
         ring_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        higher_density_at(&full, &rock_u(d), 6.0, d, R, COVER_SEED, false)
+        higher_density_at(&full, &rock_u(d), d, R, COVER_SEED, false)
     };
     let fps: Vec<Footprint> = fps.into_iter().map(|x| x.2).collect();
     // Pictures use the regional normaliser (the proposal's literal form; tier A: closer to neutral than the local form).
@@ -395,7 +409,7 @@ fn main() -> Result<(), String> {
             let preg = sel(&to_patch(&fg_reg, &frame, true), kind);
             writeln!(
                 rep,
-                "| grass, full with the local normaliser (rock masks at the point) | {} | {} | {:.3} | {:.2} ({q} m) | | |",
+                "| grass, full, second run (regional normaliser, {threads} threads) | {} | {} | {:.3} | {:.2} ({q} m) | | |",
                 pn.len(),
                 preg.len(),
                 preg.len() as f64 / pn.len().max(1) as f64,
@@ -414,7 +428,7 @@ fn main() -> Result<(), String> {
         }
     }
     writeln!(rep, "\ng(r) bin edges: rocks 3 6 9 12 18 24 m; grass 0.5 1 2 3 4 6 8 m.").unwrap();
-    let in_fp = f_grass_all.iter().filter(|g| inside(g.x, g.y) && tier.read(g.inst.dir, 0.0).inside).count();
+    let in_fp = f_grass_all.iter().filter(|g| inside(g.x, g.y) && tier.read(g.inst.dir, 0.0, 0).inside).count();
     let near_rock = |g: &[PatchInstance], rocks: &[PatchInstance], w: f64| -> f64 {
         let b = planet_editor::cover_patch::Buckets::new(rocks, 4.0);
         let gi: Vec<&PatchInstance> = g.iter().filter(|p| inside(p.x, p.y)).collect();

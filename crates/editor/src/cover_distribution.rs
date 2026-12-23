@@ -19,9 +19,11 @@ use std::collections::{BinaryHeap, HashMap};
 
 use planet_core::cube::face_to_direction;
 use planet_core::hash::hash_u64s;
+use planet_core::Face;
 use planet_core::{TangentWarp, TileId, Vec3};
 use planet_world_def::surface_material::SurfaceMaterialTable;
 
+use crate::cover_suitability::placement_level_for_edge;
 use crate::cover_suitability::{
     canonical_surface_normal, cell_face_bounds, cell_spherical_area_m2, progressive_stencil_uv, CellDensityLattice, CoverClass, CoverKind,
     CoverKindTable, PlacedInstance, PlacementCellResult, MAX_CELL_CANDIDATES,
@@ -34,23 +36,29 @@ pub const BLOB_R_HI: f64 = 1.5;
 pub const BLOB_COUNT_CAP: u32 = 32;
 /// Footprint share clip of the affinity normaliser (`F_max`, proposal section 5).
 pub const F_MAX: f64 = 0.25;
-/// Rank-ordered blue-noise table size (points per unit square).
-pub const BLUE_TABLE_SIZE: usize = 16_384;
+/// Rank-ordered blue-noise table size (points per unit square): `MAX_CELL_CANDIDATES`, so the table never binds before the
+/// candidate cap (challenge F2, 2026-12-23).
+pub const BLUE_TABLE_SIZE: usize = 65_536;
 /// Largest mask coverage a kind table may set (`phi` in `(0, PHI_MAX]`).
 pub const PHI_MAX: f64 = 0.9;
 /// Largest count-cap tail probability a mask may have (the cap's mean-bias bound).
 pub const CAP_TAIL_MAX: f64 = 1e-9;
+/// Smallest effective mask coverage a kind may read (`phi` of its source, complement products included): the mask factor's
+/// peak `1 - g + g / phi` stays at most 20.
+pub const PHI_MIN_EFFECTIVE: f64 = 0.05;
 /// Committed rank-ordered blue-noise table: `BLUE_TABLE_SIZE` points, each two little-endian u16 `q` with coordinate
 /// `(q + 0.5) / 65536`. Constant data of the placement version, never built at run time.
-pub static BLUE_TABLE_BYTES: &[u8] = include_bytes!("../data/blue_table_v1.bin");
+/// v2 (65,536 points) replaces v1 (16,384 points, FNV-1a 64 `0x9d59dd15e7d5e045`); same generator, larger size.
+pub static BLUE_TABLE_BYTES: &[u8] = include_bytes!("../data/blue_table_v2.bin");
 /// FNV-1a 64 of [`BLUE_TABLE_BYTES`]: the stencil identity folded into the placement version.
-pub const BLUE_TABLE_HASH: u64 = 0x9d59_dd15_e7d5_e045;
+pub const BLUE_TABLE_HASH: u64 = 0xeb54_7811_795c_ef16;
 
 const MASK_TAG: u64 = 0x6d61_736b;
 const SCALE_TAG: u64 = 0x7363_616c;
 const TABLE_TAG: u64 = 0x7462_6c65;
 const BLUE_TAG: u64 = 0x626c_7565;
 const CELL_HASH_TAG: u64 = 0x706c_6365;
+const DIST_HASH_TAG: u64 = 0x6469_7374;
 
 fn unit(h: u64) -> f64 {
     ((h >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
@@ -229,11 +237,32 @@ pub enum MaskSource {
     ComplementTimesOwn { group: usize, own: MaskParams },
 }
 
-/// Affinity of a kind to the higher tier's footprints (the rock class here).
+/// Affinity of a kind to the footprints of its target classes (challenge F3.1: named per kind; every target ranks above the
+/// kind's class).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Affinity {
     pub alpha: f64,
     pub width_m: f64,
+    /// Target classes, one bit per class ([`class_bit`]); not empty.
+    pub targets: u8,
+}
+
+/// The bit of a class in [`Affinity::targets`].
+pub const fn class_bit(class: CoverClass) -> u8 {
+    match class {
+        CoverClass::Rock => 1,
+        CoverClass::Shrub => 2,
+        CoverClass::GroundCover => 4,
+    }
+}
+
+/// Rank of a class (0 ranks highest: rock > shrub > ground cover, ADR 0145 point 6).
+pub const fn class_rank(class: CoverClass) -> u8 {
+    match class {
+        CoverClass::Rock => 0,
+        CoverClass::Shrub => 1,
+        CoverClass::GroundCover => 2,
+    }
 }
 
 /// Centred scale-mark coefficients: `s = clamp(1 + kj (2h - 1) + km (m - phi) + kq (q - Q), lo, hi)`.
@@ -370,6 +399,29 @@ impl DistTable {
         1.0 + s.k_jitter * s.k_jitter / 3.0 + s.k_mask * s.k_mask * var_m + s.k_ring * s.k_ring * var_q
     }
 
+    /// Upper bound of a kind's instance-weighted footprint mean square `E_w[s^2]` for the footprint-share refusal (challenge
+    /// F3.3): the closed form `1 + kj^2 / 3 + km^2 Var_c(m) + delta_lo` when the kind's instance weight is its mask factor alone
+    /// (`exact`: a kind of the top tier without affinity), else `hi^2`; never above `hi^2`. `delta_lo` bounds the lower clamp:
+    /// `lo^2 - max(s_min, 0)^2` when the smallest unclamped scale `s_min` lies below `lo`, else 0.
+    pub fn scale_sq_bound(&self, k: &KindDist, exact: bool) -> f64 {
+        let s = &k.scale;
+        let hi2 = s.hi * s.hi;
+        if !exact || k.affinity.is_some() {
+            return hi2;
+        }
+        let c = self.mask_centre_of(k);
+        let m_low = if matches!(k.mask, MaskSource::None) {
+            0.0
+        } else if s.k_mask >= 0.0 {
+            s.k_mask * c
+        } else {
+            -s.k_mask * (1.0 - c)
+        };
+        let s_min = 1.0 - s.k_jitter.abs() - m_low;
+        let delta_lo = if s_min < s.lo { s.lo * s.lo - s_min.max(0.0) * s_min.max(0.0) } else { 0.0 };
+        (self.scale_sq_of(k, None) + delta_lo).min(hi2)
+    }
+
     /// Largest factor `c a` a kind can reach: `(1 - g + g / phi)(1 + alpha) / (1 - F_max)`; the last factor for a suppressed
     /// kind (every kind of a tier that has a higher tier).
     pub fn peak_of(&self, k: &KindDist, suppressed: bool) -> f64 {
@@ -397,13 +449,17 @@ impl DistTable {
         class_kinds.iter().filter_map(|k| self.kind(k.id)).map(|d| d.foot_r_max * d.scale.hi.max(1.0)).fold(0.0, f64::max)
     }
 
-    /// Kind-table refusal (the loader's checks): `g` in `[0, 1]`, `phi` in `(0, PHI_MAX]`, each mask's count-cap tail at most
-    /// `CAP_TAIL_MAX`, scale bounds around 1, and per tier: `M_tier N_max` within the table size and the candidate cap, and
-    /// the regional footprint share `F` a suppressed tier can see at most `F_MAX`.
+    /// Kind-table refusal (the loader's checks): every field finite; `g` in `[0, 1]`; each mask's `phi` in `(0, PHI_MAX]`, scale
+    /// positive, count-cap tail at most `CAP_TAIL_MAX`; pairwise distinct mask salts (challenge F5.1: the complement product's
+    /// mean needs independent masks); a kind's effective `phi` at least `PHI_MIN_EFFECTIVE` (F5.3); scale bounds around 1;
+    /// affinity targets not empty and all ranking above the kind's class; per tier: `M_tier N_max` within the table size and the
+    /// candidate cap, and the footprint share summed over every higher tier (F3.2)
+    /// `F = 1 - exp(-sum_t max_{k in t} pi E[r_k^2] E_w[s_k^2] / s_t^2)` at most `F_MAX`, `E_w[s^2]` from [`Self::scale_sq_bound`].
     pub fn validate(&self, tiers: &[TierCheck]) -> Result<(), String> {
+        let fin = |v: f64| v.is_finite();
         let mask_ok = |p: &MaskParams| -> Result<(), String> {
-            if !(p.phi > 0.0 && p.phi <= PHI_MAX) || p.scale_m <= 0.0 || p.scale_m.is_nan() {
-                return Err(format!("mask {p:?}: phi outside (0, {PHI_MAX}] or scale not positive"));
+            if !(fin(p.phi) && p.phi > 0.0 && p.phi <= PHI_MAX) || !(fin(p.scale_m) && p.scale_m > 0.0) {
+                return Err(format!("mask {p:?}: phi outside (0, {PHI_MAX}] or scale not positive and finite"));
             }
             let t = ClumpMask::new(*p, 0).cap_tail();
             if t > CAP_TAIL_MAX {
@@ -411,30 +467,59 @@ impl DistTable {
             }
             Ok(())
         };
+        let mut salts: Vec<u64> = Vec::new();
         for p in &self.groups {
             mask_ok(p)?;
+            salts.push(p.salt);
         }
+        if !(fin(self.border_beta) && self.border_beta >= 0.0) {
+            return Err(format!("border beta {} not finite and non-negative", self.border_beta));
+        }
+        let class_of = |id: u16| tiers.iter().flat_map(|t| t.kinds.iter()).find(|k| k.id == id).map(|k| k.class);
         for k in &self.kinds {
-            if !(0.0..=1.0).contains(&k.g) {
+            if !(fin(k.g) && (0.0..=1.0).contains(&k.g)) {
                 return Err(format!("kind {}: g {} outside [0, 1]", k.kind_id, k.g));
             }
             if let MaskSource::Own(p) | MaskSource::ComplementTimesOwn { own: p, .. } = &k.mask {
                 mask_ok(p)?;
+                salts.push(p.salt);
             }
             if let MaskSource::Group(i) | MaskSource::ComplementTimesOwn { group: i, .. } = &k.mask {
                 if *i >= self.groups.len() {
                     return Err(format!("kind {}: group {i} missing", k.kind_id));
                 }
             }
-            if !(k.scale.lo <= 1.0 && k.scale.hi >= 1.0 && k.scale.lo > 0.0) {
-                return Err(format!("kind {}: scale bounds {:?}", k.kind_id, k.scale));
+            if !matches!(k.mask, MaskSource::None) && k.g > 0.0 && self.phi_of(k) < PHI_MIN_EFFECTIVE {
+                return Err(format!("kind {}: effective phi {:.4} below {PHI_MIN_EFFECTIVE}", k.kind_id, self.phi_of(k)));
+            }
+            let sc = &k.scale;
+            if ![sc.k_jitter, sc.k_mask, sc.k_ring, sc.lo, sc.hi].into_iter().all(fin) || !(sc.lo <= 1.0 && sc.hi >= 1.0 && sc.lo > 0.0) {
+                return Err(format!("kind {}: scale marks {:?}", k.kind_id, k.scale));
+            }
+            if ![k.foot_r_mean, k.foot_r_sq, k.foot_r_max].into_iter().all(|v| fin(v) && v >= 0.0) {
+                return Err(format!("kind {}: footprint moments not finite and non-negative", k.kind_id));
             }
             if let Some(a) = k.affinity {
-                if !(a.alpha >= 0.0 && a.width_m >= 0.0) {
+                if !(fin(a.alpha) && a.alpha >= 0.0 && fin(a.width_m) && a.width_m >= 0.0) || a.targets == 0 || a.targets & !7 != 0 {
                     return Err(format!("kind {}: affinity {a:?}", k.kind_id));
+                }
+                if let Some(c) = class_of(k.kind_id) {
+                    for t in [CoverClass::Rock, CoverClass::Shrub, CoverClass::GroundCover] {
+                        if a.targets & class_bit(t) != 0 && class_rank(t) >= class_rank(c) {
+                            return Err(format!("kind {}: affinity target {t:?} does not rank above {c:?}", k.kind_id));
+                        }
+                    }
                 }
             }
         }
+        let mut sorted = salts.clone();
+        sorted.sort_unstable();
+        if sorted.windows(2).any(|w| w[0] == w[1]) {
+            return Err(format!("two masks share a salt (salts {salts:?})"));
+        }
+        // The top tier among every tier and higher tier listed: its kinds' instance weight is their mask factor alone.
+        let top_rank =
+            tiers.iter().flat_map(|t| std::iter::once(t.class).chain(t.higher.iter().map(|h| h.class))).map(class_rank).min().unwrap_or(0);
         for t in tiers {
             let suppressed = !t.higher.is_empty();
             let m = self.m_tier(&t.kinds, suppressed);
@@ -446,30 +531,98 @@ impl DistTable {
                 return Err(format!("M_tier {m:.3} x N_max {} = {n:.0} exceeds the candidate cap {MAX_CELL_CANDIDATES}", t.n_max));
             }
             if suppressed {
-                // The higher tier's regional density is at most 1 / spacing^2 (its `S` is at most 1), so `F` is bounded by its
-                // largest instance-weighted footprint area per spacing square.
-                let a = t
-                    .higher
-                    .iter()
-                    .filter_map(|k| self.kind(k.id).map(|d| core::f64::consts::PI * d.foot_r_sq * self.scale_sq_of(d, None)))
-                    .fold(0.0, f64::max);
-                let f = 1.0 - libm::exp(-a / (t.higher_spacing_m * t.higher_spacing_m));
-                if f > F_MAX {
-                    return Err(format!("regional footprint share {f:.3} can exceed F_max {F_MAX}"));
+                // Each higher tier realises at most `S = 1` (density at most 1 / spacing^2), so its share is bounded by its largest
+                // weighted footprint area per spacing square; the tiers' Poisson shares combine as `1 - prod(1 - F_t)`.
+                let mut sum = 0.0f64;
+                for h in &t.higher {
+                    let exact = class_rank(h.class) == top_rank;
+                    let a = h
+                        .kinds
+                        .iter()
+                        .filter_map(|k| self.kind(k.id).map(|d| core::f64::consts::PI * d.foot_r_sq * self.scale_sq_bound(d, exact)))
+                        .fold(0.0, f64::max);
+                    sum += a / (h.spacing_m * h.spacing_m);
+                }
+                let f = 1.0 - libm::exp(-sum);
+                if !(f <= F_MAX) {
+                    return Err(format!("footprint share {f:.3} summed over {} higher tiers can exceed F_max {F_MAX}", t.higher.len()));
                 }
             }
         }
         Ok(())
     }
+
+    /// Identity of the distribution terms (challenge F7): every field of every kind (in kind-id order), the group masks, the
+    /// stencil (with the table's pinned hash) and the border factor. Production folds these into `CoverKindTable::content_hash`.
+    pub fn content_hash(&self) -> u64 {
+        let b = |v: f64| if v == 0.0 { 0u64 } else { v.to_bits() };
+        let mask_words = |p: &MaskParams| [b(p.scale_m), b(p.phi), p.salt];
+        let mut w: Vec<u64> = vec![self.kinds.len() as u64, self.groups.len() as u64];
+        for g in &self.groups {
+            w.extend(mask_words(g));
+        }
+        let mut kinds: Vec<&KindDist> = self.kinds.iter().collect();
+        kinds.sort_by_key(|k| k.kind_id);
+        for k in kinds {
+            w.extend([u64::from(k.kind_id), b(k.g)]);
+            match &k.mask {
+                MaskSource::None => w.push(0),
+                MaskSource::Own(p) => {
+                    w.push(1);
+                    w.extend(mask_words(p));
+                }
+                MaskSource::Group(i) => w.extend([2, *i as u64]),
+                MaskSource::ComplementTimesOwn { group, own } => {
+                    w.extend([3, *group as u64]);
+                    w.extend(mask_words(own));
+                }
+            }
+            match k.affinity {
+                None => w.push(0),
+                Some(a) => w.extend([1, b(a.alpha), b(a.width_m), u64::from(a.targets)]),
+            }
+            let s = &k.scale;
+            w.extend([b(s.k_jitter), b(s.k_mask), b(s.k_ring), b(s.lo), b(s.hi), b(k.foot_r_mean), b(k.foot_r_sq), b(k.foot_r_max)]);
+        }
+        match self.stencil {
+            Stencil::R2 => w.push(0),
+            Stencil::BlueTable => w.extend([1, BLUE_TABLE_HASH]),
+        }
+        w.push(b(self.border_beta));
+        hash_u64s(DIST_HASH_TAG, &w)
+    }
+}
+
+/// A placement cell's key words of the distribution spike: the kind table's hash, the distribution terms' identity and the
+/// placement seed (ADR 0145 point 7(a); X1's `placement_identity_words` already folds the seed).
+pub fn dist_cell_key(kind_table_hash: u64, dist: &DistTable, seed: u64) -> u64 {
+    hash_u64s(DIST_HASH_TAG ^ 1, &[kind_table_hash, dist.content_hash(), seed])
+}
+
+/// One higher tier of a [`TierCheck`].
+pub struct HigherCheck<'a> {
+    pub class: CoverClass,
+    pub kinds: Vec<&'a CoverKind>,
+    pub spacing_m: f64,
 }
 
 /// One tier for [`DistTable::validate`].
 pub struct TierCheck<'a> {
+    pub class: CoverClass,
     pub kinds: Vec<&'a CoverKind>,
-    /// Largest neutral candidate count of one cell at the realised edge's upper end.
+    /// Neutral candidate count of the largest cell of the tier's level ([`largest_cell_count`]).
     pub n_max: usize,
-    pub higher: Vec<&'a CoverKind>,
-    pub higher_spacing_m: f64,
+    /// Every tier ranking above this one (empty for the top tier).
+    pub higher: Vec<HigherCheck<'a>>,
+}
+
+/// Neutral candidate count of the largest cell of a class's placement level on a body (challenge F2): the face-centre cell's
+/// spherical area over the spacing squared, as X1's `check_params` refuses it (`place.rs`).
+pub fn largest_cell_count(radius_m: f64, class: CoverClass, spacing_m: f64) -> usize {
+    let lvl = placement_level_for_edge(radius_m, class.default_cell_edge_m());
+    let n = 1u32 << lvl;
+    let centre = TileId::new(Face(0), lvl, n / 2, n / 2).expect("a cell of the face");
+    libm::round(cell_spherical_area_m2(centre, radius_m) / (spacing_m * spacing_m)).max(0.0) as usize
 }
 
 /// Evaluated masks for one placement call (memoised per mask).
@@ -524,11 +677,22 @@ impl MaskSet {
 // Affinity ring
 // ---------------------------------------------------------------------------------------------------------------------------
 
-/// One higher-tier instance as the ring sees it: planet-fixed position (`R d`, metres) and footprint radius.
+/// One higher-tier instance as the ring sees it: planet-fixed position (`R d`, metres), footprint radius and class.
 #[derive(Clone, Copy, Debug)]
 pub struct Footprint {
     pub p: Vec3,
     pub r: f64,
+    pub class: CoverClass,
+}
+
+/// Expected density of one higher-ranked kind at a direction: `lambda = u / s^2`, `E[r]`, and the instance-weighted footprint
+/// mean square `E[r^2] E_w[s^2]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HigherDensity {
+    pub class: CoverClass,
+    pub lambda: f64,
+    pub er: f64,
+    pub er2: f64,
 }
 
 /// Point evaluation of the higher tier near a direction: inside a footprint, ring value `q`, and the normaliser terms.
@@ -558,16 +722,20 @@ impl RingMoments {
     }
 }
 
-/// [`RingMoments`] of a Poisson higher tier (`lambda`, `E[r]`, `E[r^2]` per kind) for ring width `w`.
-pub fn ring_normaliser(tiers: &[(f64, f64, f64)], width_m: f64) -> RingMoments {
+/// [`RingMoments`] of Poisson higher tiers for ring width `w`: the ring terms `Q`, `E[q^2]`, `E[q^3]` over the target classes
+/// (`targets`, [`class_bit`]), the footprint share `F` over every higher kind given.
+pub fn ring_normaliser(tiers: &[HigherDensity], width_m: f64, targets: u8) -> RingMoments {
     let pi = core::f64::consts::PI;
     let w = width_m;
     let (mut a1, mut a2, mut a3, mut a_fp) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
-    for &(lambda, er, er2) in tiers {
-        a1 += lambda * pi * w * (er + w / 3.0);
-        a2 += lambda * pi * w * (2.0 * er / 3.0 + w / 6.0);
-        a3 += lambda * pi * w * (er / 2.0 + w / 10.0);
-        a_fp += lambda * pi * er2;
+    for t in tiers {
+        let (lambda, er) = (t.lambda, t.er);
+        if targets & class_bit(t.class) != 0 {
+            a1 += lambda * pi * w * (er + w / 3.0);
+            a2 += lambda * pi * w * (2.0 * er / 3.0 + w / 6.0);
+            a3 += lambda * pi * w * (er / 2.0 + w / 10.0);
+        }
+        a_fp += lambda * pi * t.er2;
     }
     let p1 = libm::exp(-a1);
     let p2 = libm::exp(-(2.0 * a1 - a2));
@@ -580,8 +748,9 @@ pub struct HigherTier<'a> {
     pub items: Vec<Footprint>,
     bucket_m: f64,
     map: HashMap<(i64, i64, i64), Vec<usize>>,
-    /// Per direction: `(lambda, E[r], E[r^2])` per higher-tier kind from its suitability (ADR 0145 r3 F4: the read set names it).
-    pub density: &'a (dyn Fn(Vec3) -> Vec<(f64, f64, f64)> + Sync),
+    /// Per direction: the expected density of every higher-ranked kind from its suitability (ADR 0145 r3 F4: the read set
+    /// names it).
+    pub density: &'a (dyn Fn(Vec3) -> Vec<HigherDensity> + Sync),
     pub radius_m: f64,
     /// The higher tier's maximum footprint reach ([`DistTable::footprint_reach`]).
     pub reach_m: f64,
@@ -593,7 +762,7 @@ impl<'a> HigherTier<'a> {
         bucket_m: f64,
         radius_m: f64,
         reach_m: f64,
-        density: &'a (dyn Fn(Vec3) -> Vec<(f64, f64, f64)> + Sync),
+        density: &'a (dyn Fn(Vec3) -> Vec<HigherDensity> + Sync),
     ) -> Self {
         let mut map: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
         for (i, f) in items.iter().enumerate() {
@@ -607,8 +776,9 @@ impl<'a> HigherTier<'a> {
         Self { items, bucket_m, map, density, radius_m, reach_m }
     }
 
-    /// Ring read at `dir` for width `w`: footprints within `r + w` in canonical index order.
-    pub fn read(&self, dir: Vec3, width_m: f64) -> RingRead {
+    /// Ring read at `dir` for width `w` and target classes `targets`: inside any higher footprint (suppression), the ring
+    /// value over the targets' footprints within `r + w` in canonical index order, and the normaliser terms.
+    pub fn read(&self, dir: Vec3, width_m: f64, targets: u8) -> RingRead {
         let p = dir * self.radius_m;
         let reach = width_m + self.reach_m;
         let n = (reach / self.bucket_m).ceil() as i64;
@@ -632,12 +802,12 @@ impl<'a> HigherTier<'a> {
             let d = (p - f.p).length();
             if d < f.r {
                 inside = true;
-            } else if width_m > 0.0 && d < f.r + width_m {
+            } else if width_m > 0.0 && d < f.r + width_m && targets & class_bit(f.class) != 0 {
                 keep *= (d - f.r) / width_m;
             }
         }
         let tiers = (self.density)(dir);
-        RingRead { inside, q: 1.0 - keep, m: ring_normaliser(&tiers, width_m) }
+        RingRead { inside, q: 1.0 - keep, m: ring_normaliser(&tiers, width_m, targets) }
     }
 }
 
@@ -863,8 +1033,30 @@ fn border_radius(beta: f64, area_m2: f64, n: f64) -> f64 {
     beta * libm::sqrt(area_m2 / (2.0 * libm::sqrt(3.0) * n))
 }
 
+/// Distance in metres from `dir` to the nearest edge of a cell (challenge F4.3): the smallest distance to the four planes
+/// through the centre of the body and each edge's end corners (each edge is an arc of a great circle under the tangent warp, so
+/// the value is the distance to the edge's great circle up to `O(d^3 / R^2)`; no tangent shear). `planes` from
+/// [`cell_edge_planes`].
+pub fn edge_distance_m(planes: &[Vec3; 4], dir: Vec3, radius_m: f64) -> f64 {
+    planes.iter().map(|n| n.dot(dir).abs()).fold(f64::INFINITY, f64::min) * radius_m
+}
+
+/// Unit normals of the four edge planes of a cell (see [`edge_distance_m`]).
+pub fn cell_edge_planes(cell: TileId) -> [Vec3; 4] {
+    let (f, s0, s1, t0, t1) = cell_face_bounds(cell);
+    let c = |s: f64, t: f64| face_to_direction(&TangentWarp, f, s, t);
+    let (a, b, cc, d) = (c(s0, t0), c(s1, t0), c(s1, t1), c(s0, t1));
+    [a.cross(b).normalized(), b.cross(cc).normalized(), cc.cross(d).normalized(), d.cross(a).normalized()]
+}
+
+/// The border rule's order (challenge F4.3): a neighbour point `(other_rank, other_cell)` beats candidate `(rank, cell)` iff
+/// its rank is lower, or equal with a lower cell id; of two close points of different cells exactly one loses.
+pub fn border_beats(other_rank: f64, other_cell: u64, rank: f64, cell: u64) -> bool {
+    other_rank < rank || (other_rank == rank && other_cell < cell)
+}
+
 /// The candidate count of a cell under the distribution terms; refuses a count beyond the table or the candidate cap.
-fn dist_candidate_count(dist: &DistTable, m_tier: f64, area_m2: f64, spacing_m: f64) -> usize {
+pub fn dist_candidate_count(dist: &DistTable, m_tier: f64, area_m2: f64, spacing_m: f64) -> usize {
     let raw = libm::round(m_tier * (area_m2 / (spacing_m * spacing_m))).max(0.0) as usize;
     assert!(raw <= MAX_CELL_CANDIDATES, "candidate count {raw} beyond the cap {MAX_CELL_CANDIDATES} (M_tier {m_tier})");
     if dist.stencil == Stencil::BlueTable {
@@ -888,18 +1080,19 @@ fn border_points(
 ) -> Vec<(f64, u64, usize, Vec3)> {
     let mut nb = cell.neighbors8();
     nb.sort_by_key(|c| c.raw());
+    nb.dedup();
     let mut out = Vec::new();
     for b in nb {
         let (bf, bs0, bs1, bt0, bt1) = cell_face_bounds(b);
         let area_b = cell_spherical_area_m2(b, radius_m);
         let n_b = dist_candidate_count(dist, m_tier, area_b, spacing_m);
-        let edge_b = libm::sqrt(area_b);
+        let planes_b = cell_edge_planes(b);
         let map = TableMap::new(b, class, seed);
         for j in 0..n_b {
             let (u, v) = map.uv(j);
-            let e = u.min(1.0 - u).min(v).min(1.0 - v) * edge_b;
+            let dir = face_to_direction(&TangentWarp, bf, bs0 + (bs1 - bs0) * u, bt0 + (bt1 - bt0) * v);
+            let e = edge_distance_m(&planes_b, dir, radius_m);
             if e < 1.1 * border_radius(dist.border_beta, area_b, (j + 1) as f64) {
-                let dir = face_to_direction(&TangentWarp, bf, bs0 + (bs1 - bs0) * u, bt0 + (bt1 - bt0) * v);
                 out.push(((j as f64 + 0.5) / n_b as f64, b.raw(), j, dir));
             }
         }
@@ -981,8 +1174,10 @@ pub fn place_cell_dist(
     } else {
         Vec::new()
     };
-    let edge_m = libm::sqrt(area_m2);
+    let planes = cell_edge_planes(cell);
     let no_ring = RingRead { inside: false, q: 0.0, m: RingMoments::default() };
+    // Per kind: the ring read key `(width, targets)` (challenge F5.4: each kind reads its own ring).
+    let ring_keys: Vec<(f64, u8)> = kd.iter().map(|d| d.and_then(|d| d.affinity).map_or((0.0, 0u8), |a| (a.width_m, a.targets))).collect();
 
     for i in 0..candidate_count {
         let rank_i = (i as f64 + 0.5) / candidate_count as f64;
@@ -996,7 +1191,8 @@ pub fn place_cell_dist(
 
         let mut weights = lattice.sample_uv(u, v);
         let mut mark = DistMark { mask: 1.0, ring_q: 0.0, scale: 1.0 };
-        let mut ring: Option<(f64, RingRead)> = None;
+        let mut rings: Vec<Option<RingRead>> = vec![None; kd.len()];
+        let mut mvals: Vec<Option<f64>> = vec![None; kd.len()];
         if !neutral {
             // Cheap bound first: S' <= sum u_k peak_k.
             let bound: f64 = weights.iter().zip(peaks.iter()).map(|(w, p)| w * p).sum();
@@ -1012,21 +1208,23 @@ pub fn place_cell_dist(
                 let mut f = 1.0;
                 if let Some(d) = d.filter(|d| d.g != 0.0 && !matches!(d.mask, MaskSource::None)) {
                     let m = masks.value(d, p_m);
-                    mark.mask = m;
+                    mvals[k] = Some(m);
                     f = 1.0 - d.g + d.g * m / phis[k];
                 }
                 let affinity = d.and_then(|d| d.affinity);
                 if affinity.is_some() || suppressed {
-                    let width = affinity.map_or(0.0, |a| a.width_m);
-                    let rr = match (ring, higher) {
-                        (Some((w0, r)), _) if w0 == width => r,
-                        (_, Some(h)) => h.read(dir, width),
-                        (_, None) => no_ring,
+                    let key = ring_keys[k];
+                    let cached = (0..k).find(|&j| rings[j].is_some() && ring_keys[j] == key).and_then(|j| rings[j]);
+                    let rr = match (cached, higher) {
+                        (Some(r), _) => r,
+                        (None, Some(h)) => h.read(dir, key.0, key.1),
+                        (None, None) => no_ring,
                     };
-                    ring = Some((width, rr));
-                    mark.ring_q = rr.q;
-                    // Guard only: a kind table whose regional `F` can pass `F_MAX` is refused (`validate`).
-                    let fc = if suppressed { rr.m.f.min(F_MAX) } else { 0.0 };
+                    rings[k] = Some(rr);
+                    // A kind table whose summed footprint share can pass `F_MAX` is refused (`validate`, challenge F3.2); the
+                    // runtime share never exceeds the refusal's bound, so no clip.
+                    assert!(!suppressed || rr.m.f <= F_MAX + 1e-12, "footprint share {} above F_max {F_MAX}: table not validated", rr.m.f);
+                    let fc = if suppressed { rr.m.f } else { 0.0 };
                     let alpha = affinity.map_or(0.0, |a| a.alpha);
                     f *= if suppressed && rr.inside { 0.0 } else { (1.0 + alpha * rr.q) / ((1.0 + alpha * rr.m.q) * (1.0 - fc)) };
                 }
@@ -1063,13 +1261,13 @@ pub fn place_cell_dist(
         // Border rule (table stencil): drop the candidate if a neighbour's stencil point of lower rank lies within
         // `beta r_max(i + 1)`.
         if !border.is_empty() {
-            let e = u.min(1.0 - u).min(v).min(1.0 - v) * edge_m;
+            let e = edge_distance_m(&planes, dir, radius_m);
             let d_rule = border_radius(dist.border_beta, area_m2, (i + 1) as f64);
-            if e < d_rule {
+            if e < 1.1 * d_rule {
                 let d2 = (d_rule / radius_m) * (d_rule / radius_m);
-                let hit = border.iter().take_while(|b| b.0 < rank_i).any(|b| {
+                let hit = border.iter().take_while(|b| b.0 <= rank_i).any(|b| {
                     let x = b.3 - dir;
-                    x.dot(x) < d2
+                    border_beats(b.0, b.1, rank_i, cell.raw()) && x.dot(x) < d2
                 });
                 if hit {
                     continue;
@@ -1103,14 +1301,19 @@ pub fn place_cell_dist(
         let rel = world_pos - cell_anchor_m;
         let cell_local_offset_m = [rel.x as f32, rel.y as f32, rel.z as f32];
 
+        // Marks of the chosen kind (challenge F5.4): its own mask value and ring read.
+        let rr = rings[ck].unwrap_or(no_ring);
+        mark.ring_q = rr.q;
+        if let Some(m) = mvals[ck] {
+            mark.mask = m;
+        }
         // Scale mark: own salt; centred terms of jitter, the chosen kind's mask and ring.
         if let Some(d) = kd[ck] {
             if d.scale != ScaleMarks::NONE {
                 let p_m = dir * radius_m;
-                let m = if matches!(d.mask, MaskSource::None) { centres[ck] } else { masks.value(d, p_m) };
+                let m = if matches!(d.mask, MaskSource::None) { centres[ck] } else { mvals[ck].unwrap_or_else(|| masks.value(d, p_m)) };
                 mark.mask = m;
                 let h = unit(hash_u64s(SCALE_TAG, &[seed, cell.raw(), class_tag(class), i as u64]));
-                let rr = ring.map_or(no_ring, |(_, r)| r);
                 let sc = &d.scale;
                 // Ring term centred on its mean over the kind's instances (weight `1 + alpha q`).
                 let q_centre = d.affinity.map_or(0.0, |a| rr.m.centre(a.alpha));
@@ -1185,7 +1388,7 @@ pub fn p2_first_values() -> DistTable {
                 kind_id: GRASS,
                 g: 0.2,
                 mask: MaskSource::ComplementTimesOwn { group: GROUP_ROCK_SHRUB, own: MaskParams { scale_m: 6.0, phi: 0.60, salt: 0x6d67 } },
-                affinity: Some(Affinity { alpha: 1.5, width_m: 2.5 }),
+                affinity: Some(Affinity { alpha: 1.5, width_m: 2.5, targets: class_bit(CoverClass::Rock) }),
                 scale: ScaleMarks { k_jitter: 0.25, k_mask: 0.3, k_ring: 0.4, lo: 0.5, hi: 1.6 },
                 foot_r_mean: 0.25,
                 foot_r_sq: 0.0625,
@@ -1195,6 +1398,63 @@ pub fn p2_first_values() -> DistTable {
         stencil: Stencil::BlueTable,
         border_beta: P2_BORDER_BETA,
     }
+}
+
+/// Kind id of the synthetic shrub of the three-tier table ([`p2_three_tier_kind_table`]).
+pub const SHRUB: u16 = 4;
+
+/// X2's kind table plus a synthetic low shrub (spacing 4 m, footprint 0.2-0.5 m, suitable on X2's meadow and rock materials)
+/// for the three-tier rock > shrub > grass measurements (challenge F3, F6, F8.2).
+pub fn p2_three_tier_kind_table() -> CoverKindTable {
+    let mut t = crate::cover_patch::x2_kind_table();
+    let mut shrub = t.kinds.iter().find(|k| k.id == crate::cover_patch::GRASS).expect("grass").clone();
+    shrub.id = SHRUB;
+    shrub.name = "low_shrub".into();
+    shrub.class = CoverClass::Shrub;
+    shrub.spacing_m = 4.0;
+    shrub.slope_max_deg = 32.0;
+    shrub.compat = [(4u16, 0.45), (10, 0.4), (3, 0.3), (1, 0.1)].into_iter().collect();
+    t.kinds.push(shrub);
+    t
+}
+
+/// Footprint radius of an instance in metres: X2's kinds, and the synthetic shrub uniform in `[0.2, 0.5]` m.
+pub fn p2_footprint_radius_m(kind_id: u16, dir: Vec3) -> f64 {
+    if kind_id == SHRUB {
+        let h = hash_u64s(0x7368_7262, &[dir.x.to_bits(), dir.y.to_bits(), dir.z.to_bits()]);
+        0.2 + 0.3 * unit(h)
+    } else {
+        crate::cover_patch::footprint_radius_m(kind_id, dir)
+    }
+}
+
+/// The retuned values (revision 2026-12-23, challenge F8.2): scree and grass clump visibly (`g` 0.9 and 0.55), the synthetic
+/// shrub reads the rock-shrub group mask and an affinity ring around rocks, grass is the complement of the rock-shrub group
+/// times its own mask (effective `phi` 0.26) with an affinity ring around rocks only. Boulder as the first values.
+pub fn p2_retuned_values() -> DistTable {
+    use crate::cover_patch::{GRASS, SCREE};
+    let mut d = p2_first_values();
+    for k in &mut d.kinds {
+        if k.kind_id == SCREE {
+            k.g = 0.9;
+            k.mask = MaskSource::Own(MaskParams { scale_m: 15.0, phi: 0.30, salt: 0x7363 });
+        }
+        if k.kind_id == GRASS {
+            k.g = 0.55;
+            k.mask = MaskSource::ComplementTimesOwn { group: GROUP_ROCK_SHRUB, own: MaskParams { scale_m: 6.0, phi: 0.40, salt: 0x6d67 } };
+        }
+    }
+    d.kinds.push(KindDist {
+        kind_id: SHRUB,
+        g: 0.6,
+        mask: MaskSource::Group(GROUP_ROCK_SHRUB),
+        affinity: Some(Affinity { alpha: 1.0, width_m: 1.5, targets: class_bit(CoverClass::Rock) }),
+        scale: ScaleMarks { k_jitter: 0.2, k_mask: 0.3, k_ring: 0.3, lo: 0.6, hi: 1.4 },
+        foot_r_mean: 0.35,
+        foot_r_sq: (0.5 * 0.5 * 0.5 - 0.2 * 0.2 * 0.2) / (3.0 * 0.3),
+        foot_r_max: 0.5,
+    });
+    d
 }
 
 /// Border-rule factor of the first-value table (chosen by `p2_table_stencil_border_at_keep_fraction_one`).
@@ -1270,40 +1530,53 @@ pub fn pair_correlation(pts: &[(f64, f64)], half: f64, edges: &[f64]) -> Vec<f64
         .collect()
 }
 
-/// The higher tier's expected density at `dir` per kind, `(lambda, E[r], E[r^2])`, from its suitability `u_k` (lattice value at
-/// `dir`) and stencil spacing. `local`: each `u_k` times the kind's own mask factor `c_k(dir)` (its clump mask is pure, no world
-/// read), so the ring normaliser follows the higher tier's clumps; otherwise the regional mean (the proposal's literal form).
-#[allow(clippy::too_many_arguments)]
-pub fn higher_density_at(
-    dist: &DistTable,
-    kinds_u: &[(u16, f64)],
-    spacing_m: f64,
-    dir: Vec3,
-    radius_m: f64,
-    seed: u64,
-    local: bool,
-) -> Vec<(f64, f64, f64)> {
-    // The tier realises at most `S = 1` (ADR 0145 point 5): scale an over-full suitability sum down.
-    let sum: f64 = kinds_u.iter().map(|k| k.1).sum();
-    let norm = if sum > 1.0 { 1.0 / sum } else { 1.0 };
-    kinds_u
-        .iter()
-        .filter_map(|&(id, u)| {
-            let d = dist.kind(id)?;
-            let mut c = 1.0;
-            if local && d.g != 0.0 && !matches!(d.mask, MaskSource::None) {
-                let p = dir * radius_m;
-                let m = match &d.mask {
-                    MaskSource::None => 1.0,
-                    MaskSource::Own(mp) => ClumpMask::new(*mp, seed).eval(p),
-                    MaskSource::Group(i) => ClumpMask::new(dist.groups[*i], seed).eval(p),
-                    MaskSource::ComplementTimesOwn { group, own } => {
-                        (1.0 - ClumpMask::new(dist.groups[*group], seed).eval(p)) * ClumpMask::new(*own, seed).eval(p)
-                    }
-                };
-                c = 1.0 - d.g + d.g * m / dist.phi_of(d);
-            }
-            Some((u * norm * c / (spacing_m * spacing_m), d.foot_r_mean, d.foot_r_sq * dist.scale_sq_of(d, None)))
-        })
-        .collect()
+/// One higher-ranked kind for [`higher_density_at`]: id, class, suitability `u` at the direction, its tier's spacing.
+#[derive(Clone, Copy, Debug)]
+pub struct HigherKindU {
+    pub id: u16,
+    pub class: CoverClass,
+    pub u: f64,
+    pub spacing_m: f64,
+}
+
+/// The higher tiers' expected density at `dir` per kind from their suitability `u_k` (lattice value at `dir`) and stencil
+/// spacing, over every higher class (rock, then shrub). Per class an over-full suitability sum is scaled down to `S = 1`
+/// (ADR 0145 point 5). The footprint mean square is `E[r^2] min(hi^2, E_w[s^2])`, with the ring variance of a kind that has an
+/// affinity from the classes above it, transitively (challenge F3.3). `local`: each `u_k` times the kind's own mask factor
+/// `c_k(dir)` (pure, no world read); otherwise the regional mean (the chosen form).
+pub fn higher_density_at(dist: &DistTable, kinds: &[HigherKindU], dir: Vec3, radius_m: f64, seed: u64, local: bool) -> Vec<HigherDensity> {
+    let mut order: Vec<HigherKindU> = kinds.to_vec();
+    order.sort_by_key(|k| (class_rank(k.class), k.id));
+    let sum_of = |c: CoverClass| kinds.iter().filter(|k| k.class == c).map(|k| k.u).sum::<f64>();
+    let mut out: Vec<HigherDensity> = Vec::new();
+    for k in order {
+        let Some(d) = dist.kind(k.id) else { continue };
+        let sum = sum_of(k.class);
+        let norm = if sum > 1.0 { 1.0 / sum } else { 1.0 };
+        let mut c = 1.0;
+        if local && d.g != 0.0 && !matches!(d.mask, MaskSource::None) {
+            let p = dir * radius_m;
+            let m = match &d.mask {
+                MaskSource::None => 1.0,
+                MaskSource::Own(mp) => ClumpMask::new(*mp, seed).eval(p),
+                MaskSource::Group(i) => ClumpMask::new(dist.groups[*i], seed).eval(p),
+                MaskSource::ComplementTimesOwn { group, own } => {
+                    (1.0 - ClumpMask::new(dist.groups[*group], seed).eval(p)) * ClumpMask::new(*own, seed).eval(p)
+                }
+            };
+            c = 1.0 - d.g + d.g * m / dist.phi_of(d);
+        }
+        let ring = d.affinity.map(|a| {
+            let above: Vec<HigherDensity> = out.iter().copied().filter(|h| class_rank(h.class) < class_rank(k.class)).collect();
+            ring_normaliser(&above, a.width_m, a.targets)
+        });
+        let es2 = dist.scale_sq_of(d, ring.as_ref()).min(d.scale.hi * d.scale.hi);
+        out.push(HigherDensity {
+            class: k.class,
+            lambda: k.u * norm * c / (k.spacing_m * k.spacing_m),
+            er: d.foot_r_mean,
+            er2: d.foot_r_sq * es2,
+        });
+    }
+    out
 }

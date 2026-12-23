@@ -37,7 +37,7 @@ def main(data, out, places):
         # ---- placement ----
         fig, axs = plt.subplots(1, 2, figsize=(17, 9), dpi=110)
         info = {}
-        for ax, opt, name in zip(axs, "NF", ["neutral (X2, suppression B)", "full model (section 5 first values)"]):
+        for ax, opt, name in zip(axs, "NF", ["neutral (X2, suppression B)", "full model (retuned values, 2026-12-23)"]):
             rows = [r for r in inst if r["option"] == opt]
             rocks = [r for r in rows if r["class"].lower().startswith("rock")]
             grass = [r for r in rows if not r["class"].lower().startswith("rock")]
