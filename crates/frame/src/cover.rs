@@ -140,3 +140,44 @@ mod tests {
         assert_eq!(cover_cell_key(1, 5), cover_cell_key(1, 5));
     }
 }
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+    use crate::{plan_terrain, scripted_views, LodParams, TerrainPlan, TerrainRequest, TerrainView};
+    use planet_core::Vec3;
+
+    fn base() -> TerrainPlan {
+        let (_, camera) = scripted_views(6_371_000.0, 4.0 / 3.0, 1)[3];
+        let lod = LodParams { cells: 16, viewport_h_px: 96.0, tau_px: 2.5, max_level: 26, ..LodParams::earth_1080p() };
+        plan_terrain(&TerrainRequest { camera, size: (128, 96), view: TerrainView::Level, lod, face_mapping: "tangent-v1".into(), seed: 1 })
+            .unwrap()
+    }
+
+    fn part(count: u32) -> CoverPlan {
+        CoverPlan {
+            draws: vec![CoverDraw { key: 9, origin: PlanetFixed(Vec3::new(1.0, 2.0, 6.4e6)), count }],
+            grass_mode: GrassRenderMode::Geometry,
+            sun_rgb: [0.3, 0.3, 0.3],
+            sky_rgb: [0.04, 0.05, 0.08],
+            fade_start_m: [250.0, 150.0, 25.0, 25.0],
+            fade_end_m: [400.0, 250.0, 45.0, 45.0],
+        }
+    }
+
+    // spec: REND-096
+    #[test]
+    fn a_plan_with_the_cover_part_round_trips_and_changes_its_hash_and_a_plan_without_one_is_what_it_was() {
+        let plain = base();
+        assert!(!plain.to_text().contains("cover") && !plain.to_text().contains("cdraw"), "a plan without the part has no cover line");
+        assert_eq!(TerrainPlan::from_text(&plain.to_text()).unwrap().cover, None);
+        let mut with = plain.clone();
+        with.cover = Some(part(7));
+        assert!(with.to_text().contains("\ncover ") && with.to_text().contains("\ncdraw "));
+        assert_eq!(TerrainPlan::from_text(&with.to_text()).unwrap(), with, "the part is lost in the plan text");
+        assert_ne!(with.plan_hash(), plain.plan_hash(), "the cover does not enter the hash");
+        let mut other = plain.clone();
+        other.cover = Some(part(8));
+        assert_ne!(with.plan_hash(), other.plan_hash(), "two covers with another count share a hash");
+    }
+}

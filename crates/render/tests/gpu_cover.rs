@@ -84,7 +84,7 @@ fn with_cover(mut p: TerrainPlan, draws: Vec<CoverDraw>) -> TerrainPlan {
     p.cover = Some(CoverPlan {
         draws,
         grass_mode: GrassRenderMode::Geometry,
-        sun_rgb: [0.3183, 0.3183, 0.3183],
+        sun_rgb: [core::f32::consts::FRAC_1_PI; 3],
         sky_rgb: [0.04, 0.055, 0.085],
         fade_start_m: [250.0, 150.0, 80.0, 80.0],
         fade_end_m: [400.0, 250.0, 120.0, 120.0],
@@ -109,6 +109,11 @@ fn a_cover_part_draws_resident_cells_and_a_plan_without_one_draws_what_it_drew_b
     let (_, stats) = r.render(&ctx, &base, false).unwrap();
     assert_eq!(stats.cover, Default::default(), "a plan without the part draws no cover");
     let before = pixels(&r, &ctx);
+
+    // A recorded plan replayed on a renderer that never had the pass: the named cell is counted missing, not dropped silently.
+    let (_, replay) = r.render(&ctx, &with_cover(base.clone(), vec![cell_in_front(&base).1]), false).unwrap();
+    assert_eq!((replay.cover.cells_drawn, replay.cover.cells_missing), (0, 1));
+    assert_eq!(differing(&before, &pixels(&r, &ctx)), 0);
 
     // Resident cell, no part in the plan: nothing changes (the switch is the plan's part, not the residency).
     let (cell, draw) = cell_in_front(&base);
@@ -143,21 +148,63 @@ fn a_cover_part_draws_resident_cells_and_a_plan_without_one_draws_what_it_drew_b
     assert_eq!(differing(&before, &pixels(&r, &ctx)), 0);
 }
 
-// spec: REND-096
+/// A plan from 30 km up, looking straight down at the planet: the terrain is more than 20 km away, so anything within a few km of the camera is in the air and anything
+/// 100 km along the view is under the ground.
+fn high_plan() -> TerrainPlan {
+    let mut camera = plan().camera;
+    let dir = Vec3::new(0.3, 0.4, 0.86).normalized();
+    camera.position = PlanetFixed(dir * (R + 30_000.0));
+    camera.forward = dir * -1.0;
+    camera.up = Vec3::new(0.0, 0.0, 1.0).cross(dir).normalized();
+    let lod = LodParams { cells: CELLS, viewport_h_px: 96.0, tau_px: 2.5, max_level: 26, ..LodParams::earth_1080p() };
+    let mut p =
+        plan_terrain(&TerrainRequest { camera, size: SIZE, view: TerrainView::Level, lod, face_mapping: "tangent-v1".into(), seed: 1 })
+            .unwrap();
+    p.lit = Some(LitPlan::fixed(EV));
+    p
+}
+
+/// One big rock `distance_m` along the view, with no distance thinning, so only the frustum and the depth test can hide it.
+fn rock_along_the_view(p: &TerrainPlan, distance_m: f64) -> (InstanceCell, CoverDraw) {
+    let origin = PlanetFixed(p.camera.position.0 + p.camera.forward.normalized() * distance_m);
+    let (east, north, up) = tangent_frame(origin.0.normalized());
+    let rock = CellInstance {
+        local_pos: [0.0, 0.0, 0.0],
+        scale: 400.0,
+        yaw_rad: 0.3,
+        bound_r_m: 800.0,
+        rank_q: 0.0,
+        kind: InstanceKind::RockAngular,
+        base_color: [0.6, 0.55, 0.5],
+        ground_normal: [up.x as f32, up.y as f32, up.z as f32],
+    };
+    (InstanceCell { origin, east, north, up, instances: vec![rock] }, CoverDraw { key: KEY, origin, count: 1 })
+}
+
+fn unthinned(mut p: TerrainPlan) -> TerrainPlan {
+    let c = p.cover.as_mut().unwrap();
+    c.fade_start_m = [1.0e9; 4];
+    c.fade_end_m = [2.0e9; 4];
+    p
+}
+
+// spec: REND-096, TEST-255
 #[test]
 fn the_cover_is_tested_against_the_terrain_depth() {
     let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
-    let base = plan();
+    let base = high_plan();
     let mut r = renderer(&ctx, &base);
     r.render(&ctx, &base, false).unwrap();
     let before = pixels(&r, &ctx);
-    // The same cell, but 40 m *behind* the camera's terrain: moved far past the planet's surface along the view, deep inside the terrain's depth range.
-    let (mut cell, mut draw) = cell_in_front(&base);
-    let deep = PlanetFixed(Vec3::new(0.0, 0.0, 0.0) + base.camera.position.0 + base.camera.forward.normalized() * 1.0e7);
-    cell.origin = deep;
-    draw.origin = deep;
+    // 5 km along the view, in the air above the terrain: drawn (the control, so the hidden case below has power).
+    let (cell, draw) = rock_along_the_view(&base, 5_000.0);
     r.cover_inbox().upload(KEY, Arc::new(cell));
-    let (_, stats) = r.render(&ctx, &with_cover(base.clone(), vec![draw]), false).unwrap();
-    assert_eq!(stats.cover.cells_drawn, 1, "the cell is drawn (recorded) ...");
-    assert_eq!(differing(&before, &pixels(&r, &ctx)), 0, "... and every fragment of it is behind the terrain: the depth test hides it");
+    r.render(&ctx, &unthinned(with_cover(base.clone(), vec![draw])), false).unwrap();
+    assert!(differing(&before, &pixels(&r, &ctx)) > 30, "the control rock in the air is not drawn");
+    // 100 km along the view, under the ground and inside the frustum: its fragments are behind the terrain and the depth test hides every one of them.
+    let (cell, draw) = rock_along_the_view(&base, 100_000.0);
+    r.cover_inbox().upload(KEY, Arc::new(cell));
+    let (_, stats) = r.render(&ctx, &unthinned(with_cover(base.clone(), vec![draw])), false).unwrap();
+    assert_eq!((stats.cover.cells_drawn, stats.cover.instances_in), (1, 1));
+    assert_eq!(differing(&before, &pixels(&r, &ctx)), 0, "a rock under the terrain shows through it: the terrain's depth is not tested");
 }

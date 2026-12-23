@@ -384,7 +384,8 @@ fn fs_scene(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<
     let ndl = max(dot(n, sun), 0.0);
     let sky = 0.5 + 0.5 * dot(n, d.up.xyz);
     let contact_ao = mix(0.62, 1.0, clamp(in.tip_factor * 1.4, 0.0, 1.0));
-    let radiance = albedo * (d.light_sun.xyz * ndl + d.light_sky.xyz * sky) * contact_ao;
+    // Clamped to the f16 scene target's range as the terrain's fragment is, so a very low pre-exposure cannot write an infinity.
+    let radiance = min(albedo * (d.light_sun.xyz * ndl + d.light_sky.xyz * sky) * contact_ao, vec3<f32>(60000.0));
     return vec4<f32>(radiance, 1.0);
 }
 "#;
@@ -487,6 +488,8 @@ pub(crate) struct DrawUniform {
     pub(crate) light_sun: [f32; 4],
     pub(crate) light_sky: [f32; 4],
 }
+
+const _: () = assert!(std::mem::size_of::<DrawUniform>() == 272);
 
 #[repr(C)]
 #[derive(Clone, Copy)]

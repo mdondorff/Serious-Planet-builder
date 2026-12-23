@@ -33,6 +33,8 @@ const COVER_SEED: u64 = 0x636f_7665_725f_7832;
 pub(crate) struct CoverFeedConfig {
     /// Cells built per plan, nearest first (`None`: every missing cell, for a still that waits for none).
     pub builds_per_plan: Option<usize>,
+    /// Time to build in one plan, milliseconds: once the cells built in a plan took this long no more start (`None`: no bound, a still).
+    pub build_ms_per_plan: Option<f64>,
     /// Distance thinning per instance kind: the keep fraction falls from 1 at the start to 0 at the end (ADR 0145 point 9).
     pub fade_start_m: [f32; INSTANCE_KIND_COUNT],
     pub fade_end_m: [f32; INSTANCE_KIND_COUNT],
@@ -42,7 +44,13 @@ pub(crate) struct CoverFeedConfig {
 
 impl Default for CoverFeedConfig {
     fn default() -> Self {
-        Self { builds_per_plan: Some(1), fade_start_m: [250.0, 150.0, 25.0, 25.0], fade_end_m: [400.0, 250.0, 45.0, 45.0], max_cells: 600 }
+        Self {
+            builds_per_plan: Some(1),
+            build_ms_per_plan: Some(8.0),
+            fade_start_m: [250.0, 150.0, 25.0, 25.0],
+            fade_end_m: [400.0, 250.0, 45.0, 45.0],
+            max_cells: 600,
+        }
     }
 }
 
@@ -56,6 +64,9 @@ pub(crate) struct CoverFeedStats {
     /// Cells the last plan needed that were not built yet (the budget), and the build time of the cells of the last plan.
     pub waiting: u32,
     pub last_build_ms: f64,
+    /// The time the cells took to build, summed and the longest one, milliseconds (REND-096: recorded, never a gate).
+    pub build_ms_total: f64,
+    pub build_ms_max: f64,
     pub cells_drawn: u32,
 }
 
@@ -79,12 +90,16 @@ pub(crate) struct CoverFeed {
     /// Keep the bases of the built cells for the base-gap measurement (stills).
     keep_samples: bool,
     samples: HashMap<u64, Arc<Vec<GapSample>>>,
+    /// The ground height at a cell's centre by cell id, for the revision `ground_revision` (the field is read once per cell, not per plan).
+    ground_cache: std::cell::RefCell<HashMap<u64, f64>>,
+    ground_revision: u64,
 }
 
 fn resp(channel: &str, at: [f64; 4], breakup: f64) -> Response {
     Response { channel: channel_index(channel).expect("a GEN-221 channel"), at, breakup }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn kind(
     id: u16,
     name: &str,
@@ -169,6 +184,8 @@ impl CoverFeed {
             stats: CoverFeedStats::default(),
             keep_samples: false,
             samples: HashMap::new(),
+            ground_cache: Default::default(),
+            ground_revision: 0,
         }
     }
 
@@ -187,7 +204,7 @@ impl CoverFeed {
     }
 
     /// The placement cells of `tier` within `range_m` of the camera, nearest first.
-    fn cells_near(&self, radius_m: f64, ground_m: f64, tier: Tier, cam: Vec3, range_m: f64) -> Vec<(TileId, f64)> {
+    fn cells_near(&self, radius_m: f64, ground_at: &dyn Fn(Vec3) -> f64, tier: Tier, cam: Vec3, range_m: f64) -> Vec<(TileId, f64)> {
         let level = tier_level(radius_m, tier);
         let base = TileId::from_direction(&planet_core::cube::TangentWarp, cam.normalized(), level);
         let edge = libm::sqrt(cell_spherical_area_m2(base, radius_m));
@@ -200,14 +217,18 @@ impl CoverFeed {
         for _ in 0..=rings {
             let mut next = Vec::new();
             for c in frontier {
-                let centre = c.center_direction(&planet_core::cube::TangentWarp) * (radius_m + ground_m);
+                let cd = c.center_direction(&planet_core::cube::TangentWarp);
+                // A cell's ground is its own (the field at its centre, kept per revision), not the ground under the camera; a cell is kept by its distance to it.
+                let ground = *self.ground_cache.borrow_mut().entry(c.raw()).or_insert_with(|| ground_at(cd));
+                let centre = cd * (radius_m + ground);
                 let d = (centre - cam).length();
                 if d <= reach {
                     out.push((c, d));
-                    for n in c.neighbors8() {
-                        if seen.insert(n.raw()) {
-                            next.push(n);
-                        }
+                }
+                // The rings grow whatever the cell's height: the horizontal reach is what bounds them.
+                for n in c.neighbors8() {
+                    if seen.insert(n.raw()) {
+                        next.push(n);
                     }
                 }
             }
@@ -220,6 +241,7 @@ impl CoverFeed {
         out
     }
 
+    /// A temporary, Earth-only table (ADR 0108): the spacings, footprints, slope limits and climate responses are the X2 spike's calibration on the Earth preset, kept off by the switch until the distribution ADR and the kind table's schema step give a body its own.
     /// The instance cell of a placed cell: the placed instances in the cell's own tangent frame at its anchor, each with its mesh, scale from the kind's footprint
     /// and a base colour (CON-11: positions are the f32 offsets from the f64 anchor).
     fn instance_cell(&self, placed: &place::PlacedCell) -> InstanceCell {
@@ -260,52 +282,65 @@ impl CoverFeed {
         self.stats.plans += 1;
         let plan_no = self.stats.plans;
         let revision = src.field.item_revision();
+        if self.ground_revision != revision {
+            self.ground_cache.borrow_mut().clear();
+            self.ground_revision = revision;
+        }
         let started = std::time::Instant::now();
         let cam = camera.position.0;
-        // The cells are near the camera when their ground is: the range is measured to the ground under the camera, not to the datum.
-        let ground_m = src.field.height(cam.normalized());
         let result = src.world.with_cover_inputs(src.field, |inputs, materials, radius| -> Result<Vec<CoverDraw>, String> {
             let params = CoverParams { radius_m: radius, seed: COVER_SEED, materials, table: &self.table };
             let mat_hash = hash_u64s(0x6d61_7473, &materials.words());
             let mut budget = self.cfg.builds_per_plan.unwrap_or(usize::MAX);
             let mut draws = Vec::new();
             let mut waiting = 0u32;
+            // Every tier's cells in one list, the nearest first (the builds go to the cells nearest the camera, whatever their class).
+            let mut needed: Vec<(f64, Tier, TileId, u64)> = Vec::new();
             for tier in self.table.tiers() {
                 let words = placement_identity_words(params, tier);
                 let identity = hash_u64s(0x636f_6964, &[hash_u64s(0x636f_6977, &words), mat_hash, revision]);
-                for (cell, _) in self.cells_near(radius, ground_m, tier, cam, self.tier_range_m(tier)) {
-                    let key = cover_cell_key(cell.raw(), identity);
-                    if let Some(r) = self.resident.get_mut(&key) {
-                        r.last_used = plan_no;
-                        draws.push(CoverDraw { key, origin: r.origin, count: r.count });
-                        continue;
-                    }
-                    if budget == 0 {
-                        waiting += 1;
-                        continue;
-                    }
-                    budget -= 1;
-                    let placed = place::place(inputs, params, cell, tier)?;
-                    let built = self.instance_cell(&placed);
-                    if self.keep_samples {
-                        let r = radius;
-                        let samples: Vec<GapSample> = placed
-                            .instances
-                            .iter()
-                            .filter(|p| self.mesh_of.contains_key(&p.kind_id))
-                            .map(|p| GapSample { dir: p.dir, rock: p.tier.class == CoverClass::Rock, h_auth_m: p.height_m })
-                            .collect();
-                        let _ = r;
-                        self.samples.insert(key, Arc::new(samples));
-                    }
-                    let count = built.instances.len() as u32;
-                    let origin = built.origin;
-                    self.stats.cells_built += 1;
-                    self.stats.instances_built += u64::from(count);
-                    self.inbox.upload(key, Arc::new(built));
-                    self.resident.insert(key, Resident { count, origin, last_used: plan_no });
-                    draws.push(CoverDraw { key, origin, count });
+                for (cell, d) in self.cells_near(radius, &|d| src.field.height(d), tier, cam, self.tier_range_m(tier)) {
+                    needed.push((d, tier, cell, cover_cell_key(cell.raw(), identity)));
                 }
+            }
+            needed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.raw().cmp(&b.2.raw())));
+            let mut built_ms = 0.0f64;
+            for (_, tier, cell, key) in needed {
+                if let Some(r) = self.resident.get_mut(&key) {
+                    r.last_used = plan_no;
+                    draws.push(CoverDraw { key, origin: r.origin, count: r.count });
+                    continue;
+                }
+                // The builds rank below the frame (BUDG-004): a count and a time per plan; the first build of a plan always goes, so the field fills.
+                let over_time = self.cfg.build_ms_per_plan.is_some_and(|ms| built_ms >= ms);
+                if budget == 0 || over_time {
+                    waiting += 1;
+                    continue;
+                }
+                budget -= 1;
+                let cell_started = std::time::Instant::now();
+                let placed = place::place(inputs, params, cell, tier)?;
+                let built = self.instance_cell(&placed);
+                if self.keep_samples {
+                    let samples: Vec<GapSample> = placed
+                        .instances
+                        .iter()
+                        .filter(|p| self.mesh_of.contains_key(&p.kind_id))
+                        .map(|p| GapSample { dir: p.dir, rock: p.tier.class == CoverClass::Rock, h_auth_m: p.height_m })
+                        .collect();
+                    self.samples.insert(key, Arc::new(samples));
+                }
+                let count = built.instances.len() as u32;
+                let origin = built.origin;
+                let ms = cell_started.elapsed().as_secs_f64() * 1000.0;
+                built_ms += ms;
+                self.stats.cells_built += 1;
+                self.stats.instances_built += u64::from(count);
+                self.stats.build_ms_total += ms;
+                self.stats.build_ms_max = self.stats.build_ms_max.max(ms);
+                self.inbox.upload(key, Arc::new(built));
+                self.resident.insert(key, Resident { count, origin, last_used: plan_no });
+                draws.push(CoverDraw { key, origin, count });
             }
             self.stats.waiting = waiting;
             Ok(draws)
@@ -464,7 +499,7 @@ mod tests {
         let tier = Tier { class: CoverClass::GroundCover, sub: 0 };
         let range = f.tier_range_m(tier);
         assert!((range - 45.0).abs() < 1e-3, "the grass range is its fade end: {range}");
-        let a = f.cells_near(R, 600.0, tier, cam, range);
+        let a = f.cells_near(R, &|_| 600.0, tier, cam, range);
         assert!(!a.is_empty());
         assert!(a.windows(2).all(|w| w[0].1 <= w[1].1), "not nearest first");
         let edge = libm::sqrt(cell_spherical_area_m2(a[0].0, R));
@@ -473,13 +508,34 @@ mod tests {
         let level = tier_level(R, tier);
         let base = TileId::from_direction(&TangentWarp, cam.normalized(), level);
         assert!(a.iter().any(|(c, _)| *c == base));
-        assert_eq!(a, f.cells_near(R, 600.0, tier, cam, range));
+        assert_eq!(a, f.cells_near(R, &|_| 600.0, tier, cam, range));
         // A camera 3 km up sees no grass cell, and the rocks' range (400 m) is not reached from there either.
         let high = Vec3::new(0.3, 0.5, 0.81).normalized() * (R + 3600.0);
-        assert!(f.cells_near(R, 600.0, tier, high, range).is_empty());
+        assert!(f.cells_near(R, &|_| 600.0, tier, high, range).is_empty());
         assert!(f
-            .cells_near(R, 600.0, Tier { class: CoverClass::Rock, sub: 0 }, high, f.tier_range_m(Tier { class: CoverClass::Rock, sub: 0 }))
+            .cells_near(
+                R,
+                &|_| 600.0,
+                Tier { class: CoverClass::Rock, sub: 0 },
+                high,
+                f.tier_range_m(Tier { class: CoverClass::Rock, sub: 0 })
+            )
             .is_empty());
+    }
+
+    // spec: REND-096
+    #[test]
+    fn a_cell_is_near_by_its_own_ground_not_the_ground_under_the_camera() {
+        let f = feed();
+        let dir = Vec3::new(0.3, 0.5, 0.81).normalized();
+        let cam = dir * (R + 600.0);
+        let tier = Tier { class: CoverClass::GroundCover, sub: 0 };
+        let range = f.tier_range_m(tier);
+        // A floor 80 m below the camera under it, and a hillside 15 m away whose ground is 120 m higher, 40 m above the camera.
+        let ground = move |d: Vec3| if d.angle_to(dir) * R > 15.0 { 640.0 } else { 520.0 };
+        let cells = f.cells_near(R, &ground, tier, cam, range);
+        assert!(!cells.is_empty(), "the hillside cells 20 m away were not found from the floor's ground");
+        assert!(cells.iter().any(|(_, d)| *d < 75.0), "no cell nearer than the floor's 80 m");
     }
 
     // spec: REND-096
@@ -518,6 +574,23 @@ mod tests {
         let own = drawn_height_m(&tile, &mk(1.0e9, 2.0e9), d);
         let vertex = tile.shade_vertex(j as usize * 17 + i as usize);
         assert!((own - f64::from(vertex.height)).abs() < 1e-3, "{own} against {}", vertex.height);
+        // A point inside a quad (0.7, 0.3 of cell (5, 7), the lower-right triangle: fx >= fy) with the vertices' own morphs by distance: the barycentric height of the three corners
+        // a, b, c by hand, with a half-way morph at every vertex (the morph window is set around the vertices' distance).
+        let (fx, fy) = (0.7f64, 0.3f64);
+        let p = planet_core::cube::face_to_direction(
+            &TangentWarp,
+            id.face(),
+            s0 + (s1 - s0) * (f64::from(i) + fx) / 16.0,
+            t0 + (t1 - t0) * (f64::from(j) + fy) / 16.0,
+        );
+        let w = 17usize;
+        let corner = |ci: u32, cj: u32| tile.shade_vertex(cj as usize * w + ci as usize);
+        let (a, b, c) = (corner(i, j), corner(i + 1, j), corner(i + 1, j + 1));
+        let half = |v: planet_generators::mesh::MeshVertex| f64::from(v.height + (v.coarse_height - v.height) * 0.5);
+        // Every vertex of a tile of this size is within a few km of the camera at the origin: a window from -1e9 m to +1e9 m puts the morph at the mid-point of 0 and 1.
+        let mid = drawn_height_m(&tile, &mk(-1.0e9, 1.0e9), p);
+        let hand = (1.0 - fx) * half(a) + (fx - fy) * half(b) + fy * half(c);
+        assert!((mid - hand).abs() < 1e-3, "{mid} against {hand}");
         // Fully morphed everywhere (the morph ended before any distance): the parent-band height of the same vertex.
         let morphed = drawn_height_m(&tile, &mk(-2.0, -1.0), d);
         assert!((morphed - f64::from(vertex.coarse_height)).abs() < 1e-3, "{morphed} against {}", vertex.coarse_height);

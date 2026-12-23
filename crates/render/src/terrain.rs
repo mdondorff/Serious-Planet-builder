@@ -2487,10 +2487,6 @@ impl TerrainRenderer {
         }
     }
 
-    /// Enable the water pass (ADR 0041 points 4 to 6, ADR 0042 point 2): the copy of the scene target the water reads the seabed
-    /// from, the group-3 bind group and the water pipeline (and, when the atmosphere is enabled, the one of its lighting). Needs
-    /// [`enable_lit`](TerrainRenderer::enable_lit); call it before the measured frames (REND-017). A plan with a water part on a
-    /// renderer without it is refused naming this call.
     /// Enable the cover pass (REND-096): the cull and draw pipelines for the lit scene target, the procedural meshes and the alpha card. Needs the lit path; off
     /// until called, and a plan without the cover part draws nothing of it either way.
     pub fn enable_cover(&mut self, ctx: &GpuContext, library: &dyn planet_frame::instances::MeshLibrary) {
@@ -2547,6 +2543,10 @@ impl TerrainRenderer {
         self.cover.as_ref().map(crate::cover::CoverRenderer::resident_keys).unwrap_or_default()
     }
 
+    /// Enable the water pass (ADR 0041 points 4 to 6, ADR 0042 point 2): the copy of the scene target the water reads the seabed
+    /// from, the group-3 bind group and the water pipeline (and, when the atmosphere is enabled, the one of its lighting). Needs
+    /// [`enable_lit`](TerrainRenderer::enable_lit); call it before the measured frames (REND-017). A plan with a water part on a
+    /// renderer without it is refused naming this call.
     pub fn enable_water(&mut self, ctx: &GpuContext) {
         assert!(self.lit.is_some(), "enable_lit before enable_water");
         if self.water.is_some() {
@@ -3594,7 +3594,11 @@ impl TerrainRenderer {
                     // The composite and the water pass read the depth, so an atmosphere or water frame keeps it.
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
-                        store: if atmosphere_frame || water_frame || shadow_frame || cover_frame { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
+                        store: if atmosphere_frame || water_frame || shadow_frame || cover_frame {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -3672,6 +3676,10 @@ impl TerrainRenderer {
         // The shadow applies to the direct sun term before the water pass copies the scene (the seabed seen through the water is lit).
         if let (Some(l), Some(lit)) = (lit_gpu, plan.lit.as_ref()) {
             l.path.record_shadow_apply(ctx, &mut encoder, lit, visibility_view.as_ref());
+        }
+        // A plan that names cells while the pass does not exist (a replay on a fresh renderer) counts them missing, never silently.
+        if let (None, Some(cp)) = (self.cover.as_ref(), plan.cover.as_ref()) {
+            stats.cover.cells_missing = cp.draws.len() as u32;
         }
         // The cover pass (REND-096): the resident cells of the plan over the lit scene target, tested against the terrain's depth, before the water copies the scene.
         if let (Some(c), Some(cp), Some(_), Some(lit)) = (self.cover.as_ref(), plan.cover.as_ref(), lit_gpu, plan.lit.as_ref()) {

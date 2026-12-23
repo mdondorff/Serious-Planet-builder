@@ -2975,3 +2975,21 @@ mod tests {
 pub(crate) fn cover_wanted(o: &Options) -> bool {
     o.cover || std::env::var_os("PLANET_COVER").is_some_and(|v| v == "1")
 }
+
+#[cfg(test)]
+mod cover_switch_tests {
+    use super::*;
+
+    // spec: REND-096
+    #[test]
+    fn the_cover_switch_is_off_unless_asked_for() {
+        assert!(!parse_args(&["editor".into()]).unwrap().cover, "the cover is on without the switch");
+        assert!(!parse_args(&["editor".into(), "--cover".into(), "off".into()]).unwrap().cover);
+        assert!(parse_args(&["editor".into(), "--cover".into(), "on".into()]).unwrap().cover);
+        assert!(parse_args(&["editor".into(), "--cover".into(), "maybe".into()]).unwrap_err().contains("on or off"));
+        assert!(parse_args(&["editor".into(), "--cover".into()]).is_err());
+        // The environment switch of look-compare's variants is read only when it is exactly 1.
+        let o = parse_args(&["editor".into()]).unwrap();
+        assert!(!cover_wanted(&o) || std::env::var_os("PLANET_COVER").is_some_and(|v| v == "1"));
+    }
+}

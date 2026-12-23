@@ -133,7 +133,7 @@ impl LitSetup {
 
     /// Turn the cover feed on over `renderer` (`--cover on`, a still: every missing cell is built in the first plan). A feed made before is dropped with its resident set.
     pub(crate) fn enable_cover(&mut self, renderer: &planet_render::terrain::TerrainRenderer) {
-        let cfg = crate::coverfeed::CoverFeedConfig { builds_per_plan: None, ..Default::default() };
+        let cfg = crate::coverfeed::CoverFeedConfig { builds_per_plan: None, build_ms_per_plan: None, ..Default::default() };
         let mut feed = crate::coverfeed::CoverFeed::new(cfg, renderer.cover_inbox());
         // A still measures the base gap of what it draws (IC5 on the real LOD path).
         feed.keep_gap_samples();

@@ -116,6 +116,11 @@ impl TerrainPlan {
             s += &rivers.to_text();
             s.push('\n');
         }
+        // The cover lines exist only for a plan with the cover part (REND-096).
+        if let Some(cover) = &self.cover {
+            s += &cover.to_text();
+            s.push('\n');
+        }
         for n in &self.nodes {
             let TerrainDraw {
                 tile: _,

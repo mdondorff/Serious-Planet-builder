@@ -409,7 +409,10 @@ mod tests {
             for (i, line) in text.lines().enumerate() {
                 let code = line.split("//").next().unwrap_or("");
                 assert!(
-                    !code.contains("plan_water(") && !code.contains("RunAtlas::new(") && !code.contains(".attach_with_ranges(") && !code.contains("plan.cover = "),
+                    !code.contains("plan_water(")
+                        && !code.contains("RunAtlas::new(")
+                        && !code.contains(".attach_with_ranges(")
+                        && !code.contains("plan.cover = "),
                     "{name}:{}: a lit-plan part assembled outside framestep::assemble_lit (VIEW-038): {}",
                     i + 1,
                     line.trim()

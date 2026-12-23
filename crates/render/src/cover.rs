@@ -442,6 +442,7 @@ impl CoverRenderer {
 
     /// Records the frame's cover into `encoder`: one compute pass of the cull over the drawn cells, then one render pass over `color` and `depth`
     /// (both loaded, the depth kept) with an indirect draw per kind per cell. Writes the cells' uniforms first (each cell has its own).
+    #[allow(clippy::too_many_arguments)]
     pub fn record(
         &self,
         ctx: &GpuContext,
@@ -459,6 +460,8 @@ impl CoverRenderer {
         let sun = planet_core::Vec3::new(f64::from(sun_dir[0]), f64::from(sun_dir[1]), f64::from(sun_dir[2])).normalized();
         // The scene units carry the pre-exposure the terrain's shader applies (REND-044's factor): the cover's light is scaled the same, so the post chain sees one scene.
         let pre = planet_frame::look::pre_exposure_factor_with(&lit.units, f64::from(lit.exposure.pre_ev100())) as f32;
+        // The sky's ambient goes with the sun's elevation at the camera (zero with the sun 3 degrees below the horizon, full above 15): the terrain has no ambient of its own without the atmosphere.
+        let sky_k = ((sun.dot(camera.position.0.normalized()) + 0.05) / 0.31).clamp(0.0, 1.0) as f32;
         let mut drawn: Vec<&CellGpu> = Vec::new();
         for d in &plan.draws {
             let Some(cell) = self.cells.get(&d.key).filter(|c| c.count == d.count) else {
@@ -495,7 +498,7 @@ impl CoverRenderer {
                     debug_colors: [[0.0; 4]; 4],
                     flags: [0, 0, 0, 0],
                     light_sun: [plan.sun_rgb[0] * pre, plan.sun_rgb[1] * pre, plan.sun_rgb[2] * pre, 0.0],
-                    light_sky: [plan.sky_rgb[0] * pre, plan.sky_rgb[1] * pre, plan.sky_rgb[2] * pre, 0.0],
+                    light_sky: [plan.sky_rgb[0] * pre * sky_k, plan.sky_rgb[1] * pre * sky_k, plan.sky_rgb[2] * pre * sky_k, 0.0],
                 }),
             );
             for (k, mesh) in meshes.iter().enumerate() {

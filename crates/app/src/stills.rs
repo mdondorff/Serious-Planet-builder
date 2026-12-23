@@ -898,7 +898,7 @@ fn run_stills(
                     }
                     writeln!(
                         out,
-                        "{}: cover: {} cells drawn, {} not resident, {} instances in, {} indirect draws; resident {} cells, {} instances, {:.2} MB gpu, {} uploads; feed made {} plans, built {} cells ({} instances), {} waiting, last plan {:.1} ms, {} drawn",
+                        "{}: cover: {} cells drawn, {} not resident, {} instances in, {} indirect draws; resident {} cells, {} instances, {:.2} MB gpu, {} uploads; feed made {} plans, built {} cells ({} instances) in {:.1} ms (longest cell {:.1} ms), {} waiting, {} drawn",
                         pose.name,
                         stats.cover.cells_drawn,
                         stats.cover.cells_missing,
@@ -911,8 +911,9 @@ fn run_stills(
                         fs.plans,
                         fs.cells_built,
                         fs.instances_built,
+                        fs.build_ms_total,
+                        fs.build_ms_max,
                         fs.waiting,
-                        fs.last_build_ms,
                         fs.cells_drawn
                     )
                     .map_err(err)?;
