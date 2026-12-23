@@ -8,9 +8,7 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-23)
-| Exit | Next |
-|---|---|
-| X2 | owner flight (`lanes/digest/flight-card-2026-12-23-x2.md`), then the close |
+No open exit; the close waits on the owner's `decision: close S-Instancing-2`.
 
 S-Instancing-2 closed 2026-12-23 (`docs/archive/S-Instancing-2/`). Development pause from 2026-12-24; no sprint queued. Carried for the next instancing sprint: X1 cost table and X0 cold field ms (P1); side track S1 (material-only swap guard).
 

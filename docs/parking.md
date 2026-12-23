@@ -146,3 +146,8 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 - Sand's break-up amplitude (WDEF-021 version 4, S-GroundTex-6 S1's numerics review, 2026-12-12): sand's precipitation response has k 100, grass's k 150, so their flat-ground sum over 250-900 mm is 1 only at break-up 0.5 and off by up to 0.038 at its ends (soil fills the shortfall); equal amplitudes make it exact.
 - The `forest` surface-type rule (WDEF-021, S-GroundTex-6 S1, 2026-12-12): it scales grass (x 2) and biases moisture, but not the forest material (id 10) that version 4 added; a forest region pushes toward grass and does nothing above 2,200 mm.
 - Shallow water's material (WDEF-021, TEST-235's shore golden, 2026-12-12): between 0.25 m and 1 m of liquid grass and sand are off and the seabed not yet full, so the soil fallback draws a brown band along gentle coasts (blessed as today's state by the owner); a shallow-water material or ramps that meet would close it, and the shore golden moves as a declared look change.
+
+## Instancing (owner flight of S-Instancing-2 X2, 2026-12-23; piedmont, seed 14, main cf2c831c9 with `--cover on`)
+- Density and variety of cover to improve; rocks need more variety in scale: e.g. 1-5 % very large rocks, with smaller rocks of the same class sometimes spread closer to them (an affinity within one class, by variety factors); authoring may set it once the engine supports it (owner). Candidates: instancing O7, the kind table's fields (ADR 0147 affinity is between classes today).
+- Cell build speed (grass 76-88 ms per cell) needs an optimization pass later; too early now (owner).
+- Grass reach: grass is gone at 45 m (fade 25-45 m); the owner flew a throwaway `PLANET_GRASS_FADE` scale to judge a doubled reach (not committed).
