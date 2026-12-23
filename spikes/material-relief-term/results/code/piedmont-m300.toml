@@ -1,0 +1,14 @@
+# S-Erosion-10 E2-3 patch attribution: piedmont-m300 single pose
+
+[place]
+lat = 18.625197
+lon = -0.433236
+
+[[pose]]
+name = "piedmont-m300"
+altitude_m = 300.0
+back_m = 900.0
+heading_deg = 200.0
+pitch_deg = 20.0
+sun_local_hours = 16.990
+sun_declination_deg = 20.0
