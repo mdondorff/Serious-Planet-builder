@@ -478,8 +478,8 @@ pub struct PanelState {
     pub curve_relief_y_axis: usize,
     /// Selected relief recipe index inside `ReliefTable::recipes`.
     pub curve_relief_recipe: usize,
-    /// Buffered stamp-id text input for `Method::Stamps` in `Tab::Relief` so typed text persists across frames.
-    pub relief_stamp_text: Option<(usize, String)>,
+    /// Buffered stamp-id text input `(recipe_idx, synced_orig, buf)` for `Method::Stamps` in `Tab::Relief`.
+    pub relief_stamp_text: Option<(usize, String, String)>,
     /// When true and a live cursor probe exists, hold non-swept drivers at the probed cursor values.
     pub curve_use_probe_drivers: bool,
     /// Disclosure state of the collapsible 2D synthetic blend swatch.
@@ -2771,17 +2771,26 @@ fn curve_studio_relief(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev
             Method::Stamps(orig) => {
                 let mut t = orig.clone();
                 let mut changed = false;
-                let stamp_buf = match &mut st.relief_stamp_text {
-                    Some((idx, text)) if *idx == recipe_idx => text,
+                let (synced_orig, stamp_buf) = match &mut st.relief_stamp_text {
+                    Some((idx, synced, text)) if *idx == recipe_idx => (synced, text),
                     slot => {
-                        *slot = Some((recipe_idx, orig.stamp.clone()));
-                        &mut slot.as_mut().unwrap().1
+                        *slot = Some((recipe_idx, orig.stamp.clone(), orig.stamp.clone()));
+                        let (_, synced, text) = slot.as_mut().unwrap();
+                        (synced, text)
                     }
                 };
+                if *synced_orig != orig.stamp && *stamp_buf == *synced_orig {
+                    *synced_orig = orig.stamp.clone();
+                    *stamp_buf = orig.stamp.clone();
+                }
                 egui::Grid::new(("relief-stamp-terms", recipe_idx)).num_columns(2).spacing([6.0, 2.0]).show(ui, |ui| {
                     ui.small("stamp");
                     let r = ui.add(egui::TextEdit::singleline(stamp_buf).desired_width(110.0));
                     st.marks.push(("relief:stamps:stamp".to_string(), r.rect));
+                    if !r.has_focus() && *synced_orig != orig.stamp {
+                        *synced_orig = orig.stamp.clone();
+                        *stamp_buf = orig.stamp.clone();
+                    }
                     let enter = r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if (r.lost_focus() || enter) && stamp_buf.trim() != orig.stamp && !stamp_buf.trim().is_empty() {
                         t.stamp = stamp_buf.trim().to_string();

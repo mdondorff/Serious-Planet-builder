@@ -836,25 +836,31 @@ impl EditRuntime {
         self.rebuild_world_view();
     }
 
-    /// Applies a validated Relief tab (`WDEF-023`) edit into the editor definition and live
-    /// viewer reload slot so visible tiles rebuild incrementally without reopening the editor.
+    /// Queues a validated Relief tab (`WDEF-023`) edit for live `GEN-232` compilation and
+    /// incremental visible-tile reload without mutating `session.editor()` until the terrain
+    /// accepts it (`confirm_live_relief_applied`).
     fn apply_live_relief_change(&mut self, notice: Option<String>) {
         if let Some(table) = self.relief_curves.as_ref().map(|r| r.table().clone()) {
-            let was_synced = self.published == self.session.editor().revision();
-            self.session.editor_mut().set_relief(BodyId::PLANET, table.clone());
-            if was_synced {
-                self.published = self.session.editor().revision();
-            }
             self.live_relief_changed = Some(table);
             self.curve_status = notice.unwrap_or_default();
         }
         self.rebuild_materials_view();
-        self.rebuild_world_view();
     }
 
     /// Consumes a pending live `ReliefTable` edit once for incremental visible-tile reload.
     pub fn take_live_relief_table(&mut self) -> Option<planet_world_def::relief::ReliefTable> {
         self.live_relief_changed.take()
+    }
+
+    /// Commits a live `ReliefTable` edit into `session.editor()` only after
+    /// `WorldTerrain::try_set_relief_definition` has compiled and accepted it (`GEN-232`, `CON-05`).
+    pub fn confirm_live_relief_applied(&mut self, table: planet_world_def::relief::ReliefTable) {
+        let was_synced = self.published == self.session.editor().revision();
+        self.session.editor_mut().set_relief(BodyId::PLANET, table);
+        if was_synced {
+            self.published = self.session.editor().revision();
+        }
+        self.rebuild_world_view();
     }
 
     /// Surfaces a `GEN-232` relief-compilation refusal in `Tab::Relief` and the editor status line.
@@ -4168,7 +4174,10 @@ mod tests {
         assert_eq!(live_relief.blend_power, 3);
         assert_eq!(live_relief.recipes[0].amplitude_m, 52.0);
         assert_eq!(live_relief.recipes[0].when_breakup, vec![("slope_deg", 4.5)]);
+        assert_eq!(e.session.editor().definition().relief(BodyId::PLANET), None, "editor def stays unmutated until world accepts relief");
+        e.confirm_live_relief_applied(live_relief.clone());
         assert_eq!(e.session.editor().definition().relief(BodyId::PLANET), Some(&live_relief));
+        assert!(e.take_changed_definition().is_none(), "confirm_live_relief_applied keeps published synced");
         assert!(e.panel_data("").materials.relief_curves_dirty);
         assert!(e.panel_data("").materials.relief_is_sample);
 
@@ -4416,5 +4425,30 @@ mod tests {
         assert!(e.take_jump_pose(&|_| 0.0).is_some(), "FlyToRegion queues jump pose");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: GEN-232, CON-05
+    #[test]
+    fn refused_live_relief_leaves_editor_definition_unchanged() {
+        let mut e = runtime(None);
+        let initial_hash = e.session.editor().definition().hash();
+        assert!(e.session.editor().definition().relief(BodyId::PLANET).is_none());
+
+        e.apply(vec![Event::CurveReliefLoadSample]);
+        let candidate = e.take_live_relief_table().expect("live relief queued");
+        assert_eq!(e.session.editor().definition().hash(), initial_hash, "queuing does not mutate editor def");
+        assert!(e.session.editor().definition().relief(BodyId::PLANET).is_none());
+
+        // Simulate GEN-232 refusal from WorldTerrain::try_set_relief_definition.
+        e.note_relief_refused("relief refused (GEN-232): slope bound exceeded".to_string());
+        assert_eq!(e.session.editor().definition().hash(), initial_hash, "refusal leaves editor def intact");
+        assert!(e.session.editor().definition().relief(BodyId::PLANET).is_none());
+        assert!(e.panel_data("").materials.curve_status.contains("GEN-232"));
+        assert!(e.take_changed_definition().is_none());
+
+        // Only after WorldTerrain accepts does confirm_live_relief_applied commit it.
+        e.confirm_live_relief_applied(candidate.clone());
+        assert_eq!(e.session.editor().definition().relief(BodyId::PLANET), Some(&candidate));
+        assert!(e.take_changed_definition().is_none());
     }
 }

@@ -908,6 +908,8 @@ impl WorldTerrain {
         let spent = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         self.field_ns.fetch_add(spent, std::sync::atomic::Ordering::Relaxed);
         *self.cached_field.write().expect("cached field write") = Some(CachedField { key, _def: def, _maps: maps, field: shared });
+        // Release `field_build_lock` before `refresh_flood`, which may rebuild the cached field on worlds with lakes + items (CON-22).
+        drop(_guard);
         if let Err(why) = self.refresh_flood() {
             eprintln!("warning: {why}");
         }

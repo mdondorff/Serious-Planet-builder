@@ -1,7 +1,8 @@
 //! Tier A, WDEF-023, GEN-232, GEN-238, CON-29 (world-authoring O3): live `[relief.0]` reload through
-//! `apply_relief_preserving_items` + `WorldTerrain::set_definition` advances `geometry_epoch`, rebuilds the
-//! shared field exactly once, preserves `base_hash` and authored items, and produces bit-identical heights
-//! and input hashes to a freshly opened world with the same `ReliefTable`.
+//! `apply_relief_preserving_items` + `WorldTerrain::try_set_relief_definition` advances `geometry_epoch`,
+//! rebuilds the shared field exactly once, preserves `base_hash` and authored items, refuses invalid
+//! `GEN-232` tables without mutating live state, and produces bit-identical heights and input hashes to a
+//! freshly opened world with the same `ReliefTable`.
 
 use std::sync::Arc;
 

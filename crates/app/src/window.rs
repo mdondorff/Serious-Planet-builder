@@ -977,8 +977,12 @@ impl App<'_> {
                             if let Some(table) = new_sm.clone() {
                                 updated = crate::worldload::apply_surface_material_preserving_items(&updated, table, body)?;
                             }
+                            let flood_before = self.world.flood_revision();
                             match self.world.try_set_relief_definition(Arc::new(updated)) {
                                 Ok(()) => {
+                                    if self.world.flood_revision() != flood_before {
+                                        st.water_cache.forget_answers();
+                                    }
                                     if let Some(e) = st.edit.as_mut() {
                                         e.sync_external_relief(Some(relief_table));
                                         if let Some(table) = new_sm {
@@ -1168,10 +1172,15 @@ impl App<'_> {
                 }
                 if let Some(table) = e.take_live_relief_table() {
                     let body = planet_world_def::BodyId::PLANET;
-                    match crate::worldload::apply_relief_preserving_items(&self.world.definition(), table, body)
+                    let flood_before = self.world.flood_revision();
+                    match crate::worldload::apply_relief_preserving_items(&self.world.definition(), table.clone(), body)
                         .and_then(|updated| self.world.try_set_relief_definition(Arc::new(updated)))
                     {
                         Ok(()) => {
+                            e.confirm_live_relief_applied(table);
+                            if self.world.flood_revision() != flood_before {
+                                st.water_cache.forget_answers();
+                            }
                             let tiles = st.rig.managed.edit_candidates();
                             st.rig.managed.edit(&tiles);
                             st.water_cache.forget(&tiles);

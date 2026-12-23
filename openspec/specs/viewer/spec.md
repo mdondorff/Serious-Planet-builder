@@ -603,7 +603,7 @@ Source: owner (M6 step U3, 2026-10-19), VIEW-003, VIEW-010, VIEW-011, VIEW-017, 
 
 #### Scenario: Region boxes start the mode
 - **WHEN** the editor starts with `--regions F`, or with `--world W` and a `regions.toml` beside it, outside a smoke run
-- **THEN** the mode is on at the first frame: the Sites tab and the boxes show without Tab
+- **THEN** the mode is on at the first frame: the editor panel (`World → Regions`) and the boxes show without Tab
 
 #### Scenario: The mode on and off
 - **WHEN** keys and presses come while the mode is off, the mode is turned on, a stamp is placed, its move handle is held and dragged, and the mode is turned off
