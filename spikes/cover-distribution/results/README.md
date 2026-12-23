@@ -9,7 +9,7 @@ Evaluation (visual): X2's patches and poses (piedmont, alpine; 1.8, 30, 300 m; d
 Falsifier: full-model maps and sheets show no clumps or gaps beyond neutral, or a kind's window mean moves beyond the stated bound, or a grid or face seam appears.
 Code location: branch `spike/cover-distribution` (from `spike/instancing-patch` 848076396); `crates/editor/src/cover_distribution.rs`; examples `p2_cover_distribution.rs`, `p2_boundary_sheet.rs`, `p2_maps/plot_maps.py`.
 Finding: Rocks cluster clearly (tier A boulder VMR 0.44 -> 3.27; maps show clumps and gaps at 20-60 m). Revision 2026-12-23 (owner's challenge): with retuned grass (`g` 0.55) and scree (`g` 0.9) and a synthetic shrub tier (rock > shrub > grass), the 12-member ensemble holds every kind within 0.3 % of neutral (rocks 0.5 %); hard-core rocks push grass to +5.2 %. Neutral terms are bit-identical to X2 on the same stencil; 1 vs N threads bit-equal. The border rule keeps no cross-border pair closer than the loser's radius (exact, cube corner included) and leaves a 4.0 % dip in the 1 m strip, 9.0 % at 4-cell corners and 6.0 % at a cube corner; no dip-free rule found in the time box, so the dip is bounded in the spec and the ADR amends ADR 0145 point 3.
-Decision: promote (proposal): ADR 0147 draft `adr-0147-cover-distribution.md` (three challenge passes folded, one owner challenge folded; amends ADR 0145 point 3; spec delta below), for the owner's look and D2; the owner sets the window bound (proposed 0.05) and the border bound (proposed 6 % strip, 15 % corner).
+Decision: promoted (owner, 2026-12-23; ADR 0147 accepted; record `docs/milestones/S-Instancing-2/P2-record.md`). Was: ADR 0147 draft `adr-0147-cover-distribution.md` (three challenge passes folded, one owner challenge folded; amends ADR 0145 point 3; spec delta below), for the owner's look and D2; the owner sets the window bound (proposed 0.05) and the border bound (proposed 6 % strip, 15 % corner).
 
 # SPIKE-168: cover distribution
 
@@ -43,7 +43,7 @@ Decision: promote (proposal): ADR 0147 draft `adr-0147-cover-distribution.md` (t
 | refusals and no wrap (F3.2, F5) | func | review 2026-12-23; owner's challenge 2026-12-23 | 18 refusal cases refused, incl. summed `F`, NaN gain, infinite alpha, shared salts, effective `phi`, targets; count beyond the cap panics | pass |
 | per-kind ring and targets (F5.4, F3.1) | func | owner's challenge 2026-12-23 | grass ring value exact near a rock, 0 near a shrub (not a target); a kind without affinity carries 0 | pass |
 | re-keying (F7) | func | every distribution field and the seed change the key | 19 fields, seed, kind-table hash | pass |
-| removes the uniformity against refs 01, 02 | look | owner, proposal 2026-12-22 | maps re-rendered with the retuned values; not judged here | pending owner |
+| removes the uniformity against refs 01, 02 | look | owner, proposal 2026-12-22 | drawn sheets off / X2 / ADR 0147 (digest `p2/rerender/`): "much better compared to x2" (owner, 2026-12-23) | pass |
 
 - Test bounds in rows 4, 5 were set by this spike; the VMR and g gates were relaxed after the first run on 2026-12-22. The earlier 0.07 bound (measured maximum rounded up) is withdrawn; 0.05 is proposed with a source (spec delta) and the owner sets it.
 
