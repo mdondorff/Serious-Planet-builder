@@ -202,6 +202,8 @@ pub struct PlacedInstance {
     pub height_m: f64,
     /// The cosine of the physical slope at `dir` (the cutoff's read).
     pub slope_cos: f64,
+    /// The unit normal of the authoritative surface at `dir` over the same baseline (the base blend and the orientation of the instance).
+    pub normal: Vec3,
     /// The kind's footprint radius in metres.
     pub footprint_m: f64,
     /// The offset from the cell anchor `centre_dir * (R + h)` in f32 metres (CON-11).
@@ -477,6 +479,11 @@ impl<'a> Ev<'a> {
     /// The cosine of the physical slope at `d` (ADR 0145 point 5, option (d)): the normal of the authoritative height over a central difference of
     /// `2 * CUTOFF_BASELINE_M` metres along the local east and north, at the candidate's exact direction; never a tile or a lattice sample.
     fn physical_slope_cos(&self, d: Vec3) -> Result<f64, String> {
+        Ok(self.physical_slope(d)?.0)
+    }
+
+    /// [`Ev::physical_slope_cos`] with the surface normal it comes from.
+    fn physical_slope(&self, d: Vec3) -> Result<(f64, Vec3), String> {
         let up = d.normalized();
         let axis = if up.y.abs() < 0.9 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(1.0, 0.0, 0.0) };
         let east = axis.cross(up).normalized();
@@ -487,10 +494,10 @@ impl<'a> Ev<'a> {
         let de = (h(up + east * e)? - h(up - east * e)?) / step_m;
         let dn = (h(up + north * e)? - h(up - north * e)?) / step_m;
         if !(de.is_finite() && dn.is_finite()) {
-            return Ok(f64::NAN);
+            return Ok((f64::NAN, up));
         }
         let n = (up - east * de - north * dn).normalized();
-        Ok(n.dot(up).clamp(-1.0, 1.0))
+        Ok((n.dot(up).clamp(-1.0, 1.0), n))
     }
 
     fn slope_gate(kinds: &[&CoverKind], w: &mut [f64], slope_cos: f64) {
@@ -604,7 +611,7 @@ impl<'a> Ev<'a> {
         if rank >= w.iter().sum::<f64>() {
             return Ok(None);
         }
-        let slope_cos = self.physical_slope_cos(dir)?;
+        let (slope_cos, normal) = self.physical_slope(dir)?;
         Self::slope_gate(&kinds, &mut w, slope_cos);
         let s = w.iter().sum::<f64>().min(1.0);
         if s <= 0.0 || rank >= s {
@@ -643,6 +650,7 @@ impl<'a> Ev<'a> {
             dir,
             height_m,
             slope_cos,
+            normal,
             footprint_m: kind.footprint_m,
             cell_local_offset_m: [rel.x as f32, rel.y as f32, rel.z as f32],
             yaw_rad: (yaw * core::f64::consts::TAU) as f32,

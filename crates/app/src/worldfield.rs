@@ -399,6 +399,36 @@ impl planet_generators::wet_floor::FloorLattice for SharedFloor {
     }
 }
 
+/// The liquid over a direction for GEN-221 reads: the body's sea over the bake's ocean mask and the live lakes (the commit's baked water and the live flood).
+struct WorldLiquid<'a> {
+    sea: Option<planet_generators::surface_material::SeaLiquid<'a>>,
+    lakes: Option<&'a planet_generators::lake_flood::LiveLakes>,
+}
+
+impl planet_generators::surface_material::LiquidSource for WorldLiquid<'_> {
+    fn identity(&self) -> u64 {
+        use planet_generators::lake_water::LakeMaskSource;
+        let sea_id = self.sea.as_ref().map_or(0, planet_generators::surface_material::LiquidSource::identity);
+        let (lake_id, lake_rev) = self.lakes.map_or((0, 0), |l| (l.identity(), l.revision()));
+        planet_core::hash::hash_u64s(0x776c_6971, &[sea_id, lake_id, lake_rev])
+    }
+
+    fn depth_m(&self, d: planet_core::Vec3, h_m: f64) -> Result<f64, String> {
+        use planet_generators::lake_water::LakeMaskSource;
+        let mut depth = match &self.sea {
+            Some(sea) => sea.depth_m(d, h_m)?,
+            None => 0.0,
+        };
+        if let Some(lakes) = self.lakes {
+            let (face, i, j) = planet_generators::lake_flood::direction_cell(&TangentWarp, lakes.cells() as i64, d);
+            if let Some(cell) = lakes.lake_at(face, i, j).map_err(|e| format!("the lake mask at {d:?}: {e:?}"))? {
+                depth = depth.max((cell.level_m - h_m).max(0.0));
+            }
+        }
+        Ok(depth)
+    }
+}
+
 impl WorldTerrain {
     /// Resolve the height field of `def` (refusing an unknown id) and bake what it reads at `global_res` cells per face edge.
     pub fn open(def: WorldDefinition, global_res: u32) -> Result<WorldTerrain, String> {
@@ -1455,45 +1485,48 @@ impl WorldTerrain {
         field: &dyn HeightField,
         d: planet_core::Vec3,
     ) -> Option<planet_editor::material_probe::MaterialProbe> {
-        use planet_generators::lake_water::LakeMaskSource;
-        use planet_generators::surface_material::{surface_material_at, LiquidSource, MaterialSources, SeaLiquid};
-
-        struct WorldLiquid<'a> {
-            sea: Option<SeaLiquid<'a>>,
-            lakes: Option<&'a planet_generators::lake_flood::LiveLakes>,
-        }
-
-        impl LiquidSource for WorldLiquid<'_> {
-            fn identity(&self) -> u64 {
-                let sea_id = self.sea.as_ref().map_or(0, LiquidSource::identity);
-                let (lake_id, lake_rev) = self.lakes.map_or((0, 0), |l| (l.identity(), l.revision()));
-                planet_core::hash::hash_u64s(0x776c_6971, &[sea_id, lake_id, lake_rev])
-            }
-
-            fn depth_m(&self, d: planet_core::Vec3, h_m: f64) -> Result<f64, String> {
-                let mut depth = match &self.sea {
-                    Some(sea) => sea.depth_m(d, h_m)?,
-                    None => 0.0,
-                };
-                if let Some(lakes) = self.lakes {
-                    let (face, i, j) = planet_generators::lake_flood::direction_cell(&TangentWarp, lakes.cells() as i64, d);
-                    if let Some(cell) = lakes.lake_at(face, i, j).map_err(|e| format!("the lake mask at {d:?}: {e:?}"))? {
-                        depth = depth.max((cell.level_m - h_m).max(0.0));
-                    }
-                }
-                Ok(depth)
-            }
-        }
+        use planet_generators::surface_material::{surface_material_at, MaterialSources};
 
         let def = self.definition();
-        let sea_level_m = def.sea(BodyId::PLANET).ok()?.level_m;
-        let ocean_identity = u64::from_le_bytes(self.bake_key[..8].try_into().ok()?);
-        let sea = self.ocean.as_deref().map(|ocean| SeaLiquid { ocean, ocean_identity, level_m: sea_level_m });
-        let liquid = WorldLiquid { sea, lakes: self.lakes.as_deref() };
+        let (sea, lakes) = self.liquid_parts(&def)?;
+        let liquid = WorldLiquid { sea, lakes };
         let sources = MaterialSources { field, channels: self.erosion.as_ref().and_then(|e| e.channels.as_deref()), liquid: &liquid };
         let answer = surface_material_at(&def, BodyId::PLANET, &sources, d).ok()?;
         let table = def.surface_material(BodyId::PLANET);
         Some(planet_editor::material_probe::MaterialProbe::from_drivers(&table, answer.drivers, answer.surface_type))
+    }
+
+    /// The sea and the lakes of this world as GEN-221's liquid source parts (`None` when the sea level or the bake key is unreadable).
+    fn liquid_parts<'a>(
+        &'a self,
+        def: &WorldDefinition,
+    ) -> Option<(Option<planet_generators::surface_material::SeaLiquid<'a>>, Option<&'a planet_generators::lake_flood::LiveLakes>)> {
+        let sea_level_m = def.sea(BodyId::PLANET).ok()?.level_m;
+        let ocean_identity = u64::from_le_bytes(self.bake_key[..8].try_into().ok()?);
+        let sea = self.ocean.as_deref().map(|ocean| planet_generators::surface_material::SeaLiquid {
+            ocean,
+            ocean_identity,
+            level_m: sea_level_m,
+        });
+        Some((sea, self.lakes.as_deref()))
+    }
+
+    /// Run `f` with the cover placement reads of this world over `field` (REND-096, GEN-241): GEN-221's drivers, the height, the lake-aware liquid and the slope, the body's
+    /// surface material table and its radius. `None` when the world cannot give them (no sea level, no body radius).
+    pub fn with_cover_inputs<R>(
+        &self,
+        field: &dyn HeightField,
+        f: impl FnOnce(&planet_generators::cover::Gen221Inputs<'_>, &planet_world_def::surface_material::SurfaceMaterialTable, f64) -> R,
+    ) -> Option<R> {
+        use planet_generators::surface_material::MaterialSources;
+        let def = self.definition();
+        let (sea, lakes) = self.liquid_parts(&def)?;
+        let liquid = WorldLiquid { sea, lakes };
+        let sources = MaterialSources { field, channels: self.erosion.as_ref().and_then(|e| e.channels.as_deref()), liquid: &liquid };
+        let inputs = planet_generators::cover::Gen221Inputs::new(&def, BodyId::PLANET, sources).ok()?;
+        let table = def.surface_material(BodyId::PLANET);
+        let radius = inputs.radius_m();
+        Some(f(&inputs, &table, radius))
     }
 
     /// Live cursor surface-material and driver probe at `d` (`GEN-221`, `WDEF-021`).

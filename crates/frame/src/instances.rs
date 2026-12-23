@@ -143,6 +143,10 @@ impl GrassRenderMode {
             GrassRenderMode::AlphaCards => "alpha-cards",
         }
     }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [GrassRenderMode::Geometry, GrassRenderMode::AlphaCards].into_iter().find(|m| m.name() == s)
+    }
 }
 
 /// Draw submission mode for `instancing-bench` (REND-095: indirect must equal per-draw).

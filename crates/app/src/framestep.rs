@@ -199,6 +199,8 @@ pub(crate) struct LitCaches<'a> {
     pub atlas_builds: Option<usize>,
     pub atlas_share: Option<planet_streaming::jobs::Share>,
     pub material: &'a mut crate::matplan::MaterialRules,
+    /// The cover feed of `--cover on` (REND-096): `None` leaves the plan without a cover part.
+    pub cover: Option<&'a mut crate::coverfeed::CoverFeed>,
 }
 
 /// How the material part finds a tile's driver ranges (REND-094): from the renderer's resident tiles (the window), or computed from the field.
@@ -310,6 +312,10 @@ pub(crate) fn assemble_lit(
         TileRanges::Field { radius_m } => {
             caches.material.attach_with_field(&def, body, &src.look.surface_material, field, radius_m, &mut plan)?
         }
+    }
+    // The cover part (REND-096, X2): the resident placement cells around the camera, after every other part; only with the feed on.
+    if let Some(feed) = caches.cover.as_deref_mut() {
+        plan.cover = Some(feed.plan(src, &base.camera)?);
     }
     Ok(LitAssembly { plan, river, atlas: atlas_frame })
 }

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 pub mod annotate;
 pub mod atmosphere;
 pub mod burn;
+pub mod cover;
 pub mod compact;
 pub mod exec;
 pub mod gate;
