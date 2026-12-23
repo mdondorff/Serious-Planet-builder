@@ -2948,6 +2948,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // spec: VIEW-052, VIEW-069
+    #[test]
+    fn preview_cli_command_round_trips_through_parse_and_option_checks() {
+        use planet_editor::polyline::GeoPoint;
+        use planet_editor::world_explorer::{preview_cli_command, WorldDraft};
+        use planet_world_def::toml_io::to_toml;
+        use planet_world_def::{BodyId, WorldDefinition};
+
+        let root = std::env::temp_dir().join(format!("planet-preview-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("target/accept/global16384")).unwrap();
+        let def = WorldDefinition::single_planet(6_371_000.0, 14);
+        let draft = WorldDraft::from_definition(&def, BodyId::PLANET).unwrap();
+        let world_file = root.join("world.toml");
+        std::fs::write(&world_file, to_toml(&def).unwrap()).unwrap();
+        let focus = GeoPoint::new(46.5, 10.0);
+
+        let parse_cli = |cmd: &str| {
+            let tail = cmd.strip_prefix("cargo run --release -p planet -- ").expect("cargo run prefix");
+            let args: Vec<String> = tail.split_whitespace().map(str::to_string).collect();
+            crate::parse_args(&args).unwrap_or_else(|e| panic!("failed to parse `{cmd}`: {e}"))
+        };
+
+        // 1. Seed-only 3D preview CLI passes check_options + check_commit_options and skips any default store.
+        let seed_cmd = preview_cli_command(None, &draft, Some(focus));
+        let seed_opts = parse_cli(&seed_cmd);
+        crate::worldfield::check_options(&seed_opts).unwrap_or_else(|e| panic!("seed CLI refused: {e} ({seed_cmd})"));
+        crate::check_commit_options(&seed_opts).unwrap();
+        assert_eq!(viewer_store(&seed_opts, &root, None), None, "seed-only 3D preview must not open default store");
+
+        // 2. --world 3D preview CLI also passes check_options + check_commit_options and skips any default store.
+        let world_cmd = preview_cli_command(Some(&world_file), &draft, Some(focus));
+        let world_opts = parse_cli(&world_cmd);
+        crate::worldfield::check_options(&world_opts).unwrap_or_else(|e| panic!("world CLI refused: {e} ({world_cmd})"));
+        crate::check_commit_options(&world_opts).unwrap();
+        assert_eq!(viewer_store(&world_opts, &root, None), None);
+
+        // 3. Non-editor / --repro / --commit uses of --global-res stay refused.
+        let args = |a: &[&str]| crate::parse_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+        assert!(crate::worldfield::check_options(&args(&["test-render", "--scene", "terrain", "--seed", "14", "--global-res", "1024"]))
+            .is_err());
+        assert!(crate::worldfield::check_options(&args(&["editor", "--repro", "bundle.json", "--global-res", "1024"])).is_err());
+        assert!(crate::check_commit_options(&args(&["editor", "--commit", "c", "--global-res", "1024"])).is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The tiles of the R3a commit's region: face 1, tiles 83..=90 by 7..=14 of 768 cells on a 98,304-cell face.
     fn r3a_like_region() -> crate::worldfield::CommitRegion {
         crate::worldfield::CommitRegion::new(98_304, 768, (83..=90).flat_map(|ti| (7..=14).map(move |tj| (1u8, ti, tj))))

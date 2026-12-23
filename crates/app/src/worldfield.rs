@@ -1918,8 +1918,9 @@ pub fn check_options(o: &Options) -> Result<(), String> {
         && (o.scene == "terrain" || crate::streamperf::is_stream_scene(&o.scene) || crate::litperf::is_lit_scene(&o.scene));
     let perf_terrain = perf_terrain || crate::litperf::is_capture_scene(&o.scene);
     let given_res = o.given.contains("--global-res");
+    let editor_in_memory = matches!(o.mode, crate::Mode::Editor) && o.repro.is_none();
     if o.world.is_none() {
-        return if given_res && !perf_terrain {
+        return if given_res && !perf_terrain && !editor_in_memory {
             Err(if o.repro.is_some() {
                 "--global-res does not apply to --repro (the bundle records its bake size)".to_string()
             } else {
