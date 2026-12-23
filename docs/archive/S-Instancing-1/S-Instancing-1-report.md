@@ -35,4 +35,4 @@ Perf window: preflight refused 3 times on 2026-12-22 (CPU calibration single 46-
 - Perf rows plan for a refused preflight: a perf-gated cell names its carry default up front.
 - Never wait idle on CI: queue the next local job while checks run (owner, 2026-12-22).
 ## Next sprint
-`docs/milestones/S-Instancing-2.md` (opened 2026-12-22)
+`docs/archive/S-Instancing-2/S-Instancing-2.md` (opened 2026-12-22)

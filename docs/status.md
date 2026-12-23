@@ -7,16 +7,10 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
-## Queue (2026-12-22)
-S-Instancing-2 active (`docs/milestones/S-Instancing-2.md`, 2026-12-22 to 2026-12-24, `opus-architect`). Owner look 2026-12-23. One research row at a time: P2, then R1.
+## Queue (2026-12-23)
+No active sprint.
 
-| Exit | Step | Lane |
-|---|---|---|
-| P2 | cover distribution prototype on `spike/instancing-patch`, ADR draft | lead (opus) |
-| X1 | production `place(cell)`, kind table; merge after D1 | explorer (sonnet) |
-| X2 | X1's cells drawn on piedmont, off by default | explorer (sonnet) |
-| R1 | relief-aware material term on today's slope | lead (opus) |
-| P1 | carried perf: X1 cost table, X0 cold field ms | explorer |
+S-Instancing-2 closed 2026-12-23 (`docs/archive/S-Instancing-2/`). Development pause from 2026-12-24. Next: placeholder draft `docs/milestones/S-Instancing-3.md` carrying P1 (X1 cost table, X0 cold field ms) and side track S1; topic at the owner's open.
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:
@@ -28,6 +22,7 @@ O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 
 - K5 and K7 rib follow-ups (S-Erosion-9 E4 record: K5's 814 m family, a receiver-free K7 incision) and any kind-21 channel-range change ground-textures O1-O4 finds.
 
 ## Tracked
+- **ADR 0147 mean bound, open case** (#2144): grass over evenly spaced rocks 1.074 against 0.05; owner 2026-12-23: fine as an intermediate state; recheck with the next tuning.
 - **Cover kind-table hash not in the repro bundle** (CON-19, ADR 0145 point 7): no bundle field; needs editwin.rs after O2/O3; instancing O1 open (2026-12-23); only the `cdraw` keys carry it.
 - **TEST-252 count drift** (verifier, 2026-12-21): plain `completed` 1319 against the frozen 1320 on 33c08384d (-1, 0.08 %); inside the bars, but residencies and capped must stay equal; on a recurrence keep the full table.
 - **CI over BUILD-014's 16 min** (`ci-stats`, 2026-12-21): `windows (WARP) A+B 3/3` median 18.2 min (2/3 fixed by #2085: 18.1 -> 10.2).
